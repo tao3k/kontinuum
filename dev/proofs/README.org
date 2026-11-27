@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+title: Kontinuum Formal Verification Plane (dev/proofs)
+#+startup: overview
+
+* Purpose
+
+=dev/proofs/= hosts Kontinuum's formal protocol models and machine-checked
+invariants, co-located with Yuanxu mount =Proofs.Quint= under
+[[file:../../init.ss][init.ss]]:
+
+- [[file:quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt][Quint: Continuation-KV Lifecycle Protocol]] — Bounded state-machine model checking =NoUseAfterFree=, =NoBlockLeak=, =SharedPrefixIntegrity=, and =ResumedBlocksResidentInHBM=.
+- [[file:lean/ContinuationKV.lean][Lean 4: COW Refcount Conservation Proof]] — Deductive conservation lemma over multi-shot continuation forks and branch reclamation.

@@ -1,0 +1,8 @@
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Single modular dependency root: agentic-ai-lab (latest PR/research revision)
+;;; transitively provides Yuanxu, Gerbil-POO, Gerbil-Ascent, Gerbil-Parser
+;;; (via orgize), Gerbil-Scheme-Rust, and the Python/Lambda-Aitia runtime cohort.
+(package: tao3k/kontinuum
+ depend: ("github.com/tao3k/agentic-ai-lab@1d822fd8711434a56c6c6352979ec47bb256788b"))

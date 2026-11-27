@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+title: RFC 0001 — Kontinuum Continuation-Native Inference Architecture
+#+startup: overview
+
+* Thesis
+
+First-generation LLM serving engines (vLLM, SGLang) optimize stateless HTTP
+token streaming under a Python control plane constrained by the GIL and
+multi-process IPC. Reasoning workloads (MCTS, verifier-guided search),
+long-horizon agents (tool pause/resume), and RLVR/GRPO rollout engines break
+that abstraction: inference is no longer a flat token loop, but a *concurrent,
+branching, suspendable, contract-verified program*.
+
+Kontinuum unifies the inference engine and structured execution control plane
+inside *true-SMP Gambit/Gerbil*:
+
+- *Control Plane*: Single-address-space true-SMP Gambit runtime with zero-copy
+  immutable sharing and off-heap linear arenas for large tensor/KV tables
+  (keeping Scheme GC heaps minimal and sub-100us tail latency).
+- *Execution Primitive*: First-class *delimited continuations* (=reset=/=shift=)
+  whose captured lexical environment is bound directly to a copy-on-write
+  =RecurrentState.= DAG (Paged KV, MLA latent cache, or hybrid SSM/Mamba state).
+- *Typed Structural Parsing & Semantic Verification*: *Gerbil-Parser*
+  checkpointed LR structural parsing fused with *Gerbil-POO* =ObjectContract.=
+  incremental semantic validation — eliminating invalid suffixes mid-stream via
+  O(1) continuation rollback.
+- *Compiler & Online Planner*: *Gerbil-POO* algebraic model/policy prototypes
+  paired with *Gerbil-Ascent* incremental Datalog (offline provenance-carrying
+  fusion/sharding + online delta-maintained KV/P-D/ETA scheduling).
+- *Two-Tier GPU Execution + Rust Sidecar*:
+  - *Tier 1 (MVP / Immediate)*: Lower execution schedules to CUDA Graphs +
+    FlashInfer / CUTLASS / CuTe-DSL / TileIR micro-kernels via zero-copy C ABI
+    and lock-free pinned command ring buffers.
+  - *Tier 2 (Kernel Moat)*: Ascent-synthesized SM-level Persistent Megakernels
+    and DAG-aware tree attention kernels (see
+    [[file:kernel-moat-roadmap.org][Kernel Moat Research Roadmap]]).
+  - *Direct Native C/CUDA Substrate (No Mandatory Rust Middleware)*: Gambit-C
+    calls audited thin C/C++ ABIs (CUDA VMM slab pool, FlashInfer/CUTLASS,
+    NVIDIA NIXL/UCX KV fabric, weight mmap) directly, backed by Quint/Lean
+    lifecycle proofs and POO epoch fencing. Rust is permitted strictly as
+    opt-in leaf adapters (e.g. HuggingFace =tokenizers=); see
+    [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002]].
+- *Formal & Evidence Plane*: Quint/TLC + Lean verification of the
+  Continuation-KV lifecycle protocol and batch-invariant deterministic
+  inference gates (=InferLab + Lambda-Aitia=).
+
+* Phase-0 MVP Scope and Executable Verification
+
+Phase 0 (mounted across =Profiles=, =Runtime=, =Compiler=, =Kernel=,
+=Scenarios=, and =Proofs.Quint= in [[file:../init.ss][init.ss]], verified via
+[[file:../scenarios/mvp-phase0/objects.ss][scenarios/mvp-phase0/objects.ss]],
+[[file:../t/integration/module-publication/loader-ownership-test.ss][t/integration/module-publication/loader-ownership-test.ss]] + =t/yanxu/<Mount>/<owner>/*-test.ss=, and
+[[file:../dev/proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt][continuation_kv_lifecycle.qnt]])
+proves the paradigm gap before investing multi-year effort in custom GPU
+compilers:
+
+1. *Zero-Waste Structural + Semantic Backtracking*: Live =gerbil-parser= LR
+   checkpoint + =gerbil-poo= =ObjectContract.= validation + continuation
+   rollback vs. blind generate-then-retry.
+2. *Native Multi-Shot Tree Search*: Concise Scheme tree rollout with O(1) COW
+   KV prefix sharing and parallel SMP scoring/pruning.
+3. *Agent Suspend/Resume with Ascent Incremental KV Tiering*: Retained
+   =gerbil-ascent= session computing offload and predictive prefetch actions
+   from continuation ETA deltas.
+4. *Kernel Moat Phase-0 Schedule Synthesis*: POO =TileTaskDescriptor.= +
+   =gerbil-ascent= transitive dependency-barrier synthesis for batch-invariant
+   Persistent Megakernels.
+5. *Formal Protocol Verification*: Bounded Quint model checking
+   =invNoUseAfterFree=, =invExactRefcountConservation=, and
+   =invReadyResidentInHbm= alongside Lean 4 refcount conservation proofs under
+   =dev/proofs/=.

@@ -1,0 +1,13 @@
+.gerbil/
+.cache/
+.state/
+.venv/
+*.o1
+*.scm
+*.ssi
+*.ssxi.ss
+*.dylib
+*.so
+*.log
+.DS_Store
+__pycache__/

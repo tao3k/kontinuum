@@ -1,0 +1,59 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+title: Kontinuum Kernel Moat Research Roadmap
+#+startup: overview
+
+* Strategic Principle: Asymmetric Co-Design, Not Rewriting cuBLAS
+
+Building a general-purpose MLIR/PTX compiler from scratch to compete with
+NVIDIA's dense GEMM and standard FlashAttention teams is a 3–5 year trap.
+Kontinuum separates *engineering velocity (Tier-1 Backend)* from *long-term
+hardware moat (Tier-2 Asymmetric Kernels)*:
+
+- *Tier-1 (Immediate)*: Bind FlashInfer / CUTLASS / CuTe-DSL / NVIDIA TileIR +
+  CUDA Graphs so MVP and early production workloads run at full hardware
+  utilization from day one.
+- *Tier-2 (Research Moat)*: Focus exclusively on three hardware-software
+  co-design frontiers where standard serving engines have structural blind
+  spots.
+
+* Three Asymmetric Kernel Frontiers
+
+** Track A — Ascent-Synthesized Persistent Megakernels
+- *Problem*: Decode steps launch dozens of small CUDA kernels per token,
+  incurring host launch overhead and redundant HBM round-trips between layers.
+- *Approach*: Compile fused decode subgraphs into a single GPU-resident
+  *Persistent Megakernel* pulling micro-tasks from a lock-free pinned host ring
+  buffer written directly by Gambit-SMP.
+- *Kontinuum Edge*: Lower tile ops to CuTe-DSL / TileIR / CUTLASS primitives
+  while =gerbil-ascent= computes warp-specialization assignment, cross-tile
+  dependency barriers, and SM work schedules with full derivation provenance.
+
+** Track B — Continuation-Tree & Hybrid-State Attention Kernels
+- *Problem*: Tree search (MCTS, speculative trees, contract-backtracking
+  branches) and hybrid architectures (MLA + Mamba/SSM) exhibit irregular DAG
+  prefix sharing and fixed-size recurrent state snapshots that standard
+  paged-KV kernels handle suboptimally.
+- *Approach*: Co-design *DAG-Aware Tree Attention* (single HBM pass over shared
+  ancestor KV blocks serving N active continuation branches) and fused *COW
+  Recurrent-State Snapshot/Advance* kernels directly driven by Kontinuum's
+  =RecurrentState.= metadata.
+
+** Track C — Batch-Invariant Deterministic Kernels (RLVR / GRPO Moat)
+- *Problem*: Floating-point reduction order shifts across dynamic batch sizes
+  cause logprob drift between rollout generation and RL policy updates.
+- *Approach*: Fixed-reduction-tree deterministic variants of RMSNorm, Attention
+  reduction, and GEMM epilogues, gated by =InferLab + Lambda-Aitia= bit-exact /
+  bounded-error evidence receipts.
+
+* Phase-0 Minimal Kernel Experiment (First 4 Weeks Parallel Track)
+
+1. Define a minimal POO =TileTaskDescriptor.= schema and Ascent
+   dependency-barrier Datalog program for a 2-op fused RMSNorm + QKV projection
+   micro-graph.
+2. Benchmark host-launch CUDA Graph vs. pinned-ringbuffer persistent kernel
+   dispatch latency on target Hopper/Blackwell hardware.
+3. Gate numerical parity against FP32 reference with an =InferLab= determinism
+   receipt.

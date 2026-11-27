@@ -1,0 +1,45 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Yuanxu Loader ownership and multi-window t/yanxu/<Mount>/<owner>/ layout gate.
+(import :std/test
+        :clan/poo/object
+        (only-in :std/source this-source-file)
+        (only-in "../../harness/run-kontinuum-tests.ss" admit-kontinuum-test-layout!)
+        (only-in "../../../init.ss" tao3k/kontinuum.init.exports))
+(export kontinuum-loader-ownership-test)
+
+(def tests-root
+  (path-normalize (path-expand "../.." (path-directory (this-source-file)))))
+
+(def kontinuum-loader-ownership-test
+  (test-suite "Kontinuum Yuanxu Loader test ownership and t/yanxu/ layout admission"
+
+    (test-case "admit-module-test-layout! enforces every local Loader owner across all mounts and rejects flat t/ suites"
+      (def published (admit-kontinuum-test-layout!))
+      (check (pair? published) => #t)
+      ;; All 11 local Yuanxu owners across Profiles, Runtime, Compiler, Kernel, Scenarios, Proofs.Quint
+      (check (>= (length published) 11) => #t)
+      ;; Zero stray *-test.ss files directly under t/
+      (check (filter (lambda (name) (string-suffix? "-test.ss" name))
+                     (directory-files tests-root))
+             => '()))
+
+    (test-case "cold qualification discovery resolves exact t/yanxu/<Mount>/<owner>/ suites"
+      (def qualification (.get tao3k/kontinuum.init.exports tests qualification))
+      (def owners
+        '(tao3k/kontinuum/profiles/inference-profiles/interface
+          tao3k/kontinuum/runtime/continuation/interface
+          tao3k/kontinuum/runtime/recurrent-state/interface
+          tao3k/kontinuum/runtime/inference-engine/interface
+          tao3k/kontinuum/compiler/contract-decoder/interface
+          tao3k/kontinuum/compiler/ascent-scheduler/interface
+          tao3k/kontinuum/kernel/tile-schedule/interface
+          tao3k/kontinuum/kernel/ring-buffer/interface
+          tao3k/kontinuum/kernel/native-substrate/interface
+          tao3k/kontinuum/scenarios/mvp-phase0/interface
+          tao3k/kontinuum/dev/proofs/quint/continuation-kv-lifecycle/interface))
+      (def selected (.call qualification .select owners))
+      (check (= (length (.get selected spec)) 11) => #t)
+      ((.get selected admit-current)))))

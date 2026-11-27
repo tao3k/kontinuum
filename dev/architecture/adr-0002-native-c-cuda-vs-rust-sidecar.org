@@ -1,0 +1,52 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+title: ADR 0002 — Direct Native C/CUDA Substrate vs. Mandatory Rust Sidecar
+#+startup: overview
+
+* Status
+
+Accepted (supersedes the earlier 6-layer draft's mandatory "Rust Resource Layer").
+
+* Context
+
+An early architectural sketch placed a mandatory =Rust Resource Layer= directly
+underneath =Gambit Actor Runtime= to manage GPU buffers, CUDA drivers, and
+async ownership. However, two structural facts change the leverage calculation:
+
+1. *True-SMP Gambit compiles directly to native C* and already outperforms Rust
+   on continuation/actor concurrency workloads without a GIL or Tokio runtime.
+2. *Every core GPU/HPC substrate is natively a C or C++ ABI*:
+   - CUDA Driver / Runtime / CUDA VMM (=libcuda=, =libcudart=)
+   - FlashInfer, CUTLASS, CuTe, NCCL
+   - UCX (=libucp=), NVIDIA NIXL, GPUDirect Storage (=libcufile=)
+   - POSIX =mmap= for =safetensors= weight loading
+
+* Leverage Audit: Where Rust Helps vs. Where Rust Hurts
+
+| Concern | Rust Leverage | Verdict |
+|---------+---------------+---------|
+| Per-token scheduling, batching, continuation dispatch | *Negative* (double-scheduling with Tokio/Rayon + FFI tax) | *Strictly Gambit-SMP* |
+| CUDA Graph launch, pinned ring-buffer submission, CUDA VMM slab calls | *Negative* (=Gambit-C -> Rust FFI -> bindgen C -> libcuda= adds a redundant hop and a second Cargo toolchain) | *Direct Gambit-C -> thin audited C/C++ shim* |
+| Weight =mmap= (=safetensors= header + =cudaMemcpyAsync=) | *Near Zero* (~150 LOC audited C) | *Direct C shim* |
+| Complex RDMA/KV transfer protocols | *Low* if using NVIDIA NIXL / UCX (already native C/C++); *Medium* only if writing a bespoke user-space RDMA stack from scratch | *Prefer native C NIXL/UCX ABI* |
+| *HuggingFace =tokenizers=* (production BPE / SentencePiece parity) | *High (10x)* — avoids reimplementing subtle Unicode/BPE edge cases across 100+ tokenizers | *Opt-in Rust leaf adapter (C ABI)* |
+| *=gerbil-parser= Rust AOT* (already built in =tao3k/gerbil-parser=) | *High* when ultra-low-latency AOT syntax scanning is required | *Opt-in existing =tao3k= adapter* |
+| Production HTTP/2 / gRPC / TLS OpenAI-compatible edge gateway | *Medium–High* if battle-tested TLS/HTTP2 termination is desired outside the core engine | *Optional edge proxy, outside core engine* |
+
+* Decision
+
+1. *Drop Rust as a mandatory runtime/resource layer in Kontinuum.*
+   The core engine stack is *pure Gerbil/Gambit-SMP -> thin audited C/C++
+   substrate (CUDA VMM / FlashInfer / CUTLASS / NIXL / NCCL)* — one C
+   toolchain, zero double-FFI hops, zero Tokio/Gambit scheduler conflict.
+2. *Enforce memory/lifetime safety at the protocol and contract level*:
+   - Off-heap linear slab handles wrapped in Gerbil-POO epoch-fenced contracts;
+   - Bounded Quint (=dev/proofs/quint/=) and Lean 4 (=dev/proofs/lean/=)
+     proofs verifying =NoUseAfterFree= and =ExactRefcountConservation= across
+     continuation forks, offloads, and reclaims;
+   - Audited C shim kept under ~500 LOC with sanitizers and POO PBT tests.
+3. *Allow Rust strictly as opt-in leaf adapters* (exposed via stable C ABI)
+   only where mature Rust crates provide clear 10x leverage (e.g., HuggingFace
+   =tokenizers= or existing =gerbil-parser= AOT artifacts).

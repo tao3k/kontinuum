@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+title: Kontinuum
+#+options: toc:2
+
+* Overview
+
+=Kontinuum= is a Continuation-Native, POO-Typed, Ascent-Scheduled inference
+engine built on true-SMP Gambit/Gerbil Scheme.
+
+Instead of treating LLM inference as a stateless HTTP token loop managed by a
+Python/IPC control plane, Kontinuum elevates *first-class delimited
+continuations*, *unified POO recurrent state*, *typed structural parsing with
+POO semantic contracts*, *incremental Datalog scheduling*, and *asymmetric
+kernel co-design* into first-class Yuanxu domain mounts.
+
+* Ecosystem Dependency Root
+
+[[file:gerbil.pkg][gerbil.pkg]] declares one modular root dependency on
+=github.com/tao3k/agentic-ai-lab= pinned to the latest revision without
+forcing a package-wide prelude. Through Yuanxu's transitive dependency cohort,
+Kontinuum inherits:
+
+- *Gerbil-POO* (=:clan/poo/*=) — Prototype object composition, strict
+  =Function.= / =Record= / =ObjectContract.= types (zero =Any=), and property
+  testing.
+- *Gerbil-Parser* (=:gerbil-parser/*=) — Typed structural syntax engine with
+  checkpointed LR states (=lr-initial-checkpoint=,
+  =lr-checkpoint-lexical-mode=, =lr-checkpoint-prefix-snapshot=) and
+  =ParseArtifact v1= CST event streams.
+- *Gerbil-Ascent* (=:gerbil-ascent/*=) — Incremental semi-naive Datalog
+  sessions with derivation provenance for online KV/routing planning and
+  offline megakernel schedule synthesis.
+- *Native C/CUDA Substrate & Opt-in Adapters* — Direct Gambit-C to CUDA VMM /
+  FlashInfer / CUTLASS / NIXL C ABIs (zero mandatory Rust middleware tax;
+  see [[file:dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]]), with Python/Lambda-Aitia for reproducible evidence gates.
+
+* Multi-Window Yuanxu Organization ([[file:init.ss][init.ss]])
+
+All sub-domains are mounted declaratively via =yuanxu!= in
+[[file:init.ss][init.ss]], governed by 3-axis orthogonal profiles
+(=exec.*=, =tiering.*=, =assurance.*=) and dotted tags
+(=kontinuum.layer.*=, =kontinuum.cap.*=, =kontinuum.assurance.*=):
+
+| Mount | Domain Path | Key Modules | Responsibility |
+|-------+-------------+-------------+----------------|
+| =LabModules= | =tao3k/agentic-ai-lab= | =funflow= | Upstream functional strategy control plane imported on demand. |
+| =Profiles= | [[file:profiles/inference-profiles/interface.ss][profiles/]] | =inference-profiles= | 3-axis orthogonal profile registry (=exec.*=, =tiering.*=, =assurance.*=) and Band-5 monotonic governance floor. |
+| =Runtime= | [[file:runtime/continuation/interface.ss][runtime/]] | =continuation=, =recurrent-state=, =inference-engine= | Delimited continuations (=reset=/=shift=), POO =RecurrentState.= (=PagedKVState.=, =MLAState.=, =HybridSSMState.=), SMP multi-shot tree search, and agent suspend/resume. |
+| =Compiler= | [[file:compiler/contract-decoder/interface.ss][compiler/]] | =contract-decoder=, =ascent-scheduler= | =gerbil-parser= LR checkpoint masking + =gerbil-poo= =ObjectContract.= incremental rollback; retained =gerbil-ascent= incremental KV/ETA planner. |
+| =Kernel= | [[file:kernel/tile-schedule/interface.ss][kernel/]] | =tile-schedule=, =ring-buffer=, =native-substrate= | POO =TileTaskDescriptor.= + Ascent wave/barrier synthesis, off-heap command ring buffer, and audited C11 native substrate (=csrc/kontinuum_substrate.c=). |
+| =Scenarios= | [[file:scenarios/mvp-phase0/interface.ss][scenarios/]] | =mvp-phase0= | Executable RFC 0001 Phase-0 verification scenario. |
+| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle= | Co-located Quint bounded protocol verification + Lean 4 COW refcount conservation proofs. |
+
+* Quick Start
+
+#+begin_src sh
+just build
+just test
+just verify-phase0
+just bench-aot
+just verify-quint
+#+end_src
+
+* Architecture, Evidence, Proofs, and Research Documents
+
+- [[file:project.sysml][SysML v2 System Architecture Model (project.sysml)]]
+- [[file:dev/evidence/phase0-value-report.org][Phase-0.5 / Phase-1 Native Evidence & Value Report]]
+- [[file:dev/architecture/kontinuum-architecture.org][Kontinuum Forward-Looking Architecture Review (Post-vLLM)]]
+- [[file:dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C/CUDA Substrate vs. Mandatory Rust Sidecar]]
+- [[file:docs/architecture-rfc.org][RFC 0001 — Continuation-Native Inference Architecture]]
+- [[file:docs/kernel-moat-roadmap.org][Kernel Moat Research Roadmap]]
+- [[file:dev/proofs/README.org][Formal Verification Plane (dev/proofs)]]

@@ -1,0 +1,56 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+(import (only-in :clan/poo/object .cc)
+        (only-in :clan/poo/type define-type Type Type. Function. Record String List)
+        (only-in :clan/poo/number Integer)
+        (only-in "../../runtime/recurrent-state/objects.ss" KVPoolType)
+        "./objects.ss")
+(export ParseArtifactValue
+        DiagnosticList
+        TerminalList
+        ModelStepFn
+        DecodeReportType
+        AdversarialBenchmarkAlist
+        ContractDecoderContractsType
+        ContractDecoderScopeType)
+
+(define-type (ParseArtifactValue @ Type.)
+  .element?: (lambda (v) (and (list? v) (assq 'status v) #t)))
+
+(define-type (DiagnosticList @ Type.)
+  .element?: list?)
+
+(define-type (TerminalList @ Type.)
+  .element?: list?)
+
+(define-type (ModelStepFn @ Type.)
+  .element?: procedure?)
+
+(define-type (DecodeReportType @ Type.)
+  .element?: decode-report?)
+
+(define-type (AdversarialBenchmarkAlist @ Type.)
+  .element?: (lambda (v)
+               (and (list? v)
+                    (assq 'kontinuum-accepted? v)
+                    (assq 'waste-reduction-pct v)
+                    #t)))
+
+(define-type ContractDecoderContractsType
+  (.cc (Record plan-step: [Type]
+               plan-budget: [Type])
+       sealed: #t))
+
+(define-type ContractDecoderScopeType
+  (.cc (Record parse-plan-source: [(.cc Function. inputs: [String] outputs: [ParseArtifactValue])]
+               project-plan-poo: [(.cc Function. inputs: [ParseArtifactValue] outputs: [PlanBudgetContract])]
+               validate-plan-poo: [(.cc Function. inputs: [PlanBudgetContract] outputs: [DiagnosticList])]
+               lr-allowed-terminals-for-prefix: [(.cc Function. inputs: [(List String)] outputs: [TerminalList])]
+               decode-with-structural-contract: [(.cc Function. inputs: [KVPoolType ModelStepFn] optional: [Integer] outputs: [DecodeReportType])]
+               baseline-generate-then-retry: [(.cc Function. inputs: [KVPoolType (List (List String))] outputs: [DecodeReportType])]
+               run-adversarial-contract-benchmark: [(.cc Function. inputs: [KVPoolType KVPoolType] outputs: [AdversarialBenchmarkAlist])]
+               contracts: [ContractDecoderContractsType])
+       identity: 'contract-decoder/scope
+       sealed: #t))
