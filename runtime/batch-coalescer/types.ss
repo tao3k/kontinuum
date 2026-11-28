@@ -14,30 +14,33 @@
         BatchCoalescerScopeType)
 
 (defstruct coalesced-batch-report
-  (batch-size
-   tokens-generated
-   mask-compliant?
-   deterministic-gemm-ok?
-   safetensors-roundtrip-ok?
-   live-blocks-after)
+  ((batch-size                : :fixnum)
+   (tokens-generated          : :fixnum)
+   (mask-compliant?           : :boolean)
+   (deterministic-gemm-ok?    : :boolean)
+   (safetensors-roundtrip-ok? : :boolean)
+   (live-blocks-after         : :integer))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#coalesced-batch-report)
 
 (defstruct radix-plas-report
-  (prefix-hit?
-   ttl-protected?
-   evicted-after-expiry
-   plas-speedup-x100
-   live-blocks-after)
+  ((prefix-hit?         : :boolean)
+   (ttl-protected?      : :boolean)
+   (evicted-after-expiry : :integer)
+   (plas-speedup-x100   : :integer)
+   (live-blocks-after   : :integer))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#radix-plas-report)
 
 (defstruct bitset-152k-report
-  (vocab-size
-   iters
-   us-per-step
-   checksum-positive?)
+  ((vocab-size         : :fixnum)
+   (iters              : :fixnum)
+   (us-per-step        : :flonum)
+   (checksum-positive? : :boolean))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#bitset-152k-report)
 
 (define-type (CoalescedBatchReportType @ Type.)

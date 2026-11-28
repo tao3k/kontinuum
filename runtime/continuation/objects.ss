@@ -43,14 +43,15 @@
 ;;; 1. Multi-Prompt Delimited Continuations & Continuation Marks
 ;;; -------------------------------------------------------------------------
 
-(def (make-inference-prompt-tag name)
+(def (make-inference-prompt-tag (name : :symbol))
+  => prompt-tag
   (make-prompt-tag name (list 'prompt-token name)))
 
 (def %default-prompt-tag (make-inference-prompt-tag 'default))
 (def current-prompt-stack (make-parameter '()))
 (def current-mark-stack (make-parameter '()))
 
-(def (call-with-prompt-tag tag thunk handler)
+(def (call-with-prompt-tag (tag : prompt-tag) (thunk : :procedure) (handler : :procedure))
   (let ((saved-stack (current-prompt-stack))
         (saved-marks (current-mark-stack)))
     (call/cc
@@ -63,7 +64,7 @@
             (current-mark-stack (vector-ref top 3))
             ((vector-ref top 1) res)))))))
 
-(def (abort-to-prompt-tag tag payload)
+(def (abort-to-prompt-tag (tag : prompt-tag) payload)
   (let-values (((_prefix frame rest) (split-prompt-stack (current-prompt-stack) tag)))
     (unless frame
       (error "No active continuation prompt for tag" (prompt-tag-name tag)))
@@ -71,7 +72,7 @@
     (current-mark-stack (vector-ref frame 3))
     ((vector-ref frame 1) ((vector-ref frame 2) payload))))
 
-(def (shift-to-prompt-tag tag receiver)
+(def (shift-to-prompt-tag (tag : prompt-tag) (receiver : :procedure))
   (let-values (((prefix frame rest) (split-prompt-stack (current-prompt-stack) tag)))
     (unless frame
       (error "No active continuation prompt for tag" (prompt-tag-name tag)))
@@ -94,18 +95,19 @@
             (current-mark-stack saved-marks)
             (exit-k (handler (receiver delimited-k)))))))))
 
-(def (with-inference-mark key val thunk)
+(def (with-inference-mark (key : :symbol) val (thunk : :procedure))
   (let ((saved (current-mark-stack)))
     (current-mark-stack (cons (cons key val) saved))
     (with-finally (lambda () (current-mark-stack saved)) thunk)))
 
-(def (current-inference-marks key)
+(def (current-inference-marks (key : :symbol))
+  => :list
   (collect-marks-by-key (current-mark-stack) key))
 
-(def (reset-thunk thunk)
+(def (reset-thunk (thunk : :procedure))
   (call-with-prompt-tag %default-prompt-tag thunk values))
 
-(def (shift-proc receiver)
+(def (shift-proc (receiver : :procedure))
   (shift-to-prompt-tag %default-prompt-tag receiver))
 
 (defrules reset ()
@@ -118,26 +120,27 @@
 ;;; 2. Inference Algebraic Effects
 ;;; -------------------------------------------------------------------------
 
-(def (emit-token! candidates)
+(def (emit-token! (candidates : :list))
   (shift k (make-decode-effect candidates k)))
 
-(def (fork-branches! branches)
+(def (fork-branches! (branches : :list))
   (shift k (make-fork-effect branches k)))
 
-(def (suspend-for-tool! tool-name payload eta-ms)
+(def (suspend-for-tool! (tool-name : :string) payload (eta-ms : :integer))
   (shift k (make-suspend-effect tool-name payload eta-ms k)))
 
 (def (backtrack! reason)
   (shift _k (make-backtrack-effect reason)))
 
-(def (run-effect-loop thunk handler)
+(def (run-effect-loop (thunk : :procedure) (handler : :procedure))
   (handler (reset (thunk))))
 
 ;;; -------------------------------------------------------------------------
 ;;; 3. Composable Inference Control Runners (Built on `funcs.ss` Brackets)
 ;;; -------------------------------------------------------------------------
 
-(def (run-mcts-cow-search depth fanout)
+(def (run-mcts-cow-search (depth : :fixnum) (fanout : :fixnum))
+  => mcts-search-report
   (let* ((tag-search (make-inference-prompt-tag 'mcts-search))
          (branches (range-list fanout))
          (expanded 0) (pruned 0) (leaves 0) (peak-phys 0))
@@ -172,7 +175,8 @@
         (make-mcts-search-report expanded pruned leaves logical-blocks peak-phys
                                  (percent-saved logical-blocks peak-phys) zero-leak?)))))
 
-(def (run-semantic-rollback-verification sessions)
+(def (run-semantic-rollback-verification (sessions : :fixnum))
+  => semantic-rollback-report
   (let ((tag-ckpt (make-inference-prompt-tag 'semantic-ckpt))
         (rollbacks 0) (kont-toks 0) (cfg-toks 0))
     (let-values (((_ zero-leak?)
@@ -211,7 +215,8 @@
       (make-semantic-rollback-report sessions rollbacks kont-toks cfg-toks
                                      (percent-saved cfg-toks kont-toks) zero-leak?))))
 
-(def (run-nested-prompt-composition episodes)
+(def (run-nested-prompt-composition (episodes : :fixnum))
+  => nested-control-report
   (let ((tag-budget (make-inference-prompt-tag 'budget-fence))
         (tag-tool (make-inference-prompt-tag 'tool-suspend))
         (completed 0) (aborts 0) (tool-suspends 0)

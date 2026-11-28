@@ -46,16 +46,22 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   and mid-block COW fork/rollback across all 24/36 Transformer layers on Apple
   M2 Pro. The optional =FP16= MPS fast path (=deterministic_gemm = 0=, =B >= 24=)
   trades 0-ULP invariance for peak FP16 GEMM throughput.
-- *POO-Typed Interfaces & Ascent Scheduling*: Prototype contracts
-  (=:clan/poo/type=, sealed =Record= / =Function.= / =ObjectContract.=) enforce
-  module, state-adapter, profile-floor, and extension-manifest invariants at
-  mount and call boundaries, while incremental =:gerbil-ascent= Datalog handles
-  KV tiering/ETA planning, Autellix PLAS fairness, and tile-wave admissibility
-  off the decode hot path.
-- *Native OpenAI HTTP/1.1 + SSE Gateway*: Single compiled binary
-  ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) exposing =/health=, =/v1/models=, =/metrics=,
-  =/v1/completions=, and =/v1/chat/completions= (JSON + token-by-token SSE)
-  with Radix-TTL prefix reuse and GPU 151,936-vocab bitset masking.
+- *Dual-Layer Gerbil v0.19 Typed MOP + POO Architecture ([[file:dev/architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]])*:
+  Gerbil v0.19 compiler-integrated =defstruct ... final: #t=, =using= dotted
+  slot access, =:~ (list-of? ...)= predicate contracts, and statically verified
+  ===>= return types power all hot-path runtime/server structs and all 15
+  Yuanxu object modules, while Gerbil-POO (=:clan/poo/*=, sealed =Record= /
+  =Function.= / =ObjectContract.=) governs open prototype inheritance
+  (=RecurrentState.=, =TileTarget.=), declarative =yuanxu!= mounts, and Band-5
+  monotonic profile floors; incremental =:gerbil-ascent= Datalog handles KV
+  tiering/ETA planning, Autellix PLAS fairness, and tile-wave admissibility.
+- *Native Gerbil v0.19 HTTP/1.1 + SSE + Verified Tool-Plan Gateway*: Single
+  compiled binary ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) built directly on Gerbil v0.19
+  =:std/net/http/server= + =:std/encoding/json= exposing =/health=,
+  =/v1/models=, =/metrics=, =DELETE /v1/sessions=, =/v1/completions=,
+  =/v1/chat/completions=, and =POST /v1/plan/generate= (in-engine SRFI-226
+  clause checkpointing + contextual 151,936-vocab BPE GPU bitset repair +
+  structured =plan_verification= receipts + prefix-extending Radix-TTL reuse).
 - *Model-Checked Execution Invariants*: Quint protocol models and a Lean 4
   refcount conservation lemma under [[file:dev/proofs/README.org][dev/proofs/]] check COW KV refcount
   conservation, nursery cancellation reclamation, and tile-task effect
@@ -93,7 +99,7 @@ local HuggingFace weights (=Qwen/Qwen2.5-0.5B-Instruct= and
 
 | Benchmark / Check | Live Measured Result | Reproducible Command |
 |-------------------+----------------------+----------------------|
-| *M2 Pro 3B =Q4_0= + FP16 KV + COW FlashGQA Suite* | Exp 1 (0-ULP): near-linear prefill *1.28 s* (512, 401 tok/s) / *5.68 s* (2K, 361 tok/s) / *12.55 s* (4K, 326 tok/s, *14.1x* vs baseline), 4K/64 branches in *180 MB* KV (*19.38 s* total, eager OOM at 27 br), 4K COW decodes *2.33x--2.62x faster* than eager at 8--16 br (*+18.1 ms/br* at 4K/8); Exp 2: rollback *462--590 ms* (*4.48x--11.52x* vs external & *2.06x--2.08x* vs warm prefix cache, =restore=0.04 ms=); Exp 3: conc 1/4/8/16 HTTP/SSE *100.0%* completion (47/47, 9/9 cancels, 8/8 timeouts), conc=1 TTFT p50 *336 ms*, conc=4 *921 ms*, =live_cow_slabs=0=, flat *2.92 GB* RSS | =just bench-exp1=, =just bench-exp2=, =just serve= |
+| *M2 Pro 3B =Q4_0= + FP16 KV + COW FlashGQA Suite (Exps 1--4)* | Exp 1 (0-ULP): prefill *1.28 s* (512, 401 tok/s) / *5.68 s* (2K, 361 tok/s) / *12.55 s* (4K, 326 tok/s, *14.1x*), 4K/64 branches in *180 MB* KV (*19.38 s*, eager OOM at 27 br), 4K COW *2.33x--2.62x faster* than eager at 8--16 br; Exp 2 (4-arm measured): warm resume *1,615--1,864 ms* total (*1.24x--1.32x* vs warm prefix cache, *2.94x--8.09x* vs resubmit), rollback *559--621 ms* (*1.74x--1.97x* vs warm prefix cache, =restore=0.04 ms=); Exp 3 (native =:std/net/http/server=): conc 1/4/8/16 *100.0%* completion (47/47, 9/9 cancels, 8/8 timeouts, =live_cow_slabs=0=); Exp 4 (=POST /v1/plan/generate= E2E): 100% accepted strict JSON across =stale_quote= (507/2K) & =budget_overflow=, *1.23x--1.32x* total / *1.62x--1.85x* rollback vs warm prefix retry (*31* vs *141--146* recomputed tok, =779 ms= cold boot, =live_cow_slabs=0=) | =just bench-exp1=, =just bench-exp2=, =just serve= |
 | *=Qwen2.5-0.5B-Instruct= FP16 (494M, 24L)* | =741.5 tok/s= at =B=32= MPS fast path (=1.25x= live local =mlx-lm= =595.3 tok/s=), =95.9 tok/s= =B=1= (=47.4%= BW), 100.0% 24L greedy token parity, =0-ULP B=1==B=16= (=deterministic_gemm=1=) | =just bench-smp-qwen25 8= |
 | *=Qwen2.5-3B-Instruct= =Q4_0= (3.09B, 36L)* | Warm load =<0.9 s=, =50.2 tok/s= =B=1= (=87.1 GB/s = 43.5%= BW), =36L 0-ULP B=1==B=16=#t=, =3.19x--3.41x= GPU MCTS COW (=-72.9%= KV slabs, zero leaks); =0.5B Q4_0= =161.2= (=B=1=) / =376.7 tok/s= (=B=16=) | =just bench-smp-qwen25-q4 8= |
 | *4-Domain Semantic Rollback & GPU Bitset* | Synthetic/harness wasted-token reduction: =plan-dsl -77%=, PostgreSQL =-82%=, JSON Schema+ =-74%=, TypeScript AST =-86%= (zero KV leaks); live Metal GPU 151,936-vocab bitset + argmax in =9.24--10.80 us/seq= | =just test= |
@@ -181,7 +187,9 @@ just build-cuda sm_90
 * Architecture Records, Evidence Reports & Protocol Models
 
 - [[file:project.sysml][SysML v2 System Architecture Model (project.sysml)]]
-- [[file:dev/evidence/m2-3b-competitive-evaluation.org][Evidence Report — M2 Pro 3B Q4_0 Competitive Evaluation (Experiments 1--3: Branching Ceiling, Decomposed Rollback & Dynamic HTTP/SSE Stress)]]
+- [[file:dev/evidence/m2-3b-competitive-evaluation.org][Evidence Report — M2 Pro 3B Q4_0 Competitive Evaluation (Experiments 1--4: Branching Ceiling, 4-Arm Rollback, HTTP/SSE Stress & Verified Tool-Plan E2E)]]
+- [[file:dev/architecture/adr-0004-distributed-ensemble-concurrency-roadmap.org][ADR 0004 — Multi-Node Distributed Serving, Disaggregated Prefill/Decode & Cross-Node KV Routing via Gerbil v0.19 Ensemble Hosts (TODO Post PR #1502)]]
+- [[file:dev/architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR 0005 — Dual-Layer MOP & Contract Standard: Gerbil v0.19 Typed Contracts/Structs + Gerbil-POO Prototype Architecture]]
 - [[file:dev/proofs/README.org][Model-Checked Execution Invariants & Code Mapping (Quint & Lean 4)]]
 - [[file:dev/evidence/mvp2-q4-3b-million-smp-gateway-report.org][Evidence Report — MVP-2A..2D & Hardware-Adaptive True-SMP (Real 3.09B Q4_0, 4-Domain Rollback, HTTP/SSE, CUDA VMM & Upstream SMP Scaling Audit)]]
 - [[file:dev/evidence/mvp1-real-qwen25-metal-report.org][Evidence Report — MVP-1 Real HuggingFace Qwen2.5-0.5B-Instruct FP16 on M2 Pro Metal GPU vs. Live Apple MLX]]

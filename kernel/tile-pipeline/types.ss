@@ -21,63 +21,68 @@
         TilePipelineScopeType)
 
 (defstruct tile-task-node
-  (id
-   name
-   kernel-op
-   device
-   tile-m
-   tile-n
-   effect-kind
-   after-ids
-   cost-us)
+  ((id          :  :fixnum)
+   (name        :  :symbol)
+   (kernel-op   :  :symbol)
+   (device      :  :symbol)
+   (tile-m      :  :fixnum)
+   (tile-n      :  :fixnum)
+   (effect-kind :  :symbol)
+   (after-ids   :~ (list-of? fixnum?) :- :list)
+   (cost-us     :  :fixnum))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#tile-task-node)
 
 (defstruct tile-pipeline-ir
-  (name
-   tasks)
+  ((name  :  :symbol)
+   (tasks :~ (list-of? tile-task-node?) :- :list))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#tile-pipeline-ir)
 
 (defstruct tile-pipeline-analysis
-  (acyclic?
-   wave-count
-   waves
-   overlap-pairs
-   illegal-replays-blocked
-   sequential-cost-us
-   overlapped-cost-us)
+  ((acyclic?                : :boolean)
+   (wave-count              : :fixnum)
+   (waves                   : :list)
+   (overlap-pairs           : :list)
+   (illegal-replays-blocked : :list)
+   (sequential-cost-us      : :integer)
+   (overlapped-cost-us      : :integer))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#tile-pipeline-analysis)
 
 (defstruct tile-pipeline-comparison-report
-  (targets-lowered-count
-   acyclic?
-   overlap-pairs-count
-   illegal-replays-blocked
-   sequential-cost-us
-   overlapped-cost-us
-   baseline-c11-us
-   unified-c11-us
-   measured-speedup-x100
-   tokens-executed
-   mask-compliant?
-   zero-leak?)
+  ((targets-lowered-count   : :fixnum)
+   (acyclic?                : :boolean)
+   (overlap-pairs-count     : :fixnum)
+   (illegal-replays-blocked : :fixnum)
+   (sequential-cost-us      : :integer)
+   (overlapped-cost-us      : :integer)
+   (baseline-c11-us         : :integer)
+   (unified-c11-us          : :integer)
+   (measured-speedup-x100   : :integer)
+   (tokens-executed         : :fixnum)
+   (mask-compliant?         : :boolean)
+   (zero-leak?              : :boolean))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#tile-pipeline-comparison-report)
 
 (defstruct metal-tile-execution-report
-  (metal-available?
-   device-name
-   zero-copy-arena?
-   metal-0ulp-rmsnorm?
-   metal-0ulp-gemm?
-   metal-fast-us
-   metal-0ulp-us
-   tokens-executed
-   mask-compliant?
-   zero-leak?)
+  ((metal-available?    : :boolean)
+   (device-name         : :string)
+   (zero-copy-arena?    : :boolean)
+   (metal-0ulp-rmsnorm? : :boolean)
+   (metal-0ulp-gemm?    : :boolean)
+   (metal-fast-us       : :integer)
+   (metal-0ulp-us       : :integer)
+   (tokens-executed     : :fixnum)
+   (mask-compliant?     : :boolean)
+   (zero-leak?          : :boolean))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#metal-tile-execution-report)
 
 (define-type TileDeviceSymbol

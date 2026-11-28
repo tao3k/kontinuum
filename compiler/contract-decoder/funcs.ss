@@ -23,46 +23,54 @@
         validate-typescript-dependent-contract
         run-dependent-typescript-rollback-benchmark)
 
-(def (list-every pred xs)
-  (or (null? xs) (and (pred (car xs)) (list-every pred (cdr xs)))))
+(def (list-every (pred : :procedure) (xs : :list))
+  => :boolean
+  (or (null? xs) (and (:- (and (pred (car xs)) #t) :boolean) (list-every pred (cdr xs)))))
 
-(def (list-any pred xs)
-  (and (pair? xs) (or (pred (car xs)) (list-any pred (cdr xs)))))
+(def (list-any (pred : :procedure) (xs : :list))
+  => :boolean
+  (and (pair? xs) (or (:- (and (pred (car xs)) #t) :boolean) (list-any pred (cdr xs)))))
 
-(def (list-last xs)
+(def (list-last (xs : :pair))
   (if (null? (cdr xs)) (car xs) (list-last (cdr xs))))
 
-(def (list-drop-right xs n)
-  (let loop ((rest (reverse xs)) (k n))
-    (if (or (<= k 0) (null? rest))
-      (reverse rest)
-      (loop (cdr rest) (- k 1)))))
+(def (list-drop-right (xs : :list) (n : :fixnum))
+  => :list
+  (let loop ((rest (reverse xs) :- :list) (k n :- :fixnum))
+    => :list
+    (if (or (fx<= k 0) (null? rest))
+      (:- (reverse rest) :list)
+      (loop (cdr rest) (fx- k 1)))))
 
-(def (list-dedup-strings xs)
-  (let loop ((rest xs) (seen '()))
+(def (list-dedup-strings (xs :~ (list-of? string?) :- :list))
+  => :list
+  (let loop ((rest xs :- :list) (seen '() :- :list))
+    => :list
     (if (null? rest)
-      (reverse seen)
+      (:- (reverse seen) :list)
       (loop (cdr rest)
             (if (member (car rest) seen) seen (cons (car rest) seen))))))
 
-(def (join-space xs)
+(def (join-space (xs :~ (list-of? string?) :- :list))
+  => :string
   (if (null? xs)
     ""
-    (let loop ((rest (cdr xs)) (acc (car xs)))
+    (let loop ((rest (cdr xs) :- :list) (acc (car xs) :- :string))
+      => :string
       (if (null? rest)
         acc
         (loop (cdr rest) (string-append acc " " (car rest)))))))
 
 ;;; -------------------------------------------------------------------------
-;;; Dependent Cross-Clause SQL Schema Contract (Beyond Static CFG/XGrammar):
-;;;   Schema: ((table-name . (col1 col2 ...)) ...)
-;;;   Query:  (table-name selected-cols where-col limit-num max-limit)
-;;;   Enforces:
-;;;     1. `table-name` exists in declared schema catalog
-;;;     2. Every column in `selected-cols` and `where-col` belongs to THAT table
-;;;     3. `limit-num` is positive and `<= max-limit`
+;;; Dependent Cross-Clause SQL Schema Contract (Beyond Static CFG/XGrammar)
 ;;; -------------------------------------------------------------------------
-(def (validate-sql-dependent-contract catalog table-name selected-cols where-col limit-num max-limit)
+(def (validate-sql-dependent-contract (catalog : :list)
+                                      (table-name : :string)
+                                      (selected-cols :~ (list-of? string?) :- :list)
+                                      (where-col :? :string)
+                                      limit-num
+                                      (max-limit : :integer))
+  => :list
   (let ((entry (assoc table-name catalog)))
     (if (not entry)
       (list `(unknown-table . ,table-name))
@@ -75,15 +83,10 @@
           (set! issues (cons `(unknown-where-column . ,where-col) issues)))
         (when (or (not (exact-integer? limit-num)) (<= limit-num 0) (> limit-num max-limit))
           (set! issues (cons `(limit-exceeded (limit . ,limit-num) (max . ,max-limit)) issues)))
-        (reverse issues)))))
+        (:- (reverse issues) :list)))))
 
-;;; Delimited-continuation clause-level rollback for a dependent SQL query vs.
-;;; CFG-only full-query post-hoc retry:
-;;;   Valid SELECT + FROM prefix (12 tokens) -> WHERE clause references column
-;;;   from wrong table (4 tokens) -> LIMIT clause exceeds tenant row cap (3 tokens).
-;;;   Kontinuum rolls back ONLY the violating clause via `reset`/`backtrack!`
-;;;   + COW KV fork; CFG-only engine discards all prior valid clauses!
-(def (run-dependent-sql-rollback-benchmark pool)
+(def (run-dependent-sql-rollback-benchmark (pool : kv-pool))
+  => :list
   (let* ((catalog '(("orders" . ("order_id" "customer_id" "amount_usd" "created_at"))
                     ("users"  . ("user_id" "email" "tier"))))
          (max-limit 100)
@@ -176,7 +179,11 @@
 ;;;     2. `sum(items[].subtotal_cents) == declared_total_cents` (conservation)
 ;;;     3. `start_epoch < end_epoch` (cross-field temporal ordering)
 ;;; -------------------------------------------------------------------------
-(def (validate-json-plus-dependent-contract items declared-total start-epoch end-epoch)
+(def (validate-json-plus-dependent-contract (items : :list)
+                                            (declared-total : :integer)
+                                            (start-epoch : :integer)
+                                            (end-epoch : :integer))
+  => :list
   (let* ((skus (map car items))
          (unique-skus (list-dedup-strings skus))
          (actual-total (foldl (lambda (it acc) (+ acc (cdr it))) 0 items))
@@ -187,9 +194,10 @@
       (set! issues (cons `(total-mismatch (actual . ,actual-total) (declared . ,declared-total)) issues)))
     (when (not (< start-epoch end-epoch))
       (set! issues (cons `(invalid-window (start . ,start-epoch) (end . ,end-epoch)) issues)))
-    (reverse issues)))
+    (:- (reverse issues) :list)))
 
-(def (run-dependent-json-plus-rollback-benchmark pool)
+(def (run-dependent-json-plus-rollback-benchmark (pool : kv-pool))
+  => :list
   (let* ((prefix-toks '("{" "\"invoice_id\"" ":" "\"inv-42\"" ","
                         "\"items\"" ":" "["
                         "{" "\"sku\"" ":" "\"gpu-h100\"" "," "\"subtotal_cents\"" ":" "12000" "}" ","))
@@ -278,7 +286,13 @@
 ;;;     2. `const` bindings cannot be reassigned
 ;;;     3. `return` expression type matches declared function return type
 ;;; -------------------------------------------------------------------------
-(def (validate-typescript-dependent-contract symtab const-names expected-ret stmt-kind target-ident expr-type)
+(def (validate-typescript-dependent-contract (symtab : :list)
+                                             (const-names :~ (list-of? string?) :- :list)
+                                             (expected-ret : :symbol)
+                                             (stmt-kind : :symbol)
+                                             (target-ident : :string)
+                                             (expr-type : :symbol))
+  => :list
   (let ((issues '()))
     (cond
      ((eq? stmt-kind 'assign)
@@ -291,9 +305,10 @@
         (set! issues (cons `(undeclared-identifier . ,target-ident) issues)))
       (unless (eq? expr-type expected-ret)
         (set! issues (cons `(return-type-mismatch (got . ,expr-type) (expected . ,expected-ret)) issues)))))
-    (reverse issues)))
+    (:- (reverse issues) :list)))
 
-(def (run-dependent-typescript-rollback-benchmark pool)
+(def (run-dependent-typescript-rollback-benchmark (pool : kv-pool))
+  => :list
   (let* ((symtab '(("orderId" . string) ("amountCents" . number) ("summary" . OrderSummary)))
          (const-names '("orderId" "amountCents"))
          (prefix-toks '("export" "async" "function" "summarizeOrder" "(" "orderId" ":" "string" ","

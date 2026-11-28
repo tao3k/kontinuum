@@ -17,32 +17,35 @@
         GraphIrScopeType)
 
 (defstruct ir-node
-  (id
-   dialect
-   op-name
-   inputs
-   outputs
-   sensitive-dims
-   compiled-plan
-   version)
+  ((id             :  :fixnum)
+   (dialect        :  :symbol)
+   (op-name        :  :symbol)
+   (inputs         :  :list)
+   (outputs        :  :list)
+   (sensitive-dims :~ (list-of? symbol?) :- :list)
+   (compiled-plan  :? :list)
+   (version        :- :fixnum))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#ir-node)
 
 (defstruct compute-graph
-  (nodes
-   env
-   generation
-   rebuild-count)
+  ((nodes         :~ (list-of? ir-node?) :- :list)
+   (env           :- :list)
+   (generation    :- :fixnum)
+   (rebuild-count :- :fixnum))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#compute-graph)
 
 (defstruct graph-repair-report
-  (total-nodes
-   dirty-nodes
-   preserved-nodes
-   reused-ratio-pct
-   equivalent-to-cold?)
+  ((total-nodes         : :fixnum)
+   (dirty-nodes         : :fixnum)
+   (preserved-nodes     : :fixnum)
+   (reused-ratio-pct    : :integer)
+   (equivalent-to-cold? : :boolean))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#graph-repair-report)
 
 (define-type IrDialectSymbol

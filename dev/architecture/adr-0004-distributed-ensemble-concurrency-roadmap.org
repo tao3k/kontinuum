@@ -1,0 +1,174 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0004 — Multi-Node Distributed Serving, Disaggregated Prefill/Decode & Cross-Node KV Routing via Gerbil v0.19 Ensemble Hosts
+#+OPTIONS: toc:2
+
+* Status & Upstream Dependency
+
+- *Status*: *Planned / Roadmap TODO* (Architecture Frozen; Implementation Gated on Upstream PR Merge)
+- *Upstream Dependency*:
+  - =mighty-gerbils/gerbil= *PR #1502* ([[https://git.cons.io/mighty-gerbils/gerbil/pulls/1502][=v0.19 ensemble hosts=]], targeting =v0.19-staging=, built atop =#1493= ensemble network).
+  - Upstream true-SMP Gambit/Gerbil runtime refinement track (=gerbil-smp=, co-designed with upstream maintainer =vyzo=).
+- *Immediate Single-Node Baseline (Already Shipped)*:
+  - Single-node serving uses Gerbil v0.19 native =:std/net/http/server= + =:std/encoding/json= + =:std/actor= (zero-hop =FiberReplyPeer=, =:std/actor/nursery=) + =:std/sync/fiber= + SRFI-226 delimited continuations ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]).
+
+* Context: Current Local =std/ensemble= Capability Audit
+
+Auditing our local =gerbil-smp= toolchain worktree (=008972c8e=) clarifies why
+single-node concurrency is already complete while multi-node cluster serving
+must wait cleanly for PR #1502 rather than building a throwaway custom layer:
+
+| Layer | Status in Local =gerbil-smp= (=008972c8e=) | Needed for Single-Node? | Needed for Multi-Node Cluster? |
+|-------+--------------------------------------------+-------------------------+--------------------------------|
+| Intra-node SMP concurrency (=:std/actor=, =nursery=, =:std/sync/fiber=, lock-free =:std/sync/channel=, SRFI-226) | *Shipped & SMP-hardened* | *Yes (active now)* | Yes (per-node worker runtime) |
+| Native HTTP/1.1 + SSE + JSON (=:std/net/http/server=, =:std/encoding/json=) | *Shipped & active in =kontinuum-serve=* | *Yes (active now)* | Yes (edge API gateway) |
+| Ensemble crypto & framed network transport (=:std/ensemble/keystore=, =network=, =ucan=) | *Shipped* (TLS, DID/UCAN auth, framed streams, renewal) | No (unnecessary serialization hop) | *Yes (transport base)* |
+| Ensemble *Host, Server, Client, Supervisor, Resolver, Loader, Cap, Inspect, Logger, FS, Exec, v0.19 =gxensemble=* | *Pending upstream PR #1502* (=v0.19-staging=; legacy v0.18 =actor-v18/ensemble*= deprecated) | No | *Yes (cluster control plane)* |
+
+*Architectural Decision*:
+1. Do *not* build an ad-hoc custom host/supervisor/resolver layer directly over
+   =:std/ensemble/network= while PR #1502 is actively landing in =v0.19-staging=.
+2. Keep single-node Kontinuum on intra-process zero-serialization primitives
+   (=:std/net/http/server= + =:std/actor= + =:std/sync/fiber= + SRFI-226) so
+   single-host latency has zero network/UCAN overhead.
+3. Adopt Gerbil v0.19 =std/ensemble= Hosts as Kontinuum's *first-class multi-node
+   distributed control plane* immediately once PR #1502 merges into
+   =v0.19-staging= and rebases cleanly into =gerbil-smp=.
+
+* Target Multi-Node Architecture (Post PR #1502)
+
+#+begin_src text
+                   OpenAI HTTP/1.1 + SSE / Tool-Plan Clients
+                                       |
+                                       v
+  +-------------------------------------------------------------------------+
+  |  Kontinuum Edge Gateway (Ensemble Client + :std/net/http/server)        |
+  |  - Ascent Prefix-Affinity Router + Ensemble Resolver (SQLite + gossip)  |
+  |  - UCAN Capability Auth + Distributed Request Cancellation & Deadlines  |
+  +-------------------+-----------------------------------+-----------------+
+                      | (Authenticated Ensemble Streams)  |
+         +------------+------------+         +------------+------------+
+         v                         v         v                         v
+  +-----------------------------+     +-------------------------------------+
+  | Prefill Pool (Ensemble Host)|     | Decode & Branch Pool (Ensemble Host)|
+  | - Chunked 0-ULP FlashPrefill| ==> | - Split-8 COW-Coalesced FlashGQA    |
+  | - Radix-TTL Prompt Indexing | KV  | - SRFI-226 Clause Checkpoints       |
+  | - Supervised Worker Nursery |xfer | - Contextual 152k GPU Bitset Repair |
+  +-----------------------------+     +-------------------------------------+
+                      ^                                   ^
+                      +---------------+-------------------+
+                                      |
+  +-------------------------------------------------------------------------+
+  |  Cluster Control Plane (v0.19 gxensemble + PR #1502 System Services)    |
+  |  - Supervisor: dependency-ordered startup, graceful drain, binary swap  |
+  |  - Loader: verified hot-reload of POO plan contracts & Ascent policies  |
+  |  - Inspect & Logger: live KV slab telemetry, actor/stream inventories   |
+  +-------------------------------------------------------------------------+
+#+end_src
+
+** 1. Disaggregated Prefill / Decode Concurrency Pools
+
+- *Problem observed in single-node Experiment 3* ([[file:../evidence/m2-3b-competitive-evaluation.org][M2 Pro 3B Evaluation]]):
+  at high concurrency (=conc=16=), serialized 64-token prefill chunks compete
+  with decode waves on the same GPU queue, pushing TTFT p50 from =336 ms=
+  (=conc=1=) to =8.48 s= (=conc=16=).
+- *Ensemble solution*: split =kontinuum-serve= into supervised =prefill-host=
+  and =decode-host= Ensemble services under PR #1502's =Server= / =Supervisor=.
+  - Prefill Hosts compute chunked causal 0-ULP prompt KV slabs and stream
+    page-aligned FP16 KV blocks (or shared RDMA / NVLink / Thunderbolt DMA
+    descriptors) over authenticated =std/ensemble/network= application streams
+    to the assigned Decode Host.
+  - Decode Hosts focus exclusively on low-latency Split-8 COW-Coalesced
+    FlashGQA branching waves and sub-millisecond SRFI-226 clause rollback
+    without prefill stalls.
+
+** 2. Cross-Node Radix-TTL Prefix & Continuation-Checkpoint KV Routing
+
+- Combine Kontinuum's incremental =:gerbil-ascent= Datalog scheduler with
+  PR #1502's =Resolver= (SQLite address book + publisher with jittered refresh
+  and expiry):
+  - Each Decode/Prefill Host publishes compact prefix-hash digests (matching
+    =kont_radix_t= prompt/clause hashes) and live arena pressure
+    (=live_cow_slabs=, queue depth, active branches).
+  - Follow-up multi-turn requests, tool-call resumes, and branching sub-agents
+    carrying =session_id= or matching prompt hashes route deterministically to
+    the host holding warm COW KV slabs (preserving multi-turn Radix-TTL hits
+    across a multi-node cluster).
+  - If a target host expires a TTL pin or fails health checks, the router
+    transparently falls back to a healthy peer with zero leaked remote slabs.
+
+** 3. Supervised Service Lifecycle, Graceful Drain & Hot Module Reload
+
+- *Dependency-ordered supervision (PR #1502 =Server= & =Supervisor=)*:
+  start =Logger= -> =Arena/GPU Substrate= -> =Scheduler Actor= -> =HTTP/Ensemble
+  Gateway=, and shut down in strict reverse order so every in-flight SSE stream
+  drains or cancels cleanly and verifies =live_cow_slabs == 0= before process
+  exit or replacement-executable restart.
+- *Hot-loading POO contracts & Ascent policies (PR #1502 =Loader=)*:
+  upload and reload new verified tool-plan contract modules ([[file:../../bin/lib/plan-repair.ss][plan-repair.ss]]),
+  LR grammar validators, or Ascent tiering rules across running inference nodes
+  without dropping warm KV arenas or restarting model weights—gated by PR #1502's
+  runtime-version and native-architecture verification plus Kontinuum's POO
+  interface contracts.
+- *Unified observability (PR #1502 =Inspect=, =Logger=, =Cap=)*:
+  expose live COW slab counts, active continuations, repair receipts, and
+  registered actor/stream inventories over UCAN capability-scoped admin clients
+  (=with-client= / =gxensemble=) rather than unauthenticated debug ports.
+
+** 4. Joint True-SMP Runtime Co-Design Track (with Upstream =vyzo=)
+
+Building distributed Ensemble concurrency on top of true-SMP Gambit/Gerbil
+exposes concrete runtime optimization targets to co-develop upstream:
+
+1. *Ensemble Host <-> SMP Worker Scheduling*: ensure PR #1502 Host envelope
+   routing, UCAN signature verification, and framed stream I/O scale linearly
+   across SMP P-cores without contending on global actor-table or GC safepoint
+   locks while GPU dispatch fibers run concurrently.
+2. *Zero-Copy =u8vector= / Off-Heap Slab Streaming*: minimize heap copying when
+   streaming page-aligned FP16 KV slabs (=576 KB/block=) across
+   =std/ensemble/network= framed streams, avoiding Gambit GC pressure during
+   disaggregated Prefill -> Decode handoffs.
+3. *Deterministic Cancellation & Backpressure*: propagate client SSE disconnects
+   and per-request deadlines end-to-end across Ensemble actor streams into
+   remote Decode Host nurseries so cancelled requests release remote COW slabs
+   within one decode step.
+4. *Topology-Aware Core Pinning*: combine Kontinuum's C11 hardware topology
+   probe (=c-kont-hw-pcore-count=, =c-kont-hw-ecore-count=) with SMP runtime
+   scheduler hints so Ensemble networking/logging runs on efficiency cores while
+   critical GPU/SRFI-226 dispatch stays jitter-free on performance cores.
+
+* Formal Safety & Non-Regression Invariants (Required Gates)
+
+Before promoting multi-node Ensemble mode from experimental to default:
+
+1. *Distributed Quint Protocol Model*: extend
+   [[file:../proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt][continuation_kv_lifecycle.qnt]] with cross-node lease expiration, network
+   partition cancellation, and KV transfer ownership handoff, verifying
+   =live_cow_slabs == 0= after every partition recovery and node drain.
+2. *Bit-Exact 0-ULP Parity Across Disaggregation*: disaggregated Prefill Host
+   -> KV stream -> Decode Host must produce identical =fnv64= logits hashes
+   (=memcmp == 0=) compared to single-node chunked execution under
+   =deterministic_gemm = 1=.
+3. *Zero Single-Node Latency Regression*: single-node =kontinuum-serve= must
+   retain direct intra-process actor/fiber dispatch without paying Ensemble
+   serialization or TLS overhead on loopback.
+
+* Phased Implementation TODO Checklist
+
+- [ ] *TODO D0 (Upstream Sync)*: Track =mighty-gerbils/gerbil#1502= merge into
+  =v0.19-staging=, rebase =gerbil-smp= cleanly, and validate =std/ensemble= Host
+  tests under multi-core SMP (=gxtest= parallel isolated runs + =-:p8=).
+- [ ] *TODO D1 (Supervised Single-Host Ensemble Node)*: Wrap =kontinuum-serve=
+  as a supervised PR #1502 =Server= service with persistent identity, UCAN-scoped
+  =Inspect=/=Logger= telemetry (=live_cow_slabs=, =plan_repairs=), and graceful
+  reverse-order shutdown draining all COW slabs to zero.
+- [ ] *TODO D2 (Multi-Node Prefix-Aware Router & Hot Contract Loader)*: Add an
+  Ensemble Gateway + =Resolver= + Ascent prefix-affinity router distributing
+  requests across multiple =kontinuum-serve= nodes, plus hot-reloading of POO
+  tool-plan contracts via PR #1502 =Loader=.
+- [ ] *TODO D3 (Disaggregated Prefill/Decode & Distributed Chaos Verification)*:
+  Implement authenticated KV slab streaming between Prefill and Decode Ensemble
+  Hosts, verify 0-ULP cross-node logits parity, add distributed Quint invariants,
+  and run multi-node cancellation/timeout/failover stress tests.

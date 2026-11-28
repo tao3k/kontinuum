@@ -96,11 +96,12 @@
   batch-invariant?: #t)
 
 (def (tile-task-valid? task)
-  (element? TileTaskContract task))
+  => :boolean
+  (:- (element? TileTaskContract task) :boolean))
 
 ;;; Use Gerbil-Ascent Datalog to synthesize transitive SM dependency barriers,
 ;;; detect illegal dependency cycles, and assign wave execution order.
-(def (synthesize-megakernel-schedule tasks)
+(def (synthesize-megakernel-schedule (tasks :~ (list-of? tile-task-valid?) :- :list))
   (let* ((task-rows (map (lambda (t) (list (.@ t task-id))) tasks))
          (root-rows
           (let loop ((rest tasks) (acc '()))

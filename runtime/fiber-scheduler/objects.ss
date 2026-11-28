@@ -21,33 +21,49 @@
         run-fiber-actor-tool-rpc)
 
 (def (fiber-backend-symbol)
+  => :symbol
   'cooperative-portable)
 
 ;;; Portable structured nursery mimicking :std/sync/fiber `with-nursery`
 ;;; semantics with cooperative cancellation and guaranteed `dynamic-wind`
 ;;; cleanup of off-heap C11 COW KV slabs.
-(defstruct %portable-nursery (cancelled? tasks) transparent: #t)
+(defstruct %portable-nursery
+  ((cancelled? :- :boolean)
+   (tasks      :- :list))
+  transparent: #t
+  final: #t)
 
 (def (make-portable-nursery)
+  => %portable-nursery
   (make-%portable-nursery #f '()))
 
-(def (portable-nursery-cancel! n)
-  (%portable-nursery-cancelled?-set! n #t))
+(def (portable-nursery-cancel! (n : %portable-nursery))
+  => :void
+  (using (pn n :- %portable-nursery)
+    (set! pn.cancelled? #t)))
 
-(def (portable-nursery-cancelled? n)
-  (%portable-nursery-cancelled? n))
+(def (portable-nursery-cancelled? (n : %portable-nursery))
+  => :boolean
+  (using (pn n :- %portable-nursery)
+    pn.cancelled?))
 
-(def (portable-nursery-spawn! n thunk)
-  (%portable-nursery-tasks-set! n (cons thunk (%portable-nursery-tasks n))))
+(def (portable-nursery-spawn! (n : %portable-nursery) (thunk : :procedure))
+  => :void
+  (using (pn n :- %portable-nursery)
+    (set! pn.tasks (cons thunk pn.tasks))))
 
-(def (run-portable-nursery proc)
+(def (run-portable-nursery (proc : :procedure))
+  => :void
   (let ((n (make-portable-nursery)))
     (proc n)
-    (for-each (lambda (task) (task))
-              (reverse (%portable-nursery-tasks n)))))
+    (using (pn n :- %portable-nursery)
+      (for-each (lambda ((task :- :procedure)) (task))
+                (reverse pn.tasks)))
+    (void)))
 
 ;;; Scenario 1: Structured Nursery Cooperative Cancellation + Zero-Leak C11 COW KV Slabs.
-(def (run-nursery-cow-cancellation-scenario (num-fibers 64) (cancel-at 20))
+(def (run-nursery-cow-cancellation-scenario (num-fibers : :fixnum := 64) (cancel-at : :fixnum := 20))
+  => fiber-nursery-report
   (let* ((arena (c-kont-arena-create (+ (* num-fibers 2) 16) 4096))
          (root (c-kont-seq-create arena 16))
          (completed 0)
@@ -94,7 +110,8 @@
         (= live-after 0)))))
 
 ;;; Scenario 2: Multi-Branch COW Prefix-Shared Transformer Decode with Grammar Bitmasking.
-(def (run-fiber-cow-decode-batch (num-branches 8) (decode-steps 4))
+(def (run-fiber-cow-decode-batch (num-branches : :fixnum := 8) (decode-steps : :fixnum := 4))
+  => fiber-decode-batch-report
   (let* ((tokens-per-block 4)
          (model (c-kont-model-create 2 64 4 2 128 64 tokens-per-block 1337))
          (kv-bytes (c-kont-model-kv-block-bytes model))
@@ -150,7 +167,8 @@
           live-after)))))
 
 ;;; Scenario 3: Structured Fiber <-> Actor Tool-Call RPC with Continuation Context Propagation.
-(def (run-fiber-actor-tool-rpc (num-calls 32))
+(def (run-fiber-actor-tool-rpc (num-calls : :fixnum := 32))
+  => fiber-actor-rpc-report
   (let ((completed 0)
         (ctx-ok? #t))
     (run-portable-nursery

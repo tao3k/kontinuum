@@ -75,48 +75,53 @@
                 ((nixl-rdma-copy)           'cuda.nixl-rdma-one-sided)
                 (else                       'cuda.mlir-gpu-launch))))
 
-(def (resolve-target-prototype target-sym)
+(def (resolve-target-prototype (target-sym : :symbol))
   (case target-sym
     ((apple-amx)   AppleAmxTarget.)
     ((apple-metal) AppleMetalTarget.)
     ((cuda-sm90)   CudaSm90Target.)
     (else          BaseTileTarget.)))
 
-(def (lower-pipeline-for-target pipe target-sym)
-  (let ((lower-fn (.@ (resolve-target-prototype target-sym) lower-op)))
-    (map (lambda (t) (lower-fn (tile-task-node-kernel-op t)))
-         (tile-pipeline-ir-tasks pipe))))
+(def (lower-pipeline-for-target (pipe : tile-pipeline-ir) (target-sym : :symbol))
+  => :list
+  (using (p pipe :- tile-pipeline-ir)
+    (let ((lower-fn (.@ (resolve-target-prototype target-sym) lower-op)))
+      (:- (map (lambda ((t :- tile-task-node)) (lower-fn t.kernel-op)) p.tasks) :list))))
 
 ;;; Gerbil-Ascent Unified Cross-Device Schedule, Overlap & Effect-Linearity Verifier.
-(def (analyze-tile-pipeline pipe replay-attempt-ids)
-  (let* ((tasks (tile-pipeline-ir-tasks pipe))
-         (prog
-          (relational-program
-           (relation task_info (tid dev eff) (task-rows-of tasks))
-           (relation dep_edge (src dst) (edge-rows-of tasks))
-           (relation replay_attempt (tid) (map list replay-attempt-ids))
-           (relation trans_dep (a b))
-           (relation cycle_node (n))
-           (relation ordered_pair (a b))
-           (relation illegal_replay (tid))
-           (rule (trans_dep ?a ?b) (dep_edge ?a ?b))
-           (rule (trans_dep ?a ?c) (trans_dep ?a ?b) (dep_edge ?b ?c))
-           (rule (cycle_node ?n) (trans_dep ?n ?n))
-           (rule (ordered_pair ?a ?b) (trans_dep ?a ?b))
-           (rule (ordered_pair ?a ?b) (trans_dep ?b ?a))
-           (rule (illegal_replay ?tid) (replay_attempt ?tid) (task_info ?tid ?dev 1))
-           (limits 256 1024 4096)))
-         (res (relational-program-session-run (relational-open-program-session prog)))
-         (cycles (relational-program-query res 'cycle_node))
-         (ordered (relational-program-query res 'ordered_pair))
-         (illegal (map car (relational-program-query res 'illegal_replay)))
-         (overlaps (discover-overlap-pairs tasks ordered)))
-    (let-values (((wave-count waves seq-cost ovl-cost) (compute-wave-schedule tasks)))
-      (make-tile-pipeline-analysis
-        (null? cycles) wave-count waves overlaps illegal seq-cost ovl-cost))))
+(def (analyze-tile-pipeline (pipe : tile-pipeline-ir)
+                            (replay-attempt-ids :~ (list-of? integer?) :- :list))
+  => tile-pipeline-analysis
+  (using (p pipe :- tile-pipeline-ir)
+    (let* ((tasks p.tasks)
+           (prog
+            (relational-program
+             (relation task_info (tid dev eff) (task-rows-of tasks))
+             (relation dep_edge (src dst) (edge-rows-of tasks))
+             (relation replay_attempt (tid) (map list replay-attempt-ids))
+             (relation trans_dep (a b))
+             (relation cycle_node (n))
+             (relation ordered_pair (a b))
+             (relation illegal_replay (tid))
+             (rule (trans_dep ?a ?b) (dep_edge ?a ?b))
+             (rule (trans_dep ?a ?c) (trans_dep ?a ?b) (dep_edge ?b ?c))
+             (rule (cycle_node ?n) (trans_dep ?n ?n))
+             (rule (ordered_pair ?a ?b) (trans_dep ?a ?b))
+             (rule (ordered_pair ?a ?b) (trans_dep ?b ?a))
+             (rule (illegal_replay ?tid) (replay_attempt ?tid) (task_info ?tid ?dev 1))
+             (limits 256 1024 4096)))
+           (res (relational-program-session-run (relational-open-program-session prog)))
+           (cycles (relational-program-query res 'cycle_node))
+           (ordered (relational-program-query res 'ordered_pair))
+           (illegal (map car (relational-program-query res 'illegal_replay)))
+           (overlaps (discover-overlap-pairs tasks ordered)))
+      (let-values (((wave-count waves seq-cost ovl-cost) (compute-wave-schedule tasks)))
+        (make-tile-pipeline-analysis
+          (null? cycles) wave-count waves overlaps illegal seq-cost ovl-cost)))))
 
 ;;; Quantitative Side-by-Side Comparison (Uncoalesced vs Coalesced AMX Tile Pipeline).
-(def (run-tile-pipeline-comparison (batch-size 32) (decode-steps 6))
+(def (run-tile-pipeline-comparison (batch-size : :fixnum := 32) (decode-steps : :fixnum := 6))
+  => tile-pipeline-comparison-report
   (let* ((pipe (make-canonical-decode-pipeline))
          (amx-ops   (lower-pipeline-for-target pipe 'apple-amx))
          (metal-ops (lower-pipeline-for-target pipe 'apple-metal))
@@ -211,7 +216,8 @@
 
 ;;; Live AppleMetalTarget. execution over zero-copy Unified-Memory C11 COW KV slabs
 ;;; verifying both fast MPS GEMM (`det=0`) and 0-ULP fixed-K-tile GPU GEMM (`det=1`).
-(def (run-metal-tile-pipeline-execution (batch-size 32) (decode-steps 4))
+(def (run-metal-tile-pipeline-execution (batch-size : :fixnum := 32) (decode-steps : :fixnum := 4))
+  => metal-tile-execution-report
   (if (not (= (c-kont-metal-available) 1))
     (make-metal-tile-execution-report #f "unavailable" #f #f #f 0 0 0 #t #t)
     (let* ((vocab-size 1024)

@@ -261,7 +261,7 @@ serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" quant="q4" wor
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      http-json.ss
+      http-json.ss plan-repair.ss
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \

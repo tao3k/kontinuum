@@ -150,12 +150,14 @@
          (plen (vector-length pvec))
          (tpb (c-kont-model-tokens-per-block model))
          (max-blks (fx+ (fxquotient (fx+ plen gen-len 64) tpb) 4))
+         (warm? (or (eq? strategy 'prefix-cache) (eq? strategy 'kontinuum-warm-resume)))
+         (ckpt? (or (eq? strategy 'kontinuum-resume) (eq? strategy 'kontinuum-warm-resume)))
          (sum-total 0.0) (sum-check 0.0) (sum-restore 0.0)
          (sum-recompute 0.0) (sum-release 0.0) (sum-initial 0.0)
          (successes 0) (rollbacks 0) (recomputed-toks 0) (ckpt-step-seen 0)
          (sample-bad "") (sample-fixed ""))
     (c-kont-arena-reset-stats arena)
-    (let ((cached-prompt-seq (if (eq? strategy 'prefix-cache)
+    (let ((cached-prompt-seq (if warm?
                                (let ((s (c-kont-seq-create arena max-blks)))
                                  (prefill-range! mctx bctx s pvec 0 (fx- plen 1) chunk-sz #f)
                                  s)
@@ -164,10 +166,10 @@
         (when (fx< it trials)
           (let* ((t-ep0 (now-s))
                  (t-init0 (now-s))
-                 (seq0 (if (eq? strategy 'prefix-cache)
+                 (seq0 (if warm?
                          (c-kont-seq-fork cached-prompt-seq)
                          (c-kont-seq-create arena max-blks)))
-                 (first0 (if (eq? strategy 'prefix-cache)
+                 (first0 (if warm?
                            (begin
                              (c-kont-batch-reset bctx)
                              (c-kont-batch-push-unmasked bctx seq0 (fx- plen 1) (vector-ref pvec (fx- plen 1)))
@@ -184,7 +186,7 @@
             (let glp ((s 1) (cur first0))
               (when (and (fx< s gen-len) (not (fx= cur eos)))
                 ;; Dynamically capture SRFI-226 clause-boundary COW checkpoint on newline after Line 1
-                (when (and (eq? strategy 'kontinuum-resume)
+                (when (and ckpt?
                            (not ckpt-seq)
                            (fx>= s 6)
                            (string-contains-ci? (c-kont-tok-decode-piece tok cur) "\n"))
@@ -200,7 +202,7 @@
                   (set! used0 (fx+ s 1))
                   (glp (fx+ s 1) nt))))
             ;; Fallback if no newline emitted yet: checkpoint at prompt boundary
-            (when (and (eq? strategy 'kontinuum-resume) (not ckpt-seq))
+            (when (and ckpt? (not ckpt-seq))
               (set! ckpt-seq (c-kont-seq-fork seq0))
               (set! ckpt-step 0)
               (set! ckpt-pos (fx- plen 1))
@@ -288,7 +290,7 @@
                         (set! sum-release (+ sum-release rel1-ms rel2-ms))
                         (when ok1? (set! successes (fx+ successes 1))))))
 
-                   ((eq? strategy 'kontinuum-resume)
+                   (ckpt?
                     (let* ((t-rel0 (now-s))
                            (_ (c-kont-seq-release-all seq0))
                            (rel1-ms (* (- (now-s) t-rel0) 1000.0))
@@ -387,7 +389,8 @@
             (displayln "--- Context = " (vector-length pvec) " tokens ---")
             (run-strategy-suite model tok arena mctx bctx pvec (vector-length pvec) gen-len trials chunk-sz 'external-resubmit)
             (run-strategy-suite model tok arena mctx bctx pvec (vector-length pvec) gen-len trials chunk-sz 'prefix-cache)
-            (run-strategy-suite model tok arena mctx bctx pvec (vector-length pvec) gen-len trials chunk-sz 'kontinuum-resume)))
+            (run-strategy-suite model tok arena mctx bctx pvec (vector-length pvec) gen-len trials chunk-sz 'kontinuum-resume)
+            (run-strategy-suite model tok arena mctx bctx pvec (vector-length pvec) gen-len trials chunk-sz 'kontinuum-warm-resume)))
         '(512 2048))
       (c-kont-batch-ctx-destroy bctx)
       (c-kont-metal-ctx-destroy mctx)

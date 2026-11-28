@@ -37,6 +37,7 @@
 (def +dev-cuda+  3)
 
 (def (default-kernel-manifests)
+  => :list
   (list
     ;; Fast coalesced cblas_sgemm AMX kernel: optimal for B >= 4, non-deterministic
     (make-extension-manifest
@@ -66,86 +67,88 @@
 ;;;   3. 0-ULP determinism constraint (if regime requires det=1, ext must have det=1)
 ;;;   4. KV tier compatibility (regime_tier <= ext_max_tier)
 ;;;   5. Mandatory Quint protocol verification receipt (quint_ok == 1)
-(def (make-admissibility-program manifests regime)
-  (let* ((ext-rows
-          (map (lambda (m)
-                 (list (extension-manifest-ext-id m)
-                       (- (extension-manifest-min-batch m) 1)
-                       (+ (extension-manifest-max-batch m) 1)
-                       (extension-manifest-device-code m)
-                       (if (extension-manifest-supports-deterministic? m) 1 0)
-                       (+ (extension-manifest-max-kv-tier m) 1)
-                       (if (extension-manifest-quint-verified? m) 1 0)))
-               manifests))
-         (reg-row
-          (list (regime-context-batch-size regime)
-                (regime-context-device-code regime)
-                (if (regime-context-deterministic-mode? regime) 1 0)
-                (regime-context-kv-tier regime))))
-    (relational-program
-     (relation ext_spec (eid min_m1 max_p1 dev det max_tier_p1 quint_ok) ext-rows)
-     (relation cur_regime (batch dev req_det tier) (list reg-row))
+(def (make-admissibility-program (manifests :~ (list-of? extension-manifest?) :- :list)
+                                 (regime : regime-context))
+  (using (reg regime :- regime-context)
+    (let* ((ext-rows
+            (map (lambda ((m :- extension-manifest))
+                   (list m.ext-id
+                         (fx- m.min-batch 1)
+                         (fx+ m.max-batch 1)
+                         m.device-code
+                         (if m.supports-deterministic? 1 0)
+                         (fx+ m.max-kv-tier 1)
+                         (if m.quint-verified? 1 0)))
+                 manifests))
+           (reg-row
+            (list reg.batch-size
+                  reg.device-code
+                  (if reg.deterministic-mode? 1 0)
+                  reg.kv-tier)))
+      (relational-program
+       (relation ext_spec (eid min_m1 max_p1 dev det max_tier_p1 quint_ok) ext-rows)
+       (relation cur_regime (batch dev req_det tier) (list reg-row))
 
-     (relation batch_ok (eid))
-     (relation det_ok (eid))
-     (relation admissible_ext (eid))
+       (relation batch_ok (eid))
+       (relation det_ok (eid))
+       (relation admissible_ext (eid))
 
-     (rule (batch_ok ?eid)
-       (ext_spec ?eid ?min_m1 ?max_p1 ?dev ?det ?max_tp1 ?qok)
-       (cur_regime ?b ?dev ?rdet ?tier)
-       (where (< ?min_m1 ?b))
-       (where (< ?b ?max_p1)))
+       (rule (batch_ok ?eid)
+         (ext_spec ?eid ?min_m1 ?max_p1 ?dev ?det ?max_tp1 ?qok)
+         (cur_regime ?b ?dev ?rdet ?tier)
+         (where (< ?min_m1 ?b))
+         (where (< ?b ?max_p1)))
 
-     ;; Determinism rule: if regime does NOT require det (rdet=0), any ext passes;
-     ;; if regime requires det (rdet=1), only ext with det=1 passes.
-     (rule (det_ok ?eid)
-       (ext_spec ?eid ?min_m1 ?max_p1 ?dev ?det ?max_tp1 ?qok)
-       (cur_regime ?b ?dev 0 ?tier))
-     (rule (det_ok ?eid)
-       (ext_spec ?eid ?min_m1 ?max_p1 ?dev 1 ?max_tp1 ?qok)
-       (cur_regime ?b ?dev 1 ?tier))
+       ;; Determinism rule: if regime does NOT require det (rdet=0), any ext passes;
+       ;; if regime requires det (rdet=1), only ext with det=1 passes.
+       (rule (det_ok ?eid)
+         (ext_spec ?eid ?min_m1 ?max_p1 ?dev ?det ?max_tp1 ?qok)
+         (cur_regime ?b ?dev 0 ?tier))
+       (rule (det_ok ?eid)
+         (ext_spec ?eid ?min_m1 ?max_p1 ?dev 1 ?max_tp1 ?qok)
+         (cur_regime ?b ?dev 1 ?tier))
 
-     ;; Final Admissibility Gate: batch + device + determinism + KV tier + Quint receipt!
-     (rule (admissible_ext ?eid)
-       (ext_spec ?eid ?min_m1 ?max_p1 ?dev ?det ?max_tp1 1)
-       (cur_regime ?b ?dev ?rdet ?tier)
-       (where (< ?tier ?max_tp1))
-       (batch_ok ?eid)
-       (det_ok ?eid))
+       ;; Final Admissibility Gate: batch + device + determinism + KV tier + Quint receipt!
+       (rule (admissible_ext ?eid)
+         (ext_spec ?eid ?min_m1 ?max_p1 ?dev ?det ?max_tp1 1)
+         (cur_regime ?b ?dev ?rdet ?tier)
+         (where (< ?tier ?max_tp1))
+         (batch_ok ?eid)
+         (det_ok ?eid))
 
-     (limits 256 1024 4096))))
+       (limits 256 1024 4096)))))
 
-;;; Runs Ascent admissibility gate and returns (selected-kernel-name . rejected-names)
-;;; ordered by empirical lowest C_token cost among admitted manifests.
-(def (admit-and-select manifests regime)
+;;; Runs Ascent admissibility gate and returns (values best admitted rejected).
+(def (admit-and-select (manifests :~ (list-of? extension-manifest?) :- :list)
+                       (regime : regime-context))
   (let* ((prog (make-admissibility-program manifests regime))
          (sess (relational-open-program-session prog))
          (res (relational-program-session-run sess))
          (admitted-ids (map car (relational-program-query res 'admissible_ext)))
-         (admitted (filter (lambda (m) (member (extension-manifest-ext-id m) admitted-ids))
+         (admitted (filter (lambda ((m :- extension-manifest)) (member m.ext-id admitted-ids))
                            manifests))
-         (rejected (filter (lambda (m) (not (member (extension-manifest-ext-id m) admitted-ids)))
+         (rejected (filter (lambda ((m :- extension-manifest)) (not (member m.ext-id admitted-ids)))
                            manifests))
          (best (if (null? admitted)
                  #f
-                 (foldl (lambda (m acc)
-                          (if (< (extension-manifest-measured-us-per-tok m)
-                                 (extension-manifest-measured-us-per-tok acc))
+                 (foldl (lambda ((m :- extension-manifest) (acc :- extension-manifest))
+                          (if (fx< m.measured-us-per-tok acc.measured-us-per-tok)
                             m acc))
                         (car admitted)
                         (cdr admitted)))))
     (values best admitted rejected)))
 
-(def (select-admissible-kernel regime)
-  (let-values (((best admitted rejected)
+(def (select-admissible-kernel (regime : regime-context))
+  => :pair
+  (let-values (((best _admitted rejected)
                 (admit-and-select (default-kernel-manifests) regime)))
     (cons (if best (extension-manifest-name best) 'none)
           (map extension-manifest-name rejected))))
 
-;;; Execute an Ascent-approved kernel plan directly on Kontinuum's audited C11
-;;; substrate (`kont_batch_exec`) with real COW prefix sharing and vocab bitsets,
-;;; returning an ApprovedPlanReport with measured C_token cost and zero-leak status.
-(def (execute-approved-plan manifests regime)
+;;; Execute an Ascent-approved kernel plan directly on Kontinuum's audited C11 substrate.
+(def (execute-approved-plan (manifests :~ (list-of? extension-manifest?) :- :list)
+                            (regime : regime-context))
+  => approved-plan-report
   (let-values (((best admitted rejected) (admit-and-select manifests regime)))
     (unless best
       (error "No admissible kernel extension for regime" (regime-context-name regime)))
@@ -237,6 +240,7 @@
 ;;;     -> Real Audited C11/Accelerate Execution (3 distinct regimes)
 ;;;     -> C_token Cost Attribution + 0-ULP Determinism + Zero-Leak Receipt
 (def (run-compiler-to-c11-closed-loop)
+  => closed-loop-report
   (let* ((manifests (default-kernel-manifests))
          (graph (make-transformer-decode-graph 16))
          (r-single (make-regime-context 'single-low-latency 1 +dev-amx+ #f 0 4096))

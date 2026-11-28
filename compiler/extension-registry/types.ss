@@ -16,52 +16,56 @@
         ExtensionRegistryScopeType)
 
 (defstruct extension-manifest
-  (ext-id
-   name
-   dialect
-   min-batch
-   max-batch
-   device-code
-   supports-deterministic?
-   max-kv-tier
-   measured-us-per-tok
-   quint-verified?)
+  ((ext-id                  : :fixnum)
+   (name                    : :symbol)
+   (dialect                 : :symbol)
+   (min-batch               : :fixnum)
+   (max-batch               : :fixnum)
+   (device-code             : :fixnum)
+   (supports-deterministic? : :boolean)
+   (max-kv-tier             : :fixnum)
+   (measured-us-per-tok     : :fixnum)
+   (quint-verified?         : :boolean))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#extension-manifest)
 
 (defstruct regime-context
-  (name
-   batch-size
-   device-code
-   deterministic-mode?
-   kv-tier
-   vocab-size)
+  ((name                : :symbol)
+   (batch-size          : :fixnum)
+   (device-code         : :fixnum)
+   (deterministic-mode? : :boolean)
+   (kv-tier             : :fixnum)
+   (vocab-size          : :fixnum))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#regime-context)
 
 (defstruct approved-plan-report
-  (regime-name
-   selected-kernel-name
-   admitted-count
-   rejected-count
-   tokens-generated
-   deterministic-0ulp-ok?
-   mask-compliant?
-   measured-c-token-us
-   live-blocks-after)
+  ((regime-name           : :symbol)
+   (selected-kernel-name  : :symbol)
+   (admitted-count        : :fixnum)
+   (rejected-count        : :fixnum)
+   (tokens-generated      : :fixnum)
+   (deterministic-0ulp-ok? : :boolean)
+   (mask-compliant?       : :boolean)
+   (measured-c-token-us   : :integer)
+   (live-blocks-after     : :integer))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#approved-plan-report)
 
 (defstruct closed-loop-report
-  (regimes-verified
-   illegal-optimizations-rejected
-   incremental-nodes-preserved
-   total-tokens-executed
-   single-regime-kernel
-   coalesced-regime-kernel
-   deterministic-regime-kernel
-   zero-leak?)
+  ((regimes-verified              : :fixnum)
+   (illegal-optimizations-rejected : :fixnum)
+   (incremental-nodes-preserved   : :fixnum)
+   (total-tokens-executed         : :fixnum)
+   (single-regime-kernel          : :symbol)
+   (coalesced-regime-kernel       : :symbol)
+   (deterministic-regime-kernel   : :symbol)
+   (zero-leak?                    : :boolean))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#closed-loop-report)
 
 (define-type (ExtensionManifestType @ Type.)

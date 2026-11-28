@@ -33,25 +33,91 @@
         NestedControlReportValue
         ContinuationScopeType)
 
-(defstruct prompt-tag (name token) id: tao3k/kontinuum#prompt-tag transparent: #t)
-(defstruct decode-effect (candidates k) id: tao3k/kontinuum#decode-effect transparent: #t)
-(defstruct fork-effect (branches k) id: tao3k/kontinuum#fork-effect transparent: #t)
-(defstruct suspend-effect (tool-name payload eta-ms k) id: tao3k/kontinuum#suspend-effect transparent: #t)
-(defstruct backtrack-effect (reason) id: tao3k/kontinuum#backtrack-effect transparent: #t)
-(defstruct rollback-checkpoint (step-index seq-handle k) id: tao3k/kontinuum#rollback-checkpoint transparent: #t)
-(defstruct oneshot-guard (consumed-box k) id: tao3k/kontinuum#oneshot-guard transparent: #t)
+(defstruct prompt-tag
+  ((name  : :symbol)
+   (token : :pair))
+  id: tao3k/kontinuum#prompt-tag
+  transparent: #t
+  final: #t)
+
+(defstruct decode-effect
+  ((candidates : :list)
+   (k          : :procedure))
+  id: tao3k/kontinuum#decode-effect
+  transparent: #t
+  final: #t)
+
+(defstruct fork-effect
+  ((branches : :list)
+   (k        : :procedure))
+  id: tao3k/kontinuum#fork-effect
+  transparent: #t
+  final: #t)
+
+(defstruct suspend-effect
+  ((tool-name : :string)
+   (payload   : :t)
+   (eta-ms    : :integer)
+   (k         : :procedure))
+  id: tao3k/kontinuum#suspend-effect
+  transparent: #t
+  final: #t)
+
+(defstruct backtrack-effect
+  ((reason : :t))
+  id: tao3k/kontinuum#backtrack-effect
+  transparent: #t
+  final: #t)
+
+(defstruct rollback-checkpoint
+  ((step-index : :fixnum)
+   (seq-handle : :t)
+   (k          : :procedure))
+  id: tao3k/kontinuum#rollback-checkpoint
+  transparent: #t
+  final: #t)
+
+(defstruct oneshot-guard
+  ((consumed-box : :box)
+   (k            : :procedure))
+  id: tao3k/kontinuum#oneshot-guard
+  transparent: #t
+  final: #t)
+
 (defstruct mcts-search-report
-  (expanded-nodes pruned-branches surviving-leaves logical-blocks physical-blocks kv-saved-pct zero-leak?)
+  ((expanded-nodes   : :fixnum)
+   (pruned-branches  : :fixnum)
+   (surviving-leaves : :fixnum)
+   (logical-blocks   : :fixnum)
+   (physical-blocks  : :fixnum)
+   (kv-saved-pct     : :integer)
+   (zero-leak?       : :boolean))
   id: tao3k/kontinuum#mcts-search-report
-  transparent: #t)
+  transparent: #t
+  final: #t)
+
 (defstruct semantic-rollback-report
-  (sessions rollback-count kont-tokens-computed cfg-retry-tokens-computed tokens-saved-pct zero-leak?)
+  ((sessions                  : :fixnum)
+   (rollback-count            : :fixnum)
+   (kont-tokens-computed      : :fixnum)
+   (cfg-retry-tokens-computed : :fixnum)
+   (tokens-saved-pct          : :integer)
+   (zero-leak?                : :boolean))
   id: tao3k/kontinuum#semantic-rollback-report
-  transparent: #t)
+  transparent: #t
+  final: #t)
+
 (defstruct nested-control-report
-  (episodes completed-branches budget-aborts tool-suspensions marks-verified? linear-replay-blocked? zero-leak?)
+  ((episodes              : :fixnum)
+   (completed-branches    : :fixnum)
+   (budget-aborts         : :fixnum)
+   (tool-suspensions      : :fixnum)
+   (marks-verified?       : :boolean)
+   (linear-replay-blocked? : :boolean)
+   (zero-leak?            : :boolean))
   id: tao3k/kontinuum#nested-control-report
-  transparent: #t)
+  transparent: #t
+  final: #t)
 
 (define-type (ProcedureValue @ Type.)
   .element?: procedure?)

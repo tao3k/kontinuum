@@ -15,29 +15,32 @@
         FiberSchedulerScopeType)
 
 (defstruct fiber-nursery-report
-  (spawned
-   completed
-   cancelled
-   live-blocks-peak
-   live-blocks-after
-   zero-leak?)
+  ((spawned          : :fixnum)
+   (completed        : :fixnum)
+   (cancelled        : :fixnum)
+   (live-blocks-peak : :integer)
+   (live-blocks-after : :integer)
+   (zero-leak?       : :boolean))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#fiber-nursery-report)
 
 (defstruct fiber-decode-batch-report
-  (branches
-   tokens-generated
-   mask-compliant?
-   cow-saved-blocks
-   live-blocks-after)
+  ((branches          : :fixnum)
+   (tokens-generated  : :fixnum)
+   (mask-compliant?   : :boolean)
+   (cow-saved-blocks  : :fixnum)
+   (live-blocks-after : :integer))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#fiber-decode-batch-report)
 
 (defstruct fiber-actor-rpc-report
-  (calls
-   completed
-   context-preserved?)
+  ((calls              : :fixnum)
+   (completed          : :fixnum)
+   (context-preserved? : :boolean))
   transparent: #t
+  final: #t
   id: tao3k/kontinuum#fiber-actor-rpc-report)
 
 (define-type FiberBackendSymbol

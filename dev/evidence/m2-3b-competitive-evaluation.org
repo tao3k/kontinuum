@@ -28,13 +28,28 @@ Copy-on-Write (COW) KV slabs with bit-exact 0-ULP =simdgroup_matrix= GEMM and
   *+411.1 ms/branch* eager — *22.7x lower marginal branch latency*) while using
   only *+0.38--0.55 MB/branch* (*4K / 64 branches in 180 MB*, *~250x* higher
   theoretical capacity than eager unshared KV in a 4 GB arena);
-- *4.48x--11.52x faster rollback recovery* vs. stateless external resubmission
-  and *2.06x--2.08x faster* even than warm prompt prefix caching (*461.5 ms* at
-  512 tokens, *590.0 ms* at 2K tokens, with logical state restore at *0.04 ms*);
+- *4-Arm Measured Rollback Recovery & End-to-End Wins*: measured 4th arm
+  *(D) Kontinuum Warm Resume* (Radix-TTL warm prompt + mid-generation SRFI-226
+  clause checkpoint) cuts end-to-end latency to *1,615 ms* (512 tok, *1.24x* vs.
+  warm Prefix-Cache, *2.94x* vs. External Resubmit) and *1,864 ms* (2K tok,
+  *1.32x* vs. warm Prefix-Cache, *8.09x* vs. External Resubmit), with rollback
+  recovery in *559--621 ms* (*1.74x--1.97x* faster than warm Prefix-Cache,
+  *4.21x--12.13x* faster than External Resubmit, logical state restore at
+  *0.04 ms*);
+- *Live HTTP Verified Tool-Plan E2E Acceptance (=POST /v1/plan/generate=)*:
+  running on Gerbil v0.19 native =:std/net/http/server= + =:std/encoding/json= +
+  dual-layer v0.19 Typed MOP ([[file:../architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]]), all 4 arms achieve *100% accepted*
+  strict RFC-8259 JSON across =stale_quote= (507 & 2,003 tok) and
+  =budget_overflow= (507 tok). Kontinuum preserves Line 1 verbatim
+  (=ckpt_step=18=), repairs Line 2 on attempt 1 (=restore=0.03--0.05 ms=,
+  =recomputed=31 tok= vs. =141--146 tok= warm multi-turn retry / =648--2,149 tok=
+  stateless resubmit), running *1.23x--1.32x faster end-to-end* and
+  *1.62x--1.85x faster on rollback* than warm prefix-cache retry (*1.90x--4.30x*
+  vs. stateless resubmit) with =live_cow_slabs=0=;
 - *100.0% completion (47/47 normal, 9/9 cancels, 8/8 timeouts, 0 OOM/errors)*
-  with *zero slab leaks*, *zero deadlocks*, *802 ms* cold startup, *335.8 ms*
+  with *zero slab leaks*, *zero deadlocks*, *779 ms* cold startup, *335.8 ms*
   conc=1 TTFT p50, and flat *2.92 GB* RSS across concurrency 1--16 HTTP/SSE
-  serving.
+  serving (verified on both legacy TCP and native Gerbil =:std/net/http/server=).
 #+end_quote
 
 ** Why 4-Bit Quantized 3B on 32 GB macOS
@@ -206,43 +221,46 @@ Post-root-release slab leak count was strictly *0* across all three contexts
 - *Remaining Kernel Headroom*: 4K prefill (=12.55 s=) is now ~76% linear =Q4_0=
   SGMM (=~9.5 s= at =3.45 TFLOP/s=) and ~24% FlashGQA attention (=~3.0 s=).
 
-* Experiment 2: Rollback Benefit & Exact 4-Bucket Cost Decomposition
+* Experiment 2: 4-Arm Measured Rollback Benefit & Exact 4-Bucket Cost Decomposition
 
 - *Model & Policy*: Real =Qwen/Qwen2.5-3B-Instruct= (=Q4_0=, 36L, FP16 KV,
   Split-8 COW FlashGQA, 0-ULP). Two-line prompt asking for Line 1 (COW summary)
   + Line 2 (capital of France). Identical semantic validator forbids ASCII
   ="paris"= / ="Paris"= and compiles a 151,936-vocab GPU repair bitset on
-  violation; 3 trials per (context, strategy), =prefill_chunk=64=.
+  violation; 3 trials per (context, strategy), =prefill_chunk=64=, *4 directly
+  measured arms* (zero estimated values).
 - *Reproducible command*:
   =just bench-exp2 .cache/models/Qwen2.5-3B-Instruct q4 8=
-- *Raw logs*: =.cache/exp2-kont-3b-q4-flashgqa.log= (Stage 2); prior stages
-  preserved in =.cache/exp2-kont-3b-q4-sgmm.log= and =.cache/exp2-kont-3b-q4.log=.
+- *Raw logs*: =.cache/exp2-kont-3b-q4-4arm.log= (4-arm measured); prior 3-arm
+  stages preserved in =.cache/exp2-kont-3b-q4-flashgqa.log=,
+  =.cache/exp2-kont-3b-q4-sgmm.log=, and =.cache/exp2-kont-3b-q4.log=.
 
-| Context | Strategy | Success | Cold / Warm Total (ms) | Rollback Recovery =rb_total= (ms) | Check (ms, %) | Restore (ms, %) | Recompute (ms, %) | Release (ms, %) | Recomputed Tokens | Rollback Speedup |
-|---------+----------+---------+------------------------+-----------------------------------+---------------+-----------------+-------------------+-----------------+-------------------+------------------|
-| 512 | *(A) External Resubmit* | 100% | 4,177.55 (cold) | *2,067.18* | 8.39 (0.41%) | 0.00 (0.00%) | 2,058.77 (99.59%) | 0.01 (0.00%) | 534 | 1.00x |
-| 512 | *(B) Prefix-Cache (APC)* | 100% | 1,893.55 (warm) | *948.75* | 13.63 (1.44%) | 0.00 (0.00%) | 935.11 (98.56%) | 0.01 (0.00%) | 23 | 2.18x vs A |
-| 512 | *(C) Kontinuum SRFI-226 Resume* | 100% | 2,786.82 (cold) / ~1,406 (warm) | *461.51* | 9.04 (1.96%) | *0.04 (0.01%)* | *452.42 (98.03%)* | *0.01 (0.00%)* | *11* | *4.48x vs A / 2.06x vs B* |
-| 2048 | *(A) External Resubmit* | 100% | 13,567.93 (cold) | *6,796.47* | 15.59 (0.23%) | 0.01 (0.00%) | 6,780.87 (99.77%) | 0.01 (0.00%) | 2,073 | 1.00x |
-| 2048 | *(B) Prefix-Cache (APC)* | 100% | 2,428.45 (warm) | *1,227.39* | 11.54 (0.94%) | 0.01 (0.00%) | 1,215.84 (99.06%) | 0.01 (0.00%) | 26 | 5.54x vs A |
-| 2048 | *(C) Kontinuum SRFI-226 Resume* | 100% | 7,359.85 (cold) / ~1,791 (warm) | *589.95* | 8.77 (1.49%) | *0.04 (0.01%)* | *581.13 (98.50%)* | *0.01 (0.00%)* | *12* | *11.52x vs A / 2.08x vs B* |
+| Context | Strategy | Success | Measured Total (ms) | Rollback Recovery =rb_total= (ms) | Check (ms, %) | Restore (ms, %) | Recompute (ms, %) | Release (ms, %) | Recomputed Tokens | Speedup (Total / Rollback) |
+|---------+----------+---------+---------------------+-----------------------------------+---------------+-----------------+-------------------+-----------------+-------------------+----------------------------|
+| 512 | *(A) External Resubmit (cold)* | 100% | 4,750.87 | *2,353.12* | 11.76 (0.50%) | 0.00 (0.00%) | 2,341.33 (99.50%) | 0.02 (0.00%) | 534 | 1.00x / 1.00x |
+| 512 | *(B) Prefix-Cache APC (warm)* | 100% | 1,999.75 | *975.00* | 8.51 (0.87%) | 0.00 (0.00%) | 966.48 (99.13%) | 0.01 (0.00%) | 23 | 2.38x / 2.41x vs A |
+| 512 | *(C) Kontinuum SRFI-226 Resume (cold)* | 100% | 3,099.45 | *579.79* | 14.30 (2.47%) | *0.04 (0.01%)* | *565.45 (97.53%)* | *0.01 (0.00%)* | *11* | *1.53x* total vs A / *4.06x* rb vs A (*1.68x* vs B) |
+| 512 | *(D) Kontinuum Warm Resume (warm)* | 100% | *1,615.13* | *559.29* | 10.62 (1.90%) | *0.04 (0.01%)* | *548.61 (98.09%)* | *0.01 (0.00%)* | *11* | *1.24x* total vs B (*2.94x* vs A) / *1.74x* rb vs B (*4.21x* vs A) |
+| 2048 | *(A) External Resubmit (cold)* | 100% | 15,089.96 | *7,530.55* | 22.70 (0.30%) | 0.00 (0.00%) | 7,507.83 (99.70%) | 0.01 (0.00%) | 2,073 | 1.00x / 1.00x |
+| 2048 | *(B) Prefix-Cache APC (warm)* | 100% | 2,463.05 | *1,221.83* | 9.75 (0.80%) | 0.00 (0.00%) | 1,212.07 (99.20%) | 0.01 (0.00%) | 26 | 6.13x / 6.16x vs A |
+| 2048 | *(C) Kontinuum SRFI-226 Resume (cold)* | 100% | 8,161.33 | *678.41* | 10.94 (1.61%) | *0.09 (0.01%)* | *667.37 (98.37%)* | *0.01 (0.00%)* | *12* | *1.85x* total vs A / *11.10x* rb vs A (*1.80x* vs B) |
+| 2048 | *(D) Kontinuum Warm Resume (warm)* | 100% | *1,864.34* | *620.87* | 10.54 (1.70%) | *0.04 (0.01%)* | *610.28 (98.29%)* | *0.01 (0.00%)* | *12* | *1.32x* total vs B (*8.09x* vs A) / *1.97x* rb vs B (*12.13x* vs A) |
 
 ** Attribution Conclusions (Experiment 2)
 
 1. *Logical State Restore vs. Recompute*: SRFI-226 continuation restore takes
-   *0.04 ms* (=0.01%=) and COW slab release takes *0.01 ms*; *98.0%--99.77%* of
-   rollback time is GPU recomputation.
-2. *Source of Gain*: Even after accelerating 2K prompt prefill *9.20x* (which
-   cuts Strategy A rollback from =68.6 s= to =6.80 s=), reusing the prompt
-   prefix (Strategy B) still yields *2.18x--5.54x* over Strategy A, and
-   capturing a dynamic mid-generation SRFI-226 checkpoint + COW KV handle at the
-   Line 1 newline boundary (=ckpt_step = 11..13=) eliminates regenerating the
-   valid generated prefix as well — cutting rollback recompute in half again
-   (*2.06x--2.08x* faster than warm Prefix-Cache, *4.48x--11.52x* faster than
-   External Resubmit, reaching *461.5 ms* at 512 tokens and *590.0 ms* at 2K
-   tokens with =live_after=0=). On a cold prompt, Strategy C is *1.50x--1.84x*
-   faster end-to-end than Strategy A; paired with Radix-TTL warm prompt caching,
-   Strategy C is *~1.35x* faster end-to-end than Strategy B.
+   *0.04--0.09 ms* (=0.01%=) and COW slab release takes *0.01 ms*;
+   *97.5%--99.7%* of rollback time is GPU recomputation.
+2. *Measured Warm-vs-Warm Total & Rollback Dominance*: Comparing apples-to-apples
+   with a warm prompt KV cache, *(D) Kontinuum Warm Resume* combines Radix-TTL
+   prompt reuse with a dynamic mid-generation SRFI-226 clause checkpoint
+   (=ckpt_step = 11..13=), eliminating regeneration of the valid generated
+   Line 1 prefix. It beats warm *(B) Prefix-Cache* by *1.24x--1.32x* in total
+   end-to-end latency (*1,615 ms* / *1,864 ms* vs. *2,000 ms* / *2,463 ms*) and
+   *1.74x--1.97x* in rollback recovery (*559 ms* / *621 ms* vs. *975 ms* /
+   *1,222 ms*), while beating cold *(A) External Resubmit* by *2.94x--8.09x*
+   end-to-end and *4.21x--12.13x* on rollback, with =live_after=0= across all 24
+   trials.
 
 * Experiment 3: Dynamic HTTP/SSE Serving Under Mixed Lengths, Cancellations & Timeouts
 
@@ -269,3 +287,77 @@ Final =/metrics= after all 64 requests drained:
 =requests_served=47, cancelled_requests=9, timed_out_requests=8, oom_rejected_requests=0, active_requests=0, queued_requests=0, live_cow_slabs=0, peak_cow_slabs=212, tokens_generated=668, rss_kb=2991520 (2,921.4 MB)=.
 Total process RSS changed by only *+3.5 MB* across concurrency 1 to 16 while
 serving 64 mixed-length concurrent requests at *2.92 GB* total memory.
+Post-migration regression on native Gerbil v0.19 =:std/net/http/server= +
+=:std/encoding/json= (=Z_SYNC_FLUSH= chunked SSE, =.cache/exp3-kont-3b-q4-native-http.log=)
+independently re-confirmed *100.0%* completion (=47/47=), *9/9* matched
+client-disconnect cancellations, *8/8* matched =504= timeouts, *0* errors,
+*0* deadlocks, and =live_cow_slabs=0= after every concurrency level.
+
+* Experiment 4: Live HTTP Verified Tool-Plan Clause Rollback & Repair Acceptance
+
+- *Public Serving Stack*: [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] +
+  [[file:../../bin/lib/http-json.ss][bin/lib/http-json.ss]] +
+  [[file:../../bin/lib/plan-repair.ss][bin/lib/plan-repair.ss]] running on
+  Gerbil v0.19 native =:std/net/http/server= + =:std/encoding/json= + Gerbil
+  v0.19 Typed MOP ([[file:../architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]]) with =POST /v1/plan/generate=,
+  prefix-extending Radix-TTL multi-turn caching, contextual per-step BPE digit
+  repair masking (handling Qwen2.5's single-digit numeric tokenization without
+  global digit bans), and structured =plan_verification= receipts. Cold boot:
+  *779 ms* (=2,938 MB= RSS).
+- *Fair 4-Arm Protocol*:
+  - *Arm A (External Stateless Multi-Turn Retry)*: client detects violation on
+    =/v1/chat/completions= and resubmits full prompt + correction turn cold.
+  - *Arm B (Warm Prefix-Cache Multi-Turn Retry)*: strongest RadixAttention
+    baseline — hits warm Radix-TTL cache for all original prompt tokens
+    (=507= or =2,003= cached), prefills only the correction turn, and
+    regenerates all plan steps from token 0.
+  - *Arm C1 / C2 (Kontinuum Verified Plan Rollback, Cold / Warm)*: single
+    =POST /v1/plan/generate= with =plan_contract=; checkpoints validated Line 1
+    (=ckpt_step=18=), rolls back in *0.03--0.05 ms* upon Line 2 violation,
+    applies contextual 152k GPU bitset masking, and regenerates only Line 2.
+- *Reproducible command*:
+  =python3 benchmarks/eval_verified_tool_plan_e2e.py --base-url http://127.0.0.1:18098 --max-tokens 64=
+- *Raw log*: =.cache/plan-e2e-3b-q4-v019-final.log=.
+
+| Scenario & Context | Arm | Accepted | Repairs / =ckpt_step= | Total HTTP (ms) | Retry / Rollback (ms) | Restore (ms) | Recomputed Tokens | Speedup vs B (Total / RB) | Speedup vs A (Total) |
+|--------------------+-----+----------+-----------------------+-----------------+-----------------------+--------------+-------------------+---------------------------+----------------------|
+| =stale_quote= (507 tok) | A: Stateless Resubmit | *True* | external | 7,018.4 | 3,595.2 | -- | 653 | -- | 1.00x |
+| =stale_quote= (507 tok) | B: Warm Prefix Retry (=cached=507=) | *True* | external | 4,576.4 | 2,444.8 | -- | 146 | 1.00x / 1.00x | 1.53x |
+| =stale_quote= (507 tok) | C1: Kontinuum Cold | *True* | 1 / *18* | 4,859.6 | *1,411.7* | *0.03* | *31* | 0.94x / *1.73x* | 1.44x |
+| =stale_quote= (507 tok) | *C2: Kontinuum Warm* | *True* | 1 / *18* | *3,690.4* | *1,507.5* | *0.04* | *31* | *1.24x / 1.62x* | *1.90x* |
+| =stale_quote= (2,003 tok) | A: Stateless Resubmit | *True* | external | 17,216.3 | 8,576.0 | -- | 2,149 | -- | 1.00x |
+| =stale_quote= (2,003 tok) | B: Warm Prefix Retry (=cached=2,003=) | *True* | external | 5,268.2 | 2,879.1 | -- | 146 | 1.00x / 1.00x | 3.27x |
+| =stale_quote= (2,003 tok) | C1: Kontinuum Cold | *True* | 1 / *18* | 9,871.0 | *1,538.4* | *0.03* | *31* | 0.53x / *1.87x* | 1.74x |
+| =stale_quote= (2,003 tok) | *C2: Kontinuum Warm* | *True* | 1 / *18* | *4,003.4* | *1,552.4* | *0.05* | *31* | *1.32x / 1.85x* | *4.30x* |
+| =budget_overflow= (507 tok) | A: Stateless Resubmit | *True* | external | 6,980.9 | 3,659.2 | -- | 648 | -- | 1.00x |
+| =budget_overflow= (507 tok) | B: Warm Prefix Retry (=cached=507=) | *True* | external | 4,466.8 | 2,337.1 | -- | 141 | 1.00x / 1.00x | 1.56x |
+| =budget_overflow= (507 tok) | C1: Kontinuum Cold | *True* | 1 / *18* | 4,894.7 | *1,320.6* | *0.03* | *31* | 0.91x / *1.77x* | 1.43x |
+| =budget_overflow= (507 tok) | *C2: Kontinuum Warm* | *True* | 1 / *18* | *3,619.1* | *1,429.2* | *0.04* | *31* | *1.23x / 1.64x* | *1.93x* |
+
+** Verified Live Repair Outputs & Resource Reclamation (Experiment 4)
+
+- =stale_quote= preserved Line 1 verbatim
+  (=Line 1: {"step":1,"tool":"search_quotes","status":"verified"}\n=), rolled
+  back =stale_quote_id: Q-1001= at =ckpt_step=18=, and repaired Line 2 on
+  attempt 1 to strict JSON
+  (=Line 2: {"step":2,"tool":"reserve_room","quote_id":"Q-7842","price":195}=).
+- =budget_overflow= preserved Line 1 verbatim, rolled back
+  =budget_exceeded: 320= at =ckpt_step=18=, and repaired Line 2 on attempt 1 to
+  strict RFC-8259 JSON
+  (=Line 2: {"step":2,"tool":"reserve_room","quote_id":"Q-7842","price":200}=).
+- Post-=DELETE /v1/sessions= server metrics confirmed strict zero-leak
+  reclamation: =requests_served=21, plan_repairs=6, radix_ttl_hits=9,
+  radix_ttl_pins=6, active_requests=0, oom_rejected_requests=0,
+  live_cow_slabs=0= (explicitly declaring
+  =external_write_policy: "inference_rollback_only_external_writes_require_idempotent_receipts"=).
+
+* Next Distributed Horizon (ADR-0004)
+
+High-concurrency prefill-vs-decode contention observed at =conc=16= in
+Experiment 3 motivates Kontinuum's multi-node architecture in
+[[file:../architecture/adr-0004-distributed-ensemble-concurrency-roadmap.org][ADR-0004]]:
+once upstream =mighty-gerbils/gerbil PR #1502= (=v0.19 ensemble hosts=) merges
+into =v0.19-staging= and rebases into =gerbil-smp=, Kontinuum will layer
+disaggregated Prefill/Decode Ensemble Hosts, cross-node Ascent+Resolver
+Radix-TTL KV routing, dependency-ordered supervision, and UCAN-scoped hot
+contract loading directly onto =std/ensemble=.

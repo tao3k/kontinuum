@@ -19,7 +19,8 @@
 ;;; `cblas_sgemm` batched Transformer forward pass per step with per-sequence
 ;;; arbitrary-size vocab bitset masks, verifying 0-ULP deterministic GEMM,
 ;;; C11 POSIX mmap safetensors roundtrip, and zero KV slab leak.
-(def (run-coalesced-gemm-decode-scenario (batch-size 16) (decode-steps 4))
+(def (run-coalesced-gemm-decode-scenario (batch-size : :fixnum := 16) (decode-steps : :fixnum := 4))
+  => coalesced-batch-report
   (let* ((vocab-size 256)
          (tokens-per-block 4)
          (model (c-kont-model-create 2 64 4 2 128 vocab-size tokens-per-block 2026))
@@ -98,6 +99,7 @@
 ;;; Verifies Fast-Path C11 RadixTree Prefix Cache + Continuum Tool-Aware TTL
 ;;; protection against premature LRU eviction + Autellix PLAS vs FIFO speedup.
 (def (run-radix-ttl-and-plas-scenario)
+  => radix-plas-report
   (let* ((arena (c-kont-arena-create 32 4096))
          (radix (c-kont-radix-create arena 16))
          (b0 (c-kont-slab-alloc arena))
@@ -134,7 +136,8 @@
 
 ;;; Benchmarks real 151,936-token (Qwen2.5 vocab size) XGrammar-aligned C11 bitset
 ;;; intersection + word-skipping logit masking & argmax.
-(def (run-152k-vocab-bitset-benchmark (iters 200))
+(def (run-152k-vocab-bitset-benchmark (iters : :fixnum := 200))
+  => bitset-152k-report
   (let* ((t0 (time->seconds (current-time)))
          (acc (c-kont-bitset-bench-152k iters))
          (elapsed-s (max 0.000001 (- (time->seconds (current-time)) t0)))

@@ -18,7 +18,7 @@
         +tier-hbm+
         +tier-dram+
         +tier-rdma+
-        ascent-scheduler?
+        (struct-out ascent-scheduler)
         create-ascent-scheduler
         scheduler-update!
         scheduler-query-plan
@@ -116,36 +116,41 @@
 
    (limits 1024 8192 32768)))
 
-(defstruct ascent-scheduler (session last-result)
+(defstruct ascent-scheduler
+  ((session     : :t)
+   (last-result : :t))
   id: tao3k/kontinuum#ascent-scheduler
-  transparent: #t)
+  transparent: #t
+  final: #t)
 
 (def (create-ascent-scheduler)
+  => ascent-scheduler
   (let* ((prog (make-scheduler-program))
          (sess (relational-open-program-session prog))
          (res (relational-program-session-run sess)))
     (make-ascent-scheduler sess res)))
 
-(def (scheduler-update! sched replacements)
-  (let ((sess (ascent-scheduler-session sched)))
-    (relational-program-transaction! sess replacements)
-    (let ((res (relational-program-session-run sess)))
-      (set! (ascent-scheduler-last-result sched) res)
+(def (scheduler-update! (sched : ascent-scheduler) (replacements : :list))
+  (using (s sched :- ascent-scheduler)
+    (relational-program-transaction! s.session replacements)
+    (let ((res (relational-program-session-run s.session)))
+      (set! s.last-result res)
       res)))
 
-(def (scheduler-query-plan sched)
-  (let ((res (ascent-scheduler-last-result sched)))
-    `((runnable . ,(relational-program-query res 'runnable_cont))
-      (offload . ,(relational-program-query res 'offload_block))
-      (prefetch . ,(relational-program-query res 'prefetch_block))
-      (reclaim . ,(relational-program-query res 'reclaim_block))
-      (route-affine . ,(relational-program-query res 'route_affine))
-      (route-spillover . ,(relational-program-query res 'route_spillover)))))
+(def (scheduler-query-plan (sched : ascent-scheduler))
+  => :list
+  (using (s sched :- ascent-scheduler)
+    (let ((res s.last-result))
+      `((runnable . ,(relational-program-query res 'runnable_cont))
+        (offload . ,(relational-program-query res 'offload_block))
+        (prefetch . ,(relational-program-query res 'prefetch_block))
+        (reclaim . ,(relational-program-query res 'reclaim_block))
+        (route-affine . ,(relational-program-query res 'route_affine))
+        (route-spillover . ,(relational-program-query res 'route_spillover))))))
 
-;;; Benchmark retained incremental Gerbil-Ascent session over N live cluster ticks
-;;; (varying ETA countdowns, node load spikes, prefix-affine routes, spillover
-;;; migrations, and branch prunes). Returns measured latency and decision totals.
-(def (benchmark-ascent-incremental-ticks (num-ticks 40) (num-conts 12))
+;;; Benchmark retained incremental Gerbil-Ascent session over N live cluster ticks.
+(def (benchmark-ascent-incremental-ticks (num-ticks : :fixnum := 40) (num-conts : :fixnum := 12))
+  => :list
   (let* ((sched (create-ascent-scheduler))
          (t0 (time->seconds (current-time)))
          (affine-total 0)
