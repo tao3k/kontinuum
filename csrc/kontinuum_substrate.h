@@ -59,6 +59,8 @@ typedef struct kont_tokenizer  kont_tokenizer_t;
 
 /* Query active compiled backend kind. */
 int kont_backend_kind(void);
+/* Zero-allocation OS thread hash bucket (0..63) for SMP worker utilization telemetry. */
+uint32_t kont_os_thread_bucket(void);
 
 /* =========================================================================
  * 1. Off-Heap Linear KV/MLA/SSM Slab Arena (SMP-Safe C11 Atomic Refcounts)
@@ -146,6 +148,9 @@ kont_model_t *kont_model_load_safetensors(const char *path,
                                           uint32_t vocab_size,
                                           uint32_t tokens_per_block);
 kont_model_t *kont_model_load_hf_dir(const char *model_dir, uint32_t tokens_per_block);
+/* Multi-shard HuggingFace safetensors v1 -> 16B-aligned Q4_0 (4.5 bits/weight, group_size=32)
+ * with parallel pthread quantization and optional binary cache `<model_dir>/kontinuum_q4_0.bin`. */
+kont_model_t *kont_model_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_block);
 int32_t       kont_verify_safetensors_roundtrip(const char *path);
 
 kont_decode_ctx_t *kont_decode_ctx_create(const kont_model_t *model, uint32_t max_seq_len);
@@ -209,6 +214,7 @@ int32_t           kont_metal_has_unified_memory(void);
 uint32_t          kont_metal_working_set_mb(void);
 int32_t           kont_metal_verify_0ulp_gemm_f32(uint32_t dim, uint32_t batch_size);
 int32_t           kont_metal_verify_0ulp_gemm_f16(uint32_t dim, uint32_t batch_size);
+int32_t           kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size);
 int32_t           kont_metal_verify_0ulp_rmsnorm_f32(uint32_t dim, uint32_t batch_size);
 uint64_t          kont_metal_bench_bitset_152k(uint32_t batch_size, uint32_t iters);
 kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *model,

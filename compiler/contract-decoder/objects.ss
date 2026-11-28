@@ -46,7 +46,11 @@
         baseline-generate-then-retry
         run-adversarial-contract-benchmark
         validate-sql-dependent-contract
-        run-dependent-sql-rollback-benchmark)
+        run-dependent-sql-rollback-benchmark
+        validate-json-plus-dependent-contract
+        run-dependent-json-plus-rollback-benchmark
+        validate-typescript-dependent-contract
+        run-dependent-typescript-rollback-benchmark)
 
 ;;; ----------------------------------------------------------------------------
 ;;; 1. Typed Structural Grammar via Gerbil-Parser (deflanguage)

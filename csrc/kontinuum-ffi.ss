@@ -7,6 +7,7 @@
 ;;; :kontinuum-native/kontinuum-ffi.
 
 (export c-kont-backend-kind
+        c-kont-os-thread-bucket
         c-kont-arena-create
         c-kont-arena-destroy
         c-kont-slab-alloc
@@ -53,6 +54,7 @@
         c-kont-model-save-safetensors
         c-kont-model-load-safetensors
         c-kont-model-load-hf-dir
+        c-kont-model-load-hf-dir-q4
         c-kont-verify-safetensors-roundtrip
         c-kont-decode-ctx-create
         c-kont-decode-ctx-destroy
@@ -86,6 +88,7 @@
         c-kont-metal-working-set-mb
         c-kont-metal-verify-0ulp-gemm-f32
         c-kont-metal-verify-0ulp-gemm-f16
+        c-kont-metal-verify-0ulp-gemm-q4
         c-kont-metal-verify-0ulp-rmsnorm-f32
         c-kont-metal-bench-bitset-152k
         c-kont-metal-ctx-create
@@ -105,6 +108,7 @@
 
 (extern
   c-kont-backend-kind
+  c-kont-os-thread-bucket
   c-kont-arena-create
   c-kont-arena-destroy
   c-kont-slab-alloc
@@ -151,6 +155,7 @@
   c-kont-model-save-safetensors
   c-kont-model-load-safetensors
   c-kont-model-load-hf-dir
+  c-kont-model-load-hf-dir-q4
   c-kont-verify-safetensors-roundtrip
   c-kont-decode-ctx-create
   c-kont-decode-ctx-destroy
@@ -184,6 +189,7 @@
   c-kont-metal-working-set-mb
   c-kont-metal-verify-0ulp-gemm-f32
   c-kont-metal-verify-0ulp-gemm-f16
+  c-kont-metal-verify-0ulp-gemm-q4
   c-kont-metal-verify-0ulp-rmsnorm-f32
   c-kont-metal-bench-bitset-152k
   c-kont-metal-ctx-create
@@ -232,6 +238,7 @@
 
   (namespace ("kontinuum-native/kontinuum-ffi#"
               c-kont-backend-kind
+              c-kont-os-thread-bucket
               c-kont-arena-create
               c-kont-arena-destroy
               c-kont-slab-alloc
@@ -278,6 +285,7 @@
               c-kont-model-save-safetensors
               c-kont-model-load-safetensors
               c-kont-model-load-hf-dir
+              c-kont-model-load-hf-dir-q4
               c-kont-verify-safetensors-roundtrip
               c-kont-decode-ctx-create
               c-kont-decode-ctx-destroy
@@ -311,6 +319,7 @@
               c-kont-metal-working-set-mb
               c-kont-metal-verify-0ulp-gemm-f32
               c-kont-metal-verify-0ulp-gemm-f16
+              c-kont-metal-verify-0ulp-gemm-q4
               c-kont-metal-verify-0ulp-rmsnorm-f32
               c-kont-metal-bench-bitset-152k
               c-kont-metal-ctx-create
@@ -329,6 +338,7 @@
               c-kont-tok-filter-bitset-allow-ascii-sql))
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
+  (define c-kont-os-thread-bucket (c-lambda () unsigned-int32 "kont_os_thread_bucket"))
 
   (define c-kont-arena-create (c-lambda (unsigned-int32 unsigned-int32) kont_arena_t* "kont_arena_create"))
   (define c-kont-arena-destroy (c-lambda (kont_arena_t*) void "kont_arena_destroy"))
@@ -387,6 +397,7 @@
                unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
               kont_model_t* "kont_model_load_safetensors"))
   (define c-kont-model-load-hf-dir (c-lambda (nonnull-char-string unsigned-int32) kont_model_t* "kont_model_load_hf_dir"))
+  (define c-kont-model-load-hf-dir-q4 (c-lambda (nonnull-char-string unsigned-int32) kont_model_t* "kont_model_load_hf_dir_q4"))
   (define c-kont-verify-safetensors-roundtrip (c-lambda (nonnull-char-string) int32 "kont_verify_safetensors_roundtrip"))
 
   (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))
@@ -428,6 +439,7 @@
   (define c-kont-metal-working-set-mb (c-lambda () unsigned-int32 "kont_metal_working_set_mb"))
   (define c-kont-metal-verify-0ulp-gemm-f32 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_gemm_f32"))
   (define c-kont-metal-verify-0ulp-gemm-f16 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_gemm_f16"))
+  (define c-kont-metal-verify-0ulp-gemm-q4 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_gemm_q4"))
   (define c-kont-metal-verify-0ulp-rmsnorm-f32 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_rmsnorm_f32"))
   (define c-kont-metal-bench-bitset-152k (c-lambda (unsigned-int32 unsigned-int32) unsigned-int64 "kont_metal_bench_bitset_152k"))
   (define c-kont-metal-ctx-create (c-lambda (kont_model_t* kont_arena_t* unsigned-int32 unsigned-int32) kont_metal_ctx_t* "kont_metal_ctx_create"))

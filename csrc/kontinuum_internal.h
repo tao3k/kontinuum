@@ -14,6 +14,18 @@
 
 #define KONT_CACHELINE 64
 
+/* 16-byte-aligned split-SoA Q4_0 matrix layout (4.5 bits/weight, group_size=32):
+ *   [0 .. qs_bytes-1]:      N * (K / 2) bytes of packed 4-bit nibbles (16B per 32-weight block)
+ *   [qs_bytes .. total-1]:  N * (K / 32) IEEE-754 FP16 scales (2B per 32-weight block)
+ * `K` must be a multiple of 32. Guarantees 128-bit `uint4` coalesced GPU loads with zero unaligned access. */
+static inline size_t kont_q4_qs_bytes(uint32_t N, uint32_t K) {
+    size_t raw = (size_t)N * ((size_t)K / 2u);
+    return (raw + 15u) & ~(size_t)15u;
+}
+static inline size_t kont_q4_matrix_bytes(uint32_t N, uint32_t K) {
+    return kont_q4_qs_bytes(N, K) + (size_t)N * ((size_t)K / 32u) * sizeof(uint16_t);
+}
+
 typedef struct {
     _Atomic uint32_t refcount;
     _Atomic int32_t  tier;
@@ -67,6 +79,14 @@ typedef struct {
     uint16_t *w_gate_f16;
     uint16_t *w_up_f16;
     uint16_t *w_down_f16;
+    /* 2D projections when weight_dtype == 2 (16B-aligned split-SoA Q4_0, group_size=32) */
+    uint8_t *wq_q4;
+    uint8_t *wk_q4;
+    uint8_t *wv_q4;
+    uint8_t *wo_q4;
+    uint8_t *w_gate_q4;
+    uint8_t *w_up_q4;
+    uint8_t *w_down_q4;
 } kont_layer_weights_t;
 
 struct kont_model {
@@ -79,7 +99,7 @@ struct kont_model {
     uint32_t ffn_dim;
     uint32_t vocab_size;
     uint32_t tokens_per_block;
-    uint32_t weight_dtype;        /* 0 = F32, 1 = F16 */
+    uint32_t weight_dtype;        /* 0 = F32, 1 = F16, 2 = Q4_0 */
     uint32_t tie_word_embeddings; /* 1 => lm_head aliases tok_embed */
     uint32_t has_qkv_bias;        /* 1 => layers[l].bq/bk/bv populated */
     uint32_t rope_neox;           /* 0 = interleaved, 1 = NeoX half-split (Qwen2/Llama) */
@@ -90,6 +110,8 @@ struct kont_model {
     float    *lm_head;
     uint16_t *tok_embed_f16;
     uint16_t *lm_head_f16;
+    uint8_t  *tok_embed_q4;
+    uint8_t  *lm_head_q4;
     kont_layer_weights_t *layers;
 };
 

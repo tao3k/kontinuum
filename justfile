@@ -25,6 +25,9 @@ smp_coalesced_bin := gerbil_path + "/bin/kontinuum-smp-coalesced-bench"
 smp_compare_bin := gerbil_path + "/bin/kontinuum-smp-compare-bench"
 smp_metal_bin := gerbil_path + "/bin/kontinuum-smp-metal-bench"
 smp_qwen25_bin := gerbil_path + "/bin/kontinuum-smp-qwen25-bench"
+smp_qwen25_q4_bin := gerbil_path + "/bin/kontinuum-smp-qwen25-q4-bench"
+smp_million_bin := gerbil_path + "/bin/kontinuum-smp-million-bench"
+smp_serve_bin := gerbil_path + "/bin/kontinuum-serve"
 
 homebrew_openssl := `if command -v brew >/dev/null 2>&1; then brew --prefix openssl@3 2>/dev/null || true; fi`
 darwin_env := if os() == "macos" { "env -u SDKROOT -u DEVELOPER_DIR -u CPATH -u LIBRARY_PATH COMPILER_PATH=/usr/bin CPATH='" + homebrew_openssl + "/include' LIBRARY_PATH='" + homebrew_openssl + "/lib'" } else { "env" }
@@ -204,6 +207,66 @@ bench-smp-qwen25 workers="8" model_dir=".cache/models/Qwen2.5-0.5B-Instruct": bu
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
       -o "{{ smp_qwen25_bin }}" benchmarks/smp-qwen25-metal-mvp1-bench.ss
     KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ smp_qwen25_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+
+# Compile and run the MVP-2A real HuggingFace Q4_0 (0.5B / 3B / 7B) Metal 0-ULP GPU suite.
+[group('benchmark')]
+bench-smp-qwen25-q4 workers="8" model_dir=".cache/models/Qwen2.5-3B-Instruct": build-native
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      kontinuum-ffi.ss
+    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -o "{{ smp_qwen25_q4_bin }}" benchmarks/smp-qwen25-q4-3b-bench.ss
+    KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ smp_qwen25_q4_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+
+# Compile and run the Million-Scale True-SMP Fiber, Actor & SRFI-226 Continuation parallel stress suite.
+[group('benchmark')]
+bench-smp-million workers="12": build-native
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      kontinuum-ffi.ss
+    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -o "{{ smp_million_bin }}" benchmarks/smp-million-scale-bench.ss
+    KONTINUUM_WORKERS="{{ workers }}" "{{ smp_million_bin }}" "-:p{{ workers }},max-heap=4G"
+
+# Compile and launch the MVP-2C OpenAI-compatible HTTP/SSE Metal inference server (zero Python/Rust).
+[group('serve')]
+serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" quant="q4" workers="8": build-native
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      kontinuum-ffi.ss
+    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -o "{{ smp_serve_bin }}" bin/kontinuum-serve.ss
+    KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_serve_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+
+# Gate G1: Build audited NVIDIA CUDA VMM + 0-ULP FP16/Q4_0 backend on Linux+NVCC hosts (H100/B200).
+[group('build')]
+build-cuda arch="sm_90": prepare-store
+    @if ! command -v nvcc >/dev/null 2>&1; then echo "ERROR: nvcc not found (run on Linux + NVIDIA GPU host)"; exit 1; fi
+    nvcc -O3 -arch={{ arch }} -Xcompiler -fPIC -shared -I"{{ justfile_directory() }}/csrc" \
+      -DKONT_ENABLE_CUDA \
+      "{{ justfile_directory() }}/csrc/kontinuum_cuda.cu" \
+      "{{ justfile_directory() }}/csrc/kontinuum_substrate.c" \
+      "{{ justfile_directory() }}/csrc/kontinuum_tokenizer.c" \
+      -lcuda -lcudart -lcublas -lpthread -lm \
+      -o "{{ native_runtime_dir }}/libkontinuum_substrate.so"
 
 # Typecheck and bounded-verify all Quint formal protocol specs under dev/proofs/quint.
 [group('proofs')]

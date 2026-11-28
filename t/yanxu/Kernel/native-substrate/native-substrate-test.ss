@@ -71,7 +71,9 @@
           (check (cdr (assq 'checksum-positive? rb)) => #t)
           (check (cdr (assq 'zero-leak-verified? cb)) => #t))))
 
-    (test-case "MVP-1 151,936-vocab bitset ban & C11 Byte-Level BPE tokenizer parity (when Qwen2.5 weights cached)"
+    (test-case "MVP-1 & MVP-2A 151,936-vocab bitset, Q4_0 Metal 0-ULP GPU & C11 BPE tokenizer parity"
+      (when (= (c-kont-metal-available) 1)
+        (check (= (c-kont-metal-verify-0ulp-gemm-q4 2048 64) 1) => #t))
       (let ((bs (c-kont-bitset-create 151936)))
         (c-kont-bitset-set-all bs)
         (c-kont-bitset-ban bs 42)

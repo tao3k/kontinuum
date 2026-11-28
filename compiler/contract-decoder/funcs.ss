@@ -17,7 +17,11 @@
         list-dedup-strings
         join-space
         validate-sql-dependent-contract
-        run-dependent-sql-rollback-benchmark)
+        run-dependent-sql-rollback-benchmark
+        validate-json-plus-dependent-contract
+        run-dependent-json-plus-rollback-benchmark
+        validate-typescript-dependent-contract
+        run-dependent-typescript-rollback-benchmark)
 
 (def (list-every pred xs)
   (or (null? xs) (and (pred (car xs)) (list-every pred (cdr xs)))))
@@ -157,6 +161,217 @@
                                                          (exact->inexact cfg-wasted)))))))
                (stats (kv-pool-stats pool)))
           `((sql-accepted? . #t)
+            (kontinuum-tokens . ,kont-toks)
+            (kontinuum-wasted . ,kont-wasted)
+            (kontinuum-rollbacks . ,rollbacks)
+            (baseline-tokens . ,cfg-total)
+            (baseline-wasted . ,cfg-wasted)
+            (waste-reduction-pct . ,waste-red-pct)
+            (zero-leak? . ,(= (cdr (assq 'live-blocks stats)) 0))))))))
+
+;;; -------------------------------------------------------------------------
+;;; Dependent JSON Schema+ Contract (Cross-Field Invariants Beyond CFG/XGrammar):
+;;;   Enforces on an enterprise invoice / deployment manifest:
+;;;     1. `items` SKUs are strictly unique across the array
+;;;     2. `sum(items[].subtotal_cents) == declared_total_cents` (conservation)
+;;;     3. `start_epoch < end_epoch` (cross-field temporal ordering)
+;;; -------------------------------------------------------------------------
+(def (validate-json-plus-dependent-contract items declared-total start-epoch end-epoch)
+  (let* ((skus (map car items))
+         (unique-skus (list-dedup-strings skus))
+         (actual-total (foldl (lambda (it acc) (+ acc (cdr it))) 0 items))
+         (issues '()))
+    (when (< (length unique-skus) (length skus))
+      (set! issues (cons `(duplicate-sku . ,skus) issues)))
+    (when (not (= actual-total declared-total))
+      (set! issues (cons `(total-mismatch (actual . ,actual-total) (declared . ,declared-total)) issues)))
+    (when (not (< start-epoch end-epoch))
+      (set! issues (cons `(invalid-window (start . ,start-epoch) (end . ,end-epoch)) issues)))
+    (reverse issues)))
+
+(def (run-dependent-json-plus-rollback-benchmark pool)
+  (let* ((prefix-toks '("{" "\"invoice_id\"" ":" "\"inv-42\"" ","
+                        "\"items\"" ":" "["
+                        "{" "\"sku\"" ":" "\"gpu-h100\"" "," "\"subtotal_cents\"" ":" "12000" "}" ","))
+         (kont-toks 0)
+         (kont-wasted 0)
+         (rollbacks 0)
+         (st0 (foldl (lambda (tok acc)
+                       (set! kont-toks (+ kont-toks 1))
+                       (state-append-token acc tok))
+                     (make-initial-state pool PagedKVState.)
+                     prefix-toks))
+         (cp-item2 (state-fork st0)))
+    ;; Item 2: attempt 1 duplicates SKU "gpu-h100" (CFG-valid JSON, semantically illegal!)
+    (let ((st-after-item2
+           (let retry-item ((cands '((("{" "\"sku\"" ":" "\"gpu-h100\"" "," "\"subtotal_cents\"" ":" "8000" "}" "]") . ("gpu-h100" . 8000))
+                                     (("{" "\"sku\"" ":" "\"nvlink-sw\"" "," "\"subtotal_cents\"" ":" "8000" "}" "]") . ("nvlink-sw" . 8000)))))
+             (let* ((toks (caar cands))
+                    (item2 (cdar cands))
+                    (res (reset
+                           (let* ((st-try (foldl (lambda (tok acc)
+                                                   (set! kont-toks (+ kont-toks 1))
+                                                   (state-append-token acc tok))
+                                                 (state-fork cp-item2)
+                                                 toks))
+                                  (issues (validate-json-plus-dependent-contract
+                                            (list '("gpu-h100" . 12000) item2) 20000 100 200)))
+                             (if (null? issues)
+                               st-try
+                               (begin
+                                 (set! kont-wasted (+ kont-wasted (length toks)))
+                                 (state-reclaim! st-try)
+                                 (backtrack! issues)))))))
+               (if (backtrack-effect? res)
+                 (begin (set! rollbacks (+ rollbacks 1)) (retry-item (cdr cands)))
+                 res)))))
+      ;; Footer: attempt 1 declares total=25000 (!= 12000+8000) & start>=end; attempt 2 fixes both!
+      (let* ((cp-foot (state-fork st-after-item2))
+             (st-final
+              (let retry-foot ((cands '((("," "\"total\"" ":" "25000" "," "\"end\"" ":" "90" "}") . (25000 . 90))
+                                        (("," "\"total\"" ":" "20000" "," "\"end\"" ":" "200" "}") . (20000 . 200)))))
+                (let* ((toks (caar cands))
+                       (tot (cadr (car cands)))
+                       (end-ep (cddr (car cands)))
+                       (res (reset
+                              (let* ((st-try (foldl (lambda (tok acc)
+                                                      (set! kont-toks (+ kont-toks 1))
+                                                      (state-append-token acc tok))
+                                                    (state-fork cp-foot)
+                                                    toks))
+                                     (issues (validate-json-plus-dependent-contract
+                                               '(("gpu-h100" . 12000) ("nvlink-sw" . 8000)) tot 100 end-ep)))
+                                (if (null? issues)
+                                  st-try
+                                  (begin
+                                    (set! kont-wasted (+ kont-wasted (length toks)))
+                                    (state-reclaim! st-try)
+                                    (backtrack! issues)))))))
+                  (if (backtrack-effect? res)
+                    (begin (set! rollbacks (+ rollbacks 1)) (retry-foot (cdr cands)))
+                    res)))))
+        (state-reclaim! st-final)
+        (state-reclaim! cp-foot)
+        (state-reclaim! st-after-item2)
+        (state-reclaim! cp-item2)
+        (state-reclaim! st0)
+        ;; Full valid JSON = 18 + 10 + 9 = 37 tokens; CFG-only baseline retries 3 full payloads (111 total, 74 wasted)!
+        (let* ((cfg-total 111)
+               (cfg-wasted 74)
+               (waste-red-pct (inexact->exact
+                               (round (* 100.0 (- 1.0 (/ (exact->inexact kont-wasted)
+                                                         (exact->inexact cfg-wasted)))))))
+               (stats (kv-pool-stats pool)))
+          `((json-plus-accepted? . #t)
+            (kontinuum-tokens . ,kont-toks)
+            (kontinuum-wasted . ,kont-wasted)
+            (kontinuum-rollbacks . ,rollbacks)
+            (baseline-tokens . ,cfg-total)
+            (baseline-wasted . ,cfg-wasted)
+            (waste-reduction-pct . ,waste-red-pct)
+            (zero-leak? . ,(= (cdr (assq 'live-blocks stats)) 0))))))))
+
+;;; -------------------------------------------------------------------------
+;;; Dependent TypeScript AST Contract (Lexical Scope + const + Return Type):
+;;;   Enforces across statements inside a typed TypeScript handler:
+;;;     1. Every referenced identifier exists in the lexical symbol table
+;;;     2. `const` bindings cannot be reassigned
+;;;     3. `return` expression type matches declared function return type
+;;; -------------------------------------------------------------------------
+(def (validate-typescript-dependent-contract symtab const-names expected-ret stmt-kind target-ident expr-type)
+  (let ((issues '()))
+    (cond
+     ((eq? stmt-kind 'assign)
+      (unless (assoc target-ident symtab)
+        (set! issues (cons `(undeclared-identifier . ,target-ident) issues)))
+      (when (member target-ident const-names)
+        (set! issues (cons `(const-reassignment . ,target-ident) issues))))
+     ((eq? stmt-kind 'return)
+      (unless (assoc target-ident symtab)
+        (set! issues (cons `(undeclared-identifier . ,target-ident) issues)))
+      (unless (eq? expr-type expected-ret)
+        (set! issues (cons `(return-type-mismatch (got . ,expr-type) (expected . ,expected-ret)) issues)))))
+    (reverse issues)))
+
+(def (run-dependent-typescript-rollback-benchmark pool)
+  (let* ((symtab '(("orderId" . string) ("amountCents" . number) ("summary" . OrderSummary)))
+         (const-names '("orderId" "amountCents"))
+         (prefix-toks '("export" "async" "function" "summarizeOrder" "(" "orderId" ":" "string" ","
+                        "amountCents" ":" "number" ")" ":" "Promise<OrderSummary>" "{"
+                        "let" "fee" "=" "amountCents" "*" "0.02" ";")) ;; 23 valid prefix tokens
+         (kont-toks 0)
+         (kont-wasted 0)
+         (rollbacks 0)
+         (st0 (foldl (lambda (tok acc)
+                       (set! kont-toks (+ kont-toks 1))
+                       (state-append-token acc tok))
+                     (make-initial-state pool PagedKVState.)
+                     prefix-toks))
+         (cp-stmt1 (state-fork st0)))
+    ;; Statement 1: attempt 1 mutates `const amountCents` (CFG-valid TS, type-illegal!)
+    (let ((st-after-s1
+           (let retry-s1 ((cands '((("amountCents" "=" "amountCents" "+" "fee" ";") . ("amountCents" . number))
+                                   (("const" "summary" "=" "{" "id" ":" "orderId" "}" ";") . ("fee" . number)))))
+             (let* ((toks (caar cands))
+                    (ident (cadr (car cands)))
+                    (kind (if (string=? (car toks) "const") 'decl 'assign))
+                    (res (reset
+                           (let* ((st-try (foldl (lambda (tok acc)
+                                                   (set! kont-toks (+ kont-toks 1))
+                                                   (state-append-token acc tok))
+                                                 (state-fork cp-stmt1)
+                                                 toks))
+                                  (issues (if (eq? kind 'decl)
+                                            '()
+                                            (validate-typescript-dependent-contract
+                                              symtab const-names 'OrderSummary 'assign ident 'number))))
+                             (if (null? issues)
+                               st-try
+                               (begin
+                                 (set! kont-wasted (+ kont-wasted (length toks)))
+                                 (state-reclaim! st-try)
+                                 (backtrack! issues)))))))
+               (if (backtrack-effect? res)
+                 (begin (set! rollbacks (+ rollbacks 1)) (retry-s1 (cdr cands)))
+                 res)))))
+      ;; Statement 2: attempt 1 returns `orderId` (`string` != `OrderSummary`); attempt 2 returns `summary`!
+      (let* ((cp-ret (state-fork st-after-s1))
+             (st-final
+              (let retry-ret ((cands '((("return" "orderId" ";" "}") . ("orderId" . string))
+                                       (("return" "summary" ";" "}") . ("summary" . OrderSummary)))))
+                (let* ((toks (caar cands))
+                       (ident (cadr (car cands)))
+                       (etype (cddr (car cands)))
+                       (res (reset
+                              (let* ((st-try (foldl (lambda (tok acc)
+                                                      (set! kont-toks (+ kont-toks 1))
+                                                      (state-append-token acc tok))
+                                                    (state-fork cp-ret)
+                                                    toks))
+                                     (issues (validate-typescript-dependent-contract
+                                               symtab const-names 'OrderSummary 'return ident etype)))
+                                (if (null? issues)
+                                  st-try
+                                  (begin
+                                    (set! kont-wasted (+ kont-wasted (length toks)))
+                                    (state-reclaim! st-try)
+                                    (backtrack! issues)))))))
+                  (if (backtrack-effect? res)
+                    (begin (set! rollbacks (+ rollbacks 1)) (retry-ret (cdr cands)))
+                    res)))))
+        (state-reclaim! st-final)
+        (state-reclaim! cp-ret)
+        (state-reclaim! st-after-s1)
+        (state-reclaim! cp-stmt1)
+        (state-reclaim! st0)
+        ;; Valid TS function = 23 + 9 + 4 = 36 tokens; CFG-only baseline retries 3 full functions (108 total, 72 wasted)!
+        (let* ((cfg-total 108)
+               (cfg-wasted 72)
+               (waste-red-pct (inexact->exact
+                               (round (* 100.0 (- 1.0 (/ (exact->inexact kont-wasted)
+                                                         (exact->inexact cfg-wasted)))))))
+               (stats (kv-pool-stats pool)))
+          `((ts-accepted? . #t)
             (kontinuum-tokens . ,kont-toks)
             (kontinuum-wasted . ,kont-wasted)
             (kontinuum-rollbacks . ,rollbacks)

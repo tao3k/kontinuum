@@ -25,6 +25,8 @@
           baseline-generate-then-retry: impl.baseline-generate-then-retry
           run-adversarial-contract-benchmark: impl.run-adversarial-contract-benchmark
           run-dependent-sql-rollback-benchmark: impl.run-dependent-sql-rollback-benchmark
+          run-dependent-json-plus-rollback-benchmark: impl.run-dependent-json-plus-rollback-benchmark
+          run-dependent-typescript-rollback-benchmark: impl.run-dependent-typescript-rollback-benchmark
           contracts: (.o plan-step: impl.PlanStepContract
                          plan-budget: impl.PlanBudgetContract)))
   features: (.o))

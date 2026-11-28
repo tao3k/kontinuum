@@ -72,6 +72,36 @@ kernel void kont_msl_embed_gather_f16(
     X[b * p.H + h] = float(tok_embed[uint(tid) * p.H + h]);
 }
 
+struct Q4EmbedParams {
+    ulong qs_offset_bytes;
+    uint  B;
+    uint  H;
+};
+
+kernel void kont_msl_embed_gather_q4(
+    device const uchar* tok_embed_q4 [[buffer(0)]],
+    device const int*   in_tokens    [[buffer(1)]],
+    device float*       X            [[buffer(2)]],
+    constant Q4EmbedParams& p        [[buffer(3)]],
+    uint2 gid                        [[thread_position_in_grid]])
+{
+    uint h = gid.x;
+    uint b = gid.y;
+    if (b >= p.B || h >= p.H) return;
+    ulong tid = ulong(uint(in_tokens[b]));
+    ulong nb  = ulong(p.H >> 5u);
+    ulong blk = ulong(h >> 5u);
+    uint  inb = h & 31u;
+    uint  w_i = inb >> 3u;
+    uint  n_i = inb & 7u;
+    device const uint* qs = (device const uint*)tok_embed_q4;
+    device const half* scales = (device const half*)(tok_embed_q4 + p.qs_offset_bytes);
+    uint word = qs[(tid * nb + blk) * 4ul + ulong(w_i)];
+    int  q    = int((word >> (n_i * 4u)) & 0xFu) - 8;
+    float d   = float(scales[tid * nb + blk]);
+    X[b * p.H + h] = float(q) * d;
+}
+
 kernel void kont_msl_f32_to_f16(
     device const float* src [[buffer(0)]],
     device half*        dst [[buffer(1)]],
@@ -243,6 +273,162 @@ kernel void kont_msl_gemv_f16_0ulp(
 
     if (lane == 0u && b < p.B && n < p.N) {
         C[b * p.N + n] = acc;
+    }
+}
+
+struct Q4GemmParams {
+    ulong qs_offset_bytes;
+    uint  B;
+    uint  N;
+    uint  K;
+    uint  _pad;
+};
+
+inline float q4_dot_unpacked(
+    float4 f0, float4 f1, float4 f2, float4 f3,
+    float4 f4, float4 f5, float4 f6, float4 f7,
+    device const float4* a4)
+{
+    float4 p0 = a4[0] * f0;
+    float4 p1 = a4[1] * f1;
+    float4 p2 = a4[2] * f2;
+    float4 p3 = a4[3] * f3;
+    float4 p4 = a4[4] * f4;
+    float4 p5 = a4[5] * f5;
+    float4 p6 = a4[6] * f6;
+    float4 p7 = a4[7] * f7;
+    float4 s = ((p0 + p1) + (p2 + p3)) + ((p4 + p5) + (p6 + p7));
+    return (s.x + s.y) + (s.z + s.w);
+}
+
+inline void q4_unpack_block(
+    uint4 w,
+    thread float4& f0, thread float4& f1, thread float4& f2, thread float4& f3,
+    thread float4& f4, thread float4& f5, thread float4& f6, thread float4& f7)
+{
+    uint w0 = w.x;
+    f0 = float4(float(int(w0 & 0xFu) - 8), float(int((w0 >> 4u) & 0xFu) - 8),
+                float(int((w0 >> 8u) & 0xFu) - 8), float(int((w0 >> 12u) & 0xFu) - 8));
+    f1 = float4(float(int((w0 >> 16u) & 0xFu) - 8), float(int((w0 >> 20u) & 0xFu) - 8),
+                float(int((w0 >> 24u) & 0xFu) - 8), float(int((w0 >> 28u) & 0xFu) - 8));
+    uint w1 = w.y;
+    f2 = float4(float(int(w1 & 0xFu) - 8), float(int((w1 >> 4u) & 0xFu) - 8),
+                float(int((w1 >> 8u) & 0xFu) - 8), float(int((w1 >> 12u) & 0xFu) - 8));
+    f3 = float4(float(int((w1 >> 16u) & 0xFu) - 8), float(int((w1 >> 20u) & 0xFu) - 8),
+                float(int((w1 >> 24u) & 0xFu) - 8), float(int((w1 >> 28u) & 0xFu) - 8));
+    uint w2 = w.z;
+    f4 = float4(float(int(w2 & 0xFu) - 8), float(int((w2 >> 4u) & 0xFu) - 8),
+                float(int((w2 >> 8u) & 0xFu) - 8), float(int((w2 >> 12u) & 0xFu) - 8));
+    f5 = float4(float(int((w2 >> 16u) & 0xFu) - 8), float(int((w2 >> 20u) & 0xFu) - 8),
+                float(int((w2 >> 24u) & 0xFu) - 8), float(int((w2 >> 28u) & 0xFu) - 8));
+    uint w3 = w.w;
+    f6 = float4(float(int(w3 & 0xFu) - 8), float(int((w3 >> 4u) & 0xFu) - 8),
+                float(int((w3 >> 8u) & 0xFu) - 8), float(int((w3 >> 12u) & 0xFu) - 8));
+    f7 = float4(float(int((w3 >> 16u) & 0xFu) - 8), float(int((w3 >> 20u) & 0xFu) - 8),
+                float(int((w3 >> 24u) & 0xFu) - 8), float(int((w3 >> 28u) & 0xFu) - 8));
+}
+
+/* 0-ULP batch-invariant 4-bit (Q4_0, group_size=32) Metal GEMV for B=1..3.
+ * 128-bit coalesced `uint4` weight loads + zero-barrier 5-step simd_shuffle_down. */
+kernel void kont_msl_gemv_q4_0ulp(
+    device const float* A    [[buffer(0)]],
+    device const uchar* W_q4 [[buffer(1)]],
+    device float*       C    [[buffer(2)]],
+    constant Q4GemmParams& p [[buffer(3)]],
+    uint2 tgid               [[threadgroup_position_in_grid]],
+    uint  lane               [[thread_index_in_simdgroup]],
+    uint  r_tg               [[simdgroup_index_in_threadgroup]])
+{
+    uint n = tgid.x * 4u + r_tg;
+    uint b = tgid.y;
+    float acc = 0.0f;
+
+    if (b < p.B && n < p.N) {
+        ulong nb = ulong(p.K >> 5u);
+        device const float4* a4 = (device const float4*)(A + ulong(b) * ulong(p.K));
+        device const uint4*  qw = (device const uint4*)W_q4 + ulong(n) * nb;
+        device const half*   sc = (device const half*)(W_q4 + p.qs_offset_bytes) + ulong(n) * nb;
+        for (ulong blk = ulong(lane); blk < nb; blk += 32ul) {
+            float4 f0, f1, f2, f3, f4, f5, f6, f7;
+            q4_unpack_block(qw[blk], f0, f1, f2, f3, f4, f5, f6, f7);
+            float d = float(sc[blk]);
+            acc = acc + (q4_dot_unpacked(f0, f1, f2, f3, f4, f5, f6, f7, a4 + (blk << 3u)) * d);
+        }
+    }
+
+    acc = acc + simd_shuffle_down(acc, 16);
+    acc = acc + simd_shuffle_down(acc, 8);
+    acc = acc + simd_shuffle_down(acc, 4);
+    acc = acc + simd_shuffle_down(acc, 2);
+    acc = acc + simd_shuffle_down(acc, 1);
+
+    if (lane == 0u && b < p.B && n < p.N) {
+        C[ulong(b) * ulong(p.N) + ulong(n)] = acc;
+    }
+}
+
+/* 0-ULP batch-invariant 4-bit (Q4_0) 4x-Batch Register-Blocked GEMM (B >= 4):
+ * Reads & unpacks each 128-bit `uint4` weight block & FP16 scale ONCE across 4 batch rows,
+ * cutting weight memory traffic AND 4-bit ALU unpack 4x while calling the exact same
+ * `q4_dot_unpacked` to guarantee memcmp==0 bit-exactness with B=1! */
+kernel void kont_msl_gemm_q4_0ulp_b4(
+    device const float* A    [[buffer(0)]],
+    device const uchar* W_q4 [[buffer(1)]],
+    device float*       C    [[buffer(2)]],
+    constant Q4GemmParams& p [[buffer(3)]],
+    uint2 tgid               [[threadgroup_position_in_grid]],
+    uint  lane               [[thread_index_in_simdgroup]],
+    uint  r_tg               [[simdgroup_index_in_threadgroup]])
+{
+    uint n  = tgid.x * 4u + r_tg;
+    uint b0 = tgid.y * 4u;
+    float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
+
+    if (n < p.N && b0 < p.B) {
+        ulong nb = ulong(p.K >> 5u);
+        ulong k4 = ulong(p.K >> 2u);
+        bool has1 = (b0 + 1u) < p.B;
+        bool has2 = (b0 + 2u) < p.B;
+        bool has3 = (b0 + 3u) < p.B;
+        device const float4* a0 = (device const float4*)A + ulong(b0) * k4;
+        device const float4* a1 = has1 ? (a0 + k4) : a0;
+        device const float4* a2 = has2 ? (a0 + 2ul * k4) : a0;
+        device const float4* a3 = has3 ? (a0 + 3ul * k4) : a0;
+        device const uint4*  qw = (device const uint4*)W_q4 + ulong(n) * nb;
+        device const half*   sc = (device const half*)(W_q4 + p.qs_offset_bytes) + ulong(n) * nb;
+        for (ulong blk = ulong(lane); blk < nb; blk += 32ul) {
+            float4 f0, f1, f2, f3, f4, f5, f6, f7;
+            q4_unpack_block(qw[blk], f0, f1, f2, f3, f4, f5, f6, f7);
+            float d = float(sc[blk]);
+            ulong off = blk << 3u;
+            acc0 = acc0 + (q4_dot_unpacked(f0, f1, f2, f3, f4, f5, f6, f7, a0 + off) * d);
+            if (has1) acc1 = acc1 + (q4_dot_unpacked(f0, f1, f2, f3, f4, f5, f6, f7, a1 + off) * d);
+            if (has2) acc2 = acc2 + (q4_dot_unpacked(f0, f1, f2, f3, f4, f5, f6, f7, a2 + off) * d);
+            if (has3) acc3 = acc3 + (q4_dot_unpacked(f0, f1, f2, f3, f4, f5, f6, f7, a3 + off) * d);
+        }
+    }
+
+    acc0 = acc0 + simd_shuffle_down(acc0, 16); acc0 = acc0 + simd_shuffle_down(acc0, 8);
+    acc0 = acc0 + simd_shuffle_down(acc0, 4);  acc0 = acc0 + simd_shuffle_down(acc0, 2);
+    acc0 = acc0 + simd_shuffle_down(acc0, 1);
+
+    acc1 = acc1 + simd_shuffle_down(acc1, 16); acc1 = acc1 + simd_shuffle_down(acc1, 8);
+    acc1 = acc1 + simd_shuffle_down(acc1, 4);  acc1 = acc1 + simd_shuffle_down(acc1, 2);
+    acc1 = acc1 + simd_shuffle_down(acc1, 1);
+
+    acc2 = acc2 + simd_shuffle_down(acc2, 16); acc2 = acc2 + simd_shuffle_down(acc2, 8);
+    acc2 = acc2 + simd_shuffle_down(acc2, 4);  acc2 = acc2 + simd_shuffle_down(acc2, 2);
+    acc2 = acc2 + simd_shuffle_down(acc2, 1);
+
+    acc3 = acc3 + simd_shuffle_down(acc3, 16); acc3 = acc3 + simd_shuffle_down(acc3, 8);
+    acc3 = acc3 + simd_shuffle_down(acc3, 4);  acc3 = acc3 + simd_shuffle_down(acc3, 2);
+    acc3 = acc3 + simd_shuffle_down(acc3, 1);
+
+    if (lane == 0u && n < p.N) {
+        if (b0 < p.B)      C[ulong(b0)      * ulong(p.N) + ulong(n)] = acc0;
+        if (b0 + 1u < p.B) C[ulong(b0 + 1u) * ulong(p.N) + ulong(n)] = acc1;
+        if (b0 + 2u < p.B) C[ulong(b0 + 2u) * ulong(p.N) + ulong(n)] = acc2;
+        if (b0 + 3u < p.B) C[ulong(b0 + 3u) * ulong(p.N) + ulong(n)] = acc3;
     }
 }
 
@@ -517,10 +703,13 @@ typedef struct {
     id<MTLCommandQueue>         queue;
     id<MTLComputePipelineState> pso_embed;
     id<MTLComputePipelineState> pso_embed_f16;
+    id<MTLComputePipelineState> pso_embed_q4;
     id<MTLComputePipelineState> pso_f32_to_f16;
     id<MTLComputePipelineState> pso_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
+    id<MTLComputePipelineState> pso_gemv_q4_0ulp;
+    id<MTLComputePipelineState> pso_gemm_q4_0ulp_b4;
     id<MTLComputePipelineState> pso_rope_scatter;
     id<MTLComputePipelineState> pso_paged_gqa;
     id<MTLComputePipelineState> pso_residual_add;
@@ -568,19 +757,23 @@ static kont_metal_runtime_t *metal_rt_get(void) {
             g_metal_rt.queue             = q;
             g_metal_rt.pso_embed         = compile_pso(dev, lib, @"kont_msl_embed_gather");
             g_metal_rt.pso_embed_f16     = compile_pso(dev, lib, @"kont_msl_embed_gather_f16");
+            g_metal_rt.pso_embed_q4      = compile_pso(dev, lib, @"kont_msl_embed_gather_q4");
             g_metal_rt.pso_f32_to_f16    = compile_pso(dev, lib, @"kont_msl_f32_to_f16");
             g_metal_rt.pso_rmsnorm_0ulp  = compile_pso(dev, lib, @"kont_msl_rmsnorm_0ulp");
             g_metal_rt.pso_gemm_0ulp     = compile_pso(dev, lib, @"kont_msl_gemm_0ulp");
             g_metal_rt.pso_gemv_f16_0ulp = compile_pso(dev, lib, @"kont_msl_gemv_f16_0ulp");
+            g_metal_rt.pso_gemv_q4_0ulp  = compile_pso(dev, lib, @"kont_msl_gemv_q4_0ulp");
+            g_metal_rt.pso_gemm_q4_0ulp_b4 = compile_pso(dev, lib, @"kont_msl_gemm_q4_0ulp_b4");
             g_metal_rt.pso_rope_scatter  = compile_pso(dev, lib, @"kont_msl_rope_kv_scatter");
             g_metal_rt.pso_paged_gqa     = compile_pso(dev, lib, @"kont_msl_paged_cow_gqa");
             g_metal_rt.pso_residual_add  = compile_pso(dev, lib, @"kont_msl_residual_add");
             g_metal_rt.pso_swiglu        = compile_pso(dev, lib, @"kont_msl_swiglu");
             g_metal_rt.pso_bitset_argmax = compile_pso(dev, lib, @"kont_msl_bitset_argmax");
 
-            if (!g_metal_rt.pso_embed || !g_metal_rt.pso_embed_f16 ||
+            if (!g_metal_rt.pso_embed || !g_metal_rt.pso_embed_f16 || !g_metal_rt.pso_embed_q4 ||
                 !g_metal_rt.pso_f32_to_f16 || !g_metal_rt.pso_rmsnorm_0ulp ||
                 !g_metal_rt.pso_gemm_0ulp || !g_metal_rt.pso_gemv_f16_0ulp ||
+                !g_metal_rt.pso_gemv_q4_0ulp || !g_metal_rt.pso_gemm_q4_0ulp_b4 ||
                 !g_metal_rt.pso_rope_scatter || !g_metal_rt.pso_paged_gqa ||
                 !g_metal_rt.pso_residual_add || !g_metal_rt.pso_swiglu ||
                 !g_metal_rt.pso_bitset_argmax) {
@@ -619,7 +812,9 @@ uint32_t kont_metal_working_set_mb(void) {
  * ========================================================================= */
 typedef struct { uint32_t B; uint32_t H; float eps; } host_rms_params_t;
 typedef struct { uint32_t B; uint32_t N; uint32_t K; } host_gemm_params_t;
+typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t N; uint32_t K; uint32_t _pad; } host_q4_gemm_params_t;
 typedef struct { uint32_t B; uint32_t H; } host_embed_params_t;
+typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t H; } host_q4_embed_params_t;
 typedef struct {
     uint32_t B, H, KV, n_heads, n_kv_heads, head_dim, layer, tokens_per_block,
              block_stride_floats, max_blocks_per_seq, has_bias, rope_neox;
@@ -776,6 +971,70 @@ int32_t kont_metal_verify_0ulp_gemm_f16(uint32_t dim, uint32_t batch_size) {
     }
 }
 
+int32_t kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
+    kont_metal_runtime_t *rt = metal_rt_get();
+    if (!rt->ready || dim == 0 || (dim & 31u) != 0u || batch_size == 0) return 0;
+    @autoreleasepool {
+        size_t row_bytes = (size_t)dim * sizeof(float);
+        size_t qs_off    = kont_q4_qs_bytes(dim, dim);
+        size_t mat_bytes = kont_q4_matrix_bytes(dim, dim);
+        id<MTLBuffer> bufA  = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufW  = [rt->device newBufferWithLength:mat_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufC1 = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufCN = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        if (!bufA || !bufW || !bufC1 || !bufCN) return 0;
+
+        float *a = (float *)bufA.contents;
+        uint8_t *wraw = (uint8_t *)bufW.contents;
+        uint32_t *qs = (uint32_t *)wraw;
+        __fp16 *sc = (__fp16 *)(wraw + qs_off);
+        uint32_t nb = dim / 32u;
+        for (uint32_t n = 0; n < dim; ++n) {
+            for (uint32_t blk = 0; blk < nb; ++blk) {
+                sc[(size_t)n * nb + blk] = (__fp16)(0.03f + 0.01f * sinf((float)(n * 17u + blk)));
+                for (uint32_t w = 0; w < 4u; ++w) {
+                    qs[((size_t)n * nb + blk) * 4u + w] = 0x9753ECA8u ^ ((n + 1u) * 2654435761u + blk * 31u + w);
+                }
+            }
+        }
+        for (uint32_t b = 0; b < batch_size; ++b) {
+            for (uint32_t k = 0; k < dim; ++k) {
+                float base = cosf((float)(k + 1u) * 0.113f) * 1.25f;
+                a[(size_t)b * dim + k] = (b == 0) ? base : (base * 0.7f + (float)(b % 5u) * 0.05f);
+            }
+        }
+
+        id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+
+        /* B=1 via single-row Q4_0 GEMV */
+        [enc setComputePipelineState:rt->pso_gemv_q4_0ulp];
+        host_q4_gemm_params_t p1 = {(uint64_t)qs_off, 1u, dim, dim, 0u};
+        [enc setBuffer:bufA  offset:0 atIndex:0];
+        [enc setBuffer:bufW  offset:0 atIndex:1];
+        [enc setBuffer:bufC1 offset:0 atIndex:2];
+        [enc setBytes:&p1 length:sizeof(p1) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((dim + 3u) / 4u, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+
+        /* B=batch_size via 4x-batch register-blocked Q4_0 GEMM -> MUST match B=1 bit-for-bit! */
+        [enc setComputePipelineState:(batch_size >= 4u ? rt->pso_gemm_q4_0ulp_b4 : rt->pso_gemv_q4_0ulp)];
+        host_q4_gemm_params_t pN = {(uint64_t)qs_off, batch_size, dim, dim, 0u};
+        [enc setBuffer:bufA  offset:0 atIndex:0];
+        [enc setBuffer:bufW  offset:0 atIndex:1];
+        [enc setBuffer:bufCN offset:0 atIndex:2];
+        [enc setBytes:&pN length:sizeof(pN) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((dim + 3u) / 4u, batch_size >= 4u ? (batch_size + 3u) / 4u : batch_size, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+
+        return (memcmp(bufC1.contents, bufCN.contents, row_bytes) == 0) ? 1 : 0;
+    }
+}
+
 uint64_t kont_metal_bench_bitset_152k(uint32_t batch_size, uint32_t iters) {
     kont_metal_runtime_t *rt = metal_rt_get();
     if (!rt->ready || batch_size == 0 || iters == 0) return 0;
@@ -914,6 +1173,12 @@ static id<MTLBuffer> upload_u16(id<MTLDevice> dev, const uint16_t *src, size_t c
                            options:MTLResourceStorageModeShared];
 }
 
+static id<MTLBuffer> upload_bytes(id<MTLDevice> dev, const uint8_t *src, size_t nbytes) {
+    return [dev newBufferWithBytes:src
+                            length:nbytes
+                           options:MTLResourceStorageModeShared];
+}
+
 kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *arena,
                                         uint32_t max_batch, uint32_t max_seq_len) {
     kont_metal_runtime_t *rt = metal_rt_get();
@@ -944,7 +1209,13 @@ kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *are
         mc->dummy_bias = [rt->device newBufferWithLength:16 options:MTLResourceStorageModeShared];
 
         mc->rms_final = upload_f32(rt->device, m->rms_final, m->hidden_dim);
-        if (m->weight_dtype == 1u) {
+        if (m->weight_dtype == 2u) {
+            size_t emb_b = kont_q4_matrix_bytes(m->vocab_size, m->hidden_dim);
+            mc->tok_embed = upload_bytes(rt->device, m->tok_embed_q4, emb_b);
+            mc->lm_head   = (m->tie_word_embeddings && m->lm_head_q4 == m->tok_embed_q4)
+                            ? mc->tok_embed
+                            : upload_bytes(rt->device, m->lm_head_q4, emb_b);
+        } else if (m->weight_dtype == 1u) {
             mc->tok_embed = upload_u16(rt->device, m->tok_embed_f16, (size_t)m->vocab_size * m->hidden_dim);
             mc->lm_head   = (m->tie_word_embeddings && m->lm_head_f16 == m->tok_embed_f16)
                             ? mc->tok_embed
@@ -965,7 +1236,19 @@ kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *are
             mc->layers[l].bq = lw->bq ? upload_f32(rt->device, lw->bq, m->hidden_dim) : mc->dummy_bias;
             mc->layers[l].bk = lw->bk ? upload_f32(rt->device, lw->bk, m->kv_dim)     : mc->dummy_bias;
             mc->layers[l].bv = lw->bv ? upload_f32(rt->device, lw->bv, m->kv_dim)     : mc->dummy_bias;
-            if (m->weight_dtype == 1u) {
+            if (m->weight_dtype == 2u) {
+                size_t wq_b   = kont_q4_matrix_bytes(m->hidden_dim, m->hidden_dim);
+                size_t wkv_b  = kont_q4_matrix_bytes(m->kv_dim, m->hidden_dim);
+                size_t wffn_b = kont_q4_matrix_bytes(m->ffn_dim, m->hidden_dim);
+                size_t wdn_b  = kont_q4_matrix_bytes(m->hidden_dim, m->ffn_dim);
+                mc->layers[l].wq     = upload_bytes(rt->device, lw->wq_q4,     wq_b);
+                mc->layers[l].wk     = upload_bytes(rt->device, lw->wk_q4,     wkv_b);
+                mc->layers[l].wv     = upload_bytes(rt->device, lw->wv_q4,     wkv_b);
+                mc->layers[l].wo     = upload_bytes(rt->device, lw->wo_q4,     wq_b);
+                mc->layers[l].w_gate = upload_bytes(rt->device, lw->w_gate_q4, wffn_b);
+                mc->layers[l].w_up   = upload_bytes(rt->device, lw->w_up_q4,   wffn_b);
+                mc->layers[l].w_down = upload_bytes(rt->device, lw->w_down_q4, wdn_b);
+            } else if (m->weight_dtype == 1u) {
                 mc->layers[l].wq     = upload_u16(rt->device, lw->wq_f16,     (size_t)m->hidden_dim * m->hidden_dim);
                 mc->layers[l].wk     = upload_u16(rt->device, lw->wk_f16,     (size_t)m->kv_dim * m->hidden_dim);
                 mc->layers[l].wv     = upload_u16(rt->device, lw->wv_f16,     (size_t)m->kv_dim * m->hidden_dim);
@@ -1099,6 +1382,28 @@ static void encode_gemm(kont_metal_runtime_t *rt,
                         id<MTLBuffer> bufC,
                         uint32_t B, uint32_t N, uint32_t K,
                         int32_t deterministic_gemm) {
+    if (mc->weight_dtype == 2u) {
+        /* 16B-aligned Q4_0 path (real 0.5B / 3B / 7B HuggingFace models):
+         *   - Always stays in ONE continuous compute encoder AND is ALWAYS 100% 0-ULP batch-invariant!
+         *   - B >= 4 uses 4x-batch register-blocked kernel (4x fewer weight reads, bit-exact with B=1!). */
+        id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
+        host_q4_gemm_params_t p = {(uint64_t)kont_q4_qs_bytes(N, K), B, N, K, 0u};
+        [enc setBuffer:bufA offset:0 atIndex:0];
+        [enc setBuffer:bufW offset:0 atIndex:1];
+        [enc setBuffer:bufC offset:0 atIndex:2];
+        [enc setBytes:&p length:sizeof(p) atIndex:3];
+        if (B >= 4u) {
+            [enc setComputePipelineState:rt->pso_gemm_q4_0ulp_b4];
+            [enc dispatchThreadgroups:MTLSizeMake((N + 3u) / 4u, (B + 3u) / 4u, 1)
+                threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+        } else {
+            [enc setComputePipelineState:rt->pso_gemv_q4_0ulp];
+            [enc dispatchThreadgroups:MTLSizeMake((N + 3u) / 4u, B, 1)
+                threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+        }
+        return;
+    }
+
     if (mc->weight_dtype == 1u) {
         /* Packed FP16 weight path (real HuggingFace Qwen2.5 / Llama models):
          *   - det==1 OR B < 24: zero-barrier simdgroup-coalesced `pso_gemv_f16_0ulp`
@@ -1250,15 +1555,21 @@ int32_t kont_metal_batch_exec_ex(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc,
         id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
         id<MTLComputeCommandEncoder> active_enc = nil;
 
-        /* 2a. Token Embedding Gather on GPU (F16 or F32) */
+        /* 2a. Token Embedding Gather on GPU (Q4_0, F16, or F32) */
         {
             id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-            [enc setComputePipelineState:(mc->weight_dtype == 1u ? rt->pso_embed_f16 : rt->pso_embed)];
-            host_embed_params_t ep = {B, H};
             [enc setBuffer:mc->tok_embed     offset:0 atIndex:0];
             [enc setBuffer:mc->buf_in_tokens offset:0 atIndex:1];
             [enc setBuffer:mc->buf_X         offset:0 atIndex:2];
-            [enc setBytes:&ep length:sizeof(ep) atIndex:3];
+            if (mc->weight_dtype == 2u) {
+                [enc setComputePipelineState:rt->pso_embed_q4];
+                host_q4_embed_params_t qep = {(uint64_t)kont_q4_qs_bytes(V, H), B, H};
+                [enc setBytes:&qep length:sizeof(qep) atIndex:3];
+            } else {
+                [enc setComputePipelineState:(mc->weight_dtype == 1u ? rt->pso_embed_f16 : rt->pso_embed)];
+                host_embed_params_t ep = {B, H};
+                [enc setBytes:&ep length:sizeof(ep) atIndex:3];
+            }
             [enc dispatchThreads:MTLSizeMake(H, B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
         }
 
