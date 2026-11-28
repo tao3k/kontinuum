@@ -40,10 +40,11 @@ Kontinuum inherits:
   KV/MLA/SSM slab arenas wrapped *zero-copy* into Apple Silicon Unified Memory
   (=MTLResourceStorageModeShared=), lock-free SPSC command rings (*162.49 M
   ops/sec* across 8 SMP P-cores), coalesced Apple AMX =cblas_sgemm= (*8.13x*
-  batching) and live *19-core Apple M2 Pro Metal GPU* execution (*11,929.6 tok/s
-  = 4.04x--4.83x AMX* on 67M-param 4L/1024d Transformer, *3,552.9 tok/s* real
-  GPU 0-ULP Fixed-K-Tile batch-invariant GEMM, *9.24 us/seq* GPU 151,936-vocab
-  bitset argmax), C11 POSIX =mmap= =safetensors= v1 loading, and CUDA VMM /
+  batching) and live *19-core Apple M2 Pro Metal GPU* execution (*11,092--11,930
+  tok/s = 3.83x--4.83x AMX*, *1.16 TF/s FP32* on 53.5M-param =4L/1024d=
+  Transformer, *3,067--3,553 tok/s* real GPU 0-ULP Fixed-K-Tile GEMM, *9.24--10.8
+  us/seq* GPU 151,936-vocab bitset argmax, and *54.3x--61.5x* Metal GPU Radix-TTL
+  tool-agent resume), C11 POSIX =mmap= =safetensors= v1 loading, and CUDA VMM /
   FlashInfer / CUTLASS / NIXL C ABIs (empirically sealed in
   [[file:dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]]).
 
