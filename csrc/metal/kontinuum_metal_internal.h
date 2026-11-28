@@ -27,6 +27,14 @@ typedef struct {
     id<MTLComputePipelineState> pso_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
+    id<MTLComputePipelineState> pso_gemm_f16_8x32;
+    id<MTLComputePipelineState> pso_gemm_f16_8x64;
+    id<MTLComputePipelineState> pso_gemm_f16_16x64;
+    id<MTLComputePipelineState> pso_gemm_f16_32x64;
+    id<MTLComputePipelineState> pso_gemm_f16_64x64;
+    id<MTLComputePipelineState> pso_gemm_f16_64x64_dirA;
+    id<MTLComputePipelineState> pso_lm_head_sparse_f16;
+    id<MTLComputePipelineState> pso_lm_head_sparse_q4;
     id<MTLComputePipelineState> pso_gemm_q4_8x32;
     id<MTLComputePipelineState> pso_gemm_q4_8x64;
     id<MTLComputePipelineState> pso_gemm_q4_16x64;
@@ -38,6 +46,8 @@ typedef struct {
     id<MTLComputePipelineState> pso_paged_gqa_f16;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_d128;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s8_1row_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s8_1row_d64;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_merge;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
@@ -59,6 +69,62 @@ typedef struct {
     float    rope_theta;
 } host_rope_params_t;
 typedef struct { uint32_t B; uint32_t V; uint32_t n_words; } host_argmax_params_t;
+typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t K; uint32_t max_cands; uint32_t _pad; } host_sparse_lm_params_t;
+
+#define KONT_SPARSE_LM_MAX_CANDS 2048u
+#define KONT_METAL_SLOTS 2u
+#define KONT_MPS_CACHE_CAP 32
+
+/* Retained independently by the slot and completion block so delayed delivery
+ * never dereferences reusable slot storage. */
+@interface KontMetalFence : NSObject
+@property(nonatomic, readonly) kont_metal_ticket_t ticket;
+@property(nonatomic, readonly, strong) dispatch_semaphore_t done;
+- (instancetype)initWithTicket:(kont_metal_ticket_t)ticket;
+@end
+
+typedef struct {
+    id<MTLBuffer> rms_att;
+    id<MTLBuffer> wq;
+    id<MTLBuffer> wk;
+    id<MTLBuffer> wv;
+    id<MTLBuffer> bq;
+    id<MTLBuffer> bk;
+    id<MTLBuffer> bv;
+    id<MTLBuffer> wo;
+    id<MTLBuffer> rms_ffn;
+    id<MTLBuffer> w_gate;
+    id<MTLBuffer> w_up;
+    id<MTLBuffer> w_down;
+} kont_metal_layer_t;
+
+typedef struct {
+    uint32_t                 B;
+    uint32_t                 N;
+    uint32_t                 K;
+    MPSMatrixMultiplication *mm;
+} kont_mps_cache_entry_t;
+
+/* Double-buffered per-slot host->GPU command metadata & deferred COW slab pins. */
+typedef struct {
+    id<MTLBuffer>        buf_in_tokens;
+    id<MTLBuffer>        buf_positions;
+    id<MTLBuffer>        buf_page_table;
+    id<MTLBuffer>        buf_has_mask;
+    id<MTLBuffer>        buf_mask_words;
+    id<MTLBuffer>        buf_out_tokens;
+    id<MTLBuffer>        buf_sparse_ids;
+    id<MTLBuffer>        buf_sparse_counts;
+    uint32_t             mask_cap;
+    KontMetalFence      *fence;
+    id<MTLCommandBuffer> cb;
+    kont_seq_t         **pinned_seqs;
+    uint32_t             pinned_count;
+    int32_t              batch_len;
+    int32_t              compute_logits;
+    int32_t              in_flight;
+    int32_t              retiring;
+} kont_metal_cmd_slot_t;
 
 kont_metal_runtime_t *kont_metal_rt_get(void);
 

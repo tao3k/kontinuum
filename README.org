@@ -143,7 +143,7 @@ providing:
 
 ** Yuanxu Domain Mounts ([[file:init.ss][init.ss]])
 
-All 18 local modules are mounted via =yuanxu!= in [[file:init.ss][init.ss]], built in parallel
+All 19 local modules are mounted via =yuanxu!= in [[file:init.ss][init.ss]], built in parallel
 via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 =tiering.*=, =assurance.*=):
 
@@ -154,16 +154,16 @@ via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 | =Compiler= | [[file:compiler/graph-ir/interface.ss][compiler/]] | =graph-ir=, =extension-registry=, =contract-decoder=, =ascent-scheduler= | Semantic Compute Graph IR with POO incremental repair, =CompilerExtensionManifest= + Ascent admissibility gate, 4-domain =gerbil-parser= LR + POO semantic rollback, and retained =gerbil-ascent= KV/ETA + selective fact-invalidation planner. |
 | =Kernel= | [[file:kernel/tile-pipeline/interface.ss][kernel/]] | =tile-pipeline=, =tile-schedule=, =ring-buffer=, =substrate= | Scheme =def-tile-pipeline= DSL with POO target extensibility (ADR-0003), Ascent linear-effect & wave verifier, lock-free off-heap command ring, and modular C11 / Accelerate / Metal / CUDA substrate (=csrc/=). |
 | =Scenarios= | [[file:scenarios/mvp-phase0/interface.ss][scenarios/]] | =mvp-phase0= | Executable RFC 0001 4-part verification scenario. |
-| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety=, =transactional-plan-rollback= | Co-located Quint protocol models (COW KV lifecycle, tile-task linearity, P0 transactional SSE + selective invalidation + 6 adversarial negative-control mutants) and 6 machine-checked Lean 4 theorems. |
+| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety=, =transactional-plan-rollback=, =async-metal-pipeline= | Co-located Quint protocol models (COW KV lifecycle, tile-task linearity, P0 transactional SSE + 6 mutants, P1 double-buffered async Metal GPU fence + 5 mutants) and 10 machine-checked Lean 4 theorems. |
 
 * Quick Start & Reproducibility
 
 #+begin_src sh
-# Core build, Yuanxu layout ownership gate, 19-module test suite & formal verification
+# Core build, Yuanxu layout ownership gate, 20-module test suite & formal verification
 just build                   # Parallel `gerbil build` + modular C11/Accelerate/Metal substrate
-just test                    # 18-owner Yuanxu layout gate + 19 MODULE-OK suites
+just test                    # 19-owner Yuanxu layout gate + 20 MODULE-OK suites
 just verify-phase0           # Run RFC 0001 4-part verification scenario
-just verify-formal           # Quint typecheck + 7 adversarial mutant tests + bounded sims + Lean 4.36.0
+just verify-formal           # Quint typecheck + 13 adversarial mutant tests + bounded sims + Lean 4.36.0
 
 # Real HuggingFace Qwen2.5 Metal GPU benchmarks (8 P-cores or 12 cores)
 just bench-smp-qwen25 8      # Real Qwen2.5-0.5B-Instruct FP16 Metal GPU vs live mlx-lm

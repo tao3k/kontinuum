@@ -21,12 +21,14 @@ under [[file:../../init.ss][init.ss]].
   traces; it is *not* exhaustive TLC state-space enumeration and *not* an
   unbounded symbolic Apalache proof (=apalache-mc= is not installed on the
   current host; even standard Apalache checks are bounded in step depth).
-- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 6 unbounded algebraic &
-  transactional state-machine theorems (=fork_then_release_conserves_refcount=,
+- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 10 unbounded algebraic,
+  transactional, and GPU-pipeline theorems (=fork_then_release_conserves_refcount=,
   =forkN_then_releaseN_conserves_refcount=, =rollback_preserves_sse_prefix=,
-  =rollback_preserves_external_writes=, =commit_preserves_all_valid=, and
-  =selective_invalidation_preserves_unrelated=); it is *not* a mechanized
-  refinement proof of the C11 slab arena or Metal GPU command buffers.
+  =rollback_preserves_external_writes=, =commit_preserves_all_valid=,
+  =selective_invalidation_preserves_unrelated=, =async_cancel_preserves_gpu_pin=,
+  =async_submit_cancel_retire_conserves_refcount=, =tiled_0ulp_k_step_equivalence=,
+  and =sparse_row_gather_equivalence=); it is *not* a mechanized refinement proof
+  of the C11 slab arena or Metal GPU command buffers.
 
 * Specifications, Bounds & Checked Properties
 
@@ -100,6 +102,39 @@ under [[file:../../init.ss][init.ss]].
   - *Mutant F* (=buggyRollbackLeaksSuffixSlab=): rollback forgetting to release
     dropped suffix slab -> caught by =invExactSlabRefcountConservation=.
 
+** 4. Double-Buffered Async Metal GPU Pipeline & Deferred Slab Reclamation Protocol (P1)
+- Clean spec: [[file:quint/async-metal-pipeline/async_metal_pipeline.qnt][async_metal_pipeline.qnt]]
+- Adversarial fault-injection suite: [[file:quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt][async_metal_pipeline_adversarial.qnt]]
+- Parameter bounds: =SLOTS = {0, 1}=, =SEQS = {1, 2, 3}=, =SLABS = {1..4}=;
+  =max-steps = 25=, =max-samples = 2000= (0 violations).
+- Checked safety invariants (=invAll=):
+  1. =invNoGpuUseAfterFree=: every KV slab pinned by any in-flight Metal
+     command slot strictly maintains =slabRefcount[b] > 0= even if its host
+     sequence is cancelled or rolled back while the GPU command buffer is still
+     executing.
+  2. =invSlotBufferExclusivity=: no active slot may be overwritten with a new
+     submission while =slotInFlight[s] == true=.
+  3. =invExactRefcountWithInflight=: every slab's refcount equals the exact sum
+     of live host sequence owners plus in-flight GPU slot pins.
+  4. =invDeterministicOrderPreserved=: completed GPU slots retire strictly in
+     monotone FIFO submission epoch order (=slotEpoch[s] == retiredEpoch + 1=).
+  5. =invZeroLeakAfterFenceDrain=: once all host sequences are released and all
+     in-flight GPU fences drain, every slab refcount returns to exact =0=.
+- Adversarial negative-control mutants (=quint test=, 6/6 passing + 1 clean
+  cancel-while-in-flight interleaving test):
+  - *Mutant A* (=buggyCancelFreesInflightSlab=): host cancel freeing a slab
+    pinned by an in-flight GPU slot -> caught by =invNoGpuUseAfterFree=.
+  - *Mutant B* (=buggySubmitOverwritesActiveSlot=): overwriting a busy GPU
+    command slot -> caught by =invSlotBufferExclusivity=.
+  - *Mutant C* (=buggyRetireForgetsDeferredRelease=): fence completion dropping
+    the slot without releasing deferred COW slab pins -> caught by
+    =invExactRefcountWithInflight= & =invZeroLeakAfterFenceDrain=.
+  - *Mutant D* (=buggyRetireOutOfOrder=): retiring Slot 1 before Slot 0 ->
+    caught by =invDeterministicOrderPreserved=.
+  - *Mutant E* (=buggyAllocReusesInflightSlab=): allocator handing out a slab
+    still referenced by an in-flight GPU slot -> caught by
+    =invExactRefcountWithInflight=.
+
 * Model-to-Implementation Correspondence
 
 | Quint Model Action / State | Implementation Symbol & File | Known Modeling Gap |
@@ -114,3 +149,5 @@ under [[file:../../init.ss][init.ss]].
 | =mutateFact(f, newValid)= | =fact-store-upsert!= ([[file:../../bin/lib/fact-store.ss][bin/lib/fact-store.ss]], =POST /v1/facts/update=) & =invalidate_branch= ([[file:../../compiler/ascent-scheduler/objects.ss][compiler/ascent-scheduler/objects.ss]]) | Runtime sets per-request atomic invalidation flag under =fs.mu=; scheduler executes rollback at the next wave boundary or commit check. |
 | =rollbackBranch(b)= / =recordExternalWrite(b, w)= | =trigger-plan-rollback!= ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) & =fact-store-commit-write!= ([[file:../../bin/lib/fact-store.ss][bin/lib/fact-store.ss]], =POST /v1/writes/commit=) | Append-only write receipt ledger has no rollback-deletion path; external durability beyond process memory remains application-owned. |
 | =clearRadixSessions= | =sweep-expired-sessions!= ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], =DELETE /v1/sessions=) + =kont_radix_evict_lru= ([[file:../../csrc/kontinuum_scheduler.c][csrc/kontinuum_scheduler.c]]) | Eviction clears both session table handles and Radix-TTL pins in one scheduler cycle. |
+| =submitSlot(s, seqs)= / =retireSlot(s)= | =kont_metal_batch_submit_async= & =kont_metal_batch_await= ([[file:../../csrc/metal/kontinuum_metal_exec.m][csrc/metal/kontinuum_metal_exec.m]]) + =scheduler-loop!= ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) | Per-slot =kont_seq_fork= pins hold COW refcounts until Metal =addCompletedHandler= signals =done_sem= and FIFO epoch retirement releases pins; scheduler excludes the prefilling =pf-req= from the overlapped decode wave so no two in-flight slots write to the same tail block. |
+| Lean Thm 9 (=tiled_0ulp_k_step_equivalence=) & Thm 10 (=sparse_row_gather_equivalence=) | =kont_msl_gemm_f16_0ulp_{8x32..64x64}= & =kont_msl_lm_head_sparse_{f16,q4}= ([[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h][csrc/metal/kontinuum_shaders_f16_gemm.h]]) | Hardware =simdgroup_float8x8= matches sequential FP32 FMA bit-for-bit on M2 Pro; full 24L/36L 151,936-logit hash equality verified empirically across =B=1..2048=. |

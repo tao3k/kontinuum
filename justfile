@@ -129,6 +129,11 @@ test-layout: build
 test: test-layout
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 't/yanxu/...'
 
+# Exercise ticket reuse through Gerbil FFI on a real Metal device with seeded weights.
+[group('test')]
+test-metal-ticket: build-substrate
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 5 t/integration/metal/ticket-reuse-test.ss | awk '{print} /^OK$/ {passed=1} END {exit !passed}'
+
 # Execute the RFC 0001 Phase-0 verification scenario through the Yuanxu Scenarios mount.
 [group('verification')]
 verify-phase0: build
@@ -299,6 +304,11 @@ verify-quint:
     quint test dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt
+    quint test dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
+    quint test dev/proofs/quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]

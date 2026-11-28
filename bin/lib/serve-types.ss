@@ -151,6 +151,7 @@
    (arena            :  :foreign)
    (mctx             :  :foreign)
    (bctx             :  :foreign)
+   (bctx-pf          :  :foreign)
    (radix            :  :foreign)
    (max-batch        :  :fixnum)
    (max-seq-len      :  :fixnum)
