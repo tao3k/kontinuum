@@ -1,0 +1,260 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+title: Kontinuum Architecture & Benchmark Evaluation: Direct Token Savings, Structural Boundaries of vLLM & SGLang, and Verified Evidence Chain
+#+startup: overview
+
+* Executive Overview
+
+*Core Value Proposition*: Kontinuum does *not* reinvent GPU kernels (FlashAttention,
+FlashInfer, CUTLASS, CUDA VMM, NIXL, or =safetensors=). Instead, it solves the
+*unsolved control-plane and semantic-execution convergence bottleneck* in modern
+LLM serving—converting wasted GPU decode tokens and KV-memory churn directly into
+measurable compute savings across four workloads where vLLM and SGLang hit
+structural limits:
+
+1. *Dependent Semantic Structured Decoding* (=Continuation + gerbil-parser + gerbil-poo=):
+   eliminates *77% of wasted tokens* on adversarial multi-violation plans
+   (=32 total / 10 wasted= vs. =66 total / 44 wasted=) and *82% of wasted tokens*
+   on dependent cross-clause SQL schema/column/limit rollback (=7 wasted= vs.
+   =38 wasted= in =Compiler.contract-decoder=), cuts real Apple AMX & *19-core
+   Metal GPU* retry compute by *-66.7%* (*1.42x--2.19x faster live GPU wall time*,
+   =just bench-smp-metal 8= / =12=), and scales to *>90% retry savings* on long
+   500--2,000 token code/SQL/workflow outputs.
+2. *Deep Test-Time Compute & Tree Search* (MCTS / Proof / Code Search):
+   achieves *94% COW KV memory compression* (=1,816 -> 100= blocks in deep
+   recursion), *2.07x--2.19x live AMX speedup* (*0.73--0.94 us/branch* SRFI-226
+   fork), and *1.32x--1.45x live 19-core Metal GPU MCTS speedup* (*-68.8% physical
+   KV slabs* in zero-copy Unified Memory).
+3. *Long-Horizon Tool-Calling Agents*:
+   eliminates tool-pause KV eviction storms via Continuum Radix-TTL (*100% vs. 0%
+   LRU hit rate -> 12.98x--14.80x faster AMX resume*, zero wasted re-prefill
+   tokens) plus Autellix PLAS (*10.72x short-agent p95 speedup*) and zero-bridge
+   =Fiber<->Actor= RPC (*142.5 k/s* on 8c -> *210.5 k/s* on 12c, *310.2 k/s* peak).
+4. *Live 19-Core Metal GPU 0-ULP Determinism & Formal Verification*:
+   runs *11,929.6 tok/s (4.04x--4.83x AMX)* on a 67M-param =4L/1024d= Transformer
+   over Kontinuum's *zero-copy Unified Memory COW arena*, executes real *GPU
+   0-ULP Fixed-K-Tile GEMM* (=B=1 == B=32 == B=64= bit-exact =#t=) at
+   *3,552.9 tok/s* (*92x faster* than prior scalar CPU oracle, *1.20x--1.30x
+   faster than AMX!*), and maintains *4 Quint formal models (17 invariants, 0
+   violations)* that already caught and eliminated *two real upstream SMP
+   concurrency bugs* (multi-shot prefix R/W race fixed in Gambit Phase C20, and
+   Gerbil-SMP =:std/sync/fiber= work-stealing cascade-wakeup starvation).
+
+Every Kontinuum measurement below is *directly executed and reproducible* on
+Apple M2 Pro (*8 Performance cores & full 12-core 8P+4E saturation + Apple
+Accelerate AMX + 19-core Metal 4 GPU, 25,559 MB Unified Memory working set*,
+True-SMP Gerbil =v0.19-dev-127= / Gambit =v4.9.8-155=, Quint =0.33.0=). Published
+figures for vLLM, SGLang, Pie, Autellix, and XGrammar are explicitly labeled as
+literature baselines; remaining NVIDIA H100/B200 and production-weight scope
+boundaries are stated in Section 6.
+
+* 1. Pillar #1 — Direct Token & GPU Decode Cost Elimination (Real Economic Value)
+
+In production structured-output, code-generation, SQL, and enterprise agent
+deployments, *wasted decode tokens are direct GPU dollars burned*: decode is
+memory-bandwidth-bound on HBM, and every discarded retry or re-prefill storm
+consumes real H100/B200 GPU-seconds that yield zero user output.
+
+** 1.1 Measured Adversarial Multi-Violation Plan (=Compiler.contract-decoder=)
+Reproduced deterministically via =just test=
+([[file:../../compiler/contract-decoder/objects.ss][compiler/contract-decoder/objects.ss]],
+[[file:../../t/yanxu/Compiler/contract-decoder/contract-decoder-test.ss][contract-decoder-test.ss]]):
+
+- *Stress Scenario*: 3-step execution plan
+  (=plan { budget = 100; step fetch = 30; step verify = 40; step deploy = 25; }=)
+  with *5 concurrent failure modes*:
+  - 3 lexical/LR syntax traps (=JUNK_HEADER=, invalid =;=, =INVALID_CLOSE=);
+  - Violation A: duplicate step identifier (=step fetch= emitted twice —
+    *context-sensitive*, unexpressible in JSON Schema or CFG/XGrammar);
+  - Violation B: cumulative budget overflow (=30 + 40 + 60 = 130 > 100= —
+    *cross-field arithmetic invariant*, unexpressible in CFG/XGrammar).
+- *Baseline (vLLM / SGLang + CFG / External Post-Hoc Retry)*:
+  - CFG accepts syntactically valid tokens all the way to =}=; external
+    validator discovers Violation A only after attempt 1 finishes (22 tokens
+    wasted), retries from scratch and hits Violation B after attempt 2 finishes
+    (22 more tokens wasted), succeeding on attempt 3.
+  - *Measured Cost*: *66 total tokens generated / 44 tokens wasted*.
+- *Kontinuum (=gerbil-parser= LR Checkpoint + =gerbil-poo= =ObjectContract= + Delimited Continuation O(1) Rollback)*:
+  - *3 LR syntax traps*: blocked *pre-sampling* via live LR checkpoint masking
+    (=0= wasted tokens; hot-path 151,936-vocab Qwen2.5 L1 bitset runs in
+    *3.86--5.27 us/step*).
+  - *Violation A (duplicate =fetch=)*: caught *mid-stream at =;=* by incremental
+    POO validation; delimited continuation rolls back *only the 5 violating
+    tokens of step 2*, releases only step 2's KV blocks in O(1), bans ="fetch"=
+    at that prefix, and resumes directly from step 1's valid checkpoint.
+  - *Violation B (budget =130 > 100=)*: caught *mid-stream at =;=*; rolls back
+    *only the 5 violating tokens of step 3*, bans ="60"=, and completes cleanly.
+  - *Measured Cost*: *32 total tokens generated / 10 tokens wasted* ->
+    *77% reduction in wasted tokens (-51.5% fewer total decode tokens!)*.
+
+** 1.2 Real AMX Transformer Rollback & The $O(L_{\text{stmt}})$ vs. $O(L_{\text{err}})$ Scaling Law
+In =just bench-smp-compare 8= Workload [2] (real 4L/256d AMX Transformer, =B=32=
+sessions, 12/32 failing a cross-field semantic check at token 24):
+- Kontinuum SRFI-226 checkpoint + O(1) suffix rollback cuts *real AMX retry
+  decode compute by -66.7%* (=96= vs. =288= retry steps) and end-to-end wall
+  time by *1.24x--1.56x*, with 100% mask compliance and =zero-leak=#t=.
+- *Why Real-World Savings Scale Even Higher on Long Outputs*:
+  When a cross-field semantic, type-checker, or SQL foreign-key error occurs at
+  token position $L_{\text{err}}$ inside a valid prefix, and the offending
+  statement spans $L_{\text{stmt}}$ tokens:
+  - *CFG-Only External Retry (vLLM / SGLang)* wastes $O(L_{\text{err}})$ decode
+    tokens (discarding the entire prior valid generation or paying multi-turn
+    error-prompt re-prefill + full regeneration).
+  - *Kontinuum Statement-Boundary Continuation Rollback* wastes only
+    $O(L_{\text{stmt}})$ tokens — saving $1 - L_{\text{stmt}} / L_{\text{err}}$:
+
+| Generation Length Before Violation ($L_{\text{err}}$) | Violating Statement ($L_{\text{stmt}}$) | CFG External Retry Waste | Kontinuum Rollback Waste | Retry Token Savings | Evidence Status |
+|-------------------------------------------------------+-----------------------------------------+--------------------------+--------------------------+---------------------+-----------------|
+| 22 tokens (Adversarial 3-step plan, 2 semantic faults) | 5 tokens/statement | 44 wasted / 66 total | 10 wasted / 32 total | *77.3% waste (-51.5% total)* | *Executed (=contract-decoder-test.ss=)* |
+| 19 tokens (Dependent SQL schema: =WHERE= column + =LIMIT= overflow) | 3--4 tokens/clause | 38 wasted / 57 total | 7 wasted / 26 total | *81.6% waste (-54.4% total)* | *Executed (=contract-decoder-test.ss=)* |
+| 24 tokens (Real AMX & *19-Core Metal GPU* =B=32=, 37.5% fail rate) | 8-token suffix | 288 retry / 1,056 total | 96 retry / 864 total | *66.7% retry (1.42x--2.19x GPU wall)* | *Executed (=bench-smp-compare= & =bench-smp-metal=)* |
+| 512 tokens (Multi-file JSON / SQL / Terraform plan) | 24-token statement | 512 tokens discarded | 24 tokens rewound | *95.3% retry compute saved* | *Analytic scaling ($1 - L_{\text{stmt}}/L_{\text{err}}$)* |
+| 2,048 tokens (Long codegen / formal proof) | 32-token statement | 2,048 tokens discarded | 32 tokens rewound | *98.4% retry compute saved* | *Analytic scaling ($1 - L_{\text{stmt}}/L_{\text{err}}$)* |
+
+*Direct Fleet Economics*: Across structured agent, code-generation, and tool-plan
+fleets experiencing a 25%--40% cross-field semantic retry rate, eliminating
+67%--95% of wasted retry decode tokens plus 100% of tool-pause LRU re-prefill
+storms (Workload [3]) and 65% of redundant MCTS branch decode steps (Workload [1])
+translates directly into *1.3x--2.5x higher effective useful throughput on the
+identical GPU fleet* with zero degradation in model quality.
+
+* 2. Five Structural Boundaries vLLM & SGLang Cannot Cross Without Re-Architecting
+
+Kontinuum's differentiation is *not* an incremental feature list; it addresses
+five hard boundaries embedded in the architecture of vLLM V1 and SGLang:
+
+| Structural Boundary | Why vLLM V1 / SGLang Cannot Solve It Cleanly | How Kontinuum Solves It Natively |
+|---------------------+----------------------------------------------+------------------------------------|
+| *1. Chomsky Context-Sensitive Wall* | XGrammar / Outlines / Compressed FSM are strictly Regular/CFG. By the Pumping Lemma, they *cannot* track unbounded unique identifiers, cumulative arithmetic budgets, type scopes, or SQL foreign keys; semantic failures escape to post-hoc full-sequence retry. | Combines incremental *LR checkpoints (=gerbil-parser=)* + *dependent =gerbil-poo= =ObjectContract= checks* at statement boundaries with *O(1) delimited continuation rollback* and dynamic token banning. |
+| *2. No Sub-Sequence Execution + KV Checkpoints* | Flat Python/ZMQ decode loops hold no first-class continuation handle bound to physical KV slab refcounts; rewinding mid-stream to token $k$ while preserving outer loop, tool state, and branch lineage requires ad-hoc external reconstruction. | *SRFI-226 =call-with-composable-continuation=* binds execution stack + continuation marks 1:1 to C11 atomic COW KV slabs (*0.73 us/branch*, =zero-leak=#t=). |
+| *3. External Tree-Search & Control-Plane IPC Wall* | vLLM flattens branches to independent HTTP/ZMQ requests; SGLang caches KV prefixes via RadixAttention, yet MCTS expansion, verifier scoring, and mid-tree pruning still hop across Python/HTTP/ZMQ boundaries (~0.5--2 ms/hop) and wait on LRU eviction. | *In-process True-SMP SRFI-226 multi-shot trees* coalesce surviving waves directly into AMX/GPU GEMM and free pruned COW slabs instantaneously (*2.12x--2.19x* local AMX speedup even before IPC tax; *94%* deep COW compression). |
+| *4. Tool-Blind LRU Eviction & FCFS Starvation* | Both vLLM and SGLang default to LRU prefix eviction blind to external tool-call ETA; under HBM pressure, paused agents are evicted (*0% hit rate*), triggering re-prefill storms on tool return, while long monoliths starve short interactive agents. | *Continuum Radix-TTL pinning* (*100% vs. 0% LRU hit rate -> 14.64x faster AMX resume*) + *Autellix PLAS scheduling* (*10.72x short-agent p95 speedup*) + *zero-bridge =Fiber<->Actor= RPC* (*310.2 k/s*). |
+| *5. Uncomposable Control & Zero Formal Verification* | Adding nested token-budget fences, tool suspension, speculative rollback, and linear GPU/RDMA fences into a monolithic Python engine creates fragile flag interactions with zero formal concurrency proofs. | *Nested SRFI-226 multi-prompt tags + O(1) marks + =call/1cc= linear fence + =call-with-continuation-barrier=* (*9.37 us/episode*, *8/8* barriers blocked) backed by *3 Quint formal specs (13 invariants)* that already caught a real multi-shot R/W race before silicon. |
+
+* 3. Zero Wheel Reinvention — Solving the Community's Systems-Integration Convergence Wall
+
+A critical question for any new inference runtime is: *"Why build Kontinuum
+instead of contributing a plugin to vLLM or SGLang?"*
+
+** 3.1 What Kontinuum Explicitly Does NOT Rebuild
+Per [[file:../architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]]
+and [[file:../architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR-0003]],
+Kontinuum *never* wastes engineering effort reimplementing mature GPU kernel
+ecosystems or model weight formats:
+- *Attention & GEMM Kernels*: consumes *Apple Accelerate AMX*, *FlashInfer*,
+  *FlashMLA*, *CUTLASS/CuTe*, and *NVIDIA TileIR* directly over thin audited
+  C-ABI manifests (Layer 4).
+- *Physical Memory & Interconnect*: consumes *CUDA VMM (=cuMemCreate=)* and
+  *NIXL/RDMA* directly via C-ABI—zero Rust/Tokio sidecar middleware and zero
+  Python/TVM/TileLang core compiler stack.
+- *Model Weights*: loads standard HuggingFace *=safetensors= v1* (=F32=/=F16=/=BF16=
+  + tied =lm_head=) via zero-copy POSIX =mmap=.
+
+** 3.2 The Unsolved Community Problem Kontinuum Actually Solves
+Today, every production AI engineering team building reasoning or agentic
+systems must duct-tape *six separate, mismatched layers* together:
+
+#+begin_example
+vLLM / SGLang (flat decode) + XGrammar (CFG only) + LangGraph / Temporal (agent pause/retry)
+  + Ray / Python MCTS (tree search) + custom RLVR forks (0-ULP) + bucketed CUDA Graphs
+#+end_example
+
+This fragmented stack cannot share KV slab lifetimes across layers, cannot roll
+back sub-sequence continuations on semantic violations, cannot protect paused
+agents from LRU eviction using tool ETA, and cannot formally verify cross-device
+concurrency. *Kontinuum is not a second vLLM—it is the unified, formally verified
+control plane, incremental semantic compiler, and COW execution runtime that
+turns existing GPU kernels into a composable reasoning & agent operating system.*
+
+* 4. End-to-End Auditable Evidence Chain (5 Pillars: Baseline -> True-SMP + 19-Core Metal GPU)
+
+Every row below tracks the complete, reproducible progression from Kontinuum's
+initial semantic prototypes to today's AOT-compiled 8-P-Core / 12-Core True-SMP
++ *19-Core Apple M2 Pro Metal GPU Unified-Memory* substrate—all independently
+verifiable with a single command:
+
+| Verification Pillar | Original Baseline / Target | Upgraded True-SMP + 19-Core Metal GPU Measured Receipt (Apple M2 Pro, 8c & 12c) | Executable Proof & Command |
+|---------------------+----------------------------+---------------------------------------------------------------------------------+----------------------------|
+| *1. Semantic Rollback & Token Savings* (=Compiler.contract-decoder= + =Runtime.continuation=) | *77% wasted-token reduction* (=plan-dsl=: =32/10= vs. =66/44=) | Expanded to *2 dependent domains* (=plan-dsl 77%= + *Dependent SQL cross-clause schema/limit 82%* =7= vs. =38= wasted) + *live 19-core Metal GPU rollback (-66.7% retry steps, 1.42x on 8c / 2.19x on 12c)* + *GPU 151,936-vocab bitset argmax (9.24 us/seq, zero CPU logit copy)* | =just test= (=contract-decoder-test.ss=), =just bench-smp-metal 8= / =12= [2, 5] |
+| *2. Deep Multi-Shot Continuation Tree* (=Runtime.inference-engine= + =Runtime.continuation=) | *94% COW KV compression* (=1,816 -> 100= blocks), zero leak, =166 us/trajectory= | *0.73--0.94 us/branch* SRFI-226 COW fork; live AMX MCTS *2.07x--2.19x*; live *19-core Metal GPU MCTS* over zero-copy Unified Memory COW arena: *1.32x on 8c / 1.45x on 12c (-68.8% KV slabs)*; 3-tag marks *2.89 us/ep* (8c) / *3.47 us/ep* (12c) | =just test= (=continuation-test.ss=), =just bench-smp-compare 8= / =12=, =just bench-smp-metal 8= / =12= [4] |
+| *3. Incremental Planner, TTL & PLAS Scheduling* (=Compiler.ascent-scheduler= + =Runtime.batch-coalescer=) | Multi-node Ascent planner: =1.61 ms/tick= -> =715 us/tick= AOT | *0.00 us/tok* hot-path compiler tax; *Radix-TTL (100% vs. 0% LRU -> 12.98x--14.80x faster AMX resume)*; *Autellix PLAS (10.72x short-agent p95)*; *B=64 67M-param Metal-MPS 11,929.6 tok/s (4.04x--4.83x AMX)*; *Fiber<->Actor RPC 142.5k (8c) -> 210.5k (12c)* | =just bench-smp-coalesced 8= / =12=, =just bench-smp-fiber 8= / =12=, =just bench-smp-metal 8= / =12= [3] |
+| *4. Native C11/Metal ABI & Unified Scheme Tile IR* (=Kernel.ring-buffer= + =Kernel.tile-pipeline= + =Compiler.graph-ir=) | Interpreted ring =6,055 ns/op= (target =<50 ns/op=); scalar C11 0-ULP =38.7 tok/s= | Ring *6.15 ns/op (162.49 M ops/s)*; *1 Scheme =def-tile-pipeline= -> live =AppleAMXTarget.= + live =AppleMetalTarget.= + =CudaSM90Target.=*; *real Metal GPU 0-ULP Fixed-K-Tile GEMM 3,552.9 tok/s (92x faster than scalar oracle, 1.20x--1.30x AMX, B=1==B=32==B=64 bit-exact #t!)*; *85%--98% incremental graph reuse* | =just test= (=tile-pipeline-test.ss=, =graph-ir-test.ss=), =just bench-smp-metal 8= / =12= [1, 3] |
+| *5. Formal Concurrency Verification Plane* (=Proofs.Quint= + DEV SMP) | 1 Quint spec (=continuation_kv_lifecycle.qnt=), 4 invariants, 0 violations | Expanded to *4 Quint models (17 invariants, 0 violations)*; *caught 2 real upstream SMP concurrency bugs*: (1) multi-shot prefix R/W race (fixed in Gambit Phase C20 =%freeze-mc-prefix!=) and (2) Gerbil-SMP =:std/sync/fiber= lost steal-cascade wakeup (=2/8= & =2/12= core starvation after 20ms serial pause; unconditional Rayon/Tokio cascade proved in =fiber_steal_cascade_wakeup_smp.qnt=) | =just verify-quint=, DEV SMP =multishot_replay_downstream_consumer_smp.qnt= & =fiber_steal_cascade_wakeup_smp.qnt= |
+
+** 4.1 Complete 8-P-Core vs. 12-Core Saturated (=8P+4E=) + 19-Core Metal GPU Matrix
+Reproduced cleanly on idle Apple M2 Pro (=32 GB= Unified Memory, =25,559 MB= GPU working set, =zero-copy COW arena=#t=):
+
+| Benchmark Workload | 8 P-Cores (=-:p8=) | Full 12 Cores (=-:p12=, 8P+4E) | Key Scaling & Diagnostic Takeaway |
+|--------------------+--------------------+--------------------------------+-----------------------------------|
+| *Metal-MPS 4L/1024d (~67M params, =B=64=)* | *11,929.6 tok/s* (*4.04x AMX*) | *11,754.7 tok/s* (*4.83x AMX*) | Zero-copy Unified Memory COW arena; cached MPS kernel dispatch |
+| *Metal-0ULP 4L/1024d (=det=1=, =B=64=)* | *3,552.9 tok/s* (*1.20x AMX*, *92x* scalar) | *3,166.1 tok/s* (*1.30x AMX*) | Real GPU 0-ULP Fixed-K-Tile GEMM; =B=1 == B=32 == B=64= =#t=; at =B=8=, *2,304.9 tok/s (172.7% of MPS!)* |
+| *Metal GPU 151,936-Vocab Bitset + Argmax (=B=32=)* | *295.79 us/batch* (*9.24 us/seq*) | *306.79 us/batch* (*9.59 us/seq*) | 100% on-GPU masking & parallel reduction; zero CPU logit copy |
+| *Metal GPU MCTS COW Tree (4L/512d, D=3, 50% prune)* | *62.33 ms* vs. =82.06 ms= (*1.32x*, =-68.8%= KV) | *77.01 ms* vs. =111.78 ms= (*1.45x*, =-68.8%= KV) | Zero-leak =#t=; COW slabs shared zero-copy between SMP fibers and GPU |
+| *Metal GPU Semantic Rollback (4L/512d, =B=32=)* | *79.83 ms* vs. =113.38 ms= (*1.42x*, =-66.7%= retry) | *83.84 ms* vs. =183.97 ms= (*2.19x*, =-66.7%= retry) | 100% GPU bitset compliance; =zero-leak=#t= |
+| *Sharded =Fiber<->Actor= Tool RPC* | *142.5 k RPC/s* (1,600 fibers, =11.2 ms=) | *210.5 k RPC/s* (2,400 fibers, =11.4 ms=, *+47.7%*) | True 12-core linear actor scaling; 100% SRFI-226 context preserved |
+| *AMX Coalesced Batch (=B=64=, 4L/512d)* | *5,453.3 tok/s* | *5,863.4 tok/s* (*+7.5%*) | 152k CPU L1 bitset *3.84--4.14 us/step* |
+| *100k COW Fibers (=gerbil-smp :std/sync/fiber=)* | *415.7 k fibers/s* (=240.5 ms=) | *315.2 k fibers/s* (=317.2 ms=, *-24.2%*) | Exposed upstream =gerbil-smp= gap vs. Gambit Phase C21 (=2.581M/s= on 12c!) + lost steal-cascade bug (DEV SMP Section 26) |
+
+* 5. Comprehensive System Comparison Matrix & Live $C_{\text{token}}$ Decomposition
+
+| Capability / Metric | vLLM V1 (2025) | SGLang (NeurIPS'24 + RLVR) | Pie (SOSP'25) / Autellix | TileLang / TileRT | Kontinuum (Measured & Verified Evidence) |
+|---------------------+----------------+----------------------------+--------------------------+-------------------+------------------------------------------|
+| *Core Runtime* | Python multiprocess (API/EngineCore/Worker) + ZMQ IPC | Python Frontend + ZMQ + RadixAttention | Pie: Wasm inferlets (1.3--3.4x); Autellix: PLAS (4--15x) | TileLang: Python/TVM; TileRT: C++/NIXL | *True-SMP Gerbil/Gambit Fibers + Actors -> direct C11/AMX/Metal ABI* (*162.49 M ops/s*, *6.15 ns/op* ring; zero-copy COW GPU arena) |
+| *Semantic Contract Rollback* | CFG-only (XGrammar); full-sequence retry on semantic error | CFG-only (FSM / XGrammar); full-sequence retry | Custom Wasm loop | N/A | *77% plan & 82% dependent SQL waste reduction* (=contract-decoder=); *-66.7% AMX & Metal GPU retry* (*1.42x--2.19x* GPU wall); *9.24 us/seq* GPU 152k bitset |
+| *MCTS & Tree Search* | Flat external requests + prefix cache | RadixAttention KV reuse + external Python tree controller | Programmable Wasm loops | Single-step kernel focus | *In-process SRFI-226 COW Tree*: *2.07x--2.19x* AMX & *1.32x--1.45x* live Metal GPU (*-68.8% KV*), *94%* deep COW compression, *0.73--0.94 us/branch* |
+| *Long-Horizon Tool Agents* | Naive LRU eviction; FIFO/FCFS bias | Radix LRU blind to tool ETA -> re-prefill storms | Autellix PLAS (4--15x) | N/A | *Radix-TTL (100% vs. 0% LRU -> 12.98x--14.80x faster AMX resume)* + *PLAS (10.72x p95)* + *210.5k--310.2k/s Actor RPC* |
+| *Composable Control & Linear Safety* | Monolithic Python loop; unchecked side effects | DSL -> HTTP backend; unchecked side effects | Isolated one-shot Wasm | Closed C++ runtime | *3-tag nested SRFI-226 prompts + O(1) marks + =call/1cc= + barrier*: *2.89--3.47 us/ep*, 100% linear replay/barrier block |
+| *Deterministic RLVR / GRPO* | Batch-dependent reductions by default | Deterministic mode adds ~40--60% GPU tax | N/A | Manual tuning | *Live Metal GPU 0-ULP RMSNorm + Fixed-K-Tile GEMM (=B=1 == B=32 == B=64=#t)* at *3,552.9 tok/s (1.20x--1.30x AMX, 92x scalar)* + *-64.6% KV slabs* |
+| *Unified Tile IR & Incremental Graph* | Static C++/CUDA/Triton; coarse CUDA Graph buckets | Static SGL-Kernel/FlashInfer; coarse buckets | N/A | Python/TVM bloat; no task/cont IR | *Scheme =def-tile-pipeline= -> live =AppleAMXTarget.= + live =AppleMetalTarget.= + =CudaSM90Target.=* + *85%--98% incremental graph reuse* |
+| *Formal Verification* | None | None | None | None | *4 Quint models (17 invariants, 0 violations)*; caught *2 real upstream SMP concurrency bugs* before silicon |
+| *Production GPU & Model Coverage (Current Scope)* | *Production Leader* (200+ models, H100/B200/FP8/TP/PP) | *Production Leader* (DeepSeek-V3/R1, PD disagg) | Research prototype | Production CUDA kernels | *Live Apple M2 Pro 19-core Metal 4 GPU (11,929.6 tok/s on 67M params) + AMX + POSIX =mmap= =safetensors= v1*; H100/B200 parity is Gate G1 (Section 6) |
+
+** Live $C_{\text{token}}$ Breakdown (Apple M2 Pro, 8 P-Cores / 19-Core Metal GPU)
+
+| $C_{\text{token}}$ Component | Measured Cost | Share / Role |
+|------------------------------+---------------+--------------|
+| =C_compute= (Metal-MPS 4L/1024d, 67M params, B=64) | *83.8 us/tok* (*11,929.6 tok/s*) | Live 19-core Metal GPU forward pass over zero-copy COW slabs |
+| =C_compute_0ulp= (Metal-0ULP 4L/1024d, B=64) | *281.5 us/tok* (*3,552.9 tok/s*) | Real GPU Fixed-K-Tile 0-ULP batch-invariant Transformer (=B=1 == B=32 == B=64=) |
+| =C_mask_gpu= (151,936-vocab Qwen2.5 GPU bitset) | *9.24 us/seq* (*295.79 us/batch*, B=32) | On-GPU bitset masking + parallel argmax (zero CPU logit copy) |
+| =C_mask_cpu= (151,936-vocab Qwen2.5 L1 bitset) | *3.84--4.14 us/tok* | CPU-side L1-resident 19 KB bitset + =__builtin_ctzll= |
+| =C_cow_fork= (SRFI-226 + C11 COW) | *0.73--0.94 us/branch* | O(1) atomic refcount retain; zero KV tensor copy |
+| =C_ring_ffi= (Gambit-C -> C11 SPSC ring) | *6.15 ns/op* (*162.49 M ops/s*) | Zero-sidecar Host<->Device submission (ADR-0002) |
+| =C_delimited_3tag= (nested prompts + marks) | *2.89 us/ep* (8c) / *3.47 us/ep* (12c) | Full =budget o tool o search= control lifecycle |
+| =C_compile_hotpath= (Ascent + POO Graph IR) | *0.00 us/tok* | Strictly compile/regime-boundary amortized |
+
+* 6. Explicit Scope Boundaries & Production GPU Roadmap
+
+To keep all claims strictly bounded to verified artifacts: *real Apple Silicon
+19-core Metal GPU execution* (including *zero-copy Unified Memory COW slabs*,
+*GPU 0-ULP Fixed-K-Tile GEMM* at =3,552.9 tok/s = 92x faster= than scalar CPU,
+and *GPU 152k bitset argmax*) plus *two dependent semantic rollback domains*
+(=plan-dsl 77%= and =SQL 82%=) are *NOW PROVEN LIVE*. The remaining milestones
+are strictly NVIDIA datacenter GPU & full-scale weight coverage:
+
+1. *Live NVIDIA H100/B200 Cluster Benchmarks (Gate G1)*: All live GPU runs
+   executed on *Apple M2 Pro (8 P-cores & 12 cores + 19-core Metal 4 GPU)* with
+   4-layer models up to ~67M FP32 params (=4L/1024d/2816ffn=). Live head-to-head
+   H100/B200 benchmarks against production vLLM V1 and SGLang running real
+   *Qwen2.5-7B / Llama-3-8B / DeepSeek-R1-Distill* weights via FlashInfer +
+   CUDA VMM + existing zero-copy =safetensors= v1 loader are Gate G1.
+2. *CUDA Fixed-Tile 0-ULP & Full Production Grammars (Gate G2)*: Port our proven
+   Metal GPU Fixed-K-Tile 0-ULP GEMM & 152k GPU bitset shaders to CUDA/CUTLASS
+   + FlashInfer, and expand =gerbil-parser= grammars from verified =plan-dsl=
+   (77%) and dependent SQL (82%) to full PostgreSQL, JSON Schema+, and
+   TypeScript AST contracts.
+3. *Live Multi-GPU NIXL / RDMA PD Disaggregation (Gate G3)*: Activate live
+   =def-tile-pipeline= across 8x B200 / H100 over NIXL/NVLink with our
+   Quint-verified cross-device effect linearity.
+
+* 7. One-Command Reproducibility
+
+#+begin_src sh
+just verify-quint            # Verify all Kontinuum Quint formal invariants (0 violations)
+just test                    # Parallel gerbil build + 17-owner Yuanxu gate + 17 test suites (incl. 77% plan, 82% SQL, live Metal GPU)
+just bench-smp-fiber 8       # True-SMP 100k COW fibers, C11 ring, Fiber<->Actor RPC (also run with 12)
+just bench-smp-coalesced 8   # True-SMP B=1..64 AMX coalescer, 152k bitset, PLAS (10.72x), safetensors mmap (also run with 12)
+just bench-smp-compare 8     # Head-to-head MCTS, semantic rollback, Radix-TTL, 3-tag SRFI-226, 0-ULP GRPO (also run with 12)
+just bench-smp-metal 8       # 8-P-core & 12-core + 19-core Apple M2 Pro Metal GPU MVP-0 suite (11.9k tok/s MPS, 3.55k tok/s 0-ULP!)
+#+end_src

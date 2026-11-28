@@ -22,6 +22,8 @@ smp_gerbil_bin := env_var_or_default("KONTINUUM_SMP_GERBIL_BIN", default_smp_bin
 smp_lib_dir := gerbil_path + "/smp-lib"
 smp_bench_bin := gerbil_path + "/bin/kontinuum-smp-fiber-bench"
 smp_coalesced_bin := gerbil_path + "/bin/kontinuum-smp-coalesced-bench"
+smp_compare_bin := gerbil_path + "/bin/kontinuum-smp-compare-bench"
+smp_metal_bin := gerbil_path + "/bin/kontinuum-smp-metal-bench"
 
 homebrew_openssl := `if command -v brew >/dev/null 2>&1; then brew --prefix openssl@3 2>/dev/null || true; fi`
 darwin_env := if os() == "macos" { "env -u SDKROOT -u DEVELOPER_DIR -u CPATH -u LIBRARY_PATH COMPILER_PATH=/usr/bin CPATH='" + homebrew_openssl + "/include' LIBRARY_PATH='" + homebrew_openssl + "/lib'" } else { "env" }
@@ -47,15 +49,33 @@ deps:
     if [ -L "{{ gerbil_path }}/pkg" ]; then rm "{{ gerbil_path }}/pkg"; fi
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} deps --install
 
-# Build the audited C11 + Apple Accelerate native substrate library and Gerbil FFI bindings (ADR-0002).
+# Build the audited C11 + Apple Accelerate + Metal GPU native substrate library and Gerbil FFI bindings (ADR-0002).
 [group('build')]
 build-native: prepare-store
-    {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -shared \
-      -I"{{ justfile_directory() }}/csrc" \
-      $(if [ "$(uname -s)" = "Darwin" ]; then printf '%s' "-DKONT_ENABLE_ACCELERATE -framework Accelerate -install_name {{ native_lib_path }}"; fi) \
-      "{{ justfile_directory() }}/csrc/kontinuum_substrate.c" \
-      -lm \
-      -o "{{ native_lib_path }}"
+    if [ "$(uname -s)" = "Darwin" ]; then \
+      {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
+        -I"{{ justfile_directory() }}/csrc" \
+        -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL \
+        "{{ justfile_directory() }}/csrc/kontinuum_substrate.c" \
+        -o "{{ native_runtime_dir }}/kontinuum_substrate.o"; \
+      {{ darwin_env }} cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
+        -I"{{ justfile_directory() }}/csrc" \
+        -DKONT_ENABLE_METAL \
+        "{{ justfile_directory() }}/csrc/kontinuum_metal.m" \
+        -o "{{ native_runtime_dir }}/kontinuum_metal.o"; \
+      {{ darwin_env }} cc -shared \
+        "{{ native_runtime_dir }}/kontinuum_substrate.o" \
+        "{{ native_runtime_dir }}/kontinuum_metal.o" \
+        -framework Accelerate -framework Metal -framework MetalPerformanceShaders -framework Foundation -lm \
+        -install_name "{{ native_lib_path }}" \
+        -o "{{ native_lib_path }}"; \
+    else \
+      {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -shared \
+        -I"{{ justfile_directory() }}/csrc" \
+        "{{ justfile_directory() }}/csrc/kontinuum_substrate.c" \
+        -lm \
+        -o "{{ native_lib_path }}"; \
+    fi
     cd "{{ justfile_directory() }}/csrc" && GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
       gxc -O -d "{{ gerbil_path }}/lib" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -71,7 +91,7 @@ build *args: build-native
 [group('build')]
 clean:
     if [ -d "{{ gerbil_path }}" ]; then GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} clean || true; fi
-    rm -rf "{{ gerbil_path }}/lib/tao3k/kontinuum" "{{ gerbil_path }}/lib/static/tao3k__kontinuum__"* "{{ smp_lib_dir }}" "{{ native_runtime_dir }}" "{{ aot_bench_bin }}" "{{ smp_bench_bin }}"
+    rm -rf "{{ gerbil_path }}/lib/tao3k/kontinuum" "{{ gerbil_path }}/lib/static/tao3k__kontinuum__"* "{{ smp_lib_dir }}" "{{ native_runtime_dir }}" "{{ aot_bench_bin }}" "{{ smp_bench_bin }}" "{{ smp_coalesced_bin }}" "{{ smp_compare_bin }}" "{{ smp_metal_bin }}"
 
 # Enforce Yuanxu Loader test ownership and t/yanxu/<Mount>/<owner>/ layout contract.
 [group('test')]
@@ -129,6 +149,38 @@ bench-smp-coalesced workers="8": build-native
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
       -o "{{ smp_coalesced_bin }}" benchmarks/smp-coalesced-batch-bench.ss
     KONTINUUM_WORKERS="{{ workers }}" "{{ smp_coalesced_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+
+# Compile and run the True-SMP SRFI-226 Delimited Continuation vs. vLLM/SGLang head-to-head evidence suite.
+[group('benchmark')]
+bench-smp-compare workers="8": build-native
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      kontinuum-ffi.ss
+    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -o "{{ smp_compare_bin }}" benchmarks/smp-continuation-vs-vllm-sglang-bench.ss
+    KONTINUUM_WORKERS="{{ workers }}" "{{ smp_compare_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+
+# Compile and run the 12-core True-SMP + Apple M2 Pro Metal GPU Unified-Memory MVP-0 benchmark suite.
+[group('benchmark')]
+bench-smp-metal workers="12": build-native
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      kontinuum-ffi.ss
+    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -o "{{ smp_metal_bin }}" benchmarks/smp-metal-gpu-mvp0-bench.ss
+    KONTINUUM_WORKERS="{{ workers }}" "{{ smp_metal_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
 # Typecheck and bounded-verify all Quint formal protocol specs under dev/proofs/quint.
 [group('proofs')]

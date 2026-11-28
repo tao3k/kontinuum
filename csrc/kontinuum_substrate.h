@@ -52,6 +52,7 @@ typedef struct kont_bitset     kont_bitset_t;
 typedef struct kont_batch_ctx  kont_batch_ctx_t;
 typedef struct kont_radix      kont_radix_t;
 typedef struct kont_plas       kont_plas_t;
+typedef struct kont_metal_ctx  kont_metal_ctx_t;
 
 /* Query active compiled backend kind. */
 int kont_backend_kind(void);
@@ -188,6 +189,26 @@ uint32_t      kont_plas_last_picked_count(const kont_plas_t *sched);
 uint32_t      kont_plas_last_picked_at(const kont_plas_t *sched, uint32_t idx);
 /* Returns 100x fixed-point speedup ratio of PLAS vs FIFO p95 short-agent latency (e.g. 420 => 4.20x). */
 uint32_t      kont_plas_bench_vs_fifo_x100(uint32_t n_monoliths, uint32_t n_short_agents, uint32_t budget);
+
+/* =========================================================================
+ * 7. Apple Silicon Metal Unified-Memory GPU Backend (ADR-0002 & ADR-0003)
+ * ========================================================================= */
+int32_t           kont_metal_available(void);
+const char       *kont_metal_device_name(void);
+int32_t           kont_metal_has_unified_memory(void);
+uint32_t          kont_metal_working_set_mb(void);
+int32_t           kont_metal_verify_0ulp_gemm_f32(uint32_t dim, uint32_t batch_size);
+int32_t           kont_metal_verify_0ulp_rmsnorm_f32(uint32_t dim, uint32_t batch_size);
+uint64_t          kont_metal_bench_bitset_152k(uint32_t batch_size, uint32_t iters);
+kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *model,
+                                        kont_arena_t *arena,
+                                        uint32_t max_batch,
+                                        uint32_t max_seq_len);
+void              kont_metal_ctx_destroy(kont_metal_ctx_t *mctx);
+int32_t           kont_metal_ctx_zero_copy_arena(const kont_metal_ctx_t *mctx);
+int32_t           kont_metal_batch_exec(kont_metal_ctx_t *mctx,
+                                        kont_batch_ctx_t *bctx,
+                                        int32_t deterministic_gemm);
 
 #ifdef __cplusplus
 }

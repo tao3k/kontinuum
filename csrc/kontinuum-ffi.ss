@@ -73,7 +73,18 @@
         c-kont-plas-step
         c-kont-plas-last-picked-count
         c-kont-plas-last-picked-at
-        c-kont-plas-bench-vs-fifo-x100)
+        c-kont-plas-bench-vs-fifo-x100
+        c-kont-metal-available
+        c-kont-metal-device-name
+        c-kont-metal-has-unified-memory
+        c-kont-metal-working-set-mb
+        c-kont-metal-verify-0ulp-gemm-f32
+        c-kont-metal-verify-0ulp-rmsnorm-f32
+        c-kont-metal-bench-bitset-152k
+        c-kont-metal-ctx-create
+        c-kont-metal-ctx-destroy
+        c-kont-metal-ctx-zero-copy-arena
+        c-kont-metal-batch-exec)
 
 (extern
   c-kont-backend-kind
@@ -143,11 +154,23 @@
   c-kont-plas-step
   c-kont-plas-last-picked-count
   c-kont-plas-last-picked-at
-  c-kont-plas-bench-vs-fifo-x100)
+  c-kont-plas-bench-vs-fifo-x100
+  c-kont-metal-available
+  c-kont-metal-device-name
+  c-kont-metal-has-unified-memory
+  c-kont-metal-working-set-mb
+  c-kont-metal-verify-0ulp-gemm-f32
+  c-kont-metal-verify-0ulp-rmsnorm-f32
+  c-kont-metal-bench-bitset-152k
+  c-kont-metal-ctx-create
+  c-kont-metal-ctx-destroy
+  c-kont-metal-ctx-zero-copy-arena
+  c-kont-metal-batch-exec)
 
 (begin-foreign
   (c-declare "#include \"kontinuum_substrate.h\"")
   (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
+  (c-declare "static char *kont_metal_device_name_shim(void) { return (char *)kont_metal_device_name(); }")
 
   (c-define-type kont_arena_t "kont_arena_t")
   (c-define-type kont_arena_t* (pointer kont_arena_t))
@@ -167,6 +190,8 @@
   (c-define-type kont_radix_t* (pointer kont_radix_t))
   (c-define-type kont_plas_t "kont_plas_t")
   (c-define-type kont_plas_t* (pointer kont_plas_t))
+  (c-define-type kont_metal_ctx_t "kont_metal_ctx_t")
+  (c-define-type kont_metal_ctx_t* (pointer kont_metal_ctx_t))
 
   (namespace ("kontinuum-native/kontinuum-ffi#"
               c-kont-backend-kind
@@ -236,7 +261,18 @@
               c-kont-plas-step
               c-kont-plas-last-picked-count
               c-kont-plas-last-picked-at
-              c-kont-plas-bench-vs-fifo-x100))
+              c-kont-plas-bench-vs-fifo-x100
+              c-kont-metal-available
+              c-kont-metal-device-name
+              c-kont-metal-has-unified-memory
+              c-kont-metal-working-set-mb
+              c-kont-metal-verify-0ulp-gemm-f32
+              c-kont-metal-verify-0ulp-rmsnorm-f32
+              c-kont-metal-bench-bitset-152k
+              c-kont-metal-ctx-create
+              c-kont-metal-ctx-destroy
+              c-kont-metal-ctx-zero-copy-arena
+              c-kont-metal-batch-exec))
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
 
@@ -324,4 +360,16 @@
   (define c-kont-plas-step (c-lambda (kont_plas_t* unsigned-int32 int32) int32 "kont_plas_step"))
   (define c-kont-plas-last-picked-count (c-lambda (kont_plas_t*) unsigned-int32 "kont_plas_last_picked_count"))
   (define c-kont-plas-last-picked-at (c-lambda (kont_plas_t* unsigned-int32) unsigned-int32 "kont_plas_last_picked_at"))
-  (define c-kont-plas-bench-vs-fifo-x100 (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int32 "kont_plas_bench_vs_fifo_x100")))
+  (define c-kont-plas-bench-vs-fifo-x100 (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int32 "kont_plas_bench_vs_fifo_x100"))
+
+  (define c-kont-metal-available (c-lambda () int32 "kont_metal_available"))
+  (define c-kont-metal-device-name (c-lambda () nonnull-char-string "kont_metal_device_name_shim"))
+  (define c-kont-metal-has-unified-memory (c-lambda () int32 "kont_metal_has_unified_memory"))
+  (define c-kont-metal-working-set-mb (c-lambda () unsigned-int32 "kont_metal_working_set_mb"))
+  (define c-kont-metal-verify-0ulp-gemm-f32 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_gemm_f32"))
+  (define c-kont-metal-verify-0ulp-rmsnorm-f32 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_rmsnorm_f32"))
+  (define c-kont-metal-bench-bitset-152k (c-lambda (unsigned-int32 unsigned-int32) unsigned-int64 "kont_metal_bench_bitset_152k"))
+  (define c-kont-metal-ctx-create (c-lambda (kont_model_t* kont_arena_t* unsigned-int32 unsigned-int32) kont_metal_ctx_t* "kont_metal_ctx_create"))
+  (define c-kont-metal-ctx-destroy (c-lambda (kont_metal_ctx_t*) void "kont_metal_ctx_destroy"))
+  (define c-kont-metal-ctx-zero-copy-arena (c-lambda (kont_metal_ctx_t*) int32 "kont_metal_ctx_zero_copy_arena"))
+  (define c-kont-metal-batch-exec (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32) int32 "kont_metal_batch_exec")))

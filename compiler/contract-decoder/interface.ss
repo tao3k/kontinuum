@@ -24,6 +24,7 @@
           decode-with-structural-contract: impl.decode-with-structural-contract
           baseline-generate-then-retry: impl.baseline-generate-then-retry
           run-adversarial-contract-benchmark: impl.run-adversarial-contract-benchmark
+          run-dependent-sql-rollback-benchmark: impl.run-dependent-sql-rollback-benchmark
           contracts: (.o plan-step: impl.PlanStepContract
                          plan-budget: impl.PlanBudgetContract)))
   features: (.o))

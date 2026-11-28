@@ -55,4 +55,14 @@
         (check (cdr (assq 'kontinuum-accepted? bench)) => #t)
         (check (cdr (assq 'kontinuum-backtracks bench)) => 2)
         (check (>= (cdr (assq 'kontinuum-syntax-masks bench)) 3) => #t)
-        (check (>= (cdr (assq 'waste-reduction-pct bench)) 70) => #t)))))
+        (check (>= (cdr (assq 'waste-reduction-pct bench)) 70) => #t)))
+
+    (test-case "Dependent SQL cross-clause schema & limit rollback cuts token waste >80% with zero KV leaks"
+      (let* ((state-mod (.get Runtime recurrent-state))
+             (decoder-mod (.get Compiler contract-decoder))
+             (pool ((.get state-mod create-kv-pool) 64))
+             (res ((.get decoder-mod run-dependent-sql-rollback-benchmark) pool)))
+        (check (cdr (assq 'sql-accepted? res)) => #t)
+        (check (cdr (assq 'kontinuum-rollbacks res)) => 2)
+        (check (>= (cdr (assq 'waste-reduction-pct res)) 80) => #t)
+        (check (cdr (assq 'zero-leak? res)) => #t)))))

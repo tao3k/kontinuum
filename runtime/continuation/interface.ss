@@ -18,9 +18,21 @@
       exports:
       (.o reset-thunk: impl.reset-thunk
           shift-proc: impl.shift-proc
+          make-inference-prompt-tag: impl.make-inference-prompt-tag
+          call-with-prompt-tag: impl.call-with-prompt-tag
+          abort-to-prompt-tag: impl.abort-to-prompt-tag
+          shift-to-prompt-tag: impl.shift-to-prompt-tag
+          with-inference-mark: impl.with-inference-mark
+          current-inference-marks: impl.current-inference-marks
+          make-linear-oneshot: impl.make-linear-oneshot
+          invoke-linear-oneshot!: impl.invoke-linear-oneshot!
+          linear-oneshot-consumed?: impl.linear-oneshot-consumed?
           emit-token!: impl.emit-token!
           fork-branches!: impl.fork-branches!
           suspend-for-tool!: impl.suspend-for-tool!
           backtrack!: impl.backtrack!
-          run-effect-loop: impl.run-effect-loop))
+          run-effect-loop: impl.run-effect-loop
+          run-mcts-cow-search: impl.run-mcts-cow-search
+          run-semantic-rollback-verification: impl.run-semantic-rollback-verification
+          run-nested-prompt-composition: impl.run-nested-prompt-composition))
   features: (.o))

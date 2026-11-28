@@ -2,57 +2,121 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; First-class delimited continuations (thread-local reset/shift) and
-;;; algebraic inference effects for Kontinuum.
+;;; Delimited continuation control objects, algebraic inference effects, and
+;;; composable inference control runners built over the pure functional kernel
+;;; in `funcs.ss`.
 
+(import "./types.ss"
+        "./funcs.ss"
+        :kontinuum-native/kontinuum-ffi)
 (export reset reset-thunk
         shift shift-proc
+        make-inference-prompt-tag
+        call-with-prompt-tag
+        abort-to-prompt-tag
+        shift-to-prompt-tag
+        with-inference-mark
+        current-inference-marks
+        make-linear-oneshot
+        invoke-linear-oneshot!
+        linear-oneshot-consumed?
+        (struct-out prompt-tag)
         (struct-out decode-effect)
         (struct-out fork-effect)
         (struct-out suspend-effect)
         (struct-out backtrack-effect)
+        (struct-out rollback-checkpoint)
+        (struct-out oneshot-guard)
+        (struct-out mcts-search-report)
+        (struct-out semantic-rollback-report)
+        (struct-out nested-control-report)
         emit-token!
         fork-branches!
         suspend-for-tool!
         backtrack!
-        run-effect-loop)
+        run-effect-loop
+        run-mcts-cow-search
+        run-semantic-rollback-verification
+        run-nested-prompt-composition)
 
-;;; SMP-safe thread-local meta-continuation (Filinski shift/reset).
-(def current-meta-k
-  (make-parameter (lambda (v) (error "shift called outside reset" v))))
+;;; -------------------------------------------------------------------------
+;;; 1. Multi-Prompt Delimited Continuations & Continuation Marks
+;;; -------------------------------------------------------------------------
 
-(def (reset-thunk thunk)
-  (let (saved-meta (current-meta-k))
+(def (make-inference-prompt-tag name)
+  (make-prompt-tag name (list 'prompt-token name)))
+
+(def %default-prompt-tag (make-inference-prompt-tag 'default))
+(def current-prompt-stack (make-parameter '()))
+(def current-mark-stack (make-parameter '()))
+
+(def (call-with-prompt-tag tag thunk handler)
+  (let ((saved-stack (current-prompt-stack))
+        (saved-marks (current-mark-stack)))
     (call/cc
       (lambda (exit-k)
-        (current-meta-k
-          (lambda (v)
-            (current-meta-k saved-meta)
-            (exit-k v)))
-        (let (result (thunk))
-          ((current-meta-k) result))))))
+        (current-prompt-stack (cons (vector tag exit-k handler saved-marks) saved-stack))
+        (let ((res (thunk)))
+          (let* ((stack (current-prompt-stack))
+                 (top (car stack)))
+            (current-prompt-stack (cdr stack))
+            (current-mark-stack (vector-ref top 3))
+            ((vector-ref top 1) res)))))))
+
+(def (abort-to-prompt-tag tag payload)
+  (let-values (((_prefix frame rest) (split-prompt-stack (current-prompt-stack) tag)))
+    (unless frame
+      (error "No active continuation prompt for tag" (prompt-tag-name tag)))
+    (current-prompt-stack rest)
+    (current-mark-stack (vector-ref frame 3))
+    ((vector-ref frame 1) ((vector-ref frame 2) payload))))
+
+(def (shift-to-prompt-tag tag receiver)
+  (let-values (((prefix frame rest) (split-prompt-stack (current-prompt-stack) tag)))
+    (unless frame
+      (error "No active continuation prompt for tag" (prompt-tag-name tag)))
+    (let ((captured-marks (current-mark-stack))
+          (exit-k (vector-ref frame 1))
+          (handler (vector-ref frame 2))
+          (saved-marks (vector-ref frame 3)))
+      (call/cc
+        (lambda (raw-k)
+          (let ((delimited-k
+                 (lambda (v)
+                   (call-with-prompt-tag
+                    tag
+                    (lambda ()
+                      (current-prompt-stack (append prefix (current-prompt-stack)))
+                      (current-mark-stack captured-marks)
+                      (raw-k v))
+                    handler))))
+            (current-prompt-stack rest)
+            (current-mark-stack saved-marks)
+            (exit-k (handler (receiver delimited-k)))))))))
+
+(def (with-inference-mark key val thunk)
+  (let ((saved (current-mark-stack)))
+    (current-mark-stack (cons (cons key val) saved))
+    (with-finally (lambda () (current-mark-stack saved)) thunk)))
+
+(def (current-inference-marks key)
+  (collect-marks-by-key (current-mark-stack) key))
+
+(def (reset-thunk thunk)
+  (call-with-prompt-tag %default-prompt-tag thunk values))
 
 (def (shift-proc receiver)
-  (call/cc
-    (lambda (k)
-      (let ((captured-k
-             (lambda (v)
-               (reset-thunk (lambda () (k v))))))
-        ((current-meta-k) (receiver captured-k))))))
+  (shift-to-prompt-tag %default-prompt-tag receiver))
 
 (defrules reset ()
-  ((_ body ...)
-   (reset-thunk (lambda () body ...))))
+  ((_ body ...) (reset-thunk (lambda () body ...))))
 
 (defrules shift ()
-  ((_ k body ...)
-   (shift-proc (lambda (k) body ...))))
+  ((_ k body ...) (shift-proc (lambda (k) body ...))))
 
-;;; Inference algebraic effects captured by delimited continuations.
-(defstruct decode-effect (candidates k) transparent: #t)
-(defstruct fork-effect (branches k) transparent: #t)
-(defstruct suspend-effect (tool-name payload eta-ms k) transparent: #t)
-(defstruct backtrack-effect (reason) transparent: #t)
+;;; -------------------------------------------------------------------------
+;;; 2. Inference Algebraic Effects
+;;; -------------------------------------------------------------------------
 
 (def (emit-token! candidates)
   (shift k (make-decode-effect candidates k)))
@@ -66,8 +130,130 @@
 (def (backtrack! reason)
   (shift _k (make-backtrack-effect reason)))
 
-;;; Drive a delimited computation through an effect handler procedure.
-;;; Handler receives (effect state) and returns the handled result.
 (def (run-effect-loop thunk handler)
-  (let (step (reset (thunk)))
-    (handler step)))
+  (handler (reset (thunk))))
+
+;;; -------------------------------------------------------------------------
+;;; 3. Composable Inference Control Runners (Built on `funcs.ss` Brackets)
+;;; -------------------------------------------------------------------------
+
+(def (run-mcts-cow-search depth fanout)
+  (let* ((tag-search (make-inference-prompt-tag 'mcts-search))
+         (branches (range-list fanout))
+         (expanded 0) (pruned 0) (leaves 0) (peak-phys 0))
+    (let-values (((_ zero-leak?)
+                  (with-cow-arena (+ (* (expt fanout depth) 4) 32) 256 2
+                    (lambda (arena root)
+                      (with-inference-mark 'mcts-root depth
+                        (lambda ()
+                          (let explore ((seq root) (d 0))
+                            (if (= d depth)
+                              (begin (set! leaves (+ leaves 1)) '(leaf))
+                              (call-with-prompt-tag
+                               tag-search
+                               (lambda ()
+                                 (explore
+                                  (shift-to-prompt-tag
+                                   tag-search
+                                   (lambda (k)
+                                     (apply append
+                                            (map (lambda (bid)
+                                                   (if (and (= d 1) (= (modulo bid 2) 1))
+                                                     (begin (set! pruned (+ pruned 1)) '())
+                                                     (with-cow-fork seq 1
+                                                       (lambda (child)
+                                                         (set! expanded (+ expanded 1))
+                                                         (set! peak-phys (max peak-phys (c-kont-arena-live-blocks arena)))
+                                                         (k child)))))
+                                                 branches))))
+                                  (+ d 1)))
+                               values)))))))))
+      (let ((logical-blocks (* leaves (+ 2 depth))))
+        (make-mcts-search-report expanded pruned leaves logical-blocks peak-phys
+                                 (percent-saved logical-blocks peak-phys) zero-leak?)))))
+
+(def (run-semantic-rollback-verification sessions)
+  (let ((tag-ckpt (make-inference-prompt-tag 'semantic-ckpt))
+        (rollbacks 0) (kont-toks 0) (cfg-toks 0))
+    (let-values (((_ zero-leak?)
+                  (with-cow-arena (+ (* sessions 4) 16) 256 1
+                    (lambda (_arena root)
+                      (fold-range sessions #t
+                        (lambda (i _acc)
+                          (let ((fails-first? (= (modulo i 3) 0)))
+                            (with-cow-fork root 2
+                              (lambda (base-seq)
+                                (set! kont-toks (+ kont-toks 16))
+                                (set! cfg-toks (+ cfg-toks 16))
+                                (call-with-prompt-tag
+                                 tag-ckpt
+                                 (lambda ()
+                                   (let ((attempt
+                                          (shift-to-prompt-tag
+                                           tag-ckpt
+                                           (lambda (k)
+                                             (let ((r1 (with-cow-fork base-seq 1
+                                                         (lambda (_s1)
+                                                           (set! kont-toks (+ kont-toks 8))
+                                                           (set! cfg-toks (+ cfg-toks 8))
+                                                           (k (cons 1 fails-first?))))))
+                                               (if (eq? r1 'semantic-violation)
+                                                 (begin
+                                                   (set! rollbacks (+ rollbacks 1))
+                                                   (with-cow-fork base-seq 1
+                                                     (lambda (_s2)
+                                                       (set! kont-toks (+ kont-toks 8))
+                                                       (set! cfg-toks (+ cfg-toks 24))
+                                                       (k (cons 2 #f)))))
+                                                 r1))))))
+                                     (if (cdr attempt) 'semantic-violation 'ok)))
+                                 values))))))))))
+      (make-semantic-rollback-report sessions rollbacks kont-toks cfg-toks
+                                     (percent-saved cfg-toks kont-toks) zero-leak?))))
+
+(def (run-nested-prompt-composition episodes)
+  (let ((tag-budget (make-inference-prompt-tag 'budget-fence))
+        (tag-tool (make-inference-prompt-tag 'tool-suspend))
+        (completed 0) (aborts 0) (tool-suspends 0)
+        (marks-ok? #t) (linear-blocked? #f))
+    (let ((guard (make-linear-oneshot (lambda (x) (+ x 1)))))
+      (invoke-linear-oneshot! guard 41)
+      (with-catch
+        (lambda (_e) (set! linear-blocked? (linear-oneshot-consumed? guard)))
+        (lambda () (invoke-linear-oneshot! guard 42))))
+    (let-values (((_ zero-leak?)
+                  (with-cow-arena (+ (* episodes 6) 32) 256 1
+                    (lambda (_arena root)
+                      (fold-range episodes #t
+                        (lambda (i _acc)
+                          (with-cow-fork root 1
+                            (lambda (_seq)
+                              (call-with-prompt-tag
+                               tag-budget
+                               (lambda ()
+                                 (with-inference-mark 'episode i
+                                   (lambda ()
+                                     (call-with-prompt-tag
+                                      tag-tool
+                                      (lambda ()
+                                        (with-inference-mark 'stage 'tool-call
+                                          (lambda ()
+                                            (let ((ms (current-inference-marks 'episode)))
+                                              (unless (and (pair? ms) (= (car ms) i))
+                                                (set! marks-ok? #f)))
+                                            (let ((ans (shift-to-prompt-tag
+                                                        tag-tool
+                                                        (lambda (k)
+                                                          (set! tool-suspends (+ tool-suspends 1))
+                                                          (k (+ i 100))))))
+                                              (when (= (modulo i 4) 0)
+                                                (abort-to-prompt-tag tag-budget 'budget-exceeded))
+                                              (set! completed (+ completed 1))
+                                              ans))))
+                                      values))))
+                               (lambda (reason)
+                                 (when (eq? reason 'budget-exceeded)
+                                   (set! aborts (+ aborts 1)))
+                                 reason))))))))))
+      (make-nested-control-report episodes completed aborts tool-suspends
+                                  marks-ok? linear-blocked? zero-leak?))))

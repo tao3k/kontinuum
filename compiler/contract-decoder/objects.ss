@@ -27,37 +27,8 @@
                  token-event-token-kind
                  token-event-lexeme)
         "../../runtime/continuation/objects.ss"
-        "../../runtime/recurrent-state/objects.ss")
-
-(def (list-every pred xs)
-  (or (null? xs) (and (pred (car xs)) (list-every pred (cdr xs)))))
-
-(def (list-any pred xs)
-  (and (pair? xs) (or (pred (car xs)) (list-any pred (cdr xs)))))
-
-(def (list-last xs)
-  (if (null? (cdr xs)) (car xs) (list-last (cdr xs))))
-
-(def (list-drop-right xs n)
-  (let loop ((rest (reverse xs)) (k n))
-    (if (or (<= k 0) (null? rest))
-      (reverse rest)
-      (loop (cdr rest) (- k 1)))))
-
-(def (list-dedup-strings xs)
-  (let loop ((rest xs) (seen '()))
-    (if (null? rest)
-      (reverse seen)
-      (loop (cdr rest)
-            (if (member (car rest) seen) seen (cons (car rest) seen))))))
-
-(def (join-space xs)
-  (if (null? xs)
-    ""
-    (let loop ((rest (cdr xs)) (acc (car xs)))
-      (if (null? rest)
-        acc
-        (loop (cdr rest) (string-append acc " " (car rest)))))))
+        "../../runtime/recurrent-state/objects.ss"
+        "funcs.ss")
 
 (export plan-dsl-syntax
         plan-dsl-grammar
@@ -73,7 +44,9 @@
         (struct-out decode-report)
         decode-with-structural-contract
         baseline-generate-then-retry
-        run-adversarial-contract-benchmark)
+        run-adversarial-contract-benchmark
+        validate-sql-dependent-contract
+        run-dependent-sql-rollback-benchmark)
 
 ;;; ----------------------------------------------------------------------------
 ;;; 1. Typed Structural Grammar via Gerbil-Parser (deflanguage)

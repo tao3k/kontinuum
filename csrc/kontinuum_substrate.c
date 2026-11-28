@@ -2,12 +2,11 @@
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  */
 
-#include "kontinuum_substrate.h"
+#include "kontinuum_internal.h"
 
 #include <fcntl.h>
 #include <float.h>
 #include <math.h>
-#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,12 +19,10 @@
 #include <Accelerate/Accelerate.h>
 #endif
 
-#define KONT_CACHELINE 64
-
 int kont_backend_kind(void) {
 #if defined(KONT_ENABLE_CUDA)
     return KONT_BACKEND_CUDA_VMM;
-#elif defined(KONT_ENABLE_METAL)
+#elif defined(KONT_ENABLE_METAL) && defined(__APPLE__)
     return KONT_BACKEND_METAL;
 #elif defined(KONT_ENABLE_ACCELERATE) && defined(__APPLE__)
     return KONT_BACKEND_ACCELERATE;
@@ -37,29 +34,6 @@ int kont_backend_kind(void) {
 /* =========================================================================
  * 1. Off-Heap Linear KV/MLA/SSM Slab Arena (SMP-Safe C11 Atomic Refcounts)
  * ========================================================================= */
-
-typedef struct {
-    _Atomic uint32_t refcount;
-    _Atomic int32_t  tier;
-    _Atomic int32_t  state_kind;
-    uint32_t         slot_index;
-} kont_slab_meta_t;
-
-struct kont_arena {
-    uint32_t          max_blocks;
-    uint32_t          bytes_per_block;
-    _Atomic uint32_t  live_blocks;
-    _Atomic uint32_t  scan_cursor;
-    kont_slab_meta_t *meta;
-    uint8_t          *slab_mem;
-};
-
-struct kont_seq {
-    kont_arena_t *arena;
-    uint32_t      max_blocks;
-    uint32_t      num_blocks;
-    int32_t      *block_ids;
-};
 
 kont_arena_t *kont_arena_create(uint32_t max_blocks, uint32_t bytes_per_block) {
     if (max_blocks == 0 || bytes_per_block == 0) return NULL;
@@ -75,13 +49,18 @@ kont_arena_t *kont_arena_create(uint32_t max_blocks, uint32_t bytes_per_block) {
         return NULL;
     }
     void *mem = NULL;
-    size_t total_bytes = (size_t)max_blocks * (size_t)bytes_per_block;
-    if (posix_memalign(&mem, KONT_CACHELINE, total_bytes) != 0 || !mem) {
+    size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);
+    if (page_sz < KONT_CACHELINE) page_sz = KONT_CACHELINE;
+    size_t raw_bytes = (size_t)max_blocks * (size_t)bytes_per_block;
+    size_t alloc_bytes = (raw_bytes + page_sz - 1u) & ~(page_sz - 1u);
+    if (alloc_bytes == 0) alloc_bytes = page_sz;
+    if (posix_memalign(&mem, page_sz, alloc_bytes) != 0 || !mem) {
         free(a->meta);
         free(a);
         return NULL;
     }
-    memset(mem, 0, total_bytes);
+    memset(mem, 0, alloc_bytes);
+    a->slab_alloc_bytes = alloc_bytes;
     a->slab_mem = (uint8_t *)mem;
     for (uint32_t i = 0; i < max_blocks; ++i) {
         atomic_init(&a->meta[i].refcount, 0);
@@ -471,12 +450,6 @@ int32_t kont_verify_batch_gemm_invariance_f32(uint32_t dim, uint32_t batch_size)
  * 4. Arbitrary-Size (128k–256k) Vocab Bitset Masking (XGrammar-Aligned)
  * ========================================================================= */
 
-struct kont_bitset {
-    uint32_t  vocab_size;
-    uint32_t  n_words;
-    uint64_t *words;
-};
-
 kont_bitset_t *kont_bitset_create(uint32_t vocab_size) {
     if (vocab_size == 0) return NULL;
     kont_bitset_t *bs = (kont_bitset_t *)calloc(1, sizeof(kont_bitset_t));
@@ -607,34 +580,6 @@ uint64_t kont_bitset_bench_152k(uint32_t iters) {
  *    GEMM + C11 POSIX `mmap` `safetensors` v1 Loader & Writer)
  * ========================================================================= */
 
-typedef struct {
-    float *rms_att;
-    float *wq;
-    float *wk;
-    float *wv;
-    float *wo;
-    float *rms_ffn;
-    float *w_gate;
-    float *w_up;
-    float *w_down;
-} kont_layer_weights_t;
-
-struct kont_model {
-    uint32_t n_layers;
-    uint32_t hidden_dim;
-    uint32_t n_heads;
-    uint32_t n_kv_heads;
-    uint32_t head_dim;
-    uint32_t kv_dim;
-    uint32_t ffn_dim;
-    uint32_t vocab_size;
-    uint32_t tokens_per_block;
-    float   *tok_embed;
-    float   *rms_final;
-    float   *lm_head;
-    kont_layer_weights_t *layers;
-};
-
 struct kont_decode_ctx {
     uint32_t max_seq_len;
     float   *x;
@@ -647,28 +592,6 @@ struct kont_decode_ctx {
     float   *hb2;
     float   *att;
     float   *logits;
-};
-
-struct kont_batch_ctx {
-    uint32_t max_batch;
-    uint32_t max_seq_len;
-    uint32_t cur_batch;
-    kont_seq_t          **seqs;
-    uint32_t             *positions;
-    int32_t              *in_tokens;
-    const kont_bitset_t **masks;
-    int32_t              *out_tokens;
-    /* Batched activation matrices [max_batch x dim] */
-    float *X;
-    float *XB;
-    float *XB2;
-    float *Q;
-    float *K;
-    float *V;
-    float *HB;
-    float *HB2;
-    float *att;
-    float *logits;
 };
 
 static uint64_t splitmix64(uint64_t *state) {
@@ -1789,3 +1712,17 @@ uint32_t kont_plas_bench_vs_fifo_x100(uint32_t n_monoliths, uint32_t n_short_age
     uint32_t p95_plas = run_plas_sim_p95(n_monoliths, n_short_agents, budget, 1);
     return (uint32_t)(((uint64_t)p95_fifo * 100ULL) / (uint64_t)p95_plas);
 }
+
+#if !defined(KONT_ENABLE_METAL) || !defined(__APPLE__)
+int32_t kont_metal_available(void) { return 0; }
+const char *kont_metal_device_name(void) { return "unavailable"; }
+int32_t kont_metal_has_unified_memory(void) { return 0; }
+uint32_t kont_metal_working_set_mb(void) { return 0; }
+int32_t kont_metal_verify_0ulp_gemm_f32(uint32_t dim, uint32_t batch_size) { (void)dim; (void)batch_size; return 0; }
+int32_t kont_metal_verify_0ulp_rmsnorm_f32(uint32_t dim, uint32_t batch_size) { (void)dim; (void)batch_size; return 0; }
+uint64_t kont_metal_bench_bitset_152k(uint32_t batch_size, uint32_t iters) { (void)batch_size; (void)iters; return 0; }
+kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *a, uint32_t mb, uint32_t ms) { (void)m; (void)a; (void)mb; (void)ms; return NULL; }
+void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) { (void)mc; }
+int32_t kont_metal_ctx_zero_copy_arena(const kont_metal_ctx_t *mc) { (void)mc; return 0; }
+int32_t kont_metal_batch_exec(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc, int32_t det) { (void)mc; (void)bc; (void)det; return 0; }
+#endif
