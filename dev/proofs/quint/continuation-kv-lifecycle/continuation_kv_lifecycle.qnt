@@ -64,6 +64,25 @@ module continuation_kv_lifecycle {
     blockNode' = blockNode.set(bid, contNode.get(cid)),
   }
 
+  // Partial-block Copy-on-Write split (`kont_seq_ensure_writable_block`):
+  // When a ready continuation writes into a shared partial block (`refcount > 1`),
+  // allocate a private HBM slab `newBid`, copy the single slab, swap `oldBid -> newBid`,
+  // and release `oldBid` without mutating any sibling branch's view.
+  action cowSplitSharedBlock(cid: ContId, oldBid: BlockId, newBid: BlockId): bool = all {
+    oldBid != newBid,
+    contStatus.get(cid) == "ready",
+    contBlocks.get(cid).contains(oldBid),
+    blockRefcount.get(oldBid) > 1,
+    blockRefcount.get(newBid) == 0,
+    not(contBlocks.get(cid).contains(newBid)),
+    contStatus' = contStatus,
+    contBlocks' = contBlocks.set(cid, contBlocks.get(cid).exclude(Set(oldBid)).union(Set(newBid))),
+    contNode' = contNode,
+    blockRefcount' = blockRefcount.set(oldBid, blockRefcount.get(oldBid) - 1).set(newBid, 1),
+    blockTier' = blockTier.set(newBid, "hbm"),
+    blockNode' = blockNode.set(newBid, contNode.get(cid)),
+  }
+
   // Suspend a ready continuation for an external tool call (Fiber <-> Actor RPC).
   action suspendCont(cid: ContId): bool = all {
     contStatus.get(cid) == "ready",
@@ -169,6 +188,10 @@ module continuation_kv_lifecycle {
     nondet c = CONT_IDS.oneOf()
     nondet b = BLOCK_IDS.oneOf()
     appendBlock(c, b),
+    nondet c = CONT_IDS.oneOf()
+    nondet ob = BLOCK_IDS.oneOf()
+    nondet nb = BLOCK_IDS.oneOf()
+    cowSplitSharedBlock(c, ob, nb),
     nondet c = CONT_IDS.oneOf()
     suspendCont(c),
     nondet b = BLOCK_IDS.oneOf()

@@ -8,7 +8,7 @@
 
 (import "./types.ss"
         "./funcs.ss"
-        :kontinuum-native/kontinuum-ffi)
+        :kontinuum-substrate/ffi)
 (export reset reset-thunk
         shift shift-proc
         make-inference-prompt-tag

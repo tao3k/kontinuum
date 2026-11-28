@@ -8,7 +8,7 @@
 ;;; live here so objects.ss stays focused and lean.
 
 (import "./types.ss"
-        :kontinuum-native/kontinuum-ffi)
+        :kontinuum-substrate/ffi)
 (export with-finally
         with-cow-arena
         with-cow-fork

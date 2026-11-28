@@ -9,7 +9,7 @@
 ;;; Runs portably under stock Gerbil 0.19 and aligns 1:1 with true-SMP Gerbil's
 ;;; :std/sync/fiber, :std/control (SRFI-226), and :std/actor/nursery.
 
-(import :kontinuum-native/kontinuum-ffi
+(import :kontinuum-substrate/ffi
         "types.ss")
 
 (export (struct-out fiber-nursery-report)

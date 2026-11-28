@@ -4,7 +4,7 @@
  * Kontinuum Gate G1 Audited NVIDIA CUDA VMM + 0-ULP Warp-Shuffle FP16/Q4_0
  * + 151,936-Vocab Bitset + FlashInfer/NIXL C-ABI Backend (ADR-0002 & ADR-0003).
  *
- * 1:1 ABI parity with `csrc/kontinuum_metal.m`:
+ * 1:1 ABI parity with `csrc/metal/kontinuum_metal_{runtime,exec}.m`:
  *   1. CUDA Virtual Memory Management (`cuMemCreate` / `cuMemAddressReserve` /
  *      `cuMemMap`) backing Kontinuum's atomic COW KV/MLA/SSM slab arena
  *   2. 0-ULP batch-invariant RMSNorm (`kont_cu_rmsnorm_0ulp`)
@@ -19,7 +19,10 @@
  *
  * Build on Linux + NVIDIA Hopper/Blackwell (H100/B200):
  *   nvcc -O3 -arch=sm_90 -Xcompiler -fPIC -shared -DKONT_ENABLE_CUDA \
- *     csrc/kontinuum_cuda.cu csrc/kontinuum_substrate.c csrc/kontinuum_tokenizer.c \
+ *     csrc/kontinuum_cuda.cu csrc/kontinuum_topology.c csrc/kontinuum_arena.c \
+ *     csrc/kontinuum_scheduler.c csrc/kontinuum_transformer.c \
+ *     csrc/kontinuum_safetensors.c csrc/kontinuum_q4_loader.c \
+ *     csrc/kontinuum_bpe_loader.c csrc/kontinuum_bpe_encode.c \
  *     -lcuda -lcudart -lcublas -lpthread -lm -o .gerbil/runtime/libkontinuum_substrate.so
  */
 

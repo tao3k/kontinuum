@@ -1,9 +1,10 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Internal struct definitions shared between `kontinuum_substrate.c` (C11/AMX),
- * `kontinuum_metal.m` (Apple Silicon Metal Unified-Memory GPU backend), and
- * `kontinuum_tokenizer.c` (C11 Byte-Level BPE tokenizer).
+ * Internal struct definitions and cross-module helpers shared across Kontinuum's
+ * modular C11 substrate (`kontinuum_topology.c`, `kontinuum_arena.c`,
+ * `kontinuum_scheduler.c`, `kontinuum_transformer.c`, `kontinuum_safetensors.c`,
+ * `kontinuum_q4_loader.c`), Metal GPU backend (`csrc/metal/`), and BPE tokenizer.
  */
 
 #ifndef KONTINUUM_INTERNAL_H
@@ -13,6 +14,7 @@
 #include <stdatomic.h>
 
 #define KONT_CACHELINE 64
+#define KONT_MAX_SHARDS 32
 
 /* 16-byte-aligned split-SoA Q4_0 matrix layout (4.5 bits/weight, group_size=32):
  *   [0 .. qs_bytes-1]:      N * (K / 2) bytes of packed 4-bit nibbles (16B per 32-weight block)
@@ -38,7 +40,10 @@ struct kont_arena {
     uint32_t          bytes_per_block;
     size_t            slab_alloc_bytes;
     _Atomic uint32_t  live_blocks;
+    _Atomic uint32_t  peak_live_blocks;
     _Atomic uint32_t  scan_cursor;
+    _Atomic uint64_t  cow_copy_blocks;
+    _Atomic uint64_t  cow_copy_bytes;
     kont_slab_meta_t *meta;
     uint8_t          *slab_mem;
 };
@@ -115,6 +120,20 @@ struct kont_model {
     kont_layer_weights_t *layers;
 };
 
+struct kont_decode_ctx {
+    uint32_t max_seq_len;
+    float   *x;
+    float   *xb;
+    float   *xb2;
+    float   *q;
+    float   *k;
+    float   *v;
+    float   *hb;
+    float   *hb2;
+    float   *att;
+    float   *logits;
+};
+
 struct kont_batch_ctx {
     uint32_t max_batch;
     uint32_t max_seq_len;
@@ -135,5 +154,46 @@ struct kont_batch_ctx {
     float *att;
     float *logits;
 };
+
+typedef struct {
+    void          *mapped;
+    size_t         file_size;
+    char          *json;
+    size_t         hdr_len;
+    const uint8_t *data_base;
+    size_t         data_size;
+} kont_st_shard_t;
+
+typedef struct {
+    uint32_t        n_shards;
+    kont_st_shard_t shards[KONT_MAX_SHARDS];
+} kont_hf_shards_t;
+
+/* Internal cross-module helpers */
+int32_t       kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits, uint32_t vocab_size);
+float        *kont_alloc_aligned_f32(size_t count);
+uint16_t     *kont_alloc_aligned_u16(size_t count);
+uint8_t      *kont_alloc_aligned_u8(size_t nbytes);
+kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
+                                     uint32_t n_heads, uint32_t n_kv_heads,
+                                     uint32_t ffn_dim, uint32_t vocab_size,
+                                     uint32_t tokens_per_block);
+
+float    kont_f16_to_f32(uint16_t h);
+float    kont_bf16_to_f32(uint16_t b);
+uint16_t kont_pack_f16(float f);
+
+int  kont_parse_hf_config(const char *model_dir,
+                          uint32_t *n_layers, uint32_t *hidden_dim,
+                          uint32_t *n_heads, uint32_t *n_kv_heads,
+                          uint32_t *ffn_dim, uint32_t *vocab_size,
+                          uint32_t *tie_emb, float *rms_eps, float *rope_theta);
+int  kont_hf_shards_open(kont_hf_shards_t *hs, const char *model_dir);
+void kont_hf_shards_close(kont_hf_shards_t *hs);
+int  kont_hf_shards_find(const kont_hf_shards_t *hs, const char *tname,
+                         uint32_t *shard_idx, char *dtype_out, size_t *s0, size_t *s1);
+int  kont_load_tensor_f32_from_mmap(float *dst, size_t count, const uint8_t *data_base,
+                                    size_t data_size, const char *dtype,
+                                    size_t off_start, size_t off_end);
 
 #endif /* KONTINUUM_INTERNAL_H */

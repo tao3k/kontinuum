@@ -16,7 +16,7 @@
 (import :std/control
         :std/sync/atomic
         :std/sync/fiber
-        :kontinuum-native/kontinuum-ffi)
+        :kontinuum-substrate/ffi)
 (export main)
 
 (def (now-s) (##current-time-point))

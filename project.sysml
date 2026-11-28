@@ -11,7 +11,7 @@ package 'Kontinuum' {
     part def 'ArchitecturalPlane';
     part def 'YuanxuModule';
     part def 'FormalArtifact';
-    part def 'NativeSubstrate';
+    part def 'SubstrateAbi';
 
     part <'KONT-SYS'> 'kontinuumEngine' {
         part 'profilesPlane' : 'ArchitecturalPlane' {
@@ -41,9 +41,9 @@ package 'Kontinuum' {
             part 'tileSchedule' : 'YuanxuModule';
             part 'tilePipeline' : 'YuanxuModule';
             part 'ringBuffer' : 'YuanxuModule';
-            part 'nativeSubstrate' : 'YuanxuModule';
-            part 'c11AccelerateAbi' : 'NativeSubstrate';
-            part 'nativeCudaNixlAbi' : 'NativeSubstrate';
+            part 'substrate' : 'YuanxuModule';
+            part 'c11AccelerateAbi' : 'SubstrateAbi';
+            part 'cudaVmmAbi' : 'SubstrateAbi';
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
@@ -62,9 +62,9 @@ package 'Kontinuum' {
     dependency 'extension-registry-uses-graph-ir'
         from 'kontinuumEngine'::'compilerPlane'::'extensionRegistry'
         to 'kontinuumEngine'::'compilerPlane'::'graphIr';
-    dependency 'extension-registry-dispatches-native'
+    dependency 'extension-registry-dispatches-substrate'
         from 'kontinuumEngine'::'compilerPlane'::'extensionRegistry'
-        to 'kontinuumEngine'::'kernelPlane'::'nativeSubstrate';
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
     dependency 'compiler-uses-runtime-cont'
         from 'kontinuumEngine'::'compilerPlane'::'contractDecoder'
         to 'kontinuumEngine'::'runtimePlane'::'continuation';
@@ -74,18 +74,18 @@ package 'Kontinuum' {
     dependency 'engine-uses-ascent-scheduler'
         from 'kontinuumEngine'::'runtimePlane'::'inferenceEngine'
         to 'kontinuumEngine'::'compilerPlane'::'ascentScheduler';
-    dependency 'fiber-scheduler-drives-native-c11'
+    dependency 'fiber-scheduler-drives-substrate'
         from 'kontinuumEngine'::'runtimePlane'::'fiberScheduler'
-        to 'kontinuumEngine'::'kernelPlane'::'nativeSubstrate';
-    dependency 'batch-coalescer-drives-native-c11'
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
+    dependency 'batch-coalescer-drives-substrate'
         from 'kontinuumEngine'::'runtimePlane'::'batchCoalescer'
-        to 'kontinuumEngine'::'kernelPlane'::'nativeSubstrate';
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
     dependency 'kernel-uses-profiles'
         from 'kontinuumEngine'::'kernelPlane'::'tileSchedule'
         to 'kontinuumEngine'::'profilesPlane';
-    dependency 'runtime-drives-native-cuda'
+    dependency 'runtime-drives-cuda'
         from 'kontinuumEngine'::'runtimePlane'::'inferenceEngine'
-        to 'kontinuumEngine'::'kernelPlane'::'nativeCudaNixlAbi';
+        to 'kontinuumEngine'::'kernelPlane'::'cudaVmmAbi';
     dependency 'phase0-verifies-all-planes'
         from 'kontinuumEngine'::'verificationPlane'::'mvpPhase0'
         to 'kontinuumEngine'::'runtimePlane'::'inferenceEngine';
@@ -125,7 +125,7 @@ package 'Kontinuum' {
         part 'profiles' { doc /* profiles/inference-profiles/ (Mount: Profiles) */ }
         part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
         part 'compiler' { doc /* compiler/{graph-ir,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
-        part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,native-substrate}/ (Mount: Kernel) + csrc/kontinuum_substrate.{h,c} + benchmarks/{aot-hotpath-bench.ss,smp-fiber-inference-bench.ss,smp-coalesced-batch-bench.ss} */ }
+        part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (modular C11/Metal/CUDA substrate & ffi.ss) + benchmarks/ */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
         part 'devArchitecture' { doc /* dev/architecture/ (Org review pack + ADR-0002 + ADR-0003 + six-layer decoupled foundation + frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }

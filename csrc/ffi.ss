@@ -4,24 +4,39 @@
 
 ;;; Direct zero-overhead Gambit-C <-> C11/Accelerate FFI bindings for Kontinuum's
 ;;; audited native substrate (ADR-0002). Compiled via `gxc -O` into
-;;; :kontinuum-native/kontinuum-ffi.
+;;; :kontinuum-substrate/ffi.
 
 (export c-kont-backend-kind
         c-kont-os-thread-bucket
+        c-kont-hw-pcore-count
+        c-kont-hw-ecore-count
+        c-kont-hw-total-cores
+        c-kont-hw-ram-mb
+        c-kont-hw-cacheline-bytes
+        c-kont-hw-l2-cache-kb
+        c-kont-process-rss-kb
+        c-kont-process-peak-rss-kb
         c-kont-arena-create
         c-kont-arena-destroy
         c-kont-slab-alloc
         c-kont-slab-retain
         c-kont-slab-release
+        c-kont-slab-refcount
         c-kont-slab-set-tier
         c-kont-slab-get-tier
         c-kont-slab-set-state-kind
         c-kont-slab-get-state-kind
         c-kont-arena-live-blocks
+        c-kont-arena-peak-live-blocks
+        c-kont-arena-cow-copy-blocks
+        c-kont-arena-cow-copy-bytes
+        c-kont-arena-reset-stats
         c-kont-arena-bench-cow-ops
         c-kont-seq-create
         c-kont-seq-fork
+        c-kont-seq-clone-eager
         c-kont-seq-append-new-block
+        c-kont-seq-ensure-writable-block
         c-kont-seq-block-count
         c-kont-seq-block-at
         c-kont-seq-release-all
@@ -68,6 +83,7 @@
         c-kont-batch-result-token
         c-kont-batch-size
         c-kont-verify-cow-tree-decode
+        c-kont-verify-partial-block-cow-isolation
         c-kont-radix-create
         c-kont-radix-destroy
         c-kont-radix-insert
@@ -96,6 +112,8 @@
         c-kont-metal-ctx-zero-copy-arena
         c-kont-metal-batch-exec
         c-kont-metal-batch-exec-ex
+        c-kont-metal-batch-logits-fnv64
+        c-kont-metal-batch-logits-equal
         c-kont-tok-load
         c-kont-tok-destroy
         c-kont-tok-vocab-size
@@ -109,20 +127,35 @@
 (extern
   c-kont-backend-kind
   c-kont-os-thread-bucket
+  c-kont-hw-pcore-count
+  c-kont-hw-ecore-count
+  c-kont-hw-total-cores
+  c-kont-hw-ram-mb
+  c-kont-hw-cacheline-bytes
+  c-kont-hw-l2-cache-kb
+  c-kont-process-rss-kb
+  c-kont-process-peak-rss-kb
   c-kont-arena-create
   c-kont-arena-destroy
   c-kont-slab-alloc
   c-kont-slab-retain
   c-kont-slab-release
+  c-kont-slab-refcount
   c-kont-slab-set-tier
   c-kont-slab-get-tier
   c-kont-slab-set-state-kind
   c-kont-slab-get-state-kind
   c-kont-arena-live-blocks
+  c-kont-arena-peak-live-blocks
+  c-kont-arena-cow-copy-blocks
+  c-kont-arena-cow-copy-bytes
+  c-kont-arena-reset-stats
   c-kont-arena-bench-cow-ops
   c-kont-seq-create
   c-kont-seq-fork
+  c-kont-seq-clone-eager
   c-kont-seq-append-new-block
+  c-kont-seq-ensure-writable-block
   c-kont-seq-block-count
   c-kont-seq-block-at
   c-kont-seq-release-all
@@ -169,6 +202,7 @@
   c-kont-batch-result-token
   c-kont-batch-size
   c-kont-verify-cow-tree-decode
+  c-kont-verify-partial-block-cow-isolation
   c-kont-radix-create
   c-kont-radix-destroy
   c-kont-radix-insert
@@ -197,6 +231,8 @@
   c-kont-metal-ctx-zero-copy-arena
   c-kont-metal-batch-exec
   c-kont-metal-batch-exec-ex
+  c-kont-metal-batch-logits-fnv64
+  c-kont-metal-batch-logits-equal
   c-kont-tok-load
   c-kont-tok-destroy
   c-kont-tok-vocab-size
@@ -236,23 +272,38 @@
   (c-define-type kont_tokenizer_t "kont_tokenizer_t")
   (c-define-type kont_tokenizer_t* (pointer kont_tokenizer_t))
 
-  (namespace ("kontinuum-native/kontinuum-ffi#"
+  (namespace ("kontinuum-substrate/ffi#"
               c-kont-backend-kind
               c-kont-os-thread-bucket
+              c-kont-hw-pcore-count
+              c-kont-hw-ecore-count
+              c-kont-hw-total-cores
+              c-kont-hw-ram-mb
+              c-kont-hw-cacheline-bytes
+              c-kont-hw-l2-cache-kb
+              c-kont-process-rss-kb
+              c-kont-process-peak-rss-kb
               c-kont-arena-create
               c-kont-arena-destroy
               c-kont-slab-alloc
               c-kont-slab-retain
               c-kont-slab-release
+              c-kont-slab-refcount
               c-kont-slab-set-tier
               c-kont-slab-get-tier
               c-kont-slab-set-state-kind
               c-kont-slab-get-state-kind
               c-kont-arena-live-blocks
+              c-kont-arena-peak-live-blocks
+              c-kont-arena-cow-copy-blocks
+              c-kont-arena-cow-copy-bytes
+              c-kont-arena-reset-stats
               c-kont-arena-bench-cow-ops
               c-kont-seq-create
               c-kont-seq-fork
+              c-kont-seq-clone-eager
               c-kont-seq-append-new-block
+              c-kont-seq-ensure-writable-block
               c-kont-seq-block-count
               c-kont-seq-block-at
               c-kont-seq-release-all
@@ -299,6 +350,7 @@
               c-kont-batch-result-token
               c-kont-batch-size
               c-kont-verify-cow-tree-decode
+        c-kont-verify-partial-block-cow-isolation
               c-kont-radix-create
               c-kont-radix-destroy
               c-kont-radix-insert
@@ -327,6 +379,8 @@
               c-kont-metal-ctx-zero-copy-arena
               c-kont-metal-batch-exec
               c-kont-metal-batch-exec-ex
+              c-kont-metal-batch-logits-fnv64
+              c-kont-metal-batch-logits-equal
               c-kont-tok-load
               c-kont-tok-destroy
               c-kont-tok-vocab-size
@@ -339,22 +393,37 @@
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
   (define c-kont-os-thread-bucket (c-lambda () unsigned-int32 "kont_os_thread_bucket"))
+  (define c-kont-hw-pcore-count (c-lambda () unsigned-int32 "kont_hw_pcore_count"))
+  (define c-kont-hw-ecore-count (c-lambda () unsigned-int32 "kont_hw_ecore_count"))
+  (define c-kont-hw-total-cores (c-lambda () unsigned-int32 "kont_hw_total_cores"))
+  (define c-kont-hw-ram-mb (c-lambda () unsigned-int32 "kont_hw_ram_mb"))
+  (define c-kont-hw-cacheline-bytes (c-lambda () unsigned-int32 "kont_hw_cacheline_bytes"))
+  (define c-kont-hw-l2-cache-kb (c-lambda () unsigned-int32 "kont_hw_l2_cache_kb"))
+  (define c-kont-process-rss-kb (c-lambda () unsigned-int64 "kont_process_rss_kb"))
+  (define c-kont-process-peak-rss-kb (c-lambda () unsigned-int64 "kont_process_peak_rss_kb"))
 
   (define c-kont-arena-create (c-lambda (unsigned-int32 unsigned-int32) kont_arena_t* "kont_arena_create"))
   (define c-kont-arena-destroy (c-lambda (kont_arena_t*) void "kont_arena_destroy"))
   (define c-kont-slab-alloc (c-lambda (kont_arena_t*) int32 "kont_slab_alloc"))
   (define c-kont-slab-retain (c-lambda (kont_arena_t* int32) int32 "kont_slab_retain"))
   (define c-kont-slab-release (c-lambda (kont_arena_t* int32) int32 "kont_slab_release"))
+  (define c-kont-slab-refcount (c-lambda (kont_arena_t* int32) unsigned-int32 "kont_slab_refcount"))
   (define c-kont-slab-set-tier (c-lambda (kont_arena_t* int32 int32) int32 "kont_slab_set_tier"))
   (define c-kont-slab-get-tier (c-lambda (kont_arena_t* int32) int32 "kont_slab_get_tier"))
   (define c-kont-slab-set-state-kind (c-lambda (kont_arena_t* int32 int32) int32 "kont_slab_set_state_kind"))
   (define c-kont-slab-get-state-kind (c-lambda (kont_arena_t* int32) int32 "kont_slab_get_state_kind"))
   (define c-kont-arena-live-blocks (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_live_blocks"))
+  (define c-kont-arena-peak-live-blocks (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_peak_live_blocks"))
+  (define c-kont-arena-cow-copy-blocks (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_cow_copy_blocks"))
+  (define c-kont-arena-cow-copy-bytes (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_cow_copy_bytes"))
+  (define c-kont-arena-reset-stats (c-lambda (kont_arena_t*) void "kont_arena_reset_stats"))
   (define c-kont-arena-bench-cow-ops (c-lambda (unsigned-int32) unsigned-int64 "kont_arena_bench_cow_ops"))
 
   (define c-kont-seq-create (c-lambda (kont_arena_t* unsigned-int32) kont_seq_t* "kont_seq_create"))
   (define c-kont-seq-fork (c-lambda (kont_seq_t*) kont_seq_t* "kont_seq_fork"))
+  (define c-kont-seq-clone-eager (c-lambda (kont_seq_t*) kont_seq_t* "kont_seq_clone_eager"))
   (define c-kont-seq-append-new-block (c-lambda (kont_seq_t*) int32 "kont_seq_append_new_block"))
+  (define c-kont-seq-ensure-writable-block (c-lambda (kont_seq_t* unsigned-int32) int32 "kont_seq_ensure_writable_block"))
   (define c-kont-seq-block-count (c-lambda (kont_seq_t*) unsigned-int32 "kont_seq_block_count"))
   (define c-kont-seq-block-at (c-lambda (kont_seq_t* unsigned-int32) int32 "kont_seq_block_at"))
   (define c-kont-seq-release-all (c-lambda (kont_seq_t*) int32 "kont_seq_release_all"))
@@ -416,6 +485,7 @@
   (define c-kont-batch-result-token (c-lambda (kont_batch_ctx_t* unsigned-int32) int32 "kont_batch_result_token"))
   (define c-kont-batch-size (c-lambda (kont_batch_ctx_t*) unsigned-int32 "kont_batch_size"))
   (define c-kont-verify-cow-tree-decode (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_cow_tree_decode"))
+  (define c-kont-verify-partial-block-cow-isolation (c-lambda () int32 "kont_verify_partial_block_cow_isolation"))
 
   (define c-kont-radix-create (c-lambda (kont_arena_t* unsigned-int32) kont_radix_t* "kont_radix_create"))
   (define c-kont-radix-destroy (c-lambda (kont_radix_t*) void "kont_radix_destroy"))
@@ -447,6 +517,8 @@
   (define c-kont-metal-ctx-zero-copy-arena (c-lambda (kont_metal_ctx_t*) int32 "kont_metal_ctx_zero_copy_arena"))
   (define c-kont-metal-batch-exec (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32) int32 "kont_metal_batch_exec"))
   (define c-kont-metal-batch-exec-ex (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32 int32) int32 "kont_metal_batch_exec_ex"))
+  (define c-kont-metal-batch-logits-fnv64 (c-lambda (kont_metal_ctx_t* unsigned-int32) unsigned-int64 "kont_metal_batch_logits_fnv64"))
+  (define c-kont-metal-batch-logits-equal (c-lambda (kont_metal_ctx_t* unsigned-int32 unsigned-int32) int32 "kont_metal_batch_logits_equal"))
 
   (define c-kont-tok-load (c-lambda (nonnull-char-string) kont_tokenizer_t* "kont_tok_load"))
   (define c-kont-tok-destroy (c-lambda (kont_tokenizer_t*) void "kont_tok_destroy"))

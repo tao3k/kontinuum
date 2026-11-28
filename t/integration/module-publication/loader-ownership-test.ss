@@ -42,7 +42,7 @@
           tao3k/kontinuum/kernel/tile-schedule/interface
           tao3k/kontinuum/kernel/tile-pipeline/interface
           tao3k/kontinuum/kernel/ring-buffer/interface
-          tao3k/kontinuum/kernel/native-substrate/interface
+          tao3k/kontinuum/kernel/substrate/interface
           tao3k/kontinuum/scenarios/mvp-phase0/interface
           tao3k/kontinuum/dev/proofs/quint/continuation-kv-lifecycle/interface
           tao3k/kontinuum/dev/proofs/quint/tile-task-effect-safety/interface))

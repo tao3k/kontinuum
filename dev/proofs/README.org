@@ -2,14 +2,75 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+title: Kontinuum Formal Verification Plane (dev/proofs)
+#+title: Kontinuum Model-Checked Execution Invariants (dev/proofs)
 #+startup: overview
 
-* Purpose
+* Scope & Checking Backend
 
-=dev/proofs/= hosts Kontinuum's formal protocol models and machine-checked
-invariants, co-located with Yuanxu mount =Proofs.Quint= under
-[[file:../../init.ss][init.ss]]:
+=dev/proofs/= hosts Kontinuum's model-checked execution protocol specifications
+and algebraic conservation lemma, co-located with Yuanxu mount =Proofs.Quint=
+under [[file:../../init.ss][init.ss]].
 
-- [[file:quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt][Quint: Continuation-KV Lifecycle Protocol]] — Bounded state-machine model checking =NoUseAfterFree=, =NoBlockLeak=, =SharedPrefixIntegrity=, and =ResumedBlocksResidentInHBM=.
-- [[file:lean/ContinuationKV.lean][Lean 4: COW Refcount Conservation Proof]] — Deductive conservation lemma over multi-shot continuation forks and branch reclamation.
+- *Quint version*: =0.33.0=
+- *Current checking command* (=just verify-quint=): =quint typecheck= followed
+  by bounded randomized trace simulation
+  (=quint run --invariant=invAll --max-steps=15 --max-samples=500=).
+- *Important boundary*: =quint run= checks invariants along bounded randomized
+  traces; it is *not* exhaustive TLC state-space enumeration and *not* an
+  unbounded symbolic Apalache proof (=apalache-mc= is not installed on the
+  current host; even standard Apalache checks are bounded in step depth).
+- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves the elementary algebraic lemma
+  =fork_then_release_conserves_refcount= (=((n + 1) - 1) = n= on =Nat=); it is
+  *not* a mechanized refinement proof of the C11 slab arena.
+
+* Specifications, Bounds & Checked Properties
+
+** 1. Continuation-KV Lifecycle Protocol
+- File: [[file:quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt][continuation_kv_lifecycle.qnt]]
+- Parameter bounds: =CONT_IDS = {1, 2, 3}=, =BLOCK_IDS = {1, 2, 3, 4}=,
+  =NODE_IDS = {1, 2}=; =max-steps = 15=, =max-samples = 500=.
+- Checked invariants (=invAll=):
+  1. =invNoUseAfterFree=: every block referenced by any continuation has
+     =blockRefcount > 0=.
+  2. =invExactRefcountConservation=: every block's refcount equals the exact
+     number of continuations referencing it (no leak, no underflow).
+  3. =invReadyResidentInHbm=: every =ready= continuation has 100% of its blocks
+     resident in =hbm=.
+  4. =invReadyCoLocatedOnNode=: every =ready= continuation has 100% of its
+     blocks co-located on its assigned node.
+- Key modeling assumptions:
+  - Block-level atomic transitions (individual fork, append, partial-block COW
+    split, prune, and nursery cancellation actions execute atomically without
+    interleaving partial slab updates).
+  - GPU command-buffer completion synchronization before slab reuse is enforced
+    by the Metal runtime barrier outside the abstract Quint state machine.
+
+** 2. Tile-Task Effect Safety Protocol
+- File: [[file:quint/tile-task-effect-safety/tile_task_effect_safety.qnt][tile_task_effect_safety.qnt]]
+- Parameter bounds: 4-task canonical cross-device DAG (=TASK_IDS = {1, 2, 3, 4}=,
+  =LINEAR_TASKS = {1, 2, 4}=, =PURE_TASKS = {3}=, =BUF_IDS = {1, 2, 3, 4}=);
+  =max-steps = 15=, =max-samples = 500=.
+- Checked invariants (=invAll=):
+  1. =invNoLinearEffectReplay=: linear-one-shot GPU/RDMA tasks execute at most
+     once (=execCount <= 1=).
+  2. =invDependencyOrderPreserved=: no task runs or completes before all
+     predecessor dependencies are =done=.
+  3. =invExclusiveBufferOwnership=: active write buffer ownership matches
+     =running= tasks 1:1.
+  4. =invCancelReclaimsAllResources=: cooperative nursery cancellation releases
+     all active buffer write locks (=bufOwner == 0=).
+- Notable model-checked finding: Quint counterexample =0x67ad584bee771187=
+  demonstrated that replaying a pure COW task (=task 3=) after its downstream
+  consumer (=task 4=) has already started violates buffer/dependency safety,
+  forcing the explicit pending-consumer guard in =replayPureContinuationTask=.
+
+* Model-to-Implementation Correspondence
+
+| Quint Model Action / State | Implementation Symbol & File | Known Modeling Gap |
+|----------------------------+------------------------------+--------------------|
+| =forkCont(parent, child)= | =kont_seq_fork= ([[file:../../csrc/kontinuum_arena.c][csrc/kontinuum_arena.c]]) & =state-fork= ([[file:../../runtime/recurrent-state/objects.ss][runtime/recurrent-state/objects.ss]]) | C11 retains slabs in a loop (per-slab atomic CAS/fetch_add) rather than one global atomic step. |
+| =appendBlock(cid, bid)= | =kont_seq_append_new_block= ([[file:../../csrc/kontinuum_arena.c][csrc/kontinuum_arena.c]]) | Atomic slab CAS allocation per block. |
+| =cowSplitSharedBlock(cid, oldBid, newBid)= | =kont_seq_ensure_writable_block= ([[file:../../csrc/kontinuum_arena.c][csrc/kontinuum_arena.c]]) | Model abstracts =memcpy= + release as one step; C11 allocates fresh slab, copies bytes, updates sequence pointer, then releases =oldBid= (no concurrent writer to the same =kont_seq_t=). |
+| =pruneCont(cid)= / =cancelNurseryOnNode(nid)= | =kont_seq_release_all= ([[file:../../csrc/kontinuum_arena.c][csrc/kontinuum_arena.c]]) & =nursery-cancel!= ([[file:../../runtime/fiber-scheduler/objects.ss][runtime/fiber-scheduler/objects.ss]]) | GPU command-buffer completion synchronization before slab reuse is enforced outside the abstract Quint model. |
+| =offloadBlock= / =prefetchBlock= | =kont_slab_set_tier= ([[file:../../csrc/kontinuum_arena.c][csrc/kontinuum_arena.c]]) & =state-offload-hbm!= / =state-prefetch-hbm!= | Tier transitions currently track metadata/policy on unified memory; physical RDMA/DRAM DMA transfers are unimplemented. |
+| =startTask= / =replayPureContinuationTask= / =cancelPipelineNursery= | =verify-tile-schedule= ([[file:../../kernel/tile-schedule/objects.ss][kernel/tile-schedule/objects.ss]]) & =invoke-linear-oneshot!= ([[file:../../runtime/continuation/objects.ss][runtime/continuation/objects.ss]]) | Modeled over the fixed 4-task canonical DAG rather than arbitrary dynamic graphs. |

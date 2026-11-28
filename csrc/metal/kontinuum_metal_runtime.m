@@ -1,0 +1,357 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Apple Silicon Metal singleton runtime initialization (compiling strict IEEE-754
+ * MSL pipelines), hardware capability queries, 0-ULP GPU verifiers, and 152k
+ * GPU bitset masking benchmark.
+ */
+
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+
+#include "kontinuum_metal_internal.h"
+#include "kontinuum_shaders_gemm.h"
+#include "kontinuum_shaders_attn.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static kont_metal_runtime_t g_metal_rt;
+static dispatch_once_t      g_metal_once;
+
+static id<MTLComputePipelineState> compile_pso(id<MTLDevice> dev, id<MTLLibrary> lib, NSString *name) {
+    NSError *err = nil;
+    id<MTLFunction> fn = [lib newFunctionWithName:name];
+    if (!fn) return nil;
+    return [dev newComputePipelineStateWithFunction:fn error:&err];
+}
+
+kont_metal_runtime_t *kont_metal_rt_get(void) {
+    dispatch_once(&g_metal_once, ^{
+        @autoreleasepool {
+            id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
+            if (!dev) return;
+            id<MTLCommandQueue> q = [dev newCommandQueue];
+            if (!q) return;
+
+            MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            opts.fastMathEnabled = NO;
+#pragma clang diagnostic pop
+
+            NSString *fullSrc = [kKontinuumMslGemmPart stringByAppendingString:kKontinuumMslAttnPart];
+            NSError *err = nil;
+            id<MTLLibrary> lib = [dev newLibraryWithSource:fullSrc options:opts error:&err];
+            if (!lib) {
+                fprintf(stderr, "kontinuum_metal: MSL compile error: %s\n",
+                        err ? [[err localizedDescription] UTF8String] : "unknown");
+                return;
+            }
+
+            g_metal_rt.device              = dev;
+            g_metal_rt.queue               = q;
+            g_metal_rt.pso_embed           = compile_pso(dev, lib, @"kont_msl_embed_gather");
+            g_metal_rt.pso_embed_f16       = compile_pso(dev, lib, @"kont_msl_embed_gather_f16");
+            g_metal_rt.pso_embed_q4        = compile_pso(dev, lib, @"kont_msl_embed_gather_q4");
+            g_metal_rt.pso_f32_to_f16      = compile_pso(dev, lib, @"kont_msl_f32_to_f16");
+            g_metal_rt.pso_rmsnorm_0ulp    = compile_pso(dev, lib, @"kont_msl_rmsnorm_0ulp");
+            g_metal_rt.pso_gemm_0ulp       = compile_pso(dev, lib, @"kont_msl_gemm_0ulp");
+            g_metal_rt.pso_gemv_f16_0ulp   = compile_pso(dev, lib, @"kont_msl_gemv_f16_0ulp");
+            g_metal_rt.pso_gemv_q4_0ulp    = compile_pso(dev, lib, @"kont_msl_gemv_q4_0ulp");
+            g_metal_rt.pso_gemm_q4_0ulp_b4 = compile_pso(dev, lib, @"kont_msl_gemm_q4_0ulp_b4");
+            g_metal_rt.pso_rope_scatter    = compile_pso(dev, lib, @"kont_msl_rope_kv_scatter");
+            g_metal_rt.pso_paged_gqa       = compile_pso(dev, lib, @"kont_msl_paged_cow_gqa");
+            g_metal_rt.pso_residual_add    = compile_pso(dev, lib, @"kont_msl_residual_add");
+            g_metal_rt.pso_swiglu          = compile_pso(dev, lib, @"kont_msl_swiglu");
+            g_metal_rt.pso_bitset_argmax   = compile_pso(dev, lib, @"kont_msl_bitset_argmax");
+
+            if (!g_metal_rt.pso_embed || !g_metal_rt.pso_embed_f16 || !g_metal_rt.pso_embed_q4 ||
+                !g_metal_rt.pso_f32_to_f16 || !g_metal_rt.pso_rmsnorm_0ulp ||
+                !g_metal_rt.pso_gemm_0ulp || !g_metal_rt.pso_gemv_f16_0ulp ||
+                !g_metal_rt.pso_gemv_q4_0ulp || !g_metal_rt.pso_gemm_q4_0ulp_b4 ||
+                !g_metal_rt.pso_rope_scatter || !g_metal_rt.pso_paged_gqa ||
+                !g_metal_rt.pso_residual_add || !g_metal_rt.pso_swiglu ||
+                !g_metal_rt.pso_bitset_argmax) {
+                return;
+            }
+
+            const char *nm = [[dev name] UTF8String];
+            snprintf(g_metal_rt.dev_name, sizeof(g_metal_rt.dev_name), "%s", nm ? nm : "Apple-Metal");
+            g_metal_rt.unified_memory = [dev hasUnifiedMemory] ? 1 : 0;
+            g_metal_rt.working_set_mb = (uint32_t)([dev recommendedMaxWorkingSetSize] / (1024ULL * 1024ULL));
+            g_metal_rt.ready = 1;
+        }
+    });
+    return &g_metal_rt;
+}
+
+int32_t kont_metal_available(void)          { return kont_metal_rt_get()->ready; }
+int32_t kont_metal_has_unified_memory(void) { return kont_metal_rt_get()->unified_memory; }
+uint32_t kont_metal_working_set_mb(void)    { return kont_metal_rt_get()->working_set_mb; }
+
+const char *kont_metal_device_name(void) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    return rt->ready ? rt->dev_name : "unavailable";
+}
+
+int32_t kont_metal_verify_0ulp_rmsnorm_f32(uint32_t dim, uint32_t batch_size) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || dim == 0 || batch_size == 0) return 0;
+    @autoreleasepool {
+        size_t row_bytes = (size_t)dim * sizeof(float);
+        id<MTLBuffer> bufX  = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufW  = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufY1 = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufYN = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        if (!bufX || !bufW || !bufY1 || !bufYN) return 0;
+
+        float *x = (float *)bufX.contents;
+        float *w = (float *)bufW.contents;
+        for (uint32_t i = 0; i < dim; ++i) {
+            w[i] = 0.75f + (float)((i * 19u) % 31u) * 0.02f;
+            float base = sinf((float)(i + 1u) * 0.137f) * 2.5f + cosf((float)i * 0.071f);
+            for (uint32_t b = 0; b < batch_size; ++b) {
+                x[(size_t)b * dim + i] = (b == 0) ? base : (base * 0.5f + (float)(b % 7u) * 0.1f);
+            }
+        }
+
+        id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        [enc setComputePipelineState:rt->pso_rmsnorm_0ulp];
+
+        host_rms_params_t p1 = {1u, dim, 1e-6f};
+        [enc setBuffer:bufX  offset:0 atIndex:0];
+        [enc setBuffer:bufW  offset:0 atIndex:1];
+        [enc setBuffer:bufY1 offset:0 atIndex:2];
+        [enc setBytes:&p1 length:sizeof(p1) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+
+        host_rms_params_t pN = {batch_size, dim, 1e-6f};
+        [enc setBuffer:bufX  offset:0 atIndex:0];
+        [enc setBuffer:bufW  offset:0 atIndex:1];
+        [enc setBuffer:bufYN offset:0 atIndex:2];
+        [enc setBytes:&pN length:sizeof(pN) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake(batch_size, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        return (memcmp(bufY1.contents, bufYN.contents, row_bytes) == 0) ? 1 : 0;
+    }
+}
+
+int32_t kont_metal_verify_0ulp_gemm_f32(uint32_t dim, uint32_t batch_size) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || dim == 0 || batch_size == 0) return 0;
+    @autoreleasepool {
+        size_t row_bytes = (size_t)dim * sizeof(float);
+        size_t mat_bytes = (size_t)dim * (size_t)dim * sizeof(float);
+        id<MTLBuffer> bufA  = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufW  = [rt->device newBufferWithLength:mat_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufC1 = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufCN = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        if (!bufA || !bufW || !bufC1 || !bufCN) return 0;
+
+        float *a = (float *)bufA.contents;
+        float *w = (float *)bufW.contents;
+        for (uint32_t i = 0; i < dim * dim; ++i) w[i] = sinf((float)(i + 3u) * 0.017f) * 0.25f;
+        for (uint32_t b = 0; b < batch_size; ++b) {
+            for (uint32_t k = 0; k < dim; ++k) {
+                float base = cosf((float)(k + 1u) * 0.113f) * 1.25f;
+                a[(size_t)b * dim + k] = (b == 0) ? base : (base * 0.7f + (float)(b % 5u) * 0.05f);
+            }
+        }
+
+        id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        [enc setComputePipelineState:rt->pso_gemm_0ulp];
+
+        host_gemm_params_t p1 = {1u, dim, dim};
+        [enc setBuffer:bufA  offset:0 atIndex:0];
+        [enc setBuffer:bufW  offset:0 atIndex:1];
+        [enc setBuffer:bufC1 offset:0 atIndex:2];
+        [enc setBytes:&p1 length:sizeof(p1) atIndex:3];
+        [enc dispatchThreads:MTLSizeMake(dim, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+
+        host_gemm_params_t pN = {batch_size, dim, dim};
+        [enc setBuffer:bufA  offset:0 atIndex:0];
+        [enc setBuffer:bufW  offset:0 atIndex:1];
+        [enc setBuffer:bufCN offset:0 atIndex:2];
+        [enc setBytes:&pN length:sizeof(pN) atIndex:3];
+        [enc dispatchThreads:MTLSizeMake(dim, batch_size, 1) threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        return (memcmp(bufC1.contents, bufCN.contents, row_bytes) == 0) ? 1 : 0;
+    }
+}
+
+int32_t kont_metal_verify_0ulp_gemm_f16(uint32_t dim, uint32_t batch_size) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || dim == 0 || batch_size == 0) return 0;
+    @autoreleasepool {
+        size_t row_bytes = (size_t)dim * sizeof(float);
+        size_t mat_bytes = (size_t)dim * (size_t)dim * sizeof(uint16_t);
+        id<MTLBuffer> bufA  = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufW  = [rt->device newBufferWithLength:mat_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufC1 = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufCN = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        if (!bufA || !bufW || !bufC1 || !bufCN) return 0;
+
+        float *a = (float *)bufA.contents;
+        __fp16 *w = (__fp16 *)bufW.contents;
+        for (uint32_t i = 0; i < dim * dim; ++i) w[i] = (__fp16)(sinf((float)(i + 3u) * 0.017f) * 0.25f);
+        for (uint32_t b = 0; b < batch_size; ++b) {
+            for (uint32_t k = 0; k < dim; ++k) {
+                float base = cosf((float)(k + 1u) * 0.113f) * 1.25f;
+                a[(size_t)b * dim + k] = (b == 0) ? base : (base * 0.7f + (float)(b % 5u) * 0.05f);
+            }
+        }
+
+        id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        [enc setComputePipelineState:rt->pso_gemv_f16_0ulp];
+
+        host_gemm_params_t p1 = {1u, dim, dim};
+        [enc setBuffer:bufA  offset:0 atIndex:0];
+        [enc setBuffer:bufW  offset:0 atIndex:1];
+        [enc setBuffer:bufC1 offset:0 atIndex:2];
+        [enc setBytes:&p1 length:sizeof(p1) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((dim + 3u) / 4u, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+
+        host_gemm_params_t pN = {batch_size, dim, dim};
+        [enc setBuffer:bufA  offset:0 atIndex:0];
+        [enc setBuffer:bufW  offset:0 atIndex:1];
+        [enc setBuffer:bufCN offset:0 atIndex:2];
+        [enc setBytes:&pN length:sizeof(pN) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((dim + 3u) / 4u, batch_size, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        return (memcmp(bufC1.contents, bufCN.contents, row_bytes) == 0) ? 1 : 0;
+    }
+}
+
+int32_t kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || dim == 0 || (dim & 31u) != 0u || batch_size == 0) return 0;
+    @autoreleasepool {
+        size_t row_bytes = (size_t)dim * sizeof(float);
+        size_t qs_off    = kont_q4_qs_bytes(dim, dim);
+        size_t mat_bytes = kont_q4_matrix_bytes(dim, dim);
+        id<MTLBuffer> bufA  = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufW  = [rt->device newBufferWithLength:mat_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufC1 = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufCN = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        if (!bufA || !bufW || !bufC1 || !bufCN) return 0;
+
+        float *a = (float *)bufA.contents;
+        uint8_t *wraw = (uint8_t *)bufW.contents;
+        uint32_t *qs = (uint32_t *)wraw;
+        __fp16 *sc = (__fp16 *)(wraw + qs_off);
+        uint32_t nb = dim / 32u;
+        for (uint32_t n = 0; n < dim; ++n) {
+            for (uint32_t blk = 0; blk < nb; ++blk) {
+                sc[(size_t)n * nb + blk] = (__fp16)(0.03f + 0.01f * sinf((float)(n * 17u + blk)));
+                for (uint32_t w = 0; w < 4u; ++w) {
+                    qs[((size_t)n * nb + blk) * 4u + w] = 0x9753ECA8u ^ ((n + 1u) * 2654435761u + blk * 31u + w);
+                }
+            }
+        }
+        for (uint32_t b = 0; b < batch_size; ++b) {
+            for (uint32_t k = 0; k < dim; ++k) {
+                float base = cosf((float)(k + 1u) * 0.113f) * 1.25f;
+                a[(size_t)b * dim + k] = (b == 0) ? base : (base * 0.7f + (float)(b % 5u) * 0.05f);
+            }
+        }
+
+        id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+
+        [enc setComputePipelineState:rt->pso_gemv_q4_0ulp];
+        host_q4_gemm_params_t p1 = {(uint64_t)qs_off, 1u, dim, dim, 0u};
+        [enc setBuffer:bufA  offset:0 atIndex:0];
+        [enc setBuffer:bufW  offset:0 atIndex:1];
+        [enc setBuffer:bufC1 offset:0 atIndex:2];
+        [enc setBytes:&p1 length:sizeof(p1) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((dim + 3u) / 4u, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+
+        [enc setComputePipelineState:(batch_size >= 4u ? rt->pso_gemm_q4_0ulp_b4 : rt->pso_gemv_q4_0ulp)];
+        host_q4_gemm_params_t pN = {(uint64_t)qs_off, batch_size, dim, dim, 0u};
+        [enc setBuffer:bufA  offset:0 atIndex:0];
+        [enc setBuffer:bufW  offset:0 atIndex:1];
+        [enc setBuffer:bufCN offset:0 atIndex:2];
+        [enc setBytes:&pN length:sizeof(pN) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((dim + 3u) / 4u, batch_size >= 4u ? (batch_size + 3u) / 4u : batch_size, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        return (memcmp(bufC1.contents, bufCN.contents, row_bytes) == 0) ? 1 : 0;
+    }
+}
+
+uint64_t kont_metal_bench_bitset_152k(uint32_t batch_size, uint32_t iters) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || batch_size == 0 || iters == 0) return 0;
+    @autoreleasepool {
+        const uint32_t V = 151936u;
+        const uint32_t n_words = (V + 63u) / 64u;
+        id<MTLBuffer> bufLogits = [rt->device newBufferWithLength:(size_t)batch_size * V * sizeof(float)
+                                                          options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufMasks  = [rt->device newBufferWithLength:(size_t)batch_size * n_words * sizeof(uint64_t)
+                                                          options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufHasM   = [rt->device newBufferWithLength:(size_t)batch_size * sizeof(uint32_t)
+                                                          options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufOut    = [rt->device newBufferWithLength:(size_t)batch_size * sizeof(int32_t)
+                                                          options:MTLResourceStorageModeShared];
+        if (!bufLogits || !bufMasks || !bufHasM || !bufOut) return 0;
+
+        float *lg = (float *)bufLogits.contents;
+        uint64_t *mw = (uint64_t *)bufMasks.contents;
+        uint32_t *hm = (uint32_t *)bufHasM.contents;
+        memset(mw, 0, (size_t)batch_size * n_words * sizeof(uint64_t));
+        for (uint32_t b = 0; b < batch_size; ++b) {
+            hm[b] = 1u;
+            for (uint32_t v = 0; v < V; ++v) {
+                lg[(size_t)b * V + v] = (float)((v * 2654435761u + b) & 1023u) * 0.01f;
+            }
+            for (uint32_t k = 0; k < 256u; ++k) {
+                uint32_t tok = (k * 577u + b * 13u) % V;
+                mw[(size_t)b * n_words + (tok >> 6u)] |= (1ULL << (tok & 63u));
+            }
+        }
+
+        host_argmax_params_t p = {batch_size, V, n_words};
+        uint64_t acc = 0;
+        id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+        [enc setComputePipelineState:rt->pso_bitset_argmax];
+        [enc setBuffer:bufLogits offset:0 atIndex:0];
+        [enc setBuffer:bufMasks  offset:0 atIndex:1];
+        [enc setBuffer:bufHasM   offset:0 atIndex:2];
+        [enc setBuffer:bufOut    offset:0 atIndex:3];
+        [enc setBytes:&p length:sizeof(p) atIndex:4];
+        for (uint32_t it = 0; it < iters; ++it) {
+            [enc dispatchThreadgroups:MTLSizeMake(batch_size, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        }
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+
+        const int32_t *out = (const int32_t *)bufOut.contents;
+        for (uint32_t b = 0; b < batch_size; ++b) acc += (uint64_t)(out[b] + 1);
+        return acc;
+    }
+}
+
+#endif /* KONT_ENABLE_METAL && __APPLE__ */

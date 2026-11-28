@@ -2,267 +2,96 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Kontinuum MVP-2C Native True-SMP OpenAI-Compatible HTTP/1.1 + SSE Inference Server
-;;; & Live Tool-Call Suspend/Resume Agent Gateway (Zero Python, Zero Rust Sidecar).
+;;; Kontinuum Native True-SMP OpenAI-Compatible HTTP/1.1 + SSE Inference Server
+;;; with Step-Level Continuous Batching, 0-ULP Chunked Causal Prefill,
+;;; Immediate Client-Disconnect Cancellation, Per-Request Timeouts, and
+;;; Zero-Leak COW KV Slab Reclamation.
 ;;;
 ;;; Endpoints:
-;;;   GET  /health               — Readiness, Metal GPU info, zero-copy COW & 0-ULP flags
+;;;   GET  /health               — Readiness, Metal GPU info, batch/context limits
 ;;;   GET  /v1/models            — Standard OpenAI model listing
-;;;   GET  /metrics              — Live COW KV slabs, Radix-TTL hits/pins, semantic rollbacks
+;;;   GET  /metrics              — Live/peak COW KV slabs, copy bytes, RSS, active/cancelled/timed-out
 ;;;   POST /v1/chat/completions  — OpenAI Chat Completions (JSON & SSE `stream: true`)
-;;;                                + optional `"ban_substr":"price"` live GPU bitset rollback
-;;;                                + optional `"session_id"` & `"tool_ttl_ms"` Radix-TTL pinning
-;;;   POST /v1/completions       — OpenAI Completions (drop-in for `vllm bench serve` / `curl`)
+;;;                                + optional `"ban_substr"`, `"session_id"`, `"tool_ttl_ms"`, `"timeout_ms"`
+;;;   POST /v1/completions       — OpenAI Completions (JSON & SSE)
 
 (import :std/control
         :std/sync/atomic
         :std/sync/fiber
-        :kontinuum-native/kontinuum-ffi)
+        :kontinuum-substrate/ffi
+        :kontinuum-serve/http-json)
 (export main)
 
-;;; Self-contained RFC-8259 JSON reader (works across any Gerbil SMP toolchain build).
-(def (string->json-object str)
-  (let ((len (string-length str))
-        (pos 0))
-    (def (skip-ws!)
-      (let loop ()
-        (when (and (fx< pos len)
-                   (let ((c (string-ref str pos)))
-                     (or (char=? c #\space) (char=? c #\tab)
-                         (char=? c #\newline) (char=? c #\return))))
-          (set! pos (fx+ pos 1))
-          (loop))))
-    (def (read-str!)
-      (set! pos (fx+ pos 1)) ;; skip opening quote
-      (call-with-output-string
-        (lambda (out)
-          (let loop ()
-            (when (fx< pos len)
-              (let ((c (string-ref str pos)))
-                (set! pos (fx+ pos 1))
-                (cond
-                 ((char=? c #\") (void))
-                 ((and (char=? c #\\) (fx< pos len))
-                  (let ((esc (string-ref str pos)))
-                    (set! pos (fx+ pos 1))
-                    (cond
-                     ((char=? esc #\") (write-char #\" out))
-                     ((char=? esc #\\) (write-char #\\ out))
-                     ((char=? esc #\/) (write-char #\/ out))
-                     ((char=? esc #\n) (write-char #\newline out))
-                     ((char=? esc #\r) (write-char #\return out))
-                     ((char=? esc #\t) (write-char #\tab out))
-                     (else (write-char esc out))))
-                  (loop))
-                 (else
-                  (write-char c out)
-                  (loop)))))))))
-    (def (read-val!)
-      (skip-ws!)
-      (if (fx>= pos len) #f
-        (let ((c (string-ref str pos)))
-          (cond
-           ((char=? c #\") (read-str!))
-           ((char=? c #\{)
-            (set! pos (fx+ pos 1))
-            (let ((ht (make-hash-table)))
-              (skip-ws!)
-              (if (and (fx< pos len) (char=? (string-ref str pos) #\}))
-                (begin (set! pos (fx+ pos 1)) ht)
-                (let loop ()
-                  (skip-ws!)
-                  (let ((k (read-str!)))
-                    (skip-ws!)
-                    (when (and (fx< pos len) (char=? (string-ref str pos) #\:))
-                      (set! pos (fx+ pos 1)))
-                    (let ((v (read-val!)))
-                      (hash-put! ht k v))
-                    (skip-ws!)
-                    (cond
-                     ((and (fx< pos len) (char=? (string-ref str pos) #\,))
-                      (set! pos (fx+ pos 1))
-                      (loop))
-                     ((and (fx< pos len) (char=? (string-ref str pos) #\}))
-                      (set! pos (fx+ pos 1))
-                      ht)
-                     (else ht)))))))
-           ((char=? c #\[)
-            (set! pos (fx+ pos 1))
-            (skip-ws!)
-            (if (and (fx< pos len) (char=? (string-ref str pos) #\]))
-              (begin (set! pos (fx+ pos 1)) '())
-              (let loop ((acc '()))
-                (let ((v (read-val!)))
-                  (skip-ws!)
-                  (cond
-                   ((and (fx< pos len) (char=? (string-ref str pos) #\,))
-                    (set! pos (fx+ pos 1))
-                    (loop (cons v acc)))
-                   ((and (fx< pos len) (char=? (string-ref str pos) #\]))
-                    (set! pos (fx+ pos 1))
-                    (reverse (cons v acc)))
-                   (else (reverse (cons v acc))))))))
-           ((and (fx<= (fx+ pos 4) len) (string=? (substring str pos (fx+ pos 4)) "true"))
-            (set! pos (fx+ pos 4)) #t)
-           ((and (fx<= (fx+ pos 5) len) (string=? (substring str pos (fx+ pos 5)) "false"))
-            (set! pos (fx+ pos 5)) #f)
-           ((and (fx<= (fx+ pos 4) len) (string=? (substring str pos (fx+ pos 4)) "null"))
-            (set! pos (fx+ pos 4)) #f)
-           (else
-            (let ((start pos))
-              (let loop ()
-                (when (and (fx< pos len)
-                           (let ((ch (string-ref str pos)))
-                             (or (char-numeric? ch) (char=? ch #\-) (char=? ch #\+)
-                                 (char=? ch #\.) (char=? ch #\e) (char=? ch #\E))))
-                  (set! pos (fx+ pos 1))
-                  (loop)))
-              (or (string->number (substring str start pos)) 0)))))))
-    (read-val!)))
+(def (env-int name default-val)
+  (let ((s (getenv name #f)))
+    (or (and s (string->number s)) default-val)))
 
-(def (now-s) (##current-time-point))
-(def (now-ms) (inexact->exact (floor (* (now-s) 1000.0))))
+(def (remove-eq x xs)
+  (let lp ((cur xs) (acc '()))
+    (if (null? cur)
+      (reverse acc)
+      (lp (cdr cur) (if (eq? (car cur) x) acc (cons (car cur) acc))))))
 
-(def (encode-to-vector tok text)
-  (let* ((n (c-kont-tok-encode-buf-len tok text))
-         (v (make-vector n 0)))
-    (let loop ((i 0))
-      (when (fx< i n)
-        (vector-set! v i (c-kont-tok-encode-buf-at tok i))
-        (loop (fx+ i 1))))
-    v))
+;;; Per-request state owned by the step-level continuous-batching GPU scheduler.
+(defstruct gen-req
+  (id
+   pvec           ;; vector of prompt token IDs
+   plen           ;; fixnum prompt length
+   phash          ;; FNV-1a prompt hash
+   max-tokens     ;; max completion tokens
+   ban-substr     ;; optional substring ban
+   session-id     ;; optional Radix-TTL session ID
+   tool-ttl-ms    ;; optional Radix-TTL pin duration
+   deadline-ms    ;; #f or epoch ms timeout deadline
+   stream?        ;; #t for SSE streaming
+   cancelled?     ;; atomic-fxbox (0 = live, 1 = client disconnected / cancelled)
+   ;; Scheduler-owned mutable fields (touched only on scheduler thread once admitted):
+   seq            ;; kont_seq_t*
+   bitset         ;; kont_bitset_t* or #f
+   prefill-pos    ;; next prompt token index to process
+   decode-step    ;; tokens generated so far
+   last-tok       ;; last generated token
+   gen-ids        ;; reversed list of emitted token IDs
+   ttl-hit?       ;; #t if resumed from Radix-TTL
+   ;; Thread-safe event mailbox from scheduler -> HTTP connection thread:
+   ev-mutex
+   ev-cv
+   ev-queue       ;; list of events: (token . piece) | (done . alist)
+   ev-closed?))
 
-(def (decode-token-list tok ids)
-  (apply string-append (map (lambda (id) (c-kont-tok-decode-piece tok id)) ids)))
+(def (req-push-event! req ev)
+  (mutex-lock! (gen-req-ev-mutex req))
+  (set! (gen-req-ev-queue req) (append (gen-req-ev-queue req) (list ev)))
+  (when (eq? (car ev) 'done)
+    (set! (gen-req-ev-closed? req) #t))
+  (condition-variable-broadcast! (gen-req-ev-cv req))
+  (mutex-unlock! (gen-req-ev-mutex req)))
 
-(def (string-contains? haystack needle)
-  (let ((hl (string-length haystack))
-        (nl (string-length needle)))
-    (if (fx> nl hl) #f
-      (let outer ((i 0))
-        (cond
-         ((fx> (fx+ i nl) hl) #f)
-         ((string=? (substring haystack i (fx+ i nl)) needle) #t)
-         (else (outer (fx+ i 1))))))))
-
-(def (string-prefix? s pre)
-  (and (fx>= (string-length s) (string-length pre))
-       (string=? (substring s 0 (string-length pre)) pre)))
-
-(def (string-trim-ws s)
-  (let* ((n (string-length s))
-         (lo (let l ((i 0))
-               (if (and (fx< i n)
-                        (let ((c (string-ref s i)))
-                          (or (char=? c #\space) (char=? c #\tab) (char=? c #\return) (char=? c #\newline))))
-                 (l (fx+ i 1))
-                 i)))
-         (hi (let r ((j n))
-               (if (and (fx> j lo)
-                        (let ((c (string-ref s (fx- j 1))))
-                          (or (char=? c #\space) (char=? c #\tab) (char=? c #\return) (char=? c #\newline))))
-                 (r (fx- j 1))
-                 j))))
-    (substring s lo hi)))
-
-(def (string-trim-cr s)
-  (let ((n (string-length s)))
-    (if (and (fx> n 0) (char=? (string-ref s (fx- n 1)) #\return))
-      (substring s 0 (fx- n 1))
-      s)))
-
-(def (split-first-space s)
-  (let ((n (string-length s)))
-    (let loop ((i 0))
+(def (req-pop-event! req)
+  (mutex-lock! (gen-req-ev-mutex req))
+  (let loop ()
+    (let ((q (gen-req-ev-queue req)))
       (cond
-       ((fx>= i n) (values s ""))
-       ((char=? (string-ref s i) #\space)
-        (values (substring s 0 i) (substring s (fx+ i 1) n)))
-       (else (loop (fx+ i 1)))))))
+       ((pair? q)
+        (let ((ev (car q)))
+          (set! (gen-req-ev-queue req) (cdr q))
+          (mutex-unlock! (gen-req-ev-mutex req))
+          ev))
+       ((gen-req-ev-closed? req)
+        (mutex-unlock! (gen-req-ev-mutex req))
+        #f)
+       (else
+        (mutex-unlock! (gen-req-ev-mutex req) (gen-req-ev-cv req))
+        (mutex-lock! (gen-req-ev-mutex req))
+        (loop))))))
 
-(def (json-escape s)
-  (call-with-output-string
-    (lambda (p)
-      (write-char #\" p)
-      (let ((n (string-length s)))
-        (let loop ((i 0))
-          (when (fx< i n)
-            (let ((c (string-ref s i)))
-              (cond
-               ((char=? c #\") (display "\\\"" p))
-               ((char=? c #\\) (display "\\\\" p))
-               ((char=? c #\newline) (display "\\n" p))
-               ((char=? c #\return) (display "\\r" p))
-               ((char=? c #\tab) (display "\\t" p))
-               (else (write-char c p))))
-            (loop (fx+ i 1)))))
-      (write-char #\" p))))
+(def (req-cancel! req)
+  (atomic-fxbox-set! (gen-req-cancelled? req) 1 (memory-order release)))
 
-(def (hash-bytes-fnv1a vec)
-  (let ((n (vector-length vec)))
-    (let loop ((i 0) (h 1469598103934665603))
-      (if (fx< i n)
-        (loop (fx+ i 1)
-              (bitwise-and (* (bitwise-xor h (vector-ref vec i)) 1099511628211)
-                           #x7fffffffffffffff))
-        h))))
+(def (req-cancelled-now? req)
+  (fx> (atomic-fxbox-ref (gen-req-cancelled? req) (memory-order acquire)) 0))
 
-(def (read-http-request port)
-  (let ((req-line (read-line port)))
-    (if (eof-object? req-line)
-      (values #f #f "")
-      (let* ((line (string-trim-cr req-line)))
-        (let-values (((method rest) (split-first-space line)))
-          (let-values (((path _ver) (split-first-space rest)))
-            (let ((content-length 0))
-              (let hloop ()
-                (let ((hl (read-line port)))
-                  (unless (or (eof-object? hl) (string=? (string-trim-cr hl) ""))
-                    (let ((s (string-trim-cr hl)))
-                      (when (or (string-prefix? s "Content-Length:")
-                                (string-prefix? s "content-length:"))
-                        (let ((num (string->number (string-trim-ws (substring s 15 (string-length s))))))
-                          (when num (set! content-length num)))))
-                    (hloop))))
-              (let ((body (if (fx> content-length 0)
-                            (let ((buf (make-string content-length)))
-                              (let rloop ((got 0))
-                                (if (fx< got content-length)
-                                  (let ((ch (read-char port)))
-                                    (if (eof-object? ch)
-                                      (substring buf 0 got)
-                                      (begin (string-set! buf got ch) (rloop (fx+ got 1)))))
-                                  buf)))
-                            "")))
-                (values method path body)))))))))
-
-(def (send-http-json port status-str json-body)
-  (let ((len (string-length json-body)))
-    (display (string-append "HTTP/1.1 " status-str "\r\n"
-                            "Content-Type: application/json\r\n"
-                            "Content-Length: " (number->string len) "\r\n"
-                            "Connection: close\r\n\r\n"
-                            json-body)
-             port)
-    (force-output port)))
-
-(def (format-chat-prompt messages)
-  (call-with-output-string
-    (lambda (p)
-      (for-each
-        (lambda (m)
-          (let ((role (or (and (hash-table? m) (hash-get m "role")) "user"))
-                (content (or (and (hash-table? m) (hash-get m "content")) "")))
-            (display "<|im_start|>" p)
-            (display role p)
-            (display "\n" p)
-            (display content p)
-            (display "<|im_end|>\n" p)))
-        messages)
-      (display "<|im_start|>assistant\n" p))))
-
-;;; Stateful Engine Context protected by a lightweight mutex around Metal GPU dispatch
-;;; (keeps zero-copy COW KV arena, Continuum Radix-TTL cache, and live server metrics!)
+;;; Global Continuous-Batching Server Engine State
 (defstruct server-state
   (model-name
    model
@@ -271,110 +100,351 @@
    mctx
    bctx
    radix
-   session-seqs     ;; hash-table: session-id -> (cons seq prefix-len)
-   gpu-mutex
+   max-batch
+   max-seq-len
+   arena-blocks
+   tokens-per-block
+   prefill-chunk
+   session-seqs        ;; hash-table: session-id -> (cons seq plen) (scheduler-owned)
+   ;; Pending request submission queue (HTTP threads -> scheduler thread):
+   tok-mutex
+   q-mutex
+   q-cv
+   pending-reqs        ;; list of gen-req
+   ;; Atomic telemetry counters:
+   active-reqs
+   queued-reqs
    reqs-served
+   reqs-cancelled
+   reqs-timed-out
+   reqs-oom
    toks-generated
    ttl-hits
    ttl-pins
-   rollbacks
-   wasted-saved))
+   bitset-guards))
 
-(def (generate-metal! st prompt-str max-tokens ban-substr session-id tool-ttl-ms stream-cb)
-  (mutex-lock! (server-state-gpu-mutex st))
-  (let-values (((text plen n-gen ttl-hit?)
-                (with-catch
-                  (lambda (e)
-                    (mutex-unlock! (server-state-gpu-mutex st))
-                    (raise e))
-                  (lambda ()
-                    (let* ((tok (server-state-tok st))
-                           (model (server-state-model st))
-                           (arena (server-state-arena st))
-                           (mctx (server-state-mctx st))
-                           (bctx (server-state-bctx st))
-                           (radix (server-state-radix st))
-                           (eos (c-kont-tok-eos-id tok))
-                           (V (c-kont-model-vocab-size model))
-                           (pvec (encode-to-vector tok prompt-str))
-                           (plen (vector-length pvec))
-                           (phash (hash-bytes-fnv1a pvec))
-                           (now (now-ms))
-                           (bs #f)
-                           (reused-entry (and session-id (hash-get (server-state-session-seqs st) session-id)))
-                           (seq #f)
-                           (first-tok 0)
-                           (ttl-hit? #f))
-                      (when (and ban-substr (string? ban-substr) (fx> (string-length ban-substr) 0))
-                        (set! bs (c-kont-bitset-create V))
-                        (c-kont-bitset-set-all bs)
-                        (c-kont-tok-filter-bitset-ban-substr tok bs ban-substr)
-                        (atomic-fxbox-fetch-add! (server-state-rollbacks st) 1 (memory-order relaxed)))
+(def (enqueue-request! st req)
+  (mutex-lock! (server-state-q-mutex st))
+  (set! (server-state-pending-reqs st) (append (server-state-pending-reqs st) (list req)))
+  (atomic-fxbox-fetch-add! (server-state-queued-reqs st) 1 (memory-order relaxed))
+  (condition-variable-signal! (server-state-q-cv st))
+  (mutex-unlock! (server-state-q-mutex st)))
 
-                      ;; Check Continuum Radix-TTL cache for paused agent session resume!
-                      (if (and reused-entry (fx>= (c-kont-radix-lookup radix phash now) 0))
-                        (begin
-                          (set! ttl-hit? #t)
-                          (atomic-fxbox-fetch-add! (server-state-ttl-hits st) 1 (memory-order relaxed))
-                          (set! seq (c-kont-seq-fork (car reused-entry)))
-                          ;; Run only the final prompt token to emit first response token!
-                          (c-kont-batch-reset bctx)
-                          (if bs
-                            (c-kont-batch-push bctx seq (fx- plen 1) (vector-ref pvec (fx- plen 1)) bs)
-                            (c-kont-batch-push-unmasked bctx seq (fx- plen 1) (vector-ref pvec (fx- plen 1))))
-                          (c-kont-metal-batch-exec-ex mctx bctx 1 1)
-                          (set! first-tok (c-kont-batch-result-token bctx 0)))
-                        (begin
-                          (set! seq (c-kont-seq-create arena 64))
-                          (let pfill ((p 0))
-                            (when (fx< p plen)
-                              (let ((last? (fx= p (fx- plen 1))))
-                                (c-kont-batch-reset bctx)
-                                (if (and last? bs)
-                                  (c-kont-batch-push bctx seq p (vector-ref pvec p) bs)
-                                  (c-kont-batch-push-unmasked bctx seq p (vector-ref pvec p)))
-                                (c-kont-metal-batch-exec-ex mctx bctx 1 (if last? 1 0))
-                                (when last?
-                                  (set! first-tok (c-kont-batch-result-token bctx 0))))
-                              (pfill (fx+ p 1))))
-                          ;; If tool_ttl_ms > 0, pin prefix COW slab in Continuum Radix-TTL!
-                          (when (and session-id tool-ttl-ms (fx> tool-ttl-ms 0))
-                            (let ((bid (c-kont-seq-block-at seq 0)))
-                              (when (fx>= bid 0)
-                                (c-kont-radix-insert radix phash bid now)
-                                (c-kont-radix-pin-ttl radix phash now tool-ttl-ms)
-                                (let ((old (hash-get (server-state-session-seqs st) session-id)))
-                                  (when old (c-kont-seq-release-all (car old))))
-                                (hash-put! (server-state-session-seqs st) session-id (cons (c-kont-seq-fork seq) plen))
-                                (atomic-fxbox-fetch-add! (server-state-ttl-pins st) 1 (memory-order relaxed)))))))
+(def (reclaim-req-resources! req)
+  (when (gen-req-bitset req)
+    (c-kont-bitset-destroy (gen-req-bitset req))
+    (set! (gen-req-bitset req) #f))
+  (when (gen-req-seq req)
+    (c-kont-seq-release-all (gen-req-seq req))
+    (set! (gen-req-seq req) #f)))
 
-                      ;; Decode loop (streams token chunks immediately when stream-cb is provided!)
-                      (let ((gen-ids '()))
-                        (unless (fx= first-tok eos)
-                          (set! gen-ids (list first-tok))
-                          (when stream-cb (stream-cb (c-kont-tok-decode-piece tok first-tok))))
-                        (let dloop ((step 1) (cur first-tok))
-                          (when (and (fx< step max-tokens) (not (fx= cur eos)))
-                            (c-kont-batch-reset bctx)
-                            (if bs
-                              (c-kont-batch-push bctx seq (fx+ plen step -1) cur bs)
-                              (c-kont-batch-push-unmasked bctx seq (fx+ plen step -1) cur))
-                            (c-kont-metal-batch-exec-ex mctx bctx 1 1)
-                            (let ((nt (c-kont-batch-result-token bctx 0)))
-                              (unless (fx= nt eos)
-                                (set! gen-ids (cons nt gen-ids))
-                                (when stream-cb (stream-cb (c-kont-tok-decode-piece tok nt))))
-                              (dloop (fx+ step 1) nt))))
-                        (let* ((ordered (reverse gen-ids))
-                               (text (decode-token-list tok ordered))
-                               (n-gen (length ordered)))
-                          (when bs (c-kont-bitset-destroy bs))
-                          (c-kont-seq-release-all seq)
-                          (atomic-fxbox-fetch-add! (server-state-reqs-served st) 1 (memory-order relaxed))
-                          (atomic-fxbox-fetch-add! (server-state-toks-generated st) n-gen (memory-order relaxed))
-                          (values text plen n-gen ttl-hit?))))))))
-    (mutex-unlock! (server-state-gpu-mutex st))
-    (values text plen n-gen ttl-hit?)))
+(def (finish-req! st req reason)
+  (let* ((tok (server-state-tok st))
+         (ordered (reverse (gen-req-gen-ids req)))
+         (n-gen (length ordered))
+         (text (if (gen-req-stream? req) "" (decode-token-list tok ordered))))
+    (reclaim-req-resources! req)
+    (cond
+     ((eq? reason 'cancelled)
+      (atomic-fxbox-fetch-add! (server-state-reqs-cancelled st) 1 (memory-order relaxed)))
+     ((eq? reason 'timeout)
+      (atomic-fxbox-fetch-add! (server-state-reqs-timed-out st) 1 (memory-order relaxed)))
+     ((eq? reason 'oom)
+      (atomic-fxbox-fetch-add! (server-state-reqs-oom st) 1 (memory-order relaxed)))
+     (else
+      (atomic-fxbox-fetch-add! (server-state-reqs-served st) 1 (memory-order relaxed))))
+    (atomic-fxbox-fetch-add! (server-state-toks-generated st) n-gen (memory-order relaxed))
+    (req-push-event! req
+      (cons 'done
+            `((reason . ,reason)
+              (text . ,text)
+              (plen . ,(gen-req-plen req))
+              (n-gen . ,n-gen)
+              (ttl-hit? . ,(gen-req-ttl-hit? req)))))))
+
+(def (admit-req! st req)
+  (let* ((tok (server-state-tok st))
+         (model (server-state-model st))
+         (arena (server-state-arena st))
+         (radix (server-state-radix st))
+         (V (c-kont-model-vocab-size model))
+         (max-blks (fx+ (fxquotient (fx+ (server-state-max-seq-len st)
+                                         (server-state-tokens-per-block st) -1)
+                                    (server-state-tokens-per-block st))
+                        2))
+         (ban (gen-req-ban-substr req))
+         (sid (gen-req-session-id req))
+         (now (now-ms))
+         (reused (and sid (hash-get (server-state-session-seqs st) sid))))
+    (when (and ban (string? ban) (fx> (string-length ban) 0))
+      (let ((bs (c-kont-bitset-create V)))
+        (c-kont-bitset-set-all bs)
+        (c-kont-tok-filter-bitset-ban-substr tok bs ban)
+        (set! (gen-req-bitset req) bs)
+        (atomic-fxbox-fetch-add! (server-state-bitset-guards st) 1 (memory-order relaxed))))
+    (if (and reused
+             (fx= (cdr reused) (gen-req-plen req))
+             (fx>= (c-kont-radix-lookup radix (gen-req-phash req) now) 0))
+      (begin
+        (set! (gen-req-ttl-hit? req) #t)
+        (set! (gen-req-seq req) (c-kont-seq-fork (car reused)))
+        (set! (gen-req-prefill-pos req) (max 0 (fx- (gen-req-plen req) 1)))
+        (atomic-fxbox-fetch-add! (server-state-ttl-hits st) 1 (memory-order relaxed)))
+      (begin
+        (set! (gen-req-seq req) (c-kont-seq-create arena max-blks))
+        (set! (gen-req-prefill-pos req) 0)))
+    #t))
+
+(def (maybe-pin-radix-ttl! st req)
+  (let ((sid (gen-req-session-id req))
+        (ttl (gen-req-tool-ttl-ms req)))
+    (when (and sid ttl (fx> ttl 0) (not (gen-req-ttl-hit? req)))
+      (let ((bid (c-kont-seq-block-at (gen-req-seq req) 0)))
+        (when (fx>= bid 0)
+          (let ((now (now-ms))
+                (radix (server-state-radix st)))
+            (c-kont-radix-insert radix (gen-req-phash req) bid now)
+            (c-kont-radix-pin-ttl radix (gen-req-phash req) now ttl)
+            (let ((old (hash-get (server-state-session-seqs st) sid)))
+              (when old (c-kont-seq-release-all (car old))))
+            (hash-put! (server-state-session-seqs st) sid
+                       (cons (c-kont-seq-fork (gen-req-seq req)) (gen-req-plen req)))
+            (atomic-fxbox-fetch-add! (server-state-ttl-pins st) 1 (memory-order relaxed))))))))
+
+(def (scheduler-loop! st)
+  (let ((active '())
+        (prefill-rr 0)
+        (eos (c-kont-tok-eos-id (server-state-tok st)))
+        (tok (server-state-tok st))
+        (mctx (server-state-mctx st))
+        (bctx (server-state-bctx st))
+        (max-b (server-state-max-batch st))
+        (max-len (server-state-max-seq-len st))
+        (pchunk (server-state-prefill-chunk st)))
+    (let loop ()
+      ;; 1. Admit pending requests (wait on condvar if completely idle)
+      (mutex-lock! (server-state-q-mutex st))
+      (when (and (null? active) (null? (server-state-pending-reqs st)))
+        (mutex-unlock! (server-state-q-mutex st) (server-state-q-cv st))
+        (mutex-lock! (server-state-q-mutex st)))
+      (let ((now (now-ms))
+            (still-pending '()))
+        (for-each
+          (lambda (r)
+            (let ((dl (gen-req-deadline-ms r)))
+              (cond
+               ((req-cancelled-now? r)
+                (atomic-fxbox-fetch-add! (server-state-queued-reqs st) -1 (memory-order relaxed))
+                (finish-req! st r 'cancelled))
+               ((and dl (fx>= now dl))
+                (atomic-fxbox-fetch-add! (server-state-queued-reqs st) -1 (memory-order relaxed))
+                (finish-req! st r 'timeout))
+               ((fx>= (gen-req-plen r) max-len)
+                (atomic-fxbox-fetch-add! (server-state-queued-reqs st) -1 (memory-order relaxed))
+                (finish-req! st r 'oom))
+               ((fx< (length active) max-b)
+                (atomic-fxbox-fetch-add! (server-state-queued-reqs st) -1 (memory-order relaxed))
+                (admit-req! st r)
+                (set! active (append active (list r))))
+               (else
+                (set! still-pending (append still-pending (list r)))))))
+          (server-state-pending-reqs st))
+        (set! (server-state-pending-reqs st) still-pending))
+      (mutex-unlock! (server-state-q-mutex st))
+
+      ;; 2. Sweep active requests for cancellation or timeout BEFORE GPU dispatch
+      (let ((now (now-ms))
+            (survivors '()))
+        (for-each
+          (lambda (r)
+            (let ((dl (gen-req-deadline-ms r)))
+              (cond
+               ((req-cancelled-now? r) (finish-req! st r 'cancelled))
+               ((and dl (fx>= now dl)) (finish-req! st r 'timeout))
+               (else (set! survivors (cons r survivors))))))
+          active)
+        (set! active (reverse survivors)))
+      (atomic-fxbox-set! (server-state-active-reqs st) (length active) (memory-order release))
+
+      ;; 3. Advance one chunked causal prefill slice (round-robin among prefilling reqs)
+      ;;    so short prompts finish prefill rapidly and long prompts never starve decode!
+      (let ((prefillers (let lp ((xs active) (acc '()))
+                          (if (null? xs) (reverse acc)
+                            (let ((r (car xs)))
+                              (lp (cdr xs)
+                                  (if (fx< (gen-req-prefill-pos r) (fx- (gen-req-plen r) 1))
+                                    (cons r acc)
+                                    acc)))))))
+        (when (pair? prefillers)
+          (let* ((idx (modulo prefill-rr (length prefillers)))
+                 (r (list-ref prefillers idx))
+                 (ppos (gen-req-prefill-pos r))
+                 (rem (fx- (fx- (gen-req-plen r) 1) ppos))
+                 (cnt (min pchunk rem max-b)))
+            (set! prefill-rr (fx+ prefill-rr 1))
+            (when (fx> cnt 0)
+              (c-kont-batch-reset bctx)
+              (let fill ((i 0))
+                (when (fx< i cnt)
+                  (c-kont-batch-push-unmasked
+                    bctx (gen-req-seq r) (fx+ ppos i) (vector-ref (gen-req-pvec r) (fx+ ppos i)))
+                  (fill (fx+ i 1))))
+              (let ((ran (c-kont-metal-batch-exec-ex mctx bctx 1 0)))
+                (if (fx= ran cnt)
+                  (set! (gen-req-prefill-pos r) (fx+ ppos cnt))
+                  (begin
+                    (set! active (remove-eq r active))
+                    (finish-req! st r 'oom))))))))
+
+      ;; 4. Coalesced decode + final-prompt-token wave across ALL ready active requests
+      (let ((ready (let lp ((xs active) (acc '()))
+                     (if (null? xs) (reverse acc)
+                       (let ((r (car xs)))
+                         (lp (cdr xs)
+                             (if (fx>= (gen-req-prefill-pos r) (fx- (gen-req-plen r) 1))
+                               (cons r acc)
+                               acc)))))))
+        (when (pair? ready)
+          (c-kont-batch-reset bctx)
+          (let ((wave '()))
+            (for-each
+              (lambda (r)
+                (let* ((first-step? (fx< (gen-req-prefill-pos r) (gen-req-plen r)))
+                       (pos (if first-step?
+                              (fx- (gen-req-plen r) 1)
+                              (fx+ (gen-req-plen r) (gen-req-decode-step r) -1)))
+                       (in-tok (if first-step?
+                                 (vector-ref (gen-req-pvec r) (fx- (gen-req-plen r) 1))
+                                 (gen-req-last-tok r)))
+                       (bs (gen-req-bitset r)))
+                  (if (fx>= pos max-len)
+                    (begin
+                      (set! active (remove-eq r active))
+                      (finish-req! st r 'length))
+                    (begin
+                      (if bs
+                        (c-kont-batch-push bctx (gen-req-seq r) pos in-tok bs)
+                        (c-kont-batch-push-unmasked bctx (gen-req-seq r) pos in-tok))
+                      (set! wave (cons (cons r first-step?) wave))))))
+              ready)
+            (let* ((ordered-wave (reverse wave))
+                   (wlen (length ordered-wave)))
+              (when (fx> wlen 0)
+                (let ((ran (c-kont-metal-batch-exec-ex mctx bctx 1 1)))
+                  (if (not (fx= ran wlen))
+                    (for-each
+                      (lambda (pair)
+                        (let ((r (car pair)))
+                          (set! active (remove-eq r active))
+                          (finish-req! st r 'oom)))
+                      ordered-wave)
+                    (let res-loop ((idx 0) (ws ordered-wave))
+                      (when (pair? ws)
+                        (let* ((r (caar ws))
+                               (first-step? (cdar ws))
+                               (nt (c-kont-batch-result-token bctx idx)))
+                          (when first-step?
+                            (set! (gen-req-prefill-pos r) (gen-req-plen r))
+                            (maybe-pin-radix-ttl! st r))
+                          (cond
+                           ((req-cancelled-now? r)
+                            (set! active (remove-eq r active))
+                            (finish-req! st r 'cancelled))
+                           ((fx= nt eos)
+                            (set! active (remove-eq r active))
+                            (finish-req! st r 'stop))
+                           (else
+                            (set! (gen-req-gen-ids r) (cons nt (gen-req-gen-ids r)))
+                            (set! (gen-req-last-tok r) nt)
+                            (set! (gen-req-decode-step r) (fx+ (gen-req-decode-step r) 1))
+                            (when (gen-req-stream? r)
+                              (req-push-event! r (cons 'token (c-kont-tok-decode-piece tok nt))))
+                            (when (fx>= (gen-req-decode-step r) (gen-req-max-tokens r))
+                              (set! active (remove-eq r active))
+                              (finish-req! st r 'length)))))
+                        (res-loop (fx+ idx 1) (cdr ws)))))))))))
+
+      (atomic-fxbox-set! (server-state-active-reqs st) (length active) (memory-order release))
+      (loop))))
+
+(def (encode-prompt-safe! st prompt-str)
+  (mutex-lock! (server-state-tok-mutex st))
+  (let ((res (with-catch
+               (lambda (e)
+                 (mutex-unlock! (server-state-tok-mutex st))
+                 (raise e))
+               (lambda () (encode-to-vector (server-state-tok st) prompt-str)))))
+    (mutex-unlock! (server-state-tok-mutex st))
+    res))
+
+(def (submit-and-serve! st port is-chat? req-id prompt-str max-toks stream? ban-substr session-id tool-ttl-ms timeout-ms)
+  (let* ((pvec (encode-prompt-safe! st prompt-str))
+         (plen (max 1 (vector-length pvec)))
+         (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id (server-state-tok st)))))
+         (dl (and timeout-ms (number? timeout-ms) (> timeout-ms 0)
+                  (fx+ (now-ms) (inexact->exact (floor timeout-ms)))))
+         (req (make-gen-req
+                req-id pvec-safe plen (hash-bytes-fnv1a pvec-safe)
+                (max 1 max-toks) ban-substr session-id tool-ttl-ms dl stream?
+                (make-atomic-fxbox 0)
+                #f #f 0 0 0 '() #f
+                (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f)))
+    (enqueue-request! st req)
+    (if stream?
+      (with-catch
+        (lambda (_e)
+          ;; Client disconnected mid-stream: signal immediate COW KV cancellation!
+          (req-cancel! req)
+          (void))
+        (lambda ()
+          (send-sse-headers port)
+          (let sloop ()
+            (let ((ev (req-pop-event! req)))
+              (when ev
+                (cond
+                 ((eq? (car ev) 'token)
+                  (send-sse-chunk port req-id (cdr ev))
+                  (sloop))
+                 ((eq? (car ev) 'done)
+                  (send-sse-done port))))))))
+      (let wait-done ()
+        (let ((ev (req-pop-event! req)))
+          (cond
+           ((not ev) (send-http-json port "500 Internal Server Error" "{\"error\":\"aborted\"}"))
+           ((eq? (car ev) 'done)
+            (let* ((info (cdr ev))
+                   (reason (cdr (assq 'reason info)))
+                   (text (cdr (assq 'text info)))
+                   (n-gen (cdr (assq 'n-gen info)))
+                   (ttl-hit? (cdr (assq 'ttl-hit? info))))
+              (cond
+               ((eq? reason 'timeout)
+                (send-http-json port "504 Gateway Timeout"
+                  (string-append "{\"error\":\"request_timeout\",\"partial_tokens\":" (number->string n-gen) "}")))
+               ((eq? reason 'oom)
+                (send-http-json port "503 Service Unavailable"
+                  "{\"error\":\"kv_arena_exhausted_or_seq_too_long\"}"))
+               (is-chat?
+                (send-http-json port "200 OK"
+                  (string-append "{\"id\":" (json-escape req-id)
+                                 ",\"object\":\"chat.completion\",\"model\":" (json-escape (server-state-model-name st))
+                                 ",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":" (json-escape text)
+                                 "},\"finish_reason\":" (json-escape (symbol->string reason)) "}]"
+                                 ",\"usage\":{\"prompt_tokens\":" (number->string plen)
+                                 ",\"completion_tokens\":" (number->string n-gen)
+                                 ",\"total_tokens\":" (number->string (fx+ plen n-gen)) "}"
+                                 ",\"kontinuum\":{\"radix_ttl_hit\":" (if ttl-hit? "true" "false")
+                                 ",\"batch_invariant_0ulp\":true}}")))
+               (else
+                (send-http-json port "200 OK"
+                  (string-append "{\"id\":" (json-escape req-id)
+                                 ",\"object\":\"text_completion\",\"model\":" (json-escape (server-state-model-name st))
+                                 ",\"choices\":[{\"index\":0,\"text\":" (json-escape text)
+                                 ",\"finish_reason\":" (json-escape (symbol->string reason)) "}]"
+                                 ",\"usage\":{\"prompt_tokens\":" (number->string plen)
+                                 ",\"completion_tokens\":" (number->string n-gen)
+                                 ",\"total_tokens\":" (number->string (fx+ plen n-gen)) "}}"))))))
+           (else (wait-done))))))))
 
 (def (handle-connection st port)
   (with-catch
@@ -382,8 +452,8 @@
       (with-catch (lambda (_) (void))
         (lambda ()
           (send-http-json port "500 Internal Server Error"
-                          (string-append "{\"error\":" (json-escape (call-with-output-string (lambda (p) (display-exception e p)))) "}"))))
-      (close-port port))
+            (string-append "{\"error\":" (json-escape (call-with-output-string (lambda (p) (display-exception e p)))) "}"))))
+      (with-catch (lambda (_) (void)) (lambda () (close-port port))))
     (lambda ()
       (let-values (((method path body) (read-http-request port)))
         (cond
@@ -393,6 +463,9 @@
             (string-append "{\"status\":\"ok\",\"engine\":\"kontinuum\",\"backend\":\"metal\","
                            "\"device\":" (json-escape (c-kont-metal-device-name)) ","
                            "\"model\":" (json-escape (server-state-model-name st)) ","
+                           "\"continuous_batching\":true,"
+                           "\"max_batch\":" (number->string (server-state-max-batch st)) ","
+                           "\"max_seq_len\":" (number->string (server-state-max-seq-len st)) ","
                            "\"zero_copy_cow\":true,\"batch_invariant_0ulp\":true}")))
          ((string=? path "/v1/models")
           (send-http-json port "200 OK"
@@ -400,13 +473,26 @@
                            (json-escape (server-state-model-name st))
                            ",\"object\":\"model\",\"owned_by\":\"kontinuum\"}]}")))
          ((string=? path "/metrics")
-          (send-http-json port "200 OK"
-            (string-append "{\"requests_served\":" (number->string (atomic-fxbox-ref (server-state-reqs-served st) (memory-order acquire)))
-                           ",\"tokens_generated\":" (number->string (atomic-fxbox-ref (server-state-toks-generated st) (memory-order acquire)))
-                           ",\"live_cow_slabs\":" (number->string (c-kont-arena-live-blocks (server-state-arena st)))
-                           ",\"radix_ttl_hits\":" (number->string (atomic-fxbox-ref (server-state-ttl-hits st) (memory-order acquire)))
-                           ",\"radix_ttl_pins\":" (number->string (atomic-fxbox-ref (server-state-ttl-pins st) (memory-order acquire)))
-                           ",\"semantic_bitset_guards\":" (number->string (atomic-fxbox-ref (server-state-rollbacks st) (memory-order acquire))) "}")))
+          (let ((rss-kb (c-kont-process-rss-kb))
+                (peak-rss-kb (c-kont-process-peak-rss-kb))
+                (arena (server-state-arena st)))
+            (send-http-json port "200 OK"
+              (string-append "{\"requests_served\":" (number->string (atomic-fxbox-ref (server-state-reqs-served st) (memory-order acquire)))
+                             ",\"active_requests\":" (number->string (atomic-fxbox-ref (server-state-active-reqs st) (memory-order acquire)))
+                             ",\"queued_requests\":" (number->string (atomic-fxbox-ref (server-state-queued-reqs st) (memory-order acquire)))
+                             ",\"cancelled_requests\":" (number->string (atomic-fxbox-ref (server-state-reqs-cancelled st) (memory-order acquire)))
+                             ",\"timed_out_requests\":" (number->string (atomic-fxbox-ref (server-state-reqs-timed-out st) (memory-order acquire)))
+                             ",\"oom_rejected_requests\":" (number->string (atomic-fxbox-ref (server-state-reqs-oom st) (memory-order acquire)))
+                             ",\"tokens_generated\":" (number->string (atomic-fxbox-ref (server-state-toks-generated st) (memory-order acquire)))
+                             ",\"live_cow_slabs\":" (number->string (c-kont-arena-live-blocks arena))
+                             ",\"peak_cow_slabs\":" (number->string (c-kont-arena-peak-live-blocks arena))
+                             ",\"cow_copy_blocks\":" (number->string (c-kont-arena-cow-copy-blocks arena))
+                             ",\"cow_copy_bytes\":" (number->string (c-kont-arena-cow-copy-bytes arena))
+                             ",\"radix_ttl_hits\":" (number->string (atomic-fxbox-ref (server-state-ttl-hits st) (memory-order acquire)))
+                             ",\"radix_ttl_pins\":" (number->string (atomic-fxbox-ref (server-state-ttl-pins st) (memory-order acquire)))
+                             ",\"semantic_bitset_guards\":" (number->string (atomic-fxbox-ref (server-state-bitset-guards st) (memory-order acquire)))
+                             ",\"rss_kb\":" (number->string rss-kb)
+                             ",\"peak_rss_kb\":" (number->string peak-rss-kb) "}"))))
          ((or (string=? path "/v1/chat/completions") (string=? path "/v1/completions"))
           (let* ((obj (if (fx> (string-length body) 0) (string->json-object body) (make-hash-table)))
                  (is-chat? (string=? path "/v1/chat/completions"))
@@ -418,74 +504,60 @@
                  (ban-substr (hash-get obj "ban_substr"))
                  (session-id (hash-get obj "session_id"))
                  (tool-ttl-ms (hash-get obj "tool_ttl_ms"))
+                 (timeout-ms (hash-get obj "timeout_ms"))
                  (req-id (string-append "kont-" (number->string (now-ms)))))
-            (if stream?
-              (begin
-                (display (string-append "HTTP/1.1 200 OK\r\n"
-                                        "Content-Type: text/event-stream\r\n"
-                                        "Cache-Control: no-cache\r\n"
-                                        "Connection: close\r\n\r\n")
-                         port)
-                (force-output port)
-                (generate-metal! st prompt-str max-toks ban-substr session-id tool-ttl-ms
-                  (lambda (piece)
-                    (display (string-append "data: {\"id\":" (json-escape req-id)
-                                            ",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"content\":"
-                                            (json-escape piece) "},\"finish_reason\":null}]}\n\n")
-                             port)
-                    (force-output port)))
-                (display "data: [DONE]\n\n" port)
-                (force-output port))
-              (let-values (((text plen n-gen ttl-hit?)
-                            (generate-metal! st prompt-str max-toks ban-substr session-id tool-ttl-ms #f)))
-                (if is-chat?
-                  (send-http-json port "200 OK"
-                    (string-append "{\"id\":" (json-escape req-id)
-                                   ",\"object\":\"chat.completion\",\"model\":" (json-escape (server-state-model-name st))
-                                   ",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":" (json-escape text)
-                                   "},\"finish_reason\":\"stop\"}]"
-                                   ",\"usage\":{\"prompt_tokens\":" (number->string plen)
-                                   ",\"completion_tokens\":" (number->string n-gen)
-                                   ",\"total_tokens\":" (number->string (fx+ plen n-gen)) "}"
-                                   ",\"kontinuum\":{\"radix_ttl_hit\":" (if ttl-hit? "true" "false")
-                                   ",\"batch_invariant_0ulp\":true}}"))
-                  (send-http-json port "200 OK"
-                    (string-append "{\"id\":" (json-escape req-id)
-                                   ",\"object\":\"text_completion\",\"model\":" (json-escape (server-state-model-name st))
-                                   ",\"choices\":[{\"index\":0,\"text\":" (json-escape text) ",\"finish_reason\":\"stop\"}]"
-                                   ",\"usage\":{\"prompt_tokens\":" (number->string plen)
-                                   ",\"completion_tokens\":" (number->string n-gen)
-                                   ",\"total_tokens\":" (number->string (fx+ plen n-gen)) "}}")))))))
+            (submit-and-serve! st port is-chat? req-id prompt-str max-toks stream?
+                               ban-substr session-id tool-ttl-ms timeout-ms)))
          (else
           (send-http-json port "404 Not Found" "{\"error\":\"not found\"}"))))
-      (close-port port))))
+      (with-catch (lambda (_) (void)) (lambda () (close-port port))))))
+
+(def (detect-model-name model-dir)
+  (cond
+   ((string-contains? model-dir "3B") "Qwen/Qwen2.5-3B-Instruct")
+   ((string-contains? model-dir "1.5B") "Qwen/Qwen2.5-1.5B-Instruct")
+   (else "Qwen/Qwen2.5-0.5B-Instruct")))
 
 (def (main . _args)
-  (let* ((port-num (or (and (getenv "KONTINUUM_PORT" #f) (string->number (getenv "KONTINUUM_PORT" #f))) 8080))
+  (let* ((port-num (env-int "KONTINUUM_PORT" 8080))
          (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
          (use-q4? (equal? (getenv "KONTINUUM_QUANT" "q4") "q4"))
+         (max-seq-len (env-int "KONTINUUM_MAX_SEQ_LEN" 4096))
+         (max-batch (env-int "KONTINUUM_MAX_BATCH" 16))
+         (tpb (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16))
+         (arena-blocks (env-int "KONTINUUM_ARENA_BLOCKS" 1024))
+         (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 16))
          (tok-path (string-append model-dir "/tokenizer.json"))
-         (model-name (if (string-contains? model-dir "3B") "Qwen/Qwen2.5-3B-Instruct" "Qwen/Qwen2.5-0.5B-Instruct")))
+         (model-name (detect-model-name model-dir)))
     (unless (= (c-kont-metal-available) 1) (error "Metal GPU backend unavailable"))
-    (displayln "=== Kontinuum OpenAI-Compatible True-SMP Metal Inference Server ===")
-    (displayln "  Loading " model-name " (" (if use-q4? "Q4_0" "FP16") ") from " model-dir " ...")
+    (displayln "=== Kontinuum Continuous-Batching True-SMP Metal Inference Server ===")
+    (displayln "  Loading " model-name " (" (if use-q4? "Q4_0" "FP16") ") from " model-dir
+               " | max_batch=" max-batch " max_seq=" max-seq-len " arena_blocks=" arena-blocks " tpb=" tpb)
     (let* ((t0 (now-s))
            (tok (c-kont-tok-load tok-path))
-           (model (if use-q4? (c-kont-model-load-hf-dir-q4 model-dir 8) (c-kont-model-load-hf-dir model-dir 8)))
+           (model (if use-q4?
+                    (c-kont-model-load-hf-dir-q4 model-dir tpb)
+                    (c-kont-model-load-hf-dir model-dir tpb)))
            (kv-bytes (c-kont-model-kv-block-bytes model))
-           (arena (c-kont-arena-create 256 kv-bytes))
-           (mctx (c-kont-metal-ctx-create model arena 32 256))
-           (bctx (c-kont-batch-ctx-create model 32 256))
-           (radix (c-kont-radix-create arena 128))
+           (arena (c-kont-arena-create arena-blocks kv-bytes))
+           (mctx (c-kont-metal-ctx-create model arena max-batch max-seq-len))
+           (bctx (c-kont-batch-ctx-create model max-batch max-seq-len))
+           (radix (c-kont-radix-create arena 256))
            (st (make-server-state
                  model-name model tok arena mctx bctx radix
-                 (make-hash-table) (make-mutex 'kont-gpu)
-                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+                 max-batch max-seq-len arena-blocks tpb prefill-chunk
+                 (make-hash-table)
+                 (make-mutex 'kont-tok)
+                 (make-mutex 'kont-q) (make-condition-variable 'kont-q) '()
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0)))
            (srv (open-tcp-server (list server-address: "127.0.0.1" port-number: port-num reuse-address: #t))))
+      (thread-start! (make-thread (lambda () (scheduler-loop! st)) 'kont-gpu-sched))
       (displayln "  READY on http://127.0.0.1:" port-num
                  " | GPU: " (c-kont-metal-device-name)
+                 " | RSS: " (quotient (c-kont-process-rss-kb) 1024) " MB"
                  " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms")
       (force-output)
       (let accept-loop ()

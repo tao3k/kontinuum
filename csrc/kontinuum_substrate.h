@@ -61,6 +61,16 @@ typedef struct kont_tokenizer  kont_tokenizer_t;
 int kont_backend_kind(void);
 /* Zero-allocation OS thread hash bucket (0..63) for SMP worker utilization telemetry. */
 uint32_t kont_os_thread_bucket(void);
+/* Host hardware topology probes (P-cores, E-cores, total cores, RAM, cacheline, L2 cache)
+ * and live/peak process resident memory telemetry (in KiB). */
+uint32_t kont_hw_pcore_count(void);
+uint32_t kont_hw_ecore_count(void);
+uint32_t kont_hw_total_cores(void);
+uint32_t kont_hw_ram_mb(void);
+uint32_t kont_hw_cacheline_bytes(void);
+uint32_t kont_hw_l2_cache_kb(void);
+uint64_t kont_process_rss_kb(void);
+uint64_t kont_process_peak_rss_kb(void);
 
 /* =========================================================================
  * 1. Off-Heap Linear KV/MLA/SSM Slab Arena (SMP-Safe C11 Atomic Refcounts)
@@ -70,17 +80,27 @@ void          kont_arena_destroy(kont_arena_t *arena);
 int32_t       kont_slab_alloc(kont_arena_t *arena);
 int32_t       kont_slab_retain(kont_arena_t *arena, int32_t block_id);
 int32_t       kont_slab_release(kont_arena_t *arena, int32_t block_id);
+uint32_t      kont_slab_refcount(kont_arena_t *arena, int32_t block_id);
 int32_t       kont_slab_set_tier(kont_arena_t *arena, int32_t block_id, int32_t tier);
 int32_t       kont_slab_get_tier(kont_arena_t *arena, int32_t block_id);
 int32_t       kont_slab_set_state_kind(kont_arena_t *arena, int32_t block_id, int32_t state_kind);
 int32_t       kont_slab_get_state_kind(kont_arena_t *arena, int32_t block_id);
 uint32_t      kont_arena_live_blocks(kont_arena_t *arena);
+uint32_t      kont_arena_peak_live_blocks(kont_arena_t *arena);
+uint64_t      kont_arena_cow_copy_blocks(kont_arena_t *arena);
+uint64_t      kont_arena_cow_copy_bytes(kont_arena_t *arena);
+void          kont_arena_reset_stats(kont_arena_t *arena);
 uint64_t      kont_arena_bench_cow_ops(uint32_t ops);
 
 /* COW Sequence Handle: tracks physical slab IDs for a continuation branch. */
 kont_seq_t   *kont_seq_create(kont_arena_t *arena, uint32_t max_blocks);
 kont_seq_t   *kont_seq_fork(kont_seq_t *parent);
+/* Eager non-COW deep clone (allocates fresh slabs and memcpy's full KV payload) for baseline comparison. */
+kont_seq_t   *kont_seq_clone_eager(kont_seq_t *parent);
 int32_t       kont_seq_append_new_block(kont_seq_t *seq);
+/* Ensure block `blk_idx` exists and has exclusive write ownership (`refcount == 1`),
+ * splitting a shared partial block via single-slab COW memcpy when `refcount > 1`. */
+int32_t       kont_seq_ensure_writable_block(kont_seq_t *seq, uint32_t blk_idx);
 uint32_t      kont_seq_block_count(const kont_seq_t *seq);
 int32_t       kont_seq_block_at(const kont_seq_t *seq, uint32_t idx);
 int32_t       kont_seq_release_all(kont_seq_t *seq);
@@ -183,6 +203,7 @@ uint32_t          kont_batch_size(const kont_batch_ctx_t *bctx);
 int32_t       kont_verify_cow_tree_decode(uint32_t n_layers,
                                           uint32_t hidden_dim,
                                           uint32_t vocab_size);
+int32_t       kont_verify_partial_block_cow_isolation(void);
 
 /* =========================================================================
  * 6. Fast-Path C11 RadixTree Prefix Cache + Continuum Tool-Aware TTL Pinning
@@ -231,6 +252,10 @@ int32_t           kont_metal_batch_exec_ex(kont_metal_ctx_t *mctx,
                                            kont_batch_ctx_t *bctx,
                                            int32_t deterministic_gemm,
                                            int32_t compute_logits);
+/* Exact bit-level FNV-1a 64-bit hash over the FP32 logits row `batch_idx` after `compute_logits=1`. */
+uint64_t          kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mctx, uint32_t batch_idx);
+/* Exact bit-for-bit `memcmp == 0` check comparing two FP32 logits rows in the last Metal batch. */
+int32_t           kont_metal_batch_logits_equal(const kont_metal_ctx_t *mctx, uint32_t idx_a, uint32_t idx_b);
 
 /* =========================================================================
  * 8. Native C11 HuggingFace `tokenizer.json` Byte-Level BPE Tokenizer

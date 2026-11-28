@@ -18,7 +18,7 @@
         :std/sync/atomic
         :std/sync/fiber
         :std/actor
-        :kontinuum-native/kontinuum-ffi)
+        :kontinuum-substrate/ffi)
 (export main)
 
 (def proto:/kont-tool-rpc "/tao3k/kontinuum/tool-rpc/v1")

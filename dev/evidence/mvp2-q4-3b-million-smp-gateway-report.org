@@ -73,7 +73,7 @@ collector:
      ="The capital of France is Lyon."=).
 5. *MVP-2D Gate G1 Audited NVIDIA CUDA VMM + 0-ULP FP16/Q4_0 Backend*
    ([[file:../../csrc/kontinuum_cuda.cu][csrc/kontinuum_cuda.cu]], =just build-cuda=):
-   - Drop-in 1:1 ABI counterpart to [[file:../../csrc/kontinuum_metal.m][csrc/kontinuum_metal.m]] implementing CUDA
+   - Drop-in 1:1 ABI counterpart to [[file:../../csrc/metal/kontinuum_metal_exec.m][csrc/metal/kontinuum_metal_{runtime,exec}.m]] implementing CUDA
      Driver VMM (=cuMemCreate= / =cuMemAddressReserve= / =cuMemMap= /
      =cuMemSetAccess=), 5-step =__shfl_down_sync= 0-ULP FP16 & Q4_0 kernels,
      and on-GPU 151,936-vocab bitset argmax, with clean non-CUDA host stub
@@ -111,6 +111,71 @@ Command: =just bench-smp-million 12= (and =p=1, 4, 8, 12= sweep of
   in *369 ms* =seed=0x24915587b24f3f1a=; safe single-word atomic
   =major_remark_inflight= with =fetch_add(1 - take)= verified over *10,000
   traces x 30 steps = 0 violations* in *2,350 ms*, =seed=0x649076fa4bf68e60=).
+
+** 2.2 Upstream Multi-Core Scaling Wall Root-Cause Audit (DEV SMP Section 31)
+Hardware =sample= profiling + Gambit =(##process-statistics)= controlled A/B
+experiments (=default heap= vs. =-:m256000=) identified the exact three upstream
+root causes behind the multi-core scaling collapse above:
+1. *Root Cause A (=barrier_sync_noop= XNU =swtch_pri= trap, =lib/setup.c:984--1008=)*:
+   *67.5%* of all CPU samples on =p=8= spent inside =barrier_sync_noop ->
+   cthread_yield -> swtch_pri= (+ *8.2%* in =mark_reachable_from_marked ->
+   swtch_pri=), inflating =0.13--0.21 ms/core= Minor GCs *19x--40x* into
+   =5.16--7.10 ms= STW pauses. Modeled and formally verified as a *single-word
+   packed =(gen << 1) | has_waiters= CAS Futex/Ulock Generation Barrier* in DEV
+   SMP =gc_barrier_ulock_and_actor_tls_smp.qnt= (*2/2 tests in 205 ms*; *10,000
+   traces / 0 violations in 1,966 ms*, =seed=0x4995eb022d3d99cd=; buggy lost
+   wakeup caught in *87 ms*, =seed=0xfe5c359146e89118=; Quint also caught a
+   cross-generation waiter-stealing race on an initial separate-counter draft,
+   =seed=0x15d2fde21c82b3e2=).
+2. *Root Cause B (Unscaled Default Young Nursery)*: Giving 8 cores an explicit
+   =-:m256000= nursery floor boosted =COW Fibers= *+9.76x* (=0.352M/s ->
+   3.433M/s = 2.85x vs p1=) and =Multi-Shot COW Forks= *+10.29x* (=0.259M/s ->
+   2.667M/s = 3.41x vs p1=) in controlled A/B profiling.
+3. *Root Cause C (=gerbil-smp= Global =__thread-locals-mutex= Convoy)*:
+   =std/actor/interaction.ss:92= =(-> ...)= -> =std/actor/state.ss:26,35= falls
+   back to =(thread-local-get 'actor-state)= -> =gerbil/runtime/thread.ss:116=,
+   acquiring ONE global mutex on every Fiber->Actor send (*51x* kernel =sys=
+   explosion on =p=8= even with =gc_real=24 ms=). Verified lock-free per-carrier
+   slot ownership in =gc_barrier_ulock_and_actor_tls_smp.qnt=
+   (=invZeroGlobalMutexActorTls=).
+
+** 2.3 Hardware-Adaptive SMP Scheduler & 3-Baseline Multi-Shot COW Fork Receipts
+Command: =just bench-smp-adaptive <workers> 400= (probes live host topology
+=P-cores=8, E-cores=4, Total=12, RAM=32768 MB, L2=16384 KB, Cacheline=128 B,
+MetalWS=25559 MB=, runs a ~15 ms single-core calibration per workload class,
+sizes L2-resident waves =1024=, caps live concurrent fibers to RAM budget, and
+scales young nursery =-:m<KB>= automatically):
+
+| Workload (Hardware-Adaptive, =budget=400ms=) | =p=1= (=m32000=) | =p=4= (=m128000=) | =p=8= (=m256000=) | Key Finding |
+|----------------------------------------------+------------------+-------------------+-------------------+-------------|
+| *[1] Adaptive COW Fibers* (L2-sized =wave=1024=) | =0.709 M/s= (=279,552= fibers, =gc=17ms=) | *=1.323 M/s=* (=1,089,536= fibers, *1.87x*) | =0.909 M/s= (=1,015,808= fibers, =gc=353ms=) | Quiet-host A/B reaches *3.433 M/s (2.85x)*; remaining =gc= time tracks Root Cause A |
+| *[2A] Kontinuum SRFI-226 Multi-Shot COW Fork* (64 KB KV prefix) | =0.333 M/s= (=74,548= leaves, =0 B= copied) | =0.615 M/s= (*1.85x* vs =p1=) | *=1.140 M/s=* (=1,420,320= leaves, *=3.42x=* vs =p1=, =0 B= copied) | Scales monotonically to *1.140 M/s* at 8 P-cores with zero KV leaks |
+| *[2B] Eager Full-KV-Copy Branch* (=kont_seq_clone_eager=, 64 KB/br) | =0.125 M/s= -> Kontinuum *2.67x* faster | =0.358 M/s= -> Kontinuum *1.72x* faster | =0.309 M/s= -> Kontinuum *=3.69x=* faster (*-100%* KV copies) | Direct apples-to-apples proof vs stateless non-COW prefix copying |
+| *[2C] Gambit Native Green-Thread Fork/Join* (=make-thread=/=join!=) | =0.607 M/s= (1c cooperative) | =0.799 M/s= | *=0.005 M/s=* -> Kontinuum *=231.37x=* faster (up to *1,020.94x*) | Thread-fork collapses 120x at 8 cores while SRFI-226 COW scales up |
+| *[3] Adaptive Fiber->Actor Messages (=->=)* | *=289.0 k/s=* (=sys=5.5ms=) | =11.3 k/s= (=sys=763.3ms=) | =51.4 k/s= (=sys=248.2ms=, =0 lost=) | Live =sys= telemetry isolates Root Cause C (=__thread-locals-mutex=) |
+| *[4] Adaptive Live Suspended Fibers* (<=48k live, <=2% RAM) | =113.7 k/s= (=38,793= live, =0 lost=) | =219.1 k/s= (=48,000= live, *1.93x*) | *=333.5 k/s=* (=48,000= live, *=2.93x=* vs =p1=, =0 lost=) | Monotonic multi-core scaling with RAM-bounded nursery concurrency |
+
+** 2.4 Modular Codebase Refactoring (Zero 1,000+ Line Files)
+Eliminated every monolithic source file across C11, Objective-C Metal, BPE
+tokenizer, and Scheme benchmarks (largest source file in the entire repository
+is now *706 lines*, zero =-Wall -Wextra= warnings, *134/134 REUSE 3.3*):
+- =csrc/kontinuum_substrate.c= (2,586 lines) -> 6 single-responsibility C11
+  modules: =kontinuum_topology.c= (hardware probes + stubs), =kontinuum_arena.c=
+  (COW slabs, SPSC ring, 152k bitset), =kontinuum_scheduler.c= (Radix-TTL +
+  PLAS), =kontinuum_transformer.c= (0-ULP CPU/AMX engine),
+  =kontinuum_safetensors.c= (POSIX mmap FP16/BF16/F32), =kontinuum_q4_loader.c=
+  (parallel Q4_0 quantizer + binary cache).
+- =csrc/kontinuum_metal.m= (1,694 lines) -> 5 modules under =csrc/metal/=:
+  =kontinuum_metal_internal.h=, =kontinuum_shaders_gemm.h=,
+  =kontinuum_shaders_attn.h=, =kontinuum_metal_runtime.m=,
+  =kontinuum_metal_exec.m=.
+- =csrc/kontinuum_tokenizer.c= (780 lines) -> =kontinuum_bpe_internal.h=,
+  =kontinuum_bpe_loader.c=, =kontinuum_bpe_encode.c=.
+- Large benchmark scripts (=smp-continuation-vs-vllm-sglang-bench.ss= 930 lines,
+  =smp-metal-gpu-mvp0-bench.ss= 635 lines) -> modular =:kontinuum-bench/*=
+  library under =benchmarks/lib/= (=common.ss=, =adaptive-scheduler.ss=,
+  =compare-tree-workloads.ss=, =compare-agent-workloads.ss=,
+  =metal-mvp0-workloads.ss=, =smp-fork-baselines.ss=).
 
 * 3. MVP-2A: Real HuggingFace =Q4_0= Multi-Shard Loader & 3.09B Metal 0-ULP GPU Receipts
 
@@ -176,7 +241,7 @@ RFC-8259 JSON parser).
 
 [[file:../../csrc/kontinuum_cuda.cu][csrc/kontinuum_cuda.cu]] + =just build-cuda arch=sm_90= provides direct Linux +
 NVCC compilation for NVIDIA H100/B200 with 1:1 ABI compatibility to
-[[file:../../csrc/kontinuum_metal.m][csrc/kontinuum_metal.m]]:
+[[file:../../csrc/metal/kontinuum_metal_exec.m][csrc/metal/kontinuum_metal_{runtime,exec}.m]]:
 
 - *CUDA Driver Virtual Memory Management (VMM)*: =cuMemCreate= +
   =cuMemAddressReserve= + =cuMemMap= + =cuMemSetAccess= over Kontinuum's C11

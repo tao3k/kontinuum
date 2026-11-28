@@ -27,6 +27,8 @@ smp_metal_bin := gerbil_path + "/bin/kontinuum-smp-metal-bench"
 smp_qwen25_bin := gerbil_path + "/bin/kontinuum-smp-qwen25-bench"
 smp_qwen25_q4_bin := gerbil_path + "/bin/kontinuum-smp-qwen25-q4-bench"
 smp_million_bin := gerbil_path + "/bin/kontinuum-smp-million-bench"
+smp_exp1_bin := gerbil_path + "/bin/kontinuum-exp1-branching-bench"
+smp_exp2_bin := gerbil_path + "/bin/kontinuum-exp2-rollback-bench"
 smp_serve_bin := gerbil_path + "/bin/kontinuum-serve"
 
 homebrew_openssl := `if command -v brew >/dev/null 2>&1; then brew --prefix openssl@3 2>/dev/null || true; fi`
@@ -53,48 +55,62 @@ deps:
     if [ -L "{{ gerbil_path }}/pkg" ]; then rm "{{ gerbil_path }}/pkg"; fi
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} deps --install
 
-# Build the audited C11 + Apple Accelerate + Metal GPU native substrate library and Gerbil FFI bindings (ADR-0002).
+# Build the audited C11 + Apple Accelerate + Metal GPU substrate library and Gerbil FFI bindings (ADR-0002).
 [group('build')]
-build-native: prepare-store
+build-substrate: prepare-store
     if [ "$(uname -s)" = "Darwin" ]; then \
-      {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
-        -I"{{ justfile_directory() }}/csrc" \
-        -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL \
-        "{{ justfile_directory() }}/csrc/kontinuum_substrate.c" \
-        -o "{{ native_runtime_dir }}/kontinuum_substrate.o"; \
-      {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
-        -I"{{ justfile_directory() }}/csrc" \
-        "{{ justfile_directory() }}/csrc/kontinuum_tokenizer.c" \
-        -o "{{ native_runtime_dir }}/kontinuum_tokenizer.o"; \
-      {{ darwin_env }} cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
-        -I"{{ justfile_directory() }}/csrc" \
-        -DKONT_ENABLE_METAL \
-        "{{ justfile_directory() }}/csrc/kontinuum_metal.m" \
-        -o "{{ native_runtime_dir }}/kontinuum_metal.o"; \
+      for src in kontinuum_topology kontinuum_arena kontinuum_scheduler kontinuum_transformer kontinuum_safetensors kontinuum_q4_loader kontinuum_bpe_loader kontinuum_bpe_encode; do \
+        {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
+          -I"{{ justfile_directory() }}/csrc" \
+          -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL \
+          "{{ justfile_directory() }}/csrc/${src}.c" \
+          -o "{{ native_runtime_dir }}/${src}.o"; \
+      done; \
+      for msrc in kontinuum_metal_runtime kontinuum_metal_exec; do \
+        {{ darwin_env }} cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
+          -I"{{ justfile_directory() }}/csrc" \
+          -I"{{ justfile_directory() }}/csrc/metal" \
+          -DKONT_ENABLE_METAL \
+          "{{ justfile_directory() }}/csrc/metal/${msrc}.m" \
+          -o "{{ native_runtime_dir }}/${msrc}.o"; \
+      done; \
       {{ darwin_env }} cc -shared \
-        "{{ native_runtime_dir }}/kontinuum_substrate.o" \
-        "{{ native_runtime_dir }}/kontinuum_tokenizer.o" \
-        "{{ native_runtime_dir }}/kontinuum_metal.o" \
+        "{{ native_runtime_dir }}/kontinuum_topology.o" \
+        "{{ native_runtime_dir }}/kontinuum_arena.o" \
+        "{{ native_runtime_dir }}/kontinuum_scheduler.o" \
+        "{{ native_runtime_dir }}/kontinuum_transformer.o" \
+        "{{ native_runtime_dir }}/kontinuum_safetensors.o" \
+        "{{ native_runtime_dir }}/kontinuum_q4_loader.o" \
+        "{{ native_runtime_dir }}/kontinuum_bpe_loader.o" \
+        "{{ native_runtime_dir }}/kontinuum_bpe_encode.o" \
+        "{{ native_runtime_dir }}/kontinuum_metal_runtime.o" \
+        "{{ native_runtime_dir }}/kontinuum_metal_exec.o" \
         -framework Accelerate -framework Metal -framework MetalPerformanceShaders -framework Foundation -lm \
         -install_name "{{ native_lib_path }}" \
         -o "{{ native_lib_path }}"; \
     else \
       {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -shared \
         -I"{{ justfile_directory() }}/csrc" \
-        "{{ justfile_directory() }}/csrc/kontinuum_substrate.c" \
-        "{{ justfile_directory() }}/csrc/kontinuum_tokenizer.c" \
-        -lm \
+        "{{ justfile_directory() }}/csrc/kontinuum_topology.c" \
+        "{{ justfile_directory() }}/csrc/kontinuum_arena.c" \
+        "{{ justfile_directory() }}/csrc/kontinuum_scheduler.c" \
+        "{{ justfile_directory() }}/csrc/kontinuum_transformer.c" \
+        "{{ justfile_directory() }}/csrc/kontinuum_safetensors.c" \
+        "{{ justfile_directory() }}/csrc/kontinuum_q4_loader.c" \
+        "{{ justfile_directory() }}/csrc/kontinuum_bpe_loader.c" \
+        "{{ justfile_directory() }}/csrc/kontinuum_bpe_encode.c" \
+        -lpthread -lm \
         -o "{{ native_lib_path }}"; \
     fi
     cd "{{ justfile_directory() }}/csrc" && GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
       gxc -O -d "{{ gerbil_path }}/lib" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      kontinuum-ffi.ss
+      ffi.ss
 
 # Compile all Yuanxu domain mounts declared in init.ss via `gerbil build` (parallel GERBIL_BUILD_CORES).
 [group('build')]
-build *args: build-native
+build *args: build-substrate
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} build {{ args }}
 
 # Clean local compiled artifacts.
@@ -128,15 +144,24 @@ bench-aot: build
       -o "{{ aot_bench_bin }}" benchmarks/aot-hotpath-bench.ss
     "{{ aot_bench_bin }}"
 
-# Compile and run the multi-core True-SMP Fiber / Actor / SRFI-226 + C11/Accelerate inference benchmark.
-[group('benchmark')]
-bench-smp-fiber workers="8": build-native
+# Compile the shared True-SMP FFI + modular benchmark libraries once into `smp_lib_dir`.
+[private]
+build-smp-libs: build-substrate
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
     cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      kontinuum-ffi.ss
+      ffi.ss
+    cd "{{ justfile_directory() }}/benchmarks/lib" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      common.ss adaptive-scheduler.ss compare-tree-workloads.ss compare-agent-workloads.ss metal-mvp0-workloads.ss smp-fork-baselines.ss
+
+# Compile and run the multi-core True-SMP Fiber / Actor / SRFI-226 + C11/Accelerate inference benchmark.
+[group('benchmark')]
+bench-smp-fiber workers="8": build-smp-libs
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -146,13 +171,7 @@ bench-smp-fiber workers="8": build-native
 
 # Compile and run the True-SMP Coalesced GEMM Batching, PLAS, 152k Bitset & safetensors benchmark.
 [group('benchmark')]
-bench-smp-coalesced workers="8": build-native
-    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      kontinuum-ffi.ss
+bench-smp-coalesced workers="8": build-smp-libs
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -162,13 +181,7 @@ bench-smp-coalesced workers="8": build-native
 
 # Compile and run the True-SMP SRFI-226 Delimited Continuation vs. vLLM/SGLang head-to-head evidence suite.
 [group('benchmark')]
-bench-smp-compare workers="8": build-native
-    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      kontinuum-ffi.ss
+bench-smp-compare workers="8": build-smp-libs
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -178,13 +191,7 @@ bench-smp-compare workers="8": build-native
 
 # Compile and run the 12-core True-SMP + Apple M2 Pro Metal GPU Unified-Memory MVP-0 benchmark suite.
 [group('benchmark')]
-bench-smp-metal workers="12": build-native
-    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      kontinuum-ffi.ss
+bench-smp-metal workers="12": build-smp-libs
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -194,13 +201,7 @@ bench-smp-metal workers="12": build-native
 
 # Compile and run the MVP-1 real HuggingFace Qwen2.5-0.5B-Instruct FP16 Metal GPU + C11 BPE + Semantic Rollback suite.
 [group('benchmark')]
-bench-smp-qwen25 workers="8" model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-native
-    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      kontinuum-ffi.ss
+bench-smp-qwen25 workers="8" model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-smp-libs
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -210,13 +211,7 @@ bench-smp-qwen25 workers="8" model_dir=".cache/models/Qwen2.5-0.5B-Instruct": bu
 
 # Compile and run the MVP-2A real HuggingFace Q4_0 (0.5B / 3B / 7B) Metal 0-ULP GPU suite.
 [group('benchmark')]
-bench-smp-qwen25-q4 workers="8" model_dir=".cache/models/Qwen2.5-3B-Instruct": build-native
-    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      kontinuum-ffi.ss
+bench-smp-qwen25-q4 workers="8" model_dir=".cache/models/Qwen2.5-3B-Instruct": build-smp-libs
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -224,31 +219,49 @@ bench-smp-qwen25-q4 workers="8" model_dir=".cache/models/Qwen2.5-3B-Instruct": b
       -o "{{ smp_qwen25_q4_bin }}" benchmarks/smp-qwen25-q4-3b-bench.ss
     KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ smp_qwen25_q4_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
-# Compile and run the Million-Scale True-SMP Fiber, Actor & SRFI-226 Continuation parallel stress suite.
+# Compile and run the Hardware-Adaptive True-SMP Fiber, Actor & Multi-Baseline Continuation suite.
 [group('benchmark')]
-bench-smp-million workers="12": build-native
-    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      kontinuum-ffi.ss
+bench-smp-adaptive workers=GERBIL_BUILD_CORES budget_ms="450": build-smp-libs
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
       -o "{{ smp_million_bin }}" benchmarks/smp-million-scale-bench.ss
-    KONTINUUM_WORKERS="{{ workers }}" "{{ smp_million_bin }}" "-:p{{ workers }},max-heap=4G"
+    MIN_KB=$(( {{ workers }} * 32000 )); [ "$MIN_KB" -gt 256000 ] && MIN_KB=256000; [ "$MIN_KB" -lt 32000 ] && MIN_KB=32000; \
+    KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_BUDGET_MS="{{ budget_ms }}" "{{ smp_million_bin }}" "-:p{{ workers }},m${MIN_KB},max-heap=4G"
 
-# Compile and launch the MVP-2C OpenAI-compatible HTTP/SSE Metal inference server (zero Python/Rust).
+# Alias for `bench-smp-adaptive` preserving backward CLI compatibility.
+[group('benchmark')]
+bench-smp-million workers=GERBIL_BUILD_CORES budget_ms="450": (bench-smp-adaptive workers budget_ms)
+
+# Experiment 1: Branching efficiency, COW scaling & memory ceiling probe on real Qwen2.5 (1.5B/3B).
+[group('benchmark')]
+bench-exp1 model_dir=".cache/models/Qwen2.5-1.5B-Instruct" quant="fp16" workers="8": build-smp-libs
+    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -o "{{ smp_exp1_bin }}" benchmarks/exp1-branching-cow-bench.ss
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_exp1_bin }}" "-:p{{ workers }},max-heap=4G"
+
+# Experiment 2: Rollback benefit & exact 4-bucket cost decomposition (check/restore/recompute/release).
+[group('benchmark')]
+bench-exp2 model_dir=".cache/models/Qwen2.5-1.5B-Instruct" quant="fp16" workers="8": build-smp-libs
+    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -o "{{ smp_exp2_bin }}" benchmarks/exp2-rollback-decomp-bench.ss
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_exp2_bin }}" "-:p{{ workers }},max-heap=4G"
+
+# Compile and launch the Continuous-Batching OpenAI HTTP/SSE Metal inference server (zero Python/Rust).
 [group('serve')]
-serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" quant="q4" workers="8": build-native
-    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" quant="q4" workers="8": build-smp-libs
+    cd "{{ justfile_directory() }}/bin/lib" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      kontinuum-ffi.ss
+      http-json.ss
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -263,8 +276,14 @@ build-cuda arch="sm_90": prepare-store
     nvcc -O3 -arch={{ arch }} -Xcompiler -fPIC -shared -I"{{ justfile_directory() }}/csrc" \
       -DKONT_ENABLE_CUDA \
       "{{ justfile_directory() }}/csrc/kontinuum_cuda.cu" \
-      "{{ justfile_directory() }}/csrc/kontinuum_substrate.c" \
-      "{{ justfile_directory() }}/csrc/kontinuum_tokenizer.c" \
+      "{{ justfile_directory() }}/csrc/kontinuum_topology.c" \
+      "{{ justfile_directory() }}/csrc/kontinuum_arena.c" \
+      "{{ justfile_directory() }}/csrc/kontinuum_scheduler.c" \
+      "{{ justfile_directory() }}/csrc/kontinuum_transformer.c" \
+      "{{ justfile_directory() }}/csrc/kontinuum_safetensors.c" \
+      "{{ justfile_directory() }}/csrc/kontinuum_q4_loader.c" \
+      "{{ justfile_directory() }}/csrc/kontinuum_bpe_loader.c" \
+      "{{ justfile_directory() }}/csrc/kontinuum_bpe_encode.c" \
       -lcuda -lcudart -lcublas -lpthread -lm \
       -o "{{ native_runtime_dir }}/libkontinuum_substrate.so"
 

@@ -86,4 +86,62 @@
         (check (nested-control-report-tool-suspensions rep) => 32)
         (check (nested-control-report-marks-verified? rep) => #t)
         (check (nested-control-report-linear-replay-blocked? rep) => #t)
-        (check (nested-control-report-zero-leak? rep) => #t)))))
+        (check (nested-control-report-zero-leak? rep) => #t)))
+
+    (test-case "SRFI-226 dynamic environment (parameterize) and dynamic-wind guard discipline across multi-shot fork and abort"
+      (let* ((mod (.get Runtime continuation))
+             (make-tag (.get mod make-inference-prompt-tag))
+             (with-tag (.get mod call-with-prompt-tag))
+             (abort-tag (.get mod abort-to-prompt-tag))
+             (shift-tag (.get mod shift-to-prompt-tag))
+             (branch-param (make-parameter 'root))
+             (tag-branch (make-tag 'branch-env))
+             (observed-params
+              (with-tag tag-branch
+                (lambda ()
+                  (parameterize ((branch-param 'prefix))
+                    (let ((tag-choice
+                           (shift-tag tag-branch
+                             (lambda (k)
+                               ;; Capture under 'prefix, then invoke k under two isolated parameter scopes
+                               (list (parameterize ((branch-param 'caller-a)) (k 'A))
+                                     (parameterize ((branch-param 'caller-b)) (k 'B)))))))
+                      ;; Inside the resumed delimited continuation, captured 'prefix must hold
+                      (cons tag-choice (branch-param)))))
+                values))
+             ;; Verify outer parameterize is restored intact after prompt exits
+             (outer-after (branch-param))
+             ;; Verify dynamic-wind before/after thunks run cleanly across multi-shot shift and abort
+             (wind-log '())
+             (tag-wind (make-tag 'wind-scope))
+             (wind-res
+              (with-tag tag-wind
+                (lambda ()
+                  (dynamic-wind
+                    (lambda () (set! wind-log (cons 'enter wind-log)))
+                    (lambda ()
+                      (let ((v (shift-tag tag-wind
+                                 (lambda (k)
+                                   (list (k 1) (k 2))))))
+                        (* v 10)))
+                    (lambda () (set! wind-log (cons 'leave wind-log)))))
+                values))
+             (abort-log '())
+             (tag-abort (make-tag 'wind-abort))
+             (abort-res
+              (with-tag tag-abort
+                (lambda ()
+                  (dynamic-wind
+                    (lambda () (set! abort-log (cons 'enter abort-log)))
+                    (lambda () (abort-tag tag-abort 'early-stop))
+                    (lambda () (set! abort-log (cons 'leave abort-log)))))
+                (lambda (r) (list 'stopped r)))))
+        ;; Multi-shot resumption restores captured dynamic parameter ('prefix) on both branches
+        (check observed-params => '((A . prefix) (B . prefix)))
+        (check outer-after => 'root)
+        ;; dynamic-wind entered initially, left on shift, re-entered/left for k(1) and k(2)
+        (check wind-res => '(10 20))
+        (check (reverse wind-log) => '(enter leave enter leave enter leave))
+        ;; Abort across dynamic-wind runs the exact leave cleanup thunk once
+        (check abort-res => '(stopped early-stop))
+        (check (reverse abort-log) => '(enter leave))))))

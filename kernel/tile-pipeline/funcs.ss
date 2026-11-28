@@ -7,7 +7,7 @@
 ;;; wave-cost folding, and resource-safe execution helpers live here.
 
 (import "./types.ss"
-        :kontinuum-native/kontinuum-ffi)
+        :kontinuum-substrate/ffi)
 (export device->code
         effect->code
         task-rows-of
