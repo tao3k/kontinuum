@@ -1,11 +1,13 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Byte-Level BPE pre-tokenizer, greedy rank-ordered BPE encoder, and
- * real-vocabulary 151,936-token bitset contract filters.
+ * Lock-free stateless Byte-Level BPE pre-tokenizer, greedy rank-ordered BPE
+ * encoder, and 151,936-token bitset contract filters (ADR-0006).
+ * Safe for concurrent invocation across arbitrary True-SMP OS threads with
+ * zero locks and zero mutable tokenizer state.
  */
 
-#include "kontinuum_bpe_internal.h"
+#include "bpe_internal.h"
 
 #include <ctype.h>
 #include <stdlib.h>
@@ -162,10 +164,9 @@ static int32_t encode_plain_span(const kont_tokenizer_t *t, const char *s, size_
     return total;
 }
 
-int32_t kont_tok_encode(const kont_tokenizer_t *t, const char *text,
-                        int32_t *out_ids, int32_t max_ids) {
+int32_t kont_hf_bpe_encode_into(const kont_tokenizer_t *t, const char *text, size_t len,
+                                int32_t *out_ids, int32_t max_ids) {
     if (!t || !text || !out_ids || max_ids <= 0) return 0;
-    size_t len = strlen(text);
     int32_t total = 0;
     size_t span_start = 0;
     size_t i = 0;
@@ -201,21 +202,9 @@ int32_t kont_tok_encode(const kont_tokenizer_t *t, const char *text,
     return total;
 }
 
-int32_t kont_tok_encode_buf_len(const kont_tokenizer_t *t_const, const char *text) {
-    if (!t_const || !text) return 0;
-    kont_tokenizer_t *t = (kont_tokenizer_t *)t_const;
-    t->ffi_buf_len = kont_tok_encode(t, text, t->ffi_buf, t->ffi_buf_cap);
-    return t->ffi_buf_len;
-}
-
-int32_t kont_tok_encode_buf_at(const kont_tokenizer_t *t, int32_t idx) {
-    if (!t || idx < 0 || idx >= t->ffi_buf_len) return -1;
-    return t->ffi_buf[idx];
-}
-
-uint32_t kont_tok_filter_bitset_ban_substr(const kont_tokenizer_t *t,
-                                           kont_bitset_t *bs,
-                                           const char *substr) {
+uint32_t kont_hf_bpe_filter_ban_substr(const kont_tokenizer_t *t,
+                                       kont_bitset_t *bs,
+                                       const char *substr) {
     if (!t || !bs || !substr || substr[0] == '\0') return 0;
     uint32_t banned = 0;
     uint32_t lim = (t->num_tokens < bs->vocab_size) ? t->num_tokens : bs->vocab_size;
@@ -229,7 +218,7 @@ uint32_t kont_tok_filter_bitset_ban_substr(const kont_tokenizer_t *t,
     return banned;
 }
 
-uint32_t kont_tok_filter_bitset_allow_ascii_sql(const kont_tokenizer_t *t, kont_bitset_t *bs) {
+uint32_t kont_hf_bpe_filter_allow_ascii_sql(const kont_tokenizer_t *t, kont_bitset_t *bs) {
     if (!t || !bs) return 0;
     kont_bitset_clear_all(bs);
     uint32_t allowed = 0;
@@ -259,4 +248,28 @@ uint32_t kont_tok_filter_bitset_allow_ascii_sql(const kont_tokenizer_t *t, kont_
         }
     }
     return allowed;
+}
+
+int32_t kont_tok_encode_into(const kont_tokenizer_t *t, const char *text, size_t text_len,
+                             int32_t *out_ids, int32_t max_ids) {
+    if (!t || !t->ops || !t->ops->encode_into) return 0;
+    return t->ops->encode_into(t, text, text_len, out_ids, max_ids);
+}
+
+int32_t kont_tok_encode(const kont_tokenizer_t *t, const char *text,
+                        int32_t *out_ids, int32_t max_ids) {
+    if (!text) return 0;
+    return kont_tok_encode_into(t, text, strlen(text), out_ids, max_ids);
+}
+
+uint32_t kont_tok_filter_bitset_ban_substr(const kont_tokenizer_t *t,
+                                           kont_bitset_t *bs,
+                                           const char *substr) {
+    if (!t || !t->ops || !t->ops->filter_ban_substr) return 0;
+    return t->ops->filter_ban_substr(t, bs, substr);
+}
+
+uint32_t kont_tok_filter_bitset_allow_ascii_sql(const kont_tokenizer_t *t, kont_bitset_t *bs) {
+    if (!t || !t->ops || !t->ops->filter_allow_ascii_sql) return 0;
+    return t->ops->filter_allow_ascii_sql(t, bs);
 }

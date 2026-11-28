@@ -1,11 +1,11 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Native C11 HuggingFace `tokenizer.json` Byte-Level BPE loader, UTF-8 /
- * ByteLevel codec tables, and open-addressing vocab/merge hash tables.
+ * Lock-free stateless HuggingFace `tokenizer.json` Byte-Level BPE loader,
+ * UTF-8 / ByteLevel codec tables, and `kont_tok_ops_t` vtable dispatch.
  */
 
-#include "kontinuum_bpe_internal.h"
+#include "bpe_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -229,6 +229,36 @@ static const char *skip_ws(const char *p, const char *end) {
     return p;
 }
 
+static void hf_bpe_destroy(kont_tokenizer_t *t) {
+    if (!t) return;
+    free(t->str_arena);
+    free(t->id_to_utf8);
+    free(t->id_to_utf8_len);
+    free(t->vocab_ht);
+    free(t->merge_ht);
+    free(t->specials);
+    free(t);
+}
+
+static uint32_t hf_bpe_vocab_size(const kont_tokenizer_t *t) { return t ? t->num_tokens : 0u; }
+static int32_t  hf_bpe_eos_id(const kont_tokenizer_t *t)     { return t ? t->eos_id : -1; }
+
+static const char *hf_bpe_decode_piece(const kont_tokenizer_t *t, int32_t token_id) {
+    if (!t || token_id < 0 || (uint32_t)token_id >= t->vocab_cap) return "";
+    return t->id_to_utf8[token_id] ? t->id_to_utf8[token_id] : "";
+}
+
+static const kont_tok_ops_t g_hf_bpe_ops = {
+    .name                   = "hf_bpe",
+    .encode_into            = kont_hf_bpe_encode_into,
+    .decode_piece           = hf_bpe_decode_piece,
+    .vocab_size             = hf_bpe_vocab_size,
+    .eos_id                 = hf_bpe_eos_id,
+    .filter_ban_substr      = kont_hf_bpe_filter_ban_substr,
+    .filter_allow_ascii_sql = kont_hf_bpe_filter_allow_ascii_sql,
+    .destroy                = hf_bpe_destroy
+};
+
 kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
     if (!tokenizer_json_path) return NULL;
     FILE *fp = fopen(tokenizer_json_path, "rb");
@@ -246,6 +276,7 @@ kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
 
     kont_tokenizer_t *t = (kont_tokenizer_t *)calloc(1, sizeof(kont_tokenizer_t));
     if (!t) { free(buf); return NULL; }
+    t->ops = &g_hf_bpe_ops;
     init_byte_level_tables(t);
     t->eos_id = 151645;
     t->vocab_cap = 262144u;
@@ -258,13 +289,11 @@ kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
     t->merge_ht_mask = (1u << 19) - 1u;
     t->merge_ht = (tok_merge_slot_t *)malloc(((size_t)t->merge_ht_mask + 1u) * sizeof(tok_merge_slot_t));
     t->specials = (tok_special_t *)calloc(256, sizeof(tok_special_t));
-    t->ffi_buf_cap = 8192;
-    t->ffi_buf = (int32_t *)malloc((size_t)t->ffi_buf_cap * sizeof(int32_t));
 
     if (!t->str_arena || !t->id_to_utf8 || !t->id_to_utf8_len ||
-        !t->vocab_ht || !t->merge_ht || !t->specials || !t->ffi_buf) {
+        !t->vocab_ht || !t->merge_ht || !t->specials) {
         free(buf);
-        kont_tok_destroy(t);
+        hf_bpe_destroy(t);
         return NULL;
     }
     for (uint32_t i = 0; i <= t->merge_ht_mask; ++i) t->merge_ht[i].rank = TOK_HASH_EMPTY;
@@ -314,9 +343,9 @@ kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
 
     const char *mp = strstr(buf, "\"model\"");
     const char *vp = mp ? strstr(mp, "\"vocab\"") : strstr(buf, "\"vocab\"");
-    if (!vp) { free(buf); kont_tok_destroy(t); return NULL; }
+    if (!vp) { free(buf); hf_bpe_destroy(t); return NULL; }
     const char *p = strchr(vp, '{');
-    if (!p) { free(buf); kont_tok_destroy(t); return NULL; }
+    if (!p) { free(buf); hf_bpe_destroy(t); return NULL; }
     ++p;
     while (p < end) {
         p = skip_ws(p, end);
@@ -404,21 +433,17 @@ kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
 }
 
 void kont_tok_destroy(kont_tokenizer_t *t) {
-    if (!t) return;
-    free(t->str_arena);
-    free(t->id_to_utf8);
-    free(t->id_to_utf8_len);
-    free(t->vocab_ht);
-    free(t->merge_ht);
-    free(t->specials);
-    free(t->ffi_buf);
-    free(t);
+    if (t && t->ops && t->ops->destroy) t->ops->destroy(t);
 }
 
-uint32_t kont_tok_vocab_size(const kont_tokenizer_t *t) { return t ? t->num_tokens : 0u; }
-int32_t  kont_tok_eos_id(const kont_tokenizer_t *t)     { return t ? t->eos_id : -1; }
+uint32_t kont_tok_vocab_size(const kont_tokenizer_t *t) {
+    return (t && t->ops && t->ops->vocab_size) ? t->ops->vocab_size(t) : 0u;
+}
+
+int32_t kont_tok_eos_id(const kont_tokenizer_t *t) {
+    return (t && t->ops && t->ops->eos_id) ? t->ops->eos_id(t) : -1;
+}
 
 const char *kont_tok_decode_piece(const kont_tokenizer_t *t, int32_t token_id) {
-    if (!t || token_id < 0 || (uint32_t)token_id >= t->vocab_cap) return "";
-    return t->id_to_utf8[token_id] ? t->id_to_utf8[token_id] : "";
+    return (t && t->ops && t->ops->decode_piece) ? t->ops->decode_piece(t, token_id) : "";
 }

@@ -2,9 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Direct zero-overhead Gambit-C <-> C11/Accelerate FFI bindings for Kontinuum's
-;;; audited native substrate (ADR-0002). Compiled via `gxc -O` into
-;;; :kontinuum-substrate/ffi.
+;;; Direct zero-overhead Gambit-C <-> C11 Unified Engine ABI FFI bindings
+;;; (ADR-0002 & ADR-0006). Compiled via `gxc -O` into `:kontinuum-substrate/ffi`.
+;;; Strictly backend-agnostic, format-agnostic, and lock-free stateless on BPE.
 
 (export c-kont-backend-kind
         c-kont-os-thread-bucket
@@ -16,6 +16,26 @@
         c-kont-hw-l2-cache-kb
         c-kont-process-rss-kb
         c-kont-process-peak-rss-kb
+        ;; Dtype & Format Registry
+        c-kont-dtype-name
+        c-kont-dtype-parse
+        c-kont-dtype-is-quantized
+        c-kont-dtype-supports-0ulp
+        c-kont-format-probe
+        c-kont-format-parse
+        c-kont-format-name
+        ;; Backend & 6-Tuple Kernel Registry
+        c-kont-backend-parse
+        c-kont-backend-name-of
+        c-kont-backend-available
+        c-kont-backend-device-name
+        c-kont-backend-has-unified-memory
+        c-kont-backend-working-set-mb
+        c-kont-backend-verify-0ulp
+        c-kont-backend-bench-bitset-152k
+        c-kont-registry-kernel-count
+        c-kont-registry-lookup-name
+        ;; Off-Heap COW Arena & Sequences
         c-kont-arena-create
         c-kont-arena-destroy
         c-kont-slab-alloc
@@ -40,6 +60,7 @@
         c-kont-seq-block-count
         c-kont-seq-block-at
         c-kont-seq-release-all
+        ;; Lock-Free SPSC Ring & Bitset
         c-kont-ring-create
         c-kont-ring-destroy
         c-kont-ring-enqueue
@@ -58,7 +79,9 @@
         c-kont-bitset-intersect
         c-kont-bitset-popcount
         c-kont-bitset-bench-152k
+        ;; Universal Model & Batch Staging
         c-kont-model-create
+        c-kont-model-load
         c-kont-model-destroy
         c-kont-model-kv-block-bytes
         c-kont-model-tokens-per-block
@@ -66,10 +89,9 @@
         c-kont-model-hidden-dim
         c-kont-model-vocab-size
         c-kont-model-weight-dtype
+        c-kont-model-state-kind
         c-kont-model-save-safetensors
         c-kont-model-load-safetensors
-        c-kont-model-load-hf-dir
-        c-kont-model-load-hf-dir-q4
         c-kont-verify-safetensors-roundtrip
         c-kont-decode-ctx-create
         c-kont-decode-ctx-destroy
@@ -84,6 +106,7 @@
         c-kont-batch-size
         c-kont-verify-cow-tree-decode
         c-kont-verify-partial-block-cow-isolation
+        ;; RadixTree & PLAS
         c-kont-radix-create
         c-kont-radix-destroy
         c-kont-radix-insert
@@ -98,34 +121,37 @@
         c-kont-plas-last-picked-count
         c-kont-plas-last-picked-at
         c-kont-plas-bench-vs-fifo-x100
-        c-kont-metal-available
-        c-kont-metal-device-name
-        c-kont-metal-has-unified-memory
-        c-kont-metal-working-set-mb
-        c-kont-metal-verify-0ulp-gemm-f32
-        c-kont-metal-verify-0ulp-gemm-f16
-        c-kont-metal-verify-0ulp-gemm-q4
-        c-kont-metal-verify-0ulp-rmsnorm-f32
-        c-kont-metal-bench-bitset-152k
-        c-kont-metal-ctx-create
-        c-kont-metal-ctx-destroy
-        c-kont-metal-ctx-zero-copy-arena
-        c-kont-metal-batch-exec
-        c-kont-metal-batch-exec-ex
-        c-kont-metal-ticket-queue
-        c-kont-metal-ticket-slot
-        c-kont-metal-ticket-epoch
-        c-kont-metal-batch-submit-async
-        c-kont-metal-batch-await
-        c-kont-metal-ctx-inflight-slots
-        c-kont-metal-batch-logits-fnv64
-        c-kont-metal-batch-logits-equal
+        ;; Unified Backend-Agnostic Inference Engine
+        c-kont-engine-create
+        c-kont-engine-destroy
+        c-kont-engine-backend-id
+        c-kont-engine-backend-name
+        c-kont-engine-device-name
+        c-kont-engine-has-unified-memory
+        c-kont-engine-working-set-mb
+        c-kont-engine-supports-async-pipeline
+        c-kont-engine-zero-copy-arena
+        c-kont-engine-hotswap-plan
+        c-kont-engine-active-plan-id
+        c-kont-engine-active-plan-refcount
+        c-kont-engine-ticket-backend
+        c-kont-engine-ticket-slot
+        c-kont-engine-ticket-queue
+        c-kont-engine-ticket-epoch
+        c-kont-engine-ticket-plan
+        c-kont-engine-batch-submit-async
+        c-kont-engine-batch-await
+        c-kont-engine-batch-exec
+        c-kont-engine-inflight-slots
+        c-kont-engine-batch-logits-fnv64
+        c-kont-engine-batch-logits-equal
+        ;; Lock-Free Stateless Tokenizer
         c-kont-tok-load
         c-kont-tok-destroy
         c-kont-tok-vocab-size
         c-kont-tok-eos-id
-        c-kont-tok-encode-buf-len
-        c-kont-tok-encode-buf-at
+        c-kont-tok-encode-into-s32
+        c-kont-tok-encode-vector
         c-kont-tok-decode-piece
         c-kont-tok-filter-bitset-ban-substr
         c-kont-tok-filter-bitset-allow-ascii-sql)
@@ -141,6 +167,23 @@
   c-kont-hw-l2-cache-kb
   c-kont-process-rss-kb
   c-kont-process-peak-rss-kb
+  c-kont-dtype-name
+  c-kont-dtype-parse
+  c-kont-dtype-is-quantized
+  c-kont-dtype-supports-0ulp
+  c-kont-format-probe
+  c-kont-format-parse
+  c-kont-format-name
+  c-kont-backend-parse
+  c-kont-backend-name-of
+  c-kont-backend-available
+  c-kont-backend-device-name
+  c-kont-backend-has-unified-memory
+  c-kont-backend-working-set-mb
+  c-kont-backend-verify-0ulp
+  c-kont-backend-bench-bitset-152k
+  c-kont-registry-kernel-count
+  c-kont-registry-lookup-name
   c-kont-arena-create
   c-kont-arena-destroy
   c-kont-slab-alloc
@@ -184,6 +227,7 @@
   c-kont-bitset-popcount
   c-kont-bitset-bench-152k
   c-kont-model-create
+  c-kont-model-load
   c-kont-model-destroy
   c-kont-model-kv-block-bytes
   c-kont-model-tokens-per-block
@@ -191,10 +235,9 @@
   c-kont-model-hidden-dim
   c-kont-model-vocab-size
   c-kont-model-weight-dtype
+  c-kont-model-state-kind
   c-kont-model-save-safetensors
   c-kont-model-load-safetensors
-  c-kont-model-load-hf-dir
-  c-kont-model-load-hf-dir-q4
   c-kont-verify-safetensors-roundtrip
   c-kont-decode-ctx-create
   c-kont-decode-ctx-destroy
@@ -223,43 +266,55 @@
   c-kont-plas-last-picked-count
   c-kont-plas-last-picked-at
   c-kont-plas-bench-vs-fifo-x100
-  c-kont-metal-available
-  c-kont-metal-device-name
-  c-kont-metal-has-unified-memory
-  c-kont-metal-working-set-mb
-  c-kont-metal-verify-0ulp-gemm-f32
-  c-kont-metal-verify-0ulp-gemm-f16
-  c-kont-metal-verify-0ulp-gemm-q4
-  c-kont-metal-verify-0ulp-rmsnorm-f32
-  c-kont-metal-bench-bitset-152k
-  c-kont-metal-ctx-create
-  c-kont-metal-ctx-destroy
-  c-kont-metal-ctx-zero-copy-arena
-  c-kont-metal-batch-exec
-  c-kont-metal-batch-exec-ex
-  c-kont-metal-ticket-queue
-  c-kont-metal-ticket-slot
-  c-kont-metal-ticket-epoch
-  c-kont-metal-batch-submit-raw
-  c-kont-metal-batch-await
-  c-kont-metal-ctx-inflight-slots
-  c-kont-metal-batch-logits-fnv64
-  c-kont-metal-batch-logits-equal
+  c-kont-engine-create
+  c-kont-engine-destroy
+  c-kont-engine-backend-id
+  c-kont-engine-backend-name
+  c-kont-engine-device-name
+  c-kont-engine-has-unified-memory
+  c-kont-engine-working-set-mb
+  c-kont-engine-supports-async-pipeline
+  c-kont-engine-zero-copy-arena
+  c-kont-engine-hotswap-plan
+  c-kont-engine-active-plan-id
+  c-kont-engine-active-plan-refcount
+  c-kont-engine-ticket-backend
+  c-kont-engine-ticket-slot
+  c-kont-engine-ticket-queue
+  c-kont-engine-ticket-epoch
+  c-kont-engine-ticket-plan
+  c-kont-engine-batch-submit-raw
+  c-kont-engine-batch-await
+  c-kont-engine-batch-exec
+  c-kont-engine-inflight-slots
+  c-kont-engine-batch-logits-fnv64
+  c-kont-engine-batch-logits-equal
   c-kont-tok-load
   c-kont-tok-destroy
   c-kont-tok-vocab-size
   c-kont-tok-eos-id
-  c-kont-tok-encode-buf-len
-  c-kont-tok-encode-buf-at
+  c-kont-tok-encode-into-s32
   c-kont-tok-decode-piece
   c-kont-tok-filter-bitset-ban-substr
   c-kont-tok-filter-bitset-allow-ascii-sql)
 
 (begin-foreign
-  (c-declare "#include \"kontinuum_substrate.h\"")
+  (c-declare "#include \"kont_abi.h\"")
+  (c-declare "#include <string.h>")
   (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
-  (c-declare "static char *kont_metal_device_name_shim(void) { return (char *)kont_metal_device_name(); }")
+  (c-declare "static char *kont_dtype_name_shim(int32_t dt) { return (char *)kont_dtype_name((kont_dtype_t)dt); }")
+  (c-declare "static char *kont_format_name_shim(int32_t fk) { return (char *)kont_format_name((kont_format_kind_t)fk); }")
+  (c-declare "static char *kont_backend_name_of_shim(int32_t bid) { return (char *)kont_backend_name_of((kont_backend_id_t)bid); }")
+  (c-declare "static char *kont_backend_device_name_shim(const char *nm) { return (char *)kont_backend_device_name(nm); }")
+  (c-declare "static char *kont_registry_lookup_name_shim(int32_t b, int32_t op, int32_t w, int32_t a, int32_t kv, int32_t det, uint32_t bs) { return (char *)kont_registry_lookup_name(b, op, w, a, kv, det, bs); }")
+  (c-declare "static char *kont_engine_backend_name_shim(const kont_engine_t *e) { return (char *)kont_engine_backend_name(e); }")
+  (c-declare "static char *kont_engine_device_name_shim(const kont_engine_t *e) { return (char *)kont_engine_device_name(e); }")
   (c-declare "static char *kont_tok_decode_piece_shim(const kont_tokenizer_t *t, int32_t id) { return (char *)kont_tok_decode_piece(t, id); }")
+  (c-declare "static int32_t kont_tok_encode_s32vec_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, int32_t cap) {
+    if (!tok || !text || cap <= 0) return 0;
+    int32_t *ptr = ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR));
+    return kont_tok_encode_into(tok, text, strlen(text), ptr, cap);
+  }")
 
   (c-define-type kont_arena_t "kont_arena_t")
   (c-define-type kont_arena_t* (pointer kont_arena_t))
@@ -279,9 +334,9 @@
   (c-define-type kont_radix_t* (pointer kont_radix_t))
   (c-define-type kont_plas_t "kont_plas_t")
   (c-define-type kont_plas_t* (pointer kont_plas_t))
-  (c-define-type kont_metal_ticket (struct "kont_metal_ticket"))
-  (c-define-type kont_metal_ctx_t "kont_metal_ctx_t")
-  (c-define-type kont_metal_ctx_t* (pointer kont_metal_ctx_t))
+  (c-define-type kont_exec_ticket (struct "kont_exec_ticket"))
+  (c-define-type kont_engine_t "kont_engine_t")
+  (c-define-type kont_engine_t* (pointer kont_engine_t))
   (c-define-type kont_tokenizer_t "kont_tokenizer_t")
   (c-define-type kont_tokenizer_t* (pointer kont_tokenizer_t))
 
@@ -296,6 +351,23 @@
               c-kont-hw-l2-cache-kb
               c-kont-process-rss-kb
               c-kont-process-peak-rss-kb
+              c-kont-dtype-name
+              c-kont-dtype-parse
+              c-kont-dtype-is-quantized
+              c-kont-dtype-supports-0ulp
+              c-kont-format-probe
+              c-kont-format-parse
+              c-kont-format-name
+              c-kont-backend-parse
+              c-kont-backend-name-of
+              c-kont-backend-available
+              c-kont-backend-device-name
+              c-kont-backend-has-unified-memory
+              c-kont-backend-working-set-mb
+              c-kont-backend-verify-0ulp
+              c-kont-backend-bench-bitset-152k
+              c-kont-registry-kernel-count
+              c-kont-registry-lookup-name
               c-kont-arena-create
               c-kont-arena-destroy
               c-kont-slab-alloc
@@ -339,6 +411,7 @@
               c-kont-bitset-popcount
               c-kont-bitset-bench-152k
               c-kont-model-create
+              c-kont-model-load
               c-kont-model-destroy
               c-kont-model-kv-block-bytes
               c-kont-model-tokens-per-block
@@ -346,10 +419,9 @@
               c-kont-model-hidden-dim
               c-kont-model-vocab-size
               c-kont-model-weight-dtype
+              c-kont-model-state-kind
               c-kont-model-save-safetensors
               c-kont-model-load-safetensors
-              c-kont-model-load-hf-dir
-              c-kont-model-load-hf-dir-q4
               c-kont-verify-safetensors-roundtrip
               c-kont-decode-ctx-create
               c-kont-decode-ctx-destroy
@@ -363,7 +435,7 @@
               c-kont-batch-result-token
               c-kont-batch-size
               c-kont-verify-cow-tree-decode
-        c-kont-verify-partial-block-cow-isolation
+              c-kont-verify-partial-block-cow-isolation
               c-kont-radix-create
               c-kont-radix-destroy
               c-kont-radix-insert
@@ -378,34 +450,34 @@
               c-kont-plas-last-picked-count
               c-kont-plas-last-picked-at
               c-kont-plas-bench-vs-fifo-x100
-              c-kont-metal-available
-              c-kont-metal-device-name
-              c-kont-metal-has-unified-memory
-              c-kont-metal-working-set-mb
-              c-kont-metal-verify-0ulp-gemm-f32
-              c-kont-metal-verify-0ulp-gemm-f16
-              c-kont-metal-verify-0ulp-gemm-q4
-              c-kont-metal-verify-0ulp-rmsnorm-f32
-              c-kont-metal-bench-bitset-152k
-              c-kont-metal-ctx-create
-              c-kont-metal-ctx-destroy
-              c-kont-metal-ctx-zero-copy-arena
-              c-kont-metal-batch-exec
-              c-kont-metal-batch-exec-ex
-              c-kont-metal-ticket-queue
-              c-kont-metal-ticket-slot
-              c-kont-metal-ticket-epoch
-              c-kont-metal-batch-submit-raw
-              c-kont-metal-batch-await
-              c-kont-metal-ctx-inflight-slots
-              c-kont-metal-batch-logits-fnv64
-              c-kont-metal-batch-logits-equal
+              c-kont-engine-create
+              c-kont-engine-destroy
+              c-kont-engine-backend-id
+              c-kont-engine-backend-name
+              c-kont-engine-device-name
+              c-kont-engine-has-unified-memory
+              c-kont-engine-working-set-mb
+              c-kont-engine-supports-async-pipeline
+              c-kont-engine-zero-copy-arena
+              c-kont-engine-hotswap-plan
+              c-kont-engine-active-plan-id
+              c-kont-engine-active-plan-refcount
+              c-kont-engine-ticket-backend
+              c-kont-engine-ticket-slot
+              c-kont-engine-ticket-queue
+              c-kont-engine-ticket-epoch
+              c-kont-engine-ticket-plan
+              c-kont-engine-batch-submit-raw
+              c-kont-engine-batch-await
+              c-kont-engine-batch-exec
+              c-kont-engine-inflight-slots
+              c-kont-engine-batch-logits-fnv64
+              c-kont-engine-batch-logits-equal
               c-kont-tok-load
               c-kont-tok-destroy
               c-kont-tok-vocab-size
               c-kont-tok-eos-id
-              c-kont-tok-encode-buf-len
-              c-kont-tok-encode-buf-at
+              c-kont-tok-encode-into-s32
               c-kont-tok-decode-piece
               c-kont-tok-filter-bitset-ban-substr
               c-kont-tok-filter-bitset-allow-ascii-sql))
@@ -420,6 +492,25 @@
   (define c-kont-hw-l2-cache-kb (c-lambda () unsigned-int32 "kont_hw_l2_cache_kb"))
   (define c-kont-process-rss-kb (c-lambda () unsigned-int64 "kont_process_rss_kb"))
   (define c-kont-process-peak-rss-kb (c-lambda () unsigned-int64 "kont_process_peak_rss_kb"))
+
+  (define c-kont-dtype-name (c-lambda (int32) nonnull-char-string "kont_dtype_name_shim"))
+  (define c-kont-dtype-parse (c-lambda (nonnull-char-string) int32 "kont_dtype_parse"))
+  (define c-kont-dtype-is-quantized (c-lambda (int32) int32 "kont_dtype_is_quantized"))
+  (define c-kont-dtype-supports-0ulp (c-lambda (int32) int32 "kont_dtype_supports_0ulp"))
+  (define c-kont-format-probe (c-lambda (nonnull-char-string) int32 "kont_format_probe"))
+  (define c-kont-format-parse (c-lambda (nonnull-char-string) int32 "kont_format_parse"))
+  (define c-kont-format-name (c-lambda (int32) nonnull-char-string "kont_format_name_shim"))
+
+  (define c-kont-backend-parse (c-lambda (nonnull-char-string) int32 "kont_backend_parse"))
+  (define c-kont-backend-name-of (c-lambda (int32) nonnull-char-string "kont_backend_name_of_shim"))
+  (define c-kont-backend-available (c-lambda (nonnull-char-string) int32 "kont_backend_available"))
+  (define c-kont-backend-device-name (c-lambda (nonnull-char-string) nonnull-char-string "kont_backend_device_name_shim"))
+  (define c-kont-backend-has-unified-memory (c-lambda (nonnull-char-string) int32 "kont_backend_has_unified_memory"))
+  (define c-kont-backend-working-set-mb (c-lambda (nonnull-char-string) unsigned-int32 "kont_backend_working_set_mb"))
+  (define c-kont-backend-verify-0ulp (c-lambda (nonnull-char-string int32 int32 unsigned-int32 unsigned-int32) int32 "kont_backend_verify_0ulp"))
+  (define c-kont-backend-bench-bitset-152k (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32) unsigned-int64 "kont_backend_bench_bitset_152k"))
+  (define c-kont-registry-kernel-count (c-lambda (int32) unsigned-int32 "kont_registry_kernel_count"))
+  (define c-kont-registry-lookup-name (c-lambda (int32 int32 int32 int32 int32 int32 unsigned-int32) nonnull-char-string "kont_registry_lookup_name_shim"))
 
   (define c-kont-arena-create (c-lambda (unsigned-int32 unsigned-int32) kont_arena_t* "kont_arena_create"))
   (define c-kont-arena-destroy (c-lambda (kont_arena_t*) void "kont_arena_destroy"))
@@ -472,6 +563,9 @@
     (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
                unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64)
               kont_model_t* "kont_model_create"))
+  (define c-kont-model-load
+    (c-lambda (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32)
+              kont_model_t* "kont_model_load"))
   (define c-kont-model-destroy (c-lambda (kont_model_t*) void "kont_model_destroy"))
   (define c-kont-model-kv-block-bytes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_kv_block_bytes"))
   (define c-kont-model-tokens-per-block (c-lambda (kont_model_t*) unsigned-int32 "kont_model_tokens_per_block"))
@@ -479,13 +573,12 @@
   (define c-kont-model-hidden-dim (c-lambda (kont_model_t*) unsigned-int32 "kont_model_hidden_dim"))
   (define c-kont-model-vocab-size (c-lambda (kont_model_t*) unsigned-int32 "kont_model_vocab_size"))
   (define c-kont-model-weight-dtype (c-lambda (kont_model_t*) unsigned-int32 "kont_model_weight_dtype"))
+  (define c-kont-model-state-kind (c-lambda (kont_model_t*) unsigned-int32 "kont_model_state_kind"))
   (define c-kont-model-save-safetensors (c-lambda (kont_model_t* nonnull-char-string) int32 "kont_model_save_safetensors"))
   (define c-kont-model-load-safetensors
     (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32
                unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
               kont_model_t* "kont_model_load_safetensors"))
-  (define c-kont-model-load-hf-dir (c-lambda (nonnull-char-string unsigned-int32) kont_model_t* "kont_model_load_hf_dir"))
-  (define c-kont-model-load-hf-dir-q4 (c-lambda (nonnull-char-string unsigned-int32) kont_model_t* "kont_model_load_hf_dir_q4"))
   (define c-kont-verify-safetensors-roundtrip (c-lambda (nonnull-char-string) int32 "kont_verify_safetensors_roundtrip"))
 
   (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))
@@ -522,40 +615,57 @@
   (define c-kont-plas-last-picked-at (c-lambda (kont_plas_t* unsigned-int32) unsigned-int32 "kont_plas_last_picked_at"))
   (define c-kont-plas-bench-vs-fifo-x100 (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int32 "kont_plas_bench_vs_fifo_x100"))
 
-  (define c-kont-metal-available (c-lambda () int32 "kont_metal_available"))
-  (define c-kont-metal-device-name (c-lambda () nonnull-char-string "kont_metal_device_name_shim"))
-  (define c-kont-metal-has-unified-memory (c-lambda () int32 "kont_metal_has_unified_memory"))
-  (define c-kont-metal-working-set-mb (c-lambda () unsigned-int32 "kont_metal_working_set_mb"))
-  (define c-kont-metal-verify-0ulp-gemm-f32 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_gemm_f32"))
-  (define c-kont-metal-verify-0ulp-gemm-f16 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_gemm_f16"))
-  (define c-kont-metal-verify-0ulp-gemm-q4 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_gemm_q4"))
-  (define c-kont-metal-verify-0ulp-rmsnorm-f32 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_rmsnorm_f32"))
-  (define c-kont-metal-bench-bitset-152k (c-lambda (unsigned-int32 unsigned-int32) unsigned-int64 "kont_metal_bench_bitset_152k"))
-  (define c-kont-metal-ctx-create (c-lambda (kont_model_t* kont_arena_t* unsigned-int32 unsigned-int32) kont_metal_ctx_t* "kont_metal_ctx_create"))
-  (define c-kont-metal-ctx-destroy (c-lambda (kont_metal_ctx_t*) void "kont_metal_ctx_destroy"))
-  (define c-kont-metal-ctx-zero-copy-arena (c-lambda (kont_metal_ctx_t*) int32 "kont_metal_ctx_zero_copy_arena"))
-  (define c-kont-metal-batch-exec (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32) int32 "kont_metal_batch_exec"))
-  (define c-kont-metal-batch-exec-ex (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32 int32) int32 "kont_metal_batch_exec_ex"))
-  (define c-kont-metal-ticket-queue (c-lambda (kont_metal_ticket) unsigned-int64 "___return(___arg1.queue_instance);"))
-  (define c-kont-metal-ticket-slot (c-lambda (kont_metal_ticket) int32 "___return(___arg1.slot_id);"))
-  (define c-kont-metal-ticket-epoch (c-lambda (kont_metal_ticket) unsigned-int64 "___return(___arg1.submit_epoch);"))
-  (define c-kont-metal-batch-submit-raw (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32 int32) kont_metal_ticket "kont_metal_batch_submit_ticket"))
-  (define c-kont-metal-batch-await (c-lambda (kont_metal_ctx_t* kont_metal_ticket kont_batch_ctx_t*) int32 "kont_metal_batch_await_ticket"))
-  (define c-kont-metal-ctx-inflight-slots (c-lambda (kont_metal_ctx_t*) int32 "kont_metal_ctx_inflight_slots"))
-  (define c-kont-metal-batch-logits-fnv64 (c-lambda (kont_metal_ctx_t* unsigned-int32) unsigned-int64 "kont_metal_batch_logits_fnv64"))
-  (define c-kont-metal-batch-logits-equal (c-lambda (kont_metal_ctx_t* unsigned-int32 unsigned-int32) int32 "kont_metal_batch_logits_equal"))
+  (define c-kont-engine-create
+    (c-lambda (nonnull-char-string kont_model_t* kont_arena_t* unsigned-int32 unsigned-int32)
+              kont_engine_t* "kont_engine_create"))
+  (define c-kont-engine-destroy (c-lambda (kont_engine_t*) void "kont_engine_destroy"))
+  (define c-kont-engine-backend-id (c-lambda (kont_engine_t*) int32 "kont_engine_backend_id"))
+  (define c-kont-engine-backend-name (c-lambda (kont_engine_t*) nonnull-char-string "kont_engine_backend_name_shim"))
+  (define c-kont-engine-device-name (c-lambda (kont_engine_t*) nonnull-char-string "kont_engine_device_name_shim"))
+  (define c-kont-engine-has-unified-memory (c-lambda (kont_engine_t*) int32 "kont_engine_has_unified_memory"))
+  (define c-kont-engine-working-set-mb (c-lambda (kont_engine_t*) unsigned-int32 "kont_engine_working_set_mb"))
+  (define c-kont-engine-supports-async-pipeline (c-lambda (kont_engine_t*) int32 "kont_engine_supports_async_pipeline"))
+  (define c-kont-engine-zero-copy-arena (c-lambda (kont_engine_t*) int32 "kont_engine_zero_copy_arena"))
+  (define c-kont-engine-hotswap-plan (c-lambda (kont_engine_t* int32 int32) int32 "kont_engine_hotswap_plan"))
+  (define c-kont-engine-active-plan-id (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_active_plan_id"))
+  (define c-kont-engine-active-plan-refcount (c-lambda (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_refcount"))
+  (define c-kont-engine-ticket-backend (c-lambda (kont_exec_ticket) int32 "___return(___arg1.backend_id);"))
+  (define c-kont-engine-ticket-slot (c-lambda (kont_exec_ticket) int32 "___return(___arg1.slot_id);"))
+  (define c-kont-engine-ticket-queue (c-lambda (kont_exec_ticket) unsigned-int64 "___return(___arg1.queue_instance);"))
+  (define c-kont-engine-ticket-epoch (c-lambda (kont_exec_ticket) unsigned-int64 "___return(___arg1.submit_epoch);"))
+  (define c-kont-engine-ticket-plan (c-lambda (kont_exec_ticket) unsigned-int64 "___return(___arg1.plan_id);"))
+  (define c-kont-engine-batch-submit-raw
+    (c-lambda (kont_engine_t* kont_batch_ctx_t* int32 int32) kont_exec_ticket "kont_engine_submit_ticket"))
+  (define c-kont-engine-batch-await
+    (c-lambda (kont_engine_t* kont_exec_ticket kont_batch_ctx_t*) int32 "kont_engine_await_ticket"))
+  (define c-kont-engine-batch-exec
+    (c-lambda (kont_engine_t* kont_batch_ctx_t* int32 int32) int32 "kont_engine_batch_exec"))
+  (define c-kont-engine-inflight-slots (c-lambda (kont_engine_t*) int32 "kont_engine_inflight_slots"))
+  (define c-kont-engine-batch-logits-fnv64 (c-lambda (kont_engine_t* unsigned-int32) unsigned-int64 "kont_engine_batch_logits_fnv64"))
+  (define c-kont-engine-batch-logits-equal (c-lambda (kont_engine_t* unsigned-int32 unsigned-int32) int32 "kont_engine_batch_logits_equal"))
 
   (define c-kont-tok-load (c-lambda (nonnull-char-string) kont_tokenizer_t* "kont_tok_load"))
   (define c-kont-tok-destroy (c-lambda (kont_tokenizer_t*) void "kont_tok_destroy"))
   (define c-kont-tok-vocab-size (c-lambda (kont_tokenizer_t*) unsigned-int32 "kont_tok_vocab_size"))
   (define c-kont-tok-eos-id (c-lambda (kont_tokenizer_t*) int32 "kont_tok_eos_id"))
-  (define c-kont-tok-encode-buf-len (c-lambda (kont_tokenizer_t* nonnull-char-string) int32 "kont_tok_encode_buf_len"))
-  (define c-kont-tok-encode-buf-at (c-lambda (kont_tokenizer_t* int32) int32 "kont_tok_encode_buf_at"))
+  (define c-kont-tok-encode-into-s32 (c-lambda (kont_tokenizer_t* nonnull-char-string scheme-object int32) int32 "kont_tok_encode_s32vec_shim"))
   (define c-kont-tok-decode-piece (c-lambda (kont_tokenizer_t* int32) nonnull-char-string "kont_tok_decode_piece_shim"))
   (define c-kont-tok-filter-bitset-ban-substr (c-lambda (kont_tokenizer_t* kont_bitset_t* nonnull-char-string) unsigned-int32 "kont_tok_filter_bitset_ban_substr"))
   (define c-kont-tok-filter-bitset-allow-ascii-sql (c-lambda (kont_tokenizer_t* kont_bitset_t*) unsigned-int32 "kont_tok_filter_bitset_allow_ascii_sql")))
 
-;; On success Gambit owns a by-value copy, independent of the reusable C slot.
-(def (c-kont-metal-batch-submit-async ctx batch deterministic logits)
-  (let ((ticket (c-kont-metal-batch-submit-raw ctx batch deterministic logits)))
-    (and (>= (c-kont-metal-ticket-slot ticket) 0) ticket)))
+;; On success Gambit owns a by-value ticket independent of the reusable backend slot.
+(def (c-kont-engine-batch-submit-async engine batch deterministic logits)
+  (let ((ticket (c-kont-engine-batch-submit-raw engine batch deterministic logits)))
+    (and (>= (c-kont-engine-ticket-slot ticket) 0) ticket)))
+
+;; Lock-free, thread-safe stateless BPE encode into a fresh Scheme vector (single C call).
+(def (c-kont-tok-encode-vector tok text)
+  (let* ((cap (max 256 (+ (* 4 (string-length text)) 32)))
+         (buf (make-s32vector cap 0))
+         (n (c-kont-tok-encode-into-s32 tok text buf cap))
+         (out (make-vector n 0)))
+    (let loop ((i 0))
+      (when (fx< i n)
+        (vector-set! out i (s32vector-ref buf i))
+        (loop (fx+ i 1))))
+    out))

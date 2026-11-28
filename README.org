@@ -28,19 +28,22 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   logical state*, while GPU synchronization, slab release, callback/dynamic-wind
   cleanup, and post-rollback suffix recomputation are accounted for separately.
 - *Copy-on-Write KV Sharing & Memory Ownership*: Off-heap page-aligned C11
-  atomic-refcounted KV/MLA/SSM slab arena ([[file:csrc/kontinuum_arena.c][csrc/kontinuum_arena.c]]) shared
+  atomic-refcounted KV/MLA/SSM slab arena ([[file:csrc/core/arena.c][csrc/core/arena.c]]) shared
   directly with Apple Silicon Metal via =MTLResourceStorageModeShared=
   (=newBufferWithBytesNoCopy=). Forking a sequence shares existing prefix blocks
   by atomic refcount increment (zero physical KV bytes copied at fork time);
   subsequent writes allocate fresh private blocks at block boundaries (and
   isolate shared partial blocks on mid-block writes).
-- *Deterministic Metal Inference (0-ULP Scope)*: Custom 5-tile cross-kernel
-  =FP16= and =Q4_0= =simdgroup_matrix= GEMM (=8x32=, =8x64=, =16x64=, =32x64=,
-  =64x64= in [[file:csrc/metal/kontinuum_shaders_f16_gemm.h][kontinuum_shaders_f16_gemm.h]] and
-  [[file:csrc/metal/kontinuum_shaders_gemm.h][kontinuum_shaders_gemm.h]]),
+- *Deterministic Multi-Backend Inference (0-ULP Scope & 6-Tuple Registry)*:
+  Pluggable C11 compute backends (=cpu=, =metal=, =cuda= via [[file:csrc/include/kont_backend.h][kont_backend.h]])
+  and deterministic 6-tuple kernel registry ([[file:csrc/core/registry.c][csrc/core/registry.c]])
+  dispatching custom 5-tile cross-kernel =FP16= and =Q4_0= =simdgroup_matrix=
+  GEMM (=8x32=, =8x64=, =16x64=, =32x64=, =64x64= in
+  [[file:csrc/backends/metal/shaders_f16_gemm.h][shaders_f16_gemm.h]] and
+  [[file:csrc/backends/metal/shaders_gemm.h][shaders_gemm.h]]),
   189 GB/s 32-lane =vec4= LM-Head, Fused 0-ULP Residual+RMSNorm, and 2-Barrier
   In-Register Split-8 COW-Coalesced FlashGQA over FP16 KV slabs with full FP32
-  accumulation ([[file:csrc/metal/kontinuum_shaders_flash_gqa.h][kontinuum_shaders_flash_gqa.h]]). Under the default
+  accumulation ([[file:csrc/backends/metal/shaders_flash_gqa.h][shaders_flash_gqa.h]]). Under the default
   =deterministic_gemm = 1= (active for both =FP16= and =Q4_0= across all batch
   sizes), 151,936-vocab logits match bit-for-bit (=memcmp == 0=) across
   =B=1..2048=, arbitrary batch-row permutations, chunked causal prefill,
@@ -74,8 +77,8 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
 | Backend / Capability | Current Verification Status | Primary Evidence |
 |----------------------+-----------------------------+------------------|
 | *Apple Silicon Metal (M2 Pro, 32 GB)* | *Live verified* with real HuggingFace =Qwen2.5-0.5B-Instruct= (FP16 & =Q4_0=) and =Qwen2.5-3B-Instruct= (=Q4_0=); live =mlx-lm= comparison | [[file:dev/evidence/mvp1-real-qwen25-metal-report.org][MVP-1 Report]], [[file:dev/evidence/mvp2-q4-3b-million-smp-gateway-report.org][MVP-2 Report]] |
-| *Apple Accelerate AMX + C11 Substrate* | *Live verified* (SPSC ring, COW slab arena, BPE tokenizer, safetensors mmap, coalesced CPU GEMM) | [[file:dev/evidence/coalesced-batching-plas-report.org][Coalesced Batch Report]] |
-| *NVIDIA CUDA Driver VMM + 0-ULP* | *Implemented & host-syntax checked only* ([[file:csrc/kontinuum_cuda.cu][csrc/kontinuum_cuda.cu]], =just build-cuda sm_90=); *not yet executed or benchmarked on NVIDIA GPU hardware* | [[file:csrc/kontinuum_cuda.cu][csrc/kontinuum_cuda.cu]] |
+| *Apple Accelerate AMX + C11 CPU Backend* | *Live verified* (pluggable =KONT_BACKEND_CPU=, lock-free stateless BPE tokenizer, SPSC ring, COW slab arena, safetensors mmap, coalesced CPU GEMM) | [[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]], [[file:dev/evidence/coalesced-batching-plas-report.org][Coalesced Batch Report]] |
+| *NVIDIA CUDA Driver VMM + 0-ULP* | *Implemented & host-syntax checked only* ([[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]], =just build-cuda sm_90=); *not yet executed or benchmarked on NVIDIA GPU hardware* | [[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] |
 | *True-SMP Gambit/Gerbil Runtime* | *Live verified* on 1/4/8/12 cores with hardware-adaptive task sizing; upstream multi-core scaling bottlenecks documented and modeled | [[file:dev/evidence/mvp2-q4-3b-million-smp-gateway-report.org][MVP-2 & SMP Report]] |
 
 * Architecture Claims, Evidence & Boundaries
@@ -89,7 +92,7 @@ and explicit scope boundaries:
 | *POO-typed* | Reject invalid interfaces, profiles, states, and manifests at module/contract boundaries | Sealed =Record=/=Function.= contracts across all 17 Yuanxu mounts, Band-5 monotonic profile floor, 4-domain LR+POO semantic validators ([[file:t/yanxu/Compiler/contract-decoder/contract-decoder-test.ss][contract-decoder-test.ss]]) | POO checks interface shapes, sealed records, profile floors, and manifests at mount/boundary time; dynamic LLM token semantics (SQL/JSON/TS validity), arena capacity, and one-shot replay remain runtime checks. |
 | *Ascent-scheduled* | Schedule requests, KV tiers, and tile waves by dependency, ETA, and fairness policy | Autellix PLAS scheduling (=10.72x= short-agent TTFT gain in synthetic trace), Continuum Radix-TTL (=3.3x= HTTP Turn 2 resume), continuous-batching HTTP/SSE stress at concurrency 1/4/8/16 (*100.0%* completion across 64 reqs, =802 ms= cold boot, conc=1 TTFT p50 *336 ms*, conc=4 *921 ms*, flat *2.92 GB* RSS, =0= leaks, =0= deadlocks) | Under heavy concurrent prefill saturation (conc=16), queue wait still reflects serialized 64-token prefill chunks (~76% linear =Q4_0= SGMM compute; see [[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]). |
 | *COW KV* | Share prompt prefixes across active branches without duplicating full KV history | Real 3.09B =Q4_0= + FP16 KV (=36 KB/tok=) + Split-8 COW-Coalesced FlashGQA Experiment 1 ([[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]): =0.38--0.55 MB= marginal KV per branch across 512/2K/4K (vs =144.5 MB/branch= eager), 4K/64 branches in *180 MB* (eager OOM at 27 branches in 4 GB), 4K COW decodes *2.33x--2.62x faster* than eager at 8--16 branches (*+18.1 ms/branch* at 4K/8 vs *+411.1 ms/branch* eager), mid-block COW -97.0% copy, zero leaks | Zero physical copy at fork time for shared prefix blocks; block-boundary writes allocate new private blocks; mid-block writes (=refcount > 1=) copy only the single shared tail slab via =kont_seq_ensure_writable_block=. |
-| *0-ULP* | Reproducible logits independent of batch composition under fixed configuration | Verified =memcmp == 0= (=kont_metal_batch_logits_fnv64=) across 5-tile FP16 & =Q4_0= SGMM (=8x32/8x64/16x64/32x64/64x64=), 2-Barrier In-Register Split-8 COW FlashGQA (=D=64= & =D=128=), Fused Residual+RMSNorm, 189 GB/s =vec4= LM-Head, 64-row padded prefill, chunked causal prefill vs =B=1=, mixed-batch row reordering, and mid-block COW fork/rollback on 36L =Qwen2.5-3B Q4_0= and 24L =Qwen2.5-0.5B FP16= | Holds by default under =deterministic_gemm = 1= across all =B=1..2048= for both =FP16= and =Q4_0=. Does *not* hold if opting into the non-deterministic MPS fast path (=deterministic_gemm = 0=). |
+| *0-ULP* | Reproducible logits independent of batch composition under fixed configuration | Verified =memcmp == 0= (=kont_engine_batch_logits_fnv64=) across 5-tile FP16 & =Q4_0= SGMM (=8x32/8x64/16x64/32x64/64x64=), 2-Barrier In-Register Split-8 COW FlashGQA (=D=64= & =D=128=), Fused Residual+RMSNorm, 189 GB/s =vec4= LM-Head, 64-row padded prefill, chunked causal prefill vs =B=1=, mixed-batch row reordering, and mid-block COW fork/rollback on 36L =Qwen2.5-3B Q4_0= and 24L =Qwen2.5-0.5B FP16= | Holds by default under =deterministic_gemm = 1= across all =B=1..2048= for both =FP16= and =Q4_0=. Does *not* hold if opting into the non-deterministic MPS fast path (=deterministic_gemm = 0=). |
 | *Quint (Model-Checked)* | Catch KV refcount, cancellation, transactional SSE, GPU-fence, and plugin-dispatch protocol bugs before execution | =quint 0.33.0= bounded simulations (=max-steps=15..25=, =max-samples=500..2000=, 0 violations) across 5 specs + 18 adversarial negative-control mutants + 18 machine-checked Lean 4.36.0 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]) | Bounded randomized simulation (=quint run=), *not* exhaustive TLC or Apalache symbolic proofs (=apalache-mc= not installed). Model assumes atomic block-level transitions; see [[file:dev/proofs/README.org][dev/proofs/README.org]] for exact parameter bounds and code mapping. |
 
 * Measured Results (Apple M2 Pro)
@@ -179,8 +182,8 @@ just bench-smp-coalesced 8   # AMX coalesced batching, Autellix PLAS, 152k L1 bi
 just bench-smp-fiber 8       # COW Fibers, C11 SPSC ring & Fiber<->Actor RPC
 just bench-aot               # Native AOT -O hot-path benchmark
 
-# Native OpenAI-compatible HTTP/1.1 + SSE inference server (zero Python/Rust)
-just serve 8080 .cache/models/Qwen2.5-0.5B-Instruct q4 8
+# Native backend-agnostic OpenAI-compatible HTTP/1.1 + SSE inference server (zero Python/Rust)
+just serve 8080 .cache/models/Qwen2.5-0.5B-Instruct q4_0 auto auto 8
 
 # NVIDIA CUDA VMM + 0-ULP build on Linux + NVCC hosts (unbenchmarked)
 just build-cuda sm_90

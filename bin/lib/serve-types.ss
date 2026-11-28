@@ -149,7 +149,7 @@
    (tok              :  :foreign)
    (digit-table      :  :vector)
    (arena            :  :foreign)
-   (mctx             :  :foreign)
+   (engine           :  :foreign)
    (bctx             :  :foreign)
    (bctx-pf          :  :foreign)
    (radix            :  :foreign)
@@ -160,8 +160,8 @@
    (prefill-chunk    :  :fixnum)
    (session-seqs     :~ hash-table?)
    (facts            :  fact-store)
-   ;; Pending request submission queue (HTTP threads -> scheduler thread):
-   (tok-mutex        :- :mutex)
+   ;; Pending request submission queue (HTTP threads -> scheduler thread;
+   ;; BPE tokenization is 100% lock-free stateless across all SMP threads):
    (q-mutex          :- :mutex)
    (q-cv             :- :condvar)
    (pending-reqs     :- :list)

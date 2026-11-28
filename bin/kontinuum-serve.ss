@@ -406,7 +406,7 @@
                         (c-kont-batch-push-unmasked
                           s.bctx-pf rr.seq (fx+ ppos i) (vector-ref rr.pvec (fx+ ppos i)))
                         (fill (fx+ i 1))))
-                    (let ((ticket (c-kont-metal-batch-submit-async s.mctx s.bctx-pf 1 0)))
+                    (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf 1 0)))
                       (if ticket
                         (begin
                           (set! pf-req r)
@@ -448,7 +448,7 @@
                          (when (fx> wl 0)
                            (set! ordered-wave ow)
                            (set! wlen wl)
-                           (let ((ticket (c-kont-metal-batch-submit-async s.mctx s.bctx 1 1)))
+                           (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx 1 1)))
                              (if ticket
                                (set! dec-ticket ticket)
                                (set! dec-submit-failed? #t))))))))))
@@ -468,7 +468,7 @@
 
             ;; Step 3b: Retire Prefill Slot 0 FIRST (strict FIFO epoch order)
             (when pf-ticket
-              (let ((ran-pf (c-kont-metal-batch-await s.mctx pf-ticket s.bctx-pf)))
+              (let ((ran-pf (c-kont-engine-batch-await s.engine pf-ticket s.bctx-pf)))
                 (using (rr pf-req :- gen-req)
                   (if (fx= ran-pf pf-cnt)
                     (set! rr.prefill-pos (fx+ pf-ppos pf-cnt))
@@ -486,7 +486,7 @@
             ;; Step 4b: Retire Decode Slot 1 SECOND and commit/validate output tokens
             (when (or dec-ticket dec-submit-failed?)
               (let ((ran (if dec-ticket
-                           (c-kont-metal-batch-await s.mctx dec-ticket s.bctx)
+                           (c-kont-engine-batch-await s.engine dec-ticket s.bctx)
                            0)))
                 (if (not (fx= ran wlen))
                   (for-each
@@ -595,18 +595,6 @@
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
         (loop)))))
 
-(def (encode-prompt-safe! (st : server-state) (prompt-str : :string))
-  => :vector
-  (using (s st :- server-state)
-    (mutex-lock! s.tok-mutex)
-    (let ((res (with-catch
-                 (lambda (e)
-                   (mutex-unlock! s.tok-mutex)
-                   (raise e))
-                 (lambda () (encode-to-vector s.tok prompt-str)))))
-      (mutex-unlock! s.tok-mutex)
-      res)))
-
 (def (submit-and-serve! (st : server-state)
                         (resp : ResponseHandler)
                         (is-chat? : :boolean)
@@ -621,7 +609,8 @@
                         (contract :? plan-contract))
   => :void
   (using (s st :- server-state)
-    (let* ((pvec (encode-prompt-safe! s prompt-str))
+    ;; Lock-free stateless BPE encoding runs concurrently across all SMP HTTP threads.
+    (let* ((pvec (encode-to-vector s.tok prompt-str))
            (plen (fxmax 1 (vector-length pvec)))
            (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id s.tok))))
            (dl (and timeout-ms (> timeout-ms 0)
@@ -695,15 +684,17 @@
         (hash ("status" "ok")
               ("engine" "kontinuum")
               ("http_stack" "gerbil-std-net-http-server")
-              ("backend" "metal")
-              ("device" (c-kont-metal-device-name))
+              ("backend" (c-kont-engine-backend-name s.engine))
+              ("device" (c-kont-engine-device-name s.engine))
+              ("dtype" (c-kont-dtype-name (c-kont-model-weight-dtype s.model)))
               ("model" s.model-name)
               ("continuous_batching" #t)
               ("max_batch" s.max-batch)
               ("max_seq_len" s.max-seq-len)
-              ("zero_copy_cow" #t)
+              ("zero_copy_cow" (= (c-kont-engine-zero-copy-arena s.engine) 1))
               ("batch_invariant_0ulp" #t)
-              ("async_metal_pipeline" #t))))
+              ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
+              ("plan_id" (c-kont-engine-active-plan-id s.engine)))))
 
     (def (handle-models (_req : Request) (resp : ResponseHandler))
       => :void
@@ -735,7 +726,7 @@
               ("fact_mutations" (fact-store-mutation-count s.facts))
               ("selective_fact_invalidations" (fact-store-selective-invalidations s.facts))
               ("external_writes_committed" (fact-store-write-count s.facts))
-              ("inflight_gpu_slots" (c-kont-metal-ctx-inflight-slots s.mctx))
+              ("inflight_engine_slots" (c-kont-engine-inflight-slots s.engine))
               ("rss_kb" (c-kont-process-rss-kb))
               ("peak_rss_kb" (c-kont-process-peak-rss-kb)))))
 
@@ -856,7 +847,9 @@
 (def (main . _args)
   (let* ((port-num (env-int "KONTINUUM_PORT" 8080))
          (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
-         (use-q4? (equal? (getenv "KONTINUUM_QUANT" "q4") "q4"))
+         (backend-req (or (getenv "KONTINUUM_BACKEND" #f) "auto"))
+         (format-req (or (getenv "KONTINUUM_FORMAT" #f) "auto"))
+         (dtype-req (or (getenv "KONTINUUM_DTYPE" #f) "q4_0"))
          (max-seq-len (env-int "KONTINUUM_MAX_SEQ_LEN" 4096))
          (max-batch (env-int "KONTINUUM_MAX_BATCH" 16))
          (tpb (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16))
@@ -865,28 +858,28 @@
          (gpu-batch (fxmax max-batch prefill-chunk))
          (tok-path (string-append model-dir "/tokenizer.json"))
          (model-name (detect-model-name model-dir)))
-    (unless (= (c-kont-metal-available) 1) (error "Metal GPU backend unavailable"))
-    (displayln "=== Kontinuum Continuous-Batching True-SMP Metal Inference Server ===")
-    (displayln "  Loading " model-name " (" (if use-q4? "Q4_0" "FP16") ") from " model-dir
-               " | max_batch=" max-batch " prefill_chunk=" prefill-chunk " max_seq=" max-seq-len " arena_blocks=" arena-blocks " tpb=" tpb)
+    (unless (= (c-kont-backend-available backend-req) 1)
+      (error "Requested inference backend unavailable" backend-req))
+    (displayln "=== Kontinuum Backend-Agnostic True-SMP Inference Server ===")
+    (displayln "  Loading " model-name " (format=" format-req " dtype=" dtype-req " backend=" backend-req
+               ") from " model-dir
+               " | max_batch=" max-batch " prefill_chunk=" prefill-chunk " max_seq=" max-seq-len
+               " arena_blocks=" arena-blocks " tpb=" tpb)
     (let* ((t0 (now-s))
            (tok (c-kont-tok-load tok-path))
-           (model (if use-q4?
-                    (c-kont-model-load-hf-dir-q4 model-dir tpb)
-                    (c-kont-model-load-hf-dir model-dir tpb)))
+           (model (c-kont-model-load model-dir format-req dtype-req tpb))
            (digit-tbl (build-digit-token-table tok (c-kont-model-vocab-size model)))
            (kv-bytes (c-kont-model-kv-block-bytes model))
            (arena (c-kont-arena-create arena-blocks kv-bytes))
-           (mctx (c-kont-metal-ctx-create model arena gpu-batch max-seq-len))
+           (engine (c-kont-engine-create backend-req model arena gpu-batch max-seq-len))
            (bctx (c-kont-batch-ctx-create model gpu-batch max-seq-len))
            (bctx-pf (c-kont-batch-ctx-create model gpu-batch max-seq-len))
            (radix (c-kont-radix-create arena 256))
            (st (make-server-state
-                 model-name model tok digit-tbl arena mctx bctx bctx-pf radix
+                 model-name model tok digit-tbl arena engine bctx bctx-pf radix
                  max-batch max-seq-len arena-blocks tpb prefill-chunk
                  (make-hash-table)
                  (make-live-fact-store)
-                 (make-mutex 'kont-tok)
                  (make-mutex 'kont-q) (make-condition-variable 'kont-q) '()
                  (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -903,7 +896,11 @@
                       response-timeout: (IOTimeout 300)))))
       (Server-start! httpd)
       (displayln "  READY on http://127.0.0.1:" port-num
-                 " (Gerbil :std/net/http/server + v0.19 Typed MOP) | GPU: " (c-kont-metal-device-name)
+                 " (Gerbil :std/net/http/server + v0.19 Typed MOP)"
+                 " | Backend: " (c-kont-engine-backend-name engine)
+                 " | Device: " (c-kont-engine-device-name engine)
+                 " | Dtype: " (c-kont-dtype-name (c-kont-model-weight-dtype model))
+                 " | Plan: " (c-kont-engine-active-plan-id engine)
                  " | RSS: " (quotient (c-kont-process-rss-kb) 1024) " MB"
                  " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms")
       (force-output)

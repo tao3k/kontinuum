@@ -36,7 +36,7 @@
         ring-current-epoch
         verify-batch-invariance?
         verify-batch-gemm-invariance?
-        verify-metal-0ulp-f16?
+        verify-0ulp-gemm-f16?
         verify-safetensors-roundtrip?
         model-create
         model-destroy!
@@ -53,11 +53,12 @@
 (def (backend-symbol)
   => :symbol
   (case (c-kont-backend-kind)
-    ((0) 'cpu-c11)
-    ((1) 'cpu-accelerate)
-    ((2) 'metal)
-    ((3) 'cuda-vmm)
-    (else 'cpu-c11)))
+    ((0) 'cpu)
+    ((1) 'metal)
+    ((2) 'cuda)
+    ((3) 'rocm)
+    ((4) 'vulkan)
+    (else 'cpu)))
 
 (def (hardware-topology)
   => :list
@@ -67,7 +68,7 @@
     (ram-mb . ,(c-kont-hw-ram-mb))
     (cacheline-bytes . ,(c-kont-hw-cacheline-bytes))
     (l2-cache-kb . ,(c-kont-hw-l2-cache-kb))
-    (metal-working-set-mb . ,(c-kont-metal-working-set-mb))))
+    (device-working-set-mb . ,(c-kont-backend-working-set-mb "auto"))))
 
 (def (process-rss-kb)
   => :integer
@@ -173,11 +174,9 @@
   => :boolean
   (= (c-kont-verify-batch-gemm-invariance-f32 dim batch-size) 1))
 
-(def (verify-metal-0ulp-f16? (dim : :fixnum := 256) (batch-size : :fixnum := 32))
+(def (verify-0ulp-gemm-f16? (dim : :fixnum := 256) (batch-size : :fixnum := 32))
   => :boolean
-  (if (= (c-kont-metal-available) 1)
-    (= (c-kont-metal-verify-0ulp-gemm-f16 dim batch-size) 1)
-    #t))
+  (= (c-kont-backend-verify-0ulp "auto" 3 1 dim batch-size) 1))
 
 (def (verify-safetensors-roundtrip? (path : :string))
   => :boolean

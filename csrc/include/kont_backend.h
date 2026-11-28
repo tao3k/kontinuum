@@ -1,0 +1,184 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Pluggable Compute Backend Vtable, Deterministic 6-Tuple Kernel Registry,
+ * Refcounted Execution Plans, and Backend-Isolated Execution Tickets (ADR-0006).
+ *
+ * Formally specified by `dev/proofs/quint/engine-plugin-dispatch/` and
+ * Lean 4 Theorems 15-16 (`dev/proofs/lean/ContinuationKV.lean`).
+ */
+
+#ifndef KONT_BACKEND_H
+#define KONT_BACKEND_H
+
+#include "kont_tensor.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct kont_arena     kont_arena_t;
+typedef struct kont_batch_ctx kont_batch_ctx_t;
+typedef struct kont_engine    kont_engine_t;
+
+typedef enum {
+    KONT_BACKEND_AUTO   = -1,
+    KONT_BACKEND_CPU    = 0,
+    KONT_BACKEND_METAL  = 1,
+    KONT_BACKEND_CUDA   = 2,
+    KONT_BACKEND_ROCM   = 3,
+    KONT_BACKEND_VULKAN = 4,
+    KONT_BACKEND_COUNT  = 5
+} kont_backend_id_t;
+
+typedef enum {
+    KONT_OP_EMBED         = 0,
+    KONT_OP_RMSNORM       = 1,
+    KONT_OP_RESIDUAL_RMS  = 2,
+    KONT_OP_GEMM          = 3,
+    KONT_OP_ROPE_SCATTER  = 4,
+    KONT_OP_ATTN          = 5,
+    KONT_OP_SWIGLU        = 6,
+    KONT_OP_LM_HEAD       = 7,
+    KONT_OP_BITSET_ARGMAX = 8,
+    KONT_OP_COUNT         = 9
+} kont_op_kind_t;
+
+typedef enum {
+    KONT_REGIME_DECODE  = 0,
+    KONT_REGIME_PREFILL = 1,
+    KONT_REGIME_MIXED   = 2
+} kont_exec_regime_t;
+
+/* 6-tuple deterministic kernel lookup key (Lean Theorem 15). */
+typedef struct kont_kernel_key {
+    kont_backend_id_t backend_id;
+    kont_op_kind_t    op_kind;
+    kont_dtype_t      weight_dtype;
+    kont_dtype_t      act_dtype;
+    kont_dtype_t      kv_dtype;
+    uint8_t           require_0ulp;
+} kont_kernel_key_t;
+
+typedef struct kont_kernel_entry {
+    kont_kernel_key_t key;
+    const char       *kernel_name;
+    uint8_t           det_0ulp_certified;
+    uint8_t           min_batch;
+    uint8_t           max_batch; /* 0 = unbounded */
+    uint8_t           priority;
+    void             *impl_handle;
+} kont_kernel_entry_t;
+
+/* Refcounted compiled execution plan (hot-swappable under in-flight tickets,
+ * Lean Theorem 16 & Quint `invNoPlanUseAfterDestroy`). */
+typedef struct kont_exec_plan {
+    uint64_t           plan_id;
+    kont_backend_id_t  backend_id;
+    uint32_t           state_kind;
+    kont_dtype_t       weight_dtype;
+    kont_exec_regime_t regime;
+    uint8_t            require_0ulp;
+    uint32_t           _reserved;
+    void              *backend_data;
+    void             (*destroy_backend_data)(void *data);
+    void              *_refcount_storage; /* opaque internal atomic refcount */
+} kont_exec_plan_t;
+
+/* Value ticket for one physical backend submission (`slot_id < 0` on failure).
+ * Carries `backend_id`, `queue_instance`, `submit_epoch`, and `plan_id` to
+ * enforce strict FIFO retirement and cross-backend isolation. */
+typedef struct kont_exec_ticket {
+    int32_t  backend_id;
+    int32_t  slot_id;
+    uint64_t queue_instance;
+    uint64_t submit_epoch;
+    uint64_t plan_id;
+} kont_exec_ticket_t;
+
+typedef struct kont_backend_info {
+    kont_backend_id_t backend_id;
+    const char       *name;
+    const char       *device_name;
+    int32_t           available;
+    int32_t           has_unified_memory;
+    uint32_t          working_set_mb;
+    int32_t           supports_async_pipeline;
+    uint32_t          native_dtype_mask;
+} kont_backend_info_t;
+
+typedef struct kont_backend_ops {
+    kont_backend_id_t backend_id;
+    const char       *name;
+    int32_t         (*probe)(kont_backend_info_t *info_out);
+    void           *(*ctx_create)(const kont_model_t *model, kont_arena_t *arena,
+                                  uint32_t max_batch, uint32_t max_seq_len);
+    void            (*ctx_destroy)(void *ctx);
+    int32_t         (*ctx_zero_copy_arena)(const void *ctx);
+    void           *(*plan_compile)(void *ctx, kont_exec_regime_t regime, uint8_t require_0ulp);
+    void            (*plan_destroy)(void *plan_data);
+    kont_exec_ticket_t (*submit_ticket)(void *ctx, kont_exec_plan_t *plan, kont_batch_ctx_t *bctx,
+                                        int32_t deterministic_gemm, int32_t compute_logits);
+    int32_t         (*await_ticket)(void *ctx, kont_exec_ticket_t ticket, kont_batch_ctx_t *bctx);
+    int32_t         (*inflight_slots)(void *ctx);
+    uint64_t        (*batch_logits_fnv64)(const void *ctx, uint32_t batch_idx);
+    int32_t         (*batch_logits_equal)(const void *ctx, uint32_t idx_a, uint32_t idx_b);
+    int32_t         (*verify_0ulp)(kont_op_kind_t op_kind, kont_dtype_t w_dtype,
+                                   uint32_t dim, uint32_t batch_size);
+    uint64_t        (*bench_bitset_152k)(uint32_t batch_size, uint32_t iters);
+} kont_backend_ops_t;
+
+/* Backend & 6-Tuple Kernel Registry API. */
+int32_t                    kont_backend_register(const kont_backend_ops_t *ops);
+int32_t                    kont_backend_parse(const char *name);
+const char                *kont_backend_name_of(kont_backend_id_t id);
+int32_t                    kont_backend_probe(const char *backend_name, kont_backend_info_t *info_out);
+int32_t                    kont_backend_available(const char *backend_name);
+const char                *kont_backend_device_name(const char *backend_name);
+int32_t                    kont_backend_has_unified_memory(const char *backend_name);
+uint32_t                   kont_backend_working_set_mb(const char *backend_name);
+int32_t                    kont_backend_verify_0ulp(const char *backend_name, int32_t op_kind,
+                                                    int32_t w_dtype, uint32_t dim, uint32_t batch_size);
+uint64_t                   kont_backend_bench_bitset_152k(const char *backend_name,
+                                                          uint32_t batch_size, uint32_t iters);
+
+int32_t                    kont_registry_register_kernel(const kont_kernel_entry_t *entry);
+const kont_kernel_entry_t *kont_registry_select_kernel(const kont_kernel_key_t *key, uint32_t batch_size);
+uint32_t                   kont_registry_kernel_count(int32_t backend_id);
+const char                *kont_registry_lookup_name(int32_t backend_id, int32_t op_kind,
+                                                     int32_t w_dtype, int32_t a_dtype,
+                                                     int32_t kv_dtype, int32_t require_0ulp,
+                                                     uint32_t batch_size);
+
+/* Unified Backend-Agnostic Inference Engine API. */
+kont_engine_t      *kont_engine_create(const char *backend_name, const kont_model_t *model,
+                                       kont_arena_t *arena, uint32_t max_batch, uint32_t max_seq_len);
+void                kont_engine_destroy(kont_engine_t *eng);
+int32_t             kont_engine_backend_id(const kont_engine_t *eng);
+const char         *kont_engine_backend_name(const kont_engine_t *eng);
+const char         *kont_engine_device_name(const kont_engine_t *eng);
+int32_t             kont_engine_has_unified_memory(const kont_engine_t *eng);
+uint32_t            kont_engine_working_set_mb(const kont_engine_t *eng);
+int32_t             kont_engine_supports_async_pipeline(const kont_engine_t *eng);
+int32_t             kont_engine_zero_copy_arena(const kont_engine_t *eng);
+int32_t             kont_engine_hotswap_plan(kont_engine_t *eng, int32_t regime, int32_t require_0ulp);
+uint64_t            kont_engine_active_plan_id(const kont_engine_t *eng);
+uint32_t            kont_engine_active_plan_refcount(const kont_engine_t *eng);
+kont_exec_ticket_t  kont_engine_submit_ticket(kont_engine_t *eng, kont_batch_ctx_t *bctx,
+                                              int32_t deterministic_gemm, int32_t compute_logits);
+int32_t             kont_engine_await_ticket(kont_engine_t *eng, kont_exec_ticket_t ticket,
+                                             kont_batch_ctx_t *bctx);
+int32_t             kont_engine_batch_exec(kont_engine_t *eng, kont_batch_ctx_t *bctx,
+                                           int32_t deterministic_gemm, int32_t compute_logits);
+int32_t             kont_engine_inflight_slots(kont_engine_t *eng);
+uint64_t            kont_engine_batch_logits_fnv64(const kont_engine_t *eng, uint32_t batch_idx);
+int32_t             kont_engine_batch_logits_equal(const kont_engine_t *eng, uint32_t idx_a, uint32_t idx_b);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KONT_BACKEND_H */

@@ -5,7 +5,7 @@
  * and Autellix PLAS (Program-Level Attained Service) scheduler.
  */
 
-#include "kontinuum_internal.h"
+#include "kont_internal.h"
 
 #include <stdlib.h>
 

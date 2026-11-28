@@ -13,10 +13,11 @@
         SubstrateScopeType)
 
 (define-type BackendSymbol
-  (Or (Exactly 'cpu-c11)
-      (Exactly 'cpu-accelerate)
+  (Or (Exactly 'cpu)
       (Exactly 'metal)
-      (Exactly 'cuda-vmm)))
+      (Exactly 'cuda)
+      (Exactly 'rocm)
+      (Exactly 'vulkan)))
 
 (define-type (ForeignHandleValue @ Type.)
   .element?: foreign?)
@@ -76,7 +77,7 @@
                ring-current-epoch: [(.cc Function. inputs: [ForeignHandleValue] outputs: [Integer])]
                verify-batch-invariance?: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [Bool])]
                verify-batch-gemm-invariance?: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [Bool])]
-               verify-metal-0ulp-f16?: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [Bool])]
+               verify-0ulp-gemm-f16?: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [Bool])]
                verify-safetensors-roundtrip?: [(.cc Function. inputs: [String] outputs: [Bool])]
                model-create: [(.cc Function. inputs: [Integer Integer Integer Integer Integer Integer Integer Integer] outputs: [ForeignHandleValue])]
                model-destroy!: [(.cc Function. inputs: [ForeignHandleValue] outputs: [Bool])]

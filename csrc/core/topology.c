@@ -1,11 +1,11 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Host hardware topology probes, backend identity, OS thread bucket telemetry,
- * and non-Metal platform stubs.
+ * Host hardware topology probes, default active backend identity,
+ * OS thread hash bucket telemetry, and process resident memory queries.
  */
 
-#include "kontinuum_internal.h"
+#include "kont_internal.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -20,15 +20,11 @@
 #endif
 
 int kont_backend_kind(void) {
-#if defined(KONT_ENABLE_CUDA)
-    return KONT_BACKEND_CUDA_VMM;
-#elif defined(KONT_ENABLE_METAL) && defined(__APPLE__)
-    return KONT_BACKEND_METAL;
-#elif defined(KONT_ENABLE_ACCELERATE) && defined(__APPLE__)
-    return KONT_BACKEND_ACCELERATE;
-#else
-    return KONT_BACKEND_CPU_C11;
-#endif
+    kont_backend_info_t info;
+    if (kont_backend_probe("auto", &info) && info.available) {
+        return (int)info.backend_id;
+    }
+    return (int)KONT_BACKEND_CPU;
 }
 
 uint32_t kont_os_thread_bucket(void) {
@@ -159,22 +155,3 @@ uint64_t kont_process_peak_rss_kb(void) {
     }
     return 0ULL;
 }
-
-#if !defined(KONT_ENABLE_METAL) || !defined(__APPLE__)
-int32_t kont_metal_available(void) { return 0; }
-const char *kont_metal_device_name(void) { return "unavailable"; }
-int32_t kont_metal_has_unified_memory(void) { return 0; }
-uint32_t kont_metal_working_set_mb(void) { return 0; }
-int32_t kont_metal_verify_0ulp_gemm_f32(uint32_t dim, uint32_t batch_size) { (void)dim; (void)batch_size; return 0; }
-int32_t kont_metal_verify_0ulp_gemm_f16(uint32_t dim, uint32_t batch_size) { (void)dim; (void)batch_size; return 0; }
-int32_t kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) { (void)dim; (void)batch_size; return 0; }
-int32_t kont_metal_verify_0ulp_rmsnorm_f32(uint32_t dim, uint32_t batch_size) { (void)dim; (void)batch_size; return 0; }
-uint64_t kont_metal_bench_bitset_152k(uint32_t batch_size, uint32_t iters) { (void)batch_size; (void)iters; return 0; }
-kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *a, uint32_t mb, uint32_t ms) { (void)m; (void)a; (void)mb; (void)ms; return NULL; }
-void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) { (void)mc; }
-int32_t kont_metal_ctx_zero_copy_arena(const kont_metal_ctx_t *mc) { (void)mc; return 0; }
-int32_t kont_metal_batch_exec(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc, int32_t det) { (void)mc; (void)bc; (void)det; return 0; }
-int32_t kont_metal_batch_exec_ex(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc, int32_t det, int32_t cl) { (void)mc; (void)bc; (void)det; (void)cl; return 0; }
-uint64_t kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mc, uint32_t idx) { (void)mc; (void)idx; return 0; }
-int32_t kont_metal_batch_logits_equal(const kont_metal_ctx_t *mc, uint32_t a, uint32_t b) { (void)mc; (void)a; (void)b; return 0; }
-#endif

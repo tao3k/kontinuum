@@ -33,12 +33,7 @@
     (string-append (number->string whole) "." pad frac-str)))
 
 (def (backend-name code)
-  (case code
-    ((0) "cpu-c11")
-    ((1) "cpu-accelerate-amx")
-    ((2) "metal")
-    ((3) "cuda-vmm")
-    (else "unknown")))
+  (c-kont-backend-name-of code))
 
 ;;; Suspension-transparent cleanup helper (does not fire on Fiber yield/perform).
 (def (with-finally cleanup thunk)
@@ -62,19 +57,19 @@
           (pull (fx+ i 1))))
       out)))
 
-;;; Execute one coalesced wave on either Apple Metal GPU or AMX CPU.
-(def (exec-wave! model mctx bctx seqs toks pos use-metal? det-gemm)
+;;; Execute one coalesced wave on either the accelerator engine or CPU AMX.
+(def (exec-wave! model engine bctx seqs toks pos use-accel? det-gemm)
   (let ((n (vector-length seqs)))
     (c-kont-batch-reset bctx)
     (let push ((i 0))
       (when (fx< i n)
         (c-kont-batch-push-unmasked bctx (vector-ref seqs i) pos (vector-ref toks i))
         (push (fx+ i 1))))
-    (if use-metal?
-      (let ((r (c-kont-metal-batch-exec mctx bctx det-gemm)))
-        (unless (fx= r n) (error "Metal batch exec failed" r n)))
+    (if use-accel?
+      (let ((r (c-kont-engine-batch-exec engine bctx det-gemm 1)))
+        (unless (fx= r n) (error "Engine batch exec failed" r n)))
       (let ((r (c-kont-batch-exec model bctx det-gemm)))
-        (unless (fx= r n) (error "AMX batch exec failed" r n))))
+        (unless (fx= r n) (error "CPU batch exec failed" r n))))
     (let ((out (make-vector n 0)))
       (let pull ((i 0))
         (when (fx< i n)
@@ -112,7 +107,7 @@
          (cacheline (max 32 (c-kont-hw-cacheline-bytes)))
          (l2-kb (max 256 (c-kont-hw-l2-cache-kb)))
          (vm-procs (##current-vm-processor-count))
-         (gpu-mb (c-kont-metal-working-set-mb)))
+         (gpu-mb (c-kont-backend-working-set-mb "auto")))
     `((p-cores . ,p-cores)
       (e-cores . ,e-cores)
       (total-cores . ,total-cores)

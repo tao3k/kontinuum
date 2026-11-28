@@ -5,7 +5,7 @@
  * FP32/FP16/BF16 loaders, `config.json` parser, and bit-exact roundtrip verifier.
  */
 
-#include "kontinuum_internal.h"
+#include "kont_internal.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -518,7 +518,7 @@ kont_model_t *kont_model_load_safetensors(const char *path,
     return m;
 }
 
-kont_model_t *kont_model_load_hf_dir(const char *model_dir, uint32_t tokens_per_block) {
+kont_model_t *kont_load_hf_dir_f16(const char *model_dir, uint32_t tokens_per_block) {
     if (!model_dir || tokens_per_block == 0) return NULL;
     uint32_t n_layers = 0, hidden_dim = 0, n_heads = 0, n_kv_heads = 0, ffn_dim = 0, vocab_size = 0, tie_emb = 0;
     float rms_eps = 1e-6f, rope_theta = 1000000.0f;
@@ -676,4 +676,42 @@ int32_t kont_verify_safetensors_roundtrip(const char *path) {
     kont_model_destroy(m1);
     kont_model_destroy(m2);
     return ok;
+}
+
+static int32_t safetensors_probe(const char *path) {
+    if (!path || path[0] == '\0') return 0;
+    size_t len = strlen(path);
+    if (len >= 12u && strcmp(path + len - 12u, ".safetensors") == 0) {
+        return access(path, R_OK) == 0 ? 100 : 0;
+    }
+    char probe_path[1024];
+    snprintf(probe_path, sizeof(probe_path), "%s/model.safetensors", path);
+    if (access(probe_path, R_OK) == 0) return 100;
+    snprintf(probe_path, sizeof(probe_path), "%s/model.safetensors.index.json", path);
+    if (access(probe_path, R_OK) == 0) return 100;
+    snprintf(probe_path, sizeof(probe_path), "%s/config.json", path);
+    if (access(probe_path, R_OK) == 0) return 50;
+    return 0;
+}
+
+static kont_model_t *safetensors_load_model(const char *path, const kont_model_load_opts_t *opts) {
+    if (!path || !opts) return NULL;
+    if (opts->target_dtype == KONT_DTYPE_Q4_0) {
+        return kont_load_hf_dir_q4(path, opts->tokens_per_block);
+    }
+    if (opts->target_dtype == KONT_DTYPE_F16 || opts->target_dtype == KONT_DTYPE_BF16) {
+        return kont_load_hf_dir_f16(path, opts->tokens_per_block);
+    }
+    return NULL;
+}
+
+static const kont_format_ops_t g_safetensors_format_ops = {
+    .kind       = KONT_FORMAT_SAFETENSORS,
+    .name       = "safetensors",
+    .probe      = safetensors_probe,
+    .load_model = safetensors_load_model
+};
+
+void kont_safetensors_format_register(void) {
+    kont_format_register(&g_safetensors_format_ops);
 }

@@ -5,7 +5,7 @@
  * quantizer, atomic binary `.bin` weight cache, and multi-shard HF Q4 loader.
  */
 
-#include "kontinuum_internal.h"
+#include "kont_internal.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -261,7 +261,7 @@ static void q4_cache_save(const kont_model_t *m, const char *cache_path) {
     else unlink(tmp_path);
 }
 
-kont_model_t *kont_model_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_block) {
+kont_model_t *kont_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_block) {
     if (!model_dir || tokens_per_block == 0) return NULL;
     uint32_t n_layers = 0, hidden_dim = 0, n_heads = 0, n_kv_heads = 0, ffn_dim = 0, vocab_size = 0, tie_emb = 0;
     float rms_eps = 1e-6f, rope_theta = 1000000.0f;

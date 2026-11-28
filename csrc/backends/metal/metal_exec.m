@@ -10,7 +10,7 @@
 
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
-#include "kontinuum_metal_internal.h"
+#include "metal_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +19,10 @@
 #include <stdatomic.h>
 #import <os/lock.h>
 
-static const kont_metal_ticket_t invalid_ticket = { .slot_id = -1 };
+static const kont_exec_ticket_t invalid_ticket = {
+    .backend_id = (int32_t)KONT_BACKEND_METAL,
+    .slot_id    = -1
+};
 static _Atomic uint64_t last_queue_instance;
 
 static uint64_t allocate_queue_instance(void) {
@@ -79,8 +82,8 @@ static int ensure_logits_capacity(id<MTLDevice> dev, kont_metal_ctx_t *mc, uint3
     return 1;
 }
 
-kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *arena,
-                                        uint32_t max_batch, uint32_t max_seq_len) {
+void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
+                                   uint32_t max_batch, uint32_t max_seq_len) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!rt->ready || !m || !arena || max_batch == 0 || max_seq_len == 0) return NULL;
     if (m->head_dim > 128u) return NULL;
@@ -125,7 +128,7 @@ kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *are
         }
         mc->layers = (kont_metal_layer_t *)calloc(m->n_layers, sizeof(kont_metal_layer_t));
         if (!mc->tok_embed || !mc->rms_final || !mc->lm_head || !mc->layers || !mc->dummy_bias) {
-            kont_metal_ctx_destroy(mc);
+            kont_metal_plugin_ctx_destroy(mc);
             return NULL;
         }
         for (uint32_t l = 0; l < m->n_layers; ++l) {
@@ -186,7 +189,7 @@ kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *are
                 !sl->buf_has_mask || !sl->buf_out_tokens || !sl->buf_sparse_counts ||
                 !sl->pinned_seqs ||
                 !ensure_slot_mask_capacity(rt->device, mc, sl, init_decode_cap)) {
-                kont_metal_ctx_destroy(mc);
+                kont_metal_plugin_ctx_destroy(mc);
                 return NULL;
             }
         }
@@ -205,7 +208,7 @@ kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *are
         mc->buf_attn_split_O  = [rt->device newBufferWithLength:(size_t)B * 8u * H * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_attn_split_MS = [rt->device newBufferWithLength:(size_t)B * 8u * m->n_heads * 2u * sizeof(float) options:MTLResourceStorageModeShared];
         if (!ensure_logits_capacity(rt->device, mc, init_decode_cap)) {
-            kont_metal_ctx_destroy(mc);
+            kont_metal_plugin_ctx_destroy(mc);
             return NULL;
         }
         return mc;
@@ -216,14 +219,15 @@ static void drain_all_inflight_slots(kont_metal_ctx_t *mc) {
     while (mc->retired_epoch < mc->submitted_epoch) {
         for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
             if (mc->slots[s].in_flight && mc->slots[s].fence.ticket.submit_epoch == mc->retired_epoch + 1) {
-                (void)kont_metal_batch_await_ticket(mc, mc->slots[s].fence.ticket, NULL);
+                (void)kont_metal_plugin_await_ticket(mc, mc->slots[s].fence.ticket, NULL);
                 break;
             }
         }
     }
 }
 
-void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) {
+void kont_metal_plugin_ctx_destroy(void *ctx) {
+    kont_metal_ctx_t *mc = (kont_metal_ctx_t *)ctx;
     if (!mc) return;
     @autoreleasepool {
         drain_all_inflight_slots(mc);
@@ -248,6 +252,7 @@ void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) {
             sl->buf_sparse_ids = nil; sl->buf_sparse_counts = nil;
             sl->cb = nil;
             sl->fence = nil;
+            sl->pinned_plan = NULL;
             free(sl->pinned_seqs);
             sl->pinned_seqs = NULL;
         }
@@ -259,11 +264,13 @@ void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) {
     }
 }
 
-int32_t kont_metal_ctx_zero_copy_arena(const kont_metal_ctx_t *mc) {
+int32_t kont_metal_plugin_zero_copy_arena(const void *ctx) {
+    const kont_metal_ctx_t *mc = (const kont_metal_ctx_t *)ctx;
     return mc ? mc->zero_copy_arena : 0;
 }
 
-int32_t kont_metal_ctx_inflight_slots(kont_metal_ctx_t *mc) {
+int32_t kont_metal_plugin_inflight_slots(void *ctx) {
+    kont_metal_ctx_t *mc = (kont_metal_ctx_t *)ctx;
     if (!mc) return 0;
     int32_t n = 0;
     os_unfair_lock_lock(&mc->owner_lock);
@@ -542,10 +549,10 @@ static int try_prepare_sparse_lm_head(const kont_metal_ctx_t *mc,
     return 1;
 }
 
-static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc,
-                                      int32_t deterministic_gemm, int32_t compute_logits) {
+static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *plan, kont_batch_ctx_t *bc,
+                                        int32_t deterministic_gemm, int32_t compute_logits) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
-    if (!rt->ready || !bc || bc->cur_batch == 0 || mc->submitted_epoch == UINT64_MAX) return invalid_ticket;
+    if (!rt->ready || !plan || !bc || bc->cur_batch == 0 || mc->submitted_epoch == UINT64_MAX) return invalid_ticket;
     const kont_model_t *m = mc->model;
     const uint32_t B  = bc->cur_batch;
     const uint32_t H  = m->hidden_dim;
@@ -576,7 +583,9 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
         uint32_t *has_mask   = (uint32_t *)slot->buf_has_mask.contents;
         uint64_t *mask_words = (uint64_t *)slot->buf_mask_words.contents;
 
-        const kont_metal_ticket_t ticket = { mc->queue_instance, slot_id, mc->submitted_epoch + 1 };
+        const kont_exec_ticket_t ticket = {
+            (int32_t)KONT_BACKEND_METAL, slot_id, mc->queue_instance, mc->submitted_epoch + 1, plan->plan_id
+        };
         KontMetalFence *fence = [[KontMetalFence alloc] initWithTicket:ticket];
         id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
         if (!fence || !cb) return invalid_ticket;
@@ -824,6 +833,8 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
         }
         flush_enc(&active_enc);
 
+        kont_exec_plan_retain(plan);
+        slot->pinned_plan = plan;
         slot->cb = cb;
         slot->fence = fence;
         mc->submitted_epoch = ticket.submit_epoch;
@@ -839,17 +850,20 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
     }
 }
 
-kont_metal_ticket_t kont_metal_batch_submit_ticket(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc,
-                                                  int32_t deterministic_gemm, int32_t compute_logits) {
-    if (!mc) return invalid_ticket;
+kont_exec_ticket_t kont_metal_plugin_submit_ticket(void *ctx, kont_exec_plan_t *plan, kont_batch_ctx_t *bc,
+                                                   int32_t deterministic_gemm, int32_t compute_logits) {
+    kont_metal_ctx_t *mc = (kont_metal_ctx_t *)ctx;
+    if (!mc || !plan) return invalid_ticket;
     os_unfair_lock_lock(&mc->owner_lock);
-    kont_metal_ticket_t ticket = submit_locked(mc, bc, deterministic_gemm, compute_logits);
+    kont_exec_ticket_t ticket = submit_locked(mc, plan, bc, deterministic_gemm, compute_logits);
     os_unfair_lock_unlock(&mc->owner_lock);
     return ticket;
 }
 
-int32_t kont_metal_batch_await_ticket(kont_metal_ctx_t *mc, kont_metal_ticket_t ticket, kont_batch_ctx_t *bc) {
-    if (!mc || ticket.queue_instance != mc->queue_instance ||
+int32_t kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kont_batch_ctx_t *bc) {
+    kont_metal_ctx_t *mc = (kont_metal_ctx_t *)ctx;
+    if (!mc || ticket.backend_id != (int32_t)KONT_BACKEND_METAL ||
+        ticket.queue_instance != mc->queue_instance ||
         ticket.slot_id < 0 || (uint32_t)ticket.slot_id >= KONT_METAL_SLOTS) return 0;
     os_unfair_lock_lock(&mc->owner_lock);
     kont_metal_cmd_slot_t *slot = &mc->slots[ticket.slot_id];
@@ -878,7 +892,7 @@ int32_t kont_metal_batch_await_ticket(kont_metal_ctx_t *mc, kont_metal_ticket_t 
                 memset(bc->out_tokens, 0, (size_t)ran * sizeof(int32_t));
             }
         }
-        /* Deferred COW KV slab reclamation (`invZeroLeakAfterFenceDrain`). */
+        /* Deferred COW KV slab & refcounted plan reclamation (Lean Thm 8 & 16). */
         for (uint32_t j = 0u; j < slot->pinned_count; ++j) {
             if (slot->pinned_seqs[j]) {
                 kont_seq_release_all(slot->pinned_seqs[j]);
@@ -886,27 +900,21 @@ int32_t kont_metal_batch_await_ticket(kont_metal_ctx_t *mc, kont_metal_ticket_t 
             }
         }
         slot->pinned_count = 0u;
+        kont_exec_plan_t *rel_plan = slot->pinned_plan;
+        slot->pinned_plan = NULL;
         slot->cb = nil;
         mc->retired_epoch = ticket.submit_epoch;
         slot->fence = nil;
         slot->retiring = 0;
         slot->in_flight = 0;
         os_unfair_lock_unlock(&mc->owner_lock);
+        if (rel_plan) kont_exec_plan_release(rel_plan);
         return ran;
     }
 }
 
-int32_t kont_metal_batch_exec(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc, int32_t deterministic_gemm) {
-    return kont_metal_batch_exec_ex(mc, bc, deterministic_gemm, 1);
-}
-
-int32_t kont_metal_batch_exec_ex(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc,
-                                 int32_t deterministic_gemm, int32_t compute_logits) {
-    kont_metal_ticket_t ticket = kont_metal_batch_submit_ticket(mc, bc, deterministic_gemm, compute_logits);
-    return kont_metal_batch_await_ticket(mc, ticket, bc);
-}
-
-uint64_t kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mc, uint32_t batch_idx) {
+uint64_t kont_metal_plugin_logits_fnv64(const void *ctx, uint32_t batch_idx) {
+    const kont_metal_ctx_t *mc = (const kont_metal_ctx_t *)ctx;
     if (!mc || !mc->model || batch_idx >= mc->logits_cap || !mc->buf_logits) return 0ULL;
     const uint32_t V = mc->model->vocab_size;
     const uint32_t *words = (const uint32_t *)mc->buf_logits.contents + (size_t)batch_idx * V;
@@ -918,7 +926,8 @@ uint64_t kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mc, uint32_t batc
     return h;
 }
 
-int32_t kont_metal_batch_logits_equal(const kont_metal_ctx_t *mc, uint32_t idx_a, uint32_t idx_b) {
+int32_t kont_metal_plugin_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx_b) {
+    const kont_metal_ctx_t *mc = (const kont_metal_ctx_t *)ctx;
     if (!mc || !mc->model || idx_a >= mc->logits_cap || idx_b >= mc->logits_cap || !mc->buf_logits) return 0;
     const uint32_t V = mc->model->vocab_size;
     const float *base = (const float *)mc->buf_logits.contents;

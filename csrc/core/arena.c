@@ -6,7 +6,7 @@
  * arbitrary-size (128k-256k) XGrammar-aligned vocab bitset masking.
  */
 
-#include "kontinuum_internal.h"
+#include "kont_internal.h"
 
 #include <float.h>
 #include <math.h>

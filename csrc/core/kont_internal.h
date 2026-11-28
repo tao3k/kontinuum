@@ -1,25 +1,25 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Internal struct definitions and cross-module helpers shared across Kontinuum's
- * modular C11 substrate (`kontinuum_topology.c`, `kontinuum_arena.c`,
- * `kontinuum_scheduler.c`, `kontinuum_transformer.c`, `kontinuum_safetensors.c`,
- * `kontinuum_q4_loader.c`), Metal GPU backend (`csrc/metal/`), and BPE tokenizer.
+ * Internal structs and cross-module helpers shared across Kontinuum's
+ * modular C11 core (`csrc/core/`), weight formats (`csrc/formats/`),
+ * tokenizers (`csrc/tokenizers/`), and pluggable backends (`csrc/backends/`).
  */
 
-#ifndef KONTINUUM_INTERNAL_H
-#define KONTINUUM_INTERNAL_H
+#ifndef KONT_INTERNAL_H
+#define KONT_INTERNAL_H
 
-#include "kontinuum_substrate.h"
+#include "kont_abi.h"
+
 #include <stdatomic.h>
 
-#define KONT_CACHELINE 64
+#define KONT_CACHELINE  64
 #define KONT_MAX_SHARDS 32
 
 /* 16-byte-aligned split-SoA Q4_0 matrix layout (4.5 bits/weight, group_size=32):
  *   [0 .. qs_bytes-1]:      N * (K / 2) bytes of packed 4-bit nibbles (16B per 32-weight block)
  *   [qs_bytes .. total-1]:  N * (K / 32) IEEE-754 FP16 scales (2B per 32-weight block)
- * `K` must be a multiple of 32. Guarantees 128-bit `uint4` coalesced GPU loads with zero unaligned access. */
+ * `K` must be a multiple of 32 for 128-bit coalesced GPU loads. */
 static inline size_t kont_q4_qs_bytes(uint32_t N, uint32_t K) {
     size_t raw = (size_t)N * ((size_t)K / 2u);
     return (raw + 15u) & ~(size_t)15u;
@@ -62,13 +62,12 @@ struct kont_bitset {
 };
 
 typedef struct {
-    /* 1D RMSNorm weights & optional QKV biases (always FP32 for precision) */
     float *rms_att;
     float *rms_ffn;
     float *bq;
     float *bk;
     float *bv;
-    /* 2D projections when weight_dtype == 0 (F32) */
+    /* 2D projections when weight_dtype == KONT_DTYPE_F32 */
     float *wq;
     float *wk;
     float *wv;
@@ -76,7 +75,7 @@ typedef struct {
     float *w_gate;
     float *w_up;
     float *w_down;
-    /* 2D projections when weight_dtype == 1 (packed IEEE-754 F16) */
+    /* 2D projections when weight_dtype == KONT_DTYPE_F16 */
     uint16_t *wq_f16;
     uint16_t *wk_f16;
     uint16_t *wv_f16;
@@ -84,7 +83,7 @@ typedef struct {
     uint16_t *w_gate_f16;
     uint16_t *w_up_f16;
     uint16_t *w_down_f16;
-    /* 2D projections when weight_dtype == 2 (16B-aligned split-SoA Q4_0, group_size=32) */
+    /* 2D projections when weight_dtype == KONT_DTYPE_Q4_0 */
     uint8_t *wq_q4;
     uint8_t *wk_q4;
     uint8_t *wv_q4;
@@ -104,12 +103,13 @@ struct kont_model {
     uint32_t ffn_dim;
     uint32_t vocab_size;
     uint32_t tokens_per_block;
-    uint32_t weight_dtype;        /* 0 = F32, 1 = F16, 2 = Q4_0 */
-    uint32_t tie_word_embeddings; /* 1 => lm_head aliases tok_embed */
-    uint32_t has_qkv_bias;        /* 1 => layers[l].bq/bk/bv populated */
-    uint32_t rope_neox;           /* 0 = interleaved, 1 = NeoX half-split (Qwen2/Llama) */
-    float    rms_eps;             /* default 1e-5f; Qwen2.5 = 1e-6f */
-    float    rope_theta;          /* default 10000.0f; Qwen2.5 = 1000000.0f */
+    uint32_t weight_dtype;        /* kont_dtype_t: F32=0, F16=1, Q4_0=2, ... */
+    uint32_t state_kind;          /* kont_state_kind_t: PagedKV=0, MLA=1, SSM=2 */
+    uint32_t tie_word_embeddings;
+    uint32_t has_qkv_bias;
+    uint32_t rope_neox;
+    float    rms_eps;
+    float    rope_theta;
     float    *tok_embed;
     float    *rms_final;
     float    *lm_head;
@@ -195,5 +195,22 @@ int  kont_hf_shards_find(const kont_hf_shards_t *hs, const char *tname,
 int  kont_load_tensor_f32_from_mmap(float *dst, size_t count, const uint8_t *data_base,
                                     size_t data_size, const char *dtype,
                                     size_t off_start, size_t off_end);
+kont_model_t *kont_load_hf_dir_f16(const char *model_dir, uint32_t tokens_per_block);
+kont_model_t *kont_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_block);
 
-#endif /* KONTINUUM_INTERNAL_H */
+/* Refcounted execution plan helpers shared by core registry and backend plugins. */
+void     kont_exec_plan_retain(kont_exec_plan_t *plan);
+void     kont_exec_plan_release(kont_exec_plan_t *plan);
+uint32_t kont_exec_plan_refcount(const kont_exec_plan_t *plan);
+
+/* Built-in plugin initializers invoked once by `csrc/core/registry.c`. */
+void kont_safetensors_format_register(void);
+void kont_cpu_backend_register(void);
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+void kont_metal_backend_register(void);
+#endif
+#if defined(KONT_ENABLE_CUDA)
+void kont_cuda_backend_register(void);
+#endif
+
+#endif /* KONT_INTERNAL_H */

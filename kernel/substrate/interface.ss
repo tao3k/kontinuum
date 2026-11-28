@@ -45,7 +45,7 @@
           ring-current-epoch: impl.ring-current-epoch
           verify-batch-invariance?: impl.verify-batch-invariance?
           verify-batch-gemm-invariance?: impl.verify-batch-gemm-invariance?
-          verify-metal-0ulp-f16?: impl.verify-metal-0ulp-f16?
+          verify-0ulp-gemm-f16?: impl.verify-0ulp-gemm-f16?
           verify-safetensors-roundtrip?: impl.verify-safetensors-roundtrip?
           model-create: impl.model-create
           model-destroy!: impl.model-destroy!

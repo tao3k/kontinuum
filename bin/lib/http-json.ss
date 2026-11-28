@@ -45,13 +45,7 @@
 
 (def (encode-to-vector (tok : :foreign) (text : :string))
   => :vector
-  (let* ((n (c-kont-tok-encode-buf-len tok text))
-         (v (make-vector n 0)))
-    (let loop ((i 0 :- :fixnum))
-      (when (fx< i n)
-        (vector-set! v i (c-kont-tok-encode-buf-at tok i))
-        (loop (fx+ i 1))))
-    (:- v :vector)))
+  (:- (c-kont-tok-encode-vector tok text) :vector))
 
 (def (decode-token-list (tok : :foreign) (ids : :list))
   => :string

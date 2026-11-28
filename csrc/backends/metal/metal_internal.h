@@ -2,11 +2,11 @@
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
  * Internal Objective-C/Metal runtime structs and host/GPU parameter layouts
- * shared between `kontinuum_metal_runtime.m` and `kontinuum_metal_exec.m`.
+ * shared between `metal_runtime.m` and `metal_exec.m` (`KONT_BACKEND_METAL`).
  */
 
-#ifndef KONTINUUM_METAL_INTERNAL_H
-#define KONTINUUM_METAL_INTERNAL_H
+#ifndef KONT_METAL_INTERNAL_H
+#define KONT_METAL_INTERNAL_H
 
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
@@ -16,7 +16,7 @@
 #import <dispatch/dispatch.h>
 #import <os/lock.h>
 
-#include "kontinuum_internal.h"
+#include "kont_internal.h"
 
 typedef struct {
     id<MTLDevice>               device;
@@ -81,9 +81,9 @@ typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t K; uint32_t max_
 /* Retained independently by the slot and completion block so delayed delivery
  * never dereferences reusable slot storage. */
 @interface KontMetalFence : NSObject
-@property(nonatomic, readonly) kont_metal_ticket_t ticket;
+@property(nonatomic, readonly) kont_exec_ticket_t ticket;
 @property(nonatomic, readonly, strong) dispatch_semaphore_t done;
-- (instancetype)initWithTicket:(kont_metal_ticket_t)ticket;
+- (instancetype)initWithTicket:(kont_exec_ticket_t)ticket;
 @end
 
 typedef struct {
@@ -108,7 +108,8 @@ typedef struct {
     MPSMatrixMultiplication *mm;
 } kont_mps_cache_entry_t;
 
-/* Double-buffered per-slot host->GPU command metadata & deferred COW slab pins. */
+/* Double-buffered per-slot host->GPU command metadata, deferred COW slab pins,
+ * and refcounted execution plan pin (Lean Theorem 16 & Quint Spec #5). */
 typedef struct {
     id<MTLBuffer>        buf_in_tokens;
     id<MTLBuffer>        buf_positions;
@@ -121,6 +122,7 @@ typedef struct {
     uint32_t             mask_cap;
     KontMetalFence      *fence;
     id<MTLCommandBuffer> cb;
+    kont_exec_plan_t    *pinned_plan;
     kont_seq_t         **pinned_seqs;
     uint32_t             pinned_count;
     int32_t              batch_len;
@@ -129,7 +131,7 @@ typedef struct {
     int32_t              retiring;
 } kont_metal_cmd_slot_t;
 
-struct kont_metal_ctx {
+typedef struct kont_metal_ctx {
     const kont_model_t *model;
     kont_arena_t       *arena;
     uint32_t            max_batch;
@@ -152,14 +154,12 @@ struct kont_metal_ctx {
     kont_mps_cache_entry_t mps_cache[KONT_MPS_CACHE_CAP];
     uint32_t               mps_cache_len;
 
-    /* Quint-verified double-buffered command slots & FIFO epoch retirement. */
     kont_metal_cmd_slot_t  slots[KONT_METAL_SLOTS];
     os_unfair_lock         owner_lock;
     uint64_t               queue_instance;
     uint64_t               submitted_epoch;
     uint64_t               retired_epoch;
 
-    /* Shared device scratch buffers (hazard-tracked serially by MTLCommandQueue). */
     id<MTLBuffer>       buf_X;
     id<MTLBuffer>       buf_XB;
     id<MTLBuffer>       buf_XB2;
@@ -172,9 +172,21 @@ struct kont_metal_ctx {
     id<MTLBuffer>       buf_attn_split_O;
     id<MTLBuffer>       buf_attn_split_MS;
     id<MTLBuffer>       buf_logits;
-};
+} kont_metal_ctx_t;
 
 kont_metal_runtime_t *kont_metal_rt_get(void);
 
+/* Internal Metal backend plugin entry points wired by `metal_runtime.m`. */
+void              *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
+                                                uint32_t max_batch, uint32_t max_seq_len);
+void               kont_metal_plugin_ctx_destroy(void *ctx);
+int32_t            kont_metal_plugin_zero_copy_arena(const void *ctx);
+kont_exec_ticket_t kont_metal_plugin_submit_ticket(void *ctx, kont_exec_plan_t *plan, kont_batch_ctx_t *bc,
+                                                   int32_t deterministic_gemm, int32_t compute_logits);
+int32_t            kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kont_batch_ctx_t *bc);
+int32_t            kont_metal_plugin_inflight_slots(void *ctx);
+uint64_t           kont_metal_plugin_logits_fnv64(const void *ctx, uint32_t batch_idx);
+int32_t            kont_metal_plugin_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx_b);
+
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
-#endif /* KONTINUUM_METAL_INTERNAL_H */
+#endif /* KONT_METAL_INTERNAL_H */

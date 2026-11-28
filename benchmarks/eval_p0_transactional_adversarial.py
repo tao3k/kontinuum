@@ -37,7 +37,7 @@ import urllib.request
 PORT = int(os.environ.get("KONTINUUM_TEST_PORT", "18189"))
 BASE = f"http://127.0.0.1:{PORT}"
 MODEL_DIR = os.environ.get("KONTINUUM_MODEL_DIR", ".cache/models/Qwen2.5-3B-Instruct")
-QUANT = os.environ.get("KONTINUUM_QUANT", "q4")
+DTYPE = os.environ.get("KONTINUUM_DTYPE", "q4_0")
 SERVE_BIN = os.environ.get("KONTINUUM_SERVE_BIN", ".gerbil/bin/kontinuum-serve")
 WORKERS = os.environ.get("KONTINUUM_WORKERS", "8")
 
@@ -193,14 +193,16 @@ def main():
         {
             "KONTINUUM_PORT": str(PORT),
             "KONTINUUM_MODEL_DIR": MODEL_DIR,
-            "KONTINUUM_QUANT": QUANT,
+            "KONTINUUM_BACKEND": os.environ.get("KONTINUUM_BACKEND", "auto"),
+            "KONTINUUM_FORMAT": os.environ.get("KONTINUUM_FORMAT", "auto"),
+            "KONTINUUM_DTYPE": DTYPE,
             "KONTINUUM_MAX_BATCH": "16",
             "KONTINUUM_ARENA_BLOCKS": "1024",
             "KONTINUUM_PREFILL_CHUNK": "64",
         }
     )
 
-    print(f"[P0-ADV] Launching {SERVE_BIN} on port {PORT} ({MODEL_DIR}, {QUANT})...")
+    print(f"[P0-ADV] Launching {SERVE_BIN} on port {PORT} ({MODEL_DIR}, {DTYPE})...")
     proc = subprocess.Popen(
         [SERVE_BIN, f"-:p{WORKERS},max-heap=2G"],
         env=env,

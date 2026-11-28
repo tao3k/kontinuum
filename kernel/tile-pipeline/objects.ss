@@ -215,27 +215,27 @@
                 base-us uni-us speedup-x100 total-toks mask-ok? (= live-after 0)))))))))
 
 ;;; Live AppleMetalTarget. execution over zero-copy Unified-Memory C11 COW KV slabs
-;;; verifying both fast MPS GEMM (`det=0`) and 0-ULP fixed-K-tile GPU GEMM (`det=1`).
+;;; through the unified `kont_engine_*` ABI verifying fast (`det=0`) & 0-ULP (`det=1`).
 (def (run-metal-tile-pipeline-execution (batch-size : :fixnum := 32) (decode-steps : :fixnum := 4))
   => metal-tile-execution-report
-  (if (not (= (c-kont-metal-available) 1))
+  (if (not (= (c-kont-backend-available "metal") 1))
     (make-metal-tile-execution-report #f "unavailable" #f #f #f 0 0 0 #t #t)
     (let* ((vocab-size 1024)
            (prefix-len 8)
-           (rms-ok? (= (c-kont-metal-verify-0ulp-rmsnorm-f32 512 32) 1))
-           (gemm-ok? (= (c-kont-metal-verify-0ulp-gemm-f32 256 32) 1))
+           (rms-ok? (= (c-kont-backend-verify-0ulp "metal" 1 0 512 32) 1))
+           (gemm-ok? (= (c-kont-backend-verify-0ulp "metal" 3 0 256 32) 1))
            (model (c-kont-model-create 4 256 4 2 768 vocab-size 8 2026))
            (arena (c-kont-arena-create (+ (* batch-size 4) 32) (c-kont-model-kv-block-bytes model)))
-           (mctx (c-kont-metal-ctx-create model arena batch-size 64))
+           (eng (c-kont-engine-create "metal" model arena batch-size 64))
            (bctx (c-kont-batch-ctx-create model batch-size 64))
-           (zc? (= (c-kont-metal-ctx-zero-copy-arena mctx) 1))
+           (zc? (= (c-kont-engine-zero-copy-arena eng) 1))
            (root (c-kont-seq-create arena 16)))
-      ;; Prefill shared COW prefix directly on Metal GPU
+      ;; Prefill shared COW prefix directly on Metal GPU via unified engine ABI
       (let pfill ((p 0) (tok 1))
         (when (< p prefix-len)
           (c-kont-batch-reset bctx)
           (c-kont-batch-push-unmasked bctx root p tok)
-          (c-kont-metal-batch-exec mctx bctx 1)
+          (c-kont-engine-batch-exec eng bctx 1 1)
           (pfill (+ p 1) (c-kont-batch-result-token bctx 0))))
       (let ((run-gpu
              (lambda (det)
@@ -262,7 +262,7 @@
                          (c-kont-batch-push bctx (vector-ref seqs b) (+ prefix-len s)
                                             (vector-ref toks b) (vector-ref masks b))
                          (push (+ b 1))))
-                     (c-kont-metal-batch-exec mctx bctx det)
+                     (c-kont-engine-batch-exec eng bctx det 1)
                      (let pull ((b 0))
                        (when (< b batch-size)
                          (let ((nt (c-kont-batch-result-token bctx b))
@@ -283,8 +283,8 @@
                      ((det-us  _det-toks det-mask?)  (run-gpu 1)))
           (c-kont-seq-release-all root)
           (let ((live-after (c-kont-arena-live-blocks arena))
-                (dev-name (c-kont-metal-device-name)))
-            (c-kont-metal-ctx-destroy mctx)
+                (dev-name (c-kont-engine-device-name eng)))
+            (c-kont-engine-destroy eng)
             (c-kont-batch-ctx-destroy bctx)
             (c-kont-arena-destroy arena)
             (c-kont-model-destroy model)

@@ -7,7 +7,7 @@
 
 * Status & Architectural Objective
 
-- *Status*: *Accepted & Frozen (Step 0 Baseline)*
+- *Status*: *Accepted & In Rollout (Step 0 + Step A Complete; Step B Next)*
 - *Supersedes / Extends*: Extends [[file:adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]] (zero Rust/Python sidecar),
   [[file:adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR-0003]] (unified Scheme Tile IR), and
   [[file:adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]] (dual-layer v0.19 Typed MOP + POO), establishing the complete
