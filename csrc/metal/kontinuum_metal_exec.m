@@ -76,6 +76,8 @@ struct kont_metal_ctx {
     id<MTLBuffer>       buf_HB;
     id<MTLBuffer>       buf_HB2;
     id<MTLBuffer>       buf_A_f16;
+    id<MTLBuffer>       buf_attn_split_O;
+    id<MTLBuffer>       buf_attn_split_MS;
     id<MTLBuffer>       buf_logits;
 };
 
@@ -211,6 +213,8 @@ kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *are
         mc->buf_HB     = [rt->device newBufferWithLength:(size_t)B * F     * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_HB2    = [rt->device newBufferWithLength:(size_t)B * F     * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_A_f16  = [rt->device newBufferWithLength:(size_t)B * max_k * sizeof(uint16_t) options:MTLResourceStorageModeShared];
+        mc->buf_attn_split_O  = [rt->device newBufferWithLength:(size_t)B * 8u * H * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_attn_split_MS = [rt->device newBufferWithLength:(size_t)B * 8u * m->n_heads * 2u * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_logits = [rt->device newBufferWithLength:(size_t)B * V     * sizeof(float) options:MTLResourceStorageModeShared];
         return mc;
     }
@@ -237,7 +241,8 @@ void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) {
         mc->buf_has_mask = nil; mc->buf_mask_words = nil; mc->buf_out_tokens = nil;
         mc->buf_X = nil; mc->buf_XB = nil; mc->buf_XB2 = nil;
         mc->buf_Q = nil; mc->buf_K = nil; mc->buf_V = nil;
-        mc->buf_HB = nil; mc->buf_HB2 = nil; mc->buf_A_f16 = nil; mc->buf_logits = nil;
+        mc->buf_HB = nil; mc->buf_HB2 = nil; mc->buf_A_f16 = nil;
+        mc->buf_attn_split_O = nil; mc->buf_attn_split_MS = nil; mc->buf_logits = nil;
         free(mc);
     }
 }
@@ -312,6 +317,10 @@ static void encode_gemm(kont_metal_runtime_t *rt,
         } else if (B > 8u) {
             [enc setComputePipelineState:rt->pso_gemm_q4_16x64];
             [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, (B + 15u) / 16u, 1)
+                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        } else if (N <= 2048u) {
+            [enc setComputePipelineState:rt->pso_gemm_q4_8x32];
+            [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + 7u) / 8u, 1)
                 threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         } else {
             [enc setComputePipelineState:rt->pso_gemm_q4_8x64];
@@ -514,15 +523,40 @@ int32_t kont_metal_batch_exec_ex(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc,
                 [enc setBuffer:ml->bv             offset:0 atIndex:9];
                 [enc dispatchThreads:MTLSizeMake(H / 2u, B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
 
-                [enc setComputePipelineState:(use_f16_kv ? rt->pso_paged_gqa_f16 : rt->pso_paged_gqa)];
-                [enc setBuffer:mc->buf_Q          offset:0 atIndex:0];
-                [enc setBuffer:mc->slab_buf       offset:0 atIndex:1];
-                [enc setBuffer:mc->buf_page_table offset:0 atIndex:2];
-                [enc setBuffer:mc->buf_positions  offset:0 atIndex:3];
-                [enc setBuffer:mc->buf_XB         offset:0 atIndex:4];
-                [enc setBytes:&rp length:sizeof(rp) atIndex:5];
-                [enc dispatchThreadgroups:MTLSizeMake(m->n_heads, B, 1)
-                    threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                const uint32_t kv_mul = m->n_heads / m->n_kv_heads;
+                if (use_f16_kv && m->tokens_per_block == 16u && kv_mul <= 8u &&
+                    (m->head_dim == 128u || m->head_dim == 64u)) {
+                    [enc setComputePipelineState:(m->head_dim == 128u
+                                                  ? rt->pso_flash_gqa_f16_s8_d128
+                                                  : rt->pso_flash_gqa_f16_s8_d64)];
+                    [enc setBuffer:mc->buf_Q             offset:0 atIndex:0];
+                    [enc setBuffer:mc->slab_buf          offset:0 atIndex:1];
+                    [enc setBuffer:mc->buf_page_table    offset:0 atIndex:2];
+                    [enc setBuffer:mc->buf_positions     offset:0 atIndex:3];
+                    [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:4];
+                    [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:5];
+                    [enc setBytes:&rp length:sizeof(rp) atIndex:6];
+                    [enc dispatchThreadgroups:MTLSizeMake(m->n_kv_heads, (B + 7u) / 8u, 8)
+                        threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+
+                    [enc setComputePipelineState:rt->pso_flash_gqa_f16_s8_merge];
+                    [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
+                    [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
+                    [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
+                    [enc setBytes:&rp length:sizeof(rp) atIndex:3];
+                    [enc dispatchThreadgroups:MTLSizeMake(m->n_heads, B, 1)
+                        threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                } else {
+                    [enc setComputePipelineState:(use_f16_kv ? rt->pso_paged_gqa_f16 : rt->pso_paged_gqa)];
+                    [enc setBuffer:mc->buf_Q          offset:0 atIndex:0];
+                    [enc setBuffer:mc->slab_buf       offset:0 atIndex:1];
+                    [enc setBuffer:mc->buf_page_table offset:0 atIndex:2];
+                    [enc setBuffer:mc->buf_positions  offset:0 atIndex:3];
+                    [enc setBuffer:mc->buf_XB         offset:0 atIndex:4];
+                    [enc setBytes:&rp length:sizeof(rp) atIndex:5];
+                    [enc dispatchThreadgroups:MTLSizeMake(m->n_heads, B, 1)
+                        threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                }
             }
 
             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wo, mc->buf_XB2, B, H, H, deterministic_gemm);

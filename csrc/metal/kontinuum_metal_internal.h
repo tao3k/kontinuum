@@ -27,6 +27,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
+    id<MTLComputePipelineState> pso_gemm_q4_8x32;
     id<MTLComputePipelineState> pso_gemm_q4_8x64;
     id<MTLComputePipelineState> pso_gemm_q4_16x64;
     id<MTLComputePipelineState> pso_gemm_q4_32x64;
@@ -35,6 +36,9 @@ typedef struct {
     id<MTLComputePipelineState> pso_rope_scatter_f16;
     id<MTLComputePipelineState> pso_paged_gqa;
     id<MTLComputePipelineState> pso_paged_gqa_f16;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s8_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s8_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s8_merge;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
     id<MTLComputePipelineState> pso_bitset_argmax;
