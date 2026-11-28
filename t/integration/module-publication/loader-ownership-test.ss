@@ -19,8 +19,8 @@
     (test-case "admit-module-test-layout! enforces every local Loader owner across all mounts and rejects flat t/ suites"
       (def published (admit-kontinuum-test-layout!))
       (check (pair? published) => #t)
-      ;; All 11 local Yuanxu owners across Profiles, Runtime, Compiler, Kernel, Scenarios, Proofs.Quint
-      (check (>= (length published) 11) => #t)
+      ;; All 17 local Yuanxu owners across Profiles, Runtime, Compiler, Kernel, Scenarios, Proofs.Quint
+      (check (>= (length published) 17) => #t)
       ;; Zero stray *-test.ss files directly under t/
       (check (filter (lambda (name) (string-suffix? "-test.ss" name))
                      (directory-files tests-root))
@@ -31,15 +31,21 @@
       (def owners
         '(tao3k/kontinuum/profiles/inference-profiles/interface
           tao3k/kontinuum/runtime/continuation/interface
+          tao3k/kontinuum/runtime/fiber-scheduler/interface
+          tao3k/kontinuum/runtime/batch-coalescer/interface
           tao3k/kontinuum/runtime/recurrent-state/interface
           tao3k/kontinuum/runtime/inference-engine/interface
           tao3k/kontinuum/compiler/contract-decoder/interface
           tao3k/kontinuum/compiler/ascent-scheduler/interface
+          tao3k/kontinuum/compiler/graph-ir/interface
+          tao3k/kontinuum/compiler/extension-registry/interface
           tao3k/kontinuum/kernel/tile-schedule/interface
+          tao3k/kontinuum/kernel/tile-pipeline/interface
           tao3k/kontinuum/kernel/ring-buffer/interface
           tao3k/kontinuum/kernel/native-substrate/interface
           tao3k/kontinuum/scenarios/mvp-phase0/interface
-          tao3k/kontinuum/dev/proofs/quint/continuation-kv-lifecycle/interface))
+          tao3k/kontinuum/dev/proofs/quint/continuation-kv-lifecycle/interface
+          tao3k/kontinuum/dev/proofs/quint/tile-task-effect-safety/interface))
       (def selected (.call qualification .select owners))
-      (check (= (length (.get selected spec)) 11) => #t)
+      (check (= (length (.get selected spec)) 17) => #t)
       ((.get selected admit-current)))))

@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 // Bounded Quint model of Kontinuum's Continuation <-> COW KV Block Lifecycle
-// extended with Multi-Node Prefix-Affine Spillover Migration (Phase 0.5).
+// extended with Multi-Node Prefix-Affine Spillover Migration (Phase 0.5) and
+// Structured Fiber Nursery Cooperative Cancellation (Phase 1B).
 // Verifies concurrency safety across Fork, Append, Suspend/Offload, Prefetch,
-// Cross-Node Migration, Resume, and Backtrack/Reclaim transitions.
+// Cross-Node Migration, Resume, Prune, and Nursery Batch Cancellation.
 module continuation_kv_lifecycle {
   type ContId = int
   type BlockId = int
@@ -63,7 +64,7 @@ module continuation_kv_lifecycle {
     blockNode' = blockNode.set(bid, contNode.get(cid)),
   }
 
-  // Suspend a ready continuation for an external tool call.
+  // Suspend a ready continuation for an external tool call (Fiber <-> Actor RPC).
   action suspendCont(cid: ContId): bool = all {
     contStatus.get(cid) == "ready",
     contStatus' = contStatus.set(cid, "suspended"),
@@ -129,7 +130,7 @@ module continuation_kv_lifecycle {
     blockNode' = blockNode,
   }
 
-  // Backtrack / prune a continuation and release all its block references.
+  // Backtrack / prune a single continuation and release all its block references.
   action pruneCont(cid: ContId): bool = all {
     contStatus.get(cid) != "pruned",
     val released = contBlocks.get(cid)
@@ -139,6 +140,23 @@ module continuation_kv_lifecycle {
       contNode' = contNode,
       blockRefcount' = BLOCK_IDS.mapBy(b =>
         if (released.contains(b)) blockRefcount.get(b) - 1 else blockRefcount.get(b)),
+      blockTier' = blockTier,
+      blockNode' = blockNode,
+    }
+  }
+
+  // Structured Fiber Nursery Cooperative Cancellation (Phase 1B):
+  // Cancels a subset of sibling continuations belonging to a failing or aborted
+  // nursery scope on a given node, deterministically reclaiming all their KV refs.
+  action cancelNurseryOnNode(nid: NodeId): bool = all {
+    val victims = CONT_IDS.filter(c => contStatus.get(c) != "pruned" and contNode.get(c) == nid)
+    all {
+      victims.size() > 0,
+      contStatus' = CONT_IDS.mapBy(c => if (victims.contains(c)) "pruned" else contStatus.get(c)),
+      contBlocks' = CONT_IDS.mapBy(c => if (victims.contains(c)) Set() else contBlocks.get(c)),
+      contNode' = contNode,
+      blockRefcount' = BLOCK_IDS.mapBy(b =>
+        blockRefcount.get(b) - victims.filter(c => contBlocks.get(c).contains(b)).size()),
       blockTier' = blockTier,
       blockNode' = blockNode,
     }
@@ -164,6 +182,8 @@ module continuation_kv_lifecycle {
     resumeCont(c),
     nondet c = CONT_IDS.oneOf()
     pruneCont(c),
+    nondet n = NODE_IDS.oneOf()
+    cancelNurseryOnNode(n),
   }
 
   // Invariant 1: No Use-After-Free — every referenced block has positive refcount.

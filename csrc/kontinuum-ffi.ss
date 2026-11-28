@@ -2,8 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Direct zero-overhead Gambit-C <-> C11 FFI bindings for Kontinuum's audited
-;;; native substrate (ADR-0002). Compiled via `gxc -O` into :tao3k/kontinuum/csrc/kontinuum-ffi.
+;;; Direct zero-overhead Gambit-C <-> C11/Accelerate FFI bindings for Kontinuum's
+;;; audited native substrate (ADR-0002). Compiled via `gxc -O` into
+;;; :kontinuum-native/kontinuum-ffi.
 
 (export c-kont-backend-kind
         c-kont-arena-create
@@ -13,8 +14,16 @@
         c-kont-slab-release
         c-kont-slab-set-tier
         c-kont-slab-get-tier
+        c-kont-slab-set-state-kind
+        c-kont-slab-get-state-kind
         c-kont-arena-live-blocks
         c-kont-arena-bench-cow-ops
+        c-kont-seq-create
+        c-kont-seq-fork
+        c-kont-seq-append-new-block
+        c-kont-seq-block-count
+        c-kont-seq-block-at
+        c-kont-seq-release-all
         c-kont-ring-create
         c-kont-ring-destroy
         c-kont-ring-enqueue
@@ -22,7 +31,49 @@
         c-kont-ring-fence-epoch
         c-kont-ring-current-epoch
         c-kont-ring-bench-c
-        c-kont-verify-batch-invariance-f32)
+        c-kont-verify-batch-invariance-f32
+        c-kont-verify-batch-gemm-invariance-f32
+        c-kont-bitset-create
+        c-kont-bitset-destroy
+        c-kont-bitset-clear-all
+        c-kont-bitset-set-all
+        c-kont-bitset-allow
+        c-kont-bitset-intersect
+        c-kont-bitset-popcount
+        c-kont-bitset-bench-152k
+        c-kont-model-create
+        c-kont-model-destroy
+        c-kont-model-kv-block-bytes
+        c-kont-model-tokens-per-block
+        c-kont-model-save-safetensors
+        c-kont-model-load-safetensors
+        c-kont-verify-safetensors-roundtrip
+        c-kont-decode-ctx-create
+        c-kont-decode-ctx-destroy
+        c-kont-model-decode-step
+        c-kont-batch-ctx-create
+        c-kont-batch-ctx-destroy
+        c-kont-batch-reset
+        c-kont-batch-push
+        c-kont-batch-push-unmasked
+        c-kont-batch-exec
+        c-kont-batch-result-token
+        c-kont-batch-size
+        c-kont-verify-cow-tree-decode
+        c-kont-radix-create
+        c-kont-radix-destroy
+        c-kont-radix-insert
+        c-kont-radix-lookup
+        c-kont-radix-pin-ttl
+        c-kont-radix-evict-lru
+        c-kont-radix-live-entries
+        c-kont-plas-create
+        c-kont-plas-destroy
+        c-kont-plas-submit
+        c-kont-plas-step
+        c-kont-plas-last-picked-count
+        c-kont-plas-last-picked-at
+        c-kont-plas-bench-vs-fifo-x100)
 
 (extern
   c-kont-backend-kind
@@ -33,8 +84,16 @@
   c-kont-slab-release
   c-kont-slab-set-tier
   c-kont-slab-get-tier
+  c-kont-slab-set-state-kind
+  c-kont-slab-get-state-kind
   c-kont-arena-live-blocks
   c-kont-arena-bench-cow-ops
+  c-kont-seq-create
+  c-kont-seq-fork
+  c-kont-seq-append-new-block
+  c-kont-seq-block-count
+  c-kont-seq-block-at
+  c-kont-seq-release-all
   c-kont-ring-create
   c-kont-ring-destroy
   c-kont-ring-enqueue
@@ -42,15 +101,72 @@
   c-kont-ring-fence-epoch
   c-kont-ring-current-epoch
   c-kont-ring-bench-c
-  c-kont-verify-batch-invariance-f32)
+  c-kont-verify-batch-invariance-f32
+  c-kont-verify-batch-gemm-invariance-f32
+  c-kont-bitset-create
+  c-kont-bitset-destroy
+  c-kont-bitset-clear-all
+  c-kont-bitset-set-all
+  c-kont-bitset-allow
+  c-kont-bitset-intersect
+  c-kont-bitset-popcount
+  c-kont-bitset-bench-152k
+  c-kont-model-create
+  c-kont-model-destroy
+  c-kont-model-kv-block-bytes
+  c-kont-model-tokens-per-block
+  c-kont-model-save-safetensors
+  c-kont-model-load-safetensors
+  c-kont-verify-safetensors-roundtrip
+  c-kont-decode-ctx-create
+  c-kont-decode-ctx-destroy
+  c-kont-model-decode-step
+  c-kont-batch-ctx-create
+  c-kont-batch-ctx-destroy
+  c-kont-batch-reset
+  c-kont-batch-push
+  c-kont-batch-push-unmasked
+  c-kont-batch-exec
+  c-kont-batch-result-token
+  c-kont-batch-size
+  c-kont-verify-cow-tree-decode
+  c-kont-radix-create
+  c-kont-radix-destroy
+  c-kont-radix-insert
+  c-kont-radix-lookup
+  c-kont-radix-pin-ttl
+  c-kont-radix-evict-lru
+  c-kont-radix-live-entries
+  c-kont-plas-create
+  c-kont-plas-destroy
+  c-kont-plas-submit
+  c-kont-plas-step
+  c-kont-plas-last-picked-count
+  c-kont-plas-last-picked-at
+  c-kont-plas-bench-vs-fifo-x100)
 
 (begin-foreign
   (c-declare "#include \"kontinuum_substrate.h\"")
+  (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
 
   (c-define-type kont_arena_t "kont_arena_t")
   (c-define-type kont_arena_t* (pointer kont_arena_t))
+  (c-define-type kont_seq_t "kont_seq_t")
+  (c-define-type kont_seq_t* (pointer kont_seq_t))
   (c-define-type kont_ring_t "kont_ring_t")
   (c-define-type kont_ring_t* (pointer kont_ring_t))
+  (c-define-type kont_model_t "kont_model_t")
+  (c-define-type kont_model_t* (pointer kont_model_t))
+  (c-define-type kont_decode_ctx_t "kont_decode_ctx_t")
+  (c-define-type kont_decode_ctx_t* (pointer kont_decode_ctx_t))
+  (c-define-type kont_bitset_t "kont_bitset_t")
+  (c-define-type kont_bitset_t* (pointer kont_bitset_t))
+  (c-define-type kont_batch_ctx_t "kont_batch_ctx_t")
+  (c-define-type kont_batch_ctx_t* (pointer kont_batch_ctx_t))
+  (c-define-type kont_radix_t "kont_radix_t")
+  (c-define-type kont_radix_t* (pointer kont_radix_t))
+  (c-define-type kont_plas_t "kont_plas_t")
+  (c-define-type kont_plas_t* (pointer kont_plas_t))
 
   (namespace ("kontinuum-native/kontinuum-ffi#"
               c-kont-backend-kind
@@ -61,8 +177,16 @@
               c-kont-slab-release
               c-kont-slab-set-tier
               c-kont-slab-get-tier
+              c-kont-slab-set-state-kind
+              c-kont-slab-get-state-kind
               c-kont-arena-live-blocks
               c-kont-arena-bench-cow-ops
+              c-kont-seq-create
+              c-kont-seq-fork
+              c-kont-seq-append-new-block
+              c-kont-seq-block-count
+              c-kont-seq-block-at
+              c-kont-seq-release-all
               c-kont-ring-create
               c-kont-ring-destroy
               c-kont-ring-enqueue
@@ -70,44 +194,134 @@
               c-kont-ring-fence-epoch
               c-kont-ring-current-epoch
               c-kont-ring-bench-c
-              c-kont-verify-batch-invariance-f32))
+              c-kont-verify-batch-invariance-f32
+              c-kont-verify-batch-gemm-invariance-f32
+              c-kont-bitset-create
+              c-kont-bitset-destroy
+              c-kont-bitset-clear-all
+              c-kont-bitset-set-all
+              c-kont-bitset-allow
+              c-kont-bitset-intersect
+              c-kont-bitset-popcount
+              c-kont-bitset-bench-152k
+              c-kont-model-create
+              c-kont-model-destroy
+              c-kont-model-kv-block-bytes
+              c-kont-model-tokens-per-block
+              c-kont-model-save-safetensors
+              c-kont-model-load-safetensors
+              c-kont-verify-safetensors-roundtrip
+              c-kont-decode-ctx-create
+              c-kont-decode-ctx-destroy
+              c-kont-model-decode-step
+              c-kont-batch-ctx-create
+              c-kont-batch-ctx-destroy
+              c-kont-batch-reset
+              c-kont-batch-push
+              c-kont-batch-push-unmasked
+              c-kont-batch-exec
+              c-kont-batch-result-token
+              c-kont-batch-size
+              c-kont-verify-cow-tree-decode
+              c-kont-radix-create
+              c-kont-radix-destroy
+              c-kont-radix-insert
+              c-kont-radix-lookup
+              c-kont-radix-pin-ttl
+              c-kont-radix-evict-lru
+              c-kont-radix-live-entries
+              c-kont-plas-create
+              c-kont-plas-destroy
+              c-kont-plas-submit
+              c-kont-plas-step
+              c-kont-plas-last-picked-count
+              c-kont-plas-last-picked-at
+              c-kont-plas-bench-vs-fifo-x100))
 
-  (define c-kont-backend-kind
-    (c-lambda () int "kont_backend_kind"))
+  (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
 
-  (define c-kont-arena-create
-    (c-lambda (unsigned-int32 unsigned-int32) kont_arena_t* "kont_arena_create"))
-  (define c-kont-arena-destroy
-    (c-lambda (kont_arena_t*) void "kont_arena_destroy"))
-  (define c-kont-slab-alloc
-    (c-lambda (kont_arena_t*) int32 "kont_slab_alloc"))
-  (define c-kont-slab-retain
-    (c-lambda (kont_arena_t* int32) int32 "kont_slab_retain"))
-  (define c-kont-slab-release
-    (c-lambda (kont_arena_t* int32) int32 "kont_slab_release"))
-  (define c-kont-slab-set-tier
-    (c-lambda (kont_arena_t* int32 int32) int32 "kont_slab_set_tier"))
-  (define c-kont-slab-get-tier
-    (c-lambda (kont_arena_t* int32) int32 "kont_slab_get_tier"))
-  (define c-kont-arena-live-blocks
-    (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_live_blocks"))
-  (define c-kont-arena-bench-cow-ops
-    (c-lambda (unsigned-int32) unsigned-int64 "kont_arena_bench_cow_ops"))
+  (define c-kont-arena-create (c-lambda (unsigned-int32 unsigned-int32) kont_arena_t* "kont_arena_create"))
+  (define c-kont-arena-destroy (c-lambda (kont_arena_t*) void "kont_arena_destroy"))
+  (define c-kont-slab-alloc (c-lambda (kont_arena_t*) int32 "kont_slab_alloc"))
+  (define c-kont-slab-retain (c-lambda (kont_arena_t* int32) int32 "kont_slab_retain"))
+  (define c-kont-slab-release (c-lambda (kont_arena_t* int32) int32 "kont_slab_release"))
+  (define c-kont-slab-set-tier (c-lambda (kont_arena_t* int32 int32) int32 "kont_slab_set_tier"))
+  (define c-kont-slab-get-tier (c-lambda (kont_arena_t* int32) int32 "kont_slab_get_tier"))
+  (define c-kont-slab-set-state-kind (c-lambda (kont_arena_t* int32 int32) int32 "kont_slab_set_state_kind"))
+  (define c-kont-slab-get-state-kind (c-lambda (kont_arena_t* int32) int32 "kont_slab_get_state_kind"))
+  (define c-kont-arena-live-blocks (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_live_blocks"))
+  (define c-kont-arena-bench-cow-ops (c-lambda (unsigned-int32) unsigned-int64 "kont_arena_bench_cow_ops"))
 
-  (define c-kont-ring-create
-    (c-lambda (unsigned-int32) kont_ring_t* "kont_ring_create"))
-  (define c-kont-ring-destroy
-    (c-lambda (kont_ring_t*) void "kont_ring_destroy"))
-  (define c-kont-ring-enqueue
-    (c-lambda (kont_ring_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_ring_enqueue"))
-  (define c-kont-ring-dequeue-checksum
-    (c-lambda (kont_ring_t*) int64 "kont_ring_dequeue_checksum"))
-  (define c-kont-ring-fence-epoch
-    (c-lambda (kont_ring_t*) unsigned-int64 "kont_ring_fence_epoch"))
-  (define c-kont-ring-current-epoch
-    (c-lambda (kont_ring_t*) unsigned-int64 "kont_ring_current_epoch"))
-  (define c-kont-ring-bench-c
-    (c-lambda (unsigned-int32) unsigned-int64 "kont_ring_bench_c"))
+  (define c-kont-seq-create (c-lambda (kont_arena_t* unsigned-int32) kont_seq_t* "kont_seq_create"))
+  (define c-kont-seq-fork (c-lambda (kont_seq_t*) kont_seq_t* "kont_seq_fork"))
+  (define c-kont-seq-append-new-block (c-lambda (kont_seq_t*) int32 "kont_seq_append_new_block"))
+  (define c-kont-seq-block-count (c-lambda (kont_seq_t*) unsigned-int32 "kont_seq_block_count"))
+  (define c-kont-seq-block-at (c-lambda (kont_seq_t* unsigned-int32) int32 "kont_seq_block_at"))
+  (define c-kont-seq-release-all (c-lambda (kont_seq_t*) int32 "kont_seq_release_all"))
 
-  (define c-kont-verify-batch-invariance-f32
-    (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_verify_batch_invariance_f32")))
+  (define c-kont-ring-create (c-lambda (unsigned-int32) kont_ring_t* "kont_ring_create"))
+  (define c-kont-ring-destroy (c-lambda (kont_ring_t*) void "kont_ring_destroy"))
+  (define c-kont-ring-enqueue (c-lambda (kont_ring_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_ring_enqueue"))
+  (define c-kont-ring-dequeue-checksum (c-lambda (kont_ring_t*) int64 "kont_ring_dequeue_checksum"))
+  (define c-kont-ring-fence-epoch (c-lambda (kont_ring_t*) unsigned-int64 "kont_ring_fence_epoch"))
+  (define c-kont-ring-current-epoch (c-lambda (kont_ring_t*) unsigned-int64 "kont_ring_current_epoch"))
+  (define c-kont-ring-bench-c (c-lambda (unsigned-int32) unsigned-int64 "kont_ring_bench_c"))
+
+  (define c-kont-verify-batch-invariance-f32 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_verify_batch_invariance_f32"))
+  (define c-kont-verify-batch-gemm-invariance-f32 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_verify_batch_gemm_invariance_f32"))
+
+  (define c-kont-bitset-create (c-lambda (unsigned-int32) kont_bitset_t* "kont_bitset_create"))
+  (define c-kont-bitset-destroy (c-lambda (kont_bitset_t*) void "kont_bitset_destroy"))
+  (define c-kont-bitset-clear-all (c-lambda (kont_bitset_t*) void "kont_bitset_clear_all"))
+  (define c-kont-bitset-set-all (c-lambda (kont_bitset_t*) void "kont_bitset_set_all"))
+  (define c-kont-bitset-allow (c-lambda (kont_bitset_t* unsigned-int32) void "kont_bitset_allow"))
+  (define c-kont-bitset-intersect (c-lambda (kont_bitset_t* kont_bitset_t* kont_bitset_t*) void "kont_bitset_intersect"))
+  (define c-kont-bitset-popcount (c-lambda (kont_bitset_t*) unsigned-int32 "kont_bitset_popcount"))
+  (define c-kont-bitset-bench-152k (c-lambda (unsigned-int32) unsigned-int64 "kont_bitset_bench_152k"))
+
+  (define c-kont-model-create
+    (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64)
+              kont_model_t* "kont_model_create"))
+  (define c-kont-model-destroy (c-lambda (kont_model_t*) void "kont_model_destroy"))
+  (define c-kont-model-kv-block-bytes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_kv_block_bytes"))
+  (define c-kont-model-tokens-per-block (c-lambda (kont_model_t*) unsigned-int32 "kont_model_tokens_per_block"))
+  (define c-kont-model-save-safetensors (c-lambda (kont_model_t* nonnull-char-string) int32 "kont_model_save_safetensors"))
+  (define c-kont-model-load-safetensors
+    (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
+              kont_model_t* "kont_model_load_safetensors"))
+  (define c-kont-verify-safetensors-roundtrip (c-lambda (nonnull-char-string) int32 "kont_verify_safetensors_roundtrip"))
+
+  (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))
+  (define c-kont-decode-ctx-destroy (c-lambda (kont_decode_ctx_t*) void "kont_decode_ctx_destroy"))
+  (define c-kont-model-decode-step
+    (c-lambda (kont_model_t* kont_decode_ctx_t* kont_seq_t*
+               unsigned-int32 int32 unsigned-int64)
+              int32 "kont_model_decode_step"))
+
+  (define c-kont-batch-ctx-create (c-lambda (kont_model_t* unsigned-int32 unsigned-int32) kont_batch_ctx_t* "kont_batch_ctx_create"))
+  (define c-kont-batch-ctx-destroy (c-lambda (kont_batch_ctx_t*) void "kont_batch_ctx_destroy"))
+  (define c-kont-batch-reset (c-lambda (kont_batch_ctx_t*) void "kont_batch_reset"))
+  (define c-kont-batch-push (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 kont_bitset_t*) int32 "kont_batch_push"))
+  (define c-kont-batch-push-unmasked (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32) int32 "kont_batch_push_unmasked_shim"))
+  (define c-kont-batch-exec (c-lambda (kont_model_t* kont_batch_ctx_t* int32) int32 "kont_batch_exec"))
+  (define c-kont-batch-result-token (c-lambda (kont_batch_ctx_t* unsigned-int32) int32 "kont_batch_result_token"))
+  (define c-kont-batch-size (c-lambda (kont_batch_ctx_t*) unsigned-int32 "kont_batch_size"))
+  (define c-kont-verify-cow-tree-decode (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_cow_tree_decode"))
+
+  (define c-kont-radix-create (c-lambda (kont_arena_t* unsigned-int32) kont_radix_t* "kont_radix_create"))
+  (define c-kont-radix-destroy (c-lambda (kont_radix_t*) void "kont_radix_destroy"))
+  (define c-kont-radix-insert (c-lambda (kont_radix_t* unsigned-int64 int32 unsigned-int64) int32 "kont_radix_insert"))
+  (define c-kont-radix-lookup (c-lambda (kont_radix_t* unsigned-int64 unsigned-int64) int32 "kont_radix_lookup"))
+  (define c-kont-radix-pin-ttl (c-lambda (kont_radix_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_radix_pin_ttl"))
+  (define c-kont-radix-evict-lru (c-lambda (kont_radix_t* unsigned-int64 unsigned-int32) unsigned-int32 "kont_radix_evict_lru"))
+  (define c-kont-radix-live-entries (c-lambda (kont_radix_t*) unsigned-int32 "kont_radix_live_entries"))
+
+  (define c-kont-plas-create (c-lambda (unsigned-int32) kont_plas_t* "kont_plas_create"))
+  (define c-kont-plas-destroy (c-lambda (kont_plas_t*) void "kont_plas_destroy"))
+  (define c-kont-plas-submit (c-lambda (kont_plas_t* unsigned-int32 unsigned-int32 unsigned-int64) int32 "kont_plas_submit"))
+  (define c-kont-plas-step (c-lambda (kont_plas_t* unsigned-int32 int32) int32 "kont_plas_step"))
+  (define c-kont-plas-last-picked-count (c-lambda (kont_plas_t*) unsigned-int32 "kont_plas_last_picked_count"))
+  (define c-kont-plas-last-picked-at (c-lambda (kont_plas_t* unsigned-int32) unsigned-int32 "kont_plas_last_picked_at"))
+  (define c-kont-plas-bench-vs-fifo-x100 (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) unsigned-int32 "kont_plas_bench_vs_fifo_x100")))

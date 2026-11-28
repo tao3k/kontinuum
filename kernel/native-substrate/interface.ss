@@ -12,6 +12,7 @@
   tags: '(kontinuum
           kontinuum.layer.kernel
           kontinuum.cap.native-c11
+          kontinuum.cap.accelerate-blas
           kontinuum.cap.zero-copy-ring
           kontinuum.assurance.batch-invariant)
   core:
@@ -26,7 +27,13 @@
           native-slab-release!: impl.native-slab-release!
           native-slab-set-tier!: impl.native-slab-set-tier!
           native-slab-get-tier: impl.native-slab-get-tier
+          native-slab-set-state-kind!: impl.native-slab-set-state-kind!
+          native-slab-get-state-kind: impl.native-slab-get-state-kind
           native-arena-live-blocks: impl.native-arena-live-blocks
+          native-seq-create: impl.native-seq-create
+          native-seq-fork: impl.native-seq-fork
+          native-seq-block-count: impl.native-seq-block-count
+          native-seq-release-all!: impl.native-seq-release-all!
           native-ring-create: impl.native-ring-create
           native-ring-destroy!: impl.native-ring-destroy!
           native-ring-enqueue!: impl.native-ring-enqueue!
@@ -34,6 +41,16 @@
           native-ring-fence-epoch!: impl.native-ring-fence-epoch!
           native-ring-current-epoch: impl.native-ring-current-epoch
           native-verify-batch-invariance?: impl.native-verify-batch-invariance?
+          native-verify-batch-gemm-invariance?: impl.native-verify-batch-gemm-invariance?
+          native-verify-safetensors-roundtrip?: impl.native-verify-safetensors-roundtrip?
+          native-model-create: impl.native-model-create
+          native-model-destroy!: impl.native-model-destroy!
+          native-model-kv-block-bytes: impl.native-model-kv-block-bytes
+          native-decode-ctx-create: impl.native-decode-ctx-create
+          native-decode-ctx-destroy!: impl.native-decode-ctx-destroy!
+          native-model-decode-step!: impl.native-model-decode-step!
+          native-verify-cow-tree-decode?: impl.native-verify-cow-tree-decode?
+          native-plas-speedup-x100: impl.native-plas-speedup-x100
           native-benchmark-c11-ring: impl.native-benchmark-c11-ring
           native-benchmark-c11-cow: impl.native-benchmark-c11-cow))
   features: (.o))

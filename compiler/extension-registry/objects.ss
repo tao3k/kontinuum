@@ -1,0 +1,275 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Decoupled Compiler Extension Registry & Ascent Admissibility Gate.
+;;; Every kernel/backend extension declares a machine-checkable POO manifest
+;;; (dialect, batch bounds, device capability, 0-ULP determinism support, KV tier
+;;; support, Quint verification status, and measured C_token cost).
+;;; Gerbil-Ascent evaluates admissibility ONLY at compile / regime-shift
+;;; boundaries (never in the per-token hot path), rejects illegal candidates,
+;;; and dispatches the lowest-cost approved plan directly to audited C11/AMX
+;;; execution with full C_token attribution and zero-leak KV verification.
+
+(import :gerbil-ascent/program/api
+        :kontinuum-native/kontinuum-ffi
+        (only-in "../graph-ir/objects.ss"
+                 make-transformer-decode-graph
+                 graph-incremental-repair!
+                 graph-repair-report-preserved-nodes
+                 graph-repair-report-equivalent-to-cold?)
+        "types.ss")
+
+(export (struct-out extension-manifest)
+        (struct-out regime-context)
+        (struct-out approved-plan-report)
+        (struct-out closed-loop-report)
+        default-kernel-manifests
+        select-admissible-kernel
+        run-compiler-to-c11-closed-loop)
+
+;;; Device capability codes matching Kontinuum's native backend taxonomy:
+;;;   1 = apple-amx / cpu-c11
+;;;   2 = apple-metal
+;;;   3 = cuda-sm90
+(def +dev-amx+   1)
+(def +dev-metal+ 2)
+(def +dev-cuda+  3)
+
+(def (default-kernel-manifests)
+  (list
+    ;; Fast coalesced cblas_sgemm AMX kernel: optimal for B >= 4, non-deterministic
+    (make-extension-manifest
+      1 'ext.gemm.amx-coalesced 'kont.ir.linear
+      4 128 +dev-amx+ #f 1 161 #t)
+    ;; Low-latency single-request cblas_sgemv kernel: optimal for B in [1, 3]
+    (make-extension-manifest
+      2 'ext.gemv.low-latency-single 'kont.ir.linear
+      1 3 +dev-amx+ #f 0 1310 #t)
+    ;; 0-ULP batch-invariant fixed-tile pairwise GEMM: always safe for RLVR / audit
+    (make-extension-manifest
+      3 'ext.gemm.deterministic-fixed-tile 'kont.ir.linear
+      1 128 +dev-amx+ #t 1 1850 #t)
+    ;; Hopper/Blackwell CUDA FlashInfer extension: MUST be rejected on apple-amx host
+    (make-extension-manifest
+      4 'ext.gemm.cuda-sm90-flash 'kont.ir.linear
+      1 256 +dev-cuda+ #t 2 42 #t)
+    ;; Unverified experimental candidate: MUST be rejected by Quint evidence gate
+    (make-extension-manifest
+      5 'ext.gemm.unverified-experimental 'kont.ir.linear
+      1 128 +dev-amx+ #t 1 99 #f)))
+
+;;; Declarative Gerbil-Ascent admissibility program.
+;;; Enforces:
+;;;   1. Batch size within [min_batch, max_batch]
+;;;   2. Device capability exact match
+;;;   3. 0-ULP determinism constraint (if regime requires det=1, ext must have det=1)
+;;;   4. KV tier compatibility (regime_tier <= ext_max_tier)
+;;;   5. Mandatory Quint protocol verification receipt (quint_ok == 1)
+(def (make-admissibility-program manifests regime)
+  (let* ((ext-rows
+          (map (lambda (m)
+                 (list (extension-manifest-ext-id m)
+                       (- (extension-manifest-min-batch m) 1)
+                       (+ (extension-manifest-max-batch m) 1)
+                       (extension-manifest-device-code m)
+                       (if (extension-manifest-supports-deterministic? m) 1 0)
+                       (+ (extension-manifest-max-kv-tier m) 1)
+                       (if (extension-manifest-quint-verified? m) 1 0)))
+               manifests))
+         (reg-row
+          (list (regime-context-batch-size regime)
+                (regime-context-device-code regime)
+                (if (regime-context-deterministic-mode? regime) 1 0)
+                (regime-context-kv-tier regime))))
+    (relational-program
+     (relation ext_spec (eid min_m1 max_p1 dev det max_tier_p1 quint_ok) ext-rows)
+     (relation cur_regime (batch dev req_det tier) (list reg-row))
+
+     (relation batch_ok (eid))
+     (relation det_ok (eid))
+     (relation admissible_ext (eid))
+
+     (rule (batch_ok ?eid)
+       (ext_spec ?eid ?min_m1 ?max_p1 ?dev ?det ?max_tp1 ?qok)
+       (cur_regime ?b ?dev ?rdet ?tier)
+       (where (< ?min_m1 ?b))
+       (where (< ?b ?max_p1)))
+
+     ;; Determinism rule: if regime does NOT require det (rdet=0), any ext passes;
+     ;; if regime requires det (rdet=1), only ext with det=1 passes.
+     (rule (det_ok ?eid)
+       (ext_spec ?eid ?min_m1 ?max_p1 ?dev ?det ?max_tp1 ?qok)
+       (cur_regime ?b ?dev 0 ?tier))
+     (rule (det_ok ?eid)
+       (ext_spec ?eid ?min_m1 ?max_p1 ?dev 1 ?max_tp1 ?qok)
+       (cur_regime ?b ?dev 1 ?tier))
+
+     ;; Final Admissibility Gate: batch + device + determinism + KV tier + Quint receipt!
+     (rule (admissible_ext ?eid)
+       (ext_spec ?eid ?min_m1 ?max_p1 ?dev ?det ?max_tp1 1)
+       (cur_regime ?b ?dev ?rdet ?tier)
+       (where (< ?tier ?max_tp1))
+       (batch_ok ?eid)
+       (det_ok ?eid))
+
+     (limits 256 1024 4096))))
+
+;;; Runs Ascent admissibility gate and returns (selected-kernel-name . rejected-names)
+;;; ordered by empirical lowest C_token cost among admitted manifests.
+(def (admit-and-select manifests regime)
+  (let* ((prog (make-admissibility-program manifests regime))
+         (sess (relational-open-program-session prog))
+         (res (relational-program-session-run sess))
+         (admitted-ids (map car (relational-program-query res 'admissible_ext)))
+         (admitted (filter (lambda (m) (member (extension-manifest-ext-id m) admitted-ids))
+                           manifests))
+         (rejected (filter (lambda (m) (not (member (extension-manifest-ext-id m) admitted-ids)))
+                           manifests))
+         (best (if (null? admitted)
+                 #f
+                 (foldl (lambda (m acc)
+                          (if (< (extension-manifest-measured-us-per-tok m)
+                                 (extension-manifest-measured-us-per-tok acc))
+                            m acc))
+                        (car admitted)
+                        (cdr admitted)))))
+    (values best admitted rejected)))
+
+(def (select-admissible-kernel regime)
+  (let-values (((best admitted rejected)
+                (admit-and-select (default-kernel-manifests) regime)))
+    (cons (if best (extension-manifest-name best) 'none)
+          (map extension-manifest-name rejected))))
+
+;;; Execute an Ascent-approved kernel plan directly on Kontinuum's audited C11
+;;; substrate (`kont_batch_exec`) with real COW prefix sharing and vocab bitsets,
+;;; returning an ApprovedPlanReport with measured C_token cost and zero-leak status.
+(def (execute-approved-plan manifests regime)
+  (let-values (((best admitted rejected) (admit-and-select manifests regime)))
+    (unless best
+      (error "No admissible kernel extension for regime" (regime-context-name regime)))
+    (let* ((kernel-name (extension-manifest-name best))
+           (det-flag (if (eq? kernel-name 'ext.gemm.deterministic-fixed-tile) 1 0))
+           (batch-size (regime-context-batch-size regime))
+           (vocab-size 128)
+           (tokens-per-block 4)
+           (decode-steps 4)
+           (model (c-kont-model-create 2 64 4 2 128 vocab-size tokens-per-block 2026))
+           (kv-bytes (c-kont-model-kv-block-bytes model))
+           (arena (c-kont-arena-create (+ (* batch-size 4) 16) kv-bytes))
+           (bctx (c-kont-batch-ctx-create model batch-size 64))
+           (root (c-kont-seq-create arena 16))
+           (seqs (make-vector batch-size #f))
+           (masks (make-vector batch-size #f))
+           (cur-toks (make-vector batch-size 1))
+           (all-compliant? #t)
+           (total-tokens 0))
+      ;; Prefill 4 shared prefix tokens into 1 physical COW slab
+      (let pfill ((p 0) (tok 1))
+        (when (< p tokens-per-block)
+          (c-kont-batch-reset bctx)
+          (c-kont-batch-push-unmasked bctx root p tok)
+          (c-kont-batch-exec model bctx det-flag)
+          (pfill (+ p 1) (c-kont-batch-result-token bctx 0))))
+      ;; Fork B sequences sharing root COW slab + per-sequence vocab bitset
+      (let init ((b 0))
+        (when (< b batch-size)
+          (let ((bs (c-kont-bitset-create vocab-size))
+                (lo (+ 4 (* (modulo b 8) 6))))
+            (c-kont-bitset-allow bs lo)
+            (c-kont-bitset-allow bs (+ lo 1))
+            (vector-set! seqs b (c-kont-seq-fork root))
+            (vector-set! masks b bs))
+          (init (+ b 1))))
+      ;; Timed execution of approved C11 kernel plan
+      (let ((t0 (time->seconds (current-time))))
+        (let sloop ((s 0))
+          (when (< s decode-steps)
+            (c-kont-batch-reset bctx)
+            (let push ((b 0))
+              (when (< b batch-size)
+                (c-kont-batch-push bctx (vector-ref seqs b)
+                                   (+ tokens-per-block s)
+                                   (vector-ref cur-toks b)
+                                   (vector-ref masks b))
+                (push (+ b 1))))
+            (c-kont-batch-exec model bctx det-flag)
+            (let collect ((b 0))
+              (when (< b batch-size)
+                (let ((nt (c-kont-batch-result-token bctx b))
+                      (lo (+ 4 (* (modulo b 8) 6))))
+                  (set! total-tokens (+ total-tokens 1))
+                  (unless (or (= nt lo) (= nt (+ lo 1)))
+                    (set! all-compliant? #f))
+                  (vector-set! cur-toks b nt))
+                (collect (+ b 1))))
+            (sloop (+ s 1))))
+        (let* ((elapsed-us (max 1 (inexact->exact (round (* (- (time->seconds (current-time)) t0) 1000000.0)))))
+               (c-token-us (max 1 (quotient elapsed-us (max 1 total-tokens))))
+               (det-ok? (if (= det-flag 1)
+                          (= (c-kont-verify-batch-gemm-invariance-f32 64 batch-size) 1)
+                          #t)))
+          (let free-b ((b 0))
+            (when (< b batch-size)
+              (c-kont-seq-release-all (vector-ref seqs b))
+              (c-kont-bitset-destroy (vector-ref masks b))
+              (free-b (+ b 1))))
+          (c-kont-seq-release-all root)
+          (let ((live-after (c-kont-arena-live-blocks arena)))
+            (c-kont-batch-ctx-destroy bctx)
+            (c-kont-arena-destroy arena)
+            (c-kont-model-destroy model)
+            (make-approved-plan-report
+              (regime-context-name regime)
+              kernel-name
+              (length admitted)
+              (length rejected)
+              total-tokens
+              det-ok?
+              all-compliant?
+              c-token-us
+              live-after)))))))
+
+;;; End-to-End Verification Closed Loop:
+;;;   Compute Graph IR (POO Incremental Repair)
+;;;     -> CompilerExtensionManifest + Ascent Admissibility Gate
+;;;     -> Real Audited C11/Accelerate Execution (3 distinct regimes)
+;;;     -> C_token Cost Attribution + 0-ULP Determinism + Zero-Leak Receipt
+(def (run-compiler-to-c11-closed-loop)
+  (let* ((manifests (default-kernel-manifests))
+         (graph (make-transformer-decode-graph 16))
+         (r-single (make-regime-context 'single-low-latency 1 +dev-amx+ #f 0 4096))
+         (r-coalesced (make-regime-context 'high-throughput-coalesced 16 +dev-amx+ #f 0 4096))
+         (r-det (make-regime-context 'rlvr-deterministic-0ulp 16 +dev-amx+ #t 0 4096))
+         ;; Regime 1: B=1 low-latency (cold compiled graph)
+         (rep1 (execute-approved-plan manifests r-single))
+         ;; Regime 2: B=1 -> B=16 via POO local incremental graph repair
+         (ir-rep1 (graph-incremental-repair! graph 'batch-size 16))
+         (rep2 (execute-approved-plan manifests r-coalesced))
+         ;; Regime 3: deterministic=#f -> #t via POO local incremental graph repair
+         (ir-rep2 (graph-incremental-repair! graph 'deterministic-mode 1))
+         (rep3 (execute-approved-plan manifests r-det)))
+    (unless (and (graph-repair-report-equivalent-to-cold? ir-rep1)
+                 (graph-repair-report-equivalent-to-cold? ir-rep2)
+                 (approved-plan-report-mask-compliant? rep1)
+                 (approved-plan-report-mask-compliant? rep2)
+                 (approved-plan-report-mask-compliant? rep3)
+                 (approved-plan-report-deterministic-0ulp-ok? rep3))
+      (error "Closed-loop verification invariant failed"))
+    (make-closed-loop-report
+      3
+      (+ (approved-plan-report-rejected-count rep1)
+         (approved-plan-report-rejected-count rep2)
+         (approved-plan-report-rejected-count rep3))
+      (+ (graph-repair-report-preserved-nodes ir-rep1)
+         (graph-repair-report-preserved-nodes ir-rep2))
+      (+ (approved-plan-report-tokens-generated rep1)
+         (approved-plan-report-tokens-generated rep2)
+         (approved-plan-report-tokens-generated rep3))
+      (approved-plan-report-selected-kernel-name rep1)
+      (approved-plan-report-selected-kernel-name rep2)
+      (approved-plan-report-selected-kernel-name rep3)
+      (and (= (approved-plan-report-live-blocks-after rep1) 0)
+           (= (approved-plan-report-live-blocks-after rep2) 0)
+           (= (approved-plan-report-live-blocks-after rep3) 0)))))

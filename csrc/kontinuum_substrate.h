@@ -1,11 +1,17 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Kontinuum Audited C11 Native Substrate (ADR-0002).
- * Direct Gambit-C <-> C11 ABI with zero mandatory Rust/Tokio middleware:
- *   1. Cache-line-aligned off-heap linear KV/tensor slab arena with C11 atomic refcounts
+ * Kontinuum Audited C11 + Apple Accelerate Native Substrate (ADR-0002).
+ * Direct Gambit-C <-> C11/BLAS/GPU ABI with zero Rust/Tokio sidecar:
+ *   1. Cache-line-aligned, 12-core SMP-safe off-heap linear KV/MLA/SSM slab arena
+ *      with C11 atomic refcounts and O(1) COW sequence fork/release
  *   2. Lock-free C11 acquire/release SPSC Host<->GPU command ring buffer
- *   3. Bit-exact batch-invariant deterministic FP32 RMSNorm kernel + verifier
+ *   3. 0-ULP batch-invariant deterministic FP32 RMSNorm & fixed-tile GEMM verifiers
+ *   4. Arbitrary-size (128k–256k) Vocab Bitset Masking (XGrammar-aligned)
+ *   5. Continuous Batching Multi-Layer Transformer Engine (`cblas_sgemm` AMX/BLAS)
+ *      directly over off-heap COW KV slabs + C11 POSIX `mmap` `safetensors` loader
+ *   6. Fast-Path C11 RadixTree Prefix Cache + Continuum Tool-Aware TTL Pinning
+ *      + Autellix PLAS (Program-Level Attained Service) Scheduler
  */
 
 #ifndef KONTINUUM_SUBSTRATE_H
@@ -25,18 +31,34 @@ typedef enum {
 } kont_tier_t;
 
 typedef enum {
-    KONT_BACKEND_CPU_C11   = 0,
-    KONT_BACKEND_METAL     = 1,
-    KONT_BACKEND_CUDA_VMM  = 2
+    KONT_STATE_PAGED_KV     = 0,
+    KONT_STATE_MLA_LATENT   = 1,
+    KONT_STATE_SSM_SNAPSHOT = 2
+} kont_state_kind_t;
+
+typedef enum {
+    KONT_BACKEND_CPU_C11    = 0,
+    KONT_BACKEND_ACCELERATE = 1,
+    KONT_BACKEND_METAL      = 2,
+    KONT_BACKEND_CUDA_VMM   = 3
 } kont_backend_kind_t;
 
-typedef struct kont_arena kont_arena_t;
-typedef struct kont_ring  kont_ring_t;
+typedef struct kont_arena      kont_arena_t;
+typedef struct kont_ring       kont_ring_t;
+typedef struct kont_seq        kont_seq_t;
+typedef struct kont_model      kont_model_t;
+typedef struct kont_decode_ctx kont_decode_ctx_t;
+typedef struct kont_bitset     kont_bitset_t;
+typedef struct kont_batch_ctx  kont_batch_ctx_t;
+typedef struct kont_radix      kont_radix_t;
+typedef struct kont_plas       kont_plas_t;
 
 /* Query active compiled backend kind. */
 int kont_backend_kind(void);
 
-/* Off-heap linear KV/tensor slab arena (invisible to Scheme GC). */
+/* =========================================================================
+ * 1. Off-Heap Linear KV/MLA/SSM Slab Arena (SMP-Safe C11 Atomic Refcounts)
+ * ========================================================================= */
 kont_arena_t *kont_arena_create(uint32_t max_blocks, uint32_t bytes_per_block);
 void          kont_arena_destroy(kont_arena_t *arena);
 int32_t       kont_slab_alloc(kont_arena_t *arena);
@@ -44,10 +66,22 @@ int32_t       kont_slab_retain(kont_arena_t *arena, int32_t block_id);
 int32_t       kont_slab_release(kont_arena_t *arena, int32_t block_id);
 int32_t       kont_slab_set_tier(kont_arena_t *arena, int32_t block_id, int32_t tier);
 int32_t       kont_slab_get_tier(kont_arena_t *arena, int32_t block_id);
+int32_t       kont_slab_set_state_kind(kont_arena_t *arena, int32_t block_id, int32_t state_kind);
+int32_t       kont_slab_get_state_kind(kont_arena_t *arena, int32_t block_id);
 uint32_t      kont_arena_live_blocks(kont_arena_t *arena);
 uint64_t      kont_arena_bench_cow_ops(uint32_t ops);
 
-/* Lock-free C11 atomic SPSC Host<->GPU command ring buffer (32B descriptors). */
+/* COW Sequence Handle: tracks physical slab IDs for a continuation branch. */
+kont_seq_t   *kont_seq_create(kont_arena_t *arena, uint32_t max_blocks);
+kont_seq_t   *kont_seq_fork(kont_seq_t *parent);
+int32_t       kont_seq_append_new_block(kont_seq_t *seq);
+uint32_t      kont_seq_block_count(const kont_seq_t *seq);
+int32_t       kont_seq_block_at(const kont_seq_t *seq, uint32_t idx);
+int32_t       kont_seq_release_all(kont_seq_t *seq);
+
+/* =========================================================================
+ * 2. Lock-Free C11 Atomic SPSC Host<->GPU Command RingBuffer (32B slots)
+ * ========================================================================= */
 kont_ring_t  *kont_ring_create(uint32_t capacity_pow2);
 void          kont_ring_destroy(kont_ring_t *ring);
 int32_t       kont_ring_enqueue(kont_ring_t *ring, uint64_t opcode, uint64_t cont_id, uint64_t block_id);
@@ -56,9 +90,104 @@ uint64_t      kont_ring_fence_epoch(kont_ring_t *ring);
 uint64_t      kont_ring_current_epoch(kont_ring_t *ring);
 uint64_t      kont_ring_bench_c(uint32_t ops);
 
-/* Batch-invariant deterministic FP32 RMSNorm (pairwise fixed reduction tree).
- * Returns 1 if batch=1 and batch=batch_size produce bit-identical IEEE-754 outputs. */
+/* =========================================================================
+ * 3. 0-ULP Batch-Invariant Deterministic RMSNorm & Fixed-Tile GEMM Verifiers
+ * ========================================================================= */
 int32_t       kont_verify_batch_invariance_f32(uint32_t hidden_dim, uint32_t batch_size);
+int32_t       kont_verify_batch_gemm_invariance_f32(uint32_t dim, uint32_t batch_size);
+
+/* =========================================================================
+ * 4. Arbitrary-Size (128k–256k) Vocab Bitset Masking (XGrammar-Aligned)
+ * ========================================================================= */
+kont_bitset_t *kont_bitset_create(uint32_t vocab_size);
+void           kont_bitset_destroy(kont_bitset_t *bs);
+void           kont_bitset_clear_all(kont_bitset_t *bs);
+void           kont_bitset_set_all(kont_bitset_t *bs);
+void           kont_bitset_allow(kont_bitset_t *bs, uint32_t token_id);
+void           kont_bitset_intersect(kont_bitset_t *dst, const kont_bitset_t *a, const kont_bitset_t *b);
+uint32_t       kont_bitset_popcount(const kont_bitset_t *bs);
+uint64_t       kont_bitset_bench_152k(uint32_t iters);
+
+/* =========================================================================
+ * 5. Multi-Layer Transformer Decode Engine (Single-Step & Continuous Batching
+ *    GEMM via Apple Accelerate AMX `cblas_sgemm` + C11 POSIX `mmap` safetensors)
+ * ========================================================================= */
+kont_model_t *kont_model_create(uint32_t n_layers,
+                                uint32_t hidden_dim,
+                                uint32_t n_heads,
+                                uint32_t n_kv_heads,
+                                uint32_t ffn_dim,
+                                uint32_t vocab_size,
+                                uint32_t tokens_per_block,
+                                uint64_t seed);
+void          kont_model_destroy(kont_model_t *model);
+uint32_t      kont_model_kv_block_bytes(const kont_model_t *model);
+uint32_t      kont_model_tokens_per_block(const kont_model_t *model);
+
+/* Standard HuggingFace safetensors v1 writer & zero-copy POSIX mmap loader
+ * supporting F32, F16, and BF16 tensors with strict bounds checking. */
+int32_t       kont_model_save_safetensors(const kont_model_t *model, const char *path);
+kont_model_t *kont_model_load_safetensors(const char *path,
+                                          uint32_t n_layers,
+                                          uint32_t hidden_dim,
+                                          uint32_t n_heads,
+                                          uint32_t n_kv_heads,
+                                          uint32_t ffn_dim,
+                                          uint32_t vocab_size,
+                                          uint32_t tokens_per_block);
+int32_t       kont_verify_safetensors_roundtrip(const char *path);
+
+kont_decode_ctx_t *kont_decode_ctx_create(const kont_model_t *model, uint32_t max_seq_len);
+void               kont_decode_ctx_destroy(kont_decode_ctx_t *ctx);
+
+int32_t       kont_model_decode_step(const kont_model_t *model,
+                                     kont_decode_ctx_t *ctx,
+                                     kont_seq_t *seq,
+                                     uint32_t pos,
+                                     int32_t token_id,
+                                     uint64_t allowed_mask_lo);
+
+/* Continuous Batching Micro-Batch Coalescer Context (`cblas_sgemm` across batch B). */
+kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *model,
+                                        uint32_t max_batch,
+                                        uint32_t max_seq_len);
+void              kont_batch_ctx_destroy(kont_batch_ctx_t *bctx);
+void              kont_batch_reset(kont_batch_ctx_t *bctx);
+int32_t           kont_batch_push(kont_batch_ctx_t *bctx,
+                                  kont_seq_t *seq,
+                                  uint32_t pos,
+                                  int32_t token_id,
+                                  const kont_bitset_t *mask);
+int32_t           kont_batch_exec(const kont_model_t *model,
+                                  kont_batch_ctx_t *bctx,
+                                  int32_t deterministic_gemm);
+int32_t           kont_batch_result_token(const kont_batch_ctx_t *bctx, uint32_t idx);
+uint32_t          kont_batch_size(const kont_batch_ctx_t *bctx);
+
+int32_t       kont_verify_cow_tree_decode(uint32_t n_layers,
+                                          uint32_t hidden_dim,
+                                          uint32_t vocab_size);
+
+/* =========================================================================
+ * 6. Fast-Path C11 RadixTree Prefix Cache + Continuum Tool-Aware TTL Pinning
+ *    & Autellix PLAS (Program-Level Attained Service) Scheduler
+ * ========================================================================= */
+kont_radix_t *kont_radix_create(kont_arena_t *arena, uint32_t capacity);
+void          kont_radix_destroy(kont_radix_t *radix);
+int32_t       kont_radix_insert(kont_radix_t *radix, uint64_t prefix_hash, int32_t block_id, uint64_t now_ms);
+int32_t       kont_radix_lookup(kont_radix_t *radix, uint64_t prefix_hash, uint64_t now_ms);
+int32_t       kont_radix_pin_ttl(kont_radix_t *radix, uint64_t prefix_hash, uint64_t now_ms, uint64_t ttl_ms);
+uint32_t      kont_radix_evict_lru(kont_radix_t *radix, uint64_t now_ms, uint32_t max_evict);
+uint32_t      kont_radix_live_entries(const kont_radix_t *radix);
+
+kont_plas_t  *kont_plas_create(uint32_t max_programs);
+void          kont_plas_destroy(kont_plas_t *sched);
+int32_t       kont_plas_submit(kont_plas_t *sched, uint32_t prog_id, uint32_t remaining_tokens, uint64_t arrival_step);
+int32_t       kont_plas_step(kont_plas_t *sched, uint32_t token_budget, int32_t use_plas);
+uint32_t      kont_plas_last_picked_count(const kont_plas_t *sched);
+uint32_t      kont_plas_last_picked_at(const kont_plas_t *sched, uint32_t idx);
+/* Returns 100x fixed-point speedup ratio of PLAS vs FIFO p95 short-agent latency (e.g. 420 => 4.20x). */
+uint32_t      kont_plas_bench_vs_fifo_x100(uint32_t n_monoliths, uint32_t n_short_agents, uint32_t budget);
 
 #ifdef __cplusplus
 }

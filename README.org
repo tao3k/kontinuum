@@ -11,10 +11,12 @@
 engine built on true-SMP Gambit/Gerbil Scheme.
 
 Instead of treating LLM inference as a stateless HTTP token loop managed by a
-Python/IPC control plane, Kontinuum elevates *first-class delimited
-continuations*, *unified POO recurrent state*, *typed structural parsing with
-POO semantic contracts*, *incremental Datalog scheduling*, and *asymmetric
-kernel co-design* into first-class Yuanxu domain mounts.
+Python/IPC control plane or a Rust/Tokio sidecar, Kontinuum elevates
+*SRFI-226 delimited continuations*, *work-stealing Fibers & ActorNurseries*,
+*coalesced continuous batching with Autellix PLAS & Continuum Radix-TTL*,
+*unified POO recurrent state*, *typed structural parsing with POO semantic
+contracts*, *incremental Datalog scheduling*, and *direct audited C11 / Apple
+Accelerate / CUDA ABI co-design* into first-class Yuanxu domain mounts.
 
 * Ecosystem Dependency Root
 
@@ -33,43 +35,57 @@ Kontinuum inherits:
 - *Gerbil-Ascent* (=:gerbil-ascent/*=) — Incremental semi-naive Datalog
   sessions with derivation provenance for online KV/routing planning and
   offline megakernel schedule synthesis.
-- *Native C/CUDA Substrate & Opt-in Adapters* — Direct Gambit-C to CUDA VMM /
-  FlashInfer / CUTLASS / NIXL C ABIs (zero mandatory Rust middleware tax;
-  see [[file:dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]]), with Python/Lambda-Aitia for reproducible evidence gates.
+- *Direct Audited C11 / Apple Accelerate / CUDA Substrate (Zero Rust/Tokio Sidecar)* —
+  Direct Gambit-C =c-lambda= calls to off-heap C11 atomic COW KV/MLA/SSM slab
+  arenas, lock-free SPSC command rings (*162.49 M ops/sec* across 8 SMP
+  P-cores), coalesced =cblas_sgemm= batched Transformer execution (*8.13x*
+  batching speedup), 151,936-vocab L1 bitset masking (*3.86 us/step*), C11
+  POSIX =mmap= =safetensors= v1 loading, and CUDA VMM / FlashInfer / CUTLASS /
+  NIXL C ABIs (empirically sealed in
+  [[file:dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]]).
 
 * Multi-Window Yuanxu Organization ([[file:init.ss][init.ss]])
 
-All sub-domains are mounted declaratively via =yuanxu!= in
-[[file:init.ss][init.ss]], governed by 3-axis orthogonal profiles
-(=exec.*=, =tiering.*=, =assurance.*=) and dotted tags
-(=kontinuum.layer.*=, =kontinuum.cap.*=, =kontinuum.assurance.*=):
+All 17 local modules are mounted declaratively via =yuanxu!= in
+[[file:init.ss][init.ss]], compiled in parallel via =gerbil build=
+(=build.ss= exporting =std-make-spec= + host =GERBIL_BUILD_CORES=), and
+governed by 3-axis orthogonal profiles (=exec.*=, =tiering.*=, =assurance.*=)
+and dotted tags (=kontinuum.layer.*=, =kontinuum.cap.*=, =kontinuum.assurance.*=):
 
 | Mount | Domain Path | Key Modules | Responsibility |
 |-------+-------------+-------------+----------------|
-| =LabModules= | =tao3k/agentic-ai-lab= | =funflow= | Upstream functional strategy control plane imported on demand. |
 | =Profiles= | [[file:profiles/inference-profiles/interface.ss][profiles/]] | =inference-profiles= | 3-axis orthogonal profile registry (=exec.*=, =tiering.*=, =assurance.*=) and Band-5 monotonic governance floor. |
-| =Runtime= | [[file:runtime/continuation/interface.ss][runtime/]] | =continuation=, =recurrent-state=, =inference-engine= | Delimited continuations (=reset=/=shift=), POO =RecurrentState.= (=PagedKVState.=, =MLAState.=, =HybridSSMState.=), SMP multi-shot tree search, and agent suspend/resume. |
-| =Compiler= | [[file:compiler/contract-decoder/interface.ss][compiler/]] | =contract-decoder=, =ascent-scheduler= | =gerbil-parser= LR checkpoint masking + =gerbil-poo= =ObjectContract.= incremental rollback; retained =gerbil-ascent= incremental KV/ETA planner. |
-| =Kernel= | [[file:kernel/tile-schedule/interface.ss][kernel/]] | =tile-schedule=, =ring-buffer=, =native-substrate= | POO =TileTaskDescriptor.= + Ascent wave/barrier synthesis, off-heap command ring buffer, and audited C11 native substrate (=csrc/kontinuum_substrate.c=). |
-| =Scenarios= | [[file:scenarios/mvp-phase0/interface.ss][scenarios/]] | =mvp-phase0= | Executable RFC 0001 Phase-0 verification scenario. |
-| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle= | Co-located Quint bounded protocol verification + Lean 4 COW refcount conservation proofs. |
+| =Runtime= | [[file:runtime/continuation/interface.ss][runtime/]] | =continuation=, =fiber-scheduler=, =batch-coalescer=, =recurrent-state=, =inference-engine= | Delimited continuations (=reset=/=shift= / SRFI-226), structured Fiber/Actor nurseries with zero-leak COW cancellation, Micro-Batch Coalescer (=cblas_sgemm= + Autellix PLAS + Continuum Radix-TTL + 152k bitset), POO =RecurrentState.= (=PagedKVState.=, =MLAState.=, =HybridSSMState.=), multi-shot tree search, and agent suspend/resume. |
+| =Compiler= | [[file:compiler/graph-ir/interface.ss][compiler/]] | =graph-ir=, =extension-registry=, =contract-decoder=, =ascent-scheduler= | Semantic Compute Graph IR with POO local incremental repair, TIRx-grade =CompilerExtensionManifest= + Ascent admissibility gate -> C11 execution closed loop, =gerbil-parser= LR masking + =gerbil-poo= rollback, and retained =gerbil-ascent= KV/ETA planner. |
+| =Kernel= | [[file:kernel/tile-pipeline/interface.ss][kernel/]] | =tile-pipeline=, =tile-schedule=, =ring-buffer=, =native-substrate= | Unified Scheme =def-tile-pipeline= DSL with POO open target extensibility (ADR-0003: zero TileLang dependency), Ascent cross-device overlap & linear-effect verifier, off-heap command ring buffer, and audited C11 + Apple Accelerate AMX native substrate (=csrc/kontinuum_substrate.c=). |
+| =Scenarios= | [[file:scenarios/mvp-phase0/interface.ss][scenarios/]] | =mvp-phase0= | Executable RFC 0001 verification scenario. |
+| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety= | Co-located Quint bounded protocol verification (COW KV lifecycle + nursery cancellation + tile-task effect linearity & exclusive buffer ownership) + Lean 4 conservation proofs. |
 
 * Quick Start
 
 #+begin_src sh
-just build
-just test
-just verify-phase0
-just bench-aot
-just verify-quint
+just build                   # Parallel `gerbil build` with auto-detected GERBIL_BUILD_CORES
+just test                    # Enforce 17-module Yuanxu layout gate + all t/yanxu/ suites
+just verify-phase0           # Run RFC 0001 4-part verification scenario
+just bench-aot               # AOT -O native hot-path benchmark
+just bench-smp-fiber 8       # 8-core True-SMP 100k COW Fibers, SRFI-226 & Fiber<->Actor RPC benchmark
+just bench-smp-coalesced 8   # 8-core True-SMP Coalesced GEMM, Autellix PLAS, 152k Bitset & safetensors benchmark
+just verify-quint            # Bounded Quint formal verification (both KV lifecycle & Tile effect-linearity specs)
 #+end_src
 
-* Architecture, Evidence, Proofs, and Research Documents
+* Architecture, Audits, Evidence & Formal Proofs
 
 - [[file:project.sysml][SysML v2 System Architecture Model (project.sysml)]]
-- [[file:dev/evidence/phase0-value-report.org][Phase-0.5 / Phase-1 Native Evidence & Value Report]]
+- [[file:dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Engineering-Grade Decoupled Foundation (Post-ADR-0002 & ADR-0003)]]
+- [[file:dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerate / CUDA Substrate (Zero Rust Sidecar)]]
+- [[file:dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System (Zero TileLang Core Dependency)]]
+- [[file:dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit (vLLM, SGLang, Pie, Autellix, XGrammar, FlashInfer)]]
+- [[file:dev/evidence/unified-tile-pipeline-comparison.org][Comparison Report — Unified Scheme Tile Pipeline vs. Uncoalesced Baseline & Formal Effect Proofs]]
+- [[file:dev/evidence/coalesced-batching-plas-report.org][Evidence Report — Coalesced GEMM Continuous Batching, Autellix PLAS, 152k Bitset & safetensors mmap]]
+- [[file:dev/evidence/phase1b-fiber-native-report.org][Evidence Report — True-SMP Fibers, Actors, SRFI-226 & C11/Accelerate Scaling]]
+- [[file:dev/evidence/phase0-value-report.org][Evidence Report — Baseline Verification & Native AOT Hot-Path]]
 - [[file:dev/architecture/kontinuum-architecture.org][Kontinuum Forward-Looking Architecture Review (Post-vLLM)]]
-- [[file:dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C/CUDA Substrate vs. Mandatory Rust Sidecar]]
+- [[file:dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerate / CUDA Substrate (Sealed)]]
 - [[file:docs/architecture-rfc.org][RFC 0001 — Continuation-Native Inference Architecture]]
 - [[file:docs/kernel-moat-roadmap.org][Kernel Moat Research Roadmap]]
 - [[file:dev/proofs/README.org][Formal Verification Plane (dev/proofs)]]

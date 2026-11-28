@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+title: Kontinuum Six-Layer Engineering-Grade Decoupled Foundation (Post-ADR-0002)
+#+startup: overview
+#+options: toc:2
+
+* Governing Principle
+
+#+begin_quote
+No monolithic inference engine. Stable semantic contracts, independently
+evolvable compiler extensions, and a unified true-SMP programmable runtime.
+#+end_quote
+
+With [[file:adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]] (zero Rust
+sidecar) and [[file:adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR-0003]]
+(zero TileLang/Python/TVM core dependency) empirically sealed, the resulting
+six-layer architecture unifies *Apache TVM TIRx*-grade extension decoupling,
+*gerbil-poo* open target prototypes and local incremental graph repair,
+*gerbil-ascent* checked admissibility & cross-device overlap/effect analysis,
+and *True-SMP Gambit-C* execution over a single audited C11/C++ ABI toolchain.
+
+* Six Decoupled Architectural Layers
+
+| Layer | Responsibility | Stability Cadence | Kontinuum Realization |
+|-------+----------------+-------------------+-----------------------|
+| *Layer 1 · Language* | Compute macros, GPU/Tile DSL, SRFI-226 continuations, Lexa O(1) capabilities | High | =Runtime.continuation=, Scheme DSLs |
+| *Layer 2 · Semantic IR* | Typed Compute Graph IR (shape, layout, dtype, memory tier, effects) + POO local incremental invalidation | Very High (minimal stable core) | [[file:../../compiler/graph-ir/interface.ss][Compiler.graph-ir]] |
+| *Layer 3 · Optimization & Contract Admission* | Machine-checkable =CompilerExtensionManifest=, Ascent admissibility gate (compile/regime boundary only, never per-token hot path), cost-model selection | High | [[file:../../compiler/extension-registry/interface.ss][Compiler.extension-registry]], =Compiler.contract-decoder=, =Compiler.ascent-scheduler= |
+| *Layer 4 · Decoupled Compilation & Kernel Extensions* | Independently evolvable backend extensions registered over pure C ABI (Unified Scheme =def-tile-pipeline= POO targets for C11+Accelerate/Metal, CUDA VMM+FlashInfer, CuTe/TileIR; optional pre-compiled C-ABI artifacts) | Medium-High (independently deployable) | [[file:../../kernel/tile-pipeline/interface.ss][Kernel.tile-pipeline]], =Kernel.tile-schedule=, =Kernel.native-substrate=, =csrc/kontinuum_substrate.c= |
+| *Layer 5 · Unified True-SMP Execution* | Chase-Lev Fibers, zero-bridge =ActorNursery=, Micro-Batch Coalescer, Fast-Path Autellix PLAS + Continuum Radix-TTL, off-heap C11 atomic KV/MLA/SSM arenas & SPSC rings | Very High (strict C11 ABI gate) | =Runtime.fiber-scheduler=, =Runtime.batch-coalescer=, =Runtime.recurrent-state=, =Kernel.ring-buffer= |
+| *Layer 6 · Formal & Empirical Evidence* | Quint protocol model checking, Lean 4 conservation proofs, 0-ULP batch-invariance gates, $C_{\text{token}}$ cost attribution feeding back into Layer 3 | Continuous | =Proofs.Quint=, =dev/proofs/lean/=, =dev/evidence/= |
+
+* Differentiation Against Apache TVM TIRx and OCaml Raven
+
+1. *Beyond Apache TVM TIRx (IR Decoupling -> Semantic & Runtime Decoupling)*:
+   TIRx provides a minimal stable core IR with dynamically loaded compiler
+   extensions. Kontinuum elevates extensions to POO-typed
+   =CompilerExtensionManifest= contracts checked by =gerbil-ascent= (blocking
+   illegal optimizations such as non-deterministic kernels under 0-ULP RLVR
+   regimes, device mismatches, or unverified Quint receipts), paired with
+   dependency-tracked incremental graph repair (=Compiler.graph-ir=) and a
+   first-class True-SMP serving runtime.
+2. *Beyond OCaml Raven (Functional GPU Language -> Rule-Driven Incremental Serving)*:
+   Kontinuum's leverage is not "functional syntax for tensors", but avoiding
+   unnecessary recompilation, graph reconstruction, invalid token generation,
+   and head-of-line blocking under dynamic multi-branch agent workloads.
+
+* Token Cost Attribution Model ($C_{\text{token}}$)
+
+$$C_{\text{token}} = C_{\text{compute}} + C_{\text{mem}} + C_{\text{launch}} + C_{\text{sched}} + C_{\text{compile\_amortized}}$$
+
+- =gerbil-ascent= governs *correctness and admissibility* strictly at compile
+  and regime-shift boundaries (zero per-token hot-path tax).
+- The empirical cost model selects the lowest-$C_{\text{token}}$ admissible
+  extension from measured receipts.
+
+* Verified Closed Loop (=Compiler.graph-ir= -> =Compiler.extension-registry= -> C11/AMX)
+
+Executable verification in [[file:../../t/yanxu/Compiler/graph-ir/graph-ir-test.ss][graph-ir-test.ss]] and
+[[file:../../t/yanxu/Compiler/extension-registry/extension-registry-test.ss][extension-registry-test.ss]]:
+
+1. *Incremental Graph Repair (=Compiler.graph-ir=, 32-layer / 228-node Transformer IR)*:
+   - =kv-tier= transition dirties only 32 Attention nodes (*85%+ preserved*, 100% equivalent to cold rebuild).
+   - =vocab-size= expansion to 151,936 dirties only 3 nodes (*98%+ preserved*, 100% equivalent to cold rebuild).
+   - =batch-size= scaling preserves all Embedding, RMSNorm, RoPE, and VocabMask nodes (*99/228 preserved*).
+2. *Ascent Contract Gate + Real C11 Execution (=Compiler.extension-registry=)*:
+   - Blocks 10 illegal candidate selections across 3 regimes (CUDA SM90 on Apple AMX host, unverified Quint candidate, batch-bounds mismatch, and non-deterministic AMX kernel under 0-ULP RLVR mode).
+   - Automatically dispatches =ext.gemv.low-latency-single= ($B=1$),
+     =ext.gemm.amx-coalesced= ($B=16$, non-deterministic), and
+     =ext.gemm.deterministic-fixed-tile= ($B=16$, 0-ULP batch-invariant) directly
+     to =csrc/kontinuum_substrate.c= with 100% mask compliance, 0-ULP GEMM
+     invariance, and exact zero KV slab leak (=live-blocks-after == 0=).

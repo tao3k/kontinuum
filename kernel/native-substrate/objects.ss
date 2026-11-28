@@ -2,9 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Yuanxu Native C11 Substrate Module (ADR-0002).
-;;; Wraps direct Gambit-C <-> C11 off-heap slab arena, lock-free atomic ring
-;;; buffer, and bit-exact batch-invariant deterministic FP32 RMSNorm verification.
+;;; Yuanxu Native C11 + Apple Accelerate Substrate Module (ADR-0002).
+;;; Wraps direct Gambit-C <-> C11/BLAS off-heap KV/MLA/SSM slab arena, COW
+;;; sequences, lock-free atomic ring buffer, 0-ULP batch-invariant RMSNorm &
+;;; fixed-tile GEMM verifiers, C11 POSIX mmap safetensors loader, and the
+;;; multi-layer Transformer decode micro-engine.
 
 (import :kontinuum-native/kontinuum-ffi)
 
@@ -16,7 +18,13 @@
         native-slab-release!
         native-slab-set-tier!
         native-slab-get-tier
+        native-slab-set-state-kind!
+        native-slab-get-state-kind
         native-arena-live-blocks
+        native-seq-create
+        native-seq-fork
+        native-seq-block-count
+        native-seq-release-all!
         native-ring-create
         native-ring-destroy!
         native-ring-enqueue!
@@ -24,14 +32,25 @@
         native-ring-fence-epoch!
         native-ring-current-epoch
         native-verify-batch-invariance?
+        native-verify-batch-gemm-invariance?
+        native-verify-safetensors-roundtrip?
+        native-model-create
+        native-model-destroy!
+        native-model-kv-block-bytes
+        native-decode-ctx-create
+        native-decode-ctx-destroy!
+        native-model-decode-step!
+        native-verify-cow-tree-decode?
+        native-plas-speedup-x100
         native-benchmark-c11-ring
         native-benchmark-c11-cow)
 
 (def (native-backend-symbol)
   (case (c-kont-backend-kind)
     ((0) 'cpu-c11)
-    ((1) 'metal)
-    ((2) 'cuda-vmm)
+    ((1) 'cpu-accelerate)
+    ((2) 'metal)
+    ((3) 'cuda-vmm)
     (else 'cpu-c11)))
 
 (def (native-arena-create (max-blocks 256) (bytes-per-block 4096))
@@ -56,8 +75,26 @@
 (def (native-slab-get-tier arena block-id)
   (c-kont-slab-get-tier arena block-id))
 
+(def (native-slab-set-state-kind! arena block-id state-kind)
+  (c-kont-slab-set-state-kind arena block-id state-kind))
+
+(def (native-slab-get-state-kind arena block-id)
+  (c-kont-slab-get-state-kind arena block-id))
+
 (def (native-arena-live-blocks arena)
   (c-kont-arena-live-blocks arena))
+
+(def (native-seq-create arena (max-blocks 64))
+  (c-kont-seq-create arena max-blocks))
+
+(def (native-seq-fork parent-seq)
+  (c-kont-seq-fork parent-seq))
+
+(def (native-seq-block-count seq)
+  (c-kont-seq-block-count seq))
+
+(def (native-seq-release-all! seq)
+  (c-kont-seq-release-all seq))
 
 (def (native-ring-create (capacity 1024))
   (c-kont-ring-create capacity))
@@ -80,6 +117,38 @@
 
 (def (native-verify-batch-invariance? (hidden-dim 256) (batch-size 64))
   (= (c-kont-verify-batch-invariance-f32 hidden-dim batch-size) 1))
+
+(def (native-verify-batch-gemm-invariance? (dim 64) (batch-size 16))
+  (= (c-kont-verify-batch-gemm-invariance-f32 dim batch-size) 1))
+
+(def (native-verify-safetensors-roundtrip? path)
+  (= (c-kont-verify-safetensors-roundtrip path) 1))
+
+(def (native-model-create n-layers hidden-dim n-heads n-kv-heads ffn-dim vocab-size tokens-per-block seed)
+  (c-kont-model-create n-layers hidden-dim n-heads n-kv-heads ffn-dim vocab-size tokens-per-block seed))
+
+(def (native-model-destroy! model)
+  (c-kont-model-destroy model)
+  #t)
+
+(def (native-model-kv-block-bytes model)
+  (c-kont-model-kv-block-bytes model))
+
+(def (native-decode-ctx-create model max-seq-len)
+  (c-kont-decode-ctx-create model max-seq-len))
+
+(def (native-decode-ctx-destroy! ctx)
+  (c-kont-decode-ctx-destroy ctx)
+  #t)
+
+(def (native-model-decode-step! model ctx seq pos token-id allowed-mask-lo)
+  (c-kont-model-decode-step model ctx seq pos token-id allowed-mask-lo))
+
+(def (native-verify-cow-tree-decode? (n-layers 2) (hidden-dim 64) (vocab-size 64))
+  (= (c-kont-verify-cow-tree-decode n-layers hidden-dim vocab-size) 1))
+
+(def (native-plas-speedup-x100 (n-monoliths 16) (n-short-agents 24) (budget 8))
+  (c-kont-plas-bench-vs-fifo-x100 n-monoliths n-short-agents budget))
 
 (def (native-benchmark-c11-ring (ops 5000000))
   (let* ((t0 (time->seconds (current-time)))

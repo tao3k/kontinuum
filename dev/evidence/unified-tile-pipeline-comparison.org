@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+title: Kontinuum Comparison & Formal Verification Report — Unified Scheme Tile Pipeline (ADR-0003)
+#+startup: overview
+
+* Executive Summary
+
+This report records the side-by-side quantitative comparison and formal
+verification evidence for [[file:../architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR-0003]]
+(*Unified Scheme Tile Programming System vs. TileLang Core Dependency*),
+implemented in [[file:../../kernel/tile-pipeline/objects.ss][Kernel.tile-pipeline]]
+and formally verified in
+[[file:../proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt][tile_task_effect_safety.qnt]].
+
+From a single declarative Gerbil Scheme S-expression (=def-tile-pipeline=),
+Kontinuum simultaneously derives:
+1. *Heterogeneous Device Tile IR* across 3 distinct POO-extended targets
+   (=apple-amx=, =apple-metal=, =cuda-sm90=) with zero core IR modification;
+2. *Cross-Device Tile Task Schedules* (=gerbil-ascent= acyclicity proof,
+   compute/transfer overlap discovery, and linear-one-shot effect replay
+   rejection);
+3. *Direct Audited C11/Accelerate Execution* beating an uncoalesced sequential
+   baseline by *2.65x* on Apple M2 Pro with 100% vocab bitset compliance and
+   exact zero KV slab leaks (=live-blocks-after == 0=).
+
+* 1. Side-by-Side Quantitative Comparison (Apple M2 Pro, =Kernel.tile-pipeline=)
+
+Workload: 4-layer / 256d / 768ffn / 1024-vocab Transformer, 8 shared COW prefix
+tokens, $B = 32$ concurrent forked continuations $\times$ 6 decode steps = *192
+generated tokens*:
+
+| Dimension | Uncoalesced Sequential Baseline | Kontinuum Unified =def-tile-pipeline= | Delta / Advantage |
+|-----------+---------------------------------+---------------------------------------+-------------------|
+| Kernel DSL & Host Task Coupling | Split Python/TVM Kernel DSL + separate host orchestration | Single Scheme =def-tile-pipeline= + POO open target prototypes | *3 heterogeneous targets* (=apple-amx=, =apple-metal=, =cuda-sm90=) from 1 IR |
+| Cross-Device Critical-Path Schedule | Sequential execution: 200 us | Ascent-discovered overlap (*2 overlap pairs* across =gpu0=/=link0=/=gpu1=): *175 us* | *12.5% critical-path reduction* |
+| Linear Side-Effect Replay Protection | Runtime convention / manual discipline | Ascent =illegal_replay= gate + Quint formal proof | *100% blocked* (=task 2: nixl-rdma-copy= rejected; pure COW =task 3= permitted) |
+| Live C11/AMX Execution Time ($B=32 \times 6 = 192$ tok) | 36,463 us (=cblas_sgemv= per sequence) | *13,731 us* (C11 SPSC ring + coalesced =cblas_sgemm= + L1 bitset) | *2.65x measured speedup* |
+| Vocab Mask Compliance & Memory Safety | Unmasked baseline | *192/192 mask-compliant*, *0 leaked KV slabs* (=zero-leak=#t=) | Exact refcount conservation |
+
+* 2. Formal Verification Evidence (Real Counterexample Caught & Eliminated)
+
+Bounded model checking via =just verify-quint= verifies both co-located Quint
+specifications (500 samples $\times$ 15 steps each):
+
+1. *Continuation COW KV Lifecycle & Nursery Cancellation*
+   ([[file:../proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt][continuation_kv_lifecycle.qnt]]):
+   - 4 invariants (=invNoUseAfterFree=, =invExactRefcountConservation=,
+     =invReadyResidentInHbm=, =invReadyCoLocatedOnNode=)
+   - Result: *[ok] No violation found (35 ms at 14,286 traces/sec)*.
+2. *Cross-Device Tile Task & Continuation Effect Linearity*
+   ([[file:../proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt][tile_task_effect_safety.qnt]]):
+   - *Real Concurrency Bug Caught During Verification (seed =0x67ad584bee771187=,
+     84 ms)*: Quint discovered a trace where pure COW task =task 3 (pref-norm)=
+     replayed in-place onto =buf[3]= while its downstream dependent =task 4
+     (tree-attn)= was already ="running"= and reading =buf[3]= — a real
+     cross-device read-write race!
+   - *Protocol Fix*: Added the formal precondition that in-place replay of a
+     pure task is admissible *only* when every downstream consumer remains
+     ="pending"= (otherwise multi-shot branching must allocate a fresh COW slab
+     slot).
+   - Post-Fix Verification across all 4 invariants (=invNoLinearEffectReplay=,
+     =invDependencyOrderPreserved=, =invExclusiveBufferOwnership=,
+     =invCancelReclaimsAllResources=):
+     *[ok] No violation found (22 ms at 22,727 traces/sec)*.
+
+* 3. Architectural Comparison Against Existing Engines (Honest Strengths vs. Weaknesses)
+
+| System | Objective Strength | Objective Limitation | How Kontinuum Leverages or Decouples It |
+|--------+--------------------+----------------------+-----------------------------------------|
+| *vLLM / vLLM V1* | Battle-tested PagedAttention, 200+ model coverage, unified token-budget loop | Python GIL + ZMQ IPC; flattens non-linear search/backtracking to external HTTP | Absorbs Token-Budget coalescing in C11 Fast-Path while unifying tree search & rollback in True-SMP Scheme |
+| *SGLang* | RadixAttention prefix reuse + compressed FSM + strong RLVR adoption | Python/backend boundary; CFG-only constraints; LRU blind to tool ETA | Absorbs RadixTree + adds Continuum TTL, Ascent ETA prefetch, and POO dependent semantic rollback |
+| *TileLang* | Concise Python tile syntax + automatic warp/SRAM layout inference | Pulls Python + monolithic TVM into core; blind to cross-device tasks & continuations | Replaced in core by Scheme =def-tile-pipeline= + POO open targets (ADR-0003); offline =.cubin=/=.so= still consumable via Layer 4 C-ABI manifest |
+| *TileRT* | Ultra-low-latency tile-task runtime with NIXL/RDMA PD disaggregation | Closed pre-compiled backend; not extensible via formal compiler contracts | Absorbs cross-device tile-task overlap + NIXL C-ABI direction with open Ascent schedules and Quint proofs |
+
+* 4. Reproducible Verification Commands
+
+#+begin_src sh
+just verify-quint            # Verify all 8 formal invariants across both Quint specs
+just test                    # Verify 17-owner Yuanxu layout gate + all 17 t/yanxu/ suites
+just bench-smp-fiber 8       # 8-core True-SMP Fiber / Actor / SRFI-226 + C11 Ring scaling
+just bench-smp-coalesced 8   # 8-core True-SMP Coalesced GEMM, Autellix PLAS, 152k Bitset & safetensors
+#+end_src

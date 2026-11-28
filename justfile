@@ -3,14 +3,25 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# Auto-detect optimal build parallelism for the host (P-cores on Apple Silicon, nproc on Linux).
+export GERBIL_BUILD_CORES := env_var_or_default("GERBIL_BUILD_CORES", `sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4`)
 gerbil_max_heap := env_var_or_default("KONTINUUM_MAX_HEAP", "2G")
 gerbil_runtime_opts := "-:max-heap=" + gerbil_max_heap + ",debug=q"
+export GAMBOPT := env_var_or_default("GAMBOPT", "max-heap=" + gerbil_max_heap + ",debug=q")
+
 gerbil_path := env_var_or_default("GERBIL_PATH", justfile_directory() + "/.gerbil")
 
 # Reuse a pre-built downstream tao3k/agentic-ai-lab cohort when available; fall back to local .gerbil.
 default_lab_root := if path_exists("/Users/guangtao/ghq/github.com/hardenedlinux/deterministic-engineering-qnt/.gerbil/pkg/github.com/tao3k/agentic-ai-lab.tag") == "true" { "/Users/guangtao/ghq/github.com/hardenedlinux/deterministic-engineering-qnt/.gerbil" } else { gerbil_path }
 lab_cohort_root := env_var_or_default("AGENTIC_AI_LAB_GERBIL_PATH", default_lab_root)
 kontinuum_loadpath := gerbil_path + "/lib:" + lab_cohort_root + "/lib:" + justfile_directory()
+
+# Optional true-SMP Gerbil toolchain (:std/sync/fiber, :std/control SRFI-226, :std/actor/nursery, :std/sync/atomic).
+default_smp_bin := if path_exists("/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/worktrees/gerbil-smp/build/bin/gxc") == "true" { "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/worktrees/gerbil-smp/build/bin" } else { "" }
+smp_gerbil_bin := env_var_or_default("KONTINUUM_SMP_GERBIL_BIN", default_smp_bin)
+smp_lib_dir := gerbil_path + "/smp-lib"
+smp_bench_bin := gerbil_path + "/bin/kontinuum-smp-fiber-bench"
+smp_coalesced_bin := gerbil_path + "/bin/kontinuum-smp-coalesced-bench"
 
 homebrew_openssl := `if command -v brew >/dev/null 2>&1; then brew --prefix openssl@3 2>/dev/null || true; fi`
 darwin_env := if os() == "macos" { "env -u SDKROOT -u DEVELOPER_DIR -u CPATH -u LIBRARY_PATH COMPILER_PATH=/usr/bin CPATH='" + homebrew_openssl + "/include' LIBRARY_PATH='" + homebrew_openssl + "/lib'" } else { "env" }
@@ -26,7 +37,7 @@ default:
 
 [private]
 prepare-store:
-    mkdir -p "{{ gerbil_path }}/lib" "{{ gerbil_path }}/bin" "{{ native_runtime_dir }}"
+    mkdir -p "{{ gerbil_path }}/lib" "{{ smp_lib_dir }}" "{{ gerbil_path }}/bin" "{{ native_runtime_dir }}"
     if [ ! -e "{{ gerbil_path }}/pkg" ] && [ "{{ lab_cohort_root }}" != "{{ gerbil_path }}" ] && [ -d "{{ lab_cohort_root }}/pkg" ]; then ln -s "{{ lab_cohort_root }}/pkg" "{{ gerbil_path }}/pkg"; fi
 
 # Install standalone dependency cohort via agentic-ai-lab (Gerbil package root).
@@ -34,16 +45,16 @@ prepare-store:
 deps:
     mkdir -p "{{ gerbil_path }}"
     if [ -L "{{ gerbil_path }}/pkg" ]; then rm "{{ gerbil_path }}/pkg"; fi
-    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil deps --install
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} deps --install
 
-# Build the audited C11 native substrate library and Gerbil :std/ffi bindings (ADR-0002).
+# Build the audited C11 + Apple Accelerate native substrate library and Gerbil FFI bindings (ADR-0002).
 [group('build')]
 build-native: prepare-store
     {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -shared \
       -I"{{ justfile_directory() }}/csrc" \
+      $(if [ "$(uname -s)" = "Darwin" ]; then printf '%s' "-DKONT_ENABLE_ACCELERATE -framework Accelerate -install_name {{ native_lib_path }}"; fi) \
       "{{ justfile_directory() }}/csrc/kontinuum_substrate.c" \
       -lm \
-      $(if [ "$(uname -s)" = "Darwin" ]; then printf '%s' "-install_name {{ native_lib_path }}"; fi) \
       -o "{{ native_lib_path }}"
     cd "{{ justfile_directory() }}/csrc" && GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
       gxc -O -d "{{ gerbil_path }}/lib" \
@@ -51,20 +62,16 @@ build-native: prepare-store
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
       kontinuum-ffi.ss
 
-# Compile all Yuanxu domain mounts declared in init.ss (including native C11 substrate).
+# Compile all Yuanxu domain mounts declared in init.ss via `gerbil build` (parallel GERBIL_BUILD_CORES).
 [group('build')]
-build: build-native
-    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} ./build.ss compile
-
-# Incrementally compile a single Yuanxu mount (Profiles, Runtime, Compiler, Kernel, Scenarios, Proofs.Quint).
-[group('build')]
-build-mount mount: build-native
-    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} ./build.ss compile "--mount={{ mount }}"
+build *args: build-native
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} build {{ args }}
 
 # Clean local compiled artifacts.
 [group('build')]
 clean:
-    rm -rf "{{ gerbil_path }}/lib/tao3k/kontinuum" "{{ gerbil_path }}/lib/static/tao3k__kontinuum__"* "{{ native_runtime_dir }}" "{{ aot_bench_bin }}"
+    if [ -d "{{ gerbil_path }}" ]; then GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} clean || true; fi
+    rm -rf "{{ gerbil_path }}/lib/tao3k/kontinuum" "{{ gerbil_path }}/lib/static/tao3k__kontinuum__"* "{{ smp_lib_dir }}" "{{ native_runtime_dir }}" "{{ aot_bench_bin }}" "{{ smp_bench_bin }}"
 
 # Enforce Yuanxu Loader test ownership and t/yanxu/<Mount>/<owner>/ layout contract.
 [group('test')]
@@ -91,8 +98,42 @@ bench-aot: build
       -o "{{ aot_bench_bin }}" benchmarks/aot-hotpath-bench.ss
     "{{ aot_bench_bin }}"
 
-# Typecheck and bounded-verify Quint formal protocol specs under dev/proofs/quint.
+# Compile and run the multi-core True-SMP Fiber / Actor / SRFI-226 + C11/Accelerate inference benchmark.
+[group('benchmark')]
+bench-smp-fiber workers="8": build-native
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      kontinuum-ffi.ss
+    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -o "{{ smp_bench_bin }}" benchmarks/smp-fiber-inference-bench.ss
+    KONTINUUM_WORKERS="{{ workers }}" "{{ smp_bench_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+
+# Compile and run the True-SMP Coalesced GEMM Batching, PLAS, 152k Bitset & safetensors benchmark.
+[group('benchmark')]
+bench-smp-coalesced workers="8": build-native
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      kontinuum-ffi.ss
+    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -o "{{ smp_coalesced_bin }}" benchmarks/smp-coalesced-batch-bench.ss
+    KONTINUUM_WORKERS="{{ workers }}" "{{ smp_coalesced_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+
+# Typecheck and bounded-verify all Quint formal protocol specs under dev/proofs/quint.
 [group('proofs')]
 verify-quint:
     quint typecheck dev/proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt
     quint run --invariant=invAll --max-steps=15 --max-samples=500 dev/proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt
+    quint typecheck dev/proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt
+    quint run --invariant=invAll --max-steps=15 --max-samples=500 dev/proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt
