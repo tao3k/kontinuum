@@ -21,8 +21,9 @@ under [[file:../../init.ss][init.ss]].
   traces; it is *not* exhaustive TLC state-space enumeration and *not* an
   unbounded symbolic Apalache proof (=apalache-mc= is not installed on the
   current host; even standard Apalache checks are bounded in step depth).
-- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 18 unbounded algebraic,
-  transactional, GPU-pipeline, fused-kernel, and pluggable-engine ABI theorems
+- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 22 unbounded algebraic,
+  transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI, and
+  C4 graph-native KV theorems
   (=fork_then_release_conserves_refcount=,
   =forkN_then_releaseN_conserves_refcount=, =rollback_preserves_sse_prefix=,
   =rollback_preserves_external_writes=, =commit_preserves_all_valid=,
@@ -32,8 +33,14 @@ under [[file:../../init.ss][init.ss]].
   =fused_residual_rmsnorm_equivalence=, =single_wave_padded_batch_invariance=,
   =vec4_ksplit_lm_head_batch_invariance=, =kernel_registry_0ulp_soundness=,
   =plan_hot_swap_conserves_pin=, =quant_dequant_fp16_mma_batch_invariance=,
-  and =speculative_cow_verify_equivalence=); it is *not* a mechanized
-  refinement proof of the C11 slab arena or Metal GPU command buffers.
+  =speculative_cow_verify_equivalence=, =c4_reversed_suffix_is_exact_prefix=,
+  =monotonic_append_preserves_prefix_hit=,
+  =epoch_rebase_conserves_slabs_and_drops_dead=, and
+  =selective_dep_rollback_no_stale_poison=), bridging directly to
+  =tao3k/lean-poo='s mechanized C4 linearization (=MergeInvariant=,
+  =ComputeInvariant=, =OrderRelation=) and =CertifiedInvalidation= proofs; it
+  is *not* a mechanized refinement proof of the C11 slab arena or Metal GPU
+  command buffers.
 
 * Specifications, Bounds & Checked Properties
 
@@ -170,6 +177,44 @@ under [[file:../../init.ss][init.ss]].
     plan refcount -> caught by =invExactPlanRefcountConservation=.
   - *Mutant 5* (=buggyCrossBackendPin=): CUDA slot pinning a Metal plan ->
     caught by =invBackendIsolation=.
+
+** 6. Agent-Core C4-Linearized Graph-Native KV Cache Protocol (ADR-0007)
+- Clean spec: [[file:quint/c4-graph-kv-cache/c4_graph_kv_cache.qnt][c4_graph_kv_cache.qnt]]
+- Adversarial fault-injection suite: [[file:quint/c4-graph-kv-cache/c4_graph_kv_cache_adversarial.qnt][c4_graph_kv_cache_adversarial.qnt]]
+- Parameter bounds: =VIEWS = {1, 2}=, =NODES = {0..5}= (=0= Sink Anchor, =1=
+  Policy Spine, =2= Fact A, =3= Fact B depending on 2, =4= Independent Leaf C,
+  =5= Tail Override depending on 2), =SLABS = {1..6}=; =max-steps = 25=,
+  =max-samples = 2000= (0 violations).
+- Checked safety invariants (=invAll=):
+  1. =invSinkAnchorPinned=: Stratum-0 Attention-Sink anchor stays permanently
+     pinned at index =0= of every active view.
+  2. =invC4SuffixPrefixStable=: reversed C4 =suffix: #t= spine ={0, 1}= on
+     =SPINE_SLAB= remains an exact physical KV prefix across all turns.
+  3. =invNoStaleStatePoisoning=: mutating any node $u$ evicts $u$ and every
+     causally dependent downstream node across all affected views (never
+     retaining contaminated KV suffixes behind a tombstone mask).
+  4. =invTier2IndependenceGate=: Tier-2 Position-Independent KV splicing admits
+     ONLY causally independent leaf nodes (=NODE_DEPS == Set()= and zero
+     downstream dependents).
+  5. =invEpochRebaseZeroLeak=: lossless Epoch Rebase and view closure conserve
+     exact COW slab refcounts down to =0=.
+- Notable model-checked finding: during initial verification, Quint immediately
+  caught a subtle stale-state poisoning bug where an =overrideBy= node (=5=)
+  retained across an =epochRebase= still causally depended on evicted fact =2=,
+  forcing =mutateFactSelectiveRollback= to intersect against the full
+  transitive =affectedByMutation(target)= set rather than checking only
+  =target.in(viewNodes[v])=.
+- Adversarial negative-control mutants (=quint test=, 6/6 passing):
+  - *Mutant 1* (=buggyDropSinkAnchor=): evicting Stratum-0 Attention Sink ->
+    caught by =invSinkAnchorPinned=.
+  - *Mutant 2* (=buggyPermuteSpinePrefix=): permuting C4 suffix spine -> caught
+    by =invC4SuffixPrefixStable=.
+  - *Mutant 3* (=buggyTombstoneWithDependentTail=): masking mutated node =2=
+    without rewinding dependent node =3= -> caught by =invNoStaleStatePoisoning=.
+  - *Mutant 4* (=buggyTier2PicOnDependentNode=): admitting causally coupled
+    node =3= into Tier-2 PIC -> caught by =invTier2IndependenceGate=.
+  - *Mutant 5* (=buggyEpochRebaseLeaksDeadSlab=): Epoch Rebase leaking dropped
+    dead slabs -> caught by =invEpochRebaseZeroLeak=.
 
 * Model-to-Implementation Correspondence
 

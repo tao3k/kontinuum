@@ -54,23 +54,37 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
 - *Dual-Layer Gerbil v0.19 Typed MOP + POO Architecture ([[file:dev/architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]])*:
   Gerbil v0.19 compiler-integrated =defstruct ... final: #t=, =using= dotted
   slot access, =:~ (list-of? ...)= predicate contracts, and statically verified
-  ===>= return types power all hot-path runtime/server structs and all 15
+  ===>= return types power all hot-path runtime/server structs and all 22
   Yuanxu object modules, while Gerbil-POO (=:clan/poo/*=, sealed =Record= /
   =Function.= / =ObjectContract.=) governs open prototype inheritance
   (=RecurrentState.=, =TileTarget.=), declarative =yuanxu!= mounts, and Band-5
   monotonic profile floors; incremental =:gerbil-ascent= Datalog handles KV
   tiering/ETA planning, Autellix PLAS fairness, and tile-wave admissibility.
-- *Native Gerbil v0.19 HTTP/1.1 + SSE + Verified Tool-Plan Gateway*: Single
-  compiled binary ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) built directly on Gerbil v0.19
-  =:std/net/http/server= + =:std/encoding/json= exposing =/health=,
+- *Agent-Core C4-Linearized Graph-Native KV Engine ([[file:dev/architecture/adr-0007-c4-graph-native-kv-engine.org][ADR-0007]])*:
+  Directly invokes Gerbil's native =:gerbil/runtime/c3= (=c4-linearize*=) to
+  compile Agent-Core Versioned Context DAGs into deterministic, slab-aligned,
+  in-distribution wire projections (=compact-canonical= / =sorted-json= /
+  =canonical-sexpr=). Reversing the single-chain =suffix: #t= C4 spine anchors
+  Stratum-0 Attention-Sink tokens at physical KV index 0 while
+  =(stratum, birth-epoch, content-hash)= pre-sorting makes arbitrary diamond
+  permutations bit-for-bit cache identical; Ascent-bounded lossless *Epoch
+  Rebase* replaces lossy LLM compaction, and =LeanPoo=-aligned transitive
+  dependency invalidation drives Tier-1 selective COW prefix rollback
+  (=kont_seq_fork_prefix=).
+- *Native Gerbil v0.19 HTTP/1.1 + SSE + Verified Tool-Plan & Graph-KV Gateway*:
+  Single compiled binary ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) built directly on Gerbil
+  v0.19 =:std/net/http/server= + =:std/encoding/json= exposing =/health=,
   =/v1/models=, =/metrics=, =DELETE /v1/sessions=, =/v1/completions=,
-  =/v1/chat/completions=, and =POST /v1/plan/generate= (in-engine SRFI-226
-  clause checkpointing + contextual 151,936-vocab BPE GPU bitset repair +
-  structured =plan_verification= receipts + prefix-extending Radix-TTL reuse).
-- *Model-Checked Execution Invariants*: Quint protocol models and a Lean 4
-  refcount conservation lemma under [[file:dev/proofs/README.org][dev/proofs/]] check COW KV refcount
-  conservation, nursery cancellation reclamation, and tile-task effect
-  linearity before code changes land.
+  =/v1/chat/completions=, =POST /v1/plan/generate= (in-engine SRFI-226 clause
+  checkpointing + contextual 151,936-vocab BPE GPU bitset repair + structured
+  =plan_verification= receipts + prefix-extending Radix-TTL reuse), and
+  =POST /v1/graph/execute= + =GET /v1/graph/stats= (native C4 Graph-KV).
+- *Model-Checked Execution Invariants*: 6 Quint protocol models (23 adversarial
+  negative-control mutants) and 22 machine-checked Lean 4.36.0 theorems under
+  [[file:dev/proofs/README.org][dev/proofs/]] verify COW KV refcount conservation, nursery cancellation
+  reclamation, tile-task effect linearity, transactional SSE rollback, async
+  GPU fencing, 4-axis engine plugin dispatch, and C4 Graph-KV prefix/rebase
+  invariants before code changes land.
 
 ** Backend & Platform Status
 
@@ -89,11 +103,12 @@ and explicit scope boundaries:
 | Architecture Claim | User Value | Verified Evidence (Apple M2 Pro, 32 GB) | Explicit Scope & Open Boundaries |
 |--------------------+------------+-----------------------------------------+----------------------------------|
 | *Continuation-native* | Snapshot execution position and explore or rewind branches from one point | Multi-shot =reset=/=shift=, 3-tag prompt nesting, continuation marks, linear one-shot replay rejection, and SRFI-226 =parameterize=/=dynamic-wind= tests ([[file:t/yanxu/Runtime/continuation/continuation-test.ss][continuation-test.ss]]); 3B =Q4_0= rollback recovery *4.48x--11.52x* faster than external resubmit and *2.06x--2.08x* faster than warm prefix cache (=462--590 ms= absolute recovery, [[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]) | Logical state restore takes =0.04 ms= and slab release =0.01 ms=; =98.0%--99.77%= of real rollback time is GPU recomputation, reported separately in Experiment 2. |
-| *POO-typed* | Reject invalid interfaces, profiles, states, and manifests at module/contract boundaries | Sealed =Record=/=Function.= contracts across all 17 Yuanxu mounts, Band-5 monotonic profile floor, 4-domain LR+POO semantic validators ([[file:t/yanxu/Compiler/contract-decoder/contract-decoder-test.ss][contract-decoder-test.ss]]) | POO checks interface shapes, sealed records, profile floors, and manifests at mount/boundary time; dynamic LLM token semantics (SQL/JSON/TS validity), arena capacity, and one-shot replay remain runtime checks. |
+| *POO-typed* | Reject invalid interfaces, profiles, states, and manifests at module/contract boundaries | Sealed =Record=/=Function.= contracts across all 22 Yuanxu mounts (strictly zero =Any= types in ADR-0007 =Compiler.c4-graph-kv=), Band-5 monotonic profile floor, 4-domain LR+POO semantic validators ([[file:t/yanxu/Compiler/contract-decoder/contract-decoder-test.ss][contract-decoder-test.ss]]) | POO checks interface shapes, sealed records, profile floors, and manifests at mount/boundary time; dynamic LLM token semantics (SQL/JSON/TS validity), arena capacity, and one-shot replay remain runtime checks. |
+| *C4 Graph-Native KV* | Compile Agent-Core Versioned DAGs into deterministic, slab-aligned KV prefixes with lossless Epoch Rebase & selective rollback | Native =:gerbil/runtime/c3= (=c4-linearize*=) + =kont_seq_fork_prefix= live on =POST /v1/graph/execute= ([[file:benchmarks/eval_c4_graph_kv_adversarial.py][eval_c4_graph_kv_adversarial.py]]): permuted diamond + shuffled JSON keys hit =834/835= cached tokens with exact 0-ULP output match; 5-turn workflow vs flat JSON achieves *-17.6%* prompt tokens, *-77.1%* prefill compute, *1.96x* faster E2E on =0.5B FP16= (*1006.6 ms* vs *1969.6 ms*) and *2.72x* faster E2E on =3B Q4_0= (*3844.3 ms* vs *10442.7 ms*), =live_cow_slabs=0= | Physical KV sharing is exact only on causal prefix reuse (Tier-1); non-prefix Position-Independent Caching (Tier-2) is strictly gated behind static causal-independence admission (=pic_eligible_nodes=). |
 | *Ascent-scheduled* | Schedule requests, KV tiers, and tile waves by dependency, ETA, and fairness policy | Autellix PLAS scheduling (=10.72x= short-agent TTFT gain in synthetic trace), Continuum Radix-TTL (=3.3x= HTTP Turn 2 resume), continuous-batching HTTP/SSE stress at concurrency 1/4/8/16 (*100.0%* completion across 64 reqs, =802 ms= cold boot, conc=1 TTFT p50 *336 ms*, conc=4 *921 ms*, flat *2.92 GB* RSS, =0= leaks, =0= deadlocks) | Under heavy concurrent prefill saturation (conc=16), queue wait still reflects serialized 64-token prefill chunks (~76% linear =Q4_0= SGMM compute; see [[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]). |
 | *COW KV* | Share prompt prefixes across active branches without duplicating full KV history | Real 3.09B =Q4_0= + FP16 KV (=36 KB/tok=) + Split-8 COW-Coalesced FlashGQA Experiment 1 ([[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]): =0.38--0.55 MB= marginal KV per branch across 512/2K/4K (vs =144.5 MB/branch= eager), 4K/64 branches in *180 MB* (eager OOM at 27 branches in 4 GB), 4K COW decodes *2.33x--2.62x faster* than eager at 8--16 branches (*+18.1 ms/branch* at 4K/8 vs *+411.1 ms/branch* eager), mid-block COW -97.0% copy, zero leaks | Zero physical copy at fork time for shared prefix blocks; block-boundary writes allocate new private blocks; mid-block writes (=refcount > 1=) copy only the single shared tail slab via =kont_seq_ensure_writable_block=. |
 | *0-ULP* | Reproducible logits independent of batch composition under fixed configuration | Verified =memcmp == 0= (=kont_engine_batch_logits_fnv64=) across 5-tile FP16 & =Q4_0= SGMM (=8x32/8x64/16x64/32x64/64x64=), 2-Barrier In-Register Split-8 COW FlashGQA (=D=64= & =D=128=), Fused Residual+RMSNorm, 189 GB/s =vec4= LM-Head, 64-row padded prefill, chunked causal prefill vs =B=1=, mixed-batch row reordering, and mid-block COW fork/rollback on 36L =Qwen2.5-3B Q4_0= and 24L =Qwen2.5-0.5B FP16= | Holds by default under =deterministic_gemm = 1= across all =B=1..2048= for both =FP16= and =Q4_0=. Does *not* hold if opting into the non-deterministic MPS fast path (=deterministic_gemm = 0=). |
-| *Quint (Model-Checked)* | Catch KV refcount, cancellation, transactional SSE, GPU-fence, and plugin-dispatch protocol bugs before execution | =quint 0.33.0= bounded simulations (=max-steps=15..25=, =max-samples=500..2000=, 0 violations) across 5 specs + 18 adversarial negative-control mutants + 18 machine-checked Lean 4.36.0 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]) | Bounded randomized simulation (=quint run=), *not* exhaustive TLC or Apalache symbolic proofs (=apalache-mc= not installed). Model assumes atomic block-level transitions; see [[file:dev/proofs/README.org][dev/proofs/README.org]] for exact parameter bounds and code mapping. |
+| *Quint (Model-Checked)* | Catch KV refcount, cancellation, transactional SSE, GPU-fence, plugin-dispatch, and C4 Graph-KV protocol bugs before execution | =quint 0.33.0= bounded simulations (=max-steps=15..25=, =max-samples=500..2000=, 0 violations) across 6 specs + 23 adversarial negative-control mutants + 22 machine-checked Lean 4.36.0 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]) | Bounded randomized simulation (=quint run=), *not* exhaustive TLC or Apalache symbolic proofs (=apalache-mc= not installed). Model assumes atomic block-level transitions; see [[file:dev/proofs/README.org][dev/proofs/README.org]] for exact parameter bounds and code mapping. |
 
 * Measured Results (Apple M2 Pro)
 
@@ -110,7 +125,8 @@ local HuggingFace weights (=Qwen/Qwen2.5-0.5B-Instruct= and
 | *4-Domain Semantic Rollback & GPU Bitset* | Synthetic/harness wasted-token reduction: =plan-dsl -77%=, PostgreSQL =-82%=, JSON Schema+ =-74%=, TypeScript AST =-86%= (zero KV leaks); live Metal GPU 151,936-vocab bitset + argmax in =9.24--10.80 us/seq= | =just test= |
 | *OpenAI HTTP/1.1 + SSE Smoke Check* | =318 ms= cold boot (=0.5B Q4_0= Metal); =radix_ttl_hit: true= (=3.3x= Turn 2 HTTP resume); live GPU =ban_substr= enforcement; token-by-token SSE + =[DONE]= | =just serve 8080= |
 | *Hardware-Adaptive True-SMP Microbenchmarks* | Live hardware topology probe (P/E cores, RAM, L2, cacheline) on unified N:M native Gambit threads (=:std/sync/nursery=, lock-free Vyukov =:std/sync/channel=, zero-hop =DirectReplyPeer= =actor-call=): COW tasks =6.384 M/s= (=p8=, 0 ms GC, 100k tasks =1.395 M/s=); SRFI-226 multi-shot COW forks =1.777 M/s= (=p8=, =4.07x= vs 64 KB eager KV copy, =10.00x= vs Gambit thread fork/join); sharded Actor storm =4.141 M msg/s= (0 lost); RAM-bounded 16k live suspended threads =432.9 k/s= (=0= lost wakeups) | =just bench-smp-adaptive 8= |
-| *Native Substrate & Modularity* | C11 SPSC ring =6.15 ns/op= (=162.49 M ops/s=); zero =1,000+= line source files; =20/20 MODULE-OK= test suites; 100% REUSE 3.3 compliant | =just test=, =just bench-smp-metal 8= |
+| *Agent-Core C4 Graph-Native KV (=POST /v1/graph/execute=)* | Permuted diamond + shuffled JSON keys: =834/835= cached tokens (=0-ULP= exact match); lossless Epoch Rebase shrinks =868->808= tok while reusing =777= spine tok; selective dep rollback catches transitive dependents while reusing =779= spine tok; 5-turn workflow vs flat JSON: *-17.6%* prompt tokens, *-77.1%* prefill compute, *1.96x* faster E2E on =0.5B FP16= (*1006.6 ms* vs *1969.6 ms*) and *2.72x* faster E2E on =3B Q4_0= (*3844.3 ms* vs *10442.7 ms*), =live_cow_slabs=0= | =just serve=, =benchmarks/eval_c4_graph_kv_adversarial.py= |
+| *Native Substrate & Modularity* | C11 SPSC ring =6.15 ns/op= (=162.49 M ops/s=); zero =1,000+= line source files; =22/22 MODULE-OK= test suites; 100% REUSE 3.3 compliant | =just test=, =just bench-smp-metal 8= |
 
 * Architecture & Module Layout
 
@@ -148,7 +164,7 @@ providing:
 
 ** Yuanxu Domain Mounts ([[file:init.ss][init.ss]])
 
-All 20 local modules are mounted via =yuanxu!= in [[file:init.ss][init.ss]], built in parallel
+All 22 local modules are mounted via =yuanxu!= in [[file:init.ss][init.ss]], built in parallel
 via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 =tiering.*=, =assurance.*=):
 
@@ -156,19 +172,19 @@ via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 |-------+-------------+-------------+----------------|
 | =Profiles= | [[file:profiles/inference-profiles/interface.ss][profiles/]] | =inference-profiles= | 3-axis orthogonal profile registry and Band-5 monotonic governance floor. |
 | =Runtime= | [[file:runtime/continuation/interface.ss][runtime/]] | =continuation=, =fiber-scheduler=, =batch-coalescer=, =recurrent-state=, =inference-engine= | SRFI-226 delimited continuations, structured unified-thread & Actor nurseries (=:std/sync/nursery=, =:std/actor/nursery=) with zero-leak COW cancellation, continuous batching + PLAS + Radix-TTL + 152k bitset, POO =RecurrentState.= (=PagedKVState.=, =MLAState.=, =HybridSSMState.=), MCTS search, and tool suspend/resume. |
-| =Compiler= | [[file:compiler/graph-ir/interface.ss][compiler/]] | =graph-ir=, =extension-registry=, =contract-decoder=, =ascent-scheduler= | Semantic Compute Graph IR with POO incremental repair, =CompilerExtensionManifest= + Ascent admissibility gate, 4-domain =gerbil-parser= LR + POO semantic rollback, and retained =gerbil-ascent= KV/ETA + selective fact-invalidation planner. |
+| =Compiler= | [[file:compiler/graph-ir/interface.ss][compiler/]] | =graph-ir=, =extension-registry=, =contract-decoder=, =ascent-scheduler=, =c4-graph-kv= | Semantic Compute Graph IR with POO incremental repair, =CompilerExtensionManifest= + Ascent admissibility gate, 4-domain =gerbil-parser= LR + POO semantic rollback, retained =gerbil-ascent= KV/ETA + selective fact-invalidation planner, and ADR-0007 Agent-Core C4-linearized Graph-Native KV compiler (=:gerbil/runtime/c3= =c4-linearize*=, zero =Any= types). |
 | =Kernel= | [[file:kernel/tile-pipeline/interface.ss][kernel/]] | =tile-pipeline=, =tile-schedule=, =ring-buffer=, =substrate= | Scheme =def-tile-pipeline= DSL with POO target extensibility (ADR-0003), Ascent linear-effect & wave verifier, lock-free off-heap command ring, and modular C11 / Accelerate / Metal / CUDA substrate (=csrc/=). |
 | =Scenarios= | [[file:scenarios/mvp-phase0/interface.ss][scenarios/]] | =mvp-phase0= | Executable RFC 0001 4-part verification scenario. |
-| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety=, =transactional-plan-rollback=, =async-metal-pipeline=, =engine-plugin-dispatch= | Co-located Quint protocol models (5 specs + 18 adversarial mutants covering COW KV, tile linearity, P0 transactional SSE, P1 async GPU fence, and ADR-0006 4-axis engine plugin dispatch) and 18 machine-checked Lean 4 theorems. |
+| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety=, =transactional-plan-rollback=, =async-metal-pipeline=, =engine-plugin-dispatch=, =c4-graph-kv-cache= | Co-located Quint protocol models (6 specs + 23 adversarial mutants covering COW KV, tile linearity, P0 transactional SSE, P1 async GPU fence, ADR-0006 4-axis engine plugin dispatch, and ADR-0007 C4 Graph-KV) and 22 machine-checked Lean 4.36.0 theorems. |
 
 * Quick Start & Reproducibility
 
 #+begin_src sh
-# Core build, Yuanxu layout ownership gate, 20-module test suite & formal verification
+# Core build, Yuanxu layout ownership gate, 22-module test suite & formal verification
 just build                   # Parallel `gerbil build` + modular C11/Accelerate/Metal substrate
-just test                    # 20-owner Yuanxu layout gate + 21 MODULE-OK suites
+just test                    # 22-owner Yuanxu layout gate + 23 MODULE-OK suites
 just verify-phase0           # Run RFC 0001 4-part verification scenario
-just verify-formal           # Quint typecheck + 18 adversarial mutant tests + bounded sims + Lean 4.36.0 (18 theorems)
+just verify-formal           # Quint typecheck + 23 adversarial mutant tests + bounded sims + Lean 4.36.0 (22 theorems)
 
 # Real HuggingFace Qwen2.5 Metal GPU benchmarks (8 P-cores or 12 cores)
 just bench-smp-qwen25 8      # Real Qwen2.5-0.5B-Instruct FP16 Metal GPU vs live mlx-lm
@@ -194,6 +210,7 @@ just build-cuda sm_90
 - [[file:project.sysml][SysML v2 System Architecture Model (project.sysml)]]
 - [[file:dev/evidence/m2-3b-competitive-evaluation.org][Evidence Report — M2 Pro Competitive Evaluation (Experiments 1--6: Branching Ceiling, 4-Arm Rollback, HTTP/SSE Stress, Verified Tool-Plan E2E, P0 Transactional Adversarial & P1/P2 SGLang Parity)]]
 - [[file:dev/architecture/adr-0004-distributed-ensemble-concurrency-roadmap.org][ADR 0004 — Multi-Node Distributed Serving, Disaggregated Prefill/Decode & Cross-Node KV Routing via Gerbil v0.19 Ensemble Hosts (TODO Post PR #1502)]]
+- [[file:dev/architecture/adr-0007-c4-graph-native-kv-engine.org][ADR 0007 — Agent-Core C4-Linearized Graph-Native KV Engine (Red-Teamed Co-Design, Lossless Epoch Rebase, Selective Rollback & LeanPoo Alignment)]]
 - [[file:dev/architecture/adr-0006-pluggable-full-engine-architecture.org][ADR 0006 — Pluggable Full-Engine Architecture (Orthogonal Format, Dtype/Quant, ModelSpec, Backend Vtable & Compiler-Driven Execution Plans)]]
 - [[file:dev/architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR 0005 — Dual-Layer MOP & Contract Standard: Gerbil v0.19 Typed Contracts/Structs + Gerbil-POO Prototype Architecture]]
 - [[file:dev/proofs/README.org][Model-Checked Execution Invariants & Code Mapping (Quint & Lean 4)]]

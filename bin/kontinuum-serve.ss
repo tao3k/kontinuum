@@ -34,6 +34,7 @@
         :kontinuum-serve/http-json
         :kontinuum-serve/fact-store
         :kontinuum-serve/plan-repair
+        :kontinuum-serve/graph-kv-serve
         :kontinuum-serve/serve-types)
 (export main)
 
@@ -147,22 +148,22 @@
           (c-kont-tok-filter-bitset-ban-substr s.tok bs r.ban-substr)
           (set! r.bitset bs)
           (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
-      (let ((can-reuse?
-             (and reused
-                  (using (ps reused :- pinned-session)
-                    (and (< now ps.expire-ms)
-                         (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0)
-                         (let ((saved-len (vector-length ps.pvec)))
-                           (and (fx<= saved-len r.plen)
-                                (fx= (shared-prefix-len ps.pvec r.pvec) saved-len))))))))
-        (if can-reuse?
+      (let ((lcp
+             (if (and reused
+                      (using (ps reused :- pinned-session)
+                        (and (< now ps.expire-ms)
+                             (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))
+               (using (ps reused :- pinned-session)
+                 (shared-prefix-len ps.pvec r.pvec))
+               0)))
+        (if (fx> lcp 0)
           (using (ps reused :- pinned-session)
-            (let* ((saved-len (vector-length ps.pvec))
-                   (exact? (fx= saved-len r.plen))
-                   (start-pos (if exact? (fxmax 0 (fx- saved-len 1)) saved-len)))
+            (let* ((start-pos (if (fx= lcp r.plen) (fxmax 0 (fx- lcp 1)) lcp))
+                   (tpb s.tokens-per-block)
+                   (keep-blks (fxquotient (fx+ start-pos (fx- tpb 1)) tpb)))
               (set! r.ttl-hit? #t)
               (set! r.ttl-cached start-pos)
-              (set! r.seq (c-kont-seq-fork ps.seq))
+              (set! r.seq (c-kont-seq-fork-prefix ps.seq keep-blks))
               (set! r.prefill-pos start-pos)
               (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))))
           (begin
@@ -174,7 +175,7 @@
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (when (and r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0) (not r.ttl-hit?) r.seq)
+    (when (and r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0) r.seq)
       (let ((bid (c-kont-seq-block-at r.seq 0)))
         (when (fx>= bid 0)
           (let ((now (now-ms)))
@@ -595,6 +596,10 @@
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
         (loop)))))
 
+(def (gkv-receipt-opt? x)
+  => :boolean
+  (if (or (not x) (hash-table? x)) #t #f))
+
 (def (submit-and-serve! (st : server-state)
                         (resp : ResponseHandler)
                         (is-chat? : :boolean)
@@ -606,7 +611,8 @@
                         (session-id :? :string)
                         (tool-ttl-ms :? :fixnum)
                         (timeout-ms :? :real)
-                        (contract :? plan-contract))
+                        (contract :? plan-contract)
+                        (c4-receipt :~ gkv-receipt-opt?))
   => :void
   (using (s st :- server-state)
     ;; Lock-free stateless BPE encoding runs concurrently across all SMP HTTP threads.
@@ -670,6 +676,12 @@
                                       ("batch_invariant_0ulp" #t))))
                         (when receipt-obj
                           (hash-put! ht "plan_verification" receipt-obj))
+                        (when c4-receipt
+                          (hash-put! c4-receipt "prompt_tokens" plen)
+                          (hash-put! c4-receipt "prefix_hit_tokens" ttl-cached)
+                          (hash-put! c4-receipt "prefill_tokens_computed" (fxmax 1 (fx- plen ttl-cached)))
+                          (hash-put! c4-receipt "prefill_tokens_saved" ttl-cached)
+                          (hash-put! ht "c4_graph_kv" c4-receipt))
                         ht)))
                 (write-completion-response! resp is-chat? req-id s.model-name
                                             reason text plen n-gen kont-meta)))
@@ -694,6 +706,7 @@
               ("zero_copy_cow" (= (c-kont-engine-zero-copy-arena s.engine) 1))
               ("batch_invariant_0ulp" #t)
               ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
+              ("c4_graph_kv" #t)
               ("plan_id" (c-kont-engine-active-plan-id s.engine)))))
 
     (def (handle-models (_req : Request) (resp : ResponseHandler))
@@ -727,6 +740,7 @@
               ("selective_fact_invalidations" (fact-store-selective-invalidations s.facts))
               ("external_writes_committed" (fact-store-write-count s.facts))
               ("inflight_engine_slots" (c-kont-engine-inflight-slots s.engine))
+              ("c4_graph_kv" (graph-kv-store-stats s.graph-kv))
               ("rss_kb" (c-kont-process-rss-kb))
               ("peak_rss_kb" (c-kont-process-peak-rss-kb)))))
 
@@ -791,12 +805,52 @@
       => :void
       (if (string=? (Request-method req) "DELETE")
         (begin
+          (graph-kv-store-clear! s.graph-kv)
           (atomic-fxbox-set! s.clear-sessions? 1 (memory-order release))
           (mutex-lock! s.q-mutex)
           (condition-variable-signal! s.q-cv)
           (mutex-unlock! s.q-mutex)
           (write-json-response! resp OK (hash ("status" "sessions_clearing"))))
         (write-json-response! resp Method-Not-Allowed (hash ("error" "use DELETE /v1/sessions")))))
+
+    (def (handle-graph-stats (_req : Request) (resp : ResponseHandler))
+      => :void
+      (write-json-response! resp OK (graph-kv-store-stats s.graph-kv)))
+
+    (def (handle-graph-execute (req : Request) (resp : ResponseHandler))
+      => :void
+      (if (string=? (Request-method req) "POST")
+        (let* ((obj (read-request-json req))
+               (mt-raw (json-get obj "max_tokens"))
+               (max-toks (if (and (real? mt-raw) (> mt-raw 0))
+                           (inexact->exact (floor mt-raw))
+                           24))
+               (stream? (eq? (json-get obj "stream") #t))
+               (ban-raw (json-get obj "ban_substr"))
+               (ban-substr (and (string? ban-raw) ban-raw))
+               (ttl-raw (json-get obj "tool_ttl_ms"))
+               (tool-ttl-ms (if (and (real? ttl-raw) (> ttl-raw 0))
+                              (inexact->exact (floor ttl-raw))
+                              600000))
+               (to-raw (json-get obj "timeout_ms"))
+               (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
+               (contract (parse-plan-contract (json-get obj "plan_contract")))
+               (custom-rid (json-get obj "request_id"))
+               (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
+               (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
+                         custom-rid
+                         (string-append "kont-gkv-" (number->string (now-ms)) "-" (number->string seq-n)))))
+          (with-catch
+            (lambda (e)
+              (write-json-response! resp Bad-Request
+                (hash ("error" "c4_graph_compile_error")
+                      ("detail" (call-with-output-string (lambda (p) (display-exception e p)))))))
+            (lambda ()
+              (let-values (((prompt-str c4-receipt) (graph-kv-compile-request! s.graph-kv obj)))
+                (let ((sid (json-get c4-receipt "session_id")))
+                  (submit-and-serve! s resp #f req-id prompt-str max-toks stream?
+                                     ban-substr sid tool-ttl-ms timeout-ms contract c4-receipt))))))
+        (write-json-response! resp Method-Not-Allowed (hash ("error" "use POST /v1/graph/execute")))))
 
     (def (handle-generate (is-chat? : :boolean))
       => :procedure
@@ -829,7 +883,7 @@
                          custom-rid
                          (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
           (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
-                             ban-substr session-id tool-ttl-ms timeout-ms contract))))
+                             ban-substr session-id tool-ttl-ms timeout-ms contract #f))))
 
     (new-static-mux
       path: "/health" (new-closure-handler handle-health)
@@ -840,6 +894,8 @@
       path: "/v1/facts/update" (new-closure-handler handle-facts-update)
       path: "/v1/writes" (new-closure-handler handle-writes)
       path: "/v1/writes/commit" (new-closure-handler handle-writes-commit)
+      path: "/v1/graph/execute" (new-closure-handler handle-graph-execute)
+      path: "/v1/graph/stats" (new-closure-handler handle-graph-stats)
       path: "/v1/chat/completions" (new-closure-handler (handle-generate #t))
       path: "/v1/completions" (new-closure-handler (handle-generate #f))
       path: "/v1/plan/generate" (new-closure-handler (handle-generate #t)))))
@@ -880,6 +936,7 @@
                  max-batch max-seq-len arena-blocks tpb prefill-chunk
                  (make-hash-table)
                  (make-live-fact-store)
+                 (create-graph-kv-store)
                  (make-mutex 'kont-q) (make-condition-variable 'kont-q) '()
                  (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)

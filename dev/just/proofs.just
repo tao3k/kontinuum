@@ -23,6 +23,11 @@ verify-quint:
     quint test dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch.qnt
     quint test dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch.qnt
+    quint typecheck dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache.qnt
+    quint typecheck dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache_adversarial.qnt
+    quint test dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache.qnt
+    quint test dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]

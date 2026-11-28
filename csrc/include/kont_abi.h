@@ -82,6 +82,7 @@ uint64_t      kont_arena_bench_cow_ops(uint32_t ops);
 
 kont_seq_t   *kont_seq_create(kont_arena_t *arena, uint32_t max_blocks);
 kont_seq_t   *kont_seq_fork(kont_seq_t *parent);
+kont_seq_t   *kont_seq_fork_prefix(kont_seq_t *parent, uint32_t keep_blocks);
 kont_seq_t   *kont_seq_clone_eager(kont_seq_t *parent);
 int32_t       kont_seq_append_new_block(kont_seq_t *seq);
 int32_t       kont_seq_ensure_writable_block(kont_seq_t *seq, uint32_t blk_idx);

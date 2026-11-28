@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 // SysML v2 System Architecture Model for Kontinuum.
-// Declares the decoupled full-engine foundation (ADR-0002..0006), orthogonal
-// Format/Dtype/ModelSpec/Backend extension axes, Yuanxu mount boundaries,
-// dependency edges, compiler contracts, and formal verification invariants.
+// Declares the decoupled full-engine foundation (ADR-0002..0007), orthogonal
+// Format/Dtype/ModelSpec/Backend extension axes, Agent-Core C4 Graph-Native KV
+// compilation, Yuanxu mount boundaries, dependency edges, and formal invariants.
 package 'Kontinuum' {
     doc /* Rule-driven, incrementally-compiled, continuation-native full LLM inference engine on true-SMP Gambit/Gerbil unified native threads (zero Rust/Python sidecar per ADR-0002 & ADR-0006). */
 
@@ -35,8 +35,9 @@ package 'Kontinuum' {
         }
 
         part 'compilerPlane' : 'ArchitecturalPlane' {
-            doc /* Compiler-First Graph IR, Fusion Lowering & Contract Admission Plane: POO local incremental repair, compiled kont_exec_plan_t generation, CompilerExtensionManifest + Ascent checked admissibility, and LR/POO semantic decoding. */
+            doc /* Compiler-First Graph IR, C4 Graph-Native KV Linearization (ADR-0007), Fusion Lowering & Contract Admission Plane: native Gerbil c4-linearize* stratified context compilation, Epoch Rebase, POO local incremental repair, CompilerExtensionManifest + Ascent checked admissibility, and LR/POO semantic decoding. */
             part 'graphIr' : 'YuanxuModule';
+            part 'c4GraphKv' : 'YuanxuModule';
             part 'extensionRegistry' : 'YuanxuModule';
             part 'contractDecoder' : 'YuanxuModule';
             part 'ascentScheduler' : 'YuanxuModule';
@@ -57,13 +58,14 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 5 Quint protocol models (with adversarial fault-injection mutants) and 18 unbounded Lean 4.36.0 machine-checked theorems. */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 6 Quint protocol models (with 23 adversarial fault-injection mutants) and 22 unbounded Lean 4.36.0 machine-checked theorems. */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
             part 'quintTransactionalRollback' : 'FormalArtifact';
             part 'quintAsyncMetalPipeline' : 'FormalArtifact';
             part 'quintEnginePluginDispatch' : 'FormalArtifact';
+            part 'quintC4GraphKvCache' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
         }
     }
@@ -126,6 +128,12 @@ package 'Kontinuum' {
     dependency 'proofs-verify-plugin-dispatch'
         from 'kontinuumEngine'::'verificationPlane'::'quintEnginePluginDispatch'
         to 'kontinuumEngine'::'kernelPlane'::'engineRegistryAbi';
+    dependency 'c4-graph-kv-uses-ascent'
+        from 'kontinuumEngine'::'compilerPlane'::'c4GraphKv'
+        to 'kontinuumEngine'::'compilerPlane'::'ascentScheduler';
+    dependency 'proofs-verify-c4-graph-kv'
+        from 'kontinuumEngine'::'verificationPlane'::'quintC4GraphKvCache'
+        to 'kontinuumEngine'::'compilerPlane'::'c4GraphKv';
 
     // Architectural Requirements & Invariants
     requirement def 'KontinuumInvariant';
@@ -153,16 +161,19 @@ package 'Kontinuum' {
     requirement <'REQ-ZERO-MUTEX-SMP-PIPELINE'> 'lockFreeMultiCoreControlPlane' : 'KontinuumInvariant' {
         doc /* Tokenization MUST be stateless and thread-local (zero global tokenizer mutex), and post-step validation, 152k bitset compilation, and SSE dispatch MUST overlap with async GPU slots across SMP cores via :std/sync/nursery and lock-free Vyukov :std/sync/channel. */
     }
+    requirement <'REQ-GRAPH-NATIVE-C4-KV'> 'c4StratifiedGraphNativeKvCache' : 'KontinuumInvariant' {
+        doc /* Agent-Core DAG views MUST compile via native Gerbil c4-linearize* with a single-chain suffix spine (pinning Stratum-0 Attention-Sink Anchor at index 0) and (stratum, birth_epoch, content_hash)-ordered mixins, decoupling internal Canonical S-expr AST from model-in-distribution wire rendering, enforcing zero Stale State Poisoning under Tier-1 0-ULP selective rollback, gating Tier-2 PIC strictly on DAG causal independence, and bounding Context Rot via lossless Epoch Rebase with exact COW slab conservation (ADR-0007). */
+    }
 
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference-profiles/ (Mount: Profiles) */ }
         part 'models' { doc /* models/ (Planned Step B Mount: Models — declarative POO ModelSpecs) */ }
         part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
-        part 'compiler' { doc /* compiler/{graph-ir,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
+        part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
         part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Formats, Tokenizers, Backends) + benchmarks/ */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
-        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0006, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
+        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0007, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }
         part 'tests' { doc /* t/yanxu/<Mount>/<owner>/*-test.ss + t/integration/module-publication/loader-ownership-test.ss */ }
     }

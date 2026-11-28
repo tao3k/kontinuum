@@ -1,0 +1,160 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0007 — Agent-Core Co-Designed C4-Linearized Graph-Native KV Engine, Harness & Flow Protocol
+#+OPTIONS: toc:2
+
+* Status & Strategic Positioning
+
+- *Status*: *Accepted & In Execution (Formal-First Baseline)*
+- *Relationship to ADR-0006*: Strictly *orthogonal and complementary* to
+  [[file:adr-0006-pluggable-full-engine-architecture.org][ADR-0006]]:
+  - *ADR-0006 (General Pluggable Execution Bottom Half)* keeps model families,
+    weight formats (=safetensors=, =GGUF=), quantizations (=FP16=, =BF16=,
+    =FP8_E4M3=, =Q8_0=, =Q4_0=, =Q4_K_M=, ...), and accelerator backends
+    (=cpu=, =metal=, =cuda=) cleanly pluggable so Kontinuum never suffers lock-in
+    to stale weights or legacy architectures.
+  - *ADR-0007 (Agent-Core Co-Designed Upper/Middle Plane)* specializes the
+    *context compilation, KV cache identity, harness control flow, and
+    transactional execution plane* directly around our Graph/DAG-native Agent
+    Core (=meta-relational-reasoning=, =agentic-ai-lab=, Gerbil-POO C4, and
+    Visual/Property-Graph Harnesses) rather than treating LLM serving as a
+    stateless flat-string OpenAI proxy.
+- *Why This Is Our Exponential Moat*:
+  Generic engines (vLLM, SGLang, DeepSeek Context Caching API) observe only
+  opaque flat strings or unordered JSON prompts. Because they do not own the
+  Agent Core's versioned DAG, canonical linearizer, or dependency graph:
+  1. JSON key-order jitter, dynamic metadata, or lossy LLM-driven "compaction"
+     invalidates prefixes and drops information irreversibly.
+  2. Strict append-only prompting preserves prefix hits only by accumulating
+     superseded facts (*Context Rot*) and bloating decode KV bandwidth.
+  3. Blind mid-context deletion or naive chunk splicing causes silent
+     *Stale State Poisoning*, *fake Attention Sinks*, or missing cross-chunk
+     attention.
+
+  Kontinuum unifies *Agent Core Graph Semantics* with *Physical COW KV Slab
+  Management* under ONE existing formal foundation — *Gerbil's native C4
+  linearization* (=:gerbil/runtime/c3= =c4-linearize*=), the mechanized C4 &
+  =CertifiedInvalidation= theory already proved in =tao3k/lean-poo=
+  (=LeanPoo/C4/{MergeInvariant,ComputeInvariant,OrderRelation,Diagnostics}.lean=
+  and =LeanPoo/Proof/Invalidation.lean=), *POO =overrideBy=*, *Ascent dependency
+  tracking*, and *SRFI-226 / COW slab refcounts* — rather than inventing a
+  disconnected ad-hoc "Context Cache" layer.
+
+* Core Architectural Mechanism: C4 Stratified Linearization -> COW KV Memoization
+
+** The Mathematical Mirror: Reversing C4 =suffix:= Guarantees Physical Prefix Stability
+
+Gerbil's built-in =c4-linearize*= ([[file:../../../gerbil-smp/src/gerbil/runtime/c3.ss][gerbil/runtime/c3.ss]]) computes a deterministic
+precedence list for a multiple-inheritance DAG where every node marked
+=suffix: #t= (single-inheritance base spine) is guaranteed to appear as an
+*exact suffix* of every descendant's precedence list:
+
+#+begin_src text
+  OOP Precedence Order (most-specific -> base):
+    pl = [turn_override_delta, ..., stable_mixins, ..., session_root, policy_spine, sink_anchor]
+                                                        \_____________ suffix: #t _____________/
+
+  Context Emission Order (reverse pl, base -> most-specific):
+    view = [sink_anchor, policy_spine, session_root, ..., stable_mixins, ..., turn_override_delta]
+           \_____________ exact physical KV prefix _____________/
+#+end_src
+
+Reversing =c4-linearize*= turns C4's =suffix:= theorem directly into a
+*machine-checked KV Prefix Stability Theorem* (Lean 4 Theorem 19).
+
+** Two-Stage Stratified C4 Linearization (Solving Multi-Base Diamonds)
+
+Because pure C4 enforces single inheritance among =suffix: #t= nodes (two
+unrelated =suffix: #t= roots raise a linearization conflict), Kontinuum applies
+a deterministic two-stage stratification:
+
+1. *Single-Chain Base Spine (=suffix: #t=)*:
+   =Stratum 0 (Attention-Sink Anchor & Agent Protocol Header)= ->
+   =Stratum 1 (Pinned Policy / Schema Spine)= ->
+   =Stratum 2 (Session Base Root)=.
+   Being a single chain, C4 never rejects it and guarantees bit-exact prefix
+   preservation across all turns, branches, and diamond merges.
+2. *Canonical Mixin Subgraphs (=suffix: #f=)*:
+   Independent Visual-Graph / Property-Graph subgraphs, retrieved fact cards,
+   tool declarations, and =overrideBy= deltas enter =c4-linearize*= as =suffix: #f=
+   mixins whose parent lists are canonically pre-sorted by the monotonic key
+   =(stratum_rank, birth_epoch, content_hash)=:
+   - Earlier-admitted nodes strictly precede newly arrived nodes
+     (=birth_epoch= monotonicity -> Lean 4 Theorem 20);
+   - Diamond merges across =CodebaseGraph=, =PolicyGraph=, and =ToolCatalog=
+     never fail C4 consistency and never permute previously cached prefixes;
+   - Cycles or contradictory explicit precedence constraints are rejected at
+     graph compile time before any GPU tokens are spent.
+
+* Six Red-Teamed Engineering Boundaries (Grounded in Frontier Literature)
+
+Every design choice in ADR-0007 is hardened against six concrete failure modes
+established in 2024--2026 frontier LLM systems research:
+
+| # | Adversarial Failure Mode (Frontier Evidence) | Mandatory ADR-0007 Engineering Adjustment |
+|---+----------------------------------------------+-------------------------------------------|
+| 1 | *S-Expr OOD Distribution Shift & Format Degradation* (/Let Me Speak Freely?/, Tam et al. EMNLP 2024; /Grammar-Aligned Decoding/, Park et al. NeurIPS 2024): forcing non-Lisp-tuned LLMs to read/write deep Lisp S-expr degrades reasoning and distorts token probabilities under greedy hard masks. | *Strict Internal IR vs. Wire Projection split*: internal AST, content hashing, C4 topology, and proofs use Canonical S-expr; each node compiles deterministically via a pluggable in-distribution renderer (=compact-canonical= / =sorted-json= / =canonical-sexpr= for fine-tuned models). Decouple unconstrained reasoning (=<think>=) from short structured action clauses repaired via SRFI-226 rollback. |
+| 2 | *Append-Only Context Rot & Decode Bandwidth Bloat* (/Lost in the Middle/, Liu et al. TACL 2024; /Context Rot/, 2025; /Attention Sinks/, Xiao et al. ICLR 2024): unbounded tail =overrideBy= appends pollute attention with superseded facts and inflate $O(L)$ decode KV bandwidth; mutating token =0..3= destroys Attention Sinks. | *Immutable Stratum-0 Attention-Sink Anchor* permanently pinned at position =0..k=, paired with *Ascent-governed Epoch Rebase*: allow tail =overrideBy= only while =dead_override_ratio < 0.15..0.20= and within =kv_budget=; when exceeded, trigger lossless deterministic re-projection of $V_{\text{clean}}$ from live DAG $G$ (zero lossy LLM compaction!), keeping Stratum 0 + unchanged base slabs cached and reclaiming dead slabs to exact =0= (Lean Theorem 21). |
+| 3 | *Position-Independent Splicing & Stale State Poisoning* (/CacheBlend/, EuroSys 2025; /EPIC LegoLink/, 2025): naive chunk splicing injects fake Attention Sinks and loses cross-chunk attention; hiding a mutated node $u$ via a slab mask while retaining downstream dependent node $w$'s prefilled KV leaks poisoned hidden states. | *Two formally separated Assurance Tiers*: *Tier 1 (Default, =assurance.batch-invariant=, 0-ULP)* permits ONLY C4 prefix sharing + exact dependency-driven selective rollback to the slab before $u$ (Lean Theorem 22 — zero stale poisoning, zero cross-attention loss). *Tier 2 (Opt-In, =assurance.pic-recomposed=)* is statically gated by Ascent DAG independence checks: admitted ONLY for provably dependency-independent read-only leaf cards prefilled after =[Stratum 0]= (eliminating fake sinks) with Delta-RoPE + boundary link recompute. |
+| 4 | *C4 Multi-Base Single-Inheritance Conflict & Caller Order Jitter* (=gerbil/runtime/c3.ss=): two unrelated =suffix: #t= bases fail C4; varying parent list order breaks prefix hashes. | Single-chain =suffix: #t= spine + =(stratum_rank, birth_epoch, content_hash)= pre-sorted =suffix: #f= diamond mixins. |
+| 5 | *Per-Node Slab Padding Bloat*: padding tiny 5-token graph nodes to 16-token KV slabs inflates length 3x and injects OOD mid-sequence =<pad>= tokens. | *Zero mid-sequence =<pad>= tokens*: pack fine-grained nodes contiguously inside strata using a non-merging 1-token structural boundary delimiter (=\n=); rely on Kontinuum's proven =-97%= partial-block COW split (=kont_seq_ensure_writable_block=) for mid-block forks/rollbacks. |
+| 6 | *Bitter Lesson / Model Churn*: specializing weights/formats traps Agent Core on old models. | Keep *ADR-0006* 100% general for formats/dtypes/models/backends; focus *ADR-0007* customization strictly on Graph/C4/Harness/Flow co-design so every future SOTA model inherits the same token & KV efficiency multipliers on Day 1. |
+
+* Native Agent-Core Graph Execution Flow (=Compiler.c4-graph-kv= & =POST /v1/graph/execute=)
+
+#+begin_src text
+  Agent Core Harness & Visual/Property-Graph Flow
+    (Versioned DAG G, Stratum-0 Sink, Policy Spine, Fact Nodes, overrideBy Deltas)
+                                  |
+                                  v
+  +-------------------------------------------------------------------+
+  | Compiler.c4-graph-kv (Yuanxu Mount `Compiler`, `:gerbil/runtime/c3`)
+  |  1. Validate single-chain `suffix: #t` spine & acyclic DAG        |
+  |  2. Canonicalize `suffix: #f` mixins by (stratum, epoch, hash)    |
+  |  3. Execute native `c4-linearize*` and reverse to emission order  |
+  |  4. Project Canonical S-expr AST -> deterministic wire segments   |
+  |  5. Compute Ascent Epoch-Rebase / Selective-Rollback diff plan    |
+  +-----------------------------------+-------------------------------+
+                                      |
+                                      v
+  +-------------------------------------------------------------------+
+  | Kontinuum Unified Engine (`kont_abi.h`) & Serving Gateway         |
+  |  - `POST /v1/graph/execute`: native Graph-View execution endpoint |
+  |  - `POST /v1/chat/completions`: thin OpenAI compatibility adapter |
+  |  - Content-addressed COW KV Segment Cache + Radix-TTL + SRFI-226  |
+  |  - Exact 0-ULP Metal/CUDA/CPU execution (ADR-0006 pluggable core) |
+  +-------------------------------------------------------------------+
+#+end_src
+
+* Mandatory Formal Verification Gate (Quint Spec #6 & Lean 4 Theorems 19--22)
+
+Before engine integration lands, ADR-0007 is verified by:
+
+1. *Quint Spec #6 (=c4-graph-kv-cache=)*:
+   [[file:../proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache.qnt][c4_graph_kv_cache.qnt]]
+   + 5 adversarial fault-injection mutants in
+   [[file:../proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache_adversarial.qnt][c4_graph_kv_cache_adversarial.qnt]]:
+   - =invSinkAnchorPinned=: Stratum-0 Attention-Sink anchor stays pinned at index =0=.
+   - =invC4SuffixPrefixStable=: reversed C4 =suffix: #t= spine remains an exact prefix.
+   - =invNoStaleStatePoisoning=: mutating node $u$ invalidates/rewinds every dependent Tier-1 KV suffix (catches unsafe tombstone masking over dependent tails).
+   - =invTier2IndependenceGate=: Tier-2 PIC splicing never admits nodes with causal DAG dependencies.
+   - =invEpochRebaseZeroLeak=: Epoch Rebase & drain conserve exact COW slab refcounts to =0=.
+2. *Lean 4.36.0 Unbounded Theorems 19--22*:
+   Extended in [[file:../proofs/lean/ContinuationKV.lean][ContinuationKV.lean]]:
+   - Theorem 19 (=c4_reversed_suffix_is_exact_prefix=): reversing any C4 precedence list with suffix =spine= yields =spine.reverse= as an exact physical prefix.
+   - Theorem 20 (=monotonic_append_preserves_prefix_hit=): monotonic tail =overrideBy= append preserves 100% of the prior view's prefix.
+   - Theorem 21 (=epoch_rebase_conserves_slabs_and_drops_dead=): lossless Epoch Rebase retains shared base slabs, releases dead override + suffix slabs, and drains to exact =0=.
+   - Theorem 22 (=selective_dep_rollback_no_stale_poison=): rewinding a topologically ordered context to the earliest index =k= of any mutated node $u$ guarantees zero causally contaminated nodes remain in =view.take k=.
+
+* Concrete Empirical Evaluation Gate
+
+Every claim in ADR-0007 must be verified live on real =Qwen2.5= weights via
+reproducible benchmarks comparing:
+1. *Flat Unordered JSON Prompt / Naive Recomposition* (standard Agent harness baseline)
+2. *Append-Only Log Without Rebase* (Context Rot / KV bloat baseline)
+3. *Kontinuum C4 Graph-KV (=Compiler.c4-graph-kv= + =POST /v1/graph/execute=)*
+measuring: KV prefix hit ratio, prefill tokens saved, decode KV length after
+Epoch Rebase, selective rollback TTFT on mid-graph fact mutation, 0-ULP logit
+identity, and zero COW slab leaks (=live_cow_slabs == 0=).

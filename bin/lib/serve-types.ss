@@ -10,7 +10,8 @@
         :kontinuum-substrate/ffi
         :kontinuum-serve/http-json
         :kontinuum-serve/fact-store
-        :kontinuum-serve/plan-repair)
+        :kontinuum-serve/plan-repair
+        :kontinuum-serve/graph-kv-serve)
 
 (export (struct-out pinned-session)
         (struct-out gen-req)
@@ -160,6 +161,7 @@
    (prefill-chunk    :  :fixnum)
    (session-seqs     :~ hash-table?)
    (facts            :  fact-store)
+   (graph-kv         :  graph-kv-store)
    ;; Pending request submission queue (HTTP threads -> scheduler thread;
    ;; BPE tokenization is 100% lock-free stateless across all SMP threads):
    (q-mutex          :- :mutex)

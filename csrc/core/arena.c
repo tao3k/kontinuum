@@ -194,14 +194,20 @@ kont_seq_t *kont_seq_create(kont_arena_t *arena, uint32_t max_blocks) {
 
 kont_seq_t *kont_seq_fork(kont_seq_t *parent) {
     if (!parent) return NULL;
+    return kont_seq_fork_prefix(parent, parent->num_blocks);
+}
+
+kont_seq_t *kont_seq_fork_prefix(kont_seq_t *parent, uint32_t keep_blocks) {
+    if (!parent) return NULL;
     kont_seq_t *child = kont_seq_create(parent->arena, parent->max_blocks);
     if (!child) return NULL;
-    for (uint32_t i = 0; i < parent->num_blocks; ++i) {
+    uint32_t n = (keep_blocks < parent->num_blocks) ? keep_blocks : parent->num_blocks;
+    for (uint32_t i = 0; i < n; ++i) {
         int32_t bid = parent->block_ids[i];
         kont_slab_retain(parent->arena, bid);
         child->block_ids[i] = bid;
     }
-    child->num_blocks = parent->num_blocks;
+    child->num_blocks = n;
     return child;
 }
 

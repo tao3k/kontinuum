@@ -54,6 +54,7 @@
         c-kont-arena-bench-cow-ops
         c-kont-seq-create
         c-kont-seq-fork
+        c-kont-seq-fork-prefix
         c-kont-seq-clone-eager
         c-kont-seq-append-new-block
         c-kont-seq-ensure-writable-block
@@ -202,6 +203,7 @@
   c-kont-arena-bench-cow-ops
   c-kont-seq-create
   c-kont-seq-fork
+  c-kont-seq-fork-prefix
   c-kont-seq-clone-eager
   c-kont-seq-append-new-block
   c-kont-seq-ensure-writable-block
@@ -386,6 +388,7 @@
               c-kont-arena-bench-cow-ops
               c-kont-seq-create
               c-kont-seq-fork
+              c-kont-seq-fork-prefix
               c-kont-seq-clone-eager
               c-kont-seq-append-new-block
               c-kont-seq-ensure-writable-block
@@ -531,6 +534,7 @@
 
   (define c-kont-seq-create (c-lambda (kont_arena_t* unsigned-int32) kont_seq_t* "kont_seq_create"))
   (define c-kont-seq-fork (c-lambda (kont_seq_t*) kont_seq_t* "kont_seq_fork"))
+  (define c-kont-seq-fork-prefix (c-lambda (kont_seq_t* unsigned-int32) kont_seq_t* "kont_seq_fork_prefix"))
   (define c-kont-seq-clone-eager (c-lambda (kont_seq_t*) kont_seq_t* "kont_seq_clone_eager"))
   (define c-kont-seq-append-new-block (c-lambda (kont_seq_t*) int32 "kont_seq_append_new_block"))
   (define c-kont-seq-ensure-writable-block (c-lambda (kont_seq_t* unsigned-int32) int32 "kont_seq_ensure_writable_block"))
