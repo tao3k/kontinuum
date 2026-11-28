@@ -51,6 +51,7 @@
                native-ring-current-epoch: [(.cc Function. inputs: [ForeignHandleValue] outputs: [Integer])]
                native-verify-batch-invariance?: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [Bool])]
                native-verify-batch-gemm-invariance?: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [Bool])]
+               native-verify-metal-0ulp-f16?: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [Bool])]
                native-verify-safetensors-roundtrip?: [(.cc Function. inputs: [String] outputs: [Bool])]
                native-model-create: [(.cc Function. inputs: [Integer Integer Integer Integer Integer Integer Integer Integer] outputs: [ForeignHandleValue])]
                native-model-destroy!: [(.cc Function. inputs: [ForeignHandleValue] outputs: [Bool])]

@@ -76,12 +76,14 @@ just bench-smp-fiber 8       # 8-core True-SMP 100k COW Fibers, SRFI-226 & Fiber
 just bench-smp-coalesced 8   # 8-core True-SMP Coalesced GEMM, Autellix PLAS, 152k Bitset & safetensors benchmark
 just bench-smp-compare 8     # 8-core (or 12-core) True-SMP SRFI-226 Delimited Continuation vs. vLLM/SGLang suite
 just bench-smp-metal 8       # 8-P-core + 19-core Apple M2 Pro Metal GPU Unified-Memory MVP-0 suite (also supports 12)
+just bench-smp-qwen25 8      # MVP-1 REAL HuggingFace Qwen2.5-0.5B-Instruct FP16 Metal GPU + C11 BPE suite (also supports 12)
 just verify-quint            # Bounded Quint formal verification (both KV lifecycle & Tile effect-linearity specs)
 #+end_src
 
 * Architecture, Audits, Evidence & Formal Proofs
 
 - [[file:project.sysml][SysML v2 System Architecture Model (project.sysml)]]
+- [[file:dev/evidence/mvp1-real-qwen25-metal-report.org][Evidence Report — MVP-1 Real HuggingFace Qwen2.5-0.5B-Instruct on M2 Pro Metal GPU vs. Live Apple MLX]]
 - [[file:dev/evidence/delimited-continuation-architecture-comparison.org][Architecture & Benchmark Evaluation — Delimited-Continuation Runtime vs. vLLM & SGLang]]
 - [[file:dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Engineering-Grade Decoupled Foundation (Post-ADR-0002 & ADR-0003)]]
 - [[file:dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerate / CUDA Substrate (Zero Rust Sidecar)]]

@@ -38,6 +38,7 @@
         c-kont-bitset-clear-all
         c-kont-bitset-set-all
         c-kont-bitset-allow
+        c-kont-bitset-ban
         c-kont-bitset-intersect
         c-kont-bitset-popcount
         c-kont-bitset-bench-152k
@@ -45,8 +46,13 @@
         c-kont-model-destroy
         c-kont-model-kv-block-bytes
         c-kont-model-tokens-per-block
+        c-kont-model-n-layers
+        c-kont-model-hidden-dim
+        c-kont-model-vocab-size
+        c-kont-model-weight-dtype
         c-kont-model-save-safetensors
         c-kont-model-load-safetensors
+        c-kont-model-load-hf-dir
         c-kont-verify-safetensors-roundtrip
         c-kont-decode-ctx-create
         c-kont-decode-ctx-destroy
@@ -79,12 +85,23 @@
         c-kont-metal-has-unified-memory
         c-kont-metal-working-set-mb
         c-kont-metal-verify-0ulp-gemm-f32
+        c-kont-metal-verify-0ulp-gemm-f16
         c-kont-metal-verify-0ulp-rmsnorm-f32
         c-kont-metal-bench-bitset-152k
         c-kont-metal-ctx-create
         c-kont-metal-ctx-destroy
         c-kont-metal-ctx-zero-copy-arena
-        c-kont-metal-batch-exec)
+        c-kont-metal-batch-exec
+        c-kont-metal-batch-exec-ex
+        c-kont-tok-load
+        c-kont-tok-destroy
+        c-kont-tok-vocab-size
+        c-kont-tok-eos-id
+        c-kont-tok-encode-buf-len
+        c-kont-tok-encode-buf-at
+        c-kont-tok-decode-piece
+        c-kont-tok-filter-bitset-ban-substr
+        c-kont-tok-filter-bitset-allow-ascii-sql)
 
 (extern
   c-kont-backend-kind
@@ -119,6 +136,7 @@
   c-kont-bitset-clear-all
   c-kont-bitset-set-all
   c-kont-bitset-allow
+  c-kont-bitset-ban
   c-kont-bitset-intersect
   c-kont-bitset-popcount
   c-kont-bitset-bench-152k
@@ -126,8 +144,13 @@
   c-kont-model-destroy
   c-kont-model-kv-block-bytes
   c-kont-model-tokens-per-block
+  c-kont-model-n-layers
+  c-kont-model-hidden-dim
+  c-kont-model-vocab-size
+  c-kont-model-weight-dtype
   c-kont-model-save-safetensors
   c-kont-model-load-safetensors
+  c-kont-model-load-hf-dir
   c-kont-verify-safetensors-roundtrip
   c-kont-decode-ctx-create
   c-kont-decode-ctx-destroy
@@ -160,17 +183,29 @@
   c-kont-metal-has-unified-memory
   c-kont-metal-working-set-mb
   c-kont-metal-verify-0ulp-gemm-f32
+  c-kont-metal-verify-0ulp-gemm-f16
   c-kont-metal-verify-0ulp-rmsnorm-f32
   c-kont-metal-bench-bitset-152k
   c-kont-metal-ctx-create
   c-kont-metal-ctx-destroy
   c-kont-metal-ctx-zero-copy-arena
-  c-kont-metal-batch-exec)
+  c-kont-metal-batch-exec
+  c-kont-metal-batch-exec-ex
+  c-kont-tok-load
+  c-kont-tok-destroy
+  c-kont-tok-vocab-size
+  c-kont-tok-eos-id
+  c-kont-tok-encode-buf-len
+  c-kont-tok-encode-buf-at
+  c-kont-tok-decode-piece
+  c-kont-tok-filter-bitset-ban-substr
+  c-kont-tok-filter-bitset-allow-ascii-sql)
 
 (begin-foreign
   (c-declare "#include \"kontinuum_substrate.h\"")
   (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
   (c-declare "static char *kont_metal_device_name_shim(void) { return (char *)kont_metal_device_name(); }")
+  (c-declare "static char *kont_tok_decode_piece_shim(const kont_tokenizer_t *t, int32_t id) { return (char *)kont_tok_decode_piece(t, id); }")
 
   (c-define-type kont_arena_t "kont_arena_t")
   (c-define-type kont_arena_t* (pointer kont_arena_t))
@@ -192,6 +227,8 @@
   (c-define-type kont_plas_t* (pointer kont_plas_t))
   (c-define-type kont_metal_ctx_t "kont_metal_ctx_t")
   (c-define-type kont_metal_ctx_t* (pointer kont_metal_ctx_t))
+  (c-define-type kont_tokenizer_t "kont_tokenizer_t")
+  (c-define-type kont_tokenizer_t* (pointer kont_tokenizer_t))
 
   (namespace ("kontinuum-native/kontinuum-ffi#"
               c-kont-backend-kind
@@ -226,6 +263,7 @@
               c-kont-bitset-clear-all
               c-kont-bitset-set-all
               c-kont-bitset-allow
+              c-kont-bitset-ban
               c-kont-bitset-intersect
               c-kont-bitset-popcount
               c-kont-bitset-bench-152k
@@ -233,8 +271,13 @@
               c-kont-model-destroy
               c-kont-model-kv-block-bytes
               c-kont-model-tokens-per-block
+              c-kont-model-n-layers
+              c-kont-model-hidden-dim
+              c-kont-model-vocab-size
+              c-kont-model-weight-dtype
               c-kont-model-save-safetensors
               c-kont-model-load-safetensors
+              c-kont-model-load-hf-dir
               c-kont-verify-safetensors-roundtrip
               c-kont-decode-ctx-create
               c-kont-decode-ctx-destroy
@@ -267,12 +310,23 @@
               c-kont-metal-has-unified-memory
               c-kont-metal-working-set-mb
               c-kont-metal-verify-0ulp-gemm-f32
+              c-kont-metal-verify-0ulp-gemm-f16
               c-kont-metal-verify-0ulp-rmsnorm-f32
               c-kont-metal-bench-bitset-152k
               c-kont-metal-ctx-create
               c-kont-metal-ctx-destroy
               c-kont-metal-ctx-zero-copy-arena
-              c-kont-metal-batch-exec))
+              c-kont-metal-batch-exec
+              c-kont-metal-batch-exec-ex
+              c-kont-tok-load
+              c-kont-tok-destroy
+              c-kont-tok-vocab-size
+              c-kont-tok-eos-id
+              c-kont-tok-encode-buf-len
+              c-kont-tok-encode-buf-at
+              c-kont-tok-decode-piece
+              c-kont-tok-filter-bitset-ban-substr
+              c-kont-tok-filter-bitset-allow-ascii-sql))
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
 
@@ -311,6 +365,7 @@
   (define c-kont-bitset-clear-all (c-lambda (kont_bitset_t*) void "kont_bitset_clear_all"))
   (define c-kont-bitset-set-all (c-lambda (kont_bitset_t*) void "kont_bitset_set_all"))
   (define c-kont-bitset-allow (c-lambda (kont_bitset_t* unsigned-int32) void "kont_bitset_allow"))
+  (define c-kont-bitset-ban (c-lambda (kont_bitset_t* unsigned-int32) void "kont_bitset_ban"))
   (define c-kont-bitset-intersect (c-lambda (kont_bitset_t* kont_bitset_t* kont_bitset_t*) void "kont_bitset_intersect"))
   (define c-kont-bitset-popcount (c-lambda (kont_bitset_t*) unsigned-int32 "kont_bitset_popcount"))
   (define c-kont-bitset-bench-152k (c-lambda (unsigned-int32) unsigned-int64 "kont_bitset_bench_152k"))
@@ -322,11 +377,16 @@
   (define c-kont-model-destroy (c-lambda (kont_model_t*) void "kont_model_destroy"))
   (define c-kont-model-kv-block-bytes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_kv_block_bytes"))
   (define c-kont-model-tokens-per-block (c-lambda (kont_model_t*) unsigned-int32 "kont_model_tokens_per_block"))
+  (define c-kont-model-n-layers (c-lambda (kont_model_t*) unsigned-int32 "kont_model_n_layers"))
+  (define c-kont-model-hidden-dim (c-lambda (kont_model_t*) unsigned-int32 "kont_model_hidden_dim"))
+  (define c-kont-model-vocab-size (c-lambda (kont_model_t*) unsigned-int32 "kont_model_vocab_size"))
+  (define c-kont-model-weight-dtype (c-lambda (kont_model_t*) unsigned-int32 "kont_model_weight_dtype"))
   (define c-kont-model-save-safetensors (c-lambda (kont_model_t* nonnull-char-string) int32 "kont_model_save_safetensors"))
   (define c-kont-model-load-safetensors
     (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32
                unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
               kont_model_t* "kont_model_load_safetensors"))
+  (define c-kont-model-load-hf-dir (c-lambda (nonnull-char-string unsigned-int32) kont_model_t* "kont_model_load_hf_dir"))
   (define c-kont-verify-safetensors-roundtrip (c-lambda (nonnull-char-string) int32 "kont_verify_safetensors_roundtrip"))
 
   (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))
@@ -367,9 +427,21 @@
   (define c-kont-metal-has-unified-memory (c-lambda () int32 "kont_metal_has_unified_memory"))
   (define c-kont-metal-working-set-mb (c-lambda () unsigned-int32 "kont_metal_working_set_mb"))
   (define c-kont-metal-verify-0ulp-gemm-f32 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_gemm_f32"))
+  (define c-kont-metal-verify-0ulp-gemm-f16 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_gemm_f16"))
   (define c-kont-metal-verify-0ulp-rmsnorm-f32 (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_metal_verify_0ulp_rmsnorm_f32"))
   (define c-kont-metal-bench-bitset-152k (c-lambda (unsigned-int32 unsigned-int32) unsigned-int64 "kont_metal_bench_bitset_152k"))
   (define c-kont-metal-ctx-create (c-lambda (kont_model_t* kont_arena_t* unsigned-int32 unsigned-int32) kont_metal_ctx_t* "kont_metal_ctx_create"))
   (define c-kont-metal-ctx-destroy (c-lambda (kont_metal_ctx_t*) void "kont_metal_ctx_destroy"))
   (define c-kont-metal-ctx-zero-copy-arena (c-lambda (kont_metal_ctx_t*) int32 "kont_metal_ctx_zero_copy_arena"))
-  (define c-kont-metal-batch-exec (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32) int32 "kont_metal_batch_exec")))
+  (define c-kont-metal-batch-exec (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32) int32 "kont_metal_batch_exec"))
+  (define c-kont-metal-batch-exec-ex (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32 int32) int32 "kont_metal_batch_exec_ex"))
+
+  (define c-kont-tok-load (c-lambda (nonnull-char-string) kont_tokenizer_t* "kont_tok_load"))
+  (define c-kont-tok-destroy (c-lambda (kont_tokenizer_t*) void "kont_tok_destroy"))
+  (define c-kont-tok-vocab-size (c-lambda (kont_tokenizer_t*) unsigned-int32 "kont_tok_vocab_size"))
+  (define c-kont-tok-eos-id (c-lambda (kont_tokenizer_t*) int32 "kont_tok_eos_id"))
+  (define c-kont-tok-encode-buf-len (c-lambda (kont_tokenizer_t* nonnull-char-string) int32 "kont_tok_encode_buf_len"))
+  (define c-kont-tok-encode-buf-at (c-lambda (kont_tokenizer_t* int32) int32 "kont_tok_encode_buf_at"))
+  (define c-kont-tok-decode-piece (c-lambda (kont_tokenizer_t* int32) nonnull-char-string "kont_tok_decode_piece_shim"))
+  (define c-kont-tok-filter-bitset-ban-substr (c-lambda (kont_tokenizer_t* kont_bitset_t* nonnull-char-string) unsigned-int32 "kont_tok_filter_bitset_ban_substr"))
+  (define c-kont-tok-filter-bitset-allow-ascii-sql (c-lambda (kont_tokenizer_t* kont_bitset_t*) unsigned-int32 "kont_tok_filter_bitset_allow_ascii_sql")))

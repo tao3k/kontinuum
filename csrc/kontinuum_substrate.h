@@ -1,17 +1,19 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Kontinuum Audited C11 + Apple Accelerate Native Substrate (ADR-0002).
+ * Kontinuum Audited C11 + Apple Accelerate + Metal GPU Native Substrate (ADR-0002).
  * Direct Gambit-C <-> C11/BLAS/GPU ABI with zero Rust/Tokio sidecar:
  *   1. Cache-line-aligned, 12-core SMP-safe off-heap linear KV/MLA/SSM slab arena
  *      with C11 atomic refcounts and O(1) COW sequence fork/release
  *   2. Lock-free C11 acquire/release SPSC Host<->GPU command ring buffer
- *   3. 0-ULP batch-invariant deterministic FP32 RMSNorm & fixed-tile GEMM verifiers
+ *   3. 0-ULP batch-invariant deterministic FP32/FP16 RMSNorm & fixed-tile GEMM verifiers
  *   4. Arbitrary-size (128k–256k) Vocab Bitset Masking (XGrammar-aligned)
- *   5. Continuous Batching Multi-Layer Transformer Engine (`cblas_sgemm` AMX/BLAS)
- *      directly over off-heap COW KV slabs + C11 POSIX `mmap` `safetensors` loader
+ *   5. Continuous Batching Multi-Layer Transformer Engine (`cblas_sgemm` AMX/BLAS
+ *      + Apple Silicon Metal Unified Memory GPU) directly over off-heap COW KV slabs
+ *      + C11 POSIX `mmap` HuggingFace `safetensors` v1 (F32/F16/BF16, Qwen2.5/Llama)
  *   6. Fast-Path C11 RadixTree Prefix Cache + Continuum Tool-Aware TTL Pinning
  *      + Autellix PLAS (Program-Level Attained Service) Scheduler
+ *   7. Native C11 HuggingFace `tokenizer.json` Byte-Level BPE Tokenizer
  */
 
 #ifndef KONTINUUM_SUBSTRATE_H
@@ -53,6 +55,7 @@ typedef struct kont_batch_ctx  kont_batch_ctx_t;
 typedef struct kont_radix      kont_radix_t;
 typedef struct kont_plas       kont_plas_t;
 typedef struct kont_metal_ctx  kont_metal_ctx_t;
+typedef struct kont_tokenizer  kont_tokenizer_t;
 
 /* Query active compiled backend kind. */
 int kont_backend_kind(void);
@@ -105,6 +108,7 @@ void           kont_bitset_destroy(kont_bitset_t *bs);
 void           kont_bitset_clear_all(kont_bitset_t *bs);
 void           kont_bitset_set_all(kont_bitset_t *bs);
 void           kont_bitset_allow(kont_bitset_t *bs, uint32_t token_id);
+void           kont_bitset_ban(kont_bitset_t *bs, uint32_t token_id);
 void           kont_bitset_intersect(kont_bitset_t *dst, const kont_bitset_t *a, const kont_bitset_t *b);
 uint32_t       kont_bitset_popcount(const kont_bitset_t *bs);
 uint64_t       kont_bitset_bench_152k(uint32_t iters);
@@ -124,9 +128,14 @@ kont_model_t *kont_model_create(uint32_t n_layers,
 void          kont_model_destroy(kont_model_t *model);
 uint32_t      kont_model_kv_block_bytes(const kont_model_t *model);
 uint32_t      kont_model_tokens_per_block(const kont_model_t *model);
+uint32_t      kont_model_n_layers(const kont_model_t *model);
+uint32_t      kont_model_hidden_dim(const kont_model_t *model);
+uint32_t      kont_model_vocab_size(const kont_model_t *model);
+uint32_t      kont_model_weight_dtype(const kont_model_t *model);
 
-/* Standard HuggingFace safetensors v1 writer & zero-copy POSIX mmap loader
- * supporting F32, F16, and BF16 tensors with strict bounds checking. */
+/* Standard HuggingFace safetensors v1 writer & zero-copy POSIX mmap loaders.
+ * `kont_model_load_hf_dir` reads `<dir>/config.json` + `<dir>/model.safetensors`
+ * into packed FP16 2D weights + FP32 norms/QKV biases with NeoX RoPE (Qwen2.5/Llama). */
 int32_t       kont_model_save_safetensors(const kont_model_t *model, const char *path);
 kont_model_t *kont_model_load_safetensors(const char *path,
                                           uint32_t n_layers,
@@ -136,6 +145,7 @@ kont_model_t *kont_model_load_safetensors(const char *path,
                                           uint32_t ffn_dim,
                                           uint32_t vocab_size,
                                           uint32_t tokens_per_block);
+kont_model_t *kont_model_load_hf_dir(const char *model_dir, uint32_t tokens_per_block);
 int32_t       kont_verify_safetensors_roundtrip(const char *path);
 
 kont_decode_ctx_t *kont_decode_ctx_create(const kont_model_t *model, uint32_t max_seq_len);
@@ -198,6 +208,7 @@ const char       *kont_metal_device_name(void);
 int32_t           kont_metal_has_unified_memory(void);
 uint32_t          kont_metal_working_set_mb(void);
 int32_t           kont_metal_verify_0ulp_gemm_f32(uint32_t dim, uint32_t batch_size);
+int32_t           kont_metal_verify_0ulp_gemm_f16(uint32_t dim, uint32_t batch_size);
 int32_t           kont_metal_verify_0ulp_rmsnorm_f32(uint32_t dim, uint32_t batch_size);
 uint64_t          kont_metal_bench_bitset_152k(uint32_t batch_size, uint32_t iters);
 kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *model,
@@ -209,6 +220,34 @@ int32_t           kont_metal_ctx_zero_copy_arena(const kont_metal_ctx_t *mctx);
 int32_t           kont_metal_batch_exec(kont_metal_ctx_t *mctx,
                                         kont_batch_ctx_t *bctx,
                                         int32_t deterministic_gemm);
+/* Extended execution with `compute_logits` flag (0 skips lm_head+argmax on prompt prefill tokens). */
+int32_t           kont_metal_batch_exec_ex(kont_metal_ctx_t *mctx,
+                                           kont_batch_ctx_t *bctx,
+                                           int32_t deterministic_gemm,
+                                           int32_t compute_logits);
+
+/* =========================================================================
+ * 8. Native C11 HuggingFace `tokenizer.json` Byte-Level BPE Tokenizer
+ * ========================================================================= */
+kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path);
+void              kont_tok_destroy(kont_tokenizer_t *tok);
+uint32_t          kont_tok_vocab_size(const kont_tokenizer_t *tok);
+int32_t           kont_tok_eos_id(const kont_tokenizer_t *tok);
+int32_t           kont_tok_encode(const kont_tokenizer_t *tok,
+                                  const char *text,
+                                  int32_t *out_ids,
+                                  int32_t max_ids);
+int32_t           kont_tok_encode_buf_len(const kont_tokenizer_t *tok, const char *text);
+int32_t           kont_tok_encode_buf_at(const kont_tokenizer_t *tok, int32_t idx);
+const char       *kont_tok_decode_piece(const kont_tokenizer_t *tok, int32_t token_id);
+/* Populate a 152k bitset by filtering all vocab tokens matching a substring / prefix constraint
+ * (mode: 0 = ban any token containing `needle`, 1 = allow only tokens whose decoded text starts with
+ * or is a prefix/substring of `needle` or matches ASCII SQL/JSON safe set). */
+uint32_t          kont_tok_filter_bitset_ban_substr(const kont_tokenizer_t *tok,
+                                                    kont_bitset_t *bs,
+                                                    const char *substr);
+uint32_t          kont_tok_filter_bitset_allow_ascii_sql(const kont_tokenizer_t *tok,
+                                                         kont_bitset_t *bs);
 
 #ifdef __cplusplus
 }

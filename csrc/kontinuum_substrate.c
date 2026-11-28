@@ -493,6 +493,11 @@ void kont_bitset_allow(kont_bitset_t *bs, uint32_t token_id) {
     bs->words[token_id >> 6] |= (1ULL << (token_id & 63u));
 }
 
+void kont_bitset_ban(kont_bitset_t *bs, uint32_t token_id) {
+    if (!bs || token_id >= bs->vocab_size) return;
+    bs->words[token_id >> 6] &= ~(1ULL << (token_id & 63u));
+}
+
 void kont_bitset_intersect(kont_bitset_t *dst, const kont_bitset_t *a, const kont_bitset_t *b) {
     if (!dst || !a || !b) return;
     uint32_t n = dst->n_words;
@@ -675,6 +680,31 @@ uint32_t kont_model_tokens_per_block(const kont_model_t *model) {
     return model ? model->tokens_per_block : 0;
 }
 
+uint32_t kont_model_n_layers(const kont_model_t *model) {
+    return model ? model->n_layers : 0;
+}
+
+uint32_t kont_model_hidden_dim(const kont_model_t *model) {
+    return model ? model->hidden_dim : 0;
+}
+
+uint32_t kont_model_vocab_size(const kont_model_t *model) {
+    return model ? model->vocab_size : 0;
+}
+
+uint32_t kont_model_weight_dtype(const kont_model_t *model) {
+    return model ? model->weight_dtype : 0;
+}
+
+static uint16_t *alloc_aligned_u16(size_t count) {
+    uint16_t *p = NULL;
+    size_t bytes = count * sizeof(uint16_t);
+    if (bytes < KONT_CACHELINE) bytes = KONT_CACHELINE;
+    if (posix_memalign((void **)&p, KONT_CACHELINE, bytes) != 0 || !p) return NULL;
+    memset(p, 0, bytes);
+    return p;
+}
+
 static kont_model_t *alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
                                        uint32_t n_heads, uint32_t n_kv_heads,
                                        uint32_t ffn_dim, uint32_t vocab_size,
@@ -698,6 +728,12 @@ static kont_model_t *alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
     m->ffn_dim = ffn_dim;
     m->vocab_size = vocab_size;
     m->tokens_per_block = tokens_per_block;
+    m->weight_dtype = 0u;
+    m->tie_word_embeddings = 0u;
+    m->has_qkv_bias = 0u;
+    m->rope_neox = 0u;
+    m->rms_eps = 1e-5f;
+    m->rope_theta = 10000.0f;
     m->layers = (kont_layer_weights_t *)calloc(n_layers, sizeof(kont_layer_weights_t));
     if (!m->layers) {
         free(m);
@@ -750,20 +786,34 @@ void kont_model_destroy(kont_model_t *m) {
     if (m->layers) {
         for (uint32_t l = 0; l < m->n_layers; ++l) {
             free(m->layers[l].rms_att);
+            free(m->layers[l].rms_ffn);
+            free(m->layers[l].bq);
+            free(m->layers[l].bk);
+            free(m->layers[l].bv);
             free(m->layers[l].wq);
             free(m->layers[l].wk);
             free(m->layers[l].wv);
             free(m->layers[l].wo);
-            free(m->layers[l].rms_ffn);
             free(m->layers[l].w_gate);
             free(m->layers[l].w_up);
             free(m->layers[l].w_down);
+            free(m->layers[l].wq_f16);
+            free(m->layers[l].wk_f16);
+            free(m->layers[l].wv_f16);
+            free(m->layers[l].wo_f16);
+            free(m->layers[l].w_gate_f16);
+            free(m->layers[l].w_up_f16);
+            free(m->layers[l].w_down_f16);
         }
         free(m->layers);
     }
     free(m->tok_embed);
     free(m->rms_final);
     free(m->lm_head);
+    if (m->lm_head_f16 && m->lm_head_f16 != m->tok_embed_f16) {
+        free(m->lm_head_f16);
+    }
+    free(m->tok_embed_f16);
     free(m);
 }
 
@@ -798,6 +848,112 @@ static float bf16_to_f32(uint16_t b) {
     float out;
     memcpy(&out, &bits, sizeof(float));
     return out;
+}
+
+#if !(defined(__aarch64__) && defined(__APPLE__))
+static uint16_t f32_to_f16(float f) {
+    uint32_t x;
+    memcpy(&x, &f, sizeof(uint32_t));
+    uint32_t sign = (x >> 16) & 0x8000u;
+    int32_t  exp  = (int32_t)((x >> 23) & 0xFFu) - 127 + 15;
+    uint32_t mant = x & 0x007FFFFFu;
+    if (exp <= 0) {
+        if (exp < -10) return (uint16_t)sign;
+        mant = (mant | 0x00800000u) >> (1 - exp);
+        return (uint16_t)(sign | ((mant + 0x00001000u) >> 13));
+    } else if (exp >= 31) {
+        if (((x >> 23) & 0xFFu) == 0xFFu && mant != 0) {
+            return (uint16_t)(sign | 0x7E00u); /* NaN */
+        }
+        return (uint16_t)(sign | 0x7BFFu); /* clamp to max finite FP16 (65504) */
+    }
+    /* Round to nearest even */
+    uint32_t round_bit = 0x00001000u;
+    if ((mant & 0x00003FFFu) == 0x00001000u) round_bit = 0u;
+    mant += round_bit;
+    if (mant & 0x00800000u) {
+        mant = 0u;
+        exp++;
+        if (exp >= 31) return (uint16_t)(sign | 0x7BFFu);
+    }
+    return (uint16_t)(sign | ((uint32_t)exp << 10) | (mant >> 13));
+}
+#endif
+
+static int load_tensor_f16_from_mmap(uint16_t *dst, size_t count, const uint8_t *data_base,
+                                     size_t data_size, const char *dtype,
+                                     size_t off_start, size_t off_end) {
+    if (off_end < off_start || off_end > data_size) return 0;
+    size_t nbytes = off_end - off_start;
+    const uint8_t *src = data_base + off_start;
+    if (strcmp(dtype, "F16") == 0) {
+        if (nbytes != count * sizeof(uint16_t)) return 0;
+        memcpy(dst, src, nbytes);
+        return 1;
+    } else if (strcmp(dtype, "BF16") == 0) {
+        if (nbytes != count * sizeof(uint16_t)) return 0;
+        const uint16_t *b = (const uint16_t *)src;
+#if defined(__aarch64__) && defined(__APPLE__)
+        __fp16 *h = (__fp16 *)dst;
+        for (size_t i = 0; i < count; ++i) {
+            uint32_t bits = ((uint32_t)b[i]) << 16;
+            float f;
+            memcpy(&f, &bits, sizeof(float));
+            h[i] = (__fp16)f;
+        }
+#else
+        for (size_t i = 0; i < count; ++i) dst[i] = f32_to_f16(bf16_to_f32(b[i]));
+#endif
+        return 1;
+    } else if (strcmp(dtype, "F32") == 0) {
+        if (nbytes != count * sizeof(float)) return 0;
+        const float *f = (const float *)src;
+#if defined(__aarch64__) && defined(__APPLE__)
+        __fp16 *h = (__fp16 *)dst;
+        for (size_t i = 0; i < count; ++i) h[i] = (__fp16)f[i];
+#else
+        for (size_t i = 0; i < count; ++i) dst[i] = f32_to_f16(f[i]);
+#endif
+        return 1;
+    }
+    return 0;
+}
+
+static int json_get_u32(const char *json, const char *key, uint32_t *out) {
+    char needle[96];
+    snprintf(needle, sizeof(needle), "\"%s\"", key);
+    const char *p = strstr(json, needle);
+    if (!p) return 0;
+    const char *c = strchr(p + strlen(needle), ':');
+    if (!c) return 0;
+    unsigned long v = strtoul(c + 1, NULL, 10);
+    *out = (uint32_t)v;
+    return 1;
+}
+
+static int json_get_f32(const char *json, const char *key, float *out) {
+    char needle[96];
+    snprintf(needle, sizeof(needle), "\"%s\"", key);
+    const char *p = strstr(json, needle);
+    if (!p) return 0;
+    const char *c = strchr(p + strlen(needle), ':');
+    if (!c) return 0;
+    *out = (float)strtod(c + 1, NULL);
+    return 1;
+}
+
+static int json_get_bool(const char *json, const char *key, uint32_t *out) {
+    char needle[96];
+    snprintf(needle, sizeof(needle), "\"%s\"", key);
+    const char *p = strstr(json, needle);
+    if (!p) return 0;
+    const char *c = strchr(p + strlen(needle), ':');
+    if (!c) return 0;
+    ++c;
+    while (*c == ' ' || *c == '\t' || *c == '\n' || *c == '\r') ++c;
+    if (strncmp(c, "true", 4) == 0) { *out = 1u; return 1; }
+    if (strncmp(c, "false", 5) == 0) { *out = 0u; return 1; }
+    return 0;
 }
 
 typedef struct {
@@ -1039,6 +1195,184 @@ kont_model_t *kont_model_load_safetensors(const char *path,
         }
     }
     free(entries);
+    free(json);
+    munmap(mapped, file_size);
+    if (!ok) {
+        kont_model_destroy(m);
+        return NULL;
+    }
+    return m;
+}
+
+kont_model_t *kont_model_load_hf_dir(const char *model_dir, uint32_t tokens_per_block) {
+    if (!model_dir || tokens_per_block == 0) return NULL;
+    char cfg_path[1024], st_path[1024];
+    snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", model_dir);
+    snprintf(st_path,  sizeof(st_path),  "%s/model.safetensors", model_dir);
+
+    FILE *fp = fopen(cfg_path, "rb");
+    if (!fp) return NULL;
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
+    long cfg_sz = ftell(fp);
+    if (cfg_sz <= 0 || cfg_sz > 1048576) { fclose(fp); return NULL; }
+    rewind(fp);
+    char *cfg = (char *)malloc((size_t)cfg_sz + 1u);
+    if (!cfg) { fclose(fp); return NULL; }
+    if (fread(cfg, 1, (size_t)cfg_sz, fp) != (size_t)cfg_sz) { free(cfg); fclose(fp); return NULL; }
+    fclose(fp);
+    cfg[cfg_sz] = '\0';
+
+    uint32_t n_layers = 0, hidden_dim = 0, n_heads = 0, n_kv_heads = 0, ffn_dim = 0, vocab_size = 0;
+    uint32_t tie_emb = 0;
+    float rms_eps = 1e-6f, rope_theta = 1000000.0f;
+    if (!json_get_u32(cfg, "num_hidden_layers", &n_layers) ||
+        !json_get_u32(cfg, "hidden_size", &hidden_dim) ||
+        !json_get_u32(cfg, "num_attention_heads", &n_heads) ||
+        !json_get_u32(cfg, "intermediate_size", &ffn_dim) ||
+        !json_get_u32(cfg, "vocab_size", &vocab_size)) {
+        free(cfg);
+        return NULL;
+    }
+    if (!json_get_u32(cfg, "num_key_value_heads", &n_kv_heads)) n_kv_heads = n_heads;
+    json_get_f32(cfg, "rms_norm_eps", &rms_eps);
+    json_get_f32(cfg, "rope_theta", &rope_theta);
+    json_get_bool(cfg, "tie_word_embeddings", &tie_emb);
+    free(cfg);
+
+    int fd = open(st_path, O_RDONLY);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || st.st_size < 16) { close(fd); return NULL; }
+    size_t file_size = (size_t)st.st_size;
+    void *mapped = mmap(NULL, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+    if (mapped == MAP_FAILED) return NULL;
+
+    const uint8_t *bytes = (const uint8_t *)mapped;
+    uint64_t hdr_len = 0;
+    memcpy(&hdr_len, bytes, sizeof(uint64_t));
+    if (hdr_len == 0 || 8u + hdr_len > file_size) { munmap(mapped, file_size); return NULL; }
+    char *json = (char *)malloc((size_t)hdr_len + 1u);
+    if (!json) { munmap(mapped, file_size); return NULL; }
+    memcpy(json, bytes + 8u, (size_t)hdr_len);
+    json[hdr_len] = '\0';
+    const uint8_t *data_base = bytes + 8u + hdr_len;
+    size_t data_size = file_size - (8u + (size_t)hdr_len);
+
+    kont_model_t *m = alloc_empty_model(n_layers, hidden_dim, n_heads, n_kv_heads,
+                                        ffn_dim, vocab_size, tokens_per_block);
+    if (!m) { free(json); munmap(mapped, file_size); return NULL; }
+    m->weight_dtype = 1u; /* packed FP16 2D weights */
+    m->tie_word_embeddings = tie_emb;
+    m->rope_neox = 1u;    /* HuggingFace Qwen2 / Llama half-split RoPE */
+    m->rms_eps = rms_eps;
+    m->rope_theta = rope_theta;
+
+    int ok = 1;
+    char dtype[16], tname[128];
+    size_t s0 = 0, s1 = 0;
+
+    /* 1. Token embeddings (F16) & final RMSNorm (F32) */
+    m->tok_embed_f16 = alloc_aligned_u16((size_t)vocab_size * hidden_dim);
+    m->rms_final     = alloc_aligned_f32(hidden_dim);
+    if (!m->tok_embed_f16 || !m->rms_final) ok = 0;
+
+    if (ok && (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, "model.embed_tokens.weight", dtype, &s0, &s1) ||
+               !load_tensor_f16_from_mmap(m->tok_embed_f16, (size_t)vocab_size * hidden_dim, data_base, data_size, dtype, s0, s1))) {
+        ok = 0;
+    }
+    if (ok && (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, "model.norm.weight", dtype, &s0, &s1) ||
+               !load_tensor_from_mmap(m->rms_final, hidden_dim, data_base, data_size, dtype, s0, s1))) {
+        ok = 0;
+    }
+    if (ok) {
+        if (parse_safetensors_tensor_meta(json, (size_t)hdr_len, "lm_head.weight", dtype, &s0, &s1)) {
+            m->lm_head_f16 = alloc_aligned_u16((size_t)vocab_size * hidden_dim);
+            if (!m->lm_head_f16 ||
+                !load_tensor_f16_from_mmap(m->lm_head_f16, (size_t)vocab_size * hidden_dim, data_base, data_size, dtype, s0, s1)) {
+                ok = 0;
+            }
+            m->tie_word_embeddings = 0u;
+        } else {
+            m->lm_head_f16 = m->tok_embed_f16;
+            m->tie_word_embeddings = 1u;
+        }
+    }
+
+    /* 2. Per-layer weights (F16 2D projections, F32 norms & optional QKV biases) */
+    for (uint32_t l = 0; ok && l < n_layers; ++l) {
+        kont_layer_weights_t *lw = &m->layers[l];
+        lw->rms_att    = alloc_aligned_f32(hidden_dim);
+        lw->rms_ffn    = alloc_aligned_f32(hidden_dim);
+        lw->wq_f16     = alloc_aligned_u16((size_t)hidden_dim * hidden_dim);
+        lw->wk_f16     = alloc_aligned_u16((size_t)m->kv_dim * hidden_dim);
+        lw->wv_f16     = alloc_aligned_u16((size_t)m->kv_dim * hidden_dim);
+        lw->wo_f16     = alloc_aligned_u16((size_t)hidden_dim * hidden_dim);
+        lw->w_gate_f16 = alloc_aligned_u16((size_t)ffn_dim * hidden_dim);
+        lw->w_up_f16   = alloc_aligned_u16((size_t)ffn_dim * hidden_dim);
+        lw->w_down_f16 = alloc_aligned_u16((size_t)hidden_dim * ffn_dim);
+        if (!lw->rms_att || !lw->rms_ffn || !lw->wq_f16 || !lw->wk_f16 || !lw->wv_f16 ||
+            !lw->wo_f16 || !lw->w_gate_f16 || !lw->w_up_f16 || !lw->w_down_f16) {
+            ok = 0;
+            break;
+        }
+
+        snprintf(tname, sizeof(tname), "model.layers.%u.input_layernorm.weight", l);
+        if (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1) ||
+            !load_tensor_from_mmap(lw->rms_att, hidden_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+
+        snprintf(tname, sizeof(tname), "model.layers.%u.post_attention_layernorm.weight", l);
+        if (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1) ||
+            !load_tensor_from_mmap(lw->rms_ffn, hidden_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+
+        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.q_proj.weight", l);
+        if (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1) ||
+            !load_tensor_f16_from_mmap(lw->wq_f16, (size_t)hidden_dim * hidden_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+
+        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.k_proj.weight", l);
+        if (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1) ||
+            !load_tensor_f16_from_mmap(lw->wk_f16, (size_t)m->kv_dim * hidden_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+
+        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.v_proj.weight", l);
+        if (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1) ||
+            !load_tensor_f16_from_mmap(lw->wv_f16, (size_t)m->kv_dim * hidden_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+
+        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.o_proj.weight", l);
+        if (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1) ||
+            !load_tensor_f16_from_mmap(lw->wo_f16, (size_t)hidden_dim * hidden_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+
+        snprintf(tname, sizeof(tname), "model.layers.%u.mlp.gate_proj.weight", l);
+        if (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1) ||
+            !load_tensor_f16_from_mmap(lw->w_gate_f16, (size_t)ffn_dim * hidden_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+
+        snprintf(tname, sizeof(tname), "model.layers.%u.mlp.up_proj.weight", l);
+        if (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1) ||
+            !load_tensor_f16_from_mmap(lw->w_up_f16, (size_t)ffn_dim * hidden_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+
+        snprintf(tname, sizeof(tname), "model.layers.%u.mlp.down_proj.weight", l);
+        if (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1) ||
+            !load_tensor_f16_from_mmap(lw->w_down_f16, (size_t)hidden_dim * ffn_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+
+        /* Optional QKV biases (Qwen2 / Qwen2.5) */
+        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.q_proj.bias", l);
+        if (parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1)) {
+            m->has_qkv_bias = 1u;
+            lw->bq = alloc_aligned_f32(hidden_dim);
+            lw->bk = alloc_aligned_f32(m->kv_dim);
+            lw->bv = alloc_aligned_f32(m->kv_dim);
+            if (!lw->bq || !lw->bk || !lw->bv ||
+                !load_tensor_from_mmap(lw->bq, hidden_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+
+            snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.k_proj.bias", l);
+            if (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1) ||
+                !load_tensor_from_mmap(lw->bk, m->kv_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+
+            snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.v_proj.bias", l);
+            if (!parse_safetensors_tensor_meta(json, (size_t)hdr_len, tname, dtype, &s0, &s1) ||
+                !load_tensor_from_mmap(lw->bv, m->kv_dim, data_base, data_size, dtype, s0, s1)) { ok = 0; break; }
+        }
+    }
+
     free(json);
     munmap(mapped, file_size);
     if (!ok) {
@@ -1719,10 +2053,12 @@ const char *kont_metal_device_name(void) { return "unavailable"; }
 int32_t kont_metal_has_unified_memory(void) { return 0; }
 uint32_t kont_metal_working_set_mb(void) { return 0; }
 int32_t kont_metal_verify_0ulp_gemm_f32(uint32_t dim, uint32_t batch_size) { (void)dim; (void)batch_size; return 0; }
+int32_t kont_metal_verify_0ulp_gemm_f16(uint32_t dim, uint32_t batch_size) { (void)dim; (void)batch_size; return 0; }
 int32_t kont_metal_verify_0ulp_rmsnorm_f32(uint32_t dim, uint32_t batch_size) { (void)dim; (void)batch_size; return 0; }
 uint64_t kont_metal_bench_bitset_152k(uint32_t batch_size, uint32_t iters) { (void)batch_size; (void)iters; return 0; }
 kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *a, uint32_t mb, uint32_t ms) { (void)m; (void)a; (void)mb; (void)ms; return NULL; }
 void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) { (void)mc; }
 int32_t kont_metal_ctx_zero_copy_arena(const kont_metal_ctx_t *mc) { (void)mc; return 0; }
 int32_t kont_metal_batch_exec(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc, int32_t det) { (void)mc; (void)bc; (void)det; return 0; }
+int32_t kont_metal_batch_exec_ex(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc, int32_t det, int32_t cl) { (void)mc; (void)bc; (void)det; (void)cl; return 0; }
 #endif

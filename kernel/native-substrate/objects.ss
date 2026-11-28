@@ -33,6 +33,7 @@
         native-ring-current-epoch
         native-verify-batch-invariance?
         native-verify-batch-gemm-invariance?
+        native-verify-metal-0ulp-f16?
         native-verify-safetensors-roundtrip?
         native-model-create
         native-model-destroy!
@@ -120,6 +121,11 @@
 
 (def (native-verify-batch-gemm-invariance? (dim 64) (batch-size 16))
   (= (c-kont-verify-batch-gemm-invariance-f32 dim batch-size) 1))
+
+(def (native-verify-metal-0ulp-f16? (dim 256) (batch-size 32))
+  (if (= (c-kont-metal-available) 1)
+    (= (c-kont-metal-verify-0ulp-gemm-f16 dim batch-size) 1)
+    #t))
 
 (def (native-verify-safetensors-roundtrip? path)
   (= (c-kont-verify-safetensors-roundtrip path) 1))

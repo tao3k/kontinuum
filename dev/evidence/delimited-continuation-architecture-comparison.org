@@ -16,34 +16,37 @@ structural limits:
 
 1. *Dependent Semantic Structured Decoding* (=Continuation + gerbil-parser + gerbil-poo=):
    eliminates *77% of wasted tokens* on adversarial multi-violation plans
-   (=32 total / 10 wasted= vs. =66 total / 44 wasted=) and *82% of wasted tokens*
+   (=32 total / 10 wasted= vs. =66 total / 44 wasted=), *82% of wasted tokens*
    on dependent cross-clause SQL schema/column/limit rollback (=7 wasted= vs.
-   =38 wasted= in =Compiler.contract-decoder=), cuts real Apple AMX & *19-core
-   Metal GPU* retry compute by *-66.7%* (*1.42x--2.19x faster live GPU wall time*,
-   =just bench-smp-metal 8= / =12=), and scales to *>90% retry savings* on long
-   500--2,000 token code/SQL/workflow outputs.
+   =38 wasted= in =Compiler.contract-decoder=), and *-96.3% of wasted decode
+   tokens on REAL pre-trained HuggingFace =Qwen/Qwen2.5-0.5B-Instruct=* (=1=
+   wasted token vs. =27= full-retry tokens on live 19-core Metal GPU using
+   Kontinuum's 151,936-vocab GPU bitset, =just bench-smp-qwen25 8/12=), while
+   cutting batched =B=32= Metal GPU retry compute by *-66.7%* (*1.37x--2.19x*
+   wall speedup, =just bench-smp-metal 8/12=).
 2. *Deep Test-Time Compute & Tree Search* (MCTS / Proof / Code Search):
    achieves *94% COW KV memory compression* (=1,816 -> 100= blocks in deep
    recursion), *2.07x--2.19x live AMX speedup* (*0.73--0.94 us/branch* SRFI-226
-   fork), and *1.32x--1.45x live 19-core Metal GPU MCTS speedup* (*-68.8% physical
-   KV slabs* in zero-copy Unified Memory).
+   fork), and *1.99x--2.08x live 19-core Metal GPU MCTS speedup on REAL
+   =Qwen2.5-0.5B-Instruct= FP16 weights* (*432.35 ms* vs. *901.38 ms*,
+   *-72.9% physical KV slabs* in zero-copy Unified Memory, =zero-leak=#t=).
 3. *Long-Horizon Tool-Calling Agents*:
    eliminates tool-pause KV eviction storms via Continuum Radix-TTL (*100% vs. 0%
    LRU hit rate -> 12.98x--14.80x faster AMX resume* and *54.30x--61.47x faster
    live 19-core Metal GPU resume*, *-98.5% wasted re-prefill GPU steps*) plus
    Autellix PLAS (*10.72x short-agent p95 speedup*) and zero-bridge
    =Fiber<->Actor= RPC (*142.5 k/s* on 8c -> *210.5 k/s* on 12c, *310.2 k/s* peak).
-4. *Live 19-Core Metal GPU 0-ULP Determinism & Formal Verification*:
-   runs *11,092--11,930 tok/s (3.83x--4.83x AMX, 1.09--1.16 TF/s FP32)* on a
-   53.5M-param (=197.1 MB= active weights/step) =4L/1024d= Transformer over
-   Kontinuum's *zero-copy Unified Memory COW arena*, executes real *GPU 0-ULP
-   Fixed-K-Tile GEMM* (=B=1 == B=32 == B=64= bit-exact =#t=) at
-   *3,067--3,553 tok/s* (*80x--92x faster* than prior scalar CPU oracle,
-   *1.03x--1.30x faster than AMX*, and *163.7%--172.7% of MPS* at =B=8=!), and
-   maintains *4 Quint formal models (17 invariants, 0 violations)* that already
-   caught *two real upstream SMP concurrency bugs* (multi-shot prefix R/W race
-   fixed in Gambit Phase C20, and Gerbil-SMP =:std/sync/fiber= work-stealing
-   cascade-wakeup starvation).
+4. *Real Pre-Trained =Qwen2.5-0.5B-Instruct= Metal GPU Parity (Beating Apple =mlx-lm= at =B=32=), 24L 0-ULP Determinism & Formal Verification*:
+   runs real HuggingFace *=Qwen/Qwen2.5-0.5B-Instruct=* (=494.0M= params,
+   =24L/896d/151,936v= FP16, native C11 Byte-Level BPE tokenizer, zero Python,
+   zero Rust) with *100.0% exact token-for-token parity vs. Apple =mlx-lm=*
+   (the Metal backend of =vllm-metal=), hitting *95.9 tok/s* at =B=1= (*94.8 GB/s
+   = 47.4%* of M2 Pro =200 GB/s= BW) and *741.5 tok/s* at =B=32= — *1.25x
+   (+24.6%) faster than Apple's own =mlx-lm batch_generate= (595.3 tok/s) on the
+   exact same silicon and weights!*, while proving *24-layer end-to-end 0-ULP
+   batch invariance (=B=1 == B=16=#t)* and maintaining *4 Quint formal models
+   (17 invariants, 0 violations)* that already caught *two real upstream SMP
+   concurrency bugs*.
 
 Every Kontinuum measurement below is *directly executed and reproducible* on
 Apple M2 Pro (*8 Performance cores & full 12-core 8P+4E saturation + Apple
@@ -112,7 +115,8 @@ sessions, 12/32 failing a cross-field semantic check at token 24):
 |-------------------------------------------------------+-----------------------------------------+--------------------------+--------------------------+---------------------+-----------------|
 | 22 tokens (Adversarial 3-step plan, 2 semantic faults) | 5 tokens/statement | 44 wasted / 66 total | 10 wasted / 32 total | *77.3% waste (-51.5% total)* | *Executed (=contract-decoder-test.ss=)* |
 | 19 tokens (Dependent SQL schema: =WHERE= column + =LIMIT= overflow) | 3--4 tokens/clause | 38 wasted / 57 total | 7 wasted / 26 total | *81.6% waste (-54.4% total)* | *Executed (=contract-decoder-test.ss=)* |
-| 24 tokens (Real AMX & *19-Core Metal GPU* =B=32=, 37.5% fail rate) | 8-token suffix | 288 retry / 1,056 total | 96 retry / 864 total | *66.7% retry (1.42x--2.19x GPU wall)* | *Executed (=bench-smp-compare= & =bench-smp-metal=)* |
+| 27 tokens (*REAL =Qwen2.5-0.5B-Instruct=* Metal FP16 SQL =WHERE price= ban) | 1 offending token | 27 wasted (full retry) | *1 wasted token* | *96.3% waste (faster than 1 failed try!)* | *Executed (=just bench-smp-qwen25 8/12=)* |
+| 24 tokens (Real AMX & *19-Core Metal GPU* =B=32=, 37.5% fail rate) | 8-token suffix | 288 retry / 1,056 total | 96 retry / 864 total | *66.7% retry (1.37x--2.19x GPU wall)* | *Executed (=bench-smp-compare= & =bench-smp-metal=)* |
 | 512 tokens (Multi-file JSON / SQL / Terraform plan) | 24-token statement | 512 tokens discarded | 24 tokens rewound | *95.3% retry compute saved* | *Analytic scaling ($1 - L_{\text{stmt}}/L_{\text{err}}$)* |
 | 2,048 tokens (Long codegen / formal proof) | 32-token statement | 2,048 tokens discarded | 32 tokens rewound | *98.4% retry compute saved* | *Analytic scaling ($1 - L_{\text{stmt}}/L_{\text{err}}$)* |
 
@@ -191,7 +195,9 @@ Reproduced cleanly on idle Apple M2 Pro (=32 GB= Unified Memory, =25,559 MB= GPU
 
 | Benchmark Workload | 8 P-Cores (=-:p8=) | Full 12 Cores (=-:p12=, 8P+4E) | Key Scaling & Diagnostic Takeaway |
 |--------------------+--------------------+--------------------------------+-----------------------------------|
-| *Metal-MPS 4L/1024d (53.5M FP32 params, 197.1 MB/step, =B=64=)* | *11,092--11,930 tok/s* (*4.06x AMX*, *1.09 TF/s*) | *11,755--11,785 tok/s* (*3.83x--4.83x AMX*, *1.16 TF/s*) | Zero-copy Unified Memory COW arena; =B=1= reaches *49.4 GB/s (24.7% M2 Pro BW)* in unquantized FP32 |
+| *Real =Qwen2.5-0.5B-Instruct= FP16 (494M params, =B=1= / =B=32=)* | *95.9 tok/s* (=B=1=, *47.4% BW*) / *741.5 tok/s* (=B=32=, *1.25x Apple MLX!*) | *90.1 tok/s* (=B=1=, *44.5% BW*) / *696.8 tok/s* (=B=32=, *1.17x MLX*) | *100% exact 24L token parity vs. Apple =mlx-lm=* (=595.3 tok/s= at =B=32=); *24L 0-ULP =B=1==B=16=#t* |
+| *Real =Qwen2.5-0.5B= SQL Rollback & MCTS COW Tree (Metal FP16)* | *-96.3%* SQL waste (=1= vs =27= tok) & *2.08x* MCTS GPU (*-72.9%* KV) | *-96.3%* SQL waste (=1= vs =27= tok) & *1.99x* MCTS GPU (*-72.9%* KV) | Real 151,936-vocab GPU bitset + zero-copy COW slabs (=192 KB=/slab), =zero-leak=#t= |
+| *Metal-MPS 4L/1024d (53.5M FP32 params, 197.1 MB/step, =B=64=)* | *10,626--11,930 tok/s* (*4.06x--5.55x AMX*, *1.05--1.09 TF/s*) | *11,755--11,785 tok/s* (*3.83x--4.83x AMX*, *1.16 TF/s*) | Zero-copy Unified Memory COW arena; =B=1= reaches *49.4 GB/s (24.7% M2 Pro BW)* in unquantized FP32 |
 | *Metal-0ULP 4L/1024d (=det=1=, =B=64=)* | *3,067--3,553 tok/s* (*1.12x--1.20x AMX*, *80x--92x* scalar) | *3,166--3,170 tok/s* (*1.03x--1.30x AMX*) | Bit-exact =B=1 == B=32 == B=64= =#t=; at =B=8=, *2,339--2,378 tok/s (163.7%--166.8% of MPS!)* |
 | *Metal GPU 151,936-Vocab Bitset + Argmax (=B=32=)* | *295.8--343.2 us/batch* (*9.24--10.72 us/seq*) | *306.8--345.6 us/batch* (*9.59--10.80 us/seq*) | 100% on-GPU masking & parallel reduction; zero CPU logit copy (works where =vllm-metal= drops masks!) |
 | *Metal GPU MCTS COW Tree (4L/512d, D=3, 50% prune)* | *62.33--62.68 ms* vs. =82.06--90.54 ms= (*1.32x--1.44x*, =-68.8%= KV) | *64.59--77.01 ms* vs. =83.54--111.78 ms= (*1.29x--1.45x*, =-68.8%= KV) | Zero-leak =#t=; COW slabs shared zero-copy between SMP fibers and GPU |
@@ -215,7 +221,7 @@ Apple Silicon Metal runs):
 | *2. Tree-of-Thought / MCTS Branched Search* (=sglang/benchmark/tree_of_thought_deep/bench_sglang.py=) | V1 Automatic Prefix Caching (APC) shares prompt blocks across flat requests; no first-class =fork=/=join= continuation or mid-tree COW slab pruning. | NeurIPS'24 RadixAttention + =fork=/=join= delivers up to *6.4x* throughput vs. vLLM & TGI; however, tree control, scoring, and pruning remain external Python/HTTP/ZMQ loops (~0.5--2 ms/hop) with LRU eviction. | =Candle=: flat per-sequence Metal KV tensors (*zero* paged/radix/COW KV sharing); GitHub Issue =#3464= documents transient Metal buffer pool growth causing swap thrashing (=1--2 tok/s=) on 8--16 GB Macs. | *In-process SRFI-226 COW Tree* over bounded zero-copy Unified Memory COW arena (zero dynamic Metal buffer growth): *94%* deep COW compression, *0.73--0.94 us/branch* fork, *2.07x--2.19x* live AMX & *1.29x--1.45x* live Metal GPU (*-68.8%* KV slabs, =zero-leak=#t=). |
 | *3. Long-Horizon Tool Agents & Multi-Turn Cache* (=sglang/benchmark/mtbench=, Autellix) | V1 APC uses tool-blind LRU eviction + FIFO/FCFS bias; paused agents are evicted under HBM pressure. | RadixAttention uses leaf-first LRU blind to external tool-call ETA -> re-prefill storms on tool return. | =Candle=: no continuous multi-tenant scheduler or prefix TTL; =TGI=: Rust/Tokio router + Python IPC sidecar (maintenance mode — validates Kontinuum ADR-0002). | *Continuum Radix-TTL*: *24/24 (100%)* vs. *0/24 (0%)* LRU hit -> *12.98x--14.80x* faster AMX resume & *54.30x--61.47x* faster live Metal GPU resume (*-98.5%* re-prefill steps!) + *10.72x* Autellix PLAS p95 + *210.5k/s* 12-core Actor RPC. |
 | *4. Deterministic RLVR / Batch-Invariant Inference* (LMSYS SGLang Deterministic Blog) | Dynamic-batch reductions are non-deterministic across batch sizes by default; no Metal 0-ULP kernels. | LMSYS published *25%--45% slowdown (avg ~34.35%)* on FlashInfer/FA3 deterministic mode (=441 -> 1,245 tok/s = 2.79x= recovery with CUDA graphs; FlashInfer Radix Cache in progress). | =Candle= (Rust Metal/CUDA): no 0-ULP batch-invariant GEMM or RMSNorm kernels; Issue =#3302= notes fixed-tile Metal GEMM bottlenecks even in non-deterministic mode. | *Live Metal GPU 0-ULP Fixed-K-Tile GEMM + RMSNorm* (=B=1 == B=32 == B=64= bit-exact =#t=): *3,067--3,553 tok/s* (*80x--92x* scalar CPU, *1.03x--1.30x* AMX, and *163.7%--172.7% of MPS* at =B=8=!) + *-64.6%* COW KV on =G=32= GRPO. |
-| *5. Apple Silicon Metal Runtime & Memory Roofline* (=vllm-metal/docs/benchmarking-macos.md=, =huggingface/candle= Metal) | =vllm-metal= wraps MLX + custom paged attention under Python vLLM V1 (>2x scaling 1->16 on Qwen3-0.6B), but drops grammar masks (#238) and pays Python/MLX glue tax. | No native Apple Silicon Metal server backend (CUDA/ROCm datacenter focus). | =Candle= Metal reaches ~90% of MLX (up to ~56.7 tok/s fused Q4 on M5 Max 128 GB), but lacks continuous micro-batch coalescing, COW KV sharing, and hits swap stalls (#3464) on tighter unified RAM. | *Direct C11 + Objective-C Metal + Cached MPS* (zero Python/Rust sidecar, single-=MTLCommandBuffer= multi-layer, *6.15 ns* ring): *39.8x--53.1x* batch scaling (=B=1 -> B=64= up to *11,930 tok/s*, *1.16 TF/s FP32*, *24.7% M2 Pro BW* at =B=1= in unquantized FP32). |
+| *5. Apple Silicon Metal Runtime & Official Qwen Benchmarks* (=SiliconBench= NeurIPS'26 =arXiv:2609.19169=, =vllm-metal=, =mlx-lm=, =Candle=/=mistral.rs=) | =vllm-metal= (official vLLM Mac engine): =SiliconBench= M5 Pro =Qwen3.5-0.8B= Chat =100.9 -> 456.1 tok/s= / Agent =76.2 -> 297.0 tok/s= (=c=1->16=); CUDA GB10 =Qwen3-0.6B= =103.3 -> 796.0 tok/s= (Chat) / =80.2 -> 342.7 tok/s= (Agent); drops grammar masks on Metal (#238). | =SiliconBench= M5 Pro macOS =Qwen3-0.6B=: Agent *regresses =80.6 -> 45.3 tok/s=* with *=61 GB= memory sawtooth* (fails 2/3 models); CUDA GB10 =Qwen3-0.6B= =106.8 -> 734.1 tok/s= (Chat) / =82.6 -> 384.1 tok/s= (Agent). | =Candle= Metal reaches ~90% of MLX (swap stalls #3464); Rust =mistral.rs= in =SiliconBench= M5 Pro =Qwen3-0.6B= hits =59.3 GB= at =c=8= (=13/100=) and *crashes at =c=16=*. | *Direct C11 + Objective-C Metal FP16 + C11 BPE* (live same-M2-Pro =Qwen2.5-0.5B-Instruct=): *95.9 tok/s* (=B=1=, *47.4% BW*, *100% MLX token parity*), *741.5 tok/s* at =B=32= (*1.25x faster than live =mlx-lm= 595.3 tok/s!*), bounded COW slabs (=zero-leak=#t=), *24L 0-ULP*, *-96.3%* real SQL rollback, and *2.08x* real MCTS! |
 | *6. Formal Concurrency Verification* | None | None | Rust borrow checker verifies single-owner memory safety, not lock-free multi-shot continuation / distributed KV / work-stealing liveness protocols. | *4 Quint formal models (17 invariants, 0 violations)*; already caught *2 real upstream SMP concurrency bugs* (multi-shot prefix R/W race fixed in Gambit C20; Gerbil-SMP steal-cascade starvation in DEV SMP Section 26). |
 
 ** 5.2 Core Architectural Capability Summary
@@ -230,7 +236,7 @@ Apple Silicon Metal runs):
 | *Deterministic RLVR / GRPO* | Batch-dependent reductions by default | Deterministic mode adds ~25%--45% (avg ~34.35%) GPU tax | No 0-ULP batch-invariant kernels | N/A | *Live Metal GPU 0-ULP RMSNorm + Fixed-K-Tile GEMM (=B=1 == B=32 == B=64=#t)* at *3,067--3,553 tok/s (1.03x--1.30x AMX, 80x--92x scalar)* + *-64.6% KV slabs* |
 | *Unified Tile IR & Incremental Graph* | Static C++/CUDA/Triton; coarse CUDA Graph buckets | Static SGL-Kernel/FlashInfer; coarse buckets | Rust tensor ops; fixed-tile Metal limits (#3302) | TileLang: Python/TVM; no task/cont IR | *Scheme =def-tile-pipeline= -> live =AppleAMXTarget.= + live =AppleMetalTarget.= + =CudaSM90Target.=* + *85%--98% incremental graph reuse* |
 | *Formal Verification* | None | None | Memory safety only (no protocol model checking) | None | *4 Quint models (17 invariants, 0 violations)*; caught *2 real upstream SMP concurrency bugs* before silicon |
-| *Production GPU & Model Coverage (Current Scope)* | *Production Leader* (200+ models, H100/B200/FP8/TP/PP) | *Production Leader* (DeepSeek-V3/R1, PD disagg) | *Production Edge/Local* (GGUF/HF weights on Metal & CUDA) | Research / Closed CUDA | *Live Apple M2 Pro 19-core Metal 4 GPU (11,930 tok/s on 53.5M params) + AMX + POSIX =mmap= =safetensors= v1*; H100/B200 parity is Gate G1 (Section 6) |
+| *Production GPU & Model Coverage (Current Scope)* | *Production Leader* (200+ models, H100/B200/FP8/TP/PP) | *Production Leader* (DeepSeek-V3/R1, PD disagg) | *Production Edge/Local* (GGUF/HF weights on Metal & CUDA) | Research / Closed CUDA | *Live Real HuggingFace =Qwen2.5-0.5B-Instruct= (494M FP16) + Native C11 BPE on M2 Pro Metal GPU (741.5 tok/s =B=32= = 1.25x Apple MLX, 100% token parity)* + AMX + POSIX =mmap= =safetensors= v1; H100/B200 7B--70B parity is Gate G1 (Section 6) |
 
 ** 5.3 Live $C_{\text{token}}$ Breakdown (Apple M2 Pro, 8 P-Cores / 19-Core Metal GPU)
 
@@ -247,25 +253,28 @@ Apple Silicon Metal runs):
 
 * 6. Explicit Scope Boundaries & Production GPU Roadmap
 
-To keep all claims strictly bounded to verified artifacts: *real Apple Silicon
-19-core Metal GPU execution* (including *zero-copy Unified Memory COW slabs*,
-*GPU 0-ULP Fixed-K-Tile GEMM* at =3,552.9 tok/s = 92x faster= than scalar CPU,
-and *GPU 152k bitset argmax*) plus *two dependent semantic rollback domains*
-(=plan-dsl 77%= and =SQL 82%=) are *NOW PROVEN LIVE*. The remaining milestones
-are strictly NVIDIA datacenter GPU & full-scale weight coverage:
+To keep all claims strictly bounded to verified artifacts: *real pre-trained
+HuggingFace =Qwen/Qwen2.5-0.5B-Instruct= FP16 execution on Apple M2 Pro 19-core
+Metal 4 GPU* (with *native C11 Byte-Level BPE tokenizer*, *100.0% exact 24-layer
+token parity against live Apple =mlx-lm=*, *741.5 tok/s* =B=32= = *1.25x faster
+than Apple =mlx-lm=*, *24-layer 0-ULP =B=1==B=16=#t=*, *-96.3%* real SQL
+semantic rollback, and *2.08x* real MCTS COW tree speedup; full receipt in
+[[file:mvp1-real-qwen25-metal-report.org][mvp1-real-qwen25-metal-report.org]])
+plus *4 Quint formal models (17 invariants, 2 real upstream SMP bugs caught)*
+are *NOW PROVEN LIVE*. The remaining milestones are strictly NVIDIA datacenter
+GPU & 7B--70B weight coverage:
 
 1. *Live NVIDIA H100/B200 Cluster Benchmarks (Gate G1)*: All live GPU runs
-   executed on *Apple M2 Pro (8 P-cores & 12 cores + 19-core Metal 4 GPU)* with
-   4-layer models up to 53.5M FP32 params (=4L/1024d/2816ffn=, =197.1 MB= active
-   weights/step). Live head-to-head H100/B200 benchmarks against production vLLM
-   V1 and SGLang running real *Qwen2.5-7B / Llama-3-8B / DeepSeek-R1-Distill*
-   weights via FlashInfer + CUDA VMM + existing zero-copy =safetensors= v1 loader
-   are Gate G1.
+   executed on *Apple M2 Pro (8 P-cores & 12 cores + 19-core Metal 4 GPU)* up to
+   real *494.0M-param =Qwen2.5-0.5B-Instruct=* FP16. Live head-to-head H100/B200
+   benchmarks against production vLLM V1 and SGLang running *Qwen2.5-7B /
+   Llama-3-8B / DeepSeek-R1-Distill* weights via FlashInfer + CUDA VMM +
+   Kontinuum's existing zero-copy =safetensors= v1 + C11 BPE stack are Gate G1.
 2. *CUDA Fixed-Tile 0-ULP & Full Production Grammars (Gate G2)*: Port our proven
-   Metal GPU Fixed-K-Tile 0-ULP GEMM & 152k GPU bitset shaders to CUDA/CUTLASS
-   + FlashInfer, and expand =gerbil-parser= grammars from verified =plan-dsl=
-   (77%) and dependent SQL (82%) to full PostgreSQL, JSON Schema+, and
-   TypeScript AST contracts.
+   Metal GPU Fixed-K-Tile / simdgroup 0-ULP FP16 GEMM & 152k GPU bitset shaders
+   to CUDA/CUTLASS + FlashInfer, and expand =gerbil-parser= grammars from
+   verified =plan-dsl= (77%) and dependent SQL (82% / 96.3% real Qwen2.5) to
+   full PostgreSQL, JSON Schema+, and TypeScript AST contracts.
 3. *Live Multi-GPU NIXL / RDMA PD Disaggregation (Gate G3)*: Activate live
    =def-tile-pipeline= across 8x B200 / H100 over NIXL/NVLink with our
    Quint-verified cross-device effect linearity.
@@ -274,9 +283,10 @@ are strictly NVIDIA datacenter GPU & full-scale weight coverage:
 
 #+begin_src sh
 just verify-quint            # Verify all Kontinuum Quint formal invariants (0 violations)
-just test                    # Parallel gerbil build + 17-owner Yuanxu gate + 17 test suites (incl. 77% plan, 82% SQL, live Metal GPU)
+just test                    # Parallel gerbil build + 17-owner Yuanxu gate + 18 MODULE-OK suites (incl. Metal FP16 0-ULP & BPE parity)
 just bench-smp-fiber 8       # True-SMP 100k COW fibers, C11 ring, Fiber<->Actor RPC (also run with 12)
 just bench-smp-coalesced 8   # True-SMP B=1..64 AMX coalescer, 152k bitset, PLAS (10.72x), safetensors mmap (also run with 12)
 just bench-smp-compare 8     # Head-to-head MCTS, semantic rollback, Radix-TTL, 3-tag SRFI-226, 0-ULP GRPO (also run with 12)
-just bench-smp-metal 8       # 8-P-core & 12-core + 19-core Apple M2 Pro Metal GPU MVP-0 suite (11.9k tok/s MPS, 3.55k tok/s 0-ULP!)
+just bench-smp-metal 8       # 8-P-core & 12-core + 19-core Apple M2 Pro Metal GPU MVP-0 suite (11.9k tok/s MPS, 54-61x Radix-TTL)
+just bench-smp-qwen25 8      # MVP-1 REAL HuggingFace Qwen2.5-0.5B-Instruct FP16 Metal GPU (741.5 tok/s B=32 = 1.25x MLX, -96.3% SQL waste; also 12)
 #+end_src

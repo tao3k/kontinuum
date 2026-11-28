@@ -1,8 +1,9 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Internal struct definitions shared between `kontinuum_substrate.c` (C11/AMX)
- * and `kontinuum_metal.m` (Apple Silicon Metal Unified-Memory GPU backend).
+ * Internal struct definitions shared between `kontinuum_substrate.c` (C11/AMX),
+ * `kontinuum_metal.m` (Apple Silicon Metal Unified-Memory GPU backend), and
+ * `kontinuum_tokenizer.c` (C11 Byte-Level BPE tokenizer).
  */
 
 #ifndef KONTINUUM_INTERNAL_H
@@ -44,15 +45,28 @@ struct kont_bitset {
 };
 
 typedef struct {
+    /* 1D RMSNorm weights & optional QKV biases (always FP32 for precision) */
     float *rms_att;
+    float *rms_ffn;
+    float *bq;
+    float *bk;
+    float *bv;
+    /* 2D projections when weight_dtype == 0 (F32) */
     float *wq;
     float *wk;
     float *wv;
     float *wo;
-    float *rms_ffn;
     float *w_gate;
     float *w_up;
     float *w_down;
+    /* 2D projections when weight_dtype == 1 (packed IEEE-754 F16) */
+    uint16_t *wq_f16;
+    uint16_t *wk_f16;
+    uint16_t *wv_f16;
+    uint16_t *wo_f16;
+    uint16_t *w_gate_f16;
+    uint16_t *w_up_f16;
+    uint16_t *w_down_f16;
 } kont_layer_weights_t;
 
 struct kont_model {
@@ -65,9 +79,17 @@ struct kont_model {
     uint32_t ffn_dim;
     uint32_t vocab_size;
     uint32_t tokens_per_block;
-    float   *tok_embed;
-    float   *rms_final;
-    float   *lm_head;
+    uint32_t weight_dtype;        /* 0 = F32, 1 = F16 */
+    uint32_t tie_word_embeddings; /* 1 => lm_head aliases tok_embed */
+    uint32_t has_qkv_bias;        /* 1 => layers[l].bq/bk/bv populated */
+    uint32_t rope_neox;           /* 0 = interleaved, 1 = NeoX half-split (Qwen2/Llama) */
+    float    rms_eps;             /* default 1e-5f; Qwen2.5 = 1e-6f */
+    float    rope_theta;          /* default 10000.0f; Qwen2.5 = 1000000.0f */
+    float    *tok_embed;
+    float    *rms_final;
+    float    *lm_head;
+    uint16_t *tok_embed_f16;
+    uint16_t *lm_head_f16;
     kont_layer_weights_t *layers;
 };
 

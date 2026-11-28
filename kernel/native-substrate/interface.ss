@@ -42,6 +42,7 @@
           native-ring-current-epoch: impl.native-ring-current-epoch
           native-verify-batch-invariance?: impl.native-verify-batch-invariance?
           native-verify-batch-gemm-invariance?: impl.native-verify-batch-gemm-invariance?
+          native-verify-metal-0ulp-f16?: impl.native-verify-metal-0ulp-f16?
           native-verify-safetensors-roundtrip?: impl.native-verify-safetensors-roundtrip?
           native-model-create: impl.native-model-create
           native-model-destroy!: impl.native-model-destroy!

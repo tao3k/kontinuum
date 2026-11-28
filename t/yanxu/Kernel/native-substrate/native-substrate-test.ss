@@ -4,6 +4,7 @@
 
 (import :std/test
         :clan/poo/object
+        :kontinuum-native/kontinuum-ffi
         :tao3k/kontinuum/init)
 (export native-substrate-test)
 
@@ -35,9 +36,10 @@
         (check ((.get mod native-ring-fence-epoch!) ring) => 2)
         (check ((.get mod native-ring-destroy!) ring) => #t)
 
-        ;; Bit-for-bit identical IEEE-754 FP32 RMSNorm & Fixed-Tile GEMM across batch=1 and batch=N
+        ;; Bit-for-bit identical IEEE-754 FP32 RMSNorm, Fixed-Tile GEMM & Metal FP16 0-ULP GEMV
         (check ((.get mod native-verify-batch-invariance?) 512 64) => #t)
         (check ((.get mod native-verify-batch-gemm-invariance?) 64 16) => #t)
+        (check ((.get mod native-verify-metal-0ulp-f16?) 896 64) => #t)
         (check ((.get mod native-verify-safetensors-roundtrip?) "/tmp/kontinuum-native-rt.safetensors") => #t)
         (check (> ((.get mod native-plas-speedup-x100) 16 24 8) 200) => #t)
 
@@ -67,4 +69,31 @@
         (let ((rb ((.get mod native-benchmark-c11-ring) 500000))
               (cb ((.get mod native-benchmark-c11-cow) 500000)))
           (check (cdr (assq 'checksum-positive? rb)) => #t)
-          (check (cdr (assq 'zero-leak-verified? cb)) => #t))))))
+          (check (cdr (assq 'zero-leak-verified? cb)) => #t))))
+
+    (test-case "MVP-1 151,936-vocab bitset ban & C11 Byte-Level BPE tokenizer parity (when Qwen2.5 weights cached)"
+      (let ((bs (c-kont-bitset-create 151936)))
+        (c-kont-bitset-set-all bs)
+        (c-kont-bitset-ban bs 42)
+        (c-kont-bitset-ban bs 151645)
+        (check (c-kont-bitset-popcount bs) => 151934)
+        (c-kont-bitset-destroy bs))
+      (let ((tok-path ".cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json"))
+        (when (file-exists? tok-path)
+          (let* ((tok (c-kont-tok-load tok-path))
+                 (prompt (string-append
+                           "<|im_start|>system\nYou are a helpful assistant.<|im_end|>\n"
+                           "<|im_start|>user\nWhat is the capital of France? Answer in one short sentence.<|im_end|>\n"
+                           "<|im_start|>assistant\n"))
+                 (plen (c-kont-tok-encode-buf-len tok prompt))
+                 (bs (c-kont-bitset-create 151936)))
+            (check plen => 32)
+            (check (c-kont-tok-encode-buf-at tok 0) => 151644)
+            (check (c-kont-tok-decode-piece tok 785) => "The")
+            (c-kont-bitset-set-all bs)
+            (let ((banned (+ (c-kont-tok-filter-bitset-ban-substr tok bs "price")
+                             (c-kont-tok-filter-bitset-ban-substr tok bs "Price")
+                             (c-kont-tok-filter-bitset-ban-substr tok bs "PRICE"))))
+              (check banned => 26))
+            (c-kont-bitset-destroy bs)
+            (c-kont-tok-destroy tok)))))))
