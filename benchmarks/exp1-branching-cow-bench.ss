@@ -317,8 +317,9 @@
          (use-q4? (string=? quant "q4"))
          (tpb (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16))
          (gen-len (env-int "KONTINUUM_GEN_LEN" 32))
-         (max-batch (env-int "KONTINUUM_MAX_BATCH" 16))
-         (chunk-sz (env-int "KONTINUUM_PREFILL_CHUNK" 16))
+         (max-batch (env-int "KONTINUUM_MAX_BATCH" 64))
+         (chunk-sz (env-int "KONTINUUM_PREFILL_CHUNK" 128))
+         (gpu-batch (max max-batch chunk-sz))
          (arena-mb (env-int "KONTINUUM_ARENA_MB" 4096))
          (det-gemm (env-int "KONTINUUM_DET_GEMM" 1))
          (contexts (parse-int-list (getenv "KONTINUUM_CONTEXTS" "512,2048,4096")))
@@ -340,8 +341,8 @@
            (kv-bytes (c-kont-model-kv-block-bytes model))
            (arena-blocks (max 128 (inexact->exact (floor (/ (* arena-mb 1048576.0) kv-bytes)))))
            (arena (c-kont-arena-create arena-blocks kv-bytes))
-           (mctx (c-kont-metal-ctx-create model arena max-batch max-seq-len))
-           (bctx (c-kont-batch-ctx-create model max-batch max-seq-len)))
+           (mctx (c-kont-metal-ctx-create model arena gpu-batch max-seq-len))
+           (bctx (c-kont-batch-ctx-create model gpu-batch max-seq-len)))
       (displayln "Loaded in " (fmt2 (* (- (now-s) t0) 1000.0)) " ms | Layers=" (c-kont-model-n-layers model)
                  " | KV/block=" (fmt2 (/ kv-bytes 1024.0)) " KB | ArenaBlocks=" arena-blocks
                  " (" (fmt2 (/ (* arena-blocks kv-bytes) 1048576.0)) " MB) | RSS="

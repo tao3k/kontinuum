@@ -2,7 +2,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Kontinuum Native True-SMP OpenAI-Compatible HTTP/1.1 + SSE Inference Server
+;;; Kontinuum True-SMP OpenAI-Compatible HTTP/1.1 + SSE Inference Server
 ;;; with Step-Level Continuous Batching, 0-ULP Chunked Causal Prefill,
 ;;; Immediate Client-Disconnect Cancellation, Per-Request Timeouts, and
 ;;; Zero-Leak COW KV Slab Reclamation.
@@ -280,7 +280,7 @@
                  (r (list-ref prefillers idx))
                  (ppos (gen-req-prefill-pos r))
                  (rem (fx- (fx- (gen-req-plen r) 1) ppos))
-                 (cnt (min pchunk rem max-b)))
+                 (cnt (min pchunk rem)))
             (set! prefill-rr (fx+ prefill-rr 1))
             (when (fx> cnt 0)
               (c-kont-batch-reset bctx)
@@ -526,13 +526,14 @@
          (max-batch (env-int "KONTINUUM_MAX_BATCH" 16))
          (tpb (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16))
          (arena-blocks (env-int "KONTINUUM_ARENA_BLOCKS" 1024))
-         (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 16))
+         (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 64))
+         (gpu-batch (max max-batch prefill-chunk))
          (tok-path (string-append model-dir "/tokenizer.json"))
          (model-name (detect-model-name model-dir)))
     (unless (= (c-kont-metal-available) 1) (error "Metal GPU backend unavailable"))
     (displayln "=== Kontinuum Continuous-Batching True-SMP Metal Inference Server ===")
     (displayln "  Loading " model-name " (" (if use-q4? "Q4_0" "FP16") ") from " model-dir
-               " | max_batch=" max-batch " max_seq=" max-seq-len " arena_blocks=" arena-blocks " tpb=" tpb)
+               " | max_batch=" max-batch " prefill_chunk=" prefill-chunk " max_seq=" max-seq-len " arena_blocks=" arena-blocks " tpb=" tpb)
     (let* ((t0 (now-s))
            (tok (c-kont-tok-load tok-path))
            (model (if use-q4?
@@ -540,8 +541,8 @@
                     (c-kont-model-load-hf-dir model-dir tpb)))
            (kv-bytes (c-kont-model-kv-block-bytes model))
            (arena (c-kont-arena-create arena-blocks kv-bytes))
-           (mctx (c-kont-metal-ctx-create model arena max-batch max-seq-len))
-           (bctx (c-kont-batch-ctx-create model max-batch max-seq-len))
+           (mctx (c-kont-metal-ctx-create model arena gpu-batch max-seq-len))
+           (bctx (c-kont-batch-ctx-create model gpu-batch max-seq-len))
            (radix (c-kont-radix-create arena 256))
            (st (make-server-state
                  model-name model tok arena mctx bctx radix

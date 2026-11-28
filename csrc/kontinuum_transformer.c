@@ -72,11 +72,12 @@ static float *alloc_ones_f32(size_t count) {
 
 uint32_t kont_model_kv_block_bytes(const kont_model_t *model) {
     if (!model) return 0;
-    size_t floats_per_block = (size_t)model->n_layers
-                            * (size_t)model->tokens_per_block
-                            * 2u
-                            * (size_t)model->kv_dim;
-    size_t bytes = floats_per_block * sizeof(float);
+    size_t elems_per_block = (size_t)model->n_layers
+                           * (size_t)model->tokens_per_block
+                           * 2u
+                           * (size_t)model->kv_dim;
+    size_t elem_sz = (model->weight_dtype != 0u) ? sizeof(uint16_t) : sizeof(float);
+    size_t bytes = elems_per_block * elem_sz;
     size_t aligned = (bytes + KONT_CACHELINE - 1u) & ~(size_t)(KONT_CACHELINE - 1u);
     return (uint32_t)aligned;
 }

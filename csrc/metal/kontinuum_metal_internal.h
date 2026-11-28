@@ -27,10 +27,14 @@ typedef struct {
     id<MTLComputePipelineState> pso_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
-    id<MTLComputePipelineState> pso_gemv_q4_0ulp;
-    id<MTLComputePipelineState> pso_gemm_q4_0ulp_b4;
+    id<MTLComputePipelineState> pso_gemm_q4_8x64;
+    id<MTLComputePipelineState> pso_gemm_q4_16x64;
+    id<MTLComputePipelineState> pso_gemm_q4_32x64;
+    id<MTLComputePipelineState> pso_gemm_q4_64x64;
     id<MTLComputePipelineState> pso_rope_scatter;
+    id<MTLComputePipelineState> pso_rope_scatter_f16;
     id<MTLComputePipelineState> pso_paged_gqa;
+    id<MTLComputePipelineState> pso_paged_gqa_f16;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
     id<MTLComputePipelineState> pso_bitset_argmax;
@@ -47,7 +51,7 @@ typedef struct { uint32_t B; uint32_t H; } host_embed_params_t;
 typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t H; } host_q4_embed_params_t;
 typedef struct {
     uint32_t B, H, KV, n_heads, n_kv_heads, head_dim, layer, tokens_per_block,
-             block_stride_floats, max_blocks_per_seq, has_bias, rope_neox;
+             block_stride_elems, max_blocks_per_seq, has_bias, rope_neox;
     float    rope_theta;
 } host_rope_params_t;
 typedef struct { uint32_t B; uint32_t V; uint32_t n_words; } host_argmax_params_t;

@@ -13,14 +13,22 @@ architectural thesis on *Apple M2 Pro (12 CPU cores: 8P+4E, 19-core Metal 4 GPU,
 
 #+begin_quote
 Running a quantized 3B-class Qwen model (=Qwen/Qwen2.5-3B-Instruct=, 3.09B
-parameters, 36 layers, =Q4_0= 4.5 bits/weight, =group_size=32=) on 32 GB
-unified memory, Kontinuum co-manages SRFI-226 execution state and paged
-Copy-on-Write (COW) KV slabs with bit-exact 0-ULP Metal execution, achieving up
-to *260x higher theoretical branching capacity* under a fixed 4 GB KV budget,
-*19.3x--29.2x faster rollback recovery* vs. stateless external resubmission
-(*1.96x--2.07x faster* even than warm prompt prefix caching), and *100.0%
-completion with zero slab leaks and zero deadlocks* under concurrent 1--16
-client HTTP/SSE serving with injected cancellations and timeouts.
+parameters, 36 layers, =Q4_0= 4.5 bits/weight, =group_size=32=, FP16 KV slabs)
+on 32 GB unified memory, Kontinuum co-manages SRFI-226 execution state and paged
+Copy-on-Write (COW) KV slabs with bit-exact 0-ULP =simdgroup_matrix= Metal
+execution, achieving:
+- *+16.6--19.3 ms/branch* marginal branching latency (=+1.8%--4.9%= total wall
+  time for 4--8 parallel branches vs. 1 branch at 512 tokens) and
+  *+0.38--0.55 MB/branch* marginal KV across 512--4,096 tokens (*4K / 64
+  branches in 180 MB*, *~250x--260x* higher theoretical ceiling than unshared
+  eager KV in a 4 GB arena);
+- *4.71x--14.84x faster rollback recovery* vs. stateless external resubmission
+  and *1.90x--2.04x faster* even than warm prompt prefix caching
+  (=530.6 ms= at 512 tokens, =668.6 ms= at 2K tokens, with logical state restore
+  at =0.04--0.05 ms=);
+- *100.0% completion (47/47 normal, 9/9 cancels, 8/8 timeouts, 0 OOM/errors)*
+  with *zero slab leaks*, *zero deadlocks*, and flat *2.92 GB* RSS across
+  concurrent 1--16 client HTTP/SSE serving.
 #+end_quote
 
 ** Why 4-Bit Quantized 3B on 32 GB macOS
@@ -30,185 +38,216 @@ OS/tooling), unquantized FP16 models of 7B--8B require 14--16 GB for weights
 alone before KV cache allocation, causing memory compression or swap distortion
 under multi-branch workloads. Quantized =Q4_0= on =Qwen/Qwen2.5-3B-Instruct=
 combined with Kontinuum's page-aligned zero-copy Metal weight sharing
-(=newBufferWithBytesNoCopy:=) loads all 36 layers in *0.79--0.95 s* and
-occupies only *~1.45--1.73 GB* for weights + Metal + Gambit-SMP runtime,
-leaving ample distortion-free unified memory for 4K-context branching and
-concurrent serving. Generic single-stream decode baselines for vLLM/MLX on
-Apple Silicon are already widely published upstream (e.g., =vllm-metal=,
-=mlx-lm=, NeurIPS 2026 =SiliconBench=); this evaluation focuses host time on
-Kontinuum's differentiated branching, rollback attribution, and concurrent
-cancellation/reclamation behavior.
+(=newBufferWithBytesNoCopy:=) and FP16 KV slabs (=576 KB/block=, =36 KB/token=)
+loads all 36 layers in *1.03--1.48 s* and keeps the entire HTTP/SSE server
+(weights + 2,048 KV slab arena + Metal + Gambit-SMP runtime) at *2.92 GB RSS*.
+Generic single-stream decode baselines for vLLM/MLX on Apple Silicon are already
+widely published upstream (e.g., =vllm-metal=, =mlx-lm=, NeurIPS 2026
+=SiliconBench=); this evaluation focuses host time on Kontinuum's differentiated
+branching, rollback attribution, and concurrent cancellation/reclamation
+behavior.
 
-* Engineering Defects Uncovered & Fixed Before Measurement
+* Engineering Defects Fixed & Metal 0-ULP Kernel Optimization Leap
 
 Auditing Kontinuum's codebase against the six architectural pillars
 (=Continuation-native=, =POO-typed=, =Ascent-scheduled=, =COW KV=, =0-ULP=,
-=Quint=) and the three experiments surfaced five concrete defects, all fixed
-and regression-tested prior to final receipts:
+=Quint=) and the three experiments surfaced five correctness defects plus the
+primary Metal GPU kernel bottleneck, all resolved and regression-tested:
 
 1. *Mid-Block Partial-Slab COW Isolation (=csrc/kontinuum_arena.c=)*:
-   Previously, writing at a non-block-aligned token position
-   (=pos % tokens_per_block != 0=) after a fork did not split shared slabs with
-   =refcount > 1=. Added =kont_seq_ensure_writable_block= (allocating and
-   copying only the single shared partial slab when =refcount > 1=), atomic
-   arena telemetry (=peak_live_blocks=, =cow_copy_blocks=, =cow_copy_bytes=),
-   process RSS telemetry (=kont_process_rss_kb=, =kont_process_peak_rss_kb=),
-   C11/Metal unit tests (=kont_verify_partial_block_cow_isolation=), and the
-   matching =cowSplitSharedBlock= action in
+   Added =kont_seq_ensure_writable_block= (splitting only the single shared
+   partial slab when =refcount > 1=), atomic arena telemetry
+   (=peak_live_blocks=, =cow_copy_blocks=, =cow_copy_bytes=), Mach/rusage RSS
+   probes, C11/Metal unit tests (=kont_verify_partial_block_cow_isolation=), and
+   the matching =cowSplitSharedBlock= action in
    [[file:../proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt][continuation_kv_lifecycle.qnt]].
 2. *64-Bit Metal Slab Addressing & Zero-Copy Weight Sharing (=csrc/metal/=)*:
-   Upgraded Metal KV offsets in =kont_msl_rope_kv_scatter= and
-   =kont_msl_paged_cow_gqa= from 32-bit =uint= to 64-bit =ulong=, and switched
+   Upgraded Metal KV offsets to 64-bit =ulong= and switched
    =kont_alloc_aligned_*= + =wrap_or_upload_bytes= to page-aligned
-   =newBufferWithBytesNoCopy:= (cutting unified-memory model footprint by
-   ~50%).
+   =newBufferWithBytesNoCopy:= (cutting unified-memory model footprint by ~50%).
 3. *Expanded 0-ULP & SRFI-226 Correctness Coverage*:
    Added live Metal bit-exact logits hashing (=kont_metal_batch_logits_fnv64=)
-   verifying =memcmp == 0= across chunked causal prefill vs. token-by-token
-   =B=1=, mixed-batch row reordering, and mid-block COW fork/rollback recovery
-   (verified on full 36-layer =Qwen2.5-3B Q4_0=: =chunked_eq_b1=#t=,
-   =mixed_reordered_post_cow_eq_b1=#t=, =fnv64=7636215903180926968=). Added
+   verifying =memcmp == 0= across chunked causal prefill vs. =B=1=, mixed-batch
+   row reordering, and mid-block COW fork/rollback recovery (verified on full
+   36-layer =Qwen2.5-3B Q4_0=: =chunked_eq_b1=#t=,
+   =mixed_reordered_post_cow_eq_b1=#t=, =fnv64=8836796191894400724=). Added
    SRFI-226 =parameterize= and =dynamic-wind= multi-shot/abort tests in
    [[file:../../t/yanxu/Runtime/continuation/continuation-test.ss][continuation-test.ss]].
-4. *8x Barrier Reduction in Deterministic Metal GQA Kernel*:
-   Experiment 1 exposed quadratic 4K prefill latency caused by 8
-   =threadgroup_barrier= calls per historical KV token in
-   =kont_msl_paged_cow_gqa=. Replaced inner reduction with 5-step zero-barrier
-   =simd_shuffle_down= + double-buffered =sg_sum[2][4]= (1 barrier/token while
-   preserving exact binary-tree 0-ULP order).
-5. *Concurrent BPE Tokenizer Buffer Race Caught by Experiment 3*:
+4. *Concurrent BPE Tokenizer Buffer Race Caught by Experiment 3*:
    Initial concurrency-16 HTTP/SSE stress exposed 1/40 =oom_rejected_requests=
-   caused by concurrent HTTP handler threads sharing =kont_tokenizer_t='s
-   internal encode buffer without synchronization. Adding =tok-mutex= in
-   [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] and strict =chunks > 0= client checking eliminated
-   the race completely (=30/30= served, =5/5= cancelled, =5/5= timed out, =0=
-   rejected).
+   from unsynchronized concurrent BPE encode-buffer access. Adding =tok-mutex=
+   in [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] and strict =chunks > 0= client checks eliminated
+   the race completely (=0= rejections across 64 stress requests).
+5. *Cross-Kernel 0-ULP =simdgroup_matrix= Q4_0 GEMM + FP16 KV Slabs + 8-SG Zero-Inner-Barrier GQA*:
+   Baseline Experiment 1 exposed slow scalar =Q4_0= GEMV/GEMM prefill
+   (=9.98 s= / =52.23 s= / =177.18 s= at 512 / 2K / 4K) and FP32 KV overhead.
+   We replaced the Metal =Q4_0= and attention paths with:
+   - *4 cross-kernel 0-ULP =simdgroup_half8x8 x simdgroup_half8x8 -> simdgroup_float8x8=
+     kernels* (=8x64=, =16x64=, =32x64=, =64x64= with =BK=64= coalesced threadgroup
+     unpacking in [[file:../../csrc/metal/kontinuum_shaders_gemm.h][kontinuum_shaders_gemm.h]]): empirically verified *bit-exact
+     (0-ULP)* across every tile kernel, =B=1..128=, and arbitrary batch-row
+     permutations (=substrate-test.ss= checks =B=8/16/32/64=), reaching
+     *3.45 TFLOP/s* on M2 Pro;
+   - *FP16 (=half=) KV slabs with FP32 accumulation* (=576 KB/block=,
+     =36 KB/token=, cutting KV memory and DRAM traffic by *2.0x* while
+     preserving 0-ULP);
+   - *8-SIMD-group zero-inner-barrier split-T GQA* (=256= threads, =float4=
+     vectorized loads, =0= barriers inside the token loop, =1= deterministic
+     =0..7= merge barrier at the end in
+     [[file:../../csrc/metal/kontinuum_shaders_attn.h][kontinuum_shaders_attn.h]]).
+
+** Before vs. After Metal Kernel Optimization (Same 36L =Qwen2.5-3B Q4_0=, 0-ULP Active)
+
+| Workload / Metric | Baseline (=3e642d2=, Scalar Q4 + FP32 KV) | Optimized (SGMM 0-ULP + FP16 KV + 8-SG GQA) | Speedup / Reduction |
+|-------------------+-------------------------------------------+---------------------------------------------+---------------------|
+| Exp 1: =ctx=512= Prefill | 9,976.86 ms | *1,372.56 ms* (373 tok/s) | *7.27x faster* |
+| Exp 1: =ctx=2048= Prefill | 52,226.35 ms | *8,296.51 ms* (247 tok/s) | *6.29x faster* |
+| Exp 1: =ctx=4096= Prefill | 177,179.88 ms | *23,373.90 ms* (175 tok/s) | *7.58x faster* |
+| Exp 1: =ctx=512=, 8 Branches Marginal Time | 438.39 ms/branch | *19.30 ms/branch* | *22.7x lower* |
+| Exp 1: =ctx=512=, 64 Branches Decode (1,536 tok) | 39,583.25 ms | *5,685.97 ms* (270 tok/s) | *6.96x faster* |
+| Exp 1: =ctx=4096=, 64 Branches Total / Peak KV | 268.76 s / 360.0 MB | *38.39 s / 180.0 MB* | *7.00x faster / 2.0x less KV* |
+| Exp 2: =ctx=2048= SRFI-226 Rollback Recovery | 2,346.26 ms | *668.59 ms* | *3.51x faster* |
+| Exp 3: Conc=1 HTTP/SSE TTFT p50 / E2E p50 | 2,133 ms / 2,344 ms | *352.1 ms / 740.4 ms* | *6.06x / 3.17x faster* |
+| Exp 3: Conc=16 HTTP/SSE TTFT p50 / E2E p99 | 40,707 ms / 60,693 ms | *9,746 ms / 24,530 ms* | *4.18x / 2.47x faster* |
+| Exp 3: HTTP/SSE Server RSS (2,048-Slab Arena) | 4,038.6 MB | *2,921.0 MB* | *-1,117.6 MB (-27.7%)* |
 
 * Experiment 1: Branching Efficiency, COW Scaling & Memory Ceiling
 
 - *Model*: =Qwen/Qwen2.5-3B-Instruct= (=Q4_0=, 36 layers, =tokens_per_block=16=,
-  =1,152 KB/block=, =72 KB/token= FP32 KV).
-- *Setup*: Fixed KV arena ceiling =4,095 MB= (=3,640= blocks),
-  =deterministic_gemm=1= (0-ULP active), =max_batch=16=, =gen_len=32= tokens
-  per branch with 50% mid-tree pruning at step 16, followed by full branch
-  cancellation and leak verification.
+  =576 KB/block=, =36 KB/token= FP16 KV).
+- *Setup*: Fixed KV arena ceiling =4,095.56 MB= (=7,281= blocks),
+  =deterministic_gemm=1= (0-ULP active), =max_batch=64=, =prefill_chunk=128=,
+  =gen_len=32= tokens per branch with 50% mid-tree pruning at step 16, followed
+  by full branch cancellation and leak verification.
 - *Reproducible command*:
-  =KONTINUUM_MODEL_DIR=.cache/models/Qwen2.5-3B-Instruct KONTINUUM_QUANT=q4 just bench-exp1=
-- *Raw log*: =.cache/exp1-kont-3b-q4.log=
+  =just bench-exp1 .cache/models/Qwen2.5-3B-Instruct q4 8=
+- *Raw logs*: =.cache/exp1-kont-3b-q4-sgmm.log= (optimized); baseline preserved
+  in =.cache/exp1-kont-3b-q4.log=.
 
 ** 1.1 Mid-Block Partial-Slab COW Verification (=ctx=517=, =517 % 16 = 5=, 8 branches)
 
-| Context | Branches | Fork Copy (MB) | Write-Time COW Copy | Peak KV (MB) | Reclaim (us) | Live Slabs After |
-|---------+----------+----------------+---------------------+--------------+--------------+------------------|
-| 517     | 8        | 0.00           | *8 blocks (9.00 MB)* | 46.12        | 3.10         | 0                |
+| Context | Branches | Prefill (ms) | Decode (ms) | Fork Copy (MB) | Write-Time COW Copy | Peak KV (MB) | Reclaim (us) | Live Slabs After |
+|---------+----------+--------------+-------------+----------------+---------------------+--------------+--------------+------------------|
+| 517     | 8        | 1,487.40     | 776.47      | 0.00           | *8 blocks (4.50 MB)* | 23.06        | 5.01         | 0                |
 
 Each of the 8 branches forked mid-block copied *only 1 partial tail slab*
-(=1.125 MB=), copying *9.00 MB* total instead of duplicating the full 517-token
-prefix (=297 MB=, *-97.0%* bytes copied), with zero leaks.
+(=576 KB=), copying *4.50 MB* total instead of duplicating the full 517-token
+prefix (=148.5 MB=, *-97.0%* bytes copied), with zero leaks.
 
-** 1.2 Context x Branch Scaling Matrix & Real Memory Ceilings (=4,095 MB= KV Arena Cap)
+** 1.2 Context x Branch Scaling Matrix & Real Memory Ceilings (=4,095.56 MB= KV Arena Cap)
 
 | Context | Mode | Branches | Status | Prefill (ms) | Fork (ms) | Decode (ms) | Total (ms) | Marginal / Branch (ms) | Peak KV (MB) | Marginal KV / Branch (MB) | Copied (MB) | Prune / Reclaim (us) | Peak RSS (MB) |
 |---------+------+----------+--------+--------------+-----------+-------------+------------+------------------------+--------------+---------------------------+-------------+----------------------+---------------|
-| 512 | *Kontinuum COW* | 1 | OK | 9,976.86 | 0.10 | 2,175.16 | 12,152.13 | -- | *38.25* | -- | *0.00* | 2.15 / 4.05 | 5,826.39 |
-| 512 | *Kontinuum COW* | 4 | OK | 9,976.86 | 0.01 | 3,199.67 | 13,176.54 | 341.47 | *40.50* | *0.75* | *0.00* | 5.96 / 2.86 | 5,826.45 |
-| 512 | *Kontinuum COW* | 8 | OK | 9,976.86 | 0.01 | 5,244.00 | 15,220.87 | 438.39 | *45.00* | *0.96* | *0.00* | 39.10 / 3.81 | 5,826.48 |
-| 512 | *Kontinuum COW* | 16 | OK | 9,976.86 | 0.07 | 9,040.03 | 19,016.96 | 457.66 | *54.00* | *1.05* | *0.00* | 5.96 / 3.81 | 5,826.50 |
-| 512 | *Kontinuum COW* | 32 | OK | 9,976.86 | 0.01 | 17,882.93 | 27,859.81 | 506.70 | *72.00* | *1.09* | *0.00* | 7.87 / 7.87 | 5,826.53 |
-| 512 | *Kontinuum COW* | 64 | OK | 9,976.86 | 0.03 | 39,583.25 | 49,560.15 | 593.78 | *108.00* | *1.11* | *0.00* | 11.92 / 7.87 | 5,826.55 |
-| 512 | Eager Unshared | 16 | OK | 9,976.86 | 38.41 | 9,655.61 | 19,670.89 | 504.82 | 630.00 | 37.05 | 576.00 | 10.01 / 6.91 | 5,826.67 |
-| 512 | Eager Unshared | 64 | OK | 9,976.86 | 247.71 | 35,693.94 | 45,918.52 | 536.83 | 2,412.00 | 37.11 | 2,304.00 | 25.03 / 18.12 | 5,826.75 |
-| 2048 | *Kontinuum COW* | 1 | OK | 52,226.35 | 0.01 | 6,469.37 | 58,695.74 | -- | *146.25* | -- | *0.00* | 0.95 / 4.05 | 5,826.83 |
-| 2048 | *Kontinuum COW* | 4 | OK | 52,226.35 | 0.01 | 7,723.55 | 59,949.92 | 418.06 | *148.50* | *0.75* | *0.00* | 7.15 / 5.01 | 5,826.88 |
-| 2048 | *Kontinuum COW* | 8 | OK | 52,226.35 | 0.03 | 10,276.39 | 62,502.78 | 543.86 | *153.00* | *0.96* | *0.00* | 9.06 / 7.15 | 5,826.88 |
-| 2048 | *Kontinuum COW* | 16 | OK | 52,226.35 | 0.02 | 16,139.93 | 68,366.31 | 644.71 | *162.00* | *1.05* | *0.00* | 10.01 / 9.06 | 5,826.91 |
-| 2048 | *Kontinuum COW* | 32 | OK | 52,226.35 | 0.04 | 27,367.13 | 79,593.53 | 674.12 | *180.00* | *1.09* | *0.00* | 9.06 / 13.11 | 5,826.94 |
-| 2048 | *Kontinuum COW* | 64 | OK | 52,226.35 | 0.06 | 58,955.33 | 111,181.77 | 833.11 | *216.00* | *1.11* | *0.00* | 23.13 / 21.93 | 5,827.09 |
-| 2048 | Eager Unshared | 16 | OK | 52,226.35 | 145.78 | 16,625.13 | 68,997.29 | 679.56 | 2,466.00 | 145.05 | 2,304.00 | 19.07 / 20.98 | 5,827.20 |
-| 2048 | Eager Unshared | 32 | *CEILING_OOM* | -- | -- | -- | -- | -- | *>4,095* | -- | -- | Failed at branch *27 / 32* | 5,827.20 |
-| 4096 | *Kontinuum COW* | 1 | OK | 177,179.88 | 0.02 | 12,224.39 | 189,404.30 | -- | *290.25* | -- | *0.00* | 1.91 / 2.86 | 5,827.30 |
-| 4096 | *Kontinuum COW* | 4 | OK | 177,179.88 | 0.01 | 13,591.72 | 190,771.62 | 455.78 | *292.50* | *0.75* | *0.00* | 7.15 / 5.01 | 5,827.30 |
-| 4096 | *Kontinuum COW* | 8 | OK | 177,179.88 | 0.02 | 16,806.33 | 193,986.24 | 654.56 | *297.00* | *0.96* | *0.00* | 10.01 / 8.11 | 5,827.30 |
-| 4096 | *Kontinuum COW* | 16 | OK | 177,179.88 | 0.04 | 27,234.84 | 204,414.77 | 1,000.70 | *306.00* | *1.05* | *0.00* | 15.02 / 12.16 | 5,827.30 |
-| 4096 | *Kontinuum COW* | 32 | OK | 177,179.88 | 0.08 | 51,116.55 | 228,296.78 | 1,254.60 | *324.00* | *1.09* | *0.00* | 21.93 / 259.88 | 5,827.30 |
-| 4096 | *Kontinuum COW* | 64 | OK | 177,179.88 | 0.16 | 91,580.24 | 268,760.34 | 1,259.62 | *360.00* | *1.11* | *0.00* | 44.11 / 52.93 | 5,827.30 |
-| 4096 | Eager Unshared | 8 | OK | 177,179.88 | 136.08 | 16,959.09 | 194,275.06 | 684.50 | 2,601.00 | 288.96 | 2,304.00 | 19.07 / 15.97 | 5,827.30 |
-| 4096 | Eager Unshared | 16 | *CEILING_OOM* | -- | -- | -- | -- | -- | *>4,095* | -- | -- | Failed at branch *13 / 16* | 5,827.30 |
+| 512 | *Kontinuum COW* | 1 | OK | 1,372.56 | 0.01 | 1,394.55 | 2,767.11 | -- | *19.12* | -- | *0.00* | 1.91 / 5.01 | 4,534.31 |
+| 512 | *Kontinuum COW* | 4 | OK | 1,372.56 | 0.01 | 1,444.42 | 2,816.99 | *16.63* | *20.25* | *0.38* | *0.00* | 4.05 / 3.81 | 4,534.31 |
+| 512 | *Kontinuum COW* | 8 | OK | 1,372.56 | 0.01 | 1,529.68 | 2,902.25 | *19.30* | *22.50* | *0.48* | *0.00* | 14.07 / 3.81 | 4,534.31 |
+| 512 | *Kontinuum COW* | 16 | OK | 1,372.56 | 0.01 | 2,101.49 | 3,474.06 | *47.13* | *27.00* | *0.52* | *0.00* | 7.15 / 4.05 | 4,534.31 |
+| 512 | *Kontinuum COW* | 32 | OK | 1,372.56 | 0.01 | 3,330.31 | 4,702.89 | *62.44* | *36.00* | *0.54* | *0.00* | 11.92 / 8.11 | 4,534.31 |
+| 512 | *Kontinuum COW* | 64 | OK | 1,372.56 | 0.03 | 5,685.97 | 7,058.57 | *68.12* | *54.00* | *0.55* | *0.00* | 14.07 / 12.87 | 4,534.31 |
+| 512 | Eager Unshared | 16 | OK | 1,372.56 | 72.31 | 2,296.92 | 3,741.81 | 60.16 | 315.00 | 18.52 | 288.00 | 7.87 / 20.03 | 4,534.31 |
+| 512 | Eager Unshared | 64 | OK | 1,372.56 | 147.08 | 5,921.61 | 7,441.26 | 73.05 | 1,206.00 | 18.55 | 1,152.00 | 21.93 / 20.98 | 4,534.31 |
+| 2048 | *Kontinuum COW* | 1 | OK | 8,296.51 | 0.01 | 1,729.96 | 10,026.49 | -- | *73.12* | -- | *0.00* | 1.91 / 5.01 | 4,534.31 |
+| 2048 | *Kontinuum COW* | 4 | OK | 8,296.51 | 0.01 | 1,874.76 | 10,171.29 | *48.27* | *74.25* | *0.38* | *0.00* | 6.91 / 5.96 | 4,534.31 |
+| 2048 | *Kontinuum COW* | 8 | OK | 8,296.51 | 0.02 | 2,278.61 | 10,575.15 | *78.38* | *76.50* | *0.48* | *0.00* | 6.91 / 8.11 | 4,534.31 |
+| 2048 | *Kontinuum COW* | 16 | OK | 8,296.51 | 0.02 | 3,371.67 | 11,668.21 | *109.45* | *81.00* | *0.52* | *0.00* | 9.06 / 8.11 | 4,534.31 |
+| 2048 | *Kontinuum COW* | 32 | OK | 8,296.51 | 0.04 | 5,534.76 | 13,831.32 | *122.74* | *90.00* | *0.54* | *0.00* | 14.07 / 13.11 | 4,534.31 |
+| 2048 | *Kontinuum COW* | 64 | OK | 8,296.51 | 0.07 | 9,720.13 | 18,016.73 | *126.83* | *108.00* | *0.55* | *0.00* | 23.13 / 20.98 | 4,534.31 |
+| 2048 | Eager Unshared | 32 | OK | 8,296.51 | 93.81 | 5,936.03 | 14,326.72 | 137.35 | 2,394.00 | 72.54 | 2,304.00 | 32.19 / 373.13 | 4,960.39 |
+| 2048 | Eager Unshared | 64 | *CEILING_OOM* | -- | -- | -- | -- | -- | *>4,095* | -- | -- | Failed at branch *55 / 64* | 4,960.39 |
+| 4096 | *Kontinuum COW* | 1 | OK | 23,373.90 | 0.01 | 2,115.26 | 25,489.18 | -- | *145.12* | -- | *0.00* | 2.15 / 5.96 | 4,970.34 |
+| 4096 | *Kontinuum COW* | 4 | OK | 23,373.90 | 0.01 | 2,311.72 | 25,685.63 | *65.48* | *146.25* | *0.38* | *0.00* | 7.15 / 5.01 | 4,970.34 |
+| 4096 | *Kontinuum COW* | 8 | OK | 23,373.90 | 0.02 | 3,021.02 | 26,394.95 | *129.40* | *148.50* | *0.48* | *0.00* | 10.97 / 7.87 | 4,970.34 |
+| 4096 | *Kontinuum COW* | 16 | OK | 23,373.90 | 0.05 | 4,708.52 | 28,082.48 | *172.89* | *153.00* | *0.52* | *0.00* | 13.11 / 10.97 | 4,970.34 |
+| 4096 | *Kontinuum COW* | 32 | OK | 23,373.90 | 0.06 | 8,373.44 | 31,747.42 | *201.88* | *162.00* | *0.54* | *0.00* | 19.07 / 20.98 | 4,970.34 |
+| 4096 | *Kontinuum COW* | 64 | OK | 23,373.90 | 0.10 | 15,020.30 | 38,394.34 | *204.84* | *180.00* | *0.55* | *0.00* | 32.90 / 35.05 | 4,970.34 |
+| 4096 | Eager Unshared | 16 | OK | 23,373.90 | 180.46 | 4,938.83 | 28,493.22 | 200.17 | 2,457.00 | 144.52 | 2,304.00 | 52.93 / 30.99 | 4,970.34 |
+| 4096 | Eager Unshared | 32 | *CEILING_OOM* | -- | -- | -- | -- | -- | *>4,095* | -- | -- | Failed at branch *27 / 32* | 4,970.34 |
 
 Post-root-release slab leak count was strictly *0* across all three contexts
 (including both =CEILING_OOM= aborts).
 
-** Key Findings & Honest Limitation (Experiment 1)
+** Key Findings & Honest Remaining Bottleneck (Experiment 1)
 
+- *Near-Free Small-Tree Branching*: Because =kont_msl_gemm_q4_0ulp_8x64= loads
+  model weights once per 8-row tile, expanding from 1 branch to 4 or 8 parallel
+  COW branches adds only *+1.8% / +4.9%* total wall time at 512 tokens
+  (*+16.6--19.3 ms/branch*) and *+0.8% / +3.5%* at 4,096 tokens
+  (*+65.5--129.4 ms/branch*).
 - *KV Scaling & Ceiling*: Marginal KV cost per added branch stays constant at
-  *0.75--1.11 MB* regardless of context length (512 to 4,096 tokens), versus
-  *37.1 MB* (512), *145.1 MB* (2K), and *289.0 MB* (4K) for unshared KV copies.
-  In a 4,095 MB KV arena at 4K context, unshared KV hits =CEILING_OOM= at *13
-  branches*, whereas Kontinuum COW runs *64 branches in 360 MB* (theoretical
-  arena capacity: *3,384 simultaneous branches* = *260x* ceiling expansion).
-- *Honest Kernel Bottleneck*: Single-threadgroup serial attention over FP32 KV
-  blocks caused quadratic prefill latency (=9.98 s= at 512 -> =52.23 s= at 2K ->
-  =177.18 s= at 4K; pre-barrier-reduction kernel). Implementing tiled
-  FlashPrefill / split-K attention and FP16 KV slabs is the primary next kernel
-  priority.
+  *0.38--0.55 MB* regardless of context length (512 to 4,096 tokens), versus
+  *18.5 MB* (512), *72.5 MB* (2K), and *144.5 MB* (4K) for unshared FP16 KV
+  copies. In a 4,096 MB KV arena at 4K context, unshared KV hits =CEILING_OOM=
+  at *27 branches*, whereas Kontinuum COW runs *64 branches in 180.0 MB* (4.4%
+  of the arena; theoretical arena ceiling: *6,768 simultaneous branches* =
+  *~250x* ceiling expansion).
+- *Honest Remaining Kernel Bottleneck*: While 4K prefill dropped *7.58x*
+  (=177.18 s -> 23.37 s=), scaling from 512 (=1.37 s=) to 4,096 (=23.37 s=) is
+  still super-linear: ~11 s is linear =Q4_0= SGMM compute and ~12 s is un-tiled
+  =O(N^2)= causal attention in =kont_msl_paged_cow_gqa_f16= (each query token
+  independently streams historical KV slabs). Tiled FlashPrefill (reusing K/V
+  blocks across a tile of Q rows in threadgroup memory) is the clear next kernel
+  milestone.
 
 * Experiment 2: Rollback Benefit & Exact 4-Bucket Cost Decomposition
 
-- *Model & Policy*: Real =Qwen/Qwen2.5-3B-Instruct= (=Q4_0=, 36L, 0-ULP). Two-line
-  prompt asking for Line 1 (COW summary) + Line 2 (capital of France). Identical
-  semantic validator forbids ASCII ="paris"= / ="Paris"= and compiles a
-  151,936-vocab GPU repair bitset on violation; 3 trials per (context, strategy).
+- *Model & Policy*: Real =Qwen/Qwen2.5-3B-Instruct= (=Q4_0=, 36L, FP16 KV,
+  0-ULP). Two-line prompt asking for Line 1 (COW summary) + Line 2 (capital of
+  France). Identical semantic validator forbids ASCII ="paris"= / ="Paris"= and
+  compiles a 151,936-vocab GPU repair bitset on violation; 3 trials per
+  (context, strategy), =prefill_chunk=64=.
 - *Reproducible command*:
-  =KONTINUUM_MODEL_DIR=.cache/models/Qwen2.5-3B-Instruct KONTINUUM_QUANT=q4 just bench-exp2=
-- *Raw log*: =.cache/exp2-kont-3b-q4.log=
+  =just bench-exp2 .cache/models/Qwen2.5-3B-Instruct q4 8=
+- *Raw logs*: =.cache/exp2-kont-3b-q4-sgmm.log= (optimized); baseline preserved
+  in =.cache/exp2-kont-3b-q4.log=.
 
 | Context | Strategy | Success | Cold / Warm Total (ms) | Rollback Recovery =rb_total= (ms) | Check (ms, %) | Restore (ms, %) | Recompute (ms, %) | Release (ms, %) | Recomputed Tokens | Rollback Speedup |
 |---------+----------+---------+------------------------+-----------------------------------+---------------+-----------------+-------------------+-----------------+-------------------+------------------|
-| 512 | *(A) External Resubmit* | 100% | 29,883.39 (cold) | *15,049.90* | 17.30 (0.11%) | 0.00 (0.00%) | 15,032.58 (99.88%) | 0.03 (0.00%) | 534 | 1.00x |
-| 512 | *(B) Prefix-Cache (APC)* | 100% | 3,179.58 (warm) | *1,529.03* | 13.56 (0.89%) | 0.00 (0.00%) | 1,515.46 (99.11%) | 0.01 (0.00%) | 23 | 9.84x vs A |
-| 512 | *(C) Kontinuum SRFI-226 Resume* | 100% | 14,737.67 (cold) / ~2,429 (warm) | *778.21* | 14.68 (1.89%) | *0.04 (0.01%)* | *763.47 (98.11%)* | *0.01 (0.00%)* | *11* | *19.34x vs A / 1.96x vs B* |
-| 2048 | *(A) External Resubmit* | 100% | 135,062.81 (cold) | *68,613.21* | 8.01 (0.01%) | 0.01 (0.00%) | 68,605.18 (99.99%) | 0.01 (0.00%) | 2,073 | 1.00x |
-| 2048 | *(B) Prefix-Cache (APC)* | 100% | 9,767.24 (warm) | *4,854.60* | 6.21 (0.13%) | 0.00 (0.00%) | 4,848.38 (99.87%) | 0.01 (0.00%) | 26 | 14.13x vs A |
-| 2048 | *(C) Kontinuum SRFI-226 Resume* | 100% | 63,839.36 (cold) / ~7,259 (warm) | *2,346.26* | 6.48 (0.28%) | *0.03 (0.00%)* | *2,339.75 (99.72%)* | *0.01 (0.00%)* | *12* | *29.24x vs A / 2.07x vs B* |
+| 512 | *(A) External Resubmit* | 100% | 5,024.92 (cold) | *2,497.74* | 13.34 (0.53%) | 0.01 (0.00%) | 2,484.37 (99.46%) | 0.02 (0.00%) | 534 | 1.00x |
+| 512 | *(B) Prefix-Cache (APC)* | 100% | 2,034.95 (warm) | *1,010.46* | 12.33 (1.22%) | 0.00 (0.00%) | 998.12 (98.78%) | 0.01 (0.00%) | 23 | 2.47x vs A |
+| 512 | *(C) Kontinuum SRFI-226 Resume* | 100% | 3,036.67 (cold) / ~1,555 (warm) | *530.61* | 11.84 (2.23%) | *0.05 (0.01%)* | *518.70 (97.76%)* | *0.01 (0.00%)* | *11* | *4.71x vs A / 1.90x vs B* |
+| 2048 | *(A) External Resubmit* | 100% | 19,789.50 (cold) | *9,921.16* | 13.65 (0.14%) | 0.01 (0.00%) | 9,907.49 (99.86%) | 0.01 (0.00%) | 2,073 | 1.00x |
+| 2048 | *(B) Prefix-Cache (APC)* | 100% | 2,708.11 (warm) | *1,360.97* | 9.83 (0.72%) | 0.01 (0.00%) | 1,351.12 (99.28%) | 0.01 (0.00%) | 26 | 7.29x vs A |
+| 2048 | *(C) Kontinuum SRFI-226 Resume* | 100% | 10,537.92 (cold) / ~2,016 (warm) | *668.59* | 10.02 (1.50%) | *0.04 (0.01%)* | *658.51 (98.49%)* | *0.01 (0.00%)* | *12* | *14.84x vs A / 2.04x vs B* |
 
 ** Attribution Conclusions (Experiment 2)
 
 1. *Logical State Restore vs. Recompute*: SRFI-226 continuation restore takes
-   *0.03--0.04 ms* (=0.00%--0.01%=) and COW slab release takes *0.01 ms*;
-   *98.1%--99.99%* of rollback time is GPU recomputation.
-2. *Source of Gain*: Reusing the prompt prefix (Strategy B) eliminates prompt
-   re-prefill (=9.8x--14.1x= over Strategy A). Capturing a dynamic mid-generation
-   SRFI-226 checkpoint + COW KV handle at the Line 1 newline boundary
-   (=ckpt_step = 11..13=) eliminates regenerating the valid generated prefix as
-   well, cutting rollback recompute in half again (*1.96x--2.07x* faster than
-   warm Prefix-Cache, *19.3x--29.2x* faster than External Resubmit; =live_after=0=).
-   Notice cold-vs-warm accounting: Strategy B pre-warmed the prompt cache before
-   the 3 trials whereas Strategy C included cold initial prefill per trial; on a
-   cold prompt, Strategy C is *2.03x--2.12x* faster end-to-end than Strategy A,
-   and when paired with Radix-TTL warm prompt caching, Strategy C is *~1.31x--1.35x*
-   faster end-to-end than Strategy B.
+   *0.04--0.05 ms* (=0.01%=) and COW slab release takes *0.01 ms*;
+   *97.8%--99.86%* of rollback time is GPU recomputation.
+2. *Source of Gain*: Even after accelerating prompt prefill *6.3x--7.3x*
+   (which speeds up Strategy A dramatically), reusing the prompt prefix
+   (Strategy B) still yields *2.47x--7.29x* over Strategy A, and capturing a
+   dynamic mid-generation SRFI-226 checkpoint + COW KV handle at the Line 1
+   newline boundary (=ckpt_step = 11..13=) eliminates regenerating the valid
+   generated prefix as well — cutting rollback recompute in half again
+   (*1.90x--2.04x* faster than warm Prefix-Cache, *4.71x--14.84x* faster than
+   External Resubmit, with *668.6 ms* absolute 2K recovery and =live_after=0=).
+   On a cold prompt, Strategy C is *1.65x--1.88x* faster end-to-end than
+   Strategy A; paired with Radix-TTL warm prompt caching, Strategy C is
+   *~1.31x--1.34x* faster end-to-end than Strategy B.
 
 * Experiment 3: Dynamic HTTP/SSE Serving Under Mixed Lengths, Cancellations & Timeouts
 
-- *Server*: Upgraded [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:../../bin/lib/http-json.ss][bin/lib/http-json.ss]]
-  with step-level continuous batching (=max_batch=16=, =max_seq_len=4096=,
-  =arena_blocks=2048 = 2,304 MB=, 1-barrier =simd_shuffle_down= Metal GQA,
-  =tok-mutex=). Cold startup: *793 ms*, idle RSS *4,033 MB*.
-- *Workload*: Concurrency *1, 4, 8, 16*, mixed prompt lengths (*64, 128, 256,
-  512* tokens), ~12.5% injected mid-stream client SSE socket disconnects (after
-  3 chunks), ~12.5% tight server timeouts (=timeout_ms=250= -> HTTP =504=),
-  strict client check (=chunks > 0=).
-- *Raw log*: =.cache/exp3-kont-3b-q4-v2.log=
+- *Server*: [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:../../bin/lib/http-json.ss][bin/lib/http-json.ss]] with
+  step-level continuous batching (=max_batch=16=, =prefill_chunk=64=,
+  =max_seq_len=4096=, =arena_blocks=2048 = 1,152 MB FP16 KV=, cross-kernel 0-ULP
+  SGMM =Q4_0=, 8-SG zero-barrier GQA, =tok-mutex=). Cold startup: *1,032 ms*,
+  idle RSS *2,915 MB*.
+- *Workload*: Concurrency *1, 4, 8, 16* (64 total requests across levels), mixed
+  prompt lengths (*64, 128, 256, 512* tokens), ~12.5% injected mid-stream client
+  SSE socket disconnects (after 3 chunks), ~12.5% tight server timeouts
+  (=timeout_ms=250= -> HTTP =504=), strict client check (=chunks > 0=).
+- *Raw logs*: =.cache/exp3-kont-3b-q4-sgmm.log= (optimized); earlier pre-SGMM
+  run preserved in =.cache/exp3-kont-3b-q4-v2.log=.
 
 | Concurrency | Total Reqs | Normal Completion | Client Cancel (Server Matched) | Timeout 504 (Server Matched) | Unexpected Errors | TTFT p50 / p95 / p99 (ms) | E2E p50 / p95 / p99 (ms) | Peak / After RSS (MB) | Peak / Live COW Slabs | Deadlock Free |
 |-------------+------------+-------------------+--------------------------------+------------------------------+-------------------+---------------------------+--------------------------+-----------------------+-----------------------+---------------|
-| 1 | 8 | *100.0%* (6/6) | 1 (=srv=1=) | 1 (=srv=1=) | *0* | 2,133 / 8,527 / 8,527 | 2,344 / 9,224 / 9,224 | 4,035.5 / 4,035.5 | 32 / *0* | *True* |
-| 4 | 8 | *100.0%* (6/6) | 1 (=srv=1=) | 1 (=srv=1=) | *0* | 7,679 / 25,874 / 25,874 | 10,278 / 30,238 / 30,238 | 4,036.7 / 4,036.7 | 68 / *0* | *True* |
-| 8 | 8 | *100.0%* (6/6) | 1 (=srv=1=) | 1 (=srv=1=) | *0* | 13,184 / 29,781 / 29,781 | 15,739 / 30,606 / 30,606 | 4,037.5 / 4,037.6 | 68 / *0* | *True* |
-| 16 | 16 | *100.0%* (12/12) | 2 (=srv=2=) | 2 (=srv=2=) | *0* | 40,707 / 58,687 / 59,435 | 43,162 / 60,598 / 60,693 | 4,038.6 / 4,038.6 | 128 / *0* | *True* |
+| 1 | 8 | *100.0%* (6/6) | 1 (=srv=1=) | 1 (=srv=1=) | *0* | *352.1* / 1,601.8 / 1,601.8 | *740.4* / 2,656.8 / 2,656.8 | 2,917.5 / 2,917.5 | 33 / *0* | *True* |
+| 4 | 8 | *100.0%* (6/6) | 1 (=srv=1=) | 1 (=srv=1=) | *0* | *1,455.0* / 3,496.1 / 3,496.1 | *2,941.6* / 6,783.7 / 6,783.7 | 2,918.6 / 2,918.6 | 80 / *0* | *True* |
+| 8 | 16 | *100.0%* (12/12) | 2 (=srv=2=) | 2 (=srv=2=) | *0* | *5,305.2* / 9,215.2 / 9,751.8 | *7,191.8* / 12,320.7 / 12,690.5 | 2,919.5 / 2,919.5 | 136 / *0* | *True* |
+| 16 | 32 | *100.0%* (23/23) | 5 (=srv=5=) | 4 (=srv=4=) | *0* | *9,746.0* / 20,850.7 / 21,807.8 | *11,453.0* / 24,323.8 / 24,529.6 | 2,921.0 / 2,921.0 | 261 / *0* | *True* |
 
-Final =/metrics= after all 40 requests drained:
-=requests_served=30, cancelled_requests=5, timed_out_requests=5, oom_rejected_requests=0, active_requests=0, queued_requests=0, live_cow_slabs=0, peak_cow_slabs=128, rss_kb=4135488 (4,038.6 MB)=.
-Total process RSS changed by only *+3.1 MB* between concurrency 1 and 16.
-(An earlier pre-fix sweep up to 1,024-token prompts is retained in
-=.cache/exp3-kont-3b-q4.log=, where concurrency 16 exposed the =tok-mutex= race.)
+Final =/metrics= after all 64 requests drained:
+=requests_served=47, cancelled_requests=9, timed_out_requests=8, oom_rejected_requests=0, active_requests=0, queued_requests=0, live_cow_slabs=0, peak_cow_slabs=261, tokens_generated=668, rss_kb=2991120 (2,921.0 MB)=.
+Total process RSS changed by only *+3.5 MB* across concurrency 1 to 16 while
+serving 64 mixed-length concurrent requests at *2.92 GB* total memory.

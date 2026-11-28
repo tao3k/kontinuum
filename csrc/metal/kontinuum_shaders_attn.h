@@ -18,7 +18,7 @@ struct RopeScatterParams {
     uint  head_dim;
     uint  layer;
     uint  tokens_per_block;
-    uint  block_stride_floats;
+    uint  block_stride_elems;
     uint  max_blocks_per_seq;
     uint  has_bias;
     uint  rope_neox;
@@ -87,7 +87,7 @@ kernel void kont_msl_rope_kv_scatter(
 
         ulong per_layer = ulong(p.tokens_per_block) * 2ul * ulong(p.KV);
         ulong per_slot  = 2ul * ulong(p.KV);
-        ulong base = ulong(bid) * ulong(p.block_stride_floats)
+        ulong base = ulong(bid) * ulong(p.block_stride_elems)
                    + ulong(p.layer) * per_layer
                    + ulong(blk_slot) * per_slot;
         ulong k_dst = base + ulong(kvh) * ulong(p.head_dim);
@@ -97,6 +97,83 @@ kernel void kont_msl_rope_kv_scatter(
         slab_mem[k_dst + ulong(d1)] = rk1;
         slab_mem[v_dst + ulong(d0)] = V[kbase + d0] + ((p.has_bias != 0u) ? bv[kbi + d0] : 0.0f);
         slab_mem[v_dst + ulong(d1)] = V[kbase + d1] + ((p.has_bias != 0u) ? bv[kbi + d1] : 0.0f);
+    }
+}
+
+kernel void kont_msl_rope_kv_scatter_f16(
+    device float*       Q          [[buffer(0)]],
+    device float*       K          [[buffer(1)]],
+    device const float* V          [[buffer(2)]],
+    device half*        slab_mem   [[buffer(3)]],
+    device const int*   page_table [[buffer(4)]],
+    device const uint*  positions  [[buffer(5)]],
+    constant RopeScatterParams& p  [[buffer(6)]],
+    device const float* bq         [[buffer(7)]],
+    device const float* bk         [[buffer(8)]],
+    device const float* bv         [[buffer(9)]],
+    uint2 gid                      [[thread_position_in_grid]])
+{
+    uint pair_idx = gid.x;
+    uint b        = gid.y;
+    if (b >= p.B) return;
+
+    uint pos = positions[b];
+    uint half_hd = p.head_dim >> 1u;
+    uint q_total_pairs = p.n_heads * half_hd;
+    if (pair_idx < q_total_pairs) {
+        uint h = pair_idx / half_hd;
+        uint i = pair_idx % half_hd;
+        uint d0 = (p.rope_neox != 0u) ? i : (i << 1u);
+        uint d1 = (p.rope_neox != 0u) ? (i + half_hd) : (d0 + 1u);
+        float freq = 1.0f / pow(p.rope_theta, float(i << 1u) / float(p.head_dim));
+        float angle = float(pos) * freq;
+        float c = cos(angle);
+        float s = sin(angle);
+        uint qbase = b * p.H + h * p.head_dim;
+        uint qbi   = h * p.head_dim;
+        float v0 = Q[qbase + d0] + ((p.has_bias != 0u) ? bq[qbi + d0] : 0.0f);
+        float v1 = Q[qbase + d1] + ((p.has_bias != 0u) ? bq[qbi + d1] : 0.0f);
+        Q[qbase + d0] = v0 * c - v1 * s;
+        Q[qbase + d1] = v0 * s + v1 * c;
+    }
+
+    uint kv_total_pairs = p.n_kv_heads * half_hd;
+    if (pair_idx < kv_total_pairs) {
+        uint kvh = pair_idx / half_hd;
+        uint i   = pair_idx % half_hd;
+        uint d0  = (p.rope_neox != 0u) ? i : (i << 1u);
+        uint d1  = (p.rope_neox != 0u) ? (i + half_hd) : (d0 + 1u);
+        float freq = 1.0f / pow(p.rope_theta, float(i << 1u) / float(p.head_dim));
+        float angle = float(pos) * freq;
+        float c = cos(angle);
+        float s = sin(angle);
+        uint kbase = b * p.KV + kvh * p.head_dim;
+        uint kbi   = kvh * p.head_dim;
+        float k0 = K[kbase + d0] + ((p.has_bias != 0u) ? bk[kbi + d0] : 0.0f);
+        float k1 = K[kbase + d1] + ((p.has_bias != 0u) ? bk[kbi + d1] : 0.0f);
+        float rk0 = k0 * c - k1 * s;
+        float rk1 = k0 * s + k1 * c;
+        K[kbase + d0] = rk0;
+        K[kbase + d1] = rk1;
+
+        uint blk_idx  = pos / p.tokens_per_block;
+        uint blk_slot = pos % p.tokens_per_block;
+        int  bid      = page_table[b * p.max_blocks_per_seq + blk_idx];
+
+        ulong per_layer = ulong(p.tokens_per_block) * 2ul * ulong(p.KV);
+        ulong per_slot  = 2ul * ulong(p.KV);
+        ulong base = ulong(bid) * ulong(p.block_stride_elems)
+                   + ulong(p.layer) * per_layer
+                   + ulong(blk_slot) * per_slot;
+        ulong k_dst = base + ulong(kvh) * ulong(p.head_dim);
+        ulong v_dst = base + ulong(p.KV) + ulong(kvh) * ulong(p.head_dim);
+
+        float vv0 = V[kbase + d0] + ((p.has_bias != 0u) ? bv[kbi + d0] : 0.0f);
+        float vv1 = V[kbase + d1] + ((p.has_bias != 0u) ? bv[kbi + d1] : 0.0f);
+        slab_mem[k_dst + ulong(d0)] = half(clamp(rk0, -65504.0f, 65504.0f));
+        slab_mem[k_dst + ulong(d1)] = half(clamp(rk1, -65504.0f, 65504.0f));
+        slab_mem[v_dst + ulong(d0)] = half(clamp(vv0, -65504.0f, 65504.0f));
+        slab_mem[v_dst + ulong(d1)] = half(clamp(vv1, -65504.0f, 65504.0f));
     }
 }
 
@@ -122,53 +199,171 @@ kernel void kont_msl_paged_cow_gqa(
     ulong per_slot  = 2ul * ulong(p.KV);
     uint q_base = b * p.H + h * p.head_dim;
 
-    threadgroup float sg_sum[2][4];
-    uint sg_id   = tid >> 5u;
-    uint lane_id = tid & 31u;
-    float q_val = (tid < p.head_dim) ? Q[q_base + tid] : 0.0f;
-    float out_acc = 0.0f;
-    float running_max = -FLT_MAX;
-    float running_sum = 0.0f;
+    uint sg   = tid >> 5u;
+    uint lane = tid & 31u;
+    uint d0   = lane << 2u;
+    bool active_d = (d0 < p.head_dim);
+    float4 qv = active_d ? *(device const float4*)(Q + q_base + d0) : float4(0.0f);
 
-    for (uint t = 0u; t <= pos; ++t) {
+    float4 out_v = float4(0.0f);
+    float  rmax  = -FLT_MAX;
+    float  rsum  = 0.0f;
+
+    for (uint t = sg; t <= pos; t += 8u) {
         uint blk_idx  = t / p.tokens_per_block;
         uint blk_slot = t % p.tokens_per_block;
         int  bid      = page_table[b * p.max_blocks_per_seq + blk_idx];
-        ulong kv_base = ulong(bid) * ulong(p.block_stride_floats)
+        ulong kv_base = ulong(bid) * ulong(p.block_stride_elems)
                       + ulong(p.layer) * per_layer
                       + ulong(blk_slot) * per_slot;
         ulong k_off = kv_base + ulong(kvh) * ulong(p.head_dim);
         ulong v_off = kv_base + ulong(p.KV) + ulong(kvh) * ulong(p.head_dim);
 
-        float prod = (tid < p.head_dim) ? (q_val * slab_mem[k_off + ulong(tid)]) : 0.0f;
-        prod += simd_shuffle_down(prod, 16);
-        prod += simd_shuffle_down(prod, 8);
-        prod += simd_shuffle_down(prod, 4);
-        prod += simd_shuffle_down(prod, 2);
-        prod += simd_shuffle_down(prod, 1);
+        float4 kv = active_d ? *(device const float4*)(slab_mem + k_off + ulong(d0)) : float4(0.0f);
+        float4 pr = qv * kv;
+        float dot = (pr.x + pr.y) + (pr.z + pr.w);
+        dot = dot + simd_shuffle_down(dot, 16);
+        dot = dot + simd_shuffle_down(dot, 8);
+        dot = dot + simd_shuffle_down(dot, 4);
+        dot = dot + simd_shuffle_down(dot, 2);
+        dot = dot + simd_shuffle_down(dot, 1);
+        dot = simd_broadcast(dot, 0);
 
-        uint buf_sel = t & 1u;
-        if (lane_id == 0u) {
-            sg_sum[buf_sel][sg_id] = prod;
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-
-        float dot = (sg_sum[buf_sel][0] + sg_sum[buf_sel][1])
-                  + (sg_sum[buf_sel][2] + sg_sum[buf_sel][3]);
         float score = dot * inv_sqrt_hd;
-        float new_max = (score > running_max) ? score : running_max;
-        float scale_old = (running_sum == 0.0f) ? 0.0f : exp(running_max - new_max);
+        float new_max = (score > rmax) ? score : rmax;
+        float scale_old = (rsum == 0.0f) ? 0.0f : exp(rmax - new_max);
         float weight_t  = exp(score - new_max);
-        running_sum = running_sum * scale_old + weight_t;
-        running_max = new_max;
+        rsum = rsum * scale_old + weight_t;
+        rmax = new_max;
 
-        if (tid < p.head_dim) {
-            out_acc = out_acc * scale_old + weight_t * slab_mem[v_off + ulong(tid)];
+        if (active_d) {
+            float4 vv = *(device const float4*)(slab_mem + v_off + ulong(d0));
+            out_v = out_v * scale_old + weight_t * vv;
         }
     }
 
-    if (tid < p.head_dim) {
-        OUT[b * p.H + h * p.head_dim + tid] = out_acc / running_sum;
+    threadgroup float  tg_max[8];
+    threadgroup float  tg_sum[8];
+    threadgroup float4 tg_out[8][32];
+    if (lane == 0u) {
+        tg_max[sg] = rmax;
+        tg_sum[sg] = rsum;
+    }
+    tg_out[sg][lane] = out_v;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (sg == 0u && active_d) {
+        float g_max = -FLT_MAX;
+        for (uint s = 0u; s < 8u; ++s) {
+            if (tg_sum[s] > 0.0f && tg_max[s] > g_max) {
+                g_max = tg_max[s];
+            }
+        }
+        float  g_sum = 0.0f;
+        float4 g_out = float4(0.0f);
+        for (uint s = 0u; s < 8u; ++s) {
+            if (tg_sum[s] > 0.0f) {
+                float sc = exp(tg_max[s] - g_max);
+                g_sum = g_sum + tg_sum[s] * sc;
+                g_out = g_out + tg_out[s][lane] * sc;
+            }
+        }
+        *(device float4*)(OUT + b * p.H + h * p.head_dim + d0) = g_out / g_sum;
+    }
+}
+
+kernel void kont_msl_paged_cow_gqa_f16(
+    device const float* Q          [[buffer(0)]],
+    device const half*  slab_mem   [[buffer(1)]],
+    device const int*   page_table [[buffer(2)]],
+    device const uint*  positions  [[buffer(3)]],
+    device float*       OUT        [[buffer(4)]],
+    constant RopeScatterParams& p  [[buffer(5)]],
+    uint2 tgid                     [[threadgroup_position_in_grid]],
+    uint tid                       [[thread_index_in_threadgroup]])
+{
+    uint h = tgid.x;
+    uint b = tgid.y;
+    if (b >= p.B || h >= p.n_heads) return;
+
+    uint pos = positions[b];
+    uint kv_mul = p.n_heads / p.n_kv_heads;
+    uint kvh = h / kv_mul;
+    float inv_sqrt_hd = 1.0f / sqrt(float(p.head_dim));
+    ulong per_layer = ulong(p.tokens_per_block) * 2ul * ulong(p.KV);
+    ulong per_slot  = 2ul * ulong(p.KV);
+    uint q_base = b * p.H + h * p.head_dim;
+
+    uint sg   = tid >> 5u;
+    uint lane = tid & 31u;
+    uint d0   = lane << 2u;
+    bool active_d = (d0 < p.head_dim);
+    float4 qv = active_d ? *(device const float4*)(Q + q_base + d0) : float4(0.0f);
+
+    float4 out_v = float4(0.0f);
+    float  rmax  = -FLT_MAX;
+    float  rsum  = 0.0f;
+
+    for (uint t = sg; t <= pos; t += 8u) {
+        uint blk_idx  = t / p.tokens_per_block;
+        uint blk_slot = t % p.tokens_per_block;
+        int  bid      = page_table[b * p.max_blocks_per_seq + blk_idx];
+        ulong kv_base = ulong(bid) * ulong(p.block_stride_elems)
+                      + ulong(p.layer) * per_layer
+                      + ulong(blk_slot) * per_slot;
+        ulong k_off = kv_base + ulong(kvh) * ulong(p.head_dim);
+        ulong v_off = kv_base + ulong(p.KV) + ulong(kvh) * ulong(p.head_dim);
+
+        float4 kv = active_d ? float4(*(device const half4*)(slab_mem + k_off + ulong(d0))) : float4(0.0f);
+        float4 pr = qv * kv;
+        float dot = (pr.x + pr.y) + (pr.z + pr.w);
+        dot = dot + simd_shuffle_down(dot, 16);
+        dot = dot + simd_shuffle_down(dot, 8);
+        dot = dot + simd_shuffle_down(dot, 4);
+        dot = dot + simd_shuffle_down(dot, 2);
+        dot = dot + simd_shuffle_down(dot, 1);
+        dot = simd_broadcast(dot, 0);
+
+        float score = dot * inv_sqrt_hd;
+        float new_max = (score > rmax) ? score : rmax;
+        float scale_old = (rsum == 0.0f) ? 0.0f : exp(rmax - new_max);
+        float weight_t  = exp(score - new_max);
+        rsum = rsum * scale_old + weight_t;
+        rmax = new_max;
+
+        if (active_d) {
+            float4 vv = float4(*(device const half4*)(slab_mem + v_off + ulong(d0)));
+            out_v = out_v * scale_old + weight_t * vv;
+        }
+    }
+
+    threadgroup float  tg_max[8];
+    threadgroup float  tg_sum[8];
+    threadgroup float4 tg_out[8][32];
+    if (lane == 0u) {
+        tg_max[sg] = rmax;
+        tg_sum[sg] = rsum;
+    }
+    tg_out[sg][lane] = out_v;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (sg == 0u && active_d) {
+        float g_max = -FLT_MAX;
+        for (uint s = 0u; s < 8u; ++s) {
+            if (tg_sum[s] > 0.0f && tg_max[s] > g_max) {
+                g_max = tg_max[s];
+            }
+        }
+        float  g_sum = 0.0f;
+        float4 g_out = float4(0.0f);
+        for (uint s = 0u; s < 8u; ++s) {
+            if (tg_sum[s] > 0.0f) {
+                float sc = exp(tg_max[s] - g_max);
+                g_sum = g_sum + tg_sum[s] * sc;
+                g_out = g_out + tg_out[s][lane] * sc;
+            }
+        }
+        *(device float4*)(OUT + b * p.H + h * p.head_dim + d0) = g_out / g_sum;
     }
 }
 

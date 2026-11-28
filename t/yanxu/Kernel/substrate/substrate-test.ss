@@ -81,6 +81,9 @@
 
     (test-case "MVP-1 & MVP-2A 151,936-vocab bitset, Q4_0 Metal 0-ULP GPU & C11 BPE tokenizer parity"
       (when (= (c-kont-metal-available) 1)
+        (check (= (c-kont-metal-verify-0ulp-gemm-q4 2048 8) 1) => #t)
+        (check (= (c-kont-metal-verify-0ulp-gemm-q4 2048 16) 1) => #t)
+        (check (= (c-kont-metal-verify-0ulp-gemm-q4 2048 32) 1) => #t)
         (check (= (c-kont-metal-verify-0ulp-gemm-q4 2048 64) 1) => #t))
       (let ((bs (c-kont-bitset-create 151936)))
         (c-kont-bitset-set-all bs)

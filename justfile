@@ -234,9 +234,9 @@ bench-smp-adaptive workers=GERBIL_BUILD_CORES budget_ms="450": build-smp-libs
 [group('benchmark')]
 bench-smp-million workers=GERBIL_BUILD_CORES budget_ms="450": (bench-smp-adaptive workers budget_ms)
 
-# Experiment 1: Branching efficiency, COW scaling & memory ceiling probe on real Qwen2.5 (1.5B/3B).
+# Experiment 1: Branching efficiency, COW scaling & memory ceiling probe on real Qwen2.5 (3B Q4_0 default).
 [group('benchmark')]
-bench-exp1 model_dir=".cache/models/Qwen2.5-1.5B-Instruct" quant="fp16" workers="8": build-smp-libs
+bench-exp1 model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4" workers="8": build-smp-libs
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -246,7 +246,7 @@ bench-exp1 model_dir=".cache/models/Qwen2.5-1.5B-Instruct" quant="fp16" workers=
 
 # Experiment 2: Rollback benefit & exact 4-bucket cost decomposition (check/restore/recompute/release).
 [group('benchmark')]
-bench-exp2 model_dir=".cache/models/Qwen2.5-1.5B-Instruct" quant="fp16" workers="8": build-smp-libs
+bench-exp2 model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4" workers="8": build-smp-libs
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
