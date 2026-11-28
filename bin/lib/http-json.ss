@@ -23,10 +23,14 @@
         string-suffix?
         hash-bytes-fnv1a
         json-get
+        strict-json-object-valid?
         read-request-json
         write-json-response!
+        write-completion-response!
         begin-sse-stream!
         write-sse-chunk!
+        write-sse-keepalive!
+        write-sse-meta-chunk!
         write-sse-done!
         make-quiet-http-log-sink
         format-chat-prompt)
@@ -97,6 +101,16 @@
       (if (void? v) #f v))
     #f))
 
+;;; Strict RFC-8259 JSON object validation via Gerbil v0.19 `:std/encoding/json`.
+;;; Rejects trailing junk, malformed escapes (`\$`), unclosed braces, and non-objects.
+(def (strict-json-object-valid? (text : :string))
+  => :boolean
+  (with-catch
+    (lambda (_e) #f)
+    (lambda ()
+      (let ((obj (string->json text %json-read-opts)))
+        (hash-table? obj)))))
+
 (def (read-request-json (req : Request))
   (let ((body (Request-body req)))
     (if (eof-object? (BufferedReader-peek-u8 body))
@@ -108,6 +122,50 @@
   => :void
   (ResponseHandler-write! resp status '(("Content-Type" . "application/json"))
                           (json->u8vector obj)))
+
+(def (write-completion-response! (resp : ResponseHandler)
+                                 (is-chat? : :boolean)
+                                 (req-id : :string)
+                                 (model-name : :string)
+                                 (reason : :symbol)
+                                 (text : :string)
+                                 (plen : :fixnum)
+                                 (n-gen : :fixnum)
+                                 kont-meta)
+  => :void
+  (cond
+   ((eq? reason 'timeout)
+    (write-json-response! resp Gateway-Timeout
+      (hash ("error" "request_timeout") ("partial_tokens" n-gen))))
+   ((eq? reason 'oom)
+    (write-json-response! resp Service-Unavailable
+      (hash ("error" "kv_arena_exhausted_or_seq_too_long"))))
+   (is-chat?
+    (write-json-response! resp OK
+      (hash ("id" req-id)
+            ("object" "chat.completion")
+            ("model" model-name)
+            ("choices"
+             (list (hash ("index" 0)
+                         ("message" (hash ("role" "assistant") ("content" text)))
+                         ("finish_reason" (symbol->string reason)))))
+            ("usage" (hash ("prompt_tokens" plen)
+                           ("completion_tokens" n-gen)
+                           ("total_tokens" (fx+ plen n-gen))))
+            ("kontinuum" kont-meta))))
+   (else
+    (write-json-response! resp OK
+      (hash ("id" req-id)
+            ("object" "text_completion")
+            ("model" model-name)
+            ("choices"
+             (list (hash ("index" 0)
+                         ("text" text)
+                         ("finish_reason" (symbol->string reason)))))
+            ("usage" (hash ("prompt_tokens" plen)
+                           ("completion_tokens" n-gen)
+                           ("total_tokens" (fx+ plen n-gen))))
+            ("kontinuum" kont-meta))))))
 
 (def (begin-sse-stream! (resp : ResponseHandler))
   => BufferedWriter
@@ -124,6 +182,28 @@
                  (list (hash ("index" 0)
                              ("delta" (hash ("content" piece)))
                              ("finish_reason" #!void))))))
+         (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
+    (BufferedWriter-write-string-utf8 writer payload)
+    (BufferedWriter-flush writer)))
+
+(def (write-sse-keepalive! (writer : BufferedWriter))
+  => :void
+  (BufferedWriter-write-string-utf8 writer ": keepalive\n\n")
+  (BufferedWriter-flush writer))
+
+(def (write-sse-meta-chunk! (writer : BufferedWriter)
+                            (req-id : :string)
+                            (reason : :symbol)
+                            kont-meta)
+  => :void
+  (let* ((chunk-obj
+          (hash ("id" req-id)
+                ("object" "chat.completion.chunk")
+                ("choices"
+                 (list (hash ("index" 0)
+                             ("delta" (hash))
+                             ("finish_reason" (symbol->string reason)))))
+                ("kontinuum" kont-meta)))
          (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
     (BufferedWriter-write-string-utf8 writer payload)
     (BufferedWriter-flush writer)))

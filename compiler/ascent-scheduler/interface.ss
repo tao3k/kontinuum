@@ -20,5 +20,6 @@
       (.o create-ascent-scheduler: impl.create-ascent-scheduler
           scheduler-update!: impl.scheduler-update!
           scheduler-query-plan: impl.scheduler-query-plan
+          scheduler-query-invalidated: impl.scheduler-query-invalidated
           benchmark-ascent-incremental-ticks: impl.benchmark-ascent-incremental-ticks))
   features: (.o))

@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record)
+        (only-in :clan/poo/type define-type Type. Function. Record List)
         (only-in :clan/poo/number Integer)
         "./objects.ss")
 (export AscentSchedulerType
@@ -46,6 +46,7 @@
   (.cc (Record create-ascent-scheduler: [(.cc Function. inputs: [] outputs: [AscentSchedulerType])]
                scheduler-update!: [(.cc Function. inputs: [AscentSchedulerType SchedulerDeltaAlist] outputs: [AscentResultValue])]
                scheduler-query-plan: [(.cc Function. inputs: [AscentSchedulerType] outputs: [SchedulerPlanAlist])]
+               scheduler-query-invalidated: [(.cc Function. inputs: [AscentSchedulerType Integer] outputs: [(List Integer)])]
                benchmark-ascent-incremental-ticks: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [AscentBenchmarkAlist])])
        identity: 'ascent-scheduler/scope
        sealed: #t))

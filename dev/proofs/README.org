@@ -12,16 +12,21 @@ and algebraic conservation lemma, co-located with Yuanxu mount =Proofs.Quint=
 under [[file:../../init.ss][init.ss]].
 
 - *Quint version*: =0.33.0=
-- *Current checking command* (=just verify-quint=): =quint typecheck= followed
-  by bounded randomized trace simulation
-  (=quint run --invariant=invAll --max-steps=15 --max-samples=500=).
+- *Lean version*: =4.36.0=
+- *Current checking command* (=just verify-formal= / =just verify-quint= + =just verify-lean=):
+  =quint typecheck=, deterministic adversarial interleaving & fault-injection
+  negative-control tests (=quint test=), bounded randomized trace simulation
+  (=quint run --invariant=invAll=), and machine-checked Lean 4 proof checking.
 - *Important boundary*: =quint run= checks invariants along bounded randomized
   traces; it is *not* exhaustive TLC state-space enumeration and *not* an
   unbounded symbolic Apalache proof (=apalache-mc= is not installed on the
   current host; even standard Apalache checks are bounded in step depth).
-- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves the elementary algebraic lemma
-  =fork_then_release_conserves_refcount= (=((n + 1) - 1) = n= on =Nat=); it is
-  *not* a mechanized refinement proof of the C11 slab arena.
+- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 6 unbounded algebraic &
+  transactional state-machine theorems (=fork_then_release_conserves_refcount=,
+  =forkN_then_releaseN_conserves_refcount=, =rollback_preserves_sse_prefix=,
+  =rollback_preserves_external_writes=, =commit_preserves_all_valid=, and
+  =selective_invalidation_preserves_unrelated=); it is *not* a mechanized
+  refinement proof of the C11 slab arena or Metal GPU command buffers.
 
 * Specifications, Bounds & Checked Properties
 
@@ -64,6 +69,37 @@ under [[file:../../init.ss][init.ss]].
   consumer (=task 4=) has already started violates buffer/dependency safety,
   forcing the explicit pending-consumer guard in =replayPureContinuationTask=.
 
+** 3. Transactional SSE Plan Rollback & Selective Fact Invalidation Protocol (P0)
+- Clean spec: [[file:quint/transactional-plan-rollback/transactional_plan_rollback.qnt][transactional_plan_rollback.qnt]]
+- Adversarial fault-injection suite: [[file:quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt][transactional_plan_rollback_adversarial.qnt]]
+- Parameter bounds: =BRANCHES = {1, 2, 3}=, =FACTS = {1, 2}=,
+  =SLABS = {1..6}=, =CLAUSES = {1, 2, 3}=, =WRITES = {1, 2}=;
+  =max-steps = 25=, =max-samples = 2000= (0 violations).
+- Checked safety invariants (=invAll=):
+  1. =invNoUnvalidatedSseLeak=: tentative, unvalidated, or stale-fact clauses
+     never reach the SSE stream (=sseEmitted[b] <= committedClauses[b]=).
+  2. =invSelectiveInvalidationIsolation=: mutating fact =f= marks only active
+     decoding branches depending on =f=, leaving unrelated branches untouched.
+  3. =invExternalWriteMonotonicity=: inference rollback never erases or mutates
+     committed external tool-write receipts (=writeHistory <= externalWrites=).
+  4. =invExactSlabRefcountConservation=: every COW slab's refcount matches the
+     exact sum of active, checkpoint, and Radix-TTL owners.
+  5. =invZeroLeakWhenDrained=: once all branches finish/cancel and Radix-TTL
+     sessions clear, every slab refcount returns to exact =0=.
+- Adversarial negative-control mutants (=quint test=, 7/7 passing):
+  - *Mutant A* (=buggyEagerSseEmit=): eager unbuffered SSE flush -> caught by
+    =invNoUnvalidatedSseLeak=.
+  - *Mutant B* (=buggyStaleFactCommit=): stale-fact commit race after mid-flight
+    =mutateFact= -> caught by =invNoUnvalidatedSseLeak=.
+  - *Mutant C* (=buggyRollbackWipesExternalWrite=): rollback erasing a committed
+    tool write -> caught by =invExternalWriteMonotonicity=.
+  - *Mutant D* (=buggyClearSessionsLeaky=): clearing sessions without Radix LRU
+    eviction -> caught by =invExactSlabRefcountConservation= & =invZeroLeakWhenDrained=.
+  - *Mutant E* (=buggyBroadcastInvalidateAll=): broadcast invalidation disturbing
+    unrelated branch B3 -> caught by =invSelectiveInvalidationIsolation=.
+  - *Mutant F* (=buggyRollbackLeaksSuffixSlab=): rollback forgetting to release
+    dropped suffix slab -> caught by =invExactSlabRefcountConservation=.
+
 * Model-to-Implementation Correspondence
 
 | Quint Model Action / State | Implementation Symbol & File | Known Modeling Gap |
@@ -74,3 +110,7 @@ under [[file:../../init.ss][init.ss]].
 | =pruneCont(cid)= / =cancelNurseryOnNode(nid)= | =kont_seq_release_all= ([[file:../../csrc/kontinuum_arena.c][csrc/kontinuum_arena.c]]) & =nursery-cancel!= ([[file:../../runtime/fiber-scheduler/objects.ss][runtime/fiber-scheduler/objects.ss]]) | GPU command-buffer completion synchronization before slab reuse is enforced outside the abstract Quint model. |
 | =offloadBlock= / =prefetchBlock= | =kont_slab_set_tier= ([[file:../../csrc/kontinuum_arena.c][csrc/kontinuum_arena.c]]) & =state-offload-hbm!= / =state-prefetch-hbm!= | Tier transitions currently track metadata/policy on unified memory; physical RDMA/DRAM DMA transfers are unimplemented. |
 | =startTask= / =replayPureContinuationTask= / =cancelPipelineNursery= | =verify-tile-schedule= ([[file:../../kernel/tile-schedule/objects.ss][kernel/tile-schedule/objects.ss]]) & =invoke-linear-oneshot!= ([[file:../../runtime/continuation/objects.ss][runtime/continuation/objects.ss]]) | Modeled over the fixed 4-task canonical DAG rather than arbitrary dynamic graphs. |
+| =generateTentativeClause= / =commitClauseToSse= | =commit-clause-and-flush-sse!= ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) + =fact-store-check-snapshot!= ([[file:../../bin/lib/fact-store.ss][bin/lib/fact-store.ss]]) | Runtime serializes commit checks against =fact-store= via mutex =fs.mu= and flushes buffered clause deltas only on validated commit. |
+| =mutateFact(f, newValid)= | =fact-store-upsert!= ([[file:../../bin/lib/fact-store.ss][bin/lib/fact-store.ss]], =POST /v1/facts/update=) & =invalidate_branch= ([[file:../../compiler/ascent-scheduler/objects.ss][compiler/ascent-scheduler/objects.ss]]) | Runtime sets per-request atomic invalidation flag under =fs.mu=; scheduler executes rollback at the next wave boundary or commit check. |
+| =rollbackBranch(b)= / =recordExternalWrite(b, w)= | =trigger-plan-rollback!= ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) & =fact-store-commit-write!= ([[file:../../bin/lib/fact-store.ss][bin/lib/fact-store.ss]], =POST /v1/writes/commit=) | Append-only write receipt ledger has no rollback-deletion path; external durability beyond process memory remains application-owned. |
+| =clearRadixSessions= | =sweep-expired-sessions!= ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], =DELETE /v1/sessions=) + =kont_radix_evict_lru= ([[file:../../csrc/kontinuum_scheduler.c][csrc/kontinuum_scheduler.c]]) | Eviction clears both session table handles and Radix-TTL pins in one scheduler cycle. |

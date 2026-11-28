@@ -22,6 +22,7 @@
         create-ascent-scheduler
         scheduler-update!
         scheduler-query-plan
+        scheduler-query-invalidated
         benchmark-ascent-incremental-ticks)
 
 (def +status-ready+ 0)
@@ -45,6 +46,9 @@
    (relation node_prefix (node_id prefix_id) '())
    (relation node_load (node_id active_count) '())
    (relation node_cap (node_id max_count) '())
+   ;; Live fact dependency & mid-flight invalidation relations (P0 Quint model):
+   (relation branch_fact_dep (cid fact_id) '())
+   (relation fact_invalidated (fact_id) '())
 
    ;; Derived IDB scheduling decisions:
    (relation offload_block (cid block_id))
@@ -55,6 +59,7 @@
    (relation node_overloaded (node_id))
    (relation route_affine (cid node_id))
    (relation route_spillover (cid src_node dst_node))
+   (relation invalidate_branch (cid fact_id))
 
    ;; Rule 1: Under HBM pressure, offload HBM blocks of suspended continuations
    ;; whose tool ETA is still >= 500 ms (checked Ascent `<`: 499 < eta).
@@ -114,6 +119,14 @@
      (node_overloaded ?src)
      (node_has_headroom ?dst))
 
+   ;; Rule 8: Selective mid-flight fact invalidation (P0 Quint `mutateFact`).
+   ;; Marks ONLY ready/decoding continuations bound to an invalidated fact;
+   ;; unaffected branches continue without disturbance.
+   (rule (invalidate_branch ?c ?f)
+     (cont_status ?c 0)
+     (branch_fact_dep ?c ?f)
+     (fact_invalidated ?f))
+
    (limits 1024 8192 32768)))
 
 (defstruct ascent-scheduler
@@ -146,7 +159,23 @@
         (prefetch . ,(relational-program-query res 'prefetch_block))
         (reclaim . ,(relational-program-query res 'reclaim_block))
         (route-affine . ,(relational-program-query res 'route_affine))
-        (route-spillover . ,(relational-program-query res 'route_spillover))))))
+        (route-spillover . ,(relational-program-query res 'route_spillover))
+        (invalidate-branch . ,(relational-program-query res 'invalidate_branch))))))
+
+;;; Bound selective query returning ONLY continuation IDs invalidated by `fact-id`.
+(def (scheduler-query-invalidated (sched : ascent-scheduler) (fact-id : :fixnum))
+  => :list
+  (using (s sched :- ascent-scheduler)
+    (let ((rows (relational-program-query s.last-result 'invalidate_branch)))
+      (let lp ((rs rows :- :list) (acc '() :- :list))
+        => :list
+        (if (null? rs)
+          (reverse acc)
+          (let ((row (car rs)))
+            (lp (cdr rs)
+                (if (and (pair? row) (pair? (cdr row)) (= (cadr row) fact-id))
+                  (cons (car row) acc)
+                  acc))))))))
 
 ;;; Benchmark retained incremental Gerbil-Ascent session over N live cluster ticks.
 (def (benchmark-ascent-incremental-ticks (num-ticks : :fixnum := 40) (num-conts : :fixnum := 12))

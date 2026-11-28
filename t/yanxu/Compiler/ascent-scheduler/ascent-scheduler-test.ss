@@ -38,4 +38,19 @@
         (check (> (cdr (assq 'spillover-migrations bench)) 0) => #t)
         (check (> (cdr (assq 'offloads bench)) 0) => #t)
         (check (> (cdr (assq 'prefetches bench)) 0) => #t)
-        (check (> (cdr (assq 'reclaims bench)) 0) => #t)))))
+        (check (> (cdr (assq 'reclaims bench)) 0) => #t)))
+
+    (test-case "Selective mid-flight fact invalidation isolates affected branches from unrelated branches"
+      (let* ((sched-mod (.get Compiler ascent-scheduler))
+             (sched ((.get sched-mod create-ascent-scheduler))))
+        ;; Branches 1 & 2 depend on Fact 1001; Branch 3 depends on Fact 7842.
+        ((.get sched-mod scheduler-update!)
+         sched
+         '((cont_status . ((1 0) (2 0) (3 0)))
+           (branch_fact_dep . ((1 1001) (2 1001) (3 7842)))
+           (fact_invalidated . ((1001)))))
+        (let ((affected ((.get sched-mod scheduler-query-invalidated) sched 1001))
+              (unaffected ((.get sched-mod scheduler-query-invalidated) sched 7842)))
+          (check (and (member 1 affected) (member 2 affected) (not (member 3 affected)) #t) => #t)
+          (check (length affected) => 2)
+          (check unaffected => '()))))))

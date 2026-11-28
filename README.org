@@ -143,7 +143,7 @@ providing:
 
 ** Yuanxu Domain Mounts ([[file:init.ss][init.ss]])
 
-All 17 local modules are mounted via =yuanxu!= in [[file:init.ss][init.ss]], built in parallel
+All 18 local modules are mounted via =yuanxu!= in [[file:init.ss][init.ss]], built in parallel
 via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 =tiering.*=, =assurance.*=):
 
@@ -151,19 +151,19 @@ via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 |-------+-------------+-------------+----------------|
 | =Profiles= | [[file:profiles/inference-profiles/interface.ss][profiles/]] | =inference-profiles= | 3-axis orthogonal profile registry and Band-5 monotonic governance floor. |
 | =Runtime= | [[file:runtime/continuation/interface.ss][runtime/]] | =continuation=, =fiber-scheduler=, =batch-coalescer=, =recurrent-state=, =inference-engine= | SRFI-226 delimited continuations, structured Fiber/Actor nurseries with COW cancellation, continuous batching + PLAS + Radix-TTL + 152k bitset, POO =RecurrentState.= (=PagedKVState.=, =MLAState.=, =HybridSSMState.=), MCTS search, and tool suspend/resume. |
-| =Compiler= | [[file:compiler/graph-ir/interface.ss][compiler/]] | =graph-ir=, =extension-registry=, =contract-decoder=, =ascent-scheduler= | Semantic Compute Graph IR with POO incremental repair, =CompilerExtensionManifest= + Ascent admissibility gate, 4-domain =gerbil-parser= LR + POO semantic rollback, and retained =gerbil-ascent= KV/ETA planner. |
+| =Compiler= | [[file:compiler/graph-ir/interface.ss][compiler/]] | =graph-ir=, =extension-registry=, =contract-decoder=, =ascent-scheduler= | Semantic Compute Graph IR with POO incremental repair, =CompilerExtensionManifest= + Ascent admissibility gate, 4-domain =gerbil-parser= LR + POO semantic rollback, and retained =gerbil-ascent= KV/ETA + selective fact-invalidation planner. |
 | =Kernel= | [[file:kernel/tile-pipeline/interface.ss][kernel/]] | =tile-pipeline=, =tile-schedule=, =ring-buffer=, =substrate= | Scheme =def-tile-pipeline= DSL with POO target extensibility (ADR-0003), Ascent linear-effect & wave verifier, lock-free off-heap command ring, and modular C11 / Accelerate / Metal / CUDA substrate (=csrc/=). |
 | =Scenarios= | [[file:scenarios/mvp-phase0/interface.ss][scenarios/]] | =mvp-phase0= | Executable RFC 0001 4-part verification scenario. |
-| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety= | Co-located Quint protocol models (COW KV lifecycle + nursery cancellation + tile-task effect linearity) and Lean 4 refcount conservation lemma. |
+| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety=, =transactional-plan-rollback= | Co-located Quint protocol models (COW KV lifecycle, tile-task linearity, P0 transactional SSE + selective invalidation + 6 adversarial negative-control mutants) and 6 machine-checked Lean 4 theorems. |
 
 * Quick Start & Reproducibility
 
 #+begin_src sh
-# Core build, Yuanxu layout ownership gate, 18-module test suite & Quint checks
+# Core build, Yuanxu layout ownership gate, 19-module test suite & formal verification
 just build                   # Parallel `gerbil build` + modular C11/Accelerate/Metal substrate
-just test                    # 17-owner Yuanxu layout gate + 18 MODULE-OK suites
+just test                    # 18-owner Yuanxu layout gate + 19 MODULE-OK suites
 just verify-phase0           # Run RFC 0001 4-part verification scenario
-just verify-quint            # Quint typecheck + bounded simulation (max-steps=15, max-samples=500)
+just verify-formal           # Quint typecheck + 7 adversarial mutant tests + bounded sims + Lean 4.36.0
 
 # Real HuggingFace Qwen2.5 Metal GPU benchmarks (8 P-cores or 12 cores)
 just bench-smp-qwen25 8      # Real Qwen2.5-0.5B-Instruct FP16 Metal GPU vs live mlx-lm

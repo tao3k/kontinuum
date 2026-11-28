@@ -351,6 +351,49 @@ client-disconnect cancellations, *8/8* matched =504= timeouts, *0* errors,
   live_cow_slabs=0= (explicitly declaring
   =external_write_policy: "inference_rollback_only_external_writes_require_idempotent_receipts"=).
 
+* Experiment 5: Formal-First P0 Adversarial Transactional SSE, Selective Mid-Flight Fact Invalidation & External-Write Monotonicity
+
+- *Formal-First Protocol & Negative-Control Proofs*:
+  - Clean Quint model:
+    [[file:../proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt][transactional_plan_rollback.qnt]]
+    (=invAll= verified across =max-steps=25=, =max-samples=2000=, *0 violations*).
+  - Adversarial fault-injection suite:
+    [[file:../proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt][transactional_plan_rollback_adversarial.qnt]]
+    (=quint test=, *7/7 passing* — proving all 6 injected bug classes Mutants A--F
+    are actively caught by =invNoUnvalidatedSseLeak=,
+    =invSelectiveInvalidationIsolation=, =invExternalWriteMonotonicity=,
+    =invExactSlabRefcountConservation=, and =invZeroLeakWhenDrained=).
+  - Unbounded Lean 4.36.0 machine-checked proofs:
+    [[file:../proofs/lean/ContinuationKV.lean][ContinuationKV.lean]]
+    (*6/6 theorems checked*: refcount conservation for 1 and =k= sibling forks,
+    rollback SSE prefix preservation, rollback external-write preservation,
+    transactional commit validity preservation, and selective invalidation
+    isolation).
+- *Serving Implementation*:
+  [[file:../../bin/lib/fact-store.ss][bin/lib/fact-store.ss]] +
+  [[file:../../bin/lib/serve-types.ss][bin/lib/serve-types.ss]] +
+  [[file:../../bin/lib/plan-repair.ss][bin/lib/plan-repair.ss]] +
+  [[file:../../bin/lib/http-json.ss][bin/lib/http-json.ss]] +
+  [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] +
+  [[file:../../compiler/ascent-scheduler/objects.ss][compiler/ascent-scheduler/objects.ss]]
+  (implementing transactional commit-boundary SSE buffering, 250 ms SSE keepalive
+  disconnect detection, sound positive exact-digit GPU bitset allowlists preventing
+  early-quote evasion ="Q-","1001"=, strict RFC-8259 =:std/encoding/json= line
+  verification, grouped reverse fact-dependency indexing on =POST /v1/facts/update=,
+  and append-only idempotent write receipts on =POST /v1/writes/commit=).
+- *Reproducible Live 3B =Q4_0= Adversarial Suite*:
+  =python3 -u benchmarks/eval_p0_transactional_adversarial.py=
+  ([[file:../../benchmarks/eval_p0_transactional_adversarial.py][eval_p0_transactional_adversarial.py]]).
+
+| Adversarial Live 3B =Q4_0= Test | Verified Formal Invariant | Measured Result |
+|---------------------------------+---------------------------+-----------------|
+| *1A*: Transactional SSE stale quote (=Q-1001= -> =Q-7842=) | =invNoUnvalidatedSseLeak= + Lean Thm 3 & 5 | *PASS*: =chunks=2=, =repairs=1=, =ckpt_step=10=, *21* tentative tokens silently discarded, *0* stale tokens on SSE wire, strict RFC-8259 JSON (=price=195=). |
+| *1B*: Transactional SSE budget cap (=320= -> =195 <= 250=) | =invNoUnvalidatedSseLeak= + Lean Thm 5 | *PASS*: =chunks=2=, =repairs=1=, *21* tentative tokens silently discarded, *0* over-budget tokens on SSE wire, strict RFC-8259 JSON (=price=195=). |
+| *2A*: Concurrent 3-branch pre-decode live =Q-1001= mutation | =invSelectiveInvalidationIsolation= + Lean Thm 6 | *PASS*: =affected=[branch-b2, branch-b1]=, =unaffected=[branch-b3]=; B1 & B2 preemptively steered to =Q-7842= (=fact_inv=1=, =repairs=0=, 0 SSE leak); B3 untouched (=fact_inv=0=, =repairs=0=). |
+| *2B*: Post-Line-1 mid-decode live =Q-1001= mutation | =invSelectiveInvalidationIsolation= + =invNoUnvalidatedSseLeak= | *PASS*: Mid-Line-2 =POST /v1/facts/update= rolled back *only* B1 at =ckpt_step=10= (=repairs=1=, =discarded=9= tentative tokens, 0 SSE leak); concurrent B3 untouched (=repairs=0=, =fact_inv=0=). |
+| *3*: External tool-write receipt across rollback | =invExternalWriteMonotonicity= + Lean Thm 4 | *PASS*: Duplicate =W-search-tokyo-001= rejected idempotently (=created=false=); post-write rollback (=repairs=1=) preserved =external_writes_preserved=1=. |
+| *4*: Mid-stream TCP SSE drop + Radix-TTL drain | =invExactSlabRefcountConservation= + =invZeroLeakWhenDrained= | *PASS*: 250 ms keepalive detected dropped socket immediately (=cancelled=1=); post-=DELETE /v1/sessions= drained cleanly to =active=0=, =oom=0=, =live_cow_slabs=0=. |
+
 * Next Distributed Horizon (ADR-0004)
 
 High-concurrency prefill-vs-decode contention observed at =conc=16= in

@@ -261,7 +261,7 @@ serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" quant="q4" wor
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      http-json.ss plan-repair.ss
+      http-json.ss fact-store.ss plan-repair.ss serve-types.ss
     GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -287,10 +287,24 @@ build-cuda arch="sm_90": prepare-store
       -lcuda -lcudart -lcublas -lpthread -lm \
       -o "{{ native_runtime_dir }}/libkontinuum_substrate.so"
 
-# Typecheck and bounded-verify all Quint formal protocol specs under dev/proofs/quint.
+# Typecheck, adversarial-test, and bounded-verify all Quint formal protocol specs under dev/proofs/quint.
 [group('proofs')]
 verify-quint:
     quint typecheck dev/proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt
     quint run --invariant=invAll --max-steps=15 --max-samples=500 dev/proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt
     quint typecheck dev/proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt
     quint run --invariant=invAll --max-steps=15 --max-samples=500 dev/proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
+
+# Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
+[group('proofs')]
+verify-lean:
+    lean dev/proofs/lean/ContinuationKV.lean
+
+# Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
+[group('proofs')]
+verify-formal: verify-quint verify-lean

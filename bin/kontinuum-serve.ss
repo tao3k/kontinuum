@@ -17,7 +17,12 @@
 ;;;   POST   /v1/chat/completions  — OpenAI Chat Completions (JSON & SSE `stream: true`)
 ;;;                                  + optional `"ban_substr"`, `"session_id"`, `"tool_ttl_ms"`, `"timeout_ms"`, `"plan_contract"`
 ;;;   POST   /v1/completions       — OpenAI Completions (JSON & SSE)
-;;;   POST   /v1/plan/generate     — Verified Tool-Plan Generation with SRFI-226 Clause Rollback & Repair Receipt
+;;;   POST   /v1/plan/generate     — Verified Tool-Plan Generation with Transactional SSE & SRFI-226 Rollback
+;;;   GET    /v1/facts             — Inspect live resident POO-indexed fact store & active dependents
+;;;   POST   /v1/facts/update      — Mid-flight fact mutation & selective invalidation of dependent branches
+;;;   DELETE /v1/facts             — Administrative reset of test facts (optional `?clear_writes=1`)
+;;;   GET    /v1/writes            — List committed idempotent external tool-write receipts
+;;;   POST   /v1/writes/commit     — Commit an idempotent external tool-write receipt (monotonic across rollback)
 ;;;   DELETE /v1/sessions          — Release all pinned Radix-TTL session COW handles cleanly
 
 (import :std/control
@@ -28,216 +33,28 @@
         :std/time/timeout
         :kontinuum-substrate/ffi
         :kontinuum-serve/http-json
-        :kontinuum-serve/plan-repair)
+        :kontinuum-serve/fact-store
+        :kontinuum-serve/plan-repair
+        :kontinuum-serve/serve-types)
 (export main)
 
 (def %eff-serve-rollback (make-effect 'kont-serve-rollback))
-
-(def (env-int (name : :string) (default-val : :fixnum))
-  => :fixnum
-  (let ((s (getenv name #f)))
-    (if s
-      (let ((n (string->number s)))
-        (if (fixnum? n) n default-val))
-      default-val)))
-
-(def (remove-eq x (xs : :list))
-  => :list
-  (let lp ((cur xs :- :list) (acc '() :- :list))
-    => :list
-    (if (null? cur)
-      (reverse acc)
-      (lp (cdr cur) (if (eq? (car cur) x) acc (cons (car cur) acc))))))
-
-(def (shared-prefix-len (v1 : :vector) (v2 : :vector))
-  => :fixnum
-  (let ((lim (fxmin (vector-length v1) (vector-length v2))))
-    (let lp ((i 0 :- :fixnum))
-      => :fixnum
-      (if (and (fx< i lim) (fx= (vector-ref v1 i) (vector-ref v2 i)))
-        (lp (fx+ i 1))
-        i))))
-
-(def (take-recent-ids (rev-ids : :list) (n : :fixnum))
-  => :list
-  (let lp ((xs rev-ids :- :list) (k n :- :fixnum) (acc '() :- :list))
-    => :list
-    (if (or (null? xs) (fx<= k 0))
-      acc
-      (lp (cdr xs) (fx- k 1) (cons (car xs) acc)))))
-
-;;; Fixed-slot Gerbil v0.19 typed session entry pinned in Radix-TTL cache.
-(defstruct pinned-session
-  ((seq       : :foreign)
-   (pvec      : :vector)
-   (phash     : :integer)
-   (expire-ms : :integer))
-  final: #t)
-
-;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
-(defstruct gen-req
-  ((id              :  :string)
-   (pvec            :  :vector)
-   (plen            :  :fixnum)
-   (phash           :  :integer)
-   (max-tokens      :  :fixnum)
-   (ban-substr      :? :string)
-   (session-id      :? :string)
-   (tool-ttl-ms     :? :fixnum)
-   (deadline-ms     :? :integer)
-   (stream?         :  :boolean)
-   (contract        :? plan-contract)
-   (cancelled?      :  AtomicFxBox)
-   ;; Scheduler-owned mutable fields (touched only on scheduler thread once admitted):
-   (seq             :? :foreign)
-   (bitset          :? :foreign)
-   (step-bitset     :? :foreign)
-   (repair-rules    :- :list)
-   (prefill-pos     :- :fixnum)
-   (decode-step     :- :fixnum)
-   (last-tok        :- :fixnum)
-   (gen-ids         :- :list)
-   (ttl-hit?        :- :boolean)
-   (ttl-cached      :- :fixnum)
-   ;; Clause-boundary SRFI-226 + COW checkpoint fields (for verified plan repair):
-   (ckpt-seq        :? :foreign)
-   (ckpt-step       :- :fixnum)
-   (ckpt-pos        :- :fixnum)
-   (ckpt-last-tok   :- :fixnum)
-   (ckpt-gen-ids    :- :list)
-   (rb-ckpt-step    :- :fixnum)
-   (rb-ckpt-gen-ids :- :list)
-   (repairs-used    :- :fixnum)
-   (violations      :- :list)
-   (accepted?       :- :boolean)
-   (in-repair?      :- :boolean)
-   (repair-t0       :- :flonum)
-   (check-ms        :- :flonum)
-   (restore-ms      :- :flonum)
-   (recompute-ms    :- :flonum)
-   (release-ms      :- :flonum)
-   (recompute-toks  :- :fixnum)
-   (cow-copy-base   :- :integer)
-   (cow-copy-delta  :- :integer)
-   ;; Thread-safe event mailbox from scheduler -> HTTP handler thread:
-   (ev-mutex        :- :mutex)
-   (ev-cv           :- :condvar)
-   (ev-queue        :- :list)
-   (ev-closed?      :- :boolean))
-  final: #t)
-
-(def (req-push-event! (req : gen-req) (ev : :pair))
-  => :void
-  (using (r req :- gen-req)
-    (mutex-lock! r.ev-mutex)
-    (set! r.ev-queue (append r.ev-queue (list ev)))
-    (when (eq? (car ev) 'done)
-      (set! r.ev-closed? #t))
-    (condition-variable-broadcast! r.ev-cv)
-    (mutex-unlock! r.ev-mutex)))
-
-(def (req-pop-event! (req : gen-req))
-  => (Maybe :pair)
-  (using (r req :- gen-req)
-    (mutex-lock! r.ev-mutex)
-    (let loop ()
-      => (Maybe :pair)
-      (let ((q r.ev-queue))
-        (cond
-         ((pair? q)
-          (let ((ev (car q)))
-            (set! r.ev-queue (cdr q))
-            (mutex-unlock! r.ev-mutex)
-            ev))
-         (r.ev-closed?
-          (mutex-unlock! r.ev-mutex)
-          #f)
-         (else
-          (mutex-unlock! r.ev-mutex r.ev-cv)
-          (mutex-lock! r.ev-mutex)
-          (loop)))))))
-
-(def (req-cancel! (req : gen-req))
-  => :void
-  (using (r req :- gen-req)
-    (atomic-fxbox-set! r.cancelled? 1 (memory-order release))))
-
-(def (req-cancelled-now? (req : gen-req))
-  => :boolean
-  (using (r req :- gen-req)
-    (fx> (atomic-fxbox-ref r.cancelled? (memory-order acquire)) 0)))
-
-;;; Fixed-slot Gerbil v0.19 typed Global Continuous-Batching Server State.
-(defstruct server-state
-  ((model-name       :  :string)
-   (model            :  :foreign)
-   (tok              :  :foreign)
-   (digit-table      :  :vector)
-   (arena            :  :foreign)
-   (mctx             :  :foreign)
-   (bctx             :  :foreign)
-   (radix            :  :foreign)
-   (max-batch        :  :fixnum)
-   (max-seq-len      :  :fixnum)
-   (arena-blocks     :  :fixnum)
-   (tokens-per-block :  :fixnum)
-   (prefill-chunk    :  :fixnum)
-   (session-seqs     :~ hash-table?)
-   ;; Pending request submission queue (HTTP threads -> scheduler thread):
-   (tok-mutex        :- :mutex)
-   (q-mutex          :- :mutex)
-   (q-cv             :- :condvar)
-   (pending-reqs     :- :list)
-   (clear-sessions?  :  AtomicFxBox)
-   ;; Atomic telemetry counters:
-   (active-reqs      :  AtomicFxBox)
-   (queued-reqs      :  AtomicFxBox)
-   (reqs-served      :  AtomicFxBox)
-   (reqs-cancelled   :  AtomicFxBox)
-   (reqs-timed-out   :  AtomicFxBox)
-   (reqs-oom         :  AtomicFxBox)
-   (toks-generated   :  AtomicFxBox)
-   (ttl-hits         :  AtomicFxBox)
-   (ttl-pins         :  AtomicFxBox)
-   (bitset-guards    :  AtomicFxBox)
-   (plan-repairs     :  AtomicFxBox))
-  final: #t)
-
-(def (enqueue-request! (st : server-state) (req : gen-req))
-  => :void
-  (using (s st :- server-state)
-    (mutex-lock! s.q-mutex)
-    (set! s.pending-reqs (append s.pending-reqs (list req)))
-    (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order relaxed))
-    (condition-variable-signal! s.q-cv)
-    (mutex-unlock! s.q-mutex)))
-
-(def (reclaim-req-resources! (req : gen-req))
-  => :void
-  (using (r req :- gen-req)
-    (when r.step-bitset
-      (c-kont-bitset-destroy r.step-bitset)
-      (set! r.step-bitset #f))
-    (when r.bitset
-      (c-kont-bitset-destroy r.bitset)
-      (set! r.bitset #f))
-    (when r.ckpt-seq
-      (c-kont-seq-release-all r.ckpt-seq)
-      (set! r.ckpt-seq #f))
-    (when r.seq
-      (c-kont-seq-release-all r.seq)
-      (set! r.seq #f))))
 
 (def (finish-req! (st : server-state) (req : gen-req) (reason : :symbol))
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
+    (fact-store-unbind-req! s.facts r.id)
     (when r.in-repair?
       (set! r.recompute-ms (+ r.recompute-ms (* (- (now-s) r.repair-t0) 1000.0)))
       (set! r.in-repair? #f))
     (when (and r.contract (fx> r.repairs-used 0))
       (set! r.cow-copy-delta
             (max 0 (- (c-kont-arena-cow-copy-blocks s.arena) r.cow-copy-base))))
+    (when (and r.stream? r.contract (pair? r.sse-buf))
+      (if (and r.accepted? (not (memq reason '(cancelled timeout oom))))
+        (flush-sse-buf! r)
+        (discard-sse-buf! s r)))
     (let* ((ordered (reverse r.gen-ids))
            (n-gen (length ordered))
            (text (if r.stream? "" (decode-token-list s.tok ordered)))
@@ -269,7 +86,11 @@
                         (check-ms . ,r.check-ms)
                         (restore-ms . ,r.restore-ms)
                         (recompute-ms . ,r.recompute-ms)
-                        (release-ms . ,r.release-ms)))))))
+                        (release-ms . ,r.release-ms)
+                        (sse-transactional . ,r.stream?)
+                        (sse-discarded-tokens . ,r.sse-discarded)
+                        (fact-invalidations . ,r.fact-inv-count)
+                        (external-writes-preserved . ,(fact-store-write-count s.facts))))))))
         (unless r.contract
           (reclaim-req-resources! r))
         (cond
@@ -347,7 +168,8 @@
               (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))))
           (begin
             (set! r.seq (c-kont-seq-create s.arena max-blks))
-            (set! r.prefill-pos 0)))))))
+            (set! r.prefill-pos 0)))
+        (bind-contract-watch-facts! s r)))))
 
 (def (maybe-pin-radix-ttl! (st : server-state) (req : gen-req))
   => :void
@@ -397,31 +219,62 @@
                            created))))
             (apply-contextual-digit-mask! sbs r.bitset s.digit-table banned-digits)))))))
 
-(def (trigger-plan-rollback! (st : server-state) (req : gen-req) (violation : :list))
+(def (apply-repair-constraints! (st : server-state) (req : gen-req) (violation : :list))
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
     (let* ((V (c-kont-model-vocab-size s.model))
            (bans (cdr (assq 'bans violation)))
-           (rule (cdr (assq 'rule violation)))
-           (off (cdr (assq 'offending violation)))
-           (ctx-rule (and r.contract (make-contextual-rule violation r.contract))))
+           (ctx-rule (and r.contract (make-contextual-rule violation r.contract)))
+           (t-bs0 (now-s)))
+      (unless r.bitset
+        (let ((bs (c-kont-bitset-create V)))
+          (c-kont-bitset-set-all bs)
+          (set! r.bitset bs)
+          (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
+      (when r.bitset
+        (apply-repair-bans! s.tok r.bitset bans))
+      (when ctx-rule
+        (set! r.repair-rules (cons ctx-rule r.repair-rules)))
+      (set! r.check-ms (+ r.check-ms (* (- (now-s) t-bs0) 1000.0))))))
+
+(def (validate-clause-full! (st : server-state) (req : gen-req) (txt : :string))
+  => :pair
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (let ((inv (req-consume-fact-invalidation! r)))
+      (if inv
+        (begin
+          (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
+          (cons #f inv))
+        (let ((vres (validate-plan-text r.contract txt)))
+          (if (not (car vres))
+            vres
+            (if (and r.contract (plan-contract-use-live-facts? r.contract))
+              (let ((fres (fact-store-check-snapshot!
+                            s.facts r.id (extract-quote-ids txt)
+                            (plan-contract-max-budget r.contract))))
+                (unless (car fres)
+                  (set! r.fact-inv-count (fx+ r.fact-inv-count 1)))
+                fres)
+              vres)))))))
+
+(def (trigger-plan-rollback! (st : server-state) (req : gen-req) (violation : :list))
+  => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (let ((rule (cdr (assq 'rule violation)))
+          (off (cdr (assq 'offending violation))))
       (when r.in-repair?
         (set! r.recompute-ms (+ r.recompute-ms (* (- (now-s) r.repair-t0) 1000.0))))
       (when (fx= r.repairs-used 0)
         (set! r.cow-copy-base (c-kont-arena-cow-copy-blocks s.arena)))
+      ;; 0. Discard buffered tentative SSE tokens & clear tentative fact deps (never leak!)
+      (discard-sse-buf! s r)
+      (fact-store-unbind-req! s.facts r.id)
+      (atomic-fxbox-set! r.fact-inv-flag 0 (memory-order release))
       ;; 1. Compile/update static + contextual 151,936-vocab GPU repair bitset
-      (let ((t-bs0 (now-s)))
-        (unless r.bitset
-          (let ((bs (c-kont-bitset-create V)))
-            (c-kont-bitset-set-all bs)
-            (set! r.bitset bs)
-            (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
-        (when r.bitset
-          (apply-repair-bans! s.tok r.bitset bans))
-        (when ctx-rule
-          (set! r.repair-rules (cons ctx-rule r.repair-rules)))
-        (set! r.check-ms (+ r.check-ms (* (- (now-s) t-bs0) 1000.0))))
+      (apply-repair-constraints! s r violation)
       ;; 2. Release invalid suffix COW slabs
       (let ((t-rel0 (now-s)))
         (when r.seq (c-kont-seq-release-all r.seq))
@@ -495,7 +348,7 @@
           (set! s.pending-reqs still-pending))
         (mutex-unlock! s.q-mutex)
 
-        ;; 2. Sweep active requests for cancellation or timeout BEFORE GPU dispatch
+        ;; 2. Sweep active requests for cancellation, timeout, or mid-flight fact invalidation BEFORE GPU dispatch
         (let ((now (now-ms))
               (survivors '()))
           (for-each
@@ -504,7 +357,17 @@
                 (cond
                  ((req-cancelled-now? r) (finish-req! s r 'cancelled))
                  ((and dl (>= now dl)) (finish-req! s r 'timeout))
-                 (else (set! survivors (cons r survivors))))))
+                 (else
+                  (let ((inv (req-consume-fact-invalidation! r)))
+                    (when (and inv r.contract)
+                      (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
+                      (if (and r.ckpt-seq
+                               (fx< r.repairs-used (plan-contract-max-repairs r.contract)))
+                        (trigger-plan-rollback! s r inv)
+                        (begin
+                          (fact-store-unbind-req! s.facts r.id)
+                          (apply-repair-constraints! s r inv)))))
+                  (set! survivors (cons r survivors))))))
             active)
           (set! active (reverse survivors)))
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
@@ -603,16 +466,18 @@
                                 (if contract
                                   (let* ((t-c0 (now-s))
                                          (txt (decode-token-list s.tok (reverse r.gen-ids)))
-                                         (vres (validate-plan-text contract txt)))
+                                         (vres (validate-clause-full! s r txt)))
                                     (set! r.check-ms (+ r.check-ms (* (- (now-s) t-c0) 1000.0)))
                                     (if (car vres)
                                       (begin
+                                        (flush-sse-buf! r)
                                         (set! r.accepted? #t)
                                         (set! active (remove-eq r active))
                                         (finish-req! s r 'stop))
                                       (if (fx< r.repairs-used (plan-contract-max-repairs contract))
                                         (trigger-plan-rollback! s r (cdr vres))
                                         (begin
+                                          (discard-sse-buf! s r)
                                           (set! r.accepted? #f)
                                           (set! active (remove-eq r active))
                                           (finish-req! s r 'stop)))))
@@ -623,10 +488,26 @@
                                 (set! r.gen-ids (cons nt r.gen-ids))
                                 (set! r.last-tok nt)
                                 (set! r.decode-step (fx+ r.decode-step 1))
-                                (when r.stream?
-                                  (req-push-event! r (cons 'token (c-kont-tok-decode-piece s.tok nt))))
                                 (let ((hit-len? (fx>= r.decode-step r.max-tokens))
-                                      (piece (and contract (c-kont-tok-decode-piece s.tok nt))))
+                                      (piece (and (or r.stream? contract)
+                                                  (c-kont-tok-decode-piece s.tok nt))))
+                                  (when (and r.stream? piece)
+                                    (if contract
+                                      ;; Transactional SSE: buffer tentative piece until commit boundary!
+                                      (set! r.sse-buf (cons piece r.sse-buf))
+                                      (req-push-event! r (cons 'token piece))))
+                                  ;; Dynamic live fact dependency binding as quote IDs emerge mid-clause
+                                  (when (and contract piece (plan-contract-use-live-facts? contract)
+                                             (or (string-contains? piece "\"")
+                                                 (string-contains? piece ",")
+                                                 (string-contains? piece "}")
+                                                 (string-contains? piece "\n")))
+                                    (let ((recent-txt (decode-token-list s.tok (take-recent-ids r.gen-ids 12))))
+                                      (for-each
+                                        (lambda ((qid :- :string))
+                                          (when (fact-store-get s.facts qid)
+                                            (bind-req-fact-dep! s r qid)))
+                                        (extract-quote-ids recent-txt))))
                                   (cond
                                    ((and contract (or hit-len?
                                                       (and (fx>= r.decode-step 4)
@@ -634,17 +515,21 @@
                                                            (clause-boundary-piece? piece))))
                                     (let* ((t-c0 (now-s))
                                            (txt (decode-token-list s.tok (reverse r.gen-ids)))
-                                           (vres (validate-plan-text contract txt)))
+                                           (vres (validate-clause-full! s r txt)))
                                       (set! r.check-ms (+ r.check-ms (* (- (now-s) t-c0) 1000.0)))
                                       (cond
                                        ((not (car vres))
                                         (if (fx< r.repairs-used (plan-contract-max-repairs contract))
                                           (trigger-plan-rollback! s r (cdr vres))
                                           (when hit-len?
+                                            (discard-sse-buf! s r)
                                             (set! r.accepted? #f)
                                             (set! active (remove-eq r active))
                                             (finish-req! s r 'length))))
                                        (else
+                                        (flush-sse-buf! r)
+                                        (fact-store-unbind-req! s.facts r.id)
+                                        (bind-contract-watch-facts! s r)
                                         (save-clause-checkpoint!
                                           r (fx+ r.plen r.decode-step -1) nt)
                                         (when hit-len?
@@ -696,6 +581,7 @@
                   (make-atomic-fxbox 0)
                   #f #f #f '() 0 0 0 '() #f 0
                   #f 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
+                  '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
                   (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f)))
       (enqueue-request! s req)
       (if stream?
@@ -706,14 +592,25 @@
               (void))
             (lambda ()
               (let sloop ()
-                (let ((ev (req-pop-event! req)))
+                (let ((ev (req-pop-event-timeout! req 0.25)))
                   (when ev
                     (cond
+                     ((eq? (car ev) 'timeout)
+                      (write-sse-keepalive! writer)
+                      (sloop))
                      ((eq? (car ev) 'token)
                       (write-sse-chunk! writer req-id (cdr ev))
                       (sloop))
                      ((eq? (car ev) 'done)
-                      (write-sse-done! writer)))))))))
+                      (let* ((info (cdr ev))
+                             (reason (cdr (assq 'reason info)))
+                             (receipt-obj (cdr (assq 'receipt-obj info))))
+                        (when receipt-obj
+                          (write-sse-meta-chunk!
+                            writer req-id reason
+                            (hash ("plan_verification" receipt-obj)
+                                  ("batch_invariant_0ulp" #t))))
+                        (write-sse-done! writer))))))))))
         (let wait-done ()
           (let ((ev (req-pop-event! req)))
             (cond
@@ -734,39 +631,8 @@
                         (when receipt-obj
                           (hash-put! ht "plan_verification" receipt-obj))
                         ht)))
-                (cond
-                 ((eq? reason 'timeout)
-                  (write-json-response! resp Gateway-Timeout
-                    (hash ("error" "request_timeout") ("partial_tokens" n-gen))))
-                 ((eq? reason 'oom)
-                  (write-json-response! resp Service-Unavailable
-                    (hash ("error" "kv_arena_exhausted_or_seq_too_long"))))
-                 (is-chat?
-                  (write-json-response! resp OK
-                    (hash ("id" req-id)
-                          ("object" "chat.completion")
-                          ("model" s.model-name)
-                          ("choices"
-                           (list (hash ("index" 0)
-                                       ("message" (hash ("role" "assistant") ("content" text)))
-                                       ("finish_reason" (symbol->string reason)))))
-                          ("usage" (hash ("prompt_tokens" plen)
-                                         ("completion_tokens" n-gen)
-                                         ("total_tokens" (fx+ plen n-gen))))
-                          ("kontinuum" kont-meta))))
-                 (else
-                  (write-json-response! resp OK
-                    (hash ("id" req-id)
-                          ("object" "text_completion")
-                          ("model" s.model-name)
-                          ("choices"
-                           (list (hash ("index" 0)
-                                       ("text" text)
-                                       ("finish_reason" (symbol->string reason)))))
-                          ("usage" (hash ("prompt_tokens" plen)
-                                         ("completion_tokens" n-gen)
-                                         ("total_tokens" (fx+ plen n-gen))))
-                          ("kontinuum" kont-meta)))))))
+                (write-completion-response! resp is-chat? req-id s.model-name
+                                            reason text plen n-gen kont-meta)))
              (else (wait-done)))))))))
 
 (def (make-http-router (st : server-state))
@@ -813,8 +679,69 @@
               ("radix_ttl_pins" (atomic-fxbox-ref s.ttl-pins (memory-order acquire)))
               ("semantic_bitset_guards" (atomic-fxbox-ref s.bitset-guards (memory-order acquire)))
               ("plan_repairs" (atomic-fxbox-ref s.plan-repairs (memory-order acquire)))
+              ("sse_discarded_tokens" (atomic-fxbox-ref s.sse-discarded-t (memory-order acquire)))
+              ("fact_mutations" (fact-store-mutation-count s.facts))
+              ("selective_fact_invalidations" (fact-store-selective-invalidations s.facts))
+              ("external_writes_committed" (fact-store-write-count s.facts))
               ("rss_kb" (c-kont-process-rss-kb))
               ("peak_rss_kb" (c-kont-process-peak-rss-kb)))))
+
+    (def (handle-facts (req : Request) (resp : ResponseHandler))
+      => :void
+      (let ((m (Request-method req)))
+        (cond
+         ((string=? m "GET")
+          (write-json-response! resp OK (hash ("facts" (fact-store-list-facts s.facts)))))
+         ((string=? m "DELETE")
+          (let ((q (URL-query (Request-url req))))
+            (fact-store-reset! s.facts (and (string? q) (string-contains? q "clear_writes=1")))
+            (write-json-response! resp OK (hash ("status" "facts_cleared")))))
+         (else
+          (write-json-response! resp Method-Not-Allowed (hash ("error" "use GET or DELETE /v1/facts")))))))
+
+    (def (handle-facts-update (req : Request) (resp : ResponseHandler))
+      => :void
+      (if (string=? (Request-method req) "POST")
+        (let* ((obj (read-request-json req))
+               (fid (json-get obj "id"))
+               (v-raw (json-get obj "valid"))
+               (valid? (if (boolean? v-raw) v-raw #t))
+               (p-raw (json-get obj "price"))
+               (price (and (real? p-raw) p-raw))
+               (l-raw (json-get obj "label"))
+               (label (and (string? l-raw) l-raw)))
+          (if (and (string? fid) (fx> (string-length fid) 0))
+            (let ((res (fact-store-upsert! s.facts fid valid? price label)))
+              (mutex-lock! s.q-mutex)
+              (condition-variable-signal! s.q-cv)
+              (mutex-unlock! s.q-mutex)
+              (write-json-response! resp OK res))
+            (write-json-response! resp Bad-Request (hash ("error" "missing fact id")))))
+        (write-json-response! resp Method-Not-Allowed (hash ("error" "use POST /v1/facts/update")))))
+
+    (def (handle-writes (req : Request) (resp : ResponseHandler))
+      => :void
+      (if (string=? (Request-method req) "GET")
+        (write-json-response! resp OK (hash ("writes" (fact-store-list-writes s.facts))))
+        (write-json-response! resp Method-Not-Allowed (hash ("error" "use GET /v1/writes")))))
+
+    (def (handle-writes-commit (req : Request) (resp : ResponseHandler))
+      => :void
+      (if (string=? (Request-method req) "POST")
+        (let* ((obj (read-request-json req))
+               (wid (json-get obj "write_id"))
+               (rid (or (json-get obj "request_id") "external"))
+               (sid-raw (json-get obj "session_id"))
+               (sid (and (string? sid-raw) sid-raw))
+               (tool (or (json-get obj "tool") "tool_write"))
+               (fid-raw (json-get obj "fact_id"))
+               (fid (and (string? fid-raw) fid-raw)))
+          (if (and (string? wid) (fx> (string-length wid) 0))
+            (let ((res (fact-store-commit-write! s.facts wid rid sid tool fid)))
+              (write-json-response! resp OK
+                (hash ("committed" #t) ("created" (car res)) ("receipt" (cdr res)))))
+            (write-json-response! resp Bad-Request (hash ("error" "missing write_id")))))
+        (write-json-response! resp Method-Not-Allowed (hash ("error" "use POST /v1/writes/commit")))))
 
     (def (handle-sessions (req : Request) (resp : ResponseHandler))
       => :void
@@ -852,7 +779,11 @@
                (to-raw (json-get obj "timeout_ms"))
                (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
                (contract (parse-plan-contract (json-get obj "plan_contract")))
-               (req-id (string-append "kont-" (number->string (now-ms)))))
+               (custom-rid (json-get obj "request_id"))
+               (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
+               (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
+                         custom-rid
+                         (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
           (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                              ban-substr session-id tool-ttl-ms timeout-ms contract))))
 
@@ -861,16 +792,13 @@
       path: "/v1/models" (new-closure-handler handle-models)
       path: "/metrics" (new-closure-handler handle-metrics)
       path: "/v1/sessions" (new-closure-handler handle-sessions)
+      path: "/v1/facts" (new-closure-handler handle-facts)
+      path: "/v1/facts/update" (new-closure-handler handle-facts-update)
+      path: "/v1/writes" (new-closure-handler handle-writes)
+      path: "/v1/writes/commit" (new-closure-handler handle-writes-commit)
       path: "/v1/chat/completions" (new-closure-handler (handle-generate #t))
       path: "/v1/completions" (new-closure-handler (handle-generate #f))
       path: "/v1/plan/generate" (new-closure-handler (handle-generate #t)))))
-
-(def (detect-model-name (model-dir : :string))
-  => :string
-  (cond
-   ((string-contains? model-dir "3B") "Qwen/Qwen2.5-3B-Instruct")
-   ((string-contains? model-dir "1.5B") "Qwen/Qwen2.5-1.5B-Instruct")
-   (else "Qwen/Qwen2.5-0.5B-Instruct")))
 
 (def (main . _args)
   (let* ((port-num (env-int "KONTINUUM_PORT" 8080))
@@ -903,13 +831,14 @@
                  model-name model tok digit-tbl arena mctx bctx radix
                  max-batch max-seq-len arena-blocks tpb prefill-chunk
                  (make-hash-table)
+                 (make-live-fact-store)
                  (make-mutex 'kont-tok)
                  (make-mutex 'kont-q) (make-condition-variable 'kont-q) '()
-                 (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
            (httpd (new-http-server
                     (ServerConfig
                       mux: (make-http-router st)

@@ -18,6 +18,7 @@
 (export (struct-out plan-contract)
         parse-plan-contract
         clause-boundary-piece?
+        extract-quote-ids
         validate-plan-text
         apply-repair-bans!
         build-digit-token-table
@@ -27,11 +28,14 @@
         build-repair-receipt-obj)
 
 (defstruct plan-contract
-  ((allowed-tools    :~ (list-of? string?) :- :list)
-   (valid-quote-ids  :~ (list-of? string?) :- :list)
-   (max-budget       :? :real)
-   (forbidden-tokens :~ (list-of? string?) :- :list)
-   (max-repairs      :  :fixnum))
+  ((allowed-tools      :~ (list-of? string?) :- :list)
+   (valid-quote-ids    :~ (list-of? string?) :- :list)
+   (max-budget         :? :real)
+   (forbidden-tokens   :~ (list-of? string?) :- :list)
+   (max-repairs        :  :fixnum)
+   (strict-json-lines? :  :boolean)
+   (watch-facts        :~ (list-of? string?) :- :list)
+   (use-live-facts?    :  :boolean))
   final: #t)
 
 (def (ascii-downcase (s : :string))
@@ -78,10 +82,16 @@
            (max-budget (and (real? mb) (> mb 0) mb))
            (forb (ensure-string-list (json-get obj "forbidden_tokens")))
            (mr-raw (json-get obj "max_repairs"))
-           (max-rep (if (and (fixnum? mr-raw) (fx> mr-raw 0)) (fxmin 4 mr-raw) 2)))
-      (if (and (null? tools) (null? quotes) (not max-budget) (null? forb))
+           (max-rep (if (and (fixnum? mr-raw) (fx> mr-raw 0)) (fxmin 6 mr-raw) 2))
+           (strict-json? (eq? (json-get obj "strict_json_lines") #t))
+           (watch-facts (ensure-string-list (json-get obj "watch_facts")))
+           (live-raw (json-get obj "use_live_facts"))
+           (use-live? (if (boolean? live-raw) live-raw #t)))
+      (if (and (null? tools) (null? quotes) (not max-budget) (null? forb)
+               (not strict-json?) (null? watch-facts))
         #f
-        (make-plan-contract tools quotes max-budget forb max-rep)))))
+        (make-plan-contract tools quotes max-budget forb max-rep
+                            strict-json? watch-facts use-live?)))))
 
 (def (clause-boundary-piece? (piece : :string))
   => :boolean
@@ -222,6 +232,56 @@
               acc
               (cons (car xs) acc)))))))
 
+(def (trim-ascii (s : :string))
+  => :string
+  (let* ((n (string-length s))
+         (ws? (lambda (c)
+                (or (char=? c #\space) (char=? c #\tab)
+                    (char=? c #\return) (char=? c #\newline)))))
+    (let skip-l ((i 0 :- :fixnum))
+      => :string
+      (if (and (fx< i n) (ws? (string-ref s i)))
+        (skip-l (fx+ i 1))
+        (let skip-r ((j n :- :fixnum))
+          => :string
+          (if (and (fx> j i) (ws? (string-ref s (fx- j 1))))
+            (skip-r (fx- j 1))
+            (substring s i j)))))))
+
+(def (split-lines (text : :string))
+  => :list
+  (let ((n (string-length text)))
+    (let lp ((i 0 :- :fixnum) (start 0 :- :fixnum) (acc '() :- :list))
+      => :list
+      (cond
+       ((fx>= i n)
+        (reverse (cons (substring text start n) acc)))
+       ((char=? (string-ref text i) #\newline)
+        (lp (fx+ i 1) (fx+ i 1) (cons (substring text start i) acc)))
+       (else
+        (lp (fx+ i 1) start acc))))))
+
+(def (check-strict-json-lines (text : :string))
+  (let lp ((ls (split-lines text) :- :list))
+    (cond
+     ((null? ls) #f)
+     (else
+      (let ((line (trim-ascii (car ls))))
+        (cond
+         ((fx= (string-length line) 0) (lp (cdr ls)))
+         ((and (string-contains? line "}") (not (strict-json-object-valid? line)))
+          (cons #f `((rule . "invalid_json_syntax")
+                     (offending . ,line)
+                     (bans . ("$" "\\$" "\\")))))
+         ((and (null? (cdr ls))
+               (not (string-contains? line "}"))
+               (fx> (string-length line) 0)
+               (not (char=? (string-ref line 0) #\{)))
+          (cons #f `((rule . "invalid_json_syntax")
+                     (offending . ,line)
+                     (bans . ,(list line)))))
+         (else (lp (cdr ls)))))))))
+
 ;;; Validate emitted plan text against `plan-contract`.
 ;;; Returns `(cons #t #f)` if valid, or `(cons #f violation-alist)`.
 (def (validate-plan-text (contract :? plan-contract) (text : :string))
@@ -230,6 +290,9 @@
     (cons #t #f)
     (using (c contract :- plan-contract)
       (or
+       ;; 0. Optional strict RFC-8259 JSON-line syntax verification
+       (and c.strict-json-lines?
+            (check-strict-json-lines text))
        ;; 1. Forbidden policy substrings
        (let lp ((fs c.forbidden-tokens :- :list))
          (cond
@@ -286,13 +349,15 @@
       ban-strings)
     total))
 
-;;; One-time boot index: maps ASCII digit 0..9 -> list of vocab token IDs whose
-;;; decoded piece begins with that digit (optionally after a single space),
-;;; plus slot 10 -> non-numeric currency/escape prefixes (`$`, `\`, `"`) so JSON
-;;; numeric fields stay strictly RFC-8259 valid during budget repair.
+;;; One-time boot index:
+;;;   - Slots 0..9   -> all vocab token IDs whose decoded piece begins with ASCII digit 0..9
+;;;                     (optionally after a single space), for negative digit bans.
+;;;   - Slot 10      -> non-numeric currency/escape/quote prefixes (`$`, `\`, `"`).
+;;;   - Slots 11..20 -> exact single-character ASCII digit tokens `"0".."9"` (`11 + d`),
+;;;                     for sound positive allowlist masks (`c-kont-bitset-clear-all` + allow).
 (def (build-digit-token-table (tok : :foreign) (vocab-size : :fixnum))
   => :vector
-  (let ((tbl (make-vector 11 '())))
+  (let ((tbl (make-vector 21 '())))
     (let lp ((id 0 :- :fixnum))
       (when (fx< id vocab-size)
         (let* ((piece (c-kont-tok-decode-piece tok id))
@@ -308,7 +373,10 @@
                         (else #f))))
               (when ch
                 (let ((slot (if (char-numeric? ch) (fx- (char->integer ch) 48) 10)))
-                  (vector-set! tbl slot (cons id (vector-ref tbl slot))))))))
+                  (vector-set! tbl slot (cons id (vector-ref tbl slot)))))
+              (when (and (fx= len 1) (char-numeric? c0))
+                (let ((exact-slot (fx+ 11 (fx- (char->integer c0) 48))))
+                  (vector-set! tbl exact-slot (cons id (vector-ref tbl exact-slot))))))))
         (lp (fx+ id 1))))
     tbl))
 
@@ -316,10 +384,15 @@
   => (Maybe :list)
   (using (c contract :- plan-contract)
     (let ((rule (cdr (assq 'rule violation)))
-          (off (cdr (assq 'offending violation))))
+          (off (cdr (assq 'offending violation)))
+          (vq-pair (assq 'valid-quotes violation)))
       (cond
-       ((string=? rule "stale_quote_id")
-        (list 'stale-quote off c.valid-quote-ids))
+       ((or (string=? rule "stale_quote_id")
+            (string=? rule "live_fact_invalidated")
+            (string=? rule "live_fact_budget_exceeded")
+            (string=? rule "live_fact_stale_version"))
+        (let ((live-qs (and vq-pair (pair? (cdr vq-pair)) (cdr vq-pair))))
+          (list 'stale-quote off (or live-qs c.valid-quote-ids))))
        ((string=? rule "budget_exceeded")
         (list 'budget-exceeded off c.max-budget))
        (else #f)))))
@@ -377,14 +450,17 @@
     (cons d acc)
     acc))
 
-;;; Compute exact slots (0..9 digits, 10 `$`) banned at the current decode step
-;;; given active contextual repair rules and the decoded tail text.
+;;; Compute sound positive allowlist `(cons 'allow digits)` or negative ban list
+;;; `(cons 'ban slots)` at the current decode step given active contextual repair
+;;; rules and the decoded tail text. Positive allowlists prevent LLMs from evading
+;;; negative digit bans via early quote-close (`"Q-","1001"`) or currency escapes (`\$`).
 (def (compute-contextual-banned-digits (rules : :list) (tail : :string))
   => :list
   (if (null? rules)
     '()
     (let ((q-cur (trailing-quote-digits tail))
           (b-cur (trailing-budget-digits tail))
+          (allow-digits '())
           (banned '()))
       (for-each
         (lambda (r)
@@ -403,11 +479,11 @@
                           (when (char-numeric? ch)
                             (set! allowed (add-unique-digit (fx- (char->integer ch) 48) allowed))))))
                     valids)
-                  (let lp ((d 0 :- :fixnum))
-                    (when (fx< d 10)
-                      (unless (memv d allowed)
-                        (set! banned (add-unique-digit d banned)))
-                      (lp (fx+ d 1)))))
+                  (when (pair? allowed)
+                    (for-each
+                      (lambda ((d :- :fixnum))
+                        (set! allow-digits (add-unique-digit d allow-digits)))
+                      allowed)))
                 (when (and (fx< clen (string-length off-d))
                            (string-prefix? off-d q-cur))
                   (let ((ch (string-ref off-d clen)))
@@ -442,24 +518,48 @@
                          (val (string->number cand)))
                     (when (and val (> val max-b))
                       (set! banned (add-unique-digit d banned))))
-                  (lp (fx+ d 1))))))))
+                  (lp (fx+ d 1))))
+              ;; Right after `"price":` (`clen == 0`), enforce a positive legal leading-digit allowlist
+              ;; so JSON numeric values remain strictly RFC-8259 valid and <= max_budget.
+              (when (and (fx= clen 0) (string-suffix? tail ":"))
+                (let ((max-d0 (fx- (char->integer (string-ref max-str 0)) 48)))
+                  (let lp2 ((d 1 :- :fixnum))
+                    (when (fx<= d max-d0)
+                      (unless (memv d banned)
+                        (set! allow-digits (add-unique-digit d allow-digits)))
+                      (lp2 (fx+ d 1))))))))))
         rules)
-      banned)))
+      (cond
+       ((pair? allow-digits) (cons 'allow allow-digits))
+       ((pair? banned) (cons 'ban banned))
+       (else '())))))
 
 (def (apply-contextual-digit-mask! (step-bs : :foreign)
                                    (base-bs :? :foreign)
                                    (digit-table : :vector)
-                                   (banned-digits : :list))
+                                   (mask-spec : :list))
   => :foreign
-  (c-kont-bitset-set-all step-bs)
-  (when base-bs
-    (c-kont-bitset-intersect step-bs step-bs base-bs))
-  (for-each
-    (lambda ((d :- :fixnum))
+  (if (and (pair? mask-spec) (eq? (car mask-spec) 'allow))
+    (begin
+      (c-kont-bitset-clear-all step-bs)
       (for-each
-        (lambda ((id :- :fixnum)) (c-kont-bitset-ban step-bs id))
-        (vector-ref digit-table d)))
-    banned-digits)
+        (lambda ((d :- :fixnum))
+          (for-each
+            (lambda ((id :- :fixnum)) (c-kont-bitset-allow step-bs id))
+            (vector-ref digit-table (fx+ 11 d))))
+        (cdr mask-spec)))
+    (let ((banned-digits (if (and (pair? mask-spec) (eq? (car mask-spec) 'ban))
+                           (cdr mask-spec)
+                           mask-spec)))
+      (c-kont-bitset-set-all step-bs)
+      (when base-bs
+        (c-kont-bitset-intersect step-bs step-bs base-bs))
+      (for-each
+        (lambda ((d :- :fixnum))
+          (for-each
+            (lambda ((id :- :fixnum)) (c-kont-bitset-ban step-bs id))
+            (vector-ref digit-table d)))
+        banned-digits)))
   step-bs)
 
 (def (round2 (x : :real))
@@ -481,6 +581,14 @@
          (restore-ms (cdr (assq 'restore-ms info)))
          (recompute-ms (cdr (assq 'recompute-ms info)))
          (release-ms (cdr (assq 'release-ms info)))
+         (sse-tx-pair (assq 'sse-transactional info))
+         (sse-tx? (and sse-tx-pair (cdr sse-tx-pair) #t))
+         (sse-disc-pair (assq 'sse-discarded-tokens info))
+         (sse-disc (if sse-disc-pair (cdr sse-disc-pair) 0))
+         (finv-pair (assq 'fact-invalidations info))
+         (finv-cnt (if finv-pair (cdr finv-pair) 0))
+         (extw-pair (assq 'external-writes-preserved info))
+         (extw-cnt (if extw-pair (cdr extw-pair) 0))
          (saved-resubmit (if (fx> repairs 0) (fxmax 0 (fx+ plen ckpt-step)) 0))
          (saved-prefix (if (fx> repairs 0) ckpt-step 0))
          (v-objs (map (lambda (v)
@@ -500,6 +608,10 @@
           ("tokens_saved_vs_resubmit" saved-resubmit)
           ("tokens_saved_vs_prefix_cache" saved-prefix)
           ("cow_copy_blocks" cow-copy)
+          ("sse_transactional" sse-tx?)
+          ("sse_discarded_tokens" sse-disc)
+          ("fact_invalidations" finv-cnt)
+          ("external_writes_preserved" extw-cnt)
           ("cost_ms" (hash ("check" (round2 check-ms))
                            ("restore" (round2 restore-ms))
                            ("recompute" (round2 recompute-ms))
