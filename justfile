@@ -312,6 +312,11 @@ verify-quint:
     quint test dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
     quint test dev/proofs/quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
+    quint typecheck dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch.qnt
+    quint typecheck dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch_adversarial.qnt
+    quint test dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch.qnt
+    quint test dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]

@@ -225,4 +225,105 @@ theorem vec4_ksplit_lm_head_batch_invariance {Row WRow α : Type}
     some (lmHeadRow dotVec4 r vocabW) := by
   simp [lmHeadBatch, List.map_append]
 
+/-- Theorem 15 (ADR-0006): 6-Tuple Kernel Registry 0-ULP Admission Soundness —
+    when `requireDet = true` (`assurance.batch-invariant`), deterministic kernel
+    selection can NEVER return an uncertified kernel entry across any backend/dtype. -/
+structure KernelEntry (Backend Op Dtype : Type) where
+  backend : Backend
+  op      : Op
+  wDtype  : Dtype
+  aDtype  : Dtype
+  kvDtype : Dtype
+  det0Ulp : Bool
+  deriving Repr, DecidableEq
+
+def selectKernel {B O D : Type} [DecidableEq B] [DecidableEq O] [DecidableEq D]
+    (reg : List (KernelEntry B O D)) (b : B) (o : O) (wd ad kvd : D) (requireDet : Bool) :
+    Option (KernelEntry B O D) :=
+  reg.find? (fun k =>
+    k.backend == b && k.op == o && k.wDtype == wd && k.aDtype == ad && k.kvDtype == kvd &&
+    (!requireDet || k.det0Ulp))
+
+theorem kernel_registry_0ulp_soundness {B O D : Type} [DecidableEq B] [DecidableEq O] [DecidableEq D]
+    (reg : List (KernelEntry B O D)) (b : B) (o : O) (wd ad kvd : D) (k : KernelEntry B O D)
+    (h : selectKernel reg b o wd ad kvd true = some k) :
+    k.det0Ulp = true := by
+  have hp := List.find?_some h
+  simp at hp
+  exact hp.2
+
+/-- Theorem 16 (ADR-0006): Compiled Execution Plan Hot-Swap Refcount Conservation —
+    hot-swapping `currentPlan` on a regime shift while `k >= 1` async backend tickets
+    pin the old plan keeps old-plan refcount >= 1 (zero ICB/CUDA-Graph UAF) and drains
+    to exact 0 once all `k` tickets retire. -/
+structure PlanRefState where
+  isCurrent  : Nat
+  ticketPins : Nat
+  deriving Repr, DecidableEq
+
+def planTotalRefs (s : PlanRefState) : Nat := s.isCurrent + s.ticketPins
+
+def ticketPinPlan (k : Nat) (s : PlanRefState) : PlanRefState :=
+  { isCurrent := s.isCurrent, ticketPins := s.ticketPins + k }
+
+def hotSwapRetireOld (s : PlanRefState) : PlanRefState :=
+  { isCurrent := 0, ticketPins := s.ticketPins }
+
+def ticketUnpinPlan (k : Nat) (s : PlanRefState) : PlanRefState :=
+  { isCurrent := s.isCurrent, ticketPins := s.ticketPins - k }
+
+theorem plan_hot_swap_conserves_pin (k : Nat) (hk : k ≥ 1) :
+    let s1 := ticketPinPlan k { isCurrent := 1, ticketPins := 0 }
+    let s2 := hotSwapRetireOld s1
+    planTotalRefs s2 ≥ 1 ∧ planTotalRefs (ticketUnpinPlan k s2) = 0 := by
+  simp [ticketPinPlan, hotSwapRetireOld, ticketUnpinPlan, planTotalRefs]
+  omega
+
+/-- Theorem 17 (ADR-0006 / P3): Multi-Dtype Dequant-to-FP16-MMA FP32-Accumulate
+    Batch Invariance — for ANY weight quantization block format (`FP16`, `BF16`,
+    `FP8_E4M3`, `Q8_0`, `Q4_0`, `Q4_K_M`, `AWQ`, `MXFP4`), evaluating a row over
+    ordered K-chunks yields bit-exact identical output at any batch position. -/
+def quantMmaDot {Act WBlock Acc : Type}
+    (dequantMma : Acc → Act → WBlock → Acc) (init : Acc)
+    (aChunks : List Act) (wBlocks : List WBlock) : Acc :=
+  (List.zip aChunks wBlocks).foldl (fun acc pair => dequantMma acc pair.1 pair.2) init
+
+theorem quant_dequant_fp16_mma_batch_invariance {Act WBlock Acc : Type}
+    (dequantMma : Acc → Act → WBlock → Acc) (init : Acc)
+    (row : List Act) (prefixRows suffixRows : List (List Act)) (wBlocks : List WBlock) :
+    ((prefixRows ++ row :: suffixRows).map (fun r => quantMmaDot dequantMma init r wBlocks))[prefixRows.length]? =
+    some (quantMmaDot dequantMma init row wBlocks) := by
+  simp [List.map_append]
+
+/-- Theorem 18 (ADR-0006 / P3): Speculative COW Tree Verification Equivalence —
+    greedy multi-token verification of any arbitrary draft sequence `drafts` with
+    O(1) COW KV truncation on first mismatch produces the EXACT same token trajectory
+    as sequential autoregressive decoding for arbitrary lengths. -/
+def arDecode {Tok : Type} (oracle : List Tok → Tok) : Nat → List Tok → List Tok
+  | 0, p => p
+  | n + 1, p => arDecode oracle n (p ++ [oracle p])
+
+def specVerify {Tok : Type} [DecidableEq Tok]
+    (oracle : List Tok → Tok) (p : List Tok) : List Tok → List Tok × Nat
+  | [] => (p, 0)
+  | d :: rest =>
+    let t := oracle p
+    if d = t then
+      let res := specVerify oracle (p ++ [t]) rest
+      (res.1, res.2 + 1)
+    else
+      (p ++ [t], 1)
+
+theorem speculative_cow_verify_equivalence {Tok : Type} [DecidableEq Tok]
+    (oracle : List Tok → Tok) (p : List Tok) (drafts : List Tok) :
+    (specVerify oracle p drafts).1 = arDecode oracle (specVerify oracle p drafts).2 p := by
+  induction drafts generalizing p with
+  | nil =>
+    simp [specVerify, arDecode]
+  | cons d rest ih =>
+    simp [specVerify]
+    split
+    · simpa [arDecode] using ih (p ++ [oracle p])
+    · simp [arDecode]
+
 end Kontinuum.Proofs

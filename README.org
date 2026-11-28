@@ -90,7 +90,7 @@ and explicit scope boundaries:
 | *Ascent-scheduled* | Schedule requests, KV tiers, and tile waves by dependency, ETA, and fairness policy | Autellix PLAS scheduling (=10.72x= short-agent TTFT gain in synthetic trace), Continuum Radix-TTL (=3.3x= HTTP Turn 2 resume), continuous-batching HTTP/SSE stress at concurrency 1/4/8/16 (*100.0%* completion across 64 reqs, =802 ms= cold boot, conc=1 TTFT p50 *336 ms*, conc=4 *921 ms*, flat *2.92 GB* RSS, =0= leaks, =0= deadlocks) | Under heavy concurrent prefill saturation (conc=16), queue wait still reflects serialized 64-token prefill chunks (~76% linear =Q4_0= SGMM compute; see [[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]). |
 | *COW KV* | Share prompt prefixes across active branches without duplicating full KV history | Real 3.09B =Q4_0= + FP16 KV (=36 KB/tok=) + Split-8 COW-Coalesced FlashGQA Experiment 1 ([[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]): =0.38--0.55 MB= marginal KV per branch across 512/2K/4K (vs =144.5 MB/branch= eager), 4K/64 branches in *180 MB* (eager OOM at 27 branches in 4 GB), 4K COW decodes *2.33x--2.62x faster* than eager at 8--16 branches (*+18.1 ms/branch* at 4K/8 vs *+411.1 ms/branch* eager), mid-block COW -97.0% copy, zero leaks | Zero physical copy at fork time for shared prefix blocks; block-boundary writes allocate new private blocks; mid-block writes (=refcount > 1=) copy only the single shared tail slab via =kont_seq_ensure_writable_block=. |
 | *0-ULP* | Reproducible logits independent of batch composition under fixed configuration | Verified =memcmp == 0= (=kont_metal_batch_logits_fnv64=) across 5-tile FP16 & =Q4_0= SGMM (=8x32/8x64/16x64/32x64/64x64=), 2-Barrier In-Register Split-8 COW FlashGQA (=D=64= & =D=128=), Fused Residual+RMSNorm, 189 GB/s =vec4= LM-Head, 64-row padded prefill, chunked causal prefill vs =B=1=, mixed-batch row reordering, and mid-block COW fork/rollback on 36L =Qwen2.5-3B Q4_0= and 24L =Qwen2.5-0.5B FP16= | Holds by default under =deterministic_gemm = 1= across all =B=1..2048= for both =FP16= and =Q4_0=. Does *not* hold if opting into the non-deterministic MPS fast path (=deterministic_gemm = 0=). |
-| *Quint (Model-Checked)* | Catch KV refcount, cancellation, transactional SSE, and GPU-fence protocol bugs before execution | =quint 0.33.0= bounded simulations (=max-steps=15..25=, =max-samples=500..2000=, 0 violations) across 4 specs + 13 adversarial negative-control mutants + 14 machine-checked Lean 4.36.0 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]) | Bounded randomized simulation (=quint run=), *not* exhaustive TLC or Apalache symbolic proofs (=apalache-mc= not installed). Model assumes atomic block-level transitions; see [[file:dev/proofs/README.org][dev/proofs/README.org]] for exact parameter bounds and code mapping. |
+| *Quint (Model-Checked)* | Catch KV refcount, cancellation, transactional SSE, GPU-fence, and plugin-dispatch protocol bugs before execution | =quint 0.33.0= bounded simulations (=max-steps=15..25=, =max-samples=500..2000=, 0 violations) across 5 specs + 18 adversarial negative-control mutants + 18 machine-checked Lean 4.36.0 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]) | Bounded randomized simulation (=quint run=), *not* exhaustive TLC or Apalache symbolic proofs (=apalache-mc= not installed). Model assumes atomic block-level transitions; see [[file:dev/proofs/README.org][dev/proofs/README.org]] for exact parameter bounds and code mapping. |
 
 * Measured Results (Apple M2 Pro)
 
@@ -145,7 +145,7 @@ providing:
 
 ** Yuanxu Domain Mounts ([[file:init.ss][init.ss]])
 
-All 19 local modules are mounted via =yuanxu!= in [[file:init.ss][init.ss]], built in parallel
+All 20 local modules are mounted via =yuanxu!= in [[file:init.ss][init.ss]], built in parallel
 via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 =tiering.*=, =assurance.*=):
 
@@ -156,16 +156,16 @@ via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 | =Compiler= | [[file:compiler/graph-ir/interface.ss][compiler/]] | =graph-ir=, =extension-registry=, =contract-decoder=, =ascent-scheduler= | Semantic Compute Graph IR with POO incremental repair, =CompilerExtensionManifest= + Ascent admissibility gate, 4-domain =gerbil-parser= LR + POO semantic rollback, and retained =gerbil-ascent= KV/ETA + selective fact-invalidation planner. |
 | =Kernel= | [[file:kernel/tile-pipeline/interface.ss][kernel/]] | =tile-pipeline=, =tile-schedule=, =ring-buffer=, =substrate= | Scheme =def-tile-pipeline= DSL with POO target extensibility (ADR-0003), Ascent linear-effect & wave verifier, lock-free off-heap command ring, and modular C11 / Accelerate / Metal / CUDA substrate (=csrc/=). |
 | =Scenarios= | [[file:scenarios/mvp-phase0/interface.ss][scenarios/]] | =mvp-phase0= | Executable RFC 0001 4-part verification scenario. |
-| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety=, =transactional-plan-rollback=, =async-metal-pipeline= | Co-located Quint protocol models (COW KV lifecycle, tile-task linearity, P0 transactional SSE + 6 mutants, P1 double-buffered async Metal GPU fence + 5 mutants) and 14 machine-checked Lean 4 theorems. |
+| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety=, =transactional-plan-rollback=, =async-metal-pipeline=, =engine-plugin-dispatch= | Co-located Quint protocol models (5 specs + 18 adversarial mutants covering COW KV, tile linearity, P0 transactional SSE, P1 async GPU fence, and ADR-0006 4-axis engine plugin dispatch) and 18 machine-checked Lean 4 theorems. |
 
 * Quick Start & Reproducibility
 
 #+begin_src sh
 # Core build, Yuanxu layout ownership gate, 20-module test suite & formal verification
 just build                   # Parallel `gerbil build` + modular C11/Accelerate/Metal substrate
-just test                    # 19-owner Yuanxu layout gate + 20 MODULE-OK suites
+just test                    # 20-owner Yuanxu layout gate + 21 MODULE-OK suites
 just verify-phase0           # Run RFC 0001 4-part verification scenario
-just verify-formal           # Quint typecheck + 13 adversarial mutant tests + bounded sims + Lean 4.36.0
+just verify-formal           # Quint typecheck + 18 adversarial mutant tests + bounded sims + Lean 4.36.0 (18 theorems)
 
 # Real HuggingFace Qwen2.5 Metal GPU benchmarks (8 P-cores or 12 cores)
 just bench-smp-qwen25 8      # Real Qwen2.5-0.5B-Instruct FP16 Metal GPU vs live mlx-lm
@@ -191,6 +191,7 @@ just build-cuda sm_90
 - [[file:project.sysml][SysML v2 System Architecture Model (project.sysml)]]
 - [[file:dev/evidence/m2-3b-competitive-evaluation.org][Evidence Report — M2 Pro Competitive Evaluation (Experiments 1--6: Branching Ceiling, 4-Arm Rollback, HTTP/SSE Stress, Verified Tool-Plan E2E, P0 Transactional Adversarial & P1/P2 SGLang Parity)]]
 - [[file:dev/architecture/adr-0004-distributed-ensemble-concurrency-roadmap.org][ADR 0004 — Multi-Node Distributed Serving, Disaggregated Prefill/Decode & Cross-Node KV Routing via Gerbil v0.19 Ensemble Hosts (TODO Post PR #1502)]]
+- [[file:dev/architecture/adr-0006-pluggable-full-engine-architecture.org][ADR 0006 — Pluggable Full-Engine Architecture (Orthogonal Format, Dtype/Quant, ModelSpec, Backend Vtable & Compiler-Driven Execution Plans)]]
 - [[file:dev/architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR 0005 — Dual-Layer MOP & Contract Standard: Gerbil v0.19 Typed Contracts/Structs + Gerbil-POO Prototype Architecture]]
 - [[file:dev/proofs/README.org][Model-Checked Execution Invariants & Code Mapping (Quint & Lean 4)]]
 - [[file:dev/evidence/mvp2-q4-3b-million-smp-gateway-report.org][Evidence Report — MVP-2A..2D & Hardware-Adaptive True-SMP (Real 3.09B Q4_0, 4-Domain Rollback, HTTP/SSE, CUDA VMM & Upstream SMP Scaling Audit)]]
