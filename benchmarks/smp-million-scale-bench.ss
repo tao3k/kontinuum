@@ -15,7 +15,7 @@
 ;;;   [4] Adaptive Simultaneously Live Suspended Fibers (RAM-bounded, Zero Lost-Wakeup)
 
 (import :std/sync/atomic
-        :std/sync/fiber
+        :std/sync/nursery
         :std/actor
         :kontinuum-substrate/ffi
         :kontinuum-bench/common
@@ -26,7 +26,7 @@
 (def proto:/kont-million-rpc "/tao3k/kontinuum/million-rpc/v1")
 
 ;;; -------------------------------------------------------------------------
-;;; [1] Hardware-Adaptive Parallel COW Fibers (L2-Sized Waves, Per-Tenant Roots)
+;;; [1] Hardware-Adaptive Parallel COW Tasks (L2-Sized Waves, Per-Tenant Roots)
 ;;; -------------------------------------------------------------------------
 (def (bench-adaptive-cow-fibers hw workers budget-ms)
   (let* ((max-p 64)
@@ -40,61 +40,44 @@
           (c-kont-seq-append-new-block r)
           (vector-set! roots i r))
         (ri (fx+ i 1))))
-    ;; Calibrate 1-core COW fiber spawn + retain/release throughput (~15 ms)
+    ;; Calibrate 1-core COW task retain/release throughput (~15 ms)
     (let* ((probe-root (vector-ref roots 0))
            (rate-1c (calibrate-workload-rate
                      (lambda (n)
-                       (run-fibers
-                        (lambda ()
-                          (with-nursery
-                           (lambda (wn)
-                             (let loop ((i 0))
-                               (when (fx< i n)
-                                 (fiber-spawn
-                                  (lambda ()
-                                    (let ((s (c-kont-seq-fork probe-root)))
-                                      (c-kont-seq-release-all s)))
-                                  wn)
-                                 (loop (fx+ i 1)))))))
-                        workers: 1))
+                       (parallel-for 0 n
+                         (lambda (_i)
+                           (let ((s (c-kont-seq-fork probe-root)))
+                             (c-kont-seq-release-all s)))
+                         workers: 1))
                      512 65536))
            (align (* workers per-wave))
            (plan (plan-adaptive-units hw workers rate-1c 384
                                       budget-ms 4 (* workers per-wave 4) 4000000 align))
-           (total-fibers (car plan))
-           (waves-per-worker (max 1 (quotient total-fibers align)))
+           (total-tasks (car plan))
+           (waves-per-worker (max 1 (quotient total-tasks align)))
            (actual-total (* workers waves-per-worker per-wave))
            (done (make-atomic-fxbox 0))
            (gc0 (read-gc-stats))
            (t0 (now-s)))
-      (run-fibers
-       (lambda ()
-         (with-nursery
-          (lambda (top-n)
-            (let ploop ((p 0))
-              (when (fx< p workers)
-                (let ((my-root (vector-ref roots p)))
-                  (fiber-spawn
-                   (lambda ()
-                     (let wloop ((w 0))
-                       (when (fx< w waves-per-worker)
-                         (with-nursery
-                          (lambda (wn)
-                            (let floop ((i 0))
-                              (when (fx< i per-wave)
-                                (fiber-spawn
-                                 (lambda ()
-                                   (let* ((pid (current-proc-slot max-p))
-                                          (seq (c-kont-seq-fork my-root)))
-                                     (atomic-fxbox-fetch-add! (vector-ref hist pid) 1 (memory-order relaxed))
-                                     (c-kont-seq-release-all seq)
-                                     (atomic-fxbox-fetch-add! done 1 (memory-order relaxed))))
-                                 wn)
-                                (floop (fx+ i 1))))))
-                         (wloop (fx+ w 1)))))
-                   top-n))
-                (ploop (fx+ p 1)))))))
-       workers: workers)
+      (with-nursery
+       (lambda (top-n)
+         (let ploop ((p 0))
+           (when (fx< p workers)
+             (let ((my-root (vector-ref roots p)))
+               (nursery-spawn top-n
+                 (lambda ()
+                   (let wloop ((w 0))
+                     (when (fx< w waves-per-worker)
+                       (let floop ((i 0))
+                         (when (fx< i per-wave)
+                           (let* ((pid (current-proc-slot max-p))
+                                  (seq (c-kont-seq-fork my-root)))
+                             (atomic-fxbox-fetch-add! (vector-ref hist pid) 1 (memory-order relaxed))
+                             (c-kont-seq-release-all seq)
+                             (atomic-fxbox-fetch-add! done 1 (memory-order relaxed)))
+                           (floop (fx+ i 1))))
+                       (wloop (fx+ w 1)))))))
+             (ploop (fx+ p 1))))))
       (let* ((elapsed (max 0.000001 (- (now-s) t0)))
              (gc1 (read-gc-stats))
              (completed (atomic-fxbox-ref done (memory-order acquire)))
@@ -107,17 +90,17 @@
         (let ((live-after (c-kont-arena-live-blocks arena)))
           (c-kont-arena-destroy arena)
           (unless (and (fx= completed actual-total) (fx= live-with-roots workers) (fx= live-after 0))
-            (error "Adaptive COW fibers invariant failed" completed actual-total live-with-roots live-after))
-          (displayln "  [1] Adaptive Parallel COW Fibers (" completed " fibers, wave=" per-wave
+            (error "Adaptive COW tasks invariant failed" completed actual-total live-with-roots live-after))
+          (displayln "  [1] Adaptive Parallel COW Tasks (" completed " tasks, wave=" per-wave
                      " [L2-sized], " workers "c):")
-          (displayln "      " (fmt-fixed m-per-s 3) " M fibers/s (" (fmt-fixed (* elapsed 1000.0) 1)
+          (displayln "      " (fmt-fixed m-per-s 3) " M tasks/s (" (fmt-fixed (* elapsed 1000.0) 1)
                      " ms, 1c-cal=" (fmt-fixed (/ rate-1c 1000000.0) 2) "M/s, active-os="
                      active-p "/" workers ", gc=" (fmt-fixed gc-ms 1) "ms/" nb-gc ", zero-leak=#t)"))))))
 
 ;;; -------------------------------------------------------------------------
-;;; [3] Hardware-Adaptive Sharded Fiber -> Actor Messages (`->`)
+;;; [3] Hardware-Adaptive Sharded Thread -> Actor Messages (`->` + `actor-call`)
 ;;; -------------------------------------------------------------------------
-(def (run-actor-storm-once workers nactors msgs-per-actor)
+(def (run-actor-storm-once _workers nactors msgs-per-actor)
   (let ((done-actors (make-atomic-fxbox 0)))
     (with-actor-nursery
      (lambda (an)
@@ -137,25 +120,21 @@
                          (<- protocol: proto:/kont-million-rpc
                              ('done (--> acc)))))))))
              (sloop (fx+ i 1))))
-         (run-fibers
-          (lambda ()
-            (with-nursery
-             (lambda (fn)
-               (let floop ((i 0))
-                 (when (fx< i nactors)
-                   (let ((target (vector-ref actors i)))
-                     (fiber-spawn
-                      (lambda ()
-                        (let send ((k 0))
-                          (when (fx< k msgs-per-actor)
-                            (-> target ['tick 1] proto:/kont-million-rpc)
-                            (send (fx+ k 1))))
-                        (let ((res (fiber-actor-call target 'done proto:/kont-million-rpc timeout: 30)))
-                          (unless (fx= res msgs-per-actor)
-                            (error "Actor storm message loss!" res msgs-per-actor))))
-                      fn))
-                   (floop (fx+ i 1)))))))
-          workers: workers)
+         (with-nursery
+          (lambda (fn)
+            (let floop ((i 0))
+              (when (fx< i nactors)
+                (let ((target (vector-ref actors i)))
+                  (nursery-spawn fn
+                    (lambda ()
+                      (let send ((k 0))
+                        (when (fx< k msgs-per-actor)
+                          (-> target ['tick 1] proto:/kont-million-rpc)
+                          (send (fx+ k 1))))
+                      (let ((res (actor-call target 'done proto:/kont-million-rpc timeout: 30)))
+                        (unless (fx= res msgs-per-actor)
+                          (error "Actor storm message loss!" res msgs-per-actor))))))
+                (floop (fx+ i 1))))))
          (actor-nursery-cancel! an))))
     (unless (fx= (atomic-fxbox-ref done-actors (memory-order acquire)) nactors)
       (error "Actor storm incomplete"))))
@@ -187,59 +166,49 @@
                  "ms, gc=" (fmt-fixed gc-ms 1) "ms, 0 lost)"))))
 
 ;;; -------------------------------------------------------------------------
-;;; [4] Hardware-Adaptive Simultaneously Live Suspended Fibers (RAM-Bounded)
+;;; [4] Hardware-Adaptive Simultaneously Live Suspended Threads (RAM-Bounded)
 ;;; -------------------------------------------------------------------------
 (def (bench-adaptive-live-suspended hw workers budget-ms)
-  (let* ((rate-1c (calibrate-workload-rate
+  (let* ((rate-vm (calibrate-workload-rate
                    (lambda (n)
-                     (run-fibers
-                      (lambda ()
-                        (with-nursery
-                         (lambda (wn)
-                           (let loop ((i 0))
-                             (when (fx< i n)
-                               (fiber-spawn (lambda () (fiber-yield) (fiber-yield)) wn)
-                               (loop (fx+ i 1)))))))
-                      workers: 1))
-                   512 16384))
-         ;; Each live suspended fiber holds ~2.5 KB live continuation+heap state.
-         ;; Bound single-nursery simultaneous live fibers to fit cleanly inside the
-         ;; young-generation budget (<= 48,000 by default, overridable via KONTINUUM_MAX_LIVE_FIBERS
-         ;; for explicit upstream Major-GC Remark stress testing).
+                     (with-nursery
+                      (lambda (wn)
+                        (let loop ((i 0))
+                          (when (fx< i n)
+                            (nursery-spawn wn (lambda () (thread-yield!) (thread-yield!)))
+                            (loop (fx+ i 1)))))))
+                   256 4096))
+         ;; Bound single-nursery simultaneous live Gambit threads cleanly inside
+         ;; young-generation budget (<= 16,384 by default, overridable via KONTINUUM_MAX_LIVE_FIBERS).
          (env-max-live (getenv "KONTINUUM_MAX_LIVE_FIBERS" #f))
-         (max-live (or (and env-max-live (string->number env-max-live)) 48000))
-         (plan (plan-adaptive-units hw workers rate-1c 2560
-                                    budget-ms 2 (* workers 2000) max-live workers))
+         (max-live (or (and env-max-live (string->number env-max-live)) 16384))
+         (plan (plan-adaptive-units hw 1 rate-vm 4096
+                                    budget-ms 2 (* workers 512) max-live workers))
          (total (car plan))
-         (per-producer (max 500 (quotient total workers)))
+         (per-producer (max 256 (quotient total workers)))
          (actual-total (* workers per-producer))
          (yielded (make-atomic-fxbox 0))
          (resumed (make-atomic-fxbox 0))
          (gc0 (read-gc-stats))
          (t0 (now-s)))
-    (run-fibers
-     (lambda ()
-       (with-nursery
-        (lambda (top-n)
-          (let ploop ((p 0))
-            (when (fx< p workers)
-              (fiber-spawn
-               (lambda ()
-                 (with-nursery
-                  (lambda (n)
-                    (let floop ((i 0))
-                      (when (fx< i per-producer)
-                        (fiber-spawn
-                         (lambda ()
-                           (atomic-fxbox-fetch-add! yielded 1 (memory-order relaxed))
-                           (fiber-yield)
-                           (fiber-yield)
-                           (atomic-fxbox-fetch-add! resumed 1 (memory-order relaxed)))
-                         n)
-                        (floop (fx+ i 1)))))))
-               top-n)
-              (ploop (fx+ p 1)))))))
-     workers: workers)
+    (with-nursery
+     (lambda (top-n)
+       (let ploop ((p 0))
+         (when (fx< p workers)
+           (nursery-spawn top-n
+             (lambda ()
+               (with-nursery
+                (lambda (n)
+                  (let floop ((i 0))
+                    (when (fx< i per-producer)
+                      (nursery-spawn n
+                        (lambda ()
+                          (atomic-fxbox-fetch-add! yielded 1 (memory-order relaxed))
+                          (thread-yield!)
+                          (thread-yield!)
+                          (atomic-fxbox-fetch-add! resumed 1 (memory-order relaxed))))
+                      (floop (fx+ i 1))))))))
+           (ploop (fx+ p 1))))))
     (let* ((elapsed (max 0.000001 (- (now-s) t0)))
            (gc1 (read-gc-stats))
            (y (atomic-fxbox-ref yielded (memory-order acquire)))
@@ -248,10 +217,10 @@
            (gc-ms (* (- (caddr gc1) (caddr gc0)) 1000.0))
            (nb-gc (- (cadddr gc1) (cadddr gc0))))
       (unless (and (fx= y actual-total) (fx= r actual-total))
-        (error "Adaptive live suspended fibers lost wakeup!" y r actual-total))
-      (displayln "  [4] Adaptive Live Suspended Fibers (" actual-total " live, 2x yield, RAM-bounded <=2%):")
-      (displayln "      " (fmt-fixed k-per-s 1) " k fibers/s (" (fmt-fixed (* elapsed 1000.0) 1)
-                 " ms, 1c-cal=" (fmt-fixed (/ rate-1c 1000.0) 1) "k/s, gc="
+        (error "Adaptive live suspended threads lost wakeup!" y r actual-total))
+      (displayln "  [4] Adaptive Live Suspended Threads (" actual-total " live, 2x yield, RAM-bounded <=2%):")
+      (displayln "      " (fmt-fixed k-per-s 1) " k threads/s (" (fmt-fixed (* elapsed 1000.0) 1)
+                 " ms, cal=" (fmt-fixed (/ rate-vm 1000.0) 1) "k/s, gc="
                  (fmt-fixed gc-ms 1) "ms/" nb-gc ", lost-wakeups=0)"))))
 
 (def (main . _args)

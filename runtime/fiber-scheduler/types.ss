@@ -44,7 +44,8 @@
   id: tao3k/kontinuum#fiber-actor-rpc-report)
 
 (define-type FiberBackendSymbol
-  (Or (Exactly 'smp-work-stealing)
+  (Or (Exactly 'smp-unified-threads)
+      (Exactly 'smp-work-stealing)
       (Exactly 'cooperative-portable)))
 
 (define-type (FiberNurseryReportType @ Type.)

@@ -17,12 +17,13 @@ async concurrency. Both structural analysis and *Phase-1 / Phase-1B multi-core
 hardware benchmarks* prove that introducing Rust into Kontinuum's runtime or
 resource substrate creates negative leverage:
 
-1. *True-SMP Gambit/Gerbil compiles directly to native C* and ships native
-   Chase-Lev work-stealing Fibers (=:std/sync/fiber=), SRFI-226 delimited
-   continuations with C-runtime one-shot stack rewind & Lexa O(1) capabilities
-   (=:std/control=), SRFI-230 C23 GC-barriered atomics (=:std/sync/atomic=),
-   and a zero-bridge-thread sharded =Fiber <-> Actor= RPC router
-   (=:std/actor/nursery=).
+1. *True-SMP Gambit/Gerbil compiles directly to native C* and ships unified
+   N:M native-thread structured nurseries & work-stealing fork-join
+   (=:std/sync/nursery=), lock-free Vyukov bounded/unbounded channels
+   (=:std/sync/channel=), SRFI-226 delimited continuations with C-runtime
+   one-shot stack rewind & Lexa O(1) capabilities (=:std/control=), SRFI-230
+   C23 GC-barriered atomics (=:std/sync/atomic=), and zero-hop
+   =DirectReplyPeer= Actor RPC (=:std/actor/nursery=).
 2. *Every core compute/accelerator substrate is natively a C or C++ ABI*:
    - Apple Accelerate AMX BLAS (=Accelerate.framework=) & Metal
    - CUDA Driver / Runtime / CUDA VMM (=libcuda=, =libcudart=)
@@ -48,7 +49,7 @@ zero warnings) under True-SMP Gerbil (=just bench-aot= & =just bench-smp-fiber=)
 
 | Concern | Old Draft | Finalized Kontinuum Engineering Policy |
 |---------+-----------+----------------------------------------|
-| Control plane, Fiber/Actor scheduling, batching, continuation dispatch | Ambiguous Rust/Gambit split | *100% True-SMP Gerbil/Gambit* (=:std/sync/fiber=, =:std/control=, =:std/actor/nursery=) |
+| Control plane, Thread-Nursery/Actor scheduling, batching, continuation dispatch | Ambiguous Rust/Gambit split | *100% True-SMP Gerbil/Gambit* (=:std/sync/nursery=, =:std/sync/channel=, =:std/control=, =:std/actor/nursery=) |
 | Off-heap KV/tensor slab arena, SPSC command rings, CUDA VMM / Metal / Accelerate / NIXL | Mandatory Rust Resource Layer | *100% Direct Gambit-C -> Audited C11/C++ ABI* (=csrc/kontinuum_substrate.c=); single C toolchain, zero Cargo build graph |
 | Weight loading (=safetensors= / GGUF) | Rust =safetensors= crate | *Direct C11 POSIX =mmap= loader* (~150 LOC) with zero-copy tensor pointers into GPU/unified memory |
 | Memory & concurrency lifetime safety | Rust borrow checker across FFI | *Protocol & contract verification*: C11 atomic refcounts + Gerbil-POO epoch-fenced contracts + Quint bounded model checking (=dev/proofs/quint/= including =cancelNurseryOnNode=) + Lean 4 conservation proofs (=dev/proofs/lean/=) |

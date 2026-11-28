@@ -9,7 +9,7 @@
 
 (import :std/control
         :std/sync/atomic
-        :std/sync/fiber
+        :std/sync/nursery
         :std/actor
         :kontinuum-substrate/ffi
         :kontinuum-bench/common)
@@ -113,22 +113,18 @@
                           (['tool-call aid]
                            (--> (fx+ aid 1000))
                            (serve))))))))
-           (run-fibers
-            (lambda ()
-              (with-nursery
-               (lambda (fn)
-                 (let floop ((i 0))
-                   (when (fx< i n-agents)
-                     (let ((aid i))
-                       (fiber-spawn
-                        (lambda ()
-                          (let ((ans (fiber-actor-call tool-srv ['tool-call aid]
-                                                       proto:/kont-agent-tool timeout: 10)))
-                            (unless (fx= ans (fx+ aid 1000))
-                              (error "Actor RPC mismatch"))))
-                        fn))
-                     (floop (fx+ i 1)))))))
-            workers: workers)
+           (with-nursery
+            (lambda (fn)
+              (let floop ((i 0))
+                (when (fx< i n-agents)
+                  (let ((aid i))
+                    (nursery-spawn fn
+                      (lambda ()
+                        (let ((ans (actor-call tool-srv ['tool-call aid]
+                                               proto:/kont-agent-tool timeout: 10)))
+                          (unless (fx= ans (fx+ aid 1000))
+                            (error "Actor RPC mismatch"))))))
+                  (floop (fx+ i 1))))))
            (actor-nursery-cancel! an))))
       (set! rpc-ms (* (- (now-s) trpc0) 1000.0)))
 
@@ -206,73 +202,69 @@
          (barriers-blocked (make-atomic-fxbox 0))
          (t0 (now-s)))
     (c-kont-seq-append-new-block root)
-    (run-fibers
-     (lambda ()
-       (with-nursery
-        (lambda (n)
-          (let wloop ((wi 0))
-            (when (fx< wi workers)
-              (let ((wid wi))
-                (fiber-spawn
-                 (lambda ()
-                   (call-with-continuation-prompt
-                    (lambda ()
-                      (call-with-continuation-barrier
-                       (lambda ()
-                         (with-catch
-                           (lambda (_e)
-                             (atomic-fxbox-fetch-add! barriers-blocked 1 (memory-order relaxed)))
-                           (lambda ()
-                             (call-with-composable-continuation
-                              (lambda (_k) 'illegal) tag-search))))))
-                    tag-search
-                    (lambda (v) v))
-                   (let eloop ((ei 0))
-                     (when (fx< ei episodes-per-worker)
-                       (let ((ep-id (fx+ (fx* wid 1000) ei))
-                             (over-budget? (fx= (fxmodulo ei 4) 0))
-                             (seq (c-kont-seq-fork root)))
-                         (with-finally
-                           (lambda () (c-kont-seq-release-all seq))
-                           (lambda ()
-                             (c-kont-seq-append-new-block seq)
-                             (call-with-continuation-prompt
-                              (lambda ()
-                                (with-continuation-mark 'episode ep-id
-                                  (call-with-continuation-prompt
-                                   (lambda ()
-                                     (with-continuation-mark 'stage 'tool
-                                       (call-with-continuation-prompt
-                                        (lambda ()
-                                          (let ((m-ep (continuation-mark-set-first
-                                                       (current-continuation-marks tag-budget) 'episode #f))
-                                                (m-st (continuation-mark-set-first
-                                                       (current-continuation-marks tag-budget) 'stage #f)))
-                                            (when (and (eqv? m-ep ep-id) (eq? m-st 'tool))
-                                              (atomic-fxbox-fetch-add! marks-ok 1 (memory-order relaxed))))
-                                          (let ((tool-val
-                                                 (call-with-composable-continuation
-                                                  (lambda (tk)
-                                                    (abort-current-continuation tag-tool
-                                                      (lambda () (tk (fx+ ep-id 7)))))
-                                                  tag-tool)))
-                                            (when over-budget?
-                                              (abort-current-continuation tag-budget 'budget-exceeded))
-                                            (atomic-fxbox-fetch-add! completed 1 (memory-order relaxed))
-                                            tool-val))
-                                        tag-search
-                                        (lambda (thunk) (thunk)))))
-                                   tag-tool
-                                   (lambda (thunk) (thunk)))))
-                              tag-budget
-                              (lambda (reason)
-                                (when (eq? reason 'budget-exceeded)
-                                  (atomic-fxbox-fetch-add! aborts 1 (memory-order relaxed)))
-                                reason)))))
-                       (eloop (fx+ ei 1)))))
-                 n))
-              (wloop (fx+ wi 1)))))))
-     workers: workers)
+    (with-nursery
+     (lambda (n)
+       (let wloop ((wi 0))
+         (when (fx< wi workers)
+           (let ((wid wi))
+             (nursery-spawn n
+               (lambda ()
+                 (call-with-continuation-prompt
+                  (lambda ()
+                    (call-with-continuation-barrier
+                     (lambda ()
+                       (with-catch
+                         (lambda (_e)
+                           (atomic-fxbox-fetch-add! barriers-blocked 1 (memory-order relaxed)))
+                         (lambda ()
+                           (call-with-composable-continuation
+                            (lambda (_k) 'illegal) tag-search))))))
+                  tag-search
+                  (lambda (v) v))
+                 (let eloop ((ei 0))
+                   (when (fx< ei episodes-per-worker)
+                     (let ((ep-id (fx+ (fx* wid 1000) ei))
+                           (over-budget? (fx= (fxmodulo ei 4) 0))
+                           (seq (c-kont-seq-fork root)))
+                       (with-finally
+                         (lambda () (c-kont-seq-release-all seq))
+                         (lambda ()
+                           (c-kont-seq-append-new-block seq)
+                           (call-with-continuation-prompt
+                            (lambda ()
+                              (with-continuation-mark 'episode ep-id
+                                (call-with-continuation-prompt
+                                 (lambda ()
+                                   (with-continuation-mark 'stage 'tool
+                                     (call-with-continuation-prompt
+                                      (lambda ()
+                                        (let ((m-ep (continuation-mark-set-first
+                                                     (current-continuation-marks tag-budget) 'episode #f))
+                                              (m-st (continuation-mark-set-first
+                                                     (current-continuation-marks tag-budget) 'stage #f)))
+                                          (when (and (eqv? m-ep ep-id) (eq? m-st 'tool))
+                                            (atomic-fxbox-fetch-add! marks-ok 1 (memory-order relaxed))))
+                                        (let ((tool-val
+                                               (call-with-composable-continuation
+                                                (lambda (tk)
+                                                  (abort-current-continuation tag-tool
+                                                    (lambda () (tk (fx+ ep-id 7)))))
+                                                tag-tool)))
+                                          (when over-budget?
+                                            (abort-current-continuation tag-budget 'budget-exceeded))
+                                          (atomic-fxbox-fetch-add! completed 1 (memory-order relaxed))
+                                          tool-val))
+                                      tag-search
+                                      (lambda (thunk) (thunk)))))
+                                 tag-tool
+                                 (lambda (thunk) (thunk)))))
+                            tag-budget
+                            (lambda (reason)
+                              (when (eq? reason 'budget-exceeded)
+                                (atomic-fxbox-fetch-add! aborts 1 (memory-order relaxed)))
+                              reason)))))
+                     (eloop (fx+ ei 1)))))))
+           (wloop (fx+ wi 1))))))
     (let* ((elapsed (max 0.000001 (- (now-s) t0)))
            (us-per-ep (/ (* elapsed 1000000.0) (exact->inexact total-episodes)))
            (n-aborts (atomic-fxbox-ref aborts (memory-order acquire)))

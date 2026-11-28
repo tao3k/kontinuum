@@ -13,7 +13,7 @@
       (let* ((mod (.get Runtime fiber-scheduler))
              (rep ((.get mod run-nursery-cow-cancellation-scenario) 64 20)))
         (check (pair? (memq ((.get mod fiber-backend-symbol))
-                            '(smp-work-stealing cooperative-portable)))
+                            '(smp-unified-threads smp-work-stealing cooperative-portable)))
                => #t)
         (check ((.get mod fiber-nursery-report-spawned) rep) => 64)
         (check (> ((.get mod fiber-nursery-report-cancelled) rep) 0) => #t)

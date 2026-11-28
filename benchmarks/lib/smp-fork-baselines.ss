@@ -12,7 +12,7 @@
 
 (import :std/control
         :std/sync/atomic
-        :std/sync/fiber
+        :std/sync/nursery
         :kontinuum-substrate/ffi
         :kontinuum-bench/common
         :kontinuum-bench/adaptive-scheduler)
@@ -137,21 +137,17 @@
            (t0 (now-s)))
 
       ;; Baseline A: Kontinuum SRFI-226 Multi-Shot COW Forks across `workers` SMP cores
-      (run-fibers
-       (lambda ()
-         (with-nursery
-          (lambda (n)
-            (let wloop ((wi 0))
-              (when (fx< wi workers)
-                (let ((my-root (vector-ref roots wi)))
-                  (fiber-spawn
-                   (lambda ()
-                     (atomic-fxbox-fetch-add! (vector-ref hist (current-proc-slot max-p)) 1 (memory-order relaxed))
-                     (let ((l (run-srfi226-cow-trees! my-root trees-per-worker)))
-                       (atomic-fxbox-fetch-add! leaf-counter l (memory-order relaxed))))
-                   n))
-                (wloop (fx+ wi 1)))))))
-       workers: workers)
+      (with-nursery
+       (lambda (n)
+         (let wloop ((wi 0))
+           (when (fx< wi workers)
+             (let ((my-root (vector-ref roots wi)))
+               (nursery-spawn n
+                 (lambda ()
+                   (atomic-fxbox-fetch-add! (vector-ref hist (current-proc-slot max-p)) 1 (memory-order relaxed))
+                   (let ((l (run-srfi226-cow-trees! my-root trees-per-worker)))
+                     (atomic-fxbox-fetch-add! leaf-counter l (memory-order relaxed))))))
+             (wloop (fx+ wi 1))))))
       (let* ((t1 (now-s))
              (gc1 (read-gc-stats))
              (kont-s (max 0.000001 (- t1 t0)))
@@ -163,39 +159,31 @@
              ;; Baseline B: Eager Full-KV-Copy Branching across `workers` SMP cores (64 KB memcpy/branch)
              (eager-counter (make-atomic-fxbox 0))
              (te0 (now-s)))
-        (run-fibers
-         (lambda ()
-           (with-nursery
-            (lambda (n)
-              (let wloop ((wi 0))
-                (when (fx< wi workers)
-                  (let ((my-root (vector-ref roots wi)))
-                    (fiber-spawn
-                     (lambda ()
-                       (let ((l (run-eager-kv-copy-trees! my-root eager-trees-per-worker)))
-                         (atomic-fxbox-fetch-add! eager-counter l (memory-order relaxed))))
-                     n))
-                  (wloop (fx+ wi 1)))))))
-         workers: workers)
+        (with-nursery
+         (lambda (n)
+           (let wloop ((wi 0))
+             (when (fx< wi workers)
+               (let ((my-root (vector-ref roots wi)))
+                 (nursery-spawn n
+                   (lambda ()
+                     (let ((l (run-eager-kv-copy-trees! my-root eager-trees-per-worker)))
+                       (atomic-fxbox-fetch-add! eager-counter l (memory-order relaxed))))))
+               (wloop (fx+ wi 1))))))
         (let* ((eager-s (max 0.000001 (- (now-s) te0)))
                (eager-m-s (/ (/ (exact->inexact (atomic-fxbox-ref eager-counter (memory-order acquire))) 1000000.0) eager-s))
                ;; Baseline C: Gambit Native Green-Thread Fork/Join across `workers` SMP cores
                (gt-counter (make-atomic-fxbox 0))
                (tg0 (now-s)))
-          (run-fibers
-           (lambda ()
-             (with-nursery
-              (lambda (n)
-                (let wloop ((wi 0))
-                  (when (fx< wi workers)
-                    (let ((my-root (vector-ref roots wi)))
-                      (fiber-spawn
-                       (lambda ()
-                         (let ((l (run-green-thread-fork-trees! my-root gt-trees-per-worker)))
-                           (atomic-fxbox-fetch-add! gt-counter l (memory-order relaxed))))
-                       n))
-                    (wloop (fx+ wi 1)))))))
-           workers: workers)
+          (with-nursery
+           (lambda (n)
+             (let wloop ((wi 0))
+               (when (fx< wi workers)
+                 (let ((my-root (vector-ref roots wi)))
+                   (nursery-spawn n
+                     (lambda ()
+                       (let ((l (run-green-thread-fork-trees! my-root gt-trees-per-worker)))
+                         (atomic-fxbox-fetch-add! gt-counter l (memory-order relaxed))))))
+                 (wloop (fx+ wi 1))))))
           (let* ((gt-s (max 0.000001 (- (now-s) tg0)))
                  (gt-m-s (/ (/ (exact->inexact (atomic-fxbox-ref gt-counter (memory-order acquire))) 1000000.0) gt-s))
                  (live-with-roots (c-kont-arena-live-blocks arena)))

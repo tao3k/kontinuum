@@ -12,17 +12,17 @@
   - =mighty-gerbils/gerbil= *PR #1502* ([[https://git.cons.io/mighty-gerbils/gerbil/pulls/1502][=v0.19 ensemble hosts=]], targeting =v0.19-staging=, built atop =#1493= ensemble network).
   - Upstream true-SMP Gambit/Gerbil runtime refinement track (=gerbil-smp=, co-designed with upstream maintainer =vyzo=).
 - *Immediate Single-Node Baseline (Already Shipped)*:
-  - Single-node serving uses Gerbil v0.19 native =:std/net/http/server= + =:std/encoding/json= + =:std/actor= (zero-hop =FiberReplyPeer=, =:std/actor/nursery=) + =:std/sync/fiber= + SRFI-226 delimited continuations ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]).
+  - Single-node serving uses Gerbil v0.19 native =:std/net/http/server= + =:std/encoding/json= + unified N:M native Gambit threads (=:std/sync/nursery=, lock-free =:std/sync/channel=, =:std/sync/completion=) + =:std/actor= (zero-hop =DirectReplyPeer=, =:std/actor/nursery=) + SRFI-226 delimited continuations ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]).
 
 * Context: Current Local =std/ensemble= Capability Audit
 
-Auditing our local =gerbil-smp= toolchain worktree (=008972c8e=) clarifies why
+Auditing our local =gerbil-smp= toolchain worktree (=008972c8e= + unified thread nursery) clarifies why
 single-node concurrency is already complete while multi-node cluster serving
 must wait cleanly for PR #1502 rather than building a throwaway custom layer:
 
-| Layer | Status in Local =gerbil-smp= (=008972c8e=) | Needed for Single-Node? | Needed for Multi-Node Cluster? |
-|-------+--------------------------------------------+-------------------------+--------------------------------|
-| Intra-node SMP concurrency (=:std/actor=, =nursery=, =:std/sync/fiber=, lock-free =:std/sync/channel=, SRFI-226) | *Shipped & SMP-hardened* | *Yes (active now)* | Yes (per-node worker runtime) |
+| Layer | Status in Local =gerbil-smp= (unified N:M threads) | Needed for Single-Node? | Needed for Multi-Node Cluster? |
+|-------+----------------------------------------------------+-------------------------+--------------------------------|
+| Intra-node SMP concurrency (=:std/actor=, =:std/sync/nursery=, lock-free =:std/sync/channel= & =completion=, SRFI-226) | *Shipped & SMP-hardened* | *Yes (active now)* | Yes (per-node worker runtime) |
 | Native HTTP/1.1 + SSE + JSON (=:std/net/http/server=, =:std/encoding/json=) | *Shipped & active in =kontinuum-serve=* | *Yes (active now)* | Yes (edge API gateway) |
 | Ensemble crypto & framed network transport (=:std/ensemble/keystore=, =network=, =ucan=) | *Shipped* (TLS, DID/UCAN auth, framed streams, renewal) | No (unnecessary serialization hop) | *Yes (transport base)* |
 | Ensemble *Host, Server, Client, Supervisor, Resolver, Loader, Cap, Inspect, Logger, FS, Exec, v0.19 =gxensemble=* | *Pending upstream PR #1502* (=v0.19-staging=; legacy v0.18 =actor-v18/ensemble*= deprecated) | No | *Yes (cluster control plane)* |
@@ -31,7 +31,7 @@ must wait cleanly for PR #1502 rather than building a throwaway custom layer:
 1. Do *not* build an ad-hoc custom host/supervisor/resolver layer directly over
    =:std/ensemble/network= while PR #1502 is actively landing in =v0.19-staging=.
 2. Keep single-node Kontinuum on intra-process zero-serialization primitives
-   (=:std/net/http/server= + =:std/actor= + =:std/sync/fiber= + SRFI-226) so
+   (=:std/net/http/server= + =:std/actor= + =:std/sync/nursery= + SRFI-226) so
    single-host latency has zero network/UCAN overhead.
 3. Adopt Gerbil v0.19 =std/ensemble= Hosts as Kontinuum's *first-class multi-node
    distributed control plane* immediately once PR #1502 merges into

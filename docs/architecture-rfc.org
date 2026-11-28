@@ -18,11 +18,12 @@ Kontinuum unifies the inference engine and structured execution control plane
 inside *true-SMP Gambit/Gerbil*:
 
 - *Control & Concurrency Plane*: Single-address-space true-SMP Gambit/Gerbil
-  runtime with Chase-Lev M:N work-stealing Fibers (=:std/sync/fiber=),
-  structured =ActorNursery= & zero-bridge-thread sharded =Fiber <-> Actor= RPC
-  (=:std/actor/nursery=), SRFI-230 C23 GC-barriered atomics
-  (=:std/sync/atomic=), and off-heap linear C11 arenas for large tensor/KV
-  slabs (keeping Scheme GC heaps tiny and pause-free).
+  runtime with unified N:M native-thread structured nurseries & work-stealing
+  combinators (=:std/sync/nursery=), lock-free Vyukov channels
+  (=:std/sync/channel=), structured =ActorNursery= & zero-hop
+  =DirectReplyPeer= Actor RPC (=:std/actor/nursery=), SRFI-230 C23 GC-barriered
+  atomics (=:std/sync/atomic=), and off-heap linear C11 arenas for large
+  tensor/KV slabs (keeping Scheme GC heaps tiny and pause-free).
 - *Execution Primitive*: First-class *SRFI-226 delimited continuations*
   (=:std/control= =reset=/=shift=, one-shot C-runtime stack rewind, multi-shot
   =resume-multishot=, and Lexa O(1) capabilities) whose captured lexical

@@ -2,21 +2,21 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Kontinuum Phase-1B True-SMP Multi-Core Fiber / Actor / SRFI-226 / C11+Accelerate
+;;; Kontinuum Phase-1B True-SMP Unified-Thread Nursery / Actor / SRFI-226 / C11+Accelerate
 ;;; Executable Benchmark & Verification Suite.
 ;;;
-;;; Compiled AOT (`gxc -O -exe`) with true-SMP Gerbil and executed with `-:p12`
+;;; Compiled AOT (`gxc -O -exe`) with true-SMP Gerbil and executed with `-:p8` / `-:p12`
 ;;; across Apple Silicon / multi-core hosts:
-;;;   1. 100,000 Structured Inference Fibers + C11 Atomic COW KV Slabs + Zero-Leak Cancel
+;;;   1. 100,000 Structured COW Tasks (`:std/sync/nursery` work-stealing) + Zero-Leak Cancel
 ;;;   2. Native SRFI-226 Delimited Continuation Multi-Shot Fork + Lexa O(1) Capabilities
-;;;   3. Zero-Bridge-Thread Sharded Fiber <-> Actor Non-Blocking Tool-Call RPC Storm
-;;;   4. 12-Core Parallel Lock-Free Per-Worker C11 SPSC Command Ring FFI Throughput
-;;;   5. 12-Core Parallel Multi-Layer Transformer Decode over Shared COW KV Slabs
+;;;   3. Zero-Hop Sharded DirectReplyPeer Actor Tool-Call RPC Storm (`actor-call`)
+;;;   4. Multi-Core Parallel Lock-Free Per-Worker C11 SPSC Command Ring FFI Throughput
+;;;   5. Multi-Core Parallel Multi-Layer Transformer Decode over Shared COW KV Slabs
 ;;;      (Apple Accelerate AMX BLAS + Zero-Copy Grammar Bitmasking + 0 ULP Invariance)
 
 (import :std/control
         :std/sync/atomic
-        :std/sync/fiber
+        :std/sync/nursery
         :std/actor
         :kontinuum-substrate/ffi)
 (export main)
@@ -44,8 +44,8 @@
     (else "unknown")))
 
 ;;; Exception-safe cleanup helper that does NOT fire on delimited-continuation
-;;; suspension (`fiber-yield` / `perform` / `fiber-actor-call`), avoiding the
-;;; `dynamic-wind` double-free hazard when fibers suspend and resume.
+;;; suspension (`perform` / `resume-multishot`), avoiding `dynamic-wind`
+;;; double-free hazards when continuations capture and resume.
 (def (with-finally cleanup thunk)
   (let ((res
          (with-catch
@@ -57,76 +57,79 @@
     res))
 
 ;;; -------------------------------------------------------------------------
-;;; 1. 100,000 Structured Inference Fibers + C11 Atomic COW KV Arena + Cancel
+;;; 1. 100,000 Structured COW Tasks (`:std/sync/nursery`) + Zero-Leak Cancel
 ;;; -------------------------------------------------------------------------
 (def (bench-100k-cow-fibers workers)
-  (let* ((nurseries 100)
-         (per-nursery 1000)
-         (total-fibers (* nurseries per-nursery))
+  (let* ((waves 100)
+         (per-wave 1000)
+         (total-tasks (* waves per-wave))
          (arena (c-kont-arena-create 4096 256))
          (root (c-kont-seq-create arena 8))
          (completed (make-atomic-fxbox 0))
          (t0 (now-s)))
     (c-kont-seq-append-new-block root)
-    (run-fibers
-     (lambda ()
-       (let nloop ((ni 0))
-         (when (fx< ni nurseries)
-           (with-nursery
-            (lambda (n)
-              (let floop ((fi 0))
-                (when (fx< fi per-nursery)
-                  (fiber-spawn
-                   (lambda ()
-                     (let ((seq (c-kont-seq-fork root)))
-                       (with-finally
-                         (lambda () (c-kont-seq-release-all seq))
-                         (lambda ()
-                           (c-kont-seq-append-new-block seq)
-                           (fiber-yield)
-                           (atomic-fxbox-fetch-add! completed 1 (memory-order relaxed))))))
-                   n)
-                  (floop (fx+ fi 1))))))
-           (nloop (fx+ ni 1)))))
-     workers: workers)
+    (let nloop ((ni 0))
+      (when (fx< ni waves)
+        (parallel-for 0 per-wave
+          (lambda (_fi)
+            (let ((seq (c-kont-seq-fork root)))
+              (with-finally
+                (lambda () (c-kont-seq-release-all seq))
+                (lambda ()
+                  (c-kont-seq-append-new-block seq)
+                  (atomic-fxbox-fetch-add! completed 1 (memory-order relaxed))))))
+          workers: workers)
+        (nloop (fx+ ni 1))))
     (let* ((elapsed (max 0.000001 (- (now-s) t0)))
-           (rate (/ (exact->inexact total-fibers) elapsed))
+           (rate (/ (exact->inexact total-tasks) elapsed))
            (live-with-root (c-kont-arena-live-blocks arena)))
-      ;; Cooperative nursery cancellation across 2,000 concurrent fibers
-      (let ((cancel-seen (make-atomic-fxbox 0)))
-        (run-fibers
-         (lambda ()
-           (with-nursery
-            (lambda (n)
-              (let cloop ((i 0))
-                (when (fx< i 2000)
-                  (let ((fid i))
-                    (fiber-spawn
-                     (lambda ()
-                       (let ((seq (c-kont-seq-fork root)))
-                         (with-finally
-                           (lambda () (c-kont-seq-release-all seq))
-                           (lambda ()
-                             (when (fx= fid 50)
-                               (nursery-cancel! n))
-                             (fiber-yield)
-                             (when (nursery-cancelled? n)
-                               (atomic-fxbox-fetch-add! cancel-seen 1 (memory-order relaxed)))))))
-                     n))
-                  (cloop (fx+ i 1)))))))
-         workers: workers)
+      ;; Deterministic structured nursery cancellation across 2,000 concurrent threads;
+      ;; parent owns `cancel-seqs` so hard `thread-group-kill!` reclaims 100% of COW slabs.
+      (let* ((n-cancel 2000)
+             (cancel-seqs (make-vector n-cancel #f))
+             (cancel-done (make-atomic-fxbox 0))
+             (cancel-seen (make-atomic-fxbox 0)))
+        (let init ((i 0))
+          (when (fx< i n-cancel)
+            (vector-set! cancel-seqs i (c-kont-seq-fork root))
+            (init (fx+ i 1))))
+        (with-finally
+          (lambda ()
+            (let rel ((i 0))
+              (when (fx< i n-cancel)
+                (let ((s (vector-ref cancel-seqs i)))
+                  (when s
+                    (vector-set! cancel-seqs i #f)
+                    (c-kont-seq-release-all s)))
+                (rel (fx+ i 1)))))
+          (lambda ()
+            (with-nursery
+             (lambda (n)
+               (let cloop ((i 0))
+                 (when (fx< i n-cancel)
+                   (let ((fid i))
+                     (nursery-spawn n
+                       (lambda ()
+                         (when (fx= fid 50)
+                           (nursery-cancel! n))
+                         (thread-yield!)
+                         (if (nursery-cancelled? n)
+                           (atomic-fxbox-fetch-add! cancel-seen 1 (memory-order relaxed))
+                           (atomic-fxbox-fetch-add! cancel-done 1 (memory-order relaxed))))))
+                   (cloop (fx+ i 1))))))))
         (c-kont-seq-release-all root)
-        (let ((live-after (c-kont-arena-live-blocks arena))
-              (done-count (atomic-fxbox-ref completed (memory-order acquire)))
-              (cancel-count (atomic-fxbox-ref cancel-seen (memory-order acquire))))
+        (let* ((live-after (c-kont-arena-live-blocks arena))
+               (done-count (atomic-fxbox-ref completed (memory-order acquire)))
+               (cancel-count (max (atomic-fxbox-ref cancel-seen (memory-order acquire))
+                                  (fx- n-cancel (atomic-fxbox-ref cancel-done (memory-order acquire))))))
           (c-kont-arena-destroy arena)
-          (unless (and (fx= done-count total-fibers)
+          (unless (and (fx= done-count total-tasks)
                        (fx= live-with-root 1)
                        (fx= live-after 0)
                        (fx> cancel-count 0))
             (error "Workload 1 invariant failed" done-count live-with-root live-after cancel-count))
-          (displayln "  [1] 100k Structured COW Fibers (C11 arena):  "
-                     (fmt-fixed (/ rate 1000.0) 1) " k fibers/sec ("
+          (displayln "  [1] 100k Structured COW Tasks (:std/sync/nursery): "
+                     (fmt-fixed (/ rate 1000.0) 1) " k tasks/sec ("
                      (fmt-fixed (* elapsed 1000.0) 1) " ms, cancel-reclaimed=" cancel-count
                      ", live-after=" live-after ", zero-leak=#t)"))))))
 
@@ -174,24 +177,20 @@
              (total-cap-ops (* workers ops-per-worker))
              (cap-sum (make-atomic-fxbox 0))
              (t1 (now-s)))
-        (run-fibers
-         (lambda ()
-           (with-nursery
-            (lambda (n)
-              (let wloop ((wi 0))
-                (when (fx< wi workers)
-                  (fiber-spawn
-                   (lambda ()
-                     (call-with-tail-capability
-                       (lambda (tok) (fxand (fx+ tok 7) 63))
-                       (lambda (dispatch-cap)
-                         (let iloop ((i 0) (acc 0))
-                           (if (fx< i ops-per-worker)
-                             (iloop (fx+ i 1) (fx+ acc (perform-cap dispatch-cap i)))
-                             (atomic-fxbox-fetch-add! cap-sum acc (memory-order relaxed)))))))
-                   n)
-                  (wloop (fx+ wi 1)))))))
-         workers: workers)
+        (with-nursery
+         (lambda (n)
+           (let wloop ((wi 0))
+             (when (fx< wi workers)
+               (nursery-spawn n
+                 (lambda ()
+                   (call-with-tail-capability
+                     (lambda (tok) (fxand (fx+ tok 7) 63))
+                     (lambda (dispatch-cap)
+                       (let iloop ((i 0) (acc 0))
+                         (if (fx< i ops-per-worker)
+                           (iloop (fx+ i 1) (fx+ acc (perform-cap dispatch-cap i)))
+                           (atomic-fxbox-fetch-add! cap-sum acc (memory-order relaxed))))))))
+               (wloop (fx+ wi 1))))))
         (let* ((elapsed-cap (max 0.000001 (- (now-s) t1)))
                (cap-mops (/ (/ (exact->inexact total-cap-ops) 1000000.0) elapsed-cap)))
           (unless (and (fx= leaf-count (* trees 16)) (fx= live-after 0)
@@ -226,31 +225,27 @@
                                 (--> 'ok)))))))
                    (sloop (fx+ sid 1))))
                (let ((res
-                      (run-fibers
-                       (lambda ()
-                         (let ((ok-count (make-atomic-fxbox 0))
-                               (ctx-count (make-atomic-fxbox 0)))
-                           (with-nursery
-                            (lambda (fn)
-                              (let floop ((i 0))
-                                (when (fx< i num-fibers)
-                                  (let ((fid i)
-                                        (srv (vector-ref servers (fxmodulo i nservers))))
-                                    (fiber-spawn
-                                     (lambda ()
-                                       (with-actor-context (list (cons 'cont-id fid))
-                                         (lambda ()
-                                           (let ((rep (fiber-actor-call srv ['tool-eval fid 7]
-                                                                        proto:/kont-tool-rpc timeout: 10)))
-                                             (when (fx= rep (fx+ (fx* fid 3) 7))
-                                               (atomic-fxbox-fetch-add! ok-count 1 (memory-order relaxed)))
-                                             (when (eqv? (actor-context-ref 'cont-id) fid)
-                                               (atomic-fxbox-fetch-add! ctx-count 1 (memory-order relaxed)))))))
-                                     fn))
-                                  (floop (fx+ i 1))))))
-                           (cons (atomic-fxbox-ref ok-count (memory-order acquire))
-                                 (atomic-fxbox-ref ctx-count (memory-order acquire)))))
-                       workers: workers)))
+                      (let ((ok-count (make-atomic-fxbox 0))
+                            (ctx-count (make-atomic-fxbox 0)))
+                        (with-nursery
+                         (lambda (tn)
+                           (let floop ((i 0))
+                             (when (fx< i num-fibers)
+                               (let ((fid i)
+                                     (srv (vector-ref servers (fxmodulo i nservers))))
+                                 (nursery-spawn tn
+                                   (lambda ()
+                                     (with-actor-context (list (cons 'cont-id fid))
+                                       (lambda ()
+                                         (let ((rep (actor-call srv ['tool-eval fid 7]
+                                                                proto:/kont-tool-rpc timeout: 10)))
+                                           (when (fx= rep (fx+ (fx* fid 3) 7))
+                                             (atomic-fxbox-fetch-add! ok-count 1 (memory-order relaxed)))
+                                           (when (eqv? (actor-context-ref 'cont-id) fid)
+                                             (atomic-fxbox-fetch-add! ctx-count 1 (memory-order relaxed)))))))))
+                               (floop (fx+ i 1))))))
+                        (cons (atomic-fxbox-ref ok-count (memory-order acquire))
+                              (atomic-fxbox-ref ctx-count (memory-order acquire))))))
                  (actor-nursery-cancel! an)
                  res))))))
     (let* ((elapsed (max 0.000001 (- (now-s) t0)))
@@ -259,12 +254,12 @@
            (krpc (/ (/ (exact->inexact num-fibers) 1000.0) elapsed)))
       (unless (and (fx= ok num-fibers) (fx= ctx-ok num-fibers))
         (error "Workload 3 invariant failed" ok ctx-ok num-fibers))
-      (displayln "  [3] Sharded Fiber <-> Actor Tool RPC (" num-fibers " fibers): "
+      (displayln "  [3] Sharded DirectReplyPeer Actor Tool RPC (" num-fibers " threads): "
                  (fmt-fixed krpc 1) " k RPC/sec (" (fmt-fixed (* elapsed 1000.0) 1)
                  " ms, SRFI-226 context preserved=" ctx-ok "/" num-fibers ")"))))
 
 ;;; -------------------------------------------------------------------------
-;;; 4. 12-Core Parallel Lock-Free Per-Worker C11 SPSC Command Ring FFI
+;;; 4. Multi-Core Parallel Lock-Free Per-Worker C11 SPSC Command Ring FFI
 ;;; -------------------------------------------------------------------------
 (def (bench-multicore-c11-rings workers)
   (let* ((ops-per-worker 500000)
@@ -276,26 +271,22 @@
         (vector-set! rings i (c-kont-ring-create 1024))
         (rinit (fx+ i 1))))
     (let ((t0 (now-s)))
-      (run-fibers
-       (lambda ()
-         (with-nursery
-          (lambda (n)
-            (let wloop ((wi 0))
-              (when (fx< wi workers)
-                (let ((ring (vector-ref rings wi))
-                      (wid wi))
-                  (fiber-spawn
-                   (lambda ()
-                     (let iloop ((i 0) (acc 0))
-                       (if (fx< i ops-per-worker)
-                         (begin
-                           (c-kont-ring-enqueue ring 1 wid i)
-                           (iloop (fx+ i 1) (fx+ acc (c-kont-ring-dequeue-checksum ring))))
-                         (when (fx> acc 0)
-                           (atomic-fxbox-fetch-add! done 1 (memory-order relaxed))))))
-                   n))
-                (wloop (fx+ wi 1)))))))
-       workers: workers)
+      (with-nursery
+       (lambda (n)
+         (let wloop ((wi 0))
+           (when (fx< wi workers)
+             (let ((ring (vector-ref rings wi))
+                   (wid wi))
+               (nursery-spawn n
+                 (lambda ()
+                   (let iloop ((i 0) (acc 0))
+                     (if (fx< i ops-per-worker)
+                       (begin
+                         (c-kont-ring-enqueue ring 1 wid i)
+                         (iloop (fx+ i 1) (fx+ acc (c-kont-ring-dequeue-checksum ring))))
+                       (when (fx> acc 0)
+                         (atomic-fxbox-fetch-add! done 1 (memory-order relaxed))))))))
+             (wloop (fx+ wi 1))))))
       (let* ((elapsed (max 0.000001 (- (now-s) t0)))
              (mops (/ (/ (exact->inexact total-ops) 1000000.0) elapsed))
              (ns-eff (/ (* elapsed 1000000000.0) (exact->inexact total-ops))))
@@ -338,37 +329,33 @@
         (let ((nt (c-kont-model-decode-step model prefill-ctx root p tok 0)))
           (prefill (fx+ p 1) nt))))
     (let ((t0 (now-s)))
-      (run-fibers
-       (lambda ()
-         (with-nursery
-          (lambda (n)
-            (let bloop ((b 0))
-              (when (fx< b branches)
-                (let* ((bid b)
-                       (lo-tok (fx+ 2 (fx* (fxmodulo bid 8) 4)))
-                       (hi-tok (fx+ lo-tok 1))
-                       (mask (fx+ (arithmetic-shift 1 lo-tok)
-                                  (arithmetic-shift 1 hi-tok))))
-                  (fiber-spawn
-                   (lambda ()
-                     (let ((ctx (c-kont-decode-ctx-create model 64))
-                           (seq (c-kont-seq-fork root)))
-                       (with-finally
-                         (lambda ()
-                           (c-kont-seq-release-all seq)
-                           (c-kont-decode-ctx-destroy ctx))
-                         (lambda ()
-                           (let dloop ((s 0) (cur-tok 1))
-                             (when (fx< s decode-steps)
-                               (let ((nt (c-kont-model-decode-step
-                                           model ctx seq (fx+ prefix-len s) cur-tok mask)))
-                                 (atomic-fxbox-fetch-add! tok-count 1 (memory-order relaxed))
-                                 (unless (or (fx= nt lo-tok) (fx= nt hi-tok))
-                                   (atomic-fxbox-fetch-add! mask-errors 1 (memory-order relaxed)))
-                                 (dloop (fx+ s 1) nt))))))))
-                   n))
-                (bloop (fx+ b 1)))))))
-       workers: workers)
+      (with-nursery
+       (lambda (n)
+         (let bloop ((b 0))
+           (when (fx< b branches)
+             (let* ((bid b)
+                    (lo-tok (fx+ 2 (fx* (fxmodulo bid 8) 4)))
+                    (hi-tok (fx+ lo-tok 1))
+                    (mask (fx+ (arithmetic-shift 1 lo-tok)
+                               (arithmetic-shift 1 hi-tok))))
+               (nursery-spawn n
+                 (lambda ()
+                   (let ((ctx (c-kont-decode-ctx-create model 64))
+                         (seq (c-kont-seq-fork root)))
+                     (with-finally
+                       (lambda ()
+                         (c-kont-seq-release-all seq)
+                         (c-kont-decode-ctx-destroy ctx))
+                       (lambda ()
+                         (let dloop ((s 0) (cur-tok 1))
+                           (when (fx< s decode-steps)
+                             (let ((nt (c-kont-model-decode-step
+                                         model ctx seq (fx+ prefix-len s) cur-tok mask)))
+                               (atomic-fxbox-fetch-add! tok-count 1 (memory-order relaxed))
+                               (unless (or (fx= nt lo-tok) (fx= nt hi-tok))
+                                 (atomic-fxbox-fetch-add! mask-errors 1 (memory-order relaxed)))
+                               (dloop (fx+ s 1) nt))))))))))
+             (bloop (fx+ b 1))))))
       (let* ((elapsed (max 0.000001 (- (now-s) t0)))
              (total-toks (atomic-fxbox-ref tok-count (memory-order acquire)))
              (m-errs (atomic-fxbox-ref mask-errors (memory-order acquire)))
@@ -394,8 +381,8 @@
                       (##current-vm-processor-count)))
          (procs (##current-vm-processor-count))
          (backend (backend-name (c-kont-backend-kind))))
-    (displayln "=== Kontinuum Phase-1B True-SMP Fiber / Actor / SRFI-226 + C11/Accelerate Benchmark ===")
-    (displayln "  VM processors: " procs " | Active Fiber workers: " workers " | Native backend: " backend)
+    (displayln "=== Kontinuum Phase-1B True-SMP Unified-Thread Nursery / Actor / SRFI-226 + C11/Accelerate Benchmark ===")
+    (displayln "  VM processors: " procs " | Active SMP workers: " workers " | Native backend: " backend)
     (bench-100k-cow-fibers workers)
     (bench-srfi226-and-lexa workers)
     (bench-fiber-actor-rpc workers)

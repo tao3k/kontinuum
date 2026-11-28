@@ -17,7 +17,6 @@
 
 (import :std/control
         :std/sync/atomic
-        :std/sync/fiber
         :kontinuum-substrate/ffi)
 (export main)
 

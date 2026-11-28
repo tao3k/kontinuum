@@ -16,9 +16,12 @@ default_lab_root := if path_exists("/Users/guangtao/ghq/github.com/hardenedlinux
 lab_cohort_root := env_var_or_default("AGENTIC_AI_LAB_GERBIL_PATH", default_lab_root)
 kontinuum_loadpath := gerbil_path + "/lib:" + lab_cohort_root + "/lib:" + justfile_directory()
 
-# Optional true-SMP Gerbil toolchain (:std/sync/fiber, :std/control SRFI-226, :std/actor/nursery, :std/sync/atomic).
+# Optional true-SMP Gerbil toolchain (:std/sync/nursery, :std/sync/channel, :std/control SRFI-226, :std/actor/nursery, :std/sync/atomic).
 default_smp_bin := if path_exists("/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/worktrees/gerbil-smp/build/bin/gxc") == "true" { "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/worktrees/gerbil-smp/build/bin" } else { "" }
 smp_gerbil_bin := env_var_or_default("KONTINUUM_SMP_GERBIL_BIN", default_smp_bin)
+smp_gerbil_home := if smp_gerbil_bin != "" { parent_directory(smp_gerbil_bin) } else { "" }
+smp_gsc_bin := if smp_gerbil_bin != "" { smp_gerbil_bin + "/gsc" } else { "" }
+smp_rpath := if smp_gerbil_home != "" { " -Wl,-rpath," + smp_gerbil_home + "/lib" } else { "" }
 smp_lib_dir := gerbil_path + "/smp-lib"
 smp_bench_bin := gerbil_path + "/bin/kontinuum-smp-fiber-bench"
 smp_coalesced_bin := gerbil_path + "/bin/kontinuum-smp-coalesced-bench"
@@ -153,84 +156,84 @@ bench-aot: build
 [private]
 build-smp-libs: build-substrate
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    cd "{{ justfile_directory() }}/csrc" && GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       ffi.ss
-    cd "{{ justfile_directory() }}/benchmarks/lib" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    cd "{{ justfile_directory() }}/benchmarks/lib" && GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       common.ss adaptive-scheduler.ss compare-tree-workloads.ss compare-agent-workloads.ss metal-mvp0-workloads.ss smp-fork-baselines.ss
 
-# Compile and run the multi-core True-SMP Fiber / Actor / SRFI-226 + C11/Accelerate inference benchmark.
+# Compile and run the multi-core True-SMP Unified-Thread Nursery / Actor / SRFI-226 + C11/Accelerate inference benchmark.
 [group('benchmark')]
 bench-smp-fiber workers="8": build-smp-libs
-    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       -o "{{ smp_bench_bin }}" benchmarks/smp-fiber-inference-bench.ss
     KONTINUUM_WORKERS="{{ workers }}" "{{ smp_bench_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
 # Compile and run the True-SMP Coalesced GEMM Batching, PLAS, 152k Bitset & safetensors benchmark.
 [group('benchmark')]
 bench-smp-coalesced workers="8": build-smp-libs
-    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       -o "{{ smp_coalesced_bin }}" benchmarks/smp-coalesced-batch-bench.ss
     KONTINUUM_WORKERS="{{ workers }}" "{{ smp_coalesced_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
 # Compile and run the True-SMP SRFI-226 Delimited Continuation vs. vLLM/SGLang head-to-head evidence suite.
 [group('benchmark')]
 bench-smp-compare workers="8": build-smp-libs
-    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       -o "{{ smp_compare_bin }}" benchmarks/smp-continuation-vs-vllm-sglang-bench.ss
     KONTINUUM_WORKERS="{{ workers }}" "{{ smp_compare_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
 # Compile and run the 12-core True-SMP + Apple M2 Pro Metal GPU Unified-Memory MVP-0 benchmark suite.
 [group('benchmark')]
 bench-smp-metal workers="12": build-smp-libs
-    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       -o "{{ smp_metal_bin }}" benchmarks/smp-metal-gpu-mvp0-bench.ss
     KONTINUUM_WORKERS="{{ workers }}" "{{ smp_metal_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
 # Compile and run the MVP-1 real HuggingFace Qwen2.5-0.5B-Instruct FP16 Metal GPU + C11 BPE + Semantic Rollback suite.
 [group('benchmark')]
 bench-smp-qwen25 workers="8" model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-smp-libs
-    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       -o "{{ smp_qwen25_bin }}" benchmarks/smp-qwen25-metal-mvp1-bench.ss
     KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ smp_qwen25_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
 # Compile and run the MVP-2A real HuggingFace Q4_0 (0.5B / 3B / 7B) Metal 0-ULP GPU suite.
 [group('benchmark')]
 bench-smp-qwen25-q4 workers="8" model_dir=".cache/models/Qwen2.5-3B-Instruct": build-smp-libs
-    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       -o "{{ smp_qwen25_q4_bin }}" benchmarks/smp-qwen25-q4-3b-bench.ss
     KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ smp_qwen25_q4_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
-# Compile and run the Hardware-Adaptive True-SMP Fiber, Actor & Multi-Baseline Continuation suite.
+# Compile and run the Hardware-Adaptive True-SMP Unified-Thread, Actor & Multi-Baseline Continuation suite.
 [group('benchmark')]
 bench-smp-adaptive workers=GERBIL_BUILD_CORES budget_ms="450": build-smp-libs
-    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       -o "{{ smp_million_bin }}" benchmarks/smp-million-scale-bench.ss
     MIN_KB=$(( {{ workers }} * 32000 )); [ "$MIN_KB" -gt 256000 ] && MIN_KB=256000; [ "$MIN_KB" -lt 32000 ] && MIN_KB=32000; \
     KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_BUDGET_MS="{{ budget_ms }}" "{{ smp_million_bin }}" "-:p{{ workers }},m${MIN_KB},max-heap=4G"
@@ -242,35 +245,35 @@ bench-smp-million workers=GERBIL_BUILD_CORES budget_ms="450": (bench-smp-adaptiv
 # Experiment 1: Branching efficiency, COW scaling & memory ceiling probe on real Qwen2.5 (3B Q4_0 default).
 [group('benchmark')]
 bench-exp1 model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4" workers="8": build-smp-libs
-    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       -o "{{ smp_exp1_bin }}" benchmarks/exp1-branching-cow-bench.ss
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_exp1_bin }}" "-:p{{ workers }},max-heap=4G"
 
 # Experiment 2: Rollback benefit & exact 4-bucket cost decomposition (check/restore/recompute/release).
 [group('benchmark')]
 bench-exp2 model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4" workers="8": build-smp-libs
-    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       -o "{{ smp_exp2_bin }}" benchmarks/exp2-rollback-decomp-bench.ss
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_exp2_bin }}" "-:p{{ workers }},max-heap=4G"
 
 # Compile and launch the Continuous-Batching OpenAI HTTP/SSE Metal inference server (zero Python/Rust).
 [group('serve')]
 serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" quant="q4" workers="8": build-smp-libs
-    cd "{{ justfile_directory() }}/bin/lib" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    cd "{{ justfile_directory() }}/bin/lib" && GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       http-json.ss fact-store.ss plan-repair.ss serve-types.ss
-    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       -o "{{ smp_serve_bin }}" bin/kontinuum-serve.ss
     KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_serve_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 

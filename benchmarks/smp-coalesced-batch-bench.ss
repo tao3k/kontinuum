@@ -6,9 +6,9 @@
 ;;; Continuum Radix-TTL, 151,936-Vocab Bitset, and C11 safetensors mmap Benchmark.
 ;;;
 ;;; Compiled AOT (`gxc -O -exe`) with true-SMP Gerbil and executed with `-:p8`:
-;;;   1. Real Continuous Batching Coalescer (B=1, 8, 16, 32, 64 concurrent Fibers
-;;;      marshaling decode steps via FiberChannel -> single Apple Accelerate AMX
-;;;      `cblas_sgemm` batched forward pass vs uncoalesced `cblas_sgemv`)
+;;;   1. Real Continuous Batching Coalescer (B=1, 8, 16, 32, 64 concurrent threads
+;;;      marshaling decode steps via lock-free Vyukov `:std/sync/channel` -> single
+;;;      Apple Accelerate AMX `cblas_sgemm` batched forward pass vs `cblas_sgemv`)
 ;;;   2. 0-ULP Batch-Invariant Deterministic RMSNorm + Fixed-Tile GEMM Verification
 ;;;   3. C11 POSIX `mmap` `safetensors` v1 Save/Load Bit-Exact Roundtrip Verification
 ;;;   4. 151,936-Token (Qwen2.5 Production Vocab) XGrammar-Aligned Bitset Masking Latency
@@ -16,7 +16,8 @@
 
 (import :std/control
         :std/sync/atomic
-        :std/sync/fiber
+        :std/sync/channel
+        :std/sync/nursery
         :kontinuum-substrate/ffi)
 (export main)
 
@@ -70,70 +71,65 @@
     (for-each
       (lambda (batch-size)
         (let* ((bctx (c-kont-batch-ctx-create model batch-size 64))
-               (req-ch (make-fiber-channel (* batch-size 2)))
+               (req-ch (make-channel (* batch-size 2)))
                (total-tokens (* batch-size decode-steps))
                (mask-ok (make-atomic-fxbox 0))
                (t0 (now-s)))
-          (run-fibers
-           (lambda ()
-             (with-nursery
-              (lambda (n)
-                ;; Spawn Batch Coalescer Executor Fiber: gathers B Fiber requests per step
-                ;; and executes ONE fused `cblas_sgemm` forward pass across the batch!
-                (fiber-spawn
-                 (lambda ()
-                   (let sloop ((step 0))
-                     (when (fx< step decode-steps)
-                       (let ((replies (make-vector batch-size #f)))
-                         (c-kont-batch-reset bctx)
-                         (let collect ((i 0))
-                           (when (fx< i batch-size)
-                             (let ((req (fiber-recv! req-ch)))
-                               ;; req = (vector seq pos tok mask reply-ch)
-                               (c-kont-batch-push bctx
-                                                  (vector-ref req 0)
-                                                  (vector-ref req 1)
-                                                  (vector-ref req 2)
-                                                  (vector-ref req 3))
-                               (vector-set! replies i (vector-ref req 4))
-                               (collect (fx+ i 1)))))
-                         (c-kont-batch-exec model bctx 0)
-                         (let wake ((i 0))
-                           (when (fx< i batch-size)
-                             (fiber-send! (vector-ref replies i)
-                                          (c-kont-batch-result-token bctx i))
-                             (wake (fx+ i 1)))))
-                       (sloop (fx+ step 1)))))
-                 n)
-                ;; Spawn B concurrent Inference Fibers sharing the COW prefix slab
-                (let floop ((b 0))
-                  (when (fx< b batch-size)
-                    (let* ((bid b)
-                           (lo (fx+ 16 (fx* (fxmodulo bid 32) 8)))
-                           (hi (fx+ lo 1)))
-                      (fiber-spawn
-                       (lambda ()
-                         (let ((seq (c-kont-seq-fork root))
-                               (bs (c-kont-bitset-create vocab-size))
-                               (reply-ch (make-fiber-channel 1)))
-                           (c-kont-bitset-allow bs lo)
-                           (c-kont-bitset-allow bs hi)
-                           (with-finally
-                             (lambda ()
-                               (c-kont-seq-release-all seq)
-                               (c-kont-bitset-destroy bs))
-                             (lambda ()
-                               (let dloop ((s 0) (tok 1) (ok? #t))
-                                 (if (fx< s decode-steps)
-                                   (begin
-                                     (fiber-send! req-ch (vector seq (fx+ prefix-len s) tok bs reply-ch))
-                                     (let ((nt (fiber-recv! reply-ch)))
-                                       (dloop (fx+ s 1) nt (and ok? (or (fx= nt lo) (fx= nt hi))))))
-                                   (when ok?
-                                     (atomic-fxbox-fetch-add! mask-ok 1 (memory-order relaxed)))))))))
-                       n))
-                    (floop (fx+ b 1)))))))
-           workers: workers)
+          (with-nursery
+           (lambda (n)
+             ;; Spawn Batch Coalescer Executor Thread: gathers B requests per step
+             ;; over Vyukov lock-free Channel and executes ONE fused `cblas_sgemm`!
+             (nursery-spawn n
+               (lambda ()
+                 (let sloop ((step 0))
+                   (when (fx< step decode-steps)
+                     (let ((replies (make-vector batch-size #f)))
+                       (c-kont-batch-reset bctx)
+                       (let collect ((i 0))
+                         (when (fx< i batch-size)
+                           (let ((req (channel-get req-ch)))
+                             ;; req = (vector seq pos tok mask reply-ch)
+                             (c-kont-batch-push bctx
+                                                (vector-ref req 0)
+                                                (vector-ref req 1)
+                                                (vector-ref req 2)
+                                                (vector-ref req 3))
+                             (vector-set! replies i (vector-ref req 4))
+                             (collect (fx+ i 1)))))
+                       (c-kont-batch-exec model bctx 0)
+                       (let wake ((i 0))
+                         (when (fx< i batch-size)
+                           (channel-put (vector-ref replies i)
+                                        (c-kont-batch-result-token bctx i))
+                           (wake (fx+ i 1)))))
+                     (sloop (fx+ step 1))))))
+             ;; Spawn B concurrent Inference Threads sharing the COW prefix slab
+             (let floop ((b 0))
+               (when (fx< b batch-size)
+                 (let* ((bid b)
+                        (lo (fx+ 16 (fx* (fxmodulo bid 32) 8)))
+                        (hi (fx+ lo 1)))
+                   (nursery-spawn n
+                     (lambda ()
+                       (let ((seq (c-kont-seq-fork root))
+                             (bs (c-kont-bitset-create vocab-size))
+                             (reply-ch (make-channel 1)))
+                         (c-kont-bitset-allow bs lo)
+                         (c-kont-bitset-allow bs hi)
+                         (with-finally
+                           (lambda ()
+                             (c-kont-seq-release-all seq)
+                             (c-kont-bitset-destroy bs))
+                           (lambda ()
+                             (let dloop ((s 0) (tok 1) (ok? #t))
+                               (if (fx< s decode-steps)
+                                 (begin
+                                   (channel-put req-ch (vector seq (fx+ prefix-len s) tok bs reply-ch))
+                                   (let ((nt (channel-get reply-ch)))
+                                     (dloop (fx+ s 1) nt (and ok? (or (fx= nt lo) (fx= nt hi))))))
+                                 (when ok?
+                                   (atomic-fxbox-fetch-add! mask-ok 1 (memory-order relaxed)))))))))))
+                 (floop (fx+ b 1))))))
           (let* ((elapsed (max 0.000001 (- (now-s) t0)))
                  (tok-s (/ (exact->inexact total-tokens) elapsed))
                  (ms-step (/ (* elapsed 1000.0) (exact->inexact decode-steps)))
@@ -196,7 +192,7 @@
          (workers (or (and env-w (string->number env-w))
                       (##current-vm-processor-count))))
     (displayln "=== Kontinuum True-SMP Coalesced Batching, PLAS, 152k Bitset & safetensors Benchmark ===")
-    (displayln "  VM processors: " (##current-vm-processor-count) " | Active Fiber workers: " workers)
+    (displayln "  VM processors: " (##current-vm-processor-count) " | Active SMP workers: " workers)
     (run-coalescer-sweep workers)
     (run-determinism-and-safetensors)
     (run-152k-bitset-bench)

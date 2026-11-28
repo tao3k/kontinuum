@@ -9,7 +9,7 @@
 
 (import :std/control
         :std/sync/atomic
-        :std/sync/fiber
+        :std/sync/nursery
         :kontinuum-substrate/ffi
         :kontinuum-bench/common)
 
@@ -58,21 +58,17 @@
 
       (let ((d1-seqs (make-vector 4 #f))
             (d1-toks (make-vector 4 1)))
-        (run-fibers
-         (lambda ()
-           (with-nursery
-            (lambda (n)
-              (let fl ((i 0))
-                (when (fx< i 4)
-                  (let ((idx i))
-                    (fiber-spawn
-                     (lambda ()
-                       (vector-set! d1-seqs idx (c-kont-seq-fork root))
-                       (vector-set! d1-toks idx (fxmodulo (fx+ rtok idx 1) vocab-size))
-                       (atomic-fxbox-fetch-add! ring-cmds 1 (memory-order relaxed)))
-                     n))
-                  (fl (fx+ i 1)))))))
-         workers: workers)
+        (with-nursery
+         (lambda (n)
+           (let fl ((i 0))
+             (when (fx< i 4)
+               (let ((idx i))
+                 (nursery-spawn n
+                   (lambda ()
+                     (vector-set! d1-seqs idx (c-kont-seq-fork root))
+                     (vector-set! d1-toks idx (fxmodulo (fx+ rtok idx 1) vocab-size))
+                     (atomic-fxbox-fetch-add! ring-cmds 1 (memory-order relaxed)))))
+               (fl (fx+ i 1))))))
         (c-kont-ring-enqueue ring 1 1 4) (c-kont-ring-dequeue-checksum ring)
         (let s1 ((s 0))
           (when (fx< s d1-steps)
@@ -81,21 +77,17 @@
 
         (let ((d2-seqs (make-vector 16 #f))
               (d2-toks (make-vector 16 1)))
-          (run-fibers
-           (lambda ()
-             (with-nursery
-              (lambda (n)
-                (let fl ((i 0))
-                  (when (fx< i 16)
-                    (let ((idx i) (p (fxquotient i 4)) (c (fxmodulo i 4)))
-                      (fiber-spawn
-                       (lambda ()
-                         (vector-set! d2-seqs idx (c-kont-seq-fork (vector-ref d1-seqs p)))
-                         (vector-set! d2-toks idx (fxmodulo (fx+ (vector-ref d1-toks p) c 1) vocab-size))
-                         (atomic-fxbox-fetch-add! ring-cmds 1 (memory-order relaxed)))
-                       n))
-                    (fl (fx+ i 1)))))))
-           workers: workers)
+          (with-nursery
+           (lambda (n)
+             (let fl ((i 0))
+               (when (fx< i 16)
+                 (let ((idx i) (p (fxquotient i 4)) (c (fxmodulo i 4)))
+                   (nursery-spawn n
+                     (lambda ()
+                       (vector-set! d2-seqs idx (c-kont-seq-fork (vector-ref d1-seqs p)))
+                       (vector-set! d2-toks idx (fxmodulo (fx+ (vector-ref d1-toks p) c 1) vocab-size))
+                       (atomic-fxbox-fetch-add! ring-cmds 1 (memory-order relaxed)))))
+                 (fl (fx+ i 1))))))
           (c-kont-ring-enqueue ring 1 2 16) (c-kont-ring-dequeue-checksum ring)
           (let s2 ((s 0))
             (when (fx< s d2-steps)
@@ -116,21 +108,17 @@
 
             (let ((d3-seqs (make-vector 32 #f))
                   (d3-toks (make-vector 32 1)))
-              (run-fibers
-               (lambda ()
-                 (with-nursery
-                  (lambda (n)
-                    (let fl ((i 0))
-                      (when (fx< i 32)
-                        (let ((idx i) (p (fxquotient i 4)) (c (fxmodulo i 4)))
-                          (fiber-spawn
-                           (lambda ()
-                             (vector-set! d3-seqs idx (c-kont-seq-fork (vector-ref kept-seqs p)))
-                             (vector-set! d3-toks idx (fxmodulo (fx+ (vector-ref kept-toks p) c 1) vocab-size))
-                             (atomic-fxbox-fetch-add! ring-cmds 1 (memory-order relaxed)))
-                           n))
-                        (fl (fx+ i 1)))))))
-               workers: workers)
+              (with-nursery
+               (lambda (n)
+                 (let fl ((i 0))
+                   (when (fx< i 32)
+                     (let ((idx i) (p (fxquotient i 4)) (c (fxmodulo i 4)))
+                       (nursery-spawn n
+                         (lambda ()
+                           (vector-set! d3-seqs idx (c-kont-seq-fork (vector-ref kept-seqs p)))
+                           (vector-set! d3-toks idx (fxmodulo (fx+ (vector-ref kept-toks p) c 1) vocab-size))
+                           (atomic-fxbox-fetch-add! ring-cmds 1 (memory-order relaxed)))))
+                     (fl (fx+ i 1))))))
               (c-kont-ring-enqueue ring 1 3 32) (c-kont-ring-dequeue-checksum ring)
               (let s3 ((s 0))
                 (when (fx< s d3-steps)

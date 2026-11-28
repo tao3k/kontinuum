@@ -22,7 +22,7 @@
          (procs (##current-vm-processor-count))
          (backend (backend-name (c-kont-backend-kind))))
     (displayln "=== Kontinuum True-SMP Delimited Continuation (SRFI-226) vs. vLLM / SGLang Evidence Suite ===")
-    (displayln "  VM processors: " procs " | Active Fiber workers: " workers " | Native backend: " backend)
+    (displayln "  VM processors: " procs " | Active SMP workers: " workers " | Native backend: " backend)
     (let* ((mcts-res (bench-mcts-tree-search))
            (fork-us (cadr mcts-res)))
       (bench-semantic-rollback)

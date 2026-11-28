@@ -62,9 +62,9 @@ flowchart TB
         ASCENT["Gerbil-Ascent: Retained Incremental Datalog Scheduler & Proof-Carrying Planner"]
     end
 
-    subgraph P3["3. True-SMP Continuation, Fiber & Actor Runtime Plane (Runtime)"]
+    subgraph P3["3. True-SMP Continuation, Thread-Nursery & Actor Runtime Plane (Runtime)"]
         CONT["SRFI-226 Delimited Continuations & Lexa O(1) Caps: decode / fork / suspend / backtrack"]
-        FIBER["Work-Stealing Fibers & ActorNursery (:std/sync/fiber, :std/actor/nursery, SRFI-230)"]
+        FIBER["Unified N:M Thread Nurseries & ActorNursery (:std/sync/nursery, :std/sync/channel, :std/actor/nursery, SRFI-230)"]
         STATE["POO RecurrentState.: PagedKV / MLA / HybridSSM with O(1) C11 Atomic COW Slabs"]
     end
 
@@ -125,7 +125,8 @@ flowchart TB
   with full derivation provenance.
 
 ** Shift 4: True-SMP Single Address Space + Direct Audited C11 / Accelerate / CUDA Substrate
-- With true multi-core Gambit-SMP (=:std/sync/fiber=, =:std/control= SRFI-226,
+- With true multi-core Gambit-SMP (unified N:M native threads via
+  =:std/sync/nursery= + lock-free =:std/sync/channel=, =:std/control= SRFI-226,
   =:std/sync/atomic= SRFI-230, =:std/actor/nursery=) and Gambit's native C
   compilation target, API ingress, grammar/contract verification, Ascent
   scheduling, and continuation/fiber execution live in one address space over
