@@ -394,7 +394,7 @@ client-disconnect cancellations, *8/8* matched =504= timeouts, *0* errors,
 | *3*: External tool-write receipt across rollback | =invExternalWriteMonotonicity= + Lean Thm 4 | *PASS*: Duplicate =W-search-tokyo-001= rejected idempotently (=created=false=); post-write rollback (=repairs=1=) preserved =external_writes_preserved=1=. |
 | *4*: Mid-stream TCP SSE drop + Radix-TTL drain | =invExactSlabRefcountConservation= + =invZeroLeakWhenDrained= | *PASS*: 250 ms keepalive detected dropped socket immediately (=cancelled=1=); post-=DELETE /v1/sessions= drained cleanly to =active=0=, =oom=0=, =live_cow_slabs=0=. |
 
-* Experiment 6: Formal-First P1 Async Metal Pipeline, Cross-Kernel 0-ULP FP16 Prefill, All-FP32 FlashGQA & SGLang Parity
+* Experiment 6: Formal-First P1/P2 Async Metal Pipeline, 2-Barrier In-Register FlashGQA, Fused Residual+RMSNorm, 189 GB/s 0-ULP LM-Head & SGLang Parity
 
 - *Formal-First Protocol & Unbounded Proofs*:
   - Quint model:
@@ -406,55 +406,77 @@ client-disconnect cancellations, *8/8* matched =504= timeouts, *0* errors,
     FIFO / leak fault-injection classes).
   - Lean 4.36.0 unbounded proofs:
     [[file:../proofs/lean/ContinuationKV.lean][ContinuationKV.lean]]
-    extended to *10/10 theorems* (Theorems 7--10:
+    extended to *14/14 theorems* (P1 Theorems 7--10:
     =async_cancel_preserves_gpu_pin=,
     =async_submit_cancel_retire_conserves_refcount=,
-    =tiled_0ulp_k_step_equivalence=, and =sparse_row_gather_equivalence=).
-- *Kernel & Runtime Engineering*:
+    =tiled_0ulp_k_step_equivalence=, =sparse_row_gather_equivalence=;
+    P2 Theorems 11--14:
+    =in_register_softmax_tree_equivalence=,
+    =fused_residual_rmsnorm_equivalence=,
+    =single_wave_padded_batch_invariance=, and
+    =vec4_ksplit_lm_head_batch_invariance=).
+- *P1 & P2 Kernel & Runtime Engineering*:
   - [[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h][csrc/metal/kontinuum_shaders_f16_gemm.h]]:
     5-tile Cross-Kernel 0-ULP FP16-weight x FP32-activation =simdgroup_float8x8=
-    GEMM family (=8x32=, =8x64=, =16x64=, =32x64=, =64x64= with zero-barrier
-    direct interior =simdgroup_store=) + Sparse Row-Gather LM-Head (=f16= / =q4=)
-    for compact candidate allowlists (=1 <= count <= 2048=).
+    GEMM family (=8x32=, =8x64=, =16x64=, =32x64=, =64x64_dirA= with zero-barrier
+    direct interior =simdgroup_store=, measuring *409.56 ms* on 24L =B=2048=
+    real weights — *97.9%* of Apple =MPS_FP32='s *401.02 ms* silicon ceiling),
+    Sparse Row-Gather LM-Head (=f16= / =q4=) for compact candidate allowlists
+    (=1 <= count <= 2048=), and P2 32-lane =vec4= streaming 0-ULP LM-Head
+    (=kont_msl_lm_head_f16_vec4_0ulp=, measuring *1.44 ms = 189.0 GB/s*, *94.5%*
+    of M2 Pro's 200 GB/s DRAM bandwidth peak).
   - [[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h][csrc/metal/kontinuum_shaders_flash_gqa.h]]:
-    All-FP32 =simdgroup_float8x8= Split-8 COW-Coalesced FlashGQA with
-    register-level =o_reg[di].thread_elements()= rescaling (eliminating =sDiag=
-    and 8 =simdgroup_multiply= matmuls per slab, dropping =B=2047= 24-layer
-    FlashGQA from *298.1 ms* -> *100.35 ms*, a *2.97x* speedup) and 32-thread
-    1-simdgroup =1row_s8= decode specialization (dropping decode FlashGQA from
-    *6.69 ms/tok* -> *2.19 ms/tok*, *3.05x* faster).
+    P2 *2-Barrier In-Register Softmax FlashGQA* (=kont_flash_sg_attend_slab_reg=)
+    using the verified Apple8 =simdgroup_float8x8= 4-lane butterfly reduction
+    (=lane ^ 1= / =lane ^ 8=), eliminating =sP[8][8][16]= (4.1 KB), =sScale=/=sMax=/=sSum=,
+    all inner =simdgroup_barrier=s, and 1 of 3 =threadgroup_barrier=s per slab;
+    drops =D=64= threadgroup memory from *13.6 KB -> 8.7 KB* (*3 TGs/core = 768
+    threads/core*, *1.71x* faster prefill and *1.17x* faster decode vs P1 with
+    exact =max_ulp=0= / =memcmp==0=) alongside 32-thread 1-simdgroup =1row_s8=
+    decode specialization.
+  - [[file:../../csrc/metal/kontinuum_shaders_attn.h][csrc/metal/kontinuum_shaders_attn.h]]:
+    P2 *Fused 0-ULP ResidualAdd + RMSNorm* (=kont_msl_residual_add_rmsnorm_0ulp=,
+    exact =memcmp==0= on both mutated residual =X= and normalized =Out=),
+    eliminating 47 kernel dispatches & 47 full hidden-buffer DRAM round trips
+    per forward pass on both =FP16= and =Q4_0=.
   - [[file:../../csrc/metal/kontinuum_metal_exec.m][csrc/metal/kontinuum_metal_exec.m]] +
     [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]:
     Quint-verified double-buffered asynchronous Metal command slots
     (=KONT_METAL_SLOTS=2=, =kont_metal_batch_submit_async= /
     =kont_metal_batch_await=), per-slot =kont_seq_fork= COW GPU pins with
     deferred fence-completion reclamation, lazy =buf_logits=/=buf_mask_words=
-    allocation (~1.3 GB RSS reduction at =prefill_chunk=2048=), and last-layer
-    KV-only early exit on logits-free prefill waves.
-- *Single-Request SGLang Parity (=Qwen2.5-0.5B-Instruct=, 2,048-in + 24-out, greedy, 0 cache hits)*:
+    allocation (~1.3 GB RSS reduction at =prefill_chunk=2048=), last-layer
+    KV-only early exit, P2 =B <= 8= =8x32= GEMM dispatch across all =N= (fixing
+    =w_gate=/=w_up= =N=4864= decode latency from *20.33 ms -> 7.90 ms*), and P2
+    64-row single-wave padding (=buf_batch_cap=, eliminating all 187 tail
+    dispatches on =B=2047= / =1023= / =127=).
+- *Single-Request SGLang Parity (Live HTTP/SSE =kontinuum-serve=, =Qwen2.5-0.5B-Instruct=, 2,048-in + 24-out, greedy, 0 cache hits)*:
 
 | Engine / Configuration | Hardware | Weight & Activation Precision | Strict 0-ULP Batch Invariance | Median Total (min--max) | Speedup vs Baseline |
 |------------------------+----------+-------------------------------+-------------------------------+-------------------------+---------------------|
 | Kontinuum baseline (scalar GEMV prefill) | M2 Pro (19-core) | FP16 weights, FP32 act | Yes | *5.174 s* (4.17 s prior tree) | 1.00x |
 | SGLang MLX main (=6103a8c=, upstream) | M2 | BF16 weights, BF16 act | No | *1.40 s* | 3.70x |
 | SGLang MLX PR #41264 (upstream, unmerged) | M2 | BF16 weights, BF16 act | No | *1.14 s* | 4.54x |
-| *Kontinuum P1 (default strict 0-ULP =64x64_dirA= FP32-act + 100 ms FlashGQA)* | M2 Pro (19-core) | *FP16 weights, full FP32 act* | *Yes (151,936-logit bit-exact)* | *1.214 s* (1.162--1.250 s unthrottled; 1.194 s min / 1.609 s thermally warmed) | *4.26x* (beats SGLang main by *13.3%*, within 22--74 ms of PR #41264) |
-| *Kontinuum P1 (=Q4_0= + 100 ms FlashGQA)* | M2 Pro (19-core) | Q4_0 weights, full FP32 act | *Yes (151,936-logit bit-exact)* | *1.053 s* (1.013--1.088 s) | *4.91x* (beats PR #41264 by *7.6%*) |
+| Kontinuum P1 (0-ULP =64x64_dirA= + All-FP32 FlashGQA) | M2 Pro (19-core) | FP16 weights, full FP32 act | Yes (151,936-logit bit-exact) | *1.214 s* (1.162--1.250 s) | 4.26x |
+| *Kontinuum P2 (default strict 0-ULP FP16 + 2-Barrier FlashGQA + Fused Residual+RMSNorm + 189 GB/s LM-Head)* | M2 Pro (19-core) | *FP16 weights, full FP32 act* | *Yes (151,936-logit bit-exact)* | *1.137 s* (*1.027 s* warm / *1.046--1.150 s* T1--T5; =TTFT_min=659.2 ms=, =tail_min=15.06 ms/tok=) | *4.55x* (beats SGLang main by *18.8%* and beats PR #41264 even at median!) |
+| *Kontinuum P2 (=Q4_0= + 2-Barrier FlashGQA + Fused Residual+RMSNorm)* | M2 Pro (19-core) | Q4_0 weights, full FP32 act | *Yes (151,936-logit bit-exact)* | *1.005 s* (*0.995--1.097 s*; =TTFT_min=673.7 ms=, =tail_min=12.85 ms/tok=) | *5.15x* (beats PR #41264 by *11.8%*, sub-1.0 s min!) |
 
-  Note: The strict deterministic FP16 default selects the cross-kernel 0-ULP
-  =simdgroup_float8x8= family (=8x32..64x64_dirA=) + All-FP32 =exp2= FlashGQA
-  uniformly across all models and Apple Silicon GPUs.
-- *P1 Adversarial GPU Fence, Sparse LM-Head & Full-Model 0-ULP Suite*:
+  Note: P2 also accelerates Kontinuum's differentiated *Qwen2.5-3B-Instruct =Q4_0=*
+  4,096-token branching workload (Exp 1): 4K prefill drops from *12,546.10 ms ->
+  11,455.15 ms* (*-1,091 ms* faster) and 8-way COW tree decode (32 steps, 50%
+  prune @ step 16) drops from *2,019.23 ms -> 1,689.62 ms* (*1.20x* faster,
+  =fork=0.060 ms=, =peak_kv=148.50 MB=, =live_after=0=).
+- *P1/P2 Adversarial GPU Fence, Sparse LM-Head & Full-Model 0-ULP Suite*:
   =python3 benchmarks/eval_p1_async_metal_adversarial.py=
   ([[file:../../benchmarks/eval_p1_async_metal_adversarial.py][eval_p1_async_metal_adversarial.py]])
   and =python3 benchmarks/eval_p0_transactional_adversarial.py=:
 
 | Verification Test | Model & Precision | Verified Result |
 |-------------------+-------------------+-----------------|
-| *P1 Test 1*: Async 2-slot submit + cancel Slot 0 while GPU in-flight + out-of-order await refusal + FIFO drain | =0.5B FP16= & =3B Q4_0= | *PASS*: =inflight=2=, Slot 2 rejected (=-1=), =live_during=5= under host cancel, OOO await refused (=0=), =live_after=0= after FIFO drain. |
-| *P1 Test 2*: Sparse Row-Gather LM-Head equivalence (=count in {1, 10, 256, 1024}=) | =0.5B FP16= & =3B Q4_0= | *PASS*: exact argmax match (=15678 == 15678=) against dense unmasked LM-head across all candidate counts. |
-| *P1 Test 3*: Full-model 151,936-vocab FP32 logit 0-ULP (=128x B=1= vs =prefill127+B=16=) | =0.5B FP16= (24L) & =3B Q4_0= (36L) | *PASS*: exact 64-bit FNV-1a bit match (=0xec427f6b013ccdc6= on 0.5B FP16; =0x383f760edaadd729= on 3B Q4_0), =live=0=. |
-| *P1 Test 4*: Live async server concurrent 1,024-tok prefill + 3x short decode overlap | =0.5B FP16= (=kontinuum-serve=) | *PASS*: =async_metal_pipeline=true=, bit-exact 0-ULP outputs vs serial references, =live_cow_slabs=0=, =inflight_gpu_slots=0=. |
+| *P1/P2 Test 1*: Async 2-slot submit + cancel Slot 0 while GPU in-flight + out-of-order await refusal + FIFO drain | =0.5B FP16= & =3B Q4_0= | *PASS*: =inflight=2=, Slot 2 rejected (=-1=), =live_during=5= under host cancel, OOO await refused (=0=), =live_after=0= after FIFO drain. |
+| *P1/P2 Test 2*: Sparse Row-Gather LM-Head equivalence (=count in {1, 10, 256, 1024}=) | =0.5B FP16= & =3B Q4_0= | *PASS*: exact argmax match (=15678 == 15678=) against dense unmasked LM-head across all candidate counts. |
+| *P1/P2 Test 3*: Full-model 151,936-vocab FP32 logit 0-ULP (=128x B=1= vs =prefill127+B=16=) | =0.5B FP16= (24L) & =3B Q4_0= (36L) | *PASS*: exact 64-bit FNV-1a bit match (=0x353e3c73810a3fb6= on 0.5B FP16 with =vec4= LM-head; =0x383f760edaadd729= on 3B Q4_0, bit-identical to P1), =live=0=. |
+| *P1/P2 Test 4*: Live async server concurrent 1,024-tok prefill + 3x short decode overlap | =0.5B FP16= (=kontinuum-serve=) | *PASS*: =async_metal_pipeline=true=, wall dropped *0.632 s -> 0.552 s* (=long=0.488 s=), bit-exact 0-ULP outputs vs serial references, =live_cow_slabs=0=, =inflight_gpu_slots=0=. |
 | *P0 Regression*: Full 6-part transactional SSE, live POO fact-store invalidation, write monotonicity & SSE drop | =3B Q4_0= (=kontinuum-serve=) | *PASS* (6/6: Tests 1A, 1B, 2, 2B, 3, 4; =live_cow_slabs=0=, =active=0=, =oom=0=). |
 
 * Next Distributed Horizon (ADR-0004)

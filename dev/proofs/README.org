@@ -21,14 +21,17 @@ under [[file:../../init.ss][init.ss]].
   traces; it is *not* exhaustive TLC state-space enumeration and *not* an
   unbounded symbolic Apalache proof (=apalache-mc= is not installed on the
   current host; even standard Apalache checks are bounded in step depth).
-- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 10 unbounded algebraic,
-  transactional, and GPU-pipeline theorems (=fork_then_release_conserves_refcount=,
+- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 14 unbounded algebraic,
+  transactional, GPU-pipeline, and fused-kernel theorems
+  (=fork_then_release_conserves_refcount=,
   =forkN_then_releaseN_conserves_refcount=, =rollback_preserves_sse_prefix=,
   =rollback_preserves_external_writes=, =commit_preserves_all_valid=,
   =selective_invalidation_preserves_unrelated=, =async_cancel_preserves_gpu_pin=,
   =async_submit_cancel_retire_conserves_refcount=, =tiled_0ulp_k_step_equivalence=,
-  and =sparse_row_gather_equivalence=); it is *not* a mechanized refinement proof
-  of the C11 slab arena or Metal GPU command buffers.
+  =sparse_row_gather_equivalence=, =in_register_softmax_tree_equivalence=,
+  =fused_residual_rmsnorm_equivalence=, =single_wave_padded_batch_invariance=,
+  and =vec4_ksplit_lm_head_batch_invariance=); it is *not* a mechanized
+  refinement proof of the C11 slab arena or Metal GPU command buffers.
 
 * Specifications, Bounds & Checked Properties
 
@@ -151,3 +154,4 @@ under [[file:../../init.ss][init.ss]].
 | =clearRadixSessions= | =sweep-expired-sessions!= ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], =DELETE /v1/sessions=) + =kont_radix_evict_lru= ([[file:../../csrc/kontinuum_scheduler.c][csrc/kontinuum_scheduler.c]]) | Eviction clears both session table handles and Radix-TTL pins in one scheduler cycle. |
 | =submitSlot(s, seqs)= / =retireSlot(s)= | =kont_metal_batch_submit_async= & =kont_metal_batch_await= ([[file:../../csrc/metal/kontinuum_metal_exec.m][csrc/metal/kontinuum_metal_exec.m]]) + =scheduler-loop!= ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) | Per-slot =kont_seq_fork= pins hold COW refcounts until Metal =addCompletedHandler= signals =done_sem= and FIFO epoch retirement releases pins; scheduler excludes the prefilling =pf-req= from the overlapped decode wave so no two in-flight slots write to the same tail block. |
 | Lean Thm 9 (=tiled_0ulp_k_step_equivalence=) & Thm 10 (=sparse_row_gather_equivalence=) | =kont_msl_gemm_f16_0ulp_{8x32..64x64}= & =kont_msl_lm_head_sparse_{f16,q4}= ([[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h][csrc/metal/kontinuum_shaders_f16_gemm.h]]) | Hardware =simdgroup_float8x8= matches sequential FP32 FMA bit-for-bit on M2 Pro; full 24L/36L 151,936-logit hash equality verified empirically across =B=1..2048=. |
+| Lean Thm 11--14 (=in_register_softmax_tree_equivalence=, =fused_residual_rmsnorm_equivalence=, =single_wave_padded_batch_invariance=, =vec4_ksplit_lm_head_batch_invariance=) | =kont_flash_sg_attend_slab_reg= ([[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h][kontinuum_shaders_flash_gqa.h]]), =kont_msl_residual_add_rmsnorm_0ulp= ([[file:../../csrc/metal/kontinuum_shaders_attn.h][kontinuum_shaders_attn.h]]), =buf_batch_cap= 64-row padding ([[file:../../csrc/metal/kontinuum_metal_exec.m][kontinuum_metal_exec.m]]), & =kont_msl_lm_head_f16_vec4_0ulp= ([[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h][kontinuum_shaders_f16_gemm.h]]) | Verified =max_ulp=0= / =memcmp==0= on Apple8 M2 Pro across =1row= vs =cow8=, fused vs split Residual+RMSNorm, padded =B=2047->2048=, and 151,936-logit =B=1..2048= (=0x353e3c73810a3fb6= on 0.5B FP16; =0x383f760edaadd729= on 3B Q4_0). |

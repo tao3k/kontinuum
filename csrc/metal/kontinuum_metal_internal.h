@@ -14,6 +14,7 @@
 #import <Metal/Metal.h>
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <dispatch/dispatch.h>
+#import <os/lock.h>
 
 #include "kontinuum_internal.h"
 
@@ -25,6 +26,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_embed_q4;
     id<MTLComputePipelineState> pso_f32_to_f16;
     id<MTLComputePipelineState> pso_rmsnorm_0ulp;
+    id<MTLComputePipelineState> pso_residual_add_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
@@ -33,6 +35,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_gemm_f16_32x64;
     id<MTLComputePipelineState> pso_gemm_f16_64x64;
     id<MTLComputePipelineState> pso_gemm_f16_64x64_dirA;
+    id<MTLComputePipelineState> pso_lm_head_f16_vec4;
     id<MTLComputePipelineState> pso_lm_head_sparse_f16;
     id<MTLComputePipelineState> pso_lm_head_sparse_q4;
     id<MTLComputePipelineState> pso_gemm_q4_8x32;
@@ -125,6 +128,51 @@ typedef struct {
     int32_t              in_flight;
     int32_t              retiring;
 } kont_metal_cmd_slot_t;
+
+struct kont_metal_ctx {
+    const kont_model_t *model;
+    kont_arena_t       *arena;
+    uint32_t            max_batch;
+    uint32_t            buf_batch_cap;
+    uint32_t            max_seq_len;
+    uint32_t            max_blocks_per_seq;
+    uint32_t            mask_n_words;
+    uint32_t            logits_cap;
+    int32_t             zero_copy_arena;
+    uint32_t            weight_dtype;
+
+    id<MTLBuffer>       tok_embed;
+    id<MTLBuffer>       rms_final;
+    id<MTLBuffer>       lm_head;
+    id<MTLBuffer>       dummy_bias;
+    kont_metal_layer_t *layers;
+
+    id<MTLBuffer>       slab_buf;
+
+    kont_mps_cache_entry_t mps_cache[KONT_MPS_CACHE_CAP];
+    uint32_t               mps_cache_len;
+
+    /* Quint-verified double-buffered command slots & FIFO epoch retirement. */
+    kont_metal_cmd_slot_t  slots[KONT_METAL_SLOTS];
+    os_unfair_lock         owner_lock;
+    uint64_t               queue_instance;
+    uint64_t               submitted_epoch;
+    uint64_t               retired_epoch;
+
+    /* Shared device scratch buffers (hazard-tracked serially by MTLCommandQueue). */
+    id<MTLBuffer>       buf_X;
+    id<MTLBuffer>       buf_XB;
+    id<MTLBuffer>       buf_XB2;
+    id<MTLBuffer>       buf_Q;
+    id<MTLBuffer>       buf_K;
+    id<MTLBuffer>       buf_V;
+    id<MTLBuffer>       buf_HB;
+    id<MTLBuffer>       buf_HB2;
+    id<MTLBuffer>       buf_A_f16;
+    id<MTLBuffer>       buf_attn_split_O;
+    id<MTLBuffer>       buf_attn_split_MS;
+    id<MTLBuffer>       buf_logits;
+};
 
 kont_metal_runtime_t *kont_metal_rt_get(void);
 

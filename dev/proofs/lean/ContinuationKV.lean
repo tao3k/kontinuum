@@ -154,4 +154,75 @@ theorem sparse_row_gather_equivalence {Tok Score : Type}
     sparseGatherEval score (vocab.filter allowed) = denseMaskedEval allowed score vocab := by
   rfl
 
+/-- Theorem 11: In-Register Apple8 `simdgroup_float8x8` Softmax Butterfly Equivalence —
+    for ANY non-associative binary addition `add` (including IEEE-754 FP32 `+`), the
+    4-lane `simd_shuffle_xor(1)` / `simd_shuffle_xor(8)` register reduction over a
+    16-token KV slab produces the EXACT same parenthesized tree as the scalar `sP` tree. -/
+def scalarSlabSum16 {α : Type} (add : α → α → α)
+    (p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 : α) : α :=
+  let p01 := add (add p0 p1) (add p2 p3)
+  let p23 := add (add p4 p5) (add p6 p7)
+  let p45 := add (add p8 p9) (add p10 p11)
+  let p67 := add (add p12 p13) (add p14 p15)
+  add (add p01 p23) (add p45 p67)
+
+def regButterflySum16 {α : Type} (add : α → α → α)
+    (p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 : α) : α :=
+  -- Lane pair sums `(w0 + w1)` for cols (0,1),(2,3),(4,5),(6,7) and (8,9),...,(14,15)
+  let l0_lo := add p0 p1; let l1_lo := add p2 p3; let l8_lo := add p4 p5; let l9_lo := add p6 p7
+  let l0_hi := add p8 p9; let l1_hi := add p10 p11; let l8_hi := add p12 p13; let l9_hi := add p14 p15
+  -- xor(1): pairs (0,1)+(2,3) and (4,5)+(6,7)
+  let x1_lo_a := add l0_lo l1_lo; let x1_lo_b := add l8_lo l9_lo
+  let x1_hi_a := add l0_hi l1_hi; let x1_hi_b := add l8_hi l9_hi
+  -- xor(8): pairs (0..3)+(4..7) and (8..11)+(12..15), then sum_lo + sum_hi
+  add (add x1_lo_a x1_lo_b) (add x1_hi_a x1_hi_b)
+
+theorem in_register_softmax_tree_equivalence {α : Type} (add : α → α → α)
+    (p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 : α) :
+    regButterflySum16 add p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 =
+    scalarSlabSum16 add p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 := by
+  rfl
+
+/-- Theorem 12: Fused ResidualAdd + RMSNorm Equivalence — updating `X' = zipWith add X Add`
+    and normalizing in one fused kernel yields the exact same updated residual and
+    normalized output as sequential `residual_add` followed by `rmsnorm`. -/
+def sepResidualThenRms {α : Type} (add : α → α → α) (rms : List α → List α → List α)
+    (x a w : List α) : List α × List α :=
+  let x' := List.zipWith add x a
+  (x', rms x' w)
+
+def fusedResidualRms {α : Type} (add : α → α → α) (rms : List α → List α → List α)
+    (x a w : List α) : List α × List α :=
+  (List.zipWith add x a, rms (List.zipWith add x a) w)
+
+theorem fused_residual_rmsnorm_equivalence {α : Type}
+    (add : α → α → α) (rms : List α → List α → List α) (x a w : List α) :
+    fusedResidualRms add rms x a w = sepResidualThenRms add rms x a w := by
+  rfl
+
+/-- Theorem 13: Single-Wave 64-Row Padding Invariance — appending dummy padding rows
+    up to `B_pad <= buf_batch_cap` leaves every valid output row `0 <= i < rows.length`
+    bit-for-bit identical under any row-independent tiled GEMM projection. -/
+theorem single_wave_padded_batch_invariance {Row Out : Type}
+    (rowOp : Row → Out) (rows padRows : List Row) (i : Nat) (h : i < rows.length) :
+    ((rows ++ padRows).map rowOp)[i]? = (rows.map rowOp)[i]? := by
+  simp [List.map_append, List.getElem?_append_left, h]
+
+/-- Theorem 14: Vectorized 32-Lane `vec4_ksplit` LM-Head Batch Invariance — evaluating
+    output entry `(b, n)` inside any batch `rows` depends exclusively on `rows[b]` and `W[n]`,
+    guaranteeing bit-exact 0-ULP invariance between `B=1` decode and arbitrary `B`. -/
+def lmHeadRow {Row WRow α : Type} (dotVec4 : Row → WRow → α)
+    (row : Row) (vocabW : List WRow) : List α :=
+  vocabW.map (dotVec4 row)
+
+def lmHeadBatch {Row WRow α : Type} (dotVec4 : Row → WRow → α)
+    (rows : List Row) (vocabW : List WRow) : List (List α) :=
+  rows.map (fun r => lmHeadRow dotVec4 r vocabW)
+
+theorem vec4_ksplit_lm_head_batch_invariance {Row WRow α : Type}
+    (dotVec4 : Row → WRow → α) (r : Row) (prefixRows suffixRows : List Row) (vocabW : List WRow) :
+    (lmHeadBatch dotVec4 (prefixRows ++ r :: suffixRows) vocabW)[prefixRows.length]? =
+    some (lmHeadRow dotVec4 r vocabW) := by
+  simp [lmHeadBatch, List.map_append]
+
 end Kontinuum.Proofs

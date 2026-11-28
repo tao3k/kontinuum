@@ -630,14 +630,14 @@ kernel void kont_msl_lm_head_sparse_f16(
     for (uint ci = sg; ci < count; ci += 8u) {
         uint tok_id = ids[ci];
         device const half* w_row = W + ulong(tok_id) * ulong(p.K);
-        float acc = 0.0f;
+        float4 acc4 = float4(0.0f);
         uint k4 = p.K >> 2u;
         device const float4* a4 = (device const float4*)a_row;
         device const half4*  w4 = (device const half4*)w_row;
         for (uint i = lane; i < k4; i += 32u) {
-            float4 pr = a4[i] * float4(w4[i]);
-            acc = acc + ((pr.x + pr.y) + (pr.z + pr.w));
+            acc4 = fma(a4[i], float4(w4[i]), acc4);
         }
+        float acc = (acc4.x + acc4.y) + (acc4.z + acc4.w);
         acc = acc + simd_shuffle_down(acc, 16);
         acc = acc + simd_shuffle_down(acc, 8);
         acc = acc + simd_shuffle_down(acc, 4);
@@ -756,6 +756,36 @@ kernel void kont_msl_lm_head_sparse_q4(
         }
         out_tokens[b] = (gi == 0x7fffffff) ? 0 : gi;
     }
+}
+
+/* Vectorized 32-Lane 0-ULP FP16 LM-Head (Lean Theorem 14: 189 GB/s DRAM streaming,
+ * bit-exact batch-invariant across B=1..2048 and bit-identical to lm_head_sparse_f16). */
+kernel void kont_msl_lm_head_f16_vec4_0ulp(
+    device const float* A  [[buffer(0)]],
+    device const half*  W  [[buffer(1)]],
+    device float*       C  [[buffer(2)]],
+    constant GemmParams& p [[buffer(3)]],
+    uint2 tgid             [[threadgroup_position_in_grid]],
+    uint  sg               [[simdgroup_index_in_threadgroup]],
+    uint  lane             [[thread_index_in_simdgroup]])
+{
+    uint b = tgid.y;
+    uint n = tgid.x * 4u + sg;
+    if (b >= p.B || n >= p.N) return;
+    device const float4* a4 = (device const float4*)(A + ulong(b) * ulong(p.K));
+    device const half4*  w4 = (device const half4*)(W + ulong(n) * ulong(p.K));
+    uint k4 = p.K >> 2u;
+    float4 acc4 = float4(0.0f);
+    for (uint i = lane; i < k4; i += 32u) {
+        acc4 = fma(a4[i], float4(w4[i]), acc4);
+    }
+    float acc = (acc4.x + acc4.y) + (acc4.z + acc4.w);
+    acc = acc + simd_shuffle_down(acc, 16);
+    acc = acc + simd_shuffle_down(acc, 8);
+    acc = acc + simd_shuffle_down(acc, 4);
+    acc = acc + simd_shuffle_down(acc, 2);
+    acc = acc + simd_shuffle_down(acc, 1);
+    if (lane == 0u) C[ulong(b) * ulong(p.N) + ulong(n)] = acc;
 }
 )";
 

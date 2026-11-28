@@ -31,61 +31,6 @@ static uint64_t allocate_queue_instance(void) {
     return 0;
 }
 
-@implementation KontMetalFence
-- (instancetype)initWithTicket:(kont_metal_ticket_t)ticket {
-    if ((self = [super init])) {
-        _ticket = ticket;
-        _done = dispatch_semaphore_create(0);
-        if (!_done) return nil;
-    }
-    return self;
-}
-@end
-
-struct kont_metal_ctx {
-    const kont_model_t *model;
-    kont_arena_t       *arena;
-    uint32_t            max_batch;
-    uint32_t            max_seq_len;
-    uint32_t            max_blocks_per_seq;
-    uint32_t            mask_n_words;
-    uint32_t            logits_cap;
-    int32_t             zero_copy_arena;
-    uint32_t            weight_dtype;
-
-    id<MTLBuffer>       tok_embed;
-    id<MTLBuffer>       rms_final;
-    id<MTLBuffer>       lm_head;
-    id<MTLBuffer>       dummy_bias;
-    kont_metal_layer_t *layers;
-
-    id<MTLBuffer>       slab_buf;
-
-    kont_mps_cache_entry_t mps_cache[KONT_MPS_CACHE_CAP];
-    uint32_t               mps_cache_len;
-
-    /* Quint-verified double-buffered command slots & FIFO epoch retirement. */
-    kont_metal_cmd_slot_t  slots[KONT_METAL_SLOTS];
-    os_unfair_lock         owner_lock;
-    uint64_t               queue_instance;
-    uint64_t               submitted_epoch;
-    uint64_t               retired_epoch;
-
-    /* Shared device scratch buffers (hazard-tracked serially by MTLCommandQueue). */
-    id<MTLBuffer>       buf_X;
-    id<MTLBuffer>       buf_XB;
-    id<MTLBuffer>       buf_XB2;
-    id<MTLBuffer>       buf_Q;
-    id<MTLBuffer>       buf_K;
-    id<MTLBuffer>       buf_V;
-    id<MTLBuffer>       buf_HB;
-    id<MTLBuffer>       buf_HB2;
-    id<MTLBuffer>       buf_A_f16;
-    id<MTLBuffer>       buf_attn_split_O;
-    id<MTLBuffer>       buf_attn_split_MS;
-    id<MTLBuffer>       buf_logits;
-};
-
 static id<MTLBuffer> wrap_or_upload_bytes(id<MTLDevice> dev, const void *src, size_t nbytes) {
     size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);
     if (page_sz >= 4096 && (((uintptr_t)src) & (page_sz - 1u)) == 0 && nbytes > 0) {
@@ -246,15 +191,17 @@ kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *are
             }
         }
 
-        mc->buf_X      = [rt->device newBufferWithLength:(size_t)B * H     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_XB     = [rt->device newBufferWithLength:(size_t)B * H     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_XB2    = [rt->device newBufferWithLength:(size_t)B * H     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_Q      = [rt->device newBufferWithLength:(size_t)B * H     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_K      = [rt->device newBufferWithLength:(size_t)B * KV    * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_V      = [rt->device newBufferWithLength:(size_t)B * KV    * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_HB     = [rt->device newBufferWithLength:(size_t)B * F     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_HB2    = [rt->device newBufferWithLength:(size_t)B * F     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_A_f16  = [rt->device newBufferWithLength:(size_t)B * max_k * sizeof(uint16_t) options:MTLResourceStorageModeShared];
+        const uint32_t B_cap = (B + 63u) & ~63u;
+        mc->buf_batch_cap = B_cap;
+        mc->buf_X      = [rt->device newBufferWithLength:(size_t)B_cap * H     * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_XB     = [rt->device newBufferWithLength:(size_t)B_cap * H     * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_XB2    = [rt->device newBufferWithLength:(size_t)B_cap * H     * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_Q      = [rt->device newBufferWithLength:(size_t)B_cap * H     * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_K      = [rt->device newBufferWithLength:(size_t)B_cap * KV    * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_V      = [rt->device newBufferWithLength:(size_t)B_cap * KV    * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_HB     = [rt->device newBufferWithLength:(size_t)B_cap * F     * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_HB2    = [rt->device newBufferWithLength:(size_t)B_cap * F     * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_A_f16  = [rt->device newBufferWithLength:(size_t)B_cap * max_k * sizeof(uint16_t) options:MTLResourceStorageModeShared];
         mc->buf_attn_split_O  = [rt->device newBufferWithLength:(size_t)B * 8u * H * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_attn_split_MS = [rt->device newBufferWithLength:(size_t)B * 8u * m->n_heads * 2u * sizeof(float) options:MTLResourceStorageModeShared];
         if (!ensure_logits_capacity(rt->device, mc, init_decode_cap)) {
@@ -417,8 +364,12 @@ static void encode_gemm(kont_metal_runtime_t *rt,
             [enc setBuffer:bufW offset:0 atIndex:1];
             [enc setBuffer:bufC offset:0 atIndex:2];
             [enc setBytes:&p length:sizeof(p) atIndex:3];
-            if (B >= 64u && (N & 63u) == 0u && (K & 31u) == 0u) {
-                uint32_t B_full = B & ~63u;
+            uint32_t B_pad = (B + 63u) & ~63u;
+            if ((B >= 64u || (B >= 48u && bufC != mc->buf_logits && B_pad <= mc->buf_batch_cap)) &&
+                (N & 63u) == 0u && (K & 31u) == 0u) {
+                /* Single-wave 64-aligned dispatch eliminates 187 tail launches on B=2047/1023/127. */
+                uint32_t B_full = ((B & 63u) >= 48u && bufC != mc->buf_logits && B_pad <= mc->buf_batch_cap)
+                                  ? B_pad : (B & ~63u);
                 host_gemm_params_t pf = {B_full, N, K};
                 [enc setComputePipelineState:rt->pso_gemm_f16_64x64_dirA];
                 [enc setBuffer:bufA offset:0 atIndex:0];
@@ -427,7 +378,7 @@ static void encode_gemm(kont_metal_runtime_t *rt,
                 [enc setBytes:&pf length:sizeof(pf) atIndex:3];
                 [enc dispatchThreadgroups:MTLSizeMake(N / 64u, B_full / 64u, 1)
                     threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-                uint32_t B_rem = B - B_full;
+                uint32_t B_rem = (B > B_full) ? (B - B_full) : 0u;
                 if (B_rem > 0u) {
                     host_gemm_params_t pr = {B_rem, N, K};
                     [enc setBuffer:bufA offset:(NSUInteger)((size_t)B_full * K * sizeof(float)) atIndex:0];
@@ -538,6 +489,22 @@ static void encode_rmsnorm(kont_metal_runtime_t *rt, id<MTLCommandBuffer> cb,
     [enc setBuffer:bufW offset:0 atIndex:1];
     [enc setBuffer:bufY offset:0 atIndex:2];
     [enc setBytes:&p length:sizeof(p) atIndex:3];
+    [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+}
+
+static void encode_residual_rmsnorm(kont_metal_runtime_t *rt, id<MTLCommandBuffer> cb,
+                                    id<MTLComputeCommandEncoder> __strong *enc_ptr,
+                                    id<MTLBuffer> bufX, id<MTLBuffer> bufAdd,
+                                    id<MTLBuffer> bufW, id<MTLBuffer> bufY,
+                                    uint32_t B, uint32_t H, float eps) {
+    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
+    [enc setComputePipelineState:rt->pso_residual_add_rmsnorm_0ulp];
+    host_rms_params_t p = {B, H, eps};
+    [enc setBuffer:bufX offset:0 atIndex:0];
+    [enc setBuffer:bufAdd offset:0 atIndex:1];
+    [enc setBuffer:bufW offset:0 atIndex:2];
+    [enc setBuffer:bufY offset:0 atIndex:3];
+    [enc setBytes:&p length:sizeof(p) atIndex:4];
     [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
 
@@ -696,10 +663,12 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
         const uint32_t bh_len = B * H;
         const uint32_t bf_len = B * F;
 
+        if (m->n_layers > 0u) {
+            encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->layers[0].rms_att, mc->buf_XB, B, H, m->rms_eps);
+        }
         for (uint32_t l = 0; l < m->n_layers; ++l) {
             kont_metal_layer_t *ml = &mc->layers[l];
 
-            encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, ml->rms_att, mc->buf_XB, B, H, m->rms_eps);
             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, mc->buf_Q, B, H,  H, deterministic_gemm);
             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, mc->buf_K, B, KV, H, deterministic_gemm);
             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, mc->buf_V, B, KV, H, deterministic_gemm);
@@ -780,20 +749,9 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
             }
 
             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wo, mc->buf_XB2, B, H, H, deterministic_gemm);
-
-            {
-                id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-                [enc setComputePipelineState:rt->pso_residual_add];
-                [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
-                [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
-                [enc setBytes:&bh_len length:sizeof(bh_len) atIndex:2];
-                [enc dispatchThreads:MTLSizeMake(bh_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-            }
-
-            encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, ml->rms_ffn, mc->buf_XB, B, H, m->rms_eps);
+            encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, ml->rms_ffn, mc->buf_XB, B, H, m->rms_eps);
             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_gate, mc->buf_HB,  B, F, H, deterministic_gemm);
             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_up,   mc->buf_HB2, B, F, H, deterministic_gemm);
-
             {
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                 [enc setComputePipelineState:rt->pso_swiglu];
@@ -803,20 +761,25 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                 [enc dispatchThreads:MTLSizeMake(bf_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             }
 
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB, B, H, F, deterministic_gemm);
-
-            {
+            encode_gemm(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB2, B, H, F, deterministic_gemm);
+            if (l + 1u < m->n_layers) {
+                encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, mc->layers[l + 1u].rms_att, mc->buf_XB, B, H, m->rms_eps);
+            } else if (compute_logits) {
+                encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, mc->rms_final, mc->buf_XB, B, H, m->rms_eps);
+            } else {
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                 [enc setComputePipelineState:rt->pso_residual_add];
-                [enc setBuffer:mc->buf_X  offset:0 atIndex:0];
-                [enc setBuffer:mc->buf_XB offset:0 atIndex:1];
+                [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
+                [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
                 [enc setBytes:&bh_len length:sizeof(bh_len) atIndex:2];
                 [enc dispatchThreads:MTLSizeMake(bh_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             }
         }
 
         if (compute_logits) {
-            encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->rms_final, mc->buf_XB, B, H, m->rms_eps);
+            if (m->n_layers == 0u) {
+                encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->rms_final, mc->buf_XB, B, H, m->rms_eps);
+            }
             if (use_sparse_lm) {
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                 host_sparse_lm_params_t sp = {
@@ -834,7 +797,19 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                 [enc setBytes:&sp length:sizeof(sp) atIndex:5];
                 [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             } else {
-                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, mc->buf_logits, B, V, H, deterministic_gemm);
+                if (mc->weight_dtype == 1u && (H & 3u) == 0u) {
+                    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
+                    host_gemm_params_t lmp = {B, V, H};
+                    [enc setComputePipelineState:rt->pso_lm_head_f16_vec4];
+                    [enc setBuffer:mc->buf_XB     offset:0 atIndex:0];
+                    [enc setBuffer:mc->lm_head    offset:0 atIndex:1];
+                    [enc setBuffer:mc->buf_logits offset:0 atIndex:2];
+                    [enc setBytes:&lmp length:sizeof(lmp) atIndex:3];
+                    [enc dispatchThreadgroups:MTLSizeMake((V + 3u) / 4u, B, 1)
+                        threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+                } else {
+                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, mc->buf_logits, B, V, H, deterministic_gemm);
+                }
 
                 host_argmax_params_t ap = {B, V, mc->mask_n_words};
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);

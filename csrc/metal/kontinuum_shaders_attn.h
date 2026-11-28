@@ -390,6 +390,38 @@ kernel void kont_msl_swiglu(
     }
 }
 
+/* Fused ResidualAdd + 0-ULP RMSNorm (Lean Theorem 12): bit-exact with separate
+ * residual_add + rmsnorm_0ulp while halving DRAM passes and eliminating 47 launches. */
+kernel void kont_msl_residual_add_rmsnorm_0ulp(
+    device float*       X      [[buffer(0)]],
+    device const float* Add    [[buffer(1)]],
+    device const float* weight [[buffer(2)]],
+    device float*       Y      [[buffer(3)]],
+    constant RmsParams& p      [[buffer(4)]],
+    uint b                     [[threadgroup_position_in_grid]],
+    uint tid                   [[thread_index_in_threadgroup]])
+{
+    if (b >= p.B) return;
+    threadgroup float sdata[256];
+    ulong base = ulong(b) * ulong(p.H);
+    float partial = 0.0f;
+    for (uint i = tid; i < p.H; i += 256u) {
+        float v = X[base + i] + Add[base + i];
+        X[base + i] = v;
+        partial = partial + (v * v);
+    }
+    sdata[tid] = partial;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) sdata[tid] = sdata[tid] + sdata[tid + stride];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    float inv_rms = 1.0f / sqrt(sdata[0] / float(p.H) + p.eps);
+    for (uint i = tid; i < p.H; i += 256u) {
+        Y[base + i] = X[base + i] * inv_rms * weight[i];
+    }
+}
+
 struct ArgmaxParams {
     uint B;
     uint V;

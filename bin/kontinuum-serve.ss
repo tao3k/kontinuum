@@ -27,7 +27,6 @@
 
 (import :std/control
         :std/sync/atomic
-        :std/sync/fiber
         :std/net/http/server
         :std/net/url
         :std/time/timeout
