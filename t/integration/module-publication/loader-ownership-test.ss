@@ -19,8 +19,8 @@
     (test-case "admit-module-test-layout! enforces every local Loader owner across all mounts and rejects flat t/ suites"
       (def published (admit-kontinuum-test-layout!))
       (check (pair? published) => #t)
-      ;; All 20 local Yuanxu owners across Profiles, Runtime, Compiler, Kernel, Server, Scenarios, Proofs.Quint
-      (check (>= (length published) 20) => #t)
+      ;; All 22 local Yuanxu owners across Profiles, Runtime, Compiler, Kernel, Server, Scenarios, Proofs.Quint
+      (check (>= (length published) 22) => #t)
       ;; Zero stray *-test.ss files directly under t/
       (check (filter (lambda (name) (string-suffix? "-test.ss" name))
                      (directory-files tests-root))
@@ -30,8 +30,9 @@
       (def qualification (.get tao3k/kontinuum.init.exports tests qualification))
       (def owners
         '(tao3k/kontinuum/profiles/inference-profiles/interface
+          tao3k/kontinuum/runtime/concurrency/interface
           tao3k/kontinuum/runtime/continuation/interface
-          tao3k/kontinuum/runtime/fiber-scheduler/interface
+          tao3k/kontinuum/runtime/thread-scheduler/interface
           tao3k/kontinuum/runtime/batch-coalescer/interface
           tao3k/kontinuum/runtime/recurrent-state/interface
           tao3k/kontinuum/runtime/inference-engine/interface
@@ -45,10 +46,11 @@
           tao3k/kontinuum/kernel/substrate/interface
           tao3k/kontinuum/server/http-gateway/interface
           tao3k/kontinuum/scenarios/mvp-phase0/interface
+          tao3k/kontinuum/scenarios/concurrency-verification/interface
           tao3k/kontinuum/dev/proofs/quint/continuation-kv-lifecycle/interface
           tao3k/kontinuum/dev/proofs/quint/tile-task-effect-safety/interface
           tao3k/kontinuum/dev/proofs/quint/transactional-plan-rollback/interface
           tao3k/kontinuum/dev/proofs/quint/async-metal-pipeline/interface))
       (def selected (.call qualification .select owners))
-      (check (= (length (.get selected spec)) 20) => #t)
+      (check (= (length (.get selected spec)) 22) => #t)
       ((.get selected admit-current)))))

@@ -15,6 +15,15 @@ package EngineVerification {
     private import ProgramBranchOwner::AdoptProgramRow;
     private import Kontinuum::kontinuumEngine;
     private import KontinuumRequirements::modelParametricExecution;
+    private import KontinuumRequirements::controlAndActorAtomicity;
+    private import ClauseResumption::OneShotCellState;
+    private import ClauseResumption::PrevalidatedOneShotNextState;
+    private import ClauseResumption::PrevalidatedOneShotMayJump;
+    private import ClauseResumption::StepOneShotPromote;
+    private import ClauseResumption::PromotedReplayHasBranchAuthority;
+    private import ThreadActorWake::NurseryRefillAllowed;
+    private import ThreadActorWake::ActorNurseryCancelZeroOrphans;
+    private import ThreadActorWake::DirectReplyCompletionSafe;
 
     private import SharedAttentionRules::TwoForecastRows;
     private import SharedAttentionRules::MayVerifyPrefixTree;
@@ -360,4 +369,28 @@ package EngineVerification {
         RegionAdmission::MayOfferWinnerOverlay(peer,5,5,AdmitPhysicalTreeRows(4,4,true,physical,true,true,true),true,0,cost,cost,28,true,40) and
         not RegionAdmission::MayOfferWinnerOverlay(peer,5,5,physical,true,0,cost,cost,30,true,40)
     }
+
+    calc def ControlAtomicBoundary {
+        doc /* Verifies delimited control, atomic one-shot, thread nursery, and actor completion boundary laws: pre-CAS barrier preservation, absorbing consumed state, promoted replay non-authority, zero-active nursery absorption, zero-orphan cancel, and DirectReplyPeer ABA late-reply safety. */
+        return : Boolean;
+        PrevalidatedOneShotNextState(OneShotCellState::live,true,true) == OneShotCellState::live and
+        not PrevalidatedOneShotMayJump(OneShotCellState::live,true,true) and
+        PrevalidatedOneShotNextState(OneShotCellState::live,false,false) == OneShotCellState::live and
+        PrevalidatedOneShotNextState(OneShotCellState::live,false,true) == OneShotCellState::consumed and
+        PrevalidatedOneShotMayJump(OneShotCellState::live,false,true) and
+        not PrevalidatedOneShotMayJump(OneShotCellState::consumed,false,true) and
+        StepOneShotPromote(OneShotCellState::live) == OneShotCellState::multishot and
+        StepOneShotPromote(OneShotCellState::consumed) == OneShotCellState::consumed and
+        PrevalidatedOneShotMayJump(OneShotCellState::multishot,false,true) and
+        PromotedReplayHasBranchAuthority(OneShotCellState::live,true,true,true) and
+        not PromotedReplayHasBranchAuthority(OneShotCellState::multishot,true,true,true) and
+        NurseryRefillAllowed(1,1) and not NurseryRefillAllowed(0,1) and
+        ActorNurseryCancelZeroOrphans(true,0,0,true) and
+        not ActorNurseryCancelZeroOrphans(true,1,0,true) and
+        not ActorNurseryCancelZeroOrphans(true,0,1,true) and
+        DirectReplyCompletionSafe(true,true,false,true) and
+        not DirectReplyCompletionSafe(true,true,true,true) and
+        not DirectReplyCompletionSafe(true,true,false,false)
+    }
+    dependency controlBoundaryDischargesSafety from ControlAtomicBoundary to controlAndActorAtomicity;
 }

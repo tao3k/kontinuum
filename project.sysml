@@ -22,9 +22,10 @@ package 'Kontinuum' {
         }
 
         part 'runtimePlane' : 'ArchitecturalPlane' {
-            doc /* Layer 5 Unified True-SMP Execution: SRFI-226 continuations, work-stealing Fibers/ActorNursery, Continuous Batching Coalescer (PLAS + Radix-TTL), and off-heap linear COW KV/MLA/SSM arenas. */
+            doc /* Layer 5 Unified Execution: delimited control, atomic cells, unified Gerbil Scheme threads and actors (:std/sync/nursery, :std/actor, :std/sync/channel), Continuous Batching Coalescer (PLAS + Radix-TTL), and off-heap linear COW KV/MLA/SSM arenas. */
+            part 'concurrency' : 'YuanxuModule';
             part 'continuation' : 'YuanxuModule';
-            part 'fiberScheduler' : 'YuanxuModule';
+            part 'threadScheduler' : 'YuanxuModule';
             part 'batchCoalescer' : 'YuanxuModule';
             part 'recurrentState' : 'YuanxuModule';
             part 'inferenceEngine' : 'YuanxuModule';
@@ -51,11 +52,13 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Layer 6 Formal & Empirical Evidence Plane: executable RFC scenarios plus Quint/Lean protocol proofs (KV COW lifecycle + Tile Task effect linearity) and C_token evidence receipts. */
+            doc /* Layer 6 Formal & Empirical Evidence Plane: executable RFC and concurrency verification scenarios plus Quint/Lean protocol proofs (KV COW lifecycle, Tile Task effect linearity, and Actor/Control handoff) and C_token evidence receipts. */
             part 'mvpPhase0' : 'YuanxuModule';
+            part 'concurrencyVerification' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
+            part 'gambitActorHandoffProof' : 'FormalArtifact';
             part graphHandoffModel : 'FormalArtifact';
             part graphCancelCustodyProof : 'FormalArtifact';
         }
@@ -80,8 +83,8 @@ package 'Kontinuum' {
     dependency 'engine-uses-ascent-scheduler'
         from 'kontinuumEngine'::'runtimePlane'::'inferenceEngine'
         to 'kontinuumEngine'::'compilerPlane'::'ascentScheduler';
-    dependency 'fiber-scheduler-drives-substrate'
-        from 'kontinuumEngine'::'runtimePlane'::'fiberScheduler'
+    dependency 'thread-scheduler-drives-substrate'
+        from 'kontinuumEngine'::'runtimePlane'::'threadScheduler'
         to 'kontinuumEngine'::'kernelPlane'::'substrate';
     dependency 'batch-coalescer-drives-substrate'
         from 'kontinuumEngine'::'runtimePlane'::'batchCoalescer'
@@ -100,7 +103,22 @@ package 'Kontinuum' {
         to 'kontinuumEngine'::'runtimePlane'::'recurrentState';
     dependency 'proofs-verify-nursery-cancel'
         from 'kontinuumEngine'::'verificationPlane'::'quintKvLifecycle'
-        to 'kontinuumEngine'::'runtimePlane'::'fiberScheduler';
+        to 'kontinuumEngine'::'runtimePlane'::'threadScheduler';
+    dependency 'continuation-uses-concurrency'
+        from 'kontinuumEngine'::'runtimePlane'::'continuation'
+        to 'kontinuumEngine'::'runtimePlane'::'concurrency';
+    dependency 'thread-scheduler-uses-concurrency'
+        from 'kontinuumEngine'::'runtimePlane'::'threadScheduler'
+        to 'kontinuumEngine'::'runtimePlane'::'concurrency';
+    dependency 'inference-engine-uses-concurrency'
+        from 'kontinuumEngine'::'runtimePlane'::'inferenceEngine'
+        to 'kontinuumEngine'::'runtimePlane'::'concurrency';
+    dependency 'verification-exercises-concurrency'
+        from 'kontinuumEngine'::'verificationPlane'::'concurrencyVerification'
+        to 'kontinuumEngine'::'runtimePlane'::'concurrency';
+    dependency 'proofs-verify-actor-control-handoff'
+        from 'kontinuumEngine'::'verificationPlane'::'gambitActorHandoffProof'
+        to 'kontinuumEngine'::'runtimePlane'::'concurrency';
     dependency 'proofs-verify-tile-effect-linearity'
         from 'kontinuumEngine'::'verificationPlane'::'quintTileTaskEffectSafety'
         to 'kontinuumEngine'::'kernelPlane'::'tilePipeline';
@@ -108,10 +126,11 @@ package 'Kontinuum' {
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference-profiles/ (Mount: Profiles) */ }
-        part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
+        part 'runtime' { doc /* runtime/{concurrency,continuation,thread-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
+        part 'server' { doc /* server/http-gateway/ (Mount: Server, Yuanxu (.def Build) -> kontinuum-serve) */ }
         part 'compiler' { doc /* compiler/{graph-ir,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
         part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (modular C11/Metal/CUDA substrate & ffi.ss) + benchmarks/ */ }
-        part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
+        part 'scenarios' { doc /* scenarios/{mvp-phase0,concurrency-verification}/ (Mount: Scenarios) */ }
         part 'devArchitecture' { doc /* dev/architecture/ (designs and ADRs), dev/sysml/ (requirements, protocols and allocation to these modules), dev/evidence/ (measurements) */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }
         part 'tests' { doc /* t/yanxu/<Mount>/<owner>/*-test.ss + t/integration/module-publication/loader-ownership-test.ss (admit-module-test-layout!) */ }

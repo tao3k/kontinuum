@@ -211,3 +211,39 @@ Live M2 Pro (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) result:
 | Cross-mode 0-ULP HTTP output parity (all 8 concurrent responses) | *=True=* (bit-exact across row reordering) |
 | =POST /v1/plan/generate= extent-captured SRFI-226 rollback | =accepted = True=, =repairs_executed = 1=, =checkpoint_step = 12=, =restore_ms = 0.02=, =joint_cuts_kept = 2= |
 | Post-cleanup COW KV slab reclamation | =live_cow_slabs = 0= (both server arms) |
+
+* 6. Unified Gerbil Concurrency, Control & Actor Verification + Upstream Parity Audit
+
+Kontinuum's runtime layer was converged onto unified Gerbil Scheme threads, actors,
+delimited control, and lock-free atomics with strict separation of concerns:
+- [[file:../../runtime/concurrency/interface.ss][runtime/concurrency/]] (=atomic.ss=, =control.ss=, =nursery.ss=, =types.ss=, =objects.ss=, =interface.ss=):
+  pure Gerbil =cond-expand= module-resolution layer backed directly by =:std/sync/atomic=,
+  =:std/control=, =:std/sync/nursery=, =:std/sync/barrier=, and =:std/sync/channel= (zero
+  compiled =.ssi= artifact probing, zero legacy Fiber/Actor split).
+- [[file:../../runtime/thread-scheduler/objects.ss][runtime/thread-scheduler/]],
+  [[file:../../runtime/continuation/objects.ss][runtime/continuation/]], and
+  [[file:../../runtime/inference-engine/objects.ss][runtime/inference-engine/]]:
+  slim object-layer facades delegating concurrency, lock-free 3-state one-shot cells, and
+  work-stealing =parallel-map-list= to =Runtime.concurrency=.
+- [[file:../../scenarios/concurrency-verification/interface.ss][scenarios/concurrency-verification/]] (=actor-nursery.ss=, =control-atomic.ss=):
+  dedicated verification module exercising =:std/actor= (=with-actor-nursery=,
+  =DirectReplyPeer= =actor-call= / =actor-call-async=, =completion-try-abandon!=,
+  =with-actor-context=, =actor-nursery-cancel!=) and =:std/control= / =:std/sync/atomic=.
+- SysML v2 ([[file:../../project.sysml][project.sysml]], [[file:../sysml/system-requirements.sysml][system-requirements.sysml]],
+  [[file:../sysml/runtime/continuation/resumption.sysml][resumption.sysml]],
+  [[file:../sysml/runtime/thread-scheduler/thread-actor.sysml][thread-actor.sysml]],
+  [[file:../sysml/clause/allocation.sysml][allocation.sysml]],
+  [[file:../sysml/clause/engine-verification.sysml][engine-verification.sysml]]) and
+  Lean 4 bridge ([[file:../proofs/lean/GambitActorHandoff.lean][GambitActorHandoff.lean]])
+  extended with =REQ-CONTROL-ATOMIC-SAFETY=, =ControlAtomicBoundary=,
+  =prevalidated_barrier_reject_preserves_wait_cell=, and
+  =closed_nursery_refill_spawns_zero_orphans=.
+
+Verified live results:
+
+| Verification Gate | Command | Result |
+|-------------------+---------+--------|
+| Full 22-owner Yuanxu suite | =just test= | *22 / 22 =MODULE-OK=*, =HARNESS-OK=, =OK= (exit 0) |
+| 8-core native concurrency & =:std/actor= | =just verify-concurrency-runtime 8= | =thread=unified-threads=, =control=native-control=, =contenders=64 -> winners=1, rejected=63=, =actors=32, sync_rpcs=128, async_rpcs=128, abandoned=8, ctx_ok=#t, orphans=0, live_slabs=0=, =tasks=128 -> sum=8256, live_slabs=0= |
+| Lean 4 upstream handoff bridge | =just verify-gambit-actor-handoff ..= | *exit 0* (all 9 upstream refinement models + =GambitActorHandoff.lean=) |
+| Upstream =gerbil-smp= =:std/control= audit | =gerbil-std-control-c51-c52-repro.ss= | Reproduced 4 live parity gaps against Gambit Phase C51 & C52 (=prompt.ss:263-301= pre-CAS one-shot burn; =effect.ss:218-225= tail-handler scope hijacking & self-recursion); formalized in =gambit-SMP/dev/refactoring/modern-c/= (Quint 4/4 + 10k traces, Lean 4 5 theorems / 0 sorry, Org Section 66). |

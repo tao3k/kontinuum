@@ -139,4 +139,22 @@ package ThreadActorWake {
         VisitStructuredGate(controlTurn,6,true) and
             ((row == 0 and controlTurn % 16 == 6) or (row == 1 and controlTurn % 16 == 14))
     }
+    calc def NurseryRefillAllowed {
+        doc /* Phase C49 Theorem 1 (NurseryCasCloseContinuableFinallyAndParkerSeqRefinement): non-zero refill CAS succeeds iff active > 0. Once active == 0 (teardown complete), refill is strictly absorbing and spawns zero orphans. */
+        in active : Integer; in delta : Integer;
+        return : Boolean;
+        active > 0 and delta > 0
+    }
+    calc def ActorNurseryCancelZeroOrphans {
+        doc /* Unified N:M ActorNursery teardown: cancellation drains every sibling in ActorNursery-tgroup (survivingThreads == 0), reclaims off-heap COW slabs (liveSlabsAfter == 0), and keeps in-flight device pins intact until fence retirement (GambitActorHandoff.suspend_or_unwind_with_kernel_in_flight). */
+        in cancelled : Boolean; in survivingThreads : Integer; in liveSlabsAfter : Integer; in devicePinsPreserved : Boolean;
+        return : Boolean;
+        cancelled and survivingThreads == 0 and liveSlabsAfter == 0 and devicePinsPreserved
+    }
+    calc def DirectReplyCompletionSafe {
+        doc /* Zero-hop DirectReplyPeer actor-call / actor-call-async ABA late-reply safety: a reply settles the caller's Completion iff protocol and seqno match and the Completion has not been abandoned via completion-try-abandon!, while SRFI-226 actor-context marks survive cross-processor suspension. */
+        in protocolMatch : Boolean; in seqnoMatch : Boolean; in abandoned : Boolean; in actorContextPreserved : Boolean;
+        return : Boolean;
+        protocolMatch and seqnoMatch and not abandoned and actorContextPreserved
+    }
 }

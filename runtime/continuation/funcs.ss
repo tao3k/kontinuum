@@ -4,8 +4,10 @@
 
 ;;; Concise higher-order functional kernel for Kontinuum's delimited
 ;;; continuation & COW KV lifecycle module (Gerbil v0.19 typed MOP, ADR-0005).
+;;; Delegates lock-free 3-state one-shot cells to `Runtime.concurrency`.
 
 (import "./types.ss"
+        "../concurrency/objects.ss"
         :kontinuum-substrate/ffi)
 (export with-finally
         with-cow-arena
@@ -14,17 +16,15 @@
         range-list
         fold-range
         percent-saved
-        split-prompt-stack
-        collect-marks-by-key
         make-linear-oneshot
         invoke-linear-oneshot!
+        promote-linear-oneshot!
+        linear-oneshot-state
         linear-oneshot-consumed?)
 
 ;;; Suspension-transparent cleanup bracket (never fires on continuation yield).
 (def (with-finally (cleanup : :procedure) (thunk : :procedure))
-  (let ((res (with-catch (lambda (e) (cleanup) (raise e)) thunk)))
-    (cleanup)
-    res))
+  (with-cleanup cleanup thunk))
 
 ;;; Append `count` fresh COW KV blocks to `seq` and return `seq`.
 (def (append-blocks! (seq : :foreign) (count : :fixnum))
@@ -85,37 +85,29 @@
                             (exact->inexact baseline)))))
         :integer)))
 
-;;; Pure prompt-stack split at `tag`: returns `(values prefix frame rest)`.
-(def (split-prompt-stack (stack : :list) (tag : prompt-tag))
-  (let loop ((xs stack :- :list) (prefix '() :- :list))
-    (cond
-     ((null? xs) (values #f #f #f))
-     ((eq? (vector-ref (car xs) 0) tag)
-      (values (reverse prefix) (car xs) (cdr xs)))
-     (else (loop (cdr xs) (cons (car xs) prefix))))))
-
-;;; Pure projection of continuation marks matching `key` (innermost first).
-(def (collect-marks-by-key (marks : :list) (key : :symbol))
-  => :list
-  (:- (foldr (lambda (entry acc)
-               (if (eq? (car entry) key) (cons (cdr entry) acc) acc))
-             '()
-             marks)
-      :list))
-
-;;; Linear one-shot continuation guard preventing illegal side-effect replay.
+;;; Lock-free 3-state one-shot continuation guard (`live`, `consumed`, `multishot`).
 (def (make-linear-oneshot (k : :procedure))
   => oneshot-guard
-  (make-oneshot-guard (box #f) k))
+  (make-oneshot-guard (make-oneshot-cell) k))
+
+(def (linear-oneshot-state (g : oneshot-guard))
+  => :symbol
+  (using (og g :- oneshot-guard)
+    (oneshot-cell-state og.consumed-box)))
 
 (def (linear-oneshot-consumed? (g : oneshot-guard))
   => :boolean
+  (eq? (linear-oneshot-state g) 'consumed))
+
+(def (promote-linear-oneshot! (g : oneshot-guard))
+  => :boolean
   (using (og g :- oneshot-guard)
-    (:- (unbox og.consumed-box) :boolean)))
+    (if (oneshot-cell-promote! og.consumed-box)
+      #t
+      (error "Cannot promote consumed one-shot continuation (CONSUMED is absorbing)"))))
 
 (def (invoke-linear-oneshot! (g : oneshot-guard) val)
   (using (og g :- oneshot-guard)
-    (when (unbox og.consumed-box)
-      (error "Linear one-shot continuation already consumed (side-effect replay forbidden)"))
-    (set-box! og.consumed-box #t)
-    (og.k val)))
+    (if (oneshot-cell-claim! og.consumed-box)
+      (og.k val)
+      (error "Linear one-shot continuation already consumed (side-effect replay forbidden)"))))

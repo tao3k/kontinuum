@@ -7,6 +7,8 @@ import EffectUnwindAndMultishotFreezeRefinement
 import Srfi226LockFreeOneShotRefinement
 import FiberNurseryFinallyUnwindAndCloseAbaRefinement
 import TwoPhaseWindingGuardAndGenFaultRefinement
+import Srfi226BarrierFullExtentAndOneshotPrecheckRefinement
+import NurseryCasCloseContinuableFinallyAndParkerSeqRefinement
 
 namespace Kontinuum.GambitActorHandoff
 open FiberChannelCloseAndCrossSchedWake (routeTarget routeWake wake_always_targets_owning_scheduler)
@@ -172,5 +174,29 @@ theorem generator_producer_exit (s : Custody) (active : s.scope.joined = false) 
   rw [phase1_suspending_effect_preserves_gen_running, unchanged,
       phase1_caller_after_raise_transitions_gen_to_done,joined,pins]
   exact ⟨rfl,rfl⟩
+
+open Srfi226NoncompLcaDiffAndOneshotPrecheckRefinement
+open NurseryCasFinallyParkerRefinement
+
+/-- A barrier-blocked or missing-prompt invocation against a live branch wait
+    one-shot cell MUST reject non-destructively, leaving the cell strictly live
+    (discharges `PrevalidatedOneShotNextState` in `dev/sysml/runtime/continuation/resumption.sysml`). -/
+theorem prevalidated_barrier_reject_preserves_wait_cell
+    (c : OneShotCell) (barrierBlocked promptActive : Bool)
+    (hLive : c.state = OscState.live)
+    (hReject : barrierBlocked = true ∨ promptActive = false) :
+    let (c', jumped) := invokeOneShot c barrierBlocked promptActive
+    jumped = false ∧ c'.state = OscState.live ∧ c'.jumps = c.jumps :=
+  rejected_oneshot_preserves_live_state c barrierBlocked promptActive hLive hReject
+
+/-- Once a structured thread or actor nursery reaches `active = 0`, any late
+    spawn refill CAS is strictly absorbing and spawns zero orphaned threads
+    (discharges `NurseryRefillAllowed` in `dev/sysml/runtime/thread-scheduler/thread-actor.sysml`). -/
+theorem closed_nursery_refill_spawns_zero_orphans
+    (s : NurseryCasFinallyParkerRefinement.NurseryState) (delta : Nat)
+    (hZero : s.active = 0) (hOrph : s.orphans = 0) :
+    let (s', ok) := nurseryRefillCas s delta
+    ok = false ∧ s'.active = 0 ∧ s'.orphans = 0 :=
+  zero_active_absorbing_no_orphan s delta hZero hOrph
 
 end Kontinuum.GambitActorHandoff

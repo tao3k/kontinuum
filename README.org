@@ -118,8 +118,8 @@ local HuggingFace weights (=Qwen/Qwen2.5-0.5B-Instruct= and
                          |
                          v
   +-------------------------------------------------------------------+
-  |  server/http-gateway/ (Server mount) | Runtime.inference-engine & Fibers |
-  |  SRFI-226 Delimited Continuations  |  Structured ActorNurseries   |
+  |  server/http-gateway/ (Server mount) | Runtime.inference-engine & N:M Threads |
+  |  SRFI-226 Delimited Continuations  |  Unified N:M Thread Nurseries + SRFI-230 |
   +-------------------------------------------------------------------+
   |  Compiler.contract-decoder (LR + POO 4-Domain Semantic Rollback)  |
   |  Compiler.ascent-scheduler (Incremental Datalog + Radix-TTL/PLAS) |
@@ -154,7 +154,7 @@ via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 | Mount | Domain Path | Key Modules | Responsibility |
 |-------+-------------+-------------+----------------|
 | =Profiles= | [[file:profiles/inference-profiles/interface.ss][profiles/]] | =inference-profiles= | 3-axis orthogonal profile registry and Band-5 monotonic governance floor. |
-| =Runtime= | [[file:runtime/continuation/interface.ss][runtime/]] | =continuation=, =fiber-scheduler=, =batch-coalescer=, =recurrent-state=, =inference-engine= | SRFI-226 delimited continuations, structured Fiber/Actor nurseries with COW cancellation, continuous batching, PLAS, Radix-TTL and vocabulary-sized token masks, POO =RecurrentState.= (=PagedKVState.=, =MLAState.=, =HybridSSMState.=), MCTS search, and tool suspend/resume. |
+| =Runtime= | [[file:runtime/continuation/interface.ss][runtime/]] | =continuation=, =thread-scheduler=, =batch-coalescer=, =recurrent-state=, =inference-engine= | SRFI-226 delimited continuations, unified N:M native Gambit thread nurseries + SRFI-230 atomics (`:std/sync/nursery`, `:std/sync/channel`, zero Fiber/Actor split), continuous batching, PLAS, Radix-TTL and vocabulary-sized token masks, POO =RecurrentState.= (=PagedKVState.=, =MLAState.=, =HybridSSMState.=), MCTS search, and tool suspend/resume. |
 | =Compiler= | [[file:compiler/graph-ir/interface.ss][compiler/]] | =graph-ir=, =extension-registry=, =contract-decoder=, =ascent-scheduler= | Semantic Compute Graph IR with POO incremental repair, =CompilerExtensionManifest= + Ascent admissibility gate, 4-domain =gerbil-parser= LR + POO semantic rollback, and retained =gerbil-ascent= KV/ETA + selective fact-invalidation planner. |
 | =Kernel= | [[file:kernel/tile-pipeline/interface.ss][kernel/]] | =tile-pipeline=, =tile-schedule=, =ring-buffer=, =substrate= | Scheme =def-tile-pipeline= DSL with POO target extensibility (ADR-0003), Ascent linear-effect & wave verifier, lock-free off-heap command ring, and modular C11 / Accelerate / Metal / CUDA substrate (=csrc/=). |
 | =Scenarios= | [[file:scenarios/mvp-phase0/interface.ss][scenarios/]] | =mvp-phase0= | Executable RFC 0001 4-part verification scenario. |

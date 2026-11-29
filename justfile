@@ -296,6 +296,19 @@ bench-h1-h3 model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4" workers="8"
       -o "{{ smp_h1_h3_bin }}" benchmarks/h1-h3-joint-co-design-bench.ss
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_h1_h3_bin }}" "-:p{{ workers }},max-heap=4G"
 
+# Verify Runtime.concurrency, :std/actor ActorNursery, :std/control, and :std/sync/atomic live across host cores.
+[group('verification')]
+verify-concurrency-runtime workers="8": build-smp-substrate
+    @set -eu; stage=$(mktemp -d "{{ gerbil_path }}/.conc-verify.XXXXXXXX"); trap 'rm -rf "$stage"' EXIT; \
+      mkdir -p "$stage/lib" "$stage/bin"; \
+      cd "{{ justfile_directory() }}" && \
+      GERBIL_HOME="$(cd "{{ smp_gerbil_bin }}/.." && pwd -P)" \
+      GERBIL_PATH="$stage" \
+      GERBIL_LOADPATH="$stage/lib:{{ smp_lib_dir }}" \
+      {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e \
+        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "runtime/concurrency/atomic" "-O") (gxc: "runtime/concurrency/control" "-O") (gxc: "runtime/concurrency/nursery" "-O") (gxc: "runtime/concurrency/objects" "-O") (exe: "benchmarks/concurrency-runtime-verify" bin: "kontinuum-concurrency-verify" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" verbose: #t))'; \
+      "$stage/bin/kontinuum-concurrency-verify" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+
 # Build the Kontinuum HTTP/SSE server from `server/http-gateway/build.ss` (`(.def Build)`).
 # Links only SMP static modules, isolating from any regular package store build.
 [group('build')]
@@ -392,6 +405,10 @@ verify-quint: verify-execution-checkpoint
     quint test --backend=typescript --match '^crew.*Test$' dev/proofs/quint/async-metal-pipeline/mask_worker_crew.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/shared_syntax_mask.qnt
     python3 dev/proofs/quint/check_shared_syntax_mutations.py
+    quint typecheck dev/proofs/quint/async-metal-pipeline/selected_decode.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --selected-decode
+    quint typecheck dev/proofs/quint/async-metal-pipeline/peer_prefix_retirement.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --peer-prefix
     quint typecheck dev/proofs/quint/async-metal-pipeline/stream_renewal.qnt
     quint test --backend=typescript --match '^renewal.*Test$' dev/proofs/quint/async-metal-pipeline/stream_renewal.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/terminal_post.qnt
@@ -480,7 +497,9 @@ verify-lean-poo-engine lean_poo_dir:
     export LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}"
     lake env lean --root="$sources" -o "$artifacts/ActorServiceClock.olean" "$sources/ActorServiceClock.lean"
     lake env lean --root="$sources" -o "$artifacts/TokenPieceMask.olean" "$sources/TokenPieceMask.lean"
-    lake env lean "$sources/SharedSyntaxMask.lean"
+    lake env lean --root="$sources" -o "$artifacts/SharedSyntaxMask.olean" "$sources/SharedSyntaxMask.lean"
+    lake env lean "$sources/SelectedDecode.lean"
+    lake env lean "$sources/PeerPrefixRetirement.lean"
     lake env lean --root="$sources" -o "$artifacts/TokenizerByteView.olean" "$sources/TokenizerByteView.lean"
     lake env lean --root="$sources" -o "$artifacts/MaskShardPublication.olean" "$sources/MaskShardPublication.lean"
     lake env lean --root="$sources" -o "$artifacts/DenseMaskHandoff.olean" "$sources/DenseMaskHandoff.lean"
@@ -559,6 +578,8 @@ verify-gambit-actor-handoff gambit_smp_dir:
       lean/Srfi226LockFreeOneShotRefinement
       lean4/FiberNurseryFinallyUnwindAndCloseAbaRefinement
       lean4/TwoPhaseWindingGuardAndGenFaultRefinement
+      lean4/Srfi226BarrierFullExtentAndOneshotPrecheckRefinement
+      lean4/NurseryCasCloseContinuableFinallyAndParkerSeqRefinement
     )
     for source in "${sources[@]}"; do
       lean --root="$models/${source%/*}" -o "$artifacts/${source##*/}.olean" "$models/$source.lean"

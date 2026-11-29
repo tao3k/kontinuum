@@ -111,6 +111,6 @@ package CodeEditHandoff {
     dependency substrateComputesTargetRows from VerifyEditBlock to kontinuumEngine::kernelPlane::substrate;
     dependency actorAcceptsDraft from AcceptEditRows to kontinuumEngine::runtimePlane::inferenceEngine;
     dependency recurrentStateOwnsAcceptedTail from AdoptEditPrefix to kontinuumEngine::runtimePlane::recurrentState;
-    dependency schedulerRoutesEditWake from RouteFiberWake to kontinuumEngine::runtimePlane::fiberScheduler;
+    dependency schedulerRoutesEditWake from RouteFiberWake to kontinuumEngine::runtimePlane::threadScheduler;
     dependency continuationOwnsEditSuffix from ResumeClauseContinuation to kontinuumEngine::runtimePlane::continuation;
 }

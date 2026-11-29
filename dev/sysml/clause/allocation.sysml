@@ -24,7 +24,7 @@ package ClauseAllocation {
     dependency ascentExecutesFullEvaluation from EvaluateClauseFully to kontinuumEngine::compilerPlane::ascentScheduler;
     dependency authorizeOriginalBranch from AuthorizeTicketUse to SameBranchInstance;
     dependency authorizeOriginalSubmission from AuthorizeTicketUse to SameMetalSubmission;
-    dependency workerReturnsCapturedBorrow from kontinuumEngine::runtimePlane::fiberScheduler to ReturnCpuBorrow;
+    dependency workerReturnsCapturedBorrow from kontinuumEngine::runtimePlane::threadScheduler to ReturnCpuBorrow;
     dependency admitAgainstCustody from AdmitCpuBorrow to kontinuumEngine::runtimePlane::recurrentState;
     dependency returnToCustody from ReturnCpuBorrow to kontinuumEngine::runtimePlane::recurrentState;
     dependency closeBranchAdmission from RevokeBranch to kontinuumEngine::runtimePlane::recurrentState;
@@ -32,7 +32,7 @@ package ClauseAllocation {
     dependency lateReceiptForHostDrain from CancelGraphClause to ReturnRevokedCpuBorrow;
     dependency ackCarriesCapturedInstance from AcknowledgeCpuQuiescence to SameBranchInstance;
     dependency gerbilOwnsRevocation from RevokeBranch to kontinuumEngine::runtimePlane::inferenceEngine;
-    dependency schedulerRoutesWakes from RouteFiberWake to kontinuumEngine::runtimePlane::fiberScheduler;
+    dependency schedulerRoutesWakes from RouteFiberWake to kontinuumEngine::runtimePlane::threadScheduler;
     dependency branchOwnsOneShotClaim from ClaimClauseResume to kontinuumEngine::runtimePlane::inferenceEngine;
     dependency resumeThroughDelimitedControl from ResumeClauseContinuation to kontinuumEngine::runtimePlane::continuation;
     dependency runtimeReleasesHost from DrainHostKv to kontinuumEngine::runtimePlane::recurrentState;
@@ -62,4 +62,8 @@ package ClauseAllocation {
     dependency custodyForHostKv from kontinuumEngine::runtimePlane::recurrentState to cpuCustody;
     dependency graphOwnsSourceVersion from kontinuumEngine::compilerPlane::graphIr to sourceVersion;
     dependency engineTracksRevision from kontinuumEngine::runtimePlane::inferenceEngine to revisionCursor;
+    dependency concurrencyOwnsOneShotCas from kontinuumEngine::runtimePlane::concurrency to PrevalidatedOneShotNextState;
+    dependency concurrencyOwnsNurseryCas from kontinuumEngine::runtimePlane::concurrency to NurseryRefillAllowed;
+    dependency handoffProofDischargesControl from kontinuumEngine::verificationPlane::gambitActorHandoffProof to kontinuumEngine::runtimePlane::concurrency;
+    dependency verificationExercisesActorReply from kontinuumEngine::verificationPlane::concurrencyVerification to DirectReplyCompletionSafe;
 }
