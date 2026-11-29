@@ -22,7 +22,9 @@
         parse-sample-cfg
         sample-cfg-with-seed
         sample-cfg-merge-key
+        find-stop-seq-match
         find-stop-seq-index
+        max-stop-seq-len
         env-int
         remove-eq
         shared-prefix-len
@@ -89,13 +91,14 @@
    ((string-contains? model-dir "1.5B") "Qwen/Qwen2.5-1.5B-Instruct")
    (else "Qwen/Qwen2.5-0.5B-Instruct")))
 
-;;; Fixed-slot Gerbil v0.19 typed session entry pinned in Radix-TTL cache.
+;;; Fixed-slot Gerbil v0.19 typed session entry pinned in Radix-TTL cache (HBM or Host DRAM).
 (defstruct pinned-session
-  ((seq        : :foreign)
-   (pvec       : :vector)
-   (phash      : :integer)
-   (expire-ms  : :integer)
-   (fact-epoch : :integer))
+  ((seq        :? :foreign)
+   (offloaded  :? :foreign)
+   (pvec       :  :vector)
+   (phash      :  :integer)
+   (expire-ms  :  :integer)
+   (fact-epoch :  :integer))
   final: #t)
 
 ;;; Immutable per-request GPU sampling & stop-sequence policy (Axis 5 of ContinuationMergeKey).
@@ -178,13 +181,28 @@
                 (inner (fx+ j 1)))
                (else (outer (fx+ i 1)))))))))))
 
-(def (find-stop-seq-index (text : :string) (stop-seqs : :list))
+(def (find-stop-seq-match (text : :string) (stop-seqs : :list))
   (let lp ((xs stop-seqs) (best #f))
     (if (null? xs)
       best
-      (let ((idx (%string-index-of text (car xs))))
+      (let* ((needle (car xs))
+             (idx (%string-index-of text needle)))
         (lp (cdr xs)
-            (if (and idx (or (not best) (fx< idx best))) idx best))))))
+            (if (and idx (or (not best) (fx< idx (car best))))
+              (cons idx needle)
+              best))))))
+
+(def (find-stop-seq-index (text : :string) (stop-seqs : :list))
+  (let ((m (find-stop-seq-match text stop-seqs)))
+    (and m (car m))))
+
+(def (max-stop-seq-len (stop-seqs : :list))
+  => :fixnum
+  (let lp ((xs stop-seqs :- :list) (m 0 :- :fixnum))
+    => :fixnum
+    (if (null? xs)
+      m
+      (lp (cdr xs) (fxmax m (string-length (car xs)))))))
 
 ;;; Bounded TTL immutable result memoization entry guarded by 6-axis MergeKey & fact-epoch.
 (defstruct memo-entry
@@ -268,11 +286,13 @@
    (followers         :- :list)
    (leader-detached?  :- :boolean)
    (enqueued-at-s     :- :flonum)
-   ;; GPU sampling config, exact masked logprobs & stop-sequence truncation (Phase J):
+   ;; GPU sampling config, exact masked logprobs & stop-sequence truncation (Phase J/K):
    (scfg              :  sample-cfg)
    (sum-logprob       :- :flonum)
    (token-logprobs    :- :list)
    (stop-trimmed-text :- :t)
+   (stop-holdback     :- :string)
+   (matched-stop      :- :t)
    ;; Thread-safe event mailbox from scheduler -> HTTP handler thread:
    (ev-mutex         :- :mutex)
    (ev-cv            :- :condvar)
@@ -287,7 +307,7 @@
    (tok              :  :foreign)
    (digit-table      :  :vector)
    (arena            :  :foreign)
-   (mctx             :  :foreign)
+   (ectx             :  :foreign)
    (bctx             :  :foreign)
    (bctx-pf          :  :foreign)
    (radix            :  :foreign)

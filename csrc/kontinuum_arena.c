@@ -29,6 +29,9 @@ kont_arena_t *kont_arena_create(uint32_t max_blocks, uint32_t bytes_per_block) {
     atomic_init(&a->scan_cursor, 0);
     atomic_init(&a->cow_copy_blocks, 0);
     atomic_init(&a->cow_copy_bytes, 0);
+    atomic_init(&a->dram_live_blocks, 0);
+    atomic_init(&a->offloaded_blocks, 0);
+    atomic_init(&a->restored_blocks, 0);
     a->meta = (kont_slab_meta_t *)calloc(max_blocks, sizeof(kont_slab_meta_t));
     if (!a->meta) {
         free(a);
@@ -284,6 +287,88 @@ int32_t kont_seq_release_all(kont_seq_t *seq) {
     free(seq->block_ids);
     free(seq);
     return released;
+}
+
+kont_offload_seq_t *kont_seq_offload_to_dram(kont_seq_t *seq) {
+    if (!seq || !seq->arena || seq->num_blocks == 0u) return NULL;
+    kont_arena_t *a = seq->arena;
+    uint32_t nblks = seq->num_blocks;
+    size_t bsz = (size_t)a->bytes_per_block;
+    size_t total_bytes = (size_t)nblks * bsz;
+    kont_offload_seq_t *off = (kont_offload_seq_t *)calloc(1, sizeof(kont_offload_seq_t));
+    if (!off) return NULL;
+    uint8_t *buf = (uint8_t *)malloc(total_bytes);
+    if (!buf) {
+        free(off);
+        return NULL;
+    }
+    for (uint32_t i = 0u; i < nblks; ++i) {
+        int32_t bid = seq->block_ids[i];
+        if (bid < 0 || (uint32_t)bid >= a->max_blocks) {
+            free(buf);
+            free(off);
+            return NULL;
+        }
+        memcpy(buf + (size_t)i * bsz, a->slab_mem + (size_t)bid * bsz, bsz);
+    }
+    off->arena = a;
+    off->num_blocks = nblks;
+    off->bytes_per_block = a->bytes_per_block;
+    off->dram_mem = buf;
+    atomic_fetch_add_explicit(&a->dram_live_blocks, nblks, memory_order_acq_rel);
+    atomic_fetch_add_explicit(&a->offloaded_blocks, (uint64_t)nblks, memory_order_acq_rel);
+    kont_seq_release_all(seq);
+    return off;
+}
+
+kont_seq_t *kont_seq_restore_from_dram(kont_arena_t *arena,
+                                       const kont_offload_seq_t *off,
+                                       uint32_t max_blocks) {
+    if (!arena || !off || !off->dram_mem || off->num_blocks == 0u) return NULL;
+    if (off->bytes_per_block != arena->bytes_per_block || max_blocks < off->num_blocks) return NULL;
+    kont_seq_t *seq = kont_seq_create(arena, max_blocks);
+    if (!seq) return NULL;
+    size_t bsz = (size_t)arena->bytes_per_block;
+    for (uint32_t i = 0u; i < off->num_blocks; ++i) {
+        int32_t bid = kont_slab_alloc(arena);
+        if (bid < 0) {
+            kont_seq_release_all(seq);
+            return NULL;
+        }
+        memcpy(arena->slab_mem + (size_t)bid * bsz, off->dram_mem + (size_t)i * bsz, bsz);
+        atomic_store_explicit(&arena->meta[bid].tier, KONT_TIER_HBM, memory_order_release);
+        seq->block_ids[seq->num_blocks++] = bid;
+    }
+    atomic_fetch_add_explicit(&arena->restored_blocks, (uint64_t)off->num_blocks, memory_order_acq_rel);
+    return seq;
+}
+
+void kont_offload_seq_destroy(kont_offload_seq_t *off) {
+    if (!off) return;
+    if (off->arena && off->num_blocks > 0u) {
+        atomic_fetch_sub_explicit(&off->arena->dram_live_blocks, off->num_blocks, memory_order_acq_rel);
+    }
+    free(off->dram_mem);
+    free(off);
+}
+
+uint32_t kont_offload_seq_block_count(const kont_offload_seq_t *off) {
+    return off ? off->num_blocks : 0u;
+}
+
+uint32_t kont_arena_dram_live_blocks(kont_arena_t *arena) {
+    if (!arena) return 0u;
+    return atomic_load_explicit(&arena->dram_live_blocks, memory_order_acquire);
+}
+
+uint64_t kont_arena_offloaded_blocks(kont_arena_t *arena) {
+    if (!arena) return 0ULL;
+    return atomic_load_explicit(&arena->offloaded_blocks, memory_order_acquire);
+}
+
+uint64_t kont_arena_restored_blocks(kont_arena_t *arena) {
+    if (!arena) return 0ULL;
+    return atomic_load_explicit(&arena->restored_blocks, memory_order_acquire);
 }
 
 /* =========================================================================

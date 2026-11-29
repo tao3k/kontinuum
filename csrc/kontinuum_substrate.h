@@ -56,6 +56,7 @@ typedef struct kont_radix      kont_radix_t;
 typedef struct kont_plas       kont_plas_t;
 typedef struct kont_metal_ctx  kont_metal_ctx_t;
 typedef struct kont_tokenizer  kont_tokenizer_t;
+typedef struct kont_offload_seq kont_offload_seq_t;
 
 /* Query active compiled backend kind. */
 int kont_backend_kind(void);
@@ -104,6 +105,20 @@ int32_t       kont_seq_ensure_writable_block(kont_seq_t *seq, uint32_t blk_idx);
 uint32_t      kont_seq_block_count(const kont_seq_t *seq);
 int32_t       kont_seq_block_at(const kont_seq_t *seq, uint32_t idx);
 int32_t       kont_seq_release_all(kont_seq_t *seq);
+
+/* Two-Tier KV Slab Offload & Transparent Restore (HBM Metal Arena <-> Host DRAM).
+ * `kont_seq_offload_to_dram` copies all slabs into host DRAM and releases every
+ * HBM refcount (`seq` is consumed); `kont_seq_restore_from_dram` allocates fresh
+ * HBM slabs and copies exact FP16 KV bytes back with 0-ULP parity. */
+kont_offload_seq_t *kont_seq_offload_to_dram(kont_seq_t *seq);
+kont_seq_t         *kont_seq_restore_from_dram(kont_arena_t *arena,
+                                               const kont_offload_seq_t *off,
+                                               uint32_t max_blocks);
+void                kont_offload_seq_destroy(kont_offload_seq_t *off);
+uint32_t            kont_offload_seq_block_count(const kont_offload_seq_t *off);
+uint32_t            kont_arena_dram_live_blocks(kont_arena_t *arena);
+uint64_t            kont_arena_offloaded_blocks(kont_arena_t *arena);
+uint64_t            kont_arena_restored_blocks(kont_arena_t *arena);
 
 /* =========================================================================
  * 2. Lock-Free C11 Atomic SPSC Host<->GPU Command RingBuffer (32B slots)

@@ -45,6 +45,11 @@
       (if (and r.accepted? (not (memq reason '(cancelled timeout oom))))
         (flush-sse-buf! r)
         (discard-sse-buf! s r)))
+    (when (and r.stream? (not r.contract)
+               (not (memq reason '(cancelled timeout oom)))
+               (fx> (string-length r.stop-holdback) 0))
+      (req-push-event! r (cons 'token r.stop-holdback))
+      (set! r.stop-holdback ""))
     (let* ((ordered (reverse r.gen-ids))
            (n-gen (length ordered))
            (text (or r.stop-trimmed-text
@@ -52,6 +57,7 @@
            (tok-lps (reverse r.token-logprobs))
            (avg-lp (if (fx> n-gen 0) (fl/ r.sum-logprob (exact->inexact n-gen)) 0.0))
            (t-rel0 (now-s)))
+      (maybe-pin-post-decode-ttl! s r ordered n-gen reason)
       (let ((receipt-obj
              (and r.contract
                   (let* ((used-rb? (fx> r.repairs-used 0))
@@ -132,39 +138,6 @@
               (req-push-event! f done-ev))
             followers))))))
 
-(def (sweep-expired-sessions! (st : server-state) (force-all? : :boolean))
-  => :void
-  (using (s st :- server-state)
-    (let ((now (now-ms))
-          (tbl s.session-seqs)
-          (to-del '()))
-      (hash-for-each
-        (lambda (sid (entry :- pinned-session))
-          (when (or force-all? (>= now entry.expire-ms))
-            (set! to-del (cons (cons sid entry) to-del))))
-        tbl)
-      (for-each
-        (lambda (pair)
-          (let ((sid (car pair))
-                (entry (cdr pair)))
-            (using (ps entry :- pinned-session)
-              (c-kont-seq-release-all ps.seq)
-              (when (or force-all? (= ps.expire-ms 0))
-                (let ((shared? #f))
-                  (hash-for-each
-                    (lambda (other-sid (other :- pinned-session))
-                      (when (and (not (equal? other-sid sid))
-                                 (= other.phash ps.phash))
-                        (set! shared? #t)))
-                    tbl)
-                  (unless shared?
-                    (c-kont-radix-release s.radix ps.phash))))
-              (hash-remove! tbl sid))))
-        to-del)
-      (c-kont-radix-evict-lru s.radix (if force-all? (+ now 86400000) now) 256)
-      (result-cache-sweep! s now force-all?)
-      (void))))
-
 (def (release-session-now! (st : server-state) (sid : :string))
   => :void
   (using (s st :- server-state)
@@ -186,67 +159,47 @@
                                       s.tokens-per-block)
                           2))
            (now (now-ms))
-           (direct-reused
-            (or (and r.session-id (hash-get s.session-seqs r.session-id))
-                (and r.parent-session-id (hash-get s.session-seqs r.parent-session-id)))))
+           (direct-sid (or (and r.session-id (hash-get s.session-seqs r.session-id) r.session-id)
+                           (and r.parent-session-id (hash-get s.session-seqs r.parent-session-id) r.parent-session-id)))
+           (direct-reused (and direct-sid (hash-get s.session-seqs direct-sid))))
       (when (and r.ban-substr (fx> (string-length r.ban-substr) 0))
         (let ((bs (c-kont-bitset-create V)))
           (c-kont-bitset-set-all bs)
           (c-kont-tok-filter-bitset-ban-substr s.tok bs r.ban-substr)
           (set! r.bitset bs)
           (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
-      (let-values (((reused shared-len cross-tenant?)
+      (let-values (((reused reused-sid shared-len cross-tenant?)
                     (if direct-reused
                       (using (ps direct-reused :- pinned-session)
                         (if (and (< now ps.expire-ms)
-                                 (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))
-                          (values direct-reused (shared-prefix-len ps.pvec r.pvec) #f)
+                                 (or (and ps.seq (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))
+                                     ps.offloaded))
+                          (values direct-reused direct-sid (shared-prefix-len ps.pvec r.pvec) #f)
                           (let-values (((ct-ps ct-len) (find-cross-tenant-session s r now)))
-                            (values ct-ps ct-len (if ct-ps #t #f)))))
+                            (values ct-ps #f ct-len (if ct-ps #t #f)))))
                       (let-values (((ct-ps ct-len) (find-cross-tenant-session s r now)))
-                        (values ct-ps ct-len (if ct-ps #t #f))))))
-        ;; BPE-boundary-resilient partial-prefix COW reuse (both direct & cross-tenant):
-        ;; even if a suffix merges with the final token of `ps.pvec`, reuse all
-        ;; `shared-len` matching COW tokens; Pass 1 `kont_seq_ensure_writable_block`
-        ;; COW-isolates only the rewritten tail block while preserving 0-ULP parity.
-        (let ((start-pos (fxmin shared-len (fxmax 0 (fx- r.plen 1)))))
-          (if (and reused (fx> start-pos 0))
-            (using (ps reused :- pinned-session)
-              (set! r.ttl-hit? #t)
-              (set! r.ttl-cached start-pos)
-              (set! r.seq (c-kont-seq-fork ps.seq))
-              (set! r.prefill-pos start-pos)
-              (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
-              (when cross-tenant?
-                (atomic-fxbox-fetch-add! s.cross-tenant-hits 1 (memory-order relaxed))))
-            (begin
-              (set! r.seq (c-kont-seq-create s.arena max-blks))
-              (set! r.prefill-pos 0)))
+                        (values ct-ps #f ct-len (if ct-ps #t #f))))))
+        ;; Proactively offload oldest idle HBM sessions to Host DRAM under arena pressure
+        ;; so incoming requests and restored sessions never OOM.
+        (let* ((start-pos (fxmin shared-len (fxmax 0 (fx- r.plen 1))))
+               (tail-toks (fx+ (fxmax 1 (fx- r.plen start-pos)) r.max-tokens))
+               (est-blks (fx+ (fxquotient (fx+ tail-toks s.tokens-per-block -1) s.tokens-per-block) 2)))
+          (offload-idle-sessions-for-headroom! s est-blks (or reused-sid r.session-id r.parent-session-id))
+          (let ((hbm-seq (and reused (fx> start-pos 0)
+                              (ensure-session-hbm-resident! s reused-sid reused max-blks now))))
+            (if hbm-seq
+              (begin
+                (set! r.ttl-hit? #t)
+                (set! r.ttl-cached start-pos)
+                (set! r.seq (c-kont-seq-fork hbm-seq))
+                (set! r.prefill-pos start-pos)
+                (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+                (when cross-tenant?
+                  (atomic-fxbox-fetch-add! s.cross-tenant-hits 1 (memory-order relaxed))))
+              (begin
+                (set! r.seq (c-kont-seq-create s.arena max-blks))
+                (set! r.prefill-pos 0))))
           (bind-contract-watch-facts! s r))))))
-
-(def (maybe-pin-radix-ttl! (st : server-state) (req : gen-req))
-  => :void
-  (using ((s st :- server-state)
-          (r req :- gen-req))
-    (when (and r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0)
-               (or (not r.ttl-hit?) (not (hash-get s.session-seqs r.session-id)))
-               r.seq)
-      (let ((bid (c-kont-seq-block-at r.seq 0)))
-        (when (fx>= bid 0)
-          (let ((now (now-ms)))
-            (c-kont-radix-insert s.radix r.phash bid now)
-            (c-kont-radix-pin-ttl s.radix r.phash now r.tool-ttl-ms)
-            (let ((old (hash-get s.session-seqs r.session-id)))
-              (when old
-                (using (ps old :- pinned-session)
-                  (c-kont-seq-release-all ps.seq))))
-            (hash-put! s.session-seqs r.session-id
-                       (make-pinned-session (c-kont-seq-fork r.seq)
-                                            r.pvec
-                                            r.phash
-                                            (+ now r.tool-ttl-ms)
-                                            (fact-store-epoch s.facts)))
-            (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))))))
 
 (def (save-clause-checkpoint! (st : server-state) (req : gen-req) (pos : :fixnum) (tok-id : :fixnum) (active-count : :fixnum))
   => :void
@@ -379,14 +332,14 @@
         (set! r.repair-t0 (now-s))
         (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))))))
 
-(def (await-metal-ticket-coop! (mctx : :foreign) ticket (bctx : :foreign))
+(def (await-exec-ticket-coop! (ectx : :foreign) ticket (bctx : :foreign))
   => :fixnum
   (let wait ((sleep-s 0.0002 :- :flonum))
-    (when (fx= (c-kont-metal-ticket-status mctx ticket) 1)
+    (when (fx= (c-kont-exec-ticket-status ectx ticket) 1)
       (thread-sleep! sleep-s)
       (wait (let ((next (fl* sleep-s 2.0)))
               (if (fl> next 0.001) 0.001 next)))))
-  (c-kont-metal-batch-await mctx ticket bctx))
+  (c-kont-exec-batch-await ectx ticket bctx))
 
 (def (scheduler-loop! (st : server-state))
   => :void
@@ -548,7 +501,7 @@
                           (pack-pf (fx+ k 1) budget)))))))
               (set! pf-items (reverse pf-items))
               (when (fx> pf-total 0)
-                (let ((ticket (c-kont-metal-batch-submit-async s.mctx s.bctx-pf 1 0)))
+                (let ((ticket (c-kont-exec-batch-submit-async s.ectx s.bctx-pf 1 0)))
                   (if ticket
                     (set! pf-ticket ticket)
                     (begin
@@ -600,7 +553,7 @@
                            (when (fx> wl 0)
                              (set! ordered-wave ow)
                              (set! wlen wl)
-                             (let ((ticket (c-kont-metal-batch-submit-async s.mctx s.bctx 1 1)))
+                             (let ((ticket (c-kont-exec-batch-submit-async s.ectx s.bctx 1 1)))
                                (if ticket
                                  (set! dec-ticket ticket)
                                  (set! dec-submit-failed? #t)))))))))))
@@ -619,7 +572,7 @@
 
             (when pf-ticket
               (let* ((t-pf0 (now-s))
-                     (ran-pf (await-metal-ticket-coop! s.mctx pf-ticket s.bctx-pf))
+                     (ran-pf (await-exec-ticket-coop! s.ectx pf-ticket s.bctx-pf))
                      (pf-us (inexact->exact (round (* (- (now-s) t-pf0) 1000000.0)))))
                 (atomic-fxbox-fetch-add! s.prefill-waves 1 (memory-order relaxed))
                 (atomic-fxbox-fetch-add! s.prefill-tokens (fxmax 0 ran-pf) (memory-order relaxed))
@@ -655,7 +608,7 @@
             (when (or dec-ticket dec-submit-failed?)
               (let* ((t-dec0 (now-s))
                      (ran (if dec-ticket
-                            (await-metal-ticket-coop! s.mctx dec-ticket s.bctx)
+                            (await-exec-ticket-coop! s.ectx dec-ticket s.bctx)
                             0))
                      (dec-us (if dec-ticket
                                (inexact->exact (round (* (- (now-s) t-dec0) 1000000.0)))
@@ -725,16 +678,38 @@
                               (set! r.token-logprobs (cons tok-lp r.token-logprobs)))
                             (let* ((hit-len? (fx>= r.decode-step r.max-tokens))
                                    (stops (sample-cfg-stop-seqs r.scfg))
+                                   (stream-stop? (and r.stream? (not contract) (pair? stops)))
+                                   (piece (and (or r.stream? contract)
+                                               (c-kont-tok-decode-piece s.tok nt)))
                                    (stop-cut
-                                    (if (pair? stops)
+                                    (cond
+                                     (stream-stop?
+                                      (let* ((comb (string-append r.stop-holdback (or piece "")))
+                                             (m (find-stop-seq-match comb stops)))
+                                        (if m
+                                          (begin
+                                            (when (fx> (car m) 0)
+                                              (req-push-event! r (cons 'token (substring comb 0 (car m)))))
+                                            (set! r.stop-holdback "")
+                                            (set! r.matched-stop (cdr m))
+                                            (cons (car m) comb))
+                                          (let* ((clen (string-length comb))
+                                                 (keep (fxmin clen (fxmax 0 (fx- (max-stop-seq-len stops) 1))))
+                                                 (emit-len (fx- clen keep)))
+                                            (when (fx> emit-len 0)
+                                              (req-push-event! r (cons 'token (substring comb 0 emit-len))))
+                                            (set! r.stop-holdback (substring comb emit-len clen))
+                                            #f))))
+                                     ((pair? stops)
                                       (let* ((cur-txt (decode-token-list s.tok (reverse r.gen-ids)))
-                                             (cut (find-stop-seq-index cur-txt stops)))
-                                        (and cut (cons cut cur-txt)))
-                                      #f))
-                                   (piece (and (not stop-cut)
-                                               (or r.stream? contract)
-                                               (c-kont-tok-decode-piece s.tok nt))))
-                              (when (and r.stream? piece)
+                                             (m (find-stop-seq-match cur-txt stops)))
+                                        (if m
+                                          (begin
+                                            (set! r.matched-stop (cdr m))
+                                            (cons (car m) cur-txt))
+                                          #f)))
+                                     (else #f))))
+                              (when (and r.stream? piece (not stream-stop?) (not stop-cut))
                                 (if contract
                                   (set! r.sse-buf (cons piece r.sse-buf))
                                   (req-push-event! r (cons 'token piece))))
@@ -751,7 +726,8 @@
                                     (extract-quote-ids recent-txt))))
                               (cond
                                (stop-cut
-                                (set! r.stop-trimmed-text (substring (cdr stop-cut) 0 (car stop-cut)))
+                                (unless stream-stop?
+                                  (set! r.stop-trimmed-text (substring (cdr stop-cut) 0 (car stop-cut))))
                                 (set! active (remove-eq r active))
                                 (finish-req! s r 'stop))
                                ((and contract (or hit-len?
@@ -828,7 +804,7 @@
         #f 0 0 0 '() #f 0 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
         '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
         (fact-store-epoch s.facts) '() #f 0.0
-        (or scfg default-sample-cfg) 0.0 '() #f
+        (or scfg default-sample-cfg) 0.0 '() #f "" #f
         (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f))))
 
 (def (wake-scheduler! (st : server-state))

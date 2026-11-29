@@ -31,7 +31,12 @@
         result-cache-lookup
         result-cache-store!
         result-cache-sweep!
-        finish-from-result-cache!)
+        finish-from-result-cache!
+        offload-idle-sessions-for-headroom!
+        ensure-session-hbm-resident!
+        sweep-expired-sessions!
+        maybe-pin-radix-ttl!
+        maybe-pin-post-decode-ttl!)
 
 (def %result-cache-max-entries 256)
 
@@ -68,7 +73,8 @@
           (lambda (_sid (ps :- pinned-session))
             (when (and (< now ps.expire-ms)
                        (or (not live-facts?) (= ps.fact-epoch cur-epoch))
-                       (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))
+                       (or (and ps.seq (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))
+                           ps.offloaded))
               (let ((slen (shared-prefix-len ps.pvec r.pvec)))
                 (when (and (fx>= slen s.tokens-per-block) (fx> slen best-len))
                   (set! best-len slen)
@@ -278,3 +284,192 @@
                 (avg-logprob . ,avg-lp)
                 (token-logprobs . ,entry.token-logprobs)
                 (receipt-obj . #f)))))))
+
+;;; =========================================================================
+;;; Two-Tier KV Session Lifecycle: HBM Metal Arena <-> Host DRAM Offload/Restore
+;;; & Post-Decode COW Prefix Pinning (Foundation C / Lean Theorem 15).
+;;; =========================================================================
+
+(def (%release-unshared-radix! (st : server-state) (skip-sid :? :string) (phash : :integer))
+  => :void
+  (using (s st :- server-state)
+    (let ((shared? #f))
+      (hash-for-each
+        (lambda (other-sid (other :- pinned-session))
+          (when (and (not (equal? other-sid skip-sid))
+                     other.seq
+                     (= other.phash phash))
+            (set! shared? #t)))
+        s.session-seqs)
+      (unless shared?
+        (c-kont-radix-release s.radix phash)))))
+
+;;; Under HBM arena pressure, transparently offload oldest-expiring idle HBM
+;;; pinned sessions to Host DRAM (`kont_seq_offload_to_dram`), releasing both
+;;; their COW slabs and unshared Radix root refcounts so incoming work never OOMs.
+(def (offload-idle-sessions-for-headroom! (st : server-state)
+                                          (needed-blocks : :fixnum)
+                                          (skip-sid :? :string := #f))
+  => :void
+  (using (s st :- server-state)
+    (let loop ()
+      (let ((free-blks (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))))
+        (when (fx< free-blks needed-blocks)
+          (let ((victim-sid #f)
+                (victim-ps #f)
+                (victim-exp #f))
+            (hash-for-each
+              (lambda (sid (ps :- pinned-session))
+                (when (and ps.seq
+                           (not (equal? sid skip-sid))
+                           (or (not victim-exp) (< ps.expire-ms victim-exp)))
+                  (set! victim-sid sid)
+                  (set! victim-ps ps)
+                  (set! victim-exp ps.expire-ms)))
+              s.session-seqs)
+            (when victim-ps
+              (using (vps victim-ps :- pinned-session)
+                (let ((off (c-kont-seq-offload-to-dram vps.seq)))
+                  (when off
+                    (set! vps.seq #f)
+                    (set! vps.offloaded off)
+                    (%release-unshared-radix! s victim-sid vps.phash)
+                    (loop)))))))))))
+
+;;; Ensure a matched `pinned-session` is resident in Metal HBM; if currently
+;;; offloaded in Host DRAM, transparently restore exact FP16 KV slabs back into
+;;; HBM (offloading older idle sessions first if needed) and re-register in Radix.
+(def (ensure-session-hbm-resident! (st : server-state)
+                                   (sid :? :string)
+                                   (ps : pinned-session)
+                                   (max-blks : :fixnum)
+                                   (now : :integer))
+  (using ((s st :- server-state)
+          (p ps :- pinned-session))
+    (cond
+     (p.seq p.seq)
+     (p.offloaded
+      (let ((need (fx+ (c-kont-offload-seq-block-count p.offloaded) 4)))
+        (offload-idle-sessions-for-headroom! s need sid)
+        (let ((restored (c-kont-seq-restore-from-dram s.arena p.offloaded max-blks)))
+          (if restored
+            (let ((bid (c-kont-seq-block-at restored 0))
+                  (rem-ttl (max 1 (- p.expire-ms now))))
+              (c-kont-offload-seq-destroy p.offloaded)
+              (set! p.offloaded #f)
+              (set! p.seq restored)
+              (when (fx>= bid 0)
+                (c-kont-radix-insert s.radix p.phash bid now)
+                (c-kont-radix-pin-ttl s.radix p.phash now rem-ttl))
+              restored)
+            #f))))
+     (else #f))))
+
+(def (sweep-expired-sessions! (st : server-state) (force-all? : :boolean))
+  => :void
+  (using (s st :- server-state)
+    (let ((now (now-ms))
+          (tbl s.session-seqs)
+          (to-del '()))
+      (hash-for-each
+        (lambda (sid (ps :- pinned-session))
+          (when (or force-all? (>= now ps.expire-ms))
+            (set! to-del (cons sid to-del))))
+        tbl)
+      (for-each
+        (lambda (sid)
+          (let ((entry (hash-get tbl sid)))
+            (when entry
+              (using (ps entry :- pinned-session)
+                (when ps.seq
+                  (c-kont-seq-release-all ps.seq)
+                  (set! ps.seq #f)
+                  (when (or force-all? (= ps.expire-ms 0))
+                    (%release-unshared-radix! s sid ps.phash)))
+                (when ps.offloaded
+                  (c-kont-offload-seq-destroy ps.offloaded)
+                  (set! ps.offloaded #f)))
+              (hash-remove! tbl sid))))
+        to-del)
+      (c-kont-radix-evict-lru s.radix (if force-all? (+ now 86400000) now) 256)
+      (result-cache-sweep! s now force-all?)
+      (void))))
+
+(def (maybe-pin-radix-ttl! (st : server-state) (req : gen-req))
+  => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (when (and r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0)
+               (or (not r.ttl-hit?) (not (hash-get s.session-seqs r.session-id)))
+               r.seq)
+      (let ((bid (c-kont-seq-block-at r.seq 0)))
+        (when (fx>= bid 0)
+          (let ((now (now-ms))
+                (old (hash-get s.session-seqs r.session-id)))
+            (when old
+              (using (ps old :- pinned-session)
+                (when ps.seq
+                  (c-kont-seq-release-all ps.seq)
+                  (set! ps.seq #f)
+                  (unless (= ps.phash r.phash)
+                    (%release-unshared-radix! s r.session-id ps.phash)))
+                (when ps.offloaded
+                  (c-kont-offload-seq-destroy ps.offloaded)
+                  (set! ps.offloaded #f))))
+            (c-kont-radix-insert s.radix r.phash bid now)
+            (c-kont-radix-pin-ttl s.radix r.phash now r.tool-ttl-ms)
+            (hash-put! s.session-seqs r.session-id
+                       (make-pinned-session (c-kont-seq-fork r.seq)
+                                            #f
+                                            r.pvec
+                                            r.phash
+                                            (+ now r.tool-ttl-ms)
+                                            (fact-store-epoch s.facts)))
+            (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))))))
+
+;;; Post-decode COW KV pinning: retain prompt + decoded tokens [0..n-gen-2]
+;;; (all tokens whose KV slabs are already populated on Metal) before `r.seq`
+;;; is released, eliminating re-prefill of assistant outputs on multi-turn chats.
+(def (maybe-pin-post-decode-ttl! (st : server-state) (req : gen-req)
+                                 (ordered : :list) (n-gen : :fixnum) (reason : :symbol))
+  => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (when (and r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0)
+               r.seq (fx> n-gen 1)
+               (or (eq? reason 'stop) (eq? reason 'length)))
+      (let ((bid (c-kont-seq-block-at r.seq 0)))
+        (when (fx>= bid 0)
+          (let* ((keep-gen (fx- n-gen 1))
+                 (ext-len (fx+ r.plen keep-gen))
+                 (ext-pvec (make-vector ext-len 0)))
+            (let cp-p ((i 0 :- :fixnum))
+              (when (fx< i r.plen)
+                (vector-set! ext-pvec i (vector-ref r.pvec i))
+                (cp-p (fx+ i 1))))
+            (let cp-g ((i 0 :- :fixnum) (xs ordered :- :list))
+              (when (and (fx< i keep-gen) (pair? xs))
+                (vector-set! ext-pvec (fx+ r.plen i) (car xs))
+                (cp-g (fx+ i 1) (cdr xs))))
+            (let* ((ext-hash (hash-bytes-fnv1a ext-pvec))
+                   (now (now-ms))
+                   (old (hash-get s.session-seqs r.session-id)))
+              (when old
+                (using (ps old :- pinned-session)
+                  (when ps.seq
+                    (c-kont-seq-release-all ps.seq)
+                    (set! ps.seq #f)
+                    (unless (= ps.phash ext-hash)
+                      (%release-unshared-radix! s r.session-id ps.phash)))
+                  (when ps.offloaded
+                    (c-kont-offload-seq-destroy ps.offloaded)
+                    (set! ps.offloaded #f))))
+              (c-kont-radix-insert s.radix ext-hash bid now)
+              (c-kont-radix-pin-ttl s.radix ext-hash now r.tool-ttl-ms)
+              (hash-put! s.session-seqs r.session-id
+                         (make-pinned-session (c-kont-seq-fork r.seq)
+                                              #f
+                                              ext-pvec
+                                              ext-hash
+                                              (+ now r.tool-ttl-ms)
+                                              (fact-store-epoch s.facts))))))))))

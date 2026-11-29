@@ -38,12 +38,15 @@
          (short-reserve-slots (fxmax 0 (fxmin (fxmax 0 (fx- max-batch 1))
                                               (env-int "KONTINUUM_SHORT_RESERVE_SLOTS" 0))))
          (short-work-thresh (fxmax 16 (env-int "KONTINUUM_SHORT_WORK_THRESH" 200)))
+         (backend-pref (or (getenv "KONTINUUM_BACKEND" #f) "auto"))
          (gpu-batch (fxmax max-batch prefill-chunk))
          (tok-path (string-append model-dir "/tokenizer.json"))
          (model-name (detect-model-name model-dir)))
-    (unless (= (c-kont-metal-available) 1) (error "Metal GPU backend unavailable"))
-    (displayln "=== Kontinuum Continuous-Batching Metal Inference Server ===")
+    (unless (= (c-kont-exec-backend-available backend-pref) 1)
+      (error "Requested hardware backend unavailable" backend-pref))
+    (displayln "=== Kontinuum Continuous-Batching Multi-Backend Inference Server ===")
     (displayln "  Loading " model-name " (" (if use-q4? "Q4_0" "FP16") ") from " model-dir
+               " | backend=" backend-pref
                " | max_batch=" max-batch " max_queue=" max-queue " admission=" admission-policy
                " plas_age_ms=" plas-age-ms " fastlane=" short-reserve-slots
                " http_timeout_s=" http-timeout-s
@@ -56,12 +59,12 @@
            (digit-tbl (build-digit-token-table tok (c-kont-model-vocab-size model)))
            (kv-bytes (c-kont-model-kv-block-bytes model))
            (arena (c-kont-arena-create arena-blocks kv-bytes))
-           (mctx (c-kont-metal-ctx-create model arena gpu-batch max-seq-len))
+           (ectx (c-kont-exec-ctx-create-by-name backend-pref model arena gpu-batch max-seq-len))
            (bctx (c-kont-batch-ctx-create model gpu-batch max-seq-len))
            (bctx-pf (c-kont-batch-ctx-create model gpu-batch max-seq-len))
            (radix (c-kont-radix-create arena 256))
            (st (make-server-state
-                 model-name model tok digit-tbl arena mctx bctx bctx-pf radix
+                 model-name model tok digit-tbl arena ectx bctx bctx-pf radix
                  max-batch max-queue max-seq-len arena-blocks tpb prefill-chunk
                  prefix-pack? cross-tenant-dedup? result-cache-ttl-ms joint-cut-mode
                  admission-policy plas-age-ms short-reserve-slots short-work-thresh
@@ -93,7 +96,8 @@
                       response-timeout: (IOTimeout (fxmax 5 http-timeout-s))))))
       (Server-start! httpd)
       (displayln "  READY on http://127.0.0.1:" port-num
-                 " (Gerbil :std/net/http/server + v0.19 Typed MOP) | GPU: " (c-kont-metal-device-name)
+                 " (Gerbil :std/net/http/server + v0.19 Typed MOP) | Backend: "
+                 (c-kont-exec-backend-name ectx) " (" (c-kont-exec-device-name ectx) ")"
                  " | RSS: " (quotient (c-kont-process-rss-kb) 1024) " MB"
                  " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms")
       (force-output)

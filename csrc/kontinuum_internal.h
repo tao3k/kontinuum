@@ -44,8 +44,18 @@ struct kont_arena {
     _Atomic uint32_t  scan_cursor;
     _Atomic uint64_t  cow_copy_blocks;
     _Atomic uint64_t  cow_copy_bytes;
+    _Atomic uint32_t  dram_live_blocks;
+    _Atomic uint64_t  offloaded_blocks;
+    _Atomic uint64_t  restored_blocks;
     kont_slab_meta_t *meta;
     uint8_t          *slab_mem;
+};
+
+struct kont_offload_seq {
+    kont_arena_t *arena;
+    uint32_t      num_blocks;
+    uint32_t      bytes_per_block;
+    uint8_t      *dram_mem;
 };
 
 struct kont_seq {

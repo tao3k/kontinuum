@@ -70,12 +70,13 @@ deps:
 [private]
 build-native-substrate: prepare-store
     if [ "$(uname -s)" = "Darwin" ]; then \
-      for src in kontinuum_topology kontinuum_arena kontinuum_scheduler kontinuum_transformer kontinuum_safetensors kontinuum_q4_loader kontinuum_bpe_loader kontinuum_bpe_encode; do \
+      for src in kontinuum_topology kontinuum_arena kontinuum_scheduler kontinuum_transformer kontinuum_safetensors kontinuum_q4_loader kontinuum_bpe_loader kontinuum_bpe_encode kontinuum_device backends/cpu/kontinuum_backend_cpu backends/metal/kontinuum_backend_metal backends/cuda/kontinuum_backend_cuda backends/ascend/kontinuum_backend_ascend; do \
+        base="$(basename "$src")"; \
         {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
           -I"{{ justfile_directory() }}/csrc" \
           -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL \
           "{{ justfile_directory() }}/csrc/${src}.c" \
-          -o "{{ native_runtime_dir }}/${src}.o"; \
+          -o "{{ native_runtime_dir }}/${base}.o"; \
       done; \
       for msrc in kontinuum_metal_runtime kontinuum_metal_exec; do \
         {{ darwin_env }} cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
@@ -94,6 +95,11 @@ build-native-substrate: prepare-store
         "{{ native_runtime_dir }}/kontinuum_q4_loader.o" \
         "{{ native_runtime_dir }}/kontinuum_bpe_loader.o" \
         "{{ native_runtime_dir }}/kontinuum_bpe_encode.o" \
+        "{{ native_runtime_dir }}/kontinuum_device.o" \
+        "{{ native_runtime_dir }}/kontinuum_backend_cpu.o" \
+        "{{ native_runtime_dir }}/kontinuum_backend_metal.o" \
+        "{{ native_runtime_dir }}/kontinuum_backend_cuda.o" \
+        "{{ native_runtime_dir }}/kontinuum_backend_ascend.o" \
         "{{ native_runtime_dir }}/kontinuum_metal_runtime.o" \
         "{{ native_runtime_dir }}/kontinuum_metal_exec.o" \
         -framework Accelerate -framework Metal -framework MetalPerformanceShaders -framework Foundation -lm \
@@ -116,6 +122,11 @@ build-native-substrate: prepare-store
         "{{ justfile_directory() }}/csrc/kontinuum_q4_loader.c" \
         "{{ justfile_directory() }}/csrc/kontinuum_bpe_loader.c" \
         "{{ justfile_directory() }}/csrc/kontinuum_bpe_encode.c" \
+        "{{ justfile_directory() }}/csrc/kontinuum_device.c" \
+        "{{ justfile_directory() }}/csrc/backends/cpu/kontinuum_backend_cpu.c" \
+        "{{ justfile_directory() }}/csrc/backends/metal/kontinuum_backend_metal.c" \
+        "{{ justfile_directory() }}/csrc/backends/cuda/kontinuum_backend_cuda.c" \
+        "{{ justfile_directory() }}/csrc/backends/ascend/kontinuum_backend_ascend.c" \
         -lpthread -lm \
         -o "{{ native_lib_path }}"; \
     fi

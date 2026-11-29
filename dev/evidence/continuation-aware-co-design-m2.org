@@ -1037,3 +1037,59 @@ and [[file:../../benchmarks/rfc0002-reproduce-all.py][rfc0002-reproduce-all.py]]
 - *Full 14-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=):
   =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*14 contract theorems*), Quint =3/3= (0.89s), and
   all *9 live Metal integration suites* passed *=14/14 in 194.46s=* (=RFC0002_REPRODUCE_ALL_OK=).
+
+* 23. Foundation C & Multi-Hardware Architecture Closure: Pluggable Device Backend VTable (=CPU/Metal/CUDA/Ascend=), Two-Tier HBM<->Host DRAM KV Offload/Restore, Post-Decode Multi-Turn Pinning, SSE Holdback Stop & Lean Theorem 15
+
+** 23.1 Decoupling Serving & Core Substrate from Apple Metal (ZERO New =/v1/*= Endpoints)
+
+To ensure macOS development never couples Kontinuum's serving engine to Apple Metal and to give
+Linux CPU, NVIDIA CUDA, and Huawei Ascend CANN/ACL NPU backends a first-class, uniform pluggable
+contract (documented in [[file:../architecture/hardware-backends.org][hardware-backends.org]]),
+we introduced a 3-layer native separation:
+- *Hardware-Agnostic VTable ABI* ([[file:../../csrc/kontinuum_device.h][kontinuum_device.h]], 96 LOC;
+  [[file:../../csrc/kontinuum_device.c][kontinuum_device.c]], 135 LOC): exposes =kont_backend_ops_t=
+  and runtime selection via =KONTINUUM_BACKEND=auto|cuda|ascend|metal|cpu= (auto priority:
+  CUDA -> Ascend NPU -> Metal -> portable CPU).
+- *Pluggable Hardware Backends* (=csrc/backends/{cpu,metal,cuda,ascend}/=):
+  [[file:../../csrc/backends/cpu/kontinuum_backend_cpu.c][kontinuum_backend_cpu.c]],
+  [[file:../../csrc/backends/metal/kontinuum_backend_metal.c][kontinuum_backend_metal.c]],
+  [[file:../../csrc/backends/cuda/kontinuum_backend_cuda.c][kontinuum_backend_cuda.c]], and
+  [[file:../../csrc/backends/ascend/kontinuum_backend_ascend.c][kontinuum_backend_ascend.c]].
+  Verified under strict non-Metal portable C11 (=cc -O3 -std=c11 -Wall -Wextra -Werror -fsyntax-only=
+  without =-DKONT_ENABLE_METAL= or =-DKONT_ENABLE_ACCELERATE= -> =PORTABLE_NON_METAL_C11_ZERO_WARNINGS_OK=).
+- *Zero Metal Coupling in =server/http-gateway/=* (=ZERO_METAL_COUPLING_IN_GATEWAY_OK=): replaced
+  all =c-kont-metal-*= and =.mctx= references across =serve-types.ss=, =main.ss=,
+  =scheduler-loop.ss=, and =http-routes.ss= with =c-kont-exec-*= / =.ectx=.
+
+** 23.2 Two-Tier HBM<->Host DRAM KV Offload/Restore, Post-Decode Pinning & SSE Holdback Stop
+
+- *C11 Two-Tier Offload/Restore* ([[file:../../csrc/kontinuum_arena.c][kontinuum_arena.c]], 593 LOC;
+  [[file:../../server/http-gateway/merge-contract.ss][merge-contract.ss]], 475 LOC;
+  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]], 846 LOC):
+  implements =kont_seq_offload_to_dram= / =kont_seq_restore_from_dram= / =kont_offload_seq_destroy=
+  with atomic =dram_live_blocks=, =offloaded_blocks=, and =restored_blocks= accounting. Under HBM
+  arena pressure, oldest idle pinned sessions offload transparently to Host DRAM (releasing both
+  COW slabs and unshared Radix root refcounts) and restore bit-for-bit on resume without OOM.
+- *Post-Decode COW Pinning & SSE Stop Holdback*: standard =/v1/completions= & =/v1/chat/completions=
+  sessions automatically retain =prompt + decoded[0..n-2]= KV slabs on completion, and streaming
+  SSE uses a =max_stop_len - 1= holdback tail buffer so multi-token stop delimiters never leak.
+
+** 23.3 Live Verification (=test_kv_offload_and_multiturn_sse.py=), Lean Theorem 15 & 15/15 Gate
+
+Measured in one clean sequential run (=NO_COMPETING_SERVERS=, =Qwen2.5-3B-Instruct Q4_0=,
+deliberately tight =KONTINUUM_ARENA_BLOCKS=64=) via
+[[file:../../t/integration/http/test_kv_offload_and_multiturn_sse.py][test_kv_offload_and_multiturn_sse.py]]:
+
+| Verification Sub-Test | Measured Live Result (=Qwen2.5-3B-Instruct Q4_0=, =arena_blocks=64=) |
+|-----------------------+----------------------------------------------------------------------|
+| Sub-test 1: Device VTable dispatch (=/health=) | =backend="metal"=, =device="Apple M2 Pro"=, =async_device_pipeline=True= via =kont_exec_*= |
+| Sub-test 2: Tight-arena HBM<->DRAM offload & 0-ULP restore | 4 pinned ~531-tok sessions (~140 blks > 64 cap) -> *0 OOMs*, *=105=* HBM blks offloaded to DRAM; resuming =S0= restored *=35=* blks, cached *=548/564=* tok (*=97.2%=* Turn-1 prefill avoided, incl. Turn-0 decoded tokens), *=0ulp_parity=True=*, =hbm=0 dram=0= after release |
+| Sub-test 3: Streaming SSE Holdback Stop zero-leak | Multi-token stops (=</tool_call>=, =.=, =\n=) match non-streaming text character-for-character with *0* leaked delimiter bytes (=hbm=0 dram=0=) |
+
+- *Lean 4 Theorem 15* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+  proved =kv_two_tier_offload_restore_conservation_and_post_decode_pin= (*15 unbounded theorems*,
+  *0 =sorry=*, *0 warnings*), verifying exact =hbmLive + dramLive= conservation across offload/restore
+  and Turn-1 incremental prefill collapse to =deltaLen + 1=.
+- *Full 15-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=):
+  =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*15 contract theorems*), Quint =3/3= (0.89s), and
+  all *10 live Metal integration suites* passed *=15/15 in 231.14s=* (=RFC0002_REPRODUCE_ALL_OK=).

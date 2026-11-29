@@ -7,14 +7,15 @@ Executes the full Kontinuum RFC 0002 verification matrix sequentially with zero
 GPU contention and emits a machine-readable JSON + Markdown summary receipt:
 
   1. Formal Proofs: Lean 4 (`ContinuationKV`, `TreeCancelRadixRefinement`,
-     `MultiLevelTreeRefinement`, `ContinuationTreeContract` [14 theorems]) +
+     `MultiLevelTreeRefinement`, `ContinuationTreeContract` [15 theorems]) +
      Quint (`tree_cancel_radix_release.qnt`).
-  2. Live Metal Integration Matrix (9 suites): tree serving, Depth-2 search,
+  2. Live Metal Integration Matrix (10 suites): tree serving, Depth-2 search,
      32-branch cross-tenant dedup, selective live fact invalidation, merge-key
      adversarial negative controls, mixed R/W linear tool DAG, linearizable
      HTTP 503 backpressure + tree admission reservation + Q4_0 0-ULP parity,
-     PLAS + Fast-Lane + SRPF HoL fairness, and batch-invariant GPU sampling +
-     exact masked logprobs + stop sequences + logprob-guided tree search.
+     PLAS + Fast-Lane + SRPF HoL fairness, batch-invariant GPU sampling +
+     exact masked logprobs + stop sequences + logprob-guided tree search, and
+     two-tier HBM<->Host DRAM KV offload/restore + post-decode pin + SSE stop.
   3. Optional Full Ablation Matrix (`--full`): factorized `C0..C5` + `D0..D2`
      + `P0` across Q4_0 / FP16 and long-context scaling (`512..3,072` tok).
 """
@@ -58,7 +59,7 @@ def main() -> int:
         ("lean-continuation-kv", ["lean", "dev/proofs/lean/ContinuationKV.lean"]),
         ("lean-tree-cancel", ["lean", "dev/proofs/lean/TreeCancelRadixRefinement.lean"]),
         ("lean-multilevel", ["lean", "dev/proofs/lean/MultiLevelTreeRefinement.lean"]),
-        ("lean-tree-contract-14", ["lean", "dev/proofs/lean/ContinuationTreeContract.lean"]),
+        ("lean-tree-contract-15", ["lean", "dev/proofs/lean/ContinuationTreeContract.lean"]),
         (
             "quint-tree-cancel",
             [
@@ -70,6 +71,7 @@ def main() -> int:
         ),
         ("metal-backpressure-0ulp", [sys.executable, "t/integration/http/test_backpressure_and_0ulp.py"]),
         ("metal-sampling-logprobs", [sys.executable, "t/integration/http/test_sampling_logprobs_and_stop.py"]),
+        ("metal-kv-offload-sse", [sys.executable, "t/integration/http/test_kv_offload_and_multiturn_sse.py"]),
         ("metal-plas-hol-fairness", [sys.executable, "t/integration/http/test_plas_hol_fairness.py"]),
         ("metal-tree-serve", [sys.executable, "t/integration/http/test_tree_serve.py"]),
         ("metal-tree-search", [sys.executable, "t/integration/http/test_tree_search.py"]),

@@ -40,6 +40,13 @@
         c-kont-seq-block-count
         c-kont-seq-block-at
         c-kont-seq-release-all
+        c-kont-seq-offload-to-dram
+        c-kont-seq-restore-from-dram
+        c-kont-offload-seq-destroy
+        c-kont-offload-seq-block-count
+        c-kont-arena-dram-live-blocks
+        c-kont-arena-offloaded-blocks
+        c-kont-arena-restored-blocks
         c-kont-ring-create
         c-kont-ring-destroy
         c-kont-ring-enqueue
@@ -144,7 +151,21 @@
         c-kont-tok-encode-buf-at
         c-kont-tok-decode-piece
         c-kont-tok-filter-bitset-ban-substr
-        c-kont-tok-filter-bitset-allow-ascii-sql)
+        c-kont-tok-filter-bitset-allow-ascii-sql
+        c-kont-exec-backend-available
+        c-kont-exec-default-backend-name
+        c-kont-exec-ctx-create-by-name
+        c-kont-exec-ctx-destroy
+        c-kont-exec-backend-name
+        c-kont-exec-device-name
+        c-kont-exec-zero-copy-arena
+        c-kont-exec-batch-submit-raw
+        c-kont-exec-batch-submit-async
+        c-kont-exec-ticket-status
+        c-kont-exec-batch-await
+        c-kont-exec-ctx-inflight-slots
+        c-kont-exec-ctx-prefill-us
+        c-kont-exec-ctx-decode-us)
 
 (extern
   c-kont-backend-kind
@@ -181,6 +202,13 @@
   c-kont-seq-block-count
   c-kont-seq-block-at
   c-kont-seq-release-all
+  c-kont-seq-offload-to-dram
+  c-kont-seq-restore-from-dram
+  c-kont-offload-seq-destroy
+  c-kont-offload-seq-block-count
+  c-kont-arena-dram-live-blocks
+  c-kont-arena-offloaded-blocks
+  c-kont-arena-restored-blocks
   c-kont-ring-create
   c-kont-ring-destroy
   c-kont-ring-enqueue
@@ -285,10 +313,27 @@
   c-kont-tok-encode-buf-at
   c-kont-tok-decode-piece
   c-kont-tok-filter-bitset-ban-substr
-  c-kont-tok-filter-bitset-allow-ascii-sql)
+  c-kont-tok-filter-bitset-allow-ascii-sql
+  c-kont-exec-backend-available
+  c-kont-exec-default-backend-name
+  c-kont-exec-ctx-create-by-name
+  c-kont-exec-ctx-destroy
+  c-kont-exec-backend-name
+  c-kont-exec-device-name
+  c-kont-exec-zero-copy-arena
+  c-kont-exec-batch-submit-raw
+  c-kont-exec-ticket-status
+  c-kont-exec-batch-await
+  c-kont-exec-ctx-inflight-slots
+  c-kont-exec-ctx-prefill-us
+  c-kont-exec-ctx-decode-us)
 
 (begin-foreign
   (c-declare "#include \"kontinuum_substrate.h\"")
+  (c-declare "#include \"kontinuum_device.h\"")
+  (c-declare "static char *kont_exec_default_backend_name_shim(void) { return (char *)kont_exec_default_backend_name(); }")
+  (c-declare "static char *kont_exec_backend_name_shim(const kont_exec_ctx_t *e) { return (char *)kont_exec_backend_name(e); }")
+  (c-declare "static char *kont_exec_device_name_shim(const kont_exec_ctx_t *e) { return (char *)kont_exec_device_name(e); }")
   (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
   (c-declare "static int32_t kont_batch_push_unmasked_sampled_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok, float temp, float top_p, uint32_t top_k, uint64_t seed) { return kont_batch_push_sampled(bc, seq, pos, tok, NULL, temp, top_p, top_k, seed); }")
   (c-declare "static char *kont_metal_device_name_shim(void) { return (char *)kont_metal_device_name(); }")
@@ -298,6 +343,8 @@
   (c-define-type kont_arena_t* (pointer kont_arena_t))
   (c-define-type kont_seq_t "kont_seq_t")
   (c-define-type kont_seq_t* (pointer kont_seq_t))
+  (c-define-type kont_offload_seq_t "kont_offload_seq_t")
+  (c-define-type kont_offload_seq_t* (pointer kont_offload_seq_t))
   (c-define-type kont_ring_t "kont_ring_t")
   (c-define-type kont_ring_t* (pointer kont_ring_t))
   (c-define-type kont_model_t "kont_model_t")
@@ -315,6 +362,8 @@
   (c-define-type kont_metal_ticket (struct "kont_metal_ticket"))
   (c-define-type kont_metal_ctx_t "kont_metal_ctx_t")
   (c-define-type kont_metal_ctx_t* (pointer kont_metal_ctx_t))
+  (c-define-type kont_exec_ctx_t "kont_exec_ctx_t")
+  (c-define-type kont_exec_ctx_t* (pointer kont_exec_ctx_t))
   (c-define-type kont_tokenizer_t "kont_tokenizer_t")
   (c-define-type kont_tokenizer_t* (pointer kont_tokenizer_t))
 
@@ -353,6 +402,13 @@
               c-kont-seq-block-count
               c-kont-seq-block-at
               c-kont-seq-release-all
+              c-kont-seq-offload-to-dram
+              c-kont-seq-restore-from-dram
+              c-kont-offload-seq-destroy
+              c-kont-offload-seq-block-count
+              c-kont-arena-dram-live-blocks
+              c-kont-arena-offloaded-blocks
+              c-kont-arena-restored-blocks
               c-kont-ring-create
               c-kont-ring-destroy
               c-kont-ring-enqueue
@@ -457,7 +513,20 @@
               c-kont-tok-encode-buf-at
               c-kont-tok-decode-piece
               c-kont-tok-filter-bitset-ban-substr
-              c-kont-tok-filter-bitset-allow-ascii-sql))
+              c-kont-tok-filter-bitset-allow-ascii-sql
+              c-kont-exec-backend-available
+              c-kont-exec-default-backend-name
+              c-kont-exec-ctx-create-by-name
+              c-kont-exec-ctx-destroy
+              c-kont-exec-backend-name
+              c-kont-exec-device-name
+              c-kont-exec-zero-copy-arena
+              c-kont-exec-batch-submit-raw
+              c-kont-exec-ticket-status
+              c-kont-exec-batch-await
+              c-kont-exec-ctx-inflight-slots
+              c-kont-exec-ctx-prefill-us
+              c-kont-exec-ctx-decode-us))
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
   (define c-kont-os-thread-bucket (c-lambda () unsigned-int32 "kont_os_thread_bucket"))
@@ -495,6 +564,13 @@
   (define c-kont-seq-block-count (c-lambda (kont_seq_t*) unsigned-int32 "kont_seq_block_count"))
   (define c-kont-seq-block-at (c-lambda (kont_seq_t* unsigned-int32) int32 "kont_seq_block_at"))
   (define c-kont-seq-release-all (c-lambda (kont_seq_t*) int32 "kont_seq_release_all"))
+  (define c-kont-seq-offload-to-dram (c-lambda (kont_seq_t*) kont_offload_seq_t* "kont_seq_offload_to_dram"))
+  (define c-kont-seq-restore-from-dram (c-lambda (kont_arena_t* kont_offload_seq_t* unsigned-int32) kont_seq_t* "kont_seq_restore_from_dram"))
+  (define c-kont-offload-seq-destroy (c-lambda (kont_offload_seq_t*) void "kont_offload_seq_destroy"))
+  (define c-kont-offload-seq-block-count (c-lambda (kont_offload_seq_t*) unsigned-int32 "kont_offload_seq_block_count"))
+  (define c-kont-arena-dram-live-blocks (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_dram_live_blocks"))
+  (define c-kont-arena-offloaded-blocks (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_offloaded_blocks"))
+  (define c-kont-arena-restored-blocks (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_restored_blocks"))
 
   (define c-kont-ring-create (c-lambda (unsigned-int32) kont_ring_t* "kont_ring_create"))
   (define c-kont-ring-destroy (c-lambda (kont_ring_t*) void "kont_ring_destroy"))
@@ -624,9 +700,29 @@
   (define c-kont-tok-encode-buf-at (c-lambda (kont_tokenizer_t* int32) int32 "kont_tok_encode_buf_at"))
   (define c-kont-tok-decode-piece (c-lambda (kont_tokenizer_t* int32) nonnull-char-string "kont_tok_decode_piece_shim"))
   (define c-kont-tok-filter-bitset-ban-substr (c-lambda (kont_tokenizer_t* kont_bitset_t* nonnull-char-string) unsigned-int32 "kont_tok_filter_bitset_ban_substr"))
-  (define c-kont-tok-filter-bitset-allow-ascii-sql (c-lambda (kont_tokenizer_t* kont_bitset_t*) unsigned-int32 "kont_tok_filter_bitset_allow_ascii_sql")))
+  (define c-kont-tok-filter-bitset-allow-ascii-sql (c-lambda (kont_tokenizer_t* kont_bitset_t*) unsigned-int32 "kont_tok_filter_bitset_allow_ascii_sql"))
+
+  (define c-kont-exec-backend-available (c-lambda (nonnull-char-string) int32 "kont_exec_backend_available"))
+  (define c-kont-exec-default-backend-name (c-lambda () nonnull-char-string "kont_exec_default_backend_name_shim"))
+  (define c-kont-exec-ctx-create-by-name
+    (c-lambda (nonnull-char-string kont_model_t* kont_arena_t* unsigned-int32 unsigned-int32)
+              kont_exec_ctx_t* "kont_exec_ctx_create_by_name"))
+  (define c-kont-exec-ctx-destroy (c-lambda (kont_exec_ctx_t*) void "kont_exec_ctx_destroy"))
+  (define c-kont-exec-backend-name (c-lambda (kont_exec_ctx_t*) nonnull-char-string "kont_exec_backend_name_shim"))
+  (define c-kont-exec-device-name (c-lambda (kont_exec_ctx_t*) nonnull-char-string "kont_exec_device_name_shim"))
+  (define c-kont-exec-zero-copy-arena (c-lambda (kont_exec_ctx_t*) int32 "kont_exec_zero_copy_arena"))
+  (define c-kont-exec-batch-submit-raw (c-lambda (kont_exec_ctx_t* kont_batch_ctx_t* int32 int32) kont_metal_ticket "kont_exec_batch_submit_ticket"))
+  (define c-kont-exec-ticket-status (c-lambda (kont_exec_ctx_t* kont_metal_ticket) int32 "kont_exec_ticket_status"))
+  (define c-kont-exec-batch-await (c-lambda (kont_exec_ctx_t* kont_metal_ticket kont_batch_ctx_t*) int32 "kont_exec_batch_await_ticket"))
+  (define c-kont-exec-ctx-inflight-slots (c-lambda (kont_exec_ctx_t*) int32 "kont_exec_ctx_inflight_slots"))
+  (define c-kont-exec-ctx-prefill-us (c-lambda (kont_exec_ctx_t*) unsigned-int64 "kont_exec_ctx_prefill_us"))
+  (define c-kont-exec-ctx-decode-us (c-lambda (kont_exec_ctx_t*) unsigned-int64 "kont_exec_ctx_decode_us")))
 
 ;; On success Gambit owns a by-value copy, independent of the reusable C slot.
 (def (c-kont-metal-batch-submit-async ctx batch deterministic logits)
   (let ((ticket (c-kont-metal-batch-submit-raw ctx batch deterministic logits)))
+    (and (>= (c-kont-metal-ticket-slot ticket) 0) ticket)))
+
+(def (c-kont-exec-batch-submit-async ectx batch deterministic logits)
+  (let ((ticket (c-kont-exec-batch-submit-raw ectx batch deterministic logits)))
     (and (>= (c-kont-metal-ticket-slot ticket) 0) ticket)))

@@ -601,4 +601,57 @@ theorem seeded_sampling_batch_invariance_and_merge_isolation
     subst hEq
     rcases hDiff with h | h | h <;> exact h rfl
 
+/-- Two-tier KV slab residency state across Device HBM (`hbmLive`) and
+    Host DRAM (`dramLive`) (`kont_seq_offload_to_dram` / `kont_seq_restore_from_dram`
+    in `csrc/kontinuum_arena.c` & `merge-contract.ss`). -/
+structure TwoTierKVState where
+  hbmCap   : Nat
+  hbmLive  : Nat
+  dramLive : Nat
+deriving DecidableEq
+
+/-- Offload `k` slabs of an idle pinned session from HBM to Host DRAM. -/
+def offloadToDram (st : TwoTierKVState) (k : Nat) : TwoTierKVState :=
+  { st with hbmLive := st.hbmLive - k, dramLive := st.dramLive + k }
+
+/-- Restore `k` slabs of an offloaded session from Host DRAM back into HBM. -/
+def restoreFromDram (st : TwoTierKVState) (k : Nat) : TwoTierKVState :=
+  { st with hbmLive := st.hbmLive + k, dramLive := st.dramLive - k }
+
+/-- Post-decode COW KV pinning (`maybe-pin-post-decode-ttl!` in `merge-contract.ss`):
+    retains `prefixLen + (genLen - 1)` KV tokens whose slabs are populated on device. -/
+def postDecodePinnedTokens (prefixLen genLen : Nat) : Nat :=
+  prefixLen + (genLen - 1)
+
+/-- Theorem 15: Two-Tier HBM<->Host DRAM Slab Conservation & Post-Decode Pinning:
+    (a) Offloading `k <= st.hbmLive` slabs strictly conserves total retained slabs
+        (`hbmLive + dramLive`) and strictly increases free HBM headroom by `k`.
+    (b) Restoring `k` slabs after offloading returns to the exact original `(hbmLive, dramLive)`
+        residency state (`restoreFromDram (offloadToDram st k) k = st`).
+    (c) Post-decode COW pinning (`genLen >= 2`) strictly exceeds prompt-only pinning
+        and reduces Turn-1 physical prefill from `prefixLen + genLen + deltaLen`
+        to `deltaLen + 1` (independent of prior prompt + generation length). -/
+theorem kv_two_tier_offload_restore_conservation_and_post_decode_pin
+    (st : TwoTierKVState)
+    (k prefixLen genLen deltaLen : Nat)
+    (hBound : st.hbmLive ≤ st.hbmCap)
+    (hOff : k ≤ st.hbmLive)
+    (hGen : 2 ≤ genLen) :
+    let stOff := offloadToDram st k
+    stOff.hbmLive + stOff.dramLive = st.hbmLive + st.dramLive ∧
+    (st.hbmCap - stOff.hbmLive) = (st.hbmCap - st.hbmLive) + k ∧
+    restoreFromDram stOff k = st ∧
+    prefixLen < postDecodePinnedTokens prefixLen genLen ∧
+    (prefixLen + genLen + deltaLen) - postDecodePinnedTokens prefixLen genLen = deltaLen + 1 := by
+  refine ⟨?_, ?_, ?_, ?_, ?_⟩
+  · unfold offloadToDram; dsimp; omega
+  · unfold offloadToDram; dsimp; omega
+  · cases st with
+    | mk cap hbm dram =>
+      unfold restoreFromDram offloadToDram
+      dsimp at hOff ⊢
+      congr 1 <;> omega
+  · unfold postDecodePinnedTokens; omega
+  · unfold postDecodePinnedTokens; omega
+
 end Kontinuum.ContinuationTreeContract

@@ -1,0 +1,78 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Multi-OS & Multi-Accelerator Hardware Backend Architecture
+#+OPTIONS: toc:2
+#+STARTUP: overview
+
+* 1. Architectural Motivation: Decoupling Serving & Core Substrate from Apple Metal
+
+Developing initially on Apple Silicon macOS must *not* couple Kontinuum's core
+inference engine, COW KV slab arena, or HTTP serving loop to Apple Metal.
+Production deployments target *Linux* servers equipped with *NVIDIA CUDA GPUs*,
+*Huawei Ascend NPUs (CANN / AscendCL)*, or *portable x86_64/ARM64 CPUs*,
+alongside *macOS Apple Silicon Metal* workstations.
+
+Kontinuum enforces a strict *3-layer native separation* in =csrc/=:
+
+#+begin_example
+server/http-gateway/ (Gerbil-SMP: ZERO Metal/CUDA/Ascend calls — calls ONLY `c-kont-exec-*`)
+        │
+        ▼
+Layer 2: Hardware-Agnostic Device Execution VTable ABI (`csrc/kontinuum_device.{h,c}`)
+         Runtime selection via `KONTINUUM_BACKEND=auto|cuda|ascend|metal|cpu`
+         Auto priority: CUDA (Linux) -> Ascend NPU (Linux) -> Metal (macOS) -> CPU (Any OS)
+        │
+        ├── csrc/backends/cpu/kontinuum_backend_cpu.c       (Linux & macOS portable CPU)
+        ├── csrc/backends/cuda/kontinuum_backend_cuda.c     (Linux NVIDIA CUDA, `-DKONT_ENABLE_CUDA`)
+        ├── csrc/backends/ascend/kontinuum_backend_ascend.c (Linux Huawei Ascend CANN/ACL, `-DKONT_ENABLE_ASCEND`)
+        └── csrc/backends/metal/kontinuum_backend_metal.c   (macOS Apple Silicon Metal, `-DKONT_ENABLE_METAL`)
+        │
+        ▼
+Layer 1: OS-Portable Core C11 Substrate (`csrc/kontinuum_*.c`)
+         - `kontinuum_topology.c`   : macOS & Linux CPU/RAM/RSS probes
+         - `kontinuum_arena.c`      : C11 atomic COW slab arena + Two-Tier HBM<->Host DRAM offload/restore
+         - `kontinuum_scheduler.c`  : Radix-TTL prefix cache + PLAS
+         - `kontinuum_transformer.c`: Portable batch context (`kont_batch_ctx_t`) & F32 reference path
+         - `kontinuum_safetensors.c`, `kontinuum_q4_loader.c`, `kontinuum_bpe_*.c`: Zero-copy model & BPE loaders
+#+end_example
+
+* 2. Pluggable Backend VTable Contract (=kont_backend_ops_t=)
+
+Every hardware accelerator backend registers a static =kont_backend_ops_t= table
+([[file:../../csrc/kontinuum_device.h][csrc/kontinuum_device.h]]) implementing:
+
+| VTable Method | Required Invariant / Contract |
+|---------------+-------------------------------|
+| =available()= / =device_name()= | Safe probe on any host; returns =0= cleanly when driver/SDK is absent. |
+| =ctx_create= / =ctx_destroy= | Binds weights + COW KV arena (zero-copy on unified memory; DMA-managed on discrete GPU/NPU); drains all in-flight tickets on destroy. |
+| =submit_ticket= / =ticket_status= / =await_ticket= | Generation-scoped asynchronous ticket lifecycle with deferred COW slab pin release (=invNoGpuUseAfterFree= & =invZeroLeakAfterFenceDrain=). |
+| =inflight_slots= / =prefill_us= / =decode_us= | Device-side active telemetry for scheduler backpressure and profiling. |
+
+* 3. Qualification Requirements for Any New GPU / NPU Backend (CUDA, Huawei Ascend, etc.)
+
+Before an accelerator backend is promoted to production default on its platform,
+it must pass all four Kontinuum substrate contracts:
+
+1. *0-ULP Batch-Invariance*: Fixed-tile deterministic GEMM, RMSNorm, and
+   Split-8 Paged GQA producing identical logits (=memcmp == 0=) across =B=1= vs
+   batched execution.
+2. *Counter-Based Masked Sampler & Exact Logprobs*: Stateless SplitMix64
+   =(seed, pos)= Top-K/Top-P/Temperature sampling + exact masked FP32
+   =out_logprobs[b]= (zero dependence on batch index or batch width).
+3. *Two-Tier HBM <-> Host DRAM KV Conservation*: Exact FP16 KV slab copy-out
+   (=kont_seq_offload_to_dram=) and restore (=kont_seq_restore_from_dram=, via
+   =cudaMemcpyAsync= on CUDA or =aclrtMemcpyAsync= on Ascend) preserving 0-ULP
+   parity and =live_cow_slabs == 0 && dram_live_slabs == 0= upon reclamation.
+4. *Zero Serving-Layer Edits*: Activating a new backend requires *zero changes*
+   in =server/http-gateway/=—only registering =kont_backend_<name>_ops()= in
+   =csrc/kontinuum_device.c= and selecting =KONTINUUM_BACKEND=<name>=.
+
+* 4. Platform Build Matrix
+
+| Target OS | Accelerator | Compile Flag | Native Backend Module | Runtime Selection |
+|-----------+-------------+--------------+-----------------------+-------------------|
+| Linux (x86_64 / ARM64) | Portable CPU | (default) | =csrc/backends/cpu/kontinuum_backend_cpu.c= | =KONTINUUM_BACKEND=cpu= (or =auto=) |
+| Linux (x86_64 / ARM64) | NVIDIA CUDA GPU | =-DKONT_ENABLE_CUDA= | =csrc/backends/cuda/kontinuum_backend_cuda.c= + =csrc/kontinuum_cuda.cu= | =KONTINUUM_BACKEND=cuda= (or =auto=) |
+| Linux (ARM64 / x86_64) | Huawei Ascend NPU (CANN/ACL) | =-DKONT_ENABLE_ASCEND= | =csrc/backends/ascend/kontinuum_backend_ascend.c= | =KONTINUUM_BACKEND=ascend= (or =auto=) |
+| macOS (Apple Silicon) | Apple Metal GPU | =-DKONT_ENABLE_METAL= | =csrc/backends/metal/kontinuum_backend_metal.c= + =csrc/metal/= | =KONTINUUM_BACKEND=metal= (or =auto=) |
