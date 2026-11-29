@@ -58,6 +58,12 @@ package ClauseReads {
         attribute lrState : Integer;
         attribute factRevision : Integer;
     }
+    enum def TerminalGuardForm { enum twoWholeClasses; enum perToken; }
+    item def TerminalGuardPlan {
+        doc /* twoWholeClasses lowers finish(q,id) to enable[class(q,id)] followed by a total branch-local checkpoint constructor. Tables retain distinct original IDs including byte aliases. Fact reads inside the byte transition belong to the syntax view. */
+        attribute form : TerminalGuardForm; attribute terminalProgram : Integer;
+        attribute orderedClasses : Integer;
+    }
     calc def CanShareSyntax {
         doc /* The compiler supplies complete immutable byte-transition reads within the admitted sharing domain. domainView includes physical ID coverage and content/control classification. byteReads includes any POO fact consulted inside a transition. Each consumer applies its own terminal checks to the original ID and reached state. */
         in item a : MaskDependencies; in item b : MaskDependencies;

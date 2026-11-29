@@ -75,6 +75,201 @@ needs to address each noncontiguous source slab. Rebinding, pins and descriptor
 reads belong in its cost. A driver counter, L2 hit or zero COW copies cannot
 establish DRAM bytes. [[file:../proofs/lean/LineageAttention.lean::def slabLoads][Finite source-model arithmetic]]
 
+* Adversarial packing at the existing width of eight
+
+In the companion checkout, =lineage_two_phase_split8_0ulp_equivalence= shows
+that splitting an ordered fold at the prefix preserves the result for the
+same per-row step and state. =lineage_shared_prefix_dram_and_inflight_pin=
+prices a specified number of threadgroups and requires an already-live ticket
+pin. The compiler still chooses which ready rows enter each group. The
+backend must qualify actual addresses, per-query arithmetic and last-use
+fences. The inspected supplier proof has blob =de838cf3b050=.
+[[file:../../../worktrees/kontinuum-p1-p2/dev/proofs/lean/ContinuationKV.lean::theorem lineage_two_phase_split8_0ulp_equivalence][Supplier's split and group-count laws]] ·
+[[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h::int my_bid = active_blk][Shader's active-block and distinct-ID lookup]]
+
+Consider a single decode command with 16 immediately ready rows. All rows
+share one sealed root slab. Four disjoint family intervals have depths
+=8,32,8,8= slabs and serve =6,5,3,2= rows respectively. Every row ends in
+one private slab. All candidates retain the same queries, per-row sequence
+order and arithmetic, and require two width-eight groups. The family
+intervals in this example are certified by identical physical pages at the
+same logical positions within the same pinned generation.
+
+| Packing | First group | Second group | Slabs staged per head/layer/wave |
+|---------+-------------+--------------+---------------------------------|
+| Families contiguous, largest first | 6 A, 2 B | 3 B, 3 C, 2 D | 106 |
+| Choose the group from actual family sizes and depths | 6 A, 2 D | 5 B, 3 C | 74 |
+
+The unavoidable work is two root stagings, sixteen private stagings and
+=8+32+8+8= family stagings. A split family adds its depth exactly once.
+Thus 74 attains the lower bound. The saving is 32 staged slabs or 30.2% for
+this wave. Both routes still issue one command. For family sizes =5,5,6=
+and depths =32,8,1= every partition must split a family. Splitting the
+six-row family costs one extra slab and attains 60. Splitting the first
+family costs 32 extra and reaches 91. In a homogeneous 16-row family both
+groups already reuse each slab internally and reordering saves zero.
+
+The stronger baseline is the companion E1 planner at blob =6425a8f015be=.
+It sorts by physical prefix, begins a new cluster below four common full
+blocks, and selects width eight here. With one common root block it keeps
+four pure groups. That gives *76* staged slabs. Only two of those loads
+can be removed by the 74-load schedule. A mixed plan with a single common
+block per group also fails E1's existing four-block activation threshold.
+The historical contiguous 106-load comparison alone would overstate the gain.
+
+Change only the common root to *four* full blocks. The source now admits
+one cluster and cuts its sorted rows after eight. Its two eight-row groups
+stage *112* slabs. Regrouping into =A+D= and =B+C= stages *80* slabs, the
+minimum. Both plans can use the same E1 Split-8 kernel, four-block static
+prefix, two row groups and merge. Its host counter counts only common
+static prefix savings. Both plans yield =(8-1)×4×2 = 56= there. The 32
+additional stagings occur in the dynamic suffix loop, which reuses every
+distinct physical slab *within* a group. An unchanged savings counter
+would therefore miss the improvement. This is a 28.6% reduction in modeled
+staging for the four-block workload. Timing and DRAM traffic remain open.
+For native acceptance, replay identical ready sets through both plans.
+Check per-row output bits and destination after inverse permutation, pin
+retirement, and the next visible B token with A's sink full. Record static
+and dynamic slab staging separately, planning time, GPU time and local
+flush time. Choose the reordered plan only if net service improves within
+the admitted deadlines. The inspected planner and supplier proof above
+are working-tree sources in the companion checkout.
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/metal_lineage_gqa.m::int32_t kont_metal_build_lineage_plan][E1 grouping threshold, width and savings counter]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/shaders_lineage_gqa.h::int my_bid = sBids][E1 dynamic suffix staging]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/metal_exec.m::const int use_lineage_gqa][Dispatch eligibility]]
+
+For this topology the planner can minimize the extra loads exactly. After
+processing family =i=, keep the lowest cost for every occupied width of
+the first group. Taking =x= of its =n= rows costs its depth only for
+=0 < x < n=. Start at width zero and read the entry at width eight.
+The Lean recurrence characterizes feasibility at every budget below its
+unreachable sentinel, for any finite list of families and any first-group
+width. Set total rows to twice the width for two full groups. Induction
+covers every legal allocation. The finite planner keeps a minimizing
+allocation and its original row ordinals as well as its price.
+That state suffices because the remaining families have disjoint intervals
+and the number of processed rows fixes the other group's occupancy.
+For =F= families and group width =W= the price table takes =O(F W²)= scalar
+transitions and =O(W)= rolling price storage when transitions are capped at
+remaining capacity. Recovering a packing can use =O(F W)= backpointers.
+The finite witness retains explicit allocations.
+It optimizes staged loads within this two-group topology. Nested overlap,
+later arrivals, different physical durations or additional groups change the
+decision problem.
+
+POO and Graph IR freeze the roots, page ranges, generations and consumers
+from the captured state. Ascent qualifies the group kernel and derives the
+family depths from compatible ranges. The batch coalescer prices the actual
+ready set and chooses the assignment under the current service budget.
+It may reorder rows only with original scatter ordinals,
+leases and peer service preserved. Gerbil adopts each result on its original
+actor wait. Device tickets retain the original page pins until retirement.
+The adversary scores *every* feasible family-count allocation using an
+independent oracle that enumerates physical slab IDs per active block and
+group. A useful native gate would compare the two orders on the same already
+grouped binary, counting staged bytes and recording device time, admission
+overhead and B's next token deadline separately.
+[[file:../proofs/lean/LineageAttention.lean::theorem family_price][Cost law for any list of nonempty families]] ·
+[[file:../proofs/lean/LineageAttention.lean::theorem packing_exact][Exact two-group budget criterion]] ·
+[[file:../proofs/quint/async-metal-pipeline/lineage_attention.qnt::run lineageCohortPriceTest][Finite optimum and unavoidable-split control]] ·
+[[file:../sysml/clause/lineage-attention.sysml::calc def ReadyFamilyPacking][SysML acceptance case]]
+
+* Certifying the static prefix for every packed row
+
+The working E1 planner sorts by at most 256 physical block IDs, then by
+visible full-block count and original ordinal. It admits a cluster by
+comparing each member with the cluster anchor. When filling a group, it
+sets the static depth from a second, uncapped comparison of its first and
+last row. In the static phase all active queries consume the representative
+row's tile. Within a capped-key tie, equal endpoints can hide a different
+middle page. This affects the original E1 ordering as well as new permutations.
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/metal_lineage_gqa.m::if (lim > 256u)][Capped comparator]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/metal_lineage_gqa.m::108][Group endpoints]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/shaders_lineage_gqa.h::132][Static representative read]]
+
+Four fully visible 258-block rows have the same first 256 blocks. At
+zero-based block 256 their physical IDs are =700,704,704,700=. The final
+IDs are all distinct. The capped sort preserves input order and the group
+advertises 257. The all-member oracle gives 256. Split zero's 33rd tile for
+B consequently comes from 700 in the source model and 704 in the serial
+read. All pages in this witness are valid and remain pinned. The inspected
+planner and shader blobs are =6425a8f015be= and =d7e773dbfb0a=.
+
+The four-block-root packing experiment above exercises a different boundary.
+E1 seeds the first physical suffix ID in the final Q-load pass when the
+split starts at or above the static depth. For a split that executes static
+work, its final static iteration seeds the first dynamic ID. The tests
+compare both entries with an independent per-row page sequence for all
+eight splits, including ragged rows and an empty static range.
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/shaders_lineage_gqa.h::if (pass + 1u == Q_PASSES][Q-pass seed]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/shaders_lineage_gqa.h::if (nxt >= sh_blks][Static-to-dynamic seed]]
+
+| Owner | Contract |
+|-------+----------|
+| POO and Graph IR | Freeze the effective domain, full visible extent and immutable vector of page generations. Each exact pair comparison names its anchor and member snapshots. An indexed lookup needs exact identity and held storage through issue. |
+| Ascent and batch coalescer | Look up every selected member. Their minimum anchor depth is safe and is exact if the anchor is present. Without the anchor, the group may share a deeper prefix. Compare the remaining suffixes if the extra static range merits the cost. Missing receipts require a fresh comparison. A different sharing domain requires separate admission. |
+| Recurrent-state | Append and COW produce a parent-to-child receipt for a preserved prefix. A previous first mismatch at index =d= remains a proof only when both edits preserve *more than* =d= complete pages. Otherwise resume comparison at the minimum of the two preserved lengths and the old depth. An extent ending at =d= can later grow. |
+| Backend and Gerbil | Use the certified static depth, separate per-row queries, original ordinals and full ticket. Bind each returned state and token to its live wait. A blocked writer retains only its own credit. Mask-worker output is durable before the bounded hint and a scheduled actor visit can collect it. |
+
+Lean proves maximality for arbitrary groups, the exact anchored minimum,
+and preservation of a comparison across edits to both private tails. In the
+256-block witness, retaining producer-issued depths needs zero additional
+page-pair comparisons for that group. Comparing the endpoints again would
+perform 258, and a fresh shrinking all-member comparison would perform 769.
+These counts exclude discovery and receipt lookup. With B and C alone, the
+anchor only certifies 256. Two additional comparisons find their true
+257-block prefix. A version change with unknown provenance forces a fresh
+check. The bounded oracle also covers all 343 triples from seven short
+page vectors, including empty rows and repeated pages.
+[[file:../proofs/lean/LineageAttention.lean::theorem anchored_minimum][Minimum over current members]] ·
+[[file:../proofs/lean/LineageAttention.lean::theorem retained_comparison][Renewal after COW]] ·
+[[file:../sysml/clause/lineage-attention.sysml::calc def AllRowPrefixBoundary][Executable cross-module handoff]]
+
+The correct dynamic loop already stages each distinct tile once per group.
+Extending a *safe* static depth primarily reduces page-table operands.
+For the same four rows with 512 fully shared blocks and two private blocks
+per row (the first private level uses two distinct pages), a certified
+256-block cut resolves 1,288 logical row/block directory entries. A
+512-block cut resolves 520. Both stage exactly 518 slabs per KV head,
+layer and wave. A family with only 256 common blocks gains zero directory
+savings against a certified cut at 256. Retaining depth receipts must pay
+for any extra comparisons beyond a threshold-only cluster check, snapshot
+storage, lookup, pin lifetime and scheduler time. These figures count logical
+reads. Native DRAM traffic, elapsed time and throughput require device measurements.
+
+Three admissible policies give the native comparison its controls. Holding
+the four ready rows and deadlines fixed, cap the endpoint depth at 256
+on a contiguous group in the original capped lexical order, recompute
+the common prefix of all members, or reuse their certified
+comparisons. The latter two must choose exactly the same pages, including
+after a reorder or COW. Compare their planner work on cold and resumed
+waves. A native candidate earns admission when exact row outputs and
+updates survive and the measured planner plus device time improves within
+the same B deadline. At a 256-block prefix the simple cap already attains
+the same device schedule, so receipt maintenance needs a separate payoff.
+
+The end-to-end finite witness uses four device rows and projects two of them
+onto the existing branch actors. One attention lane has uniform weights and
+constant values within each full slab. Page 704 contributes 1,032 per value,
+all others zero. With 258 equal-sized slabs the correct B lane is exactly
+4, while the endpoint shortcut yields 0. Before head selection the fixture
+adds that lane to B's model state, giving 203 versus 199. Both resulting
+IDs are legal under the current mask. With the shortcut B's first local
+SSE frame already includes the closing bracket. With the certified cut the
+first frame carries =[12= and the next frame carries =,12]=.
+
+The notification producer still owns an unpublished capacity-one ring slot.
+Seven mask workers fit initially, leaving the independent control lane.
+After both branches seal their first cut, A's writer stays pending after
+seven bytes. B flushes and its reserved visits at turns 10 and 18 observe
+the next masks. Its next decode consumes ID 2 and the fourth token reaches
+its local writer. An earlier callback on B's reused slot has no effect.
+Removing the scheduled visit leaves B's completed mask awaiting adoption.
+Progress here assumes the admitted worker, control, GPU and B sink service.
+The native conformance gate needs the long-prefix page image, per-row split
+outputs/state and two subsequent committed cuts on the actual Metal binary.
+[[file:../proofs/quint/async-metal-pipeline/lineage_prefix_cut.qnt][Independent row reads, comparison renewal, mask pressure and external frames]]
+
 * Contracts from k to a demanded device row
 
 | Owner | Input and decision | What crosses the boundary |
@@ -288,6 +483,252 @@ kernel, real SMP scheduling latency and Gerbil-to-Gambit implementation
 refinement require separate qualification. Kontinuum's current portable
 scheduler descriptor identifies itself as =cooperative-portable=.
 [[file:../../runtime/fiber-scheduler/objects.ss::'cooperative-portable][Current runtime descriptor]]
+
+** Waiting for a peer while preserving B's eager cut
+
+The absolute deadline above permits a later token when the eager singleton
+would finish early. A latency-sensitive admission can additionally protect
+the actual eager B cut on the same reserved control calendar. Let =q= be
+the unknown absolute completion time of older work on the physical device.
+The example uses one foreign context, a free local slot and an empty local
+retirement FIFO. The older command contributes device time only. POO supplies
+the frozen row and page views. Ascent qualifies sharing and the numerical
+schedule. Gerbil's coalescer owns the time decision and its one-shot grant.
+
+For each candidate submit opportunity, compute the later B seal of the
+qualified pair and the delayed singleton. The singleton covers a missing
+peer or a failed page-generation check. For *each same* =q= this time must
+be at most both the eager B seal and its absolute deadline. When timing is
+quoted, use a lower envelope for eager B and upper envelopes for the two
+candidate routes. A common upper bound on eager and grouped service can
+hide a regression. These comparisons assume the same protected control
+turns, queue position, worker credit and B outbox in both schedules.
+
+The executable case uses the registered singleton and two-row entries.
+Their (pack, GPU) costs are (1,4) and (2,5) ticks. A GPU completion takes
+one tick to publish; checking needs two ticks after its worker grant. On
+the unit calendar submit is phase 3 modulo 8 and B owns phase 14 modulo 16.
+With both rows ready for turn 3 the following cuts all meet deadline 47.
+
+| Earlier GPU work completes at | B eager seal | A+B seal |
+|-------------------------------+--------------+----------|
+| 3                             |           31 |       31 |
+| 7                             |           31 |       47 |
+| 15                            |           47 |       47 |
+
+At 7 the singleton callback is visible at fence turn 12. The pair's
+callback arrives at 13 and waits for fence turn 20. Checking and B's
+owner rotation carry the seal to 47. Testing just the two endpoints of
+the offered interval [3,15] admits the wrong group.
+
+The coalescer can resolve a whole interval at once if its greatest
+candidate seal fits its smallest eager seal and the deadline. A failing
+matched endpoint rejects the interval. Bisect remaining intervals and
+require both halves. Lean proves this equivalent to checking every
+integer completion time on any fixed reserved service clock. On [8,22]
+one interval comparison covers all fifteen times at submit 19. Feasible
+submit opportunities form a prefix, so binary search finds the last one.
+An interval with frequent ambiguous transitions can still require linear
+work. Lookup, qualification and fallback must all fit the reserved planner
+budget. The caller needs a justified range at decision time. At issue the
+registry must still supply an admitted entry within the corresponding
+quote. If a slower replacement is the only pair entry, the same turn
+issues the protected singleton. A refused pair consumes no ticket.
+[[file:../proofs/lean/ActorServiceClock.lean::theorem covers_exact][Interval equivalence]] ·
+[[file:../proofs/lean/ActorServiceClock.lean::theorem actual_pick][Either realized route against eager B]] ·
+[[file:../sysml/clause/lineage-attention.sysml::calc def CohortWindowBoundary][Cross-module timing decisions]]
+
+With the device available at tick 15, A publishes its mask at 10 while the hint is unavailable.
+The reserved phase-2 scan finds it. The eager policy sends B at 3 and A at
+11. The held policy sends both at 11. Both deliver the same two B pieces
+on its local writer turn at 47 and return the same A result to review.
+On the same 512-page common prefix with two private pages per row, modeled
+KV stagings per head and layer change from 1,028 to 516; GPU work from the
+catalog changes from eight ticks to five and command count from two to one.
+The last device completion moves from 23 to 20. If A never arrives, B still
+seals at 47, but waiting until 19 moves its GPU completion from 19 to 24.
+
+A following device booking therefore needs its own guard. Check both GPU
+ends against the booking's start at the upper end of the offered =q= range.
+For [8,15], a reservation at 20 moves the latest safe submit from 19 to 11.
+If A misses the scan, B uses the singleton. The finite trace defers a
+remaining A past the protected interval [20,25) and issues it at 27.
+This qualifies queue occupancy. A subsequent tenant still needs its own
+submission resources. Native qualification must account for planner time,
+shared-memory contention, observed gate service, per-row state and each
+tenant's output. The calendar and GPU times here are formal inputs.
+[[file:../proofs/lean/ActorServiceClock.lean::theorem gpu_room_exact][Next device booking]] ·
+[[file:../proofs/quint/async-metal-pipeline/cohort_window.qnt][Mask scan, issue, seal and writer adversaries]]
+
+** Compiling the waiting window off the control actor
+
+A ready B on the unit calendar can submit at turn 3. With the foreign GPU
+available at 3 its singleton seals at 31. In the control adversary one
+planner probe occupies that submit appointment. B issues at 11 and seals
+at 47 with the same two output pieces. This failure needs neither an
+incorrect shared page nor an overloaded GPU. The current Gerbil server's
+decode path gathers ready rows, stages the batch, submits and awaits its
+ticket. A native mapping still has to establish the protected appointments.
+[[file:../../server/http-gateway/scheduler-loop.ss::(stage-decode! ready)][Gerbil decode staging and ticket handoff]]
+
+For fixed route costs, local slot, prior FIFO retirement and protected
+clock, let =F(t,q)= be B's seal if the host wakes at =t= and the foreign
+queue becomes free at =q=. The host and device prerequisites meet at one
+maximum before GPU service. Every subsequent fence, worker and owner gate
+preserves ordering. Lean derives the following identity from the existing
+actor service clock, including nonuniform reserved turns.
+
+#+begin_example
+F(t,q) = max(F(t,0), F(0,q))
+#+end_example
+
+The nursery worker checks the whole queue interval once at wake zero,
+using the earlier interval adversary. For every candidate wake thereafter
+only the host arms of the pair and fallback remain. Each must fit the
+smaller of the absolute deadline and eager B's seal at the *low* endpoint.
+On the uniform calendar the worker inverts the owner, checking, budget,
+retirement, fence and submit visits, paying each intervening route cost.
+It also inverts the next GPU booking at the *high* endpoint. Intersect the
+two routes' valid wakes. An empty intersection leaves B's original
+singleton appointment in place. The resulting cutoff is exact for the
+budget model for arbitrary integer horizons. This inverse currently
+specializes to the uniform clock. The separation identity also applies
+when a deployment supplies a different protected clock.
+[[file:../proofs/lean/ActorServiceClock.lean::theorem cached_window_exact][One queue check for every wake]] ·
+[[file:../proofs/lean/ActorServiceClock.lean::theorem issued_cut_exact][Complete inverse including both bookings]]
+
+For queue times [8,22] and deadline 47 the earlier midpoint search tries
+submit turns 19, 35 and 27. Each calls the interval checker. The new route
+uses one queue check and fixed inverse arithmetic to obtain 19. With a
+booking at 20 and queue range [8,15] it gives 11. Both algorithms can
+cache a fully computed result on an unchanged offer. The comparison counts
+cold interval checks. Inversion, worker transfer, cancellation, directory
+lifetime and owner validation still have costs. The native comparison
+needs both planners with identical claims and reservations.
+
+| Owner | Handoff |
+|-------+---------|
+| POO, Graph IR and Ascent | Expose the frozen row directory, qualified shared prefix and registered entries for the admitted numerical plan. The time receipt refers to the exact directory and offer. |
+| Gerbil nursery | Start an optional job only with a spare worker after charging mask/notification leases and all protected future worker demand. Publish the full positive or negative result in its scope-owned cell. A completed audit prefix cannot authorize a wait. Cancellation detaches the result. The original permit stays charged until physical exit and acknowledged join. |
+| Coalescer and branch owner | Reserve the singleton before asking for a plan. At its first submit visit take the available, current grant once or issue B alone and cancel the job. A later publication cannot reopen that choice. On subsequent visits recheck the wait, directory and offer. Validate up to two registered entry handles against the live catalog. Dropping an optional pair still permits the protected B singleton. |
+| Backend and writer | Preserve the queue position, device bound, physical row map and original-ticket retirement. A cancelled B has no new publication right. B's local writer consumes its sealed outbox under the existing credit. |
+
+The time spent checking a receipt can itself cause the first counterexample.
+Before inspecting it the control actor budgets normal work, lookup, validation
+and the more expensive of choosing the pair and falling back after validation.
+In service units the example needs =3+1+3+max(2,4) = 11=. Ten units cover
+the mandatory singleton but cannot admit the optional check. Assuming
+the reserved absolute visits, bounded completion by the next visit keeps
+subsequent starts on their calendar. The two paths expose their control
+effects at the stated boundaries. The account must include GC, contention
+and all work before yield, including any failed validation. GPU pack time
+and this control-accounting example use separate charges and units.
+[[file:../proofs/lean/ActorServiceClock.lean::theorem reservations_kept][Control work under absolute appointments]] ·
+[[file:../sysml/clause/lineage-attention.sysml::calc def CohortPlanningBoundary][Cross-module planning and cancellation conditions]]
+
+At the first appointment a timely grant preserves the one-command pair.
+A cold miss, late worker, or insufficient control budget gives two
+singletons when A also arrives. With the device free at 15, B seals at
+47 in either schedule. The earlier producer still owns the only notification
+position. The owner reads the plan cell at its reserved visit while the
+published worker remains charged through exit and join. Cancelling A after
+the grant leaves one B submission. Cancelling
+B before issue leaves its outbox empty. With 34 registry entries, a
+displaced pair handle falls back on the same turn; a current handle
+recovers the pair. The actual backend still pays each admitted row's
+checks. A preindexed eager planner can use the same registry technique.
+
+The core reservation has a stronger lifetime than the optional pair.
+After turn 3, withdrawing the guaranteed lower queue bound 8 and revealing
+7 can leave delayed B sealing at 47 versus an eager seal at 31. An epoch
+check can discard the pair but cannot recover that missed appointment.
+Only a queue envelope that remains valid through fallback can authorize a
+hold. Missing guarantees at the initial visit leave the immediate
+singleton available, subject to its own admission.
+[[file:../proofs/quint/async-metal-pipeline/cohort_planning.qnt][Quint comparisons through row retirement and writer service]]
+
+** Can the first actor turn justify waiting for a peer?
+
+At =c126327efbe6= the Metal submit path chooses a free context-local slot,
+installs the original fence, commits and returns the ticket. Status distinguishes
+unknown, pending, completed and failed. The completion handler signals a semaphore.
+Neither the status value nor the signal carries a remaining-time bound. Two
+contexts can submit to the same physical queue with identical slot and epoch
+numbers. The Gerbil server stages its ready rows and awaits its issued tickets.
+The actor calendar below is the proposed service contract.
+[[file:../../csrc/metal/kontinuum_metal_exec.m::kont_ticket_status_t kont_metal_ticket_status][Native poll and consuming await]] ·
+[[file:../../server/http-gateway/scheduler-loop.ss::(stage-decode! ready)][Gerbil ready batch]]
+
+Consider B at its first submit turn 3. A's mask arrives at 10 and can join
+at 11. Both previously committed commands are pending at 3 even under an
+instantaneous poll. Their two physical finish times can be (4,7) or (7,15).
+In the first world eager B seals at 31 and waiting for A seals B at 47.
+In the second world both seal B at 47. A policy that sees just the two
+statuses must make the same choice in both. Lean proves that protecting
+the early cut rules out waiting in the late world for these two actions.
+This also bounds what a more accurate predictor can promise on each request.
+[[file:../proofs/lean/ActorServiceClock.lean::theorem pending_pair_indistinguishable][Status-only decision boundary]]
+
+The alternative is to carry a physical completion interval forward as
+mandatory predecessors commit. Start with bounds on the preceding queue
+frontier. For each committed original apply the following update separately
+to the lower and upper endpoints.
+
+#+begin_example
+nextFinish = max(previousFinish, commitTime) + elapsed
+#+end_example
+
+The substrate qualifies the exact physical order, full original tickets,
+commit brackets and elapsed time from both prerequisites through completion.
+The upper bound includes dispatch gaps and other interference. The lower
+bound must survive early exit, cancellation and faults in every execution
+covered by the grant. Overlapping commands require a different timing law.
+For example, work of length four starting at 0 and 2 can finish by 6.
+Summing two minima of four would report 8. Missing cost evidence, intervening
+foreign work or a revocable reservation leaves B's independent appointment
+in place. The two endpoint updates take constant arithmetic per append to
+a qualified ledger. Maintaining that ledger across contexts and paying for
+its validation are backend and control costs.
+
+In the fixture the queue starts idle at 0. The two originals belong to
+foreign contexts, leaving B a free local slot. They commit at 0 and 2,
+and their elapsed bounds are [4,7] and [4,8]. This derives [8,15]
+before the actor acts at 3. Changing just the second minimum to 3 admits the
+adversarial finish at 7. The deadline is 47 and the next device booking
+occupies [20,25). Both policies reserve it. Any leftover A can submit from
+27. The table gives modeled ticks for a physical finish at 15.
+
+| A at first opportunity | Eager, groups ready peers | With the qualified ledger | B seal |
+|------------------------+---------------------------+---------------------------+--------|
+| A ready by turn 3      | One pair                  | One pair                  | 47 for both |
+| A ready at turn 11     | B at 3, A at 27           | A+B at 11                 | 47 for both |
+| A absent               | B at 3                    | B at 11                   | 47 for both |
+
+For the middle row the last device finish moves from 32 to 20. Both
+routes return the same A result and the same two pieces to B's writer.
+For absent A both singletons finish on the device at 19. Their packing
+finishes before the device becomes free. A scheduler with the same ledger,
+qualification and grouping policy can match the command count.
+[[file:../proofs/quint/async-metal-pipeline/queue_evidence.qnt][Physical queue, fallback, eager comparison and adversaries]] ·
+[[file:../proofs/lean/ActorServiceClock.lean::theorem queue_cut_safe][Arbitrary predecessor chain composed with both routes and the booking]]
+
+POO binds the frozen row histories. Ascent qualifies the ordered attention
+reads, per-row outputs and state effects. The substrate supplies the timing
+evidence above. A Gerbil nursery worker may compute and publish the cutoff.
+Spending B's reserved turn also requires the live branch receipt and its
+owner's modal capability. The bridge imports Gambit-SMP C62 at =e7863547=.
+Its supplier theorem deactivates the capability on suspension and transfers
+exclusive access on an authorized affine restore. Even after transfer the
+engine checks the branch binding, revocation and one-shot state. A worker
+on another logical thread cannot use the owner's grant. Device retirement
+remains with the consuming await on the original ticket.
+[[file:../proofs/lean/GambitActorHandoff.lean::theorem restored_owner_still_needs_current_receipt][C62 bridge and receipt check]] ·
+[[file:../sysml/clause/lineage-attention.sysml::calc def QueueEvidenceBoundary][Cross-module SysML cases]]
+
+With unknown queue timing B keeps its original submit opportunity. For two
+waits at the same qualified hidden value, the [[file:structured-batch-service.org::*A late mask after the lead has already issued][late-mask head]] allows A to
+reuse B's retired selection. It saves candidate projections and, on a
+subset hit, one head submission.
 
 ** From a ready actor and two tickets to B's sealed cut
 

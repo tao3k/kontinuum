@@ -3,6 +3,33 @@
 package ExecutionLineage {
     private import ScalarValues::*;
 
+    item def FullBlockView {
+        doc /* The ID resolves an immutable ordered page-generation vector in one arena, plan, layer/head and visibility domain. The extent counts fully readable slabs only. POO publishes the view before the compiler compares rows. */
+        attribute domainId : Integer; attribute viewId : Integer; attribute generation : Integer; attribute extent : Integer;
+    }
+    item def TerminalCut {
+        doc /* POO interns the residual value before the terminal layer and the ordered visible state after this row's state write. The plan and region bind loaded weights, the position policy, arithmetic schedule, normalization and head. Identities resolve to immutable values within one protection domain. A replay additionally needs access to their bytes. */
+        item model : InferenceRegion::LoadedModelBinding;
+        attribute domain : Integer; attribute region : Integer; attribute position : Integer;
+        attribute residualValue : Integer; attribute visibleState : Integer;
+    }
+    calc def SameTerminalCut {
+        in item a : TerminalCut; in item b : TerminalCut; return : Boolean;
+        InferenceRegion::SameLoadedModel(a.model,b.model) and a.domain >= 0 and a.domain == b.domain and
+            a.region >= 0 and a.region == b.region and a.position >= 0 and a.position == b.position and
+            a.residualValue >= 0 and a.residualValue == b.residualValue and
+            a.visibleState >= 0 and a.visibleState == b.visibleState
+    }
+    calc def SameBlockView {
+        in item a : FullBlockView; in item b : FullBlockView; return : Boolean;
+        a.domainId == b.domainId and a.viewId == b.viewId and a.generation == b.generation and
+            a.extent >= 0 and a.extent == b.extent
+    }
+    item def AnchorComparison {
+        doc /* Producer-issued exact longest common initial run of the two immutable views. */
+        item anchor : FullBlockView; item member : FullBlockView; attribute depth : Integer;
+    }
+
     item def PrefixRead {
         doc /* POO interns the complete ordered slice of generation-tagged slab handles with the occupied range, visibility policy and read revision. Descendants can have different current roots. The plan binds weights, adapter, layout and position transformation. A handle is valid only while its original storage is pinned. */
         attribute domainId : Integer;

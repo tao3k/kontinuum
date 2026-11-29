@@ -66,6 +66,14 @@ package MixedAdmission {
             MixedShapeAdmitted(selection,familyId,factsId,k,remainingA) ? k
         else LargestAdmittedChunk(selection,familyId,factsId,budget,remainingA,k-1)
     }
+    calc def TwoRetirementsFit {
+        doc /* One original head can be released per cycle. The service clock supplies lastB from the token and flush deadlines. Each readable tick bounds the terminal status and, on success, the acquired original result. */
+        in start : Integer; in lastB : Integer; in aReadable : Integer; in bReadable : Integer;
+        in fencePhase : Integer; in cycle : Integer; return : Boolean;
+        start >= 0 and lastB >= start+1 and cycle > 0 and fencePhase >= 0 and fencePhase < cycle and
+            aReadable >= 0 and aReadable <= (lastB-1)*cycle+fencePhase and
+            bReadable >= 0 and bReadable <= lastB*cycle+fencePhase
+    }
     enum def Dispatch { enum mixed; enum decodeOnly; enum waitForBResources; enum reconsiderWithoutB; }
     calc def RouteDispatch {
         in item budget : DecodeBudget;

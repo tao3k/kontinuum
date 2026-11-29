@@ -13,6 +13,40 @@ package LineageAttentionPilot {
     private import Kontinuum::kontinuumEngine;
 
     enum def Execution { enum dormant; enum reuse; enum grouped; enum ordinary; }
+    calc def AllRowPrefixBoundary {
+        return : Boolean;
+        item a : FullBlockView { attribute :>> domainId = 8; attribute :>> viewId = 0; attribute :>> generation = 3; attribute :>> extent = 258; }
+        item b : FullBlockView { attribute :>> domainId = 8; attribute :>> viewId = 1; attribute :>> generation = 3; attribute :>> extent = 258; }
+        item c : FullBlockView { attribute :>> domainId = 8; attribute :>> viewId = 2; attribute :>> generation = 3; attribute :>> extent = 258; }
+        item d : FullBlockView { attribute :>> domainId = 8; attribute :>> viewId = 3; attribute :>> generation = 3; attribute :>> extent = 258; }
+        item newer : FullBlockView { attribute :>> domainId = 8; attribute :>> viewId = 1; attribute :>> generation = 4; attribute :>> extent = 258; }
+        item aa : AnchorComparison { item :>> anchor = a; item :>> member = a; attribute :>> depth = 258; }
+        item ab : AnchorComparison { item :>> anchor = a; item :>> member = b; attribute :>> depth = 256; }
+        item ac : AnchorComparison { item :>> anchor = a; item :>> member = c; attribute :>> depth = 256; }
+        item ad : AnchorComparison { item :>> anchor = a; item :>> member = d; attribute :>> depth = 257; }
+        item nextA : FullBlockView { attribute :>> domainId = 8; attribute :>> viewId = 0; attribute :>> generation = 4; attribute :>> extent = 259; }
+        item ea : ParkedPrefix::BlockPrefixEdit { item :>> parent = a; item :>> child = nextA; attribute :>> kept = 258; }
+        item eb : ParkedPrefix::BlockPrefixEdit { item :>> parent = b; item :>> child = newer; attribute :>> kept = 257; }
+        item ebAtCut : ParkedPrefix::BlockPrefixEdit { item :>> parent = b; item :>> child = newer; attribute :>> kept = 256; }
+        attribute cut : Integer = CertifiedGroupFloor(a,(b,a,d,c),(aa,ad,ac,ab));
+        cut == 256 and CertifiedGroupFloor(a,(a,b,c,d),(aa,ad)) == -1 and
+        CertifiedGroupFloor(a,(a,newer,c,d),(aa,ab,ac,ad)) == -1 and
+        CertifiedGroupFloor(a,(b,c),(ac,ab)) == 256 and
+        ParkedPrefix::CanRenewComparison(ab,ea,eb) and not ParkedPrefix::CanRenewComparison(ab,ea,ebAtCut) and
+        FlashRowPacking::FirstDynamicBlock(0,cut) == 256 and
+        FlashRowPacking::FirstDynamicBlock(7,cut) == 263 and
+        FlashRowPacking::FirstDynamicBlock(4,4) == 4 and FlashRowPacking::FirstDynamicBlock(0,4) == 8
+    }
+    calc def ReadyFamilyPacking {
+        doc /* One command, two eight-row groups. Both candidates preserve original row destinations. Every row has one private slab and both groups stage the common root. Reordering needs the usual schedule, row, address and deadline checks. */
+        return : Boolean;
+        attribute sequential : Integer = 18+FamilyStageLoads(6,6,8)+FamilyStageLoads(5,2,32)+FamilyStageLoads(3,0,8)+FamilyStageLoads(2,0,8);
+        attribute packed : Integer = 18+FamilyStageLoads(6,6,8)+FamilyStageLoads(5,0,32)+FamilyStageLoads(3,0,8)+FamilyStageLoads(2,2,8);
+        attribute fourPure : Integer = 4+16+8+32+8+8;
+        sequential == 106 and packed == 74 and fourPure == 76 and
+            sequential+6 == 112 and packed+6 == 80 and
+            FamilyStageLoads(6,3,1) == 2 and FamilyStageLoads(2,3,8) == -1
+    }
     calc def ChooseExecution {
         in consumers : Integer; in currentPureHit : Boolean; in admittedTile : Boolean;
         in readyRows : Integer; in meetsDeadline : Boolean; in positiveNetBenefit : Boolean;
@@ -89,6 +123,76 @@ package LineageAttentionPilot {
         attribute checking : Integer = NextServiceTurn(retired+workerCredit,0,8)+1;
         attribute checked : Integer = NextServiceTurn(checking+checkCost,1,8)+1;
         NextServiceTurn(checked,14,16)+1
+    }
+    private calc def QueueWindow {
+        in lo : Integer; in hi : Integer; in wake : Integer; in due : Integer;
+        return : RegionAdmission::IntervalVerdict;
+        attribute eagerLo : Integer = SealedBTurn(0,0,lo,0,1,4,1,0,2);
+        attribute eagerHi : Integer = SealedBTurn(0,0,hi,0,1,4,1,0,2);
+        attribute heldLo : Integer = LaterTime(SealedBTurn(wake,0,lo,0,1,4,1,0,2),SealedBTurn(wake,0,lo,0,2,5,1,0,2));
+        attribute heldHi : Integer = LaterTime(SealedBTurn(wake,0,hi,0,1,4,1,0,2),SealedBTurn(wake,0,hi,0,2,5,1,0,2));
+        RegionAdmission::ClassifyCohortWindow(eagerLo,eagerHi,heldLo,heldHi,due)
+    }
+    calc def CohortWindowBoundary {
+        return : Boolean;
+        item a : FullBlockView { attribute :>> domainId = 8; attribute :>> viewId = 0; attribute :>> generation = 3; attribute :>> extent = 514; }
+        item b : FullBlockView { attribute :>> domainId = 8; attribute :>> viewId = 1; attribute :>> generation = 3; attribute :>> extent = 514; }
+        item aa : AnchorComparison { item :>> anchor = a; item :>> member = a; attribute :>> depth = 514; }
+        item ab : AnchorComparison { item :>> anchor = a; item :>> member = b; attribute :>> depth = 512; }
+        attribute shared : Boolean = CertifiedGroupFloor(a,(b,a),(aa,ab)) == 512;
+        attribute window : Boolean = QueueWindow(8,15,11,47) == RegionAdmission::IntervalVerdict::admit;
+        attribute freeForNext : Boolean = RegionAdmission::KeepsDeviceBooking(LaterTime(11+1,15)+4,LaterTime(11+2,15)+5,20);
+        QueueWindow(3,3,3,47) == RegionAdmission::IntervalVerdict::admit and
+        QueueWindow(15,15,3,47) == RegionAdmission::IntervalVerdict::admit and
+        QueueWindow(3,15,3,47) == RegionAdmission::IntervalVerdict::subdivide and
+        QueueWindow(7,7,3,47) == RegionAdmission::IntervalVerdict::decline and
+        SealedBTurn(0,0,7,0,1,4,1,0,2) == 31 and SealedBTurn(3,0,7,0,2,5,1,0,2) == 47 and
+        QueueWindow(8,22,19,47) == RegionAdmission::IntervalVerdict::admit and
+        QueueWindow(8,22,20,47) == RegionAdmission::IntervalVerdict::decline and
+        QueueWindow(8,22,19,46) == RegionAdmission::IntervalVerdict::decline and
+        QueueWindow(8,15,19,47) == RegionAdmission::IntervalVerdict::admit and
+        not RegionAdmission::KeepsDeviceBooking(LaterTime(19+1,15)+4,LaterTime(19+2,15)+5,20) and
+        freeForNext and
+        ChooseExecution(2,false,shared,2,window and freeForNext,true) == Execution::grouped and
+        ChooseExecution(2,false,shared,1,window and freeForNext,true) == Execution::ordinary
+    }
+    calc def CohortPlanningBoundary {
+        return : Boolean;
+        item a : ProgramBranchOwner::ProgramWait { attribute :>> branchId = 0; attribute :>> incarnation = 1; attribute :>> programId = 3; attribute :>> generation = 1; attribute :>> cutId = 2; attribute :>> waitId = 7; }
+        item b : ProgramBranchOwner::ProgramWait { attribute :>> branchId = 1; attribute :>> incarnation = 1; attribute :>> programId = 3; attribute :>> generation = 1; attribute :>> cutId = 2; attribute :>> waitId = 7; }
+        item wanted : RegionAdmission::CohortReceiptKey { item :>> lead = b; item :>> peer = a; attribute :>> scopeId = 1; attribute :>> timingOffer = 8; attribute :>> directory = 51; }
+        item old : RegionAdmission::CohortReceiptKey { item :>> lead = b; item :>> peer = a; attribute :>> scopeId = 1; attribute :>> timingOffer = 7; attribute :>> directory = 51; }
+        attribute single : Integer = RegionAdmission::LatestCohortRoute(47,15,20,1,4,1,0,2);
+        attribute pair : Integer = RegionAdmission::LatestCohortRoute(47,15,20,2,5,1,0,2);
+        attribute room : Boolean = CanInspectCohortReceipt(11,3,1,3,2,4);
+        attribute audit : Boolean = QueueWindow(8,15,0,47) == RegionAdmission::IntervalVerdict::admit;
+        single == 11 and pair == 11 and room and not CanInspectCohortReceipt(10,3,1,3,2,4) and
+        GrantStructuredWorkers(4+2,1,true) and not GrantStructuredWorkers(7,1,true) and
+        RegionAdmission::MayHoldCohort(audit,wanted,wanted,room,CanSpendOwnerTurn(true,8,8,true),3,single,pair) and
+        not RegionAdmission::MayHoldCohort(audit,wanted,wanted,room,CanSpendOwnerTurn(true,8,9,true),3,single,pair) and
+        not RegionAdmission::MayHoldCohort(false,wanted,wanted,room,true,3,single,pair) and
+        not RegionAdmission::MayHoldCohort(audit,old,wanted,room,true,3,single,pair) and
+        not RegionAdmission::MayHoldCohort(audit,wanted,wanted,room,false,3,single,pair) and
+        not RegionAdmission::MayHoldCohort(audit,wanted,wanted,room,true,19,single,pair) and
+        not JoinedPreviousCrew(3,3,true,false,true) and JoinedPreviousCrew(3,3,true,true,true) and
+        SealedBTurn(3,0,3,0,1,4,1,0,2) == 31 and SealedBTurn(11,0,3,0,1,4,1,0,2) == 47
+    }
+    calc def QueueEvidenceBoundary {
+        return : Boolean;
+        item firstKey : MetalRetirement::MetalSubmissionKey { attribute :>> queueInstance = 12; attribute :>> slotId = 0; attribute :>> submitEpoch = 4; }
+        item secondKey : MetalRetirement::MetalSubmissionKey { attribute :>> queueInstance = 11; attribute :>> slotId = 0; attribute :>> submitEpoch = 4; }
+        item x : MetalRetirement::QueuePredecessor { attribute :>> physicalQueue = 10; attribute :>> position = 40; item :>> original = firstKey; attribute :>> commitLo = 0; attribute :>> commitHi = 0; attribute :>> elapsedLo = 4; attribute :>> elapsedHi = 7; }
+        item y : MetalRetirement::QueuePredecessor { attribute :>> physicalQueue = 10; attribute :>> position = 41; item :>> original = secondKey; attribute :>> commitLo = 2; attribute :>> commitHi = 2; attribute :>> elapsedLo = 4; attribute :>> elapsedHi = 8; }
+        attribute lo : Integer = MetalRetirement::AdvanceDeviceEndpoint(MetalRetirement::AdvanceDeviceEndpoint(0,x.commitLo,x.elapsedLo),y.commitLo,y.elapsedLo);
+        attribute hi : Integer = MetalRetirement::AdvanceDeviceEndpoint(MetalRetirement::AdvanceDeviceEndpoint(0,x.commitHi,x.elapsedHi),y.commitHi,y.elapsedHi);
+        MetalRetirement::PriceablePredecessor(x,x,3,true) and MetalRetirement::PriceablePredecessor(y,y,3,true) and
+        not MetalRetirement::PriceablePredecessor(x,y,3,true) and not MetalRetirement::PriceablePredecessor(y,y,1,true) and
+        not MetalRetirement::PriceablePredecessor(y,y,3,false) and
+        lo == 8 and hi == 15 and QueueWindow(lo,hi,11,47) == RegionAdmission::IntervalVerdict::admit and
+        QueueWindow(7,7,11,47) == RegionAdmission::IntervalVerdict::decline and
+        RegionAdmission::KeepsDeviceBooking(LaterTime(11+1,hi)+4,LaterTime(11+2,hi)+5,20) and
+        CanSpendOwnerTurn(true,8,8,true) and not CanSpendOwnerTurn(true,8,9,true) and
+        not CanSpendOwnerTurn(false,8,8,true) and not CanSpendOwnerTurn(true,8,8,false)
     }
     calc def ReservedControlAndFIFO {
         return : Boolean;

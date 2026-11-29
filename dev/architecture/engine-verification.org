@@ -13,6 +13,15 @@ footprint and cursor, committed tokens and external effects. For each optimizati
 and host work at the same observable frontier. Measure wall time and capacity
 separately once a qualified backend can execute both alternatives.
 
+For an algorithm choice, give the competing policies the same information
+at the decision time, the same resources and the same output contract.
+Search for inputs or event orders where each policy wins, ties or violates
+a protected cut. A counterexample should identify the first decision that
+changes the outcome and the module that could change it. Record a
+checkable witness of improved work or service alongside each claimed
+advantage. When the observations cannot separate the winning cases,
+state the information boundary and retain the stronger baseline.
+
 The unit of proof is a source lowering, a region with specified numerical and
 state effects, or a serving protocol. The unit of admission is a loaded
 ModelSpec. For a hundred fine-tunes, check the actual bindings a hundred
@@ -49,10 +58,78 @@ within the stated contract. Record a witness where the source loses, one
 where the candidate loses or ties, and the condition that selects between
 them. A deliberately broken transition must fail the corresponding check.
 The [[*Adversarial selection under one target-pass budget][speculative tree comparison]] applies this test to target work.
+The [[file:structured-batch-service.org::*Keeping one recoverable terminal value for a continuation family][terminal family comparison]]
+challenges the need to materialize a hidden row per branch. Its oracles
+vary scores behind the same signed receipt, reorder mask arrivals and
+reuse a worker or slot. Acceptance tracks terminal evaluations, score
+reads, state ownership and retention separately. Native qualification
+and the eight-core end-to-end progress goal remain open.
+The [[file:structured-batch-service.org::*A parked writer and one word of recoverable head state][parked-writer comparison]]
+links checked score classification and a typed return word to B's
+recurring service budget. It compares retained hidden, raw scores and
+the strongest ID-only shortcut, prices the transition peak and tests
+the case where B loses its grant although its own writer is ready.
+The [[file:structured-batch-service.org::*Deriving future masks from terminal guards][two-group grammar comparison]]
+derives all permitted future masks from the terminal program, compares
+a streaming pair of checked maxima with raw retention and late gathering,
+and ties its typed return to the loaded projection and B's protected turn.
 The [[file:structured-batch-service.org::*A full Step C post queue at stream completion][post-queue comparison]] applies it to host progress and memory. The
 [[*Materializing only the winning page table][winner-page experiment]] changes the physical plan under that same tree and tests when the change removes a dependent submission.
 The [[file:structured-batch-service.org::*Sharing parser work between actor waits][shared syntax comparison]] applies it to the host's parser work against private
 tries and short lists, including a full ring and a separately protected deadline.
+The [[file:structured-batch-service.org::*Feeding the winning ID into a second device phase][dependent decode comparison]] uses that lookahead on the device.
+It compares a two-submit host path, a full eager tree and two dependent
+phases on one ticket under the same peer and model-state obligations.
+The [[file:structured-batch-service.org::*Retiring an independent peer before the selected child][peer retirement comparison]] exposes a distinct choice at equal target work.
+It compares early observation of an unfinished command, host-dependent
+feedback and two prequeued tickets. Acceptance requires a serial cut and
+state oracle, failure isolation, protected operands through slot reuse, and
+both the current and following peer deadlines. Replacing the host page entry
+or publishing before the original root succeeds yields a counterexample.
+
+The [[file:structured-batch-service.org::*Scheduling two actors on the last worker permit][shared-worker comparison]] checks whether the host reservations used to price
+feedback can coexist. With a fixed device calendar it recovers a refused
+schedule by delaying one host submit. It compares two static priorities,
+independent per-row budgets and exhaustive timed interleavings. The model
+also admits a mask-range checkpoint when its save and
+join fit before the peer's turn and restoration costs less than the work
+done early. Replaying the owner turns checks the resumed mask and peer cut.
+Native qualification must account for admission work itself as well as the worker,
+control, device and writer service on the accepted path.
+
+The [[file:lineage-attention.org::*Adversarial packing at the existing width of eight][fixed-width attention comparison]] starts with the supplier's two-phase split
+law and the backend's existing grouped kernel. Under an identical one-command
+budget it derives the minimum staged loads for a two-group family topology,
+including workloads where sorted families lose or every grouping ties.
+On the four-block-root adversary the existing E1 pre-dispatch counter
+reports 56 saved slabs for both assignments. An independent enumeration of
+active physical IDs gives 112 versus 80 staged slabs per KV head and layer.
+Use this workload to qualify the scheduler's cost measure and original-row
+destination mapping before interpreting a device timing.
+The [[file:lineage-attention.org::*Certifying the static prefix for every packed row][all-row cut adversary]] breaks the E1 first/last-row assumption above
+the sort's 256-block horizon. A wrong but grammatically legal token reaches
+a different external cut. Current member receipts and an explicit renewal
+rule connect the compiler's shared-span decision to reference reads and
+subsequent actor service under a full notification channel.
+The [[file:lineage-attention.org::*Waiting for a peer while preserving B's eager cut][cohort timing comparison]]
+prices a peer that becomes ready later. Admission preserves B's eager seal
+for each covered prior device completion and both GPU routes fit the next booking.
+The [[file:lineage-attention.org::*Compiling the waiting window off the control actor][coalescer planning model]]
+also charges the decision itself. It qualifies the range once, derives
+the last admissible wake, and composes timely and cancelled worker
+results with the original singleton appointment and local writer.
+The [[file:lineage-attention.org::*Can the first actor turn justify waiting for a peer?][physical queue adversary]]
+holds two original ticket statuses fixed and varies the physical finish.
+A protected wait needs prior-command timing evidence that remains valid
+through fallback. The C62 bridge checks the spending actor's logical
+fiber capability and its current branch receipt.
+The [[file:structured-batch-service.org::*A late mask after the lead has already issued][late-mask comparison]] keeps B's eager issue,
+follows its signed return across slot reuse and evaluates A's projection
+against both a separately issued head and simultaneous score sharing.
+The [[file:structured-batch-service.org::*Sharing an unfinished BPE chunk across actor waits][prompt comparison]] follows a different cost through input admission.
+It compares whole-chunk caching, private encoding and two restart strategies
+and checks the first consumed KV state against serial execution. Report the
+attention staging and tokenizer work at their respective boundaries.
 
 Engine acceptance remains open. This milestone establishes the obligations and carries
 one stateful fusion through a modeled callback. KV service capacity is a completed

@@ -8,6 +8,11 @@ package FlashRowPacking {
     private import MetalRetirement::SameMetalSubmission;
     enum def AttentionFamily { enum registered; enum compactCow8Group; }
     enum def Staging { enum cow8; enum singleRow; }
+    calc def FirstDynamicBlock {
+        doc /* First logical block in this split at or beyond the all-row cut. If active, the seed must resolve the actual original row's physical page. E1 seeds in its final Q pass when split >= cut, or in the last static iteration otherwise. */
+        in split : Integer; in cut : Integer; return : Integer;
+        if split < 0 or split >= 8 or cut < 0 ? -1 else cut+(split+8-(cut%8))%8
+    }
     item def FlashDispatch {
         doc /* dispatchId resolves both PSOs, target/compiler, function constants and ABI. helperMath binds Q conversion, score scale, MMA, max/sum and rescaling. mergeMath binds the ordered two-pass merge and inactive split test. */
         attribute dispatchId : Integer; attribute target : Integer; attribute staging : Staging;

@@ -48,6 +48,33 @@ package StructuredServingBatch {
     private import RegionSelection::HiddenOnlyFeedsProjection;
     private import InferenceRegion::MaskedMassUse;
     private import ClauseResumption::CanAdoptAfterResume;
+    private import RankedTokenizerRules::AdmitRankPipeline;
+    private import ParkedPrefix::ReusablePromptTokens;
+    private import RegionAdmission::PreferSharedTokenizer;
+
+    calc def RankedPromptBoundary {
+        return : Boolean;
+        item bc : MergeRank { attribute :>> priority = 0; attribute :>> leftId = 98; attribute :>> rightId = 99; attribute :>> outputId = 170; }
+        item ab : MergeRank { attribute :>> priority = 1; attribute :>> leftId = 97; attribute :>> rightId = 98; attribute :>> outputId = 171; }
+        item abc : MergeRank { attribute :>> priority = 2; attribute :>> leftId = 97; attribute :>> rightId = 170; attribute :>> outputId = 172; }
+        item bad : MergeRank { attribute :>> priority = 0; attribute :>> leftId = 171; attribute :>> rightId = 99; attribute :>> outputId = 172; }
+        attribute ok : Boolean = AdmitRankPipeline((bc,ab,abc));
+        CanResumePlainChunk(ok,true,true,true,true,3,3) and not AdmitRankPipeline((bad,ab)) and
+            CanRestartNativeMerge(ok,0,(true,true,false),(true,true,false)) and
+            not CanRestartNativeMerge(ok,1,(true,true,false),(true,true,false)) and
+            not CanRestartNativeMerge(ok,0,(true,true,false),(true,false,true)) and
+            MayLatchPromptCut(4,4,true,true) and not MayLatchPromptCut(3,4,true,true) and
+            not MayLatchPromptCut(4,4,true,false) and JoinedPreviousCrew(4,4,true,true,true) and
+            not AdmitRankPipeline((ab,bc)) and not CanResumePlainChunk(ok,true,false,true,true,3,3) and
+            not CanResumePlainChunk(ok,false,true,true,true,3,3) and not CanResumePlainChunk(ok,true,true,true,true,3,2) and
+            ReusablePromptTokens(true,(122,122,171),(122,122,172,55)) == 2 and
+            ReusablePromptTokens(true,(122,122,171),(122,122,171,120,55)) == 3 and
+            ReusablePromptTokens(true,(122,122,171),(122,122,171)) == 2 and
+            ReusablePromptTokens(false,(122,122,171),(122,122,171,120,55)) == 0 and
+            PreferSharedTokenizer(ok,true,345,24,320,345) and not PreferSharedTokenizer(ok,true,345,24,321,345) and
+            PreferSharedTokenizer(ok,true,138,108,29,138) and not PreferSharedTokenizer(ok,true,138,108,30,138) and
+            not PreferSharedTokenizer(ok,false,138,108,0,138) and not PreferSharedTokenizer(ok,true,138,108,1,108)
+    }
 
     action def PreparePrompt {
         doc /* Grant a nursery worker and job-owned scratch against immutable tables. The result must pass AdoptPrompt before it enables prefill or first decode. */
@@ -458,6 +485,160 @@ package StructuredServingBatch {
         out releaseTentativeCut : Boolean = disposition == GreedyReturn::emptySupport or
             disposition == GreedyReturn::invalidScore or disposition == GreedyReturn::malformed;
         out sendToReviewer : Boolean = disposition == GreedyReturn::reviewToken;
+    }
+    calc def ChooseRetiredHeadAtVisit {
+        doc /* At the first eligible client visit, match the immutable producer receipt and the client's independent post-body state. The turn budget includes a checked miss and same-turn fallback. Protected peer turns, capacity and any absolute deadline have separate reservations. */
+        in prior : Integer[0..*]; in fresh : Integer[0..*] ordered; in winner : Integer;
+        in item frozen : ExecutionLineage::ProjectionRead; in item live : ExecutionLineage::ProjectionRead;
+        in item original : MetalSubmissionKey; in item reported : MetalSubmissionKey;
+        in originalOrdinal : Integer; in reportedOrdinal : Integer; in checkedMasks : Boolean;
+        in receiptReady : Boolean; in currentWaitAndChild : Boolean; in creditsAndTurn : Boolean;
+        in localCost : Integer; in pack : Integer; in gpu : Integer; in soloPack : Integer; in soloGpu : Integer;
+        return : SharedAttentionRules::LateGreedy;
+        attribute candidate : SharedAttentionRules::LateGreedy = SharedAttentionRules::LateGreedyChoice(prior,fresh,winner,
+            ExecutionLineage::SameProjectionRead(frozen,live),checkedMasks,checkedMasks);
+        attribute originOK : Boolean = originalOrdinal >= 0 and reportedOrdinal == originalOrdinal and
+            MetalRetirement::SameMetalSubmission(original.queueInstance,original.slotId,original.submitEpoch,
+                reported.queueInstance,reported.slotId,reported.submitEpoch);
+        if not (receiptReady and currentWaitAndChild and creditsAndTurn and originOK) or
+            not RegionAdmission::PriceHeadWithoutQueueForecast(candidate == SharedAttentionRules::LateGreedy::returnedId,localCost,pack,gpu,soloPack,soloGpu) ?
+            SharedAttentionRules::LateGreedy::ordinary else candidate
+    }
+    enum def FamilyHeadAction { enum independent; enum localVerdict; enum readSealed; enum joinReplay; enum issueReplay; }
+    calc def FamilyHeadVisit {
+        doc /* The family actor serializes issue/join/publication in one non-evicted generation. Receipt matches the original successful ticket, ordinal, score policy and support. Each subscriber rechecks its own live child and wait on landing. A pending ticket owns its pins until retirement, including after the last subscriber leaves. */
+        in item producer : ExecutionLineage::TerminalCut; in item client : ExecutionLineage::TerminalCut;
+        in prior : Integer[0..*]; in winner : Integer; in fresh : Integer[0..*] ordered;
+        in checkedReceipt : Boolean; in pureTail : Boolean; in ownLiveChild : Boolean; in booked : Boolean;
+        in valueSealed : Boolean; in pinnedRecipe : Boolean; in originalInFlight : Boolean;
+        return : FamilyHeadAction;
+        if not (checkedReceipt and pureTail and ownLiveChild and booked and ExecutionLineage::SameTerminalCut(producer,client)) ?
+            FamilyHeadAction::independent else
+        if SharedAttentionRules::MemoWord(prior,winner,fresh) != -3 ? FamilyHeadAction::localVerdict else
+        if valueSealed ? FamilyHeadAction::readSealed else if not pinnedRecipe ? FamilyHeadAction::independent else
+        if originalInFlight ? FamilyHeadAction::joinReplay else FamilyHeadAction::issueReplay
+    }
+    calc def AdmitRankTransfer {
+        in dictionary : Integer[0..*] ordered; in upper : Integer[0..*] ordered;
+        in width : Integer; in format : FusedRegionBackend::GreedyWordFormat; in qualified : Boolean; in sameRead : Boolean;
+        in checkedTokenOnly : Boolean; in upperSound : Boolean; in bookedThroughRetirement : Boolean;
+        in base : Integer; in source : Integer; in scratch : Integer; in saved : Integer;
+        in peerPeak : Integer; in cap : Integer; return : Boolean;
+        FusedRegionBackend::CanEncodeRankedWord(format,dictionary->SequenceFunctions::size(),qualified) and
+            SharedAttentionRules::CoveredByRankedWord(dictionary,upper,width,checkedTokenOnly,upperSound,sameRead) and
+            bookedThroughRetirement and RegionAdmission::FitsRankTransfer(base,source,scratch,saved,peerPeak,cap)
+    }
+    calc def CanConsumeGuardPair {
+        doc /* The typed return is qualified and comes from the original row ordinal and ticket. The consuming actor still owns its child, wait, and stream credit. completeSyntax attests the full original-ID and byte-transition read set. */
+        in item source : ExecutionLineage::TerminalCut; in item current : ExecutionLineage::TerminalCut;
+        in item issued : ClauseReads::TerminalGuardPlan; in item rule : ClauseReads::TerminalGuardPlan;
+        in item oldSyntax : ClauseReads::MaskDependencies; in item newSyntax : ClauseReads::MaskDependencies;
+        in oldDomain : Integer; in newDomain : Integer; in oldByteReads : Integer; in newByteReads : Integer;
+        in n : Integer; in m : Integer; in format : FusedRegionBackend::GreedyWordFormat;
+        in completeSyntax : Boolean; in boundReturn : Boolean; in checkedGreedy : Boolean; in liveOwnerAndCredit : Boolean; return : Boolean;
+        ExecutionLineage::SameTerminalCut(source,current) and SharedAttentionRules::SameGuardClasses(issued,rule) and
+            ClauseReads::CanShareSyntax(oldSyntax,newSyntax,oldDomain,newDomain,oldByteReads,newByteReads,completeSyntax) and
+            FusedRegionBackend::CanEncodeGuardPair(format,n,m,boundReturn) and checkedGreedy and liveOwnerAndCredit
+    }
+    calc def GuardPairCanIssue {
+        doc /* The originally qualified gather covers both disjoint nonempty classes. The publisher books construction including dictionary, two reductions, packing and original retirement before the peer grant. base includes the immutable ordered dictionaries and all common leases. Evaluate each physical pool at allocator granularity. */
+        in bothFunded : Boolean; in producerStart : Integer; in producerBound : Integer; in peerGrant : Integer;
+        in base : Integer; in source : Integer; in scratch : Integer; in peerPeak : Integer; in capacity : Integer;
+        return : Boolean;
+        bothFunded and producerStart >= 0 and producerBound >= 0 and producerStart+producerBound <= peerGrant and
+            RegionAdmission::FitsRankTransfer(base,source,scratch,1,peerPeak,capacity)
+    }
+    calc def GuardPairBoundary {
+        return : Boolean;
+        item load : LoadedModelBinding { attribute :>> graphPlanId=4; attribute :>> tokenizerDomainId=8; attribute :>> weightsId=5; }
+        item cut : ExecutionLineage::TerminalCut { item :>> model=load; attribute :>> domain=3; attribute :>> region=9;
+            attribute :>> position=1; attribute :>> residualValue=6; attribute :>> visibleState=7; }
+        item appended : ExecutionLineage::TerminalCut { item :>> model=load; attribute :>> domain=3; attribute :>> region=9;
+            attribute :>> position=2; attribute :>> residualValue=6; attribute :>> visibleState=8; }
+        item a : ClauseReads::MaskDependencies { attribute :>> tokenizerRevision=1; attribute :>> emissionContext=4;
+            attribute :>> grammarRevision=3; attribute :>> lrState=0; attribute :>> factRevision=5; }
+        item b : ClauseReads::MaskDependencies { attribute :>> tokenizerRevision=1; attribute :>> emissionContext=4;
+            attribute :>> grammarRevision=3; attribute :>> lrState=0; attribute :>> factRevision=6; }
+        item rule : ClauseReads::TerminalGuardPlan { attribute :>> form=ClauseReads::TerminalGuardForm::twoWholeClasses;
+            attribute :>> terminalProgram=1; attribute :>> orderedClasses=8; }
+        item splitRule : ClauseReads::TerminalGuardPlan { attribute :>> form=ClauseReads::TerminalGuardForm::perToken;
+            attribute :>> terminalProgram=2; attribute :>> orderedClasses=8; }
+        attribute fmt : FusedRegionBackend::GreedyWordFormat = FusedRegionBackend::GreedyWordFormat::guardedPair;
+        FusedRegionBackend::GuardPairStates(16,16) == 545 and GuardPairCanIssue(true,2,5,7,39,4,2,12,52) and
+            not GuardPairCanIssue(true,2,6,7,39,4,2,12,52) and not GuardPairCanIssue(false,2,5,7,39,4,2,12,52) and
+            not RegionAdmission::FitsRankTransfer(39,4,2,2,12,52) and
+            CanConsumeGuardPair(cut,cut,rule,rule,a,b,256,256,0,0,16,16,fmt,true,true,true,true) and
+            not CanConsumeGuardPair(cut,appended,rule,rule,a,b,256,256,0,0,16,16,fmt,true,true,true,true) and
+            not CanConsumeGuardPair(cut,cut,rule,splitRule,a,b,256,256,0,0,16,16,fmt,true,true,true,true) and
+            not CanConsumeGuardPair(cut,cut,rule,rule,a,b,256,256,5,6,16,16,fmt,true,true,true,true) and
+            not CanConsumeGuardPair(cut,cut,rule,rule,a,b,256,256,0,0,16,16,fmt,true,true,true,false) and
+            not CanConsumeGuardPair(cut,cut,rule,rule,a,b,256,256,0,0,16,16,fmt,false,true,true,true) and
+            not FusedRegionBackend::CanEncodeGuardPair(fmt,32768,32768,true) and
+            FusedRegionBackend::CanEncodeGuardPair(FusedRegionBackend::GreedyWordFormat::guardedFields,16,16,true) and
+            FusedRegionBackend::CanEncodeGuardPair(fmt,16384,32768,true) and
+            not FusedRegionBackend::CanEncodeGuardPair(FusedRegionBackend::GreedyWordFormat::guardedFields,16384,32768,true)
+    }
+    calc def RankedPeerBoundary {
+        return : Boolean;
+        attribute kind : FusedRegionBackend::GreedyWordFormat = FusedRegionBackend::GreedyWordFormat::orderedCleanSubset;
+        AdmitRankTransfer((193,1,66),(1,66),256,kind,true,true,true,true,true,12,4,2,1,10,23) and
+        not AdmitRankTransfer((193,1,66),(1),193,kind,true,true,true,true,true,12,4,2,1,10,23) and
+        not AdmitRankTransfer((193,1,66),(2),256,kind,true,true,true,true,true,12,4,2,1,10,23) and
+        not AdmitRankTransfer((193,1,66),(1),256,FusedRegionBackend::GreedyWordFormat::signedTokenId,true,true,true,true,true,12,4,2,1,10,23) and
+        not RegionAdmission::FitsRankTransfer(12,8,3,1,1,23) and
+        not RegionAdmission::FitsRankTransfer(12,4,0,3,10,23) and
+        RegionAdmission::RankedPeerRowsFit(23,8,1,9,12,4,2,1,9,23) and
+        not RegionAdmission::RankedPeerRowsFit(23,8,1,10,12,4,2,1,9,23) and
+        FusedRegionBackend::RankedWordStates(3) == 16 and FusedRegionBackend::RankedWordStates(12) == 1302061345 and
+        FusedRegionBackend::RankedWordStates(13) > 2147483648
+    }
+    calc def TerminalFamilyBoundary {
+        return : Boolean;
+        item loaded : LoadedModelBinding { attribute :>> graphPlanId = 4; attribute :>> tokenizerDomainId = 8; attribute :>> weightsId = 5; }
+        item cut : ExecutionLineage::TerminalCut { item :>> model = loaded; attribute :>> domain = 3; attribute :>> region = 9;
+            attribute :>> position = 1; attribute :>> residualValue = 6; attribute :>> visibleState = 7; }
+        item other : ExecutionLineage::TerminalCut { item :>> model = loaded; attribute :>> domain = 3; attribute :>> region = 9;
+            attribute :>> position = 1; attribute :>> residualValue = 6; attribute :>> visibleState = 8; }
+        item singleton : SharedAttentionRules::CompletedMask { attribute :>> ids = (1); }
+        item unseen : SharedAttentionRules::CompletedMask { attribute :>> ids = (2); }
+        SharedAttentionRules::MayDropHeadBackup((0,1),0,singleton,true) and
+        CanLandFamilyNotice(30,30,5,5,true,true,true,true,false) and
+        not CanLandFamilyNotice(30,30,7,5,true,true,true,true,false) and
+        not CanLandFamilyNotice(30,30,5,5,true,false,true,true,false) and
+        SharedAttentionRules::CoveredMaskInterval((0,1,2),0,(0),(0,1,2),true) and
+        SharedAttentionRules::CoveredMaskInterval((0,1,2),0,(),(0,2),true) and
+        not SharedAttentionRules::CoveredMaskInterval((0,1,2),0,(),(0,1,2),true) and
+        not SharedAttentionRules::MayDropHeadBackup((0,1),0,(singleton,unseen),true) and
+        FamilyHeadVisit(cut,cut,(0,1),0,(1),true,true,true,true,false,false,false) == FamilyHeadAction::localVerdict and
+        FamilyHeadVisit(cut,cut,(0,1),0,(0,2),true,true,true,true,false,true,false) == FamilyHeadAction::issueReplay and
+        FamilyHeadVisit(cut,cut,(0,1),0,(0,2),true,true,true,true,false,true,true) == FamilyHeadAction::joinReplay and
+        FamilyHeadVisit(cut,cut,(0,1),0,(0,2),true,true,true,true,true,false,false) == FamilyHeadAction::readSealed and
+        FamilyHeadVisit(cut,other,(0,1),0,(1),true,true,true,true,true,false,false) == FamilyHeadAction::independent and
+        FamilyHeadVisit(cut,cut,(0,1),0,(1),true,true,false,true,true,false,false) == FamilyHeadAction::independent
+    }
+    calc def LateMaskBoundary {
+        return : Boolean;
+        item loaded : LoadedModelBinding { attribute :>> graphPlanId = 4; attribute :>> tokenizerDomainId = 8; attribute :>> weightsId = 5; }
+        item readView : ExecutionLineage::ProjectionRead {
+            item :>> model = loaded; attribute :>> sharingDomain = 3; attribute :>> producerVersion = 7; attribute :>> allocationId = 2;
+            attribute :>> generation = 4; attribute :>> offset = 0; attribute :>> columns = 1; attribute :>> hiddenPort = 7;
+            attribute :>> scorePort = 19; attribute :>> weightViewId = 5; attribute :>> expressionId = 18; }
+        attribute same : Boolean = ExecutionLineage::SameProjectionRead(readView,readView);
+        item origin : MetalSubmissionKey { attribute :>> queueInstance = 3; attribute :>> slotId = 0; attribute :>> submitEpoch = 7; }
+        item nextTicket : MetalSubmissionKey { attribute :>> queueInstance = 3; attribute :>> slotId = 0; attribute :>> submitEpoch = 8; }
+        ChooseRetiredHeadAtVisit((0,1,66,193),(0,1,193),193,readView,readView,origin,origin,0,0,true,true,true,true,3,3,2,2,4) == SharedAttentionRules::LateGreedy::returnedId and
+        ChooseRetiredHeadAtVisit((0,1,193),(0,1,66,193),193,readView,readView,origin,origin,0,0,true,true,true,true,3,3,2,2,4) == SharedAttentionRules::LateGreedy::residual and
+        ChooseRetiredHeadAtVisit((0,1,66,193),(0,1,193),193,readView,readView,origin,nextTicket,0,0,true,true,true,true,3,3,2,2,4) == SharedAttentionRules::LateGreedy::ordinary and
+        ChooseRetiredHeadAtVisit((0,1,66,193),(0,1,193),193,readView,readView,origin,origin,0,1,true,true,true,true,3,3,2,2,4) == SharedAttentionRules::LateGreedy::ordinary and
+        SharedAttentionRules::LateGreedyChoice((0,1,66,193),(0,1,193),193,same,true,true) == SharedAttentionRules::LateGreedy::returnedId and
+        SharedAttentionRules::LateGreedyChoice((0,1,193),(0,1,66,193),193,same,true,true) == SharedAttentionRules::LateGreedy::residual and
+        SharedAttentionRules::LateGreedyChoice((0,1,66,193),(0,1,193),66,same,true,true) == SharedAttentionRules::LateGreedy::ordinary and
+        SharedAttentionRules::LateGreedyChoice((0,1,193),(0,1,193),-2,same,true,true) == SharedAttentionRules::LateGreedy::ordinary and
+        SharedAttentionRules::LateGreedyChoice((0,1,193),(0,1,193),193,same,false,true) == SharedAttentionRules::LateGreedy::ordinary and
+        RegionAdmission::PriceHeadWithoutQueueForecast(true,3,3,2,2,4) and
+        RegionAdmission::PriceHeadWithoutQueueForecast(false,3,3,2,2,4) and
+        not RegionAdmission::PriceHeadWithoutQueueForecast(false,3,1,5,2,4) and
+        not RegionAdmission::PriceHeadWithoutQueueForecast(true,7,3,2,2,4)
     }
     calc def CheckedScoreBoundary {
         return : Boolean;
@@ -971,11 +1152,11 @@ package StructuredServingBatch {
         out returnLiveCredit : Boolean = MayDrainCut(pending,SameLocalWrite(issued,reported),
             live,flushOK,issued.byteOffset,frameBytes);
     }
-    dependency schedulerOwner from PrepareStructuredRow to kontinuumEngine::runtimePlane::fiberScheduler;
+    dependency schedulerOwner from PrepareStructuredRow to kontinuumEngine::runtimePlane::threadScheduler;
     dependency imageOwner from CanBindImage to kontinuumEngine::kernelPlane::substrate;
     dependency grammarOwner from AdoptStructuredMask to kontinuumEngine::compilerPlane::contractDecoder;
     dependency publicationOwner from AcquiredShardMask to kontinuumEngine::compilerPlane::contractDecoder;
-    dependency workerLeaseOwner from MayRecycleMaskCell to kontinuumEngine::runtimePlane::fiberScheduler;
+    dependency workerLeaseOwner from MayRecycleMaskCell to kontinuumEngine::runtimePlane::threadScheduler;
     dependency waveOwner from IssueStructuredWave to kontinuumEngine::runtimePlane::batchCoalescer;
     dependency stagedDenseRows from CommitPreparedDenseWave to IssueStructuredWave;
     dependency denseImageOwner from DenseSlotFits to kontinuumEngine::kernelPlane::substrate;
@@ -1025,6 +1206,88 @@ package StructuredServingBatch {
         out canBind : Boolean = published and privateWords and liveActorGrant and RegionAdmission::SyntaxBindFits(now,due,bindThroughFlush) and
             OwnsSyntaxSubscription(notice,active,SameStructuredRow(issued,current)) and
             ClauseReads::CanShareSyntax(producer,current.maskSource,fromDomain,toDomain,producerReads,rowReads,covered);
+    }
+    calc def CanLandSelectedChild {
+        doc /* The issued grant binds both positions and their state views. After rechecking the full row wait on the owner turn, compare the retained phase-one ID and selected ordinal. A successful byte verdict applies to the same emitted ID. */
+        in item issued : MetalSubmissionKey; in item receipt : MetalSubmissionKey;
+        in retainedParent : Integer; in returnedParent : Integer; in expectedOrdinal : Integer; in returnedOrdinal : Integer;
+        in ownerWaitAndCredit : Boolean; in retired : Boolean; in reviewed : Boolean; return : Boolean;
+        ownerWaitAndCredit and retired and reviewed and retainedParent >= 0 and retainedParent == returnedParent and
+            expectedOrdinal >= 0 and expectedOrdinal == returnedOrdinal and
+            SameMetalSubmission(receipt.queueInstance,receipt.slotId,receipt.submitEpoch,issued.queueInstance,issued.slotId,issued.submitEpoch)
+    }
+    calc def LastPermitBoundary {
+        return : Boolean;
+        item feedback : WorkerAppointment { attribute :>> cost=3; attribute :>> releaseTurn=0; attribute :>> latestFinish=5; }
+        item earlier : WorkerAppointment { attribute :>> cost=3; attribute :>> releaseTurn=0; attribute :>> latestFinish=3; }
+        item child : WorkerAppointment { attribute :>> cost=2; attribute :>> releaseTurn=11; attribute :>> latestFinish=14; }
+        item reviewB : WorkerAppointment { attribute :>> cost=2; attribute :>> releaseTurn=0; attribute :>> latestFinish=2; }
+        item mask3 : WorkerAppointment { attribute :>> cost=2; attribute :>> releaseTurn=4; attribute :>> latestFinish=7; }
+        item review3 : WorkerAppointment { attribute :>> cost=1; attribute :>> releaseTurn=12; attribute :>> latestFinish=15; }
+        item mask4 : WorkerAppointment { attribute :>> cost=2; attribute :>> releaseTurn=16; attribute :>> latestFinish=18; }
+        item review4 : WorkerAppointment { attribute :>> cost=1; attribute :>> releaseTurn=21; attribute :>> latestFinish=22; }
+        HasSharedWorkerAndWriter(5,true) and not HasSharedWorkerAndWriter(6,true) and not HasSharedWorkerAndWriter(5,false) and
+            RegionAdmission::RangeYieldImproves(1,2,1,0,0,JoinedPreviousCrew(8,8,true,true,true)) and
+            not RegionAdmission::RangeYieldImproves(1,2,1,0,0,JoinedPreviousCrew(8,8,true,true,false)) and
+            not RegionAdmission::RangeYieldImproves(1,2,1,0,1,true) and
+            RegionAdmission::EarliestWorkerPrefix((feedback,child),(reviewB,mask3,review3,mask4,review4),2,5,11,12) == 22 and
+            RegionAdmission::EarliestWorkerPrefix((earlier,child),(reviewB,mask3,review3,mask4,review4),2,5,11,12) == -1
+    }
+    calc def PeerPrefixBoundary {
+        return : Boolean;
+        item oldWait : ProgramBranchOwner::ProgramWait { attribute :>> programId=1; attribute :>> branchId=3;
+            attribute :>> incarnation=1; attribute :>> generation=1; attribute :>> cutId=4; attribute :>> waitId=7; }
+        item rebound : ProgramBranchOwner::ProgramWait { attribute :>> programId=1; attribute :>> branchId=3;
+            attribute :>> incarnation=2; attribute :>> generation=1; attribute :>> cutId=4; attribute :>> waitId=7; }
+        item independent : InferenceRegion::PeerCutUses { attribute :>> complete=true;
+            attribute :>> peerDependsOn=(2,4,6); attribute :>> childMayChange=(7,8); attribute :>> jointCommit=false; }
+        item sharedFault : InferenceRegion::PeerCutUses { attribute :>> complete=true;
+            attribute :>> peerDependsOn=(2,4,6); attribute :>> childMayChange=(7,6); attribute :>> jointCommit=false; }
+        item joint : InferenceRegion::PeerCutUses { attribute :>> complete=true;
+            attribute :>> peerDependsOn=(2,4,6); attribute :>> childMayChange=(7,8); attribute :>> jointCommit=true; }
+        item root : MetalSubmissionKey { attribute :>> queueInstance=1; attribute :>> slotId=0; attribute :>> submitEpoch=5; }
+        item child : MetalSubmissionKey { attribute :>> queueInstance=1; attribute :>> slotId=1; attribute :>> submitEpoch=6; }
+        attribute safeReads : Boolean = MetalRetirement::QualifiedChildBorrow((3,8),(1,8),(8));
+        attribute splitOK : Boolean = SharedAttentionRules::IndependentPeerCut(independent) and
+            MetalRetirement::SplitDecodeFences(root,child,true,true,safeReads);
+        splitOK and ProgramBranchOwner::StateAfterReceipt(oldWait,oldWait,true,true,true,41,52) == 52 and
+            ProgramBranchOwner::StateAfterReceipt(oldWait,rebound,true,true,true,41,52) == 41 and
+            not SharedAttentionRules::IndependentPeerCut(sharedFault) and not SharedAttentionRules::IndependentPeerCut(joint) and
+            not MetalRetirement::QualifiedChildBorrow((3,8),(1,8),(1)) and
+            not MetalRetirement::SplitDecodeFences(root,root,true,true,safeReads) and
+            RegionAdmission::AdmitPeerSplit(2,true,splitOK,1,3,4,1,2,3,5,1,6,14,10) and
+            RegionAdmission::HostChildEarliest(3,5,4,1) > 10 and RegionAdmission::HostChildEarliest(3,1,4,1) < 10 and
+            not RegionAdmission::AdmitPeerSplit(1,true,splitOK,1,3,4,1,2,3,5,1,6,14,10) and
+            not RegionAdmission::AdmitPeerSplit(2,true,splitOK,1,3,4,3,2,3,5,1,6,16,12)
+    }
+    calc def SelectedChildBoundary {
+        return : Boolean;
+        item ports : InferenceRegion::SelectedChildUse { attribute :>> firstId=13; attribute :>> embeddingId=13;
+            attribute :>> lookupId=13; attribute :>> firstStateOut=15; attribute :>> childStateIn=15;
+            attribute :>> closedUses=true; attribute :>> rootOp=4; attribute :>> childOp=8; attribute :>> hostTurnsAfter=(2,8); }
+        item binary : FusedRegionBackend::SelectedChildEntry { attribute :>> signature=8; attribute :>> orderedIdAndState=true;
+            attribute :>> exactHeadAndBody=true; attribute :>> missesReturnPrefix=true; attribute :>> isolatedCuts=true; attribute :>> originalRowMap=true; }
+        item loose : HeadServiceReservation { attribute :>> wake=0; attribute :>> actorLag=0; attribute :>> slotFree=0;
+            attribute :>> deviceFree=0; attribute :>> olderRetired=0; attribute :>> adopt=2; attribute :>> deadline=9; }
+        item tight : HeadServiceReservation { attribute :>> wake=0; attribute :>> actorLag=0; attribute :>> slotFree=0;
+            attribute :>> deviceFree=0; attribute :>> olderRetired=0; attribute :>> adopt=2; attribute :>> deadline=7; }
+        attribute graphOK : Boolean = SharedAttentionRules::LegalSelectedChild(ports,true,true,true,true,true);
+        attribute binaryOK : Boolean = FusedRegionBackend::CanRunSelectedChild(binary,8);
+        item submitted : MetalSubmissionKey { attribute :>> queueInstance=1; attribute :>> slotId=0; attribute :>> submitEpoch=5; }
+        item reused : MetalSubmissionKey { attribute :>> queueInstance=1; attribute :>> slotId=0; attribute :>> submitEpoch=6; }
+        graphOK and binaryOK and not FusedRegionBackend::CanRunSelectedChild(binary,9) and
+            not InferenceRegion::CanCrossDecodeInterval(4,8,(3,4)) and not InferenceRegion::CanCrossDecodeInterval(4,8,(2,7)) and
+            CanLandSelectedChild(submitted,submitted,193,193,2,2,true,true,true) and
+            not CanLandSelectedChild(submitted,reused,193,193,2,2,true,true,true) and
+            not CanLandSelectedChild(submitted,submitted,193,1,2,2,true,true,true) and
+            not CanLandSelectedChild(submitted,submitted,193,193,2,1,true,true,true) and
+            not SharedAttentionRules::LegalSelectedChild(ports,true,true,false,true,true) and
+            not SharedAttentionRules::LegalSelectedChild(ports,true,true,true,false,true) and
+            SharedAttentionRules::LegalSelectedChild(ports,true,true,false,false,false) and
+            RegionAdmission::ChooseChildRoute(loose,3,3,true,true,graphOK,binaryOK,true,2,3,5,7) == RegionAdmission::ChildRoute::selected and
+            RegionAdmission::ChooseChildRoute(tight,5,3,true,true,graphOK,binaryOK,true,2,3,5,7) == RegionAdmission::ChildRoute::eager and
+            RegionAdmission::ChooseChildRoute(tight,3,3,true,true,graphOK,binaryOK,true,2,3,5,7) == RegionAdmission::ChildRoute::firstWave and
+            RegionAdmission::ChooseChildRoute(loose,5,3,true,false,graphOK,binaryOK,true,2,3,5,7) == RegionAdmission::ChildRoute::peer
     }
     calc def SharedSyntaxBoundary {
         return : Boolean;

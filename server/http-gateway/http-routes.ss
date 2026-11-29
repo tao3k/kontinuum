@@ -142,7 +142,9 @@
               ("extent_captured_continuations" #t)
               ("tree_orchestration" #t)
               ("tree_early_cancel" #t)
-              ("tree_multi_level_search" #t))))
+              ("tree_multi_level_search" #t)
+              ("tree_streaming_sse" #t)
+              ("cross_tenant_cow_dedup" #t))))
 
     (def (handle-models (_req : Request) (resp : ResponseHandler))
       => :void
@@ -175,6 +177,12 @@
               ("prefix_coalesced_rows" (atomic-fxbox-ref s.prefix-coalesced-rows (memory-order acquire)))
               ("joint_cuts_kept" (atomic-fxbox-ref s.joint-cuts-kept (memory-order acquire)))
               ("joint_cuts_replayed" (atomic-fxbox-ref s.joint-cuts-replayed (memory-order acquire)))
+              ("cross_tenant_cow_hits" (atomic-fxbox-ref s.cross-tenant-hits (memory-order acquire)))
+              ("single_flight_defers" (atomic-fxbox-ref s.single-flight-defers (memory-order acquire)))
+              ("prefill_waves" (atomic-fxbox-ref s.prefill-waves (memory-order acquire)))
+              ("prefill_ms" (/ (exact->inexact (atomic-fxbox-ref s.prefill-us (memory-order acquire))) 1000.0))
+              ("decode_waves" (atomic-fxbox-ref s.decode-waves (memory-order acquire)))
+              ("decode_ms" (/ (exact->inexact (atomic-fxbox-ref s.decode-us (memory-order acquire))) 1000.0))
               ("fact_mutations" (fact-store-mutation-count s.facts))
               ("selective_fact_invalidations" (fact-store-selective-invalidations s.facts))
               ("external_writes_committed" (fact-store-write-count s.facts))
@@ -299,9 +307,21 @@
       => :void
       (if (string=? (Request-method req) "POST")
         (let* ((obj (read-request-json req))
-               (rounds (json-get obj "rounds")))
+               (rounds (json-get obj "rounds"))
+               (stream? (eq? (json-get obj "stream") #t)))
           (if (and (list? rounds) (pair? rounds))
-            (write-json-response! resp OK (execute-tree-search! s obj))
+            (if stream?
+              (let ((writer (begin-sse-stream! resp)))
+                (with-catch
+                  (lambda (_e) (void))
+                  (lambda ()
+                    (let ((res (execute-tree-search!
+                                 s obj
+                                 (lambda (round-obj)
+                                   (write-sse-event! writer "round" round-obj)))))
+                      (write-sse-event! writer "winner" res)
+                      (write-sse-done! writer)))))
+              (write-json-response! resp OK (execute-tree-search! s obj)))
             (write-json-response! resp Bad-Request
                                   (hash ("error" "rounds must be a non-empty array")))))
         (write-json-response! resp Method-Not-Allowed

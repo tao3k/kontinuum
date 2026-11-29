@@ -4,6 +4,16 @@ package FusedRegionBackend {
     private import ScalarValues::*;
     private import InferenceRegion::LoadedModelBinding;
     private import InferenceRegion::SameLoadedModel;
+    item def SelectedChildEntry {
+        doc /* Qualification of this binary for the load, shape and numeric policy. Both dependent phases execute under one fence. The selected ID and state become visible before embedding, table lookup and the second body. Keep private state recoverable at both offsets. */
+        attribute signature : Integer; attribute orderedIdAndState : Boolean; attribute exactHeadAndBody : Boolean;
+        attribute missesReturnPrefix : Boolean; attribute isolatedCuts : Boolean; attribute originalRowMap : Boolean;
+    }
+    calc def CanRunSelectedChild {
+        in item binary : SelectedChildEntry; in signature : Integer; return : Boolean;
+        binary.signature == signature and binary.orderedIdAndState and binary.exactHeadAndBody and
+            binary.missesReturnPrefix and binary.isolatedCuts and binary.originalRowMap
+    }
     item def MassImageQualification {
         doc /* Capability for a bound entry and packing shape. Include mass rows and shard summaries in the byte bound. Ordered shards cover the post-mask integer vector with qualified conversion, nonnegative weights and checked sums. */
         item model : LoadedModelBinding;
@@ -35,6 +45,30 @@ package FusedRegionBackend {
         doc /* Qualification of the selector on arbitrary binary32 words for this target executable and result ABI. The enclosing head binds the projection to each load. rawClassification covers both NaN signs and payload classes. qualifiedMerge covers every lane and the final return word. */
         attribute binaryId : Integer; attribute policyId : Integer;
         attribute rawClassification : Boolean; attribute qualifiedMerge : Boolean; attribute signedWordPerRow : Boolean;
+    }
+    enum def GreedyWordFormat { enum signedTokenId; enum orderedCleanSubset; enum guardedPair; enum guardedFields; }
+    calc def GuardPairStates {
+        in n : Integer; in m : Integer; return : Integer;
+        1+n+m+2*n*m
+    }
+    private calc def GuardFieldRadix {
+        in n : Integer; in stride : Integer; return : Integer;
+        if stride > n ? stride else GuardFieldRadix(n,2*stride)
+    }
+    calc def CanEncodeGuardPair {
+        in format : GreedyWordFormat; in n : Integer; in m : Integer; in qualified : Boolean; return : Boolean;
+        qualified and n > 0 and m > 0 and n < 2147483648 and m < 2147483648 and
+            ((format == GreedyWordFormat::guardedPair and GuardPairStates(n,m) <= 2147483648) or
+                (format == GreedyWordFormat::guardedFields and 2*GuardFieldRadix(n,1)*GuardFieldRadix(m,1) <= 2147483648))
+    }
+    calc def RankedWordStates {
+        doc /* Ordered distinct non-NaN IDs drawn from an immutable dictionary. Zero denotes an empty valid list. The binary classifies both NaN signs before ordering by score and original token ID. */
+        in n : Integer; return : Integer;
+        if n < 0 or n > 13 ? -1 else if n == 0 ? 1 else 1+n*RankedWordStates(n-1)
+    }
+    calc def CanEncodeRankedWord {
+        in format : GreedyWordFormat; in n : Integer; in qualifiedBinary : Boolean; return : Boolean;
+        format == GreedyWordFormat::orderedCleanSubset and qualifiedBinary and n >= 0 and n <= 12
     }
     enum def HeadLayout { enum packedRows; enum broadcastRows; enum unionScores; }
     calc def HiddenRow {

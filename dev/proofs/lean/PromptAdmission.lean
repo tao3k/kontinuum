@@ -1,6 +1,7 @@
 -- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 -- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 import EngineRefinement
+import RankedPrompt
 import LeanPoo.Functional.ComponentPublication
 
 namespace Kontinuum.PromptAdmission
@@ -39,6 +40,49 @@ structure Provider where
   completed : Job → Option Prompt
   sound : ∀ j p, completed j = some p →
     reference j.model j.policy j.input = some p.ids
+
+/-- before/after are complete canonical unit outputs. Only the one already
+    segmented ordinary chunk may be split inside its merge pass. -/
+structure RankedSegment where
+  rules : List RankedPrompt.Rule
+  valid : RankedPrompt.ordered rules
+  common : List Nat
+  suffix : List Nat
+  before : List Nat
+  afterTokens : List Nat
+
+def RankedSegment.ids (s : RankedSegment) : List Nat :=
+  let cut := RankedPrompt.capture s.rules s.common
+  s.before ++ (cut.ids ++ RankedPrompt.finish s.rules cut.held s.suffix) ++ s.afterTokens
+
+theorem RankedSegment.native_restart (s : RankedSegment) (seed replay : List Nat)
+    (silent : (RankedPrompt.capture s.rules seed).ids = [])
+    (same : (RankedPrompt.capture s.rules seed).held = (RankedPrompt.capture s.rules s.common).held)
+    (shortRun : RankedPrompt.Runs s.rules (seed ++ s.suffix) replay) :
+    s.ids = s.before ++ ((RankedPrompt.capture s.rules s.common).ids ++ replay) ++ s.afterTokens := by
+  simp only [RankedSegment.ids,RankedPrompt.fork_refines s.rules s.valid seed s.suffix shortRun,silent,same,List.nil_append]
+
+/-- The loader/segmenter must bind the whole request to the reference's
+    ordinary chunk and specials. The rank proof supplies the canonical-ID
+    equality to the normal LeanPoo actor and first-decode handoff. -/
+def rankedProvider (ref : EngineRefinement.Binding → Nat → List UInt8 → Option (List Nat))
+    (freeze : Job → Option (RankedSegment × Prompt))
+    (whole : ∀ j s p, freeze j = some (s,p) → p.ids = s.ids)
+    (segment : ∀ j (s : RankedSegment) p, freeze j = some (s,p) → ∃ ids,
+      RankedPrompt.Runs s.rules (s.common ++ s.suffix) ids ∧
+      ref j.model j.policy j.input = some (s.before ++ ids ++ s.afterTokens)) : Provider where
+  reference := ref
+  completed := fun j => (freeze j).map Prod.snd
+  sound := by
+    intro j p ok
+    cases h : freeze j with
+    | none => simp [h] at ok
+    | some pair =>
+      obtain ⟨s,q⟩ := pair
+      have eq : q = p := by simpa [h] using ok
+      subst q
+      obtain ⟨ids,run,binding⟩ := segment j s p h
+      rw [binding,whole j s p h,RankedSegment.ids,RankedPrompt.fork_refines s.rules s.valid _ _ run]
 
 def adopt (db : Provider) (origin : Job) (current : Head) : Result Head :=
   match db.completed origin with

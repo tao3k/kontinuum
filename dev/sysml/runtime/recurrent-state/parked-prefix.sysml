@@ -21,6 +21,36 @@ package ParkedPrefix {
         attribute bindingId : Integer;
     }
     enum def PrefixRoute { enum reuseRoot; enum rebindPages; enum restoreCopy; enum replaySuffix; }
+    item def BlockPrefixEdit {
+        doc /* Issued while constructing the new immutable root. child begins with the first kept full page generations of parent. The old pins stay with their original ticket. */
+        item parent : ExecutionLineage::FullBlockView; item child : ExecutionLineage::FullBlockView;
+        attribute kept : Integer;
+    }
+    calc def ValidPrefixEdit {
+        in item edit : BlockPrefixEdit; in item expected : ExecutionLineage::FullBlockView;
+        return : Boolean;
+        ExecutionLineage::SameBlockView(edit.parent,expected) and edit.child.domainId == edit.parent.domainId and
+            edit.kept >= 0 and edit.kept <= edit.parent.extent and edit.kept <= edit.child.extent
+    }
+    calc def CanRenewComparison {
+        doc /* Strict bounds include the first unequal page on BOTH parents. An edit ending at the previous mismatch can change it. In that case resume the comparison from min(oldDepth, leftKept, rightKept). */
+        in item old : ExecutionLineage::AnchorComparison; in item a : BlockPrefixEdit; in item b : BlockPrefixEdit;
+        return : Boolean;
+        ValidPrefixEdit(a,old.anchor) and ValidPrefixEdit(b,old.member) and a.child.domainId == b.child.domainId and
+            old.depth >= 0 and old.depth < a.kept and old.depth < b.kept
+    }
+    private calc def MatchPromptFrom {
+        in saved : Integer[0..*] ordered nonunique; in ids : Integer[0..*] ordered nonunique;
+        in pos : Integer; return : Integer;
+        if pos > saved->size() or pos >= ids->size() ? pos-1
+        else if saved#(pos) != ids#(pos) ? pos-1 else MatchPromptFrom(saved,ids,pos+1)
+    }
+    calc def ReusablePromptTokens {
+        doc /* saved is the exact visible resident state history. Compare the weights, adapters, state law, positions, layout and live arena generation before counting IDs. The adopted prompt's last ID belongs to first decode. LocatePrefix qualifies the backing and write lease separately. */
+        in exactStateOrigin : Boolean; in saved : Integer[0..*] ordered nonunique;
+        in ids : Integer[0..*] ordered nonunique; return : Integer;
+        if exactStateOrigin ? MatchPromptFrom(saved,ids,1) else 0
+    }
     calc def LocatePrefix {
         in samePrefix : Boolean;
         in exactPagesResident : Boolean;

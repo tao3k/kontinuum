@@ -12,6 +12,59 @@ package RegionAdmission {
     private import ClauseReads::SameMaskDependencies;
     private import ParkedPrefix::DeviceTableBinding;
 
+    calc def PriceHeadWithoutQueueForecast {
+        doc /* Quotes refer to the same first host opportunity, ordered device position and common monotone completion path. hostDone is local readiness on a direct hit, pack includes the lookup and the residual command's setup. */
+        in direct : Boolean; in hostDone : Integer; in pack : Integer; in gpu : Integer;
+        in soloPack : Integer; in soloGpu : Integer; return : Boolean;
+        hostDone >= 0 and pack >= 0 and gpu >= 0 and soloPack >= 0 and soloGpu >= 0 and
+            (if direct ? hostDone <= soloPack+soloGpu else pack+gpu <= soloPack+soloGpu and gpu <= soloGpu)
+    }
+
+    calc def PreferSharedTokenizer {
+        doc /* All costs use the same calibrated time unit. privateEnd includes the best applicable independent or complete-unit cache route. sharedEnd includes the common producer and suffix makespan. overhead charges any unaccounted booking, handoff, scan and delivery on the critical path. Protected service covers each actor deadline, worker slots, scratch and joins. */
+        in eligible : Boolean; in protectedService : Boolean; in privateEnd : Integer;
+        in sharedEnd : Integer; in overhead : Integer; in due : Integer; return : Boolean;
+        eligible and protectedService and privateEnd >= 0 and sharedEnd >= 0 and overhead >= 0 and
+            sharedEnd+overhead < privateEnd and sharedEnd+overhead <= due
+    }
+
+    calc def AdmitPeerSplit {
+        doc /* Policy seeking earlier first and next peer cuts at matched service times. For deadlines use conservative service quotes. host is peer review, local flush and next pack. tail includes ordered service through the next visible peer cut, including its page acquisition. Reserve both slots, mailbox, row pins and worker/stream credit. */
+        in slots : Integer; in reserved : Boolean; in qualified : Boolean;
+        in setup : Integer; in root : Integer; in child : Integer; in gap : Integer;
+        in flush : Integer; in host : Integer; in tail : Integer; in adoptA : Integer;
+        in dueB : Integer; in dueNext : Integer; in dueA : Integer; return : Boolean;
+        slots >= 2 and reserved and qualified and setup >= 0 and root >= 0 and child >= 0 and gap >= 0 and
+            flush >= 0 and host >= flush and tail >= 0 and adoptA >= 0 and setup < child and setup+gap < host and
+            setup+root+flush <= dueB and setup+root+child+gap+adoptA <= dueA and
+            setup+root+host+tail <= dueNext and setup+root+child+gap+tail <= dueNext
+    }
+    calc def HostChildEarliest {
+        doc /* Even giving A first device service, its child cannot consume the winner before host feedback. An earlier peer command can delay A further. */
+        in root : Integer; in feedback : Integer; in child : Integer; in adopt : Integer; return : Integer;
+        root+feedback+child+adopt
+    }
+    calc def RangeYieldImproves {
+        doc /* An integral checkpoint after a complete range. save includes handoff and joining the first crew; restore includes the new grant, original-wait check and reentry. The peer's window is fixed at wake. */
+        in prefixCost : Integer; in tailCost : Integer; in wake : Integer; in save : Integer; in restore : Integer;
+        in qualifiedBoundary : Boolean; return : Boolean;
+        qualifiedBoundary and prefixCost > 0 and tailCost > 0 and save >= 0 and restore >= 0 and
+            prefixCost+save <= wake and wake < prefixCost+tailCost and restore < prefixCost
+    }
+    calc def EarliestWorkerPrefix {
+        doc /* Under one fixed offer, read both actor-ordered job lists at their requested prefix lengths. Each feasible predecessor leaves the one shared permit free. Retaining the earlier finish suffices because the scheduler can wait. A run-time table can compute each prefix pair once. */
+        in a : ThreadActorWake::WorkerAppointment[0..*] ordered nonunique;
+        in b : ThreadActorWake::WorkerAppointment[0..*] ordered nonunique;
+        in i : Integer; in j : Integer; in busyStart : Integer; in busyEnd : Integer; return : Integer;
+        attribute valid : Boolean = i >= 0 and j >= 0 and i <= a->SequenceFunctions::size() and j <= b->SequenceFunctions::size();
+        attribute left : Integer = if not valid or i == 0 ? -1 else
+            ThreadActorWake::PlaceOneWorker(EarliestWorkerPrefix(a,b,i-1,j,busyStart,busyEnd),a#(i),busyStart,busyEnd);
+        attribute right : Integer = if not valid or j == 0 ? -1 else
+            ThreadActorWake::PlaceOneWorker(EarliestWorkerPrefix(a,b,i,j-1,busyStart,busyEnd),b#(j),busyStart,busyEnd);
+        if not valid ? -1 else if i == 0 and j == 0 ? 0 else if left < 0 ? right
+        else if right < 0 or left <= right ? left else right
+    }
+
     calc def SyntaxRowSaving {
         in privateWork : Integer; in rowBindWork : Integer; return : Integer;
         if privateWork > rowBindWork ? privateWork-rowBindWork else 0
@@ -32,6 +85,22 @@ package RegionAdmission {
         now >= 0 and bindThroughFlush >= 0 and now+bindThroughFlush <= due
     }
     enum def WorkRoute { enum park; enum handleEffect; enum waitCapacity; enum scalarTarget; enum nativeRow; }
+    calc def RankedPeerRowsFit {
+        doc /* Existing KV pages are already in base. The admitted append-only cursor has no fresh copies during this horizon; charge pageCost at each opening. */
+        in cursor : Integer; in width : Integer; in pageCost : Integer; in rows : Integer;
+        in base : Integer; in source : Integer; in scratch : Integer; in saved : Integer;
+        in work : Integer; in capacity : Integer; return : Boolean;
+        cursor >= 0 and width > 0 and pageCost > 0 and rows >= 0 and work >= 0 and
+            FitsRankTransfer(base,source,scratch,saved,work+pageCost*(
+                ServicePageReserve::PagesForInputs(cursor+rows,width)-ServicePageReserve::PagesForInputs(cursor,width)),capacity)
+    }
+    calc def FitsRankTransfer {
+        doc /* One fungible pool in physical allocation units. Charge the original source, conversion scratch and destination until the transfer fence. The booked peer starts after successful copy and retirement. Apply per pool when resources have separate limits. */
+        in base : Integer; in source : Integer; in scratch : Integer; in saved : Integer;
+        in peerPeak : Integer; in capacity : Integer; return : Boolean;
+        base >= 0 and source >= 0 and scratch >= 0 and saved >= 0 and peerPeak >= 0 and
+            base+source+scratch+saved <= capacity and base+saved+peerPeak <= capacity
+    }
     private calc def MatchPushOrdinals {
         in offers : ProgramWait[0..*] ordered nonunique; in reports : Integer[0..*] ordered nonunique;
         in physical : ProgramWait[0..*] ordered nonunique; in i : Integer; in filled : Integer;
@@ -60,6 +129,54 @@ package RegionAdmission {
           wake+actorLag+pack+deviceCost+adopt <= deadline and slotFree+actorLag+pack+deviceCost+adopt <= deadline and
           deviceFree+deviceCost+adopt <= deadline and olderRetired+adopt <= deadline
     }
+    enum def IntervalVerdict { enum admit; enum decline; enum subdivide; }
+    calc def ClassifyCohortWindow {
+        doc /* For one protected B cut and a nonempty interval of possible earlier device completions. eager uses an exact or lower cost for B at its original opportunity. held bounds delayed solo and the qualified pair from above. These seal times must come from monotone service functions on the same reserved calendar. A mixed interval requires both subintervals to pass. */
+        in eagerLo : Integer; in eagerHi : Integer; in heldLo : Integer; in heldHi : Integer; in due : Integer;
+        return : IntervalVerdict;
+        if eagerLo < 0 or heldLo < 0 or eagerHi < eagerLo or heldHi < heldLo or due < 0 ? IntervalVerdict::decline
+        else if heldHi <= due and heldHi <= eagerLo ? IntervalVerdict::admit
+        else if heldHi > due or heldHi > eagerHi or heldLo > eagerLo ? IntervalVerdict::decline
+        else IntervalVerdict::subdivide
+    }
+    calc def KeepsDeviceBooking {
+        doc /* Upper absolute finish for each route at the high end of the GPU occupancy offer. Revalidate the live queue position on issue. A leftover row needs its own admission before the next booking. */
+        in singleEnd : Integer; in pairEnd : Integer; in nextReservedStart : Integer; return : Boolean;
+        singleEnd >= 0 and pairEnd >= 0 and singleEnd <= nextReservedStart and pairEnd <= nextReservedStart
+    }
+    calc def LatestCohortRoute {
+        doc /* One route on the reserved unit calendar, with one foreign queue predecessor and a free local slot. target is the eager cut at the lower occupancy endpoint clipped to the deadline. Independently certify the queue arm on the whole range before issuing a grant. */
+        in target : Integer; in deviceHi : Integer; in booked : Integer;
+        in pack : Integer; in gpu : Integer; in notice : Integer; in credit : Integer; in checkCost : Integer;
+        return : Integer;
+        attribute owner : Integer = ThreadActorWake::PreviousServiceTurn(target,14,16,1);
+        attribute checked : Integer = ThreadActorWake::PreviousServiceTurn(owner,1,8,1);
+        attribute worker : Integer = ThreadActorWake::PreviousServiceTurn(checked-checkCost,0,8,1);
+        attribute reaped : Integer = ThreadActorWake::PreviousServiceTurn(worker-credit,5,8,1);
+        attribute seen : Integer = ThreadActorWake::PreviousServiceTurn(reaped,4,8,1);
+        attribute byHost : Integer = seen-notice-gpu;
+        attribute byDevice : Integer = booked-gpu;
+        if pack < 0 or gpu < 0 or notice < 0 or credit < 0 or checkCost < 0 or deviceHi < 0 or deviceHi+gpu > booked ? -1
+        else ThreadActorWake::PreviousServiceTurn((if byHost < byDevice ? byHost else byDevice)-pack,3,8,0)
+    }
+    item def CohortReceiptKey {
+        item lead : ProgramWait; item peer : ProgramWait;
+        attribute scopeId : Integer; attribute timingOffer : Integer; attribute directory : Integer;
+    }
+    calc def SameCohortReceipt {
+        doc /* The immutable timing offer identifies the protected calendar, queue position and range, entries, cost bounds and next booking. The directory names both ordered page views including generations and extent. */
+        in item original : CohortReceiptKey; in item current : CohortReceiptKey; return : Boolean;
+        original.scopeId == current.scopeId and original.timingOffer == current.timingOffer and original.directory == current.directory and
+        SameProgramWait(original.lead,current.lead) and SameProgramWait(original.peer,current.peer)
+    }
+    calc def MayHoldCohort {
+        doc /* At the original submit appointment the owner freezes its one-shot choice. The queue and worker offer stays protected through the delayed solo fallback. An optional peer or entry can fail revalidation at a later turn. */
+        in complete : Boolean; in item original : CohortReceiptKey; in item current : CohortReceiptKey;
+        in ownerHasBudget : Boolean; in live : Boolean; in t : Integer; in soloCut : Integer; in pairCut : Integer;
+        return : Boolean;
+        complete and SameCohortReceipt(original,current) and ownerHasBudget and live and
+        t >= 0 and t <= soloCut and t <= pairCut
+    }
     calc def FitsBehindOneMetalCommand {
         doc /* The second slot, destination and B's host turns are reserved. The older command precedes B on the shared device queue. Host FIFO retirement is local to its context instance. olderHostBound may be unknown for a foreign context. */
         in reserve : Integer; in wake : Integer; in actorLag : Integer; in olderGpu : Integer;
@@ -81,6 +198,20 @@ package RegionAdmission {
         return : Boolean;
         WaveFitsDeadline(reservation.wake,reservation.actorLag,reservation.slotFree,reservation.deviceFree,
             reservation.olderRetired,packBound,deviceBound,reservation.adopt,reservation.deadline)
+    }
+    enum def ChildRoute { enum park; enum peer; enum firstWave; enum eager; enum selected; }
+    calc def ChooseChildRoute {
+        doc /* This profile reserves the next peer flush. It first seeks a guaranteed two-position cut for A and then minimizes executed body rows. Row budget includes B. Each independent device quote covers its entire command; a missing or late descriptor supplies only ordinary work. */
+        in item peer : HeadServiceReservation; in cap : Integer; in children : Integer;
+        in peerHostReady : Boolean; in pairHostReady : Boolean; in complete : Boolean;
+        in selectedQualified : Boolean; in eagerQualified : Boolean;
+        in peerCost : Integer; in pairCost : Integer; in eagerCost : Integer; in selectedCost : Integer;
+        return : ChildRoute;
+        if cap < 1 or not peerHostReady ? ChildRoute::park
+        else if pairHostReady and complete and children > 0 and selectedQualified and cap >= 3 and MeetsHeadReservation(peer,0,selectedCost) ? ChildRoute::selected
+        else if pairHostReady and complete and children > 0 and eagerQualified and cap >= 2+children and MeetsHeadReservation(peer,0,eagerCost) ? ChildRoute::eager
+        else if pairHostReady and cap >= 2 and MeetsHeadReservation(peer,0,pairCost) ? ChildRoute::firstWave
+        else if MeetsHeadReservation(peer,0,peerCost) ? ChildRoute::peer else ChildRoute::park
     }
     calc def MayMixForkWithPeer {
         doc /* For a common run followed by two leaf inputs, count each projected node once. Evaluate after protecting B's mask, result and stream credit. The pack and device prices include outstanding page preparation and scatter destinations. The existing peer calendar accounts for earlier GPU work and actor retirement. */

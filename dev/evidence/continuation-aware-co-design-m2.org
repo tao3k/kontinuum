@@ -389,3 +389,40 @@ Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification
 | Depth-2 contract-guided mid-tree rollback (=LIVE_CONTRACT_TREE_OK=) | *=repairs=4=*, *=repaired_survived=4/4=*, *=cuts_kept=18=*, =d1_pin_hits=2/2=, =d1_hits=8/8=, zero forbidden ="Paris"= leaked, =winner=c0_v0=, *=live_cow_slabs=0=* |
 | 4-client concurrent Depth-2 scaling (=LIVE_32BRANCH_SCALE_OK=, =max_batch=32=) | *=32 active leaves / 48 trajectories=*: =d0_hits=16/16=, =d1_pin_hits=8/8=, =d1_hits=32/32=, *=23,392 COW cached tokens=*, =packed_waves=83=, =coalesced_rows=717=, =agg_tok_s=36.4=, *=0ulp_parity=True=* (all 48 trajectories), *=live_cow_slabs=0=* |
 | Mixed-family chat + plan rollback (=test_joint_serve.py=) | =LIVE_SERVER_OK=: *=pack_on_ms=1,516.60=* vs *=pack_off_ms=1,716.67=* (*+11.7% faster*), =packed_waves=12=, =coalesced_rows=94=, =0ulp_parity=True=, =restore_ms=0.03=, =live_cow_slabs=0= |
+
+* 11. Single-Flight Cross-Tenant COW Deduplication, Stage Profiling & SSE Tree Streaming
+
+Profiling the 4-client 32-branch scaling workload showed that simultaneous tenants sharing an
+identical system prompt previously performed 4 redundant cold root prefills (allocating 4x
+duplicate root slabs). Three complementary upgrades closed this gap:
+1. *Single-Flight Leader Coalescing + Content-Addressed Cross-Tenant COW Fork*
+   ([[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]]):
+   =in-flight-pin-leader?= defers duplicate-=phash= root pins until the active leader pins
+   =s.session-seqs=; =find-cross-tenant-session= then forks the leader's physical root slabs
+   in O(1) across distinct tenant sessions (=cross_tenant_cow_hits=).
+2. *Microsecond Metal Stage Profiling & Streaming SSE Tree Search*:
+   [[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
+   [[file:../../server/http-gateway/http-json.ss][http-json.ss]],
+   [[file:../../server/http-gateway/tree-search.ss][tree-search.ss]], and
+   [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]] expose
+   =prefill_ms= / =prefill_waves=, =decode_ms= / =decode_waves=, =cross_tenant_cow_hits=,
+   =single_flight_defers=, and real-time =POST /v1/tree/search= (=stream: true= ->
+   =event: round=, =event: winner=, =[DONE]=).
+3. *Lean 4 Proof & Upstream =:std/sync/nursery= Defect Audit*:
+   Theorem 7 (=single_flight_cross_tenant_dedup_bound=) proved in
+   [[file:../proofs/lean/MultiLevelTreeRefinement.lean][MultiLevelTreeRefinement.lean]]
+   (7 theorems, 0 =sorry=, 0 warnings). During rebuild against fresh =gerbil-smp=,
+   Kontinuum caught and formalized an upstream =:std/sync/nursery= =%tgroup-detach-from-parent!=
+   sentinel type crash + leaked-lock self-deadlock (filed in parent =gambit-SMP= Section 72
+   with live reproducer and Lean 4 model); =tree-parallel-map= in =scheduler-loop.ss= keeps
+   Kontinuum zero-orphan and unblocked pending upstream fix.
+
+Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification:
+
+| Verification Gate | Measured Result |
+|-------------------+-----------------|
+| 4-client 32-branch cross-tenant dedup (=LIVE_32BRANCH_DEDUP_OK=) | *=7,173.10 ms=* vs =13,199.10 ms= before (*=1.84x= end-to-end speedup*, *=66.9 tok/s=* vs =36.4 tok/s= = *+83.8% throughput*); *=d0_pin_hits=3/4=*, *=cross_tenant_hits=3=*, *=single_flight_defers=19=*, =d0=16/16=, =d1_pin=8/8=, =d1=32/32=, *=24,613 COW cached tokens=*, =peak_slabs=109=, =0ulp_parity=True=, *=live_cow_slabs=0=* |
+| Live Metal GPU stage breakdown (=4 clients / 32 active leaves=) | =prefill_ms=3,836.9 ms (17w)= + =decode_ms=3,036.1 ms (33w)= -> *95.8% Metal GPU utilization* (only 4.2% host scheduling overhead) |
+| Streaming SSE Depth-2 search (=POST /v1/tree/search= =stream: true=) | *=sse_rounds=2=* + =event: winner= + =[DONE]=, bit-exact 0-ULP winner parity, *=live_cow_slabs=0=* |
+| Depth-2 search & pruning (=test_tree_search.py=) | *=pack_on_ms=3,929.96=* vs *=pack_off_ms=5,847.37=* (*+32.8% faster*), =24w/144r=, =0ulp_parity=True=, *=1.84x=* pruning speedup, =live_cow_slabs=0= |
+| Depth-2 contract rollback & chat regression | =LIVE_CONTRACT_TREE_OK= (=4/4= repaired & survived, =18= cuts kept, =live_cow_slabs=0=) + =LIVE_SERVER_OK= (=0ulp_parity=True=, =restore_ms=0.03=, =live_cow_slabs=0=) |

@@ -31,6 +31,7 @@
         write-sse-chunk!
         write-sse-keepalive!
         write-sse-meta-chunk!
+        write-sse-event!
         write-sse-done!
         make-quiet-http-log-sink
         format-chat-prompt)
@@ -205,6 +206,12 @@
                              ("finish_reason" (symbol->string reason)))))
                 ("kontinuum" kont-meta)))
          (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
+    (BufferedWriter-write-string-utf8 writer payload)
+    (BufferedWriter-flush writer)))
+
+(def (write-sse-event! (writer : BufferedWriter) (event-name : :string) obj)
+  => :void
+  (let ((payload (string-append "event: " event-name "\ndata: " (json->string obj) "\n\n")))
     (BufferedWriter-write-string-utf8 writer payload)
     (BufferedWriter-flush writer)))
 

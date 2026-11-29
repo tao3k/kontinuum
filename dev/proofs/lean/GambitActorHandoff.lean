@@ -9,6 +9,8 @@ import FiberNurseryFinallyUnwindAndCloseAbaRefinement
 import TwoPhaseWindingGuardAndGenFaultRefinement
 import Srfi226BarrierFullExtentAndOneshotPrecheckRefinement
 import NurseryCasCloseContinuableFinallyAndParkerSeqRefinement
+import ModalCapabilityRegionAndLifoResumeRefinement
+import ParallelEffectsAndDynamicThreadsRefinement
 
 namespace Kontinuum.GambitActorHandoff
 open FiberChannelCloseAndCrossSchedWake (routeTarget routeWake wake_always_targets_owning_scheduler)
@@ -199,4 +201,47 @@ theorem closed_nursery_refill_spawns_zero_orphans
     ok = false ∧ s'.active = 0 ∧ s'.orphans = 0 :=
   zero_active_absorbing_no_orphan s delta hZero hOrph
 
+/-- The nursery may publish timing data. Only the actor in its live modal
+    region may spend the current branch's reserved submit opportunity.
+    Declining a hold confers no right to submit a cancelled branch. -/
+def mayHoldOnOwner (p : Parked) (receipt : Binding) (actor tc : Nat)
+    (region : GambitSMP.C62.CapRegion) (timeQualified : Bool) : Bool :=
+  GambitSMP.C62.canPerformCap region tc && timeQualified &&
+    decide (actor = p.current.key.actor ∧ receipt = p.current ∧
+      p.revoked = false ∧ p.cell.st = .live)
+
+theorem planner_cannot_spend_owner_turn (p : Parked) (r : Binding)
+    (actor ownerTc workerTc : Nat) (different : ownerTc ≠ workerTc) :
+    mayHoldOnOwner p r actor workerTc (GambitSMP.C62.enterCap ownerTc) true = false := by
+  simp [mayHoldOnOwner, GambitSMP.C62.cross_thread_tail_cap_perform_strictly_rejected _ _ different]
+
+theorem restored_owner_still_needs_current_receipt (p : Parked) (r : Binding)
+    (oldTc newTc : Nat) (different : oldTc ≠ newTc) (live : p.cell.st = .live)
+    (active : p.revoked = false) :
+    let suspended := GambitSMP.C62.suspendCap (GambitSMP.C62.enterCap oldTc)
+    let restored := GambitSMP.C62.restoreCap suspended newTc
+    mayHoldOnOwner p r p.current.key.actor oldTc suspended true = false ∧
+    mayHoldOnOwner p r p.current.key.actor oldTc restored true = false ∧
+    mayHoldOnOwner p r p.current.key.actor newTc restored true = decide (r = p.current) := by
+  obtain ⟨asleep,awake,old⟩ := GambitSMP.C62.affine_suspend_restore_transfers_exclusive_owner_tc
+    oldTc newTc different
+  simp [mayHoldOnOwner,asleep,awake,old,active,live]
+
+#print axioms restored_owner_still_needs_current_receipt
+
+/-- A clean replay worker can inherit dynamic context. It may notify a
+    parked subscriber, whose branch adoption is rechecked on its home turn. -/
+theorem family_worker_notice (parent : GambitSMP.C63.ThreadCtx) (worker : Nat)
+    (p landing : Parked) (r : Binding) (order : FiberChannelDekkerCrossSchedNursery.ScOrder) (ctx d w ex)
+    (different : parent.tcId ≠ worker) (lost : landing.current ≠ p.current ∨ landing.revoked = true) :
+    let child := GambitSMP.C63.installOnWorker ⟨worker,[],[],[]⟩ (GambitSMP.C63.captureParallelCtx parent)
+    GambitSMP.C63.canSuspendToPrompt child p.current.key.prompt = false ∧
+    mayHoldOnOwner p r p.current.key.actor worker (GambitSMP.C62.enterCap parent.tcId) true = false ∧
+    (notice order (some worker) p).map noticeTarget = some p.home ∧
+    (deliverFiberRow order (some worker) p landing p.current.key.actor r ctx d w ex).2 = none :=
+  ⟨GambitSMP.C63.worker_suspend_to_parent_prompt_strictly_rejected ..,
+   planner_cannot_spend_owner_turn _ _ _ _ _ different,
+   notice_reaches_home .., landing_revocation_or_reuse_blocks_cut _ _ _ _ _ _ _ _ _ _ lost⟩
+
+#print axioms family_worker_notice
 end Kontinuum.GambitActorHandoff

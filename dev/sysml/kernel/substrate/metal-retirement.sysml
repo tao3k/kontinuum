@@ -15,6 +15,57 @@ package MetalRetirement {
         attribute submitEpoch : Integer;
     }
     item def DeviceKvLease;
+    enum def CommandObservation { enum running; enum succeeded; enum failed; }
+    enum def HeadEvidence { enum pending; enum hasResult; enum hasFailure; }
+    calc def ObserveOriginalHead {
+        doc /* The retirement owner holds the original command and destination leases across a bounded nonblocking observation. For success it acquires the result under the qualified storage mode. Terminal error needs no result bytes. Only the regular FIFO retire turn releases the original borrows. */
+        in item head : MetalSubmissionKey; in item sampled : MetalSubmissionKey;
+        in destination : Integer; in sampledDestination : Integer; in live : Boolean;
+        in status : CommandObservation; in hostReadable : Boolean;
+        return : HeadEvidence;
+        if not live or destination < 0 or sampledDestination != destination or not
+            SameMetalSubmission(head.queueInstance,head.slotId,head.submitEpoch,sampled.queueInstance,sampled.slotId,sampled.submitEpoch) ?
+            HeadEvidence::pending else if status == CommandObservation::failed ? HeadEvidence::hasFailure else
+            if status == CommandObservation::succeeded and hostReadable ? HeadEvidence::hasResult else HeadEvidence::pending
+    }
+    item def QueuePredecessor {
+        doc /* One irrevocable physical position in the queue owner's reserved chain. Several context-local ticket namespaces may share that queue. The bracket surrounds the actual commit. Elapsed bounds start at max(commit, physical predecessor finish) and cover dispatch, stalls and all admitted outcomes. */
+        attribute physicalQueue : Integer; attribute position : Integer;
+        item original : MetalSubmissionKey;
+        attribute commitLo : Integer; attribute commitHi : Integer;
+        attribute elapsedLo : Integer; attribute elapsedHi : Integer;
+    }
+    calc def PriceablePredecessor {
+        in item recorded : QueuePredecessor; in item expected : QueuePredecessor;
+        in observedAt : Integer; in serializedAndCostedThroughFallback : Boolean;
+        return : Boolean;
+        serializedAndCostedThroughFallback and recorded.physicalQueue == expected.physicalQueue and
+            recorded.position == expected.position and
+            SameMetalSubmission(recorded.original.queueInstance,recorded.original.slotId,recorded.original.submitEpoch,
+                expected.original.queueInstance,expected.original.slotId,expected.original.submitEpoch) and
+            recorded.commitLo >= 0 and recorded.commitLo <= recorded.commitHi and recorded.commitHi <= observedAt and
+            recorded.elapsedLo >= 0 and recorded.elapsedLo <= recorded.elapsedHi
+    }
+    calc def AdvanceDeviceEndpoint {
+        in previousFinish : Integer; in commitTime : Integer; in elapsed : Integer; return : Integer;
+        (if previousFinish >= commitTime ? previousFinish else commitTime) + elapsed
+    }
+    calc def QualifiedChildBorrow {
+        doc /* Operand cells have resolved physical allocation and byte-range aliases. Include host writes immediately upon slot reuse. A retained allocation can still be overwritten. A protected cell is version-stable through the last eligible device read. */
+        in reads : Integer[0..*]; in mayOverwriteBeforeRead : Integer[0..*]; in protectedCells : Integer[0..*];
+        return : Boolean;
+        reads->ControlFunctions::forAll { in cell : Integer;
+            not SequenceFunctions::includes(mayOverwriteBeforeRead,cell) or SequenceFunctions::includes(protectedCells,cell) }
+    }
+    calc def SplitDecodeFences {
+        doc /* Both submissions accepted in order. The child owns its state pin and bounded initialized mailbox, authenticates the parent and its row, and writes private results even on an eventual parent fault. Early failure must still lead to child retirement. */
+        in item root : MetalSubmissionKey; in item child : MetalSubmissionKey;
+        in privateBoundedChild : Boolean; in orderedVisibility : Boolean; in borrowsSafe : Boolean;
+        return : Boolean;
+        root.queueInstance == child.queueInstance and root.slotId >= 0 and child.slotId >= 0 and
+            root.slotId != child.slotId and child.submitEpoch == root.submitEpoch+1 and
+            orderedVisibility and borrowsSafe and privateBoundedChild
+    }
     item def DecodeStateLease {
         doc /* Frozen row destination for all model-state effects of one consumed input. The generation identifies a retained child image or an equivalent recoverable version. The substrate qualifies its contents under the admitted plan's state relation. */
         item ticket : MetalSubmissionKey;

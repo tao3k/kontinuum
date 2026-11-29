@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-"""Replay independent faults against the actual shared-syntax Quint assertions."""
+"""Replay independent faults against the compiler and actor model assertions."""
 
 from pathlib import Path
 from shutil import copytree
 from subprocess import PIPE, STDOUT, run
 from tempfile import TemporaryDirectory
+from argparse import ArgumentParser
 
 
 MODELS = Path(__file__).resolve().parent / "async-metal-pipeline"
@@ -31,13 +32,194 @@ FAULTS = [
 ]
 
 
-def check_mutations():
-    source = (MODELS / MODEL).read_text()
+SELECTED_FAULTS = [
+    ("selectedStateTest", "phase(first.mem,[row(41,13,a)])",
+     "phase(first.mem,[row(41,13,if (a==193) 1 else a)])"),
+    ("selectedStateTest", "phase(first.mem,[row(41,13,a)])",
+     "phase(phase(base,[row(41,12,0)]).mem,[row(41,13,a)])"),
+    ("selectedStateTest", "attached.images[e.image],scoreChoice(second.out.head().h)",
+     "attached.images[0],scoreChoice(second.out.head().h)"),
+    ("selectedDictionaryTest", "valid=S::residual(k,root).intersect(preview)",
+     "valid=root.post.keys().intersect(preview)"),
+    ("selectedPeerBudgetTest", "cap>=3 and room>=7", "cap>=3 and room>=3"),
+    ("selectedCancellationTest", "s.fifo==[] or v.submission!=callback or", "s.fifo==[] or"),
+    ("selectedCancellationTest", "frame.ordinal!=2 or", ""),
+    ("selectedPhaseRaceTest", "if (s.batch.rows.get(B::a).committed>=2) s.kv else []", "s.kv"),
+]
+
+PEER_FAULTS = [
+    ("prefixFaultTest", "if (s.rootGpu==Success) s.first.head().heads else []", "s.first.head().heads"),
+    ("prefixFaultTest", "s.pins.exclude(Set(t))", "Set()"),
+    ("prefixAdmissionTest", "s.mail.head().key!=s.link or ", ""),
+    ("prefixAdmissionTest", "if (not(childAccepted)) accepted", "if (false) accepted"),
+    ("prefixNextCutTest", "if (s.rootOffer!=[] or s.childOffer==[]) s", "if (s.childOffer==[]) s"),
+    ("prefixNextCutTest", "pages.get(52).length()<=pos/8", "pages.get(52).length()<pos/8"),
+    ("prefixBorrowTest", "width<2 or saved", "width<=2 or saved"),
+    ("prefixTornMailboxTest", "f.parentId!=owner.parent or ", ""),
+    ("prefixReboundOwnerTest", "if (not(sameWait)) cleared else",
+     'if (not(sameWait)) cleared.with("owner",D::landFirst(s.owner.batch,s.link.parent,s.rootOffer.head())) else'),
+]
+
+CALENDAR_FAULTS = [
+    ("calendarOracleTest", "else j.release", "else p.end"),
+    ("calendarOracleTest", "else hole.hi", "else t"),
+    ("calendarDominanceTest", "left.head().end<=right.head().end", "left.head().end>=right.head().end"),
+    ("calendarAdmissionTest", 'if (o.pageAt>w.get("adoptB3").hi) o.pageAt else w.get("adoptB3").hi',
+     'w.get("adoptB3").hi'),
+    ("calendarOwnershipTest", "not(R::eligible(r.preview.head(),B::binding(a,B::a)))", "false"),
+    ("calendarExecutionTest", 'with("words",r.privateWords)', 'with("words",[])'),
+    ("calendarRangeYieldTest", "s.waiting!=[k] or ", ""),
+    ("calendarRangeYieldTest", "select(i=>not(k.saved.contains(i)))", "select(i=>true)"),
+]
+
+RANK_FAULTS = [
+    ("rankStreamTest", "if (p._2 and t==r._2)", "if (false)"),
+    ("rankStreamTest", "s:fresh(im,bytes,false)", "s:fresh(im,bytes,true)"),
+    ("rankBoundaryTest", "im==k.image and ordered(im.rules)", "ordered(im.rules)"),
+    ("rankBoundaryTest", "s._3.append(Special(202))", "s._3.append(Special(201))"),
+    ("rankBoundaryTest", "complete:ids.length()<=cap", "complete:true"),
+    ("rankPromptHandoffTest", "k!=want or ids==[]", "ids==[]"),
+    ("rankPromptHandoffTest", "lcp(saved,ids.slice(0,ids.length()-1))", "lcp(saved,ids)"),
+    ("rankServiceTest", "val pair=jobs[i]+jobs[j]", "val pair=jobs[i]"),
+    ("rankNativeRestartTest", "check.ids==[] and check.held==k.s.held", "check.ids==[]"),
+    ("rankNativeRestartTest", "k.bytes.slice(k.bytes.length()-n,k.bytes.length())", "k.bytes.slice(0,n)"),
+    ("rankActorTest", "gen!=f.gen or not(f.worker)", "not(f.worker)"),
+    ("rankActorTest", "if (turn%8!=2 or ", "if (N::full(f.ring) or turn%8!=2 or "),
+]
+
+PACKING_FAULTS = [
+    ("lineageCohortPriceTest", "p[i]>0 and p[i]<ns[i]", "false"),
+    ("lineageCohortPriceTest", "if (count>0 and count<ns[i]) blocks[i] else 0",
+     "if (count>0 and count<ns[i]) 1 else 0"),
+    ("lineageCohortPriceTest", "else 1000+10*i+j", "else 1000+i"),
+    ("lineageCohortPriceTest", "out.put(owner,19+7*physical[slot])", "out.put(slot,19+7*physical[slot])"),
+    ("lineageCohortPriceTest", "prefixSize(rows[prev.head()],rows[i])<4", "prefixSize(rows[prev.head()],rows[i])<=4"),
+]
+
+CUT_FAULTS = [
+    ("cutRenewalTest", "old.depth<a.kept and old.depth<r.kept", "old.depth<=a.kept and old.depth<=r.kept"),
+    ("cutRenewalTest", "old.member!=r.parent", "old.member.root!=r.parent.root"),
+    ("cutWorkTest", "s._1+owners.size()", "s._1+owners.map(j=>rs[j].pages[i]).size()"),
+    ("cutBoundTest", "val d=hits.foldl(a.pages.length(),least)", "val d=endpoint(rs).depth"),
+    ("cutBoundTest", "q.member==r and r.domain", "q.member.root==r.root and r.domain"),
+    ("cutBoundTest", "else direct(rs,d)", "else {depth:d,comparisons:0}"),
+    ("cutSplitTest", "if (s>=sh) tile(row,s)", "if (s>=sh) row.length()-1"),
+    ("cutSplitTest", "if (i+8>=sh) tile(row,i+8)", "if (i+8>sh) tile(row,i+8)"),
+    ("cutFeedbackTest", "out.put(id,sum/r.length())", "out.put(slot,sum/r.length())"),
+    ("cutFeedbackTest", 'N::nextMask(awake.with("nextScan",-1),B::b,10)', "N::nextMask(awake,B::b,10)"),
+]
+
+WINDOW_FAULTS = [
+    ("windowIntervalTest", "endCost<=target(lo,due)", "endCost<=target(hi,due)"),
+    ("windowIntervalTest", "G::maxTime(seal(wake,q,quote(0)),seal(wake,q,pair))", "seal(wake,q,pair)"),
+    ("windowIntervalTest", "P::least(due,seal(0,q,quote(0)))", "due"),
+    ("windowDispatchTest", "B::scheduledScan(stored,t)", "stored"),
+    ("windowDispatchTest", "grant._2 and revalidated", "grant._2"),
+    ("windowQueueBookingTest", "gpuEndAt(t,hi,quote(1)))<=otherStart", "gpuEndAt(t,hi,quote(1)))<=due"),
+    ("windowQueueBookingTest", "and t>=residualAfter", ""),
+    ("windowQueueBookingTest", "else 3+8*limits._1", "else 3+8*limits._2"),
+    ("windowRequoteTest", "and e.deviceTicks<=cap.gpu", ""),
+    ("windowRequoteTest", "B::issuePacked(qualified,[B::b],false) else first", "first else first"),
+]
+
+
+PLANNER_FAULTS = [
+    ("plannerInverseTest", "C::target(o.lo,o.due)", "C::target(o.hi,o.due)"),
+    ("plannerInverseTest", "P::least(cutoff(target,hi,other,single),cutoff(target,hi,other,pair))",
+     "cutoff(target,hi,other,pair)"),
+    ("plannerInverseTest", "if (d<phase+post) -1", "if (d<phase+post) 0"),
+    ("plannerLeaseTest", "paid+reserved+1>7", "paid+1>7"),
+    ("plannerLeaseTest", "and n.job.head().exited) n.with", ") n.with"),
+    ("plannerLeaseTest", "j.audit.ok and j.audit.pending!=[]", "false"),
+    ("plannerLeaseTest", "cell.head().key==k", "cell.head().key.wait==k.wait"),
+    ("plannerTurnTest", "m.peek+m.guard+", "m.peek+"),
+    ("plannerTurnTest", "cancel(n) else n", "n else n"),
+    ("plannerRevokeTest", "and c.entries[at]==expected", ""),
+]
+
+
+QUEUE_EVIDENCE_FAULTS = [
+    ("evidenceOriginTest", "e.issues.foldl([],(ks,i)=>ks.append(i.key))!=e.expected", "e.issues.length()!=e.expected.length()"),
+    ("evidenceOriginTest", "not(e.boundThroughFallback) or ", ""),
+    ("evidenceOriginTest", " and i.commit.hi<=now", ""),
+    ("evidenceOriginTest", "G::maxTime(prior.hi,i.commit.hi)+i.elapsed.hi", "prior.hi+i.elapsed.hi"),
+    ("evidencePolicyTest", "lo:b[0].lo,hi:b[0].hi", "lo:b[0].hi,hi:b[0].hi"),
+]
+
+
+LATE_MASK_FAULTS = [
+    ("lateMaskReferenceTest", "else if (residual==Set())", "else if (true)"),
+    ("lateMaskReferenceTest", "Reduce(residual.union(Set(winner)))", "Reduce(residual)"),
+    ("lateMaskReferenceTest", " or not(fresh.contains(winner))", ""),
+    ("lateMaskActorTest", " or cut.stamp!=m.stamp", ""),
+    ("lateMaskActorTest", "m.origin!=expected or ", ""),
+    ("lateMaskActorTest", "adopted:f.adopted.set(id,cut.child)", "adopted:f.adopted"),
+    ("lateMaskActorTest", " and alt.gpu<=solo.gpu", ""),
+]
+
+
+TERMINAL_FAMILY_FAULTS = [
+    ("familyInformationTest", "else if (m.size()==1)", "else if (false)"),
+    ("familyEnvelopeTest", "masks.forall(m=>answer", "masks.exists(m=>answer"),
+    ("familyEnvelopeTest", "lo.contains(w) or hi.exclude", "hi.contains(w) or hi.exclude"),
+    ("familyDemandTest", "if (s.job!=[]) joined", "if (false) joined"),
+    ("familyCustodyTest", "s.live.get(c.actor)==c", "s.live.get(c.actor).actor==c.actor"),
+    ("familyCustodyTest", "or c.cut!=s.cut", "or c.cut.pos!=s.cut.pos"),
+    ("familyCustodyTest", "if (s.job!=[t])", "if (s.job==[] or s.job.head()._2!=t._2)"),
+    ("familyCustodyTest", "value:[normalized(s.recipe.head())]", "value:[nextScratch]"),
+]
+
+
+RANKED_RECEIPT_FAULTS = [
+    ("rankedImageTest", "and v<t", "and v>t"),
+    ("rankedImageTest", "if (strength.get(t)<0) rs", "if (false) rs"),
+    ("rankedTransferTest", "base+src+scratch+1>cap", "base+scratch+1>cap"),
+    ("rankedTransferTest", "base+1+peak>cap", "base+peak>cap"),
+    ("rankedTransferTest", "actual!=s.source", "actual.slot!=s.source.slot"),
+    ("rankedTransferTest", "val code=words[actual.ordinal]", "val code=words[0]"),
+    ("rankedTransferTest", 'val drained=s.with("pinned",false)', "val drained=s"),
+    ("rankedTransferTest", "sameValue and currentWait and credit", "sameValue and currentWait"),
+]
+
+
+GUARD_CELL_FAULTS = [
+    ("guardWordTest", "if (l>r) n*m else 0", "if (l<=r) n*m else 0"),
+    ("guardWordTest", "if (r) -2 else p.left[word-1]", "if (false) -2 else p.left[word-1]"),
+    ("guardCutTest", "left:sorted.select(t=>t!=66)", "left:sorted.select(t=>t!=66 and t!=1)"),
+    ("guardCutTest", "f.cut.rule!=current.rule", "false"),
+    ("guardCutTest", "f.view!=S::view(y)", "f.view.grammar!=S::view(y).grammar"),
+    ("guardCutTest", "f.cut.operand!=current.operand", "false"),
+    ("guardBatchTest", "val word=c.outputs[i]", "val word=c.outputs[0]"),
+    ("guardBatchTest", "bound!=issueBindings(c,operands,232)",
+     "bound.head().source.ticket._2!=c.slot"),
+    ("guardBatchTest", "cell.binding!=subscription.source", "cell.binding.source.ticket._2!=subscription.source.source.ticket._2"),
+    ("guardBatchTest", "subscription.wait!=current.key", "false"),
+    ("guardBatchTest", "row.prefixState!=B::Resident", "false"),
+    ("guardBatchTest", "row.held,cell.word", "true,cell.word"),
+]
+
+
+FIFO_HEAD_FAULTS = [
+    ("fifoEvidenceTest", "e.key!=s.origin", "e.key.ticket._2!=s.origin.ticket._2"),
+    ("fifoToolTest", "e.key!=s.origin", "e.key.ticket!=s.origin.ticket"),
+    ("fifoEvidenceTest", "if (s.visible)", "if (true)"),
+    ("fifoEvidenceTest", "| Running => e", '| Running => e.with("saved",[Failed])'),
+    ("fifoEvidenceTest", '| DeviceError => e.with("saved",[Failed])', '| DeviceError => e.with("saved",[Values([193])])'),
+    ("fifoToolTest", "mode==Head and i!=0", "mode==Head and i!=1"),
+    ("fifoToolTest", "e.saved!=[] or mode==Callbacks", "false or mode==Callbacks"),
+    ("fifoEvidenceTest", "if (c.prefill and current and ok)", "if (c.prefill and current)"),
+    ("fifoScheduleTest", "mode==Both or j==0", "mode==Both or j==1"),
+    ("fifoScheduleTest", "i<start", "i<=start"),
+]
+
+
+def check_mutations(model_name=MODEL, pattern="^syntax.*Test$", faults=FAULTS):
+    source = (MODELS / model_name).read_text()
     command = ["quint", "test", "--backend=typescript", "--match"]
-    run([*command, "^syntax.*Test$", MODELS / MODEL], check=True)
+    run([*command, pattern, MODELS / model_name], check=True)
     with TemporaryDirectory() as temp:
-        model = copytree(MODELS, Path(temp) / "models") / MODEL
-        for case, original, mutant in FAULTS:
+        model = copytree(MODELS, Path(temp) / "models") / model_name
+        for case, original, mutant in faults:
             if source.count(original) != 1:
                 raise ValueError(f"Expected exactly one occurrence of {original!r}")
             model.write_text(source.replace(original, mutant))
@@ -48,4 +230,50 @@ def check_mutations():
 
 
 if __name__ == "__main__":
-    check_mutations()
+    args = ArgumentParser(description=__doc__)
+    suite = args.add_mutually_exclusive_group()
+    suite.add_argument("--selected-decode", action="store_true")
+    suite.add_argument("--peer-prefix", action="store_true")
+    suite.add_argument("--actor-calendar", action="store_true")
+    suite.add_argument("--ranked-prompt", action="store_true")
+    suite.add_argument("--lineage-packing", action="store_true")
+    suite.add_argument("--lineage-cut", action="store_true")
+    suite.add_argument("--cohort-window", action="store_true")
+    suite.add_argument("--cohort-planning", action="store_true")
+    suite.add_argument("--queue-evidence", action="store_true")
+    suite.add_argument("--late-mask", action="store_true")
+    suite.add_argument("--terminal-family", action="store_true")
+    suite.add_argument("--ranked-receipt", action="store_true")
+    suite.add_argument("--guarded-cells", action="store_true")
+    suite.add_argument("--fifo-head", action="store_true")
+    options = args.parse_args()
+    if options.fifo_head:
+        check_mutations("fifo_head_observation.qnt", "^fifo.*Test$", FIFO_HEAD_FAULTS)
+    elif options.guarded_cells:
+        check_mutations("guarded_head_cells.qnt", "^guard.*Test$", GUARD_CELL_FAULTS)
+    elif options.ranked_receipt:
+        check_mutations("ranked_receipt.qnt", "^ranked.*Test$", RANKED_RECEIPT_FAULTS)
+    elif options.terminal_family:
+        check_mutations("terminal_family.qnt", "^family.*Test$", TERMINAL_FAMILY_FAULTS)
+    elif options.late_mask:
+        check_mutations("late_mask_head.qnt", "^lateMask.*Test$", LATE_MASK_FAULTS)
+    elif options.queue_evidence:
+        check_mutations("queue_evidence.qnt", "^evidence.*Test$", QUEUE_EVIDENCE_FAULTS)
+    elif options.cohort_planning:
+        check_mutations("cohort_planning.qnt", "^planner.*Test$", PLANNER_FAULTS)
+    elif options.cohort_window:
+        check_mutations("cohort_window.qnt", "^window.*Test$", WINDOW_FAULTS)
+    elif options.lineage_cut:
+        check_mutations("lineage_prefix_cut.qnt", "^cut.*Test$", CUT_FAULTS)
+    elif options.lineage_packing:
+        check_mutations("lineage_attention.qnt", "^lineageCohortPriceTest$", PACKING_FAULTS)
+    elif options.ranked_prompt:
+        check_mutations("ranked_prompt.qnt", "^rank.*Test$", RANK_FAULTS)
+    elif options.actor_calendar:
+        check_mutations("actor_permit_calendar.qnt", "^calendar.*Test$", CALENDAR_FAULTS)
+    elif options.peer_prefix:
+        check_mutations("peer_prefix_retirement.qnt", "^prefix.*Test$", PEER_FAULTS)
+    elif options.selected_decode:
+        check_mutations("selected_decode.qnt", "^selected.*Test$", SELECTED_FAULTS)
+    else:
+        check_mutations()

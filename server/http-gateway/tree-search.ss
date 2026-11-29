@@ -14,7 +14,6 @@
 ;;;   - Reclaims all nested COW Radix-TTL sessions bottom-up (`live_cow_slabs == 0`).
 
 (import :std/sync/atomic
-        :std/sync/nursery
         :kontinuum-substrate/ffi
         "./http-json.ss"
         "./plan-repair.ss"
@@ -87,7 +86,7 @@
             (wait-level (fx+ tries 1)))))
       sessions-by-depth)))
 
-(def (execute-tree-search! (st : server-state) (body : :t))
+(def (execute-tree-search! (st : server-state) (body : :t) (on-round #f))
   (using (s st :- server-state)
     (let* ((t0 (now-s))
            (msgs (json-get body "messages"))
@@ -155,7 +154,7 @@
                    ;; Step A: Pin each surviving frontier node into its own child COW session,
                    ;; inheriting ancestor slabs from `parent-sid` in O(1)!
                    (pinned-frontier
-                    (parallel-map
+                    (tree-parallel-map
                       (lambda (fnode)
                         (let* ((fid (car fnode))
                                (fprompt (cadr fnode))
@@ -233,7 +232,7 @@
                   cand-specs)
                 ;; Step C: Fan-out await concurrently via `:std/sync/nursery` `parallel-map`
                 (let* ((cand-results
-                        (parallel-map
+                        (tree-parallel-map
                           (lambda (c)
                             (let* ((idx (car c))
                                    (node-id (list-ref c 1))
@@ -329,22 +328,24 @@
                   (set! total-branch-hits (fx+ total-branch-hits r-branch-hits))
                   (set! total-cow-cached (fx+ total-cow-cached (fx+ pin-cached r-branch-cached)))
                   (set! total-tokens-saved (fx+ total-tokens-saved r-saved))
-                  (set! round-summaries
-                        (cons (hash ("depth" depth)
-                                    ("frontier_in" (length frontier))
-                                    ("candidates_expanded" n-cands)
-                                    ("accepted" r-accepted)
-                                    ("beam_kept" r-kept)
-                                    ("pruned" r-pruned)
-                                    ("cancelled_early" r-cancelled)
-                                    ("subtrees_avoided" avoided)
-                                    ("pin_radix_hits" pin-hits)
-                                    ("pin_cow_cached_tokens" pin-cached)
-                                    ("branch_radix_hits" r-branch-hits)
-                                    ("branch_cow_cached_tokens" r-branch-cached)
-                                    ("tokens_saved_by_pruning" r-saved)
-                                    ("branches" branch-objs))
-                              round-summaries))
+                  (let ((round-obj
+                         (hash ("depth" depth)
+                               ("frontier_in" (length frontier))
+                               ("candidates_expanded" n-cands)
+                               ("accepted" r-accepted)
+                               ("beam_kept" r-kept)
+                               ("pruned" r-pruned)
+                               ("cancelled_early" r-cancelled)
+                               ("subtrees_avoided" avoided)
+                               ("pin_radix_hits" pin-hits)
+                               ("pin_cow_cached_tokens" pin-cached)
+                               ("branch_radix_hits" r-branch-hits)
+                               ("branch_cow_cached_tokens" r-branch-cached)
+                               ("tokens_saved_by_pruning" r-saved)
+                               ("branches" branch-objs))))
+                    (set! round-summaries (cons round-obj round-summaries))
+                    (when (procedure? on-round)
+                      (on-round round-obj)))
                   (when (and (null? next-rounds) (pair? survivors))
                     (set! best-leaf (car survivors)))
                   (let ((next-frontier

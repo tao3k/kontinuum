@@ -159,7 +159,7 @@ bench-aot: build
 [private]
 build-smp-substrate: build-native-substrate
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    cd "{{ justfile_directory() }}/csrc" && GERBIL_HOME="$(cd "{{ smp_gerbil_bin }}/.." && pwd -P)" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
@@ -393,6 +393,8 @@ verify-quint: verify-execution-checkpoint
     quint test --backend=typescript --match '^(mixedChunkOrders|physicalIsolation|compactReturn)Test$' dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/mixed_result.qnt
     quint test --backend=typescript --match '^(compactStream|returnCredit|independentOwners)Test$' dev/proofs/quint/async-metal-pipeline/mixed_result.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/fifo_head_observation.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --fifo-head
     quint typecheck dev/proofs/quint/async-metal-pipeline/flash_row_packing.qnt
     quint test --backend=typescript --match '^(splitOrder|stageCounts|compactScratch)Test$' dev/proofs/quint/async-metal-pipeline/flash_row_packing.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/host_device_overlap.qnt
@@ -416,7 +418,9 @@ verify-quint: verify-execution-checkpoint
     quint typecheck dev/proofs/quint/async-metal-pipeline/terminal_post.qnt
     quint test --backend=typescript --match '^post.*Test$' dev/proofs/quint/async-metal-pipeline/terminal_post.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/speculative_tree_budget.qnt
-    quint test --backend=typescript --match '^tree.*Test$' dev/proofs/quint/async-metal-pipeline/speculative_tree_budget.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --tree-cuts
+    quint typecheck dev/proofs/quint/async-metal-pipeline/tree_mask_service.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --tree-masks
     quint typecheck dev/proofs/quint/async-metal-pipeline/speculative_tree_pages.qnt
     quint test --backend=typescript --match '^page.*Test$' dev/proofs/quint/async-metal-pipeline/speculative_tree_pages.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/speculative_winner_page.qnt
@@ -474,6 +478,14 @@ verify-quint: verify-execution-checkpoint
     python3 dev/proofs/quint/check_shared_syntax_mutations.py --queue-evidence
     quint typecheck dev/proofs/quint/async-metal-pipeline/late_mask_head.qnt
     python3 dev/proofs/quint/check_shared_syntax_mutations.py --late-mask
+    quint typecheck dev/proofs/quint/async-metal-pipeline/terminal_family.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --terminal-family
+    quint typecheck dev/proofs/quint/async-metal-pipeline/ranked_receipt.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --ranked-receipt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/ranked_receipt_service.qnt
+    quint test --backend=typescript --match '^ranked(PeerPressure|PhysicalWords)Test$' dev/proofs/quint/async-metal-pipeline/ranked_receipt_service.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/guarded_head_cells.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --guarded-cells
     quint typecheck dev/proofs/quint/async-metal-pipeline/gerbil_actor_wave.qnt
     quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/gerbil_actor_wave.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/continuous_decode.qnt
@@ -526,7 +538,10 @@ verify-lean-poo-engine lean_poo_dir:
     lake env lean --root="$sources" -o "$artifacts/DenseMaskHandoff.olean" "$sources/DenseMaskHandoff.lean"
     lake env lean --root="$sources" -o "$artifacts/DirectMaskReservation.olean" "$sources/DirectMaskReservation.lean"
     lake env lean --root="$sources" -o "$artifacts/MaskWorkerCrew.olean" "$sources/MaskWorkerCrew.lean"
+    lake env lean --root="$sources" -o "$artifacts/TreeMaskPlan.olean" "$sources/TreeMaskPlan.lean"
+    lake env lean "$sources/TreeMaskService.lean"
     lake env lean --root="$sources" -o "$artifacts/StructuredStreamRenewal.olean" "$sources/StructuredStreamRenewal.lean"
+    lake env lean "$sources/FifoHeadObservation.lean"
     lake env lean --root="$sources" -o "$artifacts/EngineRefinement.olean" "$sources/EngineRefinement.lean"
     lake env lean "$sources/NativePlanHandoff.lean"
     lake env lean --root="$sources" -o "$artifacts/HybridCheckpoint.olean" "$sources/HybridCheckpoint.lean"
@@ -545,6 +560,9 @@ verify-lean-poo-engine lean_poo_dir:
     done
     lake env lean "$sources/QuantizedWeightView.lean"
     lake env lean --root="$sources" -o "$artifacts/GreedyScoreReturn.olean" "$sources/GreedyScoreReturn.lean"
+    lake env lean "$sources/TerminalFamily.lean"
+    lake env lean --root="$sources" -o "$artifacts/RankedHeadReceipt.olean" "$sources/RankedHeadReceipt.lean"
+    lake env lean "$sources/GuardedHeadCells.lean"
     lake env lean --root="$sources" -o "$artifacts/ProducerSlice.olean" "$sources/ProducerSlice.lean"
     lake env lean --root="$sources" -o "$artifacts/HiddenScratch.olean" "$sources/HiddenScratch.lean"
     lake env lean "$sources/EncodedProjection.lean"
@@ -579,6 +597,7 @@ verify-speculative-return step_c_dir:
     LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}" lean "{{justfile_directory()}}/dev/proofs/lean/SpeculativeReturn.lean"
     sources="{{justfile_directory()}}/dev/proofs/lean"
     export LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}"
+    lean --root="$sources" -o "$artifacts/TreeMaskPlan.olean" "$sources/TreeMaskPlan.lean"
     lean --root="$sources" -o "$artifacts/SpeculativeTreeBudget.olean" "$sources/SpeculativeTreeBudget.lean"
     lean --root="$sources" -o "$artifacts/SpeculativeTreePages.olean" "$sources/SpeculativeTreePages.lean"
     lean --root="$sources" -o "$artifacts/SpeculativeWinnerPage.olean" "$sources/SpeculativeWinnerPage.lean"
@@ -603,6 +622,8 @@ verify-gambit-actor-handoff gambit_smp_dir:
       lean4/Srfi226BarrierFullExtentAndOneshotPrecheckRefinement
       lean4/NurseryCasCloseContinuableFinallyAndParkerSeqRefinement
       lean4/ModalCapabilityRegionAndLifoResumeRefinement
+      lean4/ParallelEffectsAndDynamicThreadsRefinement
+      lean4/ScopeMatchedTailElisionAndFiberCtxRefinement
     )
     for source in "${sources[@]}"; do
       lean --root="$models/${source%/*}" -o "$artifacts/${source##*/}.olean" "$models/$source.lean"

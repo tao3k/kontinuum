@@ -24,7 +24,8 @@
         await-gen-req!
         submit-req-and-await!
         wake-scheduler!
-        release-session-now!)
+        release-session-now!
+        tree-parallel-map)
 
 (def %eff-serve-rollback (make-effect 'kont-serve-rollback))
 
@@ -146,6 +147,39 @@
     (condition-variable-signal! s.q-cv)
     (mutex-unlock! s.q-mutex)))
 
+(def (find-cross-tenant-session (st : server-state) (pvec : :vector) (now : :integer))
+  (using (s st :- server-state)
+    (let ((best-ps #f)
+          (best-len 0))
+      (hash-for-each
+        (lambda (_sid (ps :- pinned-session))
+          (when (and (< now ps.expire-ms)
+                     (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))
+            (let ((slen (shared-prefix-len ps.pvec pvec)))
+              (when (and (fx>= slen s.tokens-per-block) (fx> slen best-len))
+                (set! best-len slen)
+                (set! best-ps ps)))))
+        s.session-seqs)
+      (values best-ps best-len))))
+
+(def (in-flight-pin-leader? (active : :list) (session-seqs :~ hash-table?) (r : gen-req))
+  => :boolean
+  (using (rr r :- gen-req)
+    (if (and rr.session-id
+             (not (hash-get session-seqs rr.session-id))
+             (fx>= rr.plen 32))
+      (let lp ((xs active))
+        (if (null? xs)
+          #f
+          (using (o (car xs) :- gen-req)
+            (if (and o.session-id
+                     (not (hash-get session-seqs o.session-id))
+                     (= o.phash rr.phash)
+                     (fx< o.prefill-pos o.plen))
+              #t
+              (lp (cdr xs))))))
+      #f)))
+
 (def (admit-req! (st : server-state) (req : gen-req))
   => :void
   (using ((s st :- server-state)
@@ -155,38 +189,43 @@
                                       s.tokens-per-block)
                           2))
            (now (now-ms))
-           (reused (or (and r.session-id (hash-get s.session-seqs r.session-id))
-                       (and r.parent-session-id (hash-get s.session-seqs r.parent-session-id)))))
+           (direct-reused
+            (or (and r.session-id (hash-get s.session-seqs r.session-id))
+                (and r.parent-session-id (hash-get s.session-seqs r.parent-session-id)))))
       (when (and r.ban-substr (fx> (string-length r.ban-substr) 0))
         (let ((bs (c-kont-bitset-create V)))
           (c-kont-bitset-set-all bs)
           (c-kont-tok-filter-bitset-ban-substr s.tok bs r.ban-substr)
           (set! r.bitset bs)
           (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
-      (let* ((shared-len
-              (if reused
-                (using (ps reused :- pinned-session)
-                  (if (and (< now ps.expire-ms)
-                           (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))
-                    (shared-prefix-len ps.pvec r.pvec)
-                    0))
-                0))
-             ;; BPE-boundary-resilient partial-prefix COW reuse: even if a suffix merges
-             ;; with the final token of `ps.pvec` (e.g. `\n` + `\n` -> `\n\n`), reuse all
-             ;; `shared-len` matching COW tokens; Pass 1 `kont_seq_ensure_writable_block`
-             ;; COW-isolates only the rewritten tail block while preserving 0-ULP parity.
-             (start-pos (fxmin shared-len (fxmax 0 (fx- r.plen 1)))))
-        (if (and reused (fx> start-pos 0))
-          (using (ps reused :- pinned-session)
-            (set! r.ttl-hit? #t)
-            (set! r.ttl-cached start-pos)
-            (set! r.seq (c-kont-seq-fork ps.seq))
-            (set! r.prefill-pos start-pos)
-            (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed)))
-          (begin
-            (set! r.seq (c-kont-seq-create s.arena max-blks))
-            (set! r.prefill-pos 0)))
-        (bind-contract-watch-facts! s r)))))
+      (let-values (((reused shared-len cross-tenant?)
+                    (if direct-reused
+                      (using (ps direct-reused :- pinned-session)
+                        (if (and (< now ps.expire-ms)
+                                 (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))
+                          (values direct-reused (shared-prefix-len ps.pvec r.pvec) #f)
+                          (let-values (((ct-ps ct-len) (find-cross-tenant-session s r.pvec now)))
+                            (values ct-ps ct-len (if ct-ps #t #f)))))
+                      (let-values (((ct-ps ct-len) (find-cross-tenant-session s r.pvec now)))
+                        (values ct-ps ct-len (if ct-ps #t #f))))))
+        ;; BPE-boundary-resilient partial-prefix COW reuse (both direct & cross-tenant):
+        ;; even if a suffix merges with the final token of `ps.pvec`, reuse all
+        ;; `shared-len` matching COW tokens; Pass 1 `kont_seq_ensure_writable_block`
+        ;; COW-isolates only the rewritten tail block while preserving 0-ULP parity.
+        (let ((start-pos (fxmin shared-len (fxmax 0 (fx- r.plen 1)))))
+          (if (and reused (fx> start-pos 0))
+            (using (ps reused :- pinned-session)
+              (set! r.ttl-hit? #t)
+              (set! r.ttl-cached start-pos)
+              (set! r.seq (c-kont-seq-fork ps.seq))
+              (set! r.prefill-pos start-pos)
+              (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+              (when cross-tenant?
+                (atomic-fxbox-fetch-add! s.cross-tenant-hits 1 (memory-order relaxed))))
+            (begin
+              (set! r.seq (c-kont-seq-create s.arena max-blks))
+              (set! r.prefill-pos 0)))
+          (bind-contract-watch-facts! s r))))))
 
 (def (maybe-pin-radix-ttl! (st : server-state) (req : gen-req))
   => :void
@@ -374,6 +413,9 @@
                  ((fx>= r.plen s.max-seq-len)
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                   (finish-req! s r 'oom))
+                 ((in-flight-pin-leader? active s.session-seqs r)
+                  (atomic-fxbox-fetch-add! s.single-flight-defers 1 (memory-order relaxed))
+                  (set! still-pending (append still-pending (list r))))
                  ((fx< (length active) s.max-batch)
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                   (admit-req! s r)
@@ -517,7 +559,11 @@
               (stage-decode! ready))
 
             (when pf-ticket
-              (let ((ran-pf (c-kont-metal-batch-await s.mctx pf-ticket s.bctx-pf)))
+              (let* ((t-pf0 (now-s))
+                     (ran-pf (c-kont-metal-batch-await s.mctx pf-ticket s.bctx-pf))
+                     (pf-us (inexact->exact (round (* (- (now-s) t-pf0) 1000000.0)))))
+                (atomic-fxbox-fetch-add! s.prefill-waves 1 (memory-order relaxed))
+                (atomic-fxbox-fetch-add! s.prefill-us (fxmax 0 pf-us) (memory-order relaxed))
                 (if (fx= ran-pf pf-total)
                   (for-each
                     (lambda (item)
@@ -547,9 +593,16 @@
                   (stage-decode! newly-ready))))
 
             (when (or dec-ticket dec-submit-failed?)
-              (let ((ran (if dec-ticket
-                           (c-kont-metal-batch-await s.mctx dec-ticket s.bctx)
-                           0)))
+              (let* ((t-dec0 (now-s))
+                     (ran (if dec-ticket
+                            (c-kont-metal-batch-await s.mctx dec-ticket s.bctx)
+                            0))
+                     (dec-us (if dec-ticket
+                               (inexact->exact (round (* (- (now-s) t-dec0) 1000000.0)))
+                               0)))
+                (when dec-ticket
+                  (atomic-fxbox-fetch-add! s.decode-waves 1 (memory-order relaxed))
+                  (atomic-fxbox-fetch-add! s.decode-us (fxmax 0 dec-us) (memory-order relaxed)))
                 (if (not (fx= ran wlen))
                   (for-each
                     (lambda (pair)
@@ -730,3 +783,23 @@
                                    parent-session-id)))
     (enqueue-request! st req)
     (await-gen-req! req)))
+
+;;; Structured zero-orphan parallel map on unified Gerbil threads.
+;;; Avoids upstream `:std/sync/nursery` `%tgroup-detach-from-parent!` sentinel
+;;; crash (`gambit-SMP` Section 72) while preserving deterministic cleanup on error.
+(def (tree-parallel-map (fn : :procedure) (xs : :list))
+  => :list
+  (cond
+   ((null? xs) '())
+   ((null? (cdr xs)) (list (fn (car xs))))
+   (else
+    (let ((threads (map (lambda (x) (spawn (lambda () (fn x)))) xs)))
+      (with-catch
+        (lambda (e)
+          (for-each (lambda (t)
+                      (with-catch (lambda (_) (void))
+                                  (lambda () (thread-terminate! t))))
+                    threads)
+          (raise e))
+        (lambda ()
+          (map thread-join! threads)))))))

@@ -24,6 +24,35 @@ package ToolPrefillDecode {
     private import ClauseResumption::CanAdoptAfterResume;
     private import Kontinuum::kontinuumEngine;
 
+    calc def AdmitHeadObservation {
+        doc /* A occupies the older slot, B the younger. Each original command has a certified terminal/visibility bound and private result custody. The timer books at most one native observation on a fence turn within the eight-permit service reservation. */
+        in olderDeviceFree : Integer; in aSubmit : Integer; in bSubmit : Integer;
+        in aGpu : Integer; in aVisibility : Integer; in bGpu : Integer; in bVisibility : Integer;
+        in start : Integer; in lastB : Integer; in oneProbeFits : Boolean; in qualifiedVisibility : Boolean;
+        return : Boolean;
+        attribute aDone : Integer = (if olderDeviceFree > aSubmit ? olderDeviceFree else aSubmit)+aGpu;
+        attribute bDone : Integer = (if aDone > bSubmit ? aDone else bSubmit)+bGpu;
+        olderDeviceFree >= 0 and aSubmit >= 0 and bSubmit >= aSubmit and aGpu >= 0 and bGpu >= 0 and
+            aVisibility >= 0 and bVisibility >= 0 and oneProbeFits and qualifiedVisibility and
+            TwoRetirementsFit(start,lastB,aDone+aVisibility,bDone+bVisibility,4,8)
+    }
+    calc def HeadObservationBoundary {
+        return : Boolean;
+        item a : MetalSubmissionKey { attribute :>> queueInstance=7; attribute :>> slotId=0; attribute :>> submitEpoch=1; }
+        item reused : MetalSubmissionKey { attribute :>> queueInstance=7; attribute :>> slotId=0; attribute :>> submitEpoch=3; }
+        attribute ok : MetalRetirement::CommandObservation = MetalRetirement::CommandObservation::succeeded;
+        attribute bad : MetalRetirement::CommandObservation = MetalRetirement::CommandObservation::failed;
+        MetalRetirement::ObserveOriginalHead(a,a,101,101,true,ok,true) == MetalRetirement::HeadEvidence::hasResult and
+            MetalRetirement::ObserveOriginalHead(a,a,101,101,true,ok,false) == MetalRetirement::HeadEvidence::pending and
+            MetalRetirement::ObserveOriginalHead(a,a,101,101,true,bad,false) == MetalRetirement::HeadEvidence::hasFailure and
+            MetalRetirement::ObserveOriginalHead(reused,a,103,101,true,ok,true) == MetalRetirement::HeadEvidence::pending and
+            AdmitHeadObservation(0,0,3,6,2,8,1,2,3,true,true) and
+            not AdmitHeadObservation(0,0,3,6,2,8,1,3,3,true,true) and
+            not AdmitHeadObservation(0,0,3,6,15,8,1,2,3,true,true) and
+            not AdmitHeadObservation(0,0,3,6,2,8,15,2,3,true,true) and
+            not AdmitHeadObservation(0,0,3,6,2,8,1,2,3,false,true)
+    }
+
     action def DecideToolBatch {
         in item selection : MixedSelection;
         in aFamilyId : Integer;

@@ -3,6 +3,27 @@
 
 package InferenceRegion {
     private import ScalarValues::*;
+    item def PeerCutUses {
+        doc /* Resource IDs are normalized alias classes at one bound plan and invocation. The peer dependency closure includes state, terminal status, grammar, sampling and the effect sink. Child effects include writes, revocation and failure propagation. Shared immutable reads may appear in both stages. */
+        attribute complete : Boolean; attribute peerDependsOn : Integer[0..*];
+        attribute childMayChange : Integer[0..*]; attribute jointCommit : Boolean;
+    }
+    item def SelectedChildUse {
+        doc /* SSA values at the exact decode occurrence. The selected original ID feeds both the next embedding and the immutable descriptor lookup. The first body's updated state feeds the second. A required intermediate host observation ends this region. */
+        attribute firstId : Integer; attribute embeddingId : Integer; attribute lookupId : Integer;
+        attribute firstStateOut : Integer; attribute childStateIn : Integer;
+        attribute closedUses : Boolean; attribute rootOp : Integer; attribute childOp : Integer;
+        attribute hostTurnsAfter : Integer[0..*];
+    }
+    calc def CanCrossDecodeInterval {
+        in rootOp : Integer; in childOp : Integer; in hostTurnsAfter : Integer[0..*]; return : Boolean;
+        rootOp >= 0 and rootOp < childOp and hostTurnsAfter->ControlFunctions::forAll { in op : Integer; op < rootOp or op >= childOp }
+    }
+    calc def SelectedChildOperands {
+        in item ports : SelectedChildUse; return : Boolean;
+        ports.closedUses and CanCrossDecodeInterval(ports.rootOp,ports.childOp,ports.hostTurnsAfter) and ports.firstId == ports.embeddingId and
+            ports.firstId == ports.lookupId and ports.firstStateOut == ports.childStateIn
+    }
     item def RecurrentUpdateUse {
         doc /* Normalized use at one persistent update. driverOperand identifies the complete ordered operand tuple at its SSA definition. codecId fixes its exact numerical representation. */
         attribute graphRev : Integer; attribute updateNode : Integer; attribute driverOperand : Integer;

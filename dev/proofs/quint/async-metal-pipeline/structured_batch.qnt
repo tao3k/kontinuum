@@ -35,7 +35,7 @@ module structured_batch {
                outbox: List[Piece], lastWrite: List[Piece], ctx: R::Context, mask: List[R::Mask], origin: List[R::Origin],
                scoreFault: List[(R::Origin,ScoreFault)] }
   type ReplaySlice = { wait:R::Key, seal:R::Key, lease:int, first:int, pending:int, ids:List[int] }
-  type CommandWork = Ordinary | ReplayFlight(ReplaySlice) | ReplayFence((ReplaySlice,bool))
+  type CommandWork = Ordinary | ReplayFlight(ReplaySlice) | ReplayFence((ReplaySlice,bool)) | FeedbackChild((int,int,int))
   type Command = { instance: int, epoch: int, slot: int, entry: List[H::Entry], packed: List[R::Mask], outputs: List[int],
                    prefill: bool, signaled: bool, producer:List[H::ProducerJob], scratch:List[X::Access], work:CommandWork }
   type S = { instance: int, activePlan: R::Context, catalog: H::Catalog, rows: int -> Row, fifo: List[Command], nextEpoch: int, bell: int }
@@ -284,7 +284,9 @@ module structured_batch {
     s.fifo.indices().forall(i => {
       val c = s.fifo[i]
       if (c.work != Ordinary) c.entry == [] and c.packed == [] and c.outputs == [] and not(c.prefill) and
-        (match c.work { | ReplayFlight(_) => not(c.signaled) | ReplayFence(_) => c.signaled | Ordinary => false })
+        (match c.work { | ReplayFlight(_) => not(c.signaled) | ReplayFence(_) => c.signaled
+          | FeedbackChild(parent) => c.instance==parent._1 and c.slot!=parent._2 and c.epoch==parent._3+1
+          | Ordinary => false })
       else if (c.prefill) c.entry == [] else c.entry.length() == 1 and H::covers(c.entry.head(),c.packed)
     }),
     s.fifo.length() < 2 or (s.fifo[0].epoch+1 == s.fifo[1].epoch and s.fifo[0].slot != s.fifo[1].slot),

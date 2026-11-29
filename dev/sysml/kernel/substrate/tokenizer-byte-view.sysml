@@ -22,6 +22,32 @@ package TokenizerByteView {
         item origin : PromptEncodeJob;
         attribute ids : Integer[1..*] ordered nonunique;
     }
+    item def MergeRank {
+        attribute priority : Integer; attribute leftId : Integer; attribute rightId : Integer;
+        attribute outputId : Integer;
+    }
+    calc def CanResumePlainChunk {
+        doc /* The plugin owns the immutable cut. Check exact loaded rank and byte-ID maps, input policy and offset-zero normalized bytes of this independently segmented ordinary unit. Frozen emitted IDs and one pending-left flag per rank travel together. Only the real end of the unit flushes those flags. Interned identities resolve exact immutable contents. */
+        in qualifiedRanks : Boolean; in exactImageAndPolicy : Boolean; in canonicalPlainUnit : Boolean;
+        in samePrefixBytes : Boolean; in cutFromProducer : Boolean; in rankCount : Integer; in flags : Integer;
+        return : Boolean;
+        qualifiedRanks and exactImageAndPolicy and canonicalPlainUnit and samePrefixBytes and
+            cutFromProducer and rankCount >= 0 and flags == rankCount
+    }
+    private calc def SameCarryFrom {
+        in a : Boolean[0..*] ordered nonunique; in b : Boolean[0..*] ordered nonunique;
+        in i : Integer; return : Boolean;
+        if i > a->SequenceFunctions::size() ? true
+        else if a#(i) != b#(i) ? false else SameCarryFrom(a,b,i+1)
+    }
+    calc def CanRestartNativeMerge {
+        doc /* The family producer tests a bounded number of suffixes of the normalized source at load-matched rank semantics. Store a certified seed once. The branch can then call the ordinary native merge on seed plus suffix and prepend just the settled IDs. */
+        in qualifiedCut : Boolean; in seedEmitted : Integer;
+        in stemCarry : Boolean[0..*] ordered nonunique; in seedCarry : Boolean[0..*] ordered nonunique;
+        return : Boolean;
+        if not qualifiedCut or seedEmitted != 0 or stemCarry->SequenceFunctions::size() != seedCarry->SequenceFunctions::size()
+            ? false else SameCarryFrom(stemCarry,seedCarry,1)
+    }
     calc def CompletePromptVector {
         doc /* Provider qualification covers every admitted input at this binding. A completed vector includes the declared seed for any admitted empty result. A short buffer, error or unsupported input cannot attest completeness. */
         in canonicalProvider : Boolean; in complete : Boolean; in exclusiveThroughFreeze : Boolean;

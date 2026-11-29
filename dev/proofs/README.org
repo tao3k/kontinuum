@@ -680,6 +680,31 @@ byte dependencies, final masks, subscription or slot identity, join, scanning,
 row choice, positive-list order, producer faults and deadline admission.
 [[file:../architecture/structured-batch-service.org::*Sharing parser work between actor waits][Bids, coverage and service assumptions]]
 
+The [[file:lean/SelectedDecode.lean][selected-child refinement]] imports the shared parser proof in the LeanPoo
+engine gate. =python3 dev/proofs/quint/check_shared_syntax_mutations.py --selected-decode=
+exercises the [[file:quint/async-metal-pipeline/selected_decode.qnt][paged and serial layouts, terminal cuts and peer budget]]
+and checks the assertions against individually corrupted models.
+[[file:../architecture/structured-batch-service.org::*Feeding the winning ID into a second device phase][Model costs and native boundary]]
+
+The [[file:lean/PeerPrefixRetirement.lean][peer retirement laws]] prove the longest safe observable prefix,
+the effect-footprint criterion, minimum operand protection and the timing
+crossover. Run =python3 dev/proofs/quint/check_shared_syntax_mutations.py --peer-prefix=
+for the [[file:quint/async-metal-pipeline/peer_prefix_retirement.qnt][double-fence adversaries and a two-cut serial oracle]] and individual
+fault injections. The [[file:../sysml/clause/structured-batch.sysml::calc def PeerPrefixBoundary][composed SysML example]] checks admission under both
+timing profiles. [[file:../architecture/structured-batch-service.org::*Retiring an independent peer before the selected child][Physical comparison and provider obligations]]
+
+#+begin_src sh
+sysml -strict -no-record-cache -validate -calc 'StructuredServingBatch::PeerPrefixBoundary()' project.sysml dev/sysml
+#+end_src
+
+The [[file:lean/ActorPermitCalendar.lean][single-permit admission theorem]] covers both actor orders, valid start
+intervals and deliberate idle time. The [[file:quint/async-metal-pipeline/actor_permit_calendar.qnt][timed scheduling and row replay]]
+checks the table against an independent per-turn oracle and the two SSE
+cuts against the paged decoder. Run
+=python3 dev/proofs/quint/check_shared_syntax_mutations.py --actor-calendar=
+and evaluate =StructuredServingBatch::LastPermitBoundary()= with the same
+SysML command. [[file:../architecture/structured-batch-service.org::*Scheduling two actors on the last worker permit][Resource calendars and refusal cases]]
+
 The [[file:lean/MaskWorkerCrew.lean][row-scoped worker allocation]] proves a deadline for the smallest
 qualified crew including its caller and a post-retirement reviewer. The
 [[file:quint/async-metal-pipeline/mask_worker_crew.qnt][crew and writer scenarios]] check the same three ranges with one or two workers
@@ -726,6 +751,53 @@ the registry for arbitrary admitted weights and state laws. The engine Lean gate
 checks =admitted_prompt_observation=. The [[file:quint/async-metal-pipeline/prompt_admission.qnt][input traces]]
 run under =just verify-quint=. Evaluate =StructuredServingBatch::PromptAdmissionBoundary()=
 with =sysml -strict -no-record-cache -validate -calc 'StructuredServingBatch::PromptAdmissionBoundary()' project.sysml dev/sysml=.
+
+The same LeanPoo engine recipe checks [[file:lean/RankedPrompt.lean][rank-ordered BPE cuts and native suffix replay]],
+their prompt-admission bridge and [[file:lean/LineageAttention.lean::theorem family_price][two-group family staging]].
+Reproduce the adversarial comparisons without a model load:
+
+#+begin_src sh
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --lineage-packing
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --lineage-cut
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --cohort-window
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --cohort-planning
+python3 dev/proofs/quint/check_shared_syntax_mutations.py --ranked-prompt
+sysml -strict -no-record-cache -validate -calc 'LineageAttentionPilot::CohortPlanningBoundary()' -calc 'LineageAttentionPilot::CohortWindowBoundary()' -calc 'LineageAttentionPilot::AllRowPrefixBoundary()' -calc 'LineageAttentionPilot::ReadyFamilyPacking()' -calc 'StructuredServingBatch::RankedPromptBoundary()' project.sysml dev/sysml
+#+end_src
+
+The cohort check compares the two submitted layouts with eager B under the
+same physical queue occupancy. The Lean engine recipe checks interval
+subdivision, earlier dispatch, both routes and the next GPU booking.
+The worker-issued cutoff and bounded control visit use the same Lean
+recipe, which checks =issued_cut_exact= against the preceding admission theorem.
+The engine recipe also checks =LateMask.retained_subset=, =loaded_residual=
+and =unknown_fifo= in [[file:lean/GreedyScoreReturn.lean][the signed selector]].
+Reproduce the late-mask actor traces and injected faults with
+=python3 dev/proofs/quint/check_shared_syntax_mutations.py --late-mask=
+and evaluate =StructuredServingBatch::LateMaskBoundary()= in SysML.
+The same engine recipe checks [[file:lean/TerminalFamily.lean][terminal cuts and first-miss replay]].
+Run =python3 dev/proofs/quint/check_shared_syntax_mutations.py --terminal-family=
+for the independent mask oracle, family service traces and mutation tests.
+Evaluate =StructuredServingBatch::TerminalFamilyBoundary()= and run
+=just verify-gambit-actor-handoff ../..= for the C63 worker to C62
+owner-capability and original wait handoff.
+The engine recipe also checks [[file:lean/RankedHeadReceipt.lean][ordered-subset return and capacity-gated peer service]].
+Run =python3 dev/proofs/quint/check_shared_syntax_mutations.py --ranked-receipt=
+and =quint test --backend=typescript --match '^ranked(PeerPressure|PhysicalWords)Test$' dev/proofs/quint/async-metal-pipeline/ranked_receipt_service.qnt=.
+Evaluate =StructuredServingBatch::RankedPeerBoundary()= in SysML.
+The [[file:lean/GuardedHeadCells.lean][two-group terminal guard proof]] connects parser acceptance,
+original physical reduction keys, a signed return word and the actor service budget.
+Run =python3 dev/proofs/quint/check_shared_syntax_mutations.py --guarded-cells=
+and evaluate =StructuredServingBatch::GuardPairBoundary()= for the matching
+grammar, slot, numerical and capacity adversaries.
+In the same recipe =pending_pair_indistinguishable= checks the limit of
+using two status bits and =queue_cut_safe= derives the range from an ordered
+chain of qualified physical predecessors. Exercise the strong eager comparison
+and inject five independent faults with
+=python3 dev/proofs/quint/check_shared_syntax_mutations.py --queue-evidence=.
+Evaluate =LineageAttentionPilot::QueueEvidenceBoundary()= in SysML.
+=just verify-gambit-actor-handoff ../..= checks the consumer against the
+supplier's C62 modal capability theorem.
 
 [[file:lean/DecodeFeedback.lean][Decode feedback]] extends the comparison to every finite
 greedy decode horizon. =from_prompt= compares each loaded model with its own

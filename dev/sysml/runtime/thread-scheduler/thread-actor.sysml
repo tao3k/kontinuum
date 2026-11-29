@@ -13,6 +13,12 @@ package ThreadActorWake {
         bind target = runnable;
     }
     enum def FiberQueue { enum localLifo; enum homeGlobal; }
+    calc def MayLatchPromptCut {
+        doc /* One shared nursery producer owns its generation through join. A subscriber may cancel independently. Publish to a pre-reserved family cell before attempting a bounded ready hint. The branch owner still authenticates its own live wait at adoption. */
+        in issued : Integer; in current : Integer; in scopeLive : Boolean; in cellEmpty : Boolean;
+        return : Boolean;
+        issued == current and scopeLive and cellEmpty
+    }
     calc def RouteGambitFiber {
         doc /* The parked fiber-k supplies its immutable home scheduler on both routes. External callbacks have no local carrier. */
         in hasCarrier : Boolean; in carrierScheduler : Integer; in homeScheduler : Integer;
@@ -31,6 +37,22 @@ package ThreadActorWake {
         in active : Integer; in requested : Integer; in exclusiveStorage : Boolean;
         return : Boolean;
         exclusiveStorage and active >= 0 and requested > 0 and active + requested <= 7
+    }
+    item def WorkerAppointment {
+        doc /* One nonpreemptible borrowed-worker task on a particular actor wait. The coalescer derives release and latest finish from the issued service offer. */
+        attribute releaseTurn : Integer; attribute cost : Integer; attribute latestFinish : Integer;
+    }
+    calc def HasSharedWorkerAndWriter {
+        doc /* Reserve one control permit, a bounded per-stream writer turn and a worker shared by the two actor chains. otherLeases includes older unjoined crews. A prior tokenizer appointment on the shared worker is charged in PlaceOneWorker. */
+        in otherLeases : Integer; in writerReserved : Boolean; return : Boolean;
+        otherLeases >= 0 and writerReserved and GrantStructuredWorkers(otherLeases+1,1,true)
+    }
+    calc def PlaceOneWorker {
+        doc /* Half-open intervals. The caller has one actual worker after charging the control permit and other live scopes. A prior tokenizer reservation occupies this worker from busyStart through busyEnd exclusive. Return -1 on refusal. */
+        in ready : Integer; in item job : WorkerAppointment; in busyStart : Integer; in busyEnd : Integer; return : Integer;
+        attribute start : Integer = if ready >= job.releaseTurn ? ready else job.releaseTurn;
+        attribute finish : Integer = if start+job.cost <= busyStart or start >= busyEnd ? start+job.cost else busyEnd+job.cost;
+        if ready < 0 or job.cost <= 0 or job.releaseTurn < 0 or busyStart < 0 or busyEnd <= busyStart or finish > job.latestFinish ? -1 else finish
     }
     item def SyntaxSubscription {
         doc /* An independently owned producer occupies (slot, epoch). Every attach allocates a new serial even if the same program wait reattaches to that producer. */
@@ -126,6 +148,19 @@ package ThreadActorWake {
         return : Integer;
         readyTurn + (gateIndex + rotation - readyTurn % rotation) % rotation
     }
+    calc def PreviousServiceTurn {
+        doc /* Invert an inclusive visit on a uniform clock. Completion has a one-turn tail and issue starts on the reserved turn. A negative result means no visit fits. */
+        in due : Integer; in phase : Integer; in rotation : Integer; in tail : Integer; return : Integer;
+        if rotation <= 0 or phase < 0 or phase >= rotation or tail < 0 or due < phase+tail ? -1
+        else due-tail-((due-tail-phase) % rotation)
+    }
+    calc def CanInspectCohortReceipt {
+        doc /* Reserve bounded owner work even if the pair fails its final check and the same turn commits B alone. The mandatory solo path already has a separate permit and entry. */
+        in limit : Integer; in prior : Integer; in lookup : Integer; in guardCost : Integer;
+        in pairChoice : Integer; in soloChoice : Integer; return : Boolean;
+        prior >= 0 and lookup >= 0 and guardCost >= 0 and pairChoice >= 0 and soloChoice >= 0 and
+        prior+lookup+guardCost+pairChoice <= limit and prior+lookup+guardCost+soloChoice <= limit
+    }
     calc def ControlTurnBudget {
         doc /* Nonnegative certified bounds. Include carrier dispatch and GC delay, bounded inspection of admitted work, and remaining inline work until yield. */
         in dispatchTime : Integer; in maxInspections : Integer; in perInspection : Integer; in body : Integer;
@@ -138,6 +173,20 @@ package ThreadActorWake {
         return : Boolean;
         VisitStructuredGate(controlTurn,6,true) and
             ((row == 0 and controlTurn % 16 == 6) or (row == 1 and controlTurn % 16 == 14))
+    }
+    calc def CanSpendOwnerTurn {
+        doc /* C62 live modal region on the logical tc executing this serialized actor. The caller separately matches the entire wait and timing receipt. Planner publication grants no branch capability. */
+        in liveRegion : Boolean; in ownerTc : Integer; in callerTc : Integer;
+        in currentLiveWait : Boolean; return : Boolean;
+        liveRegion and ownerTc == callerTc and currentLiveWait
+    }
+    calc def CanLandFamilyNotice {
+        doc /* A C63 parallel context may carry marks and tail handlers to a clean replay worker. Its prompt stack stays local. After notice delivery the landing actor checks its logical tc, complete current row/wait and own one-shot. */
+        in currentActor : Integer; in ownerActor : Integer; in callerTc : Integer; in ownerTc : Integer;
+        in authentic : Boolean; in currentRowWait : Boolean; in regionLive : Boolean; in oneShotLive : Boolean;
+        in cancelled : Boolean; return : Boolean;
+        CanSpendOwnerTurn(regionLive,ownerTc,callerTc,currentRowWait) and
+            MayClaimActorWait(currentActor,ownerActor,authentic,currentRowWait,oneShotLive,cancelled)
     }
     calc def NurseryRefillAllowed {
         doc /* Phase C49 Theorem 1 (NurseryCasCloseContinuableFinallyAndParkerSeqRefinement): non-zero refill CAS succeeds iff active > 0. Once active == 0 (teardown complete), refill is strictly absorbing and spawns zero orphans. */

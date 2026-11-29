@@ -198,7 +198,8 @@ private theorem leaf_valid (fits : width ≤ signBit) (allow : Nat → Bool) (w 
 def key (v : Nat) (allow : Nat → Bool) (w : Nat → Word) (t : Nat) :=
   encode w (leaf v allow w t)
 
-private theorem serial_fold (fits : width ≤ signBit) (allow : Nat → Bool) (w : Nat → Word) (ids : List Nat) :
+/-- The local reduction key represents the source selector on this group. -/
+theorem reduction_key (fits : width ≤ signBit) (allow : Nat → Bool) (w : Nat → Word) (ids : List Nat) :
     Valid w (serial width allow w ids) ∧ encode w (serial width allow w ids) =
       maximum (ids.map (key width allow w)) := by
   induction ids with
@@ -246,9 +247,21 @@ private theorem flattened (f : Nat → Nat) (ps : List (List Nat)) :
 theorem packed (fits : width ≤ signBit) (allow : Nat → Bool) (w : Nat → Word)
     (ids : List Nat) (parts : List (List Nat)) (cover : parts.flatten.Perm ids) :
     unpack (lanes width allow w parts) = serial width allow w ids := by
-  obtain ⟨valid,eq⟩ := serial_fold fits allow w ids
+  obtain ⟨valid,eq⟩ := reduction_key fits allow w ids
   unfold lanes
   rw [flattened, reorder (cover.map _), ← eq, roundtrip w _ valid]
+
+/-- A separately retained checked result for each whole class can be joined
+    while both local reduction keys are live. -/
+theorem serial_append (fits : width ≤ 2147483648) (allow : Nat → Bool) (w : Nat → Word)
+    (xs ys : List Nat) : serial width allow w (xs ++ ys) =
+      choose w (serial width allow w xs) (serial width allow w ys) := by
+  obtain ⟨xl,x⟩ := reduction_key fits allow w xs
+  obtain ⟨yl,y⟩ := reduction_key fits allow w ys
+  obtain ⟨whole,joined⟩ := reduction_key fits allow w (xs ++ ys)
+  rw [List.map_append,max_append,← x,← y,← combine_key _ _ _ xl yl] at joined
+  exact (roundtrip _ _ whole).symm.trans ((congrArg unpack joined).trans
+    (roundtrip _ _ (valid_choose _ _ _ xl yl)))
 
 private theorem mask_filter (width : Nat) (w : Nat → Word) (allow : Nat → Bool) (ids : List Nat) :
     maximum ((ids.filter allow).map (key width (fun _ => true) w)) =
@@ -278,7 +291,7 @@ theorem from_projection {h} (p : MaskedHead.Profile h) (r : MaskedHead.Row h)
     · simp [key,leaf,inside,same,regular,encode]
   unfold lanes
   rw [flattened, reorder ((cover.trans loaded.exactIds).map _),cells,mask_filter]
-  obtain ⟨valid,eq⟩ := serial_fold fits (MaskedHead.eligible p r) (MaskedHead.logicalWord p r) (List.range p.rows)
+  obtain ⟨valid,eq⟩ := reduction_key fits (MaskedHead.eligible p r) (MaskedHead.logicalWord p r) (List.range p.rows)
   rw [← eq,roundtrip _ _ valid]
 
 def wire : Result → Int
@@ -325,7 +338,7 @@ def Issued.word (q : Issued K) :=
 theorem original_row (table : List (Issued K)) (atRow : table[i]? = some q) :
     retain (table.map Issued.owner) (table.map Issued.word) i = some (q.owner,q.reference) := by
   have same : q.word = wire q.reference := congrArg wire (from_projection q.profile q.row q.legal q.loaded q.fits q.groups q.cover)
-  have valid := (serial_fold q.fits (MaskedHead.eligible q.profile q.row) (MaskedHead.logicalWord q.profile q.row)
+  have valid := (reduction_key q.fits (MaskedHead.eligible q.profile q.row) (MaskedHead.logicalWord q.profile q.row)
     (List.range q.profile.rows)).1
   simp [retain,guard,List.getElem?_map,atRow,same,wire_exact q.reference valid]
 
@@ -549,7 +562,7 @@ theorem cohort_return {h} (p : MaskedHead.Profile h) (producer : MaskedHead.Row 
     row_refines p producer c legal (loaded c mem) (operands_of_stamp p resolve stamp _ _ source (clients c mem))
       fits _ (fun t ht => (exactIds t).2 ⟨c,mem,ht⟩) _ (partition c mem)
   have vector : results = some (rows.map (fun c => wire (reference c))) := returned_words _ _ _ each
-  have valid := (serial_fold fits (MaskedHead.eligible p r) (MaskedHead.logicalWord p r) (List.range p.rows)).1
+  have valid := (reduction_key fits (MaskedHead.eligible p r) (MaskedHead.logicalWord p r) (List.range p.rows)).1
   rw [vector]
   simp [retain,guard,List.getElem?_map,placed,wire_exact (reference r) valid,reference]
 
@@ -558,4 +571,206 @@ theorem cohort_return {h} (p : MaskedHead.Profile h) (producer : MaskedHead.Row 
 #print axioms row_refines
 #print axioms projections_saved
 end SharedProjection
+
+namespace LateMask
+
+private theorem maximum_bounded (k : Nat → Nat) (ids : List Nat) (bound : Nat) :
+    maximum (ids.map k) ≤ bound ↔ ∀ t ∈ ids, k t ≤ bound := by
+  induction ids with
+  | nil => simp [maximum]
+  | cons t ts ih => simp [maximum,Nat.max_le,ih]
+
+/-- A previously returned ID covers only its own exact support. The new
+    mask supplies the extra candidates whose raw words must still be read. -/
+def extra (old fresh : List Nat) := fresh.filter (fun t => !old.contains t)
+
+theorem residual_exact (width : Nat) (fits : width ≤ signBit) (w : Nat → Word)
+    (old fresh : List Nat) (winner : Nat) (inside : winner < width)
+    (won : serial width (fun _ => true) w old = .token winner) (wanted : winner ∈ fresh) :
+    serial width (fun _ => true) w (winner :: extra old fresh) =
+      serial width (fun _ => true) w fresh := by
+  let k := key width (fun _ => true) w
+  obtain ⟨valid,source⟩ := reduction_key fits (fun _ => true) w old
+  rw [won] at valid source
+  have normal := valid.2
+  have top : maximum (old.map k) = k winner := by
+    simpa [k,key,leaf,inside,normal] using source.symm
+  have caps (n : Nat) : maximum ((winner :: extra old fresh).map k) ≤ n ↔
+      maximum (fresh.map k) ≤ n := by
+    rw [maximum_bounded,maximum_bounded]
+    constructor
+    · intro limited t member
+      by_cases prior : t ∈ old
+      · have upper := (maximum_bounded k old (k winner)).mp (Nat.le_of_eq top) t prior
+        exact Nat.le_trans upper (limited winner (by simp))
+      · exact limited t (by simp [extra,member,prior])
+    · intro limited t member
+      rcases List.mem_cons.mp member with rfl | rest
+      · exact limited _ wanted
+      · exact limited t (List.mem_filter.mp rest).1
+  have eq := Nat.le_antisymm ((caps _).mpr (Nat.le_refl _)) ((caps _).mp (Nat.le_refl _))
+  obtain ⟨vl,hl⟩ := reduction_key fits (fun _ => true) w (winner :: extra old fresh)
+  obtain ⟨vr,hr⟩ := reduction_key fits (fun _ => true) w fresh
+  exact (roundtrip w _ vl).symm.trans ((congrArg unpack (hl.trans (eq.trans hr.symm))).trans (roundtrip w _ vr))
+
+/-- The subset hit reads the original outcome alone. A fault or an
+    uncovered ID cannot authorize this token-only return. -/
+theorem subset_hit (fits : width ≤ signBit) (w : Nat → Word) (old fresh : List Nat)
+    (inside : winner < width) (won : serial width (fun _ => true) w old = .token winner)
+    (wanted : winner ∈ fresh) (subset : ∀ t ∈ fresh, t ∈ old) :
+    serial width (fun _ => true) w fresh = .token winner := by
+  have eq := residual_exact width fits w old fresh winner inside won wanted
+  have empty : extra old fresh = [] := by
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro x hx
+    have h := List.mem_filter.mp hx
+    simpa [subset x h.1] using h.2
+  have valid := (reduction_key fits (fun _ => true) w old).1
+  rw [won] at valid
+  rw [← eq,empty]
+  simp [serial,leaf,inside,valid.2,choose]
+
+private theorem candidates_refine {h} (p : MaskedHead.Profile h) (r : MaskedHead.Row h)
+    (legal : MaskedHead.legal p = true) (fits : p.rows ≤ signBit) (l : MaskedHead.Loaded p r) :
+    serial p.rows (fun _ => true) (MaskedHead.physicalWord p r) r.candidates =
+      serial p.rows (MaskedHead.eligible p r) (MaskedHead.logicalWord p r) (List.range p.rows) := by
+  have cover : [r.candidates].flatten.Perm r.candidates := by simp
+  exact (packed fits _ _ _ _ cover).symm.trans (from_projection p r legal l fits _ cover)
+
+private theorem same_prior {h} (p : MaskedHead.Profile h) (b a : MaskedHead.Row h)
+    (legal : MaskedHead.legal p = true) (fits : p.rows ≤ signBit)
+    (bs : MaskedHead.Loaded p b) (same : SharedProjection.SameOperands p b a) :
+    serial p.rows (fun _ => true) (MaskedHead.physicalWord p a) b.candidates =
+      serial p.rows (MaskedHead.eligible p b) (MaskedHead.logicalWord p b) (List.range p.rows) := by
+  have words : lanes p.rows (fun _ => true) (MaskedHead.physicalWord p a) [b.candidates] =
+      lanes p.rows (fun _ => true) (MaskedHead.physicalWord p b) [b.candidates] := by
+    unfold lanes
+    rw [flattened,flattened]
+    apply congrArg maximum
+    apply List.map_congr_left
+    intro t mem
+    have bt : t ∈ b.candidates := by simpa using mem
+    have inside := List.mem_range.mp (List.mem_filter.mp (bs.exactIds.mem_iff.mp bt)).1
+    by_cases clean : magnitude (MaskedHead.physicalWord p a t) ≤ infinity <;>
+      simp [key,leaf,inside,SharedProjection.original_score p b a same t inside,encode,clean]
+  have cov : [b.candidates].flatten.Perm b.candidates := by simp
+  exact (packed fits _ (MaskedHead.physicalWord p a) _ _ cov).symm.trans
+    ((congrArg unpack words).trans ((packed fits _ _ _ _ cov).trans (candidates_refine p b legal fits bs)))
+
+/-- A late client obtains a selection law; its actor and state receipt
+    still belong to its own cut. -/
+theorem loaded_residual {h} (p : MaskedHead.Profile h) (b a : MaskedHead.Row h)
+    (legal : MaskedHead.legal p = true) (fits : p.rows ≤ signBit)
+    (bs : MaskedHead.Loaded p b) (asrc : MaskedHead.Loaded p a)
+    (same : SharedProjection.SameOperands p b a) (winner : Nat)
+    (won : serial p.rows (MaskedHead.eligible p b) (MaskedHead.logicalWord p b) (List.range p.rows) = .token winner)
+    (wanted : winner ∈ a.candidates) :
+    serial p.rows (fun _ => true) (MaskedHead.physicalWord p a) (winner :: extra b.candidates a.candidates) =
+      serial p.rows (MaskedHead.eligible p a) (MaskedHead.logicalWord p a) (List.range p.rows) := by
+  have original := (same_prior p b a legal fits bs same).trans won
+  have inside := List.mem_range.mp (List.mem_filter.mp (asrc.exactIds.mem_iff.mp wanted)).1
+  exact (residual_exact _ fits _ _ _ _ inside original wanted).trans (candidates_refine p a legal fits asrc)
+
+/-- Start with the signed word copied for the original ordinal. A different
+    late wait with a narrower mask can select the same ID without scoring. -/
+theorem retained_subset (table : List (Issued K)) (q : Issued K) (placed : table[i]? = some q)
+    (receipt : retain (table.map Issued.owner) (table.map Issued.word) i = some (q.owner,.token winner))
+    (a : MaskedHead.Row q.hidden) (loaded : MaskedHead.Loaded q.profile a)
+    (same : SharedProjection.SameOperands q.profile q.row a)
+    (allowed : winner ∈ a.candidates) (subset : ∀ t ∈ a.candidates, t ∈ q.row.candidates) :
+    serial q.profile.rows (MaskedHead.eligible q.profile a) (MaskedHead.logicalWord q.profile a)
+      (List.range q.profile.rows) = .token winner := by
+  rw [original_row table placed] at receipt
+  have won : q.reference = .token winner := congrArg Prod.snd (Option.some.inj receipt)
+  have orig := (same_prior _ _ a q.legal q.fits q.loaded same).trans won
+  have inside := List.mem_range.mp (List.mem_filter.mp (loaded.exactIds.mem_iff.mp allowed)).1
+  exact (candidates_refine _ _ q.legal q.fits loaded).symm.trans (subset_hit q.fits _ _ _ inside orig allowed subset)
+
+/-- A successful checked reduction inspected the losing eligible scores too.
+    A singleton from that support needs no further projection. -/
+theorem known_singleton (w : Nat → Word) (old : List Nat)
+    (won : serial width (fun _ => true) w old = .token winner)
+    (seen : t ∈ old) (inside : t < width) :
+    serial width (fun _ => true) w [t] = .token t := by
+  have good : magnitude (w t) ≤ 2139095040 := by
+    apply Nat.le_of_not_gt
+    intro bad
+    have poison := (invalid_iff width (fun _ => true) w old).mpr ⟨t,seen,inside,rfl,bad⟩
+    rw [won] at poison
+    contradiction
+  simp [serial,leaf,inside,good,choose]
+
+theorem retained_singleton (table : List (Issued K)) (q : Issued K) (placed : table[i]? = some q)
+    (receipt : retain (table.map Issued.owner) (table.map Issued.word) i = some (q.owner,.token winner))
+    (a : MaskedHead.Row q.hidden) (loaded : MaskedHead.Loaded q.profile a)
+    (same : SharedProjection.SameOperands q.profile q.row a)
+    (only : a.candidates = [t]) (old : t ∈ q.row.candidates) :
+    serial q.profile.rows (MaskedHead.eligible q.profile a) (MaskedHead.logicalWord q.profile a)
+      (List.range q.profile.rows) = .token t := by
+  rw [original_row table placed] at receipt
+  have won : q.reference = .token winner := congrArg Prod.snd (Option.some.inj receipt)
+  have orig := (same_prior _ _ a q.legal q.fits q.loaded same).trans won
+  have inside := List.mem_range.mp (List.mem_filter.mp (q.loaded.exactIds.mem_iff.mp old)).1
+  rw [← candidates_refine _ _ q.legal q.fits loaded,only]
+  exact known_singleton _ _ orig old inside
+
+/-- A new eligible ID can poison a clean client even if the complete
+    source image, its winner and every other client word stay the same. -/
+theorem unseen_can_fault (fits : width ≤ signBit) (w : Nat → Word) (old fresh : List Nat)
+    (newId : Nat) (outside : newId ∉ old) (wanted : newId ∈ fresh) (inside : newId < width)
+    (clean : serial width (fun _ => true) w fresh ≠ .invalidScore) :
+    ∃ changed : Nat → Word, (∀ i, i ≠ newId → changed i = w i) ∧
+      serial width (fun _ => true) changed old = serial width (fun _ => true) w old ∧
+      serial width (fun _ => true) changed fresh ≠ serial width (fun _ => true) w fresh := by
+  let changed (i : Nat) := if i = newId then (0x7fc00001 : Word) else w i
+  have agree (i : Nat) (h : i ≠ newId) : changed i = w i := by simp [changed,h]
+  have cov : [old].flatten.Perm old := by simp
+  refine ⟨changed,agree,?_,?_⟩
+  · rw [← packed fits _ changed old _ cov,← packed fits _ w old _ cov]
+    apply congrArg unpack
+    unfold lanes
+    rw [flattened,flattened]
+    apply congrArg maximum
+    apply List.map_congr_left
+    intro i mem
+    have h : i ≠ newId := fun eq => outside (eq ▸ (by simpa using mem : i ∈ old))
+    by_cases small : i < width <;> by_cases finite : magnitude (w i) ≤ infinity <;>
+      simp [key,leaf,small,agree i h,finite,encode]
+  · have fault := (invalid_iff width (fun _ => true) changed fresh).2
+      ⟨newId,wanted,inside,rfl,by simp [changed]; decide⟩
+    rw [fault]
+    exact Ne.symm clean
+
+#print axioms unseen_can_fault
+#print axioms residual_exact
+#print axioms subset_hit
+#print axioms loaded_residual
+#print axioms retained_subset
+
+/-- Both head-only routes have the same FIFO position and start at the
+    client's original opportunity. Pack includes the paid decision. A
+    post-device service common to both routes may apply a monotone map. -/
+def readyAt (pack gpu prior : Nat) := max pack prior + gpu
+
+theorem unknown_fifo (p d soloPack soloGpu : Nat) :
+    (∀ q, readyAt p d q ≤ readyAt soloPack soloGpu q) ↔
+    p+d ≤ soloPack+soloGpu ∧ d ≤ soloGpu := by
+  constructor
+  · intro allq
+    have empty := allq 0
+    have busy := allq (max p soloPack)
+    unfold readyAt at empty busy
+    omega
+  · intro limits q
+    unfold readyAt
+    omega
+
+theorem host_hit (checkTime soloPack soloGpu : Nat) :
+    (∀ q, checkTime ≤ readyAt soloPack soloGpu q) ↔ checkTime ≤ soloPack+soloGpu := by
+  constructor
+  · intro h; simpa [readyAt] using h 0
+  · intro h q; unfold readyAt; omega
+
+#print axioms unknown_fifo
+end LateMask
 end Kontinuum.GreedyScoreReturn

@@ -73,6 +73,13 @@ package ProgramBranchOwner {
         return : Boolean;
         matchingWait and retainedSuccessfulRow and branchLive and permitAvailable
     }
+    calc def StateAfterReceipt {
+        doc /* Both state handles identify versioned images. Consuming a stale inbox receipt or releasing its own device retain cannot replace the state on the actor's current instance. */
+        in item issued : ProgramWait; in item current : ProgramWait;
+        in qualifiedReceipt : Boolean; in live : Boolean; in permit : Boolean;
+        in currentState : Integer; in returnedState : Integer; return : Integer;
+        if AdoptProgramRow(SameProgramWait(issued,current),qualifiedReceipt,live,permit) ? returnedState else currentState
+    }
     action def ClaimToolReply {
         doc /* One serial branch-actor turn. Only a matching live tool wait can deliver this payload to its one-shot continuation. The next GPU wait is minted separately. */
         in item issued : ProgramWait;
