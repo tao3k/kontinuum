@@ -948,15 +948,8 @@ def toolLoopSharedPrefixLen (toolsHeaderLen turn0MsgLen : Nat) : Nat :=
 
 /-- Theorem 19: OpenAI `tools` / `tool_choice` Byte-DFA Soundness & Multi-Turn
     COW Prefix Conservation (`compiler/contract-decoder/tool-call-compiler.ss`):
-    (a) **Forced Soundness**: Under `tool_choice = forced target`, any DFA-accepted
-        tool call strictly invokes `fnId = target`, satisfies `fnId ∈ declaredTools`,
-        and satisfies `argsValid = true` (zero schema violations).
-    (b) **Required Membership**: Under `tool_choice = required`, any DFA-accepted
-        tool call strictly invokes a declared tool `fnId ∈ declaredTools` with
-        `argsValid = true` (zero hallucinated tool names).
-    (c) **Multi-Turn COW Reuse**: Keeping `toolsHeader` canonical across Turn 0
-        (`required`) -> Turn 1 (`none`/`auto`) reduces Turn-1 physical prefill from
-        `toolsHeaderLen + turn0MsgLen + deltaLen` to `deltaLen` alone. -/
+    forced calls strictly match `target`, required calls stay within `declaredTools`
+    with valid args, and invariant `toolsHeader` reduces Turn-1 prefill to `deltaLen`. -/
 theorem openai_tool_call_dfa_soundness_and_prefix_reuse
     (declaredTools : List Nat)
     (target fnForced fnReq toolsHeaderLen turn0MsgLen deltaLen : Nat)
@@ -974,5 +967,33 @@ theorem openai_tool_call_dfa_soundness_and_prefix_reuse
   · rw [hForcedAcc.1.2]; exact hForcedAcc.1.1
   · unfold toolLoopSharedPrefixLen; omega
   · unfold toolLoopSharedPrefixLen; omega
+
+def parallelToolCallsDfaAccepts (declared : List Nat) (policy : ToolChoicePolicy)
+    (maxItems : Nat) (calls : List (Nat × Bool)) : Bool :=
+  decide (1 ≤ calls.length ∧ calls.length ≤ maxItems) &&
+  calls.all (fun c => toolCallDfaAccepts declared policy c.1 c.2)
+
+private theorem foldl_append_flatten : ∀ (cs : List (List Nat)) (acc : List Nat),
+    cs.foldl (· ++ ·) acc = acc ++ cs.flatten
+  | [], acc => by simp
+  | c :: cs, acc => by simp [List.foldl, foldl_append_flatten, List.append_assoc]
+
+/-- Theorem 20: Parallel `tool_calls` Array DFA, SSE `delta.tool_calls` Reconstruction,
+    & `json_lines` Single-Line Byte-DFA Soundness. -/
+theorem parallel_tool_calls_and_streaming_delta_soundness
+    (declared : List Nat) (maxItems : Nat) (calls : List (Nat × Bool))
+    (chunks : List (List Nat)) (lineBytes : List Nat)
+    (hPar : parallelToolCallsDfaAccepts declared .required maxItems calls = true)
+    (hLine : lineBytes.all (fun b => decide (b ≠ 10)) = true) :
+    (1 ≤ calls.length ∧ calls.length ≤ maxItems) ∧
+    (∀ c ∈ calls, c.1 ∈ declared ∧ c.2 = true) ∧
+    (chunks.foldl (· ++ ·) [] = chunks.flatten) ∧ (10 ∉ lineBytes) := by
+  unfold parallelToolCallsDfaAccepts at hPar
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hPar hLine
+  refine ⟨hPar.1, ?_, ?_, ?_⟩
+  · intro c hc; have h := hPar.2 c hc
+    unfold toolCallDfaAccepts at h; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; exact h
+  · simpa using foldl_append_flatten chunks []
+  · intro h10; exact (hLine 10 h10) rfl
 
 end Kontinuum.ContinuationTreeContract

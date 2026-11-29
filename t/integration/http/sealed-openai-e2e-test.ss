@@ -124,6 +124,53 @@
           (values status parsed)))
       (finally (close-port p)))))
 
+;;; Pure-Scheme HTTP/1.1 SSE client over Gambit `open-tcp-client`.
+;;; Returns `(values status-code frames-list saw-done?)`.
+(def (%http-sse port path payload)
+  (let* ((body-str (json->string payload))
+         (body-bytes (string->utf8 body-str))
+         (req-str (string-append
+                    "POST " path " HTTP/1.1\r\n"
+                    "Host: 127.0.0.1:" (number->string port) "\r\n"
+                    "Connection: close\r\n"
+                    "Content-Type: application/json\r\n"
+                    "Content-Length: " (number->string (u8vector-length body-bytes)) "\r\n\r\n"))
+         (p (open-tcp-client (list server-address: "127.0.0.1" port-number: port))))
+    (try
+      (begin
+        (write-subu8vector (string->utf8 req-str) 0 (u8vector-length (string->utf8 req-str)) p)
+        (write-subu8vector body-bytes 0 (u8vector-length body-bytes) p)
+        (force-output p)
+        (let* ((raw-str (utf8->string (read-all-as-u8vector p)))
+               (n (string-length raw-str))
+               (sep (let lp ((i 0))
+                      (cond ((> (+ i 4) n) #f)
+                            ((string=? (substring raw-str i (+ i 4)) "\r\n\r\n") i)
+                            (else (lp (+ i 1))))))
+               (head (if sep (substring raw-str 0 sep) raw-str))
+               (body (if sep (substring raw-str (+ sep 4) n) ""))
+               (sp1 (%string-index head #\space 0))
+               (sp2 (and sp1 (%string-index head #\space (+ sp1 1))))
+               (status (if (and sp1 sp2)
+                         (or (string->number (substring head (+ sp1 1) sp2)) 0)
+                         0))
+               (frames '())
+               (saw-done? #f))
+          (let lp ((pos 0) (blen (string-length body)))
+            (when (< pos blen)
+              (let* ((nl (or (%string-index body #\newline pos) blen))
+                     (line (%string-trim-cr (substring body pos nl)))
+                     (ll (string-length line)))
+                (cond
+                 ((string=? line "data: [DONE]") (set! saw-done? #t))
+                 ((and (> ll 6) (string=? (substring line 0 6) "data: "))
+                  (with-catch void
+                    (lambda ()
+                      (set! frames (cons (string->json (substring line 6 ll) %json-opts) frames))))))
+                (lp (+ nl 1) blen))))
+          (values status (reverse frames) saw-done?)))
+      (finally (close-port p)))))
+
 (def (%run-metal-eval-worker worker-bin op msl-source fn-name dim batch (timeout-s 10))
   (let ((p (open-process
              (list path: worker-bin
@@ -755,7 +802,200 @@
                         (check (not (%string-contains? txt2 "Alpha")) => #t)
                         (displayln "[SCHEME UNIFIED TIER-1 LINEAR-DELTA KV REUSE] cached_toks="
                                    (%hpath ru2 "kontinuum" "radix_ttl_cached_tokens")
-                                   " ban_substr_enforced=#t")))))))
+                                   " ban_substr_enforced=#t"))))
+
+                  ;; 22. Byte-Level DFA (`response_format` + `json_lines`), OpenAI `tools` /
+                  ;;     `tool_choice` / `parallel_tool_calls`, Zero-Leak SSE `delta.tool_calls`
+                  ;;     Exact Parity & 2-Turn `role="tool"` COW Prefix Reuse (Sealed 5-Route)
+                  (check (%hget h0 "structured_outputs_dfa") => #t)
+                  (check (%hget h0 "openai_tool_calling_dfa") => #t)
+                  (check (%hget h0 "streaming_tool_calls_sse") => #t)
+                  (check (%hget h0 "parallel_tool_calls_dfa") => #t)
+                  (let* ((tools
+                          (list
+                            (hash ("type" "function")
+                                  ("function"
+                                   (hash ("name" "get_weather")
+                                         ("description" "Get current weather for a city.")
+                                         ("parameters"
+                                          (hash ("type" "object")
+                                                ("properties"
+                                                 (hash ("city" (hash ("type" "string")))
+                                                       ("unit" (hash ("type" "string")
+                                                                     ("enum" (list "celsius" "fahrenheit"))))))
+                                                ("required" (list "city" "unit")))))))
+                            (hash ("type" "function")
+                                  ("function"
+                                   (hash ("name" "lookup_order")
+                                         ("description" "Look up an order by numeric order_id.")
+                                         ("parameters"
+                                          (hash ("type" "object")
+                                                ("properties"
+                                                 (hash ("order_id" (hash ("type" "integer")))
+                                                       ("include_items" (hash ("type" "boolean")))))
+                                                ("required" (list "order_id" "include_items"))))))))))
+                    ;; 21a. Malformed `tools` / `response_format` fail closed with HTTP 400
+                    (let-values (((st-bad b-bad)
+                                  (%http-json port "POST" "/v1/chat/completions"
+                                    (hash ("messages" (list (hash ("role" "user") ("content" "hi"))))
+                                          ("tools" tools)
+                                          ("tool_choice" (hash ("type" "function")
+                                                               ("function" (hash ("name" "undeclared")))))))))
+                      (check st-bad => 400)
+                      (check (%hget b-bad "error") => "invalid_tools_spec"))
+                    ;; 21b. `response_format: {"type": "json_schema"}` & `{"type": "json_lines"}`
+                    (let-values (((st-js r-js)
+                                  (%http-json port "POST" "/v1/chat/completions"
+                                    (hash ("messages" (list (hash ("role" "user")
+                                                                  ("content" "Return JSON with city Tokyo and ok true."))))
+                                          ("max_tokens" 48)
+                                          ("response_format"
+                                           (hash ("type" "json_schema")
+                                                 ("json_schema"
+                                                  (hash ("name" "city_ok")
+                                                        ("schema"
+                                                         (hash ("type" "object")
+                                                               ("properties"
+                                                                (hash ("city" (hash ("type" "string")))
+                                                                      ("ok" (hash ("type" "boolean")))))
+                                                               ("required" (list "city" "ok"))))))))))))
+                      (let* ((txt (%hpath (car (%hget r-js "choices")) "message" "content"))
+                             (parsed (string->json txt %json-opts))
+                             (so (%hpath r-js "kontinuum" "structured_output")))
+                        (check st-js => 200)
+                        (check (string? (%hget parsed "city")) => #t)
+                        (check (boolean? (%hget parsed "ok")) => #t)
+                        (check (> (%hget so "dfa_states") 0) => #t)
+                        (check (%hget so "dfa_accepted") => #t)))
+                    (let-values (((st-jl r-jl)
+                                  (%http-json port "POST" "/v1/chat/completions"
+                                    (hash ("messages" (list (hash ("role" "user")
+                                                                  ("content" "Emit one single-line JSON object with action search."))))
+                                          ("max_tokens" 48)
+                                          ("response_format" (hash ("type" "json_lines")))))))
+                      (let* ((txt (%hpath (car (%hget r-jl "choices")) "message" "content"))
+                             (nl (%string-index txt #\newline 0))
+                             (line0 (if nl (substring txt 0 nl) txt))
+                             (obj0 (string->json line0 %json-opts))
+                             (so (%hpath r-jl "kontinuum" "structured_output")))
+                        (check st-jl => 200)
+                        (check (hash-table? obj0) => #t)
+                        (check (%hget so "type") => "json-lines")
+                        (check (> (%hget so "dfa_states") 0) => #t)))
+                    ;; 21c. Forced `tool_choice` + Streaming SSE `delta.tool_calls` Zero-Leak Exact Parity
+                    (let-values (((st-f r-f)
+                                  (%http-json port "POST" "/v1/chat/completions"
+                                    (hash ("messages" (list (hash ("role" "user")
+                                                                  ("content" "What is the weather in Tokyo in celsius?"))))
+                                          ("max_tokens" 64)
+                                          ("tools" tools)
+                                          ("tool_choice" (hash ("type" "function")
+                                                               ("function" (hash ("name" "get_weather")))))))))
+                      (let* ((ch0 (car (%hget r-f "choices")))
+                             (tc0 (car (%hpath ch0 "message" "tool_calls")))
+                             (fn-name (%hpath tc0 "function" "name"))
+                             (fn-args (%hpath tc0 "function" "arguments"))
+                             (parsed-args (string->json fn-args %json-opts)))
+                        (check st-f => 200)
+                        (check (%hget ch0 "finish_reason") => "tool_calls")
+                        (check fn-name => "get_weather")
+                        (check (string? (%hget parsed-args "city")) => #t)
+                        (check (and (member (%hget parsed-args "unit") '("celsius" "fahrenheit")) #t) => #t)
+                        (let-values (((st-sse frames saw-done?)
+                                      (%http-sse port "/v1/chat/completions"
+                                        (hash ("messages" (list (hash ("role" "user")
+                                                                      ("content" "What is the weather in Tokyo in celsius?"))))
+                                              ("max_tokens" 64)
+                                              ("stream" #t)
+                                              ("tools" tools)
+                                              ("tool_choice" (hash ("type" "function")
+                                                                   ("function" (hash ("name" "get_weather")))))))))
+                          (check st-sse => 200)
+                          (check saw-done? => #t)
+                          (check (>= (length frames) 3) => #t)
+                          (let ((s-name #f) (s-args "") (arg-chunks 0) (fin #f))
+                            (for-each
+                              (lambda (fr)
+                                (let* ((c (car (%hget fr "choices")))
+                                       (d (%hget c "delta"))
+                                       (tcs (%hget d "tool_calls")))
+                                  (check (string? (%hget d "content")) => #f)
+                                  (when (list? tcs)
+                                    (for-each
+                                      (lambda (td)
+                                        (let ((nm (%hpath td "function" "name"))
+                                              (ag (%hpath td "function" "arguments")))
+                                          (when (and (string? nm) (> (string-length nm) 0))
+                                            (set! s-name nm))
+                                          (when (and (string? ag) (> (string-length ag) 0))
+                                            (set! s-args (string-append s-args ag))
+                                            (set! arg-chunks (+ arg-chunks 1)))))
+                                      tcs))
+                                  (when (string? (%hget c "finish_reason"))
+                                    (set! fin (%hget c "finish_reason")))))
+                              frames)
+                            (check fin => "tool_calls")
+                            (check (>= arg-chunks 2) => #t)
+                            (check s-name => fn-name)
+                            (check s-args => fn-args)
+                            (displayln "[SEALED 5-ROUTE SSE DELTA.TOOL_CALLS] frames=" (length frames)
+                                       " arg_chunks=" arg-chunks " exact_parity=True zero_leak=True")))))
+                    ;; 21d. `parallel_tool_calls: true` Array Byte-DFA
+                    (let-values (((st-par r-par)
+                                  (%http-json port "POST" "/v1/chat/completions"
+                                    (hash ("messages"
+                                           (list (hash ("role" "user")
+                                                       ("content"
+                                                        "Call BOTH functions in a JSON array of 2 tool calls: 1) get_weather for Tokyo in celsius, and 2) lookup_order for order_id 4207 with include_items true."))))
+                                          ("max_tokens" 128)
+                                          ("tools" tools)
+                                          ("tool_choice" "required")
+                                          ("parallel_tool_calls" #t)))))
+                      (let* ((ch (car (%hget r-par "choices")))
+                             (tcs (%hpath ch "message" "tool_calls"))
+                             (so (%hpath r-par "kontinuum" "structured_output")))
+                        (check st-par => 200)
+                        (check (%hget ch "finish_reason") => "tool_calls")
+                        (check (and (list? tcs) (>= (length tcs) 2) (<= (length tcs) 4)) => #t)
+                        (check (%hget so "dfa_accepted") => #t)
+                        (displayln "[SEALED 5-ROUTE PARALLEL TOOL_CALLS DFA] count=" (length tcs)
+                                   " dfa_states=" (%hget so "dfa_states"))))
+                    ;; 21e. 2-Turn `role="tool"` OpenAI Loop with COW Prefix Cache Reuse
+                    (let* ((sid "sealed-openai-tool-loop")
+                           (uq "Check the weather in Osaka in celsius and summarize it."))
+                      (let-values (((st-t0 r-t0)
+                                    (%http-json port "POST" "/v1/chat/completions"
+                                      (hash ("messages" (list (hash ("role" "user") ("content" uq))))
+                                            ("max_tokens" 64)
+                                            ("tools" tools)
+                                            ("tool_choice" (hash ("type" "function")
+                                                                 ("function" (hash ("name" "get_weather")))))
+                                            ("session_id" sid)
+                                            ("tool_ttl_ms" 60000)))))
+                        (let* ((tc0 (car (%hpath (car (%hget r-t0 "choices")) "message" "tool_calls")))
+                               (t0-plen (%hpath r-t0 "usage" "prompt_tokens")))
+                          (check st-t0 => 200)
+                          (let-values (((st-t1 r-t1)
+                                        (%http-json port "POST" "/v1/chat/completions"
+                                          (hash ("messages"
+                                                 (list (hash ("role" "user") ("content" uq))
+                                                       (hash ("role" "assistant") ("content" #!void) ("tool_calls" (list tc0)))
+                                                       (hash ("role" "tool") ("tool_call_id" (%hget tc0 "id"))
+                                                             ("name" "get_weather")
+                                                             ("content" "{\"city\":\"Osaka\",\"temp_c\":21,\"condition\":\"clear\"}"))))
+                                                ("max_tokens" 32)
+                                                ("tools" tools)
+                                                ("tool_choice" "none")
+                                                ("session_id" sid)
+                                                ("tool_ttl_ms" 60000)))))
+                            (let ((cached (%hpath r-t1 "kontinuum" "radix_ttl_cached_tokens"))
+                                  (ans (%hpath (car (%hget r-t1 "choices")) "message" "content")))
+                              (check st-t1 => 200)
+                              (check (%hpath r-t1 "kontinuum" "radix_ttl_hit") => #t)
+                              (check (>= cached t0-plen) => #t)
+                              (check (and (string? ans) (> (string-length ans) 4)) => #t)
+                              (displayln "[SEALED 5-ROUTE MULTITURN TOOL LOOP] t0_plen=" t0-plen
+                                         " t1_cached=" cached))))))))))
             (finally
               (%kill-pid! (process-pid proc))
               (with-catch void (lambda () (close-port proc))))))))))

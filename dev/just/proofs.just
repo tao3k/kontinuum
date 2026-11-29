@@ -79,6 +79,9 @@ verify-lean:
     lean dev/proofs/lean/ContinuationKV.lean
     lean dev/proofs/lean/StreamingDualSlot.lean
     lean dev/proofs/lean/AdaptivePrefillChunking.lean
+    lean dev/proofs/lean/ContinuationTreeContract.lean
+    lean dev/proofs/lean/TreeCancelRadixRefinement.lean
+    lean dev/proofs/lean/MultiLevelTreeRefinement.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

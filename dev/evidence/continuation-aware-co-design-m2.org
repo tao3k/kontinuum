@@ -1276,3 +1276,54 @@ Measured in one clean sequential run (=Qwen2.5-3B-Instruct Q4_0=) via
   + =Qwen2.5-0.5B-Instruct Q4_0= CPU parity): =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*19 contract
   theorems*), Quint =3/3= (1.02s), and all *14 live integration suites* (13 Metal + 1 portable CPU Q4_0
   cross-backend parity) passed *=19/19 in 283.45s=* (=RFC0002_REPRODUCE_ALL_OK=).
+
+* 28. Streaming OpenAI SSE =delta.tool_calls=, =parallel_tool_calls= Array Byte-DFA, =json_lines= Convergence & Lean Theorem 20
+
+** 28.1 Streaming Tool-Call Deltas, Parallel Tool Arrays & =plan_contract.strict_json_lines= DFA Convergence (ZERO New =/v1/*= Routes, ZERO =csrc/= Edits)
+
+Completing the standard OpenAI function-calling and structured-plan contract surface inside the
+existing compiler and gateway modules with zero new HTTP routes and zero C substrate changes:
+- *Single-Line JSONL Byte-DFA (=json_lines=)* ([[file:../../compiler/contract-decoder/dfa-compiler.ss][dfa-compiler.ss]], 927 LOC):
+  added ={"type": "json_lines"}= and =make-json-lines-rf-spec= compiling a compact 266-state
+  single-line RFC 8259 JSONL Byte-DFA that forbids embedded newlines inside any JSON object.
+  Automatically attached in =handle-generate= when =plan_contract.strict_json_lines= is active
+  and no explicit =response_format= or =tool_choice= DFA overrides it.
+- *Parallel Tool-Call Array Byte-DFA & Canonical Deterministic Arguments*
+  ([[file:../../compiler/contract-decoder/tool-call-compiler.ss][tool-call-compiler.ss]], 258 LOC):
+  added OpenAI =parallel_tool_calls: true= wrapping declared tool schemas in a bounded
+  ={"type":"array","items":...,"minItems":1,"maxItems":4}= Byte-DFA, extracting multi-call arrays
+  with distinct IDs (=call_<req>_0=, =call_<req>_1=, ...), and serializing =function.arguments= via
+  sorted-key =canonical-json-string= to guarantee byte-for-byte streaming/non-streaming parity and
+  stable multi-turn COW prefix hashing.
+- *Zero-Leak OpenAI Streaming SSE =delta.tool_calls= & Multi-Call History Formatting*
+  ([[file:../../server/http-gateway/http-json.ss][http-json.ss]], 385 LOC;
+  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]], 606 LOC):
+  added =write-sse-tool-call-deltas!= emitting standard OpenAI header + incremental 24-byte
+  =function.arguments= chunks + =finish_reason="tool_calls"= with zero raw JSON leakage into
+  =delta.content=, and updated =format-chat-prompt= to serialize multi-element =assistant.tool_calls=
+  history as a JSON array.
+- *Root-Cause Live-Fact Fix* ([[file:../../runtime/temporal-causality/store.ss][store.ss]]):
+  fixed swapped =string-prefix?= argument order in =live-valid-quotes-locked=
+  (=(string-prefix? k "Q-")= -> explicit =(string=? (substring k 0 2) "Q-")=), restoring positive
+  live-quote allowlist generation during mid-flight fact invalidation.
+
+** 28.2 Live Metal Verification (7/7 Tools Suite + 6/6 P0 Adversarial + Lean Theorem 20 + 19/19 Gate)
+
+Measured on live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=):
+
+| Verification Suite / Sub-Test | Measured Live Result (=Qwen2.5-3B-Instruct Q4_0=) |
+|-------------------------------+---------------------------------------------------|
+| =test_openai_tool_calling_dfa.py= Sub-test 5: =parallel_tool_calls: true= array DFA | *=count=2=* parallel calls (=['get_weather', 'lookup_order']=), =finish_reason="tool_calls"=, =dfa_states=1186=, =dfa_accepted=True=, unique IDs & typed args |
+| =test_openai_tool_calling_dfa.py= Sub-test 6: =stream: true= SSE =delta.tool_calls= | *=frames=4=*, *=arg_chunks=2=*, *=zero_content_leak=True=*, *=exact_parity=True=* byte-for-byte vs Sub-test 2 non-streaming =get_weather= |
+| =test_openai_tool_calling_dfa.py= Sub-test 7: =plan_contract.strict_json_lines= auto-DFA | Compact *=dfa_states=266=* =json-lines= Byte-DFA prevents prose leakage, every line strictly =json.loads()= valid, *=hbm=0 dram=0=* |
+| =eval_p0_transactional_adversarial.py= (6/6 with =json_lines= Byte-DFA + =store.ss= fix) | =ALL_P0_ADVERSARIAL_LIVE_3B_TESTS_PASSED=: TEST 1A/1B (=repairs=1, discarded=21, 0 SSE leak=), TEST 2 selective B1/B2 repair to =Q-7842= (B3 untouched), TEST 2B mid-Line-2 SRFI-226 rollback (=ckpt_step=10, discarded=11=), TEST 3 write idempotency (=ext_writes=1=), TEST 4 drain (=live_cow_slabs=0=) |
+
+- *Lean 4 Theorem 20* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]], 999 LOC):
+  proved =parallel_tool_calls_and_streaming_delta_soundness= (*20 unbounded theorems*,
+  *0 =sorry=*, *0 warnings*), proving parallel array cardinality and declared-tool membership,
+  exact chunked SSE =delta.tool_calls= argument byte reconstruction (=foldl (++ ) [] = flatten=),
+  and zero embedded newline byte (=10 ∉ lineBytes=) inside any =json_lines= DFA object.
+- *Full 19-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=
+  + =Qwen2.5-0.5B-Instruct Q4_0= CPU parity): =ZERO_METAL_COUPLING_IN_GATEWAY_OK=, 4 Lean 4 modules
+  (*20 contract theorems*), Quint =3/3= (0.96s), and all *14 live integration suites* passed
+  *=19/19 in 261.66s=* (=RFC0002_REPRODUCE_ALL_OK=).

@@ -10,12 +10,12 @@ build-serve: build-smp-ffi
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      runtime/evolution/atomic.ss runtime/temporal-causality/store.ss runtime/evidence/store.ss runtime/evolution/engine.ss
+      runtime/evolution/atomic.ss runtime/temporal-causality/store.ss runtime/evidence/store.ss runtime/evolution/engine.ss compiler/contract-decoder/dfa-compiler.ss compiler/contract-decoder/tool-call-compiler.ss
     cd "{{ justfile_directory() }}/server" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      http-json.ss fact-store.ss plan-repair.ss graph-kv-serve.ss serve-types.ss spec-pipeline.ss mode-selector.ss spec-batch.ss prefill-coalescer.ss metrics-routes.ss
+      http-json.ss fact-store.ss plan-repair.ss graph-kv-serve.ss serve-types.ss spec-pipeline.ss mode-selector.ss spec-batch.ss prefill-coalescer.ss dfa-tools.ss metrics-routes.ss
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \

@@ -17,7 +17,8 @@
         :kontinuum-serve/spec-pipeline
         :kontinuum-serve/mode-selector
         :kontinuum-serve/spec-batch
-        :kontinuum-serve/prefill-coalescer)
+        :kontinuum-serve/prefill-coalescer
+        :kontinuum-serve/dfa-tools)
 
 (export build-health-payload
         build-models-payload
@@ -53,6 +54,10 @@
           ("max_seq_len" s.max-seq-len)
           ("zero_copy_cow" (= (c-kont-engine-zero-copy-arena s.engine) 1))
           ("batch_invariant_0ulp" #t)
+          ("structured_outputs_dfa" #t)
+          ("openai_tool_calling_dfa" #t)
+          ("streaming_tool_calls_sse" #t)
+          ("parallel_tool_calls_dfa" #t)
           ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
           ("c4_graph_kv" #t)
           ("plan_id" (c-kont-engine-active-plan-id s.engine))
@@ -103,6 +108,7 @@
             ("mode_selector" (mode-selector-metrics))
             ("lineage_draft_pool" (lineage-pool-metrics))
             ("prefill_coalescer" (prefill-coalescer-metrics))
+            ("dfa" (dfa-cache-metrics))
             ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
             ("gpu_active_ms_total" gpu-act)
             ("gpu_active_union_ms_total" gpu-uni)
