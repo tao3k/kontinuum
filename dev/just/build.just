@@ -27,7 +27,7 @@ build-substrate: prepare-store
           "{{ justfile_directory() }}/csrc/${src}.c" \
           -o "${obj}"; \
       done; \
-      for msrc in metal_runtime metal_quant_dispatch metal_lineage_gqa metal_exec; do \
+      for msrc in metal_runtime metal_eval_pso metal_quant_dispatch metal_lineage_gqa metal_exec; do \
         {{ darwin_env }} cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
           -I"{{ justfile_directory() }}/csrc/include" \
           -I"{{ justfile_directory() }}/csrc/core" \
@@ -53,6 +53,7 @@ build-substrate: prepare-store
         "{{ native_runtime_dir }}/tokenizers_gguf_vocab.o" \
         "{{ native_runtime_dir }}/backends_cpu_cpu_backend.o" \
         "{{ native_runtime_dir }}/backends_metal_metal_runtime.o" \
+        "{{ native_runtime_dir }}/backends_metal_metal_eval_pso.o" \
         "{{ native_runtime_dir }}/backends_metal_metal_quant_dispatch.o" \
         "{{ native_runtime_dir }}/backends_metal_metal_lineage_gqa.o" \
         "{{ native_runtime_dir }}/backends_metal_metal_exec.o" \

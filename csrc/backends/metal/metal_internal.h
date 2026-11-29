@@ -287,7 +287,8 @@ typedef struct kont_metal_ctx {
     uint32_t            last_logits_batch;
 } kont_metal_ctx_t;
 
-kont_metal_runtime_t *kont_metal_rt_get(void);
+kont_metal_runtime_t       *kont_metal_rt_get(void);
+id<MTLComputePipelineState> kont_metal_compile_pso(id<MTLDevice> dev, id<MTLLibrary> lib, NSString *name);
 int                   kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
 void                  kont_metal_encode_embed(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                               kont_metal_ctx_t *mc, id<MTLBuffer> buf_in_tokens,
