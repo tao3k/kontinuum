@@ -17,7 +17,8 @@
         "./serve-types.ss"
         "./scheduler-loop.ss"
         "./tree-orchestrator.ss"
-        "./tree-search.ss")
+        "./tree-search.ss"
+        "./live-evolution-routes.ss")
 
 (export make-http-router)
 
@@ -25,7 +26,9 @@
   => :boolean
   (using (s st :- server-state)
     (and (fx> s.max-queue 0)
-         (fx>= (atomic-fxbox-ref s.queued-reqs (memory-order acquire)) s.max-queue))))
+         (fx>= (fx+ (atomic-fxbox-ref s.queued-reqs (memory-order acquire))
+                    (atomic-fxbox-ref s.reserved-queue (memory-order acquire)))
+               s.max-queue))))
 
 (def (reject-queue-full! (st : server-state) (resp : ResponseHandler))
   => :void
@@ -36,7 +39,8 @@
       (hash ("error" "queue_full")
             ("retry_after_s" 1)
             ("max_queue" s.max-queue)
-            ("queued_requests" (atomic-fxbox-ref s.queued-reqs (memory-order acquire)))))))
+            ("queued_requests" (atomic-fxbox-ref s.queued-reqs (memory-order acquire)))
+            ("reserved_queue_slots" (atomic-fxbox-ref s.reserved-queue (memory-order acquire)))))))
 
 (def (submit-and-serve! (st : server-state)
                         (resp : ResponseHandler)
@@ -184,6 +188,7 @@
         (hash ("requests_served" (atomic-fxbox-ref s.reqs-served (memory-order acquire)))
               ("active_requests" (atomic-fxbox-ref s.active-reqs (memory-order acquire)))
               ("queued_requests" (atomic-fxbox-ref s.queued-reqs (memory-order acquire)))
+              ("reserved_queue_slots" (atomic-fxbox-ref s.reserved-queue (memory-order acquire)))
               ("cancelled_requests" (atomic-fxbox-ref s.reqs-cancelled (memory-order acquire)))
               ("timed_out_requests" (atomic-fxbox-ref s.reqs-timed-out (memory-order acquire)))
               ("oom_rejected_requests" (atomic-fxbox-ref s.reqs-oom (memory-order acquire)))
@@ -330,56 +335,83 @@
     (def (handle-tree-generate (req : Request) (resp : ResponseHandler))
       => :void
       (if (string=? (Request-method req) "POST")
-        (if (queue-overloaded? s)
-          (reject-queue-full! s resp)
-          (let* ((obj (read-request-json req))
-                 (branches (json-get obj "branches")))
-            (if (and (list? branches) (pair? branches))
-              (write-json-response! resp OK (execute-tree-generate! s obj))
-              (write-json-response! resp Bad-Request
-                                    (hash ("error" "branches must be a non-empty array"))))))
+        (let* ((obj (read-request-json req))
+               (branches (json-get obj "branches")))
+          (if (and (list? branches) (pair? branches))
+            (let ((reserved (try-reserve-tree-admission! s (length branches))))
+              (if (fx< reserved 0)
+                (reject-queue-full! s resp)
+                (let ((res (with-catch
+                             (lambda (e)
+                               (release-tree-admission! s reserved)
+                               (raise e))
+                             (lambda () (execute-tree-generate! s obj)))))
+                  (release-tree-admission! s reserved)
+                  (write-json-response! resp OK res))))
+            (write-json-response! resp Bad-Request
+                                  (hash ("error" "branches must be a non-empty array")))))
         (write-json-response! resp Method-Not-Allowed
                               (hash ("error" "use POST /v1/tree/generate")))))
 
     (def (handle-tree-search (req : Request) (resp : ResponseHandler))
       => :void
       (if (string=? (Request-method req) "POST")
-        (if (queue-overloaded? s)
-          (reject-queue-full! s resp)
-          (let* ((obj (read-request-json req))
-                 (rounds (json-get obj "rounds"))
-                 (stream? (eq? (json-get obj "stream") #t)))
-            (if (and (list? rounds) (pair? rounds))
-              (if stream?
-                (let ((writer (begin-sse-stream! resp)))
-                  (with-catch
-                    (lambda (_e) (void))
-                    (lambda ()
-                      (let ((res (execute-tree-search!
-                                   s obj
-                                   (lambda (round-obj)
-                                     (write-sse-event! writer "round" round-obj)))))
-                        (write-sse-event! writer "winner" res)
-                        (write-sse-done! writer)))))
-                (write-json-response! resp OK (execute-tree-search! s obj)))
-              (write-json-response! resp Bad-Request
-                                    (hash ("error" "rounds must be a non-empty array"))))))
+        (let* ((obj (read-request-json req))
+               (rounds (json-get obj "rounds"))
+               (stream? (eq? (json-get obj "stream") #t)))
+          (if (and (list? rounds) (pair? rounds))
+            (let* ((r0 (car rounds))
+                   (r0-branches (and (hash-table? r0) (json-get r0 "branches")))
+                   (demand (if (and (list? r0-branches) (pair? r0-branches))
+                             (length r0-branches)
+                             1))
+                   (reserved (try-reserve-tree-admission! s demand)))
+              (if (fx< reserved 0)
+                (reject-queue-full! s resp)
+                (if stream?
+                  (let ((writer (begin-sse-stream! resp)))
+                    (with-catch
+                      (lambda (_e)
+                        (release-tree-admission! s reserved)
+                        (void))
+                      (lambda ()
+                        (let ((res (execute-tree-search!
+                                     s obj
+                                     (lambda (round-obj)
+                                       (write-sse-event! writer "round" round-obj)))))
+                          (release-tree-admission! s reserved)
+                          (write-sse-event! writer "winner" res)
+                          (write-sse-done! writer)))))
+                  (let ((res (with-catch
+                               (lambda (e)
+                                 (release-tree-admission! s reserved)
+                                 (raise e))
+                               (lambda () (execute-tree-search! s obj)))))
+                    (release-tree-admission! s reserved)
+                    (write-json-response! resp OK res)))))
+            (write-json-response! resp Bad-Request
+                                  (hash ("error" "rounds must be a non-empty array")))))
         (write-json-response! resp Method-Not-Allowed
                               (hash ("error" "use POST /v1/tree/search")))))
 
-    (new-static-mux
-      path: "/health" (new-closure-handler handle-health)
-      path: "/v1/models" (new-closure-handler handle-models)
-      path: "/metrics" (new-closure-handler handle-metrics)
-      path: "/v1/sessions" (new-closure-handler handle-sessions)
-      path: "/v1/facts" (new-closure-handler handle-facts)
-      path: "/v1/facts/update" (new-closure-handler handle-facts-update)
-      path: "/v1/writes" (new-closure-handler handle-writes)
-      path: "/v1/writes/commit" (new-closure-handler handle-writes-commit)
-      path: "/v1/chat/completions" (new-closure-handler (handle-generate #t))
-      path: "/v1/completions" (new-closure-handler (handle-generate #f))
-      path: "/v1/plans" (new-closure-handler (handle-plans #f))
-      path: "/v1/plans/facts" (new-closure-handler (handle-plans #t))
-      path: "/v1/plan/generate" (new-closure-handler (handle-generate #t))
-      path: "/v1/tree/generate" (new-closure-handler handle-tree-generate)
-      path: "/v1/tree/search" (new-closure-handler handle-tree-search))))
+    (let-values (((handle-engine-epoch handle-evolution-admit handle-marlin-route)
+                  (make-live-evolution-handlers)))
+      (new-static-mux
+        path: "/health" (new-closure-handler handle-health)
+        path: "/v1/models" (new-closure-handler handle-models)
+        path: "/metrics" (new-closure-handler handle-metrics)
+        path: "/v1/sessions" (new-closure-handler handle-sessions)
+        path: "/v1/facts" (new-closure-handler handle-facts)
+        path: "/v1/facts/update" (new-closure-handler handle-facts-update)
+        path: "/v1/writes" (new-closure-handler handle-writes)
+        path: "/v1/writes/commit" (new-closure-handler handle-writes-commit)
+        path: "/v1/chat/completions" (new-closure-handler (handle-generate #t))
+        path: "/v1/completions" (new-closure-handler (handle-generate #f))
+        path: "/v1/plans" (new-closure-handler (handle-plans #f))
+        path: "/v1/plans/facts" (new-closure-handler (handle-plans #t))
+        path: "/v1/plan/generate" (new-closure-handler (handle-generate #t))
+        path: "/v1/tree/generate" (new-closure-handler handle-tree-generate)
+        path: "/v1/tree/search" (new-closure-handler handle-tree-search)
+        path: "/v1/engine/epoch" (new-closure-handler handle-engine-epoch)
+        path: "/v1/engine/evolution/admit" (new-closure-handler handle-evolution-admit)
+        path: "/v1/marlin/query/route" (new-closure-handler handle-marlin-route)))))

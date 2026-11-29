@@ -342,4 +342,85 @@ theorem linear_external_write_isolation
     | true => simp at h; simp [h]
     | false => simp
 
+/-- Linearizable queue + tree-reservation admission state (`serve-types.ss`). -/
+structure AdmissionState where
+  queued   : Nat
+  reserved : Nat
+  maxQueue : Nat
+  deriving DecidableEq, Repr
+
+def admissionWithinBudget (st : AdmissionState) : Prop :=
+  st.queued + st.reserved ≤ st.maxQueue
+
+def tryAdmitSingle (st : AdmissionState) : AdmissionState × Bool :=
+  if st.queued + st.reserved < st.maxQueue then
+    ({ st with queued := st.queued + 1 }, true)
+  else
+    (st, false)
+
+def completeSingle (st : AdmissionState) : AdmissionState :=
+  { st with queued := st.queued - 1 }
+
+def tryReserveTree (st : AdmissionState) (requested : Nat) : AdmissionState × Nat :=
+  let cost := min (max 1 requested) st.maxQueue
+  if st.queued + st.reserved + cost ≤ st.maxQueue then
+    ({ st with reserved := st.reserved + cost }, cost)
+  else
+    (st, 0)
+
+def releaseTree (st : AdmissionState) (cost : Nat) : AdmissionState :=
+  { st with reserved := st.reserved - cost }
+
+/-- Theorem 9: Linearizable tree-level admission budget conservation:
+    (a) Single admission, single completion, tree reservation, and tree release
+        each preserve `queued + reserved <= maxQueue`.
+    (b) Tree reservation is strictly all-or-nothing: either full `cost` is
+        reserved (`reserved' = reserved + cost`) or the state is unchanged
+        (`reserved' = reserved`, HTTP 503 — zero half-admitted trees).
+    (c) Releasing a reserved tree restores the exact prior `reserved` count
+        (`releaseTree (tryReserveTree st req).1 cost).reserved = st.reserved`. -/
+theorem tree_admission_budget_conservation
+    (st : AdmissionState)
+    (hInv : admissionWithinBudget st)
+    (requested : Nat) :
+    admissionWithinBudget (tryAdmitSingle st).1 ∧
+    admissionWithinBudget (completeSingle st) ∧
+    admissionWithinBudget (tryReserveTree st requested).1 ∧
+    (let res := tryReserveTree st requested
+     (res.2 = 0 → res.1 = st) ∧
+     (res.2 > 0 → res.1.reserved = st.reserved + res.2) ∧
+     (releaseTree res.1 res.2).reserved = st.reserved) := by
+  unfold admissionWithinBudget at *
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · unfold tryAdmitSingle
+    split <;> dsimp <;> omega
+  · unfold completeSingle
+    dsimp
+    omega
+  · unfold tryReserveTree
+    dsimp
+    split <;> dsimp <;> omega
+  · dsimp
+    unfold tryReserveTree releaseTree
+    dsimp
+    split
+    · refine ⟨?_, ?_, ?_⟩
+      · intro h0
+        dsimp at h0
+        cases st
+        dsimp at h0 ⊢
+        rw [h0]
+        simp
+      · intro _
+        rfl
+      · dsimp
+        omega
+    · refine ⟨?_, ?_, ?_⟩
+      · intro _
+        rfl
+      · intro hPos
+        dsimp at hPos
+        omega
+      · dsimp
+
 end Kontinuum.ContinuationTreeContract

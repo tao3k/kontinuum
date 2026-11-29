@@ -228,6 +228,73 @@ def main() -> int:
             f"med_503_ms={med_503_ms:.2f} max_503_ms={max_503_ms:.2f} recovery_ms={rec_ms:.1f} "
             f"live_cow_slabs={metrics2['live_cow_slabs']}"
         )
+
+        # Sub-test C (Phase E2): Linearizable tree-level admission budget reservation.
+        # Fire 8 concurrent 4-branch `/v1/tree/generate` requests against max_queue=4:
+        # each tree reserves cost=min(4,4)=4 slots atomically, so colliding trees must
+        # fail fast with HTTP 503 (zero half-admitted trees) and drain reserved_queue_slots -> 0.
+        rej_before_c = metrics2["queue_rejected_requests"]
+
+        def fire_tree(idx: int):
+            payload = {
+                "prefix": f"Tree admission audit #{idx} [{filler}] Root: ",
+                "max_tokens": 12,
+                "branches": [
+                    {"id": f"t{idx}_b{b}", "suffix": f"Option {b}: "} for b in range(4)
+                ],
+            }
+            return idx, http_post_raw(f"{base}/v1/tree/generate", payload, timeout=120.0)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            tfuts = [pool.submit(fire_tree, i) for i in range(8)]
+            tresults = [f.result() for f in tfuts]
+
+        t_ok = []
+        t_503 = []
+        t_other = []
+        for idx, (status, lat_ms, hdrs, body) in tresults:
+            if status == 200:
+                t_ok.append((idx, lat_ms, body))
+            elif status == 503:
+                t_503.append((idx, lat_ms, hdrs, body))
+            else:
+                t_other.append((idx, status, lat_ms, body))
+
+        assert not t_other, f"unexpected tree HTTP statuses: {t_other}"
+        assert len(t_ok) >= 1, f"expected >=1 admitted tree, got {len(t_ok)}"
+        assert len(t_503) >= 4, (
+            f"expected >=4 explicit 503 rejections under 8-way tree burst with max_queue=4, "
+            f"got {len(t_503)} (t_ok={len(t_ok)})"
+        )
+        for idx, _, body in t_ok:
+            assert len(body.get("branches", [])) == 4, f"tree {idx} half-admitted: {body}"
+        for idx, _, hdrs, body in t_503:
+            assert body.get("error") == "queue_full", f"tree {idx} bad 503 body: {body}"
+            retry_after = hdrs.get("Retry-After") or hdrs.get("retry-after")
+            assert retry_after == "1", f"tree {idx} missing Retry-After: 1: {hdrs}"
+
+        t_med_503 = statistics.median(lat for _, lat, _, _ in t_503)
+        t_max_503 = max(lat for _, lat, _, _ in t_503)
+        assert t_med_503 < 50.0, f"median tree 503 latency too slow: {t_med_503:.2f} ms"
+        assert t_max_503 < 250.0, f"max tree 503 latency too slow: {t_max_503:.2f} ms"
+
+        time.sleep(0.15)
+        _, metrics3 = http_get_json(f"{base}/metrics")
+        assert metrics3["queue_rejected_requests"] == rej_before_c + len(t_503), (
+            f"tree reject counter mismatch: {metrics3['queue_rejected_requests']} vs {rej_before_c + len(t_503)}"
+        )
+        assert metrics3["reserved_queue_slots"] == 0, (
+            f"leaked reserved_queue_slots: {metrics3['reserved_queue_slots']}"
+        )
+        assert metrics3["queued_requests"] == 0, f"stuck queued_requests: {metrics3['queued_requests']}"
+        assert metrics3["active_requests"] == 0, f"stuck active_requests: {metrics3['active_requests']}"
+        assert metrics3["live_cow_slabs"] == 0, f"KV slab leak after tree burst: {metrics3['live_cow_slabs']}"
+
+        print(
+            f"  [sub-test C] tree_burst=8 (4 branches/tree) max_queue=4 -> ok_200={len(t_ok)} "
+            f"rej_503={len(t_503)} med_503_ms={t_med_503:.2f} max_503_ms={t_max_503:.2f} "
+            f"reserved_after={metrics3['reserved_queue_slots']} live_cow_slabs={metrics3['live_cow_slabs']}"
+        )
         print("BACKPRESSURE_AND_0ULP_OK")
         return 0
     finally:

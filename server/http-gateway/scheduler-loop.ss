@@ -374,10 +374,11 @@
 
 (def (await-metal-ticket-coop! (mctx : :foreign) ticket (bctx : :foreign))
   => :fixnum
-  (let wait ()
+  (let wait ((sleep-s 0.0002 :- :flonum))
     (when (fx= (c-kont-metal-ticket-status mctx ticket) 1)
-      (thread-sleep! 0.001)
-      (wait)))
+      (thread-sleep! sleep-s)
+      (wait (let ((next (fl* sleep-s 2.0)))
+              (if (fl> next 0.001) 0.001 next)))))
   (c-kont-metal-batch-await mctx ticket bctx))
 
 (def (scheduler-loop! (st : server-state))

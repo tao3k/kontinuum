@@ -28,6 +28,8 @@
         req-cancelled-now?
         enqueue-request!
         try-enqueue-request!
+        try-reserve-tree-admission!
+        release-tree-admission!
         reclaim-req-resources!
         flush-sse-buf!
         discard-sse-buf!
@@ -201,6 +203,7 @@
    ;; Atomic telemetry counters:
    (active-reqs      :  AtomicFxBox)
    (queued-reqs      :  AtomicFxBox)
+   (reserved-queue   :  AtomicFxBox)
    (reqs-served      :  AtomicFxBox)
    (reqs-cancelled   :  AtomicFxBox)
    (reqs-timed-out      :  AtomicFxBox)
@@ -315,8 +318,9 @@
   => :boolean
   (using (s st :- server-state)
     (mutex-lock! s.q-mutex)
-    (let ((q (atomic-fxbox-ref s.queued-reqs (memory-order acquire))))
-      (if (and (fx> s.max-queue 0) (fx>= q s.max-queue))
+    (let ((q (atomic-fxbox-ref s.queued-reqs (memory-order acquire)))
+          (r (atomic-fxbox-ref s.reserved-queue (memory-order acquire))))
+      (if (and (fx> s.max-queue 0) (fx>= (fx+ q r) s.max-queue))
         (begin
           (mutex-unlock! s.q-mutex)
           #f)
@@ -326,6 +330,34 @@
           (condition-variable-signal! s.q-cv)
           (mutex-unlock! s.q-mutex)
           #t)))))
+
+(def (try-reserve-tree-admission! (st : server-state) (requested : :fixnum))
+  => :fixnum
+  (using (s st :- server-state)
+    (if (fx<= s.max-queue 0)
+      0
+      (let ((cost (fxmin (fxmax 1 requested) s.max-queue)))
+        (mutex-lock! s.q-mutex)
+        (let ((q (atomic-fxbox-ref s.queued-reqs (memory-order acquire)))
+              (r (atomic-fxbox-ref s.reserved-queue (memory-order acquire))))
+          (if (fx<= (fx+ (fx+ q r) cost) s.max-queue)
+            (begin
+              (atomic-fxbox-fetch-add! s.reserved-queue cost (memory-order relaxed))
+              (mutex-unlock! s.q-mutex)
+              cost)
+            (begin
+              (mutex-unlock! s.q-mutex)
+              -1)))))))
+
+(def (release-tree-admission! (st : server-state) (cost : :fixnum))
+  => :void
+  (using (s st :- server-state)
+    (when (fx> cost 0)
+      (mutex-lock! s.q-mutex)
+      (let* ((r (atomic-fxbox-ref s.reserved-queue (memory-order acquire)))
+             (next (fxmax 0 (fx- r cost))))
+        (atomic-fxbox-set! s.reserved-queue next (memory-order release)))
+      (mutex-unlock! s.q-mutex))))
 
 (def (reclaim-req-resources! (req : gen-req))
   => :void
