@@ -13,6 +13,16 @@
 
 (export sealed-openai-e2e-test)
 
+(def (%string-contains? hay needle)
+  (let ((hl (string-length hay))
+        (nl (string-length needle)))
+    (if (> nl hl) #f
+      (let lp ((i 0))
+        (cond
+          ((> (+ i nl) hl) #f)
+          ((string=? (substring hay i (+ i nl)) needle) #t)
+          (else (lp (+ i 1))))))))
+
 (def (%string-join xs sep)
   (if (null? xs)
     ""
@@ -669,7 +679,67 @@
                     (check (>= d-fused 3) => #t)
                     (check (>= d-forks 1) => #t)
                     (displayln "[PHASE J SINGLE-FLIGHT + SELECTIVE LOGITS E2E] 3/3 0-ULP | sf_forks="
-                               d-forks " fused_logits=" d-fused)))))
+                               d-forks " fused_logits=" d-fused))
+
+                  ;; 21. Unified Tier-1 linear-delta GPU KV prefix reuse + ban_substr constraint on causal miss!
+                  (let* ((uni-nodes
+                          (list (hash ("id" "UNI-SPINE") ("version" 1) ("stratum" 0) ("suffix" #t)
+                                      ("parents" '()) ("deps" '())
+                                      ("payload" (hash ("role" "policy") ("vendor" "Alpha") ("limit" 5000))))
+                                (hash ("id" "UNI-STEP1") ("version" 1) ("stratum" 3) ("suffix" #f)
+                                      ("parents" '("UNI-SPINE")) ("deps" '("FACT-UNI-1"))
+                                      ("payload" (hash ("action" "review")))))))
+                    ;; Cold unified request: pins C4 spine + Radix-TTL + auto-seals evidence under ban_substr="Alpha"
+                    (let-values (((su1 ru1)
+                                  (%http-json port "POST" "/v1/completions"
+                                    (hash ("prompt" "\nDecision: ")
+                                          ("max_tokens" 12)
+                                          ("ban_substr" "Alpha")
+                                          ("context_graph" (hash ("session_id" "uni-tier1") ("root_id" "UNI-STEP1") ("nodes" uni-nodes)))
+                                          ("causal_context"
+                                           (hash ("query_digest" 9101)
+                                                 ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 5)))
+                                                 ("dep_keys" '("FACT-UNI-1"))
+                                                 ("policy_authorized" #t)
+                                                 ("taint_clean" #t)))))))
+                      (let ((txt1 (%hget (car (%hget ru1 "choices")) "text")))
+                        (check su1 => 200)
+                        (check (%hpath ru1 "kontinuum" "causal_bypass" "selected_tier") => "tier-full-cold")
+                        (check (%hpath ru1 "kontinuum" "causal_bypass" "gpu_executed") => #t)
+                        (check (not (%string-contains? txt1 "Alpha")) => #t)))
+                    ;; Dirty-cone Tier-1 linear-delta: late retraction FACT-UNI-1 forces GPU fallback,
+                    ;; which MUST reuse the clean C4/Radix-TTL GPU KV prefix AND still enforce ban_substr!
+                    (let-values (((su2 ru2)
+                                  (%http-json port "POST" "/v1/completions"
+                                    (hash ("prompt" "\nDecision: ")
+                                          ("max_tokens" 12)
+                                          ("ban_substr" "Alpha")
+                                          ("fact_updates"
+                                           (list (hash ("id" "FACT-UNI-1") ("retract" #t)
+                                                       ("valid_time" 10) ("knowledge_time" 6))))
+                                          ("context_graph"
+                                           (hash ("session_id" "uni-tier1") ("root_id" "UNI-STEP2")
+                                                 ("nodes" (list (hash ("id" "UNI-STEP2") ("version" 1) ("stratum" 3)
+                                                                      ("suffix" #f) ("parents" '("UNI-SPINE"))
+                                                                      ("deps" '("UNI-SPINE"))
+                                                                      ("payload" (hash ("action" "re-evaluate"))))))))
+                                          ("causal_context"
+                                           (hash ("query_digest" 9101)
+                                                 ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 6)))
+                                                 ("dep_keys" '("FACT-UNI-1"))
+                                                 ("policy_authorized" #t)
+                                                 ("taint_clean" #t)))))))
+                      (let ((txt2 (%hget (car (%hget ru2 "choices")) "text")))
+                        (check su2 => 200)
+                        (check (%hpath ru2 "kontinuum" "causal_bypass" "selected_tier") => "tier-linear-delta")
+                        (check (%hpath ru2 "kontinuum" "causal_bypass" "cone_dirty") => #t)
+                        (check (%hpath ru2 "kontinuum" "causal_bypass" "gpu_executed") => #t)
+                        (check (%hpath ru2 "kontinuum" "radix_ttl_hit") => #t)
+                        (check (> (%hpath ru2 "kontinuum" "radix_ttl_cached_tokens") 0) => #t)
+                        (check (not (%string-contains? txt2 "Alpha")) => #t)
+                        (displayln "[SCHEME UNIFIED TIER-1 LINEAR-DELTA KV REUSE] cached_toks="
+                                   (%hpath ru2 "kontinuum" "radix_ttl_cached_tokens")
+                                   " ban_substr_enforced=#t")))))))
             (finally
               (%kill-pid! (process-pid proc))
               (with-catch void (lambda () (close-port proc))))))))))

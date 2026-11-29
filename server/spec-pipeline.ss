@@ -16,6 +16,7 @@
         :std/sync/channel
         :kontinuum-substrate/ffi
         :kontinuum-serve/http-json
+        :kontinuum-serve/plan-repair
         :kontinuum-serve/serve-types)
 
 (export opt-hash-table?
@@ -41,6 +42,7 @@
         get-req-history-s32!
         fnv64-chain
         parse-spec-options
+        build-gen-req
         build-kont-response-meta
         start-smp-post-worker!
         smp-post-emit-token!
@@ -739,3 +741,54 @@
                                (commit-loop (fx+ i 1))))))))))
                 (set! r.cpu-sched-ms (+ r.cpu-sched-ms (* (- (now-s) t-post0) 1000.0)))
                 res))))))))))
+
+;; Canonical `gen-req` constructor shared by both direct GPU serving and
+;; `causal_context` Tier-1/Tier-2 miss fallback (ensuring C4 spine/stratum KV
+;; reuse, Radix-TTL pinning, `ProducerDigest` salting, `ban_substr` bitsets,
+;; and `plan_contract` enforcement never diverge across paths).
+(def (build-gen-req (st : server-state)
+                    (req-id : :string)
+                    (prompt-str : :string)
+                    (max-toks : :fixnum)
+                    (stream? : :boolean)
+                    (ban-substr :? :string)
+                    (session-id :? :string)
+                    (tool-ttl-ms :? :fixnum)
+                    (timeout-ms :? :real)
+                    (contract :? plan-contract)
+                    (c4-receipt :~ opt-hash-table?)
+                    (producer-key : :string)
+                    (spec-w : :fixnum)
+                    (spec-b : :fixnum)
+                    (ad-cut : :fixnum)
+                    (verify-logits? : :boolean)
+                    (disable-sharing? : :boolean))
+  (using (s st :- server-state)
+    (let* ((t-tok0 (now-s))
+           (pvec (encode-to-vector s.tok prompt-str))
+           (plen (fxmax 1 (vector-length pvec)))
+           (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id s.tok))))
+           (s-hash (if (and c4-receipt (integer? (json-get c4-receipt "spine_hash")))
+                     (json-get c4-receipt "spine_hash") 0))
+           (s-clen (if (and c4-receipt (fixnum? (json-get c4-receipt "spine_char_len")))
+                     (json-get c4-receipt "spine_char_len") 0))
+           (s-tlen (if (and (> s-hash 0) (fx> s-clen 0) (fx<= s-clen (string-length prompt-str)))
+                     (vector-length (encode-to-vector s.tok (substring prompt-str 0 s-clen)))
+                     0))
+           (p-entries (extract-stratum-prefix-entries s.tok prompt-str c4-receipt))
+           (tok-ms (* (- (now-s) t-tok0) 1000.0))
+           (dl (and timeout-ms (> timeout-ms 0)
+                    (+ (now-ms) (inexact->exact (floor timeout-ms)))))
+           (req (make-gen-req
+                  req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe producer-key) producer-key
+                  (fxmax 1 max-toks) ban-substr session-id tool-ttl-ms dl stream? contract
+                  (make-atomic-fxbox 0)
+                  #f #f #f '() 0 0 0 '() #f 0 s-hash s-tlen p-entries #f
+                  (fxmax -2 spec-w) (fxmax 1 spec-b) (fxmax 0 ad-cut)
+                  verify-logits? disable-sharing?
+                  0 0 0 0 0 2000 0 0 0.0 0 14695981039346656037
+                  (now-s) 0.0 tok-ms 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
+                  #f 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
+                  '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
+                  (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f)))
+      (values req plen))))

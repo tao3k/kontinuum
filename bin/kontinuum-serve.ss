@@ -586,34 +586,10 @@
                         (disable-sharing? : :boolean))
   => :void
   (using (s st :- server-state)
-    ;; Lock-free stateless BPE encoding runs concurrently across all SMP HTTP threads.
-    (let* ((t-tok0 (now-s))
-           (pvec (encode-to-vector s.tok prompt-str))
-           (plen (fxmax 1 (vector-length pvec)))
-           (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id s.tok))))
-           (s-hash (if (and c4-receipt (integer? (json-get c4-receipt "spine_hash")))
-                     (json-get c4-receipt "spine_hash") 0))
-           (s-clen (if (and c4-receipt (fixnum? (json-get c4-receipt "spine_char_len")))
-                     (json-get c4-receipt "spine_char_len") 0))
-           (s-tlen (if (and (> s-hash 0) (fx> s-clen 0) (fx<= s-clen (string-length prompt-str)))
-                     (vector-length (encode-to-vector s.tok (substring prompt-str 0 s-clen)))
-                     0))
-           (p-entries (extract-stratum-prefix-entries s.tok prompt-str c4-receipt))
-           (tok-ms (* (- (now-s) t-tok0) 1000.0))
-           (dl (and timeout-ms (> timeout-ms 0)
-                    (+ (now-ms) (inexact->exact (floor timeout-ms)))))
-           (req (make-gen-req
-                  req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe producer-key) producer-key
-                  (fxmax 1 max-toks) ban-substr session-id tool-ttl-ms dl stream? contract
-                  (make-atomic-fxbox 0)
-                  #f #f #f '() 0 0 0 '() #f 0 s-hash s-tlen p-entries #f
-                  (fxmax -2 spec-w) (fxmax 1 spec-b) (fxmax 0 ad-cut)
-                  verify-logits? disable-sharing?
-                  0 0 0 0 0 2000 0 0 0.0 0 14695981039346656037
-                  (now-s) 0.0 tok-ms 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
-                  #f 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
-                  '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
-                  (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f)))
+    (let-values (((req plen)
+                  (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
+                                 tool-ttl-ms timeout-ms contract c4-receipt producer-key
+                                 spec-w spec-b ad-cut verify-logits? disable-sharing?)))
       (enqueue-request! s req)
       (if stream?
         (let ((writer (begin-sse-stream! resp))
@@ -803,35 +779,6 @@
         (graph-kv-compile-request!
           s.graph-kv graph-obj ep-id prod-key healthy? retracted)))
 
-    (def (run-live-decode-sync! (prompt-str : :string) (max-toks : :fixnum))
-      (let* ((ep (evolution-engine-epoch-snapshot evo-engine))
-             (prod-key (epoch->producer-key ep))
-             (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
-             (req-id (string-append "causal-" (number->string (now-ms)) "-" (number->string seq-n)))
-             (pvec (encode-to-vector s.tok prompt-str))
-             (plen (fxmax 1 (vector-length pvec)))
-             (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id s.tok))))
-             (req (make-gen-req
-                    req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe prod-key) prod-key
-                    (fxmax 1 max-toks) #f #f #f #f #f #f
-                    (make-atomic-fxbox 0)
-                    #f #f #f '() 0 0 0 '() #f 0 0 0 '() #f
-                    0 1 0 #f #f
-                    0 0 0 0 0 2000 0 0 0.0 0 14695981039346656037
-                    (now-s) 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
-                    #f 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
-                    '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
-                    (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f)))
-        (enqueue-request! s req)
-        (let wait-loop ()
-          (let ((ev (req-pop-event! req)))
-            (cond
-              ((not ev) (values "" 0))
-              ((eq? (car ev) 'done)
-               (let ((info (cdr ev)))
-                 (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)))))
-              (else (wait-loop)))))))
-
     ;; Sole Canonical Client Entrypoint (`POST /v1/chat/completions` & `POST /v1/completions`):
     ;; Unifies standard OpenAI generation, bi-temporal `fact_updates`, C4 `context_graph`
     ;; KV compilation, and `causal_context` Tier-0 Zero-Thinking Bypass behind a fail-closed
@@ -888,30 +835,59 @@
                                           (or session-id (json-get g-rcpt "session_id"))
                                           (or tool-ttl-ms 600000)
                                           (eq? (json-get g-rcpt "producer_contaminated") #t)))
-                                      (values base-prompt #f session-id tool-ttl-ms #f))))
-                        (if (and (not stream?) (hash-table? causal-ctx))
-                          (let* ((_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
-                                      (hash-put! causal-ctx "producer_digest" (json-get ep "producer_digest"))))
-                                 (cb (evidence-store-execute-or-bypass!
-                                       ev-store s.facts causal-ctx prompt-str max-toks run-live-decode-sync!))
-                                 (text (or (json-get cb "text") ""))
-                                 (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
-                                 (tier (or (json-get cb "selected_tier") "tier-full-cold"))
-                                 (_ (when (string=? tier "tier-bypass")
-                                      (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))))
-                                 (reason (cond ((string=? tier "tier-bypass") 'causal_bypass)
-                                               ((string=? tier "tier-decline") 'declined)
-                                               (else 'stop)))
-                                 (kont-meta (hash ("batch_invariant_0ulp" #t) ("epoch_id" (json-get ep "epoch_id"))
-                                                  ("producer_key" live-prod-key) ("producer_digest" (json-get ep "producer_digest"))
-                                                  ("fact_updates_applied" (length applied-facts)) ("causal_bypass" cb))))
-                            (when c4-receipt (hash-put! kont-meta "c4_graph_kv" c4-receipt))
-                            (write-completion-response! resp is-chat? req-id s.model-name reason text 0 n-gen kont-meta))
-                          (let-values (((spec-w spec-b ad-cut verify-logits? disable-sharing?) (parse-spec-options obj req-id)))
+                                      (values base-prompt #f session-id tool-ttl-ms #f)))
+                                   ((spec-w spec-b ad-cut verify-logits? disable-sharing?)
+                                    (parse-spec-options obj req-id)))
+                        (let ((eff-disable-sharing? (or disable-sharing? contaminated?)))
+                          (if (and (not stream?) (hash-table? causal-ctx))
+                            (let* ((gpu-info #f)
+                                   (gpu-plen 0)
+                                   (run-governed-decode!
+                                    (lambda ((p-str : :string) (m-toks : :fixnum))
+                                      (let-values (((greq plen)
+                                                    (build-gen-req s req-id p-str m-toks #f ban-substr eff-sid eff-ttl
+                                                                   timeout-ms contract c4-receipt live-prod-key
+                                                                   spec-w spec-b ad-cut verify-logits? eff-disable-sharing?)))
+                                        (set! gpu-plen plen)
+                                        (enqueue-request! s greq)
+                                        (let wait-loop ()
+                                          (let ((ev (req-pop-event! greq)))
+                                            (cond
+                                              ((not ev) (values "" 0))
+                                              ((eq? (car ev) 'done)
+                                               (let ((info (cdr ev)))
+                                                 (set! gpu-info info)
+                                                 (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)))))
+                                              (else (wait-loop))))))))
+                                   (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
+                                        (hash-put! causal-ctx "producer_digest" (json-get ep "producer_digest"))))
+                                   (cb (evidence-store-execute-or-bypass!
+                                         ev-store s.facts causal-ctx prompt-str max-toks run-governed-decode!))
+                                   (text (or (json-get cb "text") ""))
+                                   (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
+                                   (tier (or (json-get cb "selected_tier") "tier-full-cold"))
+                                   (_ (when (string=? tier "tier-bypass")
+                                        (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))))
+                                   (reason (cond ((string=? tier "tier-bypass") 'causal_bypass)
+                                                 ((string=? tier "tier-decline") 'declined)
+                                                 (gpu-info (cdr (assq 'reason gpu-info)))
+                                                 (else 'stop)))
+                                   (kont-meta (if gpu-info
+                                                (build-kont-response-meta gpu-info gpu-plen c4-receipt 0.0)
+                                                (hash ("batch_invariant_0ulp" #t) ("radix_ttl_hit" #f)
+                                                      ("radix_ttl_cached_tokens" 0) ("global_spine_hit" #f)
+                                                      ("producer_key" live-prod-key)))))
+                              (hash-put! kont-meta "epoch_id" (json-get ep "epoch_id"))
+                              (hash-put! kont-meta "producer_digest" (json-get ep "producer_digest"))
+                              (hash-put! kont-meta "fact_updates_applied" (length applied-facts))
+                              (hash-put! kont-meta "causal_bypass" cb)
+                              (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
+                                (hash-put! kont-meta "c4_graph_kv" c4-receipt))
+                              (write-completion-response! resp is-chat? req-id s.model-name reason text gpu-plen n-gen kont-meta))
                             (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                                ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                                live-prod-key spec-w spec-b ad-cut verify-logits?
-                                               (or disable-sharing? contaminated?))))))))))))))
+                                               eff-disable-sharing?)))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)
