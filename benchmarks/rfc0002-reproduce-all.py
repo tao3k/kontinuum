@@ -59,7 +59,7 @@ def main() -> int:
         ("lean-continuation-kv", ["lean", "dev/proofs/lean/ContinuationKV.lean"]),
         ("lean-tree-cancel", ["lean", "dev/proofs/lean/TreeCancelRadixRefinement.lean"]),
         ("lean-multilevel", ["lean", "dev/proofs/lean/MultiLevelTreeRefinement.lean"]),
-        ("lean-tree-contract-16", ["lean", "dev/proofs/lean/ContinuationTreeContract.lean"]),
+        ("lean-tree-contract-17", ["lean", "dev/proofs/lean/ContinuationTreeContract.lean"]),
         (
             "quint-tree-cancel",
             [
@@ -73,6 +73,7 @@ def main() -> int:
         ("metal-sampling-logprobs", [sys.executable, "t/integration/http/test_sampling_logprobs_and_stop.py"]),
         ("metal-kv-offload-sse", [sys.executable, "t/integration/http/test_kv_offload_and_multiturn_sse.py"]),
         ("metal-dfa-structured", [sys.executable, "t/integration/http/test_dfa_structured_outputs.py"]),
+        ("metal-tile-solver", [sys.executable, "t/integration/http/test_tile_schedule_online_solver.py"]),
         ("metal-plas-hol-fairness", [sys.executable, "t/integration/http/test_plas_hol_fairness.py"]),
         ("metal-tree-serve", [sys.executable, "t/integration/http/test_tree_serve.py"]),
         ("metal-tree-search", [sys.executable, "t/integration/http/test_tree_search.py"]),

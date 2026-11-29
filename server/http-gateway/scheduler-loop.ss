@@ -12,6 +12,7 @@
 (import :std/control
         :std/sync/atomic
         :kontinuum-substrate/ffi
+        "../../kernel/tile-schedule/online-solver.ss"
         "./http-json.ss"
         "./fact-store.ss"
         "./plan-repair.ss"
@@ -210,12 +211,35 @@
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (let* ((policy (choose-cut-policy s.joint-cut-mode
-                                      (if r.contract #t #f)
-                                      s.arena-blocks
-                                      (c-kont-arena-live-blocks s.arena)
-                                      active-count))
+    (let* ((clause-toks (fxmax 16 (fx+ r.plen r.decode-step)))
+           (plan (choose-cut-plan
+                   s.joint-cut-mode
+                   (if r.contract #t #f)
+                   (c-kont-exec-backend-name s.ectx)
+                   s.arena-blocks
+                   (c-kont-arena-live-blocks s.arena)
+                   clause-toks
+                   s.tokens-per-block
+                   active-count
+                   (c-kont-exec-ctx-inflight-slots s.ectx)
+                   (live-prefill-us-per-tok s)
+                   (live-decode-us-per-wave s)
+                   s.prefill-chunk
+                   (online-exec-plan-pack-group-width s.exec-plan)))
+           (policy (online-exec-plan-cut-policy plan))
+           (dw (online-exec-plan-dispatch-width plan))
+           (saved-us (online-exec-plan-estimated-saved-us plan))
            (keep? (or (not r.ckpt-seq) (eq? policy 'keep))))
+      (atomic-fxbox-fetch-add! s.solver-invocations 1 (memory-order relaxed))
+      (cond
+       ((eq? dw 'paired)
+        (atomic-fxbox-fetch-add! s.solver-paired-decisions 1 (memory-order relaxed)))
+       ((eq? dw 'wait-paired)
+        (atomic-fxbox-fetch-add! s.solver-wait-decisions 1 (memory-order relaxed)))
+       (else
+        (atomic-fxbox-fetch-add! s.solver-serial-decisions 1 (memory-order relaxed))))
+      (when (fx> saved-us 0)
+        (atomic-fxbox-fetch-add! s.solver-saved-us (fxmin saved-us 10000000) (memory-order relaxed)))
       (if (and keep? r.seq)
         (begin
           (when r.ckpt-seq
@@ -538,7 +562,10 @@
           (let ((stage-decode!
                  (lambda ((cands :- :list))
                    (when (pair? cands)
-                     (let-values (((packed coalesced) (pack-decode-candidates cands s.prefix-pack?)))
+                     (let-values (((packed coalesced)
+                                   (pack-decode-candidates
+                                     cands s.prefix-pack?
+                                     (online-exec-plan-pack-group-width s.exec-plan))))
                        (when (fx> coalesced 0)
                          (atomic-fxbox-fetch-add! s.prefix-packed-waves 1 (memory-order relaxed))
                          (atomic-fxbox-fetch-add! s.prefix-coalesced-rows coalesced (memory-order relaxed)))

@@ -9,6 +9,7 @@
 (import :std/sync/atomic
         :kontinuum-substrate/ffi
         "../../compiler/contract-decoder/dfa-compiler.ss"
+        "../../kernel/tile-schedule/online-solver.ss"
         "./http-json.ss"
         "./fact-store.ss"
         "./plan-repair.ss")
@@ -24,6 +25,8 @@
         sample-cfg-with-seed
         sample-cfg-merge-key
         resolve-or-compile-dfa!
+        live-prefill-us-per-tok
+        live-decode-us-per-wave
         find-stop-seq-match
         find-stop-seq-index
         max-stop-seq-len
@@ -386,8 +389,33 @@
    (dfa-mu                  :- :mutex)
    (dfa-compiled            :  AtomicFxBox)
    (dfa-cache-hits          :  AtomicFxBox)
-   (dfa-masked-steps        :  AtomicFxBox))
+   (dfa-masked-steps        :  AtomicFxBox)
+   ;; Lowered `kernel/tile-schedule` online execution plan & solver telemetry (Foundation B):
+   (exec-plan               :  online-exec-plan)
+   (solver-invocations      :  AtomicFxBox)
+   (solver-paired-decisions :  AtomicFxBox)
+   (solver-serial-decisions :  AtomicFxBox)
+   (solver-wait-decisions   :  AtomicFxBox)
+   (solver-saved-us         :  AtomicFxBox))
   final: #t)
+
+(def (live-prefill-us-per-tok (st : server-state))
+  => :integer
+  (using (s st :- server-state)
+    (let ((toks (atomic-fxbox-ref s.prefill-tokens (memory-order acquire)))
+          (us   (atomic-fxbox-ref s.prefill-us (memory-order acquire))))
+      (if (and (fx> toks 0) (fx> us 0))
+        (max 1 (quotient us toks))
+        0))))
+
+(def (live-decode-us-per-wave (st : server-state))
+  => :integer
+  (using (s st :- server-state)
+    (let ((waves (atomic-fxbox-ref s.decode-waves (memory-order acquire)))
+          (us    (atomic-fxbox-ref s.decode-us (memory-order acquire))))
+      (if (and (fx> waves 0) (fx> us 0))
+        (max 1 (quotient us waves))
+        0))))
 
 (def %dfa-cache-max-entries 64)
 

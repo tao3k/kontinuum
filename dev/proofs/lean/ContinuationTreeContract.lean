@@ -757,4 +757,119 @@ theorem dfa_constrained_decode_soundness_and_rollback_safety
   · rw [← stepTokens_eq_stepBytes_flatten, hComb]
   · simp [hDiffSchema]
 
+/-- Online joint cut-layout & dispatch-width choice mirroring
+    `kernel/tile-schedule/online-solver.ss` (`solve-online-cut-plan`) and
+    `kernel/tile-schedule/funcs.ss` (`evaluate-layout-trace`). -/
+inductive OnlineCutLayout where
+  | keep
+  | replay
+deriving DecidableEq
+
+inductive OnlineDispatchWidth where
+  | serial
+  | paired
+deriving DecidableEq
+
+/-- Exact peak KV slab footprint (`profile-peak-pages` in `kernel/tile-schedule/funcs.ss`). -/
+def onlinePeakPages (base saved lane : Nat)
+    (layout : OnlineCutLayout) (width : OnlineDispatchWidth) : Nat :=
+  let s := match layout with | .keep => saved | .replay => 0
+  let m := match width with | .paired => 2 | .serial => 1
+  base + s + m * lane
+
+/-- Exact single-window service cost (`profile-entry-us + profile-window-ticks` for ready = 2). -/
+def onlineJointCostUs (forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay : Nat)
+    (layout : OnlineCutLayout) (width : OnlineDispatchWidth) : Nat :=
+  let entry := match layout with | .keep => forward + setup | .replay => forward
+  let svc := match layout with | .keep => restore + suffix | .replay => restore + replayExtra + suffix
+  let win := match width with
+    | .serial => 2 * svc
+    | .paired => svc + (match layout with | .keep => pairTaxKeep | .replay => pairTaxReplay)
+  entry + win
+
+/-- Online joint solver (`solve-online-cut-plan` in `kernel/tile-schedule/online-solver.ss`):
+    evaluates the feasible `(layout, width)` frontier under `budget` for `ready = 2`,
+    choosing the minimum-cost feasible pair. -/
+def solveOnlineJointChoice
+    (budget base saved lane forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay : Nat) :
+    Option (OnlineCutLayout × OnlineDispatchWidth) :=
+  let kpOk := decide (onlinePeakPages base saved lane .keep .paired ≤ budget)
+  let ksOk := decide (onlinePeakPages base saved lane .keep .serial ≤ budget)
+  let rpOk := decide (onlinePeakPages base saved lane .replay .paired ≤ budget)
+  let rsOk := decide (onlinePeakPages base saved lane .replay .serial ≤ budget)
+  let kBest : Option (OnlineDispatchWidth × Nat) :=
+    if kpOk then
+      some (.paired, onlineJointCostUs forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay .keep .paired)
+    else if ksOk then
+      some (.serial, onlineJointCostUs forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay .keep .serial)
+    else none
+  let rBest : Option (OnlineDispatchWidth × Nat) :=
+    if rpOk then
+      some (.paired, onlineJointCostUs forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay .replay .paired)
+    else if rsOk then
+      some (.serial, onlineJointCostUs forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay .replay .serial)
+    else none
+  match kBest, rBest with
+  | some (kw, kc), some (rw, rc) =>
+      if kc ≤ rc then some (.keep, kw) else some (.replay, rw)
+  | some (kw, _), none => some (.keep, kw)
+  | none, some (rw, _) => some (.replay, rw)
+  | none, none => none
+
+/-- Theorem 17: Online Tile-Schedule Joint Solver Budget Safety & H2 Regime Optimality
+    (`kernel/tile-schedule/online-solver.ss` + `kernel/tile-schedule/funcs.ss`):
+    (a) **Ample-Budget Regime**: When `keep + paired` fits (`base + saved + 2*lane <= budget`)
+        and `setup + pairTaxKeep <= replayExtra + pairTaxReplay`, the solver selects
+        `(.keep, .paired)` and strictly obeys `onlinePeakPages <= budget`.
+    (b) **Tight-Budget Joint H2 Flip**: When `base + 2*lane <= budget < base + saved + 2*lane`
+        (so keeping a cut forces serial degradation while replaying unlocks paired execution)
+        and `replayExtra + pairTaxReplay < setup + restore + suffix`, the solver automatically
+        flips to `(.replay, .paired)`, strictly beating `(.keep, .serial)` while remaining
+        within `budget`.
+    (c) **Infeasible-Budget Graceful Safety**: Whenever `budget < base + lane`, the solver
+        returns `none` (triggering graceful `'replay` degradation with 0 checkpoint allocations). -/
+theorem online_tile_solver_joint_optimality_and_budget_safety
+    (budgetAmple budgetTight budgetOom base saved lane
+     forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay : Nat)
+    (hAmple : base + saved + 2 * lane ≤ budgetAmple)
+    (hKeepCheaper : setup + pairTaxKeep ≤ replayExtra + pairTaxReplay)
+    (hTightFitsReplay : base + 2 * lane ≤ budgetTight)
+    (hTightNoKeepPaired : budgetTight < base + saved + 2 * lane)
+    (hTightReplayBeatsSerial : replayExtra + pairTaxReplay < setup + restore + suffix)
+    (hOom : budgetOom < base + lane) :
+    solveOnlineJointChoice budgetAmple base saved lane
+      forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay = some (.keep, .paired) ∧
+    onlinePeakPages base saved lane .keep .paired ≤ budgetAmple ∧
+    solveOnlineJointChoice budgetTight base saved lane
+      forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay = some (.replay, .paired) ∧
+    onlinePeakPages base saved lane .replay .paired ≤ budgetTight ∧
+    onlineJointCostUs forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay .replay .paired <
+      onlineJointCostUs forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay .keep .serial ∧
+    solveOnlineJointChoice budgetOom base saved lane
+      forward setup restore replayExtra suffix pairTaxKeep pairTaxReplay = none := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · unfold solveOnlineJointChoice onlinePeakPages onlineJointCostUs
+    have h1 : base + saved + 2 * lane ≤ budgetAmple := hAmple
+    have h2 : base + 2 * lane ≤ budgetAmple := by omega
+    have h3 : forward + setup + (restore + suffix + pairTaxKeep) ≤
+              forward + (restore + replayExtra + suffix + pairTaxReplay) := by omega
+    simp [h1, h2, h3]
+  · unfold onlinePeakPages; dsimp; omega
+  · unfold solveOnlineJointChoice onlinePeakPages onlineJointCostUs
+    have hkp : ¬ (base + saved + 2 * lane ≤ budgetTight) := by omega
+    have hrp : base + 2 * lane ≤ budgetTight := hTightFitsReplay
+    by_cases hks : base + saved + lane ≤ budgetTight
+    · have hlt : ¬ (forward + setup + 2 * (restore + suffix) ≤
+                    forward + (restore + replayExtra + suffix + pairTaxReplay)) := by omega
+      simp [hkp, hrp, hks, hlt]
+    · simp [hkp, hrp, hks]
+  · unfold onlinePeakPages; dsimp; omega
+  · unfold onlineJointCostUs; dsimp; omega
+  · unfold solveOnlineJointChoice onlinePeakPages
+    have h1 : ¬ (base + saved + 2 * lane ≤ budgetOom) := by omega
+    have h2 : ¬ (base + saved + lane ≤ budgetOom) := by omega
+    have h3 : ¬ (base + 2 * lane ≤ budgetOom) := by omega
+    have h4 : ¬ (base + lane ≤ budgetOom) := by omega
+    simp [h1, h2, h3, h4]
+
 end Kontinuum.ContinuationTreeContract

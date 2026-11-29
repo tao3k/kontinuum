@@ -10,6 +10,7 @@
         :std/net/http/server
         :std/time/timeout
         :kontinuum-substrate/ffi
+        "../../kernel/tile-schedule/online-solver.ss"
         "./http-json.ss"
         "./fact-store.ss"
         "./plan-repair.ss"
@@ -60,12 +61,15 @@
            (kv-bytes (c-kont-model-kv-block-bytes model))
            (arena (c-kont-arena-create arena-blocks kv-bytes))
            (ectx (c-kont-exec-ctx-create-by-name backend-pref model arena gpu-batch max-seq-len))
+           (active-backend (c-kont-exec-backend-name ectx))
+           (exec-plan (synthesize-device-exec-plan active-backend arena-blocks max-batch prefill-chunk tpb))
+           (eff-prefill-chunk (online-exec-plan-prefill-chunk exec-plan))
            (bctx (c-kont-batch-ctx-create model gpu-batch max-seq-len))
            (bctx-pf (c-kont-batch-ctx-create model gpu-batch max-seq-len))
            (radix (c-kont-radix-create arena 256))
            (st (make-server-state
                  model-name model tok digit-tbl arena ectx bctx bctx-pf radix
-                 max-batch max-queue max-seq-len arena-blocks tpb prefill-chunk
+                 max-batch max-queue max-seq-len arena-blocks tpb eff-prefill-chunk
                  prefix-pack? cross-tenant-dedup? result-cache-ttl-ms joint-cut-mode
                  admission-policy plas-age-ms short-reserve-slots short-work-thresh
                  (make-hash-table)
@@ -87,7 +91,10 @@
                  (make-atomic-fxbox 0)
                  (make-vector 512 0) (make-atomic-fxbox 0) (make-mutex 'kont-qwait)
                  (make-hash-table) (make-mutex 'kont-dfa)
-                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 exec-plan
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
            (httpd (new-http-server
                     (ServerConfig
                       mux: (make-http-router st)

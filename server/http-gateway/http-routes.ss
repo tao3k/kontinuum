@@ -11,6 +11,7 @@
         :std/net/url
         :kontinuum-substrate/ffi
         "../../compiler/contract-decoder/dfa-compiler.ss"
+        "../../kernel/tile-schedule/online-solver.ss"
         "./http-json.ss"
         "./fact-store.ss"
         "./plan-owner.ss"
@@ -206,6 +207,10 @@
               ("async_metal_pipeline" (string=? (c-kont-exec-backend-name s.ectx) "metal"))
               ("prefix_lineage_packing" s.prefix-pack?)
               ("joint_cut_policy" s.joint-cut-mode)
+              ("tile_schedule_solver" "kernel/tile-schedule")
+              ("exec_plan_backend" (online-exec-plan-backend-name s.exec-plan))
+              ("exec_plan_pack_width" (online-exec-plan-pack-group-width s.exec-plan))
+              ("exec_plan_prefill_chunk" (online-exec-plan-prefill-chunk s.exec-plan))
               ("admission_policy" s.admission-policy)
               ("plas_age_ms" s.plas-age-ms)
               ("short_reserve_slots" s.short-reserve-slots)
@@ -268,6 +273,13 @@
               ("prefix_coalesced_rows" (atomic-fxbox-ref s.prefix-coalesced-rows (memory-order acquire)))
               ("joint_cuts_kept" (atomic-fxbox-ref s.joint-cuts-kept (memory-order acquire)))
               ("joint_cuts_replayed" (atomic-fxbox-ref s.joint-cuts-replayed (memory-order acquire)))
+              ("solver_invocations" (atomic-fxbox-ref s.solver-invocations (memory-order acquire)))
+              ("solver_paired_decisions" (atomic-fxbox-ref s.solver-paired-decisions (memory-order acquire)))
+              ("solver_serial_decisions" (atomic-fxbox-ref s.solver-serial-decisions (memory-order acquire)))
+              ("solver_wait_orphan_decisions" (atomic-fxbox-ref s.solver-wait-decisions (memory-order acquire)))
+              ("solver_estimated_saved_us" (atomic-fxbox-ref s.solver-saved-us (memory-order acquire)))
+              ("live_prefill_us_per_tok" (live-prefill-us-per-tok s))
+              ("live_decode_us_per_wave" (live-decode-us-per-wave s))
               ("cross_tenant_cow_hits" (atomic-fxbox-ref s.cross-tenant-hits (memory-order acquire)))
               ("single_flight_defers" (atomic-fxbox-ref s.single-flight-defers (memory-order acquire)))
               ("single_flight_coalesced" (atomic-fxbox-ref s.single-flight-coalesced (memory-order acquire)))

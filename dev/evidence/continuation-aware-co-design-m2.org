@@ -1149,3 +1149,47 @@ Measured in one clean sequential run (=Qwen2.5-3B-Instruct Q4_0=) via
 - *Full 16-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=):
   =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*16 contract theorems*), Quint =3/3= (0.93s), and
   all *11 live Metal integration suites* passed *=16/16 in 288.44s=* (=RFC0002_REPRODUCE_ALL_OK=).
+
+* 25. Foundation B Closure: =kernel/tile-schedule= Online Joint Solver & Hardware-Agnostic =online-exec-plan= Wired into =kontinuum-serve= & Lean Theorem 17
+
+** 25.1 Closing the Offline-Compiler vs. Online-Server Split (ZERO New =/v1/*= Endpoints)
+
+Eliminating the last ad-hoc heuristic in [[file:../../server/http-gateway/joint-scheduler.ss][joint-scheduler.ss]],
+we compiled [[file:../../kernel/tile-schedule/funcs.ss][kernel/tile-schedule/funcs.ss]]
+(=evaluate-layout-trace=, mirroring =ContinuationSchedule.lean= / =OnlineContinuationSchedule.lean=)
+and a new hardware-agnostic online solver module
+[[file:../../kernel/tile-schedule/online-solver.ss][kernel/tile-schedule/online-solver.ss]] (192 LOC,
+zero =:clan/poo= / zero Metal dependency) directly into =kontinuum-serve=:
+- *Startup Lowered Execution Plan (=synthesize-device-exec-plan=)*: selects backend tile profiles
+  (=metal= / =cuda= / =ascend= -> =pack_group_width=8=; portable =cpu= -> =pack_group_width=4=)
+  and budget-validated =prefill_chunk= from the active =kont_exec_*= device backend.
+- *Per-Cut Online Joint Solver (=solve-online-cut-plan=)*: invoked live at every clause cut inside
+  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]] (=save-clause-checkpoint!=),
+  evaluating =('keep, 'replay) x ('serial, 'adaptive-best)= via =evaluate-layout-trace= using
+  live measured GPU prefill/decode telemetry (=live_prefill_us_per_tok=, =live_decode_us_per_wave=),
+  live KV slab residency, active branch width, and async in-flight orphan slots.
+- *Hardware-Agnostic Gateway & Observability*: preserves =ZERO_METAL_COUPLING_IN_GATEWAY_OK= and
+  adds 0 new =/v1/*= routes, exposing =tile_schedule_solver=, =exec_plan_*= in =/health= and
+  =solver_invocations=, =solver_paired_decisions=, =solver_serial_decisions=,
+  =solver_wait_orphan_decisions=, =solver_estimated_saved_us=, =live_prefill_us_per_tok=,
+  =live_decode_us_per_wave= in =/metrics=.
+
+** 25.2 Live Metal Verification (=test_tile_schedule_online_solver.py=), Lean Theorem 17 & 17/17 Gate
+
+Measured in one clean sequential run (=Qwen2.5-3B-Instruct Q4_0=) via
+[[file:../../t/integration/http/test_tile_schedule_online_solver.py][test_tile_schedule_online_solver.py]]:
+
+| Verification Sub-Test | Measured Live Result (=Qwen2.5-3B-Instruct Q4_0=) |
+|-----------------------+---------------------------------------------------|
+| Sub-test 1: =/health= lowered execution plan | =tile_schedule_solver="kernel/tile-schedule"=, =exec_plan_backend="metal"=, =exec_plan_pack_width=8=, =exec_plan_prefill_chunk=128= |
+| Sub-test 2: Ample arena (=arena_blocks=512=, 2 concurrent contracted plans) | =solver_invocations=11=, =joint_cuts_kept=11=, =solver_paired_decisions=9=, =solver_estimated_saved_us=9,371,875=, calibrated =pf_us_tok=8069=, =dec_us_wave=56951=, =hbm=0 dram=0= |
+| Sub-test 3: Tight arena (=arena_blocks=72=, 4 concurrent contracted plans, H2 regime) | *=oom=0=* (4/4 200 OK), =solver_invocations=18=, =kept=13=, *=replayed=5=* (live H2 automatic flip!), *=paired=17=*, =hbm=0 dram=0= |
+
+- *Lean 4 Theorem 17* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+  proved =online_tile_solver_joint_optimality_and_budget_safety= (*17 unbounded theorems*,
+  *0 =sorry=*, *0 warnings*), verifying strict KV budget safety (=onlinePeakPages <= budget=),
+  ample-budget =(.keep, .paired)= optimality, tight-budget H2 automatic flip to =(.replay, .paired)=
+  strictly beating =(.keep, .serial)=, and infeasible-budget graceful degradation.
+- *Full 17-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=):
+  =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*17 contract theorems*), Quint =3/3= (0.58s), and
+  all *12 live Metal integration suites* passed *=17/17 in 356.71s=* (=RFC0002_REPRODUCE_ALL_OK=).

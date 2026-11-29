@@ -19,9 +19,11 @@
 (import :std/control
         :std/sync/atomic
         :kontinuum-substrate/ffi
+        "../../kernel/tile-schedule/online-solver.ss"
         "./serve-types.ss")
 
 (export pack-decode-candidates
+        choose-cut-plan
         choose-cut-policy
         capture-clause-cut-k
         resume-clause-cut-k)
@@ -52,8 +54,8 @@
 ;;; each root family by deepest COW frontier slab `blk-deep` (largest sub-family
 ;;; first) so contiguous 8-row Split-8 FlashGQA tiles maximize uniform-slab depth
 ;;; across both depth-1 and depth >= 2 multi-family trees.
-(def (pack-decode-candidates (cands : :list) (enabled? : :boolean))
-  (if (or (not enabled?) (null? cands) (null? (cdr cands)))
+(def (pack-decode-candidates (cands : :list) (enabled? : :boolean) (pack-width : :fixnum := 8))
+  (if (or (not enabled?) (fx<= pack-width 1) (null? cands) (null? (cdr cands)))
     (values cands 0)
     (let ((root-groups (make-hash-table))
           (root-keys '()))
@@ -113,28 +115,39 @@
              (packed (apply append (map cdr sorted))))
         (values packed coalesced)))))
 
-;;; Joint budget-aware cut policy (`ContinuationSchedule.lean`):
-;;; Chooses `'keep` vs. `'replay` given configured mode (`"auto"`, `"always-keep"`,
-;;; `"always-replay"`), whether the request has a semantic contract, arena slab
-;;; headroom, and active batch width.
+;;; Joint budget-aware cut solver (`kernel/tile-schedule/online-solver.ss` +
+;;; `kernel/tile-schedule/funcs.ss`, mirroring `ContinuationSchedule.lean`):
+;;; Evaluates live `('keep, 'replay) x ('serial, 'adaptive-best)` via
+;;; `evaluate-layout-trace` using live backend hardware profile, KV arena slab
+;;; residency, in-flight orphan slots, and measured prefill/decode latency.
+(def (choose-cut-plan (mode : :string)
+                      (has-contract? : :boolean)
+                      (backend-name : :string)
+                      (arena-blocks : :fixnum)
+                      (live-blocks : :fixnum)
+                      (clause-tokens : :fixnum)
+                      (tokens-per-block : :fixnum)
+                      (active-count : :fixnum)
+                      (inflight-slots : :fixnum)
+                      (live-pf-us-per-tok : :integer)
+                      (live-dec-us-per-wave : :integer)
+                      (prefill-chunk : :fixnum)
+                      (pack-width :? :fixnum := #f))
+  => online-exec-plan
+  (solve-online-cut-plan
+    mode has-contract? backend-name arena-blocks live-blocks clause-tokens
+    tokens-per-block active-count inflight-slots live-pf-us-per-tok
+    live-dec-us-per-wave prefill-chunk pack-width))
+
 (def (choose-cut-policy (mode : :string)
                         (has-contract? : :boolean)
                         (arena-blocks : :fixnum)
                         (live-blocks : :fixnum)
                         (active-count : :fixnum))
   => :symbol
-  (cond
-   ((string=? mode "always-replay") 'replay)
-   ((string=? mode "always-keep")   (if has-contract? 'keep 'replay))
-   (else
-    ;; "auto": retain COW clause cut for contracted requests whenever arena
-    ;; headroom keeps >= 2 private slabs per active branch (preventing a retained
-    ;; cut from starving paired sibling decode under tight budgets).
-    (let* ((free-slabs (fx- arena-blocks live-blocks))
-           (reserve-slabs (fxmax 8 (fx* 2 (fxmax 1 active-count)))))
-      (if (and has-contract? (fx>= free-slabs reserve-slabs))
-        'keep
-        'replay)))))
+  (online-exec-plan-cut-policy
+    (choose-cut-plan mode has-contract? "auto" arena-blocks live-blocks
+                     32 16 active-count 0 0 0 128 #f)))
 
 ;;; Capture a true SRFI-226 delimited continuation AT the original clause boundary.
 ;;; The captured continuation `k` closes over the immutable logical cut state
