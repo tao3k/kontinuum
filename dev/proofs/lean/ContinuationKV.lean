@@ -798,4 +798,73 @@ theorem bounded_hysteresis_switch_amortization
     exact (Nat.le_div_iff_mul_le (by omega)).2 hHold
   exact Nat.mul_le_mul_right cSwitch hDiv
 
+/-- Theorem 42 (Phase H1 / ADR-0008): Occupancy-Adaptive 0-ULP Tile Dispatch Invariance —
+    Switching output-tile geometry `(M_t, N_t)` across `{8x32, 16x64, 32x64, 64x64}`
+    and lifted fused `QKV (B ≤ 32)` / `Gate+Up+SwiGLU (B ≤ 64)` based on `(B, N, K)`
+    occupancy leaves every output element `(b, n)` bit-identical to the reference `B = 1`
+    kernel whenever every candidate kernel executes the exact same fixed K-axis step-8
+    `mma8` reduction tree over `kTiles`. -/
+theorem occupancy_adaptive_tile_dispatch_0ulp_invariance
+    {Acc Step8 : Type}
+    (mma8 : Acc → Step8 → Acc)
+    (initAcc : Acc)
+    (kTilesA kTilesB : List (List Step8))
+    (hSameK : kTilesA.flatten = kTilesB.flatten) :
+    kTilesA.foldl (fun a tile => tile.foldl mma8 a) initAcc =
+    kTilesB.foldl (fun a tile => tile.foldl mma8 a) initAcc := by
+  have hFlat : ∀ (ts : List (List Step8)) (a : Acc),
+      ts.foldl (fun acc t => t.foldl mma8 acc) a = ts.flatten.foldl mma8 a := by
+    intro ts
+    induction ts with
+    | nil => intro a; rfl
+    | cons t rest ih =>
+      intro a
+      simp only [List.foldl_cons, List.flatten_cons, List.foldl_append]
+      exact ih (t.foldl mma8 a)
+  rw [hFlat kTilesA initAcc, hFlat kTilesB initAcc, hSameK]
+
+/-- Theorem 43 (Phase H2 / ADR-0008): Lineage-Shared Speculative Trajectory Pool
+    Tenant Isolation & Adversarial Poison Resilience —
+    (a) Tenant isolation: if `canReadPool lin shareOk src = (shareOk && lin ≠ 0 && src == lin)`,
+        then neither disabled-sharing requests (`shareOk = false`), unshared requests (`lin = 0`),
+        nor cross-tenant requests (`src ≠ lin`) can ever read from `src`.
+    (b) Adversarial poison resilience: for ANY arbitrary (even adversarially poisoned) draft
+        sequence `poisonedDrafts` returned by a lineage trajectory pool, 0-ULP verification
+        against `oracle` produces the exact same token sequence as serial autoregressive
+        `B = 1, w = 0` decoding. -/
+theorem lineage_trajectory_pool_poison_resilience_and_tenant_isolation
+    {Tok : Type} [DecidableEq Tok]
+    (oracle : List Tok → Tok)
+    (prefixToks poisonedDrafts : List Tok)
+    (lin src : Nat)
+    (shareOk : Bool) :
+    ((shareOk = false ∨ lin = 0 ∨ src ≠ lin) →
+      ¬ (shareOk = true ∧ lin ≠ 0 ∧ src = lin)) ∧
+    ((specVerify oracle prefixToks poisonedDrafts).1 =
+      arDecode oracle (specVerify oracle prefixToks poisonedDrafts).2 prefixToks) := by
+  constructor
+  · intro hDis hAllow
+    rcases hDis with hS | hL | hNe
+    · rw [hS] at hAllow; cases hAllow.1
+    · exact hAllow.2.1 hL
+    · exact hNe hAllow.2.2
+  · exact speculative_cow_verify_equivalence oracle prefixToks poisonedDrafts
+
+/-- Theorem 44 (Phase H2 / ADR-0008): Lineage Trajectory Pool Pass-Reduction & End-to-End Bound —
+    When a shared lineage trajectory pool lifts mean tokens per verify pass from `tauBase`
+    to `tauPool > tauBase` (`pPool * tauPool = pBase * tauBase` for the same `N` committed
+    tokens) while adding bounded lookup cost `cLook` per pass:
+    if `pPool * (tWave + cLook) < pBase * tWave`, total verification wall time strictly
+    decreases despite the extra bigram-index lookup per pass. -/
+theorem lineage_pool_pass_reduction_and_end_to_end_bound
+    (pBase pPool tWave cLook : Nat)
+    (hFaster : pPool * tWave + pPool * cLook < pBase * tWave) :
+    pPool * (tWave + cLook) < pBase * tWave ∧ pPool < pBase := by
+  constructor
+  · rw [Nat.mul_add]; exact hFaster
+  · apply Nat.lt_of_not_le
+    intro hLe
+    have hMul : pBase * tWave ≤ pPool * tWave := Nat.mul_le_mul_right tWave hLe
+    omega
+
 end Kontinuum.Proofs

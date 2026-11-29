@@ -52,6 +52,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/execution-mode-selector/execution_mode_selector_adversarial.qnt
     quint test dev/proofs/quint/execution-mode-selector/execution_mode_selector_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/execution-mode-selector/execution_mode_selector.qnt
+    quint typecheck dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator.qnt
+    quint typecheck dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator_adversarial.qnt
+    quint test dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]

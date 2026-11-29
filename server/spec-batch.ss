@@ -176,10 +176,14 @@
                                     (set! c.had-throttle? #t))))
                               0)
                              (else
-                              (let ((t-p0 (now-s)))
+                              (let ((t-p0 (now-s))
+                                    (lkey (req-lineage-key r)))
                                 (let-values (((hist hlen) (build-history-s32 r.pvec r.gen-ids)))
-                                  (let* ((nw (c-kont-spec-propose-ngram-s32
-                                               hist hlen max-w 2 *shared-draft-buf*))
+                                  (let* ((nw (if (> lkey 0)
+                                               (c-kont-lineage-pool-propose-ngram-s32
+                                                 (ensure-lineage-pool!) lkey hist hlen max-w 2 *shared-draft-buf*)
+                                               (c-kont-spec-propose-ngram-s32
+                                                 hist hlen max-w 2 *shared-draft-buf*)))
                                          (prop-us (* (- (now-s) t-p0) 1000000.0)))
                                     (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
                                     (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
@@ -254,27 +258,33 @@
                             (atomic-fxbox-fetch-add! s.spec-accepted-t draft-hits (memory-order relaxed))
                             (update-adaptive-ctrl! r e.ctrl e.struct-trig? e.draft-len acc draft-hits v-ms)
                             (record-wave-feedback! r e.assigned-w e.draft-len acc wave-rows v-ms)
-                            (let ((st-sym
-                                   (let tok-lp ((i 0 :- :fixnum))
-                                     => :symbol
-                                     (if (fx>= i acc)
-                                       'continue
-                                       (let ((nt (s32vector-ref *shared-out-toks* (fx+ base i))))
-                                         (if (fx= nt eos)
-                                           'stop
-                                           (begin
-                                             (when r.verify-logits?
-                                               (set! r.logits-chain
-                                                     (fnv64-chain r.logits-chain
-                                                                  (u64vector-ref *shared-out-hashes* (fx+ base i)))))
-                                             (set! r.gen-ids (cons nt r.gen-ids))
-                                             (set! r.last-tok nt)
-                                             (set! r.decode-step (fx+ r.decode-step 1))
-                                             (when r.stream?
-                                               (smp-post-emit-token! s r nt))
-                                             (if (fx>= r.decode-step r.max-tokens)
-                                               'length
-                                               (tok-lp (fx+ i 1))))))))))
+                            (let* ((prev-step r.decode-step)
+                                   (st-sym
+                                    (let tok-lp ((i 0 :- :fixnum))
+                                      => :symbol
+                                      (if (fx>= i acc)
+                                        'continue
+                                        (let ((nt (s32vector-ref *shared-out-toks* (fx+ base i))))
+                                          (if (fx= nt eos)
+                                            'stop
+                                            (begin
+                                              (when r.verify-logits?
+                                                (set! r.logits-chain
+                                                      (fnv64-chain r.logits-chain
+                                                                   (u64vector-ref *shared-out-hashes* (fx+ base i)))))
+                                              (set! r.gen-ids (cons nt r.gen-ids))
+                                              (set! r.last-tok nt)
+                                              (set! r.decode-step (fx+ r.decode-step 1))
+                                              (when r.stream?
+                                                (smp-post-emit-token! s r nt))
+                                              (if (fx>= r.decode-step r.max-tokens)
+                                                'length
+                                                (tok-lp (fx+ i 1))))))))))
+                              ;; Mid-wave sibling publication across multi-agent waves (strictly verified tokens!).
+                              (when (and (eq? st-sym 'continue)
+                                         (fx>= n-staged 2)
+                                         (fx> (fxquotient r.decode-step 16) (fxquotient prev-step 16)))
+                                (publish-recent-verified-slice! r 16))
                               (set! r.cpu-sched-ms (+ r.cpu-sched-ms (* (- (now-s) t-post0) 1000.0)))
                               (if (eq? st-sym 'continue)
                                 (commit-outer (fx+ idx 1) (cdr es) act)

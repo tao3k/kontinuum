@@ -47,6 +47,12 @@
         sweep-expired-sessions!
         admit-req!
         extract-stratum-prefix-entries
+        ensure-lineage-pool!
+        clear-lineage-pool!
+        lineage-pool-metrics
+        req-lineage-key
+        publish-req-trajectory!
+        publish-recent-verified-slice!
         run-speculative-decode-step!)
 
 (def (opt-hash-table? x)
@@ -67,6 +73,97 @@
 
 (def *spec-ctrl-mu* (make-mutex 'spec-phase-ctrl))
 (def *spec-ctrl-tbl* (make-hash-table))
+
+;; Phase H2 O(1) Bigram-Indexed Lineage-Shared Speculative Trajectory Pool
+;; (Quint Spec #12 `lineage_trajectory_speculator.qnt` & Lean Thms 43-44).
+(def *lineage-pool* #f)
+(def *no-lineage-draft-mu* (make-mutex 'no-lineage-draft))
+(def *no-lineage-draft-tbl* (make-hash-table))
+
+(def (ensure-lineage-pool!)
+  (unless *lineage-pool*
+    (set! *lineage-pool* (c-kont-lineage-pool-create 32 4096)))
+  *lineage-pool*)
+
+(def (clear-lineage-pool!)
+  => :void
+  (when *lineage-pool*
+    (c-kont-lineage-pool-clear-all *lineage-pool*))
+  (void))
+
+(def (lineage-pool-metrics)
+  (let ((p *lineage-pool*))
+    (hash ("hits" (if p (c-kont-lineage-pool-hits p) 0))
+          ("appends" (if p (c-kont-lineage-pool-appends p) 0))
+          ("active_lineages" (if p (c-kont-lineage-pool-active-lineages p) 0)))))
+
+(def (mark-disable-lineage-draft! (rid : :string))
+  => :void
+  (mutex-lock! *no-lineage-draft-mu*)
+  (hash-put! *no-lineage-draft-tbl* rid #t)
+  (mutex-unlock! *no-lineage-draft-mu*)
+  (void))
+
+(def (lineage-draft-disabled? (rid : :string))
+  => :boolean
+  (mutex-lock! *no-lineage-draft-mu*)
+  (let ((v (if (hash-get *no-lineage-draft-tbl* rid) #t #f)))
+    (mutex-unlock! *no-lineage-draft-mu*)
+    v))
+
+(def (cleanup-lineage-draft-flag! (rid : :string))
+  => :void
+  (mutex-lock! *no-lineage-draft-mu*)
+  (hash-remove! *no-lineage-draft-tbl* rid)
+  (mutex-unlock! *no-lineage-draft-mu*)
+  (void))
+
+(def (req-lineage-key (req : gen-req))
+  => :integer
+  (using (r req :- gen-req)
+    (cond
+     ((or r.disable-sharing? (lineage-draft-disabled? r.id)) 0)
+     ((> r.spine-hash 0) r.spine-hash)
+     (else 0))))
+
+(def (publish-req-trajectory! (req : gen-req) (ordered-ids : :list) (reason : :symbol))
+  => :void
+  (using (r req :- gen-req)
+    (let ((lkey (req-lineage-key req)))
+      (cleanup-lineage-draft-flag! r.id)
+      (when (and (> lkey 0)
+                 (not r.contract)
+                 (not (memq reason '(cancelled timeout oom)))
+                 (pair? ordered-ids))
+        (let* ((n (length ordered-ids))
+               (buf (make-s32vector n 0)))
+          (let lp ((xs ordered-ids :- :list) (i 0 :- :fixnum))
+            (when (pair? xs)
+              (s32vector-set! buf i (car xs))
+              (lp (cdr xs) (fx+ i 1))))
+          (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey buf n 1))))
+    (void)))
+
+(def (publish-recent-verified-slice! (req : gen-req) (max-k : :fixnum))
+  => :void
+  (using (r req :- gen-req)
+    (let ((lkey (req-lineage-key req)))
+      (when (and (> lkey 0) (not r.contract) (pair? r.gen-ids) (fx> max-k 1))
+        (let* ((take-rev
+                (let lp ((xs r.gen-ids :- :list) (k max-k :- :fixnum) (acc '() :- :list))
+                  => :list
+                  (if (or (null? xs) (fx<= k 0))
+                    acc
+                    (lp (cdr xs) (fx- k 1) (cons (car xs) acc)))))
+               (n (length take-rev)))
+          (when (fx>= n 2)
+            (let ((buf (make-s32vector n 0)))
+              (let fill ((xs take-rev :- :list) (i 0 :- :fixnum))
+                (when (pair? xs)
+                  (s32vector-set! buf i (car xs))
+                  (fill (cdr xs) (fx+ i 1))))
+              (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey buf n 1))))))
+    (void)))
 
 (def (get-or-init-spec-ctrl! (rid : :string) (init-w : :fixnum))
   => spec-phase-ctrl
@@ -125,7 +222,9 @@
 ;; Extracts Step D / Phase G request options:
 ;;   (values spec-w spec-branches adaptive-cutoff verify-logits? disable-sharing?)
 ;; `spec-w`: 0..6 fixed window, -1 => Phase G "auto" mode selector, -2 => "ridge_cap".
-(def (parse-spec-options (obj :~ hash-table?))
+(def (parse-spec-options (obj :~ hash-table?) (req-id :? :string))
+  (when (and req-id (eq? (json-get obj "disable_lineage_draft") #t))
+    (mark-disable-lineage-draft! req-id))
   (let* ((em-raw (json-get obj "execution_mode"))
          (sw-raw (or (json-get obj "speculative_w") (json-get obj "speculative_k")))
          (spec-w (cond
@@ -291,6 +390,8 @@
           (hash-remove! tbl (car pair)))
         to-del)
       (sweep-global-spines! s now force-all?)
+      (when force-all?
+        (clear-lineage-pool!))
       (c-kont-radix-evict-lru s.radix (if force-all? (+ now 86400000) now) 256)
       (void))))
 
@@ -455,10 +556,14 @@
                         (set! c.had-throttle? #t))))
                   0)
                  (else
-                  (let* ((t-p0 (now-s)))
+                  (let* ((t-p0 (now-s))
+                         (lkey (req-lineage-key req)))
                     (let-values (((hist hlen) (build-history-s32 r.pvec r.gen-ids)))
-                      (let* ((nb (c-kont-spec-propose-tree-s32
-                                   hist hlen max-w min-ngram max-b btoks blens))
+                      (let* ((nb (if (> lkey 0)
+                                   (c-kont-lineage-pool-propose-tree-s32
+                                     (ensure-lineage-pool!) lkey hist hlen max-w min-ngram max-b btoks blens)
+                                   (c-kont-spec-propose-tree-s32
+                                     hist hlen max-w min-ngram max-b btoks blens)))
                              (prop-us (* (- (now-s) t-p0) 1000000.0)))
                         (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
                         (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))

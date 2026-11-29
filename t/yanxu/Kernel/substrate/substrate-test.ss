@@ -147,10 +147,13 @@
 
     (test-case "151,936-vocab bitset, Q4_0 0-ULP GPU & lock-free stateless C11 BPE tokenizer parity"
       (when (= (c-kont-backend-available "metal") 1)
-        (check (= (c-kont-backend-verify-0ulp "metal" 3 2 2048 8) 1) => #t)
-        (check (= (c-kont-backend-verify-0ulp "metal" 3 2 2048 16) 1) => #t)
-        (check (= (c-kont-backend-verify-0ulp "metal" 3 2 2048 32) 1) => #t)
-        (check (= (c-kont-backend-verify-0ulp "metal" 3 2 2048 64) 1) => #t))
+        (for-each
+          (lambda (b)
+            (check (= (c-kont-backend-verify-0ulp "metal" 3 1 896 b) 1) => #t)
+            (check (= (c-kont-backend-verify-0ulp "metal" 3 1 1536 b) 1) => #t)
+            (check (= (c-kont-backend-verify-0ulp "metal" 3 2 2048 b) 1) => #t)
+            (check (= (c-kont-backend-verify-0ulp "metal" 3 2 2560 b) 1) => #t))
+          '(8 12 16 24 32 48 60)))
       (let ((bs (c-kont-bitset-create 151936)))
         (c-kont-bitset-set-all bs)
         (c-kont-bitset-ban bs 42)
@@ -308,7 +311,7 @@
           (lambda (b)
             (check (c-kont-verify-fused-swiglu-0ulp 1 128 256 b) => 1)
             (check (c-kont-verify-fused-swiglu-0ulp 2 128 256 b) => 1))
-          '(1 5 8 16 32)))
+          '(1 5 8 16 32 48 60)))
       ;; Lean Theorems 18 & 26 + Quint Spec #7: Speculative COW verify matches serial B=1 bit-for-bit with 0 leaks!
       (check (c-kont-verify-speculative-cow-parity "cpu" 0) => 1)
       (when (= (c-kont-backend-available "metal") 1)
@@ -322,12 +325,15 @@
         (check (c-kont-registry-lookup-name 1 7 2 0 1 1 1) => "kont_msl_lm_head_q4_vec4_0ulp")
         (check (c-kont-verify-q4-lm-head-vec4-0ulp 2048 128 5) => 1)
         (check (c-kont-verify-q4-lm-head-vec4-0ulp 2048 128 16) => 1)
-        ;; Lean Theorem 32: Single-pass Fused QKV bit-exact with unfused Wq/Wk/Wv
+        ;; Lean Theorems 32 & 42: Single-pass Fused QKV bit-exact with unfused Wq/Wk/Wv up to B=32 (Q4_0)
         (check (c-kont-verify-fused-qkv-0ulp 1 128 64 1) => 1)
         (check (c-kont-verify-fused-qkv-0ulp 1 128 64 5) => 1)
         (check (c-kont-verify-fused-qkv-0ulp 2 128 64 1) => 1)
         (check (c-kont-verify-fused-qkv-0ulp 2 128 64 5) => 1)
-        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 8) => 1))
+        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 8) => 1)
+        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 16) => 1)
+        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 24) => 1)
+        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 32) => 1))
       ;; Quint Spec #8 & Lean Theorems 29-30: Multi-branch M=3 COW Speculative Tree + Active Bitset
       ;; matches serial masked B=1 decoding token-for-token AND raw FP32 logits FNV64 hash-for-hash with 0 leaks!
       (check (c-kont-verify-speculative-tree-cow-parity "cpu" 0) => 1)
@@ -349,4 +355,7 @@
           (lambda (b)
             (check (c-kont-verify-lineage-gqa-0ulp 64 b 1024 48) => 1)
             (check (c-kont-verify-lineage-gqa-0ulp 128 b 1024 48) => 1))
-          '(2 5 10 16 32 48))))))
+          '(2 5 10 16 32 48))
+        ;; Phase H2 / Quint Spec #12 & Lean Thms 43-44: Lineage Trajectory Pool isolation + poison 0-ULP!
+        (check (c-kont-verify-lineage-pool-isolation-and-0ulp "metal") => 1))
+      (check (c-kont-verify-lineage-pool-isolation-and-0ulp "cpu") => 1))))

@@ -17,7 +17,7 @@ deps:
 [group('build')]
 build-substrate: prepare-store
     if [ "$(uname -s)" = "Darwin" ]; then \
-      for src in core/topology core/arena core/scheduler core/model core/registry core/speculative core/spec_batch formats/safetensors formats/quant_pack formats/gguf tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_backend; do \
+      for src in core/topology core/arena core/scheduler core/model core/registry core/speculative core/spec_batch core/lineage_pool formats/safetensors formats/quant_pack formats/gguf tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_backend; do \
         obj="{{ native_runtime_dir }}/$(echo "$src" | tr '/' '_').o"; \
         {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
           -I"{{ justfile_directory() }}/csrc/include" \
@@ -44,6 +44,7 @@ build-substrate: prepare-store
         "{{ native_runtime_dir }}/core_registry.o" \
         "{{ native_runtime_dir }}/core_speculative.o" \
         "{{ native_runtime_dir }}/core_spec_batch.o" \
+        "{{ native_runtime_dir }}/core_lineage_pool.o" \
         "{{ native_runtime_dir }}/formats_safetensors.o" \
         "{{ native_runtime_dir }}/formats_quant_pack.o" \
         "{{ native_runtime_dir }}/formats_gguf.o" \
@@ -70,6 +71,7 @@ build-substrate: prepare-store
         "{{ justfile_directory() }}/csrc/core/registry.c" \
         "{{ justfile_directory() }}/csrc/core/speculative.c" \
         "{{ justfile_directory() }}/csrc/core/spec_batch.c" \
+        "{{ justfile_directory() }}/csrc/core/lineage_pool.c" \
         "{{ justfile_directory() }}/csrc/formats/safetensors.c" \
         "{{ justfile_directory() }}/csrc/formats/quant_pack.c" \
         "{{ justfile_directory() }}/csrc/formats/gguf.c" \
@@ -125,6 +127,9 @@ build-cuda arch="sm_90": prepare-store
       "{{ justfile_directory() }}/csrc/core/scheduler.c" \
       "{{ justfile_directory() }}/csrc/core/model.c" \
       "{{ justfile_directory() }}/csrc/core/registry.c" \
+      "{{ justfile_directory() }}/csrc/core/speculative.c" \
+      "{{ justfile_directory() }}/csrc/core/spec_batch.c" \
+      "{{ justfile_directory() }}/csrc/core/lineage_pool.c" \
       "{{ justfile_directory() }}/csrc/formats/safetensors.c" \
       "{{ justfile_directory() }}/csrc/formats/quant_pack.c" \
       "{{ justfile_directory() }}/csrc/formats/gguf.c" \

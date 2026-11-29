@@ -61,7 +61,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 11 Quint protocol models (with 54 adversarial fault-injection mutants) and 41 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 12 Quint protocol models (with 61 adversarial fault-injection mutants) and 44 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -74,6 +74,7 @@ package 'Kontinuum' {
             part 'quintLineageBatchedAttention' : 'FormalArtifact';
             part 'quintConcurrentSpecBatch' : 'FormalArtifact';
             part 'quintExecutionModeSelector' : 'FormalArtifact';
+            part 'quintLineageTrajectorySpeculator' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
         }
     }
@@ -151,6 +152,9 @@ package 'Kontinuum' {
     dependency 'proofs-verify-lineage-batched-attention'
         from 'kontinuumEngine'::'verificationPlane'::'quintLineageBatchedAttention'
         to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-lineage-trajectory-speculator'
+        from 'kontinuumEngine'::'verificationPlane'::'quintLineageTrajectorySpeculator'
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
 
     // Architectural Requirements & Invariants
     requirement def 'KontinuumInvariant';

@@ -209,7 +209,7 @@ int kont_metal_encode_fused_gate_up_swiglu(kont_metal_runtime_t *rt, id<MTLCompu
                                            id<MTLBuffer> bufA, id<MTLBuffer> bufWGate,
                                            id<MTLBuffer> bufWUp, id<MTLBuffer> bufHB,
                                            kont_dtype_t w_dt, uint32_t B, uint32_t F, uint32_t H) {
-    if (B == 0u || B > 32u) return 0;
+    if (B == 0u || B > 64u) return 0;
     if (w_dt == KONT_DTYPE_F16) {
         host_gemm_params_t p = {B, F, H};
         [enc setBuffer:bufA     offset:0 atIndex:0];
@@ -217,7 +217,7 @@ int kont_metal_encode_fused_gate_up_swiglu(kont_metal_runtime_t *rt, id<MTLCompu
         [enc setBuffer:bufWUp   offset:0 atIndex:2];
         [enc setBuffer:bufHB    offset:0 atIndex:3];
         [enc setBytes:&p length:sizeof(p) atIndex:4];
-        if (B <= 8u) {
+        if (B <= 32u) {
             [enc setComputePipelineState:rt->pso_fused_gate_up_swiglu_f16_8x32];
             [enc dispatchThreadgroups:MTLSizeMake((F + 31u) / 32u, (B + 7u) / 8u, 1)
                 threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
@@ -235,7 +235,7 @@ int kont_metal_encode_fused_gate_up_swiglu(kont_metal_runtime_t *rt, id<MTLCompu
         [enc setBuffer:bufWUp   offset:0 atIndex:2];
         [enc setBuffer:bufHB    offset:0 atIndex:3];
         [enc setBytes:&p length:sizeof(p) atIndex:4];
-        if (B <= 8u) {
+        if (B <= 16u) {
             [enc setComputePipelineState:rt->pso_fused_gate_up_swiglu_q4_8x32];
             [enc dispatchThreadgroups:MTLSizeMake((F + 31u) / 32u, (B + 7u) / 8u, 1)
                 threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
@@ -254,7 +254,7 @@ int kont_metal_encode_fused_qkv(kont_metal_runtime_t *rt, id<MTLComputeCommandEn
                                 id<MTLBuffer> bufWv, id<MTLBuffer> bufQ, id<MTLBuffer> bufK,
                                 id<MTLBuffer> bufV, kont_dtype_t w_dt,
                                 uint32_t B, uint32_t H, uint32_t KV) {
-    if (B == 0u || B > 8u) return 0;
+    if (B == 0u || B > 32u) return 0;
     if (w_dt != KONT_DTYPE_F16 && !(w_dt == KONT_DTYPE_Q4_0 && (H & 31u) == 0u)) return 0;
     host_fused_qkv_params_t p = {
         (w_dt == KONT_DTYPE_Q4_0) ? (uint64_t)kont_q4_qs_bytes(H, H)  : 0ULL,
@@ -276,7 +276,7 @@ int kont_metal_encode_fused_qkv(kont_metal_runtime_t *rt, id<MTLComputeCommandEn
             threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         return 1;
     }
-    if (w_dt == KONT_DTYPE_Q4_0 && B > 2u) return 0;
+    if (B > 8u || (w_dt == KONT_DTYPE_Q4_0 && B > 2u)) return 0;
     uint32_t total_tgs_x = (H + 7u) / 8u + 2u * ((KV + 7u) / 8u);
     [enc setComputePipelineState:(w_dt == KONT_DTYPE_Q4_0
                                   ? rt->pso_fused_qkv_q4_1sg_8x8
@@ -288,7 +288,7 @@ int kont_metal_encode_fused_qkv(kont_metal_runtime_t *rt, id<MTLComputeCommandEn
 
 int32_t kont_metal_verify_fused_swiglu_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t F, uint32_t B) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
-    if (!rt->ready || H == 0u || F == 0u || B == 0u || B > 32u) return 0;
+    if (!rt->ready || H == 0u || F == 0u || B == 0u || B > 64u) return 0;
     if (w_dtype != KONT_DTYPE_F16 && w_dtype != KONT_DTYPE_Q4_0) return 0;
     if (w_dtype == KONT_DTYPE_Q4_0 && (H & 31u) != 0u) return 0;
     @autoreleasepool {
@@ -385,8 +385,9 @@ int32_t kont_metal_verify_fused_swiglu_0ulp(kont_dtype_t w_dtype, uint32_t H, ui
 
 int32_t kont_metal_verify_fused_qkv_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t KV, uint32_t B) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
-    if (!rt->ready || H == 0u || KV == 0u || B == 0u || B > 8u) return 0;
+    if (!rt->ready || H == 0u || KV == 0u || B == 0u || B > 32u) return 0;
     if (w_dtype != KONT_DTYPE_F16 && w_dtype != KONT_DTYPE_Q4_0) return 0;
+    if (w_dtype == KONT_DTYPE_F16 && B > 8u) return 0;
     if (w_dtype == KONT_DTYPE_Q4_0 && (H & 31u) != 0u) return 0;
     @autoreleasepool {
         size_t a_bytes  = (size_t)B * H * sizeof(float);
@@ -436,27 +437,29 @@ int32_t kont_metal_verify_fused_qkv_0ulp(kont_dtype_t w_dtype, uint32_t H, uint3
         id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
         if (w_dtype == KONT_DTYPE_F16) {
             host_gemm_params_t pq = {B, H, H}, pkv = {B, KV, H};
+            uint32_t gy = (B + 7u) / 8u;
             [enc setComputePipelineState:rt->pso_gemm_f16_8x32];
             [enc setBuffer:bufA offset:0 atIndex:0]; [enc setBuffer:bufWq offset:0 atIndex:1];
             [enc setBuffer:bufQ1 offset:0 atIndex:2]; [enc setBytes:&pq length:sizeof(pq) atIndex:3];
-            [enc dispatchThreadgroups:MTLSizeMake((H + 31u) / 32u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            [enc dispatchThreadgroups:MTLSizeMake((H + 31u) / 32u, gy, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             [enc setBuffer:bufWk offset:0 atIndex:1]; [enc setBuffer:bufK1 offset:0 atIndex:2];
             [enc setBytes:&pkv length:sizeof(pkv) atIndex:3];
-            [enc dispatchThreadgroups:MTLSizeMake((KV + 31u) / 32u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            [enc dispatchThreadgroups:MTLSizeMake((KV + 31u) / 32u, gy, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             [enc setBuffer:bufWv offset:0 atIndex:1]; [enc setBuffer:bufV1 offset:0 atIndex:2];
-            [enc dispatchThreadgroups:MTLSizeMake((KV + 31u) / 32u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            [enc dispatchThreadgroups:MTLSizeMake((KV + 31u) / 32u, gy, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         } else {
             host_q4_gemm_params_t pq  = {(uint64_t)kont_q4_qs_bytes(H, H), B, H, H, 0u};
             host_q4_gemm_params_t pkv = {(uint64_t)kont_q4_qs_bytes(KV, H), B, KV, H, 0u};
+            uint32_t gy = (B + 7u) / 8u;
             [enc setComputePipelineState:rt->pso_gemm_q4_8x32];
             [enc setBuffer:bufA offset:0 atIndex:0]; [enc setBuffer:bufWq offset:0 atIndex:1];
             [enc setBuffer:bufQ1 offset:0 atIndex:2]; [enc setBytes:&pq length:sizeof(pq) atIndex:3];
-            [enc dispatchThreadgroups:MTLSizeMake((H + 31u) / 32u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            [enc dispatchThreadgroups:MTLSizeMake((H + 31u) / 32u, gy, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             [enc setBuffer:bufWk offset:0 atIndex:1]; [enc setBuffer:bufK1 offset:0 atIndex:2];
             [enc setBytes:&pkv length:sizeof(pkv) atIndex:3];
-            [enc dispatchThreadgroups:MTLSizeMake((KV + 31u) / 32u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            [enc dispatchThreadgroups:MTLSizeMake((KV + 31u) / 32u, gy, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             [enc setBuffer:bufWv offset:0 atIndex:1]; [enc setBuffer:bufV1 offset:0 atIndex:2];
-            [enc dispatchThreadgroups:MTLSizeMake((KV + 31u) / 32u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            [enc dispatchThreadgroups:MTLSizeMake((KV + 31u) / 32u, gy, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         }
         if (!kont_metal_encode_fused_qkv(rt, enc, bufA, bufWq, bufWk, bufWv, bufQ2, bufK2, bufV2, w_dtype, B, H, KV)) {
             [enc endEncoding]; return 0;

@@ -79,6 +79,7 @@
                         (external-writes-preserved . ,(fact-store-write-count s.facts))))))))
         (unless r.contract
           (reclaim-req-resources! r))
+        (publish-req-trajectory! r ordered reason)
         (cond
          ((eq? reason 'cancelled)
           (atomic-fxbox-fetch-add! s.reqs-cancelled 1 (memory-order relaxed)))
@@ -729,6 +730,7 @@
                 ("coalesced_spec_waves" (coalesced-spec-waves-count))
                 ("coalesced_spec_reqs" (coalesced-spec-reqs-count))
                 ("mode_selector" (mode-selector-metrics))
+                ("lineage_draft_pool" (lineage-pool-metrics))
                 ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
                 ("gpu_active_ms_total" gpu-act)
                 ("gpu_active_union_ms_total" gpu-uni)
@@ -779,6 +781,7 @@
                (label (and (string? l-raw) l-raw)))
           (if (and (string? fid) (fx> (string-length fid) 0))
             (let ((res (fact-store-upsert! s.facts fid valid? price label)))
+              (clear-lineage-pool!)
               (mutex-lock! s.q-mutex)
               (condition-variable-signal! s.q-cv)
               (mutex-unlock! s.q-mutex)
@@ -818,6 +821,7 @@
           (c-kont-engine-gpu-timeline-reset s.engine)
           (c-kont-arena-reset-stats s.arena)
           (reset-mode-selector-stats!)
+          (clear-lineage-pool!)
           (atomic-fxbox-set! s.clear-sessions? 1 (memory-order release))
           (mutex-lock! s.q-mutex)
           (condition-variable-signal! s.q-cv)
@@ -852,7 +856,7 @@
                (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
                          custom-rid
                          (string-append "kont-gkv-" (number->string (now-ms)) "-" (number->string seq-n)))))
-          (let-values (((spec-w spec-b ad-cut verify-logits? disable-sharing?) (parse-spec-options obj)))
+          (let-values (((spec-w spec-b ad-cut verify-logits? disable-sharing?) (parse-spec-options obj req-id)))
             (with-catch
               (lambda (e)
                 (write-json-response! resp Bad-Request
@@ -896,7 +900,7 @@
                (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
                          custom-rid
                          (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
-          (let-values (((spec-w spec-b ad-cut verify-logits? disable-sharing?) (parse-spec-options obj)))
+          (let-values (((spec-w spec-b ad-cut verify-logits? disable-sharing?) (parse-spec-options obj req-id)))
             (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                ban-substr session-id tool-ttl-ms timeout-ms contract #f
                                spec-w spec-b ad-cut verify-logits? disable-sharing?)))))

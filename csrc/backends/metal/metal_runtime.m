@@ -304,16 +304,22 @@ static int32_t metal_verify_0ulp_gemm_f16(uint32_t dim, uint32_t batch_size) {
         [enc setBuffer:bufC1 offset:0 atIndex:2]; [enc setBytes:&p1 length:sizeof(p1) atIndex:3];
         [enc dispatchThreadgroups:MTLSizeMake((dim + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
 
-        id<MTLComputePipelineState> pso_n = rt->pso_gemm_f16_8x64;
-        uint32_t tile_y = 8u, tg_threads = 128u;
-        if (batch_size > 32u)      { pso_n = rt->pso_gemm_f16_64x64; tile_y = 64u; tg_threads = 256u; }
-        else if (batch_size > 16u) { pso_n = rt->pso_gemm_f16_32x64; tile_y = 32u; }
-        else if (batch_size > 8u)  { pso_n = rt->pso_gemm_f16_16x64; tile_y = 16u; }
+        id<MTLComputePipelineState> pso_n = rt->pso_gemm_f16_8x32;
+        uint32_t tile_x = 32u, tile_y = 8u, tg_threads = 128u;
+        if (dim <= 1024u && batch_size <= 64u) {
+            pso_n = rt->pso_gemm_f16_8x32; tile_x = 32u; tile_y = 8u;
+        } else if (batch_size > 32u) {
+            pso_n = rt->pso_gemm_f16_64x64; tile_x = 64u; tile_y = 64u; tg_threads = 256u;
+        } else if (batch_size > 24u) {
+            pso_n = rt->pso_gemm_f16_32x64; tile_x = 64u; tile_y = 32u;
+        } else {
+            pso_n = rt->pso_gemm_f16_8x32; tile_x = 32u; tile_y = 8u;
+        }
         [enc setComputePipelineState:pso_n];
         host_gemm_params_t pN = {batch_size, dim, dim};
         [enc setBuffer:bufA offset:0 atIndex:0]; [enc setBuffer:bufW offset:0 atIndex:1];
         [enc setBuffer:bufCN offset:0 atIndex:2]; [enc setBytes:&pN length:sizeof(pN) atIndex:3];
-        [enc dispatchThreadgroups:MTLSizeMake((dim + 63u) / 64u, (batch_size + tile_y - 1u) / tile_y, 1)
+        [enc dispatchThreadgroups:MTLSizeMake((dim + tile_x - 1u) / tile_x, (batch_size + tile_y - 1u) / tile_y, 1)
             threadsPerThreadgroup:MTLSizeMake(tg_threads, 1, 1)];
 
         [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
@@ -363,16 +369,20 @@ static int32_t metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
         [enc setBuffer:bufC1 offset:0 atIndex:2]; [enc setBytes:&p1 length:sizeof(p1) atIndex:3];
         [enc dispatchThreadgroups:MTLSizeMake((dim + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
 
-        id<MTLComputePipelineState> pso_n = rt->pso_gemm_q4_8x64;
-        uint32_t tile_y = 8u, tg_threads = 128u;
-        if (batch_size > 32u)      { pso_n = rt->pso_gemm_q4_64x64; tile_y = 64u; tg_threads = 256u; }
-        else if (batch_size > 16u) { pso_n = rt->pso_gemm_q4_32x64; tile_y = 32u; }
-        else if (batch_size > 8u)  { pso_n = rt->pso_gemm_q4_16x64; tile_y = 16u; }
+        id<MTLComputePipelineState> pso_n = rt->pso_gemm_q4_8x32;
+        uint32_t tile_x = 32u, tile_y = 8u, tg_threads = 128u;
+        if (dim <= 2048u) {
+            if (batch_size <= 24u)     { pso_n = rt->pso_gemm_q4_8x32;  tile_x = 32u; tile_y = 8u; }
+            else if (batch_size <= 32u){ pso_n = rt->pso_gemm_q4_16x64; tile_x = 64u; tile_y = 16u; }
+            else                       { pso_n = rt->pso_gemm_q4_32x64; tile_x = 64u; tile_y = 32u; }
+        } else if (batch_size > 32u)   { pso_n = rt->pso_gemm_q4_64x64; tile_x = 64u; tile_y = 64u; tg_threads = 256u; }
+        else if (batch_size > 16u)     { pso_n = rt->pso_gemm_q4_32x64; tile_x = 64u; tile_y = 32u; }
+        else if (batch_size > 8u)      { pso_n = rt->pso_gemm_q4_16x64; tile_x = 64u; tile_y = 16u; }
         [enc setComputePipelineState:pso_n];
         host_q4_gemm_params_t pN = {(uint64_t)qs_off, batch_size, dim, dim, 0u};
         [enc setBuffer:bufA offset:0 atIndex:0]; [enc setBuffer:bufW offset:0 atIndex:1];
         [enc setBuffer:bufCN offset:0 atIndex:2]; [enc setBytes:&pN length:sizeof(pN) atIndex:3];
-        [enc dispatchThreadgroups:MTLSizeMake((dim + 63u) / 64u, (batch_size + tile_y - 1u) / tile_y, 1)
+        [enc dispatchThreadgroups:MTLSizeMake((dim + tile_x - 1u) / tile_x, (batch_size + tile_y - 1u) / tile_y, 1)
             threadsPerThreadgroup:MTLSizeMake(tg_threads, 1, 1)];
 
         [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];

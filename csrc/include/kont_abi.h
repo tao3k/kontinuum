@@ -303,6 +303,45 @@ int32_t kont_verify_fused_qkv_0ulp(int32_t dtype_int, uint32_t hidden_dim,
 int32_t kont_verify_q4_lm_head_vec4_0ulp(uint32_t vocab_size, uint32_t hidden_dim,
                                          uint32_t batch_size);
 
+/* =========================================================================
+ * 11. Phase H2: O(1) Bigram-Indexed Lineage-Shared Speculative Trajectory Pool
+ *     (Quint Spec #12 `lineage_trajectory_speculator.qnt` & Lean Thms 43-44)
+ * ========================================================================= */
+
+typedef struct kont_lineage_pool kont_lineage_pool_t;
+
+kont_lineage_pool_t *kont_lineage_pool_create(uint32_t max_lineages, uint32_t ring_cap);
+void                 kont_lineage_pool_destroy(kont_lineage_pool_t *pool);
+void                 kont_lineage_pool_clear_all(kont_lineage_pool_t *pool);
+void                 kont_lineage_pool_evict(kont_lineage_pool_t *pool, uint64_t lineage_key);
+int32_t              kont_lineage_pool_append(kont_lineage_pool_t *pool,
+                                              uint64_t lineage_key,
+                                              const int32_t *tokens,
+                                              uint32_t n_tokens,
+                                              int32_t insert_sep);
+int32_t              kont_lineage_pool_propose_ngram(kont_lineage_pool_t *pool,
+                                                     uint64_t lineage_key,
+                                                     const int32_t *history,
+                                                     uint32_t hist_len,
+                                                     uint32_t max_w,
+                                                     uint32_t min_ngram,
+                                                     int32_t *out_drafts,
+                                                     int32_t *out_from_pool);
+int32_t              kont_lineage_pool_propose_tree(kont_lineage_pool_t *pool,
+                                                    uint64_t lineage_key,
+                                                    const int32_t *history,
+                                                    uint32_t hist_len,
+                                                    uint32_t max_w,
+                                                    uint32_t min_ngram,
+                                                    uint32_t max_branches,
+                                                    int32_t *out_branch_tokens,
+                                                    uint32_t *out_branch_lens,
+                                                    int32_t *out_from_pool);
+uint64_t             kont_lineage_pool_hits(const kont_lineage_pool_t *pool);
+uint64_t             kont_lineage_pool_appends(const kont_lineage_pool_t *pool);
+uint32_t             kont_lineage_pool_active_lineages(const kont_lineage_pool_t *pool);
+int32_t              kont_verify_lineage_pool_isolation_and_0ulp(const char *backend_name);
+
 #ifdef __cplusplus
 }
 #endif

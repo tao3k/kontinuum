@@ -21,19 +21,22 @@ under [[file:../../init.ss][init.ss]].
   traces; it is *not* exhaustive TLC state-space enumeration and *not* an
   unbounded symbolic Apalache proof (=apalache-mc= is not installed on the
   current host; even standard Apalache checks are bounded in step depth).
-- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 41 unbounded algebraic,
+- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 44 unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
   shared-prefix FlashGQA, coalesced multi-request speculative batching, P3c
   register-tiled =Q8_0=, hardware-calibrated execution-mode selection (including
   constructive proof of the $\bar{\tau}$-only counterexample, heterogeneous wave
-  row reduction, and bounded hysteresis switching), and SMP pipeline theorems
-  (... =coalesced_multi_req_spec_verify_equivalence=,
-  =q8_register_tiled_0ulp_and_spec_gain=,
-  =joint_cost_dominance_and_tau_only_counterexample=,
-  =heterogeneous_wave_0ulp_and_row_reduction=, and
-  =bounded_hysteresis_switch_amortization=), bridging directly to
+  row reduction, and bounded hysteresis switching), occupancy-adaptive 0-ULP
+  tile dispatch, lineage-shared trajectory pool poison resilience & cross-tenant
+  isolation, and SMP pipeline theorems
+  (... =joint_cost_dominance_and_tau_only_counterexample=,
+  =heterogeneous_wave_0ulp_and_row_reduction=,
+  =bounded_hysteresis_switch_amortization=,
+  =occupancy_adaptive_tile_dispatch_0ulp_invariance=,
+  =lineage_trajectory_pool_poison_resilience_and_tenant_isolation=, and
+  =lineage_pool_pass_reduction_and_end_to_end_bound=), bridging directly to
   =tao3k/lean-poo='s mechanized C4 linearization (=MergeInvariant=,
   =ComputeInvariant=, =OrderRelation=) and =CertifiedInvalidation= proofs; it
   is *not* a mechanized refinement proof of the C11 slab arena or Metal GPU
@@ -310,6 +313,28 @@ under [[file:../../init.ss][init.ss]].
     *Mutant 5* (=buggyHeteroTailAliasing=), *Mutant 6* (=buggySlaBlindCoalescing=),
     *Mutant 7* (=buggyDrainOrphanPin=).
 
+** 12. Lineage-Shared Trajectory Speculator & Occupancy-Adaptive Tile Dispatch (Phase H / ADR-0008)
+- Clean spec: [[file:quint/lineage-trajectory-speculator/lineage_trajectory_speculator.qnt][lineage_trajectory_speculator.qnt]]
+- Adversarial fault-injection suite: [[file:quint/lineage-trajectory-speculator/lineage_trajectory_speculator_adversarial.qnt][lineage_trajectory_speculator_adversarial.qnt]]
+- Parameter bounds: =REQS = {1..4}=, =LINEAGES = {1, 2}=, =SLABS = {1..8}=,
+  =RING_CAP = 4=; =max-steps = 25=, =max-samples = 2000= (0 violations).
+- Checked safety invariants (=invAll=):
+  1. =invTenantIsolation=: drafts read from the lineage trajectory pool strictly
+     match the requesting continuation's own C4 lineage key (zero cross-tenant
+     leakage) and respect =disable_sharing=.
+  2. =invNoUnverifiedPoolCommit=: only target-model 0-ULP verified committed
+     tokens enter the lineage pool; unverified or poisoned drafts are rejected.
+  3. =invPoolBounded=: every lineage ring buffer strictly satisfies =len <= RING_CAP=.
+  4. =invOccupancyDispatch0UlpSafe=: occupancy-adaptive tile dispatch admits only
+     certified step-8 MMA 0-ULP kernels across =B=1..64=.
+  5. =invExactSlabConservation= & =invZeroLeakWhenDrained=: exact COW slab
+     refcount conservation draining cleanly to =0= on finish and session clear.
+- Adversarial negative-control mutants (=quint test=, 8/8 passing — 7 mutants + 1 clean trace):
+  - *Mutant 1* (=buggyCrossTenantDraftLeak=), *Mutant 2* (=buggyDisableSharingBypass=),
+    *Mutant 3* (=buggyCommitUnverifiedPoison=), *Mutant 4* (=buggyUnboundedPoolGrowth=),
+    *Mutant 5* (=buggyNon0UlpTileDispatch=), *Mutant 6* (=buggyFinishLeaksSlab=),
+    *Mutant 7* (=buggyDoubleReleaseSlab=).
+
 * Model-to-Implementation Correspondence
 
 | Quint Model Action / State | Implementation Symbol & File | Known Modeling Gap |
@@ -335,3 +360,4 @@ under [[file:../../init.ss][init.ss]].
 | Quint #10 (=concurrent_spec_batch=, 6 mutants) & Lean Thm 37--38 (=coalesced_multi_req_spec_verify_equivalence=, =q8_register_tiled_0ulp_and_spec_gain=) | [[file:../../csrc/core/spec_batch.c][spec_batch.c]], [[file:../../csrc/backends/metal/shaders_p3c_decode_bw.h][shaders_p3c_decode_bw.h]], [[file:../../server/spec-batch.ss][server/spec-batch.ss]], [[file:../../benchmarks/eval_phase_f_milestone.py][eval_phase_f_milestone.py]] | =14/14= CPU/Metal coalesced spec 0-ULP parity across 7 dtypes; live 12-agent x 3-repo swarm hits =6.13x= (0.5B, =1.19x= over concurrent =w=0=, =32= waves, =20.97 GB= cumulative avoided KV reads) & =7.70x= (3B, +3.46% vs concurrent =w=0=, =63.45 GB= cumulative avoided KV reads), =10/10= mid-wave cancel/timeout survivors 0-ULP; =C3= deployment comparison vs in-proc =mlx-lm + LRUPromptCache=: =1.60x= (0.5B) and =1.06x= (3B); standalone =q8_0.gguf= T1 improves =0.98x -> 1.53x=. |
 
 | Quint #11 (=execution_mode_selector=, 7 mutants) & Lean Thm 39--41 (=joint_cost_dominance_and_tau_only_counterexample=, =heterogeneous_wave_0ulp_and_row_reduction=, =bounded_hysteresis_switch_amortization=) | [[file:../../server/mode-selector.ss][mode-selector.ss]], [[file:../../server/spec-batch.ss][spec-batch.ss]], [[file:../../compiler/ascent-scheduler/objects.ss][ascent-scheduler/objects.ss]], [[file:../../benchmarks/eval_phase_g_cost_surface.py][eval_phase_g_cost_surface.py]], [[file:../../benchmarks/eval_phase_g_heldout.py][eval_phase_g_heldout.py]] | Startup hardware calibration detects M2 Pro's exact =B8->B16= tile cliff (=B_ridge=8=, =live=0=); G0 $N=3$ sweep + unseen held-out Raft/MVCC validation verify 100% 0-ULP parity across all policies, show hardware-calibrated 3-line =ridge_cap= wins unseen 3B overall (=52.12 s= vs =62.68 s= =w=0= [`1.203x`]), and heterogeneous =auto= wins mixed 12-agent waves (=3B H3=: =10.29 s= vs =10.57/10.52/10.51 s=, =13= hetero waves, =live=0=). |
+| Quint #12 (=lineage_trajectory_speculator=, 7 mutants) & Lean Thm 42--44 (=occupancy_adaptive_tile_dispatch_0ulp_invariance=, =lineage_trajectory_pool_poison_resilience_and_tenant_isolation=, =lineage_pool_pass_reduction_and_end_to_end_bound=) | [[file:../../csrc/backends/metal/metal_exec.m][metal_exec.m]], [[file:../../csrc/backends/metal/metal_quant_dispatch.m][metal_quant_dispatch.m]], [[file:../../csrc/core/lineage_pool.c][lineage_pool.c]], [[file:../../server/spec-pipeline.ss][spec-pipeline.ss]], [[file:../../server/spec-batch.ss][spec-batch.ss]], [[file:../../benchmarks/eval_phase_h_milestone.py][eval_phase_h_milestone.py]] | H1 collapses M2 Pro's =0.5B= =B16= latency =24.00 -> 11.56 ms= (=2.08x=, doubling =B_ridge= =8 -> 16=) and =3B= =B16= =71.33 -> 59.02 ms= (=1.21x=) with 100% =memcmp==0= across =B=1..64=; H2 O(1) bigram-indexed lineage pool raises 24-req Agent Workflow $\bar{\tau}$ from =1.70 -> 3.56= (=w=4=) / =4.54= (=w=6=), hitting =7.06 s= (=0.5B=, =4.73x= vs =C0=, =2.82x= vs =mlx_cache_spec_w4=) and =25.58 s= (=3B=, =5.45x= vs =C0=, =1.49x= vs =mlx_cache_spec_w4=) with =24/24= 0-ULP, =0= cross-tenant leaks, and flips ABBA-interleaved 12-agent =3B= concurrent speculation to =1.141x= (=w=2=, =7.10 s= vs =8.10 s= =w=0=). |

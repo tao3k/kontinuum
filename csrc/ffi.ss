@@ -192,7 +192,19 @@
         c-kont-verify-speculative-tree-cow-parity
         c-kont-verify-fused-swiglu-0ulp
         c-kont-verify-fused-qkv-0ulp
-        c-kont-verify-q4-lm-head-vec4-0ulp)
+        c-kont-verify-q4-lm-head-vec4-0ulp
+        ;; Phase H2: O(1) Bigram-Indexed Lineage-Shared Speculative Trajectory Pool
+        c-kont-lineage-pool-create
+        c-kont-lineage-pool-destroy
+        c-kont-lineage-pool-clear-all
+        c-kont-lineage-pool-evict
+        c-kont-lineage-pool-append-s32
+        c-kont-lineage-pool-propose-ngram-s32
+        c-kont-lineage-pool-propose-tree-s32
+        c-kont-lineage-pool-hits
+        c-kont-lineage-pool-appends
+        c-kont-lineage-pool-active-lineages
+        c-kont-verify-lineage-pool-isolation-and-0ulp)
 
 (extern
   c-kont-backend-kind
@@ -371,7 +383,18 @@
   c-kont-verify-speculative-tree-cow-parity
   c-kont-verify-fused-swiglu-0ulp
   c-kont-verify-fused-qkv-0ulp
-  c-kont-verify-q4-lm-head-vec4-0ulp)
+  c-kont-verify-q4-lm-head-vec4-0ulp
+  c-kont-lineage-pool-create
+  c-kont-lineage-pool-destroy
+  c-kont-lineage-pool-clear-all
+  c-kont-lineage-pool-evict
+  c-kont-lineage-pool-append-s32
+  c-kont-lineage-pool-propose-ngram-s32
+  c-kont-lineage-pool-propose-tree-s32
+  c-kont-lineage-pool-hits
+  c-kont-lineage-pool-appends
+  c-kont-lineage-pool-active-lineages
+  c-kont-verify-lineage-pool-isolation-and-0ulp)
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
@@ -438,6 +461,21 @@
     uint64_t *hp = ___CAST(uint64_t *, ___BODY_AS(out_h_u64,    ___tU64VECTOR));
     return kont_spec_wave_exec(w, eng, bc, det, collect_h, tp, cp, hp);
   }")
+  (c-declare "static int32_t kont_lineage_pool_append_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ toks_s32, uint32_t n_toks, int32_t sep) {
+    const int32_t *tp = ___CAST(const int32_t *, ___BODY_AS(toks_s32, ___tS32VECTOR));
+    return kont_lineage_pool_append(p, key, tp, n_toks, sep);
+  }")
+  (c-declare "static int32_t kont_lineage_pool_propose_ngram_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ hist_s32, uint32_t hlen, uint32_t max_w, uint32_t min_n, ___SCMOBJ out_s32) {
+    const int32_t *hp = ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR));
+    int32_t *op = ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR));
+    return kont_lineage_pool_propose_ngram(p, key, hp, hlen, max_w, min_n, op, NULL);
+  }")
+  (c-declare "static int32_t kont_lineage_pool_propose_tree_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ hist_s32, uint32_t hlen, uint32_t max_w, uint32_t min_n, uint32_t max_b, ___SCMOBJ btoks_s32, ___SCMOBJ blens_u32) {
+    const int32_t *hp = ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR));
+    int32_t *tp = ___CAST(int32_t *, ___BODY_AS(btoks_s32, ___tS32VECTOR));
+    uint32_t *lp = ___CAST(uint32_t *, ___BODY_AS(blens_u32, ___tU32VECTOR));
+    return kont_lineage_pool_propose_tree(p, key, hp, hlen, max_w, min_n, max_b, tp, lp, NULL);
+  }")
 
   (c-define-type kont_arena_t "kont_arena_t")
   (c-define-type kont_arena_t* (pointer kont_arena_t))
@@ -464,6 +502,8 @@
   (c-define-type kont_tokenizer_t* (pointer kont_tokenizer_t))
   (c-define-type kont_spec_wave_t "kont_spec_wave_t")
   (c-define-type kont_spec_wave_t* (pointer kont_spec_wave_t))
+  (c-define-type kont_lineage_pool_t "kont_lineage_pool_t")
+  (c-define-type kont_lineage_pool_t* (pointer kont_lineage_pool_t))
 
   (namespace ("kontinuum-substrate/ffi#"
               c-kont-backend-kind
@@ -642,7 +682,18 @@
               c-kont-verify-speculative-tree-cow-parity
               c-kont-verify-fused-swiglu-0ulp
               c-kont-verify-fused-qkv-0ulp
-              c-kont-verify-q4-lm-head-vec4-0ulp))
+              c-kont-verify-q4-lm-head-vec4-0ulp
+              c-kont-lineage-pool-create
+              c-kont-lineage-pool-destroy
+              c-kont-lineage-pool-clear-all
+              c-kont-lineage-pool-evict
+              c-kont-lineage-pool-append-s32
+              c-kont-lineage-pool-propose-ngram-s32
+              c-kont-lineage-pool-propose-tree-s32
+              c-kont-lineage-pool-hits
+              c-kont-lineage-pool-appends
+              c-kont-lineage-pool-active-lineages
+              c-kont-verify-lineage-pool-isolation-and-0ulp))
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
   (define c-kont-os-thread-bucket (c-lambda () unsigned-int32 "kont_os_thread_bucket"))
@@ -850,7 +901,18 @@
   (define c-kont-verify-speculative-tree-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_tree_cow_parity"))
   (define c-kont-verify-fused-swiglu-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_swiglu_0ulp"))
   (define c-kont-verify-fused-qkv-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_qkv_0ulp"))
-  (define c-kont-verify-q4-lm-head-vec4-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_q4_lm_head_vec4_0ulp")))
+  (define c-kont-verify-q4-lm-head-vec4-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_q4_lm_head_vec4_0ulp"))
+  (define c-kont-lineage-pool-create (c-lambda (unsigned-int32 unsigned-int32) kont_lineage_pool_t* "kont_lineage_pool_create"))
+  (define c-kont-lineage-pool-destroy (c-lambda (kont_lineage_pool_t*) void "kont_lineage_pool_destroy"))
+  (define c-kont-lineage-pool-clear-all (c-lambda (kont_lineage_pool_t*) void "kont_lineage_pool_clear_all"))
+  (define c-kont-lineage-pool-evict (c-lambda (kont_lineage_pool_t* unsigned-int64) void "kont_lineage_pool_evict"))
+  (define c-kont-lineage-pool-append-s32 (c-lambda (kont_lineage_pool_t* unsigned-int64 scheme-object unsigned-int32 int32) int32 "kont_lineage_pool_append_s32_shim"))
+  (define c-kont-lineage-pool-propose-ngram-s32 (c-lambda (kont_lineage_pool_t* unsigned-int64 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_lineage_pool_propose_ngram_s32_shim"))
+  (define c-kont-lineage-pool-propose-tree-s32 (c-lambda (kont_lineage_pool_t* unsigned-int64 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_lineage_pool_propose_tree_s32_shim"))
+  (define c-kont-lineage-pool-hits (c-lambda (kont_lineage_pool_t*) unsigned-int64 "kont_lineage_pool_hits"))
+  (define c-kont-lineage-pool-appends (c-lambda (kont_lineage_pool_t*) unsigned-int64 "kont_lineage_pool_appends"))
+  (define c-kont-lineage-pool-active-lineages (c-lambda (kont_lineage_pool_t*) unsigned-int32 "kont_lineage_pool_active_lineages"))
+  (define c-kont-verify-lineage-pool-isolation-and-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_lineage_pool_isolation_and_0ulp")))
 
 ;; On success Gambit owns a by-value ticket independent of the reusable backend slot.
 (def (c-kont-engine-batch-submit-async engine batch deterministic logits)

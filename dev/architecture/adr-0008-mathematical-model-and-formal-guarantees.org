@@ -522,3 +522,101 @@ traffic (=52.12 s= vs =52.90 s=), whereas heterogeneous =auto= wins specifically
 on steady mixed high-concurrency waves (=3B H3=: =10.29 s= vs =10.57/10.52/10.51 s=).
 With only ~2--5% remaining window-scheduling headroom, future multi-fold gains
 must target active compute/traffic reduction rather than deeper window heuristics.
+
+* Phase H: Occupancy-Optimal 0-ULP Metal Tile Dispatch (H1) & Lineage-Shared Trajectory Pool (H2)
+
+Phase H attacks the two largest active-work bottlenecks exposed by Phase G
+without sacrificing 0-ULP determinism, cross-tenant isolation, or zero-weight
+drafting, backed by *Quint Spec #12* (=dev/proofs/quint/lineage-trajectory-speculator/=,
+7 adversarial mutants) and *Lean 4 Theorems 42--44*
+(=occupancy_adaptive_tile_dispatch_0ulp_invariance=,
+=lineage_trajectory_pool_poison_resilience_and_tenant_isolation=,
+=lineage_pool_pass_reduction_and_end_to_end_bound=).
+
+** 1. H1: Occupancy-Optimal 0-ULP Metal Tile Dispatch (=metal_exec.m= + =metal_quant_dispatch.m=)
+
+Per-layer Apple M2 Pro (19 GPU cores) micro-profiling across $B \in [5, 60]$
+proved that Phase G's =B8 -> B16= cliff (`2.66x` on 0.5B, `2.23x` on 3B) was
+caused by `64`-column tiles (=16x64/32x64/64x64=) launching too few threadgroups
+on small/medium output projections ($N \le 1024$ FP16, $N \le 2048$ =Q4_0=) at
+2x threadgroup SRAM (`1 TG/core`), plus legacy `B <= 8` / `B <= 32` guards on
+fused QKV and SwiGLU. Switching small-$N$ projections to high-occupancy `8x32`
+and lifting fused =Q4_0= QKV to `B <= 32` and fused Gate+Up+SwiGLU to `B <= 64`
+preserves exact step-8 MMA 0-ULP invariance (`memcmp == 0` verified across
+$B \in \{1..64\}$ on `F16` and `Q4_0`):
+
+| Model (M2 Pro Startup Calibration) | Phase G `B8 / B16 / B32 / B60` (ms) | Phase H `B8 / B16 / B32 / B60` (ms) | `B16/B8` Cliff | `B_ridge` |
+|------------------------------------+-------------------------------------+-------------------------------------+----------------+-----------|
+| =Qwen2.5-0.5B-F16= | 9.01 / 24.00 / 27.90 / 48.88 | 9.42 / *11.56* / *18.91* / *29.81* | 2.66x -> *1.23x* | 8 -> *16* |
+| =Qwen2.5-3B-Q4_0= | 31.93 / 71.33 / 86.26 / 139.04 | 36.63 / *59.02* / 92.50 / 141.67 | 2.23x -> *1.61x* | 8 -> 8 |
+
+** 2. H2: C11 O(1) Bigram-Indexed Lineage-Shared Trajectory Pool (=csrc/core/lineage_pool.c=)
+
+Single-request prompt lookup tops out at $\bar{\tau} \approx 1.70$ on
+multi-agent workflows because sibling agents generate matching structured
+JSON/tool outputs absent from each individual prompt. =kont_lineage_pool_t=
+maintains up to 32 bounded `4096`-token per-lineage rings (`1.5 MB` fixed, zero
+per-step malloc) with a `4096`-bucket trailing-bigram hash index (`<= 64` probes,
+O(1) bounded lookup) strictly scoped to each request's C4 Stratum-0/1 spine hash
+(`lineage_key == 0` when `disable_sharing=True`, `disable_lineage_draft=True`,
+or non-C4 requests). Only verified committed tokens enter the pool; strictly
+longer own-prompt matches win over shorter sibling matches, while ties favor
+recent sibling output trajectories. Automated C conformance oracles pass on both
+CPU and Metal (cross-tenant isolation, ring wraparound, separator safety, and
+garbage-poisoned 0-ULP equivalence).
+
+** 3. Phase H Empirical Results & Honest Adversarial Audit (=benchmarks/eval_phase_h_milestone.py=)
+
+*** A. 24-Request Multi-Agent Workflow (32,020 prompt / 1,344 decode tok, Greedy, 100% 0-ULP vs =C0=)
+
+To keep external comparisons transparent, =C3_prompt_only_w4= (`disable_lineage_draft=True`,
+strictly apples-to-apples with single-request =mlx_cache_spec_w4=) is reported
+separately from =C4_lineage_w4/w6= (cross-sibling trajectory reuse within one C4
+org lineage):
+
+| Model | Config | Wall (s) | vs =C0= | vs =mlx_cache_spec_w4= | p95 (ms) | Passes | $\bar{\tau}$ | Pool Hits | Output / Logits Exact | RSS (MB) / Slabs |
+|-------+--------+----------+---------+------------------------+----------+--------+--------------+-----------+-----------------------+------------------|
+| =0.5B-FP16= | =C0_baseline= | 33.37 | 1.00x | 0.60x | 1489.1 | 1344 | 1.00 | 0 | 24/24 / 24/24 | 1516 / 0 |
+| =0.5B-FP16= | =C3_prompt_only_w4= (H1) | 13.09 | 2.55x | *1.52x* (vs 19.91 s) | 811.0 | 792 | 1.70 | 0 | 24/24 / 24/24 | 1523 / 0 |
+| =0.5B-FP16= | *=C4_lineage_w4=* (H1+H2) | *7.97* | *4.19x* | *2.50x* (4.18x vs cached) | *590.5* | *378* | *3.56* | 274 | *24/24 / 24/24* | 1524 / 0 |
+| =0.5B-FP16= | *=C4_lineage_w6=* (H1+H2) | *7.06* | *4.73x* | *2.82x* (4.72x vs cached) | *566.9* | *296* | *4.54* | 192 | *24/24 / 24/24* | 1527 / 0 |
+| =3B-Q4_0= | =C0_baseline= | 139.52 | 1.00x | 0.27x | 6134.6 | 1344 | 1.00 | 0 | 24/24 / 24/24 | 3007 / 0 |
+| =3B-Q4_0= | =C3_prompt_only_w4= (H1) | 48.35 | 2.89x | 0.79x (vs 38.09 s, 21/24) | 3150.8 | 792 | 1.70 | 0 | 24/24 / 24/24 | 3014 / 0 |
+| =3B-Q4_0= | *=C4_lineage_w4=* (H1+H2) | *30.22* | *4.62x* | *1.26x* (1.62x vs cached) | *2350.5* | *378* | *3.56* | 274 | *24/24 / 24/24* | 3015 / 0 |
+| =3B-Q4_0= | *=C4_lineage_w6=* (H1+H2) | *25.58* | *5.45x* | *1.49x* (1.91x vs cached) | *2331.6* | *296* | *4.54* | 192 | *24/24 / 24/24* | 3020 / 0 |
+
+*** B. ABBA-Interleaved 12-Agent x 3-Repo Concurrent Swarm, Unseen Held-Out & Adversarial Gates
+
+1. *ABBA-Interleaved Concurrent Swarm (=eval_phase_h_milestone.py --only-roofline-swarm=)*:
+   - =3B Q4_0= (1.0% trial spread on =w0=): H1 lowers =w0= from Phase F's `9,323 ms`
+     to *8,101.0 ms* (`[8141.8, 8060.3]`, `1.15x`). Under honest ABBA ordering,
+     =prompt-only w=4= ($\bar{\tau}=1.61$) still trails =w0= at `8,488.3 ms`
+     (`0.954x`, proving H1 alone cannot flip 3B $R=12$ speculation!). Adding H2
+     LineagePool crosses the hardware break-even: *=w=2= LineagePool* hits
+     *7,100.5 ms* (`[6813.9, 7387.2]`, *10.18x* vs serial uncached, *1.141x* vs
+     =w0=, $\bar{\tau}=2.12$, `12/12` 0-ULP) and *=w=4= LineagePool* hits
+     *7,269.4 ms* (*1.114x* vs =w0=, $\bar{\tau}=2.56$, `12/12` 0-ULP).
+   - =0.5B FP16= (quiet trial-2 / ABBA): =w0= drops from Phase F's `4,346 ms` to
+     *2,025--2,295 ms* (`~2.0x` from H1), while *=w=4= LineagePool* reaches
+     *1,765.9 ms* (`[1693.3, 1838.5]`, `1.25x` vs quiet =w0=, $\bar{\tau}=2.49$,
+     `12/12` 0-ULP, `live=0`).
+   - *Mid-Wave Fault Isolation*: `2/2` victims timed out, `10/10` survivors 0-ULP
+     exact on both models, `live_cow_slabs_after = 0`.
+2. *Unseen Held-Out Raft/WAL/MVCC/B+Tree (=eval_phase_g_heldout.py= on Phase H)*:
+   - =0.5B FP16= (`H1..H4` total): `fixed_w0` drops `23.37 -> 16.83 s` (`1.39x`),
+     `fixed_w4` `16.83 -> 12.56 s`, and *Phase G Auto wins overall* at *12.49 s*
+     (*100.6%* of Offline Homogeneous Oracle, `100%` 0-ULP, `live=0`).
+   - =3B Q4_0= (`H1..H3` clean quiet phases): =H3= 12-agent mixed wave improves
+     from Phase G's `10.29 s` to *8.18 s* (`47` hetero waves, beating `w0=8.73 s`,
+     `w4=8.94 s`, `ridge_cap=8.75 s`, `12/12` 0-ULP). *Adversarial Flag*: on `3B H4`,
+     per-wave `gpu_union_ms` auditing detected a transient shared-host GPU spike
+     during the first 3 sub-runs (`285 ms/wave` vs `166 ms/wave` on `auto`), so
+     `3B H4`'s apparent `7.59 vs 14.03 s` gap is explicitly flagged as
+     host-contention-contaminated rather than claimed as an algorithmic win.
+3. *Live HTTP Cross-Tenant Isolation & Prose Non-Regression Gate*:
+   - Both `0.5B` and `3B` pass: Tenant A warms `36` pool hits; Tenant B (distinct
+     Stratum-0 root, same task schema) records strictly *0* cross-tenant pool
+     hits (`0-ULP exact=True`); `disable_sharing=True` records *0* hits and *0*
+     appends; `DELETE /v1/sessions` zeroes `active_lineages=0`, `hits=0`,
+     `appends=0`, and `live_cow_slabs=0`; zero-overlap prose remains `4/4` 0-ULP
+     exact (`0.87x--0.91x` wall, `34--49 us` propose, `live=0`).
