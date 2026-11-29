@@ -331,4 +331,11 @@
       (when (= (c-kont-backend-available "metal") 1)
         (check (c-kont-verify-speculative-tree-cow-parity "metal" 0) => 1)
         (check (c-kont-verify-speculative-tree-cow-parity "metal" 1) => 1)
-        (check (c-kont-verify-speculative-tree-cow-parity "metal" 2) => 1)))))
+        (check (c-kont-verify-speculative-tree-cow-parity "metal" 2) => 1)
+        ;; Phase E1 / Quint Spec #9 & Lean Thms 35-36: Lineage-Shared Two-Phase Split-8 FlashGQA
+        ;; matches B=1 1row_s8 bit-for-bit (`memcmp == 0`) across scrambled multi-repo batches!
+        (for-each
+          (lambda (b)
+            (check (c-kont-verify-lineage-gqa-0ulp 64 b 1024 48) => 1)
+            (check (c-kont-verify-lineage-gqa-0ulp 128 b 1024 48) => 1))
+          '(2 5 10 16 32 48))))))

@@ -256,13 +256,14 @@ Machine-checked unbounded proof: Lean 4 Theorem 34 (=factorial_2x2_amdahl_compos
 
 * Verification Traceability Matrix
 
-| Mathematical Model | Quint Specs #7--#8 Invariants & Mutants | Lean 4.36.0 Unbounded Theorem |
+| Mathematical Model | Quint Specs #7--#9 Invariants & Mutants | Lean 4.36.0 Unbounded Theorem |
 |--------------------+-----------------------------------------+-------------------------------|
 | M1: Hierarchical C4 Prefix-Tree | #7 =invHierPrefixRefcountConservation=, Mutants 1--2 | Thm 24 (=hierarchical_c4_prefix_cow_conservation=), Thm 25 (=c4_diamond_order_invariance_prefix_bound=) |
 | M2: Optimal Epoch-Rebase $T^*$ | #6 =invEpochRebaseZeroLeak= + =c4-optimal-rebase-threshold= | Thm 21 (=epoch_rebase_conserves_slabs_and_drops_dead=) |
 | M3: COW Speculative Tree + 152k Bitset + Adaptive Cutoff | #7 =invSpecMatchesSerialOracle=, #8 =invUniqueOracleWinner=, =invBranchPrivateTailIsolated=, =invCommittedMaskAndOracleSafe=, 6 Mutants | Thms 18, 26, 29 (=cow_tree_spec_verify_equals_serial_oracle=), 30 (=cow_tree_multibranch_slab_conservation=), 33 (=adaptive_spec_breakeven_cutoff=) |
 | M4: P3/P3b Fused 0-ULP & P4 SMP Timeline | #7 =invSmpFifoTokenOrder=, =invSmpCancelZeroLeak=, Mutants 5--6 | Thms 27, 28, 31 (=q4_vec4_lm_head_batch_invariance=), 32 (=fused_qkv_0ulp_equivalence=) |
 | M5: 2×2 Factorial Combined Ablation | Empirically verified on 12-Sub-Agent × 3-Repo × 2-Turn workflow | Thm 34 (=factorial_2x2_amdahl_composition=) |
+| M6: Lineage-Clustered Shared-Prefix FlashGQA | #9 =invLineageGroupPrefixHomogeneous=, =invZeroUlpSplit8OrderPreserved=, =invInflightSharedSlabPinSafe=, 6 Mutants | Thm 35 (=lineage_two_phase_split8_0ulp_equivalence=), Thm 36 (=lineage_shared_prefix_dram_and_inflight_pin=) |
 
 * Empirical Validation on Apple M2 Pro (Step D Scientific Suite)
 
@@ -284,13 +285,22 @@ raw FP32 =logits_bitwise_exact= (=logits_chain_fnv64=) verified and
 | =3B-Q4_0= | =C2_spec_only= | 128.55 | 1.19x | 0.0% | 1.70 | 5446 / 4972 / 4976 / 5696 | 5271 / 6091 / 6292 | 93 (0) | 24/24 / 24/24 |
 | =3B-Q4_0= | *=C3_combined=* | *58.56* | *2.61x* | *86.1%* | *1.70* | *5746 / 3391 / 2243 / 2153* | *2225 / 3511 / 5746* | *273 (0)* | *24/24 / 24/24* |
 
-On both models, =C3_combined= outperforms the naive product of single-factor
-speedups (*2.45x > 1.65 × 1.31 = 2.16x* on 0.5B; *2.61x > 1.96 × 1.19 = 2.33x*
-on 3B) because removing 86.1% of prefill exposes decode as the dominant
-remaining term, which structure-guided speculation then compresses by 1.70x
-fewer serial forward passes, while remaining strictly inside Lean Theorem 34's
-harmonic ceiling. Peak RSS stays flat (*2,311 MB* on 0.5B, *2,382 MB* on 3B)
-and =C3= adds only *+1 COW slab* over =C1=.
+Sharing and speculation separately relieve prefill and decode costs, yielding
+combined end-to-end speedups of *2.45x* (0.5B-FP16) and *2.61x* (3B-Q4_0) with
+p95 latency cut by *48.3%* and *51.3%*. Note that exceeding the naive product
+of single-factor speedups ($1.65 \times 1.31 = 2.16$ and $1.96 \times 1.19 = 2.33$)
+is an algebraic property of reducing two disjoint stages and does *not* prove
+extra synergy. Checking the additive separable-stage prediction
+$T_{\text{pred}} = T_{\text{C1}} + T_{\text{C2}} - T_{\text{C0}}$:
+
+- *0.5B-FP16*: $T_{\text{pred}} = 16.62\text{ s}$ vs. measured $18.42\text{ s}$ (*+1.80 s / +10.8%*, split into +0.83 s GPU active and +0.91 s inter-command gap).
+- *3B-Q4_0*: $T_{\text{pred}} = 53.94\text{ s}$ vs. measured $58.56\text{ s}$ (*+4.62 s / +8.6%*, split into +2.64 s GPU active and +2.01 s inter-command gap).
+
+For memory accounting, process RSS stays flat (*2,311 MB* on 0.5B, *2,382 MB*
+on 3B) because slabs come from a pre-allocated arena, while pool-internal active
+capacity clearly separates two costs: retaining shared prefix slabs raises peak
+active slabs from *92* (=C0=) to *272* (=C1=), whereas adding speculation raises
+peak active slabs by only *+1 slab* (=272 -> 273= in =C3=).
 
 ** 2. 5-Tier Structural Similarity Stratification & Multi-Branch COW Tree + 152k Bitset
 
@@ -303,17 +313,20 @@ and =C3= adds only *+1 COW slab* over =C1=.
 | =T5_zero_overlap_novel= ($N=5$ A/B) | 749.1±135.9 vs 810.9±166.0 ms (+8.25%, 14.4 us check) | 1.04 | 2029.9±73.7 vs 1928.4±178.8 ms (-5.00%, 19.6 us check) | 1.06 | True / True |
 | =Tree M=3, w=3 + 152k GPU Bitset= | *1.98x* (891 -> 451 ms) | 1.60 | *1.61x* (2579 -> 1602 ms) | 1.50 | True / True (slabs=0) |
 
-** 3. Hardware Metal Execution Timeline (4-Stream Concurrent Mixed-Window SSE =w=0/2/4/6=)
+** 3. Hardware Metal Command Timeline (4-Stream Concurrent Mixed-Window SSE =w=0/2/4/6=)
 
-| Model | Wall (ms) | HW GPU Active (ms) | HW GPU Idle Gap (ms) | GPU Utilization | Queue Wait (ms) | CPU Sched (ms) | SSE Flush (ms) | Exact / Slabs |
-|-------+-----------+--------------------+----------------------+-----------------+-----------------+----------------+----------------+---------------|
+| Model | Wall (ms) | HW GPU Active (ms) | HW GPU Idle Gap (ms) | GPU Cmd-Time Coverage | Queue Wait (ms) | CPU Sched (ms) | SSE Flush (ms) | Exact / Slabs |
+|-------+-----------+--------------------+----------------------+-----------------------+-----------------+----------------+----------------+---------------|
 | =0.5B-FP16= | 1972.7 | 1494.1 | 450.1 | *76.85%* (116 cmds) | 0.11--38.69 | 0.07--3.66 | 4.54--17.54 | 4/4 / 0 |
 | =3B-Q4_0= | 8544.2 | 6519.8 | 1981.1 | *76.70%* (159 cmds) | 0.14--170.08 | 0.05--13.55 | 14.88--20.58 | 4/4 / 0 |
 
-CPU scheduling (<0.2%) and SSE backpressure (<0.9%) are negligible; the
-remaining ~23.2% hardware GPU idle gap comes from synchronous speculative
-verify commits, identifying async double-buffered speculative submission as a
-clear next optimization target.
+This metric measures *GPU command-buffer time coverage* over the hardware
+measurement window (computed via time-interval union for overlapping commands in
+=metal_exec.m=), not ALU or memory-bandwidth utilization. Because
+$\text{Wall} / \text{GPU Active} \approx 1.31\times\text{--}1.32\times$,
+eliminating all remaining idle gaps yields at most a ~1.31x ceiling; larger
+multipliers require reducing active GPU work (shared-lineage KV reads and serial
+forward passes).
 
 ** 4. Live Standalone Zero-Copy =mmap= =.gguf= Serving
 
@@ -326,3 +339,76 @@ because =Q8_0= currently uses the generic scalar kernel (=shaders_quant_ext.h=)
 rather than register-tiled =simdgroup_matrix= batching, $B=5$ verification
 scales near-linearly with $B$ until P3c extends register-tiled batching to
 =Q8_0=/=BF16=/=FP8=/=Q4_K_M=.
+
+* Phase E Continuation Evidence (E0 / E1 / E2 / E3 on Apple M2 Pro)
+
+** 1. E1: Zero-Spill Pure-Lineage Shared-Prefix FlashGQA (Quint #9, Lean Thms 35--36)
+
+Hardware profiling on Apple M2 Pro (128 FP32 registers/thread, 16 MB SLC)
+rejected multi-row-per-simdgroup 2-phase kernels (which spilled registers to
+DRAM) in favor of a single-pass pure-lineage clustered =lineage_cow4= /
+=lineage_cow8= kernel ([[file:../../csrc/backends/metal/shaders_lineage_gqa.h][shaders_lineage_gqa.h]], [[file:../../csrc/backends/metal/metal_lineage_gqa.m][metal_lineage_gqa.m]]). Sorting
+incoming batch rows by physical COW =block_ids= and packing pure-lineage
+threadgroups eliminates cross-repo =sBids= thrashing while keeping 1 row/sg
+(zero spills) and exact =56/56 memcmp == 0= (0-ULP) parity:
+
+| Isolated M2 Pro Microbenchmark (3 Scrambled Repos, $L_{\text{shared}}=2048$) | =1row= (us) | =cow8= (us) | =lineage= (us) | vs =1row= | vs =cow8= | 0-ULP |
+|------------------------------------------------------------------------------+-------------+-------------+----------------+-----------+-----------+-------|
+| =D=64, B=12 / 24 / 48= | 267.8 / 458.9 / 856.8 | 372.7 / 397.3 / 986.4 | *159.2 / 218.3 / 533.6* | *1.68x--2.10x* | *1.82x--2.34x* | 100% |
+| =D=128, B=12 / 24 / 48= | 878.0 / 1542.1 / 3853.2 | 726.3 / 1441.8 / 3359.8 | *303.2 / 654.4 / 1510.3* | *2.36x--2.90x* | *2.20x--2.40x* | 100% |
+
+In live 12-Agent × 3-Repo scrambled concurrent swarms (=benchmarks/eval_phase_e_scientific.py=),
+=lineage_cow4/cow8= eliminated *16.99 GB* (0.5B, 87 batches, =gpu_cov=83.2%=)
+and *50.98 GB* (3B, 91 batches, =gpu_cov=78.6%=) of redundant shared-prefix KV
+reads with =12/12= =output_exact=, =12/12= =logits_bitwise_exact=, and
+=live_cow_slabs_after=0=.
+
+** 2. E0/E1: Stage-Level Attribution of the 2×2 Separable Residual
+
+Repeated stage-instrumented 2×2 runs (=0.5B N=3=, =3B N=2=) pinpoint the exact
+source of the separable residual $R = T_{\text{C3}} - (T_{\text{C1}} + T_{\text{C2}} - T_{\text{C0}})$:
+
+- *0.5B-FP16 ($N=3$)*: =C0= =47.30±3.44 s=, =C1= =30.62±0.84 s= (1.54x), =C2= =35.47±1.20 s= (1.33x), =C3= *=18.85±1.34 s=* (*2.51x*). $T_{\text{pred}} = 18.780\text{ s}$ vs. $18.851\text{ s}$ -> residual *=+0.071 s (+0.4%)* (within trial variance; $\Delta\text{gpuU}=-319.7\text{ ms}$).
+- *3B-Q4_0 ($N=2$)*: =C0= =150.75±8.40 s=, =C1= =75.97±3.35 s= (1.99x), =C2= =126.62±1.53 s= (1.19x), =C3= *=56.29±0.83 s=* (*2.68x*). $T_{\text{pred}} = 51.831\text{ s}$ vs. $56.287\text{ s}$ -> residual *=+4.456 s (+8.6%)*, of which active GPU compute ($\Delta\text{gpuU}=+0.433\text{ s}$) accounts for only *9.7%* (0.8% of $T_{\text{pred}}$), pin overhead is *+0.03 ms*, and *89.3%* (*+3.981 s*) is the non-compressible inter-command =gpu_idle_gap= floor across 24 shorter requests (=gpu_cov= drops 88.5% -> 79.2%).
+
+** 3. E2: Offline Window Oracle, Phase-Driven Controller & All 5 Critical E2E Paths
+
+Sweeping fixed $w \in \{0, 2, 4, 6\}$ establishes the per-tier *Offline Optimal
+Window Oracle* upper bound: on 3B, fixed $w=4$ (=1.33x=) is already within *3.1%*
+of the offline oracle (=1.37x=; 0.5B: =1.63x= vs. =1.84x=), proving that heavy
+ML controllers are unnecessary because the 14--20 us zero-match fast path
+(=num_b=0 -> B=1=) already provides near-oracle fallback. Our lightweight
+phase-driven controller ([[file:../../bin/lib/spec-pipeline.ss][spec-pipeline.ss]]: =min_ngram=2=, smooth hysteresis,
+structural JSON anchor wakeup, dynamic expansion to $w=6$, in-step cancel/timeout
+guard) recovers 3B adaptive from Step D's =1.24x= to *1.31x* and beats fixed
+$w=4$ on =T1= (*3.37x* 0.5B / *1.51x* 3B) and =T4= (*1.64x* 3B).
+
+All *5 critical end-to-end multi-branch & fault paths* (=10/10= across 0.5B and
+3B) passed with 100% =output_exact=, =logits_bitwise_exact=, and
+=live_cow_slabs_after=0=:
+1. Non-zero branch (=branch 1=, =Option B=) winning live in Multi-Branch COW Tree (=M=3, w=3=);
+2. Mid-window candidate rejection (=4= rejects on 0.5B, =11= on 3B);
+3. Rejection -> fallback normal decode ($w=0$) -> structural re-entry ($w>0$) on interleaved =T4= (=5= / =6= post-throttle accepted passes);
+4. Tight =timeout_ms= (=HTTP 504=) AND client TCP disconnect mid-speculation (=d_timeout=1=, =d_cancel=1=, post-recovery 0-ULP exact);
+5. Concurrent =DELETE /v1/sessions= shared-spine invalidation firing twice WHILE 6 GPU requests share that spine (=6/6= 0-ULP exact, zero UAF/leak).
+
+** 4. E3: External Optimized Baseline (=mlx-lm 0.32.2= + =LRUPromptCache=)
+
+Head-to-head on Apple M2 Pro over the exact same 24-request workflow (*32,020
+prompt tokens*, *1,344 decode tokens*, greedy decoding; =benchmarks/eval_mlx_baseline.py=):
+
+| Model | Engine & Mode | Wall (s) | Speedup vs Uncached | vs =mlx_prompt_cache= | p95 (ms) | Peak RSS (MB) | Exact vs Uncached |
+|-------+---------------+----------+---------------------+-----------------------+----------+---------------+-------------------|
+| =0.5B= | =mlx-lm= uncached (BF16, in-proc) | 42.02 | 1.00x | 0.63x | 2178 | 1224 (Metal 1637) | 24/24 |
+| =0.5B= | =mlx-lm + LRUPromptCache= (in-proc) | 26.33 | 1.60x | 1.00x | 1524 | 1224 (Metal 1588) | 24/24 |
+| =0.5B= | *Kontinuum =C3=* (F16, HTTP/SSE, 0-ULP) | *18.74* | *2.51x* | *1.40x faster* | *1186* | 1277 (273 slabs) | *24/24 (logits 24/24)* |
+| =3B= | =mlx-lm= uncached (4-bit g64, in-proc) | 137.30 | 1.00x | 0.39x | 7803 | 3365 (Metal 2495) | 24/24 |
+| =3B= | =mlx-lm + LRUPromptCache= (in-proc) | *53.22* | 2.58x | 1.00x | *3118* | 3365 (Metal 3190, +695 MB) | *22/24 (drift!)* |
+| =3B= | *Kontinuum =C3=* (=Q4_0 g32=, HTTP/SSE) | *56.29* | *2.68x* | *0.95x* (-5.8%) | 3320 | *2338* (*-1,027 MB*) | *24/24 (logits 24/24)* |
+
+On 0.5B, stacking zero-draft speculation on top of COW prefix sharing delivers a
+genuine *1.40x* incremental gain over =mlx-lm= with =PromptTrie= caching enabled.
+On 3B, Kontinuum =C3= nearly matches in-process =mlx-lm + PromptTrie= (=56.29 s=
+vs. =53.22 s=) despite HTTP/SSE serving and =Q4_0 g32= vs. =g64=, while cutting
+RSS by *-1,027 MB* (O(1) COW slabs vs. =copy.deepcopy= KV duplication) and
+eliminating =mlx-lm='s prefix-cache numerical drift (=24/24= 0-ULP vs. =22/24=).

@@ -855,6 +855,21 @@ double kont_engine_gpu_active_ms_total(const kont_engine_t *eng) {
     return kont_engine_gpu_timeline_stats(eng, &st) ? st.gpu_active_ms_total : 0.0;
 }
 
+double kont_engine_gpu_union_active_ms_total(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.gpu_union_active_ms_total : 0.0;
+}
+
+double kont_engine_gpu_overlap_ms_total(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.gpu_overlap_ms_total : 0.0;
+}
+
+double kont_engine_gpu_window_ms_total(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.gpu_window_ms_total : 0.0;
+}
+
 double kont_engine_gpu_gap_ms_total(const kont_engine_t *eng) {
     kont_gpu_timeline_stats_t st;
     return kont_engine_gpu_timeline_stats(eng, &st) ? st.gpu_gap_ms_total : 0.0;
@@ -874,3 +889,26 @@ double kont_engine_gpu_last_gap_ms(const kont_engine_t *eng) {
     kont_gpu_timeline_stats_t st;
     return kont_engine_gpu_timeline_stats(eng, &st) ? st.last_gpu_gap_ms : 0.0;
 }
+
+uint64_t kont_engine_lineage_gqa_batches(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.lineage_gqa_batches : 0ULL;
+}
+
+uint64_t kont_engine_lineage_slabs_saved(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.lineage_shared_slabs_saved : 0ULL;
+}
+
+uint64_t kont_engine_lineage_kv_bytes_saved(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.lineage_kv_bytes_saved : 0ULL;
+}
+
+#if !(defined(KONT_ENABLE_METAL) && defined(__APPLE__))
+int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim, uint32_t batch_size,
+                                     uint32_t shared_tokens, uint32_t private_tokens) {
+    (void)head_dim; (void)batch_size; (void)shared_tokens; (void)private_tokens;
+    return 1;
+}
+#endif

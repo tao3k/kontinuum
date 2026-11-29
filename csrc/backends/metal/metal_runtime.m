@@ -18,6 +18,7 @@
 #include "shaders_quant_ext.h"
 #include "shaders_fused_p3.h"
 #include "shaders_p3b_decode.h"
+#include "shaders_lineage_gqa.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -59,12 +60,13 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             opts.fastMathEnabled = NO;
 #pragma clang diagnostic pop
 
-            NSString *fullSrc = [[[[[[kKontinuumMslGemmPart stringByAppendingString:kKontinuumMslF16GemmPart]
-                                     stringByAppendingString:kKontinuumMslAttnPart]
-                                    stringByAppendingString:kKontinuumMslFlashGqaPart]
-                                   stringByAppendingString:kKontinuumMslQuantExtPart]
-                                  stringByAppendingString:kKontinuumMslFusedP3Part]
-                                 stringByAppendingString:kKontinuumMslP3bDecodePart];
+            NSString *fullSrc = [[[[[[[kKontinuumMslGemmPart stringByAppendingString:kKontinuumMslF16GemmPart]
+                                      stringByAppendingString:kKontinuumMslAttnPart]
+                                     stringByAppendingString:kKontinuumMslFlashGqaPart]
+                                    stringByAppendingString:kKontinuumMslQuantExtPart]
+                                   stringByAppendingString:kKontinuumMslFusedP3Part]
+                                  stringByAppendingString:kKontinuumMslP3bDecodePart]
+                                 stringByAppendingString:kKontinuumMslLineageGqaPart];
             NSError *err = nil;
             id<MTLLibrary> lib = [dev newLibraryWithSource:fullSrc options:opts error:&err];
             if (!lib) {
@@ -122,6 +124,10 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             g_metal_rt.pso_flash_gqa_f16_s8_1row_d128 = compile_pso(dev, lib, @"kont_msl_flash_gqa_f16_s8_1row_d128");
             g_metal_rt.pso_flash_gqa_f16_s8_1row_d64  = compile_pso(dev, lib, @"kont_msl_flash_gqa_f16_s8_1row_d64");
             g_metal_rt.pso_flash_gqa_f16_s8_merge    = compile_pso(dev, lib, @"kont_msl_flash_gqa_f16_s8_merge");
+            g_metal_rt.pso_flash_gqa_lineage_cow8_d128 = compile_pso(dev, lib, @"kont_msl_flash_gqa_lineage_cow8_d128");
+            g_metal_rt.pso_flash_gqa_lineage_cow8_d64  = compile_pso(dev, lib, @"kont_msl_flash_gqa_lineage_cow8_d64");
+            g_metal_rt.pso_flash_gqa_lineage_cow4_d128 = compile_pso(dev, lib, @"kont_msl_flash_gqa_lineage_cow4_d128");
+            g_metal_rt.pso_flash_gqa_lineage_cow4_d64  = compile_pso(dev, lib, @"kont_msl_flash_gqa_lineage_cow4_d64");
             g_metal_rt.pso_residual_add                     = compile_pso(dev, lib, @"kont_msl_residual_add");
             g_metal_rt.pso_swiglu                           = compile_pso(dev, lib, @"kont_msl_swiglu");
             g_metal_rt.pso_fused_gate_up_swiglu_f16_1sg_8x8 = compile_pso(dev, lib, @"kont_msl_fused_gate_up_swiglu_f16_1sg_8x8");
@@ -157,6 +163,8 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 !g_metal_rt.pso_flash_gqa_f16_s8_d128 || !g_metal_rt.pso_flash_gqa_f16_s8_d64 ||
                 !g_metal_rt.pso_flash_gqa_f16_s8_1row_d128 || !g_metal_rt.pso_flash_gqa_f16_s8_1row_d64 ||
                 !g_metal_rt.pso_flash_gqa_f16_s8_merge ||
+                !g_metal_rt.pso_flash_gqa_lineage_cow8_d128 || !g_metal_rt.pso_flash_gqa_lineage_cow8_d64 ||
+                !g_metal_rt.pso_flash_gqa_lineage_cow4_d128 || !g_metal_rt.pso_flash_gqa_lineage_cow4_d64 ||
                 !g_metal_rt.pso_residual_add || !g_metal_rt.pso_swiglu ||
                 !g_metal_rt.pso_fused_gate_up_swiglu_f16_1sg_8x8 ||
                 !g_metal_rt.pso_fused_gate_up_swiglu_f16_8x32 || !g_metal_rt.pso_fused_gate_up_swiglu_f16_16x32 ||

@@ -87,11 +87,13 @@
           (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))))
         (atomic-fxbox-fetch-add! s.toks-generated n-gen (memory-order relaxed))
         (let* ((gpu-act (max 0.0 (- (c-kont-engine-gpu-active-ms-total s.engine) r.gpu-active-base)))
+               (gpu-uni (max 0.0 (- (c-kont-engine-gpu-union-active-ms-total s.engine) r.gpu-union-base)))
                (gpu-gap (max 0.0 (- (c-kont-engine-gpu-gap-ms-total s.engine) r.gpu-gap-base)))
                (gpu-cmds (max 0 (- (c-kont-engine-gpu-cmd-count s.engine) r.gpu-cmds-base)))
                (peak-slabs (c-kont-arena-peak-live-blocks s.arena)))
           (smp-post-emit-done! s r
-            `((reason . ,reason)
+            `((req-id . ,r.id)
+              (reason . ,reason)
               (text . ,text)
               (plen . ,r.plen)
               (n-gen . ,n-gen)
@@ -103,6 +105,7 @@
               (adaptive-cutoff . ,r.adaptive-cutoff)
               (spec-drafted . ,r.spec-drafted)
               (spec-accepted . ,r.spec-accepted)
+              (spec-rejects . ,r.spec-rejects)
               (spec-passes . ,r.spec-passes)
               (spec-tree-hits . ,r.spec-tree-hits)
               (spec-throttled . ,r.spec-throttled)
@@ -111,7 +114,12 @@
               (verify-logits? . ,r.verify-logits?)
               (logits-chain . ,r.logits-chain)
               (queue-wait-ms . ,r.queue-wait-ms)
+              (prefill-ms . ,r.prefill-ms)
+              (decode-ms . ,r.decode-ms)
+              (pin-ms . ,r.pin-ms)
+              (spec-verify-ms . ,r.spec-verify-ms)
               (gpu-active-ms . ,gpu-act)
+              (gpu-union-ms . ,gpu-uni)
               (gpu-gap-ms . ,gpu-gap)
               (gpu-cmds . ,gpu-cmds)
               (cpu-sched-ms . ,r.cpu-sched-ms)
@@ -123,7 +131,8 @@
   (using ((s st :- server-state)
           (r req :- gen-req))
     (when (and (not r.disable-sharing?) r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0) r.seq)
-      (let ((bid (c-kont-seq-block-at r.seq 0)))
+      (let ((t-pin0 (now-s))
+            (bid (c-kont-seq-block-at r.seq 0)))
         (when (fx>= bid 0)
           (let ((now (now-ms)))
             (c-kont-radix-insert s.radix r.phash bid now)
@@ -138,7 +147,8 @@
                                             r.phash
                                             (+ now r.tool-ttl-ms)))
             (pin-global-spine! s r now)
-            (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))))))
+            (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))
+        (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0)))))))
 
 (def (save-clause-checkpoint! (req : gen-req) (pos : :fixnum) (tok-id : :fixnum))
   => :void
@@ -435,8 +445,11 @@
 
             ;; Step 3b: Retire Prefill Slot 0 FIRST (strict FIFO epoch order)
             (when pf-ticket
-              (let ((ran-pf (c-kont-engine-batch-await s.engine pf-ticket s.bctx-pf)))
+              (let* ((t-pf0 (now-s))
+                     (ran-pf (c-kont-engine-batch-await s.engine pf-ticket s.bctx-pf))
+                     (pf-ms (* (- (now-s) t-pf0) 1000.0)))
                 (using (rr pf-req :- gen-req)
+                  (set! rr.prefill-ms (+ rr.prefill-ms pf-ms))
                   (if (fx= ran-pf pf-cnt)
                     (set! rr.prefill-pos (fx+ pf-ppos pf-cnt))
                     (begin
@@ -452,9 +465,11 @@
 
             ;; Step 4b: Retire Decode Slot 1 SECOND and commit/validate output tokens
             (when (or dec-ticket dec-submit-failed?)
-              (let ((ran (if dec-ticket
-                           (c-kont-engine-batch-await s.engine dec-ticket s.bctx)
-                           0)))
+              (let* ((t-dc0 (now-s))
+                     (ran (if dec-ticket
+                            (c-kont-engine-batch-await s.engine dec-ticket s.bctx)
+                            0))
+                     (dc-ms (* (- (now-s) t-dc0) 1000.0)))
                 (if (not (fx= ran wlen))
                   (for-each
                     (lambda (pair)
@@ -468,6 +483,7 @@
                         (let* ((first-step? (cdar ws))
                                (nt (c-kont-batch-result-token s.bctx idx))
                                (contract r.contract))
+                          (set! r.decode-ms (+ r.decode-ms dc-ms))
                           (set! r.spec-passes (fx+ r.spec-passes 1))
                           (when first-step?
                             (set! r.prefill-pos r.plen)
@@ -616,7 +632,7 @@
                   (fxmax 0 spec-w) (fxmax 1 spec-b) (fxmax 0 ad-cut)
                   verify-logits? disable-sharing?
                   0 0 0 0 0 2000 0 0 0.0 0 14695981039346656037
-                  (now-s) 0.0 tok-ms 0.0 0.0 0.0 0
+                  (now-s) 0.0 tok-ms 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
                   #f 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
                   '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
                   (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f)))
@@ -697,9 +713,11 @@
     (def (handle-metrics (_req : Request) (resp : ResponseHandler))
       => :void
       (let* ((gpu-act (c-kont-engine-gpu-active-ms-total s.engine))
+             (gpu-uni (c-kont-engine-gpu-union-active-ms-total s.engine))
+             (gpu-ovl (c-kont-engine-gpu-overlap-ms-total s.engine))
+             (gpu-win (c-kont-engine-gpu-window-ms-total s.engine))
              (gpu-gap (c-kont-engine-gpu-gap-ms-total s.engine))
-             (gpu-tot (+ gpu-act gpu-gap))
-             (gpu-util (if (> gpu-tot 0.0) (* 100.0 (/ gpu-act gpu-tot)) 0.0)))
+             (gpu-cov (if (> gpu-win 0.0) (* 100.0 (/ gpu-uni gpu-win)) 0.0)))
         (write-json-response! resp OK
           (hash ("requests_served" (atomic-fxbox-ref s.reqs-served (memory-order acquire)))
                 ("active_requests" (atomic-fxbox-ref s.active-reqs (memory-order acquire)))
@@ -723,9 +741,16 @@
                 ("speculative_throttled_steps" (atomic-fxbox-ref s.spec-throttled-t (memory-order acquire)))
                 ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
                 ("gpu_active_ms_total" gpu-act)
+                ("gpu_active_union_ms_total" gpu-uni)
+                ("gpu_overlap_ms_total" gpu-ovl)
+                ("gpu_window_ms_total" gpu-win)
                 ("gpu_idle_gap_ms_total" gpu-gap)
                 ("gpu_host_wait_ms_total" (c-kont-engine-gpu-host-wait-ms-total s.engine))
-                ("gpu_utilization_pct" gpu-util)
+                ("gpu_cmd_time_coverage_pct" gpu-cov)
+                ("gpu_utilization_pct" gpu-cov)
+                ("lineage_gqa_batches" (c-kont-engine-lineage-gqa-batches s.engine))
+                ("lineage_shared_slabs_saved" (c-kont-engine-lineage-slabs-saved s.engine))
+                ("lineage_kv_bytes_saved" (c-kont-engine-lineage-kv-bytes-saved s.engine))
                 ("smp_post_pipeline" #t)
                 ("semantic_bitset_guards" (atomic-fxbox-ref s.bitset-guards (memory-order acquire)))
                 ("plan_repairs" (atomic-fxbox-ref s.plan-repairs (memory-order acquire)))

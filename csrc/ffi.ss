@@ -154,10 +154,17 @@
         c-kont-engine-gpu-timeline-reset
         c-kont-engine-gpu-cmd-count
         c-kont-engine-gpu-active-ms-total
+        c-kont-engine-gpu-union-active-ms-total
+        c-kont-engine-gpu-overlap-ms-total
+        c-kont-engine-gpu-window-ms-total
         c-kont-engine-gpu-gap-ms-total
         c-kont-engine-gpu-host-wait-ms-total
         c-kont-engine-gpu-last-active-ms
         c-kont-engine-gpu-last-gap-ms
+        c-kont-engine-lineage-gqa-batches
+        c-kont-engine-lineage-slabs-saved
+        c-kont-engine-lineage-kv-bytes-saved
+        c-kont-verify-lineage-gqa-0ulp
         ;; Lock-Free Stateless Tokenizer
         c-kont-tok-load
         c-kont-tok-destroy
@@ -322,10 +329,17 @@
   c-kont-engine-gpu-timeline-reset
   c-kont-engine-gpu-cmd-count
   c-kont-engine-gpu-active-ms-total
+  c-kont-engine-gpu-union-active-ms-total
+  c-kont-engine-gpu-overlap-ms-total
+  c-kont-engine-gpu-window-ms-total
   c-kont-engine-gpu-gap-ms-total
   c-kont-engine-gpu-host-wait-ms-total
   c-kont-engine-gpu-last-active-ms
   c-kont-engine-gpu-last-gap-ms
+  c-kont-engine-lineage-gqa-batches
+  c-kont-engine-lineage-slabs-saved
+  c-kont-engine-lineage-kv-bytes-saved
+  c-kont-verify-lineage-gqa-0ulp
   c-kont-tok-load
   c-kont-tok-destroy
   c-kont-tok-vocab-size
@@ -562,10 +576,17 @@
               c-kont-engine-gpu-timeline-reset
               c-kont-engine-gpu-cmd-count
               c-kont-engine-gpu-active-ms-total
+              c-kont-engine-gpu-union-active-ms-total
+              c-kont-engine-gpu-overlap-ms-total
+              c-kont-engine-gpu-window-ms-total
               c-kont-engine-gpu-gap-ms-total
               c-kont-engine-gpu-host-wait-ms-total
               c-kont-engine-gpu-last-active-ms
               c-kont-engine-gpu-last-gap-ms
+              c-kont-engine-lineage-gqa-batches
+              c-kont-engine-lineage-slabs-saved
+              c-kont-engine-lineage-kv-bytes-saved
+              c-kont-verify-lineage-gqa-0ulp
               c-kont-tok-load
               c-kont-tok-destroy
               c-kont-tok-vocab-size
@@ -755,10 +776,17 @@
   (define c-kont-engine-gpu-timeline-reset (c-lambda (kont_engine_t*) void "kont_engine_gpu_timeline_reset"))
   (define c-kont-engine-gpu-cmd-count (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_gpu_cmd_count"))
   (define c-kont-engine-gpu-active-ms-total (c-lambda (kont_engine_t*) double "kont_engine_gpu_active_ms_total"))
+  (define c-kont-engine-gpu-union-active-ms-total (c-lambda (kont_engine_t*) double "kont_engine_gpu_union_active_ms_total"))
+  (define c-kont-engine-gpu-overlap-ms-total (c-lambda (kont_engine_t*) double "kont_engine_gpu_overlap_ms_total"))
+  (define c-kont-engine-gpu-window-ms-total (c-lambda (kont_engine_t*) double "kont_engine_gpu_window_ms_total"))
   (define c-kont-engine-gpu-gap-ms-total (c-lambda (kont_engine_t*) double "kont_engine_gpu_gap_ms_total"))
   (define c-kont-engine-gpu-host-wait-ms-total (c-lambda (kont_engine_t*) double "kont_engine_gpu_host_wait_ms_total"))
   (define c-kont-engine-gpu-last-active-ms (c-lambda (kont_engine_t*) double "kont_engine_gpu_last_active_ms"))
   (define c-kont-engine-gpu-last-gap-ms (c-lambda (kont_engine_t*) double "kont_engine_gpu_last_gap_ms"))
+  (define c-kont-engine-lineage-gqa-batches (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_lineage_gqa_batches"))
+  (define c-kont-engine-lineage-slabs-saved (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_lineage_slabs_saved"))
+  (define c-kont-engine-lineage-kv-bytes-saved (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_lineage_kv_bytes_saved"))
+  (define c-kont-verify-lineage-gqa-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_lineage_gqa_0ulp"))
 
   (define c-kont-tok-load (c-lambda (nonnull-char-string) kont_tokenizer_t* "kont_tok_load"))
   (define c-kont-tok-destroy (c-lambda (kont_tokenizer_t*) void "kont_tok_destroy"))

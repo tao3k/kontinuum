@@ -135,12 +135,18 @@
    (spec-propose-us  :- :flonum)
    (spec-propose-calls :- :fixnum)
    (logits-chain     :- :integer)
-   ;; Per-request execution timeline instrumentation (queue / GPU / idle gap / CPU sched / SSE):
+   ;; Per-request execution timeline & stage breakdown (queue / prefill / decode / pin / verify / GPU):
    (t-enqueue-s      :  :flonum)
    (queue-wait-ms    :- :flonum)
    (cpu-sched-ms     :- :flonum)
    (sse-flush-ms     :- :flonum)
+   (prefill-ms       :- :flonum)
+   (decode-ms        :- :flonum)
+   (pin-ms           :- :flonum)
+   (spec-verify-ms   :- :flonum)
+   (spec-rejects     :- :fixnum)
    (gpu-active-base  :- :flonum)
+   (gpu-union-base   :- :flonum)
    (gpu-gap-base     :- :flonum)
    (gpu-cmds-base    :- :integer)
    ;; Clause-boundary SRFI-226 + COW checkpoint fields (for verified plan repair):

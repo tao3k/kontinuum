@@ -68,6 +68,10 @@ typedef struct {
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_1row_d128;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_1row_d64;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_merge;
+    id<MTLComputePipelineState> pso_flash_gqa_lineage_cow8_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_lineage_cow8_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_lineage_cow4_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_lineage_cow4_d64;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_1sg_8x8;
@@ -103,6 +107,22 @@ typedef struct { uint64_t qs_off_q; uint64_t qs_off_kv; uint32_t B; uint32_t H; 
 #define KONT_SPARSE_LM_MAX_CANDS 2048u
 #define KONT_METAL_SLOTS 2u
 #define KONT_MPS_CACHE_CAP 32
+#define KONT_LINEAGE_MAX_BATCH 64u
+#define KONT_LINEAGE_MAX_GROUPS 16u
+
+typedef struct {
+    uint32_t row_offset;
+    uint32_t group_size;
+    uint32_t shared_blocks;
+    uint32_t rep_row;
+} kont_lineage_group_t;
+
+typedef struct {
+    uint32_t             n_groups;
+    int32_t              active;
+    uint64_t             total_slabs_saved;
+    kont_lineage_group_t groups[KONT_LINEAGE_MAX_GROUPS];
+} kont_lineage_plan_t;
 
 /* Retained independently by the slot and completion block so delayed delivery
  * never dereferences reusable slot storage. */
@@ -154,6 +174,8 @@ typedef struct {
     id<MTLBuffer>        buf_out_tokens;
     id<MTLBuffer>        buf_sparse_ids;
     id<MTLBuffer>        buf_sparse_counts;
+    id<MTLBuffer>        buf_lineage_rows;
+    id<MTLBuffer>        buf_row_shared_blks;
     uint32_t             mask_cap;
     KontMetalFence      *fence;
     id<MTLCommandBuffer> cb;
@@ -197,15 +219,23 @@ typedef struct kont_metal_ctx {
     uint64_t               submitted_epoch;
     uint64_t               retired_epoch;
 
-    /* Hardware Metal GPU execution timeline accumulators (`cb.GPUStartTime`/`GPUEndTime`). */
+    /* Hardware Metal GPU command-time coverage accumulators (`cb.GPUStartTime`/`GPUEndTime`, interval union). */
     uint64_t               gpu_cmd_count;
     double                 gpu_active_ms_total;
+    double                 gpu_union_active_ms_total;
+    double                 gpu_overlap_ms_total;
+    double                 gpu_window_start_s;
+    double                 gpu_window_end_s;
+    double                 gpu_merged_end_s;
     double                 gpu_gap_ms_total;
     double                 host_wait_ms_total;
     double                 prev_gpu_end_s;
     double                 last_gpu_active_ms;
     double                 last_gpu_gap_ms;
     double                 last_host_wait_ms;
+    uint64_t               lineage_gqa_batches;
+    uint64_t               lineage_shared_slabs_saved;
+    uint64_t               lineage_kv_bytes_saved;
 
     id<MTLBuffer>       buf_X;
     id<MTLBuffer>       buf_XB;
@@ -256,6 +286,14 @@ uint64_t           kont_metal_plugin_logits_fnv64(const void *ctx, uint32_t batc
 int32_t            kont_metal_plugin_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx_b);
 int32_t            kont_metal_plugin_gpu_timeline_stats(const void *ctx, kont_gpu_timeline_stats_t *out);
 void               kont_metal_plugin_gpu_timeline_reset(void *ctx);
+
+/* Phase E1: Lineage-Driven Shared-Prefix Batched Attention (`metal_lineage_gqa.m`). */
+int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc, uint32_t tpb, uint32_t head_dim,
+                                      uint32_t *out_lineage_rows, uint32_t *out_row_shared_blks,
+                                      kont_lineage_plan_t *plan);
+void    kont_metal_encode_lineage_gqa(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                      kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
+                                      const host_rope_params_t *rp, const kont_lineage_plan_t *plan);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */

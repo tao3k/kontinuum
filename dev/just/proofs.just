@@ -38,6 +38,11 @@ verify-quint:
     quint test dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt
     quint test dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt
+    quint typecheck dev/proofs/quint/lineage-batched-attention/lineage_batched_attention.qnt
+    quint typecheck dev/proofs/quint/lineage-batched-attention/lineage_batched_attention_adversarial.qnt
+    quint test dev/proofs/quint/lineage-batched-attention/lineage_batched_attention.qnt
+    quint test dev/proofs/quint/lineage-batched-attention/lineage_batched_attention_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/lineage-batched-attention/lineage_batched_attention.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]

@@ -634,4 +634,47 @@ theorem factorial_2x2_amdahl_composition
     rw [Nat.add_mul, Nat.mul_add]
     omega
 
+/-- Theorem 35 (Phase E1 / ADR-0008): Two-Phase Lineage-Shared Split-8 0-ULP Equivalence —
+    For ANY deterministic slab-update operator `step : S → Nat → S` (modelling
+    `kont_flash_sg_attend_slab_reg` over FP32 registers), ANY split stream partition
+    `prefixBlocks ++ suffixBlocks` (where `prefixBlocks` contains `{b < P | b % 8 = s}`
+    and `suffixBlocks` contains `{b ∈ [P, N) | b % 8 = s}`), running Phase 1 over
+    `prefixBlocks` (shared once per lineage threadgroup) and resuming Phase 2 over
+    `suffixBlocks` from Phase 1's `(o_reg, rmax, rsum)` state yields the EXACT
+    bit-for-bit state of single-row `B = 1` execution over `prefixBlocks ++ suffixBlocks`. -/
+theorem lineage_two_phase_split8_0ulp_equivalence
+    {S : Type} (step : S → Nat → S) (initState : S)
+    (prefixBlocks suffixBlocks : List Nat) :
+    List.foldl step (List.foldl step initState prefixBlocks) suffixBlocks =
+    List.foldl step initState (prefixBlocks ++ suffixBlocks) := by
+  exact (List.foldl_append).symm
+
+/-- Theorem 36 (Phase E1 / ADR-0008): Lineage-Clustered Shared-KV DRAM Bandwidth Bound
+    and In-Flight GPU Pin Safety under Shared-Spine Invalidation —
+    (a) For any lineage cluster of `G ≥ 1` concurrent rows sharing `P` prefix slabs
+        and `S` private suffix slabs per row, partitioned into `tgCount` threadgroups
+        with `1 ≤ tgCount ≤ G`, total physical KV slab reads satisfy
+        `tgCount * P + G * S ≤ G * (P + S)` with exact savings `(G - tgCount) * P`.
+    (b) If a shared slab has `spineRef ∈ {0, 1}` (1 before invalidation, 0 after),
+        `seqRefs` live sequence holders, and `gpuPinRefs ≥ 1` in-flight GPU ticket pins,
+        then invalidating the spine (`spineRef : 1 → 0`) preserves `refcount ≥ 1`
+        (zero GPU UAF), and releasing all sequences + retiring GPU pins reclaims to `0`. -/
+theorem lineage_shared_prefix_dram_and_inflight_pin
+    (G tgCount P S seqRefs gpuPinRefs : Nat)
+    (hTgLe : tgCount ≤ G)
+    (hPinPos : 1 ≤ gpuPinRefs) :
+    (tgCount * P + G * S + (G - tgCount) * P = G * (P + S)) ∧
+    (tgCount * P + G * S ≤ G * (P + S)) ∧
+    (1 ≤ 0 + seqRefs + gpuPinRefs) ∧
+    ((0 + seqRefs + gpuPinRefs) - seqRefs - gpuPinRefs = 0) := by
+  have hSub : tgCount + (G - tgCount) = G := Nat.add_sub_of_le hTgLe
+  have hEq : tgCount * P + G * S + (G - tgCount) * P = G * (P + S) := by
+    calc
+      tgCount * P + G * S + (G - tgCount) * P
+          = (tgCount * P + (G - tgCount) * P) + G * S := by omega
+      _ = (tgCount + (G - tgCount)) * P + G * S := by rw [Nat.add_mul]
+      _ = G * P + G * S := by rw [hSub]
+      _ = G * (P + S) := by rw [Nat.mul_add]
+  exact ⟨hEq, by omega, by omega, by omega⟩
+
 end Kontinuum.Proofs

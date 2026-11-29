@@ -105,10 +105,13 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
             sl->buf_page_table    = [rt->device newBufferWithLength:(size_t)B * mc->max_blocks_per_seq * sizeof(int32_t) options:MTLResourceStorageModeShared];
             sl->buf_has_mask      = [rt->device newBufferWithLength:(size_t)B * sizeof(uint32_t) options:MTLResourceStorageModeShared];
             sl->buf_out_tokens    = [rt->device newBufferWithLength:(size_t)B * sizeof(int32_t) options:MTLResourceStorageModeShared];
-            sl->buf_sparse_counts = [rt->device newBufferWithLength:(size_t)B * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-            sl->pinned_seqs       = (kont_seq_t **)calloc(B, sizeof(kont_seq_t *));
+            sl->buf_sparse_counts  = [rt->device newBufferWithLength:(size_t)B * sizeof(uint32_t) options:MTLResourceStorageModeShared];
+            sl->buf_lineage_rows   = [rt->device newBufferWithLength:(size_t)B * 8u * sizeof(uint32_t) options:MTLResourceStorageModeShared];
+            sl->buf_row_shared_blks= [rt->device newBufferWithLength:(size_t)B * sizeof(uint32_t) options:MTLResourceStorageModeShared];
+            sl->pinned_seqs        = (kont_seq_t **)calloc(B, sizeof(kont_seq_t *));
             if (!sl->buf_in_tokens || !sl->buf_positions || !sl->buf_page_table ||
                 !sl->buf_has_mask || !sl->buf_out_tokens || !sl->buf_sparse_counts ||
+                !sl->buf_lineage_rows || !sl->buf_row_shared_blks ||
                 !sl->pinned_seqs ||
                 !ensure_slot_mask_capacity(rt->device, mc, sl, init_decode_cap)) {
                 kont_metal_plugin_ctx_destroy(mc);
@@ -171,6 +174,7 @@ void kont_metal_plugin_ctx_destroy(void *ctx) {
             sl->buf_in_tokens = nil; sl->buf_positions = nil; sl->buf_page_table = nil;
             sl->buf_has_mask = nil; sl->buf_mask_words = nil; sl->buf_out_tokens = nil;
             sl->buf_sparse_ids = nil; sl->buf_sparse_counts = nil;
+            sl->buf_lineage_rows = nil; sl->buf_row_shared_blks = nil;
             sl->cb = nil;
             sl->fence = nil;
             sl->pinned_plan = NULL;
@@ -571,6 +575,25 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             }
         }
 
+        const uint32_t kv_mul_check = m->n_heads / m->n_kv_heads;
+        kont_lineage_plan_t lineage_plan;
+        memset(&lineage_plan, 0, sizeof(lineage_plan));
+        const int use_lineage_gqa =
+            (mc->weight_dtype != 0u && m->tokens_per_block == 16u &&
+             kv_mul_check <= 8u && (m->head_dim == 128u || m->head_dim == 64u) &&
+             (B >= 4u || (m->head_dim == 128u && B >= 3u)) &&
+             kont_metal_build_lineage_plan(bc, m->tokens_per_block, m->head_dim,
+                                           (uint32_t *)slot->buf_lineage_rows.contents,
+                                           (uint32_t *)slot->buf_row_shared_blks.contents,
+                                           &lineage_plan) &&
+             ((m->head_dim == 128u && B >= 4u) || B >= 5u || lineage_plan.total_slabs_saved >= 128u));
+        if (use_lineage_gqa) {
+            uint64_t per_layer_kv_bytes = (uint64_t)m->tokens_per_block * 2ULL * (uint64_t)KV * sizeof(uint16_t);
+            mc->lineage_gqa_batches += 1ULL;
+            mc->lineage_shared_slabs_saved += lineage_plan.total_slabs_saved * (uint64_t)m->n_layers;
+            mc->lineage_kv_bytes_saved += lineage_plan.total_slabs_saved * (uint64_t)m->n_layers * per_layer_kv_bytes;
+        }
+
         id<MTLComputeCommandEncoder> active_enc = nil;
 
         {
@@ -633,7 +656,9 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     break;
 
                 const uint32_t kv_mul = m->n_heads / m->n_kv_heads;
-                if (use_f16_kv && m->tokens_per_block == 16u && kv_mul <= 8u &&
+                if (use_lineage_gqa) {
+                    kont_metal_encode_lineage_gqa(rt, mc, slot, enc, &rp, &lineage_plan);
+                } else if (use_f16_kv && m->tokens_per_block == 16u && kv_mul <= 8u &&
                     (m->head_dim == 128u || m->head_dim == 64u)) {
                     if (B <= 2u) {
                         [enc setComputePipelineState:(m->head_dim == 128u
@@ -835,13 +860,32 @@ int32_t kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kon
             double gpu_end   = (double)slot->cb.GPUEndTime;
             if (gpu_end >= gpu_start && gpu_start > 0.0) {
                 double active_ms = (gpu_end - gpu_start) * 1000.0;
+                double union_add_ms = active_ms;
+                double overlap_add_ms = 0.0;
                 double gap_ms = 0.0;
-                if (mc->prev_gpu_end_s > 0.0 && gpu_start >= mc->prev_gpu_end_s) {
-                    double raw_gap = (gpu_start - mc->prev_gpu_end_s) * 1000.0;
-                    if (raw_gap < 2000.0) gap_ms = raw_gap;
+                if (mc->gpu_cmd_count == 0ULL) {
+                    mc->gpu_window_start_s = gpu_start;
+                    mc->gpu_window_end_s   = gpu_end;
+                    mc->gpu_merged_end_s   = gpu_end;
+                } else {
+                    if (gpu_start >= mc->gpu_merged_end_s) {
+                        gap_ms = (gpu_start - mc->gpu_merged_end_s) * 1000.0;
+                        mc->gpu_merged_end_s = gpu_end;
+                    } else if (gpu_end > mc->gpu_merged_end_s) {
+                        union_add_ms = (gpu_end - mc->gpu_merged_end_s) * 1000.0;
+                        overlap_add_ms = active_ms - union_add_ms;
+                        mc->gpu_merged_end_s = gpu_end;
+                    } else {
+                        union_add_ms = 0.0;
+                        overlap_add_ms = active_ms;
+                    }
+                    if (gpu_start < mc->gpu_window_start_s) mc->gpu_window_start_s = gpu_start;
+                    if (gpu_end > mc->gpu_window_end_s) mc->gpu_window_end_s = gpu_end;
                 }
                 mc->gpu_cmd_count += 1ULL;
                 mc->gpu_active_ms_total += active_ms;
+                mc->gpu_union_active_ms_total += union_add_ms;
+                mc->gpu_overlap_ms_total += overlap_add_ms;
                 mc->gpu_gap_ms_total += gap_ms;
                 mc->host_wait_ms_total += wait_ms;
                 mc->last_gpu_active_ms = active_ms;
@@ -904,13 +948,21 @@ int32_t kont_metal_plugin_gpu_timeline_stats(const void *ctx, kont_gpu_timeline_
     kont_metal_ctx_t *mc = (kont_metal_ctx_t *)ctx;
     if (!mc || !out) return 0;
     os_unfair_lock_lock(&mc->owner_lock);
-    out->cmd_count           = mc->gpu_cmd_count;
-    out->gpu_active_ms_total = mc->gpu_active_ms_total;
-    out->gpu_gap_ms_total    = mc->gpu_gap_ms_total;
-    out->host_wait_ms_total  = mc->host_wait_ms_total;
-    out->last_gpu_active_ms  = mc->last_gpu_active_ms;
-    out->last_gpu_gap_ms     = mc->last_gpu_gap_ms;
-    out->last_host_wait_ms   = mc->last_host_wait_ms;
+    out->cmd_count                 = mc->gpu_cmd_count;
+    out->gpu_active_ms_total       = mc->gpu_active_ms_total;
+    out->gpu_union_active_ms_total = mc->gpu_union_active_ms_total;
+    out->gpu_overlap_ms_total      = mc->gpu_overlap_ms_total;
+    out->gpu_window_ms_total       = (mc->gpu_cmd_count > 0ULL && mc->gpu_window_end_s >= mc->gpu_window_start_s)
+                                       ? (mc->gpu_window_end_s - mc->gpu_window_start_s) * 1000.0
+                                       : 0.0;
+    out->gpu_gap_ms_total          = mc->gpu_gap_ms_total;
+    out->host_wait_ms_total        = mc->host_wait_ms_total;
+    out->last_gpu_active_ms        = mc->last_gpu_active_ms;
+    out->last_gpu_gap_ms           = mc->last_gpu_gap_ms;
+    out->last_host_wait_ms         = mc->last_host_wait_ms;
+    out->lineage_gqa_batches       = mc->lineage_gqa_batches;
+    out->lineage_shared_slabs_saved= mc->lineage_shared_slabs_saved;
+    out->lineage_kv_bytes_saved    = mc->lineage_kv_bytes_saved;
     os_unfair_lock_unlock(&mc->owner_lock);
     return 1;
 }
@@ -919,14 +971,22 @@ void kont_metal_plugin_gpu_timeline_reset(void *ctx) {
     kont_metal_ctx_t *mc = (kont_metal_ctx_t *)ctx;
     if (!mc) return;
     os_unfair_lock_lock(&mc->owner_lock);
-    mc->gpu_cmd_count       = 0ULL;
-    mc->gpu_active_ms_total = 0.0;
-    mc->gpu_gap_ms_total    = 0.0;
-    mc->host_wait_ms_total  = 0.0;
-    mc->prev_gpu_end_s      = 0.0;
-    mc->last_gpu_active_ms  = 0.0;
-    mc->last_gpu_gap_ms     = 0.0;
-    mc->last_host_wait_ms   = 0.0;
+    mc->gpu_cmd_count             = 0ULL;
+    mc->gpu_active_ms_total       = 0.0;
+    mc->gpu_union_active_ms_total = 0.0;
+    mc->gpu_overlap_ms_total      = 0.0;
+    mc->gpu_window_start_s        = 0.0;
+    mc->gpu_window_end_s          = 0.0;
+    mc->gpu_merged_end_s          = 0.0;
+    mc->gpu_gap_ms_total          = 0.0;
+    mc->host_wait_ms_total        = 0.0;
+    mc->prev_gpu_end_s            = 0.0;
+    mc->last_gpu_active_ms        = 0.0;
+    mc->last_gpu_gap_ms           = 0.0;
+    mc->last_host_wait_ms         = 0.0;
+    mc->lineage_gqa_batches       = 0ULL;
+    mc->lineage_shared_slabs_saved= 0ULL;
+    mc->lineage_kv_bytes_saved    = 0ULL;
     os_unfair_lock_unlock(&mc->owner_lock);
 }
 

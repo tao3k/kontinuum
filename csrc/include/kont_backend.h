@@ -112,12 +112,18 @@ typedef struct kont_backend_info {
 
 typedef struct kont_gpu_timeline_stats {
     uint64_t cmd_count;
-    double   gpu_active_ms_total;
-    double   gpu_gap_ms_total;
+    double   gpu_active_ms_total;       /* Raw sum of (GPUEndTime - GPUStartTime) across cmds. */
+    double   gpu_union_active_ms_total; /* Exact time-interval union (deduplicates overlapping cmds). */
+    double   gpu_overlap_ms_total;      /* Overlapped cmd time: raw_sum - interval_union >= 0. */
+    double   gpu_window_ms_total;       /* Total span [first GPUStartTime, last GPUEndTime] in ms. */
+    double   gpu_gap_ms_total;          /* Uncovered gaps inside measurement window (union + gap = window). */
     double   host_wait_ms_total;
     double   last_gpu_active_ms;
     double   last_gpu_gap_ms;
     double   last_host_wait_ms;
+    uint64_t lineage_gqa_batches;
+    uint64_t lineage_shared_slabs_saved;
+    uint64_t lineage_kv_bytes_saved;
 } kont_gpu_timeline_stats_t;
 
 typedef struct kont_backend_ops {
@@ -192,10 +198,18 @@ int32_t             kont_engine_gpu_timeline_stats(const kont_engine_t *eng, kon
 void                kont_engine_gpu_timeline_reset(kont_engine_t *eng);
 uint64_t            kont_engine_gpu_cmd_count(const kont_engine_t *eng);
 double              kont_engine_gpu_active_ms_total(const kont_engine_t *eng);
+double              kont_engine_gpu_union_active_ms_total(const kont_engine_t *eng);
+double              kont_engine_gpu_overlap_ms_total(const kont_engine_t *eng);
+double              kont_engine_gpu_window_ms_total(const kont_engine_t *eng);
 double              kont_engine_gpu_gap_ms_total(const kont_engine_t *eng);
 double              kont_engine_gpu_host_wait_ms_total(const kont_engine_t *eng);
 double              kont_engine_gpu_last_active_ms(const kont_engine_t *eng);
 double              kont_engine_gpu_last_gap_ms(const kont_engine_t *eng);
+uint64_t            kont_engine_lineage_gqa_batches(const kont_engine_t *eng);
+uint64_t            kont_engine_lineage_slabs_saved(const kont_engine_t *eng);
+uint64_t            kont_engine_lineage_kv_bytes_saved(const kont_engine_t *eng);
+int32_t             kont_verify_lineage_gqa_0ulp(uint32_t head_dim, uint32_t batch_size,
+                                                 uint32_t shared_tokens, uint32_t private_tokens);
 
 #ifdef __cplusplus
 }

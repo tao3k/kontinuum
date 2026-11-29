@@ -34,6 +34,70 @@
   => :boolean
   (if (or (not x) (hash-table? x)) #t #f))
 
+;; Phase E2 State-Version & Task-Phase Cost-Model Speculation Controller State.
+;; Stored per-request outside `serve-types.ss` for O(1) lookup and exact cleanup.
+(defstruct spec-phase-ctrl
+  ((eff-w           :- :fixnum)
+   (hit-streak      :- :fixnum)
+   (had-throttle?   :- :boolean)
+   (reentry-accepts :- :fixnum)
+   (phase-switches  :- :fixnum)
+   (t1-ewma-ms      :- :flonum)
+   (tw-ewma-ms      :- :flonum))
+  final: #t)
+
+(def *spec-ctrl-mu* (make-mutex 'spec-phase-ctrl))
+(def *spec-ctrl-tbl* (make-hash-table))
+
+(def (get-or-init-spec-ctrl! (rid : :string) (init-w : :fixnum))
+  => spec-phase-ctrl
+  (mutex-lock! *spec-ctrl-mu*)
+  (let ((existing (hash-get *spec-ctrl-tbl* rid)))
+    (if existing
+      (begin
+        (mutex-unlock! *spec-ctrl-mu*)
+        existing)
+      (let ((created (make-spec-phase-ctrl (fxmax 2 (fxmin 6 init-w)) 0 #f 0 0 0.0 0.0)))
+        (hash-put! *spec-ctrl-tbl* rid created)
+        (mutex-unlock! *spec-ctrl-mu*)
+        created))))
+
+(def (take-spec-ctrl! (rid : :string))
+  => (Maybe spec-phase-ctrl)
+  (mutex-lock! *spec-ctrl-mu*)
+  (let ((existing (hash-get *spec-ctrl-tbl* rid)))
+    (when existing
+      (hash-remove! *spec-ctrl-tbl* rid))
+    (mutex-unlock! *spec-ctrl-mu*)
+    existing))
+
+(def (structural-trigger-piece? (piece : :string))
+  => :boolean
+  (let ((n (string-length piece)))
+    (let lp ((i 0 :- :fixnum))
+      => :boolean
+      (if (fx>= i n)
+        #f
+        (let ((ch (string-ref piece i)))
+          (if (or (char=? ch #\{) (char=? ch #\}) (char=? ch #\")
+                  (char=? ch #\:) (char=? ch #\,) (char=? ch #\[)
+                  (char=? ch #\]) (char=? ch #\=) (char=? ch #\newline)
+                  (char=? ch #\#))
+            #t
+            (lp (fx+ i 1))))))))
+
+(def (hard-json-anchor-piece? (piece : :string))
+  => :boolean
+  (let ((n (string-length piece)))
+    (let lp ((i 0 :- :fixnum))
+      => :boolean
+      (if (fx>= i n)
+        #f
+        (let ((ch (string-ref piece i)))
+          (if (or (char=? ch #\{) (char=? ch #\") (char=? ch #\:))
+            #t
+            (lp (fx+ i 1))))))))
+
 ;; Unsigned 64-bit FNV-1a chain mix across emitted per-token raw FP32 logit digests.
 (def (fnv64-chain (acc : :integer) (val : :integer))
   => :integer
@@ -83,7 +147,13 @@
                    ("batch_invariant_0ulp" #t)
                    ("timeline"
                     (hash ("queue_wait_ms" (cdr (assq 'queue-wait-ms info)))
+                          ("prefill_ms" (cdr (assq 'prefill-ms info)))
+                          ("decode_ms" (cdr (assq 'decode-ms info)))
+                          ("pin_ms" (cdr (assq 'pin-ms info)))
+                          ("propose_ms" (/ propose-us 1000.0))
+                          ("spec_verify_ms" (cdr (assq 'spec-verify-ms info)))
                           ("gpu_active_ms" (cdr (assq 'gpu-active-ms info)))
+                          ("gpu_active_union_ms" (cdr (assq 'gpu-union-ms info)))
                           ("gpu_idle_gap_ms" (cdr (assq 'gpu-gap-ms info)))
                           ("gpu_cmds" (cdr (assq 'gpu-cmds info)))
                           ("cpu_sched_ms" (cdr (assq 'cpu-sched-ms info)))
@@ -91,24 +161,37 @@
                           ("peak_cow_slabs" (cdr (assq 'peak-slabs info))))))))
     (when verify-logits?
       (hash-put! ht "logits_chain_fnv64" (number->string logits-chain 16)))
-    (when (fx> spec-w 0)
-      (let* ((mean-toks (if (fx> spec-passes 0)
-                          (/ (exact->inexact n-gen) (exact->inexact spec-passes))
-                          0.0))
-             (avg-prop-us (if (fx> propose-calls 0)
-                            (/ propose-us (exact->inexact propose-calls))
-                            0.0)))
-        (hash-put! ht "speculative"
-                   (hash ("w" spec-w)
-                         ("branches" spec-b)
-                         ("adaptive_cutoff_milli" ad-cut)
-                         ("drafted_tokens" spec-drafted)
-                         ("accepted_tokens" spec-accepted)
-                         ("verify_passes" spec-passes)
-                         ("mean_tokens_per_pass" mean-toks)
-                         ("tree_branch_hits" spec-tree-hits)
-                         ("throttled_steps" spec-throttled)
-                         ("propose_avg_us" avg-prop-us)))))
+    (let* ((rid-pair (assq 'req-id info))
+           (ctrl (and rid-pair (string? (cdr rid-pair)) (take-spec-ctrl! (cdr rid-pair)))))
+      (when (fx> spec-w 0)
+        (let* ((mean-toks (if (fx> spec-passes 0)
+                            (/ (exact->inexact n-gen) (exact->inexact spec-passes))
+                            0.0))
+               (avg-prop-us (if (fx> propose-calls 0)
+                              (/ propose-us (exact->inexact propose-calls))
+                              0.0))
+               (reentries (if ctrl (using (c ctrl :- spec-phase-ctrl) c.reentry-accepts) 0))
+               (pswitches (if ctrl (using (c ctrl :- spec-phase-ctrl) c.phase-switches) 0))
+               (final-w (if ctrl (using (c ctrl :- spec-phase-ctrl) c.eff-w) spec-w))
+               (t1-ms (if ctrl (using (c ctrl :- spec-phase-ctrl) c.t1-ewma-ms) 0.0))
+               (tw-ms (if ctrl (using (c ctrl :- spec-phase-ctrl) c.tw-ewma-ms) 0.0)))
+          (hash-put! ht "speculative"
+                     (hash ("w" spec-w)
+                           ("final_eff_w" final-w)
+                           ("branches" spec-b)
+                           ("adaptive_cutoff_milli" ad-cut)
+                           ("drafted_tokens" spec-drafted)
+                           ("accepted_tokens" spec-accepted)
+                           ("rejected_steps" (cdr (assq 'spec-rejects info)))
+                           ("verify_passes" spec-passes)
+                           ("mean_tokens_per_pass" mean-toks)
+                           ("tree_branch_hits" spec-tree-hits)
+                           ("throttled_steps" spec-throttled)
+                           ("reentry_accepts" reentries)
+                           ("phase_switches" pswitches)
+                           ("t1_ewma_ms" t1-ms)
+                           ("tw_ewma_ms" tw-ms)
+                           ("propose_avg_us" avg-prop-us))))))
     (when receipt-obj
       (hash-put! ht "plan_verification" receipt-obj))
     (when c4-receipt
@@ -200,6 +283,7 @@
            (g-spine (and sharing? (lookup-longest-shared-prefix s r now))))
       (set! r.queue-wait-ms (max 0.0 (* (- t-admit r.t-enqueue-s) 1000.0)))
       (set! r.gpu-active-base (c-kont-engine-gpu-active-ms-total s.engine))
+      (set! r.gpu-union-base (c-kont-engine-gpu-union-active-ms-total s.engine))
       (set! r.gpu-gap-base (c-kont-engine-gpu-gap-ms-total s.engine))
       (set! r.gpu-cmds-base (c-kont-engine-gpu-cmd-count s.engine))
       (when (and r.ban-substr (fx> (string-length r.ban-substr) 0))
@@ -299,26 +383,49 @@
            (cur-pos (fx+ r.plen r.decode-step -1))
            (rem-room (fx- s.max-seq-len cur-pos 1))
            (rem-gen (fx- r.max-tokens r.decode-step 1))
-           (max-w (fxmin (fxmin r.speculative-w 6) (fxmin (fxmax 0 rem-room) (fxmax 0 rem-gen))))
+           (rem-cap (fxmin (fxmax 0 rem-room) (fxmax 0 rem-gen)))
            (adaptive-on? (fx> r.adaptive-cutoff 0))
-           (throttled? (and adaptive-on? (fx> r.spec-cooldown 0))))
-      (if (or (fx>= cur-pos s.max-seq-len) (not r.seq))
-        'length
-        (let* ((max-b (fxmax 1 (fxmin 4 r.spec-branches)))
+           (ctrl (and adaptive-on? (get-or-init-spec-ctrl! r.id r.speculative-w)))
+           (last-piece (if adaptive-on? (c-kont-tok-decode-piece s.tok r.last-tok) ""))
+           (struct-trig? (and adaptive-on? (structural-trigger-piece? last-piece)))
+           (json-anchor? (and adaptive-on? (hard-json-anchor-piece? last-piece))))
+      (cond
+       ((req-cancelled-now? r) 'cancelled)
+       ((and r.deadline-ms (>= (now-ms) r.deadline-ms)) 'timeout)
+       ((or (fx>= cur-pos s.max-seq-len) (not r.seq)) 'length)
+       (else
+        ;; Phase E2 Rule A: Instant structural re-entry on hard JSON anchors (`{`, `"`, `:`)
+        ;; once at least one normal-decode fallback step (`had-throttle?`) has occurred.
+        (when (and ctrl (fx> r.spec-cooldown 0) json-anchor?)
+          (using (c ctrl :- spec-phase-ctrl)
+            (when c.had-throttle?
+              (set! r.spec-cooldown 0)
+              (set! c.eff-w 4)
+              (set! c.phase-switches (fx+ c.phase-switches 1)))))
+        (let* ((throttled? (and adaptive-on? (fx> r.spec-cooldown 0)))
+               (target-w (if ctrl
+                           (using (c ctrl :- spec-phase-ctrl) c.eff-w)
+                           r.speculative-w))
+               (max-w (fxmin (fxmin target-w 6) rem-cap))
+               (max-b (fxmax 1 (fxmin 4 r.spec-branches)))
                (stride (fxmax 1 max-w))
                (btoks (make-s32vector (fx* max-b stride) 0))
                (blens (make-u32vector max-b 0))
                (out-acc (make-s32vector (fx+ stride 2) 0))
                (win-box (make-s32vector 1 -1))
                (out-hashes (make-u64vector (fx+ stride 2) 0))
-               (min-ngram (if (and adaptive-on? (fx< r.spec-ewma-milli 1700)) 3 2))
+               ;; Keep `min-ngram = 2` so 2-token JSON schema transitions stay active.
+               (min-ngram 2)
                (num-b
                 (cond
                  ((or (fx<= max-w 0) throttled?)
                   (when throttled?
                     (set! r.spec-cooldown (fx- r.spec-cooldown 1))
                     (set! r.spec-throttled (fx+ r.spec-throttled 1))
-                    (atomic-fxbox-fetch-add! s.spec-throttled-t 1 (memory-order relaxed)))
+                    (atomic-fxbox-fetch-add! s.spec-throttled-t 1 (memory-order relaxed))
+                    (when ctrl
+                      (using (c ctrl :- spec-phase-ctrl)
+                        (set! c.had-throttle? #t))))
                   0)
                  (else
                   (let* ((t-p0 (now-s)))
@@ -345,12 +452,22 @@
                       (c-kont-engine-spec-tree-verify-s32
                         s.engine s.bctx r.seq cur-pos r.last-tok
                         btoks blens num-b stride 1 collect-h
-                        out-acc win-box out-hashes))))
-          (if (fx<= acc 0)
-            'oom
+                        out-acc win-box out-hashes)))
+               (t-gpu1 (now-s))
+               (v-ms (* (- t-gpu1 t-gpu0) 1000.0)))
+          (set! r.spec-verify-ms (+ r.spec-verify-ms v-ms))
+          (set! r.decode-ms (+ r.decode-ms v-ms))
+          (cond
+           ((fx<= acc 0) 'oom)
+           ((req-cancelled-now? r) 'cancelled)
+           ((and r.deadline-ms (>= (now-ms) r.deadline-ms)) 'timeout)
+           (else
             (let* ((t-post0 (now-s))
                    (win-b (s32vector-ref win-box 0))
                    (draft-hits (fxmax 0 (fx- acc 1))))
+              (when (and (fx> num-b 0) (fx> total-drafted 0)
+                         (fx< draft-hits (u32vector-ref blens (fxmax 0 win-b))))
+                (set! r.spec-rejects (fx+ r.spec-rejects 1)))
               (set! r.spec-passes (fx+ r.spec-passes 1))
               (set! r.spec-drafted (fx+ r.spec-drafted total-drafted))
               (set! r.spec-accepted (fx+ r.spec-accepted draft-hits))
@@ -360,17 +477,52 @@
               (when (and (fx> num-b 1) (fx> win-b 0))
                 (set! r.spec-tree-hits (fx+ r.spec-tree-hits 1))
                 (atomic-fxbox-fetch-add! s.spec-tree-hits-t 1 (memory-order relaxed)))
-              ;; Lean Theorem 33: Update adaptive break-even EWMA only when speculation was attempted.
-              (when (and adaptive-on? (fx> num-b 0))
-                (let ((next-ewma (fxquotient (fx+ (fx* r.spec-ewma-milli 3) (fx* acc 1000)) 4)))
-                  (set! r.spec-ewma-milli next-ewma)
-                  (if (fx> draft-hits 0)
-                    (set! r.spec-miss-streak 0)
+              ;; Phase E2 State-Version / Task-Phase + Measured Cost-Model Controller
+              (when ctrl
+                (using (c ctrl :- spec-phase-ctrl)
+                  (if (fx= num-b 0)
+                    (set! c.t1-ewma-ms (if (<= c.t1-ewma-ms 0.0) v-ms (+ (* 0.75 c.t1-ewma-ms) (* 0.25 v-ms))))
                     (begin
-                      (set! r.spec-miss-streak (fx+ r.spec-miss-streak 1))
-                      (when (or (fx< next-ewma r.adaptive-cutoff)
-                                (fx>= r.spec-miss-streak 2))
-                        (set! r.spec-cooldown (fxmin 12 (fx* r.spec-miss-streak 4))))))))
+                      (set! c.tw-ewma-ms (if (<= c.tw-ewma-ms 0.0) v-ms (+ (* 0.75 c.tw-ewma-ms) (* 0.25 v-ms))))
+                      (let ((next-ewma (fxquotient (fx+ (fx* r.spec-ewma-milli 3) (fx* acc 1000)) 4)))
+                        (set! r.spec-ewma-milli next-ewma)
+                        (if (fx> draft-hits 0)
+                          (begin
+                            (set! r.spec-miss-streak 0)
+                            (set! c.hit-streak (fx+ c.hit-streak 1))
+                            (when c.had-throttle?
+                              (set! c.reentry-accepts (fx+ c.reentry-accepts 1)))
+                            (let ((new-w (cond
+                                          ((or (fx>= draft-hits 3)
+                                               (and (fx>= c.hit-streak 2) struct-trig?))
+                                           6)
+                                          ((fx< c.eff-w 4) 4)
+                                          (else c.eff-w))))
+                              (when (not (fx= new-w c.eff-w))
+                                (set! c.eff-w new-w)
+                                (set! c.phase-switches (fx+ c.phase-switches 1)))))
+                          (begin
+                            (set! c.hit-streak 0)
+                            (set! r.spec-miss-streak (fx+ r.spec-miss-streak 1))
+                            (let ((cost-heavy? (and (> c.t1-ewma-ms 0.0)
+                                                    (> c.tw-ewma-ms (* 1.15 c.t1-ewma-ms)))))
+                              (cond
+                               ((fx= r.spec-miss-streak 1)
+                                ;; Smooth hysteresis: high-acceptance schema runs keep `w=4..6`
+                                ;; across single field-value edits instead of collapsing to `w=2`.
+                                (let ((drop-w (if (fx>= next-ewma 2000) 4 2)))
+                                  (when (fx> c.eff-w drop-w)
+                                    (set! c.eff-w drop-w)
+                                    (set! c.phase-switches (fx+ c.phase-switches 1)))))
+                               ((fx= r.spec-miss-streak 2)
+                                (set! c.eff-w 2)
+                                (when (or cost-heavy? (fx< next-ewma r.adaptive-cutoff) (fx< next-ewma 2200))
+                                  (set! r.spec-cooldown 2)
+                                  (set! c.phase-switches (fx+ c.phase-switches 1))))
+                               (else
+                                (set! r.spec-miss-streak 3)
+                                (set! r.spec-cooldown 3)
+                                (set! c.phase-switches (fx+ c.phase-switches 1))))))))))))
               (let ((res
                      (let commit-loop ((i 0))
                        (if (fx>= i acc)
@@ -391,4 +543,4 @@
                                'length
                                (commit-loop (fx+ i 1))))))))))
                 (set! r.cpu-sched-ms (+ r.cpu-sched-ms (* (- (now-s) t-post0) 1000.0)))
-                res))))))))
+                res))))))))))
