@@ -1,0 +1,309 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; HTTP/1.1 + SSE Route Handlers for `Server.http-gateway` (`kontinuum-serve`).
+
+(import :std/sync/atomic
+        :std/net/http/server
+        (only-in :std/net/uri form-url-decode)
+        (only-in :std/string/uuid uuid->string random-uuid)
+        :std/net/url
+        :kontinuum-substrate/ffi
+        "./http-json.ss"
+        "./fact-store.ss"
+        "./plan-owner.ss"
+        "./plan-repair.ss"
+        "./serve-types.ss"
+        "./scheduler-loop.ss"
+        "./tree-orchestrator.ss")
+
+(export make-http-router)
+
+(def (submit-and-serve! (st : server-state)
+                        (resp : ResponseHandler)
+                        (is-chat? : :boolean)
+                        (req-id : :string)
+                        (prompt-str : :string)
+                        (max-toks : :fixnum)
+                        (stream? : :boolean)
+                        (ban-substr :? :string)
+                        (session-id :? :string)
+                        (tool-ttl-ms :? :fixnum)
+                        (timeout-ms :? :real)
+                        (contract :? plan-contract))
+  => :void
+  (using (s st :- server-state)
+    (let* ((req (make-pending-gen-req s req-id prompt-str max-toks stream?
+                                      ban-substr session-id tool-ttl-ms timeout-ms contract))
+           (plen (gen-req-plen req)))
+      (enqueue-request! s req)
+      (if stream?
+        (let ((writer (begin-sse-stream! resp)))
+          (with-catch
+            (lambda (_e)
+              (req-cancel! req)
+              (void))
+            (lambda ()
+              (let sloop ()
+                (let ((ev (req-pop-event-timeout! req 0.25)))
+                  (when ev
+                    (cond
+                     ((eq? (car ev) 'timeout)
+                      (write-sse-keepalive! writer)
+                      (sloop))
+                     ((eq? (car ev) 'token)
+                      (write-sse-chunk! writer req-id (cdr ev))
+                      (sloop))
+                     ((eq? (car ev) 'done)
+                      (let* ((info (cdr ev))
+                             (reason (cdr (assq 'reason info)))
+                             (receipt-obj (cdr (assq 'receipt-obj info))))
+                        (when receipt-obj
+                          (write-sse-meta-chunk!
+                            writer req-id reason
+                            (hash ("plan_verification" receipt-obj)
+                                  ("batch_invariant_0ulp" #t))))
+                        (write-sse-done! writer))))))))))
+        (let wait-done ()
+          (let ((ev (req-pop-event! req)))
+            (cond
+             ((not ev)
+              (write-json-response! resp Internal-Server-Error (hash ("error" "aborted"))))
+             ((eq? (car ev) 'done)
+              (let* ((info (cdr ev))
+                     (reason (cdr (assq 'reason info)))
+                     (text (cdr (assq 'text info)))
+                     (n-gen (cdr (assq 'n-gen info)))
+                     (ttl-hit? (cdr (assq 'ttl-hit? info)))
+                     (ttl-cached (cdr (assq 'ttl-cached info)))
+                     (receipt-obj (cdr (assq 'receipt-obj info)))
+                     (kont-meta
+                      (let ((ht (hash ("radix_ttl_hit" ttl-hit?)
+                                      ("radix_ttl_cached_tokens" ttl-cached)
+                                      ("batch_invariant_0ulp" #t))))
+                        (when receipt-obj
+                          (hash-put! ht "plan_verification" receipt-obj))
+                        ht)))
+                (write-completion-response! resp is-chat? req-id s.model-name
+                                            reason text plen n-gen kont-meta)))
+             (else (wait-done)))))))))
+
+(def (make-http-router (st : server-state))
+  => ServerMux
+  (using (s st :- server-state)
+    (def plan-owner (make-plan-owner s.facts))
+    (def (handle-plans update?)
+      (lambda ((req : Request) (resp : ResponseHandler))
+        (def method (Request-method req))
+        (def result
+          (with-catch
+           (lambda (_) (hash ("status" 400) ("body" (hash ("error" "invalid plan request")))))
+           (lambda ()
+             (cond
+              ((string=? method "POST")
+               (let (body (read-request-json req))
+                 (if update?
+                   (plan-owner-call plan-owner "update" (json-get body "plan_id") body)
+                   (plan-owner-call plan-owner "create" (uuid->string (random-uuid)) body))))
+              ((and (not update?) (member method '("GET" "DELETE")))
+               (let* ((params (form-url-decode (or (URL-query (Request-url req)) "")))
+                      (id (assoc "id" params))
+                      (revision (assoc "revision" params))
+                      (n (and revision (cdr revision) (string->number (cdr revision)))))
+                 (if (and id (string? (cdr id))
+                          (or (not revision) (and (exact-integer? n) (> n 0)
+                                                  (string=? method "GET"))))
+                   (plan-owner-call plan-owner (if (string=? method "GET") "read" "close")
+                                    (cdr id) (if n (hash ("revision" n)) (hash)))
+                   (hash ("status" 400) ("body" (hash ("error" "invalid plan id or revision")))))))
+              (else (hash ("status" 405) ("body" (hash ("error" "unsupported method")))))))))
+        (write-json-response! resp (status-code->status (hash-ref result "status"))
+                              (hash-ref result "body"))))
+
+    (def (handle-health (_req : Request) (resp : ResponseHandler))
+      => :void
+      (write-json-response! resp OK
+        (hash ("status" "ok")
+              ("engine" "kontinuum")
+              ("http_stack" "gerbil-std-net-http-server")
+              ("backend" "metal")
+              ("device" (c-kont-metal-device-name))
+              ("model" s.model-name)
+              ("continuous_batching" #t)
+              ("max_batch" s.max-batch)
+              ("max_seq_len" s.max-seq-len)
+              ("zero_copy_cow" #t)
+              ("batch_invariant_0ulp" #t)
+              ("async_metal_pipeline" #t)
+              ("prefix_lineage_packing" s.prefix-pack?)
+              ("joint_cut_policy" s.joint-cut-mode)
+              ("extent_captured_continuations" #t)
+              ("tree_orchestration" #t))))
+
+    (def (handle-models (_req : Request) (resp : ResponseHandler))
+      => :void
+      (write-json-response! resp OK
+        (hash ("object" "list")
+              ("data" (list (hash ("id" s.model-name)
+                                  ("object" "model")
+                                  ("owned_by" "kontinuum")))))))
+
+    (def (handle-metrics (_req : Request) (resp : ResponseHandler))
+      => :void
+      (write-json-response! resp OK
+        (hash ("requests_served" (atomic-fxbox-ref s.reqs-served (memory-order acquire)))
+              ("active_requests" (atomic-fxbox-ref s.active-reqs (memory-order acquire)))
+              ("queued_requests" (atomic-fxbox-ref s.queued-reqs (memory-order acquire)))
+              ("cancelled_requests" (atomic-fxbox-ref s.reqs-cancelled (memory-order acquire)))
+              ("timed_out_requests" (atomic-fxbox-ref s.reqs-timed-out (memory-order acquire)))
+              ("oom_rejected_requests" (atomic-fxbox-ref s.reqs-oom (memory-order acquire)))
+              ("tokens_generated" (atomic-fxbox-ref s.toks-generated (memory-order acquire)))
+              ("live_cow_slabs" (c-kont-arena-live-blocks s.arena))
+              ("peak_cow_slabs" (c-kont-arena-peak-live-blocks s.arena))
+              ("cow_copy_blocks" (c-kont-arena-cow-copy-blocks s.arena))
+              ("cow_copy_bytes" (c-kont-arena-cow-copy-bytes s.arena))
+              ("radix_ttl_hits" (atomic-fxbox-ref s.ttl-hits (memory-order acquire)))
+              ("radix_ttl_pins" (atomic-fxbox-ref s.ttl-pins (memory-order acquire)))
+              ("semantic_bitset_guards" (atomic-fxbox-ref s.bitset-guards (memory-order acquire)))
+              ("plan_repairs" (atomic-fxbox-ref s.plan-repairs (memory-order acquire)))
+              ("sse_discarded_tokens" (atomic-fxbox-ref s.sse-discarded-t (memory-order acquire)))
+              ("prefix_packed_waves" (atomic-fxbox-ref s.prefix-packed-waves (memory-order acquire)))
+              ("prefix_coalesced_rows" (atomic-fxbox-ref s.prefix-coalesced-rows (memory-order acquire)))
+              ("joint_cuts_kept" (atomic-fxbox-ref s.joint-cuts-kept (memory-order acquire)))
+              ("joint_cuts_replayed" (atomic-fxbox-ref s.joint-cuts-replayed (memory-order acquire)))
+              ("fact_mutations" (fact-store-mutation-count s.facts))
+              ("selective_fact_invalidations" (fact-store-selective-invalidations s.facts))
+              ("external_writes_committed" (fact-store-write-count s.facts))
+              ("inflight_gpu_slots" (c-kont-metal-ctx-inflight-slots s.mctx))
+              ("rss_kb" (c-kont-process-rss-kb))
+              ("peak_rss_kb" (c-kont-process-peak-rss-kb)))))
+
+    (def (handle-facts (req : Request) (resp : ResponseHandler))
+      => :void
+      (let ((m (Request-method req)))
+        (cond
+         ((string=? m "GET")
+          (write-json-response! resp OK (hash ("facts" (fact-store-list-facts s.facts)))))
+         ((string=? m "DELETE")
+          (let ((q (URL-query (Request-url req))))
+            (fact-store-reset! s.facts (and (string? q) (string-contains? q "clear_writes=1")))
+            (write-json-response! resp OK (hash ("status" "facts_cleared")))))
+         (else
+          (write-json-response! resp Method-Not-Allowed (hash ("error" "use GET or DELETE /v1/facts")))))))
+
+    (def (handle-facts-update (req : Request) (resp : ResponseHandler))
+      => :void
+      (if (string=? (Request-method req) "POST")
+        (let* ((obj (read-request-json req))
+               (fid (json-get obj "id"))
+               (v-raw (json-get obj "valid"))
+               (valid? (if (boolean? v-raw) v-raw #t))
+               (p-raw (json-get obj "price"))
+               (price (and (real? p-raw) p-raw))
+               (l-raw (json-get obj "label"))
+               (label (and (string? l-raw) l-raw)))
+          (if (and (string? fid) (fx> (string-length fid) 0))
+            (let ((res (fact-store-upsert! s.facts fid valid? price label)))
+              (mutex-lock! s.q-mutex)
+              (condition-variable-signal! s.q-cv)
+              (mutex-unlock! s.q-mutex)
+              (write-json-response! resp OK res))
+            (write-json-response! resp Bad-Request (hash ("error" "missing fact id")))))
+        (write-json-response! resp Method-Not-Allowed (hash ("error" "use POST /v1/facts/update")))))
+
+    (def (handle-writes (req : Request) (resp : ResponseHandler))
+      => :void
+      (if (string=? (Request-method req) "GET")
+        (write-json-response! resp OK (hash ("writes" (fact-store-list-writes s.facts))))
+        (write-json-response! resp Method-Not-Allowed (hash ("error" "use GET /v1/writes")))))
+
+    (def (handle-writes-commit (req : Request) (resp : ResponseHandler))
+      => :void
+      (if (string=? (Request-method req) "POST")
+        (let* ((obj (read-request-json req))
+               (wid (json-get obj "write_id"))
+               (rid (or (json-get obj "request_id") "external"))
+               (sid-raw (json-get obj "session_id"))
+               (sid (and (string? sid-raw) sid-raw))
+               (tool (or (json-get obj "tool") "tool_write"))
+               (fid-raw (json-get obj "fact_id"))
+               (fid (and (string? fid-raw) fid-raw)))
+          (if (and (string? wid) (fx> (string-length wid) 0))
+            (let ((res (fact-store-commit-write! s.facts wid rid sid tool fid)))
+              (write-json-response! resp OK
+                (hash ("committed" #t) ("created" (car res)) ("receipt" (cdr res)))))
+            (write-json-response! resp Bad-Request (hash ("error" "missing write_id")))))
+        (write-json-response! resp Method-Not-Allowed (hash ("error" "use POST /v1/writes/commit")))))
+
+    (def (handle-sessions (req : Request) (resp : ResponseHandler))
+      => :void
+      (if (string=? (Request-method req) "DELETE")
+        (begin
+          (atomic-fxbox-set! s.clear-sessions? 1 (memory-order release))
+          (mutex-lock! s.q-mutex)
+          (condition-variable-signal! s.q-cv)
+          (mutex-unlock! s.q-mutex)
+          (write-json-response! resp OK (hash ("status" "sessions_clearing"))))
+        (write-json-response! resp Method-Not-Allowed (hash ("error" "use DELETE /v1/sessions")))))
+
+    (def (handle-generate (is-chat? : :boolean))
+      => :procedure
+      (lambda ((req : Request) (resp : ResponseHandler))
+        (let* ((obj (read-request-json req))
+               (msgs (json-get obj "messages"))
+               (raw-prompt (json-get obj "prompt"))
+               (prompt-str (cond
+                            ((list? msgs) (format-chat-prompt msgs))
+                            ((string? raw-prompt) raw-prompt)
+                            (else "")))
+               (mt-raw (json-get obj "max_tokens"))
+               (max-toks (if (and (real? mt-raw) (> mt-raw 0))
+                           (inexact->exact (floor mt-raw))
+                           32))
+               (stream? (eq? (json-get obj "stream") #t))
+               (ban-raw (json-get obj "ban_substr"))
+               (ban-substr (and (string? ban-raw) ban-raw))
+               (sid-raw (json-get obj "session_id"))
+               (session-id (and (string? sid-raw) sid-raw))
+               (ttl-raw (json-get obj "tool_ttl_ms"))
+               (tool-ttl-ms (and (real? ttl-raw) (> ttl-raw 0)
+                                 (inexact->exact (floor ttl-raw))))
+               (to-raw (json-get obj "timeout_ms"))
+               (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
+               (contract (parse-plan-contract (json-get obj "plan_contract")))
+               (custom-rid (json-get obj "request_id"))
+               (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
+               (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
+                         custom-rid
+                         (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
+          (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
+                             ban-substr session-id tool-ttl-ms timeout-ms contract))))
+
+    (def (handle-tree-generate (req : Request) (resp : ResponseHandler))
+      => :void
+      (if (string=? (Request-method req) "POST")
+        (let* ((obj (read-request-json req))
+               (branches (json-get obj "branches")))
+          (if (and (list? branches) (pair? branches))
+            (write-json-response! resp OK (execute-tree-generate! s obj))
+            (write-json-response! resp Bad-Request
+                                  (hash ("error" "branches must be a non-empty array")))))
+        (write-json-response! resp Method-Not-Allowed
+                              (hash ("error" "use POST /v1/tree/generate")))))
+
+    (new-static-mux
+      path: "/health" (new-closure-handler handle-health)
+      path: "/v1/models" (new-closure-handler handle-models)
+      path: "/metrics" (new-closure-handler handle-metrics)
+      path: "/v1/sessions" (new-closure-handler handle-sessions)
+      path: "/v1/facts" (new-closure-handler handle-facts)
+      path: "/v1/facts/update" (new-closure-handler handle-facts-update)
+      path: "/v1/writes" (new-closure-handler handle-writes)
+      path: "/v1/writes/commit" (new-closure-handler handle-writes-commit)
+      path: "/v1/chat/completions" (new-closure-handler (handle-generate #t))
+      path: "/v1/completions" (new-closure-handler (handle-generate #f))
+      path: "/v1/plans" (new-closure-handler (handle-plans #f))
+      path: "/v1/plans/facts" (new-closure-handler (handle-plans #t))
+      path: "/v1/plan/generate" (new-closure-handler (handle-generate #t))
+      path: "/v1/tree/generate" (new-closure-handler handle-tree-generate))))

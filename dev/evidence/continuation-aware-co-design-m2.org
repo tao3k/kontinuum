@@ -247,3 +247,48 @@ Verified live results:
 | 8-core native concurrency & =:std/actor= | =just verify-concurrency-runtime 8= | =thread=unified-threads=, =control=native-control=, =contenders=64 -> winners=1, rejected=63=, =actors=32, sync_rpcs=128, async_rpcs=128, abandoned=8, ctx_ok=#t, orphans=0, live_slabs=0=, =tasks=128 -> sum=8256, live_slabs=0= |
 | Lean 4 upstream handoff bridge | =just verify-gambit-actor-handoff ..= | *exit 0* (all 9 upstream refinement models + =GambitActorHandoff.lean=) |
 | Upstream =gerbil-smp= =:std/control= audit | =gerbil-std-control-c51-c52-repro.ss= | Reproduced 4 live parity gaps against Gambit Phase C51 & C52 (=prompt.ss:263-301= pre-CAS one-shot burn; =effect.ss:218-225= tail-handler scope hijacking & self-recursion); formalized in =gambit-SMP/dev/refactoring/modern-c/= (Quint 4/4 + 10k traces, Lean 4 5 theorems / 0 sorry, Org Section 66). |
+
+* 7. Modular =Server.http-gateway= & Online Multi-Branch Tree Generation (=POST /v1/tree/generate=)
+
+=server/http-gateway/main.ss= was decomposed from a 989-line monolith into focused
+modules with clear ownership boundaries:
+- [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]]:
+  continuous-batching Metal scheduler loop, COW Radix-TTL session admission/sweep,
+  and per-request submission helpers (=make-pending-gen-req=, =submit-req-and-await!=,
+  =release-session-now!=).
+- [[file:../../server/http-gateway/tree-orchestrator.ss][tree-orchestrator.ss]]:
+  =execute-tree-generate!= — pins the shared prefix once into C11 COW Radix-TTL slabs,
+  fans out all =N= branches concurrently through =:std/sync/nursery= (=parallel-map=),
+  activates Exo-style prefix-lineage FlashGQA packing (=pack-decode-candidates=),
+  scores and selects the winning accepted branch, and deterministically releases
+  temporary COW prefix sessions.
+- [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]]:
+  HTTP/SSE route handlers and router (=POST /v1/tree/generate=, =POST /v1/chat/completions=,
+  =POST /v1/plan/generate=, =GET /health= advertising ="tree_orchestration": true=).
+- [[file:../../server/http-gateway/main.ss][main.ss]] (77 lines) and
+  [[file:../../server/http-gateway/build.ss][build.ss]] (pure Gerbil =cond-expand=
+  module-resolution targets, zero =.ssi= build-artifact probing).
+- Deterministic radix teardown primitive =kont_radix_release= added to
+  [[file:../../csrc/kontinuum_scheduler.c][kontinuum_scheduler.c]],
+  [[file:../../csrc/kontinuum_substrate.h][kontinuum_substrate.h]], and
+  [[file:../../csrc/ffi.ss][ffi.ss]] so explicitly released temporary tree sessions
+  reclaim block-0 radix references without disturbing unrelated active TTL pins.
+
+Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification:
+
+#+begin_src bash
+just build-server
+KONTINUUM_MODEL_DIR=".cache/models/Qwen2.5-3B-Instruct" KONTINUUM_QUANT="q4" \
+  python3 t/integration/http/test_tree_serve.py
+KONTINUUM_MODEL_DIR=".cache/models/Qwen2.5-3B-Instruct" KONTINUUM_QUANT="q4" \
+  python3 t/integration/http/test_joint_serve.py
+just test
+#+end_src
+
+| Verification Gate | Measured Result |
+|-------------------+-----------------|
+| =POST /v1/tree/generate= 8-branch COW tree (=test_tree_serve.py=) | =LIVE_TREE_SERVER_OK=: =branches=8=, =ttl_hits=8/8=, =cow_cached_toks=3088=, =packed_waves=21=, =coalesced_rows=125=, =winner=b0=, =pack_on_ms=3344.83= vs =pack_off_ms=3228.43= |
+| Cross-mode 0-ULP parity across all 8 tree branches | *=True=* (bit-exact outputs between =KONTINUUM_PREFIX_PACK=1= and =0=) |
+| Post-tree COW KV slab reclamation (=kont_radix_release=) | *=live_cow_slabs = 0=* (both server arms; zero slab leak) |
+| =POST /v1/chat/completions= + =POST /v1/plan/generate= regression (=test_joint_serve.py=) | =LIVE_SERVER_OK=: =packed_waves=15=, =coalesced_rows=87=, =0ulp_parity=True=, =rollback_accepted=True=, =repairs=1=, =ckpt_step=12=, =restore_ms=0.03=, =joint_cuts_kept=2=, =live_cow_slabs=0= |
+| Full 22-owner Yuanxu suite (=just test=) | *22 / 22 =MODULE-OK=*, =HARNESS-OK=, =OK= (exit 0) |

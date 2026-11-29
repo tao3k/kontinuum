@@ -320,7 +320,7 @@ build-server: build-smp-substrate
       GERBIL_PATH="$stage" \
       GERBIL_LOADPATH="$stage/lib:{{ smp_lib_dir }}" \
       {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e \
-        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "server/http-gateway/http-json" "-O") (gxc: "server/http-gateway/fact-store" "-O") (gxc: "server/http-gateway/plan-owner" "-O") (gxc: "server/http-gateway/plan-repair" "-O") (gxc: "server/http-gateway/serve-types" "-O") (gxc: "server/http-gateway/joint-scheduler" "-O") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" verbose: #t))'; \
+        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "server/http-gateway/http-json" "-O") (gxc: "server/http-gateway/fact-store" "-O") (gxc: "server/http-gateway/plan-owner" "-O") (gxc: "server/http-gateway/plan-repair" "-O") (gxc: "server/http-gateway/serve-types" "-O") (gxc: "server/http-gateway/joint-scheduler" "-O") (gxc: "server/http-gateway/scheduler-loop" "-O") (gxc: "server/http-gateway/tree-orchestrator" "-O") (gxc: "server/http-gateway/http-routes" "-O") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" verbose: #t))'; \
       if [ "$(uname -s)" = Darwin ]; then python3 "{{ justfile_directory() }}/server/http-gateway/package_macos_service.py" "$stage/bin/kontinuum-serve" "{{ smp_serve_dir }}"; \
       else mv "$stage/bin/kontinuum-serve" "{{ smp_serve_bin }}"; fi
 
@@ -409,6 +409,8 @@ verify-quint: verify-execution-checkpoint
     python3 dev/proofs/quint/check_shared_syntax_mutations.py --selected-decode
     quint typecheck dev/proofs/quint/async-metal-pipeline/peer_prefix_retirement.qnt
     python3 dev/proofs/quint/check_shared_syntax_mutations.py --peer-prefix
+    quint typecheck dev/proofs/quint/async-metal-pipeline/actor_permit_calendar.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --actor-calendar
     quint typecheck dev/proofs/quint/async-metal-pipeline/stream_renewal.qnt
     quint test --backend=typescript --match '^renewal.*Test$' dev/proofs/quint/async-metal-pipeline/stream_renewal.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/terminal_post.qnt
@@ -431,6 +433,8 @@ verify-quint: verify-execution-checkpoint
     quint test --backend=typescript --match '^(packedDeviceWords|overlappingDeviceSlots|deviceSlotOrders|deviceToStream)Test$' dev/proofs/quint/async-metal-pipeline/dense_mask_handoff.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/prompt_admission.qnt
     quint test --backend=typescript --match '^(bindingAndOperands|failedAndStale|sharedBufferCounterexample)Test$' dev/proofs/quint/async-metal-pipeline/prompt_admission.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/ranked_prompt.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --ranked-prompt
     quint typecheck dev/proofs/quint/async-metal-pipeline/direct_mask_reservation.qnt
     quint test --backend=typescript --match '^(heldPeer|priorityCommit|stagedFallback|frozenGroup)Test$' dev/proofs/quint/async-metal-pipeline/direct_mask_reservation.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/token_piece_wave.qnt
@@ -500,6 +504,7 @@ verify-lean-poo-engine lean_poo_dir:
     lake env lean --root="$sources" -o "$artifacts/SharedSyntaxMask.olean" "$sources/SharedSyntaxMask.lean"
     lake env lean "$sources/SelectedDecode.lean"
     lake env lean "$sources/PeerPrefixRetirement.lean"
+    lake env lean "$sources/ActorPermitCalendar.lean"
     lake env lean --root="$sources" -o "$artifacts/TokenizerByteView.olean" "$sources/TokenizerByteView.lean"
     lake env lean --root="$sources" -o "$artifacts/MaskShardPublication.olean" "$sources/MaskShardPublication.lean"
     lake env lean --root="$sources" -o "$artifacts/DenseMaskHandoff.olean" "$sources/DenseMaskHandoff.lean"
@@ -510,6 +515,7 @@ verify-lean-poo-engine lean_poo_dir:
     lake env lean "$sources/NativePlanHandoff.lean"
     lake env lean --root="$sources" -o "$artifacts/HybridCheckpoint.olean" "$sources/HybridCheckpoint.lean"
     lake env lean "$sources/PackedRecovery.lean"
+    lake env lean --root="$sources" -o "$artifacts/RankedPrompt.olean" "$sources/RankedPrompt.lean"
     lake env lean --root="$sources" -o "$artifacts/PromptAdmission.olean" "$sources/PromptAdmission.lean"
     lake env lean --root="$sources" -o "$artifacts/DecodeFeedback.olean" "$sources/DecodeFeedback.lean"
     lake env lean --root="$sources" -o "$artifacts/CutRecovery.olean" "$sources/CutRecovery.lean"

@@ -89,6 +89,7 @@
         c-kont-radix-insert
         c-kont-radix-lookup
         c-kont-radix-pin-ttl
+        c-kont-radix-release
         c-kont-radix-evict-lru
         c-kont-radix-live-entries
         c-kont-plas-create
@@ -215,6 +216,7 @@
   c-kont-radix-insert
   c-kont-radix-lookup
   c-kont-radix-pin-ttl
+  c-kont-radix-release
   c-kont-radix-evict-lru
   c-kont-radix-live-entries
   c-kont-plas-create
@@ -371,6 +373,7 @@
               c-kont-radix-insert
               c-kont-radix-lookup
               c-kont-radix-pin-ttl
+              c-kont-radix-release
               c-kont-radix-evict-lru
               c-kont-radix-live-entries
               c-kont-plas-create
@@ -514,6 +517,7 @@
   (define c-kont-radix-insert (c-lambda (kont_radix_t* unsigned-int64 int32 unsigned-int64) int32 "kont_radix_insert"))
   (define c-kont-radix-lookup (c-lambda (kont_radix_t* unsigned-int64 unsigned-int64) int32 "kont_radix_lookup"))
   (define c-kont-radix-pin-ttl (c-lambda (kont_radix_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_radix_pin_ttl"))
+  (define c-kont-radix-release (c-lambda (kont_radix_t* unsigned-int64) int32 "kont_radix_release"))
   (define c-kont-radix-evict-lru (c-lambda (kont_radix_t* unsigned-int64 unsigned-int32) unsigned-int32 "kont_radix_evict_lru"))
   (define c-kont-radix-live-entries (c-lambda (kont_radix_t*) unsigned-int32 "kont_radix_live_entries"))
 

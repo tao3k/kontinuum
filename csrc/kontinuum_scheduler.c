@@ -100,6 +100,20 @@ int32_t kont_radix_pin_ttl(kont_radix_t *r, uint64_t prefix_hash, uint64_t now_m
     return 0;
 }
 
+int32_t kont_radix_release(kont_radix_t *r, uint64_t prefix_hash) {
+    if (!r) return 0;
+    for (uint32_t i = 0; i < r->capacity; ++i) {
+        kont_radix_entry_t *e = &r->entries[i];
+        if (e->occupied && e->prefix_hash == prefix_hash) {
+            kont_slab_release(r->arena, e->block_id);
+            e->occupied = 0;
+            r->live_entries--;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 uint32_t kont_radix_evict_lru(kont_radix_t *r, uint64_t now_ms, uint32_t max_evict) {
     if (!r || max_evict == 0) return 0;
     uint32_t evicted = 0;

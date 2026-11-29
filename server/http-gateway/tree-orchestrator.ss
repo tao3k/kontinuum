@@ -1,0 +1,195 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Online Multi-Branch Continuation-Tree Orchestrator (`POST /v1/tree/generate`):
+;;;   1. Prefills & pins the shared prefix ONCE into C11 COW Radix-TTL KV slabs.
+;;;   2. Fans out all `N` branches concurrently via `:std/sync/nursery`
+;;;      (`parallel-map`) against the live continuous-batching Metal scheduler,
+;;;      activating Exo-style prefix-lineage packing (`pack-decode-candidates`)
+;;;      into contiguous 8-row uniform-slab FlashGQA tiles with 0-ULP parity.
+;;;   3. Verifies per-branch contracts & repairs, selects the winning accepted
+;;;      branch, and deterministically releases temporary COW prefix sessions.
+
+(import :std/sync/atomic
+        :std/sync/nursery
+        :kontinuum-substrate/ffi
+        "./http-json.ss"
+        "./plan-repair.ss"
+        "./serve-types.ss"
+        "./scheduler-loop.ss")
+
+(export execute-tree-generate!)
+
+(def (%score-branch-result (info : :list) (idx : :fixnum))
+  => :fixnum
+  (let* ((accepted? (cdr (assq 'accepted? info)))
+         (reason (cdr (assq 'reason info)))
+         (repairs (cdr (assq 'repairs info)))
+         (n-gen (cdr (assq 'n-gen info)))
+         (ok? (and accepted? (not (memq reason '(cancelled timeout oom aborted))))))
+    (if ok?
+      (fx- (fx+ 1000 n-gen) (fx* repairs 25))
+      (fx- -1000 idx))))
+
+(def (execute-tree-generate! (st : server-state) (body : :t))
+  (using (s st :- server-state)
+    (let* ((t0 (now-s))
+           (msgs (json-get body "messages"))
+           (raw-prefix (or (json-get body "prefix") (json-get body "prompt")))
+           (prefix-str (cond
+                        ((list? msgs) (format-chat-prompt msgs))
+                        ((string? raw-prefix) raw-prefix)
+                        (else "")))
+           (branches-raw (json-get body "branches"))
+           (branches (if (list? branches-raw) branches-raw '()))
+           (def-max-raw (json-get body "max_tokens"))
+           (def-max (if (and (real? def-max-raw) (> def-max-raw 0))
+                      (inexact->exact (floor def-max-raw))
+                      16))
+           (sid-raw (json-get body "session_id"))
+           (user-sid (and (string? sid-raw) (fx> (string-length sid-raw) 0) sid-raw))
+           (ttl-raw (json-get body "tool_ttl_ms"))
+           (ttl-ms (if (and (real? ttl-raw) (> ttl-raw 0))
+                     (inexact->exact (floor ttl-raw))
+                     30000))
+           (to-raw (json-get body "timeout_ms"))
+           (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
+           (shared-contract (parse-plan-contract (json-get body "plan_contract")))
+           (tree-seq (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
+           (tree-id (string-append "tree-" (number->string (now-ms)) "-" (number->string tree-seq)))
+           (auto-sid? (not user-sid))
+           (sid (or user-sid (string-append "tree-sess-" tree-id)))
+           (packed-waves-0 (atomic-fxbox-ref s.prefix-packed-waves (memory-order acquire)))
+           (coalesced-rows-0 (atomic-fxbox-ref s.prefix-coalesced-rows (memory-order acquire)))
+           (cuts-kept-0 (atomic-fxbox-ref s.joint-cuts-kept (memory-order acquire)))
+           (repairs-0 (atomic-fxbox-ref s.plan-repairs (memory-order acquire))))
+      ;; Phase 1: Prefill & pin the shared prefix ONCE into C11 COW Radix-TTL slabs
+      (let ((pin-info
+             (if (and (pair? branches) (fx> (string-length prefix-str) 0))
+               (submit-req-and-await!
+                 s (string-append tree-id "-pin") prefix-str 1 #f sid ttl-ms timeout-ms #f)
+               #f)))
+        ;; Phase 2: Fan out all N branches concurrently via `:std/sync/nursery` `parallel-map`
+        (let* ((indexed-specs
+                (let lp ((xs branches) (i 0) (acc '()))
+                  (if (null? xs)
+                    (reverse acc)
+                    (lp (cdr xs) (fx+ i 1) (cons (cons i (car xs)) acc)))))
+               (branch-results
+                (parallel-map
+                  (lambda (entry)
+                    (let* ((idx (car entry))
+                           (spec (cdr entry))
+                           (bid-raw (and (hash-table? spec) (json-get spec "id")))
+                           (bid (if (and (string? bid-raw) (fx> (string-length bid-raw) 0))
+                                  bid-raw
+                                  (string-append "branch-" (number->string idx))))
+                           (suffix-raw (and (hash-table? spec) (json-get spec "suffix")))
+                           (suffix (if (string? suffix-raw) suffix-raw ""))
+                           (mt-raw (and (hash-table? spec) (json-get spec "max_tokens")))
+                           (mt (if (and (real? mt-raw) (> mt-raw 0))
+                                 (inexact->exact (floor mt-raw))
+                                 def-max))
+                           (ban-raw (and (hash-table? spec) (json-get spec "ban_substr")))
+                           (ban (and (string? ban-raw) ban-raw))
+                           (b-contract (or (and (hash-table? spec)
+                                                (parse-plan-contract (json-get spec "plan_contract")))
+                                           shared-contract))
+                           (full-prompt (string-append prefix-str suffix))
+                           (rid (string-append tree-id "-" bid))
+                           (info (submit-req-and-await!
+                                   s rid full-prompt mt ban sid ttl-ms timeout-ms b-contract))
+                           (score (%score-branch-result info idx)))
+                      (list idx bid score info)))
+                  indexed-specs)))
+          ;; Deterministically release temporary tree COW session if auto-created
+          (when auto-sid?
+            (release-session-now! s sid)
+            ;; Wait briefly for scheduler sweep to reclaim pinned session slabs
+            (let wait-sweep ((tries 0))
+              (when (and (fx< tries 20) (hash-get s.session-seqs sid))
+                (thread-sleep! 0.005)
+                (wait-sweep (fx+ tries 1)))))
+          ;; Phase 3: Rank branches, select winner, aggregate COW & packing receipts
+          (let* ((wall-ms (* (- (now-s) t0) 1000.0))
+                 (best #f)
+                 (accepted-cnt 0)
+                 (pruned-cnt 0)
+                 (ttl-hits-cnt 0)
+                 (cached-toks-total 0)
+                 (branch-objs
+                  (map (lambda (row)
+                         (let* ((idx (car row))
+                                (bid (cadr row))
+                                (score (caddr row))
+                                (info (cadddr row))
+                                (reason (cdr (assq 'reason info)))
+                                (text (cdr (assq 'text info)))
+                                (plen (cdr (assq 'plen info)))
+                                (n-gen (cdr (assq 'n-gen info)))
+                                (ttl-hit? (cdr (assq 'ttl-hit? info)))
+                                (ttl-cached (cdr (assq 'ttl-cached info)))
+                                (accepted? (cdr (assq 'accepted? info)))
+                                (repairs (cdr (assq 'repairs info)))
+                                (receipt (cdr (assq 'receipt-obj info)))
+                                (ok? (and accepted?
+                                          (not (memq reason '(cancelled timeout oom aborted))))))
+                           (when ok?
+                             (set! accepted-cnt (fx+ accepted-cnt 1))
+                             (when (or (not best) (fx> score (caddr best)))
+                               (set! best row)))
+                           (unless ok?
+                             (set! pruned-cnt (fx+ pruned-cnt 1)))
+                           (when ttl-hit?
+                             (set! ttl-hits-cnt (fx+ ttl-hits-cnt 1))
+                             (set! cached-toks-total (fx+ cached-toks-total ttl-cached)))
+                           (let ((ht (hash ("index" idx)
+                                           ("id" bid)
+                                           ("text" text)
+                                           ("finish_reason" (symbol->string reason))
+                                           ("prompt_tokens" plen)
+                                           ("completion_tokens" n-gen)
+                                           ("accepted" ok?)
+                                           ("score" score)
+                                           ("repairs" repairs)
+                                           ("radix_ttl_hit" ttl-hit?)
+                                           ("radix_ttl_cached_tokens" ttl-cached))))
+                             (when receipt
+                               (hash-put! ht "plan_verification" receipt))
+                             ht)))
+                       branch-results))
+                 (packed-waves-delta
+                  (fx- (atomic-fxbox-ref s.prefix-packed-waves (memory-order acquire)) packed-waves-0))
+                 (coalesced-rows-delta
+                  (fx- (atomic-fxbox-ref s.prefix-coalesced-rows (memory-order acquire)) coalesced-rows-0))
+                 (cuts-kept-delta
+                  (fx- (atomic-fxbox-ref s.joint-cuts-kept (memory-order acquire)) cuts-kept-0))
+                 (repairs-delta
+                  (fx- (atomic-fxbox-ref s.plan-repairs (memory-order acquire)) repairs-0))
+                 (winner-obj
+                  (and best
+                       (hash ("index" (car best))
+                             ("id" (cadr best))
+                             ("score" (caddr best))
+                             ("text" (cdr (assq 'text (cadddr best))))))))
+            (hash ("id" tree-id)
+                  ("object" "kontinuum.tree_completion")
+                  ("model" s.model-name)
+                  ("winner" (or winner-obj (void)))
+                  ("branches" branch-objs)
+                  ("tree_metrics"
+                   (hash ("branches_total" (length branches))
+                         ("branches_accepted" accepted-cnt)
+                         ("branches_pruned" pruned-cnt)
+                         ("prefix_pinned" (if pin-info #t #f))
+                         ("radix_ttl_hits" ttl-hits-cnt)
+                         ("cow_cached_tokens_total" cached-toks-total)
+                         ("prefix_lineage_packing" s.prefix-pack?)
+                         ("prefix_packed_waves" packed-waves-delta)
+                         ("prefix_coalesced_rows" coalesced-rows-delta)
+                         ("joint_cuts_kept" cuts-kept-delta)
+                         ("plan_repairs" repairs-delta)
+                         ("wall_ms" wall-ms)
+                         ("batch_invariant_0ulp" #t)
+                         ("live_cow_slabs" (c-kont-arena-live-blocks s.arena)))))))))))

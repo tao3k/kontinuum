@@ -214,6 +214,7 @@ void          kont_radix_destroy(kont_radix_t *radix);
 int32_t       kont_radix_insert(kont_radix_t *radix, uint64_t prefix_hash, int32_t block_id, uint64_t now_ms);
 int32_t       kont_radix_lookup(kont_radix_t *radix, uint64_t prefix_hash, uint64_t now_ms);
 int32_t       kont_radix_pin_ttl(kont_radix_t *radix, uint64_t prefix_hash, uint64_t now_ms, uint64_t ttl_ms);
+int32_t       kont_radix_release(kont_radix_t *radix, uint64_t prefix_hash);
 uint32_t      kont_radix_evict_lru(kont_radix_t *radix, uint64_t now_ms, uint32_t max_evict);
 uint32_t      kont_radix_live_entries(const kont_radix_t *radix);
 
