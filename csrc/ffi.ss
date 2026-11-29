@@ -120,6 +120,8 @@
         c-kont-metal-ticket-status
         c-kont-metal-batch-await
         c-kont-metal-ctx-inflight-slots
+        c-kont-metal-ctx-gpu-prefill-us
+        c-kont-metal-ctx-gpu-decode-us
         c-kont-metal-batch-logits-fnv64
         c-kont-metal-batch-logits-equal
         c-kont-tok-load
@@ -247,6 +249,8 @@
   c-kont-metal-ticket-status
   c-kont-metal-batch-await
   c-kont-metal-ctx-inflight-slots
+  c-kont-metal-ctx-gpu-prefill-us
+  c-kont-metal-ctx-gpu-decode-us
   c-kont-metal-batch-logits-fnv64
   c-kont-metal-batch-logits-equal
   c-kont-tok-load
@@ -404,6 +408,8 @@
               c-kont-metal-ticket-status
               c-kont-metal-batch-await
               c-kont-metal-ctx-inflight-slots
+              c-kont-metal-ctx-gpu-prefill-us
+              c-kont-metal-ctx-gpu-decode-us
               c-kont-metal-batch-logits-fnv64
               c-kont-metal-batch-logits-equal
               c-kont-tok-load
@@ -550,6 +556,8 @@
   (define c-kont-metal-ticket-status (c-lambda (kont_metal_ctx_t* kont_metal_ticket) int32 "kont_metal_ticket_status"))
   (define c-kont-metal-batch-await (c-lambda (kont_metal_ctx_t* kont_metal_ticket kont_batch_ctx_t*) int32 "kont_metal_batch_await_ticket"))
   (define c-kont-metal-ctx-inflight-slots (c-lambda (kont_metal_ctx_t*) int32 "kont_metal_ctx_inflight_slots"))
+  (define c-kont-metal-ctx-gpu-prefill-us (c-lambda (kont_metal_ctx_t*) unsigned-int64 "kont_metal_ctx_gpu_prefill_us"))
+  (define c-kont-metal-ctx-gpu-decode-us (c-lambda (kont_metal_ctx_t*) unsigned-int64 "kont_metal_ctx_gpu_decode_us"))
   (define c-kont-metal-batch-logits-fnv64 (c-lambda (kont_metal_ctx_t* unsigned-int32) unsigned-int64 "kont_metal_batch_logits_fnv64"))
   (define c-kont-metal-batch-logits-equal (c-lambda (kont_metal_ctx_t* unsigned-int32 unsigned-int32) int32 "kont_metal_batch_logits_equal"))
 

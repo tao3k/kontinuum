@@ -272,6 +272,9 @@ kont_metal_ticket_t kont_metal_batch_submit_ticket(kont_metal_ctx_t *mctx, kont_
 int32_t           kont_metal_batch_await_ticket(kont_metal_ctx_t *mctx, kont_metal_ticket_t ticket,
                                                kont_batch_ctx_t *bctx);
 int32_t           kont_metal_ctx_inflight_slots(kont_metal_ctx_t *mctx);
+/* Hardware Metal device timestamps accumulated from MTLCommandBuffer (GPUEndTime - GPUStartTime). */
+uint64_t          kont_metal_ctx_gpu_prefill_us(kont_metal_ctx_t *mctx);
+uint64_t          kont_metal_ctx_gpu_decode_us(kont_metal_ctx_t *mctx);
 /* Exact bit-level FNV-1a 64-bit hash over the FP32 logits row `batch_idx` after `compute_logits=1`. */
 uint64_t          kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mctx, uint32_t batch_idx);
 /* Exact bit-for-bit `memcmp == 0` check comparing two FP32 logits rows in the last Metal batch. */

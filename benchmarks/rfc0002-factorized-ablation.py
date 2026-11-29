@@ -370,12 +370,15 @@ def run_adversarial_consumer_cancel_audit(base: str) -> dict:
        verifies both abort early and `live_cow_slabs == 0`.
     """
     prompt = shared_prefix() + "Adversarial Single-Flight Consumer Audit: "
-    # Solo reference output (0-ULP oracle)
+    # Solo reference output (0-ULP oracle), then clear result cache so sub-test 1
+    # exercises true in-flight coalescing rather than staggered memoization.
     _, ref_body = http_json(
-        f"{base}/v1/completions", "POST", {"prompt": prompt, "max_tokens": 28}
+        f"{base}/v1/completions", "POST", {"prompt": prompt, "max_tokens": 48}
     )
     ref_text = ref_body["choices"][0]["text"]
     ref_toks = ref_body["usage"]["completion_tokens"]
+    http_json(f"{base}/v1/sessions", "DELETE")
+    wait_slabs_zero(base)
 
     _, m_before = http_json(f"{base}/metrics")
     coal_before = m_before.get("single_flight_coalesced", 0)
@@ -385,7 +388,7 @@ def run_adversarial_consumer_cancel_audit(base: str) -> dict:
             _, body = http_json(
                 f"{base}/v1/completions",
                 "POST",
-                {"prompt": prompt, "max_tokens": 28, "timeout_ms": timeout_ms},
+                {"prompt": prompt, "max_tokens": 48, "timeout_ms": timeout_ms},
             )
             return body["choices"][0]["finish_reason"], body["choices"][0]["text"], body["usage"]["completion_tokens"]
         except urllib.error.HTTPError as exc:
@@ -393,11 +396,11 @@ def run_adversarial_consumer_cancel_audit(base: str) -> dict:
                 return "timeout", "", 0
             raise
 
-    # Sub-test 1: Leader expires at 1500ms (mid-decode, after wave-1 prefill coalesces follower),
-    # Follower stays alive (30s) and must still receive all 28 tokens bit-exact with 0 duplicate compute!
+    # Sub-test 1: Leader expires at 1200ms (mid-decode, after wave-1 prefill coalesces follower),
+    # Follower stays alive (30s) and must still receive all 48 tokens bit-exact with 0 duplicate compute!
     toks_before = m_before.get("tokens_generated", 0)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-        f_leader = ex.submit(fire_one, 1500)
+        f_leader = ex.submit(fire_one, 1200)
         time.sleep(0.05)
         f_follower = ex.submit(fire_one, 30000)
         l_reason, _l_txt, _l_toks = f_leader.result()
@@ -407,11 +410,15 @@ def run_adversarial_consumer_cancel_audit(base: str) -> dict:
     coal_delta_1 = m_mid.get("single_flight_coalesced", 0) - coal_before
     phys_toks_subtest1 = m_mid.get("tokens_generated", 0) - toks_before
 
-    # Sub-test 2: Both leader and follower expire at 1500ms -> physical abort + 0 slabs
+    # Clear result cache so sub-test 2 exercises physical all-consumer abort rather than cache hit.
+    http_json(f"{base}/v1/sessions", "DELETE")
+    wait_slabs_zero(base)
+
+    # Sub-test 2: Both leader and follower expire at 1200ms -> physical abort + 0 slabs
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-        f1 = ex.submit(fire_one, 1500)
+        f1 = ex.submit(fire_one, 1200)
         time.sleep(0.05)
-        f2 = ex.submit(fire_one, 1500)
+        f2 = ex.submit(fire_one, 1200)
         r1, _, t1 = f1.result()
         r2, _, t2 = f2.result()
 
@@ -447,15 +454,20 @@ def summarize_row(
     ct_hits = int(metrics.get("cross_tenant_cow_hits", 0))
     pf_ms = float(metrics.get("prefill_ms", 0.0))
     dec_ms = float(metrics.get("decode_ms", 0.0))
+    gpu_pf_ms = float(metrics.get("gpu_prefill_ms", 0.0))
+    gpu_dec_ms = float(metrics.get("gpu_decode_ms", 0.0))
+    gpu_act_ms = float(metrics.get("gpu_active_ms", gpu_pf_ms + gpu_dec_ms))
+    rc_hits = int(metrics.get("result_cache_hits", 0))
     pf_w = int(metrics.get("prefill_waves", 0))
     dec_w = int(metrics.get("decode_waves", 0))
     peak_slabs = int(metrics.get("peak_cow_slabs", 0))
     live_slabs = int(metrics.get("live_cow_slabs", -1))
-    # Unique physical branch computations = logical_reqs - coalesced followers
-    unique_branch_evals = max(0, logical_reqs - sf_coal)
+    # Unique physical branch computations = logical_reqs - coalesced followers - result cache hits
+    unique_branch_evals = max(0, logical_reqs - sf_coal - rc_hits)
     # Physical decode tokens strictly attributed to branches (excluding 1-tok pin calls)
     actual_tot_toks = pf_toks + dec_toks
     stage_cov_pct = min(100.0, (pf_ms + dec_ms) / max(wall_ms, 0.001) * 100.0)
+    gpu_cov_pct = min(100.0, gpu_act_ms / max(wall_ms, 0.001) * 100.0)
     return {
         "arm": name,
         "wall_ms": wall_ms,
@@ -471,11 +483,16 @@ def summarize_row(
         "pf_waves": pf_w,
         "dec_ms": dec_ms,
         "dec_waves": dec_w,
+        "gpu_pf_ms": gpu_pf_ms,
+        "gpu_dec_ms": gpu_dec_ms,
+        "gpu_act_ms": gpu_act_ms,
         "stage_cov_pct": stage_cov_pct,
+        "gpu_cov_pct": gpu_cov_pct,
         "peak_slabs": peak_slabs,
         "slab_red_vs_c0": c0_slabs / max(peak_slabs, 1),
         "ct_hits": ct_hits,
         "sf_coal": sf_coal,
+        "rc_hits": rc_hits,
         "parity_ok": parity_ok,
         "live_slabs": live_slabs,
     }
@@ -573,8 +590,9 @@ def main():
         d_rows.append(row)
         print(
             f"  wall={row['wall_ms']:.2f}ms ({row['vs_c0']:.2f}x vs D0) | "
-            f"lreqs={row['logical_reqs']} uniq={row['unique_branch_evals']} sf_coal={row['sf_coal']} | "
+            f"lreqs={row['logical_reqs']} uniq={row['unique_branch_evals']} sf_coal={row['sf_coal']} rc_hits={row['rc_hits']} | "
             f"lret={row['logical_ret_toks']} act_pf={row['actual_pf_toks']} act_dec={row['actual_dec_toks']} | "
+            f"stg_cov={row['stage_cov_pct']:.1f}% gpu_cov={row['gpu_cov_pct']:.1f}% | "
             f"slabs={row['peak_slabs']} ct={row['ct_hits']} 0ulp={row['parity_ok']} live={row['live_slabs']}"
         )
         if adv_res is not None:
@@ -612,14 +630,14 @@ def main():
     print("\n================ TABLE 1: STRICTLY TASK-EQUIVALENT (C0..C5, 48 reqs, 480 tok) ================")
     hdr = (
         f"{'Arm':<25} {'Wall(ms)':>9} {'vs C0':>7} {'LReq':>5} {'Uniq':>5} "
-        f"{'LRet':>5} {'ActPF':>6} {'ActDec':>6} {'StgCov':>7} {'Slabs':>6} {'0ULP':>5} {'Live':>4}"
+        f"{'LRet':>5} {'ActPF':>6} {'ActDec':>6} {'StgCov':>7} {'GpuCov':>7} {'Slabs':>6} {'0ULP':>5} {'Live':>4}"
     )
     print(hdr)
     for r in part1_rows:
         print(
             f"{r['arm']:<25} {r['wall_ms']:>9.2f} {r['vs_c0']:>6.2f}x {r['logical_reqs']:>5} "
             f"{r['unique_branch_evals']:>5} {r['logical_ret_toks']:>5} {r['actual_pf_toks']:>6} "
-            f"{r['actual_dec_toks']:>6} {r['stage_cov_pct']:>6.1f}% {r['peak_slabs']:>6} "
+            f"{r['actual_dec_toks']:>6} {r['stage_cov_pct']:>6.1f}% {r['gpu_cov_pct']:>6.1f}% {r['peak_slabs']:>6} "
             f"{str(r['parity_ok']):>5} {r['live_slabs']:>4}"
         )
 
@@ -629,7 +647,7 @@ def main():
         print(
             f"{r['arm']:<25} {r['wall_ms']:>9.2f} {r['vs_c0']:>6.2f}x {r['logical_reqs']:>5} "
             f"{r['unique_branch_evals']:>5} {r['logical_ret_toks']:>5} {r['actual_pf_toks']:>6} "
-            f"{r['actual_dec_toks']:>6} {r['stage_cov_pct']:>6.1f}% {r['peak_slabs']:>6} "
+            f"{r['actual_dec_toks']:>6} {r['stage_cov_pct']:>6.1f}% {r['gpu_cov_pct']:>6.1f}% {r['peak_slabs']:>6} "
             f"{str(r['parity_ok']):>5} {r['live_slabs']:>4}"
         )
 
@@ -662,7 +680,7 @@ def main():
         assert r["logical_ret_toks"] == 480
         assert r["parity_ok"], f"0-ULP parity mismatch in {r['arm']}!"
         assert r["live_slabs"] == 0, f"KV slab leak in {r['arm']}: live={r['live_slabs']}"
-    assert d_rows[1]["sf_coal"] > 0, "Expected single-flight branch coalescing > 0 in D1!"
+    assert (d_rows[1]["sf_coal"] + d_rows[1]["rc_hits"]) > 0, "Expected single-flight coalescing or result-cache hits > 0 in D1!"
     assert d_rows[1]["actual_dec_toks"] < d_rows[0]["actual_dec_toks"], "Expected physical decode token reduction in D1!"
     assert adv_res["coalesced_on_subtest1"] >= 1, f"Expected follower to coalesce onto leader in D2: {adv_res}"
     assert adv_res["leader_reason"] == "timeout", f"Expected leader timeout in D2: {adv_res}"

@@ -17,6 +17,7 @@
     (gxc: "plan-repair")
     (gxc: "serve-types")
     (gxc: "joint-scheduler")
+    (gxc: "merge-contract")
     (gxc: "scheduler-loop")
     (gxc: "tree-orchestrator")
     (gxc: "tree-search")

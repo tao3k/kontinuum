@@ -540,7 +540,53 @@ branch decodes onto one physical GPU task:
   in [[file:../../justfile][justfile]] and [[file:../../server/http-gateway/build.ss][build.ss]]
   in favor of `optimize: #t`, verified with `ZERO_GSC_O_WARNINGS_OK`.
 - *Lean 4 Formal Contract* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
-  6 unbounded theorems (=merge_key_soundness=, =effect_or_fact_mismatch_blocks_merge=,
+  7 unbounded theorems (=merge_key_soundness=, =effect_or_fact_mismatch_blocks_merge=,
   =consumer_tracked_abort_safety=, =cow_write_isolation_safety=,
-  =task_equivalent_work_conservation=, =single_arm_metric_consistency=), verified via
-  =just verify-lean= (*0 =sorry=*, *0 warnings*).
+  =task_equivalent_work_conservation=, =single_arm_metric_consistency=,
+  =epoch_guarded_result_cache_soundness=), verified via =just verify-lean= (*0 =sorry=*, *0 warnings*).
+
+* 14. Phase A & B Closure: Modular =merge-contract.ss=, Hardware Metal GPU Timestamps, Epoch-Guarded Result Cache & Lost-Wakeup Fix
+
+To separate *host-measured stage wall-time coverage* from *true hardware GPU device active time*,
+extend single-flight coalescing to staggered arrivals, and keep every file strictly under 1,000 LOC:
+1. *Modular Extraction* ([[file:../../server/http-gateway/merge-contract.ss][merge-contract.ss]], 249 lines):
+   extracted the 4-tier Continuation Execution Tree Optimization Contract out of
+   [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]] (now 798 lines) and
+   added Tier-4 bounded TTL immutable result memoization guarded by =fact-store-epoch= and
+   exact token-vector comparison (=result-cache-lookup= / =result-cache-store!= / =result-cache-sweep!=).
+2. *Hardware Metal Device Timestamps* ([[file:../../csrc/metal/kontinuum_metal_exec.m][kontinuum_metal_exec.m]],
+   [[file:../../csrc/kontinuum_substrate.h][kontinuum_substrate.h]], [[file:../../csrc/ffi.ss][ffi.ss]]):
+   accumulates hardware =MTLCommandBuffer.GPUEndTime - GPUStartTime= into
+   =kont_metal_ctx_gpu_prefill_us= / =kont_metal_ctx_gpu_decode_us=, exposed in =/metrics= as
+   =gpu_prefill_ms=, =gpu_decode_ms=, and =gpu_active_ms= alongside host =prefill_ms= / =decode_ms=.
+3. *Lost-Wakeup Race Fix in =release-session-now!=*:
+   during uncontended =D0_SHARED_NODEDUP= stress testing, our zero-leak assertion caught a
+   microsecond lost-wakeup window between =scheduler-loop!='s unlock and =s.q-cv= sleep when
+   =release-session-now!= mutated =ps.expire-ms= without setting an atomic flag. Guarding sleep
+   admission with atomic =s.sweep-needed?= eliminated the race (=live_cow_slabs == 0= across
+   every arm).
+
+** 14.1 Uncontended Hardware Metal GPU-Timestamp Ablation (=C0..C5=, =D0..D2=, =P0=)
+
+| Arm | Wall (ms) | vs Baseline | LReq / Uniq | LRet | ActPF / ActDec | Host StgCov | HW Metal GpuCov | Peak Slabs | 0-ULP | Live |
+|-----+-----------+-------------+-------------+------+----------------+-------------+-----------------+------------+-------+------|
+| =C0_FLAT_NOCACHE= (=pack=0, dedup=0, c64=) | =53,996.47= | =1.00x= | =48 / 48= | =480= | =20,844 / 480= | =99.7%= | *=98.9%=* | =785= | ref | =0= |
+| =C1_FLAT_PREFIX_CACHE= (Root Prefix Cache, =c64=) | =8,780.25= | *=6.15x=* | =48 / 48= | =480= | =2,496 / 484= | =99.5%= | *=97.8%=* | =174= | *=True=* | =0= |
+| =C2_FSM_HIER_COW_NODEDUP= (External FSM, =c64=) | =7,593.71= | *=7.11x=* | =48 / 48= | =480= | =2,108 / 492= | =99.5%= | *=97.5%=* | =163= | *=True=* | =0= |
+| =C3_NATIVE_TREE_NODEDUP= (Native tree, =dedup=0, c64=) | =7,415.17= | *=7.28x=* | =48 / 48= | =480= | =2,108 / 492= | =99.4%= | *=97.8%=* | =164= | *=True=* | =0= |
+| =C4_NATIVE_TREE_DEDUP64= (Native tree, =dedup=1, c64=) | =4,698.09= | *=11.49x=* | =48 / 48= | =480= | *=860 / 492=* | =99.2%= | *=97.5%=* | =84= | *=True=* | =0= |
+| =C5_NATIVE_TREE_DEDUP256= (Native tree, =dedup=1, c256=) | *=4,668.40=* | *=11.57x=* | =48 / 48= | =480= | *=860 / 492=* | =99.2%= | *=97.6%=* | *=82=* | *=True=* | =0= |
+| =D0_SHARED_NODEDUP= (Shared subtree, =dedup=0, c256=) | =7,310.17= | =1.00x= vs D0 | =48 / 48= | =480= | =2,060 / 492= | =99.4%= | *=98.0%=* | =164= | ref | =0= |
+| =D1_SHARED_COALESCED= (Shared subtree, =dedup=1, c256=) | *=3,529.92=* | *=2.07x=* vs D0 (*=15.30x=* vs C0) | *=48 / 12=* (=36= coal) | =480= | *=608 / 132=* | =98.8%= | *=93.4%=* | *=50=* | *=True=* | =0= |
+
+- *Exact Policy vs Systems Factorization*: =P0_EXHAUSTIVE_BEAM4_FLAT= (=81,284.19 ms=, 64 reqs / 1,280 tok)
+  -> =C0= (=53,996.47 ms=, *=1.51x=* policy reduction) -> =C5= (=4,668.40 ms=, *=11.57x=* pure task-equivalent
+  systems speedup) -> combined *=17.41x=* (=1.51x * 11.57x= exact product), with hardware Metal
+  =GpuCov = 97.5%--98.9%= confirming only ~1.6% Metal command-queue overhead and ~0.8% host scheduler overhead.
+- *Negative-Control & Staggered Result-Cache Audit* ([[file:../../t/integration/http/test_merge_contract_adversarial.py][test_merge_contract_adversarial.py]]):
+  =MERGE_CONTRACT_ADVERSARIAL_OK= (=cold_a_ms=718.71= -> =staggered_cache_b_ms=1.16= [*=617.8x=*],
+  =cache_hits=1=, =epoch_block=OK=, =ban_block=OK=, =contract_block=OK=,
+  =gpu_pf_ms=461.86 [host=558.02]=, =gpu_dec_ms=2125.07 [host=2980.56]=, =live_cow_slabs=0=).
+- *Consumer-Tracked Abort Safety (=D2=)*: =ref_toks=48=, =coalesced_on_subtest1=1=,
+  =phys_toks_subtest1=48= (zero duplicate compute), =leader_reason=timeout=,
+  =follower_0ulp_match=true=, =all_cancel_reasons=["timeout","timeout"]=, =live_slabs_after=0=.

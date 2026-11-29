@@ -259,4 +259,51 @@ theorem single_arm_metric_consistency
   · intro hBad
     exact hDiff hBad.1
 
+/-- Bounded TTL immutable result-cache lookup predicate guarded by 6-axis
+    `ContinuationMergeKey`, live TTL (`now < expireMs`), and current `factEpoch`. -/
+structure MemoCacheEntry where
+  key      : ContinuationMergeKey
+  expireMs : Nat
+  deriving DecidableEq, Repr
+
+def canServeMemo (entry : MemoCacheEntry) (reqKey : ContinuationMergeKey)
+    (now curFactEpoch : Nat) : Bool :=
+  canMerge entry.key reqKey &&
+  decide (now < entry.expireMs) &&
+  decide (entry.key.factEpoch = curFactEpoch) &&
+  decide (reqKey.factEpoch = curFactEpoch)
+
+/-- Theorem 7: Epoch-guarded bounded result-cache soundness & negative-control
+    rejection:
+    (a) If `canServeMemo` returns `true`, then `entry.key = reqKey` and any
+        deterministic pure evaluator produces bit-exact identical output.
+    (b) After any resident fact-store mutation advancing `curFactEpoch > entry.key.factEpoch`
+        or after TTL expiration (`now >= entry.expireMs`), `canServeMemo` strictly
+        returns `false` (zero stale cross-epoch hits). -/
+theorem epoch_guarded_result_cache_soundness
+    {α : Type}
+    (evalPure : ContinuationMergeKey → α)
+    (entry : MemoCacheEntry)
+    (reqKey : ContinuationMergeKey)
+    (now curFactEpoch : Nat) :
+    (canServeMemo entry reqKey now curFactEpoch = true →
+      entry.key = reqKey ∧ evalPure entry.key = evalPure reqKey) ∧
+    (curFactEpoch ≠ entry.key.factEpoch ∨ now ≥ entry.expireMs →
+      canServeMemo entry reqKey now curFactEpoch = false) := by
+  constructor
+  · intro hHit
+    unfold canServeMemo at hHit
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hHit
+    exact merge_key_soundness evalPure entry.key reqKey hHit.1.1.1
+  · intro hStale
+    cases h : canServeMemo entry reqKey now curFactEpoch with
+    | false => rfl
+    | true =>
+      unfold canServeMemo at h
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      rcases h with ⟨⟨⟨_, hTtl⟩, hEpoch⟩, _⟩
+      rcases hStale with hMut | hExp
+      · exact absurd hEpoch.symm hMut
+      · omega
+
 end Kontinuum.ContinuationTreeContract

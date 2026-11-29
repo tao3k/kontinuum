@@ -71,6 +71,8 @@ struct kont_metal_ctx {
     uint64_t               queue_instance;
     uint64_t               submitted_epoch;
     uint64_t               retired_epoch;
+    uint64_t               gpu_prefill_us;
+    uint64_t               gpu_decode_us;
 
     /* Shared device scratch buffers (hazard-tracked serially by MTLCommandQueue). */
     id<MTLBuffer>       buf_X;
@@ -339,6 +341,22 @@ int32_t kont_metal_ctx_inflight_slots(kont_metal_ctx_t *mc) {
     }
     os_unfair_lock_unlock(&mc->owner_lock);
     return n;
+}
+
+uint64_t kont_metal_ctx_gpu_prefill_us(kont_metal_ctx_t *mc) {
+    if (!mc) return 0ULL;
+    os_unfair_lock_lock(&mc->owner_lock);
+    uint64_t v = mc->gpu_prefill_us;
+    os_unfair_lock_unlock(&mc->owner_lock);
+    return v;
+}
+
+uint64_t kont_metal_ctx_gpu_decode_us(kont_metal_ctx_t *mc) {
+    if (!mc) return 0ULL;
+    os_unfair_lock_lock(&mc->owner_lock);
+    uint64_t v = mc->gpu_decode_us;
+    os_unfair_lock_unlock(&mc->owner_lock);
+    return v;
 }
 
 static MPSMatrixMultiplication *get_cached_mps_mm(kont_metal_runtime_t *rt,
@@ -973,6 +991,18 @@ int32_t kont_metal_batch_await_ticket(kont_metal_ctx_t *mc, kont_metal_ticket_t 
                     (slot->cb && slot->cb.error) ? [[slot->cb.error localizedDescription] UTF8String] : "unknown");
         }
         int32_t ran = had_err ? 0 : slot->batch_len;
+        if (!had_err && slot->cb) {
+            double g0 = slot->cb.GPUStartTime;
+            double g1 = slot->cb.GPUEndTime;
+            if (g1 > g0) {
+                uint64_t gpu_us = (uint64_t)llround((g1 - g0) * 1000000.0);
+                if (slot->compute_logits) {
+                    mc->gpu_decode_us += gpu_us;
+                } else {
+                    mc->gpu_prefill_us += gpu_us;
+                }
+            }
+        }
         if (bc && ran > 0) {
             if (slot->compute_logits) {
                 memcpy(bc->out_tokens, slot->buf_out_tokens.contents, (size_t)ran * sizeof(int32_t));

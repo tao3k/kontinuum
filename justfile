@@ -320,7 +320,7 @@ build-server: build-smp-substrate
       GERBIL_PATH="$stage" \
       GERBIL_LOADPATH="$stage/lib:{{ smp_lib_dir }}" \
       {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e \
-        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "server/http-gateway/http-json") (gxc: "server/http-gateway/fact-store") (gxc: "server/http-gateway/plan-owner") (gxc: "server/http-gateway/plan-repair") (gxc: "server/http-gateway/serve-types") (gxc: "server/http-gateway/joint-scheduler") (gxc: "server/http-gateway/scheduler-loop") (gxc: "server/http-gateway/tree-orchestrator") (gxc: "server/http-gateway/tree-search") (gxc: "server/http-gateway/http-routes") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" optimize: #t verbose: #t))'; \
+        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "server/http-gateway/http-json") (gxc: "server/http-gateway/fact-store") (gxc: "server/http-gateway/plan-owner") (gxc: "server/http-gateway/plan-repair") (gxc: "server/http-gateway/serve-types") (gxc: "server/http-gateway/joint-scheduler") (gxc: "server/http-gateway/merge-contract") (gxc: "server/http-gateway/scheduler-loop") (gxc: "server/http-gateway/tree-orchestrator") (gxc: "server/http-gateway/tree-search") (gxc: "server/http-gateway/http-routes") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" optimize: #t verbose: #t))'; \
       if [ "$(uname -s)" = Darwin ]; then python3 "{{ justfile_directory() }}/server/http-gateway/package_macos_service.py" "$stage/bin/kontinuum-serve" "{{ smp_serve_dir }}"; \
       else mv "$stage/bin/kontinuum-serve" "{{ smp_serve_bin }}"; fi
 
@@ -336,6 +336,7 @@ verify-tree-serving model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4": bu
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_tree_search.py
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_tree_scale_and_contract.py
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_tree_live_fact_invalidation.py
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_merge_contract_adversarial.py
 
 # Run the 5-arm RFC 0002 live Metal online tree co-design ablation (A0 flat vs A1..A4 Kontinuum).
 [group('benchmark')]
@@ -539,6 +540,22 @@ verify-lean-poo-service lean_poo_dir:
     cd "{{lean_poo_dir}}" && lake env lean "{{justfile_directory()}}/dev/proofs/lean/PrefillService.lean"
 
 [group('proofs')]
+verify-graph-kv-slot-edit lean_poo_dir ascent_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sources="{{justfile_directory()}}/dev/proofs/lean"
+    choice_lib="$(cd "{{ascent_dir}}/packages/proofs/lean/.lake/build/lib/lean" && pwd)"
+    artifacts="$(mktemp -d)"
+    trap 'rm -rf "$artifacts"' EXIT
+    cd "{{lean_poo_dir}}"
+    export LEAN_PATH="$artifacts:$choice_lib${LEAN_PATH:+:$LEAN_PATH}"
+    for module in C4ContextPrefix InheritedGraphQuery GraphKvSlotEdit GraphKvDonorChoice; do
+      lake env lean --root="$sources" -o "$artifacts/$module.olean" "$sources/$module.lean"
+    done
+    lake env lean "$sources/GraphKvChoiceRelations.lean"
+    lake env lean "$sources/GraphKvRegionReuse.lean"
+
+[group('proofs')]
 verify-lean-poo-engine lean_poo_dir:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -569,8 +586,10 @@ verify-lean-poo-engine lean_poo_dir:
     lake env lean "$sources/FifoHeadObservation.lean"
     lake env lean --root="$sources" -o "$artifacts/EngineRefinement.olean" "$sources/EngineRefinement.lean"
     lake env lean "$sources/NativePlanHandoff.lean"
-    lake env lean "$sources/C4ContextPrefix.lean"
-    lake env lean "$sources/InheritedGraphQuery.lean"
+    for module in C4ContextPrefix InheritedGraphQuery; do
+      lake env lean --root="$sources" -o "$artifacts/$module.olean" "$sources/$module.lean"
+    done
+    lake env lean "$sources/GraphKvSlotEdit.lean"
     lake env lean --root="$sources" -o "$artifacts/HybridCheckpoint.olean" "$sources/HybridCheckpoint.lean"
     lake env lean "$sources/PackedRecovery.lean"
     lake env lean --root="$sources" -o "$artifacts/RankedPrompt.olean" "$sources/RankedPrompt.lean"

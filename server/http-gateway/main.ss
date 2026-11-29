@@ -29,6 +29,7 @@
          (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 256))
          (prefix-pack? (not (fx= (env-int "KONTINUUM_PREFIX_PACK" 1) 0)))
          (cross-tenant-dedup? (not (fx= (env-int "KONTINUUM_CROSS_TENANT_DEDUP" 1) 0)))
+         (result-cache-ttl-ms (env-int "KONTINUUM_RESULT_CACHE_TTL_MS" (if cross-tenant-dedup? 30000 0)))
          (joint-cut-mode (or (getenv "KONTINUUM_JOINT_POLICY" #f) "auto"))
          (gpu-batch (fxmax max-batch prefill-chunk))
          (tok-path (string-append model-dir "/tokenizer.json"))
@@ -52,12 +53,13 @@
            (st (make-server-state
                  model-name model tok digit-tbl arena mctx bctx bctx-pf radix
                  max-batch max-seq-len arena-blocks tpb prefill-chunk
-                 prefix-pack? cross-tenant-dedup? joint-cut-mode
+                 prefix-pack? cross-tenant-dedup? result-cache-ttl-ms joint-cut-mode
+                 (make-hash-table)
                  (make-hash-table)
                  (make-live-fact-store)
                  (make-mutex 'kont-tok)
                  (make-mutex 'kont-q) (make-condition-variable 'kont-q) '()
-                 (make-atomic-fxbox 0) (make-atomic-fxbox 1)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -67,7 +69,8 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0)))
            (httpd (new-http-server
                     (ServerConfig
                       mux: (make-http-router st)

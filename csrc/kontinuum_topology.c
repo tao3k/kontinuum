@@ -186,6 +186,8 @@ int32_t kont_metal_batch_await_ticket(kont_metal_ctx_t *mc, kont_metal_ticket_t 
     (void)mc; (void)ticket; (void)bc; return 0;
 }
 int32_t kont_metal_ctx_inflight_slots(kont_metal_ctx_t *mc) { (void)mc; return 0; }
+uint64_t kont_metal_ctx_gpu_prefill_us(kont_metal_ctx_t *mc) { (void)mc; return 0; }
+uint64_t kont_metal_ctx_gpu_decode_us(kont_metal_ctx_t *mc) { (void)mc; return 0; }
 uint64_t kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mc, uint32_t idx) { (void)mc; (void)idx; return 0; }
 int32_t kont_metal_batch_logits_equal(const kont_metal_ctx_t *mc, uint32_t a, uint32_t b) { (void)mc; (void)a; (void)b; return 0; }
 #endif

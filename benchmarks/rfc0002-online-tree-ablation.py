@@ -245,6 +245,8 @@ def main():
     proc, base, _ = start_server(root, 18974, model_dir, prefix_pack=1, prefill_chunk=512)
     try:
         _, a4_full_ms, a4_full_toks, _, _, _ = run_tree_arm(base, stop_first=False, leaf_max_deep=40)
+        http_json(f"{base}/v1/sessions", "DELETE")
+        time.sleep(0.05)
         _, a4_prune_ms, a4_prune_toks, _, a4_saved, a4_m = run_tree_arm(
             base, stop_first=True, leaf_max_deep=40
         )

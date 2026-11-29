@@ -172,6 +172,8 @@ def main():
             f"{base_on}/v1/tree/search", "POST", make_depth2_early_cancel_payload(False)
         )
         assert st_full == 200, f"depth2 full failed: {st_full}"
+        http_json(f"{base_on}/v1/sessions", "DELETE")
+        time.sleep(0.05)
         st_prune, res_prune = http_json(
             f"{base_on}/v1/tree/search", "POST", make_depth2_early_cancel_payload(True)
         )

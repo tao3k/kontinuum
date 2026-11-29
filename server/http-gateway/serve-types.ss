@@ -13,6 +13,7 @@
         "./plan-repair.ss")
 
 (export (struct-out pinned-session)
+        (struct-out memo-entry)
         (struct-out gen-req)
         (struct-out server-state)
         env-int
@@ -82,6 +83,20 @@
    (phash      : :integer)
    (expire-ms  : :integer)
    (fact-epoch : :integer))
+  final: #t)
+
+;;; Bounded TTL immutable result memoization entry guarded by 6-axis MergeKey & fact-epoch.
+(defstruct memo-entry
+  ((pvec       :  :vector)
+   (plen       :  :fixnum)
+   (phash      :  :integer)
+   (max-tokens :  :fixnum)
+   (ban-substr :? :string)
+   (fact-epoch :  :fixnum)
+   (expire-ms  :  :integer)
+   (reason     :  :symbol)
+   (text       :  :string)
+   (n-gen      :  :fixnum))
   final: #t)
 
 ;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
@@ -168,8 +183,10 @@
    (prefill-chunk       :  :fixnum)
    (prefix-pack?        :  :boolean)
    (cross-tenant-dedup? :  :boolean)
+   (result-cache-ttl-ms :  :fixnum)
    (joint-cut-mode      :  :string)
    (session-seqs     :~ hash-table?)
+   (result-cache     :~ hash-table?)
    (facts            :  fact-store)
    ;; Pending request submission queue (HTTP threads -> scheduler thread):
    (tok-mutex        :- :mutex)
@@ -177,6 +194,7 @@
    (q-cv             :- :condvar)
    (pending-reqs     :- :list)
    (clear-sessions?  :  AtomicFxBox)
+   (sweep-needed?    :  AtomicFxBox)
    (req-seq          :  AtomicFxBox)
    ;; Atomic telemetry counters:
    (active-reqs      :  AtomicFxBox)
@@ -198,6 +216,7 @@
    (cross-tenant-hits       :  AtomicFxBox)
    (single-flight-defers    :  AtomicFxBox)
    (single-flight-coalesced :  AtomicFxBox)
+   (result-cache-hits       :  AtomicFxBox)
    (prefill-waves           :  AtomicFxBox)
    (prefill-tokens          :  AtomicFxBox)
    (prefill-us              :  AtomicFxBox)
