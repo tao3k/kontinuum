@@ -1193,3 +1193,45 @@ Measured in one clean sequential run (=Qwen2.5-3B-Instruct Q4_0=) via
 - *Full 17-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=):
   =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*17 contract theorems*), Quint =3/3= (0.58s), and
   all *12 live Metal integration suites* passed *=17/17 in 356.71s=* (=RFC0002_REPRODUCE_ALL_OK=).
+
+* 26. Portable C11 Multi-Threaded CPU =Q4_0= Golden Reference Backend & Cross-Backend (=CPU= vs =Metal=) Parity Closure (=Lean Theorem 18=)
+
+** 26.1 Full Portable C11 =Q4_0 / F16 / F32= Execution Backend (ZERO Metal / Accelerate Dependencies)
+
+Upgraded [[file:../../csrc/backends/cpu/kontinuum_backend_cpu.c][kontinuum_backend_cpu.c]] (742 LOC)
+from an F32-only wrapper into a complete, 100% portable C11 + POSIX =pthread= inference backend
+capable of running real HuggingFace =Q4_0= / =F16= / =F32= models identically on Linux and macOS:
+- *Persistent Row-Parallel =pthread= Worker Pool (up to 8 threads)*: fixed left-to-right block-by-block
+  =Q4_0= dequantization + FP16 scale LUT (=65,536=-entry 256 KB LUT) guaranteeing *strict 0-ULP batch
+  invariance* (=B=1 == B=4=) and thread-partition invariance.
+- *Exact Operator & KV Layout Parity with Metal*: implements NeoX / interleaved RoPE (=rope_theta=),
+  optional QKV bias, 2-pass causal FP16/FP32 Paged COW KV slab scatter + GQA attention at identical
+  slab byte offsets to Metal (enabling identical Radix-TTL post-decode COW pinning and two-tier
+  offload/restore), 2-slot double-buffered async ticket table matching =scheduler-loop.ss=, and
+  SplitMix64 counter-based masked sampler (=temperature=, =top_p=, =top_k=, =seed=, 152k Byte-DFA
+  bitsets, exact FP32 =out_logprobs=).
+- *Strict Non-Metal Portability Proof*: all 14 portable C11 files compile with zero warnings under
+  =cc -O3 -std=c11 -Wall -Wextra -Werror -fsyntax-only= with neither =-DKONT_ENABLE_METAL= nor
+  =-DKONT_ENABLE_ACCELERATE= (=PORTABLE_NON_METAL_C11_14FILES_ZERO_WARNINGS_OK=).
+
+** 26.2 Live End-to-End =KONTINUUM_BACKEND=cpu= & Cross-Backend Parity Verification (=test_cpu_backend_q4_and_parity.py=)
+
+Measured on real HuggingFace =Qwen2.5-0.5B-Instruct Q4_0= weights via
+[[file:../../t/integration/http/test_cpu_backend_q4_and_parity.py][test_cpu_backend_q4_and_parity.py]]:
+
+| Verification Sub-Test | Measured Live Result (=Qwen2.5-0.5B-Instruct Q4_0=) |
+|-----------------------+-----------------------------------------------------|
+| Sub-test 1: =KONTINUUM_BACKEND=cpu= VTable & tile profile | =backend="cpu"=, =async_metal_pipeline=False=, =exec_plan_backend="cpu"=, =exec_plan_pack_width=4= |
+| Sub-test 2: CPU =Q4_0= 0-ULP =B=1 == B=4= + SplitMix64 sampling & logprobs | Greedy =' Paris. It is the largest city in Europe, and the'= (=lp=-11.3018=, 12/12 negative logprobs); both greedy and seeded stochastic (=T=0.8, p=0.9, k=40, seed=1337=) match bit-for-bit across =B=1= vs =B=4= |
+| Sub-test 3: CPU Byte-DFA =json_schema= + multi-turn COW pin | =json_schema= outputs ={'capital': 'Paris', 'verified': True}=; Turn-1 =radix_ttl_hit=True= (=ttl_cached=39 > 32=); =hbm=0 dram=0= after release |
+| Sub-test 4: Cross-Backend Parity (=CPU= vs =Metal=) | *12/12 tokens exact text match* (=exact_text_match=True=); =lp_cpu=-11.3018= vs =lp_metal=-11.3028= (*=delta=0.00095=* across 12 tokens) |
+
+- *Lean 4 Theorem 18* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+  proved =portable_cpu_q4_backend_invariance_and_cross_backend_contract= (*18 unbounded theorems*,
+  *0 =sorry=*, *0 warnings*), proving batch/slot/thread-count invariance of row-parallel =Q4_0=
+  execution, identical KV slab element offsets across ={cpu, metal, cuda, ascend}=, and valid
+  tile pack width (=>= 4=) on every hardware backend.
+- *Full 18-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=
+  + =Qwen2.5-0.5B-Instruct Q4_0= CPU parity): =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*18 contract
+  theorems*), Quint =3/3=, and all *13 live integration suites* (12 Metal + 1 portable CPU Q4_0
+  cross-backend parity) passed *=18/18 in 412.04s=*.

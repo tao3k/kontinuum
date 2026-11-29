@@ -7,15 +7,18 @@ Executes the full Kontinuum RFC 0002 verification matrix sequentially with zero
 GPU contention and emits a machine-readable JSON + Markdown summary receipt:
 
   1. Formal Proofs: Lean 4 (`ContinuationKV`, `TreeCancelRadixRefinement`,
-     `MultiLevelTreeRefinement`, `ContinuationTreeContract` [15 theorems]) +
+     `MultiLevelTreeRefinement`, `ContinuationTreeContract` [18 theorems]) +
      Quint (`tree_cancel_radix_release.qnt`).
-  2. Live Metal Integration Matrix (10 suites): tree serving, Depth-2 search,
-     32-branch cross-tenant dedup, selective live fact invalidation, merge-key
-     adversarial negative controls, mixed R/W linear tool DAG, linearizable
-     HTTP 503 backpressure + tree admission reservation + Q4_0 0-ULP parity,
-     PLAS + Fast-Lane + SRPF HoL fairness, batch-invariant GPU sampling +
-     exact masked logprobs + stop sequences + logprob-guided tree search, and
-     two-tier HBM<->Host DRAM KV offload/restore + post-decode pin + SSE stop.
+  2. Live Multi-Backend Integration Matrix (13 suites): tree serving, Depth-2
+     search, 32-branch cross-tenant dedup, selective live fact invalidation,
+     merge-key adversarial negative controls, mixed R/W linear tool DAG,
+     linearizable HTTP 503 backpressure + tree admission reservation + Q4_0
+     0-ULP parity, PLAS + Fast-Lane + SRPF HoL fairness, batch-invariant GPU
+     sampling + exact masked logprobs + stop sequences + logprob-guided tree
+     search, two-tier HBM<->Host DRAM KV offload/restore + post-decode pin +
+     SSE stop, Byte-Level DFA `response_format` structured outputs, online
+     `kernel/tile-schedule` solver, and portable C11 CPU Q4_0 + CPU vs Metal
+     cross-backend parity.
   3. Optional Full Ablation Matrix (`--full`): factorized `C0..C5` + `D0..D2`
      + `P0` across Q4_0 / FP16 and long-context scaling (`512..3,072` tok).
 """
@@ -27,6 +30,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+try:
+    os.set_blocking(sys.stdout.fileno(), True)
+except Exception:
+    pass
 
 
 def run_step(name: str, cmd: list[str], cwd: Path, env: dict) -> dict:
@@ -59,7 +67,7 @@ def main() -> int:
         ("lean-continuation-kv", ["lean", "dev/proofs/lean/ContinuationKV.lean"]),
         ("lean-tree-cancel", ["lean", "dev/proofs/lean/TreeCancelRadixRefinement.lean"]),
         ("lean-multilevel", ["lean", "dev/proofs/lean/MultiLevelTreeRefinement.lean"]),
-        ("lean-tree-contract-17", ["lean", "dev/proofs/lean/ContinuationTreeContract.lean"]),
+        ("lean-tree-contract-18", ["lean", "dev/proofs/lean/ContinuationTreeContract.lean"]),
         (
             "quint-tree-cancel",
             [
@@ -74,6 +82,7 @@ def main() -> int:
         ("metal-kv-offload-sse", [sys.executable, "t/integration/http/test_kv_offload_and_multiturn_sse.py"]),
         ("metal-dfa-structured", [sys.executable, "t/integration/http/test_dfa_structured_outputs.py"]),
         ("metal-tile-solver", [sys.executable, "t/integration/http/test_tile_schedule_online_solver.py"]),
+        ("cpu-q4-cross-backend", [sys.executable, "t/integration/http/test_cpu_backend_q4_and_parity.py"]),
         ("metal-plas-hol-fairness", [sys.executable, "t/integration/http/test_plas_hol_fairness.py"]),
         ("metal-tree-serve", [sys.executable, "t/integration/http/test_tree_serve.py"]),
         ("metal-tree-search", [sys.executable, "t/integration/http/test_tree_search.py"]),

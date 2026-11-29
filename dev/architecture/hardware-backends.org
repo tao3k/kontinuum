@@ -23,7 +23,7 @@ Layer 2: Hardware-Agnostic Device Execution VTable ABI (`csrc/kontinuum_device.{
          Runtime selection via `KONTINUUM_BACKEND=auto|cuda|ascend|metal|cpu`
          Auto priority: CUDA (Linux) -> Ascend NPU (Linux) -> Metal (macOS) -> CPU (Any OS)
         │
-        ├── csrc/backends/cpu/kontinuum_backend_cpu.c       (Linux & macOS portable CPU)
+        ├── csrc/backends/cpu/kontinuum_backend_cpu.c       (Linux & macOS portable C11 pthread Q4_0/F16/F32 golden reference)
         ├── csrc/backends/cuda/kontinuum_backend_cuda.c     (Linux NVIDIA CUDA, `-DKONT_ENABLE_CUDA`)
         ├── csrc/backends/ascend/kontinuum_backend_ascend.c (Linux Huawei Ascend CANN/ACL, `-DKONT_ENABLE_ASCEND`)
         └── csrc/backends/metal/kontinuum_backend_metal.c   (macOS Apple Silicon Metal, `-DKONT_ENABLE_METAL`)
@@ -33,6 +33,7 @@ Layer 1: OS-Portable Core C11 Substrate (`csrc/kontinuum_*.c`)
          - `kontinuum_topology.c`   : macOS & Linux CPU/RAM/RSS probes
          - `kontinuum_arena.c`      : C11 atomic COW slab arena + Two-Tier HBM<->Host DRAM offload/restore
          - `kontinuum_scheduler.c`  : Radix-TTL prefix cache + PLAS
+         - `kontinuum_dfa.c`        : Portable Byte-Level DFA lazy 152k vocabulary bitset mask cache
          - `kontinuum_transformer.c`: Portable batch context (`kont_batch_ctx_t`) & F32 reference path
          - `kontinuum_safetensors.c`, `kontinuum_q4_loader.c`, `kontinuum_bpe_*.c`: Zero-copy model & BPE loaders
 #+end_example
