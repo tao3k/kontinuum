@@ -29,20 +29,21 @@
         (reason (cdr (assq 'reason info))))
     (and accepted? (not (memq reason '(cancelled timeout oom aborted))) #t)))
 
-(def (%score-node (info : :list) (idx : :fixnum) (parent-score : :fixnum))
-  => :fixnum
-  (let ((repairs (cdr (assq 'repairs info)))
-        (n-gen (cdr (assq 'n-gen info)))
-        (ok? (%accepted-ok? info)))
+(def (%score-node (info : :list) (idx : :fixnum) (parent-score : :real))
+  => :flonum
+  (let* ((repairs (cdr (assq 'repairs info)))
+         (avg-lp (let ((p (assq 'avg-logprob info))) (if p (cdr p) 0.0)))
+         (ok? (%accepted-ok? info)))
     (if ok?
-      (fx+ parent-score (fx- (fx+ 1000 n-gen) (fx* repairs 25)))
-      (fx- -10000 idx))))
+      (fl+ (exact->inexact parent-score)
+           (fl+ 1000.0 (fl- (exact->inexact avg-lp) (fl* (exact->inexact repairs) 0.5))))
+      (fl- -10000.0 (exact->inexact idx)))))
 
 (def (%insert-desc (item : :list) (sorted : :list) (score-fn : :procedure))
   => :list
   (if (null? sorted)
     (list item)
-    (if (fx> (score-fn item) (score-fn (car sorted)))
+    (if (> (score-fn item) (score-fn (car sorted)))
       (cons item sorted)
       (cons (car sorted) (%insert-desc item (cdr sorted) score-fn)))))
 
@@ -105,6 +106,7 @@
                      30000))
            (to-raw (json-get body "timeout_ms"))
            (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
+           (base-scfg (parse-sample-cfg body))
            (search-seq (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
            (search-id (string-append "tsearch-" (number->string (now-ms)) "-" (number->string search-seq)))
            (packed-waves-0 (atomic-fxbox-ref s.prefix-packed-waves (memory-order acquire)))
@@ -128,7 +130,7 @@
         ;; Frontier node representation: (list node-id prompt-str parent-sid score lineage-list)
         (let round-loop ((depth 0)
                          (rem-rounds rounds)
-                         (frontier (list (list "root" prefix-str #f 0 '()))))
+                         (frontier (list (list "root" prefix-str #f 0.0 '()))))
           (when (and (pair? rem-rounds) (pair? frontier))
             (let* ((rspec (car rem-rounds))
                    (next-rounds (cdr rem-rounds))
@@ -152,6 +154,9 @@
                      (else #f)))
                    (r-contract (and (hash-table? rspec)
                                     (parse-plan-contract (json-get rspec "plan_contract"))))
+                   (r-scfg (if (hash-table? rspec)
+                             (parse-sample-cfg rspec base-scfg)
+                             base-scfg))
                    ;; Step A: Pin each surviving frontier node into its own child COW session,
                    ;; inheriting ancestor slabs from `parent-sid` in O(1)!
                    (pinned-frontier
@@ -212,10 +217,20 @@
                                        (b-contract (or (and (hash-table? bspec)
                                                             (parse-plan-contract (json-get bspec "plan_contract")))
                                                        r-contract))
+                                       (b-scfg-raw (if (hash-table? bspec)
+                                                     (parse-sample-cfg bspec r-scfg)
+                                                     r-scfg))
+                                       (has-own-seed? (and (hash-table? bspec) (real? (json-get bspec "seed"))))
+                                       (b-scfg (if (and (fl> (sample-cfg-temperature b-scfg-raw) 0.0)
+                                                        (not has-own-seed?))
+                                                 (sample-cfg-with-seed
+                                                   b-scfg-raw
+                                                   (+ (sample-cfg-seed r-scfg) (* depth 100003) (* i 1009)))
+                                                 b-scfg-raw))
                                        (full-prompt (string-append fprompt suffix))
                                        (rid (string-append search-id "-d" (number->string depth) "-" node-id))
                                        (req (make-pending-gen-req s rid full-prompt mt #f
-                                                                  ban #f #f timeout-ms b-contract csid)))
+                                                                  ban #f #f timeout-ms b-contract csid b-scfg)))
                                   (lp-b (cdr bs) (fx+ i 1)
                                         (cons (list i node-id full-prompt csid fscore
                                                     (append flineage (list bid)) mt req)
@@ -283,6 +298,8 @@
                                       (ttl-hit? (cdr (assq 'ttl-hit? info)))
                                       (ttl-cached (cdr (assq 'ttl-cached info)))
                                       (repairs (cdr (assq 'repairs info)))
+                                      (sum-lp (let ((p (assq 'sum-logprob info))) (if p (cdr p) 0.0)))
+                                      (avg-lp (let ((p (assq 'avg-logprob info))) (if p (cdr p) 0.0)))
                                       (receipt (cdr (assq 'receipt-obj info)))
                                       (cancelled? (eq? reason 'cancelled))
                                       (saved (if cancelled? (fxmax 0 (fx- mt n-gen)) 0)))
@@ -305,6 +322,8 @@
                                                  ("tokens_saved" saved)
                                                  ("accepted" ok?)
                                                  ("score" score)
+                                                 ("sum_logprob" sum-lp)
+                                                 ("avg_logprob" avg-lp)
                                                  ("repairs" repairs)
                                                  ("radix_ttl_hit" ttl-hit?)
                                                  ("radix_ttl_cached_tokens" ttl-cached))))
@@ -378,10 +397,13 @@
               (fx- (atomic-fxbox-ref s.plan-repairs (memory-order acquire)) repairs-0))
              (winner-obj
               (and best-leaf
-                   (hash ("id" (list-ref best-leaf 1))
-                         ("lineage" (list-ref best-leaf 4))
-                         ("score" (list-ref best-leaf 6))
-                         ("text" (cdr (assq 'text (list-ref best-leaf 8))))))))
+                   (let* ((binfo (list-ref best-leaf 8))
+                          (b-avg (let ((p (assq 'avg-logprob binfo))) (if p (cdr p) 0.0))))
+                     (hash ("id" (list-ref best-leaf 1))
+                           ("lineage" (list-ref best-leaf 4))
+                           ("score" (list-ref best-leaf 6))
+                           ("avg_logprob" b-avg)
+                           ("text" (cdr (assq 'text binfo))))))))
         (hash ("id" search-id)
               ("object" "kontinuum.tree_search")
               ("model" s.model-name)

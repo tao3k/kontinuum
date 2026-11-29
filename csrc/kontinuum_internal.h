@@ -142,7 +142,12 @@ struct kont_batch_ctx {
     uint32_t             *positions;
     int32_t              *in_tokens;
     const kont_bitset_t **masks;
+    float                *temperatures;
+    float                *top_ps;
+    uint32_t             *top_ks;
+    uint64_t             *seeds;
     int32_t              *out_tokens;
+    float                *out_logprobs;
     float *X;
     float *XB;
     float *XB2;

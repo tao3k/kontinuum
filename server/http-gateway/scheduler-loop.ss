@@ -47,7 +47,10 @@
         (discard-sse-buf! s r)))
     (let* ((ordered (reverse r.gen-ids))
            (n-gen (length ordered))
-           (text (if r.stream? "" (decode-token-list s.tok ordered)))
+           (text (or r.stop-trimmed-text
+                     (if r.stream? "" (decode-token-list s.tok ordered))))
+           (tok-lps (reverse r.token-logprobs))
+           (avg-lp (if (fx> n-gen 0) (fl/ r.sum-logprob (exact->inexact n-gen)) 0.0))
            (t-rel0 (now-s)))
       (let ((receipt-obj
              (and r.contract
@@ -93,6 +96,9 @@
                        (ttl-cached . ,r.ttl-cached)
                        (accepted? . ,r.accepted?)
                        (repairs . ,r.repairs-used)
+                       (sum-logprob . ,r.sum-logprob)
+                       (avg-logprob . ,avg-lp)
+                       (token-logprobs . ,tok-lps)
                        (receipt-obj . ,receipt-obj))))
               (followers r.followers))
           (set! r.followers '())
@@ -110,7 +116,7 @@
               (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))))
             (req-push-event! r done-ev))
           ;; Store pure read-only completions into the bounded epoch-guarded result cache.
-          (result-cache-store! s r reason text n-gen)
+          (result-cache-store! s r reason text n-gen r.sum-logprob tok-lps)
           ;; Fan out the immutable completion result to all surviving coalesced followers.
           (for-each
             (lambda ((f :- gen-req))
@@ -579,9 +585,14 @@
                                    (set! active (remove-eq r active))
                                    (finish-req! s r 'length))
                                  (begin
-                                   (if bs
-                                     (c-kont-batch-push s.bctx r.seq pos in-tok bs)
-                                     (c-kont-batch-push-unmasked s.bctx r.seq pos in-tok))
+                                   (using (sc r.scfg :- sample-cfg)
+                                     (if bs
+                                       (c-kont-batch-push-sampled
+                                         s.bctx r.seq pos in-tok bs
+                                         sc.temperature sc.top-p sc.top-k sc.seed)
+                                       (c-kont-batch-push-unmasked-sampled
+                                         s.bctx r.seq pos in-tok
+                                         sc.temperature sc.top-p sc.top-k sc.seed)))
                                    (set! wave (cons (cons r first-step?) wave))))))
                            packed)
                          (let* ((ow (reverse wave))
@@ -664,6 +675,7 @@
                       (using (r (caar ws) :- gen-req)
                         (let* ((first-step? (cdar ws))
                                (nt (c-kont-batch-result-token s.bctx idx))
+                               (tok-lp (c-kont-batch-result-logprob s.bctx idx))
                                (contract r.contract))
                           (when first-step?
                             (set! r.prefill-pos r.plen)
@@ -708,9 +720,20 @@
                             (set! r.gen-ids (cons nt r.gen-ids))
                             (set! r.last-tok nt)
                             (set! r.decode-step (fx+ r.decode-step 1))
-                            (let ((hit-len? (fx>= r.decode-step r.max-tokens))
-                                  (piece (and (or r.stream? contract)
-                                              (c-kont-tok-decode-piece s.tok nt))))
+                            (set! r.sum-logprob (fl+ r.sum-logprob tok-lp))
+                            (when (sample-cfg-return-logprobs? r.scfg)
+                              (set! r.token-logprobs (cons tok-lp r.token-logprobs)))
+                            (let* ((hit-len? (fx>= r.decode-step r.max-tokens))
+                                   (stops (sample-cfg-stop-seqs r.scfg))
+                                   (stop-cut
+                                    (if (pair? stops)
+                                      (let* ((cur-txt (decode-token-list s.tok (reverse r.gen-ids)))
+                                             (cut (find-stop-seq-index cur-txt stops)))
+                                        (and cut (cons cut cur-txt)))
+                                      #f))
+                                   (piece (and (not stop-cut)
+                                               (or r.stream? contract)
+                                               (c-kont-tok-decode-piece s.tok nt))))
                               (when (and r.stream? piece)
                                 (if contract
                                   (set! r.sse-buf (cons piece r.sse-buf))
@@ -727,6 +750,10 @@
                                         (bind-req-fact-dep! s r qid)))
                                     (extract-quote-ids recent-txt))))
                               (cond
+                               (stop-cut
+                                (set! r.stop-trimmed-text (substring (cdr stop-cut) 0 (car stop-cut)))
+                                (set! active (remove-eq r active))
+                                (finish-req! s r 'stop))
                                ((and contract (or hit-len?
                                                   (and (fx>= r.decode-step 4)
                                                        piece
@@ -784,7 +811,8 @@
                            (tool-ttl-ms :? :fixnum)
                            (timeout-ms :? :real)
                            (contract :? plan-contract)
-                           (parent-session-id #f))
+                           (parent-session-id #f)
+                           (scfg default-sample-cfg))
   => gen-req
   (using (s st :- server-state)
     (let* ((pvec (encode-prompt-safe! s prompt-str))
@@ -800,6 +828,7 @@
         #f 0 0 0 '() #f 0 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
         '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
         (fact-store-epoch s.facts) '() #f 0.0
+        (or scfg default-sample-cfg) 0.0 '() #f
         (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f))))
 
 (def (wake-scheduler! (st : server-state))
@@ -816,7 +845,8 @@
        ((not ev)
         `((reason . aborted) (text . "") (plen . 0) (n-gen . 0)
           (ttl-hit? . #f) (ttl-cached . 0) (accepted? . #f)
-          (repairs . 0) (receipt-obj . #f)))
+          (repairs . 0) (sum-logprob . 0.0) (avg-logprob . 0.0)
+          (token-logprobs . ()) (receipt-obj . #f)))
        ((eq? (car ev) 'done)
         (cdr ev))
        (else (wait-done))))))
@@ -831,9 +861,10 @@
                             (tool-ttl-ms :? :fixnum)
                             (timeout-ms :? :real)
                             (contract :? plan-contract)
-                            (parent-session-id #f))
+                            (parent-session-id #f)
+                            (scfg default-sample-cfg))
   (let ((req (make-pending-gen-req st req-id prompt-str max-toks #f
                                    ban-substr session-id tool-ttl-ms timeout-ms contract
-                                   parent-session-id)))
+                                   parent-session-id scfg)))
     (enqueue-request! st req)
     (await-gen-req! req)))

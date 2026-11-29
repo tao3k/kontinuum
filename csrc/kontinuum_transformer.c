@@ -526,12 +526,19 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
     if (!bc) return NULL;
     bc->max_batch   = max_batch;
     bc->max_seq_len = max_seq_len;
-    bc->seqs        = (kont_seq_t **)calloc(max_batch, sizeof(kont_seq_t *));
-    bc->positions   = (uint32_t *)calloc(max_batch, sizeof(uint32_t));
-    bc->in_tokens   = (int32_t *)calloc(max_batch, sizeof(int32_t));
-    bc->masks       = (const kont_bitset_t **)calloc(max_batch, sizeof(const kont_bitset_t *));
-    bc->out_tokens  = (int32_t *)calloc(max_batch, sizeof(int32_t));
-    if (!bc->seqs || !bc->positions || !bc->in_tokens || !bc->masks || !bc->out_tokens) {
+    bc->seqs         = (kont_seq_t **)calloc(max_batch, sizeof(kont_seq_t *));
+    bc->positions    = (uint32_t *)calloc(max_batch, sizeof(uint32_t));
+    bc->in_tokens    = (int32_t *)calloc(max_batch, sizeof(int32_t));
+    bc->masks        = (const kont_bitset_t **)calloc(max_batch, sizeof(const kont_bitset_t *));
+    bc->temperatures = (float *)calloc(max_batch, sizeof(float));
+    bc->top_ps       = (float *)calloc(max_batch, sizeof(float));
+    bc->top_ks       = (uint32_t *)calloc(max_batch, sizeof(uint32_t));
+    bc->seeds        = (uint64_t *)calloc(max_batch, sizeof(uint64_t));
+    bc->out_tokens   = (int32_t *)calloc(max_batch, sizeof(int32_t));
+    bc->out_logprobs = (float *)calloc(max_batch, sizeof(float));
+    if (!bc->seqs || !bc->positions || !bc->in_tokens || !bc->masks ||
+        !bc->temperatures || !bc->top_ps || !bc->top_ks || !bc->seeds ||
+        !bc->out_tokens || !bc->out_logprobs) {
         kont_batch_ctx_destroy(bc);
         return NULL;
     }
@@ -559,7 +566,9 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
 void kont_batch_ctx_destroy(kont_batch_ctx_t *bc) {
     if (!bc) return;
     free(bc->seqs); free(bc->positions); free(bc->in_tokens);
-    free(bc->masks); free(bc->out_tokens);
+    free(bc->masks); free(bc->temperatures); free(bc->top_ps);
+    free(bc->top_ks); free(bc->seeds);
+    free(bc->out_tokens); free(bc->out_logprobs);
     free(bc->X); free(bc->XB); free(bc->XB2);
     free(bc->Q); free(bc->K);  free(bc->V);
     free(bc->HB); free(bc->HB2);
@@ -571,16 +580,27 @@ void kont_batch_reset(kont_batch_ctx_t *bc) {
     if (bc) bc->cur_batch = 0;
 }
 
-int32_t kont_batch_push(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos,
-                        int32_t token_id, const kont_bitset_t *mask) {
+int32_t kont_batch_push_sampled(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos,
+                                int32_t token_id, const kont_bitset_t *mask,
+                                float temperature, float top_p, uint32_t top_k, uint64_t seed) {
     if (!bc || !seq || bc->cur_batch >= bc->max_batch || pos >= bc->max_seq_len) return -1;
     uint32_t idx = bc->cur_batch++;
-    bc->seqs[idx]       = seq;
-    bc->positions[idx]  = pos;
-    bc->in_tokens[idx]  = token_id;
-    bc->masks[idx]      = mask;
-    bc->out_tokens[idx] = -1;
+    bc->seqs[idx]         = seq;
+    bc->positions[idx]    = pos;
+    bc->in_tokens[idx]    = token_id;
+    bc->masks[idx]        = mask;
+    bc->temperatures[idx] = (temperature > 0.0f) ? temperature : 0.0f;
+    bc->top_ps[idx]       = (top_p > 0.0f && top_p <= 1.0f) ? top_p : 1.0f;
+    bc->top_ks[idx]       = top_k;
+    bc->seeds[idx]        = seed;
+    bc->out_tokens[idx]   = -1;
+    bc->out_logprobs[idx] = 0.0f;
     return (int32_t)idx;
+}
+
+int32_t kont_batch_push(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos,
+                        int32_t token_id, const kont_bitset_t *mask) {
+    return kont_batch_push_sampled(bc, seq, pos, token_id, mask, 0.0f, 1.0f, 0u, 0ULL);
 }
 
 int32_t kont_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc, int32_t deterministic_gemm) {
@@ -658,6 +678,11 @@ int32_t kont_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc, int32_t det
 int32_t kont_batch_result_token(const kont_batch_ctx_t *bc, uint32_t idx) {
     if (!bc || idx >= bc->cur_batch) return -1;
     return bc->out_tokens[idx];
+}
+
+float kont_batch_result_logprob(const kont_batch_ctx_t *bc, uint32_t idx) {
+    if (!bc || idx >= bc->cur_batch) return 0.0f;
+    return bc->out_logprobs[idx];
 }
 
 uint32_t kont_batch_size(const kont_batch_ctx_t *bc) {

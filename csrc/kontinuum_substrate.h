@@ -194,10 +194,20 @@ int32_t           kont_batch_push(kont_batch_ctx_t *bctx,
                                   uint32_t pos,
                                   int32_t token_id,
                                   const kont_bitset_t *mask);
+int32_t           kont_batch_push_sampled(kont_batch_ctx_t *bctx,
+                                          kont_seq_t *seq,
+                                          uint32_t pos,
+                                          int32_t token_id,
+                                          const kont_bitset_t *mask,
+                                          float temperature,
+                                          float top_p,
+                                          uint32_t top_k,
+                                          uint64_t seed);
 int32_t           kont_batch_exec(const kont_model_t *model,
                                   kont_batch_ctx_t *bctx,
                                   int32_t deterministic_gemm);
 int32_t           kont_batch_result_token(const kont_batch_ctx_t *bctx, uint32_t idx);
+float             kont_batch_result_logprob(const kont_batch_ctx_t *bctx, uint32_t idx);
 uint32_t          kont_batch_size(const kont_batch_ctx_t *bctx);
 
 int32_t       kont_verify_cow_tree_decode(uint32_t n_layers,

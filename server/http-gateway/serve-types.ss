@@ -13,10 +13,16 @@
         "./plan-repair.ss")
 
 (export (struct-out pinned-session)
+        (struct-out sample-cfg)
         (struct-out memo-entry)
         (struct-out tree-budget)
         (struct-out gen-req)
         (struct-out server-state)
+        default-sample-cfg
+        parse-sample-cfg
+        sample-cfg-with-seed
+        sample-cfg-merge-key
+        find-stop-seq-index
         env-int
         remove-eq
         shared-prefix-len
@@ -92,18 +98,109 @@
    (fact-epoch : :integer))
   final: #t)
 
+;;; Immutable per-request GPU sampling & stop-sequence policy (Axis 5 of ContinuationMergeKey).
+(defstruct sample-cfg
+  ((temperature      : :flonum)
+   (top-p            : :flonum)
+   (top-k            : :fixnum)
+   (seed             : :integer)
+   (stop-seqs        : :list)
+   (return-logprobs? : :boolean))
+  final: #t)
+
+(def default-sample-cfg (make-sample-cfg 0.0 1.0 0 0 '() #f))
+
+(def (sample-cfg-with-seed (sc : sample-cfg) (new-seed : :integer))
+  => sample-cfg
+  (using (c sc :- sample-cfg)
+    (make-sample-cfg c.temperature c.top-p c.top-k new-seed c.stop-seqs c.return-logprobs?)))
+
+(def (sample-cfg-merge-key (sc : sample-cfg))
+  => :list
+  (using (c sc :- sample-cfg)
+    (list c.temperature c.top-p c.top-k c.seed c.stop-seqs)))
+
+(def (parse-sample-cfg obj (base : sample-cfg := default-sample-cfg))
+  => sample-cfg
+  (if (not (hash-table? obj))
+    base
+    (using (b base :- sample-cfg)
+      (let* ((t-raw (json-get obj "temperature"))
+             (temp (if (and (real? t-raw) (>= t-raw 0))
+                     (exact->inexact t-raw)
+                     b.temperature))
+             (tp-raw (json-get obj "top_p"))
+             (top-p (if (and (real? tp-raw) (> tp-raw 0) (<= tp-raw 1))
+                      (exact->inexact tp-raw)
+                      b.top-p))
+             (tk-raw (json-get obj "top_k"))
+             (top-k (if (and (real? tk-raw) (>= tk-raw 0))
+                      (inexact->exact (floor tk-raw))
+                      b.top-k))
+             (sd-raw (json-get obj "seed"))
+             (seed (if (and (real? sd-raw) (>= sd-raw 0))
+                     (inexact->exact (floor sd-raw))
+                     b.seed))
+             (st-raw (json-get obj "stop"))
+             (stops (cond
+                     ((and (string? st-raw) (fx> (string-length st-raw) 0))
+                      (list st-raw))
+                     ((list? st-raw)
+                      (let lp ((xs st-raw) (acc '()))
+                        (if (null? xs)
+                          (reverse acc)
+                          (let ((s (car xs)))
+                            (lp (cdr xs)
+                                (if (and (string? s) (fx> (string-length s) 0))
+                                  (cons s acc)
+                                  acc))))))
+                     (else b.stop-seqs)))
+             (lp-raw (json-get obj "logprobs"))
+             (ret-lp? (cond
+                       ((boolean? lp-raw) lp-raw)
+                       ((and (real? lp-raw) (> lp-raw 0)) #t)
+                       (else b.return-logprobs?))))
+        (make-sample-cfg temp top-p top-k seed stops ret-lp?)))))
+
+(def (%string-index-of (hay : :string) (needle : :string))
+  (let ((hl (string-length hay))
+        (nl (string-length needle)))
+    (if (or (fx= nl 0) (fx> nl hl))
+      #f
+      (let ((lim (fx- hl nl)))
+        (let outer ((i 0 :- :fixnum))
+          (if (fx> i lim)
+            #f
+            (let inner ((j 0 :- :fixnum))
+              (cond
+               ((fx= j nl) i)
+               ((char=? (string-ref hay (fx+ i j)) (string-ref needle j))
+                (inner (fx+ j 1)))
+               (else (outer (fx+ i 1)))))))))))
+
+(def (find-stop-seq-index (text : :string) (stop-seqs : :list))
+  (let lp ((xs stop-seqs) (best #f))
+    (if (null? xs)
+      best
+      (let ((idx (%string-index-of text (car xs))))
+        (lp (cdr xs)
+            (if (and idx (or (not best) (fx< idx best))) idx best))))))
+
 ;;; Bounded TTL immutable result memoization entry guarded by 6-axis MergeKey & fact-epoch.
 (defstruct memo-entry
-  ((pvec       :  :vector)
-   (plen       :  :fixnum)
-   (phash      :  :integer)
-   (max-tokens :  :fixnum)
-   (ban-substr :? :string)
-   (fact-epoch :  :fixnum)
-   (expire-ms  :  :integer)
-   (reason     :  :symbol)
-   (text       :  :string)
-   (n-gen      :  :fixnum))
+  ((pvec          :  :vector)
+   (plen          :  :fixnum)
+   (phash         :  :integer)
+   (max-tokens    :  :fixnum)
+   (ban-substr    :? :string)
+   (sample-key    :  :list)
+   (fact-epoch    :  :fixnum)
+   (expire-ms     :  :integer)
+   (reason        :  :symbol)
+   (text          :  :string)
+   (n-gen         :  :fixnum)
+   (sum-logprob   :  :flonum)
+   (token-logprobs : :list))
   final: #t)
 
 ;;; Linearizable tree-level admission reservation handle for 1-for-1 slot conversion.
@@ -167,10 +264,15 @@
    (fact-inv-payload :- :list)
    (fact-inv-count   :- :fixnum)
    ;; Continuation Execution Tree merge-contract epoch & single-flight followers:
-   (fact-epoch       :- :fixnum)
-   (followers        :- :list)
-   (leader-detached? :- :boolean)
-   (enqueued-at-s    :- :flonum)
+   (fact-epoch        :- :fixnum)
+   (followers         :- :list)
+   (leader-detached?  :- :boolean)
+   (enqueued-at-s     :- :flonum)
+   ;; GPU sampling config, exact masked logprobs & stop-sequence truncation (Phase J):
+   (scfg              :  sample-cfg)
+   (sum-logprob       :- :flonum)
+   (token-logprobs    :- :list)
+   (stop-trimmed-text :- :t)
    ;; Thread-safe event mailbox from scheduler -> HTTP handler thread:
    (ev-mutex         :- :mutex)
    (ev-cv            :- :condvar)

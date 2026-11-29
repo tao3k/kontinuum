@@ -121,6 +121,8 @@
                      (fx= o.max-tokens rr.max-tokens)
                      (fx= o.fact-epoch rr.fact-epoch)
                      (equal? o.ban-substr rr.ban-substr)
+                     (equal? (sample-cfg-merge-key o.scfg)
+                             (sample-cfg-merge-key rr.scfg))
                      (fx= (shared-prefix-len o.pvec rr.pvec) rr.plen))
               o
               (lp (cdr xs))))))
@@ -143,6 +145,9 @@
               (ttl-cached . 0)
               (accepted? . #f)
               (repairs . 0)
+              (sum-logprob . 0.0)
+              (avg-logprob . 0.0)
+              (token-logprobs . ())
               (receipt-obj . #f))))))
 
 ;;; Consumer-Tracked Abort Safety (`ContinuationTreeContract.consumer_tracked_abort_safety`):
@@ -180,8 +185,8 @@
 ;;; Tier 4 — Bounded TTL Immutable Result Memoization (Epoch-Guarded):
 ;;; Covers staggered arrivals of identical pure continuations across the same
 ;;; `fact-store-epoch`, eliminating redundant prefill+decode with 0 KV slabs.
-(def (%memo-bucket-key (phash : :integer) (max-toks : :fixnum) (ban :? :string))
-  (list phash max-toks (or ban "")))
+(def (%memo-bucket-key (phash : :integer) (max-toks : :fixnum) (ban :? :string) (skey : :list))
+  (list phash max-toks (or ban "") skey))
 
 (def (result-cache-sweep! (st : server-state) (now : :integer) (force-all? : :boolean))
   => :void
@@ -205,7 +210,8 @@
              (fx> s.result-cache-ttl-ms 0)
              (req-pure-mergeable? r))
       (let* ((cur-epoch (fact-store-epoch s.facts))
-             (key (%memo-bucket-key r.phash r.max-tokens r.ban-substr))
+             (skey (sample-cfg-merge-key r.scfg))
+             (key (%memo-bucket-key r.phash r.max-tokens r.ban-substr skey))
              (hit (hash-get s.result-cache key)))
         (if hit
           (using (me hit :- memo-entry)
@@ -215,6 +221,7 @@
                      (fx= me.plen r.plen)
                      (fx= me.max-tokens r.max-tokens)
                      (equal? me.ban-substr r.ban-substr)
+                     (equal? me.sample-key skey)
                      (fx= (shared-prefix-len me.pvec r.pvec) r.plen))
               me
               #f))
@@ -222,7 +229,8 @@
       #f)))
 
 (def (result-cache-store! (st : server-state) (req : gen-req) (reason : :symbol)
-                          (text : :string) (n-gen : :fixnum))
+                          (text : :string) (n-gen : :fixnum)
+                          (sum-lp : :flonum := 0.0) (tok-lps : :list := '()))
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
@@ -238,12 +246,13 @@
               (result-cache-sweep! s now #f)
               (when (fx>= (hash-length s.result-cache) %result-cache-max-entries)
                 (hash-clear! s.result-cache)))
-            (let ((key (%memo-bucket-key r.phash r.max-tokens r.ban-substr)))
+            (let* ((skey (sample-cfg-merge-key r.scfg))
+                   (key (%memo-bucket-key r.phash r.max-tokens r.ban-substr skey)))
               (hash-put! s.result-cache key
                          (make-memo-entry r.pvec r.plen r.phash r.max-tokens
-                                          r.ban-substr cur-epoch
+                                          r.ban-substr skey cur-epoch
                                           (+ now s.result-cache-ttl-ms)
-                                          reason text n-gen)))))))))
+                                          reason text n-gen sum-lp tok-lps)))))))))
 
 (def (finish-from-result-cache! (st : server-state) (req : gen-req) (me : memo-entry))
   => :void
@@ -252,14 +261,20 @@
           (entry me :- memo-entry))
     (atomic-fxbox-fetch-add! s.result-cache-hits 1 (memory-order relaxed))
     (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))
-    (req-push-event! r
-      (cons 'done
-            `((reason . ,entry.reason)
-              (text . ,entry.text)
-              (plen . ,r.plen)
-              (n-gen . ,entry.n-gen)
-              (ttl-hit? . #t)
-              (ttl-cached . ,r.plen)
-              (accepted? . #t)
-              (repairs . 0)
-              (receipt-obj . #f))))))
+    (let ((avg-lp (if (fx> entry.n-gen 0)
+                    (fl/ entry.sum-logprob (exact->inexact entry.n-gen))
+                    0.0)))
+      (req-push-event! r
+        (cons 'done
+              `((reason . ,entry.reason)
+                (text . ,entry.text)
+                (plen . ,r.plen)
+                (n-gen . ,entry.n-gen)
+                (ttl-hit? . #t)
+                (ttl-cached . ,r.plen)
+                (accepted? . #t)
+                (repairs . 0)
+                (sum-logprob . ,entry.sum-logprob)
+                (avg-logprob . ,avg-lp)
+                (token-logprobs . ,entry.token-logprobs)
+                (receipt-obj . #f)))))))

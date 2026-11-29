@@ -54,14 +54,15 @@
                         (tool-ttl-ms :? :fixnum)
                         (timeout-ms :? :real)
                         (contract :? plan-contract)
-                        (parent-session-id #f))
+                        (parent-session-id #f)
+                        (scfg default-sample-cfg))
   => :void
   (using (s st :- server-state)
     (if (queue-overloaded? s)
       (reject-queue-full! s resp)
       (let* ((req (make-pending-gen-req s req-id prompt-str max-toks stream?
                                         ban-substr session-id tool-ttl-ms timeout-ms contract
-                                        parent-session-id))
+                                        parent-session-id scfg))
              (plen (gen-req-plen req)))
         (if (not (try-enqueue-request! s req))
           (reject-queue-full! s resp)
@@ -104,14 +105,27 @@
                          (n-gen (cdr (assq 'n-gen info)))
                          (ttl-hit? (cdr (assq 'ttl-hit? info)))
                          (ttl-cached (cdr (assq 'ttl-cached info)))
+                         (sum-lp (let ((p (assq 'sum-logprob info))) (if p (cdr p) 0.0)))
+                         (avg-lp (let ((p (assq 'avg-logprob info))) (if p (cdr p) 0.0)))
+                         (tok-lps (let ((p (assq 'token-logprobs info))) (if p (cdr p) '())))
                          (receipt-obj (cdr (assq 'receipt-obj info)))
                          (kont-meta
-                          (let ((ht (hash ("radix_ttl_hit" ttl-hit?)
-                                          ("radix_ttl_cached_tokens" ttl-cached)
-                                          ("batch_invariant_0ulp" #t))))
-                            (when receipt-obj
-                              (hash-put! ht "plan_verification" receipt-obj))
-                            ht)))
+                          (using (sc scfg :- sample-cfg)
+                            (let ((ht (hash ("radix_ttl_hit" ttl-hit?)
+                                            ("radix_ttl_cached_tokens" ttl-cached)
+                                            ("batch_invariant_0ulp" #t)
+                                            ("sum_logprob" sum-lp)
+                                            ("avg_logprob" avg-lp)
+                                            ("sampling"
+                                             (hash ("temperature" sc.temperature)
+                                                   ("top_p" sc.top-p)
+                                                   ("top_k" sc.top-k)
+                                                   ("seed" sc.seed))))))
+                              (when sc.return-logprobs?
+                                (hash-put! ht "token_logprobs" tok-lps))
+                              (when receipt-obj
+                                (hash-put! ht "plan_verification" receipt-obj))
+                              ht))))
                     (write-completion-response! resp is-chat? req-id s.model-name
                                                 reason text plen n-gen kont-meta)))
                  (else (wait-done)))))))))))
@@ -338,6 +352,7 @@
                (to-raw (json-get obj "timeout_ms"))
                (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
                (contract (parse-plan-contract (json-get obj "plan_contract")))
+               (scfg (parse-sample-cfg obj))
                (custom-rid (json-get obj "request_id"))
                (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
                (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
@@ -345,7 +360,7 @@
                          (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
           (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                              ban-substr session-id tool-ttl-ms timeout-ms contract
-                             parent-session-id))))
+                             parent-session-id scfg))))
 
     (def (handle-tree-generate (req : Request) (resp : ResponseHandler))
       => :void

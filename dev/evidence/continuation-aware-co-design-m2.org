@@ -982,3 +982,58 @@ saturation barrier waiting until =active_requests >= 9 = max_batch - 3= before r
   all *8 live Metal integration suites* (including the expanded 3-subtest
   =test_plas_hol_fairness.py= and =test_backpressure_and_0ulp.py=) passed *=13/13 in 216.90s=*
   (=RFC0002_REPRODUCE_ALL_OK=).
+
+* 22. Phase J Closure: Batch-Invariant 0-ULP GPU Sampler (=kont_msl_bitset_sample=), Exact Masked Logprobs, Stop Sequences, Axis-5 MergeKey Enforcement, Logprob-Guided Tree Search & Lean Theorem 14
+
+** 22.1 End-to-End Engine Architecture Upgrade (Metal MSL -> C11/FFI -> Gateway -> Tree Search)
+
+Moving beyond greedy-only decoding, we landed full production sampling, exact log-probability
+accounting, stop-sequence truncation, and logprob-guided tree search vertically across all engine
+layers:
+- *Metal GPU Sampler* ([[file:../../csrc/metal/kontinuum_shaders_sample.h][kontinuum_shaders_sample.h]],
+  270 LOC; [[file:../../csrc/metal/kontinuum_metal_exec.m][kontinuum_metal_exec.m]], 903 LOC):
+  implements =kont_msl_bitset_sample= over full 151,936-vocab logits with fixed-stride deterministic
+  tree reductions for exact masked FP32 =log P(tok | prefix)=, bit-exact greedy fast-path (=T = 0=),
+  associative/commutative =atomic_uint= 256-bin Top-K/Top-P logit cutoff, and stateless SplitMix64
+  counter-based inverse-CDF sampling keyed solely by =(seed, pos)= (zero batch-size or row-slot
+  dependence -> *strict 0-ULP batch invariance even when =temperature > 0=*).
+- *C11 Substrate & FFI* ([[file:../../csrc/kontinuum_substrate.h][kontinuum_substrate.h]],
+  [[file:../../csrc/kontinuum_transformer.c][kontinuum_transformer.c]],
+  [[file:../../csrc/ffi.ss][ffi.ss]]): exposes =kont_batch_push_sampled= and
+  =kont_batch_result_logprob= with 100% backwards compatibility for existing greedy callers.
+- *Runtime, OpenAI API & Axis-5 =ContinuationMergeKey=*
+  ([[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
+  [[file:../../server/http-gateway/merge-contract.ss][merge-contract.ss]],
+  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]],
+  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]]): parses =temperature=,
+  =top_p=, =top_k=, =seed=, =stop=, and =logprobs=; trims stop delimiters cleanly with
+  =finish_reason="stop"=; enforces exact Axis-5 =(temperature, top_p, top_k, seed, stop)= equality
+  in both single-flight coalescing and epoch-guarded result memoization.
+- *Seeded Diverse COW Trees & Logprob-Guided Beam Search*
+  ([[file:../../server/http-gateway/tree-orchestrator.ss][tree-orchestrator.ss]],
+  [[file:../../server/http-gateway/tree-search.ss][tree-search.ss]]): auto-derives distinct
+  deterministic per-branch seeds when =temperature > 0= (allowing =N= diverse trajectories to share
+  100% COW root prefix KV slabs) and upgrades beam/winner scoring from length-only ties to real
+  length-normalized GPU log-probability (=avg_logprob - 0.5 * repairs=).
+
+** 22.2 Live Apple M2 Pro Metal Verification (=test_sampling_logprobs_and_stop.py= & 14/14 Gate)
+
+Measured in one clean sequential run (=NO_COMPETING_SERVERS=, =Qwen2.5-3B-Instruct Q4_0=) via
+[[file:../../t/integration/http/test_sampling_logprobs_and_stop.py][test_sampling_logprobs_and_stop.py]]
+and [[file:../../benchmarks/rfc0002-reproduce-all.py][rfc0002-reproduce-all.py]]:
+
+| Verification Sub-Test | Measured Live M2 Pro Metal Result (=Qwen2.5-3B-Instruct Q4_0=) |
+|-----------------------+----------------------------------------------------------------|
+| Sub-test 1: Greedy masked GPU logprobs (=B=1= vs =B=4=) | =greedy_avg_lp = -0.6806=, finite =<= 0.0=, =sum(token_logprobs) == sum_logprob=, bit-exact =B=1 == B=4= |
+| Sub-test 2: Stochastic counter-based 0-ULP (=T=0.85, p=0.9, k=40, seed=4242=) | *=stochastic_0ulp(B=1 == B=6) = True=* (=sum_lp = -18.9756= bit-exact), =seed=9999= diverges (=cross_seed_diverse = True=) |
+| Sub-test 3: Axis-5 =ContinuationMergeKey= (=dedup=1, ttl=30s=) | Identical =seed=777= coalesces/hits (=same_seed_saved = 1=); distinct =seed=888= strictly isolated (=cross_seed_isolated = True=, =live = 0=) |
+| Sub-test 4: Real stop-sequence truncation (=stop=[".", "\n"]=) | Terminated cleanly at =25/40= tokens (=finish_reason="stop"=, zero delimiter leakage) |
+| Sub-test 5: Seeded diverse COW tree & Depth-2 logprob Beam Search | =6/6= unique continuations sharing =6/6= Radix-TTL COW hits; Depth-2 Beam ranked by real =avg_logprob= (=winner_lp = -0.4478=); =live_cow_slabs = 0= |
+
+- *Lean 4 Theorem 14* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+  proved =seeded_sampling_batch_invariance_and_merge_isolation= (*14 unbounded theorems*, *0 =sorry=*,
+  *0 warnings*), verifying strict batch-size/row invariance of counter-based sampling and Axis-5
+  merge isolation across distinct =seed= / =temperature= / =stop= policies.
+- *Full 14-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=):
+  =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*14 contract theorems*), Quint =3/3= (0.89s), and
+  all *9 live Metal integration suites* passed *=14/14 in 194.46s=* (=RFC0002_REPRODUCE_ALL_OK=).

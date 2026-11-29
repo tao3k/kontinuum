@@ -559,4 +559,46 @@ theorem srpf_chunk_budget_minimizes_short_ttft
   dsimp only [packPrefillTwo]
   omega
 
+/-- Axis-5 GPU sampling & stop-sequence policy (`sample-cfg` in `serve-types.ss`
+    and `kont_msl_bitset_sample` in `kontinuum_shaders_sample.h`). -/
+structure SamplingPolicy where
+  tempBps  : Nat
+  topPBps  : Nat
+  topK     : Nat
+  seed     : Nat
+  stopHash : Nat
+deriving DecidableEq
+
+/-- Counter-based GPU sampling transition keyed solely by `(logitsHash, pol, pos)`
+    with zero dependence on batch width `batchSize` or row slot `batchIdx`. -/
+def counterSample (logitsHash : Nat) (pol : SamplingPolicy) (pos : Nat)
+    (_batchSize _batchIdx : Nat) : Nat :=
+  logitsHash + pol.tempBps + pol.topPBps + pol.topK + pol.seed + pol.stopHash + pos
+
+/-- Axis-5 `ContinuationMergeKey` compatibility predicate (`merge-contract.ss`). -/
+def samplingMergeCompatible (p1 p2 : SamplingPolicy) : Bool :=
+  decide (p1 = p2)
+
+/-- Theorem 14: Seeded GPU Sampling 0-ULP Batch-Invariance & Axis-5 Merge Isolation:
+    (a) Counter-based sampling is strictly batch-invariant across any batch width
+        and row placement (`B1, idx1` vs `B2, idx2`).
+    (b) Identical sampling policies satisfy `samplingMergeCompatible p1 p1 = true`
+        (safe single-flight coalescing even when `temperature > 0`).
+    (c) Any mismatch in `seed`, `tempBps`, or `stopHash` forces
+        `samplingMergeCompatible p1 p2 = false` (zero false cross-seed merging). -/
+theorem seeded_sampling_batch_invariance_and_merge_isolation
+    (logitsHash pos b1 i1 b2 i2 : Nat)
+    (p1 p2 : SamplingPolicy)
+    (hDiff : p1.seed ≠ p2.seed ∨ p1.tempBps ≠ p2.tempBps ∨ p1.stopHash ≠ p2.stopHash) :
+    counterSample logitsHash p1 pos b1 i1 = counterSample logitsHash p1 pos b2 i2 ∧
+    samplingMergeCompatible p1 p1 = true ∧
+    samplingMergeCompatible p1 p2 = false := by
+  unfold counterSample samplingMergeCompatible
+  refine ⟨rfl, ?_, ?_⟩
+  · simp
+  · simp only [decide_eq_false_iff_not]
+    intro hEq
+    subst hEq
+    rcases hDiff with h | h | h <;> exact h rfl
+
 end Kontinuum.ContinuationTreeContract

@@ -79,8 +79,11 @@
         c-kont-batch-reset
         c-kont-batch-push
         c-kont-batch-push-unmasked
+        c-kont-batch-push-sampled
+        c-kont-batch-push-unmasked-sampled
         c-kont-batch-exec
         c-kont-batch-result-token
+        c-kont-batch-result-logprob
         c-kont-batch-size
         c-kont-verify-cow-tree-decode
         c-kont-verify-partial-block-cow-isolation
@@ -208,8 +211,11 @@
   c-kont-batch-reset
   c-kont-batch-push
   c-kont-batch-push-unmasked
+  c-kont-batch-push-sampled
+  c-kont-batch-push-unmasked-sampled
   c-kont-batch-exec
   c-kont-batch-result-token
+  c-kont-batch-result-logprob
   c-kont-batch-size
   c-kont-verify-cow-tree-decode
   c-kont-verify-partial-block-cow-isolation
@@ -266,6 +272,7 @@
 (begin-foreign
   (c-declare "#include \"kontinuum_substrate.h\"")
   (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
+  (c-declare "static int32_t kont_batch_push_unmasked_sampled_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok, float temp, float top_p, uint32_t top_k, uint64_t seed) { return kont_batch_push_sampled(bc, seq, pos, tok, NULL, temp, top_p, top_k, seed); }")
   (c-declare "static char *kont_metal_device_name_shim(void) { return (char *)kont_metal_device_name(); }")
   (c-declare "static char *kont_tok_decode_piece_shim(const kont_tokenizer_t *t, int32_t id) { return (char *)kont_tok_decode_piece(t, id); }")
 
@@ -367,8 +374,11 @@
               c-kont-batch-reset
               c-kont-batch-push
               c-kont-batch-push-unmasked
+              c-kont-batch-push-sampled
+              c-kont-batch-push-unmasked-sampled
               c-kont-batch-exec
               c-kont-batch-result-token
+              c-kont-batch-result-logprob
               c-kont-batch-size
               c-kont-verify-cow-tree-decode
         c-kont-verify-partial-block-cow-isolation
@@ -512,8 +522,11 @@
   (define c-kont-batch-reset (c-lambda (kont_batch_ctx_t*) void "kont_batch_reset"))
   (define c-kont-batch-push (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 kont_bitset_t*) int32 "kont_batch_push"))
   (define c-kont-batch-push-unmasked (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32) int32 "kont_batch_push_unmasked_shim"))
+  (define c-kont-batch-push-sampled (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 kont_bitset_t* float32 float32 unsigned-int32 unsigned-int64) int32 "kont_batch_push_sampled"))
+  (define c-kont-batch-push-unmasked-sampled (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 float32 float32 unsigned-int32 unsigned-int64) int32 "kont_batch_push_unmasked_sampled_shim"))
   (define c-kont-batch-exec (c-lambda (kont_model_t* kont_batch_ctx_t* int32) int32 "kont_batch_exec"))
   (define c-kont-batch-result-token (c-lambda (kont_batch_ctx_t* unsigned-int32) int32 "kont_batch_result_token"))
+  (define c-kont-batch-result-logprob (c-lambda (kont_batch_ctx_t* unsigned-int32) float32 "kont_batch_result_logprob"))
   (define c-kont-batch-size (c-lambda (kont_batch_ctx_t*) unsigned-int32 "kont_batch_size"))
   (define c-kont-verify-cow-tree-decode (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_cow_tree_decode"))
   (define c-kont-verify-partial-block-cow-isolation (c-lambda () int32 "kont_verify_partial_block_cow_isolation"))

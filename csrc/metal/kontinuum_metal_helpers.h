@@ -13,7 +13,9 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "kontinuum_metal_internal.h"
+#include "kontinuum_shaders_sample.h"
 
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 #import <os/lock.h>
@@ -63,7 +65,31 @@ struct kont_metal_ctx {
     id<MTLBuffer>       buf_attn_split_O;
     id<MTLBuffer>       buf_attn_split_MS;
     id<MTLBuffer>       buf_logits;
+    id<MTLComputePipelineState> pso_bitset_sample;
 };
+
+static id<MTLComputePipelineState> compile_sample_pso(id<MTLDevice> dev) {
+    NSError *err = nil;
+    MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    opts.fastMathEnabled = NO;
+#pragma clang diagnostic pop
+    id<MTLLibrary> lib = [dev newLibraryWithSource:kKontinuumMslSampleSource options:opts error:&err];
+    if (!lib) {
+        fprintf(stderr, "kontinuum_metal: sampler MSL compile error: %s\n",
+                err ? [[err localizedDescription] UTF8String] : "unknown");
+        return nil;
+    }
+    id<MTLFunction> fn = [lib newFunctionWithName:@"kont_msl_bitset_sample"];
+    if (!fn) return nil;
+    id<MTLComputePipelineState> pso = [dev newComputePipelineStateWithFunction:fn error:&err];
+    if (!pso) {
+        fprintf(stderr, "kontinuum_metal: sampler PSO error: %s\n",
+                err ? [[err localizedDescription] UTF8String] : "unknown");
+    }
+    return pso;
+}
 
 static id<MTLBuffer> wrap_or_upload_bytes(id<MTLDevice> dev, const void *src, size_t nbytes) {
     size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);

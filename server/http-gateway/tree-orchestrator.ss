@@ -28,13 +28,13 @@
     (and accepted? (not (memq reason '(cancelled timeout oom aborted))) #t)))
 
 (def (%score-branch-result (info : :list) (idx : :fixnum))
-  => :fixnum
-  (let ((repairs (cdr (assq 'repairs info)))
-        (n-gen (cdr (assq 'n-gen info)))
-        (ok? (%branch-accepted-ok? info)))
+  => :flonum
+  (let* ((repairs (cdr (assq 'repairs info)))
+         (avg-lp (let ((p (assq 'avg-logprob info))) (if p (cdr p) 0.0)))
+         (ok? (%branch-accepted-ok? info)))
     (if ok?
-      (fx- (fx+ 1000 n-gen) (fx* repairs 25))
-      (fx- -1000 idx))))
+      (fl+ 1000.0 (fl- (exact->inexact avg-lp) (fl* (exact->inexact repairs) 0.5)))
+      (fl- -1000.0 (exact->inexact idx)))))
 
 (def (%cancel-sibling-reqs! (st : server-state) (reqs-vec : :vector) (winner-idx : :fixnum))
   => :void
@@ -80,6 +80,7 @@
            (to-raw (json-get body "timeout_ms"))
            (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
            (shared-contract (parse-plan-contract (json-get body "plan_contract")))
+           (base-scfg (parse-sample-cfg body))
            (tree-seq (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
            (tree-id (string-append "tree-" (number->string (now-ms)) "-" (number->string tree-seq)))
            (auto-sid? (not user-sid))
@@ -120,12 +121,21 @@
                            (b-contract (or (and (hash-table? spec)
                                                 (parse-plan-contract (json-get spec "plan_contract")))
                                            shared-contract))
+                           (b-scfg-raw (if (hash-table? spec)
+                                         (parse-sample-cfg spec base-scfg)
+                                         base-scfg))
+                           (has-own-seed? (and (hash-table? spec) (real? (json-get spec "seed"))))
+                           (b-scfg (if (and (fl> (sample-cfg-temperature b-scfg-raw) 0.0)
+                                            (not has-own-seed?))
+                                     (sample-cfg-with-seed b-scfg-raw
+                                                           (+ (sample-cfg-seed base-scfg) (* i 1009)))
+                                     b-scfg-raw))
                            (full-prompt (string-append prefix-str suffix))
                            (rid (string-append tree-id "-" bid))
                            (req (make-pending-gen-req s rid full-prompt mt #f
-                                                      ban #f #f timeout-ms b-contract sid)))
+                                                      ban #f #f timeout-ms b-contract sid b-scfg)))
                       (vector-set! reqs-vec i req)
-                      (lp (cdr xs) (fx+ i 1) (cons (list i bid mt req) acc))))))
+                      (lp (cdr xs) (fx+ i 1) (cons (list i bid mt req (sample-cfg-seed b-scfg)) acc))))))
                ;; Enqueue all branches together so the scheduler coalesces them into
                ;; contiguous prefix-lineage FlashGQA waves, then await concurrently
                ;; inside `:std/sync/nursery` (`parallel-map`).
@@ -137,6 +147,7 @@
                            (bid (cadr entry))
                            (mt (caddr entry))
                            (req (cadddr entry))
+                           (b-seed (car (cddddr entry)))
                            (info (await-gen-req! req))
                            (ok? (%branch-accepted-ok? info)))
                       (when (and target-accepts ok?)
@@ -148,7 +159,7 @@
                                             cancel-triggered 0 1 (memory-order acquire-release))
                                           0))
                             (%cancel-sibling-reqs! s reqs-vec idx))))
-                      (list idx bid mt (%score-branch-result info idx) info)))
+                      (list idx bid mt (%score-branch-result info idx) info b-seed)))
                   branch-entries)))
           ;; Deterministically release temporary tree COW session if auto-created
           (when auto-sid?
@@ -175,7 +186,8 @@
                                 (bid (cadr row))
                                 (mt (caddr row))
                                 (score (cadddr row))
-                                (info (car (cddddr row)))
+                                (info (list-ref row 4))
+                                (b-seed (list-ref row 5))
                                 (reason (cdr (assq 'reason info)))
                                 (text (cdr (assq 'text info)))
                                 (plen (cdr (assq 'plen info)))
@@ -183,6 +195,8 @@
                                 (ttl-hit? (cdr (assq 'ttl-hit? info)))
                                 (ttl-cached (cdr (assq 'ttl-cached info)))
                                 (repairs (cdr (assq 'repairs info)))
+                                (sum-lp (let ((p (assq 'sum-logprob info))) (if p (cdr p) 0.0)))
+                                (avg-lp (let ((p (assq 'avg-logprob info))) (if p (cdr p) 0.0)))
                                 (receipt (cdr (assq 'receipt-obj info)))
                                 (ok? (%branch-accepted-ok? info))
                                 (cancelled? (eq? reason 'cancelled))
@@ -194,7 +208,7 @@
                              (set! tokens-saved-total (fx+ tokens-saved-total saved)))
                            (when ok?
                              (set! accepted-cnt (fx+ accepted-cnt 1))
-                             (when (or (not best) (fx> score (cadddr best)))
+                             (when (or (not best) (> score (cadddr best)))
                                (set! best row)))
                            (unless ok?
                              (set! pruned-cnt (fx+ pruned-cnt 1)))
@@ -211,6 +225,9 @@
                                            ("tokens_saved" saved)
                                            ("accepted" ok?)
                                            ("score" score)
+                                           ("sum_logprob" sum-lp)
+                                           ("avg_logprob" avg-lp)
+                                           ("seed" b-seed)
                                            ("repairs" repairs)
                                            ("radix_ttl_hit" ttl-hit?)
                                            ("radix_ttl_cached_tokens" ttl-cached))))
@@ -230,10 +247,13 @@
                   (fx> (atomic-fxbox-ref cancel-triggered (memory-order acquire)) 0))
                  (winner-obj
                   (and best
-                       (hash ("index" (car best))
-                             ("id" (cadr best))
-                             ("score" (cadddr best))
-                             ("text" (cdr (assq 'text (car (cddddr best)))))))))
+                       (let* ((binfo (list-ref best 4))
+                              (b-avg (let ((p (assq 'avg-logprob binfo))) (if p (cdr p) 0.0))))
+                         (hash ("index" (car best))
+                               ("id" (cadr best))
+                               ("score" (cadddr best))
+                               ("avg_logprob" b-avg)
+                               ("text" (cdr (assq 'text binfo))))))))
             (hash ("id" tree-id)
                   ("object" "kontinuum.tree_completion")
                   ("model" s.model-name)

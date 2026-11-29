@@ -75,6 +75,13 @@ typedef struct {
     float    rope_theta;
 } host_rope_params_t;
 typedef struct { uint32_t B; uint32_t V; uint32_t n_words; } host_argmax_params_t;
+typedef struct {
+    float    temperature;
+    float    top_p;
+    uint32_t top_k;
+    uint32_t pos;
+    uint64_t seed;
+} host_sample_row_t;
 typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t K; uint32_t max_cands; uint32_t _pad; } host_sparse_lm_params_t;
 
 #define KONT_SPARSE_LM_MAX_CANDS 2048u
@@ -119,6 +126,8 @@ typedef struct {
     id<MTLBuffer>        buf_has_mask;
     id<MTLBuffer>        buf_mask_words;
     id<MTLBuffer>        buf_out_tokens;
+    id<MTLBuffer>        buf_out_logprobs;
+    id<MTLBuffer>        buf_sample_rows;
     id<MTLBuffer>        buf_sparse_ids;
     id<MTLBuffer>        buf_sparse_counts;
     uint32_t             mask_cap;
@@ -128,6 +137,7 @@ typedef struct {
     uint32_t             pinned_count;
     int32_t              batch_len;
     int32_t              compute_logits;
+    int32_t              used_sparse_lm;
     int32_t              in_flight;
     int32_t              retiring;
 } kont_metal_cmd_slot_t;

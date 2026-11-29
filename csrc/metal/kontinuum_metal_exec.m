@@ -79,6 +79,8 @@ kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *are
         if (!mc->slab_buf) { free(mc); return NULL; }
         mc->zero_copy_arena = 1;
         mc->dummy_bias = [rt->device newBufferWithLength:16 options:MTLResourceStorageModeShared];
+        mc->pso_bitset_sample = compile_sample_pso(rt->device);
+        if (!mc->pso_bitset_sample) { kont_metal_ctx_destroy(mc); return NULL; }
 
         mc->rms_final = upload_f32(rt->device, m->rms_final, m->hidden_dim);
         if (m->weight_dtype == 2u) {
@@ -153,10 +155,13 @@ kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *are
             sl->buf_page_table    = [rt->device newBufferWithLength:(size_t)B * mc->max_blocks_per_seq * sizeof(int32_t) options:MTLResourceStorageModeShared];
             sl->buf_has_mask      = [rt->device newBufferWithLength:(size_t)B * sizeof(uint32_t) options:MTLResourceStorageModeShared];
             sl->buf_out_tokens    = [rt->device newBufferWithLength:(size_t)B * sizeof(int32_t) options:MTLResourceStorageModeShared];
+            sl->buf_out_logprobs  = [rt->device newBufferWithLength:(size_t)B * sizeof(float) options:MTLResourceStorageModeShared];
+            sl->buf_sample_rows   = [rt->device newBufferWithLength:(size_t)B * sizeof(host_sample_row_t) options:MTLResourceStorageModeShared];
             sl->buf_sparse_counts = [rt->device newBufferWithLength:(size_t)B * sizeof(uint32_t) options:MTLResourceStorageModeShared];
             sl->pinned_seqs       = (kont_seq_t **)calloc(B, sizeof(kont_seq_t *));
             if (!sl->buf_in_tokens || !sl->buf_positions || !sl->buf_page_table ||
-                !sl->buf_has_mask || !sl->buf_out_tokens || !sl->buf_sparse_counts ||
+                !sl->buf_has_mask || !sl->buf_out_tokens || !sl->buf_out_logprobs ||
+                !sl->buf_sample_rows || !sl->buf_sparse_counts ||
                 !sl->pinned_seqs ||
                 !ensure_slot_mask_capacity(rt->device, mc, sl, init_decode_cap)) {
                 kont_metal_ctx_destroy(mc);
@@ -216,6 +221,7 @@ void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) {
             kont_metal_cmd_slot_t *sl = &mc->slots[s];
             sl->buf_in_tokens = nil; sl->buf_positions = nil; sl->buf_page_table = nil;
             sl->buf_has_mask = nil; sl->buf_mask_words = nil; sl->buf_out_tokens = nil;
+            sl->buf_out_logprobs = nil; sl->buf_sample_rows = nil;
             sl->buf_sparse_ids = nil; sl->buf_sparse_counts = nil;
             sl->cb = nil;
             sl->fence = nil;
@@ -226,6 +232,7 @@ void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) {
         mc->buf_Q = nil; mc->buf_K = nil; mc->buf_V = nil;
         mc->buf_HB = nil; mc->buf_HB2 = nil; mc->buf_A_f16 = nil;
         mc->buf_attn_split_O = nil; mc->buf_attn_split_MS = nil; mc->buf_logits = nil;
+        mc->pso_bitset_sample = nil;
         free(mc);
     }
 }
@@ -527,15 +534,31 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
             }
         }
 
-        const int use_sparse_lm = compute_logits ? try_prepare_sparse_lm_head(mc, bc, slot, B, V) : 0;
+        int any_stochastic = 0;
+        for (uint32_t b = 0; b < B; ++b) {
+            if (bc->temperatures && bc->temperatures[b] > 0.0f) {
+                any_stochastic = 1;
+                break;
+            }
+        }
+        const int use_sparse_lm = (compute_logits && !any_stochastic)
+                                  ? try_prepare_sparse_lm_head(mc, bc, slot, B, V)
+                                  : 0;
 
-        /* Pass 2: populate per-slot Metal input metadata, page tables, and vocab masks. */
+        host_sample_row_t *sample_rows = (host_sample_row_t *)slot->buf_sample_rows.contents;
+
+        /* Pass 2: populate per-slot Metal input metadata, page tables, sampling params, and vocab masks. */
         for (uint32_t b = 0; b < B; ++b) {
             kont_seq_t *seq = bc->seqs[b];
             uint32_t pos = bc->positions[b];
             uint32_t blk_idx = pos / m->tokens_per_block;
             in_toks[b]   = bc->in_tokens[b];
             positions[b] = pos;
+            sample_rows[b].temperature = bc->temperatures ? bc->temperatures[b] : 0.0f;
+            sample_rows[b].top_p       = bc->top_ps ? bc->top_ps[b] : 1.0f;
+            sample_rows[b].top_k       = bc->top_ks ? bc->top_ks[b] : 0u;
+            sample_rows[b].pos         = pos;
+            sample_rows[b].seed        = bc->seeds ? bc->seeds[b] : 0ULL;
             memcpy(page_table + (size_t)b * mc->max_blocks_per_seq,
                    seq->block_ids,
                    (size_t)(blk_idx + 1u) * sizeof(int32_t));
@@ -744,12 +767,14 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
 
                 host_argmax_params_t ap = {B, V, mc->mask_n_words};
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-                [enc setComputePipelineState:rt->pso_bitset_argmax];
-                [enc setBuffer:mc->buf_logits       offset:0 atIndex:0];
-                [enc setBuffer:slot->buf_mask_words offset:0 atIndex:1];
-                [enc setBuffer:slot->buf_has_mask   offset:0 atIndex:2];
-                [enc setBuffer:slot->buf_out_tokens offset:0 atIndex:3];
-                [enc setBytes:&ap length:sizeof(ap) atIndex:4];
+                [enc setComputePipelineState:mc->pso_bitset_sample];
+                [enc setBuffer:mc->buf_logits         offset:0 atIndex:0];
+                [enc setBuffer:slot->buf_mask_words   offset:0 atIndex:1];
+                [enc setBuffer:slot->buf_has_mask     offset:0 atIndex:2];
+                [enc setBuffer:slot->buf_sample_rows  offset:0 atIndex:3];
+                [enc setBuffer:slot->buf_out_tokens   offset:0 atIndex:4];
+                [enc setBuffer:slot->buf_out_logprobs offset:0 atIndex:5];
+                [enc setBytes:&ap length:sizeof(ap) atIndex:6];
                 [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             }
         }
@@ -760,6 +785,7 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
         mc->submitted_epoch = ticket.submit_epoch;
         slot->batch_len = (int32_t)B;
         slot->compute_logits = compute_logits;
+        slot->used_sparse_lm = use_sparse_lm;
         slot->in_flight = 1;
 
         [cb addCompletedHandler:^(id<MTLCommandBuffer> _) {
@@ -834,8 +860,16 @@ int32_t kont_metal_batch_await_ticket(kont_metal_ctx_t *mc, kont_metal_ticket_t 
         if (bc && ran > 0) {
             if (slot->compute_logits) {
                 memcpy(bc->out_tokens, slot->buf_out_tokens.contents, (size_t)ran * sizeof(int32_t));
+                if (bc->out_logprobs) {
+                    if (!slot->used_sparse_lm) {
+                        memcpy(bc->out_logprobs, slot->buf_out_logprobs.contents, (size_t)ran * sizeof(float));
+                    } else {
+                        memset(bc->out_logprobs, 0, (size_t)ran * sizeof(float));
+                    }
+                }
             } else {
                 memset(bc->out_tokens, 0, (size_t)ran * sizeof(int32_t));
+                if (bc->out_logprobs) memset(bc->out_logprobs, 0, (size_t)ran * sizeof(float));
             }
         }
         /* Deferred COW KV slab reclamation (`invZeroLeakAfterFenceDrain`). */
