@@ -357,12 +357,18 @@
             (check (c-kont-verify-lineage-gqa-0ulp 64 b 1024 48) => 1)
             (check (c-kont-verify-lineage-gqa-0ulp 128 b 1024 48) => 1))
           '(2 5 10 16 32 48 128))
+        ;; Phase L regression (>4K / >256 shared blocks sandwiched private-suffix 0-ULP check!):
+        (check (c-kont-verify-lineage-gqa-0ulp 64 8 4224 64) => 1)
+        (check (c-kont-verify-lineage-gqa-0ulp 128 8 4224 64) => 1)
         ;; Phase H2 / Quint Spec #12 & Lean Thms 43-44: Lineage Trajectory Pool isolation + poison 0-ULP!
         (check (c-kont-verify-lineage-pool-isolation-and-0ulp "metal") => 1)
         ;; Phase J2 / Quint Spec #14 & Lean Thm 49: Selective Final-Token Logits coalesced prefill 0-ULP!
         (check (c-kont-verify-selective-logits-0ulp "metal") => 1)
         ;; Phase K2 / Quint Spec #15 & Lean Thm 51: Dual-Slot buf_logits[2] overlapped async 0-ULP!
-        (check (c-kont-verify-dual-slot-logits-overlap-0ulp "metal") => 1))
+        (check (c-kont-verify-dual-slot-logits-overlap-0ulp "metal") => 1)
+        ;; Phase L1+L2 / Quint Spec #16 & Lean Thm 56: Adaptive chunk 0-ULP + zero-byte lazy CPU scratch!
+        (check (c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch "metal") => 1))
       (check (c-kont-verify-lineage-pool-isolation-and-0ulp "cpu") => 1)
       (check (c-kont-verify-selective-logits-0ulp "cpu") => 1)
-      (check (c-kont-verify-dual-slot-logits-overlap-0ulp "cpu") => 1))))
+      (check (c-kont-verify-dual-slot-logits-overlap-0ulp "cpu") => 1)
+      (check (c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch "cpu") => 1))))

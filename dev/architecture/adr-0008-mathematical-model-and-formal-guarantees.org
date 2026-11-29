@@ -929,3 +929,37 @@ FNV-64 chain parity against the uncached `w=0` reference.
   - *Pure-Scheme Convergence*: Phase K replaces Python HTTP eval scripts with
     zero-dependency Gerbil Scheme (=benchmarks/phase-k-eval.ss= +
     =t/integration/http/sealed-openai-e2e-test.ss=) over the sealed 5-route API.
+
+* Phase L: ITL-Bounded Adaptive Prefill Chunking (L1), Lazy CPU Scratch (L2), Server Slimming (L3) & >4K Lineage-GQA Closure
+
+Backed by *Quint Spec #16* (=dev/proofs/quint/adaptive-prefill-chunking/=, 7
+mutants, 2,000 traces 0 violations) and *Lean 4 Theorems 54--56*
+(=dev/proofs/lean/AdaptivePrefillChunking.lean=).
+
+- *L0 Silicon Roofline Probe* (`chunk in {32, 64, 128, 256, 512}`, `L in
+  {1K, 3.2K, 6.4K}`, 30/30 0-ULP): establishes `C_max = 256` as Apple M2 Pro's
+  exact throughput knee (`0.5B` 6.4K: `64 -> 256` `3,855 -> 2,976 ms` `1.30x`,
+  `512` adds only `+1.3%`; `3B` 6.4K: `64 -> 256` `18,695 -> 16,701 ms` `1.12x`,
+  `512` `0.0%` while doubling chunk duration to `1,285 ms`).
+- *L2 Lazy CPU Scratch* (=csrc/core/model.c=, =cpu_backend.c=): defers `X..att`
+  and `logits` host allocation to `kont_batch_ctx_ensure_cpu_scratch` on first
+  CPU execution — `0` bytes allocated on Metal (`+0.4..0.6 MB` RSS delta when
+  widening `gpu_batch` `64->256` vs `+311 MB` eager; CPU+Metal 0-ULP verified).
+- *L1 Hardware-Calibrated ITL-Bounded Adaptive Chunking* (=mode-selector.ss=,
+  =prefill-coalescer.ss=): probes `T_pf(32..256)` at startup, sets
+  $B_{\text{ITL}} = \text{clamp}(6.5 \cdot T_1, 55, 220)\text{ ms}$, widens to
+  `C_max=256` when $R_{\text{dec}} = 0$, and clamps to $\max\{C : T_{\text{pf}}(C, \bar{L}) \le B_{\text{ITL}}\}$
+  when $R_{\text{dec}} > 0$ (and `0.60 * B_itl` under urgent SLA).
+- *>4K Lineage-GQA Fix & L3 Slimming*: real 6.5K 0-ULP logits oracle caught &
+  fixed a latent `lim > 256` (>4K) LCP truncation in =metal_lineage_gqa.m=
+  (exact all-row min LCP + `4,224t` sandwiched regression); =server/metrics-routes.ss=
+  slims =bin/kontinuum-serve.ss= to `864` lines.
+
+| Model (`itl`, load `4.5->3.9`) | Arm (`rss0`) | 3.3K×4 (ms) | 6.5K×4 (ms, `0-ULP`) | 4×SSE + 6.4K ITL `p50 / p95 / MAX` (ms) | Storm (ms, `leak`) |
+|--------------------------------+--------------+-------------+----------------------+-----------------------------------------+--------------------|
+| =0.5B-F16= (`55ms`) | `Fixed-64` (`1,805.7M`) | 2,195.7 | 4,277.9 (`4/4`) | 41.5 / 46.2 / 47.0 | 4,113.4 (`0`) |
+| =0.5B-F16= (`55ms`) | `Fixed-256` (`1,806.1M`) | 1,740.2 | 3,402.4 (`4/4`) | 83.5 / 154.3 / 158.4 | 3,095.0 (`0`) |
+| =0.5B-F16= (`55ms`) | *Adaptive* (`1,806.3M`) | *1,768.5* | *3,442.4* (`4/4`, *1.24x*) | *66.4 / 82.5 / 84.9* (*1.87x* lower MAX) | *3,459.3* (`0`) |
+| =3B-Q4_0= (`190ms`) | `Fixed-64` (`4,057.2M`) | 9,894.5 | 20,438.5 (`4/4`) | 192.4 / 214.0 / 215.0 | 19,573.3 (`0`) |
+| =3B-Q4_0= (`190ms`) | `Fixed-256` (`4,057.5M`) | 9,074.2 | 18,375.6 (`4/4`) | 501.8 / 824.3 / 853.1 | 16,794.6 (`0`) |
+| =3B-Q4_0= (`190ms`) | *Adaptive* (`4,057.6M`) | *9,098.5* | *18,528.6* (`4/4`, *1.10x*) | *193.1 / 215.8 / 216.7* (*3.94x* lower MAX) | *18,567.8* (`0`) |

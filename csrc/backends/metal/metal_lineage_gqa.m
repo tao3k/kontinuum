@@ -35,7 +35,6 @@ static int cmp_rows_by_lineage(const kont_batch_ctx_t *bc, uint32_t a, uint32_t 
     uint32_t fa = row_full_blocks(bc, a, tpb);
     uint32_t fb = row_full_blocks(bc, b, tpb);
     uint32_t lim = (fa < fb) ? fa : fb;
-    if (lim > 256u) lim = 256u;
     const int32_t *ba = bc->seqs[a]->block_ids;
     const int32_t *bb = bc->seqs[b]->block_ids;
     for (uint32_t k = 0u; k < lim; ++k) {
@@ -106,9 +105,16 @@ int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc,
             for (uint32_t k = 0u; k < tg_rows; ++k) {
                 out_lineage_rows[base + k] = (k < cnt) ? sorted[pos + k] : 0xFFFFFFFFu;
             }
-            uint32_t sh = (cnt >= 2u)
-                ? lcp_phys_blocks(bc, sorted[pos], sorted[pos + cnt - 1u], tpb)
-                : 0u;
+            uint32_t sh = 0u;
+            if (cnt >= 2u) {
+                /* Exact all-pairs minimum LCP within the threadgroup (prevents sandwiched
+                 * private-suffix aliasing at arbitrary >4K/8K sequence lengths!). */
+                sh = lcp_phys_blocks(bc, sorted[pos], sorted[pos + 1u], tpb);
+                for (uint32_t k = 2u; k < cnt && sh > 0u; ++k) {
+                    uint32_t lcp = lcp_phys_blocks(bc, sorted[pos], sorted[pos + k], tpb);
+                    if (lcp < sh) sh = lcp;
+                }
+            }
             out_tg_shared_blks[n_tgs] = sh;
             if (cnt >= 2u && sh >= 4u) {
                 saved += (uint64_t)(cnt - 1u) * (uint64_t)sh;
@@ -228,12 +234,20 @@ int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim,
         uint32_t *pos = (uint32_t *)bufPos.contents;
         for (uint32_t b = 0u; b < batch_size; ++b) {
             uint32_t repo = b % n_repos;
-            seqs[b] = kont_seq_fork(spines[repo]);
-            uint32_t my_priv = (b % 3u == 0u) ? 0u : (1u + (b % (priv_blks > 0u ? priv_blks : 1u)));
-            for (uint32_t k = 0u; k < my_priv; ++k) kont_seq_append_new_block(seqs[b]);
-            positions[b] = (my_priv == 0u)
-                ? (shared_blks * tpb - 1u)
-                : (shared_blks * tpb + (my_priv - 1u) * tpb + (b % tpb));
+            if (shared_blks > 256u && b == 2u) {
+                /* Phase L regression: sandwich two rows of the same >4K private branch
+                 * around sibling row 1 to guard against >256-block LCP truncation! */
+                seqs[b] = kont_seq_fork(seqs[0]);
+                positions[b] = (positions[0] > 0u) ? (positions[0] - 1u) : positions[0];
+            } else {
+                seqs[b] = kont_seq_fork(spines[repo]);
+                uint32_t my_priv = (b % 3u == 0u && shared_blks <= 256u)
+                    ? 0u : (1u + (b % (priv_blks > 0u ? priv_blks : 1u)));
+                for (uint32_t k = 0u; k < my_priv; ++k) kont_seq_append_new_block(seqs[b]);
+                positions[b] = (my_priv == 0u)
+                    ? (shared_blks * tpb - 1u)
+                    : (shared_blks * tpb + (my_priv - 1u) * tpb + (b % tpb));
+            }
             pos[b] = positions[b];
             in_toks[b] = 1;
             for (uint32_t k = 0u; k < max_blks; ++k)

@@ -614,3 +614,87 @@ int32_t kont_verify_dual_slot_logits_overlap_0ulp(const char *backend_name) {
     kont_model_destroy(m);
     return ok;
 }
+
+/* Phase L1+L2 Conformance Oracle (Quint Spec #16 & Lean Theorem 56):
+ *   1. Confirms `kont_batch_ctx_create` allocates ZERO CPU scratch (`X == NULL`, `logits == NULL`).
+ *   2. Verifies 0-ULP final-token logits FNV-64 hash & output-token bit equality across
+ *      fixed `[16, 16, 16]` vs adaptive mixed `[24, 8, 12, 4]` chunk partitions (`compute_logits=2`).
+ *   3. Confirms Metal retains `X == NULL && logits == NULL` after execution while CPU
+ *      lazily materializes scratch, with exact `arena_live_blocks == 0`. */
+int32_t kont_verify_adaptive_chunk_0ulp_and_lazy_scratch(const char *backend_name) {
+    kont_backend_id_t bid = kont_backend_parse(backend_name);
+    if (bid == KONT_BACKEND_AUTO) bid = KONT_BACKEND_CPU;
+    if (!kont_backend_available(kont_backend_name_of(bid))) return 0;
+
+    kont_model_t *m = kont_model_create(4u, 64u, 4u, 2u, 128u, 256u, 16u, 202613u);
+    if (!m) return 0;
+    kont_arena_t *arena = kont_arena_create(64u, kont_model_kv_block_bytes(m));
+    kont_engine_t *eng = arena ? kont_engine_create(kont_backend_name_of(bid), m, arena, 64u, 128u) : NULL;
+    kont_batch_ctx_t *bc = eng ? kont_batch_ctx_create(m, 64u, 128u) : NULL;
+    if (!arena || !eng || !bc) {
+        if (bc) kont_batch_ctx_destroy(bc);
+        if (eng) kont_engine_destroy(eng);
+        if (arena) kont_arena_destroy(arena);
+        kont_model_destroy(m);
+        return 0;
+    }
+
+    int32_t ok = (bc->X == NULL && bc->logits == NULL) ? 1 : 0;
+    const uint32_t L = 48u;
+    const uint32_t fixed_chunks[3] = {16u, 16u, 16u};
+    const uint32_t adapt_chunks[4] = {24u, 8u, 12u, 4u};
+    kont_seq_t *s_ref = kont_seq_create(arena, 8u);
+    kont_seq_t *s_adp = kont_seq_create(arena, 8u);
+    int32_t ref_tok = -1, adp_tok = -1;
+    uint64_t ref_h = 0ULL, adp_h = 0ULL;
+    if (!s_ref || !s_adp) ok = 0;
+
+    uint32_t pos = 0u;
+    for (uint32_t c = 0u; c < 3u && ok; ++c) {
+        uint32_t cnt = fixed_chunks[c];
+        int last_wave = (pos + cnt == L) ? 1 : 0;
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < cnt; ++i) {
+            int want = (last_wave && i + 1u == cnt) ? 1 : 0;
+            kont_batch_push_ex(bc, s_ref, pos + i, (int32_t)(7u + ((pos + i) * 13u) % 240u), NULL, want);
+        }
+        if (kont_engine_batch_exec(eng, bc, 1, last_wave ? 2 : 0) != (int32_t)cnt) { ok = 0; break; }
+        if (last_wave) {
+            ref_tok = kont_batch_result_token(bc, cnt - 1u);
+            ref_h   = kont_engine_batch_logits_fnv64(eng, cnt - 1u);
+        }
+        pos += cnt;
+    }
+    pos = 0u;
+    for (uint32_t c = 0u; c < 4u && ok; ++c) {
+        uint32_t cnt = adapt_chunks[c];
+        int last_wave = (pos + cnt == L) ? 1 : 0;
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < cnt; ++i) {
+            int want = (last_wave && i + 1u == cnt) ? 1 : 0;
+            kont_batch_push_ex(bc, s_adp, pos + i, (int32_t)(7u + ((pos + i) * 13u) % 240u), NULL, want);
+        }
+        if (kont_engine_batch_exec(eng, bc, 1, last_wave ? 2 : 0) != (int32_t)cnt) { ok = 0; break; }
+        if (last_wave) {
+            adp_tok = kont_batch_result_token(bc, cnt - 1u);
+            adp_h   = kont_engine_batch_logits_fnv64(eng, cnt - 1u);
+        }
+        pos += cnt;
+    }
+    if (ok && (adp_tok != ref_tok || adp_h != ref_h || adp_tok < 0)) ok = 0;
+    if (ok) {
+        if (bid == KONT_BACKEND_CPU) {
+            if (!bc->X || !bc->logits) ok = 0;
+        } else {
+            if (bc->X != NULL || bc->logits != NULL) ok = 0;
+        }
+    }
+    if (s_ref) kont_seq_release_all(s_ref);
+    if (s_adp) kont_seq_release_all(s_adp);
+    if (ok && kont_arena_live_blocks(arena) != 0u) ok = 0;
+    kont_batch_ctx_destroy(bc);
+    kont_engine_destroy(eng);
+    kont_arena_destroy(arena);
+    kont_model_destroy(m);
+    return ok;
+}

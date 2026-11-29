@@ -606,7 +606,8 @@
                                 "preserve exact 0-ULP logits across concurrent hierarchical prefix sharing, "
                                 "mid-prefill COW spine publication, selective sparse-gather final-token "
                                 "logits, and zero-leak slab reclamation across every active continuation. "))
-                         (long-pad (string-append pad pad pad pad))
+                         (pad4 (string-append pad pad pad pad))
+                         (long-pad (string-append pad4 pad4))
                          (mk-graph
                            (lambda (prefix aid suf)
                              (let ((s0 (string-append prefix "_sink"))
@@ -672,7 +673,11 @@
                          (d-fused (- (or (%hget pf1 "fused_final_logits_hits") 0)
                                      (or (%hget pf0 "fused_final_logits_hits") 0)))
                          (d-stream (- (or (%hget lp1 "stream_chunks") 0)
-                                      (or (%hget lp0 "stream_chunks") 0))))
+                                      (or (%hget lp0 "stream_chunks") 0)))
+                         (d-adp-w (- (or (%hget pf1 "adaptive_chunk_waves_total") 0)
+                                     (or (%hget pf0 "adaptive_chunk_waves_total") 0)))
+                         (d-wide (- (or (%hget pf1 "adaptive_chunk_waves_wide") 0)
+                                    (or (%hget pf0 "adaptive_chunk_waves_wide") 0))))
                     (for-each
                       (lambda (item)
                         (let* ((aid (car item))
@@ -686,8 +691,11 @@
                     (check (>= d-fused 3) => #t)
                     (check (>= d-forks 1) => #t)
                     (check (>= d-stream 3) => #t)
-                    (displayln "[PHASE J/K SINGLE-FLIGHT + STREAMING POOL + SELECTIVE LOGITS E2E] 3/3 0-ULP | sf_forks="
-                               d-forks " fused_logits=" d-fused " stream_chunks=" d-stream))
+                    (check (>= d-adp-w 1) => #t)
+                    (check (>= d-wide 1) => #t)
+                    (displayln "[PHASE J/K/L SINGLE-FLIGHT + STREAMING POOL + ADAPTIVE CHUNK E2E] 3/3 0-ULP | sf_forks="
+                               d-forks " fused_logits=" d-fused " stream_chunks=" d-stream
+                               " adp_waves=" d-adp-w " wide=" d-wide))
 
                   ;; 21. Unified Tier-1 linear-delta GPU KV prefix reuse + ban_substr constraint on causal miss!
                   (let* ((uni-nodes

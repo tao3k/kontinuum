@@ -29,6 +29,8 @@
         +mode-ridge-cap+
         (struct-out wave-plan)
         calibrate-hardware-wave-curve!
+        select-adaptive-prefill-chunk
+        adaptive-prefill-config-metrics
         reset-mode-selector-stats!
         cleanup-req-mode-state!
         select-wave-plan!
@@ -75,6 +77,15 @@
 (def *hw-kv-res-r* 0)
 (def *hw-b-ridge* 12)
 (def *hw-calibrated?* #f)
+
+;; Phase L1 (Quint Spec #16 & Lean Thms 54-55): hardware-calibrated prefill chunk curve
+;; and ITL-bounded adaptive prefill chunking configuration.
+(def *hw-pf-chunks* (vector 32 64 128 256))
+(def *hw-pf-t-ms* (f64vector 25.0 35.0 60.0 110.0))
+(def *hw-pf-c-max* 256)
+(def *hw-pf-gpu-batch* 256)
+(def *hw-itl-budget-ms* 180.0)
+(def *pf-chunk-mode* "adaptive")
 
 (def *mode-mu* (make-mutex 'mode-selector))
 (def *req-mode-tbl* (make-hash-table))
@@ -180,15 +191,23 @@
       (fl+ (fl* 0.50 prior) (fl* 0.50 *hw-kv-res-ms*))
       prior)))
 
-;; Startup self-calibration (< 550 ms, 0 leaked slabs): probes real GPU `T_gemm(B)`
-;; at `B in {1, 4, 8, 16, 32, 60}` over `ctx=128`, plus a `ctx=640` KV-attention slope probe.
+;; Startup self-calibration (< 750 ms, 0 leaked slabs): probes real GPU `T_gemm(B)`
+;; at `B in {1, 4, 8, 16, 32, 60}` over `ctx=128`, a `ctx=640` KV-attention slope probe,
+;; and Phase L1 prefill chunk latencies across `C in {32, 64, 128, 256}`.
 (def (calibrate-hardware-wave-curve! (st : server-state))
   => :void
   (using (s st :- server-state)
-    (let* ((gpu-batch (fxmax s.max-batch s.prefill-chunk))
+    (let* ((pf-mode (or (getenv "KONTINUUM_PREFILL_CHUNK_MODE" #f) "adaptive"))
+           (pf-max-cfg (if (string=? pf-mode "fixed")
+                         s.prefill-chunk
+                         (fxmax s.prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK_MAX" 256))))
+           (gpu-batch (fxmax s.max-batch pf-max-cfg))
            (ctx-len (fxmin 128 (fxmax 16 (fx- s.max-seq-len 8))))
            (ctx-long (fxmin 640 (fxmax ctx-len (fx- s.max-seq-len 8))))
-           (base-seq (c-kont-seq-create s.arena 16)))
+           (base-max-blks (fxmax 64 (fx+ (fxquotient (fx+ ctx-long 15) (fxmax 1 s.tokens-per-block)) 8)))
+           (base-seq (c-kont-seq-create s.arena base-max-blks)))
+      (set! *pf-chunk-mode* pf-mode)
+      (set! *hw-pf-gpu-batch* gpu-batch)
       (when base-seq
         ;; Prefill `ctx-len` tokens in chunks of `gpu-batch` so attention reads realistic KV slabs.
         (let chunk-lp ((pos 0 :- :fixnum))
@@ -269,6 +288,39 @@
                 (set! *hw-kv-ms-per-k* (flmax 0.5 (flmin 25.0 (fl/ (flmax 0.0 (fl- best-long t1)) dk))))))))
 
         (c-kont-seq-release-all base-seq)
+
+        ;; Phase L1: probe real prefill chunk latencies across `C in {32, 64, 128, 256}`
+        ;; (up to `gpu-batch`) on fresh temporary sequences (max 16 slabs, 0 leaked slabs!).
+        (let ((npf (vector-length *hw-pf-chunks*))
+              (pf-cap-seq (fxmax 32 (fx- s.max-seq-len 8))))
+          (let plp-c ((idx 0 :- :fixnum))
+            (when (fx< idx npf)
+              (let ((c (:- (vector-ref *hw-pf-chunks* idx) :fixnum)))
+                (if (and (fx<= c gpu-batch) (fx<= c pf-cap-seq))
+                  (let ((best-ms 999999.0))
+                    (let rlp3 ((rep 0 :- :fixnum))
+                      (when (fx< rep 3)
+                        (let ((pf-seq (c-kont-seq-create s.arena 32)))
+                          (when pf-seq
+                            (c-kont-batch-reset s.bctx-pf)
+                            (let fill ((j 0 :- :fixnum))
+                              (when (fx< j c)
+                                (c-kont-batch-push-unmasked s.bctx-pf pf-seq j (fx+ 20 (fxmodulo j 64)))
+                                (fill (fx+ j 1))))
+                            (let* ((t0 (now-s))
+                                   (ran (c-kont-engine-batch-exec s.engine s.bctx-pf 1 0))
+                                   (dt (* (- (now-s) t0) 1000.0)))
+                              (when (and (fx= ran c) (fx> rep 0) (fl< dt best-ms))
+                                (set! best-ms dt)))
+                            (c-kont-seq-release-all pf-seq)))
+                        (rlp3 (fx+ rep 1))))
+                    (when (fl< best-ms 99999.0)
+                      (f64vector-set! *hw-pf-t-ms* idx best-ms)))
+                  ;; Extrapolate linearly from previous calibrated anchor when > gpu-batch.
+                  (when (fx> idx 0)
+                    (f64vector-set! *hw-pf-t-ms* idx (fl* 1.95 (f64vector-ref *hw-pf-t-ms* (fx- idx 1)))))))
+              (plp-c (fx+ idx 1)))))
+
         (c-kont-engine-gpu-timeline-reset s.engine)
         (c-kont-arena-reset-stats s.arena)
 
@@ -285,8 +337,7 @@
                 (f64vector-set! *hw-t-anchors* i (f64vector-ref *hw-t-anchors* (fx- i 1))))
               (fpass (fx+ i 1)))))
 
-        ;; Derive hardware `B_ridge`: largest anchor `B` where `T_gemm(B) <= 1.55 * T_gemm(1)`
-        ;; (the compute-bound knee where batching efficiency turns from memory-BW to FLOP-bound).
+        ;; Derive hardware `B_ridge`, throughput-optimal prefill `C_max`, and ITL budget `B_itl`.
         (let* ((t1 (flmax 0.1 (f64vector-ref *hw-t-anchors* 0)))
                (ridge 8))
           (let klp ((i 0 :- :fixnum))
@@ -295,7 +346,83 @@
                 (set! ridge (:- (vector-ref *hw-b-anchors* i) :fixnum)))
               (klp (fx+ i 1))))
           (set! *hw-b-ridge* (fxmax 8 (fxmin gpu-batch ridge)))
+          ;; Select largest calibrated prefill chunk `<= gpu-batch` whose ms/tok keeps improving (>= 1%).
+          (let ((best-c (fxmin gpu-batch (fxmax 32 (fxmin 64 pf-max-cfg))))
+                (best-mpt (fl/ (f64vector-ref *hw-pf-t-ms* 1) 64.0)))
+            (let clp ((idx 2 :- :fixnum))
+              (when (fx< idx (vector-length *hw-pf-chunks*))
+                (let ((c (:- (vector-ref *hw-pf-chunks* idx) :fixnum)))
+                  (when (and (fx<= c gpu-batch) (fx<= c pf-max-cfg))
+                    (let ((mpt (fl/ (f64vector-ref *hw-pf-t-ms* idx) (fixnum->flonum c))))
+                      (when (fl<= mpt (fl* 0.99 best-mpt))
+                        (set! best-c c)
+                        (set! best-mpt mpt)))))
+                (clp (fx+ idx 1))))
+            (set! *hw-pf-c-max* (fxmax 32 (fxmin gpu-batch best-c))))
+          (let ((itl-env (env-int "KONTINUUM_ITL_BUDGET_MS" 0)))
+            (set! *hw-itl-budget-ms*
+                  (if (fx> itl-env 0)
+                    (fixnum->flonum itl-env)
+                    (flmax 55.0 (flmin 220.0 (fl* 6.5 t1))))))
           (set! *hw-calibrated?* #t))))))
+
+;; Estimate prefill wave duration `T_pf(chunk, mean_ctx)` (ms) from hardware calibration + KV slope.
+(def (estimate-prefill-chunk-ms (chunk : :fixnum) (mean-ctx : :fixnum))
+  => :flonum
+  (let* ((base-ms
+          (cond
+           ((fx<= chunk 32)  (f64vector-ref *hw-pf-t-ms* 0))
+           ((fx<= chunk 64)  (f64vector-ref *hw-pf-t-ms* 1))
+           ((fx<= chunk 128) (f64vector-ref *hw-pf-t-ms* 2))
+           (else             (f64vector-ref *hw-pf-t-ms* 3))))
+         (extra-k (fl/ (fixnum->flonum (fxmax 0 (fx- mean-ctx 128))) 1000.0))
+         (kv-scale (fl* (fl/ (fixnum->flonum chunk) 64.0) 0.55)))
+    (fl+ base-ms (fl* kv-scale (fl* *hw-kv-ms-per-k* extra-k)))))
+
+;; Phase L1 (Quint Spec #16 & Lean Thms 54-55): ITL-Bounded Adaptive Prefill Chunk Selector.
+;; Returns `(values chosen-chunk clamped-by-itl? wide?)`.
+(def (select-adaptive-prefill-chunk (st : server-state) (r-dec : :fixnum)
+                                    (urgent-dec? : :boolean) (mean-ctx : :fixnum)
+                                    (free-slabs : :fixnum))
+  (using (s st :- server-state)
+    (if (string=? *pf-chunk-mode* "fixed")
+      (let ((c (fxmax 1 (fxmin *hw-pf-gpu-batch* s.prefill-chunk))))
+        (values c #f (fx>= c 128)))
+      (let* ((reserve (if (fx> r-dec 0) (fxmax 1 r-dec) 0))
+             (usable-slabs (fxmax 2 (fx- free-slabs reserve)))
+             (arena-cap (fx* usable-slabs (fxmax 1 s.tokens-per-block)))
+             (hard-cap (fxmax 32 (fxmin *hw-pf-c-max* (fxmin *hw-pf-gpu-batch* arena-cap))))
+             (itl-lim (if urgent-dec? (fl* 0.60 *hw-itl-budget-ms*) *hw-itl-budget-ms*)))
+        (if (fx= r-dec 0)
+          ;; Pure-prefill / cold-burst / Single-Flight Leader: widen to hardware throughput ceiling!
+          (let ((c (cond
+                    ((fx>= hard-cap 256) 256)
+                    ((fx>= hard-cap 128) 128)
+                    ((fx>= hard-cap 64) 64)
+                    (else 32))))
+            (values c #f (fx>= c 128)))
+          ;; Mixed wave (`R_dec > 0`): pick largest feasible chunk with `T_pf(c, ctx) <= itl-lim`.
+          (let ((chosen
+                 (let lp ((cs '(256 128 64 32) :- :list))
+                   => :fixnum
+                   (cond
+                    ((null? cs) 32)
+                    ((let ((c (:- (car cs) :fixnum)))
+                       (and (fx<= c hard-cap)
+                            (fl<= (estimate-prefill-chunk-ms c mean-ctx) itl-lim)))
+                     (:- (car cs) :fixnum))
+                    (else (lp (cdr cs)))))))
+            (values chosen (fx< chosen *hw-pf-c-max*) (fx>= chosen 128))))))))
+
+(def (adaptive-prefill-config-metrics)
+  (hash ("chunk_mode" *pf-chunk-mode*)
+        ("calibrated_pf_chunk_max" *hw-pf-c-max*)
+        ("itl_budget_ms" *hw-itl-budget-ms*)
+        ("calibrated_t_pf_ms"
+         (hash ("C32"  (f64vector-ref *hw-pf-t-ms* 0))
+               ("C64"  (f64vector-ref *hw-pf-t-ms* 1))
+               ("C128" (f64vector-ref *hw-pf-t-ms* 2))
+               ("C256" (f64vector-ref *hw-pf-t-ms* 3))))))
 
 ;; Estimate expected committed tokens/pass `tau_hat` for request `r` at window `w`.
 (def (req-expected-tau (st : server-state) (r : gen-req) (ms : req-mode-state) (w : :fixnum))

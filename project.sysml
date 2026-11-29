@@ -61,7 +61,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 15 Quint protocol models (with 82 adversarial fault-injection mutants) and 53 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 16 Quint protocol models (with 89 adversarial fault-injection mutants) and 56 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -78,8 +78,10 @@ package 'Kontinuum' {
             part 'quintMatchGuidedSpecScheduler' : 'FormalArtifact';
             part 'quintSingleFlightCoalescedPrefill' : 'FormalArtifact';
             part 'quintStreamingLineageDualSlot' : 'FormalArtifact';
+            part 'quintAdaptivePrefillChunking' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
             part 'leanStreamingDualSlot' : 'FormalArtifact';
+            part 'leanAdaptivePrefillChunking' : 'FormalArtifact';
         }
     }
 
@@ -167,6 +169,9 @@ package 'Kontinuum' {
         to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
     dependency 'proofs-verify-streaming-lineage-dual-slot'
         from 'kontinuumEngine'::'verificationPlane'::'quintStreamingLineageDualSlot'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-adaptive-prefill-chunking'
+        from 'kontinuumEngine'::'verificationPlane'::'quintAdaptivePrefillChunking'
         to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
 
     // Architectural Requirements & Invariants

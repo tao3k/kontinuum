@@ -68,12 +68,17 @@ verify-quint:
     quint typecheck dev/proofs/quint/streaming-lineage-dual-slot/streaming_lineage_dual_slot_adversarial.qnt
     quint test dev/proofs/quint/streaming-lineage-dual-slot/streaming_lineage_dual_slot_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/streaming-lineage-dual-slot/streaming_lineage_dual_slot.qnt
+    quint typecheck dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking.qnt
+    quint typecheck dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking_adversarial.qnt
+    quint test dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
 verify-lean:
     lean dev/proofs/lean/ContinuationKV.lean
     lean dev/proofs/lean/StreamingDualSlot.lean
+    lean dev/proofs/lean/AdaptivePrefillChunking.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

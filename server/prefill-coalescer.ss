@@ -22,7 +22,8 @@
         :kontinuum-substrate/ffi
         :kontinuum-serve/http-json
         :kontinuum-serve/serve-types
-        :kontinuum-serve/spec-pipeline)
+        :kontinuum-serve/spec-pipeline
+        :kontinuum-serve/mode-selector)
 
 (export reset-prefill-coalescer-state!
         admit-req-single-flight!
@@ -48,6 +49,12 @@
 (def *pf-coalesced-waves*   (make-atomic-fxbox 0))
 (def *pf-fused-final-logits* (make-atomic-fxbox 0))
 (def *pf-dual-slot-overlaps* (make-atomic-fxbox 0))
+;; Phase L1 adaptive prefill chunk telemetry exported on `GET /metrics`.
+(def *pf-adp-waves-total*    (make-atomic-fxbox 0))
+(def *pf-adp-waves-wide*     (make-atomic-fxbox 0))
+(def *pf-adp-waves-clamped*  (make-atomic-fxbox 0))
+(def *pf-adp-chunk-last*     (make-atomic-fxbox 64))
+(def *pf-adp-tokens-sum*     (make-atomic-fxbox 0))
 
 (def (record-dual-slot-logits-overlap!)
   => :void
@@ -345,11 +352,41 @@
       (if (null? raw-pf)
         (values '() 0 #f #f active)
         (let* ((ordered (order-prefillers raw-pf))
-               (budget (fxmax 1 s.prefill-chunk))
-               (max-logits-k (fxmin 64 budget))
-               (entries-rev '())
-               (total-rows 0)
-               (logits-k 0))
+               ;; Phase L1 (Quint #16 & Lean Thms 54-55): count ready decodes, urgent SLA decodes,
+               ;; mean prefill context, and live free arena slabs to compute ITL-bounded chunk budget.
+               (now (now-ms))
+               (r-dec 0)
+               (urgent-dec? #f)
+               (ctx-sum 0)
+               (pf-cnt 0)
+               (_ (for-each
+                    (lambda ((r :- gen-req))
+                      (let ((lim (if r.contract (fx- r.plen 1) r.plen)))
+                        (when (and r.seq (not (req-single-flight-waiting? r)))
+                          (if (fx>= r.prefill-pos lim)
+                            (begin
+                              (set! r-dec (fx+ r-dec 1))
+                              (when (and r.deadline-ms (<= (- r.deadline-ms now) 500))
+                                (set! urgent-dec? #t)))
+                            (begin
+                              (set! ctx-sum (fx+ ctx-sum r.prefill-pos))
+                              (set! pf-cnt (fx+ pf-cnt 1)))))))
+                    active))
+               (mean-ctx (if (fx> pf-cnt 0) (fxquotient ctx-sum pf-cnt) 128))
+               (live-blks (c-kont-arena-live-blocks s.arena))
+               (free-slabs (fxmax 0 (fx- s.arena-blocks live-blks))))
+          (let-values (((budget clamped-itl? wide-chunk?)
+                        (select-adaptive-prefill-chunk s r-dec urgent-dec? mean-ctx free-slabs)))
+            (atomic-fxbox-fetch-add! *pf-adp-waves-total* 1 (memory-order relaxed))
+            (atomic-fxbox-set! *pf-adp-chunk-last* budget (memory-order relaxed))
+            (when wide-chunk?
+              (atomic-fxbox-fetch-add! *pf-adp-waves-wide* 1 (memory-order relaxed)))
+            (when clamped-itl?
+              (atomic-fxbox-fetch-add! *pf-adp-waves-clamped* 1 (memory-order relaxed)))
+            (let* ((max-logits-k (fxmin 64 budget))
+                   (entries-rev '())
+                   (total-rows 0)
+                   (logits-k 0))
           (c-kont-batch-reset s.bctx-pf)
           (let pack ((xs ordered :- :list))
             (when (and (pair? xs) (fx< total-rows budget))
@@ -389,6 +426,7 @@
               (let* ((any-logits? (fx> logits-k 0))
                      (c-flag (if any-logits? 2 0))
                      (ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf 1 c-flag)))
+                (atomic-fxbox-fetch-add! *pf-adp-tokens-sum* total-rows (memory-order relaxed))
                 (when (fx>= (length entries) 2)
                   (atomic-fxbox-fetch-add! *pf-coalesced-waves* 1 (memory-order relaxed)))
                 (if ticket
@@ -401,7 +439,7 @@
                           (set! act-next (remove-eq r act-next))
                           (finish-fn s r 'oom)))
                       entries)
-                    (values '() 0 #f #f act-next)))))))))))
+                    (values '() 0 #f #f act-next)))))))))))))
 
 ;; Retire an in-flight coalesced prefill wave, advance `prefill-pos`, immediately publish
 ;; crossed C4 strata mid-prefill, and commit any fused final-token outputs (`want_logits = 1`).
@@ -465,9 +503,17 @@
           act)))))
 
 (def (prefill-coalescer-metrics)
-  (hash ("single_flight_follower_forks" (atomic-fxbox-ref *pf-sf-follower-forks* (memory-order acquire)))
-        ("single_flight_dedup_tokens"   (atomic-fxbox-ref *pf-sf-dedup-tokens* (memory-order acquire)))
-        ("single_flight_promotions"     (atomic-fxbox-ref *pf-sf-promotions* (memory-order acquire)))
-        ("coalesced_prefill_waves"      (atomic-fxbox-ref *pf-coalesced-waves* (memory-order acquire)))
-        ("fused_final_logits_hits"      (atomic-fxbox-ref *pf-fused-final-logits* (memory-order acquire)))
-        ("dual_slot_logits_overlaps"    (atomic-fxbox-ref *pf-dual-slot-overlaps* (memory-order acquire)))))
+  (let ((w-tot (atomic-fxbox-ref *pf-adp-waves-total* (memory-order acquire)))
+        (t-sum (atomic-fxbox-ref *pf-adp-tokens-sum* (memory-order acquire))))
+    (hash ("single_flight_follower_forks" (atomic-fxbox-ref *pf-sf-follower-forks* (memory-order acquire)))
+          ("single_flight_dedup_tokens"   (atomic-fxbox-ref *pf-sf-dedup-tokens* (memory-order acquire)))
+          ("single_flight_promotions"     (atomic-fxbox-ref *pf-sf-promotions* (memory-order acquire)))
+          ("coalesced_prefill_waves"      (atomic-fxbox-ref *pf-coalesced-waves* (memory-order acquire)))
+          ("fused_final_logits_hits"      (atomic-fxbox-ref *pf-fused-final-logits* (memory-order acquire)))
+          ("dual_slot_logits_overlaps"    (atomic-fxbox-ref *pf-dual-slot-overlaps* (memory-order acquire)))
+          ("adaptive_chunk_config"        (adaptive-prefill-config-metrics))
+          ("adaptive_chunk_waves_total"   w-tot)
+          ("adaptive_chunk_waves_wide"    (atomic-fxbox-ref *pf-adp-waves-wide* (memory-order acquire)))
+          ("adaptive_chunk_waves_clamped" (atomic-fxbox-ref *pf-adp-waves-clamped* (memory-order acquire)))
+          ("adaptive_chunk_last"          (atomic-fxbox-ref *pf-adp-chunk-last* (memory-order acquire)))
+          ("adaptive_chunk_mean_rows"     (if (fx> w-tot 0) (/ (exact->inexact t-sum) (exact->inexact w-tot)) 0.0)))))

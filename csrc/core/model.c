@@ -272,23 +272,39 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
     bc->masks       = (const kont_bitset_t **)calloc(max_batch, sizeof(const kont_bitset_t *));
     bc->want_logits = (uint8_t *)calloc(max_batch, sizeof(uint8_t));
     bc->out_tokens  = (int32_t *)calloc(max_batch, sizeof(int32_t));
-    bc->X           = kont_alloc_aligned_f32((size_t)max_batch * m->hidden_dim);
-    bc->XB          = kont_alloc_aligned_f32((size_t)max_batch * m->hidden_dim);
-    bc->XB2         = kont_alloc_aligned_f32((size_t)max_batch * m->hidden_dim);
-    bc->Q           = kont_alloc_aligned_f32((size_t)max_batch * m->hidden_dim);
-    bc->K           = kont_alloc_aligned_f32((size_t)max_batch * m->kv_dim);
-    bc->V           = kont_alloc_aligned_f32((size_t)max_batch * m->kv_dim);
-    bc->HB          = kont_alloc_aligned_f32((size_t)max_batch * m->ffn_dim);
-    bc->HB2         = kont_alloc_aligned_f32((size_t)max_batch * m->ffn_dim);
-    bc->att         = kont_alloc_aligned_f32(max_seq_len);
-    bc->logits      = kont_alloc_aligned_f32((size_t)max_batch * m->vocab_size);
-    if (!bc->seqs || !bc->positions || !bc->in_tokens || !bc->masks || !bc->want_logits || !bc->out_tokens ||
-        !bc->X || !bc->XB || !bc->XB2 || !bc->Q || !bc->K || !bc->V ||
-        !bc->HB || !bc->HB2 || !bc->att || !bc->logits) {
+    /* Phase L2 (Lean Thm 56 & Quint #16): CPU activation/logits scratch buffers
+     * (`X..att`, `logits`) stay NULL until `kont_batch_ctx_ensure_cpu_scratch`
+     * is invoked by the CPU backend — zero wasted host RSS on Metal/CUDA! */
+    if (!bc->seqs || !bc->positions || !bc->in_tokens ||
+        !bc->masks || !bc->want_logits || !bc->out_tokens) {
         kont_batch_ctx_destroy(bc);
         return NULL;
     }
     return bc;
+}
+
+int kont_batch_ctx_ensure_cpu_scratch(kont_batch_ctx_t *bc, const kont_model_t *m, int need_logits) {
+    if (!bc || !m) return 0;
+    if (!bc->X) {
+        bc->X   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
+        bc->XB  = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
+        bc->XB2 = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
+        bc->Q   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
+        bc->K   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->kv_dim);
+        bc->V   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->kv_dim);
+        bc->HB  = kont_alloc_aligned_f32((size_t)bc->max_batch * m->ffn_dim);
+        bc->HB2 = kont_alloc_aligned_f32((size_t)bc->max_batch * m->ffn_dim);
+        bc->att = kont_alloc_aligned_f32(bc->max_seq_len);
+        if (!bc->X || !bc->XB || !bc->XB2 || !bc->Q || !bc->K || !bc->V ||
+            !bc->HB || !bc->HB2 || !bc->att) {
+            return 0;
+        }
+    }
+    if (need_logits && !bc->logits) {
+        bc->logits = kont_alloc_aligned_f32((size_t)bc->max_batch * m->vocab_size);
+        if (!bc->logits) return 0;
+    }
+    return 1;
 }
 
 void kont_batch_ctx_destroy(kont_batch_ctx_t *bc) {

@@ -21,28 +21,27 @@ under [[file:../../init.ss][init.ss]].
   traces; it is *not* exhaustive TLC state-space enumeration and *not* an
   unbounded symbolic Apalache proof (=apalache-mc= is not installed on the
   current host; even standard Apalache checks are bounded in step depth).
-- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] (Theorems 1--50) and
-  [[file:lean/StreamingDualSlot.lean][StreamingDualSlot.lean]] (Theorems 51--53) prove 53 unbounded algebraic,
+- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] (Theorems 1--50),
+  [[file:lean/StreamingDualSlot.lean][StreamingDualSlot.lean]] (Theorems 51--53), and
+  [[file:lean/AdaptivePrefillChunking.lean][AdaptivePrefillChunking.lean]] (Theorems 54--56) prove 56 unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
   shared-prefix FlashGQA, coalesced multi-request speculative batching, P3c
-  register-tiled =Q8_0=, hardware-calibrated execution-mode selection (including
-  constructive proof of the $\bar{\tau}$-only counterexample, heterogeneous wave
-  row reduction, and bounded hysteresis switching), occupancy-adaptive 0-ULP
-  tile dispatch, lineage-shared trajectory pool poison resilience & cross-tenant
-  isolation, zero-waste match-length-guided dynamic $w \in [0..15]$ wave-cost
-  dominance & prefill 0-ULP occupancy equivalence, single-flight hierarchical C4
-  leader-follower prefill work bounds, selective final-token logits 0-ULP pass
-  elimination, coalesced multi-request prefill weight-read reduction, dual-slot
-  per-slot =buf_logits[2]= zero-race overlap, cursor-tracked streaming bigram
-  continuity, ProducerDigest-salted pool isolation, and SMP pipeline theorems
-  (... =single_flight_hierarchical_prefill_work_bound=,
-  =selective_final_token_logits_0ulp_and_pass_elimination=,
-  =coalesced_multi_req_prefill_weight_read_reduction=,
-  =dual_slot_per_slot_buf_logits_zero_race_and_overlap_bound=,
-  =streaming_cursor_chunk_bigram_continuity_and_zero_bloat=, and
-  =producer_salted_lineage_pool_cold_burst_acceleration_and_isolation=),
+  register-tiled =Q8_0=, hardware-calibrated execution-mode selection,
+  occupancy-adaptive 0-ULP tile dispatch, lineage-shared trajectory pool poison
+  resilience & cross-tenant isolation, zero-waste match-length-guided dynamic
+  $w \in [0..15]$ scheduling & prefill 0-ULP occupancy dispatch, single-flight
+  hierarchical C4 leader-follower prefill, selective final-token logits,
+  dual-slot per-slot =buf_logits[2]= zero-race overlap, cursor-tracked streaming
+  bigram continuity, ProducerDigest-salted pool isolation, ITL-bounded adaptive
+  prefill chunking, lazy CPU scratch zero-byte GPU footprint, and SMP pipeline
+  theorems (... =dual_slot_per_slot_buf_logits_zero_race_and_overlap_bound=,
+  =streaming_cursor_chunk_bigram_continuity_and_zero_bloat=,
+  =producer_salted_lineage_pool_cold_burst_acceleration_and_isolation=,
+  =adaptive_prefill_chunk_weight_sweep_reduction=,
+  =itl_bounded_mixed_wave_chunk_safety_and_optimality=, and
+  =lazy_cpu_scratch_rss_savings_and_chunk_0ulp_invariance=),
   bridging directly to =tao3k/lean-poo='s mechanized C4 linearization
   (=MergeInvariant=, =ComputeInvariant=, =OrderRelation=) and
   =CertifiedInvalidation= proofs; it is *not* a mechanized refinement proof of
@@ -421,6 +420,21 @@ under [[file:../../init.ss][init.ss]].
     *Mutant 5* (=buggyCrossProducerPoolRead=), *Mutant 6* (=buggyDisableSharingStreamsPool=),
     *Mutant 7* (=buggyDualSlotRetireLeaksSlab=).
 
+** 16. ITL-Bounded Adaptive Prefill Chunking & Lazy CPU Scratch (Phase L / ADR-0008)
+- Clean spec: [[file:quint/adaptive-prefill-chunking/adaptive_prefill_chunking.qnt][adaptive_prefill_chunking.qnt]]
+- Adversarial fault-injection suite: [[file:quint/adaptive-prefill-chunking/adaptive_prefill_chunking_adversarial.qnt][adaptive_prefill_chunking_adversarial.qnt]]
+- Parameter bounds: =REQS = {1..4}=, =SLABS = {1..8}=, =GPU_BATCH = 256=,
+  =PROMPT_LEN = 320=, =ITL_BUDGET_MS = 200=, =URGENT_ITL_MS = 120=;
+  =max-steps = 25=, =max-samples = 2000= (0 violations).
+- Checked safety invariants (=invAll=): =invDecodeItlBounded=, =invUrgentItlGuard=,
+  =invBatchCapSafe=, =invArenaReserveSafe=, =invLazyCpuScratchSafe=,
+  =invChunkBoundary0UlpExact=, =invExactSlabConservation=, =invZeroLeakOnDrain=.
+- Adversarial negative-control mutants (=quint test=, 8/8 passing — 7 mutants + 1 clean trace):
+  - *Mutant 1* (=buggyUnboundedChunkSpikesDecodeItl=), *Mutant 2* (=buggyUrgentDecodeStarvedByPrefill=),
+    *Mutant 3* (=buggyChunkExceedsGpuBatch=), *Mutant 4* (=buggyChunkExhaustsArenaReserve=),
+    *Mutant 5* (=buggyLazyCpuScratchNullDeref=), *Mutant 6* (=buggyChunkCorruptsTokenOrder=),
+    *Mutant 7* (=buggyAdaptiveChunkRetireLeaksSlab=).
+
 * Model-to-Implementation Correspondence
 
 | Quint Model Action / State | Implementation Symbol & File | Known Modeling Gap |
@@ -450,3 +464,4 @@ under [[file:../../init.ss][init.ss]].
 | Quint #13 (=match_guided_spec_scheduler=, 7 mutants) & Lean Thm 45--47 (=zero_waste_match_gated_wave_cost_dominance=, =dynamic_window_15_0ulp_and_slab_conservation=, =prefill_occupancy_64x64_and_kv_8x32_0ulp_equivalence=) | [[file:../../csrc/backends/metal/metal_quant_dispatch.m][metal_quant_dispatch.m]], [[file:../../csrc/backends/metal/metal_exec.m][metal_exec.m]], [[file:../../csrc/backends/metal/metal_lineage_gqa.m][metal_lineage_gqa.m]], [[file:../../csrc/core/lineage_pool.c][lineage_pool.c]], [[file:../../server/spec-pipeline.ss][spec-pipeline.ss]], [[file:../../server/mode-selector.ss][mode-selector.ss]], [[file:../../server/spec-batch.ss][spec-batch.ss]], [[file:../../benchmarks/eval_phase_i_milestone.py][eval_phase_i_milestone.py]] | I1 caps fused SwiGLU at =B<=48=, preserves =8x32= on small-$N$ =W_kv= (=N<=512, B<=128=), and lifts =KONT_LINEAGE_MAX_BATCH= =64->256= (cutting =B60= =29.81->25.94 ms= on 0.5B and =147.62->137.37 ms= on 3B, 100% 0-ULP); I2 lifts =lineage_pool.c= to =w<=15=, adds O(1) incremental cached history & single-pass pre-staged geometric-MLE context-aware =Phase_I_Auto=, winning unseen held-out =H1..H4= #1 overall on BOTH =0.5B= (=13,157.9 ms=, 100.4% Oracle) and =3B= (=47,351.4 ms=, 103.5% Oracle) while cutting 3B adversarial prose drafted rows *-68.8%* (=55= vs =176=, =0.999x= wall vs =w0=, =live=0=). |
 | Quint #14 (=single_flight_coalesced_prefill=, 7 mutants) & Lean Thm 48--50 (=single_flight_hierarchical_prefill_work_bound=, =selective_final_token_logits_0ulp_and_pass_elimination=, =coalesced_multi_req_prefill_weight_read_reduction=) | [[file:../../csrc/backends/metal/shaders_attn.h][shaders_attn.h]], [[file:../../csrc/backends/metal/metal_quant_dispatch.m][metal_quant_dispatch.m]], [[file:../../csrc/backends/metal/metal_exec.m][metal_exec.m]], [[file:../../csrc/backends/cpu/cpu_backend.c][cpu_backend.c]], [[file:../../csrc/core/spec_batch.c][spec_batch.c]], [[file:../../server/prefill-coalescer.ss][prefill-coalescer.ss]], [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], [[file:../../t/integration/http/sealed-openai-e2e-test.ss][sealed-openai-e2e-test.ss]] | J1 eliminates 77.3% (=12,168/15,740=) of cold-burst 12-agent prefill tokens in-flight via hierarchical leader-follower election & mid-prefill COW publishing (cold TTFT *4.13x* on 0.5B =5,439.5->1,315.7 ms=, *4.26x* on 3B =40,673.8->9,535.8 ms=; cold E2E *3.29x* / *3.94x*); J2 selective sparse-gather final-token logits (=compute_logits=2=, zero extra GPU buffer, compact =<=64=-row =buf_logits=) eliminates every non-contract request's standalone =B=1= final-prompt pass with 100% 0-ULP parity on CPU & Metal; leader HTTP 504 timeout promotes followers (=promotions=1=, =5/5= 0-ULP) and cross-tenant/=disable_sharing=/mutated-prefix isolation passes =6/6= 0-ULP (=live=0=). |
 | Quint #15 (=streaming_lineage_dual_slot=, 7 mutants) & Lean Thm 51--53 (=dual_slot_per_slot_buf_logits_zero_race_and_overlap_bound=, =streaming_cursor_chunk_bigram_continuity_and_zero_bloat=, =producer_salted_lineage_pool_cold_burst_acceleration_and_isolation=) | [[file:../../csrc/backends/metal/metal_internal.h][metal_internal.h]], [[file:../../csrc/backends/metal/metal_exec.m][metal_exec.m]], [[file:../../csrc/backends/metal/metal_quant_dispatch.m][metal_quant_dispatch.m]], [[file:../../csrc/core/spec_batch.c][spec_batch.c]], [[file:../../server/spec-pipeline.ss][spec-pipeline.ss]], [[file:../../server/spec-batch.ss][spec-batch.ss]], [[file:../../server/prefill-coalescer.ss][prefill-coalescer.ss]], [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], [[file:../../benchmarks/phase-k-eval.ss][phase-k-eval.ss]] | K2 per-slot lazy compact =buf_logits[2]= overlaps final-prefill (=compute_logits=2=) Slot 0 with Decode (=compute_logits=1=) Slot 1 (=dual_ovl=10..11=, CPU+Metal =kont_verify_dual_slot_logits_overlap_0ulp= 0-ULP, strict single-slot CPU fallback); K1 cursor-tracked =ProducerDigest=-salted streaming lineage pool (=+stream-pub-stride+ = 4=, 1-token bigram seam across =M0..M3=) raises cold-burst pool hits (`82->96` / `90->114`), cuts 3B cold 12-agent E2E to *12,365.8 ms* (*3.89x* vs unc, *1.05x* vs `w0`, $\bar{\tau}=1.61$), hits *3.42x* (0.5B) / *3.59--3.74x* (3B) on rolling staggered arrivals & *3.52x* (0.5B) / *3.65x* (3B) on 3.2K/4K long-context (`72.8%` cached, $\bar{\tau}=1.70/1.85$), with 0 cross-producer leaks and 0 prose regression (`0.947x`/`1.001x`, 100% 0-ULP). |
+| Quint #16 (=adaptive_prefill_chunking=, 7 mutants) & Lean Thm 54--56 (=adaptive_prefill_chunk_weight_sweep_reduction=, =itl_bounded_mixed_wave_chunk_safety_and_optimality=, =lazy_cpu_scratch_rss_savings_and_chunk_0ulp_invariance=) | [[file:../../csrc/core/model.c][model.c]], [[file:../../csrc/backends/cpu/cpu_backend.c][cpu_backend.c]], [[file:../../csrc/backends/metal/metal_lineage_gqa.m][metal_lineage_gqa.m]], [[file:../../csrc/core/spec_batch.c][spec_batch.c]], [[file:../../server/mode-selector.ss][mode-selector.ss]], [[file:../../server/prefill-coalescer.ss][prefill-coalescer.ss]], [[file:../../server/metrics-routes.ss][metrics-routes.ss]], [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], [[file:../../benchmarks/phase-l-eval.ss][phase-l-eval.ss]] | L2 lazy CPU scratch keeps CPU `X..logits` `NULL` on Metal (`+0.4..0.6 MB` RSS delta at `gpu_batch=256`, CPU+Metal `kont_verify_adaptive_chunk_0ulp_and_lazy_scratch` PASS); L1 hardware-calibrated ITL-bounded adaptive prefill chunking matches `Fixed-256` on 6.5K pure prefill (`0.5B` `1.24x` vs `Fixed-64`, `3B` `1.10x` `-1.91 s`) while slashing 4×SSE + 6.4K storm MAX ITL `1.87x` (`0.5B`: `158.4->84.9 ms`) and `3.94x` (`3B`: `853.1->216.7 ms`, `+1.7 ms` vs `Fixed-64`), 100% 0-ULP, `storm_leak=0`; fixed >256-block LCP truncation in `metal_lineage_gqa.m` (`4,224t` sandwiched 0-ULP regression). |
