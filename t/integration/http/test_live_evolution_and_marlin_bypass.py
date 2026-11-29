@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
-"""Live HTTP/1.1 integration & adversarial test for Kontinuum's engine-side
-Four-Plane Live Evolution (`/v1/engine/epoch`, `/v1/engine/evolution/admit`)
-and Marlin-Class Bi-Temporal Zero-Thinking Bypass (`/v1/marlin/query/route`).
+"""Live HTTP/1.1 integration & adversarial test for Kontinuum's sealed 5-route
+server (`/health`, `/v1/models`, `/metrics`, `/v1/chat/completions`, `/v1/completions`).
+All client interactions (`fact_updates`, `context_graph`, `causal_context`,
+`ProducerDigest` KV guards, and Marlin OpenAI chat) converge strictly inside
+standard OpenAI `/v1/completions` and `/v1/chat/completions` (ZERO legacy routes).
 """
 
 import json
@@ -257,12 +259,24 @@ def pick_free_port() -> int:
         return s.getsockname()[1]
 
 
-def http_json(url: str, payload=None):
+def http_json(url: str, payload=None, extra_headers=None, allow_error: bool = False):
     data = None if payload is None else json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json"} if data is not None else {}
+    if extra_headers:
+        headers.update(extra_headers)
     req = urllib.request.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return resp.status, json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as err:
+        if not allow_error:
+            raise
+        raw = err.read().decode("utf-8", errors="replace")
+        try:
+            body = json.loads(raw) if raw else {}
+        except Exception:
+            body = {"raw": raw}
+        return err.code, body
 
 
 def wait_health(base: str, proc: subprocess.Popen, timeout_s: float = 20.0):
@@ -380,18 +394,16 @@ def main():
         assert t1["selected_tier"] == "tier-full-cold" and t1["gpu_executed"] is True, r_t1
         assert t1["thinking_tokens"] > 0 and t1["auto_sealed"] is True and len(t1_text) > 0, r_t1
 
-        # 10. Turn 2: Unrelated fact FACT-999 retracted via existing POST /v1/facts/update ->
-        #             Standard POST /v1/completions hits Tier-0 Zero-Thinking Bypass (0 GPU tokens!)
-        st, _ = http_json(
-            f"{base}/v1/facts/update",
-            {"id": "FACT-999", "retract": True, "valid_time": 10, "knowledge_time": 6},
-        )
-        assert st == 200
+        # 10. Turn 2: Unrelated fact FACT-999 retracted INLINE via `fact_updates` inside
+        #             standard POST /v1/completions -> hits Tier-0 Zero-Thinking Bypass (0 GPU tokens!)
         st, r_t2 = http_json(
             f"{base}/v1/completions",
             {
                 "prompt": "Plan summary for vendor A budget approval:",
                 "max_tokens": 16,
+                "fact_updates": [
+                    {"id": "FACT-999", "retract": True, "valid_time": 10, "knowledge_time": 6},
+                ],
                 "causal_context": {
                     "query_digest": 9001,
                     "query_cut": {"valid_time": 10, "knowledge_time": 6},
@@ -403,7 +415,8 @@ def main():
         )
         t2 = r_t2["kontinuum"]["causal_bypass"]
         t2_text = r_t2["choices"][0]["text"]
-        assert st == 200 and t2["selected_tier"] == "tier-bypass" and t2["gpu_executed"] is False, r_t2
+        assert st == 200 and r_t2["kontinuum"]["fact_updates_applied"] == 1, r_t2
+        assert t2["selected_tier"] == "tier-bypass" and t2["gpu_executed"] is False, r_t2
         assert t2["thinking_tokens"] == 0 and t2["tokens_saved"] == t1["thinking_tokens"], r_t2
         assert t2_text == t1_text, (t2_text, t1_text)
         speedup = t1["wall_ms"] / max(t2["wall_ms"], 0.001)
@@ -431,17 +444,16 @@ def main():
         )
         assert st == 200 and r_stale["kontinuum"]["causal_bypass"]["gpu_executed"] is True, r_stale
 
-        # 12. Late knowledge_time retraction on dep FACT-102 (valid_time unchanged!) -> Tier-0 blocked, re-runs GPU!
-        st, _ = http_json(
-            f"{base}/v1/facts/update",
-            {"id": "FACT-102", "retract": True, "valid_time": 10, "knowledge_time": 7},
-        )
-        assert st == 200
+        # 12. Late knowledge_time retraction on dep FACT-102 INLINE via `fact_updates` (valid_time unchanged!) ->
+        #     Tier-0 blocked, re-runs GPU!
         st, r_t3 = http_json(
             f"{base}/v1/completions",
             {
                 "prompt": "Plan summary for vendor A budget approval:",
                 "max_tokens": 16,
+                "fact_updates": [
+                    {"id": "FACT-102", "retract": True, "valid_time": 10, "knowledge_time": 7},
+                ],
                 "causal_context": {
                     "query_digest": 9001,
                     "producer_digest": stale_pd,
@@ -478,7 +490,106 @@ def main():
         st, h1 = http_json(f"{base}/health")
         assert st == 200 and h1["sealed_evidence_count"] >= 1 and h1["causal_bypass_hits"] == 1, h1
 
-        print("CONVERGED_LIVE_EVOLUTION_AND_CAUSAL_BYPASS_OK (14/14 checks passed, ZERO extra HTTP routes)")
+        # 15. Inline `context_graph` inside standard POST /v1/completions enforces live ProducerDigest KV guard
+        base_nodes = [
+            {"id": "SPINE-0", "version": 1, "stratum": 0, "suffix": True, "parents": [], "deps": [], "payload": {"role": "anchor"}},
+            {"id": "PLAN-1", "version": 1, "stratum": 3, "suffix": False, "parents": ["SPINE-0"], "deps": ["FACT-GKV-1"], "payload": {"step": "quote"}},
+        ]
+        st, g1 = http_json(
+            f"{base}/v1/completions",
+            {
+                "max_tokens": 8,
+                "context_graph": {"session_id": "gkv-guard", "root_id": "PLAN-1", "nodes": base_nodes},
+            },
+        )
+        c4_1 = g1["kontinuum"]["c4_graph_kv"]
+        assert st == 200 and c4_1["epoch_id"] == 1 and c4_1["producer_contaminated"] is False, c4_1
+        assert c4_1["transition_action"] == "cold-prefill", c4_1
+
+        st, g2 = http_json(
+            f"{base}/v1/completions",
+            {
+                "max_tokens": 8,
+                "context_graph": {
+                    "session_id": "gkv-guard",
+                    "root_id": "PLAN-2",
+                    "nodes": [
+                        {"id": "PLAN-2", "version": 1, "stratum": 3, "suffix": False, "parents": ["PLAN-1"], "deps": ["PLAN-1"], "payload": {"step": "verify"}},
+                    ],
+                },
+            },
+        )
+        c4_2 = g2["kontinuum"]["c4_graph_kv"]
+        assert st == 200 and c4_2["transition_action"] == "prefix-append" and c4_2["prefix_hit_nodes"] >= 2, c4_2
+
+        st, g3 = http_json(
+            f"{base}/v1/completions",
+            {
+                "max_tokens": 8,
+                "context_graph": {
+                    "session_id": "gkv-guard",
+                    "root_id": "PLAN-2",
+                    "producer_digest": stale_pd,
+                    "nodes": [],
+                },
+            },
+        )
+        c4_3 = g3["kontinuum"]["c4_graph_kv"]
+        assert st == 200 and c4_3["producer_contaminated"] is True and c4_3["prefix_hit_nodes"] == 0, c4_3
+        assert c4_3["transition_action"] == "cold-prefill", c4_3
+
+        # 16. Inline `fact_updates` retraction automatically propagates transitive selective-rollback into `context_graph`!
+        st, g4 = http_json(
+            f"{base}/v1/completions",
+            {
+                "max_tokens": 8,
+                "fact_updates": [
+                    {"id": "FACT-GKV-1", "retract": True, "valid_time": 10, "knowledge_time": 8},
+                ],
+                "context_graph": {"session_id": "gkv-guard", "root_id": "PLAN-2", "nodes": []},
+            },
+        )
+        c4_4 = g4["kontinuum"]["c4_graph_kv"]
+        assert st == 200 and c4_4["transition_action"] == "selective-rollback", c4_4
+        assert "PLAN-1" in c4_4["fact_triggered_invalidations"], c4_4
+        assert "PLAN-1" in c4_4["invalidated_nodes"] and "PLAN-2" in c4_4["invalidated_nodes"], c4_4
+
+        # 17. Sealed 5-route contract: ALL removed legacy & non-OpenAI routes return 404 Not Found!
+        for forbidden_path in ("/v1/facts/update", "/v1/graph/execute", "/v1/plan/generate", "/v1/marlin/query/route", "/v1/evolution/admit"):
+            st_f, _ = http_json(f"{base}{forbidden_path}", {"probe": True}, allow_error=True)
+            assert st_f == 404, (forbidden_path, st_f)
+
+        # 18. Sealed request envelope contract: malformed `causal_context` / `context_graph` fails closed with HTTP 400!
+        st_bad1, err_bad1 = http_json(
+            f"{base}/v1/completions",
+            {"prompt": "hi", "causal_context": {"query_digest": "bad-type", "query_cut": {"valid_time": 1, "knowledge_time": 1}}},
+            allow_error=True,
+        )
+        assert st_bad1 == 400 and err_bad1.get("error") == "canonical_entrypoint_contract_violation", (st_bad1, err_bad1)
+        st_bad2, err_bad2 = http_json(
+            f"{base}/v1/chat/completions",
+            {"messages": [{"role": "user", "content": "hi"}], "context_graph": {"root_id": ""}},
+            allow_error=True,
+        )
+        assert st_bad2 == 400 and err_bad2.get("error") == "canonical_entrypoint_contract_violation", (st_bad2, err_bad2)
+
+        # 19. Exact marlin-agent-core OpenAiCompatibleHttpClient (weaver-llm) wire-format loop on /v1/chat/completions
+        st, mc = http_json(
+            f"{base}/v1/chat/completions",
+            {
+                "model": h0.get("model", "Qwen2.5-0.5B-Instruct"),
+                "messages": [
+                    {"role": "system", "content": "You are a concise verification assistant."},
+                    {"role": "user", "content": "Reply with one short line confirming status."},
+                ],
+                "max_tokens": 12,
+            },
+            extra_headers={"Authorization": "Bearer marlin-loopback-no-key"},
+        )
+        assert st == 200 and isinstance(mc["choices"][0]["message"]["content"], str) and len(mc["choices"][0]["message"]["content"]) > 0, mc
+        print(f"[MARLIN OPENAI LOOP /v1/chat/completions] reply={mc['choices'][0]['message']['content']!r}")
+
+        print("SEALED_OPENAI_CONVERGED_E2E_OK (19/19 checks passed, STRICT 5-route OpenAI surface, ZERO legacy routes)")
     finally:
         proc.terminate()
         try:

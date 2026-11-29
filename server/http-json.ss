@@ -33,7 +33,11 @@
         write-sse-meta-chunk!
         write-sse-done!
         make-quiet-http-log-sink
-        format-chat-prompt)
+        format-chat-prompt
+        canonical-client-route?
+        admitted-server-route?
+        assert-admitted-server-route!
+        validate-canonical-generate-request)
 
 (def (now-s)
   => :flonum
@@ -242,3 +246,136 @@
               messages))
           (display "<|im_start|>assistant\n" p)))
       :string))
+
+;;; ── Sealed Canonical OpenAI Entrypoint Contract (Runtime Gate) ──────────
+;;; Enforces that:
+;;;   1. Canonical client execution routes are strictly `/v1/chat/completions`
+;;;      and `/v1/completions` (`canonical-client-route?`).
+;;;   2. The HTTP router surface is closed to `admitted-server-route?` (blocking
+;;;      any ad-hoc `/v1/marlin/*`, `/v1/evolution/*`, or `/v1/engine/*` drift).
+;;;   3. Optional structured extensions (`fact_updates`, `context_graph`,
+;;;      `causal_context`) inside `/v1/chat/completions` and `/v1/completions`
+;;;      are type-checked fail-closed before touching runtime state.
+
+(def +canonical-client-routes+
+  '("/v1/chat/completions" "/v1/completions"))
+
+(def +admitted-server-routes+
+  '("/health" "/v1/models" "/metrics"
+    "/v1/chat/completions" "/v1/completions"))
+
+(def (canonical-client-route? (path : :string))
+  => :boolean
+  (if (member path +canonical-client-routes+) #t #f))
+
+(def (admitted-server-route? (path : :string))
+  => :boolean
+  (if (member path +admitted-server-routes+) #t #f))
+
+(def (assert-admitted-server-route! (path : :string))
+  => :string
+  (unless (admitted-server-route? path)
+    (error "HTTP route violates sealed Kontinuum canonical entrypoint contract" path))
+  path)
+
+(def (%opt-bool? obj (key : :string))
+  => :boolean
+  (if (and (hash-table? obj) (hash-key? obj key))
+    (boolean? (hash-get obj key))
+    #t))
+
+(def (%opt-exact-int? obj (key : :string))
+  => :boolean
+  (if (and (hash-table? obj) (hash-key? obj key))
+    (let ((v (hash-get obj key)))
+      (and (integer? v) (exact? v)))
+    #t))
+
+(def (%producer-digest-hash? pd)
+  => :boolean
+  (and (hash-table? pd)
+       (%opt-exact-int? pd "weights_id")
+       (%opt-exact-int? pd "prefix_layer")
+       (%opt-exact-int? pd "numeric_mode")
+       (%opt-exact-int? pd "kv_layout")))
+
+(def (%fact-update-item? it)
+  => :boolean
+  (and (hash-table? it)
+       (let ((fid (or (json-get it "id") (json-get it "subject_key"))))
+         (or (and (string? fid) (fx> (string-length fid) 0))
+             (and (integer? fid) (exact? fid))))
+       (%opt-bool? it "valid")
+       (%opt-bool? it "retract")
+       (%opt-exact-int? it "valid_time")
+       (%opt-exact-int? it "knowledge_time")))
+
+(def (%context-graph-obj? g)
+  => :boolean
+  (if (and (hash-table? g)
+           (let ((rid (json-get g "root_id")))
+             (and (string? rid) (fx> (string-length rid) 0)))
+           (if (hash-key? g "nodes") (list? (hash-get g "nodes")) #t)
+           (if (hash-key? g "wire_format")
+             (let ((wf (hash-get g "wire_format")))
+               (and (string? wf)
+                    (if (member wf '("compact-canonical" "sorted-json" "canonical-sexpr")) #t #f)))
+             #t)
+           (if (hash-key? g "producer_digest")
+             (%producer-digest-hash? (hash-get g "producer_digest"))
+             #t)
+           (if (hash-key? g "mutated_ids")
+             (let ((ms (hash-get g "mutated_ids")))
+               (and (list? ms)
+                    (let lp ((xs ms))
+                      (cond ((null? xs) #t)
+                            ((string? (car xs)) (lp (cdr xs)))
+                            (else #f)))))
+             #t))
+    #t #f))
+
+(def (%causal-context-obj? cc)
+  => :boolean
+  (if (and (hash-table? cc)
+           (let ((qd (json-get cc "query_digest"))
+                 (qc (json-get cc "query_cut"))
+                 (dk (json-get cc "dep_keys")))
+             (and (integer? qd) (exact? qd)
+                  (hash-table? qc)
+                  (integer? (json-get qc "valid_time")) (exact? (json-get qc "valid_time"))
+                  (integer? (json-get qc "knowledge_time")) (exact? (json-get qc "knowledge_time"))
+                  (if (hash-key? cc "dep_keys")
+                    (and (list? dk)
+                         (let lp ((xs dk))
+                           (cond ((null? xs) #t)
+                                 ((or (string? (car xs))
+                                      (and (integer? (car xs)) (exact? (car xs))))
+                                  (lp (cdr xs)))
+                                 (else #f))))
+                    #t)
+                  (if (hash-key? cc "producer_digest")
+                    (%producer-digest-hash? (hash-get cc "producer_digest"))
+                    #t)
+                  (%opt-bool? cc "policy_authorized")
+                  (%opt-bool? cc "taint_clean"))))
+    #t #f))
+
+;;; Returns `#f` when `obj` conforms to the sealed canonical OpenAI request
+;;; envelope contract, or an error detail string when a contract check fails.
+(def (validate-canonical-generate-request obj)
+  (cond
+   ((not (hash-table? obj))
+    "request body must be a JSON object")
+   ((and (hash-key? obj "fact_updates")
+         (let ((fu (hash-get obj "fact_updates")))
+           (not (and (list? fu)
+                     (let lp ((xs fu))
+                       (or (null? xs) (and (%fact-update-item? (car xs)) (lp (cdr xs)))))))))
+    "invalid fact_updates: expected list of typed bi-temporal fact update objects")
+   ((and (hash-key? obj "context_graph")
+         (not (%context-graph-obj? (hash-get obj "context_graph"))))
+    "invalid context_graph: requires non-empty root_id, optional nodes/wire_format/producer_digest")
+   ((and (hash-key? obj "causal_context")
+         (not (%causal-context-obj? (hash-get obj "causal_context"))))
+    "invalid causal_context: requires integer query_digest, exact integer query_cut(valid_time,knowledge_time), typed dep_keys")
+   (else #f)))

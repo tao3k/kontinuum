@@ -22,14 +22,15 @@
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/objects
                  agentic-ai-lab-temporal-instant
                  agentic-ai-lab-temporal-axes)
-        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/funs
-                 agentic-ai-lab-temporal-compare)
-        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/evidence/funs
-                 agentic-ai-lab-evidence-retrieval
-                 agentic-ai-lab-evidence-use
-                 agentic-ai-lab-evidence-assessment
-                 agentic-ai-lab-evidence-lineage
-                 agentic-ai-lab-evidence-use-audit)
+        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/bitemporal-cone
+                 agentic-ai-lab-bitemporal-mutation
+                 agentic-ai-lab-bitemporal-cone-assess)
+        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration
+                 agentic-ai-lab-evidence-calibration-spec
+                 agentic-ai-lab-evidence-broken-edges
+                 agentic-ai-lab-evidence-calibrate
+                 agentic-ai-lab-evidence-rank-candidates
+                 agentic-ai-lab-solve-causal-tiers)
         :kontinuum-substrate/ffi
         (only-in "../../runtime/evolution/atomic.ss"
                  make-fx-counter
@@ -152,43 +153,31 @@
         "kontinuum.temporal-causality" 'observed)
       #f)))
 
-;;; Bi-temporal event invalidation check on BOTH `valid-time` and `knowledge-time`
-;;; axes, delegated directly to `tao3k/agentic-ai-lab` `agentic-ai-lab-temporal-compare`.
-(def (%event-invalidates-since? (sealed : bitemporal-cut)
-                                (query : bitemporal-cut)
-                                (ev : temporal-event))
-  => :boolean
-  (using (e ev :- temporal-event)
-    (let* ((s-ax (bitemporal-cut->lab-axes "sealed" sealed))
-           (q-ax (bitemporal-cut->lab-axes "query" query))
-           (e-ax (bitemporal-cut->lab-axes
-                   "event" (make-bitemporal-cut e.valid-time e.knowledge-time)))
-           (s-vt (.ref s-ax 'event-instant))
-           (s-kt (.ref s-ax 'ingress-instant))
-           (q-vt (.ref q-ax 'event-instant))
-           (q-kt (.ref q-ax 'ingress-instant))
-           (e-vt (.ref e-ax 'event-instant))
-           (e-kt (.ref e-ax 'ingress-instant)))
-      (and (and (memq (agentic-ai-lab-temporal-compare e-vt q-vt) '(before equal)) #t)
-           (and (memq (agentic-ai-lab-temporal-compare e-kt q-kt) '(before equal)) #t)
-           (or (eq? (agentic-ai-lab-temporal-compare s-vt e-vt) 'before)
-               (eq? (agentic-ai-lab-temporal-compare s-kt e-kt) 'before))))))
-
+;;; Delegate bi-temporal causal-cone dirtiness directly to upstream
+;;; `tao3k/agentic-ai-lab` `agentic-ai-lab-bitemporal-cone-assess`.
 (def (causal-cone-dirty? (dep-keys : :list)
                          (sealed : bitemporal-cut)
                          (query : bitemporal-cut)
                          (events : :list))
   => :boolean
-  (let loop ((rest events))
-    (cond
-      ((null? rest) #f)
-      (else
-       (let ((ev (car rest)))
-         (using (e ev :- temporal-event)
-           (if (and (%event-invalidates-since? sealed query e)
-                    (and (memv e.subject-key dep-keys) #t))
-             #t
-             (loop (cdr rest)))))))))
+  (let* ((s-ax (bitemporal-cut->lab-axes "sealed" sealed))
+         (q-ax (bitemporal-cut->lab-axes "query" query))
+         (deps (map number->string dep-keys))
+         (muts
+          (let loop ((xs events) (idx 0) (acc '()))
+            (if (null? xs)
+              (reverse acc)
+              (using (e (car xs) :- temporal-event)
+                (let* ((mid (string-append "ev-" (number->string idx)))
+                       (ax  (bitemporal-cut->lab-axes
+                              mid (make-bitemporal-cut e.valid-time e.knowledge-time))))
+                  (loop (cdr xs) (fx+ idx 1)
+                        (cons (agentic-ai-lab-bitemporal-mutation
+                                mid (number->string e.subject-key) ax)
+                              acc)))))))
+         (receipt (agentic-ai-lab-bitemporal-cone-assess
+                    "kontinuum-cone" deps s-ax q-ax muts)))
+    (and (.ref receipt 'cone-dirty?) #t)))
 
 ;;; Track-C 0-ULP evidence promotion gate (`promotion_requires_0ulp_and_clean`).
 (def (may-promote-causal-evidence? (is-0ulp? : :boolean)
@@ -248,8 +237,8 @@
            (codes  (%extract-slot0-codes models 'route)))
       (map %code->route codes))))
 
-;;; Declarative ASCENT Dusa closed-set intersection for Marlin 3-Tier Thinking.
-;;; Mirrors `Kontinuum.MarlinCausalBypass.marlinThinkingChoices`.
+;;; Delegate 3-Tier Causal Thinking ASCENT Dusa solver directly to upstream
+;;; `tao3k/agentic-ai-lab` `agentic-ai-lab-solve-causal-tiers`.
 (def (dusa-solve-marlin-tiers (ev : causal-evidence-node)
                               (req-query : :fixnum)
                               (req-producer : producer-digest)
@@ -258,35 +247,17 @@
                               (policy-authorized? : :boolean))
   => :list
   (using (n ev :- causal-evidence-node)
-    (let* ((auth-bit  (%bool->bit policy-authorized?))
-           (taint-bit (%bool->bit n.taint-clean?))
-           (dirty-bit (%bool->bit cone-dirty?))
-           (ulp-bit   (%bool->bit n.from-0ulp?))
-           (q-bit     (%bool->bit (fx= n.query-digest req-query)))
-           (p-bit     (%bool->bit (producer-digest-equal? n.producer req-producer)))
-           (kv-bit    (%bool->bit kv-prefix-clean?))
-           (row       (list auth-bit taint-bit dirty-bit ulp-bit q-bit p-bit kv-bit))
-           (prog
-            (relational-choice-program
-              (relation mctx (auth taint dirty ulp qmatch pmatch kvok) (list row))
-              (choice tier (slot code))
-              (rule (closed (tier 0) (0 1 2 3)))
-              ;; Guard B: Unauthorized or tainted fails closed uniquely to decline (0)
-              (rule (closed (tier 0) (0)) (mctx 0 ?_ ?_ ?_ ?_ ?_ ?_))
-              (rule (closed (tier 0) (0)) (mctx ?_ 0 ?_ ?_ ?_ ?_ ?_))
-              ;; Guard A: Bi-temporal cone dirty forbids Tier-0 bypass (1)
-              (rule (closed (tier 0) (0 2 3)) (mctx ?_ ?_ 1 ?_ ?_ ?_ ?_))
-              ;; Guard C: Missing Track-C 0-ULP provenance forbids Tier-0 bypass (1)
-              (rule (closed (tier 0) (0 2 3)) (mctx ?_ ?_ ?_ 0 ?_ ?_ ?_))
-              ;; Query or ProducerDigest mismatch forbids Tier-0 bypass (1)
-              (rule (closed (tier 0) (0 2 3)) (mctx ?_ ?_ ?_ ?_ 0 ?_ ?_))
-              (rule (closed (tier 0) (0 2 3)) (mctx ?_ ?_ ?_ ?_ ?_ 0 ?_))
-              ;; Dirty Graph-KV prefix forbids Tier-1 linear delta (2)
-              (rule (closed (tier 0) (0 1 3)) (mctx ?_ ?_ ?_ ?_ ?_ ?_ 0))
-              (limits 64 64 64)))
-           (models (relational-choice-solve prog state-budget: 32))
-           (codes  (%extract-slot0-codes models 'tier)))
-      (map %code->tier codes))))
+    (let ((receipt
+           (agentic-ai-lab-solve-causal-tiers
+             "kontinuum-marlin-tiers"
+             policy-authorized?
+             n.taint-clean?
+             cone-dirty?
+             n.from-0ulp?
+             (fx= n.query-digest req-query)
+             (producer-digest-equal? n.producer req-producer)
+             kv-prefix-clean?)))
+      (.ref receipt 'admissible-tiers))))
 
 ;;; Rank admissible Marlin tiers strictly by Token & Compute leverage:
 ;;;   tier-bypass (0 tok) > tier-linear-delta (delta tok) > tier-full-cold > tier-decline.
@@ -522,40 +493,39 @@
       (c-kont-metal-eval-q4-gemm-candidate-0ulp msl-source fn-name dim batch-size))))
 
 ;;; ── 5. Context-Graph Anti-Hallucination Calibration & Weighted Ranking ───
-;;; Mirrors `Kontinuum.SelfEvolutionEval` (Lean 4) & `SelfEvolutionEval` (SysML v2).
-;;; Uses real ASCENT Dusa `relational-choice-program` with `provenance?: #t`.
+;;; Directly delegates to upstream `tao3k/agentic-ai-lab`
+;;; (`agentic-ai-lab-evidence-calibration-spec`, `agentic-ai-lab-evidence-broken-edges`,
+;;; `agentic-ai-lab-evidence-calibrate`, `agentic-ai-lab-evidence-rank-candidates`).
 
-(def +verdict-decline+           0)
-(def +verdict-calibrated-reject+ 1)
-(def +verdict-promote+           2)
+(def (%producer-digest->string (p : producer-digest))
+  => :string
+  (using (pd p :- producer-digest)
+    (string-append
+      (number->string pd.weights-id) ":"
+      (number->string pd.prefix-layer) ":"
+      (number->string pd.numeric-mode) ":"
+      (number->string pd.kv-layout))))
 
-(def (%code->verdict (code : :fixnum))
-  => :symbol
-  (cond
-    ((fx= code +verdict-promote+)           'promote)
-    ((fx= code +verdict-calibrated-reject+) 'calibrated-reject)
-    (else                                   'decline)))
+(def (%evidence->lab-calibration-spec (cid : :string) (ev : context-graph-evidence))
+  (using (g ev :- context-graph-evidence)
+    (agentic-ai-lab-evidence-calibration-spec
+      (string-append "spec:" cid)
+      cid
+      (if (fx> (string-length g.expected-sha) 0) g.expected-sha "sha256:empty-expected")
+      (if (fx> (string-length g.receipt-sha) 0) g.receipt-sha "sha256:empty-receipt")
+      (%producer-digest->string g.expected-producer)
+      (%producer-digest->string g.receipt-producer)
+      g.cmd-receipt-ok?
+      g.hw-receipt-ok?
+      g.user-spec-ok?
+      g.bitemporal-clean?
+      g.taint-clean?)))
 
-;;; Exact broken-edge extractor (`broken_edges_empty_iff_verified`).
+;;; Exact broken-edge extractor delegated to upstream `agentic-ai-lab`.
 (def (broken-evidence-edges (ev : context-graph-evidence))
   => :list
-  (using (g ev :- context-graph-evidence)
-    (let ((acc '()))
-      (unless g.taint-clean?
-        (set! acc (cons 'tainted acc)))
-      (unless g.bitemporal-clean?
-        (set! acc (cons 'bitemporal-dirty acc)))
-      (unless g.user-spec-ok?
-        (set! acc (cons 'spec-violated acc)))
-      (unless g.hw-receipt-ok?
-        (set! acc (cons 'hw-unverified acc)))
-      (unless g.cmd-receipt-ok?
-        (set! acc (cons 'cmd-unverified acc)))
-      (unless (producer-digest-equal? g.receipt-producer g.expected-producer)
-        (set! acc (cons 'producer-mismatch acc)))
-      (unless (string=? g.receipt-sha g.expected-sha)
-        (set! acc (cons 'sha-mismatch acc)))
-      acc)))
+  (agentic-ai-lab-evidence-broken-edges
+    (%evidence->lab-calibration-spec "kontinuum-candidate" ev)))
 
 (def (%raw-weighted-score (w : evidence-weights) (m : candidate-metrics))
   => :integer
@@ -566,119 +536,53 @@
        (* wt.w-kv-reuse mt.kv-reuse-bonus)
        (* wt.w-peer-headroom mt.peer-headroom))))
 
-;;; Declarative ASCENT Dusa calibration with live `provenance?: #t` extraction.
-;;; LLM self-claim is intentionally excluded from the Dusa admission rules
-;;; (`promotion_independent_of_llm_claim`, `hallucination_never_promoted`).
+;;; Declarative ASCENT Dusa calibration delegated directly to upstream
+;;; `agentic-ai-lab-evidence-calibrate` (`provenance?: #t` + `PooFlowEvidenceLineage`).
 (def (calibrate-self-evolution-candidate (llm-claimed-pass? : :boolean)
                                          (ev : context-graph-evidence)
                                          (weights : evidence-weights)
                                          (metrics : candidate-metrics))
   => calibration-report
-  (using (g ev :- context-graph-evidence)
-    (let* ((edges    (broken-evidence-edges ev))
-           (gt-ok?   (null? edges))
-           (row      (list (%bool->bit g.taint-clean?) (%bool->bit gt-ok?)))
-           (prog
-            (relational-choice-program
-              (relation cgctx (taint-ok gt-ok) (list row))
-              (choice verdict (slot code))
-              ;; 0=decline, 1=calibrated-reject, 2=promote
-              (rule (closed (verdict 0) (0 1 2)))
-              ;; Tainted evidence collapses uniquely to decline (0)
-              (rule (closed (verdict 0) (0)) (cgctx 0 ?_))
-              ;; Verified ground truth admits (decline, promote)
-              (rule (closed (verdict 0) (0 2)) (cgctx 1 1))
-              ;; Falsified ground truth forbids promote -> (decline, calibrated-reject)
-              (rule (closed (verdict 0) (0 1)) (cgctx 1 0))
-              (limits 64 64 64)))
-           (models   (relational-choice-solve prog state-budget: 32))
-           (codes    (%extract-slot0-codes models 'verdict))
-           (verdicts (map %code->verdict codes))
-           (chosen   (cond
-                       ((memq 'promote verdicts)           'promote)
-                       ((memq 'calibrated-reject verdicts) 'calibrated-reject)
-                       (else                               'decline)))
-           (prov     (if (pair? models)
-                       (relational-program-query (car models) 'verdict provenance?: #t)
-                       '()))
-           (halluc?  (and llm-claimed-pass? (not gt-ok?)))
-           (eff-sc   (if (eq? chosen 'promote)
-                       (%raw-weighted-score weights metrics)
-                       0)))
-      (make-calibration-report chosen verdicts halluc? eff-sc edges prov))))
+  (let* ((spec ( %evidence->lab-calibration-spec "kontinuum-candidate" ev))
+         (raw  (max 0 (%raw-weighted-score weights metrics)))
+         (rec  (agentic-ai-lab-evidence-calibrate
+                 "kontinuum-calibration" spec llm-claimed-pass? raw)))
+    (make-calibration-report
+      (.ref rec 'verdict)
+      (.ref rec 'admissible-verdicts)
+      (.ref rec 'hallucination-caught?)
+      (.ref rec 'effective-score)
+      (.ref rec 'broken-edges)
+      (.ref rec 'dusa-provenance))))
 
-;;; Divergence-preserving weighted ranking over multiple candidate proposals:
-;;; Each entry in `candidates` is `(list id llm-claimed? evidence metrics)`.
-;;; Inadmissible/hallucinated candidates are excluded regardless of raw metric
-;;; magnitude; all verified candidates remain admissible and are sorted by
-;;; descending Context-Graph weighted score.
+;;; Divergence-preserving weighted ranking delegated directly to upstream
+;;; `agentic-ai-lab-evidence-rank-candidates`.
 (def (rank-admissible-candidates (weights : evidence-weights) (candidates : :list))
   => :list
-  (let* ((scored
-          (let loop ((xs candidates) (acc '()))
-            (if (null? xs)
-              acc
-              (let* ((entry (car xs))
-                     (cid   (car entry))
-                     (claim (cadr entry))
-                     (ev    (caddr entry))
-                     (met   (cadddr entry))
-                     (rep   (calibrate-self-evolution-candidate claim ev weights met)))
-                (if (eq? (calibration-report-verdict rep) 'promote)
-                  (loop (cdr xs)
-                        (cons (cons cid (calibration-report-effective-score rep)) acc))
-                  (loop (cdr xs) acc)))))))
-    ;; Insertion sort descending by effective weighted score
-    (let sort-loop ((xs scored) (sorted '()))
-      (if (null? xs)
-        sorted
-        (let ((item (car xs)))
-          (sort-loop
-            (cdr xs)
-            (let insert ((ys sorted))
-              (cond
-                ((null? ys) (list item))
-                ((>= (cdr item) (cdr (car ys))) (cons item ys))
-                (else (cons (car ys) (insert (cdr ys))))))))))))
+  (let* ((entries
+          (map (lambda (entry)
+                 (let* ((cid     (car entry))
+                        (cid-str (if (symbol? cid) (symbol->string cid) cid))
+                        (claim   (cadr entry))
+                        (ev      (caddr entry))
+                        (met     (cadddr entry)))
+                   (list (%evidence->lab-calibration-spec cid-str ev)
+                         claim
+                         (max 0 (%raw-weighted-score weights met)))))
+               candidates))
+         (ranked (agentic-ai-lab-evidence-rank-candidates entries)))
+    (map (lambda (rec)
+           (cons (string->symbol (.ref rec 'candidate-identity))
+                 (.ref rec 'effective-score)))
+         ranked)))
 
-;;; Project a Kontinuum Context-Graph calibration verdict into an upstream
-;;; SHA-256 content-addressed `tao3k/agentic-ai-lab` `PooFlowEvidenceLineage`
-;;; and execute `agentic-ai-lab-evidence-use-audit`.
+;;; Return the SHA-256 content-addressed upstream `PooFlowEvidenceUseAudit`
+;;; directly from `agentic-ai-lab-evidence-calibrate`.
 (def (audit-calibration-with-lab-lineage (candidate-id : :string)
                                          (ev : context-graph-evidence)
                                          (report : calibration-report))
-  (using ((g ev :- context-graph-evidence)
-          (r report :- calibration-report))
-    (let* ((ev-id    (string-append "ev:" candidate-id))
-           (claim-id (string-append "claim:" candidate-id))
-           (ret      (agentic-ai-lab-evidence-retrieval
-                       (string-append "ret:" candidate-id)
-                       (string-append "query:" candidate-id)
-                       ev-id
-                       g.receipt-sha))
-           (use      (agentic-ai-lab-evidence-use
-                       (string-append "use:" candidate-id)
-                       ev-id
-                       claim-id
-                       g.receipt-sha
-                       g.expected-sha))
-           (verdict  (if (eq? r.verdict 'promote) 'supports 'refutes))
-           (basis    (if (null? r.broken-edges)
-                       "ground-truth-verified"
-                       (string-append "broken-edges:" (number->string (length r.broken-edges)))))
-           (assess   (agentic-ai-lab-evidence-assessment
-                       (string-append "assess:" candidate-id)
-                       use
-                       "kontinuum.live-evolution"
-                       "ascent-dusa-context-graph"
-                       verdict
-                       basis))
-           (lineage  (agentic-ai-lab-evidence-lineage
-                       (string-append "lineage:" candidate-id)
-                       (list ret)
-                       (list use)
-                       (list assess)
-                       '())))
-      (agentic-ai-lab-evidence-use-audit
-        (string-append "audit:" candidate-id)
-        lineage))))
+  (using (r report :- calibration-report)
+    (let* ((spec (%evidence->lab-calibration-spec candidate-id ev))
+           (rec  (agentic-ai-lab-evidence-calibrate
+                   candidate-id spec r.hallucination-caught? (max 0 r.effective-score))))
+      (.ref rec 'lineage-audit))))

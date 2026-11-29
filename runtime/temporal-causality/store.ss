@@ -30,6 +30,7 @@
         fact-store-live-valid-quotes
         fact-store-commit-write!
         fact-store-list-facts
+        fact-store-retracted-ids
         fact-store-list-writes
         fact-store-write-count
         fact-store-epoch
@@ -370,6 +371,19 @@
         s.facts)
       (mutex-unlock! s.mu)
       (reverse out))))
+
+(def (fact-store-retracted-ids (fs : fact-store))
+  => :list
+  (using (s fs :- fact-store)
+    (mutex-lock! s.mu)
+    (let ((out '()))
+      (hash-for-each
+        (lambda (_k (fe :- fact-entry))
+          (unless fe.valid?
+            (set! out (cons fe.id out))))
+        s.facts)
+      (mutex-unlock! s.mu)
+      out)))
 
 (def (fact-store-list-writes (fs : fact-store))
   => :list

@@ -25,7 +25,6 @@
           evidence-store-count: impl.evidence-store-count
           evidence-store-seal!: impl.evidence-store-seal!
           admissible-causal-tiers: impl.admissible-causal-tiers
-          route-causal-query: impl.route-causal-query
           calibrate-context-graph-evidence: impl.calibrate-context-graph-evidence
           evidence-store-execute-or-bypass!: impl.evidence-store-execute-or-bypass!))
   features: (.o))

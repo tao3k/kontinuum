@@ -7,7 +7,7 @@
 ;;; Thinking-Bypass engine boundary.
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record Bool String Symbol List Or Exactly)
+        (only-in :clan/poo/type define-type Type. Function. Record Bool String Symbol List Or Exactly element?)
         (only-in :clan/poo/number Integer)
         (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/time/types
                  AgenticAILabTemporalAxes)
@@ -44,6 +44,13 @@
         EvidenceWeightsType
         CandidateMetricsType
         CalibrationReportType
+        CanonicalClientRouteType
+        ObservabilityRouteType
+        AdmittedServerRouteType
+        FactUpdateItemType
+        ContextGraphEnvelopeType
+        CausalContextEnvelopeType
+        CanonicalOpenAIGenerateRequestType
         LiveEvolutionScopeType)
 
 (defstruct producer-digest
@@ -245,6 +252,94 @@
   .element?: (lambda (v) (or (pair? v) (symbol? v) (vector? v))))
 (define-type (VoidOrBoolType @ Type.)
   .element?: (lambda (v) (or (void? v) (boolean? v))))
+
+;;; ── Sealed Canonical OpenAI Entrypoint Type Contract (Zero `Any`) ───────
+;;; Formally closes the HTTP transport surface so no agent or contributor can
+;;; add routes outside standard OpenAI `/v1/chat/completions` & `/v1/completions`
+;;; (plus observability and frozen legacy benchmark shims).
+
+(define-type CanonicalClientRouteType
+  (Or (Exactly "/v1/chat/completions")
+      (Exactly "/v1/completions")))
+
+(define-type ObservabilityRouteType
+  (Or (Exactly "/health")
+      (Exactly "/v1/models")
+      (Exactly "/metrics")))
+
+(define-type AdmittedServerRouteType
+  (Or CanonicalClientRouteType
+      ObservabilityRouteType))
+
+(def (%opt-bool-field? ht key)
+  (or (not (hash-key? ht key)) (boolean? (hash-get ht key))))
+
+(def (%opt-int-field? ht key)
+  (or (not (hash-key? ht key)) (exact-integer? (hash-get ht key))))
+
+(def (%producer-digest-map? pd)
+  (and (hash-table? pd)
+       (%opt-int-field? pd "weights_id")
+       (%opt-int-field? pd "prefix_layer")
+       (%opt-int-field? pd "numeric_mode")
+       (%opt-int-field? pd "kv_layout")))
+
+(define-type (FactUpdateItemType @ Type.)
+  .element?:
+  (lambda (v)
+    (and (hash-table? v)
+         (let ((fid (or (hash-get v "id") (hash-get v "subject_key"))))
+           (or (and (string? fid) (> (string-length fid) 0))
+               (exact-integer? fid)))
+         (%opt-bool-field? v "valid")
+         (%opt-bool-field? v "retract")
+         (%opt-int-field? v "valid_time")
+         (%opt-int-field? v "knowledge_time"))))
+
+(define-type (ContextGraphEnvelopeType @ Type.)
+  .element?:
+  (lambda (v)
+    (and (hash-table? v)
+         (let ((rid (hash-get v "root_id")))
+           (and (string? rid) (> (string-length rid) 0)))
+         (or (not (hash-key? v "nodes")) (list? (hash-get v "nodes")))
+         (or (not (hash-key? v "wire_format"))
+             (and (member (hash-get v "wire_format")
+                          '("compact-canonical" "sorted-json" "canonical-sexpr"))
+                  #t))
+         (or (not (hash-key? v "producer_digest"))
+             (%producer-digest-map? (hash-get v "producer_digest"))))))
+
+(define-type (CausalContextEnvelopeType @ Type.)
+  .element?:
+  (lambda (v)
+    (and (hash-table? v)
+         (exact-integer? (hash-get v "query_digest"))
+         (let ((qc (hash-get v "query_cut")))
+           (and (hash-table? qc)
+                (exact-integer? (hash-get qc "valid_time"))
+                (exact-integer? (hash-get qc "knowledge_time"))))
+         (or (not (hash-key? v "dep_keys"))
+             (and (list? (hash-get v "dep_keys"))
+                  (andmap (lambda (k) (or (string? k) (exact-integer? k)))
+                          (hash-get v "dep_keys"))))
+         (or (not (hash-key? v "producer_digest"))
+             (%producer-digest-map? (hash-get v "producer_digest")))
+         (%opt-bool-field? v "policy_authorized")
+         (%opt-bool-field? v "taint_clean"))))
+
+(define-type (CanonicalOpenAIGenerateRequestType @ Type.)
+  .element?:
+  (lambda (v)
+    (and (hash-table? v)
+         (or (not (hash-key? v "fact_updates"))
+             (and (list? (hash-get v "fact_updates"))
+                  (andmap (lambda (it) (element? FactUpdateItemType it))
+                          (hash-get v "fact_updates"))))
+         (or (not (hash-key? v "context_graph"))
+             (element? ContextGraphEnvelopeType (hash-get v "context_graph")))
+         (or (not (hash-key? v "causal_context"))
+             (element? CausalContextEnvelopeType (hash-get v "causal_context"))))))
 
 (define-type LiveEvolutionScopeType
   (.cc (Record make-producer-digest: [(.cc Function. inputs: [Integer Integer Integer Integer] outputs: [ProducerDigestType])]

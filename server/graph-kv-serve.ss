@@ -64,11 +64,13 @@
   final: #t)
 
 (defstruct gkv-session
-  ((nodes        :~ hash-table?)
-   (next-epoch   :- :fixnum)
-   (last-segs    :- :list)
-   (last-spine   :- :fixnum)
-   (rebase-count :- :fixnum))
+  ((nodes             :~ hash-table?)
+   (next-epoch        :- :fixnum)
+   (last-segs         :- :list)
+   (last-spine        :- :fixnum)
+   (rebase-count      :- :fixnum)
+   (last-epoch-id     :- :fixnum)
+   (last-producer-key :- :string))
   final: #t)
 
 (defstruct graph-kv-store
@@ -423,10 +425,58 @@
                            (gkv-node id ver stratum epoch suf? eff-parents eff-deps payload chash sup)))))))
       raw-nodes)))
 
+(def (gkv-producer-key-from-obj obj (default-key : :string))
+  => :string
+  (let ((pd (json-get obj "producer_digest")))
+    (if (hash-table? pd)
+      (string-append
+        (gkv-str (or (json-get pd "weights_id") 1)) ":"
+        (gkv-str (or (json-get pd "prefix_layer") 0)) ":"
+        (gkv-str (or (json-get pd "numeric_mode") 1)) ":"
+        (gkv-str (or (json-get pd "kv_layout") 16)))
+      default-key)))
+
+(def (gkv-upcase (s : :string))
+  => :string
+  (let* ((n (string-length s))
+         (out (make-string n)))
+    (let lp ((i 0))
+      (when (fx< i n)
+        (string-set! out i (char-upcase (string-ref s i)))
+        (lp (fx+ i 1))))
+    out))
+
+(def (gkv-fact-triggered-mutations nodes-tbl (retracted-facts : :list))
+  => :list
+  (if (null? retracted-facts)
+    '()
+    (let ((ret-tbl (make-hash-table))
+          (hits '()))
+      (for-each (lambda (f) (hash-put! ret-tbl (gkv-upcase (gkv-str f)) #t)) retracted-facts)
+      (hash-for-each
+        (lambda (nid nd)
+          (using (n nd :- gkv-node)
+            (when (or (hash-get ret-tbl (gkv-upcase nid))
+                      (let lp ((ds n.deps))
+                        (cond ((null? ds) #f)
+                              ((hash-get ret-tbl (gkv-upcase (car ds))) #t)
+                              (else (lp (cdr ds))))))
+              (set! hits (cons nid hits)))))
+        nodes-tbl)
+      (gkv-stable-sort hits string<?))))
+
 ;;; Compile an incoming `POST /v1/graph/execute` request payload via native Gerbil `c4-linearize*`.
+;;; Enforces live `Runtime.evolution` `ProducerDigest` KV contamination guards,
+;;; fail-closed worker health, and automatic `Runtime.temporal-causality` fact-retraction rollback.
 ;;; Returns `(values prompt-str c4-receipt-hash-table)`.
-(def (graph-kv-compile-request! (store : graph-kv-store) (obj :~ hash-table?))
+(def (graph-kv-compile-request! (store : graph-kv-store) (obj :~ hash-table?)
+                                (live-epoch-id : :fixnum := 1)
+                                (live-producer-key : :string := "1:0:1:16")
+                                (worker-healthy? : :boolean := #t)
+                                (retracted-facts : :list := '()))
   (using (st store :- graph-kv-store)
+    (unless worker-healthy?
+      (error "Evolution worker unhealthy; refusing /v1/graph/execute"))
     (let* ((sid (let ((r (json-get obj "session_id")))
                   (if (and (string? r) (fx> (string-length r) 0)) r "default-graph")))
            (wire-fmt (let ((r (json-get obj "wire_format")))
@@ -437,8 +487,9 @@
            (auto-rebase? (if (and (hash-table? obj) (hash-key? obj "auto_rebase"))
                            (eq? (hash-get obj "auto_rebase") #t)
                            #t))
+           (req-producer-key (gkv-producer-key-from-obj obj live-producer-key))
            (mut-raw (json-get obj "mutated_ids"))
-           (mutated-ids (if (list? mut-raw) (map gkv-str mut-raw) '()))
+           (req-mutated-ids (if (list? mut-raw) (map gkv-str mut-raw) '()))
            (nodes-raw (json-get obj "nodes"))
            (raw-nodes (if (list? nodes-raw) nodes-raw '()))
            (root-id (gkv-str (or (json-get obj "root_id") "")))
@@ -447,12 +498,23 @@
         (error "Missing root_id in /v1/graph/execute request"))
       (mutex-lock! st.mu)
       (let* ((sess (or (hash-get st.sessions sid)
-                       (let ((fresh (gkv-session (make-hash-table) 1 '() 0 0)))
+                       (let ((fresh (gkv-session (make-hash-table) 1 '() 0 0 live-epoch-id live-producer-key)))
                          (hash-put! st.sessions sid fresh)
                          fresh)))
-             (prev-segs (gkv-session-last-segs sess)))
+             (prev-segs (gkv-session-last-segs sess))
+             (prev-prod-key (gkv-session-last-producer-key sess))
+             (producer-contaminated?
+              (or (not (string=? req-producer-key live-producer-key))
+                  (and (pair? prev-segs)
+                       (not (string=? prev-prod-key live-producer-key))))))
         (gkv-ingest-nodes! sess raw-nodes)
-        (let* ((emit-ids-0 (gkv-c4-linearize-nodes (gkv-session-nodes sess) root-id))
+        (let* ((fact-hits (gkv-fact-triggered-mutations (gkv-session-nodes sess) retracted-facts))
+               (mutated-ids
+                (let lp ((xs (append req-mutated-ids fact-hits)) (seen '()) (acc '()))
+                  (cond ((null? xs) (reverse acc))
+                        ((member (car xs) seen) (lp (cdr xs) seen acc))
+                        (else (lp (cdr xs) (cons (car xs) seen) (cons (car xs) acc))))))
+               (emit-ids-0 (gkv-c4-linearize-nodes (gkv-session-nodes sess) root-id))
                (sup-tbl (make-hash-table))
                (_ (for-each (lambda (id)
                               (let* ((nd (hash-get (gkv-session-nodes sess) id))
@@ -489,17 +551,20 @@
                           (for-each (lambda (x) (hash-put! ht x #t)) inv-ids)
                           ht))
                (reused-nodes
-                (let lp ((ps prev-segs) (ns segs) (cnt 0))
-                  (if (and (pair? ps) (pair? ns)
-                           (let ((a (car ps)) (b (car ns)))
-                             (and (not (hash-get inv-tbl (gkv-seg-id a)))
-                                  (string=? (gkv-seg-id a) (gkv-seg-id b))
-                                  (= (gkv-seg-content-hash a) (gkv-seg-content-hash b))
-                                  (string=? (gkv-seg-text a) (gkv-seg-text b)))))
-                    (lp (cdr ps) (cdr ns) (fx+ cnt 1))
-                    cnt)))
+                (if producer-contaminated?
+                  0
+                  (let lp ((ps prev-segs) (ns segs) (cnt 0))
+                    (if (and (pair? ps) (pair? ns)
+                             (let ((a (car ps)) (b (car ns)))
+                               (and (not (hash-get inv-tbl (gkv-seg-id a)))
+                                    (string=? (gkv-seg-id a) (gkv-seg-id b))
+                                    (= (gkv-seg-content-hash a) (gkv-seg-content-hash b))
+                                    (string=? (gkv-seg-text a) (gkv-seg-text b)))))
+                      (lp (cdr ps) (cdr ns) (fx+ cnt 1))
+                      cnt))))
                (action
                 (cond
+                 (producer-contaminated? "cold-prefill")
                  ((null? prev-segs) "cold-prefill")
                  ((pair? mutated-ids) "selective-rollback")
                  (did-rebase? "epoch-rebase")
@@ -541,6 +606,8 @@
                              full-body)))
           (set! (gkv-session-last-segs sess) segs)
           (set! (gkv-session-last-spine sess) spine-len)
+          (set! (gkv-session-last-epoch-id sess) live-epoch-id)
+          (set! (gkv-session-last-producer-key sess) live-producer-key)
           (mutex-unlock! st.mu)
           (atomic-fxbox-fetch-add! st.total-execs 1 (memory-order relaxed))
           (cond
@@ -553,6 +620,10 @@
             (hash ("session_id" sid)
                   ("wire_format" wire-fmt)
                   ("transition_action" action)
+                  ("epoch_id" live-epoch-id)
+                  ("producer_key" live-producer-key)
+                  ("producer_contaminated" producer-contaminated?)
+                  ("fact_triggered_invalidations" fact-hits)
                   ("c4_order" emit-ids)
                   ("spine_len" spine-len)
                   ("spine_hash" spine-hash)

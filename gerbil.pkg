@@ -5,4 +5,4 @@
 ;;; transitively provides Yuanxu, Gerbil-POO, Gerbil-Ascent, Gerbil-Parser
 ;;; (via orgize), Gerbil-Scheme-Rust, and the Python/Lambda-Aitia runtime cohort.
 (package: tao3k/kontinuum
- depend: ("github.com/tao3k/agentic-ai-lab@35d5a3b8cefeb99593b74e7507607b7862cc2331"))
+ depend: ("github.com/tao3k/agentic-ai-lab@abda16b70a295b9daeed47fa0f76064e0f6fa814"))

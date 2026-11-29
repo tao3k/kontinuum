@@ -13,7 +13,12 @@
 
 (import :std/test
         :clan/poo/object
+        (only-in :clan/poo/type element?)
         :tao3k/kontinuum/init
+        (only-in :tao3k/kontinuum/compiler/live-evolution/types
+                 CanonicalClientRouteType
+                 AdmittedServerRouteType
+                 CanonicalOpenAIGenerateRequestType)
         (only-in "../../../../runtime/evolution/atomic.ss"
                  make-oneshot-cell
                  oneshot-cell-state
@@ -330,4 +335,72 @@
           (check (.ref audit-ok 'refuted-use-identities) => '())
           (check (.ref audit-ok 'status) => 'declared-reviewed)
           (check (.ref audit-bd 'supported-use-identities) => '())
-          (check (.ref audit-bd 'refuted-use-identities) => '("use:cand-c")))))))
+          (check (.ref audit-bd 'refuted-use-identities) => '("use:cand-c")))))
+
+    (test-case "Sealed 5-Route Canonical OpenAI Entrypoint Contract (Zero Legacy Routes, Zero Any)"
+      (let* ((serve-src (call-with-input-file "bin/kontinuum-serve.ss"
+                          (lambda (p)
+                            (let lp ((acc '()))
+                              (let ((ln (read-line p)))
+                                (if (eof-object? ln)
+                                  (reverse acc)
+                                  (lp (cons ln acc))))))))
+             (mounted-paths
+              (let lp ((lines serve-src) (acc '()))
+                (if (null? lines)
+                  (reverse acc)
+                  (let* ((ln (car lines))
+                         (marker "assert-admitted-server-route! \"")
+                         (mlen (string-length marker))
+                         (n (string-length ln)))
+                    (let find-pos ((i 0))
+                      (cond
+                        ((> (+ i mlen) n) (lp (cdr lines) acc))
+                        ((string=? (substring ln i (+ i mlen)) marker)
+                         (let find-end ((j (+ i mlen)))
+                           (if (or (>= j n) (char=? (string-ref ln j) #\"))
+                             (lp (cdr lines) (cons (substring ln (+ i mlen) j) acc))
+                             (find-end (+ j 1)))))
+                        (else (find-pos (+ i 1))))))))))
+        ;; 1. Exactly the 5 sealed routes exist in bin/kontinuum-serve.ss (zero legacy/extra routes!)
+        (check (length mounted-paths) => 5)
+        (check (andmap (lambda (p) (element? AdmittedServerRouteType p)) mounted-paths) => #t)
+        (check (and (member "/v1/chat/completions" mounted-paths)
+                    (member "/v1/completions" mounted-paths) #t) => #t)
+        ;; 2. All legacy & non-OpenAI routes are strictly REJECTED by the sealed type contract!
+        (check (element? AdmittedServerRouteType "/v1/facts/update") => #f)
+        (check (element? AdmittedServerRouteType "/v1/graph/execute") => #f)
+        (check (element? AdmittedServerRouteType "/v1/plan/generate") => #f)
+        (check (element? AdmittedServerRouteType "/v1/marlin/query/route") => #f)
+        (check (element? AdmittedServerRouteType "/v1/evolution/admit") => #f)
+        (check (element? AdmittedServerRouteType "/v1/engine/epoch") => #f)
+        ;; 3. Canonical client execution routes are strictly OpenAI completions/chat
+        (check (element? CanonicalClientRouteType "/v1/chat/completions") => #t)
+        (check (element? CanonicalClientRouteType "/v1/completions") => #t)
+        (check (element? CanonicalClientRouteType "/health") => #f)
+        ;; 4. Request envelope contract positively accepts unified fact_updates + context_graph + causal_context
+        ;;    and negatively rejects malformed envelopes fail-closed!
+        (let ((valid-req
+               (hash ("prompt" "verify")
+                     ("fact_updates"
+                      (list (hash ("id" "FACT-101") ("retract" #t)
+                                  ("valid_time" 10) ("knowledge_time" 6))))
+                     ("context_graph"
+                      (hash ("root_id" "PLAN-1") ("nodes" '()) ("wire_format" "compact-canonical")))
+                     ("causal_context"
+                      (hash ("query_digest" 9001)
+                            ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 6)))
+                            ("dep_keys" '("FACT-101"))
+                            ("policy_authorized" #t)
+                            ("taint_clean" #t)))))
+              (bad-fact-req
+               (hash ("fact_updates" (list (hash ("retract" #t))))))
+              (bad-graph-req
+               (hash ("context_graph" (hash ("root_id" "")))))
+              (bad-causal-req
+               (hash ("causal_context" (hash ("query_digest" "not-int")
+                                             ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 6))))))))
+          (check (element? CanonicalOpenAIGenerateRequestType valid-req) => #t)
+          (check (element? CanonicalOpenAIGenerateRequestType bad-fact-req) => #f)
+          (check (element? CanonicalOpenAIGenerateRequestType bad-graph-req) => #f)
+          (check (element? CanonicalOpenAIGenerateRequestType bad-causal-req) => #f))))))

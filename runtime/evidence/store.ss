@@ -28,7 +28,6 @@
         evidence-store-count
         evidence-store-seal!
         admissible-causal-tiers
-        route-causal-query
         calibrate-context-graph-evidence
         evidence-store-execute-or-bypass!)
 
@@ -147,61 +146,6 @@
            (acc (if kv-clean? (cons 'tier-linear-delta acc) acc)))
       (if bypass? (cons 'tier-bypass acc) acc))))
 
-;;; Pure bi-temporal tier routing query (stateless dry-run or live fact-store).
-(def (route-causal-query obj (facts #f))
-  (let* ((ev-obj      (%hget obj "evidence"))
-         (req-query   (%as-fx (%hget obj "query_digest") 0))
-         (req-prod    (hash->producer-digest (%hget obj "producer_digest")))
-         (qcut-obj    (%hget obj "query_cut"))
-         (qv          (if (hash-table? qcut-obj) (%as-fx (%hget qcut-obj "valid_time") 0) 0))
-         (qk          (if (hash-table? qcut-obj) (%as-fx (%hget qcut-obj "knowledge_time") 0) 0))
-         (events-raw  (%hget obj "temporal_events"))
-         (kv-clean?   (%as-bool (%hget obj "kv_prefix_clean") #t))
-         (auth?       (%as-bool (%hget obj "policy_authorized") #t))
-         (delta-toks  (%as-fx (%hget obj "delta_tokens") 32))
-         (full-toks   (%as-fx (%hget obj "full_tokens") 512))
-         (has-ev?     (hash-table? ev-obj))
-         (ev-query    (if has-ev? (%as-fx (%hget ev-obj "query_digest") -1) -1))
-         (ev-prod     (if has-ev? (hash->producer-digest (%hget ev-obj "producer_digest")) req-prod))
-         (scut-obj    (and has-ev? (%hget ev-obj "sealed_cut")))
-         (sv          (if (hash-table? scut-obj) (%as-fx (%hget scut-obj "valid_time") 0) 0))
-         (sk          (if (hash-table? scut-obj) (%as-fx (%hget scut-obj "knowledge_time") 0) 0))
-         (dep-keys    (let ((ks (and has-ev? (%hget ev-obj "dep_keys")))) (if (list? ks) ks '())))
-         (taint-ok?   (if has-ev? (%as-bool (%hget ev-obj "taint_clean") #t) #t))
-         (from-0ulp?  (if has-ev? (%as-bool (%hget ev-obj "from_0ulp") #f) #f))
-         (ev-payload  (and has-ev? (%hget ev-obj "payload")))
-         (dirty?      (cond
-                        ((list? events-raw)
-                         (temporal-cone-dirty? dep-keys sv sk qv qk events-raw))
-                        ((fact-store? facts)
-                         (fact-store-cone-dirty? facts dep-keys sv sk qv qk))
-                        (else #f)))
-         (tiers       (admissible-causal-tiers
-                        auth? taint-ok? dirty? from-0ulp?
-                        (fx= ev-query req-query)
-                        (producer-digest-equal? ev-prod req-prod)
-                        kv-clean?))
-         (best        (cond
-                        ((memq 'tier-bypass tiers)       'tier-bypass)
-                        ((memq 'tier-linear-delta tiers) 'tier-linear-delta)
-                        ((memq 'tier-full-cold tiers)    'tier-full-cold)
-                        (else                            'tier-decline)))
-         (toks        (cond
-                        ((eq? best 'tier-bypass)       0)
-                        ((eq? best 'tier-linear-delta) delta-toks)
-                        ((eq? best 'tier-full-cold)    full-toks)
-                        (else                          0)))
-         (saved       (cond
-                        ((eq? best 'tier-bypass)       full-toks)
-                        ((eq? best 'tier-linear-delta) (fxmax 0 (fx- full-toks delta-toks)))
-                        (else                          0))))
-    (hash ("selected_tier" (symbol->string best))
-          ("admissible_tiers" (map symbol->string tiers))
-          ("cone_dirty" dirty?)
-          ("thinking_tokens" toks)
-          ("tokens_saved" saved)
-          ("bypass_payload" (if (eq? best 'tier-bypass) ev-payload #f)))))
-
 ;;; Context-Graph Anti-Hallucination Calibration (`SelfEvolutionEval.lean`):
 ;;; Verifies candidate promotion strictly against ground-truth evidence edges,
 ;;; independent of LLM self-report, returning exact broken-edge provenance and
@@ -274,46 +218,56 @@
       (mutex-lock! es.mx)
       (let ((entry (hash-get es.entries qdig)))
         (mutex-unlock! es.mx)
-        (cond
-          ((or (not auth?) (not taint-ok?))
-           (hash ("selected_tier" "tier-decline")
-                 ("gpu_executed" #f)
-                 ("cone_dirty" #f)
-                 ("thinking_tokens" 0)
-                 ("tokens_saved" 0)
-                 ("wall_ms" (* (- (%now-s) t0) 1000.0))
-                 ("text" "")))
-          ((and entry
-                (evidence-entry? entry)
-                (using (e entry :- evidence-entry)
-                  (and e.taint-clean?
-                       e.from-0ulp?
-                       (producer-digest-equal? e.producer req-prod)
-                       (not (fact-store-cone-dirty? facts e.dep-keys e.sealed-vt e.sealed-kt qv qk)))))
-           (using (e entry :- evidence-entry)
-             (hash ("selected_tier" "tier-bypass")
+        (let* ((has-entry? (and entry (evidence-entry? entry)))
+               (dirty?     (if has-entry?
+                             (using (e entry :- evidence-entry)
+                               (fact-store-cone-dirty? facts e.dep-keys e.sealed-vt e.sealed-kt qv qk))
+                             #f))
+               (e-taint?   (if has-entry? (evidence-entry-taint-clean? entry) #t))
+               (e-0ulp?    (if has-entry? (evidence-entry-from-0ulp? entry) #f))
+               (p-match?   (if has-entry?
+                             (producer-digest-equal? (evidence-entry-producer entry) req-prod)
+                             #f))
+               (tiers      (admissible-causal-tiers
+                             auth? (and taint-ok? e-taint?) dirty? e-0ulp?
+                             has-entry? p-match? dirty?))
+               (best       (cond
+                             ((memq 'tier-bypass tiers)       'tier-bypass)
+                             ((memq 'tier-linear-delta tiers) 'tier-linear-delta)
+                             ((memq 'tier-full-cold tiers)    'tier-full-cold)
+                             (else                            'tier-decline))))
+          (cond
+            ((eq? best 'tier-decline)
+             (hash ("selected_tier" "tier-decline")
+                   ("admissible_tiers" (map symbol->string tiers))
                    ("gpu_executed" #f)
-                   ("cone_dirty" #f)
+                   ("cone_dirty" dirty?)
                    ("thinking_tokens" 0)
-                   ("tokens_saved" e.tokens-count)
+                   ("tokens_saved" 0)
                    ("wall_ms" (* (- (%now-s) t0) 1000.0))
-                   ("text" (if (string? e.payload) e.payload ""))
-                   ("sealed_cut" (hash ("valid_time" e.sealed-vt) ("knowledge_time" e.sealed-kt))))))
-          (else
-           (let* ((was-dirty? (and entry
-                                   (evidence-entry? entry)
-                                   (using (e entry :- evidence-entry)
-                                     (fact-store-cone-dirty? facts e.dep-keys e.sealed-vt e.sealed-kt qv qk))))
-                  (tier-str   (if was-dirty? "tier-linear-delta" "tier-full-cold")))
+                   ("text" "")))
+            ((eq? best 'tier-bypass)
+             (using (e entry :- evidence-entry)
+               (hash ("selected_tier" "tier-bypass")
+                     ("admissible_tiers" (map symbol->string tiers))
+                     ("gpu_executed" #f)
+                     ("cone_dirty" #f)
+                     ("thinking_tokens" 0)
+                     ("tokens_saved" e.tokens-count)
+                     ("wall_ms" (* (- (%now-s) t0) 1000.0))
+                     ("text" (if (string? e.payload) e.payload ""))
+                     ("sealed_cut" (hash ("valid_time" e.sealed-vt) ("knowledge_time" e.sealed-kt))))))
+            (else
              (let-values (((gen-text n-gen) (run-live-decode! prompt max-toks)))
                (mutex-lock! es.mx)
                (hash-put! es.entries qdig
                           (make-evidence-entry
                             qdig req-prod qv qk deps #t #t n-gen gen-text))
                (mutex-unlock! es.mx)
-               (hash ("selected_tier" tier-str)
+               (hash ("selected_tier" (symbol->string best))
+                     ("admissible_tiers" (map symbol->string tiers))
                      ("gpu_executed" #t)
-                     ("cone_dirty" (if was-dirty? #t #f))
+                     ("cone_dirty" dirty?)
                      ("thinking_tokens" n-gen)
                      ("tokens_saved" 0)
                      ("wall_ms" (* (- (%now-s) t0) 1000.0))
