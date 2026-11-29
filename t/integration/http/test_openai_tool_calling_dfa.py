@@ -71,6 +71,31 @@ def http_json(port: int, path: str, payload=None, method=None, timeout=120):
         return e.code, body
 
 
+def http_sse(port: int, path: str, payload: dict, timeout=120):
+    url = f"http://127.0.0.1:{port}{path}"
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method="POST",
+        headers={"Content-Type": "application/json"},
+    )
+    frames = []
+    saw_done = False
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        assert resp.status == 200, resp.status
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line or line.startswith(":"):
+                continue
+            if line == "data: [DONE]":
+                saw_done = True
+                break
+            if line.startswith("data: "):
+                frames.append(json.loads(line[6:]))
+    return frames, saw_done
+
+
 def wait_ready(port: int, proc: subprocess.Popen, timeout=90):
     t0 = time.time()
     while time.time() - t0 < timeout:
@@ -160,6 +185,8 @@ def main():
 
         # --- Sub-test 1: Health & HTTP 400 validation ---
         assert health.get("openai_tool_calling_dfa") is True, health
+        assert health.get("streaming_tool_calls_sse") is True, health
+        assert health.get("parallel_tool_calls_dfa") is True, health
         for bad_req in [
             {
                 "messages": [{"role": "user", "content": "hi"}],
@@ -307,13 +334,144 @@ def main():
         cached = r4_t1["kontinuum"]["radix_ttl_cached_tokens"]
         assert cached >= t0_plen, f"Expected COW reuse across tools prompt: {cached} < {t0_plen}"
 
+        print(
+            f"[sub-test 4] multiturn_tool_loop_cow_ok | t0_plen={t0_plen} t1_cached={cached} "
+            f"ans_preview={final_ans[:60]!r}"
+        )
+
+        # --- Sub-test 5: `parallel_tool_calls: true` Array Byte-DFA ---
+        st5, r5 = http_json(
+            port,
+            "/v1/chat/completions",
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": (
+                            "Call BOTH functions in a JSON array of 2 tool calls: "
+                            "1) get_weather with city Tokyo and unit celsius, and "
+                            "2) lookup_order with order_id 4207 and include_items true."
+                        ),
+                    }
+                ],
+                "max_tokens": 128,
+                "temperature": 0.0,
+                "tools": TOOLS,
+                "tool_choice": "required",
+                "parallel_tool_calls": True,
+            },
+        )
+        assert st5 == 200, (st5, r5)
+        c5 = r5["choices"][0]
+        assert c5["finish_reason"] == "tool_calls", c5
+        assert c5["message"]["content"] is None, c5
+        tc5 = c5["message"]["tool_calls"]
+        assert isinstance(tc5, list) and 1 <= len(tc5) <= 4, tc5
+        seen_ids = set()
+        fn_names_5 = []
+        for tc in tc5:
+            assert tc["id"] not in seen_ids, tc5
+            seen_ids.add(tc["id"])
+            fname = tc["function"]["name"]
+            assert fname in {"get_weather", "lookup_order", "cancel_ticket"}, tc
+            fargs = json.loads(tc["function"]["arguments"])
+            assert isinstance(fargs, dict), fargs
+            if fname == "get_weather":
+                assert isinstance(fargs["city"], str) and fargs["unit"] in {"celsius", "fahrenheit"}
+            elif fname == "lookup_order":
+                assert isinstance(fargs["order_id"], int) and isinstance(fargs["include_items"], bool)
+            fn_names_5.append(fname)
+        so5 = r5["kontinuum"]["structured_output"]
+        assert so5["dfa_states"] > 0 and so5["dfa_accepted"] is True, so5
+        print(
+            f"[sub-test 5] parallel_tool_calls_array_dfa_ok | count={len(tc5)} "
+            f"fns={fn_names_5} dfa_states={so5['dfa_states']}"
+        )
+
+        # --- Sub-test 6: Streaming OpenAI SSE `delta.tool_calls` Zero-Leak & 0-ULP Parity ---
+        frames6, saw_done6 = http_sse(
+            port,
+            "/v1/chat/completions",
+            {
+                "messages": [{"role": "user", "content": "What is the weather in Tokyo in celsius?"}],
+                "max_tokens": 64,
+                "temperature": 0.0,
+                "stream": True,
+                "tools": TOOLS,
+                "tool_choice": {"type": "function", "function": {"name": "get_weather"}},
+            },
+        )
+        assert saw_done6 is True and len(frames6) >= 3, (saw_done6, frames6)
+        rebuilt = {}
+        arg_chunk_count = 0
+        final_reason6 = None
+        final_kont6 = None
+        for fr in frames6:
+            ch = fr["choices"][0]
+            delta = ch.get("delta", {})
+            assert delta.get("content") is None, f"Raw content leaked in tool-call SSE: {fr}"
+            for tcd in delta.get("tool_calls", []):
+                idx = tcd["index"]
+                slot = rebuilt.setdefault(idx, {"id": None, "name": None, "arguments": ""})
+                if "id" in tcd:
+                    slot["id"] = tcd["id"]
+                fn_d = tcd.get("function", {})
+                if "name" in fn_d:
+                    slot["name"] = fn_d["name"]
+                if "arguments" in fn_d and fn_d["arguments"]:
+                    slot["arguments"] += fn_d["arguments"]
+                    arg_chunk_count += 1
+            if ch.get("finish_reason") is not None:
+                final_reason6 = ch["finish_reason"]
+                final_kont6 = fr.get("kontinuum")
+        assert final_reason6 == "tool_calls", (final_reason6, frames6)
+        assert 0 in rebuilt and arg_chunk_count >= 2, (rebuilt, arg_chunk_count)
+        assert rebuilt[0]["name"] == tc2[0]["function"]["name"], (rebuilt[0], tc2[0])
+        assert rebuilt[0]["arguments"] == tc2[0]["function"]["arguments"], (rebuilt[0], tc2[0])
+        assert final_kont6 and final_kont6["structured_output"]["dfa_accepted"] is True, final_kont6
+        print(
+            f"[sub-test 6] sse_streaming_delta_tool_calls_ok | frames={len(frames6)} "
+            f"arg_chunks={arg_chunk_count} exact_parity=True zero_content_leak=True"
+        )
+
+        # --- Sub-test 7: `json_lines` Byte-DFA + `plan_contract.strict_json_lines` Auto-Convergence ---
+        st7, r7 = http_json(
+            port,
+            "/v1/chat/completions",
+            {
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": (
+                            "First explain your thinking, then emit two single-line JSON objects: "
+                            "step 1 search flights to Osaka, step 2 book quote Q-7842."
+                        ),
+                    }
+                ],
+                "max_tokens": 64,
+                "temperature": 0.0,
+                "plan_contract": {
+                    "strict_json_lines": True,
+                    "forbidden_tokens": ["FORBIDDEN"],
+                },
+            },
+        )
+        assert st7 == 200, (st7, r7)
+        txt7 = r7["choices"][0]["message"]["content"]
+        lines7 = [ln.strip() for ln in txt7.splitlines() if ln.strip()]
+        assert len(lines7) >= 1, txt7
+        parsed7 = [json.loads(ln) for ln in lines7]
+        assert all(isinstance(o, dict) for o in parsed7), parsed7
+        so7 = r7["kontinuum"]["structured_output"]
+        assert so7["type"] == "json-lines" and so7["dfa_states"] > 0, so7
+
         http_json(port, "/v1/sessions", method="DELETE")
         time.sleep(0.25)
         _, m_end = http_json(port, "/metrics")
         assert m_end["live_cow_slabs"] == 0 and m_end["dram_live_slabs"] == 0, m_end
         print(
-            f"[sub-test 4] multiturn_tool_loop_cow_ok | t0_plen={t0_plen} t1_cached={cached} "
-            f"ans_preview={final_ans[:60]!r} hbm=0 dram=0"
+            f"[sub-test 7] json_lines_dfa_plan_contract_ok | lines={len(parsed7)} "
+            f"dfa_states={so7['dfa_states']} hbm=0 dram=0"
         )
         print("OPENAI_TOOL_CALLING_DFA_OK")
     finally:

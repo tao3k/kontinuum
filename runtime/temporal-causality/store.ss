@@ -198,7 +198,8 @@
       (hash-for-each
         (lambda (k (fe :- fact-entry))
           (when (and fe.valid?
-                     (string-prefix? k "Q-")
+                     (fx>= (string-length k) 2)
+                     (string=? (substring k 0 2) "Q-")
                      (or (not max-budget) (not fe.price) (<= fe.price max-budget)))
             (set! out (cons fe.id out))))
         st.facts)

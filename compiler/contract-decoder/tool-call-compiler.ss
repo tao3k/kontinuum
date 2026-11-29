@@ -27,6 +27,7 @@
 
 (defstruct tool-call-spec
   ((mode              :  :symbol)               ; 'none | 'auto | 'required | 'forced
+   (parallel?         :  :boolean)              ; #t => JSON array of 1..4 parallel tool calls
    (tool-names        :  :list)                 ; list of declared function name strings
    (forced-name       :? :string)               ; forced tool name when mode == 'forced
    (dfa-rf-spec       :? response-format-spec)  ; compiled Byte-DFA spec for 'required/'forced
@@ -49,7 +50,7 @@
           ("properties" props)
           ("required" (list "name" "arguments")))))
 
-(def (build-tools-prompt-block (fn-defs : :list) (mode : :symbol) (forced-name :? :string))
+(def (build-tools-prompt-block (fn-defs : :list) (mode : :symbol) (forced-name :? :string) (parallel? : :boolean := #f))
   => :string
   (let ((out (open-output-string)))
     (display "You have access to the following functions:\n" out)
@@ -68,6 +69,8 @@
           (display "\n" out)))
       fn-defs)
     (cond
+     (parallel?
+      (display "When calling one or more functions in parallel, reply ONLY with a JSON array: [{\"name\": \"<function_name>\", \"arguments\": {<args>}}, ...]." out))
      ((eq? mode 'forced)
       (display "Call function `" out)
       (display (or forced-name "") out)
@@ -133,29 +136,41 @@
                 (error "invalid tool_choice (expected none, auto, required, or function object)"))))
              (mode (car mode-and-forced))
              (forced (cdr mode-and-forced))
+             (parallel? (eq? (%hget obj "parallel_tool_calls") #t))
              ;; Keep deterministic tools prompt block even when mode == 'none' so multi-turn
              ;; tool loops (Turn 0 required -> Turn 1 none) share the exact same COW KV prefix!
-             (prompt-block (build-tools-prompt-block fn-defs 'auto #f))
+             (prompt-block (build-tools-prompt-block fn-defs 'auto #f parallel?))
+             (wrap-parallel
+              (lambda (item-schema)
+                (if parallel?
+                  (hash ("type" "array")
+                        ("items" item-schema)
+                        ("minItems" 1)
+                        ("maxItems" 4))
+                  item-schema)))
              (dfa-rf
               (cond
                ((eq? mode 'forced)
                 (let* ((entry (assoc forced fn-defs))
-                       (schema (build-single-tool-call-schema (car entry) (caddr entry))))
+                       (schema (wrap-parallel (build-single-tool-call-schema (car entry) (caddr entry)))))
                   (make-response-format-spec
                     'json-schema
-                    (string-append "tool_call_forced:" (canonical-json-string schema))
+                    (string-append (if parallel? "tool_call_forced_par:" "tool_call_forced:")
+                                   (canonical-json-string schema))
                     schema)))
                ((eq? mode 'required)
                 (let* ((schemas (map (lambda (fd) (build-single-tool-call-schema (car fd) (caddr fd))) fn-defs))
-                       (union-schema (if (null? (cdr schemas))
-                                       (car schemas)
-                                       (hash ("anyOf" schemas)))))
+                       (union-item (if (null? (cdr schemas))
+                                     (car schemas)
+                                     (hash ("anyOf" schemas))))
+                       (schema (wrap-parallel union-item)))
                   (make-response-format-spec
                     'json-schema
-                    (string-append "tool_call_required:" (canonical-json-string union-schema))
-                    union-schema)))
+                    (string-append (if parallel? "tool_call_required_par:" "tool_call_required:")
+                                   (canonical-json-string schema))
+                    schema)))
                (else #f))))
-        (make-tool-call-spec mode names forced dfa-rf prompt-block))))))
+        (make-tool-call-spec mode parallel? names forced dfa-rf prompt-block))))))
 
 (def (%find-substr (hay : :string) (needle : :string) (from : :fixnum))
   (let ((hl (string-length hay))
@@ -192,34 +207,52 @@
         (%trim-ws (if p1 (substring text start p1) (substring text start (string-length text)))))
       (%trim-ws text))))
 
+(def (%extract-one-call (ts : tool-call-spec) (req-id : :string) (idx : :fixnum) obj)
+  (using (spec ts :- tool-call-spec)
+    (if (not (hash-table? obj))
+      #f
+      (let* ((fname (%hget obj "name"))
+             (args  (if (hash-key? obj "arguments")
+                      (hash-ref obj "arguments")
+                      (hash)))
+             (valid-name? (and (string? fname)
+                               (member fname spec.tool-names)
+                               (or (not spec.forced-name)
+                                   (string=? fname spec.forced-name)))))
+        (if (not valid-name?)
+          #f
+          (let ((args-str (if (string? args) args (canonical-json-string args))))
+            (hash ("id" (string-append "call_" req-id "_" (number->string idx)))
+                  ("type" "function")
+                  ("function" (hash ("name" fname)
+                                    ("arguments" args-str))))))))))
+
 (def (extract-openai-tool-calls (spec : tool-call-spec) (req-id : :string) (text : :string))
-  ;; Returns a list of OpenAI `tool_calls` hash-tables if `text` contains a valid
-  ;; declared function call, or `#f` otherwise.
+  ;; Returns a non-empty list of OpenAI `tool_calls` hash-tables if `text` contains
+  ;; one or more valid declared function calls (object or parallel array), or `#f`.
   (using (ts spec :- tool-call-spec)
     (if (eq? ts.mode 'none)
       #f
       (let ((candidate (%extract-json-payload-string text)))
         (if (or (fx= (string-length candidate) 0)
-                (not (char=? (string-ref candidate 0) #\{)))
+                (not (or (char=? (string-ref candidate 0) #\{)
+                         (char=? (string-ref candidate 0) #\[))))
           #f
           (with-catch
             (lambda (_e) #f)
             (lambda ()
-              (let ((obj (string->json candidate %tc-json-read-opts)))
-                (if (not (hash-table? obj))
-                  #f
-                  (let* ((fname (%hget obj "name"))
-                         (args  (if (hash-key? obj "arguments")
-                                  (hash-ref obj "arguments")
-                                  (hash)))
-                         (valid-name? (and (string? fname)
-                                           (member fname ts.tool-names)
-                                           (or (not ts.forced-name)
-                                               (string=? fname ts.forced-name)))))
-                    (if (not valid-name?)
-                      #f
-                      (let ((args-str (if (string? args) args (json->string args))))
-                        (list (hash ("id" (string-append "call_" req-id "_0"))
-                                    ("type" "function")
-                                    ("function" (hash ("name" fname)
-                                                      ("arguments" args-str)))))))))))))))))
+              (let ((parsed (string->json candidate %tc-json-read-opts)))
+                (cond
+                 ((hash-table? parsed)
+                  (let ((one (%extract-one-call ts req-id 0 parsed)))
+                    (and one (list one))))
+                 ((list? parsed)
+                  (let lp ((xs parsed) (i 0) (acc '()))
+                    (if (null? xs)
+                      (let ((res (reverse acc)))
+                        (and (pair? res) res))
+                      (let ((one (%extract-one-call ts req-id i (car xs))))
+                        (if one
+                          (lp (cdr xs) (fx+ i 1) (cons one acc))
+                          #f)))))
+                 (else #f))))))))))

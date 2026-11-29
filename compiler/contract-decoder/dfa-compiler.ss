@@ -23,6 +23,7 @@
 
 (export (struct-out response-format-spec)
         canonical-json-string
+        make-json-lines-rf-spec
         parse-response-format
         parse-regex-string
         json-schema->regex
@@ -473,6 +474,24 @@
                 (re-json-any-object sub)))))
   (re-json-any-object (val-at (fxmax 0 (fx- depth 1)))))
 
+;;; Strict single-line RFC 8259 JSONL (NDJSON) grammar: one or more single-line
+;;; JSON objects separated by `\n` (no embedded newlines inside an object).
+(def (re-json-lines-grammar)
+  (let* ((inline-ws (re-star (re-byte 32)))
+         (prim (re-json-primitive))
+         (pair-re (re-seq %re-json-string inline-ws (re-byte 58) inline-ws prim))
+         (line-obj (re-seq (re-byte 123) inline-ws
+                           (re-opt (re-seq pair-re
+                                           (re-star (re-seq inline-ws (re-byte 44) inline-ws pair-re))))
+                           inline-ws (re-byte 125))))
+    (re-seq line-obj
+            (re-star (re-seq (re-byte 10) line-obj))
+            (re-opt (re-byte 10)))))
+
+(def (make-json-lines-rf-spec)
+  => response-format-spec
+  (make-response-format-spec 'json-lines "json_lines:v1" #f))
+
 (def (resolve-json-ref (root : :t) (ref-str : :string))
   (if (and (hash-table? root) (string? ref-str))
     (let* ((pfx1 "#/$defs/")
@@ -868,6 +887,8 @@
        ((or (not t) (equal? t "text")) #f)
        ((equal? t "json_object")
         (make-response-format-spec 'json-object "json_object:v1" #f))
+       ((equal? t "json_lines")
+        (make-json-lines-rf-spec))
        ((equal? t "json_schema")
         (let* ((js (%hget rf-obj "json_schema"))
                (schema (if (hash-table? js)
@@ -895,6 +916,8 @@
     (let ((ast (cond
                 ((eq? rf.kind 'json-object)
                  (re-json-object-grammar 2))
+                ((eq? rf.kind 'json-lines)
+                 (re-json-lines-grammar))
                 ((eq? rf.kind 'json-schema)
                  (json-schema->regex rf.payload rf.payload 0))
                 ((eq? rf.kind 'regex)

@@ -82,31 +82,61 @@
                 (reclaim-req-resources! req)
                 (reject-queue-full! s resp))
               (if stream?
-            (let ((writer (begin-sse-stream! resp)))
+            (let ((writer (begin-sse-stream! resp))
+                  (stream-tools? (and is-chat? tool-spec
+                                      (memq (tool-call-spec-mode tool-spec) '(required forced)))))
               (with-catch
                 (lambda (_e)
                   (req-cancel! req)
                   (void))
                 (lambda ()
-                  (let sloop ()
+                  (let sloop ((buf-pieces '()))
                     (let ((ev (req-pop-event-timeout! req 0.25)))
                       (when ev
                         (cond
                          ((eq? (car ev) 'timeout)
                           (write-sse-keepalive! writer)
-                          (sloop))
+                          (sloop buf-pieces))
                          ((eq? (car ev) 'token)
-                          (write-sse-chunk! writer req-id (cdr ev))
-                          (sloop))
+                          (if stream-tools?
+                            (sloop (cons (cdr ev) buf-pieces))
+                            (begin
+                              (write-sse-chunk! writer req-id (cdr ev))
+                              (sloop buf-pieces))))
                          ((eq? (car ev) 'done)
                           (let* ((info (cdr ev))
                                  (reason (cdr (assq 'reason info)))
+                                 (text (cdr (assq 'text info)))
+                                 (dfa-states (let ((p (assq 'dfa-states info))) (if p (cdr p) 0)))
+                                 (dfa-accepted? (let ((p (assq 'dfa-accepted? info))) (if p (cdr p) #f)))
                                  (receipt-obj (cdr (assq 'receipt-obj info))))
-                            (when receipt-obj
-                              (write-sse-meta-chunk!
-                                writer req-id reason
-                                (hash ("plan_verification" receipt-obj)
-                                      ("batch_invariant_0ulp" #t))))
+                            (if stream-tools?
+                              (let* ((full-text (if (and (string? text) (fx> (string-length text) 0))
+                                                  text
+                                                  (apply string-append (reverse buf-pieces))))
+                                     (tcalls (extract-openai-tool-calls tool-spec req-id full-text))
+                                     (kont-meta
+                                      (using (sc scfg :- sample-cfg)
+                                        (let ((ht (hash ("batch_invariant_0ulp" #t))))
+                                          (when sc.rf-spec
+                                            (hash-put! ht "structured_output"
+                                                       (hash ("type" (symbol->string (response-format-spec-kind sc.rf-spec)))
+                                                             ("dfa_states" dfa-states)
+                                                             ("dfa_accepted" (if dfa-accepted? #t #f)))))
+                                          (when receipt-obj
+                                            (hash-put! ht "plan_verification" receipt-obj))
+                                          ht))))
+                                (if tcalls
+                                  (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta)
+                                  (begin
+                                    (when (fx> (string-length full-text) 0)
+                                      (write-sse-chunk! writer req-id full-text))
+                                    (write-sse-meta-chunk! writer req-id reason kont-meta))))
+                              (when receipt-obj
+                                (write-sse-meta-chunk!
+                                  writer req-id reason
+                                  (hash ("plan_verification" receipt-obj)
+                                        ("batch_invariant_0ulp" #t)))))
                             (write-sse-done! writer))))))))))
             (let wait-done ()
               (let ((ev (req-pop-event! req)))
@@ -209,6 +239,8 @@
               ("batch_invariant_0ulp" #t)
               ("structured_outputs_dfa" #t)
               ("openai_tool_calling_dfa" #t)
+              ("streaming_tool_calls_sse" #t)
+              ("parallel_tool_calls_dfa" #t)
               ("async_metal_pipeline" (string=? (c-kont-exec-backend-name s.ectx) "metal"))
               ("prefix_lineage_packing" s.prefix-pack?)
               ("joint_cut_policy" s.joint-cut-mode)
@@ -442,8 +474,11 @@
                   (lambda ()
                     (let* ((sc0 (parse-sample-cfg obj))
                            (tc-rf (and tool-spec (tool-call-spec-dfa-rf-spec tool-spec)))
-                           (sc (if (and tc-rf (not (sample-cfg-rf-spec sc0)))
-                                 (sample-cfg-with-rf sc0 tc-rf)
+                           (jl-rf (and contract (plan-contract-strict-json-lines? contract)
+                                       (make-json-lines-rf-spec)))
+                           (auto-rf (or tc-rf jl-rf))
+                           (sc (if (and auto-rf (not (sample-cfg-rf-spec sc0)))
+                                 (sample-cfg-with-rf sc0 auto-rf)
                                  sc0)))
                       (cons 'ok sc)))))
                (causal-ctx (json-get obj "causal_context"))
