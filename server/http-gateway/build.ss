@@ -19,6 +19,7 @@
     (gxc: "joint-scheduler" "-O")
     (gxc: "scheduler-loop" "-O")
     (gxc: "tree-orchestrator" "-O")
+    (gxc: "tree-search" "-O")
     (gxc: "http-routes" "-O")
     (exe: "main" bin: "kontinuum-serve")))
 

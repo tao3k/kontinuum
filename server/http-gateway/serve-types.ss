@@ -92,6 +92,7 @@
    (max-tokens       :  :fixnum)
    (ban-substr       :? :string)
    (session-id       :? :string)
+   (parent-session-id :? :string)
    (tool-ttl-ms      :? :fixnum)
    (deadline-ms      :? :integer)
    (stream?          :  :boolean)

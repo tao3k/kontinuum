@@ -16,7 +16,8 @@
         "./plan-repair.ss"
         "./serve-types.ss"
         "./scheduler-loop.ss"
-        "./tree-orchestrator.ss")
+        "./tree-orchestrator.ss"
+        "./tree-search.ss")
 
 (export make-http-router)
 
@@ -140,7 +141,8 @@
               ("joint_cut_policy" s.joint-cut-mode)
               ("extent_captured_continuations" #t)
               ("tree_orchestration" #t)
-              ("tree_early_cancel" #t))))
+              ("tree_early_cancel" #t)
+              ("tree_multi_level_search" #t))))
 
     (def (handle-models (_req : Request) (resp : ResponseHandler))
       => :void
@@ -293,6 +295,18 @@
         (write-json-response! resp Method-Not-Allowed
                               (hash ("error" "use POST /v1/tree/generate")))))
 
+    (def (handle-tree-search (req : Request) (resp : ResponseHandler))
+      => :void
+      (if (string=? (Request-method req) "POST")
+        (let* ((obj (read-request-json req))
+               (rounds (json-get obj "rounds")))
+          (if (and (list? rounds) (pair? rounds))
+            (write-json-response! resp OK (execute-tree-search! s obj))
+            (write-json-response! resp Bad-Request
+                                  (hash ("error" "rounds must be a non-empty array")))))
+        (write-json-response! resp Method-Not-Allowed
+                              (hash ("error" "use POST /v1/tree/search")))))
+
     (new-static-mux
       path: "/health" (new-closure-handler handle-health)
       path: "/v1/models" (new-closure-handler handle-models)
@@ -307,4 +321,5 @@
       path: "/v1/plans" (new-closure-handler (handle-plans #f))
       path: "/v1/plans/facts" (new-closure-handler (handle-plans #t))
       path: "/v1/plan/generate" (new-closure-handler (handle-generate #t))
-      path: "/v1/tree/generate" (new-closure-handler handle-tree-generate))))
+      path: "/v1/tree/generate" (new-closure-handler handle-tree-generate)
+      path: "/v1/tree/search" (new-closure-handler handle-tree-search))))

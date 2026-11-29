@@ -155,31 +155,34 @@
                                       s.tokens-per-block)
                           2))
            (now (now-ms))
-           (reused (and r.session-id (hash-get s.session-seqs r.session-id))))
+           (reused (or (and r.session-id (hash-get s.session-seqs r.session-id))
+                       (and r.parent-session-id (hash-get s.session-seqs r.parent-session-id)))))
       (when (and r.ban-substr (fx> (string-length r.ban-substr) 0))
         (let ((bs (c-kont-bitset-create V)))
           (c-kont-bitset-set-all bs)
           (c-kont-tok-filter-bitset-ban-substr s.tok bs r.ban-substr)
           (set! r.bitset bs)
           (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
-      (let ((can-reuse?
-             (and reused
-                  (using (ps reused :- pinned-session)
-                    (and (< now ps.expire-ms)
-                         (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0)
-                         (let ((saved-len (vector-length ps.pvec)))
-                           (and (fx<= saved-len r.plen)
-                                (fx= (shared-prefix-len ps.pvec r.pvec) saved-len))))))))
-        (if can-reuse?
+      (let* ((shared-len
+              (if reused
+                (using (ps reused :- pinned-session)
+                  (if (and (< now ps.expire-ms)
+                           (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))
+                    (shared-prefix-len ps.pvec r.pvec)
+                    0))
+                0))
+             ;; BPE-boundary-resilient partial-prefix COW reuse: even if a suffix merges
+             ;; with the final token of `ps.pvec` (e.g. `\n` + `\n` -> `\n\n`), reuse all
+             ;; `shared-len` matching COW tokens; Pass 1 `kont_seq_ensure_writable_block`
+             ;; COW-isolates only the rewritten tail block while preserving 0-ULP parity.
+             (start-pos (fxmin shared-len (fxmax 0 (fx- r.plen 1)))))
+        (if (and reused (fx> start-pos 0))
           (using (ps reused :- pinned-session)
-            (let* ((saved-len (vector-length ps.pvec))
-                   (exact? (fx= saved-len r.plen))
-                   (start-pos (if exact? (fxmax 0 (fx- saved-len 1)) saved-len)))
-              (set! r.ttl-hit? #t)
-              (set! r.ttl-cached start-pos)
-              (set! r.seq (c-kont-seq-fork ps.seq))
-              (set! r.prefill-pos start-pos)
-              (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))))
+            (set! r.ttl-hit? #t)
+            (set! r.ttl-cached start-pos)
+            (set! r.seq (c-kont-seq-fork ps.seq))
+            (set! r.prefill-pos start-pos)
+            (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed)))
           (begin
             (set! r.seq (c-kont-seq-create s.arena max-blks))
             (set! r.prefill-pos 0)))
@@ -189,7 +192,9 @@
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (when (and r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0) (not r.ttl-hit?) r.seq)
+    (when (and r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0)
+               (or (not r.ttl-hit?) (not (hash-get s.session-seqs r.session-id)))
+               r.seq)
       (let ((bid (c-kont-seq-block-at r.seq 0)))
         (when (fx>= bid 0)
           (let ((now (now-ms)))
@@ -639,7 +644,8 @@
                            (session-id :? :string)
                            (tool-ttl-ms :? :fixnum)
                            (timeout-ms :? :real)
-                           (contract :? plan-contract))
+                           (contract :? plan-contract)
+                           (parent-session-id #f))
   => gen-req
   (using (s st :- server-state)
     (let* ((pvec (encode-prompt-safe! s prompt-str))
@@ -649,7 +655,7 @@
                     (+ (now-ms) (inexact->exact (floor timeout-ms))))))
       (make-gen-req
         req-id pvec-safe plen (hash-bytes-fnv1a pvec-safe)
-        (fxmax 1 max-toks) ban-substr session-id tool-ttl-ms dl stream? contract
+        (fxmax 1 max-toks) ban-substr session-id parent-session-id tool-ttl-ms dl stream? contract
         (make-atomic-fxbox 0)
         #f #f #f '() 0 0 0 '() #f 0
         #f 0 0 0 '() #f 0 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
@@ -684,8 +690,10 @@
                             (session-id :? :string)
                             (tool-ttl-ms :? :fixnum)
                             (timeout-ms :? :real)
-                            (contract :? plan-contract))
+                            (contract :? plan-contract)
+                            (parent-session-id #f))
   (let ((req (make-pending-gen-req st req-id prompt-str max-toks #f
-                                   ban-substr session-id tool-ttl-ms timeout-ms contract)))
+                                   ban-substr session-id tool-ttl-ms timeout-ms contract
+                                   parent-session-id)))
     (enqueue-request! st req)
     (await-gen-req! req)))

@@ -320,7 +320,7 @@ build-server: build-smp-substrate
       GERBIL_PATH="$stage" \
       GERBIL_LOADPATH="$stage/lib:{{ smp_lib_dir }}" \
       {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e \
-        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "server/http-gateway/http-json" "-O") (gxc: "server/http-gateway/fact-store" "-O") (gxc: "server/http-gateway/plan-owner" "-O") (gxc: "server/http-gateway/plan-repair" "-O") (gxc: "server/http-gateway/serve-types" "-O") (gxc: "server/http-gateway/joint-scheduler" "-O") (gxc: "server/http-gateway/scheduler-loop" "-O") (gxc: "server/http-gateway/tree-orchestrator" "-O") (gxc: "server/http-gateway/http-routes" "-O") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" verbose: #t))'; \
+        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "server/http-gateway/http-json" "-O") (gxc: "server/http-gateway/fact-store" "-O") (gxc: "server/http-gateway/plan-owner" "-O") (gxc: "server/http-gateway/plan-repair" "-O") (gxc: "server/http-gateway/serve-types" "-O") (gxc: "server/http-gateway/joint-scheduler" "-O") (gxc: "server/http-gateway/scheduler-loop" "-O") (gxc: "server/http-gateway/tree-orchestrator" "-O") (gxc: "server/http-gateway/tree-search" "-O") (gxc: "server/http-gateway/http-routes" "-O") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" verbose: #t))'; \
       if [ "$(uname -s)" = Darwin ]; then python3 "{{ justfile_directory() }}/server/http-gateway/package_macos_service.py" "$stage/bin/kontinuum-serve" "{{ smp_serve_dir }}"; \
       else mv "$stage/bin/kontinuum-serve" "{{ smp_serve_bin }}"; fi
 
@@ -466,6 +466,14 @@ verify-quint: verify-execution-checkpoint
     python3 dev/proofs/quint/check_shared_syntax_mutations.py --lineage-packing
     quint typecheck dev/proofs/quint/async-metal-pipeline/lineage_prefix_cut.qnt
     python3 dev/proofs/quint/check_shared_syntax_mutations.py --lineage-cut
+    quint typecheck dev/proofs/quint/async-metal-pipeline/cohort_window.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --cohort-window
+    quint typecheck dev/proofs/quint/async-metal-pipeline/cohort_planning.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --cohort-planning
+    quint typecheck dev/proofs/quint/async-metal-pipeline/queue_evidence.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --queue-evidence
+    quint typecheck dev/proofs/quint/async-metal-pipeline/late_mask_head.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --late-mask
     quint typecheck dev/proofs/quint/async-metal-pipeline/gerbil_actor_wave.qnt
     quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/gerbil_actor_wave.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/continuous_decode.qnt
@@ -483,6 +491,7 @@ verify-quint: verify-execution-checkpoint
 verify-lean:
     lean dev/proofs/lean/ContinuationKV.lean
     lean dev/proofs/lean/TreeCancelRadixRefinement.lean
+    lean dev/proofs/lean/MultiLevelTreeRefinement.lean
 
 # Check the cancellation bridge with the supplied LeanPoo checkout and its Lean toolchain.
 [group('proofs')]
@@ -593,6 +602,7 @@ verify-gambit-actor-handoff gambit_smp_dir:
       lean4/TwoPhaseWindingGuardAndGenFaultRefinement
       lean4/Srfi226BarrierFullExtentAndOneshotPrecheckRefinement
       lean4/NurseryCasCloseContinuableFinallyAndParkerSeqRefinement
+      lean4/ModalCapabilityRegionAndLifoResumeRefinement
     )
     for source in "${sources[@]}"; do
       lean --root="$models/${source%/*}" -o "$artifacts/${source##*/}.olean" "$models/$source.lean"

@@ -324,3 +324,38 @@ Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, asymmetric 8-branch tree:
 | Asymmetric 8-branch early-cancel pruning (=stop_on_first_accept=True= vs =False=) | *=2.00x speedup=* (=2,890.16 ms= vs =5,779.17 ms=); *=7/8= siblings cancelled mid-stream*; =gen_toks=125/460= (*=335= tokens saved, 72.8% decode pruned*); *=winner_0ulp_parity=True=*; *=live_cow_slabs=0=* |
 | Quint bounded + simulation (=tree_cancel_radix_release.qnt=) | *3/3 tests passing* (=182 ms=); *5,000 traces / 0 violations* (=1,872 ms=, =seed=0x18405801c9ba3a62=) |
 | Lean 4 unbounded proofs (=just verify-lean=) | *exit 0* (=ContinuationKV.lean= + =TreeCancelRadixRefinement.lean=, 0 =sorry=, 0 warnings) |
+
+* 9. Multi-Level Recursive Continuation-Tree Search (=POST /v1/tree/search=) & BPE-Boundary COW Reuse
+
+[[file:../../server/http-gateway/tree-search.ss][tree-search.ss]] adds depth >= 2 recursive
+continuation-tree beam search (=POST /v1/tree/search=) with hierarchical parent-child COW
+Radix-TTL inheritance, mid-tree beam pruning, heterogeneous multi-family FlashGQA packing,
+and bottom-up nested session teardown:
+- *Hierarchical =parent-session-id= COW Inheritance*:
+  [[file:../../server/http-gateway/serve-types.ss][serve-types.ss]] and
+  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]] allow child
+  frontier pins to fork ancestor KV slabs in O(1), prefilling only incremental delta tokens
+  (0 root tokens recomputed).
+- *Empirical Discovery & Fix — BPE-Boundary-Resilient Partial-Prefix COW Reuse*:
+  On live =Qwen2.5-3B-Instruct=, when a depth-0 frontier ended with =\n= and depth-1 child
+  suffixes began with =\nRefinement=, Qwen2.5 BPE merged =\n + \n -> \n\n= across the join,
+  causing =shared-prefix-len = 513 < saved-len = 514= and dropping exact-length prefix hits
+  to 0%. Upgrading =admit-req!= to =start-pos = min(shared-len, r.plen - 1)= (backed by
+  Pass-1 =kont_seq_ensure_writable_block= COW isolation of the single rewritten tail block)
+  restored *8/8 (100%)* depth-1 COW hits with *0-ULP bit-exact parity*.
+- *Formal Proofs & SysML v2*:
+  [[file:../proofs/lean/MultiLevelTreeRefinement.lean][MultiLevelTreeRefinement.lean]]
+  (5 theorems, 0 =sorry=, 0 warnings: =hierarchical_cow_pin_saves_root_prefill=,
+  =beam_pruning_avoids_subtrees=, =release_one_child_preserves_conservation=,
+  =bottom_up_teardown_zero_slab_leak=, =bpe_boundary_partial_cow_reuse_dominates=) and
+  =MultiLevelTreeSearch= in [[file:../sysml/runtime/continuation/tree-pruning.sysml][tree-pruning.sysml]].
+
+Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification
+([[file:../../t/integration/http/test_tree_search.py][test_tree_search.py]]):
+
+| Verification Gate | Measured Result |
+|-------------------+-----------------|
+| Depth-2 beam search (=4 -> beam 2 -> 2x4 = 8= leaves, =PACK=1= vs =0=) | =LIVE_DEPTH2_SEARCH_OK=: *=d0_hits=4/4=*, *=d1_pin_hits=2/2=*, *=d1_hits=8/8=*, *=cow_cached_toks=7,096=*, *=subtrees_avoided=8=*, =packed_waves=30=, =coalesced_rows=138=, =pack_on_ms=4,278.72= vs =pack_off_ms=4,195.30=, *=0ulp_parity=True=* (all 12 trajectories), *=live_cow_slabs=0=* |
+| Depth-2 beam + Level-2 early-cancel (=stop_on_first_accept=True= vs =False=) | =LIVE_DEPTH2_PRUNE_OK=: *=1.58x speedup=* (=3,728.01 ms= vs =5,885.82 ms=), =subtrees_avoided=8=, *=cancelled_early=7/8=*, *=tokens_saved=247=*, =winner=p1_r0=, *=winner_0ulp_parity=True=*, *=live_cow_slabs=0=* |
+| Depth-1 regression (=test_tree_serve.py=) | =LIVE_TREE_SERVER_OK= (=8/8= hits, =0ulp_parity=True=, =live_cow_slabs=0=) + =LIVE_TREE_PRUNING_OK= (=1.96x=, =7/8= cancelled, =335= tokens saved, =live_cow_slabs=0=) |
+| Lean 4 unbounded proofs (=just verify-lean=) | *exit 0* (=ContinuationKV= + =TreeCancelRadixRefinement= + =MultiLevelTreeRefinement=, 0 =sorry=, 0 warnings) |

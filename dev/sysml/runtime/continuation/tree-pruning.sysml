@@ -26,8 +26,17 @@ package KontinuumOnlineTreePruning {
         attribute radixEntryReleased : Boolean;
     }
 
+    part def MultiLevelTreeSearch {
+        doc /* Recursive depth >= 2 continuation-tree beam search (`server/http-gateway/tree-search.ss`, `POST /v1/tree/search`) using hierarchical `parent-session-id` COW inheritance, mid-tree beam pruning, multi-family FlashGQA packing, and bottom-up nested session teardown. */
+        attribute searchDepth : Integer;
+        attribute beamWidth : Integer;
+        attribute subtreesPrunedBeforeExpansion : Integer;
+        attribute bottomUpZeroSlabLeak : Boolean;
+    }
+
     part onlineTreeServingBoundary {
         part orchestrator : OnlineTreeOrchestrator;
+        part multiLevelSearch : MultiLevelTreeSearch;
         part cancelGate : FirstAcceptCancelGate;
         part radixGuard : RadixReleaseGuard;
 
