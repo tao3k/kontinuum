@@ -166,6 +166,7 @@
               ("async_metal_pipeline" #t)
               ("prefix_lineage_packing" s.prefix-pack?)
               ("joint_cut_policy" s.joint-cut-mode)
+              ("admission_policy" s.admission-policy)
               ("extent_captured_continuations" #t)
               ("tree_orchestration" #t)
               ("tree_early_cancel" #t)
@@ -202,6 +203,7 @@
               ("timed_out_requests" (atomic-fxbox-ref s.reqs-timed-out (memory-order acquire)))
               ("oom_rejected_requests" (atomic-fxbox-ref s.reqs-oom (memory-order acquire)))
               ("queue_rejected_requests" (atomic-fxbox-ref s.reqs-queue-rejected (memory-order acquire)))
+              ("plas_reordered_admissions" (atomic-fxbox-ref s.plas-reorders (memory-order acquire)))
               ("tokens_generated" (atomic-fxbox-ref s.toks-generated (memory-order acquire)))
               ("live_cow_slabs" (c-kont-arena-live-blocks s.arena))
               ("peak_cow_slabs" (c-kont-arena-peak-live-blocks s.arena))
@@ -369,11 +371,19 @@
                (rounds (json-get obj "rounds"))
                (stream? (eq? (json-get obj "stream") #t)))
           (if (and (list? rounds) (pair? rounds))
-            (let* ((r0 (car rounds))
-                   (r0-branches (and (hash-table? r0) (json-get r0 "branches")))
-                   (demand (if (and (list? r0-branches) (pair? r0-branches))
-                             (length r0-branches)
-                             1))
+            (let* ((demand
+                    (let lp ((rs rounds) (frontier-w 1) (best 1))
+                      (if (null? rs)
+                        best
+                        (let* ((rk (car rs))
+                               (bs (and (hash-table? rk) (json-get rk "branches")))
+                               (n-b (if (and (list? bs) (pair? bs)) (length bs) 1))
+                               (bw-raw (and (hash-table? rk) (json-get rk "beam_width")))
+                               (bw (if (and (real? bw-raw) (> bw-raw 0))
+                                     (inexact->exact (floor bw-raw))
+                                     (if (null? (cdr rs)) 1 2)))
+                               (w (fx* frontier-w n-b)))
+                          (lp (cdr rs) (fxmin w bw) (fxmax best w))))))
                    (budget (try-reserve-tree-admission! s demand)))
               (if (not budget)
                 (reject-queue-full! s resp)
@@ -404,7 +414,8 @@
         (write-json-response! resp Method-Not-Allowed
                               (hash ("error" "use POST /v1/tree/search")))))
 
-    (let-values (((handle-engine-epoch handle-evolution-admit handle-marlin-route handle-evolution-reset)
+    (let-values (((handle-engine-epoch handle-evolution-admit handle-marlin-route
+                   handle-evolution-reset handle-evolution-calibrate)
                   (make-live-evolution-handlers)))
       (new-static-mux
         path: "/health" (new-closure-handler handle-health)
@@ -425,4 +436,5 @@
         path: "/v1/engine/epoch" (new-closure-handler handle-engine-epoch)
         path: "/v1/engine/evolution/admit" (new-closure-handler handle-evolution-admit)
         path: "/v1/engine/evolution/reset-worker" (new-closure-handler handle-evolution-reset)
+        path: "/v1/engine/evolution/calibrate" (new-closure-handler handle-evolution-calibrate)
         path: "/v1/marlin/query/route" (new-closure-handler handle-marlin-route)))))

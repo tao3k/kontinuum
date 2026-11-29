@@ -350,6 +350,7 @@ verify-tree-serving model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4": bu
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_merge_contract_adversarial.py
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_mixed_rw_dag.py
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_backpressure_and_0ulp.py
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_plas_hol_fairness.py
 
 # Run the 5-arm RFC 0002 live Metal online tree co-design ablation (A0 flat vs A1..A4 Kontinuum).
 [group('benchmark')]

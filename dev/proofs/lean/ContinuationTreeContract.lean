@@ -450,4 +450,29 @@ theorem reservation_conversion_exact_conservation
   · constructor <;> dsimp <;> omega
   · exact ⟨rfl, hInv⟩
 
+/-- Starvation-free PLAS (Program-Level Attained Service / SRPT-Aging) priority
+    score matching `plas-priority-score` in `scheduler-loop.ss`. -/
+def plasScore (estWork ageSteps : Nat) : Nat :=
+  estWork - ageSteps
+
+/-- Theorem 11: PLAS SRPT short-agent preference & unconditional starvation-freedom:
+    (a) At equal arrival (`ageSteps = 0`), a strictly shorter interactive agent
+        (`shortWork < longWork`) strictly outranks a long monolith
+        (`plasScore shortWork 0 < plasScore longWork 0`).
+    (b) Aging is monotonically non-increasing (`age1 <= age2 -> plasScore w age2 <= plasScore w age1`).
+    (c) For any finite monolith `longWork`, once `ageSteps >= longWork`, its score
+        reaches `0` and is guaranteed `<= plasScore freshWork 0` for EVERY new
+        arrival (strict bounded-wait starvation-freedom). -/
+theorem plas_aging_starvation_freedom_and_srpt
+    (shortWork longWork freshWork age1 age2 ageBound : Nat)
+    (hShort : shortWork < longWork)
+    (hAge : age1 ≤ age2)
+    (hBound : longWork ≤ ageBound) :
+    plasScore shortWork 0 < plasScore longWork 0 ∧
+    plasScore longWork age2 ≤ plasScore longWork age1 ∧
+    plasScore longWork ageBound = 0 ∧
+    plasScore longWork ageBound ≤ plasScore freshWork 0 := by
+  unfold plasScore
+  omega
+
 end Kontinuum.ContinuationTreeContract

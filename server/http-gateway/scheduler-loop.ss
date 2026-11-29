@@ -381,6 +381,50 @@
               (if (fl> next 0.001) 0.001 next)))))
   (c-kont-metal-batch-await mctx ticket bctx))
 
+(def (plas-priority-score (s : server-state) (r : gen-req) (now-sec : :flonum))
+  => :fixnum
+  (using ((st s :- server-state)
+          (rr r :- gen-req))
+    (let* ((ps (or (and rr.session-id (hash-get st.session-seqs rr.session-id))
+                   (and rr.parent-session-id (hash-get st.session-seqs rr.parent-session-id))))
+           (cached (if ps (vector-length (pinned-session-pvec ps)) 0))
+           (est-pf (fxmax 1 (fx- rr.plen cached)))
+           (est-work (fx+ est-pf (fx* rr.max-tokens 8)))
+           (age-ms (if (fl> rr.enqueued-at-s 0.0)
+                     (fxmax 0 (inexact->exact (floor (* (- now-sec rr.enqueued-at-s) 1000.0))))
+                     0))
+           (age-steps (fxquotient age-ms 20)))
+      (fxmax 0 (fx- est-work age-steps)))))
+
+(def (%plas-merge (a : :list) (b : :list))
+  => :list
+  (cond
+   ((null? a) b)
+   ((null? b) a)
+   ((fx<= (caar a) (caar b)) (cons (car a) (%plas-merge (cdr a) b)))
+   (else (cons (car b) (%plas-merge a (cdr b))))))
+
+(def (%plas-sort-pairs (xs : :list))
+  => :list
+  (if (or (null? xs) (null? (cdr xs)))
+    xs
+    (let split ((slow xs) (fast xs) (left '()))
+      (if (or (null? fast) (null? (cdr fast)))
+        (%plas-merge (%plas-sort-pairs (reverse left)) (%plas-sort-pairs slow))
+        (split (cdr slow) (cddr fast) (cons (car slow) left))))))
+
+(def (order-pending-for-admission (s : server-state) (pending : :list) (now-sec : :flonum))
+  => :list
+  (using (st s :- server-state)
+    (if (or (not (string=? st.admission-policy "plas"))
+            (null? pending)
+            (null? (cdr pending)))
+      pending
+      (map cdr (%plas-sort-pairs
+                 (map (lambda ((r :- gen-req))
+                        (cons (plas-priority-score st r now-sec) r))
+                      pending))))))
+
 (def (scheduler-loop! (st : server-state))
   => :void
   (using (s st :- server-state)
@@ -400,19 +444,26 @@
             (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release)))
           (atomic-fxbox-set! s.sweep-needed? 0 (memory-order release))
           (sweep-expired-sessions! s force-clear?))
-        (let ((now (now-ms))
-              (still-pending '()))
+        (let* ((now (now-ms))
+               (now-sec (now-s))
+               (plas? (string=? s.admission-policy "plas"))
+               (fifo-rem s.pending-reqs)
+               (ordered-pending (order-pending-for-admission s s.pending-reqs now-sec))
+               (still-pending '()))
           (for-each
             (lambda ((r :- gen-req))
               (let ((dl r.deadline-ms))
                 (cond
                  ((req-cancelled-now? r)
+                  (set! fifo-rem (remove-eq r fifo-rem))
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                   (finish-req! s r 'cancelled))
                  ((and dl (>= now dl))
+                  (set! fifo-rem (remove-eq r fifo-rem))
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                   (finish-req! s r 'timeout))
                  ((fx>= r.plen s.max-seq-len)
+                  (set! fifo-rem (remove-eq r fifo-rem))
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                   (finish-req! s r 'oom))
                  ((in-flight-pin-leader? active s.session-seqs s.cross-tenant-dedup? r)
@@ -421,6 +472,7 @@
                  ((let ((cached (result-cache-lookup s r now)))
                     (if cached
                       (begin
+                        (set! fifo-rem (remove-eq r fifo-rem))
                         (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                         (record-queue-wait! s r)
                         (finish-from-result-cache! s r cached)
@@ -430,6 +482,7 @@
                  ((let ((leader (find-coalesce-leader active s.cross-tenant-dedup? r)))
                     (if leader
                       (begin
+                        (set! fifo-rem (remove-eq r fifo-rem))
                         (using (lo leader :- gen-req)
                           (set! lo.followers (append lo.followers (list r))))
                         (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
@@ -439,13 +492,16 @@
                       #f))
                   (void))
                  ((fx< (length active) s.max-batch)
+                  (when (and plas? (pair? fifo-rem) (not (eq? r (car fifo-rem))))
+                    (atomic-fxbox-fetch-add! s.plas-reorders 1 (memory-order relaxed)))
+                  (set! fifo-rem (remove-eq r fifo-rem))
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                   (record-queue-wait! s r)
                   (admit-req! s r)
                   (set! active (append active (list r))))
                  (else
                   (set! still-pending (append still-pending (list r)))))))
-            s.pending-reqs)
+            ordered-pending)
           (set! s.pending-reqs still-pending))
         (mutex-unlock! s.q-mutex)
 

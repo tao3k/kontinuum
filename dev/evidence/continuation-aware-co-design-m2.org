@@ -848,3 +848,43 @@ Added [[file:../../benchmarks/rfc0002-reproduce-all.py][rfc0002-reproduce-all.py
 =ContinuationTreeContract.lean=), Quint =tree_cancel_radix_release.qnt=, and all 7 live Metal
 integration suites sequentially with zero GPU contention — verified *=12/12 PASS in 114.60s=*
 (=RFC0002_REPRODUCE_ALL_OK=).
+
+* 19. Phase G Closure: Starvation-Free PLAS Fair Admission, Multi-Round =max-round-width= Reservation & Lean Theorem 11
+
+** 19.1 Live Metal PLAS vs FIFO Head-of-Line (HoL) Fairness Evaluation
+
+To eliminate multi-tenant Head-of-Line blocking when short interactive agent turns arrive behind
+queued monolithic completions, we wired a starvation-free PLAS (Program-Level Attained Service /
+SRPT with linear aging: =score = max(0, est_pf + 8 * max_tokens - floor(age_ms / 20))=) admission
+policy (=KONTINUUM_ADMISSION_POLICY=plas|fifo=, default =plas=) directly into
+[[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]],
+[[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
+[[file:../../server/http-gateway/main.ss][main.ss]], and
+[[file:../../server/http-gateway/http-routes.ss][http-routes.ss]] (also upgrading
+=/v1/tree/search= admission reservation from first-round width to exact multi-round
+=max-round-width=).
+
+Measured live on Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, =max_batch=4=, 8 long monoliths
+[=max_tokens=36=, ~240-tok distinct prompts] submitted 60 ms before 8 short interactive turns
+[=max_tokens=6=, ~40-tok distinct prompts]) via
+[[file:../../t/integration/http/test_plas_hol_fairness.py][test_plas_hol_fairness.py]]:
+
+| Admission Policy | Short Agent p50 (ms) | Short Agent p95 (ms) | Long Monolith Max (ms) | PLAS Reorders | 16/16 0-ULP Parity | Live Slabs |
+|------------------+----------------------+----------------------+------------------------+---------------+--------------------+------------|
+| =fifo= | =27,406.1= | =28,173.9= | =26,565.3= | =0= | ref | =0= |
+| =plas= (default) | *=4,098.9=* (*=6.69x=* faster) | *=6,864.9=* (*=4.10x=* faster) | =29,804.8= (+12.2%, 8/8 complete) | =3= | *=True=* (16/16 exact) | =0= |
+
+- PLAS cuts interactive short-agent median latency by *=6.69x=* and p95 tail latency by *=4.10x=*
+  for only +12.2% monolith makespan overhead, while preserving 100% bit-exact =0-ULP= output
+  parity across all 16/16 reordered requests and =live_cow_slabs == 0=.
+
+** 19.2 Formal Closure (Lean Theorem 11) & 13-Step Reproducibility Gate
+
+- *Lean 4 Theorem 11* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+  proved =plas_aging_starvation_freedom_and_srpt= (*11 unbounded theorems*, *0 =sorry=*,
+  *0 warnings*), verifying strict SRPT preference at arrival, monotonic aging, and unconditional
+  starvation-freedom (=ageSteps >= longWork -> plasScore = 0 <= freshWork=).
+- *Full 13-Step Reproducibility Gate* (=just verify-rfc0002-all=):
+  =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (11 contract theorems), Quint =3/3= (0.85s), and
+  all *8 live Metal integration suites* (including =test_plas_hol_fairness.py= and
+  =test_backpressure_and_0ulp.py=) passed *=13/13 in 133.56s=* (=RFC0002_REPRODUCE_ALL_OK=).
