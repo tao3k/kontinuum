@@ -27,6 +27,7 @@
         req-cancel!
         req-cancelled-now?
         enqueue-request!
+        try-enqueue-request!
         reclaim-req-resources!
         flush-sse-buf!
         discard-sse-buf!
@@ -177,6 +178,7 @@
    (bctx-pf          :  :foreign)
    (radix            :  :foreign)
    (max-batch        :  :fixnum)
+   (max-queue        :  :fixnum)
    (max-seq-len      :  :fixnum)
    (arena-blocks     :  :fixnum)
    (tokens-per-block :  :fixnum)
@@ -201,9 +203,10 @@
    (queued-reqs      :  AtomicFxBox)
    (reqs-served      :  AtomicFxBox)
    (reqs-cancelled   :  AtomicFxBox)
-   (reqs-timed-out   :  AtomicFxBox)
-   (reqs-oom         :  AtomicFxBox)
-   (toks-generated   :  AtomicFxBox)
+   (reqs-timed-out      :  AtomicFxBox)
+   (reqs-oom            :  AtomicFxBox)
+   (reqs-queue-rejected :  AtomicFxBox)
+   (toks-generated      :  AtomicFxBox)
    (ttl-hits         :  AtomicFxBox)
    (ttl-pins         :  AtomicFxBox)
    (bitset-guards    :  AtomicFxBox)
@@ -307,6 +310,22 @@
     (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order relaxed))
     (condition-variable-signal! s.q-cv)
     (mutex-unlock! s.q-mutex)))
+
+(def (try-enqueue-request! (st : server-state) (req : gen-req))
+  => :boolean
+  (using (s st :- server-state)
+    (mutex-lock! s.q-mutex)
+    (let ((q (atomic-fxbox-ref s.queued-reqs (memory-order acquire))))
+      (if (and (fx> s.max-queue 0) (fx>= q s.max-queue))
+        (begin
+          (mutex-unlock! s.q-mutex)
+          #f)
+        (begin
+          (set! s.pending-reqs (append s.pending-reqs (list req)))
+          (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order relaxed))
+          (condition-variable-signal! s.q-cv)
+          (mutex-unlock! s.q-mutex)
+          #t)))))
 
 (def (reclaim-req-resources! (req : gen-req))
   => :void

@@ -21,6 +21,23 @@
 
 (export make-http-router)
 
+(def (queue-overloaded? (st : server-state))
+  => :boolean
+  (using (s st :- server-state)
+    (and (fx> s.max-queue 0)
+         (fx>= (atomic-fxbox-ref s.queued-reqs (memory-order acquire)) s.max-queue))))
+
+(def (reject-queue-full! (st : server-state) (resp : ResponseHandler))
+  => :void
+  (using (s st :- server-state)
+    (atomic-fxbox-fetch-add! s.reqs-queue-rejected 1 (memory-order relaxed))
+    (write-json-response-with-headers!
+      resp Service-Unavailable '(("Retry-After" . "1"))
+      (hash ("error" "queue_full")
+            ("retry_after_s" 1)
+            ("max_queue" s.max-queue)
+            ("queued_requests" (atomic-fxbox-ref s.queued-reqs (memory-order acquire)))))))
+
 (def (submit-and-serve! (st : server-state)
                         (resp : ResponseHandler)
                         (is-chat? : :boolean)
@@ -36,61 +53,64 @@
                         (parent-session-id #f))
   => :void
   (using (s st :- server-state)
-    (let* ((req (make-pending-gen-req s req-id prompt-str max-toks stream?
-                                      ban-substr session-id tool-ttl-ms timeout-ms contract
-                                      parent-session-id))
-           (plen (gen-req-plen req)))
-      (enqueue-request! s req)
-      (if stream?
-        (let ((writer (begin-sse-stream! resp)))
-          (with-catch
-            (lambda (_e)
-              (req-cancel! req)
-              (void))
-            (lambda ()
-              (let sloop ()
-                (let ((ev (req-pop-event-timeout! req 0.25)))
-                  (when ev
-                    (cond
-                     ((eq? (car ev) 'timeout)
-                      (write-sse-keepalive! writer)
-                      (sloop))
-                     ((eq? (car ev) 'token)
-                      (write-sse-chunk! writer req-id (cdr ev))
-                      (sloop))
-                     ((eq? (car ev) 'done)
-                      (let* ((info (cdr ev))
-                             (reason (cdr (assq 'reason info)))
-                             (receipt-obj (cdr (assq 'receipt-obj info))))
-                        (when receipt-obj
-                          (write-sse-meta-chunk!
-                            writer req-id reason
-                            (hash ("plan_verification" receipt-obj)
-                                  ("batch_invariant_0ulp" #t))))
-                        (write-sse-done! writer))))))))))
-        (let wait-done ()
-          (let ((ev (req-pop-event! req)))
-            (cond
-             ((not ev)
-              (write-json-response! resp Internal-Server-Error (hash ("error" "aborted"))))
-             ((eq? (car ev) 'done)
-              (let* ((info (cdr ev))
-                     (reason (cdr (assq 'reason info)))
-                     (text (cdr (assq 'text info)))
-                     (n-gen (cdr (assq 'n-gen info)))
-                     (ttl-hit? (cdr (assq 'ttl-hit? info)))
-                     (ttl-cached (cdr (assq 'ttl-cached info)))
-                     (receipt-obj (cdr (assq 'receipt-obj info)))
-                     (kont-meta
-                      (let ((ht (hash ("radix_ttl_hit" ttl-hit?)
-                                      ("radix_ttl_cached_tokens" ttl-cached)
+    (if (queue-overloaded? s)
+      (reject-queue-full! s resp)
+      (let* ((req (make-pending-gen-req s req-id prompt-str max-toks stream?
+                                        ban-substr session-id tool-ttl-ms timeout-ms contract
+                                        parent-session-id))
+             (plen (gen-req-plen req)))
+        (if (not (try-enqueue-request! s req))
+          (reject-queue-full! s resp)
+          (if stream?
+            (let ((writer (begin-sse-stream! resp)))
+              (with-catch
+                (lambda (_e)
+                  (req-cancel! req)
+                  (void))
+                (lambda ()
+                  (let sloop ()
+                    (let ((ev (req-pop-event-timeout! req 0.25)))
+                      (when ev
+                        (cond
+                         ((eq? (car ev) 'timeout)
+                          (write-sse-keepalive! writer)
+                          (sloop))
+                         ((eq? (car ev) 'token)
+                          (write-sse-chunk! writer req-id (cdr ev))
+                          (sloop))
+                         ((eq? (car ev) 'done)
+                          (let* ((info (cdr ev))
+                                 (reason (cdr (assq 'reason info)))
+                                 (receipt-obj (cdr (assq 'receipt-obj info))))
+                            (when receipt-obj
+                              (write-sse-meta-chunk!
+                                writer req-id reason
+                                (hash ("plan_verification" receipt-obj)
                                       ("batch_invariant_0ulp" #t))))
-                        (when receipt-obj
-                          (hash-put! ht "plan_verification" receipt-obj))
-                        ht)))
-                (write-completion-response! resp is-chat? req-id s.model-name
-                                            reason text plen n-gen kont-meta)))
-             (else (wait-done)))))))))
+                            (write-sse-done! writer))))))))))
+            (let wait-done ()
+              (let ((ev (req-pop-event! req)))
+                (cond
+                 ((not ev)
+                  (write-json-response! resp Internal-Server-Error (hash ("error" "aborted"))))
+                 ((eq? (car ev) 'done)
+                  (let* ((info (cdr ev))
+                         (reason (cdr (assq 'reason info)))
+                         (text (cdr (assq 'text info)))
+                         (n-gen (cdr (assq 'n-gen info)))
+                         (ttl-hit? (cdr (assq 'ttl-hit? info)))
+                         (ttl-cached (cdr (assq 'ttl-cached info)))
+                         (receipt-obj (cdr (assq 'receipt-obj info)))
+                         (kont-meta
+                          (let ((ht (hash ("radix_ttl_hit" ttl-hit?)
+                                          ("radix_ttl_cached_tokens" ttl-cached)
+                                          ("batch_invariant_0ulp" #t))))
+                            (when receipt-obj
+                              (hash-put! ht "plan_verification" receipt-obj))
+                            ht)))
+                    (write-completion-response! resp is-chat? req-id s.model-name
+                                                reason text plen n-gen kont-meta)))
+                 (else (wait-done)))))))))))
 
 (def (make-http-router (st : server-state))
   => ServerMux
@@ -135,6 +155,7 @@
               ("model" s.model-name)
               ("continuous_batching" #t)
               ("max_batch" s.max-batch)
+              ("max_queue" s.max-queue)
               ("max_seq_len" s.max-seq-len)
               ("zero_copy_cow" #t)
               ("batch_invariant_0ulp" #t)
@@ -166,6 +187,7 @@
               ("cancelled_requests" (atomic-fxbox-ref s.reqs-cancelled (memory-order acquire)))
               ("timed_out_requests" (atomic-fxbox-ref s.reqs-timed-out (memory-order acquire)))
               ("oom_rejected_requests" (atomic-fxbox-ref s.reqs-oom (memory-order acquire)))
+              ("queue_rejected_requests" (atomic-fxbox-ref s.reqs-queue-rejected (memory-order acquire)))
               ("tokens_generated" (atomic-fxbox-ref s.toks-generated (memory-order acquire)))
               ("live_cow_slabs" (c-kont-arena-live-blocks s.arena))
               ("peak_cow_slabs" (c-kont-arena-peak-live-blocks s.arena))
@@ -308,36 +330,40 @@
     (def (handle-tree-generate (req : Request) (resp : ResponseHandler))
       => :void
       (if (string=? (Request-method req) "POST")
-        (let* ((obj (read-request-json req))
-               (branches (json-get obj "branches")))
-          (if (and (list? branches) (pair? branches))
-            (write-json-response! resp OK (execute-tree-generate! s obj))
-            (write-json-response! resp Bad-Request
-                                  (hash ("error" "branches must be a non-empty array")))))
+        (if (queue-overloaded? s)
+          (reject-queue-full! s resp)
+          (let* ((obj (read-request-json req))
+                 (branches (json-get obj "branches")))
+            (if (and (list? branches) (pair? branches))
+              (write-json-response! resp OK (execute-tree-generate! s obj))
+              (write-json-response! resp Bad-Request
+                                    (hash ("error" "branches must be a non-empty array"))))))
         (write-json-response! resp Method-Not-Allowed
                               (hash ("error" "use POST /v1/tree/generate")))))
 
     (def (handle-tree-search (req : Request) (resp : ResponseHandler))
       => :void
       (if (string=? (Request-method req) "POST")
-        (let* ((obj (read-request-json req))
-               (rounds (json-get obj "rounds"))
-               (stream? (eq? (json-get obj "stream") #t)))
-          (if (and (list? rounds) (pair? rounds))
-            (if stream?
-              (let ((writer (begin-sse-stream! resp)))
-                (with-catch
-                  (lambda (_e) (void))
-                  (lambda ()
-                    (let ((res (execute-tree-search!
-                                 s obj
-                                 (lambda (round-obj)
-                                   (write-sse-event! writer "round" round-obj)))))
-                      (write-sse-event! writer "winner" res)
-                      (write-sse-done! writer)))))
-              (write-json-response! resp OK (execute-tree-search! s obj)))
-            (write-json-response! resp Bad-Request
-                                  (hash ("error" "rounds must be a non-empty array")))))
+        (if (queue-overloaded? s)
+          (reject-queue-full! s resp)
+          (let* ((obj (read-request-json req))
+                 (rounds (json-get obj "rounds"))
+                 (stream? (eq? (json-get obj "stream") #t)))
+            (if (and (list? rounds) (pair? rounds))
+              (if stream?
+                (let ((writer (begin-sse-stream! resp)))
+                  (with-catch
+                    (lambda (_e) (void))
+                    (lambda ()
+                      (let ((res (execute-tree-search!
+                                   s obj
+                                   (lambda (round-obj)
+                                     (write-sse-event! writer "round" round-obj)))))
+                        (write-sse-event! writer "winner" res)
+                        (write-sse-done! writer)))))
+                (write-json-response! resp OK (execute-tree-search! s obj)))
+              (write-json-response! resp Bad-Request
+                                    (hash ("error" "rounds must be a non-empty array"))))))
         (write-json-response! resp Method-Not-Allowed
                               (hash ("error" "use POST /v1/tree/search")))))
 

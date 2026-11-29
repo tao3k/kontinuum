@@ -393,14 +393,18 @@ def run_adversarial_consumer_cancel_audit(base: str) -> dict:
     2. All-consumers-cancel: 2 identical pure requests both have `timeout_ms=120`;
        verifies both abort early and `live_cow_slabs == 0`.
     """
-    prompt = shared_prefix() + "Adversarial Single-Flight Consumer Audit: "
+    prompt = shared_prefix() + "Adversarial Single-Flight Consumer Audit (enumerate numbered steps 1 through 40): "
     # Solo reference output (0-ULP oracle), then clear result cache so sub-test 1
     # exercises true in-flight coalescing rather than staggered memoization.
+    t_ref0 = time.perf_counter()
     _, ref_body = http_json(
         f"{base}/v1/completions", "POST", {"prompt": prompt, "max_tokens": 48}
     )
+    ref_ms = (time.perf_counter() - t_ref0) * 1000.0
     ref_text = ref_body["choices"][0]["text"]
     ref_toks = ref_body["usage"]["completion_tokens"]
+    cancel_ms = max(40, min(1200, int(ref_ms * 0.45)))
+    stagger_s = min(0.05, max(0.015, (ref_ms / 1000.0) * 0.12))
     http_json(f"{base}/v1/sessions", "DELETE")
     wait_slabs_zero(base)
 
@@ -420,12 +424,12 @@ def run_adversarial_consumer_cancel_audit(base: str) -> dict:
                 return "timeout", "", 0
             raise
 
-    # Sub-test 1: Leader expires at 1200ms (mid-decode, after wave-1 prefill coalesces follower),
-    # Follower stays alive (30s) and must still receive all 48 tokens bit-exact with 0 duplicate compute!
+    # Sub-test 1: Leader expires mid-decode (after wave-1 prefill coalesces follower),
+    # Follower stays alive (30s) and must still receive all tokens bit-exact with 0 duplicate compute!
     toks_before = m_before.get("tokens_generated", 0)
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-        f_leader = ex.submit(fire_one, 1200)
-        time.sleep(0.05)
+        f_leader = ex.submit(fire_one, cancel_ms)
+        time.sleep(stagger_s)
         f_follower = ex.submit(fire_one, 30000)
         l_reason, _l_txt, _l_toks = f_leader.result()
         f_reason, f_txt, f_toks = f_follower.result()
@@ -438,11 +442,11 @@ def run_adversarial_consumer_cancel_audit(base: str) -> dict:
     http_json(f"{base}/v1/sessions", "DELETE")
     wait_slabs_zero(base)
 
-    # Sub-test 2: Both leader and follower expire at 1200ms -> physical abort + 0 slabs
+    # Sub-test 2: Both leader and follower expire mid-decode -> physical abort + 0 slabs
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
-        f1 = ex.submit(fire_one, 1200)
-        time.sleep(0.05)
-        f2 = ex.submit(fire_one, 1200)
+        f1 = ex.submit(fire_one, cancel_ms)
+        time.sleep(stagger_s)
+        f2 = ex.submit(fire_one, cancel_ms)
         r1, _, t1 = f1.result()
         r2, _, t2 = f2.result()
 
@@ -535,10 +539,11 @@ def main():
     model_dir = os.environ.get("KONTINUUM_MODEL_DIR", ".cache/models/Qwen2.5-3B-Instruct")
     quant = os.environ.get("KONTINUUM_QUANT", "q4")
     base_port = int(os.environ.get("KONTINUUM_BENCH_PORT", "18310"))
+    layer_gb, decode_gb, params_b = model_q4_physical_stats(root / model_dir)
 
     print("================================================================================")
     print("  RFC 0002 Factorized Task-Equivalent Ablation & Single-Flight Contract Audit")
-    print(f"  Model: {model_dir} ({quant.upper()})")
+    print(f"  Model: {model_dir} ({quant.upper()}, {params_b:.3f}B params, {decode_gb:.3f} GB Q4_0 decode)")
     print("================================================================================")
 
     # ------------------------------------------------------------------
@@ -578,7 +583,8 @@ def main():
             parity_ok = (outputs == oracle_outputs)
 
         row = summarize_row(
-            name, wall_ms, lreqs, ltoks, metrics, c0_wall, c0_slabs, parity_ok, pin_reqs
+            name, wall_ms, lreqs, ltoks, metrics, c0_wall, c0_slabs, parity_ok, pin_reqs,
+            layer_gb=layer_gb, decode_gb=decode_gb, params_b=params_b,
         )
         part1_rows.append(row)
         print(
@@ -618,7 +624,10 @@ def main():
         else:
             parity_ok = (outputs == d_oracle)
 
-        row = summarize_row(name, wall_ms, lreqs, ltoks, metrics, d0_wall, d0_slabs, parity_ok, 12)
+        row = summarize_row(
+            name, wall_ms, lreqs, ltoks, metrics, d0_wall, d0_slabs, parity_ok, 12,
+            layer_gb=layer_gb, decode_gb=decode_gb, params_b=params_b,
+        )
         d_rows.append(row)
         print(
             f"  wall={row['wall_ms']:.2f}ms ({row['vs_c0']:.2f}x vs D0) | "
@@ -659,17 +668,19 @@ def main():
     # ------------------------------------------------------------------
     # Final Summary Tables & Strict Assertions
     # ------------------------------------------------------------------
-    print("\n================ TABLE 1: STRICTLY TASK-EQUIVALENT (C0..C5, 48 reqs, 480 tok) ================")
+    print("\n================ TABLE 1: STRICTLY TASK-EQUIVALENT (C0..C5, 48 reqs) ================")
     hdr = (
         f"{'Arm':<25} {'Wall(ms)':>9} {'vs C0':>7} {'LReq':>5} {'Uniq':>5} "
-        f"{'LRet':>5} {'ActPF':>6} {'ActDec':>6} {'StgCov':>7} {'GpuCov':>7} {'Slabs':>6} {'0ULP':>5} {'Live':>4}"
+        f"{'LRet':>5} {'ActPF':>6} {'ActDec':>6} {'StgCov':>7} {'GpuCov':>7} "
+        f"{'DecBW':>7} {'PF_TF':>6} {'Slabs':>6} {'0ULP':>5} {'Live':>4}"
     )
     print(hdr)
     for r in part1_rows:
         print(
             f"{r['arm']:<25} {r['wall_ms']:>9.2f} {r['vs_c0']:>6.2f}x {r['logical_reqs']:>5} "
             f"{r['unique_branch_evals']:>5} {r['logical_ret_toks']:>5} {r['actual_pf_toks']:>6} "
-            f"{r['actual_dec_toks']:>6} {r['stage_cov_pct']:>6.1f}% {r['gpu_cov_pct']:>6.1f}% {r['peak_slabs']:>6} "
+            f"{r['actual_dec_toks']:>6} {r['stage_cov_pct']:>6.1f}% {r['gpu_cov_pct']:>6.1f}% "
+            f"{r['dec_bw_gbs']:>6.1f} {r['pf_tflops']:>6.2f} {r['peak_slabs']:>6} "
             f"{str(r['parity_ok']):>5} {r['live_slabs']:>4}"
         )
 
@@ -679,7 +690,8 @@ def main():
         print(
             f"{r['arm']:<25} {r['wall_ms']:>9.2f} {r['vs_c0']:>6.2f}x {r['logical_reqs']:>5} "
             f"{r['unique_branch_evals']:>5} {r['logical_ret_toks']:>5} {r['actual_pf_toks']:>6} "
-            f"{r['actual_dec_toks']:>6} {r['stage_cov_pct']:>6.1f}% {r['gpu_cov_pct']:>6.1f}% {r['peak_slabs']:>6} "
+            f"{r['actual_dec_toks']:>6} {r['stage_cov_pct']:>6.1f}% {r['gpu_cov_pct']:>6.1f}% "
+            f"{r['dec_bw_gbs']:>6.1f} {r['pf_tflops']:>6.2f} {r['peak_slabs']:>6} "
             f"{str(r['parity_ok']):>5} {r['live_slabs']:>4}"
         )
 
@@ -701,15 +713,21 @@ def main():
         f"Combined (P0 -> C5) = {p0_row['wall_ms'] / c5['wall_ms']:.2f}x"
     )
 
-    # Strict scientific verification assertions
+    # Strict scientific verification assertions (task-equivalent across models regardless of natural EOS)
+    c0_ret_toks = part1_rows[0]["logical_ret_toks"]
+    d0_ret_toks = d_rows[0]["logical_ret_toks"]
     for r in part1_rows:
         assert r["logical_reqs"] == 48, f"expected 48 logical reqs in {r['arm']}, got {r['logical_reqs']}"
-        assert r["logical_ret_toks"] == 480, f"expected 480 logical ret toks in {r['arm']}"
+        assert r["logical_ret_toks"] == c0_ret_toks, (
+            f"task-equivalence mismatch in {r['arm']}: {r['logical_ret_toks']} vs C0 {c0_ret_toks}"
+        )
         assert r["parity_ok"], f"0-ULP parity mismatch in {r['arm']}!"
         assert r["live_slabs"] == 0, f"KV slab leak in {r['arm']}: live={r['live_slabs']}"
     for r in d_rows:
         assert r["logical_reqs"] == 48
-        assert r["logical_ret_toks"] == 480
+        assert r["logical_ret_toks"] == d0_ret_toks, (
+            f"task-equivalence mismatch in {r['arm']}: {r['logical_ret_toks']} vs D0 {d0_ret_toks}"
+        )
         assert r["parity_ok"], f"0-ULP parity mismatch in {r['arm']}!"
         assert r["live_slabs"] == 0, f"KV slab leak in {r['arm']}: live={r['live_slabs']}"
     assert (d_rows[1]["sf_coal"] + d_rows[1]["rc_hits"]) > 0, "Expected single-flight coalescing or result-cache hits > 0 in D1!"

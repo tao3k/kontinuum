@@ -651,3 +651,85 @@ linear tool DAG safety:
   write preservation across rollbacks, and selective fact invalidation coexist safely.
 - *Lean 4 Theorem 8* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
   =linear_external_write_isolation= proved (*8 unbounded theorems*, *0 =sorry=*, *0 warnings*).
+
+* 16. Phase D Closure: Metal Q4_0 Roofline Audit, Modularization, Cooperative Ticket Await, HTTP 503 Backpressure & Cross-Model Generalization (0.5B / 3B)
+
+** 16.1 Interleaved Metal Q4_0 0-ULP Microarchitectural Roofline Audit & Modularization
+
+To evaluate whether low-batch Q4_0 decode bandwidth could be increased without sacrificing
+cross-kernel 0-ULP parity across =B = 1..128=, we ran four controlled interleaved A/B probes
+on live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, =1.561 GB= layer / =1.736 GB= decode):
+
+| Candidate Kernel Probe | 0-ULP (=B=1..64=) | Interleaved GPU Delta vs Baseline | Root Cause & Disposition |
+|------------------------+-------------------+-----------------------------------+--------------------------|
+| =COALESCED_128B= (4 x =uint4= prefetch) | Pass | =-110%= (2x slower) | Register spilling + 75% idle unpack threads -> *reverted* |
+| =K_TILE=32= halved =sW[64][36]= | Pass | =-22% to -25%= | 2x =threadgroup_barrier= count per GEMM -> *reverted* |
+| =#pragma unroll= inner =ks=0..64= MMA + hoisted =m8d= | Pass | =-6.3% to -51.5%= (=B=16= =-51.5%=) | Live-range register explosion across unrolled =simdgroup_load= -> *reverted* |
+| =8x32= tile for =N > 2048= (FFN / LM head) | Pass | =-17.5% to -28.3%= at =B=1= (=+6.6%= at =B=8=) | 2x =sA= traffic and grid launch count on =V=151,936= -> *reverted* |
+
+- *Honest Architectural Conclusion*: the existing 5-tile Q4_0 0-ULP kernel family
+  (=kont_msl_gemm_q4_0ulp_{8x32,8x64,16x64,32x64,64x64}=) already sits at the local Pareto
+  frontier for row-major Q4_0 =simdgroup_half8x8= MMA. Breaking past ~30--40 GB/s at =B=1..8=
+  while preserving cross-kernel 0-ULP requires a layout-level change (offline K-major interleaved
+  Q4_0 weight packing for 128B simdgroup coalescing), deferred cleanly to Phase E rather than
+  shipping noisy micro-tweaks.
+- *Modularization (< 1,000 LOC Discipline)*: extracted =struct kont_metal_ctx=, zero-copy buffer
+  uploaders, MPS cache, hardware GPU timestamp getters, and logits-hash helpers from
+  [[file:../../csrc/metal/kontinuum_metal_exec.m][kontinuum_metal_exec.m]] into
+  [[file:../../csrc/metal/kontinuum_metal_helpers.h][kontinuum_metal_helpers.h]] (=210= lines),
+  reducing =kontinuum_metal_exec.m= from =1,060 -> 869= lines (*0 =-Wall -Wextra= warnings*,
+  *0 Gambit =-O= warnings*; every file in =csrc/metal/= and =server/http-gateway/= strictly =< 920= LOC).
+
+** 16.2 Cooperative Metal Ticket Await & Linearizable HTTP 503 Queue Backpressure
+
+- *Cooperative Ticket Await* ([[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]]):
+  added =await-metal-ticket-coop!= polling =c-kont-metal-ticket-status= with 1 ms cooperative
+  =(thread-sleep! 0.001)= while =KONT_TICKET_PENDING= before calling =c-kont-metal-batch-await=,
+  eliminating Gambit OS-thread blocking inside C =dispatch_semaphore_wait= during GPU waves.
+- *Linearizable Queue Backpressure* ([[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
+  [[file:../../server/http-gateway/main.ss][main.ss]], [[file:../../server/http-gateway/http-json.ss][http-json.ss]],
+  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]]):
+  added =KONTINUUM_MAX_QUEUE= (default =256=), =KONTINUUM_HTTP_TIMEOUT_S= (default =300=),
+  fast-path overload check + mutex-serialized =try-enqueue-request!=, structured HTTP =503 Service Unavailable=
+  with =Retry-After: 1=, and =queue_rejected_requests= telemetry in =/metrics= (=max_queue= in =/health=).
+- *Live Adversarial Verification* ([[file:../../t/integration/http/test_backpressure_and_0ulp.py][test_backpressure_and_0ulp.py]],
+  wired into =just verify-tree-serving=):
+  - Sub-test A: =kont_metal_verify_0ulp_gemm_q4(256, B)= passes for all aligned and unaligned tail
+    batches =B in {1, 7, 8, 16, 31, 32, 64}=.
+  - Sub-test B (=KONTINUUM_MAX_BATCH=2=, =KONTINUUM_MAX_QUEUE=4=, 24 concurrent distinct requests):
+    =ok_200=5=, =rej_503=19=, median =503= latency *=5.95 ms=*, max =503= latency *=45.95 ms=*
+    (down from =412.45 ms= single-thread blocking and =500.71 ms= worst-case before =await-metal-ticket-coop!=),
+    post-burst recovery probe =293.6 ms= (=200 OK=), *=live_cow_slabs = 0=* (=BACKPRESSURE_AND_0ULP_OK=).
+  - Full 7-suite live Metal regression (=verify-tree-serving=), Lean 4 (=4= files, *0 =sorry=*),
+    Quint (=3/3= tests), =just test= (=loader-ownership-test.ss= + =t/yanxu/...=), and
+    =just test-metal-ticket= all pass with zero regressions.
+
+** 16.3 Cross-Model Generalization (=Qwen2.5-0.5B-Instruct= vs =Qwen2.5-3B-Instruct=, Q4_0)
+
+Running [[file:../../benchmarks/rfc0002-factorized-ablation.py][rfc0002-factorized-ablation.py]]
+sequentially on an uncontended Apple M2 Pro GPU across a *6.2x model-parameter span*
+(=0.494B= -> =3.086B= params) confirms that Kontinuum's architectural work-elimination gains
+and hardware GPU coverage generalize cleanly across model scales (strictly single-arm consistent):
+
+| Model (Q4_0) | Arm | Wall (ms) | Speedup | LReq / Uniq | LRet | ActPF / ActDec | HW GpuCov | DecBW (GB/s) | PF TFLOP/s | Peak Slabs | 0-ULP | Live |
+|--------------+-----+-----------+---------+-------------+------+----------------+-----------+--------------+------------+------------+-------+------|
+| =Qwen2.5-0.5B= (=0.494B=) | =C0_FLAT_NOCACHE= | =11,623.23= | =1.00x= | =48 / 48= | =480= | =20,864 / 480= | =93.6%= | =18.5= | =2.08= | =780= | ref | =0= |
+| =Qwen2.5-0.5B= (=0.494B=) | =C1_FLAT_PREFIX_CACHE= | =2,042.87= | =5.69x= | =48 / 48= | =480= | =2,516 / 484= | =89.8%= | =15.3= | =2.04= | =174= | *=True=* | =0= |
+| =Qwen2.5-0.5B= (=0.494B=) | =C4_NATIVE_TREE_DEDUP64= | =1,117.40= | =10.40x= | =48 / 48= | =480= | =860 / 492= | =89.3%= | =16.7= | =1.77= | =84= | *=True=* | =0= |
+| =Qwen2.5-0.5B= (=0.494B=) | =C5_NATIVE_TREE_DEDUP256= | *=1,085.42=* | *=10.71x=* | =48 / 48= | =480= | *=860 / 492=* | *=91.2%=* | =16.3= | =1.84= | *=86=* (=9.07x=) | *=True=* | =0= |
+| =Qwen2.5-0.5B= (=0.494B=) | =D0_SHARED_NODEDUP= | =1,433.93= | =1.00x= vs D0 | =48 / 48= | =464= | =2,060 / 476= | =91.7%= | =15.3= | =2.59= | =180= | ref | =0= |
+| =Qwen2.5-0.5B= (=0.494B=) | =D1_SHARED_COALESCED= | *=676.80=* | *=2.12x=* vs D0 (*=17.17x=* vs C0) | *=48 / 12=* | =464= | *=608 / 128=* | =85.1%= | *=26.4=* | =1.99= | *=54=* (=14.4x=) | *=True=* | =0= |
+| =Qwen2.5-3B= (=3.086B=) | =C0_FLAT_NOCACHE= | =54,428.51= | =1.00x= | =48 / 48= | =480= | =20,844 / 480= | =98.4%= | =29.0= | =2.59= | =780= | ref | =0= |
+| =Qwen2.5-3B= (=3.086B=) | =C1_FLAT_PREFIX_CACHE= | =8,995.14= | =6.05x= | =48 / 48= | =480= | =2,496 / 484= | =97.6%= | =22.7= | =2.49= | =172= | *=True=* | =0= |
+| =Qwen2.5-3B= (=3.086B=) | =C4_NATIVE_TREE_DEDUP64= | *=4,854.65=* | *=11.21x=* | =48 / 48= | =480= | *=860 / 492=* | =96.0%= | =23.7= | =2.22= | =80= | *=True=* | =0= |
+| =Qwen2.5-3B= (=3.086B=) | =C5_NATIVE_TREE_DEDUP256= | =4,973.30= | *=10.94x=* | =48 / 48= | =480= | *=860 / 492=* | *=95.8%=* | =23.4= | =2.15= | *=78=* (=10.0x=) | *=True=* | =0= |
+| =Qwen2.5-3B= (=3.086B=) | =D0_SHARED_NODEDUP= | =7,537.95= | =1.00x= vs D0 | =48 / 48= | =480= | =2,060 / 492= | =97.3%= | =22.3= | =2.55= | =164= | ref | =0= |
+| =Qwen2.5-3B= (=3.086B=) | =D1_SHARED_COALESCED= | *=2,898.27=* | *=2.60x=* vs D0 (*=18.78x=* vs C0) | *=48 / 12=* | =480= | *=608 / 132=* | =93.3%= | *=40.1=* | =2.45= | *=50=* (=15.6x=) | *=True=* | =0= |
+
+- *Policy vs Systems Factorization*:
+  - =Qwen2.5-0.5B=: =P0= (=17,478.24 ms=) -> =C0= (*=1.50x=* policy) -> =C5= (*=10.71x=* systems) -> combined *=16.10x=*.
+  - =Qwen2.5-3B=: =P0= (=83,403.69 ms=) -> =C0= (*=1.53x=* policy) -> =C5= (*=10.94x=* systems) -> combined *=16.77x=*.
+- *Consumer-Tracked Abort Safety (=D2=)*: passes on *both* =0.5B= and =3B= with dynamic timeout
+  calibration (=ref_toks=48=, =coalesced_on_subtest1=1=, =phys_toks_subtest1=48=,
+  =leader_reason=timeout=, =follower_0ulp_match=true=, =all_cancel_reasons=["timeout","timeout"]=,
+  =live_slabs_after=0=).

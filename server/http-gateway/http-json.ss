@@ -26,6 +26,7 @@
         strict-json-object-valid?
         read-request-json
         write-json-response!
+        write-json-response-with-headers!
         write-completion-response!
         begin-sse-stream!
         write-sse-chunk!
@@ -122,6 +123,15 @@
 (def (write-json-response! (resp : ResponseHandler) (status : Status) obj)
   => :void
   (ResponseHandler-write! resp status '(("Content-Type" . "application/json"))
+                          (json->u8vector obj)))
+
+(def (write-json-response-with-headers! (resp : ResponseHandler)
+                                        (status : Status)
+                                        (extra-headers : :list)
+                                        obj)
+  => :void
+  (ResponseHandler-write! resp status
+                          (cons '("Content-Type" . "application/json") extra-headers)
                           (json->u8vector obj)))
 
 (def (write-completion-response! (resp : ResponseHandler)

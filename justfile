@@ -46,6 +46,11 @@ aot_bench_bin := gerbil_path + "/bin/kontinuum-aot-bench"
 default:
     @just --list
 
+# List research ideas, or resolve the current stage by running one idea's evidence.
+[group('proofs')]
+paper id="":
+    @GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" KONTINUUM_PAPER={{quote(id)}} gxi {{ gerbil_runtime_opts }} -e '(import :clan/poo/object "./init.ss") (display ((.get (.get Dev paper) report) (getenv "KONTINUUM_PAPER")))'
+
 [private]
 prepare-store:
     mkdir -p "{{ gerbil_path }}/lib" "{{ smp_lib_dir }}" "{{ gerbil_path }}/bin" "{{ native_runtime_dir }}"
@@ -338,6 +343,7 @@ verify-tree-serving model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4": bu
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_tree_live_fact_invalidation.py
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_merge_contract_adversarial.py
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_mixed_rw_dag.py
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_backpressure_and_0ulp.py
 
 # Run the 5-arm RFC 0002 live Metal online tree co-design ablation (A0 flat vs A1..A4 Kontinuum).
 [group('benchmark')]
@@ -403,6 +409,8 @@ verify-quint: verify-execution-checkpoint
     quint test dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/clause_checkpoint_handoff.qnt
     quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/clause_checkpoint_handoff.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/clause_suffix_rejoin.qnt
+    quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/clause_suffix_rejoin.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/native_plan_handoff.qnt
     quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/native_plan_handoff.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/resident_graph_selection.qnt
@@ -414,6 +422,10 @@ verify-quint: verify-execution-checkpoint
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/tool_prefill_decode.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/shard_ticket_race.qnt
+    quint test --backend=typescript --max-samples=1 dev/proofs/quint/async-metal-pipeline/shard_ticket_race.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/pool_issuer_restart.qnt
+    quint test --backend=typescript --max-samples=1 dev/proofs/quint/async-metal-pipeline/pool_issuer_restart.qnt
     quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/tool_prefill_decode.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt
     quint test --backend=typescript --match '^(mixedChunkOrders|physicalIsolation|compactReturn)Test$' dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt
@@ -531,6 +543,7 @@ verify-quint: verify-execution-checkpoint
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
 verify-lean:
+    lean dev/proofs/lean/ClauseSuffixRejoin.lean
     lean dev/proofs/lean/ContinuationKV.lean
     lean dev/proofs/lean/TreeCancelRadixRefinement.lean
     lean dev/proofs/lean/MultiLevelTreeRefinement.lean
@@ -668,6 +681,9 @@ verify-gambit-actor-handoff gambit_smp_dir:
       lean/FiberChannelCloseAndCrossSchedWakeRefinement
       lean/ParallelWorkStealingForkJoinRefinement
       lean/VMResizeTransaction
+      lean/Srfi230AtomicPairCasAndOrderRefinement
+      lean/TicketCapabilityAst
+      lean/TicketIdentityAlgebra
       lean/FiberChannelDekkerCrossSchedNurseryRefinement
       lean/ComposableAndEffectResumeDynwindBarrierRefinement
       lean/EffectUnwindAndMultishotFreezeRefinement
@@ -680,13 +696,16 @@ verify-gambit-actor-handoff gambit_smp_dir:
       lean4/ParallelEffectsAndDynamicThreadsRefinement
       lean4/ScopeMatchedTailElisionAndFiberCtxRefinement
     )
+    export LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}"
     for source in "${sources[@]}"; do
       lean --root="$models/${source%/*}" -o "$artifacts/${source##*/}.olean" "$models/$source.lean"
     done
     engine="{{justfile_directory()}}/dev/proofs/lean"
-    export LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}"
     lean --root="$engine" -o "$artifacts/GambitActorHandoff.olean" "$engine/GambitActorHandoff.lean"
-    lean "$engine/ContinuationRegionDemand.lean"
+    lean --root="$engine" -o "$artifacts/ContinuationRegionDemand.olean" "$engine/ContinuationRegionDemand.lean"
+    lean --root="$engine" -o "$artifacts/PhaseShardAdmission.olean" "$engine/PhaseShardAdmission.lean"
+    lean --root="$engine" -o "$artifacts/ShardTicketPublication.olean" "$engine/ShardTicketPublication.lean"
+    lean "$engine/PoolIssuerRestart.lean"
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

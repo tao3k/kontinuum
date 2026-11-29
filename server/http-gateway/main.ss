@@ -24,6 +24,8 @@
          (use-q4? (equal? (getenv "KONTINUUM_QUANT" "q4") "q4"))
          (max-seq-len (env-int "KONTINUUM_MAX_SEQ_LEN" 4096))
          (max-batch (env-int "KONTINUUM_MAX_BATCH" 16))
+         (max-queue (env-int "KONTINUUM_MAX_QUEUE" 256))
+         (http-timeout-s (env-int "KONTINUUM_HTTP_TIMEOUT_S" 300))
          (tpb (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16))
          (arena-blocks (env-int "KONTINUUM_ARENA_BLOCKS" 1024))
          (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 256))
@@ -37,7 +39,8 @@
     (unless (= (c-kont-metal-available) 1) (error "Metal GPU backend unavailable"))
     (displayln "=== Kontinuum Continuous-Batching Metal Inference Server ===")
     (displayln "  Loading " model-name " (" (if use-q4? "Q4_0" "FP16") ") from " model-dir
-               " | max_batch=" max-batch " prefill_chunk=" prefill-chunk " max_seq=" max-seq-len " arena_blocks=" arena-blocks " tpb=" tpb)
+               " | max_batch=" max-batch " max_queue=" max-queue " http_timeout_s=" http-timeout-s
+               " prefill_chunk=" prefill-chunk " max_seq=" max-seq-len " arena_blocks=" arena-blocks " tpb=" tpb)
     (let* ((t0 (now-s))
            (tok (c-kont-tok-load tok-path))
            (model (if use-q4?
@@ -52,7 +55,7 @@
            (radix (c-kont-radix-create arena 256))
            (st (make-server-state
                  model-name model tok digit-tbl arena mctx bctx bctx-pf radix
-                 max-batch max-seq-len arena-blocks tpb prefill-chunk
+                 max-batch max-queue max-seq-len arena-blocks tpb prefill-chunk
                  prefix-pack? cross-tenant-dedup? result-cache-ttl-ms joint-cut-mode
                  (make-hash-table)
                  (make-hash-table)
@@ -64,7 +67,7 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -77,8 +80,8 @@
                       log: (make-quiet-http-log-sink)
                       listen: (list (string-append "inet4:127.0.0.1:" (number->string port-num)))
                       max-connections: 512
-                      request-timeout: (IOTimeout 30)
-                      response-timeout: (IOTimeout 300)))))
+                      request-timeout: (IOTimeout (fxmax 5 (fxmin 60 http-timeout-s)))
+                      response-timeout: (IOTimeout (fxmax 5 http-timeout-s))))))
       (Server-start! httpd)
       (displayln "  READY on http://127.0.0.1:" port-num
                  " (Gerbil :std/net/http/server + v0.19 Typed MOP) | GPU: " (c-kont-metal-device-name)

@@ -372,6 +372,14 @@
         (set! r.repair-t0 (now-s))
         (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))))))
 
+(def (await-metal-ticket-coop! (mctx : :foreign) ticket (bctx : :foreign))
+  => :fixnum
+  (let wait ()
+    (when (fx= (c-kont-metal-ticket-status mctx ticket) 1)
+      (thread-sleep! 0.001)
+      (wait)))
+  (c-kont-metal-batch-await mctx ticket bctx))
+
 (def (scheduler-loop! (st : server-state))
   => :void
   (using (s st :- server-state)
@@ -571,7 +579,7 @@
 
             (when pf-ticket
               (let* ((t-pf0 (now-s))
-                     (ran-pf (c-kont-metal-batch-await s.mctx pf-ticket s.bctx-pf))
+                     (ran-pf (await-metal-ticket-coop! s.mctx pf-ticket s.bctx-pf))
                      (pf-us (inexact->exact (round (* (- (now-s) t-pf0) 1000000.0)))))
                 (atomic-fxbox-fetch-add! s.prefill-waves 1 (memory-order relaxed))
                 (atomic-fxbox-fetch-add! s.prefill-tokens (fxmax 0 ran-pf) (memory-order relaxed))
@@ -607,7 +615,7 @@
             (when (or dec-ticket dec-submit-failed?)
               (let* ((t-dec0 (now-s))
                      (ran (if dec-ticket
-                            (c-kont-metal-batch-await s.mctx dec-ticket s.bctx)
+                            (await-metal-ticket-coop! s.mctx dec-ticket s.bctx)
                             0))
                      (dec-us (if dec-ticket
                                (inexact->exact (round (* (- (now-s) t-dec0) 1000000.0)))
