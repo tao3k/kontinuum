@@ -21,7 +21,7 @@ under [[file:../../init.ss][init.ss]].
   traces; it is *not* exhaustive TLC state-space enumeration and *not* an
   unbounded symbolic Apalache proof (=apalache-mc= is not installed on the
   current host; even standard Apalache checks are bounded in step depth).
-- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 47 unbounded algebraic,
+- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 50 unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -31,13 +31,15 @@ under [[file:../../init.ss][init.ss]].
   row reduction, and bounded hysteresis switching), occupancy-adaptive 0-ULP
   tile dispatch, lineage-shared trajectory pool poison resilience & cross-tenant
   isolation, zero-waste match-length-guided dynamic $w \in [0..15]$ wave-cost
-  dominance & prefill 0-ULP occupancy equivalence, and SMP pipeline theorems
-  (... =occupancy_adaptive_tile_dispatch_0ulp_invariance=,
-  =lineage_trajectory_pool_poison_resilience_and_tenant_isolation=,
-  =lineage_pool_pass_reduction_and_end_to_end_bound=,
-  =zero_waste_match_gated_wave_cost_dominance=,
-  =dynamic_window_15_0ulp_and_slab_conservation=, and
-  =prefill_occupancy_64x64_and_kv_8x32_0ulp_equivalence=), bridging directly to
+  dominance & prefill 0-ULP occupancy equivalence, single-flight hierarchical C4
+  leader-follower prefill work bounds, selective final-token logits 0-ULP pass
+  elimination, coalesced multi-request prefill weight-read reduction, and SMP
+  pipeline theorems (... =zero_waste_match_gated_wave_cost_dominance=,
+  =dynamic_window_15_0ulp_and_slab_conservation=,
+  =prefill_occupancy_64x64_and_kv_8x32_0ulp_equivalence=,
+  =single_flight_hierarchical_prefill_work_bound=,
+  =selective_final_token_logits_0ulp_and_pass_elimination=, and
+  =coalesced_multi_req_prefill_weight_read_reduction=), bridging directly to
   =tao3k/lean-poo='s mechanized C4 linearization (=MergeInvariant=,
   =ComputeInvariant=, =OrderRelation=) and =CertifiedInvalidation= proofs; it
   is *not* a mechanized refinement proof of the C11 slab arena or Metal GPU
@@ -363,6 +365,33 @@ under [[file:../../init.ss][init.ss]].
     *Mutant 5* (=buggyCrossTenantPreStage=), *Mutant 6* (=buggyPrefillUnsafeFusedDispatch=),
     *Mutant 7* (=buggyStagedForkLeak=).
 
+** 14. Single-Flight Hierarchical C4 Prefill & Coalesced Selective-Logits Protocol (Phase J / ADR-0008)
+- Clean spec: [[file:quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill.qnt][single_flight_coalesced_prefill.qnt]]
+- Adversarial fault-injection suite: [[file:quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill_adversarial.qnt][single_flight_coalesced_prefill_adversarial.qnt]]
+- Parameter bounds: =REQS = {1..4}=, =STRATA = {1, 2}=, =SLABS = {1..8}=,
+  =PREFILL_BUDGET = 128=, =MAX_LOGITS_K = 64=; =max-steps = 25=,
+  =max-samples = 2000= (0 violations).
+- Checked safety invariants (=invAll=):
+  1. =invFollowerForksOnlyPublishedStratum=: waiting followers never fork a
+     stratum spine until the leader's =prefillPos= has crossed and published it.
+  2. =invNoLeaderCancelDeadlock=: cancelling or timing out a single-flight
+     leader immediately clears its leadership so a waiting follower promotes on
+     the very next step with zero deadlock.
+  3. =invCrossTenantSingleFlightIsolated=: distinct tenants and
+     =disable_sharing= requests never coalesce onto another tenant's single-flight
+     leader or spine.
+  4. =invCoalescedPrefillBudgetSafe=: every coalesced prefill wave satisfies
+     total rows =<= PREFILL_BUDGET= and selective final-token logits
+     =logitsK <= MAX_LOGITS_K= (compact =buf_logits=).
+  5. =invExactSlabConservation= & =invZeroLeakOnDrain=: mid-prefill O(1) COW
+     publishing, follower attachment, and session drain conserve exact COW slab
+     refcounts down to =0=.
+- Adversarial negative-control mutants (=quint test=, 8/8 passing — 7 mutants + 1 clean trace):
+  - *Mutant 1* (=buggyFollowerForksIncompletePrefix=), *Mutant 2* (=buggyLeaderCancelDeadlocksFollowers=),
+    *Mutant 3* (=buggyCrossTenantCoalesce=), *Mutant 4* (=buggyDisableSharingJoinsSingleFlight=),
+    *Mutant 5* (=buggySelectiveLogitsOverflow=), *Mutant 6* (=buggyMidPrefillPublishLeaksSlab=),
+    *Mutant 7* (=buggyDrainOrphanFollowerPin=).
+
 * Model-to-Implementation Correspondence
 
 | Quint Model Action / State | Implementation Symbol & File | Known Modeling Gap |
@@ -390,3 +419,4 @@ under [[file:../../init.ss][init.ss]].
 | Quint #11 (=execution_mode_selector=, 7 mutants) & Lean Thm 39--41 (=joint_cost_dominance_and_tau_only_counterexample=, =heterogeneous_wave_0ulp_and_row_reduction=, =bounded_hysteresis_switch_amortization=) | [[file:../../server/mode-selector.ss][mode-selector.ss]], [[file:../../server/spec-batch.ss][spec-batch.ss]], [[file:../../compiler/ascent-scheduler/objects.ss][ascent-scheduler/objects.ss]], [[file:../../benchmarks/eval_phase_g_cost_surface.py][eval_phase_g_cost_surface.py]], [[file:../../benchmarks/eval_phase_g_heldout.py][eval_phase_g_heldout.py]] | Startup hardware calibration detects M2 Pro's exact =B8->B16= tile cliff (=B_ridge=8=, =live=0=); G0 $N=3$ sweep + unseen held-out Raft/MVCC validation verify 100% 0-ULP parity across all policies, show hardware-calibrated 3-line =ridge_cap= wins unseen 3B overall (=52.12 s= vs =62.68 s= =w=0= [`1.203x`]), and heterogeneous =auto= wins mixed 12-agent waves (=3B H3=: =10.29 s= vs =10.57/10.52/10.51 s=, =13= hetero waves, =live=0=). |
 | Quint #12 (=lineage_trajectory_speculator=, 7 mutants) & Lean Thm 42--44 (=occupancy_adaptive_tile_dispatch_0ulp_invariance=, =lineage_trajectory_pool_poison_resilience_and_tenant_isolation=, =lineage_pool_pass_reduction_and_end_to_end_bound=) | [[file:../../csrc/backends/metal/metal_exec.m][metal_exec.m]], [[file:../../csrc/backends/metal/metal_quant_dispatch.m][metal_quant_dispatch.m]], [[file:../../csrc/core/lineage_pool.c][lineage_pool.c]], [[file:../../server/spec-pipeline.ss][spec-pipeline.ss]], [[file:../../server/spec-batch.ss][spec-batch.ss]], [[file:../../benchmarks/eval_phase_h_milestone.py][eval_phase_h_milestone.py]] | H1 collapses M2 Pro's =0.5B= =B16= latency =24.00 -> 11.56 ms= (=2.08x=, doubling =B_ridge= =8 -> 16=) and =3B= =B16= =71.33 -> 59.02 ms= (=1.21x=) with 100% =memcmp==0= across =B=1..64=; H2 O(1) bigram-indexed lineage pool raises 24-req Agent Workflow $\bar{\tau}$ from =1.70 -> 3.56= (=w=4=) / =4.54= (=w=6=), hitting =7.06 s= (=0.5B=, =4.73x= vs =C0=, =2.82x= vs =mlx_cache_spec_w4=) and =25.58 s= (=3B=, =5.45x= vs =C0=, =1.49x= vs =mlx_cache_spec_w4=) with =24/24= 0-ULP, =0= cross-tenant leaks, and flips ABBA-interleaved 12-agent =3B= concurrent speculation to =1.141x= (=w=2=, =7.10 s= vs =8.10 s= =w=0=). |
 | Quint #13 (=match_guided_spec_scheduler=, 7 mutants) & Lean Thm 45--47 (=zero_waste_match_gated_wave_cost_dominance=, =dynamic_window_15_0ulp_and_slab_conservation=, =prefill_occupancy_64x64_and_kv_8x32_0ulp_equivalence=) | [[file:../../csrc/backends/metal/metal_quant_dispatch.m][metal_quant_dispatch.m]], [[file:../../csrc/backends/metal/metal_exec.m][metal_exec.m]], [[file:../../csrc/backends/metal/metal_lineage_gqa.m][metal_lineage_gqa.m]], [[file:../../csrc/core/lineage_pool.c][lineage_pool.c]], [[file:../../server/spec-pipeline.ss][spec-pipeline.ss]], [[file:../../server/mode-selector.ss][mode-selector.ss]], [[file:../../server/spec-batch.ss][spec-batch.ss]], [[file:../../benchmarks/eval_phase_i_milestone.py][eval_phase_i_milestone.py]] | I1 caps fused SwiGLU at =B<=48=, preserves =8x32= on small-$N$ =W_kv= (=N<=512, B<=128=), and lifts =KONT_LINEAGE_MAX_BATCH= =64->256= (cutting =B60= =29.81->25.94 ms= on 0.5B and =147.62->137.37 ms= on 3B, 100% 0-ULP); I2 lifts =lineage_pool.c= to =w<=15=, adds O(1) incremental cached history & single-pass pre-staged geometric-MLE context-aware =Phase_I_Auto=, winning unseen held-out =H1..H4= #1 overall on BOTH =0.5B= (=13,157.9 ms=, 100.4% Oracle) and =3B= (=47,351.4 ms=, 103.5% Oracle) while cutting 3B adversarial prose drafted rows *-68.8%* (=55= vs =176=, =0.999x= wall vs =w0=, =live=0=). |
+| Quint #14 (=single_flight_coalesced_prefill=, 7 mutants) & Lean Thm 48--50 (=single_flight_hierarchical_prefill_work_bound=, =selective_final_token_logits_0ulp_and_pass_elimination=, =coalesced_multi_req_prefill_weight_read_reduction=) | [[file:../../csrc/backends/metal/shaders_attn.h][shaders_attn.h]], [[file:../../csrc/backends/metal/metal_quant_dispatch.m][metal_quant_dispatch.m]], [[file:../../csrc/backends/metal/metal_exec.m][metal_exec.m]], [[file:../../csrc/backends/cpu/cpu_backend.c][cpu_backend.c]], [[file:../../csrc/core/spec_batch.c][spec_batch.c]], [[file:../../server/prefill-coalescer.ss][prefill-coalescer.ss]], [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], [[file:../../t/integration/http/sealed-openai-e2e-test.ss][sealed-openai-e2e-test.ss]] | J1 eliminates 77.3% (=12,168/15,740=) of cold-burst 12-agent prefill tokens in-flight via hierarchical leader-follower election & mid-prefill COW publishing (cold TTFT *4.13x* on 0.5B =5,439.5->1,315.7 ms=, *4.26x* on 3B =40,673.8->9,535.8 ms=; cold E2E *3.29x* / *3.94x*); J2 selective sparse-gather final-token logits (=compute_logits=2=, zero extra GPU buffer, compact =<=64=-row =buf_logits=) eliminates every non-contract request's standalone =B=1= final-prompt pass with 100% 0-ULP parity on CPU & Metal; leader HTTP 504 timeout promotes followers (=promotions=1=, =5/5= 0-ULP) and cross-tenant/=disable_sharing=/mutated-prefix isolation passes =6/6= 0-ULP (=live=0=). |

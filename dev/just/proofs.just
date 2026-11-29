@@ -60,6 +60,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/match-guided-spec-scheduler/match_guided_spec_scheduler_adversarial.qnt
     quint test dev/proofs/quint/match-guided-spec-scheduler/match_guided_spec_scheduler_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/match-guided-spec-scheduler/match_guided_spec_scheduler.qnt
+    quint typecheck dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill.qnt
+    quint typecheck dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill_adversarial.qnt
+    quint test dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]

@@ -6,218 +6,97 @@
 ;;; (ADR-0002 & ADR-0006). Compiled via `gxc -O` into `:kontinuum-substrate/ffi`.
 ;;; Strictly backend-agnostic, format-agnostic, and lock-free stateless on BPE.
 
-(export c-kont-backend-kind
-        c-kont-os-thread-bucket
-        c-kont-hw-pcore-count
-        c-kont-hw-ecore-count
-        c-kont-hw-total-cores
-        c-kont-hw-ram-mb
-        c-kont-hw-cacheline-bytes
-        c-kont-hw-l2-cache-kb
-        c-kont-process-rss-kb
-        c-kont-process-peak-rss-kb
+(export c-kont-backend-kind c-kont-os-thread-bucket
+        c-kont-hw-pcore-count c-kont-hw-ecore-count c-kont-hw-total-cores
+        c-kont-hw-ram-mb c-kont-hw-cacheline-bytes c-kont-hw-l2-cache-kb
+        c-kont-process-rss-kb c-kont-process-peak-rss-kb
         ;; Dtype & Format Registry
-        c-kont-dtype-name
-        c-kont-dtype-parse
-        c-kont-dtype-is-quantized
-        c-kont-dtype-supports-0ulp
-        c-kont-format-probe
-        c-kont-format-parse
-        c-kont-format-name
+        c-kont-dtype-name c-kont-dtype-parse c-kont-dtype-is-quantized c-kont-dtype-supports-0ulp
+        c-kont-format-probe c-kont-format-parse c-kont-format-name
         ;; Backend & 6-Tuple Kernel Registry
-        c-kont-backend-parse
-        c-kont-backend-name-of
-        c-kont-backend-available
-        c-kont-backend-device-name
-        c-kont-backend-has-unified-memory
-        c-kont-backend-working-set-mb
-        c-kont-backend-verify-0ulp
-        c-kont-backend-bench-bitset-152k
-        c-kont-registry-kernel-count
-        c-kont-registry-lookup-name
+        c-kont-backend-parse c-kont-backend-name-of c-kont-backend-available
+        c-kont-backend-device-name c-kont-backend-has-unified-memory c-kont-backend-working-set-mb
+        c-kont-backend-verify-0ulp c-kont-backend-bench-bitset-152k
+        c-kont-registry-kernel-count c-kont-registry-lookup-name
         ;; Off-Heap COW Arena & Sequences
-        c-kont-arena-create
-        c-kont-arena-destroy
-        c-kont-slab-alloc
-        c-kont-slab-retain
-        c-kont-slab-release
-        c-kont-slab-refcount
-        c-kont-slab-set-tier
-        c-kont-slab-get-tier
-        c-kont-slab-set-state-kind
-        c-kont-slab-get-state-kind
-        c-kont-arena-live-blocks
-        c-kont-arena-peak-live-blocks
-        c-kont-arena-cow-copy-blocks
-        c-kont-arena-cow-copy-bytes
-        c-kont-arena-reset-stats
-        c-kont-arena-bench-cow-ops
-        c-kont-seq-create
-        c-kont-seq-fork
-        c-kont-seq-fork-prefix
-        c-kont-seq-clone-eager
-        c-kont-seq-append-new-block
-        c-kont-seq-ensure-writable-block
-        c-kont-seq-block-count
-        c-kont-seq-block-at
-        c-kont-seq-release-all
+        c-kont-arena-create c-kont-arena-destroy c-kont-slab-alloc c-kont-slab-retain
+        c-kont-slab-release c-kont-slab-refcount c-kont-slab-set-tier c-kont-slab-get-tier
+        c-kont-slab-set-state-kind c-kont-slab-get-state-kind
+        c-kont-arena-live-blocks c-kont-arena-peak-live-blocks
+        c-kont-arena-cow-copy-blocks c-kont-arena-cow-copy-bytes
+        c-kont-arena-reset-stats c-kont-arena-bench-cow-ops
+        c-kont-seq-create c-kont-seq-fork c-kont-seq-fork-prefix c-kont-seq-clone-eager
+        c-kont-seq-append-new-block c-kont-seq-ensure-writable-block
+        c-kont-seq-block-count c-kont-seq-block-at c-kont-seq-release-all
         ;; Lock-Free SPSC Ring & Bitset
-        c-kont-ring-create
-        c-kont-ring-destroy
-        c-kont-ring-enqueue
-        c-kont-ring-dequeue-checksum
-        c-kont-ring-fence-epoch
-        c-kont-ring-current-epoch
-        c-kont-ring-bench-c
-        c-kont-verify-batch-invariance-f32
-        c-kont-verify-batch-gemm-invariance-f32
-        c-kont-bitset-create
-        c-kont-bitset-destroy
-        c-kont-bitset-clear-all
-        c-kont-bitset-set-all
-        c-kont-bitset-allow
-        c-kont-bitset-ban
-        c-kont-bitset-intersect
-        c-kont-bitset-popcount
-        c-kont-bitset-bench-152k
+        c-kont-ring-create c-kont-ring-destroy c-kont-ring-enqueue c-kont-ring-dequeue-checksum
+        c-kont-ring-fence-epoch c-kont-ring-current-epoch c-kont-ring-bench-c
+        c-kont-verify-batch-invariance-f32 c-kont-verify-batch-gemm-invariance-f32
+        c-kont-bitset-create c-kont-bitset-destroy c-kont-bitset-clear-all c-kont-bitset-set-all
+        c-kont-bitset-allow c-kont-bitset-ban c-kont-bitset-intersect
+        c-kont-bitset-popcount c-kont-bitset-bench-152k
         ;; Universal Model & Batch Staging
-        c-kont-model-create
-        c-kont-model-load
-        c-kont-model-destroy
-        c-kont-model-kv-block-bytes
-        c-kont-model-tokens-per-block
-        c-kont-model-n-layers
-        c-kont-model-hidden-dim
-        c-kont-model-vocab-size
-        c-kont-model-weight-dtype
-        c-kont-model-state-kind
-        c-kont-model-arch-name
-        c-kont-model-has-qk-norm
-        c-kont-model-save-safetensors
-        c-kont-model-load-safetensors
-        c-kont-verify-safetensors-roundtrip
-        c-kont-model-save-gguf
-        c-kont-verify-gguf-roundtrip
-        c-kont-verify-qwen3-qk-norm-parity
-        c-kont-decode-ctx-create
-        c-kont-decode-ctx-destroy
-        c-kont-model-decode-step
-        c-kont-batch-ctx-create
-        c-kont-batch-ctx-destroy
-        c-kont-batch-reset
-        c-kont-batch-push
-        c-kont-batch-push-unmasked
-        c-kont-batch-exec
-        c-kont-batch-result-token
-        c-kont-batch-size
-        c-kont-verify-cow-tree-decode
-        c-kont-verify-partial-block-cow-isolation
+        c-kont-model-create c-kont-model-load c-kont-model-destroy
+        c-kont-model-kv-block-bytes c-kont-model-tokens-per-block c-kont-model-n-layers
+        c-kont-model-hidden-dim c-kont-model-vocab-size c-kont-model-weight-dtype
+        c-kont-model-state-kind c-kont-model-arch-name c-kont-model-has-qk-norm
+        c-kont-model-save-safetensors c-kont-model-load-safetensors c-kont-verify-safetensors-roundtrip
+        c-kont-model-save-gguf c-kont-verify-gguf-roundtrip c-kont-verify-qwen3-qk-norm-parity
+        c-kont-decode-ctx-create c-kont-decode-ctx-destroy c-kont-model-decode-step
+        c-kont-batch-ctx-create c-kont-batch-ctx-destroy c-kont-batch-reset
+        c-kont-batch-push c-kont-batch-push-unmasked
+        c-kont-batch-push-ex c-kont-batch-push-unmasked-ex c-kont-verify-selective-logits-0ulp
+        c-kont-batch-exec c-kont-batch-result-token c-kont-batch-size
+        c-kont-verify-cow-tree-decode c-kont-verify-partial-block-cow-isolation
         ;; RadixTree & PLAS
-        c-kont-radix-create
-        c-kont-radix-destroy
-        c-kont-radix-insert
-        c-kont-radix-lookup
-        c-kont-radix-pin-ttl
-        c-kont-radix-evict-lru
-        c-kont-radix-live-entries
-        c-kont-plas-create
-        c-kont-plas-destroy
-        c-kont-plas-submit
-        c-kont-plas-step
-        c-kont-plas-last-picked-count
-        c-kont-plas-last-picked-at
-        c-kont-plas-bench-vs-fifo-x100
+        c-kont-radix-create c-kont-radix-destroy c-kont-radix-insert c-kont-radix-lookup
+        c-kont-radix-pin-ttl c-kont-radix-evict-lru c-kont-radix-live-entries
+        c-kont-plas-create c-kont-plas-destroy c-kont-plas-submit c-kont-plas-step
+        c-kont-plas-last-picked-count c-kont-plas-last-picked-at c-kont-plas-bench-vs-fifo-x100
         ;; Unified Backend-Agnostic Inference Engine
-        c-kont-engine-create
-        c-kont-engine-destroy
-        c-kont-engine-backend-id
-        c-kont-engine-backend-name
-        c-kont-engine-device-name
-        c-kont-engine-has-unified-memory
-        c-kont-engine-working-set-mb
-        c-kont-engine-supports-async-pipeline
-        c-kont-engine-zero-copy-arena
-        c-kont-engine-hotswap-plan
-        c-kont-engine-active-plan-id
-        c-kont-engine-active-plan-refcount
-        c-kont-engine-ticket-backend
-        c-kont-engine-ticket-slot
-        c-kont-engine-ticket-queue
-        c-kont-engine-ticket-epoch
-        c-kont-engine-ticket-plan
-        c-kont-engine-batch-submit-async
-        c-kont-engine-batch-await
-        c-kont-engine-batch-exec
-        c-kont-engine-inflight-slots
-        c-kont-engine-batch-logits-fnv64
-        c-kont-engine-batch-logits-equal
-        c-kont-engine-gpu-timeline-reset
-        c-kont-engine-gpu-cmd-count
-        c-kont-engine-gpu-active-ms-total
-        c-kont-engine-gpu-union-active-ms-total
-        c-kont-engine-gpu-overlap-ms-total
-        c-kont-engine-gpu-window-ms-total
-        c-kont-engine-gpu-gap-ms-total
-        c-kont-engine-gpu-host-wait-ms-total
-        c-kont-engine-gpu-last-active-ms
-        c-kont-engine-gpu-last-gap-ms
-        c-kont-engine-lineage-gqa-batches
-        c-kont-engine-lineage-slabs-saved
-        c-kont-engine-lineage-kv-bytes-saved
-        c-kont-verify-lineage-gqa-0ulp
+        c-kont-engine-create c-kont-engine-destroy c-kont-engine-backend-id
+        c-kont-engine-backend-name c-kont-engine-device-name
+        c-kont-engine-has-unified-memory c-kont-engine-working-set-mb
+        c-kont-engine-supports-async-pipeline c-kont-engine-zero-copy-arena
+        c-kont-engine-hotswap-plan c-kont-engine-active-plan-id c-kont-engine-active-plan-refcount
+        c-kont-engine-ticket-backend c-kont-engine-ticket-slot c-kont-engine-ticket-queue
+        c-kont-engine-ticket-epoch c-kont-engine-ticket-plan
+        c-kont-engine-batch-submit-async c-kont-engine-batch-await c-kont-engine-batch-exec
+        c-kont-engine-inflight-slots c-kont-engine-batch-logits-fnv64 c-kont-engine-batch-logits-equal
+        c-kont-engine-gpu-timeline-reset c-kont-engine-gpu-cmd-count
+        c-kont-engine-gpu-active-ms-total c-kont-engine-gpu-union-active-ms-total
+        c-kont-engine-gpu-overlap-ms-total c-kont-engine-gpu-window-ms-total
+        c-kont-engine-gpu-gap-ms-total c-kont-engine-gpu-host-wait-ms-total
+        c-kont-engine-gpu-last-active-ms c-kont-engine-gpu-last-gap-ms
+        c-kont-engine-lineage-gqa-batches c-kont-engine-lineage-slabs-saved
+        c-kont-engine-lineage-kv-bytes-saved c-kont-verify-lineage-gqa-0ulp
         ;; Lock-Free Stateless Tokenizer
-        c-kont-tok-load
-        c-kont-tok-destroy
-        c-kont-tok-vocab-size
-        c-kont-tok-eos-id
-        c-kont-tok-encode-into-s32
-        c-kont-tok-encode-vector
-        c-kont-tok-decode-piece
-        c-kont-tok-filter-bitset-ban-substr
-        c-kont-tok-filter-bitset-allow-ascii-sql
+        c-kont-tok-load c-kont-tok-destroy c-kont-tok-vocab-size c-kont-tok-eos-id
+        c-kont-tok-encode-into-s32 c-kont-tok-encode-vector c-kont-tok-decode-piece
+        c-kont-tok-filter-bitset-ban-substr c-kont-tok-filter-bitset-allow-ascii-sql
         ;; Step C & D / ADR-0008: Graph-Guided Speculative COW Tree & Fused P3/P3b Oracles
-        c-kont-spec-propose-ngram-s32
-        c-kont-spec-propose-tree-s32
-        c-kont-engine-spec-verify-s32
-        c-kont-engine-spec-tree-verify-s32
+        c-kont-spec-propose-ngram-s32 c-kont-spec-propose-tree-s32
+        c-kont-engine-spec-verify-s32 c-kont-engine-spec-tree-verify-s32
         c-kont-engine-spec-tree-verify-masked-s32
-        c-kont-spec-wave-create
-        c-kont-spec-wave-destroy
-        c-kont-spec-wave-reset
-        c-kont-spec-wave-push-s32
-        c-kont-spec-wave-push-masked-s32
-        c-kont-spec-wave-push-off-s32
-        c-kont-spec-wave-push-off-masked-s32
+        c-kont-spec-wave-create c-kont-spec-wave-destroy c-kont-spec-wave-reset
+        c-kont-spec-wave-push-s32 c-kont-spec-wave-push-masked-s32
+        c-kont-spec-wave-push-off-s32 c-kont-spec-wave-push-off-masked-s32
         c-kont-spec-wave-exec-s32
-        c-kont-verify-coalesced-spec-batch-parity
-        c-kont-verify-speculative-cow-parity
-        c-kont-verify-speculative-tree-cow-parity
-        c-kont-verify-fused-swiglu-0ulp
-        c-kont-verify-fused-qkv-0ulp
-        c-kont-verify-q4-lm-head-vec4-0ulp
+        c-kont-verify-coalesced-spec-batch-parity c-kont-verify-speculative-cow-parity
+        c-kont-verify-speculative-tree-cow-parity c-kont-verify-fused-swiglu-0ulp
+        c-kont-verify-fused-qkv-0ulp c-kont-verify-q4-lm-head-vec4-0ulp
         ;; Phase H2: O(1) Bigram-Indexed Lineage-Shared Speculative Trajectory Pool
-        c-kont-lineage-pool-create
-        c-kont-lineage-pool-destroy
-        c-kont-lineage-pool-clear-all
-        c-kont-lineage-pool-evict
-        c-kont-lineage-pool-append-s32
-        c-kont-lineage-pool-propose-ex-s32
-        c-kont-lineage-pool-propose-ngram-s32
-        c-kont-lineage-pool-propose-tree-s32
-        c-kont-lineage-pool-hits
-        c-kont-lineage-pool-appends
-        c-kont-lineage-pool-active-lineages
+        c-kont-lineage-pool-create c-kont-lineage-pool-destroy c-kont-lineage-pool-clear-all
+        c-kont-lineage-pool-evict c-kont-lineage-pool-append-s32
+        c-kont-lineage-pool-propose-ex-s32 c-kont-lineage-pool-propose-ngram-s32
+        c-kont-lineage-pool-propose-tree-s32 c-kont-lineage-pool-hits
+        c-kont-lineage-pool-appends c-kont-lineage-pool-active-lineages
         c-kont-verify-lineage-pool-isolation-and-0ulp
         ;; Isolated Live-Evolution Metal PSO 0-ULP Qualification & Fail-Closed Latch
-        c-kont-metal-available
-        c-kont-metal-eval-reset-worker
-        c-kont-metal-eval-is-healthy
-        c-kont-metal-eval-last-compile-us
-        c-kont-metal-eval-last-baseline-us
-        c-kont-metal-eval-last-candidate-us
-        c-kont-metal-eval-rmsnorm-candidate-0ulp
-        c-kont-metal-eval-q4-gemm-candidate-0ulp
-        c-kont-metal-eval-flash-gqa-candidate-0ulp)
+        c-kont-metal-available c-kont-metal-eval-reset-worker c-kont-metal-eval-is-healthy
+        c-kont-metal-eval-last-compile-us c-kont-metal-eval-last-baseline-us
+        c-kont-metal-eval-last-candidate-us c-kont-metal-eval-rmsnorm-candidate-0ulp
+        c-kont-metal-eval-q4-gemm-candidate-0ulp c-kont-metal-eval-flash-gqa-candidate-0ulp)
 
 (extern
   c-kont-backend-kind
@@ -316,6 +195,9 @@
   c-kont-batch-reset
   c-kont-batch-push
   c-kont-batch-push-unmasked
+  c-kont-batch-push-ex
+  c-kont-batch-push-unmasked-ex
+  c-kont-verify-selective-logits-0ulp
   c-kont-batch-exec
   c-kont-batch-result-token
   c-kont-batch-size
@@ -493,6 +375,9 @@
     const int32_t *dp = ___CAST(const int32_t *, ___BODY_AS(drafts_s32, ___tS32VECTOR)) + off;
     return kont_spec_wave_push(w, seq, pos, tok, dp, dlen, mask);
   }")
+  (c-declare "static int32_t kont_batch_push_unmasked_ex_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok, int32_t want_logits) {
+    return kont_batch_push_ex(bc, seq, pos, tok, NULL, want_logits);
+  }")
   (c-declare "static int32_t kont_lineage_pool_propose_ex_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ hist_s32, uint32_t hlen, uint32_t max_w, uint32_t min_n, ___SCMOBJ out_s32, uint32_t out_off, ___SCMOBJ meta_s32) {
     const int32_t *hp = ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR));
     int32_t *op = ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR)) + out_off;
@@ -645,6 +530,9 @@
               c-kont-batch-reset
               c-kont-batch-push
               c-kont-batch-push-unmasked
+              c-kont-batch-push-ex
+              c-kont-batch-push-unmasked-ex
+              c-kont-verify-selective-logits-0ulp
               c-kont-batch-exec
               c-kont-batch-result-token
               c-kont-batch-size
@@ -866,6 +754,9 @@
   (define c-kont-batch-reset (c-lambda (kont_batch_ctx_t*) void "kont_batch_reset"))
   (define c-kont-batch-push (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 kont_bitset_t*) int32 "kont_batch_push"))
   (define c-kont-batch-push-unmasked (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32) int32 "kont_batch_push_unmasked_shim"))
+  (define c-kont-batch-push-ex (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 kont_bitset_t* int32) int32 "kont_batch_push_ex"))
+  (define c-kont-batch-push-unmasked-ex (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 int32) int32 "kont_batch_push_unmasked_ex_shim"))
+  (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))
   (define c-kont-batch-exec (c-lambda (kont_model_t* kont_batch_ctx_t* int32) int32 "kont_batch_exec"))
   (define c-kont-batch-result-token (c-lambda (kont_batch_ctx_t* unsigned-int32) int32 "kont_batch_result_token"))
   (define c-kont-batch-size (c-lambda (kont_batch_ctx_t*) unsigned-int32 "kont_batch_size"))

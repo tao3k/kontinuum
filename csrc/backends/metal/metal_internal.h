@@ -85,6 +85,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_fused_qkv_q4_1sg_8x8;
     id<MTLComputePipelineState> pso_fused_qkv_q4_8x32;
     id<MTLComputePipelineState> pso_bitset_argmax;
+    id<MTLComputePipelineState> pso_gather_rows_f32;
     char                        dev_name[128];
     int32_t                     unified_memory;
     uint32_t                    working_set_mb;
@@ -103,6 +104,7 @@ typedef struct {
     float    rope_theta;
 } host_rope_params_t;
 typedef struct { uint32_t B; uint32_t V; uint32_t n_words; } host_argmax_params_t;
+typedef struct { uint32_t K; uint32_t H; } host_gather_rows_params_t;
 typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t K; uint32_t max_cands; uint32_t _pad; } host_sparse_lm_params_t;
 typedef struct { uint64_t qs_off_q; uint64_t qs_off_kv; uint32_t B; uint32_t H; uint32_t KV; uint32_t _pad; } host_fused_qkv_params_t;
 
@@ -178,6 +180,9 @@ typedef struct {
     id<MTLBuffer>        buf_sparse_counts;
     id<MTLBuffer>        buf_lineage_rows;
     id<MTLBuffer>        buf_row_shared_blks;
+    id<MTLBuffer>        buf_sel_idx;
+    uint32_t            *sel_src_rows;
+    uint32_t             sel_count;
     uint32_t             mask_cap;
     KontMetalFence      *fence;
     id<MTLCommandBuffer> cb;
@@ -251,6 +256,8 @@ typedef struct kont_metal_ctx {
     id<MTLBuffer>       buf_attn_split_O;
     id<MTLBuffer>       buf_attn_split_MS;
     id<MTLBuffer>       buf_logits;
+    int32_t            *last_logits_row_map;
+    uint32_t            last_logits_batch;
 } kont_metal_ctx_t;
 
 kont_metal_runtime_t *kont_metal_rt_get(void);
@@ -296,6 +303,18 @@ int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc, uint32_t tpb, 
 void    kont_metal_encode_lineage_gqa(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                       kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
                                       const host_rope_params_t *rp, const kont_lineage_plan_t *plan);
+
+/* Phase J2: Selective Final-Token Logits & Sparse LM-Head Helpers (`metal_quant_dispatch.m`). */
+int      kont_metal_prepare_sparse_lm_head(kont_metal_ctx_t *mc, const kont_batch_ctx_t *bc,
+                                           kont_metal_cmd_slot_t *slot, uint32_t B, uint32_t V);
+uint32_t kont_metal_prepare_selective_rows(const kont_batch_ctx_t *bc, kont_metal_cmd_slot_t *slot, uint32_t B);
+void     kont_metal_populate_selective_masks(kont_metal_ctx_t *mc, const kont_batch_ctx_t *bc,
+                                             kont_metal_cmd_slot_t *slot, uint32_t K);
+void     kont_metal_encode_gather_rows(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                       id<MTLBuffer> src, id<MTLBuffer> dst, id<MTLBuffer> idx_buf,
+                                       uint32_t K, uint32_t H);
+void     kont_metal_unpack_selective_results(kont_metal_ctx_t *mc, kont_metal_cmd_slot_t *slot,
+                                             kont_batch_ctx_t *bc, int32_t ran);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */

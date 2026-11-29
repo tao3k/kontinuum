@@ -167,6 +167,7 @@ struct kont_batch_ctx {
     uint32_t             *positions;
     int32_t              *in_tokens;
     const kont_bitset_t **masks;
+    uint8_t              *want_logits;
     int32_t              *out_tokens;
     float *X;
     float *XB;

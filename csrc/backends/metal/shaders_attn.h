@@ -493,6 +493,23 @@ kernel void kont_msl_bitset_argmax(
         out_tokens[b] = (s_idx[0] == 0x7fffffff) ? 0 : s_idx[0];
     }
 }
+
+struct GatherRowsParams { uint K; uint H; };
+
+/* Phase J2 Selective Final-Token Logits Gather (Lean Thm 49): copies K selected
+ * rows `src_idx[0..K-1]` from [B, H] into compact [K, H] with exact 0-ULP identity. */
+kernel void kont_msl_gather_rows_f32(
+    device const float* src     [[buffer(0)]],
+    device float*       dst     [[buffer(1)]],
+    device const uint*  src_idx [[buffer(2)]],
+    constant GatherRowsParams& p [[buffer(3)]],
+    uint2 gid [[thread_position_in_grid]]) {
+    uint h = gid.x;
+    uint k = gid.y;
+    if (k >= p.K || h >= p.H) return;
+    uint s = src_idx[k];
+    dst[k * p.H + h] = src[s * p.H + h];
+}
 )";
 
 #endif /* KONTINUUM_SHADERS_ATTN_H */

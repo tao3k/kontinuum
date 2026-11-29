@@ -270,6 +270,7 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
     bc->positions   = (uint32_t *)calloc(max_batch, sizeof(uint32_t));
     bc->in_tokens   = (int32_t *)calloc(max_batch, sizeof(int32_t));
     bc->masks       = (const kont_bitset_t **)calloc(max_batch, sizeof(const kont_bitset_t *));
+    bc->want_logits = (uint8_t *)calloc(max_batch, sizeof(uint8_t));
     bc->out_tokens  = (int32_t *)calloc(max_batch, sizeof(int32_t));
     bc->X           = kont_alloc_aligned_f32((size_t)max_batch * m->hidden_dim);
     bc->XB          = kont_alloc_aligned_f32((size_t)max_batch * m->hidden_dim);
@@ -281,7 +282,7 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
     bc->HB2         = kont_alloc_aligned_f32((size_t)max_batch * m->ffn_dim);
     bc->att         = kont_alloc_aligned_f32(max_seq_len);
     bc->logits      = kont_alloc_aligned_f32((size_t)max_batch * m->vocab_size);
-    if (!bc->seqs || !bc->positions || !bc->in_tokens || !bc->masks || !bc->out_tokens ||
+    if (!bc->seqs || !bc->positions || !bc->in_tokens || !bc->masks || !bc->want_logits || !bc->out_tokens ||
         !bc->X || !bc->XB || !bc->XB2 || !bc->Q || !bc->K || !bc->V ||
         !bc->HB || !bc->HB2 || !bc->att || !bc->logits) {
         kont_batch_ctx_destroy(bc);
@@ -293,7 +294,7 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
 void kont_batch_ctx_destroy(kont_batch_ctx_t *bc) {
     if (!bc) return;
     free(bc->seqs); free(bc->positions); free(bc->in_tokens);
-    free(bc->masks); free(bc->out_tokens);
+    free(bc->masks); free(bc->want_logits); free(bc->out_tokens);
     free(bc->X); free(bc->XB); free(bc->XB2);
     free(bc->Q); free(bc->K);  free(bc->V);
     free(bc->HB); free(bc->HB2);
@@ -305,16 +306,22 @@ void kont_batch_reset(kont_batch_ctx_t *bc) {
     if (bc) bc->cur_batch = 0;
 }
 
-int32_t kont_batch_push(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos,
-                        int32_t token_id, const kont_bitset_t *mask) {
+int32_t kont_batch_push_ex(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos,
+                           int32_t token_id, const kont_bitset_t *mask, int32_t want_logits) {
     if (!bc || !seq || bc->cur_batch >= bc->max_batch || pos >= bc->max_seq_len) return -1;
     uint32_t idx = bc->cur_batch++;
-    bc->seqs[idx]       = seq;
-    bc->positions[idx]  = pos;
-    bc->in_tokens[idx]  = token_id;
-    bc->masks[idx]      = mask;
-    bc->out_tokens[idx] = -1;
+    bc->seqs[idx]        = seq;
+    bc->positions[idx]   = pos;
+    bc->in_tokens[idx]   = token_id;
+    bc->masks[idx]       = mask;
+    bc->want_logits[idx] = want_logits ? 1u : 0u;
+    bc->out_tokens[idx]  = -1;
     return (int32_t)idx;
+}
+
+int32_t kont_batch_push(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos,
+                        int32_t token_id, const kont_bitset_t *mask) {
+    return kont_batch_push_ex(bc, seq, pos, token_id, mask, 1);
 }
 
 int32_t kont_batch_result_token(const kont_batch_ctx_t *bc, uint32_t idx) {

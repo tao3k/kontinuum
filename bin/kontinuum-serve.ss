@@ -21,6 +21,7 @@
         :kontinuum-serve/spec-pipeline
         :kontinuum-serve/mode-selector
         :kontinuum-serve/spec-batch
+        :kontinuum-serve/prefill-coalescer
         :tao3k/kontinuum/runtime/evidence/store
         :tao3k/kontinuum/runtime/evolution/engine)
 (export main)
@@ -33,6 +34,7 @@
           (r req :- gen-req))
     (fact-store-unbind-req! s.facts r.id)
     (cleanup-req-mode-state! r.id)
+    (release-single-flight-req! r)
     (when r.in-repair?
       (set! r.recompute-ms (+ r.recompute-ms (* (- (now-s) r.repair-t0) 1000.0)))
       (set! r.in-repair? #f))
@@ -275,7 +277,6 @@
   => :void
   (using (s st :- server-state)
     (let ((active '())
-          (prefill-rr 0)
           (eos (c-kont-tok-eos-id s.tok)))
       (let loop ()
         ;; 1. Admit pending requests (wait on condvar if completely idle)
@@ -287,7 +288,8 @@
           (mutex-lock! s.q-mutex))
         (let ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)))
           (when force-clear?
-            (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release)))
+            (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release))
+            (when (null? active) (reset-prefill-coalescer-state!)))
           (sweep-expired-sessions! s force-clear?))
         (let ((now (now-ms))
               (still-pending '()))
@@ -306,7 +308,7 @@
                   (finish-req! s r 'oom))
                  ((fx< (length active) s.max-batch)
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                  (admit-req! s r)
+                  (admit-req-single-flight! s r)
                   (set! active (append active (list r))))
                  (else
                   (set! still-pending (append still-pending (list r)))))))
@@ -336,124 +338,107 @@
                   (set! survivors (cons r survivors))))))
             active)
           (set! active (reverse survivors)))
+        ;; Promote waiting followers immediately if a leader was cancelled/timed-out above!
+        (resolve-single-flight-waiters! s active)
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
 
-        ;; 3 & 4. Quint-verified Double-Buffered Async Metal Pipeline (`async_metal_pipeline.qnt`):
-        ;; Submit Slot 0 (chunked causal prefill on `s.bctx-pf`), immediately overlap Slot 1
-        ;; (coalesced decode wave on `s.bctx` for disjoint ready requests), then retire both
-        ;; GPU completion fences in strict FIFO epoch order (`invDeterministicOrderPreserved`).
-        (let* ((prefillers (let lp ((xs active :- :list) (acc '() :- :list))
-                             => :list
-                             (if (null? xs) (reverse acc)
-                               (using (r (car xs) :- gen-req)
-                                 (lp (cdr xs)
-                                     (if (fx< r.prefill-pos (fx- r.plen 1))
-                                       (cons r acc)
-                                       acc))))))
-               (pf-req #f)
-               (pf-ppos 0)
-               (pf-cnt 0)
-               (pf-ticket #f)
-               (ordered-wave '())
-               (wlen 0)
-               (dec-ticket #f)
-               (dec-submit-failed? #f))
-          ;; Step 3a: Async submit Slot 0 (prefill chunk, compute_logits = 0)
-          (when (pair? prefillers)
-            (let ((r (list-ref prefillers (modulo prefill-rr (length prefillers)))))
-              (using (rr r :- gen-req)
-                (let* ((ppos rr.prefill-pos)
-                       (rem (fx- (fx- rr.plen 1) ppos))
-                       (cnt (fxmin s.prefill-chunk rem)))
-                  (set! prefill-rr (fx+ prefill-rr 1))
-                  (when (and (fx> cnt 0) rr.seq)
-                    (c-kont-batch-reset s.bctx-pf)
-                    (let fill ((i 0 :- :fixnum))
-                      (when (fx< i cnt)
-                        (c-kont-batch-push-unmasked
-                          s.bctx-pf rr.seq (fx+ ppos i) (vector-ref rr.pvec (fx+ ppos i)))
-                        (fill (fx+ i 1))))
-                    (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf 1 0)))
-                      (if ticket
-                        (begin
-                          (set! pf-req r)
-                          (set! pf-ppos ppos)
-                          (set! pf-cnt cnt)
-                          (set! pf-ticket ticket))
-                        (begin
-                          (set! active (remove-eq r active))
-                          (finish-req! s r 'oom)))))))))
+        ;; 3 & 4. Phase J Coalesced Multi-Request Prefill + Quint-Verified Async Pipeline:
+        ;; Stage coalesced prefill wave (with fused selective final-token logits `compute_logits=2`
+        ;; for non-contract requests). When `pf-fin-logits?` is #t, retire Slot 0 first so
+        ;; `mc->buf_logits` never collides with Slot 1; when #f (`compute_logits=0`), overlap Slot 1!
+        (let-values (((pf-entries pf-rows pf-fin-logits? pf-ticket act-pf)
+                      (stage-coalesced-prefill-wave! s active finish-req!)))
+          (set! active act-pf)
+          (when (and pf-ticket pf-fin-logits?)
+            (set! active
+                  (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
+                                                  finish-req! maybe-pin-radix-ttl!))
+            (resolve-single-flight-waiters! s active)
+            (set! pf-entries '())
+            (set! pf-ticket #f))
 
-          ;; Helper to stage and async-submit a decode wave on `s.bctx` (Slot 1 when overlapped).
-          (let ((stage-decode!
-                 (lambda ((cands :- :list))
-                   (when (pair? cands)
-                     (c-kont-batch-reset s.bctx)
-                     (let ((wave '()))
-                       (for-each
-                         (lambda ((r :- gen-req))
-                           (let* ((first-step? (fx< r.prefill-pos r.plen))
-                                  (pos (if first-step?
-                                         (fx- r.plen 1)
-                                         (fx+ r.plen r.decode-step -1)))
-                                  (in-tok (if first-step?
-                                            (vector-ref r.pvec (fx- r.plen 1))
-                                            r.last-tok))
-                                  (bs (effective-step-bitset! s r)))
-                             (if (or (fx>= pos s.max-seq-len) (not r.seq))
-                               (begin
-                                 (set! active (remove-eq r active))
-                                 (finish-req! s r 'length))
-                               (begin
-                                 (if bs
-                                   (c-kont-batch-push s.bctx r.seq pos in-tok bs)
-                                   (c-kont-batch-push-unmasked s.bctx r.seq pos in-tok))
-                                 (set! wave (cons (cons r first-step?) wave))))))
-                         cands)
-                       (let* ((ow (reverse wave))
-                              (wl (length ow)))
-                         (when (fx> wl 0)
-                           (set! ordered-wave ow)
-                           (set! wlen wl)
-                           (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx 1 1)))
-                             (if ticket
-                               (set! dec-ticket ticket)
-                               (set! dec-submit-failed? #t))))))))))
+          (let ((ordered-wave '())
+                (wlen 0)
+                (dec-ticket #f)
+                (dec-submit-failed? #f))
+            ;; Helper to stage and async-submit a decode wave on `s.bctx` (Slot 1 when overlapped).
+            (let ((stage-decode!
+                   (lambda ((cands :- :list))
+                     (when (pair? cands)
+                       (c-kont-batch-reset s.bctx)
+                       (let ((wave '()))
+                         (for-each
+                           (lambda ((r :- gen-req))
+                             (let* ((first-step? (fx< r.prefill-pos r.plen))
+                                    (pos (if first-step?
+                                           (fx- r.plen 1)
+                                           (fx+ r.plen r.decode-step -1)))
+                                    (in-tok (if first-step?
+                                              (vector-ref r.pvec (fx- r.plen 1))
+                                              r.last-tok))
+                                    (bs (effective-step-bitset! s r)))
+                               (if (or (fx>= pos s.max-seq-len) (not r.seq))
+                                 (begin
+                                   (set! active (remove-eq r active))
+                                   (finish-req! s r 'length))
+                                 (begin
+                                   (if bs
+                                     (c-kont-batch-push s.bctx r.seq pos in-tok bs)
+                                     (c-kont-batch-push-unmasked s.bctx r.seq pos in-tok))
+                                   (set! wave (cons (cons r first-step?) wave))))))
+                           cands)
+                         (let* ((ow (reverse wave))
+                                (wl (length ow)))
+                           (when (fx> wl 0)
+                             (set! ordered-wave ow)
+                             (set! wlen wl)
+                             (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx 1 1)))
+                               (if ticket
+                                 (set! dec-ticket ticket)
+                                 (set! dec-submit-failed? #t))))))))))
 
-            ;; Step 4a: Unified Phase G Cost-Driven Execution-Mode Wave Dispatch (M0..M3).
-            (let ((ready (let lp ((xs active :- :list) (acc '() :- :list))
-                           => :list
-                           (if (null? xs) (reverse acc)
-                             (let ((r (car xs)))
-                               (using (rr r :- gen-req)
-                                 (lp (cdr xs)
-                                     (if (and (not (eq? r pf-req))
-                                              (fx>= rr.prefill-pos (fx- rr.plen 1)))
-                                       (cons r acc)
-                                       acc))))))))
-              (set! active (dispatch-decode-wave! s ready (and pf-ticket #t) active eos finish-req! stage-decode!)))
+              ;; Step 4a: Unified Phase G/I Cost-Driven Execution-Mode Wave Dispatch (M0..M3).
+              (let ((in-pf?
+                     (lambda (r)
+                       (let lp ((es pf-entries :- :list))
+                         => :boolean
+                         (cond
+                          ((null? es) #f)
+                          ((eq? (vector-ref (car es) 0) r) #t)
+                          (else (lp (cdr es)))))))
+                    (ready '()))
+                (for-each
+                  (lambda ((r :- gen-req))
+                    (let ((lim (if r.contract (fx- r.plen 1) r.plen)))
+                      (when (and r.seq
+                                 (not (req-single-flight-waiting? r))
+                                 (not (in-pf? r))
+                                 (fx>= r.prefill-pos lim))
+                        (set! ready (cons r ready)))))
+                  active)
+                (set! active (dispatch-decode-wave! s (reverse ready) (and pf-ticket #t) active eos finish-req! stage-decode!)))
 
-            ;; Step 3b: Retire Prefill Slot 0 FIRST (strict FIFO epoch order)
-            (when pf-ticket
-              (let* ((t-pf0 (now-s))
-                     (ran-pf (c-kont-engine-batch-await s.engine pf-ticket s.bctx-pf))
-                     (pf-ms (* (- (now-s) t-pf0) 1000.0)))
-                (using (rr pf-req :- gen-req)
-                  (set! rr.prefill-ms (+ rr.prefill-ms pf-ms))
-                  (if (fx= ran-pf pf-cnt)
-                    (set! rr.prefill-pos (fx+ pf-ppos pf-cnt))
-                    (begin
-                      (set! active (remove-eq pf-req active))
-                      (finish-req! s pf-req 'oom))))))
+              ;; Step 3b: Retire Overlapped Prefill Slot 0 FIRST (strict FIFO epoch order)
+              (when pf-ticket
+                (set! active
+                      (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
+                                                      finish-req! maybe-pin-radix-ttl!))
+                (resolve-single-flight-waiters! s active))
 
-            ;; Single-request fast-path: if prefill just reached final prompt token and no
-            ;; concurrent decode wave was active, launch the first decode token immediately.
-            (when (and pf-req (not dec-ticket) (not dec-submit-failed?) (memq pf-req active))
-              (using (rr pf-req :- gen-req)
-                (when (fx>= rr.prefill-pos (fx- rr.plen 1))
-                  (stage-decode! (list pf-req)))))
+              ;; Contract fast-path: if contract prefill just reached final prompt token with no decode wave.
+              (when (and (pair? pf-entries) (not dec-ticket) (not dec-submit-failed?))
+                (let ((c-ready '()))
+                  (for-each
+                    (lambda (e)
+                      (let ((r (vector-ref e 0)))
+                        (when (and (memq r active)
+                                   (using (rr r :- gen-req)
+                                     (and rr.contract (fx>= rr.prefill-pos (fx- rr.plen 1)))))
+                          (set! c-ready (cons r c-ready)))))
+                    pf-entries)
+                  (when (pair? c-ready) (stage-decode! (reverse c-ready)))))
 
-            ;; Step 4b: Retire Decode Slot 1 SECOND and commit/validate output tokens
+              ;; Step 4b: Retire Decode Slot 1 SECOND and commit/validate output tokens
             (when (or dec-ticket dec-submit-failed?)
               (let* ((t-dc0 (now-s))
                      (ran (if dec-ticket
@@ -571,7 +556,7 @@
                                (hit-len?
                                 (set! active (remove-eq r active))
                                 (finish-req! s r 'length))))))))
-                      (res-loop (fx+ idx 1) (cdr ws))))))))))
+                      (res-loop (fx+ idx 1) (cdr ws)))))))))))
 
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
         (loop)))))
@@ -744,6 +729,7 @@
                 ("coalesced_spec_reqs" (coalesced-spec-reqs-count))
                 ("mode_selector" (mode-selector-metrics))
                 ("lineage_draft_pool" (lineage-pool-metrics))
+                ("prefill_coalescer" (prefill-coalescer-metrics))
                 ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
                 ("gpu_active_ms_total" gpu-act)
                 ("gpu_active_union_ms_total" gpu-uni)
@@ -770,25 +756,13 @@
 
     (def (apply-fact-update-one! obj)
       (let* ((fid-raw (or (json-get obj "id") (json-get obj "subject_key")))
-             (fid (cond
-                   ((string? fid-raw) fid-raw)
-                   ((fixnum? fid-raw) (number->string fid-raw))
-                   ((integer? fid-raw) (number->string fid-raw))
-                   (else #f)))
+             (fid (cond ((string? fid-raw) fid-raw) ((integer? fid-raw) (number->string fid-raw)) (else #f)))
              (v-raw (json-get obj "valid"))
-             (ret-raw (json-get obj "retract"))
-             (valid? (cond
-                      ((boolean? v-raw) v-raw)
-                      ((eq? ret-raw #t) #f)
-                      (else #t)))
-             (p-raw (json-get obj "price"))
-             (price (and (real? p-raw) p-raw))
-             (l-raw (json-get obj "label"))
-             (label (and (string? l-raw) l-raw))
-             (vt-raw (json-get obj "valid_time"))
-             (vt (and (fixnum? vt-raw) vt-raw))
-             (kt-raw (json-get obj "knowledge_time"))
-             (kt (and (fixnum? kt-raw) kt-raw)))
+             (valid? (cond ((boolean? v-raw) v-raw) ((eq? (json-get obj "retract") #t) #f) (else #t)))
+             (p-raw (json-get obj "price")) (price (and (real? p-raw) p-raw))
+             (l-raw (json-get obj "label")) (label (and (string? l-raw) l-raw))
+             (vt-raw (json-get obj "valid_time")) (vt (and (fixnum? vt-raw) vt-raw))
+             (kt-raw (json-get obj "knowledge_time")) (kt (and (fixnum? kt-raw) kt-raw)))
         (and (string? fid) (fx> (string-length fid) 0)
              (fact-store-upsert! s.facts fid valid? price label vt kt))))
 
@@ -867,40 +841,29 @@
                (worker-healthy? (eq? (json-get ep "worker_healthy") #t)))
           (if (not worker-healthy?)
             (write-json-response! resp Service-Unavailable
-              (hash ("error" "evolution_worker_unhealthy_fail_closed")
-                    ("epoch_id" (json-get ep "epoch_id"))))
+              (hash ("error" "evolution_worker_unhealthy_fail_closed") ("epoch_id" (json-get ep "epoch_id"))))
             (let* ((obj (read-request-json req))
                    (contract-err (validate-canonical-generate-request obj)))
               (if contract-err
                 (write-json-response! resp Bad-Request
-                  (hash ("error" "canonical_entrypoint_contract_violation")
-                        ("detail" contract-err)))
+                  (hash ("error" "canonical_entrypoint_contract_violation") ("detail" contract-err)))
                 (let* ((live-prod-key (epoch->producer-key ep))
                        (fact-updates-raw (json-get obj "fact_updates"))
-                       (applied-facts (if (list? fact-updates-raw)
-                                        (apply-fact-updates! fact-updates-raw)
-                                        '()))
+                       (applied-facts (if (list? fact-updates-raw) (apply-fact-updates! fact-updates-raw) '()))
                        (ctx-graph (json-get obj "context_graph"))
                        (msgs (json-get obj "messages"))
                        (raw-prompt (json-get obj "prompt"))
-                       (base-prompt (cond
-                                     ((list? msgs) (format-chat-prompt msgs))
-                                     ((string? raw-prompt) raw-prompt)
-                                     (else "")))
+                       (base-prompt (cond ((list? msgs) (format-chat-prompt msgs))
+                                          ((string? raw-prompt) raw-prompt)
+                                          (else "")))
                        (mt-raw (json-get obj "max_tokens"))
-                       (max-toks (if (and (real? mt-raw) (> mt-raw 0))
-                                   (inexact->exact (floor mt-raw))
-                                   32))
+                       (max-toks (if (and (real? mt-raw) (> mt-raw 0)) (inexact->exact (floor mt-raw)) 32))
                        (stream? (eq? (json-get obj "stream") #t))
-                       (ban-raw (json-get obj "ban_substr"))
-                       (ban-substr (and (string? ban-raw) ban-raw))
-                       (sid-raw (json-get obj "session_id"))
-                       (session-id (and (string? sid-raw) sid-raw))
+                       (ban-raw (json-get obj "ban_substr")) (ban-substr (and (string? ban-raw) ban-raw))
+                       (sid-raw (json-get obj "session_id")) (session-id (and (string? sid-raw) sid-raw))
                        (ttl-raw (json-get obj "tool_ttl_ms"))
-                       (tool-ttl-ms (and (real? ttl-raw) (> ttl-raw 0)
-                                         (inexact->exact (floor ttl-raw))))
-                       (to-raw (json-get obj "timeout_ms"))
-                       (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
+                       (tool-ttl-ms (and (real? ttl-raw) (> ttl-raw 0) (inexact->exact (floor ttl-raw))))
+                       (to-raw (json-get obj "timeout_ms")) (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
                        (contract (parse-plan-contract (json-get obj "plan_contract")))
                        (causal-ctx (json-get obj "causal_context"))
                        (custom-rid (json-get obj "request_id"))
@@ -918,9 +881,7 @@
                                     (if (hash-table? ctx-graph)
                                       (let-values (((g-prompt g-rcpt) (compile-context-graph! ctx-graph ep)))
                                         (values
-                                          (if (fx> (string-length base-prompt) 0)
-                                            (string-append g-prompt base-prompt)
-                                            g-prompt)
+                                          (if (fx> (string-length base-prompt) 0) (string-append g-prompt base-prompt) g-prompt)
                                           g-rcpt
                                           (or session-id (json-get g-rcpt "session_id"))
                                           (or tool-ttl-ms 600000)
@@ -936,25 +897,18 @@
                                  (tier (or (json-get cb "selected_tier") "tier-full-cold"))
                                  (_ (when (string=? tier "tier-bypass")
                                       (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))))
-                                 (reason (cond
-                                          ((string=? tier "tier-bypass") 'causal_bypass)
-                                          ((string=? tier "tier-decline") 'declined)
-                                          (else 'stop)))
-                                 (kont-meta (hash ("batch_invariant_0ulp" #t)
-                                                  ("epoch_id" (json-get ep "epoch_id"))
-                                                  ("producer_key" live-prod-key)
-                                                  ("producer_digest" (json-get ep "producer_digest"))
-                                                  ("fact_updates_applied" (length applied-facts))
-                                                  ("causal_bypass" cb))))
-                            (when c4-receipt
-                              (hash-put! kont-meta "c4_graph_kv" c4-receipt))
-                            (write-completion-response! resp is-chat? req-id s.model-name
-                                                        reason text 0 n-gen kont-meta))
+                                 (reason (cond ((string=? tier "tier-bypass") 'causal_bypass)
+                                               ((string=? tier "tier-decline") 'declined)
+                                               (else 'stop)))
+                                 (kont-meta (hash ("batch_invariant_0ulp" #t) ("epoch_id" (json-get ep "epoch_id"))
+                                                  ("producer_key" live-prod-key) ("producer_digest" (json-get ep "producer_digest"))
+                                                  ("fact_updates_applied" (length applied-facts)) ("causal_bypass" cb))))
+                            (when c4-receipt (hash-put! kont-meta "c4_graph_kv" c4-receipt))
+                            (write-completion-response! resp is-chat? req-id s.model-name reason text 0 n-gen kont-meta))
                           (let-values (((spec-w spec-b ad-cut verify-logits? disable-sharing?) (parse-spec-options obj req-id)))
                             (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                                ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                               live-prod-key
-                                               spec-w spec-b ad-cut verify-logits?
+                                               live-prod-key spec-w spec-b ad-cut verify-logits?
                                                (or disable-sharing? contaminated?))))))))))))))
 
     (new-static-mux

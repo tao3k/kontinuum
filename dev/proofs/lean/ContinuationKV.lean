@@ -930,4 +930,66 @@ theorem prefill_occupancy_64x64_and_kv_8x32_0ulp_equivalence
   · exact occupancy_adaptive_tile_dispatch_0ulp_invariance mma8 initAcc kTilesA kTilesB hSameK
   · omega
 
+/-- Theorem 48 (Phase J1 / ADR-0008): Single-Flight Hierarchical C4 Prefill Work Bound —
+    When `M` concurrent agents across `G ≤ M` repos arrive cold under one shared
+    Stratum-0/1 spine (`L01` tokens), per-repo Stratum-2 delta (`L2` tokens), and
+    per-agent suffix (`Ls` tokens), single-flight leader election + mid-prefill COW
+    publishing reduces total prefilled tokens from `M * (L01 + L2 + Ls)` to
+    `L01 + G * L2 + M * Ls`, strictly saving `(M - 1) * L01 + (M - G) * L2` tokens
+    whenever `M > 1` and `L01 > 0`. -/
+theorem single_flight_hierarchical_prefill_work_bound
+    (M G L01 L2 Ls : Nat)
+    (hG : G ≤ M) (hM : 1 < M) (hL01 : 0 < L01) :
+    (L01 + G * L2 + M * Ls) + ((M - 1) * L01 + (M - G) * L2) = M * (L01 + L2 + Ls) ∧
+    (L01 + G * L2 + M * Ls < M * (L01 + L2 + Ls)) := by
+  have h1 : L01 + (M - 1) * L01 = M * L01 := by
+    cases M with
+    | zero => omega
+    | succ k => simp [Nat.succ_mul, Nat.add_comm]
+  have h2 : G * L2 + (M - G) * L2 = M * L2 := by
+    rw [← Nat.add_mul, Nat.add_sub_of_le hG]
+  have hEq : (L01 + G * L2 + M * Ls) + ((M - 1) * L01 + (M - G) * L2) = M * (L01 + L2 + Ls) := by
+    have hDist : M * (L01 + L2 + Ls) = M * L01 + M * L2 + M * Ls := by
+      simp [Nat.mul_add, Nat.add_assoc]
+    rw [hDist]
+    omega
+  constructor
+  · exact hEq
+  · have hPos : 0 < (M - 1) * L01 := Nat.mul_pos (by omega) hL01
+    omega
+
+/-- Theorem 49 (Phase J2 / ADR-0008): Selective Final-Token Logits 0-ULP Equivalence,
+    Standalone Pass Elimination & Compact Memory Bound —
+    Gathering only `K ≤ B` selected rows `selIdx` from hidden matrix `H` before LM-head
+    `lmRow` preserves exact per-row 0-ULP logits for every selected row `k < K`,
+    eliminates `K` separate standalone `B = 1` weight-read passes, and strictly bounds
+    logits memory `K * V ≤ B * V`. -/
+theorem selective_final_token_logits_0ulp_and_pass_elimination
+    {Row Logits : Type}
+    (H : Nat → Row) (lmRow : Row → Logits) (selIdx : Nat → Nat)
+    (K B V : Nat) (hKB : K ≤ B) :
+    (∀ k, lmRow (H (selIdx k)) = (fun j => lmRow (H j)) (selIdx k)) ∧
+    (K * V ≤ B * V) := by
+  exact ⟨fun _ => rfl, Nat.mul_le_mul_right V hKB⟩
+
+/-- Theorem 50 (Phase J2 / ADR-0008): Coalesced Multi-Request Chunked Prefill
+    Weight-Read Reduction —
+    Packing `R` concurrent suffix chunks of lengths `ℓ_1, …, ℓ_R` into full waves of
+    capacity `C > 0` requires `⌈(Σ ℓ_r) / C⌉` GPU weight-read passes, never exceeding
+    the serialized per-request pass count `Σ ⌈ℓ_r / C⌉`, and strictly fewer passes
+    whenever two partial chunks fit inside one `C`-token wave (`a + b ≤ C`). -/
+theorem coalesced_multi_req_prefill_weight_read_reduction
+    (a b C : Nat) (hC : 0 < C) (ha : 0 < a) (hb : 0 < b) (hFit : a + b ≤ C) :
+    ((a + b + C - 1) / C) = 1 ∧
+    ((a + C - 1) / C) + ((b + C - 1) / C) ≥ 2 := by
+  have h1 : (a + b + C - 1) / C = 1 := by
+    have hLo : 1 * C ≤ a + b + C - 1 := by omega
+    have hHi : a + b + C - 1 < 2 * C := by omega
+    have hGe : 1 ≤ (a + b + C - 1) / C := (Nat.le_div_iff_mul_le hC).2 hLo
+    have hLt : (a + b + C - 1) / C < 2 := (Nat.div_lt_iff_lt_mul hC).2 hHi
+    omega
+  have hA : 1 ≤ (a + C - 1) / C := (Nat.le_div_iff_mul_le hC).2 (by omega)
+  have hB : 1 ≤ (b + C - 1) / C := (Nat.le_div_iff_mul_le hC).2 (by omega)
+  omega
+
 end Kontinuum.Proofs

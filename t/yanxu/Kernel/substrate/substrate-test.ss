@@ -358,5 +358,8 @@
             (check (c-kont-verify-lineage-gqa-0ulp 128 b 1024 48) => 1))
           '(2 5 10 16 32 48 128))
         ;; Phase H2 / Quint Spec #12 & Lean Thms 43-44: Lineage Trajectory Pool isolation + poison 0-ULP!
-        (check (c-kont-verify-lineage-pool-isolation-and-0ulp "metal") => 1))
-      (check (c-kont-verify-lineage-pool-isolation-and-0ulp "cpu") => 1))))
+        (check (c-kont-verify-lineage-pool-isolation-and-0ulp "metal") => 1)
+        ;; Phase J2 / Quint Spec #14 & Lean Thm 49: Selective Final-Token Logits coalesced prefill 0-ULP!
+        (check (c-kont-verify-selective-logits-0ulp "metal") => 1))
+      (check (c-kont-verify-lineage-pool-isolation-and-0ulp "cpu") => 1)
+      (check (c-kont-verify-selective-logits-0ulp "cpu") => 1))))

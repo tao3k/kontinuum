@@ -518,4 +518,121 @@ int32_t kont_metal_verify_q4_lm_head_vec4_0ulp(uint32_t V, uint32_t H, uint32_t 
     }
 }
 
+/* =========================================================================
+ * Phase J2 Selective Final-Token Logits & Sparse LM-Head Helpers (Lean Thm 49)
+ * ========================================================================= */
+int kont_metal_prepare_sparse_lm_head(kont_metal_ctx_t *mc,
+                                      const kont_batch_ctx_t *bc,
+                                      kont_metal_cmd_slot_t *slot,
+                                      uint32_t B, uint32_t V) {
+    if ((mc->lm_head_dt != KONT_DTYPE_F16 && mc->lm_head_dt != KONT_DTYPE_Q4_0) || B == 0u) return 0;
+    uint32_t *sparse_ids    = (uint32_t *)slot->buf_sparse_ids.contents;
+    uint32_t *sparse_counts = (uint32_t *)slot->buf_sparse_counts.contents;
+
+    for (uint32_t b = 0u; b < B; ++b) {
+        const kont_bitset_t *bs = bc->masks[b];
+        if (!bs || bs->n_words < mc->mask_n_words) return 0;
+        uint32_t cnt = 0u;
+        for (uint32_t w = 0u; w < mc->mask_n_words; ++w) {
+            cnt += (uint32_t)__builtin_popcountll(bs->words[w]);
+            if (cnt > KONT_SPARSE_LM_MAX_CANDS) return 0;
+        }
+        if (cnt == 0u) return 0;
+        uint32_t *dst = sparse_ids + (size_t)b * KONT_SPARSE_LM_MAX_CANDS;
+        uint32_t out = 0u;
+        for (uint32_t w = 0u; w < mc->mask_n_words; ++w) {
+            uint64_t bits = bs->words[w];
+            while (bits) {
+                uint32_t tz = (uint32_t)__builtin_ctzll(bits);
+                uint32_t id = (w << 6u) + tz;
+                if (id < V && out < KONT_SPARSE_LM_MAX_CANDS) dst[out++] = id;
+                bits &= bits - 1ULL;
+            }
+        }
+        if (out == 0u) return 0;
+        sparse_counts[b] = out;
+    }
+    return 1;
+}
+
+uint32_t kont_metal_prepare_selective_rows(const kont_batch_ctx_t *bc,
+                                           kont_metal_cmd_slot_t *slot,
+                                           uint32_t B) {
+    uint32_t *gpu_idx = (uint32_t *)slot->buf_sel_idx.contents;
+    uint32_t k = 0u;
+    for (uint32_t b = 0u; b < B; ++b) {
+        if (bc->want_logits && bc->want_logits[b]) {
+            slot->sel_src_rows[k] = b;
+            gpu_idx[k] = b;
+            ++k;
+        }
+    }
+    slot->sel_count = k;
+    return k;
+}
+
+void kont_metal_populate_selective_masks(kont_metal_ctx_t *mc,
+                                         const kont_batch_ctx_t *bc,
+                                         kont_metal_cmd_slot_t *slot,
+                                         uint32_t K) {
+    uint32_t *has_mask   = (uint32_t *)slot->buf_has_mask.contents;
+    uint64_t *mask_words = (uint64_t *)slot->buf_mask_words.contents;
+    for (uint32_t k = 0u; k < K; ++k) {
+        uint32_t b = slot->sel_src_rows[k];
+        const kont_bitset_t *bs = bc->masks[b];
+        if (bs && bs->n_words >= mc->mask_n_words) {
+            has_mask[k] = 1u;
+            memcpy(mask_words + (size_t)k * mc->mask_n_words,
+                   bs->words, (size_t)mc->mask_n_words * sizeof(uint64_t));
+        } else {
+            has_mask[k] = 0u;
+        }
+    }
+}
+
+void kont_metal_encode_gather_rows(kont_metal_runtime_t *rt,
+                                   id<MTLComputeCommandEncoder> enc,
+                                   id<MTLBuffer> src,
+                                   id<MTLBuffer> dst,
+                                   id<MTLBuffer> idx_buf,
+                                   uint32_t K, uint32_t H) {
+    host_gather_rows_params_t gp = {K, H};
+    [enc setComputePipelineState:rt->pso_gather_rows_f32];
+    [enc setBuffer:src     offset:0 atIndex:0];
+    [enc setBuffer:dst     offset:0 atIndex:1];
+    [enc setBuffer:idx_buf offset:0 atIndex:2];
+    [enc setBytes:&gp length:sizeof(gp) atIndex:3];
+    [enc dispatchThreads:MTLSizeMake(H, K, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+}
+
+void kont_metal_unpack_selective_results(kont_metal_ctx_t *mc,
+                                         kont_metal_cmd_slot_t *slot,
+                                         kont_batch_ctx_t *bc,
+                                         int32_t ran) {
+    if (ran <= 0) return;
+    if (slot->compute_logits == 2) {
+        const int32_t *out = (const int32_t *)slot->buf_out_tokens.contents;
+        if (bc) {
+            for (int32_t i = 0; i < ran; ++i) bc->out_tokens[i] = -1;
+        }
+        if (mc->last_logits_row_map) {
+            for (uint32_t i = 0u; i < (uint32_t)ran && i < mc->max_batch; ++i)
+                mc->last_logits_row_map[i] = -1;
+            mc->last_logits_batch = (uint32_t)ran;
+        }
+        for (uint32_t k = 0u; k < slot->sel_count; ++k) {
+            uint32_t b = slot->sel_src_rows[k];
+            if (bc && b < (uint32_t)ran) bc->out_tokens[b] = out[k];
+            if (mc->last_logits_row_map && b < mc->max_batch)
+                mc->last_logits_row_map[b] = (int32_t)k;
+        }
+    } else if (slot->compute_logits == 1) {
+        mc->last_logits_batch = 0u;
+        if (bc) memcpy(bc->out_tokens, slot->buf_out_tokens.contents, (size_t)ran * sizeof(int32_t));
+    } else {
+        mc->last_logits_batch = 0u;
+        if (bc) memset(bc->out_tokens, 0, (size_t)ran * sizeof(int32_t));
+    }
+}
+
 #endif /* KONT_ENABLE_METAL && __APPLE__ */

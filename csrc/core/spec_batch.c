@@ -400,3 +400,104 @@ int32_t kont_verify_coalesced_spec_batch_parity(const char *backend_name, int32_
     kont_model_destroy(m);
     return ok;
 }
+
+/* Phase J2 Conformance Oracle (Lean Thm 49):
+ * Verifies that multi-sequence coalesced prefill (`B=15` across 3 sequences sharing a
+ * 16-token COW prefix + private suffixes of lengths 5, 7, 3) with `compute_logits = 2`
+ * and `want_logits = 1` ONLY on the 3 final rows {4, 11, 14} matches independent serial
+ * `B=1` decoding token-for-token AND raw FP32 logits FNV64 bit-for-bit, with 0 leaks. */
+int32_t kont_verify_selective_logits_0ulp(const char *backend_name) {
+    if (!backend_name) return 0;
+    kont_model_t *m = kont_model_create(2u, 64u, 4u, 2u, 128u, 128u, 16u, 202611u);
+    if (!m) return 0;
+    kont_arena_t *arena = kont_arena_create(64u, kont_model_kv_block_bytes(m));
+    kont_engine_t *eng = arena ? kont_engine_create(backend_name, m, arena, 32u, 64u) : NULL;
+    kont_batch_ctx_t *bc = eng ? kont_batch_ctx_create(m, 32u, 64u) : NULL;
+    if (!arena || !eng || !bc) {
+        kont_batch_ctx_destroy(bc); kont_engine_destroy(eng); kont_arena_destroy(arena); kont_model_destroy(m);
+        return 0;
+    }
+
+    int32_t ok = 1;
+    const uint32_t plen = 16u;
+    const uint32_t slens[3] = {5u, 7u, 3u};
+    const int32_t sufs[3][7] = {
+        {19, 23, 29, 31, 37,  0,  0},
+        {41, 43, 47, 53, 59, 61, 67},
+        {71, 73, 79,  0,  0,  0,  0}
+    };
+    kont_seq_t *spine = kont_seq_create(arena, 8u);
+    kont_seq_t *ref_seq[3] = {NULL, NULL, NULL};
+    kont_seq_t *coa_seq[3] = {NULL, NULL, NULL};
+    int32_t ref_tok[3] = {-1, -1, -1};
+    uint64_t ref_h[3] = {0ULL, 0ULL, 0ULL};
+
+    if (!spine) { ok = 0; }
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t p = 0u; p < plen; ++p)
+            kont_batch_push_ex(bc, spine, p, (int32_t)(3u + (p * 5u) % 90u), NULL, 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 0) != (int32_t)plen) ok = 0;
+    }
+    for (uint32_t r = 0u; r < 3u && ok; ++r) {
+        ref_seq[r] = kont_seq_fork(spine);
+        coa_seq[r] = kont_seq_fork(spine);
+        if (!ref_seq[r] || !coa_seq[r]) { ok = 0; break; }
+        for (uint32_t i = 0u; i < slens[r] && ok; ++i) {
+            int last = (i + 1u == slens[r]) ? 1 : 0;
+            kont_batch_reset(bc);
+            kont_batch_push_ex(bc, ref_seq[r], plen + i, sufs[r][i], NULL, last);
+            if (kont_engine_batch_exec(eng, bc, 1, last) != 1) { ok = 0; break; }
+            if (last) {
+                ref_tok[r] = kont_batch_result_token(bc, 0u);
+                ref_h[r]   = kont_engine_batch_logits_fnv64(eng, 0u);
+            }
+        }
+    }
+    if (ok) {
+        kont_batch_reset(bc);
+        uint32_t fin_row[3] = {0u, 0u, 0u};
+        for (uint32_t r = 0u; r < 3u; ++r) {
+            for (uint32_t i = 0u; i < slens[r]; ++i) {
+                int last = (i + 1u == slens[r]) ? 1 : 0;
+                int32_t idx = kont_batch_push_ex(bc, coa_seq[r], plen + i, sufs[r][i], NULL, last);
+                if (idx < 0) { ok = 0; break; }
+                if (last) fin_row[r] = (uint32_t)idx;
+            }
+        }
+        if (ok && kont_engine_batch_exec(eng, bc, 1, 2) != 15) ok = 0;
+        for (uint32_t r = 0u; r < 3u && ok; ++r) {
+            if (kont_batch_result_token(bc, fin_row[r]) != ref_tok[r] ||
+                kont_engine_batch_logits_fnv64(eng, fin_row[r]) != ref_h[r]) {
+                ok = 0;
+            }
+        }
+        if (ok && kont_batch_result_token(bc, 0u) != -1) ok = 0;
+        /* Verify KV continuity after selective-logits coalesced prefill on step plen + slens[r]. */
+        for (uint32_t r = 0u; r < 3u && ok; ++r) {
+            kont_batch_reset(bc);
+            kont_batch_push(bc, ref_seq[r], plen + slens[r], ref_tok[r], NULL);
+            if (kont_engine_batch_exec(eng, bc, 1, 1) != 1) { ok = 0; break; }
+            int32_t nt_ref = kont_batch_result_token(bc, 0u);
+            uint64_t nh_ref = kont_engine_batch_logits_fnv64(eng, 0u);
+            kont_batch_reset(bc);
+            kont_batch_push(bc, coa_seq[r], plen + slens[r], ref_tok[r], NULL);
+            if (kont_engine_batch_exec(eng, bc, 1, 1) != 1 ||
+                kont_batch_result_token(bc, 0u) != nt_ref ||
+                kont_engine_batch_logits_fnv64(eng, 0u) != nh_ref) {
+                ok = 0;
+            }
+        }
+    }
+    for (uint32_t r = 0u; r < 3u; ++r) {
+        if (ref_seq[r]) kont_seq_release_all(ref_seq[r]);
+        if (coa_seq[r]) kont_seq_release_all(coa_seq[r]);
+    }
+    if (spine) kont_seq_release_all(spine);
+    if (ok && kont_arena_live_blocks(arena) != 0u) ok = 0;
+    kont_batch_ctx_destroy(bc);
+    kont_engine_destroy(eng);
+    kont_arena_destroy(arena);
+    kont_model_destroy(m);
+    return ok;
+}

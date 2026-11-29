@@ -61,7 +61,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 13 Quint protocol models (with 68 adversarial fault-injection mutants) and 47 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 14 Quint protocol models (with 75 adversarial fault-injection mutants) and 50 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -76,6 +76,7 @@ package 'Kontinuum' {
             part 'quintExecutionModeSelector' : 'FormalArtifact';
             part 'quintLineageTrajectorySpeculator' : 'FormalArtifact';
             part 'quintMatchGuidedSpecScheduler' : 'FormalArtifact';
+            part 'quintSingleFlightCoalescedPrefill' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
         }
     }
@@ -159,6 +160,9 @@ package 'Kontinuum' {
     dependency 'proofs-verify-match-guided-spec-scheduler'
         from 'kontinuumEngine'::'verificationPlane'::'quintMatchGuidedSpecScheduler'
         to 'kontinuumEngine'::'runtimePlane'::'inferenceEngine';
+    dependency 'proofs-verify-single-flight-coalesced-prefill'
+        from 'kontinuumEngine'::'verificationPlane'::'quintSingleFlightCoalescedPrefill'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
 
     // Architectural Requirements & Invariants
     requirement def 'KontinuumInvariant';
@@ -197,7 +201,7 @@ package 'Kontinuum' {
         part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
         part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
         part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
-        part 'server' { doc /* server/{http-json,fact-store,plan-repair,graph-kv-serve,serve-types,spec-pipeline,mode-selector,spec-batch}.ss + bin/kontinuum-serve.ss (True-SMP OpenAI HTTP/SSE + Graph-KV + Hardware-Calibrated Mode Selector + Coalesced Speculative Gateway) */ }
+        part 'server' { doc /* server/{http-json,fact-store,plan-repair,graph-kv-serve,serve-types,spec-pipeline,mode-selector,spec-batch,prefill-coalescer}.ss + bin/kontinuum-serve.ss (True-SMP OpenAI HTTP/SSE + Graph-KV + Single-Flight Coalesced Prefill + Hardware-Calibrated Mode Selector + Coalesced Speculative Gateway) */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
         part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0008, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }

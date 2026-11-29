@@ -731,3 +731,116 @@ prefill regressions left over from Phase H's decode-oriented dispatch:
      on 3B) because `Phase_I_Auto` enforces the safety confidence cap on shallow
      matches — trading `~3.5%` on best-case homogeneous workflows for `-68.8%` fewer
      wasted rows on adversarial prose and `#1` overall speed on unseen mixed regimes.
+
+* Phase J: Single-Flight Hierarchical C4 Prefill (J1) & Coalesced Selective-Logits Prefill (J2)
+
+Phase J eliminates the two remaining prefill structural ceilings profiled on live
+Apple M2 Pro silicon — (a) cold-burst 12-agent thundering-herd duplicate prefill
+(`54.25 s` on `3B` / `9.88 s` on `0.5B` with `0/15,740` cached tokens), and (b)
+serialized single-request prefill plus every request's wasted standalone `B = 1`
+final-prompt-token weight-read pass — backed by *Quint Spec #14*
+(=dev/proofs/quint/single-flight-coalesced-prefill/=, 7 adversarial mutants) and
+*Lean 4 Theorems 48--50* (=single_flight_hierarchical_prefill_work_bound=,
+=selective_final_token_logits_0ulp_and_pass_elimination=,
+=coalesced_multi_req_prefill_weight_read_reduction=).
+
+** 1. J1: Single-Flight Hierarchical C4 Leader Election & Mid-Prefill COW Publishing
+
+- =server/prefill-coalescer.ss= (`460` lines, strictly zero `Any`/`:t`) tracks
+  scheduler-thread-owned `*sf-leaders*` (`stratum-hash -> gen-req`) and
+  `*sf-waiters*` (`req-id -> (stratum-hash . target-tlen)`):
+  - *Zero-Slab Follower Waiting*: when an incoming C4 request shares an uncached
+    stratum deeper than its current cached LCP with an active leader whose prompt
+    tokens match bit-for-bit on `[0 .. tlen-1]`, it parks with `r.seq = #f`
+    (zero physical KV slab allocation, strict cross-tenant & `disable_sharing`
+    isolation).
+  - *Mid-Prefill O(1) COW Publishing*: as soon as a leader's `prefill-pos` crosses
+    any C4 stratum boundary (`publish-crossed-strata!`), it immediately pins an
+    O(1) COW spine fork (`pin-one-prefix-hash!`) and releases leadership so
+    waiting followers attach on the very next scheduler tick (2-stage hierarchical
+    handoff: Org Stratum 0..1 -> Per-Repo Stratum 2 -> Agent Suffix).
+  - *Deadlock-Free Leader-Cancel Promotion*: `release-single-flight-req!` +
+    `resolve-single-flight-waiters!` immediately promote a waiting follower to
+    leader if the leader cancels, times out (HTTP 504), or OOMs mid-prefill.
+
+** 2. J2: Coalesced Multi-Request Chunked Prefill & Selective Final-Token Logits
+
+- *Selective Sparse-Gather LM-Head (`compute_logits = 2`)*:
+  `kont_batch_push_ex` carries per-row `want_logits` flags across CPU
+  (=cpu_backend.c=) and Metal (=shaders_attn.h= `kont_msl_gather_rows_f32`,
+  =metal_quant_dispatch.m=, =metal_exec.m=). Only the $K \le 64$ final-prompt
+  rows are gathered into the already-dead `mc->buf_XB2` scratch buffer (zero
+  extra GPU allocation) and passed to the 0-ULP LM-head + 152k GPU bitset
+  argmax, keeping `mc->buf_logits` compact ($\le 64 \times V \times 4\text{ B}$)
+  even when `prefill_chunk = 128..256`. `last_logits_row_map` makes
+  `kont_engine_batch_logits_fnv64` transparently 0-ULP identical to standalone
+  `B = 1` (verified by `kont_verify_selective_logits_0ulp` on CPU and Metal).
+- *Lineage-Grouped Multi-Request Wave Packing*: `stage-coalesced-prefill-wave!`
+  schedules active single-flight leaders first (unblocking followers fastest),
+  groups remaining prefillers by lineage key so `lineage_cow8` maximizes shared
+  prefix KV reuse, and packs multiple requests into one chunk up to
+  `s.prefill-chunk` rows. When `pf-fin-logits?` is `#t`, Slot 0 retires before
+  Slot 1 submits so shared `mc->buf_logits` never collides; intermediate chunks
+  (`compute_logits = 0`) continue overlapping asynchronously with decode Slot 1.
+
+** 3. Phase J Empirical Results & Honest Adversarial Audit (=just test-e2e= + M2 Pro Silicon Suite)
+
+*** A. Exp J-A: Cold & Warm 12-Agent x 3-Repo Concurrent Burst (15,740 prompt tok, 12/12 0-ULP, =live=0=)
+
+| Model | Workload (`prefill_chunk`) | Uncached Baseline (ms) | Phase J (ms) | Speedup | Cached / Dedup | Telemetry (`sf_forks` / `coal_w` / `fused_lg`) |
+|-------+----------------------------+------------------------+--------------+---------+----------------+------------------------------------------------|
+| =0.5B-F16= (quiet `B60=24.91ms`) | Cold 12-agent TTFT (`128`) | 5,439.5 | *1,315.7* | *4.13x* | 12,168 / 15,740 (77.3%) | `sf=11 / coal=9 / lg=12` |
+| =0.5B-F16= (quiet `B60=24.91ms`) | Warm 12-agent TTFT (`128`) | 1,723.1 (pre-J) | *665.8* | *2.59x* | 14,216 / 15,740 (90.3%) | `sf=0 / coal=0 / lg=12` |
+| =0.5B-F16= (quiet `B60=24.91ms`) | Cold 12-agent E2E 56t (`128`) | 7,958.0 | *2,416.4* (Auto) | *3.29x* | p95 `2,414.9` vs `7,956.1` | `sf=10 / tau=1.66 / live=0` |
+| =0.5B-F16= (busy `load=26..42`) | Cold 12-agent TTFT / E2E | 6,160.8 / 9,043.4 | 1,551.0 / 2,882.4 (`w0`) | 3.97x / 3.14x | 12,168 / 15,740 | `sf=11 / coal=9 / lg=12` |
+| =3B-Q4_0= (`B60=146.98ms`) | Cold 12-agent TTFT (`64`) | 40,673.8 | *9,535.8* | *4.26x* | 12,168 / 15,740 (77.3%) | `sf=11 / coal=11 / lg=12` |
+| =3B-Q4_0= (`B60=146.98ms`) | Warm 12-agent TTFT (`64`) | 5,545.3 (pre-J) | *4,391.4* | *1.26x* | 14,216 / 15,740 (90.3%) | `sf=0 / coal=10 / lg=12` |
+| =3B-Q4_0= (`B60=146.98ms`) | Cold 12-agent E2E 56t (`64`) | 54,315.3 | *13,783.7* (Auto) | *3.94x* | p95 `13,773.5` vs `54,306.9` | `sf=11 / tau=1.64 / live=0` |
+
+*** B. Exp J-B (24-Req Workflow), Exp J-C (ABBA Swarm), Exp J-D (Fault/Security) & Exp J-E (Unseen Held-Out)
+
+1. *Exp J-B (24-Req Agent Workflow, 24/24 0-ULP, =fused_lg=24=, =live=0=)*:
+   - `0.5B` (quiet `B60=24.91 ms`): `C0 = 27.19 s` (`pf = 11.17 s`, *-24.0%* vs
+     Phase I), *=C4_w15= = 5.44 s* (`p95 = 386.0 ms`, *3.66x* vs `mlx_spec_w4`),
+     *=Phase_J_Auto= = 5.62 s* (*3.54x* vs `mlx_spec_w4`); under busy host
+     (`load 26..42`): `C4_w15 = 6.07 s` / `Phase_J_Auto = 6.36 s`.
+   - `3B`: `C0 = 131.82 s`, *=C4_w15= = 23.56--23.71 s* (*1.61--1.62x* vs
+     `mlx_spec_w4`), *=Phase_J_Auto= = 23.75--24.79 s* (lowest `p95 = 2,046.8--2,103.1 ms`).
+2. *Exp J-C (ABBA Warm 12-Agent Turn-2 Swarm, 12/12 0-ULP, =live=0=)*:
+   - `0.5B` (quiet): `w0 = 1,967.0 ms`, *=w4= = 1,261.2 ms* (*11.26x* vs serial,
+     *1.56x* vs `w0`), *=Phase_J_Auto= = 1,441.7 ms* (*1.364x* vs `w0`, `coal_w=6`).
+   - `3B`: *=Phase_J_Auto=* delivers consistent *1.216x* vs `w0` across both runs
+     (`6,477.9 ms` vs `7,880.1 ms` in run 1; `6,917.5 ms` [`7735.4, 6099.6`] vs
+     `8,410.5 ms` in run 2, `10.05--10.93x` vs serial, `coal_w = 10`), whereas
+     fixed `w4` swung from `6,386.4 ms` (`1.234x`, run 1) to `10,092.4 ms`
+     (`0.833x`, run 2) during a mid-ABBA `load=42.6` spike.
+3. *Exp J-D (Adversarial Leader-Cancel & Cross-Tenant Isolation Gate)*:
+   - Both `0.5B` and `3B` pass 100%: mid-prefill leader HTTP 504 timeout triggers
+     `single_flight_promotions = 1` with *5/5* promoted followers 0-ULP exact
+     (zero deadlock); concurrent Tenant A + Tenant B + `disable_sharing=True` +
+     mutated-prefix burst passes *6/6* 0-ULP exact with
+     `disable_sharing_cached = [0]` and `live_cow_slabs_after = 0`.
+4. *Exp J-E (Unseen Held-Out Raft/WAL/MVCC/B+Tree, =eval_phase_g_heldout.py=, 100% 0-ULP, =live=0=)*:
+   - *=Phase_J_Auto= wins #1 overall on BOTH models*:
+     - `0.5B` (`B60=27.15 ms`): *14,970.3 ms* (*1.305x* vs `w0=19,538.8`, *1.004x*
+       vs `w4=15,027.1`, *1.032x* vs `ridge_cap=15,441.9`, *100.0%* Oracle; wins
+       `H1` `4,211.0 ms` & `H3` `2,683.9 ms`, `12/12` on `H4` where `ridge_cap`
+       timed out 2 urgent reqs under `load=44`).
+     - `3B` (`B60=139.90 ms`, `gpu_cov = 89.4--95.8%`): *48,462.5 ms* (*1.250x*
+       vs `w0=60,564.1`, *1.059x* vs `w4=51,344.5`, *1.031x* vs `ridge_cap=49,966.7`,
+       *102.8%* Oracle; wins `H1` `13,107.1 ms`, `H2` `17,859.9 ms` + lowest p95
+       `9,310.1 ms`, `H3` `9,018.1 ms`, and `H4` lowest urgent p95 `6,550.6 ms`).
+5. *Honest Adversarial Audit Findings*:
+   - On a cold 12-agent burst (`E2E Cold 56t`), all 12 requests enter decode with
+     an empty lineage pool (`tau = 1.52..1.71` from prompt-only matches): on GPU-bound
+     `3B`, `Auto` still beats `w0` (`13,784 vs 14,536 ms`), and on quiet `0.5B`
+     `Auto` beats `w0` (`2,416 vs 2,497 ms`), but under severe host CPU contention
+     (`load 26..42`) `0.5B` `Auto` trailed `w0` (`3,247 vs 2,882 ms`) due to CPU
+     selector thread preemption.
+   - Because `mc->buf_logits` is shared across Slots 0 and 1, waves with
+     `pf-fin-logits? = #t` retire Slot 0 before submitting Slot 1 (~1 wave per
+     burst), trading tiny final-chunk overlap for zero extra GPU buffer and 100%
+     0-ULP logit hash isolation.
+   - Shared-host load (`load 8.25` vs `25..44` concurrent `cc1`/`rustc` builds)
+     causes `15--100%` wall swings on CPU-sensitive `0.5B` runs; both quiet and
+     busy snapshots plus startup `T_wave(B)` and `gpu_union_ms` are reported.

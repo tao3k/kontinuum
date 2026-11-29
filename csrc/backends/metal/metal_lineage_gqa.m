@@ -100,6 +100,7 @@ int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc,
         uint32_t pos = cl_start[c];
         uint32_t rem = cl_len[c];
         while (rem > 0u) {
+            if (n_tgs >= KONT_LINEAGE_MAX_GROUPS) return 0;
             uint32_t cnt = (rem < tg_rows) ? rem : tg_rows;
             uint32_t base = n_tgs * tg_rows;
             for (uint32_t k = 0u; k < tg_rows; ++k) {

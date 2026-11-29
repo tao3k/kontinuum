@@ -164,6 +164,10 @@ void              kont_batch_reset(kont_batch_ctx_t *bctx);
 int32_t           kont_batch_push(kont_batch_ctx_t *bctx, kont_seq_t *seq,
                                   uint32_t pos, int32_t token_id,
                                   const kont_bitset_t *mask);
+int32_t           kont_batch_push_ex(kont_batch_ctx_t *bctx, kont_seq_t *seq,
+                                     uint32_t pos, int32_t token_id,
+                                     const kont_bitset_t *mask, int32_t want_logits);
+int32_t           kont_verify_selective_logits_0ulp(const char *backend_name);
 int32_t           kont_batch_exec(const kont_model_t *model,
                                   kont_batch_ctx_t *bctx,
                                   int32_t deterministic_gemm);

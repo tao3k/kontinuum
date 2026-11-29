@@ -34,6 +34,7 @@
         bind-req-fact-dep!
         bind-contract-watch-facts!
         subvector-prefix
+        pin-one-prefix-hash!
         pin-global-spine!
         lookup-longest-shared-prefix
         sweep-global-spines!)

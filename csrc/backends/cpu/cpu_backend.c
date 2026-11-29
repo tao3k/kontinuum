@@ -554,7 +554,20 @@ static int32_t cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
         for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB[i];
     }
 
-    if (compute_logits) {
+    if (compute_logits == 2) {
+        for (uint32_t b = 0; b < B; ++b) {
+            if (bc->want_logits && bc->want_logits[b]) {
+                deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, m->rms_final,
+                                              bc->XB + (size_t)b * H, H, m->rms_eps);
+                cpu_linear_dispatch(m, bc->logits + (size_t)b * V, bc->XB + (size_t)b * H,
+                                    m->lm_head, m->lm_head_f16, m->lm_head_q4, &m->wt_lm_head,
+                                    1u, V, H, deterministic_gemm);
+                bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
+            } else {
+                bc->out_tokens[b] = -1;
+            }
+        }
+    } else if (compute_logits) {
         for (uint32_t b = 0; b < B; ++b) {
             deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, m->rms_final,
                                           bc->XB + (size_t)b * H, H, m->rms_eps);
