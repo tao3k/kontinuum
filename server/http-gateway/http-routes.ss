@@ -134,6 +134,11 @@
   => ServerMux
   (using (s st :- server-state)
     (def plan-owner (make-plan-owner s.facts))
+    (defvalues (handle-evolution-epoch
+                handle-evolution-admit
+                handle-evolution-calibrate
+                try-causal-bypass!)
+      (make-evolution-gateway s.facts))
     (def (handle-plans update?)
       (lambda ((req : Request) (resp : ResponseHandler))
         (def method (Request-method req))
@@ -274,15 +279,28 @@
       => :void
       (if (string=? (Request-method req) "POST")
         (let* ((obj (read-request-json req))
-               (fid (json-get obj "id"))
+               (fid-raw (or (json-get obj "id") (json-get obj "subject_key")))
+               (fid (cond
+                     ((string? fid-raw) fid-raw)
+                     ((fixnum? fid-raw) (number->string fid-raw))
+                     ((integer? fid-raw) (number->string fid-raw))
+                     (else #f)))
                (v-raw (json-get obj "valid"))
-               (valid? (if (boolean? v-raw) v-raw #t))
+               (ret-raw (json-get obj "retract"))
+               (valid? (cond
+                        ((boolean? v-raw) v-raw)
+                        ((eq? ret-raw #t) #f)
+                        (else #t)))
                (p-raw (json-get obj "price"))
                (price (and (real? p-raw) p-raw))
                (l-raw (json-get obj "label"))
-               (label (and (string? l-raw) l-raw)))
+               (label (and (string? l-raw) l-raw))
+               (vt-raw (json-get obj "valid_time"))
+               (vt (and (fixnum? vt-raw) vt-raw))
+               (kt-raw (json-get obj "knowledge_time"))
+               (kt (and (fixnum? kt-raw) kt-raw)))
           (if (and (string? fid) (fx> (string-length fid) 0))
-            (let ((res (fact-store-upsert! s.facts fid valid? price label)))
+            (let ((res (fact-store-upsert! s.facts fid valid? price label vt kt)))
               (mutex-lock! s.q-mutex)
               (condition-variable-signal! s.q-cv)
               (mutex-unlock! s.q-mutex)
@@ -325,6 +343,20 @@
           (write-json-response! resp OK (hash ("status" "sessions_clearing"))))
         (write-json-response! resp Method-Not-Allowed (hash ("error" "use DELETE /v1/sessions")))))
 
+    (def (run-live-decode-sync! (prompt-str : :string) (max-toks : :fixnum))
+      (let* ((req-id (string-append "causal-" (uuid->string (random-uuid))))
+             (req    (make-pending-gen-req s req-id prompt-str max-toks #f #f #f #f #f #f #f)))
+        (if (not (try-enqueue-request! s req))
+          (values "" 0)
+          (let wait-loop ()
+            (let ((ev (req-pop-event! req)))
+              (cond
+                ((not ev) (values "" 0))
+                ((eq? (car ev) 'done)
+                 (let ((info (cdr ev)))
+                   (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)))))
+                (else (wait-loop))))))))
+
     (def (handle-generate (is-chat? : :boolean))
       => :procedure
       (lambda ((req : Request) (resp : ResponseHandler))
@@ -353,14 +385,28 @@
                (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
                (contract (parse-plan-contract (json-get obj "plan_contract")))
                (scfg (parse-sample-cfg obj))
+               (causal-ctx (json-get obj "causal_context"))
                (custom-rid (json-get obj "request_id"))
                (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
                (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
                          custom-rid
                          (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
-          (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
-                             ban-substr session-id tool-ttl-ms timeout-ms contract
-                             parent-session-id scfg))))
+          (if (and (not stream?) (hash-table? causal-ctx))
+            (let* ((cb (try-causal-bypass! causal-ctx prompt-str max-toks run-live-decode-sync!))
+                   (text (or (json-get cb "text") ""))
+                   (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
+                   (tier (or (json-get cb "selected_tier") "tier-full-cold"))
+                   (reason (cond
+                            ((string=? tier "tier-bypass") 'causal_bypass)
+                            ((string=? tier "tier-decline") 'declined)
+                            (else 'stop)))
+                   (kont-meta (hash ("batch_invariant_0ulp" #t)
+                                    ("causal_bypass" cb))))
+              (write-completion-response! resp is-chat? req-id s.model-name
+                                          reason text 0 n-gen kont-meta))
+            (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
+                               ban-substr session-id tool-ttl-ms timeout-ms contract
+                               parent-session-id scfg)))))
 
     (def (handle-tree-generate (req : Request) (resp : ResponseHandler))
       => :void
@@ -433,45 +479,22 @@
         (write-json-response! resp Method-Not-Allowed
                               (hash ("error" "use POST /v1/tree/search")))))
 
-    (def (run-marlin-live-decode! (prompt-str : :string) (max-toks : :fixnum))
-      (let* ((req-id (string-append "marlin-" (uuid->string (random-uuid))))
-             (req    (make-pending-gen-req s req-id prompt-str max-toks #f #f #f #f #f #f #f)))
-        (if (not (try-enqueue-request! s req))
-          (values "" 0)
-          (let wait-loop ()
-            (let ((ev (req-pop-event! req)))
-              (cond
-                ((not ev) (values "" 0))
-                ((eq? (car ev) 'done)
-                 (let ((info (cdr ev)))
-                   (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)))))
-                (else (wait-loop))))))))
-
-    (let-values (((handle-engine-epoch handle-evolution-admit handle-marlin-route
-                   handle-evolution-reset handle-evolution-calibrate
-                   handle-marlin-seal handle-marlin-retract handle-marlin-execute)
-                  (make-live-evolution-handlers run-marlin-live-decode!)))
-      (new-static-mux
-        path: "/health" (new-closure-handler handle-health)
-        path: "/v1/models" (new-closure-handler handle-models)
-        path: "/metrics" (new-closure-handler handle-metrics)
-        path: "/v1/sessions" (new-closure-handler handle-sessions)
-        path: "/v1/facts" (new-closure-handler handle-facts)
-        path: "/v1/facts/update" (new-closure-handler handle-facts-update)
-        path: "/v1/writes" (new-closure-handler handle-writes)
-        path: "/v1/writes/commit" (new-closure-handler handle-writes-commit)
-        path: "/v1/chat/completions" (new-closure-handler (handle-generate #t))
-        path: "/v1/completions" (new-closure-handler (handle-generate #f))
-        path: "/v1/plans" (new-closure-handler (handle-plans #f))
-        path: "/v1/plans/facts" (new-closure-handler (handle-plans #t))
-        path: "/v1/plan/generate" (new-closure-handler (handle-generate #t))
-        path: "/v1/tree/generate" (new-closure-handler handle-tree-generate)
-        path: "/v1/tree/search" (new-closure-handler handle-tree-search)
-        path: "/v1/engine/epoch" (new-closure-handler handle-engine-epoch)
-        path: "/v1/engine/evolution/admit" (new-closure-handler handle-evolution-admit)
-        path: "/v1/engine/evolution/reset-worker" (new-closure-handler handle-evolution-reset)
-        path: "/v1/engine/evolution/calibrate" (new-closure-handler handle-evolution-calibrate)
-        path: "/v1/marlin/query/route" (new-closure-handler handle-marlin-route)
-        path: "/v1/marlin/evidence/seal" (new-closure-handler handle-marlin-seal)
-        path: "/v1/marlin/facts/retract" (new-closure-handler handle-marlin-retract)
-        path: "/v1/marlin/query/execute" (new-closure-handler handle-marlin-execute)))))
+    (new-static-mux
+      path: "/health" (new-closure-handler handle-health)
+      path: "/v1/models" (new-closure-handler handle-models)
+      path: "/metrics" (new-closure-handler handle-metrics)
+      path: "/v1/sessions" (new-closure-handler handle-sessions)
+      path: "/v1/facts" (new-closure-handler handle-facts)
+      path: "/v1/facts/update" (new-closure-handler handle-facts-update)
+      path: "/v1/writes" (new-closure-handler handle-writes)
+      path: "/v1/writes/commit" (new-closure-handler handle-writes-commit)
+      path: "/v1/chat/completions" (new-closure-handler (handle-generate #t))
+      path: "/v1/completions" (new-closure-handler (handle-generate #f))
+      path: "/v1/plans" (new-closure-handler (handle-plans #f))
+      path: "/v1/plans/facts" (new-closure-handler (handle-plans #t))
+      path: "/v1/plan/generate" (new-closure-handler (handle-generate #t))
+      path: "/v1/tree/generate" (new-closure-handler handle-tree-generate)
+      path: "/v1/tree/search" (new-closure-handler handle-tree-search)
+      path: "/v1/evolution/epoch" (new-closure-handler handle-evolution-epoch)
+      path: "/v1/evolution/admit" (new-closure-handler handle-evolution-admit)
+      path: "/v1/evolution/calibrate" (new-closure-handler handle-evolution-calibrate))))

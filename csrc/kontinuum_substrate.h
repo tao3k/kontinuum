@@ -290,6 +290,33 @@ uint64_t          kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mctx, ui
 /* Exact bit-for-bit `memcmp == 0` check comparing two FP32 logits rows in the last Metal batch. */
 int32_t           kont_metal_batch_logits_equal(const kont_metal_ctx_t *mctx, uint32_t idx_a, uint32_t idx_b);
 
+/* Isolated Live-Evolution Metal Candidate PSO Hot-Compile & 0-ULP Differential Qualification.
+ * Return codes for `kont_metal_eval_rmsnorm_candidate_0ulp`:
+ *   1 = qualified 0-ULP exact match + weight buffer integrity verified
+ *   0 = compiled & executed, weights intact, but output drifted from 0-ULP baseline
+ *  -1 = MSL compile or entry-point lookup failed (production PSOs untouched)
+ *  -2 = eval worker fail-closed latch is tripped (`kont_metal_eval_is_healthy() == 0`)
+ *  -3 = candidate mutated read-only weight buffer (auto-trips fail-closed latch!)
+ *  -4 = Metal command buffer execution fault (auto-trips fail-closed latch!) */
+int32_t           kont_metal_eval_is_healthy(void);
+void              kont_metal_eval_trip_fault(void);
+void              kont_metal_eval_reset_worker(void);
+uint64_t          kont_metal_eval_last_compile_us(void);
+uint64_t          kont_metal_eval_last_baseline_us(void);
+uint64_t          kont_metal_eval_last_candidate_us(void);
+int32_t           kont_metal_eval_rmsnorm_candidate_0ulp(const char *msl_source,
+                                                         const char *fn_name,
+                                                         uint32_t dim,
+                                                         uint32_t batch_size);
+int32_t           kont_metal_eval_q4_gemm_candidate_0ulp(const char *msl_source,
+                                                         const char *fn_name,
+                                                         uint32_t dim,
+                                                         uint32_t batch_size);
+int32_t           kont_metal_eval_flash_gqa_candidate_0ulp(const char *msl_source,
+                                                           const char *fn_name,
+                                                           uint32_t n_heads,
+                                                           uint32_t batch_size);
+
 /* =========================================================================
  * 8. Native C11 HuggingFace `tokenizer.json` Byte-Level BPE Tokenizer
  * ========================================================================= */

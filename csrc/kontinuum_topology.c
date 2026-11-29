@@ -190,4 +190,19 @@ uint64_t kont_metal_ctx_gpu_prefill_us(kont_metal_ctx_t *mc) { (void)mc; return 
 uint64_t kont_metal_ctx_gpu_decode_us(kont_metal_ctx_t *mc) { (void)mc; return 0; }
 uint64_t kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mc, uint32_t idx) { (void)mc; (void)idx; return 0; }
 int32_t kont_metal_batch_logits_equal(const kont_metal_ctx_t *mc, uint32_t a, uint32_t b) { (void)mc; (void)a; (void)b; return 0; }
+int32_t kont_metal_eval_is_healthy(void) { return 0; }
+void kont_metal_eval_trip_fault(void) {}
+void kont_metal_eval_reset_worker(void) {}
+uint64_t kont_metal_eval_last_compile_us(void) { return 0; }
+uint64_t kont_metal_eval_last_baseline_us(void) { return 0; }
+uint64_t kont_metal_eval_last_candidate_us(void) { return 0; }
+int32_t kont_metal_eval_rmsnorm_candidate_0ulp(const char *src, const char *fn, uint32_t dim, uint32_t bs) {
+    (void)src; (void)fn; (void)dim; (void)bs; return -2;
+}
+int32_t kont_metal_eval_q4_gemm_candidate_0ulp(const char *src, const char *fn, uint32_t dim, uint32_t bs) {
+    (void)src; (void)fn; (void)dim; (void)bs; return -2;
+}
+int32_t kont_metal_eval_flash_gqa_candidate_0ulp(const char *src, const char *fn, uint32_t nh, uint32_t bs) {
+    (void)src; (void)fn; (void)nh; (void)bs; return -2;
+}
 #endif

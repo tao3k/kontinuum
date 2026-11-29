@@ -36,10 +36,14 @@
           tao3k/kontinuum/runtime/batch-coalescer/interface
           tao3k/kontinuum/runtime/recurrent-state/interface
           tao3k/kontinuum/runtime/inference-engine/interface
+          tao3k/kontinuum/runtime/temporal-causality/interface
+          tao3k/kontinuum/runtime/evidence/interface
+          tao3k/kontinuum/runtime/evolution/interface
           tao3k/kontinuum/compiler/contract-decoder/interface
           tao3k/kontinuum/compiler/ascent-scheduler/interface
           tao3k/kontinuum/compiler/graph-ir/interface
           tao3k/kontinuum/compiler/extension-registry/interface
+          tao3k/kontinuum/compiler/live-evolution/interface
           tao3k/kontinuum/kernel/tile-schedule/interface
           tao3k/kontinuum/kernel/tile-pipeline/interface
           tao3k/kontinuum/kernel/ring-buffer/interface
@@ -52,5 +56,5 @@
           tao3k/kontinuum/dev/proofs/quint/transactional-plan-rollback/interface
           tao3k/kontinuum/dev/proofs/quint/async-metal-pipeline/interface))
       (def selected (.call qualification .select owners))
-      (check (= (length (.get selected spec)) 22) => #t)
+      (check (= (length (.get selected spec)) (length owners)) => #t)
       ((.get selected admit-current)))))

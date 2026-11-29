@@ -21,6 +21,7 @@
     (gxc: "scheduler-loop")
     (gxc: "tree-orchestrator")
     (gxc: "tree-search")
+    (gxc: "live-evolution-routes")
     (gxc: "http-routes")
     (exe: "main" bin: "kontinuum-serve")))
 

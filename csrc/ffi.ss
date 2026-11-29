@@ -127,6 +127,15 @@
         c-kont-metal-ctx-gpu-decode-us
         c-kont-metal-batch-logits-fnv64
         c-kont-metal-batch-logits-equal
+        c-kont-metal-eval-is-healthy
+        c-kont-metal-eval-trip-fault
+        c-kont-metal-eval-reset-worker
+        c-kont-metal-eval-last-compile-us
+        c-kont-metal-eval-last-baseline-us
+        c-kont-metal-eval-last-candidate-us
+        c-kont-metal-eval-rmsnorm-candidate-0ulp
+        c-kont-metal-eval-q4-gemm-candidate-0ulp
+        c-kont-metal-eval-flash-gqa-candidate-0ulp
         c-kont-tok-load
         c-kont-tok-destroy
         c-kont-tok-vocab-size
@@ -259,6 +268,15 @@
   c-kont-metal-ctx-gpu-decode-us
   c-kont-metal-batch-logits-fnv64
   c-kont-metal-batch-logits-equal
+  c-kont-metal-eval-is-healthy
+  c-kont-metal-eval-trip-fault
+  c-kont-metal-eval-reset-worker
+  c-kont-metal-eval-last-compile-us
+  c-kont-metal-eval-last-baseline-us
+  c-kont-metal-eval-last-candidate-us
+  c-kont-metal-eval-rmsnorm-candidate-0ulp
+  c-kont-metal-eval-q4-gemm-candidate-0ulp
+  c-kont-metal-eval-flash-gqa-candidate-0ulp
   c-kont-tok-load
   c-kont-tok-destroy
   c-kont-tok-vocab-size
@@ -422,6 +440,15 @@
               c-kont-metal-ctx-gpu-decode-us
               c-kont-metal-batch-logits-fnv64
               c-kont-metal-batch-logits-equal
+              c-kont-metal-eval-is-healthy
+              c-kont-metal-eval-trip-fault
+              c-kont-metal-eval-reset-worker
+              c-kont-metal-eval-last-compile-us
+              c-kont-metal-eval-last-baseline-us
+              c-kont-metal-eval-last-candidate-us
+              c-kont-metal-eval-rmsnorm-candidate-0ulp
+              c-kont-metal-eval-q4-gemm-candidate-0ulp
+              c-kont-metal-eval-flash-gqa-candidate-0ulp
               c-kont-tok-load
               c-kont-tok-destroy
               c-kont-tok-vocab-size
@@ -573,6 +600,21 @@
   (define c-kont-metal-ctx-gpu-decode-us (c-lambda (kont_metal_ctx_t*) unsigned-int64 "kont_metal_ctx_gpu_decode_us"))
   (define c-kont-metal-batch-logits-fnv64 (c-lambda (kont_metal_ctx_t* unsigned-int32) unsigned-int64 "kont_metal_batch_logits_fnv64"))
   (define c-kont-metal-batch-logits-equal (c-lambda (kont_metal_ctx_t* unsigned-int32 unsigned-int32) int32 "kont_metal_batch_logits_equal"))
+  (define c-kont-metal-eval-is-healthy (c-lambda () int32 "kont_metal_eval_is_healthy"))
+  (define c-kont-metal-eval-trip-fault (c-lambda () void "kont_metal_eval_trip_fault"))
+  (define c-kont-metal-eval-reset-worker (c-lambda () void "kont_metal_eval_reset_worker"))
+  (define c-kont-metal-eval-last-compile-us (c-lambda () unsigned-int64 "kont_metal_eval_last_compile_us"))
+  (define c-kont-metal-eval-last-baseline-us (c-lambda () unsigned-int64 "kont_metal_eval_last_baseline_us"))
+  (define c-kont-metal-eval-last-candidate-us (c-lambda () unsigned-int64 "kont_metal_eval_last_candidate_us"))
+  (define c-kont-metal-eval-rmsnorm-candidate-0ulp
+    (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32)
+              int32 "kont_metal_eval_rmsnorm_candidate_0ulp"))
+  (define c-kont-metal-eval-q4-gemm-candidate-0ulp
+    (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32)
+              int32 "kont_metal_eval_q4_gemm_candidate_0ulp"))
+  (define c-kont-metal-eval-flash-gqa-candidate-0ulp
+    (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32)
+              int32 "kont_metal_eval_flash_gqa_candidate_0ulp"))
 
   (define c-kont-tok-load (c-lambda (nonnull-char-string) kont_tokenizer_t* "kont_tok_load"))
   (define c-kont-tok-destroy (c-lambda (kont_tokenizer_t*) void "kont_tok_destroy"))
