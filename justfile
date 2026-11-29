@@ -337,6 +337,7 @@ verify-tree-serving model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4": bu
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_tree_scale_and_contract.py
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_tree_live_fact_invalidation.py
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_merge_contract_adversarial.py
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_mixed_rw_dag.py
 
 # Run the 5-arm RFC 0002 live Metal online tree co-design ablation (A0 flat vs A1..A4 Kontinuum).
 [group('benchmark')]
@@ -347,6 +348,11 @@ bench-rfc0002-ablation model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4":
 [group('benchmark')]
 bench-rfc0002-factorized model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4": build-server
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 benchmarks/rfc0002-factorized-ablation.py
+
+# Run Phase C long-context scaling (512..3,072 tok), interleaved thermal-drift audit & arena budget-pressure stress.
+[group('benchmark')]
+bench-rfc0002-scaling model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4" trials="3": build-server
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 benchmarks/rfc0002-long-context-scaling.py --trials "{{ trials }}"
 
 # Gate G1: Build audited NVIDIA CUDA VMM + 0-ULP FP16/Q4_0 backend on Linux+NVCC hosts (H100/B200).
 [group('build')]
@@ -660,6 +666,8 @@ verify-gambit-actor-handoff gambit_smp_dir:
     trap 'rm -rf "$artifacts"' EXIT
     sources=(
       lean/FiberChannelCloseAndCrossSchedWakeRefinement
+      lean/ParallelWorkStealingForkJoinRefinement
+      lean/VMResizeTransaction
       lean/FiberChannelDekkerCrossSchedNurseryRefinement
       lean/ComposableAndEffectResumeDynwindBarrierRefinement
       lean/EffectUnwindAndMultishotFreezeRefinement
@@ -675,7 +683,10 @@ verify-gambit-actor-handoff gambit_smp_dir:
     for source in "${sources[@]}"; do
       lean --root="$models/${source%/*}" -o "$artifacts/${source##*/}.olean" "$models/$source.lean"
     done
-    LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}" lean "{{justfile_directory()}}/dev/proofs/lean/GambitActorHandoff.lean"
+    engine="{{justfile_directory()}}/dev/proofs/lean"
+    export LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}"
+    lean --root="$engine" -o "$artifacts/GambitActorHandoff.olean" "$engine/GambitActorHandoff.lean"
+    lean "$engine/ContinuationRegionDemand.lean"
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

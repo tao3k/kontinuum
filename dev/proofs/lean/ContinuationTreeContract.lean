@@ -306,4 +306,40 @@ theorem epoch_guarded_result_cache_soundness
       · exact absurd hEpoch.symm hMut
       · omega
 
+/-- Append-only idempotent external-write ledger (`fact-store-commit-write!`). -/
+def commitWriteIdempotent (ledger : List Nat) (wid : Nat) : List Nat :=
+  if ledger.contains wid then ledger else wid :: ledger
+
+/-- Theorem 8: Linear external-write isolation & rollback monotonicity:
+    (a) Any continuation with `EffectClass.externalWrite` is strictly excluded
+        from merging/coalescing with any other continuation (`canMerge = false`).
+    (b) Committing a write into the ledger is strictly monotonic in length
+        (`ledger.length <= (commitWriteIdempotent ledger wid).length`), and
+        re-committing an already-committed `wid` is strictly idempotent
+        (`commitWriteIdempotent (commitWriteIdempotent ledger wid) wid =
+          commitWriteIdempotent ledger wid`), so plan rollbacks never lose or
+        duplicate committed external effects. -/
+theorem linear_external_write_isolation
+    (k1 k2 : ContinuationMergeKey)
+    (hExt : k1.effectClass = EffectClass.externalWrite ∨
+            k2.effectClass = EffectClass.externalWrite)
+    (ledger : List Nat) (wid : Nat) :
+    canMerge k1 k2 = false ∧
+    ledger.length ≤ (commitWriteIdempotent ledger wid).length ∧
+    commitWriteIdempotent (commitWriteIdempotent ledger wid) wid =
+      commitWriteIdempotent ledger wid := by
+  refine ⟨?_, ?_, ?_⟩
+  · apply effect_or_fact_mismatch_blocks_merge
+    rcases hExt with h1 | h2
+    · left; rw [h1]; decide
+    · right; left; rw [h2]; decide
+  · unfold commitWriteIdempotent
+    split
+    · exact Nat.le_refl _
+    · exact Nat.le_succ _
+  · unfold commitWriteIdempotent
+    cases h : ledger.contains wid with
+    | true => simp at h; simp [h]
+    | false => simp
+
 end Kontinuum.ContinuationTreeContract

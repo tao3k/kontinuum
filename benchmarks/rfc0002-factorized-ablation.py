@@ -32,15 +32,39 @@ auditable mechanisms with zero cross-arm metric cherry-picking:
     Beam=2 [480 tok]) from Part 1's strictly task-equivalent systems speedup.
 """
 
+import argparse
 import concurrent.futures
 import json
 import os
+import statistics
 import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+
+
+def model_q4_physical_stats(model_dir: Path) -> tuple[float, float, float]:
+    """Return exact (layer_weight_gb, decode_weight_gb, total_params_b) from HF config.json for Q4_0 (18B / 32w)."""
+    cfg_path = model_dir / "config.json"
+    if not cfg_path.exists():
+        # Fallback Qwen2.5-3B-Instruct Q4_0 exact dimensions
+        return 1.560674304, 1.735704576, 3.085697024
+    cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+    L = int(cfg["num_hidden_layers"])
+    H = int(cfg["hidden_size"])
+    I = int(cfg["intermediate_size"])
+    nh = int(cfg["num_attention_heads"])
+    nkv = int(cfg["num_key_value_heads"])
+    V = int(cfg["vocab_size"])
+    kv_dim = (H // nh) * nkv
+    layer_params = L * H * (2 * H + 2 * kv_dim + 3 * I)
+    lm_head_params = V * H
+    bytes_per_w = 18.0 / 32.0
+    layer_gb = layer_params * bytes_per_w / 1e9
+    decode_gb = (layer_params + lm_head_params) * bytes_per_w / 1e9
+    return layer_gb, decode_gb, (layer_params + lm_head_params) / 1e9
 
 
 def http_json(url: str, method: str = "GET", payload=None, timeout: float = 240.0):
@@ -447,6 +471,9 @@ def summarize_row(
     c0_slabs: int,
     parity_ok: bool,
     pin_overhead_reqs: int = 0,
+    layer_gb: float = 1.560674304,
+    decode_gb: float = 1.735704576,
+    params_b: float = 3.085697024,
 ):
     pf_toks = int(metrics.get("prefill_tokens_computed", 0))
     dec_toks = int(metrics.get("tokens_generated", 0))
@@ -468,6 +495,9 @@ def summarize_row(
     actual_tot_toks = pf_toks + dec_toks
     stage_cov_pct = min(100.0, (pf_ms + dec_ms) / max(wall_ms, 0.001) * 100.0)
     gpu_cov_pct = min(100.0, gpu_act_ms / max(wall_ms, 0.001) * 100.0)
+    # Physical weight-streaming bandwidth & compute throughput strictly over executed waves
+    dec_bw_gbs = (dec_w * decode_gb) / (gpu_dec_ms / 1000.0) if gpu_dec_ms > 0.0 else 0.0
+    pf_tflops = (2.0 * params_b * 1e9 * pf_toks) / (gpu_pf_ms / 1000.0) / 1e12 if gpu_pf_ms > 0.0 else 0.0
     return {
         "arm": name,
         "wall_ms": wall_ms,
@@ -488,6 +518,8 @@ def summarize_row(
         "gpu_act_ms": gpu_act_ms,
         "stage_cov_pct": stage_cov_pct,
         "gpu_cov_pct": gpu_cov_pct,
+        "dec_bw_gbs": dec_bw_gbs,
+        "pf_tflops": pf_tflops,
         "peak_slabs": peak_slabs,
         "slab_red_vs_c0": c0_slabs / max(peak_slabs, 1),
         "ct_hits": ct_hits,
