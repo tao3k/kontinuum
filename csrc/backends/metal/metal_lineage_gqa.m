@@ -153,7 +153,7 @@ void kont_metal_encode_lineage_gqa(kont_metal_runtime_t *rt,
     [enc dispatchThreadgroups:MTLSizeMake(m->n_kv_heads, n_tgs, 8)
         threadsPerThreadgroup:MTLSizeMake(tg_rows * 32u, 1, 1)];
 
-    [enc setComputePipelineState:rt->pso_flash_gqa_f16_s8_merge];
+    [enc setComputePipelineState:kont_metal_active_pso_flash_gqa_merge(rt)];
     [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
     [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
     [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
@@ -264,7 +264,7 @@ int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim,
         [e1 setBuffer:bufSO offset:0 atIndex:4]; [e1 setBuffer:bufSMS offset:0 atIndex:5];
         [e1 setBytes:&rp length:sizeof(rp) atIndex:6];
         [e1 dispatchThreadgroups:MTLSizeMake(n_kv_heads, batch_size, 8) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
-        [e1 setComputePipelineState:rt->pso_flash_gqa_f16_s8_merge];
+        [e1 setComputePipelineState:kont_metal_active_pso_flash_gqa_merge(rt)];
         [e1 setBuffer:bufSO offset:0 atIndex:0]; [e1 setBuffer:bufSMS offset:0 atIndex:1];
         [e1 setBuffer:bufO_ref offset:0 atIndex:2]; [e1 setBytes:&rp length:sizeof(rp) atIndex:3];
         [e1 dispatchThreadgroups:MTLSizeMake(n_heads, batch_size, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
@@ -288,7 +288,7 @@ int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim,
         [e2 setBuffer:bufSO offset:0 atIndex:6]; [e2 setBuffer:bufSMS offset:0 atIndex:7];
         [e2 setBytes:&rp length:sizeof(rp) atIndex:8];
         [e2 dispatchThreadgroups:MTLSizeMake(n_kv_heads, n_tgs, 8) threadsPerThreadgroup:MTLSizeMake(tg_rows * 32u, 1, 1)];
-        [e2 setComputePipelineState:rt->pso_flash_gqa_f16_s8_merge];
+        [e2 setComputePipelineState:kont_metal_active_pso_flash_gqa_merge(rt)];
         [e2 setBuffer:bufSO offset:0 atIndex:0]; [e2 setBuffer:bufSMS offset:0 atIndex:1];
         [e2 setBuffer:bufO_lin offset:0 atIndex:2]; [e2 setBytes:&rp length:sizeof(rp) atIndex:3];
         [e2 dispatchThreadgroups:MTLSizeMake(n_heads, batch_size, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];

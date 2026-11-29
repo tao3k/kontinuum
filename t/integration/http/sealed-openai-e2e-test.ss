@@ -370,6 +370,8 @@
               (let-values (((st h0) (%http-json port "GET" "/health")))
                 (check st => 200)
                 (check (%hget h0 "epoch_id") => 1)
+                (check (%hget h0 "worker_healthy") => #t)
+                (check (%hget h0 "metal_pso_generation") => 0)
                 (check (%hget h0 "sealed_evidence_count") => 0)
                 (check (%hget h0 "causal_bypass_hits") => 0)
                 (let* ((live-pd (%hget h0 "producer_digest"))

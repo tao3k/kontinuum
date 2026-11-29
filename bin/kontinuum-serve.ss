@@ -684,6 +684,8 @@
                 ("c4_graph_kv" #t)
                 ("plan_id" (c-kont-engine-active-plan-id s.engine))
                 ("epoch_id" (json-get ep "epoch_id"))
+                ("worker_healthy" (json-get ep "worker_healthy"))
+                ("metal_pso_generation" (json-get ep "metal_pso_generation"))
                 ("producer_digest" (json-get ep "producer_digest"))
                 ("sealed_evidence_count" (evidence-store-count ev-store))
                 ("causal_bypass_hits" (atomic-fxbox-ref causal-bypass-hits (memory-order acquire)))))))

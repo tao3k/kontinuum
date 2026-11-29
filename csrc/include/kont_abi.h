@@ -377,5 +377,12 @@ int32_t  kont_metal_eval_flash_gqa_candidate_0ulp(const char *msl_source,
                                                   const char *fn_name,
                                                   uint32_t n_heads,
                                                   uint32_t batch_size);
+int32_t  kont_metal_promote_certified_pso(const char *op,
+                                          const char *msl_source,
+                                          const char *fn_name,
+                                          uint32_t dim,
+                                          uint32_t batch_size);
+uint64_t kont_metal_pso_generation(void);
+void     kont_metal_rollback_psos(void);
 
 #endif /* KONT_ABI_H */

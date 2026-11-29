@@ -86,11 +86,38 @@ typedef struct {
     id<MTLComputePipelineState> pso_fused_qkv_q4_8x32;
     id<MTLComputePipelineState> pso_bitset_argmax;
     id<MTLComputePipelineState> pso_gather_rows_f32;
+    /* Immutable genesis certified baselines (0-ULP diff reference + rollback target) */
+    id<MTLComputePipelineState> base_pso_rmsnorm_0ulp;
+    id<MTLComputePipelineState> base_pso_gemm_q4_8x64;
+    id<MTLComputePipelineState> base_pso_flash_gqa_f16_s8_merge;
+    os_unfair_lock              pso_swap_lock;
     char                        dev_name[128];
     int32_t                     unified_memory;
     uint32_t                    working_set_mb;
     int32_t                     ready;
 } kont_metal_runtime_t;
+
+/* ARC-safe atomic PSO snapshot helpers for live certified Metal hot-swap. */
+static inline id<MTLComputePipelineState> kont_metal_active_pso_rmsnorm(kont_metal_runtime_t *rt) {
+    os_unfair_lock_lock(&rt->pso_swap_lock);
+    id<MTLComputePipelineState> p = rt->pso_rmsnorm_0ulp;
+    os_unfair_lock_unlock(&rt->pso_swap_lock);
+    return p;
+}
+
+static inline id<MTLComputePipelineState> kont_metal_active_pso_gemm_q4_8x64(kont_metal_runtime_t *rt) {
+    os_unfair_lock_lock(&rt->pso_swap_lock);
+    id<MTLComputePipelineState> p = rt->pso_gemm_q4_8x64;
+    os_unfair_lock_unlock(&rt->pso_swap_lock);
+    return p;
+}
+
+static inline id<MTLComputePipelineState> kont_metal_active_pso_flash_gqa_merge(kont_metal_runtime_t *rt) {
+    os_unfair_lock_lock(&rt->pso_swap_lock);
+    id<MTLComputePipelineState> p = rt->pso_flash_gqa_f16_s8_merge;
+    os_unfair_lock_unlock(&rt->pso_swap_lock);
+    return p;
+}
 
 typedef struct { uint32_t B; uint32_t H; float eps; } host_rms_params_t;
 typedef struct { uint32_t B; uint32_t n_heads; uint32_t head_dim; float eps; } host_head_rms_params_t;

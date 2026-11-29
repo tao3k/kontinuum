@@ -446,7 +446,7 @@ static void encode_rmsnorm(kont_metal_runtime_t *rt, id<MTLCommandBuffer> cb,
                            id<MTLBuffer> bufX, id<MTLBuffer> bufW, id<MTLBuffer> bufY,
                            uint32_t B, uint32_t H, float eps) {
     id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
-    [enc setComputePipelineState:rt->pso_rmsnorm_0ulp];
+    [enc setComputePipelineState:kont_metal_active_pso_rmsnorm(rt)];
     host_rms_params_t p = {B, H, eps};
     [enc setBuffer:bufX offset:0 atIndex:0];
     [enc setBuffer:bufW offset:0 atIndex:1];
@@ -688,7 +688,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                             threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                     }
 
-                    [enc setComputePipelineState:rt->pso_flash_gqa_f16_s8_merge];
+                    [enc setComputePipelineState:kont_metal_active_pso_flash_gqa_merge(rt)];
                     [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
                     [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
                     [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
