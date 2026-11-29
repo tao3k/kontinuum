@@ -32,7 +32,11 @@
         discard-sse-buf!
         req-consume-fact-invalidation!
         bind-req-fact-dep!
-        bind-contract-watch-facts!)
+        bind-contract-watch-facts!
+        subvector-prefix
+        pin-global-spine!
+        lookup-longest-shared-prefix
+        sweep-global-spines!)
 
 (def (env-int (name : :string) (default-val : :fixnum))
   => :fixnum
@@ -109,6 +113,15 @@
    (gen-ids          :- :list)
    (ttl-hit?         :- :boolean)
    (ttl-cached       :- :fixnum)
+   ;; Cross-session hierarchical content-addressed C4 Prefix-Tree COW sharing (ADR-0008 Model 1):
+   (spine-hash       :  :integer)
+   (spine-tok-len    :  :fixnum)
+   (prefix-entries   :  :list)
+   (global-spine-hit? :- :boolean)
+   (speculative-k    :  :fixnum)
+   (spec-drafted     :- :fixnum)
+   (spec-accepted    :- :fixnum)
+   (spec-passes      :- :fixnum)
    ;; Clause-boundary SRFI-226 + COW checkpoint fields (for verified plan repair):
    (ckpt-seq         :? :foreign)
    (ckpt-step        :- :fixnum)
@@ -160,8 +173,11 @@
    (tokens-per-block :  :fixnum)
    (prefill-chunk    :  :fixnum)
    (session-seqs     :~ hash-table?)
+   (spine-seqs       :~ hash-table?)
    (facts            :  fact-store)
    (graph-kv         :  graph-kv-store)
+   ;; P4 True-SMP Zero-Bubble Post-Step Vyukov Channel (Quint Spec #7 & Lean Thm 28):
+   (post-chan        :- :object)
    ;; Pending request submission queue (HTTP threads -> scheduler thread;
    ;; BPE tokenization is 100% lock-free stateless across all SMP threads):
    (q-mutex          :- :mutex)
@@ -179,6 +195,10 @@
    (toks-generated   :  AtomicFxBox)
    (ttl-hits         :  AtomicFxBox)
    (ttl-pins         :  AtomicFxBox)
+   (global-spine-hits : AtomicFxBox)
+   (spec-drafted-t   :  AtomicFxBox)
+   (spec-accepted-t  :  AtomicFxBox)
+   (spec-passes-t    :  AtomicFxBox)
    (bitset-guards    :  AtomicFxBox)
    (plan-repairs     :  AtomicFxBox)
    (sse-discarded-t  :  AtomicFxBox))
@@ -345,3 +365,85 @@
             (when (or (not fe) (fact-entry-valid? fe))
               (bind-req-fact-dep! s r fid))))
         (plan-contract-watch-facts r.contract)))))
+
+(def (subvector-prefix (v : :vector) (n : :fixnum))
+  => :vector
+  (let* ((k (fxmin n (vector-length v)))
+         (out (make-vector k 0)))
+    (let lp ((i 0 :- :fixnum))
+      (when (fx< i k)
+        (vector-set! out i (vector-ref v i))
+        (lp (fx+ i 1))))
+    out))
+
+(def (pin-one-prefix-hash! (st : server-state) (req : gen-req) (phash : :integer)
+                           (tok-len : :fixnum) (now : :integer))
+  => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (when (and (> phash 0) (fx> tok-len 0) r.seq)
+      (let* ((tpb s.tokens-per-block)
+             (keep-blks (fxquotient (fx+ tok-len (fx- tpb 1)) tpb))
+             (ttl (or r.tool-ttl-ms 600000))
+             (existing (hash-get s.spine-seqs phash)))
+        (when (or (not existing)
+                  (using (ps existing :- pinned-session) (>= now ps.expire-ms)))
+          (when existing
+            (using (ps existing :- pinned-session) (c-kont-seq-release-all ps.seq)))
+          (let ((forked (c-kont-seq-fork-prefix r.seq keep-blks)))
+            (when forked
+              (hash-put! s.spine-seqs phash
+                         (make-pinned-session forked
+                                              (subvector-prefix r.pvec tok-len)
+                                              phash
+                                              (+ now ttl))))))))))
+
+(def (pin-global-spine! (st : server-state) (req : gen-req) (now : :integer))
+  => :void
+  (using (r req :- gen-req)
+    (when (and (> r.spine-hash 0) (fx> r.spine-tok-len 0))
+      (pin-one-prefix-hash! st req r.spine-hash r.spine-tok-len now))
+    (for-each
+      (lambda (entry)
+        (when (pair? entry)
+          (pin-one-prefix-hash! st req (car entry) (cdr entry) now)))
+      r.prefix-entries)))
+
+(def (lookup-longest-shared-prefix (st : server-state) (req : gen-req) (now : :integer))
+  => (Maybe pinned-session)
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (let ((best #f)
+          (best-len 0))
+      (def (consider! phash)
+        (when (> phash 0)
+          (let ((cand (hash-get s.spine-seqs phash)))
+            (when cand
+              (using (ps cand :- pinned-session)
+                (when (< now ps.expire-ms)
+                  (let ((m (shared-prefix-len ps.pvec r.pvec)))
+                    (when (fx> m best-len)
+                      (set! best cand)
+                      (set! best-len m)))))))))
+      (for-each
+        (lambda (entry)
+          (when (pair? entry) (consider! (car entry))))
+        r.prefix-entries)
+      (consider! r.spine-hash)
+      best)))
+
+(def (sweep-global-spines! (st : server-state) (now : :integer) (force-all? : :boolean))
+  => :void
+  (using (s st :- server-state)
+    (let ((tbl s.spine-seqs)
+          (to-del '()))
+      (hash-for-each
+        (lambda (sh (entry :- pinned-session))
+          (when (or force-all? (>= now entry.expire-ms))
+            (set! to-del (cons (cons sh entry.seq) to-del))))
+        tbl)
+      (for-each
+        (lambda (pair)
+          (c-kont-seq-release-all (cdr pair))
+          (hash-remove! tbl (car pair)))
+        to-del))))

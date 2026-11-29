@@ -134,6 +134,8 @@ uint32_t      kont_model_hidden_dim(const kont_model_t *model);
 uint32_t      kont_model_vocab_size(const kont_model_t *model);
 uint32_t      kont_model_weight_dtype(const kont_model_t *model);
 uint32_t      kont_model_state_kind(const kont_model_t *model);
+const char   *kont_model_arch_name(const kont_model_t *model);
+uint32_t      kont_model_has_qk_norm(const kont_model_t *model);
 
 int32_t       kont_model_save_safetensors(const kont_model_t *model, const char *path);
 kont_model_t *kont_model_load_safetensors(const char *path,
@@ -142,6 +144,9 @@ kont_model_t *kont_model_load_safetensors(const char *path,
                                           uint32_t ffn_dim, uint32_t vocab_size,
                                           uint32_t tokens_per_block);
 int32_t       kont_verify_safetensors_roundtrip(const char *path);
+int32_t       kont_model_save_gguf(const kont_model_t *model, const char *path, int32_t target_dtype);
+int32_t       kont_verify_gguf_roundtrip(const char *path, int32_t target_dtype);
+int32_t       kont_verify_qwen3_qk_norm_parity(const char *backend_name);
 
 kont_decode_ctx_t *kont_decode_ctx_create(const kont_model_t *model, uint32_t max_seq_len);
 void               kont_decode_ctx_destroy(kont_decode_ctx_t *ctx);
@@ -215,6 +220,28 @@ uint32_t          kont_tok_filter_bitset_ban_substr(const kont_tokenizer_t *tok,
                                                     kont_bitset_t *bs, const char *substr);
 uint32_t          kont_tok_filter_bitset_allow_ascii_sql(const kont_tokenizer_t *tok,
                                                          kont_bitset_t *bs);
+
+/* =========================================================================
+ * 10. ADR-0006 Step C & ADR-0008: Graph-Guided 0-ULP Speculative COW Verify
+ *     & Fused P3 Kernel Equivalence Oracles (Lean Thms 18, 26, 27)
+ * ========================================================================= */
+
+int32_t kont_spec_propose_ngram(const int32_t *history, uint32_t hist_len,
+                                uint32_t max_k, uint32_t min_ngram,
+                                int32_t *out_drafts);
+int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
+                                     kont_batch_ctx_t *bc,
+                                     kont_seq_t *seq,
+                                     uint32_t cur_pos,
+                                     int32_t cur_tok,
+                                     const int32_t *drafts,
+                                     uint32_t draft_len,
+                                     const kont_bitset_t *mask,
+                                     int32_t deterministic_gemm,
+                                     int32_t *out_accepted_tokens);
+int32_t kont_verify_speculative_cow_parity(const char *backend_name, int32_t dtype_int);
+int32_t kont_verify_fused_swiglu_0ulp(int32_t dtype_int, uint32_t hidden_dim,
+                                      uint32_t ffn_dim, uint32_t batch_size);
 
 #ifdef __cplusplus
 }

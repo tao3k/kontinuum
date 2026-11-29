@@ -150,4 +150,72 @@
           (check (string=? j-a j-b) => #t)
           ;; Compact canonical projection uses strictly fewer chars/tokens than JSON!
           (check (< (string-length c-a) (string-length j-a)) => #t)
-          (check (> (string-length s-a) 0) => #t))))))
+          (check (> (string-length s-a) 0) => #t))))
+
+    (test-case "Gerbil-Ascent relational graph engine derives multi-branch impact, dead overrides, cycles & cross-session Spine sharing"
+      (let* ((mod (.get Compiler c4-graph-kv))
+             (mk (.get mod create-c4-ctx-graph))
+             (add! (.get mod c4-graph-add-node!))
+             (override! (.get mod c4-graph-override-node!))
+             (analyze (.get mod c4-graph-analyze-relations))
+             (g (mk '((wire-format . compact-canonical)))))
+        (add! g 'sink 1 0 #t '() '() '(kv (role . system)) #f)
+        (add! g 'policy 1 1 #t '(sink) '(sink) '(kv (budget . 250)) #f)
+        (add! g 'fact-a 1 3 #f '(policy) '(policy) '(kv (q . "Q-1")) #f)
+        (add! g 'plan-a 1 3 #f '(fact-a) '(fact-a) '(kv (act . "book Q-1")) #f)
+        (add! g 'fact-b 1 3 #f '(policy) '() '(kv (weather . "sunny")) #f)
+        (override! g 'fact-a-v2 'fact-a 2 '(fact-a) '(kv (q . "Q-2")))
+        ;; Multi-branch views: branch-1 depends on fact-a; branch-2 uses only independent fact-b
+        ;; Multi-session spines: agent-1 & agent-2 share spine hash 9001; agent-3 uses 9002
+        (let ((rep (analyze g
+                            '(fact-a)
+                            '((branch-1 sink policy fact-a plan-a fact-a-v2)
+                              (branch-2 sink policy fact-b))
+                            '(("agent-1" . 9001) ("agent-2" . 9001) ("agent-3" . 9002)))))
+          (check (c4-relational-report? rep) => #t)
+          (check (c4-relational-report-cycle-nodes rep) => '())
+          ;; Transitive invalidation hits fact-a, fact-a-v2 (supersedes), and plan-a (deps)
+          (check (c4-relational-report-invalidated-nodes rep) => '(fact-a fact-a-v2 plan-a))
+          ;; Stratified negation admits ONLY fact-b as causally independent PIC leaf
+          (check (c4-relational-report-pic-eligible-nodes rep) => '(fact-b))
+          ;; Dead override detection finds superseded fact-a inside branch-1
+          (check (c4-relational-report-dead-overrides rep) => '(fact-a))
+          ;; Branch impact analysis: branch-1 affected, sibling branch-2 unaffected!
+          (check (c4-relational-report-affected-views rep) => '(branch-1))
+          (check (c4-relational-report-unaffected-views rep) => '(branch-2))
+          ;; Cross-session Spine COW sharing detects ("agent-1" "agent-2" 9001)
+          (check (c4-relational-report-shared-spine-pairs rep)
+                 => '(("agent-1" "agent-2" 9001))))))
+
+    (test-case "ADR-0008 Hierarchical multi-stratum C4 prefix-tree hashes & analytical optimal Epoch-Rebase T*"
+      (let* ((mod (.get Compiler c4-graph-kv))
+             (mk (.get mod create-c4-ctx-graph))
+             (add! (.get mod c4-graph-add-node!))
+             (compile (.get mod c4-graph-compile-view))
+             (prefixes-of (.get mod c4-view-stratum-prefixes))
+             (opt-ratio (.get mod c4-optimal-rebase-threshold))
+             (g (mk '((wire-format . compact-canonical)))))
+        (add! g 'sink 1 0 #t '() '() '(kv (role . system)) #f)
+        (add! g 'policy 1 1 #t '(sink) '(sink) '(kv (budget . 500)) #f)
+        (add! g 'repo-a 1 2 #f '(policy) '(policy) '(kv (repo . "kontinuum")) #f)
+        (add! g 'repo-b 1 2 #f '(policy) '(policy) '(kv (repo . "agentic-lab")) #f)
+        (add! g 'task-a1 1 3 #f '(repo-a) '(repo-a) '(kv (task . "optimize-p3")) #f)
+        (add! g 'task-a2 1 3 #f '(repo-a) '(repo-a) '(kv (task . "verify-lean")) #f)
+        (add! g 'task-b1 1 3 #f '(repo-b) '(repo-b) '(kv (task . "lint-rules")) #f)
+        (let* ((pa1 (prefixes-of (compile g 'task-a1)))
+               (pa2 (prefixes-of (compile g 'task-a2)))
+               (pb1 (prefixes-of (compile g 'task-b1)))
+               (hash-at (lambda (ps s)
+                          (let ((hit (find (lambda (p) (= (c4-stratum-prefix-stratum p) s)) ps)))
+                            (and hit (c4-stratum-prefix-prefix-hash hit))))))
+          ;; All 3 agents share identical Stratum 0 & Stratum 1 global Spine hashes!
+          (check (= (hash-at pa1 0) (hash-at pb1 0)) => #t)
+          (check (= (hash-at pa1 1) (hash-at pb1 1)) => #t)
+          ;; Same-repo agents share Stratum 2 RepoIndex hash; cross-repo differs!
+          (check (= (hash-at pa1 2) (hash-at pa2 2)) => #t)
+          (check (not (= (hash-at pa1 2) (hash-at pb1 2))) => #t)
+          ;; Analytical optimal Epoch-Rebase trigger ratio lies in (0.05, 0.80) and grows with c_p
+          (let ((r-low (opt-ratio 1.0 0.20 256 48))
+                (r-hi  (opt-ratio 4.0 0.20 256 48)))
+            (check (and (> r-low 0.05) (< r-low 0.80)) => #t)
+            (check (> r-hi r-low) => #t)))))))

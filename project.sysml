@@ -21,8 +21,11 @@ package 'Kontinuum' {
         }
 
         part 'modelsPlane' : 'ArchitecturalPlane' {
-            doc /* Declarative POO ModelSpec & StateLayout plane (ADR-0006): Qwen2.5/Qwen3, Llama-3, Gemma-3, DeepSeek MLA+MoE, and Hybrid SSM topologies lowered to unified execution plans. */
-            part 'modelSpecs' : 'YuanxuModule';
+            doc /* Declarative POO C4 ModelSpec & StateLayout plane (ADR-0006 Step B, strictly zero Any types): base ModelSpec./TransformerSpec., Qwen2Spec., Qwen3Spec. (per-head QK-RMSNorm), and LlamaSpec. with HF<->GGUF tensor mapping and exact 64B KV slab sizing. */
+            part 'spec' : 'YuanxuModule';
+            part 'qwen2' : 'YuanxuModule';
+            part 'qwen3' : 'YuanxuModule';
+            part 'llama' : 'YuanxuModule';
         }
 
         part 'runtimePlane' : 'ArchitecturalPlane' {
@@ -35,7 +38,7 @@ package 'Kontinuum' {
         }
 
         part 'compilerPlane' : 'ArchitecturalPlane' {
-            doc /* Compiler-First Graph IR, C4 Graph-Native KV Linearization (ADR-0007), Fusion Lowering & Contract Admission Plane: native Gerbil c4-linearize* stratified context compilation, Epoch Rebase, POO local incremental repair, CompilerExtensionManifest + Ascent checked admissibility, and LR/POO semantic decoding. */
+            doc /* Compiler-First Graph IR, C4 Graph-Native KV Linearization (ADR-0007 2.0), Fusion Lowering & Contract Admission Plane: native Gerbil c4-linearize* stratified context compilation + embedded Gerbil-Ascent Datalog relational graph engine (transitive invalidation, cycle/PIC admission, dead overrides, multi-branch impact, cross-session global Spine sharing), Epoch Rebase, POO local incremental repair, CompilerExtensionManifest + Ascent checked admissibility, and LR/POO semantic decoding. */
             part 'graphIr' : 'YuanxuModule';
             part 'c4GraphKv' : 'YuanxuModule';
             part 'extensionRegistry' : 'YuanxuModule';
@@ -44,7 +47,7 @@ package 'Kontinuum' {
         }
 
         part 'kernelPlane' : 'ArchitecturalPlane' {
-            doc /* Pluggable Native Substrate & Multi-Backend Execution Plane (ADR-0002, ADR-0003, ADR-0006): Unified Scheme Tile Pipeline + stable C11 Engine ABI (`kont_abi.h`, `kont_tensor.h`, `kont_backend.h`) hosting orthogonal Format Loaders (safetensors, GGUF), Stateless Lock-Free Tokenizers, Dtype/Quant Traits (F32/F16/BF16/FP8/Q8_0/Q4_0/Q4_K_M/AWQ/MXFP4), and Backend Vtables (CPU AMX/AVX-512/NEON, Metal ICB, CUDA VMM/Graphs). */
+            doc /* Pluggable Native Substrate & Multi-Backend Execution Plane (ADR-0002, ADR-0003, ADR-0006 Step B): Unified Scheme Tile Pipeline + stable C11 Engine ABI (`kont_abi.h`, `kont_tensor.h`, `kont_backend.h`) hosting orthogonal Format Loaders (safetensors, zero-copy mmap GGUF v2/v3), Stateless Lock-Free Tokenizers (HF BPE & embedded GGUF BPE), Dtype/Quant Traits & 0-ULP Kernels (F32/F16/BF16/FP8_E4M3/Q8_0/Q4_0/Q4_K_M/Q6_K + Qwen3 per-head QK-RMSNorm), and Backend Vtables (CPU AMX/NEON, Metal 4 GPU, CUDA VMM). */
             part 'tileSchedule' : 'YuanxuModule';
             part 'tilePipeline' : 'YuanxuModule';
             part 'ringBuffer' : 'YuanxuModule';
@@ -58,7 +61,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 6 Quint protocol models (with 23 adversarial fault-injection mutants) and 22 unbounded Lean 4.36.0 machine-checked theorems. */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 7 Quint protocol models (with 29 adversarial fault-injection mutants) and 28 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -66,6 +69,7 @@ package 'Kontinuum' {
             part 'quintAsyncMetalPipeline' : 'FormalArtifact';
             part 'quintEnginePluginDispatch' : 'FormalArtifact';
             part 'quintC4GraphKvCache' : 'FormalArtifact';
+            part 'quintSmpSpeculativeCowPipeline' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
         }
     }
@@ -76,7 +80,7 @@ package 'Kontinuum' {
         to 'kontinuumEngine'::'profilesPlane';
     dependency 'compiler-lowers-models'
         from 'kontinuumEngine'::'compilerPlane'::'graphIr'
-        to 'kontinuumEngine'::'modelsPlane'::'modelSpecs';
+        to 'kontinuumEngine'::'modelsPlane'::'spec';
     dependency 'extension-registry-uses-graph-ir'
         from 'kontinuumEngine'::'compilerPlane'::'extensionRegistry'
         to 'kontinuumEngine'::'compilerPlane'::'graphIr';
@@ -134,6 +138,9 @@ package 'Kontinuum' {
     dependency 'proofs-verify-c4-graph-kv'
         from 'kontinuumEngine'::'verificationPlane'::'quintC4GraphKvCache'
         to 'kontinuumEngine'::'compilerPlane'::'c4GraphKv';
+    dependency 'proofs-verify-smp-speculative-cow'
+        from 'kontinuumEngine'::'verificationPlane'::'quintSmpSpeculativeCowPipeline'
+        to 'kontinuumEngine'::'runtimePlane'::'inferenceEngine';
 
     // Architectural Requirements & Invariants
     requirement def 'KontinuumInvariant';
@@ -168,12 +175,12 @@ package 'Kontinuum' {
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference-profiles/ (Mount: Profiles) */ }
-        part 'models' { doc /* models/ (Planned Step B Mount: Models — declarative POO ModelSpecs) */ }
+        part 'models' { doc /* models/{spec,qwen2,qwen3,llama}/ (Mount: Models — declarative POO C4 ModelSpecs, zero Any types) */ }
         part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
         part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
         part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Formats, Tokenizers, Backends) + benchmarks/ */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
-        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0007, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
+        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0008, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }
         part 'tests' { doc /* t/yanxu/<Mount>/<owner>/*-test.ss + t/integration/module-publication/loader-ownership-test.ss */ }
     }

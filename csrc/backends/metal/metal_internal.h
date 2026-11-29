@@ -24,11 +24,22 @@ typedef struct {
     id<MTLComputePipelineState> pso_embed;
     id<MTLComputePipelineState> pso_embed_f16;
     id<MTLComputePipelineState> pso_embed_q4;
+    id<MTLComputePipelineState> pso_embed_bf16;
+    id<MTLComputePipelineState> pso_embed_fp8_e4m3;
+    id<MTLComputePipelineState> pso_embed_q8_0;
+    id<MTLComputePipelineState> pso_embed_q4_k;
+    id<MTLComputePipelineState> pso_embed_q6_k;
     id<MTLComputePipelineState> pso_f32_to_f16;
     id<MTLComputePipelineState> pso_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_residual_add_rmsnorm_0ulp;
+    id<MTLComputePipelineState> pso_head_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
+    id<MTLComputePipelineState> pso_gemm_bf16_0ulp;
+    id<MTLComputePipelineState> pso_gemm_fp8_e4m3_0ulp;
+    id<MTLComputePipelineState> pso_gemm_q8_0_0ulp;
+    id<MTLComputePipelineState> pso_gemm_q4_k_0ulp;
+    id<MTLComputePipelineState> pso_gemm_q6_k_0ulp;
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
     id<MTLComputePipelineState> pso_gemm_f16_8x64;
     id<MTLComputePipelineState> pso_gemm_f16_16x64;
@@ -54,6 +65,10 @@ typedef struct {
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_merge;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
+    id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_8x32;
+    id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_16x32;
+    id<MTLComputePipelineState> pso_fused_gate_up_swiglu_q4_8x32;
+    id<MTLComputePipelineState> pso_fused_gate_up_swiglu_q4_32x32;
     id<MTLComputePipelineState> pso_bitset_argmax;
     char                        dev_name[128];
     int32_t                     unified_memory;
@@ -62,6 +77,7 @@ typedef struct {
 } kont_metal_runtime_t;
 
 typedef struct { uint32_t B; uint32_t H; float eps; } host_rms_params_t;
+typedef struct { uint32_t B; uint32_t n_heads; uint32_t head_dim; float eps; } host_head_rms_params_t;
 typedef struct { uint32_t B; uint32_t N; uint32_t K; } host_gemm_params_t;
 typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t N; uint32_t K; uint32_t _pad; } host_q4_gemm_params_t;
 typedef struct { uint32_t B; uint32_t H; } host_embed_params_t;
@@ -88,6 +104,8 @@ typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t K; uint32_t max_
 
 typedef struct {
     id<MTLBuffer> rms_att;
+    id<MTLBuffer> q_norm;
+    id<MTLBuffer> k_norm;
     id<MTLBuffer> wq;
     id<MTLBuffer> wk;
     id<MTLBuffer> wv;
@@ -99,6 +117,13 @@ typedef struct {
     id<MTLBuffer> w_gate;
     id<MTLBuffer> w_up;
     id<MTLBuffer> w_down;
+    kont_dtype_t  wq_dt;
+    kont_dtype_t  wk_dt;
+    kont_dtype_t  wv_dt;
+    kont_dtype_t  wo_dt;
+    kont_dtype_t  w_gate_dt;
+    kont_dtype_t  w_up_dt;
+    kont_dtype_t  w_down_dt;
 } kont_metal_layer_t;
 
 typedef struct {
@@ -147,6 +172,8 @@ typedef struct kont_metal_ctx {
     id<MTLBuffer>       rms_final;
     id<MTLBuffer>       lm_head;
     id<MTLBuffer>       dummy_bias;
+    kont_dtype_t        tok_embed_dt;
+    kont_dtype_t        lm_head_dt;
     kont_metal_layer_t *layers;
 
     id<MTLBuffer>       slab_buf;
@@ -175,6 +202,21 @@ typedef struct kont_metal_ctx {
 } kont_metal_ctx_t;
 
 kont_metal_runtime_t *kont_metal_rt_get(void);
+int                   kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
+void                  kont_metal_encode_embed(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                              kont_metal_ctx_t *mc, id<MTLBuffer> buf_in_tokens,
+                                              uint32_t B, uint32_t H, uint32_t V);
+int                   kont_metal_encode_gemm_ext(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                 id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                                 kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K);
+void                  kont_metal_encode_head_rmsnorm(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                     id<MTLBuffer> bufX, id<MTLBuffer> bufW,
+                                                     uint32_t B, uint32_t n_heads, uint32_t head_dim, float eps);
+int                   kont_metal_encode_fused_gate_up_swiglu(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                             id<MTLBuffer> bufA, id<MTLBuffer> bufWGate,
+                                                             id<MTLBuffer> bufWUp, id<MTLBuffer> bufHB,
+                                                             kont_dtype_t w_dt, uint32_t B, uint32_t F, uint32_t H);
+int32_t               kont_metal_verify_0ulp_ext(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size);
 
 /* Internal Metal backend plugin entry points wired by `metal_runtime.m`. */
 void              *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,

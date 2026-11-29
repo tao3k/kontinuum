@@ -21,10 +21,10 @@
 #include <string.h>
 
 /* =========================================================================
- * 1. Portable C11 F32 Reference Dequantization Oracles & 11-Dtype Traits
+ * 1. Portable C11 F32 Reference Dequantization Oracles, Quantizers & Traits
  * ========================================================================= */
 
-static float fp8_e4m3_to_f32(uint8_t bits) {
+float kont_fp8_e4m3_to_f32(uint8_t bits) {
     uint32_t sign = (bits >> 7u) & 1u;
     uint32_t exp  = (bits >> 3u) & 0xFu;
     uint32_t mant = bits & 0x7u;
@@ -37,6 +37,40 @@ static float fp8_e4m3_to_f32(uint8_t bits) {
         v = ldexpf(1.0f + (float)mant * 0.125f, (int)exp - 7);
     }
     return sign ? -v : v;
+}
+
+uint16_t kont_pack_bf16(float f) {
+    uint32_t u = 0;
+    memcpy(&u, &f, sizeof(uint32_t));
+    if ((u & 0x7FFFFFFFu) > 0x7F800000u) return (uint16_t)((u >> 16u) | 0x0040u);
+    uint32_t lsb = (u >> 16u) & 1u;
+    u += 0x7FFFu + lsb;
+    return (uint16_t)(u >> 16u);
+}
+
+uint8_t kont_pack_fp8_e4m3(float f) {
+    uint32_t u = 0u;
+    memcpy(&u, &f, sizeof(uint32_t));
+    uint8_t sign = (uint8_t)((u >> 24u) & 0x80u);
+    uint32_t au = u & 0x7FFFFFFFu;
+    /* OCP FP8 E4M3FN: 1 sign, 4 exp (bias 7), 3 mant; no Inf, NaN=0x7F, max finite=448.0 (0x7E). */
+    if (au > 0x7F800000u) return (uint8_t)(sign | 0x7Fu);
+    if (au >= 0x43E00000u) return (uint8_t)(sign | 0x7Eu);
+    if (au < 0x3C800000u) {
+        /* Subnormal & subnormal->normal boundary: exact multiples of 2^-9 in [0..8]. */
+        float a = fabsf(f);
+        int q = (int)lrintf(a * 512.0f);
+        if (q <= 0) return sign;
+        if (q >= 8) return (uint8_t)(sign | 0x08u);
+        return (uint8_t)(sign | (uint8_t)q);
+    }
+    uint32_t lsb = (au >> 20u) & 1u;
+    uint32_t rounded = au + 0x7FFFFu + lsb;
+    uint32_t exp_fp8 = ((rounded >> 23u) & 0xFFu) - 120u;
+    uint32_t mant_fp8 = (rounded >> 20u) & 0x7u;
+    uint32_t code = (exp_fp8 << 3u) | mant_fp8;
+    if (code > 0x7Eu) code = 0x7Eu;
+    return (uint8_t)(sign | (uint8_t)code);
 }
 
 static void dequant_f32_row(const void *src, float *dst, size_t n_elems) {
@@ -55,7 +89,7 @@ static void dequant_bf16_row(const void *src, float *dst, size_t n_elems) {
 
 static void dequant_fp8_e4m3_row(const void *src, float *dst, size_t n_elems) {
     const uint8_t *s = (const uint8_t *)src;
-    for (size_t i = 0; i < n_elems; ++i) dst[i] = fp8_e4m3_to_f32(s[i]);
+    for (size_t i = 0; i < n_elems; ++i) dst[i] = kont_fp8_e4m3_to_f32(s[i]);
 }
 
 static void dequant_fp8_e5m2_row(const void *src, float *dst, size_t n_elems) {
@@ -95,6 +129,78 @@ static void dequant_q4_0_row(const void *src, float *dst, size_t n_elems) {
     }
 }
 
+/* Exact GGML `block_q4_K` (144 bytes / 256 weights) reference dequantizer. */
+void kont_dequant_q4_k_row(const void *src, float *dst, size_t n_elems) {
+    const uint8_t *p = (const uint8_t *)src;
+    size_t nb = n_elems / 256u;
+    for (size_t b = 0; b < nb; ++b) {
+        uint16_t d_bits = 0, dmin_bits = 0;
+        memcpy(&d_bits, p, 2u);
+        memcpy(&dmin_bits, p + 2u, 2u);
+        float d    = kont_f16_to_f32(d_bits);
+        float dmin = kont_f16_to_f32(dmin_bits);
+        const uint8_t *sc_bytes = p + 4u;
+        const uint8_t *qs       = p + 16u;
+        float *y = dst + b * 256u;
+
+        uint8_t sc[8], mn[8];
+        for (uint32_t j = 0; j < 4u; ++j) {
+            sc[j] = sc_bytes[j] & 63u;
+            mn[j] = sc_bytes[j + 4u] & 63u;
+        }
+        for (uint32_t j = 4u; j < 8u; ++j) {
+            sc[j] = (uint8_t)((sc_bytes[j + 4u] & 0xFu) | ((sc_bytes[j - 4u] >> 6u) << 4u));
+            mn[j] = (uint8_t)((sc_bytes[j + 4u] >> 4u)  | ((sc_bytes[j] >> 6u) << 4u));
+        }
+        for (uint32_t g = 0; g < 4u; ++g) {
+            const float d1 = d * (float)sc[2u * g];
+            const float m1 = dmin * (float)mn[2u * g];
+            const float d2 = d * (float)sc[2u * g + 1u];
+            const float m2 = dmin * (float)mn[2u * g + 1u];
+            const uint8_t *qg = qs + g * 32u;
+            float *yg = y + g * 64u;
+            for (uint32_t l = 0; l < 32u; ++l) {
+                yg[l]       = d1 * (float)(qg[l] & 0xFu) - m1;
+                yg[l + 32u] = d2 * (float)(qg[l] >> 4u)  - m2;
+            }
+        }
+        p += 144u;
+    }
+}
+
+/* Exact GGML `block_q6_K` (210 bytes / 256 weights) reference dequantizer. */
+void kont_dequant_q6_k_row(const void *src, float *dst, size_t n_elems) {
+    const uint8_t *p = (const uint8_t *)src;
+    size_t nb = n_elems / 256u;
+    for (size_t b = 0; b < nb; ++b) {
+        const uint8_t *ql = p;
+        const uint8_t *qh = p + 128u;
+        const int8_t  *sc = (const int8_t *)(p + 192u);
+        uint16_t d_bits = 0;
+        memcpy(&d_bits, p + 208u, 2u);
+        float d = kont_f16_to_f32(d_bits);
+        float *y = dst + b * 256u;
+        for (uint32_t half = 0; half < 2u; ++half) {
+            const uint8_t *qlh = ql + half * 64u;
+            const uint8_t *qhh = qh + half * 32u;
+            const int8_t  *sch = sc + half * 8u;
+            float *yh = y + half * 128u;
+            for (uint32_t l = 0; l < 32u; ++l) {
+                uint32_t is = l >> 4u;
+                int q1 = (int)((qlh[l]       & 0xFu) | (((qhh[l] >> 0u) & 3u) << 4u)) - 32;
+                int q2 = (int)((qlh[l + 32u] & 0xFu) | (((qhh[l] >> 2u) & 3u) << 4u)) - 32;
+                int q3 = (int)((qlh[l]       >> 4u)  | (((qhh[l] >> 4u) & 3u) << 4u)) - 32;
+                int q4 = (int)((qlh[l + 32u] >> 4u)  | (((qhh[l] >> 6u) & 3u) << 4u)) - 32;
+                yh[l +  0u] = d * (float)sch[is + 0u] * (float)q1;
+                yh[l + 32u] = d * (float)sch[is + 2u] * (float)q2;
+                yh[l + 64u] = d * (float)sch[is + 4u] * (float)q3;
+                yh[l + 96u] = d * (float)sch[is + 6u] * (float)q4;
+            }
+        }
+        p += 210u;
+    }
+}
+
 static void dequant_unimplemented_row(const void *src, float *dst, size_t n_elems) {
     (void)src;
     memset(dst, 0, n_elems * sizeof(float));
@@ -108,11 +214,18 @@ static const kont_dtype_traits_t g_dtype_traits[KONT_DTYPE_COUNT] = {
     [KONT_DTYPE_FP8_E4M3] = { KONT_DTYPE_FP8_E4M3, "fp8_e4m3", 1u,   1u,  16u, 1u, 1u, dequant_fp8_e4m3_row },
     [KONT_DTYPE_FP8_E5M2] = { KONT_DTYPE_FP8_E5M2, "fp8_e5m2", 1u,   1u,  16u, 1u, 1u, dequant_fp8_e5m2_row },
     [KONT_DTYPE_Q8_0]     = { KONT_DTYPE_Q8_0,     "q8_0",    32u,  34u,  16u, 1u, 1u, dequant_q8_0_row },
-    [KONT_DTYPE_Q4_K_M]   = { KONT_DTYPE_Q4_K_M,   "q4_k_m", 256u, 144u,  16u, 1u, 1u, dequant_unimplemented_row },
-    [KONT_DTYPE_Q6_K]     = { KONT_DTYPE_Q6_K,     "q6_k",   256u, 210u,  16u, 1u, 1u, dequant_unimplemented_row },
+    [KONT_DTYPE_Q4_K_M]   = { KONT_DTYPE_Q4_K_M,   "q4_k_m", 256u, 144u,  16u, 1u, 1u, kont_dequant_q4_k_row },
+    [KONT_DTYPE_Q6_K]     = { KONT_DTYPE_Q6_K,     "q6_k",   256u, 210u,  16u, 1u, 1u, kont_dequant_q6_k_row },
     [KONT_DTYPE_AWQ_INT4] = { KONT_DTYPE_AWQ_INT4, "awq_int4", 128u, 72u, 16u, 1u, 1u, dequant_unimplemented_row },
     [KONT_DTYPE_MXFP4]    = { KONT_DTYPE_MXFP4,    "mxfp4",   32u,  17u,  16u, 1u, 1u, dequant_unimplemented_row }
 };
+
+size_t kont_dtype_matrix_bytes(kont_dtype_t dtype, uint32_t rows, uint32_t cols) {
+    if (dtype == KONT_DTYPE_Q4_0) return kont_q4_matrix_bytes(rows, cols);
+    const kont_dtype_traits_t *tr = kont_dtype_traits(dtype);
+    if (!tr || tr->block_elems == 0u || (cols % tr->block_elems) != 0u) return 0u;
+    return (size_t)rows * ((size_t)cols / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
+}
 
 static int str_eq_ci(const char *a, const char *b) {
     if (!a || !b) return 0;
@@ -176,6 +289,7 @@ static _Atomic uint64_t         g_next_plan_id = 1u;
 
 static void registry_init_builtins(void) {
     kont_safetensors_format_register();
+    kont_gguf_format_register();
     kont_cpu_backend_register();
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
     kont_metal_backend_register();
@@ -245,7 +359,7 @@ kont_model_t *kont_model_load(const char *path, const char *format_name,
     }
     int32_t dt = (dtype_name && dtype_name[0] != '\0' && !str_eq_ci(dtype_name, "auto"))
                  ? kont_dtype_parse(dtype_name)
-                 : KONT_DTYPE_F16;
+                 : ((fmt == KONT_FORMAT_GGUF) ? (int32_t)KONT_DTYPE_COUNT : (int32_t)KONT_DTYPE_F16);
     if (dt < 0) return NULL;
 
     pthread_mutex_lock(&g_registry_lock);
@@ -567,6 +681,21 @@ void kont_engine_destroy(kont_engine_t *eng) {
     kont_exec_plan_release(p);
     pthread_mutex_destroy(&eng->plan_lock);
     free(eng);
+}
+
+const kont_model_t *kont_engine_model(const kont_engine_t *eng) {
+    return eng ? eng->model : NULL;
+}
+
+int32_t kont_verify_fused_swiglu_0ulp(int32_t dtype_int, uint32_t hidden_dim,
+                                      uint32_t ffn_dim, uint32_t batch_size) {
+    registry_ensure_init();
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+    return kont_metal_verify_fused_swiglu_0ulp((kont_dtype_t)dtype_int, hidden_dim, ffn_dim, batch_size);
+#else
+    (void)dtype_int; (void)hidden_dim; (void)ffn_dim; (void)batch_size;
+    return 1;
+#endif
 }
 
 int32_t kont_engine_backend_id(const kont_engine_t *eng) {

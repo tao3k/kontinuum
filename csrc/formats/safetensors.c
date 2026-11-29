@@ -128,6 +128,44 @@ static int json_get_bool(const char *json, const char *key, uint32_t *out) {
     return 0;
 }
 
+static int json_get_str(const char *json, const char *key, char *out, size_t out_cap) {
+    char needle[96];
+    snprintf(needle, sizeof(needle), "\"%s\"", key);
+    const char *p = strstr(json, needle);
+    if (!p) return 0;
+    const char *c = strchr(p + strlen(needle), ':');
+    if (!c) return 0;
+    const char *q1 = strchr(c + 1, '"');
+    if (!q1) return 0;
+    const char *q2 = strchr(q1 + 1, '"');
+    if (!q2) return 0;
+    size_t len = (size_t)(q2 - (q1 + 1));
+    if (len == 0u || len >= out_cap) return 0;
+    memcpy(out, q1 + 1, len);
+    out[len] = '\0';
+    return 1;
+}
+
+void kont_parse_hf_arch_name(const char *model_dir, char *arch_out, size_t arch_cap) {
+    if (!model_dir || !arch_out || arch_cap < 8u) return;
+    char cfg_path[1024];
+    snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", model_dir);
+    FILE *fp = fopen(cfg_path, "rb");
+    if (!fp) return;
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return; }
+    long sz = ftell(fp);
+    if (sz <= 0 || sz > 1048576) { fclose(fp); return; }
+    rewind(fp);
+    char *cfg = (char *)malloc((size_t)sz + 1u);
+    if (!cfg) { fclose(fp); return; }
+    if (fread(cfg, 1, (size_t)sz, fp) == (size_t)sz) {
+        cfg[sz] = '\0';
+        (void)json_get_str(cfg, "model_type", arch_out, arch_cap);
+    }
+    free(cfg);
+    fclose(fp);
+}
+
 int kont_parse_hf_config(const char *model_dir,
                          uint32_t *n_layers, uint32_t *hidden_dim,
                          uint32_t *n_heads, uint32_t *n_kv_heads,
@@ -536,6 +574,7 @@ kont_model_t *kont_load_hf_dir_f16(const char *model_dir, uint32_t tokens_per_bl
     m->rope_neox = 1u;
     m->rms_eps = rms_eps;
     m->rope_theta = rope_theta;
+    kont_parse_hf_arch_name(model_dir, m->arch_name, sizeof(m->arch_name));
 
     int ok = 1;
     uint32_t sh = 0;
@@ -699,8 +738,15 @@ static kont_model_t *safetensors_load_model(const char *path, const kont_model_l
     if (opts->target_dtype == KONT_DTYPE_Q4_0) {
         return kont_load_hf_dir_q4(path, opts->tokens_per_block);
     }
-    if (opts->target_dtype == KONT_DTYPE_F16 || opts->target_dtype == KONT_DTYPE_BF16) {
+    if (opts->target_dtype == KONT_DTYPE_F16) {
         return kont_load_hf_dir_f16(path, opts->tokens_per_block);
+    }
+    if (opts->target_dtype == KONT_DTYPE_BF16 ||
+        opts->target_dtype == KONT_DTYPE_Q8_0 ||
+        opts->target_dtype == KONT_DTYPE_FP8_E4M3 ||
+        opts->target_dtype == KONT_DTYPE_Q4_K_M ||
+        opts->target_dtype == KONT_DTYPE_Q6_K) {
+        return kont_load_hf_dir_typed(path, opts->target_dtype, opts->tokens_per_block);
     }
     return NULL;
 }

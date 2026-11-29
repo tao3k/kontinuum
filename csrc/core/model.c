@@ -8,8 +8,10 @@
 #include "kont_internal.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 static uint64_t splitmix64(uint64_t *state) {
@@ -78,6 +80,8 @@ uint32_t kont_model_hidden_dim(const kont_model_t *model)       { return model ?
 uint32_t kont_model_vocab_size(const kont_model_t *model)       { return model ? model->vocab_size : 0u; }
 uint32_t kont_model_weight_dtype(const kont_model_t *model)     { return model ? model->weight_dtype : 0u; }
 uint32_t kont_model_state_kind(const kont_model_t *model)       { return model ? model->state_kind : 0u; }
+const char *kont_model_arch_name(const kont_model_t *model)     { return (model && model->arch_name[0]) ? model->arch_name : "transformer"; }
+uint32_t kont_model_has_qk_norm(const kont_model_t *model)      { return model ? model->has_qk_norm : 0u; }
 
 kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
                                      uint32_t n_heads, uint32_t n_kv_heads,
@@ -106,9 +110,11 @@ kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
     m->state_kind = (uint32_t)KONT_STATE_PAGED_KV;
     m->tie_word_embeddings = 0u;
     m->has_qkv_bias = 0u;
+    m->has_qk_norm = 0u;
     m->rope_neox = 0u;
     m->rms_eps = 1e-5f;
     m->rope_theta = 10000.0f;
+    snprintf(m->arch_name, sizeof(m->arch_name), "transformer");
     m->layers = (kont_layer_weights_t *)calloc(n_layers, sizeof(kont_layer_weights_t));
     if (!m->layers) {
         free(m);
@@ -156,12 +162,21 @@ kont_model_t *kont_model_create(uint32_t n_layers, uint32_t hidden_dim,
     return m;
 }
 
+static void free_weight_tensor(kont_weight_tensor_t *wt) {
+    if (wt && wt->owned && wt->data) {
+        free((void *)wt->data);
+    }
+    if (wt) memset(wt, 0, sizeof(*wt));
+}
+
 void kont_model_destroy(kont_model_t *m) {
     if (!m) return;
     if (m->layers) {
         for (uint32_t l = 0; l < m->n_layers; ++l) {
             free(m->layers[l].rms_att);
             free(m->layers[l].rms_ffn);
+            free(m->layers[l].q_norm);
+            free(m->layers[l].k_norm);
             free(m->layers[l].bq);
             free(m->layers[l].bk);
             free(m->layers[l].bv);
@@ -186,6 +201,13 @@ void kont_model_destroy(kont_model_t *m) {
             free(m->layers[l].w_gate_q4);
             free(m->layers[l].w_up_q4);
             free(m->layers[l].w_down_q4);
+            free_weight_tensor(&m->layers[l].wt_q);
+            free_weight_tensor(&m->layers[l].wt_k);
+            free_weight_tensor(&m->layers[l].wt_v);
+            free_weight_tensor(&m->layers[l].wt_o);
+            free_weight_tensor(&m->layers[l].wt_gate);
+            free_weight_tensor(&m->layers[l].wt_up);
+            free_weight_tensor(&m->layers[l].wt_down);
         }
         free(m->layers);
     }
@@ -196,6 +218,13 @@ void kont_model_destroy(kont_model_t *m) {
     free(m->tok_embed_f16);
     if (m->lm_head_q4 && m->lm_head_q4 != m->tok_embed_q4) free(m->lm_head_q4);
     free(m->tok_embed_q4);
+    if (m->wt_lm_head.data && m->wt_lm_head.data != m->wt_tok_embed.data) {
+        free_weight_tensor(&m->wt_lm_head);
+    }
+    free_weight_tensor(&m->wt_tok_embed);
+    if (m->mmap_base && m->mmap_size > 0) {
+        munmap(m->mmap_base, m->mmap_size);
+    }
     free(m);
 }
 

@@ -91,9 +91,14 @@
         c-kont-model-vocab-size
         c-kont-model-weight-dtype
         c-kont-model-state-kind
+        c-kont-model-arch-name
+        c-kont-model-has-qk-norm
         c-kont-model-save-safetensors
         c-kont-model-load-safetensors
         c-kont-verify-safetensors-roundtrip
+        c-kont-model-save-gguf
+        c-kont-verify-gguf-roundtrip
+        c-kont-verify-qwen3-qk-norm-parity
         c-kont-decode-ctx-create
         c-kont-decode-ctx-destroy
         c-kont-model-decode-step
@@ -155,7 +160,12 @@
         c-kont-tok-encode-vector
         c-kont-tok-decode-piece
         c-kont-tok-filter-bitset-ban-substr
-        c-kont-tok-filter-bitset-allow-ascii-sql)
+        c-kont-tok-filter-bitset-allow-ascii-sql
+        ;; Step C / ADR-0008: Graph-Guided Speculative COW Verify & Fused P3 Oracles
+        c-kont-spec-propose-ngram-s32
+        c-kont-engine-spec-verify-s32
+        c-kont-verify-speculative-cow-parity
+        c-kont-verify-fused-swiglu-0ulp)
 
 (extern
   c-kont-backend-kind
@@ -238,9 +248,14 @@
   c-kont-model-vocab-size
   c-kont-model-weight-dtype
   c-kont-model-state-kind
+  c-kont-model-arch-name
+  c-kont-model-has-qk-norm
   c-kont-model-save-safetensors
   c-kont-model-load-safetensors
   c-kont-verify-safetensors-roundtrip
+  c-kont-model-save-gguf
+  c-kont-verify-gguf-roundtrip
+  c-kont-verify-qwen3-qk-norm-parity
   c-kont-decode-ctx-create
   c-kont-decode-ctx-destroy
   c-kont-model-decode-step
@@ -298,7 +313,11 @@
   c-kont-tok-encode-into-s32
   c-kont-tok-decode-piece
   c-kont-tok-filter-bitset-ban-substr
-  c-kont-tok-filter-bitset-allow-ascii-sql)
+  c-kont-tok-filter-bitset-allow-ascii-sql
+  c-kont-spec-propose-ngram-s32
+  c-kont-engine-spec-verify-s32
+  c-kont-verify-speculative-cow-parity
+  c-kont-verify-fused-swiglu-0ulp)
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
@@ -312,10 +331,21 @@
   (c-declare "static char *kont_engine_backend_name_shim(const kont_engine_t *e) { return (char *)kont_engine_backend_name(e); }")
   (c-declare "static char *kont_engine_device_name_shim(const kont_engine_t *e) { return (char *)kont_engine_device_name(e); }")
   (c-declare "static char *kont_tok_decode_piece_shim(const kont_tokenizer_t *t, int32_t id) { return (char *)kont_tok_decode_piece(t, id); }")
+  (c-declare "static char *kont_model_arch_name_shim(const kont_model_t *m) { return (char *)kont_model_arch_name(m); }")
   (c-declare "static int32_t kont_tok_encode_s32vec_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, int32_t cap) {
     if (!tok || !text || cap <= 0) return 0;
     int32_t *ptr = ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR));
     return kont_tok_encode_into(tok, text, strlen(text), ptr, cap);
+  }")
+  (c-declare "static int32_t kont_spec_propose_s32_shim(___SCMOBJ hist_s32, uint32_t hist_len, uint32_t max_k, uint32_t min_n, ___SCMOBJ out_s32) {
+    const int32_t *hp = ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR));
+    int32_t *op = ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR));
+    return kont_spec_propose_ngram(hp, hist_len, max_k, min_n, op);
+  }")
+  (c-declare "static int32_t kont_engine_spec_verify_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t cur_pos, int32_t cur_tok, ___SCMOBJ drafts_s32, uint32_t draft_len, int32_t det, ___SCMOBJ out_s32) {
+    const int32_t *dp = ___CAST(const int32_t *, ___BODY_AS(drafts_s32, ___tS32VECTOR));
+    int32_t *op = ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR));
+    return kont_engine_spec_verify_step(eng, bc, seq, cur_pos, cur_tok, dp, draft_len, NULL, det, op);
   }")
 
   (c-define-type kont_arena_t "kont_arena_t")
@@ -423,9 +453,14 @@
               c-kont-model-vocab-size
               c-kont-model-weight-dtype
               c-kont-model-state-kind
+              c-kont-model-arch-name
+              c-kont-model-has-qk-norm
               c-kont-model-save-safetensors
               c-kont-model-load-safetensors
               c-kont-verify-safetensors-roundtrip
+              c-kont-model-save-gguf
+              c-kont-verify-gguf-roundtrip
+              c-kont-verify-qwen3-qk-norm-parity
               c-kont-decode-ctx-create
               c-kont-decode-ctx-destroy
               c-kont-model-decode-step
@@ -483,7 +518,11 @@
               c-kont-tok-encode-into-s32
               c-kont-tok-decode-piece
               c-kont-tok-filter-bitset-ban-substr
-              c-kont-tok-filter-bitset-allow-ascii-sql))
+              c-kont-tok-filter-bitset-allow-ascii-sql
+              c-kont-spec-propose-ngram-s32
+              c-kont-engine-spec-verify-s32
+              c-kont-verify-speculative-cow-parity
+              c-kont-verify-fused-swiglu-0ulp))
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
   (define c-kont-os-thread-bucket (c-lambda () unsigned-int32 "kont_os_thread_bucket"))
@@ -578,12 +617,17 @@
   (define c-kont-model-vocab-size (c-lambda (kont_model_t*) unsigned-int32 "kont_model_vocab_size"))
   (define c-kont-model-weight-dtype (c-lambda (kont_model_t*) unsigned-int32 "kont_model_weight_dtype"))
   (define c-kont-model-state-kind (c-lambda (kont_model_t*) unsigned-int32 "kont_model_state_kind"))
+  (define c-kont-model-arch-name (c-lambda (kont_model_t*) nonnull-char-string "kont_model_arch_name_shim"))
+  (define c-kont-model-has-qk-norm (c-lambda (kont_model_t*) unsigned-int32 "kont_model_has_qk_norm"))
   (define c-kont-model-save-safetensors (c-lambda (kont_model_t* nonnull-char-string) int32 "kont_model_save_safetensors"))
   (define c-kont-model-load-safetensors
     (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32
                unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
               kont_model_t* "kont_model_load_safetensors"))
   (define c-kont-verify-safetensors-roundtrip (c-lambda (nonnull-char-string) int32 "kont_verify_safetensors_roundtrip"))
+  (define c-kont-model-save-gguf (c-lambda (kont_model_t* nonnull-char-string int32) int32 "kont_model_save_gguf"))
+  (define c-kont-verify-gguf-roundtrip (c-lambda (nonnull-char-string int32) int32 "kont_verify_gguf_roundtrip"))
+  (define c-kont-verify-qwen3-qk-norm-parity (c-lambda (nonnull-char-string) int32 "kont_verify_qwen3_qk_norm_parity"))
 
   (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))
   (define c-kont-decode-ctx-destroy (c-lambda (kont_decode_ctx_t*) void "kont_decode_ctx_destroy"))
@@ -655,7 +699,11 @@
   (define c-kont-tok-encode-into-s32 (c-lambda (kont_tokenizer_t* nonnull-char-string scheme-object int32) int32 "kont_tok_encode_s32vec_shim"))
   (define c-kont-tok-decode-piece (c-lambda (kont_tokenizer_t* int32) nonnull-char-string "kont_tok_decode_piece_shim"))
   (define c-kont-tok-filter-bitset-ban-substr (c-lambda (kont_tokenizer_t* kont_bitset_t* nonnull-char-string) unsigned-int32 "kont_tok_filter_bitset_ban_substr"))
-  (define c-kont-tok-filter-bitset-allow-ascii-sql (c-lambda (kont_tokenizer_t* kont_bitset_t*) unsigned-int32 "kont_tok_filter_bitset_allow_ascii_sql")))
+  (define c-kont-tok-filter-bitset-allow-ascii-sql (c-lambda (kont_tokenizer_t* kont_bitset_t*) unsigned-int32 "kont_tok_filter_bitset_allow_ascii_sql"))
+  (define c-kont-spec-propose-ngram-s32 (c-lambda (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_spec_propose_s32_shim"))
+  (define c-kont-engine-spec-verify-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 int32 scheme-object) int32 "kont_engine_spec_verify_s32_shim"))
+  (define c-kont-verify-speculative-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_cow_parity"))
+  (define c-kont-verify-fused-swiglu-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_swiglu_0ulp")))
 
 ;; On success Gambit owns a by-value ticket independent of the reusable backend slot.
 (def (c-kont-engine-batch-submit-async engine batch deterministic logits)

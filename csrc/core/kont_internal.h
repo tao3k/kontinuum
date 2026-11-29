@@ -62,8 +62,19 @@ struct kont_bitset {
 };
 
 typedef struct {
+    const void  *data;
+    size_t       byte_len;
+    uint32_t     rows;
+    uint32_t     cols;
+    kont_dtype_t dtype;
+    uint8_t      owned;  /* 1 = heap allocated (free on destroy), 0 = zero-copy mmap */
+} kont_weight_tensor_t;
+
+typedef struct {
     float *rms_att;
     float *rms_ffn;
+    float *q_norm;  /* Optional per-head QK-RMSNorm (Qwen3), length = head_dim */
+    float *k_norm;  /* Optional per-head QK-RMSNorm (Qwen3), length = head_dim */
     float *bq;
     float *bk;
     float *bv;
@@ -83,7 +94,7 @@ typedef struct {
     uint16_t *w_gate_f16;
     uint16_t *w_up_f16;
     uint16_t *w_down_f16;
-    /* 2D projections when weight_dtype == KONT_DTYPE_Q4_0 */
+    /* 2D projections when weight_dtype == KONT_DTYPE_Q4_0 (split-SoA) */
     uint8_t *wq_q4;
     uint8_t *wk_q4;
     uint8_t *wv_q4;
@@ -91,6 +102,14 @@ typedef struct {
     uint8_t *w_gate_q4;
     uint8_t *w_up_q4;
     uint8_t *w_down_q4;
+    /* Universal per-tensor typed projections (BF16 / FP8_E4M3 / Q8_0 / Q4_K_M / Q6_K / mixed GGUF) */
+    kont_weight_tensor_t wt_q;
+    kont_weight_tensor_t wt_k;
+    kont_weight_tensor_t wt_v;
+    kont_weight_tensor_t wt_o;
+    kont_weight_tensor_t wt_gate;
+    kont_weight_tensor_t wt_up;
+    kont_weight_tensor_t wt_down;
 } kont_layer_weights_t;
 
 struct kont_model {
@@ -103,13 +122,17 @@ struct kont_model {
     uint32_t ffn_dim;
     uint32_t vocab_size;
     uint32_t tokens_per_block;
-    uint32_t weight_dtype;        /* kont_dtype_t: F32=0, F16=1, Q4_0=2, ... */
+    uint32_t weight_dtype;        /* kont_dtype_t: F32=0, F16=1, Q4_0=2, BF16=3, FP8_E4M3=4, Q8_0=6, Q4_K_M=7, ... */
     uint32_t state_kind;          /* kont_state_kind_t: PagedKV=0, MLA=1, SSM=2 */
     uint32_t tie_word_embeddings;
     uint32_t has_qkv_bias;
+    uint32_t has_qk_norm;         /* 1 for Qwen3 per-head Q/K RMSNorm before RoPE */
     uint32_t rope_neox;
     float    rms_eps;
     float    rope_theta;
+    char     arch_name[32];       /* "qwen2", "qwen3", "llama", "deepseek2", etc. */
+    void    *mmap_base;           /* Optional zero-copy container mmap (munmap on destroy) */
+    size_t   mmap_size;
     float    *tok_embed;
     float    *rms_final;
     float    *lm_head;
@@ -117,6 +140,8 @@ struct kont_model {
     uint16_t *lm_head_f16;
     uint8_t  *tok_embed_q4;
     uint8_t  *lm_head_q4;
+    kont_weight_tensor_t wt_tok_embed;
+    kont_weight_tensor_t wt_lm_head;
     kont_layer_weights_t *layers;
 };
 
@@ -182,7 +207,16 @@ kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
 float    kont_f16_to_f32(uint16_t h);
 float    kont_bf16_to_f32(uint16_t b);
 uint16_t kont_pack_f16(float f);
+uint16_t kont_pack_bf16(float f);
+uint8_t  kont_pack_fp8_e4m3(float f);
+float    kont_fp8_e4m3_to_f32(uint8_t bits);
+size_t   kont_dtype_matrix_bytes(kont_dtype_t dtype, uint32_t rows, uint32_t cols);
+int      kont_quantize_f32_to_dtype(const float *src, uint32_t rows, uint32_t cols,
+                                    kont_dtype_t dtype, uint8_t *dst_buf);
+void     kont_dequant_q4_k_row(const void *src, float *dst, size_t n_elems);
+void     kont_dequant_q6_k_row(const void *src, float *dst, size_t n_elems);
 
+void kont_parse_hf_arch_name(const char *model_dir, char *arch_out, size_t arch_cap);
 int  kont_parse_hf_config(const char *model_dir,
                           uint32_t *n_layers, uint32_t *hidden_dim,
                           uint32_t *n_heads, uint32_t *n_kv_heads,
@@ -197,14 +231,21 @@ int  kont_load_tensor_f32_from_mmap(float *dst, size_t count, const uint8_t *dat
                                     size_t off_start, size_t off_end);
 kont_model_t *kont_load_hf_dir_f16(const char *model_dir, uint32_t tokens_per_block);
 kont_model_t *kont_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_block);
+kont_model_t *kont_load_hf_dir_typed(const char *model_dir, kont_dtype_t target_dtype, uint32_t tokens_per_block);
+kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path);
 
 /* Refcounted execution plan helpers shared by core registry and backend plugins. */
-void     kont_exec_plan_retain(kont_exec_plan_t *plan);
-void     kont_exec_plan_release(kont_exec_plan_t *plan);
-uint32_t kont_exec_plan_refcount(const kont_exec_plan_t *plan);
+void                kont_exec_plan_retain(kont_exec_plan_t *plan);
+void                kont_exec_plan_release(kont_exec_plan_t *plan);
+uint32_t            kont_exec_plan_refcount(const kont_exec_plan_t *plan);
+const kont_model_t *kont_engine_model(const kont_engine_t *eng);
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+int32_t             kont_metal_verify_fused_swiglu_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t F, uint32_t B);
+#endif
 
 /* Built-in plugin initializers invoked once by `csrc/core/registry.c`. */
 void kont_safetensors_format_register(void);
+void kont_gguf_format_register(void);
 void kont_cpu_backend_register(void);
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 void kont_metal_backend_register(void);

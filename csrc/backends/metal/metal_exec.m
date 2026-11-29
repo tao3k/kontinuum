@@ -34,31 +34,6 @@ static uint64_t allocate_queue_instance(void) {
     return 0;
 }
 
-static id<MTLBuffer> wrap_or_upload_bytes(id<MTLDevice> dev, const void *src, size_t nbytes) {
-    size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);
-    if (page_sz >= 4096 && (((uintptr_t)src) & (page_sz - 1u)) == 0 && nbytes > 0) {
-        size_t aligned_len = (nbytes + page_sz - 1u) & ~(page_sz - 1u);
-        id<MTLBuffer> buf = [dev newBufferWithBytesNoCopy:(void *)src
-                                                   length:aligned_len
-                                                  options:MTLResourceStorageModeShared
-                                              deallocator:nil];
-        if (buf) return buf;
-    }
-    return [dev newBufferWithBytes:src length:nbytes options:MTLResourceStorageModeShared];
-}
-
-static id<MTLBuffer> upload_f32(id<MTLDevice> dev, const float *src, size_t count) {
-    return wrap_or_upload_bytes(dev, src, count * sizeof(float));
-}
-
-static id<MTLBuffer> upload_u16(id<MTLDevice> dev, const uint16_t *src, size_t count) {
-    return wrap_or_upload_bytes(dev, src, count * sizeof(uint16_t));
-}
-
-static id<MTLBuffer> upload_bytes(id<MTLDevice> dev, const uint8_t *src, size_t nbytes) {
-    return wrap_or_upload_bytes(dev, src, nbytes);
-}
-
 static int ensure_slot_mask_capacity(id<MTLDevice> dev, kont_metal_ctx_t *mc,
                                      kont_metal_cmd_slot_t *slot, uint32_t B) {
     if (slot->mask_cap >= B && slot->buf_mask_words && slot->buf_sparse_ids) return 1;
@@ -110,63 +85,9 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
         mc->zero_copy_arena = 1;
         mc->dummy_bias = [rt->device newBufferWithLength:16 options:MTLResourceStorageModeShared];
 
-        mc->rms_final = upload_f32(rt->device, m->rms_final, m->hidden_dim);
-        if (m->weight_dtype == 2u) {
-            size_t emb_b = kont_q4_matrix_bytes(m->vocab_size, m->hidden_dim);
-            mc->tok_embed = upload_bytes(rt->device, m->tok_embed_q4, emb_b);
-            mc->lm_head   = (m->tie_word_embeddings && m->lm_head_q4 == m->tok_embed_q4)
-                            ? mc->tok_embed
-                            : upload_bytes(rt->device, m->lm_head_q4, emb_b);
-        } else if (m->weight_dtype == 1u) {
-            mc->tok_embed = upload_u16(rt->device, m->tok_embed_f16, (size_t)m->vocab_size * m->hidden_dim);
-            mc->lm_head   = (m->tie_word_embeddings && m->lm_head_f16 == m->tok_embed_f16)
-                            ? mc->tok_embed
-                            : upload_u16(rt->device, m->lm_head_f16, (size_t)m->vocab_size * m->hidden_dim);
-        } else {
-            mc->tok_embed = upload_f32(rt->device, m->tok_embed, (size_t)m->vocab_size * m->hidden_dim);
-            mc->lm_head   = upload_f32(rt->device, m->lm_head,   (size_t)m->vocab_size * m->hidden_dim);
-        }
-        mc->layers = (kont_metal_layer_t *)calloc(m->n_layers, sizeof(kont_metal_layer_t));
-        if (!mc->tok_embed || !mc->rms_final || !mc->lm_head || !mc->layers || !mc->dummy_bias) {
+        if (!kont_metal_upload_model_weights(rt->device, mc, m)) {
             kont_metal_plugin_ctx_destroy(mc);
             return NULL;
-        }
-        for (uint32_t l = 0; l < m->n_layers; ++l) {
-            const kont_layer_weights_t *lw = &m->layers[l];
-            mc->layers[l].rms_att = upload_f32(rt->device, lw->rms_att, m->hidden_dim);
-            mc->layers[l].rms_ffn = upload_f32(rt->device, lw->rms_ffn, m->hidden_dim);
-            mc->layers[l].bq = lw->bq ? upload_f32(rt->device, lw->bq, m->hidden_dim) : mc->dummy_bias;
-            mc->layers[l].bk = lw->bk ? upload_f32(rt->device, lw->bk, m->kv_dim)     : mc->dummy_bias;
-            mc->layers[l].bv = lw->bv ? upload_f32(rt->device, lw->bv, m->kv_dim)     : mc->dummy_bias;
-            if (m->weight_dtype == 2u) {
-                size_t wq_b   = kont_q4_matrix_bytes(m->hidden_dim, m->hidden_dim);
-                size_t wkv_b  = kont_q4_matrix_bytes(m->kv_dim, m->hidden_dim);
-                size_t wffn_b = kont_q4_matrix_bytes(m->ffn_dim, m->hidden_dim);
-                size_t wdn_b  = kont_q4_matrix_bytes(m->hidden_dim, m->ffn_dim);
-                mc->layers[l].wq     = upload_bytes(rt->device, lw->wq_q4,     wq_b);
-                mc->layers[l].wk     = upload_bytes(rt->device, lw->wk_q4,     wkv_b);
-                mc->layers[l].wv     = upload_bytes(rt->device, lw->wv_q4,     wkv_b);
-                mc->layers[l].wo     = upload_bytes(rt->device, lw->wo_q4,     wq_b);
-                mc->layers[l].w_gate = upload_bytes(rt->device, lw->w_gate_q4, wffn_b);
-                mc->layers[l].w_up   = upload_bytes(rt->device, lw->w_up_q4,   wffn_b);
-                mc->layers[l].w_down = upload_bytes(rt->device, lw->w_down_q4, wdn_b);
-            } else if (m->weight_dtype == 1u) {
-                mc->layers[l].wq     = upload_u16(rt->device, lw->wq_f16,     (size_t)m->hidden_dim * m->hidden_dim);
-                mc->layers[l].wk     = upload_u16(rt->device, lw->wk_f16,     (size_t)m->kv_dim * m->hidden_dim);
-                mc->layers[l].wv     = upload_u16(rt->device, lw->wv_f16,     (size_t)m->kv_dim * m->hidden_dim);
-                mc->layers[l].wo     = upload_u16(rt->device, lw->wo_f16,     (size_t)m->hidden_dim * m->hidden_dim);
-                mc->layers[l].w_gate = upload_u16(rt->device, lw->w_gate_f16, (size_t)m->ffn_dim * m->hidden_dim);
-                mc->layers[l].w_up   = upload_u16(rt->device, lw->w_up_f16,   (size_t)m->ffn_dim * m->hidden_dim);
-                mc->layers[l].w_down = upload_u16(rt->device, lw->w_down_f16, (size_t)m->hidden_dim * m->ffn_dim);
-            } else {
-                mc->layers[l].wq     = upload_f32(rt->device, lw->wq,     (size_t)m->hidden_dim * m->hidden_dim);
-                mc->layers[l].wk     = upload_f32(rt->device, lw->wk,     (size_t)m->kv_dim * m->hidden_dim);
-                mc->layers[l].wv     = upload_f32(rt->device, lw->wv,     (size_t)m->kv_dim * m->hidden_dim);
-                mc->layers[l].wo     = upload_f32(rt->device, lw->wo,     (size_t)m->hidden_dim * m->hidden_dim);
-                mc->layers[l].w_gate = upload_f32(rt->device, lw->w_gate, (size_t)m->ffn_dim * m->hidden_dim);
-                mc->layers[l].w_up   = upload_f32(rt->device, lw->w_up,   (size_t)m->ffn_dim * m->hidden_dim);
-                mc->layers[l].w_down = upload_f32(rt->device, lw->w_down, (size_t)m->hidden_dim * m->ffn_dim);
-            }
         }
 
         const uint32_t B = max_batch;
@@ -233,11 +154,10 @@ void kont_metal_plugin_ctx_destroy(void *ctx) {
         drain_all_inflight_slots(mc);
         if (mc->layers && mc->model) {
             for (uint32_t l = 0; l < mc->model->n_layers; ++l) {
-                mc->layers[l].rms_att = nil; mc->layers[l].wq     = nil;
-                mc->layers[l].wk      = nil; mc->layers[l].wv     = nil;
-                mc->layers[l].bq      = nil; mc->layers[l].bk     = nil;
-                mc->layers[l].bv      = nil; mc->layers[l].wo     = nil;
-                mc->layers[l].rms_ffn = nil; mc->layers[l].w_gate = nil;
+                mc->layers[l].rms_att = nil; mc->layers[l].q_norm = nil; mc->layers[l].k_norm = nil;
+                mc->layers[l].wq      = nil; mc->layers[l].wk     = nil; mc->layers[l].wv     = nil;
+                mc->layers[l].bq      = nil; mc->layers[l].bk     = nil; mc->layers[l].bv     = nil;
+                mc->layers[l].wo      = nil; mc->layers[l].rms_ffn = nil; mc->layers[l].w_gate = nil;
                 mc->layers[l].w_up    = nil; mc->layers[l].w_down = nil;
             }
             free(mc->layers);
@@ -327,9 +247,16 @@ static void encode_gemm(kont_metal_runtime_t *rt,
                         id<MTLBuffer> bufA,
                         id<MTLBuffer> bufW,
                         id<MTLBuffer> bufC,
+                        kont_dtype_t w_dt,
                         uint32_t B, uint32_t N, uint32_t K,
                         int32_t deterministic_gemm) {
-    if (mc->weight_dtype == 2u) {
+    if (w_dt == KONT_DTYPE_BF16 || w_dt == KONT_DTYPE_FP8_E4M3 ||
+        w_dt == KONT_DTYPE_Q8_0 || w_dt == KONT_DTYPE_Q4_K_M || w_dt == KONT_DTYPE_Q6_K) {
+        id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
+        kont_metal_encode_gemm_ext(rt, enc, bufA, bufW, bufC, w_dt, B, N, K);
+        return;
+    }
+    if (w_dt == KONT_DTYPE_Q4_0) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
         host_q4_gemm_params_t p = {(uint64_t)kont_q4_qs_bytes(N, K), B, N, K, 0u};
         [enc setBuffer:bufA offset:0 atIndex:0];
@@ -360,7 +287,7 @@ static void encode_gemm(kont_metal_runtime_t *rt,
         return;
     }
 
-    if (mc->weight_dtype == 1u) {
+    if (w_dt == KONT_DTYPE_F16) {
         /* Cross-kernel 0-ULP FP16-weight x FP32-activation `simdgroup_float8x8`
          * tiled GEMM family: zero FP16 activation rounding, 64x weight reuse on
          * prefill, and bit-exact 0-ULP invariance across B=1..2048. */
@@ -519,7 +446,7 @@ static int try_prepare_sparse_lm_head(const kont_metal_ctx_t *mc,
                                       const kont_batch_ctx_t *bc,
                                       kont_metal_cmd_slot_t *slot,
                                       uint32_t B, uint32_t V) {
-    if (mc->weight_dtype == 0u || B == 0u) return 0;
+    if ((mc->lm_head_dt != KONT_DTYPE_F16 && mc->lm_head_dt != KONT_DTYPE_Q4_0) || B == 0u) return 0;
     uint32_t *sparse_ids    = (uint32_t *)slot->buf_sparse_ids.contents;
     uint32_t *sparse_counts = (uint32_t *)slot->buf_sparse_counts.contents;
 
@@ -651,19 +578,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
 
         {
             id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-            [enc setBuffer:mc->tok_embed       offset:0 atIndex:0];
-            [enc setBuffer:slot->buf_in_tokens offset:0 atIndex:1];
-            [enc setBuffer:mc->buf_X           offset:0 atIndex:2];
-            if (mc->weight_dtype == 2u) {
-                [enc setComputePipelineState:rt->pso_embed_q4];
-                host_q4_embed_params_t qep = {(uint64_t)kont_q4_qs_bytes(V, H), B, H};
-                [enc setBytes:&qep length:sizeof(qep) atIndex:3];
-            } else {
-                [enc setComputePipelineState:(mc->weight_dtype == 1u ? rt->pso_embed_f16 : rt->pso_embed)];
-                host_embed_params_t ep = {B, H};
-                [enc setBytes:&ep length:sizeof(ep) atIndex:3];
-            }
-            [enc dispatchThreads:MTLSizeMake(H, B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+            kont_metal_encode_embed(rt, enc, mc, slot->buf_in_tokens, B, H, V);
         }
 
         const int use_f16_kv = (mc->weight_dtype != 0u);
@@ -678,9 +593,15 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         for (uint32_t l = 0; l < m->n_layers; ++l) {
             kont_metal_layer_t *ml = &mc->layers[l];
 
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, mc->buf_Q, B, H,  H, deterministic_gemm);
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, mc->buf_K, B, KV, H, deterministic_gemm);
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, mc->buf_V, B, KV, H, deterministic_gemm);
+            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, mc->buf_Q, ml->wq_dt, B, H,  H, deterministic_gemm);
+            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, mc->buf_K, ml->wk_dt, B, KV, H, deterministic_gemm);
+            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, mc->buf_V, ml->wv_dt, B, KV, H, deterministic_gemm);
+
+            if (m->has_qk_norm && ml->q_norm && ml->k_norm) {
+                id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
+                kont_metal_encode_head_rmsnorm(rt, enc, mc->buf_Q, ml->q_norm, B, m->n_heads, m->head_dim, m->rms_eps);
+                kont_metal_encode_head_rmsnorm(rt, enc, mc->buf_K, ml->k_norm, B, m->n_kv_heads, m->head_dim, m->rms_eps);
+            }
 
             {
                 host_rope_params_t rp = {
@@ -757,11 +678,16 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 }
             }
 
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wo, mc->buf_XB2, B, H, H, deterministic_gemm);
+            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wo, mc->buf_XB2, ml->wo_dt, B, H, H, deterministic_gemm);
             encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, ml->rms_ffn, mc->buf_XB, B, H, m->rms_eps);
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_gate, mc->buf_HB,  B, F, H, deterministic_gemm);
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_up,   mc->buf_HB2, B, F, H, deterministic_gemm);
-            {
+            if (deterministic_gemm && ml->w_gate_dt == ml->w_up_dt &&
+                kont_metal_encode_fused_gate_up_swiglu(rt, ensure_enc(cb, &active_enc),
+                                                       mc->buf_XB, ml->w_gate, ml->w_up, mc->buf_HB,
+                                                       ml->w_gate_dt, B, F, H)) {
+                /* P3 0-ULP Fused Gate+Up+SwiGLU (Lean Theorem 27): bit-exact with unfused! */
+            } else {
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_gate, mc->buf_HB,  ml->w_gate_dt, B, F, H, deterministic_gemm);
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_up,   mc->buf_HB2, ml->w_up_dt,   B, F, H, deterministic_gemm);
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                 [enc setComputePipelineState:rt->pso_swiglu];
                 [enc setBuffer:mc->buf_HB  offset:0 atIndex:0];
@@ -770,7 +696,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 [enc dispatchThreads:MTLSizeMake(bf_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             }
 
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB2, B, H, F, deterministic_gemm);
+            encode_gemm(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB2, ml->w_down_dt, B, H, F, deterministic_gemm);
             if (l + 1u < m->n_layers) {
                 encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, mc->layers[l + 1u].rms_att, mc->buf_XB, B, H, m->rms_eps);
             } else if (compute_logits) {
@@ -806,7 +732,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 [enc setBytes:&sp length:sizeof(sp) atIndex:5];
                 [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             } else {
-                if (mc->weight_dtype == 1u && (H & 3u) == 0u) {
+                if (mc->lm_head_dt == KONT_DTYPE_F16 && (H & 3u) == 0u) {
                     id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                     host_gemm_params_t lmp = {B, V, H};
                     [enc setComputePipelineState:rt->pso_lm_head_f16_vec4];
@@ -817,7 +743,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     [enc dispatchThreadgroups:MTLSizeMake((V + 3u) / 4u, B, 1)
                         threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
                 } else {
-                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, mc->buf_logits, B, V, H, deterministic_gemm);
+                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, mc->buf_logits, mc->lm_head_dt, B, V, H, deterministic_gemm);
                 }
 
                 host_argmax_params_t ap = {B, V, mc->mask_n_words};

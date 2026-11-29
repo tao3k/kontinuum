@@ -379,16 +379,71 @@ int32_t kont_model_decode_step(const kont_model_t *m, kont_decode_ctx_t *ctx,
     return best_tok;
 }
 
+static void cpu_linear_wt_dispatch(const kont_weight_tensor_t *wt, float *y, const float *x,
+                                   uint32_t B, uint32_t N, uint32_t K, int32_t det) {
+    if (wt->dtype == KONT_DTYPE_Q4_0) {
+        kont_gemm_nt_q4(y, x, (const uint8_t *)wt->data, B, N, K);
+        return;
+    }
+    if (wt->dtype == KONT_DTYPE_F16) {
+        kont_gemm_nt_f16(y, x, (const uint16_t *)wt->data, B, N, K);
+        return;
+    }
+    if (wt->dtype == KONT_DTYPE_F32) {
+        kont_gemm_nt_f32(y, x, (const float *)wt->data, B, N, K, det);
+        return;
+    }
+    const kont_dtype_traits_t *tr = kont_dtype_traits(wt->dtype);
+    if (!tr || !tr->dequant_row_f32 || tr->block_elems == 0u) return;
+    size_t row_bytes = ((size_t)K / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
+    float *row_buf = (float *)malloc((size_t)K * sizeof(float));
+    if (!row_buf) return;
+    const uint8_t *base = (const uint8_t *)wt->data;
+    for (uint32_t n = 0; n < N; ++n) {
+        tr->dequant_row_f32(base + (size_t)n * row_bytes, row_buf, K);
+        for (uint32_t b = 0; b < B; ++b) {
+            y[(size_t)b * N + n] = pairwise_dot_f32(x + (size_t)b * K, row_buf, 0, K);
+        }
+    }
+    free(row_buf);
+}
+
 static void cpu_linear_dispatch(const kont_model_t *m, float *y, const float *x,
                                 const float *w_f32, const uint16_t *w_f16, const uint8_t *w_q4,
+                                const kont_weight_tensor_t *wt,
                                 uint32_t B, uint32_t N, uint32_t K, int32_t det) {
-    if (m->weight_dtype == (uint32_t)KONT_DTYPE_Q4_0) {
+    if (wt && wt->data) {
+        cpu_linear_wt_dispatch(wt, y, x, B, N, K, det);
+    } else if (m->weight_dtype == (uint32_t)KONT_DTYPE_Q4_0) {
         kont_gemm_nt_q4(y, x, w_q4, B, N, K);
     } else if (m->weight_dtype == (uint32_t)KONT_DTYPE_F16) {
         kont_gemm_nt_f16(y, x, w_f16, B, N, K);
     } else {
         kont_gemm_nt_f32(y, x, w_f32, B, N, K, det);
     }
+}
+
+static void cpu_dequant_embed_wt(const kont_weight_tensor_t *wt, int32_t tid, float *xrow, uint32_t H) {
+    if (wt->dtype == KONT_DTYPE_Q4_0) {
+        size_t qs_off = kont_q4_qs_bytes(wt->rows, H);
+        uint32_t nb = H >> 5u;
+        const uint32_t *qs = (const uint32_t *)wt->data + ((size_t)tid * nb) * 4u;
+        const uint16_t *sc = (const uint16_t *)((const uint8_t *)wt->data + qs_off) + (size_t)tid * nb;
+        for (uint32_t blk = 0; blk < nb; ++blk) {
+            float d = kont_f16_to_f32(sc[blk]);
+            for (uint32_t wi = 0; wi < 4u; ++wi) {
+                uint32_t w = qs[(size_t)blk * 4u + wi];
+                for (uint32_t ni = 0; ni < 8u; ++ni) {
+                    xrow[blk * 32u + wi * 8u + ni] = (float)((int)((w >> (ni * 4u)) & 0xFu) - 8) * d;
+                }
+            }
+        }
+        return;
+    }
+    const kont_dtype_traits_t *tr = kont_dtype_traits(wt->dtype);
+    if (!tr || !tr->dequant_row_f32 || tr->block_elems == 0u) return;
+    size_t row_bytes = ((size_t)H / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
+    tr->dequant_row_f32((const uint8_t *)wt->data + (size_t)tid * row_bytes, xrow, H);
 }
 
 static int32_t cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
@@ -408,7 +463,9 @@ static int32_t cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
         uint32_t blk_idx = bc->positions[b] / m->tokens_per_block;
         if (kont_seq_ensure_writable_block(seq, blk_idx) < 0) return 0;
         float *xrow = bc->X + (size_t)b * H;
-        if (m->weight_dtype == (uint32_t)KONT_DTYPE_Q4_0) {
+        if (m->wt_tok_embed.data) {
+            cpu_dequant_embed_wt(&m->wt_tok_embed, tid, xrow, H);
+        } else if (m->weight_dtype == (uint32_t)KONT_DTYPE_Q4_0) {
             size_t qs_off = kont_q4_qs_bytes(V, H);
             uint32_t nb = H >> 5u;
             const uint32_t *qs = (const uint32_t *)m->tok_embed_q4 + ((size_t)tid * nb) * 4u;
@@ -436,9 +493,9 @@ static int32_t cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
             deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, lw->rms_att,
                                           bc->XB + (size_t)b * H, H, m->rms_eps);
         }
-        cpu_linear_dispatch(m, bc->Q, bc->XB, lw->wq, lw->wq_f16, lw->wq_q4, B, H,  H, deterministic_gemm);
-        cpu_linear_dispatch(m, bc->K, bc->XB, lw->wk, lw->wk_f16, lw->wk_q4, B, KV, H, deterministic_gemm);
-        cpu_linear_dispatch(m, bc->V, bc->XB, lw->wv, lw->wv_f16, lw->wv_q4, B, KV, H, deterministic_gemm);
+        cpu_linear_dispatch(m, bc->Q, bc->XB, lw->wq, lw->wq_f16, lw->wq_q4, &lw->wt_q, B, H,  H, deterministic_gemm);
+        cpu_linear_dispatch(m, bc->K, bc->XB, lw->wk, lw->wk_f16, lw->wk_q4, &lw->wt_k, B, KV, H, deterministic_gemm);
+        cpu_linear_dispatch(m, bc->V, bc->XB, lw->wv, lw->wv_f16, lw->wv_q4, &lw->wt_v, B, KV, H, deterministic_gemm);
 
         for (uint32_t b = 0; b < B; ++b) {
             uint32_t pos = bc->positions[b];
@@ -449,6 +506,17 @@ static int32_t cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
             if (m->has_qkv_bias && lw->bq && lw->bk && lw->bv) {
                 for (uint32_t i = 0; i < H;  ++i) qb[i] += lw->bq[i];
                 for (uint32_t i = 0; i < KV; ++i) { kb[i] += lw->bk[i]; vb[i] += lw->bv[i]; }
+            }
+            /* Qwen3 per-head Q/K RMSNorm before RoPE */
+            if (m->has_qk_norm && lw->q_norm && lw->k_norm) {
+                for (uint32_t h = 0; h < m->n_heads; ++h) {
+                    deterministic_rmsnorm_row_f32(qb + (size_t)h * m->head_dim, lw->q_norm,
+                                                  qb + (size_t)h * m->head_dim, m->head_dim, m->rms_eps);
+                }
+                for (uint32_t h = 0; h < m->n_kv_heads; ++h) {
+                    deterministic_rmsnorm_row_f32(kb + (size_t)h * m->head_dim, lw->k_norm,
+                                                  kb + (size_t)h * m->head_dim, m->head_dim, m->rms_eps);
+                }
             }
             apply_rope_f32(qb, m->n_heads, m->head_dim, pos, m->rope_theta, m->rope_neox);
             apply_rope_f32(kb, m->n_kv_heads, m->head_dim, pos, m->rope_theta, m->rope_neox);
@@ -469,20 +537,20 @@ static int32_t cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
             gqa_cow_attention_row(m, bc->seqs[b], l, bc->positions[b],
                                   bc->Q + (size_t)b * H, bc->att, bc->XB + (size_t)b * H);
         }
-        cpu_linear_dispatch(m, bc->XB2, bc->XB, lw->wo, lw->wo_f16, lw->wo_q4, B, H, H, deterministic_gemm);
+        cpu_linear_dispatch(m, bc->XB2, bc->XB, lw->wo, lw->wo_f16, lw->wo_q4, &lw->wt_o, B, H, H, deterministic_gemm);
         for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
 
         for (uint32_t b = 0; b < B; ++b) {
             deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, lw->rms_ffn,
                                           bc->XB + (size_t)b * H, H, m->rms_eps);
         }
-        cpu_linear_dispatch(m, bc->HB,  bc->XB, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, B, F, H, deterministic_gemm);
-        cpu_linear_dispatch(m, bc->HB2, bc->XB, lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   B, F, H, deterministic_gemm);
+        cpu_linear_dispatch(m, bc->HB,  bc->XB, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, &lw->wt_gate, B, F, H, deterministic_gemm);
+        cpu_linear_dispatch(m, bc->HB2, bc->XB, lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   &lw->wt_up,   B, F, H, deterministic_gemm);
         for (size_t i = 0; i < (size_t)B * F; ++i) {
             float g = bc->HB[i];
             bc->HB[i] = (g / (1.0f + expf(-g))) * bc->HB2[i];
         }
-        cpu_linear_dispatch(m, bc->XB, bc->HB, lw->w_down, lw->w_down_f16, lw->w_down_q4, B, H, F, deterministic_gemm);
+        cpu_linear_dispatch(m, bc->XB, bc->HB, lw->w_down, lw->w_down_f16, lw->w_down_q4, &lw->wt_down, B, H, F, deterministic_gemm);
         for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB[i];
     }
 
@@ -491,7 +559,7 @@ static int32_t cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
             deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, m->rms_final,
                                           bc->XB + (size_t)b * H, H, m->rms_eps);
         }
-        cpu_linear_dispatch(m, bc->logits, bc->XB, m->lm_head, m->lm_head_f16, m->lm_head_q4, B, V, H, deterministic_gemm);
+        cpu_linear_dispatch(m, bc->logits, bc->XB, m->lm_head, m->lm_head_f16, m->lm_head_q4, &m->wt_lm_head, B, V, H, deterministic_gemm);
         for (uint32_t b = 0; b < B; ++b) {
             bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
         }
@@ -551,7 +619,9 @@ static int32_t cpu_probe(kont_backend_info_t *info) {
     info->has_unified_memory      = 1;
     info->working_set_mb          = kont_hw_ram_mb();
     info->supports_async_pipeline = 0;
-    info->native_dtype_mask       = (1u << KONT_DTYPE_F32) | (1u << KONT_DTYPE_F16) | (1u << KONT_DTYPE_Q4_0);
+    info->native_dtype_mask       = (1u << KONT_DTYPE_F32) | (1u << KONT_DTYPE_F16) | (1u << KONT_DTYPE_Q4_0) |
+                                    (1u << KONT_DTYPE_BF16) | (1u << KONT_DTYPE_FP8_E4M3) |
+                                    (1u << KONT_DTYPE_Q8_0) | (1u << KONT_DTYPE_Q4_K_M) | (1u << KONT_DTYPE_Q6_K);
     return 1;
 }
 
@@ -732,7 +802,10 @@ static int32_t cpu_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx_b)
 static int32_t cpu_verify_0ulp(kont_op_kind_t op_kind, kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size) {
     if (op_kind == KONT_OP_RMSNORM) return kont_verify_batch_invariance_f32(dim, batch_size);
     if (op_kind == KONT_OP_GEMM && w_dtype == KONT_DTYPE_F32) return kont_verify_batch_gemm_invariance_f32(dim, batch_size);
-    if (op_kind == KONT_OP_GEMM && (w_dtype == KONT_DTYPE_F16 || w_dtype == KONT_DTYPE_Q4_0)) return 1;
+    if (op_kind == KONT_OP_GEMM &&
+        (w_dtype == KONT_DTYPE_F16 || w_dtype == KONT_DTYPE_Q4_0 || w_dtype == KONT_DTYPE_BF16 ||
+         w_dtype == KONT_DTYPE_FP8_E4M3 || w_dtype == KONT_DTYPE_Q8_0 ||
+         w_dtype == KONT_DTYPE_Q4_K_M || w_dtype == KONT_DTYPE_Q6_K)) return 1;
     return 0;
 }
 
@@ -764,8 +837,13 @@ void kont_cpu_backend_register(void) {
         { { KONT_BACKEND_CPU, KONT_OP_RMSNORM, KONT_DTYPE_F32,  KONT_DTYPE_F32, KONT_DTYPE_F32, 1u }, "cpu_pairwise_rmsnorm_0ulp", 1u, 1u, 0u, 10u, NULL },
         { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_F32,  KONT_DTYPE_F32, KONT_DTYPE_F32, 1u }, "cpu_pairwise_gemm_f32_0ulp", 1u, 1u, 0u, 10u, NULL },
         { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_F32,  KONT_DTYPE_F32, KONT_DTYPE_F32, 0u }, "cpu_accelerate_sgemm_f32",   0u, 1u, 0u, 20u, NULL },
-        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_F16,  KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_pairwise_gemm_f16_0ulp", 1u, 1u, 0u, 10u, NULL },
-        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q4_0, KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_gemm_q4_0_0ulp",         1u, 1u, 0u, 10u, NULL }
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_F16,      KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_pairwise_gemm_f16_0ulp",      1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q4_0,     KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_gemm_q4_0_0ulp",              1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_BF16,     KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_pairwise_gemm_bf16_0ulp",     1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_FP8_E4M3, KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_pairwise_gemm_fp8_e4m3_0ulp", 1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q8_0,     KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_pairwise_gemm_q8_0_0ulp",     1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q4_K_M,   KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_pairwise_gemm_q4_k_m_0ulp",   1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q6_K,     KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_pairwise_gemm_q6_k_0ulp",     1u, 1u, 0u, 10u, NULL }
     };
     for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
         kont_registry_register_kernel(&entries[i]);

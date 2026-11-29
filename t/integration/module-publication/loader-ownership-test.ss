@@ -19,8 +19,8 @@
     (test-case "admit-module-test-layout! enforces every local Loader owner across all mounts and rejects flat t/ suites"
       (def published (admit-kontinuum-test-layout!))
       (check (pair? published) => #t)
-      ;; All 22 local Yuanxu owners across Profiles, Runtime, Compiler, Kernel, Scenarios, Proofs.Quint
-      (check (>= (length published) 22) => #t)
+      ;; All 27 local Yuanxu owners across Profiles, Runtime, Compiler, Kernel, Models, Scenarios, Proofs.Quint
+      (check (>= (length published) 27) => #t)
       ;; Zero stray *-test.ss files directly under t/
       (check (filter (lambda (name) (string-suffix? "-test.ss" name))
                      (directory-files tests-root))
@@ -44,13 +44,18 @@
           tao3k/kontinuum/kernel/tile-pipeline/interface
           tao3k/kontinuum/kernel/ring-buffer/interface
           tao3k/kontinuum/kernel/substrate/interface
+          tao3k/kontinuum/models/spec/interface
+          tao3k/kontinuum/models/qwen2/interface
+          tao3k/kontinuum/models/qwen3/interface
+          tao3k/kontinuum/models/llama/interface
           tao3k/kontinuum/scenarios/mvp-phase0/interface
           tao3k/kontinuum/dev/proofs/quint/continuation-kv-lifecycle/interface
           tao3k/kontinuum/dev/proofs/quint/tile-task-effect-safety/interface
           tao3k/kontinuum/dev/proofs/quint/transactional-plan-rollback/interface
           tao3k/kontinuum/dev/proofs/quint/async-metal-pipeline/interface
           tao3k/kontinuum/dev/proofs/quint/engine-plugin-dispatch/interface
-          tao3k/kontinuum/dev/proofs/quint/c4-graph-kv-cache/interface))
+          tao3k/kontinuum/dev/proofs/quint/c4-graph-kv-cache/interface
+          tao3k/kontinuum/dev/proofs/quint/smp-speculative-cow-pipeline/interface))
       (def selected (.call qualification .select owners))
-      (check (= (length (.get selected spec)) 22) => #t)
+      (check (= (length (.get selected spec)) 27) => #t)
       ((.get selected admit-current)))))

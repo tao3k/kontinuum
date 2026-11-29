@@ -64,6 +64,10 @@ uint32_t kont_bpe_decode_utf8_cp(const char *s, size_t len, size_t *consumed);
 int32_t  kont_bpe_vocab_ht_get(const kont_tokenizer_t *t, const char *key, uint32_t key_len);
 int      kont_bpe_merge_ht_get(const kont_tokenizer_t *t, uint32_t a, uint32_t b,
                                uint32_t *rank_out, uint32_t *merged_out);
+kont_tokenizer_t *kont_bpe_alloc_empty(void);
+void     kont_bpe_register_token(kont_tokenizer_t *t, uint32_t id, const char *tok_str, size_t len);
+void     kont_bpe_register_merge(kont_tokenizer_t *t, const char *a, size_t alen,
+                                 const char *b, size_t blen, uint32_t rank);
 
 int32_t  kont_hf_bpe_encode_into(const kont_tokenizer_t *t, const char *text, size_t text_len,
                                  int32_t *out_ids, int32_t max_ids);

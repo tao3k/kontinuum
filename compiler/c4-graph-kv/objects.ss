@@ -23,7 +23,8 @@
 ;;;   6. Fully orthogonal to ADR-0006 model/format/quantization/backend plugins.
 
 (import :gerbil/runtime/c3
-        "types.ss")
+        "types.ss"
+        "relations.ss")
 
 ;; Deterministic stable merge-sort (portable across all Gerbil v0.19 builds).
 (def (stable-sort xs less?)
@@ -48,10 +49,13 @@
         c4-graph-compile-view
         c4-graph-invalidated-nodes
         c4-graph-pic-eligible-nodes
+        c4-graph-analyze-relations
         c4-graph-plan-transition
         c4-graph-epoch-rebase!
         c4-sexpr->canonical-string
         c4-render-node-wire
+        c4-view-stratum-prefixes
+        c4-optimal-rebase-threshold
         c4-graph-view-stats)
 
 ;; ============================================================================
@@ -418,66 +422,33 @@
     (resolve root-id)))
 
 ;; ============================================================================
-;; 4. Transitive Dependency Invalidation (`LeanPoo` CertifiedInvalidation)
-;;    & Tier-2 PIC Causal-Independence Gate
+;; 4. Transitive Dependency Invalidation (`LeanPoo` CertifiedInvalidation),
+;;    Tier-2 PIC Causal-Independence Gate & Multi-Branch / Multi-Session
+;;    Relational Graph Analysis — Powered Directly by Gerbil-Ascent Datalog!
 ;; ============================================================================
+
+(def (c4-graph-analyze-relations (g : c4-ctx-graph)
+                                 (mutated-ids : :list)
+                                 (view-bindings : :list)
+                                 (session-spines : :list))
+  => c4-relational-report
+  (c4-ascent-analyze-graph g mutated-ids view-bindings session-spines))
 
 ;; Transitive closure of all nodes in `g` that are in `changed-ids` or causally
 ;; depend (directly or transitively) on any node in `changed-ids` (via `deps` or `supersedes`).
+;; Executed declaratively via Gerbil-Ascent Datalog (`invalidated` IDB relation).
 (def (c4-graph-invalidated-nodes (g : c4-ctx-graph) (changed-ids : :list))
   => :list
-  (using (gr g :- c4-ctx-graph)
-    (let ((dirty (make-hash-table)))
-      (for-each (lambda (cid) (hash-put! dirty cid #t)) changed-ids)
-      (let fixpoint ()
-        (let ((added? #f))
-          (hash-for-each
-            (lambda (nid nd)
-              (unless (hash-get dirty nid)
-                (using (n nd :- c4-ctx-node)
-                  (let ((dep-hit?
-                         (or (and n.supersedes (hash-get dirty n.supersedes))
-                             (let loop ((ds n.deps))
-                               (cond
-                                ((null? ds) #f)
-                                ((hash-get dirty (car ds)) #t)
-                                (else (loop (cdr ds))))))))
-                    (when dep-hit?
-                      (hash-put! dirty nid #t)
-                      (set! added? #t))))))
-            gr.nodes)
-          (when added? (fixpoint))))
-      (let ((res '()))
-        (hash-for-each (lambda (k _v) (set! res (cons k res))) dirty)
-        (stable-sort res (lambda (a b) (string<? (id->canonical-str a) (id->canonical-str b))))))))
+  (c4-relational-report-invalidated-nodes
+    (c4-ascent-analyze-graph g changed-ids '() '())))
 
 ;; Statically determine which nodes are provably causally independent leaves
-;; eligible for Tier-2 Position-Independent KV Caching (`assurance.pic-recomposed`):
-;;   - NOT on the `suffix: #t` spine (`stratum >= 3`, `suffix? = #f`)
-;;   - Empty `deps` list and `supersedes = #f`
-;;   - No other node in `g` lists this node in its `deps` or `supersedes`
+;; eligible for Tier-2 Position-Independent KV Caching (`assurance.pic-recomposed`).
+;; Executed declaratively via Gerbil-Ascent stratified negation (`pic_eligible` IDB relation).
 (def (c4-graph-pic-eligible-nodes (g : c4-ctx-graph))
   => :list
-  (using (gr g :- c4-ctx-graph)
-    (let ((depended-on (make-hash-table)))
-      (hash-for-each
-        (lambda (_nid nd)
-          (using (n nd :- c4-ctx-node)
-            (for-each (lambda (d) (hash-put! depended-on d #t)) n.deps)
-            (when n.supersedes (hash-put! depended-on n.supersedes #t))))
-        gr.nodes)
-      (let ((eligible '()))
-        (hash-for-each
-          (lambda (nid nd)
-            (using (n nd :- c4-ctx-node)
-              (when (and (not n.suffix?)
-                         (fx>= n.stratum 3)
-                         (null? n.deps)
-                         (not n.supersedes)
-                         (not (hash-get depended-on nid)))
-                (set! eligible (cons nid eligible)))))
-          gr.nodes)
-        (stable-sort eligible (lambda (a b) (string<? (id->canonical-str a) (id->canonical-str b))))))))
+  (c4-relational-report-pic-eligible-nodes
+    (c4-ascent-analyze-graph g '() '() '())))
 
 ;; ============================================================================
 ;; 5. View Compilation, Transition Diff Planning & Lossless Epoch Rebase
@@ -649,6 +620,50 @@
           (set! gr.nodes rewritten)
           (set! gr.rebase-count (fx+ gr.rebase-count 1))))
       (c4-graph-compile-view g root-id))))
+
+;; Compute hierarchical cumulative content-addressed stratum prefixes for multi-level
+;; COW prefix-tree sharing across Sub-Agent swarms (ADR-0008 Model 1 & Lean Thms 24-25).
+;; Emits one `c4-stratum-prefix` at each maximal monotone stratum boundary (0, 1, 2, ...).
+(def (c4-view-stratum-prefixes (v : c4-compiled-view))
+  => :list
+  (using (cv v :- c4-compiled-view)
+    (let ((segs cv.segments)
+          (full cv.full-text))
+      (let loop ((xs segs) (cnt 0) (cur-stratum -1) (acc '()))
+        (if (null? xs)
+          (reverse acc)
+          (let* ((seg (car xs))
+                 (s (c4-rendered-segment-stratum seg))
+                 (end-char (fx+ (c4-rendered-segment-char-offset seg)
+                                (c4-rendered-segment-char-len seg)))
+                 (next-cnt (fx+ cnt 1))
+                 (next-xs (cdr xs))
+                 (boundary? (or (null? next-xs)
+                                (not (fx= (c4-rendered-segment-stratum (car next-xs)) s)))))
+            (if (and boundary? (fx>= s cur-stratum))
+              (let ((ph (fnv1a-64-string (substring full 0 end-char))))
+                (loop next-xs next-cnt s
+                      (cons (c4-stratum-prefix s next-cnt end-char ph) acc)))
+              (loop next-xs next-cnt (fxmax cur-stratum s) acc))))))))
+
+;; Closed-form optimal Lossless Epoch-Rebase dead-override trigger ratio (ADR-0008 Model 2):
+;;   T* = sqrt(2 * c_p * L_live / (c_a * delta))
+;;   r_dead* = (T* * delta) / (L_live + T* * delta), clamped to [0.05, 0.80].
+(def (c4-optimal-rebase-threshold (prefill-ms-per-tok : :real)
+                                  (attn-ms-per-tok : :real)
+                                  (live-toks : :fixnum)
+                                  (delta-toks : :fixnum))
+  => :flonum
+  (let ((cp (exact->inexact prefill-ms-per-tok))
+        (ca (exact->inexact attn-ms-per-tok))
+        (lv (exact->inexact (fxmax 1 live-toks)))
+        (dl (exact->inexact (fxmax 1 delta-toks))))
+    (if (or (<= cp 0.0) (<= ca 0.0))
+      0.20
+      (let* ((t-star (sqrt (/ (* 2.0 cp lv) (* ca dl))))
+             (num (* t-star dl))
+             (ratio (/ num (+ lv num))))
+        (max 0.05 (min 0.80 ratio))))))
 
 (def (c4-graph-view-stats (v : c4-compiled-view))
   (using (cv v :- c4-compiled-view)

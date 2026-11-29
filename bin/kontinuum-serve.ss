@@ -2,28 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Kontinuum True-SMP OpenAI-Compatible HTTP/1.1 + SSE Inference Server
-;;; built on Gerbil v0.19 `:std/net/http/server`, `:std/encoding/json`, and
-;;; compiler-integrated typed structs/contracts (ADR-0005), featuring Step-Level
-;;; Continuous Batching, 0-ULP Chunked Causal Prefill, Prefix-Extending Radix-TTL
-;;; COW Sessions, Immediate Client-Disconnect Cancellation, Per-Request Timeouts,
-;;; and In-Engine SRFI-226 Verified Tool-Plan Clause Rollback & Contextual 152k
-;;; GPU Bitset Repair.
-;;;
-;;; Endpoints:
-;;;   GET    /health               — Readiness, Metal GPU info, batch/context limits
-;;;   GET    /v1/models            — Standard OpenAI model listing
-;;;   GET    /metrics              — Live/peak COW KV slabs, copy bytes, RSS, repairs, counters
-;;;   POST   /v1/chat/completions  — OpenAI Chat Completions (JSON & SSE `stream: true`)
-;;;                                  + optional `"ban_substr"`, `"session_id"`, `"tool_ttl_ms"`, `"timeout_ms"`, `"plan_contract"`
-;;;   POST   /v1/completions       — OpenAI Completions (JSON & SSE)
-;;;   POST   /v1/plan/generate     — Verified Tool-Plan Generation with Transactional SSE & SRFI-226 Rollback
-;;;   GET    /v1/facts             — Inspect live resident POO-indexed fact store & active dependents
-;;;   POST   /v1/facts/update      — Mid-flight fact mutation & selective invalidation of dependent branches
-;;;   DELETE /v1/facts             — Administrative reset of test facts (optional `?clear_writes=1`)
-;;;   GET    /v1/writes            — List committed idempotent external tool-write receipts
-;;;   POST   /v1/writes/commit     — Commit an idempotent external tool-write receipt (monotonic across rollback)
-;;;   DELETE /v1/sessions          — Release all pinned Radix-TTL session COW handles cleanly
+;;; Kontinuum True-SMP OpenAI HTTP/1.1 + SSE + C4 Graph-KV Inference Server
+;;; (ADR-0005..0008): continuous batching, 0-ULP chunked prefill, hierarchical
+;;; C4 Prefix-Tree COW sharing, Graph-Guided 0-ULP speculative COW verify,
+;;; P4 Vyukov SMP post-step pipeline, and SRFI-226 verified plan rollback.
 
 (import :std/control
         :std/sync/atomic
@@ -35,7 +17,8 @@
         :kontinuum-serve/fact-store
         :kontinuum-serve/plan-repair
         :kontinuum-serve/graph-kv-serve
-        :kontinuum-serve/serve-types)
+        :kontinuum-serve/serve-types
+        :kontinuum-serve/spec-pipeline)
 (export main)
 
 (def %eff-serve-rollback (make-effect 'kont-serve-rollback))
@@ -103,73 +86,18 @@
          (else
           (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))))
         (atomic-fxbox-fetch-add! s.toks-generated n-gen (memory-order relaxed))
-        (req-push-event! r
-          (cons 'done
-                `((reason . ,reason)
-                  (text . ,text)
-                  (plen . ,r.plen)
-                  (n-gen . ,n-gen)
-                  (ttl-hit? . ,r.ttl-hit?)
-                  (ttl-cached . ,r.ttl-cached)
-                  (receipt-obj . ,receipt-obj))))))))
-
-(def (sweep-expired-sessions! (st : server-state) (force-all? : :boolean))
-  => :void
-  (using (s st :- server-state)
-    (let ((now (now-ms))
-          (tbl s.session-seqs)
-          (to-del '()))
-      (hash-for-each
-        (lambda (sid (entry :- pinned-session))
-          (when (or force-all? (>= now entry.expire-ms))
-            (set! to-del (cons (cons sid entry.seq) to-del))))
-        tbl)
-      (for-each
-        (lambda (pair)
-          (c-kont-seq-release-all (cdr pair))
-          (hash-remove! tbl (car pair)))
-        to-del)
-      (c-kont-radix-evict-lru s.radix (if force-all? (+ now 86400000) now) 256)
-      (void))))
-
-(def (admit-req! (st : server-state) (req : gen-req))
-  => :void
-  (using ((s st :- server-state)
-          (r req :- gen-req))
-    (let* ((V (c-kont-model-vocab-size s.model))
-           (max-blks (fx+ (fxquotient (fx+ s.max-seq-len s.tokens-per-block -1)
-                                      s.tokens-per-block)
-                          2))
-           (now (now-ms))
-           (reused (and r.session-id (hash-get s.session-seqs r.session-id))))
-      (when (and r.ban-substr (fx> (string-length r.ban-substr) 0))
-        (let ((bs (c-kont-bitset-create V)))
-          (c-kont-bitset-set-all bs)
-          (c-kont-tok-filter-bitset-ban-substr s.tok bs r.ban-substr)
-          (set! r.bitset bs)
-          (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
-      (let ((lcp
-             (if (and reused
-                      (using (ps reused :- pinned-session)
-                        (and (< now ps.expire-ms)
-                             (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))
-               (using (ps reused :- pinned-session)
-                 (shared-prefix-len ps.pvec r.pvec))
-               0)))
-        (if (fx> lcp 0)
-          (using (ps reused :- pinned-session)
-            (let* ((start-pos (if (fx= lcp r.plen) (fxmax 0 (fx- lcp 1)) lcp))
-                   (tpb s.tokens-per-block)
-                   (keep-blks (fxquotient (fx+ start-pos (fx- tpb 1)) tpb)))
-              (set! r.ttl-hit? #t)
-              (set! r.ttl-cached start-pos)
-              (set! r.seq (c-kont-seq-fork-prefix ps.seq keep-blks))
-              (set! r.prefill-pos start-pos)
-              (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))))
-          (begin
-            (set! r.seq (c-kont-seq-create s.arena max-blks))
-            (set! r.prefill-pos 0)))
-        (bind-contract-watch-facts! s r)))))
+        (smp-post-emit-done! s r
+          `((reason . ,reason)
+            (text . ,text)
+            (plen . ,r.plen)
+            (n-gen . ,n-gen)
+            (ttl-hit? . ,r.ttl-hit?)
+            (ttl-cached . ,r.ttl-cached)
+            (global-spine-hit? . ,r.global-spine-hit?)
+            (spec-drafted . ,r.spec-drafted)
+            (spec-accepted . ,r.spec-accepted)
+            (spec-passes . ,r.spec-passes)
+            (receipt-obj . ,receipt-obj)))))))
 
 (def (maybe-pin-radix-ttl! (st : server-state) (req : gen-req))
   => :void
@@ -190,6 +118,7 @@
                                             r.pvec
                                             r.phash
                                             (+ now r.tool-ttl-ms)))
+            (pin-global-spine! s r now)
             (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))))))
 
 (def (save-clause-checkpoint! (req : gen-req) (pos : :fixnum) (tok-id : :fixnum))
@@ -454,18 +383,37 @@
                                (set! dec-ticket ticket)
                                (set! dec-submit-failed? #t))))))))))
 
-            ;; Step 4a: Overlap Slot 1 decode wave for all disjoint ready requests while Slot 0 runs
-            (let ((ready (let lp ((xs active :- :list) (acc '() :- :list))
-                           => :list
-                           (if (null? xs) (reverse acc)
-                             (let ((r (car xs)))
-                               (using (rr r :- gen-req)
-                                 (lp (cdr xs)
-                                     (if (and (not (eq? r pf-req))
-                                              (fx>= rr.prefill-pos (fx- rr.plen 1)))
-                                       (cons r acc)
-                                       acc))))))))
-              (stage-decode! ready))
+            ;; Step 4a: Overlap Slot 1 decode wave; route Graph-Guided COW speculative requests
+            ;; directly through 0-ULP single-pass multi-token verification when no prefill overlaps.
+            (let* ((ready (let lp ((xs active :- :list) (acc '() :- :list))
+                            => :list
+                            (if (null? xs) (reverse acc)
+                              (let ((r (car xs)))
+                                (using (rr r :- gen-req)
+                                  (lp (cdr xs)
+                                      (if (and (not (eq? r pf-req))
+                                               (fx>= rr.prefill-pos (fx- rr.plen 1)))
+                                        (cons r acc)
+                                        acc)))))))
+                   (spec-cands (if (not pf-ticket)
+                                 (filter (lambda ((r :- gen-req))
+                                           (and (fx> r.speculative-k 0)
+                                                (fx>= r.prefill-pos r.plen)
+                                                (not r.contract)
+                                                (not r.bitset)))
+                                         ready)
+                                 '()))
+                   (norm-cands (if (null? spec-cands)
+                                 ready
+                                 (filter (lambda (r) (not (memq r spec-cands))) ready))))
+              (for-each
+                (lambda ((r :- gen-req))
+                  (let ((st-sym (run-speculative-decode-step! s r eos)))
+                    (when (not (eq? st-sym 'continue))
+                      (set! active (remove-eq r active))
+                      (finish-req! s r st-sym))))
+                spec-cands)
+              (stage-decode! norm-cands))
 
             ;; Step 3b: Retire Prefill Slot 0 FIRST (strict FIFO epoch order)
             (when pf-ticket
@@ -541,13 +489,14 @@
                             (set! r.last-tok nt)
                             (set! r.decode-step (fx+ r.decode-step 1))
                             (let ((hit-len? (fx>= r.decode-step r.max-tokens))
-                                  (piece (and (or r.stream? contract)
+                                  (piece (and contract
                                               (c-kont-tok-decode-piece s.tok nt))))
-                              (when (and r.stream? piece)
+                              (when r.stream?
                                 (if contract
                                   ;; Transactional SSE: buffer tentative piece until commit boundary!
-                                  (set! r.sse-buf (cons piece r.sse-buf))
-                                  (req-push-event! r (cons 'token piece))))
+                                  (when piece (set! r.sse-buf (cons piece r.sse-buf)))
+                                  ;; P4 True-SMP Zero-Bubble offload: decode & dispatch on worker core!
+                                  (smp-post-emit-token! s r nt)))
                               ;; Dynamic live fact dependency binding as quote IDs emerge mid-clause
                               (when (and contract piece (plan-contract-use-live-facts? contract)
                                          (or (string-contains? piece "\"")
@@ -612,20 +561,29 @@
                         (tool-ttl-ms :? :fixnum)
                         (timeout-ms :? :real)
                         (contract :? plan-contract)
-                        (c4-receipt :~ gkv-receipt-opt?))
+                        (c4-receipt :~ gkv-receipt-opt?)
+                        (spec-k : :fixnum))
   => :void
   (using (s st :- server-state)
     ;; Lock-free stateless BPE encoding runs concurrently across all SMP HTTP threads.
     (let* ((pvec (encode-to-vector s.tok prompt-str))
            (plen (fxmax 1 (vector-length pvec)))
            (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id s.tok))))
+           (s-hash (if (and c4-receipt (integer? (json-get c4-receipt "spine_hash")))
+                     (json-get c4-receipt "spine_hash") 0))
+           (s-clen (if (and c4-receipt (fixnum? (json-get c4-receipt "spine_char_len")))
+                     (json-get c4-receipt "spine_char_len") 0))
+           (s-tlen (if (and (> s-hash 0) (fx> s-clen 0) (fx<= s-clen (string-length prompt-str)))
+                     (vector-length (encode-to-vector s.tok (substring prompt-str 0 s-clen)))
+                     0))
+           (p-entries (extract-stratum-prefix-entries s.tok prompt-str c4-receipt))
            (dl (and timeout-ms (> timeout-ms 0)
                     (+ (now-ms) (inexact->exact (floor timeout-ms)))))
            (req (make-gen-req
                   req-id pvec-safe plen (hash-bytes-fnv1a pvec-safe)
                   (fxmax 1 max-toks) ban-substr session-id tool-ttl-ms dl stream? contract
                   (make-atomic-fxbox 0)
-                  #f #f #f '() 0 0 0 '() #f 0
+                  #f #f #f '() 0 0 0 '() #f 0 s-hash s-tlen p-entries #f (fxmax 0 spec-k) 0 0 0
                   #f 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
                   '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
                   (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f)))
@@ -669,16 +627,28 @@
                      (n-gen (cdr (assq 'n-gen info)))
                      (ttl-hit? (cdr (assq 'ttl-hit? info)))
                      (ttl-cached (cdr (assq 'ttl-cached info)))
+                     (global-spine-hit? (cdr (assq 'global-spine-hit? info)))
+                     (spec-drafted (cdr (assq 'spec-drafted info)))
+                     (spec-accepted (cdr (assq 'spec-accepted info)))
+                     (spec-passes (cdr (assq 'spec-passes info)))
                      (receipt-obj (cdr (assq 'receipt-obj info)))
                      (kont-meta
                       (let ((ht (hash ("radix_ttl_hit" ttl-hit?)
                                       ("radix_ttl_cached_tokens" ttl-cached)
+                                      ("global_spine_hit" global-spine-hit?)
                                       ("batch_invariant_0ulp" #t))))
+                        (when (fx> spec-k 0)
+                          (hash-put! ht "speculative"
+                                     (hash ("k" spec-k)
+                                           ("drafted_tokens" spec-drafted)
+                                           ("accepted_tokens" spec-accepted)
+                                           ("verify_passes" spec-passes))))
                         (when receipt-obj
                           (hash-put! ht "plan_verification" receipt-obj))
                         (when c4-receipt
                           (hash-put! c4-receipt "prompt_tokens" plen)
                           (hash-put! c4-receipt "prefix_hit_tokens" ttl-cached)
+                          (hash-put! c4-receipt "global_spine_hit" global-spine-hit?)
                           (hash-put! c4-receipt "prefill_tokens_computed" (fxmax 1 (fx- plen ttl-cached)))
                           (hash-put! c4-receipt "prefill_tokens_saved" ttl-cached)
                           (hash-put! ht "c4_graph_kv" c4-receipt))
@@ -699,6 +669,8 @@
               ("backend" (c-kont-engine-backend-name s.engine))
               ("device" (c-kont-engine-device-name s.engine))
               ("dtype" (c-kont-dtype-name (c-kont-model-weight-dtype s.model)))
+              ("arch" (c-kont-model-arch-name s.model))
+              ("has_qk_norm" (= (c-kont-model-has-qk-norm s.model) 1))
               ("model" s.model-name)
               ("continuous_batching" #t)
               ("max_batch" s.max-batch)
@@ -733,6 +705,12 @@
               ("cow_copy_bytes" (c-kont-arena-cow-copy-bytes s.arena))
               ("radix_ttl_hits" (atomic-fxbox-ref s.ttl-hits (memory-order acquire)))
               ("radix_ttl_pins" (atomic-fxbox-ref s.ttl-pins (memory-order acquire)))
+              ("global_spine_hits" (atomic-fxbox-ref s.global-spine-hits (memory-order acquire)))
+              ("active_shared_spines" (hash-length s.spine-seqs))
+              ("speculative_drafted_tokens" (atomic-fxbox-ref s.spec-drafted-t (memory-order acquire)))
+              ("speculative_accepted_tokens" (atomic-fxbox-ref s.spec-accepted-t (memory-order acquire)))
+              ("speculative_verify_passes" (atomic-fxbox-ref s.spec-passes-t (memory-order acquire)))
+              ("smp_post_pipeline" #t)
               ("semantic_bitset_guards" (atomic-fxbox-ref s.bitset-guards (memory-order acquire)))
               ("plan_repairs" (atomic-fxbox-ref s.plan-repairs (memory-order acquire)))
               ("sse_discarded_tokens" (atomic-fxbox-ref s.sse-discarded-t (memory-order acquire)))
@@ -835,6 +813,8 @@
                (to-raw (json-get obj "timeout_ms"))
                (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
                (contract (parse-plan-contract (json-get obj "plan_contract")))
+               (sk-raw (json-get obj "speculative_k"))
+               (spec-k (if (and (real? sk-raw) (> sk-raw 0)) (fxmin 6 (inexact->exact (floor sk-raw))) 0))
                (custom-rid (json-get obj "request_id"))
                (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
                (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
@@ -849,7 +829,7 @@
               (let-values (((prompt-str c4-receipt) (graph-kv-compile-request! s.graph-kv obj)))
                 (let ((sid (json-get c4-receipt "session_id")))
                   (submit-and-serve! s resp #f req-id prompt-str max-toks stream?
-                                     ban-substr sid tool-ttl-ms timeout-ms contract c4-receipt))))))
+                                     ban-substr sid tool-ttl-ms timeout-ms contract c4-receipt spec-k))))))
         (write-json-response! resp Method-Not-Allowed (hash ("error" "use POST /v1/graph/execute")))))
 
     (def (handle-generate (is-chat? : :boolean))
@@ -877,13 +857,15 @@
                (to-raw (json-get obj "timeout_ms"))
                (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
                (contract (parse-plan-contract (json-get obj "plan_contract")))
+               (sk-raw (json-get obj "speculative_k"))
+               (spec-k (if (and (real? sk-raw) (> sk-raw 0)) (fxmin 6 (inexact->exact (floor sk-raw))) 0))
                (custom-rid (json-get obj "request_id"))
                (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
                (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
                          custom-rid
                          (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
           (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
-                             ban-substr session-id tool-ttl-ms timeout-ms contract #f))))
+                             ban-substr session-id tool-ttl-ms timeout-ms contract #f spec-k))))
 
     (new-static-mux
       path: "/health" (new-closure-handler handle-health)
@@ -912,7 +894,10 @@
          (arena-blocks (env-int "KONTINUUM_ARENA_BLOCKS" 1024))
          (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 64))
          (gpu-batch (fxmax max-batch prefill-chunk))
-         (tok-path (string-append model-dir "/tokenizer.json"))
+         (tok-path (or (getenv "KONTINUUM_TOKENIZER_PATH" #f)
+                       (if (= (c-kont-format-probe model-dir) 2)
+                         model-dir
+                         (string-append model-dir "/tokenizer.json"))))
          (model-name (detect-model-name model-dir)))
     (unless (= (c-kont-backend-available backend-req) 1)
       (error "Requested inference backend unavailable" backend-req))
@@ -934,15 +919,19 @@
            (st (make-server-state
                  model-name model tok digit-tbl arena engine bctx bctx-pf radix
                  max-batch max-seq-len arena-blocks tpb prefill-chunk
-                 (make-hash-table)
+                 (make-hash-table) (make-hash-table)
                  (make-live-fact-store)
                  (create-graph-kv-store)
+                 #f
                  (make-mutex 'kont-q) (make-condition-variable 'kont-q) '()
                  (make-atomic-fxbox 0) (make-atomic-fxbox 1)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0)))
+           (_ (start-smp-post-worker! st))
            (httpd (new-http-server
                     (ServerConfig
                       mux: (make-http-router st)

@@ -23,9 +23,12 @@
           c4-graph-compile-view: impl.c4-graph-compile-view
           c4-graph-invalidated-nodes: impl.c4-graph-invalidated-nodes
           c4-graph-pic-eligible-nodes: impl.c4-graph-pic-eligible-nodes
+          c4-graph-analyze-relations: impl.c4-graph-analyze-relations
           c4-graph-plan-transition: impl.c4-graph-plan-transition
           c4-graph-epoch-rebase!: impl.c4-graph-epoch-rebase!
           c4-sexpr->canonical-string: impl.c4-sexpr->canonical-string
           c4-render-node-wire: impl.c4-render-node-wire
+          c4-view-stratum-prefixes: impl.c4-view-stratum-prefixes
+          c4-optimal-rebase-threshold: impl.c4-optimal-rebase-threshold
           c4-graph-view-stats: impl.c4-graph-view-stats))
   features: (.o))

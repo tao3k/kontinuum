@@ -259,23 +259,9 @@ static const kont_tok_ops_t g_hf_bpe_ops = {
     .destroy                = hf_bpe_destroy
 };
 
-kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
-    if (!tokenizer_json_path) return NULL;
-    FILE *fp = fopen(tokenizer_json_path, "rb");
-    if (!fp) return NULL;
-    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
-    long fsz = ftell(fp);
-    if (fsz <= 0) { fclose(fp); return NULL; }
-    rewind(fp);
-    char *buf = (char *)malloc((size_t)fsz + 1u);
-    if (!buf) { fclose(fp); return NULL; }
-    if (fread(buf, 1, (size_t)fsz, fp) != (size_t)fsz) { free(buf); fclose(fp); return NULL; }
-    fclose(fp);
-    buf[fsz] = '\0';
-    const char *end = buf + (size_t)fsz;
-
+kont_tokenizer_t *kont_bpe_alloc_empty(void) {
     kont_tokenizer_t *t = (kont_tokenizer_t *)calloc(1, sizeof(kont_tokenizer_t));
-    if (!t) { free(buf); return NULL; }
+    if (!t) return NULL;
     t->ops = &g_hf_bpe_ops;
     init_byte_level_tables(t);
     t->eos_id = 151645;
@@ -289,14 +275,65 @@ kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
     t->merge_ht_mask = (1u << 19) - 1u;
     t->merge_ht = (tok_merge_slot_t *)malloc(((size_t)t->merge_ht_mask + 1u) * sizeof(tok_merge_slot_t));
     t->specials = (tok_special_t *)calloc(256, sizeof(tok_special_t));
-
     if (!t->str_arena || !t->id_to_utf8 || !t->id_to_utf8_len ||
         !t->vocab_ht || !t->merge_ht || !t->specials) {
-        free(buf);
         hf_bpe_destroy(t);
         return NULL;
     }
     for (uint32_t i = 0; i <= t->merge_ht_mask; ++i) t->merge_ht[i].rank = TOK_HASH_EMPTY;
+    return t;
+}
+
+void kont_bpe_register_token(kont_tokenizer_t *t, uint32_t id, const char *tok_str, size_t len) {
+    if (!t || !tok_str || id >= t->vocab_cap) return;
+    char raw[4096];
+    char *bl_key = arena_strdup_n(t, tok_str, len);
+    size_t rlen = decode_byte_level_str(t, tok_str, len, raw, sizeof(raw));
+    char *utf8_val = arena_strdup_n(t, raw, rlen);
+    if (bl_key && utf8_val) {
+        vocab_ht_put(t, bl_key, (uint32_t)len, id);
+        t->id_to_utf8[id] = utf8_val;
+        t->id_to_utf8_len[id] = (uint32_t)rlen;
+    }
+}
+
+void kont_bpe_register_merge(kont_tokenizer_t *t, const char *a, size_t alen,
+                             const char *b, size_t blen, uint32_t rank) {
+    char joined[4096];
+    if (!t || !a || !b || alen + blen >= sizeof(joined)) return;
+    int32_t id_a = kont_bpe_vocab_ht_get(t, a, (uint32_t)alen);
+    int32_t id_b = kont_bpe_vocab_ht_get(t, b, (uint32_t)blen);
+    if (id_a >= 0 && id_b >= 0) {
+        memcpy(joined, a, alen);
+        memcpy(joined + alen, b, blen);
+        int32_t id_m = kont_bpe_vocab_ht_get(t, joined, (uint32_t)(alen + blen));
+        if (id_m >= 0) merge_ht_put(t, (uint32_t)id_a, (uint32_t)id_b, rank, (uint32_t)id_m);
+    }
+}
+
+kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
+    if (!tokenizer_json_path) return NULL;
+    /* Auto-detect embedded GGUF vocabulary when pointed at a `.gguf` container. */
+    FILE *fp = fopen(tokenizer_json_path, "rb");
+    if (!fp) return NULL;
+    uint32_t probe_magic = 0;
+    if (fread(&probe_magic, 4u, 1u, fp) == 1u && probe_magic == 0x46554747u) {
+        fclose(fp);
+        return kont_tok_load_gguf(tokenizer_json_path);
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return NULL; }
+    long fsz = ftell(fp);
+    if (fsz <= 0) { fclose(fp); return NULL; }
+    rewind(fp);
+    char *buf = (char *)malloc((size_t)fsz + 1u);
+    if (!buf) { fclose(fp); return NULL; }
+    if (fread(buf, 1, (size_t)fsz, fp) != (size_t)fsz) { free(buf); fclose(fp); return NULL; }
+    fclose(fp);
+    buf[fsz] = '\0';
+    const char *end = buf + (size_t)fsz;
+
+    kont_tokenizer_t *t = kont_bpe_alloc_empty();
+    if (!t) { free(buf); return NULL; }
 
     char tmp[4096], raw[4096];
     uint32_t max_id = 0;

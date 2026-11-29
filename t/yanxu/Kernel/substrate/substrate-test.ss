@@ -100,8 +100,14 @@
       (when (= (c-kont-backend-available "metal") 1)
         (check (c-kont-registry-lookup-name 1 3 1 0 1 0 64) => "mps_gemm_f16")
         (check (c-kont-registry-lookup-name 1 3 1 0 1 1 64) => "kont_msl_gemm_f16_0ulp_64x64_dirA")
-        ;; Uncertified BF16 kernel on Metal is rejected under require_0ulp=1
-        (check (c-kont-registry-lookup-name 1 3 3 0 1 1 1) => ""))
+        ;; Uncertified MXFP4 kernel on Metal is rejected under require_0ulp=1
+        (check (c-kont-registry-lookup-name 1 3 10 0 0 1 1) => "")
+        ;; Certified BF16/FP8_E4M3/Q8_0/Q4_K_M/Q6_K 0-ULP Metal kernels are admitted
+        (check (c-kont-registry-lookup-name 1 3 3 0 0 1 1) => "kont_msl_gemm_bf16_0ulp")
+        (check (c-kont-registry-lookup-name 1 3 4 0 0 1 1) => "kont_msl_gemm_fp8_e4m3_0ulp")
+        (check (c-kont-registry-lookup-name 1 3 6 0 0 1 1) => "kont_msl_gemm_q8_0_0ulp")
+        (check (c-kont-registry-lookup-name 1 3 7 0 0 1 1) => "kont_msl_gemm_q4_k_0ulp")
+        (check (c-kont-registry-lookup-name 1 3 8 0 0 1 1) => "kont_msl_gemm_q6_k_0ulp"))
 
       ;; Lean Theorem 16 & Quint `invNoPlanUseAfterDestroy` + `invBackendIsolation`:
       ;; Hot-swap active plan while ticket is in flight; foreign backend ticket strictly rejected.
@@ -268,4 +274,42 @@
         (c-kont-batch-ctx-destroy bc)
         (c-kont-engine-destroy eng)
         (c-kont-arena-destroy arena)
-        (c-kont-model-destroy m)))))
+        (c-kont-model-destroy m)))
+
+    (test-case "ADR-0006 Step B zero-copy GGUF v3 multi-quant roundtrip, 0-ULP CPU/Metal, and Qwen3 QK-RMSNorm parity"
+      (check (c-kont-format-parse "gguf") => 2)
+      (check (c-kont-format-name 2) => "gguf")
+      ;; Extended multi-quant 0-ULP GEMM parity on CPU and Metal
+      (for-each
+        (lambda (dt)
+          (check (c-kont-backend-verify-0ulp "cpu" 3 dt 256 8) => 1)
+          (when (= (c-kont-backend-available "metal") 1)
+            (check (c-kont-backend-verify-0ulp "metal" 3 dt 256 8) => 1)))
+        '(3 4 6 7 8))
+      ;; Zero-copy mmap GGUF v3 roundtrip (BF16, FP8_E4M3, Q8_0, Q4_K_M, Q6_K)
+      (for-each
+        (lambda (dt)
+          (check (c-kont-verify-gguf-roundtrip
+                   (string-append "/tmp/kont-stepb-rt-" (number->string dt) ".gguf")
+                   dt)
+                 => 1))
+        '(3 4 6 7 8))
+      ;; Qwen3 per-head QK-RMSNorm CPU == Metal exact argmax parity via GGUF BF16
+      (check (c-kont-verify-qwen3-qk-norm-parity "/tmp/kont-stepb-qwen3-qknorm.gguf") => 1))
+
+    (test-case "ADR-0006 Step C & ADR-0008: P3 Fused Gate+Up+SwiGLU 0-ULP equivalence & Speculative COW verify parity"
+      ;; Lean Theorem 27: Fused Gate+Up+SwiGLU == Unfused Gate+Up+SwiGLU (`memcmp == 0`)
+      (when (= (c-kont-backend-available "metal") 1)
+        (check (c-kont-registry-lookup-name 1 7 1 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_f16_0ulp")
+        (check (c-kont-registry-lookup-name 1 7 2 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_q4_0ulp")
+        (for-each
+          (lambda (b)
+            (check (c-kont-verify-fused-swiglu-0ulp 1 128 256 b) => 1)
+            (check (c-kont-verify-fused-swiglu-0ulp 2 128 256 b) => 1))
+          '(1 5 8 16 32)))
+      ;; Lean Theorems 18 & 26 + Quint Spec #7: Speculative COW verify matches serial B=1 bit-for-bit with 0 leaks!
+      (check (c-kont-verify-speculative-cow-parity "cpu" 0) => 1)
+      (when (= (c-kont-backend-available "metal") 1)
+        (check (c-kont-verify-speculative-cow-parity "metal" 0) => 1)
+        (check (c-kont-verify-speculative-cow-parity "metal" 1) => 1)
+        (check (c-kont-verify-speculative-cow-parity "metal" 2) => 1)))))
