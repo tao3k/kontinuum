@@ -23,6 +23,7 @@
         scheduler-update!
         scheduler-query-plan
         scheduler-query-invalidated
+        scheduler-query-wave-formation
         benchmark-ascent-incremental-ticks)
 
 (def +status-ready+ 0)
@@ -49,6 +50,11 @@
    ;; Live fact dependency & mid-flight invalidation relations (P0 Quint model):
    (relation branch_fact_dep (cid fact_id) '())
    (relation fact_invalidated (fact_id) '())
+   ;; Phase G queue-level DAG wait-dependency, lineage clustering, & SLA relations:
+   (relation cont_waits_on (cid dep_cid) '())
+   (relation cont_sla_slack (cid slack_ms) '())
+   (relation cont_overlap (cid high_flag) '())
+   (relation cont_lineage (cid spine_id) '())
 
    ;; Derived IDB scheduling decisions:
    (relation offload_block (cid block_id))
@@ -60,6 +66,14 @@
    (relation route_affine (cid node_id))
    (relation route_spillover (cid src_node dst_node))
    (relation invalidate_branch (cid fact_id))
+   ;; Phase G derived relational wave-formation decisions:
+   (relation invalidated_cont (cid))
+   (relation dep_blocked (cid))
+   (relation wave_admissible (cid))
+   (relation sla_urgent (cid))
+   (relation lineage_mate (cid1 cid2 spine_id))
+   (relation wave_lineage_member (cid spine_id))
+   (relation spec_eligible (cid))
 
    ;; Rule 1: Under HBM pressure, offload HBM blocks of suspended continuations
    ;; whose tool ETA is still >= 500 ms (checked Ascent `<`: 499 < eta).
@@ -127,11 +141,63 @@
      (branch_fact_dep ?c ?f)
      (fact_invalidated ?f))
 
+   (rule (invalidated_cont ?c)
+     (invalidate_branch ?c ?f))
+
+   ;; Rule 9: Transitive DAG dependency blocking (`cont_waits_on`).
+   ;; Any continuation waiting on an active/suspended (or transitively blocked)
+   ;; producer is excluded from the current execution wave.
+   (rule (dep_blocked ?c)
+     (cont_waits_on ?c ?d)
+     (cont_status ?d 0))
+
+   (rule (dep_blocked ?c)
+     (cont_waits_on ?c ?d)
+     (cont_status ?d 1))
+
+   (rule (dep_blocked ?c)
+     (cont_waits_on ?c ?d)
+     (dep_blocked ?d))
+
+   ;; Rule 10: Admissible wave members (ready, dependency-unblocked, fact-valid).
+   (rule (wave_admissible ?c)
+     (cont_status ?c 0)
+     (not (dep_blocked ?c))
+     (not (invalidated_cont ?c)))
+
+   ;; Rule 11: Tight-SLA urgency guard (Quint Spec #11 `invSlaGuardNoOverload`):
+   ;; requests with slack < 150 ms must not be delayed behind heavy speculative waves.
+   (rule (sla_urgent ?c)
+     (wave_admissible ?c)
+     (cont_sla_slack ?c ?s)
+     (where (< ?s 150)))
+
+   ;; Rule 12: Shared-spine lineage clustering for M1/M3 coalesced FlashGQA waves.
+   (rule (lineage_mate ?c1 ?c2 ?sp)
+     (wave_admissible ?c1)
+     (wave_admissible ?c2)
+     (cont_lineage ?c1 ?sp)
+     (cont_lineage ?c2 ?sp)
+     (where (< ?c1 ?c2)))
+
+   (rule (wave_lineage_member ?c ?sp)
+     (lineage_mate ?c ?other ?sp))
+
+   (rule (wave_lineage_member ?c ?sp)
+     (lineage_mate ?other ?c ?sp))
+
+   ;; Rule 13: Heterogeneous per-request speculative eligibility (Quint Spec #11):
+   ;; admissible, structurally overlapping, and not blocked by tight-SLA protection.
+   (rule (spec_eligible ?c)
+     (wave_admissible ?c)
+     (cont_overlap ?c 1)
+     (not (sla_urgent ?c)))
+
    (limits 1024 8192 32768)))
 
 (defstruct ascent-scheduler
-  ((session     : :t)
-   (last-result : :t))
+  ((session     : :object)
+   (last-result : :object))
   id: tao3k/kontinuum#ascent-scheduler
   transparent: #t
   final: #t)
@@ -176,6 +242,19 @@
                 (if (and (pair? row) (pair? (cdr row)) (= (cadr row) fact-id))
                   (cons (car row) acc)
                   acc))))))))
+
+;;; Query Phase G relational queue-level wave formation (admissibility, transitive
+;;; DAG blocking, shared-spine lineage clusters, SLA urgency, and heterogeneous
+;;; speculative eligibility).
+(def (scheduler-query-wave-formation (sched : ascent-scheduler))
+  => :list
+  (using (s sched :- ascent-scheduler)
+    (let ((res s.last-result))
+      `((admissible . ,(relational-program-query res 'wave_admissible))
+        (dep-blocked . ,(relational-program-query res 'dep_blocked))
+        (sla-urgent . ,(relational-program-query res 'sla_urgent))
+        (lineage-members . ,(relational-program-query res 'wave_lineage_member))
+        (spec-eligible . ,(relational-program-query res 'spec_eligible))))))
 
 ;;; Benchmark retained incremental Gerbil-Ascent session over N live cluster ticks.
 (def (benchmark-ascent-incremental-ticks (num-ticks : :fixnum := 40) (num-conts : :fixnum := 12))

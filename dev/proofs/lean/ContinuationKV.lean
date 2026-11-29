@@ -732,4 +732,70 @@ theorem q8_register_tiled_0ulp_and_spec_gain
       exact ih (t.foldl mma8 acc)
   exact ⟨hFold initAcc kTiles, Nat.mul_lt_mul_of_pos_left hGain (by omega)⟩
 
+/-- Theorem 39 (Phase G / ADR-0008): Joint Concurrency-Speculation Cost Dominance
+    AND Constructive Adversarial Counterexample to Tau-Only Policies —
+    (a) For a wave of `R ≥ 1` requests, coalesced speculation (`M3`, total wave time
+        `tM3 + cCtrl`, total expected tokens `tokM3`) strictly reduces wall time per
+        committed token relative to plain lineage batching (`M1`, wave time `tM1`,
+        `R * scale` expected tokens) iff `R * scale * (tM3 + cCtrl) < tokM3 * tM1`.
+    (b) Constructive Adversarial Refutation of Tau-Only Selectors: there exist
+        realistic parameters (`R = 12`, `scale = 10`, `tokM3 = 204` i.e. `tau = 1.70 > 1.0`,
+        `tM1 = 100`, `tM3 = 176`, `cCtrl = 0` matching M2 Pro 3B Q4_0 at `B=12 -> B=60`)
+        where `tokM3 > R * scale` (`tau > 1.0`) holds strictly, yet `M3` is STRICTLY
+        SLOWER per committed token than `M1` (`R * scale * (tM3 + cCtrl) > tokM3 * tM1`). -/
+theorem joint_cost_dominance_and_tau_only_counterexample
+    (R scale tokM3 tM1 tM3 cCtrl : Nat) :
+    ((R * scale * (tM3 + cCtrl) < tokM3 * tM1) ↔
+     (R * scale * tM3 + R * scale * cCtrl < tokM3 * tM1)) ∧
+    (∃ (r s tm tm1 tm3 cc : Nat),
+      r ≥ 1 ∧ tm > r * s ∧ tm * tm1 < r * s * (tm3 + cc)) := by
+  constructor
+  · rw [Nat.mul_add]
+  · refine ⟨12, 10, 204, 100, 176, 0, by omega, by omega, by omega⟩
+
+/-- Theorem 40 (Phase G / ADR-0008): Heterogeneous Per-Request Speculative Wave
+    0-ULP Equivalence & Verification-Row Reduction —
+    Assigning heterogeneous per-request speculative windows `w_r ≤ wMax` inside ONE
+    coalesced wave (e.g., `w_r = 4` for high-overlap JSON agents and `w_r = 0` for
+    free-text prose agents sharing the same GPU batch):
+      (a) Produces exact token-by-token 0-ULP parity with independent serial `B = 1`
+          decoding across every request in the heterogeneous wave, and
+      (b) Guarantees total verification batch rows `∑ (1 + w_r) ≤ R * (1 + wMax)`
+          (strictly saving `wMax - w_r` wasted verification rows for every low-overlap
+          continuation kept below `wMax`). -/
+theorem heterogeneous_wave_0ulp_and_row_reduction {Tok : Type} [DecidableEq Tok]
+    (oracle : List Tok → Tok)
+    (reqs : List (List Tok × List Tok))
+    (wMax : Nat)
+    (hBound : ∀ rd ∈ reqs, rd.2.length ≤ wMax) :
+    (reqs.map (fun rd => (specVerify oracle rd.1 rd.2).1) =
+     reqs.map (fun rd => arDecode oracle (specVerify oracle rd.1 rd.2).2 rd.1)) ∧
+    ((reqs.map (fun rd => 1 + rd.2.length)).sum ≤ reqs.length * (1 + wMax)) := by
+  constructor
+  · apply List.map_congr_left
+    intro rd _
+    exact speculative_cow_verify_equivalence oracle rd.1 rd.2
+  · induction reqs with
+    | nil => simp
+    | cons hd tl ih =>
+      have hHd : hd.2.length ≤ wMax := hBound hd (by simp)
+      have hTl : ∀ rd ∈ tl, rd.2.length ≤ wMax := fun rd h => hBound rd (by simp [h])
+      have hRec := ih hTl
+      simp only [List.map_cons, List.sum_cons, List.length_cons, Nat.succ_mul]
+      omega
+
+/-- Theorem 41 (Phase G / ADR-0008): Hysteresis Switch-Rate Amortization —
+    Enforcing a minimum hold window `H ≥ 1` waves between consecutive mode switches
+    guarantees that across any trajectory of `W` waves with `S` switches satisfying
+    `S * H ≤ W + H`, total switching overhead `S * cSwitch` is strictly bounded above
+    by `((W + H) / H) * cSwitch` (preventing Step-D-style per-wave thrashing). -/
+theorem bounded_hysteresis_switch_amortization
+    (W S H cSwitch : Nat)
+    (hH : 1 ≤ H)
+    (hHold : S * H ≤ W + H) :
+    S * cSwitch ≤ ((W + H) / H) * cSwitch := by
+  have hDiv : S ≤ (W + H) / H := by
+    exact (Nat.le_div_iff_mul_le (by omega)).2 hHold
+  exact Nat.mul_le_mul_right cSwitch hDiv
+
 end Kontinuum.Proofs

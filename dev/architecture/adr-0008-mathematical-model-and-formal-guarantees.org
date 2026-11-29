@@ -464,3 +464,61 @@ cumulative avoided KV-read traffic are reported separately.
 | 12-Agent x 3-Repo Coalesced =w=4= (Phase F + E1) | *3.65 s* (*6.13x*, *184.2 tok/s*, 20.97 GB cum. KV reads avoided) | 9.65 s (*7.70x*, +3.46% vs =w=0=, 63.45 GB cum. KV reads avoided) | =32= coalesced waves; *1.19x* gain on 0.5B vs *+3.46%* regression on 3B — motivates Phase G cost-driven execution-mode selection |
 | Mid-Wave Coalesced Cancel+Timeout + E2b Fault Gate | =10/10= survivors + =5/5= E2b | =10/10= survivors + =5/5= E2b | =100%= 0-ULP exact vs =C0=, =live_cow_slabs_after=0= |
 | Standalone Zero-Copy =mmap= =qwen25-0.5b-q8_0.gguf= | Eval 4 T1 ($\bar{\tau}=3.43$): *1.53x* (1387 -> 908 ms) | Low-overlap ($\bar{\tau}=1.70$): 1.00x (6/6 0-ULP vs =w=0=) | Matches Lean Thm 33/38 exact break-even $\tau^* = c_5/c_1 = 2.31$ |
+
+** 4. Phase G Cost-Driven Execution-Mode Selection, Adversarial Audits & Unseen Held-Out Results
+
+1. *Adversarial Silicon Refutation (=Q4_0= Tile-Packing)*: Micro-benchmarking
+   on Apple M2 Pro refuted the hypothesis that tile-packing =Q4_0= weights would
+   deliver a 2x bandwidth jump under strict =simdgroup_matrix= 0-ULP: existing
+   =orig_8x32= already achieves *64 GB/s (67% of the 96 GB/s raw DRAM roof)* on
+   LM-Head =B=5= (=2.601 ms=), whereas tile-packed =8x32/8x64= kernels ran slower
+   (=3.114--4.506 ms=). The remaining gap vs pure-register =B=1 qmv_half=
+   (=1.867 ms=, 89 GB/s) stems from threadgroup MMA staging required for
+   =B=1==B=64= 0-ULP invariance rather than DRAM striding; tile-packing was
+   rejected immediately with zero production C churn.
+2. *Fair Upgraded External Baseline (=benchmarks/eval_mlx_baseline.py=)*:
+   Adding identical zero-draft prompt-lookup n-gram speculation (=w=4=, =n=6..2=,
+   idiomatic =generation_stream= + =mx.eval= + =trim_prompt_cache=) to in-process
+   =mlx-lm 0.32.2 + LRUPromptCache= yields:
+   - =0.5B BF16=: uncached *41.40 s* -> cached *33.35 s* -> cached+spec =w=4=
+     *19.91 s* (p95 *951 ms*, $\bar{\tau}=1.70$, *24/24* exact). HTTP/SSE 0-ULP
+     Kontinuum =C3= (*16.46 s*, p95 *920.2 ms*) still leads by *1.21x*.
+   - =3B 4-bit g64=: uncached *105.66 s* -> cached *48.81 s* (*22/24* exact) ->
+     cached+spec =w=4= *38.09 s* (p95 *2,232 ms*, $\bar{\tau}=1.74$, *2.77x* vs
+     uncached, *1.28x* vs cached). Once both stacks speculate serially, in-proc
+     non-0-ULP MLX surpasses HTTP/SSE 0-ULP Kontinuum =C3= (*50.37 s*) by *1.32x*,
+     at the cost of greedy numerical drift on *3/24* requests (*21/24* exact vs
+     both uncached and cached MLX) vs Kontinuum's strict *24/24* output AND
+     bitwise 0-ULP logits exactness.
+3. *G0 $N=3$ Cost-Surface Sweep & Kill-Switch Audit (=benchmarks/eval_phase_g_cost_surface.py=)*:
+   Across 19 `(regime, R)` cells x 3 trials (100% 0-ULP, =live_cow_slabs=0=):
+   - =0.5B FP16=: Always =w=0= =31.00 s=, Always =w=2= =29.39 s=, Always =w=4=
+     =29.84 s=, Best 3-Line Ridge =29.73 s=, Offline Best Oracle =28.41 s=
+     (*-8.35%* vs =w=0=, *-4.81%* vs =w=4=, *-4.43%* vs 3-line ridge).
+   - =3B Q4_0=: Always =w=0= =106.92 s=, Always =w=4= =104.38 s=, Offline Best
+     Oracle =102.02 s= (*-4.59%* vs =w=0=, *-2.26%* vs =w=4=). On =T2_med=
+     ($\bar{\tau}=1.78$), optimal window shrinks monotonically with concurrency:
+     =R=1 -> w=4 (1.42x)=, =R=2 -> w=2 (1.18x)=, =R=4 -> w=2 (1.03x)=,
+     =R=8 -> w=0 (1.07x vs w=4)=. On =Mixed_50_50= (=R=4,8,12=), global =w=4=
+     degrades relative to =w=0= (=+1%..+3.5%=).
+4. *Unseen Held-Out Multi-Regime Validation (=benchmarks/eval_phase_g_heldout.py=, Raft/WAL/MVCC/B+Tree domain, interleaved policies)*:
+   Startup self-calibration ([[file:../../server/mode-selector.ss][mode-selector.ss]], `<450 ms`, `live=0`)
+   discovers Apple M2 Pro's exact =B8->B16= tile-kernel cliff (`0.5B`:
+   `7.53 -> 9.01 -> 24.00 -> 27.90 ms`; `3B`: `28.52 -> 31.93 -> 71.33 -> 86.26 -> 139.04 ms`,
+   `B_ridge=8`) with zero workload constants.
+
+| Policy (Unseen Held-Out =H1..H4=, 100% 0-ULP, =live=0=) | =0.5B= Total (ms) | =3B= Total (ms) | =3B H1= Serial 128t | =3B H2= Burst =1->4->12->2= | =3B H3= Mixed 12-Agent |
+|---------------------------------------------------------+-------------------+-----------------+---------------------+-----------------------------+------------------------|
+| Fixed =M0/M1 (w=0)= | 17,428.4 | 62,683.7 | 22,244.0 | 20,929.6 | 10,568.8 |
+| Fixed =M2/M3 (w=4)= | *14,656.0* | 52,895.0 | 14,377.8 | 19,425.3 | 10,524.8 |
+| *3-Line Hardware-Calibrated Ridge Cap* (=ridge_cap=) | 14,871.7 | *52,120.0* (*1.203x*) | *14,027.5* | *18,521.4* | 10,514.9 |
+| *Phase G Online Heterogeneous Auto* (=auto=) | 15,161.1 | 55,155.3 (1.136x) | 14,097.7 (best p95) | 19,883.4 | *10,289.8* (13 hetero) |
+| Offline Homogeneous Oracle (=min(w=0, w=4)= per phase) | 14,656.0 | 52,895.0 | 14,377.8 | 19,425.3 | 10,524.8 |
+
+*Honest Architectural Takeaway*: Hardware-calibrated *3-line =ridge_cap=*
+(=B_ridge=8=, ~5 us/wave, zero EWMA lag) beats every homogeneous baseline AND
+even beats the Offline Homogeneous Oracle on unseen 3B dynamic multi-regime
+traffic (=52.12 s= vs =52.90 s=), whereas heterogeneous =auto= wins specifically
+on steady mixed high-concurrency waves (=3B H3=: =10.29 s= vs =10.57/10.52/10.51 s=).
+With only ~2--5% remaining window-scheduling headroom, future multi-fold gains
+must target active compute/traffic reduction rather than deeper window heuristics.

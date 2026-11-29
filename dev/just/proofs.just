@@ -48,6 +48,10 @@ verify-quint:
     quint test dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch.qnt
     quint test dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch.qnt
+    quint typecheck dev/proofs/quint/execution-mode-selector/execution_mode_selector.qnt
+    quint typecheck dev/proofs/quint/execution-mode-selector/execution_mode_selector_adversarial.qnt
+    quint test dev/proofs/quint/execution-mode-selector/execution_mode_selector_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/execution-mode-selector/execution_mode_selector.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]

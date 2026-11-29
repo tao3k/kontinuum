@@ -122,11 +122,18 @@
   => :integer
   (bitwise-and (* (bitwise-xor acc val) 1099511628211) #xffffffffffffffff))
 
-;; Extracts Step D request options: (values spec-w spec-branches adaptive-cutoff verify-logits? disable-sharing?)
-;; Uses canonical notation `speculative_w` (speculative window w) with backward fallback to `speculative_k`.
+;; Extracts Step D / Phase G request options:
+;;   (values spec-w spec-branches adaptive-cutoff verify-logits? disable-sharing?)
+;; `spec-w`: 0..6 fixed window, -1 => Phase G "auto" mode selector, -2 => "ridge_cap".
 (def (parse-spec-options (obj :~ hash-table?))
-  (let* ((sw-raw (or (json-get obj "speculative_w") (json-get obj "speculative_k")))
-         (spec-w (if (and (real? sw-raw) (> sw-raw 0)) (fxmin 6 (inexact->exact (floor sw-raw))) 0))
+  (let* ((em-raw (json-get obj "execution_mode"))
+         (sw-raw (or (json-get obj "speculative_w") (json-get obj "speculative_k")))
+         (spec-w (cond
+                  ((and (string? em-raw) (string=? em-raw "auto")) -1)
+                  ((and (string? em-raw) (string=? em-raw "ridge_cap")) -2)
+                  ((and (string? sw-raw) (string=? sw-raw "auto")) -1)
+                  ((and (real? sw-raw) (> sw-raw 0)) (fxmin 6 (inexact->exact (floor sw-raw))))
+                  (else 0)))
          (sb-raw (json-get obj "speculative_branches"))
          (spec-b (if (and (real? sb-raw) (> sb-raw 1)) (fxmin 4 (inexact->exact (floor sb-raw))) 1))
          (ac-raw (json-get obj "adaptive_cutoff_milli"))
@@ -182,7 +189,7 @@
       (hash-put! ht "logits_chain_fnv64" (number->string logits-chain 16)))
     (let* ((rid-pair (assq 'req-id info))
            (ctrl (and rid-pair (string? (cdr rid-pair)) (take-spec-ctrl! (cdr rid-pair)))))
-      (when (fx> spec-w 0)
+      (when (not (fx= spec-w 0))
         (let* ((mean-toks (if (fx> spec-passes 0)
                             (/ (exact->inexact n-gen) (exact->inexact spec-passes))
                             0.0))

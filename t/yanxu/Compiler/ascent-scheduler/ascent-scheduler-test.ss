@@ -53,4 +53,33 @@
               (unaffected ((.get sched-mod scheduler-query-invalidated) sched 7842)))
           (check (and (member 1 affected) (member 2 affected) (not (member 3 affected)) #t) => #t)
           (check (length affected) => 2)
-          (check unaffected => '()))))))
+          (check unaffected => '()))))
+
+    (test-case "Phase G relational wave formation: transitive DAG blocking, lineage clustering, and SLA-guarded spec eligibility"
+      (let* ((sched-mod (.get Compiler ascent-scheduler))
+             (sched ((.get sched-mod create-ascent-scheduler))))
+        ;; 6 continuations:
+        ;;   1, 2: ready, share spine 900, high overlap, relaxed SLA (500ms) -> admissible + lineage + spec_eligible
+        ;;   3: ready, shares spine 900, zero overlap, relaxed SLA -> admissible + lineage, NOT spec_eligible
+        ;;   4: ready, shares spine 901, high overlap, TIGHT SLA (80ms) -> admissible + sla_urgent, NOT spec_eligible
+        ;;   5: ready, waits_on 6 (suspended) -> dep_blocked, NOT admissible
+        ;;   7: ready, waits_on 5 -> transitively dep_blocked, NOT admissible
+        ((.get sched-mod scheduler-update!)
+         sched
+         '((cont_status . ((1 0) (2 0) (3 0) (4 0) (5 0) (6 1) (7 0)))
+           (cont_waits_on . ((5 6) (7 5)))
+           (cont_sla_slack . ((1 500) (2 500) (3 500) (4 80) (5 500) (7 500)))
+           (cont_overlap . ((1 1) (2 1) (3 0) (4 1) (5 1) (7 1)))
+           (cont_lineage . ((1 900) (2 900) (3 900) (4 901) (5 900) (7 900)))))
+        (let* ((wf ((.get sched-mod scheduler-query-wave-formation) sched))
+               (adm (map car (cdr (assq 'admissible wf))))
+               (blk (map car (cdr (assq 'dep-blocked wf))))
+               (urg (map car (cdr (assq 'sla-urgent wf))))
+               (lin (cdr (assq 'lineage-members wf)))
+               (spc (map car (cdr (assq 'spec-eligible wf)))))
+          (check (length adm) => 4)
+          (check (and (member 1 adm) (member 2 adm) (member 3 adm) (member 4 adm) #t) => #t)
+          (check (and (member 5 blk) (member 7 blk) (= (length blk) 2)) => #t)
+          (check urg => '(4))
+          (check (length lin) => 3)
+          (check (and (member 1 spc) (member 2 spc) (= (length spc) 2)) => #t))))))

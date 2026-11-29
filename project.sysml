@@ -61,7 +61,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 9 Quint protocol models (with 41 adversarial fault-injection mutants) and 36 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 11 Quint protocol models (with 54 adversarial fault-injection mutants) and 41 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -72,6 +72,8 @@ package 'Kontinuum' {
             part 'quintSmpSpeculativeCowPipeline' : 'FormalArtifact';
             part 'quintCowSpeculativeTreeVerifier' : 'FormalArtifact';
             part 'quintLineageBatchedAttention' : 'FormalArtifact';
+            part 'quintConcurrentSpecBatch' : 'FormalArtifact';
+            part 'quintExecutionModeSelector' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
         }
     }
@@ -187,7 +189,7 @@ package 'Kontinuum' {
         part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
         part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
         part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
-        part 'server' { doc /* server/{http-json,fact-store,plan-repair,graph-kv-serve,serve-types,spec-pipeline,spec-batch}.ss + bin/kontinuum-serve.ss (True-SMP OpenAI HTTP/SSE + Graph-KV + Coalesced Speculative Gateway) */ }
+        part 'server' { doc /* server/{http-json,fact-store,plan-repair,graph-kv-serve,serve-types,spec-pipeline,mode-selector,spec-batch}.ss + bin/kontinuum-serve.ss (True-SMP OpenAI HTTP/SSE + Graph-KV + Hardware-Calibrated Mode Selector + Coalesced Speculative Gateway) */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
         part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0008, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }

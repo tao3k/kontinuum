@@ -21,41 +21,19 @@ under [[file:../../init.ss][init.ss]].
   traces; it is *not* exhaustive TLC state-space enumeration and *not* an
   unbounded symbolic Apalache proof (=apalache-mc= is not installed on the
   current host; even standard Apalache checks are bounded in step depth).
-- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 38 unbounded algebraic,
+- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 41 unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
   shared-prefix FlashGQA, coalesced multi-request speculative batching, P3c
-  register-tiled =Q8_0=, and SMP pipeline theorems
-  (=fork_then_release_conserves_refcount=,
-  =forkN_then_releaseN_conserves_refcount=, =rollback_preserves_sse_prefix=,
-  =rollback_preserves_external_writes=, =commit_preserves_all_valid=,
-  =selective_invalidation_preserves_unrelated=, =async_cancel_preserves_gpu_pin=,
-  =async_submit_cancel_retire_conserves_refcount=, =tiled_0ulp_k_step_equivalence=,
-  =sparse_row_gather_equivalence=, =in_register_softmax_tree_equivalence=,
-  =fused_residual_rmsnorm_equivalence=, =single_wave_padded_batch_invariance=,
-  =vec4_ksplit_lm_head_batch_invariance=, =kernel_registry_0ulp_soundness=,
-  =plan_hot_swap_conserves_pin=, =quant_dequant_fp16_mma_batch_invariance=,
-  =speculative_cow_verify_equivalence=, =c4_reversed_suffix_is_exact_prefix=,
-  =monotonic_append_preserves_prefix_hit=,
-  =epoch_rebase_conserves_slabs_and_drops_dead=,
-  =selective_dep_rollback_no_stale_poison=,
-  =global_spine_cow_share_conserves_slabs=,
-  =hierarchical_c4_prefix_cow_conservation=,
-  =c4_diamond_order_invariance_prefix_bound=,
-  =speculative_cow_tree_accept_reject_conservation=,
-  =fused_qkv_swiglu_0ulp_equivalence=,
-  =smp_zero_bubble_pipeline_order_conservation=,
-  =cow_tree_spec_verify_equals_serial_oracle=,
-  =cow_tree_multibranch_slab_conservation=,
-  =q4_vec4_lm_head_batch_invariance=,
-  =fused_qkv_0ulp_equivalence=,
-  =adaptive_spec_breakeven_cutoff=,
-  =factorial_2x2_amdahl_composition=,
-  =lineage_two_phase_split8_0ulp_equivalence=,
-  =lineage_shared_prefix_dram_and_inflight_pin=,
-  =coalesced_multi_req_spec_verify_equivalence=, and
-  =q8_register_tiled_0ulp_and_spec_gain=), bridging directly to
+  register-tiled =Q8_0=, hardware-calibrated execution-mode selection (including
+  constructive proof of the $\bar{\tau}$-only counterexample, heterogeneous wave
+  row reduction, and bounded hysteresis switching), and SMP pipeline theorems
+  (... =coalesced_multi_req_spec_verify_equivalence=,
+  =q8_register_tiled_0ulp_and_spec_gain=,
+  =joint_cost_dominance_and_tau_only_counterexample=,
+  =heterogeneous_wave_0ulp_and_row_reduction=, and
+  =bounded_hysteresis_switch_amortization=), bridging directly to
   =tao3k/lean-poo='s mechanized C4 linearization (=MergeInvariant=,
   =ComputeInvariant=, =OrderRelation=) and =CertifiedInvalidation= proofs; it
   is *not* a mechanized refinement proof of the C11 slab arena or Metal GPU
@@ -313,6 +291,25 @@ under [[file:../../init.ss][init.ss]].
   - *Mutant 5* (=buggyDoubleFreeOnClose=): caught by =invExactLineageRefcountConservation=.
   - *Mutant 6* (=buggyDrainLeavesOrphanPin=): caught by =invZeroLeakWhenDrained=.
 
+** 11. Cost-Driven Execution-Mode Selector & Heterogeneous Speculative Wave Protocol (Phase G / ADR-0008)
+- Clean spec: [[file:quint/execution-mode-selector/execution_mode_selector.qnt][execution_mode_selector.qnt]]
+- Adversarial fault-injection suite: [[file:quint/execution-mode-selector/execution_mode_selector_adversarial.qnt][execution_mode_selector_adversarial.qnt]]
+- Parameter bounds: =REQS = {1..4}=, =MODES = {M0_plain, M1_lineage, M2_spec, M3_coalesced_spec}=,
+  =B_RIDGE = 12=, =HOLD_MIN = 2=, =SLABS = {1..8}=; =max-steps = 25=,
+  =max-samples = 2000= (0 violations).
+- Checked safety invariants (=invAll=):
+  1. =invValidMode=: selected mode is admissible for ready count, lineage sharing, and SLA budget.
+  2. =invCostMonotonicity=: speculative modes require joint wave cost dominance over =M1= (catching the $\bar{\tau}$-only trap).
+  3. =invHysteresisNoThrash=: mode switches respect =HOLD_MIN= at steady concurrency.
+  4. =invSlaGuardNoOverload=: tight-SLA requests never enter heavy speculative waves exceeding =B_RIDGE=.
+  5. =invHeterogeneousTailIsolated=: mixed =w_r > 0= and =w_r = 0= requests never alias writable scratch tail slabs.
+  6. =invExactSlabConservation= & =invZeroLeakOnDrain=: exact COW slab refcount conservation draining to =0=.
+- Adversarial negative-control mutants (=quint test=, 8/8 passing — 7 mutants + 1 clean mixed-wave trace):
+  - *Mutant 1* (=buggyHighConcRidgeOverload=), *Mutant 2* (=buggyTauOnlyDecisionTrap=),
+    *Mutant 3* (=buggyZeroHysteresisThrash=), *Mutant 4* (=buggyModeSwitchLeaksSlab=),
+    *Mutant 5* (=buggyHeteroTailAliasing=), *Mutant 6* (=buggySlaBlindCoalescing=),
+    *Mutant 7* (=buggyDrainOrphanPin=).
+
 * Model-to-Implementation Correspondence
 
 | Quint Model Action / State | Implementation Symbol & File | Known Modeling Gap |
@@ -336,3 +333,5 @@ under [[file:../../init.ss][init.ss]].
 | Quint #8 (=cow_speculative_tree_verifier=) & Lean Thm 29--34 (=cow_tree_spec_verify_equals_serial_oracle=, =cow_tree_multibranch_slab_conservation=, =q4_vec4_lm_head_batch_invariance=, =fused_qkv_0ulp_equivalence=, =adaptive_spec_breakeven_cutoff=, =factorial_2x2_amdahl_composition=) | [[file:../../csrc/backends/metal/shaders_p3b_decode.h][shaders_p3b_decode.h]], [[file:../../csrc/core/speculative.c][speculative.c]] (=kont_engine_spec_tree_verify_step=), [[file:../../server/spec-pipeline.ss][spec-pipeline.ss]], [[file:../../benchmarks/eval_step_d_scientific.py][eval_step_d_scientific.py]] | Multi-branch COW tree ($M=3, w=3$) + active 152k GPU bitset + per-token raw FP32 logit FNV-64 chain parity verified across CPU & Metal (=F32/F16/Q4_0/Q8_0=), adaptive break-even cutoff (Thm 33), and 2×2 factorial combined ablation (Thm 34). |
 | Quint #9 (=lineage_batched_attention=) & Lean Thm 35--36 (=lineage_two_phase_split8_0ulp_equivalence=, =lineage_shared_prefix_dram_and_inflight_pin=) | [[file:../../csrc/backends/metal/shaders_lineage_gqa.h][shaders_lineage_gqa.h]], [[file:../../csrc/backends/metal/metal_lineage_gqa.m][metal_lineage_gqa.m]], [[file:../../benchmarks/eval_phase_e_scientific.py][eval_phase_e_scientific.py]] | Zero-spill single-pass pure-lineage =lineage_cow4/cow8= FlashGQA verified =56/56 memcmp==0= across =D={64,128}, B=2..64=; live 12-agent x 3-repo swarm saves =16.99 GB= (0.5B) / =50.98 GB= (3B) KV reads with =12/12= 0-ULP parity and mid-flight invalidation safety (=6/6= 0-ULP, =live_cow_slabs=0=). |
 | Quint #10 (=concurrent_spec_batch=, 6 mutants) & Lean Thm 37--38 (=coalesced_multi_req_spec_verify_equivalence=, =q8_register_tiled_0ulp_and_spec_gain=) | [[file:../../csrc/core/spec_batch.c][spec_batch.c]], [[file:../../csrc/backends/metal/shaders_p3c_decode_bw.h][shaders_p3c_decode_bw.h]], [[file:../../server/spec-batch.ss][server/spec-batch.ss]], [[file:../../benchmarks/eval_phase_f_milestone.py][eval_phase_f_milestone.py]] | =14/14= CPU/Metal coalesced spec 0-ULP parity across 7 dtypes; live 12-agent x 3-repo swarm hits =6.13x= (0.5B, =1.19x= over concurrent =w=0=, =32= waves, =20.97 GB= cumulative avoided KV reads) & =7.70x= (3B, +3.46% vs concurrent =w=0=, =63.45 GB= cumulative avoided KV reads), =10/10= mid-wave cancel/timeout survivors 0-ULP; =C3= deployment comparison vs in-proc =mlx-lm + LRUPromptCache=: =1.60x= (0.5B) and =1.06x= (3B); standalone =q8_0.gguf= T1 improves =0.98x -> 1.53x=. |
+
+| Quint #11 (=execution_mode_selector=, 7 mutants) & Lean Thm 39--41 (=joint_cost_dominance_and_tau_only_counterexample=, =heterogeneous_wave_0ulp_and_row_reduction=, =bounded_hysteresis_switch_amortization=) | [[file:../../server/mode-selector.ss][mode-selector.ss]], [[file:../../server/spec-batch.ss][spec-batch.ss]], [[file:../../compiler/ascent-scheduler/objects.ss][ascent-scheduler/objects.ss]], [[file:../../benchmarks/eval_phase_g_cost_surface.py][eval_phase_g_cost_surface.py]], [[file:../../benchmarks/eval_phase_g_heldout.py][eval_phase_g_heldout.py]] | Startup hardware calibration detects M2 Pro's exact =B8->B16= tile cliff (=B_ridge=8=, =live=0=); G0 $N=3$ sweep + unseen held-out Raft/MVCC validation verify 100% 0-ULP parity across all policies, show hardware-calibrated 3-line =ridge_cap= wins unseen 3B overall (=52.12 s= vs =62.68 s= =w=0= [`1.203x`]), and heterogeneous =auto= wins mixed 12-agent waves (=3B H3=: =10.29 s= vs =10.57/10.52/10.51 s=, =13= hetero waves, =live=0=). |

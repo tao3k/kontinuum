@@ -21,5 +21,6 @@
           scheduler-update!: impl.scheduler-update!
           scheduler-query-plan: impl.scheduler-query-plan
           scheduler-query-invalidated: impl.scheduler-query-invalidated
+          scheduler-query-wave-formation: impl.scheduler-query-wave-formation
           benchmark-ascent-incremental-ticks: impl.benchmark-ascent-incremental-ticks))
   features: (.o))

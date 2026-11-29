@@ -19,6 +19,7 @@
         :kontinuum-serve/graph-kv-serve
         :kontinuum-serve/serve-types
         :kontinuum-serve/spec-pipeline
+        :kontinuum-serve/mode-selector
         :kontinuum-serve/spec-batch)
 (export main)
 
@@ -29,6 +30,7 @@
   (using ((s st :- server-state)
           (r req :- gen-req))
     (fact-store-unbind-req! s.facts r.id)
+    (cleanup-req-mode-state! r.id)
     (when r.in-repair?
       (set! r.recompute-ms (+ r.recompute-ms (* (- (now-s) r.repair-t0) 1000.0)))
       (set! r.in-repair? #f))
@@ -413,30 +415,18 @@
                                (set! dec-ticket ticket)
                                (set! dec-submit-failed? #t))))))))))
 
-            ;; Step 4a: Overlap Slot 1 decode wave; route Graph-Guided COW speculative requests
-            ;; directly through 0-ULP single-pass multi-token verification when no prefill overlaps.
-            (let* ((ready (let lp ((xs active :- :list) (acc '() :- :list))
-                            => :list
-                            (if (null? xs) (reverse acc)
-                              (let ((r (car xs)))
-                                (using (rr r :- gen-req)
-                                  (lp (cdr xs)
-                                      (if (and (not (eq? r pf-req))
-                                               (fx>= rr.prefill-pos (fx- rr.plen 1)))
-                                        (cons r acc)
-                                        acc)))))))
-                   (spec-cands (if (not pf-ticket)
-                                 (filter (lambda ((r :- gen-req))
-                                           (and (fx> r.speculative-w 0)
-                                                (fx>= r.prefill-pos r.plen)
-                                                (not r.contract)))
-                                         ready)
-                                 '()))
-                   (norm-cands (if (null? spec-cands)
-                                 ready
-                                 (filter (lambda (r) (not (memq r spec-cands))) ready))))
-              (set! active (run-coalesced-spec-wave! s spec-cands active eos finish-req!))
-              (stage-decode! norm-cands))
+            ;; Step 4a: Unified Phase G Cost-Driven Execution-Mode Wave Dispatch (M0..M3).
+            (let ((ready (let lp ((xs active :- :list) (acc '() :- :list))
+                           => :list
+                           (if (null? xs) (reverse acc)
+                             (let ((r (car xs)))
+                               (using (rr r :- gen-req)
+                                 (lp (cdr xs)
+                                     (if (and (not (eq? r pf-req))
+                                              (fx>= rr.prefill-pos (fx- rr.plen 1)))
+                                       (cons r acc)
+                                       acc))))))))
+              (set! active (dispatch-decode-wave! s ready (and pf-ticket #t) active eos finish-req! stage-decode!)))
 
             ;; Step 3b: Retire Prefill Slot 0 FIRST (strict FIFO epoch order)
             (when pf-ticket
@@ -472,7 +462,9 @@
                         (set! active (remove-eq r active))
                         (finish-req! s r 'oom)))
                     ordered-wave)
-                  (let res-loop ((idx 0 :- :fixnum) (ws ordered-wave :- :list))
+                  (begin
+                    (record-plain-wave-feedback! wlen dc-ms)
+                    (let res-loop ((idx 0 :- :fixnum) (ws ordered-wave :- :list))
                     (when (pair? ws)
                       (using (r (caar ws) :- gen-req)
                         (let* ((first-step? (cdar ws))
@@ -574,7 +566,7 @@
                                (hit-len?
                                 (set! active (remove-eq r active))
                                 (finish-req! s r 'length))))))))
-                      (res-loop (fx+ idx 1) (cdr ws)))))))))
+                      (res-loop (fx+ idx 1) (cdr ws))))))))))
 
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
         (loop)))))
@@ -624,7 +616,7 @@
                   (fxmax 1 max-toks) ban-substr session-id tool-ttl-ms dl stream? contract
                   (make-atomic-fxbox 0)
                   #f #f #f '() 0 0 0 '() #f 0 s-hash s-tlen p-entries #f
-                  (fxmax 0 spec-w) (fxmax 1 spec-b) (fxmax 0 ad-cut)
+                  (fxmax -2 spec-w) (fxmax 1 spec-b) (fxmax 0 ad-cut)
                   verify-logits? disable-sharing?
                   0 0 0 0 0 2000 0 0 0.0 0 14695981039346656037
                   (now-s) 0.0 tok-ms 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
@@ -736,6 +728,7 @@
                 ("speculative_throttled_steps" (atomic-fxbox-ref s.spec-throttled-t (memory-order acquire)))
                 ("coalesced_spec_waves" (coalesced-spec-waves-count))
                 ("coalesced_spec_reqs" (coalesced-spec-reqs-count))
+                ("mode_selector" (mode-selector-metrics))
                 ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
                 ("gpu_active_ms_total" gpu-act)
                 ("gpu_active_union_ms_total" gpu-uni)
@@ -824,6 +817,7 @@
           (graph-kv-store-clear! s.graph-kv)
           (c-kont-engine-gpu-timeline-reset s.engine)
           (c-kont-arena-reset-stats s.arena)
+          (reset-mode-selector-stats!)
           (atomic-fxbox-set! s.clear-sessions? 1 (memory-order release))
           (mutex-lock! s.q-mutex)
           (condition-variable-signal! s.q-cv)
@@ -972,6 +966,7 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
            (_ (start-smp-post-worker! st))
+           (_ (calibrate-hardware-wave-curve! st))
            (httpd (new-http-server
                     (ServerConfig
                       mux: (make-http-router st)

@@ -9,6 +9,7 @@
 (export AscentSchedulerType
         SchedulerDeltaAlist
         SchedulerPlanAlist
+        WaveFormationAlist
         AscentBenchmarkAlist
         AscentResultValue
         AscentSchedulerScopeType)
@@ -30,6 +31,16 @@
                     (assq 'route-spillover v)
                     #t)))
 
+(define-type (WaveFormationAlist @ Type.)
+  .element?: (lambda (v)
+               (and (list? v)
+                    (assq 'admissible v)
+                    (assq 'dep-blocked v)
+                    (assq 'sla-urgent v)
+                    (assq 'lineage-members v)
+                    (assq 'spec-eligible v)
+                    #t)))
+
 (define-type (AscentBenchmarkAlist @ Type.)
   .element?: (lambda (v)
                (and (list? v)
@@ -47,6 +58,7 @@
                scheduler-update!: [(.cc Function. inputs: [AscentSchedulerType SchedulerDeltaAlist] outputs: [AscentResultValue])]
                scheduler-query-plan: [(.cc Function. inputs: [AscentSchedulerType] outputs: [SchedulerPlanAlist])]
                scheduler-query-invalidated: [(.cc Function. inputs: [AscentSchedulerType Integer] outputs: [(List Integer)])]
+               scheduler-query-wave-formation: [(.cc Function. inputs: [AscentSchedulerType] outputs: [WaveFormationAlist])]
                benchmark-ascent-incremental-ticks: [(.cc Function. inputs: [] optional: [Integer Integer] outputs: [AscentBenchmarkAlist])])
        identity: 'ascent-scheduler/scope
        sealed: #t))
