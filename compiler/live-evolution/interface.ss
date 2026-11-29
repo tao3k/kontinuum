@@ -73,5 +73,17 @@
           calibration-report-broken-edges: impl.calibration-report-broken-edges
           calibration-report-dusa-provenance: impl.calibration-report-dusa-provenance
           bitemporal-cut->lab-axes: impl.bitemporal-cut->lab-axes
-          audit-calibration-with-lab-lineage: impl.audit-calibration-with-lab-lineage))
+          audit-calibration-with-lab-lineage: impl.audit-calibration-with-lab-lineage
+          admit-quarantined-evidence-promotion: impl.admit-quarantined-evidence-promotion
+          quarantine-promotion-result-promoted?: impl.quarantine-promotion-result-promoted?
+          quarantine-promotion-result-reason: impl.quarantine-promotion-result-reason
+          quarantine-promotion-result-memory-tier: impl.quarantine-promotion-result-memory-tier
+          quarantine-promotion-result-recalled-count: impl.quarantine-promotion-result-recalled-count
+          admit-governed-kv-prefix: impl.admit-governed-kv-prefix
+          reconcile-marlin-epoch-dispatch: impl.reconcile-marlin-epoch-dispatch
+          marlin-dispatch-reconciliation-dispatch-admitted?: impl.marlin-dispatch-reconciliation-dispatch-admitted?
+          marlin-dispatch-reconciliation-abi-vector-len: impl.marlin-dispatch-reconciliation-abi-vector-len
+          marlin-dispatch-reconciliation-reconciled?: impl.marlin-dispatch-reconciliation-reconciled?
+          marlin-dispatch-reconciliation-reason: impl.marlin-dispatch-reconciliation-reason
+          marlin-dispatch-reconciliation-fencing-epoch: impl.marlin-dispatch-reconciliation-fencing-epoch))
   features: (.o))

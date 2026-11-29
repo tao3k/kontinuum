@@ -29,6 +29,8 @@
         (struct-out evidence-weights)
         (struct-out candidate-metrics)
         (struct-out calibration-report)
+        (struct-out quarantine-promotion-result)
+        (struct-out marlin-dispatch-reconciliation)
         ProducerDigestType
         CandidateEnvelopeType
         KvRootDescriptorType
@@ -44,6 +46,9 @@
         EvidenceWeightsType
         CandidateMetricsType
         CalibrationReportType
+        QuarantinePromotionResultType
+        MarlinDispatchReconciliationType
+        MaybeStringType
         CanonicalClientRouteType
         ObservabilityRouteType
         AdmittedServerRouteType
@@ -214,6 +219,25 @@
   final: #t
   id: tao3k/kontinuum#calibration-report)
 
+(defstruct quarantine-promotion-result
+  ((promoted?      : :boolean)
+   (reason         : :symbol)
+   (memory-tier    : :symbol)   ; 'quarantined | 'recallable | 'rejected
+   (recalled-count : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#quarantine-promotion-result)
+
+(defstruct marlin-dispatch-reconciliation
+  ((dispatch-admitted? : :boolean)
+   (abi-vector-len     : :fixnum)
+   (reconciled?        : :boolean)
+   (reason             : :symbol)
+   (fencing-epoch      : :fixnum))
+  transparent: #t
+  final: #t
+  id: tao3k/kontinuum#marlin-dispatch-reconciliation)
+
 (define-type (ProducerDigestType @ Type.) .element?: producer-digest?)
 (define-type (CandidateEnvelopeType @ Type.) .element?: candidate-envelope?)
 (define-type (KvRootDescriptorType @ Type.) .element?: kv-root-descriptor?)
@@ -229,6 +253,9 @@
 (define-type (EvidenceWeightsType @ Type.) .element?: evidence-weights?)
 (define-type (CandidateMetricsType @ Type.) .element?: candidate-metrics?)
 (define-type (CalibrationReportType @ Type.) .element?: calibration-report?)
+(define-type (QuarantinePromotionResultType @ Type.) .element?: quarantine-promotion-result?)
+(define-type (MarlinDispatchReconciliationType @ Type.) .element?: marlin-dispatch-reconciliation?)
+(define-type MaybeStringType (Or String (Exactly #f)))
 
 (define-type (EpochStoreRefType @ Type.)
   .element?: (lambda (v) (and (not (null? v)) (not (boolean? v)))))
@@ -396,6 +423,18 @@
                calibration-report-broken-edges: [(.cc Function. inputs: [CalibrationReportType] outputs: [(List Symbol)])]
                calibration-report-dusa-provenance: [(.cc Function. inputs: [CalibrationReportType] outputs: [(List DusaProvenanceEntryType)])]
                bitemporal-cut->lab-axes: [(.cc Function. inputs: [String BiTemporalCutType] outputs: [AgenticAILabTemporalAxes])]
-               audit-calibration-with-lab-lineage: [(.cc Function. inputs: [String ContextGraphEvidenceType CalibrationReportType] outputs: [PooFlowEvidenceUseAudit])])
+               audit-calibration-with-lab-lineage: [(.cc Function. inputs: [String ContextGraphEvidenceType CalibrationReportType] outputs: [PooFlowEvidenceUseAudit])]
+               admit-quarantined-evidence-promotion: [(.cc Function. inputs: [String String String Bool String MaybeStringType (List String)] outputs: [QuarantinePromotionResultType])]
+               quarantine-promotion-result-promoted?: [(.cc Function. inputs: [QuarantinePromotionResultType] outputs: [Bool])]
+               quarantine-promotion-result-reason: [(.cc Function. inputs: [QuarantinePromotionResultType] outputs: [Symbol])]
+               quarantine-promotion-result-memory-tier: [(.cc Function. inputs: [QuarantinePromotionResultType] outputs: [Symbol])]
+               quarantine-promotion-result-recalled-count: [(.cc Function. inputs: [QuarantinePromotionResultType] outputs: [Integer])]
+               admit-governed-kv-prefix: [(.cc Function. inputs: [String String String ProducerDigestType String String String ProducerDigestType] outputs: [Bool])]
+               reconcile-marlin-epoch-dispatch: [(.cc Function. inputs: [String EpochHandleType Integer Symbol] outputs: [MarlinDispatchReconciliationType])]
+               marlin-dispatch-reconciliation-dispatch-admitted?: [(.cc Function. inputs: [MarlinDispatchReconciliationType] outputs: [Bool])]
+               marlin-dispatch-reconciliation-abi-vector-len: [(.cc Function. inputs: [MarlinDispatchReconciliationType] outputs: [Integer])]
+               marlin-dispatch-reconciliation-reconciled?: [(.cc Function. inputs: [MarlinDispatchReconciliationType] outputs: [Bool])]
+               marlin-dispatch-reconciliation-reason: [(.cc Function. inputs: [MarlinDispatchReconciliationType] outputs: [Symbol])]
+               marlin-dispatch-reconciliation-fencing-epoch: [(.cc Function. inputs: [MarlinDispatchReconciliationType] outputs: [Integer])])
        identity: 'live-evolution/scope
        sealed: #t))

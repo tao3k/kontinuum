@@ -14,7 +14,7 @@
 ;;;   3. Lock-free SRFI-230 atomic epoch publication & fail-closed hardware
 ;;;      fault latch, bridged to SRFI-226 one-shot Gerbil Actor turns.
 
-(import (only-in :clan/poo/object .ref)
+(import (only-in :clan/poo/object .o .ref)
         (only-in :gerbil-ascent/program/api
                  relational-choice-program
                  relational-choice-solve
@@ -31,6 +31,20 @@
                  agentic-ai-lab-evidence-calibrate
                  agentic-ai-lab-evidence-rank-candidates
                  agentic-ai-lab-solve-causal-tiers)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-epistemic-consolidation
+                 agentic-ai-lab-ai-agentic-context-memory-candidate
+                 agentic-ai-lab-ai-agentic-context-admit-memory-promotion
+                 agentic-ai-lab-ai-agentic-context-recall-memories)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-trust-lattice
+                 agentic-ai-lab-ai-agentic-context-endorsement-receipt
+                 agentic-ai-lab-ai-agentic-context-kv-prefix-admit)
+        (only-in :tao3k/agentic-ai-lab/modules/graph-engine/task-actor
+                 make-open-focus-actor)
+        (only-in :tao3k/agentic-ai-lab/modules/graph-engine/marlin-handoff
+                 make-graph-marlin-dispatch
+                 graph-marlin-dispatch->c-abi-vector
+                 make-marlin-execution-receipt
+                 reconcile-marlin-execution-receipt)
         :kontinuum-substrate/ffi
         (only-in "../../runtime/evolution/atomic.ss"
                  make-fx-counter
@@ -56,6 +70,8 @@
         (struct-out evidence-weights)
         (struct-out candidate-metrics)
         (struct-out calibration-report)
+        (struct-out quarantine-promotion-result)
+        (struct-out marlin-dispatch-reconciliation)
         producer-digest-equal?
         kv-prefix-reusable?
         causal-cone-dirty?
@@ -77,7 +93,10 @@
         calibrate-self-evolution-candidate
         rank-admissible-candidates
         bitemporal-cut->lab-axes
-        audit-calibration-with-lab-lineage)
+        audit-calibration-with-lab-lineage
+        admit-quarantined-evidence-promotion
+        admit-governed-kv-prefix
+        reconcile-marlin-epoch-dispatch)
 
 ;;; ── 1. Encoding Helpers & Pure Predicates ────────────────────────────────
 
@@ -586,3 +605,101 @@
            (rec  (agentic-ai-lab-evidence-calibrate
                    candidate-id spec r.hallucination-caught? (max 0 r.effective-score))))
       (.ref rec 'lineage-audit))))
+
+;;; ── 6. Upstream `ai-agentic-context` Quarantine-Before-Recall & KV-Prefix
+;;;       + `graph-engine/marlin-handoff` Fencing-Epoch Reconciliation ─────
+
+;;; Enforce upstream Slice 51 Quarantine-Before-Recall directly:
+;;; Any untrusted candidate starts `'quarantined` even if `llm-claimed-pass? = #t`;
+;;; promotion to `'recallable` requires zero open defeaters and an independent
+;;; `EndorsementReceipt` (`proposer != endorser`) bound to `live-cut`.
+(def (admit-quarantined-evidence-promotion (candidate-id : :string)
+                                           (payload-digest : :string)
+                                           (live-cut : :string)
+                                           (llm-claimed-pass? : :boolean)
+                                           (proposer : :string)
+                                           endorser
+                                           (open-defeaters : :list))
+  => quarantine-promotion-result
+  (let* ((cand (agentic-ai-lab-ai-agentic-context-memory-candidate
+                 candidate-id 'untrusted-ingest payload-digest
+                 self-claimed-success?: llm-claimed-pass?
+                 open-defeaters: open-defeaters
+                 proposer: proposer))
+         (self-endorse? (and (string? endorser) (string=? proposer endorser)))
+         (receipt (and (string? endorser)
+                       (not self-endorse?)
+                       (agentic-ai-lab-ai-agentic-context-endorsement-receipt
+                         payload-digest live-cut proposer endorser 'observed-fact)))
+         (dec (if self-endorse?
+                #f
+                (agentic-ai-lab-ai-agentic-context-admit-memory-promotion
+                  cand live-cut receipt)))
+         (final-cand (if dec (.ref dec 'candidate) cand))
+         (recall (agentic-ai-lab-ai-agentic-context-recall-memories (list final-cand))))
+    (if self-endorse?
+      (make-quarantine-promotion-result
+        #f 'self-endorsement-forbidden 'quarantined (.ref recall 'recalled-count))
+      (make-quarantine-promotion-result
+        (and (.ref dec 'promoted?) #t)
+        (.ref dec 'reason)
+        (.ref dec 'memory-tier)
+        (.ref recall 'recalled-count)))))
+
+;;; Jointly verify Context trust-lattice KV prefix admission (`domain`, `principal`,
+;;; `restriction-digest`, and Kontinuum `ProducerDigest`) via upstream
+;;; `agentic-ai-lab-ai-agentic-context-kv-prefix-admit`.
+(def (admit-governed-kv-prefix (cached-domain : :string)
+                               (cached-principal : :string)
+                               (cached-restriction : :string)
+                               (cached-producer : producer-digest)
+                               (req-domain : :string)
+                               (req-principal : :string)
+                               (req-restriction : :string)
+                               (req-producer : producer-digest))
+  => :boolean
+  (let ((dec (agentic-ai-lab-ai-agentic-context-kv-prefix-admit
+               cached-domain cached-principal cached-restriction
+               (%producer-digest->string cached-producer)
+               req-domain req-principal req-restriction
+               (%producer-digest->string req-producer))))
+    (and (.ref dec 'reuse-admitted?) #t)))
+
+;;; Bridge a live Kontinuum `EpochHandle` into upstream `graph-engine/marlin-handoff`:
+;;; emits a validated `MarlinDispatchEnvelope.` + 7-slot POO-free C-ABI vector and
+;;; reconciles an inbound `MarlinExecutionReceipt.` against `handle.epoch-id`
+;;; (catching split-brain stale receipts as `'stale-fencing-epoch`).
+(def (reconcile-marlin-epoch-dispatch (task-id : :string)
+                                      (handle : epoch-handle)
+                                      (receipt-epoch : :fixnum)
+                                      (receipt-status : :symbol))
+  => marlin-dispatch-reconciliation
+  (using (h handle :- epoch-handle)
+    (let* ((actor (make-open-focus-actor
+                    task-id
+                    '("kontinuum.live-evolution")
+                    '(read-evidence execute-frontier)
+                    scope-mode: 'project
+                    shared-context-cut: h.epoch-id
+                    kv-prefix-digest: (string-append "prod:" (%producer-digest->string h.producer))))
+           ;; Bind actor's fencing-epoch to the live EpochHandle epoch-id
+           (fenced-actor
+            (let ((ep h.epoch-id))
+              (.o (:: @ actor) (fencing-epoch := ep))))
+           (dispatch (make-graph-marlin-dispatch
+                       fenced-actor
+                       operation: 'execute-frontier
+                       substrate-target: 'none))
+           (admitted? (and (.ref dispatch 'admitted?) #t))
+           (env (.ref dispatch 'envelope))
+           (abi-vec (if env (graph-marlin-dispatch->c-abi-vector env) '#()))
+           (rid (if env (.ref env 'request-id) "none"))
+           (receipt (make-marlin-execution-receipt
+                      rid task-id receipt-epoch status: receipt-status))
+           (rec (reconcile-marlin-execution-receipt fenced-actor receipt)))
+      (make-marlin-dispatch-reconciliation
+        admitted?
+        (vector-length abi-vec)
+        (and (.ref rec 'accepted?) #t)
+        (.ref rec 'reason)
+        (.ref fenced-actor 'fencing-epoch)))))
