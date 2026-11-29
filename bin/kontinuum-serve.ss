@@ -20,7 +20,9 @@
         :kontinuum-serve/serve-types
         :kontinuum-serve/spec-pipeline
         :kontinuum-serve/mode-selector
-        :kontinuum-serve/spec-batch)
+        :kontinuum-serve/spec-batch
+        :tao3k/kontinuum/runtime/evidence/store
+        :tao3k/kontinuum/runtime/evolution/engine)
 (export main)
 
 (def %eff-serve-rollback (make-effect 'kont-serve-rollback))
@@ -669,26 +671,34 @@
 (def (make-http-router (st : server-state))
   => ServerMux
   (using (s st :- server-state)
+    (def evo-engine (make-live-evolution-engine 16 4))
+    (def ev-store (make-live-evidence-store))
+    (def causal-bypass-hits (make-atomic-fxbox 0))
     (def (handle-health (_req : Request) (resp : ResponseHandler))
       => :void
-      (write-json-response! resp OK
-        (hash ("status" "ok")
-              ("engine" "kontinuum")
-              ("http_stack" "gerbil-std-net-http-server")
-              ("backend" (c-kont-engine-backend-name s.engine))
-              ("device" (c-kont-engine-device-name s.engine))
-              ("dtype" (c-kont-dtype-name (c-kont-model-weight-dtype s.model)))
-              ("arch" (c-kont-model-arch-name s.model))
-              ("has_qk_norm" (= (c-kont-model-has-qk-norm s.model) 1))
-              ("model" s.model-name)
-              ("continuous_batching" #t)
-              ("max_batch" s.max-batch)
-              ("max_seq_len" s.max-seq-len)
-              ("zero_copy_cow" (= (c-kont-engine-zero-copy-arena s.engine) 1))
-              ("batch_invariant_0ulp" #t)
-              ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
-              ("c4_graph_kv" #t)
-              ("plan_id" (c-kont-engine-active-plan-id s.engine)))))
+      (let ((ep (evolution-engine-epoch-snapshot evo-engine)))
+        (write-json-response! resp OK
+          (hash ("status" "ok")
+                ("engine" "kontinuum")
+                ("http_stack" "gerbil-std-net-http-server")
+                ("backend" (c-kont-engine-backend-name s.engine))
+                ("device" (c-kont-engine-device-name s.engine))
+                ("dtype" (c-kont-dtype-name (c-kont-model-weight-dtype s.model)))
+                ("arch" (c-kont-model-arch-name s.model))
+                ("has_qk_norm" (= (c-kont-model-has-qk-norm s.model) 1))
+                ("model" s.model-name)
+                ("continuous_batching" #t)
+                ("max_batch" s.max-batch)
+                ("max_seq_len" s.max-seq-len)
+                ("zero_copy_cow" (= (c-kont-engine-zero-copy-arena s.engine) 1))
+                ("batch_invariant_0ulp" #t)
+                ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
+                ("c4_graph_kv" #t)
+                ("plan_id" (c-kont-engine-active-plan-id s.engine))
+                ("epoch_id" (json-get ep "epoch_id"))
+                ("producer_digest" (json-get ep "producer_digest"))
+                ("sealed_evidence_count" (evidence-store-count ev-store))
+                ("causal_bypass_hits" (atomic-fxbox-ref causal-bypass-hits (memory-order acquire)))))))
 
     (def (handle-models (_req : Request) (resp : ResponseHandler))
       => :void
@@ -772,15 +782,28 @@
       => :void
       (if (string=? (Request-method req) "POST")
         (let* ((obj (read-request-json req))
-               (fid (json-get obj "id"))
+               (fid-raw (or (json-get obj "id") (json-get obj "subject_key")))
+               (fid (cond
+                     ((string? fid-raw) fid-raw)
+                     ((fixnum? fid-raw) (number->string fid-raw))
+                     ((integer? fid-raw) (number->string fid-raw))
+                     (else #f)))
                (v-raw (json-get obj "valid"))
-               (valid? (if (boolean? v-raw) v-raw #t))
+               (ret-raw (json-get obj "retract"))
+               (valid? (cond
+                        ((boolean? v-raw) v-raw)
+                        ((eq? ret-raw #t) #f)
+                        (else #t)))
                (p-raw (json-get obj "price"))
                (price (and (real? p-raw) p-raw))
                (l-raw (json-get obj "label"))
-               (label (and (string? l-raw) l-raw)))
+               (label (and (string? l-raw) l-raw))
+               (vt-raw (json-get obj "valid_time"))
+               (vt (and (fixnum? vt-raw) vt-raw))
+               (kt-raw (json-get obj "knowledge_time"))
+               (kt (and (fixnum? kt-raw) kt-raw)))
           (if (and (string? fid) (fx> (string-length fid) 0))
-            (let ((res (fact-store-upsert! s.facts fid valid? price label)))
+            (let ((res (fact-store-upsert! s.facts fid valid? price label vt kt)))
               (clear-lineage-pool!)
               (mutex-lock! s.q-mutex)
               (condition-variable-signal! s.q-cv)
@@ -870,6 +893,33 @@
                                        spec-w spec-b ad-cut verify-logits? disable-sharing?)))))))
         (write-json-response! resp Method-Not-Allowed (hash ("error" "use POST /v1/graph/execute")))))
 
+    (def (run-live-decode-sync! (prompt-str : :string) (max-toks : :fixnum))
+      (let* ((seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
+             (req-id (string-append "causal-" (number->string (now-ms)) "-" (number->string seq-n)))
+             (pvec (encode-to-vector s.tok prompt-str))
+             (plen (fxmax 1 (vector-length pvec)))
+             (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id s.tok))))
+             (req (make-gen-req
+                    req-id pvec-safe plen (hash-bytes-fnv1a pvec-safe)
+                    (fxmax 1 max-toks) #f #f #f #f #f #f
+                    (make-atomic-fxbox 0)
+                    #f #f #f '() 0 0 0 '() #f 0 0 0 '() #f
+                    0 1 0 #f #f
+                    0 0 0 0 0 2000 0 0 0.0 0 14695981039346656037
+                    (now-s) 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
+                    #f 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
+                    '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
+                    (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f)))
+        (enqueue-request! s req)
+        (let wait-loop ()
+          (let ((ev (req-pop-event! req)))
+            (cond
+              ((not ev) (values "" 0))
+              ((eq? (car ev) 'done)
+               (let ((info (cdr ev)))
+                 (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)))))
+              (else (wait-loop)))))))
+
     (def (handle-generate (is-chat? : :boolean))
       => :procedure
       (lambda ((req : Request) (resp : ResponseHandler))
@@ -895,15 +945,37 @@
                (to-raw (json-get obj "timeout_ms"))
                (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
                (contract (parse-plan-contract (json-get obj "plan_contract")))
+               (causal-ctx (json-get obj "causal_context"))
                (custom-rid (json-get obj "request_id"))
                (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
                (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
                          custom-rid
                          (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
-          (let-values (((spec-w spec-b ad-cut verify-logits? disable-sharing?) (parse-spec-options obj req-id)))
-            (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
-                               ban-substr session-id tool-ttl-ms timeout-ms contract #f
-                               spec-w spec-b ad-cut verify-logits? disable-sharing?)))))
+          (if (and (not stream?) (hash-table? causal-ctx))
+            (let* ((ep (evolution-engine-epoch-snapshot evo-engine))
+                   (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
+                        (hash-put! causal-ctx "producer_digest" (json-get ep "producer_digest"))))
+                   (cb (evidence-store-execute-or-bypass!
+                         ev-store s.facts causal-ctx prompt-str max-toks run-live-decode-sync!))
+                   (text (or (json-get cb "text") ""))
+                   (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
+                   (tier (or (json-get cb "selected_tier") "tier-full-cold"))
+                   (_ (when (string=? tier "tier-bypass")
+                        (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))))
+                   (reason (cond
+                            ((string=? tier "tier-bypass") 'causal_bypass)
+                            ((string=? tier "tier-decline") 'declined)
+                            (else 'stop)))
+                   (kont-meta (hash ("batch_invariant_0ulp" #t)
+                                    ("epoch_id" (json-get ep "epoch_id"))
+                                    ("producer_digest" (json-get ep "producer_digest"))
+                                    ("causal_bypass" cb))))
+              (write-completion-response! resp is-chat? req-id s.model-name
+                                          reason text 0 n-gen kont-meta))
+            (let-values (((spec-w spec-b ad-cut verify-logits? disable-sharing?) (parse-spec-options obj req-id)))
+              (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
+                                 ban-substr session-id tool-ttl-ms timeout-ms contract #f
+                                 spec-w spec-b ad-cut verify-logits? disable-sharing?))))))
 
     (new-static-mux
       path: "/health" (new-closure-handler handle-health)

@@ -207,7 +207,17 @@
         c-kont-lineage-pool-hits
         c-kont-lineage-pool-appends
         c-kont-lineage-pool-active-lineages
-        c-kont-verify-lineage-pool-isolation-and-0ulp)
+        c-kont-verify-lineage-pool-isolation-and-0ulp
+        ;; Isolated Live-Evolution Metal PSO 0-ULP Qualification & Fail-Closed Latch
+        c-kont-metal-available
+        c-kont-metal-eval-reset-worker
+        c-kont-metal-eval-is-healthy
+        c-kont-metal-eval-last-compile-us
+        c-kont-metal-eval-last-baseline-us
+        c-kont-metal-eval-last-candidate-us
+        c-kont-metal-eval-rmsnorm-candidate-0ulp
+        c-kont-metal-eval-q4-gemm-candidate-0ulp
+        c-kont-metal-eval-flash-gqa-candidate-0ulp)
 
 (extern
   c-kont-backend-kind
@@ -400,7 +410,15 @@
   c-kont-lineage-pool-hits
   c-kont-lineage-pool-appends
   c-kont-lineage-pool-active-lineages
-  c-kont-verify-lineage-pool-isolation-and-0ulp)
+  c-kont-verify-lineage-pool-isolation-and-0ulp
+  c-kont-metal-eval-reset-worker
+  c-kont-metal-eval-is-healthy
+  c-kont-metal-eval-last-compile-us
+  c-kont-metal-eval-last-baseline-us
+  c-kont-metal-eval-last-candidate-us
+  c-kont-metal-eval-rmsnorm-candidate-0ulp
+  c-kont-metal-eval-q4-gemm-candidate-0ulp
+  c-kont-metal-eval-flash-gqa-candidate-0ulp)
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
@@ -721,7 +739,15 @@
               c-kont-lineage-pool-hits
               c-kont-lineage-pool-appends
               c-kont-lineage-pool-active-lineages
-              c-kont-verify-lineage-pool-isolation-and-0ulp))
+              c-kont-verify-lineage-pool-isolation-and-0ulp
+              c-kont-metal-eval-reset-worker
+              c-kont-metal-eval-is-healthy
+              c-kont-metal-eval-last-compile-us
+              c-kont-metal-eval-last-baseline-us
+              c-kont-metal-eval-last-candidate-us
+              c-kont-metal-eval-rmsnorm-candidate-0ulp
+              c-kont-metal-eval-q4-gemm-candidate-0ulp
+              c-kont-metal-eval-flash-gqa-candidate-0ulp))
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
   (define c-kont-os-thread-bucket (c-lambda () unsigned-int32 "kont_os_thread_bucket"))
@@ -943,7 +969,18 @@
   (define c-kont-lineage-pool-hits (c-lambda (kont_lineage_pool_t*) unsigned-int64 "kont_lineage_pool_hits"))
   (define c-kont-lineage-pool-appends (c-lambda (kont_lineage_pool_t*) unsigned-int64 "kont_lineage_pool_appends"))
   (define c-kont-lineage-pool-active-lineages (c-lambda (kont_lineage_pool_t*) unsigned-int32 "kont_lineage_pool_active_lineages"))
-  (define c-kont-verify-lineage-pool-isolation-and-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_lineage_pool_isolation_and_0ulp")))
+  (define c-kont-verify-lineage-pool-isolation-and-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_lineage_pool_isolation_and_0ulp"))
+  (define c-kont-metal-eval-reset-worker (c-lambda () void "kont_metal_eval_reset_worker"))
+  (define c-kont-metal-eval-is-healthy (c-lambda () int32 "kont_metal_eval_is_healthy"))
+  (define c-kont-metal-eval-last-compile-us (c-lambda () unsigned-int64 "kont_metal_eval_last_compile_us"))
+  (define c-kont-metal-eval-last-baseline-us (c-lambda () unsigned-int64 "kont_metal_eval_last_baseline_us"))
+  (define c-kont-metal-eval-last-candidate-us (c-lambda () unsigned-int64 "kont_metal_eval_last_candidate_us"))
+  (define c-kont-metal-eval-rmsnorm-candidate-0ulp (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_rmsnorm_candidate_0ulp"))
+  (define c-kont-metal-eval-q4-gemm-candidate-0ulp (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_q4_gemm_candidate_0ulp"))
+  (define c-kont-metal-eval-flash-gqa-candidate-0ulp (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_flash_gqa_candidate_0ulp")))
+
+(def (c-kont-metal-available)
+  (c-kont-backend-available "metal"))
 
 ;; On success Gambit owns a by-value ticket independent of the reusable backend slot.
 (def (c-kont-engine-batch-submit-async engine batch deterministic logits)

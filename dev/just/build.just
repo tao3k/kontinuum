@@ -59,6 +59,11 @@ build-substrate: prepare-store
         -framework Accelerate -framework Metal -framework MetalPerformanceShaders -framework Foundation -lm \
         -install_name "{{ native_lib_path }}" \
         -o "{{ native_lib_path }}"; \
+      {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra \
+        -I"{{ justfile_directory() }}/csrc/include" \
+        "{{ justfile_directory() }}/csrc/backends/metal/kontinuum_metal_eval_worker.c" \
+        -L"{{ native_runtime_dir }}" -lkontinuum_substrate -Wl,-rpath,"{{ native_runtime_dir }}" \
+        -o "{{ native_runtime_dir }}/kontinuum-metal-eval-worker"; \
     else \
       {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -shared \
         -I"{{ justfile_directory() }}/csrc/include" \

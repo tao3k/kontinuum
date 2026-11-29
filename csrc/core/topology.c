@@ -155,3 +155,20 @@ uint64_t kont_process_peak_rss_kb(void) {
     }
     return 0ULL;
 }
+
+#if !(defined(KONT_ENABLE_METAL) && defined(__APPLE__))
+void kont_metal_eval_reset_worker(void) {}
+int32_t kont_metal_eval_is_healthy(void) { return 0; }
+uint64_t kont_metal_eval_last_compile_us(void) { return 0u; }
+uint64_t kont_metal_eval_last_baseline_us(void) { return 0u; }
+uint64_t kont_metal_eval_last_candidate_us(void) { return 0u; }
+int32_t kont_metal_eval_rmsnorm_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
+    (void)s; (void)f; (void)d; (void)b; return -2;
+}
+int32_t kont_metal_eval_q4_gemm_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
+    (void)s; (void)f; (void)d; (void)b; return -2;
+}
+int32_t kont_metal_eval_flash_gqa_candidate_0ulp(const char *s, const char *f, uint32_t nh, uint32_t b) {
+    (void)s; (void)f; (void)nh; (void)b; return -2;
+}
+#endif

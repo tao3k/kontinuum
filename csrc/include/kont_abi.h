@@ -355,4 +355,23 @@ int32_t              kont_verify_lineage_pool_isolation_and_0ulp(const char *bac
 }
 #endif
 
+/* ── Isolated Live-Evolution Metal PSO 0-ULP Qualification & Fail-Closed Latch ── */
+void     kont_metal_eval_reset_worker(void);
+int32_t  kont_metal_eval_is_healthy(void);
+uint64_t kont_metal_eval_last_compile_us(void);
+uint64_t kont_metal_eval_last_baseline_us(void);
+uint64_t kont_metal_eval_last_candidate_us(void);
+int32_t  kont_metal_eval_rmsnorm_candidate_0ulp(const char *msl_source,
+                                                const char *fn_name,
+                                                uint32_t dim,
+                                                uint32_t batch_size);
+int32_t  kont_metal_eval_q4_gemm_candidate_0ulp(const char *msl_source,
+                                                const char *fn_name,
+                                                uint32_t dim,
+                                                uint32_t batch_size);
+int32_t  kont_metal_eval_flash_gqa_candidate_0ulp(const char *msl_source,
+                                                  const char *fn_name,
+                                                  uint32_t n_heads,
+                                                  uint32_t batch_size);
+
 #endif /* KONT_ABI_H */
