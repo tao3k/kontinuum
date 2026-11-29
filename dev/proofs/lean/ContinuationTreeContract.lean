@@ -475,4 +475,54 @@ theorem plas_aging_starvation_freedom_and_srpt
   unfold plasScore
   omega
 
+/-- Fast-lane headroom admission predicate (`KONTINUUM_SHORT_RESERVE_SLOTS` in
+    `scheduler-loop.ss`): un-aged monoliths (`estWork > shortThresh ∧ score > 0`)
+    are capped at `maxBatch - reserveSlots`, while short requests and fully-aged
+    monoliths (`score = 0`) may claim up to `maxBatch`. -/
+def canAdmitFastLane (curActive maxBatch reserveSlots estWork ageSteps shortThresh : Nat) : Bool :=
+  let score := plasScore estWork ageSteps
+  let fastEligible := decide (estWork ≤ shortThresh) || decide (score = 0)
+  decide (curActive < maxBatch) &&
+  (decide (reserveSlots = 0) || fastEligible || decide (curActive < maxBatch - reserveSlots))
+
+/-- Theorem 12: PLAS fast-lane bounded admission, immediate short headroom,
+    and unconditional monolith liveness:
+    (a) Whenever `canAdmitFastLane` returns `true`, `curActive + 1 <= maxBatch`.
+    (b) When un-aged monoliths saturate the long cap (`curActive = maxBatch - reserveSlots`)
+        with `0 < reserveSlots < maxBatch`, another un-aged monolith is blocked
+        (`false`) while any arriving short request (`shortWork <= shortThresh`) is
+        immediately admitted (`true`) into the open fast lane.
+    (c) Once any blocked monolith ages to `ageSteps >= longWork`, its score hits `0`
+        and `canAdmitFastLane` flips to `true` (zero starvation). -/
+theorem plas_fastlane_bounded_admission_and_liveness
+    (curActive maxBatch reserveSlots shortWork longWork ageSteps shortThresh : Nat)
+    (hResPos : 0 < reserveSlots)
+    (hResLt : reserveSlots < maxBatch)
+    (hShort : shortWork ≤ shortThresh)
+    (hLong : shortThresh < longWork) :
+    (canAdmitFastLane curActive maxBatch reserveSlots longWork ageSteps shortThresh = true →
+      curActive + 1 ≤ maxBatch) ∧
+    canAdmitFastLane (maxBatch - reserveSlots) maxBatch reserveSlots longWork 0 shortThresh = false ∧
+    canAdmitFastLane (maxBatch - reserveSlots) maxBatch reserveSlots shortWork 0 shortThresh = true ∧
+    canAdmitFastLane (maxBatch - reserveSlots) maxBatch reserveSlots longWork longWork shortThresh = true := by
+  unfold canAdmitFastLane plasScore
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · intro hAdmit
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hAdmit
+    omega
+  · simp only [Bool.and_eq_false_iff, Bool.or_eq_false_iff, decide_eq_false_iff_not]
+    right
+    refine ⟨⟨?_, ?_⟩, ?_⟩
+    · omega
+    · refine ⟨?_, ?_⟩ <;> omega
+    · omega
+  · simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq]
+    constructor
+    · omega
+    · left; right; left; omega
+  · simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq]
+    constructor
+    · omega
+    · left; right; right; omega
+
 end Kontinuum.ContinuationTreeContract

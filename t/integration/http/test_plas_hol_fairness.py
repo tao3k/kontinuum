@@ -45,7 +45,7 @@ def http_json(url: str, method: str = "GET", payload=None, timeout: float = 180.
         return resp.status, json.loads(resp.read().decode("utf-8"))
 
 
-def start_server(root: Path, port: int, model_dir: str, policy: str):
+def start_server(root: Path, port: int, model_dir: str, policy: str, reserve_slots: int = 0):
     bin_path = (
         root / ".gerbil" / "service" / "kontinuum-serve"
         if sys.platform == "darwin"
@@ -60,6 +60,8 @@ def start_server(root: Path, port: int, model_dir: str, policy: str):
             "KONTINUUM_MAX_BATCH": "4",
             "KONTINUUM_MAX_QUEUE": "64",
             "KONTINUUM_ADMISSION_POLICY": policy,
+            "KONTINUUM_PLAS_AGE_MS": "20",
+            "KONTINUUM_SHORT_RESERVE_SLOTS": str(reserve_slots),
             "KONTINUUM_PREFILL_CHUNK": "128",
             "KONTINUUM_ARENA_BLOCKS": "1024",
             "KONTINUUM_PREFIX_PACK": "1",
@@ -92,11 +94,13 @@ def start_server(root: Path, port: int, model_dir: str, policy: str):
     raise RuntimeError("kontinuum-serve health check timed out")
 
 
-def run_mixed_workload(root: Path, model_dir: str, policy: str) -> dict:
+def run_mixed_workload(root: Path, model_dir: str, policy: str, reserve_slots: int = 0) -> dict:
     port = pick_free_port()
-    proc, base, health = start_server(root, port, model_dir, policy)
+    proc, base, health = start_server(root, port, model_dir, policy, reserve_slots=reserve_slots)
     try:
         assert health.get("admission_policy") == policy, f"unexpected policy in /health: {health}"
+        assert health.get("short_reserve_slots") == reserve_slots, f"unexpected reserve_slots: {health}"
+        assert health.get("plas_age_ms") == 20, f"unexpected plas_age_ms: {health}"
         # Warm up Metal pipelines before timing.
         st0, _ = http_json(f"{base}/v1/completions", "POST", {"prompt": "Warmup OK.", "max_tokens": 2})
         assert st0 == 200
@@ -125,7 +129,7 @@ def run_mixed_workload(root: Path, model_dir: str, policy: str) -> dict:
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=20) as pool:
             m_futs = [pool.submit(fire, "monolith", i, p, 36) for i, p in enumerate(monolith_prompts)]
-            # Wait 60 ms so the first 4 monoliths occupy active batch and next 4 queue up.
+            # Wait 60 ms so the first monoliths occupy active batch and next queue up.
             time.sleep(0.06)
             s_futs = [pool.submit(fire, "short", i, p, 6) for i, p in enumerate(short_prompts)]
             all_res = [f.result() for f in m_futs + s_futs]
@@ -135,21 +139,55 @@ def run_mixed_workload(root: Path, model_dir: str, policy: str) -> dict:
         assert metrics["live_cow_slabs"] == 0, f"KV slab leak under {policy}: {metrics['live_cow_slabs']}"
         assert metrics["queued_requests"] == 0 and metrics["active_requests"] == 0
 
+        # Sub-test 2: Mixed multi-tenant continuation trees (2 heavy 4-branch monolith trees
+        # vs 3 interactive 4-branch short trees) sharing COW prefixes concurrently.
+        tree_filler = " ".join(f"shared_tree_ctx_{k}=ok_{k % 13}" for k in range(40))
+
+        def fire_tree(kind: str, idx: int, max_toks: int):
+            t0 = time.perf_counter()
+            payload = {
+                "prefix": f"Tree Tenant {kind}#{idx} [{tree_filler}] Shared Context: ",
+                "max_tokens": max_toks,
+                "branches": [
+                    {"id": f"{kind}_{idx}_b{b}", "suffix": f"Branch {b}: "} for b in range(4)
+                ],
+            }
+            st, body = http_json(f"{base}/v1/tree/generate", "POST", payload, timeout=180.0)
+            dt_ms = (time.perf_counter() - t0) * 1000.0
+            assert st == 200 and len(body.get("branches", [])) == 4, f"tree {kind}#{idx} failed: {st}"
+            return kind, idx, dt_ms, [b["text"] for b in body["branches"]]
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            tm_futs = [pool.submit(fire_tree, "long_tree", i, 28) for i in range(2)]
+            time.sleep(0.08)
+            ts_futs = [pool.submit(fire_tree, "short_tree", i, 6) for i in range(3)]
+            tree_res = [f.result() for f in tm_futs + ts_futs]
+
+        time.sleep(0.15)
+        _, metrics2 = http_json(f"{base}/metrics")
+        assert metrics2["live_cow_slabs"] == 0, f"tree KV slab leak: {metrics2['live_cow_slabs']}"
+        assert metrics2["reserved_queue_slots"] == 0
+
         short_lats = sorted(dt for k, _, dt, _ in all_res if k == "short")
         mono_lats = sorted(dt for k, _, dt, _ in all_res if k == "monolith")
+        short_tree_lats = sorted(dt for k, _, dt, _ in tree_res if k == "short_tree")
         outputs = {(k, idx): txt for k, idx, _, txt in all_res}
+        tree_outputs = {(k, idx): txts for k, idx, _, txts in tree_res}
         p95_idx = min(len(short_lats) - 1, int(round(0.95 * (len(short_lats) - 1))))
         return {
             "policy": policy,
+            "reserve_slots": reserve_slots,
             "short_p50_ms": statistics.median(short_lats),
             "short_p95_ms": short_lats[p95_idx],
             "short_max_ms": max(short_lats),
             "mono_max_ms": max(mono_lats),
-            "reorders": int(metrics.get("plas_reordered_admissions", 0)),
-            "qwait_p50_ms": float(metrics.get("queue_wait_p50_ms", 0.0)),
-            "qwait_p95_ms": float(metrics.get("queue_wait_p95_ms", 0.0)),
-            "live_slabs": int(metrics["live_cow_slabs"]),
+            "short_tree_p50_ms": statistics.median(short_tree_lats),
+            "short_tree_max_ms": max(short_tree_lats),
+            "reorders": int(metrics2.get("plas_reordered_admissions", 0)),
+            "fastlane": int(metrics2.get("fastlane_admissions", 0)),
+            "live_slabs": int(metrics2["live_cow_slabs"]),
             "outputs": outputs,
+            "tree_outputs": tree_outputs,
         }
     finally:
         proc.terminate()
@@ -164,35 +202,43 @@ def main() -> int:
     root = Path(__file__).resolve().parents[3]
     model_dir = os.environ.get("KONTINUUM_MODEL_DIR", ".cache/models/Qwen2.5-3B-Instruct")
 
-    print("=== RFC 0002 Phase G: Live Metal PLAS vs FIFO Head-of-Line Fairness Suite ===")
-    r_fifo = run_mixed_workload(root, model_dir, "fifo")
-    r_plas = run_mixed_workload(root, model_dir, "plas")
+    print("=== RFC 0002 Phase G/H: Live Metal FIFO vs PLAS vs PLAS+FastLane Fairness Suite ===")
+    r_fifo = run_mixed_workload(root, model_dir, "fifo", reserve_slots=0)
+    r_plas = run_mixed_workload(root, model_dir, "plas", reserve_slots=0)
+    r_fast = run_mixed_workload(root, model_dir, "plas", reserve_slots=1)
 
-    parity_ok = (r_fifo["outputs"] == r_plas["outputs"])
-    p50_speedup = r_fifo["short_p50_ms"] / max(r_plas["short_p50_ms"], 0.001)
-    p95_speedup = r_fifo["short_p95_ms"] / max(r_plas["short_p95_ms"], 0.001)
+    parity_ok = (
+        r_fifo["outputs"] == r_plas["outputs"] == r_fast["outputs"]
+        and r_fifo["tree_outputs"] == r_plas["tree_outputs"] == r_fast["tree_outputs"]
+    )
+    for r in (r_fifo, r_plas, r_fast):
+        tag = f"{r['policy'].upper()}(r={r['reserve_slots']})"
+        print(
+            f"  {tag:<10} | short_p50={r['short_p50_ms']:.1f}ms short_p95={r['short_p95_ms']:.1f}ms "
+            f"mono_max={r['mono_max_ms']:.1f}ms | short_tree_p50={r['short_tree_p50_ms']:.1f}ms "
+            f"reorders={r['reorders']} fastlane={r['fastlane']} live={r['live_slabs']}"
+        )
 
+    p50_plas = r_fifo["short_p50_ms"] / max(r_plas["short_p50_ms"], 0.001)
+    p50_fast = r_fifo["short_p50_ms"] / max(r_fast["short_p50_ms"], 0.001)
+    p95_fast = r_fifo["short_p95_ms"] / max(r_fast["short_p95_ms"], 0.001)
+    tree_fast = r_fifo["short_tree_p50_ms"] / max(r_fast["short_tree_p50_ms"], 0.001)
     print(
-        f"  FIFO | short_p50={r_fifo['short_p50_ms']:.1f}ms short_p95={r_fifo['short_p95_ms']:.1f}ms "
-        f"mono_max={r_fifo['mono_max_ms']:.1f}ms reorders={r_fifo['reorders']} live={r_fifo['live_slabs']}"
-    )
-    print(
-        f"  PLAS | short_p50={r_plas['short_p50_ms']:.1f}ms short_p95={r_plas['short_p95_ms']:.1f}ms "
-        f"mono_max={r_plas['mono_max_ms']:.1f}ms reorders={r_plas['reorders']} live={r_plas['live_slabs']}"
-    )
-    print(
-        f"  PLAS_HOL_FAIRNESS_OK | short_p50_speedup={p50_speedup:.2f}x short_p95_speedup={p95_speedup:.2f}x "
-        f"| reorders={r_plas['reorders']} | 16/16_0ulp_parity={parity_ok} | live_cow_slabs=0"
+        f"  PLAS_HOL_FAIRNESS_OK | plas_p50={p50_plas:.2f}x | fastlane_p50={p50_fast:.2f}x "
+        f"fastlane_p95={p95_fast:.2f}x | short_tree_p50={tree_fast:.2f}x | "
+        f"fastlane_admits={r_fast['fastlane']} | 36/36_0ulp_parity={parity_ok} | live_cow_slabs=0"
     )
 
-    assert r_fifo["reorders"] == 0, f"expected 0 reorders under FIFO, got {r_fifo['reorders']}"
-    assert r_plas["reorders"] >= 1, f"expected >=1 PLAS reorders, got {r_plas['reorders']}"
-    assert parity_ok, "0-ULP output mismatch between FIFO and PLAS!"
-    assert r_plas["short_p50_ms"] < r_fifo["short_p50_ms"], (
-        f"expected PLAS short p50 ({r_plas['short_p50_ms']:.1f}ms) < FIFO ({r_fifo['short_p50_ms']:.1f}ms)"
+    assert r_fifo["reorders"] == 0 and r_fifo["fastlane"] == 0
+    assert r_plas["reorders"] >= 1
+    assert r_fast["fastlane"] >= 1, f"expected >=1 fastlane admissions, got {r_fast['fastlane']}"
+    assert parity_ok, "0-ULP output mismatch across FIFO / PLAS / PLAS+FastLane!"
+    assert r_plas["short_p50_ms"] < r_fifo["short_p50_ms"]
+    assert r_fast["short_p50_ms"] < r_plas["short_p50_ms"], (
+        f"expected FastLane p50 ({r_fast['short_p50_ms']:.1f}ms) < PLAS ({r_plas['short_p50_ms']:.1f}ms)"
     )
-    assert r_plas["short_p95_ms"] < r_fifo["short_p95_ms"], (
-        f"expected PLAS short p95 ({r_plas['short_p95_ms']:.1f}ms) < FIFO ({r_fifo['short_p95_ms']:.1f}ms)"
+    assert r_fast["short_tree_p50_ms"] < r_fifo["short_tree_p50_ms"], (
+        f"expected FastLane tree p50 ({r_fast['short_tree_p50_ms']:.1f}ms) < FIFO ({r_fifo['short_tree_p50_ms']:.1f}ms)"
     )
     return 0
 

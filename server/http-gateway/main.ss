@@ -34,6 +34,9 @@
          (result-cache-ttl-ms (env-int "KONTINUUM_RESULT_CACHE_TTL_MS" (if cross-tenant-dedup? 30000 0)))
          (joint-cut-mode (or (getenv "KONTINUUM_JOINT_POLICY" #f) "auto"))
          (admission-policy (or (getenv "KONTINUUM_ADMISSION_POLICY" #f) "plas"))
+         (plas-age-ms (fxmax 1 (env-int "KONTINUUM_PLAS_AGE_MS" 20)))
+         (short-reserve-slots (fxmax 0 (fxmin (fxmax 0 (fx- max-batch 1))
+                                              (env-int "KONTINUUM_SHORT_RESERVE_SLOTS" 0))))
          (gpu-batch (fxmax max-batch prefill-chunk))
          (tok-path (string-append model-dir "/tokenizer.json"))
          (model-name (detect-model-name model-dir)))
@@ -41,6 +44,7 @@
     (displayln "=== Kontinuum Continuous-Batching Metal Inference Server ===")
     (displayln "  Loading " model-name " (" (if use-q4? "Q4_0" "FP16") ") from " model-dir
                " | max_batch=" max-batch " max_queue=" max-queue " admission=" admission-policy
+               " plas_age_ms=" plas-age-ms " fastlane=" short-reserve-slots
                " http_timeout_s=" http-timeout-s
                " prefill_chunk=" prefill-chunk " max_seq=" max-seq-len " arena_blocks=" arena-blocks " tpb=" tpb)
     (let* ((t0 (now-s))
@@ -58,7 +62,8 @@
            (st (make-server-state
                  model-name model tok digit-tbl arena mctx bctx bctx-pf radix
                  max-batch max-queue max-seq-len arena-blocks tpb prefill-chunk
-                 prefix-pack? cross-tenant-dedup? result-cache-ttl-ms joint-cut-mode admission-policy
+                 prefix-pack? cross-tenant-dedup? result-cache-ttl-ms joint-cut-mode
+                 admission-policy plas-age-ms short-reserve-slots
                  (make-hash-table)
                  (make-hash-table)
                  (make-live-fact-store)
@@ -72,7 +77,7 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0)

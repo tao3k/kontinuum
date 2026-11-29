@@ -56,7 +56,7 @@ def main() -> int:
         ("lean-continuation-kv", ["lean", "dev/proofs/lean/ContinuationKV.lean"]),
         ("lean-tree-cancel", ["lean", "dev/proofs/lean/TreeCancelRadixRefinement.lean"]),
         ("lean-multilevel", ["lean", "dev/proofs/lean/MultiLevelTreeRefinement.lean"]),
-        ("lean-tree-contract-11", ["lean", "dev/proofs/lean/ContinuationTreeContract.lean"]),
+        ("lean-tree-contract-12", ["lean", "dev/proofs/lean/ContinuationTreeContract.lean"]),
         (
             "quint-tree-cancel",
             [

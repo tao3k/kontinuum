@@ -888,3 +888,40 @@ Measured live on Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, =max_batch=4=, 
   =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (11 contract theorems), Quint =3/3= (0.85s), and
   all *8 live Metal integration suites* (including =test_plas_hol_fairness.py= and
   =test_backpressure_and_0ulp.py=) passed *=13/13 in 133.56s=* (=RFC0002_REPRODUCE_ALL_OK=).
+
+* 20. Phase H Closure: Configurable PLAS Aging Quantum, Fast-Lane Headroom Reservation, Mixed Multi-Tenant Tree Fairness & Lean Theorem 12
+
+** 20.1 Three-Way Live Metal Evaluation (=FIFO= vs =PLAS= vs =PLAS+FastLane=, Flat + Multi-Tenant COW Trees)
+
+Adding configurable aging (=KONTINUUM_PLAS_AGE_MS=, default =20=) and active-batch fast-lane
+headroom (=KONTINUUM_SHORT_RESERVE_SLOTS=, default =0=; caps un-aged monoliths at
+=max_batch - reserve= while keeping =reserve= open for short interactive turns and fully-aged
+monoliths) in [[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
+[[file:../../server/http-gateway/main.ss][main.ss]],
+[[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]], and
+[[file:../../server/http-gateway/http-routes.ss][http-routes.ss]], we ran the extended 3-way
+suite [[file:../../t/integration/http/test_plas_hol_fairness.py][test_plas_hol_fairness.py]] on
+live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, =max_batch=4=, covering both 16 mixed flat
+requests and 5 mixed 4-branch COW continuation trees = 36 logical completions):
+
+| Policy (=max_batch=4=) | Short p50 (ms) | Short p95 (ms) | Monolith Max (ms) | Short Tree p50 (ms) | Reorders / FastLane | 36/36 0-ULP | Live |
+|------------------------+----------------+----------------+-------------------+---------------------+---------------------+-------------+------|
+| =FIFO (r=0)= | =16,537.8= | =16,926.7= | =16,066.6= | =7,171.5= | =0 / 0= | ref | =0= |
+| =PLAS (r=0)= | =2,343.6= (*=7.06x=*) | =4,264.0= (*=3.97x=*) | =17,584.7= (+9.4%) | =6,662.7= (=1.08x=) | =4 / 0= | *=True=* | =0= |
+| =PLAS+FastLane (r=1)= | *=2,264.8=* (*=7.30x=*) | *=2,698.8=* (*=6.27x=*) | =19,123.9= (+19.0%, 8/8 complete) | *=5,416.4=* (*=1.32x=*) | =4 / 13= | *=True=* | =0= |
+
+- Fast-lane headroom (=r=1=) cuts interactive short-agent p95 tail latency a further *=1.58x=*
+  beyond plain PLAS (*=6.27x=* faster than FIFO) and accelerates multi-tenant interactive COW
+  continuation trees by *=1.32x=* on top of COW prefix sharing, with =36/36= bit-exact 0-ULP
+  output parity, zero monolith starvation, and =live_cow_slabs == 0=.
+
+** 20.2 Lean 4 Theorem 12 & Full 13-Step Reproducibility Closure
+
+- *Lean 4 Theorem 12* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+  proved =plas_fastlane_bounded_admission_and_liveness= (*12 unbounded theorems*, *0 =sorry=*,
+  *0 warnings*), formally verifying =active <= maxBatch=, immediate fast-lane admission for short
+  requests when un-aged monoliths hit =maxBatch - reserve=, and unconditional monolith liveness
+  once =ageSteps >= longWork=.
+- *Full 13-Step Gate* (=just verify-rfc0002-all=): =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules
+  (12 contract theorems), Quint =3/3= (0.75s), and all *8 live Metal integration suites* passed
+  *=13/13 in 158.40s=* (=RFC0002_REPRODUCE_ALL_OK=).

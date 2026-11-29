@@ -167,6 +167,8 @@
               ("prefix_lineage_packing" s.prefix-pack?)
               ("joint_cut_policy" s.joint-cut-mode)
               ("admission_policy" s.admission-policy)
+              ("plas_age_ms" s.plas-age-ms)
+              ("short_reserve_slots" s.short-reserve-slots)
               ("extent_captured_continuations" #t)
               ("tree_orchestration" #t)
               ("tree_early_cancel" #t)
@@ -204,6 +206,7 @@
               ("oom_rejected_requests" (atomic-fxbox-ref s.reqs-oom (memory-order acquire)))
               ("queue_rejected_requests" (atomic-fxbox-ref s.reqs-queue-rejected (memory-order acquire)))
               ("plas_reordered_admissions" (atomic-fxbox-ref s.plas-reorders (memory-order acquire)))
+              ("fastlane_admissions" (atomic-fxbox-ref s.fastlane-admissions (memory-order acquire)))
               ("tokens_generated" (atomic-fxbox-ref s.toks-generated (memory-order acquire)))
               ("live_cow_slabs" (c-kont-arena-live-blocks s.arena))
               ("peak_cow_slabs" (c-kont-arena-peak-live-blocks s.arena))
@@ -414,9 +417,24 @@
         (write-json-response! resp Method-Not-Allowed
                               (hash ("error" "use POST /v1/tree/search")))))
 
+    (def (run-marlin-live-decode! (prompt-str : :string) (max-toks : :fixnum))
+      (let* ((req-id (string-append "marlin-" (uuid->string (random-uuid))))
+             (req    (make-pending-gen-req s req-id prompt-str max-toks #f #f #f #f #f #f #f)))
+        (if (not (try-enqueue-request! s req))
+          (values "" 0)
+          (let wait-loop ()
+            (let ((ev (req-pop-event! req)))
+              (cond
+                ((not ev) (values "" 0))
+                ((eq? (car ev) 'done)
+                 (let ((info (cdr ev)))
+                   (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)))))
+                (else (wait-loop))))))))
+
     (let-values (((handle-engine-epoch handle-evolution-admit handle-marlin-route
-                   handle-evolution-reset handle-evolution-calibrate)
-                  (make-live-evolution-handlers)))
+                   handle-evolution-reset handle-evolution-calibrate
+                   handle-marlin-seal handle-marlin-retract handle-marlin-execute)
+                  (make-live-evolution-handlers run-marlin-live-decode!)))
       (new-static-mux
         path: "/health" (new-closure-handler handle-health)
         path: "/v1/models" (new-closure-handler handle-models)
@@ -437,4 +455,7 @@
         path: "/v1/engine/evolution/admit" (new-closure-handler handle-evolution-admit)
         path: "/v1/engine/evolution/reset-worker" (new-closure-handler handle-evolution-reset)
         path: "/v1/engine/evolution/calibrate" (new-closure-handler handle-evolution-calibrate)
-        path: "/v1/marlin/query/route" (new-closure-handler handle-marlin-route)))))
+        path: "/v1/marlin/query/route" (new-closure-handler handle-marlin-route)
+        path: "/v1/marlin/evidence/seal" (new-closure-handler handle-marlin-seal)
+        path: "/v1/marlin/facts/retract" (new-closure-handler handle-marlin-retract)
+        path: "/v1/marlin/query/execute" (new-closure-handler handle-marlin-execute)))))
