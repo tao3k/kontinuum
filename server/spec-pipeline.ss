@@ -38,6 +38,7 @@
         structural-trigger-piece?
         hard-json-anchor-piece?
         build-history-s32
+        get-req-history-s32!
         fnv64-chain
         parse-spec-options
         build-kont-response-meta
@@ -79,6 +80,60 @@
 (def *lineage-pool* #f)
 (def *no-lineage-draft-mu* (make-mutex 'no-lineage-draft))
 (def *no-lineage-draft-tbl* (make-hash-table))
+
+;; Phase I2 O(1) incremental cached token history buffer per request (eliminates O(plen) copy/step!).
+(defstruct req-hist-buf
+  ((buf :- :s32vector)
+   (len :- :fixnum)
+   (cap :- :fixnum))
+  final: #t)
+
+(def *req-hist-mu* (make-mutex 'req-hist-buf))
+(def *req-hist-tbl* (make-hash-table))
+
+(def (cleanup-req-hist! (rid : :string))
+  => :void
+  (mutex-lock! *req-hist-mu*)
+  (hash-remove! *req-hist-tbl* rid)
+  (mutex-unlock! *req-hist-mu*)
+  (void))
+
+(def (get-req-history-s32! (req : gen-req))
+  (using (r req :- gen-req)
+    (let* ((plen (vector-length r.pvec))
+           (glen (length r.gen-ids))
+           (tot (fx+ plen glen)))
+      (mutex-lock! *req-hist-mu*)
+      (let ((hb (hash-get *req-hist-tbl* r.id)))
+        (mutex-unlock! *req-hist-mu*)
+        (if (and hb
+                 (not r.contract)
+                 (using (h hb :- req-hist-buf)
+                   (and (fx<= tot h.cap) (fx>= tot h.len))))
+          (using (h hb :- req-hist-buf)
+            (let ((delta (fx- tot h.len)))
+              (when (fx> delta 0)
+                (let fill ((xs r.gen-ids :- :list) (idx (fx- tot 1) :- :fixnum) (rem delta :- :fixnum))
+                  (when (and (pair? xs) (fx> rem 0))
+                    (s32vector-set! h.buf idx (car xs))
+                    (fill (cdr xs) (fx- idx 1) (fx- rem 1))))
+                (set! h.len tot)))
+            (values h.buf tot))
+          (let* ((cap (fxmax (fx+ plen r.max-tokens 32) (fx+ tot 32)))
+                 (buf (make-s32vector cap 0)))
+            (let lp1 ((i 0 :- :fixnum))
+              (when (fx< i plen)
+                (s32vector-set! buf i (vector-ref r.pvec i))
+                (lp1 (fx+ i 1))))
+            (let lp2 ((xs r.gen-ids :- :list) (idx (fx- tot 1) :- :fixnum))
+              (when (pair? xs)
+                (s32vector-set! buf idx (car xs))
+                (lp2 (cdr xs) (fx- idx 1))))
+            (let ((fresh (make-req-hist-buf buf tot cap)))
+              (mutex-lock! *req-hist-mu*)
+              (hash-put! *req-hist-tbl* r.id fresh)
+              (mutex-unlock! *req-hist-mu*))
+            (values buf tot)))))))
 
 (def (ensure-lineage-pool!)
   (unless *lineage-pool*
@@ -131,6 +186,7 @@
   (using (r req :- gen-req)
     (let ((lkey (req-lineage-key req)))
       (cleanup-lineage-draft-flag! r.id)
+      (cleanup-req-hist! r.id)
       (when (and (> lkey 0)
                  (not r.contract)
                  (not (memq reason '(cancelled timeout oom)))
@@ -231,7 +287,7 @@
                   ((and (string? em-raw) (string=? em-raw "auto")) -1)
                   ((and (string? em-raw) (string=? em-raw "ridge_cap")) -2)
                   ((and (string? sw-raw) (string=? sw-raw "auto")) -1)
-                  ((and (real? sw-raw) (> sw-raw 0)) (fxmin 6 (inexact->exact (floor sw-raw))))
+                  ((and (real? sw-raw) (> sw-raw 0)) (fxmin 15 (inexact->exact (floor sw-raw))))
                   (else 0)))
          (sb-raw (json-get obj "speculative_branches"))
          (spec-b (if (and (real? sb-raw) (> sb-raw 1)) (fxmin 4 (inexact->exact (floor sb-raw))) 1))
@@ -534,7 +590,7 @@
                (target-w (if ctrl
                            (using (c ctrl :- spec-phase-ctrl) c.eff-w)
                            r.speculative-w))
-               (max-w (fxmin (fxmin target-w 6) rem-cap))
+               (max-w (fxmin (fxmin target-w 15) rem-cap))
                (max-b (fxmax 1 (fxmin 4 r.spec-branches)))
                (stride (fxmax 1 max-w))
                (btoks (make-s32vector (fx* max-b stride) 0))
@@ -558,7 +614,7 @@
                  (else
                   (let* ((t-p0 (now-s))
                          (lkey (req-lineage-key req)))
-                    (let-values (((hist hlen) (build-history-s32 r.pvec r.gen-ids)))
+                    (let-values (((hist hlen) (get-req-history-s32! req)))
                       (let* ((nb (if (> lkey 0)
                                    (c-kont-lineage-pool-propose-tree-s32
                                      (ensure-lineage-pool!) lkey hist hlen max-w min-ngram max-b btoks blens)

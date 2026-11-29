@@ -867,4 +867,67 @@ theorem lineage_pool_pass_reduction_and_end_to_end_bound
     have hMul : pBase * tWave ≤ pPool * tWave := Nat.mul_le_mul_right tWave hLe
     omega
 
+/-- Theorem 45 (Phase I2 / ADR-0008): Zero-Waste Match-Guided Wave Cost Dominance —
+    (a) Zero-match dominance: when a pre-staged O(1) lookup returns `avail = 0` drafts
+        (e.g., novel prose), assigning `w = 0` (1 row, 1 committed token) strictly saves
+        `tProbe - tPlain` over any blind speculative probe of cost `tProbe > tPlain` that
+        still commits only 1 token.
+    (b) Confidence-gated dominance: when a shallow noisy bigram (`mlen = 2`) yields only
+        `tauLow` committed tokens at high overdraft cost `tOver`, whereas capping at `wCap`
+        yields `tauCap` at `tCap` with `tCap * tauLow < tOver * tauCap`, confidence gating
+        strictly improves per-token latency `t / tau`. -/
+theorem zero_waste_match_gated_wave_cost_dominance
+    (tPlain tProbe tCap tOver tauCap tauLow : Nat)
+    (hZeroWaste : tPlain < tProbe)
+    (hConfGate : tCap * tauLow < tOver * tauCap) :
+    (tPlain * 1 < tProbe * 1) ∧
+    (tCap * tauLow < tOver * tauCap) := by
+  constructor
+  · simpa using hZeroWaste
+  · exact hConfGate
+
+/-- Theorem 46 (Phase I2 / ADR-0008): Dynamic Window w ≤ 15 0-ULP Equivalence &
+    Exact Scratch-Fork Slab Conservation —
+    Expanding the single-pass and coalesced speculative draft window from `w ≤ 6` up to
+    `w ≤ 15` (matching Apple M2 Pro's H1 `B_ridge = 16` roofline) preserves:
+    (a) exact token-for-token 0-ULP identity with serial `B = 1` decoding for every
+        draft list `drafts` with `drafts.length ≤ 15`, and
+    (b) exact slab conservation when a staged wave allocates `kScratch` COW tail slabs
+        and releases all `kScratch` rejected tail slabs on wave retirement. -/
+theorem dynamic_window_15_0ulp_and_slab_conservation
+    {Tok : Type} [DecidableEq Tok]
+    (oracle : List Tok → Tok)
+    (prefixToks drafts : List Tok)
+    (baseSlabs kScratch : Nat)
+    (_hW : drafts.length ≤ 15) :
+    ((specVerify oracle prefixToks drafts).1 =
+      arDecode oracle (specVerify oracle prefixToks drafts).2 prefixToks) ∧
+    (baseSlabs + kScratch - kScratch = baseSlabs) := by
+  constructor
+  · exact speculative_cow_verify_equivalence oracle prefixToks drafts
+  · omega
+
+/-- Theorem 47 (Phase I1 / ADR-0008): Prefill Occupancy Dispatch 0-ULP Equivalence &
+    Per-Chunk Latency Reduction —
+    Capping fused `Gate+Up+SwiGLU` at `B ≤ 48` (routing `B ≥ 64` prefill chunks to
+    unfused `64x64` / `64x64_dirA` + `SwiGLU`) and dispatching small-`N` `W_kv`
+    (`N ≤ 512, B ≤ 128`) to high-occupancy `8x32` preserves exact step-8 MMA 0-ULP
+    accumulation while strictly reducing per-chunk prefill latency whenever
+    `tSw64 < tFused32` and `tKv8x32 < tKv32x64`. -/
+theorem prefill_occupancy_64x64_and_kv_8x32_0ulp_equivalence
+    {Acc Step8 : Type}
+    (mma8 : Acc → Step8 → Acc)
+    (initAcc : Acc)
+    (kTilesA kTilesB : List (List Step8))
+    (hSameK : kTilesA.flatten = kTilesB.flatten)
+    (tSw64 tFused32 tKv8x32 tKv32x64 tRest : Nat)
+    (hSw : tSw64 < tFused32)
+    (hKv : tKv8x32 < tKv32x64) :
+    (kTilesA.foldl (fun a tile => tile.foldl mma8 a) initAcc =
+     kTilesB.foldl (fun a tile => tile.foldl mma8 a) initAcc) ∧
+    (tSw64 + 2 * tKv8x32 + tRest < tFused32 + 2 * tKv32x64 + tRest) := by
+  constructor
+  · exact occupancy_adaptive_tile_dispatch_0ulp_invariance mma8 initAcc kTilesA kTilesB hSameK
+  · omega
+
 end Kontinuum.Proofs

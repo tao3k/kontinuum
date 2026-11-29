@@ -43,25 +43,36 @@
 
 ;; Per-request live acceptance & structural-overlap telemetry (cleaned on finish).
 (defstruct req-mode-state
-  ((tau-w2-milli :- :fixnum)
-   (tau-w4-milli :- :fixnum)
-   (probes       :- :fixnum)
-   (miss-streak  :- :fixnum)
-   (cooldown     :- :fixnum))
+  ((tau-w2-milli  :- :fixnum)
+   (tau-w4-milli  :- :fixnum)
+   (accept-milli  :- :fixnum) ;; Phase I2 EWMA per-draft-token accept prob in [0..1000]
+   (probes        :- :fixnum)
+   (miss-streak   :- :fixnum)
+   (cooldown      :- :fixnum))
   final: #t)
 
 ;; Selected execution plan for one wave of ready decode requests.
 (defstruct wave-plan
-  ((mode        :  :symbol)    ;; 'm0 'm1 'm2 'm3
-   (use-spec?   :  :boolean)   ;; #f => zero-overhead direct `stage-decode!`
-   (w-vec       :  :vector)    ;; per-request assigned w_r in [0..6]
-   (hetero?     :  :boolean)   ;; #t when wave mixes w_r = 0 and w_r > 0
-   (total-rows  :  :fixnum))
+  ((mode          :  :symbol)     ;; 'm0 'm1 'm2 'm3
+   (use-spec?     :  :boolean)    ;; #f => zero-overhead direct `stage-decode!`
+   (w-vec         :  :vector)     ;; per-request assigned w_r in [0..15]
+   (hetero?       :  :boolean)    ;; #t when wave mixes w_r = 0 and w_r > 0
+   (total-rows    :  :fixnum)
+   (pre-staged?   :  :boolean)    ;; #t => drafts already staged in `staged-drafts`
+   (staged-drafts :? :s32vector)) ;; flat `[r * 16 + j]` zero-waste pre-staged drafts
   final: #t)
 
-;; Hardware-calibrated `T_wave(B)` anchor points (ms) & selector telemetry.
+;; Shared reusable pre-staging buffers for Phase I2 single-pass proposal (zero per-wave alloc!).
+(def *stage-stride* 16)
+(def *staged-drafts-buf* (make-s32vector (* 64 16) 0))
+(def *stage-meta-buf* (make-s32vector 2 0))
+
+;; Hardware-calibrated `T_gemm(B)` anchor points (ms), KV-attention slope & selector telemetry.
 (def *hw-b-anchors* (vector 1 4 8 16 32 60))
 (def *hw-t-anchors* (f64vector 15.0 17.0 21.0 30.0 50.0 85.0))
+(def *hw-kv-ms-per-k* 4.0)
+(def *hw-kv-res-ms* 0.0)
+(def *hw-kv-res-r* 0)
 (def *hw-b-ridge* 12)
 (def *hw-calibrated?* #f)
 
@@ -86,7 +97,7 @@
   (let ((st (hash-get *req-mode-tbl* rid)))
     (if st
       st
-      (let ((fresh (make-req-mode-state 1600 2100 0 0 0)))
+      (let ((fresh (make-req-mode-state 1600 2100 720 0 0 0)))
         (hash-put! *req-mode-tbl* rid fresh)
         fresh))))
 
@@ -102,6 +113,8 @@
   (set! *last-wave-mode* 'm0)
   (set! *last-wave-r* 0)
   (set! *hold-rem* 0)
+  (set! *hw-kv-res-ms* 0.0)
+  (set! *hw-kv-res-r* 0)
   (set! *sel-us-total* 0.0)
   (set! *req-mode-tbl* (make-hash-table))
   (mutex-unlock! *mode-mu*)
@@ -141,36 +154,40 @@
               (fl+ t0 (fl* frac (fl- t1 t0))))
             (lp (fx+ i 1)))))))))
 
-;; Update nearest hardware `T_wave(B)` bucket gently with EWMA while preserving monotonicity.
+;; Update live context-attention residual `max(0, obs_ms - T_gemm(rows))` gently with EWMA.
+;; Leaves startup-calibrated `T_gemm(B)` anchors intact across varying context lengths.
 (def (update-hw-curve-ewma! (rows : :fixnum) (obs-ms : :flonum))
   => :void
   (when (and (fx> rows 0) (fl> obs-ms 0.2) (fl< obs-ms 5000.0))
-    (let* ((n (vector-length *hw-b-anchors*))
-           (best-i 0)
-           (best-d 999999))
-      (let lp ((i 0 :- :fixnum))
-        (when (fx< i n)
-          (let ((d (fxabs (fx- rows (:- (vector-ref *hw-b-anchors* i) :fixnum)))))
-            (when (fx< d best-d)
-              (set! best-d d)
-              (set! best-i i)))
-          (lp (fx+ i 1))))
-      (when (fx<= best-d 4)
-        (let* ((cur (f64vector-ref *hw-t-anchors* best-i))
-               ;; Reject >2x OS scheduling jitter spikes from distorting the GPU cost curve.
-               (clamped (flmin (fl* 1.8 cur) (flmax (fl* 0.5 cur) obs-ms)))
-               (upd (fl+ (fl* 0.90 cur) (fl* 0.10 clamped)))
-               (lo (if (fx> best-i 0) (f64vector-ref *hw-t-anchors* (fx- best-i 1)) 0.1))
-               (hi (if (fx< (fx+ best-i 1) n) (f64vector-ref *hw-t-anchors* (fx+ best-i 1)) 5000.0)))
-          (f64vector-set! *hw-t-anchors* best-i (flmin hi (flmax lo upd))))))))
+    (let* ((gemm (estimate-wave-ms rows))
+           (raw-res (flmax 0.0 (fl- obs-ms gemm)))
+           (clamped (flmin (fl* 2.5 gemm) raw-res)))
+      (if (fx= *hw-kv-res-r* *last-wave-r*)
+        (set! *hw-kv-res-ms* (fl+ (fl* 0.70 *hw-kv-res-ms*) (fl* 0.30 clamped)))
+        (begin
+          (set! *hw-kv-res-r* *last-wave-r*)
+          (set! *hw-kv-res-ms* clamped))))))
 
-;; Startup self-calibration (< 450 ms, 0 leaked slabs): probes real GPU `T_wave(B)`
-;; at `B in {1, 4, 8, 16, 32, 60}` over a 128-token KV sequence and derives `B_ridge`.
+;; Analytical + live-residual context-KV attention floor `extra_kv_ms(R, mean_ctx)`.
+;; All `(1 + w_r)` draft rows of request `r` reuse the same KV slabs in `lineage_cow8`,
+;; so `extra_kv_ms` is amortized across committed tokens rather than scaling with `w_r`.
+(def (estimate-kv-extra-ms (r-cnt : :fixnum) (mean-ctx : :fixnum))
+  => :flonum
+  (let* ((extra-k (fl/ (fixnum->flonum (fxmax 0 (fx- mean-ctx 128))) 1000.0))
+         (r-factor (fl+ 1.0 (fl* 0.35 (fixnum->flonum (fxmax 0 (fx- r-cnt 1))))))
+         (prior (fl* *hw-kv-ms-per-k* (fl* extra-k r-factor))))
+    (if (and (fx= *hw-kv-res-r* r-cnt) (fl> *hw-kv-res-ms* 0.05))
+      (fl+ (fl* 0.50 prior) (fl* 0.50 *hw-kv-res-ms*))
+      prior)))
+
+;; Startup self-calibration (< 550 ms, 0 leaked slabs): probes real GPU `T_gemm(B)`
+;; at `B in {1, 4, 8, 16, 32, 60}` over `ctx=128`, plus a `ctx=640` KV-attention slope probe.
 (def (calibrate-hardware-wave-curve! (st : server-state))
   => :void
   (using (s st :- server-state)
     (let* ((gpu-batch (fxmax s.max-batch s.prefill-chunk))
            (ctx-len (fxmin 128 (fxmax 16 (fx- s.max-seq-len 8))))
+           (ctx-long (fxmin 640 (fxmax ctx-len (fx- s.max-seq-len 8))))
            (base-seq (c-kont-seq-create s.arena 16)))
       (when base-seq
         ;; Prefill `ctx-len` tokens in chunks of `gpu-batch` so attention reads realistic KV slabs.
@@ -220,6 +237,37 @@
                     (f64vector-set! *hw-t-anchors* idx best-ms))))
               (blp (fx+ idx 1)))))
 
+        ;; Probe B=1 KV-attention slope at `ctx-long` (e.g. 640 tokens, +512 KV tokens).
+        (when (fx> ctx-long (fx+ ctx-len 128))
+          (let chunk2 ((pos ctx-len :- :fixnum))
+            (when (fx< pos ctx-long)
+              (let ((cnt (fxmin gpu-batch (fx- ctx-long pos))))
+                (c-kont-batch-reset s.bctx)
+                (let plp2 ((j 0 :- :fixnum))
+                  (when (fx< j cnt)
+                    (c-kont-batch-push-unmasked s.bctx base-seq (fx+ pos j) (fx+ 10 (fxmodulo (fx+ pos j) 64)))
+                    (plp2 (fx+ j 1))))
+                (c-kont-engine-batch-exec s.engine s.bctx 1 0)
+                (chunk2 (fx+ pos cnt)))))
+          (let ((best-long 999999.0))
+            (let rlp2 ((rep 0 :- :fixnum))
+              (when (fx< rep 4)
+                (let ((fk (c-kont-seq-fork base-seq)))
+                  (when fk
+                    (c-kont-batch-reset s.bctx)
+                    (c-kont-batch-push-unmasked s.bctx fk ctx-long 42)
+                    (let* ((t0 (now-s))
+                           (_ran (c-kont-engine-batch-exec s.engine s.bctx 1 0))
+                           (dt (* (- (now-s) t0) 1000.0)))
+                      (when (and (fx> rep 0) (< dt best-long))
+                        (set! best-long dt)))
+                    (c-kont-seq-release-all fk)))
+                (rlp2 (fx+ rep 1))))
+            (let* ((t1 (f64vector-ref *hw-t-anchors* 0))
+                   (dk (fl/ (fixnum->flonum (fx- ctx-long ctx-len)) 1000.0)))
+              (when (and (fl< best-long 99999.0) (fl> dk 0.1))
+                (set! *hw-kv-ms-per-k* (flmax 0.5 (flmin 25.0 (fl/ (flmax 0.0 (fl- best-long t1)) dk))))))))
+
         (c-kont-seq-release-all base-seq)
         (c-kont-engine-gpu-timeline-reset s.engine)
         (c-kont-arena-reset-stats s.arena)
@@ -237,13 +285,13 @@
                 (f64vector-set! *hw-t-anchors* i (f64vector-ref *hw-t-anchors* (fx- i 1))))
               (fpass (fx+ i 1)))))
 
-        ;; Derive hardware `B_ridge`: largest anchor `B` where `T_wave(B) <= 1.50 * T_wave(1)`
+        ;; Derive hardware `B_ridge`: largest anchor `B` where `T_gemm(B) <= 1.55 * T_gemm(1)`
         ;; (the compute-bound knee where batching efficiency turns from memory-BW to FLOP-bound).
         (let* ((t1 (flmax 0.1 (f64vector-ref *hw-t-anchors* 0)))
                (ridge 8))
           (let klp ((i 0 :- :fixnum))
             (when (fx< i (vector-length *hw-b-anchors*))
-              (when (fl<= (f64vector-ref *hw-t-anchors* i) (fl* 1.50 t1))
+              (when (fl<= (f64vector-ref *hw-t-anchors* i) (fl* 1.55 t1))
                 (set! ridge (:- (vector-ref *hw-b-anchors* i) :fixnum)))
               (klp (fx+ i 1))))
           (set! *hw-b-ridge* (fxmax 8 (fxmin gpu-batch ridge)))
@@ -300,8 +348,47 @@
   (when hetero?
     (atomic-fxbox-fetch-add! *sel-hetero-waves* 1 (memory-order relaxed))))
 
-;; Sub-10 us Joint Wave Cost & Heterogeneous Per-Request `w_r` Selector.
-;; Returns a `wave-plan` assigning each ready request `w_r in [0..6]`.
+;; Phase I2 Confidence Cap by N-Gram Match Depth (Quint Spec #13 `invMatchConfidenceCapped`).
+(def (match-confidence-cap (mlen : :fixnum))
+  => :fixnum
+  (cond
+   ((fx<= mlen 1) 0)
+   ((fx= mlen 2) 4)
+   ((fx= mlen 3) 7)
+   ((fx= mlen 4) 11)
+   (else 15)))
+
+;; Confidence-calibrated per-token continuation probability blended with online geometric MLE EWMA.
+(def (match-accept-prob (mlen : :fixnum) (from-pool : :fixnum) (ms : req-mode-state))
+  => :flonum
+  (using (m ms :- req-mode-state)
+    (let ((prior
+           (cond
+            ((and (fx<= mlen 2) (fx>= m.miss-streak 2)) 0.25)
+            ((fx> from-pool 0)
+             (cond ((fx>= mlen 5) 0.92) ((fx= mlen 4) 0.85) ((fx= mlen 3) 0.74) (else 0.55)))
+            (else
+             (cond ((fx>= mlen 5) 0.85) ((fx= mlen 4) 0.76) ((fx= mlen 3) 0.64) (else 0.40))))))
+      (if (fx< m.probes 2)
+        prior
+        (let ((obs (flmax 0.05 (flmin 0.96 (fl/ (fixnum->flonum m.accept-milli) 1000.0)))))
+          (fl+ (fl* 0.60 prior) (fl* 0.40 obs)))))))
+
+;; Exact geometric expected committed tokens `1 + p + p^2 + ... + p^w`.
+(def (geom-expected-tau (w : :fixnum) (p : :flonum))
+  => :flonum
+  (if (fx<= w 0)
+    1.0
+    (let lp ((k 0 :- :fixnum) (pw p :- :flonum) (acc 1.0 :- :flonum))
+      => :flonum
+      (if (fx>= k w)
+        acc
+        (lp (fx+ k 1) (fl* pw p) (fl+ acc pw))))))
+
+;; Sub-10 us Phase I2 Zero-Waste Match-Length-Guided Joint Wave Cost Selector.
+;; Pre-stages O(1) lineage+prompt drafts ONCE per `+mode-auto+` request (w_r in [0..15]),
+;; minimizes context-aware `J(w) = (T_gemm(sum(1+w_r)) + extra_kv) / sum(E[tau_r])`,
+;; enforces `invZeroWasteOnZeroMatch`, `invMatchConfidenceCapped`, and `invSlaRooflineProtected`.
 (def (select-wave-plan! (st : server-state) (ready-reqs : :list))
   => wave-plan
   (using (s st :- server-state)
@@ -311,157 +398,204 @@
            (req-vec (list->vector ready-reqs))
            (w-vec (make-vector r-cnt 0))
            (tau-vec (make-f64vector r-cnt 1.0))
+           (prob-vec (make-f64vector r-cnt 0.0))
+           (cap-vec (make-vector r-cnt 0))
+           (mlen-vec (make-vector r-cnt 0))
+           (fp-vec (make-vector r-cnt 0))
            (ms-vec (make-vector r-cnt #f))
+           (ctx-sum 0)
            (urgent-any? #f)
            (auto-any? #f)
+           (pre-staged? #f)
            (now (now-ms)))
       (atomic-fxbox-fetch-add! *sel-calls* 1 (memory-order relaxed))
 
-      ;; Pass 1: Identify fixed vs ridge_cap vs auto requests and detect SLA urgency.
+      ;; Pass 1: Identify fixed / ridge_cap / auto requests and pre-stage O(1) drafts ONCE!
       (let p1 ((i 0 :- :fixnum))
         (when (fx< i r-cnt)
           (using (r (vector-ref req-vec i) :- gen-req)
-            (when (req-sla-urgent? r now)
-              (set! urgent-any? #t))
-            (cond
-             ((fx>= r.speculative-w 0)
-              (vector-set! w-vec i (fxmin 6 r.speculative-w)))
-             ((fx= r.speculative-w +mode-ridge-cap+)
-              (let ((w-rc (cond
-                           ((fx<= (fx* r-cnt 5) *hw-b-ridge*) 4)
-                           ((fx<= (fx* r-cnt 3) *hw-b-ridge*) 2)
-                           (else 0))))
-                (vector-set! w-vec i w-rc)))
-             (else
-              ;; +mode-auto+
-              (set! auto-any? #t)
-              (vector-set! ms-vec i (get-req-mode-state! r.id)))))
+            (set! ctx-sum (fx+ ctx-sum (fx+ r.plen r.decode-step)))
+            (let ((urg? (req-sla-urgent? r now)))
+              (when urg? (set! urgent-any? #t))
+              (cond
+               ((fx>= r.speculative-w 0)
+                (vector-set! w-vec i (fxmin 15 r.speculative-w)))
+               ((fx= r.speculative-w +mode-ridge-cap+)
+                (let ((w-rc (cond
+                             ((fx<= (fx* r-cnt 5) *hw-b-ridge*) 4)
+                             ((fx<= (fx* r-cnt 3) *hw-b-ridge*) 2)
+                             (else 0))))
+                  (vector-set! w-vec i w-rc)))
+               (else
+                ;; +mode-auto+: Zero-Waste Single-Pass Pre-Staging (Quint Spec #13)!
+                (set! auto-any? #t)
+                (let* ((ms (get-req-mode-state! r.id))
+                       (cur-pos (fx+ r.plen r.decode-step -1))
+                       (rem-room (fx- s.max-seq-len cur-pos 1))
+                       (rem-gen (fx- r.max-tokens r.decode-step 1))
+                       (rem-cap (fxmin 15 (fxmin (fxmax 0 rem-room) (fxmax 0 rem-gen)))))
+                  (vector-set! ms-vec i ms)
+                  (when (and (not urg?) (fx> rem-cap 0) (fx< i 64))
+                    (let ((t-p0 (now-s))
+                          (lkey (req-lineage-key r)))
+                      (let-values (((hist hlen) (get-req-history-s32! r)))
+                        (let* ((avail (c-kont-lineage-pool-propose-ex-s32
+                                        (ensure-lineage-pool!) lkey hist hlen rem-cap 2
+                                        *staged-drafts-buf* (fx* i *stage-stride*) *stage-meta-buf*))
+                               (ml (s32vector-ref *stage-meta-buf* 0))
+                               (fp (s32vector-ref *stage-meta-buf* 1))
+                               (prop-us (* (- (now-s) t-p0) 1000000.0)))
+                          (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
+                          (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
+                          (set! pre-staged? #t)
+                          (when (fx> avail 0)
+                            (let ((cap (fxmin avail (match-confidence-cap ml))))
+                              (vector-set! cap-vec i cap)
+                              (vector-set! mlen-vec i ml)
+                              (vector-set! fp-vec i fp)
+                              (f64vector-set! prob-vec i (match-accept-prob ml fp ms)))))))))))))
           (p1 (fx+ i 1))))
 
-      ;; Pass 2: For `+mode-auto+` requests, perform joint hardware-calibrated cost minimization
-      ;; over heterogeneous per-request `w_r in {0, 2, 4}` (Lean Theorems 39-41 + Quint Spec #11).
+      ;; Pass 2: Context-Aware Hardware-Calibrated Joint Wave Cost Minimization over `w_r in [0..cap_r]`.
       (when auto-any?
-        (let* ((row-cap (if urgent-any? (fxmin gpu-batch *hw-b-ridge*) gpu-batch))
-               (cur-rows r-cnt)
-               (cur-toks (fixnum->flonum r-cnt)))
-          ;; Add fixed/ridge-cap non-auto rows already assigned in Pass 1.
+        (let* ((mean-ctx (fxquotient ctx-sum (fxmax 1 r-cnt)))
+               (extra-kv (estimate-kv-extra-ms r-cnt mean-ctx))
+               (row-cap (if urgent-any? (fxmin gpu-batch *hw-b-ridge*) gpu-batch))
+               (base-rows r-cnt)
+               (base-toks (fixnum->flonum r-cnt)))
+          ;; Account for any fixed/ridge-cap rows already committed in Pass 1.
           (let init-lp ((i 0 :- :fixnum))
             (when (fx< i r-cnt)
               (let ((wi (:- (vector-ref w-vec i) :fixnum)))
                 (when (fx> wi 0)
-                  (set! cur-rows (fx+ cur-rows wi))
-                  (set! cur-toks (fl+ cur-toks (fl* 0.5 (fixnum->flonum wi))))))
+                  (set! base-rows (fx+ base-rows wi))
+                  (set! base-toks (fl+ base-toks (fl* 0.5 (fixnum->flonum wi))))))
               (init-lp (fx+ i 1))))
 
-          ;; Compute initial expected tau for every auto request, enforcing SLA & cooldown guards.
-          (let ((cand-indices '()))
-            (let clp ((i 0 :- :fixnum))
-              (when (fx< i r-cnt)
-                (let ((m (vector-ref ms-vec i)))
-                  (when m
-                    (using ((r (vector-ref req-vec i) :- gen-req)
-                            (ms m :- req-mode-state))
-                      (let* ((urgent? (req-sla-urgent? r now))
-                             (rem-gen (fx- r.max-tokens r.decode-step 1))
-                             (cooled? (fx> ms.cooldown 0))
-                             (anchor? (and cooled?
-                                           (hard-json-anchor-piece?
-                                             (c-kont-tok-decode-piece s.tok r.last-tok)))))
-                        (when (and cooled? (not anchor?))
-                          (set! ms.cooldown (fx- ms.cooldown 1)))
-                        (when anchor?
-                          (set! ms.cooldown 0))
-                        ;; Eligible for speculation if not SLA-urgent, >= 2 tokens left, not cooled.
-                        (when (and (not urgent?) (fx>= rem-gen 2) (or (not cooled?) anchor?))
-                          (set! cand-indices (cons i cand-indices)))))))
-                (clp (fx+ i 1))))
+          (cond
+           ;; Exact global optimum for R == 1 (evaluates every w in [0..cap] against (T_gemm(1+w)+extra_kv)/E[tau(w)]).
+           ((and (fx= r-cnt 1) (vector-ref ms-vec 0))
+            (let ((cap0 (fxmin (:- (vector-ref cap-vec 0) :fixnum) (fxmax 0 (fx- row-cap 1))))
+                  (p0 (f64vector-ref prob-vec 0)))
+              (when (fx> cap0 0)
+                (let ((best-w 0)
+                      (best-j (fl+ (estimate-wave-ms 1) extra-kv)))
+                  (let wlp ((w 1 :- :fixnum))
+                    (when (fx<= w cap0)
+                      (let* ((ew (geom-expected-tau w p0))
+                             (jw (fl/ (fl+ (estimate-wave-ms (fx+ 1 w)) extra-kv) (flmax 0.1 ew))))
+                        (when (fl< jw (fl* 0.995 best-j))
+                          (set! best-j jw)
+                          (set! best-w w)))
+                      (wlp (fx+ w 1))))
+                  (vector-set! w-vec 0 best-w)
+                  (f64vector-set! tau-vec 0 (geom-expected-tau best-w p0))))))
 
-            ;; Sort candidates by highest expected `tau_w4` descending so high-overlap
-            ;; requests claim GPU row headroom before low-overlap ones (heterogeneous packing!).
-            (let* ((sorted-cands
-                    (let slp ((xs (reverse cand-indices) :- :list) (acc '() :- :list))
-                      => :list
-                      (if (null? xs)
-                        acc
-                        (let* ((idx (:- (car xs) :fixnum))
-                               (ti (req-expected-tau s (:- (vector-ref req-vec idx) gen-req)
-                                                     (:- (vector-ref ms-vec idx) req-mode-state) 4)))
-                          (slp (cdr xs)
-                               (let ins ((ys acc :- :list))
-                                 => :list
-                                 (if (or (null? ys)
-                                         (fl> ti (req-expected-tau s
-                                                   (:- (vector-ref req-vec (:- (car ys) :fixnum)) gen-req)
-                                                   (:- (vector-ref ms-vec (:- (car ys) :fixnum)) req-mode-state) 4)))
-                                   (cons idx ys)
-                                   (cons (car ys) (ins (cdr ys))))))))))
-                   ;; Hysteresis margin (Lean Theorem 41): require slightly stricter gain if
-                   ;; switching mode while hold timer is active at unchanged concurrency `R`.
-                   (hyst-margin (if (and (fx> *hold-rem* 0) (fx= r-cnt *last-wave-r*) (not urgent-any?))
-                                  0.06
-                                  0.02)))
+           ;; Concurrent R >= 2: Collective candidate optimum (immune to T_gemm concavity & 1/R dilution)
+           ;; followed by per-request heterogeneous refinement!
+           (else
+            (let ((cands '()))
+              (let clp ((i 0 :- :fixnum))
+                (when (fx< i r-cnt)
+                  (when (and (vector-ref ms-vec i) (fx> (:- (vector-ref cap-vec i) :fixnum) 0))
+                    (set! cands (cons i cands)))
+                  (clp (fx+ i 1))))
+              (when (pair? cands)
+                ;; Sort descending by (prob * 100 + mlen) so deepest matches claim headroom first.
+                (let ((sorted
+                       (let slp ((xs (reverse cands) :- :list) (acc '() :- :list))
+                         => :list
+                         (if (null? xs)
+                           acc
+                           (let* ((idx (:- (car xs) :fixnum))
+                                  (sc (fl+ (fl* 100.0 (f64vector-ref prob-vec idx))
+                                           (fixnum->flonum (:- (vector-ref mlen-vec idx) :fixnum)))))
+                             (slp (cdr xs)
+                                  (let ins ((ys acc :- :list))
+                                    => :list
+                                    (if (or (null? ys)
+                                            (fl> sc (fl+ (fl* 100.0 (f64vector-ref prob-vec (:- (car ys) :fixnum)))
+                                                         (fixnum->flonum (:- (vector-ref mlen-vec (:- (car ys) :fixnum)) :fixnum)))))
+                                      (cons idx ys)
+                                      (cons (car ys) (ins (cdr ys)))))))))))
+                  ;; Step 2a: Evaluate collective candidate window caps W_cap in {0, 2, 4, 6, 10, 15}.
+                  (let* ((j0 (fl/ (fl+ (estimate-wave-ms base-rows) extra-kv) (flmax 0.1 base-toks)))
+                         (best-j j0)
+                         (best-wcap 0))
+                    (for-each
+                      (lambda ((wcap :- :fixnum))
+                        (let ((rows base-rows)
+                              (toks base-toks))
+                          (for-each
+                            (lambda ((idx :- :fixnum))
+                              (let* ((cap (:- (vector-ref cap-vec idx) :fixnum))
+                                     (rem-room (fxmax 0 (fx- row-cap rows)))
+                                     (wi (fxmin wcap (fxmin cap rem-room))))
+                                (when (fx> wi 0)
+                                  (set! rows (fx+ rows wi))
+                                  (set! toks (fl+ toks (fl- (geom-expected-tau wi (f64vector-ref prob-vec idx)) 1.0))))))
+                            sorted)
+                          (let ((jw (fl/ (fl+ (estimate-wave-ms rows) extra-kv) (flmax 0.1 toks))))
+                            (when (fl< jw (if (fx= best-wcap 0) (fl* 0.992 best-j) best-j))
+                              (set! best-j jw)
+                              (set! best-wcap wcap)))))
+                      '(2 4 6 10 15))
 
-              ;; Stage A: Consider upgrading each eligible request `0 -> 2`
-              ;; (or straight to `w=4` when comfortably below `B_ridge`, where marginal cost is tiny).
-              (for-each
-                (lambda ((idx :- :fixnum))
-                  (let* ((r (:- (vector-ref req-vec idx) gen-req))
-                         (ms (:- (vector-ref ms-vec idx) req-mode-state))
-                         (rem-gen (using (rq r :- gen-req) (fx- rq.max-tokens rq.decode-step 1)))
-                         (probe0? (using (m ms :- req-mode-state) (fx= m.probes 0)))
-                         (new-rows2 (fx+ cur-rows 2))
-                         (new-rows4 (fx+ cur-rows 4)))
-                    (cond
-                     ;; Below hardware `B_ridge`, extra rows cost <= 15%; jump directly to w=4
-                     ;; when rem-gen >= 4 and expected tau_w4 beats the tiny ridge slope!
-                     ((and (fx>= rem-gen 4) (fx<= new-rows4 (fxmin row-cap *hw-b-ridge*)))
-                      (let* ((t4 (req-expected-tau s r ms 4))
-                             (j-old (fl/ (estimate-wave-ms cur-rows) (flmax 0.1 cur-toks)))
-                             (new-toks (fl+ (fl- cur-toks 1.0) t4))
-                             (j-new (fl/ (estimate-wave-ms new-rows4) (flmax 0.1 new-toks))))
-                        (when (or probe0? (fl< j-new (fl* (fl- 1.0 0.01) j-old)))
-                          (vector-set! w-vec idx 4)
-                          (f64vector-set! tau-vec idx t4)
-                          (set! cur-rows new-rows4)
-                          (set! cur-toks new-toks))))
-                     ((fx<= new-rows2 row-cap)
-                      (let* ((t2 (req-expected-tau s r ms 2))
-                             (j-old (fl/ (estimate-wave-ms cur-rows) (flmax 0.1 cur-toks)))
-                             (new-toks (fl+ (fl- cur-toks 1.0) t2))
-                             (j-new (fl/ (estimate-wave-ms new-rows2) (flmax 0.1 new-toks))))
-                        (when (or (and probe0? (fx<= new-rows2 (fxmax 16 *hw-b-ridge*)))
-                                  (fl< j-new (fl* (fl- 1.0 hyst-margin) j-old)))
-                          (vector-set! w-vec idx 2)
-                          (f64vector-set! tau-vec idx t2)
-                          (set! cur-rows new-rows2)
-                          (set! cur-toks new-toks)))))))
-                sorted-cands)
+                    ;; Commit winning collective cap.
+                    (let ((cur-rows base-rows)
+                          (cur-toks base-toks))
+                      (when (fx> best-wcap 0)
+                        (for-each
+                          (lambda ((idx :- :fixnum))
+                            (let* ((cap (:- (vector-ref cap-vec idx) :fixnum))
+                                   (rem-room (fxmax 0 (fx- row-cap cur-rows)))
+                                   (wi (fxmin best-wcap (fxmin cap rem-room))))
+                              (when (fx> wi 0)
+                                (let ((ti (geom-expected-tau wi (f64vector-ref prob-vec idx))))
+                                  (vector-set! w-vec idx wi)
+                                  (f64vector-set! tau-vec idx ti)
+                                  (set! cur-rows (fx+ cur-rows wi))
+                                  (set! cur-toks (fl+ cur-toks (fl- ti 1.0)))))))
+                          sorted))
 
-              ;; Stage B: Consider further upgrading high-overlap requests `2 -> 4`
-              ;; ONLY when joint ms/token strictly beats `w=2`!
-              (for-each
-                (lambda ((idx :- :fixnum))
-                  (when (fx= (:- (vector-ref w-vec idx) :fixnum) 2)
-                    (let* ((r (:- (vector-ref req-vec idx) gen-req))
-                           (ms (:- (vector-ref ms-vec idx) req-mode-state))
-                           (rem-gen (using (rq r :- gen-req) (fx- rq.max-tokens rq.decode-step 1)))
-                           (new-rows (fx+ cur-rows 2)))
-                      (when (and (fx>= rem-gen 4) (fx<= new-rows row-cap))
-                        (let* ((t2 (f64vector-ref tau-vec idx))
-                               (t4 (req-expected-tau s r ms 4))
-                               (j-old (fl/ (estimate-wave-ms cur-rows) (flmax 0.1 cur-toks)))
-                               (new-toks (fl+ (fl- cur-toks t2) t4))
-                               (j-new (fl/ (estimate-wave-ms new-rows) (flmax 0.1 new-toks))))
-                          (when (and (fl> t4 (fl+ t2 0.15))
-                                     (fl< j-new (fl* (fl- 1.0 hyst-margin) j-old)))
-                            (vector-set! w-vec idx 4)
-                            (f64vector-set! tau-vec idx t4)
-                            (set! cur-rows new-rows)
-                            (set! cur-toks new-toks)))))))
-                sorted-cands)))))
+                      ;; Step 2b: Heterogeneous refinement (trim weak low-confidence tail, boost strong head).
+                      (for-each
+                        (lambda ((idx :- :fixnum))
+                          (let ((wi (:- (vector-ref w-vec idx) :fixnum)))
+                            (when (fx> wi 0)
+                              (let* ((ti (f64vector-ref tau-vec idx))
+                                     (n-rows (fx- cur-rows wi))
+                                     (n-toks (fl+ (fl- cur-toks ti) 1.0))
+                                     (j-cur (fl/ (fl+ (estimate-wave-ms cur-rows) extra-kv) (flmax 0.1 cur-toks)))
+                                     (j-trim (fl/ (fl+ (estimate-wave-ms n-rows) extra-kv) (flmax 0.1 n-toks))))
+                                (when (fl< j-trim j-cur)
+                                  (vector-set! w-vec idx 0)
+                                  (f64vector-set! tau-vec idx 1.0)
+                                  (set! cur-rows n-rows)
+                                  (set! cur-toks n-toks))))))
+                        (reverse sorted))
+                      (for-each
+                        (lambda ((idx :- :fixnum))
+                          (let* ((cur-w (:- (vector-ref w-vec idx) :fixnum))
+                                 (cap (:- (vector-ref cap-vec idx) :fixnum))
+                                 (rem-room (fxmax 0 (fx- row-cap cur-rows)))
+                                 (dw (fxmin 2 (fxmin (fx- cap cur-w) rem-room))))
+                            (when (fx> dw 0)
+                              (let* ((new-w (fx+ cur-w dw))
+                                     (old-t (f64vector-ref tau-vec idx))
+                                     (new-t (geom-expected-tau new-w (f64vector-ref prob-vec idx)))
+                                     (n-rows (fx+ cur-rows dw))
+                                     (n-toks (fl+ (fl- cur-toks old-t) new-t))
+                                     (j-cur (fl/ (fl+ (estimate-wave-ms cur-rows) extra-kv) (flmax 0.1 cur-toks)))
+                                     (j-new (fl/ (fl+ (estimate-wave-ms n-rows) extra-kv) (flmax 0.1 n-toks))))
+                                (when (fl< j-new j-cur)
+                                  (vector-set! w-vec idx new-w)
+                                  (f64vector-set! tau-vec idx new-t)
+                                  (set! cur-rows n-rows)
+                                  (set! cur-toks n-toks))))))
+                        sorted))))))))))
 
-      ;; Finalize plan classification & enforce Quint Spec #11 `invHysteresisNoThrash`
-      ;; (`HOLD_MIN = 2` waves at steady concurrency `R` when no urgent SLA pressure).
+      ;; Finalize plan classification & counters.
       (let ((any-spec? #f)
             (any-zero? #f)
             (tot-rows 0))
@@ -471,46 +605,15 @@
               (set! tot-rows (fx+ tot-rows (fx+ 1 wi)))
               (if (fx> wi 0) (set! any-spec? #t) (set! any-zero? #t)))
             (flp (fx+ i 1))))
-        (let* ((cand-mode (classify-wave-mode r-cnt any-spec?))
-               (hold-active? (and auto-any? (not urgent-any?)
-                                  (fx> *hold-rem* 0) (fx= r-cnt *last-wave-r*)
-                                  (not (eq? cand-mode *last-wave-mode*)))))
-          (when hold-active?
-            ;; Hold previous wave mode until hold timer expires (bounded switching, Lean Thm 41).
-            (cond
-             ((or (eq? *last-wave-mode* 'm0) (eq? *last-wave-mode* 'm1))
-              (let zlp ((i 0 :- :fixnum))
-                (when (fx< i r-cnt)
-                  (when (vector-ref ms-vec i) (vector-set! w-vec i 0))
-                  (zlp (fx+ i 1))))
-              (set! any-spec? #f)
-              (set! any-zero? #t)
-              (set! tot-rows r-cnt))
-             ((and (not any-spec?) (fx<= (fx+ r-cnt 2) (fxmin gpu-batch *hw-b-ridge*)))
-              (let ((best-i -1)
-                    (best-t 0.0))
-                (let blp ((i 0 :- :fixnum))
-                  (when (fx< i r-cnt)
-                    (let ((m (vector-ref ms-vec i)))
-                      (when m
-                        (let ((ti (req-expected-tau s (:- (vector-ref req-vec i) gen-req) (:- m req-mode-state) 2)))
-                          (when (fl> ti best-t)
-                            (set! best-t ti)
-                            (set! best-i i)))))
-                    (blp (fx+ i 1))))
-                (when (fx>= best-i 0)
-                  (vector-set! w-vec best-i 2)
-                  (set! any-spec? #t)
-                  (set! any-zero? (fx> r-cnt 1))
-                  (set! tot-rows (fx+ r-cnt 2)))))))
-          (let* ((mode (classify-wave-mode r-cnt any-spec?))
-                 (hetero? (and any-spec? any-zero?))
-                 (dt-us (* (- (now-s) t0) 1000000.0)))
-            (set! *sel-us-total* (+ *sel-us-total* dt-us))
-            (bump-mode-counters! mode hetero? r-cnt)
-            (make-wave-plan mode any-spec? w-vec hetero? tot-rows)))))))
+        (let* ((mode (classify-wave-mode r-cnt any-spec?))
+               (hetero? (and any-spec? any-zero?))
+               (dt-us (* (- (now-s) t0) 1000000.0)))
+          (set! *sel-us-total* (+ *sel-us-total* dt-us))
+          (bump-mode-counters! mode hetero? r-cnt)
+          (make-wave-plan mode any-spec? w-vec hetero? tot-rows pre-staged?
+                          (if pre-staged? *staged-drafts-buf* #f)))))))
 
-;; Feed live post-wave execution observations back into per-request EWMA & hardware curve.
+;; Feed live post-wave execution observations back into per-request geometric MLE EWMA & KV residual.
 (def (record-wave-feedback! (r : gen-req) (assigned-w : :fixnum) (actual-dlen : :fixnum)
                             (accepted-toks : :fixnum) (wave-rows : :fixnum) (wave-ms : :flonum))
   => :void
@@ -519,52 +622,30 @@
     (when (fx= req.speculative-w +mode-auto+)
       (let ((ms (get-req-mode-state! req.id)))
         (using (m ms :- req-mode-state)
-          (set! m.probes (fx+ m.probes 1))
-          (let ((draft-hits (fxmax 0 (fx- accepted-toks 1)))
-                (acc-milli (fx* accepted-toks 1000)))
-            (cond
-             ;; Proposer found 0 candidates -> 0 extra GPU rows were consumed!
-             ;; Never throttle below B_ridge (0 wasted GPU rows); above B_ridge cool down after 3 empty probes.
-             ((and (fx> assigned-w 0) (fx= actual-dlen 0))
-              (when (fx> wave-rows *hw-b-ridge*)
+          (when (fx> actual-dlen 0)
+            (set! m.probes (fx+ m.probes 1))
+            (let* ((draft-hits (fxmax 0 (fx- accepted-toks 1)))
+                   ;; Exact geometric MLE: tested `draft_hits` successes + 1 failure (if rejected before end).
+                   (trials (if (fx< draft-hits actual-dlen) (fx+ draft-hits 1) actual-dlen))
+                   (obs-milli (fxquotient (fx* draft-hits 1000) (fxmax 1 trials)))
+                   (acc-milli (fx* accepted-toks 1000)))
+              (set! m.accept-milli (fxquotient (fx+ (fx* m.accept-milli 2) obs-milli) 3))
+              (if (fx= draft-hits 0)
                 (set! m.miss-streak (fx+ m.miss-streak 1))
-                (set! m.tau-w2-milli (fxquotient (fx+ (fx* m.tau-w2-milli 3) 1150) 4))
-                (set! m.tau-w4-milli (fxquotient (fx+ (fx* m.tau-w4-milli 3) 1150) 4))
-                (when (fx>= m.miss-streak 3)
-                  (set! m.cooldown (fxmin 5 (fx+ 1 m.miss-streak))))))
-             ;; Actual wasted verification rows (drafted > 0 but 0 accepted)!
-             ((and (fx> actual-dlen 0) (fx= draft-hits 0))
-              (set! m.miss-streak (fx+ m.miss-streak 1))
-              (set! m.tau-w2-milli (fxquotient (fx+ (fx* m.tau-w2-milli 2) 1000) 3))
-              (set! m.tau-w4-milli (fxquotient (fx+ (fx* m.tau-w4-milli 2) 1000) 3))
-              ;; Above hardware `B_ridge`, every wasted row climbs the compute slope -> cool down fast!
-              ;; Below `B_ridge` (`R=1`), verification is nearly free -> avoid thrashing M2 <-> M0.
-              (when (fx> wave-rows *hw-b-ridge*)
-                (when (fx>= m.miss-streak 2)
-                  (set! m.cooldown (fxmin 6 (fx+ 2 m.miss-streak))))))
-             ;; Speculation scored >= 1 draft hit!
-             ((and (fx> actual-dlen 0) (fx> draft-hits 0))
-              (set! m.miss-streak 0)
-              (set! m.cooldown 0)
-              (if (fx<= actual-dlen 2)
                 (begin
-                  (set! m.tau-w2-milli (fxquotient (fx+ (fx* m.tau-w2-milli 2) acc-milli) 3))
-                  (when (fx>= draft-hits 2)
-                    (set! m.tau-w4-milli (fxmax m.tau-w4-milli 3400))))
-                (begin
-                  (set! m.tau-w4-milli (fxquotient (fx+ (fx* m.tau-w4-milli 2) acc-milli) 3))
-                  (let ((capped-w2 (fxmin 3000 acc-milli)))
-                    (set! m.tau-w2-milli (fxquotient (fx+ (fx* m.tau-w2-milli 2) capped-w2) 3)))))))))))))
+                  (set! m.miss-streak 0)
+                  (set! m.tau-w4-milli (fxquotient (fx+ (fx* m.tau-w4-milli 2) acc-milli) 3)))))))))))
 
 (def (record-plain-wave-feedback! (wave-rows : :fixnum) (wave-ms : :flonum))
   => :void
   (update-hw-curve-ewma! wave-rows wave-ms))
 
-;; Export live Phase G mode-selector metrics for `/metrics`.
+;; Export live Phase G/I mode-selector metrics for `/metrics`.
 (def (mode-selector-metrics)
   (let ((calls (atomic-fxbox-ref *sel-calls* (memory-order acquire))))
     (hash ("calibrated" *hw-calibrated?*)
           ("calibrated_b_ridge" *hw-b-ridge*)
+          ("calibrated_kv_ms_per_k" *hw-kv-ms-per-k*)
           ("calibrated_t_wave_ms"
            (hash ("B1"  (f64vector-ref *hw-t-anchors* 0))
                  ("B4"  (f64vector-ref *hw-t-anchors* 1))

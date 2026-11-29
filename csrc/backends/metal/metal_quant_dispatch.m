@@ -209,7 +209,8 @@ int kont_metal_encode_fused_gate_up_swiglu(kont_metal_runtime_t *rt, id<MTLCompu
                                            id<MTLBuffer> bufA, id<MTLBuffer> bufWGate,
                                            id<MTLBuffer> bufWUp, id<MTLBuffer> bufHB,
                                            kont_dtype_t w_dt, uint32_t B, uint32_t F, uint32_t H) {
-    if (B == 0u || B > 64u) return 0;
+    /* Phase I1 (Lean Theorem 47): B <= 48 stays fused; B >= 49 prefill routes to 64x64 / 64x64_dirA! */
+    if (B == 0u || B > 48u) return 0;
     if (w_dt == KONT_DTYPE_F16) {
         host_gemm_params_t p = {B, F, H};
         [enc setBuffer:bufA     offset:0 atIndex:0];
@@ -288,7 +289,7 @@ int kont_metal_encode_fused_qkv(kont_metal_runtime_t *rt, id<MTLComputeCommandEn
 
 int32_t kont_metal_verify_fused_swiglu_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t F, uint32_t B) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
-    if (!rt->ready || H == 0u || F == 0u || B == 0u || B > 64u) return 0;
+    if (!rt->ready || H == 0u || F == 0u || B == 0u || B > 48u) return 0;
     if (w_dtype != KONT_DTYPE_F16 && w_dtype != KONT_DTYPE_Q4_0) return 0;
     if (w_dtype == KONT_DTYPE_Q4_0 && (H & 31u) != 0u) return 0;
     @autoreleasepool {

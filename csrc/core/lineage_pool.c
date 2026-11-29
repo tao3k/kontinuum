@@ -251,18 +251,20 @@ int32_t kont_lineage_pool_append(kont_lineage_pool_t *pool,
     return (int32_t)written;
 }
 
+#define KONT_LP_MAX_W      15u
+
 typedef struct {
     uint32_t match_len;
     uint32_t draft_len;
     int32_t  from_pool;
-    int32_t  tokens[8];
+    int32_t  tokens[16];
 } lp_cand_t;
 
 static void insert_cand(lp_cand_t *cands, uint32_t *count, uint32_t max_b,
                         uint32_t match_len, uint32_t draft_len, int32_t from_pool,
                         const int32_t *src_toks) {
     if (draft_len == 0u || max_b == 0u) return;
-    if (draft_len > 8u) draft_len = 8u;
+    if (draft_len > KONT_LP_MAX_W) draft_len = KONT_LP_MAX_W;
     int32_t lead = src_toks[0];
 
     /* Deduplicate by leading token (`invUniqueOracleWinner`), keeping higher match_len
@@ -348,22 +350,24 @@ static void collect_own_history_cands(const int32_t *history, uint32_t hist_len,
     }
 }
 
-int32_t kont_lineage_pool_propose_tree(kont_lineage_pool_t *pool,
-                                       uint64_t lineage_key,
-                                       const int32_t *history,
-                                       uint32_t hist_len,
-                                       uint32_t max_w,
-                                       uint32_t min_ngram,
-                                       uint32_t max_branches,
-                                       int32_t *out_branch_tokens,
-                                       uint32_t *out_branch_lens,
-                                       int32_t *out_from_pool) {
+static int32_t propose_tree_core(kont_lineage_pool_t *pool,
+                                 uint64_t lineage_key,
+                                 const int32_t *history,
+                                 uint32_t hist_len,
+                                 uint32_t max_w,
+                                 uint32_t min_ngram,
+                                 uint32_t max_branches,
+                                 int32_t *out_branch_tokens,
+                                 uint32_t *out_branch_lens,
+                                 uint32_t *out_top_match_len,
+                                 int32_t *out_from_pool) {
     if (out_from_pool) *out_from_pool = 0;
+    if (out_top_match_len) *out_top_match_len = 0u;
     if (!history || !out_branch_tokens || !out_branch_lens || max_w == 0u || max_branches == 0u || hist_len < 2u) {
         return 0;
     }
     if (max_branches > 4u) max_branches = 4u;
-    if (max_w > 8u) max_w = 8u;
+    if (max_w > KONT_LP_MAX_W) max_w = KONT_LP_MAX_W;
     if (min_ngram < 2u) min_ngram = 2u;
 
     lp_cand_t cands[4];
@@ -421,6 +425,7 @@ int32_t kont_lineage_pool_propose_tree(kont_lineage_pool_t *pool,
         memcpy(out_branch_tokens + (size_t)i * max_w,
                cands[i].tokens, (size_t)cands[i].draft_len * sizeof(int32_t));
     }
+    if (out_top_match_len) *out_top_match_len = cands[0].match_len;
     if (out_from_pool) *out_from_pool = top_from_pool;
     if (top_from_pool && pool) {
         pthread_mutex_lock(&pool->mu);
@@ -428,6 +433,37 @@ int32_t kont_lineage_pool_propose_tree(kont_lineage_pool_t *pool,
         pthread_mutex_unlock(&pool->mu);
     }
     return (int32_t)count;
+}
+
+int32_t kont_lineage_pool_propose_tree(kont_lineage_pool_t *pool,
+                                       uint64_t lineage_key,
+                                       const int32_t *history,
+                                       uint32_t hist_len,
+                                       uint32_t max_w,
+                                       uint32_t min_ngram,
+                                       uint32_t max_branches,
+                                       int32_t *out_branch_tokens,
+                                       uint32_t *out_branch_lens,
+                                       int32_t *out_from_pool) {
+    return propose_tree_core(pool, lineage_key, history, hist_len, max_w, min_ngram,
+                             max_branches, out_branch_tokens, out_branch_lens,
+                             NULL, out_from_pool);
+}
+
+int32_t kont_lineage_pool_propose_ex(kont_lineage_pool_t *pool,
+                                     uint64_t lineage_key,
+                                     const int32_t *history,
+                                     uint32_t hist_len,
+                                     uint32_t max_w,
+                                     uint32_t min_ngram,
+                                     int32_t *out_drafts,
+                                     uint32_t *out_match_len,
+                                     int32_t *out_from_pool) {
+    uint32_t blen = 0u;
+    int32_t nb = propose_tree_core(pool, lineage_key, history, hist_len,
+                                   max_w, min_ngram, 1u,
+                                   out_drafts, &blen, out_match_len, out_from_pool);
+    return (nb > 0) ? (int32_t)blen : 0;
 }
 
 int32_t kont_lineage_pool_propose_ngram(kont_lineage_pool_t *pool,
@@ -438,11 +474,8 @@ int32_t kont_lineage_pool_propose_ngram(kont_lineage_pool_t *pool,
                                         uint32_t min_ngram,
                                         int32_t *out_drafts,
                                         int32_t *out_from_pool) {
-    uint32_t blen = 0u;
-    int32_t nb = kont_lineage_pool_propose_tree(pool, lineage_key, history, hist_len,
-                                                max_w, min_ngram, 1u,
-                                                out_drafts, &blen, out_from_pool);
-    return (nb > 0) ? (int32_t)blen : 0;
+    return kont_lineage_pool_propose_ex(pool, lineage_key, history, hist_len,
+                                        max_w, min_ngram, out_drafts, NULL, out_from_pool);
 }
 
 uint64_t kont_lineage_pool_hits(const kont_lineage_pool_t *pool) {
@@ -501,11 +534,24 @@ int32_t kont_verify_lineage_pool_isolation_and_0ulp(const char *backend_name) {
     int32_t d_b = kont_lineage_pool_propose_ngram(pool, 202ULL, q_a, 3u, 4u, 2u, drafts, &from_pool);
     if (d_b != 0 || from_pool != 0) { kont_lineage_pool_destroy(pool); return 0; }
 
-    /* Tenant A gets exact sibling trajectory `[40, 50, 60, 70]`. */
-    int32_t d_a = kont_lineage_pool_propose_ngram(pool, 101ULL, q_a, 3u, 4u, 2u, drafts, &from_pool);
-    if (d_a != 4 || from_pool != 1 || drafts[0] != 40 || drafts[1] != 50 || drafts[2] != 60 || drafts[3] != 70) {
+    /* Tenant A gets exact sibling trajectory `[40, 50, 60, 70]` with exact `match_len == 3`. */
+    uint32_t mlen_a = 0u;
+    int32_t d_a = kont_lineage_pool_propose_ex(pool, 101ULL, q_a, 3u, 4u, 2u, drafts, &mlen_a, &from_pool);
+    if (d_a != 4 || mlen_a != 3u || from_pool != 1 || drafts[0] != 40 || drafts[1] != 50 || drafts[2] != 60 || drafts[3] != 70) {
         kont_lineage_pool_destroy(pool); return 0;
     }
+
+    /* Phase I2: Verify w=15 long-trajectory proposal & exact match_len == 5. */
+    const int32_t long_traj[20] = {1,2,3,4,5, 11,12,13,14,15,16,17,18,19,20,21,22,23,24,25};
+    const int32_t q_long[5] = {1,2,3,4,5};
+    int32_t drafts15[16] = {0};
+    uint32_t mlen_15 = 0u;
+    kont_lineage_pool_append(pool, 303ULL, long_traj, 20u, 1);
+    int32_t d_15 = kont_lineage_pool_propose_ex(pool, 303ULL, q_long, 5u, 15u, 2u, drafts15, &mlen_15, &from_pool);
+    if (d_15 != 15 || mlen_15 != 5u || from_pool != 1 || drafts15[0] != 11 || drafts15[14] != 25) {
+        kont_lineage_pool_destroy(pool); return 0;
+    }
+    kont_lineage_pool_evict(pool, 303ULL);
 
     /* Strictly longer own-prompt match (4 tokens) beats shorter pool match (2 tokens). */
     const int32_t own_hist[12] = {1, 2, 20, 30, 91, 92, 93, 94, 1, 2, 20, 30};

@@ -186,6 +186,8 @@
         c-kont-spec-wave-reset
         c-kont-spec-wave-push-s32
         c-kont-spec-wave-push-masked-s32
+        c-kont-spec-wave-push-off-s32
+        c-kont-spec-wave-push-off-masked-s32
         c-kont-spec-wave-exec-s32
         c-kont-verify-coalesced-spec-batch-parity
         c-kont-verify-speculative-cow-parity
@@ -199,6 +201,7 @@
         c-kont-lineage-pool-clear-all
         c-kont-lineage-pool-evict
         c-kont-lineage-pool-append-s32
+        c-kont-lineage-pool-propose-ex-s32
         c-kont-lineage-pool-propose-ngram-s32
         c-kont-lineage-pool-propose-tree-s32
         c-kont-lineage-pool-hits
@@ -377,6 +380,8 @@
   c-kont-spec-wave-reset
   c-kont-spec-wave-push-s32
   c-kont-spec-wave-push-masked-s32
+  c-kont-spec-wave-push-off-s32
+  c-kont-spec-wave-push-off-masked-s32
   c-kont-spec-wave-exec-s32
   c-kont-verify-coalesced-spec-batch-parity
   c-kont-verify-speculative-cow-parity
@@ -389,6 +394,7 @@
   c-kont-lineage-pool-clear-all
   c-kont-lineage-pool-evict
   c-kont-lineage-pool-append-s32
+  c-kont-lineage-pool-propose-ex-s32
   c-kont-lineage-pool-propose-ngram-s32
   c-kont-lineage-pool-propose-tree-s32
   c-kont-lineage-pool-hits
@@ -460,6 +466,25 @@
     uint32_t *cp = ___CAST(uint32_t *, ___BODY_AS(out_cnts_u32, ___tU32VECTOR));
     uint64_t *hp = ___CAST(uint64_t *, ___BODY_AS(out_h_u64,    ___tU64VECTOR));
     return kont_spec_wave_exec(w, eng, bc, det, collect_h, tp, cp, hp);
+  }")
+  (c-declare "static int32_t kont_spec_wave_push_off_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ drafts_s32, uint32_t off, uint32_t dlen) {
+    const int32_t *dp = ___CAST(const int32_t *, ___BODY_AS(drafts_s32, ___tS32VECTOR)) + off;
+    return kont_spec_wave_push(w, seq, pos, tok, dp, dlen, NULL);
+  }")
+  (c-declare "static int32_t kont_spec_wave_push_off_masked_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ drafts_s32, uint32_t off, uint32_t dlen, kont_bitset_t *mask) {
+    const int32_t *dp = ___CAST(const int32_t *, ___BODY_AS(drafts_s32, ___tS32VECTOR)) + off;
+    return kont_spec_wave_push(w, seq, pos, tok, dp, dlen, mask);
+  }")
+  (c-declare "static int32_t kont_lineage_pool_propose_ex_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ hist_s32, uint32_t hlen, uint32_t max_w, uint32_t min_n, ___SCMOBJ out_s32, uint32_t out_off, ___SCMOBJ meta_s32) {
+    const int32_t *hp = ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR));
+    int32_t *op = ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR)) + out_off;
+    int32_t *mp = ___CAST(int32_t *, ___BODY_AS(meta_s32, ___tS32VECTOR));
+    uint32_t mlen = 0u;
+    int32_t fp = 0;
+    int32_t dl = kont_lineage_pool_propose_ex(p, key, hp, hlen, max_w, min_n, op, &mlen, &fp);
+    mp[0] = (int32_t)mlen;
+    mp[1] = fp;
+    return dl;
   }")
   (c-declare "static int32_t kont_lineage_pool_append_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ toks_s32, uint32_t n_toks, int32_t sep) {
     const int32_t *tp = ___CAST(const int32_t *, ___BODY_AS(toks_s32, ___tS32VECTOR));
@@ -676,6 +701,8 @@
               c-kont-spec-wave-reset
               c-kont-spec-wave-push-s32
               c-kont-spec-wave-push-masked-s32
+              c-kont-spec-wave-push-off-s32
+              c-kont-spec-wave-push-off-masked-s32
               c-kont-spec-wave-exec-s32
               c-kont-verify-coalesced-spec-batch-parity
               c-kont-verify-speculative-cow-parity
@@ -688,6 +715,7 @@
               c-kont-lineage-pool-clear-all
               c-kont-lineage-pool-evict
               c-kont-lineage-pool-append-s32
+              c-kont-lineage-pool-propose-ex-s32
               c-kont-lineage-pool-propose-ngram-s32
               c-kont-lineage-pool-propose-tree-s32
               c-kont-lineage-pool-hits
@@ -895,6 +923,8 @@
   (define c-kont-spec-wave-reset (c-lambda (kont_spec_wave_t*) void "kont_spec_wave_reset"))
   (define c-kont-spec-wave-push-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32) int32 "kont_spec_wave_push_s32_shim"))
   (define c-kont-spec-wave-push-masked-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 kont_bitset_t*) int32 "kont_spec_wave_push_masked_s32_shim"))
+  (define c-kont-spec-wave-push-off-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32) int32 "kont_spec_wave_push_off_s32_shim"))
+  (define c-kont-spec-wave-push-off-masked-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32 kont_bitset_t*) int32 "kont_spec_wave_push_off_masked_s32_shim"))
   (define c-kont-spec-wave-exec-s32 (c-lambda (kont_spec_wave_t* kont_engine_t* kont_batch_ctx_t* int32 int32 scheme-object scheme-object scheme-object) int32 "kont_spec_wave_exec_s32_shim"))
   (define c-kont-verify-coalesced-spec-batch-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_coalesced_spec_batch_parity"))
   (define c-kont-verify-speculative-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_cow_parity"))
@@ -907,6 +937,7 @@
   (define c-kont-lineage-pool-clear-all (c-lambda (kont_lineage_pool_t*) void "kont_lineage_pool_clear_all"))
   (define c-kont-lineage-pool-evict (c-lambda (kont_lineage_pool_t* unsigned-int64) void "kont_lineage_pool_evict"))
   (define c-kont-lineage-pool-append-s32 (c-lambda (kont_lineage_pool_t* unsigned-int64 scheme-object unsigned-int32 int32) int32 "kont_lineage_pool_append_s32_shim"))
+  (define c-kont-lineage-pool-propose-ex-s32 (c-lambda (kont_lineage_pool_t* unsigned-int64 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object unsigned-int32 scheme-object) int32 "kont_lineage_pool_propose_ex_s32_shim"))
   (define c-kont-lineage-pool-propose-ngram-s32 (c-lambda (kont_lineage_pool_t* unsigned-int64 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_lineage_pool_propose_ngram_s32_shim"))
   (define c-kont-lineage-pool-propose-tree-s32 (c-lambda (kont_lineage_pool_t* unsigned-int64 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_lineage_pool_propose_tree_s32_shim"))
   (define c-kont-lineage-pool-hits (c-lambda (kont_lineage_pool_t*) unsigned-int64 "kont_lineage_pool_hits"))

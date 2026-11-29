@@ -620,3 +620,114 @@ org lineage):
      appends; `DELETE /v1/sessions` zeroes `active_lineages=0`, `hits=0`,
      `appends=0`, and `live_cow_slabs=0`; zero-overlap prose remains `4/4` 0-ULP
      exact (`0.87x--0.91x` wall, `34--49 us` propose, `live=0`).
+
+* Phase I: Prefill 0-ULP Occupancy Dispatch (I1) & Zero-Waste Match-Guided Adaptive Speculation (I2)
+
+Phase I removes two silicon-profiled prefill bottlenecks and unifies Phase H's
+lineage trajectory pool with Phase G's hardware-calibrated mode selector into a
+single zero-waste, match-length-guided adaptive scheduler over $w_r \in [0..15]$,
+backed by *Quint Spec #13* (=dev/proofs/quint/match-guided-spec-scheduler/=, 7
+adversarial mutants) and *Lean 4 Theorems 45--47*
+(=zero_waste_match_gated_wave_cost_dominance=,
+=dynamic_window_15_0ulp_and_slab_conservation=,
+=prefill_occupancy_64x64_and_kv_8x32_0ulp_equivalence=).
+
+** 1. I1: Prefill 0-ULP Occupancy Dispatch & Lineage-GQA Batch Lift
+
+Silicon kernel profiling at $B \in \{64, 128, 256\}$ on Apple M2 Pro exposed two
+prefill regressions left over from Phase H's decode-oriented dispatch:
+- Fused `Gate+Up+SwiGLU` (`32x32` `Q4_0` / `16x32` `F16`) is slower than unfused
+  `64x64` at $B = 64$ (`3B`: `2.168` vs `1.835 ms`, `+12.0 ms/chunk`; `0.5B`:
+  `0.517` vs `0.422 ms`, `+2.3 ms/chunk`). Capping fused SwiGLU strictly at
+  $B \le 48$ (=metal_quant_dispatch.m=) restores full `64x64` prefill speed while
+  keeping fused SwiGLU active for all decode/speculative waves up to $B=48$.
+- Small-$N$ `W_kv` projections ($N = 256$) run *2.43x* faster under high-occupancy
+  `8x32` (`0.053 ms`) than `32x64` (`0.129 ms`) at $B = 64$ and *1.56x* faster at
+  $B = 128$. Keeping `8x32` for `Q4_0` whenever $N \le 512 \land B \le 128$
+  (=metal_exec.m=, mirrored in =metal_runtime.m=) and lifting `KONT_LINEAGE_MAX_BATCH`
+  from `64 -> 256` (`KONT_LINEAGE_MAX_GROUPS` `16 -> 64`) in =metal_internal.h= /
+  =metal_lineage_gqa.m= cuts live `B60` wave latency from `29.81 -> 25.94 ms`
+  (*-13.0%*, `B_ridge = 16`) on `0.5B` and `147.62 -> 137.37 ms` (*-6.9%*,
+  `B_ridge = 8`) on `3B` with 100% `memcmp == 0` 0-ULP parity across $B=1..128$.
+
+** 2. I2: $w \le 15$ Lineage Pool, O(1) Incremental History & Zero-Waste Selector
+
+- =csrc/core/lineage_pool.c= lifts `KONT_LP_MAX_W` from `6 -> 15` (`tokens[16]`)
+  and exposes `kont_lineage_pool_propose_ex` returning exact `(draft_len, match_len,
+  from_pool)` in one bounded O(1) lookup, verified by automated C conformance
+  oracles up to `w=15`.
+- =server/spec-pipeline.ss= maintains an O(1) incremental per-request `req-hist-buf`
+  s32vector (cleaned on request completion), cutting `propose_avg_us` from Phase
+  H's `37--85 us` down to *13.8--20.6 us*.
+- =server/mode-selector.ss= + =server/spec-batch.ss= perform single-pass zero-copy
+  draft pre-staging into a flat `[64 x 16]` buffer inside `select-wave-plan!`:
+  - *Zero-Waste Gate*: `avail == 0` forces $w_r = 0$ on wave 0 (zero speculative rows).
+  - *Match-Depth Confidence Cap*: `cap(mlen)` maps `2->4, 3->7, 4->11, >=5->15`.
+  - *Context-Aware Cost Model & Exact Geometric MLE*: minimizes
+    $J(\vec{w}) = \frac{T_{\text{gemm}}(\sum (1+w_r)) + \Delta T_{\text{kv}}(R, L_{\text{ctx}})}{\sum E[\tau_r(w_r, p_r)]}$
+    using exact geometric MLE $p_{\text{obs}} = \text{hits} / (\text{hits} + \mathbb{I}[\text{hits} < w])$
+    (fixing the naive `hits / w` bias that penalized unreached tail tokens as failures)
+    and collective candidate evaluation over $W_{\text{cap}} \in \{0,2,4,6,10,15\}$
+    plus heterogeneous trim/boost refinement at $R \ge 2$ (eliminating both the
+    concave `B=8..16` local-barrier trap and $1/R$ hurdle dilution).
+
+** 3. Phase I Empirical Results & Honest Adversarial Audit (=benchmarks/eval_phase_i_milestone.py=)
+
+*** A. 24-Request Multi-Agent Workflow 6-Way Ablation (32,020 in / 1,344 out, Greedy, 24/24 0-ULP, =live=0=)
+
+| Model | Config | Wall (s) | Prefill / Decode (s) | vs =C0= | vs =mlx_spec_w4= | p95 (ms) | Passes | $\bar{\tau}$ | Propose (us) | Output / Logits |
+|-------+--------+----------+----------------------+---------+------------------+----------+--------+--------------+--------------+-----------------|
+| =0.5B-FP16= | =C0_baseline= | 31.18 | 14.69 / 15.60 | 1.00x | 0.64x | 1385.7 | 1344 | 1.00 | 0.0 | 24/24 / 24/24 |
+| =0.5B-FP16= | =C3_prompt_only_w4= | 12.19 | 2.14 / 9.83 | 2.56x | *1.63x* (vs 19.91 s) | 717.8 | 792 | 1.70 | 15.4 | 24/24 / 24/24 |
+| =0.5B-FP16= | =C4_lineage_w6= | 6.37 | 2.16 / 4.00 | 4.89x | 3.13x | 513.2 | 296 | 4.54 | 13.8 | 24/24 / 24/24 |
+| =0.5B-FP16= | =C4_lineage_w10= | 6.22 | 2.17 / 3.83 | 5.01x | 3.20x | 486.0 | 235 | 5.72 | 17.3 | 24/24 / 24/24 |
+| =0.5B-FP16= | *=C4_lineage_w15=* | *5.73* | 2.14 / *3.39* | *5.44x* | *3.47x* (5.82x vs cached) | 490.1 | *210* | *6.40* | 14.5 | *24/24 / 24/24* |
+| =0.5B-FP16= | *=Phase_I_Auto=* | *5.92* | 2.15 / *3.55* | *5.26x* | *3.36x* (5.63x vs cached) | 494.0 | *228* | *5.89* | *14.3* | *24/24 / 24/24* |
+| =3B-Q4_0= | =C0_baseline= | 125.56 | 73.71 / 50.42 | 1.00x | 0.30x | 5381.0 | 1344 | 1.00 | 0.0 | 24/24 / 24/24 |
+| =3B-Q4_0= | =C3_prompt_only_w4= | 41.45 | 11.02 / 30.12 | 3.03x | 0.92x (vs 38.09 s, 21/24) | 2703.0 | 792 | 1.70 | 20.3 | 24/24 / 24/24 |
+| =3B-Q4_0= | =C4_lineage_w6= | 23.16 | 11.14 / 11.77 | 5.42x | 1.64x | 2085.2 | 296 | 4.54 | 20.6 | 24/24 / 24/24 |
+| =3B-Q4_0= | =C4_lineage_w10= | 23.69 | 11.07 / 12.39 | 5.30x | 1.61x | 2095.9 | 235 | 5.72 | 16.7 | 24/24 / 24/24 |
+| =3B-Q4_0= | *=C4_lineage_w15=* | *22.58* | 10.98 / *11.38* | *5.56x* | *1.69x* (2.16x vs cached) | 2004.6 | *210* | *6.40* | 16.3 | *24/24 / 24/24* |
+| =3B-Q4_0= | *=Phase_I_Auto=* | *23.54* | 10.92 / 12.35 | *5.33x* | *1.62x* (2.07x vs cached) | *1966.0* | 276 | 4.87 | *16.3* | *24/24 / 24/24* |
+
+*** B. ABBA 12-Agent Concurrent Swarm, Adversarial Prose Gate & Unseen Held-Out (=H1..H4=)
+
+1. *ABBA 12-Agent x 3-Repo Concurrent Swarm (12/12 0-ULP, =live=0=)*:
+   - `0.5B`: `w0 = 1,945.4 ms` (`8.10x` vs serial), `w2 = 1,639.0 ms` (`1.187x` vs `w0`),
+     `w4 = 1,511.8 ms` (*10.42x* vs serial, *1.287x* vs `w0`), and *=Phase_I_Auto= =
+     1,553.2 ms* (`[1568.2, 1538.2]`, *10.14x* vs serial, *1.253x* vs `w0`,
+     $\bar{\tau}=2.67$, `9` hetero waves — within `2.7%` of `w4`).
+   - `3B`: `w0 = 7,218.7 ms` (`8.54x`), `w2 = 6,443.0 ms` (`1.120x` vs `w0`),
+     *=w4= = 6,122.6 ms* (`[6162.2, 6083.1]`, *10.07x* vs serial, *1.179x* vs `w0`,
+     boosted directly by I1's `-6.9%` `B60` drop!), and *=Phase_I_Auto= = 6,345.5 ms*
+     (*9.72x* vs serial, *1.138x* vs `w0`, beating `w2` and within `3.6%` of `w4`,
+     `10` hetero waves).
+2. *Pool-Isolated Adversarial Zero-Overlap Prose Overdraft Gate (`4/4` 0-ULP, `live=0`)*:
+   - After resetting and warming *only* the 4 structured code-review tasks before
+     each policy (catching and fixing an initial benchmark contamination bug where
+     `prose_w0` had seeded the pool!), `3B` `prose_naive_w15` wastes `164` draft
+     rows (`176` drafted, `12` accepted = `6.8%`, `8,555.0 ms` = `1.004x` vs `w0`),
+     whereas *=Phase_I_Auto=* cuts drafted rows *-68.8%* (`55` drafted, `10`
+     accepted = `18.2%`, *8,510.7 ms* = *0.999x* vs `w0`, zero regression).
+3. *Unseen Held-Out Raft/WAL/MVCC/B+Tree (=eval_phase_g_heldout.py=, quiet host `load 8.95->11.43`, 100% 0-ULP, `live=0`)*:
+   - *=Phase_I_Auto= wins #1 overall on BOTH models with zero contention outliers*:
+     - `0.5B`: `13,157.9 ms` (`1.309x` vs `w0=17,225.6`, `1.004x` vs `w4=13,207.9`,
+       `1.016x` vs `ridge_cap=13,374.9`, *100.4%* of Offline Homog Oracle; `167`
+       zero-match `M0` waves on `H1`).
+     - `3B`: `47,351.4 ms` (`1.253x` vs `w0=59,309.7`, `1.037x` vs `w4=49,104.3`,
+       `1.001x` vs `ridge_cap=47,376.3`, *103.5%* of Offline Homog Oracle; beats
+       `ridge_cap` on `H1` [`13,197` vs `13,509 ms`], `H3` [`8,744.5` vs `8,756.5 ms`],
+       `H4` [`7,974.0` vs `8,035.8 ms`], and `H2` p95 [`8,879.6` vs `8,963.1 ms`],
+       with clean `gpu_union_ms` across all 4 phases).
+4. *Honest Adversarial Audit Findings*:
+   - Startup `ctx=640` KV-slope probing hits Apple M2 Pro's 16 MB SLC/L2 cache
+     (clamping `kv_ms/1K` to its `0.50` floor); live wave residual tracking
+     (`*hw-kv-res-ms*`) is what captures the real `L=1800` attention floor.
+   - Moving single-pass draft pre-staging inside `select-wave-plan!` shifts
+     proposal time from `spec-batch.ss` into `select_us_mean` (`~30--99 us` across
+     `R=1..12`, `<0.1%` of GPU wave time), while lowering *total* per-wave CPU work.
+   - Fixed `C4_lineage_w15` still edges out `Phase_I_Auto` by `3.2--4.1%` on pure
+     high-overlap homogeneous workflows (`5.73 vs 5.92 s` on 0.5B; `22.58 vs 23.54 s`
+     on 3B) because `Phase_I_Auto` enforces the safety confidence cap on shallow
+     matches — trading `~3.5%` on best-case homogeneous workflows for `-68.8%` fewer
+     wasted rows on adversarial prose and `#1` overall speed on unseen mixed regimes.

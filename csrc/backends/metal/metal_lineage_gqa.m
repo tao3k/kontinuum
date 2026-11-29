@@ -167,7 +167,7 @@ int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim,
                                      uint32_t shared_tokens,
                                      uint32_t private_tokens) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
-    if (!rt->ready || (head_dim != 64u && head_dim != 128u) || batch_size < 2u || batch_size > 64u) return 0;
+    if (!rt->ready || (head_dim != 64u && head_dim != 128u) || batch_size < 2u || batch_size > 256u) return 0;
     const uint32_t tpb = 16u;
     const uint32_t n_kv_heads = 2u;
     const uint32_t n_heads = (head_dim == 64u) ? 14u : 16u;
@@ -218,9 +218,9 @@ int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim,
 
         kont_batch_ctx_t bc;
         memset(&bc, 0, sizeof(bc));
-        kont_seq_t *seqs[64];
-        uint32_t positions[64];
-        int32_t in_toks[64];
+        kont_seq_t *seqs[256];
+        uint32_t positions[256];
+        int32_t in_toks[256];
         bc.seqs = seqs; bc.positions = positions; bc.in_tokens = in_toks; bc.cur_batch = batch_size;
 
         int32_t  *pt  = (int32_t  *)bufPT.contents;

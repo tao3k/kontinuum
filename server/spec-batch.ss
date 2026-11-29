@@ -27,12 +27,12 @@
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))
 (def *wave-max-reqs* 64)
-(def *wave-max-w* 6)
+(def *wave-max-w* 15)
 (def *shared-spec-wave* #f)
-(def *shared-draft-buf* (make-s32vector 8 0))
-(def *shared-out-toks* (make-s32vector (* 64 7) 0))
+(def *shared-draft-buf* (make-s32vector 16 0))
+(def *shared-out-toks* (make-s32vector (* 64 16) 0))
 (def *shared-out-cnts* (make-u32vector 64 0))
-(def *shared-out-hashes* (make-u64vector (* 64 7) 0))
+(def *shared-out-hashes* (make-u64vector (* 64 16) 0))
 
 (def (coalesced-spec-waves-count)
   => :fixnum
@@ -115,10 +115,12 @@
       (let ((h (car cur)))
         (lp (cdr cur) (if (eq? h target) acc (cons h acc)))))))
 
-;; Executes one sub-wave of `req-w-pairs` (`(req . assigned-w)`) in ONE GPU batch.
-(def (exec-coalesced-subwave! (st : server-state) (req-w-pairs : :list)
+;; Executes one sub-wave of `req-w-triples` (`#(req assigned-w staged-idx)`) in ONE GPU batch.
+;; When `staged-drafts` is provided and `staged-idx >= 0`, consumes zero-waste pre-staged drafts directly!
+(def (exec-coalesced-subwave! (st : server-state) (req-w-items : :list)
                               (active : :list) (eos : :fixnum)
-                              (finish-fn : :procedure))
+                              (finish-fn : :procedure)
+                              (staged-drafts :? :s32vector))
   => :list
   (using (s st :- server-state)
     (let* ((wave (ensure-spec-wave!))
@@ -126,13 +128,15 @@
            (out-stride (fx+ *wave-max-w* 1)))
       (c-kont-spec-wave-reset wave)
       ;; Stage proposals and push each live request into `wave` with its assigned `w_r`.
-      (let stage-lp ((xs req-w-pairs :- :list) (entries-rev '() :- :list) (cur-active active :- :list)
+      (let stage-lp ((xs req-w-items :- :list) (entries-rev '() :- :list) (cur-active active :- :list)
                      (need-hash? #f :- :boolean) (wave-rows 0 :- :fixnum))
         => :list
         (if (pair? xs)
-          (let* ((pair (car xs))
-                 (assigned-w (cdr pair)))
-            (using (r (car pair) :- gen-req)
+          (let* ((item (car xs))
+                 (req-obj (:- (vector-ref item 0) gen-req))
+                 (assigned-w (:- (vector-ref item 1) :fixnum))
+                 (staged-idx (:- (vector-ref item 2) :fixnum)))
+            (using (r req-obj :- gen-req)
               (let ((cur-pos (fx+ r.plen r.decode-step -1)))
                 (cond
                  ((req-cancelled-now? r)
@@ -148,7 +152,8 @@
                   (let* ((rem-room (fx- s.max-seq-len cur-pos 1))
                          (rem-gen (fx- r.max-tokens r.decode-step 1))
                          (rem-cap (fxmin (fxmax 0 rem-room) (fxmax 0 rem-gen)))
-                         (adaptive-on? (and (fx> r.adaptive-cutoff 0) (fx>= r.speculative-w 0)))
+                         (use-pre? (and staged-drafts (fx>= staged-idx 0)))
+                         (adaptive-on? (and (not use-pre?) (fx> r.adaptive-cutoff 0) (fx>= r.speculative-w 0)))
                          (ctrl (and adaptive-on? (get-or-init-spec-ctrl! r.id assigned-w)))
                          (last-piece (if adaptive-on? (c-kont-tok-decode-piece s.tok r.last-tok) ""))
                          (struct-trig? (and adaptive-on? (structural-trigger-piece? last-piece)))
@@ -166,6 +171,7 @@
                            (max-w (fxmin (fxmin (fxmax 0 target-w) *wave-max-w*) rem-cap))
                            (dlen
                             (cond
+                             (use-pre? max-w)
                              ((or (fx<= max-w 0) throttled?)
                               (when throttled?
                                 (set! r.spec-cooldown (fx- r.spec-cooldown 1))
@@ -178,7 +184,7 @@
                              (else
                               (let ((t-p0 (now-s))
                                     (lkey (req-lineage-key r)))
-                                (let-values (((hist hlen) (build-history-s32 r.pvec r.gen-ids)))
+                                (let-values (((hist hlen) (get-req-history-s32! r)))
                                   (let* ((nw (if (> lkey 0)
                                                (c-kont-lineage-pool-propose-ngram-s32
                                                  (ensure-lineage-pool!) lkey hist hlen max-w 2 *shared-draft-buf*)
@@ -188,11 +194,19 @@
                                     (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
                                     (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
                                     nw))))))
-                           (rc (if r.bitset
+                           (rc (cond
+                                ((and use-pre? r.bitset)
+                                 (c-kont-spec-wave-push-off-masked-s32
+                                   wave r.seq cur-pos r.last-tok staged-drafts (fx* staged-idx 16) dlen r.bitset))
+                                (use-pre?
+                                 (c-kont-spec-wave-push-off-s32
+                                   wave r.seq cur-pos r.last-tok staged-drafts (fx* staged-idx 16) dlen))
+                                (r.bitset
                                  (c-kont-spec-wave-push-masked-s32
-                                   wave r.seq cur-pos r.last-tok *shared-draft-buf* dlen r.bitset)
+                                   wave r.seq cur-pos r.last-tok *shared-draft-buf* dlen r.bitset))
+                                (else
                                  (c-kont-spec-wave-push-s32
-                                   wave r.seq cur-pos r.last-tok *shared-draft-buf* dlen))))
+                                   wave r.seq cur-pos r.last-tok *shared-draft-buf* dlen)))))
                       (if (fx< rc 0)
                         (begin
                           (finish-fn s r 'oom)
@@ -292,29 +306,31 @@
                                   (finish-fn s r st-sym)
                                   (commit-outer (fx+ idx 1) (cdr es) (remove-req-eq r act))))))))))))))))))))
 
-;; Partition `(req . assigned-w)` pairs into minimal GPU waves fitting `gpu-batch`.
-(def (exec-packed-wave-pairs! (st : server-state) (pairs : :list)
+;; Partition `#(req assigned-w staged-idx)` items into minimal GPU waves fitting `gpu-batch`.
+(def (exec-packed-wave-pairs! (st : server-state) (items : :list)
                               (active : :list) (eos : :fixnum)
-                              (finish-fn : :procedure))
+                              (finish-fn : :procedure)
+                              (staged-drafts :? :s32vector))
   => :list
   (using (s st :- server-state)
     (let ((gpu-batch (fxmax s.max-batch s.prefill-chunk)))
-      (let wave-lp ((rem pairs :- :list) (act active :- :list))
+      (let wave-lp ((rem items :- :list) (act active :- :list))
         => :list
         (if (null? rem)
           act
           (let pack-lp ((xs rem :- :list) (grp-rev '() :- :list) (rows 0 :- :fixnum) (cnt 0 :- :fixnum))
             => :list
             (if (null? xs)
-              (exec-coalesced-subwave! s (reverse grp-rev) act eos finish-fn)
-              (let* ((pair (car xs))
-                     (need (fx+ 1 (fxmin *wave-max-w* (fxmax 0 (cdr pair))))))
+              (exec-coalesced-subwave! s (reverse grp-rev) act eos finish-fn staged-drafts)
+              (let* ((item (car xs))
+                     (wi (:- (vector-ref item 1) :fixnum))
+                     (need (fx+ 1 (fxmin *wave-max-w* (fxmax 0 wi)))))
                 (if (and (fx> cnt 0)
                          (or (fx> (fx+ rows need) gpu-batch)
                              (fx>= cnt *wave-max-reqs*)))
-                  (let ((act-next (exec-coalesced-subwave! s (reverse grp-rev) act eos finish-fn)))
+                  (let ((act-next (exec-coalesced-subwave! s (reverse grp-rev) act eos finish-fn staged-drafts)))
                     (wave-lp xs act-next))
-                  (pack-lp (cdr xs) (cons pair grp-rev) (fx+ rows need) (fx+ cnt 1)))))))))))
+                  (pack-lp (cdr xs) (cons item grp-rev) (fx+ rows need) (fx+ cnt 1)))))))))))
 
 ;; Backward-compatible Phase F entry point for explicit fixed speculative lists.
 (def (run-coalesced-spec-wave! (st : server-state) (spec-cands : :list)
@@ -329,14 +345,14 @@
         (lambda ((r :- gen-req))
           (if (fx> r.spec-branches 1)
             (set! multi-rev (cons r multi-rev))
-            (set! single-rev (cons (cons r (fxmax 0 r.speculative-w)) single-rev))))
+            (set! single-rev (cons (vector r (fxmax 0 r.speculative-w) -1) single-rev))))
         spec-cands)
       (let* ((singles (reverse single-rev))
              (multis (reverse multi-rev))
              (direct-list (if (fx<= (length singles) 1)
-                            (append multis (map car singles))
+                            (append multis (map (lambda (v) (vector-ref v 0)) singles))
                             multis))
-             (batch-pairs (if (fx> (length singles) 1) singles '()))
+             (batch-items (if (fx> (length singles) 1) singles '()))
              (act1
               (let lp ((xs direct-list :- :list) (act active :- :list))
                 => :list
@@ -349,7 +365,7 @@
                       (begin
                         (finish-fn st r st-sym)
                         (lp (cdr xs) (remove-req-eq r act)))))))))
-        (exec-packed-wave-pairs! st batch-pairs act1 eos finish-fn)))))
+        (exec-packed-wave-pairs! st batch-items act1 eos finish-fn #f)))))
 
 ;; Phase G Unified Cost-Driven Wave Dispatcher (`M0_plain`, `M1_lineage`, `M2_spec`, `M3_coalesced_spec`):
 ;; Evaluates ALL post-prefill non-contract ready requests jointly via `select-wave-plan!`:
@@ -421,14 +437,19 @@
                               (begin
                                 (finish-fn st first-r st-sym)
                                 (remove-req-eq first-r act1))))
-                          (let ((pairs
+                          (let ((items
                                  (let mk ((xs elig :- :list) (i 0 :- :fixnum) (acc '() :- :list))
                                    => :list
                                    (if (null? xs)
                                      (reverse acc)
-                                     (mk (cdr xs) (fx+ i 1)
-                                         (cons (cons (car xs) (vector-ref p.w-vec i)) acc))))))
-                            (exec-packed-wave-pairs! st pairs act1 eos finish-fn)))))
+                                     (let ((rq (car xs)))
+                                       (mk (cdr xs) (fx+ i 1)
+                                           (cons (vector rq (vector-ref p.w-vec i)
+                                                         (if (and p.pre-staged?
+                                                                  (using (rr rq :- gen-req) (fx= rr.speculative-w +mode-auto+)))
+                                                           i -1))
+                                                 acc)))))))
+                            (exec-packed-wave-pairs! st items act1 eos finish-fn p.staged-drafts)))))
                   (when (pair? direct-norm)
                     (stage-decode-fn direct-norm))
                   act2))))))))))

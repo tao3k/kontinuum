@@ -268,15 +268,14 @@ static void encode_gemm(kont_metal_runtime_t *rt,
         [enc setBuffer:bufW offset:0 atIndex:1];
         [enc setBuffer:bufC offset:0 atIndex:2];
         [enc setBytes:&p length:sizeof(p) atIndex:3];
-        /* Phase H1 Occupancy-Optimal 0-ULP Q4_0 Tile Dispatch (Lean Theorem 42):
-         * For N <= 2048 (Wo, Wdown, QKV), 8x32 launches 2x more N-tiles at half TG SRAM,
-         * avoiding core under-utilization on B=9..24 while preserving identical step-8 MMA order. */
-        if (N <= 2048u) {
-            if (B <= 24u) {
-                [enc setComputePipelineState:rt->pso_gemm_q4_8x32];
-                [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + 7u) / 8u, 1)
-                    threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-            } else if (B <= 32u) {
+        /* Phase H1/I1 Occupancy-Optimal 0-ULP Q4_0 Tile Dispatch (Lean Thms 42 & 47):
+         * N<=512 (W_kv) keeps 8x32 up to B<=128 (2.43x faster at B=64); N<=2048 keeps 8x32 for B<=24. */
+        if ((N <= 512u && B <= 128u) || (N <= 2048u && B <= 24u)) {
+            [enc setComputePipelineState:rt->pso_gemm_q4_8x32];
+            [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + 7u) / 8u, 1)
+                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        } else if (N <= 2048u) {
+            if (B <= 32u) {
                 [enc setComputePipelineState:rt->pso_gemm_q4_16x64];
                 [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, (B + 15u) / 16u, 1)
                     threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];

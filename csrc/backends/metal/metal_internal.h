@@ -109,8 +109,8 @@ typedef struct { uint64_t qs_off_q; uint64_t qs_off_kv; uint32_t B; uint32_t H; 
 #define KONT_SPARSE_LM_MAX_CANDS 2048u
 #define KONT_METAL_SLOTS 2u
 #define KONT_MPS_CACHE_CAP 32
-#define KONT_LINEAGE_MAX_BATCH 64u
-#define KONT_LINEAGE_MAX_GROUPS 16u
+#define KONT_LINEAGE_MAX_BATCH 256u
+#define KONT_LINEAGE_MAX_GROUPS 64u
 
 typedef struct {
     uint32_t row_offset;

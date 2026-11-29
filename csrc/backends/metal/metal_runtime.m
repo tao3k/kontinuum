@@ -371,9 +371,10 @@ static int32_t metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
 
         id<MTLComputePipelineState> pso_n = rt->pso_gemm_q4_8x32;
         uint32_t tile_x = 32u, tile_y = 8u, tg_threads = 128u;
-        if (dim <= 2048u) {
-            if (batch_size <= 24u)     { pso_n = rt->pso_gemm_q4_8x32;  tile_x = 32u; tile_y = 8u; }
-            else if (batch_size <= 32u){ pso_n = rt->pso_gemm_q4_16x64; tile_x = 64u; tile_y = 16u; }
+        if ((dim <= 512u && batch_size <= 128u) || (dim <= 2048u && batch_size <= 24u)) {
+            pso_n = rt->pso_gemm_q4_8x32;  tile_x = 32u; tile_y = 8u;
+        } else if (dim <= 2048u) {
+            if (batch_size <= 32u)     { pso_n = rt->pso_gemm_q4_16x64; tile_x = 64u; tile_y = 16u; }
             else                       { pso_n = rt->pso_gemm_q4_32x64; tile_x = 64u; tile_y = 32u; }
         } else if (batch_size > 32u)   { pso_n = rt->pso_gemm_q4_64x64; tile_x = 64u; tile_y = 64u; tg_threads = 256u; }
         else if (batch_size > 16u)     { pso_n = rt->pso_gemm_q4_32x64; tile_x = 64u; tile_y = 32u; }
