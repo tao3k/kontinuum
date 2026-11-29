@@ -39,6 +39,14 @@
     :profiles (exec.tier2-persistent-megakernel assurance.batch-invariant)
     :test-dir "./t"
 
+  ;; ── Native HTTP/SSE & Continuation-Aware Joint Serving Plane ──
+  :load-modules "./server"
+    mode: auto
+    mount: Server
+    export: ServerSource
+    :profiles (exec.phase0-sim assurance.contract-verified)
+    :test-dir "./t"
+
   ;; ── Executable RFC Phase-0 Verification Scenarios ──
   :load-modules "./scenarios"
     mode: auto

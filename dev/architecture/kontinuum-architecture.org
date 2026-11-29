@@ -18,12 +18,16 @@ cannot cleanly escape in the era of *Test-Time Compute (MCTS/reasoning)*,
 *Long-Horizon Agentic Workflows*, and *RLVR/GRPO Post-Training Rollouts*.
 
 Companion artifacts:
+- [[file:adr-0007-graph-kv-and-graphar.org][ADR-0007]] selects native POO/ASCENT plan handoff, defers GraphAr adoption and specifies live Graph-KV custody under independent ticket retirement.
+- [[file:scheme-program-execution.org][Scheme program execution]] follows two independent programs from a delimited effect to one native batch and back to their actors. It defines the proposed serving contract and the work to count against a matched engine.
 - SysML v2 System Model: [[file:../../project.sysml][project.sysml]]
 - ADR-0002 (Sealed Direct Native C11/Accelerate/CUDA Substrate — Zero Rust Sidecar): [[file:adr-0002-native-c-cuda-vs-rust-sidecar.org][adr-0002-native-c-cuda-vs-rust-sidecar.org]]
 - Phase-0.5 / Phase-1 Evidence Report: [[file:../evidence/phase0-value-report.org][dev/evidence/phase0-value-report.org]]
 - Phase-1B True-SMP Fiber & Accelerate Evidence Report: [[file:../evidence/phase1b-fiber-native-report.org][dev/evidence/phase1b-fiber-native-report.org]]
 - Kernel Moat Roadmap: [[file:../../docs/kernel-moat-roadmap.org][docs/kernel-moat-roadmap.org]]
 - Formal Verification Plane: [[file:../proofs/README.org][dev/proofs/README.org]]
+- [[file:engine-verification.org][Engine verification Goal, first stateful fusion and SMP acceptance criteria]]
+- [[file:scheme-program-execution.org::*Verification across the compiler, serving and backend planes][Algorithm verification at the ModelSpec, execution-plan, serving and backend boundaries]]
 
 * 1. Why vLLM / SGLang Are Hitting a Structural Ceiling
 
@@ -64,7 +68,7 @@ flowchart TB
 
     subgraph P3["3. True-SMP Continuation, Fiber & Actor Runtime Plane (Runtime)"]
         CONT["SRFI-226 Delimited Continuations & Lexa O(1) Caps: decode / fork / suspend / backtrack"]
-        FIBER["Work-Stealing Fibers & ActorNursery (:std/sync/fiber, :std/actor/nursery, SRFI-230)"]
+        FIBER["Gerbil thread/actor and ActorNursery · Gambit effect/fiber · SRFI-226/230"]
         STATE["POO RecurrentState.: PagedKV / MLA / HybridSSM with O(1) C11 Atomic COW Slabs"]
     end
 
@@ -125,12 +129,13 @@ flowchart TB
   with full derivation provenance.
 
 ** Shift 4: True-SMP Single Address Space + Direct Audited C11 / Accelerate / CUDA Substrate
-- With true multi-core Gambit-SMP (=:std/sync/fiber=, =:std/control= SRFI-226,
-  =:std/sync/atomic= SRFI-230, =:std/actor/nursery=) and Gambit's native C
-  compilation target, API ingress, grammar/contract verification, Ascent
-  scheduling, and continuation/fiber execution live in one address space over
-  off-heap linear C11 arenas for large tensors/KV tables (keeping GC heaps tiny
-  and pause-free).
+- The service architecture assigns branch decisions to Gerbil thread/actor
+  owners on Gambit SMP. Nursery jobs can process independent prompts and mask
+  shards in parallel. Gambit supplies =(gambit effect)= and =(gambit fiber)=
+  over SRFI 226/230. A fiber-backed wait routes to its home scheduler; the
+  local actor reply uses Gerbil's Completion protocol. Tensor and KV arenas
+  keep their device holds through native retirement. See the
+  [[file:lineage-attention.org::*Who wakes, who resumes, who submits][source mapping and checked handoff]].
 - Hot-path compute submission talks directly from Gambit-C =c-lambda= to thin
   audited C11 / Apple Accelerate AMX / Metal / CUDA VMM / NIXL ABIs and
   lock-free SPSC command ring buffers — *zero* Python IPC tax and *zero*

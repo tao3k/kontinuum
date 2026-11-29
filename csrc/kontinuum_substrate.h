@@ -252,6 +252,25 @@ int32_t           kont_metal_batch_exec_ex(kont_metal_ctx_t *mctx,
                                            kont_batch_ctx_t *bctx,
                                            int32_t deterministic_gemm,
                                            int32_t compute_logits);
+/* Value ticket for one physical submission. A failed submit has slot_id == -1.
+ * A stale, foreign, duplicate, or out-of-order await returns 0 without retiring
+ * any command. Destroy a context only after all callers have returned. */
+typedef struct kont_metal_ticket {
+    uint64_t queue_instance;
+    int32_t  slot_id;
+    uint64_t submit_epoch;
+} kont_metal_ticket_t;
+/* Non-consuming observation of the exact command. UNKNOWN includes retired
+ * and foreign tickets. A terminal status still requires ordered retirement. */
+typedef enum {
+    KONT_TICKET_UNKNOWN, KONT_TICKET_PENDING, KONT_TICKET_COMPLETE, KONT_TICKET_FAILED
+} kont_ticket_status_t;
+kont_ticket_status_t kont_metal_ticket_status(kont_metal_ctx_t *mctx, kont_metal_ticket_t ticket);
+kont_metal_ticket_t kont_metal_batch_submit_ticket(kont_metal_ctx_t *mctx, kont_batch_ctx_t *bctx,
+                                                  int32_t deterministic_gemm, int32_t compute_logits);
+int32_t           kont_metal_batch_await_ticket(kont_metal_ctx_t *mctx, kont_metal_ticket_t ticket,
+                                               kont_batch_ctx_t *bctx);
+int32_t           kont_metal_ctx_inflight_slots(kont_metal_ctx_t *mctx);
 /* Exact bit-level FNV-1a 64-bit hash over the FP32 logits row `batch_idx` after `compute_logits=1`. */
 uint64_t          kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mctx, uint32_t batch_idx);
 /* Exact bit-for-bit `memcmp == 0` check comparing two FP32 logits rows in the last Metal batch. */

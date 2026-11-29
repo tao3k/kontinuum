@@ -1,0 +1,739 @@
+{
+  "model": "Qwen/Qwen2.5-0.5B-Instruct",
+  "weight_dtype": "FP16 from unquantized BF16",
+  "model_and_control_sha256": {
+    "kontinuum-serve": "3b7fc309a4ac58a0966037109d16d2304a554923061a107afe51f38ac9dd9df9",
+    "libkontinuum_substrate.dylib": "5d568fb9b7069aea65bf93980eb802404a0e90b0b29bb49df3ef7173bdd34538",
+    "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+    "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+    "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45"
+  },
+  "profiled_git_head": "a20bf4bf7089b22f1f9a9ca54fd5327ac5feb6e6",
+  "device": "Apple M2 Pro",
+  "macOS": "26.6.1",
+  "http": {
+    "settings": {
+      "KONTINUUM_QUANT": "fp16",
+      "KONTINUUM_PREFILL_CHUNK": "2048",
+      "KONTINUUM_MAX_SEQ_LEN": "4096",
+      "KONTINUUM_MAX_BATCH": "1",
+      "KONTINUUM_TOKENS_PER_BLOCK": "16",
+      "KONTINUUM_ARENA_BLOCKS": "256"
+    },
+    "input": "2048 copies of token 2518",
+    "output_token_ids": [
+      2038,
+      198,
+      256,
+      3070,
+      220,
+      16,
+      15,
+      15,
+      59,
+      4,
+      315,
+      264,
+      19419,
+      315,
+      279,
+      2790,
+      3311,
+      13,
+      576,
+      3491,
+      5302,
+      429,
+      279,
+      4024
+    ],
+    "unit": "ms",
+    "warmup_per_fresh_server": 1,
+    "uninstrumented_medians_ms": [
+      5141.068209,
+      4637.670541
+    ],
+    "profiled_sha256": {
+      "kontinuum-serve": "026672ade2330107c34dd534bcd17d58bdcdb7b60858916a6b1921bd4eba5c10",
+      "libkontinuum_substrate.dylib": "5972d7d0115f5ba141291a724dc2b884df07514e00b3c310743099ed7593fa2d"
+    },
+    "blocks": {
+      "deterministic": [
+        {
+          "request": 0,
+          "phase": "warmup",
+          "wall_ms": 4747.141208,
+          "times_ms": {
+            "prefill_gpu": 4354.438500013202,
+            "decode_gpu": 293.72233408503234,
+            "native_outside_gpu": 94.05837557278574,
+            "queue": 0.019073486328125,
+            "scheduler_outside_native": 0.6787776947021484,
+            "finish": 0.027894973754882812,
+            "outside_queue_to_publish": 4.196252174194342
+          },
+          "first_output_wave_gpu_ms": 13.39862501481548
+        },
+        {
+          "request": 1,
+          "phase": "measured",
+          "wall_ms": 4643.12525,
+          "times_ms": {
+            "prefill_gpu": 4299.751000013202,
+            "decode_gpu": 308.5009161150083,
+            "native_outside_gpu": 31.75844077486545,
+            "queue": 0.02002716064453125,
+            "scheduler_outside_native": 0.7035732269287109,
+            "finish": 0.019073486328125,
+            "outside_queue_to_publish": 2.372219223022512
+          },
+          "first_output_wave_gpu_ms": 14.77887504734099
+        },
+        {
+          "request": 2,
+          "phase": "measured",
+          "wall_ms": 4845.892416,
+          "times_ms": {
+            "prefill_gpu": 4489.811583072878,
+            "decode_gpu": 321.4577492326498,
+            "native_outside_gpu": 31.77304135169834,
+            "queue": 0.013828277587890625,
+            "scheduler_outside_native": 0.7367134094238281,
+            "finish": 0.024080276489257812,
+            "outside_queue_to_publish": 2.0754203792721455
+          },
+          "first_output_wave_gpu_ms": 15.547583054285496
+        },
+        {
+          "request": 3,
+          "phase": "measured",
+          "wall_ms": 4989.205959000001,
+          "times_ms": {
+            "prefill_gpu": 4645.62066597864,
+            "decode_gpu": 294.9650402297266,
+            "native_outside_gpu": 41.752960707526654,
+            "queue": 0.022172927856445312,
+            "scheduler_outside_native": 1.0013580322265625,
+            "finish": 0.029802322387695312,
+            "outside_queue_to_publish": 5.813958801636545
+          },
+          "first_output_wave_gpu_ms": 12.279957998543978
+        },
+        {
+          "request": 4,
+          "phase": "measured",
+          "wall_ms": 4340.359375,
+          "times_ms": {
+            "prefill_gpu": 3986.6968329879455,
+            "decode_gpu": 267.43412390351295,
+            "native_outside_gpu": 66.74587988527492,
+            "queue": 0.06222724914550781,
+            "scheduler_outside_native": 0.5929470062255859,
+            "finish": 0.022172927856445312,
+            "outside_queue_to_publish": 18.805191040039062
+          },
+          "first_output_wave_gpu_ms": 11.592208000365645
+        },
+        {
+          "request": 5,
+          "phase": "measured",
+          "wall_ms": 4133.7083330000005,
+          "times_ms": {
+            "prefill_gpu": 3818.62600002205,
+            "decode_gpu": 283.1526251975447,
+            "native_outside_gpu": 29.030920297373086,
+            "queue": 0.015974044799804688,
+            "scheduler_outside_native": 0.6494522094726562,
+            "finish": 0.01811981201171875,
+            "outside_queue_to_publish": 2.2152414167485404
+          },
+          "first_output_wave_gpu_ms": 13.588250032626092
+        }
+      ],
+      "mps": [
+        {
+          "request": 0,
+          "phase": "warmup",
+          "wall_ms": 1261.635583,
+          "times_ms": {
+            "prefill_gpu": 704.0982500184327,
+            "decode_gpu": 289.7214569966309,
+            "native_outside_gpu": 262.6097268075682,
+            "queue": 0.027894973754882812,
+            "scheduler_outside_native": 0.6804466247558594,
+            "finish": 0.024080276489257812,
+            "outside_queue_to_publish": 4.473727302368161
+          },
+          "first_output_wave_gpu_ms": 11.624000035226345
+        },
+        {
+          "request": 1,
+          "phase": "measured",
+          "wall_ms": 1005.582875,
+          "times_ms": {
+            "prefill_gpu": 689.6064580068924,
+            "decode_gpu": 292.82466508448124,
+            "native_outside_gpu": 19.02036921819672,
+            "queue": 0.029087066650390625,
+            "scheduler_outside_native": 1.1153221130371094,
+            "finish": 0.02002716064453125,
+            "outside_queue_to_publish": 2.9669463500976008
+          },
+          "first_output_wave_gpu_ms": 13.259499974083155
+        },
+        {
+          "request": 2,
+          "phase": "measured",
+          "wall_ms": 1016.002375,
+          "times_ms": {
+            "prefill_gpu": 696.7121249763295,
+            "decode_gpu": 294.1024171304889,
+            "native_outside_gpu": 19.389773078728467,
+            "queue": 0.024080276489257812,
+            "scheduler_outside_native": 1.1515617370605469,
+            "finish": 0.03218650817871094,
+            "outside_queue_to_publish": 4.5902312927246385
+          },
+          "first_output_wave_gpu_ms": 12.918957974761724
+        },
+        {
+          "request": 3,
+          "phase": "measured",
+          "wall_ms": 1064.4355830000002,
+          "times_ms": {
+            "prefill_gpu": 737.3307920061052,
+            "decode_gpu": 297.5646249833517,
+            "native_outside_gpu": 22.995713457930833,
+            "queue": 0.03910064697265625,
+            "scheduler_outside_native": 1.5139579772949219,
+            "finish": 0.032901763916015625,
+            "outside_queue_to_publish": 4.95849216442889
+          },
+          "first_output_wave_gpu_ms": 12.27129198377952
+        },
+        {
+          "request": 4,
+          "phase": "measured",
+          "wall_ms": 1031.937834,
+          "times_ms": {
+            "prefill_gpu": 702.2685839328915,
+            "decode_gpu": 299.2246250505559,
+            "native_outside_gpu": 24.01090326020494,
+            "queue": 0.025987625122070312,
+            "scheduler_outside_native": 1.3248920440673828,
+            "finish": 0.11587142944335938,
+            "outside_queue_to_publish": 4.96697065771491
+          },
+          "first_output_wave_gpu_ms": 13.416666944976896
+        },
+        {
+          "request": 5,
+          "phase": "measured",
+          "wall_ms": 1033.882,
+          "times_ms": {
+            "prefill_gpu": 707.2177910013124,
+            "decode_gpu": 308.13579115783796,
+            "native_outside_gpu": 13.381578668486327,
+            "queue": 0.028848648071289062,
+            "scheduler_outside_native": 0.7529258728027344,
+            "finish": 0.02193450927734375,
+            "outside_queue_to_publish": 4.343130142211976
+          },
+          "first_output_wave_gpu_ms": 12.979582999832928
+        }
+      ],
+      "mps-repeat": [
+        {
+          "request": 0,
+          "phase": "warmup",
+          "wall_ms": 1108.018583,
+          "times_ms": {
+            "prefill_gpu": 677.5446250103414,
+            "decode_gpu": 306.17841705679893,
+            "native_outside_gpu": 118.09742683544755,
+            "queue": 0.02002716064453125,
+            "scheduler_outside_native": 1.3015270233154297,
+            "finish": 0.05817413330078125,
+            "outside_queue_to_publish": 4.818385780151402
+          },
+          "first_output_wave_gpu_ms": 14.082000008784235
+        },
+        {
+          "request": 1,
+          "phase": "measured",
+          "wall_ms": 1140.712,
+          "times_ms": {
+            "prefill_gpu": 809.5969169517048,
+            "decode_gpu": 306.193043012172,
+            "native_outside_gpu": 18.345763150136918,
+            "queue": 0.03600120544433594,
+            "scheduler_outside_native": 0.8263587951660156,
+            "finish": 0.03790855407714844,
+            "outside_queue_to_publish": 5.676008331298817
+          },
+          "first_output_wave_gpu_ms": 14.226999948732555
+        },
+        {
+          "request": 2,
+          "phase": "measured",
+          "wall_ms": 1083.799,
+          "times_ms": {
+            "prefill_gpu": 740.4215420829132,
+            "decode_gpu": 317.72104307310656,
+            "native_outside_gpu": 17.38770544761792,
+            "queue": 0.030994415283203125,
+            "scheduler_outside_native": 0.8997917175292969,
+            "finish": 0.02002716064453125,
+            "outside_queue_to_publish": 7.317896102905252
+          },
+          "first_output_wave_gpu_ms": 14.306750032119453
+        },
+        {
+          "request": 3,
+          "phase": "measured",
+          "wall_ms": 1262.013125,
+          "times_ms": {
+            "prefill_gpu": 749.5769170345739,
+            "decode_gpu": 307.51720792613924,
+            "native_outside_gpu": 199.7382362606004,
+            "queue": 0.025987625122070312,
+            "scheduler_outside_native": 1.1897087097167969,
+            "finish": 0.032901763916015625,
+            "outside_queue_to_publish": 3.932165679931586
+          },
+          "first_output_wave_gpu_ms": 13.06050003040582
+        },
+        {
+          "request": 4,
+          "phase": "measured",
+          "wall_ms": 1289.96625,
+          "times_ms": {
+            "prefill_gpu": 935.3718750062399,
+            "decode_gpu": 321.35979214217514,
+            "native_outside_gpu": 27.70145930116996,
+            "queue": 0.02288818359375,
+            "scheduler_outside_native": 1.2807846069335938,
+            "finish": 0.024080276489257812,
+            "outside_queue_to_publish": 4.205370483398383
+          },
+          "first_output_wave_gpu_ms": 15.895750024355948
+        },
+        {
+          "request": 5,
+          "phase": "measured",
+          "wall_ms": 1258.390416,
+          "times_ms": {
+            "prefill_gpu": 908.653374935966,
+            "decode_gpu": 326.7586659640074,
+            "native_outside_gpu": 18.813213158864528,
+            "queue": 0.014066696166992188,
+            "scheduler_outside_native": 1.0535717010498047,
+            "finish": 0.8330345153808594,
+            "outside_queue_to_publish": 2.2644890285644124
+          },
+          "first_output_wave_gpu_ms": 16.004916978999972
+        }
+      ],
+      "deterministic-repeat": [
+        {
+          "request": 0,
+          "phase": "warmup",
+          "wall_ms": 4378.869833999999,
+          "times_ms": {
+            "prefill_gpu": 3966.1039169877768,
+            "decode_gpu": 286.20895731728524,
+            "native_outside_gpu": 120.84772635716945,
+            "queue": 0.0209808349609375,
+            "scheduler_outside_native": 1.1115074157714844,
+            "finish": 0.0209808349609375,
+            "outside_queue_to_publish": 4.555764252074368
+          },
+          "first_output_wave_gpu_ms": 13.09916697209701
+        },
+        {
+          "request": 1,
+          "phase": "measured",
+          "wall_ms": 4357.366833,
+          "times_ms": {
+            "prefill_gpu": 4024.087875033729,
+            "decode_gpu": 288.2630009553395,
+            "native_outside_gpu": 41.95343767059967,
+            "queue": 0.015020370483398438,
+            "scheduler_outside_native": 0.7107257843017578,
+            "finish": 0.0400543212890625,
+            "outside_queue_to_publish": 2.296718864257855
+          },
+          "first_output_wave_gpu_ms": 12.674458033870906
+        },
+        {
+          "request": 2,
+          "phase": "measured",
+          "wall_ms": 4387.239584,
+          "times_ms": {
+            "prefill_gpu": 4018.9967500045896,
+            "decode_gpu": 289.21870805788785,
+            "native_outside_gpu": 75.50207886379212,
+            "queue": 0.017881393432617188,
+            "scheduler_outside_native": 1.102447509765625,
+            "finish": 0.02002716064453125,
+            "outside_queue_to_publish": 2.381691009887618
+          },
+          "first_output_wave_gpu_ms": 13.59933300409466
+        },
+        {
+          "request": 3,
+          "phase": "measured",
+          "wall_ms": 4238.40225,
+          "times_ms": {
+            "prefill_gpu": 3901.7569170100614,
+            "decode_gpu": 284.4223329448141,
+            "native_outside_gpu": 48.54837112361565,
+            "queue": 0.013828277587890625,
+            "scheduler_outside_native": 0.9434223175048828,
+            "finish": 0.02002716064453125,
+            "outside_queue_to_publish": 2.697351165771579
+          },
+          "first_output_wave_gpu_ms": 12.893875013105571
+        },
+        {
+          "request": 4,
+          "phase": "measured",
+          "wall_ms": 4263.188542,
+          "times_ms": {
+            "prefill_gpu": 3945.354665920604,
+            "decode_gpu": 273.9712498150766,
+            "native_outside_gpu": 40.71484430460259,
+            "queue": 0.015020370483398438,
+            "scheduler_outside_native": 0.6392002105712891,
+            "finish": 0.049114227294921875,
+            "outside_queue_to_publish": 2.444447151367058
+          },
+          "first_output_wave_gpu_ms": 12.93970795813948
+        },
+        {
+          "request": 5,
+          "phase": "measured",
+          "wall_ms": 4246.380791,
+          "times_ms": {
+            "prefill_gpu": 3913.745582976844,
+            "decode_gpu": 277.04883500700817,
+            "native_outside_gpu": 51.53112637344748,
+            "queue": 0.025033950805664062,
+            "scheduler_outside_native": 1.1963844299316406,
+            "finish": 0.03910064697265625,
+            "outside_queue_to_publish": 2.7947276149898244
+          },
+          "first_output_wave_gpu_ms": 12.279457994736731
+        }
+      ]
+    }
+  },
+  "branch_update": {
+    "model_dir": "Qwen2.5-0.5B-Instruct",
+    "old_choices": [
+      "Q",
+      "Q",
+      "R"
+    ],
+    "new_choices": [
+      "Q",
+      "S",
+      "R"
+    ],
+    "update": "Q price 180 to 240",
+    "resumed_branch": "B",
+    "metric": "post-update Metal command-buffer duration in ms",
+    "pairs": {
+      "32": {
+        "initial_gpu_ms": 193.7668330501765,
+        "output_tokens_full": 3,
+        "output_tokens_selected": 1,
+        "warmup_pairs": 2,
+        "order": "even-numbered pairs batched first, starting at zero",
+        "pairs_ms": [
+          {
+            "batched": 10.852499981410801,
+            "selected": 8.224749995861202
+          },
+          {
+            "selected": 7.442500034812838,
+            "batched": 10.816207970492542
+          },
+          {
+            "batched": 10.755082999821752,
+            "selected": 7.670124992728233
+          },
+          {
+            "selected": 8.727625012397766,
+            "batched": 9.829458023887128
+          },
+          {
+            "batched": 9.865542000625283,
+            "selected": 8.415166987106204
+          },
+          {
+            "selected": 7.897541974671185,
+            "batched": 10.832250001840293
+          },
+          {
+            "batched": 10.810375039000064,
+            "selected": 7.846291991882026
+          },
+          {
+            "selected": 8.547250006813556,
+            "batched": 10.938792023807764
+          },
+          {
+            "batched": 9.757082967553288,
+            "selected": 8.522375021129847
+          },
+          {
+            "selected": 7.798207981977612,
+            "batched": 9.944625024218112
+          },
+          {
+            "batched": 10.553958010859787,
+            "selected": 7.814417011104524
+          },
+          {
+            "selected": 8.634583035018295,
+            "batched": 10.839750000741333
+          },
+          {
+            "batched": 9.9437499884516,
+            "selected": 8.810500032268465
+          },
+          {
+            "selected": 7.568457978777587,
+            "batched": 9.942166972905397
+          },
+          {
+            "batched": 10.743374994490296,
+            "selected": 7.830124988686293
+          },
+          {
+            "selected": 8.758375013712794,
+            "batched": 10.468749969732016
+          },
+          {
+            "batched": 9.893250011373311,
+            "selected": 7.807917019817978
+          },
+          {
+            "selected": 7.6864579459652305,
+            "batched": 10.004500043578446
+          },
+          {
+            "batched": 10.547875019256026,
+            "selected": 7.865500054322183
+          },
+          {
+            "selected": 8.611500030383468,
+            "batched": 10.637500032316893
+          },
+          {
+            "batched": 10.01849997555837,
+            "selected": 8.472833025734872
+          },
+          {
+            "selected": 7.622874982189387,
+            "batched": 9.821125015150756
+          },
+          {
+            "batched": 10.655875026714057,
+            "selected": 7.811124960426241
+          },
+          {
+            "selected": 8.426500018686056,
+            "batched": 10.42916695587337
+          },
+          {
+            "batched": 9.88920801319182,
+            "selected": 8.766749990172684
+          },
+          {
+            "selected": 8.541291987057775,
+            "batched": 9.705499978736043
+          },
+          {
+            "batched": 10.762167046777904,
+            "selected": 7.83587503246963
+          },
+          {
+            "selected": 7.938250026199967,
+            "batched": 10.64100000075996
+          },
+          {
+            "batched": 9.856874996330589,
+            "selected": 8.436207950580865
+          },
+          {
+            "selected": 7.724250026512891,
+            "batched": 10.65999997081235
+          },
+          {
+            "batched": 10.7329580350779,
+            "selected": 7.5876250048168
+          },
+          {
+            "selected": 8.665875007864088,
+            "batched": 10.879041976295412
+          },
+          {
+            "batched": 10.234292014501989,
+            "selected": 8.71212501078844
+          },
+          {
+            "selected": 8.012832957319915,
+            "batched": 10.79949998529628
+          }
+        ]
+      },
+      "2048": {
+        "initial_gpu_ms": 11379.253832972609,
+        "output_tokens_full": 3,
+        "output_tokens_selected": 1,
+        "warmup_pairs": 2,
+        "order": "even-numbered pairs batched first, starting at zero",
+        "pairs_ms": [
+          {
+            "batched": 21.546750038396567,
+            "selected": 11.469833028968424
+          },
+          {
+            "selected": 11.302417027764022,
+            "batched": 21.59079199191183
+          },
+          {
+            "batched": 21.617667051032186,
+            "selected": 11.366792023181915
+          },
+          {
+            "selected": 11.55579200712964,
+            "batched": 21.46937494399026
+          },
+          {
+            "batched": 21.626750007271767,
+            "selected": 11.43858302384615
+          },
+          {
+            "selected": 11.437707988079637,
+            "batched": 21.733124973252416
+          },
+          {
+            "batched": 21.613083023112267,
+            "selected": 11.774499958846718
+          },
+          {
+            "selected": 11.656749993562698,
+            "batched": 21.752499975264072
+          },
+          {
+            "batched": 21.667374996468425,
+            "selected": 11.439292051363736
+          },
+          {
+            "selected": 12.17225001892075,
+            "batched": 23.49116699770093
+          },
+          {
+            "batched": 22.584500024095178,
+            "selected": 12.698707985691726
+          },
+          {
+            "selected": 12.571416969876736,
+            "batched": 22.754125006031245
+          },
+          {
+            "batched": 22.699749970342964,
+            "selected": 12.540791998617351
+          },
+          {
+            "selected": 12.375458027236164,
+            "batched": 22.528250003233552
+          },
+          {
+            "batched": 23.014042002614588,
+            "selected": 11.436417000368237
+          },
+          {
+            "selected": 11.602375016082078,
+            "batched": 21.518874971661717
+          },
+          {
+            "batched": 21.52750000823289,
+            "selected": 11.441875016316772
+          },
+          {
+            "selected": 11.452125036157668,
+            "batched": 21.752167027443647
+          },
+          {
+            "batched": 21.69879199936986,
+            "selected": 11.525832989718765
+          },
+          {
+            "selected": 11.489500000607222,
+            "batched": 22.00441696913913
+          },
+          {
+            "batched": 22.035708010662347,
+            "selected": 11.95966696832329
+          },
+          {
+            "selected": 11.957874987274408,
+            "batched": 21.623792010359466
+          },
+          {
+            "batched": 21.85654197819531,
+            "selected": 11.664249992463738
+          },
+          {
+            "selected": 11.477167019620538,
+            "batched": 21.80208300705999
+          },
+          {
+            "batched": 21.573792037088424,
+            "selected": 11.391874984838068
+          },
+          {
+            "selected": 11.399124981835485,
+            "batched": 21.538999979384243
+          },
+          {
+            "batched": 21.419083001092076,
+            "selected": 11.283750005532056
+          },
+          {
+            "selected": 11.225000023841858,
+            "batched": 21.488750004209578
+          },
+          {
+            "batched": 21.51391701772809,
+            "selected": 11.308667017146945
+          },
+          {
+            "selected": 11.387916980311275,
+            "batched": 21.708832995500416
+          },
+          {
+            "batched": 21.52749995002523,
+            "selected": 11.422042036429048
+          },
+          {
+            "selected": 11.50899997446686,
+            "batched": 21.439957956317812
+          },
+          {
+            "batched": 21.432499983347952,
+            "selected": 11.387167032808065
+          },
+          {
+            "selected": 11.354625050444156,
+            "batched": 21.594999998342246
+          }
+        ]
+      }
+    }
+  }
+}

@@ -175,6 +175,17 @@ void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) { (void)mc; }
 int32_t kont_metal_ctx_zero_copy_arena(const kont_metal_ctx_t *mc) { (void)mc; return 0; }
 int32_t kont_metal_batch_exec(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc, int32_t det) { (void)mc; (void)bc; (void)det; return 0; }
 int32_t kont_metal_batch_exec_ex(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc, int32_t det, int32_t cl) { (void)mc; (void)bc; (void)det; (void)cl; return 0; }
+kont_metal_ticket_t kont_metal_batch_submit_ticket(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc, int32_t det, int32_t cl) {
+    (void)mc; (void)bc; (void)det; (void)cl;
+    return (kont_metal_ticket_t){ .slot_id = -1 };
+}
+kont_ticket_status_t kont_metal_ticket_status(kont_metal_ctx_t *mc, kont_metal_ticket_t ticket) {
+    (void)mc; (void)ticket; return KONT_TICKET_UNKNOWN;
+}
+int32_t kont_metal_batch_await_ticket(kont_metal_ctx_t *mc, kont_metal_ticket_t ticket, kont_batch_ctx_t *bc) {
+    (void)mc; (void)ticket; (void)bc; return 0;
+}
+int32_t kont_metal_ctx_inflight_slots(kont_metal_ctx_t *mc) { (void)mc; return 0; }
 uint64_t kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mc, uint32_t idx) { (void)mc; (void)idx; return 0; }
 int32_t kont_metal_batch_logits_equal(const kont_metal_ctx_t *mc, uint32_t a, uint32_t b) { (void)mc; (void)a; (void)b; return 0; }
 #endif

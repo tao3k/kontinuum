@@ -1,0 +1,308 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: One quote update across Kontinuum branches and Gambit SMP
+#+DATE: 2026-11-28
+
+* Decision and experiment
+
+Give the serving runtime an approved set of branches and a parser/model
+checkpoint for each one. Gambit can specialize the lifetime of a suspension.
+POO and Ascent own the application-level decision about which branches to
+resume. The following experiments run only Kontinuum and its dependencies.
+
+A and B authorize quote Q up to 300 and 200. C authorizes R up to 200.
+Q rises from 180 to 240, R stays at 180 and fallback S is available at 190.
+The emitted decision is a quote ID with a spending cap. An application that
+promised an exact price would also need to update A's published price.
+
+1. A Gerbil SMP Fiber registers three continuations, after one quote operation
+   per branch. An Actor changes the price and emits revision 1.
+2. POO's prepared inverse graph marks A and B as readers. A retained Ascent
+   session receives the changed price and derives B as invalid. It also derives
+   the eligible (branch, quote) pairs. A separate full Plan parse and POO budget
+   validation for all three branches checks the selected set.
+3. Gerbil-Parser rebinds B's previously captured LR prefix to the replacement
+   suffix. The probe compares the resulting tree and remaining input with a
+   fresh parse, then checks the repaired POO contract.
+4. The SMP process checks the reply generation and resumes only B with
+   =resume=. The Actor observes three original operations and one price update.
+   The selection/parse process uses the installed semantic modules. The
+   Fiber/Actor process uses the SMP distribution providing =:std/control=.
+   Their wire messages carry the version and the rows. This test counts
+   observations in an Actor, with no external reservation or durable write.
+   [[file:../../benchmarks/fact-change/select.ss][Semantic probe]] · [[file:../../benchmarks/fact-change/resume.ss][Actor and continuation probe]] · [[file:../../.cache/fact-change-smp-20261128/control-final.out][Control trace]]
+
+* GPU measurement
+
+The following branch and repair experiments use Qwen2.5-3B-Instruct Q4_0 on
+the Apple M2 Pro. The 0.5B FP16 repetition appears below the Qwen comparison.
+A benchmark-only copy of the Metal substrate records the GPU start and end
+timestamps of each completed transformer command buffer. Sum end minus start
+over the serial commands for the stated phase. The model, tokenizer, kernels
+and precision are common to both arms. This includes device execution and
+excludes host queueing, CPU verification, IPC and already-prepared prefixes.
+HTTP wall time and the server's =recompute_ms= cover different work.
+[[file:../../benchmarks/fact-change/build_metal_observer.py][Device clock observer]]
+
+** Across branches
+
+The native GPU probe receives the actual resumed IDs and eligible relation from
+the control trace. It replays them against three prefilled KV checkpoints.
+Before consuming the update it verifies the initial GPU choices Q, Q, R.
+Each new choice is a single BPE token, checked by a tokenizer round trip.
+The same positive token masks and greedy model serve every arm, including the
+full-replay controls. All arms produce Q, S, R and release all KV blocks.
+The fallback is the sole legal token for B. This tests serialization of a
+computed decision. The code deliberately issues the GPU read even for B.
+
+| Compared post-change executions | Output tokens | Mean GPU ms | Mean GPU ms saved |
+|---------------------------------+---------------+-------------+-------------------|
+| All three serially versus B | 3 vs 1 | 119.54 vs 40.20 | 79.34 (66.4%) |
+| All three in one batch versus B | 3 vs 1 | 42.84 vs 42.16 | 0.68 (1.6%) |
+
+Four alternating-order pairs ran per comparison. Two of the four batched
+pairs favored computing all three rows. Token savings were exact. A stable
+GPU time improvement over the three-row batch is unestablished. These are
+per-update device costs with resident checkpoints. The paths passed through
+the Gerbil semantic process, the SMP control process and the native replay
+process. HTTP integration, pooled throughput and effects on other customers'
+p99 require separate measurements. The next discriminating workload has a
+multi-token invalid suffix or a queue of real requests that can fill released
+batch slots. [[file:../../benchmarks/fact-change/native.ss][Native replay]] · [[file:../../.cache/fact-change-smp-20261128/native-batch.out][Accepted branches]] · [[file:../../.cache/fact-change-smp-20261128/native-batch.json][All paired GPU times]] · [[file:../../.cache/fact-change-smp-20261128/native-batch.gpu][Raw command buffers]]
+
+** Within a branch
+
+The existing four-arm benchmark injects a forbidden substring after the first
+line. Both warm arms use prompt KV. The warm-retry arm regenerates the whole
+answer. Warm resume forks a clause KV snapshot and regenerates its suffix.
+All 24 measured repairs passed the fixture's substring predicate. In these
+two warm arms each masked single-row logits command yields one sampled token,
+including an emitted EOS. The benchmark's =recomputed_toks= charges warm retry
+one additional prompt-boundary input. Device counts below count outputs.
+
+| Prompt tokens | Warm retry output tokens | Resume output tokens | Warm retry repair GPU ms | Resume repair GPU ms | GPU ms saved |
+|---------------+--------------------------+----------------------+--------------------------+----------------------+--------------|
+| 512 | 22 | 11 | 965.81 | 516.84 | 448.96 |
+| 2,048 | 25 | 12 | 1,162.96 | 622.40 | 540.56 |
+
+Each entry is the mean of three trials in the existing fixed arm order.
+The warm-resume restore took 0.06 ms host wall in both rows. These GPU
+savings belong to reuse of a validated prefix. The test checks the absence
+of a forbidden string and has a single logical branch. [[file:../../.cache/fact-change-smp-20261128/gpu-summary.txt][Per-trial device times]] · [[file:../../.cache/fact-change-smp-20261128/exp2.out][Four arms and wall times]] · [[file:../../.cache/fact-change-smp-20261128/exp2.gpu][Device trace]]
+
+** Serving acceptance
+
+The separate isolated HTTP build used a frozen working-tree snapshot.
+The SHA-256 of its server source starts =d19fbc65=, its plan-repair source
+=d22881c0=, and its executable =3fcca6d3=. Kontinuum HEAD was =ebdf477b=.
+The measurements include local changes and the seven source inputs are
+retained in the evidence directory.
+
+At 507 prompt tokens both the stale-quote and budget cases reported a single
+repair in both /plan/generate arms. Both server flags were true. A strict
+two-line JSON parser rejects all four responses because each begins its
+lines with a line label. Removing exactly those two labels gives the expected
+Q-7842 at 195 in the stale-quote case. In the budget case the numeric price
+starts with a backslash and dollar sign, which still makes the JSON invalid.
+Use a full parser and a typed independent oracle for cost per accepted plan.
+[[file:../../.cache/fact-change-smp-20261128/strict.json][Independent validation]] · [[file:../../.cache/fact-change-smp-20261128/http.out][Serving trials]]
+
+The public completions route supports a substring ban. In the one-token
+HTTP experiment, the natural-language instruction let B choose Q again.
+Excluding Q allowed the model to emit the token “Selected”. Sending the
+eligible quote IDs in the prompt also leaves other vocabulary tokens
+available. All failed the exact-ID oracle in the recorded run. The native
+ABI has an explicit positive bitset and can enforce the relation exactly
+for this fixture. Connect an authenticated, tokenizer-aware positive mask
+to the public decoder and require complete output parsing before committing
+a repaired response. The published-options mode failed the exact-ID check for
+all four pairs on the final harness, with B returning “The”. [[file:../../benchmarks/fact-change/http_replay.py][HTTP oracle and treatments]] · [[file:../../.cache/fact-change-smp-20261128/choice.out][Final HTTP outcomes]]
+
+* Compiler priorities
+
+1. *Specialize proven single-use, nonescaping resumes.* Inspect the Gerbil
+   effect expansion, Gambit's primitive metadata and its C-target capture
+   lowering. Gerbil already has an atomic one-shot protocol and a guarded
+   same-thread, single-value stack rewind. The HTTP handler saves KV, token
+   IDs and parser-independent position at a clause. It captures an effect
+   continuation later, inside the rollback handler, then immediately calls
+   =resume-multishot=. For such a proven local use, compare explicit state
+   restoration, existing =resume= and the generic path using the same KV
+   fork. Keep multi-shot capability for true sibling forks, and the checked
+   fallback for a stolen Fiber, dynamic-wind, marks and nested handlers.
+   Measure allocations, actual rewind hits and p99 resume latency before
+   specializing GSC. [[file:../../.cache/fact-change-smp-20261128/source/bin/kontinuum-serve.ss][Tested checkpoint handler]] · [[file:../../../worktrees/gerbil-smp/src/std/control/effect.ss][Gerbil one-shot and multi-shot dispatch]] · [[file:../../../worktrees/gerbil-smp/src/gambit/gsc/_t-c-2.scm][Gambit C-target lowering]] · [[file:../../../worktrees/gerbil-smp/src/gambit/lib/_kernel.scm][Native rewind primitive]]
+2. *Use suspension-point liveness for expensive retained frames.* The C
+   target already computes frame and GC maps. At recognized suspension
+   sites record frame words, actual stack/heap bytes and pinned foreign
+   handles. If dead bindings still enlarge the captured continuation, trim
+   the layout while retaining the runtime's dynamic-environment and GC roots.
+   Keep native KV and in-flight device lifetimes explicit through completion.
+   Compare live bytes and GC pauses at 1, 32 and 256 suspended siblings.
+   [[file:../../../worktrees/gerbil-smp/src/gambit/gsc/_t-c-2.scm][Return-label GC maps and capture]]
+3. *Restrict reuse across effects to checked, versioned reads.* Begin at the
+   Gerbil expansion of a known pure fact accessor. A published snapshot token
+   can justify reusing a read while its dependencies agree. Treat actor
+   receive/send, GPU submission, foreign calls of unknown effect, cancellation
+   and publication as boundaries. Across resume recheck the version or redo
+   the read. Evaluate a GSC effect summary only if instrumentation shows
+   repeated lookups survive macro specialization. Use a late reply, a
+   version change under suspension and equal-price writes as controls.
+   [[file:../../../worktrees/gerbil-smp/src/gambit/gsc/_ptree2.scm][Existing side-effect analysis]] · [[file:../../../worktrees/gerbil-smp/src/std/sync/fiber/state.ss][Fiber wake and ownership]]
+
+* Published Qwen comparison
+
+SGLang PR #41264 reports single-request latency for Qwen2.5-0.5B-Instruct
+on Apple M2, including a measurement of the main branch at =6103a8c=. The
+PR remained open when checked on 2026-11-28. The author's speed table
+includes 2,048 input tokens, 24 output tokens and a prefill chunk limit of
+2,048. We ran that shape through Kontinuum's HTTP completions route on an
+Apple M2 Pro with 19 GPU cores, 32 GB unified memory and macOS 26.6.1.
+[[https://github.com/sgl-project/sglang/pull/41264][Upstream accuracy and speed tables]]
+
+| Engine and measurement                               | Device | Weight path          | Request latency |
+|------------------------------------------------------+--------+----------------------+-----------------|
+| SGLang main =6103a8c=, as reported by PR author       | M2     | BF16                 |          1.40 s |
+| SGLang PR #41264, as reported by PR author           | M2     | BF16                 |          1.14 s |
+| Kontinuum working build, median of five HTTP requests | M2 Pro | BF16 loaded into FP16 |         5.141 s |
+
+The first local request took 4.773 s and warmed the server. Subsequent
+requests took 5.141, 4.930, 5.196, 5.234 and 4.677 s in execution order.
+Each returned 2,048 prompt tokens and 24 completion tokens, stopped on length,
+and reported zero cached prefix tokens. The local median is 3.67 times the
+published main latency and 4.51 times the PR latency. The ratio includes
+hardware, implementation and benchmark-protocol differences.
+
+The local timer runs from the HTTP client sending the nonstreaming request
+until it reads the full response body. The local prompt repeats the string
+=" red"= 2,048 times. Hugging Face's tokenizer independently encodes this
+as 2,048 copies of token 2518. The primary weight SHA-256 and tokenizer Git
+blob match Qwen's snapshot =7ae55760=. Upstream gives the checkpoint name.
+Both runs use unquantized weights. SGLang specifies greedy sampling with
+log probabilities for its accuracy checks. Its speed table omits the prompt
+IDs, checkpoint revision, cache hits, repetition count, aggregation and exact
+timer boundaries. Kontinuum uses greedy selection and returns text and usage.
+This shape fixes the output length and measures serving latency. It contains
+no changed fact, regenerated branch, answer-quality oracle or device timer.
+[[https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct/tree/7ae557604adf67be50417f59c2c2f167def9a775][Qwen snapshot]] · [[file:../../benchmarks/sglang_qwen_request.py][Kontinuum driver]] · [[file:../../.cache/sglang-qwen-2048-24/requests.jsonl][Requests, build digests and counters]]
+
+The local build includes working-tree changes on =ebdf477b=. The measured
+executable SHA-256 starts =3b7fc309a4ac= and the Metal library SHA-256 starts
+=5d568fb9b706=. To repeat with the currently built server and local model,
+run =python3 benchmarks/sglang_qwen_request.py "$(mktemp -d)"= from the
+checkout. The driver saves copies of the binaries it executes.
+
+vLLM Metal PR #1252 publishes mean time per output token on M5 Max for the
+same Qwen model. That experiment uses temperature 0.8, seed 1234 and 128
+input / 256 output tokens. The current Kontinuum route implements greedy
+decoding. Mixing those two sampling workloads would confound the comparison.
+[[https://github.com/vllm-project/vllm-metal/pull/1252][vLLM Metal benchmark]]
+
+** Where the 0.5B request spends its time
+
+Replaying the archived, uninstrumented executable and dylib produced a
+4,637.67 ms median. Their hashes match the earlier 5,141.07 ms measurement.
+The earlier run recorded client time only. The decomposition below comes
+from fresh runs on the same M2 Pro with the same weights, tokenizer, prompt,
+24-token limit, cache settings and eight SMP processors. Each row is the
+request at the median wall time of five measured requests in a fresh server,
+after one warmup. The phase durations in each row belong to that request.
+[[file:qwen05-m2-pro-samples.json][Samples, output IDs and binary digests]]
+
+| Prefill setting in execution order | Prefill GPU ms | Decode GPU ms | Queue + Scheme scheduler ms | Native call outside GPU ms | Completion and HTTP remainder ms | HTTP wall ms |
+|------------------------------------+----------------+---------------+-----------------------------+----------------------------+----------------------------------+--------------|
+| Default FP16 GEMV                  |        4299.75 |        308.50 |                        0.72 |                      31.76 |                             2.39 |      4643.13 |
+| MPS matrix multiplication          |         702.27 |        299.22 |                        1.35 |                      24.01 |                             5.08 |      1031.94 |
+| MPS matrix multiplication          |         908.65 |        326.76 |                        1.07 |                      18.81 |                             3.10 |      1258.39 |
+| Default FP16 GEMV                  |        3945.36 |        273.97 |                        0.65 |                      40.71 |                             2.49 |      4263.19 |
+
+Prefill includes the 2,047-row forward and the single final prompt token
+that yields the first output. Decode covers the 23 remaining one-token
+forwards. Device durations use Metal command-buffer timestamps. The
+single-request scheduler is timed from admission until entry to completion,
+subtracting synchronous native forward calls. The queue interval runs from
+enqueue under the mutex to admission. On the first default median these
+were 0.704 and 0.020 ms respectively. Native time outside GPU includes host
+batch preparation inside the forward call, command encoding, waits outside
+the device interval and probe overhead. The final column of overhead includes
+completion, tokenization, HTTP and the remaining client time. Per-request
+durations reconcile to wall time. [[file:../../benchmarks/fact-change/read_request_times.py][Trace reconciliation]]
+
+The HTTP scheduler passes the deterministic flag on long prefill. That flag
+routes FP16 matrix products to the row-wise =pso_gemv_f16_0ulp= kernel even
+when the forward has 2,047 rows. The timing build changes that flag for the
+logits-free prefill only. The existing MPS route casts its input activations
+to FP16 and calls =MPSMatrixMultiplication=. The final prompt position and
+all decode steps keep the same dispatch. All four runs returned identical
+24-token ID sequences, including warmups. A subsequent complete-vocabulary
+comparison across 13 workloads found FP32 logit differences on every real MPS
+dispatch workload. [[file:qwen05-mps-prefill.org][MPS qualification and formal HTTP result]]. SGLang's
+published total has no corresponding phase trace.
+[[file:../../bin/kontinuum-serve.ss::534][Prefill dispatch]] · [[file:../../csrc/metal/kontinuum_metal_exec.m::334][FP16 routing]] · [[file:../../benchmarks/fact-change/build_request_observer.py][Timing build]]
+
+** One changed quote on the same 0.5B FP16 model
+
+The Actor published Q's price change from 180 to 240. A could spend 300,
+B could spend 200, and C preferred R. The parser/POO and retained Ascent
+computation selected B and published the eligible quote IDs. The Fiber trace
+confirmed that B alone resumed. For each GPU comparison the harness began
+from the same three resident KV checkpoints. The full control regenerated
+A, B and C together in one GPU command buffer. Selective resume generated
+one token on B with the same mask semantics and retained A and C. Every
+trial changed Q,Q,R to Q,S,R and the harness verified zero live KV blocks
+after releasing the checkpoints.
+
+| Prompt tokens per branch | Generated tokens, full / selected | Full batch GPU ms | Selected GPU ms | Mean saved ms | GPU reduction | Positive pairs |
+|--------------------------+-----------------------------------+-------------------+-----------------+---------------+---------------+----------------|
+|                       32 |                             3 / 1 |             10.36 |            8.17 |          2.19 |         21.1% |          32/32 |
+|                    2,048 |                             3 / 1 |             21.86 |           11.65 |         10.22 |         46.7% |          32/32 |
+
+Each row excludes two warmup pairs and uses 32 paired updates in alternating
+order. The long-context fixture adds padding before the branch-specific
+instruction and verifies all three prompt lengths. At 2,048 tokens the
+paired device saving ranged from 9.67 to 11.58 ms. Preparing the three
+checkpoints and their initial choices took 11.379 GPU seconds once. The
+post-update device interval excludes that shared work and excludes CPU fact
+selection, parsing and IPC. B's fallback is its only legal ID. The positive
+token mask exercises the native ABI. [[file:../../benchmarks/fact-change/native.ss][Native batch and selection]] · [[file:../../.cache/qwen05-profile/branches-2048.out][Semantic, Fiber and decision trace]] · [[file:../../.cache/qwen05-profile/branches-2048.log][Device trace]]
+
+To reproduce the HTTP split, build the two observers in fresh directories
+using the same SMP compiler and existing substrate objects as the server.
+The benchmark switch is consumed by the observer executable.
+
+#+begin_src sh
+out=$(mktemp -d)
+python3 benchmarks/fact-change/build_metal_observer.py "$out/metal"
+python3 benchmarks/fact-change/build_request_observer.py "$out/host" --gxc "$KONTINUUM_SMP_GERBIL_BIN/gxc"
+for mode in 0 1; do
+  KONTINUUM_PROBE_MPS_PREFILL="$mode" python3 benchmarks/sglang_qwen_request.py "$out/run-$mode" \
+    --server "$out/host/kontinuum-serve" --library "$out/metal/libkontinuum_substrate.dylib"
+  python3 benchmarks/fact-change/read_request_times.py "$out/run-$mode"
+done
+#+end_src
+
+For the native command below, change the model directory to the 0.5B
+checkpoint and set =KONTINUUM_QUANT= to =fp16=, =KONTINUUM_FACT_PAIRS= to
+=34= and =KONTINUUM_FACT_PROMPT_TOKENS= to =2048=. Pass =--warmup-pairs 2=
+to =read_device_times.py=. Omitting the prompt-length override uses the
+32-token branch prompt.
+
+* Reproducing the native measurement
+
+Run from the Kontinuum checkout with its existing native substrate, compiled
+SMP FFI and semantic packages. Set =KONTINUUM_SMP_GERBIL_BIN= and
+=AGENTIC_AI_LAB_GERBIL_PATH= to the two toolchain locations used by the
+Justfile. This command records fresh outputs under a new directory.
+
+#+begin_src sh
+results=$(mktemp -d)
+python3 benchmarks/fact-change/build_metal_observer.py "$results"
+DYLD_LIBRARY_PATH="$results" KONTINUUM_MODEL_DIR="$PWD/.cache/models/Qwen2.5-3B-Instruct" \
+  python3 -u benchmarks/fact-change/run.py \
+  --smp-gxi "$KONTINUUM_SMP_GERBIL_BIN/gxi" \
+  --semantic-loadpath "$PWD/.gerbil/lib:$AGENTIC_AI_LAB_GERBIL_PATH/lib:$PWD" \
+  --native-loadpath "$PWD/.gerbil/smp-lib" >"$results/branches" 2>"$results/metal"
+python3 benchmarks/fact-change/read_device_times.py "$results/branches" "$results/metal"
+#+end_src

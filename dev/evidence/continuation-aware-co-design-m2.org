@@ -1,0 +1,213 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: M2 Pro Evidence Report — Continuation-Aware Joint Compilation & Scheduling (H1, H2, H3)
+#+OPTIONS: toc:2
+#+STARTUP: overview
+
+* 1. Testbed, Methodology & Honest Scope
+
+All live GPU measurements below were recorded on *Apple M2 Pro (12 CPU cores:
+8P+4E, 19-core Metal 4 GPU, 32 GB Unified Memory)* using local HuggingFace
+weights (=Qwen/Qwen2.5-3B-Instruct=, 3.09B parameters, 36 layers, =Q4_0=,
+=tokens_per_block=16=, FP16 KV slabs, =deterministic_gemm=1= 0-ULP mode active).
+
+- *Concurrent host load disclosure*: Other local Gambit-SMP / Clang build jobs
+  were active on the host during these runs. Absolute milliseconds therefore
+  reflect loaded-workstation timings; all arm comparisons ran back-to-back in
+  the same process over the identical model, arena, and Metal context.
+- *Formal proof checks run on the same checkout*:
+  - Lean 4 (=v4.36.0=): [[file:../proofs/lean/ContinuationSchedule.lean][ContinuationSchedule.lean]] and
+    [[file:../proofs/lean/OnlineContinuationSchedule.lean][OnlineContinuationSchedule.lean]] both checked with exit code =0=.
+  - Quint (=--backend=typescript=):
+    [[file:../proofs/quint/transactional-plan-rollback/continuation_schedule.qnt][continuation_schedule.qnt]] (=5/5 passing=) and
+    [[file:../proofs/quint/transactional-plan-rollback/online_continuation_schedule.qnt][online_continuation_schedule.qnt]] (=11/11 passing=).
+  - Gerbil Yuanxu module & layout gate:
+    [[file:../../t/integration/module-publication/loader-ownership-test.ss][loader-ownership-test.ss]] (=MODULE-OK=) and
+    [[file:../../t/yanxu/Kernel/tile-schedule/tile-schedule-test.ss][tile-schedule-test.ss]] (=MODULE-OK=).
+
+* 2. Hypothesis H1 — Joint Decision vs. Separate Optimization (Regent-Style Ablation)
+
+Reproducible command:
+
+#+begin_src sh
+just bench-h1-h3 .cache/models/Qwen2.5-3B-Instruct q4 8
+#+end_src
+
+Source: [[file:../../benchmarks/h1-h3-joint-co-design-bench.ss][h1-h3-joint-co-design-bench.ss]].
+
+** 2.1 Live M2 Metal Calibration (=ctx=1024=, =clause1=20 tok=, =suffix=16 tok=)
+
+- Prompt prefill (=1024= tok, chunk 128, 0-ULP): =3,033.53 ms=, =base_slabs = 64=.
+- Clause-1 decode (=20= tok): =1,234.49 ms=, =saved_slabs = 2=.
+- Suffix decode (1 branch, =16= tok): =919.26 ms=.
+- COW =keep= checkpoint fork setup: =0.008 ms= (plus =1.50 ms= modeled parser/POO
+  cut-bookkeeping tax in the ablation sweep).
+- Post-run leak check: =live_after = 0=.
+
+| 2-Branch Recovery Arm | Measured Metal Wall Time (ms) | Peak KV Slabs | Feasible Under Tight Cap (=70= slabs)? | Speedup vs. =replay+serial= |
+|-----------------------+-------------------------------+---------------+----------------------------------------+-----------------------------|
+| =replay + serial= | 3,542.89 | 72 | No (needs 72) / Serial fallback | 1.00x |
+| =replay + paired= | 2,045.29 | 72 | *No* (=72 > 70=; OOMs tight cap) | 1.73x |
+| =keep + serial= | 1,562.24 | 70 | Yes | 2.27x |
+| *=keep + paired= (Joint)* | *739.03* | *70* | *Yes* | *4.79x* |
+
+*Key empirical confirmation of [[file:../proofs/lean/ContinuationSchedule.lean][ContinuationSchedule.lean]] (=coupled_example=)*:
+Keeping the 2 COW clause-1 slabs shared across siblings keeps peak live slabs
+at *70* (64 base + 2 shared clause-1 + 4 private suffix slabs), making paired
+dispatch *feasible* under a 70-slab cap. Replaying clause-1 per sibling raises
+peak live slabs to *72*, which exceeds the 70-slab cap and forces separate
+forward-only compilation (=Sep-Greedy=) back to serial replay (=3,542.89 ms= vs.
+=739.03 ms=).
+
+** 2.2 Regent-Style Ablation Sweep Across Branch/Failure Probability
+
+| Failure / Branch Rate | =Sep-Fwd-Serial= (ms) | =Sep-Keep-Serial= (ms) | =Sep-Greedy= (ms) | =Joint-CoDesign= (ms) | Joint Choice | Gain vs. =Sep-Fwd= | Gain vs. =Sep-Keep= |
+|-----------------------+-----------------------+------------------------+-------------------+-----------------------+--------------+--------------------+---------------------|
+| 0% (clean) | 2,153.76 | 2,155.27 | 2,153.76 | *2,153.76* | =replay+best= | 1.00x | 1.00x |
+| 25% | 3,039.48 | 2,545.83 | 3,039.48 | *2,340.02* | =keep+paired= | *1.30x* | *1.09x* |
+| 50% | 3,925.20 | 2,936.39 | 3,925.20 | *2,524.78* | =keep+paired= | *1.55x* | *1.16x* |
+| 75% | 4,810.92 | 3,326.95 | 4,810.92 | *2,709.54* | =keep+paired= | *1.78x* | *1.23x* |
+| 100% | 5,696.64 | 3,717.51 | 5,696.64 | *2,894.29* | =keep+paired= | *1.97x* | *1.28x* |
+
+** 2.3 Calibrated Online Orphan-Pin Wait Threshold ([[file:../proofs/lean/OnlineContinuationSchedule.lean][OnlineContinuationSchedule.lean]])
+
+- =keep + serial= = =1,562.24 ms=, =keep + paired= = =739.03 ms=.
+- Maximum profitable wait for an in-flight orphan Metal ticket to retire and
+  release pages: =d < 823.21 ms=. Any orphan fence completing faster than
+  =823.21 ms= strictly prefers =wait-then-paired= over =dispatch-serial-now=.
+
+* 3. Hypothesis H2 — Native SRFI-226 Delimited Continuation (=k=) vs. Explicit FSM
+
+Reproducible command:
+
+#+begin_src sh
+just bench-h2 .cache/models/Qwen2.5-3B-Instruct q4 8
+#+end_src
+
+Source: [[file:../../benchmarks/h2-continuation-vs-fsm-bench.ss][h2-continuation-vs-fsm-bench.ss]].
+Both arms share the exact same C11 COW KV slab arena, Metal 0-ULP GPU backend,
+warm prefix cache, semantic validator, and 152k GPU repair bitset. Arm SRFI-226
+captures the delimited suffix =k= *at the original clause extent* via
+=:std/control= (=with-handler= / =perform= / =resume-multishot=).
+
+** 3.1 Real Qwen2.5-3B Q4_0 Clause Regimes (=ctx=512=, =gen=36=, 3 trials each)
+
+| Regime | Arm | Success | Avg Total (ms) | Restore p50 / p99 (us) | Verify (ms) | Recomp Tokens | Exact Parity | Live Slabs |
+|--------+-----+---------+----------------+------------------------+-------------+---------------+--------------+------------|
+| *A: Clean (zero failure)* | FSM | 3/3 | 1,322.16 | 0.00 / 0.00 | 1.13 | 0 | -- | 0 |
+| *A: Clean (zero failure)* | SRFI-226 | 3/3 | 1,321.07 | 0.00 / 0.00 | 0.08 | 0 | =#t= | 0 |
+| *B1: Natural fail (early cut, step 8)* | FSM | 3/3 | 2,034.70 | 5.01 / 5.01 | 22.24 | 17 | -- | 0 |
+| *B1: Natural fail (early cut, step 8)* | SRFI-226 | 3/3 | 1,916.85 | 18.84 / 18.84 | 10.88 | 17 | =#t= | 0 |
+| *B2: Natural fail (late cut, step 20)* | FSM | 0/3 | 1,350.99 | 5.01 / 5.01 | 11.06 | 5 | -- | 0 |
+| *B2: Natural fail (late cut, step 20)* | SRFI-226 | 0/3 | 1,451.49 | 18.84 / 18.84 | 12.70 | 5 | =#t= | 0 |
+
+*Critical observation from B2*: Placing the cut at step 20 happens *after* the
+forbidden token (="Paris"=) has already been emitted in tokens 9..19. Both arms
+recompute only 5 tokens and fail identically (=0/3=, =parity_exact=#t=),
+empirically demonstrating why cut placement cannot be decoupled from semantic
+validation boundaries.
+
+** 3.2 Nested Multi-Depth Fork/Backtrack & Mid-Flight Cancellation (COW Arena)
+
+| Depth | Mode | Iters | FSM Wall (ms) | FSM p50 / p99 (us) | SRFI-226 Wall (ms) | SRFI-226 p50 / p99 (us) | Leaves Match | Live Slabs (2 root) |
+|-------+------+-------+---------------+--------------------+--------------------+-------------------------+--------------+---------------------|
+| 1 | full-tree | 60 | 0.09 | 0.00 / 1.19 | 0.27 | 0.95 / 4.05 | =#t= | 2 (0 final) |
+| 1 | mid-cancel | 60 | 0.08 | -- / 1.19 | 0.21 | -- / 4.05 | (60 cancels) | 2 (0 final) |
+| 2 | full-tree | 60 | 0.23 | 0.95 / 3.81 | 0.69 | 0.95 / 4.05 | =#t= | 2 (0 final) |
+| 2 | mid-cancel | 60 | 0.21 | -- / 1.19 | 0.57 | -- / 3.10 | (120 cancels) | 2 (0 final) |
+| 4 | full-tree | 60 | 3.31 | 0.95 / 4.05 | 4.48 | 0.95 / 3.81 | =#t= | 2 (0 final) |
+| 4 | mid-cancel | 60 | 11.91 | -- / 1.19 | 1.56 | -- / 3.10 | (240 cancels) | 2 (0 final) |
+| 8 | full-tree | 7 | 2.18 | 0.00 / 1.19 | 60.96 | 0.95 / 2.15 | =#t= | 2 (0 final) |
+| 8 | mid-cancel | 7 | 6.62 | -- / 1.19 | 13.65 | -- / 5.01 | (112 cancels) | 2 (0 final) |
+
+*Control complexity & architectural boundary*:
+- Arm FSM requires =5= explicit states, =1= manual cut-frame struct, and =4=
+  explicit stack operations; Arm SRFI-226 expresses the same control flow in =1=
+  lexical handler with =0= manual frame stacks.
+- *Where =k= wins vs. where static elimination is mandatory*: At LLM clause
+  boundaries (=~1,917 ms= GPU work), SRFI-226 restore latency (=18.84 us=) is
+  =< 0.001%= of total episode time, with zero clean-path penalty and zero slab
+  leaks. Conversely, on a tight pure-control depth-8 binary tree (=1,792= leaves
+  with no GPU work), nested multi-shot prompt capture costs =60.96 ms= vs.
+  =2.18 ms= for a flat explicit stack—directly validating RFC 0002's static
+  elimination principle (never dispatch per-tile static work through nested
+  runtime continuations).
+
+* 4. Hypothesis H3 — Composable Scheduling Rules & Ascent Verification
+
+** 4.1 Exo 2 Library Reuse & Independent Gerbil-Ascent Legality Checks
+
+Source: [[file:../../kernel/tile-schedule/objects.ss][kernel/tile-schedule/objects.ss]] and
+[[file:../../t/yanxu/Kernel/tile-schedule/tile-schedule-test.ss][tile-schedule-test.ss]].
+One reusable library (=find-cursor=, =inspect-cursor=, =sched-fuse-region=,
+=sched-place-cut=, =sched-set-cut-policy=, =sched-pack-shared-prefix=,
+=sched-select-tile=, =sched-set-dispatch-width=, =compose-schedules=) was
+applied without modifying core compiler/verifier code across three distinct
+workloads:
+
+| Workload / Control | Reused Primitives | Ascent Verdict | Blocking Reason / Waves | Cold Interpreted =gxi= Verify Time (ms) |
+|--------------------+-------------------+----------------+-------------------------+-----------------------------------------|
+| *W1* (Single-clause rollback) | =fuse-region=, =place-cut(keep)=, =pack-shared-prefix(8)=, =select-tile= | =legal=#t= | 5 waves, 0 hazards | 211.1 |
+| *W2* (Mixed-family COW decode) | =fuse-region= (x2), =pack-shared-prefix(8)=, =set-dispatch-width(paired)= | =legal=#t= | 2 waves, 0 hazards | 224.2 |
+| *W3* (Negative control: =replay= cut after =linear-one-shot= tool RPC) | =place-cut(replay)= | *=legal=#f=* | Blocked op ='(2)= (=illegal_replay_op=) | 566.9 |
+| *W3* (Positive control: =keep= cut after =linear-one-shot= tool RPC) | =place-cut(keep)= | =legal=#t= | 3 waves, 0 hazards | 956.3 |
+| *Neg-WAW* (Unordered WAW on same region & version) | Unordered parallel writes | *=legal=#f=* | Blocked =region_hazard= | Checked in =tile-schedule-test.ss= |
+
+*Engineering boundary from verify latency*: Cold-opening an Ascent relational
+session inside interpreted =gxi= takes =211–956 ms=. Therefore, independent
+Ascent legality checking must run strictly at *compile / plan-admission time*
+(cached by plan digest or retained incremental session), never on the per-token
+decode hot path.
+
+** 4.2 Live M2 Metal Execution of Lowered =sched-pack-shared-prefix(8)= (W2)
+
+Measured in =just bench-h1-h3= on 36-layer =Qwen2.5-3B-Instruct Q4_0=,
+=ctx=2048=, =16= active branches (=8= Family Alpha + =8= Family Beta), =16=
+decode steps, 0-ULP active:
+
+| Row Layout in Metal Batch | Measured 16-Step Decode Time (ms) | Speedup | 0-ULP Exact Token Parity | Live Slabs After |
+|---------------------------+-----------------------------------+---------+--------------------------+------------------|
+| Unpacked interleaved (=[A0,B0,A1,B1,...]=) | 1,548.84 | 1.00x | baseline | 0 |
+| *Packed by =sched-pack-shared-prefix(8)= (=[A0..A7,B0..B7]=)* | *1,331.22* | *1.16x* | *=#t=* | *0* |
+
+Simply applying the reusable =sched-pack-shared-prefix(8)= rewrite activates
+Split-8 COW-coalesced uniform-slab staging across both 8-row groups, reducing
+end-to-end 36-layer 3B decode wall time by *14.1%* (*1.16x* speedup) with
+bit-exact 0-ULP parity and zero slab leaks.
+
+* 5. Live Online Integration in =Server.http-gateway= (=kontinuum-serve=)
+
+The serving stack was reorganized out of =bin/= into a Yuanxu-managed module
+[[file:../../server/http-gateway/interface.ss][server/http-gateway/]] mounted under =Server= in [[file:../../init.ss][init.ss]] with a canonical
+Yuanxu build role [[file:../../server/http-gateway/build.ss][server/http-gateway/build.ss]] declaring =(.def Build defbuild-script: (.o spec: ...))=
+(including =(exe: "main" bin: "kontinuum-serve")=).
+
+[[file:../../server/http-gateway/joint-scheduler.ss][joint-scheduler.ss]] wires all three co-design mechanisms into the live
+continuous-batching HTTP/Metal loop ([[file:../../server/http-gateway/main.ss][main.ss]]):
+1. *Online Prefix-Lineage Packing* (=pack-decode-candidates=, toggleable via
+   =KONTINUUM_PREFIX_PACK=1|0=);
+2. *Budget-Aware Joint Cut Admission* (=choose-cut-policy=, toggleable via
+   =KONTINUUM_JOINT_POLICY=auto|always-keep|always-replay=);
+3. *Extent-Captured SRFI-226 Clause Continuations* (=capture-clause-cut-k= /
+   =resume-clause-cut-k= captured at the original clause boundary in
+   =save-clause-checkpoint!= and resumed in =trigger-plan-rollback!=).
+
+Reproducible end-to-end verification command:
+
+#+begin_src sh
+just build-server
+KONTINUUM_MODEL_DIR=".cache/models/Qwen2.5-3B-Instruct" KONTINUUM_QUANT="q4" \
+  python3 t/integration/http/test_joint_serve.py
+#+end_src
+
+Live M2 Pro (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) result:
+
+| Metric | Measured Result |
+|--------+-----------------|
+| Yuanxu layout & module tests | =loader-ownership-test.ss= (20 owners, =MODULE-OK=), =http-gateway-test.ss= (=MODULE-OK=), =tile-schedule-test.ss= (=MODULE-OK=) |
+| Mixed-family 8-branch HTTP wave (=KONTINUUM_PREFIX_PACK=1= vs =0=) | =1,464.67 ms= vs =1,506.97 ms=; =prefix_packed_waves = 16=, =prefix_coalesced_rows = 89= |
+| Cross-mode 0-ULP HTTP output parity (all 8 concurrent responses) | *=True=* (bit-exact across row reordering) |
+| =POST /v1/plan/generate= extent-captured SRFI-226 rollback | =accepted = True=, =repairs_executed = 1=, =checkpoint_step = 12=, =restore_ms = 0.02=, =joint_cuts_kept = 2= |
+| Post-cleanup COW KV slab reclamation | =live_cow_slabs = 0= (both server arms) |

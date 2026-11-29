@@ -38,7 +38,8 @@ PORT = int(os.environ.get("KONTINUUM_TEST_PORT", "18189"))
 BASE = f"http://127.0.0.1:{PORT}"
 MODEL_DIR = os.environ.get("KONTINUUM_MODEL_DIR", ".cache/models/Qwen2.5-3B-Instruct")
 QUANT = os.environ.get("KONTINUUM_QUANT", "q4")
-SERVE_BIN = os.environ.get("KONTINUUM_SERVE_BIN", ".gerbil/bin/kontinuum-serve")
+SERVE_DIR = ".gerbil/service" if sys.platform == "darwin" else ".gerbil/bin"
+SERVE_BIN = os.environ.get("KONTINUUM_SERVE_BIN", f"{SERVE_DIR}/kontinuum-serve")
 WORKERS = os.environ.get("KONTINUUM_WORKERS", "8")
 
 

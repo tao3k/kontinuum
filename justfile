@@ -29,7 +29,10 @@ smp_qwen25_q4_bin := gerbil_path + "/bin/kontinuum-smp-qwen25-q4-bench"
 smp_million_bin := gerbil_path + "/bin/kontinuum-smp-million-bench"
 smp_exp1_bin := gerbil_path + "/bin/kontinuum-exp1-branching-bench"
 smp_exp2_bin := gerbil_path + "/bin/kontinuum-exp2-rollback-bench"
-smp_serve_bin := gerbil_path + "/bin/kontinuum-serve"
+smp_h2_bin := gerbil_path + "/bin/kontinuum-h2-continuation-vs-fsm-bench"
+smp_h1_h3_bin := gerbil_path + "/bin/kontinuum-h1-h3-joint-co-design-bench"
+smp_serve_dir := if os() == "macos" { gerbil_path + "/service" } else { gerbil_path + "/bin" }
+smp_serve_bin := smp_serve_dir + "/kontinuum-serve"
 
 homebrew_openssl := `if command -v brew >/dev/null 2>&1; then brew --prefix openssl@3 2>/dev/null || true; fi`
 darwin_env := if os() == "macos" { "env -u SDKROOT -u DEVELOPER_DIR -u CPATH -u LIBRARY_PATH COMPILER_PATH=/usr/bin CPATH='" + homebrew_openssl + "/include' LIBRARY_PATH='" + homebrew_openssl + "/lib'" } else { "env" }
@@ -56,8 +59,8 @@ deps:
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} deps --install
 
 # Build the audited C11 + Apple Accelerate + Metal GPU substrate library and Gerbil FFI bindings (ADR-0002).
-[group('build')]
-build-substrate: prepare-store
+[private]
+build-native-substrate: prepare-store
     if [ "$(uname -s)" = "Darwin" ]; then \
       for src in kontinuum_topology kontinuum_arena kontinuum_scheduler kontinuum_transformer kontinuum_safetensors kontinuum_q4_loader kontinuum_bpe_loader kontinuum_bpe_encode; do \
         {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
@@ -102,6 +105,9 @@ build-substrate: prepare-store
         -lpthread -lm \
         -o "{{ native_lib_path }}"; \
     fi
+
+[group('build')]
+build-substrate: build-native-substrate
     cd "{{ justfile_directory() }}/csrc" && GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
       gxc -O -d "{{ gerbil_path }}/lib" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -129,6 +135,11 @@ test-layout: build
 test: test-layout
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 't/yanxu/...'
 
+# Exercise ticket reuse through Gerbil FFI on a real Metal device with seeded weights.
+[group('test')]
+test-metal-ticket: build-substrate
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 5 t/integration/metal/ticket-reuse-test.ss | awk '{print} /^OK$/ {passed=1} END {exit !passed}'
+
 # Execute the RFC 0001 Phase-0 verification scenario through the Yuanxu Scenarios mount.
 [group('verification')]
 verify-phase0: build
@@ -146,13 +157,24 @@ bench-aot: build
 
 # Compile the shared True-SMP FFI + modular benchmark libraries once into `smp_lib_dir`.
 [private]
-build-smp-libs: build-substrate
+build-smp-substrate: build-native-substrate
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
     cd "{{ justfile_directory() }}/csrc" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
       ffi.ss
+
+[private]
+build-smp-common: build-smp-substrate
+    cd "{{ justfile_directory() }}/benchmarks/lib" && GERBIL_HOME="$(cd "{{ smp_gerbil_bin }}/.." && pwd -P)" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      common.ss
+
+[private]
+build-smp-libs: build-smp-substrate
     cd "{{ justfile_directory() }}/benchmarks/lib" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
@@ -254,20 +276,44 @@ bench-exp2 model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4" workers="8":
       -o "{{ smp_exp2_bin }}" benchmarks/exp2-rollback-decomp-bench.ss
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_exp2_bin }}" "-:p{{ workers }},max-heap=4G"
 
-# Compile and launch the Continuous-Batching OpenAI HTTP/SSE Metal inference server (zero Python/Rust).
-[group('serve')]
-serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" quant="q4" workers="8": build-smp-libs
-    cd "{{ justfile_directory() }}/bin/lib" && GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      http-json.ss fact-store.ss plan-repair.ss serve-types.ss
-    GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+# Hypothesis H2: Native SRFI-226 Delimited Continuations vs. Explicit FSM over identical COW KV + Metal.
+[group('benchmark')]
+bench-h2 model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4" workers="8": build-smp-common
+    GERBIL_HOME="$(cd "{{ smp_gerbil_bin }}/.." && pwd -P)" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      -o "{{ smp_serve_bin }}" bin/kontinuum-serve.ss
-    KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_serve_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+      -o "{{ smp_h2_bin }}" benchmarks/h2-continuation-vs-fsm-bench.ss
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_h2_bin }}" "-:p{{ workers }},max-heap=4G"
+
+# Hypotheses H1 & H3: Joint Continuation-Aware Co-Design Ablation & Composable Prefix-Packing on Live Metal.
+[group('benchmark')]
+bench-h1-h3 model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4" workers="8": build-smp-common
+    GERBIL_HOME="$(cd "{{ smp_gerbil_bin }}/.." && pwd -P)" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe \
+      -cc-options "-I{{ justfile_directory() }}/csrc" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      -o "{{ smp_h1_h3_bin }}" benchmarks/h1-h3-joint-co-design-bench.ss
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_h1_h3_bin }}" "-:p{{ workers }},max-heap=4G"
+
+# Build the Kontinuum HTTP/SSE server from `server/http-gateway/build.ss` (`(.def Build)`).
+# Links only SMP static modules, isolating from any regular package store build.
+[group('build')]
+build-server: build-smp-substrate
+    @set -eu; stage=$(mktemp -d "{{ gerbil_path }}/.serve-build.XXXXXXXX"); trap 'rm -rf "$stage"' EXIT; \
+      mkdir -p "$stage/lib" "$stage/bin"; \
+      cd "{{ justfile_directory() }}" && \
+      GERBIL_HOME="$(cd "{{ smp_gerbil_bin }}/.." && pwd -P)" \
+      GERBIL_PATH="$stage" \
+      GERBIL_LOADPATH="$stage/lib:{{ smp_lib_dir }}" \
+      {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e \
+        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "server/http-gateway/http-json" "-O") (gxc: "server/http-gateway/fact-store" "-O") (gxc: "server/http-gateway/plan-owner" "-O") (gxc: "server/http-gateway/plan-repair" "-O") (gxc: "server/http-gateway/serve-types" "-O") (gxc: "server/http-gateway/joint-scheduler" "-O") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" verbose: #t))'; \
+      if [ "$(uname -s)" = Darwin ]; then python3 "{{ justfile_directory() }}/server/http-gateway/package_macos_service.py" "$stage/bin/kontinuum-serve" "{{ smp_serve_dir }}"; \
+      else mv "$stage/bin/kontinuum-serve" "{{ smp_serve_bin }}"; fi
+
+[group('serve')]
+serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" quant="q4" workers="8": build-server
+    KONTINUUM_PLAN_LOADPATH="{{ kontinuum_loadpath }}" KONTINUUM_PLAN_SOURCE="{{ justfile_directory() }}/server/http-gateway/plan-semantics.ss" KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_serve_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
 # Gate G1: Build audited NVIDIA CUDA VMM + 0-ULP FP16/Q4_0 backend on Linux+NVCC hosts (H100/B200).
 [group('build')]
@@ -287,9 +333,27 @@ build-cuda arch="sm_90": prepare-store
       -lcuda -lcudart -lcublas -lpthread -lm \
       -o "{{ native_runtime_dir }}/libkontinuum_substrate.so"
 
+[group('proofs')]
+verify-execution-checkpoint:
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/execution_checkpoint.qnt
+    quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/execution_checkpoint.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/hybrid_checkpoint.qnt
+    quint test --backend=typescript --match '^hybrid.*Test$' dev/proofs/quint/transactional-plan-rollback/hybrid_checkpoint.qnt
+
+[private]
+build-checkpoint-runtime: build-smp-substrate
+    cd "{{ justfile_directory() }}/server/http-gateway" && GERBIL_HOME="$(cd "{{ smp_gerbil_bin }}/.." && pwd -P)" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}/kontinuum-serve" http-json.ss
+
+# Optional native integration witness for one checkpoint on CPU and Metal.
+[group('verification')]
+verify-qwen-checkpoint smp_bin=smp_gerbil_bin model_dir=".cache/models/Qwen2.5-0.5B-Instruct":
+    @test -x "{{ smp_bin }}/gxi"
+    prefix="$(cd "{{ smp_bin }}/.." && pwd -P)"; GERBIL_HOME="$prefix" just --set smp_gerbil_bin "$prefix/bin" --set gerbil_path "{{ justfile_directory() }}/.cache/qwen-checkpoint-store" build-checkpoint-runtime >&2
+    python3 dev/proofs/qwen-checkpoint/verify.py --smp-gxi "{{ smp_bin }}/gxi" --model-dir "{{ model_dir }}" --store "{{ justfile_directory() }}/.cache/qwen-checkpoint-store"
+
 # Typecheck, adversarial-test, and bounded-verify all Quint formal protocol specs under dev/proofs/quint.
 [group('proofs')]
-verify-quint:
+verify-quint: verify-execution-checkpoint
     quint typecheck dev/proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt
     quint run --invariant=invAll --max-steps=15 --max-samples=500 dev/proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt
     quint typecheck dev/proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt
@@ -298,12 +362,208 @@ verify-quint:
     quint typecheck dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/clause_checkpoint_handoff.qnt
+    quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/clause_checkpoint_handoff.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/native_plan_handoff.qnt
+    quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/native_plan_handoff.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/resident_graph_selection.qnt
+    quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/resident_graph_selection.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/graph_clause_handoff.qnt
+    quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/graph_clause_handoff.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt
+    quint test --backend=typescript --match '^reuse' dev/proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/tool_prefill_decode.qnt
+    quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/tool_prefill_decode.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt
+    quint test --backend=typescript --match '^(mixedChunkOrders|physicalIsolation|compactReturn)Test$' dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/mixed_result.qnt
+    quint test --backend=typescript --match '^(compactStream|returnCredit|independentOwners)Test$' dev/proofs/quint/async-metal-pipeline/mixed_result.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/flash_row_packing.qnt
+    quint test --backend=typescript --match '^(splitOrder|stageCounts|compactScratch)Test$' dev/proofs/quint/async-metal-pipeline/flash_row_packing.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/host_device_overlap.qnt
+    quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/host_device_overlap.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/structured_batch.qnt
+    quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/structured_batch.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/mask_notification.qnt
+    quint test --backend=typescript --match '^(handoffOrders|stalledNotifier|consumerClaim)Test$' dev/proofs/quint/async-metal-pipeline/mask_notification.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/mask_worker_crew.qnt
+    quint test --backend=typescript --match '^crew.*Test$' dev/proofs/quint/async-metal-pipeline/mask_worker_crew.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/shared_syntax_mask.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py
+    quint typecheck dev/proofs/quint/async-metal-pipeline/stream_renewal.qnt
+    quint test --backend=typescript --match '^renewal.*Test$' dev/proofs/quint/async-metal-pipeline/stream_renewal.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/terminal_post.qnt
+    quint test --backend=typescript --match '^post.*Test$' dev/proofs/quint/async-metal-pipeline/terminal_post.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/speculative_tree_budget.qnt
+    quint test --backend=typescript --match '^tree.*Test$' dev/proofs/quint/async-metal-pipeline/speculative_tree_budget.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/speculative_tree_pages.qnt
+    quint test --backend=typescript --match '^page.*Test$' dev/proofs/quint/async-metal-pipeline/speculative_tree_pages.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/speculative_winner_page.qnt
+    quint test --backend=typescript --match '^winner.*Test$' dev/proofs/quint/async-metal-pipeline/speculative_winner_page.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/flash_tile_versions.qnt
+    quint test --backend=typescript --match '^tile.*Test$' dev/proofs/quint/async-metal-pipeline/flash_tile_versions.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/decode_feedback.qnt
+    quint test --backend=typescript --match '^feedback.*Test$' dev/proofs/quint/async-metal-pipeline/decode_feedback.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/replay_fifo.qnt
+    quint test --backend=typescript --match '^replay.*Test$' dev/proofs/quint/async-metal-pipeline/replay_fifo.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/mask_shard_publication.qnt
+    quint test --backend=typescript --match '^(shardOrders|packedPublication|latePublisher)Test$' dev/proofs/quint/async-metal-pipeline/mask_shard_publication.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/dense_mask_handoff.qnt
+    quint test --backend=typescript --match '^(packedDeviceWords|overlappingDeviceSlots|deviceSlotOrders|deviceToStream)Test$' dev/proofs/quint/async-metal-pipeline/dense_mask_handoff.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/prompt_admission.qnt
+    quint test --backend=typescript --match '^(bindingAndOperands|failedAndStale|sharedBufferCounterexample)Test$' dev/proofs/quint/async-metal-pipeline/prompt_admission.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/direct_mask_reservation.qnt
+    quint test --backend=typescript --match '^(heldPeer|priorityCommit|stagedFallback|frozenGroup)Test$' dev/proofs/quint/async-metal-pipeline/direct_mask_reservation.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/token_piece_wave.qnt
+    quint test --backend=typescript --match '^piece.*Test$' dev/proofs/quint/async-metal-pipeline/token_piece_wave.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/branch_sampling.qnt
+    quint test --backend=typescript --match '^sampled.*Test$' dev/proofs/quint/async-metal-pipeline/branch_sampling.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/forced_span.qnt
+    quint test --backend=typescript --match '^span.*Test$' dev/proofs/quint/async-metal-pipeline/forced_span.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/tokenizer_byte_wave.qnt
+    quint test --backend=typescript --match '^(exactBytes|sharedImage|reviewerLifetime)Test$' dev/proofs/quint/async-metal-pipeline/tokenizer_byte_wave.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/head_wave.qnt
+    quint test --backend=typescript --match '^(commonEntry|mixedSlots|singletonService|catalogCoverage)Test$' dev/proofs/quint/async-metal-pipeline/head_wave.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/weight_view.qnt
+    quint test --backend=typescript --match '^weight.*Test$' dev/proofs/quint/async-metal-pipeline/weight_view.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/metal_context_wave.qnt
+    quint test --backend=typescript --match '^context.*Test$' dev/proofs/quint/async-metal-pipeline/metal_context_wave.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/packed_decode_return.qnt
+    quint test --backend=typescript --match '^packed.*Test$' dev/proofs/quint/async-metal-pipeline/packed_decode_return.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/greedy_score_return.qnt
+    quint test --backend=typescript --match '^score.*Test$' dev/proofs/quint/async-metal-pipeline/greedy_score_return.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/shared_projection.qnt
+    quint test --backend=typescript --match '^projection.*Test$' dev/proofs/quint/async-metal-pipeline/shared_projection.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/hidden_scratch.qnt
+    quint test --backend=typescript --match '^scratch.*Test$' dev/proofs/quint/async-metal-pipeline/hidden_scratch.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/structured_writer.qnt
+    quint test --backend=typescript --match '^(partitions|staleAndDuplicate|continuedDecode|disconnect)Test$' dev/proofs/quint/async-metal-pipeline/structured_writer.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/lineage_attention.qnt
+    quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/lineage_attention.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/gerbil_actor_wave.qnt
+    quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/gerbil_actor_wave.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/continuous_decode.qnt
+    quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/continuous_decode.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt
+    quint test dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
+    quint test dev/proofs/quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
 verify-lean:
     lean dev/proofs/lean/ContinuationKV.lean
+
+# Check the cancellation bridge with the supplied LeanPoo checkout and its Lean toolchain.
+[group('proofs')]
+verify-lean-poo-cancel lean_poo_dir:
+    cd "{{lean_poo_dir}}" && lake env lean "{{justfile_directory()}}/dev/proofs/lean/GraphCancelCustody.lean"
+
+[group('proofs')]
+verify-lean-poo-service lean_poo_dir:
+    cd "{{lean_poo_dir}}" && lake env lean "{{justfile_directory()}}/dev/proofs/lean/PrefillService.lean"
+
+[group('proofs')]
+verify-lean-poo-engine lean_poo_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sources="{{justfile_directory()}}/dev/proofs/lean"
+    artifacts="$(mktemp -d)"
+    trap 'rm -rf "$artifacts"' EXIT
+    cd "{{lean_poo_dir}}"
+    lake env lean "$sources/HostDeviceOverlap.lean"
+    for module in PlanStartup RopeScatter StructuredBatchService LineageAttention MetalRowOrder; do
+      lake env lean --root="$sources" -o "$artifacts/$module.olean" "$sources/$module.lean"
+    done
+    export LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}"
+    lake env lean --root="$sources" -o "$artifacts/ActorServiceClock.olean" "$sources/ActorServiceClock.lean"
+    lake env lean --root="$sources" -o "$artifacts/TokenPieceMask.olean" "$sources/TokenPieceMask.lean"
+    lake env lean "$sources/SharedSyntaxMask.lean"
+    lake env lean --root="$sources" -o "$artifacts/TokenizerByteView.olean" "$sources/TokenizerByteView.lean"
+    lake env lean --root="$sources" -o "$artifacts/MaskShardPublication.olean" "$sources/MaskShardPublication.lean"
+    lake env lean --root="$sources" -o "$artifacts/DenseMaskHandoff.olean" "$sources/DenseMaskHandoff.lean"
+    lake env lean --root="$sources" -o "$artifacts/DirectMaskReservation.olean" "$sources/DirectMaskReservation.lean"
+    lake env lean --root="$sources" -o "$artifacts/MaskWorkerCrew.olean" "$sources/MaskWorkerCrew.lean"
+    lake env lean --root="$sources" -o "$artifacts/StructuredStreamRenewal.olean" "$sources/StructuredStreamRenewal.lean"
+    lake env lean --root="$sources" -o "$artifacts/EngineRefinement.olean" "$sources/EngineRefinement.lean"
+    lake env lean "$sources/NativePlanHandoff.lean"
+    lake env lean --root="$sources" -o "$artifacts/HybridCheckpoint.olean" "$sources/HybridCheckpoint.lean"
+    lake env lean "$sources/PackedRecovery.lean"
+    lake env lean --root="$sources" -o "$artifacts/PromptAdmission.olean" "$sources/PromptAdmission.lean"
+    lake env lean --root="$sources" -o "$artifacts/DecodeFeedback.olean" "$sources/DecodeFeedback.lean"
+    lake env lean --root="$sources" -o "$artifacts/CutRecovery.olean" "$sources/CutRecovery.lean"
+    lake env lean --root="$sources" -o "$artifacts/ReplayAdmission.olean" "$sources/ReplayAdmission.lean"
+    lake env lean "$sources/ReservedHead.lean"
+    lake env lean --root="$sources" -o "$artifacts/CausalChunk.olean" "$sources/CausalChunk.lean"
+    lake env lean "$sources/FlashRowPacking.lean"
+    lake env lean "$sources/MixedResult.lean"
+    for module in BranchSampling MaskedHeadLowering SampledHeadLowering; do
+      lake env lean --root="$sources" -o "$artifacts/$module.olean" "$sources/$module.lean"
+    done
+    lake env lean "$sources/QuantizedWeightView.lean"
+    lake env lean --root="$sources" -o "$artifacts/GreedyScoreReturn.olean" "$sources/GreedyScoreReturn.lean"
+    lake env lean --root="$sources" -o "$artifacts/ProducerSlice.olean" "$sources/ProducerSlice.lean"
+    lake env lean --root="$sources" -o "$artifacts/HiddenScratch.olean" "$sources/HiddenScratch.lean"
+    lake env lean "$sources/EncodedProjection.lean"
+    lake env lean "$sources/ForcedDecodeSpan.lean"
+
+# Check the observation verdict, since herd7 can return zero after a skipped test.
+[group('proofs')]
+verify-mask-publication herd="herd7":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for name in MaskShardRelease MaskShardRelaxedProducer MaskShardRelaxedScan MaskSubmitHandoff MaskSubmitRelaxedHandoff; do
+      expected=Sometimes
+      if [[ "$name" == MaskShardRelease || "$name" == MaskSubmitHandoff ]]; then expected=Never; fi
+      {{quote(herd)}} -model c11_orig.cat "dev/proofs/litmus/mask-publication/$name.litmus" | awk -v name="$name" -v expected="$expected" '
+        $1 == "Observation" {
+          print
+          seen++
+          if ($2 != name || $3 != expected || $5+0 <= 0 || (expected == "Never" ? $4 != 0 : $4+0 <= 0)) exit 1
+        }
+        END { if (seen != 1) exit 1 }'
+    done
+
+# Check the native row convention against Theorem 18 from the supplied Step C checkout.
+[group('proofs')]
+verify-speculative-return step_c_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source_dir="$(cd {{quote(step_c_dir)}}/dev/proofs/lean && pwd)"
+    artifacts="$(mktemp -d)"
+    trap 'rm -rf "$artifacts"' EXIT
+    lean --root="$source_dir" -o "$artifacts/ContinuationKV.olean" "$source_dir/ContinuationKV.lean"
+    LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}" lean "{{justfile_directory()}}/dev/proofs/lean/SpeculativeReturn.lean"
+    sources="{{justfile_directory()}}/dev/proofs/lean"
+    export LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}"
+    lean --root="$sources" -o "$artifacts/SpeculativeTreeBudget.olean" "$sources/SpeculativeTreeBudget.lean"
+    lean --root="$sources" -o "$artifacts/SpeculativeTreePages.olean" "$sources/SpeculativeTreePages.lean"
+    lean --root="$sources" -o "$artifacts/SpeculativeWinnerPage.olean" "$sources/SpeculativeWinnerPage.lean"
+    lean "$sources/FlashTileVersions.lean"
+
+# Compile the supplying Gambit models and the engine bridge with one Lean toolchain.
+[group('proofs')]
+verify-gambit-actor-handoff gambit_smp_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    models="$(cd "{{gambit_smp_dir}}/dev/refactoring/modern-c/models" && pwd)"
+    artifacts="$(mktemp -d)"
+    trap 'rm -rf "$artifacts"' EXIT
+    sources=(
+      lean/FiberChannelCloseAndCrossSchedWakeRefinement
+      lean/FiberChannelDekkerCrossSchedNurseryRefinement
+      lean/ComposableAndEffectResumeDynwindBarrierRefinement
+      lean/EffectUnwindAndMultishotFreezeRefinement
+      lean/Srfi226LockFreeOneShotRefinement
+      lean4/FiberNurseryFinallyUnwindAndCloseAbaRefinement
+      lean4/TwoPhaseWindingGuardAndGenFaultRefinement
+    )
+    for source in "${sources[@]}"; do
+      lean --root="$models/${source%/*}" -o "$artifacts/${source##*/}.olean" "$models/$source.lean"
+    done
+    LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}" lean "{{justfile_directory()}}/dev/proofs/lean/GambitActorHandoff.lean"
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

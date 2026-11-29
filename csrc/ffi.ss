@@ -112,6 +112,13 @@
         c-kont-metal-ctx-zero-copy-arena
         c-kont-metal-batch-exec
         c-kont-metal-batch-exec-ex
+        c-kont-metal-ticket-queue
+        c-kont-metal-ticket-slot
+        c-kont-metal-ticket-epoch
+        c-kont-metal-batch-submit-async
+        c-kont-metal-ticket-status
+        c-kont-metal-batch-await
+        c-kont-metal-ctx-inflight-slots
         c-kont-metal-batch-logits-fnv64
         c-kont-metal-batch-logits-equal
         c-kont-tok-load
@@ -231,6 +238,13 @@
   c-kont-metal-ctx-zero-copy-arena
   c-kont-metal-batch-exec
   c-kont-metal-batch-exec-ex
+  c-kont-metal-ticket-queue
+  c-kont-metal-ticket-slot
+  c-kont-metal-ticket-epoch
+  c-kont-metal-batch-submit-raw
+  c-kont-metal-ticket-status
+  c-kont-metal-batch-await
+  c-kont-metal-ctx-inflight-slots
   c-kont-metal-batch-logits-fnv64
   c-kont-metal-batch-logits-equal
   c-kont-tok-load
@@ -267,6 +281,7 @@
   (c-define-type kont_radix_t* (pointer kont_radix_t))
   (c-define-type kont_plas_t "kont_plas_t")
   (c-define-type kont_plas_t* (pointer kont_plas_t))
+  (c-define-type kont_metal_ticket (struct "kont_metal_ticket"))
   (c-define-type kont_metal_ctx_t "kont_metal_ctx_t")
   (c-define-type kont_metal_ctx_t* (pointer kont_metal_ctx_t))
   (c-define-type kont_tokenizer_t "kont_tokenizer_t")
@@ -379,6 +394,13 @@
               c-kont-metal-ctx-zero-copy-arena
               c-kont-metal-batch-exec
               c-kont-metal-batch-exec-ex
+              c-kont-metal-ticket-queue
+              c-kont-metal-ticket-slot
+              c-kont-metal-ticket-epoch
+              c-kont-metal-batch-submit-raw
+              c-kont-metal-ticket-status
+              c-kont-metal-batch-await
+              c-kont-metal-ctx-inflight-slots
               c-kont-metal-batch-logits-fnv64
               c-kont-metal-batch-logits-equal
               c-kont-tok-load
@@ -517,6 +539,13 @@
   (define c-kont-metal-ctx-zero-copy-arena (c-lambda (kont_metal_ctx_t*) int32 "kont_metal_ctx_zero_copy_arena"))
   (define c-kont-metal-batch-exec (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32) int32 "kont_metal_batch_exec"))
   (define c-kont-metal-batch-exec-ex (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32 int32) int32 "kont_metal_batch_exec_ex"))
+  (define c-kont-metal-ticket-queue (c-lambda (kont_metal_ticket) unsigned-int64 "___return(___arg1.queue_instance);"))
+  (define c-kont-metal-ticket-slot (c-lambda (kont_metal_ticket) int32 "___return(___arg1.slot_id);"))
+  (define c-kont-metal-ticket-epoch (c-lambda (kont_metal_ticket) unsigned-int64 "___return(___arg1.submit_epoch);"))
+  (define c-kont-metal-batch-submit-raw (c-lambda (kont_metal_ctx_t* kont_batch_ctx_t* int32 int32) kont_metal_ticket "kont_metal_batch_submit_ticket"))
+  (define c-kont-metal-ticket-status (c-lambda (kont_metal_ctx_t* kont_metal_ticket) int32 "kont_metal_ticket_status"))
+  (define c-kont-metal-batch-await (c-lambda (kont_metal_ctx_t* kont_metal_ticket kont_batch_ctx_t*) int32 "kont_metal_batch_await_ticket"))
+  (define c-kont-metal-ctx-inflight-slots (c-lambda (kont_metal_ctx_t*) int32 "kont_metal_ctx_inflight_slots"))
   (define c-kont-metal-batch-logits-fnv64 (c-lambda (kont_metal_ctx_t* unsigned-int32) unsigned-int64 "kont_metal_batch_logits_fnv64"))
   (define c-kont-metal-batch-logits-equal (c-lambda (kont_metal_ctx_t* unsigned-int32 unsigned-int32) int32 "kont_metal_batch_logits_equal"))
 
@@ -529,3 +558,8 @@
   (define c-kont-tok-decode-piece (c-lambda (kont_tokenizer_t* int32) nonnull-char-string "kont_tok_decode_piece_shim"))
   (define c-kont-tok-filter-bitset-ban-substr (c-lambda (kont_tokenizer_t* kont_bitset_t* nonnull-char-string) unsigned-int32 "kont_tok_filter_bitset_ban_substr"))
   (define c-kont-tok-filter-bitset-allow-ascii-sql (c-lambda (kont_tokenizer_t* kont_bitset_t*) unsigned-int32 "kont_tok_filter_bitset_allow_ascii_sql")))
+
+;; On success Gambit owns a by-value copy, independent of the reusable C slot.
+(def (c-kont-metal-batch-submit-async ctx batch deterministic logits)
+  (let ((ticket (c-kont-metal-batch-submit-raw ctx batch deterministic logits)))
+    (and (>= (c-kont-metal-ticket-slot ticket) 0) ticket)))

@@ -56,18 +56,22 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   monotonic profile floors; incremental =:gerbil-ascent= Datalog handles KV
   tiering/ETA planning, Autellix PLAS fairness, and tile-wave admissibility.
 - *Native Gerbil v0.19 HTTP/1.1 + SSE + Verified Tool-Plan Gateway*: Single
-  compiled binary ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) built directly on Gerbil v0.19
+  compiled binary managed as a Yuanxu module ([[file:server/http-gateway/build.ss][server/http-gateway/build.ss]], [[file:server/http-gateway/main.ss][server/http-gateway/main.ss]]) directly on Gerbil v0.19
   =:std/net/http/server= + =:std/encoding/json= exposing =/health=,
   =/v1/models=, =/metrics=, =DELETE /v1/sessions=, =/v1/completions=,
   =/v1/chat/completions=, and =POST /v1/plan/generate= (in-engine SRFI-226
   clause checkpointing + contextual 151,936-vocab BPE GPU bitset repair +
   structured =plan_verification= receipts + prefix-extending Radix-TTL reuse).
-- *Model-Checked Execution Invariants*: Quint protocol models and a Lean 4
-  refcount conservation lemma under [[file:dev/proofs/README.org][dev/proofs/]] check COW KV refcount
-  conservation, nursery cancellation reclamation, and tile-task effect
-  linearity before code changes land.
+- *Engine verification* follows a loaded ModelSpec through Graph IR, qualified
+  backend regions, and the Gerbil actor that can publish a result. Lean checks
+  reusable operator and state laws. Quint exercises asynchronous ownership and
+  backpressure. Each checkpoint binds its tensors and tokenizer to those contracts.
+  [[file:dev/architecture/engine-verification.org][Acceptance by module]] · [[file:dev/proofs/README.org][Formal checks]]
 
 ** Backend & Platform Status
+
+The following runs identify the concrete weights and devices used for integration.
+The engine proof suite runs independently of checkpoint downloads.
 
 | Backend / Capability | Current Verification Status | Primary Evidence |
 |----------------------+-----------------------------+------------------|
@@ -114,7 +118,7 @@ local HuggingFace weights (=Qwen/Qwen2.5-0.5B-Instruct= and
                          |
                          v
   +-------------------------------------------------------------------+
-  |  bin/kontinuum-serve.ss  |  Runtime.inference-engine & Fibers     |
+  |  server/http-gateway/ (Server mount) | Runtime.inference-engine & Fibers |
   |  SRFI-226 Delimited Continuations  |  Structured ActorNurseries   |
   +-------------------------------------------------------------------+
   |  Compiler.contract-decoder (LR + POO 4-Domain Semantic Rollback)  |
@@ -143,27 +147,28 @@ providing:
 
 ** Yuanxu Domain Mounts ([[file:init.ss][init.ss]])
 
-All 18 local modules are mounted via =yuanxu!= in [[file:init.ss][init.ss]], built in parallel
+All 19 local modules are mounted via =yuanxu!= in [[file:init.ss][init.ss]], built in parallel
 via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 =tiering.*=, =assurance.*=):
 
 | Mount | Domain Path | Key Modules | Responsibility |
 |-------+-------------+-------------+----------------|
 | =Profiles= | [[file:profiles/inference-profiles/interface.ss][profiles/]] | =inference-profiles= | 3-axis orthogonal profile registry and Band-5 monotonic governance floor. |
-| =Runtime= | [[file:runtime/continuation/interface.ss][runtime/]] | =continuation=, =fiber-scheduler=, =batch-coalescer=, =recurrent-state=, =inference-engine= | SRFI-226 delimited continuations, structured Fiber/Actor nurseries with COW cancellation, continuous batching + PLAS + Radix-TTL + 152k bitset, POO =RecurrentState.= (=PagedKVState.=, =MLAState.=, =HybridSSMState.=), MCTS search, and tool suspend/resume. |
+| =Runtime= | [[file:runtime/continuation/interface.ss][runtime/]] | =continuation=, =fiber-scheduler=, =batch-coalescer=, =recurrent-state=, =inference-engine= | SRFI-226 delimited continuations, structured Fiber/Actor nurseries with COW cancellation, continuous batching, PLAS, Radix-TTL and vocabulary-sized token masks, POO =RecurrentState.= (=PagedKVState.=, =MLAState.=, =HybridSSMState.=), MCTS search, and tool suspend/resume. |
 | =Compiler= | [[file:compiler/graph-ir/interface.ss][compiler/]] | =graph-ir=, =extension-registry=, =contract-decoder=, =ascent-scheduler= | Semantic Compute Graph IR with POO incremental repair, =CompilerExtensionManifest= + Ascent admissibility gate, 4-domain =gerbil-parser= LR + POO semantic rollback, and retained =gerbil-ascent= KV/ETA + selective fact-invalidation planner. |
 | =Kernel= | [[file:kernel/tile-pipeline/interface.ss][kernel/]] | =tile-pipeline=, =tile-schedule=, =ring-buffer=, =substrate= | Scheme =def-tile-pipeline= DSL with POO target extensibility (ADR-0003), Ascent linear-effect & wave verifier, lock-free off-heap command ring, and modular C11 / Accelerate / Metal / CUDA substrate (=csrc/=). |
 | =Scenarios= | [[file:scenarios/mvp-phase0/interface.ss][scenarios/]] | =mvp-phase0= | Executable RFC 0001 4-part verification scenario. |
-| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety=, =transactional-plan-rollback= | Co-located Quint protocol models (COW KV lifecycle, tile-task linearity, P0 transactional SSE + selective invalidation + 6 adversarial negative-control mutants) and 6 machine-checked Lean 4 theorems. |
+| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety=, =transactional-plan-rollback=, =async-metal-pipeline= | Co-located Quint protocol models (COW KV lifecycle, tile-task linearity, P0 transactional SSE + 6 mutants, P1 double-buffered async Metal GPU fence + 5 mutants) and 10 machine-checked Lean 4 theorems. |
 
 * Quick Start & Reproducibility
 
 #+begin_src sh
-# Core build, Yuanxu layout ownership gate, 19-module test suite & formal verification
+# Core build, Yuanxu layout ownership gate, 20-module test suite & formal verification
 just build                   # Parallel `gerbil build` + modular C11/Accelerate/Metal substrate
-just test                    # 18-owner Yuanxu layout gate + 19 MODULE-OK suites
+just test                    # 19-owner Yuanxu layout gate + 20 MODULE-OK suites
 just verify-phase0           # Run RFC 0001 4-part verification scenario
-just verify-formal           # Quint typecheck + 7 adversarial mutant tests + bounded sims + Lean 4.36.0
+just verify-formal           # Quint typecheck + 13 adversarial mutant tests + bounded sims + Lean 4.36.0
+just verify-lean-poo-engine "$LEAN_POO_DIR"  # ModelSpec, plan refinement and actor service contracts
 
 # Real HuggingFace Qwen2.5 Metal GPU benchmarks (8 P-cores or 12 cores)
 just bench-smp-qwen25 8      # Real Qwen2.5-0.5B-Instruct FP16 Metal GPU vs live mlx-lm
@@ -184,9 +189,31 @@ just serve 8080 .cache/models/Qwen2.5-0.5B-Instruct q4 8
 just build-cuda sm_90
 #+end_src
 
+** Revising a published authorization plan
+
+The serving API retains plans and numbered revisions in memory until the
+client deletes the plan or the service exits. Build the Gerbil dependency
+cohort and Kontinuum modules with =just deps= and =just build= before
+starting =just serve=. The service uses the cohort's =gerbil= executable
+(override with =KONTINUUM_PLAN_GERBIL=) for POO, ASCENT and the LR parser.
+The SMP serving actor owns the tool ledger and one-shot clause continuations.
+
+| Method and path | Operation |
+|-----------------+-----------|
+| =POST /v1/plans= | Create a plan from a =quotes= price object and a =clauses= array. Each clause supplies =id=, =budget=, =preferred= and an optional =fallback=. |
+| =POST /v1/plans/facts= | Submit =plan_id=, =event_id=, =base_revision=, =fact= and =price=. A retry with the same payload returns the original revision. A stale base, conflicting event or unaffordable plan returns HTTP 409. |
+| =GET /v1/plans?id=…= | Read the head. Add =&revision=1= to read the original result. |
+| =DELETE /v1/plans?id=…= | Release the plan and its checkpoints. Its committed tool receipts remain visible through =GET /v1/writes=. |
+
+Plans accept up to 128 clauses and 256 quotes. Prices and budget ceilings use
+integer units from 1 through 1000. The built-in tool records the clause's
+budget authorization in the service ledger. Supplier selection uses
+deterministic policy rules. Run the HTTP regression against a local service with
+=python3 t/integration/http/revise_plan.py http://127.0.0.1:8080=.
+
 * Architecture Records, Evidence Reports & Protocol Models
 
-- [[file:project.sysml][SysML v2 System Architecture Model (project.sysml)]]
+- [[file:project.sysml][SysML v2 project structure]] and [[file:dev/architecture/clause-continuation.org::*Decision][behavioral models under dev/sysml]]
 - [[file:dev/evidence/m2-3b-competitive-evaluation.org][Evidence Report — M2 Pro 3B Q4_0 Competitive Evaluation (Experiments 1--4: Branching Ceiling, 4-Arm Rollback, HTTP/SSE Stress & Verified Tool-Plan E2E)]]
 - [[file:dev/architecture/adr-0004-distributed-ensemble-concurrency-roadmap.org][ADR 0004 — Multi-Node Distributed Serving, Disaggregated Prefill/Decode & Cross-Node KV Routing via Gerbil v0.19 Ensemble Hosts (TODO Post PR #1502)]]
 - [[file:dev/architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR 0005 — Dual-Layer MOP & Contract Standard: Gerbil v0.19 Typed Contracts/Structs + Gerbil-POO Prototype Architecture]]

@@ -531,6 +531,13 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
     bc->in_tokens   = (int32_t *)calloc(max_batch, sizeof(int32_t));
     bc->masks       = (const kont_bitset_t **)calloc(max_batch, sizeof(const kont_bitset_t *));
     bc->out_tokens  = (int32_t *)calloc(max_batch, sizeof(int32_t));
+    if (!bc->seqs || !bc->positions || !bc->in_tokens || !bc->masks || !bc->out_tokens) {
+        kont_batch_ctx_destroy(bc);
+        return NULL;
+    }
+    /* CPU batch execution reads FP32 weight arrays. For packed weights the
+     * Metal context owns the activations and logits; only row metadata is shared. */
+    if (m->weight_dtype != 0u) return bc;
     bc->X           = kont_alloc_aligned_f32((size_t)max_batch * m->hidden_dim);
     bc->XB          = kont_alloc_aligned_f32((size_t)max_batch * m->hidden_dim);
     bc->XB2         = kont_alloc_aligned_f32((size_t)max_batch * m->hidden_dim);
@@ -541,8 +548,7 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
     bc->HB2         = kont_alloc_aligned_f32((size_t)max_batch * m->ffn_dim);
     bc->att         = kont_alloc_aligned_f32(max_seq_len);
     bc->logits      = kont_alloc_aligned_f32((size_t)max_batch * m->vocab_size);
-    if (!bc->seqs || !bc->positions || !bc->in_tokens || !bc->masks || !bc->out_tokens ||
-        !bc->X || !bc->XB || !bc->XB2 || !bc->Q || !bc->K || !bc->V ||
+    if (!bc->X || !bc->XB || !bc->XB2 || !bc->Q || !bc->K || !bc->V ||
         !bc->HB || !bc->HB2 || !bc->att || !bc->logits) {
         kont_batch_ctx_destroy(bc);
         return NULL;
@@ -578,7 +584,7 @@ int32_t kont_batch_push(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos,
 }
 
 int32_t kont_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc, int32_t deterministic_gemm) {
-    if (!m || !bc || bc->cur_batch == 0) return 0;
+    if (!m || !bc || m->weight_dtype != 0u || !bc->X || bc->cur_batch == 0) return 0;
     const uint32_t B = bc->cur_batch;
     const uint32_t H = m->hidden_dim;
     const uint32_t KV = m->kv_dim;

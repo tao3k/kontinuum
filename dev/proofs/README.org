@@ -11,6 +11,83 @@
 and algebraic conservation lemma, co-located with Yuanxu mount =Proofs.Quint=
 under [[file:../../init.ss][init.ss]].
 
+The [[file:../architecture/engine-verification.org][engine acceptance contract]] applies to each ModelSpec whose
+normalized graph has an admitted plan. Run
+=just verify-lean-poo-engine "$LEAN_POO_DIR"= for the parametric compiler and serving laws and
+=just verify-quint= for the finite protocol scenarios. Both take their model
+inputs from the formal definitions. Each native checkpoint integration run
+records its own weights, tokenizer and backend separately.
+
+=EmbeddedOperands.run_current= proves that substituting constants on any
+selected weight ports preserves the region's result and state when the
+current occurrence supplies those same values. =EngineVerification::ModelSubstitution()=
+also checks fine-tunes differing on a dynamic or embedded operand, swapped
+ports in a repeated region and a stale load's operand table.
+[[file:../architecture/engine-verification.org::*What changes when loading another model][Worked two-port example]]
+
+=BatchOperands.common_binding= characterizes weight substitution over any
+nonempty batch. =ActorServiceClock.context_notice_boundary= proves the seal
+bound with one older command from a different context on the same device.
+The engine Lean and Quint gates above check these laws and the
+[[file:quint/async-metal-pipeline/metal_context_wave.qnt][dual-context ticket, buffer and stream scenarios]].
+Evaluate =StructuredServingBatch::ForwardContextBoundary()= for the cross-module
+handoff. It also checks push ordinals and partial cancellation on one packed
+ticket. The [[file:quint/async-metal-pipeline/packed_decode_return.qnt][packed return scenarios]] use two anonymous weight images.
+The [[file:lean/StructuredBatchService.lean::theorem live_ordinal][actor law]] is parametric in the payload, ticket and owner types.
+The [[file:lean/GreedyScoreReturn.lean::theorem surviving_row][backend instantiation]] covers admitted checked-greedy rows.
+[[file:../architecture/structured-batch-service.org::*Two model bindings on one device queue][Model and native ABI boundary]]
+
+Use the [[file:../architecture/engine-verification.org::*What changes when loading another model][load and qualification table]] to determine which proof a new checkpoint needs.
+For temporary buffers, [[file:lean/HiddenScratch.lean::theorem projection_return][the physical read law]] applies at arbitrary hidden width and weight values.
+The [[file:quint/async-metal-pipeline/hidden_scratch.qnt][two-slot schedules]] check disjoint and shared storage, a missing ordering edge and a cancelled owner in the ordinary engine gates.
+Evaluate =HiddenScratch::DeviceOrderBoundary()= and =StructuredServingBatch::SharedProjectionBoundary()= with the project SysML model.
+
+The [[file:lean/EncodedProjection.lean][encoded dispatch and hidden-row laws]] derive the scratch schedule edges and physical row
+address for the inspected sparse Metal path. Evaluate =HiddenScratch::EncodedOrderBoundary()=
+and =FusedRegionBackend::HeadOperandBoundary()=. The [[file:quint/async-metal-pipeline/hidden_scratch.qnt::run scratchEncodedHeadTest][encoded-head scenario]]
+executes the row/ID work, checks a stale second row, and takes B through a local flush after pair rejection.
+
+For a model-independent optimization, the [[file:lean/ProducerSlice.lean::theorem shared_prefix][SSA producer proof]] derives reusable
+values from the inputs of any admitted graph and preserves private branch
+updates. The [[file:quint/async-metal-pipeline/shared_projection.qnt::run projectionProducerSliceTest][two-graph scenario]] exercises the same scheduler with different
+producer dependencies. Run both gates above and evaluate
+=ExecutionLineage::ProducerSliceBoundary()= in the project SysML model.
+
+The [[file:lean/ProducerSlice.lean::theorem producer_grant][priced producer grant]] executes the exact instruction sequence used for
+admission. It accounts for both branch state updates, host packing, device
+work and older tickets through B's sealed cut. Run the same gates and
+evaluate =StructuredServingBatch::ProducerBudgetBoundary()=. The
+[[file:quint/async-metal-pipeline/shared_projection.qnt::run projectionProducerBudgetTest][finite callback scenario]] also carries B through its next local SSE cut.
+
+The [[file:lean/GreedyScoreReturn.lean::theorem cohort_return][shared projection theorem]] follows an arbitrary group of compatible
+hidden operands and branch-local masks through the original row table.
+[[file:quint/async-metal-pipeline/shared_projection.qnt][Its finite actor scenarios]] exercise two loaded state laws, row-local score
+faults, a reused slot and a blocked stream. Both checks run in the engine
+gates above. See the [[file:../architecture/structured-batch-service.org::*One projection across different branch masks][module contracts and work counts]].
+
+For substitution, run the [[file:lean/ReservedHead.lean::theorem requalified_catalog][Lean catalog law]] in the
+engine gate and the [[file:quint/async-metal-pipeline/replay_fifo.qnt::run replayHeadAdmissionTest][finite peer-decode scenarios]] in the Quint gate.
+The former quantifies over requalified entries and the latter uses anonymous
+state laws. The corresponding SysML calculation exercises a weight change,
+an unavailable singleton and the cost of the first executable entry.
+
+#+begin_src sh
+sysml -strict -no-record-cache -validate -calc 'EngineVerification::ModelSubstitution()' -calc 'StructuredServingBatch::ReplayCatalogBoundary()' project.sysml dev/sysml
+#+end_src
+
+The [[file:lean/ReplayAdmission.lean::theorem transferred_seal][segmented recovery theorem]] uses the admitted
+graph's reference and native state types and arbitrary compatible weights.
+The [[file:quint/async-metal-pipeline/decode_feedback.qnt::run feedbackReplayAcrossLoadsTest][two-state-law substitution check]] exercises a history and a
+recurrence with different weights through the same recovery protocol.
+[[file:../architecture/structured-batch-service.org::*Admitting replay ahead of a live decode][Resource assumptions and finite deadlines]]
+
+The [[file:quint/async-metal-pipeline/replay_fifo.qnt][shared FIFO scenarios]] execute a replay and a structured decode on the
+two physical slots of the same modeled queue, through local flush. The
+[[file:lean/ReplayAdmission.lean::theorem loaded_seal_at_flush][joint service proof]] quantifies over replay dispositions and the actual
+grant calendar under the documented service profile. Run =just verify-quint=
+and =just verify-lean-poo-engine "$LEAN_POO_DIR"=. Evaluate
+=StructuredServingBatch::ReplayRetirementBoundary()= with the project SysML model.
+
 - *Quint version*: =0.33.0=
 - *Lean version*: =4.36.0=
 - *Current checking command* (=just verify-formal= / =just verify-quint= + =just verify-lean=):
@@ -21,14 +98,715 @@ under [[file:../../init.ss][init.ss]].
   traces; it is *not* exhaustive TLC state-space enumeration and *not* an
   unbounded symbolic Apalache proof (=apalache-mc= is not installed on the
   current host; even standard Apalache checks are bounded in step depth).
-- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 6 unbounded algebraic &
-  transactional state-machine theorems (=fork_then_release_conserves_refcount=,
+- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 10 unbounded algebraic,
+  transactional, and GPU-pipeline theorems (=fork_then_release_conserves_refcount=,
   =forkN_then_releaseN_conserves_refcount=, =rollback_preserves_sse_prefix=,
-  =rollback_preserves_external_writes=, =commit_preserves_all_valid=, and
-  =selective_invalidation_preserves_unrelated=); it is *not* a mechanized
-  refinement proof of the C11 slab arena or Metal GPU command buffers.
+  =rollback_preserves_external_writes=, =commit_preserves_all_valid=,
+  =selective_invalidation_preserves_unrelated=, =async_cancel_preserves_gpu_pin=,
+  =async_submit_cancel_retire_conserves_refcount=, =tiled_0ulp_k_step_equivalence=,
+  and =sparse_row_gather_equivalence=); it is *not* a mechanized refinement proof
+  of the C11 slab arena or Metal GPU command buffers.
+- The [[file:../architecture/clause-continuation.org::*Branch cancellation while an Ascent impact report is outstanding][graph, cancellation and Metal handoff]] uses
+  [[file:quint/transactional-plan-rollback/graph_clause_handoff.qnt][exhaustive finite Quint schedules]], a [[file:quint/transactional-plan-rollback/branch_slot_reuse.qnt][branch and Metal slot reuse scenario]]
+  and a [[file:lean/GraphCancelCustody.lean][LeanPoo publication and per-retain proof]].
+  Check the latter with =just verify-lean-poo-cancel "$LEAN_POO_DIR"= in
+  the built LeanPoo environment identified in the architecture note.
+
+* Joint kernel layout, recovery cut and branch dispatch
+
+The question is whether a physical plan can discard a private intermediate version
+and later reconstruct its *logical* cut, and when keeping that version changes the
+best feasible dispatch. The [[file:lean/ContinuationSchedule.lean][Lean model]] specifies
+observational equivalence and attainable minimum cost. The [[file:quint/transactional-plan-rollback/continuation_schedule.qnt][Quint transition model]]
+independently enumerates dispatch, materialization, validation and retirement for
+one small instance. All durations below are abstract integer ticks.
+
+** When a logical cut survives a physical transformation
+
+A logical cut has an immutable origin and an exact private frame. The frame may
+include model state, logical position and pending token, parser state, RNG and the
+validation cursor. Each prefix instruction reads one declared versioned dependency
+and updates the private frame. =reconstruct= proves equal frames for arbitrary prefix
+length when the saved origin is identical and the two dependency views agree on
+every prefix read. An unused fact may change. A change to a value read by the
+prefix has a concrete counterexample. A replay that crosses an external effect
+needs an independently proved receipt law or a later origin.
+
+=swap_before_cut= proves preservation of the entire store under an exchange of
+two deterministic tiles with single disjoint writes and no cross read/write
+hazard. Arithmetic within a tile stays fixed. =lowering_refinement= proves
+equivalence of retaining the calculated frame and reconstructing it, through
+a list of possibly different suffix requests on one ordered output log.
+=closure_frame_agree= compares a closure with an explicit residual program.
+=publication_once= guards a nonempty segment with the original commit offset.
+=composeRules= allows a sequence of rewrites after each independently preserves
+the chosen observations. These results apply at named cut boundaries. A
+client-visible capture or side effect still requires a corresponding observation.
+The [[file:quint/transactional-plan-rollback/execution_checkpoint.qnt][checkpoint lifecycle model]] separately
+covers nested cuts, stale callbacks, cancellation and ordered device retirement.
+
+** Which cost is minimized
+
+A layout is chosen once for a trace. An optional physical cut either holds its
+version (=keep=) or reconstructs a private prefix inside a fused region (=replay=).
+At each subsequent window, one or two equal-duration branches are ready.
+The scheduler may serialize a pair or co-dispatch it if its versioned accesses
+are independent and its pages fit. Staging preserves logical publication order.
+Fixed per-window orphan pages count outstanding device ownership. The budget
+includes the initial peak, retained root, other live base pages and private
+pages per active lane. The baseline forward trip includes validation. A fresh
+retry window is conditioned on its branch inputs already being available.
+
+=joint_optimum= proves for arbitrary finite sequences of such windows that a
+returned minimum is attained by some legal schedule and bounds every legal
+schedule from below. An empty result means every offered layout/schedule fails
+admission. It assumes additive costs, a fixed layout, exogenous window states,
+symmetric paired service with an explicit contention/join cost, and a barrier
+between windows. It is an offline optimum over two layouts and the per-window
+widths. Arrivals, remapping during a request and overlap across windows need
+additional transitions.
+
+For schedules feasible under both layouts, =schedule_accounting= derives service
+waves W and co-dispatched pair count J from the scheduled windows. Serial siblings
+use two waves and a co-dispatched pair uses one. Let S be the initial extra
+materialization cost, D the extra replay work per wave over restoration, and
+C_keep and C_replay the respective pair penalties. =keep_wins_iff= proves the
+strict threshold
+
+#+begin_example
+S + J × C_keep < W × D + J × C_replay
+#+end_example
+
+When memory changes which schedules are admissible, compare each layout's best
+legal schedule. In the concrete instance the common forward costs 10, saving a
+version costs 9 more, replaying a prefix costs 6, restoring costs 2 and the
+validated suffix costs 4. A co-dispatched pair adds 1. The cold peak is 5 pages.
+Recovery holds one base page, two additional pages for a saved version, and
+four private pages per replay lane or one per restored lane.
+
+| One ready sibling pair | Peak pages including cold phase | Ticks with 6 pages | Ticks with 9 pages |
+|------------------------+--------------------------------+--------------------+--------------------|
+| Replay, serial | 5 | 30 | 30 |
+| Replay, paired | 9 | infeasible | 21 |
+| Keep, serial | 5 | 31 | 31 |
+| Keep, paired | 5 | 26 | 26 |
+
+With six pages, separate forward-only compilation and subsequent width selection
+pick replay and serial. Improving one choice at a time also stops at 30.
+With zero resumes, replay costs 10 and retention costs 19. =no_universal_layout=
+rules out a single layout that is optimal on all traces with this profile.
+For a mixture consisting solely of clean requests and requests with one sibling
+pair, =workload_crossover= gives the exact expected-cost threshold. Retention wins
+when the pair fraction exceeds 9/13, with equality at 9/13.
+
+With two orphan pages, immediate admission at six pages leaves keep/serial at
+31 ticks. Waiting for their fence and then running keep/paired costs 26+d
+for a wait of d ticks, with strict gain for d < 5. The Quint model also enumerates
+the tied and losing wait cases. The wait is available only at the opening of
+the window and releases exactly the two orphan pages. No bound on real fence
+latency follows from the example.
+
+** Verification scope and reproduction
+
+Quint checks closure of the reachable prefix set after at most 13 transitions
+for each of 36 combinations of arity, page cap, dependencies and pinned pages,
+then separately checks 12 revision/rejection combinations. It explores branch
+orders, compares the committed result with sequential evaluation, and detects
+a spurious read of a stale sibling, a duplicated tool receipt and early page
+reuse. The six-page independent pair has 41 reachable states and 42 edges.
+With two orphan pages and a two-tick wait the counts are 59 and 61.
+These counts include branches that cannot be admitted. Failed validations
+publish no segment and their attempted work is charged.
+
+#+begin_src sh
+lean +v4.36.0 dev/proofs/lean/ContinuationSchedule.lean
+quint typecheck dev/proofs/quint/transactional-plan-rollback/continuation_schedule.qnt
+quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/continuation_schedule.qnt
+quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/execution_checkpoint.qnt
+#+end_src
+
+Cypress motivates separating task semantics from physical mapping. Legion
+motivates deriving independence from declared region accesses. Exo 2 motivates
+composition of individually checked rewrites. The new witnesses concern
+optional cut placement under replay, committed effects and resource pressure.
+They establish model-level conditions. Native continuation overhead, p99 latency,
+engineering effort and performance on a particular GPU remain empirical questions.
+[[https://arxiv.org/abs/2504.07004][Cypress]] · [[https://cs.stanford.edu/~sjt/pubs/sc12.pdf][Legion]] · [[https://arxiv.org/abs/2411.07211][Exo 2]] · [[https://www.microsoft.com/en-us/research/publication/a-monadic-framework-for-delimited-continuations/][Delimited continuations]]
+
+* Online checkpoint choice under outstanding device tickets
+
+The [[file:lean/OnlineContinuationSchedule.lean][Lean information and cost model]] and
+[[file:quint/transactional-plan-rollback/online_continuation_schedule.qnt][Quint queue and scheduler model]]
+extend the six-page instance above. The cold decision precedes the observation
+of a clean completion or one independent sibling pair. On recovery, the actor
+sees the elapsed integer time and whether its candidate width fits. It can
+repeat this observation. The future retire times are hidden. The reference
+scheduler knows the complete trace. All costs are abstract ticks.
+
+** Which observation permits a wider dispatch?
+
+A page is identified by its allocation generation. Each outstanding ticket has
+a set of such pages. Cancellation drops the branch claim. A device signal marks
+a ticket complete. Ordered retirement drops its holds. With a serial retirement
+handler, ticket i retires at max(previous retirement, signal i) + handler cost i.
+A page stays pinned until the last retirement of a ticket holding it.
+=still_pinned= proves this for any finite list of retirement events. The lane
+sets in this instance are disjoint from the orphan pages.
+
+A paired restore or serial replay uses five pages. Under a six-page cap it can
+start when either of two distinct pinned pages is freed. =earliest_admission=
+derives the opening from the two pages' last-hold times. In Quint two requests
+with identical signal ticks 2 and 7 and identical initial page count distinguish
+the alternatives.
+
+| Oldest ticket holds | Second ticket holds | First legal tick for five pages |
+|---------------------+---------------------+--------------------------------|
+| {A} | {B} | 2 |
+| {A} | {A,B} | 7 |
+
+If the second ticket signals at 1 while the oldest signals at 7, FIFO retirement
+can keep both pages live until 7. Ordered retirement and device availability
+are separate constraints. Let d denote the page opening and b the earliest
+common device start, both measured from recovery readiness. For a retained cut,
+immediate serial submission costs b+31 and a paired submission costs max(b,d)+26,
+including the cold trip once. The strict advantage of pairing is d < b+5.
+For d=7 the independent lane (b=0) favors serial at 31. If the same job sees
+b=4, paired work finishes at 33 and serial work at 35. The scheduler may defer
+binding width until the lane opens without a reservation penalty.
+
+** What can a causal scheduler guarantee?
+
+Regret is the request cost minus the trace-aware minimum for the same layout
+menu, memory, workload, delays and observer ordering. A release visible at the
+decision tick permits immediate admission. =deadline_normal_form= proves that
+on a bounded horizon every deterministic clock-and-admission stopping rule
+has an equivalent first timeout on the pending history. =oracle_exact= proves
+attainment of the trace optimum. The following bounds are necessary and attainable.
+
+| Available information at the cold cut | Smallest worst-case additive regret |
+|---------------------------------------+-------------------------------------|
+| Page opening d is at most D, lane available at recovery | min(9, max(4, D−1)) |
+| Earliest lane start b is known for a pinned pair | Replace D by max(0,D−b) |
+| Every page opens eventually, without a finite upper bound | 9, attained by retaining and dispatching serially whenever pairing is blocked |
+
+For an available lane the worst loss from replay is max(4,D−1). Replay pays
+four extra ticks on a free sibling pair and can have to wait for capacity even
+for one lane. Retention pays nine extra ticks on a clean request. A deterministic
+minimax planner selects replay for D ≤ 9. At 10 both layouts attain nine.
+For D ≥ 11 retention attains the minimum and replay cannot. The guarantee covers
+finite delays, one cold decision and at most one pair. Observed class tags,
+mid-request layout changes and stochastic or adversarial arrivals across many
+requests would define different policy classes.
+
+** Expected cost and the value of ownership information
+
+For a supplied finite histogram H, H[d] counts pinned pairs opening at tick d.
+V(H) is the least total busy surcharge above 26 per pair. If the current bin is
+removed, let R be the remaining histogram and N its total count. Already-open
+requests have zero surcharge. A still-blocked request can dispatch serially for
+five additional ticks or buy one tick of observation. Thus V([])=0 and
+V(H)=min(5N, N+V(R)). =value_attained= constructs one causal policy common to
+all traces, and =optimal_prior= proves the minimum over the joint cold and
+runtime choices. With C clean and F free-pair requests, retention strictly wins
+when 9C + V(H) < 4(F + sum H) + sum(d × H[d]). The earlier 9/13 boundary is the
+special case with zero pinned pairs.
+
+For two equally weighted pinned pairs, delays [6,6] and [1,11] both average six.
+Given a retained checkpoint, the first histogram favors serial dispatch
+immediately and costs 62 in total. The second favors waiting one tick, then
+dispatching serially if still blocked, and costs 59. =information_bound= proves
+that splitting the histogram using an observable tag weakly reduces optimal
+expected cost before paying for the observation. In the two ticket layouts
+above, given the stipulated signal times, a scheduler seeing only admissibility
+achieves 61 across the two equally weighted requests. Seeing the ownership tag
+at the opening achieves 59. Total tag acquisition cost across those requests
+must be below two ticks for a strict net saving.
+
+For POO and ASCENT the resulting specification distinguishes the identities of
+still-held versions, the ticket sets owning them, and a qualified service bound
+for the selected lane. The continuation owner controls adoption and publication.
+The six-page proofs assume identical numerical semantics, valid private cuts,
+immutable queued holds, no new old submissions after cancellation and no
+contention costs beyond the chosen profile. Delay is relative to recovery
+readiness under each layout. Forecast calibration, overlapping cold setup with
+the old workload and native execution times remain open.
+
+Quint reuses the preceding wave interpreter to recover the five action costs
+and to compare the committed token list and single effect receipt. It checks
+512 queue/dispatch combinations, eight horizon games, equal-mean workloads
+and the cost of revealing the ownership tag. Reproduce both models from the
+repository root.
+
+#+begin_src sh
+proof_modules=$(mktemp -d)
+lean +v4.36.0 -o "$proof_modules/ContinuationSchedule.olean" dev/proofs/lean/ContinuationSchedule.lean
+LEAN_PATH="$proof_modules" lean +v4.36.0 dev/proofs/lean/OnlineContinuationSchedule.lean
+quint typecheck dev/proofs/quint/transactional-plan-rollback/online_continuation_schedule.qnt
+quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/online_continuation_schedule.qnt
+#+end_src
+
+* Two rounds sharing device-held pages
+
+The [[file:lean/TwoRoundCustody.lean][Lean custody and cost proofs]] and [[file:quint/transactional-plan-rollback/two_round_custody.qnt][Quint two-round event model]]
+start with an anchor. Round one computes a prefix, commits it, records one
+effect receipt, saves a checkpoint, issues two speculative tickets and cancels
+their owner. Round two changes Q and starts from that same state. The old
+queue can retire work throughout recovery. Its completions release physical
+references and only the current owner adopts results. The scope is one revision,
+two independent sibling results, a valid immutable checkpoint and identical
+numerical semantics. The seven-page retained cut replaces the earlier
+two-page cut so that dropping logical roots can admit replay before either
+retained plan fits. The cut has already been paid for at handoff.
+
+** The ownership observation
+
+Use an allocation version as page identity and a queue incarnation as the
+retirement domain. For page p and FIFO domain q, let M(p,q) be the greatest
+issued epoch holding p, default zero, and F(q) the greatest contiguously
+retired epoch. With immutable ticket holds and physical release at ordered
+retirement, p is device-held exactly when some q has F(q) < M(p,q).
+=last_epoch_exact= proves this for any finite issue history. =across_rounds=
+combines old and new marks by pointwise maximum. =minimal_live_signature=
+proves that two such tables answer every individual page query identically at
+every independently advancing future frontier exactly when their normalized
+marks agree. Normalization removes marks at or below the current frontier.
+This minimality is up to encoding and concerns physical queries. Logically
+reachable pages can remain live after all their device holds expire.
+
+For general admission, POO must expose the checkpoint's live root versions (or
+a way to enumerate them), the versions the candidate would acquire or release,
+and the remaining device holds or an equivalent index. ASCENT can compare the
+cardinality of the union with the budget. Ticket-to-owner generation controls
+adoption independently of page release. A physical allocator might already
+supply some of these observations. An eager index needs the retiring ticket's
+page list from a receipt or reverse lookup. A frontier-only update can instead
+leave stale marks for a later sweep. A shared page needs one live mark per
+holding domain. Collapsing domains into a single maximum loses information.
+If the device reclaims on out-of-order completions, a contiguous frontier can
+overstate live pages. Lean includes witnesses for both boundaries.
+
+** A decision with three different optimal answers
+
+The anchor and seven cut pages count toward a budget of eleven equal-sized
+pages. Old tickets hold six distinct versions, three inside and three outside
+the cut. Each ticket holds three. The twenty assignments of the later ticket
+all have the same marginal page counts and ticket sizes. Let h count the
+external versions on that ticket. At handoff a retained plan uses eight roots
+plus three old external pages. After the first retirement it uses 8+h before
+scratch. A paired restore needs two scratch pages and seven service ticks.
+Serial restore needs one scratch page and twelve ticks in two waves. Replay
+discards the cut and starts immediately with one anchor, six old pins and
+four scratch pages. It needs twenty ticks in two waves. Shared cut pages are
+read-only, scratch writes are private, and the new queue has a free lane.
+
+| h | Assignments | Wait for paired restore | Earliest serial restore | Immediate replay |
+|---+-------------+-------------------------+-------------------------+------------------|
+| 0 or 1 | 10 | 9 | 14 | 20 |
+| 2 | 9 | 23 | 14 | 20 |
+| 3 | 1 | 23 | 28 | 20 |
+
+Times run from handoff to output commit with known old retirements at ticks
+2 and 16. Cleanup may continue after commit and is charged below. With
+general known retirements u ≤ v, paired restore is optimal for h ≤ 1 exactly
+when u ≤ 13. For h = 2 serial is optimal exactly when u ≤ 8 and v ≥ u+5.
+For h = 3 replay is optimal exactly when v ≥ 13. These are weak inequalities
+including ties. Ownership determines admission. Cost-optimal prediction also
+depends on device service information. A mere upper bound or eventual
+completion gives a different decision problem.
+
+For a binding choice at handoff the three winners require three distinguishable
+answers. For a causal choice, a single early bit suffices in this instance.
+At insertion of the later old ticket, record whether all three of its pages
+are outside this cut. Consume the bit at handoff. If set, replay immediately.
+Otherwise wait for the first retirement and check whether two scratch pages
+fit, falling back to one. The ordinary headroom observer can make the same
+second decision. It cannot distinguish the immediate-replay case at tick zero.
+=optimal_blind= minimizes over early replay and every deterministic mapping
+from the two width checks to the subsequent choice. No event occurs at tick
+one and deferred replay before tick two is dominated by immediate replay.
+
+** What information can pay for itself?
+
+Let P, S, R be counts of worlds won by paired restore, serial restore and
+replay. Relative to the best aggregate-only rule, perfect ownership
+information saves min(11P+6S, 2R) raw ticks at the stipulated service times.
+For one copy of each world the totals are 236 with the tag, 238 for observing
+at tick two, and 400 for immediate replay on every request. The decision
+budget is two ticks across all twenty handoffs. The common first-round work
+cancels in that comparison. Equal multiplicities are a worked example.
+
+Two realizations of the observation give different incremental bills.
+
+- A full eager mirror installs and drops seven checkpoint links per request.
+  It visits six old issue edges. New issue edges number 10 for paired restore,
+  18 for serial and 10 for replay. Each entry is written and cleared in these
+  traces. There are two old frontier advances plus one or two new advances.
+  The decision probes three predefined external page keys and performs one
+  fixed query. In the twenty raw winning schedules Quint counts 280 root
+  link operations, 392 mark writes, 392 clears, 70 advances, 60 point probes
+  and 20 fixed queries. Peak live mark counts are respectively 13, 12 and 11
+  for the three winning classes. With respective unit prices r,w,e,f,p,q,
+  the bill is 280r + 392(w+e) + 70f + 60p + 20q. Count only additional work
+  beyond the shared safe allocator. Include hashing, traversal, footprint
+  discovery or cleanup in the applicable prices if required. For these raw
+  winners the bill must be below two ticks for a strict net gain.
+- A checkpoint-specific bit can classify three holds at late-ticket issue
+  (cost 3c) and incur one insertion, read and deletion (i,g,d). Set B =
+  3c+i+g+d, with checkpoint and allocator common. Let o price one ordinary
+  width decision and z price a tick. Across twenty handoffs the bit costs
+  236z+20B+19o. Its aggregate-only competitor costs min(400z,238z+20o).
+  Thus it wins exactly when 20B+19o < 164z and 20B < 2z+o. The bit depends
+  on knowing this cut, this late ticket and this menu at insertion. Its one
+  bit measures distinguishing information. Locating the checkpoint version
+  and the associated queue incarnation still costs work within i,g,d.
+
+=priced_serial= and =priced_examples= permit action-specific fees to change
+the winner. With z=10, mark writes priced at eight and other incremental
+prices zero, the h=2 costs become paired 358, serial 332, replay 328.
+With z=1000 and all six eager prices one, the priced minimum over actions
+totals 237214 versus the free-observation baseline 238000. At price two it
+totals 238428. These are abstract cost units. If query latency lies on the
+critical path, price its elapsed time separately from work already counted.
+For an answer ready at tick L in {0,1,2}, the raw winning schedules finish
+in 236+L aggregate ticks. Only the immediate-replay case loses time.
+
+For an index of arbitrary size, a ticket with d holds takes d mark updates
+at issue and up to d visits at eager retirement. A deferred clear takes a
+frontier advance plus eventual reclamation. To probe k page versions in D
+relevant independent domains, a direct table uses up to kD point probes.
+Enumerating checkpoint roots, forming candidate unions, maintaining reverse
+edges and storing stale marks can dominate that work. The three probes in
+the example assume preidentified external pages and one old domain.
+
+Quint enumerates 20 ownership assignments across 6 policies, including early
+classification and delayed observation. On every modeled resource mutation
+it compares the index to live ticket records and checks the memory bound.
+Every completed trace has the original receipt, the revised reference output
+after the committed prefix, and only the shared anchor after draining. Extra
+witnesses cover shared pages within and across queues and duplicate/stale
+notifications. This is finite event-driven enumeration under the stated
+service contract. No production service timings enter either model.
+
+#+begin_src sh
+proof_modules=$(mktemp -d)
+lean +v4.36.0 -o "$proof_modules/ContinuationSchedule.olean" dev/proofs/lean/ContinuationSchedule.lean
+LEAN_PATH="$proof_modules" lean +v4.36.0 dev/proofs/lean/TwoRoundCustody.lean
+quint typecheck dev/proofs/quint/transactional-plan-rollback/two_round_custody.qnt
+quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/two_round_custody.qnt
+#+end_src
+
+* Independent ticket release and engine graph exchange
+
+[[file:../architecture/adr-0007-graph-kv-and-graphar.org][ADR-0007]] records the engine-level exchange decision, the hidden-order
+scheduling game, both cost objectives and their assumptions. The
+[[file:../sysml/runtime/recurrent-state/graph-kv.sysml][SysML contract]] allocates physical retirement, candidate selection and
+admission. The [[file:lean/UnorderedGraphKV.lean][Lean theorems]] cover exact incidence, immutable root
+factorization, stable-key impact queries, and minimax and weighted decisions.
+The [[file:quint/transactional-plan-rollback/unordered_graph_kv.qnt][Quint model]] checks both release orders and compares decoded logical
+archive edges with the source and with the changed live graph.
+
+#+begin_src sh
+proof_modules=$(mktemp -d)
+lean +v4.36.0 -o "$proof_modules/ContinuationSchedule.olean" dev/proofs/lean/ContinuationSchedule.lean
+LEAN_PATH="$proof_modules" lean +v4.36.0 -o "$proof_modules/TwoRoundCustody.olean" dev/proofs/lean/TwoRoundCustody.lean
+LEAN_PATH="$proof_modules" lean +v4.36.0 dev/proofs/lean/UnorderedGraphKV.lean
+quint typecheck dev/proofs/quint/transactional-plan-rollback/unordered_graph_kv.qnt
+quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/unordered_graph_kv.qnt
+sysml -strict -no-record-cache -validate project.sysml dev/sysml
+#+end_src
 
 * Specifications, Bounds & Checked Properties
+
+The [[file:../architecture/engine-verification.org][engine verification Goal]] records the acceptance boundaries.
+[[file:lean/EngineRefinement.lean][ModelSpec and registry refinement]] composes a qualified lowering with an ordered
+cover of local region laws for arbitrary loaded weights. =from_rebound_recipe=
+derives reuse from each used region's declared qualification inputs.
+=covered_graph_refines= covers a different composition or repetition of regions.
+It uses =admits_partition_iff= to choose entries for the graph and establishes
+agreement with that load's reference for every admissible starting state.
+For an ordered source graph, =SourceAdapter.admitted_source_graph= derives
+the lowering premise from each operator rule on the current operands. An
+unsupported source occurrence declines the whole expansion. The recurrent
+example checks a fusion across two source occurrences and a reset at any position.
+=EngineVerification::ModelSubstitution()= exercises both a new weight binding
+and an anonymous graph with mixed state laws and a repeated block.
+=Rotary.with_new_weights= instantiates that result for the fused RoPE/scatter
+profile. =Recurrence.embedded_weight_exact= gives the exact boundary for a
+cell that embeds a weight constant.
+
+The [[file:lean/SpeculativeReturn.lean][Step C row-return proof]] imports the supplying
+=ContinuationKV.lean= from a Step C checkout. Run
+=just verify-speculative-return /path/to/step-c-checkout= and evaluate
+=CodeEditHandoff::StepCVerificationBoundary()= with the project SysML model.
+The proof checks the actual correction/bonus count, retained input prefix and
+next pending token for arbitrary causal greedy rows.
+[[file:../architecture/engine-verification.org::*What the Step C speculative run establishes][Benchmark scope and structured-mask counterexample]]
+The same recipe checks [[file:lean/SpeculativeTreeBudget.lean][serial tree retirement and the minimum row budget]].
+=EngineVerification::BudgetedTreeBoundary()= exercises the four-row offer.
+The [[file:quint/async-metal-pipeline/speculative_tree_budget.qnt][adversarial proposer and 64 plan choices]]
+run under =just verify-quint=. The focused command is
+=quint test --backend=typescript --match '^tree.*Test$' dev/proofs/quint/async-metal-pipeline/speculative_tree_budget.qnt=.
+See the [[file:../architecture/engine-verification.org::*Adversarial selection under one target-pass budget][source, alternatives and losing workload]] for the comparison.
+The recipe also checks [[file:lean/SpeculativeTreePages.lean][the minimum extra page destinations and ordered query reads]].
+For the two-layer, peer-backpressure and mutation witnesses, run
+=quint test --backend=typescript --match '^page.*Test$' dev/proofs/quint/async-metal-pipeline/speculative_tree_pages.qnt=.
+Evaluate =EngineVerification::PagedTreeBoundary()= on the complete SysML tree.
+
+The same Lean recipe checks [[file:lean/SpeculativeWinnerPage.lean][deferred winner materialization]], including the
+old pinned partial tail. For every positive width and every authorized cut,
+=published_view= equates all visible encoded words to the segmented verifier.
+Run the accompanying acceptance cases with
+
+#+begin_src sh
+quint typecheck dev/proofs/quint/async-metal-pipeline/speculative_winner_page.qnt
+quint test --backend=typescript --match '^winner.*Test$' dev/proofs/quint/async-metal-pipeline/speculative_winner_page.qnt
+sysml -strict -no-record-cache -validate -calc 'EngineVerification::WinnerPageBoundary()' project.sysml dev/sysml
+#+end_src
+
+The finite layout sweep covers 16 offsets, two leaves, four cut lengths and two
+layers. Positive cuts execute an ordinary successor; the empty cut preserves
+the parent. The interleaving sweep inserts cancellation and a runnable B turn
+at every modeled cut of a fixed single-slice A schedule. The B turn includes
+its local writer and following target submission. Independent tests replace
+the owner, reuse a slot, and compare whole-route offers with a two-submit
+baseline. Reproduce negative controls in a temporary copy of the Quint tree.
+
+| Mutation in =speculative_winner_page.qnt= | Assertion that must fail |
+|------------------------------------------+--------------------------|
+| Read the alternate payload from Parent instead of Side in =jobs= | =winnerLayoutTest= |
+| Remove the outstanding-slice check in =finish= | =winnerCancelOrderTest= |
+| Compare the acknowledgment's lease only, ignoring its offset and count | =winnerReusedSlotTest= |
+| Omit =reservedB= from the seven-permit sum | =winnerHandoffTest= |
+| Ignore the merge time in A's deadline check | =winnerOfferTest= |
+| Keep an unadopted image until an explicit revoke even after its owner is replaced | =winnerLostOwnerTest= |
+
+
+
+
+
+The speculative return recipe also composes the winner law with the physical
+ordinary successor in [[file:lean/FlashTileVersions.lean][the tile version model]]. Its phase criterion quantifies over
+arbitrary encoded words and every contiguous scatter-before-query phase. Run
+
+#+begin_src sh
+quint typecheck dev/proofs/quint/async-metal-pipeline/flash_tile_versions.qnt
+quint test --backend=typescript --match '^tile.*Test$' dev/proofs/quint/async-metal-pipeline/flash_tile_versions.qnt
+sysml -strict -no-record-cache -validate -calc 'EngineVerification::OrderedTreeTileBoundary()' project.sysml dev/sysml
+#+end_src
+
+The finite tests enumerate saved words and competing phase cuts, compare logical
+and physical reads with an independent serial executor, and exercise the old
+ticket, B's local writer and A's first ordinary successor. Replay the negative
+controls on a temporary copy of the Quint tree. Bypassing the saved-word selector,
+admitting a source which violates the causal law, checking only the ticket on
+a recycled allocation, skipping the shared background
+comparison, omitting high-lane repair, quoting only visible materialization, and
+installing after just the first merged slice must each fail its respective
+physical, budget, lineage, successor or actor test.
+[[file:../architecture/engine-verification.org::*Preserving the serial tile image while verifying the tree][Reference contract and sources]] ·
+[[file:../architecture/structured-batch-service.org::*Pricing physical tile versions alongside B][Budgets and ownership]]
+
+The [[file:lean/PlanStartup.lean][engine startup law]] covers every sound saved stage and current key.
+[[file:lean/NativePlanHandoff.lean][Native cross-process handoff]] checks an independently anchored payload
+or the complete relation over authoritative inputs. =repair_eq_cold= equates
+incremental repair with regeneration for every dependency-ranked rule graph.
+=repaired_source_execution= applies the registry's local refinement laws to
+the actual regions selected after repair, for all compatible loaded weights.
+=substitute_unobserved= permits unrelated model inputs to vary freely.
+=exact_rebind= identifies which required live owner bindings must be replaced.
+The [[file:quint/transactional-plan-rollback/native_plan_handoff.qnt][anonymous graph fixtures]] check rule changes, negative membership,
+dynamic and embedded weights, corrupt snapshots, and process/ABI transitions.
+The [[file:../architecture/adr-0007-graph-kv-and-graphar.org::*Native plan trust for every admitted ModelSpec][architecture decision]] specifies the authority and fixed-point assumptions.
+The [[*Optional checkpoint startup example][worked startup example]] records the counts for one checkpoint.
+
+The [[file:quint/transactional-plan-rollback/execution_checkpoint.qnt][execution checkpoint]] accepts a loaded
+descriptor independently of its candidate plan. Its =modelBindingTest= exercises a
+weight change, a recurrent graph and a retained cut owned by a previous binding.
+The [[file:lean/HybridCheckpoint.lean][hybrid recovery proof]] derives the joint KV and recurrent value
+at an intermediate cut and composes it with the admitted suffix. The engine
+Lean gate checks it. =just verify-execution-checkpoint= includes the
+[[file:quint/transactional-plan-rollback/hybrid_checkpoint.qnt][atomic restore, next-token counterexample and shared worker bound]].
+Evaluate =HybridCheckpoint::HybridBoundary()= with the full SysML module tree.
+[[file:lean/PackedRecovery.lean][Packed driver recording]] derives the recovery input from scoped SSA operands,
+compact ordinals and strided memory writes. The same gates check the actual
+word count, two wrong-stream controls, allocation reuse after retirement and
+a structured peer with a pinned archive. Evaluate =HybridCheckpoint::PackedDriverBoundary()=.
+[[file:../architecture/engine-verification.org::*Recording recovery drivers for selected rows in a packed command][Backend and actor acceptance]]
+The [[file:quint/async-metal-pipeline/structured_batch.qnt][modelSubstitutionTest]]
+uses the same actor service for two anonymous output descriptors. The optional
+[[file:quint/async-metal-pipeline/output_geometry_witness.qnt][wide vocabulary witness]] instantiates that service with a pinned checkpoint geometry.
+The [[file:lean/TokenPieceMask.lean][token-piece index]] derives the worker's mask bit and selected successor
+from the frozen vocabulary and a byte transition. The [[file:quint/async-metal-pipeline/token_piece_wave.qnt][piece-to-stream trace]]
+follows two distinct parser checkpoints through a packed return, a parked peer and two local SSE frames.
+The [[file:lean/TokenizerByteView.lean][tokenizer byte-view theorem]] derives the same mask from a qualified
+length-delimited arena and characterizes the source native-string route. The
+[[file:quint/async-metal-pipeline/tokenizer_byte_wave.qnt][image lifetime model]] checks seven readers, replacement and a delayed review against the packed actor path.
+The [[file:lean/MaskedHeadLowering.lean][structured sparse-head proof]] connects the SSA use scan, row-major
+weight projection and bounded worker return to the same plan theorem. It also
+checks a reduction-order witness that changes the winning token.
+The [[file:lean/GreedyScoreReturn.lean][binary32 greedy selector]] proves exact token and exceptional-score
+results for arbitrary qualified weight bindings and lane groupings. The
+[[file:quint/async-metal-pipeline/greedy_score_return.qnt][two-load and actor return checks]] exercise the same binary
+on different weights, a revoked binding, a per-row fault and the sibling's local SSE flush.
+The [[file:lean/MetalRowOrder.lean][strict GEMV schedule]] supplies a relocatable reduction for candidate rows.
+The [[file:quint/async-metal-pipeline/head_wave.qnt][head dispatch model]] checks common and split tickets and a
+qualified singleton under stream backpressure.
+The [[file:../architecture/lineage-attention.org][continuation-lineage pilot]] pairs the
+[[file:lean/LineageAttention.lean][ordered attention and retention proofs]] with
+[[file:quint/async-metal-pipeline/lineage_attention.qnt][demand, version change and shared-query retirement]].
+The [[file:../architecture/engine-verification.org::*Integration witness for one checkpoint on CPU and Metal][checkpoint integration witness]]
+connects the [[file:quint/transactional-plan-rollback/execution_checkpoint.qnt][finite custody model]] to a
+[[file:qwen-checkpoint/verify.py][CPU and Metal HTTP witness]] with nested multi-shot restore and verified publication.
+The [[file:lean/GambitActorHandoff.lean][actor handoff]] imports the upstream Gambit effect, fiber, nursery and SRFI 226
+Lean models via =just verify-gambit-actor-handoff "$GAMBIT_SMP_DIR"=. The
+[[file:quint/async-metal-pipeline/gerbil_actor_wave.qnt][actor wave]] links mailbox and direct publication races to the existing packed
+row, original ticket and branch cut. See the [[file:../architecture/lineage-attention.org::*Who wakes, who resumes, who submits][source mapping and model limits]].
+The [[file:lean/ActorServiceClock.lean][service clock]] imports the structured batch and lineage admission proofs in
+the LeanPoo engine gate. It derives the coalescer and FIFO terms from the
+turn calendar and original ticket callbacks and carries the sealed cut into
+the absolute-phase stream writer.
+The [[file:quint/async-metal-pipeline/mask_notification.qnt][capacity-one Gerbil channel model]] exposes the tail reservation
+and slot sequence separately. A reserved scan can adopt B's durable mask while A's
+notifier still owns its worker. =MaskNotification.published_mask_to_seal= connects
+that scan to the service clock and the per-route deadline.
+The [[file:lean/SharedSyntaxMask.lean][cross-row syntax refinement]] proves equivalence of terminal specialization,
+minimum work over eligible subsets and the eight-turn scan deadline. It runs in
+=just verify-lean-poo-engine "$LEAN_POO_DIR"=. The [[file:lean/GambitActorHandoff.lean::theorem generator_producer_exit][C57 generator bridge]] adds
+the upstream split-winding guard to the existing nursery handoff.
+Run =python3 dev/proofs/quint/check_shared_syntax_mutations.py= to check the
+unmodified [[file:quint/async-metal-pipeline/shared_syntax_mask.qnt][eight scenarios]] and inject each individual fault into a temporary copy.
+Each mutation must fail its named Quint assertion. The adversary changes
+byte dependencies, final masks, subscription or slot identity, join, scanning,
+row choice, positive-list order, producer faults and deadline admission.
+[[file:../architecture/structured-batch-service.org::*Sharing parser work between actor waits][Bids, coverage and service assumptions]]
+
+The [[file:lean/MaskWorkerCrew.lean][row-scoped worker allocation]] proves a deadline for the smallest
+qualified crew including its caller and a post-retirement reviewer. The
+[[file:quint/async-metal-pipeline/mask_worker_crew.qnt][crew and writer scenarios]] check the same three ranges with one or two workers
+while a parked peer retains five permits. The finite traces also expose a
+review waiting for join and a later mask waiting after a successful flush.
+The [[file:lean/StructuredStreamRenewal.lean][continuous decode proof]] derives the
+first local flush from per-visit byte and flush service, then carries the
+original crew join and stream credit across each pair of accepted tokens.
+=ReservedExample.every_cut= discharges the row budgets with a protected
+two-worker offer for any finite horizon. The [[file:quint/async-metal-pipeline/stream_renewal.qnt][renewal scenarios]]
+check the independent receipts with A parked. Evaluate
+=StructuredServingBatch::StreamRenewalBoundary()= with the complete SysML tree.
+=Terminal.after_last_cut= extends this guarantee through a separately reserved
+per-stream end record. The [[file:quint/async-metal-pipeline/terminal_post.qnt][shared queue attack and local completion races]]
+and =StructuredServingBatch::TerminalPostBoundary()= cover the new handoff.
+
+The [[file:lean/MaskShardPublication.lean][release-sequence proof]] derives mask coverage from the completion
+word and connects the acquired slices to the tokenizer and actor deadline.
+=just verify-mask-publication= checks the C11 release/acquire litmus, both
+relaxed shard controls and the collector-to-submitter ordering controls with
+herd7. The [[file:quint/async-metal-pipeline/mask_shard_publication.qnt][physical lease checks]] follow the
+acquired masks into packed decode and exercise a late writer after replacement.
+The [[file:lean/DenseMaskHandoff.lean][dense Metal handoff]] feeds the acquired bits into 64-bit
+words and the physical row-stride lookup. The [[file:quint/async-metal-pipeline/dense_mask_handoff.qnt][paired-slot checks]] read device
+words across flag stores, payload copies, command-buffer commits and authentic
+FIFO retirements. They include a wrong but grammar-legal token and follow B's
+selected bytes through two local SSE flushes with A's writer parked.
+The [[file:lean/DirectMaskReservation.lean][direct placement proofs]] compare an early slot grant to late copying
+under the same dense head and actor calendar. The [[file:quint/async-metal-pipeline/direct_mask_reservation.qnt][preparation and commit traces]]
+let A retain four write rights while B uses the other slot. The engine qualification
+still needs native preparation-aware arbitration, actual memory ordering and
+target-specific cost bounds.
+
+The [[file:../architecture/structured-batch-service.org][eight-core structured batch]] links the
+[[file:quint/async-metal-pipeline/structured_batch.qnt][bounded-channel and FIFO interleavings]],
+[[file:quint/async-metal-pipeline/structured_writer.qnt][per-connection short writes, local flush and continued decode]], and
+[[file:lean/StructuredBatchService.lean][sharded mask equality, dense/sparse greedy selection, physical row ownership and recurring byte/flush service]] in the engine verification gates.
+=just verify-lean-poo-engine "$LEAN_POO_DIR"= checks the [[file:lean/RopeScatter.lean][RoPE/scatter refinement and actor publication]]
+and [[file:lean/HostDeviceOverlap.lean][two-stage timing bounds]]. The [[file:quint/async-metal-pipeline/host_device_overlap.qnt][two-slot Quint model]]
+checks reachable schedules and rejected worker results.
+
+[[file:lean/PromptAdmission.lean][Prompt admission]] joins immutable tokenizer results to
+the registry for arbitrary admitted weights and state laws. The engine Lean gate
+checks =admitted_prompt_observation=. The [[file:quint/async-metal-pipeline/prompt_admission.qnt][input traces]]
+run under =just verify-quint=. Evaluate =StructuredServingBatch::PromptAdmissionBoundary()=
+with =sysml -strict -no-record-cache -validate -calc 'StructuredServingBatch::PromptAdmissionBoundary()' project.sysml dev/sysml=.
+
+[[file:lean/DecodeFeedback.lean][Decode feedback]] extends the comparison to every finite
+greedy decode horizon. =from_prompt= compares each loaded model with its own
+reference. It threads both the previously chosen ID and the previously
+adopted state through changing packs. =delivered_cut= relates each sealed
+payload to its local writer under the framing and service contracts.
+The [[file:quint/async-metal-pipeline/decode_feedback.qnt][Quint scenarios]] use one actor path with
+two different state laws and two weight values. The SysML witness is
+=StructuredServingBatch::DecodeFeedbackBoundary()=.
+
+[[file:lean/CutRecovery.lean][Cut recovery]] extends that comparison through
+retryable rejection and a partially written connection. =request_history=
+relates the sink prefix to the accepted request's serial cuts, =rebuild_seal=
+derives the replay operands, and =recovery_races= checks the fresh wait.
+The same engine Lean gate checks these theorems. =feedbackRewindAndCloseTest=
+runs in the decode feedback Quint suite. Evaluate =StructuredServingBatch::CutRecoveryBoundary()=
+for the SysML witness.
+
+The [[file:quint/async-metal-pipeline/tool_prefill_decode.qnt][mixed tool-prefill/decode Quint model]]
+checks one B service opportunity alongside three known A inputs. Its deterministic finite checks
+enumerate admission budgets and reachable command/actor states. The architecture note gives the
+bounds, progress assumptions and negative controls.
+[[file:lean/CausalChunk.lean][Layer-major causal chunk refinement]] is checked by
+=verify-lean-poo-engine=. The [[file:quint/async-metal-pipeline/causal_chunk.qnt][paged mixed-chunk and compact-return witness]]
+is included in =verify-quint=. Evaluate =ToolPrefillDecode::SelectiveTailBoundary()=
+alongside =ToolPrefillDecode::ThreePlusOne()= in the full SysML module tree.
+For the Split-8 Metal route the same gates check [[file:lean/FlashRowPacking.lean][per-query projection and final-layer refinement]]
+and the [[file:quint/async-metal-pipeline/flash_row_packing.qnt][staging and compact scratch scenarios]].
+=ToolPrefillDecode::FlashTailBoundary()= checks the binary-pair and frozen-read-set budget handoff.
+[[file:../architecture/scheme-program-execution.org::*Mixing A's tool prefill with B's decode][Mixed admission and formal checks]]
+
+[[file:lean/MixedResult.lean][Mixed-result refinement]] connects the packed causal state to the frozen
+owner table and greedy head. =ToolPrefillDecode::MixedReturnBoundary()=
+checks admission with a bounded final vector, typed retirement and effect
+landing. The [[file:quint/async-metal-pipeline/mixed_result.qnt][mixed-result scenarios]] carry B's
+selected token and stored KV through its next decode and local SSE flush
+while A retains its prior writer credit.
+
+For stochastic decoding the engine gate checks [[file:lean/BranchSampling.lean][branch-local integer sampling]].
+=StructuredServingBatch::SampledRowBoundary()= and the
+[[file:quint/async-metal-pipeline/branch_sampling.qnt][sampled batch scenarios]] cover policy
+selection, draw ownership and actual cursor restoration through structured output.
+[[file:lean/SampledHeadLowering.lean][Sampled head lowering]] derives the mass image and serial trajectory for
+the row-maximum table policy from the loaded score and table operands.
+=StructuredServingBatch::SampledGatherBoundary()= checks the count and
+accumulator guard used by the protected single-row route.
+
+[[file:lean/ForcedDecodeSpan.lean][Consecutive forced tokens]] compares a single causal command to ordinary
+online steps under the same loaded policy, state law and random stream.
+=ForcedDecodeSpan::SpanBoundary()= checks the admission and adoption boundaries.
+[[file:quint/async-metal-pipeline/forced_span.qnt][Matched one-ticket and two-ticket traces]] check the private prefix,
+output and sealed cursor on success, and the peer's retained result on failure.
+
+For a continuing B stream, [[file:lean/PrefillService.lean][LeanPoo service guarantees]] prove
+recurrence and a conditional completion bound for arbitrary suffix lengths and round counts.
+The [[file:quint/async-metal-pipeline/continuous_decode.qnt][multi-round Quint model]] checks
+the starvation cycle and finite scheduling choices. Run =just verify-lean-poo-service "$LEAN_POO_DIR"=
+with the built LeanPoo checkout. [[file:../architecture/scheme-program-execution.org::*Continuous decode while a tool suffix waits][Budget rule and assumptions]]
+
+=ResourceAdmission.derivedWindow= derives the opportunity gap from page geometry, peak slab
+occupancy, the admitted backend costs and B's residual deadline. =completionFromResources=
+connects it to suffix completion using a finite reservation. =excluded= covers a path that
+never meets its admission checks. [[file:../architecture/scheme-program-execution.org::*Deriving W from a KV reservation and a B deadline][Resource bounds and worked trace]]
+
+For B starting at position 21, =CursorReserve.guarantee_iff= proves the minimum for every
+allowed reading sequence on each fixed path. =eitherPath_iff= gives the shared capacity
+threshold, and =sequentialOpening= locates the first blocked write in the eight-page
+counterexample. [[file:../architecture/scheme-program-execution.org::*Minimum reservation with B's next write at 21][Cursor accounting and dispatch order]]
+
+=CursorReserve.guaranteeAt_iff= extends the capacity equivalence to any starting B cursor.
+=minimumByOffset= gives the two thresholds for all eight offsets, and =cursor23Opening=
+checks both mixed retirement counts at the page opening. [[file:../architecture/scheme-program-execution.org::*Minimum reservation at every B page offset][Exact page counts by offset]]
+
+=CursorReserve.Suffix.capacity_iff= covers arbitrary suffix lengths and B cursors.
+=completesBy= and =busyAttainsHorizon= give the exact worst retirement count.
+=mixedPages= and =sequentialPages= include A's growth, B's written or owed position
+and both peak occupancy charges. [[file:../architecture/scheme-program-execution.org::*Exact admission for arbitrary suffix lengths][Derivation and two-opening control]]
+
+=Suffix.PlanAdmission.admits_iff= binds that result to the currently selected plan,
+dispatch, state layout and evidence range. =planBoundary= checks stale keys, insufficient
+coverage and a newly qualified sequential lowering. [[file:../architecture/scheme-program-execution.org::*Applying the dense KV theorem at the plan boundary][Compiler-to-serving evidence contract]]
 
 ** 1. Continuation-KV Lifecycle Protocol
 - File: [[file:quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt][continuation_kv_lifecycle.qnt]]
@@ -100,6 +878,39 @@ under [[file:../../init.ss][init.ss]].
   - *Mutant F* (=buggyRollbackLeaksSuffixSlab=): rollback forgetting to release
     dropped suffix slab -> caught by =invExactSlabRefcountConservation=.
 
+** 4. Double-Buffered Async Metal GPU Pipeline & Deferred Slab Reclamation Protocol (P1)
+- Clean spec: [[file:quint/async-metal-pipeline/async_metal_pipeline.qnt][async_metal_pipeline.qnt]]
+- Adversarial fault-injection suite: [[file:quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt][async_metal_pipeline_adversarial.qnt]]
+- Parameter bounds: =SLOTS = {0, 1}=, =SEQS = {1, 2, 3}=, =SLABS = {1..4}=;
+  =max-steps = 25=, =max-samples = 2000= (0 violations).
+- Checked safety invariants (=invAll=):
+  1. =invNoGpuUseAfterFree=: every KV slab pinned by any in-flight Metal
+     command slot strictly maintains =slabRefcount[b] > 0= even if its host
+     sequence is cancelled or rolled back while the GPU command buffer is still
+     executing.
+  2. =invSlotBufferExclusivity=: no active slot may be overwritten with a new
+     submission while =slotInFlight[s] == true=.
+  3. =invExactRefcountWithInflight=: every slab's refcount equals the exact sum
+     of live host sequence owners plus in-flight GPU slot pins.
+  4. =invDeterministicOrderPreserved=: completed GPU slots retire strictly in
+     monotone FIFO submission epoch order (=slotEpoch[s] == retiredEpoch + 1=).
+  5. =invZeroLeakAfterFenceDrain=: once all host sequences are released and all
+     in-flight GPU fences drain, every slab refcount returns to exact =0=.
+- Adversarial negative-control mutants (=quint test=, 6/6 passing + 1 clean
+  cancel-while-in-flight interleaving test):
+  - *Mutant A* (=buggyCancelFreesInflightSlab=): host cancel freeing a slab
+    pinned by an in-flight GPU slot -> caught by =invNoGpuUseAfterFree=.
+  - *Mutant B* (=buggySubmitOverwritesActiveSlot=): overwriting a busy GPU
+    command slot -> caught by =invSlotBufferExclusivity=.
+  - *Mutant C* (=buggyRetireForgetsDeferredRelease=): fence completion dropping
+    the slot without releasing deferred COW slab pins -> caught by
+    =invExactRefcountWithInflight= & =invZeroLeakAfterFenceDrain=.
+  - *Mutant D* (=buggyRetireOutOfOrder=): retiring Slot 1 before Slot 0 ->
+    caught by =invDeterministicOrderPreserved=.
+  - *Mutant E* (=buggyAllocReusesInflightSlab=): allocator handing out a slab
+    still referenced by an in-flight GPU slot -> caught by
+    =invExactRefcountWithInflight=.
+
 * Model-to-Implementation Correspondence
 
 | Quint Model Action / State | Implementation Symbol & File | Known Modeling Gap |
@@ -114,3 +925,21 @@ under [[file:../../init.ss][init.ss]].
 | =mutateFact(f, newValid)= | =fact-store-upsert!= ([[file:../../bin/lib/fact-store.ss][bin/lib/fact-store.ss]], =POST /v1/facts/update=) & =invalidate_branch= ([[file:../../compiler/ascent-scheduler/objects.ss][compiler/ascent-scheduler/objects.ss]]) | Runtime sets per-request atomic invalidation flag under =fs.mu=; scheduler executes rollback at the next wave boundary or commit check. |
 | =rollbackBranch(b)= / =recordExternalWrite(b, w)= | =trigger-plan-rollback!= ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) & =fact-store-commit-write!= ([[file:../../bin/lib/fact-store.ss][bin/lib/fact-store.ss]], =POST /v1/writes/commit=) | Append-only write receipt ledger has no rollback-deletion path; external durability beyond process memory remains application-owned. |
 | =clearRadixSessions= | =sweep-expired-sessions!= ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], =DELETE /v1/sessions=) + =kont_radix_evict_lru= ([[file:../../csrc/kontinuum_scheduler.c][csrc/kontinuum_scheduler.c]]) | Eviction clears both session table handles and Radix-TTL pins in one scheduler cycle. |
+| =submitSlot(s, seqs)= / =retireSlot(s)= | =kont_metal_batch_submit_async= & =kont_metal_batch_await= ([[file:../../csrc/metal/kontinuum_metal_exec.m][csrc/metal/kontinuum_metal_exec.m]]) + =scheduler-loop!= ([[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) | Per-slot =kont_seq_fork= pins hold COW refcounts until Metal =addCompletedHandler= signals =done_sem= and FIFO epoch retirement releases pins; scheduler excludes the prefilling =pf-req= from the overlapped decode wave so no two in-flight slots write to the same tail block. |
+| Lean Thm 9 (=tiled_0ulp_k_step_equivalence=) and Thm 10 (=sparse_row_gather_equivalence=) | Dense GEMM and candidate-only Metal heads | These algebraic laws require matching operations and score functions. The earlier M2 Pro hash comparisons concern the workloads exercised. [[file:lean/MaskedHeadLowering.lean::theorem f16_source_order_changes_token][F16 accumulation order]] and [[file:lean/QuantizedWeightView.lean::theorem unpack_changes_winner][Q4 weight rounding]] each have a source-level case with different winning IDs. |
+
+* Optional checkpoint startup example
+
+The [[file:lean/QwenPlanStartup.lean][checkpoint-specific counts]] instantiate the generic startup law for one archived plan.
+The [[file:quint/transactional-plan-rollback/qwen_plan_startup.qnt][Qwen startup scenarios]] compare a native relation snapshot and a
+renumbered logical GraphAr projection with regeneration, including key drift,
+corrupted ports, stale process resources and amortized costs.
+Reproduce the [[file:../architecture/adr-0007-graph-kv-and-graphar.org::*Starting the same Qwen plan in a second process][ADR-0007 startup calculation]] from the repository root.
+
+#+begin_src sh
+modules=$(mktemp -d)
+lean +v4.36.0 -o "$modules/PlanStartup.olean" dev/proofs/lean/PlanStartup.lean
+LEAN_PATH="$modules" lean +v4.36.0 dev/proofs/lean/QwenPlanStartup.lean
+quint typecheck dev/proofs/quint/transactional-plan-rollback/qwen_plan_startup.qnt
+quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/qwen_plan_startup.qnt
+#+end_src
