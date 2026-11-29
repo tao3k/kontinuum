@@ -2,23 +2,29 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-;;; Delimited continuation control objects, algebraic inference effects, and
-;;; composable inference control runners built over the pure functional kernel
-;;; in `funcs.ss`.
+;;; Clean object-layer facade for `Runtime.continuation`:
+;;; Multi-prompt delimited continuation control objects, algebraic inference
+;;; effects, and composable inference runners delegating low-level SRFI-226/230
+;;; mechanics to `Runtime.smp-primitives` and pure brackets to `funcs.ss`.
 
 (import "./types.ss"
         "./funcs.ss"
+        "../concurrency/objects.ss"
         :kontinuum-substrate/ffi)
-(export reset reset-thunk
+(export continuation-backend-symbol
+        reset reset-thunk
         shift shift-proc
         make-inference-prompt-tag
         call-with-prompt-tag
         abort-to-prompt-tag
         shift-to-prompt-tag
+        call-with-effect-barrier
         with-inference-mark
         current-inference-marks
         make-linear-oneshot
         invoke-linear-oneshot!
+        promote-linear-oneshot!
+        linear-oneshot-state
         linear-oneshot-consumed?
         (struct-out prompt-tag)
         (struct-out decode-effect)
@@ -40,69 +46,37 @@
         run-nested-prompt-composition)
 
 ;;; -------------------------------------------------------------------------
-;;; 1. Multi-Prompt Delimited Continuations & Continuation Marks
+;;; 1. Multi-Prompt Delimited Continuations, Marks & Effect Barriers
 ;;; -------------------------------------------------------------------------
+
+(def (continuation-backend-symbol)
+  => :symbol
+  (control-runtime-kind))
 
 (def (make-inference-prompt-tag (name : :symbol))
   => prompt-tag
-  (make-prompt-tag name (list 'prompt-token name)))
+  (make-prompt-tag name (make-prompt-token name)))
 
 (def %default-prompt-tag (make-inference-prompt-tag 'default))
-(def current-prompt-stack (make-parameter '()))
-(def current-mark-stack (make-parameter '()))
 
 (def (call-with-prompt-tag (tag : prompt-tag) (thunk : :procedure) (handler : :procedure))
-  (let ((saved-stack (current-prompt-stack))
-        (saved-marks (current-mark-stack)))
-    (call/cc
-      (lambda (exit-k)
-        (current-prompt-stack (cons (vector tag exit-k handler saved-marks) saved-stack))
-        (let ((res (thunk)))
-          (let* ((stack (current-prompt-stack))
-                 (top (car stack)))
-            (current-prompt-stack (cdr stack))
-            (current-mark-stack (vector-ref top 3))
-            ((vector-ref top 1) res)))))))
+  (call-with-control-prompt (prompt-tag-token tag) thunk handler))
 
 (def (abort-to-prompt-tag (tag : prompt-tag) payload)
-  (let-values (((_prefix frame rest) (split-prompt-stack (current-prompt-stack) tag)))
-    (unless frame
-      (error "No active continuation prompt for tag" (prompt-tag-name tag)))
-    (current-prompt-stack rest)
-    (current-mark-stack (vector-ref frame 3))
-    ((vector-ref frame 1) ((vector-ref frame 2) payload))))
+  (abort-to-control-prompt (prompt-tag-token tag) payload))
 
 (def (shift-to-prompt-tag (tag : prompt-tag) (receiver : :procedure))
-  (let-values (((prefix frame rest) (split-prompt-stack (current-prompt-stack) tag)))
-    (unless frame
-      (error "No active continuation prompt for tag" (prompt-tag-name tag)))
-    (let ((captured-marks (current-mark-stack))
-          (exit-k (vector-ref frame 1))
-          (handler (vector-ref frame 2))
-          (saved-marks (vector-ref frame 3)))
-      (call/cc
-        (lambda (raw-k)
-          (let ((delimited-k
-                 (lambda (v)
-                   (call-with-prompt-tag
-                    tag
-                    (lambda ()
-                      (current-prompt-stack (append prefix (current-prompt-stack)))
-                      (current-mark-stack captured-marks)
-                      (raw-k v))
-                    handler))))
-            (current-prompt-stack rest)
-            (current-mark-stack saved-marks)
-            (exit-k (handler (receiver delimited-k)))))))))
+  (shift-to-control-prompt (prompt-tag-token tag) receiver))
+
+(def (call-with-effect-barrier (thunk : :procedure))
+  (call-with-control-barrier thunk))
 
 (def (with-inference-mark (key : :symbol) val (thunk : :procedure))
-  (let ((saved (current-mark-stack)))
-    (current-mark-stack (cons (cons key val) saved))
-    (with-finally (lambda () (current-mark-stack saved)) thunk)))
+  (with-control-mark key val thunk))
 
 (def (current-inference-marks (key : :symbol))
   => :list
-  (collect-marks-by-key (current-mark-stack) key))
+  (current-control-marks key))
 
 (def (reset-thunk (thunk : :procedure))
   (call-with-prompt-tag %default-prompt-tag thunk values))

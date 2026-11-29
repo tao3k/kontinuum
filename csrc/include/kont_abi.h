@@ -38,9 +38,10 @@ typedef enum {
     KONT_STATE_SSM_SNAPSHOT = 2
 } kont_state_kind_t;
 
-typedef struct kont_ring       kont_ring_t;
-typedef struct kont_seq        kont_seq_t;
-typedef struct kont_decode_ctx kont_decode_ctx_t;
+typedef struct kont_ring        kont_ring_t;
+typedef struct kont_seq         kont_seq_t;
+typedef struct kont_offload_seq kont_offload_seq_t;
+typedef struct kont_decode_ctx  kont_decode_ctx_t;
 typedef struct kont_bitset     kont_bitset_t;
 typedef struct kont_radix      kont_radix_t;
 typedef struct kont_plas       kont_plas_t;
@@ -89,6 +90,13 @@ int32_t       kont_seq_ensure_writable_block(kont_seq_t *seq, uint32_t blk_idx);
 uint32_t      kont_seq_block_count(const kont_seq_t *seq);
 int32_t       kont_seq_block_at(const kont_seq_t *seq, uint32_t idx);
 int32_t       kont_seq_release_all(kont_seq_t *seq);
+kont_offload_seq_t *kont_seq_offload_to_dram(kont_seq_t *seq);
+kont_seq_t   *kont_seq_restore_from_dram(kont_arena_t *arena, const kont_offload_seq_t *off, uint32_t max_blocks);
+void          kont_offload_seq_destroy(kont_offload_seq_t *off);
+uint32_t      kont_offload_seq_block_count(const kont_offload_seq_t *off);
+uint32_t      kont_arena_dram_live_blocks(kont_arena_t *arena);
+uint64_t      kont_arena_offloaded_blocks(kont_arena_t *arena);
+uint64_t      kont_arena_restored_blocks(kont_arena_t *arena);
 
 /* =========================================================================
  * 3. Lock-Free C11 Atomic SPSC Host<->Device Command RingBuffer (32B slots)
@@ -185,6 +193,7 @@ void          kont_radix_destroy(kont_radix_t *radix);
 int32_t       kont_radix_insert(kont_radix_t *radix, uint64_t prefix_hash, int32_t block_id, uint64_t now_ms);
 int32_t       kont_radix_lookup(kont_radix_t *radix, uint64_t prefix_hash, uint64_t now_ms);
 int32_t       kont_radix_pin_ttl(kont_radix_t *radix, uint64_t prefix_hash, uint64_t now_ms, uint64_t ttl_ms);
+int32_t       kont_radix_release(kont_radix_t *radix, uint64_t prefix_hash);
 uint32_t      kont_radix_evict_lru(kont_radix_t *radix, uint64_t now_ms, uint32_t max_evict);
 uint32_t      kont_radix_live_entries(const kont_radix_t *radix);
 

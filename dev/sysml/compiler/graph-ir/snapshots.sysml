@@ -1,0 +1,40 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+//
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+package GraphIrSnapshots {
+    private import ScalarValues::*;
+
+    item def GraphSnapshot {
+        attribute scopeId : Integer;
+        attribute revision : Integer;
+        attribute ruleProgramId : Integer;
+    }
+    calc def SameSnapshot {
+        in a : GraphSnapshot;
+        in b : GraphSnapshot;
+        return : Boolean;
+        a.scopeId == b.scopeId and a.ruleProgramId == b.ruleProgramId and a.revision == b.revision
+    }
+
+    item def GraphChange {
+        item previousHead : GraphSnapshot;
+        item newHead : GraphSnapshot;
+        item changedKeys[0..*];
+        item changedRelations[0..*];
+    }
+    action def PublishPooSnapshot {
+        doc /* Successful publication by Compiler.graph-ir. POO installs the prepared immutable snapshot and its index at the expected head in one operation. Emit the change after publication. */
+        in item authoritativeBase : GraphSnapshot;
+        in item prepared : GraphChange;
+        out item published : GraphChange;
+        bind prepared = published;
+        assert constraint {
+            SameSnapshot(authoritativeBase, published.previousHead) and
+                published.previousHead.scopeId == published.newHead.scopeId and
+                published.previousHead.revision < published.newHead.revision
+        }
+    }
+
+    item sourceVersion : GraphSnapshot[0..*];
+}

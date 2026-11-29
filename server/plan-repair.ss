@@ -13,7 +13,7 @@
 ;;;   - `forbidden_tokens`: policy / safety substring bans (case-insensitive)
 
 (import :kontinuum-substrate/ffi
-        :kontinuum-serve/http-json)
+        "./http-json.ss")
 
 (export (struct-out plan-contract)
         parse-plan-contract

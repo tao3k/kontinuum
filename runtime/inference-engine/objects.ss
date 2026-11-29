@@ -8,6 +8,7 @@
 ;;;   - Agent Suspend/Resume Lifecycle driven by Gerbil-Ascent Incremental Scheduler
 
 (import :clan/poo/object
+        "../concurrency/objects.ss"
         "../continuation/objects.ss"
         "../recurrent-state/objects.ss"
         "../../compiler/ascent-scheduler/objects.ss")
@@ -61,33 +62,31 @@
          (specs (fork-effect-branches branches-eff))
          ;; 3. Invoke multi-shot continuation `k` on the owning thread to branch
          ;;    cleanly (respecting Gambit's dynamic-wind / unwind-protect discipline),
-         ;;    then dispatch each COW-forked branch to parallel SMP worker threads!
+         ;;    then dispatch each COW-forked branch via work-stealing `parallel-map-list`
+         ;;    (`:std/sync/nursery` `parallel-map`, zero bare `spawn`)!
          (branch-work
           (map (lambda (spec)
                  (let ((chosen (k spec))
                        (child-st (state-fork root-st)))
                    (cons chosen child-st)))
                specs))
-         (threads
-          (map
+         (results
+          (parallel-map-list
             (lambda (work)
-              (let ((chosen (car work))
-                    (child-st (cdr work)))
-                (spawn
-                  (lambda ()
-                    (let* ((label (car chosen))
-                           (gen-tokens (cdr chosen))
-                           (mid-st (list-fold (lambda (tok acc) (state-append-token acc tok))
-                                              child-st gen-tokens))
-                           (score (score-fn label (state-tokens mid-st))))
-                      (if (< score prune-threshold)
-                        ;; Early prune via backtrack + instant KV reclaim!
-                        (let ((freed (state-reclaim! mid-st)))
-                          (list 'pruned label score freed (length (state-block-ids mid-st)) '()))
-                        (list 'alive label score 0 (length (state-block-ids mid-st))
-                              (state-tokens mid-st) mid-st)))))))
+              (let* ((chosen (car work))
+                     (child-st (cdr work))
+                     (label (car chosen))
+                     (gen-tokens (cdr chosen))
+                     (mid-st (list-fold (lambda (tok acc) (state-append-token acc tok))
+                                        child-st gen-tokens))
+                     (score (score-fn label (state-tokens mid-st))))
+                (if (< score prune-threshold)
+                  ;; Early prune via backtrack + instant KV reclaim!
+                  (let ((freed (state-reclaim! mid-st)))
+                    (list 'pruned label score freed (length (state-block-ids mid-st)) '()))
+                  (list 'alive label score 0 (length (state-block-ids mid-st))
+                        (state-tokens mid-st) mid-st))))
             branch-work))
-         (results (map thread-join! threads))
          (pruned (filter (lambda (r) (eq? (car r) 'pruned)) results))
          (alive (filter (lambda (r) (eq? (car r) 'alive)) results))
          (sorted-alive (list-sort (lambda (a b) (> (caddr a) (caddr b))) alive))

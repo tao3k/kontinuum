@@ -4,10 +4,11 @@
 
 ;;; POO type contracts for Kontinuum's delimited continuation & composable
 ;;; inference control runtime (multi-prompt tags, continuation marks,
-;;; linear one-shot effect fences, MCTS tree search, and semantic rollback).
+;;; continuation barriers, lock-free 3-state one-shot guards, MCTS tree
+;;; search, and semantic rollback).
 
 (import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Function. Record String List Bool)
+        (only-in :clan/poo/type define-type Type. Function. Record String List Bool Or Exactly)
         (only-in :clan/poo/number Integer))
 (export (struct-out prompt-tag)
         (struct-out decode-effect)
@@ -19,6 +20,8 @@
         (struct-out mcts-search-report)
         (struct-out semantic-rollback-report)
         (struct-out nested-control-report)
+        ContinuationBackendSymbol
+        OneShotStateSymbol
         ProcedureValue
         PromptTagValue
         EffectValue
@@ -77,8 +80,9 @@
   transparent: #t
   final: #t)
 
+;;; 3-state lock-free SRFI-230 one-shot guard (0=LIVE, 1=CONSUMED, 2=MULTISHOT_COW).
 (defstruct oneshot-guard
-  ((consumed-box : :box)
+  ((consumed-box : :t)
    (k            : :procedure))
   id: tao3k/kontinuum#oneshot-guard
   transparent: #t
@@ -118,6 +122,15 @@
   id: tao3k/kontinuum#nested-control-report
   transparent: #t
   final: #t)
+
+(define-type ContinuationBackendSymbol
+  (Or (Exactly 'native-control)
+      (Exactly 'portable-control)))
+
+(define-type OneShotStateSymbol
+  (Or (Exactly 'live)
+      (Exactly 'consumed)
+      (Exactly 'multishot)))
 
 (define-type (ProcedureValue @ Type.)
   .element?: procedure?)
@@ -167,16 +180,20 @@
   .element?: nested-control-report?)
 
 (define-type ContinuationScopeType
-  (.cc (Record reset-thunk: [(.cc Function. inputs: [ProcedureValue] outputs: [EffectValue])]
+  (.cc (Record continuation-backend-symbol: [(.cc Function. inputs: [] outputs: [ContinuationBackendSymbol])]
+               reset-thunk: [(.cc Function. inputs: [ProcedureValue] outputs: [EffectValue])]
                shift-proc: [(.cc Function. inputs: [ProcedureValue] outputs: [EffectValue])]
                make-inference-prompt-tag: [(.cc Function. inputs: [SymbolValue] outputs: [PromptTagValue])]
                call-with-prompt-tag: [(.cc Function. inputs: [PromptTagValue ProcedureValue ProcedureValue] outputs: [EffectValue])]
                abort-to-prompt-tag: [(.cc Function. inputs: [PromptTagValue EffectValue] outputs: [EffectValue])]
                shift-to-prompt-tag: [(.cc Function. inputs: [PromptTagValue ProcedureValue] outputs: [EffectValue])]
+               call-with-effect-barrier: [(.cc Function. inputs: [ProcedureValue] outputs: [EffectValue])]
                with-inference-mark: [(.cc Function. inputs: [SymbolValue MarkValue ProcedureValue] outputs: [EffectValue])]
                current-inference-marks: [(.cc Function. inputs: [SymbolValue] outputs: [MarkList])]
                make-linear-oneshot: [(.cc Function. inputs: [ProcedureValue] outputs: [OneshotGuardValue])]
                invoke-linear-oneshot!: [(.cc Function. inputs: [OneshotGuardValue EffectValue] outputs: [EffectValue])]
+               promote-linear-oneshot!: [(.cc Function. inputs: [OneshotGuardValue] outputs: [Bool])]
+               linear-oneshot-state: [(.cc Function. inputs: [OneshotGuardValue] outputs: [OneShotStateSymbol])]
                linear-oneshot-consumed?: [(.cc Function. inputs: [OneshotGuardValue] outputs: [Bool])]
                emit-token!: [(.cc Function. inputs: [(List String)] outputs: [String])]
                fork-branches!: [(.cc Function. inputs: [BranchList] outputs: [EffectValue])]

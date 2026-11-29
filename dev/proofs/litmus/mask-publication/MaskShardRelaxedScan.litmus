@@ -1,0 +1,30 @@
+C MaskShardRelaxedScan
+
+{
+done = 0;
+a = 0;
+b = 0;
+}
+
+P0(atomic_int *done, atomic_int *a) {
+  atomic_store_explicit(a, 11, memory_order_relaxed);
+  int old = atomic_fetch_or_explicit(done, 1, memory_order_release);
+}
+
+P1(atomic_int *done, atomic_int *b) {
+  atomic_store_explicit(b, 22, memory_order_relaxed);
+  int old = atomic_fetch_or_explicit(done, 2, memory_order_release);
+}
+
+P2(atomic_int *done, atomic_int *a, atomic_int *b) {
+  int flags = atomic_load_explicit(done, memory_order_relaxed);
+  int x = 0;
+  int y = 0;
+  if (flags == 3) {
+    x = atomic_load_explicit(a, memory_order_relaxed);
+    y = atomic_load_explicit(b, memory_order_relaxed);
+  }
+}
+
+filter (2:flags=3)
+exists (2:x=0 \/ 2:y=0)

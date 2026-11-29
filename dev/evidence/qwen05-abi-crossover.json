@@ -1,0 +1,4077 @@
+{
+  "workload": {
+    "model": "Qwen/Qwen2.5-0.5B-Instruct",
+    "model_sha256": {
+      "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+      "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+      "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45"
+    },
+    "hardware": {
+      "host": "MacBook Pro",
+      "identifier": "Mac14,10",
+      "soc": "Apple M2 Pro",
+      "cpu_performance": 8,
+      "cpu_efficiency": 4,
+      "gpu_cores": 19,
+      "unified_GB": 32,
+      "os": "macOS 26.6.1 (25G76)",
+      "arch": "arm64",
+      "power_source_observed": "AC",
+      "bandwidth_spec_GBps": 200
+    },
+    "prompt_ids": "2048 repetitions of 2518",
+    "max_tokens": 24,
+    "sequence_limit": 4096,
+    "prefill_chunk": 2048,
+    "batch": 1,
+    "client_concurrency": 1,
+    "kv_page_tokens": 16,
+    "kv_arena_blocks": 256,
+    "greedy": true,
+    "stream": false,
+    "endpoint": "/v1/completions",
+    "weight_execution": "dense FP16, FP32 accumulation",
+    "shared_runtime_options": "-:p8,max-heap=2G,debug=q",
+    "cached_prompt_tokens": 0,
+    "timing": "monotonic client urlopen to full body, no Metal timing/trace, wired sampler or request backlog. Warmups excluded per process."
+  },
+  "crossover_file_sha256": {
+    "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+    "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c",
+    "control/libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+    "candidate/libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e"
+  },
+  "comparison_inputs_retained": false,
+  "abi": {
+    "previous_runtime_sha256": null,
+    "installed_path": "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.cache/tasks/family7-gambit-opt/gerbil-smp-inst-srfi/v0.19-dev-127-gad20029c3/lib/libgambit.dylib",
+    "startup_failure_before": "0xffffffff0e000050",
+    "rejected_install_sha256": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451",
+    "service_stamps": [
+      {
+        "version_kind_module_global_vm_processor": [
+          409008,
+          0,
+          232,
+          11656,
+          4640,
+          2832
+        ],
+        "modules": 200
+      }
+    ],
+    "recovered_stamps": [
+      {
+        "version_kind_module_global_vm_processor": [
+          409008,
+          0,
+          232,
+          11656,
+          4640,
+          2832
+        ],
+        "modules": 10
+      }
+    ],
+    "rejected_stamps": [
+      {
+        "version_kind_module_global_vm_processor": [
+          409008,
+          0,
+          232,
+          12480,
+          5352,
+          3112
+        ],
+        "modules": 10
+      }
+    ],
+    "source_revision": "3e54e5d46fcfe5dffdc23c714d10cfbe8464dc8e",
+    "generator_revision": "1284cdeb09f335355b6073f859fd194949a8e4bf",
+    "generator_sha256": "fe68b06d2a776e4748e85e46209a8d8e599f712fb58899fc7ced1123622985b3",
+    "compiler_version": "gcc-16 (Homebrew GCC 16.2.0) 16.2.0",
+    "configure": "'--prefix=/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/abi-crossover/abi-runtime --enable-march= --enable-shared --enable-targets= --enable-single-host --enable-default-runtime-options=tE8,f8,-8 --enable-c-opt=-O1 --enable-c-opt-rts=yes --enable-gcc-opts --enable-inline-jumps --enable-dynamic-clib --enable-trust-c-tco --enable-single-host=0 --enable-smp --enable-multiple-vms --enable-multiple-threaded-vms CC=/opt/homebrew/bin/gcc-16 '\\''CFLAGS=-pipe -foptimize-sibling-calls'\\'' CXX=/opt/homebrew/bin/g++-16 PKG_CONFIG_PATH=/opt/homebrew/opt/openssl@3/lib/pkgconfig:/opt/homebrew/opt/sqlite/lib/pkgconfig:/opt/homebrew/opt/zlib/lib/pkgconfig'",
+    "regenerated_modules": [
+      "_kernel",
+      "_system",
+      "_num",
+      "_std",
+      "_eval",
+      "_module",
+      "_io",
+      "_nonstd",
+      "_thread",
+      "_repl"
+    ],
+    "build": "git archive of source revision, configure, make -C include stamp. Use the fork generator as gsc-boot and regenerate the ten runtime modules plus the flat link file. Generator options p1,min-heap=512M,max-heap=2G, normal library make target libgambit.dylib. No runtime ABI or application binary patch.",
+    "restart_checks": [
+      {
+        "arm": "control",
+        "restart": 0,
+        "health": {
+          "batch_invariant_0ulp": true,
+          "max_batch": 1,
+          "http_stack": "gerbil-std-net-http-server",
+          "engine": "kontinuum",
+          "model": "Qwen/Qwen2.5-0.5B-Instruct",
+          "device": "Apple M2 Pro",
+          "backend": "metal",
+          "status": "ok",
+          "zero_copy_cow": true,
+          "max_seq_len": 4096,
+          "continuous_batching": true
+        },
+        "loaded": [],
+        "usage": {
+          "prompt_tokens": 2048,
+          "completion_tokens": 24,
+          "total_tokens": 2072
+        },
+        "text": " code\n   ** 100\\% of a fraction of the total amount. The problem states that the original"
+      },
+      {
+        "arm": "candidate",
+        "restart": 0,
+        "health": {
+          "continuous_batching": true,
+          "backend": "metal",
+          "status": "ok",
+          "zero_copy_cow": true,
+          "max_seq_len": 4096,
+          "batch_invariant_0ulp": true,
+          "device": "Apple M2 Pro",
+          "max_batch": 1,
+          "http_stack": "gerbil-std-net-http-server",
+          "model": "Qwen/Qwen2.5-0.5B-Instruct",
+          "engine": "kontinuum"
+        },
+        "loaded": [],
+        "usage": {
+          "prompt_tokens": 2048,
+          "completion_tokens": 24,
+          "total_tokens": 2072
+        },
+        "text": " code\n   ** 100\\% of a fraction of the total amount. The problem states that the original"
+      },
+      {
+        "arm": "control",
+        "restart": 1,
+        "health": {
+          "max_batch": 1,
+          "http_stack": "gerbil-std-net-http-server",
+          "model": "Qwen/Qwen2.5-0.5B-Instruct",
+          "engine": "kontinuum",
+          "device": "Apple M2 Pro",
+          "backend": "metal",
+          "status": "ok",
+          "zero_copy_cow": true,
+          "max_seq_len": 4096,
+          "continuous_batching": true,
+          "batch_invariant_0ulp": true
+        },
+        "loaded": [
+          "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/qwen-matrix/bundles/2048-24-2c9f5924e697/control/libkontinuum_substrate.dylib",
+          "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/qwen-matrix/bundles/2048-24-2c9f5924e697/libgambit.dylib"
+        ],
+        "usage": {
+          "completion_tokens": 24,
+          "total_tokens": 2072,
+          "prompt_tokens": 2048
+        },
+        "text": " code\n   ** 100\\% of a fraction of the total amount. The problem states that the original"
+      },
+      {
+        "arm": "candidate",
+        "restart": 1,
+        "health": {
+          "device": "Apple M2 Pro",
+          "batch_invariant_0ulp": true,
+          "model": "Qwen/Qwen2.5-0.5B-Instruct",
+          "engine": "kontinuum",
+          "max_batch": 1,
+          "http_stack": "gerbil-std-net-http-server",
+          "continuous_batching": true,
+          "zero_copy_cow": true,
+          "max_seq_len": 4096,
+          "backend": "metal",
+          "status": "ok"
+        },
+        "loaded": [
+          "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/qwen-matrix/bundles/2048-24-2c9f5924e697/candidate/libkontinuum_substrate.dylib",
+          "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/qwen-matrix/bundles/2048-24-2c9f5924e697/libgambit.dylib"
+        ],
+        "usage": {
+          "prompt_tokens": 2048,
+          "total_tokens": 2072,
+          "completion_tokens": 24
+        },
+        "text": " code\n   ** 100\\% of a fraction of the total amount. The problem states that the original"
+      }
+    ]
+  },
+  "precision": {
+    "reference": {
+      "sha256": "779ec921fc5e22fa5d20863231bc87b6b1a5301f3c71a30b5906b0f4603c03fb",
+      "logits_sha256": "09f90d3f300fd4cb0fdf7a37bb146878e0f397a3a9f55d92344de3c8fca7ffdf",
+      "words": 3646464,
+      "unequal_words": 0,
+      "max_ulp": 0,
+      "token_ids": [
+        2038,
+        198,
+        256,
+        3070,
+        220,
+        16,
+        15,
+        15,
+        59,
+        4,
+        315,
+        264,
+        19419,
+        315,
+        279,
+        2790,
+        3311,
+        13,
+        576,
+        3491,
+        5302,
+        429,
+        279,
+        4024
+      ]
+    },
+    "control": {
+      "sha256": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+      "logits_sha256": "09f90d3f300fd4cb0fdf7a37bb146878e0f397a3a9f55d92344de3c8fca7ffdf",
+      "words": 3646464,
+      "unequal_words": 0,
+      "max_ulp": 0,
+      "token_ids": [
+        2038,
+        198,
+        256,
+        3070,
+        220,
+        16,
+        15,
+        15,
+        59,
+        4,
+        315,
+        264,
+        19419,
+        315,
+        279,
+        2790,
+        3311,
+        13,
+        576,
+        3491,
+        5302,
+        429,
+        279,
+        4024
+      ],
+      "release_probe_exports": [],
+      "reader": "external read-only Metal shared-buffer getter, loaded only in the numerical process"
+    },
+    "candidate": {
+      "sha256": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+      "logits_sha256": "09f90d3f300fd4cb0fdf7a37bb146878e0f397a3a9f55d92344de3c8fca7ffdf",
+      "words": 3646464,
+      "unequal_words": 0,
+      "max_ulp": 0,
+      "token_ids": [
+        2038,
+        198,
+        256,
+        3070,
+        220,
+        16,
+        15,
+        15,
+        59,
+        4,
+        315,
+        264,
+        19419,
+        315,
+        279,
+        2790,
+        3311,
+        13,
+        576,
+        3491,
+        5302,
+        429,
+        279,
+        4024
+      ],
+      "release_probe_exports": [],
+      "reader": "external read-only Metal shared-buffer getter, loaded only in the numerical process"
+    }
+  },
+  "generated_token_ids": [
+    2038,
+    198,
+    256,
+    3070,
+    220,
+    16,
+    15,
+    15,
+    59,
+    4,
+    315,
+    264,
+    19419,
+    315,
+    279,
+    2790,
+    3311,
+    13,
+    576,
+    3491,
+    5302,
+    429,
+    279,
+    4024
+  ],
+  "historical_decomposition": {
+    "solo_control_s": 2.363378146,
+    "solo_candidate_s": 2.1645396875,
+    "solo_delta_ms": 198.83845850000003,
+    "adjacent_control_s": 2.3345567295,
+    "adjacent_candidate_s": 2.2923302505,
+    "adjacent_difference_of_medians_ms": 42.22647899999998,
+    "adjacent_median_paired_ms": 43.66952049999995,
+    "between_experiments_control_shift_ms": -28.82141650000003,
+    "between_experiments_candidate_shift_ms": 127.79056300000002,
+    "adjacent_estimator_difference_ms": 1.4430414999999641
+  },
+  "summary": {
+    "solo": {
+      "per_arm_n": 20,
+      "control_median_s": 2.2069710005000003,
+      "candidate_median_s": 2.146917167,
+      "difference_of_medians_ms": 60.053833500000486,
+      "median_ordinal_pair_saving_ms": 37.936103999999915,
+      "positive_pairs": 13,
+      "pair_range_ms": [
+        -160.4954160000003,
+        348.8824579999998
+      ],
+      "median_absolute_pair_difference_ms": 87.7394385000001,
+      "control_range_s": [
+        2.106958208,
+        2.498595667
+      ],
+      "candidate_range_s": [
+        2.062135,
+        2.347059583
+      ],
+      "pairs_by_first_role_ms": {
+        "control": {
+          "n": 10,
+          "median": 114.73466699999979
+        },
+        "candidate": {
+          "n": 10,
+          "median": -23.869708500000144
+        }
+      },
+      "per_block": [
+        {
+          "round": 1,
+          "control_s": 2.203080209,
+          "candidate_s": 2.094820458,
+          "ordinal_saving_ms": 121.20958299999972
+        },
+        {
+          "round": 2,
+          "control_s": 2.157937709,
+          "candidate_s": 2.268722125,
+          "ordinal_saving_ms": -67.21912600000036
+        },
+        {
+          "round": 3,
+          "control_s": 2.155988292,
+          "candidate_s": 2.125527708,
+          "ordinal_saving_ms": 30.46058400000007
+        },
+        {
+          "round": 4,
+          "control_s": 2.292808625,
+          "candidate_s": 2.175493125,
+          "ordinal_saving_ms": 64.63937500000006
+        }
+      ]
+    },
+    "blocked": {
+      "per_arm_n": 20,
+      "control_median_s": 2.2810907295,
+      "candidate_median_s": 2.2132488959999996,
+      "difference_of_medians_ms": 67.84183350000018,
+      "median_ordinal_pair_saving_ms": 78.58622949999994,
+      "positive_pairs": 14,
+      "pair_range_ms": [
+        -294.5781249999997,
+        597.6652499999999
+      ],
+      "median_absolute_pair_difference_ms": 106.5190625000001,
+      "control_range_s": [
+        2.1059475,
+        2.9901635
+      ],
+      "candidate_range_s": [
+        2.0996735,
+        2.483586875
+      ],
+      "pairs_by_first_role_ms": {
+        "control": {
+          "n": 10,
+          "median": 124.82935499999991
+        },
+        "candidate": {
+          "n": 10,
+          "median": -7.379104499999789
+        }
+      },
+      "per_block": [
+        {
+          "round": 1,
+          "control_s": 2.304661709,
+          "candidate_s": 2.199984041,
+          "ordinal_saving_ms": 71.88766599999985
+        },
+        {
+          "round": 2,
+          "control_s": 2.164698125,
+          "candidate_s": 2.210884792,
+          "ordinal_saving_ms": -73.94774999999987
+        },
+        {
+          "round": 3,
+          "control_s": 2.237367417,
+          "candidate_s": 2.160233208,
+          "ordinal_saving_ms": 80.03824999999986
+        },
+        {
+          "round": 4,
+          "control_s": 2.57668275,
+          "candidate_s": 2.386327083,
+          "ordinal_saving_ms": 199.1342079999998
+        }
+      ]
+    },
+    "adjacent": {
+      "per_arm_n": 20,
+      "control_median_s": 2.2527609585,
+      "candidate_median_s": 2.1933856245,
+      "difference_of_medians_ms": 59.37533400000028,
+      "median_ordinal_pair_saving_ms": 61.03960450000012,
+      "positive_pairs": 13,
+      "pair_range_ms": [
+        -161.14191600000004,
+        313.83508399999994
+      ],
+      "median_absolute_pair_difference_ms": 77.97791599999982,
+      "control_range_s": [
+        2.082565125,
+        2.707672125
+      ],
+      "candidate_range_s": [
+        2.1008005,
+        2.69411525
+      ],
+      "pairs_by_first_role_ms": {
+        "control": {
+          "n": 10,
+          "median": 23.8768745000002
+        },
+        "candidate": {
+          "n": 10,
+          "median": 102.84404200000009
+        }
+      },
+      "per_block": [
+        {
+          "round": 1,
+          "control_s": 2.168773667,
+          "candidate_s": 2.121489458,
+          "ordinal_saving_ms": -5.693665999999986
+        },
+        {
+          "round": 2,
+          "control_s": 2.170653834,
+          "candidate_s": 2.129925208,
+          "ordinal_saving_ms": 66.85975099999996
+        },
+        {
+          "round": 3,
+          "control_s": 2.290998459,
+          "candidate_s": 2.329427208,
+          "ordinal_saving_ms": 102.49737600000009
+        },
+        {
+          "round": 4,
+          "control_s": 2.424794125,
+          "candidate_s": 2.252366542,
+          "ordinal_saving_ms": 172.42758300000017
+        }
+      ]
+    },
+    "sham": {
+      "per_arm_n": 20,
+      "control_median_s": 2.283935229,
+      "candidate_median_s": 2.2610580215000002,
+      "difference_of_medians_ms": 22.877207499999663,
+      "median_ordinal_pair_saving_ms": -15.656792000000141,
+      "positive_pairs": 7,
+      "pair_range_ms": [
+        -178.88854199999972,
+        191.5900829999999
+      ],
+      "median_absolute_pair_difference_ms": 61.33989600000023,
+      "control_range_s": [
+        2.152436334,
+        2.438076625
+      ],
+      "candidate_range_s": [
+        2.174051167,
+        2.544274708
+      ],
+      "pairs_by_first_role_ms": {
+        "control": {
+          "n": 10,
+          "median": -41.48264600000018
+        },
+        "candidate": {
+          "n": 10,
+          "median": 5.536250500000062
+        }
+      },
+      "per_block": [
+        {
+          "round": 1,
+          "control_s": 2.22194775,
+          "candidate_s": 2.201217958,
+          "ordinal_saving_ms": 20.729792000000025
+        },
+        {
+          "round": 2,
+          "control_s": 2.350507709,
+          "candidate_s": 2.376443542,
+          "ordinal_saving_ms": -31.529125000000047
+        },
+        {
+          "round": 3,
+          "control_s": 2.239278,
+          "candidate_s": 2.245614417,
+          "ordinal_saving_ms": -21.201667000000146
+        },
+        {
+          "round": 4,
+          "control_s": 2.28365825,
+          "candidate_s": 2.288523292,
+          "ordinal_saving_ms": -0.4845829999999829
+        }
+      ]
+    },
+    "solo-sham": {
+      "per_arm_n": 20,
+      "control_median_s": 2.3724781249999998,
+      "candidate_median_s": 2.313237896,
+      "difference_of_medians_ms": 59.240228999999815,
+      "median_ordinal_pair_saving_ms": 26.807874999999814,
+      "positive_pairs": 10,
+      "pair_range_ms": [
+        -345.52483299999983,
+        340.00062500000007
+      ],
+      "median_absolute_pair_difference_ms": 140.95435450000005,
+      "control_range_s": [
+        2.191754334,
+        2.661543625
+      ],
+      "candidate_range_s": [
+        2.140241417,
+        2.761914583
+      ],
+      "pairs_by_first_role_ms": {
+        "control": {
+          "n": 10,
+          "median": -7.350395500000271
+        },
+        "candidate": {
+          "n": 10,
+          "median": 78.92600000000004
+        }
+      },
+      "per_block": [
+        {
+          "round": 1,
+          "control_s": 2.35791,
+          "candidate_s": 2.274603291,
+          "ordinal_saving_ms": 60.912541999999625
+        },
+        {
+          "round": 2,
+          "control_s": 2.239705541,
+          "candidate_s": 2.282087,
+          "ordinal_saving_ms": -75.33420800000013
+        },
+        {
+          "round": 3,
+          "control_s": 2.470081584,
+          "candidate_s": 2.243167875,
+          "ordinal_saving_ms": 186.3308749999999
+        },
+        {
+          "round": 4,
+          "control_s": 2.41638975,
+          "candidate_s": 2.527312125,
+          "ordinal_saving_ms": -116.45462599999989
+        }
+      ]
+    }
+  },
+  "blocks": [
+    {
+      "round": 0,
+      "mode": "solo",
+      "order": [
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 1.756459792,
+          "start_unix_ns": 1795878727960649000,
+          "end_unix_ns": 1795878729717205000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.183344583,
+          "start_unix_ns": 1795878729717334000,
+          "end_unix_ns": 1795878731900828000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.311156709,
+          "start_unix_ns": 1795878731901134000,
+          "end_unix_ns": 1795878734212411000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.325187458,
+          "start_unix_ns": 1795878734212524000,
+          "end_unix_ns": 1795878736537843000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.203080209,
+          "start_unix_ns": 1795878736538220000,
+          "end_unix_ns": 1795878738741425000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.164647375,
+          "start_unix_ns": 1795878738742052000,
+          "end_unix_ns": 1795878740906825000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 2.345469166,
+          "start_unix_ns": 1795878744850906000,
+          "end_unix_ns": 1795878747196491000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.062135,
+          "start_unix_ns": 1795878747196596000,
+          "end_unix_ns": 1795878749258831000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.144121125,
+          "start_unix_ns": 1795878749258938000,
+          "end_unix_ns": 1795878751403181000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.094433084,
+          "start_unix_ns": 1795878751403652000,
+          "end_unix_ns": 1795878753498207000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.094820458,
+          "start_unix_ns": 1795878753498514000,
+          "end_unix_ns": 1795878755593536000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.127194208,
+          "start_unix_ns": 1795878755593664000,
+          "end_unix_ns": 1795878757720952000
+        }
+      ],
+      "host_load_before": [
+        17.521484375,
+        21.2080078125,
+        25.1962890625
+      ],
+      "host_load_after": [
+        26.08544921875,
+        22.8876953125,
+        25.66357421875
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "87f8359d215192690dd9bfb8b588d08fef88913fda7044cbd0ab474ca2a30377",
+          "server_log_sha256": "9f56f63904755695cbe2783cec8e2be57b0afb0b4eb0de4f07f25b0fc5325ba1",
+          "idle_rss_kb": 1102672
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "d637e64b7f7ed5b86b31b6b5a1edf18029a970ef463d41150817ae01676488b9",
+          "server_log_sha256": "6eabb2d9bc1c63af28ebc18c1771ab9ee05b3a6defa3f7871d9fd2d148c1288e",
+          "idle_rss_kb": 1102128
+        }
+      },
+      "order_sha256": "96e554809520eafa3ba64514bc7d3130f4acf231956708495f77cb4d9ad0c2c0"
+    },
+    {
+      "round": 0,
+      "mode": "blocked",
+      "order": [
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.1206295,
+          "start_unix_ns": 1795878763614450000,
+          "end_unix_ns": 1795878765735207000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.316248208,
+          "start_unix_ns": 1795878765735499000,
+          "end_unix_ns": 1795878768051851000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.304661709,
+          "start_unix_ns": 1795878768052104000,
+          "end_unix_ns": 1795878770356962000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.3166835,
+          "start_unix_ns": 1795878770358338000,
+          "end_unix_ns": 1795878772675131000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.210604917,
+          "start_unix_ns": 1795878772675318000,
+          "end_unix_ns": 1795878774886077000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.25751975,
+          "start_unix_ns": 1795878774886363000,
+          "end_unix_ns": 1795878777144023000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 2.323154958,
+          "start_unix_ns": 1795878777144054000,
+          "end_unix_ns": 1795878779467362000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.199984041,
+          "start_unix_ns": 1795878779467806000,
+          "end_unix_ns": 1795878781667935000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.178401875,
+          "start_unix_ns": 1795878781668134000,
+          "end_unix_ns": 1795878783846664000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.244795834,
+          "start_unix_ns": 1795878783846853000,
+          "end_unix_ns": 1795878786091770000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.147576042,
+          "start_unix_ns": 1795878786092339000,
+          "end_unix_ns": 1795878788240047000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.339166,
+          "start_unix_ns": 1795878788240163000,
+          "end_unix_ns": 1795878790579663000
+        }
+      ],
+      "host_load_before": [
+        26.08544921875,
+        22.8876953125,
+        25.66357421875
+      ],
+      "host_load_after": [
+        31.337890625,
+        24.4697265625,
+        26.12158203125
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "69cf2557e38604dc5d86c135a6e54ad68627915cec3da3f9b2c38b0133a0815b",
+          "server_log_sha256": "2ec8e716aa4eab04623922804e16113b3f9c22ebcc388d2e9032cdb56328544f",
+          "idle_rss_kb": 1101760
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "f478bb7cc8e1eb823b1db82581211879adb38c0d43d5c299067b6dc1765abc60",
+          "server_log_sha256": "dc6bb79715f8793f0769ae02d3288ba69db0d3163953614b4ab85ed6eaffde48",
+          "idle_rss_kb": 1101904
+        }
+      },
+      "order_sha256": "9bdafd946ada5c6c5e7a0cf326bc1bf47ac590400df25c3649ae147286e38677"
+    },
+    {
+      "round": 0,
+      "mode": "sham",
+      "order": [
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 1.958167959,
+          "start_unix_ns": 1795878795934450000,
+          "end_unix_ns": 1795878797892805000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.199017791,
+          "start_unix_ns": 1795878797893266000,
+          "end_unix_ns": 1795878800092436000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.201217958,
+          "start_unix_ns": 1795878800092548000,
+          "end_unix_ns": 1795878802295081000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.22194775,
+          "start_unix_ns": 1795878802295195000,
+          "end_unix_ns": 1795878804517362000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.264194916,
+          "start_unix_ns": 1795878804517509000,
+          "end_unix_ns": 1795878806781838000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.181484875,
+          "start_unix_ns": 1795878806782209000,
+          "end_unix_ns": 1795878808963843000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.258556584,
+          "start_unix_ns": 1795878808963978000,
+          "end_unix_ns": 1795878811222667000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.287859292,
+          "start_unix_ns": 1795878811222802000,
+          "end_unix_ns": 1795878813510871000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.152436334,
+          "start_unix_ns": 1795878813511224000,
+          "end_unix_ns": 1795878815663827000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.263559459,
+          "start_unix_ns": 1795878815663898000,
+          "end_unix_ns": 1795878817927588000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.174051167,
+          "start_unix_ns": 1795878817927708000,
+          "end_unix_ns": 1795878820101943000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.16393925,
+          "start_unix_ns": 1795878820102310000,
+          "end_unix_ns": 1795878822266382000
+        }
+      ],
+      "host_load_before": [
+        31.337890625,
+        24.4697265625,
+        26.12158203125
+      ],
+      "host_load_after": [
+        31.2275390625,
+        25.12060546875,
+        26.2998046875
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "09c1975eade2b5a662f6da8d3ad987b331e7f218b70cadf6decc1db0000d7ace",
+          "server_log_sha256": "2b31c0700a6d90debb429076a63b338e9a52243ea29485c85a7f6cb94e442a14",
+          "idle_rss_kb": 1101920
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "daed451c8acab51ce96c95d6b738d62f4000a699c0c2bf85511969123ef42e31",
+          "server_log_sha256": "62e9bc0ad239a4f615169c805ac3752fabd110f05e17ebc1813b6157c282da61",
+          "idle_rss_kb": 1101888
+        }
+      },
+      "order_sha256": "e9df11c6b7849346eaa646c242f07be4e227643f138596958725e063d5b73e34"
+    },
+    {
+      "round": 0,
+      "mode": "adjacent",
+      "order": [
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 1.769055417,
+          "start_unix_ns": 1795878828310524000,
+          "end_unix_ns": 1795878830079682000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 2.183356875,
+          "start_unix_ns": 1795878830079820000,
+          "end_unix_ns": 1795878832263289000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.121489458,
+          "start_unix_ns": 1795878832263399000,
+          "end_unix_ns": 1795878834384980000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.259287167,
+          "start_unix_ns": 1795878834385067000,
+          "end_unix_ns": 1795878836644454000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.151711166,
+          "start_unix_ns": 1795878836646819000,
+          "end_unix_ns": 1795878838798697000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.117514292,
+          "start_unix_ns": 1795878838799055000,
+          "end_unix_ns": 1795878840916721000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.210131166,
+          "start_unix_ns": 1795878840916831000,
+          "end_unix_ns": 1795878843127452000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.168773667,
+          "start_unix_ns": 1795878843128474000,
+          "end_unix_ns": 1795878845297346000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.082565125,
+          "start_unix_ns": 1795878845297463000,
+          "end_unix_ns": 1795878847380120000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.116162458,
+          "start_unix_ns": 1795878847380189000,
+          "end_unix_ns": 1795878849496542000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.41008775,
+          "start_unix_ns": 1795878849496842000,
+          "end_unix_ns": 1795878851907050000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.404394084,
+          "start_unix_ns": 1795878851907185000,
+          "end_unix_ns": 1795878854311688000
+        }
+      ],
+      "host_load_before": [
+        31.2275390625,
+        25.12060546875,
+        26.2998046875
+      ],
+      "host_load_after": [
+        28.54736328125,
+        24.98193359375,
+        26.19287109375
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "a6b9838b5ca7819b7ecce67a71318dd10c3f3b018859db6d57682a84a7b4ff6e",
+          "server_log_sha256": "042178c18bbcbb9c1581b2bf9f27845eb16d7ea4fc47874dd0d1f5f7102fed74",
+          "idle_rss_kb": 1102512
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "d8805f7b1b9f89f50ffe52db1acb6e128df1ce1893cd49183414546980016763",
+          "server_log_sha256": "de6166c687caed557526dc40b8490f910f1a1fc7ad6501bc18d156815b2152e9",
+          "idle_rss_kb": 1101936
+        }
+      },
+      "order_sha256": "2208391f563201281d89e8f16115453ec7bba87233d10d8d2e524185784ad3a9"
+    },
+    {
+      "round": 1,
+      "mode": "blocked",
+      "order": [
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 2.120363166,
+          "start_unix_ns": 1795878860827922000,
+          "end_unix_ns": 1795878862948464000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.483586875,
+          "start_unix_ns": 1795878862949552000,
+          "end_unix_ns": 1795878865433399000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.215613,
+          "start_unix_ns": 1795878865433896000,
+          "end_unix_ns": 1795878867649666000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.191916042,
+          "start_unix_ns": 1795878867649775000,
+          "end_unix_ns": 1795878869841814000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.210884792,
+          "start_unix_ns": 1795878869842032000,
+          "end_unix_ns": 1795878872053070000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.17989525,
+          "start_unix_ns": 1795878872053205000,
+          "end_unix_ns": 1795878874233222000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.388324042,
+          "start_unix_ns": 1795878874233578000,
+          "end_unix_ns": 1795878876622063000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.18900875,
+          "start_unix_ns": 1795878876622418000,
+          "end_unix_ns": 1795878878811535000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.118839042,
+          "start_unix_ns": 1795878878813701000,
+          "end_unix_ns": 1795878880932703000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.2233445,
+          "start_unix_ns": 1795878880932805000,
+          "end_unix_ns": 1795878883156246000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.164698125,
+          "start_unix_ns": 1795878883156350000,
+          "end_unix_ns": 1795878885321146000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.1059475,
+          "start_unix_ns": 1795878885321412000,
+          "end_unix_ns": 1795878887427497000
+        }
+      ],
+      "host_load_before": [
+        28.54736328125,
+        24.98193359375,
+        26.19287109375
+      ],
+      "host_load_after": [
+        29.0322265625,
+        25.52099609375,
+        26.349609375
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "8de8243cd4f8cae56ec5438b4afe661028de6b6142d582b11c52d9b03d564d44",
+          "server_log_sha256": "9148ed9a7a5ef5d962db8fde36c91c5186ba3ecafa90143574236f7590ee1a4b",
+          "idle_rss_kb": 1101760
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "0aa73e6939b7cc8130bb900e59cb240afa124c255d7cbdc5bdbe356dad231aa6",
+          "server_log_sha256": "6efc70d6eda18c95d043a0190d6e2f776a656b882937ec208650f6489f155d9f",
+          "idle_rss_kb": 1102400
+        }
+      },
+      "order_sha256": "73b4ba769a828d47d1e7ebbf761428984f73a8609f45a824f22f3e11abc0ee5e"
+    },
+    {
+      "round": 1,
+      "mode": "adjacent",
+      "order": [
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 1.80141475,
+          "start_unix_ns": 1795878892302924000,
+          "end_unix_ns": 1795878894104424000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.120057916,
+          "start_unix_ns": 1795878894104510000,
+          "end_unix_ns": 1795878896224701000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.1158885,
+          "start_unix_ns": 1795878896225086000,
+          "end_unix_ns": 1795878898341169000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.129925208,
+          "start_unix_ns": 1795878898341269000,
+          "end_unix_ns": 1795878900471424000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.143012958,
+          "start_unix_ns": 1795878900471612000,
+          "end_unix_ns": 1795878902614751000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.210903333,
+          "start_unix_ns": 1795878902614831000,
+          "end_unix_ns": 1795878904825957000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.193285875,
+          "start_unix_ns": 1795878904826126000,
+          "end_unix_ns": 1795878907019589000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.105814083,
+          "start_unix_ns": 1795878907020046000,
+          "end_unix_ns": 1795878909125979000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.103794083,
+          "start_unix_ns": 1795878909126079000,
+          "end_unix_ns": 1795878911229964000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.170653834,
+          "start_unix_ns": 1795878911230041000,
+          "end_unix_ns": 1795878913400856000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.125506792,
+          "start_unix_ns": 1795878913400987000,
+          "end_unix_ns": 1795878915526609000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.198270166,
+          "start_unix_ns": 1795878915526777000,
+          "end_unix_ns": 1795878917725226000
+        }
+      ],
+      "host_load_before": [
+        29.0322265625,
+        25.52099609375,
+        26.349609375
+      ],
+      "host_load_after": [
+        27.529296875,
+        25.5380859375,
+        26.32861328125
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "43ab2f4362ca172179e9e4d69aad98b2dc64e08438ccde4da31f0bcddbb03e27",
+          "server_log_sha256": "ee7a0f2e4c8b81e37ec3a5ec33ca321cd43aa91d21e253f2370502f4e1b90880",
+          "idle_rss_kb": 1101760
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "18a7340ae4d57e8732bff55d82f9e9357dd2113a0ecd707ff9f19559b0b0dc73",
+          "server_log_sha256": "47d3dae4711924ebc10023e28e874581332e1e43444924b2d88fb60a752771c8",
+          "idle_rss_kb": 1101952
+        }
+      },
+      "order_sha256": "98503bdeb838533870de12d78a536ef092873a2ae812aa156c9f0e607fd0ca8a"
+    },
+    {
+      "round": 1,
+      "mode": "solo",
+      "order": [
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 2.157695208,
+          "start_unix_ns": 1795878920760052000,
+          "end_unix_ns": 1795878922917866000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.284374083,
+          "start_unix_ns": 1795878922918101000,
+          "end_unix_ns": 1795878925202614000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.32787425,
+          "start_unix_ns": 1795878925202738000,
+          "end_unix_ns": 1795878927530717000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.206976334,
+          "start_unix_ns": 1795878927530838000,
+          "end_unix_ns": 1795878929737938000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.1282005,
+          "start_unix_ns": 1795878929738158000,
+          "end_unix_ns": 1795878931866475000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.268722125,
+          "start_unix_ns": 1795878931866627000,
+          "end_unix_ns": 1795878934137458000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.150694459,
+          "start_unix_ns": 1795878937249992000,
+          "end_unix_ns": 1795878939400800000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.240814042,
+          "start_unix_ns": 1795878939400987000,
+          "end_unix_ns": 1795878941641966000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.210861792,
+          "start_unix_ns": 1795878941642359000,
+          "end_unix_ns": 1795878943853338000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.139757208,
+          "start_unix_ns": 1795878943853454000,
+          "end_unix_ns": 1795878945993306000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.157937709,
+          "start_unix_ns": 1795878945993419000,
+          "end_unix_ns": 1795878948151452000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.136704333,
+          "start_unix_ns": 1795878948151659000,
+          "end_unix_ns": 1795878950288488000
+        }
+      ],
+      "host_load_before": [
+        27.529296875,
+        25.5380859375,
+        26.32861328125
+      ],
+      "host_load_after": [
+        32.15087890625,
+        27.01708984375,
+        26.84033203125
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "20416ffb854bbdc03df88816cdec43886ae7f1f9d3992ed9458ebb4ad3f82ba9",
+          "server_log_sha256": "e3a61c34e594a93cc0a94ca2113017e678105ea389cf83a4fb25009545023aa6",
+          "idle_rss_kb": 1101680
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "2f6839011ca3de4b55723a909ef53e30e88d2f70feeb0fff3d47e698dd32b35c",
+          "server_log_sha256": "48d00ed71ed4be5a66d93849a21ba01658c3a33a63cce8bf21c21893a5b7f037",
+          "idle_rss_kb": 1101984
+        }
+      },
+      "order_sha256": "26e960aa55c481a2a6b6aa2287c2a755f6c2a5b6733de1d086e4d49005412637"
+    },
+    {
+      "round": 1,
+      "mode": "sham",
+      "order": [
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.262909,
+          "start_unix_ns": 1795878955080914000,
+          "end_unix_ns": 1795878957343980000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.252012208,
+          "start_unix_ns": 1795878957344231000,
+          "end_unix_ns": 1795878959596431000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.29787,
+          "start_unix_ns": 1795878959596646000,
+          "end_unix_ns": 1795878961894717000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.476758542,
+          "start_unix_ns": 1795878961895595000,
+          "end_unix_ns": 1795878964372602000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.357926417,
+          "start_unix_ns": 1795878964372726000,
+          "end_unix_ns": 1795878966730749000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.326397292,
+          "start_unix_ns": 1795878966730806000,
+          "end_unix_ns": 1795878969057316000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.350507709,
+          "start_unix_ns": 1795878969057426000,
+          "end_unix_ns": 1795878971408030000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.376443542,
+          "start_unix_ns": 1795878971408128000,
+          "end_unix_ns": 1795878973784765000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.544274708,
+          "start_unix_ns": 1795878973785025000,
+          "end_unix_ns": 1795878976329462000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.438076625,
+          "start_unix_ns": 1795878976329967000,
+          "end_unix_ns": 1795878978768195000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.40415325,
+          "start_unix_ns": 1795878978768352000,
+          "end_unix_ns": 1795878981172623000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.295993083,
+          "start_unix_ns": 1795878981172661000,
+          "end_unix_ns": 1795878983469015000
+        }
+      ],
+      "host_load_before": [
+        32.15087890625,
+        27.01708984375,
+        26.84033203125
+      ],
+      "host_load_after": [
+        31.8427734375,
+        27.36572265625,
+        26.96728515625
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "010b9fcf3e5fdcc494aea5c0abf81119c2ef7585438cc67effd53a3dbb5727b7",
+          "server_log_sha256": "54a7ce6e03354e62ec98ca756732e4c5e7a5f9254586dcc8f4f41ab5e4d8cc75",
+          "idle_rss_kb": 1101776
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "bde04f2c7a854138cb269df0e9fc8f87b5a60ba5bad2ccbf87fb43445bf414ce",
+          "server_log_sha256": "bbc0e4228090bcafc6cfeb17ab49e773110b8b7846b6bf29043d3c339f582ac7",
+          "idle_rss_kb": 1101408
+        }
+      },
+      "order_sha256": "fc7c719acdca37ec7164e99431b276ec6e03212d2d5d0d9affa4dbc728a01cba"
+    },
+    {
+      "round": 2,
+      "mode": "adjacent",
+      "order": [
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 2.243097333,
+          "start_unix_ns": 1795878989093690000,
+          "end_unix_ns": 1795878991336994000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.636351,
+          "start_unix_ns": 1795878991337464000,
+          "end_unix_ns": 1795878993974091000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.4611265,
+          "start_unix_ns": 1795878993974321000,
+          "end_unix_ns": 1795878996435599000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.33091975,
+          "start_unix_ns": 1795878996435709000,
+          "end_unix_ns": 1795878998766768000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.354622041,
+          "start_unix_ns": 1795878998766900000,
+          "end_unix_ns": 1795879001121634000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.193480125,
+          "start_unix_ns": 1795879001121691000,
+          "end_unix_ns": 1795879003315310000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.290998459,
+          "start_unix_ns": 1795879003315775000,
+          "end_unix_ns": 1795879005606896000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.188501083,
+          "start_unix_ns": 1795879005607014000,
+          "end_unix_ns": 1795879007795621000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.117688833,
+          "start_unix_ns": 1795879007796351000,
+          "end_unix_ns": 1795879009914153000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.431523917,
+          "start_unix_ns": 1795879009914221000,
+          "end_unix_ns": 1795879012345956000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.24623475,
+          "start_unix_ns": 1795879012347298000,
+          "end_unix_ns": 1795879014593678000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.329427208,
+          "start_unix_ns": 1795879014593729000,
+          "end_unix_ns": 1795879016923367000
+        }
+      ],
+      "host_load_before": [
+        31.8427734375,
+        27.36572265625,
+        26.96728515625
+      ],
+      "host_load_after": [
+        39.40380859375,
+        29.60302734375,
+        27.7890625
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "36e34846dc26553d1d3e64a662e3b3bd30867fb70bf06757e814400f278cf328",
+          "server_log_sha256": "2f432dd4b894c9f7d5334799c281d27a1a45fd6bdc0a1e507af445c6be68354c",
+          "idle_rss_kb": 1101360
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "4a98a506389450c0b720938cdd77e8b2f7879b9c0a6b2b19e813fd49284b351a",
+          "server_log_sha256": "8199f6c061c0170e6aa601432a98cb1f152b192edbe769b29cca2572143289db",
+          "idle_rss_kb": 1102112
+        }
+      },
+      "order_sha256": "deef9b6f0eb04b4ce1ce5ffe456e2c006d5f630ec5909794c23353666717cca6"
+    },
+    {
+      "round": 2,
+      "mode": "sham",
+      "order": [
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.160133166,
+          "start_unix_ns": 1795879022316385000,
+          "end_unix_ns": 1795879024476703000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.542870416,
+          "start_unix_ns": 1795879024477347000,
+          "end_unix_ns": 1795879027020501000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.284212208,
+          "start_unix_ns": 1795879027020670000,
+          "end_unix_ns": 1795879029304990000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.449314375,
+          "start_unix_ns": 1795879029306885000,
+          "end_unix_ns": 1795879031756460000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.248935291,
+          "start_unix_ns": 1795879031756658000,
+          "end_unix_ns": 1795879034005731000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.239278,
+          "start_unix_ns": 1795879034005814000,
+          "end_unix_ns": 1795879036245226000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.154388541,
+          "start_unix_ns": 1795879036245332000,
+          "end_unix_ns": 1795879038399833000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.211418,
+          "start_unix_ns": 1795879038399906000,
+          "end_unix_ns": 1795879040611504000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.245614417,
+          "start_unix_ns": 1795879040611674000,
+          "end_unix_ns": 1795879042857392000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.333952167,
+          "start_unix_ns": 1795879042857521000,
+          "end_unix_ns": 1795879045191577000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.15505425,
+          "start_unix_ns": 1795879045191713000,
+          "end_unix_ns": 1795879047346900000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.176255917,
+          "start_unix_ns": 1795879047346938000,
+          "end_unix_ns": 1795879049523316000
+        }
+      ],
+      "host_load_before": [
+        39.40380859375,
+        29.60302734375,
+        27.7890625
+      ],
+      "host_load_after": [
+        36.7919921875,
+        30.03857421875,
+        28.02001953125
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "3a3323d267d9af5a067b27a107e33e596fb4e669afaaadd97c4757ad21fe6e6c",
+          "server_log_sha256": "44589ff132b776e89db99581b0c428e253111a81fba82136d3ffccd3d8720919",
+          "idle_rss_kb": 1101808
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "db5e7e10b65fbddc3da3c2f7ed7a5ca0fffe6d5e6f9c4232a9a9e1fdbf583fdd",
+          "server_log_sha256": "4d7920ac4cbaac382319dd6b866d462b11ba41647110a8d4dcf4ae0c9383a7b6",
+          "idle_rss_kb": 1101392
+        }
+      },
+      "order_sha256": "da02571d8826be42efc69742b1526caf42ed0fa6854d15eeb967e846ca231a76"
+    },
+    {
+      "round": 2,
+      "mode": "blocked",
+      "order": [
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 2.047129209,
+          "start_unix_ns": 1795879054489033000,
+          "end_unix_ns": 1795879056536319000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.149588542,
+          "start_unix_ns": 1795879056536429000,
+          "end_unix_ns": 1795879058686132000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.0996735,
+          "start_unix_ns": 1795879058686420000,
+          "end_unix_ns": 1795879060786277000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.160233208,
+          "start_unix_ns": 1795879060786466000,
+          "end_unix_ns": 1795879062946838000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.282606125,
+          "start_unix_ns": 1795879062947156000,
+          "end_unix_ns": 1795879065229946000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.184772,
+          "start_unix_ns": 1795879065230910000,
+          "end_unix_ns": 1795879067415907000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.258073,
+          "start_unix_ns": 1795879067416165000,
+          "end_unix_ns": 1795879069674510000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.518360084,
+          "start_unix_ns": 1795879069674715000,
+          "end_unix_ns": 1795879072193237000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.17971175,
+          "start_unix_ns": 1795879072193446000,
+          "end_unix_ns": 1795879074373331000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.237367417,
+          "start_unix_ns": 1795879074373548000,
+          "end_unix_ns": 1795879076611048000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.234367541,
+          "start_unix_ns": 1795879076611198000,
+          "end_unix_ns": 1795879078845698000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.4511835,
+          "start_unix_ns": 1795879078846099000,
+          "end_unix_ns": 1795879081297433000
+        }
+      ],
+      "host_load_before": [
+        36.7919921875,
+        30.03857421875,
+        28.02001953125
+      ],
+      "host_load_after": [
+        36.36572265625,
+        30.5634765625,
+        28.2783203125
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "874aac5c9300531e7ad0ee03c58fed88ffaa2b0d8e552c5ed2216d02b6830627",
+          "server_log_sha256": "2dc202e77da7b35d31b7d8b8799074d0ee684e3194a3b8bf86adc083c610913c",
+          "idle_rss_kb": 1101792
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "d6ff446f5af71fcd735be6a2d6c2fb7f50ea103fa80d576caa941c61abdf303e",
+          "server_log_sha256": "09d7d3fca68aaa0524935b6ed4d5c0deba3573ddbad54486b56d0fe28db17fe6",
+          "idle_rss_kb": 1101520
+        }
+      },
+      "order_sha256": "41bdffc60f9b8e77f51086942f1e2c6b521449a323bda2f4e22db418fec8d549"
+    },
+    {
+      "round": 2,
+      "mode": "solo",
+      "order": [
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 2.18311,
+          "start_unix_ns": 1795879084409988000,
+          "end_unix_ns": 1795879086593222000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.086479291,
+          "start_unix_ns": 1795879086593448000,
+          "end_unix_ns": 1795879088680079000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.139039542,
+          "start_unix_ns": 1795879088680210000,
+          "end_unix_ns": 1795879090819368000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.347059583,
+          "start_unix_ns": 1795879090819476000,
+          "end_unix_ns": 1795879093166633000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.111137584,
+          "start_unix_ns": 1795879093166728000,
+          "end_unix_ns": 1795879095277962000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.125527708,
+          "start_unix_ns": 1795879095278081000,
+          "end_unix_ns": 1795879097403706000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.018977208,
+          "start_unix_ns": 1795879100241868000,
+          "end_unix_ns": 1795879102260947000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.132352083,
+          "start_unix_ns": 1795879102261063000,
+          "end_unix_ns": 1795879104393566000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.272581792,
+          "start_unix_ns": 1795879104393673000,
+          "end_unix_ns": 1795879106666350000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.186564167,
+          "start_unix_ns": 1795879106666457000,
+          "end_unix_ns": 1795879108909752000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.106958208,
+          "start_unix_ns": 1795879108909907000,
+          "end_unix_ns": 1795879111016970000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.155988292,
+          "start_unix_ns": 1795879111017117000,
+          "end_unix_ns": 1795879113173232000
+        }
+      ],
+      "host_load_before": [
+        36.36572265625,
+        30.5634765625,
+        28.2783203125
+      ],
+      "host_load_after": [
+        30.52392578125,
+        29.77197265625,
+        28.07373046875
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "36df05c22e6b3b69603f710bd86ffe49a8620ef39d1322f55ffff3a0ed2beb30",
+          "server_log_sha256": "f2a059381841e05dacf5467affb9d09725c42f26addf32d497d88e56b6f84e24",
+          "idle_rss_kb": 1101728
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "d21bd44e1231dcda8c055547d2bbca2efa104147b9e7f1fb1464353d8864724b",
+          "server_log_sha256": "0288785c521d40aa25e6d3efc3723c169b8f26620918ba0c57d17c9c1c91ed15",
+          "idle_rss_kb": 1106800
+        }
+      },
+      "order_sha256": "f49827cd668088b5b6c65d0a80d4153d123f99616e134a5dc22ecc63e2b0a828"
+    },
+    {
+      "round": 3,
+      "mode": "sham",
+      "order": [
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.134872416,
+          "start_unix_ns": 1795879118257782000,
+          "end_unix_ns": 1795879120392766000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.207543208,
+          "start_unix_ns": 1795879120392825000,
+          "end_unix_ns": 1795879122600549000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.205239625,
+          "start_unix_ns": 1795879122600779000,
+          "end_unix_ns": 1795879124806305000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.270889958,
+          "start_unix_ns": 1795879124806413000,
+          "end_unix_ns": 1795879127077474000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.298502875,
+          "start_unix_ns": 1795879127077613000,
+          "end_unix_ns": 1795879129376272000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.298987458,
+          "start_unix_ns": 1795879129376351000,
+          "end_unix_ns": 1795879131675524000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.288523292,
+          "start_unix_ns": 1795879131676068000,
+          "end_unix_ns": 1795879133964733000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.233529292,
+          "start_unix_ns": 1795879133964827000,
+          "end_unix_ns": 1795879136198542000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.28365825,
+          "start_unix_ns": 1795879136198800000,
+          "end_unix_ns": 1795879138482611000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.456628667,
+          "start_unix_ns": 1795879138484477000,
+          "end_unix_ns": 1795879140941296000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.218359292,
+          "start_unix_ns": 1795879140941581000,
+          "end_unix_ns": 1795879143160085000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.409949375,
+          "start_unix_ns": 1795879143160139000,
+          "end_unix_ns": 1795879145570274000
+        }
+      ],
+      "host_load_before": [
+        30.52392578125,
+        29.77197265625,
+        28.07373046875
+      ],
+      "host_load_after": [
+        31.65771484375,
+        30.03076171875,
+        28.22900390625
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "55525f434d817e035efde68703f638555b5ddd6182a06270d01cd8cbb82a7901",
+          "server_log_sha256": "26d405c37e9dd650e25b25652ba820b031aacc51b58009fc2dc686235ad3be9d",
+          "idle_rss_kb": 1101952
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "d042d3386b8df61b9075dcd84768e9e6aa80ff0244eea430b15196d8d43336f4",
+          "server_log_sha256": "f356c11d2e9ed0f0d3d4ca906428ce94c0ea545baceed8d1a6bd0199c345821a",
+          "idle_rss_kb": 1101776
+        }
+      },
+      "order_sha256": "c6720c7a2ff867b463c0a6020697550da97e1e25a6c0b2e76398c9f3508d4252"
+    },
+    {
+      "round": 3,
+      "mode": "solo",
+      "order": [
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.179659958,
+          "start_unix_ns": 1795879148533745000,
+          "end_unix_ns": 1795879150713562000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.292808625,
+          "start_unix_ns": 1795879150713737000,
+          "end_unix_ns": 1795879153006676000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.371894583,
+          "start_unix_ns": 1795879153007110000,
+          "end_unix_ns": 1795879155379140000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.213912166,
+          "start_unix_ns": 1795879155379265000,
+          "end_unix_ns": 1795879157593289000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.223467542,
+          "start_unix_ns": 1795879157593435000,
+          "end_unix_ns": 1795879159817022000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.498595667,
+          "start_unix_ns": 1795879159817153000,
+          "end_unix_ns": 1795879162315861000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 2.209618542,
+          "start_unix_ns": 1795879165426487000,
+          "end_unix_ns": 1795879167636214000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.161052958,
+          "start_unix_ns": 1795879167636341000,
+          "end_unix_ns": 1795879169797512000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.307255208,
+          "start_unix_ns": 1795879169797782000,
+          "end_unix_ns": 1795879172105193000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.175493125,
+          "start_unix_ns": 1795879172105323000,
+          "end_unix_ns": 1795879174280936000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.265945459,
+          "start_unix_ns": 1795879174281031000,
+          "end_unix_ns": 1795879176547092000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.149713209,
+          "start_unix_ns": 1795879176547349000,
+          "end_unix_ns": 1795879178697235000
+        }
+      ],
+      "host_load_before": [
+        31.65771484375,
+        30.03076171875,
+        28.22900390625
+      ],
+      "host_load_after": [
+        33.67822265625,
+        30.58984375,
+        28.48828125
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "c270374ea44354df250749aa0ffffa48bb30dda9eccc1eedaa48d639718c1696",
+          "server_log_sha256": "36fabf5a9ef11f8fc9810922262e99c91ae9c3520f08d714720607eabec1f0bb",
+          "idle_rss_kb": 1101696
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "ace96f991ea80b61e31aefd59e2779fa82974512085ac2a87d962feaeb3f0cd8",
+          "server_log_sha256": "b4e7d6bc12ae8bef9d008ee765fba3dd840558c8373f3db9d5d0f52cbeacb1d9",
+          "idle_rss_kb": 1101728
+        }
+      },
+      "order_sha256": "c5035b27588018ebb36e950cd8f578172b2710cb81b70bf98345cc55cf4be300"
+    },
+    {
+      "round": 3,
+      "mode": "adjacent",
+      "order": [
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.3762055,
+          "start_unix_ns": 1795879183693647000,
+          "end_unix_ns": 1795879186070069000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 2.384606125,
+          "start_unix_ns": 1795879186070295000,
+          "end_unix_ns": 1795879188455096000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.1008005,
+          "start_unix_ns": 1795879188455564000,
+          "end_unix_ns": 1795879190556547000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.29217375,
+          "start_unix_ns": 1795879190556685000,
+          "end_unix_ns": 1795879192849161000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.287207625,
+          "start_unix_ns": 1795879192849302000,
+          "end_unix_ns": 1795879195136651000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.231988167,
+          "start_unix_ns": 1795879195136768000,
+          "end_unix_ns": 1795879197368913000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.252366542,
+          "start_unix_ns": 1795879197369049000,
+          "end_unix_ns": 1795879199621582000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.424794125,
+          "start_unix_ns": 1795879199623873000,
+          "end_unix_ns": 1795879202048808000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.707672125,
+          "start_unix_ns": 1795879202048939000,
+          "end_unix_ns": 1795879204756741000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.69411525,
+          "start_unix_ns": 1795879204761085000,
+          "end_unix_ns": 1795879207455360000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.387202708,
+          "start_unix_ns": 1795879207455746000,
+          "end_unix_ns": 1795879209843090000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.569404417,
+          "start_unix_ns": 1795879209843187000,
+          "end_unix_ns": 1795879212412726000
+        }
+      ],
+      "host_load_before": [
+        33.67822265625,
+        30.58984375,
+        28.48828125
+      ],
+      "host_load_after": [
+        36.50830078125,
+        31.55517578125,
+        28.91943359375
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "81d6162bafd2d63b29aad43a0bf435e7cddc9804fcd92efa0cbcfa32b4d4ea5e",
+          "server_log_sha256": "b85e777e81a50a521735dda3771038cdc6d95c417c1b4b9345eee2546e1576f0",
+          "idle_rss_kb": 1102496
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "a353580006ac34d1bb8fcd12627b78e7029bf614187bf4e98d80deb1eab5fe72",
+          "server_log_sha256": "7ad6745c9d3ef4c9cf1db48f94e488567fbfebcae52664fade10734c9a5f5f59",
+          "idle_rss_kb": 1101312
+        }
+      },
+      "order_sha256": "00f04ecd5c12056eda4329792575e5ad39b1aa16b79c74e00cb385b576c1dbe4"
+    },
+    {
+      "round": 3,
+      "mode": "blocked",
+      "order": [
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.6711725,
+          "start_unix_ns": 1795879217995217000,
+          "end_unix_ns": 1795879220666629000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.509725959,
+          "start_unix_ns": 1795879220667149000,
+          "end_unix_ns": 1795879223177004000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.9901635,
+          "start_unix_ns": 1795879223177125000,
+          "end_unix_ns": 1795879226167479000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.57668275,
+          "start_unix_ns": 1795879226167637000,
+          "end_unix_ns": 1795879228744479000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.572657834,
+          "start_unix_ns": 1795879228744887000,
+          "end_unix_ns": 1795879231317690000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.759180125,
+          "start_unix_ns": 1795879231317840000,
+          "end_unix_ns": 1795879234077140000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 0,
+          "seconds": 2.771343167,
+          "start_unix_ns": 1795879234077203000,
+          "end_unix_ns": 1795879236848716000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 1,
+          "seconds": 2.386327083,
+          "start_unix_ns": 1795879236849085000,
+          "end_unix_ns": 1795879239235607000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 2,
+          "seconds": 2.39249825,
+          "start_unix_ns": 1795879239235740000,
+          "end_unix_ns": 1795879241628358000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 3,
+          "seconds": 2.377548542,
+          "start_unix_ns": 1795879241628457000,
+          "end_unix_ns": 1795879244006140000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 4,
+          "seconds": 2.4055475,
+          "start_unix_ns": 1795879244006345000,
+          "end_unix_ns": 1795879246412043000
+        },
+        {
+          "role": "candidate",
+          "arm": "candidate",
+          "ordinal": 5,
+          "seconds": 2.353528334,
+          "start_unix_ns": 1795879246412169000,
+          "end_unix_ns": 1795879248765812000
+        }
+      ],
+      "host_load_before": [
+        36.50830078125,
+        31.55517578125,
+        28.91943359375
+      ],
+      "host_load_after": [
+        37.08837890625,
+        32.25,
+        29.27734375
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "0ee3a699bd3eb553b62fd74e2889961473ad4c903a8f82f3820f4d839388b548",
+          "server_log_sha256": "f62c295507dd2b00d4c86ecf2e4569d9fcc6341f399032eec6fbfd0c42b3e118",
+          "idle_rss_kb": 1102704
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "97133a197f4f0ccc8a71b4d02994bad8746ecfdfb31837ade27a272044ea511e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "328ad35948bd75ffd90d3cf3f898a582be8f2f415cf91bc4f51e868a5339c756",
+          "server_log_sha256": "4a2c890a4a0d6097c9a881dda4f7b3cd378c58356e443a0a6d1821c47ab0ac13",
+          "idle_rss_kb": 1101424
+        }
+      },
+      "order_sha256": "74956d69ce76c3addb28c469a787e370278b3c38b638fa480761771428c20d13"
+    },
+    {
+      "round": 0,
+      "mode": "solo-sham",
+      "order": [
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.045405,
+          "start_unix_ns": 1795879254545895000,
+          "end_unix_ns": 1795879256591414000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.361508667,
+          "start_unix_ns": 1795879256595405000,
+          "end_unix_ns": 1795879258957114000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.35791,
+          "start_unix_ns": 1795879258957960000,
+          "end_unix_ns": 1795879261316027000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.194137208,
+          "start_unix_ns": 1795879261316134000,
+          "end_unix_ns": 1795879263510436000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.193475791,
+          "start_unix_ns": 1795879263510546000,
+          "end_unix_ns": 1795879265704134000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.411811334,
+          "start_unix_ns": 1795879265704260000,
+          "end_unix_ns": 1795879268116183000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.213318,
+          "start_unix_ns": 1795879272060619000,
+          "end_unix_ns": 1795879274274272000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.24474875,
+          "start_unix_ns": 1795879274274786000,
+          "end_unix_ns": 1795879276519694000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.274603291,
+          "start_unix_ns": 1795879276519799000,
+          "end_unix_ns": 1795879278794895000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.269750541,
+          "start_unix_ns": 1795879278795027000,
+          "end_unix_ns": 1795879281064905000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.399058667,
+          "start_unix_ns": 1795879281065108000,
+          "end_unix_ns": 1795879283464318000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.350898792,
+          "start_unix_ns": 1795879283464458000,
+          "end_unix_ns": 1795879285815645000
+        }
+      ],
+      "host_load_before": [
+        35.7998046875,
+        32.06298828125,
+        29.228515625
+      ],
+      "host_load_after": [
+        35.830078125,
+        32.4814453125,
+        29.49365234375
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "01575552a9e2cce5453a88318529a5e3076439294f36463715af0b48f8a32d40",
+          "server_log_sha256": "f4f8b0f036427c95be7e925db9db13eba5e662a3c930f583aef5bbe76405e54b",
+          "idle_rss_kb": 1102288
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "ad3fc5c72de15894c81fd2a4f27f4dc1cba79853b363fd4ae67a1816f7bd53ef",
+          "server_log_sha256": "64f58f8fa30d7ceeeec0131886f4b66b767fe455ec3e4c74fd71e075d767db71",
+          "idle_rss_kb": 1102224
+        }
+      },
+      "order_sha256": "4f642bab9563b0168688793b78676d6121dc6070f1e8e826d477589a69f50ac2"
+    },
+    {
+      "round": 1,
+      "mode": "solo-sham",
+      "order": [
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.378494959,
+          "start_unix_ns": 1795879289537137000,
+          "end_unix_ns": 1795879291915805000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.435979792,
+          "start_unix_ns": 1795879291915959000,
+          "end_unix_ns": 1795879294352077000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.324254292,
+          "start_unix_ns": 1795879294353075000,
+          "end_unix_ns": 1795879296677508000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.282087,
+          "start_unix_ns": 1795879296677768000,
+          "end_unix_ns": 1795879298960033000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.281784167,
+          "start_unix_ns": 1795879298960235000,
+          "end_unix_ns": 1795879301242175000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.247002333,
+          "start_unix_ns": 1795879301242399000,
+          "end_unix_ns": 1795879303489556000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.246939417,
+          "start_unix_ns": 1795879307211076000,
+          "end_unix_ns": 1795879309458214000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.25782725,
+          "start_unix_ns": 1795879309458416000,
+          "end_unix_ns": 1795879311716397000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.310124458,
+          "start_unix_ns": 1795879311716606000,
+          "end_unix_ns": 1795879314026892000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.191754334,
+          "start_unix_ns": 1795879314027108000,
+          "end_unix_ns": 1795879316219027000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.206449959,
+          "start_unix_ns": 1795879316219808000,
+          "end_unix_ns": 1795879318426421000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.239705541,
+          "start_unix_ns": 1795879318426600000,
+          "end_unix_ns": 1795879320666429000
+        }
+      ],
+      "host_load_before": [
+        35.830078125,
+        32.4814453125,
+        29.49365234375
+      ],
+      "host_load_after": [
+        36.19970703125,
+        33.1376953125,
+        29.86328125
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "d5fb69fa528fe625e89e333f6edad6b0751044323889e661de0092eb54885aba",
+          "server_log_sha256": "6f48ad7b4b56910231a595afdc9ff3e0a8f82138ef13aca2bd842bea0f90d19c",
+          "idle_rss_kb": 1101824
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "062b0e300c317b991e531463b21cc3fa17f1c784860d55da1f3e4c70c5586706",
+          "server_log_sha256": "e8a80002b59975e4d3262a485d9b7c93d2c5139f104bc3a64436bbc739dc6c2f",
+          "idle_rss_kb": 1102400
+        }
+      },
+      "order_sha256": "6ccbe1d342c27fe0bb66a03aa74cf40fcbd78f529714afc87e87e2e17fb889c3"
+    },
+    {
+      "round": 2,
+      "mode": "solo-sham",
+      "order": [
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.06143175,
+          "start_unix_ns": 1795879323442110000,
+          "end_unix_ns": 1795879325503918000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.140241417,
+          "start_unix_ns": 1795879325504162000,
+          "end_unix_ns": 1795879327644567000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.321543,
+          "start_unix_ns": 1795879327644780000,
+          "end_unix_ns": 1795879329966476000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.213717625,
+          "start_unix_ns": 1795879329966601000,
+          "end_unix_ns": 1795879332180458000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.243167875,
+          "start_unix_ns": 1795879332180641000,
+          "end_unix_ns": 1795879334423991000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.304932792,
+          "start_unix_ns": 1795879334424475000,
+          "end_unix_ns": 1795879336729586000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.221944208,
+          "start_unix_ns": 1795879340383246000,
+          "end_unix_ns": 1795879342605337000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.313127583,
+          "start_unix_ns": 1795879342605576000,
+          "end_unix_ns": 1795879344918884000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.661543625,
+          "start_unix_ns": 1795879344919110000,
+          "end_unix_ns": 1795879347580839000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.4000485,
+          "start_unix_ns": 1795879347581061000,
+          "end_unix_ns": 1795879349981265000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.471663167,
+          "start_unix_ns": 1795879349981383000,
+          "end_unix_ns": 1795879352453186000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.470081584,
+          "start_unix_ns": 1795879352453454000,
+          "end_unix_ns": 1795879354924342000
+        }
+      ],
+      "host_load_before": [
+        36.19970703125,
+        33.1376953125,
+        29.86328125
+      ],
+      "host_load_after": [
+        35.5537109375,
+        33.171875,
+        29.998046875
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "3cb856a50f7c41262727d65b3effb8641700dc25ae6a5970ccc1143dd2e12f1d",
+          "server_log_sha256": "955c58c60580a72dd2961b13a9a0f3f58f85cdf8bb0869d3ab4e3ff3d271d3ae",
+          "idle_rss_kb": 1101760
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "4b17d5302912a5590e966e25937a9f74d4b92dccfe38ee469f7724138a00ef2b",
+          "server_log_sha256": "05683fade6d6fc6e306124f70cd118e227bd14d3f583e201049d8cb376936981",
+          "idle_rss_kb": 1101760
+        }
+      },
+      "order_sha256": "e9144abd17d34e1d20a6d2b286a05678b6788dbab94ae837ab6db554fdf212ae"
+    },
+    {
+      "round": 3,
+      "mode": "solo-sham",
+      "order": [
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.350979333,
+          "start_unix_ns": 1795879358411877000,
+          "end_unix_ns": 1795879360762985000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.531276333,
+          "start_unix_ns": 1795879360763089000,
+          "end_unix_ns": 1795879363294499000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.383447583,
+          "start_unix_ns": 1795879363294745000,
+          "end_unix_ns": 1795879365678551000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.41638975,
+          "start_unix_ns": 1795879365679087000,
+          "end_unix_ns": 1795879368095615000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.602007417,
+          "start_unix_ns": 1795879368095726000,
+          "end_unix_ns": 1795879370697853000
+        },
+        {
+          "role": "control",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.400045917,
+          "start_unix_ns": 1795879370697983000,
+          "end_unix_ns": 1795879373098259000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 0,
+          "seconds": 2.347617917,
+          "start_unix_ns": 1795879376137287000,
+          "end_unix_ns": 1795879378485025000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 1,
+          "seconds": 2.34649275,
+          "start_unix_ns": 1795879378485163000,
+          "end_unix_ns": 1795879380831794000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 2,
+          "seconds": 2.499902209,
+          "start_unix_ns": 1795879380831985000,
+          "end_unix_ns": 1795879383332047000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 3,
+          "seconds": 2.761914583,
+          "start_unix_ns": 1795879383332180000,
+          "end_unix_ns": 1795879386094219000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 4,
+          "seconds": 2.527312125,
+          "start_unix_ns": 1795879386094322000,
+          "end_unix_ns": 1795879388621740000
+        },
+        {
+          "role": "candidate",
+          "arm": "control",
+          "ordinal": 5,
+          "seconds": 2.738332333,
+          "start_unix_ns": 1795879388621961000,
+          "end_unix_ns": 1795879391360407000
+        }
+      ],
+      "host_load_before": [
+        35.5537109375,
+        33.171875,
+        29.998046875
+      ],
+      "host_load_after": [
+        31.4521484375,
+        32.44580078125,
+        29.86279296875
+      ],
+      "evidence": {
+        "control": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "ae961538b7e2f3f50db12b5904664d570c76e54208447d7a6f236e78b444207b",
+          "server_log_sha256": "2c73b15afbbf3734d81930b84db4bd8da8bf9f2535dd37b7a6b061e1a51a6782",
+          "idle_rss_kb": 1102064
+        },
+        "candidate": {
+          "sha256": {
+            "kontinuum-serve": "714f450c558e870134444e57966a77d9dcaea032d21a31db8d018dcda583875e",
+            "libkontinuum_substrate.dylib": "02323869b57745fb72d7492e1dc2b74c0c75982925b5906a6ce4a04271d9a07e",
+            "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+            "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+            "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+            "libgambit.dylib": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c"
+          },
+          "http_log_sha256": "bd0145f02d56a4d31b6856558f9f563c1c668b0e846866f4876e066255980cae",
+          "server_log_sha256": "f245a0617f5819269265b71cb40dc35b0f43149183b5816b9162a9cb8f509f69",
+          "idle_rss_kb": 1102320
+        }
+      },
+      "order_sha256": "b80bdbda2ac2c2175bf615c3fde9f592906d3b757fe04e6502b178d9362390fd"
+    }
+  ],
+  "source": "https://github.com/sgl-project/sglang/pull/41264",
+  "precision_geometry": {
+    "max_seq_len": 4096,
+    "token_rows": 2048,
+    "kv_arena_blocks": 256,
+    "headless_rows": 2047,
+    "first_logit_rows": 1,
+    "decode_steps": 23,
+    "reference_revision": "a20bf4b"
+  },
+  "raw_logs_archive": {
+    "path": "dev/evidence/artifacts/qwen05-http-logs-a43f9d287c9b.tar.gz",
+    "sha256": "a43f9d287c9bfb6cb62de17c3a8f65219d23f5776cfb075e2bc484a24cded2d7",
+    "file_count": 131
+  },
+  "boot_health_with_recovered_runtime": {
+    "file": "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/abi-crossover/gambit-3e54e5d4/lib/libgambit.dylib",
+    "sha256": "2c9f5924e697a8bb67900aca60eae1a46aec6089dfcab9a93c75e81cad36842c",
+    "exit": null,
+    "health": {
+      "zero_copy_cow": true,
+      "max_seq_len": 4096,
+      "backend": "metal",
+      "status": "ok",
+      "continuous_batching": true,
+      "batch_invariant_0ulp": true,
+      "model": "Qwen/Qwen2.5-0.5B-Instruct",
+      "engine": "kontinuum",
+      "max_batch": 1,
+      "http_stack": "gerbil-std-net-http-server",
+      "device": "Apple M2 Pro"
+    },
+    "loaded": true
+  },
+  "raw_local_directory": "See raw_logs_archive for the retained logs.",
+  "primary_http_driver_sha256": "3e997845a85c6f3c5a11dbe14d2ed13a3c866657e87335fc10a26db627788e14",
+  "original_matrix_crossover": {
+    "measure": "solo, pooled candidate median from four fresh processes, five timed calls each",
+    "kontinuum_s": 2.146917167,
+    "upstream_main_s": 1.4,
+    "upstream_pr_s": 1.14,
+    "main_gap_ms": 746.9171669999998,
+    "strict_vs_main": 1.5335122621428572,
+    "relative_to_previous_902_7965_ms": 155.8793330000002,
+    "relative_to_previous_764_5396875_ms": 17.622520500000178
+  },
+  "current_release": {
+    "archive": {
+      "archive": "dev/evidence/artifacts/qwen05-current-4a15acd7207a.tar.gz",
+      "sha256": "4a15acd7207a3f82e77cce18ec460570f1a0acd500e972d465bbcb46c26a5600",
+      "bytes": 9157913
+    },
+    "manifest": {
+      "files": {
+        "kontinuum-serve": "d5ca86ddd98a508fa5d365256897d200172dde53327da3d6c0060c12b03d3924",
+        "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451",
+        "libkontinuum_substrate.dylib": "5494d2a7778ebba226cc6f7807cacfbb0272a5eec74659a03236e6c98ae217b4"
+      },
+      "model": {
+        "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+        "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+        "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45"
+      },
+      "token_ids": [
+        2038,
+        198,
+        256,
+        3070,
+        220,
+        16,
+        15,
+        15,
+        59,
+        4,
+        315,
+        264,
+        19419,
+        315,
+        279,
+        2790,
+        3311,
+        13,
+        576,
+        3491,
+        5302,
+        429,
+        279,
+        4024
+      ],
+      "output_text": " code\n   ** 100\\% of a fraction of the total amount. The problem states that the original",
+      "gsc": "v4.9.8-194-g1284cdeb"
+    },
+    "build": {
+      "files": {
+        "kontinuum-serve": "d5ca86ddd98a508fa5d365256897d200172dde53327da3d6c0060c12b03d3924",
+        "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451",
+        "libkontinuum_substrate.dylib": "5494d2a7778ebba226cc6f7807cacfbb0272a5eec74659a03236e6c98ae217b4"
+      },
+      "gsc_version": "v4.9.8-194-g1284cdeb",
+      "gerbil_sha256": "a5c300f4497fa8d889dc034b67c5c65af019ab6c63cd4f4fa1588eaf9199625f",
+      "link": "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/abi-crossover/default/packaged/kontinuum-serve:\n\t@executable_path/libkontinuum_substrate.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t@executable_path/libgambit.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1356.0.0)\n\t/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib (compatibility version 3.0.0, current version 3.0.0)\n\t/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib (compatibility version 3.0.0, current version 3.0.0)\n\t/opt/homebrew/opt/zlib/lib/libz.1.dylib (compatibility version 1.0.0, current version 1.3.2)\n\t/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib (compatibility version 9.0.0, current version 9.6.0)\n",
+      "native_compiler": "clang version 21.1.8",
+      "entry": "just serve, fresh GERBIL_PATH"
+    },
+    "service_stamps": [
+      {
+        "version_kind_module_global_vm_processor": [
+          409008,
+          0,
+          232,
+          12480,
+          5352,
+          3112
+        ],
+        "modules": 188
+      }
+    ],
+    "runtime_stamps": [
+      {
+        "version_kind_module_global_vm_processor": [
+          409008,
+          0,
+          232,
+          12480,
+          5352,
+          3112
+        ],
+        "modules": 10
+      }
+    ],
+    "boot": [
+      {
+        "traced": false,
+        "health": {
+          "model": "Qwen/Qwen2.5-0.5B-Instruct",
+          "engine": "kontinuum",
+          "max_batch": 1,
+          "http_stack": "gerbil-std-net-http-server",
+          "device": "Apple M2 Pro",
+          "async_metal_pipeline": true,
+          "zero_copy_cow": true,
+          "max_seq_len": 4096,
+          "backend": "metal",
+          "status": "ok",
+          "continuous_batching": true,
+          "batch_invariant_0ulp": true
+        },
+        "usage": {
+          "completion_tokens": 24,
+          "total_tokens": 2072,
+          "prompt_tokens": 2048
+        },
+        "loaded": []
+      },
+      {
+        "traced": true,
+        "health": {
+          "async_metal_pipeline": true,
+          "zero_copy_cow": true,
+          "max_seq_len": 4096,
+          "backend": "metal",
+          "status": "ok",
+          "continuous_batching": true,
+          "batch_invariant_0ulp": true,
+          "model": "Qwen/Qwen2.5-0.5B-Instruct",
+          "engine": "kontinuum",
+          "max_batch": 1,
+          "http_stack": "gerbil-std-net-http-server",
+          "device": "Apple M2 Pro"
+        },
+        "usage": {
+          "total_tokens": 2072,
+          "completion_tokens": 24,
+          "prompt_tokens": 2048
+        },
+        "loaded": [
+          "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/abi-crossover/default/current-release/libkontinuum_substrate.dylib",
+          "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/abi-crossover/default/current-release/libgambit.dylib"
+        ]
+      }
+    ],
+    "numeric": {
+      "reference": {
+        "sha256": "779ec921fc5e22fa5d20863231bc87b6b1a5301f3c71a30b5906b0f4603c03fb",
+        "logits_sha256": "09f90d3f300fd4cb0fdf7a37bb146878e0f397a3a9f55d92344de3c8fca7ffdf",
+        "words": 3646464,
+        "unequal_words": 0,
+        "max_ulp": 0,
+        "token_ids": [
+          2038,
+          198,
+          256,
+          3070,
+          220,
+          16,
+          15,
+          15,
+          59,
+          4,
+          315,
+          264,
+          19419,
+          315,
+          279,
+          2790,
+          3311,
+          13,
+          576,
+          3491,
+          5302,
+          429,
+          279,
+          4024
+        ]
+      },
+      "current": {
+        "sha256": "5494d2a7778ebba226cc6f7807cacfbb0272a5eec74659a03236e6c98ae217b4",
+        "logits_sha256": "09f90d3f300fd4cb0fdf7a37bb146878e0f397a3a9f55d92344de3c8fca7ffdf",
+        "words": 3646464,
+        "unequal_words": 0,
+        "max_ulp": 0,
+        "token_ids": [
+          2038,
+          198,
+          256,
+          3070,
+          220,
+          16,
+          15,
+          15,
+          59,
+          4,
+          315,
+          264,
+          19419,
+          315,
+          279,
+          2790,
+          3311,
+          13,
+          576,
+          3491,
+          5302,
+          429,
+          279,
+          4024
+        ]
+      }
+    },
+    "http": [
+      {
+        "process": "0",
+        "request_log_sha256": "75c3d200741b86746b74c759762674742765ebe8e383589e738060852c53cf17",
+        "server_log_sha256": "35f1a131dcbcacb8d1e5b46ee3305cbce6646fa7235af509022414d8a8ce0b66",
+        "measured_seconds": [
+          2.206326708,
+          2.373387666,
+          2.144100875,
+          2.246136167,
+          2.277469459
+        ],
+        "warmup_seconds": 1.947723917,
+        "median_seconds": 2.246136167,
+        "sha256": {
+          "kontinuum-serve": "d5ca86ddd98a508fa5d365256897d200172dde53327da3d6c0060c12b03d3924",
+          "libkontinuum_substrate.dylib": "5494d2a7778ebba226cc6f7807cacfbb0272a5eec74659a03236e6c98ae217b4",
+          "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+          "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+          "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+          "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451"
+        }
+      },
+      {
+        "process": "1",
+        "request_log_sha256": "30c9a01e1fc3545ee4651bc92e2a304e1f705a17935971e8bf850daa46ecc0c6",
+        "server_log_sha256": "8d6ff9bf826f479dbd2e6ab1632f467668be299fe1b9e231b33ddc9fc97b67a6",
+        "measured_seconds": [
+          2.265472333,
+          2.23664575,
+          2.175166542,
+          2.262155375,
+          2.317129708
+        ],
+        "warmup_seconds": 2.046968709,
+        "median_seconds": 2.262155375,
+        "sha256": {
+          "kontinuum-serve": "d5ca86ddd98a508fa5d365256897d200172dde53327da3d6c0060c12b03d3924",
+          "libkontinuum_substrate.dylib": "5494d2a7778ebba226cc6f7807cacfbb0272a5eec74659a03236e6c98ae217b4",
+          "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+          "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+          "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+          "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451"
+        }
+      },
+      {
+        "process": "2",
+        "request_log_sha256": "b609125ae894f0fc0dd912f9e09d40aa0b866da871843503aa5686a8f4ea67e9",
+        "server_log_sha256": "bf2a8254cd78167b3b72b076d0af2e90bc26d6649295cbc523241b29854a2921",
+        "measured_seconds": [
+          2.285418709,
+          2.13917775,
+          2.199245417,
+          2.37870125,
+          2.670173167
+        ],
+        "warmup_seconds": 2.120221916,
+        "median_seconds": 2.285418709,
+        "sha256": {
+          "kontinuum-serve": "d5ca86ddd98a508fa5d365256897d200172dde53327da3d6c0060c12b03d3924",
+          "libkontinuum_substrate.dylib": "5494d2a7778ebba226cc6f7807cacfbb0272a5eec74659a03236e6c98ae217b4",
+          "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+          "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+          "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+          "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451"
+        }
+      },
+      {
+        "process": "3",
+        "request_log_sha256": "cbdcd10414f4ba86b4049506633f08f49e1a6cfcfa725633962b228753a7e6e2",
+        "server_log_sha256": "af6813c5c79ee390715703a81cc5fc0cc16c308f98d86759f5477febd3c02426",
+        "measured_seconds": [
+          2.58287025,
+          2.499781167,
+          2.529771583,
+          2.287218333,
+          2.310058125
+        ],
+        "warmup_seconds": 2.687748875,
+        "median_seconds": 2.499781167,
+        "sha256": {
+          "kontinuum-serve": "d5ca86ddd98a508fa5d365256897d200172dde53327da3d6c0060c12b03d3924",
+          "libkontinuum_substrate.dylib": "5494d2a7778ebba226cc6f7807cacfbb0272a5eec74659a03236e6c98ae217b4",
+          "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+          "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+          "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+          "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451"
+        }
+      }
+    ],
+    "service_source_sha256": {
+      "bin/kontinuum-serve.ss": "08f2947905edf59f590ed0979b4bc383e31efee7bc1d2018727194d65820d414",
+      "bin/lib/serve-types.ss": "058c9b0ffc58a00029ac4877a8a54ae9370aead2ca5392d32edd940a229d6173",
+      "csrc/metal/kontinuum_metal_exec.m": "b64653d76ef85f321b426e48f9c7b9d8e8e878cef6473b918efedbfabd0cb36e",
+      "justfile": "b4ad8eea47bad752f878a1b169fb71177b46a3c6228dc84786618fe32dba4111",
+      "bin/package_macos_service.py": "0265e9c76207c7ccb340005a3c9b308ce6e714b0b63d984c711db9cbe5802054",
+      "benchmarks/sglang_qwen_request.py": "0102290c1c1ec82b1ffc4bb947068dd5d5ec26abaf250c6d7f96cfa2b328e605",
+      "benchmarks/fact-change/verify_qwen_release_logits.py": "390f1a329f6073b172c55e5777d4d4b42a90c3bba46d39a53ed95330b08cfd87"
+    },
+    "note": "Installed Gambit ABI. Adjacent-only executable dependencies, no DYLD overrides. No historical executable, runtime, or control substrate in the package.",
+    "normal_build_entry": {
+      "command": [
+        "just",
+        "serve",
+        "57747",
+        "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/models/Qwen2.5-0.5B-Instruct",
+        "fp16",
+        "8"
+      ],
+      "health": {
+        "batch_invariant_0ulp": true,
+        "device": "Apple M2 Pro",
+        "max_batch": 16,
+        "http_stack": "gerbil-std-net-http-server",
+        "model": "Qwen/Qwen2.5-0.5B-Instruct",
+        "engine": "kontinuum",
+        "continuous_batching": true,
+        "backend": "metal",
+        "status": "ok",
+        "async_metal_pipeline": true,
+        "zero_copy_cow": true,
+        "max_seq_len": 4096
+      },
+      "usage": {
+        "prompt_tokens": 2048,
+        "completion_tokens": 24,
+        "total_tokens": 2072
+      },
+      "served_text": " code\n   ** 100\\% of a fraction of the total amount. The problem states that the original",
+      "linked": "/Users/guangtao/ghq/github.com/tao3k/gerbil-bazel/.data/gambit-SMP/.data/kontinuum/.cache/abi-crossover/just-entry/service/kontinuum-serve:\n\t@executable_path/libkontinuum_substrate.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t@executable_path/libgambit.dylib (compatibility version 0.0.0, current version 0.0.0)\n\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1356.0.0)\n\t/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib (compatibility version 3.0.0, current version 3.0.0)\n\t/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib (compatibility version 3.0.0, current version 3.0.0)\n\t/opt/homebrew/opt/zlib/lib/libz.1.dylib (compatibility version 1.0.0, current version 1.3.2)\n\t/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib (compatibility version 9.0.0, current version 9.6.0)\n"
+    },
+    "restart_after_build_directory_removal": {
+      "archive_sha256": "4a15acd7207a3f82e77cce18ec460570f1a0acd500e972d465bbcb46c26a5600",
+      "health": {
+        "max_batch": 1,
+        "http_stack": "gerbil-std-net-http-server",
+        "engine": "kontinuum",
+        "model": "Qwen/Qwen2.5-0.5B-Instruct",
+        "device": "Apple M2 Pro",
+        "backend": "metal",
+        "status": "ok",
+        "async_metal_pipeline": true,
+        "zero_copy_cow": true,
+        "max_seq_len": 4096,
+        "continuous_batching": true,
+        "batch_invariant_0ulp": true
+      },
+      "usage": {
+        "total_tokens": 2072,
+        "completion_tokens": 24,
+        "prompt_tokens": 2048
+      },
+      "matched_expected_completion": true,
+      "cached_prompt_tokens": 0
+    }
+  },
+  "matrix": {
+    "strict_http_s": 2.2814440840000003,
+    "upstream_main_s": 1.4,
+    "upstream_pr_s": 1.14,
+    "gap_to_main_ms": 881.4440840000004,
+    "latency_ratio": 1.6296029171428574,
+    "previous_902_8_gap_reduction_ms": 21.352415999999607,
+    "previous_764_5_gap_reduction_ms": -116.90439650000042,
+    "sample_n": 20,
+    "fresh_processes": 4,
+    "discarded_warmups": 4
+  },
+  "raw_crossover_source_note": "Historical timing and symbol receipts name the original measurement paths. Old binary inputs were retired after the crossover.",
+  "tools_current_sha256": {
+    "benchmarks/qualify_mps_prefill.py": "2a756ff68f8bd1fc2456989de9e54e3cc46cb8ff1c45add01aea55980a4290fa",
+    "benchmarks/fact-change/verify_qwen_release_logits.py": "390f1a329f6073b172c55e5777d4d4b42a90c3bba46d39a53ed95330b08cfd87",
+    "benchmarks/fact-change/qwen_http_crossover.py": "e974d151e17c4cc12896a41b2a5a1dbc394458906637762528d29fc52881591e",
+    "benchmarks/sglang_qwen_request.py": "412ef20311861594b81ae598679225c5849b820734fce0aa9afa3ed91735bd75"
+  },
+  "alternate_compiler_check": {
+    "native_compiler": "Apple clang 21.0.0 (clang-2100.1.1.101)",
+    "entry": "Isolated compile before qualification of just serve",
+    "files": {
+      "kontinuum-serve": "0a74787197185d1cee8f424b8968e8d109b90ed4e5091b3bbc555d19ae437e04",
+      "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451",
+      "libkontinuum_substrate.dylib": "d61e768fad7d0b5720d00b9d8d132c7cc418adadd6737bd4d6fd18a0d0903936"
+    },
+    "http": [
+      {
+        "process": "0",
+        "request_log_sha256": "0b52d96a9f121bd943da308c206e71cc69e5da1b5728696cf0d678cbdd6bc698",
+        "server_log_sha256": "fe3d292b7c08548d91976fe574af824b88fcd9212e594702b20baac3a95895c2",
+        "measured_seconds": [
+          2.19320675,
+          2.738110208,
+          2.721090125,
+          2.489212791,
+          2.413967542
+        ],
+        "warmup_seconds": 1.708150958,
+        "median_seconds": 2.489212791,
+        "sha256": {
+          "kontinuum-serve": "0a74787197185d1cee8f424b8968e8d109b90ed4e5091b3bbc555d19ae437e04",
+          "libkontinuum_substrate.dylib": "d61e768fad7d0b5720d00b9d8d132c7cc418adadd6737bd4d6fd18a0d0903936",
+          "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+          "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+          "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+          "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451"
+        }
+      },
+      {
+        "process": "1",
+        "request_log_sha256": "64373c6febb7799886edd7b0b717e5e8f88d3a0f81771f6012d93ab1023153f6",
+        "server_log_sha256": "9ea54d1009685e17faa643d4281f1593dbd96835385ea3775b35da36e3e28ffa",
+        "measured_seconds": [
+          2.57336925,
+          2.422401875,
+          2.499072125,
+          2.644990958,
+          2.872993417
+        ],
+        "warmup_seconds": 2.424578709,
+        "median_seconds": 2.57336925,
+        "sha256": {
+          "kontinuum-serve": "0a74787197185d1cee8f424b8968e8d109b90ed4e5091b3bbc555d19ae437e04",
+          "libkontinuum_substrate.dylib": "d61e768fad7d0b5720d00b9d8d132c7cc418adadd6737bd4d6fd18a0d0903936",
+          "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+          "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+          "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+          "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451"
+        }
+      },
+      {
+        "process": "2",
+        "request_log_sha256": "202ccd2aee26275713115b156b14f15319d1cf1eecc0452d13e1281c3a09b0e3",
+        "server_log_sha256": "37e4dd80986880f96ce34e9a1044e11ac97272970607aaa33d5108a302a160b9",
+        "measured_seconds": [
+          2.34888775,
+          2.2827085,
+          2.30004325,
+          2.349682416,
+          2.708428875
+        ],
+        "warmup_seconds": 2.342519625,
+        "median_seconds": 2.34888775,
+        "sha256": {
+          "kontinuum-serve": "0a74787197185d1cee8f424b8968e8d109b90ed4e5091b3bbc555d19ae437e04",
+          "libkontinuum_substrate.dylib": "d61e768fad7d0b5720d00b9d8d132c7cc418adadd6737bd4d6fd18a0d0903936",
+          "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+          "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+          "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+          "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451"
+        }
+      },
+      {
+        "process": "3",
+        "request_log_sha256": "28469650fc5001d15cc6e8c311be62a4f8abb7a4ebaed15addd9191d38a859f6",
+        "server_log_sha256": "0659a39541ab53f20fa401f648fcf6800c561219b6fd855344a27e06a1e74bf8",
+        "measured_seconds": [
+          3.064850541,
+          2.925887917,
+          2.95162325,
+          2.869743333,
+          2.964692042
+        ],
+        "warmup_seconds": 2.5411365,
+        "median_seconds": 2.95162325,
+        "sha256": {
+          "kontinuum-serve": "0a74787197185d1cee8f424b8968e8d109b90ed4e5091b3bbc555d19ae437e04",
+          "libkontinuum_substrate.dylib": "d61e768fad7d0b5720d00b9d8d132c7cc418adadd6737bd4d6fd18a0d0903936",
+          "model.safetensors": "fdf756fa7fcbe7404d5c60e26bff1a0c8b8aa1f72ced49e7dd0210fe288fb7fe",
+          "tokenizer.json": "c0382117ea329cdf097041132f6d735924b697924d6f6fc3945713e96ce87539",
+          "config.json": "18e18afcaccafade98daf13a54092927904649e1dd4eba8299ab717d5d94ff45",
+          "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451"
+        }
+      }
+    ],
+    "median_s": 2.609180104,
+    "numeric": {
+      "reference": {
+        "sha256": "779ec921fc5e22fa5d20863231bc87b6b1a5301f3c71a30b5906b0f4603c03fb",
+        "logits_sha256": "09f90d3f300fd4cb0fdf7a37bb146878e0f397a3a9f55d92344de3c8fca7ffdf",
+        "words": 3646464,
+        "unequal_words": 0,
+        "max_ulp": 0,
+        "token_ids": [
+          2038,
+          198,
+          256,
+          3070,
+          220,
+          16,
+          15,
+          15,
+          59,
+          4,
+          315,
+          264,
+          19419,
+          315,
+          279,
+          2790,
+          3311,
+          13,
+          576,
+          3491,
+          5302,
+          429,
+          279,
+          4024
+        ]
+      },
+      "current": {
+        "sha256": "d61e768fad7d0b5720d00b9d8d132c7cc418adadd6737bd4d6fd18a0d0903936",
+        "logits_sha256": "09f90d3f300fd4cb0fdf7a37bb146878e0f397a3a9f55d92344de3c8fca7ffdf",
+        "words": 3646464,
+        "unequal_words": 0,
+        "max_ulp": 0,
+        "token_ids": [
+          2038,
+          198,
+          256,
+          3070,
+          220,
+          16,
+          15,
+          15,
+          59,
+          4,
+          315,
+          264,
+          19419,
+          315,
+          279,
+          2790,
+          3311,
+          13,
+          576,
+          3491,
+          5302,
+          429,
+          279,
+          4024
+        ]
+      }
+    },
+    "package_retained": false
+  },
+  "retirement": {
+    "matrix_cached_copies_removed": 210,
+    "timing_process_copies_removed": 40,
+    "comparison_artifacts_distributed": 0,
+    "current_package_members": [
+      "MODEL-SHA256SUMS",
+      "SHA256SUMS",
+      "kontinuum-serve",
+      "libgambit.dylib",
+      "libkontinuum_substrate.dylib",
+      "manifest.json",
+      "run"
+    ],
+    "installed_local_release": ".gerbil/service",
+    "installed_local_sha256": {
+      "kontinuum-serve": "d5ca86ddd98a508fa5d365256897d200172dde53327da3d6c0060c12b03d3924",
+      "libgambit.dylib": "c66162cae3d6b8b908432f8308e73a62b0e40d01c8cde542028e45e99f201451",
+      "libkontinuum_substrate.dylib": "5494d2a7778ebba226cc6f7807cacfbb0272a5eec74659a03236e6c98ae217b4"
+    }
+  }
+}

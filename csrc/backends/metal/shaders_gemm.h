@@ -237,6 +237,135 @@ kernel void kont_msl_gemv_f16_0ulp(
     }
 }
 
+// A SIMD group covers two input rows and eight output channels. Each lane
+// reproduces the original lanes l and l+16 before the 16,8,4,2,1 reduction.
+kernel void kont_msl_gemm_f16_strict_tile(
+    device const float4* A [[buffer(0)]], device const half4* W [[buffer(1)]],
+    device float* C [[buffer(2)]], constant GemmParams& p [[buffer(3)]],
+    uint2 group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
+    uint sg [[simdgroup_index_in_threadgroup]])
+{
+    const uint row = group.y * 2u;
+    const uint column = group.x * 32u + sg * 8u + (lane / 16u) * 4u;
+    const uint k4 = p.K / 4u;
+    // An odd final row reuses its own input for the masked second output.
+    A += row * k4;
+    W += column * k4;
+    const uint next_row = row + 1u < p.B ? k4 : 0u;
+    float partial[2][2][4];
+    #pragma clang loop unroll(full)
+    for (uint half_group = 0; half_group < 2; ++half_group) {
+        float lo[2][4] = {}, hi[2][4] = {};
+        for (uint k = 2u * ((lane % 16u) + 16u * half_group); k < k4; k += 64u) {
+            float4 w0[4], w1[4];
+            #pragma clang loop unroll(full)
+            for (uint j = 0; j < 4; ++j) {
+                uint w = j * k4 + k;
+                w0[j] = float4(W[w]);
+                w1[j] = float4(W[w + 1u]);
+            }
+            #pragma clang loop unroll(full)
+            for (uint i = 0; i < 2; ++i) {
+                uint a = i * next_row + k;
+                float4 a0 = A[a], a1 = A[a + 1u];
+                #pragma clang loop unroll(full)
+                for (uint j = 0; j < 4; ++j) {
+                    float4 u = a0 * w0[j], v = a1 * w1[j];
+                    lo[i][j] += (u.x + u.y) + (u.z + u.w);
+                    hi[i][j] += (v.x + v.y) + (v.z + v.w);
+                }
+            }
+        }
+        for (uint i = 0; i < 2; ++i)
+            for (uint j = 0; j < 4; ++j)
+                partial[half_group][i][j] = lo[i][j] + hi[i][j];
+    }
+    #pragma clang loop unroll(full)
+    for (uint i = 0; i < 2; ++i) {
+        #pragma clang loop unroll(full)
+        for (uint j = 0; j < 4; ++j) {
+            float sum = partial[0][i][j] + partial[1][i][j];
+            sum += simd_shuffle_down(sum, 8);
+            sum += simd_shuffle_down(sum, 4);
+            sum += simd_shuffle_down(sum, 2);
+            sum += simd_shuffle_down(sum, 1);
+            if ((lane % 16u) == 0 && row + i < p.B)
+                C[(row + i) * p.N + column + j] = sum;
+        }
+    }
+}
+
+// Interleave gate and up in FP16 panels of 16 virtual channels by 32 half4s.
+// Adjacent virtual channels hold the gate and up for the same FFN channel.
+kernel void kont_msl_pack_gate_up(device const half4 *gate [[buffer(0)]],
+    device const half4 *up [[buffer(1)]], device half4 *packed [[buffer(2)]],
+    uint tid [[thread_position_in_grid]]) {
+    const uint k = tid % 224u;
+    const uint column = 2u * (tid / 224u);
+    const uint tile = (column / 16u) * 16u * 224u + (k / 32u) * 16u * 32u;
+    const uint offset = tile + (column % 16u) * 32u + k % 32u;
+    packed[offset] = gate[tid];
+    packed[offset + 32u] = up[tid];
+}
+
+kernel void kont_msl_gate_up_strict(
+    device const float4* A [[buffer(0)]], device const half4* packed [[buffer(1)]],
+    device float* C [[buffer(2)]], constant GemmParams& p [[buffer(3)]],
+    uint2 group [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]],
+    uint sg [[simdgroup_index_in_threadgroup]])
+{
+    const uint row = group.y * 2u;
+    const uint column = group.x * 64u + (sg * 4u + lane / 8u) * 4u;
+    const uint k4 = p.K / 4u;
+    // An odd final row reuses its own input for the masked second output.
+    A += row * k4;
+    packed += (column / 16u) * 16u * k4;
+    float partial[4][2][4];
+    #pragma clang loop unroll(full)
+    for (uint quarter = 0; quarter < 4; ++quarter) {
+        float lo[2][4] = {}, hi[2][4] = {};
+        for (uint k = 2u * ((lane % 8u) + 8u * quarter); k < k4; k += 64u) {
+            float4 w0[4], w1[4];
+            #pragma clang loop unroll(full)
+            for (uint j = 0; j < 4; ++j) {
+                uint w = (k / 32u) * 16u * 32u + ((column + j) % 16u) * 32u + k % 32u;
+                w0[j] = float4(packed[w]);
+                w1[j] = float4(packed[w + 1u]);
+            }
+            #pragma clang loop unroll(full)
+            for (uint i = 0; i < 2; ++i) {
+                uint a = min(i, p.B - 1u - row) * k4 + k;
+                float4 a0 = A[a], a1 = A[a + 1u];
+                #pragma clang loop unroll(full)
+                for (uint j = 0; j < 4; ++j) {
+                    float4 u = a0 * w0[j], v = a1 * w1[j];
+                    lo[i][j] += (u.x + u.y) + (u.z + u.w);
+                    hi[i][j] += (v.x + v.y) + (v.z + v.w);
+                }
+            }
+        }
+        for (uint i = 0; i < 2; ++i)
+            for (uint j = 0; j < 4; ++j)
+                partial[quarter][i][j] = lo[i][j] + hi[i][j];
+    }
+    #pragma clang loop unroll(full)
+    for (uint i = 0; i < 2; ++i) {
+        float gate = 0.0f;
+        #pragma clang loop unroll(full)
+        for (uint j = 0; j < 4; ++j) {
+            // Recreate the original 16- and 8-lane reductions before shuffling.
+            float sum = (partial[0][i][j] + partial[2][i][j]) + (partial[1][i][j] + partial[3][i][j]);
+            sum += simd_shuffle_down(sum, 4);
+            sum += simd_shuffle_down(sum, 2);
+            sum += simd_shuffle_down(sum, 1);
+            if ((j & 1u) == 0u)
+                gate = sum;
+            else if ((lane % 8u) == 0u && row + i < p.B)
+                C[(row + i) * p.N + ((column + j) / 2u)] = (gate / (1.0f + exp(-gate))) * sum;
+        }
+    }
+}
+
 struct Q4GemmParams {
     ulong qs_offset_bytes;
     uint  B;

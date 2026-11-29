@@ -1,0 +1,1294 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+title: Kontinuum engine verification
+#+options: toc:2
+
+* Engine Goal and acceptance
+
+For every supported ModelSpec, admitted plan and qualified backend, a request must
+produce the reference observables for every permitted execution order. Observables
+include intermediate values visible to downstream operators, the authorized state
+footprint and cursor, committed tokens and external effects. For each optimization compare target passes and rows, bytes moved, live state,
+and host work at the same observable frontier. Measure wall time and capacity
+separately once a qualified backend can execute both alternatives.
+
+For an algorithm choice, give the competing policies the same information
+at the decision time, the same resources and the same output contract.
+Search for inputs or event orders where each policy wins, ties or violates
+a protected cut. A counterexample should identify the first decision that
+changes the outcome and the module that could change it. Record a
+checkable witness of improved work or service alongside each claimed
+advantage. When the observations cannot separate the winning cases,
+state the information boundary and retain the stronger baseline.
+
+The unit of proof is a source lowering, a region with specified numerical and
+state effects, or a serving protocol. The unit of admission is a loaded
+ModelSpec. For a hundred fine-tunes, check the actual bindings a hundred
+times and reuse every law whose premises hold. In particular, each fine-tune
+is compared with its *own* reference weights, inputs and initial state.
+A graph with a new state transition needs evidence for that transition.
+The remaining covered regions and actor protocol keep their existing proofs.
+[[file:../proofs/lean/EngineRefinement.lean::theorem admitted_source_graph][Graph coverage and composition]] ·
+[[*What changes when loading another model][Per-load acceptance table]]
+
+The eight-core structured service takes a bound plan, output domain, state
+handles and resource bounds. The same Gerbil actor rules govern cancellation,
+callback adoption and SSE credit for each load. Progress requires an admitted
+service budget for that load. Qwen2.5-7B supplies an optional checkpoint
+geometry for the Mac profile. Its layer count, token IDs and timings belong
+to the corresponding device experiment.
+[[file:structured-batch-service.org::*Optional checkpoint geometry][Checkpoint witness]] ·
+[[file:structured-batch-service.org::*Returning a partially cancelled decode batch][Worked callback across two weight bindings]]
+
+For deterministic profiles, compare bit patterns at the declared observation
+points. For a sampled profile, hold the input, weights, numerical policy and
+branch-owned random stream fixed between the packed and serial runs. Compare
+the chosen IDs, parser checkpoints and actual word offsets over successive
+decisions. The [[file:structured-batch-service.org::*Sampling from a branch-owned random stream][integer categorical profile]]
+establishes this comparison under its mass-image and review contracts. For
+the [[file:structured-batch-service.org::*From the masked projection to the sampling distribution][masked table policy]], the proof derives the ordered mass image from the
+loaded projection, its mask receipt and the table bytes. The production
+generator and native score-conversion binary still need qualification.
+
+A proposed optimization enters the engine comparison with a source policy,
+a stronger feasible alternative and the same admission budget. The adversary
+may change candidate order, future tokens, service order or sink progress
+within the stated contract. Record a witness where the source loses, one
+where the candidate loses or ties, and the condition that selects between
+them. A deliberately broken transition must fail the corresponding check.
+The [[*Adversarial selection under one target-pass budget][speculative tree comparison]] applies this test to target work.
+The [[file:structured-batch-service.org::*Keeping one recoverable terminal value for a continuation family][terminal family comparison]]
+challenges the need to materialize a hidden row per branch. Its oracles
+vary scores behind the same signed receipt, reorder mask arrivals and
+reuse a worker or slot. Acceptance tracks terminal evaluations, score
+reads, state ownership and retention separately. Native qualification
+and the eight-core end-to-end progress goal remain open.
+The [[file:structured-batch-service.org::*A parked writer and one word of recoverable head state][parked-writer comparison]]
+links checked score classification and a typed return word to B's
+recurring service budget. It compares retained hidden, raw scores and
+the strongest ID-only shortcut, prices the transition peak and tests
+the case where B loses its grant although its own writer is ready.
+The [[file:structured-batch-service.org::*Deriving future masks from terminal guards][two-group grammar comparison]]
+derives all permitted future masks from the terminal program, compares
+a streaming pair of checked maxima with raw retention and late gathering,
+and ties its typed return to the loaded projection and B's protected turn.
+The [[file:structured-batch-service.org::*A full Step C post queue at stream completion][post-queue comparison]] applies it to host progress and memory. The
+[[*Materializing only the winning page table][winner-page experiment]] changes the physical plan under that same tree and tests when the change removes a dependent submission.
+The [[file:structured-batch-service.org::*Sharing parser work between actor waits][shared syntax comparison]] applies it to the host's parser work against private
+tries and short lists, including a full ring and a separately protected deadline.
+The [[file:structured-batch-service.org::*Feeding the winning ID into a second device phase][dependent decode comparison]] uses that lookahead on the device.
+It compares a two-submit host path, a full eager tree and two dependent
+phases on one ticket under the same peer and model-state obligations.
+The [[file:structured-batch-service.org::*Retiring an independent peer before the selected child][peer retirement comparison]] exposes a distinct choice at equal target work.
+It compares early observation of an unfinished command, host-dependent
+feedback and two prequeued tickets. Acceptance requires a serial cut and
+state oracle, failure isolation, protected operands through slot reuse, and
+both the current and following peer deadlines. Replacing the host page entry
+or publishing before the original root succeeds yields a counterexample.
+
+The [[file:structured-batch-service.org::*Scheduling two actors on the last worker permit][shared-worker comparison]] checks whether the host reservations used to price
+feedback can coexist. With a fixed device calendar it recovers a refused
+schedule by delaying one host submit. It compares two static priorities,
+independent per-row budgets and exhaustive timed interleavings. The model
+also admits a mask-range checkpoint when its save and
+join fit before the peer's turn and restoration costs less than the work
+done early. Replaying the owner turns checks the resumed mask and peer cut.
+Native qualification must account for admission work itself as well as the worker,
+control, device and writer service on the accepted path.
+
+The [[file:lineage-attention.org::*Adversarial packing at the existing width of eight][fixed-width attention comparison]] starts with the supplier's two-phase split
+law and the backend's existing grouped kernel. Under an identical one-command
+budget it derives the minimum staged loads for a two-group family topology,
+including workloads where sorted families lose or every grouping ties.
+On the four-block-root adversary the existing E1 pre-dispatch counter
+reports 56 saved slabs for both assignments. An independent enumeration of
+active physical IDs gives 112 versus 80 staged slabs per KV head and layer.
+Use this workload to qualify the scheduler's cost measure and original-row
+destination mapping before interpreting a device timing.
+The [[file:lineage-attention.org::*Certifying the static prefix for every packed row][all-row cut adversary]] breaks the E1 first/last-row assumption above
+the sort's 256-block horizon. A wrong but grammatically legal token reaches
+a different external cut. Current member receipts and an explicit renewal
+rule connect the compiler's shared-span decision to reference reads and
+subsequent actor service under a full notification channel.
+The [[file:lineage-attention.org::*Waiting for a peer while preserving B's eager cut][cohort timing comparison]]
+prices a peer that becomes ready later. Admission preserves B's eager seal
+for each covered prior device completion and both GPU routes fit the next booking.
+The [[file:lineage-attention.org::*Compiling the waiting window off the control actor][coalescer planning model]]
+also charges the decision itself. It qualifies the range once, derives
+the last admissible wake, and composes timely and cancelled worker
+results with the original singleton appointment and local writer.
+The [[file:lineage-attention.org::*Can the first actor turn justify waiting for a peer?][physical queue adversary]]
+holds two original ticket statuses fixed and varies the physical finish.
+A protected wait needs prior-command timing evidence that remains valid
+through fallback. The C62 bridge checks the spending actor's logical
+fiber capability and its current branch receipt.
+The [[file:structured-batch-service.org::*A late mask after the lead has already issued][late-mask comparison]] keeps B's eager issue,
+follows its signed return across slot reuse and evaluates A's projection
+against both a separately issued head and simultaneous score sharing.
+The [[file:structured-batch-service.org::*Sharing an unfinished BPE chunk across actor waits][prompt comparison]] follows a different cost through input admission.
+It compares whole-chunk caching, private encoding and two restart strategies
+and checks the first consumed KV state against serial execution. Report the
+attention staging and tokenizer work at their respective boundaries.
+
+Engine acceptance remains open. This milestone establishes the obligations and carries
+one stateful fusion through a modeled callback. KV service capacity is a completed
+subgoal. The following table records what would close each engine boundary.
+
+| Boundary and accountable modules | Required artifact and acceptance | Current evidence |
+|----------------------------------+----------------------------------+------------------|
+| Format/tokenizer plugins and POO ModelSpec → =compiler/graph-ir= | Normalized weights/scales, axes, vocab and special-token IDs, state law, shape, bias and numeric profile. Show reference evaluation equals IR evaluation for the declared operator domain. Changing a bound dependency must invalidate the affected invocation. | The [[file:structured-batch-service.org::*Binding quantized weights to a structured output head][quantized weight view]] derives a projection's weight operands from two physical layouts and proves the criterion for decoder reuse across loads. Native quantization from source floats and tokenizer round trips remain open. The checkpoint witness separately compares 290 normalized tensors. |
+| Graph IR → =compiler/extension-registry= / Ascent | Complete versioned def-use, effect and shape facts; candidate predicate; positive binding and a rejected match for each independent hazard. Check semantic admissibility before cost ranking. | RoPE/scatter fact predicate and a complete use scan over normalized SSA for the masked head. Negative controls cover an extra observer, a stale revision and a wrong hidden input port. Extracting these facts from production IR and lowering them into the running Ascent program remains open. |
+| Tokenizer input → actor → admitted prefill and first decode | Qualify the input plugin against its canonical sequence, bind one complete vector to the original invocation and prove the position and token passed to each admitted region. | [[file:structured-batch-service.org::*From a request's bytes to its first decode][Parametric Lean composition and two synthetic tokenizer policies]]. Native provider completeness, operand lowering and equivalence of the physical prefill chunk are open. |
+| Greedy decode → actor → subsequent decode and stream | Pair each selected ID with the updated state of the same loaded model, wait, submission and physical row. Both become inputs to the next decision. Compare each load with its own serial reference through every permitted cut. | [[file:structured-batch-service.org::*Feeding the returned token and state into the next decode][Lean induction for every finite horizon and two different state laws through local flush in Quint]]. Native state contents and lease custody, score and serialization bindings, and measured service bounds remain open. |
+| Retryable rejection or disconnect → state recovery and writer | Bind the last semantic seal and revoke the old wait. Preserve the pending input and parser, qualify the recovered model state, and preserve the irreversible byte prefix of each connection. | [[file:structured-batch-service.org::*Recovering a cut after the stream has emitted bytes][Request-to-close refinement, earlier-anchor replay and a two-stream witness]]. Native restore material, last-borrow retirement and the real transport boundary still need qualification. |
+| Dense causal chunk → mixed backend → actor result | Match token-major reference KV at every layer and demanded hidden outputs. Prove write isolation and query bounds, certify the final-layer consumer set, and retain the original query ordinals through retirement. | [[file:scheme-program-execution.org::*Last-layer demand in a causal chunk][Generic Lean refinement, two-layer paged Quint model and SysML contracts]]. Physical binary, memory ordering, complete native effect scan and time through B's fence remain open. |
+| Mixed result → independent branch actors → next decode | Publish B's candidate for review and advance A's extent under its own wait. Reserve a private final hidden before completing A's suffix. | [[file:structured-batch-service.org::*Mixed tool prefill through a structured decode and local flush][Typed compact return, reference head and finite local flush with A parked]]. Native mixed ABI and destination lifetime remain open. |
+| Single eligible ID → state-only row → sampled cut | Derive the mass for every hidden, preserve all required per-layer state and peer outputs, and gate the private draw on the original successful retirement. | [[file:structured-batch-service.org::*From the masked projection to the sampling distribution][Table-policy lowering, causal KV proof and mixed return with a hidden observer]]. The physical state-only entry, complete demand scan and return ABI still require qualification. |
+| Several uniquely determined token IDs → one causal command | Qualify every intermediate state view, the exact numerical policy and the peer's reserved deadline. Retire the original ticket and adopt each offset in order. | [[file:structured-batch-service.org::*Executing consecutive forced tokens in one command][Append-state proof and a one-ticket versus two-ticket witness]]. A destructive state update needs independent prefix recovery evidence. |
+| Selected queries → Split-8 attention → B's service budget | Bind the binary pair, full-tile read footprint, causal padding law, split scratch ordinals and ordered merge. Charge the actual staging route against the frozen page tables. | [[file:scheme-program-execution.org::*Flash GQA when four queries become two][Conditional full/compact equality and short/long traffic witnesses]]. Device primitive equivalence, padding qualification and native timing remain open. |
+| Selected region → =kernel/tile-pipeline= / substrate | Identify graph revision, normalized model, dispatch tuple, binary, ABI, dtype, math mode and state layout. Prove the candidate's ordered arithmetic, write set and frame. Freeze actual row addresses, page-root generation and leases at submit. | The [[file:structured-batch-service.org::*Which hidden row does the encoded head read?][sparse Metal head audit]] identifies the ordering edge and rejects a compact two-row offer for the packed ABI. The address and schedule proofs cover the declared source domain. Device binary qualification remains open. |
+| Continuation read footprint → shared computation and demand | Prove per-query output and state isolation for reordered rows. Validate live demand, read versions, original row ordinals, pins and strict reduction order. | The [[file:lineage-attention.org][attention model]] covers shared tile loads. The [[file:structured-batch-service.org::*One projection across different branch masks][output-head law]] counts unique projections. The [[file:structured-batch-service.org::*Pricing the producer on B's protected turn][producer grant]] charges the same ordered prefix it executes, including private writes, through B's sealed cut. Native producer provenance, executable bounds, physical traffic and task-level gains remain open. |
+| Backend callback → =runtime/inference-engine= actor | Retire only the original command after its fence, once, respecting queue order. Publish a successful retained result only into the same live branch incarnation, cut, plan, root and wait. Check stale, duplicate, cancellation, failure, slot reuse and FIFO rejection. | Lean publication/retirement laws and existing Quint slot-reuse tests. Device pin covers a set of slabs in the separate custody model. |
+| Acquired mask → dense Metal operand | Match each acquired row to the original packed ordinal. Prove every in-range bit read by the device selects against that row's mask. Order complete copies and flags before commit, and hold the addressed slot resources until original retirement. | [[file:structured-batch-service.org::*From an acquired host mask to the Metal command][Lean word/row proof and Quint handoff through SSE]]. Row and slot aliasing can yield a different legal token. Native pointer lifetimes, resource and binary qualification, and service times remain open. |
+| Nursery direct writes → protected singleton or staged fallback | Cover each final word once. Keep the prepared slot exclusive until the last CPU borrow and any original GPU ticket have retired. Preserve B's worker, slot and commit budget if a peer parks. | [[file:structured-batch-service.org::*Reserving a slot for direct mask writes][Image equality, timing threshold and four-token B trace with A undrained]]. Early reservation and the dense-only submit binding are proposed provider contracts. |
+| Gambit effect/fiber → Gerbil actor → row adoption and wave selection | Route a fiber wake to its home scheduler, authenticate the actor reply and original row, consume its one-shot and revalidate on landing. Protect a solo reservation if a group is incomplete. | [[file:lineage-attention.org::*Reusing the modern-c proofs][Imported provider theorems]] and [[file:lineage-attention.org::*From a ready actor and two tickets to B's sealed cut][timed owner, FIFO and writer composition]]. Native conformance and bounds for dispatch, inline turn work, worker supply, ordered GPU service and callback delivery remain open. |
+| Qualified vocabulary head → packed token output → branch actor | Prove candidate coverage, score order, tie and empty-mask behavior. Use the original table and ticket to map physical output ordinals to owners. | [[file:structured-batch-service.org::*From the compiled mask to the physical result row][Dense/sparse selection, swapped-row counterexample and CPU/Metal qualification gaps]]. The [[file:../proofs/lean/MaskedHeadLowering.lean][masked-head lowering]] derives equality from complete uses, the decoded weight layout, the ordered arithmetic tree and original worker receipts. The [[file:structured-batch-service.org::*Reusing the greedy selector across weight images][binary32 selector]] covers exceptional scores, arbitrary lane groupings and the signed result for the original row. Native head arithmetic, buffer provenance and executable qualification for this policy remain open. |
+| Tokenizer output → grammar mask → owner checkpoint and cut | Match the complete emitted bytes of each token under its frozen decoder context. Preserve the selected ID's lexical, parser and semantic transition. Authorize a cut against its payload and framing bounds. | The [[file:structured-batch-service.org::*From tokenizer bytes to a branch checkpoint][byte-prefix index and actor trace]] connect the mask to the qualified greedy winner. The [[file:structured-batch-service.org::*Qualifying the tokenizer byte view][tokenizer view proof]] checks every normalized slot and identifies the exact Gambit native-string boundary. Finite traces cover split UTF-8, a late reviewer, rollback and local flush. Production loader/FFI conformance, parser-language correspondence and general HTTP serialization remain open. |
+| Compiler mask reads → shared producer → independent actor waits | Prove which parser transitions can be computed once, preserve each ID and checkpoint, and give a waiting actor a private service deadline. | [[file:structured-batch-service.org::*Sharing parser work between actor waits][Adaptive cohort selection and cancellation tests]] compare exact private alternatives, expose stale subscriptions and test B through local flush against an unreadable full ring. Production parser-read extraction, worker/FIFO/sink bounds and observed work savings remain open. |
+| Actor, nursery and channels → next wave / SSE | Each admitted row retains its result and reserves space for a validated cut. A dependent successor consumes the actor's current token and mask. A parked writer retains only its stream credit and data. | The [[file:structured-batch-service.org::*Publishing all shard payloads with one acquire per row][release/acquire shard proof]] connects each row's completion word to the reference mask. The [[file:structured-batch-service.org::*When a full Gerbil channel has no readable hint][independent scan]] observes that mask even while a notifier holds its worker. The [[file:structured-batch-service.org::*Choosing workers for a row under backpressure][Gerbil nursery model]] derives the staged mask and reviewer budgets at different worker counts and checks two flushes with five peer credits retained. The [[file:structured-batch-service.org::*From a sealed cut to a local SSE flush][writer refinement]] connects short writes and local flush to the branch's next decode. Production timer service, memory ordering, HTTP buffer ownership and sink qualification remain open. |
+
+For continuous structured decode the [[file:structured-batch-service.org::*Continuous decode while a peer's channel and writer are parked][repeated service contract]] connects the selected
+worker crew, original GPU retirement, branch owner and successful local flush
+to the next pair's grant. Its timing guarantee requires the admission,
+physical join and local writer budgets at each reachable step.
+
+A native qualification record must name source and binary hashes, compiler/driver flags,
+backend and hardware, operator, precision and supported input bounds. A later dispatch
+can reuse the record only for a matching plan and target. The proof and differential
+run are independently identifiable. Track coverage per operator/profile/backend, with
+the decomposed reference path available when a candidate has no current evidence.
+[[file:../sysml/clause/engine-verification.sysml][Cross-plane model]] ·
+[[file:scheme-program-execution.org::*Exact admission for arbitrary suffix lengths][Completed KV capacity proof]]
+
+** What changes when loading another model
+
+| Change presented by a loader | Evidence the engine reuses | Check made for this load |
+|------------------------------+----------------------------+--------------------------|
+| Another fine-tune changes the tensor values | Operator and backend laws quantified over the loaded weights, plus actor, ticket and stream laws | Bind the new bytes and tokenizer to the request. Check shapes, representation and bounds. Entries that bake values into code must match those values or be regenerated. |
+| Layer count, hidden width or vocabulary changes within supported bounds | The same local rules and their plan-composition proof | Normalize the full graph, cover each operation in order, check tensor extents, mask size, scratch and the actual batch budget. |
+| A graph introduces a different state update, routing operation or numerical contract | Rules for every unchanged region and the existing serving protocol | Supply a qualified reference decomposition or a local refinement for the new semantics. Admit the plan once all regions are covered. |
+
+Consider one fused region with two weight ports. A binary embeds the scale at
+port 1 and reads the bias at port 2 on each invocation. Two loads expose the
+represented operand identities =(71,80)= and =(71,90)=. Both can run the
+same binary. Each uses its own bias and must match its own reference result
+and state update. A third load =(72,90)= needs another entry for this region.
+Even within the second load, an occurrence wired to slots =(2,1)= sees 90
+at port 1 and declines the specialization. These integers identify resolved
+weight views, including their scales and encoding.
+
+The format adapter supplies the authenticated operand table. Graph IR owns
+the ordered port-to-slot mapping at each occurrence. Ascent checks the
+binary's declared embedded ports against that table before selecting the
+entry. The loader and IR must still qualify decoding and the actual port map,
+and the backend must establish which operands its binary embeds and that
+its arithmetic and state effects refine the region. Once these obligations
+hold, the algebraic operand proof applies to any number of ports, weights
+and loads. The actor keeps continuations, state leases and pending output
+scoped to their original executions.
+[[file:../proofs/lean/EngineRefinement.lean::theorem run_current][Operand substitution law]] ·
+[[file:../sysml/clause/engine-verification.sysml::calc def ModelSubstitution][Load, port-order and stale-table cases]]
+
+For two simultaneously live loads, Graph IR and Ascent must also account for
+the weight ports the batch ABI broadcasts. The inspected Metal forward loads
+one context's weights for every row. The formal service profile splits two
+fine-tunes across context-owned tickets on the shared device queue. B can
+retire while A's host notification waits if B holds its own slot and service
+budget. [[file:structured-batch-service.org::*Two model bindings on one device queue][Packed operand law, context FIFO and actor delivery]]
+
+For example, the [[file:../proofs/lean/HiddenScratch.lean::theorem projection_return][scratch-to-projection theorem]] quantifies over hidden width, graph, input and weight values.
+Each qualifying load gets its own signed result. Its backend supplies a
+physical address and device-order contract for that plan. The
+[[file:structured-batch-service.org::*Device scratch across two live submissions][two-slot counterexample]] applies equally to every model that uses this lowering.
+
+The [[file:structured-batch-service.org::*Which hidden row does the encoded head read?][source audit of the sparse Metal head]] gives a concrete admission decision.
+The encoder orders final RMSNorm before projection. The loaded packed head
+addresses hidden by physical row and projects each row's candidates. It
+cannot accept a single compact hidden and a price for one projection of the
+candidate union. A qualified singleton remains available to the protected
+actor. Another backend can offer a union binary for the same engine plan
+by qualifying its operand layout, result order, arithmetic and cost.
+
+The unit of reusable evidence is a normalized operation or region with a specified
+state transition, numerical contract, representation, supported bounds and target.
+An engine user can load many checkpoints covered by the same evidence. Each load
+still establishes the identity of the actual artifacts. A checkpoint name plays
+no role in the admission decision.
+
+For a new checkpoint, start with its normalized graph and the capabilities the
+graph requests. The artifact loader binds tensors, dimensions, token IDs and
+state layout once for this load. Graph IR and Ascent check each occurrence
+against the registered rules. If all occurrences are covered, the existing
+composition theorem covers the request. If a new recurrence, routing rule or
+numerical mode changes an observable, qualify that primitive or a reference
+decomposition and reuse it wherever the same conditions hold. This is the
+acceptance unit for the engine Goal, including its eight-core service profile.
+
+For example, two loads may use the same qualified projection with different
+weights. Each compares its output with its own reference. At a fork within
+either load, the compiler can also derive whether two rows may compute the
+projection's input once. It follows the actual normalized graph back to the
+frozen inputs. A model that reads recurrent state can yield a different
+sharing decision from one whose selected subgraph reads only token and
+position. Both use the same compiler proof and actor protocol.
+[[file:structured-batch-service.org::*Deriving a shared producer from the loaded graph][Proof, module handoffs and two anonymous graphs]]
+
+The same distinction holds after a load starts serving requests.
+=DecodeFeedback.from_prompt= applies to every admitted body and compatible
+weight image. Each load feeds back its own tokens and state into its next
+decode. =DecodeFeedback.other_load= rejects an outstanding row addressed to
+a different binding even if both loads use the same proven operator rules.
+[[file:../proofs/lean/DecodeFeedback.lean][Model-parametric serving proof]]
+
+For a concrete service decision, consider granting A a replay while B needs
+one more structured decode. The scheduler consumes a positive token witness
+or an adopted mask from B's decoder, the ordered catalog for B's binding,
+and the current service deadline. A change of weights can change B's winning
+ID and next parser state. The next row obtains its own evidence. If requalified
+entries cover the same support sizes in order and each yields the same timing
+verdict, the admission decision transfers across loads. This holds even if
+their binary handles differ. A new cost envelope is checked against the
+current deadline. No agreement between the two loads' token streams is needed.
+[[file:../proofs/lean/ReservedHead.lean::theorem requalified_catalog][Catalog substitution law]] ·
+[[file:structured-batch-service.org::*Reserving a peer decode on a new load][Actor and backend handoff]]
+
+For example, the recovery scheduler can run one proof over both an append-only
+history and a cell updated in place. POO binds the loaded plan, the sealed
+input position and its selected IDs. The backend supplies the state transition
+for that binding. The Gerbil actor can split the replay differently on every
+request. The completed cursor must recover the same position, pending ID and
+related state as *that load's own seal*. Its cost envelope can change even
+while the state law stays valid. The service checks the current shape's costs
+before promising another branch a deadline.
+[[file:structured-batch-service.org::*Admitting replay ahead of a live decode][Compiler, actor and backend handoff]] ·
+[[file:../proofs/lean/ReplayAdmission.lean::theorem transferred_seal][Quantification over the loaded graph, weights and both state types]]
+
+The [[file:structured-batch-service.org::*Two occupied slots through the next local flush][two-slot service model]] also binds this result to a particular peer
+flush. A deferred replay, a failed command that still has to retire, and
+a successful transfer have distinct resource effects. The original device
+borrow, the nursery's read borrow and the actor's right to install each
+have a different release condition. Native callback and join conformance
+and bounds for a real backend and writer remain open.
+
+| Change | Responsible module and acceptance |
+|--------+-----------------------------------|
+| Weights, adapters, vocabulary or dimensions inside registered bounds | Format/tokenizer plugins and POO bind the actual tensors, scales, shape, token mapping and state layout. Check every applicability guard. A theorem quantified over admissible weights applies to the new values. Each bound invocation keeps its own identity. A binary that embeds weights must match those constants. |
+| A different composition of known operations | Graph IR provides a dependency-ordered schedule. Ascent checks dataflow, aliasing, state effects and each fusion's preconditions. The plan must cover the entire reference schedule once, in its admitted order. A qualified decomposition can serve uncovered fusions. |
+| New observable semantics or an uncovered target | The owning adapter supplies a local reference and refinement. Examples include MLA's latent and positional state, an SSM recurrence, MoE routing/combine order, and a quantized kernel's rounding. Each admitted route covers its outputs, updates and frame. An unsupported operation or target declines admission until a qualifying route exists. |
+| A different request or branch | The Gerbil actor binds its continuation, private state and output to the row, submission and one-shot. Branch identity and the exact loaded plan must still match at adoption. Workers and callbacks may complete in another order. |
+
+For an ordered ModelSpec graph, the reusable front-end proof lives on the
+source operator rule. POO supplies each occurrence with its actual ports,
+attributes and state effects in dependency order. Graph IR instantiates its
+rule on the load. A successful expansion must preserve the full reference
+state for every compatible weight and entering state. This includes any
+observable intermediates. An empty expansion requires the identity law.
+
+=SourceAdapter.admitted_source_graph= composes these local laws in source
+order, then applies Ascent's exact ordered region cover to the resulting IR.
+The backend can fuse across source-node boundaries. Adding layers or composing
+existing supported operators requires checking rule applicability and partition
+coverage on the new graph. The loader still checks the actual artifacts. If
+one source occurrence has no expansion, =refuses_iff= rejects that graph even
+when every other occurrence has a registered rule. A new topology that
+reorders effects needs its own ordering justification.
+
+For example, one registered source node represents the recurrent cell
+=h ← h*w+x= and emits the new value. Two smaller source nodes express the
+same multiplication and update. Lean accepts a graph containing the cell
+followed by those two nodes, lowered to two identical backend regions, for
+every admitted weight and initial state. A reset inserted anywhere is declined
+by this adapter. These are anonymous operators with exact natural-number
+arithmetic. Native floating-point and SSM entries need their own local laws.
+[[file:../proofs/lean/EngineRefinement.lean::theorem admitted_source_graph][Composition from operator rules]] ·
+[[file:../sysml/compiler/graph-ir/inference-region.sysml::calc def SourceLoweringChecked][Source expansion]] ·
+[[file:../sysml/clause/engine-verification.sysml::calc def BindSourceGraph][Handoff to region admission]]
+
+A concrete example is the [[file:structured-batch-service.org::*Reusing the greedy selector across weight images][structured output selector]]. Two anonymous weight
+images with a common hidden input and mask choose different token IDs. One
+word-ordering theorem covers both. The substrate reuses its selector evidence,
+the loader binds the second image, and a callback for the first load has no
+authority over the second. The check requires no checkpoint download.
+
+For a graph with a different layer count or a new arrangement of registered
+operators, [[file:../proofs/lean/EngineRefinement.lean::theorem covered_graph_refines][covered_graph_refines]] gives the acceptance result directly. Take a
+proposed partition of the new graph. Its blocks must flatten to the source
+schedule in order, including every repetition. Each block must be nonempty and
+have some entry qualified for this binding. These conditions suffice to build
+an admitted plan. Once its entries are chosen, the same plan refines the source
+for every compatible weight image and related initial state under the adapter
+and backend laws. Each new binding can apply this theorem directly, including
+the first load of a previously unseen graph. The [[file:../sysml/system-requirements.sysml::modelParametricExecution][system requirement]]
+links the compiler's coverage check to the actor's original-invocation check.
+This also identifies where new evidence is due. A missing fused entry permits
+another partition using qualified component entries. A missing state law leaves
+every partition that relies on it uncovered.
+
+The SysML example binds a new graph using the same two contracts in the order
+/ordinary, recurrent, ordinary/. Swapping the offered entries, omitting the
+last occurrence or failing the graph's exact-cover check prevents binding.
+The ordered graph and its per-block qualification are compiler inputs. A valid
+plan still needs its own runtime state and ticket identities on each load.
+[[file:../proofs/lean/EngineRefinement.lean][Partition and plan theorems]] ·
+[[file:../sysml/compiler/extension-registry/region-selection.sysml][Ascent coverage]] ·
+[[file:../sysml/clause/engine-verification.sysml][Cross-module substitution check]]
+
+=from_rebound_recipe= derives admission for a new load from the fields the
+registry actually inspects. For each region the registry provides a projection
+of the binding and proves that checking those fields gives exactly the original
+qualification decision. Given the same normalized schedule, compare the
+projections only on the regions in the recipe. When they match, the theorem
+reuses the recipe and compares its output and updated state with the source
+evaluator on the *new* weights and initial state. It quantifies over every
+such load. Equal projections are sufficient for this reuse path. A changed
+projection goes through ordinary admission and may still qualify.
+
+For the modeled RoPE/scatter entry, =Rotary.with_new_weights= discharges the
+projection comparison for any replacement weight identity. Its static check
+reads the operation sequence, backend, binary ABI, numerical profile and state
+layout. The new dispatch must still satisfy the graph, address, write coverage
+and kernel arithmetic obligations. Conversely, consider the cell
+=h' = h*w + x=. If an entry embeds a constant =c=, an initial state of one
+and a zero input expose the value directly. =Recurrence.embedded_weight_exact= proves that
+the specialized and ordinary cell agree for every input and state exactly
+when =c= equals the loaded weight. The registry checks the corresponding
+constant operands for that entry. A different weight elsewhere in the model
+does not by itself invalidate those constants.
+
+The new execution carries its own binding. =stale_plan_declines= rejects an
+old bound plan after a weight change. The actor matches its continuation,
+state and pending results to the current branch and submission.
+[[file:../proofs/lean/EngineRefinement.lean][Registry projections and the two weight cases]] ·
+[[file:../sysml/compiler/extension-registry/region-selection.sysml][Registry qualification]] ·
+[[file:../sysml/clause/engine-verification.sysml][Model substitution across modules]]
+
+=from_model_spec= composes two obligations. The adapter shows its source
+evaluator agrees with the normalized schedule on the loaded weights. The registry
+shows that each admitted region simulates its source operations from every
+related initial state. Induction over an exact ordered cover then preserves
+the output and state relation for the whole plan. For a graph transformation
+that reorders operations, the lowering adapter first owes a dependency/effect
+preservation proof. A registry with an incomplete observation relation can
+only certify its declared observations. The registry must exhibit the reference
+and native observation functions and prove that related states yield equal
+observations. The rotary instance observes the whole word memory, including
+untouched addresses. The recurrent instance observes both state and output trace.
+
+The Lean registry interface admits several distinct state and output contracts. RoPE plus KV scatter uses
+the existing pair-domain refinement, conditional on the numerical kernel law
+and actual write coverage. An exact recurrent cell multiplies the old state by
+a weight, adds the input, stores the new state and appends it to the output trace.
+=Recurrence.any_weight= admits every natural weight and any repetition count.
+It illustrates a new state law without a production SSM qualification claim.
+In the service model two different vocabulary mappings and state-law identities
+exercise the same prefill, decode and owner transitions. The original submission
+can retire after the active binding changes. Its values cannot enter the new binding.
+[[file:../proofs/lean/EngineRefinement.lean][Conditional plan composition and the two registries]] ·
+[[file:../sysml/clause/engine-verification.sysml][Binding and rule reuse across modules]] ·
+[[file:structured-batch-service.org::*Batch and observable result][Output-domain substitution through SSE]]
+
+** Which compilation stages can another load reuse?
+
+POO resolves the current artifacts. Graph IR records the dependencies of the
+normalized graph, Ascent records those of rule admission, and the backend
+records those of the target recipe. Each stage key must cover everything its
+producer reads. A weight-parametric operator can reuse its proof across
+fine-tunes. A recipe that embeds a weight value must account for that value
+in its key. Each load binds its actual tensors and local handles.
+
+| Change to an authenticated plan image | Work on the current load |
+|---------------------------------------+--------------------------|
+| Missing image, failed provenance, or changed graph semantics | Rebuild the normalized graph, rerun admission and lower the recipe. |
+| Same graph, changed rules or only the graph was saved | Reuse the graph, rerun admission and lower. |
+| Same graph and admission, changed target or no recipe was saved | Reuse graph and admission, lower for the current target. |
+| All stage keys match a complete image | Bind the verified recipe to the current process and device. |
+
+=PlanStartup.restore_eq_cold= quantifies over the three stage functions and
+every sound saved image. It proves that restoring yields the same graph,
+admission and recipe as cold compilation with the current keys. Qualification
+of stage dependencies and artifact decoding is the producer's obligation.
+The =from_saved_plan= theorem joins that result to =from_model_spec=. Given
+an admitted cold recipe and the current binding's lowering and backend laws,
+restoring yields the same admitted plan and its observed output and state
+agree with the reference on the loaded weights.
+The core gate reads no checkpoint files. Worked counts for one checkpoint
+live in a separate fixture.
+[[file:../proofs/lean/PlanStartup.lean][Engine startup law]] ·
+[[file:../sysml/clause/engine-verification.sysml][Cross-module startup decisions]] ·
+[[file:../proofs/lean/QwenPlanStartup.lean][Optional checkpoint counts]]
+
+For execution checkpoints the owner receives the loaded logical descriptor
+independently of the physical plan. The Quint fixture reuses the nested
+capture, cancellation, restore and publication sequence for an append-KV
+binding, a different weight binding, and a replace-cell graph. A retained cut
+from the first binding is rejected even when it is still present in the
+second owner's saved-cut set. The finite model checks ownership and the
+observable control trace. Each numerical state transition still requires its
+own registered refinement.
+[[file:../proofs/quint/transactional-plan-rollback/execution_checkpoint.qnt][Checkpoint substitution and stale-cut checks]]
+
+** Lowering a structured output head
+
+For one branch, the source requests the lowest-ID greedy winner among the
+allowed tokens given its final hidden vector. The normalized graph projects this
+vector against the output weights, then applies the frozen mask and selects
+the winner. The proposed fused entry visits the allowed weight rows directly.
+The observable after this region is the selected token and the entire incoming
+state outside the head, including any KV root, RNG and committed stream.
+The reference IR can discard its private logits after the selector consumes them.
+
+| Owner | Evidence crossing the interface |
+|-------+---------------------------------|
+| POO and Graph IR | Supply the model's output contract, original graph revision, projection and selector ports, and all uses and exports. The checker walks the normalized nodes in order, rejecting unknown reads, forward references and duplicate definitions. The projection must read the ModelSpec’s hidden input port. The selector must define its requested token port and be the sole reader of the adjacent projection. Asking for logits or storing them in a continuation checkpoint adds an observable use. |
+| Ascent and the extension registry | Admit this sparse rule only for a supported greedy dependency, a complete dot product and the same ordered reduction over the hidden dimension. An entry for another reduction or numerical profile needs its own refinement. If complete logits are requested, a qualified plan must produce and preserve them. |
+| Format plugin and backend | Supply a bound decoded weight image covering =V × H= and the arithmetic of the dispatch profile. The group-32 format proof derives this image from the actual bytes and a qualified decoder. The head then evaluates the ordered arithmetic on those words. Other plugins can discharge the same interface. |
+| Contract decoder and Gerbil owner | Match the loaded binding and the original row key, including mask revision, branch incarnation, attempt and step. Use the counted, bounded shard payload only when it is complete, nonempty and within the sparse limit. The previous mask proof supplies the exact candidate permutation. A stale or truncated list cannot enter the sparse plan. |
+
+=from_worker_to_plan= instantiates the general ModelSpec theorem with a
+constructive lowering of the projection and masked greedy selection. For an
+eager full head with =V= rows, hidden width =H= and =C= unique allowed IDs,
+=saved_weight_coordinates= derives =(V−C)H= omitted logical weight coordinates.
+The witness with two candidates (7 output rows, width 4, allowed IDs 1 and 4) returns
+token 4 while its frame stays 53. The eager projection accounts for 28 logical
+weight coordinates, the gather for 8. These are per-row counts at the head.
+Physical memory traffic, cache behavior and service time require device evidence.
+The [[file:structured-batch-service.org::*From the compiled mask to the physical result row][F16 source-order counterexample]] yields different winners at hidden widths 16
+and 4,096, so equal candidate sets alone cannot qualify a sparse binary.
+
+For the strict F16 GEMV recipe, the proposed gather reproduces the reference
+lane order with an indirect weight-row base. Branches with different reference
+expressions can decode in separate slots after the registry qualifies their
+singleton shapes. The protected actor checks the actual entry's service bound
+before consuming its one-shot. A missing singleton is a concrete progress gap
+when its peer is backpressured.
+[[file:structured-batch-service.org::*Sharing the reference reduction across candidate rows][Constructive arithmetic refinement]] ·
+[[file:structured-batch-service.org::*Choosing a head for two ready actors][Numeric admission and stream progress]]
+
+The present Scheme graph names =lm-head= and =vocab-bitset-mask=. Its consumer
+lists refer to producer nodes, while the qualified model also needs SSA port IDs,
+complete effect/export reads and a revision-bound numerical expression. Extraction
+of those facts and correspondence to a compiled device entry remain open.
+[[file:../../compiler/graph-ir/objects.ss::make-transformer-decode-graph][Gerbil graph construction]] ·
+[[file:../sysml/compiler/graph-ir/inference-region.sysml][Graph facts]] ·
+[[file:../sysml/compiler/extension-registry/region-selection.sysml][Rule admission]] ·
+[[file:../sysml/clause/structured-batch.sysml][Structured wave]] ·
+[[file:../proofs/lean/MaskedHeadLowering.lean][Formal lowering and admission checks]]
+
+* Execution checkpoint and branch ownership
+
+The unit of recovery is an execution checkpoint. Its Scheme continuation identifies
+the rest of the program and its dynamic environment. The owner must also be able
+to reconstruct the model input at the exact next position, the private proposal
+and the rights to publish or adopt a device result.
+
+| Component | Ownership across repeated and nested restores |
+|-----------+------------------------------------------------|
+| Control, logical and physical plan | Share immutable code and normalized weights. Invoke the original delimited continuation with a new branch image. Check plan identity and shape bounds before binding a row. |
+| Model state | A checkpoint owns a retained version root, logical position and pending input token. Each restore forks a writable child. Dense KV shares prefix slabs and copies a dirty tail. MLA needs a root for the latent and positional components. SSM needs the old recurrent value until the final reader and device fence release it. A hybrid root must restore every component to the same position. |
+| Sampler, parser and validator | Save branch-private RNG state, parser stack or persistent prefix, validator progress and uncommitted suffix. The first slice uses greedy sampling and a replay-agreement validator. Quint varies symbolic RNG, parser and validation cursors. |
+| Async dependency | The physical ticket names queue instance, slot and submission epoch. Its holds last until terminal retirement. The actor's one-shot waiter additionally names the branch incarnation, source image and plan. An unmatched completion drains its physical holds. Its result has no publication authority. |
+| Output and tools | The stream owner serializes validation and append at the saved committed offset. Score, draft and replayable verification progress are private. A tool receipt and the authority to append a segment stay with their owner across forks. |
+
+For a state family the interface is =checkpoint / fork / prepare_write / restore /
+release=. The allocator must account for both logical roots and outstanding
+device readers/writers before reusing storage. Prepare a fresh writable tail
+before submitting its address. In this profile a settled root may be captured
+multi-shot. After submit, an actor may park a one-shot wait only after the ticket
+and its holds have been registered. The device callback signals the fence. The
+queue owner retires it and then the matching actor can advance. This makes the
+location of mutable variables in the captured dynamic environment consequential.
+In the witness, the immutable suffix is part of each image and the waiter,
+commit cursor and arena owner are shared serial capabilities.
+
+** Restoring a hybrid state at one continuation cut
+
+Consider a model with two persistent components. At each position the model
+reads the current KV and cell, appends a key and produces the input to a
+recurrent update. Call that intermediate value the /driver/. Both components
+can influence the next token. A plan that executes beyond a resumable cut owes
+an observation law at that cut even if its terminal state is correct.
+
+| Owner | Required evidence or handoff |
+|-------+------------------------------|
+| ModelSpec and Graph IR | Identify the ordered cell update, all its input operands and its numerical policy. Bind the normalized model, state layout and actual input history. The driver's representation can include an intermediate activation. |
+| Ascent and backend | For the recorded-driver entry, show that the clipped KV view is exact, each driver equals the corresponding reference operand, and replay uses the qualified update. Cover every adoptable offset. Charge recording stores to the command and reserve the physical bytes for the actual shape. |
+| Recurrent-state provider | Retain a cell anchor at or before the cut and a contiguous driver interval from the anchor to the cut. Authenticate the KV view, anchor and record against one immutable history. Each reader holds its storage until its last use. |
+| Gerbil branch actor | Collect both receipts under the same fresh restore attempt. Check source identity, current wait and committed stream frontier on landing. Install the pair in one serialized turn after successful one-shot target entry. A cancelled or failed landing exposes neither component. |
+
+The join uses the existing actor wait and landing gates. For a fiber-backed
+wait the Gambit fiber wake returns to its home scheduler. Waking the owner,
+claiming its one-shot and entering the continuation are separate events. A
+winding failure can occur after the claim. The next attempt gets a fresh
+wait even when it wants the same immutable cut.
+[[file:lineage-attention.org::*Reusing the modern-c proofs][Gambit effect and fiber obligations at the actor boundary]]
+
+For an anchor at position =a= and a cut at =p=, the restoration reads KV through
+=p= and folds exactly =p − a= drivers from the saved cell. With a stride of
+=d= bytes, retaining the drivers of an =n=-position command reserves =n × d=
+bytes in addition to the anchor and KV leases. A certified alias of existing
+storage can satisfy the read obligation if its contents and lifetime match.
+The Lean proof includes cross-component dependencies in the forward step,
+derives equality to serial execution for any anchor and later suffix, and
+feeds the recovered state into the admitted next plan. The provider must match
+the actually read KV and driver prefixes. Unread tails may differ or have
+already been discarded. A second theorem
+exhibits an update that erases the previous cell. Even the full terminal KV,
+cell and token sequence cannot reconstruct the earlier cell for every starting
+state. Retaining the anchor or an equivalent recoverable origin matters here.
+[[file:../proofs/lean/HybridCheckpoint.lean][Hybrid state and resumed-plan theorems]] ·
+[[file:../sysml/runtime/recurrent-state/hybrid-checkpoint.sysml][Recovery materials]] ·
+[[file:../sysml/clause/hybrid-checkpoint.sysml][Admission, join and landing]]
+
+In the finite witness, inputs 1 and 2 produce KV =[1,5]=, drivers =[2,7]=
+and final cell 11. At the cut after input 1 the cell is 2. The next decode
+observes the last KV plus the cell. A successful restore commits =[1,3]=.
+Keeping cell 11 with the same clipped KV commits =[1,12]= through the very
+same stream protocol. The first command's original, successful retirement
+authorizes the archive. A later abandoned ticket can retire while the two
+recovery receipts arrive. The actor accepts only the current pair. The finite
+closure checks every order of the two replies, claim, landing, old signal and
+retirement on the successful path. Separate traces cover failure, cancellation
+after claim, retry of the identical cut and a change to the external frontier.
+
+The service model also checks the shared worker pool in B's two-token window
+with A's output credit full. Across its 32 reachable states, reserving up to
+four of seven worker permits for outstanding recovery work preserves every
+B transition. With five held indefinitely, B cannot launch its initial
+three mask shards. The eighth permit serves control turns. This bound is for
+these shard demands. Delivery still depends on fair service, completion of
+the device work and a writable B stream. A's recovery needs its own eventual
+worker service. Four available permits do not prove any time bound.
+[[file:../proofs/quint/transactional-plan-rollback/hybrid_checkpoint.qnt][Recovery, stream counterexample and worker window]]
+
+The current POO prototype declares the state kind and a shared block pool,
+token history, block IDs and prefix hash. Its append operation allocates or
+reuses a block from the extended hash. The native provider still owes the
+numerical cell and driver correspondence, immutable buffer lifetimes and
+execution costs for a real hybrid kernel.
+[[file:../../runtime/recurrent-state/objects.ss::(def RecurrentStateContract][Current recurrent-state contract]]
+
+** Recording recovery drivers for selected rows in a packed command
+
+A hybrid operator already computes the input to its recurrent update. A
+qualified fused entry can store that value once for each position whose
+branch needs recovery. It can omit the store on a peer that needs only its
+normal model state and output. This changes archive traffic and retention.
+Both branches still execute their causal state transitions.
+
+| Handoff | Contract |
+|---------+----------|
+| Graph IR → Ascent | Identify the complete ordered driver operand at its SSA definition, the consuming update, graph revision and exact codec. The compiled store must read the register version consumed by that update. A register reused for the resulting cell can hold a different value. |
+| Branch actors and coalescer → backend | Freeze each original position's owner in physical command order and the set of owners to record. A complete demand snapshot must cover all observable recovery needs. Check the selected binary and reserve the actual compact extent and its exclusive writer before issuing a ticket. Refusal publishes neither resource. |
+| Backend → retained cut | The physical record ordinal equals the number of recorded positions preceding the source row. Each stored word has one address. Round-trip decoding, actual store coverage, arithmetic, visibility at retirement and buffer lifetime belong to the provider. A successful original retirement transfers a hold on the archive independently of command-slot reuse. |
+| Recurrent-state → Gerbil restore worker | Freeze the original table, allocation generation and branch offset with the archive. A worker borrows it under its precise wait, reads the complete interval from the bound cell anchor to the cut, and releases its own borrow after the final read. The serialized actor rechecks its live wait before installation. |
+
+The Lean model runs a packed body over independently owned branch images.
+The producer law is local to one compiled step and its SSA operand. Induction
+over the command derives the compact driver stream for each branch. The
+memory proof models all word writes to a padded array, any permutation with
+the exact write footprint, and subsequent writes disjoint from the held
+words. Reading the codec lanes from that memory supplies the driver prefix
+needed by =recover=. The resulting KV and cell at each cut agree with serial
+execution. Reordering other branches preserves this result whenever the
+branch's own ordered input sequence and recovery demand match.
+[[file:../proofs/lean/PackedRecovery.lean][Packed execution, memory reads and cut refinement]] ·
+[[file:../sysml/compiler/extension-registry/region-selection.sysml::calc def LegalDriverStore][SSA and demand qualification]] ·
+[[file:../sysml/kernel/substrate/driver-tape.sysml][Storage layout and original ordinals]]
+
+Take physical input order =[B0,A0,A1]=. B consumes 3. A consumes 1 and 2.
+Recording all positions produces drivers =[6,2,7]=. Recording only A
+produces =[2,7]=. B reaches the same next value 9 in both runs. At A's first
+cut, its correct driver is 2. Looking up the first physical record in the
+all-row archive returns B's 6. Looking up source ordinal 1 in A's compact
+archive returns A's second driver 7. With all other checks intact, these
+errors commit =[1,7]= and =[1,8]= respectively. The correct stream is =[1,3]=.
+
+For =R= recorded positions, =W= payload words and a pitch of =P= words,
+the proposed command issues exactly =R × W= logical 32-bit stores. This
+layout reserves =4 × R × P= bytes from its aligned base through the final
+padded record. With two payload words and a three-word pitch, the example reduces six stores to four
+and the reservation from 36 bytes to 24 bytes. The fixture starts at byte 4
+of its resource. The corresponding exclusive ends are bytes 40 and 28.
+Native costs depend on actual allocation reuse and memory transactions.
+
+In the slot-reuse witness a worker still holds the old archive after its cut
+owner releases it. The same slot can issue a new epoch with a distinct
+destination. Reusing the old allocation waits for the worker's final return.
+A late release from the old epoch cannot drop a hold on the new generation.
+In the structured service witness A also has a full output queue. B's
+independently qualified solo shape takes two decode steps and flushes its
+local SSE segment while that archive remains held. Incomplete demand or a
+new recovery obligation on B prevents using that route. When an earlier A
+command still occupies the FIFO head, B can signal completion independently.
+B's token reaches review after A's original fence retires.
+[[file:../proofs/quint/transactional-plan-rollback/hybrid_checkpoint.qnt::run hybridPackedRowsTest][Packed bytes and wrong-stream controls]] ·
+[[file:../proofs/quint/transactional-plan-rollback/hybrid_checkpoint.qnt::run hybridPinnedPeerTest][B's two-token service window]] ·
+[[file:../sysml/clause/hybrid-checkpoint.sysml::calc def PackedDriverBoundary][Compiler, lease and actor checks]]
+
+The current Metal ticket await copies token outputs when logits were requested,
+releases its deferred sequence pins and frees the slot. Qualifying an actual
+hybrid binary still requires the lowering from model SSA to live registers,
+driver storage coherence, independent post-retirement allocation holds and
+service costs for that shape.
+[[file:../../csrc/metal/kontinuum_metal_exec.m::int32_t kont_metal_batch_await_ticket][Current Metal retirement]]
+
+** Compilation, import and backend qualification
+
+The importer describes logical tensor names, shapes and encoding, group scales,
+alignment, storage owner and tokenizer identity. Preparation may map, pack or copy
+weights into the target layout. A logical node describes its state reads/writes,
+observable effect, cut, numerical requirement and completion. A legal fused
+region must preserve those observations. Rank legal regions using device costs.
+At instantiation bind a compatible target entry and state layout. A different
+shape regime, quantization layout, accumulator, hardware or executable can require
+a new physical plan. The target API needs capability discovery, prepare, memory
+import/copy, state fork/prepare-write, dependency-aware submit, completion
+observation, retirement and release, and device-time and byte counters.
+
+** Recovery protocol across loaded models
+
+Run =just verify-execution-checkpoint= for the finite engine protocol checks.
+The [[file:../proofs/quint/transactional-plan-rollback/execution_checkpoint.qnt][Quint model]]
+checks target refinement, repeated restores, isolation, adoption, validation
+and ordered publication. After a fixed cancel/restore prefix it exhausts
+the closed suffix with three pages and two outstanding submissions, including
+failure, late signal, repeated notification and cancellation. There are 50
+reachable states and 133 distinct state-to-successor pairs including stutters.
+A further nested trace issues a third ticket. Drainability assumes each issued
+command eventually signals and the queue owner retires it. Arbitrary schedules,
+external tool crash recovery and hardware memory ordering require additional
+evidence.
+
+** Integration witness for one checkpoint on CPU and Metal
+
+The [[file:../proofs/qwen-checkpoint/compile.ss][bounded compiler]] builds the ModelSpec with POO,
+derives candidate admissibility with a real ASCENT session and emits two plans
+for the same logical graph. The backend step is bound before walking the plan.
+Candidates spanning a capture, beginning at a capture or selecting the native
+F32 batch entry for Q4 are rejected. The witness records layouts, executable
+identities, bounds, and the observed greedy-token guarantee. Its small capability
+relation covers this profile. General alias analysis, a cost model, a portable
+prepared-plan ABI and a persistent plan cache remain engineering obligations.
+
+The [[file:../proofs/qwen-checkpoint/qwen_reference.py][CPU reference]] normalizes the resident
+Qwen2.5-0.5B-Instruct BF16 SafeTensors and compares packed bytes, FP16 group
+scales and FP32 vectors with Kontinuum's KNTQ v1 container. Native Metal opens
+an isolated directory containing only that container and config. The tokenizer
+and template sidecars are content-identified. The run starts at a token ID.
+Text tokenization, interchangeable tokenizer plugins and GGUF require separate
+witnesses. The [[file:../../csrc/kontinuum_q4_loader.c][production cache reader]] checks fewer identity
+fields than the independent comparison. The [[file:../../csrc/kontinuum_transformer.c][native CPU batch]]
+accepts F32 weights and uses adjacent RoPE pairs with base 10,000. This Qwen
+reference implements NeoX pairs, base 1,000,000, Q/K/V biases and FP16 KV.
+The acceptance observable is the unmasked greedy token on each visited row.
+Whole-logit ULP, batch independence, stochastic sampling and SSM/MLA fork costs
+each require their own domain and evidence.
+
+*** Cancellation and publication
+
+The [[file:../proofs/qwen-checkpoint/witness.ss][SMP witness]] primes a root, captures an outer and
+an inner continuation and compares three recovered suffixes. It drops a child
+after Metal submit, samples the exact command status, issues the replacement's
+ticket, and drains the old ticket into a null output destination. The waiter for
+the replacement must survive. A sibling overrides its pending input with token
+42 and produces a distinct suffix. Replaying the original outer cut must still
+produce the original suffix. The native status observation is non-consuming.
+The arena refcount checks separately establish how long the cancelled write can
+keep its slab. The [[file:../../csrc/metal/kontinuum_metal_exec.m][native Metal await]] otherwise accepts a
+caller-supplied result destination. Production adoption needs the actor's
+captured row owner, branch generation, current wait and committed frontier.
+
+Only the frontier owner appends a validated segment. An old snapshot cannot
+rewind that stream. A repeated publication attempt is rejected and a real HTTP
+client reads the one stable segment followed by =[DONE]=. A transport failure
+after commit requires a reconnect protocol with stream identity and offsets
+to resume delivery. Speculative output visible to clients would require
+versioned propose/commit/retract events. The receipt separately records first
+proposal observed by the controller, logical commit and first segment parsed by
+the client, from a single host monotonic clock. These instrumented observations
+establish ordering for the witness.
+
+*** Reproduction and evidence bounds
+
+The optional checkpoint integration fixture uses a Metal Mac with its two resident
+weight files, NumPy, the regular POO/ASCENT cohort and a matching SMP Gerbil.
+Its command =just verify-qwen-checkpoint /absolute/path/to/smp/bin= builds
+a separate native substrate and SSE writer and emits the JSON receipt.
+The [[file:../evidence/qwen-checkpoint-architecture.json][recorded hardware run]] identifies input
+hashes, the compiled plans, realized device, branch results and final ownership
+counts. Both numerical targets use the same SMP handler, Scheme effects and SSE writer. The
+production cross-request clause API has its own [[file:../evidence/plan-revision-http.json][revision receipt]].
+Connecting its clause cut to the live model root and the same stream frontier
+is a separate production integration step.
+
+| Observation on the M2 Pro | CPU reference | Metal Q4 |
+|---------------------------+---------------+----------|
+| Original suffix on three resumptions | [1307, 9108] each | [1307, 9108] each |
+| Changed pending input 42 at the inner cut | [1307, 83] | [1307, 83] |
+| Output observed by client | one segment [1307, 9108] | one segment [1307, 9108] |
+| Cancelled command | synchronous computation, old result discarded | pending after cancel, old ticket unknown after retirement, slab references 1 → 0 |
+| Owners after drain | 0 roots, 0 outstanding tickets | 0 live arena blocks, 0 in-flight slots |
+| First proposal / commit / client observation, ms since request | 1626.652 / 6328.639 / 6329.675 | 795.048 / 863.131 / 863.606 |
+
+The HTTP durations include the instrumented fork, replay and cancellation work.
+
+* RoPE and paged KV scatter
+
+The Metal encoder already dispatches a fused kernel after Q/K/V projection. The FP32
+shader rotates Q and K in place, writes the rotated K into the page and stores biased V
+there. The half-storage variant additionally clamps values before conversion. The Scheme
+decode graph exposes QKV projection, RoPE and attention. Its sample builder lacks an
+explicit scatter effect. This pilot gives that effect an IR contract and retains all
+scratch writes visible to later operators. Fusion can remove a dispatch and a
+materialize/read boundary relative to a decomposed plan. The current Metal fused
+dispatch is an existing baseline for future timing.
+[[file:../../compiler/graph-ir/objects.ss::(def (make-transformer-decode-graph][Scheme graph]] ·
+[[file:../../csrc/metal/kontinuum_metal_exec.m::pso_rope_scatter][Metal encoder]] ·
+[[file:../../csrc/metal/kontinuum_shaders_attn.h::kernel void kont_msl_rope_kv_scatter(][Metal kernel]]
+
+** What Ascent must join
+
+The modeled rule is conservative. At compile or regime change, bind one graph revision,
+one normalized full-output FP32 RoPE spec, and the single-Q-head/single-KV-head profile
+with a positive even head dimension. Match the scatter's K input to the SSA result of
+rotation and its V input to the original projected V with the specified bias. Preserve
+all declared Q/K outputs. Require a complete use/effect index for that revision, no
+unaccounted consumer of an intermediate and no intervening observable read, write or
+barrier. Absence of a fact is admissible evidence only after the index is known complete.
+Then join the candidate against the target's current binary and layout evidence.
+=legal_from_facts= proves the rule accepts exactly the specified conjunction on the
+typed pilot domain. The production registry currently ranks candidates using device,
+batch, determinism, KV-tier and protocol facts. Adding the SSA/effect extraction and
+checking its completeness against the owning Graph IR are implementation obligations.
+[[file:../sysml/compiler/graph-ir/inference-region.sysml][IR facts]] ·
+[[file:../sysml/compiler/extension-registry/region-selection.sysml][LegalRopeScatter]] ·
+[[file:../../compiler/extension-registry/objects.ss][Current registry]]
+
+At runtime, bind exactly the pairs for every requested row. Check Q/K/V and bias operands
+against the frozen snapshot, resolve the logical position through the original page
+table, and validate the row/layer/component offsets and writable leases. All writes
+must be disjoint for this unordered implementation. For NeoX the pair is =(i,i+D/2)=;
+for interleaved RoPE it is =(2i,2i+1)=. With one KV head the V cell lies =D= words
+after its K cell. The model enumerates the footprint for the proof. A native backend
+could discharge it from a layout theorem and a live exclusive grant. The effect index
+and domain extraction are compiler work; validating the concrete grants belongs at submit.
+
+** What the backend must establish
+
+1. For every admitted row and pair, produce the same Q/K output bits, rotated K bits
+   and biased V bits as the reference operation sequence. The math profile fixes theta,
+   angle/coefficient generation, rounding after each operation, FMA contraction,
+   NaNs, signed zero and subnormal handling. FP16 clamping/conversion, headless prefill,
+   multi-head GQA and alternate layouts need their own cases.
+2. Show that actual dispatched lanes cover the predicted stores exactly, with the same
+   addresses and word values. Address arithmetic must fit the native integer widths;
+   buffers must be live, properly aligned and disjoint from incompatible reads. Prove
+   that the input snapshot is stable until the last consumer and that staged writes
+   remain invisible to another branch before adoption. The model proves that permuting
+   disjoint stores preserves the whole memory and all words outside the footprint.
+3. For a native receipt, compare decomposed and fused kernels from identical frozen
+   input bytes. Compare Q scratch, K scratch, persistent K/V, V source and padded or
+   unrelated pages bitwise. Cover both pairing modes, bias on/off, page boundaries,
+   representative and special FP32 values, row permutations, cancellation and stale
+   page versions. A deliberately raw-K scatter, swapped V address or altered rounding
+   must trip the relevant check. Register evidence only under the tested binary/ABI
+   and numeric profile. Device tests establish observed conformance over their corpus;
+   full-domain native certification additionally needs a sound binding to the word,
+   addressing and dispatch-coverage laws.
+
+The Lean pilot has separate ModelSpec observations, a two-phase SSA interpreter, and a
+fused backend that emits KV stores before Q/K scratch stores. The backend supplies
+local arithmetic and coordinate laws together with coverage of its issued stores.
+=plan_refines= derives equality of the resulting memories in arbitrary legal lane order.
+=submit_to_callback= composes that result with the frozen binding, slot ownership and
+LeanPoo's checked actor publication. =pilotCallback= executes a non-empty symbolic
+submission. A separate wiring control uses discriminating word values which expose a
+raw-K bug even when Q agrees. The word algebra abstracts device IEEE operations;
+qualifying native trigonometric functions and compiler contraction remains open.
+
+The callback updates the actor's region result and state. A subsequent attention
+consumer can now read them. Visible SSE still depends on the branch's token/contract
+commit. The proof assumes the authentic queue fence and FIFO-ready decision and models
+one original retain-release event; the existing custody model covers individual pins.
+[[file:../proofs/lean/RopeScatter.lean][Arithmetic, frame, refinement and publication]] ·
+[[file:../sysml/kernel/substrate/fused-region.sysml][Backend receipt]] ·
+[[file:../proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt][Slot and branch reuse]]
+
+* What the Step C speculative run establishes
+
+On the repeated-manifest workload, Step C records 104.9 versus 24.6 tokens/s
+on the 3B Q4_0 load with K=6 versus K=0. It reports 4.92 completion tokens
+per counted verification pass. The proposer searches the tokenized history
+for a repeated suffix. A target forward evaluates the pending token and the
+proposed IDs together on a COW fork. Matching several IDs amortizes that
+forward. The comparison varies K on the same service. Attributing a separate
+speedup to capturing a Scheme continuation would require a separate comparison.
+[[file:../../../worktrees/kontinuum-p1-p2/README.org::*Backend & Platform Status][Step C measurements in the companion checkout]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/core/speculative.c::int32_t kont_spec_propose_ngram][Proposer and verifier]]
+
+| Observation | Evidence and scope |
+|-------------+--------------------|
+| Eval 1 computes 3,132 of 19,016 prompt tokens | The C4 prefix hit counters measure prefill reuse across the workload. The HTTP timer reads the complete response, including the generation of up to eight tokens. First-token arrival needs a separate timestamp. |
+| Eval 2 reports =0ULP_EXACT=True= | The harness compares the final response strings with K=0. A separate native conformance probe compares token IDs and a subsequent logits hash on its own fixture. The serving loop selects speculative candidates with a resident prompt, positive K, no prefill ticket, and no contract or bitset. An echoed JSON string exercises this unmasked path. |
+| Eval 3 completes four mixed-K streams | The harness checks collected text, =[DONE]=, and final slab/spine counters. Four requests capped at 24 tokens can produce at most 100 token/done messages. Starting empty, they cannot fill the 4,096-entry post channel. The [[file:structured-batch-service.org::*A full Step C post queue at stream completion][source-pressure attack]] exercises the missing saturation condition. GPU idle time requires device timestamps. |
+
+[[file:../../../worktrees/kontinuum-p1-p2/benchmarks/eval_step_c_differentiation.py::def eval_speculative_cow][Step C harness]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/bin/kontinuum-serve.ss::(spec-cands (if][Serving eligibility]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/bin/lib/spec-pipeline.ss::(let ((ch (make-channel 4096)))][Shared post channel]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/core/speculative.c::int32_t kont_verify_speculative_cow_parity][Native conformance probe]]
+
+The existing Lean theorem =speculative_cow_verify_equivalence= proves that
+its abstract acceptor returns a serial greedy prefix for an arbitrary oracle
+and draft. On a full hit its count is K. The C ABI returns K+1 words on a
+full hit, including the bonus, and returns the first correction on a mismatch.
+=SpeculativeReturn.step_refines= connects these conventions by applying the
+existing theorem with one extra proof-only draft element. It requires the
+backend to return each physical row's greedy selection under its own causal
+prefix. The next cursor can expose the fed pending input and matched drafts.
+The last returned word remains pending. This is the logical KV prefix before
+the actor applies EOS, length, cancellation or publication policy.
+
+For a constrained contract, the row condition includes the parser and mask
+at that position. If the first position permits only token 1 and the second
+only token 2, reusing the first mask can return =[1,1]= after a draft of
+=[1]=. The serial result is =[1,2]=. This gives Ascent an admission
+criterion for a proposed structured fast path. A registered provider must
+qualify the causal state and selector for every row, including the bonus.
+The backend owns that qualification; the Gerbil actor owns publication.
+Physical KV isolation and device arithmetic still require backend evidence.
+[[file:../proofs/lean/SpeculativeReturn.lean::theorem step_refines][Refinement of the returned rows]] ·
+[[file:../sysml/clause/code-edit.sysml::calc def StepCVerificationBoundary][Executable SysML cases]]
+
+The source comparison used Step C commit =67b950af9446=. Its companion
+worktree also contained Step D changes to =ContinuationKV.lean= (working
+blob =f0b18a879124=) and the multi-branch Quint model. The Step D tree law
+selects a candidate branch and then calls the existing verifier. Eval 2
+exercises a single linear proposal.
+
+** Adversarial selection under one target-pass budget
+
+Step D's greedy equivalence theorem survives a poor proposal. The length of the
+correct prefix can still depend on which draft the proposer discarded. The
+working =speculative.c= (blob =e4824fdf8cec=) scans historical n-gram matches
+nearest-first at a given width and keeps at most four distinct leading IDs.
+Each admitted branch pays for its own root row and draft rows in one target
+call. The return loop takes the first branch matching the root selection.
+The supplier proof inspected here is =ContinuationKV.lean= blob =f0b18a879124=.
+The earlier Step C Eval 2 numbers concern its linear verifier.
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/core/speculative.c::int32_t kont_spec_propose_tree_branches][Proposer]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/core/speculative.c::int32_t kont_engine_spec_tree_verify_step][Packed verifier]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/dev/proofs/lean/ContinuationKV.lean::def treePickBranch][Supplier selection law]]
+
+The history =[8,9,1,2,3,6,8,9,1,0,0,5,8,9]= has two previous matches for its
+last two IDs. At minimum n-gram two and draft width three they offer
+=[1,0,0]= then =[1,2,3]=. The fixture admits four target rows, has room for
+four outputs and reaches no stop or external effect. One row feeds the
+pending input, selects the first output and belongs to the empty relative
+path. Each further row feeds its path's last ID, reads its ancestors and
+selects one successor. The last returned ID stays pending.
+
+| Plan frozen before seeing the target | Rows | Output count if target begins 1,0,0,7 | Output count if target begins 1,2,3,7 |
+|--------------------------------------+-----+---------------------------------------+---------------------------------------|
+| Source proposer retains the nearer draft | 4 | 4 | 2 |
+| Use the farther draft alone | 4 | 2 | 4 |
+| Share the root and the row after 1, then evaluate rows after 1,0 and 1,2 | 4 | 3 | 3 |
+| Verify both complete drafts as independent sequences with duplicated roots and shared-history rows | 8 | 4 | 4 |
+| Verify both complete drafts as one ancestor-masked tree | 6 | 4 | 4 |
+
+The independent-sequence comparator intentionally admits both leads and
+selects the longest verified path after the fence. It is a stronger linear
+packing comparison than the source's first matching lead. Each table row
+uses one target command. On the farther continuation, the four-row tree
+crosses the third-output frontier in that command. The source path needs
+at least one more target call to cross it. On the nearer continuation the
+source crosses the fourth-output frontier immediately and the four-row tree
+needs another call. With three near requests for each far request the source
+returns 14 words over four first passes and the balanced tree returns 12.
+Reversing that mix gives 10 and 12. A target beginning with 5 returns only
+the root correction on both four-row plans.
+
+For greedy decoding with one unit per distinct causal row, let =H= be a
+finite family of forecast continuations and let =d= be a requested number
+of outputs in one call. For each forecast collect its proper prefixes of
+lengths zero through =d-1=. The size of their union is the *exact minimum*
+row budget to guarantee =d= for every forecast. A missing prefix leaves one
+forecast with no row from which to read its next word. Evaluating the union
+and walking the matching child after retirement suffices. The planner can
+add complete depth levels until the next union exceeds budget. Remaining
+rows can favor a forecast without weakening the completed depth. Forecasts
+supply candidate IDs only. The target chooses every output. The Lean law
+also covers targets outside the forecast family for serial correctness.
+Every emitted greedy ID in this theorem comes from its own returned
+target row. A certified forced-token rule would change the available
+operations and calls for a separate comparison. The tree costs 1, 2, 4, 6
+rows at the four successive output depths here. Quint compares every one of the 64
+subsets of the six possible rows, including unreachable descendants, with
+that threshold at budgets zero through six. A separate adversary pairs
+all 64 tickets with all 256 length-four targets over token IDs zero through
+three. It checks the exact output prefix and that early termination occurs
+at a missing row. Even the full tree can return only one word.
+Two mutations replayed against =treeSourceOrderTest= both failed its
+assertions. They routed the row after =[1,2]= to its sibling after =[1,0]= and
+spent all four planned rows on the nearer branch, respectively.
+[[file:../proofs/lean/SpeculativeTreeBudget.lean::theorem minimum_rows][Minimum across all admitted futures]] ·
+[[file:../proofs/quint/async-metal-pipeline/speculative_tree_budget.qnt][Proposer attack and exhaustive ticket comparison]]
+
+| Owner | Admission and retirement |
+|-------+--------------------------|
+| POO and Graph IR | Freeze the pending input, loaded plan and weights, tokenizer, state/absolute position, grammar/fact revision, numerical profile and consumer identity. Intern each parent plus token under that exact root. An equal first ID only identifies a shared node within this binding. |
+| Ascent | Compute distinct required prefixes by depth. Qualify the registered entry for this topology, all ancestor visibility, per-position masks, positions and numerical policy. Choose the admitted depth inside row, KV, time and peer-service budgets. The cardinality objective prices uniform rows. Device time requires a separately priced shape. |
+| Backend | Execute the frozen tree and return one selection and a recoverable state view per original row on its complete ticket. Siblings cannot read each other's state. Per-row state and output must refine serial. An overwriting state needs a qualified checkpoint or reconstruction. |
+| Gerbil continuation owner | After authentic retirement follow only returned children of the live wait. Adopt the winning state up to the fed inputs. Keep its last selection pending, apply length/EOS and transactional cut rules, and release loser leases after quiescence. A cancelled owner cannot publish. |
+
+The max–min result gives a policy choice when the service values minimum
+progress under competing drafts. Asymmetric demand can favor a single path.
+A more expensive tree kernel, compilation/packing, extra masks or waiting
+for sibling rows can exhaust the peer's deadline. Admission then uses its
+qualified linear or scalar offer. The existing timing table supplies no
+per-shape cost for this decision. Tree verification and hardware-aware
+tree sizing have published precedents. The Kontinuum experiment concerns
+the exact admission threshold and whether continuation lineage can qualify
+shared rows and recovery under the engine's observable-state contract.
+[[file:../sysml/clause/engine-verification.sysml::calc def BudgetedTreeBoundary][Cross-module acceptance]] ·
+[[https://arxiv.org/abs/2305.09781][SpecInfer]] ·
+[[https://proceedings.neurips.cc/paper_files/paper/2024/hash/ea1f5f0878d43ff4fb8bf64ef4a2326c-Abstract-Conference.html][Sequoia]]
+
+*** Lowering the four-row tree onto paged KV
+
+In the inspected Metal submit (blob =2018c5a6cfd7=), preparation ensures
+the block is writable for each row's sequence, pins sequences, and copies
+each row's block IDs into the slot. The FP16 RoPE scatter (=d639caade903=)
+writes one encoded K/V pair at the page selected by the row and absolute
+position. FlashGQA (=dec42266badc=) looks up one page per row and logical
+block and bounds the attention at that row's position. The Step D verifier
+uses one COW sequence per proposed branch. Ordinary COW preparation copies
+the full =bytes_per_block= when the old slab is shared (=b767857ebcc2=).
+These observations constrain which physical plan can realize the tree.
+[[file:../../csrc/metal/kontinuum_metal_exec.m::Pass 1: validate all batch rows][Submit and page binding]] ·
+[[file:../../csrc/metal/kontinuum_shaders_attn.h::kernel void kont_msl_rope_kv_scatter_f16][FP16 scatter]] ·
+[[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h::int my_bid =][Row-local attention page]] ·
+[[file:../../csrc/kontinuum_arena.c::int32_t kont_seq_ensure_writable_block][COW copy extent]]
+
+Let =p= be A's next input position and =f=p+2= the child position. The
+common node inputs are the pending token at =p= and ID 1 at =p+1=. The
+children feed ID 0 or 2 at the *same* position =f=. Giving both children
+one page aliases their writes. Using distinct positions and a triangular
+mask over packed row order instead makes the later child read its sibling,
+and also changes positional encoding if the packed ordinal becomes the
+RoPE position. The plain-path reader can keep its original position and
+reduction order if both children have complete private views of their
+divergent block.
+
+The compiler can project each common row once per layer, then scatter
+the same encoded K/V word to the distinct physical destinations that need
+it. Parent and child queries wait for that layer's scatter to become visible.
+For =n= common input rows before a fork, page width =W>0= and =f=p+n=, the
+minimum extra K/V destinations per layer in this layout is
+=min(n, f mod W)=. At the child position the leaf tables must select
+different pages. Every common row in that block must be present in both.
+Sharing all earlier blocks and using two pages at the fork attains the
+bound. This prices newly computed rows. A partial pre-existing prefix in a
+private destination must already be initialized from the pinned resident
+state, or its preparation must be included in admission. Parent state must
+remain recoverable on failure. The formula counts physical destinations,
+so it gives neither native copy bytes nor kernel time.
+[[file:../proofs/lean/SpeculativeTreePages.lean::theorem exact_count][All widths and common-run lengths]] ·
+[[file:../proofs/lean/SpeculativeTreePages.lean::theorem query][Ordered reads after scatter]]
+
+| Offset of A's pending input within a 16-token page | Extra common K/V destinations | Target rows, A tree plus B | New K/V destinations per layer including B |
+|----------------------------------------------------+-------------------------------+----------------------------+--------------------------------------------|
+| 0 through 13 | 2 | 5 | 7 |
+| 14 | 0 | 5 | 5 |
+| 15 | 1 | 5 | 6 |
+
+An independent packing that covers both three-output paths computes three
+rows per leaf plus B, seven rows and seven new K/V pairs per layer. At
+offset zero shared projection saves two row evaluations even though the
+destination count stays seven. A two-stage verifier can compute the common
+rows, wait for their result and schedule only the selected child. It
+trades a dependent target submission for fewer speculative leaf rows,
+and can give B an earlier completion. A different reader with per-token
+indirection can avoid replicating those common slots, at the cost of new
+addressing and numerical qualification. Existing page readers by themselves
+supply no native one-ticket tree offer, even at offset 14. A command needs
+exclusive scatter ownership together with pinned reader views of the common
+newly filled block. The ordinary per-sequence writable-block pass can
+detach that shared block.
+
+The two-layer integer model compares both leaves against independent
+token-major execution. It compares every visible state cell and the
+last hidden value, then resumes using the returned pending token on the winning
+page table. Choosing the loser's table changes the next hidden value. The
+16 offsets exercise direct and replicated placements. At offset 15 each of
+the 120 permutations of five scatter rows in either layer gives the same
+layer state and outputs. Scalar integer operators test addressing and order.
+Qualifying actual 0-ULP results still requires the exact kernels for both
+shapes, their arithmetic and the per-position selector.
+[[file:../proofs/quint/async-metal-pipeline/speculative_tree_pages.qnt::run pageAdoptedStateTest][Winner and next decode]] ·
+[[file:structured-batch-service.org::*Pricing a speculative tree beside B's next cut][Protected peer, actor and local flush]]
+
+*** Materializing only the winning page table
+
+The graph compiler has two legal candidates for the same two-leaf causal tree.
+An eager scatter gives both leaves ordinary physical views. A segmented verifier
+instead reads the immutable parent up to position =p=, a fresh trunk for common
+projections and the primary child, and a separate destination for the alternate
+child. It computes each of the same target queries. The Gerbil owner can defer
+building an ordinary writable directory until it knows the authorized cut.
+This comparison includes preparation of the old partial page.
+
+Let =W>0= be the page width, =n= the number of common input rows, =f=p+n=
+the divergent input position, =r=p mod W= and =s=f mod W=. One payload
+position includes one position's encoded K and V for a layer; multiply by
+that layer's encoded size to count destination bytes. The model starts with
+a pinned parent, fresh destinations and an ordinary reader for the subsequent
+decode. Earlier complete pages transfer by reference.
+
+| Physical plan and outcome | Extra payload positions written per layer |
+|---------------------------+-------------------------------------------|
+| Eager, both ordinary views before target return | =r+s= |
+| Deferred, positive cut through the common trunk or primary child | =r= |
+| Deferred, alternate accepted through its child | =r+1= when =s>0=; =r= when =s=0= |
+| Deferred, no accepted extension and no copy dispatched | 0 |
+
+For eager placement, the fresh trunk needs the =r= old positions. Everything
+before the leaf in its divergent block must also be present in a second view.
+That second prefix has length =s= and comprises resident words, duplicated
+new projections, or both. For deferred placement the owner fills the trunk's
+old prefix once. If the winning alternate starts an aligned block, a full
+private side page in the ordinary layout can be installed by handle. Otherwise
+the owner copies its single position into the trunk. Copying after cancellation
+may consume already granted work. These counts omit padding preparation, source
+loads, pin lifetimes, scratch, page directory work and barriers. The arena's
+current full-slab COW can write more bytes than either ideal live-slot schedule.
+This law also assumes a fresh writable ordinary tail; retaining a segmented
+directory across future steps or receiving an exclusive in-place tail changes
+the comparison. [[file:../proofs/lean/SpeculativeWinnerPage.lean::theorem published_view][Visible-word refinement for arbitrary widths, cuts and word values]] ·
+[[file:../proofs/lean/SpeculativeWinnerPage.lean::theorem no_more_copy_work][Payload inequality]]
+
+With =W=16= and =n=2=, starting at 29 gives 28 eager positions versus 13 for
+the primary or 14 for the alternate. Starting at 30 gives 14 on all three
+paths. At 31 the alternate again ties, at 16 positions. The scheduler can
+prefer eager placement at 30 as soon as the segmented reader adds cost.
+There is also a case where placement changes the *number of dependent target
+submissions*. At 29 the two-layer fixture charges one unit per payload
+position, five for the four A rows plus B, one extra for segmented reads,
+and one for B's adoption. B is due by 40 and A by 70. Eager full costs
+61 through device return; the shorter common chain costs 29 and fits. It
+returns two IDs and must feed the selected child into a subsequent target
+submission to produce the third. The deferred tree returns from the device
+at 6, with A's ordinary view ready by 34 even on the expensive leaf.
+Quint compares the returned IDs, installed cursor and both layouts' visible KV
+with token-major serial execution. The same peer selector delivers identical B
+SSE bytes from physical ordinal two on the short wave and four on the full wave. Counting B once, the common chain plus
+its selected child evaluates four rows in total. The full tree evaluates five.
+The admission objective here maximizes guaranteed outputs on the first ticket
+subject to both deadlines. Minimizing target rows favors the short chain.
+These are synthetic bounds for the
+listed offers. Both full-tree layouts use one submission when both fit.
+[[file:../proofs/quint/async-metal-pipeline/speculative_winner_page.qnt::run winnerDependentPassTest][One-pass versus two-pass witness]] ·
+[[file:../sysml/clause/engine-verification.sysml::calc def WinnerPageBoundary][Cross-module checks]]
+
+POO supplies the immutable plan, state lineage and representation. Ascent can
+propose either layout when graph evidence covers common ancestors, identical
+positions, effects, state versions and recoverable cuts. The substrate must
+qualify the complete scatter, segmented read order and subsequent ordinary
+reader on this binary and shape. In particular, FlashGQA reads all 16 lanes
+of an active block and multiplies the V tile after assigning future positions
+zero probability. A recycled slab can carry previous data. A masked zero
+times an inactive NaN can contaminate a multiply-add under usual IEEE rules.
+Safe addressability, padding values or predicated arithmetic therefore need
+binary-specific evidence for both readers. The Lean word law quantifies visible
+KV and the finite integer read oracle visits only causal positions. Their
+scope leaves physical floating-point equivalence open. State families with
+additional recurrent effects require their own cut-recovery law.
+[[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h::float p_vals][Probability mask and V accumulation]] ·
+[[file:../sysml/kernel/tile-pipeline/causal-chunk.sysml::calc def QualifiesWinnerOverlay][Backend obligation]] ·
+[[file:structured-batch-service.org::*The winning directory on the Gerbil owner turn][Publication, cancellation and B's service]]
+
+*** Preserving the serial tile image while verifying the tree
+
+The serial comparison must identify the physical table and the point at which
+the reference reads it. The inspected one-row and grouped FlashGQA loaders
+stage 16 K/V positions per active block. The shared helper computes scores,
+masks future positions, then multiplies probabilities by the entire V tile.
+Ordinary COW copies an entire shared page. A newly allocated recycled page
+can have a different background. With A starting at 29, the packed scatter
+can replace word 31 before query 29. That word still belongs to the query's
+physical input. Reconstructing the reference read requires the earlier version
+of that word. The [[file:scheme-program-execution.org::*Flash GQA when four queries become two][existing masked-MMA analysis]]
+covers a canonicalized reader. Here the alternative preserves the original
+serial operand words even when permitted padding contains exceptional values.
+[[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h::float p_vals][Shader helper]] ·
+[[file:../../csrc/kontinuum_arena.c::int32_t kont_seq_ensure_writable_block][Ordinary COW]]
+
+For one layer, consider a contiguous path with inputs at =p..p+n= and page
+width =W>0=. Inside a phase the backend scatters all its projections before
+running its queries. At each edge ending at position =i= there are two ways
+to satisfy the serial read if =i−1= and =i= occupy the same page.
+
+- Keep access to the earlier word at =i= and select that version for queries
+  strictly before =i=. A pinned immutable source, or a capture made before
+  overwrite, can supply it. For the two-leaf offer the branches must agree on
+  every word read by a shared query. Two equal visible histories can still
+  give different serial results if one background has a masked NaN.
+- Separate the write at =i= from the earlier query with an ordered device phase.
+  A page opening needs no cut for this hazard. The earlier query cannot stage
+  the newly opened page. The phase order must still preserve layer dependencies.
+
+There are =H = n − (floor((p+n)/W) − floor(p/W))= such positions. For a
+fixed set of accessible pre-write positions, the minimum number of contiguous
+phases is one plus the number of uncovered hazardous positions. The previous
+query witnesses necessity at every uncovered edge. At any legal query, a
+future position that is physically read and already overwritten must be in the
+same page and have its earlier word available. This proves sufficiency for the
+complete ordered operand vector. The bound is per layer and per common seed
+image. It counts logical GPU phases and distinct positions. Repeated loads,
+number of kernels, command submissions and bytes per K/V position require
+their own accounting. A provider with a different arithmetic or read footprint
+can supply a different proof. [[file:../proofs/lean/FlashTileVersions.lean::theorem phase_iff][Exact phase criterion]] ·
+[[file:../proofs/lean/FlashTileVersions.lean::theorem geometric_count][Arbitrary cursor and path length]]
+
+At width 16, a three-input path starting at 29 threatens words 30 and 31.
+With only word 30 available, queries at 29 and 30 can share a phase, and the
+child at 31 runs in the second. Starting at 30 threatens only 31. Starting
+at 31 threatens only 33. Longer paths accumulate an additional constraint
+at each same-page edge even after crossing several pages. A raw, immutable
+seed removes the before-overwrite dependency, while its staging cost, alias
+lifetime and shape-specific helper correspondence still enter the quote.
+The model compares two projected layers and every loaded word for both
+children and B against three independent token-major executions. Its
+exceptional word is an adversarial arithmetic witness. Bit-exact native
+agreement still requires compiled-operator, page extent and ordering
+qualification on both execution paths. In the adversarial fixture both leaves can share the same poisoned old word.
+Both executions reproduce the native serial result, yet the masked term changes
+its causal result. The combined admission rejects A even with a generous
+deadline. B retains its independently qualified entry.
+[[file:../proofs/quint/async-metal-pipeline/flash_tile_versions.qnt::run tilePhysicalOracleTest][All offsets and saved subsets]] ·
+[[file:../proofs/quint/async-metal-pipeline/flash_tile_versions.qnt::run tileSharedLineageTest][Indistinguishable visible prefixes]]
+
+The ordinary successor has a separate obligation. Suppose the actor accepts
+only the first input at 29. Its next ordinary decode writes 30 and stages
+through 31. The rejected projection at 31 can corrupt this read. At every
+layer the installer must restore the corresponding reference word or prove
+equivalence under the qualified reader. For an exclusive append at cursor
+=q=, the previous theorem supplies the visible words below =q=, the append
+overwrites =q=, and only the higher lanes in its last active tile still need
+comparison. Older completed blocks are fully visible. A dirty fresh slab may
+differ even where speculation never wrote. The repair must cover those lanes
+too. Blind copying is a valid upper bound; skipping equal words requires a
+proven common origin or a priced comparison. An intervening reader requires
+its own footprint, including =q= if it observes that word before overwrite.
+A new page at the next boundary needs a qualified seed and capacity. Later
+page allocations and external consumers remain separate grants.
+[[file:../proofs/lean/FlashTileVersions.lean::theorem ordinary_successor_operands][Ordinary first append with the installed winner]] ·
+[[file:structured-batch-service.org::*Pricing physical tile versions alongside B][Owner, worker and both deadlines]]
+
+* Engineering hypotheses for an eight-core SMP serving path
+
+The [[file:structured-batch-service.org][structured batch service model]] follows two prompts through mask compilation,
+FIFO device retirement, per-row validation and independent SSE writers. It separates a
+full shared wake channel from a full branch outbox and quantifies B's conditional progress.
+
+The current HTTP encode path holds =tok-mutex=. The C encoder already has local scratch
+and a caller-provided output path. Its FFI convenience pair mutates and reads the shared
+=ffi_buf= and length. The serving scheduler already has separate prefill/decode submissions
+and FIFO retirement. After a decode await, its row loop performs token handling, clause
+validation and stream staging. GPU-idle duration cannot be inferred from this source.
+The encoder also binds slot-specific metadata alongside shared model scratch; backend
+ordering or nonaliasing must cover that scratch before allowing simultaneous use.
+[[file:../../bin/kontinuum-serve.ss::(def (encode-prompt-safe!][Encode lock]] ·
+[[file:../../csrc/kontinuum_bpe_encode.c::int32_t kont_tok_encode_buf_len][Shared FFI result]] ·
+[[file:../../bin/kontinuum-serve.ss::(def (scheduler-loop!][Wave submission and host loop]] ·
+[[file:../../csrc/metal/kontinuum_metal_exec.m::pso_rope_scatter][Scratch and slot bindings]]
+
+| Change under study | Work that can overlap; dependency to preserve | Later acceptance |
+|--------------------+----------------------------------------------+------------------|
+| Concurrent tokenizer | Share immutable vocabulary and merge tables. Give each invocation an owned result/scratch lease, including across fiber migration, reentry and cancellation. Hold the lease through the last FFI read. | Concurrent outputs equal isolated encodes for the same prompts, including failures and capacity limits. Show no race, cross-request write or leaked lease. Measure encode queue wait, CPU time and TTFT at 1 through the available P-core count. |
+| Nursery workers, bounded channels and serialized branch actors | After device retirement retain each row's bytes. Workers can compute LR transitions, masks and POO checks on immutable snapshots for independent rows. Return generation, predecessor token step, contract/fact revision and result. Only the owner can adopt, commit SSE or retry. | Stale workers and duplicates have no visible effect. Slow SSE readers exert bounded backpressure without blocking unrelated rows. Verify on the actual nursery/channel/actor protocol. Measure queue occupancy, allocation, handoffs, ordering, drops and tail latency. |
+| Two command slots and graph capture | Dispatch independent B while a worker processes A. A's dependent decode waits for its new token, LR state, mask and binding. A validated device-side dependency or speculative branch needs its own equivalence and rollback proof. Hold every scratch, row binding and root until its real last use. | Trace the join at each boundary. No launch on an old mask or reused scratch. Compare conventional submission against Metal ICB/CUDA Graph for the same admitted graph, fixed inputs and shape reuse; count encoded dispatches, API submissions and replay/recapture separately. |
+| Unified-memory CPU/GPU cooperation | Run prompt lookup, index maintenance, ready-set derivation and independent tool work on CPU during a GPU wave. Publish immutable index revisions and isolate writes. Share read-only weights where the backend permits it. | Verify snapshot identity and reference results for hits/misses, delayed tool replies and invalidation. Measure AMX/CPU + Metal together versus each alone, with bandwidth, CPU/GPU service times, memory pressure and thermal state. Shared DRAM and cache contention can lengthen GPU work. |
+
+The finite Quint model allows either worker or GPU event to go first and checks closure
+of the reachable states. A can still be preparing a mask while B runs in the other slot.
+A successor using A's stale mask is rejected. A shared writable resource forces a wait.
+Negative controls deliberately publish an obsolete fact revision, launch A before mask
+publication and admit overlapping conflicting writes. The frequency of these overlap
+opportunities depends on the arrival trace and the set of eligible rows.
+[[file:../proofs/quint/async-metal-pipeline/host_device_overlap.qnt][Two-slot worker and GPU schedules]]
+
+At capture time =kernel/tile-pipeline= partitions the admitted plan at every
+unresolved host decision. Replay can cover device-produced intermediate values
+with preserved dependencies. It must stop before sampling that awaits a host mask,
+a tool reply or an external commit. Each replay validates the plan/shape key,
+current bindings, live leases and original effect order. The substrate owns the
+native ICB or graph and its real completion fence. A legal replay can reduce
+per-wave encoding. Fusing two operators can reduce dispatches. Count both
+quantities independently against the current already-fused eager path.
+[[file:../sysml/kernel/tile-pipeline/capture-replay.sysml][Capture and replay eligibility]]
+
+** Performance acceptance
+
+For two independent activities ready together, let =H= be host postprocessing for
+A and =G= the device wave for B, measured in the same time units. The earliest
+join is =max(H,G)=. With an actual dependency from A's new mask to that device
+wave, it is =H+G=. Lean proves a lower bound for every schedule and constructs a
+schedule attaining each bound. At unchanged service times and with additional
+exposed overhead =J=, hiding work shortens the join exactly when =J < min(H,G)=.
+Double-slot overlap alone is bounded by 2× for these two activities. When both
+slow down under shared DRAM, compare =max(H_corun,G_corun)+J= with the isolated
+serial sum. This is a local bound on a pair of activities. Application throughput
+and TTFT also depend on queueing, parallel CPU work, batching and token dependencies.
+[[file:../proofs/lean/HostDeviceOverlap.lean][Attainable schedules and overlap bound]]
+
+Use an instrumented serial host path, then enable owned tokenizer buffers, worker
+postprocessing, dual-slot dispatch and fusion/capture separately before combining
+them. Record the actual P/E-core topology, worker count, affinity policy and CPU
+reservation for submission and IO. Compare on identical hardware/backend where available, same weights, tokenizer,
+dtype, constraints, output lengths, arrival trace, warm-cache policy and stream
+commit semantics. Include unconstrained and grammar/POO-heavy requests at concurrency
+1, 16, 32 and 64, plus a single dependent branch and independent branches. Record
+the exact revisions and supported acceleration settings of all engines. vLLM exposes
+asynchronous scheduling and SGLang has an overlap scheduler with grammar dependencies.
+A competitive baseline enables their applicable optimizations. A Mac-only backend
+without a matched competitor supports an internal ablation.
+[[https://docs.vllm.ai/en/stable/design/arch_overview/][vLLM architecture]] ·
+[[https://github.com/sgl-project/sglang/blob/main/python/sglang/srt/managers/scheduler.py][SGLang scheduler]]
+
+Correlate host events and device timestamps by original ticket, row and branch step.
+Measure device end-to-next-start idle on the same queue, the subset with an eligible
+ready row, postprocess critical-path time, queue wait, batch occupancy, TTFT p50/p99,
+inter-token gaps, committed tokens/s and successful requests/s. Report startup,
+steady state, cancellation and tail drain separately. Repeat matched runs and publish
+distributions, uncertainty and output-equivalence checks. A dependency-bound single
+stream is a negative control for the independent-work overlap hypothesis. Near-zero
+idle, 5–30 ms competitor gaps, 2–5× advantage and 260→96 dispatches are proposed
+targets. The supplied nursery and actor microbenchmarks measure isolated operations.
+End-to-end qualification requires token-equivalent output and the measured changes
+in dispatch count, throughput and TTFT under the specified operating conditions.
+
+* Reproduce the formal milestone
+
+The local engine gate used LeanPoo revision =fdf5d860a9d75b0ba68ab48ef2cafe15b88a169a=
+with its Lean 4.34.0 toolchain, and Quint 0.33.0. The SysML calculations exercise
+contract decisions. Lean quantifies over the pilot's input domain and Quint checks
+the finite host/device interleavings, including negative controls.
+
+#+begin_src sh
+just verify-lean-poo-engine "$LEAN_POO_DIR"
+sysml -strict -no-record-cache -validate -calc 'EngineVerification::ModelSubstitution()' -calc 'EngineVerification::PlanStartupBoundary()' -calc 'EngineVerification::FusionDecisions()' -calc 'EngineVerification::IndependentWave()' -calc 'EngineVerification::CaptureDecisions()' project.sysml dev/sysml
+quint typecheck dev/proofs/quint/async-metal-pipeline/host_device_overlap.qnt
+quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/host_device_overlap.qnt
+quint test --backend=typescript --match '^reuse' dev/proofs/quint/transactional-plan-rollback/branch_slot_reuse.qnt
+#+end_src

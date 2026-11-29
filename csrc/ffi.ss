@@ -28,7 +28,14 @@
         c-kont-seq-create c-kont-seq-fork c-kont-seq-fork-prefix c-kont-seq-clone-eager
         c-kont-seq-append-new-block c-kont-seq-ensure-writable-block
         c-kont-seq-block-count c-kont-seq-block-at c-kont-seq-release-all
-        ;; Lock-Free SPSC Ring & Bitset
+        c-kont-seq-offload-to-dram c-kont-seq-restore-from-dram
+        c-kont-offload-seq-destroy c-kont-offload-seq-block-count
+        c-kont-arena-dram-live-blocks c-kont-arena-offloaded-blocks c-kont-arena-restored-blocks
+        ;; Lock-Free SPSC Ring, Bitset & Byte-Level DFA
+        c-kont-dfa-create c-kont-dfa-destroy c-kont-dfa-num-states c-kont-dfa-start-state
+        c-kont-dfa-cached-masks c-kont-dfa-set-accept c-kont-dfa-set-trans
+        c-kont-dfa-set-trans-range c-kont-dfa-is-accept c-kont-dfa-step-token
+        c-kont-dfa-get-state-mask
         c-kont-ring-create c-kont-ring-destroy c-kont-ring-enqueue c-kont-ring-dequeue-checksum
         c-kont-ring-fence-epoch c-kont-ring-current-epoch c-kont-ring-bench-c
         c-kont-verify-batch-invariance-f32 c-kont-verify-batch-gemm-invariance-f32
@@ -50,7 +57,7 @@
         c-kont-verify-cow-tree-decode c-kont-verify-partial-block-cow-isolation
         ;; RadixTree & PLAS
         c-kont-radix-create c-kont-radix-destroy c-kont-radix-insert c-kont-radix-lookup
-        c-kont-radix-pin-ttl c-kont-radix-evict-lru c-kont-radix-live-entries
+        c-kont-radix-pin-ttl c-kont-radix-release c-kont-radix-evict-lru c-kont-radix-live-entries
         c-kont-plas-create c-kont-plas-destroy c-kont-plas-submit c-kont-plas-step
         c-kont-plas-last-picked-count c-kont-plas-last-picked-at c-kont-plas-bench-vs-fifo-x100
         ;; Unified Backend-Agnostic Inference Engine
@@ -153,6 +160,24 @@
   c-kont-seq-block-count
   c-kont-seq-block-at
   c-kont-seq-release-all
+  c-kont-seq-offload-to-dram
+  c-kont-seq-restore-from-dram
+  c-kont-offload-seq-destroy
+  c-kont-offload-seq-block-count
+  c-kont-arena-dram-live-blocks
+  c-kont-arena-offloaded-blocks
+  c-kont-arena-restored-blocks
+  c-kont-dfa-create
+  c-kont-dfa-destroy
+  c-kont-dfa-num-states
+  c-kont-dfa-start-state
+  c-kont-dfa-cached-masks
+  c-kont-dfa-set-accept
+  c-kont-dfa-set-trans
+  c-kont-dfa-set-trans-range
+  c-kont-dfa-is-accept
+  c-kont-dfa-step-token
+  c-kont-dfa-get-state-mask
   c-kont-ring-create
   c-kont-ring-destroy
   c-kont-ring-enqueue
@@ -210,6 +235,7 @@
   c-kont-radix-insert
   c-kont-radix-lookup
   c-kont-radix-pin-ttl
+  c-kont-radix-release
   c-kont-radix-evict-lru
   c-kont-radix-live-entries
   c-kont-plas-create
@@ -309,6 +335,7 @@
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
+  (c-declare "#include \"kont_dfa.h\"")
   (c-declare "#include <string.h>")
   (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
   (c-declare "static char *kont_dtype_name_shim(int32_t dt) { return (char *)kont_dtype_name((kont_dtype_t)dt); }")
@@ -414,6 +441,10 @@
   (c-define-type kont_arena_t* (pointer kont_arena_t))
   (c-define-type kont_seq_t "kont_seq_t")
   (c-define-type kont_seq_t* (pointer kont_seq_t))
+  (c-define-type kont_offload_seq_t "kont_offload_seq_t")
+  (c-define-type kont_offload_seq_t* (pointer kont_offload_seq_t))
+  (c-define-type kont_dfa_t "kont_dfa_t")
+  (c-define-type kont_dfa_t* (pointer kont_dfa_t))
   (c-define-type kont_ring_t "kont_ring_t")
   (c-define-type kont_ring_t* (pointer kont_ring_t))
   (c-define-type kont_model_t "kont_model_t")
@@ -491,6 +522,24 @@
               c-kont-seq-block-count
               c-kont-seq-block-at
               c-kont-seq-release-all
+              c-kont-seq-offload-to-dram
+              c-kont-seq-restore-from-dram
+              c-kont-offload-seq-destroy
+              c-kont-offload-seq-block-count
+              c-kont-arena-dram-live-blocks
+              c-kont-arena-offloaded-blocks
+              c-kont-arena-restored-blocks
+              c-kont-dfa-create
+              c-kont-dfa-destroy
+              c-kont-dfa-num-states
+              c-kont-dfa-start-state
+              c-kont-dfa-cached-masks
+              c-kont-dfa-set-accept
+              c-kont-dfa-set-trans
+              c-kont-dfa-set-trans-range
+              c-kont-dfa-is-accept
+              c-kont-dfa-step-token
+              c-kont-dfa-get-state-mask
               c-kont-ring-create
               c-kont-ring-destroy
               c-kont-ring-enqueue
@@ -548,6 +597,7 @@
               c-kont-radix-insert
               c-kont-radix-lookup
               c-kont-radix-pin-ttl
+              c-kont-radix-release
               c-kont-radix-evict-lru
               c-kont-radix-live-entries
               c-kont-plas-create
@@ -701,6 +751,25 @@
   (define c-kont-seq-block-count (c-lambda (kont_seq_t*) unsigned-int32 "kont_seq_block_count"))
   (define c-kont-seq-block-at (c-lambda (kont_seq_t* unsigned-int32) int32 "kont_seq_block_at"))
   (define c-kont-seq-release-all (c-lambda (kont_seq_t*) int32 "kont_seq_release_all"))
+  (define c-kont-seq-offload-to-dram (c-lambda (kont_seq_t*) kont_offload_seq_t* "kont_seq_offload_to_dram"))
+  (define c-kont-seq-restore-from-dram (c-lambda (kont_arena_t* kont_offload_seq_t* unsigned-int32) kont_seq_t* "kont_seq_restore_from_dram"))
+  (define c-kont-offload-seq-destroy (c-lambda (kont_offload_seq_t*) void "kont_offload_seq_destroy"))
+  (define c-kont-offload-seq-block-count (c-lambda (kont_offload_seq_t*) unsigned-int32 "kont_offload_seq_block_count"))
+  (define c-kont-arena-dram-live-blocks (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_dram_live_blocks"))
+  (define c-kont-arena-offloaded-blocks (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_offloaded_blocks"))
+  (define c-kont-arena-restored-blocks (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_restored_blocks"))
+
+  (define c-kont-dfa-create (c-lambda (unsigned-int32 int32) kont_dfa_t* "kont_dfa_create"))
+  (define c-kont-dfa-destroy (c-lambda (kont_dfa_t*) void "kont_dfa_destroy"))
+  (define c-kont-dfa-num-states (c-lambda (kont_dfa_t*) unsigned-int32 "kont_dfa_num_states"))
+  (define c-kont-dfa-start-state (c-lambda (kont_dfa_t*) int32 "kont_dfa_start_state"))
+  (define c-kont-dfa-cached-masks (c-lambda (kont_dfa_t*) unsigned-int32 "kont_dfa_cached_masks"))
+  (define c-kont-dfa-set-accept (c-lambda (kont_dfa_t* int32 int32) void "kont_dfa_set_accept"))
+  (define c-kont-dfa-set-trans (c-lambda (kont_dfa_t* int32 unsigned-int32 int32) void "kont_dfa_set_trans"))
+  (define c-kont-dfa-set-trans-range (c-lambda (kont_dfa_t* int32 unsigned-int32 unsigned-int32 int32) void "kont_dfa_set_trans_range"))
+  (define c-kont-dfa-is-accept (c-lambda (kont_dfa_t* int32) int32 "kont_dfa_is_accept"))
+  (define c-kont-dfa-step-token (c-lambda (kont_dfa_t* kont_tokenizer_t* int32 int32) int32 "kont_dfa_step_token"))
+  (define c-kont-dfa-get-state-mask (c-lambda (kont_dfa_t* kont_tokenizer_t* unsigned-int32 int32) kont_bitset_t* "kont_dfa_get_state_mask"))
 
   (define c-kont-ring-create (c-lambda (unsigned-int32) kont_ring_t* "kont_ring_create"))
   (define c-kont-ring-destroy (c-lambda (kont_ring_t*) void "kont_ring_destroy"))
@@ -776,6 +845,7 @@
   (define c-kont-radix-insert (c-lambda (kont_radix_t* unsigned-int64 int32 unsigned-int64) int32 "kont_radix_insert"))
   (define c-kont-radix-lookup (c-lambda (kont_radix_t* unsigned-int64 unsigned-int64) int32 "kont_radix_lookup"))
   (define c-kont-radix-pin-ttl (c-lambda (kont_radix_t* unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_radix_pin_ttl"))
+  (define c-kont-radix-release (c-lambda (kont_radix_t* unsigned-int64) int32 "kont_radix_release"))
   (define c-kont-radix-evict-lru (c-lambda (kont_radix_t* unsigned-int64 unsigned-int32) unsigned-int32 "kont_radix_evict_lru"))
   (define c-kont-radix-live-entries (c-lambda (kont_radix_t*) unsigned-int32 "kont_radix_live_entries"))
 
