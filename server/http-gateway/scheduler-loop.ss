@@ -17,7 +17,8 @@
         "./plan-repair.ss"
         "./serve-types.ss"
         "./joint-scheduler.ss"
-        "./merge-contract.ss")
+        "./merge-contract.ss"
+        "./plas-scheduler.ss")
 
 (export scheduler-loop!
         encode-prompt-safe!
@@ -381,56 +382,6 @@
               (if (fl> next 0.001) 0.001 next)))))
   (c-kont-metal-batch-await mctx ticket bctx))
 
-(def (plas-est-work (s : server-state) (r : gen-req))
-  => :fixnum
-  (using ((st s :- server-state)
-          (rr r :- gen-req))
-    (let* ((ps (or (and rr.session-id (hash-get st.session-seqs rr.session-id))
-                   (and rr.parent-session-id (hash-get st.session-seqs rr.parent-session-id))))
-           (cached (if ps (vector-length (pinned-session-pvec ps)) 0))
-           (est-pf (fxmax 1 (fx- rr.plen cached))))
-      (fx+ est-pf (fx* rr.max-tokens 8)))))
-
-(def (plas-priority-score (s : server-state) (r : gen-req) (now-sec : :flonum))
-  => :fixnum
-  (using ((st s :- server-state)
-          (rr r :- gen-req))
-    (let* ((est-work (plas-est-work st rr))
-           (age-ms (if (fl> rr.enqueued-at-s 0.0)
-                     (fxmax 0 (inexact->exact (floor (* (- now-sec rr.enqueued-at-s) 1000.0))))
-                     0))
-           (age-steps (fxquotient age-ms (fxmax 1 st.plas-age-ms))))
-      (fxmax 0 (fx- est-work age-steps)))))
-
-(def (%plas-merge (a : :list) (b : :list))
-  => :list
-  (cond
-   ((null? a) b)
-   ((null? b) a)
-   ((fx<= (caar a) (caar b)) (cons (car a) (%plas-merge (cdr a) b)))
-   (else (cons (car b) (%plas-merge a (cdr b))))))
-
-(def (%plas-sort-pairs (xs : :list))
-  => :list
-  (if (or (null? xs) (null? (cdr xs)))
-    xs
-    (let split ((slow xs) (fast xs) (left '()))
-      (if (or (null? fast) (null? (cdr fast)))
-        (%plas-merge (%plas-sort-pairs (reverse left)) (%plas-sort-pairs slow))
-        (split (cdr slow) (cddr fast) (cons (car slow) left))))))
-
-(def (order-pending-for-admission (s : server-state) (pending : :list) (now-sec : :flonum))
-  => :list
-  (using (st s :- server-state)
-    (if (or (not (string=? st.admission-policy "plas"))
-            (null? pending)
-            (null? (cdr pending)))
-      pending
-      (map cdr (%plas-sort-pairs
-                 (map (lambda ((r :- gen-req))
-                        (cons (plas-priority-score st r now-sec) r))
-                      pending))))))
-
 (def (scheduler-loop! (st : server-state))
   => :void
   (using (s st :- server-state)
@@ -497,16 +448,7 @@
                         #t)
                       #f))
                   (void))
-                 ((let* ((cur-act (length active))
-                         (reserve (if plas? s.short-reserve-slots 0))
-                         (long-cap (fx- s.max-batch reserve))
-                         (work (if (fx> reserve 0) (plas-est-work s r) 0))
-                         (score (if (fx> reserve 0) (plas-priority-score s r now-sec) 0))
-                         (fast-eligible? (or (fx<= work 200) (fx= score 0))))
-                    (and (fx< cur-act s.max-batch)
-                         (or (fx= reserve 0)
-                             fast-eligible?
-                             (fx< cur-act long-cap))))
+                 ((can-admit-with-fastlane? s r (length active) now-sec)
                   (when (and plas?
                              (fx> s.short-reserve-slots 0)
                              (fx>= (length active) (fx- s.max-batch s.short-reserve-slots)))
@@ -566,14 +508,22 @@
           ;; Multi-sequence coalesced suffix prefill packing: pack multiple
           ;; COW-hit sibling branches up to `s.prefill-chunk` rows into ONE
           ;; Metal prefill wave instead of 1 sequence per weight sweep.
+          ;; Under PLAS, order active prefillers Shortest-Remaining-Prefill-First
+          ;; (SRPF; Lean Theorem 13) so short interactive requests and COW-hit
+          ;; branches finish prefill in 1 wave while remaining budget fills monoliths.
           (when (pair? prefillers)
-            (let* ((npf (length prefillers))
-                   (start-idx (modulo prefill-rr npf)))
-              (set! prefill-rr (fx+ prefill-rr 1))
+            (let* ((plas-pf? (string=? s.admission-policy "plas"))
+                   (ordered-pf (if plas-pf?
+                                 (order-prefillers-srpf s prefillers)
+                                 prefillers))
+                   (npf (length ordered-pf))
+                   (start-idx (if plas-pf? 0 (modulo prefill-rr npf))))
+              (unless plas-pf?
+                (set! prefill-rr (fx+ prefill-rr 1)))
               (c-kont-batch-reset s.bctx-pf)
               (let pack-pf ((k 0 :- :fixnum) (budget s.prefill-chunk :- :fixnum))
                 (when (and (fx< k npf) (fx> budget 0))
-                  (let ((r (list-ref prefillers (modulo (fx+ start-idx k) npf))))
+                  (let ((r (list-ref ordered-pf (if plas-pf? k (modulo (fx+ start-idx k) npf)))))
                     (using (rr r :- gen-req)
                       (let* ((ppos rr.prefill-pos)
                              (rem (fx- (fx- rr.plen 1) ppos))

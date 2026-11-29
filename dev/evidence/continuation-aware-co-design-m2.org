@@ -925,3 +925,60 @@ requests and 5 mixed 4-branch COW continuation trees = 36 logical completions):
 - *Full 13-Step Gate* (=just verify-rfc0002-all=): =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules
   (12 contract theorems), Quint =3/3= (0.75s), and all *8 live Metal integration suites* passed
   *=13/13 in 158.40s=* (=RFC0002_REPRODUCE_ALL_OK=).
+
+* 21. Phase I Closure: =plas-scheduler.ss= Modularization, Configurable =KONTINUUM_SHORT_WORK_THRESH=, SRPF Prefill Packing, High-Concurrency Fast-Lane (=B=12, r=3=) & Lean Theorem 13
+
+** 21.1 Modularization & Shortest-Remaining-Prefill-First (SRPF) Chunk Packing
+
+To keep [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]] compact and
+maintainable (=889 -> 839= LOC, strictly =< 1,000= LOC), we extracted all PLAS scheduling logic
+into a dedicated 103-LOC module
+[[file:../../server/http-gateway/plas-scheduler.ss][plas-scheduler.ss]] exporting
+=plas-est-work=, =plas-priority-score=, =order-pending-for-admission=,
+=can-admit-with-fastlane?=, and =order-prefillers-srpf=. We also made the fast-lane work
+threshold runtime-configurable via =KONTINUUM_SHORT_WORK_THRESH= (default =200=, exposed in
+=/health= as =short_work_thresh=) and wired work-conserving *Shortest-Remaining-Prefill-First
+(SRPF)* ordering into the active chunked-prefill wave packer under =admission_policy=plas=
+(keeping round-robin under =fifo=), so short interactive turns and COW-hit branches complete
+prefill in 1 wave while the remaining =prefill_chunk= budget continues advancing active monoliths.
+
+** 21.2 Live Metal Single-Arm Evaluation (=B=4= Flat + COW Trees & =B=12, r=3= High Concurrency)
+
+Measured in one clean sequential run (=NO_COMPETING_SERVERS=, =Qwen2.5-3B-Instruct Q4_0=,
+=prefill_chunk=128=, =plas_age_ms=20=, =short_work_thresh=200=) via
+[[file:../../t/integration/http/test_plas_hol_fairness.py][test_plas_hol_fairness.py]]
+(52 total logical completions across Sub-tests 1--3; Sub-test 3 uses a deterministic =/metrics=
+saturation barrier waiting until =active_requests >= 9 = max_batch - 3= before releasing the
+6 short agents):
+
+| Sub-Test & Policy | Short p50 (ms) | Short p95 (ms) | Monolith Max (ms) | Short Tree p50 (ms) | Reorders / FastLane | 0-ULP Parity | Live |
+|-------------------+----------------+----------------+-------------------+---------------------+---------------------+--------------+------|
+| Sub-test 1+2 (=B=4=): =FIFO (r=0)= | =16,686.0= | =17,115.8= | =16,217.9= | =7,521.3= | =0 / 0= | ref (36/36) | =0= |
+| Sub-test 1+2 (=B=4=): =PLAS+SRPF (r=0)= | *=2,295.0=* (*=7.27x=*) | =4,279.0= (*=4.00x=*) | =17,676.9= (+9.0%) | =6,739.1= (=1.12x=) | =3 / 0= | *=True=* (36/36) | =0= |
+| Sub-test 1+2 (=B=4=): =PLAS+SRPF+FastLane (r=1)= | =2,351.2= (*=7.10x=*) | *=2,859.0=* (*=5.99x=*) | =19,753.3= (+21.8%) | *=5,955.2=* (*=1.26x=*) | =4 / 13= | *=True=* (36/36) | =0= |
+| Sub-test 3 (=B=12=): =HC-FIFO (r=0)= | =8,256.5= | =11,775.3= | =18,207.1= | n/a | =0 / 0= | ref (16/16) | =0= |
+| Sub-test 3 (=B=12=): =HC-PLAS+SRPF+FastLane (r=3)= | *=3,662.9=* (*=2.25x=*) | *=4,904.9=* (*=2.40x=*) | =18,395.2= (+1.0%) | n/a | =fastlane=6= | *=True=* (16/16) | =0= |
+
+- *Empirical Insight (SRPF vs Fast-Lane Separation)*: Under =B=4=, SRPF alone pulls =PLAS (r=0)=
+  short p50 down to parity with =r=1= (=2,295.0 ms= vs =2,351.2 ms=), while Fast-Lane (=r=1=)
+  delivers its structural advantage on *p95 tail latency* (=2,859.0 ms= vs =4,279.0 ms=, *=1.50x=*
+  lower p95 than plain PLAS and *=5.99x=* faster than FIFO) and interactive COW trees (*=1.26x=*).
+- *High-Concurrency Saturation (=B=12, r=3=)*: Even when 9 monoliths fully saturate the long cap
+  before the 6 short agents arrive, all 6 short agents punch directly into the 3 reserved fast-lane
+  slots (=fastlane=6=) and finish prefill ahead of monoliths via SRPF, cutting p50 by *=2.25x=*
+  and p95 by *=2.40x=* with only *=+1.0%=* monolith makespan delta (=18,395.2 ms= vs =18,207.1 ms=),
+  *=52/52=* bit-exact 0-ULP output parity, and =live_cow_slabs == 0=.
+
+** 21.3 Lean 4 Theorem 13 & Full 13-Step Reproducibility Gate
+
+- *Lean 4 Theorem 13* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+  proved =srpf_chunk_budget_minimizes_short_ttft= (*13 unbounded theorems*, *0 =sorry=*,
+  *0 warnings*), showing that for any =shortRem <= chunkBudget < longRem=, SRPF completes 100%
+  of the short request's prefill in Wave 0 (=srpf.1 = shortRem=) while remaining 100%
+  work-conserving (=srpf.1 + srpf.2 = chunkBudget=), whereas monolith-first packing starves the
+  short request to =0= tokens in Wave 0.
+- *Full 13-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=):
+  =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*13 contract theorems*), Quint =3/3= (1.95s), and
+  all *8 live Metal integration suites* (including the expanded 3-subtest
+  =test_plas_hol_fairness.py= and =test_backpressure_and_0ulp.py=) passed *=13/13 in 216.90s=*
+  (=RFC0002_REPRODUCE_ALL_OK=).

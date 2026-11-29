@@ -525,4 +525,38 @@ theorem plas_fastlane_bounded_admission_and_liveness
     · omega
     · left; right; right; omega
 
+/-- Two-request chunked-prefill wave packer (`scheduler-loop.ss` + `order-prefillers-srpf`):
+    packs the first candidate up to `chunkBudget`, then packs the second candidate
+    with the remaining budget `chunkBudget - c1`. -/
+def packPrefillTwo (firstRem secondRem chunkBudget : Nat) : Nat × Nat :=
+  let c1 := min firstRem chunkBudget
+  let c2 := min secondRem (chunkBudget - c1)
+  (c1, c2)
+
+/-- Theorem 13: Shortest-Remaining-Prefill-First (SRPF) 1-wave short TTFT &
+    work conservation (`order-prefillers-srpf` in `plas-scheduler.ss`):
+    When a short/COW-hit request fits in the chunk (`shortRem <= chunkBudget`)
+    and competes with a long monolith (`chunkBudget < longRem`):
+    (a) Under SRPF (`packPrefillTwo shortRem longRem chunkBudget`), the short
+        request completes 100% of its prefill in Wave 0 (`res.1 = shortRem`).
+    (b) SRPF remains 100% work-conserving: the remainder of `chunkBudget` still
+        advances the monolith so total packed rows equal `chunkBudget`
+        (`res.1 + res.2 = chunkBudget`, and `res.2 = chunkBudget - shortRem`).
+    (c) Under monolith-first packing (`packPrefillTwo longRem shortRem chunkBudget`),
+        the monolith saturates the entire chunk and the short request receives `0`
+        tokens in Wave 0 (`res.2 = 0`), forcing at least an extra wave of TTFT stall. -/
+theorem srpf_chunk_budget_minimizes_short_ttft
+    (shortRem longRem chunkBudget : Nat)
+    (hShortFits : shortRem ≤ chunkBudget)
+    (hLongExceeds : chunkBudget < longRem) :
+    let srpf := packPrefillTwo shortRem longRem chunkBudget
+    let longFirst := packPrefillTwo longRem shortRem chunkBudget
+    srpf.1 = shortRem ∧
+    srpf.2 = chunkBudget - shortRem ∧
+    srpf.1 + srpf.2 = chunkBudget ∧
+    longFirst.1 = chunkBudget ∧
+    longFirst.2 = 0 := by
+  dsimp only [packPrefillTwo]
+  omega
+
 end Kontinuum.ContinuationTreeContract

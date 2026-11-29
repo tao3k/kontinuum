@@ -7,12 +7,13 @@ Executes the full Kontinuum RFC 0002 verification matrix sequentially with zero
 GPU contention and emits a machine-readable JSON + Markdown summary receipt:
 
   1. Formal Proofs: Lean 4 (`ContinuationKV`, `TreeCancelRadixRefinement`,
-     `MultiLevelTreeRefinement`, `ContinuationTreeContract` [10 theorems]) +
+     `MultiLevelTreeRefinement`, `ContinuationTreeContract` [13 theorems]) +
      Quint (`tree_cancel_radix_release.qnt`).
-  2. Live Metal Integration Matrix (7 suites): tree serving, Depth-2 search,
+  2. Live Metal Integration Matrix (8 suites): tree serving, Depth-2 search,
      32-branch cross-tenant dedup, selective live fact invalidation, merge-key
-     adversarial negative controls, mixed R/W linear tool DAG, and linearizable
-     HTTP 503 backpressure + tree admission reservation + Q4_0 0-ULP parity.
+     adversarial negative controls, mixed R/W linear tool DAG, linearizable
+     HTTP 503 backpressure + tree admission reservation + Q4_0 0-ULP parity,
+     and PLAS + Fast-Lane + SRPF HoL fairness.
   3. Optional Full Ablation Matrix (`--full`): factorized `C0..C5` + `D0..D2`
      + `P0` across Q4_0 / FP16 and long-context scaling (`512..3,072` tok).
 """
@@ -56,7 +57,7 @@ def main() -> int:
         ("lean-continuation-kv", ["lean", "dev/proofs/lean/ContinuationKV.lean"]),
         ("lean-tree-cancel", ["lean", "dev/proofs/lean/TreeCancelRadixRefinement.lean"]),
         ("lean-multilevel", ["lean", "dev/proofs/lean/MultiLevelTreeRefinement.lean"]),
-        ("lean-tree-contract-12", ["lean", "dev/proofs/lean/ContinuationTreeContract.lean"]),
+        ("lean-tree-contract-13", ["lean", "dev/proofs/lean/ContinuationTreeContract.lean"]),
         (
             "quint-tree-cancel",
             [

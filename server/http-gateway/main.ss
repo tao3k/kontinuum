@@ -37,6 +37,7 @@
          (plas-age-ms (fxmax 1 (env-int "KONTINUUM_PLAS_AGE_MS" 20)))
          (short-reserve-slots (fxmax 0 (fxmin (fxmax 0 (fx- max-batch 1))
                                               (env-int "KONTINUUM_SHORT_RESERVE_SLOTS" 0))))
+         (short-work-thresh (fxmax 16 (env-int "KONTINUUM_SHORT_WORK_THRESH" 200)))
          (gpu-batch (fxmax max-batch prefill-chunk))
          (tok-path (string-append model-dir "/tokenizer.json"))
          (model-name (detect-model-name model-dir)))
@@ -63,7 +64,7 @@
                  model-name model tok digit-tbl arena mctx bctx bctx-pf radix
                  max-batch max-queue max-seq-len arena-blocks tpb prefill-chunk
                  prefix-pack? cross-tenant-dedup? result-cache-ttl-ms joint-cut-mode
-                 admission-policy plas-age-ms short-reserve-slots
+                 admission-policy plas-age-ms short-reserve-slots short-work-thresh
                  (make-hash-table)
                  (make-hash-table)
                  (make-live-fact-store)

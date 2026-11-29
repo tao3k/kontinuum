@@ -169,6 +169,7 @@
               ("admission_policy" s.admission-policy)
               ("plas_age_ms" s.plas-age-ms)
               ("short_reserve_slots" s.short-reserve-slots)
+              ("short_work_thresh" s.short-work-thresh)
               ("extent_captured_continuations" #t)
               ("tree_orchestration" #t)
               ("tree_early_cancel" #t)

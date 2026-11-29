@@ -202,6 +202,7 @@
    (admission-policy    :  :string)
    (plas-age-ms         :  :fixnum)
    (short-reserve-slots :  :fixnum)
+   (short-work-thresh   :  :fixnum)
    (session-seqs     :~ hash-table?)
    (result-cache     :~ hash-table?)
    (facts            :  fact-store)
