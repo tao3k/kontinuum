@@ -28,55 +28,82 @@
 
 (def %eff-clause-extent-cut (make-effect 'kont-serve-clause-extent-cut))
 
-;;; Extract physical root prefix slab key `(blk0 . blk1)` for a ready request.
-;;; Requests forked from the same Radix-TTL / COW prefix share identical slab IDs.
+;;; Extract hierarchical physical prefix slab key `(blk0 blk1 blk-deep)` for a
+;;; ready request. Requests sharing a root Radix-TTL prefix share `(blk0 blk1)`,
+;;; while depth >= 2 children of the same frontier additionally share `blk-deep`
+;;; (the deepest COW-cached frontier slab).
 (def (req-prefix-lineage-key (req : gen-req))
   (using (r req :- gen-req)
-    (if (and r.seq (fx> (c-kont-seq-block-count r.seq) 0))
-      (let* ((b0 (c-kont-seq-block-at r.seq 0))
-             (b1 (if (fx> (c-kont-seq-block-count r.seq) 1)
-                   (c-kont-seq-block-at r.seq 1)
-                   -1)))
-        (cons b0 b1))
-      (cons -1 -1))))
+    (let ((nblks (if r.seq (c-kont-seq-block-count r.seq) 0)))
+      (if (fx> nblks 0)
+        (let* ((b0 (c-kont-seq-block-at r.seq 0))
+               (b1 (if (fx> nblks 1) (c-kont-seq-block-at r.seq 1) -1))
+               (deep-idx (if (fx> r.ttl-cached 0)
+                           (fxquotient (fx- r.ttl-cached 1) 16)
+                           0))
+               (b-deep (if (and (fx> deep-idx 1) (fx< deep-idx nblks))
+                         (c-kont-seq-block-at r.seq deep-idx)
+                         -1)))
+          (list b0 b1 b-deep))
+        '(-1 -1 -1)))))
 
-;;; Group ready decode candidates by shared physical prefix lineage `(blk0 . blk1)`,
-;;; ordering larger shared families first so 8-row Split-8 FlashGQA tiles stay
-;;; uniform across contiguous rows. Returns `(values packed-list coalesced-rows)`.
-;;; Safe under 0-ULP batch-invariant Metal execution (`memcmp == 0` under row perm).
+;;; Group ready decode candidates hierarchically by shared physical prefix lineage:
+;;; first by root family `(blk0 . blk1)` (largest root family first), and within
+;;; each root family by deepest COW frontier slab `blk-deep` (largest sub-family
+;;; first) so contiguous 8-row Split-8 FlashGQA tiles maximize uniform-slab depth
+;;; across both depth-1 and depth >= 2 multi-family trees.
 (def (pack-decode-candidates (cands : :list) (enabled? : :boolean))
   (if (or (not enabled?) (null? cands) (null? (cdr cands)))
     (values cands 0)
-    (let ((groups (make-hash-table))
-          (keys '()))
+    (let ((root-groups (make-hash-table))
+          (root-keys '()))
       (for-each
         (lambda ((r :- gen-req))
           (let* ((k (req-prefix-lineage-key r))
-                 (cur (hash-get groups k)))
-            (if cur
-              (hash-put! groups k (cons r cur))
-              (begin
-                (set! keys (cons k keys))
-                (hash-put! groups k (list r))))))
+                 (rk (cons (car k) (cadr k)))
+                 (sub-tbl (hash-get root-groups rk)))
+            (unless sub-tbl
+              (set! sub-tbl (make-hash-table))
+              (set! root-keys (cons rk root-keys))
+              (hash-put! root-groups rk (cons '() sub-tbl)))
+            (let* ((entry (hash-ref root-groups rk))
+                   (sub-keys (car entry))
+                   (tbl (cdr entry))
+                   (dk (caddr k))
+                   (cur (hash-get tbl dk)))
+              (if cur
+                (hash-put! tbl dk (cons r cur))
+                (begin
+                  (set-car! entry (cons dk sub-keys))
+                  (hash-put! tbl dk (list r)))))))
         cands)
-      ;; Build `(count . rev-members)` buckets and sort descending by bucket size
-      ;; (insertion sort; `cands` length <= max_batch <= 128).
-      (let* ((buckets
-              (map (lambda (k)
-                     (let ((ms (reverse (hash-ref groups k))))
-                       (cons (length ms) ms)))
-                   (reverse keys)))
-             (sorted
-              (let sort-lp ((xs buckets) (acc '()))
-                (if (null? xs)
-                  acc
-                  (let ((item (car xs)))
-                    (sort-lp (cdr xs)
-                             (let ins ((ys acc))
-                               (cond
-                                ((null? ys) (list item))
-                                ((fx>= (car item) (caar ys)) (cons item ys))
-                                (else (cons (car ys) (ins (cdr ys)))))))))))
+      (let* ((sort-buckets-desc
+              (lambda (buckets)
+                (let sort-lp ((xs buckets) (acc '()))
+                  (if (null? xs)
+                    acc
+                    (let ((item (car xs)))
+                      (sort-lp (cdr xs)
+                               (let ins ((ys acc))
+                                 (cond
+                                  ((null? ys) (list item))
+                                  ((fx>= (car item) (caar ys)) (cons item ys))
+                                  (else (cons (car ys) (ins (cdr ys))))))))))))
+             (root-buckets
+              (map (lambda (rk)
+                     (let* ((entry (hash-ref root-groups rk))
+                            (sub-keys (reverse (car entry)))
+                            (tbl (cdr entry))
+                            (sub-buckets
+                             (sort-buckets-desc
+                               (map (lambda (dk)
+                                      (let ((ms (reverse (hash-ref tbl dk))))
+                                        (cons (length ms) ms)))
+                                    sub-keys)))
+                            (members (apply append (map cdr sub-buckets))))
+                       (cons (length members) members)))
+                   (reverse root-keys)))
+             (sorted (sort-buckets-desc root-buckets))
              (coalesced
               (let count-lp ((bs sorted) (n 0))
                 (if (null? bs)

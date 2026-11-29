@@ -181,4 +181,32 @@ theorem bpe_boundary_partial_cow_reuse_dominates
   have hMin : min (savedLen - 1) (rLen - 1) = savedLen - 1 := by omega
   refine ⟨hMin, ?_, ?_⟩ <;> omega
 
+/-- Theorem 6: Multi-sequence coalesced suffix prefill wave synchronization.
+    When `m` sibling COW-hit branches each require `s` suffix tokens with `m * s ≤ chunk`,
+    coalescing packs all `m` suffixes into 1 Metal weight sweep (saving `m - 1` sweeps)
+    and synchronizes all `m` branches to enter decode on wave 0; if the fastest branch
+    accepts at step `tFast ≤ tSlow`, cancelling all `m - 1` siblings saves the exact
+    optimum `(m - 1) * (tSlow - tFast)` decode tokens. -/
+theorem coalesced_suffix_prefill_wave_optimum
+    (m s chunk tFast tSlow : Nat)
+    (hm : m ≥ 2)
+    (hFit : m * s ≤ chunk)
+    (hSteps : tFast ≤ tSlow) :
+    let serialSweeps := m
+    let coalescedSweeps := 1
+    let fullDecodeToks := tFast + (m - 1) * tSlow
+    let syncedDecodeToks := m * tFast
+    coalescedSweeps < serialSweeps ∧
+    m * s ≤ chunk ∧
+    syncedDecodeToks + (m - 1) * (tSlow - tFast) = fullDecodeToks := by
+  dsimp only
+  refine ⟨by omega, hFit, ?_⟩
+  have h1 : (m - 1) * tFast + (m - 1) * (tSlow - tFast) = (m - 1) * tSlow := by
+    rw [← Nat.mul_add, Nat.add_sub_of_le hSteps]
+  have h2 : m * tFast = tFast + (m - 1) * tFast := by
+    cases m with
+    | zero => omega
+    | succ k => simp [Nat.succ_mul, Nat.add_comm]
+  omega
+
 end Kontinuum.MultiLevelTree

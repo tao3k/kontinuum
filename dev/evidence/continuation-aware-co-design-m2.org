@@ -359,3 +359,33 @@ Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification
 | Depth-2 beam + Level-2 early-cancel (=stop_on_first_accept=True= vs =False=) | =LIVE_DEPTH2_PRUNE_OK=: *=1.58x speedup=* (=3,728.01 ms= vs =5,885.82 ms=), =subtrees_avoided=8=, *=cancelled_early=7/8=*, *=tokens_saved=247=*, =winner=p1_r0=, *=winner_0ulp_parity=True=*, *=live_cow_slabs=0=* |
 | Depth-1 regression (=test_tree_serve.py=) | =LIVE_TREE_SERVER_OK= (=8/8= hits, =0ulp_parity=True=, =live_cow_slabs=0=) + =LIVE_TREE_PRUNING_OK= (=1.96x=, =7/8= cancelled, =335= tokens saved, =live_cow_slabs=0=) |
 | Lean 4 unbounded proofs (=just verify-lean=) | *exit 0* (=ContinuationKV= + =TreeCancelRadixRefinement= + =MultiLevelTreeRefinement=, 0 =sorry=, 0 warnings) |
+
+* 10. Multi-Sequence Coalesced Suffix Prefill, Depth-2 Contract Rollback & 32-Branch Scaling
+
+Profiling high-concurrency COW trees exposed two structural scheduling improvements:
+1. *Multi-Sequence Coalesced Suffix Prefill* ([[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]]):
+   Packs short suffixes from multiple COW-hit sibling branches into a single =s.bctx-pf=
+   Metal prefill wave (up to =prefill-chunk=64= rows instead of 1 sequence per Q4_0 weight
+   sweep), then releases all newly-ready branches together into =stage-decode!= for exact
+   synchronized wave alignment.
+2. *Hierarchical Multi-Depth Prefix-Lineage Packing* ([[file:../../server/http-gateway/joint-scheduler.ss][joint-scheduler.ss]]):
+   Upgrades =req-prefix-lineage-key= from =(blk0 . blk1)= to =(blk0 blk1 blk-deep)= where
+   =blk-deep= is the deepest COW-cached frontier slab, grouping root families and nested
+   depth-1 frontier sub-families contiguously inside 8-row Split-8 FlashGQA tiles.
+3. *Contract-Repair Telemetry & Lean 4 Proof*:
+   [[file:../../server/http-gateway/tree-search.ss][tree-search.ss]] surfaces per-branch
+   =plan_verification= receipts and =branches_repaired_and_survived=; Theorem 6
+   (=coalesced_suffix_prefill_wave_optimum=) added to
+   [[file:../proofs/lean/MultiLevelTreeRefinement.lean][MultiLevelTreeRefinement.lean]].
+
+Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification
+([[file:../../t/integration/http/test_tree_scale_and_contract.py][test_tree_scale_and_contract.py]]
++ full regression across =test_tree_search.py=, =test_tree_serve.py=, =test_joint_serve.py=):
+
+| Verification Gate | Measured Result |
+|-------------------+-----------------|
+| Depth-1 8-branch wave sync (=test_tree_serve.py=) | *=16 waves x 8.00 rows = 128 coalesced rows=* (vs 21 waves / 125 rows before); *=2.36x=* early-cancel speedup (=3,531.22 ms= vs =8,331.52 ms=), *=gen_toks=96/460=*, *=tokens_saved=364/364=* (exact synchronized optimum, 79.1% pruned), =live_cow_slabs=0= |
+| Depth-2 12-branch wave sync (=test_tree_search.py=) | *=24 waves = 144 coalesced rows=* (exact =12x4 + 12x8=, vs 30 waves / 138 rows before); =d0=4/4=, =d1_pin=2/2=, =d1=8/8=, =7,096= COW tokens, =0ulp_parity=True=, =1.65x= pruning speedup, =live_cow_slabs=0= |
+| Depth-2 contract-guided mid-tree rollback (=LIVE_CONTRACT_TREE_OK=) | *=repairs=4=*, *=repaired_survived=4/4=*, *=cuts_kept=18=*, =d1_pin_hits=2/2=, =d1_hits=8/8=, zero forbidden ="Paris"= leaked, =winner=c0_v0=, *=live_cow_slabs=0=* |
+| 4-client concurrent Depth-2 scaling (=LIVE_32BRANCH_SCALE_OK=, =max_batch=32=) | *=32 active leaves / 48 trajectories=*: =d0_hits=16/16=, =d1_pin_hits=8/8=, =d1_hits=32/32=, *=23,392 COW cached tokens=*, =packed_waves=83=, =coalesced_rows=717=, =agg_tok_s=36.4=, *=0ulp_parity=True=* (all 48 trajectories), *=live_cow_slabs=0=* |
+| Mixed-family chat + plan rollback (=test_joint_serve.py=) | =LIVE_SERVER_OK=: *=pack_on_ms=1,516.60=* vs *=pack_off_ms=1,716.67=* (*+11.7% faster*), =packed_waves=12=, =coalesced_rows=94=, =0ulp_parity=True=, =restore_ms=0.03=, =live_cow_slabs=0= |
