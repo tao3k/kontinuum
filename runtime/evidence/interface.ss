@@ -13,7 +13,6 @@
   tags: '(kontinuum
           kontinuum.layer.runtime
           kontinuum.cap.causal-evidence
-          kontinuum.cap.anti-hallucination-calibration
           kontinuum.cap.zero-thinking-bypass)
   core:
   (.o admissions: (.o)
@@ -25,6 +24,5 @@
           evidence-store-count: impl.evidence-store-count
           evidence-store-seal!: impl.evidence-store-seal!
           admissible-causal-tiers: impl.admissible-causal-tiers
-          calibrate-context-graph-evidence: impl.calibrate-context-graph-evidence
           evidence-store-execute-or-bypass!: impl.evidence-store-execute-or-bypass!))
   features: (.o))

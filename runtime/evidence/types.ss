@@ -58,8 +58,6 @@
                      outputs: [EvidenceHashType])]
                admissible-causal-tiers:
                [(.cc Function. inputs: [Bool Bool Bool Bool Bool Bool Bool] outputs: [(List Symbol)])]
-               calibrate-context-graph-evidence:
-               [(.cc Function. inputs: [EvidenceHashType] outputs: [EvidenceHashType])]
                evidence-store-execute-or-bypass!:
                [(.cc Function.
                      inputs: [EvidenceStoreType RuntimeFactStoreType EvidenceHashType String Integer DecodeCallbackType]

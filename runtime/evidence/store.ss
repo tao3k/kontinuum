@@ -5,9 +5,13 @@
 ;;; Top-Level Domain Module: `Modules.evidence` (`store.ss`)
 ;;;
 ;;; Owns Kontinuum's Causal Evidence Store, `producer-digest` identity,
-;;; 0-ULP + untainted + authorized evidence promotion gate, Context-Graph
-;;; Anti-Hallucination Calibration (broken-edge provenance + divergence-preserving
-;;; weighted ranking), and Bi-Temporal Tier-0 Zero-Thinking Causal Bypass.
+;;; 0-ULP + untainted + authorized evidence promotion gate, and Bi-Temporal
+;;; Tier-0 Zero-Thinking Causal Bypass.
+;;;
+;;; Note: Context-Graph Anti-Hallucination Calibration lives exclusively in
+;;; upstream `tao3k/agentic-ai-lab` (`modules/temporal-causality/evidence/calibration.ss`,
+;;; backed by real `:gerbil-ascent/program/api` Dusa provenance) and is consumed
+;;; via `Compiler.live-evolution` — never duplicated in Runtime.
 ;;;
 ;;; Pure domain module — imports ONLY `../temporal-causality/store.ss`.
 ;;; Zero HTTP or JSON-library coupling.
@@ -28,7 +32,6 @@
         evidence-store-count
         evidence-store-seal!
         admissible-causal-tiers
-        calibrate-context-graph-evidence
         evidence-store-execute-or-bypass!)
 
 (def (%now-s)
@@ -145,55 +148,6 @@
            (acc '(tier-decline tier-full-cold))
            (acc (if kv-clean? (cons 'tier-linear-delta acc) acc)))
       (if bypass? (cons 'tier-bypass acc) acc))))
-
-;;; Context-Graph Anti-Hallucination Calibration (`SelfEvolutionEval.lean`):
-;;; Verifies candidate promotion strictly against ground-truth evidence edges,
-;;; independent of LLM self-report, returning exact broken-edge provenance and
-;;; divergence-preserving weighted scores.
-(def (calibrate-context-graph-evidence obj)
-  (let* ((claim?     (%as-bool (%hget obj "llm_claimed_pass") #f))
-         (ev-obj     (%hget obj "evidence"))
-         (w-obj      (%hget obj "weights"))
-         (m-obj      (%hget obj "metrics"))
-         (exp-sha    (if (hash-table? ev-obj) (%as-str (%hget ev-obj "expected_sha") "") ""))
-         (rec-sha    (if (hash-table? ev-obj) (%as-str (%hget ev-obj "receipt_sha") "") ""))
-         (exp-prod   (if (hash-table? ev-obj) (hash->producer-digest (%hget ev-obj "expected_producer")) (hash->producer-digest #f)))
-         (rec-prod   (if (hash-table? ev-obj) (hash->producer-digest (%hget ev-obj "receipt_producer")) (hash->producer-digest #f)))
-         (cmd-ok?    (if (hash-table? ev-obj) (%as-bool (%hget ev-obj "cmd_receipt_ok") #f) #f))
-         (hw-ok?     (if (hash-table? ev-obj) (%as-bool (%hget ev-obj "hw_receipt_ok") #f) #f))
-         (spec-ok?   (if (hash-table? ev-obj) (%as-bool (%hget ev-obj "user_spec_ok") #f) #f))
-         (bt-ok?     (if (hash-table? ev-obj) (%as-bool (%hget ev-obj "bitemporal_clean") #f) #f))
-         (taint-ok?  (if (hash-table? ev-obj) (%as-bool (%hget ev-obj "taint_clean") #f) #f))
-         (edges      (let ((acc '()))
-                       (unless taint-ok? (set! acc (cons "tainted" acc)))
-                       (unless bt-ok?    (set! acc (cons "bitemporal-dirty" acc)))
-                       (unless spec-ok?  (set! acc (cons "spec-violated" acc)))
-                       (unless hw-ok?    (set! acc (cons "hw-unverified" acc)))
-                       (unless cmd-ok?   (set! acc (cons "cmd-unverified" acc)))
-                       (unless (producer-digest-equal? rec-prod exp-prod) (set! acc (cons "producer-mismatch" acc)))
-                       (unless (string=? rec-sha exp-sha) (set! acc (cons "sha-mismatch" acc)))
-                       acc))
-         (gt-ok?     (null? edges))
-         (verdicts   (cond
-                       ((not taint-ok?) '("decline"))
-                       (gt-ok?          '("decline" "promote"))
-                       (else            '("decline" "calibrated-reject"))))
-         (chosen     (cond
-                       ((not taint-ok?) "decline")
-                       (gt-ok?          "promote")
-                       (else            "calibrated-reject")))
-         (raw-score  (if (and (hash-table? w-obj) (hash-table? m-obj))
-                       (+ (* (%as-fx (%hget w-obj "token_saving") 1) (%as-fx (%hget m-obj "token_saving") 0))
-                          (* (%as-fx (%hget w-obj "latency_gain") 1) (%as-fx (%hget m-obj "latency_gain") 0))
-                          (* (%as-fx (%hget w-obj "kv_reuse") 1) (%as-fx (%hget m-obj "kv_reuse_bonus") 0))
-                          (* (%as-fx (%hget w-obj "peer_headroom") 1) (%as-fx (%hget m-obj "peer_headroom") 0)))
-                       0))
-         (eff-score  (if (string=? chosen "promote") raw-score 0)))
-    (hash ("verdict" chosen)
-          ("admissible_verdicts" verdicts)
-          ("hallucination_caught" (and claim? (not gt-ok?)))
-          ("effective_score" eff-score)
-          ("broken_edges" edges))))
 
 ;;; Stateful Tier-0 Zero-Thinking Causal Bypass against the unified `fact-store`:
 ;;;   - Clean causal cone + matching `producer-digest` + 0-ULP untainted receipt ->

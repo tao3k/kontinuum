@@ -82,10 +82,11 @@
 
 ;;; Fixed-slot Gerbil v0.19 typed session entry pinned in Radix-TTL cache.
 (defstruct pinned-session
-  ((seq       : :foreign)
-   (pvec      : :vector)
-   (phash     : :integer)
-   (expire-ms : :integer))
+  ((seq          : :foreign)
+   (pvec         : :vector)
+   (phash        : :integer)
+   (expire-ms    : :integer)
+   (producer-key : :string))
   final: #t)
 
 ;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
@@ -94,6 +95,7 @@
    (pvec             :  :vector)
    (plen             :  :fixnum)
    (phash            :  :integer)
+   (producer-key     :  :string)
    (max-tokens       :  :fixnum)
    (ban-substr       :? :string)
    (session-id       :? :string)
@@ -416,7 +418,9 @@
              (ttl (or r.tool-ttl-ms 600000))
              (existing (hash-get s.spine-seqs phash)))
         (when (or (not existing)
-                  (using (ps existing :- pinned-session) (>= now ps.expire-ms)))
+                  (using (ps existing :- pinned-session)
+                    (or (>= now ps.expire-ms)
+                        (not (string=? ps.producer-key r.producer-key)))))
           (when existing
             (using (ps existing :- pinned-session) (c-kont-seq-release-all ps.seq)))
           (let ((forked (c-kont-seq-fork-prefix r.seq keep-blks)))
@@ -425,7 +429,8 @@
                          (make-pinned-session forked
                                               (subvector-prefix r.pvec tok-len)
                                               phash
-                                              (+ now ttl))))))))))
+                                              (+ now ttl)
+                                              r.producer-key)))))))))
 
 (def (pin-global-spine! (st : server-state) (req : gen-req) (now : :integer))
   => :void
@@ -449,7 +454,8 @@
           (let ((cand (hash-get s.spine-seqs phash)))
             (when cand
               (using (ps cand :- pinned-session)
-                (when (< now ps.expire-ms)
+                (when (and (< now ps.expire-ms)
+                           (string=? ps.producer-key r.producer-key))
                   (let ((m (shared-prefix-len ps.pvec r.pvec)))
                     (when (fx> m best-len)
                       (set! best cand)

@@ -22,6 +22,7 @@
         string-prefix?
         string-suffix?
         hash-bytes-fnv1a
+        hash-bytes-fnv1a-salted
         json-get
         strict-json-object-valid?
         read-request-json
@@ -83,6 +84,28 @@
   => :integer
   (let ((n (vector-length vec)))
     (let loop ((i 0 :- :fixnum) (h 1469598103934665603 :- :integer))
+      => :integer
+      (if (fx< i n)
+        (loop (fx+ i 1)
+              (bitwise-and (* (bitwise-xor h (vector-ref vec i)) 1099511628211)
+                           #x7fffffffffffffff))
+        h))))
+
+;;; ProducerDigest-salted FNV-1a token vector hash so Radix-TTL KV slabs can
+;;; never alias across distinct producer digests (`weights:prefix:numeric:kv`).
+(def (hash-bytes-fnv1a-salted (vec : :vector) (salt : :string))
+  => :integer
+  (let* ((sn (string-length salt))
+         (seed (let slp ((i 0 :- :fixnum) (h 1469598103934665603 :- :integer))
+                 => :integer
+                 (if (fx< i sn)
+                   (slp (fx+ i 1)
+                        (bitwise-and (* (bitwise-xor h (char->integer (string-ref salt i))) 1099511628211)
+                                     #x7fffffffffffffff))
+                   (bitwise-and (* (bitwise-xor h 124) 1099511628211)
+                                #x7fffffffffffffff))))
+         (n (vector-length vec)))
+    (let loop ((i 0 :- :fixnum) (h seed :- :integer))
       => :integer
       (if (fx< i n)
         (loop (fx+ i 1)

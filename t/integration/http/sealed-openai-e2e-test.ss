@@ -501,7 +501,9 @@
                         (check stg1 => 200)
                         (check (%hget c4 "epoch_id") => 1)
                         (check (%hget c4 "producer_contaminated") => #f)
-                        (check (%hget c4 "transition_action") => "cold-prefill")))
+                        (check (%hget c4 "transition_action") => "cold-prefill")
+                        (check (> (%hget c4 "spine_hash") 0) => #t)
+                        (check (%hget c4 "producer_key") => (%hpath g1 "kontinuum" "producer_key"))))
                     (let-values (((stg2 g2)
                                   (%http-json port "POST" "/v1/completions"
                                     (hash ("max_tokens" 8)
@@ -514,7 +516,10 @@
                       (let ((c4 (%hpath g2 "kontinuum" "c4_graph_kv")))
                         (check stg2 => 200)
                         (check (%hget c4 "transition_action") => "prefix-append")
-                        (check (>= (%hget c4 "prefix_hit_nodes") 2) => #t)))
+                        (check (>= (%hget c4 "prefix_hit_nodes") 2) => #t)
+                        (check (%hpath g2 "kontinuum" "radix_ttl_hit") => #t)
+                        (check (> (%hpath g2 "kontinuum" "radix_ttl_cached_tokens") 0) => #t)
+                        (check (%hget c4 "producer_key") => (%hpath g2 "kontinuum" "producer_key"))))
                     (let-values (((stg3 g3)
                                   (%http-json port "POST" "/v1/completions"
                                     (hash ("max_tokens" 8)
@@ -525,7 +530,8 @@
                         (check stg3 => 200)
                         (check (%hget c4 "producer_contaminated") => #t)
                         (check (%hget c4 "prefix_hit_nodes") => 0)
-                        (check (%hget c4 "transition_action") => "cold-prefill")))
+                        (check (%hget c4 "transition_action") => "cold-prefill")
+                        (check (%hpath g3 "kontinuum" "radix_ttl_hit") => #f)))
                     (let-values (((stg4 g4)
                                   (%http-json port "POST" "/v1/completions"
                                     (hash ("max_tokens" 8)

@@ -106,6 +106,7 @@
               (ttl-hit? . ,r.ttl-hit?)
               (ttl-cached . ,r.ttl-cached)
               (global-spine-hit? . ,r.global-spine-hit?)
+              (producer-key . ,r.producer-key)
               (spec-w . ,r.speculative-w)
               (spec-branches . ,r.spec-branches)
               (adaptive-cutoff . ,r.adaptive-cutoff)
@@ -151,7 +152,8 @@
                        (make-pinned-session (c-kont-seq-fork r.seq)
                                             r.pvec
                                             r.phash
-                                            (+ now r.tool-ttl-ms)))
+                                            (+ now r.tool-ttl-ms)
+                                            r.producer-key))
             (pin-global-spine! s r now)
             (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))
         (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0)))))))
@@ -591,6 +593,7 @@
                         (timeout-ms :? :real)
                         (contract :? plan-contract)
                         (c4-receipt :~ gkv-receipt-opt?)
+                        (producer-key : :string)
                         (spec-w : :fixnum)
                         (spec-b : :fixnum)
                         (ad-cut : :fixnum)
@@ -615,7 +618,7 @@
            (dl (and timeout-ms (> timeout-ms 0)
                     (+ (now-ms) (inexact->exact (floor timeout-ms)))))
            (req (make-gen-req
-                  req-id pvec-safe plen (hash-bytes-fnv1a pvec-safe)
+                  req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe producer-key) producer-key
                   (fxmax 1 max-toks) ban-substr session-id tool-ttl-ms dl stream? contract
                   (make-atomic-fxbox 0)
                   #f #f #f '() 0 0 0 '() #f 0 s-hash s-tlen p-entries #f
@@ -805,31 +808,35 @@
           (mutex-unlock! s.q-mutex))
         (reverse applied)))
 
-    (def (compile-context-graph! graph-obj)
-      (let* ((ep (evolution-engine-epoch-snapshot evo-engine))
-             (ep-id (let ((v (json-get ep "epoch_id"))) (if (fixnum? v) v 1)))
-             (pd (json-get ep "producer_digest"))
-             (prod-key
-              (if (hash-table? pd)
-                (string-append
-                  (number->string (or (json-get pd "weights_id") 1)) ":"
-                  (number->string (or (json-get pd "prefix_layer") 0)) ":"
-                  (number->string (or (json-get pd "numeric_mode") 1)) ":"
-                  (number->string (or (json-get pd "kv_layout") 16)))
-                "1:0:1:16"))
+    (def (epoch->producer-key ep)
+      => :string
+      (let ((pd (json-get ep "producer_digest")))
+        (if (hash-table? pd)
+          (string-append
+            (number->string (or (json-get pd "weights_id") 1)) ":"
+            (number->string (or (json-get pd "prefix_layer") 0)) ":"
+            (number->string (or (json-get pd "numeric_mode") 1)) ":"
+            (number->string (or (json-get pd "kv_layout") 16)))
+          "1:0:1:16")))
+
+    (def (compile-context-graph! graph-obj ep)
+      (let* ((ep-id (let ((v (json-get ep "epoch_id"))) (if (fixnum? v) v 1)))
+             (prod-key (epoch->producer-key ep))
              (healthy? (eq? (json-get ep "worker_healthy") #t))
              (retracted (fact-store-retracted-ids s.facts)))
         (graph-kv-compile-request!
           s.graph-kv graph-obj ep-id prod-key healthy? retracted)))
 
     (def (run-live-decode-sync! (prompt-str : :string) (max-toks : :fixnum))
-      (let* ((seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
+      (let* ((ep (evolution-engine-epoch-snapshot evo-engine))
+             (prod-key (epoch->producer-key ep))
+             (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
              (req-id (string-append "causal-" (number->string (now-ms)) "-" (number->string seq-n)))
              (pvec (encode-to-vector s.tok prompt-str))
              (plen (fxmax 1 (vector-length pvec)))
              (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id s.tok))))
              (req (make-gen-req
-                    req-id pvec-safe plen (hash-bytes-fnv1a pvec-safe)
+                    req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe prod-key) prod-key
                     (fxmax 1 max-toks) #f #f #f #f #f #f
                     (make-atomic-fxbox 0)
                     #f #f #f '() 0 0 0 '() #f 0 0 0 '() #f
@@ -856,91 +863,99 @@
     (def (handle-generate (is-chat? : :boolean))
       => :procedure
       (lambda ((req : Request) (resp : ResponseHandler))
-        (let* ((obj (read-request-json req))
-               (contract-err (validate-canonical-generate-request obj)))
-          (if contract-err
-            (write-json-response! resp Bad-Request
-              (hash ("error" "canonical_entrypoint_contract_violation")
-                    ("detail" contract-err)))
-            (let* ((fact-updates-raw (json-get obj "fact_updates"))
-                   (applied-facts (if (list? fact-updates-raw)
-                                    (apply-fact-updates! fact-updates-raw)
-                                    '()))
-                   (ctx-graph (json-get obj "context_graph"))
-                   (msgs (json-get obj "messages"))
-                   (raw-prompt (json-get obj "prompt"))
-                   (base-prompt (cond
-                                 ((list? msgs) (format-chat-prompt msgs))
-                                 ((string? raw-prompt) raw-prompt)
-                                 (else "")))
-                   (mt-raw (json-get obj "max_tokens"))
-                   (max-toks (if (and (real? mt-raw) (> mt-raw 0))
-                               (inexact->exact (floor mt-raw))
-                               32))
-                   (stream? (eq? (json-get obj "stream") #t))
-                   (ban-raw (json-get obj "ban_substr"))
-                   (ban-substr (and (string? ban-raw) ban-raw))
-                   (sid-raw (json-get obj "session_id"))
-                   (session-id (and (string? sid-raw) sid-raw))
-                   (ttl-raw (json-get obj "tool_ttl_ms"))
-                   (tool-ttl-ms (and (real? ttl-raw) (> ttl-raw 0)
-                                     (inexact->exact (floor ttl-raw))))
-                   (to-raw (json-get obj "timeout_ms"))
-                   (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
-                   (contract (parse-plan-contract (json-get obj "plan_contract")))
-                   (causal-ctx (json-get obj "causal_context"))
-                   (custom-rid (json-get obj "request_id"))
-                   (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
-                   (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
-                             custom-rid
-                             (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
-              (with-catch
-                (lambda (e)
-                  (write-json-response! resp Bad-Request
-                    (hash ("error" "canonical_entrypoint_compile_error")
-                          ("detail" (call-with-output-string (lambda (p) (display-exception e p)))))))
-                (lambda ()
-                  (let-values (((prompt-str c4-receipt eff-sid eff-ttl contaminated?)
-                                (if (hash-table? ctx-graph)
-                                  (let-values (((g-prompt g-rcpt) (compile-context-graph! ctx-graph)))
-                                    (values
-                                      (if (fx> (string-length base-prompt) 0)
-                                        (string-append g-prompt base-prompt)
-                                        g-prompt)
-                                      g-rcpt
-                                      (or session-id (json-get g-rcpt "session_id"))
-                                      (or tool-ttl-ms 600000)
-                                      (eq? (json-get g-rcpt "producer_contaminated") #t)))
-                                  (values base-prompt #f session-id tool-ttl-ms #f))))
-                    (if (and (not stream?) (hash-table? causal-ctx))
-                      (let* ((ep (evolution-engine-epoch-snapshot evo-engine))
-                             (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
-                                  (hash-put! causal-ctx "producer_digest" (json-get ep "producer_digest"))))
-                             (cb (evidence-store-execute-or-bypass!
-                                   ev-store s.facts causal-ctx prompt-str max-toks run-live-decode-sync!))
-                             (text (or (json-get cb "text") ""))
-                             (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
-                             (tier (or (json-get cb "selected_tier") "tier-full-cold"))
-                             (_ (when (string=? tier "tier-bypass")
-                                  (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))))
-                             (reason (cond
-                                      ((string=? tier "tier-bypass") 'causal_bypass)
-                                      ((string=? tier "tier-decline") 'declined)
-                                      (else 'stop)))
-                             (kont-meta (hash ("batch_invariant_0ulp" #t)
-                                              ("epoch_id" (json-get ep "epoch_id"))
-                                              ("producer_digest" (json-get ep "producer_digest"))
-                                              ("fact_updates_applied" (length applied-facts))
-                                              ("causal_bypass" cb))))
-                        (when c4-receipt
-                          (hash-put! kont-meta "c4_graph_kv" c4-receipt))
-                        (write-completion-response! resp is-chat? req-id s.model-name
-                                                    reason text 0 n-gen kont-meta))
-                      (let-values (((spec-w spec-b ad-cut verify-logits? disable-sharing?) (parse-spec-options obj req-id)))
-                        (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
-                                           ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                           spec-w spec-b ad-cut verify-logits?
-                                           (or disable-sharing? contaminated?))))))))))))
+        (let* ((ep (evolution-engine-epoch-snapshot evo-engine))
+               (worker-healthy? (eq? (json-get ep "worker_healthy") #t)))
+          (if (not worker-healthy?)
+            (write-json-response! resp Service-Unavailable
+              (hash ("error" "evolution_worker_unhealthy_fail_closed")
+                    ("epoch_id" (json-get ep "epoch_id"))))
+            (let* ((obj (read-request-json req))
+                   (contract-err (validate-canonical-generate-request obj)))
+              (if contract-err
+                (write-json-response! resp Bad-Request
+                  (hash ("error" "canonical_entrypoint_contract_violation")
+                        ("detail" contract-err)))
+                (let* ((live-prod-key (epoch->producer-key ep))
+                       (fact-updates-raw (json-get obj "fact_updates"))
+                       (applied-facts (if (list? fact-updates-raw)
+                                        (apply-fact-updates! fact-updates-raw)
+                                        '()))
+                       (ctx-graph (json-get obj "context_graph"))
+                       (msgs (json-get obj "messages"))
+                       (raw-prompt (json-get obj "prompt"))
+                       (base-prompt (cond
+                                     ((list? msgs) (format-chat-prompt msgs))
+                                     ((string? raw-prompt) raw-prompt)
+                                     (else "")))
+                       (mt-raw (json-get obj "max_tokens"))
+                       (max-toks (if (and (real? mt-raw) (> mt-raw 0))
+                                   (inexact->exact (floor mt-raw))
+                                   32))
+                       (stream? (eq? (json-get obj "stream") #t))
+                       (ban-raw (json-get obj "ban_substr"))
+                       (ban-substr (and (string? ban-raw) ban-raw))
+                       (sid-raw (json-get obj "session_id"))
+                       (session-id (and (string? sid-raw) sid-raw))
+                       (ttl-raw (json-get obj "tool_ttl_ms"))
+                       (tool-ttl-ms (and (real? ttl-raw) (> ttl-raw 0)
+                                         (inexact->exact (floor ttl-raw))))
+                       (to-raw (json-get obj "timeout_ms"))
+                       (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
+                       (contract (parse-plan-contract (json-get obj "plan_contract")))
+                       (causal-ctx (json-get obj "causal_context"))
+                       (custom-rid (json-get obj "request_id"))
+                       (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
+                       (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
+                                 custom-rid
+                                 (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
+                  (with-catch
+                    (lambda (e)
+                      (write-json-response! resp Bad-Request
+                        (hash ("error" "canonical_entrypoint_compile_error")
+                              ("detail" (call-with-output-string (lambda (p) (display-exception e p)))))))
+                    (lambda ()
+                      (let-values (((prompt-str c4-receipt eff-sid eff-ttl contaminated?)
+                                    (if (hash-table? ctx-graph)
+                                      (let-values (((g-prompt g-rcpt) (compile-context-graph! ctx-graph ep)))
+                                        (values
+                                          (if (fx> (string-length base-prompt) 0)
+                                            (string-append g-prompt base-prompt)
+                                            g-prompt)
+                                          g-rcpt
+                                          (or session-id (json-get g-rcpt "session_id"))
+                                          (or tool-ttl-ms 600000)
+                                          (eq? (json-get g-rcpt "producer_contaminated") #t)))
+                                      (values base-prompt #f session-id tool-ttl-ms #f))))
+                        (if (and (not stream?) (hash-table? causal-ctx))
+                          (let* ((_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
+                                      (hash-put! causal-ctx "producer_digest" (json-get ep "producer_digest"))))
+                                 (cb (evidence-store-execute-or-bypass!
+                                       ev-store s.facts causal-ctx prompt-str max-toks run-live-decode-sync!))
+                                 (text (or (json-get cb "text") ""))
+                                 (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
+                                 (tier (or (json-get cb "selected_tier") "tier-full-cold"))
+                                 (_ (when (string=? tier "tier-bypass")
+                                      (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))))
+                                 (reason (cond
+                                          ((string=? tier "tier-bypass") 'causal_bypass)
+                                          ((string=? tier "tier-decline") 'declined)
+                                          (else 'stop)))
+                                 (kont-meta (hash ("batch_invariant_0ulp" #t)
+                                                  ("epoch_id" (json-get ep "epoch_id"))
+                                                  ("producer_key" live-prod-key)
+                                                  ("producer_digest" (json-get ep "producer_digest"))
+                                                  ("fact_updates_applied" (length applied-facts))
+                                                  ("causal_bypass" cb))))
+                            (when c4-receipt
+                              (hash-put! kont-meta "c4_graph_kv" c4-receipt))
+                            (write-completion-response! resp is-chat? req-id s.model-name
+                                                        reason text 0 n-gen kont-meta))
+                          (let-values (((spec-w spec-b ad-cut verify-logits? disable-sharing?) (parse-spec-options obj req-id)))
+                            (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
+                                               ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
+                                               live-prod-key
+                                               spec-w spec-b ad-cut verify-logits?
+                                               (or disable-sharing? contaminated?))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

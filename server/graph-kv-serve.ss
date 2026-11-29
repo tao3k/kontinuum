@@ -577,10 +577,12 @@
                   (if (or (null? xs) (fx<= k 0))
                     (apply string-append (reverse acc))
                     (lp (cdr xs) (fx- k 1) (cons (gkv-seg-text (car xs)) acc)))))
-               (spine-hash (if (fx> (string-length spine-text) 0) (gkv-fnv1a spine-text) 0))
+               (spine-hash (if (fx> (string-length spine-text) 0)
+                             (gkv-fnv1a (string-append live-producer-key "|" spine-text))
+                             0))
                (full-body (apply string-append (map gkv-seg-text segs)))
                ;; Hierarchical content-addressed stratum prefixes (Stratum <= 2, longest-first)
-               ;; for multi-level Sub-Agent swarm COW sharing (ADR-0008 Model 1 & Lean Thms 24-25).
+               ;; salted by `live-producer-key` so COW KV slabs cannot alias across ProducerDigests.
                (stratum-prefixes
                 (let lp ((xs segs) (pos 0) (cnt 0) (acc '()))
                   (if (null? xs)
@@ -593,7 +595,8 @@
                            (boundary? (or (null? nxt)
                                           (not (fx= (gkv-seg-stratum (car nxt)) st-i)))))
                       (if (and boundary? (fx>= st-i 1) (fx<= st-i 2) (fx> next-pos 0))
-                        (let ((ph (gkv-fnv1a (substring full-body 0 next-pos))))
+                        (let ((ph (gkv-fnv1a (string-append live-producer-key "|"
+                                                            (substring full-body 0 next-pos)))))
                           (lp nxt next-pos next-cnt
                               (cons (hash ("stratum" st-i)
                                           ("node_count" next-cnt)

@@ -403,7 +403,23 @@
           (check (element? CanonicalOpenAIGenerateRequestType valid-req) => #t)
           (check (element? CanonicalOpenAIGenerateRequestType bad-fact-req) => #f)
           (check (element? CanonicalOpenAIGenerateRequestType bad-graph-req) => #f)
-          (check (element? CanonicalOpenAIGenerateRequestType bad-causal-req) => #f))))
+          (check (element? CanonicalOpenAIGenerateRequestType bad-causal-req) => #f))
+        ;; 5. Zero-Python test tree gate: all tests under `t/` are pure Gerbil Scheme.
+        (let ((py-under-t
+               (let walk ((dir "t") (acc '()))
+                 (let lp ((entries (directory-files dir)) (res acc))
+                   (if (null? entries)
+                     res
+                     (let* ((name (car entries))
+                            (full (path-expand name dir)))
+                       (cond
+                         ((eq? (file-type full) 'directory)
+                          (lp (cdr entries) (walk full res)))
+                         ((and (>= (string-length name) 3)
+                               (string=? (substring name (- (string-length name) 3) (string-length name)) ".py"))
+                          (lp (cdr entries) (cons full res)))
+                         (else (lp (cdr entries) res)))))))))
+          (check py-under-t => '()))))
 
     (test-case "Upstream ai-agentic-context Quarantine-Before-Recall, KV-Prefix & graph-engine Marlin Fencing-Epoch"
       (let* ((le (.get Compiler live-evolution))

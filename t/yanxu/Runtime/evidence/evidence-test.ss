@@ -46,19 +46,43 @@
           (check (hash-get r3 "gpu_executed") => #t)
           (check decode-calls => 2))))
 
-    (test-case "Context-Graph calibration blocks hallucinated LLM claims with exact broken edges"
-      (let* ((p200 (hash ("weights_id" 100) ("prefix_layer" 200) ("numeric_mode" 1) ("kv_layout" 1)))
-             (res (calibrate-context-graph-evidence
-                    (hash ("llm_claimed_pass" #t)
-                          ("evidence" (hash ("expected_sha" "sha-a") ("receipt_sha" "sha-a")
-                                            ("expected_producer" p200) ("receipt_producer" p200)
-                                            ("cmd_receipt_ok" #t) ("hw_receipt_ok" #f)
-                                            ("user_spec_ok" #t) ("bitemporal_clean" #t)
-                                            ("taint_clean" #t)))
-                          ("weights" (hash ("token_saving" 1) ("latency_gain" 1) ("kv_reuse" 1) ("peer_headroom" 1)))
-                          ("metrics" (hash ("token_saving" 1000000) ("latency_gain" 1000000)
-                                           ("kv_reuse_bonus" 0) ("peer_headroom" 0)))))))
-        (check (hash-get res "verdict") => "calibrated-reject")
-        (check (hash-get res "hallucination_caught") => #t)
-        (check (hash-get res "effective_score") => 0)
-        (check (hash-get res "broken_edges") => '("hw-unverified"))))))
+    (test-case "ProducerDigest mismatch, taint, and unauthorized requests fail closed without bypass"
+      (let* ((fs (make-live-fact-store))
+             (es (make-live-evidence-store))
+             (p200 (hash ("weights_id" 100) ("prefix_layer" 200) ("numeric_mode" 1) ("kv_layout" 1)))
+             (p201 (hash ("weights_id" 100) ("prefix_layer" 201) ("numeric_mode" 1) ("kv_layout" 1)))
+             (decode-calls 0)
+             (mock-decode (lambda (_p _m)
+                            (set! decode-calls (+ decode-calls 1))
+                            (values "Fresh GPU decode." 8))))
+        (check (hash-get (evidence-store-seal! es 7777 (hash->producer-digest p200) 10 5 '("F1") #t #t #t 8 "Cached.") "sealed") => #t)
+        ;; 1. Mismatched ProducerDigest cannot bypass -> executes fresh decode
+        (let ((r-mis (evidence-store-execute-or-bypass!
+                       es fs
+                       (hash ("query_digest" 7777) ("producer_digest" p201)
+                             ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 5)))
+                             ("dep_keys" '("F1")) ("policy_authorized" #t) ("taint_clean" #t))
+                       "p" 16 mock-decode)))
+          (check (hash-get r-mis "selected_tier") => "tier-full-cold")
+          (check (hash-get r-mis "gpu_executed") => #t)
+          (check decode-calls => 1))
+        ;; 2. Tainted request fails closed to tier-decline (0 GPU decode)
+        (let ((r-taint (evidence-store-execute-or-bypass!
+                         es fs
+                         (hash ("query_digest" 7777) ("producer_digest" p201)
+                               ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 5)))
+                               ("dep_keys" '("F1")) ("policy_authorized" #t) ("taint_clean" #f))
+                         "p" 16 mock-decode)))
+          (check (hash-get r-taint "selected_tier") => "tier-decline")
+          (check (hash-get r-taint "gpu_executed") => #f)
+          (check decode-calls => 1))
+        ;; 3. Unauthorized request fails closed to tier-decline (0 GPU decode)
+        (let ((r-unauth (evidence-store-execute-or-bypass!
+                          es fs
+                          (hash ("query_digest" 7777) ("producer_digest" p201)
+                                ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 5)))
+                                ("dep_keys" '("F1")) ("policy_authorized" #f) ("taint_clean" #t))
+                          "p" 16 mock-decode)))
+          (check (hash-get r-unauth "selected_tier") => "tier-decline")
+          (check (hash-get r-unauth "gpu_executed") => #f)
+          (check decode-calls => 1))))))

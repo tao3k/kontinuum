@@ -320,12 +320,15 @@
          (verify-logits? (cdr (assq 'verify-logits? info)))
          (logits-chain (cdr (assq 'logits-chain info)))
          (n-gen (cdr (assq 'n-gen info)))
+         (prod-pair (assq 'producer-key info))
+         (producer-key (and prod-pair (string? (cdr prod-pair)) (cdr prod-pair)))
          (receipt-obj (cdr (assq 'receipt-obj info)))
          (ht (hash ("decoding_mode" "greedy")
                    ("radix_ttl_hit" ttl-hit?)
                    ("radix_ttl_cached_tokens" ttl-cached)
                    ("global_spine_hit" global-spine-hit?)
                    ("batch_invariant_0ulp" #t)
+                   ("producer_key" (or producer-key "1:0:1:16"))
                    ("timeline"
                     (hash ("queue_wait_ms" (cdr (assq 'queue-wait-ms info)))
                           ("prefill_ms" (cdr (assq 'prefill-ms info)))
@@ -479,11 +482,15 @@
               (if (and reused
                        (using (ps reused :- pinned-session)
                          (and (< now ps.expire-ms)
+                              (string=? ps.producer-key r.producer-key)
                               (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))
                 (using (ps reused :- pinned-session) (shared-prefix-len ps.pvec r.pvec))
                 0))
              (lcp-glob
-              (if (and g-spine (using (gp g-spine :- pinned-session) (< now gp.expire-ms)))
+              (if (and g-spine
+                       (using (gp g-spine :- pinned-session)
+                         (and (< now gp.expire-ms)
+                              (string=? gp.producer-key r.producer-key))))
                 (using (gp g-spine :- pinned-session) (shared-prefix-len gp.pvec r.pvec))
                 0))
              (use-glob? (and (fx> lcp-glob 0) (fx> lcp-glob lcp-sess)))
