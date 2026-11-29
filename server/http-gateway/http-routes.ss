@@ -11,6 +11,7 @@
         :std/net/url
         :kontinuum-substrate/ffi
         "../../compiler/contract-decoder/dfa-compiler.ss"
+        "../../compiler/contract-decoder/tool-call-compiler.ss"
         "../../kernel/tile-schedule/online-solver.ss"
         "./http-json.ss"
         "./fact-store.ss"
@@ -57,7 +58,8 @@
                         (timeout-ms :? :real)
                         (contract :? plan-contract)
                         (parent-session-id #f)
-                        (scfg default-sample-cfg))
+                        (scfg default-sample-cfg)
+                        (tool-spec #f))
   => :void
   (using (s st :- server-state)
     (if (queue-overloaded? s)
@@ -146,8 +148,10 @@
                               (when receipt-obj
                                 (hash-put! ht "plan_verification" receipt-obj))
                               ht))))
-                    (write-completion-response! resp is-chat? req-id s.model-name
-                                                reason text plen n-gen kont-meta)))
+                    (let ((tcalls (and is-chat? tool-spec
+                                       (extract-openai-tool-calls tool-spec req-id text))))
+                      (write-completion-response! resp is-chat? req-id s.model-name
+                                                  reason text plen n-gen kont-meta tcalls))))
                  (else (wait-done)))))))))))))
 
 (def (make-http-router (st : server-state))
@@ -204,6 +208,7 @@
               ("zero_copy_cow" #t)
               ("batch_invariant_0ulp" #t)
               ("structured_outputs_dfa" #t)
+              ("openai_tool_calling_dfa" #t)
               ("async_metal_pipeline" (string=? (c-kont-exec-backend-name s.ectx) "metal"))
               ("prefix_lineage_packing" s.prefix-pack?)
               ("joint_cut_policy" s.joint-cut-mode)
@@ -402,8 +407,16 @@
         (let* ((obj (read-request-json req))
                (msgs (json-get obj "messages"))
                (raw-prompt (json-get obj "prompt"))
+               (tools-or-err
+                (if is-chat?
+                  (with-catch
+                    (lambda (e) (cons 'err (error-message e)))
+                    (lambda () (cons 'ok (parse-openai-tools-spec obj))))
+                  (cons 'ok #f)))
+               (tool-spec (and (eq? (car tools-or-err) 'ok) (cdr tools-or-err)))
+               (tools-block (and tool-spec (tool-call-spec-tools-prompt-text tool-spec)))
                (prompt-str (cond
-                            ((list? msgs) (format-chat-prompt msgs))
+                            ((list? msgs) (format-chat-prompt msgs tools-block))
                             ((string? raw-prompt) raw-prompt)
                             (else "")))
                (mt-raw (json-get obj "max_tokens"))
@@ -426,7 +439,13 @@
                (scfg-or-err
                 (with-catch
                   (lambda (e) (cons 'err (error-message e)))
-                  (lambda () (cons 'ok (parse-sample-cfg obj)))))
+                  (lambda ()
+                    (let* ((sc0 (parse-sample-cfg obj))
+                           (tc-rf (and tool-spec (tool-call-spec-dfa-rf-spec tool-spec)))
+                           (sc (if (and tc-rf (not (sample-cfg-rf-spec sc0)))
+                                 (sample-cfg-with-rf sc0 tc-rf)
+                                 sc0)))
+                      (cons 'ok sc)))))
                (causal-ctx (json-get obj "causal_context"))
                (custom-rid (json-get obj "request_id"))
                (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
@@ -434,6 +453,10 @@
                          custom-rid
                          (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
           (cond
+           ((eq? (car tools-or-err) 'err)
+            (write-json-response! resp Bad-Request
+              (hash ("error" "invalid_tools_spec")
+                    ("message" (cdr tools-or-err)))))
            ((eq? (car scfg-or-err) 'err)
             (write-json-response! resp Bad-Request
               (hash ("error" "invalid_response_format")
@@ -454,7 +477,7 @@
            (else
             (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                ban-substr session-id tool-ttl-ms timeout-ms contract
-                               parent-session-id (cdr scfg-or-err)))))))
+                               parent-session-id (cdr scfg-or-err) tool-spec))))))
 
     (def (handle-tree-generate (req : Request) (resp : ResponseHandler))
       => :void

@@ -1235,3 +1235,44 @@ Measured on real HuggingFace =Qwen2.5-0.5B-Instruct Q4_0= weights via
   + =Qwen2.5-0.5B-Instruct Q4_0= CPU parity): =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*18 contract
   theorems*), Quint =3/3=, and all *13 live integration suites* (12 Metal + 1 portable CPU Q4_0
   cross-backend parity) passed *=18/18 in 412.04s=*.
+
+* 27. Standard OpenAI =/v1/chat/completions= =tools= / =tool_choice= Byte-DFA Structured Function Calling & Lean Theorem 19
+
+** 27.1 Compiler-Driven Function Calling with Multi-Turn COW Prefix Conservation (ZERO New =/v1/*= Endpoints)
+
+Extending Foundation A's Byte-Level DFA compiler to standard OpenAI function calling without
+adding a single new HTTP route or touching =csrc/=:
+- *OpenAI Tools -> Byte-DFA Compiler* ([[file:../../compiler/contract-decoder/tool-call-compiler.ss][tool-call-compiler.ss]], 225 LOC):
+  compiles standard OpenAI =tools= + =tool_choice= (=none=, =auto=, =required=, or
+  ={"type":"function","function":{"name":"F"}}=) directly into Foundation A Byte-Level DFAs
+  (=const= single-tool schema for forced calls, =anyOf= union schema across all declared tools
+  for =required=), guarantees 100% declared tool-name membership and strict JSON Schema argument
+  validity, and extracts standard OpenAI =message.tool_calls= with =finish_reason="tool_calls"=.
+- *Canonical Multi-Turn ChatML Formatting* ([[file:../../server/http-gateway/http-json.ss][http-json.ss]], 311 LOC;
+  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]], 571 LOC;
+  [[file:../../server/http-gateway/serve-types.ss][serve-types.ss]], 752 LOC):
+  keeps the rendered tools system-prompt block invariant across =tool_choice= transitions
+  (Turn 0 =required=/forced -> Turn 1 =none=/=auto= with =assistant.tool_calls= + =role="tool"=
+  responses) so multi-turn agentic tool loops automatically achieve zero-copy COW KV prefix reuse
+  across the entire tool schema block. Invalid =tools= / =tool_choice= return clean HTTP =400=.
+
+** 27.2 Live Metal Verification (=test_openai_tool_calling_dfa.py=), Lean Theorem 19 & 19/19 Gate
+
+Measured in one clean sequential run (=Qwen2.5-3B-Instruct Q4_0=) via
+[[file:../../t/integration/http/test_openai_tool_calling_dfa.py][test_openai_tool_calling_dfa.py]]:
+
+| Verification Sub-Test | Measured Live Result (=Qwen2.5-3B-Instruct Q4_0=) |
+|-----------------------+---------------------------------------------------|
+| Sub-test 1: =/health= & malformed =tools=/=tool_choice= HTTP 400 | =openai_tool_calling_dfa=True=; undeclared tool, bad mode, and missing tools array all return =400 invalid_tools_spec= |
+| Sub-test 2: Forced function calling (=tool_choice -> get_weather=) | 108-state Byte-DFA emits =finish_reason="tool_calls"=, =content=null=, =get_weather({'unit': 'celsius', 'city': 'Tokyo'})=, =dfa_accepted=True= |
+| Sub-test 3: =tool_choice="required"= 3-tool =anyOf= union DFA + Axis-5 isolation | Automatically routes order query to =lookup_order= with valid typed args; identical prompt forced to =cancel_ticket= yields =cancel_ticket= (0 false merge) |
+| Sub-test 4: Real 2-turn OpenAI =role="tool"= loop + COW prefix reuse | Turn 0 (=t0_plen=207=) calls =get_weather=; Turn 1 (=role="tool"=) hits *=radix_ttl_hit=True=* (*=t1_cached=209 >= 207=*), emits coherent Osaka weather summary, =hbm=0 dram=0= |
+
+- *Lean 4 Theorem 19* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+  proved =openai_tool_call_dfa_soundness_and_prefix_reuse= (*19 unbounded theorems*,
+  *0 =sorry=*, *0 warnings*), proving forced tool-choice soundness, required tool-set membership
+  (zero hallucinated tools), and Turn-1 COW prefix reuse eliminating redundant tool-header prefill.
+- *Full 19-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=
+  + =Qwen2.5-0.5B-Instruct Q4_0= CPU parity): =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*19 contract
+  theorems*), Quint =3/3= (1.02s), and all *14 live integration suites* (13 Metal + 1 portable CPU Q4_0
+  cross-backend parity) passed *=19/19 in 283.45s=* (=RFC0002_REPRODUCE_ALL_OK=).

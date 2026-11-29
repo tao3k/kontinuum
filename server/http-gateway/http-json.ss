@@ -142,7 +142,8 @@
                                  (text : :string)
                                  (plen : :fixnum)
                                  (n-gen : :fixnum)
-                                 kont-meta)
+                                 kont-meta
+                                 (tool-calls #f))
   => :void
   (cond
    ((eq? reason 'timeout)
@@ -152,18 +153,26 @@
     (write-json-response! resp Service-Unavailable
       (hash ("error" "kv_arena_exhausted_or_seq_too_long"))))
    (is-chat?
-    (write-json-response! resp OK
-      (hash ("id" req-id)
-            ("object" "chat.completion")
-            ("model" model-name)
-            ("choices"
-             (list (hash ("index" 0)
-                         ("message" (hash ("role" "assistant") ("content" text)))
-                         ("finish_reason" (symbol->string reason)))))
-            ("usage" (hash ("prompt_tokens" plen)
-                           ("completion_tokens" n-gen)
-                           ("total_tokens" (fx+ plen n-gen))))
-            ("kontinuum" kont-meta))))
+    (let* ((has-tc? (and (list? tool-calls) (pair? tool-calls)))
+           (msg (if has-tc?
+                  (hash ("role" "assistant")
+                        ("content" #!void)
+                        ("tool_calls" tool-calls))
+                  (hash ("role" "assistant")
+                        ("content" text))))
+           (fin (if has-tc? "tool_calls" (symbol->string reason))))
+      (write-json-response! resp OK
+        (hash ("id" req-id)
+              ("object" "chat.completion")
+              ("model" model-name)
+              ("choices"
+               (list (hash ("index" 0)
+                           ("message" msg)
+                           ("finish_reason" fin))))
+              ("usage" (hash ("prompt_tokens" plen)
+                             ("completion_tokens" n-gen)
+                             ("total_tokens" (fx+ plen n-gen))))
+              ("kontinuum" kont-meta)))))
    (else
     (write-json-response! resp OK
       (hash ("id" req-id)
@@ -248,20 +257,55 @@
   => LogSink
   (LogSink (make-quiet-http-sink "/kontinuum/httpd" ERROR)))
 
-(def (format-chat-prompt messages)
+(def (format-chat-prompt messages (tools-block #f))
   => :string
   (:- (call-with-output-string
         (lambda (p)
-          (when (list? messages)
-            (for-each
-              (lambda (m)
-                (let ((role (or (json-get m "role") "user"))
-                      (content (or (json-get m "content") "")))
-                  (display "<|im_start|>" p)
-                  (display role p)
-                  (display "\n" p)
-                  (display content p)
-                  (display "<|im_end|>\n" p)))
-              messages))
+          (let* ((msgs (if (list? messages) messages '()))
+                 (has-sys? (and (pair? msgs)
+                                (equal? (json-get (car msgs) "role") "system"))))
+            (when (and (string? tools-block) (fx> (string-length tools-block) 0) (not has-sys?))
+              (display "<|im_start|>system\n" p)
+              (display tools-block p)
+              (display "<|im_end|>\n" p))
+            (let lp ((xs msgs) (first? #t))
+              (when (pair? xs)
+                (let* ((m (car xs))
+                       (role (or (json-get m "role") "user"))
+                       (content (let ((c (json-get m "content"))) (if (string? c) c "")))
+                       (tcalls (json-get m "tool_calls")))
+                  (cond
+                   ((and first? has-sys? (string? tools-block) (fx> (string-length tools-block) 0))
+                    (display "<|im_start|>system\n" p)
+                    (display content p)
+                    (display "\n\n" p)
+                    (display tools-block p)
+                    (display "<|im_end|>\n" p))
+                   ((string=? role "tool")
+                    (display "<|im_start|>user\n<tool_response>\n" p)
+                    (display content p)
+                    (display "\n</tool_response><|im_end|>\n" p))
+                   ((and (string=? role "assistant") (list? tcalls) (pair? tcalls))
+                    (display "<|im_start|>assistant\n" p)
+                    (let* ((tc0 (car tcalls))
+                           (fn (and (hash-table? tc0) (json-get tc0 "function")))
+                           (fname (and (hash-table? fn) (json-get fn "name")))
+                           (fargs (and (hash-table? fn) (json-get fn "arguments"))))
+                      (if (and (string? fname) (string? fargs))
+                        (begin
+                          (display "{\"name\":\"" p)
+                          (display fname p)
+                          (display "\",\"arguments\":" p)
+                          (display fargs p)
+                          (display "}" p))
+                        (display content p)))
+                    (display "<|im_end|>\n" p))
+                   (else
+                    (display "<|im_start|>" p)
+                    (display role p)
+                    (display "\n" p)
+                    (display content p)
+                    (display "<|im_end|>\n" p))))
+                (lp (cdr xs) #f))))
           (display "<|im_start|>assistant\n" p)))
       :string))

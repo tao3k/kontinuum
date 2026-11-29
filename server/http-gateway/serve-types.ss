@@ -23,6 +23,7 @@
         default-sample-cfg
         parse-sample-cfg
         sample-cfg-with-seed
+        sample-cfg-with-rf
         sample-cfg-merge-key
         resolve-or-compile-dfa!
         live-prefill-us-per-tok
@@ -123,6 +124,11 @@
   => sample-cfg
   (using (c sc :- sample-cfg)
     (make-sample-cfg c.temperature c.top-p c.top-k new-seed c.stop-seqs c.return-logprobs? c.rf-spec)))
+
+(def (sample-cfg-with-rf (sc : sample-cfg) (new-rf :? response-format-spec))
+  => sample-cfg
+  (using (c sc :- sample-cfg)
+    (make-sample-cfg c.temperature c.top-p c.top-k c.seed c.stop-seqs c.return-logprobs? new-rf)))
 
 (def (sample-cfg-merge-key (sc : sample-cfg))
   => :list

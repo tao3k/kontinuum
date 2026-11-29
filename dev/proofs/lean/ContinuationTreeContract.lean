@@ -922,4 +922,57 @@ theorem portable_cpu_q4_backend_invariance_and_cross_backend_contract
   refine ⟨rfl, rfl, ?_⟩
   cases dev1 <;> decide
 
+/-- OpenAI `tool_choice` policy compiled by `compiler/contract-decoder/tool-call-compiler.ss`. -/
+inductive ToolChoicePolicy where
+  | none
+  | auto
+  | required
+  | forced (toolId : Nat)
+deriving DecidableEq
+
+/-- Predicate capturing whether a candidate tool call `(fnId, argsValid)` is accepted
+    by the compiled Byte-Level DFA for `declaredTools` under `policy`. -/
+def toolCallDfaAccepts (declaredTools : List Nat) (policy : ToolChoicePolicy)
+    (fnId : Nat) (argsValid : Bool) : Bool :=
+  match policy with
+  | .forced target => decide (target ∈ declaredTools ∧ fnId = target) && argsValid
+  | .required      => decide (fnId ∈ declaredTools) && argsValid
+  | .auto          => decide (fnId ∈ declaredTools) && argsValid
+  | .none          => false
+
+/-- Multi-turn tool-loop prefix length shared between Turn 0 (`toolsHeader + turn0Msg`)
+    and Turn 1 (`toolsHeader + turn0Msg + toolCallMsg + toolResultMsg`) when the canonical
+    tools prompt header is kept invariant across `tool_choice` transitions. -/
+def toolLoopSharedPrefixLen (toolsHeaderLen turn0MsgLen : Nat) : Nat :=
+  toolsHeaderLen + turn0MsgLen
+
+/-- Theorem 19: OpenAI `tools` / `tool_choice` Byte-DFA Soundness & Multi-Turn
+    COW Prefix Conservation (`compiler/contract-decoder/tool-call-compiler.ss`):
+    (a) **Forced Soundness**: Under `tool_choice = forced target`, any DFA-accepted
+        tool call strictly invokes `fnId = target`, satisfies `fnId ∈ declaredTools`,
+        and satisfies `argsValid = true` (zero schema violations).
+    (b) **Required Membership**: Under `tool_choice = required`, any DFA-accepted
+        tool call strictly invokes a declared tool `fnId ∈ declaredTools` with
+        `argsValid = true` (zero hallucinated tool names).
+    (c) **Multi-Turn COW Reuse**: Keeping `toolsHeader` canonical across Turn 0
+        (`required`) -> Turn 1 (`none`/`auto`) reduces Turn-1 physical prefill from
+        `toolsHeaderLen + turn0MsgLen + deltaLen` to `deltaLen` alone. -/
+theorem openai_tool_call_dfa_soundness_and_prefix_reuse
+    (declaredTools : List Nat)
+    (target fnForced fnReq toolsHeaderLen turn0MsgLen deltaLen : Nat)
+    (argsForced argsReq : Bool)
+    (hForcedAcc : toolCallDfaAccepts declaredTools (.forced target) fnForced argsForced = true)
+    (hReqAcc : toolCallDfaAccepts declaredTools .required fnReq argsReq = true)
+    (hHeaderPos : 0 < toolsHeaderLen) :
+    (fnForced = target ∧ fnForced ∈ declaredTools ∧ argsForced = true) ∧
+    (fnReq ∈ declaredTools ∧ argsReq = true) ∧
+    turn0MsgLen < toolLoopSharedPrefixLen toolsHeaderLen turn0MsgLen ∧
+    (toolsHeaderLen + turn0MsgLen + deltaLen) - toolLoopSharedPrefixLen toolsHeaderLen turn0MsgLen = deltaLen := by
+  unfold toolCallDfaAccepts at hForcedAcc hReqAcc
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hForcedAcc hReqAcc
+  refine ⟨⟨hForcedAcc.1.2, ?_, hForcedAcc.2⟩, ⟨hReqAcc.1, hReqAcc.2⟩, ?_, ?_⟩
+  · rw [hForcedAcc.1.2]; exact hForcedAcc.1.1
+  · unfold toolLoopSharedPrefixLen; omega
+  · unfold toolLoopSharedPrefixLen; omega
+
 end Kontinuum.ContinuationTreeContract
