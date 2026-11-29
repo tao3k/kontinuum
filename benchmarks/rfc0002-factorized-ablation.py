@@ -45,12 +45,15 @@ import urllib.request
 from pathlib import Path
 
 
-def model_q4_physical_stats(model_dir: Path) -> tuple[float, float, float]:
-    """Return exact (layer_weight_gb, decode_weight_gb, total_params_b) from HF config.json for Q4_0 (18B / 32w)."""
+def model_q4_physical_stats(model_dir: Path, quant: str = "q4") -> tuple[float, float, float]:
+    """Return exact (layer_weight_gb, decode_weight_gb, total_params_b) from HF config.json for Q4_0 or FP16."""
+    bytes_per_w = 2.0 if quant.lower() == "fp16" else (18.0 / 32.0)
     cfg_path = model_dir / "config.json"
     if not cfg_path.exists():
-        # Fallback Qwen2.5-3B-Instruct Q4_0 exact dimensions
-        return 1.560674304, 1.735704576, 3.085697024
+        # Fallback Qwen2.5-3B-Instruct exact dimensions
+        layer_p = 2.774532096e9
+        tot_p = 3.085697024e9
+        return layer_p * bytes_per_w / 1e9, tot_p * bytes_per_w / 1e9, tot_p / 1e9
     cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
     L = int(cfg["num_hidden_layers"])
     H = int(cfg["hidden_size"])
@@ -61,7 +64,6 @@ def model_q4_physical_stats(model_dir: Path) -> tuple[float, float, float]:
     kv_dim = (H // nh) * nkv
     layer_params = L * H * (2 * H + 2 * kv_dim + 3 * I)
     lm_head_params = V * H
-    bytes_per_w = 18.0 / 32.0
     layer_gb = layer_params * bytes_per_w / 1e9
     decode_gb = (layer_params + lm_head_params) * bytes_per_w / 1e9
     return layer_gb, decode_gb, (layer_params + lm_head_params) / 1e9
@@ -539,11 +541,11 @@ def main():
     model_dir = os.environ.get("KONTINUUM_MODEL_DIR", ".cache/models/Qwen2.5-3B-Instruct")
     quant = os.environ.get("KONTINUUM_QUANT", "q4")
     base_port = int(os.environ.get("KONTINUUM_BENCH_PORT", "18310"))
-    layer_gb, decode_gb, params_b = model_q4_physical_stats(root / model_dir)
+    layer_gb, decode_gb, params_b = model_q4_physical_stats(root / model_dir, quant)
 
     print("================================================================================")
     print("  RFC 0002 Factorized Task-Equivalent Ablation & Single-Flight Contract Audit")
-    print(f"  Model: {model_dir} ({quant.upper()}, {params_b:.3f}B params, {decode_gb:.3f} GB Q4_0 decode)")
+    print(f"  Model: {model_dir} ({quant.upper()}, {params_b:.3f}B params, {decode_gb:.3f} GB {quant.upper()} decode)")
     print("================================================================================")
 
     # ------------------------------------------------------------------

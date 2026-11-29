@@ -48,7 +48,7 @@
         (lp (fx+ j 1))))
     (wake-scheduler! st)))
 
-(def (execute-tree-generate! (st : server-state) (body : :t))
+(def (execute-tree-generate! (st : server-state) (body : :t) (budget #f))
   (using (s st :- server-state)
     (let* ((t0 (now-s))
            (msgs (json-get body "messages"))
@@ -129,7 +129,7 @@
                ;; Enqueue all branches together so the scheduler coalesces them into
                ;; contiguous prefix-lineage FlashGQA waves, then await concurrently
                ;; inside `:std/sync/nursery` (`parallel-map`).
-               (_ (for-each (lambda (e) (enqueue-request! s (cadddr e))) branch-entries))
+               (_ (for-each (lambda (e) (enqueue-reserved-request! s (cadddr e) budget)) branch-entries))
                (branch-results
                 (parallel-map
                   (lambda (entry)

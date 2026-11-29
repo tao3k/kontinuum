@@ -87,7 +87,7 @@
             (wait-level (fx+ tries 1)))))
       sessions-by-depth)))
 
-(def (execute-tree-search! (st : server-state) (body : :t) (on-round #f))
+(def (execute-tree-search! (st : server-state) (body : :t) (on-round #f) (budget #f))
   (using (s st :- server-state)
     (let* ((t0 (now-s))
            (msgs (json-get body "messages"))
@@ -229,7 +229,7 @@
                     (let ((idx (car c))
                           (req (list-ref c 7)))
                       (vector-set! reqs-vec idx req)
-                      (enqueue-request! s req)))
+                      (enqueue-reserved-request! s req budget)))
                   cand-specs)
                 ;; Step C: Fan-out await concurrently via `:std/sync/nursery` `parallel-map`
                 (let* ((cand-results

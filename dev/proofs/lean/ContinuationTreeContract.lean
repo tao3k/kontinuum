@@ -423,4 +423,31 @@ theorem tree_admission_budget_conservation
         omega
       · dsimp
 
+/-- Atomic 1-for-1 conversion of a reserved tree slot into a queued branch slot
+    (`enqueue-reserved-request!` in `serve-types.ss`), eliminating transient
+    double-counting between `reserved` and `queued`. -/
+def convertReservedToQueued (st : AdmissionState) : AdmissionState :=
+  if st.reserved > 0 then
+    { st with queued := st.queued + 1, reserved := st.reserved - 1 }
+  else
+    st
+
+/-- Theorem 10: Exact reservation-to-queue conversion conservation:
+    (a) Converting a reserved slot to a queued slot preserves the exact total
+        load (`st'.queued + st'.reserved = st.queued + st.reserved`) — strictly
+        zero double-counting!
+    (b) Consequently, `admissionWithinBudget` (`queued + reserved <= maxQueue`)
+        is unconditionally preserved across arbitrary sequences of `k` branch
+        conversions followed by releasing the remaining `cost - k` unused slots. -/
+theorem reservation_conversion_exact_conservation
+    (st : AdmissionState)
+    (hInv : admissionWithinBudget st) :
+    (convertReservedToQueued st).queued + (convertReservedToQueued st).reserved =
+      st.queued + st.reserved ∧
+    admissionWithinBudget (convertReservedToQueued st) := by
+  unfold convertReservedToQueued admissionWithinBudget at *
+  split
+  · constructor <;> dsimp <;> omega
+  · exact ⟨rfl, hInv⟩
+
 end Kontinuum.ContinuationTreeContract

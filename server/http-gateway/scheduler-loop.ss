@@ -422,6 +422,7 @@
                     (if cached
                       (begin
                         (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                        (record-queue-wait! s r)
                         (finish-from-result-cache! s r cached)
                         #t)
                       #f))
@@ -432,12 +433,14 @@
                         (using (lo leader :- gen-req)
                           (set! lo.followers (append lo.followers (list r))))
                         (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                        (record-queue-wait! s r)
                         (atomic-fxbox-fetch-add! s.single-flight-coalesced 1 (memory-order relaxed))
                         #t)
                       #f))
                   (void))
                  ((fx< (length active) s.max-batch)
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                  (record-queue-wait! s r)
                   (admit-req! s r)
                   (set! active (append active (list r))))
                  (else
@@ -771,7 +774,7 @@
         #f #f #f '() 0 0 0 '() #f 0
         #f 0 0 0 '() #f 0 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
         '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
-        (fact-store-epoch s.facts) '() #f
+        (fact-store-epoch s.facts) '() #f 0.0
         (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f))))
 
 (def (wake-scheduler! (st : server-state))

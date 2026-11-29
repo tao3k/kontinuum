@@ -14,6 +14,7 @@
 
 (export (struct-out pinned-session)
         (struct-out memo-entry)
+        (struct-out tree-budget)
         (struct-out gen-req)
         (struct-out server-state)
         env-int
@@ -27,9 +28,12 @@
         req-cancel!
         req-cancelled-now?
         enqueue-request!
+        enqueue-reserved-request!
         try-enqueue-request!
         try-reserve-tree-admission!
         release-tree-admission!
+        record-queue-wait!
+        queue-wait-percentiles-ms
         reclaim-req-resources!
         flush-sse-buf!
         discard-sse-buf!
@@ -102,6 +106,11 @@
    (n-gen      :  :fixnum))
   final: #t)
 
+;;; Linearizable tree-level admission reservation handle for 1-for-1 slot conversion.
+(defstruct tree-budget
+  ((remaining : AtomicFxBox))
+  final: #t)
+
 ;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
 (defstruct gen-req
   ((id               :  :string)
@@ -161,6 +170,7 @@
    (fact-epoch       :- :fixnum)
    (followers        :- :list)
    (leader-detached? :- :boolean)
+   (enqueued-at-s    :- :flonum)
    ;; Thread-safe event mailbox from scheduler -> HTTP handler thread:
    (ev-mutex         :- :mutex)
    (ev-cv            :- :condvar)
@@ -227,7 +237,11 @@
    (prefill-tokens          :  AtomicFxBox)
    (prefill-us              :  AtomicFxBox)
    (decode-waves            :  AtomicFxBox)
-   (decode-us               :  AtomicFxBox))
+   (decode-us               :  AtomicFxBox)
+   ;; Bounded 512-sample ring buffer for exact queue-wait latency percentiles (p50/p95/p99):
+   (qwait-ring              :  :vector)
+   (qwait-idx               :  AtomicFxBox)
+   (qwait-mu                :- :mutex))
   final: #t)
 
 (def (req-push-event! (req : gen-req) (ev : :pair))
@@ -307,8 +321,30 @@
 
 (def (enqueue-request! (st : server-state) (req : gen-req))
   => :void
-  (using (s st :- server-state)
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (set! r.enqueued-at-s (now-s))
     (mutex-lock! s.q-mutex)
+    (set! s.pending-reqs (append s.pending-reqs (list req)))
+    (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order relaxed))
+    (condition-variable-signal! s.q-cv)
+    (mutex-unlock! s.q-mutex)))
+
+;;; Atomically converts 1 reserved tree-budget slot into 1 queued slot under `s.q-mutex`,
+;;; keeping `queued + reserved` strictly invariant (zero double-counting; Lean Theorem 10).
+(def (enqueue-reserved-request! (st : server-state) (req : gen-req) (budget :? tree-budget))
+  => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (set! r.enqueued-at-s (now-s))
+    (mutex-lock! s.q-mutex)
+    (when budget
+      (using (b budget :- tree-budget)
+        (let ((rem (atomic-fxbox-ref b.remaining (memory-order acquire))))
+          (when (fx> rem 0)
+            (atomic-fxbox-set! b.remaining (fx- rem 1) (memory-order release))
+            (let ((cur-r (atomic-fxbox-ref s.reserved-queue (memory-order acquire))))
+              (atomic-fxbox-set! s.reserved-queue (fxmax 0 (fx- cur-r 1)) (memory-order release)))))))
     (set! s.pending-reqs (append s.pending-reqs (list req)))
     (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order relaxed))
     (condition-variable-signal! s.q-cv)
@@ -316,15 +352,17 @@
 
 (def (try-enqueue-request! (st : server-state) (req : gen-req))
   => :boolean
-  (using (s st :- server-state)
+  (using ((s st :- server-state)
+          (r req :- gen-req))
     (mutex-lock! s.q-mutex)
     (let ((q (atomic-fxbox-ref s.queued-reqs (memory-order acquire)))
-          (r (atomic-fxbox-ref s.reserved-queue (memory-order acquire))))
-      (if (and (fx> s.max-queue 0) (fx>= (fx+ q r) s.max-queue))
+          (res (atomic-fxbox-ref s.reserved-queue (memory-order acquire))))
+      (if (and (fx> s.max-queue 0) (fx>= (fx+ q res) s.max-queue))
         (begin
           (mutex-unlock! s.q-mutex)
           #f)
         (begin
+          (set! r.enqueued-at-s (now-s))
           (set! s.pending-reqs (append s.pending-reqs (list req)))
           (atomic-fxbox-fetch-add! s.queued-reqs 1 (memory-order relaxed))
           (condition-variable-signal! s.q-cv)
@@ -332,10 +370,10 @@
           #t)))))
 
 (def (try-reserve-tree-admission! (st : server-state) (requested : :fixnum))
-  => :fixnum
+  => (Maybe tree-budget)
   (using (s st :- server-state)
     (if (fx<= s.max-queue 0)
-      0
+      (make-tree-budget (make-atomic-fxbox 0))
       (let ((cost (fxmin (fxmax 1 requested) s.max-queue)))
         (mutex-lock! s.q-mutex)
         (let ((q (atomic-fxbox-ref s.queued-reqs (memory-order acquire)))
@@ -344,20 +382,77 @@
             (begin
               (atomic-fxbox-fetch-add! s.reserved-queue cost (memory-order relaxed))
               (mutex-unlock! s.q-mutex)
-              cost)
+              (make-tree-budget (make-atomic-fxbox cost)))
             (begin
               (mutex-unlock! s.q-mutex)
-              -1)))))))
+              #f)))))))
 
-(def (release-tree-admission! (st : server-state) (cost : :fixnum))
+(def (release-tree-admission! (st : server-state) (budget :? tree-budget))
   => :void
   (using (s st :- server-state)
-    (when (fx> cost 0)
-      (mutex-lock! s.q-mutex)
-      (let* ((r (atomic-fxbox-ref s.reserved-queue (memory-order acquire)))
-             (next (fxmax 0 (fx- r cost))))
-        (atomic-fxbox-set! s.reserved-queue next (memory-order release)))
-      (mutex-unlock! s.q-mutex))))
+    (when budget
+      (using (b budget :- tree-budget)
+        (mutex-lock! s.q-mutex)
+        (let ((rem (atomic-fxbox-ref b.remaining (memory-order acquire))))
+          (when (fx> rem 0)
+            (atomic-fxbox-set! b.remaining 0 (memory-order release))
+            (let* ((r (atomic-fxbox-ref s.reserved-queue (memory-order acquire)))
+                   (next (fxmax 0 (fx- r rem))))
+              (atomic-fxbox-set! s.reserved-queue next (memory-order release)))))
+        (mutex-unlock! s.q-mutex)))))
+
+(def (record-queue-wait! (st : server-state) (req : gen-req))
+  => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (when (fl> r.enqueued-at-s 0.0)
+      (let ((wait-us (fxmax 0 (inexact->exact (round (* (- (now-s) r.enqueued-at-s) 1000000.0)))))
+            (cap (vector-length s.qwait-ring)))
+        (mutex-lock! s.qwait-mu)
+        (let ((idx (atomic-fxbox-fetch-add! s.qwait-idx 1 (memory-order relaxed))))
+          (vector-set! s.qwait-ring (fxmodulo idx cap) wait-us))
+        (mutex-unlock! s.qwait-mu)))))
+
+(def (%merge-sorted-fx (a : :list) (b : :list))
+  => :list
+  (cond
+   ((null? a) b)
+   ((null? b) a)
+   ((<= (car a) (car b)) (cons (car a) (%merge-sorted-fx (cdr a) b)))
+   (else (cons (car b) (%merge-sorted-fx a (cdr b))))))
+
+(def (%sort-fx-list (xs : :list))
+  => :list
+  (if (or (null? xs) (null? (cdr xs)))
+    xs
+    (let split ((slow xs) (fast xs) (left '()))
+      (if (or (null? fast) (null? (cdr fast)))
+        (%merge-sorted-fx (%sort-fx-list (reverse left)) (%sort-fx-list slow))
+        (split (cdr slow) (cddr fast) (cons (car slow) left))))))
+
+(def (queue-wait-percentiles-ms (st : server-state))
+  => :list
+  (using (s st :- server-state)
+    (let ((cap (vector-length s.qwait-ring)))
+      (mutex-lock! s.qwait-mu)
+      (let* ((total (atomic-fxbox-ref s.qwait-idx (memory-order acquire)))
+             (n (fxmin total cap))
+             (samples
+              (let lp ((i 0 :- :fixnum) (acc '() :- :list))
+                (if (fx< i n)
+                  (lp (fx+ i 1) (cons (vector-ref s.qwait-ring i) acc))
+                  acc))))
+        (mutex-unlock! s.qwait-mu)
+        (if (fx= n 0)
+          (list 0 0.0 0.0 0.0)
+          (let* ((sv (list->vector (%sort-fx-list samples)))
+                 (p50 (vector-ref sv (fxquotient (fx* (fx- n 1) 50) 100)))
+                 (p95 (vector-ref sv (fxquotient (fx* (fx- n 1) 95) 100)))
+                 (p99 (vector-ref sv (fxquotient (fx* (fx- n 1) 99) 100))))
+            (list total
+                  (/ (exact->inexact p50) 1000.0)
+                  (/ (exact->inexact p95) 1000.0)
+                  (/ (exact->inexact p99) 1000.0))))))))
 
 (def (reclaim-req-resources! (req : gen-req))
   => :void

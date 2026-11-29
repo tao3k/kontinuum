@@ -96,6 +96,12 @@ build-native-substrate: prepare-store
         -framework Accelerate -framework Metal -framework MetalPerformanceShaders -framework Foundation -lm \
         -install_name "{{ native_lib_path }}" \
         -o "{{ native_lib_path }}"; \
+      {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra \
+        -I"{{ justfile_directory() }}/csrc" \
+        "{{ justfile_directory() }}/csrc/metal/kontinuum_metal_eval_worker.c" \
+        -L"{{ native_runtime_dir }}" -lkontinuum_substrate \
+        -Wl,-rpath,"{{ native_runtime_dir }}" \
+        -o "{{ native_runtime_dir }}/kontinuum-metal-eval-worker"; \
     else \
       {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -shared \
         -I"{{ justfile_directory() }}/csrc" \
@@ -325,7 +331,7 @@ build-server: build-smp-substrate
       GERBIL_PATH="$stage" \
       GERBIL_LOADPATH="$stage/lib:{{ smp_lib_dir }}" \
       {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e \
-        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "server/http-gateway/http-json") (gxc: "server/http-gateway/fact-store") (gxc: "server/http-gateway/plan-owner") (gxc: "server/http-gateway/plan-repair") (gxc: "server/http-gateway/serve-types") (gxc: "server/http-gateway/joint-scheduler") (gxc: "server/http-gateway/merge-contract") (gxc: "server/http-gateway/scheduler-loop") (gxc: "server/http-gateway/tree-orchestrator") (gxc: "server/http-gateway/tree-search") (gxc: "server/http-gateway/http-routes") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" optimize: #t verbose: #t))'; \
+        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "server/http-gateway/http-json") (gxc: "server/http-gateway/fact-store") (gxc: "server/http-gateway/plan-owner") (gxc: "server/http-gateway/plan-repair") (gxc: "server/http-gateway/serve-types") (gxc: "server/http-gateway/joint-scheduler") (gxc: "server/http-gateway/merge-contract") (gxc: "server/http-gateway/scheduler-loop") (gxc: "server/http-gateway/tree-orchestrator") (gxc: "server/http-gateway/tree-search") (gxc: "server/http-gateway/live-evolution-routes") (gxc: "server/http-gateway/http-routes") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" optimize: #t verbose: #t))'; \
       if [ "$(uname -s)" = Darwin ]; then python3 "{{ justfile_directory() }}/server/http-gateway/package_macos_service.py" "$stage/bin/kontinuum-serve" "{{ smp_serve_dir }}"; \
       else mv "$stage/bin/kontinuum-serve" "{{ smp_serve_bin }}"; fi
 
@@ -359,6 +365,11 @@ bench-rfc0002-factorized model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4
 [group('benchmark')]
 bench-rfc0002-scaling model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4" trials="3": build-server
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 benchmarks/rfc0002-long-context-scaling.py --trials "{{ trials }}"
+
+# Run the one-command RFC 0002 reproducibility gate (Lean 4 + Quint + all 7 live Metal suites).
+[group('verification')]
+verify-rfc0002-all model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4": build-server
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 benchmarks/rfc0002-reproduce-all.py
 
 # Gate G1: Build audited NVIDIA CUDA VMM + 0-ULP FP16/Q4_0 backend on Linux+NVCC hosts (H100/B200).
 [group('build')]
@@ -411,6 +422,8 @@ verify-quint: verify-execution-checkpoint
     quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/clause_checkpoint_handoff.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/clause_suffix_rejoin.qnt
     quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/clause_suffix_rejoin.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/entropy_branch_governor.qnt
+    quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/entropy_branch_governor.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/native_plan_handoff.qnt
     quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/native_plan_handoff.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/resident_graph_selection.qnt
@@ -426,6 +439,8 @@ verify-quint: verify-execution-checkpoint
     quint test --backend=typescript --max-samples=1 dev/proofs/quint/async-metal-pipeline/shard_ticket_race.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/pool_issuer_restart.qnt
     quint test --backend=typescript --max-samples=1 dev/proofs/quint/async-metal-pipeline/pool_issuer_restart.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/metal_receipt_custody.qnt
+    quint test --backend=typescript --max-samples=1 dev/proofs/quint/async-metal-pipeline/metal_receipt_custody.qnt
     quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/tool_prefill_decode.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt
     quint test --backend=typescript --match '^(mixedChunkOrders|physicalIsolation|compactReturn)Test$' dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt
@@ -544,6 +559,7 @@ verify-quint: verify-execution-checkpoint
 [group('proofs')]
 verify-lean:
     lean dev/proofs/lean/ClauseSuffixRejoin.lean
+    lean dev/proofs/lean/EntropyBranchGovernor.lean
     lean dev/proofs/lean/ContinuationKV.lean
     lean dev/proofs/lean/TreeCancelRadixRefinement.lean
     lean dev/proofs/lean/MultiLevelTreeRefinement.lean
@@ -705,7 +721,8 @@ verify-gambit-actor-handoff gambit_smp_dir:
     lean --root="$engine" -o "$artifacts/ContinuationRegionDemand.olean" "$engine/ContinuationRegionDemand.lean"
     lean --root="$engine" -o "$artifacts/PhaseShardAdmission.olean" "$engine/PhaseShardAdmission.lean"
     lean --root="$engine" -o "$artifacts/ShardTicketPublication.olean" "$engine/ShardTicketPublication.lean"
-    lean "$engine/PoolIssuerRestart.lean"
+    lean --root="$engine" -o "$artifacts/PoolIssuerRestart.olean" "$engine/PoolIssuerRestart.lean"
+    lean "$engine/MetalReceiptCustody.lean"
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

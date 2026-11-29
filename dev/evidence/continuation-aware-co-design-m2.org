@@ -785,3 +785,66 @@ every layout):
   (=ALL_7_LIVE_METAL_SUITES_OK=), =Qwen2.5-0.5B= factorized ablation (=10.47x--10.73x= pure
   systems, =D1= =2.08x= vs D0, 0-ULP, =live=0=), =just verify-lean=, Quint 3/3, and
   =just test-layout= all pass.
+
+* 18. Phase F Closure: Atomic Reservation-to-Queue Conversion, Queue-Wait Percentile Telemetry, Lean Theorem 10, Cross-Precision FP16 vs Q4_0 Ablation & One-Command Reproducibility Gate
+
+** 18.1 Atomic Reservation-to-Queue Conversion & Queue-Wait Percentiles (=F1=)
+
+- *Zero-Double-Counting Slot Conversion* ([[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
+  [[file:../../server/http-gateway/tree-orchestrator.ss][tree-orchestrator.ss]],
+  [[file:../../server/http-gateway/tree-search.ss][tree-search.ss]],
+  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]]):
+  replaced raw integer tree reservations with typed =tree-budget= handles and
+  =enqueue-reserved-request!=, which atomically converts 1 reserved slot into 1 queued slot
+  under =s.q-mutex= (=reserved -= 1, queued += 1=, keeping =queued + reserved= strictly invariant
+  with zero transient double-counting) and idempotently releases only unused remainder slots on
+  tree exit or early cancellation.
+- *Exact Queue-Wait Latency Ring Buffer* ([[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
+  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]],
+  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]]):
+  added a bounded 512-sample queue-wait ring buffer recording exact enqueue-to-admission latency
+  in microseconds and exposing =queue_wait_samples=, =queue_wait_p50_ms=, =queue_wait_p95_ms=,
+  and =queue_wait_p99_ms= in =/metrics=.
+- *Lean 4 Theorem 10* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+  proved =reservation_conversion_exact_conservation= (*10 unbounded theorems*, *0 =sorry=*,
+  *0 warnings*), verifying exact sum invariance
+  =(convertReservedToQueued st).queued + (convertReservedToQueued st).reserved = st.queued + st.reserved=
+  and unconditional preservation of =queued + reserved <= maxQueue=.
+- *Live Verification* ([[file:../../t/integration/http/test_backpressure_and_0ulp.py][test_backpressure_and_0ulp.py]]):
+  - Sub-test B (24-way single-request burst, =max_queue=4=): =ok_200=5=, =rej_503=19=,
+    median *=2.38 ms=*, max *=4.70 ms=*, =live_cow_slabs=0=.
+  - Sub-test C (8-way 4-branch =/v1/tree/generate= burst, =max_queue=4=): =ok_200=1= (4/4 branches),
+    =rej_503=7=, median *=2.55 ms=*, max *=13.43 ms=*, =reserved_after=0=,
+    =qwait_ms(n=12, p50=0.03, p95=3719.95, p99=3719.95)=, =live_cow_slabs=0=.
+
+** 18.2 Cross-Precision Generalization (=Qwen2.5-0.5B-Instruct FP16= Strict 0-ULP vs =Q4_0=, =F2=)
+
+Running [[file:../../benchmarks/rfc0002-factorized-ablation.py][rfc0002-factorized-ablation.py]]
+with exact per-precision weight sizing (=2.0 B/weight= FP16 =0.988 GB= vs =0.5625 B/weight= Q4_0
+=0.278 GB=) on Apple M2 Pro Metal confirms that RFC 0002's architectural speedups hold across
+both *strict FP16 0-ULP* and *Q4_0 0-ULP* (strictly single-arm consistent; note Q4_0 ran back-to-back
+immediately after FP16 on a thermally warm GPU, whereas cool Q4_0 baseline is archived in Section 16.3):
+
+| Precision (=Qwen2.5-0.5B=) | Arm | Wall (ms) | Speedup | LReq / Uniq | LRet | ActPF / ActDec | HW GpuCov | DecBW (GB/s) | PF TFLOP/s | Peak Slabs | 0-ULP | Live |
+|----------------------------+-----+-----------+---------+-------------+------+----------------+-----------+--------------+------------+------------+-------+------|
+| =FP16= (=0.988 GB= strict) | =C0_FLAT_NOCACHE= | =31,019.74= | =1.00x= | =48 / 48= | =480= | =20,864 / 480= | =98.6%= | =20.6= | =0.75= | =780= | ref | =0= |
+| =FP16= (=0.988 GB= strict) | =C1_FLAT_PREFIX_CACHE= | =5,384.95= | =5.76x= | =48 / 48= | =480= | =2,516 / 484= | =98.1%= | =14.9= | =0.82= | =174= | *=True=* | =0= |
+| =FP16= (=0.988 GB= strict) | =C3_NATIVE_TREE_NODEDUP= | =4,631.61= | =6.70x= | =48 / 48= | =480= | =2,108 / 492= | =97.3%= | =13.3= | =0.88= | =168= | *=True=* | =0= |
+| =FP16= (=0.988 GB= strict) | =C5_NATIVE_TREE_DEDUP256= | *=3,520.24=* | *=8.81x=* | =48 / 48= | =480= | *=860 / 492=* | *=97.8%=* | =14.8= | =0.62= | *=86=* (=9.07x=) | *=True=* | =0= |
+| =FP16= (=0.988 GB= strict) | =D0_SHARED_NODEDUP= | =4,645.87= | =1.00x= vs D0 | =48 / 48= | =480= | =2,060 / 492= | =97.7%= | =14.2= | =0.80= | =148= | ref | =0= |
+| =FP16= (=0.988 GB= strict) | =D1_SHARED_COALESCED= | *=1,676.82=* | *=2.77x=* vs D0 (*=18.50x=* vs C0) | *=48 / 12=* | =480= | *=608 / 132=* | =94.8%= | *=36.9=* | =0.69= | *=46=* (=17.0x=) | *=True=* | =0= |
+| =Q4_0= (=0.278 GB=, warm) | =C0_FLAT_NOCACHE= | =21,122.49= | =1.00x= | =48 / 48= | =480= | =20,864 / 480= | =97.8%= | =8.1= | =1.12= | =780= | ref | =0= |
+| =Q4_0= (=0.278 GB=, warm) | =C5_NATIVE_TREE_DEDUP256= | *=2,076.81=* | *=10.17x=* | =48 / 48= | =480= | *=860 / 492=* | =95.7%= | =8.1= | =0.92= | *=86=* (=9.07x=) | *=True=* | =0= |
+| =Q4_0= (=0.278 GB=, warm) | =D1_SHARED_COALESCED= | *=1,591.36=* | *=1.51x=* vs D0 (*=13.27x=* vs C0) | *=48 / 12=* | =464= | *=608 / 128=* | =95.0%= | =8.5= | =0.90= | *=54=* (=14.4x=) | *=True=* | =0= |
+
+- On strict =FP16= (=0.5B=), =C0..C5= is strictly monotonic (=1.00x -> 5.76x -> 6.29x -> 6.70x -> 8.68x -> 8.81x=),
+  =D0 -> D1= achieves *=2.77x=* (*=18.50x=* vs =C0=, *=16.96x=* slab reduction =780 -> 46=), and
+  =P0 -> C0 -> C5= factorizes cleanly (=1.48x= policy x =8.81x= systems = *=13.04x=* combined).
+
+** 18.3 One-Command Reproducibility Gate (=F3=)
+
+Added [[file:../../benchmarks/rfc0002-reproduce-all.py][rfc0002-reproduce-all.py]]
+(wired as =just verify-rfc0002-all=): executes all 4 Lean 4 proof modules (10 theorems in
+=ContinuationTreeContract.lean=), Quint =tree_cancel_radix_release.qnt=, and all 7 live Metal
+integration suites sequentially with zero GPU contention — verified *=12/12 PASS in 114.60s=*
+(=RFC0002_REPRODUCE_ALL_OK=).

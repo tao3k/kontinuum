@@ -289,11 +289,21 @@ def main() -> int:
         assert metrics3["queued_requests"] == 0, f"stuck queued_requests: {metrics3['queued_requests']}"
         assert metrics3["active_requests"] == 0, f"stuck active_requests: {metrics3['active_requests']}"
         assert metrics3["live_cow_slabs"] == 0, f"KV slab leak after tree burst: {metrics3['live_cow_slabs']}"
+        qw_n = int(metrics3.get("queue_wait_samples", 0))
+        qw_p50 = float(metrics3.get("queue_wait_p50_ms", -1.0))
+        qw_p95 = float(metrics3.get("queue_wait_p95_ms", -1.0))
+        qw_p99 = float(metrics3.get("queue_wait_p99_ms", -1.0))
+        assert qw_n >= 6, f"expected >=6 queue-wait latency samples, got {qw_n}"
+        assert 0.0 <= qw_p50 <= qw_p95 <= qw_p99, (
+            f"non-monotonic queue-wait percentiles: p50={qw_p50}, p95={qw_p95}, p99={qw_p99}"
+        )
 
         print(
             f"  [sub-test C] tree_burst=8 (4 branches/tree) max_queue=4 -> ok_200={len(t_ok)} "
             f"rej_503={len(t_503)} med_503_ms={t_med_503:.2f} max_503_ms={t_max_503:.2f} "
-            f"reserved_after={metrics3['reserved_queue_slots']} live_cow_slabs={metrics3['live_cow_slabs']}"
+            f"reserved_after={metrics3['reserved_queue_slots']} "
+            f"qwait_ms(n={qw_n},p50={qw_p50:.2f},p95={qw_p95:.2f},p99={qw_p99:.2f}) "
+            f"live_cow_slabs={metrics3['live_cow_slabs']}"
         )
         print("BACKPRESSURE_AND_0ULP_OK")
         return 0

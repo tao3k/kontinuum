@@ -184,11 +184,20 @@
 
     (def (handle-metrics (_req : Request) (resp : ResponseHandler))
       => :void
+      (let* ((qw (queue-wait-percentiles-ms s))
+             (qw-samples (car qw))
+             (qw-p50 (cadr qw))
+             (qw-p95 (caddr qw))
+             (qw-p99 (cadddr qw)))
       (write-json-response! resp OK
         (hash ("requests_served" (atomic-fxbox-ref s.reqs-served (memory-order acquire)))
               ("active_requests" (atomic-fxbox-ref s.active-reqs (memory-order acquire)))
               ("queued_requests" (atomic-fxbox-ref s.queued-reqs (memory-order acquire)))
               ("reserved_queue_slots" (atomic-fxbox-ref s.reserved-queue (memory-order acquire)))
+              ("queue_wait_samples" qw-samples)
+              ("queue_wait_p50_ms" qw-p50)
+              ("queue_wait_p95_ms" qw-p95)
+              ("queue_wait_p99_ms" qw-p99)
               ("cancelled_requests" (atomic-fxbox-ref s.reqs-cancelled (memory-order acquire)))
               ("timed_out_requests" (atomic-fxbox-ref s.reqs-timed-out (memory-order acquire)))
               ("oom_rejected_requests" (atomic-fxbox-ref s.reqs-oom (memory-order acquire)))
@@ -226,7 +235,7 @@
               ("external_writes_committed" (fact-store-write-count s.facts))
               ("inflight_gpu_slots" (c-kont-metal-ctx-inflight-slots s.mctx))
               ("rss_kb" (c-kont-process-rss-kb))
-              ("peak_rss_kb" (c-kont-process-peak-rss-kb)))))
+              ("peak_rss_kb" (c-kont-process-peak-rss-kb))))))
 
     (def (handle-facts (req : Request) (resp : ResponseHandler))
       => :void
@@ -338,15 +347,15 @@
         (let* ((obj (read-request-json req))
                (branches (json-get obj "branches")))
           (if (and (list? branches) (pair? branches))
-            (let ((reserved (try-reserve-tree-admission! s (length branches))))
-              (if (fx< reserved 0)
+            (let ((budget (try-reserve-tree-admission! s (length branches))))
+              (if (not budget)
                 (reject-queue-full! s resp)
                 (let ((res (with-catch
                              (lambda (e)
-                               (release-tree-admission! s reserved)
+                               (release-tree-admission! s budget)
                                (raise e))
-                             (lambda () (execute-tree-generate! s obj)))))
-                  (release-tree-admission! s reserved)
+                             (lambda () (execute-tree-generate! s obj budget)))))
+                  (release-tree-admission! s budget)
                   (write-json-response! resp OK res))))
             (write-json-response! resp Bad-Request
                                   (hash ("error" "branches must be a non-empty array")))))
@@ -365,36 +374,37 @@
                    (demand (if (and (list? r0-branches) (pair? r0-branches))
                              (length r0-branches)
                              1))
-                   (reserved (try-reserve-tree-admission! s demand)))
-              (if (fx< reserved 0)
+                   (budget (try-reserve-tree-admission! s demand)))
+              (if (not budget)
                 (reject-queue-full! s resp)
                 (if stream?
                   (let ((writer (begin-sse-stream! resp)))
                     (with-catch
                       (lambda (_e)
-                        (release-tree-admission! s reserved)
+                        (release-tree-admission! s budget)
                         (void))
                       (lambda ()
                         (let ((res (execute-tree-search!
                                      s obj
                                      (lambda (round-obj)
-                                       (write-sse-event! writer "round" round-obj)))))
-                          (release-tree-admission! s reserved)
+                                       (write-sse-event! writer "round" round-obj))
+                                     budget)))
+                          (release-tree-admission! s budget)
                           (write-sse-event! writer "winner" res)
                           (write-sse-done! writer)))))
                   (let ((res (with-catch
                                (lambda (e)
-                                 (release-tree-admission! s reserved)
+                                 (release-tree-admission! s budget)
                                  (raise e))
-                               (lambda () (execute-tree-search! s obj)))))
-                    (release-tree-admission! s reserved)
+                               (lambda () (execute-tree-search! s obj #f budget)))))
+                    (release-tree-admission! s budget)
                     (write-json-response! resp OK res)))))
             (write-json-response! resp Bad-Request
                                   (hash ("error" "rounds must be a non-empty array")))))
         (write-json-response! resp Method-Not-Allowed
                               (hash ("error" "use POST /v1/tree/search")))))
 
-    (let-values (((handle-engine-epoch handle-evolution-admit handle-marlin-route)
+    (let-values (((handle-engine-epoch handle-evolution-admit handle-marlin-route handle-evolution-reset)
                   (make-live-evolution-handlers)))
       (new-static-mux
         path: "/health" (new-closure-handler handle-health)
@@ -414,4 +424,5 @@
         path: "/v1/tree/search" (new-closure-handler handle-tree-search)
         path: "/v1/engine/epoch" (new-closure-handler handle-engine-epoch)
         path: "/v1/engine/evolution/admit" (new-closure-handler handle-evolution-admit)
+        path: "/v1/engine/evolution/reset-worker" (new-closure-handler handle-evolution-reset)
         path: "/v1/marlin/query/route" (new-closure-handler handle-marlin-route)))))
