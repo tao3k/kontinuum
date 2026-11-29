@@ -139,7 +139,8 @@
               ("prefix_lineage_packing" s.prefix-pack?)
               ("joint_cut_policy" s.joint-cut-mode)
               ("extent_captured_continuations" #t)
-              ("tree_orchestration" #t))))
+              ("tree_orchestration" #t)
+              ("tree_early_cancel" #t))))
 
     (def (handle-models (_req : Request) (resp : ResponseHandler))
       => :void

@@ -29,4 +29,7 @@ package KontinuumRequirements {
     requirement <'REQ-BATCH-INVARIANCE'> 'deterministicEvidenceGate' : 'KontinuumInvariant' {
         doc /* Kernel optimizations and RLVR/GRPO rollout modes MUST guarantee 0-ULP batch-invariant deterministic reductions (RMSNorm and fixed-tile GEMM) gated by reproducible evidence. */
     }
+    requirement <'REQ-ONLINE-TREE-PRUNING'> onlineTreeCancellationAndRadixRelease : 'KontinuumInvariant' {
+        doc /* Online multi-branch tree orchestration (`POST /v1/tree/generate`) MUST elect at most one first-accept cancellation trigger via lock-free `:std/sync/atomic` CAS, abort losing sibling branches on the next Metal wave while preserving 0-ULP winner parity, guard `kont_radix_release` against peer active sessions sharing `phash`, and guarantee `live_cow_slabs == 0` upon quiescent teardown. */
+    }
 }

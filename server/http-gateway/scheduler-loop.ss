@@ -21,7 +21,9 @@
 (export scheduler-loop!
         encode-prompt-safe!
         make-pending-gen-req
+        await-gen-req!
         submit-req-and-await!
+        wake-scheduler!
         release-session-now!)
 
 (def %eff-serve-rollback (make-effect 'kont-serve-rollback))
@@ -654,6 +656,25 @@
         '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
         (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f))))
 
+(def (wake-scheduler! (st : server-state))
+  => :void
+  (using (s st :- server-state)
+    (mutex-lock! s.q-mutex)
+    (condition-variable-signal! s.q-cv)
+    (mutex-unlock! s.q-mutex)))
+
+(def (await-gen-req! (req : gen-req))
+  (let wait-done ()
+    (let ((ev (req-pop-event! req)))
+      (cond
+       ((not ev)
+        `((reason . aborted) (text . "") (plen . 0) (n-gen . 0)
+          (ttl-hit? . #f) (ttl-cached . 0) (accepted? . #f)
+          (repairs . 0) (receipt-obj . #f)))
+       ((eq? (car ev) 'done)
+        (cdr ev))
+       (else (wait-done))))))
+
 ;;; Programmatic non-streaming submission used by multi-branch tree orchestration.
 (def (submit-req-and-await! (st : server-state)
                             (req-id : :string)
@@ -667,13 +688,4 @@
   (let ((req (make-pending-gen-req st req-id prompt-str max-toks #f
                                    ban-substr session-id tool-ttl-ms timeout-ms contract)))
     (enqueue-request! st req)
-    (let wait-done ()
-      (let ((ev (req-pop-event! req)))
-        (cond
-         ((not ev)
-          `((reason . aborted) (text . "") (plen . 0) (n-gen . 0)
-            (ttl-hit? . #f) (ttl-cached . 0) (accepted? . #f)
-            (repairs . 0) (receipt-obj . #f)))
-         ((eq? (car ev) 'done)
-          (cdr ev))
-         (else (wait-done)))))))
+    (await-gen-req! req)))

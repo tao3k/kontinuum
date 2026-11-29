@@ -292,3 +292,35 @@ just test
 | Post-tree COW KV slab reclamation (=kont_radix_release=) | *=live_cow_slabs = 0=* (both server arms; zero slab leak) |
 | =POST /v1/chat/completions= + =POST /v1/plan/generate= regression (=test_joint_serve.py=) | =LIVE_SERVER_OK=: =packed_waves=15=, =coalesced_rows=87=, =0ulp_parity=True=, =rollback_accepted=True=, =repairs=1=, =ckpt_step=12=, =restore_ms=0.03=, =joint_cuts_kept=2=, =live_cow_slabs=0= |
 | Full 22-owner Yuanxu suite (=just test=) | *22 / 22 =MODULE-OK=*, =HARNESS-OK=, =OK= (exit 0) |
+
+* 8. Online First-Accept Tree Pruning & Formal Closure (Quint + Lean 4 + SysML v2)
+
+[[file:../../server/http-gateway/tree-orchestrator.ss][tree-orchestrator.ss]] was extended
+with lock-free first-accept / =K=-accept mid-stream sibling cancellation
+(=stop_on_first_accept=, =target_accepts=) backed by =:std/sync/atomic=
+(=atomic-fxbox-fetch-add!= + =atomic-fxbox-compare-and-swap!= =0 -> 1=), pre-registered
+=gen-req= cancellation handles (=req-cancel!= + =wake-scheduler!=), and formal closure
+across Quint, Lean 4, and SysML v2:
+- [[file:../proofs/quint/continuation-kv-lifecycle/tree_cancel_radix_release.qnt][tree_cancel_radix_release.qnt]]:
+  models two concurrent shared-prefix trees (=S1=, =S2=), lock-free CAS winner election,
+  mid-stream sibling abort, guarded =kont_radix_release=, and an adversarial unguarded-release
+  counterexample.
+- [[file:../proofs/lean/TreeCancelRadixRefinement.lean][TreeCancelRadixRefinement.lean]]:
+  unbounded Lean 4 proofs (5 theorems, 0 =sorry=, 0 warnings):
+  =first_accept_cas_unique_winner=, =early_cancel_bounds_tokens_and_saves=,
+  =guarded_radix_release_preserves_invariants=, =quiescent_tree_zero_slab_leak=, and
+  =unguarded_radix_release_breaks_peer_safety=.
+- SysML v2 traceability: =REQ-ONLINE-TREE-PRUNING= in
+  [[file:../sysml/system-requirements.sysml][system-requirements.sysml]],
+  [[file:../sysml/runtime/continuation/tree-pruning.sysml][tree-pruning.sysml]], and
+  =treeCancelRadixProof= in [[file:../../project.sysml][project.sysml]].
+
+Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, asymmetric 8-branch tree:
+=b0= 12 tokens + =b1..b7= 64 tokens over shared 386-token COW prefix) and formal gate results:
+
+| Verification Gate | Measured Result |
+|-------------------+-----------------|
+| 8-branch symmetric COW tree (=KONTINUUM_PREFIX_PACK=1= vs =0=) | =2,733.72 ms= vs =2,801.12 ms=; =ttl_hits=8/8= (=3,088= cached tokens); =packed_waves=21=, =coalesced_rows=125=; =0ulp_parity=True=; =live_cow_slabs=0= |
+| Asymmetric 8-branch early-cancel pruning (=stop_on_first_accept=True= vs =False=) | *=2.00x speedup=* (=2,890.16 ms= vs =5,779.17 ms=); *=7/8= siblings cancelled mid-stream*; =gen_toks=125/460= (*=335= tokens saved, 72.8% decode pruned*); *=winner_0ulp_parity=True=*; *=live_cow_slabs=0=* |
+| Quint bounded + simulation (=tree_cancel_radix_release.qnt=) | *3/3 tests passing* (=182 ms=); *5,000 traces / 0 violations* (=1,872 ms=, =seed=0x18405801c9ba3a62=) |
+| Lean 4 unbounded proofs (=just verify-lean=) | *exit 0* (=ContinuationKV.lean= + =TreeCancelRadixRefinement.lean=, 0 =sorry=, 0 warnings) |

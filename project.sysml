@@ -59,6 +59,7 @@ package 'Kontinuum' {
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
             part 'gambitActorHandoffProof' : 'FormalArtifact';
+            part 'treeCancelRadixProof' : 'FormalArtifact';
             part graphHandoffModel : 'FormalArtifact';
             part graphCancelCustodyProof : 'FormalArtifact';
         }

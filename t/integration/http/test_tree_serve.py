@@ -109,17 +109,59 @@ def make_tree_payload():
     }
 
 
+def make_asymmetric_pruning_payload(stop_on_first_accept: bool) -> dict:
+    shared_prefix = (
+        "<|im_start|>system\n"
+        + (
+            "You are the Kontinuum continuation-aware inference scheduler on Apple Silicon. "
+            "Every branch shares this immutable COW Radix-TTL KV prefix slab across all layers. "
+            "Early-cancel pruning terminates losing trajectories mid-stream with zero slab leaks. "
+        )
+        * 10
+        + "<|im_end|>\n<|im_start|>user\n"
+        + "Compare speculative branch trajectories over shared KV slabs.\n"
+        + "<|im_end|>\n<|im_start|>assistant\n"
+    )
+    branches = []
+    for i in range(8):
+        branches.append(
+            {
+                "id": f"b{i}",
+                "suffix": f"Candidate {i} (fast={i == 0}): ",
+                "max_tokens": 12 if i == 0 else 64,
+            }
+        )
+    return {
+        "prefix": shared_prefix,
+        "branches": branches,
+        "max_tokens": 64,
+        "tool_ttl_ms": 30000,
+        "stop_on_first_accept": stop_on_first_accept,
+    }
+
+
 def main():
     root = Path(__file__).resolve().parents[3]
     model_dir = os.environ.get("KONTINUUM_MODEL_DIR", ".cache/models/Qwen2.5-3B-Instruct")
     payload = make_tree_payload()
 
-    # Arm A: Prefix-Lineage Packing ON (1)
+    # Arm A: Prefix-Lineage Packing ON (1) + asymmetric first-accept pruning benchmark
     proc_on, base_on, health_on = start_server(root, 18931, model_dir, prefix_pack=1)
     try:
         assert health_on.get("tree_orchestration") is True, f"bad health: {health_on}"
+        assert health_on.get("tree_early_cancel") is True, f"bad health: {health_on}"
         st_on, res_on = http_json(f"{base_on}/v1/tree/generate", "POST", payload)
         assert st_on == 200, f"tree generate failed: {st_on}"
+
+        # Asymmetric 8-branch tree (12-tok winner + 7 x 64-tok siblings): full vs early-cancel
+        st_full, res_full = http_json(
+            f"{base_on}/v1/tree/generate", "POST", make_asymmetric_pruning_payload(False)
+        )
+        assert st_full == 200, f"asymmetric full failed: {st_full}"
+        st_prune, res_prune = http_json(
+            f"{base_on}/v1/tree/generate", "POST", make_asymmetric_pruning_payload(True)
+        )
+        assert st_prune == 200, f"asymmetric prune failed: {st_prune}"
         _, m_on = http_json(f"{base_on}/metrics")
     finally:
         stop_server(proc_on)
@@ -148,9 +190,29 @@ def main():
     assert res_on.get("winner") is not None, res_on
     assert parity, f"0-ULP parity mismatch:\nON={texts_on}\nOFF={texts_off}"
     assert tm_on["live_cow_slabs"] == 0, f"slab leak ON: {tm_on}"
+
+    # Verify early-cancel pruning speedup, token savings, winner 0-ULP parity, and zero slab leaks
+    tm_full = res_full["tree_metrics"]
+    tm_prune = res_prune["tree_metrics"]
+    full_b0 = {b["id"]: b["text"] for b in res_full["branches"]}["b0"]
+    prune_winner = res_prune.get("winner")
+    assert tm_full["branches_cancelled_early"] == 0, tm_full
+    assert tm_full["live_cow_slabs"] == 0, f"slab leak full: {tm_full}"
+    assert tm_prune["early_cancel_triggered"] is True, tm_prune
+    assert tm_prune["branches_cancelled_early"] >= 5, tm_prune
+    assert tm_prune["tokens_saved_by_pruning"] >= 250, tm_prune
+    assert tm_prune["wall_ms"] < tm_full["wall_ms"], (
+        f"expected speedup: prune={tm_prune['wall_ms']:.2f}ms vs full={tm_full['wall_ms']:.2f}ms"
+    )
+    assert prune_winner is not None and prune_winner["id"] == "b0", prune_winner
+    assert prune_winner["text"] == full_b0, (
+        f"winner 0-ULP mismatch:\nPRUNE={prune_winner['text']}\nFULL={full_b0}"
+    )
+    assert tm_prune["live_cow_slabs"] == 0, f"slab leak prune: {tm_prune}"
     assert m_on["live_cow_slabs"] == 0, f"metrics slab leak ON: {m_on}"
     assert m_off["live_cow_slabs"] == 0, f"metrics slab leak OFF: {m_off}"
 
+    speedup = tm_full["wall_ms"] / tm_prune["wall_ms"]
     print(
         f"LIVE_TREE_SERVER_OK | branches=8 | ttl_hits={tm_on['radix_ttl_hits']}/8 "
         f"| cow_cached_toks={tm_on['cow_cached_tokens_total']} "
@@ -160,6 +222,14 @@ def main():
         f"| cuts_kept={tm_on['joint_cuts_kept']} "
         f"| winner={res_on['winner']['id']} "
         f"| 0ulp_parity={parity} | live_cow_slabs={m_on['live_cow_slabs']}"
+    )
+    print(
+        f"LIVE_TREE_PRUNING_OK | full_ms={tm_full['wall_ms']:.2f} "
+        f"| prune_ms={tm_prune['wall_ms']:.2f} | speedup={speedup:.2f}x "
+        f"| cancelled_early={tm_prune['branches_cancelled_early']}/8 "
+        f"| gen_toks={tm_prune['generated_tokens_total']}/{tm_full['generated_tokens_total']} "
+        f"| tokens_saved={tm_prune['tokens_saved_by_pruning']} "
+        f"| winner_0ulp_parity=True | live_cow_slabs={tm_prune['live_cow_slabs']}"
     )
 
 

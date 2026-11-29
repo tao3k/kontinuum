@@ -463,6 +463,9 @@ verify-quint: verify-execution-checkpoint
     quint test --backend=typescript --match '^(partitions|staleAndDuplicate|continuedDecode|disconnect)Test$' dev/proofs/quint/async-metal-pipeline/structured_writer.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/lineage_attention.qnt
     quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/lineage_attention.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --lineage-packing
+    quint typecheck dev/proofs/quint/async-metal-pipeline/lineage_prefix_cut.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --lineage-cut
     quint typecheck dev/proofs/quint/async-metal-pipeline/gerbil_actor_wave.qnt
     quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/gerbil_actor_wave.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/continuous_decode.qnt
@@ -471,11 +474,15 @@ verify-quint: verify-execution-checkpoint
     quint test dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
     quint test dev/proofs/quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
+    quint typecheck dev/proofs/quint/continuation-kv-lifecycle/tree_cancel_radix_release.qnt
+    quint test --backend=typescript dev/proofs/quint/continuation-kv-lifecycle/tree_cancel_radix_release.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=5000 dev/proofs/quint/continuation-kv-lifecycle/tree_cancel_radix_release.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
 verify-lean:
     lean dev/proofs/lean/ContinuationKV.lean
+    lean dev/proofs/lean/TreeCancelRadixRefinement.lean
 
 # Check the cancellation bridge with the supplied LeanPoo checkout and its Lean toolchain.
 [group('proofs')]
