@@ -12,6 +12,7 @@
 ;;;      branch, and deterministically releases temporary COW prefix sessions.
 
 (import :std/sync/atomic
+        :std/sync/nursery
         :kontinuum-substrate/ffi
         "./http-json.ss"
         "./plan-repair.ss"
@@ -130,7 +131,7 @@
                ;; inside `:std/sync/nursery` (`parallel-map`).
                (_ (for-each (lambda (e) (enqueue-request! s (cadddr e))) branch-entries))
                (branch-results
-                (tree-parallel-map
+                (parallel-map
                   (lambda (entry)
                     (let* ((idx (car entry))
                            (bid (cadr entry))

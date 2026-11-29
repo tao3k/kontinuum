@@ -426,3 +426,33 @@ Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification:
 | Streaming SSE Depth-2 search (=POST /v1/tree/search= =stream: true=) | *=sse_rounds=2=* + =event: winner= + =[DONE]=, bit-exact 0-ULP winner parity, *=live_cow_slabs=0=* |
 | Depth-2 search & pruning (=test_tree_search.py=) | *=pack_on_ms=3,929.96=* vs *=pack_off_ms=5,847.37=* (*+32.8% faster*), =24w/144r=, =0ulp_parity=True=, *=1.84x=* pruning speedup, =live_cow_slabs=0= |
 | Depth-2 contract rollback & chat regression | =LIVE_CONTRACT_TREE_OK= (=4/4= repaired & survived, =18= cuts kept, =live_cow_slabs=0=) + =LIVE_SERVER_OK= (=0ulp_parity=True=, =restore_ms=0.03=, =live_cow_slabs=0=) |
+
+* 12. Native =:std/sync/nursery= Restoration & Full 5-Arm RFC 0002 End-to-End Ablation
+
+Following upstream =gambit-SMP= Section 72 fix verification (5/5 =status=OK= on
+=gerbil-std-nursery-tgroup-detach-repro.ss=), [[file:../../server/http-gateway/tree-orchestrator.ss][tree-orchestrator.ss]]
+and [[file:../../server/http-gateway/tree-search.ss][tree-search.ss]] were restored directly
+onto upstream native =:std/sync/nursery= (=parallel-map=), and the full 5-arm RFC 0002
+co-design ablation ([[file:../../benchmarks/rfc0002-online-tree-ablation.py][rfc0002-online-tree-ablation.py]])
+was executed on live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 4 concurrent clients):
+
+#+begin_src bash
+KONTINUUM_MODEL_DIR=".cache/models/Qwen2.5-3B-Instruct" KONTINUUM_QUANT="q4" \
+  python3 benchmarks/rfc0002-online-tree-ablation.py
+#+end_src
+
+| Arm | Wall (ms) | Speedup vs A0 | Prefill (ms / waves) | Decode (ms / waves) | COW Tokens / CT Hits | Agg tok/s | Peak Slabs | 0-ULP | Live Slabs |
+|-----+-----------+---------------+----------------------+---------------------+----------------------+-----------+------------+-------+------------|
+| =A0_FLAT_BASELINE= (64 flat reqs, =chunk=64=, =pack=0=) | =82,164.41= | =1.00x= | =69,237.8 (427w)= | =12,296.9 (207w)= | =0 / 0= | =15.6= | =821= | ref | =0= |
+| =A1_TREE_DEDUP_C64= (COW + dedup + beam, =chunk=64=) | =5,422.38= | *=15.15x=* | =2,911.3 (18w)= | =2,352.6 (31w)= | =25,124 / 3= | =88.5= | *=78=* | *=True=* | *=0=* |
+| =A2_TREE_DEDUP_C256= (+ =prefill_chunk=256=) | *=4,989.72=* | *=16.47x=* | =2,635.9 (13w)= | =2,298.4 (31w)= | =25,124 / 3= | *=96.2=* | =86= | *=True=* | *=0=* |
+| =A3_TREE_DEDUP_C512= (+ =prefill_chunk=512=) | =4,993.82= | *=16.45x=* | *=2,558.8 (12w)=* | =2,366.9 (31w)= | =25,124 / 3= | =96.1= | *=78=* | *=True=* | *=0=* |
+| =A4_DEEP_EARLY_CANCEL= (deep leaves, =chunk=512=) | =4,891.06= vs =8,269.30= | *=1.69x=* prune | — | — | =720/1,200= pruned (60%) | — | — | *=True=* | *=0=* |
+
+Key architectural findings:
+- *16.47x end-to-end wall-clock speedup* (=4,989.72 ms= vs =82,164.41 ms=) and
+  *10.5x peak KV slab memory reduction* (=78= vs =821= slabs = *90.5% KV VRAM saved*).
+- *27.1x prefill latency reduction* (=2,558.8 ms / 12w= vs =69,237.8 ms / 427w= = *35.6x fewer Metal prefill waves*).
+- *98.8% Metal GPU utilization* at =A2= (=4,934.3 ms= GPU out of =4,989.7 ms= wall -> only
+  *1.1% host Gerbil =:std/sync/nursery= + HTTP + scheduler overhead*) with bit-exact
+  *0-ULP parity* across =chunk=64 / 256 / 512= and =live_cow_slabs == 0= on every arm.

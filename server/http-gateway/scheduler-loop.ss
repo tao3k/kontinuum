@@ -24,8 +24,7 @@
         await-gen-req!
         submit-req-and-await!
         wake-scheduler!
-        release-session-now!
-        tree-parallel-map)
+        release-session-now!)
 
 (def %eff-serve-rollback (make-effect 'kont-serve-rollback))
 
@@ -783,23 +782,3 @@
                                    parent-session-id)))
     (enqueue-request! st req)
     (await-gen-req! req)))
-
-;;; Structured zero-orphan parallel map on unified Gerbil threads.
-;;; Avoids upstream `:std/sync/nursery` `%tgroup-detach-from-parent!` sentinel
-;;; crash (`gambit-SMP` Section 72) while preserving deterministic cleanup on error.
-(def (tree-parallel-map (fn : :procedure) (xs : :list))
-  => :list
-  (cond
-   ((null? xs) '())
-   ((null? (cdr xs)) (list (fn (car xs))))
-   (else
-    (let ((threads (map (lambda (x) (spawn (lambda () (fn x)))) xs)))
-      (with-catch
-        (lambda (e)
-          (for-each (lambda (t)
-                      (with-catch (lambda (_) (void))
-                                  (lambda () (thread-terminate! t))))
-                    threads)
-          (raise e))
-        (lambda ()
-          (map thread-join! threads)))))))

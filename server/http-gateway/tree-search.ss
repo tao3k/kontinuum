@@ -14,6 +14,7 @@
 ;;;   - Reclaims all nested COW Radix-TTL sessions bottom-up (`live_cow_slabs == 0`).
 
 (import :std/sync/atomic
+        :std/sync/nursery
         :kontinuum-substrate/ffi
         "./http-json.ss"
         "./plan-repair.ss"
@@ -154,7 +155,7 @@
                    ;; Step A: Pin each surviving frontier node into its own child COW session,
                    ;; inheriting ancestor slabs from `parent-sid` in O(1)!
                    (pinned-frontier
-                    (tree-parallel-map
+                    (parallel-map
                       (lambda (fnode)
                         (let* ((fid (car fnode))
                                (fprompt (cadr fnode))
@@ -232,7 +233,7 @@
                   cand-specs)
                 ;; Step C: Fan-out await concurrently via `:std/sync/nursery` `parallel-map`
                 (let* ((cand-results
-                        (tree-parallel-map
+                        (parallel-map
                           (lambda (c)
                             (let* ((idx (car c))
                                    (node-id (list-ref c 1))
