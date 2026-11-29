@@ -32,6 +32,7 @@
         req-single-flight-waiting?
         stage-coalesced-prefill-wave!
         retire-coalesced-prefill-wave!
+        record-dual-slot-logits-overlap!
         prefill-coalescer-metrics)
 
 ;; Scheduler-thread-owned single-flight leader & waiter tables (zero lock contention!).
@@ -46,6 +47,12 @@
 (def *pf-sf-promotions*     (make-atomic-fxbox 0))
 (def *pf-coalesced-waves*   (make-atomic-fxbox 0))
 (def *pf-fused-final-logits* (make-atomic-fxbox 0))
+(def *pf-dual-slot-overlaps* (make-atomic-fxbox 0))
+
+(def (record-dual-slot-logits-overlap!)
+  => :void
+  (atomic-fxbox-fetch-add! *pf-dual-slot-overlaps* 1 (memory-order relaxed))
+  (void))
 
 (def (reset-prefill-coalescer-state!)
   => :void
@@ -462,4 +469,5 @@
         ("single_flight_dedup_tokens"   (atomic-fxbox-ref *pf-sf-dedup-tokens* (memory-order acquire)))
         ("single_flight_promotions"     (atomic-fxbox-ref *pf-sf-promotions* (memory-order acquire)))
         ("coalesced_prefill_waves"      (atomic-fxbox-ref *pf-coalesced-waves* (memory-order acquire)))
-        ("fused_final_logits_hits"      (atomic-fxbox-ref *pf-fused-final-logits* (memory-order acquire)))))
+        ("fused_final_logits_hits"      (atomic-fxbox-ref *pf-fused-final-logits* (memory-order acquire)))
+        ("dual_slot_logits_overlaps"    (atomic-fxbox-ref *pf-dual-slot-overlaps* (memory-order acquire)))))

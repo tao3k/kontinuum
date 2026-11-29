@@ -48,13 +48,14 @@ static int ensure_slot_mask_capacity(id<MTLDevice> dev, kont_metal_ctx_t *mc,
     return 1;
 }
 
-static int ensure_logits_capacity(id<MTLDevice> dev, kont_metal_ctx_t *mc, uint32_t B) {
-    if (mc->logits_cap >= B && mc->buf_logits) return 1;
-    uint32_t new_cap = (B < 64u) ? 64u : B;
-    mc->buf_logits = [dev newBufferWithLength:(size_t)new_cap * mc->model->vocab_size * sizeof(float)
-                                      options:MTLResourceStorageModeShared];
-    if (!mc->buf_logits) return 0;
-    mc->logits_cap = new_cap;
+static int ensure_slot_logits_capacity(id<MTLDevice> dev, kont_metal_ctx_t *mc,
+                                       kont_metal_cmd_slot_t *slot, uint32_t B) {
+    if (slot->logits_cap >= B && slot->buf_logits) return 1;
+    uint32_t new_cap = (B <= 16u) ? 16u : ((B <= 64u) ? 64u : B);
+    slot->buf_logits = [dev newBufferWithLength:(size_t)new_cap * mc->model->vocab_size * sizeof(float)
+                                        options:MTLResourceStorageModeShared];
+    if (!slot->buf_logits) return 0;
+    slot->logits_cap = new_cap;
     return 1;
 }
 
@@ -109,19 +110,19 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
             sl->buf_lineage_rows   = [rt->device newBufferWithLength:(size_t)B * 8u * sizeof(uint32_t) options:MTLResourceStorageModeShared];
             sl->buf_row_shared_blks= [rt->device newBufferWithLength:(size_t)B * sizeof(uint32_t) options:MTLResourceStorageModeShared];
             sl->buf_sel_idx        = [rt->device newBufferWithLength:(size_t)B * sizeof(uint32_t) options:MTLResourceStorageModeShared];
+            sl->logits_row_map     = (int32_t *)calloc(B, sizeof(int32_t));
             sl->sel_src_rows       = (uint32_t *)calloc(B, sizeof(uint32_t));
             sl->pinned_seqs        = (kont_seq_t **)calloc(B, sizeof(kont_seq_t *));
             if (!sl->buf_in_tokens || !sl->buf_positions || !sl->buf_page_table ||
                 !sl->buf_has_mask || !sl->buf_out_tokens || !sl->buf_sparse_counts ||
                 !sl->buf_lineage_rows || !sl->buf_row_shared_blks || !sl->buf_sel_idx ||
-                !sl->sel_src_rows || !sl->pinned_seqs ||
+                !sl->logits_row_map || !sl->sel_src_rows || !sl->pinned_seqs ||
                 !ensure_slot_mask_capacity(rt->device, mc, sl, init_decode_cap)) {
                 kont_metal_plugin_ctx_destroy(mc);
                 return NULL;
             }
         }
-        mc->last_logits_row_map = (int32_t *)calloc(B, sizeof(int32_t));
-        if (!mc->last_logits_row_map) { kont_metal_plugin_ctx_destroy(mc); return NULL; }
+        mc->last_logits_slot = -1;
 
         const uint32_t B_cap = (B + 63u) & ~63u;
         mc->buf_batch_cap = B_cap;
@@ -136,10 +137,6 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
         mc->buf_A_f16  = [rt->device newBufferWithLength:(size_t)B_cap * max_k * sizeof(uint16_t) options:MTLResourceStorageModeShared];
         mc->buf_attn_split_O  = [rt->device newBufferWithLength:(size_t)B * 8u * H * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_attn_split_MS = [rt->device newBufferWithLength:(size_t)B * 8u * m->n_heads * 2u * sizeof(float) options:MTLResourceStorageModeShared];
-        if (!ensure_logits_capacity(rt->device, mc, init_decode_cap)) {
-            kont_metal_plugin_ctx_destroy(mc);
-            return NULL;
-        }
         return mc;
     }
 }
@@ -179,18 +176,19 @@ void kont_metal_plugin_ctx_destroy(void *ctx) {
             sl->buf_has_mask = nil; sl->buf_mask_words = nil; sl->buf_out_tokens = nil;
             sl->buf_sparse_ids = nil; sl->buf_sparse_counts = nil;
             sl->buf_lineage_rows = nil; sl->buf_row_shared_blks = nil; sl->buf_sel_idx = nil;
+            sl->buf_logits = nil;
             sl->cb = nil;
             sl->fence = nil;
             sl->pinned_plan = NULL;
+            free(sl->logits_row_map); sl->logits_row_map = NULL;
             free(sl->sel_src_rows); sl->sel_src_rows = NULL;
             free(sl->pinned_seqs);
             sl->pinned_seqs = NULL;
         }
-        free(mc->last_logits_row_map); mc->last_logits_row_map = NULL;
         mc->buf_X = nil; mc->buf_XB = nil; mc->buf_XB2 = nil;
         mc->buf_Q = nil; mc->buf_K = nil; mc->buf_V = nil;
         mc->buf_HB = nil; mc->buf_HB2 = nil; mc->buf_A_f16 = nil;
-        mc->buf_attn_split_O = nil; mc->buf_attn_split_MS = nil; mc->buf_logits = nil;
+        mc->buf_attn_split_O = nil; mc->buf_attn_split_MS = nil;
         free(mc);
     }
 }
@@ -326,11 +324,12 @@ static void encode_gemm(kont_metal_runtime_t *rt,
             [enc setBuffer:bufC offset:0 atIndex:2];
             [enc setBytes:&p length:sizeof(p) atIndex:3];
             uint32_t B_pad = (B + 63u) & ~63u;
+            const int is_logits_buf = (bufC == mc->slots[0].buf_logits || bufC == mc->slots[1].buf_logits);
             if ((N > 1024u || B >= 128u) &&
-                (B >= 64u || (B >= 48u && bufC != mc->buf_logits && B_pad <= mc->buf_batch_cap)) &&
+                (B >= 64u || (B >= 48u && !is_logits_buf && B_pad <= mc->buf_batch_cap)) &&
                 (N & 63u) == 0u && (K & 31u) == 0u) {
                 /* Single-wave 64-aligned dispatch eliminates 187 tail launches on B=2047/1023/127. */
-                uint32_t B_full = ((B & 63u) >= 48u && bufC != mc->buf_logits && B_pad <= mc->buf_batch_cap)
+                uint32_t B_full = ((B & 63u) >= 48u && !is_logits_buf && B_pad <= mc->buf_batch_cap)
                                   ? B_pad : (B & ~63u);
                 host_gemm_params_t pf = {B_full, N, K};
                 [enc setComputePipelineState:rt->pso_gemm_f16_64x64_dirA];
@@ -497,7 +496,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         const uint32_t logits_rows = (eff_logits == 2) ? sel_k : B;
         if (eff_logits) {
             if (!ensure_slot_mask_capacity(rt->device, mc, slot, logits_rows) ||
-                !ensure_logits_capacity(rt->device, mc, logits_rows)) {
+                !ensure_slot_logits_capacity(rt->device, mc, slot, logits_rows)) {
                 return invalid_ticket;
             }
         }
@@ -748,11 +747,11 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             if (eff_logits == 2) {
                 kont_metal_encode_gather_rows(rt, ensure_enc(cb, &active_enc),
                                               mc->buf_XB, mc->buf_XB2, slot->buf_sel_idx, sel_k, H);
-                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB2, mc->lm_head, mc->buf_logits, mc->lm_head_dt, sel_k, V, H, deterministic_gemm);
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB2, mc->lm_head, slot->buf_logits, mc->lm_head_dt, sel_k, V, H, deterministic_gemm);
                 host_argmax_params_t ap = {sel_k, V, mc->mask_n_words};
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                 [enc setComputePipelineState:rt->pso_bitset_argmax];
-                [enc setBuffer:mc->buf_logits       offset:0 atIndex:0];
+                [enc setBuffer:slot->buf_logits     offset:0 atIndex:0];
                 [enc setBuffer:slot->buf_mask_words offset:0 atIndex:1];
                 [enc setBuffer:slot->buf_has_mask   offset:0 atIndex:2];
                 [enc setBuffer:slot->buf_out_tokens offset:0 atIndex:3];
@@ -775,12 +774,12 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 [enc setBytes:&sp length:sizeof(sp) atIndex:5];
                 [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             } else {
-                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, mc->buf_logits, mc->lm_head_dt, B, V, H, deterministic_gemm);
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, slot->buf_logits, mc->lm_head_dt, B, V, H, deterministic_gemm);
 
                 host_argmax_params_t ap = {B, V, mc->mask_n_words};
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                 [enc setComputePipelineState:rt->pso_bitset_argmax];
-                [enc setBuffer:mc->buf_logits       offset:0 atIndex:0];
+                [enc setBuffer:slot->buf_logits     offset:0 atIndex:0];
                 [enc setBuffer:slot->buf_mask_words offset:0 atIndex:1];
                 [enc setBuffer:slot->buf_has_mask   offset:0 atIndex:2];
                 [enc setBuffer:slot->buf_out_tokens offset:0 atIndex:3];
@@ -882,7 +881,7 @@ int32_t kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kon
             }
         }
         int32_t ran = had_err ? 0 : slot->batch_len;
-        kont_metal_unpack_selective_results(mc, slot, bc, ran);
+        kont_metal_unpack_selective_results(mc, slot, ticket.slot_id, bc, ran);
         /* Deferred COW KV slab & refcounted plan reclamation (Lean Thm 8 & 16). */
         for (uint32_t j = 0u; j < slot->pinned_count; ++j) {
             if (slot->pinned_seqs[j]) {
@@ -906,15 +905,17 @@ int32_t kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kon
 
 uint64_t kont_metal_plugin_logits_fnv64(const void *ctx, uint32_t batch_idx) {
     const kont_metal_ctx_t *mc = (const kont_metal_ctx_t *)ctx;
-    if (!mc || !mc->model || !mc->buf_logits) return 0ULL;
+    if (!mc || !mc->model || mc->last_logits_slot < 0 || (uint32_t)mc->last_logits_slot >= KONT_METAL_SLOTS) return 0ULL;
+    const kont_metal_cmd_slot_t *sl = &mc->slots[mc->last_logits_slot];
+    if (!sl->buf_logits) return 0ULL;
     uint32_t row = batch_idx;
-    if (mc->last_logits_batch > 0u) {
-        if (batch_idx >= mc->last_logits_batch || !mc->last_logits_row_map || mc->last_logits_row_map[batch_idx] < 0) return 0ULL;
-        row = (uint32_t)mc->last_logits_row_map[batch_idx];
+    if (sl->logits_batch > 0u) {
+        if (batch_idx >= sl->logits_batch || !sl->logits_row_map || sl->logits_row_map[batch_idx] < 0) return 0ULL;
+        row = (uint32_t)sl->logits_row_map[batch_idx];
     }
-    if (row >= mc->logits_cap) return 0ULL;
+    if (row >= sl->logits_cap) return 0ULL;
     const uint32_t V = mc->model->vocab_size;
-    const uint32_t *words = (const uint32_t *)mc->buf_logits.contents + (size_t)row * V;
+    const uint32_t *words = (const uint32_t *)sl->buf_logits.contents + (size_t)row * V;
     uint64_t h = 14695981039346656037ULL;
     for (uint32_t i = 0; i < V; ++i) {
         h ^= (uint64_t)words[i];
@@ -925,17 +926,19 @@ uint64_t kont_metal_plugin_logits_fnv64(const void *ctx, uint32_t batch_idx) {
 
 int32_t kont_metal_plugin_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx_b) {
     const kont_metal_ctx_t *mc = (const kont_metal_ctx_t *)ctx;
-    if (!mc || !mc->model || !mc->buf_logits) return 0;
+    if (!mc || !mc->model || mc->last_logits_slot < 0 || (uint32_t)mc->last_logits_slot >= KONT_METAL_SLOTS) return 0;
+    const kont_metal_cmd_slot_t *sl = &mc->slots[mc->last_logits_slot];
+    if (!sl->buf_logits) return 0;
     uint32_t ra = idx_a, rb = idx_b;
-    if (mc->last_logits_batch > 0u) {
-        if (idx_a >= mc->last_logits_batch || idx_b >= mc->last_logits_batch ||
-            !mc->last_logits_row_map || mc->last_logits_row_map[idx_a] < 0 || mc->last_logits_row_map[idx_b] < 0) return 0;
-        ra = (uint32_t)mc->last_logits_row_map[idx_a];
-        rb = (uint32_t)mc->last_logits_row_map[idx_b];
+    if (sl->logits_batch > 0u) {
+        if (idx_a >= sl->logits_batch || idx_b >= sl->logits_batch ||
+            !sl->logits_row_map || sl->logits_row_map[idx_a] < 0 || sl->logits_row_map[idx_b] < 0) return 0;
+        ra = (uint32_t)sl->logits_row_map[idx_a];
+        rb = (uint32_t)sl->logits_row_map[idx_b];
     }
-    if (ra >= mc->logits_cap || rb >= mc->logits_cap) return 0;
+    if (ra >= sl->logits_cap || rb >= sl->logits_cap) return 0;
     const uint32_t V = mc->model->vocab_size;
-    const float *base = (const float *)mc->buf_logits.contents;
+    const float *base = (const float *)sl->buf_logits.contents;
     return (memcmp(base + (size_t)ra * V, base + (size_t)rb * V, (size_t)V * sizeof(float)) == 0) ? 1 : 0;
 }
 

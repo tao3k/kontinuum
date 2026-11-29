@@ -607,6 +607,7 @@ void kont_metal_encode_gather_rows(kont_metal_runtime_t *rt,
 
 void kont_metal_unpack_selective_results(kont_metal_ctx_t *mc,
                                          kont_metal_cmd_slot_t *slot,
+                                         int32_t slot_id,
                                          kont_batch_ctx_t *bc,
                                          int32_t ran) {
     if (ran <= 0) return;
@@ -615,22 +616,24 @@ void kont_metal_unpack_selective_results(kont_metal_ctx_t *mc,
         if (bc) {
             for (int32_t i = 0; i < ran; ++i) bc->out_tokens[i] = -1;
         }
-        if (mc->last_logits_row_map) {
+        if (slot->logits_row_map) {
             for (uint32_t i = 0u; i < (uint32_t)ran && i < mc->max_batch; ++i)
-                mc->last_logits_row_map[i] = -1;
-            mc->last_logits_batch = (uint32_t)ran;
+                slot->logits_row_map[i] = -1;
+            slot->logits_batch = (uint32_t)ran;
         }
         for (uint32_t k = 0u; k < slot->sel_count; ++k) {
             uint32_t b = slot->sel_src_rows[k];
             if (bc && b < (uint32_t)ran) bc->out_tokens[b] = out[k];
-            if (mc->last_logits_row_map && b < mc->max_batch)
-                mc->last_logits_row_map[b] = (int32_t)k;
+            if (slot->logits_row_map && b < mc->max_batch)
+                slot->logits_row_map[b] = (int32_t)k;
         }
+        mc->last_logits_slot = slot_id;
     } else if (slot->compute_logits == 1) {
-        mc->last_logits_batch = 0u;
+        slot->logits_batch = 0u;
+        mc->last_logits_slot = slot_id;
         if (bc) memcpy(bc->out_tokens, slot->buf_out_tokens.contents, (size_t)ran * sizeof(int32_t));
     } else {
-        mc->last_logits_batch = 0u;
+        slot->logits_batch = 0u;
         if (bc) memset(bc->out_tokens, 0, (size_t)ran * sizeof(int32_t));
     }
 }

@@ -54,6 +54,7 @@
         clear-lineage-pool!
         lineage-pool-metrics
         req-lineage-key
+        maybe-publish-stream-chunk!
         publish-req-trajectory!
         publish-recent-verified-slice!
         run-speculative-decode-step!)
@@ -137,6 +138,10 @@
               (mutex-unlock! *req-hist-mu*))
             (values buf tot)))))))
 
+(def *pool-pub-cursor-tbl* (make-hash-table))
+(def *pool-stream-chunks*  (make-atomic-fxbox 0))
+(def +stream-pub-stride+   4)
+
 (def (ensure-lineage-pool!)
   (unless *lineage-pool*
     (set! *lineage-pool* (c-kont-lineage-pool-create 32 4096)))
@@ -144,6 +149,7 @@
 
 (def (clear-lineage-pool!)
   => :void
+  (set! *pool-pub-cursor-tbl* (make-hash-table))
   (when *lineage-pool*
     (c-kont-lineage-pool-clear-all *lineage-pool*))
   (void))
@@ -152,7 +158,8 @@
   (let ((p *lineage-pool*))
     (hash ("hits" (if p (c-kont-lineage-pool-hits p) 0))
           ("appends" (if p (c-kont-lineage-pool-appends p) 0))
-          ("active_lineages" (if p (c-kont-lineage-pool-active-lineages p) 0)))))
+          ("active_lineages" (if p (c-kont-lineage-pool-active-lineages p) 0))
+          ("stream_chunks" (atomic-fxbox-ref *pool-stream-chunks* (memory-order acquire))))))
 
 (def (mark-disable-lineage-draft! (rid : :string))
   => :void
@@ -175,31 +182,77 @@
   (mutex-unlock! *no-lineage-draft-mu*)
   (void))
 
+;; Phase K1 (Lean Thm 53 & Quint Spec #15): salt lineage key with `ProducerDigest`
+;; key so distinct producers / epochs never alias inside `lineage_pool.c`.
+(def (salt-lineage-key-with-producer (base-key : :integer) (prod-key : :string))
+  => :integer
+  (let ((n (string-length prod-key)))
+    (let lp ((i 0 :- :fixnum) (h (bitwise-and base-key #xffffffffffffffff)))
+      (if (fx>= i n)
+        (if (> h 0) h 1)
+        (lp (fx+ i 1)
+            (bitwise-and (* (bitwise-xor h (char->integer (string-ref prod-key i)))
+                            1099511628211)
+                         #xffffffffffffffff))))))
+
 (def (req-lineage-key (req : gen-req))
   => :integer
   (using (r req :- gen-req)
     (cond
      ((or r.disable-sharing? (lineage-draft-disabled? r.id)) 0)
-     ((> r.spine-hash 0) r.spine-hash)
+     ((> r.spine-hash 0)
+      (salt-lineage-key-with-producer r.spine-hash r.producer-key))
      (else 0))))
+
+;; Phase K1 (Lean Thm 52 & Quint Spec #15): cursor-tracked verified-only streaming
+;; publication across M0..M3 with exact 1-token bigram seam overlap `[max(0, c-1), step)`.
+(def (maybe-publish-stream-chunk! (req : gen-req))
+  => :void
+  (using (r req :- gen-req)
+    (let ((lkey (req-lineage-key req)))
+      (when (and (> lkey 0) (not r.contract) (pair? r.gen-ids))
+        (let* ((cur-step r.decode-step)
+               (prev-pub (:- (or (hash-get *pool-pub-cursor-tbl* r.id) 0) :fixnum)))
+          (when (fx>= (fx- cur-step prev-pub) +stream-pub-stride+)
+            (let* ((start (if (fx> prev-pub 0) (fx- prev-pub 1) 0))
+                   (n (fx- cur-step start)))
+              (when (fx>= n 2)
+                (let ((buf (make-s32vector n 0)))
+                  (let fill ((xs r.gen-ids :- :list) (idx (fx- n 1) :- :fixnum))
+                    (when (and (pair? xs) (fx>= idx 0))
+                      (s32vector-set! buf idx (car xs))
+                      (fill (cdr xs) (fx- idx 1))))
+                  (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey buf n 1)
+                  (hash-put! *pool-pub-cursor-tbl* r.id cur-step)
+                  (atomic-fxbox-fetch-add! *pool-stream-chunks* 1 (memory-order relaxed)))))))))
+    (void)))
 
 (def (publish-req-trajectory! (req : gen-req) (ordered-ids : :list) (reason : :symbol))
   => :void
   (using (r req :- gen-req)
-    (let ((lkey (req-lineage-key req)))
+    (let ((lkey (req-lineage-key req))
+          (prev-pub (:- (or (hash-get *pool-pub-cursor-tbl* r.id) 0) :fixnum)))
+      (hash-remove! *pool-pub-cursor-tbl* r.id)
       (cleanup-lineage-draft-flag! r.id)
       (cleanup-req-hist! r.id)
       (when (and (> lkey 0)
                  (not r.contract)
                  (not (memq reason '(cancelled timeout oom)))
                  (pair? ordered-ids))
-        (let* ((n (length ordered-ids))
-               (buf (make-s32vector n 0)))
-          (let lp ((xs ordered-ids :- :list) (i 0 :- :fixnum))
-            (when (pair? xs)
-              (s32vector-set! buf i (car xs))
-              (lp (cdr xs) (fx+ i 1))))
-          (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey buf n 1))))
+        (let* ((n-tot (length ordered-ids))
+               (start (if (fx> prev-pub 0) (fx- prev-pub 1) 0))
+               (rem (fx- n-tot start)))
+          (when (and (fx> n-tot prev-pub)
+                     (or (fx>= rem 2) (and (fx= prev-pub 0) (fx>= rem 1))))
+            (let* ((tail (let drop ((xs ordered-ids :- :list) (k start :- :fixnum))
+                           => :list
+                           (if (or (null? xs) (fx<= k 0)) xs (drop (cdr xs) (fx- k 1)))))
+                   (buf (make-s32vector rem 0)))
+              (let lp ((xs tail :- :list) (i 0 :- :fixnum))
+                (when (and (pair? xs) (fx< i rem))
+                  (s32vector-set! buf i (car xs))
+                  (lp (cdr xs) (fx+ i 1))))
+              (c-kont-lineage-pool-append-s32 (ensure-lineage-pool!) lkey buf rem 1))))))
     (void)))
 
 (def (publish-recent-verified-slice! (req : gen-req) (max-k : :fixnum))
@@ -739,6 +792,8 @@
                              (if (fx>= r.decode-step r.max-tokens)
                                'length
                                (commit-loop (fx+ i 1))))))))))
+                (when (eq? res 'continue)
+                  (maybe-publish-stream-chunk! r))
                 (set! r.cpu-sched-ms (+ r.cpu-sched-ms (* (- (now-s) t-post0) 1000.0)))
                 res))))))))))
 

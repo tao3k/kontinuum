@@ -844,3 +844,88 @@ final-prompt-token weight-read pass — backed by *Quint Spec #14*
    - Shared-host load (`load 8.25` vs `25..44` concurrent `cc1`/`rustc` builds)
      causes `15--100%` wall swings on CPU-sensitive `0.5B` runs; both quiet and
      busy snapshots plus startup `T_wave(B)` and `gpu_union_ms` are reported.
+
+* Phase K: ProducerDigest-Salted Streaming Lineage Pool (K1) & Dual-Slot =buf_logits[2]= Async Overlap (K2)
+
+Phase K resolves the two remaining architectural ceilings identified in Phase J's
+adversarial audit — (a) cold-burst empty-pool lockstep decode (where trajectories
+entered `lineage_pool.c` only at `finish-req!` or `M2/M3` `R >= 2` waves) and (b)
+final-prefill Slot-0 vs Decode Slot-1 serialization over shared `mc->buf_logits` —
+while closing cross-`ProducerDigest` lineage-pool isolation and validating real
+~3.2K/4K long-context swarms in pure Gerbil Scheme (=benchmarks/phase-k-eval.ss=).
+Backed by *Quint Spec #15* (=dev/proofs/quint/streaming-lineage-dual-slot/=, 7
+adversarial mutants) and *Lean 4 Theorems 51--53*
+(=dev/proofs/lean/StreamingDualSlot.lean=:
+=dual_slot_per_slot_buf_logits_zero_race_and_overlap_bound=,
+=streaming_cursor_chunk_bigram_continuity_and_zero_bloat=,
+=producer_salted_lineage_pool_cold_burst_acceleration_and_isolation=).
+
+** 1. K2: Per-Slot Lazy Compact =buf_logits[2]= & Async Overlap
+
+- =csrc/backends/metal/metal_internal.h=, =metal_exec.m=, =metal_quant_dispatch.m=:
+  moves `buf_logits`, `logits_cap`, `logits_row_map`, and `logits_batch` into each
+  `kont_metal_cmd_slot_t` with lazy `16`/`64`-row sizing (`9.7 MB` for <=16-row
+  selective prefill) and `mc->last_logits_slot` tracking on retirement.
+- =bin/kontinuum-serve.ss= lifts the final-prefill Slot-0 drain whenever
+  `supports_async_pipeline == 1` (Metal/CUDA), allowing `compute_logits = 2`
+  Slot 0 to overlap directly with `compute_logits = 1` Decode Slot 1 while CPU
+  hashes `slots[0].buf_logits` race-free; single-slot synchronous CPU keeps
+  strict sequential retirement (verified by `kont_verify_dual_slot_logits_overlap_0ulp`
+  on both CPU and Metal).
+
+** 2. K1: ProducerDigest-Salted Cursor-Tracked Streaming Lineage Pool
+
+- =server/spec-pipeline.ss= salts `req-lineage-key` with `r.producer-key` via
+  FNV-1a (`salt-lineage-key-with-producer`), closing cross-producer pool aliasing.
+- `maybe-publish-stream-chunk!` runs across ALL modes (`M0`, `M1`, `M2`, `M3`,
+  including solo Single-Flight Leader `R = 1`) for non-contract verified tokens
+  using per-request cursor `*pool-pub-cursor-tbl*` and 1-token bigram seam
+  overlap `[max(0, c - 1), step)` (`publish-req-trajectory!` flushes only the
+  unpublished tail — linear ring-write bound, zero quadratic re-append bloat).
+- *Silicon A/B Stride Sweep (`+stream-pub-stride+ = 4` vs `8`)*: lowering stride
+  from `8` to `4` halves average visibility lag for in-flight leader tokens,
+  increasing cold-burst pool hits (`82->96` [+17%] on 0.5B; `90->114` [+27%] on
+  3B), raising cold/rolling $\bar{\tau}$ (`1.58->1.63` / `1.79->1.88` on 0.5B;
+  `1.51->1.61` / `1.62->1.66` on 3B), and pushing cold 12-agent E2E to
+  `2,449.5 ms` (`3.29x`) / `12,365.8 ms` (`3.89x`) with zero prose regression.
+
+** 3. Phase K Empirical Results & Honest Adversarial Audit (=gxi benchmarks/phase-k-eval.ss both=)
+
+Both sweeps ran on Apple M2 Pro under shared host CPU load (~30--34); Metal
+calibration remained stable (`0.5B B60 = 25.67 / 25.52 ms`, `3B B60 = 141.27 /
+131.67 ms`). All runs verify 100% 0-ULP greedy output + 151,936-vocab logits
+FNV-64 chain parity against the uncached `w=0` reference.
+
+| Model (`B60` stride 8 / 4) | Experiment | Uncached (s8 / s4 ms) | Phase K Stride=8 (ms / $\bar{\tau}$) | *Phase K Stride=4 (ms / $\bar{\tau}$)* | Speedup / Telemetry (`0-ULP`) |
+|----------------------------+------------+-----------------------+---------------------------------------+----------------------------------------+-------------------------------|
+| =0.5B-F16= (`25.67 / 25.52ms`) | Exp K-A Cold 12x56t | 8,419.0 / 8,065.0 | 2,812.6 / 1.58 (`hits=82`) | *2,449.5* / *1.63* (`hits=96`) | *3.29x* unc / *1.05x* w0 (`2,578.9`), `dual_ovl=10`, 12/12 |
+| =0.5B-F16= (`25.67 / 25.52ms`) | Exp K-B Rolling DualSlot | 8,180.7 / 8,081.8 | 2,664.3 / 1.79 (`hits=63`) | *2,362.0* / *1.88* (`hits=71`) | *3.42x* unc, `dual_ovl=10`, `lg=12`, 12/12 |
+| =0.5B-F16= (`25.67 / 25.52ms`) | Exp K-C 4K (3,214 tok, 4x48t) | 7,085.6 / 6,815.6 | 2,034.9 / 1.70 (`hits=22`) | *1,936.7* / *1.70* (`hits=22`) | *3.52x* unc, `72.8%` cached, `sf=3`, 4/4 |
+| =3B-Q4_0= (`141.27 / 131.67ms`) | Exp K-A Cold 12x56t | 48,923.9 / 48,108.2 | 13,537.5 / 1.51 (`hits=90`) | *12,365.8* / *1.61* (`hits=114`) | *3.89x* unc / *1.05x* w0 (`12,954.0`), `dual_ovl=11`, 12/12 |
+| =3B-Q4_0= (`141.27 / 131.67ms`) | Exp K-B Rolling DualSlot | 47,682.3 / 46,816.4 | *12,747.5* / 1.62 (`hits=66`) | 13,052.9 / *1.66* (`hits=75`) | *3.74x* (s8) / *3.59x* (s4, concurrent CPU build), `dual_ovl=11`, 12/12 |
+| =3B-Q4_0= (`141.27 / 131.67ms`) | Exp K-C 4K (3,214 tok, 4x48t) | 42,772.8 / 44,366.4 | 12,279.4 / 1.85 (`hits=29`) | *12,171.2* / *1.85* (`hits=26`) | *3.65x* unc, `72.8%` cached, `sf=3`, 4/4 |
+
+- *Exp K-D Adversarial Gate (both models)*: stale `ProducerDigest` returns
+  `producer_contaminated=#t`, `cached=0`, `pool_hits_delta=0`, `stream_delta=0`,
+  100% 0-ULP; zero-overlap prose (`4x48t`, stride 4) hits `0.947x` (0.5B:
+  `1,897.9` vs `2,004.9 ms`) and `1.001x` (3B: `7,589.4` vs `7,579.1 ms`),
+  `4/4` 0-ULP.
+- *Honest Adversarial Audit Findings*:
+  - *Cold-Burst Causality Ceiling*: in a simultaneous cold swarm, the
+    Single-Flight Leader only builds a short `~4..12`-token head start while
+    followers finish suffix prefill; once followers speculate through that lead
+    and reach the leader's frontier, all siblings advance in lockstep and no
+    agent has generated future tokens yet. This fundamental causal information
+    bound caps simultaneous cold-burst $\bar{\tau}$ around `1.61..1.88` (`+5%`
+    over `w0`, vs `3.5..6.4` on warm/multi-turn waves where an earlier sibling
+    already spans the full output horizon).
+  - *Single-Queue GPU Serialization & Host Noise*: on Apple Metal's single
+    `MTLCommandQueue`, K2's `buf_logits[2]` hides CPU post-processing and
+    command-encoding latency between Slot 0 and Slot 1 (`dual_ovl = 10..11`,
+    removing the forced CPU drain stall) rather than executing two Transformer
+    passes in parallel on GPU ALU; concurrent host CPU builds during `3B Exp
+    K-B` (`stride=4`) added ~300 ms host scheduling jitter despite higher
+    `pool_hits` (`75` vs `66`) and $\bar{\tau}$ (`1.66` vs `1.62`).
+  - *Pure-Scheme Convergence*: Phase K replaces Python HTTP eval scripts with
+    zero-dependency Gerbil Scheme (=benchmarks/phase-k-eval.ss= +
+    =t/integration/http/sealed-openai-e2e-test.ss=) over the sealed 5-route API.

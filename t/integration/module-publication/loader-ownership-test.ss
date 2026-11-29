@@ -19,8 +19,8 @@
     (test-case "admit-module-test-layout! enforces every local Loader owner across all mounts and rejects flat t/ suites"
       (def published (admit-kontinuum-test-layout!))
       (check (pair? published) => #t)
-      ;; All 38 local Yuanxu owners across Profiles, Runtime, Compiler, Kernel, Models, Scenarios, Proofs.Quint
-      (check (>= (length published) 38) => #t)
+      ;; All 39 local Yuanxu owners across Profiles, Runtime, Compiler, Kernel, Models, Scenarios, Proofs.Quint
+      (check (>= (length published) 39) => #t)
       ;; Zero stray *-test.ss files directly under t/
       (check (filter (lambda (name) (string-suffix? "-test.ss" name))
                      (directory-files tests-root))
@@ -66,7 +66,8 @@
           tao3k/kontinuum/dev/proofs/quint/execution-mode-selector/interface
           tao3k/kontinuum/dev/proofs/quint/lineage-trajectory-speculator/interface
           tao3k/kontinuum/dev/proofs/quint/match-guided-spec-scheduler/interface
-          tao3k/kontinuum/dev/proofs/quint/single-flight-coalesced-prefill/interface))
+          tao3k/kontinuum/dev/proofs/quint/single-flight-coalesced-prefill/interface
+          tao3k/kontinuum/dev/proofs/quint/streaming-lineage-dual-slot/interface))
       (def selected (.call qualification .select owners))
       (check (= (length (.get selected spec)) (length owners)) => #t)
       ((.get selected admit-current)))))

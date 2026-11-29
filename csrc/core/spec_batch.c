@@ -501,3 +501,116 @@ int32_t kont_verify_selective_logits_0ulp(const char *backend_name) {
     kont_model_destroy(m);
     return ok;
 }
+
+/* Phase K2 Conformance Oracle (Quint Spec #15 & Lean Theorem 51):
+ * Submits Slot 0 (selective final-token prefill `compute_logits = 2`) and
+ * Slot 1 (decode `compute_logits = 1`) back-to-back asynchronously on the same
+ * engine, awaits Slot 0 first and reads its 0-ULP logits hash WHILE Slot 1 is
+ * still in-flight/unretired on GPU, then awaits Slot 1 and verifies its 0-ULP
+ * logits hash against independent solo execution, with exact 0 leaked slabs. */
+int32_t kont_verify_dual_slot_logits_overlap_0ulp(const char *backend_name) {
+    kont_backend_id_t bid = kont_backend_parse(backend_name);
+    if (bid == KONT_BACKEND_AUTO) bid = KONT_BACKEND_CPU;
+    if (!kont_backend_available(kont_backend_name_of(bid))) return 0;
+
+    kont_model_t *m = kont_model_create(4u, 64u, 4u, 2u, 128u, 256u, 16u, 202612u);
+    if (!m) return 0;
+    kont_arena_t *arena = kont_arena_create(64u, kont_model_kv_block_bytes(m));
+    kont_engine_t *eng = arena ? kont_engine_create(kont_backend_name_of(bid), m, arena, 32u, 64u) : NULL;
+    kont_batch_ctx_t *bc_pf  = eng ? kont_batch_ctx_create(m, 32u, 64u) : NULL;
+    kont_batch_ctx_t *bc_dec = bc_pf ? kont_batch_ctx_create(m, 32u, 64u) : NULL;
+    if (!arena || !eng || !bc_pf || !bc_dec) {
+        if (bc_dec) kont_batch_ctx_destroy(bc_dec);
+        if (bc_pf) kont_batch_ctx_destroy(bc_pf);
+        if (eng) kont_engine_destroy(eng);
+        if (arena) kont_arena_destroy(arena);
+        kont_model_destroy(m);
+        return 0;
+    }
+
+    int32_t ok = 1;
+    const int32_t tok_a[6] = {11, 17, 23, 29, 31, 37};
+    const int32_t tok_b[4] = {41, 43, 47, 53};
+    kont_seq_t *ref_a = kont_seq_create(arena, 4u);
+    kont_seq_t *ref_b = kont_seq_create(arena, 4u);
+    kont_seq_t *ovl_a = kont_seq_create(arena, 4u);
+    kont_seq_t *ovl_b = kont_seq_create(arena, 4u);
+    int32_t ref_tok_a = -1, ref_tok_b = -1;
+    uint64_t ref_h_a = 0ULL, ref_h_b = 0ULL;
+
+    if (!ref_a || !ref_b || !ovl_a || !ovl_b) ok = 0;
+    /* 1. Solo uncached reference for Seq A (pos 0..5) and Seq B (pos 0..3). */
+    for (uint32_t i = 0u; i < 6u && ok; ++i) {
+        int last = (i == 5u) ? 1 : 0;
+        kont_batch_reset(bc_pf);
+        kont_batch_push_ex(bc_pf, ref_a, i, tok_a[i], NULL, last);
+        if (kont_engine_batch_exec(eng, bc_pf, 1, last) != 1) { ok = 0; break; }
+        if (last) {
+            ref_tok_a = kont_batch_result_token(bc_pf, 0u);
+            ref_h_a   = kont_engine_batch_logits_fnv64(eng, 0u);
+        }
+    }
+    for (uint32_t i = 0u; i < 4u && ok; ++i) {
+        int last = (i == 3u) ? 1 : 0;
+        kont_batch_reset(bc_dec);
+        kont_batch_push_ex(bc_dec, ref_b, i, tok_b[i], NULL, last);
+        if (kont_engine_batch_exec(eng, bc_dec, 1, last) != 1) { ok = 0; break; }
+        if (last) {
+            ref_tok_b = kont_batch_result_token(bc_dec, 0u);
+            ref_h_b   = kont_engine_batch_logits_fnv64(eng, 0u);
+        }
+    }
+    /* 2. Prefill ovl_b[0..2] first, then overlap Slot 0 (ovl_a[0..5], compute_logits=2)
+     *    with Slot 1 (ovl_b[3], compute_logits=1) back-to-back asynchronously! */
+    if (ok) {
+        kont_batch_reset(bc_dec);
+        for (uint32_t i = 0u; i < 3u; ++i) kont_batch_push_ex(bc_dec, ovl_b, i, tok_b[i], NULL, 0);
+        if (kont_engine_batch_exec(eng, bc_dec, 1, 0) != 3) ok = 0;
+    }
+    if (ok) {
+        kont_batch_reset(bc_pf);
+        for (uint32_t i = 0u; i < 6u; ++i) kont_batch_push_ex(bc_pf, ovl_a, i, tok_a[i], NULL, (i == 5u) ? 1 : 0);
+        kont_batch_reset(bc_dec);
+        kont_batch_push_ex(bc_dec, ovl_b, 3u, tok_b[3], NULL, 1);
+
+        const int async_dual = (kont_engine_supports_async_pipeline(eng) == 1);
+        kont_exec_ticket_t t0 = kont_engine_submit_ticket(eng, bc_pf, 1, 2);
+        kont_exec_ticket_t t1 = {0};
+        if (t0.slot_id < 0) ok = 0;
+        if (ok && async_dual) {
+            /* Dual-slot async backend (Metal/CUDA): submit Slot 1 BEFORE awaiting Slot 0! */
+            t1 = kont_engine_submit_ticket(eng, bc_dec, 1, 1);
+            if (t1.slot_id < 0 || t0.slot_id == t1.slot_id) ok = 0;
+        }
+        /* Retire Slot 0 FIRST and hash its selective logits WHILE Slot 1 is active/unretired! */
+        if (ok && kont_engine_await_ticket(eng, t0, bc_pf) != 6) ok = 0;
+        if (ok && (kont_batch_result_token(bc_pf, 5u) != ref_tok_a ||
+                   kont_engine_batch_logits_fnv64(eng, 5u) != ref_h_a ||
+                   kont_batch_result_token(bc_pf, 0u) != -1)) {
+            ok = 0;
+        }
+        if (ok && !async_dual) {
+            /* Single-slot synchronous backend (CPU): submit Slot 1 after retiring Slot 0. */
+            t1 = kont_engine_submit_ticket(eng, bc_dec, 1, 1);
+            if (t1.slot_id < 0) ok = 0;
+        }
+        /* Retire Slot 1 SECOND and verify its decode logits hash bit-for-bit! */
+        if (ok && kont_engine_await_ticket(eng, t1, bc_dec) != 1) ok = 0;
+        if (ok && (kont_batch_result_token(bc_dec, 0u) != ref_tok_b ||
+                   kont_engine_batch_logits_fnv64(eng, 0u) != ref_h_b)) {
+            ok = 0;
+        }
+    }
+
+    if (ref_a) kont_seq_release_all(ref_a);
+    if (ref_b) kont_seq_release_all(ref_b);
+    if (ovl_a) kont_seq_release_all(ovl_a);
+    if (ovl_b) kont_seq_release_all(ovl_b);
+    if (ok && kont_arena_live_blocks(arena) != 0u) ok = 0;
+    kont_batch_ctx_destroy(bc_dec);
+    kont_batch_ctx_destroy(bc_pf);
+    kont_engine_destroy(eng);
+    kont_arena_destroy(arena);
+    kont_model_destroy(m);
+    return ok;
+}

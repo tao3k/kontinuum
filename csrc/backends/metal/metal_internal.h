@@ -208,6 +208,10 @@ typedef struct {
     id<MTLBuffer>        buf_lineage_rows;
     id<MTLBuffer>        buf_row_shared_blks;
     id<MTLBuffer>        buf_sel_idx;
+    id<MTLBuffer>        buf_logits;
+    uint32_t             logits_cap;
+    int32_t             *logits_row_map;
+    uint32_t             logits_batch;
     uint32_t            *sel_src_rows;
     uint32_t             sel_count;
     uint32_t             mask_cap;
@@ -230,7 +234,7 @@ typedef struct kont_metal_ctx {
     uint32_t            max_seq_len;
     uint32_t            max_blocks_per_seq;
     uint32_t            mask_n_words;
-    uint32_t            logits_cap;
+    int32_t             last_logits_slot;
     int32_t             zero_copy_arena;
     uint32_t            weight_dtype;
 
@@ -282,9 +286,6 @@ typedef struct kont_metal_ctx {
     id<MTLBuffer>       buf_A_f16;
     id<MTLBuffer>       buf_attn_split_O;
     id<MTLBuffer>       buf_attn_split_MS;
-    id<MTLBuffer>       buf_logits;
-    int32_t            *last_logits_row_map;
-    uint32_t            last_logits_batch;
 } kont_metal_ctx_t;
 
 kont_metal_runtime_t       *kont_metal_rt_get(void);
@@ -342,7 +343,7 @@ void     kont_metal_encode_gather_rows(kont_metal_runtime_t *rt, id<MTLComputeCo
                                        id<MTLBuffer> src, id<MTLBuffer> dst, id<MTLBuffer> idx_buf,
                                        uint32_t K, uint32_t H);
 void     kont_metal_unpack_selective_results(kont_metal_ctx_t *mc, kont_metal_cmd_slot_t *slot,
-                                             kont_batch_ctx_t *bc, int32_t ran);
+                                             int32_t slot_id, kont_batch_ctx_t *bc, int32_t ran);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */

@@ -342,14 +342,15 @@
         (resolve-single-flight-waiters! s active)
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
 
-        ;; 3 & 4. Phase J Coalesced Multi-Request Prefill + Quint-Verified Async Pipeline:
-        ;; Stage coalesced prefill wave (with fused selective final-token logits `compute_logits=2`
-        ;; for non-contract requests). When `pf-fin-logits?` is #t, retire Slot 0 first so
-        ;; `mc->buf_logits` never collides with Slot 1; when #f (`compute_logits=0`), overlap Slot 1!
+        ;; 3 & 4. Phase J/K Coalesced Multi-Request Prefill + Per-Slot Dual `buf_logits[2]` Overlap:
+        ;; On dual-slot async backends (Metal/CUDA), Slot 0 (`compute_logits=2`) overlaps
+        ;; directly with Decode Slot 1 (`compute_logits=1`) with zero `buf_logits` race
+        ;; (Quint Spec #15 & Lean Thm 51). Single-slot synchronous CPU retires Slot 0 first.
         (let-values (((pf-entries pf-rows pf-fin-logits? pf-ticket act-pf)
                       (stage-coalesced-prefill-wave! s active finish-req!)))
           (set! active act-pf)
-          (when (and pf-ticket pf-fin-logits?)
+          (when (and pf-ticket pf-fin-logits?
+                     (fx= (c-kont-engine-supports-async-pipeline s.engine) 0))
             (set! active
                   (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
                                                   finish-req! maybe-pin-radix-ttl!))
@@ -416,7 +417,9 @@
                                  (fx>= r.prefill-pos lim))
                         (set! ready (cons r ready)))))
                   active)
-                (set! active (dispatch-decode-wave! s (reverse ready) (and pf-ticket #t) active eos finish-req! stage-decode!)))
+                (set! active (dispatch-decode-wave! s (reverse ready) (and pf-ticket #t) active eos finish-req! stage-decode!))
+                (when (and pf-ticket pf-fin-logits? dec-ticket)
+                  (record-dual-slot-logits-overlap!)))
 
               ;; Step 3b: Retire Overlapped Prefill Slot 0 FIRST (strict FIFO epoch order)
               (when pf-ticket
@@ -507,6 +510,8 @@
                             (let ((hit-len? (fx>= r.decode-step r.max-tokens))
                                   (piece (and contract
                                               (c-kont-tok-decode-piece s.tok nt))))
+                              (unless (or contract hit-len?)
+                                (maybe-publish-stream-chunk! r))
                               (when r.stream?
                                 (if contract
                                   ;; Transactional SSE: buffer tentative piece until commit boundary!

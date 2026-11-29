@@ -61,7 +61,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 14 Quint protocol models (with 75 adversarial fault-injection mutants) and 50 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 15 Quint protocol models (with 82 adversarial fault-injection mutants) and 53 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -77,7 +77,9 @@ package 'Kontinuum' {
             part 'quintLineageTrajectorySpeculator' : 'FormalArtifact';
             part 'quintMatchGuidedSpecScheduler' : 'FormalArtifact';
             part 'quintSingleFlightCoalescedPrefill' : 'FormalArtifact';
+            part 'quintStreamingLineageDualSlot' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
+            part 'leanStreamingDualSlot' : 'FormalArtifact';
         }
     }
 
@@ -162,6 +164,9 @@ package 'Kontinuum' {
         to 'kontinuumEngine'::'runtimePlane'::'inferenceEngine';
     dependency 'proofs-verify-single-flight-coalesced-prefill'
         from 'kontinuumEngine'::'verificationPlane'::'quintSingleFlightCoalescedPrefill'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-streaming-lineage-dual-slot'
+        from 'kontinuumEngine'::'verificationPlane'::'quintStreamingLineageDualSlot'
         to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
 
     // Architectural Requirements & Invariants

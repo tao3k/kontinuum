@@ -294,11 +294,9 @@
                                               (if (fx>= r.decode-step r.max-tokens)
                                                 'length
                                                 (tok-lp (fx+ i 1))))))))))
-                              ;; Mid-wave sibling publication across multi-agent waves (strictly verified tokens!).
-                              (when (and (eq? st-sym 'continue)
-                                         (fx>= n-staged 2)
-                                         (fx> (fxquotient r.decode-step 16) (fxquotient prev-step 16)))
-                                (publish-recent-verified-slice! r 16))
+                              ;; Phase K1: cursor-tracked verified-only streaming publish across all wave sizes (incl. solo leader R=1!).
+                              (when (eq? st-sym 'continue)
+                                (maybe-publish-stream-chunk! r))
                               (set! r.cpu-sched-ms (+ r.cpu-sched-ms (* (- (now-s) t-post0) 1000.0)))
                               (if (eq? st-sym 'continue)
                                 (commit-outer (fx+ idx 1) (cdr es) act)

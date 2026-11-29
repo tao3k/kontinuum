@@ -633,7 +633,7 @@
                                   (let-values (((st-r rr)
                                                 (%http-json port "POST" "/v1/completions"
                                                   (hash ("prompt" (string-append "\n" (cdr ag) "\n"))
-                                                        ("max_tokens" 12)
+                                                        ("max_tokens" 18)
                                                         ("disable_sharing" #t)
                                                         ("speculative_w" 0)
                                                         ("verify_logits_hash" #t)
@@ -645,6 +645,7 @@
                                 agents))
                          (m-before (let-values (((_s mb) (%http-json port "GET" "/metrics" #f))) mb))
                          (pf0 (or (%hget m-before "prefill_coalescer") (hash)))
+                         (lp0 (or (%hget m-before "lineage_draft_pool") (hash)))
                          (ths
                            (map (lambda (ag)
                                   (spawn
@@ -652,7 +653,7 @@
                                       (let-values (((st-c rc)
                                                     (%http-json port "POST" "/v1/completions"
                                                       (hash ("prompt" (string-append "\n" (cdr ag) "\n"))
-                                                            ("max_tokens" 12)
+                                                            ("max_tokens" 18)
                                                             ("disable_sharing" #f)
                                                             ("execution_mode" "auto")
                                                             ("verify_logits_hash" #t)
@@ -662,10 +663,13 @@
                          (c-res (map thread-join! ths))
                          (m-after (let-values (((_s ma) (%http-json port "GET" "/metrics" #f))) ma))
                          (pf1 (or (%hget m-after "prefill_coalescer") (hash)))
+                         (lp1 (or (%hget m-after "lineage_draft_pool") (hash)))
                          (d-forks (- (or (%hget pf1 "single_flight_follower_forks") 0)
                                      (or (%hget pf0 "single_flight_follower_forks") 0)))
                          (d-fused (- (or (%hget pf1 "fused_final_logits_hits") 0)
-                                     (or (%hget pf0 "fused_final_logits_hits") 0))))
+                                     (or (%hget pf0 "fused_final_logits_hits") 0)))
+                         (d-stream (- (or (%hget lp1 "stream_chunks") 0)
+                                      (or (%hget lp0 "stream_chunks") 0))))
                     (for-each
                       (lambda (item)
                         (let* ((aid (car item))
@@ -678,8 +682,9 @@
                       c-res)
                     (check (>= d-fused 3) => #t)
                     (check (>= d-forks 1) => #t)
-                    (displayln "[PHASE J SINGLE-FLIGHT + SELECTIVE LOGITS E2E] 3/3 0-ULP | sf_forks="
-                               d-forks " fused_logits=" d-fused))
+                    (check (>= d-stream 3) => #t)
+                    (displayln "[PHASE J/K SINGLE-FLIGHT + STREAMING POOL + SELECTIVE LOGITS E2E] 3/3 0-ULP | sf_forks="
+                               d-forks " fused_logits=" d-fused " stream_chunks=" d-stream))
 
                   ;; 21. Unified Tier-1 linear-delta GPU KV prefix reuse + ban_substr constraint on causal miss!
                   (let* ((uni-nodes
