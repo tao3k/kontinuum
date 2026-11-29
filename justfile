@@ -70,7 +70,7 @@ deps:
 [private]
 build-native-substrate: prepare-store
     if [ "$(uname -s)" = "Darwin" ]; then \
-      for src in kontinuum_topology kontinuum_arena kontinuum_scheduler kontinuum_transformer kontinuum_safetensors kontinuum_q4_loader kontinuum_bpe_loader kontinuum_bpe_encode kontinuum_device backends/cpu/kontinuum_backend_cpu backends/metal/kontinuum_backend_metal backends/cuda/kontinuum_backend_cuda backends/ascend/kontinuum_backend_ascend; do \
+      for src in kontinuum_topology kontinuum_arena kontinuum_scheduler kontinuum_transformer kontinuum_safetensors kontinuum_q4_loader kontinuum_bpe_loader kontinuum_bpe_encode kontinuum_dfa kontinuum_device backends/cpu/kontinuum_backend_cpu backends/metal/kontinuum_backend_metal backends/cuda/kontinuum_backend_cuda backends/ascend/kontinuum_backend_ascend; do \
         base="$(basename "$src")"; \
         {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
           -I"{{ justfile_directory() }}/csrc" \
@@ -95,6 +95,7 @@ build-native-substrate: prepare-store
         "{{ native_runtime_dir }}/kontinuum_q4_loader.o" \
         "{{ native_runtime_dir }}/kontinuum_bpe_loader.o" \
         "{{ native_runtime_dir }}/kontinuum_bpe_encode.o" \
+        "{{ native_runtime_dir }}/kontinuum_dfa.o" \
         "{{ native_runtime_dir }}/kontinuum_device.o" \
         "{{ native_runtime_dir }}/kontinuum_backend_cpu.o" \
         "{{ native_runtime_dir }}/kontinuum_backend_metal.o" \
@@ -122,6 +123,7 @@ build-native-substrate: prepare-store
         "{{ justfile_directory() }}/csrc/kontinuum_q4_loader.c" \
         "{{ justfile_directory() }}/csrc/kontinuum_bpe_loader.c" \
         "{{ justfile_directory() }}/csrc/kontinuum_bpe_encode.c" \
+        "{{ justfile_directory() }}/csrc/kontinuum_dfa.c" \
         "{{ justfile_directory() }}/csrc/kontinuum_device.c" \
         "{{ justfile_directory() }}/csrc/backends/cpu/kontinuum_backend_cpu.c" \
         "{{ justfile_directory() }}/csrc/backends/metal/kontinuum_backend_metal.c" \
@@ -345,7 +347,7 @@ build-server: build-smp-substrate
       GERBIL_PATH="$stage" \
       GERBIL_LOADPATH="$stage/lib:{{ smp_lib_dir }}" \
       {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e \
-        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "runtime/concurrency/atomic") (gxc: "runtime/temporal-causality/store") (gxc: "runtime/evidence/store") (gxc: "runtime/evolution/engine") (gxc: "server/http-gateway/http-json") (gxc: "server/http-gateway/fact-store") (gxc: "server/http-gateway/plan-owner") (gxc: "server/http-gateway/plan-repair") (gxc: "server/http-gateway/serve-types") (gxc: "server/http-gateway/joint-scheduler") (gxc: "server/http-gateway/merge-contract") (gxc: "server/http-gateway/plas-scheduler") (gxc: "server/http-gateway/scheduler-loop") (gxc: "server/http-gateway/tree-orchestrator") (gxc: "server/http-gateway/tree-search") (gxc: "server/http-gateway/live-evolution-routes") (gxc: "server/http-gateway/http-routes") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" optimize: #t verbose: #t))'; \
+        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "runtime/concurrency/atomic") (gxc: "runtime/temporal-causality/store") (gxc: "runtime/evidence/store") (gxc: "runtime/evolution/engine") (gxc: "compiler/contract-decoder/dfa-compiler") (gxc: "server/http-gateway/http-json") (gxc: "server/http-gateway/fact-store") (gxc: "server/http-gateway/plan-owner") (gxc: "server/http-gateway/plan-repair") (gxc: "server/http-gateway/serve-types") (gxc: "server/http-gateway/joint-scheduler") (gxc: "server/http-gateway/merge-contract") (gxc: "server/http-gateway/plas-scheduler") (gxc: "server/http-gateway/scheduler-loop") (gxc: "server/http-gateway/tree-orchestrator") (gxc: "server/http-gateway/tree-search") (gxc: "server/http-gateway/live-evolution-routes") (gxc: "server/http-gateway/http-routes") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" optimize: #t verbose: #t))'; \
       if [ "$(uname -s)" = Darwin ]; then python3 "{{ justfile_directory() }}/server/http-gateway/package_macos_service.py" "$stage/bin/kontinuum-serve" "{{ smp_serve_dir }}"; \
       else mv "$stage/bin/kontinuum-serve" "{{ smp_serve_bin }}"; fi
 

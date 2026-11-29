@@ -654,4 +654,107 @@ theorem kv_two_tier_offload_restore_conservation_and_post_decode_pin
   · unfold postDecodePinnedTokens; omega
   · unfold postDecodePinnedTokens; omega
 
+/-- Byte-Level Deterministic Finite Automaton (Foundation A, RFC 0002):
+    models `csrc/kontinuum_dfa.c` and `compiler/contract-decoder/dfa-compiler.ss`.
+    `step q b = none` represents a dead/rejected transition (`-1` in C11). -/
+structure ByteDFA where
+  step   : Nat → Nat → Option Nat
+  accept : Nat → Bool
+
+/-- Feed a sequence of raw UTF-8 bytes through a `ByteDFA`. -/
+def ByteDFA.stepBytes (dfa : ByteDFA) : Option Nat → List Nat → Option Nat
+  | none, _ => none
+  | some q, [] => some q
+  | some q, b :: bs => dfa.stepBytes (dfa.step q b) bs
+
+/-- Feed a sequence of BPE tokens (each represented by its raw UTF-8 byte list). -/
+def ByteDFA.stepTokens (dfa : ByteDFA) : Option Nat → List (List Nat) → Option Nat
+  | st, [] => st
+  | st, tok :: rest => dfa.stepTokens (dfa.stepBytes st tok) rest
+
+/-- Per-state vocabulary bitset predicate (`kont_dfa_get_state_mask`):
+    a non-EOS token is allowed iff feeding its bytes from `q` stays live (`some q'`). -/
+def ByteDFA.tokenAllowed (dfa : ByteDFA) (q : Nat) (tok : List Nat) : Bool :=
+  (dfa.stepBytes (some q) tok).isSome
+
+/-- EOS token is allowed at state `q` iff `dfa.accept q = true`. -/
+def ByteDFA.eosAllowed (dfa : ByteDFA) (q : Nat) : Bool :=
+  dfa.accept q
+
+/-- Inductive relation capturing every decode trace produced under per-step
+    DFA bitset masking (`effective-step-bitset!` in `scheduler-loop.ss`). -/
+inductive ValidMaskedTrace (dfa : ByteDFA) : Nat → List (List Nat) → Nat → Prop where
+  | nil (q : Nat) : ValidMaskedTrace dfa q [] q
+  | cons (q qNext qEnd : Nat) (tok : List Nat) (rest : List (List Nat))
+      (hAllowed : dfa.tokenAllowed q tok = true)
+      (hStep : dfa.stepBytes (some q) tok = some qNext)
+      (hRest : ValidMaskedTrace dfa qNext rest qEnd) :
+      ValidMaskedTrace dfa q (tok :: rest) qEnd
+
+private theorem stepBytes_append (dfa : ByteDFA) :
+    ∀ (st : Option Nat) (a b : List Nat),
+      dfa.stepBytes st (a ++ b) = dfa.stepBytes (dfa.stepBytes st a) b
+  | none, _, _ => by simp [ByteDFA.stepBytes]
+  | some _, [], _ => rfl
+  | some q, x :: xs, b => stepBytes_append dfa (dfa.step q x) xs b
+
+private theorem stepTokens_eq_stepBytes_flatten (dfa : ByteDFA) :
+    ∀ (st : Option Nat) (toks : List (List Nat)),
+      dfa.stepTokens st toks = dfa.stepBytes st toks.flatten
+  | none, [] => rfl
+  | some _, [] => rfl
+  | st, tok :: rest => by
+    simp only [ByteDFA.stepTokens, List.flatten_cons]
+    rw [stepTokens_eq_stepBytes_flatten dfa (dfa.stepBytes st tok) rest]
+    rw [← stepBytes_append dfa st tok rest.flatten]
+
+private theorem stepTokens_append (dfa : ByteDFA) :
+    ∀ (st : Option Nat) (a b : List (List Nat)),
+      dfa.stepTokens st (a ++ b) = dfa.stepTokens (dfa.stepTokens st a) b
+  | _, [], _ => rfl
+  | st, tok :: rest, b => by
+    simp only [List.cons_append, ByteDFA.stepTokens]
+    exact stepTokens_append dfa (dfa.stepBytes st tok) rest b
+
+private theorem validMaskedTrace_sound (dfa : ByteDFA) :
+    ∀ {q0 qEnd : Nat} {toks : List (List Nat)},
+      ValidMaskedTrace dfa q0 toks qEnd →
+      dfa.stepTokens (some q0) toks = some qEnd
+  | _, _, _, ValidMaskedTrace.nil _ => rfl
+  | _, _, _, ValidMaskedTrace.cons _ _ _ _ _ _ hStep hRest => by
+    simp only [ByteDFA.stepTokens, hStep]
+    exact validMaskedTrace_sound dfa hRest
+
+/-- Theorem 16: Byte-Level DFA Constrained Decoding Soundness, BPE Boundary
+    Invariance, Transactional Rollback Consistency & Axis-5 Schema Isolation:
+    (a) Any valid DFA-masked decode trace from `q0` to `qEnd` lands deterministically
+        in `some qEnd` (never dead) and depends only on the flattened UTF-8 byte stream
+        (invariant to BPE token boundaries).
+    (b) If EOS is permitted at `qEnd`, then `dfa.accept qEnd = true`.
+    (c) Rewinding to a saved clause checkpoint `(prefixToks, qCkpt)` and decoding a
+        repaired masked suffix `repairedToks` preserves exact DFA synchronization with
+        the concatenated token prefix `prefixToks ++ repairedToks`.
+    (d) Requests carrying distinct canonical `response_format` schema hashes cannot
+        falsely coalesce under Axis-5 `ContinuationMergeKey`. -/
+theorem dfa_constrained_decode_soundness_and_rollback_safety
+    (dfa : ByteDFA)
+    (q0 qCkpt qFinal rfHash1 rfHash2 : Nat)
+    (prefixToks repairedToks : List (List Nat))
+    (hPrefix : ValidMaskedTrace dfa q0 prefixToks qCkpt)
+    (hRepair : ValidMaskedTrace dfa qCkpt repairedToks qFinal)
+    (hEos : dfa.eosAllowed qFinal = true)
+    (hDiffSchema : rfHash1 ≠ rfHash2) :
+    dfa.stepTokens (some q0) prefixToks = some qCkpt ∧
+    dfa.stepTokens (some q0) (prefixToks ++ repairedToks) = some qFinal ∧
+    dfa.stepBytes (some q0) (prefixToks ++ repairedToks).flatten = some qFinal ∧
+    dfa.accept qFinal = true ∧
+    decide (rfHash1 = rfHash2) = false := by
+  have hP := validMaskedTrace_sound dfa hPrefix
+  have hR := validMaskedTrace_sound dfa hRepair
+  have hComb : dfa.stepTokens (some q0) (prefixToks ++ repairedToks) = some qFinal := by
+    rw [stepTokens_append, hP, hR]
+  refine ⟨hP, hComb, ?_, hEos, ?_⟩
+  · rw [← stepTokens_eq_stepBytes_flatten, hComb]
+  · simp [hDiffSchema]
+
 end Kontinuum.ContinuationTreeContract

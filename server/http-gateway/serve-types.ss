@@ -8,6 +8,7 @@
 
 (import :std/sync/atomic
         :kontinuum-substrate/ffi
+        "../../compiler/contract-decoder/dfa-compiler.ss"
         "./http-json.ss"
         "./fact-store.ss"
         "./plan-repair.ss")
@@ -22,6 +23,7 @@
         parse-sample-cfg
         sample-cfg-with-seed
         sample-cfg-merge-key
+        resolve-or-compile-dfa!
         find-stop-seq-match
         find-stop-seq-index
         max-stop-seq-len
@@ -101,27 +103,29 @@
    (fact-epoch :  :integer))
   final: #t)
 
-;;; Immutable per-request GPU sampling & stop-sequence policy (Axis 5 of ContinuationMergeKey).
+;;; Immutable per-request GPU sampling, stop-sequence & DFA constraint policy (Axis 5 of ContinuationMergeKey).
 (defstruct sample-cfg
-  ((temperature      : :flonum)
-   (top-p            : :flonum)
-   (top-k            : :fixnum)
-   (seed             : :integer)
-   (stop-seqs        : :list)
-   (return-logprobs? : :boolean))
+  ((temperature      :  :flonum)
+   (top-p            :  :flonum)
+   (top-k            :  :fixnum)
+   (seed             :  :integer)
+   (stop-seqs        :  :list)
+   (return-logprobs? :  :boolean)
+   (rf-spec          :? response-format-spec))
   final: #t)
 
-(def default-sample-cfg (make-sample-cfg 0.0 1.0 0 0 '() #f))
+(def default-sample-cfg (make-sample-cfg 0.0 1.0 0 0 '() #f #f))
 
 (def (sample-cfg-with-seed (sc : sample-cfg) (new-seed : :integer))
   => sample-cfg
   (using (c sc :- sample-cfg)
-    (make-sample-cfg c.temperature c.top-p c.top-k new-seed c.stop-seqs c.return-logprobs?)))
+    (make-sample-cfg c.temperature c.top-p c.top-k new-seed c.stop-seqs c.return-logprobs? c.rf-spec)))
 
 (def (sample-cfg-merge-key (sc : sample-cfg))
   => :list
   (using (c sc :- sample-cfg)
-    (list c.temperature c.top-p c.top-k c.seed c.stop-seqs)))
+    (list c.temperature c.top-p c.top-k c.seed c.stop-seqs
+          (and c.rf-spec (response-format-spec-key c.rf-spec)))))
 
 (def (parse-sample-cfg obj (base : sample-cfg := default-sample-cfg))
   => sample-cfg
@@ -162,8 +166,11 @@
              (ret-lp? (cond
                        ((boolean? lp-raw) lp-raw)
                        ((and (real? lp-raw) (> lp-raw 0)) #t)
-                       (else b.return-logprobs?))))
-        (make-sample-cfg temp top-p top-k seed stops ret-lp?)))))
+                       (else b.return-logprobs?)))
+             (rf-spec (if (hash-key? obj "response_format")
+                        (parse-response-format (hash-ref obj "response_format"))
+                        b.rf-spec)))
+        (make-sample-cfg temp top-p top-k seed stops ret-lp? rf-spec)))))
 
 (def (%string-index-of (hay : :string) (needle : :string))
   (let ((hl (string-length hay))
@@ -286,13 +293,17 @@
    (followers         :- :list)
    (leader-detached?  :- :boolean)
    (enqueued-at-s     :- :flonum)
-   ;; GPU sampling config, exact masked logprobs & stop-sequence truncation (Phase J/K):
+   ;; GPU sampling config, exact masked logprobs, stop-sequence & Byte-DFA state (Phase J/K/A):
    (scfg              :  sample-cfg)
    (sum-logprob       :- :flonum)
    (token-logprobs    :- :list)
    (stop-trimmed-text :- :t)
    (stop-holdback     :- :string)
    (matched-stop      :- :t)
+   (dfa               :? :foreign)
+   (dfa-owned?        :- :boolean)
+   (dfa-state         :- :fixnum)
+   (ckpt-dfa-state    :- :fixnum)
    ;; Thread-safe event mailbox from scheduler -> HTTP handler thread:
    (ev-mutex         :- :mutex)
    (ev-cv            :- :condvar)
@@ -369,8 +380,49 @@
    ;; Bounded 512-sample ring buffer for exact queue-wait latency percentiles (p50/p95/p99):
    (qwait-ring              :  :vector)
    (qwait-idx               :  AtomicFxBox)
-   (qwait-mu                :- :mutex))
+   (qwait-mu                :- :mutex)
+   ;; Bounded compiled Byte-DFA cache for OpenAI `response_format` (Foundation A):
+   (dfa-cache               :~ hash-table?)
+   (dfa-mu                  :- :mutex)
+   (dfa-compiled            :  AtomicFxBox)
+   (dfa-cache-hits          :  AtomicFxBox)
+   (dfa-masked-steps        :  AtomicFxBox))
   final: #t)
+
+(def %dfa-cache-max-entries 64)
+
+(def (resolve-or-compile-dfa! (st : server-state) (rf :? response-format-spec))
+  ;; Thread-safe bounded schema DFA lookup/compile. Returns `(values dfa-ptr owned?)`.
+  (if (not rf)
+    (values #f #f)
+    (using ((s st :- server-state)
+            (spec rf :- response-format-spec))
+      (mutex-lock! s.dfa-mu)
+      (let ((cached (hash-get s.dfa-cache spec.key)))
+        (if cached
+          (begin
+            (mutex-unlock! s.dfa-mu)
+            (atomic-fxbox-fetch-add! s.dfa-cache-hits 1 (memory-order relaxed))
+            (values cached #f))
+          (begin
+            (mutex-unlock! s.dfa-mu)
+            (let ((compiled (compile-response-format->c-dfa spec)))
+              (atomic-fxbox-fetch-add! s.dfa-compiled 1 (memory-order relaxed))
+              (mutex-lock! s.dfa-mu)
+              (let ((race (hash-get s.dfa-cache spec.key)))
+                (cond
+                 (race
+                  (mutex-unlock! s.dfa-mu)
+                  (c-kont-dfa-destroy compiled)
+                  (atomic-fxbox-fetch-add! s.dfa-cache-hits 1 (memory-order relaxed))
+                  (values race #f))
+                 ((fx< (hash-length s.dfa-cache) %dfa-cache-max-entries)
+                  (hash-put! s.dfa-cache spec.key compiled)
+                  (mutex-unlock! s.dfa-mu)
+                  (values compiled #f))
+                 (else
+                  (mutex-unlock! s.dfa-mu)
+                  (values compiled #t)))))))))))
 
 (def (req-push-event! (req : gen-req) (ev : :pair))
   => :void
@@ -591,6 +643,10 @@
     (when r.bitset
       (c-kont-bitset-destroy r.bitset)
       (set! r.bitset #f))
+    (when (and r.dfa r.dfa-owned?)
+      (c-kont-dfa-destroy r.dfa)
+      (set! r.dfa #f)
+      (set! r.dfa-owned? #f))
     (when r.ckpt-seq
       (c-kont-seq-release-all r.ckpt-seq)
       (set! r.ckpt-seq #f))

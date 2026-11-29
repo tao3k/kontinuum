@@ -1093,3 +1093,59 @@ deliberately tight =KONTINUUM_ARENA_BLOCKS=64=) via
 - *Full 15-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=):
   =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*15 contract theorems*), Quint =3/3= (0.89s), and
   all *10 live Metal integration suites* passed *=15/15 in 231.14s=* (=RFC0002_REPRODUCE_ALL_OK=).
+
+* 24. Foundation A Closure: Byte-Level DFA / JSON Schema / Regex Constrained Decoding via Standard OpenAI =response_format= & Lean Theorem 16
+
+** 24.1 Compiler-to-Runtime Convergence (ZERO New =/v1/*= Endpoints)
+
+Closing the offline-compiler vs. online-serving split without adding a single new HTTP route,
+we wired real byte-level finite-automaton constrained decoding across C11, =compiler/contract-decoder=,
+and =server/http-gateway=:
+- *Portable C11 Byte-Level DFA Engine* ([[file:../../csrc/kontinuum_dfa.h][kontinuum_dfa.h]], 65 LOC;
+  [[file:../../csrc/kontinuum_dfa.c][kontinuum_dfa.c]], 207 LOC):
+  zero Metal/Accelerate dependency (passes strict non-Metal =cc -O3 -std=c11 -Wall -Wextra -Werror -fsyntax-only=
+  across all 14 portable C11 substrate files -> =PORTABLE_NON_METAL_C11_14FILES_ZERO_WARNINGS_OK=).
+  Computes and lazily caches per-state 151,936-token =kont_bitset_t= masks with byte-0 fast reject,
+  allows =eos_id= iff =accept[state] == 1=, excludes non-EOS special tokens, and composes cleanly
+  with =ban_substr= / semantic repair masks via =kont_bitset_intersect=.
+- *Unified Regex & JSON Schema Compiler* ([[file:../../compiler/contract-decoder/dfa-compiler.ss][dfa-compiler.ss]], 904 LOC):
+  compiles standard OpenAI =response_format= (=text=, =json_object=, =json_schema= including
+  nested objects/arrays/enums/const/anyOf/$ref/UTF-8 escapes, and =regex=) via
+  *Regex AST -> Thompson NFA -> Byte Equivalence Classes -> Subset Construction -> Reverse-BFS
+  Liveness Pruning* (dead-state free) directly into C11 =kont_dfa_t*= handles, cached by
+  canonical sorted-key schema representation in =server-state.dfa-cache= (64-entry bounded cap,
+  with safe per-request ownership fallback beyond cap).
+- *Serving Hot-Path, Rollback Synchronization & Axis-5 MergeKey Isolation*:
+  [[file:../../server/http-gateway/serve-types.ss][serve-types.ss]],
+  [[file:../../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]],
+  [[file:../../server/http-gateway/http-routes.ss][http-routes.ss]], and
+  [[file:../../server/http-gateway/main.ss][main.ss]] bind =response_format= on standard
+  =/v1/completions= & =/v1/chat/completions= (returning clean HTTP =400= on malformed schemas/regexes),
+  include canonical =rf-spec.key= in Axis-5 =sample-cfg-merge-key=, synchronize =r.dfa-state=
+  across =save-clause-checkpoint!= / =trigger-plan-rollback!=, and preserve
+  =ZERO_METAL_COUPLING_IN_GATEWAY_OK=.
+
+** 24.2 Live Metal Verification (=test_dfa_structured_outputs.py=), Lean Theorem 16 & 16/16 Gate
+
+Measured in one clean sequential run (=Qwen2.5-3B-Instruct Q4_0=) via
+[[file:../../t/integration/http/test_dfa_structured_outputs.py][test_dfa_structured_outputs.py]]:
+
+| Verification Sub-Test | Measured Live Result (=Qwen2.5-3B-Instruct Q4_0=) |
+|-----------------------+---------------------------------------------------|
+| Sub-test 1: =/health= & malformed =response_format= HTTP 400 | =structured_outputs_dfa=True=; unclosed regex, unknown mode, missing schema all return =400 invalid_response_format= |
+| Sub-test 2: Strict nested =json_schema= + canonical DFA cache hit | 186-state DFA enforces enum/int/bool/array/nested object (=json.loads()= 100% valid); key-permuted schema hits canonical cache (=cache_hit=1=, =compiled= unchanged) |
+| Sub-test 3: Free-form =json_object= | 100% valid RFC 8259 JSON object (=keys=['city', 'country']=) |
+| Sub-test 4: =regex= + 0-ULP =B=1 == B=4= + Axis-5 MergeKey isolation | Exact match =solo='ORDER-2012-APPROVE'=, same prompt with different regex returns =diff='CASE-DEC-00'= (0 false merge), concurrent =B=4= matches =B=1= bit-for-bit |
+| Sub-test 5: Streaming SSE =json_schema= parity & zero leaks | Bit-for-bit SSE vs non-SSE parity (=parity=True=), =compiled=6=, =cache_hits=6=, =masked_steps=242=, =hbm=0 dram=0= |
+| Sub-test 6: Composed =Byte-DFA ∩ ban_substr= bitset intersection | =ban_substr="A"= intersects with =ORDER-[0-9]{4}-(APPROVE\|REJECT)= DFA -> deterministically routes =ORDER-2012-APPROVE -> ORDER-2012-REJECT= (=hbm=0 dram=0=) |
+
+- *Lean 4 Theorem 16* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+  proved =dfa_constrained_decode_soundness_and_rollback_safety= (*16 unbounded theorems*,
+  *0 =sorry=*, *0 warnings*), proving by induction over arbitrary-length token traces that
+  masked Byte-DFA decoding is dead-state free, invariant to BPE token boundaries
+  (=stepTokens = stepBytes ∘ flatten=), guarantees =dfa.accept qFinal = true= on EOS termination,
+  preserves exact DFA synchronization across transactional clause rollback, and enforces Axis-5
+  schema merge isolation.
+- *Full 16-Step Reproducibility Gate* (=benchmarks/rfc0002-reproduce-all.py=, =Qwen2.5-3B-Instruct Q4_0=):
+  =ZERO_BUILD_WARNINGS_OK=, 4 Lean 4 modules (*16 contract theorems*), Quint =3/3= (0.93s), and
+  all *11 live Metal integration suites* passed *=16/16 in 288.44s=* (=RFC0002_REPRODUCE_ALL_OK=).

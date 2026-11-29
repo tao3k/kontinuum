@@ -85,7 +85,9 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0)
-                 (make-vector 512 0) (make-atomic-fxbox 0) (make-mutex 'kont-qwait)))
+                 (make-vector 512 0) (make-atomic-fxbox 0) (make-mutex 'kont-qwait)
+                 (make-hash-table) (make-mutex 'kont-dfa)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
            (httpd (new-http-server
                     (ServerConfig
                       mux: (make-http-router st)

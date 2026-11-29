@@ -56,6 +56,9 @@
                      (if r.stream? "" (decode-token-list s.tok ordered))))
            (tok-lps (reverse r.token-logprobs))
            (avg-lp (if (fx> n-gen 0) (fl/ r.sum-logprob (exact->inexact n-gen)) 0.0))
+           (dfa-states (if r.dfa (c-kont-dfa-num-states r.dfa) 0))
+           (dfa-accepted? (and r.dfa (fx>= r.dfa-state 0)
+                               (= (c-kont-dfa-is-accept r.dfa r.dfa-state) 1)))
            (t-rel0 (now-s)))
       (maybe-pin-post-decode-ttl! s r ordered n-gen reason)
       (let ((receipt-obj
@@ -105,6 +108,8 @@
                        (sum-logprob . ,r.sum-logprob)
                        (avg-logprob . ,avg-lp)
                        (token-logprobs . ,tok-lps)
+                       (dfa-states . ,dfa-states)
+                       (dfa-accepted? . ,dfa-accepted?)
                        (receipt-obj . ,receipt-obj))))
               (followers r.followers))
           (set! r.followers '())
@@ -222,6 +227,7 @@
             (set! r.ckpt-pos pos)
             (set! r.ckpt-last-tok tok-id)
             (set! r.ckpt-gen-ids r.gen-ids)
+            (set! r.ckpt-dfa-state r.dfa-state)
             (set! r.cut-generation next-gen)
             (set! r.ckpt-k (capture-clause-cut-k forked r.decode-step pos tok-id r.gen-ids next-gen))
             (atomic-fxbox-fetch-add! s.joint-cuts-kept 1 (memory-order relaxed))))
@@ -231,17 +237,31 @@
   => (Maybe :foreign)
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (if (null? r.repair-rules)
-      r.bitset
-      (let* ((tail (decode-token-list s.tok (take-recent-ids r.gen-ids 16)))
-             (banned-digits (compute-contextual-banned-digits r.repair-rules tail)))
-        (if (null? banned-digits)
-          r.bitset
-          (let ((sbs (or r.step-bitset
-                         (let ((created (c-kont-bitset-create (c-kont-model-vocab-size s.model))))
-                           (set! r.step-bitset created)
-                           created))))
-            (apply-contextual-digit-mask! sbs r.bitset s.digit-table banned-digits)))))))
+    (let* ((V (c-kont-model-vocab-size s.model))
+           (base-bs
+            (if (null? r.repair-rules)
+              r.bitset
+              (let* ((tail (decode-token-list s.tok (take-recent-ids r.gen-ids 16)))
+                     (banned-digits (compute-contextual-banned-digits r.repair-rules tail)))
+                (if (null? banned-digits)
+                  r.bitset
+                  (let ((sbs (or r.step-bitset
+                                 (let ((created (c-kont-bitset-create V)))
+                                   (set! r.step-bitset created)
+                                   created))))
+                    (apply-contextual-digit-mask! sbs r.bitset s.digit-table banned-digits)))))))
+      (if (and r.dfa (fx>= r.dfa-state 0))
+        (let ((dfa-bs (c-kont-dfa-get-state-mask r.dfa s.tok V r.dfa-state)))
+          (atomic-fxbox-fetch-add! s.dfa-masked-steps 1 (memory-order relaxed))
+          (if (and dfa-bs base-bs)
+            (let ((sbs (or r.step-bitset
+                           (let ((created (c-kont-bitset-create V)))
+                             (set! r.step-bitset created)
+                             created))))
+              (c-kont-bitset-intersect sbs dfa-bs base-bs)
+              sbs)
+            (or dfa-bs base-bs)))
+        base-bs))))
 
 (def (apply-repair-constraints! (st : server-state) (req : gen-req) (violation : :list))
   => :void
@@ -318,6 +338,7 @@
         (set! r.decode-step (vector-ref bundle 1))
         (set! r.last-tok (vector-ref bundle 3))
         (set! r.gen-ids (vector-ref bundle 4))
+        (set! r.dfa-state r.ckpt-dfa-state)
         (set! r.cut-generation next-gen)
         (set! r.rb-ckpt-step (vector-ref bundle 1))
         (set! r.rb-ckpt-gen-ids (vector-ref bundle 4))
@@ -673,6 +694,8 @@
                             (set! r.gen-ids (cons nt r.gen-ids))
                             (set! r.last-tok nt)
                             (set! r.decode-step (fx+ r.decode-step 1))
+                            (when (and r.dfa (fx>= r.dfa-state 0))
+                              (set! r.dfa-state (c-kont-dfa-step-token r.dfa s.tok r.dfa-state nt)))
                             (set! r.sum-logprob (fl+ r.sum-logprob tok-lp))
                             (when (sample-cfg-return-logprobs? r.scfg)
                               (set! r.token-logprobs (cons tok-lp r.token-logprobs)))
@@ -791,21 +814,24 @@
                            (scfg default-sample-cfg))
   => gen-req
   (using (s st :- server-state)
-    (let* ((pvec (encode-prompt-safe! s prompt-str))
+    (let* ((eff-scfg (or scfg default-sample-cfg))
+           (pvec (encode-prompt-safe! s prompt-str))
            (plen (fxmax 1 (vector-length pvec)))
            (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id s.tok))))
            (dl (and timeout-ms (> timeout-ms 0)
                     (+ (now-ms) (inexact->exact (floor timeout-ms))))))
-      (make-gen-req
-        req-id pvec-safe plen (hash-bytes-fnv1a pvec-safe)
-        (fxmax 1 max-toks) ban-substr session-id parent-session-id tool-ttl-ms dl stream? contract
-        (make-atomic-fxbox 0)
-        #f #f #f '() 0 0 0 '() #f 0
-        #f 0 0 0 '() #f 0 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
-        '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
-        (fact-store-epoch s.facts) '() #f 0.0
-        (or scfg default-sample-cfg) 0.0 '() #f "" #f
-        (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f))))
+      (let-values (((dfa dfa-owned?) (resolve-or-compile-dfa! s (sample-cfg-rf-spec eff-scfg))))
+        (let ((dfa-start (if dfa (c-kont-dfa-start-state dfa) -1)))
+          (make-gen-req
+            req-id pvec-safe plen (hash-bytes-fnv1a pvec-safe)
+            (fxmax 1 max-toks) ban-substr session-id parent-session-id tool-ttl-ms dl stream? contract
+            (make-atomic-fxbox 0)
+            #f #f #f '() 0 0 0 '() #f 0
+            #f 0 0 0 '() #f 0 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
+            '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
+            (fact-store-epoch s.facts) '() #f 0.0
+            eff-scfg 0.0 '() #f "" #f dfa dfa-owned? dfa-start dfa-start
+            (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f))))))
 
 (def (wake-scheduler! (st : server-state))
   => :void

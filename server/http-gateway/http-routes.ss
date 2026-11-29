@@ -10,6 +10,7 @@
         (only-in :std/string/uuid uuid->string random-uuid)
         :std/net/url
         :kontinuum-substrate/ffi
+        "../../compiler/contract-decoder/dfa-compiler.ss"
         "./http-json.ss"
         "./fact-store.ss"
         "./plan-owner.ss"
@@ -60,13 +61,24 @@
   (using (s st :- server-state)
     (if (queue-overloaded? s)
       (reject-queue-full! s resp)
-      (let* ((req (make-pending-gen-req s req-id prompt-str max-toks stream?
-                                        ban-substr session-id tool-ttl-ms timeout-ms contract
-                                        parent-session-id scfg))
-             (plen (gen-req-plen req)))
-        (if (not (try-enqueue-request! s req))
-          (reject-queue-full! s resp)
-          (if stream?
+      (let ((req-or-err
+             (with-catch
+               (lambda (e) (cons 'err (error-message e)))
+               (lambda ()
+                 (cons 'ok (make-pending-gen-req s req-id prompt-str max-toks stream?
+                                                 ban-substr session-id tool-ttl-ms timeout-ms contract
+                                                 parent-session-id scfg))))))
+        (if (eq? (car req-or-err) 'err)
+          (write-json-response! resp Bad-Request
+            (hash ("error" "invalid_response_format")
+                  ("message" (cdr req-or-err))))
+          (let* ((req (cdr req-or-err))
+                 (plen (gen-req-plen req)))
+            (if (not (try-enqueue-request! s req))
+              (begin
+                (reclaim-req-resources! req)
+                (reject-queue-full! s resp))
+              (if stream?
             (let ((writer (begin-sse-stream! resp)))
               (with-catch
                 (lambda (_e)
@@ -108,6 +120,8 @@
                          (sum-lp (let ((p (assq 'sum-logprob info))) (if p (cdr p) 0.0)))
                          (avg-lp (let ((p (assq 'avg-logprob info))) (if p (cdr p) 0.0)))
                          (tok-lps (let ((p (assq 'token-logprobs info))) (if p (cdr p) '())))
+                         (dfa-states (let ((p (assq 'dfa-states info))) (if p (cdr p) 0)))
+                         (dfa-accepted? (let ((p (assq 'dfa-accepted? info))) (if p (cdr p) #f)))
                          (receipt-obj (cdr (assq 'receipt-obj info)))
                          (kont-meta
                           (using (sc scfg :- sample-cfg)
@@ -123,12 +137,17 @@
                                                    ("seed" sc.seed))))))
                               (when sc.return-logprobs?
                                 (hash-put! ht "token_logprobs" tok-lps))
+                              (when sc.rf-spec
+                                (hash-put! ht "structured_output"
+                                           (hash ("type" (symbol->string (response-format-spec-kind sc.rf-spec)))
+                                                 ("dfa_states" dfa-states)
+                                                 ("dfa_accepted" (if dfa-accepted? #t #f)))))
                               (when receipt-obj
                                 (hash-put! ht "plan_verification" receipt-obj))
                               ht))))
                     (write-completion-response! resp is-chat? req-id s.model-name
                                                 reason text plen n-gen kont-meta)))
-                 (else (wait-done)))))))))))
+                 (else (wait-done)))))))))))))
 
 (def (make-http-router (st : server-state))
   => ServerMux
@@ -183,6 +202,7 @@
               ("max_seq_len" s.max-seq-len)
               ("zero_copy_cow" #t)
               ("batch_invariant_0ulp" #t)
+              ("structured_outputs_dfa" #t)
               ("async_metal_pipeline" (string=? (c-kont-exec-backend-name s.ectx) "metal"))
               ("prefix_lineage_packing" s.prefix-pack?)
               ("joint_cut_policy" s.joint-cut-mode)
@@ -239,6 +259,9 @@
               ("radix_ttl_hits" (atomic-fxbox-ref s.ttl-hits (memory-order acquire)))
               ("radix_ttl_pins" (atomic-fxbox-ref s.ttl-pins (memory-order acquire)))
               ("semantic_bitset_guards" (atomic-fxbox-ref s.bitset-guards (memory-order acquire)))
+              ("dfa_schemas_compiled" (atomic-fxbox-ref s.dfa-compiled (memory-order acquire)))
+              ("dfa_cache_hits" (atomic-fxbox-ref s.dfa-cache-hits (memory-order acquire)))
+              ("dfa_masked_steps" (atomic-fxbox-ref s.dfa-masked-steps (memory-order acquire)))
               ("plan_repairs" (atomic-fxbox-ref s.plan-repairs (memory-order acquire)))
               ("sse_discarded_tokens" (atomic-fxbox-ref s.sse-discarded-t (memory-order acquire)))
               ("prefix_packed_waves" (atomic-fxbox-ref s.prefix-packed-waves (memory-order acquire)))
@@ -388,14 +411,22 @@
                (to-raw (json-get obj "timeout_ms"))
                (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
                (contract (parse-plan-contract (json-get obj "plan_contract")))
-               (scfg (parse-sample-cfg obj))
+               (scfg-or-err
+                (with-catch
+                  (lambda (e) (cons 'err (error-message e)))
+                  (lambda () (cons 'ok (parse-sample-cfg obj)))))
                (causal-ctx (json-get obj "causal_context"))
                (custom-rid (json-get obj "request_id"))
                (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
                (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
                          custom-rid
                          (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
-          (if (and (not stream?) (hash-table? causal-ctx))
+          (cond
+           ((eq? (car scfg-or-err) 'err)
+            (write-json-response! resp Bad-Request
+              (hash ("error" "invalid_response_format")
+                    ("message" (cdr scfg-or-err)))))
+           ((and (not stream?) (hash-table? causal-ctx))
             (let* ((cb (try-causal-bypass! causal-ctx prompt-str max-toks run-live-decode-sync!))
                    (text (or (json-get cb "text") ""))
                    (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
@@ -407,10 +438,11 @@
                    (kont-meta (hash ("batch_invariant_0ulp" #t)
                                     ("causal_bypass" cb))))
               (write-completion-response! resp is-chat? req-id s.model-name
-                                          reason text 0 n-gen kont-meta))
+                                          reason text 0 n-gen kont-meta)))
+           (else
             (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                ban-substr session-id tool-ttl-ms timeout-ms contract
-                               parent-session-id scfg)))))
+                               parent-session-id (cdr scfg-or-err)))))))
 
     (def (handle-tree-generate (req : Request) (resp : ResponseHandler))
       => :void

@@ -165,7 +165,18 @@
         c-kont-exec-batch-await
         c-kont-exec-ctx-inflight-slots
         c-kont-exec-ctx-prefill-us
-        c-kont-exec-ctx-decode-us)
+        c-kont-exec-ctx-decode-us
+        c-kont-dfa-create
+        c-kont-dfa-destroy
+        c-kont-dfa-num-states
+        c-kont-dfa-start-state
+        c-kont-dfa-cached-masks
+        c-kont-dfa-set-accept
+        c-kont-dfa-set-trans
+        c-kont-dfa-set-trans-range
+        c-kont-dfa-is-accept
+        c-kont-dfa-step-token
+        c-kont-dfa-get-state-mask)
 
 (extern
   c-kont-backend-kind
@@ -326,11 +337,23 @@
   c-kont-exec-batch-await
   c-kont-exec-ctx-inflight-slots
   c-kont-exec-ctx-prefill-us
-  c-kont-exec-ctx-decode-us)
+  c-kont-exec-ctx-decode-us
+  c-kont-dfa-create
+  c-kont-dfa-destroy
+  c-kont-dfa-num-states
+  c-kont-dfa-start-state
+  c-kont-dfa-cached-masks
+  c-kont-dfa-set-accept
+  c-kont-dfa-set-trans
+  c-kont-dfa-set-trans-range
+  c-kont-dfa-is-accept
+  c-kont-dfa-step-token
+  c-kont-dfa-get-state-mask)
 
 (begin-foreign
   (c-declare "#include \"kontinuum_substrate.h\"")
   (c-declare "#include \"kontinuum_device.h\"")
+  (c-declare "#include \"kontinuum_dfa.h\"")
   (c-declare "static char *kont_exec_default_backend_name_shim(void) { return (char *)kont_exec_default_backend_name(); }")
   (c-declare "static char *kont_exec_backend_name_shim(const kont_exec_ctx_t *e) { return (char *)kont_exec_backend_name(e); }")
   (c-declare "static char *kont_exec_device_name_shim(const kont_exec_ctx_t *e) { return (char *)kont_exec_device_name(e); }")
@@ -366,6 +389,8 @@
   (c-define-type kont_exec_ctx_t* (pointer kont_exec_ctx_t))
   (c-define-type kont_tokenizer_t "kont_tokenizer_t")
   (c-define-type kont_tokenizer_t* (pointer kont_tokenizer_t))
+  (c-define-type kont_dfa_t "kont_dfa_t")
+  (c-define-type kont_dfa_t* (pointer kont_dfa_t))
 
   (namespace ("kontinuum-substrate/ffi#"
               c-kont-backend-kind
@@ -526,7 +551,18 @@
               c-kont-exec-batch-await
               c-kont-exec-ctx-inflight-slots
               c-kont-exec-ctx-prefill-us
-              c-kont-exec-ctx-decode-us))
+              c-kont-exec-ctx-decode-us
+              c-kont-dfa-create
+              c-kont-dfa-destroy
+              c-kont-dfa-num-states
+              c-kont-dfa-start-state
+              c-kont-dfa-cached-masks
+              c-kont-dfa-set-accept
+              c-kont-dfa-set-trans
+              c-kont-dfa-set-trans-range
+              c-kont-dfa-is-accept
+              c-kont-dfa-step-token
+              c-kont-dfa-get-state-mask))
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
   (define c-kont-os-thread-bucket (c-lambda () unsigned-int32 "kont_os_thread_bucket"))
@@ -716,7 +752,19 @@
   (define c-kont-exec-batch-await (c-lambda (kont_exec_ctx_t* kont_metal_ticket kont_batch_ctx_t*) int32 "kont_exec_batch_await_ticket"))
   (define c-kont-exec-ctx-inflight-slots (c-lambda (kont_exec_ctx_t*) int32 "kont_exec_ctx_inflight_slots"))
   (define c-kont-exec-ctx-prefill-us (c-lambda (kont_exec_ctx_t*) unsigned-int64 "kont_exec_ctx_prefill_us"))
-  (define c-kont-exec-ctx-decode-us (c-lambda (kont_exec_ctx_t*) unsigned-int64 "kont_exec_ctx_decode_us")))
+  (define c-kont-exec-ctx-decode-us (c-lambda (kont_exec_ctx_t*) unsigned-int64 "kont_exec_ctx_decode_us"))
+
+  (define c-kont-dfa-create (c-lambda (unsigned-int32 int32) kont_dfa_t* "kont_dfa_create"))
+  (define c-kont-dfa-destroy (c-lambda (kont_dfa_t*) void "kont_dfa_destroy"))
+  (define c-kont-dfa-num-states (c-lambda (kont_dfa_t*) unsigned-int32 "kont_dfa_num_states"))
+  (define c-kont-dfa-start-state (c-lambda (kont_dfa_t*) int32 "kont_dfa_start_state"))
+  (define c-kont-dfa-cached-masks (c-lambda (kont_dfa_t*) unsigned-int32 "kont_dfa_cached_masks"))
+  (define c-kont-dfa-set-accept (c-lambda (kont_dfa_t* int32 int32) void "kont_dfa_set_accept"))
+  (define c-kont-dfa-set-trans (c-lambda (kont_dfa_t* int32 unsigned-int32 int32) void "kont_dfa_set_trans"))
+  (define c-kont-dfa-set-trans-range (c-lambda (kont_dfa_t* int32 unsigned-int32 unsigned-int32 int32) void "kont_dfa_set_trans_range"))
+  (define c-kont-dfa-is-accept (c-lambda (kont_dfa_t* int32) int32 "kont_dfa_is_accept"))
+  (define c-kont-dfa-step-token (c-lambda (kont_dfa_t* kont_tokenizer_t* int32 int32) int32 "kont_dfa_step_token"))
+  (define c-kont-dfa-get-state-mask (c-lambda (kont_dfa_t* kont_tokenizer_t* unsigned-int32 int32) kont_bitset_t* "kont_dfa_get_state_mask")))
 
 ;; On success Gambit owns a by-value copy, independent of the reusable C slot.
 (def (c-kont-metal-batch-submit-async ctx batch deterministic logits)
