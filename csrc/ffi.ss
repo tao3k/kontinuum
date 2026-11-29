@@ -151,6 +151,13 @@
         c-kont-engine-inflight-slots
         c-kont-engine-batch-logits-fnv64
         c-kont-engine-batch-logits-equal
+        c-kont-engine-gpu-timeline-reset
+        c-kont-engine-gpu-cmd-count
+        c-kont-engine-gpu-active-ms-total
+        c-kont-engine-gpu-gap-ms-total
+        c-kont-engine-gpu-host-wait-ms-total
+        c-kont-engine-gpu-last-active-ms
+        c-kont-engine-gpu-last-gap-ms
         ;; Lock-Free Stateless Tokenizer
         c-kont-tok-load
         c-kont-tok-destroy
@@ -161,11 +168,17 @@
         c-kont-tok-decode-piece
         c-kont-tok-filter-bitset-ban-substr
         c-kont-tok-filter-bitset-allow-ascii-sql
-        ;; Step C / ADR-0008: Graph-Guided Speculative COW Verify & Fused P3 Oracles
+        ;; Step C & D / ADR-0008: Graph-Guided Speculative COW Tree & Fused P3/P3b Oracles
         c-kont-spec-propose-ngram-s32
+        c-kont-spec-propose-tree-s32
         c-kont-engine-spec-verify-s32
+        c-kont-engine-spec-tree-verify-s32
+        c-kont-engine-spec-tree-verify-masked-s32
         c-kont-verify-speculative-cow-parity
-        c-kont-verify-fused-swiglu-0ulp)
+        c-kont-verify-speculative-tree-cow-parity
+        c-kont-verify-fused-swiglu-0ulp
+        c-kont-verify-fused-qkv-0ulp
+        c-kont-verify-q4-lm-head-vec4-0ulp)
 
 (extern
   c-kont-backend-kind
@@ -306,6 +319,13 @@
   c-kont-engine-inflight-slots
   c-kont-engine-batch-logits-fnv64
   c-kont-engine-batch-logits-equal
+  c-kont-engine-gpu-timeline-reset
+  c-kont-engine-gpu-cmd-count
+  c-kont-engine-gpu-active-ms-total
+  c-kont-engine-gpu-gap-ms-total
+  c-kont-engine-gpu-host-wait-ms-total
+  c-kont-engine-gpu-last-active-ms
+  c-kont-engine-gpu-last-gap-ms
   c-kont-tok-load
   c-kont-tok-destroy
   c-kont-tok-vocab-size
@@ -315,9 +335,15 @@
   c-kont-tok-filter-bitset-ban-substr
   c-kont-tok-filter-bitset-allow-ascii-sql
   c-kont-spec-propose-ngram-s32
+  c-kont-spec-propose-tree-s32
   c-kont-engine-spec-verify-s32
+  c-kont-engine-spec-tree-verify-s32
+  c-kont-engine-spec-tree-verify-masked-s32
   c-kont-verify-speculative-cow-parity
-  c-kont-verify-fused-swiglu-0ulp)
+  c-kont-verify-speculative-tree-cow-parity
+  c-kont-verify-fused-swiglu-0ulp
+  c-kont-verify-fused-qkv-0ulp
+  c-kont-verify-q4-lm-head-vec4-0ulp)
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
@@ -337,15 +363,37 @@
     int32_t *ptr = ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR));
     return kont_tok_encode_into(tok, text, strlen(text), ptr, cap);
   }")
-  (c-declare "static int32_t kont_spec_propose_s32_shim(___SCMOBJ hist_s32, uint32_t hist_len, uint32_t max_k, uint32_t min_n, ___SCMOBJ out_s32) {
+  (c-declare "static int32_t kont_spec_propose_s32_shim(___SCMOBJ hist_s32, uint32_t hist_len, uint32_t max_w, uint32_t min_n, ___SCMOBJ out_s32) {
     const int32_t *hp = ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR));
     int32_t *op = ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR));
-    return kont_spec_propose_ngram(hp, hist_len, max_k, min_n, op);
+    return kont_spec_propose_ngram(hp, hist_len, max_w, min_n, op);
+  }")
+  (c-declare "static int32_t kont_spec_propose_tree_s32_shim(___SCMOBJ hist_s32, uint32_t hist_len, uint32_t max_w, uint32_t min_n, uint32_t max_b, ___SCMOBJ out_toks_s32, ___SCMOBJ out_lens_u32) {
+    const int32_t *hp = ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR));
+    int32_t *tp = ___CAST(int32_t *, ___BODY_AS(out_toks_s32, ___tS32VECTOR));
+    uint32_t *lp = ___CAST(uint32_t *, ___BODY_AS(out_lens_u32, ___tU32VECTOR));
+    return kont_spec_propose_tree_branches(hp, hist_len, max_w, min_n, max_b, tp, lp);
   }")
   (c-declare "static int32_t kont_engine_spec_verify_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t cur_pos, int32_t cur_tok, ___SCMOBJ drafts_s32, uint32_t draft_len, int32_t det, ___SCMOBJ out_s32) {
     const int32_t *dp = ___CAST(const int32_t *, ___BODY_AS(drafts_s32, ___tS32VECTOR));
     int32_t *op = ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR));
     return kont_engine_spec_verify_step(eng, bc, seq, cur_pos, cur_tok, dp, draft_len, NULL, det, op);
+  }")
+  (c-declare "static int32_t kont_engine_spec_tree_verify_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t cur_pos, int32_t cur_tok, ___SCMOBJ btoks_s32, ___SCMOBJ blens_u32, uint32_t nb, uint32_t stride, int32_t det, int32_t collect_h, ___SCMOBJ out_s32, ___SCMOBJ win_s32, ___SCMOBJ out_h_u64) {
+    const int32_t *bp = ___CAST(const int32_t *, ___BODY_AS(btoks_s32, ___tS32VECTOR));
+    const uint32_t *lp = ___CAST(const uint32_t *, ___BODY_AS(blens_u32, ___tU32VECTOR));
+    int32_t *op = ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR));
+    int32_t *wp = ___CAST(int32_t *, ___BODY_AS(win_s32, ___tS32VECTOR));
+    uint64_t *hp = ___CAST(uint64_t *, ___BODY_AS(out_h_u64, ___tU64VECTOR));
+    return kont_engine_spec_tree_verify_step(eng, bc, seq, cur_pos, cur_tok, bp, lp, nb, stride, NULL, det, collect_h, op, wp, hp);
+  }")
+  (c-declare "static int32_t kont_engine_spec_tree_verify_masked_s32_shim(kont_engine_t *eng, kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t cur_pos, int32_t cur_tok, ___SCMOBJ btoks_s32, ___SCMOBJ blens_u32, uint32_t nb, uint32_t stride, kont_bitset_t *mask, int32_t det, int32_t collect_h, ___SCMOBJ out_s32, ___SCMOBJ win_s32, ___SCMOBJ out_h_u64) {
+    const int32_t *bp = ___CAST(const int32_t *, ___BODY_AS(btoks_s32, ___tS32VECTOR));
+    const uint32_t *lp = ___CAST(const uint32_t *, ___BODY_AS(blens_u32, ___tU32VECTOR));
+    int32_t *op = ___CAST(int32_t *, ___BODY_AS(out_s32, ___tS32VECTOR));
+    int32_t *wp = ___CAST(int32_t *, ___BODY_AS(win_s32, ___tS32VECTOR));
+    uint64_t *hp = ___CAST(uint64_t *, ___BODY_AS(out_h_u64, ___tU64VECTOR));
+    return kont_engine_spec_tree_verify_step(eng, bc, seq, cur_pos, cur_tok, bp, lp, nb, stride, mask, det, collect_h, op, wp, hp);
   }")
 
   (c-define-type kont_arena_t "kont_arena_t")
@@ -511,6 +559,13 @@
               c-kont-engine-inflight-slots
               c-kont-engine-batch-logits-fnv64
               c-kont-engine-batch-logits-equal
+              c-kont-engine-gpu-timeline-reset
+              c-kont-engine-gpu-cmd-count
+              c-kont-engine-gpu-active-ms-total
+              c-kont-engine-gpu-gap-ms-total
+              c-kont-engine-gpu-host-wait-ms-total
+              c-kont-engine-gpu-last-active-ms
+              c-kont-engine-gpu-last-gap-ms
               c-kont-tok-load
               c-kont-tok-destroy
               c-kont-tok-vocab-size
@@ -520,9 +575,15 @@
               c-kont-tok-filter-bitset-ban-substr
               c-kont-tok-filter-bitset-allow-ascii-sql
               c-kont-spec-propose-ngram-s32
+              c-kont-spec-propose-tree-s32
               c-kont-engine-spec-verify-s32
+              c-kont-engine-spec-tree-verify-s32
+              c-kont-engine-spec-tree-verify-masked-s32
               c-kont-verify-speculative-cow-parity
-              c-kont-verify-fused-swiglu-0ulp))
+              c-kont-verify-speculative-tree-cow-parity
+              c-kont-verify-fused-swiglu-0ulp
+              c-kont-verify-fused-qkv-0ulp
+              c-kont-verify-q4-lm-head-vec4-0ulp))
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
   (define c-kont-os-thread-bucket (c-lambda () unsigned-int32 "kont_os_thread_bucket"))
@@ -691,6 +752,13 @@
   (define c-kont-engine-inflight-slots (c-lambda (kont_engine_t*) int32 "kont_engine_inflight_slots"))
   (define c-kont-engine-batch-logits-fnv64 (c-lambda (kont_engine_t* unsigned-int32) unsigned-int64 "kont_engine_batch_logits_fnv64"))
   (define c-kont-engine-batch-logits-equal (c-lambda (kont_engine_t* unsigned-int32 unsigned-int32) int32 "kont_engine_batch_logits_equal"))
+  (define c-kont-engine-gpu-timeline-reset (c-lambda (kont_engine_t*) void "kont_engine_gpu_timeline_reset"))
+  (define c-kont-engine-gpu-cmd-count (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_gpu_cmd_count"))
+  (define c-kont-engine-gpu-active-ms-total (c-lambda (kont_engine_t*) double "kont_engine_gpu_active_ms_total"))
+  (define c-kont-engine-gpu-gap-ms-total (c-lambda (kont_engine_t*) double "kont_engine_gpu_gap_ms_total"))
+  (define c-kont-engine-gpu-host-wait-ms-total (c-lambda (kont_engine_t*) double "kont_engine_gpu_host_wait_ms_total"))
+  (define c-kont-engine-gpu-last-active-ms (c-lambda (kont_engine_t*) double "kont_engine_gpu_last_active_ms"))
+  (define c-kont-engine-gpu-last-gap-ms (c-lambda (kont_engine_t*) double "kont_engine_gpu_last_gap_ms"))
 
   (define c-kont-tok-load (c-lambda (nonnull-char-string) kont_tokenizer_t* "kont_tok_load"))
   (define c-kont-tok-destroy (c-lambda (kont_tokenizer_t*) void "kont_tok_destroy"))
@@ -701,9 +769,15 @@
   (define c-kont-tok-filter-bitset-ban-substr (c-lambda (kont_tokenizer_t* kont_bitset_t* nonnull-char-string) unsigned-int32 "kont_tok_filter_bitset_ban_substr"))
   (define c-kont-tok-filter-bitset-allow-ascii-sql (c-lambda (kont_tokenizer_t* kont_bitset_t*) unsigned-int32 "kont_tok_filter_bitset_allow_ascii_sql"))
   (define c-kont-spec-propose-ngram-s32 (c-lambda (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_spec_propose_s32_shim"))
+  (define c-kont-spec-propose-tree-s32 (c-lambda (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object) int32 "kont_spec_propose_tree_s32_shim"))
   (define c-kont-engine-spec-verify-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 int32 scheme-object) int32 "kont_engine_spec_verify_s32_shim"))
+  (define c-kont-engine-spec-tree-verify-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object scheme-object unsigned-int32 unsigned-int32 int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_spec_tree_verify_s32_shim"))
+  (define c-kont-engine-spec-tree-verify-masked-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object scheme-object unsigned-int32 unsigned-int32 kont_bitset_t* int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_spec_tree_verify_masked_s32_shim"))
   (define c-kont-verify-speculative-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_cow_parity"))
-  (define c-kont-verify-fused-swiglu-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_swiglu_0ulp")))
+  (define c-kont-verify-speculative-tree-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_tree_cow_parity"))
+  (define c-kont-verify-fused-swiglu-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_swiglu_0ulp"))
+  (define c-kont-verify-fused-qkv-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_qkv_0ulp"))
+  (define c-kont-verify-q4-lm-head-vec4-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_q4_lm_head_vec4_0ulp")))
 
 ;; On success Gambit owns a by-value ticket independent of the reusable backend slot.
 (def (c-kont-engine-batch-submit-async engine batch deterministic logits)

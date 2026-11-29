@@ -227,8 +227,13 @@ uint32_t          kont_tok_filter_bitset_allow_ascii_sql(const kont_tokenizer_t 
  * ========================================================================= */
 
 int32_t kont_spec_propose_ngram(const int32_t *history, uint32_t hist_len,
-                                uint32_t max_k, uint32_t min_ngram,
+                                uint32_t max_w, uint32_t min_ngram,
                                 int32_t *out_drafts);
+int32_t kont_spec_propose_tree_branches(const int32_t *history, uint32_t hist_len,
+                                        uint32_t max_w, uint32_t min_ngram,
+                                        uint32_t max_branches,
+                                        int32_t *out_branch_tokens,
+                                        uint32_t *out_branch_lens);
 int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
                                      kont_batch_ctx_t *bc,
                                      kont_seq_t *seq,
@@ -239,9 +244,29 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
                                      const kont_bitset_t *mask,
                                      int32_t deterministic_gemm,
                                      int32_t *out_accepted_tokens);
+int32_t kont_engine_spec_tree_verify_step(kont_engine_t *eng,
+                                          kont_batch_ctx_t *bc,
+                                          kont_seq_t *seq,
+                                          uint32_t cur_pos,
+                                          int32_t cur_tok,
+                                          const int32_t *branch_tokens,
+                                          const uint32_t *branch_lens,
+                                          uint32_t num_branches,
+                                          uint32_t branch_stride,
+                                          const kont_bitset_t *mask,
+                                          int32_t deterministic_gemm,
+                                          int32_t collect_logits_hash,
+                                          int32_t *out_accepted_tokens,
+                                          int32_t *out_winning_branch,
+                                          uint64_t *out_logits_fnv64);
 int32_t kont_verify_speculative_cow_parity(const char *backend_name, int32_t dtype_int);
+int32_t kont_verify_speculative_tree_cow_parity(const char *backend_name, int32_t dtype_int);
 int32_t kont_verify_fused_swiglu_0ulp(int32_t dtype_int, uint32_t hidden_dim,
                                       uint32_t ffn_dim, uint32_t batch_size);
+int32_t kont_verify_fused_qkv_0ulp(int32_t dtype_int, uint32_t hidden_dim,
+                                   uint32_t kv_dim, uint32_t batch_size);
+int32_t kont_verify_q4_lm_head_vec4_0ulp(uint32_t vocab_size, uint32_t hidden_dim,
+                                         uint32_t batch_size);
 
 #ifdef __cplusplus
 }

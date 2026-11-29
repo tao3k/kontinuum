@@ -18,8 +18,13 @@ plane, zero Rust sidecar). All local modules are mounted declaratively through
 
 Instead of treating branching search, semantic validation retry, and tool-call
 suspension as stateless HTTP resubmission loops around a black-box engine,
-Kontinuum co-manages execution state (delimited continuations) and paged
-Copy-on-Write (COW) KV cache blocks inside one runtime:
+Kontinuum co-manages execution state (delimited continuations $k$) and paged
+Copy-on-Write (COW) KV cache blocks inside one runtime around a single
+testable architectural thesis:
+
+#+begin_quote
+*Reuse shared execution state via continuations ($k$) and state lineage, and reduce serial model invocations via task structure.*
+#+end_quote
 
 - *Branching & Recoverable Execution (SRFI-226 Delimited Continuations)*:
   Captures composable inference checkpoints (=reset=/=shift=, multi-prompt tags,
@@ -96,14 +101,15 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   cross-session Global Spine COW sharing), with automatic GGUF embedded
   tokenizer detection.
 - *Model-Checked Execution Invariants & Mathematical Models ([[file:dev/architecture/adr-0008-mathematical-model-and-formal-guarantees.org][ADR-0008]])*:
-  7 Quint protocol models (29 adversarial negative-control mutants) and 28
+  8 Quint protocol models (35 adversarial negative-control mutants) and 34
   machine-checked Lean 4.36.0 theorems under [[file:dev/proofs/README.org][dev/proofs/]] verify COW KV
   refcount conservation, nursery cancellation reclamation, tile-task effect
   linearity, transactional SSE rollback, async GPU fencing, 4-axis engine plugin
   dispatch, C4 Graph-KV prefix/rebase invariants, hierarchical multi-stratum
-  prefix-tree sharing, Graph-Guided 0-ULP speculative COW verification, fused
-  =Gate+Up+SwiGLU= 0-ULP equivalence, and P4 true-SMP FIFO channel ordering
-  before code changes land.
+  prefix-tree sharing, multi-branch COW speculative tree verification with
+  active 152k GPU bitsets and adaptive break-even cutoffs, P3/P3b fused 0-ULP
+  kernels, P4 true-SMP FIFO channel ordering, and 2x2 factorial Amdahl
+  composition before code changes land.
 
 ** Backend & Platform Status
 
@@ -127,7 +133,7 @@ and explicit scope boundaries:
 | *Ascent-scheduled* | Schedule requests, KV tiers, and tile waves by dependency, ETA, and fairness policy | Autellix PLAS scheduling (=10.72x= short-agent TTFT gain in synthetic trace), Continuum Radix-TTL (=3.3x= HTTP Turn 2 resume), continuous-batching HTTP/SSE stress at concurrency 1/4/8/16 (*100.0%* completion across 64 reqs, =802 ms= cold boot, conc=1 TTFT p50 *336 ms*, conc=4 *921 ms*, flat *2.92 GB* RSS, =0= leaks, =0= deadlocks) | Under heavy concurrent prefill saturation (conc=16), queue wait still reflects serialized 64-token prefill chunks (~76% linear =Q4_0= SGMM compute; see [[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]). |
 | *COW KV* | Share prompt prefixes across active branches without duplicating full KV history | Real 3.09B =Q4_0= + FP16 KV (=36 KB/tok=) + Split-8 COW-Coalesced FlashGQA Experiment 1 ([[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]): =0.38--0.55 MB= marginal KV per branch across 512/2K/4K (vs =144.5 MB/branch= eager), 4K/64 branches in *180 MB* (eager OOM at 27 branches in 4 GB), 4K COW decodes *2.33x--2.62x faster* than eager at 8--16 branches (*+18.1 ms/branch* at 4K/8 vs *+411.1 ms/branch* eager), mid-block COW -97.0% copy, zero leaks | Zero physical copy at fork time for shared prefix blocks; block-boundary writes allocate new private blocks; mid-block writes (=refcount > 1=) copy only the single shared tail slab via =kont_seq_ensure_writable_block=. |
 | *0-ULP* | Reproducible logits independent of batch composition under fixed configuration | Verified =memcmp == 0= (=kont_engine_batch_logits_fnv64=) across 5-tile FP16 & =Q4_0= SGMM (=8x32/8x64/16x64/32x64/64x64=), 2-Barrier In-Register Split-8 COW FlashGQA (=D=64= & =D=128=), Fused Residual+RMSNorm, 189 GB/s =vec4= LM-Head, 64-row padded prefill, chunked causal prefill vs =B=1=, mixed-batch row reordering, and mid-block COW fork/rollback on 36L =Qwen2.5-3B Q4_0= and 24L =Qwen2.5-0.5B FP16= | Holds by default under =deterministic_gemm = 1= across all =B=1..2048= for both =FP16= and =Q4_0=. Does *not* hold if opting into the non-deterministic MPS fast path (=deterministic_gemm = 0=). |
-| *Quint (Model-Checked)* | Catch KV refcount, cancellation, transactional SSE, GPU-fence, plugin-dispatch, C4 Graph-KV, speculative COW, and SMP pipeline bugs before execution | =quint 0.33.0= bounded simulations (=max-steps=15..25=, =max-samples=500..2000=, 0 violations) across 7 specs + 29 adversarial negative-control mutants + 28 machine-checked Lean 4.36.0 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]], [[file:dev/architecture/adr-0008-mathematical-model-and-formal-guarantees.org][ADR-0008]]) | Bounded randomized simulation (=quint run=), *not* exhaustive TLC or Apalache symbolic proofs (=apalache-mc= not installed). Model assumes atomic block-level transitions; see [[file:dev/proofs/README.org][dev/proofs/README.org]] for exact parameter bounds and code mapping. |
+| *Quint (Model-Checked)* | Catch KV refcount, cancellation, transactional SSE, GPU-fence, plugin-dispatch, C4 Graph-KV, speculative COW tree, and SMP pipeline bugs before execution | =quint 0.33.0= bounded simulations (=max-steps=15..25=, =max-samples=500..2000=, 0 violations) across 8 specs + 35 adversarial negative-control mutants + 34 machine-checked Lean 4.36.0 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]], [[file:dev/architecture/adr-0008-mathematical-model-and-formal-guarantees.org][ADR-0008]]) | Bounded randomized simulation (=quint run=), *not* exhaustive TLC or Apalache symbolic proofs (=apalache-mc= not installed). Model assumes atomic block-level transitions; see [[file:dev/proofs/README.org][dev/proofs/README.org]] for exact parameter bounds and code mapping. |
 
 * Measured Results (Apple M2 Pro)
 
@@ -146,8 +152,9 @@ local HuggingFace weights (=Qwen/Qwen2.5-0.5B-Instruct= and
 | *Hardware-Adaptive True-SMP Microbenchmarks* | Live hardware topology probe (P/E cores, RAM, L2, cacheline) on unified N:M native Gambit threads (=:std/sync/nursery=, lock-free Vyukov =:std/sync/channel=, zero-hop =DirectReplyPeer= =actor-call=): COW tasks =6.384 M/s= (=p8=, 0 ms GC, 100k tasks =1.395 M/s=); SRFI-226 multi-shot COW forks =1.777 M/s= (=p8=, =4.07x= vs 64 KB eager KV copy, =10.00x= vs Gambit thread fork/join); sharded Actor storm =4.141 M msg/s= (0 lost); RAM-bounded 16k live suspended threads =432.9 k/s= (=0= lost wakeups) | =just bench-smp-adaptive 8= |
 | *Agent-Core C4 Graph-Native KV (=POST /v1/graph/execute=)* | =Qwen2.5-3B Q4_0= Metal strong-baseline & multi-agent eval: 8 Sub-Agents Global Spine COW sharing *7.03x* faster Turn-1 TTFT (*376.9 ms* vs *2650.6 ms*, 1,042 Spine tok/agent reused); beats strong hand-tuned Prefix Cache (=sort_keys=True= + pinned prefix) by *-40.7%* prefill compute & *1.38x* wall (*5691.3 ms* vs *7857.0 ms*); 6/6 (100%) live 3B semantic accuracy under Lossless Epoch Rebase (*-26.0%* tok, =compact-canonical= *393 tok* best of 3 formats); =live_cow_slabs=0= | =benchmarks/eval_c4_graph_kv_v2_strong_eval.py= |
 | *Zero-Copy GGUF v2/v3, Qwen3 QK-Norm & Multi-Quant 0-ULP* | CPU & Metal 0-ULP (=B=1==B=8=) across all 8 dtypes (=f32/f16/q4_0/bf16/fp8_e4m3/q8_0/q4_k_m/q6_k=); zero-copy =mmap= GGUF roundtrip & Qwen3 per-head QK-RMSNorm CPU==Metal exact parity; live =Qwen2.5-0.5B-Instruct= Metal serving verified on =bf16= (*146.9 ms*), =q8_0= (*165.2 ms*), =fp8_e4m3= (*184.3 ms*), =q4_k_m= (*169.7 ms*), exact output, =live_cow_slabs=0= | =just test=, =just serve= |
-| *Step C / ADR-0008 Differentiation Suite (Hierarchical C4 Swarm, 0-ULP COW Speculator, P3 Fused SwiGLU & P4 SMP)* | 12-Sub-Agent x 3-Repo Hierarchical 3-Stratum COW Sharing: *-83.5%* swarm prefill compute (=3,132/19,016= tok), *3.18x* cross-repo (Stratum 0..1) & *8.95x* same-repo (Stratum 0..2) Turn-1 TTFT on =3B Q4_0= (*609.1 ms* vs *5,453.7 ms*; *6.37x* on =0.5B FP16=), =5.71x= KV memory compression; Zero-Draft-Model Graph-Guided 0-ULP COW Speculator (=K=6=): *4.26x* lossless speedup on =3B Q4_0= (*104.9 tok/s* vs *24.6 tok/s*, *4.92 tok/pass*, =0ULP_EXACT=True=) and *4.58x* on =0.5B FP16= (*330.3 tok/s* vs *72.1 tok/s*, *5.82 tok/pass*, =0ULP_EXACT=True=); P3 Fused =Gate+Up+SwiGLU= =memcmp==0= (=B=1..32=); P4 Vyukov =:std/sync/channel= SSE 4/4 exact, =live_cow_slabs=0= | =benchmarks/eval_step_c_differentiation.py= |
-| *Native Substrate & Modularity* | C11 SPSC ring =6.15 ns/op= (=162.49 M ops/s=); zero =1,000+= line source files; =27/27 MODULE-OK= test suites; 100% REUSE 3.3 compliant | =just test=, =just bench-smp-metal 8= |
+| *Step C Isolated Ceiling Checks (Hierarchical C4 Swarm & Zero-Draft Speculator)* | Isolated high-hit ceilings (=decoding_mode=greedy=): 12-Sub-Agent x 3-Repo Hierarchical 3-Stratum COW Sharing *-83.5%* prefill compute (=3,132/19,016= tok), *3.18x* cross-repo (Stratum 0..1) & *8.95x* same-repo (Stratum 0..2) Turn-1 TTFT on =3B Q4_0= (*609.1 ms* vs *5,453.7 ms*; *6.37x* on =0.5B FP16=), =5.71x= KV compression; high-overlap structured speculation (=w=6=): *4.26x* on =3B Q4_0= (*4.92 tok/pass*) & *4.58x* on =0.5B FP16= (*5.82 tok/pass*, =output_exact=True=); P3 Fused =Gate+Up+SwiGLU= =memcmp==0= (=B=1..32=), =live_cow_slabs=0= | =benchmarks/eval_step_c_differentiation.py= |
+| *Step D / ADR-0008 Scientific Evaluation (5-Tier Similarity, 2x2 Combined Ablation, Hardware GPU Timeline & Standalone GGUF)* | All checks report =decoding_mode=greedy=, separate =output_exact= AND full 151,936-vocab raw FP32 =logits_bitwise_exact= (FNV-64 chain), and =live_cow_slabs_after=0=: *(1) 5-Tier Similarity (=w=4=)*: T1 *2.72x* (0.5B, $\bar{\tau}=3.79$) / *1.63x* (3B, $\bar{\tau}=1.89$), T2 *2.10x* / *1.35x*, T3 *1.55x* / *1.14x*, T4 interleaved *1.65x* / *1.43x*, T5 zero-overlap $N=5$ A/B within 1σ variance (=+8.25%= 0.5B / =-5.00%= 3B, propose check =14.4--19.6 us=); Multi-Branch COW Tree (=M=3, w=3=) + active 152k GPU Bitset *1.98x* (0.5B) / *1.61x* (3B), 100% =output_exact= & =logits_bitwise_exact=; *(2) 2x2 Combined Ablation (24-req 12-Agent x 3-Repo x 2-Turn workflow)*: =0.5B FP16= C0 *45.21 s* -> C1 *27.39 s* (*1.65x*) / C2 *34.45 s* (*1.31x*) -> *C3 Combined 18.42 s (2.45x, p95 -48.3%, 24/24 output+logits exact)*; =3B Q4_0= C0 *152.62 s* -> C1 *78.00 s* (*1.96x*, Cold *7,004* / Partial *4,413* / High *3,082* / Turn-2 *2,869 ms*) / C2 *128.55 s* (*1.19x*) -> *C3 Combined 58.56 s (2.61x, Cold 5,746 / Partial 3,391 / High 2,243 / Turn-2 2,153 ms, p95 -51.3%, +1 COW slab vs C1, 24/24 output+logits exact)* — super-multiplicative Amdahl synergy on both models; *(3) Hardware Metal GPU Timeline (4-stream concurrent SSE =w=0/2/4/6=)*: *76.85%* (0.5B) & *76.70%* (3B) hardware GPU utilization (=gpu_active=1.49s / 6.52s=, =idle_gap=0.45s / 1.98s=, =cpu_sched=0.05--13.55 ms=, =sse_flush=4.5--20.6 ms=, 4/4 =output_exact= + =logits_bitwise_exact=); *(4) Standalone Zero-Copy =mmap= =qwen25-0.5b-q8_0.gguf= (500.8 MiB)*: QA='Paris', =w=4= $\bar{\tau}=3.43$, =output_exact= + =logits_bitwise_exact=, =0.98x= wall (confirming Lean Thm 33: scalar =Q8_0= kernel lacks =simdgroup_matrix= batching) | =benchmarks/eval_step_d_scientific.py= |
+| *Native Substrate & Modularity* | C11 SPSC ring =6.15 ns/op= (=162.49 M ops/s=); P3b register-tiled =vec4_b4= LM-Head + =1sg_8x8= Fused QKV =memcmp==0=; zero =1,000+= line source files; =28/28 MODULE-OK= test suites; 100% REUSE 3.3 compliant | =just test=, =just bench-smp-metal 8= |
 
 * Architecture & Module Layout
 
@@ -197,16 +204,16 @@ via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 | =Compiler= | [[file:compiler/graph-ir/interface.ss][compiler/]] | =graph-ir=, =extension-registry=, =contract-decoder=, =ascent-scheduler=, =c4-graph-kv= | Semantic Compute Graph IR with POO incremental repair, =CompilerExtensionManifest= + Ascent admissibility gate, 4-domain =gerbil-parser= LR + POO semantic rollback, retained =gerbil-ascent= KV/ETA + selective fact-invalidation planner, and ADR-0007/0008 Agent-Core C4-linearized Graph-Native KV compiler (=:gerbil/runtime/c3= =c4-linearize*= + embedded =:gerbil-ascent= Datalog + hierarchical stratum prefixes + analytical $T^*$ Epoch Rebase, zero =Any= types). |
 | =Kernel= | [[file:kernel/tile-pipeline/interface.ss][kernel/]] | =tile-pipeline=, =tile-schedule=, =ring-buffer=, =substrate= | Scheme =def-tile-pipeline= DSL with POO target extensibility (ADR-0003), Ascent linear-effect & wave verifier, lock-free off-heap command ring, and modular C11 / Accelerate / Metal / CUDA substrate (=csrc/= with zero-copy GGUF v2/v3, embedded GGUF BPE, 8-dtype 0-ULP kernels, P3 Fused =Gate+Up+SwiGLU=, and Graph-Guided 0-ULP COW Speculator). |
 | =Scenarios= | [[file:scenarios/mvp-phase0/interface.ss][scenarios/]] | =mvp-phase0= | Executable RFC 0001 4-part verification scenario. |
-| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety=, =transactional-plan-rollback=, =async-metal-pipeline=, =engine-plugin-dispatch=, =c4-graph-kv-cache=, =smp-speculative-cow-pipeline= | Co-located Quint protocol models (7 specs + 29 adversarial mutants covering COW KV, tile linearity, P0 transactional SSE, P1 async GPU fence, ADR-0006 4-axis engine plugin dispatch, ADR-0007 C4 Graph-KV, and ADR-0008 hierarchical prefix-tree + COW speculator + P4 SMP pipeline) and 28 machine-checked Lean 4.36.0 theorems. |
+| =Proofs.Quint= | [[file:dev/proofs/README.org][dev/proofs/]] | =continuation-kv-lifecycle=, =tile-task-effect-safety=, =transactional-plan-rollback=, =async-metal-pipeline=, =engine-plugin-dispatch=, =c4-graph-kv-cache=, =smp-speculative-cow-pipeline=, =cow-speculative-tree-verifier= | Co-located Quint protocol models (8 specs + 35 adversarial mutants covering COW KV, tile linearity, P0 transactional SSE, P1 async GPU fence, ADR-0006 4-axis engine plugin dispatch, ADR-0007 C4 Graph-KV, and ADR-0008 hierarchical prefix-tree + multi-branch COW speculative tree verifier with 152k bitset + P4 SMP pipeline) and 34 machine-checked Lean 4.36.0 theorems. |
 
 * Quick Start & Reproducibility
 
 #+begin_src sh
-# Core build, Yuanxu layout ownership gate, 27-module test suite & formal verification
+# Core build, Yuanxu layout ownership gate, 28-module test suite & formal verification
 just build                   # Parallel `gerbil build` + modular C11/Accelerate/Metal substrate
-just test                    # 27-owner Yuanxu layout gate + 28 MODULE-OK suites
+just test                    # 28-owner Yuanxu layout gate + 28 MODULE-OK suites
 just verify-phase0           # Run RFC 0001 4-part verification scenario
-just verify-formal           # Quint typecheck + 29 adversarial mutant tests + bounded sims + Lean 4.36.0 (28 theorems)
+just verify-formal           # Quint typecheck + 35 adversarial mutant tests + bounded sims + Lean 4.36.0 (34 theorems)
 
 # Real HuggingFace Qwen2.5 Metal GPU benchmarks (8 P-cores or 12 cores)
 just bench-smp-qwen25 8      # Real Qwen2.5-0.5B-Instruct FP16 Metal GPU vs live mlx-lm

@@ -21,10 +21,11 @@ under [[file:../../init.ss][init.ss]].
   traces; it is *not* exhaustive TLC state-space enumeration and *not* an
   unbounded symbolic Apalache proof (=apalache-mc= is not installed on the
   current host; even standard Apalache checks are bounded in step depth).
-- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 28 unbounded algebraic,
+- *Lean 4 scope*: [[file:lean/ContinuationKV.lean][ContinuationKV.lean]] proves 34 unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
-  C4 graph-native KV, hierarchical prefix-tree, speculative COW, and SMP
-  pipeline theorems
+  C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
+  tree, adaptive break-even cutoff, 2×2 Amdahl composition, and SMP pipeline
+  theorems
   (=fork_then_release_conserves_refcount=,
   =forkN_then_releaseN_conserves_refcount=, =rollback_preserves_sse_prefix=,
   =rollback_preserves_external_writes=, =commit_preserves_all_valid=,
@@ -42,8 +43,14 @@ under [[file:../../init.ss][init.ss]].
   =hierarchical_c4_prefix_cow_conservation=,
   =c4_diamond_order_invariance_prefix_bound=,
   =speculative_cow_tree_accept_reject_conservation=,
-  =fused_qkv_swiglu_0ulp_equivalence=, and
-  =smp_zero_bubble_pipeline_order_conservation=), bridging directly to
+  =fused_qkv_swiglu_0ulp_equivalence=,
+  =smp_zero_bubble_pipeline_order_conservation=,
+  =cow_tree_spec_verify_equals_serial_oracle=,
+  =cow_tree_multibranch_slab_conservation=,
+  =q4_vec4_lm_head_batch_invariance=,
+  =fused_qkv_0ulp_equivalence=,
+  =adaptive_spec_breakeven_cutoff=, and
+  =factorial_2x2_amdahl_composition=), bridging directly to
   =tao3k/lean-poo='s mechanized C4 linearization (=MergeInvariant=,
   =ComputeInvariant=, =OrderRelation=) and =CertifiedInvalidation= proofs; it
   is *not* a mechanized refinement proof of the C11 slab arena or Metal GPU
@@ -250,6 +257,33 @@ under [[file:../../init.ss][init.ss]].
   - *Mutant 5* (=buggySmpEmitOutOfOrder=): caught by =invSmpFifoTokenOrder=.
   - *Mutant 6* (=buggyCancelForgetsChanAndSlab=): caught by =invInactiveSessionDrained= & =invHierPrefixRefcountConservation=.
 
+** 8. Multi-Branch COW Speculative Tree + 152k Bitset Co-Verifier Protocol (Step D / ADR-0008)
+- Clean spec: [[file:quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt][cow_speculative_tree_verifier.qnt]]
+- Adversarial fault-injection suite: [[file:quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier_adversarial.qnt][cow_speculative_tree_verifier_adversarial.qnt]]
+- Parameter bounds: =BRANCHES = {1, 2, 3}=, =SLABS = {1..6}= (=1= Base Prefix
+  Slab, =2..6= Per-Branch Private Tail Slabs); =max-steps = 25=,
+  =max-samples = 2000= (0 violations).
+- Checked safety invariants (=invAll=):
+  1. =invExactTreeSlabConservation=: every slab refcount equals the exact sum
+     of active base and staged branch owners.
+  2. =invNoTreeSlabUaf=: every referenced base or branch slab maintains
+     =slabRefcount[s] > 0=.
+  3. =invUniqueOracleWinner=: at most one distinct-lead candidate branch matches
+     the deterministic greedy 0-ULP oracle.
+  4. =invBranchPrivateTailIsolated=: distinct concurrent draft branches never
+     alias writable private tail slabs (zero cross-branch KV contamination).
+  5. =invCommittedMaskAndOracleSafe=: committed winning branches strictly satisfy
+     both the active 152k GPU bitset mask and the serial masked oracle.
+  6. =invZeroLeakOnTreeClose=: closing the tree session drains every slab
+     refcount to exact =0=.
+- Adversarial negative-control mutants (=quint test=, 7/7 passing):
+  - *Mutant 1* (=buggyCommitWinnerLeaksSibling=): caught by =invExactTreeSlabConservation=.
+  - *Mutant 2* (=buggyCommitMaskedViolation=): caught by =invCommittedMaskAndOracleSafe=.
+  - *Mutant 3* (=buggyAliasWritableTail=): caught by =invBranchPrivateTailIsolated=.
+  - *Mutant 4* (=buggyPruneZerosBaseSlab=): caught by =invNoTreeSlabUaf=.
+  - *Mutant 5* (=buggyDualOracleWinners=): caught by =invUniqueOracleWinner=.
+  - *Mutant 6* (=buggyCloseTreeLeaksBranch=): caught by =invZeroLeakOnTreeClose=.
+
 * Model-to-Implementation Correspondence
 
 | Quint Model Action / State | Implementation Symbol & File | Known Modeling Gap |
@@ -269,4 +303,5 @@ under [[file:../../init.ss][init.ss]].
 | Lean Thm 11--14 (=in_register_softmax_tree_equivalence=, =fused_residual_rmsnorm_equivalence=, =single_wave_padded_batch_invariance=, =vec4_ksplit_lm_head_batch_invariance=) | =kont_flash_sg_attend_slab_reg= ([[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h][kontinuum_shaders_flash_gqa.h]]), =kont_msl_residual_add_rmsnorm_0ulp= ([[file:../../csrc/metal/kontinuum_shaders_attn.h][kontinuum_shaders_attn.h]]), =buf_batch_cap= 64-row padding ([[file:../../csrc/metal/kontinuum_metal_exec.m][kontinuum_metal_exec.m]]), & =kont_msl_lm_head_f16_vec4_0ulp= ([[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h][kontinuum_shaders_f16_gemm.h]]) | Verified =max_ulp=0= / =memcmp==0= on Apple8 M2 Pro across =1row= vs =cow8=, fused vs split Residual+RMSNorm, padded =B=2047->2048=, and 151,936-logit =B=1..2048= (=0x353e3c73810a3fb6= on 0.5B FP16; =0x383f760edaadd729= on 3B Q4_0). |
 | Quint #5 (=engine_plugin_dispatch=) & Lean Thm 15--18 (=kernel_registry_0ulp_soundness=, =plan_hot_swap_conserves_pin=, =quant_dequant_fp16_mma_batch_invariance=, =speculative_cow_verify_equivalence=) | [[file:../architecture/adr-0006-pluggable-full-engine-architecture.org][ADR-0006]] Engine ABI ([[file:../../csrc/include/kont_abi.h][kont_abi.h]], [[file:../../csrc/core/registry.c][registry.c]], [[file:../../csrc/formats/gguf.c][gguf.c]], [[file:../../csrc/backends/metal/metal_quant_dispatch.m][metal_quant_dispatch.m]], [[file:../../models/spec/objects.ss][models/spec/objects.ss]]) | Step A & Step B live verified on CPU & Metal across 8 dtypes (=f32/f16/q4_0/bf16/fp8_e4m3/q8_0/q4_k_m/q6_k=), zero-copy GGUF v2/v3, and Qwen3 QK-RMSNorm; Step C speculative COW tree lands next. |
 | Quint #6 (=c4_graph_kv_cache=) & Lean Thm 19--23 (=c4_reversed_suffix_is_exact_prefix=, =monotonic_append_preserves_prefix_hit=, =epoch_rebase_conserves_slabs_and_drops_dead=, =selective_dep_rollback_no_stale_poison=, =global_spine_cow_share_conserves_slabs=) | [[file:../../compiler/c4-graph-kv/objects.ss][compiler/c4-graph-kv/objects.ss]], [[file:../../compiler/c4-graph-kv/relations.ss][relations.ss]] (Gerbil-Ascent Datalog), [[file:../../bin/lib/serve-types.ss][serve-types.ss]], [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]] (=POST /v1/graph/execute=) | Live verified on =Qwen2.5-3B Q4_0= Metal GPU: =7.03x= cross-session Global Spine Turn-1 TTFT across 8 Sub-Agents, =-40.7%= prefill / =1.38x= vs strong hand-tuned prefix cache baseline, =6/6= lossless Epoch Rebase accuracy, =live_cow_slabs=0=. |
-| Quint #7 (=smp_speculative_cow_pipeline=) & Lean Thm 24--28 (=hierarchical_c4_prefix_cow_conservation=, =c4_diamond_order_invariance_prefix_bound=, =speculative_cow_tree_accept_reject_conservation=, =fused_qkv_swiglu_0ulp_equivalence=, =smp_zero_bubble_pipeline_order_conservation=) | [[file:../architecture/adr-0008-mathematical-model-and-formal-guarantees.org][ADR-0008]], [[file:../../csrc/backends/metal/shaders_fused_p3.h][shaders_fused_p3.h]], [[file:../../csrc/core/speculative.c][speculative.c]], [[file:../../bin/lib/spec-pipeline.ss][spec-pipeline.ss]] (=:std/sync/channel=), [[file:../../compiler/c4-graph-kv/objects.ss][compiler/c4-graph-kv/objects.ss]] | Fused =Gate+Up+SwiGLU= (=FP16= & =Q4_0=, =B=1..32=) verified =memcmp==0= vs unfused; Graph-Guided COW speculative verify & P4 SMP pipeline live verified on M2 Pro Metal with exact 0-ULP parity and zero slab leaks. |
+| Quint #7 (=smp_speculative_cow_pipeline=) & Lean Thm 24--28 (=hierarchical_c4_prefix_cow_conservation=, =c4_diamond_order_invariance_prefix_bound=, =speculative_cow_tree_accept_reject_conservation=, =fused_qkv_swiglu_0ulp_equivalence=, =smp_zero_bubble_pipeline_order_conservation=) | [[file:../architecture/adr-0008-mathematical-model-and-formal-guarantees.org][ADR-0008]], [[file:../../csrc/backends/metal/shaders_fused_p3.h][shaders_fused_p3.h]], [[file:../../csrc/core/speculative.c][speculative.c]], [[file:../../bin/lib/spec-pipeline.ss][spec-pipeline.ss]] (=:std/sync/channel=), [[file:../../compiler/c4-graph-kv/objects.ss][compiler/c4-graph-kv/objects.ss]] | Fused =Gate+Up+SwiGLU= (=FP16= & =Q4_0=, =B=1..32=) verified =memcmp==0= vs unfused; Graph-Guided COW speculative verify & P4 SMP pipeline live verified on M2 Pro Metal with =output_exact= + =logits_bitwise_exact= and zero slab leaks. |
+| Quint #8 (=cow_speculative_tree_verifier=) & Lean Thm 29--34 (=cow_tree_spec_verify_equals_serial_oracle=, =cow_tree_multibranch_slab_conservation=, =q4_vec4_lm_head_batch_invariance=, =fused_qkv_0ulp_equivalence=, =adaptive_spec_breakeven_cutoff=, =factorial_2x2_amdahl_composition=) | [[file:../../csrc/backends/metal/shaders_p3b_decode.h][shaders_p3b_decode.h]], [[file:../../csrc/core/speculative.c][speculative.c]] (=kont_engine_spec_tree_verify_step=), [[file:../../bin/lib/spec-pipeline.ss][spec-pipeline.ss]], [[file:../../benchmarks/eval_step_d_scientific.py][eval_step_d_scientific.py]] | Multi-branch COW tree ($M=3, w=3$) + active 152k GPU bitset + per-token raw FP32 logit FNV-64 chain parity verified across CPU & Metal (=F32/F16/Q4_0/Q8_0=), adaptive break-even cutoff (Thm 33), and 2×2 factorial combined ablation (Thm 34). |

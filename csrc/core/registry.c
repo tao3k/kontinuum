@@ -698,6 +698,28 @@ int32_t kont_verify_fused_swiglu_0ulp(int32_t dtype_int, uint32_t hidden_dim,
 #endif
 }
 
+int32_t kont_verify_fused_qkv_0ulp(int32_t dtype_int, uint32_t hidden_dim,
+                                   uint32_t kv_dim, uint32_t batch_size) {
+    registry_ensure_init();
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+    return kont_metal_verify_fused_qkv_0ulp((kont_dtype_t)dtype_int, hidden_dim, kv_dim, batch_size);
+#else
+    (void)dtype_int; (void)hidden_dim; (void)kv_dim; (void)batch_size;
+    return 1;
+#endif
+}
+
+int32_t kont_verify_q4_lm_head_vec4_0ulp(uint32_t vocab_size, uint32_t hidden_dim,
+                                         uint32_t batch_size) {
+    registry_ensure_init();
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+    return kont_metal_verify_q4_lm_head_vec4_0ulp(vocab_size, hidden_dim, batch_size);
+#else
+    (void)vocab_size; (void)hidden_dim; (void)batch_size;
+    return 1;
+#endif
+}
+
 int32_t kont_engine_backend_id(const kont_engine_t *eng) {
     return (eng && eng->ops) ? (int32_t)eng->ops->backend_id : (int32_t)KONT_BACKEND_AUTO;
 }
@@ -809,4 +831,46 @@ uint64_t kont_engine_batch_logits_fnv64(const kont_engine_t *eng, uint32_t batch
 int32_t kont_engine_batch_logits_equal(const kont_engine_t *eng, uint32_t idx_a, uint32_t idx_b) {
     if (!eng || !eng->ops || !eng->ops->batch_logits_equal) return 0;
     return eng->ops->batch_logits_equal(eng->backend_ctx, idx_a, idx_b);
+}
+
+int32_t kont_engine_gpu_timeline_stats(const kont_engine_t *eng, kont_gpu_timeline_stats_t *out) {
+    if (!out) return 0;
+    memset(out, 0, sizeof(*out));
+    if (!eng || !eng->ops || !eng->ops->gpu_timeline_stats) return 0;
+    return eng->ops->gpu_timeline_stats(eng->backend_ctx, out);
+}
+
+void kont_engine_gpu_timeline_reset(kont_engine_t *eng) {
+    if (!eng || !eng->ops || !eng->ops->gpu_timeline_reset) return;
+    eng->ops->gpu_timeline_reset(eng->backend_ctx);
+}
+
+uint64_t kont_engine_gpu_cmd_count(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.cmd_count : 0ULL;
+}
+
+double kont_engine_gpu_active_ms_total(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.gpu_active_ms_total : 0.0;
+}
+
+double kont_engine_gpu_gap_ms_total(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.gpu_gap_ms_total : 0.0;
+}
+
+double kont_engine_gpu_host_wait_ms_total(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.host_wait_ms_total : 0.0;
+}
+
+double kont_engine_gpu_last_active_ms(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.last_gpu_active_ms : 0.0;
+}
+
+double kont_engine_gpu_last_gap_ms(const kont_engine_t *eng) {
+    kont_gpu_timeline_stats_t st;
+    return kont_engine_gpu_timeline_stats(eng, &st) ? st.last_gpu_gap_ms : 0.0;
 }

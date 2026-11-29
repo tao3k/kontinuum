@@ -300,8 +300,8 @@
     (test-case "ADR-0006 Step C & ADR-0008: P3 Fused Gate+Up+SwiGLU 0-ULP equivalence & Speculative COW verify parity"
       ;; Lean Theorem 27: Fused Gate+Up+SwiGLU == Unfused Gate+Up+SwiGLU (`memcmp == 0`)
       (when (= (c-kont-backend-available "metal") 1)
-        (check (c-kont-registry-lookup-name 1 7 1 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_f16_0ulp")
-        (check (c-kont-registry-lookup-name 1 7 2 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_q4_0ulp")
+        (check (c-kont-registry-lookup-name 1 6 1 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_f16_0ulp")
+        (check (c-kont-registry-lookup-name 1 6 2 0 1 1 1) => "kont_msl_fused_gate_up_swiglu_q4_0ulp")
         (for-each
           (lambda (b)
             (check (c-kont-verify-fused-swiglu-0ulp 1 128 256 b) => 1)
@@ -312,4 +312,23 @@
       (when (= (c-kont-backend-available "metal") 1)
         (check (c-kont-verify-speculative-cow-parity "metal" 0) => 1)
         (check (c-kont-verify-speculative-cow-parity "metal" 1) => 1)
-        (check (c-kont-verify-speculative-cow-parity "metal" 2) => 1)))))
+        (check (c-kont-verify-speculative-cow-parity "metal" 2) => 1)))
+
+    (test-case "Step D / ADR-0008: P3b Fused QKV & Q4 vec4 LM-Head 0-ULP + Multi-Branch COW Tree & Active Bitset Parity"
+      (when (= (c-kont-backend-available "metal") 1)
+        ;; Lean Theorem 31: Multi-row Q4_0 vec4 LM-Head bit-exact across B=1..16
+        (check (c-kont-registry-lookup-name 1 7 2 0 1 1 1) => "kont_msl_lm_head_q4_vec4_0ulp")
+        (check (c-kont-verify-q4-lm-head-vec4-0ulp 2048 128 5) => 1)
+        (check (c-kont-verify-q4-lm-head-vec4-0ulp 2048 128 16) => 1)
+        ;; Lean Theorem 32: Single-pass Fused QKV bit-exact with unfused Wq/Wk/Wv
+        (check (c-kont-verify-fused-qkv-0ulp 1 128 64 1) => 1)
+        (check (c-kont-verify-fused-qkv-0ulp 1 128 64 5) => 1)
+        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 1) => 1)
+        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 2) => 1))
+      ;; Quint Spec #8 & Lean Theorems 29-30: Multi-branch M=3 COW Speculative Tree + Active Bitset
+      ;; matches serial masked B=1 decoding token-for-token AND raw FP32 logits FNV64 hash-for-hash with 0 leaks!
+      (check (c-kont-verify-speculative-tree-cow-parity "cpu" 0) => 1)
+      (when (= (c-kont-backend-available "metal") 1)
+        (check (c-kont-verify-speculative-tree-cow-parity "metal" 0) => 1)
+        (check (c-kont-verify-speculative-tree-cow-parity "metal" 1) => 1)
+        (check (c-kont-verify-speculative-tree-cow-parity "metal" 2) => 1)))))

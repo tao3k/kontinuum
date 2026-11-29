@@ -559,8 +559,31 @@ static int push_gguf_mat(gguf_write_entry_t *arr, size_t *idx, const char *name,
     return 1;
 }
 
+static int push_gguf_mat_or_wt(gguf_write_entry_t *arr, size_t *idx, const char *name,
+                               const float *src, const kont_weight_tensor_t *wt,
+                               uint32_t rows, uint32_t cols, kont_dtype_t dt) {
+    if (wt && wt->data && wt->byte_len > 0u) {
+        uint32_t gt = 0u;
+        if (!kont_dtype_to_ggml_type(wt->dtype, &gt)) return 0;
+        gguf_write_entry_t *e = &arr[*idx];
+        snprintf(e->name, sizeof(e->name), "%s", name);
+        e->n_dims = 2u; e->dims[0] = cols; e->dims[1] = rows;
+        e->ggml_type = gt;
+        e->nbytes = wt->byte_len;
+        e->buf = (uint8_t *)malloc(wt->byte_len);
+        if (!e->buf) return 0;
+        memcpy(e->buf, wt->data, wt->byte_len);
+        (*idx)++;
+        return 1;
+    }
+    return push_gguf_mat(arr, idx, name, src, rows, cols, dt);
+}
+
 int32_t kont_model_save_gguf(const kont_model_t *m, const char *path, int32_t target_dtype) {
-    if (!m || !path || !m->tok_embed || !m->lm_head || !m->rms_final) return 0;
+    if (!m || !path || !m->rms_final) return 0;
+    int has_f32 = (m->tok_embed != NULL && m->lm_head != NULL);
+    int has_wt  = (m->wt_tok_embed.data != NULL);
+    if (!has_f32 && !has_wt) return 0;
     kont_dtype_t dt = (kont_dtype_t)target_dtype;
     if ((uint32_t)dt >= (uint32_t)KONT_DTYPE_COUNT || dt == KONT_DTYPE_Q4_0) return 0;
 
@@ -569,22 +592,25 @@ int32_t kont_model_save_gguf(const kont_model_t *m, const char *path, int32_t ta
     if (!entries) return 0;
     size_t ne = 0u;
     int ok = 1;
-    ok = ok && push_gguf_mat(entries, &ne, "token_embd.weight", m->tok_embed, m->vocab_size, m->hidden_dim, dt);
+    ok = ok && push_gguf_mat_or_wt(entries, &ne, "token_embd.weight", m->tok_embed, &m->wt_tok_embed, m->vocab_size, m->hidden_dim, dt);
     ok = ok && push_gguf_vec(entries, &ne, "output_norm.weight", m->rms_final, m->hidden_dim);
-    ok = ok && push_gguf_mat(entries, &ne, "output.weight", m->lm_head, m->vocab_size, m->hidden_dim, dt);
+    if (!m->tie_word_embeddings || (has_f32 && m->lm_head != m->tok_embed) ||
+        (has_wt && m->wt_lm_head.data && m->wt_lm_head.data != m->wt_tok_embed.data)) {
+        ok = ok && push_gguf_mat_or_wt(entries, &ne, "output.weight", m->lm_head, &m->wt_lm_head, m->vocab_size, m->hidden_dim, dt);
+    }
 
     char nm[128];
     for (uint32_t l = 0; ok && l < m->n_layers; ++l) {
         const kont_layer_weights_t *lw = &m->layers[l];
         snprintf(nm, sizeof(nm), "blk.%u.attn_norm.weight", l);   ok = ok && push_gguf_vec(entries, &ne, nm, lw->rms_att, m->hidden_dim);
         snprintf(nm, sizeof(nm), "blk.%u.ffn_norm.weight", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->rms_ffn, m->hidden_dim);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_q.weight", l);      ok = ok && push_gguf_mat(entries, &ne, nm, lw->wq,     m->hidden_dim, m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_k.weight", l);      ok = ok && push_gguf_mat(entries, &ne, nm, lw->wk,     m->kv_dim,     m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_v.weight", l);      ok = ok && push_gguf_mat(entries, &ne, nm, lw->wv,     m->kv_dim,     m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_output.weight", l); ok = ok && push_gguf_mat(entries, &ne, nm, lw->wo,     m->hidden_dim, m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.ffn_gate.weight", l);    ok = ok && push_gguf_mat(entries, &ne, nm, lw->w_gate, m->ffn_dim,    m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.ffn_up.weight", l);      ok = ok && push_gguf_mat(entries, &ne, nm, lw->w_up,   m->ffn_dim,    m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.ffn_down.weight", l);    ok = ok && push_gguf_mat(entries, &ne, nm, lw->w_down, m->hidden_dim, m->ffn_dim,    dt);
+        snprintf(nm, sizeof(nm), "blk.%u.attn_q.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wq,     &lw->wt_q,    m->hidden_dim, m->hidden_dim, dt);
+        snprintf(nm, sizeof(nm), "blk.%u.attn_k.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wk,     &lw->wt_k,    m->kv_dim,     m->hidden_dim, dt);
+        snprintf(nm, sizeof(nm), "blk.%u.attn_v.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wv,     &lw->wt_v,    m->kv_dim,     m->hidden_dim, dt);
+        snprintf(nm, sizeof(nm), "blk.%u.attn_output.weight", l); ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wo,     &lw->wt_o,    m->hidden_dim, m->hidden_dim, dt);
+        snprintf(nm, sizeof(nm), "blk.%u.ffn_gate.weight", l);    ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_gate, &lw->wt_gate, m->ffn_dim,    m->hidden_dim, dt);
+        snprintf(nm, sizeof(nm), "blk.%u.ffn_up.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_up,   &lw->wt_up,   m->ffn_dim,    m->hidden_dim, dt);
+        snprintf(nm, sizeof(nm), "blk.%u.ffn_down.weight", l);    ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_down, &lw->wt_down, m->hidden_dim, m->ffn_dim,    dt);
         if (m->has_qkv_bias && lw->bq && lw->bk && lw->bv) {
             snprintf(nm, sizeof(nm), "blk.%u.attn_q.bias", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->bq, m->hidden_dim);
             snprintf(nm, sizeof(nm), "blk.%u.attn_k.bias", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->bk, m->kv_dim);

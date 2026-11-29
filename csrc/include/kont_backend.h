@@ -110,6 +110,16 @@ typedef struct kont_backend_info {
     uint32_t          native_dtype_mask;
 } kont_backend_info_t;
 
+typedef struct kont_gpu_timeline_stats {
+    uint64_t cmd_count;
+    double   gpu_active_ms_total;
+    double   gpu_gap_ms_total;
+    double   host_wait_ms_total;
+    double   last_gpu_active_ms;
+    double   last_gpu_gap_ms;
+    double   last_host_wait_ms;
+} kont_gpu_timeline_stats_t;
+
 typedef struct kont_backend_ops {
     kont_backend_id_t backend_id;
     const char       *name;
@@ -129,6 +139,8 @@ typedef struct kont_backend_ops {
     int32_t         (*verify_0ulp)(kont_op_kind_t op_kind, kont_dtype_t w_dtype,
                                    uint32_t dim, uint32_t batch_size);
     uint64_t        (*bench_bitset_152k)(uint32_t batch_size, uint32_t iters);
+    int32_t         (*gpu_timeline_stats)(const void *ctx, kont_gpu_timeline_stats_t *out);
+    void            (*gpu_timeline_reset)(void *ctx);
 } kont_backend_ops_t;
 
 /* Backend & 6-Tuple Kernel Registry API. */
@@ -176,6 +188,14 @@ int32_t             kont_engine_batch_exec(kont_engine_t *eng, kont_batch_ctx_t 
 int32_t             kont_engine_inflight_slots(kont_engine_t *eng);
 uint64_t            kont_engine_batch_logits_fnv64(const kont_engine_t *eng, uint32_t batch_idx);
 int32_t             kont_engine_batch_logits_equal(const kont_engine_t *eng, uint32_t idx_a, uint32_t idx_b);
+int32_t             kont_engine_gpu_timeline_stats(const kont_engine_t *eng, kont_gpu_timeline_stats_t *out);
+void                kont_engine_gpu_timeline_reset(kont_engine_t *eng);
+uint64_t            kont_engine_gpu_cmd_count(const kont_engine_t *eng);
+double              kont_engine_gpu_active_ms_total(const kont_engine_t *eng);
+double              kont_engine_gpu_gap_ms_total(const kont_engine_t *eng);
+double              kont_engine_gpu_host_wait_ms_total(const kont_engine_t *eng);
+double              kont_engine_gpu_last_active_ms(const kont_engine_t *eng);
+double              kont_engine_gpu_last_gap_ms(const kont_engine_t *eng);
 
 #ifdef __cplusplus
 }

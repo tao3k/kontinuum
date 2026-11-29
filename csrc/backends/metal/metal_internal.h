@@ -47,8 +47,13 @@ typedef struct {
     id<MTLComputePipelineState> pso_gemm_f16_64x64;
     id<MTLComputePipelineState> pso_gemm_f16_64x64_dirA;
     id<MTLComputePipelineState> pso_lm_head_f16_vec4;
+    id<MTLComputePipelineState> pso_lm_head_f16_vec4_b4;
+    id<MTLComputePipelineState> pso_lm_head_q4_vec4;
+    id<MTLComputePipelineState> pso_lm_head_q4_vec4_b4;
     id<MTLComputePipelineState> pso_lm_head_sparse_f16;
     id<MTLComputePipelineState> pso_lm_head_sparse_q4;
+    id<MTLComputePipelineState> pso_gemm_f16_1sg_8x16;
+    id<MTLComputePipelineState> pso_gemm_q4_1sg_8x16;
     id<MTLComputePipelineState> pso_gemm_q4_8x32;
     id<MTLComputePipelineState> pso_gemm_q4_8x64;
     id<MTLComputePipelineState> pso_gemm_q4_16x64;
@@ -65,10 +70,14 @@ typedef struct {
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_merge;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
+    id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_1sg_8x8;
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_8x32;
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_f16_16x32;
+    id<MTLComputePipelineState> pso_fused_gate_up_swiglu_q4_1sg_8x8;
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_q4_8x32;
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_q4_32x32;
+    id<MTLComputePipelineState> pso_fused_qkv_f16_1sg_8x8;
+    id<MTLComputePipelineState> pso_fused_qkv_q4_1sg_8x8;
     id<MTLComputePipelineState> pso_bitset_argmax;
     char                        dev_name[128];
     int32_t                     unified_memory;
@@ -89,6 +98,7 @@ typedef struct {
 } host_rope_params_t;
 typedef struct { uint32_t B; uint32_t V; uint32_t n_words; } host_argmax_params_t;
 typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t K; uint32_t max_cands; uint32_t _pad; } host_sparse_lm_params_t;
+typedef struct { uint64_t qs_off_q; uint64_t qs_off_kv; uint32_t B; uint32_t H; uint32_t KV; uint32_t _pad; } host_fused_qkv_params_t;
 
 #define KONT_SPARSE_LM_MAX_CANDS 2048u
 #define KONT_METAL_SLOTS 2u
@@ -187,6 +197,16 @@ typedef struct kont_metal_ctx {
     uint64_t               submitted_epoch;
     uint64_t               retired_epoch;
 
+    /* Hardware Metal GPU execution timeline accumulators (`cb.GPUStartTime`/`GPUEndTime`). */
+    uint64_t               gpu_cmd_count;
+    double                 gpu_active_ms_total;
+    double                 gpu_gap_ms_total;
+    double                 host_wait_ms_total;
+    double                 prev_gpu_end_s;
+    double                 last_gpu_active_ms;
+    double                 last_gpu_gap_ms;
+    double                 last_host_wait_ms;
+
     id<MTLBuffer>       buf_X;
     id<MTLBuffer>       buf_XB;
     id<MTLBuffer>       buf_XB2;
@@ -216,6 +236,11 @@ int                   kont_metal_encode_fused_gate_up_swiglu(kont_metal_runtime_
                                                              id<MTLBuffer> bufA, id<MTLBuffer> bufWGate,
                                                              id<MTLBuffer> bufWUp, id<MTLBuffer> bufHB,
                                                              kont_dtype_t w_dt, uint32_t B, uint32_t F, uint32_t H);
+int                   kont_metal_encode_fused_qkv(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                  id<MTLBuffer> bufA, id<MTLBuffer> bufWq, id<MTLBuffer> bufWk,
+                                                  id<MTLBuffer> bufWv, id<MTLBuffer> bufQ, id<MTLBuffer> bufK,
+                                                  id<MTLBuffer> bufV, kont_dtype_t w_dt,
+                                                  uint32_t B, uint32_t H, uint32_t KV);
 int32_t               kont_metal_verify_0ulp_ext(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size);
 
 /* Internal Metal backend plugin entry points wired by `metal_runtime.m`. */
@@ -229,6 +254,8 @@ int32_t            kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t 
 int32_t            kont_metal_plugin_inflight_slots(void *ctx);
 uint64_t           kont_metal_plugin_logits_fnv64(const void *ctx, uint32_t batch_idx);
 int32_t            kont_metal_plugin_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx_b);
+int32_t            kont_metal_plugin_gpu_timeline_stats(const void *ctx, kont_gpu_timeline_stats_t *out);
+void               kont_metal_plugin_gpu_timeline_reset(void *ctx);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */

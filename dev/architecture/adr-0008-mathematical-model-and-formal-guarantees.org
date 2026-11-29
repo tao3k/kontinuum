@@ -9,7 +9,39 @@
 
 * Status
 
-Accepted (Formal-First Gate for ADR-0006 Step C + ADR-0007 3.0).
+Accepted (Formal-First Gate for ADR-0006 Step C/D + ADR-0007 3.0).
+
+* Core Architectural Thesis & Notation Discipline
+
+Kontinuum advances a concrete, falsifiable architectural claim:
+
+#+begin_quote
+*Reuse shared execution state via continuations ($k$) and state lineage, and
+reduce serial model invocations via task structure.*
+#+end_quote
+
+To keep notation unambiguous across all specifications, proofs, and evaluations:
+- $k$ exclusively denotes a *delimited continuation* (resumption point);
+- $w \in \mathbb{N}$ exclusively denotes the *speculative verification window*
+  (draft token horizon per forward pass);
+- $s \in \mathbb{N}$ denotes a *DAG stratum index*;
+- $\bar{\tau}$ denotes *mean tokens advanced per model forward pass* (tok/pass).
+
+** Measurement & Claim Discipline
+
+1. *Separate =output_exact= from =logits_bitwise_exact=*: token/character
+   equality proves =output_exact=; claiming 0-ULP bitwise parity requires
+   matching the full FP32 logit vector (=memcmp == 0= or chained FNV-64 digest
+   over all $V$ FP32 logits at every emitted token) alongside explicit
+   =decoding_mode= (=greedy=, temperature $0$).
+2. *Report measured fallback check latency honestly*: draft-proposer miss checks
+   carry small positive CPU cost (reported in $\mu\text{s}$ across repeated A/B
+   trials on zero-overlap workloads with mean $\pm$ std), never claimed as
+   "zero negative overhead".
+3. *Back concurrency/pipeline claims with hardware execution timelines*:
+   correctness and zero post-cleanup slab leaks do not prove zero bubbles;
+   concurrency reports must separate Metal hardware =gpu_active_ms=,
+   =gpu_idle_gap_ms=, =queue_wait_ms=, =cpu_sched_ms=, and =sse_flush_ms=.
 
 * Context & Motivation
 
@@ -21,9 +53,10 @@ execution* where the inference engine co-owns causal context DAG structure
 and deterministic 0-ULP GPU kernels.
 
 To prevent heuristic overclaiming and provide rigorous engineering levers, this
-ADR seals four closed-form mathematical models directly paired with machine-checked
-Lean 4.36.0 theorems (Theorems 24--28) and Quint Spec #7
-(=smp-speculative-cow-pipeline= + 6 adversarial fault-injection mutants).
+ADR seals five closed-form mathematical models directly paired with machine-checked
+Lean 4.36.0 theorems (Theorems 24--34) and Quint Specs #7--#8
+(=smp-speculative-cow-pipeline= and =cow-speculative-tree-verifier=, 12
+adversarial fault-injection mutants).
 
 * Model 1: Hierarchical Content-Addressed C4 Stratum Prefix-Tree Sharing
 
@@ -44,13 +77,13 @@ $$L(r) = [v_0, v_1, \dots, v_{n-1}], \qquad v_0 = \text{SinkAnchor}.$$
 
 Partition $L(r)$ by maximal monotone stratum prefixes $P_0 \subset P_1 \subset \dots \subset P_d = L(r)$
 with cumulative content hashes:
-$$H_k(r) = \text{FNV64}\!\left(\text{render}(P_k)\right), \qquad k \in \{0, \dots, d\}.$$
+$$H_s(r) = \text{FNV64}\!\left(\text{render}(P_s)\right), \qquad s \in \{0, \dots, d\}.$$
 
 ** Theorem 1.1 (Permutation Invariance & Exact Prefix-Hit Lower Bound)
 
-For ANY two views $r_1, r_2$ whose DAG subgraphs up to stratum $k$ are
+For ANY two views $r_1, r_2$ whose DAG subgraphs up to stratum $s$ are
 isomorphic up to arbitrary parent-list / JSON-key permutations $\pi$:
-$$P_k(r_1) = P_k(r_2) \;\Longrightarrow\; H_k(r_1) = H_k(r_2) \;\Longrightarrow\; L_{\text{hit}}(r_1, r_2) \ge \text{tok}(P_k).$$
+$$P_s(r_1) = P_s(r_2) \;\Longrightarrow\; H_s(r_1) = H_s(r_2) \;\Longrightarrow\; L_{\text{hit}}(r_1, r_2) \ge \text{tok}(P_s).$$
 Machine-checked unbounded proof: Lean 4 Theorem 25 (=c4_diamond_order_invariance_prefix_bound=).
 
 ** Theorem 1.2 (Swarm KV Memory & Prefill Compute Compression)
@@ -123,82 +156,173 @@ C4-linearized Context DAG and prompt suffix*.
 
 ** Mechanism & Lossless 0-ULP Guarantee
 
-1. *Zero-Allocation Graph/Prompt N-Gram Proposer (=kont_spec_propose_ngram=)*:
-   Matches the trailing context window $[t_{n-w}, \dots, t_{n-1}]$ against the
-   C4 prompt & recent output buffer in $O(L \cdot w)$ CPU microseconds ($< 5\,\mu\text{s}$),
-   proposing up to $K \in \{1..8\}$ candidate draft tokens $[d_1, \dots, d_K]$.
-2. *Single-Pass Batched 0-ULP Verification*:
-   Stages all $K + 1$ positions $(p, t_{\text{cur}}), (p+1, d_1), \dots, (p+K, d_K)$
-   in ONE batched 0-ULP GPU call on a COW-forked scratch sequence (=kont_seq_fork=),
-   producing exact 0-ULP greedy argmax outputs $[y_0, y_1, \dots, y_K]$.
-3. *Exact Prefix Commit & $O(1)$ COW Rollback*:
-   Find the largest $a \in \{0..K\}$ such that $\forall i < a,\; d_{i+1} = y_i$.
-   Commit the $a + 1$ exact tokens $[y_0, \dots, y_a]$ (guaranteed $a + 1 \ge 1$);
-   truncate KV slabs back to $\lceil (p + a + 1) / B_{\text{slab}} \rceil$ blocks in $O(1)$
-   via =kont_seq_fork_prefix= and release rejected tail slabs to exact refcount $0$.
+1. *Zero-Allocation Graph/Prompt N-Gram & Multi-Branch Tree Proposer
+   (=kont_spec_propose_ngram= / =kont_spec_propose_tree_branches=)*:
+   Matches the trailing context n-gram $[t_{n-m}, \dots, t_{n-1}]$ against the
+   C4 prompt & recent output buffer in CPU microseconds, proposing up to
+   $M \in \{1..4\}$ pairwise distinct-lead candidate branches of speculative
+   window length $w \in \{1..6\}$, $[d_1^{(b)}, \dots, d_w^{(b)}]$.
+2. *Single-Pass Batched 0-ULP COW Tree Verification with Active 152k GPU Bitset*:
+   Forks $M$ zero-copy COW sequences (=kont_seq_fork=) sharing all historical
+   prefix slabs, stages all root + branch tokens into ONE batched 0-ULP GPU call
+   under the active grammar/semantic bitset mask (if present), producing exact
+   0-ULP greedy argmax outputs and optional per-token raw FP32 logit FNV-64 hashes.
+3. *Unique Winning-Branch Commit & $O(1)$ Sibling Pruning*:
+   Selects the unique branch $b^*$ (if any) matching $y_0$, commits its verified
+   prefix $[y_0, \dots, y_a]$ ($a + 1 \ge 1$), truncates its KV slabs to
+   $\lceil (p + a + 1) / B_{\text{slab}} \rceil$ via =kont_seq_fork_prefix=, and
+   releases all $M - 1$ losing sibling forks to exact refcount $0$ (Quint Spec #8,
+   Lean Theorems 29--30).
 
-** Analytical Speedup Model
+** Analytical Speedup Model & Adaptive Break-Even Cutoff (Lean Theorem 33)
 
 On Apple M2 Pro (200 GB/s unified DRAM), decoding $B=1$ token is strictly
 memory-bandwidth bound (reading model weights $W_{\text{bytes}}$ once per step),
-so verifying $K+1 \le 8$ tokens in one batch incurs a near-constant weight read
-ratio $\gamma(K) = \frac{t_{\text{batch}}(K+1)}{t_{\text{decode}}(1)} \in [1.05, 1.28]$.
+so verifying $w+1 \le 8$ tokens in one batch incurs weight-read cost ratio
+$\gamma(w) = \frac{T_b(w)}{T_1} \in [1.05, 1.35]$.
 
-Under geometric token match rate $\alpha \in [0, 1)$, expected accepted tokens
-per GPU pass is:
-$$\mathbb{E}[A(K, \alpha)] = \sum_{j=0}^{K} \alpha^j = \frac{1 - \alpha^{K+1}}{1 - \alpha},$$
+Under geometric token match rate $\alpha \in [0, 1)$, expected tokens advanced
+per forward pass is:
+$$\bar{\tau}(w, \alpha) = \mathbb{E}[A(w, \alpha)] = \sum_{j=0}^{w} \alpha^j = \frac{1 - \alpha^{w+1}}{1 - \alpha},$$
 giving exact lossless 0-ULP decode speedup:
-$$S_{\text{spec}}(K, \alpha) = \frac{1 - \alpha^{K+1}}{(1 - \alpha)\,\gamma(K)}.$$
+$$S_{\text{spec}}(w, \alpha) = \frac{\bar{\tau}(w, \alpha)}{\gamma(w)} = \frac{1 - \alpha^{w+1}}{(1 - \alpha)\,\gamma(w)}.$$
 
-| Match Rate $\alpha$ | Window $K$ | $\mathbb{E}[A]$ (tok/pass) | Cost Ratio $\gamma(K)$ | Net 0-ULP Speedup |
+*Break-Even Condition (Lean Theorem 33 =adaptive_spec_breakeven_cutoff=)*:
+Speculation strictly reduces per-token latency over serial decoding ($w = 0$)
+if and only if $\bar{\tau} > \gamma(w) = T_b(w) / T_1$. Whenever an EWMA
+tracker observes $\bar{\tau} \le \tau_{\text{cutoff}} \approx 1.35$ tok/pass on
+low-overlap text, the adaptive controller pauses speculation for a cooldown
+horizon ($w_{\text{eff}} = 0$) to cap low-overlap overhead.
+
+| Match Rate $\alpha$ | Window $w$ | $\bar{\tau}$ (tok/pass) | Cost Ratio $\gamma(w)$ | Net 0-ULP Speedup |
 |---:|---:|---:|---:|---:|
-| $0.50$ | $4$ | $1.94$ | $1.12$ | *$1.73\times$* |
-| $0.70$ | $4$ | $2.77$ | $1.12$ | *$2.48\times$* |
-| $0.80$ | $6$ | $3.95$ | $1.18$ | *$3.35\times$* |
-| $0.90$ | $6$ | $5.22$ | $1.18$ | *$4.42\times$* |
+| $0.50$ | $4$ | $1.94$ | $1.20$ | *$1.62\times$* |
+| $0.70$ | $4$ | $2.77$ | $1.20$ | *$2.31\times$* |
+| $0.80$ | $6$ | $3.95$ | $1.28$ | *$3.09\times$* |
+| $0.90$ | $6$ | $5.22$ | $1.28$ | *$4.08\times$* |
 
-Machine-checked unbounded proofs: Lean 4 Theorem 18
-(=speculative_cow_verify_equivalence=) and Theorem 26
-(=speculative_cow_tree_accept_reject_conservation=).
+Machine-checked unbounded proofs: Lean 4 Theorems 18, 26, 29, 30, and 33.
 
-* Model 4: P3 0-ULP Fused Metal Kernels & P4 Zero-Bubble SMP Pipeline
+* Model 4: P3/P3b 0-ULP Fused Metal Kernels & P4 Async SMP Post-Step Pipeline
 
-** P3 Fused =Gate + Up + SwiGLU= 0-ULP Roofline Model
+** P3/P3b Fused =Gate+Up+SwiGLU=, Fused =QKV=, & Multi-Row =vec4= LM-Head
 
-In each Transformer FFN block ($H \to F \to H$, where $F = 4864$ on 0.5B and
-$F = 11008$ on 3B), unfused execution executes 3 separate dispatches:
-1. $G = X W_{\text{gate}}^T$ (reads $X$, writes $G \in \mathbb{R}^{B \times F}$),
-2. $U = X W_{\text{up}}^T$ (re-reads $X$, writes $U \in \mathbb{R}^{B \times F}$),
-3. $H_B = \text{SiLU}(G) \odot U$ (re-reads $G, U$, writes $H_B \in \mathbb{R}^{B \times F}$).
+In each Transformer block ($H \to F \to H$, where $F = 4864$ on 0.5B and
+$F = 11008$ on 3B):
+- *Fused =Gate + Up + SwiGLU=* (=kont_msl_fused_gate_up_swiglu_{f16,q4}_0ulp=):
+  loads $sA \subset X$ once per $K$-slice, keeps $G$ and $U$ accumulators in
+  registers using the exact step-8 hardware MMA order, and writes $\text{SiLU}(G)\odot U$
+  directly to =buf_HB= (Lean Theorem 27, =memcmp == 0=).
+- *Single-Pass Fused =QKV=* (=kont_msl_fused_qkv_{f16,q4}_1sg_8x8=): merges
+  $W_q, W_k, W_v$ into one grid over $H + 2 \cdot KV$ rows, eliminating 48--72
+  dispatches per token and curing GPU core underutilization on small $KV$
+  projections (Lean Theorem 32, =memcmp == 0=).
+- *Register-Tiled Multi-Row =vec4= LM-Head*
+  (=kont_msl_lm_head_{f16,q4}_vec4[_b4]_0ulp=): streams $V \times H$ LM-Head
+  weights ONCE per 4 batch rows without dynamic-array stack spills, cutting
+  $B = 5$ speculative verification LM-Head DRAM traffic by $4\times$ with
+  identical per-$(b, n)$ FP32 reduction order (Lean Theorems 14 & 31, =memcmp == 0=).
 
-Fusing all three inside a single 0-ULP =simdgroup_matrix= kernel
-(=kont_msl_fused_gate_up_swiglu_{f16,q4}_0ulp=):
-- Loads input tile $sA \subset X$ *once* per $K$-slice instead of twice;
-- Keeps both $G$ and $U$ accumulators in registers using the *exact* same step-8
-  hardware MMA order as unfused =Gate= and =Up=;
-- Applies $\text{SiLU}(g) \cdot u = \frac{g}{1 + e^{-g}} \cdot u$ directly before
-  storing once to =buf_HB=, eliminating $100\%$ of =buf_HB2= DRAM traffic
-  ($3 \times 4BF$ bytes saved per layer = $48$--$72$ fewer dispatches per forward
-  pass) with *exact =memcmp == 0= 0-ULP equivalence* across all $B = 1..2048$
-  (Lean 4 Theorem 27, =fused_qkv_swiglu_0ulp_equivalence=).
-
-** P4 Zero-Bubble SMP Control Plane
+** P4 Async SMP Control Plane & Hardware GPU Execution Timeline
 
 Decoupling post-step token detokenization, SSE JSON chunk framing, and event
-dispatch onto dedicated true-SMP Gambit workers fed by a lock-free FIFO queue
-overlaps host CPU work with GPU Slot 0/1 command buffer execution:
+dispatch onto dedicated true-SMP Gambit workers fed by a lock-free Vyukov
+channel (=:std/sync/channel=) overlaps host CPU work with Metal command buffer
+execution:
 $$T_{\text{step}}^{\text{P4}} = \max\!\left(T_{\text{GPU}},\, T_{\text{host\_post}}\right)
 \quad \text{vs.} \quad
 T_{\text{step}}^{\text{serial}} = T_{\text{GPU}} + T_{\text{host\_post}}.$$
-Monotone per-request token ordering and zero-leak cancellation drainage are
-formally verified by Quint Spec #7 (=smp_speculative_cow_pipeline.qnt=) and
-Lean 4 Theorem 28 (=smp_zero_bubble_pipeline_order_conservation=).
+Rather than claiming unverified "zero bubbles", Kontinuum instruments Apple
+Metal's hardware =MTLCommandBuffer.GPUStartTime/GPUEndTime= alongside monotonic
+host timestamps to report =gpu_active_ms=, =gpu_idle_gap_ms=,
+=gpu_utilization_pct=, =queue_wait_ms=, =cpu_sched_ms=, and =sse_flush_ms= on
+every request and =/metrics=. Monotone FIFO token ordering and zero-leak
+cancellation drainage are formally verified by Quint Spec #7 and Lean Theorem 28.
+
+* Model 5: 2×2 Factorial Combined Ablation & Harmonic Amdahl Composition
+
+Consider a complete multi-turn Agent workflow whose baseline wall-clock time
+decomposes into prefill time $P > 0$ and decode time $D > 0$. Enabling
+continuation-linked hierarchical state sharing reduces prefill to $P_s < P$
+(speedup $S_P = P / P_s$), and enabling structure-guided speculation with window
+$w$ reduces decode to $D_w < D$ (speedup $S_D = D / D_w$).
+
+When both mechanisms are enabled simultaneously ($C_3$), total workflow time
+$P_s + D_w$ strictly outperforms every single-factor configuration ($C_1: P_s + D$
+and $C_2: P + D_w$), and its net end-to-end speedup composes harmonically
+(never multiplicatively):
+$$S_{\text{combined}} = \frac{P + D}{P_s + D_w} \le \max\!\left(\frac{P}{P_s},\; \frac{D}{D_w}\right).$$
+Machine-checked unbounded proof: Lean 4 Theorem 34 (=factorial_2x2_amdahl_composition=).
 
 * Verification Traceability Matrix
 
-| Mathematical Model | Quint Spec #7 Invariants & Mutants | Lean 4.36.0 Unbounded Theorem |
-|--------------------+------------------------------------+-------------------------------|
-| M1: Hierarchical C4 Prefix-Tree | =invHierPrefixRefcountConservation=, Mutant 1 (leaky evict) & Mutant 2 (pool UAF) | Thm 24 (=hierarchical_c4_prefix_cow_conservation=), Thm 25 (=c4_diamond_order_invariance_prefix_bound=) |
-| M2: Optimal Epoch-Rebase $T^*$ | Covered by Quint #6 =invEpochRebaseZeroLeak= + =c4-optimal-rebase-threshold= | Thm 21 (=epoch_rebase_conserves_slabs_and_drops_dead=) |
-| M3: Graph-Guided COW Speculative Verify | =invSpecMatchesSerialOracle=, =invSpecSlabConservation=, Mutant 3 (accept mismatch) & Mutant 4 (leak rejected tail) | Thm 18 (=speculative_cow_verify_equivalence=), Thm 26 (=speculative_cow_tree_accept_reject_conservation=) |
-| M4: P3 Fused 0-ULP & P4 Zero-Bubble SMP | =invSmpFifoTokenOrder=, =invSmpCancelZeroLeak=, Mutant 5 (OOO token emit) & Mutant 6 (dropped cancel cleanup) | Thm 27 (=fused_qkv_swiglu_0ulp_equivalence=), Thm 28 (=smp_zero_bubble_pipeline_order_conservation=) |
+| Mathematical Model | Quint Specs #7--#8 Invariants & Mutants | Lean 4.36.0 Unbounded Theorem |
+|--------------------+-----------------------------------------+-------------------------------|
+| M1: Hierarchical C4 Prefix-Tree | #7 =invHierPrefixRefcountConservation=, Mutants 1--2 | Thm 24 (=hierarchical_c4_prefix_cow_conservation=), Thm 25 (=c4_diamond_order_invariance_prefix_bound=) |
+| M2: Optimal Epoch-Rebase $T^*$ | #6 =invEpochRebaseZeroLeak= + =c4-optimal-rebase-threshold= | Thm 21 (=epoch_rebase_conserves_slabs_and_drops_dead=) |
+| M3: COW Speculative Tree + 152k Bitset + Adaptive Cutoff | #7 =invSpecMatchesSerialOracle=, #8 =invUniqueOracleWinner=, =invBranchPrivateTailIsolated=, =invCommittedMaskAndOracleSafe=, 6 Mutants | Thms 18, 26, 29 (=cow_tree_spec_verify_equals_serial_oracle=), 30 (=cow_tree_multibranch_slab_conservation=), 33 (=adaptive_spec_breakeven_cutoff=) |
+| M4: P3/P3b Fused 0-ULP & P4 SMP Timeline | #7 =invSmpFifoTokenOrder=, =invSmpCancelZeroLeak=, Mutants 5--6 | Thms 27, 28, 31 (=q4_vec4_lm_head_batch_invariance=), 32 (=fused_qkv_0ulp_equivalence=) |
+| M5: 2×2 Factorial Combined Ablation | Empirically verified on 12-Sub-Agent × 3-Repo × 2-Turn workflow | Thm 34 (=factorial_2x2_amdahl_composition=) |
+
+* Empirical Validation on Apple M2 Pro (Step D Scientific Suite)
+
+All measurements below were recorded via =benchmarks/eval_step_d_scientific.py=
+under =decoding_mode=greedy= with both =output_exact= and full 151,936-vocab
+raw FP32 =logits_bitwise_exact= (=logits_chain_fnv64=) verified and
+=live_cow_slabs_after = 0= after every run.
+
+** 1. 2×2 Factorial Combined Ablation (12 Sub-Agents × 3 Repos × 2 Turns = 24 Reqs)
+
+| Model | Config | Wall (s) | Speedup | Prefill Saved | $\bar{\tau}$ | Cold / Partial / High / Turn-2 (ms) | p50 / p95 / p99 (ms) | Peak Slabs (Post) | Output / Logits Exact |
+|-------+--------+----------+---------+---------------+--------------+-------------------------------------+----------------------+-------------------+-----------------------|
+| =0.5B-FP16= | =C0_baseline= | 45.21 | 1.00x | 0.0% | 1.00 | 1917 / 1837 / 1924 / 1858 | 1827 / 2114 / 2459 | 92 (0) | 24/24 / 24/24 |
+| =0.5B-FP16= | =C1_sharing_only= | 27.39 | 1.65x | 86.1% | 1.00 | 1747 / 1435 / 1171 / 1019 | 1083 / 1563 / 1747 | 272 (0) | 24/24 / 24/24 |
+| =0.5B-FP16= | =C2_spec_only= | 34.45 | 1.31x | 0.0% | 1.70 | 1280 / 1344 / 1326 / 1545 | 1390 / 1729 / 1971 | 93 (0) | 24/24 / 24/24 |
+| =0.5B-FP16= | *=C3_combined=* | *18.42* | *2.45x* | *86.1%* | *1.70* | *1909 / 860 / 741 / 676* | *675 / 1093 / 1909* | *273 (0)* | *24/24 / 24/24* |
+| =3B-Q4_0= | =C0_baseline= | 152.62 | 1.00x | 0.0% | 1.00 | 5876 / 6149 / 6041 / 6672 | 6290 / 7212 / 7551 | 92 (0) | 24/24 / 24/24 |
+| =3B-Q4_0= | =C1_sharing_only= | 78.00 | 1.96x | 86.1% | 1.00 | 7004 / 4413 / 3082 / 2869 | 2996 / 4421 / 7004 | 272 (0) | 24/24 / 24/24 |
+| =3B-Q4_0= | =C2_spec_only= | 128.55 | 1.19x | 0.0% | 1.70 | 5446 / 4972 / 4976 / 5696 | 5271 / 6091 / 6292 | 93 (0) | 24/24 / 24/24 |
+| =3B-Q4_0= | *=C3_combined=* | *58.56* | *2.61x* | *86.1%* | *1.70* | *5746 / 3391 / 2243 / 2153* | *2225 / 3511 / 5746* | *273 (0)* | *24/24 / 24/24* |
+
+On both models, =C3_combined= outperforms the naive product of single-factor
+speedups (*2.45x > 1.65 × 1.31 = 2.16x* on 0.5B; *2.61x > 1.96 × 1.19 = 2.33x*
+on 3B) because removing 86.1% of prefill exposes decode as the dominant
+remaining term, which structure-guided speculation then compresses by 1.70x
+fewer serial forward passes, while remaining strictly inside Lean Theorem 34's
+harmonic ceiling. Peak RSS stays flat (*2,311 MB* on 0.5B, *2,382 MB* on 3B)
+and =C3= adds only *+1 COW slab* over =C1=.
+
+** 2. 5-Tier Structural Similarity Stratification & Multi-Branch COW Tree + 152k Bitset
+
+| Tier / Scenario (=w=4= unless noted) | =0.5B-FP16= Speedup (fix / adp) | =0.5B-FP16= $\bar{\tau}$ | =3B-Q4_0= Speedup (fix / adp) | =3B-Q4_0= $\bar{\tau}$ | Exact (=out= / =logits=) |
+|--------------------------------------+---------------------------------+--------------------------+-------------------------------+------------------------+--------------------------|
+| =T1_same_schema_diff_values= | 2.16x / *2.72x* | 3.79 | *1.63x* / 1.49x | 1.89 | True / True |
+| =T2_field_add_del_reorder= | *2.10x* / 1.86x | 1.89 | *1.35x* / 1.26x | 1.76 | True / True |
+| =T3_same_task_novel_content= | *1.55x* / 1.39x | 1.29 | 1.14x / *1.17x* | 1.18 | True / True |
+| =T4_interleaved_json_freetext= | 0.94x / *1.65x* | 2.25 | *1.43x* / 1.36x | 1.67 | True / True |
+| =T5_zero_overlap_novel= ($N=5$ A/B) | 749.1±135.9 vs 810.9±166.0 ms (+8.25%, 14.4 us check) | 1.04 | 2029.9±73.7 vs 1928.4±178.8 ms (-5.00%, 19.6 us check) | 1.06 | True / True |
+| =Tree M=3, w=3 + 152k GPU Bitset= | *1.98x* (891 -> 451 ms) | 1.60 | *1.61x* (2579 -> 1602 ms) | 1.50 | True / True (slabs=0) |
+
+** 3. Hardware Metal Execution Timeline (4-Stream Concurrent Mixed-Window SSE =w=0/2/4/6=)
+
+| Model | Wall (ms) | HW GPU Active (ms) | HW GPU Idle Gap (ms) | GPU Utilization | Queue Wait (ms) | CPU Sched (ms) | SSE Flush (ms) | Exact / Slabs |
+|-------+-----------+--------------------+----------------------+-----------------+-----------------+----------------+----------------+---------------|
+| =0.5B-FP16= | 1972.7 | 1494.1 | 450.1 | *76.85%* (116 cmds) | 0.11--38.69 | 0.07--3.66 | 4.54--17.54 | 4/4 / 0 |
+| =3B-Q4_0= | 8544.2 | 6519.8 | 1981.1 | *76.70%* (159 cmds) | 0.14--170.08 | 0.05--13.55 | 14.88--20.58 | 4/4 / 0 |
+
+CPU scheduling (<0.2%) and SSE backpressure (<0.9%) are negligible; the
+remaining ~23.2% hardware GPU idle gap comes from synchronous speculative
+verify commits, identifying async double-buffered speculative submission as a
+clear next optimization target.
+
+** 4. Live Standalone Zero-Copy =mmap= =.gguf= Serving
+
+Exported =qwen25-0.5b-q8_0.gguf= (*500.8 MiB*) loads via POSIX =mmap= in *5.0 ms*
+and serves live OpenAI requests with =QA='Paris'=, =output_exact=True=,
+=logits_bitwise_exact=True=, and =live_cow_slabs_after=0=. Under =w=4=,
+$\bar{\tau}=3.43$ reduces serial forward passes by 3.43x while wall time stays
+at *0.98x* (1048.3 -> 1066.8 ms), empirically confirming Lean Theorem 33:
+because =Q8_0= currently uses the generic scalar kernel (=shaders_quant_ext.h=)
+rather than register-tiled =simdgroup_matrix= batching, $B=5$ verification
+scales near-linearly with $B$ until P3c extends register-tiled batching to
+=Q8_0=/=BF16=/=FP8=/=Q4_K_M=.

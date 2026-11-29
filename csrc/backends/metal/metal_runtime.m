@@ -17,6 +17,7 @@
 #include "shaders_flash_gqa.h"
 #include "shaders_quant_ext.h"
 #include "shaders_fused_p3.h"
+#include "shaders_p3b_decode.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -58,11 +59,12 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             opts.fastMathEnabled = NO;
 #pragma clang diagnostic pop
 
-            NSString *fullSrc = [[[[[kKontinuumMslGemmPart stringByAppendingString:kKontinuumMslF16GemmPart]
-                                    stringByAppendingString:kKontinuumMslAttnPart]
-                                   stringByAppendingString:kKontinuumMslFlashGqaPart]
-                                  stringByAppendingString:kKontinuumMslQuantExtPart]
-                                 stringByAppendingString:kKontinuumMslFusedP3Part];
+            NSString *fullSrc = [[[[[[kKontinuumMslGemmPart stringByAppendingString:kKontinuumMslF16GemmPart]
+                                     stringByAppendingString:kKontinuumMslAttnPart]
+                                    stringByAppendingString:kKontinuumMslFlashGqaPart]
+                                   stringByAppendingString:kKontinuumMslQuantExtPart]
+                                  stringByAppendingString:kKontinuumMslFusedP3Part]
+                                 stringByAppendingString:kKontinuumMslP3bDecodePart];
             NSError *err = nil;
             id<MTLLibrary> lib = [dev newLibraryWithSource:fullSrc options:opts error:&err];
             if (!lib) {
@@ -99,8 +101,13 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             g_metal_rt.pso_gemm_f16_64x64            = compile_pso(dev, lib, @"kont_msl_gemm_f16_0ulp_64x64");
             g_metal_rt.pso_gemm_f16_64x64_dirA       = compile_pso(dev, lib, @"kont_msl_gemm_f16_0ulp_64x64_dirA");
             g_metal_rt.pso_lm_head_f16_vec4          = compile_pso(dev, lib, @"kont_msl_lm_head_f16_vec4_0ulp");
+            g_metal_rt.pso_lm_head_f16_vec4_b4       = compile_pso(dev, lib, @"kont_msl_lm_head_f16_vec4_b4_0ulp");
+            g_metal_rt.pso_lm_head_q4_vec4           = compile_pso(dev, lib, @"kont_msl_lm_head_q4_vec4_0ulp");
+            g_metal_rt.pso_lm_head_q4_vec4_b4        = compile_pso(dev, lib, @"kont_msl_lm_head_q4_vec4_b4_0ulp");
             g_metal_rt.pso_lm_head_sparse_f16        = compile_pso(dev, lib, @"kont_msl_lm_head_sparse_f16");
             g_metal_rt.pso_lm_head_sparse_q4         = compile_pso(dev, lib, @"kont_msl_lm_head_sparse_q4");
+            g_metal_rt.pso_gemm_f16_1sg_8x16         = compile_pso(dev, lib, @"kont_msl_gemm_f16_0ulp_1sg_8x16");
+            g_metal_rt.pso_gemm_q4_1sg_8x16          = compile_pso(dev, lib, @"kont_msl_gemm_q4_0ulp_1sg_8x16");
             g_metal_rt.pso_gemm_q4_8x32              = compile_pso(dev, lib, @"kont_msl_gemm_q4_0ulp_8x32");
             g_metal_rt.pso_gemm_q4_8x64              = compile_pso(dev, lib, @"kont_msl_gemm_q4_0ulp_8x64");
             g_metal_rt.pso_gemm_q4_16x64             = compile_pso(dev, lib, @"kont_msl_gemm_q4_0ulp_16x64");
@@ -115,13 +122,17 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             g_metal_rt.pso_flash_gqa_f16_s8_1row_d128 = compile_pso(dev, lib, @"kont_msl_flash_gqa_f16_s8_1row_d128");
             g_metal_rt.pso_flash_gqa_f16_s8_1row_d64  = compile_pso(dev, lib, @"kont_msl_flash_gqa_f16_s8_1row_d64");
             g_metal_rt.pso_flash_gqa_f16_s8_merge    = compile_pso(dev, lib, @"kont_msl_flash_gqa_f16_s8_merge");
-            g_metal_rt.pso_residual_add                    = compile_pso(dev, lib, @"kont_msl_residual_add");
-            g_metal_rt.pso_swiglu                          = compile_pso(dev, lib, @"kont_msl_swiglu");
-            g_metal_rt.pso_fused_gate_up_swiglu_f16_8x32   = compile_pso(dev, lib, @"kont_msl_fused_gate_up_swiglu_f16_8x32");
-            g_metal_rt.pso_fused_gate_up_swiglu_f16_16x32  = compile_pso(dev, lib, @"kont_msl_fused_gate_up_swiglu_f16_16x32");
-            g_metal_rt.pso_fused_gate_up_swiglu_q4_8x32    = compile_pso(dev, lib, @"kont_msl_fused_gate_up_swiglu_q4_8x32");
-            g_metal_rt.pso_fused_gate_up_swiglu_q4_32x32   = compile_pso(dev, lib, @"kont_msl_fused_gate_up_swiglu_q4_32x32");
-            g_metal_rt.pso_bitset_argmax                   = compile_pso(dev, lib, @"kont_msl_bitset_argmax");
+            g_metal_rt.pso_residual_add                     = compile_pso(dev, lib, @"kont_msl_residual_add");
+            g_metal_rt.pso_swiglu                           = compile_pso(dev, lib, @"kont_msl_swiglu");
+            g_metal_rt.pso_fused_gate_up_swiglu_f16_1sg_8x8 = compile_pso(dev, lib, @"kont_msl_fused_gate_up_swiglu_f16_1sg_8x8");
+            g_metal_rt.pso_fused_gate_up_swiglu_f16_8x32    = compile_pso(dev, lib, @"kont_msl_fused_gate_up_swiglu_f16_8x32");
+            g_metal_rt.pso_fused_gate_up_swiglu_f16_16x32   = compile_pso(dev, lib, @"kont_msl_fused_gate_up_swiglu_f16_16x32");
+            g_metal_rt.pso_fused_gate_up_swiglu_q4_1sg_8x8  = compile_pso(dev, lib, @"kont_msl_fused_gate_up_swiglu_q4_1sg_8x8");
+            g_metal_rt.pso_fused_gate_up_swiglu_q4_8x32     = compile_pso(dev, lib, @"kont_msl_fused_gate_up_swiglu_q4_8x32");
+            g_metal_rt.pso_fused_gate_up_swiglu_q4_32x32    = compile_pso(dev, lib, @"kont_msl_fused_gate_up_swiglu_q4_32x32");
+            g_metal_rt.pso_fused_qkv_f16_1sg_8x8            = compile_pso(dev, lib, @"kont_msl_fused_qkv_f16_1sg_8x8");
+            g_metal_rt.pso_fused_qkv_q4_1sg_8x8             = compile_pso(dev, lib, @"kont_msl_fused_qkv_q4_1sg_8x8");
+            g_metal_rt.pso_bitset_argmax                    = compile_pso(dev, lib, @"kont_msl_bitset_argmax");
 
             if (!g_metal_rt.pso_embed || !g_metal_rt.pso_embed_f16 || !g_metal_rt.pso_embed_q4 ||
                 !g_metal_rt.pso_embed_bf16 || !g_metal_rt.pso_embed_fp8_e4m3 || !g_metal_rt.pso_embed_q8_0 ||
@@ -134,7 +145,9 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 !g_metal_rt.pso_gemm_f16_8x32 || !g_metal_rt.pso_gemm_f16_8x64 ||
                 !g_metal_rt.pso_gemm_f16_16x64 || !g_metal_rt.pso_gemm_f16_32x64 ||
                 !g_metal_rt.pso_gemm_f16_64x64 || !g_metal_rt.pso_gemm_f16_64x64_dirA ||
-                !g_metal_rt.pso_lm_head_f16_vec4 ||
+                !g_metal_rt.pso_gemm_f16_1sg_8x16 || !g_metal_rt.pso_gemm_q4_1sg_8x16 ||
+                !g_metal_rt.pso_lm_head_f16_vec4 || !g_metal_rt.pso_lm_head_f16_vec4_b4 ||
+                !g_metal_rt.pso_lm_head_q4_vec4 || !g_metal_rt.pso_lm_head_q4_vec4_b4 ||
                 !g_metal_rt.pso_lm_head_sparse_f16 || !g_metal_rt.pso_lm_head_sparse_q4 ||
                 !g_metal_rt.pso_gemm_q4_8x32 || !g_metal_rt.pso_gemm_q4_8x64 ||
                 !g_metal_rt.pso_gemm_q4_16x64 || !g_metal_rt.pso_gemm_q4_32x64 ||
@@ -145,8 +158,11 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 !g_metal_rt.pso_flash_gqa_f16_s8_1row_d128 || !g_metal_rt.pso_flash_gqa_f16_s8_1row_d64 ||
                 !g_metal_rt.pso_flash_gqa_f16_s8_merge ||
                 !g_metal_rt.pso_residual_add || !g_metal_rt.pso_swiglu ||
+                !g_metal_rt.pso_fused_gate_up_swiglu_f16_1sg_8x8 ||
                 !g_metal_rt.pso_fused_gate_up_swiglu_f16_8x32 || !g_metal_rt.pso_fused_gate_up_swiglu_f16_16x32 ||
+                !g_metal_rt.pso_fused_gate_up_swiglu_q4_1sg_8x8 ||
                 !g_metal_rt.pso_fused_gate_up_swiglu_q4_8x32 || !g_metal_rt.pso_fused_gate_up_swiglu_q4_32x32 ||
+                !g_metal_rt.pso_fused_qkv_f16_1sg_8x8 || !g_metal_rt.pso_fused_qkv_q4_1sg_8x8 ||
                 !g_metal_rt.pso_bitset_argmax) {
                 return;
             }
@@ -267,11 +283,11 @@ static int32_t metal_verify_0ulp_gemm_f16(uint32_t dim, uint32_t batch_size) {
         id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
         id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
 
-        [enc setComputePipelineState:rt->pso_gemm_f16_8x32];
+        [enc setComputePipelineState:rt->pso_gemm_f16_1sg_8x16];
         host_gemm_params_t p1 = {1u, dim, dim};
         [enc setBuffer:bufA offset:0 atIndex:0]; [enc setBuffer:bufW offset:0 atIndex:1];
         [enc setBuffer:bufC1 offset:0 atIndex:2]; [enc setBytes:&p1 length:sizeof(p1) atIndex:3];
-        [enc dispatchThreadgroups:MTLSizeMake((dim + 31u) / 32u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        [enc dispatchThreadgroups:MTLSizeMake((dim + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
 
         id<MTLComputePipelineState> pso_n = rt->pso_gemm_f16_8x64;
         uint32_t tile_y = 8u, tg_threads = 128u;
@@ -326,11 +342,11 @@ static int32_t metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
         id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
         id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
 
-        [enc setComputePipelineState:rt->pso_gemm_q4_8x32];
+        [enc setComputePipelineState:rt->pso_gemm_q4_1sg_8x16];
         host_q4_gemm_params_t p1 = {(uint64_t)qs_off, 1u, dim, dim, 0u};
         [enc setBuffer:bufA offset:0 atIndex:0]; [enc setBuffer:bufW offset:0 atIndex:1];
         [enc setBuffer:bufC1 offset:0 atIndex:2]; [enc setBytes:&p1 length:sizeof(p1) atIndex:3];
-        [enc dispatchThreadgroups:MTLSizeMake((dim + 31u) / 32u, 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        [enc dispatchThreadgroups:MTLSizeMake((dim + 15u) / 16u, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
 
         id<MTLComputePipelineState> pso_n = rt->pso_gemm_q4_8x64;
         uint32_t tile_y = 8u, tg_threads = 128u;
@@ -441,7 +457,9 @@ static const kont_backend_ops_t g_metal_backend_ops = {
     .batch_logits_fnv64  = kont_metal_plugin_logits_fnv64,
     .batch_logits_equal  = kont_metal_plugin_logits_equal,
     .verify_0ulp         = metal_verify_0ulp,
-    .bench_bitset_152k   = metal_bench_bitset_152k
+    .bench_bitset_152k   = metal_bench_bitset_152k,
+    .gpu_timeline_stats  = kont_metal_plugin_gpu_timeline_stats,
+    .gpu_timeline_reset  = kont_metal_plugin_gpu_timeline_reset
 };
 
 void kont_metal_backend_register(void) {
@@ -469,7 +487,8 @@ void kont_metal_backend_register(void) {
         { { KONT_BACKEND_METAL, KONT_OP_SWIGLU,        KONT_DTYPE_F16,      KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "kont_msl_fused_gate_up_swiglu_f16_0ulp", 1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_SWIGLU,        KONT_DTYPE_Q4_0,     KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "kont_msl_fused_gate_up_swiglu_q4_0ulp",  1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_LM_HEAD,       KONT_DTYPE_F16,  KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "kont_msl_lm_head_f16_vec4_0ulp",         1u,  1u,  0u, 10u, NULL },
-        { { KONT_BACKEND_METAL, KONT_OP_BITSET_ARGMAX, KONT_DTYPE_F32,  KONT_DTYPE_F32, KONT_DTYPE_F32, 1u }, "kont_msl_bitset_argmax",             1u,  1u,  0u, 10u, NULL }
+        { { KONT_BACKEND_METAL, KONT_OP_LM_HEAD,       KONT_DTYPE_Q4_0, KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "kont_msl_lm_head_q4_vec4_0ulp",          1u,  1u,  0u, 10u, NULL },
+        { { KONT_BACKEND_METAL, KONT_OP_BITSET_ARGMAX, KONT_DTYPE_F32,  KONT_DTYPE_F32, KONT_DTYPE_F32, 1u }, "kont_msl_bitset_argmax",                 1u,  1u,  0u, 10u, NULL }
     };
     for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
         kont_registry_register_kernel(&entries[i]);

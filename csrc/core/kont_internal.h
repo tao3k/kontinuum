@@ -241,6 +241,8 @@ uint32_t            kont_exec_plan_refcount(const kont_exec_plan_t *plan);
 const kont_model_t *kont_engine_model(const kont_engine_t *eng);
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 int32_t             kont_metal_verify_fused_swiglu_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t F, uint32_t B);
+int32_t             kont_metal_verify_fused_qkv_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t KV, uint32_t B);
+int32_t             kont_metal_verify_q4_lm_head_vec4_0ulp(uint32_t V, uint32_t H, uint32_t B);
 #endif
 
 /* Built-in plugin initializers invoked once by `csrc/core/registry.c`. */

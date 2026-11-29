@@ -47,7 +47,7 @@ package 'Kontinuum' {
         }
 
         part 'kernelPlane' : 'ArchitecturalPlane' {
-            doc /* Pluggable Native Substrate & Multi-Backend Execution Plane (ADR-0002, ADR-0003, ADR-0006 Step B): Unified Scheme Tile Pipeline + stable C11 Engine ABI (`kont_abi.h`, `kont_tensor.h`, `kont_backend.h`) hosting orthogonal Format Loaders (safetensors, zero-copy mmap GGUF v2/v3), Stateless Lock-Free Tokenizers (HF BPE & embedded GGUF BPE), Dtype/Quant Traits & 0-ULP Kernels (F32/F16/BF16/FP8_E4M3/Q8_0/Q4_0/Q4_K_M/Q6_K + Qwen3 per-head QK-RMSNorm), and Backend Vtables (CPU AMX/NEON, Metal 4 GPU, CUDA VMM). */
+            doc /* Pluggable Native Substrate & Multi-Backend Execution Plane (ADR-0002, ADR-0003, ADR-0006 Step B, ADR-0008): Unified Scheme Tile Pipeline + stable C11 Engine ABI (`kont_abi.h`, `kont_tensor.h`, `kont_backend.h`) hosting orthogonal Format Loaders (safetensors, zero-copy mmap GGUF v2/v3 with direct typed-weight export), Stateless Lock-Free Tokenizers (HF BPE & embedded GGUF BPE), Dtype/Quant Traits & 0-ULP Kernels (F32/F16/BF16/FP8_E4M3/Q8_0/Q4_0/Q4_K_M/Q6_K, Qwen3 per-head QK-RMSNorm, P3b register-tiled vec4/vec4_b4 LM-Head & 1sg_8x8 fused QKV/SwiGLU, Multi-Branch COW Speculative Tree with 152k GPU bitset & raw FP32 logits FNV-64 hashing, hardware Metal GPU timeline telemetry), and Backend Vtables (CPU AMX/NEON, Metal 4 GPU, CUDA VMM). */
             part 'tileSchedule' : 'YuanxuModule';
             part 'tilePipeline' : 'YuanxuModule';
             part 'ringBuffer' : 'YuanxuModule';
@@ -61,7 +61,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 7 Quint protocol models (with 29 adversarial fault-injection mutants) and 28 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 8 Quint protocol models (with 35 adversarial fault-injection mutants) and 34 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -70,6 +70,7 @@ package 'Kontinuum' {
             part 'quintEnginePluginDispatch' : 'FormalArtifact';
             part 'quintC4GraphKvCache' : 'FormalArtifact';
             part 'quintSmpSpeculativeCowPipeline' : 'FormalArtifact';
+            part 'quintCowSpeculativeTreeVerifier' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
         }
     }
@@ -141,6 +142,9 @@ package 'Kontinuum' {
     dependency 'proofs-verify-smp-speculative-cow'
         from 'kontinuumEngine'::'verificationPlane'::'quintSmpSpeculativeCowPipeline'
         to 'kontinuumEngine'::'runtimePlane'::'inferenceEngine';
+    dependency 'proofs-verify-cow-speculative-tree'
+        from 'kontinuumEngine'::'verificationPlane'::'quintCowSpeculativeTreeVerifier'
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
 
     // Architectural Requirements & Invariants
     requirement def 'KontinuumInvariant';

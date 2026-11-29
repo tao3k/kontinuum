@@ -759,7 +759,8 @@ kernel void kont_msl_lm_head_sparse_q4(
 }
 
 /* Vectorized 32-Lane 0-ULP FP16 LM-Head (Lean Theorem 14: 189 GB/s DRAM streaming,
- * bit-exact batch-invariant across B=1..2048 and bit-identical to lm_head_sparse_f16). */
+ * zero-spill registers for B=1, plus 4-row register-tiled variant `b4` for B>1
+ * executing the identical per-(b, n) FP32 reduction tree -> `memcmp == 0`). */
 kernel void kont_msl_lm_head_f16_vec4_0ulp(
     device const float* A  [[buffer(0)]],
     device const half*  W  [[buffer(1)]],
@@ -786,6 +787,53 @@ kernel void kont_msl_lm_head_f16_vec4_0ulp(
     acc = acc + simd_shuffle_down(acc, 2);
     acc = acc + simd_shuffle_down(acc, 1);
     if (lane == 0u) C[ulong(b) * ulong(p.N) + ulong(n)] = acc;
+}
+
+kernel void kont_msl_lm_head_f16_vec4_b4_0ulp(
+    device const float* A  [[buffer(0)]],
+    device const half*  W  [[buffer(1)]],
+    device float*       C  [[buffer(2)]],
+    constant GemmParams& p [[buffer(3)]],
+    uint2 tgid             [[threadgroup_position_in_grid]],
+    uint  sg               [[simdgroup_index_in_threadgroup]],
+    uint  lane             [[thread_index_in_simdgroup]])
+{
+    uint b0 = tgid.y * 4u;
+    uint n  = tgid.x * 4u + sg;
+    if (b0 >= p.B || n >= p.N) return;
+    uint k4 = p.K >> 2u;
+    device const half4* w4 = (device const half4*)(W + ulong(n) * ulong(p.K));
+    bool v1 = (b0 + 1u < p.B), v2 = (b0 + 2u < p.B), v3 = (b0 + 3u < p.B);
+    device const float4* a0 = (device const float4*)(A + ulong(b0 + 0u) * ulong(p.K));
+    device const float4* a1 = v1 ? (device const float4*)(A + ulong(b0 + 1u) * ulong(p.K)) : a0;
+    device const float4* a2 = v2 ? (device const float4*)(A + ulong(b0 + 2u) * ulong(p.K)) : a0;
+    device const float4* a3 = v3 ? (device const float4*)(A + ulong(b0 + 3u) * ulong(p.K)) : a0;
+    float4 c0 = float4(0.0f), c1 = float4(0.0f), c2 = float4(0.0f), c3 = float4(0.0f);
+    for (uint i = lane; i < k4; i += 32u) {
+        float4 wf = float4(w4[i]);
+        c0 = fma(a0[i], wf, c0);
+        if (v1) c1 = fma(a1[i], wf, c1);
+        if (v2) c2 = fma(a2[i], wf, c2);
+        if (v3) c3 = fma(a3[i], wf, c3);
+    }
+    float s0 = (c0.x + c0.y) + (c0.z + c0.w);
+    s0 += simd_shuffle_down(s0, 16); s0 += simd_shuffle_down(s0, 8); s0 += simd_shuffle_down(s0, 4); s0 += simd_shuffle_down(s0, 2); s0 += simd_shuffle_down(s0, 1);
+    if (lane == 0u) C[ulong(b0 + 0u) * ulong(p.N) + ulong(n)] = s0;
+    if (v1) {
+        float s1 = (c1.x + c1.y) + (c1.z + c1.w);
+        s1 += simd_shuffle_down(s1, 16); s1 += simd_shuffle_down(s1, 8); s1 += simd_shuffle_down(s1, 4); s1 += simd_shuffle_down(s1, 2); s1 += simd_shuffle_down(s1, 1);
+        if (lane == 0u) C[ulong(b0 + 1u) * ulong(p.N) + ulong(n)] = s1;
+    }
+    if (v2) {
+        float s2 = (c2.x + c2.y) + (c2.z + c2.w);
+        s2 += simd_shuffle_down(s2, 16); s2 += simd_shuffle_down(s2, 8); s2 += simd_shuffle_down(s2, 4); s2 += simd_shuffle_down(s2, 2); s2 += simd_shuffle_down(s2, 1);
+        if (lane == 0u) C[ulong(b0 + 2u) * ulong(p.N) + ulong(n)] = s2;
+    }
+    if (v3) {
+        float s3 = (c3.x + c3.y) + (c3.z + c3.w);
+        s3 += simd_shuffle_down(s3, 16); s3 += simd_shuffle_down(s3, 8); s3 += simd_shuffle_down(s3, 4); s3 += simd_shuffle_down(s3, 2); s3 += simd_shuffle_down(s3, 1);
+        if (lane == 0u) C[ulong(b0 + 3u) * ulong(p.N) + ulong(n)] = s3;
+    }
 }
 )";
 

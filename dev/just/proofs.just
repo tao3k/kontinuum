@@ -33,6 +33,11 @@ verify-quint:
     quint test dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline.qnt
     quint test dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline.qnt
+    quint typecheck dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt
+    quint typecheck dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier_adversarial.qnt
+    quint test dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt
+    quint test dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]

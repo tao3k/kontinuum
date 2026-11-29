@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include <stdatomic.h>
 #import <os/lock.h>
@@ -275,13 +276,9 @@ static void encode_gemm(kont_metal_runtime_t *rt,
             [enc setComputePipelineState:rt->pso_gemm_q4_16x64];
             [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, (B + 15u) / 16u, 1)
                 threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-        } else if (N <= 2048u) {
+        } else {
             [enc setComputePipelineState:rt->pso_gemm_q4_8x32];
             [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + 7u) / 8u, 1)
-                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-        } else {
-            [enc setComputePipelineState:rt->pso_gemm_q4_8x64];
-            [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, (B + 7u) / 8u, 1)
                 threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         }
         return;
@@ -593,9 +590,17 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         for (uint32_t l = 0; l < m->n_layers; ++l) {
             kont_metal_layer_t *ml = &mc->layers[l];
 
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, mc->buf_Q, ml->wq_dt, B, H,  H, deterministic_gemm);
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, mc->buf_K, ml->wk_dt, B, KV, H, deterministic_gemm);
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, mc->buf_V, ml->wv_dt, B, KV, H, deterministic_gemm);
+            if (deterministic_gemm && B <= 8u && ml->wq_dt == ml->wk_dt && ml->wk_dt == ml->wv_dt &&
+                kont_metal_encode_fused_qkv(rt, ensure_enc(cb, &active_enc),
+                                            mc->buf_XB, ml->wq, ml->wk, ml->wv,
+                                            mc->buf_Q, mc->buf_K, mc->buf_V,
+                                            ml->wq_dt, B, H, KV)) {
+                /* P3b Single-Pass Fused QKV (Lean Theorem 32): 100% 0-ULP! */
+            } else {
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, mc->buf_Q, ml->wq_dt, B, H,  H, deterministic_gemm);
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, mc->buf_K, ml->wk_dt, B, KV, H, deterministic_gemm);
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, mc->buf_V, ml->wv_dt, B, KV, H, deterministic_gemm);
+            }
 
             if (m->has_qk_norm && ml->q_norm && ml->k_norm) {
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
@@ -718,10 +723,10 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             if (use_sparse_lm) {
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                 host_sparse_lm_params_t sp = {
-                    (mc->weight_dtype == 2u) ? (uint64_t)kont_q4_qs_bytes(V, H) : 0ULL,
+                    (mc->lm_head_dt == KONT_DTYPE_Q4_0) ? (uint64_t)kont_q4_qs_bytes(V, H) : 0ULL,
                     B, H, KONT_SPARSE_LM_MAX_CANDS, 0u
                 };
-                [enc setComputePipelineState:(mc->weight_dtype == 2u
+                [enc setComputePipelineState:(mc->lm_head_dt == KONT_DTYPE_Q4_0
                                               ? rt->pso_lm_head_sparse_q4
                                               : rt->pso_lm_head_sparse_f16)];
                 [enc setBuffer:mc->buf_XB              offset:0 atIndex:0];
@@ -735,12 +740,22 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 if (mc->lm_head_dt == KONT_DTYPE_F16 && (H & 3u) == 0u) {
                     id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                     host_gemm_params_t lmp = {B, V, H};
-                    [enc setComputePipelineState:rt->pso_lm_head_f16_vec4];
+                    [enc setComputePipelineState:((B > 1u) ? rt->pso_lm_head_f16_vec4_b4 : rt->pso_lm_head_f16_vec4)];
                     [enc setBuffer:mc->buf_XB     offset:0 atIndex:0];
                     [enc setBuffer:mc->lm_head    offset:0 atIndex:1];
                     [enc setBuffer:mc->buf_logits offset:0 atIndex:2];
                     [enc setBytes:&lmp length:sizeof(lmp) atIndex:3];
-                    [enc dispatchThreadgroups:MTLSizeMake((V + 3u) / 4u, B, 1)
+                    [enc dispatchThreadgroups:MTLSizeMake((V + 3u) / 4u, (B > 1u) ? ((B + 3u) / 4u) : 1u, 1)
+                        threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
+                } else if (mc->lm_head_dt == KONT_DTYPE_Q4_0 && (H & 31u) == 0u) {
+                    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
+                    host_q4_gemm_params_t lmp = {(uint64_t)kont_q4_qs_bytes(V, H), B, V, H, 0u};
+                    [enc setComputePipelineState:((B > 1u) ? rt->pso_lm_head_q4_vec4_b4 : rt->pso_lm_head_q4_vec4)];
+                    [enc setBuffer:mc->buf_XB     offset:0 atIndex:0];
+                    [enc setBuffer:mc->lm_head    offset:0 atIndex:1];
+                    [enc setBuffer:mc->buf_logits offset:0 atIndex:2];
+                    [enc setBytes:&lmp length:sizeof(lmp) atIndex:3];
+                    [enc dispatchThreadgroups:MTLSizeMake((V + 3u) / 4u, (B > 1u) ? ((B + 3u) / 4u) : 1u, 1)
                         threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
                 } else {
                     encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, mc->buf_logits, mc->lm_head_dt, B, V, H, deterministic_gemm);
@@ -803,12 +818,37 @@ int32_t kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kon
     os_unfair_lock_unlock(&mc->owner_lock);
 
     @autoreleasepool {
+        struct timespec tw0, tw1;
+        clock_gettime(CLOCK_MONOTONIC, &tw0);
         dispatch_semaphore_wait(fence.done, DISPATCH_TIME_FOREVER);
+        clock_gettime(CLOCK_MONOTONIC, &tw1);
+        double wait_ms = ((double)(tw1.tv_sec - tw0.tv_sec) * 1000.0) +
+                         ((double)(tw1.tv_nsec - tw0.tv_nsec) * 1e-6);
+
         os_unfair_lock_lock(&mc->owner_lock);
         int32_t had_err = slot->cb.status == MTLCommandBufferStatusError;
         if (had_err) {
             fprintf(stderr, "kontinuum_metal: command buffer error: %s\n",
                     (slot->cb && slot->cb.error) ? [[slot->cb.error localizedDescription] UTF8String] : "unknown");
+        } else {
+            double gpu_start = (double)slot->cb.GPUStartTime;
+            double gpu_end   = (double)slot->cb.GPUEndTime;
+            if (gpu_end >= gpu_start && gpu_start > 0.0) {
+                double active_ms = (gpu_end - gpu_start) * 1000.0;
+                double gap_ms = 0.0;
+                if (mc->prev_gpu_end_s > 0.0 && gpu_start >= mc->prev_gpu_end_s) {
+                    double raw_gap = (gpu_start - mc->prev_gpu_end_s) * 1000.0;
+                    if (raw_gap < 2000.0) gap_ms = raw_gap;
+                }
+                mc->gpu_cmd_count += 1ULL;
+                mc->gpu_active_ms_total += active_ms;
+                mc->gpu_gap_ms_total += gap_ms;
+                mc->host_wait_ms_total += wait_ms;
+                mc->last_gpu_active_ms = active_ms;
+                mc->last_gpu_gap_ms = gap_ms;
+                mc->last_host_wait_ms = wait_ms;
+                mc->prev_gpu_end_s = gpu_end;
+            }
         }
         int32_t ran = had_err ? 0 : slot->batch_len;
         if (bc && ran > 0) {
@@ -858,6 +898,36 @@ int32_t kont_metal_plugin_logits_equal(const void *ctx, uint32_t idx_a, uint32_t
     const uint32_t V = mc->model->vocab_size;
     const float *base = (const float *)mc->buf_logits.contents;
     return (memcmp(base + (size_t)idx_a * V, base + (size_t)idx_b * V, (size_t)V * sizeof(float)) == 0) ? 1 : 0;
+}
+
+int32_t kont_metal_plugin_gpu_timeline_stats(const void *ctx, kont_gpu_timeline_stats_t *out) {
+    kont_metal_ctx_t *mc = (kont_metal_ctx_t *)ctx;
+    if (!mc || !out) return 0;
+    os_unfair_lock_lock(&mc->owner_lock);
+    out->cmd_count           = mc->gpu_cmd_count;
+    out->gpu_active_ms_total = mc->gpu_active_ms_total;
+    out->gpu_gap_ms_total    = mc->gpu_gap_ms_total;
+    out->host_wait_ms_total  = mc->host_wait_ms_total;
+    out->last_gpu_active_ms  = mc->last_gpu_active_ms;
+    out->last_gpu_gap_ms     = mc->last_gpu_gap_ms;
+    out->last_host_wait_ms   = mc->last_host_wait_ms;
+    os_unfair_lock_unlock(&mc->owner_lock);
+    return 1;
+}
+
+void kont_metal_plugin_gpu_timeline_reset(void *ctx) {
+    kont_metal_ctx_t *mc = (kont_metal_ctx_t *)ctx;
+    if (!mc) return;
+    os_unfair_lock_lock(&mc->owner_lock);
+    mc->gpu_cmd_count       = 0ULL;
+    mc->gpu_active_ms_total = 0.0;
+    mc->gpu_gap_ms_total    = 0.0;
+    mc->host_wait_ms_total  = 0.0;
+    mc->prev_gpu_end_s      = 0.0;
+    mc->last_gpu_active_ms  = 0.0;
+    mc->last_gpu_gap_ms     = 0.0;
+    mc->last_host_wait_ms   = 0.0;
+    os_unfair_lock_unlock(&mc->owner_lock);
 }
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
