@@ -11,16 +11,16 @@
 (export Build server-smp-targets)
 
 (def server-smp-targets
-  '((gxc: "http-json" "-O")
-    (gxc: "fact-store" "-O")
-    (gxc: "plan-owner" "-O")
-    (gxc: "plan-repair" "-O")
-    (gxc: "serve-types" "-O")
-    (gxc: "joint-scheduler" "-O")
-    (gxc: "scheduler-loop" "-O")
-    (gxc: "tree-orchestrator" "-O")
-    (gxc: "tree-search" "-O")
-    (gxc: "http-routes" "-O")
+  '((gxc: "http-json")
+    (gxc: "fact-store")
+    (gxc: "plan-owner")
+    (gxc: "plan-repair")
+    (gxc: "serve-types")
+    (gxc: "joint-scheduler")
+    (gxc: "scheduler-loop")
+    (gxc: "tree-orchestrator")
+    (gxc: "tree-search")
+    (gxc: "http-routes")
     (exe: "main" bin: "kontinuum-serve")))
 
 (def effective-targets

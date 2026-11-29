@@ -215,7 +215,7 @@
                                        (full-prompt (string-append fprompt suffix))
                                        (rid (string-append search-id "-d" (number->string depth) "-" node-id))
                                        (req (make-pending-gen-req s rid full-prompt mt #f
-                                                                  ban csid ttl-ms timeout-ms b-contract #f)))
+                                                                  ban #f #f timeout-ms b-contract csid)))
                                   (lp-b (cdr bs) (fx+ i 1)
                                         (cons (list i node-id full-prompt csid fscore
                                                     (append flineage (list bid)) mt req)

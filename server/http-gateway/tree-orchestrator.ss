@@ -123,7 +123,7 @@
                            (full-prompt (string-append prefix-str suffix))
                            (rid (string-append tree-id "-" bid))
                            (req (make-pending-gen-req s rid full-prompt mt #f
-                                                      ban sid ttl-ms timeout-ms b-contract)))
+                                                      ban #f #f timeout-ms b-contract sid)))
                       (vector-set! reqs-vec i req)
                       (lp (cdr xs) (fx+ i 1) (cons (list i bid mt req) acc))))))
                ;; Enqueue all branches together so the scheduler coalesces them into

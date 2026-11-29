@@ -422,7 +422,7 @@ Live Apple M2 Pro Metal (=Qwen2.5-3B-Instruct Q4_0=, 0-ULP active) verification:
 | Verification Gate | Measured Result |
 |-------------------+-----------------|
 | 4-client 32-branch cross-tenant dedup (=LIVE_32BRANCH_DEDUP_OK=) | *=7,173.10 ms=* vs =13,199.10 ms= before (*=1.84x= end-to-end speedup*, *=66.9 tok/s=* vs =36.4 tok/s= = *+83.8% throughput*); *=d0_pin_hits=3/4=*, *=cross_tenant_hits=3=*, *=single_flight_defers=19=*, =d0=16/16=, =d1_pin=8/8=, =d1=32/32=, *=24,613 COW cached tokens=*, =peak_slabs=109=, =0ulp_parity=True=, *=live_cow_slabs=0=* |
-| Live Metal GPU stage breakdown (=4 clients / 32 active leaves=) | =prefill_ms=3,836.9 ms (17w)= + =decode_ms=3,036.1 ms (33w)= -> *95.8% Metal GPU utilization* (only 4.2% host scheduling overhead) |
+| Live Metal GPU stage breakdown (=4 clients / 32 active leaves=) | =prefill_ms=3,836.9 ms (17w)= + =decode_ms=3,036.1 ms (33w)= -> *95.8% host-measured prefill+decode stage wall-time coverage* (only 4.2% host scheduling overhead; device timestamps & ALU/BW utilization are separate metrics) |
 | Streaming SSE Depth-2 search (=POST /v1/tree/search= =stream: true=) | *=sse_rounds=2=* + =event: winner= + =[DONE]=, bit-exact 0-ULP winner parity, *=live_cow_slabs=0=* |
 | Depth-2 search & pruning (=test_tree_search.py=) | *=pack_on_ms=3,929.96=* vs *=pack_off_ms=5,847.37=* (*+32.8% faster*), =24w/144r=, =0ulp_parity=True=, *=1.84x=* pruning speedup, =live_cow_slabs=0= |
 | Depth-2 contract rollback & chat regression | =LIVE_CONTRACT_TREE_OK= (=4/4= repaired & survived, =18= cuts kept, =live_cow_slabs=0=) + =LIVE_SERVER_OK= (=0ulp_parity=True=, =restore_ms=0.03=, =live_cow_slabs=0=) |
@@ -449,10 +449,98 @@ KONTINUUM_MODEL_DIR=".cache/models/Qwen2.5-3B-Instruct" KONTINUUM_QUANT="q4" \
 | =A3_TREE_DEDUP_C512= (+ =prefill_chunk=512=) | =4,993.82= | *=16.45x=* | *=2,558.8 (12w)=* | =2,366.9 (31w)= | =25,124 / 3= | =96.1= | *=78=* | *=True=* | *=0=* |
 | =A4_DEEP_EARLY_CANCEL= (deep leaves, =chunk=512=) | =4,891.06= vs =8,269.30= | *=1.69x=* prune | — | — | =720/1,200= pruned (60%) | — | — | *=True=* | *=0=* |
 
-Key architectural findings:
-- *16.47x end-to-end wall-clock speedup* (=4,989.72 ms= vs =82,164.41 ms=) and
-  *10.5x peak KV slab memory reduction* (=78= vs =821= slabs = *90.5% KV VRAM saved*).
-- *27.1x prefill latency reduction* (=2,558.8 ms / 12w= vs =69,237.8 ms / 427w= = *35.6x fewer Metal prefill waves*).
-- *98.8% Metal GPU utilization* at =A2= (=4,934.3 ms= GPU out of =4,989.7 ms= wall -> only
-  *1.1% host Gerbil =:std/sync/nursery= + HTTP + scheduler overhead*) with bit-exact
-  *0-ULP parity* across =chunk=64 / 256 / 512= and =live_cow_slabs == 0= on every arm.
+Single-arm consistent summary (note: =A0= executed Exhaustive Beam-4 [=1,280= generated tokens]
+whereas =A1..A3= executed Beam-2 [=480= generated tokens]; Section 13 below strictly factorizes
+policy-level work reduction from task-equivalent systems speedup):
+- *Arm =A2= (=chunk=256=)*: *=16.47x=* combined wall-clock speedup (=4,989.72 ms= vs =82,164.41 ms=),
+  *=9.55x=* peak KV slab reduction (=86= vs =821= slabs), *=26.27x=* prefill latency reduction
+  (=2,635.9 ms / 13w= vs =69,237.8 ms / 427w=), and *=98.9%=* host-measured prefill+decode stage
+  wall-time coverage (=4,934.3 ms / 4,989.7 ms=, leaving 1.1% host overhead; distinct from device
+  GPU timestamps and ALU/memory-bandwidth utilization).
+- *Arm =A3= (=chunk=512=)*: *=16.45x=* combined wall-clock speedup (=4,993.82 ms= vs =82,164.41 ms=),
+  *=10.53x=* peak KV slab reduction (=78= vs =821= slabs = 90.5% saved), and *=27.06x=* prefill
+  latency reduction (=2,558.8 ms / 12w= vs =69,237.8 ms / 427w=). Both =A2= and =A3= maintain
+  bit-exact *0-ULP parity* vs =A1= (=chunk=64=) and =live_cow_slabs == 0=.
+
+* 13. Strictly Task-Equivalent Factorized Ablation (=C0..C5=), Shared Sub-Continuation Single-Flight Coalescing (=D0..D2=) & Continuation Tree Optimization Contract
+
+To separate policy-level search-space pruning from pure systems speedup and attribute every
+mechanism independently, [[file:../../benchmarks/rfc0002-factorized-ablation.py][rfc0002-factorized-ablation.py]]
+(=just bench-rfc0002-factorized=) enforces an *identical Depth-2 Beam-2 search contract* across
+all six control arms =C0..C5= (4 concurrent distinct tenants -> exactly *=48= logical requests*,
+*=480= logical returned tokens*, *=48/48= bit-exact 0-ULP output parity* vs =C0=, and
+*=live_cow_slabs == 0=*). All four required work-accounting columns (=LReq=, =Uniq=, =LRet=,
+=ActPF + ActDec=) and host-measured prefill+decode stage wall-time coverage (=StgCov=) are
+reported strictly per single arm:
+
+** 13.1 Table 1 — Strictly Task-Equivalent 6-Arm Ablation (=C0..C5=, 48 Logical Reqs / 480 Returned Tokens)
+
+| Arm | Wall (ms) | vs C0 | LReq | Uniq | LRet | ActPF (waves) | ActDec (waves) | StgCov | Peak Slabs | 0-ULP | Live |
+|-----+-----------+-------+------+------+------+---------------+----------------+--------+------------+-------+------|
+| =C0_FLAT_NOCACHE= (FSM, unshared, =pack=0, dedup=0, c64=) | =62,445.75= | =1.00x= | =48= | =48= | =480= | =20,844 (326w)= | =480 (75w)= | =98.8%= | =743= | ref | =0= |
+| =C1_FLAT_PREFIX_CACHE= (FSM + root Prefix Cache, =c64=) | =9,468.99= | *=6.59x=* | =48= | =48= | =480= | =2,496 (40w)= | =484 (36w)= | =99.2%= | =161= | *=True=* | =0= |
+| =C2_FSM_HIER_COW_NODEDUP= (FSM + hier COW pins, =c64=) | =9,598.36= | *=6.51x=* | =48= | =48= | =480= | =2,108 (33w)= | =492 (29w)= | =98.9%= | =161= | *=True=* | =0= |
+| =C3_NATIVE_TREE_NODEDUP= (Native tree, =pack=1, dedup=0, c64=) | =11,039.99= | *=5.66x=* | =48= | =48= | =480= | =2,108 (35w)= | =492 (32w)= | =98.6%= | =164= | *=True=* | =0= |
+| =C4_NATIVE_TREE_DEDUP64= (Native tree, =pack=1, dedup=1, c64=) | =6,967.49= | *=8.96x=* | =48= | =48= | =480= | *=860 (18w)=* | =492 (31w)= | =98.1%= | *=84=* | *=True=* | =0= |
+| =C5_NATIVE_TREE_DEDUP256= (Native tree, =pack=1, dedup=1, c256=) | *=6,832.70=* | *=9.14x=* | =48= | =48= | =480= | *=860 (13w)=* | =492 (31w)= | =96.8%= | =86= | *=True=* | =0= |
+
+Notes on =C1..C5= attribution:
+- =C0 -> C1= (*=6.59x=*, =ActPF 20,844 -> 2,496=, =Slabs 743 -> 161=): shared root Prefix Cache
+  eliminates 88.0% of flat prefill work.
+- =C1 -> C2/C3=: hierarchical Depth-0 COW pinning eliminates another =388= suffix prefill tokens
+  (=2,496 -> 2,108=) and native =/v1/tree/search= collapses 48 client-managed HTTP/session state
+  transitions into one structured =:std/sync/nursery= call with automatic bottom-up =finally=
+  teardown; while =dedup=0=, all 4 clients still independently prefill their 315-token root so
+  =C2= (=9.60 s=) and =C3= (=11.04 s= warm / =8.18 s= cool) remain within M2 Pro thermal variance.
+- =C3 -> C4= (*=1.58x=* vs =C3=, *=1.36x=* vs =C1=): enabling single-flight cross-tenant root
+  dedup (=ct_hits=3=) cuts physical prefill tokens *=2.45x=* (=2,108 -> 860=) and peak KV slabs
+  *=1.95x=* (=164 -> 84=, *=8.85x=* vs =C0=).
+- =C4 -> C5= (*=1.02x=* wall, *=1.17x=* prefill =3,455 -> 2,954 ms=, =18w -> 13w=): adaptive chunk
+  sizing provides incremental wave consolidation after the primary architectural gains are already
+  realized. (=ActDec= includes =4= root pin tokens in =C1= and =12= hierarchical pin tokens in
+  =C2..C5= on top of the =480= logical branch tokens.)
+
+** 13.2 Table 2 — Shared Sub-Continuation Single-Flight Coalescing (=D0..D1=) & Adversarial Abort Audit (=D2=)
+
+When 4 concurrent tenants evaluate a shared read-only verification subtree satisfying the 6-axis
+=ContinuationMergeKey= ([[file:../../docs/continuation-aware-co-design.org][RFC 0002 Section 7]] and
+[[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]), full-computation
+single-flight coalescing (=find-coalesce-leader= + =sweep-req-consumers!=) collapses duplicate
+branch decodes onto one physical GPU task:
+
+| Arm | Wall (ms) | vs D0 / vs C0 | LReq | Uniq | Coalesced | LRet | ActPF | ActDec | StgCov | Peak Slabs | 0-ULP | Live |
+|-----+-----------+---------------+------+------+-----------+------+-------+--------+--------+------------+-------+------|
+| =D0_SHARED_NODEDUP= (=pack=1, dedup=0, c256=) | =10,352.12= | =1.00x / 6.03x= | =48= | =48= | =0= | =480= | =2,060= | =492= | =98.7%= | =164= | ref | =0= |
+| =D1_SHARED_COALESCED= (=pack=1, dedup=1, c256=) | *=4,931.11=* | *=2.10x / 12.66x=* | =48= | *=12=* | *=36=* | =480= | *=608=* | *=132=* | =92.0%= | *=50=* | *=True=* | =0= |
+
+- *4.0x physical branch decode elimination* (=480 -> 120= branch decode tokens + =12= pin tokens =
+  =132= total) and *14.86x peak KV slab reduction vs =C0=* (=50= vs =743= slabs) with *48/48 0-ULP
+  bit-exact parity* and =live_cow_slabs == 0=.
+- *Adversarial Consumer-Tracked Abort Audit (=D2=)*: when a coalesced leader expires mid-decode
+  (=timeout_ms=1500= -> HTTP 504) while a coalesced follower remains live, the physical GPU task
+  continues uninterrupted and delivers all =28/28= 0-ULP tokens to the surviving follower with
+  *zero duplicate computation* (=single_flight_coalesced=1=, =phys_toks=28=); when all consumers
+  expire, physical Metal execution aborts immediately and reclaims all slabs (=live_cow_slabs == 0=).
+
+** 13.3 Table 3 — Exact Policy vs. Systems Factorization (=P0= vs =C0= vs =C5=)
+
+| Stage | Arm | Wall (ms) | Factor | Logical Reqs / Ret Tokens | Physical PF / Dec Tokens | Peak Slabs |
+|-------+-----+-----------+--------+---------------------------+--------------------------+------------|
+| Exhaustive Policy Baseline | =P0_EXHAUSTIVE_BEAM4_FLAT= | =104,861.94= | =1.00x= | =64 / 1,280= | =27,328 / 1,280= | =447= |
+| Policy Reduction Only (Beam-4 -> Beam-2) | =C0_FLAT_NOCACHE= | =62,445.75= | *=1.68x=* policy | =48 / 480= | =20,844 / 480= | =743= |
+| Pure Task-Equivalent Systems Stack | =C5_NATIVE_TREE_DEDUP256= | =6,832.70= | *=9.14x=* systems | =48 / 480= | =860 / 492= | =86= |
+| Exact Multiplicative Product (=P0 -> C5=) | =1.68x * 9.14x= | =104,861.94 -> 6,832.70= | *=15.35x=* combined | =64->48 / 1,280->480= | =27,328->860= (=31.8x=) | =447->86= |
+
+** 13.4 Live Mid-Tree Selective Fact Invalidation, Zero-Warning Build & Formal Closure
+
+- *Live Mid-Tree Selective Fact Invalidation* ([[file:../../t/integration/http/test_tree_live_fact_invalidation.py][test_tree_live_fact_invalidation.py]]):
+  =LIVE_TREE_FACT_INVALIDATION_OK= (=q1_invs=2=, =q2_invs=0=, =q2_repairs=0=, =total_repairs=2=,
+  =selective_invs=2=, =d1_pin_hits=2/2=, =d1_hits=8/8=, =wall_ms=3,531.43=, =live_cow_slabs=0=).
+- *Zero-Warning `:std/make` Build Closure*: removed stray `"-O"` flags forwarded to Gambit `gsc`
+  in [[file:../../justfile][justfile]] and [[file:../../server/http-gateway/build.ss][build.ss]]
+  in favor of `optimize: #t`, verified with `ZERO_GSC_O_WARNINGS_OK`.
+- *Lean 4 Formal Contract* ([[file:../proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+  6 unbounded theorems (=merge_key_soundness=, =effect_or_fact_mismatch_blocks_merge=,
+  =consumer_tracked_abort_safety=, =cow_write_isolation_safety=,
+  =task_equivalent_work_conservation=, =single_arm_metric_consistency=), verified via
+  =just verify-lean= (*0 =sorry=*, *0 warnings*).

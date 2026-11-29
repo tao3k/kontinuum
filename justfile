@@ -306,7 +306,7 @@ verify-concurrency-runtime workers="8": build-smp-substrate
       GERBIL_PATH="$stage" \
       GERBIL_LOADPATH="$stage/lib:{{ smp_lib_dir }}" \
       {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e \
-        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "runtime/concurrency/atomic" "-O") (gxc: "runtime/concurrency/control" "-O") (gxc: "runtime/concurrency/nursery" "-O") (gxc: "runtime/concurrency/objects" "-O") (exe: "benchmarks/concurrency-runtime-verify" bin: "kontinuum-concurrency-verify" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" verbose: #t))'; \
+        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "runtime/concurrency/atomic") (gxc: "runtime/concurrency/control") (gxc: "runtime/concurrency/nursery") (gxc: "runtime/concurrency/objects") (exe: "benchmarks/concurrency-runtime-verify" bin: "kontinuum-concurrency-verify" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" optimize: #t verbose: #t))'; \
       "$stage/bin/kontinuum-concurrency-verify" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
 
 # Build the Kontinuum HTTP/SSE server from `server/http-gateway/build.ss` (`(.def Build)`).
@@ -320,13 +320,32 @@ build-server: build-smp-substrate
       GERBIL_PATH="$stage" \
       GERBIL_LOADPATH="$stage/lib:{{ smp_lib_dir }}" \
       {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e \
-        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "server/http-gateway/http-json" "-O") (gxc: "server/http-gateway/fact-store" "-O") (gxc: "server/http-gateway/plan-owner" "-O") (gxc: "server/http-gateway/plan-repair" "-O") (gxc: "server/http-gateway/serve-types" "-O") (gxc: "server/http-gateway/joint-scheduler" "-O") (gxc: "server/http-gateway/scheduler-loop" "-O") (gxc: "server/http-gateway/tree-orchestrator" "-O") (gxc: "server/http-gateway/tree-search" "-O") (gxc: "server/http-gateway/http-routes" "-O") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" verbose: #t))'; \
+        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "server/http-gateway/http-json") (gxc: "server/http-gateway/fact-store") (gxc: "server/http-gateway/plan-owner") (gxc: "server/http-gateway/plan-repair") (gxc: "server/http-gateway/serve-types") (gxc: "server/http-gateway/joint-scheduler") (gxc: "server/http-gateway/scheduler-loop") (gxc: "server/http-gateway/tree-orchestrator") (gxc: "server/http-gateway/tree-search") (gxc: "server/http-gateway/http-routes") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" optimize: #t verbose: #t))'; \
       if [ "$(uname -s)" = Darwin ]; then python3 "{{ justfile_directory() }}/server/http-gateway/package_macos_service.py" "$stage/bin/kontinuum-serve" "{{ smp_serve_dir }}"; \
       else mv "$stage/bin/kontinuum-serve" "{{ smp_serve_bin }}"; fi
 
 [group('serve')]
 serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" quant="q4" workers="8": build-server
     KONTINUUM_PLAN_LOADPATH="{{ kontinuum_loadpath }}" KONTINUUM_PLAN_SOURCE="{{ justfile_directory() }}/server/http-gateway/plan-semantics.ss" KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" "{{ smp_serve_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+
+# Verify online multi-branch COW tree serving, early-cancel pruning, Depth-2 search,
+# contract rollback, selective fact invalidation, and 32-branch cross-tenant dedup on live Metal.
+[group('verification')]
+verify-tree-serving model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4": build-server
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_tree_serve.py
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_tree_search.py
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_tree_scale_and_contract.py
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 t/integration/http/test_tree_live_fact_invalidation.py
+
+# Run the 5-arm RFC 0002 live Metal online tree co-design ablation (A0 flat vs A1..A4 Kontinuum).
+[group('benchmark')]
+bench-rfc0002-ablation model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4": build-server
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 benchmarks/rfc0002-online-tree-ablation.py
+
+# Run the strictly task-equivalent C0..C5 factorized ablation, D0..D2 single-flight coalescing & adversarial abort audit.
+[group('benchmark')]
+bench-rfc0002-factorized model_dir=".cache/models/Qwen2.5-3B-Instruct" quant="q4": build-server
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_QUANT="{{ quant }}" python3 benchmarks/rfc0002-factorized-ablation.py
 
 # Gate G1: Build audited NVIDIA CUDA VMM + 0-ULP FP16/Q4_0 backend on Linux+NVCC hosts (H100/B200).
 [group('build')]
@@ -421,6 +440,8 @@ verify-quint: verify-execution-checkpoint
     python3 dev/proofs/quint/check_shared_syntax_mutations.py --tree-cuts
     quint typecheck dev/proofs/quint/async-metal-pipeline/tree_mask_service.qnt
     python3 dev/proofs/quint/check_shared_syntax_mutations.py --tree-masks
+    quint typecheck dev/proofs/quint/async-metal-pipeline/sparse_slot_repair.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --sparse-slot
     quint typecheck dev/proofs/quint/async-metal-pipeline/speculative_tree_pages.qnt
     quint test --backend=typescript --match '^page.*Test$' dev/proofs/quint/async-metal-pipeline/speculative_tree_pages.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/speculative_winner_page.qnt
@@ -444,6 +465,8 @@ verify-quint: verify-execution-checkpoint
     quint typecheck dev/proofs/quint/async-metal-pipeline/token_piece_wave.qnt
     quint test --backend=typescript --match '^piece.*Test$' dev/proofs/quint/async-metal-pipeline/token_piece_wave.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/branch_sampling.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/sampled_family_draw.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --sampled-family
     quint test --backend=typescript --match '^sampled.*Test$' dev/proofs/quint/async-metal-pipeline/branch_sampling.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/forced_span.qnt
     quint test --backend=typescript --match '^span.*Test$' dev/proofs/quint/async-metal-pipeline/forced_span.qnt
@@ -504,6 +527,7 @@ verify-lean:
     lean dev/proofs/lean/ContinuationKV.lean
     lean dev/proofs/lean/TreeCancelRadixRefinement.lean
     lean dev/proofs/lean/MultiLevelTreeRefinement.lean
+    lean dev/proofs/lean/ContinuationTreeContract.lean
 
 # Check the cancellation bridge with the supplied LeanPoo checkout and its Lean toolchain.
 [group('proofs')]
@@ -539,11 +563,14 @@ verify-lean-poo-engine lean_poo_dir:
     lake env lean --root="$sources" -o "$artifacts/DirectMaskReservation.olean" "$sources/DirectMaskReservation.lean"
     lake env lean --root="$sources" -o "$artifacts/MaskWorkerCrew.olean" "$sources/MaskWorkerCrew.lean"
     lake env lean --root="$sources" -o "$artifacts/TreeMaskPlan.olean" "$sources/TreeMaskPlan.lean"
-    lake env lean "$sources/TreeMaskService.lean"
+    lake env lean --root="$sources" -o "$artifacts/TreeMaskService.olean" "$sources/TreeMaskService.lean"
+    lake env lean "$sources/SparseSlotRepair.lean"
     lake env lean --root="$sources" -o "$artifacts/StructuredStreamRenewal.olean" "$sources/StructuredStreamRenewal.lean"
     lake env lean "$sources/FifoHeadObservation.lean"
     lake env lean --root="$sources" -o "$artifacts/EngineRefinement.olean" "$sources/EngineRefinement.lean"
     lake env lean "$sources/NativePlanHandoff.lean"
+    lake env lean "$sources/C4ContextPrefix.lean"
+    lake env lean "$sources/InheritedGraphQuery.lean"
     lake env lean --root="$sources" -o "$artifacts/HybridCheckpoint.olean" "$sources/HybridCheckpoint.lean"
     lake env lean "$sources/PackedRecovery.lean"
     lake env lean --root="$sources" -o "$artifacts/RankedPrompt.olean" "$sources/RankedPrompt.lean"
@@ -555,9 +582,10 @@ verify-lean-poo-engine lean_poo_dir:
     lake env lean --root="$sources" -o "$artifacts/CausalChunk.olean" "$sources/CausalChunk.lean"
     lake env lean "$sources/FlashRowPacking.lean"
     lake env lean "$sources/MixedResult.lean"
-    for module in BranchSampling MaskedHeadLowering SampledHeadLowering; do
+    for module in BranchSampling MaskedHeadLowering SampledHeadLowering ContinuationTreeContract; do
       lake env lean --root="$sources" -o "$artifacts/$module.olean" "$sources/$module.lean"
     done
+    lake env lean "$sources/SampledFamilyDraw.lean"
     lake env lean "$sources/QuantizedWeightView.lean"
     lake env lean --root="$sources" -o "$artifacts/GreedyScoreReturn.olean" "$sources/GreedyScoreReturn.lean"
     lake env lean "$sources/TerminalFamily.lean"

@@ -178,5 +178,82 @@ cores, 19-core Metal GPU, 32 GB Unified Memory) with fixed weights
 3. *Repository verification*:
    - Formal model checks: =just verify-formal= (Lean 4 + Quint).
    - Composable scheduling & Ascent legality unit/integration tests: =just test=.
-   - M2 empirical evidence: =just bench-h2= and =just bench-h1-h3=, archived in
+   - M2 empirical evidence: =just bench-h2=, =just bench-h1-h3=, =just verify-tree-serving=,
+     =just bench-rfc0002-ablation=, and =just bench-rfc0002-factorized=, archived in
      [[file:../dev/evidence/continuation-aware-co-design-m2.org][dev/evidence/continuation-aware-co-design-m2.org]].
+
+* 6. Verified Live Apple M2 Pro Metal & Formal Closure Summary
+
+All three RFC hypotheses (H1--H3) and the full online serving stack (=Server.http-gateway=,
+=POST /v1/tree/generate=, =POST /v1/tree/search= with =stream: true=) have been verified
+end-to-end on real =Qwen2.5-3B-Instruct Q4_0= weights over Apple M2 Pro Metal and native
+Gerbil =:std/sync/nursery=, =:std/control=, =:std/sync/atomic=, and =:std/actor=.
+All summary rows below obey strict *single-arm metric consistency* (no cross-arm column
+cherry-picking) and strictly separate *task-equivalent systems speedup* from *policy-level
+search-space pruning*:
+
+| Dimension | Verified Result (Single-Arm Consistent, Apple M2 Pro Metal + Formal Gates) |
+|-----------+----------------------------------------------------------------------------|
+| Strictly task-equivalent ablation (=C0..C5=, 48 logical reqs, 480 returned tok, 48/48 0-ULP) | Single arm =C5_NATIVE_TREE_DEDUP256= vs =C0_FLAT_NOCACHE=: *=9.14x=* pure systems speedup (=6,832.70 ms= vs =62,445.75 ms=), *=8.64x=* peak KV slab reduction (=86= vs =743= slabs), *=24.2x=* fewer physical prefill tokens (=860= vs =20,844=), =96.8%= host-measured prefill+decode stage wall-time coverage; =C4= (=chunk=64=, =dedup=1=) achieves *=8.96x=* (=6,967.49 ms=, =84= slabs, =1.58x= faster than =C3= dedup-OFF =11,039.99 ms=, =1.36x= faster than =C1= flat Prefix Cache =9,468.99 ms=) |
+| Shared sub-continuation single-flight coalescing (=D0= vs =D1=, 48 logical reqs, 480 returned tok, 48/48 0-ULP) | Single arm =D1_SHARED_COALESCED= vs =D0_SHARED_NODEDUP=: *=2.10x=* faster (=4,931.11 ms= vs =10,352.12 ms=; *=12.66x=* vs =C0=), collapsing =48= logical requests to *=12=* unique physical branch evaluations (=36= coalesced followers), =492 -> 132= actual decode tokens (=4.0x= branch decode elimination), =164 -> 50= peak KV slabs (*=14.86x=* slab reduction vs =C0=), *=live_cow_slabs = 0=* |
+| Policy-level pruning factorization (=P0= vs =C0= vs =C5=) | Exhaustive Beam-4 (=P0=, =64= reqs / =1,280= tok, =104,861.94 ms=) -> Beam-2 (=C0=, =48= reqs / =480= tok, =62,445.75 ms=) isolates *=1.68x=* policy reduction; combined =P0 -> C5= = *=15.35x=* (=1.68x * 9.14x= exact factorization). Separately, mid-stream first-accept pruning (=test_tree_serve.py=) achieves *=2.69x=* (=2,117.90 ms= vs =5,703.81 ms=, =364/364= tokens pruned, 0-ULP, =live_cow_slabs = 0=) |
+| Mid-tree =:std/control= contract repair & selective fact invalidation | Depth-2 contract rollback =4/4= repaired & survived (=18= cuts kept); live =test_tree_live_fact_invalidation.py= confirms mid-flight =POST /v1/facts/update= on =Q1= selectively invalidates *=2/2=* =Q1=-watching branches while leaving =Q2=-watching siblings at *=0=* invalidations / *=0=* repairs (=d1_pin=2/2=, =d1=8/8=, =live_cow_slabs = 0=) |
+| Formal verification closure (=just verify-lean=, Quint, SysML v2) | Machine-checked Lean 4 proofs (=ContinuationKV.lean=, =TreeCancelRadixRefinement.lean= 5 theorems, =MultiLevelTreeRefinement.lean= 7 theorems, =ContinuationTreeContract.lean= 6 theorems, =GambitActorHandoff.lean= 9 upstream bridges; *0 =sorry=*, *0 warnings*), Quint bounded/simulation (=tree_cancel_radix_release.qnt= 3/3 + 5,000 traces / 0 violations), SysML v2 (=REQ-CONTROL-ATOMIC-SAFETY=, =REQ-ONLINE-TREE-PRUNING=, =tree-pruning.sysml=) |
+
+* 7. Continuation Execution Tree Optimization Contract
+
+Code identity of a captured continuation \(k\) is *never* sufficient by itself to merge two
+concurrent branches or cross-tenant subtrees. Kontinuum enforces a 6-axis *Continuation
+Execution Tree Optimization Contract* across both the scheduler runtime
+([[file:../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]]) and unbounded Lean 4
+proofs ([[file:../dev/proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
+
+** 7.1 6-Axis =ContinuationMergeKey=
+
+Two logical evaluations \(e_1, e_2\) are eligible for single-flight coalescing or
+cross-tenant COW prefix sharing *if and only if* all six axes match:
+1. *Model & Plan Version*: identical model weights, quantization (=Q4_0=/=FP16=), KV layout,
+   and plan/schema version.
+2. *Exact Input Prefix Tokens*: bit-exact token vector equality (=shared-prefix-len = plen=),
+   never hash-only matching (eliminating 64-bit hash-collision false merges).
+3. *Effect & Non-Interference Class*: =pureReadOnly= only. Any branch carrying a stateful
+   =plan_contract= (mutable repair rules / live-fact bindings) or external tool write
+   (=statefulRepair= / =externalWrite=) is strictly excluded from full-computation merging.
+4. *Associated Fact-Store Epoch*: matching resident =fact-store-epoch= so mutations via
+   =POST /v1/facts/update= prevent stale cross-epoch reuse.
+5. *Sampling & Masking Policy*: identical =max_tokens=, =ban_substr= logit mask, and
+   deterministic sampling/RNG configuration.
+6. *Numerical Invariance Policy*: =batchInvariant0ULP= active on Metal kernels so coalesced
+   and solo executions agree bit-for-bit (=0-ULP=).
+
+** 7.2 Four Runtime Guarantees for Mergeable vs. Diverging Futures
+
+When the compiler and runtime jointly verify =canMerge(k1, k2) = true=:
+1. *Single-Flight Multi-Waiter Coalescing*: multiple logical requests attach to one physical
+   in-flight GPU task (=leader.followers=), consuming =0= additional KV slabs and =0=
+   additional Metal waves.
+2. *Immutable Prefix & Result Sharing*: ancestor KV slabs are shared O(1) via refcounted COW
+   Radix-TTL entries; pure branch completions fan out their immutable result to all surviving
+   waiters at 0-ULP parity.
+3. *Copy-on-Write Isolation for Mutating/Diverging Branches*: any branch with distinct suffix
+   tokens, logit masks, or repair rollbacks forks an independent private tail slab
+   (=kont_seq_ensure_writable_block=) while preserving immutable ancestor slabs for all
+   remaining readers.
+4. *Consumer-Tracked Abort & Zero-Leak Reclamation*: cancelling one consumer (including the
+   original leader) detaches only that consumer while keeping the physical GPU task alive for
+   surviving followers; physical Metal wave submission stops and slabs reclaim
+   (=live_cow_slabs == 0=) *if and only if* =live_consumers == 0=.
+
+** 7.3 Work Conservation & Metric Reporting Discipline
+
+Every benchmark and evidence table reports four explicit work-accounting quantities per arm:
+- *Logical Requests* (=LReq=), *Unique Physical Evaluations* (=Uniq=),
+- *Logical Returned Tokens* (=LRet=), and *Actual Physically Computed Tokens* (=ActPF + ActDec=).
+
+Within any task-equivalent workload, work obeys exact conservation
+(=ContinuationTreeContract.task_equivalent_work_conservation=):
+\[\text{LogicalWork} = \text{ReusedCOWPrefix} + \text{ActualPhysicalWork} + \text{CoalescedFollowerWork},\]
+while policy-level subtree pruning (=PrunedSubtreeWork=) is reported in a separate table.
+Timing coverage computed from host-side Metal await sums (=(prefill_ms + decode_ms) / wall_ms=)
+is reported strictly as *host-measured prefill+decode stage wall-time coverage*—distinct from
+device-side GPU timestamps and ALU/memory-bandwidth utilization.

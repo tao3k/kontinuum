@@ -33,6 +33,7 @@
         fact-store-list-facts
         fact-store-list-writes
         fact-store-write-count
+        fact-store-epoch
         fact-store-reset!)
 
 (defstruct fact-entry
@@ -369,6 +370,14 @@
     (let ((n (length s.write-order)))
       (mutex-unlock! s.mu)
       n)))
+
+(def (fact-store-epoch (fs : fact-store))
+  => :fixnum
+  (using (s fs :- fact-store)
+    (mutex-lock! s.mu)
+    (let ((e s.mutation-count))
+      (mutex-unlock! s.mu)
+      e)))
 
 ;;; Explicit administrative reset (`DELETE /v1/facts`) for benchmark isolation only.
 ;;; Never called by inference rollback!

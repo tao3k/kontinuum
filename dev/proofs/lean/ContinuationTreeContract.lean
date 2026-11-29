@@ -1,0 +1,262 @@
+-- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+-- SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+--
+-- Unbounded Lean 4 Formal Specification & Proofs for the Continuation Execution
+-- Tree Optimization Contract (RFC 0002 Section 7):
+--   1. 6-Axis `ContinuationMergeKey` soundness (`merge_key_soundness`):
+--      identical (model/quant, prefix tokens, pure effect class, fact epoch,
+--      sampling/guard policy, 0-ULP numerical policy) => identical pure result.
+--   2. Non-interference guard (`effect_or_fact_mismatch_blocks_merge`):
+--      stateful/external effects or any axis mismatch strictly forbids merging.
+--   3. Consumer-tracked single-flight abort safety (`consumer_tracked_abort_safety`):
+--      a coalesced physical GPU task may abort iff `liveConsumers = 0`, and
+--      teardown reclaims all slabs (`liveSlabs = 0`).
+--   4. Copy-on-Write branch isolation (`cow_write_isolation_safety`):
+--      a mutating branch forks an independent private slab while preserving
+--      immutable ancestor slabs for all remaining readers.
+--   5. Task-equivalent work conservation (`task_equivalent_work_conservation`):
+--      exact accounting separating COW prefix reuse, single-flight coalescing,
+--      unique physical GPU tokens, and policy-level subtree pruning.
+--   6. Single-arm reporting consistency (`single_arm_metric_consistency`):
+--      prevents cherry-picking best metrics from different experiment arms.
+--
+-- Mirrors:
+--   - server/http-gateway/scheduler-loop.ss (`find-cross-tenant-session`,
+--     `in-flight-pin-leader?`, `find-coalesce-leader`, `sweep-req-consumers!`)
+--   - server/http-gateway/serve-types.ss (`pinned-session`, `gen-req`)
+
+namespace Kontinuum.ContinuationTreeContract
+
+inductive EffectClass where
+  | pureReadOnly
+  | statefulRepair
+  | externalWrite
+  deriving DecidableEq, Repr
+
+inductive NumericalPolicy where
+  | batchInvariant0ULP
+  | nonDeterministic
+  deriving DecidableEq, Repr
+
+/-- 6-Axis Continuation Execution Tree Merge Key.
+    Code identity alone is never sufficient to merge two continuations. -/
+structure ContinuationMergeKey where
+  modelQuantId    : Nat
+  prefixTokens    : List Nat
+  effectClass     : EffectClass
+  factEpoch       : Nat
+  samplingPolicy  : Nat
+  numericalPolicy : NumericalPolicy
+  deriving DecidableEq, Repr
+
+/-- Exact runtime admission predicate for single-flight / cross-tenant merging. -/
+def canMerge (k1 k2 : ContinuationMergeKey) : Bool :=
+  decide (k1.effectClass = EffectClass.pureReadOnly) &&
+  decide (k2.effectClass = EffectClass.pureReadOnly) &&
+  decide (k1.numericalPolicy = NumericalPolicy.batchInvariant0ULP) &&
+  decide (k2.numericalPolicy = NumericalPolicy.batchInvariant0ULP) &&
+  decide (k1.modelQuantId = k2.modelQuantId) &&
+  decide (k1.prefixTokens = k2.prefixTokens) &&
+  decide (k1.factEpoch = k2.factEpoch) &&
+  decide (k1.samplingPolicy = k2.samplingPolicy)
+
+/-- Theorem 1: If `canMerge k1 k2 = true`, then `k1 = k2` across all 6 axes,
+    so any deterministic pure evaluator produces bit-exact identical outputs. -/
+theorem merge_key_soundness
+    {α : Type}
+    (evalPure : ContinuationMergeKey → α)
+    (k1 k2 : ContinuationMergeKey)
+    (hMerge : canMerge k1 k2 = true) :
+    k1 = k2 ∧ evalPure k1 = evalPure k2 := by
+  unfold canMerge at hMerge
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hMerge
+  rcases hMerge with ⟨⟨⟨⟨⟨⟨⟨he1, he2⟩, hn1⟩, hn2⟩, hm⟩, hp⟩, hf⟩, hs⟩
+  have heq : k1 = k2 := by
+    cases k1; cases k2
+    simp only at he1 he2 hn1 hn2 hm hp hf hs
+    subst hm hp hf hs
+    rw [he1, ← he2, hn1, ← hn2]
+  exact ⟨heq, congrArg evalPure heq⟩
+
+/-- Theorem 2: Non-interference guard — stateful/external effects, non-0-ULP
+    numerical policy, or any fact-epoch/prefix/model/sampling mismatch strictly
+    blocks merging (`canMerge k1 k2 = false`). -/
+theorem effect_or_fact_mismatch_blocks_merge
+    (k1 k2 : ContinuationMergeKey)
+    (hBlock :
+      k1.effectClass ≠ EffectClass.pureReadOnly ∨
+      k2.effectClass ≠ EffectClass.pureReadOnly ∨
+      k1.factEpoch ≠ k2.factEpoch ∨
+      k1.prefixTokens ≠ k2.prefixTokens ∨
+      k1.modelQuantId ≠ k2.modelQuantId ∨
+      k1.samplingPolicy ≠ k2.samplingPolicy ∨
+      k1.numericalPolicy ≠ NumericalPolicy.batchInvariant0ULP ∨
+      k2.numericalPolicy ≠ NumericalPolicy.batchInvariant0ULP) :
+    canMerge k1 k2 = false := by
+  cases h : canMerge k1 k2 with
+  | false => rfl
+  | true =>
+    unfold canMerge at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    rcases h with ⟨⟨⟨⟨⟨⟨⟨he1, he2⟩, hn1⟩, hn2⟩, hm⟩, hp⟩, hf⟩, hs⟩
+    rcases hBlock with h1 | h2 | h3 | h4 | h5 | h6 | h7 | h8
+    · exact absurd he1 h1
+    · exact absurd he2 h2
+    · exact absurd hf h3
+    · exact absurd hp h4
+    · exact absurd hm h5
+    · exact absurd hs h6
+    · exact absurd hn1 h7
+    · exact absurd hn2 h8
+
+/-- Single-flight physical task with one leader and `liveFollowers` coalesced
+    consumers sharing one physical KV sequence (`liveSlabs`). -/
+structure SingleFlightTask where
+  leaderLive    : Bool
+  liveFollowers : Nat
+  liveSlabs     : Nat
+  deriving DecidableEq, Repr
+
+def liveConsumers (t : SingleFlightTask) : Nat :=
+  (if t.leaderLive then 1 else 0) + t.liveFollowers
+
+def canPhysicalAbort (t : SingleFlightTask) : Bool :=
+  decide (liveConsumers t = 0)
+
+def cancelLeader (t : SingleFlightTask) : SingleFlightTask :=
+  { t with leaderLive := false }
+
+def cancelOneFollower (t : SingleFlightTask) : SingleFlightTask :=
+  { t with liveFollowers := t.liveFollowers - 1 }
+
+def abortAndReclaim (t : SingleFlightTask) : SingleFlightTask :=
+  if canPhysicalAbort t then { t with liveSlabs := 0 } else t
+
+/-- Theorem 3: Consumer-tracked abort safety:
+    (a) Cancelling the leader while >= 1 follower remains live NEVER permits
+        physical abort.
+    (b) Cancelling a follower while the leader remains live NEVER permits
+        physical abort.
+    (c) Once leader and all followers cancel (`liveConsumers = 0`), physical
+        abort is enabled and reclaims all KV slabs (`liveSlabs = 0`). -/
+theorem consumer_tracked_abort_safety (t : SingleFlightTask) :
+    (t.liveFollowers > 0 → canPhysicalAbort (cancelLeader t) = false) ∧
+    (t.leaderLive = true → canPhysicalAbort (cancelOneFollower t) = false) ∧
+    (t.leaderLive = false → t.liveFollowers = 0 →
+      canPhysicalAbort t = true ∧ (abortAndReclaim t).liveSlabs = 0) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro hf
+    unfold canPhysicalAbort liveConsumers cancelLeader
+    simp only [Bool.false_eq_true, ↓reduceIte, Nat.zero_add, decide_eq_false_iff_not]
+    omega
+  · intro hl
+    unfold canPhysicalAbort liveConsumers cancelOneFollower
+    simp only [hl, ↓reduceIte, decide_eq_false_iff_not]
+    omega
+  · intro hl hf
+    have hAbort : canPhysicalAbort t = true := by
+      unfold canPhysicalAbort liveConsumers
+      simp [hl, hf]
+    refine ⟨hAbort, ?_⟩
+    unfold abortAndReclaim
+    simp [hAbort]
+
+/-- Copy-on-Write slab state for an ancestor slab shared by `sharedReaders`
+    branches when one diverging branch writes a mutated tail. -/
+structure CowBranchState where
+  ancestorRefCount : Nat
+  ancestorVersion  : Nat
+  privateSlabs     : Nat
+  deriving DecidableEq, Repr
+
+def cowForkOnWrite (st : CowBranchState) : CowBranchState :=
+  { ancestorRefCount := st.ancestorRefCount - 1
+    ancestorVersion  := st.ancestorVersion
+    privateSlabs     := st.privateSlabs + 1 }
+
+/-- Theorem 4: When a diverging branch writes while `ancestorRefCount >= 2`,
+    COW isolation creates an independent private slab while preserving the
+    ancestor version and keeping `ancestorRefCount >= 1` for remaining readers. -/
+theorem cow_write_isolation_safety
+    (st : CowBranchState)
+    (hShared : st.ancestorRefCount ≥ 2) :
+    (cowForkOnWrite st).ancestorVersion = st.ancestorVersion ∧
+    (cowForkOnWrite st).ancestorRefCount ≥ 1 ∧
+    (cowForkOnWrite st).privateSlabs = st.privateSlabs + 1 := by
+  unfold cowForkOnWrite
+  dsimp only
+  refine ⟨rfl, ?_, rfl⟩
+  omega
+
+/-- Exact work-accounting ledger separating systems reuse/coalescing from
+    policy-level search-space pruning. -/
+structure WorkLedger where
+  reusedCowPrefixToks   : Nat
+  uniquePhysicalPrefill : Nat
+  uniquePhysicalDecode  : Nat
+  coalescedFollowerToks : Nat
+  prunedSubtreeToks     : Nat
+  deriving DecidableEq, Repr
+
+def actualComputedTokens (w : WorkLedger) : Nat :=
+  w.uniquePhysicalPrefill + w.uniquePhysicalDecode
+
+def logicalEquivalentTokens (w : WorkLedger) : Nat :=
+  w.reusedCowPrefixToks + actualComputedTokens w + w.coalescedFollowerToks
+
+def exhaustiveUnprunedTokens (w : WorkLedger) : Nat :=
+  logicalEquivalentTokens w + w.prunedSubtreeToks
+
+/-- Theorem 5: Task-equivalent work conservation:
+    (a) Actual physical GPU tokens never exceed logical task-equivalent tokens.
+    (b) Every token saved within a task-equivalent comparison is strictly
+        accounted for by `reusedCowPrefixToks + coalescedFollowerToks`.
+    (c) Policy-level pruning (`prunedSubtreeToks`) is strictly isolated from
+        task-equivalent logical work. -/
+theorem task_equivalent_work_conservation (w : WorkLedger) :
+    actualComputedTokens w ≤ logicalEquivalentTokens w ∧
+    logicalEquivalentTokens w - actualComputedTokens w =
+      w.reusedCowPrefixToks + w.coalescedFollowerToks ∧
+    exhaustiveUnprunedTokens w - logicalEquivalentTokens w = w.prunedSubtreeToks := by
+  simp only [actualComputedTokens, logicalEquivalentTokens, exhaustiveUnprunedTokens]
+  omega
+
+/-- Single-arm reporting discipline: metrics reported as one configuration must
+    originate from one arm identifier, never cherry-picked across arms. -/
+structure ArmMetrics where
+  armId     : Nat
+  wallMs    : Nat
+  peakSlabs : Nat
+  prefillMs : Nat
+  deriving DecidableEq, Repr
+
+structure ReportedSummary where
+  speedupArmId : Nat
+  slabArmId    : Nat
+  prefillArmId : Nat
+  deriving DecidableEq, Repr
+
+def singleArmConsistent (r : ReportedSummary) : Prop :=
+  r.speedupArmId = r.slabArmId ∧ r.slabArmId = r.prefillArmId
+
+def summarizeSingleArm (a : ArmMetrics) : ReportedSummary :=
+  { speedupArmId := a.armId
+    slabArmId    := a.armId
+    prefillArmId := a.armId }
+
+/-- Theorem 6: Reporting from one arm always satisfies `singleArmConsistent`,
+    whereas mixing distinct arms (e.g. A2 speedup with A3 slabs) violates it. -/
+theorem single_arm_metric_consistency
+    (a1 a2 : ArmMetrics)
+    (hDiff : a1.armId ≠ a2.armId) :
+    singleArmConsistent (summarizeSingleArm a1) ∧
+    ¬ singleArmConsistent
+        { speedupArmId := a1.armId
+          slabArmId    := a2.armId
+          prefillArmId := a2.armId } := by
+  constructor
+  · exact ⟨rfl, rfl⟩
+  · intro hBad
+    exact hDiff hBad.1
+
+end Kontinuum.ContinuationTreeContract

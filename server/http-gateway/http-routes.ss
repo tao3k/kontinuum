@@ -32,11 +32,13 @@
                         (session-id :? :string)
                         (tool-ttl-ms :? :fixnum)
                         (timeout-ms :? :real)
-                        (contract :? plan-contract))
+                        (contract :? plan-contract)
+                        (parent-session-id #f))
   => :void
   (using (s st :- server-state)
     (let* ((req (make-pending-gen-req s req-id prompt-str max-toks stream?
-                                      ban-substr session-id tool-ttl-ms timeout-ms contract))
+                                      ban-substr session-id tool-ttl-ms timeout-ms contract
+                                      parent-session-id))
            (plen (gen-req-plen req)))
       (enqueue-request! s req)
       (if stream?
@@ -144,7 +146,7 @@
               ("tree_early_cancel" #t)
               ("tree_multi_level_search" #t)
               ("tree_streaming_sse" #t)
-              ("cross_tenant_cow_dedup" #t))))
+              ("cross_tenant_cow_dedup" s.cross-tenant-dedup?))))
 
     (def (handle-models (_req : Request) (resp : ResponseHandler))
       => :void
@@ -179,7 +181,9 @@
               ("joint_cuts_replayed" (atomic-fxbox-ref s.joint-cuts-replayed (memory-order acquire)))
               ("cross_tenant_cow_hits" (atomic-fxbox-ref s.cross-tenant-hits (memory-order acquire)))
               ("single_flight_defers" (atomic-fxbox-ref s.single-flight-defers (memory-order acquire)))
+              ("single_flight_coalesced" (atomic-fxbox-ref s.single-flight-coalesced (memory-order acquire)))
               ("prefill_waves" (atomic-fxbox-ref s.prefill-waves (memory-order acquire)))
+              ("prefill_tokens_computed" (atomic-fxbox-ref s.prefill-tokens (memory-order acquire)))
               ("prefill_ms" (/ (exact->inexact (atomic-fxbox-ref s.prefill-us (memory-order acquire))) 1000.0))
               ("decode_waves" (atomic-fxbox-ref s.decode-waves (memory-order acquire)))
               ("decode_ms" (/ (exact->inexact (atomic-fxbox-ref s.decode-us (memory-order acquire))) 1000.0))
@@ -277,6 +281,8 @@
                (ban-substr (and (string? ban-raw) ban-raw))
                (sid-raw (json-get obj "session_id"))
                (session-id (and (string? sid-raw) sid-raw))
+               (psid-raw (json-get obj "parent_session_id"))
+               (parent-session-id (and (string? psid-raw) psid-raw))
                (ttl-raw (json-get obj "tool_ttl_ms"))
                (tool-ttl-ms (and (real? ttl-raw) (> ttl-raw 0)
                                  (inexact->exact (floor ttl-raw))))
@@ -289,7 +295,8 @@
                          custom-rid
                          (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
           (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
-                             ban-substr session-id tool-ttl-ms timeout-ms contract))))
+                             ban-substr session-id tool-ttl-ms timeout-ms contract
+                             parent-session-id))))
 
     (def (handle-tree-generate (req : Request) (resp : ResponseHandler))
       => :void

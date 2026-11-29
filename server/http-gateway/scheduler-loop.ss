@@ -81,27 +81,46 @@
                         (external-writes-preserved . ,(fact-store-write-count s.facts))))))))
         (unless r.contract
           (reclaim-req-resources! r))
-        (cond
-         ((eq? reason 'cancelled)
-          (atomic-fxbox-fetch-add! s.reqs-cancelled 1 (memory-order relaxed)))
-         ((eq? reason 'timeout)
-          (atomic-fxbox-fetch-add! s.reqs-timed-out 1 (memory-order relaxed)))
-         ((eq? reason 'oom)
-          (atomic-fxbox-fetch-add! s.reqs-oom 1 (memory-order relaxed)))
-         (else
-          (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))))
-        (atomic-fxbox-fetch-add! s.toks-generated n-gen (memory-order relaxed))
-        (req-push-event! r
-          (cons 'done
-                `((reason . ,reason)
-                  (text . ,text)
-                  (plen . ,r.plen)
-                  (n-gen . ,n-gen)
-                  (ttl-hit? . ,r.ttl-hit?)
-                  (ttl-cached . ,r.ttl-cached)
-                  (accepted? . ,r.accepted?)
-                  (repairs . ,r.repairs-used)
-                  (receipt-obj . ,receipt-obj))))))))
+        (let ((done-ev
+               (cons 'done
+                     `((reason . ,reason)
+                       (text . ,text)
+                       (plen . ,r.plen)
+                       (n-gen . ,n-gen)
+                       (ttl-hit? . ,r.ttl-hit?)
+                       (ttl-cached . ,r.ttl-cached)
+                       (accepted? . ,r.accepted?)
+                       (repairs . ,r.repairs-used)
+                       (receipt-obj . ,receipt-obj))))
+              (followers r.followers))
+          (set! r.followers '())
+          ;; Physical decode tokens are counted once for the single physical task.
+          (atomic-fxbox-fetch-add! s.toks-generated n-gen (memory-order relaxed))
+          (unless r.leader-detached?
+            (cond
+             ((eq? reason 'cancelled)
+              (atomic-fxbox-fetch-add! s.reqs-cancelled 1 (memory-order relaxed)))
+             ((eq? reason 'timeout)
+              (atomic-fxbox-fetch-add! s.reqs-timed-out 1 (memory-order relaxed)))
+             ((eq? reason 'oom)
+              (atomic-fxbox-fetch-add! s.reqs-oom 1 (memory-order relaxed)))
+             (else
+              (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))))
+            (req-push-event! r done-ev))
+          ;; Fan out the immutable completion result to all surviving coalesced followers.
+          (for-each
+            (lambda ((f :- gen-req))
+              (cond
+               ((eq? reason 'cancelled)
+                (atomic-fxbox-fetch-add! s.reqs-cancelled 1 (memory-order relaxed)))
+               ((eq? reason 'timeout)
+                (atomic-fxbox-fetch-add! s.reqs-timed-out 1 (memory-order relaxed)))
+               ((eq? reason 'oom)
+                (atomic-fxbox-fetch-add! s.reqs-oom 1 (memory-order relaxed)))
+               (else
+                (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))))
+              (req-push-event! f done-ev))
+            followers))))))
 
 (def (sweep-expired-sessions! (st : server-state) (force-all? : :boolean))
   => :void
@@ -146,38 +165,148 @@
     (condition-variable-signal! s.q-cv)
     (mutex-unlock! s.q-mutex)))
 
-(def (find-cross-tenant-session (st : server-state) (pvec : :vector) (now : :integer))
-  (using (s st :- server-state)
-    (let ((best-ps #f)
-          (best-len 0))
-      (hash-for-each
-        (lambda (_sid (ps :- pinned-session))
-          (when (and (< now ps.expire-ms)
-                     (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))
-            (let ((slen (shared-prefix-len ps.pvec pvec)))
-              (when (and (fx>= slen s.tokens-per-block) (fx> slen best-len))
-                (set! best-len slen)
-                (set! best-ps ps)))))
-        s.session-seqs)
-      (values best-ps best-len))))
-
-(def (in-flight-pin-leader? (active : :list) (session-seqs :~ hash-table?) (r : gen-req))
+(def (req-uses-live-facts? (r : gen-req))
   => :boolean
   (using (rr r :- gen-req)
-    (if (and rr.session-id
+    (if (and rr.contract (plan-contract-use-live-facts? rr.contract)) #t #f)))
+
+;;; Continuation Execution Tree Merge Contract (RFC 0002 Section 7):
+;;; Cross-tenant COW prefix sharing is permitted ONLY when:
+;;;   1. `s.cross-tenant-dedup?` is enabled,
+;;;   2. The pinned entry is still live in both session map and radix cache,
+;;;   3. Exact prefix token equality holds for >= 1 full KV block (`tokens-per-block`),
+;;;   4. If the incoming request depends on live facts, its current `fact-epoch`
+;;;      matches the pinned session's `ps.fact-epoch` (preventing cross-epoch merges).
+(def (find-cross-tenant-session (st : server-state) (req : gen-req) (now : :integer))
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (if (not s.cross-tenant-dedup?)
+      (values #f 0)
+      (let ((best-ps #f)
+            (best-len 0)
+            (live-facts? (req-uses-live-facts? r))
+            (cur-epoch (fact-store-epoch s.facts)))
+        (hash-for-each
+          (lambda (_sid (ps :- pinned-session))
+            (when (and (< now ps.expire-ms)
+                       (or (not live-facts?) (= ps.fact-epoch cur-epoch))
+                       (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))
+              (let ((slen (shared-prefix-len ps.pvec r.pvec)))
+                (when (and (fx>= slen s.tokens-per-block) (fx> slen best-len))
+                  (set! best-len slen)
+                  (set! best-ps ps)))))
+          s.session-seqs)
+        (values best-ps best-len)))))
+
+;;; Single-Flight In-Flight Pin-Leader Deduplication Contract:
+;;; Defers a duplicate root pin waiter ONLY when `dedup?` is enabled, the
+;;; in-flight leader is uncancelled, token vectors match bit-for-bit (guarding
+;;; against hash collisions), and effect/guard classes (`ban-substr`, live-facts)
+;;; are compatible.
+(def (in-flight-pin-leader? (active : :list) (session-seqs :~ hash-table?) (dedup? : :boolean) (r : gen-req))
+  => :boolean
+  (using (rr r :- gen-req)
+    (if (and dedup?
+             rr.session-id
              (not (hash-get session-seqs rr.session-id))
              (fx>= rr.plen 32))
+      (let ((rr-lf? (req-uses-live-facts? rr)))
+        (let lp ((xs active))
+          (if (null? xs)
+            #f
+            (using (o (car xs) :- gen-req)
+              (if (and o.session-id
+                       (not (req-cancelled-now? o))
+                       (not (hash-get session-seqs o.session-id))
+                       (= o.phash rr.phash)
+                       (fx= o.plen rr.plen)
+                       (fx= (shared-prefix-len o.pvec rr.pvec) rr.plen)
+                       (equal? o.ban-substr rr.ban-substr)
+                       (eq? (req-uses-live-facts? o) rr-lf?)
+                       (fx< o.prefill-pos o.plen))
+                #t
+                (lp (cdr xs)))))))
+      #f)))
+
+;;; Full-Computation Single-Flight Coalescing Contract (RFC 0002 Section 7):
+;;; Allows multiple identical pure non-pinning logical requests to share ONE
+;;; physical in-flight GPU task when all 6 axes of `ContinuationMergeKey` match:
+;;;   (model/quant, exact token vector, pure effect class, fact_epoch,
+;;;    sampling/max_tokens/ban_substr, 0-ULP policy).
+(def (find-coalesce-leader (active : :list) (dedup? : :boolean) (r : gen-req))
+  (using (rr r :- gen-req)
+    (if (and dedup?
+             (not rr.session-id)
+             (not rr.stream?)
+             (not rr.contract))
       (let lp ((xs active))
         (if (null? xs)
           #f
           (using (o (car xs) :- gen-req)
-            (if (and o.session-id
-                     (not (hash-get session-seqs o.session-id))
+            (if (and (not o.session-id)
+                     (not o.stream?)
+                     (not o.contract)
+                     (or (not o.leader-detached?) (pair? o.followers))
                      (= o.phash rr.phash)
-                     (fx< o.prefill-pos o.plen))
-              #t
+                     (fx= o.plen rr.plen)
+                     (fx= o.max-tokens rr.max-tokens)
+                     (fx= o.fact-epoch rr.fact-epoch)
+                     (equal? o.ban-substr rr.ban-substr)
+                     (fx= (shared-prefix-len o.pvec rr.pvec) rr.plen))
+              o
               (lp (cdr xs))))))
       #f)))
+
+(def (finish-detached-consumer! (st : server-state) (req : gen-req) (reason : :symbol))
+  => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (if (eq? reason 'timeout)
+      (atomic-fxbox-fetch-add! s.reqs-timed-out 1 (memory-order relaxed))
+      (atomic-fxbox-fetch-add! s.reqs-cancelled 1 (memory-order relaxed)))
+    (req-push-event! r
+      (cons 'done
+            `((reason . ,reason)
+              (text . "")
+              (plen . ,r.plen)
+              (n-gen . 0)
+              (ttl-hit? . #f)
+              (ttl-cached . 0)
+              (accepted? . #f)
+              (repairs . 0)
+              (receipt-obj . #f))))))
+
+;;; Consumer-Tracked Abort Safety (Theorem 3, ContinuationTreeContract.lean):
+;;; Sweeps cancelled/timed-out followers and detaches a cancelled leader while
+;;; followers remain live. Returns `#t` iff >= 1 live consumer still needs this
+;;; physical GPU task; returns `#f` ONLY when live_consumers == 0.
+(def (sweep-req-consumers! (st : server-state) (req : gen-req) (now : :integer))
+  => :boolean
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (when (pair? r.followers)
+      (let ((live-f '()))
+        (for-each
+          (lambda ((f :- gen-req))
+            (let ((dl f.deadline-ms))
+              (cond
+               ((req-cancelled-now? f) (finish-detached-consumer! s f 'cancelled))
+               ((and dl (>= now dl)) (finish-detached-consumer! s f 'timeout))
+               (else (set! live-f (cons f live-f))))))
+          r.followers)
+        (set! r.followers (reverse live-f))))
+    (let* ((dl r.deadline-ms)
+           (leader-dead? (or r.leader-detached?
+                             (req-cancelled-now? r)
+                             (and dl (>= now dl)))))
+      (cond
+       ((not leader-dead?) #t)
+       ((pair? r.followers)
+        (unless r.leader-detached?
+          (set! r.leader-detached? #t)
+          (finish-detached-consumer! s r (if (req-cancelled-now? r) 'cancelled 'timeout)))
+        #t)
+       (else #f)))))
 
 (def (admit-req! (st : server-state) (req : gen-req))
   => :void
@@ -203,9 +332,9 @@
                         (if (and (< now ps.expire-ms)
                                  (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))
                           (values direct-reused (shared-prefix-len ps.pvec r.pvec) #f)
-                          (let-values (((ct-ps ct-len) (find-cross-tenant-session s r.pvec now)))
+                          (let-values (((ct-ps ct-len) (find-cross-tenant-session s r now)))
                             (values ct-ps ct-len (if ct-ps #t #f)))))
-                      (let-values (((ct-ps ct-len) (find-cross-tenant-session s r.pvec now)))
+                      (let-values (((ct-ps ct-len) (find-cross-tenant-session s r now)))
                         (values ct-ps ct-len (if ct-ps #t #f))))))
         ;; BPE-boundary-resilient partial-prefix COW reuse (both direct & cross-tenant):
         ;; even if a suffix merges with the final token of `ps.pvec`, reuse all
@@ -246,7 +375,8 @@
                        (make-pinned-session (c-kont-seq-fork r.seq)
                                             r.pvec
                                             r.phash
-                                            (+ now r.tool-ttl-ms)))
+                                            (+ now r.tool-ttl-ms)
+                                            (fact-store-epoch s.facts)))
             (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))))))
 
 (def (save-clause-checkpoint! (st : server-state) (req : gen-req) (pos : :fixnum) (tok-id : :fixnum) (active-count : :fixnum))
@@ -412,9 +542,19 @@
                  ((fx>= r.plen s.max-seq-len)
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                   (finish-req! s r 'oom))
-                 ((in-flight-pin-leader? active s.session-seqs r)
+                 ((in-flight-pin-leader? active s.session-seqs s.cross-tenant-dedup? r)
                   (atomic-fxbox-fetch-add! s.single-flight-defers 1 (memory-order relaxed))
                   (set! still-pending (append still-pending (list r))))
+                 ((let ((leader (find-coalesce-leader active s.cross-tenant-dedup? r)))
+                    (if leader
+                      (begin
+                        (using (lo leader :- gen-req)
+                          (set! lo.followers (append lo.followers (list r))))
+                        (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                        (atomic-fxbox-fetch-add! s.single-flight-coalesced 1 (memory-order relaxed))
+                        #t)
+                      #f))
+                  (void))
                  ((fx< (length active) s.max-batch)
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                   (admit-req! s r)
@@ -429,11 +569,11 @@
               (survivors '()))
           (for-each
             (lambda ((r :- gen-req))
-              (let ((dl r.deadline-ms))
-                (cond
-                 ((req-cancelled-now? r) (finish-req! s r 'cancelled))
-                 ((and dl (>= now dl)) (finish-req! s r 'timeout))
-                 (else
+              (if (not (sweep-req-consumers! s r now))
+                (finish-req! s r (if (and r.deadline-ms (>= now r.deadline-ms) (not (req-cancelled-now? r)))
+                                   'timeout
+                                   'cancelled))
+                (begin
                   (let ((inv (req-consume-fact-invalidation! r)))
                     (when (and inv r.contract)
                       (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
@@ -443,7 +583,7 @@
                         (begin
                           (fact-store-unbind-req! s.facts r.id)
                           (apply-repair-constraints! s r inv)))))
-                  (set! survivors (cons r survivors))))))
+                  (set! survivors (cons r survivors)))))
             active)
           (set! active (reverse survivors)))
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
@@ -562,6 +702,7 @@
                      (ran-pf (c-kont-metal-batch-await s.mctx pf-ticket s.bctx-pf))
                      (pf-us (inexact->exact (round (* (- (now-s) t-pf0) 1000000.0)))))
                 (atomic-fxbox-fetch-add! s.prefill-waves 1 (memory-order relaxed))
+                (atomic-fxbox-fetch-add! s.prefill-tokens (fxmax 0 ran-pf) (memory-order relaxed))
                 (atomic-fxbox-fetch-add! s.prefill-us (fxmax 0 pf-us) (memory-order relaxed))
                 (if (fx= ran-pf pf-total)
                   (for-each
@@ -617,6 +758,7 @@
                                (contract r.contract))
                           (when first-step?
                             (set! r.prefill-pos r.plen)
+                            (atomic-fxbox-fetch-add! s.prefill-tokens 1 (memory-order relaxed))
                             (maybe-pin-radix-ttl! s r)
                             (when (and contract (not r.ckpt-seq))
                               (save-clause-checkpoint! s r (fx- r.plen 1)
@@ -625,7 +767,7 @@
                           (when r.in-repair?
                             (set! r.recompute-toks (fx+ r.recompute-toks 1)))
                           (cond
-                           ((req-cancelled-now? r)
+                           ((not (sweep-req-consumers! s r (now-ms)))
                             (set! active (remove-eq r active))
                             (finish-req! s r 'cancelled))
                            ((fx= nt eos)
@@ -745,6 +887,7 @@
         #f #f #f '() 0 0 0 '() #f 0
         #f 0 0 0 '() #f 0 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
         '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
+        (fact-store-epoch s.facts) '() #f
         (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f))))
 
 (def (wake-scheduler! (st : server-state))

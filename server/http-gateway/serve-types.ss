@@ -77,10 +77,11 @@
 
 ;;; Fixed-slot Gerbil v0.19 typed session entry pinned in Radix-TTL cache.
 (defstruct pinned-session
-  ((seq       : :foreign)
-   (pvec      : :vector)
-   (phash     : :integer)
-   (expire-ms : :integer))
+  ((seq        : :foreign)
+   (pvec       : :vector)
+   (phash      : :integer)
+   (expire-ms  : :integer)
+   (fact-epoch : :integer))
   final: #t)
 
 ;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
@@ -138,6 +139,10 @@
    (fact-inv-mu      :- :mutex)
    (fact-inv-payload :- :list)
    (fact-inv-count   :- :fixnum)
+   ;; Continuation Execution Tree merge-contract epoch & single-flight followers:
+   (fact-epoch       :- :fixnum)
+   (followers        :- :list)
+   (leader-detached? :- :boolean)
    ;; Thread-safe event mailbox from scheduler -> HTTP handler thread:
    (ev-mutex         :- :mutex)
    (ev-cv            :- :condvar)
@@ -160,9 +165,10 @@
    (max-seq-len      :  :fixnum)
    (arena-blocks     :  :fixnum)
    (tokens-per-block :  :fixnum)
-   (prefill-chunk    :  :fixnum)
-   (prefix-pack?     :  :boolean)
-   (joint-cut-mode   :  :string)
+   (prefill-chunk       :  :fixnum)
+   (prefix-pack?        :  :boolean)
+   (cross-tenant-dedup? :  :boolean)
+   (joint-cut-mode      :  :string)
    (session-seqs     :~ hash-table?)
    (facts            :  fact-store)
    ;; Pending request submission queue (HTTP threads -> scheduler thread):
@@ -189,12 +195,14 @@
    (prefix-coalesced-rows :  AtomicFxBox)
    (joint-cuts-kept       :  AtomicFxBox)
    (joint-cuts-replayed   :  AtomicFxBox)
-   (cross-tenant-hits     :  AtomicFxBox)
-   (single-flight-defers  :  AtomicFxBox)
-   (prefill-waves         :  AtomicFxBox)
-   (prefill-us            :  AtomicFxBox)
-   (decode-waves          :  AtomicFxBox)
-   (decode-us             :  AtomicFxBox))
+   (cross-tenant-hits       :  AtomicFxBox)
+   (single-flight-defers    :  AtomicFxBox)
+   (single-flight-coalesced :  AtomicFxBox)
+   (prefill-waves           :  AtomicFxBox)
+   (prefill-tokens          :  AtomicFxBox)
+   (prefill-us              :  AtomicFxBox)
+   (decode-waves            :  AtomicFxBox)
+   (decode-us               :  AtomicFxBox))
   final: #t)
 
 (def (req-push-event! (req : gen-req) (ev : :pair))
