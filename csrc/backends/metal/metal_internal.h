@@ -38,6 +38,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_gemm_bf16_0ulp;
     id<MTLComputePipelineState> pso_gemm_fp8_e4m3_0ulp;
     id<MTLComputePipelineState> pso_gemm_q8_0_0ulp;
+    id<MTLComputePipelineState> pso_gemm_q8_0_b8_0ulp;
     id<MTLComputePipelineState> pso_gemm_q4_k_0ulp;
     id<MTLComputePipelineState> pso_gemm_q6_k_0ulp;
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
@@ -82,6 +83,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_fused_gate_up_swiglu_q4_32x32;
     id<MTLComputePipelineState> pso_fused_qkv_f16_1sg_8x8;
     id<MTLComputePipelineState> pso_fused_qkv_q4_1sg_8x8;
+    id<MTLComputePipelineState> pso_fused_qkv_q4_8x32;
     id<MTLComputePipelineState> pso_bitset_argmax;
     char                        dev_name[128];
     int32_t                     unified_memory;

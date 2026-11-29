@@ -107,7 +107,7 @@ must wait cleanly for PR #1502 rather than building a throwaway custom layer:
   drains or cancels cleanly and verifies =live_cow_slabs == 0= before process
   exit or replacement-executable restart.
 - *Hot-loading POO contracts & Ascent policies (PR #1502 =Loader=)*:
-  upload and reload new verified tool-plan contract modules ([[file:../../bin/lib/plan-repair.ss][plan-repair.ss]]),
+  upload and reload new verified tool-plan contract modules ([[file:../../server/plan-repair.ss][plan-repair.ss]]),
   LR grammar validators, or Ascent tiering rules across running inference nodes
   without dropping warm KV arenas or restarting model weights—gated by PR #1502's
   runtime-version and native-architecture verification plus Kontinuum's POO

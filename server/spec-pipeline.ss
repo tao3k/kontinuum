@@ -19,6 +19,25 @@
         :kontinuum-serve/serve-types)
 
 (export opt-hash-table?
+        spec-phase-ctrl
+        spec-phase-ctrl-eff-w
+        spec-phase-ctrl-eff-w-set!
+        spec-phase-ctrl-hit-streak
+        spec-phase-ctrl-hit-streak-set!
+        spec-phase-ctrl-had-throttle?
+        spec-phase-ctrl-had-throttle?-set!
+        spec-phase-ctrl-reentry-accepts
+        spec-phase-ctrl-reentry-accepts-set!
+        spec-phase-ctrl-phase-switches
+        spec-phase-ctrl-phase-switches-set!
+        spec-phase-ctrl-t1-ewma-ms
+        spec-phase-ctrl-t1-ewma-ms-set!
+        spec-phase-ctrl-tw-ewma-ms
+        spec-phase-ctrl-tw-ewma-ms-set!
+        get-or-init-spec-ctrl!
+        structural-trigger-piece?
+        hard-json-anchor-piece?
+        build-history-s32
         fnv64-chain
         parse-spec-options
         build-kont-response-meta
@@ -361,14 +380,15 @@
          (glen (length gen-ids-rev))
          (tot (fx+ plen glen))
          (buf (make-s32vector tot 0)))
-    (let lp1 ((i 0))
+    (let lp1 ((i 0 :- :fixnum))
       (when (fx< i plen)
         (s32vector-set! buf i (vector-ref pvec i))
         (lp1 (fx+ i 1))))
-    (let lp2 ((xs (reverse gen-ids-rev)) (idx plen))
+    ;; Fill generated tokens directly in reverse (zero `(reverse gen-ids-rev)` list alloc).
+    (let lp2 ((xs gen-ids-rev :- :list) (idx (fx- tot 1) :- :fixnum))
       (when (pair? xs)
         (s32vector-set! buf idx (car xs))
-        (lp2 (cdr xs) (fx+ idx 1))))
+        (lp2 (cdr xs) (fx- idx 1))))
     (values buf tot)))
 
 ;; Executes one Graph-Guided 0-ULP Multi-Branch COW Speculative Tree verification

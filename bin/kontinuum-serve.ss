@@ -18,7 +18,8 @@
         :kontinuum-serve/plan-repair
         :kontinuum-serve/graph-kv-serve
         :kontinuum-serve/serve-types
-        :kontinuum-serve/spec-pipeline)
+        :kontinuum-serve/spec-pipeline
+        :kontinuum-serve/spec-batch)
 (export main)
 
 (def %eff-serve-rollback (make-effect 'kont-serve-rollback))
@@ -434,13 +435,7 @@
                    (norm-cands (if (null? spec-cands)
                                  ready
                                  (filter (lambda (r) (not (memq r spec-cands))) ready))))
-              (for-each
-                (lambda ((r :- gen-req))
-                  (let ((st-sym (run-speculative-decode-step! s r eos)))
-                    (when (not (eq? st-sym 'continue))
-                      (set! active (remove-eq r active))
-                      (finish-req! s r st-sym))))
-                spec-cands)
+              (set! active (run-coalesced-spec-wave! s spec-cands active eos finish-req!))
               (stage-decode! norm-cands))
 
             ;; Step 3b: Retire Prefill Slot 0 FIRST (strict FIFO epoch order)
@@ -739,6 +734,8 @@
                 ("speculative_verify_passes" (atomic-fxbox-ref s.spec-passes-t (memory-order acquire)))
                 ("speculative_tree_branch_hits" (atomic-fxbox-ref s.spec-tree-hits-t (memory-order acquire)))
                 ("speculative_throttled_steps" (atomic-fxbox-ref s.spec-throttled-t (memory-order acquire)))
+                ("coalesced_spec_waves" (coalesced-spec-waves-count))
+                ("coalesced_spec_reqs" (coalesced-spec-reqs-count))
                 ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
                 ("gpu_active_ms_total" gpu-act)
                 ("gpu_active_union_ms_total" gpu-uni)

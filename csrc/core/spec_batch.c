@@ -1,0 +1,402 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Phase F Coalesced Multi-Request 0-ULP Speculative Verification Engine
+ * (ADR-0008 Phase F, Quint Spec #10 `concurrent_spec_batch.qnt`,
+ * Lean 4 Theorem 37 `coalesced_multi_req_spec_verify_equivalence`).
+ *
+ * Packs R concurrent speculative decode requests (`sum(1 + w_r) <= max_batch`)
+ * into ONE GPU forward batch so:
+ *   1. Model weights are streamed ONCE across all R concurrent agents.
+ *   2. E1 Lineage-Coalesced FlashGQA (`cow4`/`cow8`) automatically amortizes
+ *      shared repo-spine KV reads across all R agents simultaneously.
+ *   3. Each request receives its own O(1) COW scratch fork, exact independent
+ *      greedy accept/reject prefix commit (`keep_blks`), exact per-token
+ *      `logits_fnv64`, and guaranteed zero-leak rollback on OOM/error.
+ */
+
+#include "kont_internal.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define KONT_MAX_COALESCED_SPEC_REQS 64u
+
+static int adopt_committed_fork(kont_seq_t *dst_seq, kont_seq_t *scratch, uint32_t keep_blks) {
+    if (keep_blks > scratch->num_blocks) keep_blks = scratch->num_blocks;
+    kont_seq_t *committed = kont_seq_fork_prefix(scratch, keep_blks);
+    if (!committed) return 0;
+
+    for (uint32_t b = 0u; b < dst_seq->num_blocks; ++b) {
+        if (dst_seq->block_ids[b] >= 0) {
+            kont_slab_release(dst_seq->arena, dst_seq->block_ids[b]);
+        }
+    }
+    if (committed->num_blocks > dst_seq->max_blocks) {
+        int32_t *nb = (int32_t *)realloc(dst_seq->block_ids,
+                                         (size_t)committed->num_blocks * sizeof(int32_t));
+        if (!nb) {
+            dst_seq->num_blocks = 0u;
+            kont_seq_release_all(committed);
+            return 0;
+        }
+        dst_seq->block_ids = nb;
+        dst_seq->max_blocks = committed->num_blocks;
+    }
+    memcpy(dst_seq->block_ids, committed->block_ids,
+           (size_t)committed->num_blocks * sizeof(int32_t));
+    dst_seq->num_blocks = committed->num_blocks;
+    committed->num_blocks = 0u;
+    kont_seq_release_all(committed);
+    return 1;
+}
+
+int32_t kont_engine_spec_batch_verify_step(kont_engine_t *eng,
+                                           kont_batch_ctx_t *bc,
+                                           kont_seq_t **seqs,
+                                           const uint32_t *cur_positions,
+                                           const int32_t *cur_tokens,
+                                           const int32_t *draft_tokens,
+                                           const uint32_t *draft_lens,
+                                           uint32_t num_reqs,
+                                           uint32_t draft_stride,
+                                           const kont_bitset_t **masks,
+                                           int32_t deterministic_gemm,
+                                           int32_t collect_logits_hash,
+                                           int32_t *out_accepted_tokens,
+                                           uint32_t *out_accepted_counts,
+                                           uint64_t *out_logits_fnv64) {
+    if (!eng || !bc || !seqs || !cur_positions || !cur_tokens ||
+        !out_accepted_tokens || !out_accepted_counts ||
+        num_reqs == 0u || num_reqs > KONT_MAX_COALESCED_SPEC_REQS) {
+        return -1;
+    }
+    const kont_model_t *m = kont_engine_model(eng);
+    if (!m || m->tokens_per_block == 0u) return -1;
+    const uint32_t tpb = m->tokens_per_block;
+    const uint32_t out_stride = draft_stride + 1u;
+
+    kont_seq_t *scratches[KONT_MAX_COALESCED_SPEC_REQS];
+    uint32_t    eff_w[KONT_MAX_COALESCED_SPEC_REQS];
+    uint32_t    row_off[KONT_MAX_COALESCED_SPEC_REQS];
+    memset(scratches, 0, sizeof(scratches));
+
+    uint32_t total_rows = 0u;
+    for (uint32_t r = 0u; r < num_reqs; ++r) {
+        if (!seqs[r] || cur_positions[r] >= bc->max_seq_len) goto fail;
+        uint32_t w = (draft_tokens && draft_lens && draft_stride > 0u) ? draft_lens[r] : 0u;
+        if (w > draft_stride) w = draft_stride;
+        uint32_t max_seq_w = bc->max_seq_len - 1u - cur_positions[r];
+        if (w > max_seq_w) w = max_seq_w;
+        /* Ensure at least 1 row remains for every request in this wave. */
+        uint32_t reserved_for_rest = num_reqs - 1u - r;
+        if (total_rows + 1u + reserved_for_rest > bc->max_batch) goto fail;
+        uint32_t avail_w = bc->max_batch - total_rows - 1u - reserved_for_rest;
+        if (w > avail_w) w = avail_w;
+        eff_w[r] = w;
+        row_off[r] = total_rows;
+        total_rows += 1u + w;
+    }
+
+    kont_batch_reset(bc);
+    for (uint32_t r = 0u; r < num_reqs; ++r) {
+        scratches[r] = kont_seq_fork(seqs[r]);
+        if (!scratches[r]) goto fail;
+        const kont_bitset_t *mr = masks ? masks[r] : NULL;
+        if (kont_batch_push(bc, scratches[r], cur_positions[r], cur_tokens[r], mr) < 0) {
+            goto fail;
+        }
+        const int32_t *dr = draft_tokens ? (draft_tokens + (size_t)r * draft_stride) : NULL;
+        for (uint32_t i = 0u; i < eff_w[r]; ++i) {
+            if (kont_batch_push(bc, scratches[r], cur_positions[r] + 1u + i, dr[i], mr) < 0) {
+                goto fail;
+            }
+        }
+    }
+
+    if (kont_engine_batch_exec(eng, bc, deterministic_gemm, 1) != (int32_t)total_rows) {
+        goto fail;
+    }
+
+    /* Independently verify and commit each request's exact 0-ULP accepted prefix. */
+    for (uint32_t r = 0u; r < num_reqs; ++r) {
+        const int32_t *dr = draft_tokens ? (draft_tokens + (size_t)r * draft_stride) : NULL;
+        int32_t *dst_toks = out_accepted_tokens + (size_t)r * out_stride;
+        uint64_t *dst_h   = (collect_logits_hash && out_logits_fnv64)
+                            ? (out_logits_fnv64 + (size_t)r * out_stride)
+                            : NULL;
+        uint32_t accepted = 0u;
+        for (uint32_t i = 0u; i <= eff_w[r]; ++i) {
+            uint32_t row = row_off[r] + i;
+            int32_t y_i = kont_batch_result_token(bc, row);
+            dst_toks[accepted] = y_i;
+            if (dst_h) dst_h[accepted] = kont_engine_batch_logits_fnv64(eng, row);
+            accepted++;
+            if (i == eff_w[r] || !dr || y_i != dr[i]) {
+                break;
+            }
+        }
+        uint32_t committed_kv_toks = cur_positions[r] + accepted;
+        uint32_t keep_blks = (committed_kv_toks + tpb - 1u) / tpb;
+        if (!adopt_committed_fork(seqs[r], scratches[r], keep_blks)) {
+            goto fail;
+        }
+        kont_seq_release_all(scratches[r]);
+        scratches[r] = NULL;
+        out_accepted_counts[r] = accepted;
+    }
+
+    return (int32_t)num_reqs;
+
+fail:
+    for (uint32_t r = 0u; r < num_reqs; ++r) {
+        if (scratches[r]) {
+            kont_seq_release_all(scratches[r]);
+            scratches[r] = NULL;
+        }
+    }
+    return -1;
+}
+
+/* =========================================================================
+ * Reusable C Staging Wave for Zero-Allocation Scheme FFI Calls
+ * ========================================================================= */
+
+struct kont_spec_wave {
+    uint32_t              max_reqs;
+    uint32_t              max_w;
+    uint32_t              count;
+    kont_seq_t          **seqs;
+    uint32_t             *cur_positions;
+    int32_t              *cur_tokens;
+    int32_t              *draft_tokens;
+    uint32_t             *draft_lens;
+    const kont_bitset_t **masks;
+};
+
+kont_spec_wave_t *kont_spec_wave_create(uint32_t max_reqs, uint32_t max_w) {
+    if (max_reqs == 0u) max_reqs = 16u;
+    if (max_reqs > KONT_MAX_COALESCED_SPEC_REQS) max_reqs = KONT_MAX_COALESCED_SPEC_REQS;
+    if (max_w == 0u) max_w = 1u;
+    kont_spec_wave_t *w = (kont_spec_wave_t *)calloc(1, sizeof(kont_spec_wave_t));
+    if (!w) return NULL;
+    w->max_reqs      = max_reqs;
+    w->max_w         = max_w;
+    w->seqs          = (kont_seq_t **)calloc(max_reqs, sizeof(kont_seq_t *));
+    w->cur_positions = (uint32_t *)calloc(max_reqs, sizeof(uint32_t));
+    w->cur_tokens    = (int32_t *)calloc(max_reqs, sizeof(int32_t));
+    w->draft_tokens  = (int32_t *)calloc((size_t)max_reqs * max_w, sizeof(int32_t));
+    w->draft_lens    = (uint32_t *)calloc(max_reqs, sizeof(uint32_t));
+    w->masks         = (const kont_bitset_t **)calloc(max_reqs, sizeof(const kont_bitset_t *));
+    if (!w->seqs || !w->cur_positions || !w->cur_tokens ||
+        !w->draft_tokens || !w->draft_lens || !w->masks) {
+        kont_spec_wave_destroy(w);
+        return NULL;
+    }
+    return w;
+}
+
+void kont_spec_wave_destroy(kont_spec_wave_t *wave) {
+    if (!wave) return;
+    free(wave->seqs);
+    free(wave->cur_positions);
+    free(wave->cur_tokens);
+    free(wave->draft_tokens);
+    free(wave->draft_lens);
+    free(wave->masks);
+    free(wave);
+}
+
+void kont_spec_wave_reset(kont_spec_wave_t *wave) {
+    if (wave) wave->count = 0u;
+}
+
+int32_t kont_spec_wave_push(kont_spec_wave_t *wave,
+                            kont_seq_t *seq,
+                            uint32_t cur_pos,
+                            int32_t cur_tok,
+                            const int32_t *drafts,
+                            uint32_t draft_len,
+                            const kont_bitset_t *mask) {
+    if (!wave || !seq || wave->count >= wave->max_reqs) return -1;
+    uint32_t idx = wave->count;
+    if (draft_len > wave->max_w) draft_len = wave->max_w;
+    wave->seqs[idx]          = seq;
+    wave->cur_positions[idx] = cur_pos;
+    wave->cur_tokens[idx]    = cur_tok;
+    wave->draft_lens[idx]    = draft_len;
+    wave->masks[idx]         = mask;
+    if (draft_len > 0u && drafts) {
+        memcpy(wave->draft_tokens + (size_t)idx * wave->max_w,
+               drafts, (size_t)draft_len * sizeof(int32_t));
+    }
+    wave->count = idx + 1u;
+    return (int32_t)idx;
+}
+
+int32_t kont_spec_wave_exec(kont_spec_wave_t *wave,
+                            kont_engine_t *eng,
+                            kont_batch_ctx_t *bc,
+                            int32_t deterministic_gemm,
+                            int32_t collect_logits_hash,
+                            int32_t *out_accepted_tokens,
+                            uint32_t *out_accepted_counts,
+                            uint64_t *out_logits_fnv64) {
+    if (!wave || wave->count == 0u) return 0;
+    return kont_engine_spec_batch_verify_step(
+        eng, bc,
+        wave->seqs, wave->cur_positions, wave->cur_tokens,
+        wave->draft_tokens, wave->draft_lens,
+        wave->count, wave->max_w, wave->masks,
+        deterministic_gemm, collect_logits_hash,
+        out_accepted_tokens, out_accepted_counts, out_logits_fnv64);
+}
+
+/* =========================================================================
+ * Automated 0-ULP C Conformance Oracle (4 Agents x 2 Repo Spines, Mixed Outcomes)
+ * ========================================================================= */
+
+int32_t kont_verify_coalesced_spec_batch_parity(const char *backend_name, int32_t dtype_int) {
+    if (!backend_name || !kont_backend_available(backend_name)) return 0;
+    kont_dtype_t dt = (kont_dtype_t)dtype_int;
+    if (dt < KONT_DTYPE_F32 || dt >= KONT_DTYPE_COUNT) return 0;
+
+    const uint32_t V = 64u;
+    kont_model_t *m = kont_build_spec_test_model(dt, V, 0xF00DCAFE12345678ULL);
+    if (!m) return 0;
+
+    uint32_t bsz = kont_model_kv_block_bytes(m);
+    kont_arena_t *arena = kont_arena_create(256u, bsz);
+    kont_engine_t *eng = kont_engine_create(backend_name, m, arena, 32u, 128u);
+    kont_batch_ctx_t *bc = kont_batch_ctx_create(m, 32u, 128u);
+    if (!arena || !eng || !bc) {
+        kont_batch_ctx_destroy(bc); kont_engine_destroy(eng);
+        kont_arena_destroy(arena); kont_model_destroy(m);
+        return 0;
+    }
+
+    int32_t ok = 1;
+    /* Build 2 distinct shared repo spines (10 tokens each -> crosses 4-token block boundaries!) */
+    kont_seq_t *spine_a = kont_seq_create(arena, 16u);
+    kont_seq_t *spine_b = kont_seq_create(arena, 16u);
+    const uint32_t plen = 10u;
+    kont_batch_reset(bc);
+    for (uint32_t p = 0u; p < plen; ++p) {
+        kont_batch_push(bc, spine_a, p, (int32_t)((p * 7u + 3u) % V), NULL);
+    }
+    if (kont_engine_batch_exec(eng, bc, 1, 0) != (int32_t)plen) ok = 0;
+
+    kont_batch_reset(bc);
+    for (uint32_t p = 0u; p < plen; ++p) {
+        kont_batch_push(bc, spine_b, p, (int32_t)((p * 11u + 17u) % V), NULL);
+    }
+    if (ok && kont_engine_batch_exec(eng, bc, 1, 0) != (int32_t)plen) ok = 0;
+
+    /* 4 agents: Agents 0,1 share Spine A; Agents 2,3 share Spine B. */
+    kont_seq_t *ref_seq[4] = {NULL, NULL, NULL, NULL};
+    kont_seq_t *coa_seq[4] = {NULL, NULL, NULL, NULL};
+    int32_t cur_toks[4] = { 5, 19, 41, 57 };
+    uint32_t cur_pos[4] = { plen, plen, plen, plen };
+    int32_t ref_toks[4][5];
+    uint64_t ref_hashes[4][5];
+    memset(ref_toks, 0, sizeof(ref_toks));
+    memset(ref_hashes, 0, sizeof(ref_hashes));
+
+    for (uint32_t r = 0u; r < 4u && ok; ++r) {
+        kont_seq_t *sp = (r < 2u) ? spine_a : spine_b;
+        ref_seq[r] = kont_seq_fork(sp);
+        coa_seq[r] = kont_seq_fork(sp);
+        if (!ref_seq[r] || !coa_seq[r]) { ok = 0; break; }
+
+        /* Ground truth serial B=1 for 5 decode steps (covers up to w=3 -> 4 accepted + 1 follow-up). */
+        int32_t tok = cur_toks[r];
+        for (uint32_t s = 0u; s < 5u; ++s) {
+            kont_batch_reset(bc);
+            kont_batch_push(bc, ref_seq[r], plen + s, tok, NULL);
+            if (kont_engine_batch_exec(eng, bc, 1, 1) != 1) { ok = 0; break; }
+            ref_toks[r][s]   = kont_batch_result_token(bc, 0u);
+            ref_hashes[r][s] = kont_engine_batch_logits_fnv64(eng, 0u);
+            tok = ref_toks[r][s];
+        }
+    }
+
+    /* Construct mixed speculative outcomes across the 4 concurrent agents:
+     *   Agent 0 (Spine A): w=3, ALL 3 drafts match -> expected accepted = 4
+     *   Agent 1 (Spine A): w=3, draft 0 matches, draft 1 wrong -> expected accepted = 2
+     *   Agent 2 (Spine B): w=3, draft 0 wrong -> expected accepted = 1
+     *   Agent 3 (Spine B): w=0 (unspeculated) -> expected accepted = 1 */
+    const uint32_t stride = 3u;
+    int32_t drafts[4 * 3];
+    uint32_t dlens[4] = { 3u, 3u, 3u, 0u };
+    uint32_t exp_acc[4] = { 4u, 2u, 1u, 1u };
+    memset(drafts, 0, sizeof(drafts));
+    if (ok) {
+        drafts[0 * stride + 0] = ref_toks[0][0];
+        drafts[0 * stride + 1] = ref_toks[0][1];
+        drafts[0 * stride + 2] = ref_toks[0][2];
+
+        drafts[1 * stride + 0] = ref_toks[1][0];
+        drafts[1 * stride + 1] = (ref_toks[1][1] + 1) % (int32_t)V;
+        drafts[1 * stride + 2] = ref_toks[1][2];
+
+        drafts[2 * stride + 0] = (ref_toks[2][0] + 1) % (int32_t)V;
+        drafts[2 * stride + 1] = ref_toks[2][1];
+        drafts[2 * stride + 2] = ref_toks[2][2];
+
+        kont_spec_wave_t *wave = kont_spec_wave_create(4u, stride);
+        int32_t out_toks[4 * 4];
+        uint32_t out_cnts[4];
+        uint64_t out_h[4 * 4];
+        if (!wave) {
+            ok = 0;
+        } else {
+            for (uint32_t r = 0u; r < 4u; ++r) {
+                if (kont_spec_wave_push(wave, coa_seq[r], cur_pos[r], cur_toks[r],
+                                        drafts + r * stride, dlens[r], NULL) < 0) ok = 0;
+            }
+            if (ok && kont_spec_wave_exec(wave, eng, bc, 1, 1, out_toks, out_cnts, out_h) != 4) ok = 0;
+            kont_spec_wave_destroy(wave);
+        }
+
+        /* Verify exact accepted counts, exact output tokens, exact logits FNV64, AND exact
+         * post-commit KV continuity on the subsequent decode step for every agent! */
+        for (uint32_t r = 0u; r < 4u && ok; ++r) {
+            if (out_cnts[r] != exp_acc[r]) { ok = 0; break; }
+            for (uint32_t i = 0u; i < out_cnts[r]; ++i) {
+                if (out_toks[r * (stride + 1u) + i] != ref_toks[r][i] ||
+                    out_h[r * (stride + 1u) + i] != ref_hashes[r][i]) {
+                    ok = 0;
+                    break;
+                }
+            }
+            if (!ok) break;
+            /* Subsequent step checks that COW prefix commit preserved exact KV state! */
+            uint32_t next_s = out_cnts[r];
+            int32_t next_in = out_toks[r * (stride + 1u) + (next_s - 1u)];
+            kont_batch_reset(bc);
+            kont_batch_push(bc, coa_seq[r], plen + next_s, next_in, NULL);
+            if (kont_engine_batch_exec(eng, bc, 1, 1) != 1 ||
+                kont_batch_result_token(bc, 0u) != ref_toks[r][next_s] ||
+                kont_engine_batch_logits_fnv64(eng, 0u) != ref_hashes[r][next_s]) {
+                ok = 0;
+                break;
+            }
+        }
+    }
+
+    for (uint32_t r = 0u; r < 4u; ++r) {
+        if (ref_seq[r]) kont_seq_release_all(ref_seq[r]);
+        if (coa_seq[r]) kont_seq_release_all(coa_seq[r]);
+    }
+    if (spine_a) kont_seq_release_all(spine_a);
+    if (spine_b) kont_seq_release_all(spine_b);
+    if (ok && kont_arena_live_blocks(arena) != 0u) ok = 0;
+
+    kont_batch_ctx_destroy(bc);
+    kont_engine_destroy(eng);
+    kont_arena_destroy(arena);
+    kont_model_destroy(m);
+    return ok;
+}

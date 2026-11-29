@@ -256,8 +256,8 @@ kernel void kont_msl_gemm_q8_0_0ulp(
     for (uint blk = 0u; blk < nb; ++blk) {
         device const uchar* bp = wr + ulong(blk) * 34ul;
         float d = kont_f16_le_to_f32(bp[0], bp[1]);
-        float prod = ar[blk * 32u + lane] * (float(char(bp[2u + lane])) * d);
-        acc = acc + prod;
+        float wv = float(char(bp[2u + lane])) * d;
+        acc = fma(ar[blk * 32u + lane], wv, acc);
     }
     acc = kont_simd_reduce_sum_0ulp(acc);
     if (lane == 0u) C[ulong(b) * p.N + n] = acc;

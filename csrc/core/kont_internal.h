@@ -239,6 +239,7 @@ void                kont_exec_plan_retain(kont_exec_plan_t *plan);
 void                kont_exec_plan_release(kont_exec_plan_t *plan);
 uint32_t            kont_exec_plan_refcount(const kont_exec_plan_t *plan);
 const kont_model_t *kont_engine_model(const kont_engine_t *eng);
+kont_model_t       *kont_build_spec_test_model(kont_dtype_t dt, uint32_t vocab_size, uint64_t seed);
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 int32_t             kont_metal_verify_fused_swiglu_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t F, uint32_t B);
 int32_t             kont_metal_verify_fused_qkv_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t KV, uint32_t B);

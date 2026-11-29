@@ -24,7 +24,7 @@ Gerbil-POO's open-world prototype system:
 
 | Layer | Scope in Kontinuum | Primary Mechanism | What It Guarantees & Optimizes |
 |-------+--------------------+-------------------+--------------------------------|
-| *Layer A — Systems, Serving & Hot-Path Implementation* | =bin/kontinuum-serve.ss=, =bin/lib/*.ss=, future =std/ensemble= Hosts/Routers (ADR-0004), FFI wrappers, and internal =objects.ss= hot paths | *Gerbil v0.19 Core MOP & Typed Contracts*: =(defstruct Foo ((x : :fixnum) (y :? :string)) final: #t)=, =(def (fn (a : :string) (xs :~ (list-of? string?) :- :list)) => (Maybe Foo) ...)=, =interface=, =using= | Fixed-slot zero-hash layout (=final: #t=), direct offset access (=obj.slot=), cross-module SSXI type propagation, branch-local nullable refinement (=:?= / =(Maybe T)=), devirtualized =interface= dispatch, and checked boundary predicate contracts (=:~=). |
+| *Layer A — Systems, Serving & Hot-Path Implementation* | =bin/kontinuum-serve.ss=, =server/*.ss=, future =std/ensemble= Hosts/Routers (ADR-0004), FFI wrappers, and internal =objects.ss= hot paths | *Gerbil v0.19 Core MOP & Typed Contracts*: =(defstruct Foo ((x : :fixnum) (y :? :string)) final: #t)=, =(def (fn (a : :string) (xs :~ (list-of? string?) :- :list)) => (Maybe Foo) ...)=, =interface=, =using= | Fixed-slot zero-hash layout (=final: #t=), direct offset access (=obj.slot=), cross-module SSXI type propagation, branch-local nullable refinement (=:?= / =(Maybe T)=), devirtualized =interface= dispatch, and checked boundary predicate contracts (=:~=). |
 | *Layer B — Domain Architecture, Composition & Governance* | =init.ss= (=yuanxu!= mounts), =interface.ss=, =types.ss=, =Profiles=, =Runtime.recurrent-state= prototypes (=PagedKVState.= / =MLAState.= / =HybridSSMState.=), =Compiler.extension-registry=, =Kernel.tile-pipeline= targets | *Gerbil-POO MOP* (=:clan/poo/object=, =:clan/poo/type=): =.o=, =.def=, =Record=, =Function.=, =ObjectContract.= | Open-world prototype inheritance & composition, declarative domain mounting, extensible kernel backend targets (ADR-0003), and Band-5 monotonic governance floors at mount/configuration boundaries. |
 
 * Rules of Engagement
@@ -39,8 +39,8 @@ Gerbil-POO's open-world prototype system:
    =CompilerExtensionManifest=) and =yuanxu!= module ownership remain POO
    because closed =final: #t= structs cannot express open prototype mixins.
 3. *Repository-Wide Rollout (Completed Across Serving + All 15 Yuanxu Domain Modules)*:
-   - *Serving Layer*: [[file:../../bin/lib/http-json.ss][bin/lib/http-json.ss]],
-     [[file:../../bin/lib/plan-repair.ss][bin/lib/plan-repair.ss]], and
+   - *Serving Layer*: [[file:../../server/http-json.ss][server/http-json.ss]],
+     [[file:../../server/plan-repair.ss][server/plan-repair.ss]], and
      [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] migrated to
      Gerbil v0.19 native =:std/net/http/server=, =:std/encoding/json=,
      =defstruct ... final: #t= (=plan-contract=, =pinned-session=, =gen-req=,

@@ -186,7 +186,8 @@ package 'Kontinuum' {
         part 'models' { doc /* models/{spec,qwen2,qwen3,llama}/ (Mount: Models — declarative POO C4 ModelSpecs, zero Any types) */ }
         part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
         part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
-        part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Formats, Tokenizers, Backends) + benchmarks/ */ }
+        part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
+        part 'server' { doc /* server/{http-json,fact-store,plan-repair,graph-kv-serve,serve-types,spec-pipeline,spec-batch}.ss + bin/kontinuum-serve.ss (True-SMP OpenAI HTTP/SSE + Graph-KV + Coalesced Speculative Gateway) */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
         part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0008, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }

@@ -57,7 +57,8 @@
           tao3k/kontinuum/dev/proofs/quint/c4-graph-kv-cache/interface
           tao3k/kontinuum/dev/proofs/quint/smp-speculative-cow-pipeline/interface
           tao3k/kontinuum/dev/proofs/quint/cow-speculative-tree-verifier/interface
-          tao3k/kontinuum/dev/proofs/quint/lineage-batched-attention/interface))
+          tao3k/kontinuum/dev/proofs/quint/lineage-batched-attention/interface
+          tao3k/kontinuum/dev/proofs/quint/concurrent-spec-batch/interface))
       (def selected (.call qualification .select owners))
-      (check (= (length (.get selected spec)) 29) => #t)
+      (check (= (length (.get selected spec)) 30) => #t)
       ((.get selected admit-current)))))

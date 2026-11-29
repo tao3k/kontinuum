@@ -102,12 +102,12 @@
         (check (c-kont-registry-lookup-name 1 3 1 0 1 1 64) => "kont_msl_gemm_f16_0ulp_64x64_dirA")
         ;; Uncertified MXFP4 kernel on Metal is rejected under require_0ulp=1
         (check (c-kont-registry-lookup-name 1 3 10 0 0 1 1) => "")
-        ;; Certified BF16/FP8_E4M3/Q8_0/Q4_K_M/Q6_K 0-ULP Metal kernels are admitted
-        (check (c-kont-registry-lookup-name 1 3 3 0 0 1 1) => "kont_msl_gemm_bf16_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 4 0 0 1 1) => "kont_msl_gemm_fp8_e4m3_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 6 0 0 1 1) => "kont_msl_gemm_q8_0_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 7 0 0 1 1) => "kont_msl_gemm_q4_k_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 8 0 0 1 1) => "kont_msl_gemm_q6_k_0ulp"))
+        ;; Certified BF16/FP8_E4M3/Q8_0/Q4_K_M/Q6_K 0-ULP Metal kernels are admitted (kv_dtype=F16=1)
+        (check (c-kont-registry-lookup-name 1 3 3 0 1 1 1) => "kont_msl_gemm_bf16_0ulp")
+        (check (c-kont-registry-lookup-name 1 3 4 0 1 1 1) => "kont_msl_gemm_fp8_e4m3_0ulp")
+        (check (c-kont-registry-lookup-name 1 3 6 0 1 1 1) => "kont_msl_gemm_q8_0_0ulp")
+        (check (c-kont-registry-lookup-name 1 3 7 0 1 1 1) => "kont_msl_gemm_q4_k_0ulp")
+        (check (c-kont-registry-lookup-name 1 3 8 0 1 1 1) => "kont_msl_gemm_q6_k_0ulp"))
 
       ;; Lean Theorem 16 & Quint `invNoPlanUseAfterDestroy` + `invBackendIsolation`:
       ;; Hot-swap active plan while ticket is in flight; foreign backend ticket strictly rejected.
@@ -295,7 +295,9 @@
                  => 1))
         '(3 4 6 7 8))
       ;; Qwen3 per-head QK-RMSNorm CPU == Metal exact argmax parity via GGUF BF16
-      (check (c-kont-verify-qwen3-qk-norm-parity "/tmp/kont-stepb-qwen3-qknorm.gguf") => 1))
+      (check (c-kont-verify-qwen3-qk-norm-parity
+               (if (= (c-kont-backend-available "metal") 1) "metal" "cpu"))
+             => 1))
 
     (test-case "ADR-0006 Step C & ADR-0008: P3 Fused Gate+Up+SwiGLU 0-ULP equivalence & Speculative COW verify parity"
       ;; Lean Theorem 27: Fused Gate+Up+SwiGLU == Unfused Gate+Up+SwiGLU (`memcmp == 0`)
@@ -324,14 +326,23 @@
         (check (c-kont-verify-fused-qkv-0ulp 1 128 64 1) => 1)
         (check (c-kont-verify-fused-qkv-0ulp 1 128 64 5) => 1)
         (check (c-kont-verify-fused-qkv-0ulp 2 128 64 1) => 1)
-        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 2) => 1))
+        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 5) => 1)
+        (check (c-kont-verify-fused-qkv-0ulp 2 128 64 8) => 1))
       ;; Quint Spec #8 & Lean Theorems 29-30: Multi-branch M=3 COW Speculative Tree + Active Bitset
       ;; matches serial masked B=1 decoding token-for-token AND raw FP32 logits FNV64 hash-for-hash with 0 leaks!
       (check (c-kont-verify-speculative-tree-cow-parity "cpu" 0) => 1)
+      ;; Phase F / Quint Spec #10 & Lean Theorem 37: Coalesced Multi-Request Speculative Batching
+      ;; matches independent serial B=1 token-for-token & logits FNV64 across shared repo spines!
+      (check (c-kont-verify-coalesced-spec-batch-parity "cpu" 0) => 1)
       (when (= (c-kont-backend-available "metal") 1)
         (check (c-kont-verify-speculative-tree-cow-parity "metal" 0) => 1)
         (check (c-kont-verify-speculative-tree-cow-parity "metal" 1) => 1)
         (check (c-kont-verify-speculative-tree-cow-parity "metal" 2) => 1)
+        (check (c-kont-verify-speculative-tree-cow-parity "metal" 6) => 1)
+        (check (c-kont-verify-coalesced-spec-batch-parity "metal" 0) => 1)
+        (check (c-kont-verify-coalesced-spec-batch-parity "metal" 1) => 1)
+        (check (c-kont-verify-coalesced-spec-batch-parity "metal" 2) => 1)
+        (check (c-kont-verify-coalesced-spec-batch-parity "metal" 6) => 1)
         ;; Phase E1 / Quint Spec #9 & Lean Thms 35-36: Lineage-Shared Two-Phase Split-8 FlashGQA
         ;; matches B=1 1row_s8 bit-for-bit (`memcmp == 0`) across scrambled multi-repo batches!
         (for-each

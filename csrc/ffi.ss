@@ -181,6 +181,13 @@
         c-kont-engine-spec-verify-s32
         c-kont-engine-spec-tree-verify-s32
         c-kont-engine-spec-tree-verify-masked-s32
+        c-kont-spec-wave-create
+        c-kont-spec-wave-destroy
+        c-kont-spec-wave-reset
+        c-kont-spec-wave-push-s32
+        c-kont-spec-wave-push-masked-s32
+        c-kont-spec-wave-exec-s32
+        c-kont-verify-coalesced-spec-batch-parity
         c-kont-verify-speculative-cow-parity
         c-kont-verify-speculative-tree-cow-parity
         c-kont-verify-fused-swiglu-0ulp
@@ -353,6 +360,13 @@
   c-kont-engine-spec-verify-s32
   c-kont-engine-spec-tree-verify-s32
   c-kont-engine-spec-tree-verify-masked-s32
+  c-kont-spec-wave-create
+  c-kont-spec-wave-destroy
+  c-kont-spec-wave-reset
+  c-kont-spec-wave-push-s32
+  c-kont-spec-wave-push-masked-s32
+  c-kont-spec-wave-exec-s32
+  c-kont-verify-coalesced-spec-batch-parity
   c-kont-verify-speculative-cow-parity
   c-kont-verify-speculative-tree-cow-parity
   c-kont-verify-fused-swiglu-0ulp
@@ -410,6 +424,21 @@
     return kont_engine_spec_tree_verify_step(eng, bc, seq, cur_pos, cur_tok, bp, lp, nb, stride, mask, det, collect_h, op, wp, hp);
   }")
 
+  (c-declare "static int32_t kont_spec_wave_push_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ drafts_s32, uint32_t dlen) {
+    const int32_t *dp = ___CAST(const int32_t *, ___BODY_AS(drafts_s32, ___tS32VECTOR));
+    return kont_spec_wave_push(w, seq, pos, tok, dp, dlen, NULL);
+  }")
+  (c-declare "static int32_t kont_spec_wave_push_masked_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ drafts_s32, uint32_t dlen, kont_bitset_t *mask) {
+    const int32_t *dp = ___CAST(const int32_t *, ___BODY_AS(drafts_s32, ___tS32VECTOR));
+    return kont_spec_wave_push(w, seq, pos, tok, dp, dlen, mask);
+  }")
+  (c-declare "static int32_t kont_spec_wave_exec_s32_shim(kont_spec_wave_t *w, kont_engine_t *eng, kont_batch_ctx_t *bc, int32_t det, int32_t collect_h, ___SCMOBJ out_toks_s32, ___SCMOBJ out_cnts_u32, ___SCMOBJ out_h_u64) {
+    int32_t  *tp = ___CAST(int32_t *,  ___BODY_AS(out_toks_s32, ___tS32VECTOR));
+    uint32_t *cp = ___CAST(uint32_t *, ___BODY_AS(out_cnts_u32, ___tU32VECTOR));
+    uint64_t *hp = ___CAST(uint64_t *, ___BODY_AS(out_h_u64,    ___tU64VECTOR));
+    return kont_spec_wave_exec(w, eng, bc, det, collect_h, tp, cp, hp);
+  }")
+
   (c-define-type kont_arena_t "kont_arena_t")
   (c-define-type kont_arena_t* (pointer kont_arena_t))
   (c-define-type kont_seq_t "kont_seq_t")
@@ -433,6 +462,8 @@
   (c-define-type kont_engine_t* (pointer kont_engine_t))
   (c-define-type kont_tokenizer_t "kont_tokenizer_t")
   (c-define-type kont_tokenizer_t* (pointer kont_tokenizer_t))
+  (c-define-type kont_spec_wave_t "kont_spec_wave_t")
+  (c-define-type kont_spec_wave_t* (pointer kont_spec_wave_t))
 
   (namespace ("kontinuum-substrate/ffi#"
               c-kont-backend-kind
@@ -600,6 +631,13 @@
               c-kont-engine-spec-verify-s32
               c-kont-engine-spec-tree-verify-s32
               c-kont-engine-spec-tree-verify-masked-s32
+              c-kont-spec-wave-create
+              c-kont-spec-wave-destroy
+              c-kont-spec-wave-reset
+              c-kont-spec-wave-push-s32
+              c-kont-spec-wave-push-masked-s32
+              c-kont-spec-wave-exec-s32
+              c-kont-verify-coalesced-spec-batch-parity
               c-kont-verify-speculative-cow-parity
               c-kont-verify-speculative-tree-cow-parity
               c-kont-verify-fused-swiglu-0ulp
@@ -801,6 +839,13 @@
   (define c-kont-engine-spec-verify-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 int32 scheme-object) int32 "kont_engine_spec_verify_s32_shim"))
   (define c-kont-engine-spec-tree-verify-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object scheme-object unsigned-int32 unsigned-int32 int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_spec_tree_verify_s32_shim"))
   (define c-kont-engine-spec-tree-verify-masked-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 scheme-object scheme-object unsigned-int32 unsigned-int32 kont_bitset_t* int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_spec_tree_verify_masked_s32_shim"))
+  (define c-kont-spec-wave-create (c-lambda (unsigned-int32 unsigned-int32) kont_spec_wave_t* "kont_spec_wave_create"))
+  (define c-kont-spec-wave-destroy (c-lambda (kont_spec_wave_t*) void "kont_spec_wave_destroy"))
+  (define c-kont-spec-wave-reset (c-lambda (kont_spec_wave_t*) void "kont_spec_wave_reset"))
+  (define c-kont-spec-wave-push-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32) int32 "kont_spec_wave_push_s32_shim"))
+  (define c-kont-spec-wave-push-masked-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 kont_bitset_t*) int32 "kont_spec_wave_push_masked_s32_shim"))
+  (define c-kont-spec-wave-exec-s32 (c-lambda (kont_spec_wave_t* kont_engine_t* kont_batch_ctx_t* int32 int32 scheme-object scheme-object scheme-object) int32 "kont_spec_wave_exec_s32_shim"))
+  (define c-kont-verify-coalesced-spec-batch-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_coalesced_spec_batch_parity"))
   (define c-kont-verify-speculative-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_cow_parity"))
   (define c-kont-verify-speculative-tree-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_tree_cow_parity"))
   (define c-kont-verify-fused-swiglu-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_swiglu_0ulp"))

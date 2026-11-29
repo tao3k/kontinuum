@@ -43,6 +43,11 @@ verify-quint:
     quint test dev/proofs/quint/lineage-batched-attention/lineage_batched_attention.qnt
     quint test dev/proofs/quint/lineage-batched-attention/lineage_batched_attention_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/lineage-batched-attention/lineage_batched_attention.qnt
+    quint typecheck dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch.qnt
+    quint typecheck dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch_adversarial.qnt
+    quint test dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch.qnt
+    quint test dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]

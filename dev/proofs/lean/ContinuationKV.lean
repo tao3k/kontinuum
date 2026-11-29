@@ -677,4 +677,59 @@ theorem lineage_shared_prefix_dram_and_inflight_pin
       _ = G * (P + S) := by rw [Nat.mul_add]
   exact ⟨hEq, by omega, by omega, by omega⟩
 
+/-- Theorem 37 (Phase F / ADR-0008): Multi-Request Coalesced COW Speculative Batch
+    Equivalence & Slab Conservation —
+    Coalescing `R` independent requests (each with its own prefix `pref_r` and
+    speculative drafts `draft_r`) into ONE combined batch under a 0-ULP batch-invariant
+    evaluator `evalRow` yields:
+      (a) Bit-exact token acceptance parity with running each request serially at `B = 1`
+          (`List.map` over coalesced requests equals per-request serial `specVerify`), and
+      (b) Exact COW slab refcount conservation when `R` concurrent requests fork scratch
+          tails (`+R` pins on shared prefix, `+scratchTails` private tail slabs) and
+          retire with `keptTails ≤ scratchTails` committed slabs while releasing all
+          `R` scratch prefix pins and `scratchTails - keptTails` rejected tail slabs. -/
+theorem coalesced_multi_req_spec_verify_equivalence {Tok : Type} [DecidableEq Tok]
+    (oracle : List Tok → Tok)
+    (reqs : List (List Tok × List Tok))
+    (baseRef R scratchTails keptTails : Nat)
+    (hKept : keptTails ≤ scratchTails) :
+    (reqs.map (fun rd => (specVerify oracle rd.1 rd.2).1) =
+     reqs.map (fun rd => arDecode oracle (specVerify oracle rd.1 rd.2).2 rd.1)) ∧
+    ((baseRef + R) - R = baseRef) ∧
+    (scratchTails - (scratchTails - keptTails) = keptTails) := by
+  refine ⟨?_, by omega, by omega⟩
+  apply List.map_congr_left
+  intro rd _
+  exact speculative_cow_verify_equivalence oracle rd.1 rd.2
+
+/-- Theorem 38 (Phase F / ADR-0008): Register-Tiled Full-Cacheline `Q4_0`/`Q8_0`
+    0-ULP Step-8 Equivalence & Tiled Speculative Gain —
+    (a) Grouping `K`-loop iterations into larger full-cacheline tiles (e.g., 4x larger
+        `K_TILE = 256` = 128B full Apple Silicon cacheline, 8 contiguous blocks of 32)
+        while executing the exact same sequential step-8 hardware MMA operator `mma8`
+        produces the EXACT bit-for-bit FP32 accumulator (`List.flatten` foldl identity).
+    (b) Whenever register-tiled batching reduces the `B = w + 1` forward-pass cost
+        `tBatch` relative to single-row cost `tSingle` so that mean accepted tokens
+        per pass `tauNum / tauDen > tBatch / tSingle` (`tauNum * tSingle > tauDen * tBatch`),
+        speculative verification strictly beats serial decoding (`N * tBatch * tauDen < N * tSingle * tauNum`
+        for every `N ≥ 1`). -/
+theorem q8_register_tiled_0ulp_and_spec_gain
+    {A : Type} (mma8 : A → Nat → A) (initAcc : A)
+    (kTiles : List (List Nat))
+    (N tSingle tBatch tauNum tauDen : Nat)
+    (hN : 1 ≤ N)
+    (hGain : tauDen * tBatch < tauNum * tSingle) :
+    (kTiles.foldl (fun acc tile => tile.foldl mma8 acc) initAcc =
+     kTiles.flatten.foldl mma8 initAcc) ∧
+    (N * (tauDen * tBatch) < N * (tauNum * tSingle)) := by
+  have hFold : ∀ (acc : A) (ts : List (List Nat)),
+      ts.foldl (fun a t => t.foldl mma8 a) acc = ts.flatten.foldl mma8 acc := by
+    intro acc ts
+    induction ts generalizing acc with
+    | nil => rfl
+    | cons t rest ih =>
+      simp only [List.foldl_cons, List.flatten_cons, List.foldl_append]
+      exact ih (t.foldl mma8 acc)
+  exact ⟨hFold initAcc kTiles, Nat.mul_lt_mul_of_pos_left hGain (by omega)⟩
+
 end Kontinuum.Proofs

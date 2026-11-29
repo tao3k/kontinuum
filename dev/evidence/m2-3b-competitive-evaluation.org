@@ -264,7 +264,7 @@ Post-root-release slab leak count was strictly *0* across all three contexts
 
 * Experiment 3: Dynamic HTTP/SSE Serving Under Mixed Lengths, Cancellations & Timeouts
 
-- *Server*: [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:../../bin/lib/http-json.ss][bin/lib/http-json.ss]] with
+- *Server*: [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:../../server/http-json.ss][server/http-json.ss]] with
   step-level continuous batching (=max_batch=16=, =prefill_chunk=64=,
   =max_seq_len=4096=, =arena_blocks=2048 = 1,152 MB FP16 KV=, 5-tile cross-kernel
   0-ULP SGMM =Q4_0=, Split-8 COW-Coalesced FlashGQA, =tok-mutex=). Cold startup:
@@ -296,8 +296,8 @@ client-disconnect cancellations, *8/8* matched =504= timeouts, *0* errors,
 * Experiment 4: Live HTTP Verified Tool-Plan Clause Rollback & Repair Acceptance
 
 - *Public Serving Stack*: [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] +
-  [[file:../../bin/lib/http-json.ss][bin/lib/http-json.ss]] +
-  [[file:../../bin/lib/plan-repair.ss][bin/lib/plan-repair.ss]] running on
+  [[file:../../server/http-json.ss][server/http-json.ss]] +
+  [[file:../../server/plan-repair.ss][server/plan-repair.ss]] running on
   Gerbil v0.19 native =:std/net/http/server= + =:std/encoding/json= + Gerbil
   v0.19 Typed MOP ([[file:../architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]]) with =POST /v1/plan/generate=,
   prefix-extending Radix-TTL multi-turn caching, contextual per-step BPE digit
@@ -370,10 +370,10 @@ client-disconnect cancellations, *8/8* matched =504= timeouts, *0* errors,
     transactional commit validity preservation, and selective invalidation
     isolation).
 - *Serving Implementation*:
-  [[file:../../bin/lib/fact-store.ss][bin/lib/fact-store.ss]] +
-  [[file:../../bin/lib/serve-types.ss][bin/lib/serve-types.ss]] +
-  [[file:../../bin/lib/plan-repair.ss][bin/lib/plan-repair.ss]] +
-  [[file:../../bin/lib/http-json.ss][bin/lib/http-json.ss]] +
+  [[file:../../server/fact-store.ss][server/fact-store.ss]] +
+  [[file:../../server/serve-types.ss][server/serve-types.ss]] +
+  [[file:../../server/plan-repair.ss][server/plan-repair.ss]] +
+  [[file:../../server/http-json.ss][server/http-json.ss]] +
   [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] +
   [[file:../../compiler/ascent-scheduler/objects.ss][compiler/ascent-scheduler/objects.ss]]
   (implementing transactional commit-boundary SSE buffering, 250 ms SSE keepalive

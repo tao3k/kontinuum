@@ -432,7 +432,7 @@ static uint8_t *pack_q4_soa_from_f32(const float *src, uint32_t rows, uint32_t c
     return buf;
 }
 
-static kont_model_t *build_spec_test_model(kont_dtype_t dt, uint32_t vocab_size, uint64_t seed) {
+kont_model_t *kont_build_spec_test_model(kont_dtype_t dt, uint32_t vocab_size, uint64_t seed) {
     if (dt == KONT_DTYPE_F32) {
         return kont_model_create(2u, 64u, 4u, 2u, 128u, vocab_size, 4u, seed);
     }
@@ -481,7 +481,7 @@ static kont_model_t *build_spec_test_model(kont_dtype_t dt, uint32_t vocab_size,
 
 int32_t kont_verify_speculative_cow_parity(const char *backend_name, int32_t dtype_int) {
     if (!backend_name || backend_name[0] == '\0') backend_name = "auto";
-    kont_model_t *m = build_spec_test_model((kont_dtype_t)dtype_int, 64u, 7777ULL);
+    kont_model_t *m = kont_build_spec_test_model((kont_dtype_t)dtype_int, 64u, 7777ULL);
     if (!m) return 0;
 
     uint32_t bsz = kont_model_kv_block_bytes(m);
@@ -576,7 +576,7 @@ int32_t kont_verify_speculative_tree_cow_parity(const char *backend_name, int32_
     /* Use vocab_size = 2560 with `id % 8 != 0` allowed (popcount = 2240 > 2048)
      * so Metal exercises the full dense 0-ULP vec4/b4 LM-Head + 152k-style GPU
      * bitset argmax AND writes real non-zero FP32 logits for bitwise FNV64 comparison! */
-    kont_model_t *m = build_spec_test_model((kont_dtype_t)dtype_int, 2560u, 9001ULL);
+    kont_model_t *m = kont_build_spec_test_model((kont_dtype_t)dtype_int, 2560u, 9001ULL);
     if (!m) return 0;
 
     uint32_t bsz = kont_model_kv_block_bytes(m);

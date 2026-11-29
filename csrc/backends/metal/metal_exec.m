@@ -762,29 +762,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 [enc setBytes:&sp length:sizeof(sp) atIndex:5];
                 [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             } else {
-                if (mc->lm_head_dt == KONT_DTYPE_F16 && (H & 3u) == 0u) {
-                    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-                    host_gemm_params_t lmp = {B, V, H};
-                    [enc setComputePipelineState:((B > 1u) ? rt->pso_lm_head_f16_vec4_b4 : rt->pso_lm_head_f16_vec4)];
-                    [enc setBuffer:mc->buf_XB     offset:0 atIndex:0];
-                    [enc setBuffer:mc->lm_head    offset:0 atIndex:1];
-                    [enc setBuffer:mc->buf_logits offset:0 atIndex:2];
-                    [enc setBytes:&lmp length:sizeof(lmp) atIndex:3];
-                    [enc dispatchThreadgroups:MTLSizeMake((V + 3u) / 4u, (B > 1u) ? ((B + 3u) / 4u) : 1u, 1)
-                        threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
-                } else if (mc->lm_head_dt == KONT_DTYPE_Q4_0 && (H & 31u) == 0u) {
-                    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-                    host_q4_gemm_params_t lmp = {(uint64_t)kont_q4_qs_bytes(V, H), B, V, H, 0u};
-                    [enc setComputePipelineState:((B > 1u) ? rt->pso_lm_head_q4_vec4_b4 : rt->pso_lm_head_q4_vec4)];
-                    [enc setBuffer:mc->buf_XB     offset:0 atIndex:0];
-                    [enc setBuffer:mc->lm_head    offset:0 atIndex:1];
-                    [enc setBuffer:mc->buf_logits offset:0 atIndex:2];
-                    [enc setBytes:&lmp length:sizeof(lmp) atIndex:3];
-                    [enc dispatchThreadgroups:MTLSizeMake((V + 3u) / 4u, (B > 1u) ? ((B + 3u) / 4u) : 1u, 1)
-                        threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
-                } else {
-                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, mc->buf_logits, mc->lm_head_dt, B, V, H, deterministic_gemm);
-                }
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, mc->buf_logits, mc->lm_head_dt, B, V, H, deterministic_gemm);
 
                 host_argmax_params_t ap = {B, V, mc->mask_n_words};
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
@@ -807,10 +785,6 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         slot->batch_len = (int32_t)B;
         slot->compute_logits = compute_logits;
         slot->in_flight = 1;
-
-        [cb addCompletedHandler:^(id<MTLCommandBuffer> _) {
-            dispatch_semaphore_signal(fence.done);
-        }];
         [cb commit];
         return ticket;
     }
@@ -839,13 +813,13 @@ int32_t kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kon
         return 0;
     }
     slot->retiring = 1;
-    KontMetalFence *fence = slot->fence;
+    id<MTLCommandBuffer> wait_cb = slot->cb;
     os_unfair_lock_unlock(&mc->owner_lock);
 
     @autoreleasepool {
         struct timespec tw0, tw1;
         clock_gettime(CLOCK_MONOTONIC, &tw0);
-        dispatch_semaphore_wait(fence.done, DISPATCH_TIME_FOREVER);
+        [wait_cb waitUntilCompleted];
         clock_gettime(CLOCK_MONOTONIC, &tw1);
         double wait_ms = ((double)(tw1.tv_sec - tw0.tv_sec) * 1000.0) +
                          ((double)(tw1.tv_nsec - tw0.tv_nsec) * 1e-6);

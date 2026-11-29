@@ -378,7 +378,7 @@ Window Oracle* upper bound: on 3B, fixed $w=4$ (=1.33x=) is already within *3.1%
 of the offline oracle (=1.37x=; 0.5B: =1.63x= vs. =1.84x=), proving that heavy
 ML controllers are unnecessary because the 14--20 us zero-match fast path
 (=num_b=0 -> B=1=) already provides near-oracle fallback. Our lightweight
-phase-driven controller ([[file:../../bin/lib/spec-pipeline.ss][spec-pipeline.ss]]: =min_ngram=2=, smooth hysteresis,
+phase-driven controller ([[file:../../server/spec-pipeline.ss][spec-pipeline.ss]]: =min_ngram=2=, smooth hysteresis,
 structural JSON anchor wakeup, dynamic expansion to $w=6$, in-step cancel/timeout
 guard) recovers 3B adaptive from Step D's =1.24x= to *1.31x* and beats fixed
 $w=4$ on =T1= (*3.37x* 0.5B / *1.51x* 3B) and =T4= (*1.64x* 3B).
@@ -412,3 +412,55 @@ On 3B, Kontinuum =C3= nearly matches in-process =mlx-lm + PromptTrie= (=56.29 s=
 vs. =53.22 s=) despite HTTP/SSE serving and =Q4_0 g32= vs. =g64=, while cutting
 RSS by *-1,027 MB* (O(1) COW slabs vs. =copy.deepcopy= KV duplication) and
 eliminating =mlx-lm='s prefix-cache numerical drift (=24/24= 0-ULP vs. =22/24=).
+
+* Phase F: Coalesced Multi-Request Speculative Batching & P3c Bandwidth Closure
+
+Phase F closes both remaining Phase E hardware gaps (3B =Q4_0= =B=5= decode/LM-Head
+latency and standalone =.gguf= =Q8_0= scalar regression) and elevates concurrent
+speculation from serial per-request passes to a single coalesced multi-request
+GPU batch, backed by *Quint Spec #10* (=dev/proofs/quint/concurrent-spec-batch/=,
+6 adversarial mutants) and *Lean 4 Theorems 37--38* (=coalesced_multi_req_spec_verify_equivalence=,
+=q8_register_tiled_0ulp_and_spec_gain=). All serving modules were simultaneously
+consolidated into top-level =server/= (removing =bin/lib/=).
+
+** 1. P3c Silicon-Guided 0-ULP Kernels & Sync Closure
+
+Hardware profiling on Apple M2 Pro exposed that (i) scalar =lm_head_q4_vec4_b4=
+was FP32 ALU-bound at =B=5= (=9.95 ms=, 17.6 GB/s), whereas the unified 0-ULP
+AMX =simdgroup_matrix= family (=8x32/16x64/32x64/64x64=) executes both =Q4_0=
+and =FP16= LM-Heads flat at *=2.45 ms=* (69--72 GB/s, *4.0x faster* at =B=5= and
+*3.3x--10x faster* at =B=32=) with unconditional =B=1..∞= 0-ULP parity; (ii)
+high-occupancy 4-simdgroup =kont_msl_fused_qkv_q4_8x32= (=5.7 KB= TG SRAM) lifts
+the legacy =B > 2= QKV fallback; (iii) direct =[wait_cb waitUntilCompleted]=
+removes per-command ObjC GCD semaphore wakeups; and (iv) 4-simdgroup/TG 8-row
+explicit-scalar-register =kont_msl_gemm_q8_0_b8_0ulp= (exact =fma= match with
+=B=1=) cuts =Q8_0= per-token decode from =14.74 ms= (=B=1=) to =6.81 ms/tok=
+(=B=5=, *2.16x*) and =5.27 ms/tok= (=B=8=, *2.80x*). On real 36-layer 3B =Q4_0=,
+=B=5= GPU time dropped to *=36.48 ms=* (only *+1.48 ms / +4.2%* over =B=1='s
+=35.00 ms=).
+
+** 2. Coalesced Multi-Request Speculative Batching (=csrc/core/spec_batch.c= + =server/spec-batch.ss=)
+
+=kont_engine_spec_batch_verify_step= and its reusable =kont_spec_wave_t= handle
+pack up to 64 concurrent single-branch speculative requests ($\sum_r (1 + w_r) \le B_{\max}$)
+into ONE GPU forward batch, simultaneously streaming model weights once and
+activating E1 =lineage_cow4/cow8= across all agents sharing repo spines, while
+isolating each request via O(1) COW scratch forks and independent prefix commits
+(=14/14= CPU + Metal 0-ULP parity across all 7 dtypes, =live_cow_slabs=0=).
+
+** 3. Phase F Two-Stack Comparison & Concurrent Swarm Results (=benchmarks/eval_phase_f_milestone.py=)
+
+Note on memory accounting: =lineage_kv_bytes_saved= reports *cumulative
+shared-prefix KV DRAM read traffic avoided across layers and batches*
+($\sum_{\text{batch}}\sum_{\text{layer}} \text{avoided\_slab\_reads} \times \text{slab\_bytes}$),
+*not* resident RSS reduction. Resident RSS, peak active pool slabs, and
+cumulative avoided KV-read traffic are reported separately.
+
+| Benchmark (Apple M2 Pro, Greedy; Kontinuum 0-ULP vs own uncached =C0= =B=1, w=0=) | =0.5B FP16= | =3B Q4_0= | Notes & Regime Boundary |
+|-----------------------------------------------------------------------------------+-------------+-----------+-------------------------|
+| 24-Req Serial =C0= -> =C3= (=32,020= in / =1,344= out) | 46.15 -> *16.46 s* (*2.80x*) | 160.91 -> *50.37 s* (*3.19x*) | =24/24= output+logits exact vs =C0=, =live=0=, =3B= =gpu_cov=82.4%= |
+| Two-Stack Deployment Comparison vs in-proc =mlx-lm + LRUPromptCache= | *1.60x* wall (16.46 vs 26.33 s; p95 -39.6%; RSS +16.1%) | *1.06x* wall (50.37 vs 53.22 s; p95 +1.3%; RSS -15.3%) | Different weight/serving stacks (FP16 vs BF16; =Q4_0 g32= vs 4-bit =g64=); Kontinuum =24/24= 0-ULP vs own =C0=, MLX cached vs uncached matches =22/24= |
+| 12-Agent x 3-Repo Concurrent =w=0= (E1 Lineage GQA) | 4.35 s (*5.15x*, 154.6 tok/s, 16.95 GB cum. KV reads avoided) | *9.32 s* (*7.97x*, 72.1 tok/s, 50.85 GB cum. KV reads avoided) | =12/12= 0-ULP vs =C0=, =live=0= |
+| 12-Agent x 3-Repo Coalesced =w=4= (Phase F + E1) | *3.65 s* (*6.13x*, *184.2 tok/s*, 20.97 GB cum. KV reads avoided) | 9.65 s (*7.70x*, +3.46% vs =w=0=, 63.45 GB cum. KV reads avoided) | =32= coalesced waves; *1.19x* gain on 0.5B vs *+3.46%* regression on 3B — motivates Phase G cost-driven execution-mode selection |
+| Mid-Wave Coalesced Cancel+Timeout + E2b Fault Gate | =10/10= survivors + =5/5= E2b | =10/10= survivors + =5/5= E2b | =100%= 0-ULP exact vs =C0=, =live_cow_slabs_after=0= |
+| Standalone Zero-Copy =mmap= =qwen25-0.5b-q8_0.gguf= | Eval 4 T1 ($\bar{\tau}=3.43$): *1.53x* (1387 -> 908 ms) | Low-overlap ($\bar{\tau}=1.70$): 1.00x (6/6 0-ULP vs =w=0=) | Matches Lean Thm 33/38 exact break-even $\tau^* = c_5/c_1 = 2.31$ |

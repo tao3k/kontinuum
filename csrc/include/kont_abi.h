@@ -259,6 +259,41 @@ int32_t kont_engine_spec_tree_verify_step(kont_engine_t *eng,
                                           int32_t *out_accepted_tokens,
                                           int32_t *out_winning_branch,
                                           uint64_t *out_logits_fnv64);
+typedef struct kont_spec_wave kont_spec_wave_t;
+int32_t kont_engine_spec_batch_verify_step(kont_engine_t *eng,
+                                           kont_batch_ctx_t *bc,
+                                           kont_seq_t **seqs,
+                                           const uint32_t *cur_positions,
+                                           const int32_t *cur_tokens,
+                                           const int32_t *draft_tokens,
+                                           const uint32_t *draft_lens,
+                                           uint32_t num_reqs,
+                                           uint32_t draft_stride,
+                                           const kont_bitset_t **masks,
+                                           int32_t deterministic_gemm,
+                                           int32_t collect_logits_hash,
+                                           int32_t *out_accepted_tokens,
+                                           uint32_t *out_accepted_counts,
+                                           uint64_t *out_logits_fnv64);
+kont_spec_wave_t *kont_spec_wave_create(uint32_t max_reqs, uint32_t max_w);
+void              kont_spec_wave_destroy(kont_spec_wave_t *wave);
+void              kont_spec_wave_reset(kont_spec_wave_t *wave);
+int32_t           kont_spec_wave_push(kont_spec_wave_t *wave,
+                                      kont_seq_t *seq,
+                                      uint32_t cur_pos,
+                                      int32_t cur_tok,
+                                      const int32_t *drafts,
+                                      uint32_t draft_len,
+                                      const kont_bitset_t *mask);
+int32_t           kont_spec_wave_exec(kont_spec_wave_t *wave,
+                                      kont_engine_t *eng,
+                                      kont_batch_ctx_t *bc,
+                                      int32_t deterministic_gemm,
+                                      int32_t collect_logits_hash,
+                                      int32_t *out_accepted_tokens,
+                                      uint32_t *out_accepted_counts,
+                                      uint64_t *out_logits_fnv64);
+int32_t kont_verify_coalesced_spec_batch_parity(const char *backend_name, int32_t dtype_int);
 int32_t kont_verify_speculative_cow_parity(const char *backend_name, int32_t dtype_int);
 int32_t kont_verify_speculative_tree_cow_parity(const char *backend_name, int32_t dtype_int);
 int32_t kont_verify_fused_swiglu_0ulp(int32_t dtype_int, uint32_t hidden_dim,
