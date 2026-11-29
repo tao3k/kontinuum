@@ -85,4 +85,16 @@
                           "p" 16 mock-decode)))
           (check (hash-get r-unauth "selected_tier") => "tier-decline")
           (check (hash-get r-unauth "gpu_executed") => #f)
-          (check decode-calls => 1))))))
+          (check decode-calls => 1))
+        ;; 4. Unverified/rejected decode (3rd return value = #f or 0 tokens) NEVER poisons evidence store
+        (let* ((es2 (make-live-evidence-store))
+               (bad-decode (lambda (_p _m) (values "Rejected partial output" 6 #f)))
+               (r-rej (evidence-store-execute-or-bypass!
+                        es2 fs
+                        (hash ("query_digest" 8888) ("producer_digest" p200)
+                              ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 5)))
+                              ("dep_keys" '("F1")) ("policy_authorized" #t) ("taint_clean" #t))
+                        "p" 16 bad-decode)))
+          (check (hash-get r-rej "auto_sealed") => #f)
+          (check (hash-get r-rej "seal_blocked_reason") => "decode-unverified-or-rejected")
+          (check (evidence-store-count es2) => 0))))))

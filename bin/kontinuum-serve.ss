@@ -847,6 +847,13 @@
                           (if (and (not stream?) (hash-table? causal-ctx))
                             (let* ((gpu-info #f)
                                    (gpu-plen 0)
+                                   (live-pd-obj (json-get ep "producer_digest"))
+                                   (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
+                                        (hash-put! causal-ctx "producer_digest" live-pd-obj)))
+                                   (pd-matches-live?
+                                    (producer-digest-equal?
+                                      (hash->producer-digest (json-get causal-ctx "producer_digest"))
+                                      (hash->producer-digest live-pd-obj)))
                                    (run-governed-decode!
                                     (lambda ((p-str : :string) (m-toks : :fixnum))
                                       (let-values (((greq plen)
@@ -858,14 +865,20 @@
                                         (let wait-loop ()
                                           (let ((ev (req-pop-event! greq)))
                                             (cond
-                                              ((not ev) (values "" 0))
+                                              ((not ev) (values "" 0 #f))
                                               ((eq? (car ev) 'done)
-                                               (let ((info (cdr ev)))
+                                               (let* ((info (cdr ev))
+                                                      (rsn (cdr (assq 'reason info)))
+                                                      (rcpt-p (assq 'receipt-obj info))
+                                                      (rcpt (and rcpt-p (cdr rcpt-p)))
+                                                      (contract-ok? (or (not rcpt) (eq? (cdr (assq 'accepted rcpt)) #t)))
+                                                      (seal-ok? (and pd-matches-live?
+                                                                     (not contaminated?)
+                                                                     contract-ok?
+                                                                     (or (eq? rsn 'stop) (eq? rsn 'length)))))
                                                  (set! gpu-info info)
-                                                 (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)))))
+                                                 (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)) seal-ok?)))
                                               (else (wait-loop))))))))
-                                   (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
-                                        (hash-put! causal-ctx "producer_digest" (json-get ep "producer_digest"))))
                                    (cb (evidence-store-execute-or-bypass!
                                          ev-store s.facts causal-ctx prompt-str max-toks run-governed-decode!))
                                    (text (or (json-get cb "text") ""))

@@ -212,18 +212,30 @@
                      ("text" (if (string? e.payload) e.payload ""))
                      ("sealed_cut" (hash ("valid_time" e.sealed-vt) ("knowledge_time" e.sealed-kt))))))
             (else
-             (let-values (((gen-text n-gen) (run-live-decode! prompt max-toks)))
-               (mutex-lock! es.mx)
-               (hash-put! es.entries qdig
-                          (make-evidence-entry
-                            qdig req-prod qv qk deps #t #t n-gen gen-text))
-               (mutex-unlock! es.mx)
-               (hash ("selected_tier" (symbol->string best))
-                     ("admissible_tiers" (map symbol->string tiers))
-                     ("gpu_executed" #t)
-                     ("cone_dirty" dirty?)
-                     ("thinking_tokens" n-gen)
-                     ("tokens_saved" 0)
-                     ("wall_ms" (* (- (%now-s) t0) 1000.0))
-                     ("text" gen-text)
-                     ("auto_sealed" #t))))))))))
+             (call-with-values
+               (lambda () (run-live-decode! prompt max-toks))
+               (lambda vals
+                 (let* ((gen-text (if (and (pair? vals) (string? (car vals))) (car vals) ""))
+                        (n-gen    (if (and (pair? vals) (pair? (cdr vals)) (fixnum? (cadr vals))) (cadr vals) 0))
+                        (elig?    (if (and (pair? vals) (pair? (cdr vals)) (pair? (cddr vals)))
+                                    (eq? (caddr vals) #t)
+                                    #t))
+                        (can-seal? (and auth? taint-ok? elig? (fx> n-gen 0))))
+                   (when can-seal?
+                     (mutex-lock! es.mx)
+                     (hash-put! es.entries qdig
+                                (make-evidence-entry
+                                  qdig req-prod qv qk deps #t #t n-gen gen-text))
+                     (mutex-unlock! es.mx))
+                   (let ((out (hash ("selected_tier" (symbol->string best))
+                                    ("admissible_tiers" (map symbol->string tiers))
+                                    ("gpu_executed" #t)
+                                    ("cone_dirty" dirty?)
+                                    ("thinking_tokens" n-gen)
+                                    ("tokens_saved" 0)
+                                    ("wall_ms" (* (- (%now-s) t0) 1000.0))
+                                    ("text" gen-text)
+                                    ("auto_sealed" can-seal?))))
+                     (unless can-seal?
+                       (hash-put! out "seal_blocked_reason" "decode-unverified-or-rejected"))
+                     out)))))))))))

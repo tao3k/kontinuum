@@ -438,7 +438,7 @@
                                      (%hget t1 "wall_ms") " ms -> bypass="
                                      (%hget t2 "wall_ms") " ms (0 tok, saved=" t1-toks " tok)")))))
 
-                  ;; 11. Stale ProducerDigest blocks Tier-0 bypass
+                  ;; 11. Stale/spoofed ProducerDigest blocks Tier-0 bypass AND refuses to forge/seal receipt!
                   (let-values (((st-s r-s)
                                 (%http-json port "POST" "/v1/completions"
                                   (hash ("prompt" "Plan summary for vendor A budget approval:")
@@ -451,9 +451,12 @@
                                                ("policy_authorized" #t)
                                                ("taint_clean" #t)))))))
                     (check st-s => 200)
-                    (check (%hpath r-s "kontinuum" "causal_bypass" "gpu_executed") => #t))
+                    (check (%hpath r-s "kontinuum" "causal_bypass" "gpu_executed") => #t)
+                    (check (%hpath r-s "kontinuum" "causal_bypass" "auto_sealed") => #f)
+                    (check (%hpath r-s "kontinuum" "causal_bypass" "seal_blocked_reason")
+                           => "decode-unverified-or-rejected"))
 
-                  ;; 12. Late knowledge_time=7 retraction on dep FACT-102 -> Tier-0 blocked, re-runs GPU
+                  ;; 12. Late knowledge_time=7 retraction on dep FACT-102 -> Tier-0 blocked, re-runs GPU under live-pd
                   (let-values (((st3 r3)
                                 (%http-json port "POST" "/v1/completions"
                                   (hash ("prompt" "Plan summary for vendor A budget approval:")
@@ -463,7 +466,6 @@
                                                      ("valid_time" 10) ("knowledge_time" 7))))
                                         ("causal_context"
                                          (hash ("query_digest" 9001)
-                                               ("producer_digest" stale-pd)
                                                ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 7)))
                                                ("dep_keys" '("FACT-101" "FACT-102"))
                                                ("policy_authorized" #t)
@@ -472,7 +474,8 @@
                       (check st3 => 200)
                       (check (%hget t3 "selected_tier") => "tier-linear-delta")
                       (check (%hget t3 "cone_dirty") => #t)
-                      (check (%hget t3 "gpu_executed") => #t)))
+                      (check (%hget t3 "gpu_executed") => #t)
+                      (check (%hget t3 "auto_sealed") => #t)))
 
                   ;; 13. Tainted causal_context on /v1/chat/completions -> fail-closed tier-decline
                   (let-values (((st-t r-t)
