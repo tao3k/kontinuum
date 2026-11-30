@@ -16,6 +16,7 @@
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/trust-governance
+        :tao3k/kontinuum/server/marlin-dispatch
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/spec-pipeline
@@ -59,7 +60,8 @@
                         (include-usage? #f)
                         (sampling #f)
                         (priority-boost 0)
-                        (gov-in #f))
+                        (gov-in #f)
+                        (marlin-ctx #f))
   => :void
   (using (s st :- server-state)
     (let* ((gpu-info #f)
@@ -168,6 +170,10 @@
       (hash-put! kont-meta "causal_bypass" cb)
       (when (and (kv-isolation-context-explicit? gov) (not (hash-get kont-meta "governance")))
         (hash-put! kont-meta "governance" (kv-isolation-context->hash gov "")))
+      (when marlin-ctx
+        (let ((mrcpt (finalize-marlin-dispatch! marlin-ctx (if (string? text) text "") reason live-prod-key)))
+          (when mrcpt
+            (hash-put! kont-meta "marlin_handoff" mrcpt))))
       (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
         (hash-put! kont-meta "c4_graph_kv" c4-receipt))
       (if stream?

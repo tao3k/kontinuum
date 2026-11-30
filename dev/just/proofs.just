@@ -100,6 +100,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/sliced-pipelined-kv-tiering/sliced_pipelined_kv_tiering_adversarial.qnt
     quint test dev/proofs/quint/sliced-pipelined-kv-tiering/sliced_pipelined_kv_tiering_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/sliced-pipelined-kv-tiering/sliced_pipelined_kv_tiering.qnt
+    quint typecheck dev/proofs/quint/governed-marlin-dispatch/governed_marlin_dispatch.qnt
+    quint typecheck dev/proofs/quint/governed-marlin-dispatch/governed_marlin_dispatch_adversarial.qnt
+    quint test dev/proofs/quint/governed-marlin-dispatch/governed_marlin_dispatch_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/governed-marlin-dispatch/governed_marlin_dispatch.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -119,6 +123,7 @@ verify-lean:
     lean dev/proofs/lean/MultiLevelTreeRefinement.lean
     lean dev/proofs/lean/CpuSimdQ4Invariance.lean
     lean dev/proofs/lean/HardwareBackendTaxonomy.lean
+    lean dev/proofs/lean/GovernedMarlinDispatch.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

@@ -18,6 +18,7 @@
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/trust-governance
+        :tao3k/kontinuum/server/marlin-dispatch
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -64,7 +65,8 @@
                         (include-usage? #f)
                         (sampling #f)
                         (priority-boost 0)
-                        (gov-in #f))
+                        (gov-in #f)
+                        (marlin-ctx #f))
   => :void
   (using (s st :- server-state)
     (let* ((gov (if (kv-isolation-context? gov-in)
@@ -83,8 +85,8 @@
                                    stop-seqs sampling priority-boost gov)))
         (enqueue-request! s req)
         (if stream?
-          (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs)
-          (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec))))))
+          (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs marlin-ctx producer-key)
+          (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec marlin-ctx producer-key))))))
 
 (def (make-http-router (st : server-state))
   => ServerMux
@@ -149,6 +151,7 @@
                     "invalid_request_error"
                     "canonical_entrypoint_contract_violation")
                   (let* ((live-prod-key (epoch->producer-key ep))
+                         (live-evo-epoch (let ((v (json-get ep "epoch_id"))) (if (fixnum? v) v 1)))
                          (gov (parse-and-evaluate-trust-governance obj live-prod-key)))
                     (if (not (kv-isolation-context-trust-admitted? gov))
                       (write-openai-error! resp Forbidden
@@ -158,87 +161,96 @@
                         "trust_lattice_escalation_denied"
                         #f
                         `(("governance" . ,(kv-isolation-context->hash gov ""))))
-                      (let* ((fact-updates-raw (json-get obj "fact_updates"))
-                             (applied-facts (if (list? fact-updates-raw) (apply-fact-updates! fact-updates-raw) '()))
-                         (ctx-graph (json-get obj "context_graph"))
-                         (msgs (json-get obj "messages"))
-                         (raw-prompt (json-get obj "prompt"))
-                         (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
-                         (max-toks (if (and (real? mt-raw) (> mt-raw 0)) (inexact->exact (floor mt-raw)) 32))
-                         (stream? (eq? (json-get obj "stream") #t))
-                         (stream-opts (json-get obj "stream_options"))
-                         (include-usage? (and (hash-table? stream-opts) (eq? (json-get stream-opts "include_usage") #t)))
-                         (stop-seqs (parse-stop-sequences obj))
-                         (sampling (parse-sampling-params obj (now-ms)))
-                         (prio-raw (json-get obj "priority"))
-                         (prio-boost (cond ((and (string? prio-raw) (string=? prio-raw "high")) 1)
-                                           ((and (string? prio-raw) (string=? prio-raw "low")) -1)
-                                           ((fixnum? prio-raw) (fxmax -2 (fxmin 2 prio-raw)))
-                                           (else 0)))
-                         (ban-raw (json-get obj "ban_substr")) (ban-substr (and (string? ban-raw) ban-raw))
-                         (sid-raw (json-get obj "session_id")) (session-id (and (string? sid-raw) sid-raw))
-                         (ttl-raw (json-get obj "tool_ttl_ms"))
-                         (tool-ttl-ms (and (real? ttl-raw) (> ttl-raw 0) (inexact->exact (floor ttl-raw))))
-                         (to-raw (json-get obj "timeout_ms")) (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
-                         (contract (parse-plan-contract (json-get obj "plan_contract")))
-                         (causal-ctx (json-get obj "causal_context"))
-                         (custom-rid (json-get obj "request_id"))
-                         (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
-                         (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
-                                   custom-rid
-                                   (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
-                    (let-values (((dfa-err-tag dfa-err-msg tool-spec rf-spec cdfa dfa-owned?)
-                                  (parse-dfa-and-tools-for-request obj is-chat? contract)))
-                      (if dfa-err-tag
-                        (write-openai-error! resp Bad-Request
-                          dfa-err-msg
-                          "invalid_request_error"
-                          dfa-err-tag)
-                        (let* ((tools-block (and tool-spec (tool-call-spec-tools-prompt-text tool-spec)))
-                               (contract-dig (canonical-contract-digest tool-spec rf-spec))
-                               (base-prompt (cond ((list? msgs)
-                                                   (format-chat-prompt msgs tools-block (c-kont-model-arch-name s.model)))
-                                                  ((string? raw-prompt) raw-prompt)
-                                                  (else "")))
-                               (dfa-handed-off? #f))
-                          (with-catch
-                            (lambda (e)
-                              (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
-                              (write-openai-error! resp Bad-Request
-                                (call-with-output-string (lambda (p) (display-exception e p)))
-                                "invalid_request_error"
-                                "canonical_entrypoint_compile_error"))
-                            (lambda ()
-                              (let-values (((prompt-str c4-receipt eff-sid eff-ttl contaminated?)
-                                            (if (hash-table? ctx-graph)
-                                              (let-values (((g-prompt g-rcpt) (compile-context-graph! ctx-graph ep gov)))
-                                                (values
-                                                  (if (fx> (string-length base-prompt) 0) (string-append g-prompt base-prompt) g-prompt)
-                                                  g-rcpt
-                                                  (or session-id (json-get g-rcpt "session_id"))
-                                                  (or tool-ttl-ms 600000)
-                                                  (eq? (json-get g-rcpt "producer_contaminated") #t)))
-                                              (values base-prompt #f session-id tool-ttl-ms #f)))
-                                           ((spec-w spec-b ad-cut verify-logits? disable-sharing?)
-                                            (parse-spec-options obj req-id)))
-                                (let ((eff-disable-sharing? (or disable-sharing? contaminated?)))
-                                  (if (hash-table? causal-ctx)
-                                    (begin
-                                      (set! dfa-handed-off? #t)
-                                      (serve-causal-req!
-                                        s resp ev-store causal-bypass-hits ep causal-ctx
-                                        is-chat? stream? req-id prompt-str max-toks
-                                        ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                        live-prod-key contaminated? applied-facts
-                                        spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                        tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost gov))
-                                    (begin
-                                      (set! dfa-handed-off? #t)
-                                      (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
-                                                         ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                                         live-prod-key spec-w spec-b ad-cut verify-logits?
-                                                         eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                                         stop-seqs include-usage? sampling prio-boost gov))))))))))))))))))))
+                      (let* ((custom-rid (json-get obj "request_id"))
+                             (seq-n (atomic-fxbox-fetch-add! s.req-seq 1 (memory-order relaxed)))
+                             (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
+                                       custom-rid
+                                       (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n))))
+                             (marlin-ctx (evaluate-marlin-dispatch! obj req-id live-evo-epoch gov)))
+                        (if (and marlin-ctx (not (marlin-dispatch-ctx-admitted? marlin-ctx)))
+                          (write-openai-error! resp
+                            (if (fx= (marlin-dispatch-ctx-http-status marlin-ctx) 409) Conflict Forbidden)
+                            (marlin-dispatch-ctx-error-message marlin-ctx)
+                            (if (fx= (marlin-dispatch-ctx-http-status marlin-ctx) 409) "conflict_error" "permission_error")
+                            (marlin-dispatch-ctx-error-code marlin-ctx)
+                            #f
+                            `(("marlin_handoff" . ,(marlin-dispatch-ctx->error-details marlin-ctx))))
+                          (let* ((fact-updates-raw (json-get obj "fact_updates"))
+                                 (applied-facts (if (list? fact-updates-raw) (apply-fact-updates! fact-updates-raw) '()))
+                                 (ctx-graph (json-get obj "context_graph"))
+                                 (msgs (json-get obj "messages"))
+                                 (raw-prompt (json-get obj "prompt"))
+                                 (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
+                                 (max-toks (if (and (real? mt-raw) (> mt-raw 0)) (inexact->exact (floor mt-raw)) 32))
+                                 (stream? (eq? (json-get obj "stream") #t))
+                                 (stream-opts (json-get obj "stream_options"))
+                                 (include-usage? (and (hash-table? stream-opts) (eq? (json-get stream-opts "include_usage") #t)))
+                                 (stop-seqs (parse-stop-sequences obj))
+                                 (sampling (parse-sampling-params obj (now-ms)))
+                                 (prio-raw (json-get obj "priority"))
+                                 (prio-boost (cond ((and (string? prio-raw) (string=? prio-raw "high")) 1)
+                                                   ((and (string? prio-raw) (string=? prio-raw "low")) -1)
+                                                   ((fixnum? prio-raw) (fxmax -2 (fxmin 2 prio-raw)))
+                                                   (else 0)))
+                                 (ban-raw (json-get obj "ban_substr")) (ban-substr (and (string? ban-raw) ban-raw))
+                                 (sid-raw (json-get obj "session_id")) (session-id (and (string? sid-raw) sid-raw))
+                                 (ttl-raw (json-get obj "tool_ttl_ms"))
+                                 (tool-ttl-ms (and (real? ttl-raw) (> ttl-raw 0) (inexact->exact (floor ttl-raw))))
+                                 (to-raw (json-get obj "timeout_ms")) (timeout-ms (and (real? to-raw) (> to-raw 0) to-raw))
+                                 (contract (parse-plan-contract (json-get obj "plan_contract")))
+                                 (causal-ctx (json-get obj "causal_context")))
+                            (let-values (((dfa-err-tag dfa-err-msg tool-spec rf-spec cdfa dfa-owned?)
+                                          (parse-dfa-and-tools-for-request obj is-chat? contract)))
+                              (if dfa-err-tag
+                                (write-openai-error! resp Bad-Request
+                                  dfa-err-msg
+                                  "invalid_request_error"
+                                  dfa-err-tag)
+                                (let* ((tools-block (and tool-spec (tool-call-spec-tools-prompt-text tool-spec)))
+                                       (contract-dig (canonical-contract-digest tool-spec rf-spec))
+                                       (base-prompt (cond ((list? msgs)
+                                                           (format-chat-prompt msgs tools-block (c-kont-model-arch-name s.model)))
+                                                          ((string? raw-prompt) raw-prompt)
+                                                          (else "")))
+                                       (dfa-handed-off? #f))
+                                  (with-catch
+                                    (lambda (e)
+                                      (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
+                                      (write-openai-error! resp Bad-Request
+                                        (call-with-output-string (lambda (p) (display-exception e p)))
+                                        "invalid_request_error"
+                                        "canonical_entrypoint_compile_error"))
+                                    (lambda ()
+                                      (let-values (((prompt-str c4-receipt eff-sid eff-ttl contaminated?)
+                                                    (if (hash-table? ctx-graph)
+                                                      (let-values (((g-prompt g-rcpt) (compile-context-graph! ctx-graph ep gov)))
+                                                        (values
+                                                          (if (fx> (string-length base-prompt) 0) (string-append g-prompt base-prompt) g-prompt)
+                                                          g-rcpt
+                                                          (or session-id (json-get g-rcpt "session_id"))
+                                                          (or tool-ttl-ms 600000)
+                                                          (eq? (json-get g-rcpt "producer_contaminated") #t)))
+                                                      (values base-prompt #f session-id tool-ttl-ms #f)))
+                                                   ((spec-w spec-b ad-cut verify-logits? disable-sharing?)
+                                                    (parse-spec-options obj req-id)))
+                                        (let ((eff-disable-sharing? (or disable-sharing? contaminated?)))
+                                          (if (hash-table? causal-ctx)
+                                            (begin
+                                              (set! dfa-handed-off? #t)
+                                              (serve-causal-req!
+                                                s resp ev-store causal-bypass-hits ep causal-ctx
+                                                is-chat? stream? req-id prompt-str max-toks
+                                                ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
+                                                live-prod-key contaminated? applied-facts
+                                                spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
+                                                tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost gov marlin-ctx))
+                                            (begin
+                                              (set! dfa-handed-off? #t)
+                                              (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
+                                                                 ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
+                                                                 live-prod-key spec-w spec-b ad-cut verify-logits?
+                                                                 eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                                                 stop-seqs include-usage? sampling prio-boost gov marlin-ctx))))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

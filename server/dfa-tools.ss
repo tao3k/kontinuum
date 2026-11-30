@@ -12,6 +12,7 @@
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/marlin-dispatch
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
@@ -246,7 +247,9 @@
                      tool-spec
                      rf-spec
                      (include-usage? #f)
-                     (stop-seqs '()))
+                     (stop-seqs '())
+                     (marlin-ctx #f)
+                     (live-prod-key "1:0:1:16"))
   => :void
   (using (s st :- server-state)
     (let ((writer (begin-sse-stream! resp))
@@ -329,7 +332,12 @@
                                                ("total_tokens" (fx+ plen n-gen)))))
                          (kont-meta (attach-dfa-meta!
                                       (build-kont-response-meta info plen c4-receipt sse-ms)
-                                      info rf-spec)))
+                                      info rf-spec))
+                         (marlin-rcpt (and marlin-ctx
+                                           (finalize-marlin-dispatch!
+                                             marlin-ctx (if (string? text) text "") reason live-prod-key))))
+                    (when marlin-rcpt
+                      (hash-put! kont-meta "marlin_handoff" marlin-rcpt))
                     (if (or (eq? mode 'tool) (eq? mode 'matching))
                       (let* ((raw-text (if (and (string? text) (fx> (string-length text) 0))
                                          text
@@ -355,7 +363,9 @@
                       (plen : :fixnum)
                       c4-receipt
                       tool-spec
-                      rf-spec)
+                      rf-spec
+                      (marlin-ctx #f)
+                      (live-prod-key "1:0:1:16"))
   => :void
   (using (s st :- server-state)
     (let wait-done ()
@@ -374,11 +384,16 @@
                  (kont-meta (attach-dfa-meta!
                               (build-kont-response-meta info plen c4-receipt 0.0)
                               info rf-spec))
+                 (marlin-rcpt (and marlin-ctx
+                                   (finalize-marlin-dispatch!
+                                     marlin-ctx (if (string? text) text "") reason live-prod-key)))
                  (tcalls (and is-chat? tool-spec
                               (extract-openai-tool-calls tool-spec req-id text)))
                  (lp-p (assq 'logprob-entries info))
                  (lp-obj (and lp-p (pair? (cdr lp-p))
                               (build-openai-logprobs-obj is-chat? (cdr lp-p)))))
+            (when marlin-rcpt
+              (hash-put! kont-meta "marlin_handoff" marlin-rcpt))
             (write-completion-response! resp is-chat? req-id s.model-name
                                         reason text plen n-gen kont-meta tcalls lp-obj)))
          (else (wait-done)))))))

@@ -2,26 +2,8 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0014 Stage B: Live 4-Tuple Governed KV Prefix Admission & 5-Level Trust
-;;; Lattice Adapter (`server/trust-governance.ss`).
-;;;
-;;; Directly imports and executes upstream `tao3k/agentic-ai-lab`:
-;;;   - `modules/ai-agentic-context/funs-trust-lattice`:
-;;;       `agentic-ai-lab-ai-agentic-context-trust-rank`
-;;;       `agentic-ai-lab-ai-agentic-context-trust<=?`
-;;;       `agentic-ai-lab-ai-agentic-context-endorsement-receipt`
-;;;       `agentic-ai-lab-ai-agentic-context-admit-trust-promotion`
-;;;       `agentic-ai-lab-ai-agentic-context-restriction-envelope`
-;;;       `agentic-ai-lab-ai-agentic-context-kv-prefix-admit`
-;;;
-;;; Enforces across ALL live Kontinuum KV/prefix sharing surfaces (C4 Graph-KV,
-;;; Radix TTL sessions, global COW spines, single-flight prefill coalescer,
-;;; speculative lineage pool, and DRAM<->HBM tiering):
-;;;   1. 4-Tuple KV Prefix Isolation: `domain x principal x restriction_digest x producer_key`.
-;;;   2. 5-Level Trust Lattice (`untrusted-data < observed-fact < model-proposal <
-;;;      user-intent < system-policy`): unendorsed trust escalation fails closed.
-;;;   3. RestrictionEnvelope SHA-256 digest & trust ceiling enforcement.
-;;; Strictly ZERO `Any` / `:t` types.
+;;; 4-Tuple KV Prefix Isolation & 5-Level Trust Lattice Governance
+;;; (`server/trust-governance.ss`).
 
 (import :std/sync/atomic
         (only-in :clan/poo/object .ref)
