@@ -3,7 +3,7 @@
 
 # Portable OS-agnostic C11 core + formats + tokenizers + CPU SIMD substrate sources.
 # Shared identically across Linux (CPU/CUDA/Ascend/ROCm) and macOS (CPU/Metal) builds.
-c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/scheduler core/model core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch formats/safetensors formats/quant_pack formats/gguf formats/gguf_writer tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_backend"
+c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/scheduler core/model core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch formats/safetensors formats/quant_pack formats/gguf formats/gguf_writer tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_kernels backends/cpu/cpu_backend"
 
 [private]
 prepare-store:
@@ -97,8 +97,8 @@ verify-portable-c11: prepare-store
     {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -Werror -DKONT_CPU_FORCE_SCALAR -fPIC -c \
       -I"{{ justfile_directory() }}/csrc/include" \
       -I"{{ justfile_directory() }}/csrc/core" \
-      "{{ justfile_directory() }}/csrc/backends/cpu/cpu_backend.c" \
-      -o "{{ native_runtime_dir }}/portable-check/backends_cpu_cpu_backend.o"; \
+      "{{ justfile_directory() }}/csrc/backends/cpu/cpu_kernels.c" \
+      -o "{{ native_runtime_dir }}/portable-check/backends_cpu_cpu_kernels.o"; \
     {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -Werror \
       -I"{{ justfile_directory() }}/csrc/include" \
       "{{ justfile_directory() }}/csrc/tools/verify_portable_cpu.c" ${objs} \

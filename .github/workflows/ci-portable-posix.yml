@@ -49,7 +49,7 @@ jobs:
             verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch
             formats/safetensors formats/quant_pack formats/gguf formats/gguf_writer
             tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab
-            backends/cpu/cpu_backend
+            backends/cpu/cpu_kernels backends/cpu/cpu_backend
             backends/ascend/ascend_backend
             backends/rocm/rocm_backend
             backends/vulkan/vulkan_backend
