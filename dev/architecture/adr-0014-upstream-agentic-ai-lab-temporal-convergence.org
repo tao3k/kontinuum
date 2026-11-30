@@ -1,0 +1,96 @@
+# -*- mode: org -*-
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0014: Direct True-SMP Linkage of Upstream agentic-ai-lab (ASCENT + POO) into Live Kontinuum
+#+DATE: 2026-11-30
+#+STATUS: Accepted (Active — Stage A in implementation)
+#+BRANCH: feat/inward-convergence-v2
+
+* Context & Architectural Breakthrough
+
+Kontinuum pins upstream =tao3k/agentic-ai-lab= (=@abda16b7=) in =gerbil.pkg=,
+which transitively provides =gerbil-poo=, =gebril-yuanxu=, and =gerbil-ascent=
+(high-speed hash indexes, SCC graph stratification, transitive reachability, and
+ASCENT Dusa relational choice with provenance).
+
+Prior to ADR-0014, =kontinuum-serve= (compiled by True-SMP Gambit Gerbil) could
+not directly import upstream =agentic-ai-lab= modules because the prebuilt
+=.o1= libraries in =.gerbil/lib= were built by single-threaded Gerbil, causing
+an ABI mismatch at =dlopen= time. As a result, =runtime/temporal-causality/store.ss=
+and =runtime/evidence/store.ss= fell back to flat fixnum comparisons and
+hand-written conditionals, while upstream ASCENT + POO ran only in offline
+=Compiler.live-evolution= unit tests.
+
+ADR-0014 eliminates this split entirely by compiling the local upstream cohort
+(=gerbil-poo= + =gebril-yuanxu/types/contracts= + =gerbil-ascent= +
+=tao3k/agentic-ai-lab/modules/{temporal-causality,ai-agentic-context,graph-engine}=)
+into =.gerbil/smp-home/lib= under the True-SMP Gerbil toolchain and statically
+linking them directly into =kontinuum-serve=.
+
+* Architectural Decision (Four Stages, Zero Hand-Reimplementation)
+
+** Stage A: Direct Upstream Temporal Causality, Truth-Maintenance, ASCENT Dusa Calibration & Slice 51 Quarantine
+- *Direct Imports in =runtime/temporal-causality/store.ss=*:
+  - =:tao3k/agentic-ai-lab/modules/temporal-causality/time/{objects,funs,bitemporal-cone}=
+    (=agentic-ai-lab-temporal-instant=, =agentic-ai-lab-temporal-axes=,
+    =agentic-ai-lab-temporal-compare=, =agentic-ai-lab-bitemporal-mutation=,
+    =agentic-ai-lab-bitemporal-cone-assess=).
+  - =:tao3k/agentic-ai-lab/modules/temporal-causality/truth-maintenance/{objects,funs}=
+    (=agentic-ai-lab-temporal-derivation=,
+    =agentic-ai-lab-temporal-dependency-index=,
+    =agentic-ai-lab-temporal-reverse-dependency-plan=).
+  - Live =fact-store-upsert!= registers derivations, applies =supersedes=,
+    executes upstream =agentic-ai-lab-temporal-reverse-dependency-plan= to
+    compute affected conclusions and emit its SHA-256 =index_digest=
+    =invalidation_plan=, propagates invalidations into =s.temporal-log=,
+    active request callbacks, and =fact-store-retracted-ids= (C4 Graph-KV).
+  - Live =fact-store-assess-bitemporal-cone= invokes upstream
+    =agentic-ai-lab-bitemporal-cone-assess= directly, emitting authentic
+    SHA-256 =AgenticAILabBitemporalConeReceipt= hashes and failing closed on any
+    ='incomparable= clock domain or non-='observed= modality.
+- *Direct Imports in =runtime/evidence/store.ss=*:
+  - =:tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration=
+    (=agentic-ai-lab-evidence-calibration-spec=,
+    =agentic-ai-lab-evidence-calibrate=, =agentic-ai-lab-solve-causal-tiers= —
+    backed by live =:gerbil-ascent/program/api= Dusa solver + provenance +
+    =PooFlowEvidenceUseAudit=).
+  - =:tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-trust-lattice=
+    (=agentic-ai-lab-ai-agentic-context-endorsement-receipt=).
+  - =:tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-epistemic-consolidation=
+    (=agentic-ai-lab-ai-agentic-context-memory-candidate=,
+    =agentic-ai-lab-ai-agentic-context-admit-memory-promotion=).
+  - Every live =causal_context= request executes real upstream ASCENT Dusa tier
+    routing, real upstream bi-temporal cone receipts, real upstream Slice 51
+    Quarantine-Before-Recall, and real upstream anti-hallucination calibration.
+- *Canonical Wire Validation & Build*:
+  - Extend =server/http-json.ss= (=%fact-update-item?=, =%causal-context-obj?=)
+    and =server/metrics-routes.ss= (=apply-fact-update-one!=) for optional clock
+    domains, modalities, =supersedes=, =derivations=, =derived_from=,
+    quarantine/endorsement, and calibration fields.
+  - Add incremental =build-smp-upstream= in =dev/just/build.just= and include
+    =.gerbil/smp-home/lib= in =build-serve= (=dev/just/serve.just=).
+
+** Stage B: Direct Upstream 4-Tuple Governed KV Prefix Admission & 5-Level Trust Lattice
+- Direct import of =agentic-ai-lab-ai-agentic-context-kv-prefix-admit= and
+  5-level Trust Lattice (=funs-trust-lattice.ss=) into live =server/serve-types.ss=,
+  =server/graph-kv-serve.ss=, =server/prefill-coalescer.ss=, =server/kv-tiering.ss=,
+  and =server/spec-pipeline.ss=.
+
+** Stage C: Direct Upstream Graph-Engine Marlin Handoff & Governed Context Bridge
+- Direct import of =modules/graph-engine/{marlin-handoff,governed-context-bridge}=
+  into live =kontinuum-serve= for =MarlinDispatchEnvelope.= execution,
+  =fencing_epoch= anti-split-brain, Nono sandbox / Cedar handoff, and reconciled
+  =MarlinExecutionReceipt.= emission.
+
+** Stage D: Closed-Loop Self-Evolution Plane
+- Connect live =runtime/evolution/engine.ss= directly to upstream ASCENT Dusa
+  =agentic-ai-lab-evidence-calibrate= + =PooFlowEvidenceUseAudit= and atomic
+  =fencing_epoch= bump on live kernel/model promotion.
+
+* Invariants Preserved
+- Sealed 5-route OpenAI surface (=/health=, =/v1/models=, =/metrics=,
+  =/v1/chat/completions=, =/v1/completions=).
+- Zero =Any= types across all Yuanxu POO and server contracts; zero =.py= under =t/=.
+- Single source of truth: upstream =tao3k/agentic-ai-lab= (ASCENT + POO) runs
+  directly in both =just test= and live True-SMP =kontinuum-serve=.

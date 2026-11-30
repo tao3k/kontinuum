@@ -175,9 +175,15 @@
            (p-raw (json-get obj "price")) (price (and (real? p-raw) p-raw))
            (l-raw (json-get obj "label")) (label (and (string? l-raw) l-raw))
            (vt-raw (json-get obj "valid_time")) (vt (and (fixnum? vt-raw) vt-raw))
-           (kt-raw (json-get obj "knowledge_time")) (kt (and (fixnum? kt-raw) kt-raw)))
+           (kt-raw (json-get obj "knowledge_time")) (kt (and (fixnum? kt-raw) kt-raw))
+           (vdom-raw (json-get obj "valid_time_domain")) (vdom (and (string? vdom-raw) vdom-raw))
+           (kdom-raw (json-get obj "knowledge_time_domain")) (kdom (and (string? kdom-raw) kdom-raw))
+           (mod-raw (json-get obj "modality")) (mod (and (string? mod-raw) mod-raw))
+           (sup-raw (json-get obj "supersedes")) (sup (and (string? sup-raw) sup-raw))
+           (derivs-raw (json-get obj "derivations")) (derivs (and (list? derivs-raw) derivs-raw))
+           (dfrom-raw (json-get obj "derived_from")) (dfrom (and (list? dfrom-raw) dfrom-raw)))
       (and (string? fid) (fx> (string-length fid) 0)
-           (fact-store-upsert! s.facts fid valid? price label vt kt)))))
+           (fact-store-upsert! s.facts fid valid? price label vt kt vdom kdom mod sup derivs dfrom)))))
 
 (def (apply-server-fact-updates! (st : server-state) (items : :list))
   => :list

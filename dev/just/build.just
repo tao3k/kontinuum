@@ -136,6 +136,26 @@ build-smp-ffi: build-substrate
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       csrc/ffi-platform.ss csrc/ffi-arena.ss csrc/ffi-engine.ss csrc/ffi.ss
 
+# Incrementally compile local upstream `gerbil-poo` + `gebril-yuanxu` + `gerbil-ascent` + `tao3k/agentic-ai-lab`
+# (temporal-causality & ai-agentic-context) under True-SMP Gerbil into `smp_gerbil_path/lib` (ADR-0014).
+# Zero network access: reads solely from local `.gerbil/pkg/github.com/tao3k/*` and skips when fresh.
+[private]
+build-smp-upstream: prepare-store
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    @sentinel="{{ smp_gerbil_path }}/lib/tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-epistemic-consolidation.o1"; \
+    if [ -f "$sentinel" ] && [ -f "{{ smp_gerbil_path }}/lib/tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration.o1" ]; then \
+      exit 0; \
+    fi; \
+    pkg_root="{{ gerbil_path }}/pkg/github.com/tao3k"; \
+    if [ ! -d "$pkg_root/gerbil-poo" ]; then pkg_root="{{ lab_cohort_root }}/pkg/github.com/tao3k"; fi; \
+    lab_src="$pkg_root/agentic-ai-lab"; \
+    out="{{ smp_gerbil_path }}/lib"; \
+    echo "[build-smp-upstream] Compiling local gerbil-poo + gebril-yuanxu + gerbil-ascent + agentic-ai-lab into $out ..."; \
+    (cd "$pkg_root/gerbil-poo" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" build.ss compile); \
+    (cd "$pkg_root/gebril-yuanxu" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxc" -cc-options "-O0 -D___SINGLE_HOST_LIMIT=512" -d "$out" module-system/selection/init-syntax.ss module-system/source/autoload-declarations.ss module-system/source/module-binding.ss prelude.ss types/contracts.ss); \
+    (cd "$pkg_root/gerbil-ascent" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e '(import :std/make) (def (collect-ss d) (let lp ((fs (directory-files d)) (acc (quote ()))) (if (null? fs) acc (let ((f (car fs))) (if (and (> (string-length f) 3) (string=? (substring f (- (string-length f) 3) (string-length f)) ".ss")) (lp (cdr fs) (cons (string-append d "/" (substring f 0 (- (string-length f) 3))) acc)) (lp (cdr fs) acc)))))) (def spec (map (lambda (m) (list (quote gxc:) m "-cc-options" "-O0 -D___SINGLE_HOST_LIMIT=512")) (append (collect-ss "core") (collect-ss "table") (collect-ss "rules") (collect-ss "program")))) (make spec srcdir: "." libdir: "'"$out"'" optimize: #f)'); \
+    (cd "$lab_src" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e '(import :std/make) (def spec (map (lambda (m) (list (quote gxc:) m "-cc-options" "-O0 -D___SINGLE_HOST_LIMIT=512")) (quote ("modules/temporal-causality/time/types" "modules/temporal-causality/time/funs" "modules/temporal-causality/time/objects" "modules/temporal-causality/time/bitemporal-cone" "modules/temporal-causality/revisions/types" "modules/temporal-causality/revisions/objects" "modules/temporal-causality/revisions/funs" "modules/temporal-causality/truth-maintenance/types" "modules/temporal-causality/truth-maintenance/objects" "modules/temporal-causality/truth-maintenance/funs" "modules/temporal-causality/evidence/types" "modules/temporal-causality/evidence/objects" "modules/temporal-causality/evidence/funs" "modules/temporal-causality/evidence/calibration" "modules/ai-agentic-context/types" "modules/ai-agentic-context/funs-features" "modules/ai-agentic-context/objects" "modules/ai-agentic-context/funs-scope" "modules/ai-agentic-context/funs-trust-lattice" "modules/ai-agentic-context/funs-epistemic-consolidation")))) (make spec srcdir: "." libdir: "'"$out"'" optimize: #f)')
+
 # Compile the shared True-SMP modular benchmark libraries into `smp_lib_dir`.
 [private]
 build-smp-libs: build-smp-ffi
