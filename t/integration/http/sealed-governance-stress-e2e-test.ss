@@ -486,7 +486,9 @@
             (let-values (((s-arr r-arr)
                           (%http-json port "POST" "/v1/chat/completions"
                             (hash ("messages"
-                                   (list (hash ("role" "user")
+                                   (list (hash ("role" "developer")
+                                               ("content" "Follow counting instructions concisely."))
+                                         (hash ("role" "user")
                                                ("content" (list (hash ("type" "text") ("text" "Count sequentially: "))
                                                                 (hash ("type" "text") ("text" "1, 2, 3, 4, 5, 6")))))))
                                   ("max_completion_tokens" 24)

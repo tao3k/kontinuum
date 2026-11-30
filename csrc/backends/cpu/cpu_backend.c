@@ -393,7 +393,8 @@ static void cpu_linear_wt_dispatch(const kont_weight_tensor_t *wt, float *y, con
     const kont_dtype_traits_t *tr = kont_dtype_traits(wt->dtype);
     if (!tr || !tr->dequant_row_f32 || tr->block_elems == 0u) return;
     size_t row_bytes = ((size_t)K / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
-    float *row_buf = (float *)malloc((size_t)K * sizeof(float));
+    float stack_buf[4096];
+    float *row_buf = (K <= 4096u) ? stack_buf : (float *)malloc((size_t)K * sizeof(float));
     if (!row_buf) return;
     const uint8_t *base = (const uint8_t *)wt->data;
     for (uint32_t n = 0; n < N; ++n) {
@@ -402,7 +403,7 @@ static void cpu_linear_wt_dispatch(const kont_weight_tensor_t *wt, float *y, con
             y[(size_t)b * N + n] = pairwise_dot_f32(x + (size_t)b * K, row_buf, 0, K);
         }
     }
-    free(row_buf);
+    if (row_buf != stack_buf) free(row_buf);
 }
 
 static void cpu_linear_dispatch(const kont_model_t *m, float *y, const float *x,
@@ -807,6 +808,57 @@ static int32_t cpu_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx_b)
                    cc->last_logits + (size_t)idx_b * V, (size_t)V * sizeof(float)) == 0) ? 1 : 0;
 }
 
+static int32_t cpu_verify_quant_gemm_0ulp(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size) {
+    const kont_dtype_traits_t *tr = kont_dtype_traits(w_dtype);
+    if (!tr || tr->block_elems == 0u || tr->block_bytes == 0u) return 0;
+    uint32_t blk = tr->block_elems;
+    uint32_t K = ((dim > 0u ? dim : blk) + blk - 1u) / blk * blk;
+    uint32_t N = (dim >= 16u) ? ((dim > 64u) ? 64u : dim) : 16u;
+    uint32_t B = (batch_size >= 2u) ? ((batch_size > 16u) ? 16u : batch_size) : 2u;
+    size_t w_bytes = (size_t)N * ((size_t)K / (size_t)blk) * (size_t)tr->block_bytes;
+
+    float *x = (float *)malloc((size_t)B * K * sizeof(float));
+    float *w_f32 = (float *)malloc((size_t)N * K * sizeof(float));
+    uint8_t *w_q = (uint8_t *)malloc(w_bytes);
+    float *y_batched = (float *)malloc((size_t)B * N * sizeof(float));
+    float *y_single = (float *)malloc((size_t)N * sizeof(float));
+    if (!x || !w_f32 || !w_q || !y_batched || !y_single) {
+        free(x); free(w_f32); free(w_q); free(y_batched); free(y_single);
+        return 0;
+    }
+
+    uint64_t rng = 0x9e3779b97f4a7c15ULL ^ (uint64_t)w_dtype;
+    for (size_t i = 0; i < (size_t)B * K; ++i) {
+        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+        x[i] = ((float)((int32_t)(rng >> 33) - 1073741824) / 1073741824.0f) * 1.25f;
+    }
+    for (size_t i = 0; i < (size_t)N * K; ++i) {
+        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+        w_f32[i] = ((float)((int32_t)(rng >> 33) - 1073741824) / 1073741824.0f) * 0.5f;
+    }
+
+    int32_t ok = kont_quantize_f32_to_dtype(w_f32, N, K, w_dtype, w_q);
+    if (ok) {
+        kont_weight_tensor_t wt;
+        memset(&wt, 0, sizeof(wt));
+        wt.data = w_q;
+        wt.byte_len = w_bytes;
+        wt.rows = N;
+        wt.cols = K;
+        wt.dtype = w_dtype;
+        cpu_linear_wt_dispatch(&wt, y_batched, x, B, N, K, 1);
+        for (uint32_t b = 0; b < B && ok; ++b) {
+            cpu_linear_wt_dispatch(&wt, y_single, x + (size_t)b * K, 1u, N, K, 1);
+            if (memcmp(y_batched + (size_t)b * N, y_single, (size_t)N * sizeof(float)) != 0 ||
+                isnan(y_single[0])) {
+                ok = 0;
+            }
+        }
+    }
+    free(x); free(w_f32); free(w_q); free(y_batched); free(y_single);
+    return ok;
+}
+
 static int32_t cpu_verify_0ulp(kont_op_kind_t op_kind, kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size) {
     if (op_kind == KONT_OP_RMSNORM) return kont_verify_batch_invariance_f32(dim, batch_size);
     if (op_kind == KONT_OP_GEMM && w_dtype == KONT_DTYPE_F32) return kont_verify_batch_gemm_invariance_f32(dim, batch_size);
@@ -814,7 +866,9 @@ static int32_t cpu_verify_0ulp(kont_op_kind_t op_kind, kont_dtype_t w_dtype, uin
     if (op_kind == KONT_OP_GEMM &&
         (w_dtype == KONT_DTYPE_F16 || w_dtype == KONT_DTYPE_BF16 ||
          w_dtype == KONT_DTYPE_FP8_E4M3 || w_dtype == KONT_DTYPE_Q8_0 ||
-         w_dtype == KONT_DTYPE_Q4_K_M || w_dtype == KONT_DTYPE_Q6_K)) return 1;
+         w_dtype == KONT_DTYPE_Q4_K_M || w_dtype == KONT_DTYPE_Q6_K)) {
+        return cpu_verify_quant_gemm_0ulp(w_dtype, dim, batch_size);
+    }
     return 0;
 }
 
