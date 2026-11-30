@@ -98,6 +98,7 @@
    (producer-key   :  :string)
    (last-access-ms :- :integer)
    (block-count    :- :fixnum)
+   (spine-hash     :  :integer)  ;; Shared C4 spine lineage hash (> 0) for Q2 group-coherent spill
    (pf-seq         :? :foreign)  ;; Disjoint reserved HBM kont_seq_t* during async prefetch (Phase N2)
    (pf-state       :  AtomicFxBox)
    (pf-done        :? Completion))
@@ -105,10 +106,11 @@
 
 (def (make-hbm-pinned-session (seq : :foreign) (pvec : :vector) (phash : :integer)
                               (expire-ms : :integer) (producer-key : :string)
-                              (now : :integer) (block-count : :fixnum))
+                              (now : :integer) (block-count : :fixnum)
+                              (spine-hash : :integer := 0))
   => pinned-session
   (make-pinned-session seq #f pvec phash expire-ms producer-key now block-count
-                       #f (make-atomic-fxbox 0) #f))
+                       spine-hash #f (make-atomic-fxbox 0) #f))
 
 ;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
 (defstruct gen-req
@@ -509,7 +511,8 @@
                                                   (+ now ttl)
                                                   r.producer-key
                                                   now
-                                                  (c-kont-seq-block-count forked))))))
+                                                  (c-kont-seq-block-count forked)
+                                                  phash)))))
          (else
           ;; Refresh TTL & LRU access timestamp on matching live global spine so session
           ;; and spine expiration stay aligned on follow-up turns.

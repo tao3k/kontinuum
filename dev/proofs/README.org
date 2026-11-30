@@ -26,8 +26,9 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/AdaptivePrefillChunking.lean][AdaptivePrefillChunking.lean]] (Theorems 54--56),
   [[file:lean/KvTieringClosedLoopItl.lean][KvTieringClosedLoopItl.lean]] (Theorems 57--59),
   [[file:lean/AsyncPrefetchEnvelopeItl.lean][AsyncPrefetchEnvelopeItl.lean]] (Theorems 60--62),
-  [[file:lean/CostGatedPrefetchLongCtx.lean][CostGatedPrefetchLongCtx.lean]] (Theorems 63--65), and
-  [[file:lean/DramSlabPoolLifecycle.lean][DramSlabPoolLifecycle.lean]] (Theorems 66--68) prove 68 unbounded algebraic,
+  [[file:lean/CostGatedPrefetchLongCtx.lean][CostGatedPrefetchLongCtx.lean]] (Theorems 63--65),
+  [[file:lean/DramSlabPoolLifecycle.lean][DramSlabPoolLifecycle.lean]] (Theorems 66--68), and
+  [[file:lean/CowDramDedupTiering.lean][CowDramDedupTiering.lean]] (Theorems 69--71) prove 71 unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -510,6 +511,26 @@ under [[file:../../init.ss][init.ss]].
 - Accompanying Lean 4 proofs: Theorems 66--68 in [[file:lean/DramSlabPoolLifecycle.lean][DramSlabPoolLifecycle.lean]] (0 warnings, 0 =sorry=):
   =dram_pool_conservation_and_zero_leak_trim=, =dram_pool_page_fault_elimination_speedup=,
   and =abba_interleaved_drift_cancellation=.
+
+** 21. COW-Preserving Deduplicated Two-Tier HBM<->DRAM & Group-Coherent Spill (Phase Q / ADR-0012)
+- Clean spec: [[file:quint/cow-dram-dedup-tiering/cow_dram_dedup_tiering.qnt][cow_dram_dedup_tiering.qnt]]
+- Adversarial fault-injection suite: [[file:quint/cow-dram-dedup-tiering/cow_dram_dedup_tiering_adversarial.qnt][cow_dram_dedup_tiering_adversarial.qnt]]
+- Parameter bounds: =SEQS = {1..3}=, =HBM_SLABS = {1..5}=, =DRAM_SLOTS = {1..4}=,
+  =IDXS = {0, 1}=; =max-steps = 25=, =max-samples = 2000= (0 violations).
+- Checked safety invariants (=invAll=): =invExactHbmAndDramRefcountConservation=,
+  =invNoDuplicateSharedDramCopy=, =invCowReconvergentRestorePreservesSharing=,
+  =invWriteSplitBreaksStaleDramAlias=, =invNoPrematureUnfinishedReconverge=,
+  =invNoDramSlotUafOrDoubleAlloc=, =invExact0UlpMultiTenantParity=,
+  =invZeroLeakOnDrainAndTrim=.
+- Adversarial negative-control mutants (=quint test=, 8/8 passing — 7 mutants + 1 clean COW-dedup/reconverge/write-split/trim trace):
+  - *Mutant 1* (=buggyDuplicateSharedDramOffload=), *Mutant 2* (=buggyShatteredRestore=),
+    *Mutant 3* (=buggyInPlaceWriteForgetsUnlink=), *Mutant 4* (=buggyPrematureStage1Reconverge=),
+    *Mutant 5* (=buggyPrematureDramFree=), *Mutant 6* (=buggyTrimWhileLive=),
+    *Mutant 7* (=buggyAbaReuseStaleLink=).
+- Accompanying Lean 4 proofs: Theorems 69--71 in [[file:lean/CowDramDedupTiering.lean][CowDramDedupTiering.lean]] (0 warnings, 0 =sorry=):
+  =cow_dram_dedup_conservation_and_alias_safety=,
+  =cow_dram_dedup_bandwidth_and_memory_factor_reduction=, and
+  =group_coherent_lru_offload_guarantees_hbm_reclamation=.
 
 * Model-to-Implementation Correspondence
 

@@ -548,4 +548,16 @@
               (s-b (c-kont-sample-logits-f32 lg 4 #f hist 0 1.0 1.0 0 1.0 777 5 0 meta tids tlps))
               (s-k1 (c-kont-sample-logits-f32 lg 4 #f hist 0 1.5 1.0 1 1.0 777 5 0 meta tids tlps)))
           (check s-a => s-b)
-          (check s-k1 => 1))))))
+          (check s-k1 => 1))))
+
+    (test-case "Phase Q1 (ADR-0012) COW-deduplicated HBM<->DRAM offload, reconvergent restore & write-split 0-ULP"
+      ;; Verify K=2, 4, 8 sibling swarms across multi-cycle sync + concurrent pthread restore,
+      ;; write-split isolation, exact refcount conservation, and zero-leak idle OS pool trim.
+      (check (c-kont-verify-cow-dram-dedup-0ulp 2 32 4 4096 3) => 1)
+      (check (c-kont-verify-cow-dram-dedup-0ulp 4 64 8 4096 3) => 1)
+      (check (c-kont-verify-cow-dram-dedup-0ulp 8 24 2 2048 2) => 1)
+      ;; Exact checksum parity between flat (dedup=0) and COW-dedup (dedup=1) micro-benchmark.
+      (let ((cs-flat (c-kont-bench-cow-dram-dedup 4 32 4 4096 3 0))
+            (cs-dedup (c-kont-bench-cow-dram-dedup 4 32 4 4096 3 1)))
+        (check (> cs-flat 0) => #t)
+        (check cs-dedup => cs-flat)))))

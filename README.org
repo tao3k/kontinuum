@@ -28,10 +28,11 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   one-shot guards) with in-engine semantic rollback and online cut-policy
   selection.
 - *COW KV Sharing & Two-Tier Memory*: Off-heap C11 atomic-refcounted
-  KV/MLA/SSM slab arena ([[file:csrc/core/arena.c][csrc/core/arena.c]]) with O(1) prefix forking,
-  mid-block write isolation, C4 Graph-KV global spine sharing, live
-  HBM<->DRAM offload/restore with a zero-page-fault reusable Host-DRAM slab
-  pool (automatic zero-leak OS trim on drain), and cost-gated async prefetch.
+  KV/MLA/SSM slab arena ([[file:csrc/core/arena.c][csrc/core/arena.c]] + [[file:csrc/core/arena_dram.c][csrc/core/arena_dram.c]]) with O(1) prefix forking,
+  mid-block write isolation, C4 Graph-KV global spine sharing, COW-preserving
+  deduplicated HBM<->DRAM offload & reconvergent restore with a zero-page-fault
+  reusable Host-DRAM slab pool (group-coherent cold-spine spill + automatic
+  zero-leak OS trim on drain), and cost-gated async prefetch.
 - *Deterministic 0-ULP Multi-Hardware Execution*: Pluggable C11 compute
   targets ([[file:csrc/include/kont_backend.h][kont_backend.h]]), zero-copy =mmap= =GGUF v2/v3= & =safetensors=
   loaders, lock-free BPE tokenizers, and 0-ULP kernels across =f32=, =f16=,
@@ -44,7 +45,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   =delta.tool_calls=), and causal Tier-0 bypass/taint governance.
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 20 Quint protocol models (117 adversarial mutants), and 68
+  scheduling, 21 Quint protocol models (124 adversarial mutants), and 71
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status
@@ -112,7 +113,7 @@ just serve 8080 .cache/models/Qwen2.5-0.5B-Instruct q4_0 auto auto 8
 * Benchmarks & Documentation
 
 - [[file:benchmarks/README.org][Benchmarks, Architecture Claims & Measured Results]] — Full claim-to-evidence matrix, phase-by-phase evaluations, and reproducible benchmark commands.
-- [[file:docs/README.org][Documentation Index]] — RFCs, Architecture Decision Records (ADRs 0002--0011), SysML v2 model, and empirical evidence reports.
+- [[file:docs/README.org][Documentation Index]] — RFCs, Architecture Decision Records (ADRs 0002--0012), SysML v2 model, and empirical evidence reports.
 - [[file:dev/proofs/README.org][Formal Proofs (Quint & Lean 4)]] — Protocol specifications, adversarial mutant gates, and machine-checked theorem index.
 
 * Non-Goals

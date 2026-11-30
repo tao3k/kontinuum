@@ -29,6 +29,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/hardware-backends.org][ADR 0009 — Multi-OS & 6-Accelerator Hardware Target Architecture]]
 - [[file:../dev/architecture/adr-0010-tiered-kv-and-closed-loop-scheduling.org][ADR 0010 — Two-Tier HBM<->DRAM Cold-KV Offload & Closed-Loop ITL Self-Healing]]
 - [[file:../dev/architecture/adr-0011-cost-gated-prefetch-and-long-context.org][ADR 0011 — Cost-Gated Async Prefetch & 12K Long-Context Scheduling]]
+- [[file:../dev/architecture/adr-0012-cow-dedup-two-tier-kv.org][ADR 0012 — COW-Preserving Deduplicated Two-Tier HBM<->DRAM & Group-Coherent Spill]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

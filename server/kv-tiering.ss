@@ -99,12 +99,20 @@
     (and (kv-tiering-enabled?)
          (not (and v (or (string=? v "0") (string=? v "false") (string=? v "off")))))))
 
+(def (kv-dram-cow-dedup-enabled?)
+  => :boolean
+  (let ((v (getenv "KONTINUUM_KV_DRAM_COW_DEDUP" #f)))
+    (and (kv-dram-pool-enabled?)
+         (not (and v (or (string=? v "0") (string=? v "false") (string=? v "off")))))))
+
 (def (configure-kv-dram-pool! (st : server-state))
   => :void
   (using (s st :- server-state)
     (c-kont-arena-set-dram-pool-config s.arena
                                        (if (kv-dram-pool-enabled?) 1 0)
-                                       (kv-tiering-dram-cap s)))
+                                       (kv-tiering-dram-cap s))
+    (c-kont-arena-set-dram-cow-dedup s.arena
+                                     (if (kv-dram-cow-dedup-enabled?) 1 0)))
   (void))
 
 (def (kv-async-prefetch-enabled?)
@@ -201,6 +209,42 @@
   => :list
   (list-sort (lambda (a b) (< (vector-ref a 3) (vector-ref b 3))) xs))
 
+;; Phase Q2 (Lean Theorem 71): Group-Coherent Cold-Spine LRU ordering.
+;; Groups all HBM-resident entries sharing the same `spine-hash > 0` (global spine + sibling
+;; sessions) by the group's max `last-access-ms` (coldest spine group first) and orders members
+;; contiguously (spine first, then sibling sessions) so one spill sweep drops shared HBM refcounts
+;; to 0 and immediately reclaims all shared prefix slabs with 0 duplicate DRAM copies!
+(def (sort-group-coherent-lru (xs : :list))
+  => :list
+  (let ((grp-max (make-hash-table)))
+    (for-each
+      (lambda (it)
+        (let* ((ps (:- (vector-ref it 2) pinned-session))
+               (sh (pinned-session-spine-hash ps))
+               (ts (vector-ref it 3)))
+          (when (> sh 0)
+            (let ((cur (hash-ref grp-max sh -1)))
+              (when (> ts cur)
+                (hash-put! grp-max sh ts))))))
+      xs)
+    (list-sort
+      (lambda (a b)
+        (let* ((pa (:- (vector-ref a 2) pinned-session))
+               (pb (:- (vector-ref b 2) pinned-session))
+               (sha (pinned-session-spine-hash pa))
+               (shb (pinned-session-spine-hash pb))
+               (ga (if (> sha 0) (hash-ref grp-max sha (vector-ref a 3)) (vector-ref a 3)))
+               (gb (if (> shb 0) (hash-ref grp-max shb (vector-ref b 3)) (vector-ref b 3))))
+          (cond
+           ((< ga gb) #t)
+           ((> ga gb) #f)
+           ((< sha shb) #t)
+           ((> sha shb) #f)
+           ((and (eq? (vector-ref a 0) 'spine) (not (eq? (vector-ref b 0) 'spine))) #t)
+           ((and (eq? (vector-ref b 0) 'spine) (not (eq? (vector-ref a 0) 'spine))) #f)
+           (else (< (vector-ref a 3) (vector-ref b 3))))))
+      xs)))
+
 ;; Evict oldest Host DRAM-resident cached entries when `dram_live_blocks + need > cap`.
 (def (evict-dram-for-cap! (st : server-state) (need-blks : :fixnum))
   => :void
@@ -247,18 +291,21 @@
           0
           (begin
             (evict-dram-for-cap! s nblks)
-            (let ((t0 (now-s)))
+            (let ((t0 (now-s))
+                  (off0 (c-kont-arena-offloaded-blocks s.arena)))
               ;; Mandatory radix root refcount release BEFORE freeing HBM blocks (Quint Spec #17).
               (when is-session?
                 (c-kont-radix-release s.radix ps.phash))
               (let ((off (c-kont-seq-offload-to-dram ps.seq)))
                 (if off
-                  (let ((dt (* (- (now-s) t0) 1000.0)))
+                  (let ((dt (* (- (now-s) t0) 1000.0))
+                        (phys-copied (fxmax 0 (- (c-kont-arena-offloaded-blocks s.arena) off0))))
                     (set! ps.seq #f)
                     (set! ps.offload off)
                     (set! ps.block-count nblks)
                     (set! *kv-offload-ms-total* (+ *kv-offload-ms-total* dt))
-                    (record-copy-rate-obs! nblks dt)
+                    (when (fx> phys-copied 0)
+                      (record-copy-rate-obs! phys-copied dt))
                     (atomic-fxbox-fetch-add! *kv-offload-events* 1 (memory-order relaxed))
                     nblks)
                   (begin
@@ -295,7 +342,10 @@
               (when ps.seq
                 (set! cands (cons (vector 'spine sh ps ps.last-access-ms) cands))))
             s.spine-seqs)
-          (let lp ((xs (sort-lru-candidates cands) :- :list))
+          (let lp ((xs (if (kv-dram-cow-dedup-enabled?)
+                         (sort-group-coherent-lru cands)
+                         (sort-lru-candidates cands))
+                       :- :list))
             (when (and (pair? xs)
                        (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) need-free))
               (let* ((it (car xs))
@@ -382,10 +432,11 @@
                   (fx= (atomic-fxbox-ref ps.pf-state (memory-order acquire)) 0)))
       #f
       (let* ((need (c-kont-offload-seq-block-count ps.offload))
-             (headroom (fx+ need extra-reserve 2)))
+             (new-need (c-kont-offload-seq-restore-new-hbm-blocks s.arena ps.offload))
+             (headroom (fx+ new-need extra-reserve 2)))
         (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) headroom)
           (offload-cold-kv-for-headroom! s headroom))
-        (if (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) (fx+ need extra-reserve))
+        (if (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) (fx+ new-need extra-reserve))
           #f
           (let ((res (c-kont-seq-reserve-for-restore s.arena ps.offload (fxmax max-blks need))))
             (if (not res)
@@ -409,24 +460,28 @@
              (now (now-ms))
              (act-rem (active-list-remaining-slabs s active)))
         (def (maybe-kick! sid sh prod-key)
-          (when (and (string? sid) (fx> (string-length sid) 0))
-            (let ((ps (hash-get s.session-seqs sid)))
-              (when (and ps (< now (pinned-session-expire-ms ps))
-                         (or (not prod-key)
-                             (string=? (pinned-session-producer-key ps) prod-key)))
-                (let ((pst (atomic-fxbox-ref (pinned-session-pf-state ps) (memory-order acquire))))
-                  (cond
-                   ((fx= pst 0) (schedule-async-prefetch-for-entry! s ps max-blks act-rem))
-                   ((fx= pst 3) (commit-ready-prefetch! s ps #t now)))))))
-          (when (and (integer? sh) (> sh 0))
-            (let ((ps (hash-get s.spine-seqs sh)))
-              (when (and ps (< now (pinned-session-expire-ms ps))
-                         (or (not prod-key)
-                             (string=? (pinned-session-producer-key ps) prod-key)))
-                (let ((pst (atomic-fxbox-ref (pinned-session-pf-state ps) (memory-order acquire))))
-                  (cond
-                   ((fx= pst 0) (schedule-async-prefetch-for-entry! s ps max-blks act-rem))
-                   ((fx= pst 3) (commit-ready-prefetch! s ps #f now))))))))
+          (let ((sess-matched? #f))
+            (when (and (string? sid) (fx> (string-length sid) 0))
+              (let ((ps (hash-get s.session-seqs sid)))
+                (when (and ps (< now (pinned-session-expire-ms ps))
+                           (or (not prod-key)
+                               (string=? (pinned-session-producer-key ps) prod-key)))
+                  (set! sess-matched? #t)
+                  (let ((pst (atomic-fxbox-ref (pinned-session-pf-state ps) (memory-order acquire))))
+                    (cond
+                     ((fx= pst 0) (schedule-async-prefetch-for-entry! s ps max-blks act-rem))
+                     ((fx= pst 3) (commit-ready-prefetch! s ps #t now)))))))
+            ;; Only prefetch global spine when no live matching session exists (avoids double-prefetching
+            ;; both session + spine under tight HBM!).
+            (when (and (not sess-matched?) (integer? sh) (> sh 0))
+              (let ((ps (hash-get s.spine-seqs sh)))
+                (when (and ps (< now (pinned-session-expire-ms ps))
+                           (or (not prod-key)
+                               (string=? (pinned-session-producer-key ps) prod-key)))
+                  (let ((pst (atomic-fxbox-ref (pinned-session-pf-state ps) (memory-order acquire))))
+                    (cond
+                     ((fx= pst 0) (schedule-async-prefetch-for-entry! s ps max-blks act-rem))
+                     ((fx= pst 3) (commit-ready-prefetch! s ps #f now)))))))))
         (let drain ()
           (let ((h (channel-try-get *kv-pf-hint-ch*)))
             (when (vector? h)
@@ -478,8 +533,10 @@
               (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
               (values #f #f 0.0)))))
        (ps.offload
-        (let ((need (c-kont-offload-seq-block-count ps.offload)))
-          (offload-cold-kv-for-headroom! s (fx+ need 2))
+        (let* ((need (c-kont-offload-seq-block-count ps.offload))
+               (new-need (c-kont-offload-seq-restore-new-hbm-blocks s.arena ps.offload)))
+          (when (fx> new-need 0)
+            (offload-cold-kv-for-headroom! s (fx+ new-need 2)))
           (let* ((t0 (now-s))
                  (restored (c-kont-seq-restore-from-dram s.arena ps.offload (fxmax max-blks need))))
             (if restored
@@ -497,7 +554,8 @@
                       (when (> ps.expire-ms now)
                         (c-kont-radix-pin-ttl s.radix ps.phash now (- ps.expire-ms now))))))
                 (set! *kv-restore-ms-total* (+ *kv-restore-ms-total* dt))
-                (record-copy-rate-obs! need dt)
+                (when (fx> new-need 0)
+                  (record-copy-rate-obs! new-need dt))
                 (atomic-fxbox-fetch-add! *kv-restore-events* 1 (memory-order relaxed))
                 (values #t #t dt))
               (values #f #f 0.0)))))
@@ -548,31 +606,52 @@
     (let* ((tpb (fxmax 1 s.tokens-per-block))
            (full-slabs (fx+ (fxquotient (fx+ r.plen r.max-tokens (fx- tpb 1)) tpb) 1))
            (shared-hbm-toks 0))
-      (unless r.disable-sharing?
-        (let ((sess (and r.session-id (hash-get s.session-seqs r.session-id))))
-          (when (and sess
-                     (using (ps sess :- pinned-session)
-                       (and (or ps.seq ps.pf-seq) (< now ps.expire-ms)
-                            (string=? ps.producer-key r.producer-key))))
-            (set! shared-hbm-toks
-                  (fxmax shared-hbm-toks
-                         (shared-prefix-len (pinned-session-pvec sess) r.pvec)))))
-        (let ((gsp (lookup-longest-shared-prefix s r now)))
-          (when (and gsp (or (pinned-session-seq gsp) (pinned-session-pf-seq gsp)))
-            (set! shared-hbm-toks
-                  (fxmax shared-hbm-toks
-                         (shared-prefix-len (pinned-session-pvec gsp) r.pvec)))))
-        ;; Credit in-flight active requests sharing the same C4 spine (single-flight followers).
-        (when (and (> r.spine-hash 0) (fx> r.spine-tok-len 0))
-          (for-each
-            (lambda ((a :- gen-req))
-              (when (and (not a.disable-sharing?)
-                         (= a.spine-hash r.spine-hash)
-                         (string=? a.producer-key r.producer-key))
-                (set! shared-hbm-toks (fxmax shared-hbm-toks r.spine-tok-len))))
-            active)))
-      (let ((shared-blks (fxquotient shared-hbm-toks tpb)))
-        (fxmax 2 (fx- full-slabs shared-blks))))))
+      (let ((reconv-blks 0))
+        (unless r.disable-sharing?
+          (let ((sess (and r.session-id (hash-get s.session-seqs r.session-id))))
+            (when (and sess
+                       (using (ps sess :- pinned-session)
+                         (and (< now ps.expire-ms)
+                              (string=? ps.producer-key r.producer-key))))
+              (using (ps sess :- pinned-session)
+                (cond
+                 ((or ps.seq ps.pf-seq)
+                  (set! shared-hbm-toks
+                        (fxmax shared-hbm-toks (shared-prefix-len ps.pvec r.pvec))))
+                 (ps.offload
+                  (let* ((tot (c-kont-offload-seq-block-count ps.offload))
+                         (new-b (c-kont-offload-seq-restore-new-hbm-blocks s.arena ps.offload)))
+                    (set! reconv-blks (fxmax reconv-blks (fxmax 0 (fx- tot new-b)))))))))
+            (let ((gsp (lookup-longest-shared-prefix s r now)))
+              (when gsp
+                (using (gp gsp :- pinned-session)
+                  (cond
+                   ((or gp.seq gp.pf-seq)
+                    (set! shared-hbm-toks
+                          (fxmax shared-hbm-toks (shared-prefix-len gp.pvec r.pvec))))
+                   (gp.offload
+                    (let* ((tot (c-kont-offload-seq-block-count gp.offload))
+                           (new-b (c-kont-offload-seq-restore-new-hbm-blocks s.arena gp.offload)))
+                      (set! reconv-blks (fxmax reconv-blks (fxmax 0 (fx- tot new-b))))))))))
+            ;; Credit in-flight active requests ONLY when `a` is an active single-flight spine
+            ;; leader (`a.prefill-pos < a.spine-tok-len`) and `r` will not perform a flat unshared
+            ;; DRAM session restore (prevents flat-mode oversubscription OOM when siblings resume).
+            (let ((flat-dram-sess?
+                   (and sess (not (kv-dram-cow-dedup-enabled?))
+                        (using (ps sess :- pinned-session)
+                          (and (not ps.seq) ps.offload (< now ps.expire-ms)
+                               (string=? ps.producer-key r.producer-key))))))
+              (when (and (not flat-dram-sess?) (> r.spine-hash 0) (fx> r.spine-tok-len 0))
+                (for-each
+                  (lambda ((a :- gen-req))
+                    (when (and (not a.disable-sharing?)
+                               (fx< a.prefill-pos a.spine-tok-len)
+                               (= a.spine-hash r.spine-hash)
+                               (string=? a.producer-key r.producer-key))
+                      (set! shared-hbm-toks (fxmax shared-hbm-toks r.spine-tok-len))))
+                  active)))))
+        (let ((shared-blks (fxmax reconv-blks (fxquotient shared-hbm-toks tpb))))
+          (fxmax 2 (fx- full-slabs shared-blks)))))))
 
 ;; Joint Prefill/Decode Slab Admission Gate (Lean Theorems 58, 61--65 & Quint Specs #17--#19):
 ;; Returns `'admit`, `'defer` (bounded backpressure or O1 cost-gated 1-wave async prefetch
@@ -623,7 +702,7 @@
                                              (cond
                                               ((fx= pst 1) #t)
                                               ((fx= pst 0)
-                                               (let* ((nblks (c-kont-offload-seq-block-count p.offload))
+                                               (let* ((nblks (c-kont-offload-seq-restore-new-hbm-blocks s.arena p.offload))
                                                       (est-copy (fl* (fixnum->flonum nblks) rate-ms))
                                                       (by-victim? (and has-victim? (fl>= est-copy victim-floor)))
                                                       (by-heavy? (fl>= (fl* 2.0 est-copy) wave-ms)))
@@ -647,8 +726,14 @@
                                                    (atomic-fxbox-fetch-add! *kv-pf-cost-bypasses-fast* 1 (memory-order relaxed))
                                                    #f))))
                                               (else #f)))))))))
-                       (or (and r.session-id (check-entry! (hash-get s.session-seqs r.session-id)))
-                           (and (> r.spine-hash 0) (check-entry! (hash-get s.spine-seqs r.spine-hash))))))))
+                       (let ((sess (and r.session-id (hash-get s.session-seqs r.session-id))))
+                         (if (and sess
+                                  (using (p sess :- pinned-session)
+                                    (and (< now p.expire-ms)
+                                         (string=? p.producer-key r.producer-key))))
+                           (check-entry! sess)
+                           (and (> r.spine-hash 0)
+                                (check-entry! (hash-get s.spine-seqs r.spine-hash)))))))))
           (if pf-defer?
             'defer
             (let* ((req-need (req-estimated-hbm-need s r active now))
@@ -674,12 +759,19 @@
     (let* ((bpb s.bytes-per-block)
            (dram-live (c-kont-arena-dram-live-blocks s.arena))
            (pool-alloc (c-kont-arena-dram-pool-alloc-blocks s.arena))
-           (pool-free (c-kont-arena-dram-pool-free-blocks s.arena)))
+           (pool-free (c-kont-arena-dram-pool-free-blocks s.arena))
+           (dedup-hits (c-kont-arena-dram-dedup-offload-hits s.arena))
+           (reconv-hits (c-kont-arena-dram-reconverge-restore-hits s.arena)))
       (hash ("enabled" (kv-tiering-enabled?))
             ("dram_max_blocks" (kv-tiering-dram-cap s))
             ("dram_live_slabs" dram-live)
             ("dram_live_bytes" (* dram-live bpb))
             ("dram_pool_enabled" (kv-dram-pool-enabled?))
+            ("dram_cow_dedup_enabled" (kv-dram-cow-dedup-enabled?))
+            ("dram_dedup_offload_hits" dedup-hits)
+            ("dram_reconverge_restore_hits" reconv-hits)
+            ("dram_dedup_saved_bytes" (* dedup-hits bpb))
+            ("dram_reconverge_saved_bytes" (* reconv-hits bpb))
             ("dram_pool_alloc_slabs" pool-alloc)
             ("dram_pool_free_slabs" pool-free)
             ("dram_pool_alloc_bytes" (* pool-alloc bpb))

@@ -56,33 +56,16 @@ kont_arena_t *kont_arena_create(uint32_t max_blocks, uint32_t bytes_per_block) {
         atomic_init(&a->meta[i].tier, KONT_TIER_HBM);
         atomic_init(&a->meta[i].state_kind, KONT_STATE_PAGED_KV);
         a->meta[i].slot_index = i;
+        atomic_init(&a->meta[i].gen, 1ULL);
+        atomic_init(&a->meta[i].dram_slot, -1);
     }
-    pthread_mutex_init(&a->dram_pool_mu, NULL);
-    a->dram_pool_enabled = 1;
-    uint32_t def_cap = max_blocks * 4u;
-    if (def_cap < 4096u) def_cap = 4096u;
-    uint32_t max_cap = KONT_DRAM_POOL_MAX_CHUNKS * KONT_DRAM_POOL_CHUNK_SLABS;
-    if (def_cap > max_cap) def_cap = max_cap;
-    a->dram_pool_cap = def_cap;
-    atomic_init(&a->dram_pool_hits, 0);
-    atomic_init(&a->dram_pool_misses, 0);
+    kont_arena_dram_init(a);
     return a;
 }
 
 void kont_arena_destroy(kont_arena_t *arena) {
     if (!arena) return;
-    pthread_mutex_lock(&arena->dram_pool_mu);
-    for (uint32_t c = 0u; c < arena->dram_pool_num_chunks; ++c) {
-        free(arena->dram_pool_chunks[c]);
-        arena->dram_pool_chunks[c] = NULL;
-    }
-    arena->dram_pool_num_chunks = 0u;
-    arena->dram_pool_alloc_blocks = 0u;
-    arena->dram_pool_free_top = 0u;
-    free(arena->dram_pool_free_stack);
-    arena->dram_pool_free_stack = NULL;
-    pthread_mutex_unlock(&arena->dram_pool_mu);
-    pthread_mutex_destroy(&arena->dram_pool_mu);
+    kont_arena_dram_destroy(arena);
     free(arena->slab_mem);
     free(arena->meta);
     free(arena);
@@ -98,6 +81,8 @@ int32_t kont_slab_alloc(kont_arena_t *arena) {
         if (atomic_compare_exchange_strong_explicit(
                 &arena->meta[idx].refcount, &expected, 1,
                 memory_order_acq_rel, memory_order_relaxed)) {
+            atomic_fetch_add_explicit(&arena->meta[idx].gen, 1ULL, memory_order_acq_rel);
+            atomic_store_explicit(&arena->meta[idx].dram_slot, -1, memory_order_release);
             atomic_store_explicit(&arena->meta[idx].tier, KONT_TIER_HBM, memory_order_release);
             atomic_store_explicit(&arena->meta[idx].state_kind, KONT_STATE_PAGED_KV, memory_order_release);
             uint32_t cur = atomic_fetch_add_explicit(&arena->live_blocks, 1, memory_order_acq_rel) + 1u;
@@ -120,15 +105,45 @@ int32_t kont_slab_retain(kont_arena_t *arena, int32_t block_id) {
     return (int32_t)(prev + 1);
 }
 
-int32_t kont_slab_release(kont_arena_t *arena, int32_t block_id) {
-    if (!arena || block_id < 0 || (uint32_t)block_id >= arena->max_blocks) return -1;
-    uint32_t prev = atomic_fetch_sub_explicit(
-        &arena->meta[block_id].refcount, 1, memory_order_acq_rel);
-    if (prev == 1) {
-        atomic_fetch_sub_explicit(&arena->live_blocks, 1, memory_order_acq_rel);
+int32_t kont_slab_retain_if_live_gen(kont_arena_t *arena, int32_t block_id, uint64_t expected_gen) {
+    if (!arena || block_id < 0 || (uint32_t)block_id >= arena->max_blocks) return 0;
+    if (atomic_load_explicit(&arena->meta[block_id].gen, memory_order_seq_cst) != expected_gen) {
         return 0;
     }
-    return (int32_t)(prev - 1);
+    uint32_t rc = atomic_load_explicit(&arena->meta[block_id].refcount, memory_order_acquire);
+    while (rc > 0u) {
+        if (atomic_compare_exchange_weak_explicit(
+                &arena->meta[block_id].refcount, &rc, rc + 1u,
+                memory_order_seq_cst, memory_order_acquire)) {
+            if (atomic_load_explicit(&arena->meta[block_id].gen, memory_order_seq_cst) == expected_gen) {
+                return 1;
+            }
+            kont_slab_release(arena, block_id);
+            return 0;
+        }
+    }
+    return 0;
+}
+
+int32_t kont_slab_release(kont_arena_t *arena, int32_t block_id) {
+    if (!arena || block_id < 0 || (uint32_t)block_id >= arena->max_blocks) return -1;
+    uint32_t rc = atomic_load_explicit(&arena->meta[block_id].refcount, memory_order_acquire);
+    while (rc > 0u) {
+        if (rc == 1u) {
+            /* Bump monotone generation BEFORE refcount hits 0 (Quint Spec #21 & Lean Thm 69). */
+            atomic_fetch_add_explicit(&arena->meta[block_id].gen, 1ULL, memory_order_seq_cst);
+        }
+        if (atomic_compare_exchange_weak_explicit(
+                &arena->meta[block_id].refcount, &rc, rc - 1u,
+                memory_order_seq_cst, memory_order_acquire)) {
+            if (rc == 1u) {
+                atomic_fetch_sub_explicit(&arena->live_blocks, 1u, memory_order_acq_rel);
+                kont_arena_clear_hbm_dram_link(arena, block_id);
+            }
+            return (int32_t)(rc - 1u);
+        }
+    }
+    return -1;
 }
 
 int32_t kont_slab_set_tier(kont_arena_t *arena, int32_t block_id, int32_t tier) {
@@ -273,7 +288,15 @@ int32_t kont_seq_ensure_writable_block(kont_seq_t *seq, uint32_t blk_idx) {
     int32_t bid = seq->block_ids[blk_idx];
     uint32_t rc = atomic_load_explicit(&a->meta[bid].refcount, memory_order_acquire);
     if (rc <= 1u) {
-        return bid;
+        /* Sole-owner in-place mutation (Quint Spec #21 `invWriteSplitBreaksStaleDramAlias`):
+         * SeqCst gen bump + refcount recheck ensures mutual exclusion with concurrent
+         * `kont_slab_retain_if_live_gen`, and unlinks any DRAM mirror before writing bytes. */
+        atomic_fetch_add_explicit(&a->meta[bid].gen, 1ULL, memory_order_seq_cst);
+        uint32_t rc2 = atomic_load_explicit(&a->meta[bid].refcount, memory_order_seq_cst);
+        if (rc2 <= 1u) {
+            kont_arena_clear_hbm_dram_link(a, bid);
+            return bid;
+        }
     }
     int32_t fresh = kont_slab_alloc(a);
     if (fresh < 0) return -1;
@@ -311,389 +334,10 @@ int32_t kont_seq_release_all(kont_seq_t *seq) {
             released++;
         }
     }
+    free(seq->restore_reconverged);
     free(seq->block_ids);
     free(seq);
     return released;
-}
-
-static inline uint8_t *kont_dram_slot_ptr(const kont_arena_t *a, int32_t slot_id) {
-    uint32_t uid = (uint32_t)slot_id;
-    uint32_t cid = uid / KONT_DRAM_POOL_CHUNK_SLABS;
-    uint32_t loc = uid % KONT_DRAM_POOL_CHUNK_SLABS;
-    return a->dram_pool_chunks[cid] + (size_t)loc * (size_t)a->bytes_per_block;
-}
-
-static uint32_t kont_dram_pool_grow_locked(kont_arena_t *a, uint32_t need_free) {
-    uint32_t grown = 0u;
-    if (!a->dram_pool_free_stack) {
-        a->dram_pool_free_stack = (int32_t *)malloc((size_t)a->dram_pool_cap * sizeof(int32_t));
-        if (!a->dram_pool_free_stack) return 0u;
-    }
-    size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);
-    if (page_sz < KONT_CACHELINE) page_sz = KONT_CACHELINE;
-    size_t bsz = (size_t)a->bytes_per_block;
-    size_t chunk_bytes = (size_t)KONT_DRAM_POOL_CHUNK_SLABS * bsz;
-    size_t aligned_bytes = (chunk_bytes + page_sz - 1u) & ~(page_sz - 1u);
-    while (a->dram_pool_free_top < need_free &&
-           a->dram_pool_num_chunks < KONT_DRAM_POOL_MAX_CHUNKS &&
-           a->dram_pool_alloc_blocks + KONT_DRAM_POOL_CHUNK_SLABS <= a->dram_pool_cap) {
-        void *cmem = NULL;
-        if (posix_memalign(&cmem, page_sz, aligned_bytes) != 0 || !cmem) break;
-        uint32_t cid = a->dram_pool_num_chunks++;
-        a->dram_pool_chunks[cid] = (uint8_t *)cmem;
-        uint32_t base_id = cid * KONT_DRAM_POOL_CHUNK_SLABS;
-        for (uint32_t j = 0u; j < KONT_DRAM_POOL_CHUNK_SLABS; ++j) {
-            a->dram_pool_free_stack[a->dram_pool_free_top++] = (int32_t)(base_id + j);
-        }
-        a->dram_pool_alloc_blocks += KONT_DRAM_POOL_CHUNK_SLABS;
-        grown += KONT_DRAM_POOL_CHUNK_SLABS;
-    }
-    if (grown > 0u) {
-        atomic_fetch_add_explicit(&a->dram_pool_misses, (uint64_t)grown, memory_order_relaxed);
-    }
-    return grown;
-}
-
-kont_offload_seq_t *kont_seq_offload_to_dram(kont_seq_t *seq) {
-    if (!seq || !seq->arena || seq->num_blocks == 0u) return NULL;
-    kont_arena_t *a = seq->arena;
-    uint32_t nblks = seq->num_blocks;
-    size_t bsz = (size_t)a->bytes_per_block;
-    for (uint32_t i = 0u; i < nblks; ++i) {
-        int32_t bid = seq->block_ids[i];
-        if (bid < 0 || (uint32_t)bid >= a->max_blocks) return NULL;
-    }
-    kont_offload_seq_t *off = (kont_offload_seq_t *)calloc(1, sizeof(kont_offload_seq_t));
-    if (!off) return NULL;
-
-    /* Phase P1 fast path: pop pre-faulted reusable DRAM slots from chunked pool (< 2 us lock). */
-    int used_pool = 0;
-    if (a->dram_pool_enabled && nblks <= a->dram_pool_cap) {
-        int32_t *sids = (int32_t *)malloc((size_t)nblks * sizeof(int32_t));
-        if (sids) {
-            pthread_mutex_lock(&a->dram_pool_mu);
-            uint32_t free_before = a->dram_pool_free_top;
-            if (a->dram_pool_free_top < nblks) {
-                (void)kont_dram_pool_grow_locked(a, nblks);
-            }
-            if (a->dram_pool_free_top >= nblks) {
-                for (uint32_t i = 0u; i < nblks; ++i) {
-                    sids[i] = a->dram_pool_free_stack[--a->dram_pool_free_top];
-                }
-                used_pool = 1;
-                uint32_t warm_hits = (free_before >= nblks) ? nblks : free_before;
-                if (warm_hits > 0u) {
-                    atomic_fetch_add_explicit(&a->dram_pool_hits, (uint64_t)warm_hits, memory_order_relaxed);
-                }
-            }
-            pthread_mutex_unlock(&a->dram_pool_mu);
-            if (used_pool) {
-                off->pool_slot_ids = sids;
-                off->from_pool = 1u;
-                /* Mandatory 100% byte overwrite on every recycled slot (Quint #20 invFullOverwriteOnPoolReuse). */
-                for (uint32_t i = 0u; i < nblks; ++i) {
-                    int32_t bid = seq->block_ids[i];
-                    memcpy(kont_dram_slot_ptr(a, sids[i]), a->slab_mem + (size_t)bid * bsz, bsz);
-                }
-            } else {
-                free(sids);
-            }
-        }
-    }
-
-    /* Fallback path: unpooled malloc (when pooling disabled or burst exceeds dram_pool_cap). */
-    if (!used_pool) {
-        size_t total_bytes = (size_t)nblks * bsz;
-        uint8_t *buf = (uint8_t *)malloc(total_bytes);
-        if (!buf) {
-            free(off);
-            return NULL;
-        }
-        for (uint32_t i = 0u; i < nblks; ++i) {
-            int32_t bid = seq->block_ids[i];
-            memcpy(buf + (size_t)i * bsz, a->slab_mem + (size_t)bid * bsz, bsz);
-        }
-        off->dram_mem = buf;
-        off->from_pool = 0u;
-    }
-
-    off->arena = a;
-    off->num_blocks = nblks;
-    off->bytes_per_block = a->bytes_per_block;
-    atomic_fetch_add_explicit(&a->dram_live_blocks, nblks, memory_order_acq_rel);
-    atomic_fetch_add_explicit(&a->offloaded_blocks, (uint64_t)nblks, memory_order_acq_rel);
-    kont_seq_release_all(seq);
-    return off;
-}
-
-kont_seq_t *kont_seq_reserve_for_restore(kont_arena_t *arena,
-                                         const kont_offload_seq_t *off,
-                                         uint32_t max_blocks) {
-    if (!arena || !off || off->num_blocks == 0u) return NULL;
-    if (off->from_pool ? !off->pool_slot_ids : !off->dram_mem) return NULL;
-    if (off->bytes_per_block != arena->bytes_per_block || max_blocks < off->num_blocks) return NULL;
-    kont_seq_t *seq = kont_seq_create(arena, max_blocks);
-    if (!seq) return NULL;
-    for (uint32_t i = 0u; i < off->num_blocks; ++i) {
-        int32_t bid = kont_slab_alloc(arena);
-        if (bid < 0) {
-            kont_seq_release_all(seq);
-            return NULL;
-        }
-        atomic_store_explicit(&arena->meta[bid].tier, KONT_TIER_HBM, memory_order_release);
-        seq->block_ids[seq->num_blocks++] = bid;
-    }
-    return seq;
-}
-
-int32_t kont_seq_copy_dram_into_reserved(kont_seq_t *dst_seq,
-                                         const kont_offload_seq_t *off) {
-    if (!dst_seq || !dst_seq->arena || !off) return 0;
-    if (off->from_pool ? !off->pool_slot_ids : !off->dram_mem) return 0;
-    kont_arena_t *arena = dst_seq->arena;
-    if (dst_seq->num_blocks != off->num_blocks || off->bytes_per_block != arena->bytes_per_block) return 0;
-    size_t bsz = (size_t)arena->bytes_per_block;
-    for (uint32_t i = 0u; i < off->num_blocks; ++i) {
-        int32_t bid = dst_seq->block_ids[i];
-        if (bid < 0 || (uint32_t)bid >= arena->max_blocks) return 0;
-        const uint8_t *src = off->from_pool
-            ? kont_dram_slot_ptr(arena, off->pool_slot_ids[i])
-            : (off->dram_mem + (size_t)i * bsz);
-        memcpy(arena->slab_mem + (size_t)bid * bsz, src, bsz);
-    }
-    atomic_fetch_add_explicit(&arena->restored_blocks, (uint64_t)off->num_blocks, memory_order_acq_rel);
-    return 1;
-}
-
-kont_seq_t *kont_seq_restore_from_dram(kont_arena_t *arena,
-                                       const kont_offload_seq_t *off,
-                                       uint32_t max_blocks) {
-    kont_seq_t *seq = kont_seq_reserve_for_restore(arena, off, max_blocks);
-    if (!seq) return NULL;
-    if (!kont_seq_copy_dram_into_reserved(seq, off)) {
-        kont_seq_release_all(seq);
-        return NULL;
-    }
-    return seq;
-}
-
-void kont_offload_seq_destroy(kont_offload_seq_t *off) {
-    if (!off) return;
-    kont_arena_t *a = off->arena;
-    if (a && off->num_blocks > 0u) {
-        if (off->from_pool && off->pool_slot_ids) {
-            pthread_mutex_lock(&a->dram_pool_mu);
-            for (uint32_t i = 0u; i < off->num_blocks; ++i) {
-                if (a->dram_pool_free_stack && a->dram_pool_free_top < a->dram_pool_alloc_blocks) {
-                    a->dram_pool_free_stack[a->dram_pool_free_top++] = off->pool_slot_ids[i];
-                }
-            }
-            pthread_mutex_unlock(&a->dram_pool_mu);
-        }
-        atomic_fetch_sub_explicit(&a->dram_live_blocks, off->num_blocks, memory_order_acq_rel);
-    }
-    free(off->pool_slot_ids);
-    free(off->dram_mem);
-    free(off);
-}
-
-void kont_arena_set_dram_pool_config(kont_arena_t *arena, int32_t enabled, uint32_t cap_blocks) {
-    if (!arena) return;
-    uint32_t max_cap = KONT_DRAM_POOL_MAX_CHUNKS * KONT_DRAM_POOL_CHUNK_SLABS;
-    pthread_mutex_lock(&arena->dram_pool_mu);
-    arena->dram_pool_enabled = enabled ? 1 : 0;
-    if (cap_blocks > 0u && arena->dram_pool_alloc_blocks == 0u) {
-        uint32_t c = (cap_blocks > max_cap) ? max_cap : cap_blocks;
-        /* Round up to chunk multiple without exceeding max_cap. */
-        uint32_t rem = c % KONT_DRAM_POOL_CHUNK_SLABS;
-        if (rem != 0u && c + (KONT_DRAM_POOL_CHUNK_SLABS - rem) <= max_cap) {
-            c += (KONT_DRAM_POOL_CHUNK_SLABS - rem);
-        }
-        arena->dram_pool_cap = c;
-    }
-    pthread_mutex_unlock(&arena->dram_pool_mu);
-}
-
-uint32_t kont_arena_trim_dram_pool(kont_arena_t *arena) {
-    if (!arena) return 0u;
-    pthread_mutex_lock(&arena->dram_pool_mu);
-    /* Quint Spec #20 invNoTrimWhileLiveOrCopying: strictly refuse trim if any DRAM block is live! */
-    if (atomic_load_explicit(&arena->dram_live_blocks, memory_order_acquire) != 0u ||
-        arena->dram_pool_free_top != arena->dram_pool_alloc_blocks) {
-        pthread_mutex_unlock(&arena->dram_pool_mu);
-        return 0u;
-    }
-    uint32_t freed = arena->dram_pool_alloc_blocks;
-    for (uint32_t c = 0u; c < arena->dram_pool_num_chunks; ++c) {
-        free(arena->dram_pool_chunks[c]);
-        arena->dram_pool_chunks[c] = NULL;
-    }
-    arena->dram_pool_num_chunks = 0u;
-    arena->dram_pool_alloc_blocks = 0u;
-    arena->dram_pool_free_top = 0u;
-    pthread_mutex_unlock(&arena->dram_pool_mu);
-    return freed;
-}
-
-uint32_t kont_arena_dram_pool_alloc_blocks(kont_arena_t *arena) {
-    if (!arena) return 0u;
-    pthread_mutex_lock(&arena->dram_pool_mu);
-    uint32_t v = arena->dram_pool_alloc_blocks;
-    pthread_mutex_unlock(&arena->dram_pool_mu);
-    return v;
-}
-
-uint32_t kont_arena_dram_pool_free_blocks(kont_arena_t *arena) {
-    if (!arena) return 0u;
-    pthread_mutex_lock(&arena->dram_pool_mu);
-    uint32_t v = arena->dram_pool_free_top;
-    pthread_mutex_unlock(&arena->dram_pool_mu);
-    return v;
-}
-
-uint64_t kont_arena_dram_pool_hits(kont_arena_t *arena) {
-    if (!arena) return 0ULL;
-    return atomic_load_explicit(&arena->dram_pool_hits, memory_order_acquire);
-}
-
-uint64_t kont_arena_dram_pool_misses(kont_arena_t *arena) {
-    if (!arena) return 0ULL;
-    return atomic_load_explicit(&arena->dram_pool_misses, memory_order_acquire);
-}
-
-typedef struct {
-    kont_seq_t              *dst_seq;
-    const kont_offload_seq_t *off;
-    int32_t                  rc;
-} kont_pool_copy_args_t;
-
-static void *kont_pool_copy_thread_fn(void *arg) {
-    kont_pool_copy_args_t *a = (kont_pool_copy_args_t *)arg;
-    a->rc = kont_seq_copy_dram_into_reserved(a->dst_seq, a->off);
-    return NULL;
-}
-
-/* Portable C11 Phase P1 conformance oracle (Quint Spec #20 & Lean Thms 66--67):
- * Verifies multi-cycle warm pool reuse, cross-tenant full overwrite isolation,
- * concurrent POSIX pthread Stage-2 copy, bit-exact memcmp == 0, live trim refusal,
- * and zero-leak idle trim! */
-int32_t kont_verify_dram_pool_reuse_0ulp(uint32_t n_blocks, uint32_t block_bytes, uint32_t cycles) {
-    if (n_blocks == 0u || block_bytes < 64u || cycles < 2u) return 0;
-    kont_arena_t *arena = kont_arena_create(n_blocks * 2u + 8u, block_bytes);
-    if (!arena) return 0;
-    kont_arena_set_dram_pool_config(arena, 1, n_blocks + KONT_DRAM_POOL_CHUNK_SLABS);
-    int ok = 1;
-    uint8_t *ref_buf = (uint8_t *)malloc((size_t)n_blocks * (size_t)block_bytes);
-    if (!ref_buf) { kont_arena_destroy(arena); return 0; }
-    for (uint32_t cyc = 0u; cyc < cycles && ok; ++cyc) {
-        kont_seq_t *seq = kont_seq_create(arena, n_blocks);
-        if (!seq) { ok = 0; break; }
-        for (uint32_t i = 0u; i < n_blocks; ++i) {
-            int32_t bid = kont_seq_append_new_block(seq);
-            if (bid < 0) { ok = 0; break; }
-            uint8_t pat = (uint8_t)((cyc * 73u + i * 19u + 7u) & 0xFFu);
-            memset(arena->slab_mem + (size_t)bid * (size_t)block_bytes, pat, (size_t)block_bytes);
-            memset(ref_buf + (size_t)i * (size_t)block_bytes, pat, (size_t)block_bytes);
-        }
-        if (!ok) { kont_seq_release_all(seq); break; }
-        kont_offload_seq_t *off = kont_seq_offload_to_dram(seq);
-        if (!off || !off->from_pool || kont_arena_dram_live_blocks(arena) != n_blocks) {
-            if (off) kont_offload_seq_destroy(off);
-            ok = 0;
-            break;
-        }
-        /* Safety check: trim MUST be refused while offloaded blocks are live! */
-        if (kont_arena_trim_dram_pool(arena) != 0u) {
-            kont_offload_seq_destroy(off);
-            ok = 0;
-            break;
-        }
-        /* Concurrent POSIX pthread Stage-2 restore into freshly reserved disjoint HBM slabs. */
-        kont_seq_t *dst = kont_seq_reserve_for_restore(arena, off, n_blocks);
-        if (!dst) { kont_offload_seq_destroy(off); ok = 0; break; }
-        kont_pool_copy_args_t args = { dst, off, 0 };
-        pthread_t th;
-        if (pthread_create(&th, NULL, kont_pool_copy_thread_fn, &args) != 0) {
-            kont_seq_release_all(dst);
-            kont_offload_seq_destroy(off);
-            ok = 0;
-            break;
-        }
-        pthread_join(th, NULL);
-        kont_offload_seq_destroy(off);
-        if (args.rc != 1) { kont_seq_release_all(dst); ok = 0; break; }
-        for (uint32_t i = 0u; i < n_blocks; ++i) {
-            int32_t bid = kont_seq_block_at(dst, i);
-            if (bid < 0 || memcmp(arena->slab_mem + (size_t)bid * (size_t)block_bytes,
-                                  ref_buf + (size_t)i * (size_t)block_bytes,
-                                  (size_t)block_bytes) != 0) {
-                ok = 0;
-                break;
-            }
-        }
-        kont_seq_release_all(dst);
-    }
-    if (ok) {
-        if (kont_arena_live_blocks(arena) != 0u) ok = 0;
-        if (kont_arena_dram_live_blocks(arena) != 0u) ok = 0;
-        if (kont_arena_dram_pool_hits(arena) < (uint64_t)(cycles - 1u) * (uint64_t)n_blocks) ok = 0;
-        uint32_t before_alloc = kont_arena_dram_pool_alloc_blocks(arena);
-        uint32_t trimmed = kont_arena_trim_dram_pool(arena);
-        if (trimmed != before_alloc || kont_arena_dram_pool_alloc_blocks(arena) != 0u ||
-            kont_arena_dram_pool_free_blocks(arena) != 0u) {
-            ok = 0;
-        }
-    }
-    free(ref_buf);
-    kont_arena_destroy(arena);
-    return ok ? 1 : 0;
-}
-
-/* Portable C11 micro-benchmark helper for ABBA pooled vs unpooled offload+restore transfer bandwidth. */
-uint64_t kont_bench_dram_pool_cycles(uint32_t n_blocks, uint32_t block_bytes, uint32_t cycles, int32_t pooled) {
-    if (n_blocks == 0u || block_bytes == 0u || cycles == 0u) return 0ULL;
-    kont_arena_t *arena = kont_arena_create(n_blocks + 8u, block_bytes);
-    if (!arena) return 0ULL;
-    kont_arena_set_dram_pool_config(arena, pooled ? 1 : 0, n_blocks + KONT_DRAM_POOL_CHUNK_SLABS);
-    uint64_t checksum = 0ULL;
-    kont_seq_t *seq = kont_seq_create(arena, n_blocks);
-    if (!seq) { kont_arena_destroy(arena); return 0ULL; }
-    for (uint32_t i = 0u; i < n_blocks; ++i) {
-        int32_t bid = kont_seq_append_new_block(seq);
-        if (bid < 0) { kont_seq_release_all(seq); kont_arena_destroy(arena); return 0ULL; }
-        arena->slab_mem[(size_t)bid * (size_t)block_bytes] = (uint8_t)(i & 0xFFu);
-    }
-    for (uint32_t c = 0u; c < cycles; ++c) {
-        kont_offload_seq_t *off = kont_seq_offload_to_dram(seq);
-        if (!off) { kont_arena_destroy(arena); return 0ULL; }
-        seq = kont_seq_restore_from_dram(arena, off, n_blocks);
-        kont_offload_seq_destroy(off);
-        if (!seq) { kont_arena_destroy(arena); return 0ULL; }
-        int32_t b0 = kont_seq_block_at(seq, c % n_blocks);
-        if (b0 >= 0) checksum += (uint64_t)arena->slab_mem[(size_t)b0 * (size_t)block_bytes] + 1ULL;
-    }
-    kont_seq_release_all(seq);
-    kont_arena_destroy(arena);
-    return checksum;
-}
-
-uint32_t kont_offload_seq_block_count(const kont_offload_seq_t *off) {
-    return off ? off->num_blocks : 0u;
-}
-
-uint32_t kont_arena_dram_live_blocks(kont_arena_t *arena) {
-    if (!arena) return 0u;
-    return atomic_load_explicit(&arena->dram_live_blocks, memory_order_acquire);
-}
-
-uint64_t kont_arena_offloaded_blocks(kont_arena_t *arena) {
-    if (!arena) return 0ULL;
-    return atomic_load_explicit(&arena->offloaded_blocks, memory_order_acquire);
-}
-
-uint64_t kont_arena_restored_blocks(kont_arena_t *arena) {
-    if (!arena) return 0ULL;
-    return atomic_load_explicit(&arena->restored_blocks, memory_order_acquire);
 }
 
 /* =========================================================================

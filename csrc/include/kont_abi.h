@@ -107,6 +107,15 @@ uint64_t      kont_arena_dram_pool_hits(kont_arena_t *arena);
 uint64_t      kont_arena_dram_pool_misses(kont_arena_t *arena);
 int32_t       kont_verify_dram_pool_reuse_0ulp(uint32_t n_blocks, uint32_t block_bytes, uint32_t cycles);
 uint64_t      kont_bench_dram_pool_cycles(uint32_t n_blocks, uint32_t block_bytes, uint32_t cycles, int32_t pooled);
+void          kont_arena_set_dram_cow_dedup(kont_arena_t *arena, int32_t enabled);
+uint64_t      kont_arena_dram_dedup_offload_hits(kont_arena_t *arena);
+uint64_t      kont_arena_dram_reconverge_restore_hits(kont_arena_t *arena);
+uint32_t      kont_offload_seq_restore_new_hbm_blocks(kont_arena_t *arena, const kont_offload_seq_t *off);
+int32_t       kont_verify_cow_dram_dedup_0ulp(uint32_t n_siblings, uint32_t shared_blocks,
+                                              uint32_t priv_blocks, uint32_t block_bytes, uint32_t cycles);
+uint64_t      kont_bench_cow_dram_dedup(uint32_t n_siblings, uint32_t shared_blocks,
+                                        uint32_t priv_blocks, uint32_t block_bytes,
+                                        uint32_t cycles, int32_t dedup_on);
 
 /* =========================================================================
  * 3. Lock-Free C11 Atomic SPSC Host<->Device Command RingBuffer (32B slots)

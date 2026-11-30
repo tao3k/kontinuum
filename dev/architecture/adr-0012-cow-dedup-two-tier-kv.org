@@ -1,0 +1,224 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0012 — Phase Q: COW-Preserving Deduplicated Two-Tier HBM<->DRAM & Group-Coherent Spill
+#+OPTIONS: toc:2
+
+* Status
+
+Accepted and live-verified on Apple M2 Pro Metal (=Qwen2.5-0.5B-Instruct FP16=
+and =Qwen2.5-3B-Instruct Q4_0=) and portable POSIX C11 CPU substrate.
+
+* Context & Problem Discovered Live in Phase P
+
+Phase M--P introduced Two-Tier HBM<->Host-DRAM cold-KV offloading, disjoint-slab
+True-SMP async prefetch, cost-gated victim protection, and a zero-page-fault
+chunked Host-DRAM slab pool ([[file:adr-0010-tiered-kv-and-closed-loop-scheduling.org][ADR-0010]], [[file:adr-0011-cost-gated-prefetch-and-long-context.org][ADR-0011]]).
+
+However, Phase P's live 12K multi-agent evaluation (=Exp P-B=) exposed two
+coupled structural bottlenecks in flat per-sequence tiering whenever $K \ge 2$
+sibling agents and their global C4 spine COW-share $L_{\text{sh}}$ prefix slabs
+under tight HBM:
+
+1. *Flat Duplicate Offload & Shattered Restore*:
+   Offloading sibling 1 copied all $L_{\text{sh}}$ shared prefix slabs into
+   Host DRAM while leaving their HBM refcount at $K$ (*0 shared HBM slabs
+   freed!*). Offloading sibling 2 copied the exact same $L_{\text{sh}}$ slabs a
+   second time, up to the $(K+1)$-th duplicate copy on the global spine. Worse,
+   restoring sibling 1 and sibling 2 back to HBM allocated *independent unshared
+   HBM slabs*, permanently shattering C4 COW sharing, inflating DRAM pool usage
+   until DRAM-cap evictions triggered cold full-prompt re-prefills, and
+   multiplying HBM/DRAM memory footprint by $K$.
+2. *Fragmented Individual LRU Spill*:
+   Sorting individual HBM entries strictly by =last-access-ms= could offload a
+   proper subset $m < K+1$ of a cold spine-equivalence group (releasing *0*
+   shared HBM slabs) before jumping to another repo's warmer group.
+
+* Formal Verification First (Quint Spec #21 & Lean 4 Theorems 69--71)
+
+Before writing C11 or Scheme code, Phase Q was formalized and verified:
+
+- *Quint Spec #21* ([[file:../proofs/quint/cow-dram-dedup-tiering/cow_dram_dedup_tiering.qnt][cow_dram_dedup_tiering.qnt]],
+  [[file:../proofs/quint/cow-dram-dedup-tiering/cow_dram_dedup_tiering_adversarial.qnt][adversarial suite]]):
+  - Models dual-tier HBM<->DRAM refcounts, ABA-safe monotone slab generations
+    (=hbmGen=), =hbmToDram= / =dramToHbm= bidirectional mirror links,
+    Stage-1/Stage-2 async restore copy-pending flags, COW write-split and
+    sole-owner in-place mutation invalidation, and safe idle OS trim.
+  - Caught a real SMP concurrency race during modeling: Stage-1 reservation MUST
+    *not* publish =dramToHbm[sid]= until Stage-2 =memcpy= finishes
+    (=invNoPrematureUnfinishedReconverge=), preventing a sibling from
+    reconverging onto a half-copied HBM slab.
+  - *8 invariants* (=invAll=), *8/8 adversarial suite passing* (1 clean
+    multi-sibling trace + 7 fault-injection mutants), and *2,000 bounded random
+    traces x 25 steps* with *0 violations*.
+- *Lean 4 Theorems 69--71* ([[file:../proofs/lean/CowDramDedupTiering.lean][CowDramDedupTiering.lean]], 0 warnings, 0 =sorry=):
+  - *Theorem 69* (=cow_dram_dedup_conservation_and_alias_safety=): proves exact
+    dual-tier refcount conservation ($r_{\text{HBM}} + r_{\text{DRAM}} = K$) on
+    a single shared DRAM slot and proves monotone generation bumps
+    ($g + 1 \ne g$) prevent stale HBM<->DRAM aliasing across arbitrary reuse.
+  - *Theorem 70* (=cow_dram_dedup_bandwidth_and_memory_factor_reduction=):
+    proves for any $K \ge 2$ siblings sharing $L_{\text{sh}} > 0$ prefix slabs
+    and $L_{\text{priv}}$ private tail slabs each, COW-dedup offload and
+    re-convergent restore reduce physical slabs and transfer traffic from
+    $K(L_{\text{sh}} + L_{\text{priv}})$ down to $L_{\text{sh}} + K L_{\text{priv}}$,
+    strictly saving $(K - 1) L_{\text{sh}} > 0$ slabs and transfers in *both*
+    directions.
+  - *Theorem 71* (=group_coherent_lru_offload_guarantees_hbm_reclamation=):
+    proves offloading any proper subset $m < K+1$ of a cold spine group reclaims
+    *0* shared HBM slabs, whereas group-coherent spill guarantees reclaiming all
+    $L_{\text{sh}}$ shared slabs in one sweep.
+
+* Architecture & Implementation
+
+** 1. Modular Portable C11 COW-Dedup DRAM Arena ([[file:../../csrc/core/arena_dram.c][csrc/core/arena_dram.c]] & [[file:../../csrc/core/arena.c][csrc/core/arena.c]])
+
+DRAM tiering was extracted cleanly out of =csrc/core/arena.c= (now =562= lines)
+into portable POSIX C11 =csrc/core/arena_dram.c= (=953= lines, verified clean
+under =-std=c11 -Wall -Wextra -Werror= via =just verify-portable-c11=):
+
+- *Per-HBM-Slab Atomic Generation & Mirror Slot* (=kont_slab_meta_t=):
+  - =_Atomic uint64_t gen= incremented on every =kont_slab_alloc=,
+    =kont_slab_release= dropping =refcount: 1 -> 0= (strictly *before* refcount
+    reaches =0= via SeqCst CAS), and sole-owner =kont_seq_ensure_writable_block=.
+  - =_Atomic int32_t dram_slot= (=-1= when unlinked), enabling a lock-free fast
+    path with zero mutex overhead when slabs have no active DRAM mirror.
+  - Dekker-style SeqCst pair between sole-owner =kont_seq_ensure_writable_block=
+    (=gen++= then =load(refcount)=) and =kont_slab_retain_if_live_gen=
+    (=CAS(refcount)= then =load(gen)=) guarantees it is impossible for an
+    in-place append to race with COW-reconvergent retain.
+- *Lazy Per-DRAM-Slot Refcounts & HBM Mirrors* (=dram_slot_ref=,
+  =dram_to_hbm_bid=, =dram_to_hbm_gen=):
+  - *COW-Deduplicated Offload* (=kont_seq_offload_to_dram=): if an HBM slab
+    already has a live matching DRAM mirror =(sid, gen)=, increments
+    =dram_slot_ref[sid]= in $O(1)$ with *0* new DRAM slots and *0* =memcpy=.
+    Freshly allocated slots copy bytes first, then publish bidirectional links
+    only for slabs still held by another sibling in HBM (=refcount > 1=).
+  - *COW-Reconvergent Stage-1/Stage-2 Restore* (=kont_seq_reserve_for_restore= &
+    =kont_seq_copy_dram_into_reserved=): Stage-1 checks =(dram_to_hbm_bid[sid],
+    dram_to_hbm_gen[sid])= via =kont_slab_retain_if_live_gen=; hits retain the
+    live immutable HBM slab in $O(1)$ and set =restore_reconverged[i] = 1= so
+    Stage-2 skips =memcpy= completely (zero race with active GPU readers).
+    Non-reconverged slabs publish =dram_to_hbm= links *only after* Stage-2
+    =memcpy= completes and only when another sibling still holds =sid= in DRAM
+    (=dram_slot_ref[sid] > 1=).
+  - *Exact Restoration Headroom Query* (=kont_offload_seq_restore_new_hbm_blocks=):
+    reports only the non-reconverged physical HBM slabs needed to restore =off=,
+    preventing the server from spuriously offloading a live sibling right before
+    a second sibling reconverges onto it.
+  - *Toggle & Native Verifier*: controlled by =KONTINUUM_KV_DRAM_COW_DEDUP=0|1=
+    (default =1=); verified by =kont_verify_cow_dram_dedup_0ulp= (sync +
+    concurrent POSIX =pthread= Stage-2 restore, COW write-split isolation, exact
+    refcount conservation, =memcmp == 0=, and zero-leak OS trim across $K \in \{2, 4, 8\}$).
+
+** 2. Server Q2 Group-Coherent Spill & Admission Fixes ([[file:../../server/kv-tiering.ss][server/kv-tiering.ss]], [[file:../../server/serve-types.ss][server/serve-types.ss]])
+
+- Added immutable =spine-hash= to =pinned-session= (populated on both global
+  spines and C4 session pins).
+- Implemented =sort-group-coherent-lru= using Gerbil Core $O(N \log N)$
+  =list-sort=: groups all HBM candidates sharing =spine-hash > 0= by the group's
+  max =last-access-ms= (coldest spine group first, spine before sibling
+  sessions) so a single spill sweep reclaims all shared HBM slabs coherently.
+- Wired =c-kont-offload-seq-restore-new-hbm-blocks= into
+  =schedule-async-prefetch-for-entry!=, =restore-pinned-entry-to-hbm!=,
+  =req-estimated-hbm-need=, and the Phase O1 cost gate.
+- *Two live bugs caught & fixed during Exp Q-B*:
+  1. =maybe-kick!= in =drive-async-prefetches!= and =admit-headroom-check!=
+     previously prefetched *both* =s.session-seqs[sid]= and =s.spine-seqs[sh]=
+     simultaneously, double-reserving tight HBM; fixed to skip redundant spine
+     prefetch when a valid matching session exists.
+  2. =req-estimated-hbm-need= previously credited single-flight leader spine
+     sharing to flat-mode (=COW_DEDUP=0=) DRAM session resumes whose sibling was
+     already decoding; fixed to credit only active single-flight spine leaders
+     (=a.prefill-pos < a.spine-tok-len=) for non-flat-DRAM resumes, eliminating
+     flat-mode =503= OOMs cleanly.
+
+* Real Apple M2 Pro ABBA-Interleaved Silicon Evaluation ([[file:../../benchmarks/phase-q-eval.ss][benchmarks/phase-q-eval.ss]])
+
+All experiments used *ABBA interleaving* (=F0 -> Q1 -> Q2 -> F3=, Lean Theorem
+68) to cancel linear ambient host-load drift on Apple M2 Pro (12 cores, 19-core
+Metal GPU, 32 GB Unified Memory) with *0 OOMs*, *100% 0-ULP text + 151,936-logit
+FNV-64 chain parity*, and *zero-leak idle OS pool trim* (=Drain HBM=0 DRAM=0
+trim=0=).
+
+** Exp Q-0: ABBA C11 4-Sibling 12K COW-Dedup vs Flat Pool Micro-Probe
+
+4 COW siblings sharing =720= prefix slabs + =8= private slabs each across =6=
+offload+restore cycles (Flat moves =3.87x= more bytes than Dedup):
+
+| Geometry | Data Moved (Flat -> Dedup) | FlatPool ABBA Mean | CowDedup ABBA Mean | Speedup | 0-ULP Checksum |
+|----------+----------------------------+--------------------+--------------------+---------+----------------|
+| =0.5B-F16-12K= (=192 KB/slab=, load 10.97) | 6.40 GB -> 1.65 GB | 249.0 ms (=285.2/212.8=) | *61.7 ms* (=56.7/66.7=) | *4.04x* | Exact |
+| =3B-Q4-12K= (=576 KB/slab=, load 10.97) | 19.20 GB -> 4.96 GB | 821.8 ms (=974.0/669.6=) | *165.4 ms* (=162.8/168.0=) | *4.97x* | Exact |
+
+*(Under heavier ambient host load =21.53=, the same ABBA probe measured *5.15x*
+on =0.5B-F16= [=356.9 -> 69.3 ms=] and *9.00x* on =3B-Q4= [=1,838.6 -> 204.4 ms=].)*
+
+** Exp Q-A: Tight-HBM (=arena_blocks=760=) 4-Repo x 3-Agent (12-Sess / 24-Turn) 4K Swarm
+
+12 sibling sessions + 4 global spines cycling 24 steady-state turns over live
+HTTP/1.1:
+
+| Model (Host Load Start -> End) | Arm (ABBA) | 24T E2E Wall | DRAM Xfer (off+rst) | Phys Offload Blks | Dedup / Reconv Hits | Peak DRAM Pool Slabs | Steady / Peak RSS | 0-ULP & Drain |
+|--------------------------------+------------+--------------+---------------------+-------------------+---------------------+----------------------+-------------------+---------------|
+| =0.5B-F16= (21.00 -> 10.45) | FlatPool (F0, F3) | 23,070.4 ms | 167.0 ms | 14,870 | 0 / 0 | 4,096 (768 MB) | 1,959.4 / 1,962.3 MB | 24/24, 0 OOM, 0/0 |
+| =0.5B-F16= (21.00 -> 10.45) | *Phase Q (Q1, Q2)* | *2,379.1 ms (9.70x)* | *53.2 ms (3.14x)* | *578 (25.7x fewer)* | *8,090 / 4,288* | *1,152 (216 MB, 3.56x)* | *1,415.4 / 1,972.5 MB* | *24/24, 0 OOM, 0/0* |
+| =3B-Q4_0= (10.73 -> 10.38) | FlatPool (F0, F3) | 124,570.5 ms | 565.3 ms | 14,872 | 0 / 0 | 4,096 (2,304 MB) | 3,867.0 / 3,868.3 MB | 24/24, 0 OOM, 0/0 |
+| =3B-Q4_0= (10.73 -> 10.38) | *Phase Q (Q1, Q2)* | *7,557.4 ms (16.48x)* | *71.3 ms (7.92x)* | *570 (26.1x fewer)* | *7,010 / 4,288* | *1,152 (648 MB, 3.56x)* | *2,829.4 / 2,831.7 MB* | *24/24, 0 OOM, 0/0* |
+
+*Key Physical Attribution*: Under =FlatPool=, 4-way duplicate offloading of each
+4K repo's shared spine filled the =4,096=-slab DRAM pool cap and triggered
+repeated DRAM evictions, forcing cold 4K re-prefills across the 24 turns.
+Phase Q cut physical offload copies *25.7x--26.1x* and DRAM pool footprint
+*3.56x*, keeping all 4 repos resident in DRAM without a single eviction and
+slashing 24-turn E2E wall by *9.70x* (=0.5B=) and *16.48x* (=3B=, saving *117.0 s*
+and *-1,037 MB* mean Peak RSS / *-1,659 MB* vs =F3=).
+
+** Exp Q-B: Tight-HBM (=arena_blocks=1600=, =max_seq=16384=) 3-Repo x 2-Agent (=13,209t=) Swarm + Live 32-tok SSE Victim
+
+6 sibling agents across 3 distinct ~13.2K repos (~4.1x HBM logical oversubscription
+vs ~1.4x unique COW slabs), resuming Turn 2 concurrently with a 32-token live
+SSE victim:
+
+| Model | Arm (ABBA) | T2 6-Ag Resume Wall | Total E2E (T1+T2) | DRAM Xfer Tot (T2) | SSE Victim ITL (p50 / p95 / MAX) | Dedup / Reconv | Peak DRAM Pool Slabs | Peak RSS (Mean) | Peak HBM Slabs | 0-ULP & Drain |
+|-------+------------+---------------------+-------------------+--------------------+----------------------------------+----------------+----------------------+-----------------+----------------+---------------|
+| =0.5B-F16= | Flat12K (F0, F3) | 24,548.5 ms | 52,868.2 ms | 345.0 (124.4) ms | 40.7 / 48.8 / 72.9 ms | 0 / 0 | 5,824 peak[1] | 2,460.6 MB | 835--845 | 6/6, 1/1, 0 OOM |
+| =0.5B-F16= | *Phase Q (Q1, Q2)* | *1,043.4 ms (23.53x)* | *28,118.5 ms (1.88x)* | *69.2 (18.7) ms (4.99x / 6.65x)* | *23.9 / 38.0 / 54.9 ms* | *13,191 / 2,469* | *2,496 (2.33x smaller)* | *1,971.5 MB (-489 MB)* | 840 | *6/6, 1/1, 0 OOM* |
+| =3B-Q4_0= | Flat12K (F0, F3) | 133,550.0 ms | 289,964.2 ms | 1,768.9 (896.4) ms | 120.8 / 130.6 / 582.0 ms | 0 / 0 | 5,824 peak[1] | 5,860.7 MB | 835--841 | 6/6, 1/1, 0 OOM |
+| =3B-Q4_0= | *Phase Q (Q1, Q2)* | *2,677.7 ms (49.88x)* | *154,544.9 ms (1.88x)* | *145.2 (53.3) ms (12.18x / 16.82x)* | *68.0 / 184.8[2] / 198.5 ms* | *13,191 / 2,469* | *2,496 (2.33x smaller)* | *4,092.3 MB (-1,768 MB)* | 840 | *6/6, 1/1, 0 OOM* |
+
+- *[1] Flat12K PoolAlloc Measurement Note*: On one of the two Flat12K arms
+  (=F3= on =0.5B=, =F0= on =3B=), Turn 2 ran so slowly (=29.6 s= / =161.3 s=)
+  that earlier repos' =1200 ms= TTL expired and triggered automatic idle OS pool
+  trim before the post-T2 =/metrics= snapshot (=PoolAlloc=0= at =m1=), while the
+  companion arm recorded the true peak =5,824= slabs (=1.09 GB= on =0.5B=,
+  =3.20 GB= on =3B=) and *both* Flat12K arms recorded identical high =peak_rss_kb=
+  (=2,460.0 / 2,461.2 MB= on =0.5B= and =5,863.8 / 5,857.6 MB= on =3B=).
+
+* Honest Adversarial Self-Audit & Remaining Boundaries
+
+1. *[2] 3B Exp Q-B SSE Victim =p95= Trade-Off (=130.6 -> 184.8 ms=)*:
+   While Phase Q slashed 3B SSE victim median ITL (=p50 120.8 -> 68.0 ms=,
+   *1.78x*) and worst-case spike (=MAX 582.0 -> 198.5 ms=, *2.93x*), =p95= was
+   higher under Phase Q (=184.8 ms= vs =130.6 ms=). Physical cause: under
+   =Flat12K=, Turn 2 stalled in a 133.5 s cold re-prefill, so only *1* heavy
+   repo-transition spike (=582 ms=) occurred inside the 32-token SSE victim's
+   ~3.8 s window (landing strictly above =p95= in =MAX= while 30 tokens sat at
+   =120.8 ms=). Under Phase Q, all *3* 13.2K repos completed inside 2.68 s,
+   producing *2* ~185 ms repo-switch delta+restore waves inside the 31-interval
+   sample (=2/31 = 6.5% > 5%=). Bounding per-restore synchronous DRAM copy
+   slices (e.g. sub-100 ms pipelined 13K+ restore) is an explicit next-step
+   target for Phase R on 3B+ models.
+2. *Content-Identity vs Structural-COW Deduplication*:
+   Phase Q deduplicates slabs that *structurally* share an HBM COW lineage
+   (=kont_seq_fork= / =kont_seq_fork_prefix= / C4 global spine). Two completely
+   independent cold sessions that happen to produce byte-identical KV slabs
+   without sharing a C4 spine or fork ancestry are *not* content-hashed across
+   DRAM (intentional: avoids cryptographic hashing overhead and preserves exact
+   multi-tenant isolation).
+3. *Bounded Formal Model Scope*:
+   Quint Spec #21 verifies 2,000 bounded randomized traces (25 steps) plus 7
+   adversarial mutants; Lean 4 Theorems 69--71 prove unbounded algebraic
+   conservation and factor reduction. Neither is a mechanized C11 compiler
+   refinement proof; C11 runtime conformance is anchored by
+   =kont_verify_cow_dram_dedup_0ulp= and live Metal/CPU E2E parity gates.

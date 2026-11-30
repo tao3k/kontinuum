@@ -36,6 +36,9 @@ typedef struct {
     _Atomic int32_t  tier;
     _Atomic int32_t  state_kind;
     uint32_t         slot_index;
+    /* Phase Q (Quint Spec #21 & Lean Thm 69): ABA-safe generation & COW-DRAM mirror slot. */
+    _Atomic uint64_t gen;
+    _Atomic int32_t  dram_slot;
 } kont_slab_meta_t;
 
 struct kont_arena {
@@ -56,14 +59,21 @@ struct kont_arena {
      * Pointer-stable 64-slab chunks allow lock-free concurrent Stage-2 SMP memcpy readers. */
     pthread_mutex_t   dram_pool_mu;
     int32_t           dram_pool_enabled;
+    int32_t           dram_cow_dedup_enabled;
     uint32_t          dram_pool_cap;
     uint32_t          dram_pool_num_chunks;
     uint32_t          dram_pool_alloc_blocks;
     uint32_t          dram_pool_free_top;
     uint8_t          *dram_pool_chunks[KONT_DRAM_POOL_MAX_CHUNKS];
     int32_t          *dram_pool_free_stack;
+    /* Phase Q1 (Quint Spec #21 & Lean Thms 69--70): Lazy per-DRAM-slot refcount & HBM mirror metadata. */
+    uint32_t         *dram_slot_ref;
+    int32_t          *dram_to_hbm_bid;
+    uint64_t         *dram_to_hbm_gen;
     _Atomic uint64_t  dram_pool_hits;
     _Atomic uint64_t  dram_pool_misses;
+    _Atomic uint64_t  dram_dedup_offload_hits;
+    _Atomic uint64_t  dram_reconverge_restore_hits;
 };
 
 struct kont_offload_seq {
@@ -80,6 +90,7 @@ struct kont_seq {
     uint32_t      max_blocks;
     uint32_t      num_blocks;
     int32_t      *block_ids;
+    uint8_t      *restore_reconverged;
 };
 
 struct kont_bitset {
@@ -223,6 +234,10 @@ typedef struct {
 } kont_hf_shards_t;
 
 /* Internal cross-module helpers */
+void          kont_arena_dram_init(kont_arena_t *a);
+void          kont_arena_dram_destroy(kont_arena_t *a);
+void          kont_arena_clear_hbm_dram_link(kont_arena_t *a, int32_t bid);
+int32_t       kont_slab_retain_if_live_gen(kont_arena_t *a, int32_t bid, uint64_t expected_gen);
 int           kont_batch_ctx_ensure_cpu_scratch(kont_batch_ctx_t *bc, const kont_model_t *m, int need_logits);
 int32_t       kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits, uint32_t vocab_size);
 float        *kont_alloc_aligned_f32(size_t count);

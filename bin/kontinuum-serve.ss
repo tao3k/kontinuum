@@ -175,7 +175,8 @@
                                                     (+ now r.tool-ttl-ms)
                                                     r.producer-key
                                                     now
-                                                    (c-kont-seq-block-count forked)))))
+                                                    (c-kont-seq-block-count forked)
+                                                    r.spine-hash))))
             (pin-global-spine! s r now)
             (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))
         (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0)))))))
