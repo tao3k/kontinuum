@@ -45,7 +45,7 @@
                  graph-marlin-dispatch->c-abi-vector
                  make-marlin-execution-receipt
                  reconcile-marlin-execution-receipt)
-        :kontinuum-substrate/ffi
+        :tao3k/kontinuum/csrc/ffi
         (only-in "../../runtime/evolution/atomic.ss"
                  make-fx-counter
                  fx-counter-ref

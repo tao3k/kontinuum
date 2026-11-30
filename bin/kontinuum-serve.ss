@@ -12,21 +12,21 @@
         :std/net/http/server
         :std/net/url
         :std/time/timeout
-        :kontinuum-substrate/ffi
-        :kontinuum-serve/http-json
-        :kontinuum-serve/fact-store
-        :kontinuum-serve/plan-repair
-        :kontinuum-serve/graph-kv-serve
-        :kontinuum-serve/serve-types
-        :kontinuum-serve/kv-tiering
-        :kontinuum-serve/spec-pipeline
-        :kontinuum-serve/mode-selector
-        :kontinuum-serve/spec-batch
-        :kontinuum-serve/prefill-coalescer
-        :kontinuum-serve/dfa-tools
-        :kontinuum-serve/causal-dispatch
-        :kontinuum-serve/online-cut-policy
-        :kontinuum-serve/metrics-routes
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/kv-tiering
+        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/mode-selector
+        :tao3k/kontinuum/server/spec-batch
+        :tao3k/kontinuum/server/prefill-coalescer
+        :tao3k/kontinuum/server/dfa-tools
+        :tao3k/kontinuum/server/causal-dispatch
+        :tao3k/kontinuum/server/online-cut-policy
+        :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/kernel/tile-schedule/online-solver
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/runtime/evidence/store
@@ -897,6 +897,7 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
            (_ (start-smp-post-worker! st))
+           (_ (configure-kv-dram-pool! st))
            (_ (start-kv-prefetch-worker!))
            (_ (calibrate-hardware-wave-curve! st))
            (_ (init-online-cut-solver! st))

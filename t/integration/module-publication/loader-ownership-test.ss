@@ -26,6 +26,27 @@
                      (directory-files tests-root))
              => '()))
 
+    (test-case "single root gerbil.pkg hygiene (zero nested sub-directory gerbil.pkg)"
+      (def repo-root (path-normalize (path-expand ".." tests-root)))
+      (def (find-pkg-files dir)
+        (let lp ((entries (directory-files dir)) (acc '()))
+          (if (null? entries)
+            acc
+            (let* ((name (car entries))
+                   (full (path-expand name dir)))
+              (cond
+               ((or (string=? name ".git") (string=? name ".gerbil")
+                    (string=? name ".cache") (string=? name ".data"))
+                (lp (cdr entries) acc))
+               ((string=? name "gerbil.pkg")
+                (lp (cdr entries) (cons full acc)))
+               ((eq? (file-type full) 'directory)
+                (lp (cdr entries) (append (find-pkg-files full) acc)))
+               (else
+                (lp (cdr entries) acc)))))))
+      (check (find-pkg-files repo-root)
+             => (list (path-expand "gerbil.pkg" repo-root))))
+
     (test-case "cold qualification discovery resolves exact t/yanxu/<Mount>/<owner>/ suites"
       (def qualification (.get tao3k/kontinuum.init.exports tests qualification))
       (def owners
@@ -71,7 +92,8 @@
           tao3k/kontinuum/dev/proofs/quint/adaptive-prefill-chunking/interface
           tao3k/kontinuum/dev/proofs/quint/kv-tiering-closed-loop-itl/interface
           tao3k/kontinuum/dev/proofs/quint/async-prefetch-envelope-itl/interface
-          tao3k/kontinuum/dev/proofs/quint/cost-gated-prefetch-longctx/interface))
+          tao3k/kontinuum/dev/proofs/quint/cost-gated-prefetch-longctx/interface
+          tao3k/kontinuum/dev/proofs/quint/dram-slab-pool-lifecycle/interface))
       (def selected (.call qualification .select owners))
       (check (= (length (.get selected spec)) (length owners)) => #t)
       ((.get selected admit-current)))))

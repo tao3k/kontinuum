@@ -3,11 +3,11 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Direct zero-overhead Gambit-C <-> C11 Unified Engine ABI FFI bindings
-;;; (ADR-0002 & ADR-0006). Compiled via `gxc -O` into `:kontinuum-substrate/ffi`.
+;;; (ADR-0002 & ADR-0006). Compiled via `gxc -O` into `:tao3k/kontinuum/csrc/ffi`.
 ;;; Strictly backend-agnostic, format-agnostic, and lock-free stateless on BPE.
 
-(import :kontinuum-substrate/ffi-platform)
-(export (import: :kontinuum-substrate/ffi-platform)
+(import :tao3k/kontinuum/csrc/ffi-platform)
+(export (import: :tao3k/kontinuum/csrc/ffi-platform)
         c-kont-backend-kind c-kont-os-thread-bucket
         c-kont-hw-pcore-count c-kont-hw-ecore-count c-kont-hw-total-cores
         c-kont-hw-ram-mb c-kont-hw-cacheline-bytes c-kont-hw-l2-cache-kb
@@ -34,6 +34,10 @@
         c-kont-seq-copy-dram-into-reserved c-kont-seq-restore-from-dram
         c-kont-offload-seq-destroy c-kont-offload-seq-block-count
         c-kont-arena-dram-live-blocks c-kont-arena-offloaded-blocks c-kont-arena-restored-blocks
+        c-kont-arena-set-dram-pool-config c-kont-arena-trim-dram-pool
+        c-kont-arena-dram-pool-alloc-blocks c-kont-arena-dram-pool-free-blocks
+        c-kont-arena-dram-pool-hits c-kont-arena-dram-pool-misses
+        c-kont-verify-dram-pool-reuse-0ulp c-kont-bench-dram-pool-cycles
         ;; Lock-Free SPSC Ring, Bitset & Byte-Level DFA
         c-kont-dfa-create c-kont-dfa-destroy c-kont-dfa-num-states c-kont-dfa-start-state
         c-kont-dfa-cached-masks c-kont-dfa-set-accept c-kont-dfa-set-trans
@@ -170,6 +174,14 @@
   c-kont-arena-dram-live-blocks
   c-kont-arena-offloaded-blocks
   c-kont-arena-restored-blocks
+  c-kont-arena-set-dram-pool-config
+  c-kont-arena-trim-dram-pool
+  c-kont-arena-dram-pool-alloc-blocks
+  c-kont-arena-dram-pool-free-blocks
+  c-kont-arena-dram-pool-hits
+  c-kont-arena-dram-pool-misses
+  c-kont-verify-dram-pool-reuse-0ulp
+  c-kont-bench-dram-pool-cycles
   c-kont-dfa-create
   c-kont-dfa-destroy
   c-kont-dfa-num-states
@@ -466,7 +478,7 @@
   (c-define-type kont_lineage_pool_t "kont_lineage_pool_t")
   (c-define-type kont_lineage_pool_t* (pointer kont_lineage_pool_t))
 
-  (namespace ("kontinuum-substrate/ffi#"
+  (namespace ("tao3k/kontinuum/csrc/ffi#"
               c-kont-backend-kind
               c-kont-os-thread-bucket
               c-kont-hw-pcore-count
@@ -528,6 +540,14 @@
               c-kont-arena-dram-live-blocks
               c-kont-arena-offloaded-blocks
               c-kont-arena-restored-blocks
+              c-kont-arena-set-dram-pool-config
+              c-kont-arena-trim-dram-pool
+              c-kont-arena-dram-pool-alloc-blocks
+              c-kont-arena-dram-pool-free-blocks
+              c-kont-arena-dram-pool-hits
+              c-kont-arena-dram-pool-misses
+              c-kont-verify-dram-pool-reuse-0ulp
+              c-kont-bench-dram-pool-cycles
               c-kont-dfa-create
               c-kont-dfa-destroy
               c-kont-dfa-num-states
@@ -753,6 +773,14 @@
   (define c-kont-arena-dram-live-blocks (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_dram_live_blocks"))
   (define c-kont-arena-offloaded-blocks (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_offloaded_blocks"))
   (define c-kont-arena-restored-blocks (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_restored_blocks"))
+  (define c-kont-arena-set-dram-pool-config (c-lambda (kont_arena_t* int32 unsigned-int32) void "kont_arena_set_dram_pool_config"))
+  (define c-kont-arena-trim-dram-pool (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_trim_dram_pool"))
+  (define c-kont-arena-dram-pool-alloc-blocks (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_dram_pool_alloc_blocks"))
+  (define c-kont-arena-dram-pool-free-blocks (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_dram_pool_free_blocks"))
+  (define c-kont-arena-dram-pool-hits (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_dram_pool_hits"))
+  (define c-kont-arena-dram-pool-misses (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_dram_pool_misses"))
+  (define c-kont-verify-dram-pool-reuse-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_dram_pool_reuse_0ulp"))
+  (define c-kont-bench-dram-pool-cycles (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 int32) unsigned-int64 "kont_bench_dram_pool_cycles"))
 
   (define c-kont-dfa-create (c-lambda (unsigned-int32 int32) kont_dfa_t* "kont_dfa_create"))
   (define c-kont-dfa-destroy (c-lambda (kont_dfa_t*) void "kont_dfa_destroy"))

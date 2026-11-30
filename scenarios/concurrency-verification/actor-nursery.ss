@@ -6,7 +6,7 @@
 ;;; `actor-call-async`, `completion-try-abandon!`, `with-actor-context`,
 ;;; `actor-nursery-cancel!`) stress scenario over C11 COW KV slabs.
 
-(import :kontinuum-substrate/ffi
+(import :tao3k/kontinuum/csrc/ffi
         "../../runtime/concurrency/objects.ss"
         "./types.ss")
 (export run-actor-nursery-cow-storm)

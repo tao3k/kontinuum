@@ -1,7 +1,7 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;; Replay the completed semantic/SMP decision at the existing positive-mask Metal ABI.
-(import :kontinuum-substrate/ffi :std/iter)
+(import :tao3k/kontinuum/csrc/ffi :std/iter)
 
 (def directory (getenv "KONTINUUM_MODEL_DIR"))
 (def tokenizer (c-kont-tok-load (string-append directory "/tokenizer.json")))

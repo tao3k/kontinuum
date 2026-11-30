@@ -14,11 +14,11 @@
 
 (import :std/sync/atomic
         :std/sync/channel
-        :kontinuum-substrate/ffi
-        :kontinuum-serve/http-json
-        :kontinuum-serve/plan-repair
-        :kontinuum-serve/serve-types
-        :kontinuum-serve/kv-tiering)
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/kv-tiering)
 
 (export opt-hash-table?
         spec-phase-ctrl
@@ -513,6 +513,12 @@
       (sweep-global-spines! s now force-all?)
       (when force-all?
         (clear-lineage-pool!))
+      (when (and (or force-all?
+                     (and (fx= (hash-length s.session-seqs) 0)
+                          (fx= (hash-length s.spine-seqs) 0)))
+                 (fx= (c-kont-arena-dram-live-blocks s.arena) 0)
+                 (fx> (c-kont-arena-dram-pool-alloc-blocks s.arena) 0))
+        (c-kont-arena-trim-dram-pool s.arena))
       (c-kont-radix-evict-lru s.radix (if force-all? (+ now 86400000) now) 256)
       (void))))
 

@@ -9,18 +9,18 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
-        :kontinuum-substrate/ffi
-        :kontinuum-serve/http-json
-        :kontinuum-serve/fact-store
-        :kontinuum-serve/graph-kv-serve
-        :kontinuum-serve/serve-types
-        :kontinuum-serve/kv-tiering
-        :kontinuum-serve/spec-pipeline
-        :kontinuum-serve/mode-selector
-        :kontinuum-serve/spec-batch
-        :kontinuum-serve/prefill-coalescer
-        :kontinuum-serve/dfa-tools
-        :kontinuum-serve/online-cut-policy)
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/kv-tiering
+        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/mode-selector
+        :tao3k/kontinuum/server/spec-batch
+        :tao3k/kontinuum/server/prefill-coalescer
+        :tao3k/kontinuum/server/dfa-tools
+        :tao3k/kontinuum/server/online-cut-policy)
 
 (export build-health-payload
         build-models-payload

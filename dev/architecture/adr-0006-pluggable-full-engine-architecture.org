@@ -15,8 +15,10 @@
   organization required before landing P3 fused high-bandwidth kernels and P4
   zero-bubble True-SMP multi-core serving.
 - *Motivation*:
-  Kontinuum P1/P2 achieved strict 0-ULP FP16 parity with SGLang MLX PR #41264
-  (=1.137 s= median / =1.027 s= warm on =Qwen2.5-0.5B-Instruct= 2048-in + 24-out)
+  Kontinuum P1/P2 validated strict 0-ULP Metal FP16/Q4_0 inference across
+  =24 x 151,936= FP32 logits (see the audited =2.281 s= strict / =1.541 s= MPS
+  =2,048 -> 24= matrix in [[file:../evidence/qwen05-sglang-matrix.org][qwen05-sglang-matrix.org]]; not a same-host
+  comparison against upstream SGLang MLX BF16 reports)
   and unified its concurrency layer onto Gerbil SMP native N:M threads
   (=:std/sync/nursery=, lock-free Vyukov =:std/sync/channel=, zero-hop
   =:std/actor/nursery=). However, five hard couplings currently block scaling

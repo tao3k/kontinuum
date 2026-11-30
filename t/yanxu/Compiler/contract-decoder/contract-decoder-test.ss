@@ -4,7 +4,7 @@
 
 (import :std/test
         :clan/poo/object
-        :kontinuum-substrate/ffi
+        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         (only-in :tao3k/kontinuum/compiler/contract-decoder/objects

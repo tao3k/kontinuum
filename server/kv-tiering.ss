@@ -23,12 +23,15 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
+        :std/sync/atom
         :std/sync/channel
-        :kontinuum-substrate/ffi
-        :kontinuum-serve/http-json
-        :kontinuum-serve/serve-types)
+        :std/sync/completion
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/serve-types)
 
 (export reset-kv-tiering-stats!
+        configure-kv-dram-pool!
         start-kv-prefetch-worker!
         kv-tiering-hint-prefetch!
         drive-async-prefetches!
@@ -47,9 +50,10 @@
 (def *kv-restore-ms-total*   0.0)
 
 ;; Phase N2 + O1 (Quint Specs #18--#19 & Lean Thms 61--64): True-SMP Disjoint-Slab Cost-Gated Async Prefetch.
+;; Uses upstream Gerbil v0.19 `:std/sync/channel`, `:std/sync/completion`, and `:std/sync/atom`
+;; (zero manual mutexes for hints, completion waits, or EWMA telemetry).
 (def *kv-pf-chan*            #f)
-(def *kv-pf-hint-mu*         (make-mutex 'kv-pf-hints))
-(def *kv-pf-hints*           '())
+(def *kv-pf-hint-ch*         (make-channel 64))
 (def *kv-pf-started*         (make-atomic-fxbox 0))
 (def *kv-pf-commits*         (make-atomic-fxbox 0))
 (def *kv-pf-zero-stall-hits* (make-atomic-fxbox 0))
@@ -58,10 +62,8 @@
 (def *kv-pf-cost-defers-victim* (make-atomic-fxbox 0))
 (def *kv-pf-cost-defers-heavy*  (make-atomic-fxbox 0))
 (def *kv-pf-cost-bypasses-fast* (make-atomic-fxbox 0))
-(def *kv-pf-bg-copy-ms*      0.0)
-(def *kv-copy-ms-per-blk*    0.03)
-(def *kv-copy-rate-samples*  0)
-(def *kv-pf-bg-mu*           (make-mutex 'kv-pf-bg-ms))
+(def *kv-pf-bg-copy-ms*      (atom 0.0))
+(def *kv-copy-rate-state*    (atom (cons 0.03 0))) ;; (ewma-ms-per-slab . sample-count)
 
 (def (kv-prefetch-gate-mode)
   => :string
@@ -73,10 +75,7 @@
 
 (def (current-copy-ms-per-blk)
   => :flonum
-  (mutex-lock! *kv-pf-bg-mu*)
-  (let ((v *kv-copy-ms-per-blk*))
-    (mutex-unlock! *kv-pf-bg-mu*)
-    v))
+  (:- (car (atom-deref *kv-copy-rate-state*)) :flonum))
 
 ;; Phase O1 (Lean Thm 64 & Quint #19): bounded 70/30 EWMA copy-rate estimator in [0.004, 2.0] ms/slab.
 (def (record-copy-rate-obs! (nblks : :fixnum) (dt-ms : :flonum))
@@ -84,13 +83,28 @@
   (when (and (fx> nblks 0) (fl> dt-ms 0.05) (fl< dt-ms 10000.0))
     (let* ((raw (fl/ dt-ms (fixnum->flonum nblks)))
            (clamped (flmax 0.004 (flmin 2.0 raw))))
-      (mutex-lock! *kv-pf-bg-mu*)
-      (set! *kv-copy-ms-per-blk*
-            (if (fx= *kv-copy-rate-samples* 0)
-              clamped
-              (flmax 0.004 (flmin 2.0 (fl+ (fl* 0.70 *kv-copy-ms-per-blk*) (fl* 0.30 clamped))))))
-      (set! *kv-copy-rate-samples* (fx+ *kv-copy-rate-samples* 1))
-      (mutex-unlock! *kv-pf-bg-mu*)))
+      (atom-swap! *kv-copy-rate-state*
+        (lambda (st)
+          (let ((cur (:- (car st) :flonum))
+                (n   (:- (cdr st) :fixnum)))
+            (cons (if (fx= n 0)
+                    clamped
+                    (flmax 0.004 (flmin 2.0 (fl+ (fl* 0.70 cur) (fl* 0.30 clamped)))))
+                  (fx+ n 1)))))))
+  (void))
+
+(def (kv-dram-pool-enabled?)
+  => :boolean
+  (let ((v (getenv "KONTINUUM_KV_DRAM_POOL" #f)))
+    (and (kv-tiering-enabled?)
+         (not (and v (or (string=? v "0") (string=? v "false") (string=? v "off")))))))
+
+(def (configure-kv-dram-pool! (st : server-state))
+  => :void
+  (using (s st :- server-state)
+    (c-kont-arena-set-dram-pool-config s.arena
+                                       (if (kv-dram-pool-enabled?) 1 0)
+                                       (kv-tiering-dram-cap s)))
   (void))
 
 (def (kv-async-prefetch-enabled?)
@@ -112,21 +126,19 @@
                 (let* ((ps (:- (vector-ref msg 0) pinned-session))
                        (dst-seq (vector-ref msg 1))
                        (off (vector-ref msg 2))
-                       (nblks (c-kont-offload-seq-block-count off))
+                       (comp (:- (vector-ref msg 3) Completion))
                        (t0 (now-s))
                        (rc (c-kont-seq-copy-dram-into-reserved dst-seq off))
-                       (dt (* (- (now-s) t0) 1000.0)))
-                  (mutex-lock! *kv-pf-bg-mu*)
-                  (set! *kv-pf-bg-copy-ms* (+ *kv-pf-bg-copy-ms* dt))
-                  (mutex-unlock! *kv-pf-bg-mu*)
-                  ;; Note: do NOT feed GPU-contended background copy time into `*kv-copy-ms-per-blk*`;
+                       (dt (* (- (now-s) t0) 1000.0))
+                       (next-st (if (fx= rc 1) 2 3)))
+                  (atom-swap! *kv-pf-bg-copy-ms*
+                    (lambda ((cur :- :flonum)) (fl+ cur dt)))
+                  ;; Note: do NOT feed GPU-contended background copy time into `*kv-copy-rate-state*`;
                   ;; doing so on unified-memory GPUs inflates quiescent `T_sync_copy` estimates 3x
                   ;; and creates a positive feedback loop into `by-heavy?` deferrals.
                   (using (p ps :- pinned-session)
-                    (mutex-lock! p.pf-mu)
-                    (atomic-fxbox-set! p.pf-state (if (fx= rc 1) 2 3) (memory-order release))
-                    (condition-variable-broadcast! p.pf-cv)
-                    (mutex-unlock! p.pf-mu))))
+                    (atomic-fxbox-set! p.pf-state next-st (memory-order release))
+                    (completion-post! comp next-st))))
               (loop)))))))
   (void))
 
@@ -139,10 +151,7 @@
   (when (and (kv-async-prefetch-enabled?) *kv-pf-chan*
              (or (and (string? sid) (fx> (string-length sid) 0))
                  (and (integer? spine-hash) (> spine-hash 0))))
-    (mutex-lock! *kv-pf-hint-mu*)
-    (when (fx< (length *kv-pf-hints*) 64)
-      (set! *kv-pf-hints* (cons (vector sid spine-hash producer-key) *kv-pf-hints*)))
-    (mutex-unlock! *kv-pf-hint-mu*)
+    (channel-try-put *kv-pf-hint-ch* (vector sid spine-hash producer-key))
     (atomic-fxbox-fetch-add! *kv-pf-hint-count* 1 (memory-order relaxed))
     (using (s st :- server-state)
       (mutex-lock! s.q-mutex)
@@ -166,11 +175,11 @@
   (atomic-fxbox-set! *kv-pf-cost-bypasses-fast* 0 (memory-order release))
   (set! *kv-offload-ms-total* 0.0)
   (set! *kv-restore-ms-total* 0.0)
-  (mutex-lock! *kv-pf-bg-mu*)
-  (set! *kv-pf-bg-copy-ms* 0.0)
-  (set! *kv-copy-ms-per-blk* 0.03)
-  (set! *kv-copy-rate-samples* 0)
-  (mutex-unlock! *kv-pf-bg-mu*)
+  (atom-reset! *kv-pf-bg-copy-ms* 0.0)
+  (atom-reset! *kv-copy-rate-state* (cons 0.03 0))
+  (let drain ()
+    (when (channel-try-get *kv-pf-hint-ch*)
+      (drain)))
   (void))
 
 (def (kv-tiering-dram-cap (st : server-state))
@@ -186,21 +195,11 @@
   (let ((v (getenv "KONTINUUM_KV_OFFLOAD" #f)))
     (not (and v (or (string=? v "0") (string=? v "false") (string=? v "off"))))))
 
-;; Sort `(kind key ps last-access-ms)` candidate tuples ascending by `last-access-ms` (LRU).
+;; Sort `(kind key ps last-access-ms)` candidate tuples ascending by `last-access-ms` (LRU)
+;; using Gerbil Core O(N log N) `list-sort`.
 (def (sort-lru-candidates (xs : :list))
   => :list
-  (let lp ((rest xs :- :list) (acc '() :- :list))
-    => :list
-    (if (null? rest)
-      acc
-      (let* ((it (car rest))
-             (ts (vector-ref it 3)))
-        (lp (cdr rest)
-            (let ins ((ys acc :- :list))
-              => :list
-              (if (or (null? ys) (<= ts (vector-ref (car ys) 3)))
-                (cons it ys)
-                (cons (car ys) (ins (cdr ys))))))))))
+  (list-sort (lambda (a b) (< (vector-ref a 3) (vector-ref b 3))) xs))
 
 ;; Evict oldest Host DRAM-resident cached entries when `dram_live_blocks + need > cap`.
 (def (evict-dram-for-cap! (st : server-state) (need-blks : :fixnum))
@@ -327,6 +326,7 @@
                            (set! moved (fx+ moved (c-kont-seq-block-count ps.pf-seq)))
                            (c-kont-seq-release-all ps.pf-seq)
                            (set! ps.pf-seq #f)
+                           (set! ps.pf-done #f)
                            (atomic-fxbox-set! ps.pf-state 0 (memory-order release))))
                        tbl))))
               (reclaim-ready! s.session-seqs)
@@ -345,6 +345,7 @@
         (let ((restored ps.pf-seq)
               (need (c-kont-seq-block-count ps.pf-seq)))
           (set! ps.pf-seq #f)
+          (set! ps.pf-done #f)
           (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
           (when ps.offload
             (c-kont-offload-seq-destroy ps.offload)
@@ -365,6 +366,7 @@
         (when ps.pf-seq
           (c-kont-seq-release-all ps.pf-seq)
           (set! ps.pf-seq #f))
+        (set! ps.pf-done #f)
         (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
         #f)
        (else #f)))))
@@ -388,11 +390,12 @@
           (let ((res (c-kont-seq-reserve-for-restore s.arena ps.offload (fxmax max-blks need))))
             (if (not res)
               #f
-              (begin
+              (let ((comp (make-completion)))
                 (set! ps.pf-seq res)
+                (set! ps.pf-done comp)
                 (atomic-fxbox-set! ps.pf-state 1 (memory-order release))
                 (atomic-fxbox-fetch-add! *kv-pf-started* 1 (memory-order relaxed))
-                (channel-put *kv-pf-chan* (vector ps res ps.offload))
+                (channel-put *kv-pf-chan* (vector ps res ps.offload comp))
                 #t))))))))
 
 ;; Drain HTTP arrival prefetch hints & queued requests on the scheduler thread,
@@ -404,17 +407,7 @@
       (let* ((tpb (fxmax 1 s.tokens-per-block))
              (max-blks (fx+ (fxquotient (fx+ s.max-seq-len tpb -1) tpb) 2))
              (now (now-ms))
-             (act-rem (let lp ((xs active :- :list) (acc 0 :- :fixnum))
-                        => :fixnum
-                        (if (null? xs)
-                          acc
-                          (lp (cdr xs) (fx+ acc (active-req-remaining-slabs s (car xs)))))))
-             (hints (begin
-                      (mutex-lock! *kv-pf-hint-mu*)
-                      (let ((h (reverse *kv-pf-hints*)))
-                        (set! *kv-pf-hints* '())
-                        (mutex-unlock! *kv-pf-hint-mu*)
-                        h))))
+             (act-rem (active-list-remaining-slabs s active)))
         (def (maybe-kick! sid sh prod-key)
           (when (and (string? sid) (fx> (string-length sid) 0))
             (let ((ps (hash-get s.session-seqs sid)))
@@ -434,7 +427,11 @@
                   (cond
                    ((fx= pst 0) (schedule-async-prefetch-for-entry! s ps max-blks act-rem))
                    ((fx= pst 3) (commit-ready-prefetch! s ps #f now))))))))
-        (for-each (lambda (h) (maybe-kick! (vector-ref h 0) (vector-ref h 1) (vector-ref h 2))) hints)
+        (let drain ()
+          (let ((h (channel-try-get *kv-pf-hint-ch*)))
+            (when (vector? h)
+              (maybe-kick! (vector-ref h 0) (vector-ref h 1) (vector-ref h 2))
+              (drain))))
         ;; Also look ahead into currently queued/deferred requests!
         (mutex-lock! s.q-mutex)
         (let ((pend s.pending-reqs))
@@ -477,6 +474,7 @@
               (values #t #t dt))
             (begin
               (when ps.pf-seq (c-kont-seq-release-all ps.pf-seq) (set! ps.pf-seq #f))
+              (set! ps.pf-done #f)
               (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
               (values #f #f 0.0)))))
        (ps.offload
@@ -506,15 +504,40 @@
        (else
         (values #f #f 0.0))))))
 
-;; Estimate remaining unallocated HBM slabs needed by a currently active request.
-(def (active-req-remaining-slabs (st : server-state) (req : gen-req))
+;; Estimate remaining unallocated HBM slabs needed by a currently active request,
+;; deduplicating shared C4 single-flight leader spines so followers do not double-count
+;; the leader's full spine slab reservation under tight HBM (Quint #17 / Lean Thm 58).
+(def (active-req-remaining-slabs (st : server-state) (req : gen-req) (spine-credited? : :boolean))
   => :fixnum
   (using ((s st :- server-state)
           (r req :- gen-req))
     (let* ((tpb (fxmax 1 s.tokens-per-block))
            (total-need (fx+ (fxquotient (fx+ r.plen r.max-tokens (fx- tpb 1)) tpb) 1))
-           (have (if r.seq (c-kont-seq-block-count r.seq) 0)))
-      (fxmax 0 (fx- total-need have)))))
+           (have (if r.seq (c-kont-seq-block-count r.seq) 0))
+           (eff-have (if (and spine-credited? (not r.disable-sharing?) (fx> r.spine-tok-len 0))
+                       (fxmax have (fxquotient r.spine-tok-len tpb))
+                       have)))
+      (fxmax 0 (fx- total-need eff-have)))))
+
+(def (active-list-remaining-slabs (st : server-state) (active : :list))
+  => :fixnum
+  (let lp ((xs active :- :list) (seen '() :- :list) (acc 0 :- :fixnum))
+    => :fixnum
+    (if (null? xs)
+      acc
+      (let* ((r (:- (car xs) gen-req))
+             (sh (gen-req-spine-hash r))
+             (pk (gen-req-producer-key r))
+             (shareable? (and (not (gen-req-disable-sharing? r)) (> sh 0) (fx> (gen-req-spine-tok-len r) 0)))
+             (already? (and shareable?
+                            (let slp ((ys seen :- :list))
+                              => :boolean
+                              (cond
+                               ((null? ys) #f)
+                               ((and (= (caar ys) sh) (string=? (cdar ys) pk)) #t)
+                               (else (slp (cdr ys)))))))
+             (next-seen (if (and shareable? (not already?)) (cons (cons sh pk) seen) seen)))
+        (lp (cdr xs) next-seen (fx+ acc (active-req-remaining-slabs st r already?)))))))
 
 ;; Estimate NEW HBM slabs required to admit `req` cleanly (crediting already-HBM-resident
 ;; COW-shared prefixes and active single-flight leader spines).
@@ -563,11 +586,7 @@
            (min-prompt-slabs (fxquotient (fx+ r.plen tpb) tpb)))
       (if (fx> min-prompt-slabs s.arena-blocks)
         'oom
-        (let* ((act-rem (let lp ((xs active :- :list) (acc 0 :- :fixnum))
-                          => :fixnum
-                          (if (null? xs)
-                            acc
-                            (lp (cdr xs) (fx+ acc (active-req-remaining-slabs s (car xs)))))))
+        (let* ((act-rem (active-list-remaining-slabs s active))
                (has-victim?
                 (let vlp ((xs active :- :list))
                   => :boolean
@@ -653,11 +672,19 @@
 (def (kv-tiering-metrics (st : server-state))
   (using (s st :- server-state)
     (let* ((bpb s.bytes-per-block)
-           (dram-live (c-kont-arena-dram-live-blocks s.arena)))
+           (dram-live (c-kont-arena-dram-live-blocks s.arena))
+           (pool-alloc (c-kont-arena-dram-pool-alloc-blocks s.arena))
+           (pool-free (c-kont-arena-dram-pool-free-blocks s.arena)))
       (hash ("enabled" (kv-tiering-enabled?))
             ("dram_max_blocks" (kv-tiering-dram-cap s))
             ("dram_live_slabs" dram-live)
             ("dram_live_bytes" (* dram-live bpb))
+            ("dram_pool_enabled" (kv-dram-pool-enabled?))
+            ("dram_pool_alloc_slabs" pool-alloc)
+            ("dram_pool_free_slabs" pool-free)
+            ("dram_pool_alloc_bytes" (* pool-alloc bpb))
+            ("dram_pool_hits" (c-kont-arena-dram-pool-hits s.arena))
+            ("dram_pool_misses" (c-kont-arena-dram-pool-misses s.arena))
             ("offloaded_blocks_total" (c-kont-arena-offloaded-blocks s.arena))
             ("restored_blocks_total" (c-kont-arena-restored-blocks s.arena))
             ("offload_events" (atomic-fxbox-ref *kv-offload-events* (memory-order acquire)))
@@ -677,9 +704,4 @@
             ("async_prefetch_cost_defers_victim" (atomic-fxbox-ref *kv-pf-cost-defers-victim* (memory-order acquire)))
             ("async_prefetch_cost_defers_heavy" (atomic-fxbox-ref *kv-pf-cost-defers-heavy* (memory-order acquire)))
             ("async_prefetch_cost_bypasses_fast" (atomic-fxbox-ref *kv-pf-cost-bypasses-fast* (memory-order acquire)))
-            ("async_prefetch_bg_copy_ms_total"
-             (begin
-               (mutex-lock! *kv-pf-bg-mu*)
-               (let ((v *kv-pf-bg-copy-ms*))
-                 (mutex-unlock! *kv-pf-bg-mu*)
-                 v)))))))
+            ("async_prefetch_bg_copy_ms_total" (atom-deref *kv-pf-bg-copy-ms*))))))

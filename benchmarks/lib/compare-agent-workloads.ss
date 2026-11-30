@@ -11,8 +11,8 @@
         :std/sync/atomic
         :std/sync/nursery
         :std/actor
-        :kontinuum-substrate/ffi
-        :kontinuum-bench/common)
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/benchmarks/lib/common)
 
 (export bench-linear-fence-and-tool-agent
         bench-nested-multiprompt

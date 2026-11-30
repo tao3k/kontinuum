@@ -16,8 +16,8 @@
 ;;;   - Mid-block partial-slab COW copy telemetry & full-model 0-ULP logits verification
 
 (import :std/control
-        :kontinuum-substrate/ffi
-        :kontinuum-bench/common)
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/benchmarks/lib/common)
 (export main)
 
 (def (env-int name def-val)

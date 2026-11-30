@@ -7,7 +7,7 @@
 ;;; channel RPC with trace marks, and work-stealing COW scoring on top of
 ;;; `Runtime.concurrency`.
 
-(import :kontinuum-substrate/ffi
+(import :tao3k/kontinuum/csrc/ffi
         "../concurrency/objects.ss"
         "types.ss")
 

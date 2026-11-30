@@ -8,7 +8,7 @@
 ;;; & fixed-tile GEMM verifiers, safetensors mmap loader, and Transformer
 ;;; decode micro-engine with Gerbil v0.19 typed FFI boundary contracts.
 
-(import :kontinuum-substrate/ffi)
+(import :tao3k/kontinuum/csrc/ffi)
 
 (export backend-symbol
         hardware-topology

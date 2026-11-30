@@ -10,7 +10,7 @@
 (import "./types.ss"
         "./funcs.ss"
         "../concurrency/objects.ss"
-        :kontinuum-substrate/ffi)
+        :tao3k/kontinuum/csrc/ffi)
 (export continuation-backend-symbol
         reset reset-thunk
         shift shift-proc

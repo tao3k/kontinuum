@@ -67,11 +67,11 @@ build-substrate: prepare-store
       done; \
       {{ darwin_env }} cc -shared ${objs} -lpthread -lm -o "{{ native_lib_path }}"; \
     fi
-    cd "{{ justfile_directory() }}/csrc" && GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
       gxc -O -d "{{ gerbil_path }}/lib" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      ffi-platform.ss ffi.ss
+      csrc/ffi-platform.ss csrc/ffi.ss
 
 # Verify strictly portable POSIX C11 CPU-only substrate (ZERO Metal, ZERO Accelerate) + non-SDK accelerator adapters.
 [group('build')]
@@ -106,20 +106,20 @@ build *args: build-substrate
 [private]
 build-smp-ffi: build-substrate
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    cd "{{ justfile_directory() }}/csrc" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      ffi-platform.ss ffi.ss
+      csrc/ffi-platform.ss csrc/ffi.ss
 
 # Compile the shared True-SMP modular benchmark libraries into `smp_lib_dir`.
 [private]
 build-smp-libs: build-smp-ffi
-    cd "{{ justfile_directory() }}/benchmarks/lib" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      common.ss adaptive-scheduler.ss compare-tree-workloads.ss compare-agent-workloads.ss metal-mvp0-workloads.ss smp-fork-baselines.ss
+      benchmarks/lib/common.ss benchmarks/lib/adaptive-scheduler.ss benchmarks/lib/compare-tree-workloads.ss benchmarks/lib/compare-agent-workloads.ss benchmarks/lib/metal-mvp0-workloads.ss benchmarks/lib/smp-fork-baselines.ss
 
 # Gate G1 (Linux): Build audited NVIDIA CUDA VMM + 0-ULP FP16/Q4_0 backend on Linux+NVCC hosts (H100/B200).
 [group('build')]

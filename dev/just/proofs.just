@@ -84,6 +84,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx_adversarial.qnt
     quint test dev/proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx.qnt
+    quint typecheck dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle.qnt
+    quint typecheck dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle_adversarial.qnt
+    quint test dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -94,6 +98,7 @@ verify-lean:
     lean dev/proofs/lean/KvTieringClosedLoopItl.lean
     lean dev/proofs/lean/AsyncPrefetchEnvelopeItl.lean
     lean dev/proofs/lean/CostGatedPrefetchLongCtx.lean
+    lean dev/proofs/lean/DramSlabPoolLifecycle.lean
     lean dev/proofs/lean/ContinuationTreeContract.lean
     lean dev/proofs/lean/TreeCancelRadixRefinement.lean
     lean dev/proofs/lean/MultiLevelTreeRefinement.lean

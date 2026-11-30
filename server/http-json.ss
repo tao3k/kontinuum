@@ -12,7 +12,7 @@
         :std/log
         :std/encoding/json
         :std/net/http/server
-        :kontinuum-substrate/ffi)
+        :tao3k/kontinuum/csrc/ffi)
 
 (export now-s
         now-ms

@@ -11,7 +11,7 @@
 ;;;      worker-tier counts bounded by BOTH wall-time budget (`KONTINUUM_BUDGET_MS`)
 ;;;      and host RAM ceiling (<= 4% host RAM by default).
 
-(import :kontinuum-bench/common)
+(import :tao3k/kontinuum/benchmarks/lib/common)
 
 (export recommend-worker-tier
         recommend-min-heap-mb

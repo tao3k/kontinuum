@@ -6,7 +6,7 @@
 ;;; (Gerbil v0.19 typed MOP + POO Flow / Yuanxu functional kernel style).
 
 (import "./types.ss"
-        :kontinuum-substrate/ffi)
+        :tao3k/kontinuum/csrc/ffi)
 (export device->code
         effect->code
         task-rows-of

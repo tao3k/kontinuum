@@ -18,7 +18,7 @@
         :std/sync/atomic
         :std/sync/nursery
         :std/actor
-        :kontinuum-substrate/ffi)
+        :tao3k/kontinuum/csrc/ffi)
 (export main)
 
 (def proto:/kont-tool-rpc "/tao3k/kontinuum/tool-rpc/v1")

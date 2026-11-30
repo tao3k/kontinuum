@@ -13,11 +13,11 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
-        :kontinuum-substrate/ffi
-        :kontinuum-serve/http-json
-        :kontinuum-serve/serve-types
-        :kontinuum-serve/spec-pipeline
-        :kontinuum-serve/mode-selector)
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/mode-selector)
 
 (export run-coalesced-spec-wave!
         dispatch-decode-wave!

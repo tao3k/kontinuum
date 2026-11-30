@@ -11,11 +11,11 @@ build-serve: build-smp-ffi
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       runtime/evolution/atomic.ss runtime/temporal-causality/store.ss runtime/evidence/store.ss runtime/evolution/engine.ss kernel/tile-schedule/funcs.ss kernel/tile-schedule/online-solver.ss compiler/contract-decoder/dfa-compiler.ss compiler/contract-decoder/tool-call-compiler.ss
-    cd "{{ justfile_directory() }}/server" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      http-json.ss fact-store.ss plan-repair.ss graph-kv-serve.ss serve-types.ss kv-tiering.ss spec-pipeline.ss mode-selector.ss spec-batch.ss prefill-coalescer.ss dfa-tools.ss causal-dispatch.ss online-cut-policy.ss metrics-routes.ss
+      server/http-json.ss server/fact-store.ss server/plan-repair.ss server/graph-kv-serve.ss server/serve-types.ss server/kv-tiering.ss server/spec-pipeline.ss server/mode-selector.ss server/spec-batch.ss server/prefill-coalescer.ss server/dfa-tools.ss server/causal-dispatch.ss server/online-cut-policy.ss server/metrics-routes.ss
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \

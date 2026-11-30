@@ -9,7 +9,7 @@
 
 (import (only-in :clan/poo/object .def .o .@ .cc)
         :gerbil-ascent/program/api
-        :kontinuum-substrate/ffi
+        :tao3k/kontinuum/csrc/ffi
         "types.ss"
         "funcs.ss")
 

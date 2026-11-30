@@ -7,9 +7,9 @@
 ;;;
 ;;; Workloads [4]-[6] live in `benchmarks/lib/metal-mvp0-workloads.ss`.
 
-(import :kontinuum-substrate/ffi
-        :kontinuum-bench/common
-        :kontinuum-bench/metal-mvp0-workloads)
+(import :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/benchmarks/lib/common
+        :tao3k/kontinuum/benchmarks/lib/metal-mvp0-workloads)
 (export main)
 
 (def (bench-metal-primitives)

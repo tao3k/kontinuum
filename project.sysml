@@ -61,7 +61,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 19 Quint protocol models (with 110 adversarial fault-injection mutants) and 65 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008, ADR-0010, ADR-0011). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 20 Quint protocol models (with 117 adversarial fault-injection mutants) and 68 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008, ADR-0010, ADR-0011). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -82,12 +82,14 @@ package 'Kontinuum' {
             part 'quintKvTieringClosedLoopItl' : 'FormalArtifact';
             part 'quintAsyncPrefetchEnvelopeItl' : 'FormalArtifact';
             part 'quintCostGatedPrefetchLongCtx' : 'FormalArtifact';
+            part 'quintDramSlabPoolLifecycle' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
             part 'leanStreamingDualSlot' : 'FormalArtifact';
             part 'leanAdaptivePrefillChunking' : 'FormalArtifact';
             part 'leanKvTieringClosedLoopItl' : 'FormalArtifact';
             part 'leanAsyncPrefetchEnvelopeItl' : 'FormalArtifact';
             part 'leanCostGatedPrefetchLongCtx' : 'FormalArtifact';
+            part 'leanDramSlabPoolLifecycle' : 'FormalArtifact';
         }
     }
 
@@ -188,6 +190,9 @@ package 'Kontinuum' {
     dependency 'proofs-verify-cost-gated-prefetch-longctx'
         from 'kontinuumEngine'::'verificationPlane'::'quintCostGatedPrefetchLongCtx'
         to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-dram-slab-pool-lifecycle'
+        from 'kontinuumEngine'::'verificationPlane'::'quintDramSlabPoolLifecycle'
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
 
     // Architectural Requirements & Invariants
     requirement def 'KontinuumInvariant';

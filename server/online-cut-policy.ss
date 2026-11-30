@@ -9,10 +9,10 @@
 ;;; Strictly ZERO `:clan/poo`, ZERO `Any` types, and ZERO Metal coupling.
 
 (import :std/sync/atomic
-        :kontinuum-substrate/ffi
-        :kontinuum-serve/plan-repair
-        :kontinuum-serve/serve-types
-        :kontinuum-serve/kv-tiering
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/kernel/tile-schedule/online-solver)
 
 (export init-online-cut-solver!

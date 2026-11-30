@@ -6,7 +6,7 @@
 ;;; hardware topology helpers used across Kontinuum's SMP & Metal benchmarks.
 
 (import :std/sync/atomic
-        :kontinuum-substrate/ffi)
+        :tao3k/kontinuum/csrc/ffi)
 
 (export now-s
         fmt-fixed

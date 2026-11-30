@@ -18,7 +18,7 @@
         :std/sync/atomic
         :std/sync/channel
         :std/sync/nursery
-        :kontinuum-substrate/ffi)
+        :tao3k/kontinuum/csrc/ffi)
 (export main)
 
 (def (now-s) (##current-time-point))

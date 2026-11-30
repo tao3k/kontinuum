@@ -20,7 +20,7 @@
 
 (import "./atomic.ss"
         "../evidence/store.ss"
-        :kontinuum-substrate/ffi)
+        :tao3k/kontinuum/csrc/ffi)
 
 (export (struct-out evolution-epoch-handle)
         (struct-out evolution-engine)

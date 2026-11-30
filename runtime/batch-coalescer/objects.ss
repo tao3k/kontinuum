@@ -5,7 +5,7 @@
 ;;; Continuous Batching Micro-Batch Coalescer, RadixTree + Continuum TTL
 ;;; Prefix Cache, Autellix PLAS Fast-Path Scheduler, and 152k-Vocab Bitset Masking.
 
-(import :kontinuum-substrate/ffi
+(import :tao3k/kontinuum/csrc/ffi
         "types.ss")
 
 (export (struct-out coalesced-batch-report)

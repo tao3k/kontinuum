@@ -4,7 +4,7 @@
 
 ;;; Yuanxu qualification test for `Runtime.evolution`.
 (import :std/test
-        :kontinuum-substrate/ffi
+        :tao3k/kontinuum/csrc/ffi
         "../../../../runtime/evolution/engine.ss")
 (export evolution-test)
 
