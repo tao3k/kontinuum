@@ -197,15 +197,21 @@
             (lp2 (fx- j 1))
             (substring s i j)))))))
 
-(def (%extract-json-payload-string (text : :string))
-  (let* ((open-tag "<tool_call>")
-         (close-tag "</tool_call>")
-         (p0 (%find-substr text open-tag 0)))
-    (if p0
-      (let* ((start (fx+ p0 (string-length open-tag)))
-             (p1 (%find-substr text close-tag start)))
-        (%trim-ws (if p1 (substring text start p1) (substring text start (string-length text)))))
-      (%trim-ws text))))
+(def (%extract-all-tagged-payloads (text : :string))
+  (let ((open-tag "<tool_call>")
+        (close-tag "</tool_call>")
+        (olen 11)
+        (clen 12)
+        (n (string-length text)))
+    (let lp ((pos 0 :- :fixnum) (acc '()))
+      (let ((p0 (%find-substr text open-tag pos)))
+        (if (not p0)
+          (reverse acc)
+          (let* ((start (fx+ p0 olen))
+                 (p1 (%find-substr text close-tag start))
+                 (chunk (%trim-ws (if p1 (substring text start p1) (substring text start n)))))
+            (lp (if p1 (fx+ p1 clen) n)
+                (if (fx> (string-length chunk) 0) (cons chunk acc) acc))))))))
 
 (def (%extract-one-call (ts : tool-call-spec) (req-id : :string) (idx : :fixnum) obj)
   (using (spec ts :- tool-call-spec)
@@ -227,32 +233,45 @@
                   ("function" (hash ("name" fname)
                                     ("arguments" args-str))))))))))
 
+(def (%parse-json-calls (ts : tool-call-spec) (req-id : :string) (base-idx : :fixnum) (candidate : :string))
+  (if (or (fx= (string-length candidate) 0)
+          (not (or (char=? (string-ref candidate 0) #\{)
+                   (char=? (string-ref candidate 0) #\[))))
+    #f
+    (with-catch
+      (lambda (_e) #f)
+      (lambda ()
+        (let ((parsed (string->json candidate %tc-json-read-opts)))
+          (cond
+           ((hash-table? parsed)
+            (let ((one (%extract-one-call ts req-id base-idx parsed)))
+              (and one (list one))))
+           ((list? parsed)
+            (let lp ((xs parsed) (i base-idx) (acc '()))
+              (if (null? xs)
+                (let ((res (reverse acc)))
+                  (and (pair? res) res))
+                (let ((one (%extract-one-call ts req-id i (car xs))))
+                  (if one
+                    (lp (cdr xs) (fx+ i 1) (cons one acc))
+                    #f)))))
+           (else #f)))))))
+
 (def (extract-openai-tool-calls (spec : tool-call-spec) (req-id : :string) (text : :string))
   ;; Returns a non-empty list of OpenAI `tool_calls` hash-tables if `text` contains
-  ;; one or more valid declared function calls (object or parallel array), or `#f`.
+  ;; one or more valid declared function calls (multiple `<tool_call>` blocks,
+  ;; raw JSON object, or parallel JSON array), or `#f`.
   (using (ts spec :- tool-call-spec)
     (if (eq? ts.mode 'none)
       #f
-      (let ((candidate (%extract-json-payload-string text)))
-        (if (or (fx= (string-length candidate) 0)
-                (not (or (char=? (string-ref candidate 0) #\{)
-                         (char=? (string-ref candidate 0) #\[))))
-          #f
-          (with-catch
-            (lambda (_e) #f)
-            (lambda ()
-              (let ((parsed (string->json candidate %tc-json-read-opts)))
-                (cond
-                 ((hash-table? parsed)
-                  (let ((one (%extract-one-call ts req-id 0 parsed)))
-                    (and one (list one))))
-                 ((list? parsed)
-                  (let lp ((xs parsed) (i 0) (acc '()))
-                    (if (null? xs)
-                      (let ((res (reverse acc)))
-                        (and (pair? res) res))
-                      (let ((one (%extract-one-call ts req-id i (car xs))))
-                        (if one
-                          (lp (cdr xs) (fx+ i 1) (cons one acc))
-                          #f)))))
-                 (else #f))))))))))
+      (let ((tagged (%extract-all-tagged-payloads text)))
+        (if (pair? tagged)
+          (let lp ((chunks tagged) (idx 0) (acc '()))
+            (if (null? chunks)
+              (let ((res (reverse acc)))
+                (and (pair? res) res))
+              (let ((calls (%parse-json-calls ts req-id idx (car chunks))))
+                (if calls
+                  (lp (cdr chunks) (fx+ idx (length calls)) (append (reverse calls) acc))
+                  #f))))
+          (%parse-json-calls ts req-id 0 (%trim-ws text)))))))

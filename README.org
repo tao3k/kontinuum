@@ -5,16 +5,17 @@
 #+TITLE: Kontinuum
 #+OPTIONS: toc:2
 
-Kontinuum is a continuation-native LLM inference engine for branching and
-recoverable execution, with POO typing, Ascent scheduling, COW KV sharing,
-and deterministic Metal inference.
+Kontinuum is a backend-agnostic, continuation-native LLM inference engine for
+branching and recoverable execution, with POO typing, Ascent scheduling, COW
+KV sharing, and deterministic 0-ULP multi-backend execution.
 
 * Overview
 
-Kontinuum is implemented in true-SMP Gambit/Gerbil Scheme backed by a modular
-C11, Apple Accelerate, and Metal GPU native substrate (zero Python control
-plane, zero Rust sidecar). All local modules are mounted declaratively through
-[[file:init.ss][init.ss]] (=yuanxu!=).
+Kontinuum is implemented in true-SMP Gambit/Gerbil Scheme backed by a modular,
+backend-agnostic C11 native substrate with pluggable hardware backends across
+POSIX hosts (=cpu=, =metal=, =cuda=, =rocm=, =vulkan=, =ascend=; zero Python
+control plane, zero Rust sidecar; see [[file:dev/architecture/hardware-backends.org][Multi-OS & Multi-Accelerator Hardware Backend Architecture]]).
+All local modules are mounted declaratively through [[file:init.ss][init.ss]] (=yuanxu!=).
 
 Instead of treating branching search, semantic validation retry, and tool-call
 suspension as stateless HTTP resubmission loops around a black-box engine,
@@ -32,37 +33,37 @@ testable architectural thesis:
   execution state and restoring a checkpoint's KV handle table is *O(1) in
   logical state*, while GPU synchronization, slab release, callback/dynamic-wind
   cleanup, and post-rollback suffix recomputation are accounted for separately.
-- *Copy-on-Write KV Sharing & Memory Ownership*: Off-heap page-aligned C11
-  atomic-refcounted KV/MLA/SSM slab arena ([[file:csrc/core/arena.c][csrc/core/arena.c]]) shared
-  directly with Apple Silicon Metal via =MTLResourceStorageModeShared=
-  (=newBufferWithBytesNoCopy=). Forking a sequence shares existing prefix blocks
+- *Copy-on-Write KV Sharing & Two-Tier Memory Ownership*: Off-heap page-aligned
+  C11 atomic-refcounted KV/MLA/SSM slab arena ([[file:csrc/core/arena.c][csrc/core/arena.c]]) shared
+  across pluggable compute backends (direct host pointers on CPU SIMD, zero-copy
+  unified memory on Apple Metal via =MTLResourceStorageModeShared=, and VMM
+  handles on CUDA) with live two-tier HBM<->DRAM cold-KV offload/restore and
+  cost-gated async prefetch. Forking a sequence shares existing prefix blocks
   by atomic refcount increment (zero physical KV bytes copied at fork time);
   subsequent writes allocate fresh private blocks at block boundaries (and
   isolate shared partial blocks on mid-block writes).
 - *Deterministic Multi-Backend Inference (0-ULP Scope, Zero-Copy GGUF & Multi-Quant)*:
-  Pluggable C11 compute backends (=cpu=, =metal=, =cuda= via [[file:csrc/include/kont_backend.h][kont_backend.h]]),
+  Pluggable C11 compute backends (=cpu=, =metal=, =cuda=, =rocm=, =vulkan=,
+  =ascend= via [[file:csrc/include/kont_backend.h][kont_backend.h]] and
+  [[file:dev/architecture/hardware-backends.org][hardware-backends.org]]),
+  portable multi-arch CPU SIMD =Q4_0= microkernels with pthread row parallelism
+  ([[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]]),
   zero-copy POSIX =mmap= =GGUF v2/v3= & =safetensors= format plugins
   ([[file:csrc/formats/gguf.c][gguf.c]], [[file:csrc/formats/safetensors.c][safetensors.c]]),
   lock-free stateless BPE tokenizers (HuggingFace =tokenizer.json= + embedded
   GGUF vocab in [[file:csrc/tokenizers/gguf_vocab.c][gguf_vocab.c]]), and deterministic
   6-tuple kernel registry ([[file:csrc/core/registry.c][csrc/core/registry.c]])
-  dispatching custom 5-tile cross-kernel =FP16= and =Q4_0= =simdgroup_matrix=
-  GEMM (=8x32=, =8x64=, =16x64=, =32x64=, =64x64= in
-  [[file:csrc/backends/metal/shaders_f16_gemm.h][shaders_f16_gemm.h]] and
-  [[file:csrc/backends/metal/shaders_gemm.h][shaders_gemm.h]]),
-  extended 0-ULP multi-quant CPU & Metal kernels for =BF16=, =FP8_E4M3=,
-  =Q8_0=, =Q4_K_M=, and =Q6_K= plus Qwen3 per-head QK-RMSNorm
-  ([[file:csrc/backends/metal/shaders_quant_ext.h][shaders_quant_ext.h]],
-  [[file:csrc/backends/metal/metal_quant_dispatch.m][metal_quant_dispatch.m]]),
-  189 GB/s 32-lane =vec4= LM-Head, Fused 0-ULP Residual+RMSNorm, and 2-Barrier
-  In-Register Split-8 COW-Coalesced FlashGQA over FP16 KV slabs with full FP32
-  accumulation ([[file:csrc/backends/metal/shaders_flash_gqa.h][shaders_flash_gqa.h]]). Under the default
+  dispatching 0-ULP =FP16=, =Q4_0=, =BF16=, =FP8_E4M3=, =Q8_0=, =Q4_K_M=, and
+  =Q6_K= kernels plus Qwen3 per-head QK-RMSNorm across CPU and accelerator
+  backends (with custom 5-tile =simdgroup_matrix= GEMM, 189 GB/s =vec4= LM-Head,
+  Fused Residual+RMSNorm, and 2-Barrier In-Register Split-8 COW-Coalesced
+  FlashGQA verified on our Apple M2 Pro primary GPU host). Under the default
   =deterministic_gemm = 1= (active across all 8 implemented dtypes), 151,936-vocab
   logits match bit-for-bit (=memcmp == 0=) across =B=1..2048=, arbitrary batch-row
   permutations, chunked causal prefill, 64-row single-wave padding, shared vs.
   diverged COW slabs, and mid-block COW fork/rollback across all 24/36 Transformer
-  layers on Apple M2 Pro. The optional =FP16= MPS fast path (=deterministic_gemm = 0=)
-  trades 0-ULP invariance for non-deterministic cuBLAS/MPS-style GEMM throughput.
+  layers. Opt-in fast paths (=deterministic_gemm = 0=) trade 0-ULP invariance
+  for vendor BLAS throughput.
 - *Dual-Layer Gerbil v0.19 Typed MOP + POO Architecture ([[file:dev/architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]])*:
   Gerbil v0.19 compiler-integrated =defstruct ... final: #t=, =using= dotted
   slot access, =:~ (list-of? ...)= predicate contracts, and statically verified
@@ -89,16 +90,17 @@ testable architectural thesis:
   dependency invalidation drives Tier-1 selective COW prefix rollback
   (=kont_seq_fork_prefix=), and Cross-Session Global Content-Addressed Spine
   COW Sharing shares prefix slabs across concurrent Sub-Agent sessions.
-- *Native Gerbil v0.19 HTTP/1.1 + SSE + Verified Tool-Plan & Graph-KV Gateway*:
-  Single compiled binary ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]) built directly on Gerbil
-  v0.19 =:std/net/http/server= + =:std/encoding/json= exposing =/health=
-  (including =arch= & =has_qk_norm=), =/v1/models=, =/metrics= (including
-  =global_spine_hits= & =active_shared_spines=), =DELETE /v1/sessions=,
-  =/v1/completions=, =/v1/chat/completions=, =POST /v1/plan/generate= (in-engine
-  SRFI-226 clause checkpointing + contextual 151,936-vocab BPE GPU bitset repair
-  + structured =plan_verification= receipts + prefix-extending Radix-TTL reuse),
-  and =POST /v1/graph/execute= + =GET /v1/graph/stats= (native C4 Graph-KV +
-  cross-session Global Spine COW sharing), with automatic GGUF embedded
+- *Sealed 5-Route OpenAI HTTP/1.1 + SSE Inference Server*:
+  Single backend-agnostic compiled binary ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] +
+  [[file:server/][server/]]) built directly on Gerbil v0.19 =:std/net/http/server= +
+  =:std/encoding/json= exposing strictly 5 standard routes: =/health=,
+  =/v1/models=, =/metrics=, =/v1/chat/completions=, and =/v1/completions=.
+  Structured Byte-DFA constrained decoding (=json_schema=, =json_object=,
+  =json_lines=, =regex=), OpenAI =tools= / =tool_choice= / =parallel_tool_calls=
+  with zero-leak SSE =delta.tool_calls=, in-engine SRFI-226 clause rollback
+  with 151,936-vocab bitset repair and online cut-policy selection, C4 Graph-KV
+  prefix sharing, and causal Tier-0 bypass/taint governance all compose cleanly
+  inside the two OpenAI completion endpoints with automatic GGUF embedded
   tokenizer detection.
 - *Model-Checked Execution Invariants & Mathematical Models ([[file:dev/architecture/adr-0008-mathematical-model-and-formal-guarantees.org][ADR-0008]], [[file:dev/architecture/adr-0010-tiered-kv-and-closed-loop-scheduling.org][ADR-0010]], [[file:dev/architecture/adr-0011-cost-gated-prefetch-and-long-context.org][ADR-0011]])*:
   19 Quint protocol models (110 adversarial negative-control mutants) and 65
@@ -125,13 +127,19 @@ testable architectural thesis:
   DRAM->HBM prefetch overlap, P3/P3b/P3c fused 0-ULP kernels, P4 true-SMP FIFO
   channel ordering, and 2x2 factorial Amdahl composition before code changes land.
 
-** Backend & Platform Status
+** Backend & Platform Status ([[file:dev/architecture/hardware-backends.org][ADR-0009 Multi-OS & 6-Backend Taxonomy]])
+
+Kontinuum's core inference runtime, COW KV arena, Byte-DFA decoder, and sealed
+5-route HTTP/SSE server are *backend-agnostic* across POSIX hosts. Apple
+Silicon is currently our primary live GPU verification workstation, not a
+single-vendor target:
 
 | Backend / Capability | Current Verification Status | Primary Evidence |
 |----------------------+-----------------------------+------------------|
-| *Apple Silicon Metal (M2 Pro, 32 GB)* | *Live verified* with real HuggingFace =Qwen2.5-0.5B-Instruct= (FP16 & =Q4_0=) and =Qwen2.5-3B-Instruct= (=Q4_0=); live =mlx-lm= comparison | [[file:dev/evidence/mvp1-real-qwen25-metal-report.org][MVP-1 Report]], [[file:dev/evidence/mvp2-q4-3b-million-smp-gateway-report.org][MVP-2 Report]] |
-| *Apple Accelerate AMX + C11 CPU Backend* | *Live verified* (pluggable =KONT_BACKEND_CPU=, lock-free stateless BPE tokenizer, SPSC ring, COW slab arena, safetensors mmap, coalesced CPU GEMM) | [[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]], [[file:dev/evidence/coalesced-batching-plas-report.org][Coalesced Batch Report]] |
-| *NVIDIA CUDA Driver VMM + 0-ULP* | *Implemented & host-syntax checked only* ([[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]], =just build-cuda sm_90=); *not yet executed or benchmarked on NVIDIA GPU hardware* | [[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] |
+| *Portable Multi-Arch CPU SIMD (NEON / AVX2 / AMX + C11)* | *Live verified* (pluggable =KONT_BACKEND_CPU=, portable 0-ULP =Q4_0= SIMD microkernel + pthread row pool + Lean 4 0-ULP proof, lock-free BPE, SPSC ring, COW slab arena, safetensors/GGUF mmap) | [[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]], [[file:dev/evidence/coalesced-batching-plas-report.org][Coalesced Batch Report]] |
+| *Apple Silicon Metal (M2 Pro, 32 GB — primary GPU host)* | *Live verified* with real HuggingFace =Qwen2.5-0.5B-Instruct= (FP16 & =Q4_0=) and =Qwen2.5-3B-Instruct= (=Q4_0=); live =mlx-lm= comparison | [[file:dev/evidence/mvp1-real-qwen25-metal-report.org][MVP-1 Report]], [[file:dev/evidence/mvp2-q4-3b-million-smp-gateway-report.org][MVP-2 Report]] |
+| *NVIDIA CUDA Driver VMM + 0-ULP* | *Implemented & host-syntax checked* ([[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]], =just build-cuda sm_90=); awaiting NVIDIA GPU silicon benchmark run | [[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] |
+| *AMD ROCm / Vulkan / Huawei Ascend NPU (CANN)* | *ADR-0009 backend adapters registered & ABI-checked* (=csrc/backends/{rocm,vulkan,ascend}/=); awaiting target Linux accelerator silicon | [[file:dev/architecture/hardware-backends.org][hardware-backends.org]] |
 | *True-SMP Gambit/Gerbil Runtime* | *Live verified* on 1/4/8/12 cores with hardware-adaptive task sizing; upstream multi-core scaling bottlenecks documented and modeled | [[file:dev/evidence/mvp2-q4-3b-million-smp-gateway-report.org][MVP-2 & SMP Report]] |
 
 * Architecture Claims, Evidence & Boundaries
@@ -197,9 +205,11 @@ local HuggingFace weights (=Qwen/Qwen2.5-0.5B-Instruct= and
   +-------------------------------------------------------------------+
   |  Direct Gambit-C FFI (csrc/ffi.ss, 6.15 ns SPSC ring)               |
   +-------------------------------------------------------------------+
-  |  Modular C11 Substrate (COW Slabs, Topology, BPE, safetensors Q4) |
-  |   + Apple Metal 4 GPU (FP16 / Q4_0 0-ULP, 152k GPU Bitset)        |
-  |   + NVIDIA CUDA Driver VMM (syntax-checked, unbenchmarked)        |
+  |  Modular C11 Substrate (COW Slabs, Topology, BPE, GGUF/safetensors)|
+  |   + Portable Multi-Arch CPU SIMD (NEON/AVX2/AMX, 0-ULP Q4_0)       |
+  |   + Apple Metal GPU (live verified 0-ULP FP16/Q4_0/multi-quant)    |
+  |   + NVIDIA CUDA VMM (implemented, awaiting GPU silicon)            |
+  |   + AMD ROCm / Vulkan / Huawei Ascend NPU (ADR-0009 adapters)      |
   +-------------------------------------------------------------------+
 #+end_src
 
@@ -263,6 +273,7 @@ just build-cuda sm_90
 * Architecture Records, Evidence Reports & Protocol Models
 
 - [[file:project.sysml][SysML v2 System Architecture Model (project.sysml)]]
+- [[file:dev/architecture/hardware-backends.org][ADR 0009 — Multi-OS & 6-Accelerator Hardware Backend Taxonomy (CPU SIMD, Metal, CUDA, ROCm, Vulkan, Ascend NPU)]]
 - [[file:dev/architecture/adr-0011-cost-gated-prefetch-and-long-context.org][ADR 0011 — Cost-Gated Async DRAM<->HBM Prefetch, Streaming-Victim ITL Protection & 12K Long-Context Multi-Tenant Scheduling (Phase O)]]
 - [[file:dev/architecture/adr-0010-tiered-kv-and-closed-loop-scheduling.org][ADR 0010 — Two-Tier HBM<->DRAM Cold-KV Offload, Closed-Loop ITL Self-Healing & True-SMP Disjoint-Slab Async Prefetch (Phases M--N)]]
 - [[file:dev/evidence/m2-3b-competitive-evaluation.org][Evidence Report — M2 Pro Competitive Evaluation (Experiments 1--6: Branching Ceiling, 4-Arm Rollback, HTTP/SSE Stress, Verified Tool-Plan E2E, P0 Transactional Adversarial & P1/P2 SGLang Parity)]]

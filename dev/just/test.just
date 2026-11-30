@@ -11,10 +11,10 @@ test-layout: build
 test: test-layout
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 't/yanxu/...'
 
-# Run the pure-Scheme sealed 5-route OpenAI + isolated Apple Metal 0-ULP live E2E suite.
+# Run the pure-Scheme sealed 5-route OpenAI + governance/tight-arena stress Metal 0-ULP live E2E suites.
 [group('test')]
 test-e2e: build-serve
-    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/http/sealed-openai-e2e-test.ss
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/http/sealed-openai-e2e-test.ss t/integration/http/sealed-governance-stress-e2e-test.ss
 
 # Execute the RFC 0001 Phase-0 verification scenario through the Yuanxu Scenarios mount.
 [group('verification')]

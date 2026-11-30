@@ -126,7 +126,8 @@
                          (tc-rf (and tool-spec (tool-call-spec-dfa-rf-spec tool-spec)))
                          (jl-rf (and contract (plan-contract-strict-json-lines? contract)
                                      (make-json-lines-rf-spec)))
-                         (rf (or rf0 tc-rf jl-rf)))
+                         ;; Forced/required `tool_choice` Byte-DFA takes precedence over `response_format`.
+                         (rf (or tc-rf rf0 jl-rf)))
                     (if rf
                       (let-values (((cdfa owned?) (%get-or-compile-dfa! rf)))
                         (cons 'ok (vector rf cdfa owned?)))
