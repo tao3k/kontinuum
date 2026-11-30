@@ -342,7 +342,62 @@
                     (displayln "[SCHEME TRANSACTIONAL SSE BUDGET REPAIR] repairs="
                                (%hget pv-sb "repairs_executed")
                                " discarded_toks=" (%hget pv-sb "sse_discarded_tokens")
-                               " repaired_price=" pr " zero_sse_leak=#t"))))
+                               " repaired_price=" pr " zero_sse_leak=#t")))
+              ;; 2i. ADR-0013 Stage 1D Causal <-> Sampler/Logprobs Seam Closure:
+              ;;     Stochastic + calibrated `logprobs` request sharing already-sealed `query_digest=9201`
+              ;;     + `schema-a` MUST NOT hit or pollute Tier-0 greedy bypass, MUST emit calibrated
+              ;;     `choices[0].logprobs.content`, and MUST still fail closed (`tier-decline`) on taint!
+              (let-values (((sc-lp r-clp)
+                            (%http-json port "POST" "/v1/chat/completions"
+                              (hash ("messages" (list (hash ("role" "user") ("content" "Return JSON with ok true."))))
+                                    ("max_tokens" 32)
+                                    ("temperature" 0.7)
+                                    ("seed" 42)
+                                    ("logprobs" #t)
+                                    ("top_logprobs" 2)
+                                    ("response_format" schema-a)
+                                    ("causal_context" (cc-base 9201)))))
+                           ((sc-td r-ctd)
+                            (%http-json port "POST" "/v1/chat/completions"
+                              (hash ("messages" (list (hash ("role" "user") ("content" "Return JSON with ok true."))))
+                                    ("max_tokens" 32)
+                                    ("temperature" 0.7)
+                                    ("seed" 42)
+                                    ("logprobs" #t)
+                                    ("top_logprobs" 2)
+                                    ("response_format" schema-a)
+                                    ("causal_context"
+                                     (hash ("query_digest" 9201)
+                                           ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 5)))
+                                           ("dep_keys" '("AX5-FACT"))
+                                           ("policy_authorized" #t)
+                                           ("taint_clean" #f))))))
+                           ((sc-gr r-cgr)
+                            (%http-json port "POST" "/v1/chat/completions"
+                              (hash ("messages" (list (hash ("role" "user") ("content" "Return JSON with ok true."))))
+                                    ("max_tokens" 32)
+                                    ("response_format" schema-a)
+                                    ("causal_context" (cc-base 9201))))))
+                (check sc-lp => 200)
+                (check sc-td => 200)
+                (check sc-gr => 200)
+                (check (%hpath r-clp "kontinuum" "causal_bypass" "selected_tier") => "tier-full-cold")
+                (check (%hpath r-clp "kontinuum" "causal_bypass" "gpu_executed") => #t)
+                (check (%hpath r-clp "kontinuum" "causal_bypass" "auto_sealed") => #f)
+                (check (%hpath r-clp "kontinuum" "causal_bypass" "seal_blocked_reason")
+                       => "non-deterministic-or-logprobs-sampling")
+                (check (%hpath r-clp "kontinuum" "structured_output" "dfa_accepted") => #t)
+                (let ((clp-content (%hpath (car (%hget r-clp "choices")) "logprobs" "content")))
+                  (check (list? clp-content) => #t)
+                  (check (> (length clp-content) 0) => #t)
+                  (check (<= (%hget (car clp-content) "logprob") 0.0) => #t)
+                  (check (length (%hget (car clp-content) "top_logprobs")) => 2))
+                (check (%hpath r-ctd "kontinuum" "causal_bypass" "selected_tier") => "tier-decline")
+                (check (%hpath r-ctd "kontinuum" "causal_bypass" "gpu_executed") => #f)
+                (check (%hget (car (%hget r-ctd "choices")) "finish_reason") => "declined")
+                ;; Greedy Tier-0 cache entry remained unpolluted!
+                (check (%hpath r-cgr "kontinuum" "causal_bypass" "selected_tier") => "tier-bypass")
+                (displayln "[SCHEME ADR-0013 CAUSAL<->SAMPLER+LOGPROBS SEAM] bypass_isolated=#t logprobs_emitted=#t taint_decline=#t greedy_cache_intact=#t")))
 
             ;; 1f. Phase 1 Deterministic Multi-Mode Sampling & Calibrated Logprobs (Metal):
             ;;     (1) HTTP 400 validation, (2) same-seed reproducibility + cross-seed divergence,

@@ -13,6 +13,7 @@
 (import :std/sync/atomic
         :std/net/http/server
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -61,11 +62,17 @@
     (let* ((gpu-info #f)
            (gpu-plen 0)
            (dfa-handed-off? #f)
+           (host-samp? (sampling-params-needs-host-sampler? sampling))
            (live-pd-obj (json-get ep "producer_digest"))
            (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
                 (hash-put! causal-ctx "producer_digest" live-pd-obj)))
-           ;; Axis-5 server-authoritative structured contract isolation
-           (_ (hash-put! causal-ctx "contract_digest" contract-dig))
+           ;; Axis-5 server-authoritative structured contract isolation + ADR-0013 Stage 1D
+           ;; stochastic/logprobs isolation: taint/auth `tier-decline` applies uniformly, while
+           ;; host-sampled or logprobs requests never hit or pollute the deterministic Tier-0 cache.
+           (eff-contract-dig (if host-samp?
+                               (string-append contract-dig "|host-sampler:" req-id)
+                               contract-dig))
+           (_ (hash-put! causal-ctx "contract_digest" eff-contract-dig))
            (pd-matches-live?
             (producer-digest-equal?
               (hash->producer-digest (json-get causal-ctx "producer_digest"))
@@ -95,7 +102,8 @@
                              (contract-ok? (or (not rcpt) (eq? (cdr (assq 'accepted rcpt)) #t)))
                              (dfa-ac-p (assq 'dfa-accepted? info))
                              (dfa-ok? (or (not cdfa) (and dfa-ac-p (eq? (cdr dfa-ac-p) #t))))
-                             (seal-ok? (and pd-matches-live?
+                             (seal-ok? (and (not host-samp?)
+                                            pd-matches-live?
                                             (not contaminated?)
                                             contract-ok?
                                             dfa-ok?
@@ -108,6 +116,10 @@
            (text (or (json-get cb "text") ""))
            (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
            (tier (or (json-get cb "selected_tier") "tier-full-cold"))
+           (_ (when (and host-samp?
+                         (not (string=? tier "tier-decline"))
+                         (eq? (json-get cb "auto_sealed") #f))
+                (hash-put! cb "seal_blocked_reason" "non-deterministic-or-logprobs-sampling")))
            (_ (when (string=? tier "tier-bypass")
                 (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))))
            (reason (cond ((string=? tier "tier-bypass") 'causal_bypass)
@@ -125,7 +137,10 @@
                             (attach-dfa-meta-from-bypass! bm rf-spec cdfa)
                             bm))))
            (tcalls (and is-chat? tool-spec
-                        (extract-openai-tool-calls tool-spec req-id text))))
+                        (extract-openai-tool-calls tool-spec req-id text)))
+           (lp-p (and gpu-info (assq 'logprob-entries gpu-info)))
+           (lp-obj (and lp-p (pair? (cdr lp-p))
+                        (build-openai-logprobs-obj is-chat? (cdr lp-p)))))
       (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
       (hash-put! kont-meta "epoch_id" (json-get ep "epoch_id"))
       (hash-put! kont-meta "producer_digest" (json-get ep "producer_digest"))
@@ -149,4 +164,4 @@
                     (write-sse-chunk! writer req-id text s.model-name))
                   (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj)))
               (write-sse-done! writer))))
-        (write-completion-response! resp is-chat? req-id s.model-name reason text gpu-plen n-gen kont-meta tcalls)))))
+        (write-completion-response! resp is-chat? req-id s.model-name reason text gpu-plen n-gen kont-meta tcalls lp-obj)))))

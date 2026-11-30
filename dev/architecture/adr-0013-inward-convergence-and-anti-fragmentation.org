@@ -1,0 +1,75 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0013 — Inward Convergence: Phased Anti-Fragmentation & Unified Execution Program
+#+OPTIONS: toc:2
+
+* Status
+
+Accepted (Master Program); *Stage 1* implemented and verified on PR #2
+(=feat/inward-convergence-v2=).
+
+* Context: Eliminating Fragmentation After Rapid Capability Expansion
+
+Across Phases A--Q (and PR #2 Phases 1--2), Kontinuum accumulated a complete
+production stack: portable C11 substrate across 8 weight dtypes, Apple Metal
+and NEON/AVX2 SIMD backends, Byte-DFA + OpenAI tools + stop sequences,
+deterministic multi-mode sampling + calibrated logprobs, C4 Graph-KV +
+Single-Flight prefill, Lineage-Shared speculative decoding, SRFI-226 clause
+rollback, COW-deduplicated Two-Tier HBM<->DRAM tiering, 21 Quint specs, and
+71 Lean 4 theorems.
+
+A full-repository structural audit after commit =8cb7320= identified five
+concrete fragmentation risks that must be systematically resolved across
+coherent stages rather than piecemeal micro-patches:
+
+1. *C11 Production vs. Verification Coupling*: ~1,740 lines of embedded
+   =kont_verify_*= and =kont_bench_*= test harnesses sat inline inside
+   production files (=spec_batch.c= 963L [73% test code], =arena_dram.c= 953L
+   [36% test code]), pushing 6 files to =934--991= lines.
+2. *Monolithic FFI & Server Entrypoints*: =csrc/ffi.ss= reached =983= lines
+   while unrelated Phase Q DRAM bindings were temporarily placed in
+   =csrc/ffi-platform.ss=; =bin/kontinuum-serve.ss= reached =954= lines by
+   interleaving CLI bootstrap, 5-route HTTP handling, SRFI-226 rollback, and
+   the core GPU continuous-batching scheduler loop.
+3. *Cross-Feature Execution Seams (Siloed Fast Paths)*:
+   - =server/causal-dispatch.ss= dropped =logprobs= on =causal_context=
+     responses and lacked a sampling-aware bypass guard (allowing stochastic
+     =temperature > 0= / =logprobs= requests to interact with the deterministic
+     greedy Tier-0 bypass store).
+   - =server/spec-batch.ss= silently disabled all speculative decoding whenever
+     a request supplied =stop= sequences, =response_format= Byte-DFA, or
+     =logprobs= / host sampling.
+4. *Benchmark & Harness Sprawl*: 33 files under =benchmarks/= (11 Python
+   scripts + 7 phase-specific =phase-{k..q}-eval.ss= scripts + 10 legacy =.ss=
+   scripts) plus duplicated HTTP/SSE helpers between =benchmarks/lib/eval-http.ss=
+   and =t/integration/http/http-e2e-helpers.ss=.
+5. *Long-Context 3B+ Restore Tail (=Exp Q-B= Self-Audit)*: Under 3B 13.2K
+   multi-repo switching, fast repo transitions created two ~185 ms waves inside
+   a 32-token SSE victim's window (=p95 = 184.8 ms= vs =MAX = 198.5 ms=).
+
+* Four-Stage Coherent Research & Convergence Roadmap
+
+| Stage | Theme | Concrete Deliverables & Exit Gate |
+|-------+-------+-----------------------------------|
+| *Stage 1* (Active) | *Structural De-Fragmentation & Seam Closure* | (1A) Extract C11 verification/bench oracles out of =csrc/core/= into =csrc/verify/= (=arena_dram.c= 953->596L, =spec_batch.c= 963->257L); (1B) Split =csrc/ffi.ss= (983L) into domain-pure =ffi-platform.ss= (109L) + =ffi-arena.ss= (397L) + =ffi-engine.ss= (631L) behind a thin 19L =csrc/ffi.ss= facade (zero caller breakage); (1C) Slim =bin/kontinuum-serve.ss= (954->288L) by extracting =server/rollback-engine.ss= (326L) & =server/scheduler-core.ss= (394L); (1D) Close the =causal-dispatch.ss= <-> =sampler-config.ss= seam (calibrated =logprobs= + stochastic bypass isolation + live E2E test). |
+| *Stage 2* | *Unified Co-Execution: Speculation + Stop/DFA/Sampling* | (2A) Unify speculative decoding with OpenAI =stop= sequences (exact stop truncation + zero-leak SSE + KV rewind) and greedy =logprobs=; (2B) Formalize (Quint Spec #22 + Lean Thms 72--74) and implement Byte-DFA + speculative draft stepping with exact rollback on reject; (2C) Deterministic SplitMix64-seeded stochastic speculative rejection sampling preserving =B=1 == B=N= 0-ULP invariance. |
+| *Stage 3* | *3B+ Pipelined 13K+ Restore & Canonical Benchmark Suite* | (3A) Chunked/pipelined 13K+ DRAM->HBM restore interleaving small slice copies between decode waves to keep 3B 13K multi-repo SSE victim =p95= strictly under SLA budget; (3B) Consolidate =benchmarks/= into one scenario-driven pure-Scheme canonical suite (=benchmarks/kontinuum-suite.ss=) and unify shared HTTP test helpers. |
+| *Stage 4* | *Multi-Architecture & Living Documentation Convergence* | (4A) Live Qwen3 (QK-RMSNorm) & Llama-3 family E2E serving parity across Metal + Portable CPU SIMD + CUDA VMM CI harness; (4B) Consolidate scattered =dev/architecture/= topic notes into a coherent living specification index. |
+
+* Stage 1 Engineering Decisions & Invariants
+
+1. *Zero Public Import Churn*: =:tao3k/kontinuum/csrc/ffi= remains the single
+   stable import facade across all 55+ Scheme modules; internal domain modules
+   (=ffi-platform=, =ffi-arena=, =ffi-engine=) are re-exported transparently.
+2. *Strict Production / Oracle Boundary*: =csrc/verify/*.c= contains portable
+   C11 conformance oracles and micro-benchmarks compiled into
+   =libkontinuum_substrate= with =-std=c11 -Wall -Wextra -Werror=, keeping
+   =csrc/core/*.c= strictly focused on production runtime mechanics.
+3. *Deterministic Causal Governance Soundness*: Under =causal_context=, taint
+   and authorization =tier-decline= checks apply uniformly to *every* request
+   (greedy or stochastic), while Tier-0 deterministic bypass lookup and sealing
+   are restricted strictly to deterministic non-logprobs requests; host-sampled
+   and =logprobs= requests run full GPU/CPU decode under causal governance and
+   emit exact calibrated OpenAI =choices[0].logprobs=.

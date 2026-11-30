@@ -113,7 +113,7 @@ just serve 8080 .cache/models/Qwen2.5-0.5B-Instruct q4_0 auto auto 8
 * Benchmarks & Documentation
 
 - [[file:benchmarks/README.org][Benchmarks, Architecture Claims & Measured Results]] — Full claim-to-evidence matrix, phase-by-phase evaluations, and reproducible benchmark commands.
-- [[file:docs/README.org][Documentation Index]] — RFCs, Architecture Decision Records (ADRs 0002--0012), SysML v2 model, and empirical evidence reports.
+- [[file:docs/README.org][Documentation Index]] — RFCs, Architecture Decision Records (ADRs 0002--0013), SysML v2 model, and empirical evidence reports.
 - [[file:dev/proofs/README.org][Formal Proofs (Quint & Lean 4)]] — Protocol specifications, adversarial mutant gates, and machine-checked theorem index.
 
 * Non-Goals

@@ -1,0 +1,394 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Continuous-Batching GPU/CPU Wave Scheduler Loop (`server/scheduler-core.ss`):
+;;;   Admission control, HBM<->DRAM tiering guards, dual-slot coalesced prefill
+;;;   + decode overlap, speculative mode-selector dispatch, host deterministic
+;;;   sampling, and clause-boundary validation/rollback orchestration.
+;;; Extracted from `bin/kontinuum-serve.ss` (ADR-0013 Stage 1C).
+;;; Strictly ZERO `Any` / `:t` types.
+
+(import :std/sync/atomic
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/sampler-config
+        :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/kv-tiering
+        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/mode-selector
+        :tao3k/kontinuum/server/spec-batch
+        :tao3k/kontinuum/server/prefill-coalescer
+        :tao3k/kontinuum/server/dfa-tools
+        :tao3k/kontinuum/server/rollback-engine)
+
+(export scheduler-loop!)
+
+(def (scheduler-loop! (st : server-state))
+  => :void
+  (using (s st :- server-state)
+    (let ((active '())
+          (eos (c-kont-tok-eos-id s.tok)))
+      (let loop ()
+        ;; 1. Admit pending requests (wait on condvar if completely idle)
+        (mutex-lock! s.q-mutex)
+        (when (and (null? active)
+                   (null? s.pending-reqs)
+                   (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
+          (mutex-unlock! s.q-mutex s.q-cv)
+          (mutex-lock! s.q-mutex))
+        (let ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)))
+          (when force-clear?
+            (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release))
+            (when (null? active) (reset-prefill-coalescer-state!)))
+          (sweep-expired-sessions! s force-clear?))
+        (let ((now (now-ms))
+              (still-pending '()))
+          (for-each
+            (lambda ((r :- gen-req))
+              (let ((dl r.deadline-ms))
+                (cond
+                 ((req-cancelled-now? r)
+                  (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                  (finish-req! s r 'cancelled))
+                 ((and dl (>= now dl))
+                  (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                  (finish-req! s r 'timeout))
+                 ((fx>= r.plen s.max-seq-len)
+                  (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                  (finish-req! s r 'oom))
+                 ((fx< (length active) s.max-batch)
+                  (let ((decision (admit-headroom-check! s r active now
+                                    (current-active-wave-ms (length active))
+                                    (current-itl-budget-ms))))
+                    (cond
+                     ((eq? decision 'admit)
+                      (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                      (admit-req-single-flight! s r)
+                      (set! active (append active (list r))))
+                     ((eq? decision 'oom)
+                      (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                      (finish-req! s r 'oom))
+                     (else
+                      (set! still-pending (append still-pending (list r)))))))
+                 (else
+                  (set! still-pending (append still-pending (list r)))))))
+            s.pending-reqs)
+          (set! s.pending-reqs still-pending))
+        (mutex-unlock! s.q-mutex)
+
+        ;; 2. Sweep active requests for cancellation, timeout, or mid-flight fact invalidation BEFORE GPU dispatch
+        (let ((now (now-ms))
+              (survivors '()))
+          (for-each
+            (lambda ((r :- gen-req))
+              (let ((dl r.deadline-ms))
+                (cond
+                 ((req-cancelled-now? r) (finish-req! s r 'cancelled))
+                 ((and dl (>= now dl)) (finish-req! s r 'timeout))
+                 (else
+                  (let ((inv (req-consume-fact-invalidation! r))
+                        (oom? #f))
+                    (when (and inv r.contract)
+                      (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
+                      (if (and r.ckpt-saved?
+                               (fx< r.repairs-used (plan-contract-max-repairs r.contract)))
+                        (unless (trigger-plan-rollback! s r inv)
+                          (set! oom? #t))
+                        (begin
+                          (fact-store-unbind-req! s.facts r.id)
+                          (apply-repair-constraints! s r inv))))
+                    (if oom?
+                      (finish-req! s r 'oom)
+                      (set! survivors (cons r survivors))))))))
+            active)
+          (set! active (reverse survivors)))
+        ;; Promote waiting followers immediately if a leader was cancelled/timed-out above!
+        (resolve-single-flight-waiters! s active)
+        ;; Phase M1 GPU-quiescent pre-wave offload guard: spill cold cached KV to DRAM if
+        ;; active requests need HBM headroom for the upcoming prefill/decode wave.
+        (when (pair? active)
+          (let ((wave-need (fx+ (fxquotient s.prefill-chunk (fxmax 1 s.tokens-per-block))
+                                (length active) 4)))
+            (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) wave-need)
+              (offload-cold-kv-for-headroom! s wave-need))))
+        ;; Phase N2: drive disjoint-slab async DRAM->HBM prefetches so SMP copies overlap active GPU waves!
+        (drive-async-prefetches! s active)
+        (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
+
+        ;; 3 & 4. Phase J/K Coalesced Multi-Request Prefill + Per-Slot Dual `buf_logits[2]` Overlap:
+        ;; On dual-slot async backends (Metal/CUDA), Slot 0 (`compute_logits=2`) overlaps
+        ;; directly with Decode Slot 1 (`compute_logits=1`) with zero `buf_logits` race
+        ;; (Quint Spec #15 & Lean Thm 51). Single-slot synchronous CPU retires Slot 0 first.
+        (let-values (((pf-entries pf-rows pf-fin-logits? pf-ticket act-pf)
+                      (stage-coalesced-prefill-wave! s active finish-req!)))
+          (set! active act-pf)
+          (when (and pf-ticket pf-fin-logits?
+                     (fx= (c-kont-engine-supports-async-pipeline s.engine) 0))
+            (set! active
+                  (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
+                                                  finish-req! maybe-pin-radix-ttl!))
+            (resolve-single-flight-waiters! s active)
+            (set! pf-entries '())
+            (set! pf-ticket #f))
+
+          (let ((ordered-wave '())
+                (wlen 0)
+                (dec-ticket #f)
+                (dec-submit-s 0.0)
+                (dec-submit-failed? #f))
+            ;; Helper to stage and async-submit a decode wave on `s.bctx` (Slot 1 when overlapped).
+            (let ((stage-decode!
+                   (lambda ((cands :- :list))
+                     (when (pair? cands)
+                       (c-kont-batch-reset s.bctx)
+                       (let ((wave '()))
+                         (for-each
+                           (lambda ((r :- gen-req))
+                             (let* ((first-step? (fx< r.prefill-pos r.plen))
+                                    (pos (if first-step?
+                                           (fx- r.plen 1)
+                                           (fx+ r.plen r.decode-step -1)))
+                                    (in-tok (if first-step?
+                                              (vector-ref r.pvec (fx- r.plen 1))
+                                              r.last-tok))
+                                    (bs (effective-step-bitset! s r)))
+                               (cond
+                                ((or (fx>= pos s.max-seq-len) (not r.seq))
+                                 (set! active (remove-eq r active))
+                                 (finish-req! s r 'length))
+                                ((and bs (fx= (c-kont-bitset-popcount bs) 0))
+                                 ;; Unsatisfiable constraint intersection (popcount == 0): fail closed
+                                 ;; before dispatching GPU work (identical across Metal/CUDA/Ascend/CPU).
+                                 (when r.contract
+                                   (discard-sse-buf! s r)
+                                   (set! r.accepted? #f))
+                                 (set! active (remove-eq r active))
+                                 (finish-req! s r 'constraint_unsat))
+                                (else
+                                 (if bs
+                                   (c-kont-batch-push s.bctx r.seq pos in-tok bs)
+                                   (c-kont-batch-push-unmasked s.bctx r.seq pos in-tok))
+                                 (set! wave (cons (vector r first-step? bs) wave))))))
+                           cands)
+                         (let* ((ow (reverse wave))
+                                (wl (length ow)))
+                           (when (fx> wl 0)
+                             (set! ordered-wave ow)
+                             (set! wlen wl)
+                             (set! dec-submit-s (now-s))
+                             (let* ((need-dense?
+                                     (let lp ((ws ow :- :list))
+                                       => :boolean
+                                       (cond
+                                        ((null? ws) #f)
+                                        ((using (rr (vector-ref (car ws) 0) :- gen-req)
+                                           (or (req-needs-host-sampler? rr) rr.verify-logits?))
+                                         #t)
+                                        (else (lp (cdr ws))))))
+                                    (ticket (c-kont-engine-batch-submit-async
+                                              s.engine s.bctx 1 (if need-dense? 3 1))))
+                               (if ticket
+                                 (set! dec-ticket ticket)
+                                 (set! dec-submit-failed? #t))))))))))
+
+              ;; Step 4a: Unified Phase G/I Cost-Driven Execution-Mode Wave Dispatch (M0..M3).
+              (let ((in-pf?
+                     (lambda (r)
+                       (let lp ((es pf-entries :- :list))
+                         => :boolean
+                         (cond
+                          ((null? es) #f)
+                          ((eq? (vector-ref (car es) 0) r) #t)
+                          (else (lp (cdr es)))))))
+                    (ready '()))
+                (for-each
+                  (lambda ((r :- gen-req))
+                    (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r)) (fx- r.plen 1) r.plen)))
+                      (when (and r.seq
+                                 (not (req-single-flight-waiting? r))
+                                 (not (in-pf? r))
+                                 (fx>= r.prefill-pos lim))
+                        (set! ready (cons r ready)))))
+                  active)
+                (set! active (dispatch-decode-wave! s (reverse ready) (and pf-ticket #t) active eos finish-req! stage-decode!))
+                (when (and pf-ticket pf-fin-logits? dec-ticket)
+                  (record-dual-slot-logits-overlap!)))
+
+              ;; Step 3b: Retire Overlapped Prefill Slot 0 FIRST (strict FIFO epoch order)
+              (when pf-ticket
+                (set! active
+                      (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
+                                                      finish-req! maybe-pin-radix-ttl!))
+                (resolve-single-flight-waiters! s active))
+
+              ;; Contract/DFA/Sampler fast-path: if prefill just reached final prompt token with no decode wave.
+              (when (and (pair? pf-entries) (not dec-ticket) (not dec-submit-failed?))
+                (let ((c-ready '()))
+                  (for-each
+                    (lambda (e)
+                      (let ((r (vector-ref e 0)))
+                        (when (and (memq r active)
+                                   (using (rr r :- gen-req)
+                                     (and (or rr.contract rr.dfa (req-needs-host-sampler? rr))
+                                          (fx>= rr.prefill-pos (fx- rr.plen 1)))))
+                          (set! c-ready (cons r c-ready)))))
+                    pf-entries)
+                  (when (pair? c-ready) (stage-decode! (reverse c-ready)))))
+
+              ;; Step 4b: Retire Decode Slot 1 SECOND and commit/validate output tokens
+              (when (or dec-ticket dec-submit-failed?)
+                (let* ((t-dc0 (if pf-ticket (now-s) dec-submit-s))
+                       (ran (if dec-ticket
+                              (c-kont-engine-batch-await s.engine dec-ticket s.bctx)
+                              0))
+                       (dc-ms (* (- (now-s) t-dc0) 1000.0)))
+                  (if (not (fx= ran wlen))
+                    (for-each
+                      (lambda (wv)
+                        (let ((r (vector-ref wv 0)))
+                          (set! active (remove-eq r active))
+                          (finish-req! s r 'oom)))
+                      ordered-wave)
+                    (begin
+                      (record-plain-wave-feedback! wlen dc-ms (not pf-ticket))
+                      (let res-loop ((idx 0 :- :fixnum) (ws ordered-wave :- :list))
+                        (when (pair? ws)
+                          (let ((wv (car ws)))
+                            (using (r (vector-ref wv 0) :- gen-req)
+                              (let* ((first-step? (vector-ref wv 1))
+                                     (step-bs (vector-ref wv 2))
+                                     (contract r.contract))
+                                (let-values (((nt lp-entry)
+                                              (if (req-needs-host-sampler? r)
+                                                (sample-engine-batch-row!
+                                                  s.engine s.tok idx step-bs r.gen-ids r.sampling r.decode-step)
+                                                (values (c-kont-batch-result-token s.bctx idx) #f))))
+                                  (set! r.decode-ms (+ r.decode-ms dc-ms))
+                                  (set! r.spec-passes (fx+ r.spec-passes 1))
+                                  (when first-step?
+                                    (set! r.prefill-pos r.plen)
+                                    (maybe-pin-radix-ttl! s r)
+                                    (when (and contract (not r.ckpt-saved?))
+                                      (save-clause-checkpoint! s r (fx- r.plen 1)
+                                                               (vector-ref r.pvec (fx- r.plen 1))
+                                                               (length active))))
+                                  (when r.in-repair?
+                                    (set! r.recompute-toks (fx+ r.recompute-toks 1)))
+                                  (cond
+                                   ((req-cancelled-now? r)
+                                    (set! active (remove-eq r active))
+                                    (finish-req! s r 'cancelled))
+                                   ((fx< nt 0)
+                                    ;; Unsatisfiable constraint intersection (empty bitset -> argmax -1):
+                                    ;; fail closed immediately without pushing -1 or feeding OOB token to GPU.
+                                    (when contract
+                                      (discard-sse-buf! s r)
+                                      (set! r.accepted? #f))
+                                    (set! active (remove-eq r active))
+                                    (finish-req! s r 'constraint_unsat))
+                                   ((fx= nt eos)
+                                    (if contract
+                                      (let* ((t-c0 (now-s))
+                                             (txt (decode-token-list s.tok (reverse r.gen-ids)))
+                                             (vres (validate-clause-full! s r txt)))
+                                        (set! r.check-ms (+ r.check-ms (* (- (now-s) t-c0) 1000.0)))
+                                        (if (car vres)
+                                          (begin
+                                            (flush-sse-buf! r)
+                                            (set! r.accepted? #t)
+                                            (set! active (remove-eq r active))
+                                            (finish-req! s r 'stop))
+                                          (if (fx< r.repairs-used (plan-contract-max-repairs contract))
+                                            (unless (trigger-plan-rollback! s r (cdr vres))
+                                              (set! active (remove-eq r active))
+                                              (finish-req! s r 'oom))
+                                            (begin
+                                              (discard-sse-buf! s r)
+                                              (set! r.accepted? #f)
+                                              (set! active (remove-eq r active))
+                                              (finish-req! s r 'stop)))))
+                                      (begin
+                                        (set! active (remove-eq r active))
+                                        (finish-req! s r 'stop))))
+                                   (else
+                                    (when r.verify-logits?
+                                      (set! r.logits-chain
+                                            (fnv64-chain r.logits-chain
+                                                         (c-kont-engine-batch-logits-fnv64 s.engine idx))))
+                                    (set! r.gen-ids (cons nt r.gen-ids))
+                                    (when lp-entry
+                                      (set! r.logprob-entries (cons lp-entry r.logprob-entries)))
+                                    (set! r.last-tok nt)
+                                    (set! r.decode-step (fx+ r.decode-step 1))
+                                    (advance-req-dfa! s r nt)
+                                    (let* ((hit-len? (fx>= r.decode-step r.max-tokens))
+                                           (hit-stop? (and (pair? r.stop-seqs)
+                                                           (find-earliest-stop-index
+                                                             (decode-token-list s.tok (reverse r.gen-ids))
+                                                             r.stop-seqs)
+                                                           #t))
+                                           (piece (and contract
+                                                       (c-kont-tok-decode-piece s.tok nt))))
+                                      (unless (or contract hit-len? hit-stop?)
+                                        (maybe-publish-stream-chunk! r))
+                                      (when r.stream?
+                                        (if contract
+                                          ;; Transactional SSE: buffer tentative piece until commit boundary!
+                                          (when piece (set! r.sse-buf (cons piece r.sse-buf)))
+                                          ;; P4 True-SMP Zero-Bubble offload: decode & dispatch on worker core!
+                                          (smp-post-emit-token! s r nt)))
+                                      ;; Dynamic live fact dependency binding as quote IDs emerge mid-clause
+                                      (when (and contract piece (plan-contract-use-live-facts? contract)
+                                                 (or (string-contains? piece "\"")
+                                                     (string-contains? piece ",")
+                                                     (string-contains? piece "}")
+                                                     (string-contains? piece "\n")))
+                                        (let ((recent-txt (decode-token-list s.tok (take-recent-ids r.gen-ids 12))))
+                                          (for-each
+                                            (lambda ((qid :- :string))
+                                              (when (fact-store-get s.facts qid)
+                                                (bind-req-fact-dep! s r qid)))
+                                            (extract-quote-ids recent-txt))))
+                                      (cond
+                                       ((and contract (or hit-len? hit-stop?
+                                                          (and (fx>= r.decode-step 4)
+                                                               piece
+                                                               (clause-boundary-piece? piece))))
+                                        (let* ((t-c0 (now-s))
+                                               (txt (decode-token-list s.tok (reverse r.gen-ids)))
+                                               (vres (validate-clause-full! s r txt)))
+                                          (set! r.check-ms (+ r.check-ms (* (- (now-s) t-c0) 1000.0)))
+                                          (cond
+                                           ((not (car vres))
+                                            (if (fx< r.repairs-used (plan-contract-max-repairs contract))
+                                              (unless (trigger-plan-rollback! s r (cdr vres))
+                                                (set! active (remove-eq r active))
+                                                (finish-req! s r 'oom))
+                                              (when (or hit-len? hit-stop?)
+                                                (discard-sse-buf! s r)
+                                                (set! r.accepted? #f)
+                                                (set! active (remove-eq r active))
+                                                (finish-req! s r (if hit-stop? 'stop 'length)))))
+                                           (else
+                                            (flush-sse-buf! r)
+                                            (fact-store-unbind-req! s.facts r.id)
+                                            (bind-contract-watch-facts! s r)
+                                            (save-clause-checkpoint!
+                                              s r (fx+ r.plen r.decode-step -1) nt (length active))
+                                            (when (or hit-len? hit-stop?)
+                                              (set! r.accepted? #t)
+                                              (set! active (remove-eq r active))
+                                              (finish-req! s r (if hit-stop? 'stop 'length)))))))
+                                       (hit-stop?
+                                        (set! active (remove-eq r active))
+                                        (finish-req! s r 'stop))
+                                       (hit-len?
+                                        (set! active (remove-eq r active))
+                                        (finish-req! s r 'length))))))))))
+                          (res-loop (fx+ idx 1) (cdr ws)))))))))))
+
+        (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
+        (loop)))))

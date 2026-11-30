@@ -46,6 +46,7 @@ jobs:
             core/topology core/platform_catalog core/dtype_traits
             core/arena core/arena_dram core/scheduler core/model core/registry
             core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler
+            verify/verify_dram verify/verify_spec_tiering
             formats/safetensors formats/quant_pack formats/gguf
             tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab
             backends/cpu/cpu_backend

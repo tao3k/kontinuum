@@ -3,7 +3,7 @@
 
 # Portable OS-agnostic C11 core + formats + tokenizers + CPU SIMD substrate sources.
 # Shared identically across Linux (CPU/CUDA/Ascend/ROCm) and macOS (CPU/Metal) builds.
-c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/scheduler core/model core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler formats/safetensors formats/quant_pack formats/gguf tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_backend"
+c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/scheduler core/model core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler verify/verify_dram verify/verify_spec_tiering formats/safetensors formats/quant_pack formats/gguf tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_backend"
 
 [private]
 prepare-store:
@@ -71,7 +71,7 @@ build-substrate: prepare-store
       gxc -O -d "{{ gerbil_path }}/lib" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      csrc/ffi-platform.ss csrc/ffi.ss
+      csrc/ffi-platform.ss csrc/ffi-arena.ss csrc/ffi-engine.ss csrc/ffi.ss
 
 # Verify strictly portable POSIX C11 CPU-only substrate (ZERO Metal, ZERO Accelerate) + execute native 0-ULP verifier on native SIMD & scalar fallback.
 [group('build')]
@@ -120,7 +120,7 @@ build-smp-ffi: build-substrate
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      csrc/ffi-platform.ss csrc/ffi.ss
+      csrc/ffi-platform.ss csrc/ffi-arena.ss csrc/ffi-engine.ss csrc/ffi.ss
 
 # Compile the shared True-SMP modular benchmark libraries into `smp_lib_dir`.
 [private]

@@ -1,0 +1,326 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; SRFI-226 Transactional Plan Rollback, Clause Checkpointing, Bitset Repair
+;;; Guard Compilation, Radix-TTL Pinning, and Request Finalization Engine
+;;; (`server/rollback-engine.ss`).
+;;; Extracted from `bin/kontinuum-serve.ss` (ADR-0013 Stage 1C).
+;;; Strictly ZERO `Any` / `:t` types.
+
+(import :std/control
+        :std/sync/atomic
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/mode-selector
+        :tao3k/kontinuum/server/prefill-coalescer
+        :tao3k/kontinuum/server/dfa-tools
+        :tao3k/kontinuum/server/online-cut-policy
+        :tao3k/kontinuum/kernel/tile-schedule/online-solver)
+
+(export finish-req!
+        maybe-pin-radix-ttl!
+        save-clause-checkpoint!
+        effective-step-bitset!
+        apply-repair-constraints!
+        validate-clause-full!
+        trigger-plan-rollback!)
+
+(def %eff-serve-rollback (make-effect 'kont-serve-rollback))
+
+(def (finish-req! (st : server-state) (req : gen-req) (reason : :symbol))
+  => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (fact-store-unbind-req! s.facts r.id)
+    (cleanup-req-mode-state! r.id)
+    (release-single-flight-req! r)
+    (when r.in-repair?
+      (set! r.recompute-ms (+ r.recompute-ms (* (- (now-s) r.repair-t0) 1000.0)))
+      (set! r.in-repair? #f))
+    (when (and r.contract (fx> r.repairs-used 0))
+      (set! r.cow-copy-delta
+            (max 0 (- (c-kont-arena-cow-copy-blocks s.arena) r.cow-copy-base))))
+    (when (and r.stream? r.contract (pair? r.sse-buf))
+      (if (and r.accepted? (not (memq reason '(cancelled timeout oom))))
+        (flush-sse-buf! r)
+        (discard-sse-buf! s r)))
+    (let* ((ordered (reverse r.gen-ids))
+           (n-gen (length ordered))
+           (text (if r.stream?
+                   ""
+                   (trim-at-stop-sequences (decode-token-list s.tok ordered) r.stop-seqs)))
+           (dfa-meta (req-dfa-meta-alist r))
+           (t-rel0 (now-s)))
+      (let ((receipt-obj
+             (and r.contract
+                  (let* ((used-rb? (fx> r.repairs-used 0))
+                         (rep-step (if used-rb? r.rb-ckpt-step r.ckpt-step))
+                         (prefix-ids (reverse (if used-rb? r.rb-ckpt-gen-ids r.ckpt-gen-ids)))
+                         (k (length prefix-ids))
+                         (suffix-ids (let drop ((xs ordered :- :list) (i 0 :- :fixnum))
+                                       => :list
+                                       (if (or (null? xs) (fx>= i k)) xs (drop (cdr xs) (fx+ i 1)))))
+                         (prefix-str (decode-token-list s.tok prefix-ids))
+                         (suffix-str (decode-token-list s.tok suffix-ids)))
+                    (reclaim-req-resources! r)
+                    (set! r.release-ms (+ r.release-ms (* (- (now-s) t-rel0) 1000.0)))
+                    (build-repair-receipt-obj
+                      `((accepted? . ,r.accepted?)
+                        (repairs . ,r.repairs-used)
+                        (ckpt-step . ,rep-step)
+                        (prefix-preserved . ,prefix-str)
+                        (repaired-suffix . ,suffix-str)
+                        (violations . ,(reverse r.violations))
+                        (plen . ,r.plen)
+                        (n-gen . ,n-gen)
+                        (recompute-toks . ,r.recompute-toks)
+                        (cow-copy-blocks . ,r.cow-copy-delta)
+                        (check-ms . ,r.check-ms)
+                        (restore-ms . ,r.restore-ms)
+                        (recompute-ms . ,r.recompute-ms)
+                        (release-ms . ,r.release-ms)
+                        (sse-transactional . ,r.stream?)
+                        (sse-discarded-tokens . ,r.sse-discarded)
+                        (fact-invalidations . ,r.fact-inv-count)
+                        (external-writes-preserved . ,(fact-store-write-count s.facts))
+                        (cut-policy . ,r.ckpt-cut-policy)))))))
+        (unless r.contract
+          (reclaim-req-resources! r))
+        (publish-req-trajectory! r ordered reason)
+        (cond
+         ((eq? reason 'cancelled)
+          (atomic-fxbox-fetch-add! s.reqs-cancelled 1 (memory-order relaxed)))
+         ((eq? reason 'timeout)
+          (atomic-fxbox-fetch-add! s.reqs-timed-out 1 (memory-order relaxed)))
+         ((eq? reason 'oom)
+          (atomic-fxbox-fetch-add! s.reqs-oom 1 (memory-order relaxed)))
+         (else
+          (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))))
+        (atomic-fxbox-fetch-add! s.toks-generated n-gen (memory-order relaxed))
+        (let* ((gpu-act (max 0.0 (- (c-kont-engine-gpu-active-ms-total s.engine) r.gpu-active-base)))
+               (gpu-uni (max 0.0 (- (c-kont-engine-gpu-union-active-ms-total s.engine) r.gpu-union-base)))
+               (gpu-gap (max 0.0 (- (c-kont-engine-gpu-gap-ms-total s.engine) r.gpu-gap-base)))
+               (gpu-cmds (max 0 (- (c-kont-engine-gpu-cmd-count s.engine) r.gpu-cmds-base)))
+               (peak-slabs (c-kont-arena-peak-live-blocks s.arena)))
+          (smp-post-emit-done! s r
+            (append
+              dfa-meta
+              `((req-id . ,r.id)
+                (reason . ,reason)
+                (text . ,text)
+                (logprob-entries . ,(reverse r.logprob-entries))
+                (plen . ,r.plen)
+                (n-gen . ,n-gen)
+                (ttl-hit? . ,r.ttl-hit?)
+                (ttl-cached . ,r.ttl-cached)
+                (dram-restored? . ,r.dram-restored?)
+                (dram-restore-ms . ,r.dram-restore-ms)
+                (global-spine-hit? . ,r.global-spine-hit?)
+                (producer-key . ,r.producer-key)
+                (spec-w . ,r.speculative-w)
+                (spec-branches . ,r.spec-branches)
+                (adaptive-cutoff . ,r.adaptive-cutoff)
+                (spec-drafted . ,r.spec-drafted)
+                (spec-accepted . ,r.spec-accepted)
+                (spec-rejects . ,r.spec-rejects)
+                (spec-passes . ,r.spec-passes)
+                (spec-tree-hits . ,r.spec-tree-hits)
+                (spec-throttled . ,r.spec-throttled)
+                (spec-propose-us . ,r.spec-propose-us)
+                (spec-propose-calls . ,r.spec-propose-calls)
+                (verify-logits? . ,r.verify-logits?)
+                (logits-chain . ,r.logits-chain)
+                (queue-wait-ms . ,r.queue-wait-ms)
+                (prefill-ms . ,r.prefill-ms)
+                (decode-ms . ,r.decode-ms)
+                (pin-ms . ,r.pin-ms)
+                (spec-verify-ms . ,r.spec-verify-ms)
+                (gpu-active-ms . ,gpu-act)
+                (gpu-union-ms . ,gpu-uni)
+                (gpu-gap-ms . ,gpu-gap)
+                (gpu-cmds . ,gpu-cmds)
+                (cpu-sched-ms . ,r.cpu-sched-ms)
+                (peak-slabs . ,peak-slabs)
+                (receipt-obj . ,receipt-obj)))))))))
+
+(def (maybe-pin-radix-ttl! (st : server-state) (req : gen-req))
+  => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (when (and (not r.disable-sharing?) r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0) r.seq)
+      (let ((t-pin0 (now-s))
+            (bid (c-kont-seq-block-at r.seq 0)))
+        (when (fx>= bid 0)
+          (let ((now (now-ms)))
+            (c-kont-radix-insert s.radix r.phash bid now)
+            (c-kont-radix-pin-ttl s.radix r.phash now r.tool-ttl-ms)
+            (let ((old (hash-get s.session-seqs r.session-id)))
+              (when old
+                (release-pinned-entry! s old #t)))
+            (let ((forked (c-kont-seq-fork r.seq)))
+              (when forked
+                (hash-put! s.session-seqs r.session-id
+                           (make-hbm-pinned-session forked
+                                                    r.pvec
+                                                    r.phash
+                                                    (+ now r.tool-ttl-ms)
+                                                    r.producer-key
+                                                    now
+                                                    (c-kont-seq-block-count forked)
+                                                    r.spine-hash))))
+            (pin-global-spine! s r now)
+            (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))
+        (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0)))))))
+
+(def (save-clause-checkpoint! (st : server-state) (req : gen-req)
+                              (pos : :fixnum) (tok-id : :fixnum)
+                              (active-count : :fixnum))
+  => :void
+  (using (r req :- gen-req)
+    (let* ((plan (solve-clause-cut-policy! st req active-count))
+           (pol (online-exec-plan-cut-policy plan)))
+      (when r.ckpt-seq
+        (c-kont-seq-release-all r.ckpt-seq)
+        (set! r.ckpt-seq #f))
+      (when (eq? pol 'keep)
+        (set! r.ckpt-seq (and r.seq (c-kont-seq-fork r.seq))))
+      (set! r.ckpt-saved? #t)
+      (set! r.ckpt-cut-policy pol)
+      (set! r.ckpt-step r.decode-step)
+      (set! r.ckpt-pos pos)
+      (set! r.ckpt-last-tok tok-id)
+      (set! r.ckpt-gen-ids r.gen-ids)
+      (set! r.ckpt-dfa-state r.dfa-state))))
+
+(def (effective-step-bitset! (st : server-state) (req : gen-req))
+  => (Maybe :foreign)
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (let ((base-bs
+           (if (null? r.repair-rules)
+             r.bitset
+             (let* ((tail (decode-token-list s.tok (take-recent-ids r.gen-ids 16)))
+                    (banned-digits (compute-contextual-banned-digits r.repair-rules tail)))
+               (if (null? banned-digits)
+                 r.bitset
+                 (let ((sbs (or r.step-bitset
+                                (let ((created (c-kont-bitset-create (c-kont-model-vocab-size s.model))))
+                                  (set! r.step-bitset created)
+                                  created))))
+                   (apply-contextual-digit-mask! sbs r.bitset s.digit-table banned-digits)))))))
+      (apply-dfa-to-step-bitset! s r base-bs))))
+
+(def (apply-repair-constraints! (st : server-state) (req : gen-req) (violation : :list))
+  => :void
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (let* ((V (c-kont-model-vocab-size s.model))
+           (bans (cdr (assq 'bans violation)))
+           (ctx-rule (and r.contract (make-contextual-rule violation r.contract)))
+           (t-bs0 (now-s)))
+      (unless r.bitset
+        (let ((bs (c-kont-bitset-create V)))
+          (c-kont-bitset-set-all bs)
+          (set! r.bitset bs)
+          (atomic-fxbox-fetch-add! s.bitset-guards 1 (memory-order relaxed))))
+      (when r.bitset
+        (apply-repair-bans! s.tok r.bitset bans))
+      (when ctx-rule
+        (set! r.repair-rules (cons ctx-rule r.repair-rules)))
+      (set! r.check-ms (+ r.check-ms (* (- (now-s) t-bs0) 1000.0))))))
+
+(def (validate-clause-full! (st : server-state) (req : gen-req) (txt : :string))
+  => :pair
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (let ((inv (req-consume-fact-invalidation! r)))
+      (if inv
+        (begin
+          (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
+          (cons #f inv))
+        (let ((vres (validate-plan-text r.contract txt)))
+          (if (not (car vres))
+            vres
+            (if (and r.contract (plan-contract-use-live-facts? r.contract))
+              (let ((fres (fact-store-check-snapshot!
+                            s.facts r.id (extract-quote-ids txt)
+                            (plan-contract-max-budget r.contract))))
+                (unless (car fres)
+                  (set! r.fact-inv-count (fx+ r.fact-inv-count 1)))
+                fres)
+              vres)))))))
+
+(def (trigger-plan-rollback! (st : server-state) (req : gen-req) (violation : :list))
+  => :boolean
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (let ((rule (cdr (assq 'rule violation)))
+          (off (cdr (assq 'offending violation))))
+      (when r.in-repair?
+        (set! r.recompute-ms (+ r.recompute-ms (* (- (now-s) r.repair-t0) 1000.0))))
+      (when (fx= r.repairs-used 0)
+        (set! r.cow-copy-base (c-kont-arena-cow-copy-blocks s.arena)))
+      ;; 0. Discard buffered tentative SSE tokens & clear tentative fact deps (never leak!)
+      (discard-sse-buf! s r)
+      (fact-store-unbind-req! s.facts r.id)
+      (atomic-fxbox-set! r.fact-inv-flag 0 (memory-order release))
+      ;; 1. Compile/update static + contextual 151,936-vocab GPU repair bitset
+      (apply-repair-constraints! s r violation)
+      ;; 2. Release invalid suffix COW slabs
+      (let ((t-rel0 (now-s)))
+        (when r.seq
+          (c-kont-seq-release-all r.seq)
+          (set! r.seq #f))
+        (set! r.release-ms (+ r.release-ms (* (- (now-s) t-rel0) 1000.0))))
+      ;; 3. Resume validated clause checkpoint via SRFI-226 handler:
+      ;;    'keep -> O(1) COW fork restore; 'replay -> exact 0-ULP KV prefix rebuild.
+      (let* ((t-rst0 (now-s))
+             (had-ckpt-seq? (and r.ckpt-seq #t))
+             (resumed
+              (with-handler
+                (((%eff-serve-rollback k payload)
+                  (if payload
+                    (resume-multishot k (c-kont-seq-fork payload))
+                    (let ((ok? (replay-checkpoint-prefix! s r)))
+                      (resume-multishot k (if ok? r.seq #f)))))
+                 (return: (v) v))
+                (perform %eff-serve-rollback r.ckpt-seq))))
+        (set! r.restore-ms (+ r.restore-ms (* (- (now-s) t-rst0) 1000.0)))
+        (if (not resumed)
+          (begin
+            (set! r.seq #f)
+            #f)
+          (begin
+            (set! r.seq resumed)
+            (set! r.decode-step r.ckpt-step)
+            (set! r.last-tok r.ckpt-last-tok)
+            (set! r.gen-ids r.ckpt-gen-ids)
+            (when (pair? r.logprob-entries)
+              (let ((drop-n (fxmax 0 (fx- (length r.logprob-entries) r.ckpt-step))))
+                (let dlp ((xs r.logprob-entries :- :list) (k drop-n :- :fixnum))
+                  (if (or (null? xs) (fx<= k 0))
+                    (set! r.logprob-entries xs)
+                    (dlp (cdr xs) (fx- k 1))))))
+            (set! r.dfa-state r.ckpt-dfa-state)
+            (set! r.rb-ckpt-step r.ckpt-step)
+            (set! r.rb-ckpt-gen-ids r.ckpt-gen-ids)
+            (set! r.prefill-pos
+                  (cond
+                   ((fx> r.ckpt-step 0) r.plen)
+                   (had-ckpt-seq? (fxmax 0 (fx- r.plen 1)))
+                   (else 0)))
+            (set! r.repairs-used (fx+ r.repairs-used 1))
+            (set! r.violations
+                  (cons `((rule . ,rule)
+                          (offending . ,off)
+                          (rollback-step . ,r.ckpt-step))
+                        r.violations))
+            (set! r.in-repair? #t)
+            (set! r.repair-t0 (now-s))
+            (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))
+            #t))))))
