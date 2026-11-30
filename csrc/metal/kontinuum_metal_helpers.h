@@ -64,6 +64,7 @@ struct kont_metal_ctx {
     id<MTLBuffer>       buf_A_f16;
     id<MTLBuffer>       buf_attn_split_O;
     id<MTLBuffer>       buf_attn_split_MS;
+    id<MTLBuffer>       buf_splitk_partials;
     id<MTLBuffer>       buf_logits;
     id<MTLComputePipelineState> pso_bitset_sample;
 };

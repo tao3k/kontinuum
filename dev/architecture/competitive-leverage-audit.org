@@ -146,6 +146,47 @@ Metal inference accounts for *84.2%* of Arm 4's joint dollar ledger and *65.4%*
 of end-to-end wall-time at current Metal kernel ratio =\kappa \approx 4\times=.
 Closing =\kappa \to 1.5\times= directly pushes the honest joint total ledger
 past 10× while cutting end-to-end wall-time nearly in half.
+
+Phase 3 live 0-ULP Metal bandwidth optimization & native Marlin drift bridge
+(=benchmarks/phase2-joint-metal-marlin-deepseek.ss --live-deepseek=,
+=run=1796063823304=, real true-SMP Metal =kontinuum-serve= on Apple M2 Pro with
+=Qwen/Qwen2.5-0.5B-Instruct= Q4_0 + real Marlin + live DeepSeek =deepseek-flash=
+at =USD 0.28 / 0.028 / 0.42= per 1M tokens and =USD 0.50/GPU-hr=):
+
+- *Four 100% 0-ULP Apple Silicon Metal kernels (60/60 =(dim, B)= GPU =memcmp == 0=)*:
+  1. Static-Shape Split-K Q4_0 MMA (=splits = 4= selected strictly from static
+     =(N, K, H)=, never dynamic =B= -> Lean =static_splitk_0ulp_batch_invariant=):
+     cuts =w_down= (=896x4864=) decode =0.544 ms -> 0.070 ms= (*7.73×*) and
+     prefill (=B=256=) =1.224 ms -> 0.764 ms= (*1.60×*), plus =wk/wv= (*1.81×*).
+  2. Dual-buffer single-barrier Fused Q4_0 =w_gate + w_up + SwiGLU=
+     (=sWg/sWu= parallel load -> *2.50×* faster decode FFN, zero =buf_HB2= DRAM).
+  3. Zero-TG-memory 8-lane 128B-coalesced decode-only =lm_head= Q4_0 GEMV
+     (=161.6 GB/s=, =0.474 ms= vs =1.939 ms= old MMA, *4.09×* faster).
+  4. Uniform Split-32 4-lane exact-tree FlashGQA (=pso_flash_gqa_f16_s32_*=,
+     *3.86×* faster 2,806-tok decode attention, strictly isolated from Split-8
+     eval and =strict_qwen_f16=).
+- *Live Metal Lever B & cross-process Rust Marlin native Open EDB drift bridge*:
+  Live Metal Lever B holds identically (=183 -> 178= slabs, surviving peer
+  =radix_ttl_hit = true= with *2,825* cached tokens); Rust Marlin
+  =live_kontinuum_serve_wire_contract_roundtrip= passes against Phase 3 Metal
+  =kontinuum-serve= in *0.01 s*, alongside 6/6 offline unit tests covering
+  fail-closed =KONTINUUM_GRAPH_KV_URL= env config and native
+  =WorkspaceSearchIndex::project_prefiltered_edb= comment-vs-AST drift
+  reconciliation (0 =asp-rust= diagnostics).
+- *Phase 3 Honest End-to-End Joint Total Ledger (real Apple M2 Pro Metal + Marlin + DeepSeek)*:
+
+| Arm (6-turn peer audit, 36 Org sections, Phase 3) | API calls | API cold / warm / out tok | Local Metal 5-turn + Marlin (ms) | End-to-end wall (ms) | API USD | Local USD (0.50/hr) | Joint Total USD |
+|---------------------------------------------------+-----------+---------------------------+----------------------------------+----------------------+---------+---------------------+-----------------|
+| Arm 1: Naive mutable All-DeepSeek | 6 | 18,536 / 0 / 894 | 0.0 | 7,729.4 | 0.005566 | 0.000000 | 0.005566 (1.00×) |
+| Arm 2: Tier 0 Frozen Org All-DeepSeek | 6 | 4,504 / 14,080 / 787 | 0.0 | 7,833.9 | 0.001986 | 0.000000 | 0.001986 (2.80×) |
+| Arm 4: Phase 3 Metal + Marlin + 1 Distilled DeepSeek + Writeback | 1 | 119 / 0 / 246 | 2,979.3 + 5.7 | 6,150.2 | 0.000137 | 0.000415 | 0.000551 (*10.10×* vs Arm 1; *3.60×* vs Arm 2) |
+
+Local 5-turn Metal wall-time dropped from *4,572.8 ms -> 2,979.3 ms* (live run)
+and *2,764.2 ms* (offline dry-run, *1.65×* faster), pushing the honest,
+fully-debited Joint Total Ledger across the *10×* threshold (*10.10×* vs Arm 1,
+*3.60×* vs Arm 2) while beating BOTH All-DeepSeek baselines on end-to-end
+wall-time (*6,150.2 ms* vs *7,729.4 ms* / *7,833.9 ms*) and preserving 100%
+0-ULP determinism (=phase3_calibrated_silicon_joint_ledger_exceeds_10x=).
 [[file:../../benchmarks/deepseek-graph-kv-comparison.ss][Reproducible DeepSeek 4-arm harness]] ·
 [[file:../../benchmarks/phase2-joint-metal-marlin-deepseek.ss][Reproducible Phase 2 live Metal+Marlin+DeepSeek joint harness]] ·
 [[file:../../compiler/graph-kv-bridge/interface.ss][Yuanxu GraphKvBridge]] ·

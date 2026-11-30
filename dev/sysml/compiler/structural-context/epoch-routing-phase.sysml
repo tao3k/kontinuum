@@ -34,6 +34,14 @@ package GraphKvEpochAndRouter {
         doc /* Live `kontinuum-serve` session tables (`session-seqs`) and C11 `kont_radix_t` have a single writer: the GPU scheduler thread. HTTP `/v1/graph-kv/reconcile` threads enqueue invalidated session IDs onto a mutex-guarded handoff queue; the scheduler drains that queue at the post-wave safe point while C11 atomic COW refcounts protect in-flight Metal forks and surviving peer prefixes (zombie_kv_hbm_reclaim.qnt::schedulerQueueSingleWriterAndCowFenceTest). */
     }
 
+    requirement <'REQ-METAL-0ULP-BANDWIDTH'> metalZeroUlpBandwidthContract : 'KontinuumInvariant' {
+        doc /* Apple Silicon Metal Q4_0 bandwidth optimizations MUST preserve 100% 0-ULP batch and chunked-prefill invariance: Static-Shape Split-K partition count depends strictly on static layer dimensions (N, K, H) and never on dynamic batch B; decode-only LM-head GEMV (`compute_logits == 1`) executes an identical 8-lane tree reduction for every row; fused `w_gate + w_up + SwiGLU` uses dual threadgroup buffers (`sWg`/`sWu`) with exact `(g / (1 + exp(-g))) * u`; and uniform Split-32 4-lane exact-tree FlashGQA remains strictly isolated from Split-8 eval and `strict_qwen_f16` reference pipelines. */
+    }
+
+    requirement <'REQ-MARLIN-NATIVE-DRIFT-BRIDGE'> marlinNativeOpenEdbDriftBridge : 'KontinuumInvariant' {
+        doc /* Marlin's `SearchGatewayService` bridges workspace edits to Kontinuum `/v1/graph-kv/reconcile` using native `WorkspaceSearchIndex::project_prefiltered_edb` line-number-independent structural signatures (zero ad hoc regex parsers) and fail-closed loopback environment configuration (`KONTINUUM_GRAPH_KV_URL`). Comment/whitespace-only edits emit zero invalidations; structural AST mutations push exact drifted paths. */
+    }
+
     // -------------------------------------------------------------------------
     // Cross-Plane Boundary Records
     // -------------------------------------------------------------------------
@@ -101,6 +109,18 @@ package GraphKvEpochAndRouter {
         attribute schedulerDrainsPostWave : Boolean;
         attribute cowRefcountProtectsActive : Boolean;
         attribute unsharedRadixCheck : Boolean;
+    }
+
+    item def MetalZeroUlpKernelContract {
+        doc /* Apple Silicon Metal Q4_0 bandwidth optimization contract:
+           enforces batch-independent Static-Shape Split-K, decode-only LM-head
+           GEMV, exact fused Gate+Up+SwiGLU, uniform Split-32 FlashGQA, and
+           strict-reference FP16/Split-8 pipeline isolation. */
+        attribute staticSplitKBatchIndependent : Boolean;
+        attribute decodeOnlyLmHeadGemv : Boolean;
+        attribute fusedGateUpExactSwiglu : Boolean;
+        attribute flashSplitsUniformNonStrict : Boolean;
+        attribute strictReferenceIsolated : Boolean;
     }
 
     // -------------------------------------------------------------------------
@@ -182,6 +202,16 @@ package GraphKvEpochAndRouter {
         return : Boolean;
         h.httpEnqueuesOnly and h.schedulerDrainsPostWave and
             h.cowRefcountProtectsActive and h.unsharedRadixCheck
+    }
+
+    calc def MetalZeroUlpKernelAdmitted {
+        doc /* Admits Phase 3 Metal Q4_0 bandwidth kernels ONLY when every
+           0-ULP batch-invariance and strict-reference isolation guard holds. */
+        in item k : MetalZeroUlpKernelContract;
+        return : Boolean;
+        k.staticSplitKBatchIndependent and k.decodeOnlyLmHeadGemv and
+            k.fusedGateUpExactSwiglu and k.flashSplitsUniformNonStrict and
+            k.strictReferenceIsolated
     }
 
     calc def UnifiedSystemBoundary {
@@ -331,6 +361,20 @@ package GraphKvEpochAndRouter {
             attribute :>> cowRefcountProtectsActive = true;
             attribute :>> unsharedRadixCheck = true;
         }
+        item safeMetalKernelContract : MetalZeroUlpKernelContract {
+            attribute :>> staticSplitKBatchIndependent = true;
+            attribute :>> decodeOnlyLmHeadGemv = true;
+            attribute :>> fusedGateUpExactSwiglu = true;
+            attribute :>> flashSplitsUniformNonStrict = true;
+            attribute :>> strictReferenceIsolated = true;
+        }
+        item unsafeDynamicBatchSplitK : MetalZeroUlpKernelContract {
+            attribute :>> staticSplitKBatchIndependent = false;
+            attribute :>> decodeOnlyLmHeadGemv = true;
+            attribute :>> fusedGateUpExactSwiglu = true;
+            attribute :>> flashSplitsUniformNonStrict = true;
+            attribute :>> strictReferenceIsolated = true;
+        }
         MayClaimPeerTask(openSlot, 7) and
             not MayClaimPeerTask(openSlot, 6) and
             not MayClaimPeerTask(claimedSlot, 8) and
@@ -353,6 +397,8 @@ package GraphKvEpochAndRouter {
             not MayProactivelyReclaimSlab(sharedPrefixSlab) and
             LiveSessionReleaseSafety(safeLiveHandoff) and
             not LiveSessionReleaseSafety(unsafeDirectHttpHandoff) and
+            MetalZeroUlpKernelAdmitted(safeMetalKernelContract) and
+            not MetalZeroUlpKernelAdmitted(unsafeDynamicBatchSplitK) and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

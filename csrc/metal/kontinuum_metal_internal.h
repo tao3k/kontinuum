@@ -41,6 +41,11 @@ typedef struct {
     id<MTLComputePipelineState> pso_gemm_f16_64x64_dirA;
     id<MTLComputePipelineState> pso_lm_head_sparse_f16;
     id<MTLComputePipelineState> pso_lm_head_sparse_q4;
+    id<MTLComputePipelineState> pso_gemv_q4_0ulp;
+    id<MTLComputePipelineState> pso_splitk_reduce;
+    id<MTLComputePipelineState> pso_gemm_q4_8sg_8x64;
+    id<MTLComputePipelineState> pso_gate_up_swiglu_q4_8x64;
+    id<MTLComputePipelineState> pso_gate_up_swiglu_q4_32x64;
     id<MTLComputePipelineState> pso_gemm_q4_8x32;
     id<MTLComputePipelineState> pso_gemm_q4_8x64;
     id<MTLComputePipelineState> pso_gemm_q4_16x64;
@@ -55,6 +60,11 @@ typedef struct {
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_1row_d128;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_1row_d64;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s8_merge;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s32_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s32_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s32_1row_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s32_1row_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_f16_s32_merge;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
     id<MTLComputePipelineState> pso_bitset_argmax;
@@ -66,7 +76,7 @@ typedef struct {
 
 typedef struct { uint32_t B; uint32_t H; float eps; } host_rms_params_t;
 typedef struct { uint32_t B; uint32_t N; uint32_t K; } host_gemm_params_t;
-typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t N; uint32_t K; uint32_t _pad; } host_q4_gemm_params_t;
+typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t N; uint32_t K; uint32_t splits; } host_q4_gemm_params_t;
 typedef struct { uint32_t B; uint32_t H; } host_embed_params_t;
 typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t H; } host_q4_embed_params_t;
 typedef struct {
@@ -87,6 +97,9 @@ typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t K; uint32_t max_
 #define KONT_SPARSE_LM_MAX_CANDS 2048u
 #define KONT_METAL_SLOTS 2u
 #define KONT_MPS_CACHE_CAP 32
+#define KONT_FLASH_STRICT_SPLITS 8u
+#define KONT_FLASH_FAST_SPLITS 32u
+#define KONT_Q4_MAX_SPLITK 4u
 
 /* Retained independently by the slot and completion block so delayed delivery
  * never dereferences reusable slot storage. */
