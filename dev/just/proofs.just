@@ -83,6 +83,7 @@ verify-lean:
     lean dev/proofs/lean/TreeCancelRadixRefinement.lean
     lean dev/proofs/lean/MultiLevelTreeRefinement.lean
     lean dev/proofs/lean/CpuSimdQ4Invariance.lean
+    lean dev/proofs/lean/HardwareBackendTaxonomy.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

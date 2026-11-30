@@ -268,5 +268,14 @@ void kont_metal_backend_register(void);
 #if defined(KONT_ENABLE_CUDA)
 void kont_cuda_backend_register(void);
 #endif
+#if defined(KONT_ENABLE_ASCEND)
+void kont_ascend_backend_register(void);
+#endif
+#if defined(KONT_ENABLE_ROCM)
+void kont_rocm_backend_register(void);
+#endif
+#if defined(KONT_ENABLE_VULKAN)
+void kont_vulkan_backend_register(void);
+#endif
 
 #endif /* KONT_INTERNAL_H */

@@ -58,6 +58,7 @@
     ((2) 'cuda)
     ((3) 'rocm)
     ((4) 'vulkan)
+    ((5) 'ascend)
     (else 'cpu)))
 
 (def (hardware-topology)

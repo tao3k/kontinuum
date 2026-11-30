@@ -31,8 +31,33 @@ typedef enum {
     KONT_BACKEND_CUDA   = 2,
     KONT_BACKEND_ROCM   = 3,
     KONT_BACKEND_VULKAN = 4,
-    KONT_BACKEND_COUNT  = 5
+    KONT_BACKEND_ASCEND = 5,
+    KONT_BACKEND_COUNT  = 6
 } kont_backend_id_t;
+
+typedef enum {
+    KONT_DEVICE_CLASS_CPU          = 0,
+    KONT_DEVICE_CLASS_DISCRETE_GPU = 1,
+    KONT_DEVICE_CLASS_UNIFIED_GPU  = 2,
+    KONT_DEVICE_CLASS_NPU          = 3
+} kont_device_class_t;
+
+typedef enum {
+    KONT_OS_LINUX  = 1u << 0, /* Primary production server OS (CPU/CUDA/Ascend/ROCm/Vulkan) */
+    KONT_OS_DARWIN = 1u << 1, /* Local Apple Silicon dev/edge OS (CPU/Metal) */
+    KONT_OS_POSIX  = (1u << 0) | (1u << 1)
+} kont_os_mask_t;
+
+typedef struct kont_backend_descriptor {
+    kont_backend_id_t   backend_id;
+    const char         *name;
+    const char         *vendor;
+    const char         *runtime_api;
+    kont_device_class_t device_class;
+    uint32_t            supported_os_mask;
+    uint8_t             supports_vmm;
+    uint8_t             supports_0ulp_contract;
+} kont_backend_descriptor_t;
 
 typedef enum {
     KONT_OP_EMBED         = 0,
@@ -150,6 +175,14 @@ typedef struct kont_backend_ops {
 } kont_backend_ops_t;
 
 /* Backend & 6-Tuple Kernel Registry API. */
+const char                      *kont_host_os_name(void);
+const char                      *kont_host_arch_name(void);
+uint32_t                         kont_backend_count(void);
+const kont_backend_descriptor_t *kont_backend_descriptor(kont_backend_id_t id);
+const char                      *kont_backend_vendor(const char *backend_name);
+const char                      *kont_backend_runtime_api(const char *backend_name);
+int32_t                          kont_backend_device_class(const char *backend_name);
+uint32_t                         kont_backend_os_mask(const char *backend_name);
 int32_t                    kont_backend_register(const kont_backend_ops_t *ops);
 int32_t                    kont_backend_parse(const char *name);
 const char                *kont_backend_name_of(kont_backend_id_t id);

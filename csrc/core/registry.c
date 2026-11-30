@@ -291,11 +291,20 @@ static void registry_init_builtins(void) {
     kont_safetensors_format_register();
     kont_gguf_format_register();
     kont_cpu_backend_register();
+#if defined(KONT_ENABLE_CUDA)
+    kont_cuda_backend_register();
+#endif
+#if defined(KONT_ENABLE_ASCEND)
+    kont_ascend_backend_register();
+#endif
+#if defined(KONT_ENABLE_ROCM)
+    kont_rocm_backend_register();
+#endif
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
     kont_metal_backend_register();
 #endif
-#if defined(KONT_ENABLE_CUDA)
-    kont_cuda_backend_register();
+#if defined(KONT_ENABLE_VULKAN)
+    kont_vulkan_backend_register();
 #endif
 }
 
@@ -394,8 +403,10 @@ int32_t kont_backend_parse(const char *name) {
     if (str_eq_ci(name, "cpu") || str_eq_ci(name, "amx") || str_eq_ci(name, "accelerate")) return KONT_BACKEND_CPU;
     if (str_eq_ci(name, "metal") || str_eq_ci(name, "mps"))  return KONT_BACKEND_METAL;
     if (str_eq_ci(name, "cuda") || str_eq_ci(name, "gpu"))   return KONT_BACKEND_CUDA;
-    if (str_eq_ci(name, "rocm"))                             return KONT_BACKEND_ROCM;
+    if (str_eq_ci(name, "rocm") || str_eq_ci(name, "hip"))   return KONT_BACKEND_ROCM;
     if (str_eq_ci(name, "vulkan"))                           return KONT_BACKEND_VULKAN;
+    if (str_eq_ci(name, "ascend") || str_eq_ci(name, "cann") ||
+        str_eq_ci(name, "npu") || str_eq_ci(name, "huawei")) return KONT_BACKEND_ASCEND;
     return -2;
 }
 
@@ -406,6 +417,7 @@ const char *kont_backend_name_of(kont_backend_id_t id) {
         case KONT_BACKEND_CUDA:   return "cuda";
         case KONT_BACKEND_ROCM:   return "rocm";
         case KONT_BACKEND_VULKAN: return "vulkan";
+        case KONT_BACKEND_ASCEND: return "ascend";
         default:                  return "unknown";
     }
 }
@@ -415,10 +427,13 @@ static const kont_backend_ops_t *resolve_backend_ops(const char *backend_name, k
     int32_t req = kont_backend_parse(backend_name);
     if (req == -2) return NULL;
 
+    /* OS-neutral datacenter-first accelerator priority (ADR-0009):
+     *   CUDA (NVIDIA) > Ascend (Huawei NPU) > ROCm (AMD) > Metal (Apple) > Vulkan > Portable CPU. */
     static const kont_backend_id_t auto_order[] = {
         KONT_BACKEND_CUDA,
-        KONT_BACKEND_METAL,
+        KONT_BACKEND_ASCEND,
         KONT_BACKEND_ROCM,
+        KONT_BACKEND_METAL,
         KONT_BACKEND_VULKAN,
         KONT_BACKEND_CPU
     };

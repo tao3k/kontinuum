@@ -16,7 +16,7 @@
              (arena ((.get mod arena-create) 64 4096))
              (b0 ((.get mod slab-alloc!) arena))
              (ring ((.get mod ring-create) 64)))
-        (check (pair? (memq backend '(cpu metal cuda rocm vulkan))) => #t)
+        (check (pair? (memq backend '(cpu metal cuda rocm vulkan ascend))) => #t)
         (check (>= b0 0) => #t)
         (check ((.get mod arena-live-blocks) arena) => 1)
         (check ((.get mod slab-retain!) arena b0) => 2)
@@ -439,4 +439,42 @@
                   (mtl-toks (run-backend "metal")))
               (check cpu-toks => mtl-toks))
             (c-kont-tok-destroy tok)
-            (c-kont-model-destroy m)))))))
+            (c-kont-model-destroy m)))))
+
+    (test-case "ADR-0009 OS-neutral 6-backend hardware taxonomy (CPU/CUDA/Ascend/ROCm/Vulkan/Metal) & fail-closed isolation"
+      (check (pair? (member (c-kont-host-os-name) '("linux" "darwin"))) => #t)
+      (check (pair? (member (c-kont-host-arch-name) '("arm64" "x86_64" "riscv64"))) => #t)
+      (check (c-kont-backend-count) => 6)
+      ;; Huawei Ascend NPU aliases & metadata
+      (check (c-kont-backend-parse "ascend") => 5)
+      (check (c-kont-backend-parse "cann") => 5)
+      (check (c-kont-backend-parse "npu") => 5)
+      (check (c-kont-backend-parse "huawei") => 5)
+      (check (c-kont-backend-name-of 5) => "ascend")
+      (check (c-kont-backend-vendor "ascend") => "Huawei")
+      (check (c-kont-backend-runtime-api "ascend") => "CANN/AscendCL")
+      (check (c-kont-backend-device-class "ascend") => 3) ;; NPU
+      (check (c-kont-backend-os-mask "ascend") => 1)      ;; Linux only
+      ;; NVIDIA CUDA / AMD ROCm / Khronos Vulkan / Apple Metal / Portable CPU metadata
+      (check (c-kont-backend-vendor "cuda") => "NVIDIA")
+      (check (c-kont-backend-runtime-api "cuda") => "CUDA/cuBLAS/VMM")
+      (check (c-kont-backend-device-class "cuda") => 1)   ;; DISCRETE_GPU
+      (check (c-kont-backend-os-mask "cuda") => 1)        ;; Linux only
+      (check (c-kont-backend-vendor "rocm") => "AMD")
+      (check (c-kont-backend-os-mask "rocm") => 1)        ;; Linux only
+      (check (c-kont-backend-vendor "vulkan") => "Khronos")
+      (check (c-kont-backend-os-mask "vulkan") => 1)      ;; Linux only
+      (check (c-kont-backend-vendor "metal") => "Apple")
+      (check (c-kont-backend-device-class "metal") => 2)  ;; UNIFIED_GPU
+      (check (c-kont-backend-os-mask "metal") => 2)       ;; Darwin only
+      (check (c-kont-backend-vendor "cpu") => "Portable")
+      (check (c-kont-backend-device-class "cpu") => 0)    ;; CPU
+      (check (c-kont-backend-os-mask "cpu") => 3)         ;; Linux | Darwin (POSIX)
+      ;; Cross-OS fail-closed check: Linux-only accelerators strictly unavailable on Darwin,
+      ;; and Metal strictly unavailable on Linux.
+      (when (string=? (c-kont-host-os-name) "darwin")
+        (check (c-kont-backend-available "ascend") => 0)
+        (check (c-kont-backend-available "cuda") => 0)
+        (check (c-kont-backend-available "rocm") => 0))
+      (when (string=? (c-kont-host-os-name) "linux")
+        (check (c-kont-backend-available "metal") => 0)))))

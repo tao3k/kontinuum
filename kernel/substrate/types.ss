@@ -17,7 +17,8 @@
       (Exactly 'metal)
       (Exactly 'cuda)
       (Exactly 'rocm)
-      (Exactly 'vulkan)))
+      (Exactly 'vulkan)
+      (Exactly 'ascend)))
 
 (define-type (ForeignHandleValue @ Type.)
   .element?: foreign?)
