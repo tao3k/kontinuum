@@ -11,7 +11,7 @@
 ;;;   D. Bit-Exact Batch-Invariant FP32 RMSNorm (batch=1 vs batch=64, 0 ULP)
 ;;;   E. AOT -O Compiled Gerbil-Ascent Multi-Node Incremental Scheduler (40 ticks x 12 conts)
 
-(import :kontinuum-native/kontinuum-ffi
+(import :kontinuum-substrate/ffi
         :tao3k/kontinuum/compiler/ascent-scheduler/objects)
 (export main)
 

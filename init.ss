@@ -8,12 +8,6 @@
 (import :tao3k/yuanxu/module-system/selection/init-syntax)
 
 (yuanxu!
-  ;; Upstream Fun-Flow control plane selected on demand from agentic-ai-lab.
-  :load-modules (from: :tao3k/agentic-ai-lab/init ModulesSource)
-    mode: explicit
-    mount: LabModules
-    (funflow)
-
   ;; ── 3-Axis Orthogonal Profile Registry (exec.*, tiering.*, assurance.*) ──
   :load-modules "./profiles"
     mode: auto
@@ -37,12 +31,20 @@
     :profiles (exec.phase0-sim assurance.contract-verified)
     :test-dir "./t"
 
-  ;; ── Two-Tier GPU Execution & Kernel Moat Co-Design Plane ──
+  ;; ── Two-Tier Execution & Kernel Moat Co-Design Plane ──
   :load-modules "./kernel"
     mode: auto
     mount: Kernel
     export: KernelSource
     :profiles (exec.tier2-persistent-megakernel assurance.batch-invariant)
+    :test-dir "./t"
+
+  ;; ── Pluggable POO C4 Model-Family Registry (ADR-0006 Step B) ──
+  :load-modules "./models"
+    mode: auto
+    mount: Models
+    export: ModelsSource
+    :profiles (exec.phase0-sim assurance.contract-verified)
     :test-dir "./t"
 
   ;; ── Executable RFC Phase-0 Verification Scenarios ──

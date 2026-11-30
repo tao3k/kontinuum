@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+smp_serve_bin := gerbil_path + "/bin/kontinuum-serve"
+
+# Compile the backend-agnostic OpenAI HTTP/SSE inference server binary without launching it.
+[group('serve')]
+build-serve: build-smp-ffi
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
+      runtime/evolution/atomic.ss runtime/temporal-causality/store.ss runtime/evidence/store.ss runtime/evolution/engine.ss kernel/tile-schedule/funcs.ss kernel/tile-schedule/online-solver.ss compiler/contract-decoder/dfa-compiler.ss compiler/contract-decoder/tool-call-compiler.ss
+    cd "{{ justfile_directory() }}/server" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
+      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
+      http-json.ss fact-store.ss plan-repair.ss graph-kv-serve.ss serve-types.ss kv-tiering.ss spec-pipeline.ss mode-selector.ss spec-batch.ss prefill-coalescer.ss dfa-tools.ss causal-dispatch.ss online-cut-policy.ss metrics-routes.ss
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe \
+      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
+      -o "{{ smp_serve_bin }}" bin/kontinuum-serve.ss
+
+# Compile and launch the Backend-Agnostic Continuous-Batching OpenAI HTTP/SSE inference server (zero Python/Rust).
+[group('serve')]
+serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8": build-serve
+    KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" KONTINUUM_FORMAT="{{ format }}" "{{ smp_serve_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"

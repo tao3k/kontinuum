@@ -1,0 +1,156 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0011: Cost-Gated Async DRAM<->HBM Prefetch, Streaming-Victim ITL Protection & 12K Long-Context Multi-Tenant Scheduling (Phase O)
+#+OPTIONS: toc:2
+
+* Status
+
+Accepted and live-verified on Apple M2 Pro Metal (=Qwen2.5-0.5B-Instruct= FP16 and
+=Qwen2.5-3B-Instruct= Q4_0) across both 4K multi-session and 11.5K/12K long-context
+(=max_seq_len=16384=) regimes with full Quint + Lean 4 formal grounding and 100%
+pure-Gerbil Scheme verification (=benchmarks/phase-o-eval.ss=, =just verify-formal=,
+=just verify-portable-c11=, =just test=, =just test-e2e=). Directly closes Phase N's
+honest unified-memory boundary finding in
+[[file:adr-0010-tiered-kv-and-closed-loop-scheduling.org][ADR-0010]].
+
+* Context & Problem Statement
+
+Phase N (=e963a16=) reduced critical-path DRAM->HBM scheduler stalls by *373x--709x*
+(=48.30->0.13 ms= on 0.5B; =210.67->0.30 ms= on 3B) via True-SMP disjoint-slab async
+prefetch, but its honest adversarial audit identified a unified-memory tradeoff:
+
+1. *Unified-Memory $T_{\text{copy}} < T_{\text{wave}}$ Blind-Defer Penalty*:
+   On Apple Silicon unified memory, a 4K session copy (=3--13 ms=) is shorter than
+   one Metal decode wave (=15--32 ms=). Unconditionally deferring a non-streaming
+   resuming request by 1 GPU wave incurred $+16 \times (T_{\text{wave}} - T_{\text{copy}})$
+   (=+2.4%..+6.3%=) on resuming-request wall time even when no latency-sensitive
+   streaming victim needed protection.
+2. *Live Streaming-Victim ITL Quantification*: Phase N measured scheduler critical-path
+   stall, but did not yet directly quantify an active concurrent SSE stream's
+   end-to-end ITL spike under synchronous DRAM restore vs cost-gated async prefetch.
+3. *Long-Context 12K--16K Multi-Tenant Verification*: Kontinuum's unbounded Lineage-GQA
+   and two-tier KV engine had not yet been stress-tested end-to-end at =12K= context
+   (=max_seq_len=16384=, =~715= slabs/session) under tight HBM with strict 0-ULP parity
+   and zero HBM/DRAM drain leaks.
+
+* Formal Grounding (Before Implementation)
+
+- *Quint Spec #19* ([[file:../proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx.qnt][cost_gated_prefetch_longctx.qnt]],
+  [[file:../proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx_adversarial.qnt][adversarial suite]]):
+  8 invariants (=invStreamingVictimProtected=, =invNoWastefulBatchDefer=,
+  =invHeavyCopyOverlapped=, =invCopyRateEwmaBounded=, =invIdleGpuNeverDefers=,
+  =invLongCtxHbmBounded=, =invExactO1DualTierConservation=, =invZeroLeakOnDrain=);
+  8/8 adversarial suite passing (1 clean multi-regime trace + 7 independent
+  mutants) and 2,000 random traces (25 steps) with 0 violations. Registered as the
+  43rd local Yuanxu owner in
+  [[file:../../t/integration/module-publication/loader-ownership-test.ss][loader-ownership-test.ss]].
+- *Lean 4 Theorems 63--65* ([[file:../proofs/lean/CostGatedPrefetchLongCtx.lean][CostGatedPrefetchLongCtx.lean]], 0 warnings, 0 =sorry=):
+  - *Theorem 63* (=cost_gated_prefetch_dominates_blind_defer_and_sync=): proves
+    that deferring 1 active GPU wave iff
+    $(\text{hasVictim} \land T_{\text{copy}} \ge \text{floor}) \lor (2 \cdot T_{\text{copy}} \ge T_{\text{wave}})$
+    strictly dominates always-sync on streaming victims and heavy restores while
+    strictly saving $T_{\text{wave}} - T_{\text{copy}} > 0$ per turn over blind
+    1-wave defer on fast non-streaming batch copies.
+  - *Theorem 64* (=copy_rate_ewma_contraction_and_bounds=): proves convex 70/30
+    EWMA copy-rate estimation preserves $[r_{\min}, r_{\max}]$ invariance and
+    contracts monotonically toward true hardware copy bandwidth.
+  - *Theorem 65* (=long_context_multi_tenant_tier_conservation_and_progress=):
+    proves multi-tenant 12K--16K tight-HBM tiering conserves exact dual-tier
+    slabs with deadlock-free single-request progress.
+
+* Architecture & Implementation
+
+** O1: Cost-Gated Async Prefetch & Quiescent Copy-Rate EWMA
+- [[file:../../server/kv-tiering.ss][server/kv-tiering.ss]] (678 lines, zero =Any=/:t)
+  and [[file:../../server/mode-selector.ss][server/mode-selector.ss]] (895 lines):
+  - Tracks online bounded 70/30 EWMA =*kv-copy-ms-per-blk*= in =[0.004, 2.0]= ms/slab,
+    sampled *exclusively from quiescent copies* (offload and synchronous restore)
+    to prevent unified-memory GPU bus contention on concurrent =bg_copy= from
+    creating a positive feedback loop (discovered and fixed live on M2 Pro silicon).
+  - =admit-headroom-check!= receives live =(current-active-wave-ms (length active))=
+    and =(current-itl-budget-ms)= from [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]]
+    (kept at 950 lines, zero bloat) and applies =KONTINUUM_KV_PREFETCH_GATE=
+    (=cost= default, =always= blind Phase N baseline, =hint= pre-BPE hint-only):
+    1. If =pf-state == 1= (already copying from pre-BPE hint): always defer 1 wave.
+    2. If =pf-state == 0= and active has a streaming SSE or tight-deadline victim
+       with $T_{\text{copy}} \ge \min(1.5\text{ ms}, 0.12 B_{\text{ITL}})$: kick async
+       prefetch & defer 1 wave (=async_prefetch_cost_defers_victim=).
+    3. Else if $2 \cdot T_{\text{copy}} \ge T_{\text{wave}}$ (12K+ long context or
+       discrete PCIe H2D): kick async prefetch & defer 1 wave
+       (=async_prefetch_cost_defers_heavy=).
+    4. Else (fast unified-memory non-streaming batch): admit immediately via fast
+       sync restore (=async_prefetch_cost_bypasses_fast=), zero wasteful 1-wave stall.
+  - Strictly bypassed whenever =active= is empty (deadlock-freedom).
+
+** O2: 12K Long-Context 0-ULP Metal Substrate & Multi-Tenant Tight-HBM
+- [[file:../../t/yanxu/Kernel/substrate/substrate-test.ss][substrate-test.ss]] adds
+  live =12,288=-token (=768= shared KV blocks, =D=64= & =D=128=, =B=8=) Metal
+  Lineage-GQA 0-ULP regressions (=memcmp == 0= vs =B=1 1row_s8=).
+- [[file:../../t/integration/http/sealed-openai-e2e-test.ss][sealed-openai-e2e-test.ss]]
+  Check #25 verifies =prefetch_gate_mode == "cost"= and =copy_ms_per_slab_ewma > 0.0=.
+
+* Live Apple M2 Pro Silicon & Adversarial Results (=benchmarks/phase-o-eval.ss=)
+
+All arms verify 100% =0-ULP= greedy text AND full 151,936-vocab FP32 logits FNV-64
+chain parity plus =0= OOMs and exact =HBM_live = 0 & DRAM_live = 0= on sealed-5-route
+TTL drain.
+
+** Exp O-A: 3-Way Prefetch Gate Ablation (=Sync(M)= vs =Blind-Defer(N)= vs =Cost-Gated(O1)=)
+(Tight HBM =arena_blocks = 760=, 8 distinct ~4K sessions = ~2,000 slabs; Part 1 hits
+a live 48-token SSE victim with 2 staggered 4K DRAM restores; Part 2 runs 16
+non-streaming batch turns; =0.5B= =task-10023= load =10.4->28.0=, =3B= =task-10028= load =33.1->23.1=.)
+
+| Model | Arm | SSE Victim ITL =p50 / p95 / MAX= (ms) | Victim =v_crit= (ms, =def_vic=) | Batch 16-Turn Wall (ms) | Batch =b_crit= (ms, =byp_fast / def_hvy=) | =rate= (ms/blk) | 0-ULP (=vic / batch=) | Drain (=HBM / DRAM=) |
+|-------+-----+---------------------------------------+---------------------------------+-------------------------+-------------------------------------------+-----------------+-----------------------+----------------------|
+| =0.5B-F16= | =Sync(M)= | 13.8 / 18.9 / 71.6 | 37.62 (=0=) | 3,765.1 | 124.53 (=0 / 0=) | 0.0107 | REF | 0 / 0 |
+| =0.5B-F16= | =Blind-Defer(N)= | 11.7 / 19.6 / 36.1 | 0.06 (=0=) | 3,801.1 (+36.0) | 8.93 (=0 / 12=) | 0.0133 | 1/1 / 16/16 | 0 / 0 |
+| =0.5B-F16= | *Cost-Gated(O1)* | *12.7 / 18.8 / 34.0* (*2.11x* lower MAX) | *0.02* (*1,881x*, =1=) | *3,711.8* (*fastest!*) | 32.89 (*11* / 1) | 0.0125 | *1/1 / 16/16* | *0 / 0* |
+| =3B-Q4_0= | =Sync(M)= | 36.7 / 56.0 / 205.8 | 95.06 (=0=) | 11,503.2 | 412.38 (=0 / 0=) | 0.0823 | REF | 0 / 0 |
+| =3B-Q4_0= | =Blind-Defer(N)= | 36.4 / 55.6 / 117.5 | 0.03 (=0=) | 10,268.8 | 0.14 (=0 / 13=) | 0.0313 | 1/1 / 16/16 | 0 / 0 |
+| =3B-Q4_0= | *Cost-Gated(O1)* | 41.7 / 67.1 / *185.4* | *0.02* (*4,753x*, =1=) | *10,942.1* (-561ms vs Sync) | 143.95 (*11* / 1) | 0.0399 | *1/1 / 16/16* | *0 / 0* |
+
+** Exp O-B: Live 12K Long-Context Multi-Tenant Tight-HBM (=max_seq_len = 16384=, =arena_blocks = 1600=)
+(4 distinct =11,477=-token sessions = ~2,858 slabs = *1.79×* HBM capacity;
+=45,692 / 45,748= tokens cached = =99.88%= on Turn-2 GPU-overlapped resumes.)
+
+| Model | Arm | T1 4×11.5K (ms) | T2 4×11.5K (ms) | Speedup vs Hard-Evict | Crit Stall (ms) | BG Copy (ms) | PF (=start/commit/0st=) | 12K 0-ULP | RSS / Peak (MB) | HBM Peak (MB) | DRAM (=off/rst blks=) / Drain | Cumul. Avoided KV-Read (GB) |
+|-------+-----+-----------------+-----------------+-----------------------+-----------------+--------------+-------------------------+-----------+-----------------+---------------+-------------------------------+-----------------------------|
+| =0.5B-F16= | =Hard-Evict(12K)= | 28,719.0 | 30,211.4 | REF | 0.00 | 0.00 | 0 / 0 / 0 | REF | 1,347.6 / 1,970.3 | 1,438 (269.6) | 0 / 0 (Drain =0/0=) | 5,224.06 |
+| =0.5B-F16= | =Sync-TwoTier(12K)= | 29,342.0 | 1,600.0 | *18.88x* | 41.46 | 0.00 | 0 / 0 / 0 | 4/4 | 2,018.0 / 2,018.0 | 1,441 (270.2) | 4,282 / 2,858 (=0/0=) | 2,614.56 |
+| =0.5B-F16= | *Cost-Gated-O1(12K)* | 29,210.9 | *1,599.4* | *18.89x* | *0.03* (*1,382x*) | 57.45 | *4 / 4 / 4* | *4/4* | 2,020.0 / 2,020.0 | 1,441 (270.2) | 4,282 / 2,858 (=0/0=) | 2,614.56 |
+| =3B-Q4_0= | =Hard-Evict(12K)= | 162,287.7 | 174,566.4 | REF | 0.00 | 0.00 | 0 / 0 / 0 | REF | 2,580.4 / 2,659.5 | 1,438 (808.9) | 0 / 0 (Drain =0/0=) | 15,672.15 |
+| =3B-Q4_0= | =Sync-TwoTier(12K)= | 184,540.9 | 6,330.5 | *27.58x* | 960.52 | 0.00 | 0 / 0 / 0 | 4/4 | 4,190.0 / 4,190.0 | 1,441 (810.6) | 2,858 / 2,858 (=0/0=) | 7,843.69 |
+| =3B-Q4_0= | *Cost-Gated-O1(12K)* | 192,102.1 | *6,037.5* | *28.91x* (-168.5s) | *0.08* (*12,006x*) | 998.80 | *4 / 4 / 4* | *4/4* | 4,177.8 / 4,178.2 | 1,441 (810.6) | 2,858 / 2,858 (=0/0=) | 7,843.69 |
+
+* Honest Adversarial Self-Audit
+
+1. *Live Discovery & Fix of Unified-Memory EWMA Positive Feedback*: Initial =0.5B=
+   silicon probing (=task-10012=) fed GPU-contended concurrent =bg_copy= timings
+   into =*kv-copy-ms-per-blk*=, which inflated the rate *3.5x* (=0.0068 -> 0.0261 ->
+   0.0979 ms/blk=) due to Apple Silicon LPDDR5 bus contention and caused a positive
+   feedback loop (=def_hvy=12=, =Batch16T 3,592 -> 4,416 ms=). Restricting
+   =record-copy-rate-obs!= strictly to *quiescent* copies (offload + sync restore)
+   immediately eliminated the loop (=task-10023=: =byp_fast 1->11=, =Batch16T=
+   *3,711.8 ms* beating both Sync *3,765.1 ms* and Blind *3,801.1 ms*; =12K=
+   *1,599.4 ms* with *4/4* zero-stall hits).
+2. *3B Exp O-A Sequential Host-Load Variance*: Under heavy ambient host contention
+   (=load 33.1 -> 23.1= in =task-10028=), =3B= =Cost-Gated(O1)= eliminated *99.98%*
+   of streaming-victim copy stall (=v_crit: 95.06 -> 0.02 ms=, =def_vic=1=) and beat
+   =Sync(M)= by *-561.1 ms* on 16-turn batch wall (=11,503.2 -> 10,942.1 ms=,
+   =byp_fast=11=), while =Blind-Defer(N)= recorded lower wall (=10,268.8 ms=) and
+   lower victim MAX ITL (=117.5= vs =185.4 ms=) during a transiently quieter window
+   (visible in baseline decode =p50=: =36.4= vs =41.7 ms=, a =14.5%= ambient delta).
+   Repeated quiet-host interleaved trials remain recommended for tight sub-10% 3B
+   4K wall deltas.
+3. *Why Pre-BPE Hints Dominated 12K Over =def_hvy=*: At =11,477= tokens, CPU BPE
+   tokenization itself takes ~30--50 ms, allowing =kv-tiering-hint-prefetch!= to
+   complete *4/4* full =137--428 MB= DRAM->HBM copies before =admit-headroom-check!=
+   was even reached (=zero_stall=4/4=, =def_hvy=0=), cutting =3B= 12K critical-path
+   stall *12,006x* (=960.52 -> 0.08 ms=) AND shaving *-293.0 ms* off total 12K wall.
+4. *Separated Memory Semantics*: =lineage_kv_bytes_saved= (=2.61--15.67 TB= in Exp O-B)
+   measures *cumulative avoided HBM attention-read traffic* across 256-row prefill
+   chunks, NOT resident RSS reduction; RSS (=4.18 GB= peak on 3B 12K due to unified
+   HBM+DRAM residency), Peak HBM Slabs (=810.6 MB=), and Drain (=HBM=0 / DRAM=0=)
+   are reported independently.

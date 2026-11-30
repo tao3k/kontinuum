@@ -12,6 +12,7 @@
   tags: '(kontinuum
           kontinuum.layer.kernel
           kontinuum.cap.persistent-kernel
+          kontinuum.cap.composable-schedule-dsl
           kontinuum.assurance.batch-invariant)
   core:
   (.o admissions: (.o)
@@ -24,5 +25,21 @@
                           qkv-proj: impl.QKVProjectionTile.
                           tree-attention: impl.TreeAttentionTile.
                           ssm-step: impl.SSMStepTile.)
-          contracts: (.o tile-task: impl.TileTaskContract)))
+          contracts: (.o tile-task: impl.TileTaskContract)
+          make-canonical-clause-program: impl.make-canonical-clause-program
+          make-mixed-family-decode-program: impl.make-mixed-family-decode-program
+          make-speculative-tree-program: impl.make-speculative-tree-program
+          find-cursor: impl.find-cursor
+          inspect-cursor: impl.inspect-cursor
+          inspect-region-footprint: impl.inspect-region-footprint
+          inspect-cuts: impl.inspect-cuts
+          sched-fuse-region: impl.sched-fuse-region
+          sched-place-cut: impl.sched-place-cut
+          sched-set-cut-policy: impl.sched-set-cut-policy
+          sched-pack-shared-prefix: impl.sched-pack-shared-prefix
+          sched-select-tile: impl.sched-select-tile
+          sched-set-dispatch-width: impl.sched-set-dispatch-width
+          verify-schedule-legality: impl.verify-schedule-legality
+          solve-joint-schedule: impl.solve-joint-schedule
+          lower-schedule-to-metal-plan: impl.lower-schedule-to-metal-plan))
   features: (.o))

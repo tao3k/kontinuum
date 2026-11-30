@@ -13,6 +13,9 @@
         ModelStepFn
         DecodeReportType
         AdversarialBenchmarkAlist
+        SqlRollbackAlist
+        JsonPlusRollbackAlist
+        TypeScriptRollbackAlist
         ContractDecoderContractsType
         ContractDecoderScopeType)
 
@@ -38,6 +41,30 @@
                     (assq 'waste-reduction-pct v)
                     #t)))
 
+(define-type (SqlRollbackAlist @ Type.)
+  .element?: (lambda (v)
+               (and (list? v)
+                    (assq 'sql-accepted? v)
+                    (assq 'waste-reduction-pct v)
+                    (assq 'zero-leak? v)
+                    #t)))
+
+(define-type (JsonPlusRollbackAlist @ Type.)
+  .element?: (lambda (v)
+               (and (list? v)
+                    (assq 'json-plus-accepted? v)
+                    (assq 'waste-reduction-pct v)
+                    (assq 'zero-leak? v)
+                    #t)))
+
+(define-type (TypeScriptRollbackAlist @ Type.)
+  .element?: (lambda (v)
+               (and (list? v)
+                    (assq 'ts-accepted? v)
+                    (assq 'waste-reduction-pct v)
+                    (assq 'zero-leak? v)
+                    #t)))
+
 (define-type ContractDecoderContractsType
   (.cc (Record plan-step: [Type]
                plan-budget: [Type])
@@ -51,6 +78,9 @@
                decode-with-structural-contract: [(.cc Function. inputs: [KVPoolType ModelStepFn] optional: [Integer] outputs: [DecodeReportType])]
                baseline-generate-then-retry: [(.cc Function. inputs: [KVPoolType (List (List String))] outputs: [DecodeReportType])]
                run-adversarial-contract-benchmark: [(.cc Function. inputs: [KVPoolType KVPoolType] outputs: [AdversarialBenchmarkAlist])]
+               run-dependent-sql-rollback-benchmark: [(.cc Function. inputs: [KVPoolType] outputs: [SqlRollbackAlist])]
+               run-dependent-json-plus-rollback-benchmark: [(.cc Function. inputs: [KVPoolType] outputs: [JsonPlusRollbackAlist])]
+               run-dependent-typescript-rollback-benchmark: [(.cc Function. inputs: [KVPoolType] outputs: [TypeScriptRollbackAlist])]
                contracts: [ContractDecoderContractsType])
        identity: 'contract-decoder/scope
        sealed: #t))

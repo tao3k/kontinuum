@@ -1,0 +1,143 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Strict Qwen2.5-0.5B prefill on Apple M2 Pro
+#+DATE: 2026-11-28
+
+The follow-up measurement covers all four SGLang workload shapes, the two
+Kontinuum numerical profiles, and their hardware, precision and timing
+conditions. [[file:qwen05-sglang-matrix.org][Qwen serving comparison matrix]]
+
+* Serving comparison
+
+The standard Kontinuum server completed a 2,048-input, 24-output request in
+1.924 seconds at the median. The gap to the published SGLang main row is
+0.524 seconds. All Kontinuum timings include the complete nonstreaming HTTP
+response, use greedy generation and have zero cached prompt tokens.
+
+| Engine and build | Device | Unquantized weights in execution | Median or published seconds |
+|------------------+--------+----------------------------------+-----------------------------|
+| Kontinuum original substrate, fixed server, two runs | M2 Pro, 19 GPU cores, 32 GB | FP16 | 4.066, 4.125 |
+| Kontinuum optimized substrate, same server, two runs | M2 Pro, 19 GPU cores, 32 GB | FP16 | 1.981, 2.036 |
+| Kontinuum optimized substrate, current standard server | M2 Pro, 19 GPU cores, 32 GB | FP16 | 1.924 |
+| SGLang MLX main at 6103a8c, upstream report | M2 | BF16 | 1.40 |
+| SGLang MLX proposed change in the same report | M2 | BF16 | 1.14 |
+
+Every local run started a fresh server, warmed it once, and measured five
+serial completions. The fixed-server order was original, optimized, optimized,
+original. Across ten measured requests per substrate, the medians were
+4.071 and 1.987 seconds, a 2.05x speedup. The separate standard-server
+row uses the current executable. All 30 local responses including warmups
+matched the text decoded from the independently checked 24 output IDs.
+The input was 2,048 copies of token 2518. The local and published rows use
+the same named checkpoint, input/output lengths, and chunk limit. SGLang
+reported M2 and BF16. Its speed table leaves prompt IDs, repetitions,
+aggregation, cache hits for this timing row and exact timer boundaries
+unspecified. [[https://github.com/sgl-project/sglang/pull/41264][Upstream measurements]]
+
+* Default dispatch and numerical acceptance
+
+On the M2 Pro and the validated Qwen geometry (24 layers, 896 hidden, 4864
+FFN, 14 query heads, 2 KV heads, vocabulary 151,936, 16-token pages), the
+default deterministic FP16 route uses a 2-row by 32-column projection tile
+for logits-free waves of 64 through 2,048 rows. Each SIMD group reuses the
+inputs across eight output channels. It preserves the two FP32 partial sums
+and the original 32-lane reduction order. Decode and small waves use the
+original GEMV. On the last layer a logits-free wave retires after publishing
+the rotated keys and values. Attention keeps the softmax probabilities in FP32
+and expands the FP16 values before the FP32 matrix products. The explicit MPS
+branch continues to be opt-in for this workload.
+
+The reference probe was rebuilt from the Metal sources at =a20bf4b=. The
+candidate was built with =just build-substrate= on a working tree based on
+=b50c32229b91=. Independent contexts generated 24 greedy outputs with fresh KV.
+The tests compared every finite FP32 logit as a 32-bit word, verified each
+native argmax, counted actual tile/MPS dispatches, and checked zero live KV
+blocks after releasing the sequences. Across 20 workloads the comparison
+covered 912 token positions and 138,565,632 logits, all bitwise equal.
+The mixed cases place tokens from multiple sequences into the same GPU wave.
+Each other multi-sequence case prefills sequences separately and batches their
+decode, as in the original qualification driver. [[file:qwen05-strict-prefill-samples.json][All samples, IDs, source and binary hashes]]
+
+| Workload | Input lengths | Chunk limit | Tile dispatches | Reference / candidate prefill GPU ms | Reference / candidate decode GPU ms | Differing logits |
+|----------+---------------+-------------+-----------------+--------------------------------------+-------------------------------------+------------------|
+| below-threshold | 24 | 2048 | 0 | 57.5 / 43.7 | 210.8 / 179.1 | 0 |
+| below-threshold-b4 | 24, 24, 24, 24 | 2048 | 0 | 159.5 / 163.1 | 279.2 / 345.0 | 0 |
+| threshold | 25 | 2048 | 0 | 48.3 / 43.9 | 184.7 / 178.6 | 0 |
+| above-threshold | 26 | 2048 | 0 | 45.9 / 45.1 | 175.3 / 177.1 | 0 |
+| 128-b1 | 128 | 2048 | 164 | 214.4 / 82.1 | 191.4 / 192.7 | 0 |
+| 128-b2 | 128, 128 | 2048 | 328 | 440.0 / 145.3 | 211.2 / 201.0 | 0 |
+| 128-b4 | 128, 128, 128, 128 | 2048 | 656 | 1007.1 / 325.7 | 302.5 / 381.8 | 0 |
+| 512-chunk64 | 512 | 64 | 1148 | 909.2 / 434.6 | 210.1 / 223.2 | 0 |
+| ragged-b4 | 65, 128, 257, 512 | 64 | 2132 | 1891.6 / 876.2 | 355.3 / 346.6 | 0 |
+| long-small-chunks | 512 | 23 | 0 | 910.9 / 967.7 | 207.8 / 219.9 | 0 |
+| 2048-serving-input | 2048 | 2048 | 164 | 3607.7 / 1596.3 | 266.0 / 324.8 | 0 |
+| 2048-b2 | 2048, 2048 | 2048 | 328 | 7670.6 / 3364.7 | 382.9 / 353.6 | 0 |
+| literal-b3 | 41, 46, 49 | 2048 | 0 | 230.1 / 292.7 | 260.5 / 261.1 | 0 |
+| mixed-64-b4 | 17, 17, 17, 17 | 64 | 164 | 115.2 / 59.6 | 302.9 / 360.6 | 0 |
+| mixed-ragged-b3 | 64, 128, 257 | 128 | 492 | 914.8 / 447.7 | 292.4 / 314.2 | 0 |
+| no-prefix | 1 | 2048 | 0 | 7.8 / 7.7 | 180.5 / 178.3 | 0 |
+| prefix-63 | 64 | 2048 | 0 | 107.5 / 109.7 | 182.8 / 195.9 | 0 |
+| prefix-64 | 65 | 2048 | 164 | 125.2 / 47.7 | 189.2 / 183.6 | 0 |
+| prefix-65 | 66 | 2048 | 164 | 117.1 / 47.6 | 189.5 / 192.3 | 0 |
+| prefix-2048 | 2049 | 2048 | 164 | 3922.8 / 1653.1 | 271.2 / 330.7 | 0 |
+
+Each of these diagnostic timings measures one native pass per arm. The formal
+HTTP medians above use uninstrumented binaries. Prefill includes the final
+prompt row which produces the first output. Decode includes the remaining
+23 forwards.
+
+* Remaining latency
+
+The median-wall request in a separate instrumented run took 3410.72 ms.
+Its prefill consumed 3031.70 GPU ms, decode 360.83 GPU ms,
+queue plus scheduler 0.68 ms, and time inside native calls
+outside GPU execution 13.26 ms. Completion and the remainder of the
+HTTP request added 4.26 ms. At this sample's decode and host
+costs, a 1,400 ms request allows 1021 ms for prefill.
+The repeat's median-wall request took 2355.20 ms, including 1921.16
+prefill GPU ms, 380.78 decode GPU ms and
+1.13 ms in queue and scheduler. Accounting for all other
+phases leaves 966 ms for prefill at the 1.40-second target. Both
+instrumented runs varied substantially; their phase timings belong to their own requests.
+
+An earlier diagnostic split command buffers around layer operations. The
+three gate, up and down projection intervals had medians of approximately
+15 ms each per executed FFN layer; the attention interval was about 17 ms.
+Splitting command buffers changes scheduling. The breakdown locates candidates
+for kernel work. Paired uninstrumented HTTP remains the performance check.
+
+The original MPS conversion changed full-vocabulary logits on every workload
+that actually dispatched it. Two further single-step 128-token English controls
+also failed against the original: switching to a different FP32 matrix
+reduction changed 151,927 logits, and rounding attention probabilities to half
+changed 151,933. Both selected the original greedy token in that step. Chunk
+limits 128, 256, 512, 768, 1024, and 1536 preserved logits for the 2048-token
+input; their timings varied across forward/reverse rounds. Fixed-width
+specialization also gave overlapping full-model prefill times. A fused gate/up
+and SwiGLU kernel kept all logits equal over five greedy steps on the 2048-token
+English prompt. In eight alternating runs, the median prefill was 1869 ms with
+fusion and 1637 ms with separate projections. The default
+keeps the 2048 chunk cap and the shared shape implementation.
+[[file:qwen05-mps-prefill.org][Prior MPS qualification]]
+
+* Reproduction
+
+Use the local unquantized Qwen2.5-0.5B-Instruct checkpoint and the built SMP
+server. The benchmark checks the serving token counts, completion reason,
+and prefix cache. Use a fresh output directory for each invocation.
+
+#+begin_src sh
+out=$(mktemp -d)
+GERBIL_PATH="$PWD/.gerbil" just build-substrate
+mkdir -p "$out/original"
+git archive a20bf4b csrc/metal | tar -x -C "$out/original"
+python3 benchmarks/fact-change/build_metal_observer.py --logits-probe --metal-dir "$out/original/csrc/metal" "$out/ref"
+python3 benchmarks/fact-change/build_metal_observer.py --logits-probe "$out/candidate"
+python3 benchmarks/qualify_strict_prefill.py "$out/ref/libkontinuum_substrate.dylib" "$out/candidate/libkontinuum_substrate.dylib" "$out/grid.jsonl"
+python3 benchmarks/sglang_qwen_request.py "$out/http"
+#+end_src
+
+For a paired replay supply the same =--server= executable and set =--library=
+to each frozen uninstrumented substrate in turn. The JSON file records the
+artifacts used in this measurement. [[file:../../benchmarks/qualify_strict_prefill.py][Numerical acceptance driver]] · [[file:../../benchmarks/sglang_qwen_request.py][HTTP driver]]

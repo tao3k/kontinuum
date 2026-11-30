@@ -1,0 +1,408 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Kontinuum Unified Audited C11 Engine ABI (ADR-0002 & ADR-0006).
+ * Single backend-agnostic, format-agnostic, lock-free native interface:
+ *   1. Host topology & RSS telemetry
+ *   2. SMP-safe off-heap COW KV/MLA/SSM slab arena & sequence handles
+ *   3. Lock-free C11 acquire/release SPSC command ring buffer
+ *   4. Arbitrary-size (128k-256k) Vocab Bitset Masking
+ *   5. Universal Model Lifecycle & Pluggable Format Loader (`kont_model_load`)
+ *   6. RadixTree Prefix Cache + Continuum TTL + Autellix PLAS Scheduler
+ *   7. Lock-Free Stateless Tokenizer Plugin ABI (`kont_tok_ops_t`)
+ *   8. Unified Pluggable Compute Engine, 6-Tuple 0-ULP Registry & Plan Hot-Swap
+ */
+
+#ifndef KONT_ABI_H
+#define KONT_ABI_H
+
+#include "kont_backend.h"
+#include "kont_tensor.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    KONT_TIER_HBM  = 0,
+    KONT_TIER_DRAM = 1,
+    KONT_TIER_RDMA = 2
+} kont_tier_t;
+
+typedef enum {
+    KONT_STATE_PAGED_KV     = 0,
+    KONT_STATE_MLA_LATENT   = 1,
+    KONT_STATE_SSM_SNAPSHOT = 2
+} kont_state_kind_t;
+
+typedef struct kont_ring        kont_ring_t;
+typedef struct kont_seq         kont_seq_t;
+typedef struct kont_offload_seq kont_offload_seq_t;
+typedef struct kont_decode_ctx  kont_decode_ctx_t;
+typedef struct kont_bitset     kont_bitset_t;
+typedef struct kont_radix      kont_radix_t;
+typedef struct kont_plas       kont_plas_t;
+typedef struct kont_tokenizer  kont_tokenizer_t;
+
+/* =========================================================================
+ * 1. Host Topology & Active Default Backend Telemetry
+ * ========================================================================= */
+int      kont_backend_kind(void);
+uint32_t kont_os_thread_bucket(void);
+uint32_t kont_hw_pcore_count(void);
+uint32_t kont_hw_ecore_count(void);
+uint32_t kont_hw_total_cores(void);
+uint32_t kont_hw_ram_mb(void);
+uint32_t kont_hw_cacheline_bytes(void);
+uint32_t kont_hw_l2_cache_kb(void);
+uint64_t kont_process_rss_kb(void);
+uint64_t kont_process_peak_rss_kb(void);
+
+/* =========================================================================
+ * 2. Off-Heap Linear KV/MLA/SSM Slab Arena (SMP-Safe C11 Atomic Refcounts)
+ * ========================================================================= */
+kont_arena_t *kont_arena_create(uint32_t max_blocks, uint32_t bytes_per_block);
+void          kont_arena_destroy(kont_arena_t *arena);
+int32_t       kont_slab_alloc(kont_arena_t *arena);
+int32_t       kont_slab_retain(kont_arena_t *arena, int32_t block_id);
+int32_t       kont_slab_release(kont_arena_t *arena, int32_t block_id);
+uint32_t      kont_slab_refcount(kont_arena_t *arena, int32_t block_id);
+int32_t       kont_slab_set_tier(kont_arena_t *arena, int32_t block_id, int32_t tier);
+int32_t       kont_slab_get_tier(kont_arena_t *arena, int32_t block_id);
+int32_t       kont_slab_set_state_kind(kont_arena_t *arena, int32_t block_id, int32_t state_kind);
+int32_t       kont_slab_get_state_kind(kont_arena_t *arena, int32_t block_id);
+uint32_t      kont_arena_live_blocks(kont_arena_t *arena);
+uint32_t      kont_arena_peak_live_blocks(kont_arena_t *arena);
+uint64_t      kont_arena_cow_copy_blocks(kont_arena_t *arena);
+uint64_t      kont_arena_cow_copy_bytes(kont_arena_t *arena);
+void          kont_arena_reset_stats(kont_arena_t *arena);
+uint64_t      kont_arena_bench_cow_ops(uint32_t ops);
+
+kont_seq_t   *kont_seq_create(kont_arena_t *arena, uint32_t max_blocks);
+kont_seq_t   *kont_seq_fork(kont_seq_t *parent);
+kont_seq_t   *kont_seq_fork_prefix(kont_seq_t *parent, uint32_t keep_blocks);
+kont_seq_t   *kont_seq_clone_eager(kont_seq_t *parent);
+int32_t       kont_seq_append_new_block(kont_seq_t *seq);
+int32_t       kont_seq_ensure_writable_block(kont_seq_t *seq, uint32_t blk_idx);
+uint32_t      kont_seq_block_count(const kont_seq_t *seq);
+int32_t       kont_seq_block_at(const kont_seq_t *seq, uint32_t idx);
+int32_t       kont_seq_release_all(kont_seq_t *seq);
+kont_offload_seq_t *kont_seq_offload_to_dram(kont_seq_t *seq);
+kont_seq_t   *kont_seq_reserve_for_restore(kont_arena_t *arena, const kont_offload_seq_t *off, uint32_t max_blocks);
+int32_t       kont_seq_copy_dram_into_reserved(kont_seq_t *dst_seq, const kont_offload_seq_t *off);
+kont_seq_t   *kont_seq_restore_from_dram(kont_arena_t *arena, const kont_offload_seq_t *off, uint32_t max_blocks);
+void          kont_offload_seq_destroy(kont_offload_seq_t *off);
+uint32_t      kont_offload_seq_block_count(const kont_offload_seq_t *off);
+uint32_t      kont_arena_dram_live_blocks(kont_arena_t *arena);
+uint64_t      kont_arena_offloaded_blocks(kont_arena_t *arena);
+uint64_t      kont_arena_restored_blocks(kont_arena_t *arena);
+
+/* =========================================================================
+ * 3. Lock-Free C11 Atomic SPSC Host<->Device Command RingBuffer (32B slots)
+ * ========================================================================= */
+kont_ring_t  *kont_ring_create(uint32_t capacity_pow2);
+void          kont_ring_destroy(kont_ring_t *ring);
+int32_t       kont_ring_enqueue(kont_ring_t *ring, uint64_t opcode, uint64_t cont_id, uint64_t block_id);
+int64_t       kont_ring_dequeue_checksum(kont_ring_t *ring);
+uint64_t      kont_ring_fence_epoch(kont_ring_t *ring);
+uint64_t      kont_ring_current_epoch(kont_ring_t *ring);
+uint64_t      kont_ring_bench_c(uint32_t ops);
+
+/* =========================================================================
+ * 4. 0-ULP Reference Verifiers & Arbitrary-Size Vocab Bitset Masking
+ * ========================================================================= */
+int32_t       kont_verify_batch_invariance_f32(uint32_t hidden_dim, uint32_t batch_size);
+int32_t       kont_verify_batch_gemm_invariance_f32(uint32_t dim, uint32_t batch_size);
+
+kont_bitset_t *kont_bitset_create(uint32_t vocab_size);
+void           kont_bitset_destroy(kont_bitset_t *bs);
+void           kont_bitset_clear_all(kont_bitset_t *bs);
+void           kont_bitset_set_all(kont_bitset_t *bs);
+void           kont_bitset_allow(kont_bitset_t *bs, uint32_t token_id);
+void           kont_bitset_ban(kont_bitset_t *bs, uint32_t token_id);
+void           kont_bitset_intersect(kont_bitset_t *dst, const kont_bitset_t *a, const kont_bitset_t *b);
+uint32_t       kont_bitset_popcount(const kont_bitset_t *bs);
+uint64_t       kont_bitset_bench_152k(uint32_t iters);
+
+/* =========================================================================
+ * 5. Universal Model Lifecycle, Pluggable Format Loader & Batch Staging
+ * ========================================================================= */
+kont_model_t *kont_model_create(uint32_t n_layers, uint32_t hidden_dim,
+                                uint32_t n_heads, uint32_t n_kv_heads,
+                                uint32_t ffn_dim, uint32_t vocab_size,
+                                uint32_t tokens_per_block, uint64_t seed);
+kont_model_t *kont_model_load(const char *path, const char *format_name,
+                              const char *dtype_name, uint32_t tokens_per_block);
+void          kont_model_destroy(kont_model_t *model);
+uint32_t      kont_model_kv_block_bytes(const kont_model_t *model);
+uint32_t      kont_model_tokens_per_block(const kont_model_t *model);
+uint32_t      kont_model_n_layers(const kont_model_t *model);
+uint32_t      kont_model_hidden_dim(const kont_model_t *model);
+uint32_t      kont_model_vocab_size(const kont_model_t *model);
+uint32_t      kont_model_weight_dtype(const kont_model_t *model);
+uint32_t      kont_model_state_kind(const kont_model_t *model);
+const char   *kont_model_arch_name(const kont_model_t *model);
+uint32_t      kont_model_has_qk_norm(const kont_model_t *model);
+
+int32_t       kont_model_save_safetensors(const kont_model_t *model, const char *path);
+kont_model_t *kont_model_load_safetensors(const char *path,
+                                          uint32_t n_layers, uint32_t hidden_dim,
+                                          uint32_t n_heads, uint32_t n_kv_heads,
+                                          uint32_t ffn_dim, uint32_t vocab_size,
+                                          uint32_t tokens_per_block);
+int32_t       kont_verify_safetensors_roundtrip(const char *path);
+int32_t       kont_model_save_gguf(const kont_model_t *model, const char *path, int32_t target_dtype);
+int32_t       kont_verify_gguf_roundtrip(const char *path, int32_t target_dtype);
+int32_t       kont_verify_qwen3_qk_norm_parity(const char *backend_name);
+
+kont_decode_ctx_t *kont_decode_ctx_create(const kont_model_t *model, uint32_t max_seq_len);
+void               kont_decode_ctx_destroy(kont_decode_ctx_t *ctx);
+int32_t            kont_model_decode_step(const kont_model_t *model,
+                                          kont_decode_ctx_t *ctx,
+                                          kont_seq_t *seq,
+                                          uint32_t pos,
+                                          int32_t token_id,
+                                          uint64_t allowed_mask_lo);
+
+kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *model,
+                                        uint32_t max_batch, uint32_t max_seq_len);
+void              kont_batch_ctx_destroy(kont_batch_ctx_t *bctx);
+void              kont_batch_reset(kont_batch_ctx_t *bctx);
+int32_t           kont_batch_push(kont_batch_ctx_t *bctx, kont_seq_t *seq,
+                                  uint32_t pos, int32_t token_id,
+                                  const kont_bitset_t *mask);
+int32_t           kont_batch_push_ex(kont_batch_ctx_t *bctx, kont_seq_t *seq,
+                                     uint32_t pos, int32_t token_id,
+                                     const kont_bitset_t *mask, int32_t want_logits);
+int32_t           kont_verify_selective_logits_0ulp(const char *backend_name);
+int32_t           kont_verify_dual_slot_logits_overlap_0ulp(const char *backend_name);
+int32_t           kont_verify_adaptive_chunk_0ulp_and_lazy_scratch(const char *backend_name);
+int32_t           kont_verify_two_tier_offload_0ulp(const char *backend_name);
+int32_t           kont_verify_async_prefetch_0ulp(const char *backend_name);
+int32_t           kont_batch_exec(const kont_model_t *model,
+                                  kont_batch_ctx_t *bctx,
+                                  int32_t deterministic_gemm);
+int32_t           kont_batch_result_token(const kont_batch_ctx_t *bctx, uint32_t idx);
+uint32_t          kont_batch_size(const kont_batch_ctx_t *bctx);
+
+int32_t           kont_verify_cow_tree_decode(uint32_t n_layers, uint32_t hidden_dim, uint32_t vocab_size);
+int32_t           kont_verify_partial_block_cow_isolation(void);
+
+/* =========================================================================
+ * 6. Fast-Path C11 RadixTree Prefix Cache + Continuum TTL & Autellix PLAS
+ * ========================================================================= */
+kont_radix_t *kont_radix_create(kont_arena_t *arena, uint32_t capacity);
+void          kont_radix_destroy(kont_radix_t *radix);
+int32_t       kont_radix_insert(kont_radix_t *radix, uint64_t prefix_hash, int32_t block_id, uint64_t now_ms);
+int32_t       kont_radix_lookup(kont_radix_t *radix, uint64_t prefix_hash, uint64_t now_ms);
+int32_t       kont_radix_pin_ttl(kont_radix_t *radix, uint64_t prefix_hash, uint64_t now_ms, uint64_t ttl_ms);
+int32_t       kont_radix_release(kont_radix_t *radix, uint64_t prefix_hash);
+uint32_t      kont_radix_evict_lru(kont_radix_t *radix, uint64_t now_ms, uint32_t max_evict);
+uint32_t      kont_radix_live_entries(const kont_radix_t *radix);
+
+kont_plas_t  *kont_plas_create(uint32_t max_programs);
+void          kont_plas_destroy(kont_plas_t *sched);
+int32_t       kont_plas_submit(kont_plas_t *sched, uint32_t prog_id, uint32_t remaining_tokens, uint64_t arrival_step);
+int32_t       kont_plas_step(kont_plas_t *sched, uint32_t token_budget, int32_t use_plas);
+uint32_t      kont_plas_last_picked_count(const kont_plas_t *sched);
+uint32_t      kont_plas_last_picked_at(const kont_plas_t *sched, uint32_t idx);
+uint32_t      kont_plas_bench_vs_fifo_x100(uint32_t n_monoliths, uint32_t n_short_agents, uint32_t budget);
+
+/* =========================================================================
+ * 7. Pluggable Lock-Free Stateless Tokenizer ABI (`kont_tok_ops_t`)
+ * ========================================================================= */
+typedef struct kont_tok_ops {
+    const char *name;
+    int32_t   (*encode_into)(const kont_tokenizer_t *tok, const char *text, size_t text_len,
+                             int32_t *out_ids, int32_t max_ids);
+    const char *(*decode_piece)(const kont_tokenizer_t *tok, int32_t token_id);
+    uint32_t  (*vocab_size)(const kont_tokenizer_t *tok);
+    int32_t   (*eos_id)(const kont_tokenizer_t *tok);
+    uint32_t  (*filter_ban_substr)(const kont_tokenizer_t *tok, kont_bitset_t *bs, const char *substr);
+    uint32_t  (*filter_allow_ascii_sql)(const kont_tokenizer_t *tok, kont_bitset_t *bs);
+    void      (*destroy)(kont_tokenizer_t *tok);
+} kont_tok_ops_t;
+
+kont_tokenizer_t *kont_tok_load(const char *tokenizer_path);
+void              kont_tok_destroy(kont_tokenizer_t *tok);
+uint32_t          kont_tok_vocab_size(const kont_tokenizer_t *tok);
+int32_t           kont_tok_eos_id(const kont_tokenizer_t *tok);
+int32_t           kont_tok_encode_into(const kont_tokenizer_t *tok, const char *text, size_t text_len,
+                                       int32_t *out_ids, int32_t max_ids);
+int32_t           kont_tok_encode(const kont_tokenizer_t *tok, const char *text,
+                                  int32_t *out_ids, int32_t max_ids);
+const char       *kont_tok_decode_piece(const kont_tokenizer_t *tok, int32_t token_id);
+uint32_t          kont_tok_filter_bitset_ban_substr(const kont_tokenizer_t *tok,
+                                                    kont_bitset_t *bs, const char *substr);
+uint32_t          kont_tok_filter_bitset_allow_ascii_sql(const kont_tokenizer_t *tok,
+                                                         kont_bitset_t *bs);
+
+/* =========================================================================
+ * 10. ADR-0006 Step C & ADR-0008: Graph-Guided 0-ULP Speculative COW Verify
+ *     & Fused P3 Kernel Equivalence Oracles (Lean Thms 18, 26, 27)
+ * ========================================================================= */
+
+int32_t kont_spec_propose_ngram(const int32_t *history, uint32_t hist_len,
+                                uint32_t max_w, uint32_t min_ngram,
+                                int32_t *out_drafts);
+int32_t kont_spec_propose_tree_branches(const int32_t *history, uint32_t hist_len,
+                                        uint32_t max_w, uint32_t min_ngram,
+                                        uint32_t max_branches,
+                                        int32_t *out_branch_tokens,
+                                        uint32_t *out_branch_lens);
+int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
+                                     kont_batch_ctx_t *bc,
+                                     kont_seq_t *seq,
+                                     uint32_t cur_pos,
+                                     int32_t cur_tok,
+                                     const int32_t *drafts,
+                                     uint32_t draft_len,
+                                     const kont_bitset_t *mask,
+                                     int32_t deterministic_gemm,
+                                     int32_t *out_accepted_tokens);
+int32_t kont_engine_spec_tree_verify_step(kont_engine_t *eng,
+                                          kont_batch_ctx_t *bc,
+                                          kont_seq_t *seq,
+                                          uint32_t cur_pos,
+                                          int32_t cur_tok,
+                                          const int32_t *branch_tokens,
+                                          const uint32_t *branch_lens,
+                                          uint32_t num_branches,
+                                          uint32_t branch_stride,
+                                          const kont_bitset_t *mask,
+                                          int32_t deterministic_gemm,
+                                          int32_t collect_logits_hash,
+                                          int32_t *out_accepted_tokens,
+                                          int32_t *out_winning_branch,
+                                          uint64_t *out_logits_fnv64);
+typedef struct kont_spec_wave kont_spec_wave_t;
+int32_t kont_engine_spec_batch_verify_step(kont_engine_t *eng,
+                                           kont_batch_ctx_t *bc,
+                                           kont_seq_t **seqs,
+                                           const uint32_t *cur_positions,
+                                           const int32_t *cur_tokens,
+                                           const int32_t *draft_tokens,
+                                           const uint32_t *draft_lens,
+                                           uint32_t num_reqs,
+                                           uint32_t draft_stride,
+                                           const kont_bitset_t **masks,
+                                           int32_t deterministic_gemm,
+                                           int32_t collect_logits_hash,
+                                           int32_t *out_accepted_tokens,
+                                           uint32_t *out_accepted_counts,
+                                           uint64_t *out_logits_fnv64);
+kont_spec_wave_t *kont_spec_wave_create(uint32_t max_reqs, uint32_t max_w);
+void              kont_spec_wave_destroy(kont_spec_wave_t *wave);
+void              kont_spec_wave_reset(kont_spec_wave_t *wave);
+int32_t           kont_spec_wave_push(kont_spec_wave_t *wave,
+                                      kont_seq_t *seq,
+                                      uint32_t cur_pos,
+                                      int32_t cur_tok,
+                                      const int32_t *drafts,
+                                      uint32_t draft_len,
+                                      const kont_bitset_t *mask);
+int32_t           kont_spec_wave_exec(kont_spec_wave_t *wave,
+                                      kont_engine_t *eng,
+                                      kont_batch_ctx_t *bc,
+                                      int32_t deterministic_gemm,
+                                      int32_t collect_logits_hash,
+                                      int32_t *out_accepted_tokens,
+                                      uint32_t *out_accepted_counts,
+                                      uint64_t *out_logits_fnv64);
+int32_t kont_verify_coalesced_spec_batch_parity(const char *backend_name, int32_t dtype_int);
+int32_t kont_verify_speculative_cow_parity(const char *backend_name, int32_t dtype_int);
+int32_t kont_verify_speculative_tree_cow_parity(const char *backend_name, int32_t dtype_int);
+int32_t kont_verify_fused_swiglu_0ulp(int32_t dtype_int, uint32_t hidden_dim,
+                                      uint32_t ffn_dim, uint32_t batch_size);
+int32_t kont_verify_fused_qkv_0ulp(int32_t dtype_int, uint32_t hidden_dim,
+                                   uint32_t kv_dim, uint32_t batch_size);
+int32_t kont_verify_q4_lm_head_vec4_0ulp(uint32_t vocab_size, uint32_t hidden_dim,
+                                         uint32_t batch_size);
+
+/* =========================================================================
+ * 11. Phase H2: O(1) Bigram-Indexed Lineage-Shared Speculative Trajectory Pool
+ *     (Quint Spec #12 `lineage_trajectory_speculator.qnt` & Lean Thms 43-44)
+ * ========================================================================= */
+
+typedef struct kont_lineage_pool kont_lineage_pool_t;
+
+kont_lineage_pool_t *kont_lineage_pool_create(uint32_t max_lineages, uint32_t ring_cap);
+void                 kont_lineage_pool_destroy(kont_lineage_pool_t *pool);
+void                 kont_lineage_pool_clear_all(kont_lineage_pool_t *pool);
+void                 kont_lineage_pool_evict(kont_lineage_pool_t *pool, uint64_t lineage_key);
+int32_t              kont_lineage_pool_append(kont_lineage_pool_t *pool,
+                                              uint64_t lineage_key,
+                                              const int32_t *tokens,
+                                              uint32_t n_tokens,
+                                              int32_t insert_sep);
+int32_t              kont_lineage_pool_propose_ex(kont_lineage_pool_t *pool,
+                                                  uint64_t lineage_key,
+                                                  const int32_t *history,
+                                                  uint32_t hist_len,
+                                                  uint32_t max_w,
+                                                  uint32_t min_ngram,
+                                                  int32_t *out_drafts,
+                                                  uint32_t *out_match_len,
+                                                  int32_t *out_from_pool);
+int32_t              kont_lineage_pool_propose_ngram(kont_lineage_pool_t *pool,
+                                                     uint64_t lineage_key,
+                                                     const int32_t *history,
+                                                     uint32_t hist_len,
+                                                     uint32_t max_w,
+                                                     uint32_t min_ngram,
+                                                     int32_t *out_drafts,
+                                                     int32_t *out_from_pool);
+int32_t              kont_lineage_pool_propose_tree(kont_lineage_pool_t *pool,
+                                                    uint64_t lineage_key,
+                                                    const int32_t *history,
+                                                    uint32_t hist_len,
+                                                    uint32_t max_w,
+                                                    uint32_t min_ngram,
+                                                    uint32_t max_branches,
+                                                    int32_t *out_branch_tokens,
+                                                    uint32_t *out_branch_lens,
+                                                    int32_t *out_from_pool);
+uint64_t             kont_lineage_pool_hits(const kont_lineage_pool_t *pool);
+uint64_t             kont_lineage_pool_appends(const kont_lineage_pool_t *pool);
+uint32_t             kont_lineage_pool_active_lineages(const kont_lineage_pool_t *pool);
+int32_t              kont_verify_lineage_pool_isolation_and_0ulp(const char *backend_name);
+
+/* Portable multi-arch CPU SIMD Q4_0 microkernel & pthread pool introspection/verifier. */
+const char          *kont_cpu_simd_isa_name(void);
+uint32_t             kont_cpu_pool_thread_count(void);
+int32_t              kont_verify_cpu_simd_q4_parity(uint32_t dim, uint32_t batch_size);
+
+#ifdef __cplusplus
+}
+#endif
+
+/* ── Isolated Live-Evolution Metal PSO 0-ULP Qualification & Fail-Closed Latch ── */
+void     kont_metal_eval_reset_worker(void);
+int32_t  kont_metal_eval_is_healthy(void);
+uint64_t kont_metal_eval_last_compile_us(void);
+uint64_t kont_metal_eval_last_baseline_us(void);
+uint64_t kont_metal_eval_last_candidate_us(void);
+int32_t  kont_metal_eval_rmsnorm_candidate_0ulp(const char *msl_source,
+                                                const char *fn_name,
+                                                uint32_t dim,
+                                                uint32_t batch_size);
+int32_t  kont_metal_eval_q4_gemm_candidate_0ulp(const char *msl_source,
+                                                const char *fn_name,
+                                                uint32_t dim,
+                                                uint32_t batch_size);
+int32_t  kont_metal_eval_flash_gqa_candidate_0ulp(const char *msl_source,
+                                                  const char *fn_name,
+                                                  uint32_t n_heads,
+                                                  uint32_t batch_size);
+int32_t  kont_metal_promote_certified_pso(const char *op,
+                                          const char *msl_source,
+                                          const char *fn_name,
+                                          uint32_t dim,
+                                          uint32_t batch_size);
+uint64_t kont_metal_pso_generation(void);
+void     kont_metal_rollback_psos(void);
+
+#endif /* KONT_ABI_H */

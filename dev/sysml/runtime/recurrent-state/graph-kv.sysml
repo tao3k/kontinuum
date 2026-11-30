@@ -1,0 +1,116 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+//
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+package GraphKv {
+    private import ScalarValues::*;
+    private import SequenceFunctions::*;
+    private import ControlFunctions::forAll;
+    private import GraphIrSnapshots::GraphSnapshot;
+    private import InferenceBranch::ClauseCheckpoint;
+    private import BranchIdentity::BranchInstanceKey;
+    private import Kontinuum::kontinuumEngine;
+
+    item def PageVersion {
+        doc /* Identity within a runtime instance. A new allocation of a slot has a new generation. */
+        attribute arenaId : Integer;
+        attribute slotId : Integer;
+        attribute allocationGeneration : Integer;
+    }
+    item def KvRootVersion {
+        doc /* An immutable descriptor. Each reference denotes the canonical page version in its arena. */
+        attribute rootId : Integer;
+        attribute version : Integer;
+        ref item covers : PageVersion[0..*];
+    }
+    item def CutRoots {
+        ref item cut : ClauseCheckpoint;
+        ref item anchorRoot : KvRootVersion;
+        ref item roots : KvRootVersion[1..*];
+        assert constraint { roots->includes(anchorRoot) }
+    }
+    item def SubmissionLease {
+        doc /* Key is unique over the issuer lifetime, including any delayed notice. A Metal adapter can key by queue instance, slot and submit epoch. Rows carry their own branch and generation when a command is batched. */
+        attribute issuerIncarnation : Integer;
+        attribute submissionId : Integer;
+        ref item leases : KvRootVersion[1..*];
+    }
+    calc def SameIssue {
+        in a : SubmissionLease; in b : SubmissionLease;
+        return : Boolean;
+        a.issuerIncarnation == b.issuerIncarnation and a.submissionId == b.submissionId
+    }
+    item def CustodyView {
+        doc /* Immutable observation of serialized physical state at the resource owner. All roots and page references in one view are canonical and generation qualified. */
+        attribute observationVersion : Integer;
+        ref item live : SubmissionLease[0..*];
+        assert constraint { live->forAll { in a : SubmissionLease;
+            live->forAll { in b : SubmissionLease; not SameIssue(a,b) or a == b } } }
+    }
+    calc def HoldsAt {
+        in observed : CustodyView; in p : PageVersion;
+        return : Boolean;
+        not (observed.live->forAll { in t : SubmissionLease;
+            t.leases->forAll { in r : KvRootVersion; r.covers->excludes(p) } })
+    }
+    action def RetireOne {
+        doc /* The substrate has correlated the notice to its immutable submission key. Cancellation by a branch does not supply a completion. All other holds persist. */
+        in item beforeView : CustodyView;
+        in item notice : SubmissionLease;
+        in completed : Boolean;
+        out item afterView : CustodyView;
+        attribute changes : Boolean = completed and not (beforeView.live->forAll {
+            in t : SubmissionLease; not SameIssue(t,notice) });
+        assert constraint { afterView.observationVersion == beforeView.observationVersion + (if changes ? 1 else 0) }
+        assert constraint { beforeView.live->forAll { in t : SubmissionLease;
+            afterView.live->includes(t) == (not completed or not SameIssue(t,notice)) } }
+        assert constraint { afterView.live->forAll { in t : SubmissionLease; beforeView.live->includes(t) } }
+    }
+    action def AdmitRecovery {
+        doc /* ASCENT ranks admitted profiles using the observed headroom and service envelope. At dispatch the resource owner checks the same live version and atomically reserves the union or retries. The actor separately checks its revision, incarnation, generation, effect and commit cursor before adoption. */
+        in item evaluated : CustodyView; in item currentView : CustodyView;
+        in item checkpoint : CutRoots; in item owner : BranchInstanceKey;
+        in item kept : KvRootVersion[0..*]; in item scratch : PageVersion[0..*];
+        in item occupied : PageVersion[0..*]; in budgetPages : Integer;
+        in retainCut : Boolean; in stillAuthorized : Boolean;
+        assert constraint { kept->forAll { in r : KvRootVersion; checkpoint.roots->includes(r) } }
+        assert constraint { kept->includes(checkpoint.anchorRoot) and
+            (if retainCut ? checkpoint.roots->forAll { in r : KvRootVersion; kept->includes(r) }
+             else kept->size() == 1) }
+        assert constraint { scratch->forAll { in p : PageVersion; not HoldsAt(evaluated,p) and
+            kept->forAll { in r : KvRootVersion; r.covers->excludes(p) } } }
+        assert constraint { kept->forAll { in r : KvRootVersion;
+            r.covers->forAll { in p : PageVersion; occupied->includes(p) } } }
+        assert constraint { evaluated.live->forAll { in t : SubmissionLease;
+            t.leases->forAll { in r : KvRootVersion; r.covers->forAll { in p : PageVersion; occupied->includes(p) } } } }
+        assert constraint { scratch->forAll { in p : PageVersion; occupied->includes(p) } }
+        assert constraint { occupied->forAll { in p : PageVersion; scratch->includes(p) or HoldsAt(evaluated,p)
+            or not (kept->forAll { in r : KvRootVersion; r.covers->excludes(p) }) } }
+        out admitted : Boolean = evaluated == currentView and stillAuthorized and
+            occupied->size() <= budgetPages;
+    }
+    calc def WorstWaitWins {
+        in replayNow : Integer; in firstOrder : Integer; in oppositeOrder : Integer;
+        return : Boolean;
+        firstOrder < replayNow and oppositeOrder < replayNow
+    }
+    item def ArchiveCut {
+        doc /* Read-only evidence across the engine. The application publishes an immutable manifest for a causally closed cut after its graph chunks are complete. Event watermarks are log positions, independent of device completion order. */
+        ref item head : GraphSnapshot;
+        attribute applicationSchema : String;
+        attribute archiveId : String;
+        attribute runtimeIncarnation : Integer;
+        attribute custodyVersion : Integer;
+        attribute producerWatermarks : Integer[1..*] ordered;
+        attribute producerIds : Integer[1..*] ordered;
+        attribute effectCursor : Integer;
+        attribute outputCursor : Integer;
+        attribute chunkManifestDigest : String;
+        assert constraint { producerIds->size() == producerWatermarks->size() }
+    }
+    dependency registerClosure from CutRoots to kontinuumEngine::runtimePlane::recurrentState;
+    dependency publishEvidence from ArchiveCut to kontinuumEngine::compilerPlane::graphIr;
+    dependency rankCandidate from WorstWaitWins to kontinuumEngine::compilerPlane::ascentScheduler;
+    dependency reserveAtOwner from AdmitRecovery to kontinuumEngine::runtimePlane::recurrentState;
+    dependency correlateCompletion from RetireOne to kontinuumEngine::kernelPlane::substrate;
+}

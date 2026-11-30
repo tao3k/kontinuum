@@ -3,15 +3,16 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 // SysML v2 System Architecture Model for Kontinuum.
-// Declares architectural planes, Yuanxu mount boundaries, dependency edges,
-// non-functional invariants, and repository placements.
+// Declares the decoupled full-engine foundation (ADR-0002..0007), orthogonal
+// Format/Dtype/ModelSpec/Backend extension axes, Agent-Core C4 Graph-Native KV
+// compilation, Yuanxu mount boundaries, dependency edges, and formal invariants.
 package 'Kontinuum' {
-    doc /* Continuation-native, POO-typed, Ascent-scheduled inference engine on true-SMP Gambit/Gerbil. */
+    doc /* Rule-driven, incrementally-compiled, continuation-native full LLM inference engine on true-SMP Gambit/Gerbil unified native threads (zero Rust/Python sidecar per ADR-0002 & ADR-0006). */
 
     part def 'ArchitecturalPlane';
     part def 'YuanxuModule';
     part def 'FormalArtifact';
-    part def 'NativeSubstrate';
+    part def 'SubstrateAbi';
 
     part <'KONT-SYS'> 'kontinuumEngine' {
         part 'profilesPlane' : 'ArchitecturalPlane' {
@@ -19,33 +20,74 @@ package 'Kontinuum' {
             part 'inferenceProfiles' : 'YuanxuModule';
         }
 
+        part 'modelsPlane' : 'ArchitecturalPlane' {
+            doc /* Declarative POO C4 ModelSpec & StateLayout plane (ADR-0006 Step B, strictly zero Any types): base ModelSpec./TransformerSpec., Qwen2Spec., Qwen3Spec. (per-head QK-RMSNorm), and LlamaSpec. with HF<->GGUF tensor mapping and exact 64B KV slab sizing. */
+            part 'spec' : 'YuanxuModule';
+            part 'qwen2' : 'YuanxuModule';
+            part 'qwen3' : 'YuanxuModule';
+            part 'llama' : 'YuanxuModule';
+        }
+
         part 'runtimePlane' : 'ArchitecturalPlane' {
-            doc /* True-SMP single-address-space execution plane with off-heap linear KV/tensor arenas. */
+            doc /* Unified True-SMP Execution Plane (backend- and format-agnostic): SRFI-226 continuations, unified N:M thread nurseries (:std/sync/nursery, Vyukov :std/sync/channel, zero-hop :std/actor/nursery), Continuous Batching Coalescer (PLAS + Radix-TTL + COW speculative tree), and off-heap linear COW KV/MLA/SSM arenas. */
             part 'continuation' : 'YuanxuModule';
+            part 'fiberScheduler' : 'YuanxuModule';
+            part 'batchCoalescer' : 'YuanxuModule';
             part 'recurrentState' : 'YuanxuModule';
             part 'inferenceEngine' : 'YuanxuModule';
         }
 
         part 'compilerPlane' : 'ArchitecturalPlane' {
-            doc /* Typed structural LR parsing (gerbil-parser), POO semantic contracts (gerbil-poo), and incremental Datalog scheduling (gerbil-ascent). */
+            doc /* Compiler-First Graph IR, C4 Graph-Native KV Linearization (ADR-0007 2.0), Fusion Lowering & Contract Admission Plane: native Gerbil c4-linearize* stratified context compilation + embedded Gerbil-Ascent Datalog relational graph engine (transitive invalidation, cycle/PIC admission, dead overrides, multi-branch impact, cross-session global Spine sharing), Epoch Rebase, POO local incremental repair, CompilerExtensionManifest + Ascent checked admissibility, and LR/POO semantic decoding. */
+            part 'graphIr' : 'YuanxuModule';
+            part 'c4GraphKv' : 'YuanxuModule';
+            part 'extensionRegistry' : 'YuanxuModule';
             part 'contractDecoder' : 'YuanxuModule';
             part 'ascentScheduler' : 'YuanxuModule';
         }
 
         part 'kernelPlane' : 'ArchitecturalPlane' {
-            doc /* Two-tier GPU execution: Tier-1 audited C11/CUDA substrate + lock-free ring buffer; Tier-2 Ascent Persistent Megakernel waves & batch-invariant kernels. */
+            doc /* Pluggable Native Substrate & Multi-Backend Execution Plane (ADR-0002, ADR-0003, ADR-0006 Step B, ADR-0008): Unified Scheme Tile Pipeline + stable C11 Engine ABI (`kont_abi.h`, `kont_tensor.h`, `kont_backend.h`) hosting orthogonal Format Loaders (safetensors, zero-copy mmap GGUF v2/v3 with direct typed-weight export), Stateless Lock-Free Tokenizers (HF BPE & embedded GGUF BPE), Dtype/Quant Traits & 0-ULP Kernels (F32/F16/BF16/FP8_E4M3/Q8_0/Q4_0/Q4_K_M/Q6_K, Qwen3 per-head QK-RMSNorm, P3b register-tiled vec4/vec4_b4 LM-Head & 1sg_8x8 fused QKV/SwiGLU, Multi-Branch COW Speculative Tree with 152k GPU bitset & raw FP32 logits FNV-64 hashing, hardware Metal GPU timeline telemetry), and Backend Vtables (CPU AMX/NEON, Metal 4 GPU, CUDA VMM). */
             part 'tileSchedule' : 'YuanxuModule';
+            part 'tilePipeline' : 'YuanxuModule';
             part 'ringBuffer' : 'YuanxuModule';
-            part 'nativeSubstrate' : 'YuanxuModule';
-            part 'nativeCudaAbi' : 'NativeSubstrate';
-            part 'optionalRustAdapters' : 'NativeSubstrate';
+            part 'substrate' : 'YuanxuModule';
+            part 'engineRegistryAbi' : 'SubstrateAbi';
+            part 'formatLoaderAbi' : 'SubstrateAbi';
+            part 'tokenizerAbi' : 'SubstrateAbi';
+            part 'cpuBackendAbi' : 'SubstrateAbi';
+            part 'metalBackendAbi' : 'SubstrateAbi';
+            part 'cudaBackendAbi' : 'SubstrateAbi';
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Executable RFC scenarios plus Quint/Lean formal protocol proofs under dev/proofs. */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 19 Quint protocol models (with 110 adversarial fault-injection mutants) and 65 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008, ADR-0010, ADR-0011). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
+            part 'quintTileTaskEffectSafety' : 'FormalArtifact';
+            part 'quintTransactionalRollback' : 'FormalArtifact';
+            part 'quintAsyncMetalPipeline' : 'FormalArtifact';
+            part 'quintEnginePluginDispatch' : 'FormalArtifact';
+            part 'quintC4GraphKvCache' : 'FormalArtifact';
+            part 'quintSmpSpeculativeCowPipeline' : 'FormalArtifact';
+            part 'quintCowSpeculativeTreeVerifier' : 'FormalArtifact';
+            part 'quintLineageBatchedAttention' : 'FormalArtifact';
+            part 'quintConcurrentSpecBatch' : 'FormalArtifact';
+            part 'quintExecutionModeSelector' : 'FormalArtifact';
+            part 'quintLineageTrajectorySpeculator' : 'FormalArtifact';
+            part 'quintMatchGuidedSpecScheduler' : 'FormalArtifact';
+            part 'quintSingleFlightCoalescedPrefill' : 'FormalArtifact';
+            part 'quintStreamingLineageDualSlot' : 'FormalArtifact';
+            part 'quintAdaptivePrefillChunking' : 'FormalArtifact';
+            part 'quintKvTieringClosedLoopItl' : 'FormalArtifact';
+            part 'quintAsyncPrefetchEnvelopeItl' : 'FormalArtifact';
+            part 'quintCostGatedPrefetchLongCtx' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
+            part 'leanStreamingDualSlot' : 'FormalArtifact';
+            part 'leanAdaptivePrefillChunking' : 'FormalArtifact';
+            part 'leanKvTieringClosedLoopItl' : 'FormalArtifact';
+            part 'leanAsyncPrefetchEnvelopeItl' : 'FormalArtifact';
+            part 'leanCostGatedPrefetchLongCtx' : 'FormalArtifact';
         }
     }
 
@@ -53,6 +95,15 @@ package 'Kontinuum' {
     dependency 'runtime-uses-profiles'
         from 'kontinuumEngine'::'runtimePlane'
         to 'kontinuumEngine'::'profilesPlane';
+    dependency 'compiler-lowers-models'
+        from 'kontinuumEngine'::'compilerPlane'::'graphIr'
+        to 'kontinuumEngine'::'modelsPlane'::'spec';
+    dependency 'extension-registry-uses-graph-ir'
+        from 'kontinuumEngine'::'compilerPlane'::'extensionRegistry'
+        to 'kontinuumEngine'::'compilerPlane'::'graphIr';
+    dependency 'extension-registry-dispatches-substrate'
+        from 'kontinuumEngine'::'compilerPlane'::'extensionRegistry'
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
     dependency 'compiler-uses-runtime-cont'
         from 'kontinuumEngine'::'compilerPlane'::'contractDecoder'
         to 'kontinuumEngine'::'runtimePlane'::'continuation';
@@ -62,46 +113,123 @@ package 'Kontinuum' {
     dependency 'engine-uses-ascent-scheduler'
         from 'kontinuumEngine'::'runtimePlane'::'inferenceEngine'
         to 'kontinuumEngine'::'compilerPlane'::'ascentScheduler';
+    dependency 'engine-dispatches-unified-abi'
+        from 'kontinuumEngine'::'runtimePlane'::'inferenceEngine'
+        to 'kontinuumEngine'::'kernelPlane'::'engineRegistryAbi';
+    dependency 'fiber-scheduler-drives-substrate'
+        from 'kontinuumEngine'::'runtimePlane'::'fiberScheduler'
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
+    dependency 'batch-coalescer-drives-substrate'
+        from 'kontinuumEngine'::'runtimePlane'::'batchCoalescer'
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
     dependency 'kernel-uses-profiles'
         from 'kontinuumEngine'::'kernelPlane'::'tileSchedule'
         to 'kontinuumEngine'::'profilesPlane';
-    dependency 'runtime-drives-native-cuda'
-        from 'kontinuumEngine'::'runtimePlane'::'inferenceEngine'
-        to 'kontinuumEngine'::'kernelPlane'::'nativeCudaAbi';
+    dependency 'registry-binds-backends'
+        from 'kontinuumEngine'::'kernelPlane'::'engineRegistryAbi'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'registry-binds-cuda'
+        from 'kontinuumEngine'::'kernelPlane'::'engineRegistryAbi'
+        to 'kontinuumEngine'::'kernelPlane'::'cudaBackendAbi';
+    dependency 'registry-binds-cpu'
+        from 'kontinuumEngine'::'kernelPlane'::'engineRegistryAbi'
+        to 'kontinuumEngine'::'kernelPlane'::'cpuBackendAbi';
     dependency 'phase0-verifies-all-planes'
         from 'kontinuumEngine'::'verificationPlane'::'mvpPhase0'
         to 'kontinuumEngine'::'runtimePlane'::'inferenceEngine';
     dependency 'proofs-verify-kv-lifecycle'
         from 'kontinuumEngine'::'verificationPlane'::'quintKvLifecycle'
         to 'kontinuumEngine'::'runtimePlane'::'recurrentState';
+    dependency 'proofs-verify-nursery-cancel'
+        from 'kontinuumEngine'::'verificationPlane'::'quintKvLifecycle'
+        to 'kontinuumEngine'::'runtimePlane'::'fiberScheduler';
+    dependency 'proofs-verify-tile-effect-linearity'
+        from 'kontinuumEngine'::'verificationPlane'::'quintTileTaskEffectSafety'
+        to 'kontinuumEngine'::'kernelPlane'::'tilePipeline';
+    dependency 'proofs-verify-plugin-dispatch'
+        from 'kontinuumEngine'::'verificationPlane'::'quintEnginePluginDispatch'
+        to 'kontinuumEngine'::'kernelPlane'::'engineRegistryAbi';
+    dependency 'c4-graph-kv-uses-ascent'
+        from 'kontinuumEngine'::'compilerPlane'::'c4GraphKv'
+        to 'kontinuumEngine'::'compilerPlane'::'ascentScheduler';
+    dependency 'proofs-verify-c4-graph-kv'
+        from 'kontinuumEngine'::'verificationPlane'::'quintC4GraphKvCache'
+        to 'kontinuumEngine'::'compilerPlane'::'c4GraphKv';
+    dependency 'proofs-verify-smp-speculative-cow'
+        from 'kontinuumEngine'::'verificationPlane'::'quintSmpSpeculativeCowPipeline'
+        to 'kontinuumEngine'::'runtimePlane'::'inferenceEngine';
+    dependency 'proofs-verify-cow-speculative-tree'
+        from 'kontinuumEngine'::'verificationPlane'::'quintCowSpeculativeTreeVerifier'
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
+    dependency 'proofs-verify-lineage-batched-attention'
+        from 'kontinuumEngine'::'verificationPlane'::'quintLineageBatchedAttention'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-lineage-trajectory-speculator'
+        from 'kontinuumEngine'::'verificationPlane'::'quintLineageTrajectorySpeculator'
+        to 'kontinuumEngine'::'kernelPlane'::'substrate';
+    dependency 'proofs-verify-match-guided-spec-scheduler'
+        from 'kontinuumEngine'::'verificationPlane'::'quintMatchGuidedSpecScheduler'
+        to 'kontinuumEngine'::'runtimePlane'::'inferenceEngine';
+    dependency 'proofs-verify-single-flight-coalesced-prefill'
+        from 'kontinuumEngine'::'verificationPlane'::'quintSingleFlightCoalescedPrefill'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-streaming-lineage-dual-slot'
+        from 'kontinuumEngine'::'verificationPlane'::'quintStreamingLineageDualSlot'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-adaptive-prefill-chunking'
+        from 'kontinuumEngine'::'verificationPlane'::'quintAdaptivePrefillChunking'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-kv-tiering-closed-loop-itl'
+        from 'kontinuumEngine'::'verificationPlane'::'quintKvTieringClosedLoopItl'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-async-prefetch-envelope-itl'
+        from 'kontinuumEngine'::'verificationPlane'::'quintAsyncPrefetchEnvelopeItl'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-cost-gated-prefetch-longctx'
+        from 'kontinuumEngine'::'verificationPlane'::'quintCostGatedPrefetchLongCtx'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
 
     // Architectural Requirements & Invariants
     requirement def 'KontinuumInvariant';
     requirement <'REQ-CONT-COW'> 'zeroCopyContinuationFork' : 'KontinuumInvariant' {
-        doc /* Multi-shot continuation fork MUST share ancestor KV/MLA/SSM blocks in O(1) with exact refcount conservation. */
+        doc /* Multi-shot continuation fork, speculative COW tree verification, and structured thread-nursery cancellation MUST share/reclaim ancestor KV/MLA/SSM blocks in O(1) with exact C11 atomic refcount conservation. */
+    }
+    requirement <'REQ-COMPILER-CONTRACT'> 'semanticGraphAndExtensionAdmission' : 'KontinuumInvariant' {
+        doc /* Every compiler/kernel/format extension MUST declare machine-checkable Requirements, Effects, Invalidation scope, and Evidence receipts; Gerbil-Ascent MUST enforce admissibility at compile/regime-shift boundaries, and hot-swapping compiled execution plans MUST preserve in-flight ticket pins with zero UAF. */
     }
     requirement <'REQ-POO-PARSER'> 'structuralAndSemanticRollback' : 'KontinuumInvariant' {
-        doc /* Gerbil-Parser LR checkpoints MUST mask syntactically illegal tokens pre-sample, and Gerbil-POO ObjectContract violations MUST trigger mid-stream continuation rollback with instant KV reclamation. */
+        doc /* Gerbil-Parser LR checkpoints MUST mask syntactically illegal tokens via arbitrary-size vocab bitsets pre-sample, and Gerbil-POO ObjectContract violations MUST trigger mid-stream continuation rollback with transactional SSE buffering and instant KV reclamation. */
     }
-    requirement <'REQ-ASCENT-DELTA'> 'incrementalOnlineScheduling' : 'KontinuumInvariant' {
-        doc /* Online KV offload, predictive prefetch, and branch reclaim decisions MUST be derived incrementally by a retained Gerbil-Ascent Datalog session. */
+    requirement <'REQ-DUAL-SPEED-SCHED'> 'fastPathPlasAndAsyncAscent' : 'KontinuumInvariant' {
+        doc /* Per-token batch formation MUST execute in a sub-50us Fast-Path using Token-Budget coalescing and Autellix PLAS program-level fairness, while a retained Gerbil-Ascent Slow-Path incrementally derives Radix-TTL tiering, ETA prefetch, and cross-node spillover plans. */
     }
-    requirement <'REQ-NO-HOTPATH-FFI'> 'zeroHotPathMiddlewareTax' : 'KontinuumInvariant' {
-        doc /* Per-token control flow MUST run directly in native Gambit-SMP -> C/CUDA ABI and pinned ring buffers with zero mandatory Rust/Tokio or Python/IPC middleware in the hot path. */
+    requirement <'REQ-NO-HOTPATH-MIDDLEWARE'> 'directGambitToNativeAbi' : 'KontinuumInvariant' {
+        doc /* Per-token control flow, unified-thread Nursery/Actor scheduling, zero-copy weight loading, and off-heap slab/ring submission MUST run directly in native Gambit-SMP -> audited C11 Engine ABI with ZERO Rust/Tokio sidecar or Python/IPC middleware (ADR-0002 & ADR-0006 sealed). */
     }
     requirement <'REQ-BATCH-INVARIANCE'> 'deterministicEvidenceGate' : 'KontinuumInvariant' {
-        doc /* Kernel optimizations and RLVR/GRPO rollout modes MUST support batch-invariant deterministic reductions gated by reproducible evidence. */
+        doc /* Under assurance.batch-invariant, the 6-tuple kernel registry MUST admit only 0-ULP certified kernels across all backends and dtypes, gated by reproducible bit-exact evidence. */
+    }
+    requirement <'REQ-ORTHOGONAL-PLUGINS'> 'orthogonalFormatDtypeModelBackend' : 'KontinuumInvariant' {
+        doc /* Adding a weight format (GGUF/safetensors), dtype/quantization (FP16/BF16/FP8/Q8_0/Q4_0/Q4_K_M/AWQ/MXFP4), model family (Qwen/Llama/DeepSeek/SSM), or accelerator backend (CPU/Metal/CUDA/ROCm) MUST occur via registered vtables/descriptors with ZERO edits to serving or scheduler loops (ADR-0006). */
+    }
+    requirement <'REQ-ZERO-MUTEX-SMP-PIPELINE'> 'lockFreeMultiCoreControlPlane' : 'KontinuumInvariant' {
+        doc /* Tokenization MUST be stateless and thread-local (zero global tokenizer mutex), and post-step validation, 152k bitset compilation, and SSE dispatch MUST overlap with async GPU slots across SMP cores via :std/sync/nursery and lock-free Vyukov :std/sync/channel. */
+    }
+    requirement <'REQ-GRAPH-NATIVE-C4-KV'> 'c4StratifiedGraphNativeKvCache' : 'KontinuumInvariant' {
+        doc /* Agent-Core DAG views MUST compile via native Gerbil c4-linearize* with a single-chain suffix spine (pinning Stratum-0 Attention-Sink Anchor at index 0) and (stratum, birth_epoch, content_hash)-ordered mixins, decoupling internal Canonical S-expr AST from model-in-distribution wire rendering, enforcing zero Stale State Poisoning under Tier-1 0-ULP selective rollback, gating Tier-2 PIC strictly on DAG causal independence, and bounding Context Rot via lossless Epoch Rebase with exact COW slab conservation (ADR-0007). */
     }
 
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference-profiles/ (Mount: Profiles) */ }
-        part 'runtime' { doc /* runtime/{continuation,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
-        part 'compiler' { doc /* compiler/{contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
-        part 'kernel' { doc /* kernel/{tile-schedule,ring-buffer,native-substrate}/ (Mount: Kernel) + csrc/kontinuum_substrate.{h,c} + benchmarks/aot-hotpath-bench.ss */ }
+        part 'models' { doc /* models/{spec,qwen2,qwen3,llama}/ (Mount: Models — declarative POO C4 ModelSpecs, zero Any types) */ }
+        part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
+        part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
+        part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
+        part 'server' { doc /* server/{http-json,fact-store,plan-repair,graph-kv-serve,serve-types,kv-tiering,spec-pipeline,mode-selector,spec-batch,prefill-coalescer,metrics-routes}.ss + bin/kontinuum-serve.ss (True-SMP OpenAI HTTP/SSE + Graph-KV + Two-Tier HBM<->DRAM Offload + Closed-Loop ITL Adaptive Prefill + Single-Flight Coalesced Prefill + Mode Selector) */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
-        part 'devArchitecture' { doc /* dev/architecture/ (Org review pack + ADRs) + dev/evidence/ + project.sysml */ }
+        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0010, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }
-        part 'tests' { doc /* t/yanxu/<Mount>/<owner>/*-test.ss + t/integration/module-publication/loader-ownership-test.ss (admit-module-test-layout!) */ }
+        part 'tests' { doc /* t/yanxu/<Mount>/<owner>/*-test.ss + t/integration/module-publication/loader-ownership-test.ss */ }
     }
 }

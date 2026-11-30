@@ -1,0 +1,458 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Backend-agnostic aligned allocators, universal model lifecycle, decode &
+ * batch staging contexts, and COW tree / partial-block isolation verifiers.
+ */
+
+#include "kont_internal.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+static uint64_t splitmix64(uint64_t *state) {
+    uint64_t z = (*state += 0x9e3779b97f4a7c15ULL);
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+static void *alloc_page_aligned_zeroed(size_t raw_bytes) {
+    size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);
+    if (page_sz < KONT_CACHELINE) page_sz = KONT_CACHELINE;
+    size_t sz = (raw_bytes > 0 ? raw_bytes : page_sz);
+    size_t alloc_bytes = (sz + page_sz - 1u) & ~(page_sz - 1u);
+    void *p = NULL;
+    if (posix_memalign(&p, page_sz, alloc_bytes) != 0 || !p) return NULL;
+    memset(p, 0, alloc_bytes);
+    return p;
+}
+
+float *kont_alloc_aligned_f32(size_t count) {
+    return (float *)alloc_page_aligned_zeroed(count * sizeof(float));
+}
+
+uint16_t *kont_alloc_aligned_u16(size_t count) {
+    return (uint16_t *)alloc_page_aligned_zeroed(count * sizeof(uint16_t));
+}
+
+uint8_t *kont_alloc_aligned_u8(size_t nbytes) {
+    return (uint8_t *)alloc_page_aligned_zeroed(nbytes);
+}
+
+static float *alloc_seeded_f32(size_t count, float scale, uint64_t *rng) {
+    float *p = kont_alloc_aligned_f32(count);
+    if (!p) return NULL;
+    for (size_t i = 0; i < count; ++i) {
+        uint32_t r = (uint32_t)(splitmix64(rng) >> 40);
+        float u = ((float)r / 16777216.0f) * 2.0f - 1.0f;
+        p[i] = u * scale;
+    }
+    return p;
+}
+
+static float *alloc_ones_f32(size_t count) {
+    float *p = kont_alloc_aligned_f32(count);
+    if (!p) return NULL;
+    for (size_t i = 0; i < count; ++i) p[i] = 1.0f;
+    return p;
+}
+
+uint32_t kont_model_kv_block_bytes(const kont_model_t *model) {
+    if (!model) return 0;
+    size_t elems_per_block = (size_t)model->n_layers
+                           * (size_t)model->tokens_per_block
+                           * 2u
+                           * (size_t)model->kv_dim;
+    size_t elem_sz = (model->weight_dtype != (uint32_t)KONT_DTYPE_F32) ? sizeof(uint16_t) : sizeof(float);
+    size_t bytes = elems_per_block * elem_sz;
+    size_t aligned = (bytes + KONT_CACHELINE - 1u) & ~(size_t)(KONT_CACHELINE - 1u);
+    return (uint32_t)aligned;
+}
+
+uint32_t kont_model_tokens_per_block(const kont_model_t *model) { return model ? model->tokens_per_block : 0u; }
+uint32_t kont_model_n_layers(const kont_model_t *model)         { return model ? model->n_layers : 0u; }
+uint32_t kont_model_hidden_dim(const kont_model_t *model)       { return model ? model->hidden_dim : 0u; }
+uint32_t kont_model_vocab_size(const kont_model_t *model)       { return model ? model->vocab_size : 0u; }
+uint32_t kont_model_weight_dtype(const kont_model_t *model)     { return model ? model->weight_dtype : 0u; }
+uint32_t kont_model_state_kind(const kont_model_t *model)       { return model ? model->state_kind : 0u; }
+const char *kont_model_arch_name(const kont_model_t *model)     { return (model && model->arch_name[0]) ? model->arch_name : "transformer"; }
+uint32_t kont_model_has_qk_norm(const kont_model_t *model)      { return model ? model->has_qk_norm : 0u; }
+
+kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
+                                     uint32_t n_heads, uint32_t n_kv_heads,
+                                     uint32_t ffn_dim, uint32_t vocab_size,
+                                     uint32_t tokens_per_block) {
+    if (n_layers == 0 || hidden_dim == 0 || n_heads == 0 || n_kv_heads == 0 ||
+        ffn_dim == 0 || vocab_size == 0 || tokens_per_block == 0) {
+        return NULL;
+    }
+    if ((hidden_dim % n_heads) != 0 || (n_heads % n_kv_heads) != 0) return NULL;
+    uint32_t head_dim = hidden_dim / n_heads;
+    if ((head_dim % 2) != 0) return NULL;
+
+    kont_model_t *m = (kont_model_t *)calloc(1, sizeof(kont_model_t));
+    if (!m) return NULL;
+    m->n_layers = n_layers;
+    m->hidden_dim = hidden_dim;
+    m->n_heads = n_heads;
+    m->n_kv_heads = n_kv_heads;
+    m->head_dim = head_dim;
+    m->kv_dim = n_kv_heads * head_dim;
+    m->ffn_dim = ffn_dim;
+    m->vocab_size = vocab_size;
+    m->tokens_per_block = tokens_per_block;
+    m->weight_dtype = (uint32_t)KONT_DTYPE_F32;
+    m->state_kind = (uint32_t)KONT_STATE_PAGED_KV;
+    m->tie_word_embeddings = 0u;
+    m->has_qkv_bias = 0u;
+    m->has_qk_norm = 0u;
+    m->rope_neox = 0u;
+    m->rms_eps = 1e-5f;
+    m->rope_theta = 10000.0f;
+    snprintf(m->arch_name, sizeof(m->arch_name), "transformer");
+    m->layers = (kont_layer_weights_t *)calloc(n_layers, sizeof(kont_layer_weights_t));
+    if (!m->layers) {
+        free(m);
+        return NULL;
+    }
+    return m;
+}
+
+kont_model_t *kont_model_create(uint32_t n_layers, uint32_t hidden_dim,
+                                uint32_t n_heads, uint32_t n_kv_heads,
+                                uint32_t ffn_dim, uint32_t vocab_size,
+                                uint32_t tokens_per_block, uint64_t seed) {
+    kont_model_t *m = kont_alloc_empty_model(n_layers, hidden_dim, n_heads, n_kv_heads,
+                                             ffn_dim, vocab_size, tokens_per_block);
+    if (!m) return NULL;
+
+    uint64_t rng = seed ? seed : 0x517cc1b727220a95ULL;
+    float s_h = 1.0f / sqrtf((float)hidden_dim);
+    float s_f = 1.0f / sqrtf((float)ffn_dim);
+
+    m->tok_embed = alloc_seeded_f32((size_t)vocab_size * hidden_dim, 0.25f, &rng);
+    m->rms_final = alloc_ones_f32(hidden_dim);
+    m->lm_head   = alloc_seeded_f32((size_t)vocab_size * hidden_dim, s_h, &rng);
+    if (!m->tok_embed || !m->rms_final || !m->lm_head) {
+        kont_model_destroy(m);
+        return NULL;
+    }
+    for (uint32_t l = 0; l < n_layers; ++l) {
+        kont_layer_weights_t *lw = &m->layers[l];
+        lw->rms_att = alloc_ones_f32(hidden_dim);
+        lw->wq      = alloc_seeded_f32((size_t)hidden_dim * hidden_dim, s_h, &rng);
+        lw->wk      = alloc_seeded_f32((size_t)m->kv_dim * hidden_dim, s_h, &rng);
+        lw->wv      = alloc_seeded_f32((size_t)m->kv_dim * hidden_dim, s_h, &rng);
+        lw->wo      = alloc_seeded_f32((size_t)hidden_dim * hidden_dim, s_h, &rng);
+        lw->rms_ffn = alloc_ones_f32(hidden_dim);
+        lw->w_gate  = alloc_seeded_f32((size_t)ffn_dim * hidden_dim, s_h, &rng);
+        lw->w_up    = alloc_seeded_f32((size_t)ffn_dim * hidden_dim, s_h, &rng);
+        lw->w_down  = alloc_seeded_f32((size_t)hidden_dim * ffn_dim, s_f, &rng);
+        if (!lw->rms_att || !lw->wq || !lw->wk || !lw->wv || !lw->wo ||
+            !lw->rms_ffn || !lw->w_gate || !lw->w_up || !lw->w_down) {
+            kont_model_destroy(m);
+            return NULL;
+        }
+    }
+    return m;
+}
+
+static void free_weight_tensor(kont_weight_tensor_t *wt) {
+    if (wt && wt->owned && wt->data) {
+        free((void *)wt->data);
+    }
+    if (wt) memset(wt, 0, sizeof(*wt));
+}
+
+void kont_model_destroy(kont_model_t *m) {
+    if (!m) return;
+    if (m->layers) {
+        for (uint32_t l = 0; l < m->n_layers; ++l) {
+            free(m->layers[l].rms_att);
+            free(m->layers[l].rms_ffn);
+            free(m->layers[l].q_norm);
+            free(m->layers[l].k_norm);
+            free(m->layers[l].bq);
+            free(m->layers[l].bk);
+            free(m->layers[l].bv);
+            free(m->layers[l].wq);
+            free(m->layers[l].wk);
+            free(m->layers[l].wv);
+            free(m->layers[l].wo);
+            free(m->layers[l].w_gate);
+            free(m->layers[l].w_up);
+            free(m->layers[l].w_down);
+            free(m->layers[l].wq_f16);
+            free(m->layers[l].wk_f16);
+            free(m->layers[l].wv_f16);
+            free(m->layers[l].wo_f16);
+            free(m->layers[l].w_gate_f16);
+            free(m->layers[l].w_up_f16);
+            free(m->layers[l].w_down_f16);
+            free(m->layers[l].wq_q4);
+            free(m->layers[l].wk_q4);
+            free(m->layers[l].wv_q4);
+            free(m->layers[l].wo_q4);
+            free(m->layers[l].w_gate_q4);
+            free(m->layers[l].w_up_q4);
+            free(m->layers[l].w_down_q4);
+            free_weight_tensor(&m->layers[l].wt_q);
+            free_weight_tensor(&m->layers[l].wt_k);
+            free_weight_tensor(&m->layers[l].wt_v);
+            free_weight_tensor(&m->layers[l].wt_o);
+            free_weight_tensor(&m->layers[l].wt_gate);
+            free_weight_tensor(&m->layers[l].wt_up);
+            free_weight_tensor(&m->layers[l].wt_down);
+        }
+        free(m->layers);
+    }
+    free(m->tok_embed);
+    free(m->rms_final);
+    free(m->lm_head);
+    if (m->lm_head_f16 && m->lm_head_f16 != m->tok_embed_f16) free(m->lm_head_f16);
+    free(m->tok_embed_f16);
+    if (m->lm_head_q4 && m->lm_head_q4 != m->tok_embed_q4) free(m->lm_head_q4);
+    free(m->tok_embed_q4);
+    if (m->wt_lm_head.data && m->wt_lm_head.data != m->wt_tok_embed.data) {
+        free_weight_tensor(&m->wt_lm_head);
+    }
+    free_weight_tensor(&m->wt_tok_embed);
+    if (m->mmap_base && m->mmap_size > 0) {
+        munmap(m->mmap_base, m->mmap_size);
+    }
+    free(m);
+}
+
+kont_decode_ctx_t *kont_decode_ctx_create(const kont_model_t *m, uint32_t max_seq_len) {
+    if (!m || max_seq_len == 0) return NULL;
+    kont_decode_ctx_t *ctx = (kont_decode_ctx_t *)calloc(1, sizeof(kont_decode_ctx_t));
+    if (!ctx) return NULL;
+    ctx->max_seq_len = max_seq_len;
+    ctx->x      = kont_alloc_aligned_f32(m->hidden_dim);
+    ctx->xb     = kont_alloc_aligned_f32(m->hidden_dim);
+    ctx->xb2    = kont_alloc_aligned_f32(m->hidden_dim);
+    ctx->q      = kont_alloc_aligned_f32(m->hidden_dim);
+    ctx->k      = kont_alloc_aligned_f32(m->kv_dim);
+    ctx->v      = kont_alloc_aligned_f32(m->kv_dim);
+    ctx->hb     = kont_alloc_aligned_f32(m->ffn_dim);
+    ctx->hb2    = kont_alloc_aligned_f32(m->ffn_dim);
+    ctx->att    = kont_alloc_aligned_f32(max_seq_len);
+    ctx->logits = kont_alloc_aligned_f32(m->vocab_size);
+    if (!ctx->x || !ctx->xb || !ctx->xb2 || !ctx->q || !ctx->k || !ctx->v ||
+        !ctx->hb || !ctx->hb2 || !ctx->att || !ctx->logits) {
+        kont_decode_ctx_destroy(ctx);
+        return NULL;
+    }
+    return ctx;
+}
+
+void kont_decode_ctx_destroy(kont_decode_ctx_t *ctx) {
+    if (!ctx) return;
+    free(ctx->x); free(ctx->xb); free(ctx->xb2);
+    free(ctx->q); free(ctx->k);  free(ctx->v);
+    free(ctx->hb); free(ctx->hb2);
+    free(ctx->att); free(ctx->logits);
+    free(ctx);
+}
+
+kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batch, uint32_t max_seq_len) {
+    if (!m || max_batch == 0 || max_seq_len == 0) return NULL;
+    kont_batch_ctx_t *bc = (kont_batch_ctx_t *)calloc(1, sizeof(kont_batch_ctx_t));
+    if (!bc) return NULL;
+    bc->max_batch   = max_batch;
+    bc->max_seq_len = max_seq_len;
+    bc->seqs        = (kont_seq_t **)calloc(max_batch, sizeof(kont_seq_t *));
+    bc->positions   = (uint32_t *)calloc(max_batch, sizeof(uint32_t));
+    bc->in_tokens   = (int32_t *)calloc(max_batch, sizeof(int32_t));
+    bc->masks       = (const kont_bitset_t **)calloc(max_batch, sizeof(const kont_bitset_t *));
+    bc->want_logits = (uint8_t *)calloc(max_batch, sizeof(uint8_t));
+    bc->out_tokens  = (int32_t *)calloc(max_batch, sizeof(int32_t));
+    /* Phase L2 (Lean Thm 56 & Quint #16): CPU activation/logits scratch buffers
+     * (`X..att`, `logits`) stay NULL until `kont_batch_ctx_ensure_cpu_scratch`
+     * is invoked by the CPU backend — zero wasted host RSS on Metal/CUDA! */
+    if (!bc->seqs || !bc->positions || !bc->in_tokens ||
+        !bc->masks || !bc->want_logits || !bc->out_tokens) {
+        kont_batch_ctx_destroy(bc);
+        return NULL;
+    }
+    return bc;
+}
+
+int kont_batch_ctx_ensure_cpu_scratch(kont_batch_ctx_t *bc, const kont_model_t *m, int need_logits) {
+    if (!bc || !m) return 0;
+    if (!bc->X) {
+        bc->X   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
+        bc->XB  = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
+        bc->XB2 = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
+        bc->Q   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
+        bc->K   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->kv_dim);
+        bc->V   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->kv_dim);
+        bc->HB  = kont_alloc_aligned_f32((size_t)bc->max_batch * m->ffn_dim);
+        bc->HB2 = kont_alloc_aligned_f32((size_t)bc->max_batch * m->ffn_dim);
+        bc->att = kont_alloc_aligned_f32(bc->max_seq_len);
+        if (!bc->X || !bc->XB || !bc->XB2 || !bc->Q || !bc->K || !bc->V ||
+            !bc->HB || !bc->HB2 || !bc->att) {
+            return 0;
+        }
+    }
+    if (need_logits && !bc->logits) {
+        bc->logits = kont_alloc_aligned_f32((size_t)bc->max_batch * m->vocab_size);
+        if (!bc->logits) return 0;
+    }
+    return 1;
+}
+
+void kont_batch_ctx_destroy(kont_batch_ctx_t *bc) {
+    if (!bc) return;
+    free(bc->seqs); free(bc->positions); free(bc->in_tokens);
+    free(bc->masks); free(bc->want_logits); free(bc->out_tokens);
+    free(bc->X); free(bc->XB); free(bc->XB2);
+    free(bc->Q); free(bc->K);  free(bc->V);
+    free(bc->HB); free(bc->HB2);
+    free(bc->att); free(bc->logits);
+    free(bc);
+}
+
+void kont_batch_reset(kont_batch_ctx_t *bc) {
+    if (bc) bc->cur_batch = 0;
+}
+
+int32_t kont_batch_push_ex(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos,
+                           int32_t token_id, const kont_bitset_t *mask, int32_t want_logits) {
+    if (!bc || !seq || bc->cur_batch >= bc->max_batch || pos >= bc->max_seq_len) return -1;
+    uint32_t idx = bc->cur_batch++;
+    bc->seqs[idx]        = seq;
+    bc->positions[idx]   = pos;
+    bc->in_tokens[idx]   = token_id;
+    bc->masks[idx]       = mask;
+    bc->want_logits[idx] = want_logits ? 1u : 0u;
+    bc->out_tokens[idx]  = -1;
+    return (int32_t)idx;
+}
+
+int32_t kont_batch_push(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos,
+                        int32_t token_id, const kont_bitset_t *mask) {
+    return kont_batch_push_ex(bc, seq, pos, token_id, mask, 1);
+}
+
+int32_t kont_batch_result_token(const kont_batch_ctx_t *bc, uint32_t idx) {
+    if (!bc || idx >= bc->cur_batch) return -1;
+    return bc->out_tokens[idx];
+}
+
+uint32_t kont_batch_size(const kont_batch_ctx_t *bc) {
+    return bc ? bc->cur_batch : 0u;
+}
+
+int32_t kont_verify_cow_tree_decode(uint32_t n_layers, uint32_t hidden_dim, uint32_t vocab_size) {
+    kont_model_t *m = kont_model_create(n_layers, hidden_dim, 4, 2,
+                                        hidden_dim * 2, vocab_size, 4, 42ULL);
+    if (!m) return 0;
+    kont_arena_t *arena = kont_arena_create(32, kont_model_kv_block_bytes(m));
+    kont_decode_ctx_t *ctx = kont_decode_ctx_create(m, 64);
+    if (!arena || !ctx) {
+        kont_decode_ctx_destroy(ctx); kont_arena_destroy(arena); kont_model_destroy(m);
+        return 0;
+    }
+
+    kont_seq_t *root = kont_seq_create(arena, 16);
+    int32_t tok = 1;
+    for (uint32_t p = 0; p < 4; ++p) {
+        tok = kont_model_decode_step(m, ctx, root, p, tok, 0ULL);
+        if (tok < 0) goto fail;
+    }
+    if (kont_seq_block_count(root) != 1 || kont_arena_live_blocks(arena) != 1) goto fail;
+
+    kont_seq_t *b1 = kont_seq_fork(root);
+    kont_seq_t *b2 = kont_seq_fork(root);
+    if (!b1 || !b2 || kont_arena_live_blocks(arena) != 1) goto fail;
+
+    uint64_t mask1 = (1ULL << 2) | (1ULL << 3);
+    uint64_t mask2 = (1ULL << 4) | (1ULL << 5);
+    int32_t t1 = kont_model_decode_step(m, ctx, b1, 4, tok, mask1);
+    int32_t t2 = kont_model_decode_step(m, ctx, b2, 4, tok, mask2);
+    if (!((t1 == 2 || t1 == 3) && (t2 == 4 || t2 == 5))) goto fail;
+    if (kont_arena_live_blocks(arena) != 3) goto fail;
+
+    kont_seq_release_all(b1);
+    kont_seq_release_all(b2);
+    kont_seq_release_all(root);
+    int ok = (kont_arena_live_blocks(arena) == 0);
+    kont_decode_ctx_destroy(ctx); kont_arena_destroy(arena); kont_model_destroy(m);
+    return ok ? 1 : 0;
+
+fail:
+    kont_decode_ctx_destroy(ctx); kont_arena_destroy(arena); kont_model_destroy(m);
+    return 0;
+}
+
+int32_t kont_verify_partial_block_cow_isolation(void) {
+    kont_model_t *m = kont_model_create(2, 64, 4, 2, 128, 64, 4, 1337ULL);
+    if (!m) return 0;
+    uint32_t bsz = kont_model_kv_block_bytes(m);
+    kont_arena_t *arena = kont_arena_create(16, bsz);
+    kont_decode_ctx_t *ctx = kont_decode_ctx_create(m, 32);
+    if (!arena || !ctx) {
+        kont_decode_ctx_destroy(ctx); kont_arena_destroy(arena); kont_model_destroy(m);
+        return 0;
+    }
+
+    int ok = 0;
+    kont_seq_t *parent = kont_seq_create(arena, 8);
+    kont_seq_t *ref_a  = kont_seq_create(arena, 8);
+    kont_seq_t *ref_b  = kont_seq_create(arena, 8);
+    kont_seq_t *child_a = NULL;
+    kont_seq_t *child_b = NULL;
+    if (!parent || !ref_a || !ref_b) goto cleanup;
+
+    kont_model_decode_step(m, ctx, parent, 0, 3, 0ULL);
+    kont_model_decode_step(m, ctx, parent, 1, 7, 0ULL);
+    kont_model_decode_step(m, ctx, ref_a,  0, 3, 0ULL);
+    kont_model_decode_step(m, ctx, ref_a,  1, 7, 0ULL);
+    kont_model_decode_step(m, ctx, ref_b,  0, 3, 0ULL);
+    kont_model_decode_step(m, ctx, ref_b,  1, 7, 0ULL);
+
+    kont_arena_reset_stats(arena);
+    child_a = kont_seq_fork(parent);
+    child_b = kont_seq_fork(parent);
+    if (!child_a || !child_b) goto cleanup;
+    if (kont_arena_cow_copy_blocks(arena) != 0ULL) goto cleanup;
+    if (kont_slab_refcount(arena, kont_seq_block_at(parent, 0)) != 3u) goto cleanup;
+
+    int32_t ta2 = kont_model_decode_step(m, ctx, child_a, 2, 11, 0ULL);
+    int32_t tb2 = kont_model_decode_step(m, ctx, child_b, 2, 29, 0ULL);
+    int32_t ra2 = kont_model_decode_step(m, ctx, ref_a,   2, 11, 0ULL);
+    int32_t rb2 = kont_model_decode_step(m, ctx, ref_b,   2, 29, 0ULL);
+    int32_t ta3 = kont_model_decode_step(m, ctx, child_a, 3, ta2, 0ULL);
+    int32_t tb3 = kont_model_decode_step(m, ctx, child_b, 3, tb2, 0ULL);
+    int32_t ra3 = kont_model_decode_step(m, ctx, ref_a,   3, ra2, 0ULL);
+    int32_t rb3 = kont_model_decode_step(m, ctx, ref_b,   3, rb2, 0ULL);
+
+    int32_t p_bid = kont_seq_block_at(parent, 0);
+    int32_t a_bid = kont_seq_block_at(child_a, 0);
+    int32_t b_bid = kont_seq_block_at(child_b, 0);
+    if (ta2 == ra2 && tb2 == rb2 && ta3 == ra3 && tb3 == rb3 &&
+        p_bid != a_bid && p_bid != b_bid && a_bid != b_bid &&
+        kont_arena_cow_copy_blocks(arena) == 2ULL &&
+        kont_arena_cow_copy_bytes(arena) == 2ULL * (uint64_t)bsz &&
+        kont_slab_refcount(arena, p_bid) == 1u) {
+        ok = 1;
+    }
+
+cleanup:
+    kont_seq_release_all(child_a);
+    kont_seq_release_all(child_b);
+    kont_seq_release_all(parent);
+    kont_seq_release_all(ref_a);
+    kont_seq_release_all(ref_b);
+    if (ok && kont_arena_live_blocks(arena) != 0u) ok = 0;
+    kont_decode_ctx_destroy(ctx);
+    kont_arena_destroy(arena);
+    kont_model_destroy(m);
+    return ok;
+}

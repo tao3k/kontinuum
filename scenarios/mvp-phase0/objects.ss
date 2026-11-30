@@ -18,13 +18,16 @@
         "../../kernel/ring-buffer/objects.ss")
 (export run-phase0-verification)
 
-(def (display-banner title)
+(def (display-banner (title : :string))
+  => :void
   (displayln "")
   (displayln "========================================================================")
   (displayln "  " title)
-  (displayln "========================================================================"))
+  (displayln "========================================================================")
+  (void))
 
 (def (scenario-1-adversarial-poo-decoding)
+  => :void
   (display-banner "SCENARIO 1: Adversarial Structural Parser + POO Multi-Violation Rollback")
   (let* ((kont-pool (create-kv-pool 128))
          (base-pool (create-kv-pool 128))
@@ -39,7 +42,8 @@
                (cdr (assq 'baseline-wasted bench)) " wasted")
     (displayln "Pre-Sample LR Syntax Masks    : " (cdr (assq 'kontinuum-syntax-masks bench)))
     (displayln "Mid-Stream POO Rollbacks      : " (cdr (assq 'kontinuum-backtracks bench)))
-    (displayln "Token Waste Reduction         : " (cdr (assq 'waste-reduction-pct bench)) "%")))
+    (displayln "Token Waste Reduction         : " (cdr (assq 'waste-reduction-pct bench)) "%")
+    (void)))
 
 (def (scenario-2-deep-continuation-tree)
   (display-banner "SCENARIO 2: Deep Multi-Level Continuation Tree (Fork + Suspend + Prune)")
@@ -93,6 +97,7 @@
                " M ops/sec)")))
 
 (def (run-phase0-verification)
+  => :symbol
   (scenario-1-adversarial-poo-decoding)
   (scenario-2-deep-continuation-tree)
   (scenario-3-ascent-incremental-cluster)

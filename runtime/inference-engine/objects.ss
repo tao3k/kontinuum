@@ -8,11 +8,12 @@
 ;;;   - Agent Suspend/Resume Lifecycle driven by Gerbil-Ascent Incremental Scheduler
 
 (import :clan/poo/object
+        "../concurrency/objects.ss"
         "../continuation/objects.ss"
         "../recurrent-state/objects.ss"
         "../../compiler/ascent-scheduler/objects.ss")
 
-(def (list-fold f init xs)
+(def (list-fold (f : :procedure) init (xs : :list))
   (if (null? xs) init (list-fold f (f (car xs) init) (cdr xs))))
 
 (export (struct-out tree-search-report)
@@ -24,29 +25,29 @@
 
 ;;; ----------------------------------------------------------------------------
 ;;; 1. Native Multi-Shot Continuation Tree Search (MCTS / Best-of-N)
-;;;    Demonstrates:
-;;;      - Single shared prefix encoded once
-;;;      - Multi-shot `fork-branches!` creating N branches with O(1) COW KV fork
-;;;      - In-process Gambit SMP parallel branch scoring & early pruning
-;;;      - Instant KV reclamation of pruned branches
 ;;; ----------------------------------------------------------------------------
 (defstruct tree-search-report
-  (winner-branch
-   winner-score
-   winner-tokens
-   total-branches
-   surviving-branches
-   pruned-branches
-   logical-kv-blocks
-   physical-kv-blocks
-   kv-sharing-ratio
-   kv-blocks-reclaimed
-   kv-pool-stats)
+  ((winner-branch       :? :t)
+   (winner-score        :? :real)
+   (winner-tokens       :  :list)
+   (total-branches      :  :fixnum)
+   (surviving-branches  :  :fixnum)
+   (pruned-branches     :  :fixnum)
+   (logical-kv-blocks   :  :fixnum)
+   (physical-kv-blocks  :  :fixnum)
+   (kv-sharing-ratio    :  :flonum)
+   (kv-blocks-reclaimed :  :fixnum)
+   (kv-pool-stats       :  :list))
   id: tao3k/kontinuum#tree-search-report
-  transparent: #t)
+  transparent: #t
+  final: #t)
 
-(def (run-continuation-tree-search pool prompt-tokens branch-specs score-fn
-                                   (prune-threshold 50))
+(def (run-continuation-tree-search (pool : kv-pool)
+                                   (prompt-tokens :~ (list-of? string?) :- :list)
+                                   (branch-specs : :list)
+                                   (score-fn : :procedure)
+                                   (prune-threshold : :real := 50))
+  => tree-search-report
   ;; 1. Prefill shared prompt prefix ONCE into root RecurrentState.
   (let* ((root-st
           (list-fold (lambda (tok acc) (state-append-token acc tok))
@@ -61,33 +62,31 @@
          (specs (fork-effect-branches branches-eff))
          ;; 3. Invoke multi-shot continuation `k` on the owning thread to branch
          ;;    cleanly (respecting Gambit's dynamic-wind / unwind-protect discipline),
-         ;;    then dispatch each COW-forked branch to parallel SMP worker threads!
+         ;;    then dispatch each COW-forked branch via work-stealing `parallel-map-list`
+         ;;    (`:std/sync/nursery` `parallel-map`, zero bare `spawn`)!
          (branch-work
           (map (lambda (spec)
                  (let ((chosen (k spec))
                        (child-st (state-fork root-st)))
                    (cons chosen child-st)))
                specs))
-         (threads
-          (map
+         (results
+          (parallel-map-list
             (lambda (work)
-              (let ((chosen (car work))
-                    (child-st (cdr work)))
-                (spawn
-                  (lambda ()
-                    (let* ((label (car chosen))
-                           (gen-tokens (cdr chosen))
-                           (mid-st (list-fold (lambda (tok acc) (state-append-token acc tok))
-                                              child-st gen-tokens))
-                           (score (score-fn label (state-tokens mid-st))))
-                      (if (< score prune-threshold)
-                        ;; Early prune via backtrack + instant KV reclaim!
-                        (let ((freed (state-reclaim! mid-st)))
-                          (list 'pruned label score freed (length (state-block-ids mid-st)) '()))
-                        (list 'alive label score 0 (length (state-block-ids mid-st))
-                              (state-tokens mid-st) mid-st)))))))
+              (let* ((chosen (car work))
+                     (child-st (cdr work))
+                     (label (car chosen))
+                     (gen-tokens (cdr chosen))
+                     (mid-st (list-fold (lambda (tok acc) (state-append-token acc tok))
+                                        child-st gen-tokens))
+                     (score (score-fn label (state-tokens mid-st))))
+                (if (< score prune-threshold)
+                  ;; Early prune via backtrack + instant KV reclaim!
+                  (let ((freed (state-reclaim! mid-st)))
+                    (list 'pruned label score freed (length (state-block-ids mid-st)) '()))
+                  (list 'alive label score 0 (length (state-block-ids mid-st))
+                        (state-tokens mid-st) mid-st))))
             branch-work))
-         (results (map thread-join! threads))
          (pruned (filter (lambda (r) (eq? (car r) 'pruned)) results))
          (alive (filter (lambda (r) (eq? (car r) 'alive)) results))
          (sorted-alive (list-sort (lambda (a b) (> (caddr a) (caddr b))) alive))
@@ -122,22 +121,27 @@
 ;;;     over 64+ leaf trajectories sharing a long prefix.
 ;;; ----------------------------------------------------------------------------
 (defstruct deep-tree-report
-  (depth
-   branching-factor
-   total-trajectories
-   pruned-trajectories
-   tool-suspensions
-   winner-score
-   logical-kv-blocks
-   physical-kv-blocks
-   kv-sharing-ratio
-   live-blocks-after-reclaim
-   zero-leak?
-   us-per-trajectory)
+  ((depth                     : :fixnum)
+   (branching-factor          : :fixnum)
+   (total-trajectories        : :fixnum)
+   (pruned-trajectories       : :fixnum)
+   (tool-suspensions          : :fixnum)
+   (winner-score              : :real)
+   (logical-kv-blocks         : :fixnum)
+   (physical-kv-blocks        : :fixnum)
+   (kv-sharing-ratio          : :flonum)
+   (live-blocks-after-reclaim : :fixnum)
+   (zero-leak?                : :boolean)
+   (us-per-trajectory         : :flonum))
   id: tao3k/kontinuum#deep-tree-report
-  transparent: #t)
+  transparent: #t
+  final: #t)
 
-(def (run-deep-continuation-tree pool prefix-len depth branching)
+(def (run-deep-continuation-tree (pool : kv-pool)
+                                 (prefix-len : :fixnum)
+                                 (depth : :fixnum)
+                                 (branching : :fixnum))
+  => deep-tree-report
   (let* ((t0 (time->seconds (current-time)))
          (prompt (let loop ((i 0) (acc '()))
                    (if (>= i prefix-len)
@@ -230,25 +234,28 @@
 ;;;      - Continuation resumes in-place with 0 recomputed tokens!
 ;;; ----------------------------------------------------------------------------
 (defstruct agent-lifecycle-report
-  (agent-count
-   offload-decisions
-   prefetch-decisions
-   hbm-after-offload
-   hbm-after-prefetch
-   resumed-outputs
-   recomputed-tokens
-   kv-pool-stats)
+  ((agent-count        : :fixnum)
+   (offload-decisions  : :fixnum)
+   (prefetch-decisions : :fixnum)
+   (hbm-after-offload  : :fixnum)
+   (hbm-after-prefetch : :fixnum)
+   (resumed-outputs    : :list)
+   (recomputed-tokens  : :fixnum)
+   (kv-pool-stats      : :list))
   id: tao3k/kontinuum#agent-lifecycle-report
-  transparent: #t)
+  transparent: #t
+  final: #t)
 
-(def (tier->code tier)
+(def (tier->code (tier :? :symbol))
+  => :fixnum
   (case tier
     ((hbm) +tier-hbm+)
     ((dram) +tier-dram+)
     ((rdma) +tier-rdma+)
     (else +tier-hbm+)))
 
-(def (run-agent-suspend-lifecycle pool agent-specs)
+(def (run-agent-suspend-lifecycle (pool : kv-pool) (agent-specs : :list))
+  => agent-lifecycle-report
   ;; Each agent-spec is `(cid initial-tokens tool-name eta-ms post-tool-tokens)`
   (let* ((sched (create-ascent-scheduler))
          (parked

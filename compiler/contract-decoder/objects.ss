@@ -27,37 +27,8 @@
                  token-event-token-kind
                  token-event-lexeme)
         "../../runtime/continuation/objects.ss"
-        "../../runtime/recurrent-state/objects.ss")
-
-(def (list-every pred xs)
-  (or (null? xs) (and (pred (car xs)) (list-every pred (cdr xs)))))
-
-(def (list-any pred xs)
-  (and (pair? xs) (or (pred (car xs)) (list-any pred (cdr xs)))))
-
-(def (list-last xs)
-  (if (null? (cdr xs)) (car xs) (list-last (cdr xs))))
-
-(def (list-drop-right xs n)
-  (let loop ((rest (reverse xs)) (k n))
-    (if (or (<= k 0) (null? rest))
-      (reverse rest)
-      (loop (cdr rest) (- k 1)))))
-
-(def (list-dedup-strings xs)
-  (let loop ((rest xs) (seen '()))
-    (if (null? rest)
-      (reverse seen)
-      (loop (cdr rest)
-            (if (member (car rest) seen) seen (cons (car rest) seen))))))
-
-(def (join-space xs)
-  (if (null? xs)
-    ""
-    (let loop ((rest (cdr xs)) (acc (car xs)))
-      (if (null? rest)
-        acc
-        (loop (cdr rest) (string-append acc " " (car rest)))))))
+        "../../runtime/recurrent-state/objects.ss"
+        "funcs.ss")
 
 (export plan-dsl-syntax
         plan-dsl-grammar
@@ -73,7 +44,13 @@
         (struct-out decode-report)
         decode-with-structural-contract
         baseline-generate-then-retry
-        run-adversarial-contract-benchmark)
+        run-adversarial-contract-benchmark
+        validate-sql-dependent-contract
+        run-dependent-sql-rollback-benchmark
+        validate-json-plus-dependent-contract
+        run-dependent-json-plus-rollback-benchmark
+        validate-typescript-dependent-contract
+        run-dependent-typescript-rollback-benchmark)
 
 ;;; ----------------------------------------------------------------------------
 ;;; 1. Typed Structural Grammar via Gerbil-Parser (deflanguage)
@@ -152,7 +129,7 @@
            steps: StepListType)))
 
 ;;; Parse source using the compiled Gerbil-Parser machine and emit ParseArtifact v1.
-(def (parse-plan-source source)
+(def (parse-plan-source (source : :string))
   (parse-source plan-dsl-parser source))
 
 ;;; Project accepted ParseArtifact v1 token events into a live Gerbil-POO object.
@@ -196,6 +173,7 @@
 ;;;   (c) step names are strictly unique
 ;;; Returns '() when valid, or a list of structured diagnostic symbols/records.
 (def (validate-plan-poo plan-obj)
+  => :list
   (let ((structural-issues (diagnose PlanBudgetContract plan-obj)))
     (if (pair? structural-issues)
       (list (list 'poo-structural-violation (length structural-issues)))
@@ -213,17 +191,19 @@
           (set! issues
                 (cons `(duplicate-step-name (names . ,names))
                       issues)))
-        (reverse issues)))))
+        (:- (reverse issues) :list)))))
 
 ;;; ----------------------------------------------------------------------------
 ;;; 3. Live Gerbil-Parser LR Checkpoint Next-Token Masking
 ;;; ----------------------------------------------------------------------------
-(def (join-tokens tokens)
+(def (join-tokens (tokens :~ (list-of? string?) :- :list))
+  => :string
   (join-space tokens))
 
 ;;; Query Gerbil-Parser's LR checkpoint for the exact allowed terminal set
 ;;; after shifting the current prefix.
-(def (lr-allowed-terminals-for-prefix prefix-tokens)
+(def (lr-allowed-terminals-for-prefix (prefix-tokens :~ (list-of? string?) :- :list))
+  => :list
   (let* ((runtime (parser-machine-runtime plan-dsl-parser))
          (source (join-tokens prefix-tokens))
          (lexed (if (string=? source "")
@@ -238,16 +218,15 @@
                               (lr-checkpoint-advance-shifts cp0 (length sig-tokens))))
                   payload))))
       (if (lr-checkpoint? cp)
-        (lr-lexical-mode-terminals (lr-checkpoint-lexical-mode cp))
+        (:- (lr-lexical-mode-terminals (lr-checkpoint-lexical-mode cp)) :list)
         '()))))
 
 ;;; Check whether a candidate LLM token is legal under the current LR terminal set.
-;;; Gerbil-Parser `lr-lexical-mode-terminals` emits forms like:
-;;;   (terminal literal plan)   or   (terminal token number)
-(def (token-allowed-by-lr? candidate allowed-terminals)
+(def (token-allowed-by-lr? (candidate : :string) (allowed-terminals : :list))
+  => :boolean
   (let* ((lexed (lex-source plan-dsl-parser candidate))
          (sig (filter (lambda (t) (not (eq? (token-kind t) 'whitespace))) lexed)))
-    (and (= (length sig) 1)
+    (and (fx= (length sig) 1)
          (let* ((tok (car sig))
                 (kind (token-kind tok))
                 (lexeme (token-lexeme tok)))
@@ -273,19 +252,20 @@
 ;;; 4. Kontinuum Structural + POO Contract Guided Decoder with Continuation Rollback
 ;;; ----------------------------------------------------------------------------
 (defstruct decode-report
-  (mode
-   accepted?
-   final-source
-   plan-poo
-   tokens-generated
-   tokens-wasted
-   syntax-masked-count
-   contract-backtracks
-   kv-blocks-reclaimed
-   kv-pool-stats
-   grammar-digest)
+  ((mode                : :symbol)
+   (accepted?           : :boolean)
+   (final-source        : :string)
+   (plan-poo            :? :t)
+   (tokens-generated    : :fixnum)
+   (tokens-wasted       : :fixnum)
+   (syntax-masked-count : :fixnum)
+   (contract-backtracks : :fixnum)
+   (kv-blocks-reclaimed : :fixnum)
+   (kv-pool-stats       : :list)
+   (grammar-digest      : :t))
   id: tao3k/kontinuum#decode-report
-  transparent: #t)
+  transparent: #t
+  final: #t)
 
 ;;; Extract a synthetic closed plan string from a partial prefix that ended at `;`
 ;;; so Gerbil-Parser + Gerbil-POO can validate incrementally after EVERY statement.
@@ -316,7 +296,10 @@
 ;;;
 ;;; `model-step-fn` takes `(prefix-tokens banned-at-step)` and returns an ordered
 ;;; list of ranked candidate tokens (highest-probability first).
-(def (decode-with-structural-contract pool model-step-fn (max-steps 64))
+(def (decode-with-structural-contract (pool : kv-pool)
+                                      (model-step-fn : :procedure)
+                                      (max-steps : :fixnum := 64))
+  => decode-report
   (let ((tokens-generated 0)
         (tokens-wasted 0)
         (syntax-masked 0)
@@ -428,7 +411,8 @@
 ;;; Baseline comparator modeling vLLM + external post-hoc validator:
 ;;; Generates the full sequence blindly, validates only after `}`, and retries
 ;;; the ENTIRE sequence from scratch on failure.
-(def (baseline-generate-then-retry pool attempt-streams)
+(def (baseline-generate-then-retry (pool : kv-pool) (attempt-streams : :list))
+  => decode-report
   (let ((tokens-generated 0)
         (tokens-wasted 0)
         (attempts 0)
@@ -472,7 +456,8 @@
 ;;; Multi-violation adversarial benchmark (Syntax traps + Duplicate Step Name
 ;;; + Cumulative Budget Overflow across a 3-step plan) comparing Kontinuum
 ;;; incremental rollback vs. stateless generate-then-retry.
-(def (run-adversarial-contract-benchmark kont-pool base-pool)
+(def (run-adversarial-contract-benchmark (kont-pool : kv-pool) (base-pool : kv-pool))
+  => :list
   (let* ((model-step
           (lambda (prefix _banned)
             (case (length prefix)

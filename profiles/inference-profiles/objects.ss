@@ -17,7 +17,9 @@
         KontinuumAssuranceProfiles
         KontinuumProfileRegistry)
 
-(def (monotonic-require-meet a b) (or a b))
+(def (monotonic-require-meet (a : :boolean) (b : :boolean))
+  => :boolean
+  (or a b))
 
 (def KontinuumSlotSpecs
   (list
