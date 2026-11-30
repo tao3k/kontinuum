@@ -31,8 +31,9 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/CowDramDedupTiering.lean][CowDramDedupTiering.lean]] (Theorems 69--71),
   [[file:lean/SpeculativeCoexecDfaSampling.lean][SpeculativeCoexecDfaSampling.lean]] (Theorems 72--74),
   [[file:lean/SlicedPipelinedKvTiering.lean][SlicedPipelinedKvTiering.lean]] (Theorems 75--77),
-  [[file:lean/KvQuantCompression.lean][KvQuantCompression.lean]] (Theorems 78--82), and
-  [[file:lean/Tier3DiskKvPersistence.lean][Tier3DiskKvPersistence.lean]] (Theorems 83--86) prove 86 unbounded algebraic,
+  [[file:lean/KvQuantCompression.lean][KvQuantCompression.lean]] (Theorems 78--82),
+  [[file:lean/Tier3DiskKvPersistence.lean][Tier3DiskKvPersistence.lean]] (Theorems 83--86), and
+  [[file:lean/MultiChoiceCowFanout.lean][MultiChoiceCowFanout.lean]] (Theorems 87--89) prove 89 unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -585,6 +586,19 @@ under [[file:../../init.ss][init.ss]].
   =disk_atomic_rename_and_checksum_fail_closed=,
   =three_tier_disk_lru_budget_conservation=, and
   =q8_tier3_disk_io_and_capacity_amplification=.
+
+** 26. Zero-Copy COW Multi-Choice Fan-Out (=n > 1=) & Full OpenAI Sampling Co-Execution (ADR-0018)
+- Clean spec: [[file:quint/multi-choice-cow-fanout/multi_choice_cow_fanout.qnt][multi_choice_cow_fanout.qnt]]
+- Adversarial fault-injection suite: [[file:quint/multi-choice-cow-fanout/multi_choice_cow_fanout_adversarial.qnt][multi_choice_cow_fanout_adversarial.qnt]]
+- Checked safety invariants (=invAll=, 8 invariants, 9/9 adversarial & positive tests including 7 negative-control mutants, 2,000 traces x 25 steps 0 violations):
+  =invExactSlabRefConservation=, =invZeroCopyPromptSharing=,
+  =invSubSeedBijectionAndCompat=, =invDfaDominatesLogitBias=,
+  =invTerminalZeroLeak=, =invNoOrphanedSiblings=,
+  =invUsageSinglePromptCount=, =invCompleteIndexCoverage=.
+- Accompanying Lean 4 proofs: Theorems 87--89 in [[file:lean/MultiChoiceCowFanout.lean][MultiChoiceCowFanout.lean]] (0 warnings, 0 =sorry=):
+  =multi_choice_cow_zero_copy_prompt_slab_and_kv_read_bound=,
+  =multi_choice_partial_fault_exact_refcount_conservation=, and
+  =multi_choice_dfa_dominance_and_subseed_injectivity=.
 
 * Model-to-Implementation Correspondence
 

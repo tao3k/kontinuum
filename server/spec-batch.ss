@@ -42,9 +42,11 @@
 (def *shared-out-top-cnts* (make-s32vector (* 64 16) 0))
 (def *shared-out-top-ids* (make-s32vector (* 64 16 20) 0))
 (def *shared-out-top-lps* (make-f64vector (* 64 16 20) 0.0))
-(def *spec-coexec-cfg* (make-s32vector 8 0))
-(def *spec-coexec-f64* (make-f64vector 3 0.0))
+(def *spec-coexec-cfg* (make-s32vector 9 0))
+(def *spec-coexec-f64* (make-f64vector 6 0.0))
 (def *spec-coexec-hist* (make-s32vector 512 0))
+(def *spec-empty-bias-ids*  (make-s32vector 0 0))
+(def *spec-empty-bias-vals* (make-f64vector 0 0.0))
 
 (def (coalesced-spec-waves-count)
   => :fixnum
@@ -77,9 +79,9 @@
           (r req :- gen-req))
     (let* ((host-samp? (req-needs-host-sampler? r))
            (sp r.sampling)
-           (use-rep? (and host-samp? sp (fl> (sampling-params-repetition-penalty sp) 1.0)))
+           (use-hist? (and host-samp? (sampling-params-needs-history? sp)))
            (hlen
-            (if use-rep?
+            (if use-hist?
               (let lp ((xs r.gen-ids :- :list) (i 0 :- :fixnum))
                 => :fixnum
                 (if (or (null? xs) (fx>= i 512))
@@ -92,9 +94,15 @@
            (top-n (if want-lp? (sampling-params-top-logprobs sp) 0))
            (temp (if (and host-samp? sp) (sampling-params-temperature sp) 0.0))
            (top-p (if (and host-samp? sp) (sampling-params-top-p sp) 1.0))
+           (min-p (if (and host-samp? sp) (sampling-params-min-p sp) 0.0))
            (top-k (if (and host-samp? sp) (sampling-params-top-k sp) 0))
            (rep-p (if (and host-samp? sp) (sampling-params-repetition-penalty sp) 1.0))
-           (seed (if (and host-samp? sp) (sampling-params-seed sp) 0)))
+           (pres-p (if (and host-samp? sp) (sampling-params-presence-penalty sp) 0.0))
+           (freq-p (if (and host-samp? sp) (sampling-params-frequency-penalty sp) 0.0))
+           (seed (if (and host-samp? sp) (sampling-params-seed sp) 0))
+           (blen (if (and host-samp? sp) (sampling-params-bias-len sp) 0))
+           (bids (if (and host-samp? sp (fx> blen 0)) (sampling-params-bias-ids sp) *spec-empty-bias-ids*))
+           (bvals (if (and host-samp? sp (fx> blen 0)) (sampling-params-bias-vals sp) *spec-empty-bias-vals*)))
       (s32vector-set! *spec-coexec-cfg* 0 (if r.dfa r.dfa-state -1))
       (s32vector-set! *spec-coexec-cfg* 1 eos)
       (s32vector-set! *spec-coexec-cfg* 2 (if host-samp? 1 0))
@@ -103,12 +111,17 @@
       (s32vector-set! *spec-coexec-cfg* 5 (if want-lp? 1 0))
       (s32vector-set! *spec-coexec-cfg* 6 top-n)
       (s32vector-set! *spec-coexec-cfg* 7 hlen)
+      (s32vector-set! *spec-coexec-cfg* 8 blen)
       (f64vector-set! *spec-coexec-f64* 0 temp)
       (f64vector-set! *spec-coexec-f64* 1 top-p)
-      (f64vector-set! *spec-coexec-f64* 2 rep-p)
-      (c-kont-spec-wave-push-coexec-s32
+      (f64vector-set! *spec-coexec-f64* 2 min-p)
+      (f64vector-set! *spec-coexec-f64* 3 rep-p)
+      (f64vector-set! *spec-coexec-f64* 4 pres-p)
+      (f64vector-set! *spec-coexec-f64* 5 freq-p)
+      (c-kont-spec-wave-push-coexec-ex-s32
         wave r.seq cur-pos r.last-tok drafts draft-off dlen
-        r.bitset r.dfa s.tok *spec-coexec-cfg* *spec-coexec-f64* seed *spec-coexec-hist*))))
+        r.bitset r.dfa s.tok *spec-coexec-cfg* *spec-coexec-f64* seed *spec-coexec-hist*
+        bids bvals))))
 
 (def (update-adaptive-ctrl! (r : gen-req) (ctrl :? spec-phase-ctrl)
                             (struct-trig? : :boolean) (dlen : :fixnum)

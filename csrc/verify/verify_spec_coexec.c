@@ -88,8 +88,14 @@ int32_t kont_verify_spec_coexec_dfa_sampling_0ulp(const char *backend_name, int3
     if (kont_engine_batch_exec(eng, bc, 1, 0) != (int32_t)plen) ok = 0;
 
     /* 1. Compute exact serial (w=0) reference trajectories for:
-     *    - Ref 0: Byte-DFA + temp=0.8 + top_p=0.9 + top_k=12 + rep_pen=1.15 + seed0 + logprobs(top 4)
+     *    - Ref 0: Byte-DFA + temp=0.8 + top_p=0.9 + min_p=0.05 + top_k=12 +
+     *             rep_pen=1.15 + presence_penalty=0.5 + frequency_penalty=0.3 +
+     *             logit_bias (incl. +100 on DFA-forbidden token 1 -> mask dominance!) +
+     *             choice_seed(seed0, 2) + logprobs(top 4)
      *    - Ref 1: Byte-DFA + ban_mask intersection + greedy + logprobs(top 3) */
+    const int32_t bias_ids[2]  = { 1, 22 }; /* id=1 is forbidden in state 1/2, id=22 allowed in state 1 */
+    const double  bias_vals[2] = { 100.0, 1.25 };
+    const uint64_t seed_r0 = kont_sampler_choice_seed(seed0, 2u);
     int32_t  ref_tok[2][12];
     uint64_t ref_h[2][12];
     double   ref_lp[2][12];
@@ -120,10 +126,23 @@ int32_t kont_verify_spec_coexec_dfa_sampling_0ulp(const char *backend_name, int3
             } else {
                 int32_t hbuf[32];
                 for (uint32_t k = 0u; k < hlen; ++k) hbuf[k] = hist_rev[hlen - 1u - k];
-                int32_t y = kont_engine_sample_batch_row(
-                    eng, 0u, em, (r == 0u ? hbuf : NULL), (r == 0u ? hlen : 0u),
-                    (r == 0u ? 0.8 : 0.0), (r == 0u ? 0.9 : 1.0), (r == 0u ? 12 : 0),
-                    (r == 0u ? 1.15 : 1.0), seed0, t, (r == 0u ? 4 : 3),
+                kont_sampler_cfg_t scfg;
+                memset(&scfg, 0, sizeof(scfg));
+                scfg.temperature        = (r == 0u ? 0.8 : 0.0);
+                scfg.top_p              = (r == 0u ? 0.9 : 1.0);
+                scfg.min_p              = (r == 0u ? 0.05 : 0.0);
+                scfg.top_k              = (r == 0u ? 12 : 0);
+                scfg.repetition_penalty = (r == 0u ? 1.15 : 1.0);
+                scfg.presence_penalty   = (r == 0u ? 0.5 : 0.0);
+                scfg.frequency_penalty  = (r == 0u ? 0.3 : 0.0);
+                scfg.seed               = (r == 0u ? seed_r0 : seed0);
+                scfg.step               = t;
+                scfg.top_n              = (r == 0u ? 4 : 3);
+                scfg.bias_ids           = (r == 0u ? bias_ids : NULL);
+                scfg.bias_vals          = (r == 0u ? bias_vals : NULL);
+                scfg.bias_len           = (r == 0u ? 2u : 0u);
+                int32_t y = kont_engine_sample_batch_row_ex(
+                    eng, 0u, em, (r == 0u ? hbuf : NULL), (r == 0u ? hlen : 0u), &scfg,
                     &ref_lp[r][t], ref_top_id[r][t], ref_top_lp[r][t], &ref_top_cnt[r][t]);
                 ref_tok[r][t] = y;
                 ref_h[r][t] = kont_engine_batch_logits_fnv64(eng, 0u);
@@ -195,16 +214,22 @@ int32_t kont_verify_spec_coexec_dfa_sampling_0ulp(const char *backend_name, int3
                 cx.dfa_state = cur_s[r];
                 cx.eos_id = 0;
                 cx.use_host_sampler = 1;
-                cx.temperature = (r == 0u ? 0.8 : 0.0);
-                cx.top_p = (r == 0u ? 0.9 : 1.0);
-                cx.top_k = (r == 0u ? 12 : 0);
+                cx.temperature        = (r == 0u ? 0.8 : 0.0);
+                cx.top_p              = (r == 0u ? 0.9 : 1.0);
+                cx.min_p              = (r == 0u ? 0.05 : 0.0);
+                cx.top_k              = (r == 0u ? 12 : 0);
                 cx.repetition_penalty = (r == 0u ? 1.15 : 1.0);
-                cx.seed = seed0;
-                cx.base_step = step[r];
-                cx.want_logprobs = 1;
-                cx.top_n = (r == 0u ? 4 : 3);
-                cx.hist_ids = (r == 0u ? hbuf : NULL);
-                cx.hist_len = (r == 0u ? step[r] : 0u);
+                cx.presence_penalty   = (r == 0u ? 0.5 : 0.0);
+                cx.frequency_penalty  = (r == 0u ? 0.3 : 0.0);
+                cx.seed               = (r == 0u ? seed_r0 : seed0);
+                cx.base_step          = step[r];
+                cx.want_logprobs      = 1;
+                cx.top_n              = (r == 0u ? 4 : 3);
+                cx.hist_ids           = (r == 0u ? hbuf : NULL);
+                cx.hist_len           = (r == 0u ? step[r] : 0u);
+                cx.bias_ids           = (r == 0u ? bias_ids : NULL);
+                cx.bias_vals          = (r == 0u ? bias_vals : NULL);
+                cx.bias_len           = (r == 0u ? 2u : 0u);
                 if (kont_spec_wave_push_coexec(wave, s_spec[r], plen + step[r], cur_tok[r],
                                                drafts, w, (r == 1u ? ban_mask : NULL), &cx) < 0) {
                     ok = 0; break;

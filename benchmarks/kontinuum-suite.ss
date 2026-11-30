@@ -17,7 +17,9 @@
 ;;;                  (Byte-DFA JSON Schema + Seeded T=0.7 + Calibrated logprobs + stop)
 ;;;   single-req   — Strict 0-ULP Single-Request (~2048-in -> 24-out) Cold & Warm Radix
 ;;;   cpu-vs-metal — Portable C11 SMP CPU vs Metal Exact Parity & Throughput
-;;;   all          — Execute single-req, spec-coexec, cpu-vs-metal, and tiering-13k
+;;;   multi-choice — ADR-0018 ABBA Native Zero-Copy COW Multi-Choice (n=4 & n=8)
+;;;                  vs Independent Cold Requests (wall speedup, KV slabs saved, 0-ULP)
+;;;   all          — Execute single-req, spec-coexec, cpu-vs-metal, multi-choice, and tiering-13k
 
 (import "lib/eval-http.ss")
 
@@ -336,6 +338,86 @@
                " | reply=" (hget cpu "txt"))
     (force-output)))
 
+;; ============================================================================
+;; Scenario 5: ADR-0018 ABBA Native COW Multi-Choice (n=4 & n=8) vs Independent
+;; ============================================================================
+(def (run-scenario-multi-choice serve-bin model-tag dtype-override)
+  (let-values (((name model-dir dtype) (resolve-model-spec model-tag dtype-override)))
+    (displayln "\n=== Scenario: multi-choice (ADR-0018 ABBA Native COW n=4 & n=8) | " name " (" dtype ") ===")
+    (let* ((port (pick-free-port))
+           (proc (launch-serve-env serve-bin port model-dir dtype 2048 4096 '() 180))
+           (pid (process-pid proc)))
+      (try
+        (let* ((unit "Kontinuum zero-copy COW multi-choice paged KV prefix sharing and lineage-batched FlashGQA context.\n")
+               (prompt (string-append (str-repeat unit 68) "\nPropose one concise architectural improvement:\n"))
+               (base-seed 4242)
+               (run-cow
+                (lambda (n-val)
+                  (let* ((m0 (get-metrics port))
+                         (lg0 (or (hget m0 "lineage_kv_bytes_saved") 0))
+                         (t0 (now-ms)))
+                    (let-values (((st b)
+                                  (http-json port "POST" "/v1/completions"
+                                    (hash ("prompt" prompt) ("n" n-val) ("max_tokens" 24)
+                                          ("temperature" 0.8) ("top_p" 0.9) ("min_p" 0.05)
+                                          ("presence_penalty" 0.3) ("frequency_penalty" 0.2)
+                                          ("seed" base-seed) ("disable_sharing" #t)))))
+                      (unless (= st 200) (error "multi-choice COW failed" n-val st b))
+                      (let* ((dt (- (now-ms) t0))
+                             (m1 (get-metrics port))
+                             (lg1 (or (hget m1 "lineage_kv_bytes_saved") 0)))
+                        (hash ("ms" dt)
+                              ("ptoks" (hpath b "usage" "prompt_tokens"))
+                              ("ctoks" (hpath b "usage" "completion_tokens"))
+                              ("slabs_sh" (or (hpath b "kontinuum" "cow_prompt_slabs_shared") 0))
+                              ("slabs_sv" (or (hpath b "kontinuum" "cow_prompt_slabs_saved") 0))
+                              ("lg_mb" (/ (exact->inexact (- lg1 lg0)) 1048576.0))
+                              ("choices" (hget b "choices"))))))))
+               (run-indep
+                (lambda (n-val)
+                  (let ((t0 (now-ms)))
+                    (let ((res
+                           (run-parallel
+                             (let lp ((k 0) (acc '()))
+                               (if (>= k n-val) (reverse acc)
+                                 (lp (+ k 1)
+                                     (cons
+                                       (lambda ()
+                                         (let-values (((st b)
+                                                       (http-json port "POST" "/v1/completions"
+                                                         (hash ("prompt" prompt) ("n" 1) ("max_tokens" 24)
+                                                               ("temperature" 0.8) ("top_p" 0.9) ("min_p" 0.05)
+                                                               ("presence_penalty" 0.3) ("frequency_penalty" 0.2)
+                                                               ("seed" (+ base-seed (* k 97))) ("disable_sharing" #t)))))
+                                           (unless (= st 200) (error "multi-choice indep failed" k st b))
+                                           (or (hpath b "usage" "completion_tokens") 0)))
+                                       acc)))))))
+                      (hash ("ms" (- (now-ms) t0))
+                            ("ctoks" (apply + res)))))))
+               ;; Warmup once so Metal PSOs are warm
+               (_w (run-cow 2)))
+          (for-each
+            (lambda (nv)
+              ;; ABBA order: Indep -> COW -> COW -> Indep
+              (let* ((a0 (run-indep nv))
+                     (b1 (run-cow nv))
+                     (b2 (run-cow nv))
+                     (a3 (run-indep nv))
+                     (ind-ms (* 0.5 (+ (hget a0 "ms") (hget a3 "ms"))))
+                     (cow-ms (* 0.5 (+ (hget b1 "ms") (hget b2 "ms"))))
+                     (m-end (get-metrics port))
+                     (exact?
+                      (equal? (map (lambda (c) (hget c "text")) (hget b1 "choices"))
+                              (map (lambda (c) (hget c "text")) (hget b2 "choices")))))
+                (displayln "  [multi-choice " name " n=" nv " plen=" (hget b1 "ptoks") "] "
+                           "Indep=" (r1 ind-ms) "ms -> COW=" (r1 cow-ms) "ms ("
+                           (r2 (/ ind-ms (max 0.1 cow-ms))) "x) | slabs_saved=" (hget b1 "slabs_sv")
+                           " (sh=" (hget b1 "slabs_sh") ") | lineage_kv_saved=" (r2 (hget b1 "lg_mb")) "MB"
+                           " | replay_0ulp=" exact? " | live_slabs=" (hget m-end "live_cow_slabs"))
+                (force-output)))
+            '(4 8)))
+        (finally (kill-pid! pid) (with-catch void (lambda () (process-status proc))) (close-port proc))))))
+
 (def (main . args)
   (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
          (scenario (if (pair? args) (car args) "all"))
@@ -354,6 +436,11 @@
         (begin (run-scenario-spec-coexec serve-bin "0.5b" "q4_0")
                (run-scenario-spec-coexec serve-bin "3b" "q4_0"))
         (run-scenario-spec-coexec serve-bin model-tag dtype-ov)))
+     ((string=? scenario "multi-choice")
+      (if (string=? model-tag "both")
+        (begin (run-scenario-multi-choice serve-bin "0.5b" "q4_0")
+               (run-scenario-multi-choice serve-bin "3b" "q4_0"))
+        (run-scenario-multi-choice serve-bin model-tag dtype-ov)))
      ((string=? scenario "single-req")
       (run-scenario-single-req serve-bin model-tag dtype-ov))
      ((string=? scenario "cpu-vs-metal")
@@ -362,6 +449,7 @@
       (run-scenario-single-req serve-bin model-tag dtype-ov)
       (run-scenario-spec-coexec serve-bin model-tag "q4_0")
       (run-scenario-cpu-vs-metal serve-bin)
+      (run-scenario-multi-choice serve-bin model-tag "q4_0")
       (run-scenario-tiering-13k serve-bin model-tag dtype-ov))
      (else
-      (error "Unknown scenario (expected: tiering-13k | spec-coexec | single-req | cpu-vs-metal | all)" scenario)))))
+      (error "Unknown scenario (expected: tiering-13k | spec-coexec | multi-choice | single-req | cpu-vs-metal | all)" scenario)))))

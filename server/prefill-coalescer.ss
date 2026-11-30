@@ -24,6 +24,7 @@
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/mode-selector)
 
 (export reset-prefill-coalescer-state!
@@ -200,24 +201,26 @@
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (let ((strata (if r.disable-sharing? '() (req-sorted-strata r))))
-      (if (null? strata)
-        (admit-req! s r)
-        (let* ((now (now-ms))
-               (lcp (current-cached-lcp s r now))
-               (wait-target (find-matching-inflight-leader r strata lcp)))
-          (if wait-target
-            (begin
-              ;; Zero-slab follower wait (Quint Spec #14 `invCrossTenantSingleFlightIsolated`).
-              (set! r.queue-wait-ms (max 0.0 (* (- (now-s) r.t-enqueue-s) 1000.0)))
-              (set! r.gpu-active-base (c-kont-engine-gpu-active-ms-total s.engine))
-              (set! r.gpu-union-base (c-kont-engine-gpu-union-active-ms-total s.engine))
-              (set! r.gpu-gap-base (c-kont-engine-gpu-gap-ms-total s.engine))
-              (set! r.gpu-cmds-base (c-kont-engine-gpu-cmd-count s.engine))
-              (hash-put! *sf-waiters* r.id wait-target))
-            (begin
-              (admit-req! s r)
-              (register-leader-strata! r strata))))))))
+    (if (fanout-req-is-follower? r)
+      (fanout-admit-follower! s r)
+      (let ((strata (if r.disable-sharing? '() (req-sorted-strata r))))
+        (if (null? strata)
+          (admit-req! s r)
+          (let* ((now (now-ms))
+                 (lcp (current-cached-lcp s r now))
+                 (wait-target (find-matching-inflight-leader r strata lcp)))
+            (if wait-target
+              (begin
+                ;; Zero-slab follower wait (Quint Spec #14 `invCrossTenantSingleFlightIsolated`).
+                (set! r.queue-wait-ms (max 0.0 (* (- (now-s) r.t-enqueue-s) 1000.0)))
+                (set! r.gpu-active-base (c-kont-engine-gpu-active-ms-total s.engine))
+                (set! r.gpu-union-base (c-kont-engine-gpu-union-active-ms-total s.engine))
+                (set! r.gpu-gap-base (c-kont-engine-gpu-gap-ms-total s.engine))
+                (set! r.gpu-cmds-base (c-kont-engine-gpu-cmd-count s.engine))
+                (hash-put! *sf-waiters* r.id wait-target))
+              (begin
+                (admit-req! s r)
+                (register-leader-strata! r strata)))))))))
 
 ;; Mid-Prefill COW Spine Publishing (J1): immediately publishes an O(1) COW fork for
 ;; every C4 stratum `(ph . tlen)` crossed by `req.prefill-pos` (`>= tlen`), releasing
@@ -349,7 +352,9 @@
              (if (null? xs)
                (reverse acc)
                (using (r (car xs) :- gen-req)
-                 (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r)) (fx- r.plen 1) r.plen)))
+                 (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r) (fanout-req-is-leader? r))
+                              (fx- r.plen 1)
+                              r.plen)))
                    (lp (cdr xs)
                        (if (and r.seq (not (req-single-flight-waiting? r)) (fx< r.prefill-pos lim))
                          (cons r acc)

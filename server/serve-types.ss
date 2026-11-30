@@ -17,9 +17,12 @@
         :tao3k/kontinuum/server/graph-kv-serve)
 
 (export (struct-out pinned-session)
+        (struct-out fanout-group)
         (struct-out gen-req)
         (struct-out server-state)
         req-needs-host-sampler?
+        fanout-push-event!
+        fanout-pop-event-timeout!
         env-int
         remove-eq
         shared-prefix-len
@@ -142,6 +145,24 @@
                        spine-hash #f (make-atomic-fxbox 0) #f 0 0
                        #f (make-atomic-fxbox 0) #f 0 0 #f gov))
 
+;;; ADR-0015 Request-Private Zero-Copy COW Multi-Choice Fan-Out Group (Quint #24 / Lean Thms 78-80).
+(defstruct fanout-group
+  ((n                   :  :fixnum)
+   (plen                :  :fixnum)
+   (leader-id           :  :string)
+   (siblings            :- :list)      ;; follower gen-reqs (indices 1..n-1)
+   (prefix-seq          :? :foreign)   ;; O(1) COW kont_seq_t* snapshot of [0..plen-2]
+   (shared-prompt-slabs :- :fixnum)
+   (unforked-count      :- :fixnum)
+   (fanned-out?         :- :boolean)
+   (terminal-reason     :? :symbol)    ;; #f while running, else 'cancelled/'timeout/'oom
+   (aborted?            :  AtomicFxBox)
+   ;; Multiplexed parent mailbox: `(cons choice-index ev)` from all N choices (zero extra threads!).
+   (mux-mu              :- :mutex)
+   (mux-cv              :- :condvar)
+   (mux-queue           :- :list))
+  final: #t)
+
 ;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
 (defstruct gen-req
   ((id               :  :string)
@@ -251,7 +272,11 @@
    (ev-closed?       :- :boolean)
    ;; Physical 4-tuple KV isolation scope `(domain, principal, restriction_digest, producer_key)`
    (gov              :  kv-scope)
-   (kv-admit-reason  :- :string))
+   (kv-admit-reason  :- :string)
+   ;; ADR-0018 Multi-Choice (`n > 1`) COW Fan-Out binding:
+   (choice-index     :- :fixnum)
+   (fanout           :? fanout-group)
+   (fanout-forked?   :- :boolean))
   final: #t)
 
 ;;; Fixed-slot Gerbil v0.19 typed Global Continuous-Batching Server State.
@@ -305,15 +330,52 @@
    (sse-discarded-t  :  AtomicFxBox))
   final: #t)
 
+(def (fanout-push-event! (fg : fanout-group) (choice-idx : :fixnum) (ev : :pair))
+  => :void
+  (using (g fg :- fanout-group)
+    (mutex-lock! g.mux-mu)
+    (set! g.mux-queue (append g.mux-queue (list (cons choice-idx ev))))
+    (condition-variable-broadcast! g.mux-cv)
+    (mutex-unlock! g.mux-mu)))
+
+(def (fanout-pop-event-timeout! (fg : fanout-group) (timeout-s : :flonum))
+  => :pair
+  (using (g fg :- fanout-group)
+    (mutex-lock! g.mux-mu)
+    (let ((q g.mux-queue))
+      (if (pair? q)
+        (let ((item (car q)))
+          (set! g.mux-queue (cdr q))
+          (mutex-unlock! g.mux-mu)
+          item)
+        (let ((signaled? (mutex-unlock! g.mux-mu g.mux-cv timeout-s)))
+          (if signaled?
+            (begin
+              (mutex-lock! g.mux-mu)
+              (let ((q2 g.mux-queue))
+                (if (pair? q2)
+                  (let ((item (car q2)))
+                    (set! g.mux-queue (cdr q2))
+                    (mutex-unlock! g.mux-mu)
+                    item)
+                  (begin
+                    (mutex-unlock! g.mux-mu)
+                    (cons -1 (cons 'timeout #f))))))
+            (cons -1 (cons 'timeout #f))))))))
+
 (def (req-push-event! (req : gen-req) (ev : :pair))
   => :void
   (using (r req :- gen-req)
-    (mutex-lock! r.ev-mutex)
-    (set! r.ev-queue (append r.ev-queue (list ev)))
-    (when (eq? (car ev) 'done)
-      (set! r.ev-closed? #t))
-    (condition-variable-broadcast! r.ev-cv)
-    (mutex-unlock! r.ev-mutex)))
+    (let ((fg r.fanout))
+      (if fg
+        (fanout-push-event! fg r.choice-index ev)
+        (begin
+          (mutex-lock! r.ev-mutex)
+          (set! r.ev-queue (append r.ev-queue (list ev)))
+          (when (eq? (car ev) 'done)
+            (set! r.ev-closed? #t))
+          (condition-variable-broadcast! r.ev-cv)
+          (mutex-unlock! r.ev-mutex))))))
 
 (def (req-pop-event! (req : gen-req))
   => (Maybe :pair)

@@ -244,7 +244,10 @@ static int32_t spec_batch_verify_core(kont_engine_t *eng,
         const int use_samp = (cx && cx->use_host_sampler != 0);
         const int want_lp = (use_samp && cx->want_logprobs != 0);
         const int32_t eos_id = cx ? cx->eos_id : -1;
-        const int use_rep = (use_samp && cx->repetition_penalty > 1.0);
+        const int use_hist = (use_samp &&
+                              (cx->repetition_penalty > 1.0 ||
+                               cx->presence_penalty != 0.0 ||
+                               cx->frequency_penalty != 0.0));
         int32_t step_hist[KONT_SPEC_HIST_CAP];
 
         uint32_t accepted = 0u;
@@ -256,7 +259,7 @@ static int32_t spec_batch_verify_core(kont_engine_t *eng,
             if (use_samp) {
                 const int32_t *hptr = NULL;
                 uint32_t hlen = 0u;
-                if (use_rep) {
+                if (use_hist) {
                     /* Build exact newest-first history `[y_{i-1}..y_0, hist_ids[0..]]` capped at 512. */
                     uint32_t k = 0u;
                     for (uint32_t p = 0u; p < i && k < KONT_SPEC_HIST_CAP; ++p) {
@@ -279,11 +282,23 @@ static int32_t spec_batch_verify_core(kont_engine_t *eng,
                 double *tlp_ptr = (want_lp && out_top_logprobs)
                                   ? (out_top_logprobs + slot_flat * KONT_SAMPLER_MAX_TOP_LOGPROBS)
                                   : NULL;
-                int32_t req_top_n = want_lp ? cx->top_n : 0;
-                y_i = kont_engine_sample_batch_row(
-                    eng, row, row_masks[r][i], hptr, hlen,
-                    cx->temperature, cx->top_p, cx->top_k, cx->repetition_penalty,
-                    cx->seed, cx->base_step + i, req_top_n,
+                kont_sampler_cfg_t scfg;
+                memset(&scfg, 0, sizeof(scfg));
+                scfg.temperature        = cx->temperature;
+                scfg.top_p              = cx->top_p;
+                scfg.min_p              = cx->min_p;
+                scfg.top_k              = cx->top_k;
+                scfg.repetition_penalty = cx->repetition_penalty;
+                scfg.presence_penalty   = cx->presence_penalty;
+                scfg.frequency_penalty  = cx->frequency_penalty;
+                scfg.seed               = cx->seed;
+                scfg.step               = cx->base_step + i;
+                scfg.top_n              = want_lp ? cx->top_n : 0;
+                scfg.bias_ids           = cx->bias_ids;
+                scfg.bias_vals          = cx->bias_vals;
+                scfg.bias_len           = cx->bias_len;
+                y_i = kont_engine_sample_batch_row_ex(
+                    eng, row, row_masks[r][i], hptr, hlen, &scfg,
                     lp_ptr, tid_ptr, tlp_ptr, tc_ptr);
             } else {
                 y_i = kont_batch_result_token(bc, row);
@@ -366,7 +381,9 @@ struct kont_spec_wave {
     const kont_bitset_t **masks;
     kont_spec_coexec_t   *coexecs;
     uint8_t              *has_coexec;
-    int32_t              *hist_buf; /* lazy [max_reqs * KONT_SPEC_HIST_CAP] */
+    int32_t              *hist_buf;     /* lazy [max_reqs * KONT_SPEC_HIST_CAP] */
+    int32_t              *bias_id_buf;  /* lazy [max_reqs * KONT_SAMPLER_MAX_LOGIT_BIAS] */
+    double               *bias_val_buf; /* lazy [max_reqs * KONT_SAMPLER_MAX_LOGIT_BIAS] */
 };
 
 kont_spec_wave_t *kont_spec_wave_create(uint32_t max_reqs, uint32_t max_w) {
@@ -406,6 +423,8 @@ void kont_spec_wave_destroy(kont_spec_wave_t *wave) {
     free(wave->coexecs);
     free(wave->has_coexec);
     free(wave->hist_buf);
+    free(wave->bias_id_buf);
+    free(wave->bias_val_buf);
     free(wave);
 }
 
@@ -435,9 +454,15 @@ int32_t kont_spec_wave_push_coexec(kont_spec_wave_t *wave,
     }
     if (coexec) {
         wave->coexecs[idx] = *coexec;
-        wave->coexecs[idx].hist_ids = NULL;
-        wave->coexecs[idx].hist_len = 0u;
-        if (coexec->hist_ids && coexec->hist_len > 0u && coexec->repetition_penalty > 1.0) {
+        wave->coexecs[idx].hist_ids  = NULL;
+        wave->coexecs[idx].hist_len  = 0u;
+        wave->coexecs[idx].bias_ids  = NULL;
+        wave->coexecs[idx].bias_vals = NULL;
+        wave->coexecs[idx].bias_len  = 0u;
+        if (coexec->hist_ids && coexec->hist_len > 0u &&
+            (coexec->repetition_penalty > 1.0 ||
+             coexec->presence_penalty != 0.0 ||
+             coexec->frequency_penalty != 0.0)) {
             if (!wave->hist_buf) {
                 wave->hist_buf = (int32_t *)malloc(
                     (size_t)wave->max_reqs * KONT_SPEC_HIST_CAP * sizeof(int32_t));
@@ -450,6 +475,28 @@ int32_t kont_spec_wave_push_coexec(kont_spec_wave_t *wave,
                 memcpy(dst, coexec->hist_ids, (size_t)take * sizeof(int32_t));
                 wave->coexecs[idx].hist_ids = dst;
                 wave->coexecs[idx].hist_len = take;
+            }
+        }
+        if (coexec->bias_ids && coexec->bias_vals && coexec->bias_len > 0u) {
+            if (!wave->bias_id_buf) {
+                wave->bias_id_buf = (int32_t *)malloc(
+                    (size_t)wave->max_reqs * KONT_SAMPLER_MAX_LOGIT_BIAS * sizeof(int32_t));
+            }
+            if (!wave->bias_val_buf) {
+                wave->bias_val_buf = (double *)malloc(
+                    (size_t)wave->max_reqs * KONT_SAMPLER_MAX_LOGIT_BIAS * sizeof(double));
+            }
+            if (wave->bias_id_buf && wave->bias_val_buf) {
+                uint32_t blen = (coexec->bias_len < KONT_SAMPLER_MAX_LOGIT_BIAS)
+                                ? coexec->bias_len
+                                : KONT_SAMPLER_MAX_LOGIT_BIAS;
+                int32_t *bd = wave->bias_id_buf + (size_t)idx * KONT_SAMPLER_MAX_LOGIT_BIAS;
+                double  *bv = wave->bias_val_buf + (size_t)idx * KONT_SAMPLER_MAX_LOGIT_BIAS;
+                memcpy(bd, coexec->bias_ids, (size_t)blen * sizeof(int32_t));
+                memcpy(bv, coexec->bias_vals, (size_t)blen * sizeof(double));
+                wave->coexecs[idx].bias_ids  = bd;
+                wave->coexecs[idx].bias_vals = bv;
+                wave->coexecs[idx].bias_len  = blen;
             }
         }
         wave->has_coexec[idx] = 1u;

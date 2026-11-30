@@ -354,14 +354,20 @@ typedef struct {
     int32_t                 use_host_sampler;   /* 1 => kont_engine_sample_batch_row */
     double                  temperature;
     double                  top_p;
+    double                  min_p;
     int32_t                 top_k;
     double                  repetition_penalty;
+    double                  presence_penalty;
+    double                  frequency_penalty;
     uint64_t                seed;
     uint32_t                base_step;          /* r.decode_step before this wave */
     int32_t                 want_logprobs;      /* 1 => collect chosen + top_n logprobs */
     int32_t                 top_n;              /* 0..20 */
     const int32_t          *hist_ids;           /* newest-first recent gen_ids (<= 512) */
     uint32_t                hist_len;
+    const int32_t          *bias_ids;           /* sparse logit_bias token IDs (<= 64) */
+    const double           *bias_vals;          /* sparse logit_bias values [-100, 100] */
+    uint32_t                bias_len;
 } kont_spec_coexec_t;
 
 int32_t kont_engine_spec_batch_verify_step(kont_engine_t *eng,

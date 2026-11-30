@@ -62,6 +62,7 @@
   c-kont-spec-wave-push-s32 c-kont-spec-wave-push-masked-s32
   c-kont-spec-wave-push-off-s32 c-kont-spec-wave-push-off-masked-s32
   c-kont-spec-wave-push-coexec-s32
+  c-kont-spec-wave-push-coexec-ex-s32
   c-kont-spec-wave-exec-s32 c-kont-spec-wave-exec-ex-s32
   c-kont-verify-coalesced-spec-batch-parity c-kont-verify-spec-coexec-dfa-sampling-0ulp
   c-kont-verify-speculative-cow-parity
@@ -73,7 +74,8 @@
   c-kont-lineage-pool-propose-tree-s32 c-kont-lineage-pool-hits
   c-kont-lineage-pool-appends c-kont-lineage-pool-active-lineages
   c-kont-verify-lineage-pool-isolation-and-0ulp
-  c-kont-sampler-uniform c-kont-sample-logits-f32 c-kont-engine-sample-row-s32
+  c-kont-sampler-uniform c-kont-sampler-choice-seed
+  c-kont-sample-logits-f32 c-kont-engine-sample-row-s32 c-kont-engine-sample-row-ex-s32
   c-kont-metal-available)
 
 (extern
@@ -196,6 +198,7 @@
   c-kont-spec-wave-push-off-s32
   c-kont-spec-wave-push-off-masked-s32
   c-kont-spec-wave-push-coexec-s32
+  c-kont-spec-wave-push-coexec-ex-s32
   c-kont-spec-wave-exec-s32
   c-kont-spec-wave-exec-ex-s32
   c-kont-verify-coalesced-spec-batch-parity
@@ -218,8 +221,10 @@
   c-kont-lineage-pool-active-lineages
   c-kont-verify-lineage-pool-isolation-and-0ulp
   c-kont-sampler-uniform
+  c-kont-sampler-choice-seed
   c-kont-sample-logits-f32
-  c-kont-engine-sample-row-s32)
+  c-kont-engine-sample-row-s32
+  c-kont-engine-sample-row-ex-s32)
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
@@ -238,6 +243,20 @@
   (c-declare "static char *kont_model_arch_name_shim(const kont_model_t *m) { return (char *)kont_model_arch_name(m); }")
   (c-declare "static int32_t kont_sample_logits_f32_shim(___SCMOBJ lg, uint32_t V, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { double clp = 0.0; int32_t tc = 0; int32_t r = kont_sample_logits_f32(___CAST(const float*,___BODY_AS(lg,___tF32VECTOR)), V, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, tn, &clp, tn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, tn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, &tc); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }")
   (c-declare "static int32_t kont_engine_sample_row_s32_shim(kont_engine_t *e, uint32_t bi, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { double clp = 0.0; int32_t tc = 0; int32_t r = kont_engine_sample_batch_row(e, bi, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, tn, &clp, tn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, tn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, &tc); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }")
+  (c-declare "static int32_t kont_engine_sample_row_ex_s32_shim(kont_engine_t *e, uint32_t bi, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, ___SCMOBJ fp_f64, int32_t tk, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ bids_s32, ___SCMOBJ bvals_f64, uint32_t blen, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) {
+    const double *fp = ___CAST(const double *, ___BODY_AS(fp_f64, ___tF64VECTOR));
+    kont_sampler_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.temperature = fp[0]; cfg.top_p = fp[1]; cfg.min_p = fp[2];
+    cfg.repetition_penalty = fp[3]; cfg.presence_penalty = fp[4]; cfg.frequency_penalty = fp[5];
+    cfg.top_k = tk; cfg.seed = sd; cfg.step = st; cfg.top_n = tn;
+    cfg.bias_ids = (blen > 0u) ? ___CAST(const int32_t *, ___BODY_AS(bids_s32, ___tS32VECTOR)) : NULL;
+    cfg.bias_vals = (blen > 0u) ? ___CAST(const double *, ___BODY_AS(bvals_f64, ___tF64VECTOR)) : NULL;
+    cfg.bias_len = blen;
+    double clp = 0.0; int32_t tc = 0;
+    int32_t r = kont_engine_sample_batch_row_ex(e, bi, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, &cfg, &clp, tn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, tn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, &tc);
+    double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r;
+  }")
   (c-declare "static int32_t kont_tok_encode_s32vec_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, int32_t cap) {
     if (!tok || !text || cap <= 0) return 0;
     int32_t *ptr = ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR));
@@ -300,6 +319,24 @@
     cx.repetition_penalty = fp[2];
     cx.seed = sd;
     cx.hist_ids = (cx.hist_len > 0u) ? ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR)) : NULL;
+    return kont_spec_wave_push_coexec(w, seq, pos, tok, dl > 0u ? (___CAST(const int32_t*,___BODY_AS(d,___tS32VECTOR)) + off) : NULL, dl, m, &cx);
+  }")
+  (c-declare "static int32_t kont_spec_wave_push_coexec_ex_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ d, uint32_t off, uint32_t dl, kont_bitset_t *m, kont_dfa_t *dfa, kont_tokenizer_t *tk, ___SCMOBJ cfg_s32, ___SCMOBJ fp_f64, uint64_t sd, ___SCMOBJ hist_s32, ___SCMOBJ bids_s32, ___SCMOBJ bvals_f64) {
+    const int32_t *cfg = ___CAST(const int32_t *, ___BODY_AS(cfg_s32, ___tS32VECTOR));
+    const double *fp = ___CAST(const double *, ___BODY_AS(fp_f64, ___tF64VECTOR));
+    kont_spec_coexec_t cx;
+    memset(&cx, 0, sizeof(cx));
+    cx.dfa = dfa; cx.tok = tk;
+    cx.dfa_state = cfg[0]; cx.eos_id = cfg[1]; cx.use_host_sampler = cfg[2];
+    cx.top_k = cfg[3]; cx.base_step = (uint32_t)cfg[4];
+    cx.want_logprobs = cfg[5]; cx.top_n = cfg[6];
+    cx.hist_len = (uint32_t)cfg[7]; cx.bias_len = (uint32_t)cfg[8];
+    cx.temperature = fp[0]; cx.top_p = fp[1]; cx.min_p = fp[2];
+    cx.repetition_penalty = fp[3]; cx.presence_penalty = fp[4]; cx.frequency_penalty = fp[5];
+    cx.seed = sd;
+    cx.hist_ids = (cx.hist_len > 0u) ? ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR)) : NULL;
+    cx.bias_ids = (cx.bias_len > 0u) ? ___CAST(const int32_t *, ___BODY_AS(bids_s32, ___tS32VECTOR)) : NULL;
+    cx.bias_vals = (cx.bias_len > 0u) ? ___CAST(const double *, ___BODY_AS(bvals_f64, ___tF64VECTOR)) : NULL;
     return kont_spec_wave_push_coexec(w, seq, pos, tok, dl > 0u ? (___CAST(const int32_t*,___BODY_AS(d,___tS32VECTOR)) + off) : NULL, dl, m, &cx);
   }")
   (c-declare "static int32_t kont_spec_wave_exec_ex_s32_shim(kont_spec_wave_t *w, kont_engine_t *eng, kont_batch_ctx_t *bc, int32_t det, int32_t ch, ___SCMOBJ t, ___SCMOBJ c, ___SCMOBJ ew, ___SCMOBJ h, ___SCMOBJ clp, ___SCMOBJ tcnt, ___SCMOBJ tids, ___SCMOBJ tlps) {
@@ -485,6 +522,7 @@
               c-kont-spec-wave-push-off-s32
               c-kont-spec-wave-push-off-masked-s32
               c-kont-spec-wave-push-coexec-s32
+              c-kont-spec-wave-push-coexec-ex-s32
               c-kont-spec-wave-exec-s32
               c-kont-spec-wave-exec-ex-s32
               c-kont-verify-coalesced-spec-batch-parity
@@ -507,8 +545,10 @@
               c-kont-lineage-pool-active-lineages
               c-kont-verify-lineage-pool-isolation-and-0ulp
               c-kont-sampler-uniform
+              c-kont-sampler-choice-seed
               c-kont-sample-logits-f32
-              c-kont-engine-sample-row-s32))
+              c-kont-engine-sample-row-s32
+              c-kont-engine-sample-row-ex-s32))
 
   (define c-kont-dtype-name (c-lambda (int32) nonnull-char-string "kont_dtype_name_shim"))
   (define c-kont-dtype-parse (c-lambda (nonnull-char-string) int32 "kont_dtype_parse"))
@@ -652,6 +692,7 @@
   (define c-kont-spec-wave-push-off-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32) int32 "kont_spec_wave_push_off_s32_shim"))
   (define c-kont-spec-wave-push-off-masked-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32 kont_bitset_t*) int32 "kont_spec_wave_push_off_masked_s32_shim"))
   (define c-kont-spec-wave-push-coexec-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32 kont_bitset_t* kont_dfa_t* kont_tokenizer_t* scheme-object scheme-object unsigned-int64 scheme-object) int32 "kont_spec_wave_push_coexec_s32_shim"))
+  (define c-kont-spec-wave-push-coexec-ex-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32 kont_bitset_t* kont_dfa_t* kont_tokenizer_t* scheme-object scheme-object unsigned-int64 scheme-object scheme-object scheme-object) int32 "kont_spec_wave_push_coexec_ex_s32_shim"))
   (define c-kont-spec-wave-exec-s32 (c-lambda (kont_spec_wave_t* kont_engine_t* kont_batch_ctx_t* int32 int32 scheme-object scheme-object scheme-object) int32 "kont_spec_wave_exec_s32_shim"))
   (define c-kont-spec-wave-exec-ex-s32 (c-lambda (kont_spec_wave_t* kont_engine_t* kont_batch_ctx_t* int32 int32 scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object) int32 "kont_spec_wave_exec_ex_s32_shim"))
   (define c-kont-verify-coalesced-spec-batch-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_coalesced_spec_batch_parity"))
@@ -674,8 +715,10 @@
   (define c-kont-lineage-pool-active-lineages (c-lambda (kont_lineage_pool_t*) unsigned-int32 "kont_lineage_pool_active_lineages"))
   (define c-kont-verify-lineage-pool-isolation-and-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_lineage_pool_isolation_and_0ulp"))
   (define c-kont-sampler-uniform (c-lambda (unsigned-int64 unsigned-int32) double "kont_sampler_uniform"))
+  (define c-kont-sampler-choice-seed (c-lambda (unsigned-int64 unsigned-int32) unsigned-int64 "kont_sampler_choice_seed"))
   (define c-kont-sample-logits-f32 (c-lambda (scheme-object unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 double double int32 double unsigned-int64 unsigned-int32 int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_f32_shim"))
-  (define c-kont-engine-sample-row-s32 (c-lambda (kont_engine_t* unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 double double int32 double unsigned-int64 unsigned-int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_sample_row_s32_shim")))
+  (define c-kont-engine-sample-row-s32 (c-lambda (kont_engine_t* unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 double double int32 double unsigned-int64 unsigned-int32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_sample_row_s32_shim"))
+  (define c-kont-engine-sample-row-ex-s32 (c-lambda (kont_engine_t* unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_engine_sample_row_ex_s32_shim")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

@@ -35,6 +35,7 @@
         write-json-response-with-headers!
         write-openai-error!
         write-completion-response!
+        write-multi-choice-completion-response!
         begin-sse-stream!
         write-sse-chunk!
         write-sse-tool-call-deltas!
@@ -290,6 +291,26 @@
                              ("total_tokens" (fx+ plen n-gen))))
               ("kontinuum" kont-meta)))))))
 
+(def (write-multi-choice-completion-response! (resp : ResponseHandler)
+                                              (is-chat? : :boolean)
+                                              (req-id : :string)
+                                              (model-name : :string)
+                                              (choices : :list)
+                                              (plen : :fixnum)
+                                              (total-gen : :fixnum)
+                                              kont-meta)
+  => :void
+  (write-json-response! resp OK
+    (hash ("id" req-id)
+          ("object" (if is-chat? "chat.completion" "text_completion"))
+          ("created" (now-epoch-s))
+          ("model" model-name)
+          ("choices" choices)
+          ("usage" (hash ("prompt_tokens" plen)
+                         ("completion_tokens" total-gen)
+                         ("total_tokens" (fx+ plen total-gen))))
+          ("kontinuum" kont-meta))))
+
 (def (begin-sse-stream! (resp : ResponseHandler))
   => BufferedWriter
   (ResponseHandler-begin! resp OK
@@ -297,16 +318,21 @@
                             ("Cache-Control" . "no-cache"))))
 
 (def (write-sse-chunk! (writer : BufferedWriter) (req-id : :string) (piece : :string)
-                       (model-name #f))
+                       (model-name #f) (choice-idx : :fixnum := 0) (is-chat? : :boolean := #t))
   => :void
-  (let* ((chunk-obj
+  (let* ((choice-obj
+          (if is-chat?
+            (hash ("index" choice-idx)
+                  ("delta" (hash ("content" piece)))
+                  ("finish_reason" #!void))
+            (hash ("index" choice-idx)
+                  ("text" piece)
+                  ("finish_reason" #!void))))
+         (chunk-obj
           (hash ("id" req-id)
-                ("object" "chat.completion.chunk")
+                ("object" (if is-chat? "chat.completion.chunk" "text_completion"))
                 ("created" (now-epoch-s))
-                ("choices"
-                 (list (hash ("index" 0)
-                             ("delta" (hash ("content" piece)))
-                             ("finish_reason" #!void))))))
+                ("choices" (list choice-obj))))
          (_ (when (string? model-name) (hash-put! chunk-obj "model" model-name)))
          (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
     (BufferedWriter-write-string-utf8 writer payload)
@@ -317,7 +343,8 @@
                                   (model-name : :string)
                                   (tool-calls : :list)
                                   (kont-meta #f)
-                                  (usage-obj #f))
+                                  (usage-obj #f)
+                                  (choice-idx : :fixnum := 0))
   => :void
   (def (%emit-chunk! delta fin meta?)
     (let ((chunk-obj
@@ -326,7 +353,7 @@
                  ("created" (now-epoch-s))
                  ("model" model-name)
                  ("choices"
-                  (list (hash ("index" 0)
+                  (list (hash ("index" choice-idx)
                               ("delta" delta)
                               ("finish_reason" fin)))))))
       (when (and meta? kont-meta)
@@ -379,17 +406,24 @@
                             (reason : :symbol)
                             kont-meta
                             (model-name #f)
-                            (usage-obj #f))
+                            (usage-obj #f)
+                            (choice-idx : :fixnum := 0)
+                            (is-chat? : :boolean := #t))
   => :void
-  (let* ((chunk-obj
+  (let* ((choice-obj
+          (if is-chat?
+            (hash ("index" choice-idx)
+                  ("delta" (hash))
+                  ("finish_reason" (symbol->string reason)))
+            (hash ("index" choice-idx)
+                  ("text" "")
+                  ("finish_reason" (symbol->string reason)))))
+         (chunk-obj
           (hash ("id" req-id)
-                ("object" "chat.completion.chunk")
+                ("object" (if is-chat? "chat.completion.chunk" "text_completion"))
                 ("created" (now-epoch-s))
-                ("choices"
-                 (list (hash ("index" 0)
-                             ("delta" (hash))
-                             ("finish_reason" (symbol->string reason)))))
-                ("kontinuum" kont-meta)))
+                ("choices" (list choice-obj))))
+         (_ (when kont-meta (hash-put! chunk-obj "kontinuum" kont-meta)))
          (_ (when (string? model-name) (hash-put! chunk-obj "model" model-name)))
          (_ (when usage-obj (hash-put! chunk-obj "usage" usage-obj)))
          (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
@@ -525,5 +559,3 @@
                   (lp (cdr xs) #f))))
             (emit-hdr! "assistant")))
         :string)))
-
-

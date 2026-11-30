@@ -45,16 +45,18 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]]) exposing strictly =/health=,
   =/v1/models=, =/metrics=, =/v1/chat/completions=, and =/v1/completions=, with
-  Byte-DFA structured outputs (=json_schema=, =json_object=, =json_lines=,
-  =regex=), OpenAI =tools= / =parallel_tool_calls= (zero-leak SSE
-  =delta.tool_calls=), opaque 4-tuple =kv_scope= physical KV prefix isolation,
-  and causal Tier-0 deterministic cache. Gateway routing, Cedar policy
-  evaluation, Zero-Trust admission, and agent orchestration belong strictly to
-  *Weaver* (=github.com/tao3k/weaver=; see
-  [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
+  zero-copy COW multi-choice fan-out (=n > 1=, multiplexed SSE), full OpenAI
+  sampling (=presence_penalty=, =frequency_penalty=, =min_p=, =logit_bias=,
+  =logprobs=, [[file:dev/architecture/adr-0018-cow-multi-choice-and-full-openai-sampling.org][ADR-0018]]), Byte-DFA structured outputs (=json_schema=,
+  =json_object=, =json_lines=, =regex=), OpenAI =tools= /
+  =parallel_tool_calls= (zero-leak SSE =delta.tool_calls=), opaque 4-tuple
+  =kv_scope= physical KV prefix isolation, and causal Tier-0 deterministic
+  cache. Gateway routing, Cedar policy evaluation, Zero-Trust admission, and
+  agent orchestration belong strictly to *Weaver* (=github.com/tao3k/weaver=;
+  see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 25 Quint protocol models (151 adversarial mutants), and 86
+  scheduling, 26 Quint protocol models (158 adversarial mutants), and 89
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status
@@ -109,10 +111,11 @@ just build
 # Run Yuanxu layout ownership gate + full pure-Scheme unit/property suite
 just test
 
-# Run live pure-Scheme OpenAI HTTP/SSE E2E suites (Metal + CPU SIMD + Multi-Arch Qwen3/Llama-3)
+# Run live pure-Scheme OpenAI HTTP/SSE E2E suites (Metal + CPU SIMD + Multi-Arch + Multi-Choice COW)
 just test-e2e
 just test-e2e-cpu
 just test-e2e-multiarch
+just test-e2e-multi-choice
 
 # Run formal verification (Quint models + adversarial mutants + Lean 4 proofs)
 just verify-formal

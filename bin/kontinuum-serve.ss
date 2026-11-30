@@ -26,6 +26,7 @@
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/mode-selector
         :tao3k/kontinuum/server/dfa-tools
+        :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/causal-dispatch
         :tao3k/kontinuum/server/online-cut-policy
         :tao3k/kontinuum/server/metrics-routes
@@ -157,6 +158,8 @@
                          (raw-prompt (json-get obj "prompt"))
                          (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
                          (max-toks (if (and (real? mt-raw) (> mt-raw 0)) (inexact->exact (floor mt-raw)) 32))
+                         (n-raw (json-get obj "n"))
+                         (n-choices (if (and (integer? n-raw) (exact? n-raw) (> n-raw 1)) n-raw 1))
                          (stream? (eq? (json-get obj "stream") #t))
                          (stream-opts (json-get obj "stream_options"))
                          (include-usage? (and (hash-table? stream-opts) (eq? (json-get stream-opts "include_usage") #t)))
@@ -226,11 +229,19 @@
                                         tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost scope))
                                     (begin
                                       (set! dfa-handed-off? #t)
-                                      (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
-                                                         ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                                         live-prod-key spec-w spec-b ad-cut verify-logits?
-                                                         eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                                         stop-seqs include-usage? sampling prio-boost scope))))))))))))))))))
+                                      (if (fx> n-choices 1)
+                                        (submit-and-serve-multi!
+                                          s resp is-chat? req-id prompt-str max-toks stream? n-choices
+                                          ban-substr eff-sid eff-ttl timeout-ms c4-receipt
+                                          live-prod-key spec-w spec-b ad-cut verify-logits?
+                                          eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                          stop-seqs include-usage? sampling prio-boost scope)
+                                        (submit-and-serve!
+                                          s resp is-chat? req-id prompt-str max-toks stream?
+                                          ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
+                                          live-prod-key spec-w spec-b ad-cut verify-logits?
+                                          eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                          stop-seqs include-usage? sampling prio-boost scope)))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

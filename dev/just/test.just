@@ -32,6 +32,11 @@ test-e2e-cpu: build-serve
 test-e2e-multiarch: build-serve
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/http/sealed-multiarch-e2e-test.ss
 
+# Run the pure-Scheme ADR-0018 Zero-Copy COW Multi-Choice (`n>1`) & Full OpenAI Sampling (penalties/min_p/logit_bias) live E2E suite.
+[group('test')]
+test-e2e-multi-choice: build-serve
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/http/sealed-multi-choice-e2e-test.ss
+
 # Execute the RFC 0001 Phase-0 verification scenario through the Yuanxu Scenarios mount.
 [group('verification')]
 verify-phase0: build

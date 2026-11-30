@@ -20,6 +20,7 @@
         :tao3k/kontinuum/server/spec-batch
         :tao3k/kontinuum/server/prefill-coalescer
         :tao3k/kontinuum/server/dfa-tools
+        :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/online-cut-policy)
 
 (export build-health-payload
@@ -87,6 +88,7 @@
           ("openai_tool_calling_dfa" #t)
           ("streaming_tool_calls_sse" #t)
           ("parallel_tool_calls_dfa" #t)
+          ("multi_choice_cow_fanout" #t)
           ("online_cut_solver" #t)
           ("ascent_plas_admission" #t)
           ("online_exec_plan" (online-solver-health-plan))
@@ -150,6 +152,7 @@
             ("lineage_draft_pool" (lineage-pool-metrics))
             ("prefill_coalescer" (prefill-coalescer-metrics))
             ("dfa" (dfa-cache-metrics))
+            ("multi_choice" (multi-choice-metrics))
             ("online_solver" (online-solver-metrics))
             ("ascent_scheduler" (ascent-scheduler-metrics))
             ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))

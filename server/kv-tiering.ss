@@ -374,6 +374,11 @@
            (full-slabs (fx+ (fxquotient (fx+ r.plen r.max-tokens (fx- tpb 1)) tpb) 1))
            (shared-hbm-toks 0))
       (let ((reconv-blks 0))
+        ;; ADR-0018: Multi-choice fanout followers fork an already-HBM-resident COW prompt snapshot.
+        (let ((fg r.fanout))
+          (when (and fg (fx> r.choice-index 0)
+                     (using (g fg :- fanout-group) (and g.prefix-seq #t)))
+            (set! shared-hbm-toks (fxmax shared-hbm-toks (fxmax 0 (fx- r.plen 1))))))
         (unless r.disable-sharing?
           (let ((sess (and r.session-id (hash-get s.session-seqs r.session-id))))
             (when (and sess

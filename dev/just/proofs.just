@@ -108,6 +108,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/tier3-disk-kv-store/tier3_disk_kv_store_adversarial.qnt
     quint test dev/proofs/quint/tier3-disk-kv-store/tier3_disk_kv_store_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/tier3-disk-kv-store/tier3_disk_kv_store.qnt
+    quint typecheck dev/proofs/quint/multi-choice-cow-fanout/multi_choice_cow_fanout.qnt
+    quint typecheck dev/proofs/quint/multi-choice-cow-fanout/multi_choice_cow_fanout_adversarial.qnt
+    quint test dev/proofs/quint/multi-choice-cow-fanout/multi_choice_cow_fanout_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/multi-choice-cow-fanout/multi_choice_cow_fanout.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -122,6 +126,7 @@ verify-lean:
     lean dev/proofs/lean/CowDramDedupTiering.lean
     lean dev/proofs/lean/SpeculativeCoexecDfaSampling.lean
     lean dev/proofs/lean/SlicedPipelinedKvTiering.lean
+    lean dev/proofs/lean/MultiChoiceCowFanout.lean
     lean dev/proofs/lean/ContinuationTreeContract.lean
     lean dev/proofs/lean/TreeCancelRadixRefinement.lean
     lean dev/proofs/lean/MultiLevelTreeRefinement.lean

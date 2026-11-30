@@ -1,7 +1,9 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Portable C11 Deterministic Multi-Mode Sampler & Calibrated Logprobs Engine.
+ * Portable C11 Deterministic Multi-Mode Sampler & Calibrated Logprobs Engine
+ * (Phase 1 + ADR-0018: `presence_penalty`, `frequency_penalty`, `min_p`,
+ * sparse `logit_bias`, and deterministic `kont_sampler_choice_seed`).
  */
 
 #include "kont_internal.h"
@@ -17,14 +19,36 @@ typedef struct {
     int32_t id;
 } kont_cand_t;
 
-double kont_sampler_uniform(uint64_t seed, uint32_t step) {
-    /* SplitMix64 mixing keyed solely by (seed, step) -> 53-bit IEEE-754 double in [0, 1). */
-    uint64_t z = seed ^ ((uint64_t)step * 0x9e3779b97f4a7c15ULL) ^ 0x517cc1b727220a95ULL;
+typedef struct {
+    int32_t  id;
+    uint32_t count;
+} kont_hist_cnt_t;
+
+typedef struct {
+    int32_t id;
+    double  bias;
+} kont_bias_entry_t;
+
+static inline uint64_t splitmix64_mix(uint64_t z) {
     z += 0x9e3779b97f4a7c15ULL;
     z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
     z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
-    z = z ^ (z >> 31);
+    return z ^ (z >> 31);
+}
+
+double kont_sampler_uniform(uint64_t seed, uint32_t step) {
+    /* SplitMix64 mixing keyed solely by (seed, step) -> 53-bit IEEE-754 double in [0, 1). */
+    uint64_t z = seed ^ ((uint64_t)step * 0x9e3779b97f4a7c15ULL) ^ 0x517cc1b727220a95ULL;
+    z = splitmix64_mix(z);
     return (double)(z >> 11) * (1.0 / 9007199254740992.0); /* 2^-53 */
+}
+
+uint64_t kont_sampler_choice_seed(uint64_t base_seed, uint32_t choice_index) {
+    if (choice_index == 0u) return base_seed;
+    /* Bijective salt keyed by choice_index guarantees distinct sub-seeds and != base_seed. */
+    uint64_t salt = splitmix64_mix((uint64_t)choice_index * 0x9e3779b97f4a7c15ULL);
+    if (salt == 0ULL) salt = 1ULL;
+    return base_seed ^ salt;
 }
 
 static int cmp_cand_desc(const void *pa, const void *pb) {
@@ -44,21 +68,60 @@ static int cmp_i32_asc(const void *pa, const void *pb) {
     return (a < b) ? -1 : ((a > b) ? 1 : 0);
 }
 
-static inline int sorted_contains_i32(const int32_t *arr, uint32_t n, int32_t x) {
+static int cmp_bias_asc(const void *pa, const void *pb) {
+    const kont_bias_entry_t *a = (const kont_bias_entry_t *)pa;
+    const kont_bias_entry_t *b = (const kont_bias_entry_t *)pb;
+    return (a->id < b->id) ? -1 : ((a->id > b->id) ? 1 : 0);
+}
+
+static inline uint32_t sorted_lookup_count(const kont_hist_cnt_t *arr, uint32_t n, int32_t x) {
     uint32_t lo = 0u, hi = n;
     while (lo < hi) {
         uint32_t mid = lo + ((hi - lo) >> 1u);
-        int32_t v = arr[mid];
-        if (v == x) return 1;
+        int32_t v = arr[mid].id;
+        if (v == x) return arr[mid].count;
         if (v < x) lo = mid + 1u;
         else hi = mid;
     }
-    return 0;
+    return 0u;
+}
+
+static inline double sorted_lookup_bias(const kont_bias_entry_t *arr, uint32_t n, int32_t x) {
+    uint32_t lo = 0u, hi = n;
+    while (lo < hi) {
+        uint32_t mid = lo + ((hi - lo) >> 1u);
+        int32_t v = arr[mid].id;
+        if (v == x) return arr[mid].bias;
+        if (v < x) lo = mid + 1u;
+        else hi = mid;
+    }
+    return 0.0;
 }
 
 static inline double apply_rep_pen(double logit, double pen) {
     if (pen <= 1.0) return logit;
     return (logit > 0.0) ? (logit / pen) : (logit * pen);
+}
+
+static inline double adjust_active_logit(
+    double raw_logit,
+    int32_t tok_id,
+    const kont_bias_entry_t *bias_arr, uint32_t bias_len,
+    const kont_hist_cnt_t *hist_arr, uint32_t hist_len,
+    double rep_pen, double freq_pen, double pres_pen) {
+    double lv = raw_logit;
+    if (bias_len > 0u) {
+        lv += sorted_lookup_bias(bias_arr, bias_len, tok_id);
+    }
+    if (hist_len > 0u) {
+        uint32_t c = sorted_lookup_count(hist_arr, hist_len, tok_id);
+        if (c > 0u) {
+            if (rep_pen > 1.0) lv = apply_rep_pen(lv, rep_pen);
+            if (freq_pen != 0.0) lv -= freq_pen * (double)c;
+            if (pres_pen != 0.0) lv -= pres_pen;
+        }
+    }
+    return lv;
 }
 
 /* Insert `(val, id)` into a small descending top-K array of capacity `cap`. */
@@ -87,26 +150,31 @@ static inline void topk_insert(kont_cand_t *arr, uint32_t *cnt, uint32_t cap,
     arr[pos].id = id;
 }
 
-int32_t kont_sample_logits_f32(
-    const float         *logits,
-    uint32_t             vocab_size,
-    const kont_bitset_t *mask,
-    const int32_t       *hist_ids,
-    uint32_t             hist_len,
-    double               temperature,
-    double               top_p,
-    int32_t              top_k,
-    double               repetition_penalty,
-    uint64_t             seed,
-    uint32_t             step,
-    int32_t              top_n,
-    double              *out_chosen_logprob,
-    int32_t             *out_top_ids,
-    double              *out_top_logprobs,
-    int32_t             *out_top_count) {
+int32_t kont_sample_logits_ex(
+    const float              *logits,
+    uint32_t                  vocab_size,
+    const kont_bitset_t      *mask,
+    const int32_t            *hist_ids,
+    uint32_t                  hist_len,
+    const kont_sampler_cfg_t *cfg,
+    double                   *out_chosen_logprob,
+    int32_t                  *out_top_ids,
+    double                   *out_top_logprobs,
+    int32_t                  *out_top_count) {
     if (out_top_count) *out_top_count = 0;
     if (out_chosen_logprob) *out_chosen_logprob = 0.0;
-    if (!logits || vocab_size == 0u) return -1;
+    if (!logits || vocab_size == 0u || !cfg) return -1;
+
+    double temperature        = cfg->temperature;
+    double top_p              = cfg->top_p;
+    double min_p              = cfg->min_p;
+    int32_t top_k             = cfg->top_k;
+    double repetition_penalty = cfg->repetition_penalty;
+    double presence_penalty   = cfg->presence_penalty;
+    double frequency_penalty  = cfg->frequency_penalty;
+    uint64_t seed             = cfg->seed;
+    uint32_t step             = cfg->step;
+    int32_t top_n             = cfg->top_n;
 
     if (top_n < 0) top_n = 0;
     if (top_n > KONT_SAMPLER_MAX_TOP_LOGPROBS) top_n = KONT_SAMPLER_MAX_TOP_LOGPROBS;
@@ -114,25 +182,66 @@ int32_t kont_sample_logits_f32(
     const int do_stochastic = (temperature > 0.0);
     const double inv_temp = do_stochastic ? (1.0 / temperature) : 1.0;
     if (top_p <= 0.0 || top_p > 1.0) top_p = 1.0;
+    if (min_p < 0.0) min_p = 0.0;
+    if (min_p > 1.0) min_p = 1.0;
 
-    /* Deduplicate history token IDs for O(log H) repetition_penalty lookup. */
-    int32_t stack_hist[512];
-    int32_t *uniq_hist = NULL;
-    uint32_t uniq_len = 0u;
-    const int use_pen = (repetition_penalty > 1.0 && hist_ids && hist_len > 0u);
-    if (use_pen) {
-        uniq_hist = (hist_len <= 512u) ? stack_hist : (int32_t *)malloc((size_t)hist_len * sizeof(int32_t));
-        if (uniq_hist) {
-            memcpy(uniq_hist, hist_ids, (size_t)hist_len * sizeof(int32_t));
-            qsort(uniq_hist, hist_len, sizeof(int32_t), cmp_i32_asc);
+    /* Prepare sorted sparse logit_bias table (<= 64 entries, last-write-wins on duplicate IDs). */
+    kont_bias_entry_t bias_arr[KONT_SAMPLER_MAX_LOGIT_BIAS];
+    uint32_t bias_len = 0u;
+    if (cfg->bias_ids && cfg->bias_vals && cfg->bias_len > 0u) {
+        uint32_t n_in = cfg->bias_len;
+        if (n_in > KONT_SAMPLER_MAX_LOGIT_BIAS) n_in = KONT_SAMPLER_MAX_LOGIT_BIAS;
+        for (uint32_t i = 0u; i < n_in; ++i) {
+            int32_t tid = cfg->bias_ids[i];
+            if (tid >= 0 && (uint32_t)tid < vocab_size) {
+                double bv = cfg->bias_vals[i];
+                if (bv < -100.0) bv = -100.0;
+                if (bv > 100.0)  bv = 100.0;
+                bias_arr[bias_len].id = tid;
+                bias_arr[bias_len].bias = bv;
+                bias_len++;
+            }
+        }
+        if (bias_len > 1u) {
+            qsort(bias_arr, bias_len, sizeof(kont_bias_entry_t), cmp_bias_asc);
             uint32_t w = 0u;
-            for (uint32_t i = 0u; i < hist_len; ++i) {
-                if (w == 0u || uniq_hist[i] != uniq_hist[w - 1u]) {
-                    uniq_hist[w++] = uniq_hist[i];
+            for (uint32_t i = 0u; i < bias_len; ++i) {
+                if (w > 0u && bias_arr[i].id == bias_arr[w - 1u].id) {
+                    bias_arr[w - 1u].bias = bias_arr[i].bias;
+                } else {
+                    bias_arr[w++] = bias_arr[i];
                 }
             }
-            uniq_len = w;
+            bias_len = w;
         }
+    }
+
+    /* Deduplicate history token IDs with exact multiplicity counts for O(log H) penalties. */
+    int32_t stack_sorted[512];
+    kont_hist_cnt_t stack_hist[512];
+    kont_hist_cnt_t *hist_cnts = NULL;
+    uint32_t hist_cnt_len = 0u;
+    const int use_hist = ((repetition_penalty > 1.0 || presence_penalty != 0.0 || frequency_penalty != 0.0) &&
+                          hist_ids && hist_len > 0u);
+    if (use_hist) {
+        int32_t *tmp = (hist_len <= 512u) ? stack_sorted : (int32_t *)malloc((size_t)hist_len * sizeof(int32_t));
+        hist_cnts = (hist_len <= 512u) ? stack_hist : (kont_hist_cnt_t *)malloc((size_t)hist_len * sizeof(kont_hist_cnt_t));
+        if (tmp && hist_cnts) {
+            memcpy(tmp, hist_ids, (size_t)hist_len * sizeof(int32_t));
+            qsort(tmp, hist_len, sizeof(int32_t), cmp_i32_asc);
+            uint32_t w = 0u;
+            for (uint32_t i = 0u; i < hist_len; ++i) {
+                if (w > 0u && tmp[i] == hist_cnts[w - 1u].id) {
+                    hist_cnts[w - 1u].count++;
+                } else {
+                    hist_cnts[w].id = tmp[i];
+                    hist_cnts[w].count = 1u;
+                    w++;
+                }
+            }
+            hist_cnt_len = w;
+        }
+        if (tmp && tmp != stack_sorted) free(tmp);
     }
 
     /* Pass 1: find exact max adjusted logit, greedy winner, and top-N raw logprob candidates. */
@@ -144,10 +253,10 @@ int32_t kont_sample_logits_f32(
 
     if (!mask) {
         for (uint32_t v = 0u; v < vocab_size; ++v) {
-            double lv = (double)logits[v];
-            if (uniq_len > 0u && sorted_contains_i32(uniq_hist, uniq_len, (int32_t)v)) {
-                lv = apply_rep_pen(lv, repetition_penalty);
-            }
+            double lv = adjust_active_logit(
+                (double)logits[v], (int32_t)v,
+                bias_arr, bias_len, hist_cnts, hist_cnt_len,
+                repetition_penalty, frequency_penalty, presence_penalty);
             allowed_cnt++;
             if (lv > max_adj) {
                 max_adj = lv;
@@ -164,10 +273,10 @@ int32_t kont_sample_logits_f32(
                 uint32_t v = base + tz;
                 bits &= (bits - 1ULL);
                 if (v >= vocab_size) continue;
-                double lv = (double)logits[v];
-                if (uniq_len > 0u && sorted_contains_i32(uniq_hist, uniq_len, (int32_t)v)) {
-                    lv = apply_rep_pen(lv, repetition_penalty);
-                }
+                double lv = adjust_active_logit(
+                    (double)logits[v], (int32_t)v,
+                    bias_arr, bias_len, hist_cnts, hist_cnt_len,
+                    repetition_penalty, frequency_penalty, presence_penalty);
                 allowed_cnt++;
                 if (lv > max_adj) {
                     max_adj = lv;
@@ -179,21 +288,20 @@ int32_t kont_sample_logits_f32(
     }
 
     if (allowed_cnt == 0u || best_tok < 0) {
-        if (uniq_hist && uniq_hist != stack_hist) free(uniq_hist);
+        if (hist_cnts && hist_cnts != stack_hist) free(hist_cnts);
         return -1;
     }
 
-    /* Pass 2: compute exact calibrated log-sum-exp for logprobs (if requested)
-     * and collect stochastic candidates (if temperature > 0.0). */
+    /* Pass 2: compute exact calibrated log-sum-exp for logprobs (if requested). */
     double lse_raw = 0.0;
     if (need_logprobs) {
         double sum_exp = 0.0;
         if (!mask) {
             for (uint32_t v = 0u; v < vocab_size; ++v) {
-                double lv = (double)logits[v];
-                if (uniq_len > 0u && sorted_contains_i32(uniq_hist, uniq_len, (int32_t)v)) {
-                    lv = apply_rep_pen(lv, repetition_penalty);
-                }
+                double lv = adjust_active_logit(
+                    (double)logits[v], (int32_t)v,
+                    bias_arr, bias_len, hist_cnts, hist_cnt_len,
+                    repetition_penalty, frequency_penalty, presence_penalty);
                 sum_exp += exp(lv - max_adj);
             }
         } else {
@@ -205,10 +313,10 @@ int32_t kont_sample_logits_f32(
                     uint32_t v = base + tz;
                     bits &= (bits - 1ULL);
                     if (v >= vocab_size) continue;
-                    double lv = (double)logits[v];
-                    if (uniq_len > 0u && sorted_contains_i32(uniq_hist, uniq_len, (int32_t)v)) {
-                        lv = apply_rep_pen(lv, repetition_penalty);
-                    }
+                    double lv = adjust_active_logit(
+                        (double)logits[v], (int32_t)v,
+                        bias_arr, bias_len, hist_cnts, hist_cnt_len,
+                        repetition_penalty, frequency_penalty, presence_penalty);
                     sum_exp += exp(lv - max_adj);
                 }
             }
@@ -220,10 +328,13 @@ int32_t kont_sample_logits_f32(
     double chosen_adj = max_adj;
 
     if (do_stochastic && allowed_cnt > 1u) {
-        /* Threshold cutoff at max_scaled - 24.0 (exp(-24) < 3.8e-11) keeps candidate
-         * arrays tiny while preserving exact nucleus probabilities to double precision. */
+        /* Exact log-space min_p cutoff: p(v) >= min_p * p_max <=> sv >= max_scaled + ln(min_p). */
         const double max_scaled = max_adj * inv_temp;
-        const double thresh = max_scaled - 24.0;
+        double thresh = max_scaled - 24.0;
+        if (min_p > 0.0) {
+            double mp_thresh = (min_p >= 1.0) ? max_scaled : (max_scaled + log(min_p));
+            if (mp_thresh > thresh) thresh = mp_thresh;
+        }
         uint32_t cap = 256u;
         kont_cand_t stack_cands[256];
         kont_cand_t *cands = stack_cands;
@@ -247,10 +358,10 @@ int32_t kont_sample_logits_f32(
 
         if (!mask) {
             for (uint32_t v = 0u; v < vocab_size && !oom; ++v) {
-                double lv = (double)logits[v];
-                if (uniq_len > 0u && sorted_contains_i32(uniq_hist, uniq_len, (int32_t)v)) {
-                    lv = apply_rep_pen(lv, repetition_penalty);
-                }
+                double lv = adjust_active_logit(
+                    (double)logits[v], (int32_t)v,
+                    bias_arr, bias_len, hist_cnts, hist_cnt_len,
+                    repetition_penalty, frequency_penalty, presence_penalty);
                 double sv = lv * inv_temp;
                 if (sv >= thresh) PUSH_CAND(sv, (int32_t)v);
             }
@@ -263,10 +374,10 @@ int32_t kont_sample_logits_f32(
                     uint32_t v = base + tz;
                     bits &= (bits - 1ULL);
                     if (v >= vocab_size) continue;
-                    double lv = (double)logits[v];
-                    if (uniq_len > 0u && sorted_contains_i32(uniq_hist, uniq_len, (int32_t)v)) {
-                        lv = apply_rep_pen(lv, repetition_penalty);
-                    }
+                    double lv = adjust_active_logit(
+                        (double)logits[v], (int32_t)v,
+                        bias_arr, bias_len, hist_cnts, hist_cnt_len,
+                        repetition_penalty, frequency_penalty, presence_penalty);
                     double sv = lv * inv_temp;
                     if (sv >= thresh) PUSH_CAND(sv, (int32_t)v);
                 }
@@ -308,10 +419,10 @@ int32_t kont_sample_logits_f32(
                     }
                 }
                 chosen_tok = cands[pick].id;
-                chosen_adj = (double)logits[chosen_tok];
-                if (uniq_len > 0u && sorted_contains_i32(uniq_hist, uniq_len, chosen_tok)) {
-                    chosen_adj = apply_rep_pen(chosen_adj, repetition_penalty);
-                }
+                chosen_adj = adjust_active_logit(
+                    (double)logits[chosen_tok], chosen_tok,
+                    bias_arr, bias_len, hist_cnts, hist_cnt_len,
+                    repetition_penalty, frequency_penalty, presence_penalty);
             }
         }
         if (cands != stack_cands) free(cands);
@@ -330,8 +441,63 @@ int32_t kont_sample_logits_f32(
         if (out_top_count) *out_top_count = (int32_t)top_cnt;
     }
 
-    if (uniq_hist && uniq_hist != stack_hist) free(uniq_hist);
+    if (hist_cnts && hist_cnts != stack_hist) free(hist_cnts);
     return chosen_tok;
+}
+
+int32_t kont_engine_sample_batch_row_ex(
+    const kont_engine_t      *eng,
+    uint32_t                  batch_idx,
+    const kont_bitset_t      *mask,
+    const int32_t            *hist_ids,
+    uint32_t                  hist_len,
+    const kont_sampler_cfg_t *cfg,
+    double                   *out_chosen_logprob,
+    int32_t                  *out_top_ids,
+    double                   *out_top_logprobs,
+    int32_t                  *out_top_count) {
+    if (!eng || !cfg) return -1;
+    const kont_model_t *m = kont_engine_model(eng);
+    if (!m) return -1;
+    const float *row = kont_engine_batch_logits_ptr(eng, batch_idx);
+    if (!row) return -1;
+    return kont_sample_logits_ex(
+        row, kont_model_vocab_size(m), mask, hist_ids, hist_len, cfg,
+        out_chosen_logprob, out_top_ids, out_top_logprobs, out_top_count);
+}
+
+int32_t kont_sample_logits_f32(
+    const float         *logits,
+    uint32_t             vocab_size,
+    const kont_bitset_t *mask,
+    const int32_t       *hist_ids,
+    uint32_t             hist_len,
+    double               temperature,
+    double               top_p,
+    int32_t              top_k,
+    double               repetition_penalty,
+    uint64_t             seed,
+    uint32_t             step,
+    int32_t              top_n,
+    double              *out_chosen_logprob,
+    int32_t             *out_top_ids,
+    double              *out_top_logprobs,
+    int32_t             *out_top_count) {
+    kont_sampler_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.temperature = temperature;
+    cfg.top_p = top_p;
+    cfg.min_p = 0.0;
+    cfg.top_k = top_k;
+    cfg.repetition_penalty = repetition_penalty;
+    cfg.presence_penalty = 0.0;
+    cfg.frequency_penalty = 0.0;
+    cfg.seed = seed;
+    cfg.step = step;
+    cfg.top_n = top_n;
+    return kont_sample_logits_ex(
+        logits, vocab_size, mask, hist_ids, hist_len, &cfg,
+        out_chosen_logprob, out_top_ids, out_top_logprobs, out_top_count);
 }
 
 int32_t kont_engine_sample_batch_row(

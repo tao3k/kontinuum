@@ -22,6 +22,7 @@
         :tao3k/kontinuum/server/spec-batch
         :tao3k/kontinuum/server/prefill-coalescer
         :tao3k/kontinuum/server/dfa-tools
+        :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/rollback-engine
         :tao3k/kontinuum/compiler/ascent-scheduler/admission)
@@ -124,6 +125,12 @@
             (void))
           (begin
 
+        ;; Step 1b (ADR-0018): Fan out any newly admitted multi-choice leader that already
+        ;; hit a warm prefix covering `plen - 1`, holding it for 1 tick so siblings lockstep.
+        (let ((just-fanned (if (and (pair? active) (not (server-shutting-down?)))
+                             (fanout-check-leaders! s active finish-req!)
+                             '())))
+
         ;; 2. Sweep active requests for cancellation, timeout, or mid-flight fact invalidation BEFORE GPU dispatch
         (let ((now (now-ms))
               (survivors '()))
@@ -176,6 +183,8 @@
                   (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
                                                   finish-req! maybe-pin-radix-ttl!))
             (resolve-single-flight-waiters! s active)
+            (let ((nf (fanout-check-leaders! s active finish-req!)))
+              (when (pair? nf) (set! just-fanned (append nf just-fanned))))
             (set! pf-entries '())
             (set! pf-ticket #f))
 
@@ -251,10 +260,14 @@
                     (ready '()))
                 (for-each
                   (lambda ((r :- gen-req))
-                    (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r)) (fx- r.plen 1) r.plen)))
+                    (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r) (fanout-req-is-leader? r))
+                                 (fx- r.plen 1)
+                                 r.plen)))
                       (when (and r.seq
                                  (not (req-single-flight-waiting? r))
                                  (not (in-pf? r))
+                                 (not (fanout-req-is-leader? r))
+                                 (not (memq r just-fanned))
                                  (fx>= r.prefill-pos lim))
                         (set! ready (cons r ready)))))
                   active)
@@ -267,7 +280,9 @@
                 (set! active
                       (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
                                                       finish-req! maybe-pin-radix-ttl!))
-                (resolve-single-flight-waiters! s active))
+                (resolve-single-flight-waiters! s active)
+                (let ((nf (fanout-check-leaders! s active finish-req!)))
+                  (when (pair? nf) (set! just-fanned (append nf just-fanned)))))
 
               ;; Contract/DFA/Sampler fast-path: if prefill just reached final prompt token with no decode wave.
               (when (and (pair? pf-entries) (not dec-ticket) (not dec-submit-failed?))
@@ -276,6 +291,8 @@
                     (lambda (e)
                       (let ((r (vector-ref e 0)))
                         (when (and (memq r active)
+                                   (not (fanout-req-is-leader? r))
+                                   (not (memq r just-fanned))
                                    (using (rr r :- gen-req)
                                      (and (or rr.contract rr.dfa (req-needs-host-sampler? rr))
                                           (fx>= rr.prefill-pos (fx- rr.plen 1)))))
@@ -436,4 +453,4 @@
                           (res-loop (fx+ idx 1) (cdr ws)))))))))))
 
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
-        (loop)))))))
+        (loop))))))))

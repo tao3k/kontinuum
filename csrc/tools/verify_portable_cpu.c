@@ -122,6 +122,47 @@ static int verify_deterministic_sampler(void) {
     CHECK(memcmp(&lp_a, &lp_b, sizeof(double)) == 0);
     CHECK(memcmp(ids_a, ids_b, sizeof(ids_a)) == 0);
     CHECK(memcmp(lps_a, lps_b, sizeof(lps_a)) == 0);
+
+    /* 6. ADR-0018: choice_seed bijection, presence/frequency penalties, min_p, logit_bias + DFA mask dominance */
+    uint64_t base_s = 0x123456789ABCDEF0ULL;
+    CHECK(kont_sampler_choice_seed(base_s, 0u) == base_s);
+    uint64_t cseeds[16];
+    for (uint32_t k = 0u; k < 16u; ++k) cseeds[k] = kont_sampler_choice_seed(base_s, k);
+    for (uint32_t i = 0u; i < 16u; ++i) {
+        for (uint32_t j = i + 1u; j < 16u; ++j) CHECK(cseeds[i] != cseeds[j]);
+    }
+    /* Frequency penalty scales linearly with exact multiplicity: token 5 seen 3x drops below token 11. */
+    int32_t fhist[3] = { 5, 5, 5 };
+    kont_sampler_cfg_t fcfg;
+    memset(&fcfg, 0, sizeof(fcfg));
+    fcfg.top_p = 1.0; fcfg.repetition_penalty = 1.0;
+    fcfg.frequency_penalty = 0.5; /* 4.0 - 3*0.5 = 2.5 < 3.0 (tok 11) */
+    CHECK(kont_sample_logits_ex(logits, V, NULL, fhist, 3u, &fcfg, NULL, NULL, NULL, NULL) == 11);
+    fcfg.frequency_penalty = 0.0; fcfg.presence_penalty = 1.5; /* 4.0 - 1.5 = 2.5 < 3.0 */
+    CHECK(kont_sample_logits_ex(logits, V, NULL, fhist, 3u, &fcfg, NULL, NULL, NULL, NULL) == 11);
+    /* logit_bias boosts allowed token 2 above 5, but CANNOT bypass a forbidden bitset mask! */
+    int32_t b_ids[1] = { 2 };
+    double  b_vals[1] = { 100.0 };
+    kont_sampler_cfg_t bcfg;
+    memset(&bcfg, 0, sizeof(bcfg));
+    bcfg.top_p = 1.0; bcfg.repetition_penalty = 1.0;
+    bcfg.bias_ids = b_ids; bcfg.bias_vals = b_vals; bcfg.bias_len = 1u;
+    CHECK(kont_sample_logits_ex(logits, V, NULL, NULL, 0u, &bcfg, NULL, NULL, NULL, NULL) == 2);
+    kont_bitset_t *bs2 = kont_bitset_create(V);
+    CHECK(bs2 != NULL);
+    kont_bitset_clear_all(bs2);
+    kont_bitset_allow(bs2, 5u);
+    kont_bitset_allow(bs2, 11u);
+    CHECK(kont_sample_logits_ex(logits, V, bs2, NULL, 0u, &bcfg, NULL, NULL, NULL, NULL) == 5);
+    kont_bitset_destroy(bs2);
+    /* min_p = 0.999 prunes all lower-probability tokens -> only argmax token 5 can be sampled. */
+    kont_sampler_cfg_t mcfg;
+    memset(&mcfg, 0, sizeof(mcfg));
+    mcfg.temperature = 1.0; mcfg.top_p = 1.0; mcfg.min_p = 0.999; mcfg.repetition_penalty = 1.0;
+    for (uint32_t st = 0u; st < 16u; ++st) {
+        mcfg.seed = base_s; mcfg.step = st;
+        CHECK(kont_sample_logits_ex(logits, V, NULL, NULL, 0u, &mcfg, NULL, NULL, NULL, NULL) == 5);
+    }
     return 0;
 }
 

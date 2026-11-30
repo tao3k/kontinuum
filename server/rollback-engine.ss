@@ -21,6 +21,7 @@
         :tao3k/kontinuum/server/mode-selector
         :tao3k/kontinuum/server/prefill-coalescer
         :tao3k/kontinuum/server/dfa-tools
+        :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/online-cut-policy
         :tao3k/kontinuum/kernel/tile-schedule/online-solver)
 
@@ -41,6 +42,7 @@
     (fact-store-unbind-req! s.facts r.id)
     (cleanup-req-mode-state! r.id)
     (release-single-flight-req! r)
+    (fanout-on-req-finish! s r reason finish-req!)
     (when r.in-repair?
       (set! r.recompute-ms (+ r.recompute-ms (* (- (now-s) r.repair-t0) 1000.0)))
       (set! r.in-repair? #f))
