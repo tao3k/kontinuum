@@ -647,8 +647,8 @@ appends its pieces directly to the request's list. =finish-req!= then sends
 =done= through the shared queue. The private list has no independent byte
 credit. With an initial backlog of =a=, appending =n= events with no pops
 traverses =n*a + n*(n-1)/2= old cons cells, counted by =Terminal.append_cost=.
-[[file:../../../worktrees/kontinuum-p1-p2/bin/lib/spec-pipeline.ss::(def (start-smp-post-worker!][Post worker]] ·
-[[file:../../../worktrees/kontinuum-p1-p2/bin/lib/serve-types.ss::(def (req-push-event!][Event list]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/server/spec-pipeline.ss::(def (start-smp-post-worker!][Post worker in the current module layout]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/server/serve-types.ss::(def (req-push-event!][Event list in the current module layout]] ·
 [[file:../../../worktrees/kontinuum-p1-p2/bin/kontinuum-serve.ss::(def (finish-req!][Finalization]]
 
 A can stop reading while the worker continues draining into request lists.
@@ -1257,6 +1257,12 @@ profile across all models that serve it.
 
 ** Sharing parser work between actor waits
 
+For several speculative positions within one wait, the
+[[file:engine-verification.org::*Preparing the five masks before the peer's submission][five-mask and two-worker comparison]]
+applies the same owner and publication protocol to distinct grammar
+checkpoints. On its full-channel adversary, sharing a selected class is
+the only family of plans that admits all five target rows alongside B.
+
 A and B can reach the same lexical and parser checkpoint while owning different
 fact snapshots, attempts, KV roots and output streams. Compile one immutable
 table of =(original token ID, reached parser state)=. Apply each row's terminal
@@ -1843,6 +1849,11 @@ retained score has its reference rank. Score equality at a given rank is part
 of the qualification and includes the chosen behavior for signed zero. NaN,
 infinities and differences in accumulation order require explicit backend
 qualification. [[file:../proofs/lean/StructuredBatchService.lean][Greedy selection and physical row proof]]
+
+The [[file:engine-verification.org::*Reusing the sparse head's retired slot][fixed-stride and compact directory comparison]] charges
+physical counts, IDs and both original tickets through B's next decode.
+The clause chooses between borrowing, repairing a free bank and B's protected
+singleton using a bound for the actual loaded binary and slot.
 
 The worker that sets a mask bit can emit the corresponding allowed ID into its
 own bounded slice. =Greedy.worker_candidates= proves that concatenating the
@@ -3048,6 +3059,96 @@ the full path. The counting result concerns the vocabulary projection.
 [[file:../proofs/quint/async-metal-pipeline/branch_sampling.qnt::run sampledStateOnlyTest][State-only retirement and hidden observer]] ·
 [[file:../sysml/clause/structured-batch.sysml::calc def SampledGatherBoundary][Gather admission and split]]
 
+** Sharing a sampled head across continuation consumers
+
+Two descendants may require identical post-mask integer weights and different
+next tokens. In the six-axis continuation merge contract, a pure evaluator
+takes its entire input from the key. In the seeded sampler, the branch
+supplies an additional word stream and cursor. With eligible IDs 0 and
+193 of weights 2 and 4, range 8, A's words [7,0] select 0 and end at 2.
+B's [5,0] select 193 and end at 1. Both use the same model, prefix, fact
+version, pure producer, sampling table and numerical policy. Giving both
+branches either complete result changes the other branch's trajectory.
+
+| Owner | Evidence required by this route |
+|-------+---------------------------------|
+| POO and Graph IR | Bind the loaded projection, hidden/state read versions, score decoder, table, numerical order and completed eligible original IDs. Record consumers of weights, logits and effects. Preserve every demanded per-branch state write. |
+| Ascent | Form a class for this pure mass expression when the two eligible reads agree, or the provider certifies a common additive offset on all eligible decoded integer levels. That offset cancels in every distance from the eligible maximum. A common prefix, family identity or matching token count alone gives no such law. Bind the certificate to this cut and invalidate it at the next changed operand. |
+| Compute backend | Produce one immutable weight view for an admitted class and run the policy's rejection test on each branch's own words. Return original ID and end cursor at its own ordinal on a hit. If an uncertified window misses, transfer the frozen view or a retained immutable handle and private scratch cursor into capacity reserved before issue. All consumers' state updates still owe their original successful ticket. |
+| Gerbil thread/actor | Preview replayable words without consuming the branch checkpoint. Retire the original FIFO ticket, match ordinal, wait, policy, stream and start. Advance tentative state on accepted review and seal the cursor with the external cut. Repeated or cancelled deliveries have no second adoption right. Pending draws release their worker turn. The existing Gambit handoff theorem covers who may resume the wait. |
+
+If masks overlap, reuse the [[*One projection across different branch masks][existing union-score producer]] on qualified reads.
+For masks {0,66} and {0,193}, three raw scores suffice in place of four.
+The respective eligible peaks give token 0 masses 4 and 2. Word 3 therefore
+selects 0 and 193 respectively. Taking one maximum over the union corrupts
+the first distribution. When an optimized baseline already evaluates the
+union, only further eligible-peak, mass conversion or return savings count.
+
+Keeping a warm candidate buffer can rotate its physical order from canonical
+=lo ++ hi= to =hi ++ lo=. After the first accepted word, its canonical rank
+=u= maps to =mass(hi)+u= for =u < mass(lo)= and =u−mass(lo)= otherwise.
+The selector reads the original IDs. A fresh row maximum and cut mass are
+required whenever the score inputs change. Three unit bins reordered from
+[0,1,2] to [1,0,2] defeat every circular offset. Existing canonical two-slice
+lookup also preserves a rotated buffer without reordering it. A provider
+can choose either representation. The reuse benefit comes from computing
+one weight vector per certified class.
+
+For a replayable preview and supported total =1 ≤ M ≤ R=, acceptance means
+=word < floor(R/M) M=. The minimum cutoff over all supported totals is
+=floor(R/2)+1=, attained at that mass. A prefix guarantees a compact reply
+for every such total exactly when it contains a word below that cutoff.
+For a narrower certified set use the reachable total with the lowest cutoff.
+This is a reservation test. Selection always uses the first accepted word
+for the actual mass. With R=8 the words [5,0] finish at offset 1 for M=6
+and offset 2 for M=5. Zero or oversized mass has a separate terminal status.
+A preview has a fixed word cost and requires an immutable, replayable stream.
+
+The Quint wave uses the existing mask shards, table lookup, original FIFO
+command, actor review, committed byte pieces and SSE writer. On the first
+wave both masks permit [0,1,66,193] and the fixture's integer levels differ
+by a row-wide constant. Four eligible projections serve two private draws,
+compared with eight for two independent sparse gathers. Both spend two draw
+decisions. After repacking, the masks split, A qualifies for its existing
+singleton state-only path and B needs its own weights. Both paths seal
+A=[0,4] at cursor 3 and B=[193,2] at cursor 2. A second attack gives A only
+7s at M=7. With one independent spill cell it relinquishes the command slot
+and B seals and writes its two pieces. With no spill cells A+B cannot issue,
+and the B-only reservation fits. Sustained service still requires scheduling
+that admissible B turn, timely device retirement and writer service.
+
+For a class of n rows each gathering L eligible IDs at hidden width H, the
+logical projection multiply count drops from nLH to LH under the read proof.
+Private RNG work, KV writes and reviews remain per consumer. Unrelated hiddens
+with the same mask usually need both projections. Against a backend already
+sharing the projection and exposing the two canonical slices, this route
+claims zero extra projection savings. Against a provider already returning
+compact samples opportunistically, the preview certificate can eliminate
+the guaranteed private *fallback reservation* on covered rows. Charge preview
+generation and transfer, descriptors, class construction, peak and cut-mass
+reductions, pins and the lifetime of spill backing. On unified memory, return
+volume measures words touched or retained and need not mean a bus copy.
+
+For admission in a fixed additive work unit, let P be the producer work
+that the competing plan actually repeats per row, and G the extra work
+for grouping, retaining and distributing the result. With identical
+private work on both paths, sharing wins exactly when G < (n−1)P. For
+an existing union-score producer P excludes its shared dot products.
+A single ready row has zero reuse credit. Waiting for another row also
+needs to fit the protected actor's deadline even when the work test passes.
+
+The pilot assumes a qualified terminal backend and authentic read/level
+evidence. Receipt validation cannot detect a faulty kernel that returns
+a different legal token inside a correctly bound row. Native qualification
+needs per-seed parity against the independent dense sampler and instrumented
+counts for materializations, physical memory traffic, private reserve, GPU
+time and time to a sealed task. No estimate of native speed follows from
+the logical work count.
+[[file:../proofs/lean/SampledFamilyDraw.lean][Source equivalence and sharp preview bound]] ·
+[[file:../proofs/quint/async-metal-pipeline/sampled_family_draw.qnt][Branch tapes, spill and writer]] ·
+[[file:../sysml/clause/engine-verification.sysml::calc def SampledFamilyBoundary][Module contracts]] ·
+[[file:../proofs/lean/GambitActorHandoff.lean::theorem landing_revocation_or_reuse_blocks_cut][Gambit owner handoff]]
+
 ** Executing consecutive forced tokens in one command
 
 When successive parser states each admit exactly one token ID, the contract
@@ -3157,6 +3258,92 @@ fence. The finite schedule counts protocol transitions and local flushes.
 Device time and remote receipt require separate evidence.
 [[file:../../bin/kontinuum-serve.ss::c-kont-metal-batch-await s.mctx pf-ticket][Gerbil retirement paths]] ·
 [[file:../../csrc/metal/kontinuum_metal_exec.m::int32_t kont_metal_batch_await_ticket][Metal await]]
+
+*** Protecting B when the older command's callback is late
+
+A has already issued the prefill for its three tool inputs. B has issued its
+first decode into the other slot. Both commands can finish while A's completion
+handler is delayed. B's handler arriving first leaves the older command at the
+FIFO head. The existing =kont_metal_ticket_status= reads the original command's
+terminal status under the owner lock. =kont_metal_batch_await_ticket= separately
+claims the next epoch and waits on the semaphore signalled by the original
+handler before copying bytes and releasing pins. Calling these two routines
+in succession still waits for that handler. Apple's status API exposes command
+completion and error. Each backend must also qualify the destination's memory
+visibility, its lifetime, and the bound on acquiring it under contention.
+[[file:../../csrc/metal/kontinuum_metal_exec.m::kont_ticket_status_t kont_metal_ticket_status][Native status and await paths]] ·
+[[https://developer.apple.com/documentation/metal/mtlcommandbuffer/status][Metal command buffer status]]
+
+| Owner | Decision or evidence |
+|-------+----------------------|
+| POO / Graph IR | Freeze A's own extent and final hidden destination, B's mask, query and writable root, and the shared read-only pages. Supply all reads, writes and externally visible failure effects. |
+| Ascent | Admit independent results only with complete effects, disjoint peer dependencies and child changes, and separate commits. A private A error can coexist with successful B. A shared device failure must be reflected in B's own outcome. |
+| Backend / FIFO retirement owner | Issue fixes queue, slot, epoch and destination generation. Keep the command and lease live. Acquire a terminal error or a successful, host-readable original payload. Save the outcome until the one regular FIFO release turn. A pending command or unreadable success keeps its lease. |
+| Gerbil coalescer | Derive B's last retirement turn from both its first adoption and its following local flush. Reserve one bounded head check at each needed visit. Credit an authentic callback immediately and skip the physical read if it has arrived. |
+| Gerbil branch actor | A backend observation can notify the home scheduler. The actor claims the current one-shot and checks the original wait again on landing. A replaced wait cannot publish the late vector, and A's parked writer consumes none of B's byte credit. |
+
+The two rows use the same device, actor and writer budgets under every policy.
+In the eight-permit calendar the fence visit begins at tick =8i+4=, and one
+contiguous release can finish at =8i+6=. A issues at 0 and takes 6 device
+ticks plus 2 until its successful result is readable. B issues at 3 and
+takes 8 device ticks behind A plus 1 until readable. The resulting bounds
+are 8 and 15. Delay A's notification to round 8 and deliver B's at round 2.
+
+| Observation policy for these already-issued tickets | B's first FIFO retirement round | B's first token adopted (tick) | B's second frame flushed locally (tick) |
+|-----------------------------------------------------+--------------------------------+------------------------------+-----------------------------------------|
+| Wait for original callbacks | 9 | 95 | 176 |
+| Reserve A at round 2 and B at round 3, use earlier notices | 3 | 47 | 128 |
+| Move the first reserved visit one round later | 4 | 63 | 144 |
+
+For arbitrary original results, stable terminal evidence and a single release
+per turn, checking the current head at every visit gives the same released
+pairs and remaining queue as scanning all occupied slots, at every finite
+horizon. An unreported head might have succeeded or failed. Distinguishing
+those outcomes in time requires an original observation. One probe fits a
+turn with one inspection credit. Eager two-slot scanning can need two.
+
+If only the two service deadlines matter, work backwards from B's last
+admissible retirement round D. With both callbacks silent, reserve A at D−1
+and B at D. Authenticate callbacks between these appointments. The ordinal is
+the one fixed at issue, even when B moves to the head early. Each unresolved
+ticket then requires at most one native status acquisition over its lifetime.
+For the targets 47 and 128, D is 3. The two deadlines are guaranteed over all
+allowed notification orders precisely when the first rescue can run by round 2,
+A's original outcome is readable by tick 20 and B's by tick 28, under the stated
+service and success bounds. For error, terminal status suffices to retire.
+
+There is a price for spending fewer host turns. If both statuses become
+readable in rounds 0 and 1 and both notices are silent, eager head checks retire
+the pair in rounds 0 and 1, while the deadline reservations retire them in 2
+and 3. Timely authentic notices require zero extra status reads on the booked
+route. If A's original outcome misses its reserved visit and neither callback
+arrives, that booking no longer guarantees progress. Before A issues, a planner
+may put B first if the workload allows that ordering. It cannot reorder this
+already-committed pair. The comparison holds device work fixed and charges
+timer visits, synchronization and owner time to the control budget.
+
+The two-layer Quint witness compares all 15 accepted A positions and 23 B
+positions to serial KV, including the shared read-only page. B adopts 193,
+feeds it back and adopts 3. Its writer accepts the 12 bytes of the second
+frame. A can adopt its private tail later. Independent faults, malformed
+returns, unreadable bytes, reused slots and late notices challenge the same
+path. The clock proof composes successful B review, its reserved next
+decode and a progressing local writer. Hardware duration and remote socket
+receipt each require other evidence.
+[[file:../sysml/clause/tool-prefill-decode.sysml::calc def HeadObservationBoundary][SysML handoffs]] ·
+[[file:../proofs/lean/FifoHeadObservation.lean::theorem all_delivery_orders][Lean service bound]] ·
+[[file:../proofs/quint/async-metal-pipeline/fifo_head_observation.qnt][Two-ticket adversaries and byte oracle]]
+
+Gambit-SMP C64, revision =f61e43d6=, qualifies a separate cost on a real
+tail perform. Matching the live exception-handler and dynamic-wind scopes
+can eliminate one cleanup allocation on that operation. Inserting a wind
+frame under the same row binding changes eligibility. The engine bridge
+also checks that a scope-matched notice can reach home after reuse and
+still yields no authority to adopt. Ascent can budget this saving only for
+a qualified owner path whose dynamic guard succeeds. The budget for a
+general notification must cover the slow path as well.
+[[file:../proofs/lean/GambitActorHandoff.lean::theorem tail_notice_after_reuse][C64 owner bridge and binding counterexample]] ·
+[[file:../../../../dev/refactoring/modern-c/models/lean4/ScopeMatchedTailElisionAndFiberCtxRefinement.lean][Upstream scope and fiber model]]
 
 ** Sharing the reference reduction across candidate rows
 

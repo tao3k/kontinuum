@@ -26,6 +26,7 @@ package EngineVerification {
     private import ThreadActorWake::DirectReplyCompletionSafe;
 
     private import SharedAttentionRules::TwoForecastRows;
+    private import SharedAttentionRules::RowsThroughConsumerCuts;
     private import SharedAttentionRules::MayVerifyPrefixTree;
     private import EditRoundOwner::MatchedEditPrefix;
     private import EditRoundOwner::VerifiedReturnCount;
@@ -36,6 +37,12 @@ package EngineVerification {
         attribute four : Integer = TwoForecastRows(4,3,3,sharedIds);
         return : Boolean;
         sharedIds == 1 and three == 4 and four == 6 and
+            RowsThroughConsumerCuts(2,4,3,3,sharedIds) == 4 and
+            RowsThroughConsumerCuts(0,4,3,3,sharedIds) == 4 and
+            RowsThroughConsumerCuts(3,4,3,3,sharedIds) == 5 and
+            MayVerifyPrefixTree(RowsThroughConsumerCuts(3,4,3,3,sharedIds),6-1,true,true,true,true) and
+            not MayVerifyPrefixTree(four,6-1,true,true,true,true) and
+            RowsThroughConsumerCuts(3,5,3,3,sharedIds) == -1 and
             VerifiedReturnCount((1,0,0),(1,2,9,9)) == 2 and
             TwoForecastRows(1,3,3,sharedIds) == 1 and TwoForecastRows(2,3,3,sharedIds) == 2 and
             TwoForecastRows(4,3,3,3) == 4 and TwoForecastRows(5,3,3,1) == -1 and
@@ -44,6 +51,81 @@ package EngineVerification {
             not MayVerifyPrefixTree(three,4,true,false,true,true) and
             not MayVerifyPrefixTree(three,4,true,true,false,true) and
             not MayVerifyPrefixTree(three,4,true,true,true,false)
+    }
+
+    calc def SampledFamilyBoundary {
+        attribute stalled : Integer = RegionAdmission::DrawSpillCells(8,7,2,true);
+        attribute peer : Integer = RegionAdmission::DrawSpillCells(8,0,2,true);
+        return : Boolean;
+        SharedAttentionRules::ShareSampleMass(true,true,true,false,true) and
+        SharedAttentionRules::ShareSampleMass(true,true,false,true,true) and
+        not SharedAttentionRules::ShareSampleMass(true,true,false,false,true) and
+        not SharedAttentionRules::ShareSampleMass(true,false,true,false,true) and
+        FusedRegionBackend::RotatedMassRank(2,4,0,true) == 4 and
+        FusedRegionBackend::RotatedMassRank(2,4,5,true) == 3 and
+        FusedRegionBackend::RotatedMassRank(2,4,0,false) == -1 and
+        ProgramBranchOwner::PreviewCoversSupportedTotals(8,4,2) and
+        not ProgramBranchOwner::PreviewCoversSupportedTotals(8,5,2) and
+        not ProgramBranchOwner::PreviewCoversSupportedTotals(8,0,0) and
+        RegionAdmission::FitsPairOfDraws(stalled,peer,1) and
+        not RegionAdmission::FitsPairOfDraws(stalled,peer,0) and peer == 0 and
+        RegionAdmission::DrawSpillCells(8,0,2,false) == -1 and
+        ProgramBranchOwner::OwnsSampleDelta(true,11,11,0,0,2) and
+        not ProgramBranchOwner::OwnsSampleDelta(true,11,22,0,0,2)
+    }
+
+    calc def SparseSlotBoundary {
+        attribute scan : Integer = ThreadActorWake::PreviousServiceTurn(
+            RegionAdmission::LatestCohortRoute(47,0,25,1,5,1,0,2),2,8,1);
+        attribute growCount : Integer = SparseSlot::WordStores(3,2,true,10,10);
+        attribute warmTail : Integer = SparseSlot::WordStores(130,130,true,20,20);
+        attribute unknownTail : Integer = SparseSlot::WordStores(130,130,false,20,20);
+        return : Boolean;
+        scan == 18 and growCount == 1 and warmTail == 0 and unknownTail == 1 and
+            SharedAttentionRules::PermuteCandidateIds(true,true,true,true,true) and
+            not SharedAttentionRules::PermuteCandidateIds(true,true,true,false,true) and
+            not SharedAttentionRules::PermuteCandidateIds(true,false,true,true,true) and
+            SparseSlot::MayRepair(9,9,true,true,true,true) and
+            not SparseSlot::MayRepair(8,9,true,true,true,true) and
+            not SparseSlot::MayRepair(9,9,true,true,true,false) and
+            SparseSlot::WordStores(130,130,true,99,20) == 1 and
+            SparseSlot::RowFits(5,6,2,2048,49152,24) and not SparseSlot::RowFits(5,6,2,2048,40960,24) and
+            SparseSlot::MayRepair(8,8,true,true,true,true) and not SparseSlot::MayRepair(7,8,true,true,true,true) and
+            not SparseSlot::MayRepair(8,8,true,true,true,false) and
+            MixedAdmission::TimelySparseLayout(true,true,true,(1,1+growCount+warmTail,4,1),(0,0,1,0),4,13,1,scan) and
+            not MixedAdmission::TimelySparseLayout(true,true,true,(1,1+growCount+unknownTail,4,1),(0,0,1,0),4,13,1,scan) and
+            not MixedAdmission::TimelySparseLayout(true,true,false,(1,2,4,1),(0,0,1,0),4,13,1,scan) and
+            SparseSlot::MayRecycle(1,0,7,1,0,7,true,true,true) and
+            not SparseSlot::MayRecycle(1,0,6,1,0,7,true,true,true) and
+            not SparseSlot::MayRecycle(1,0,7,1,0,7,true,true,false)
+    }
+
+    calc def TreeMaskServiceBoundary {
+        item nearRow : ClauseReads::ForecastMaskSupport { attribute :>> postingsView=1; attribute :>> complete=true;
+            attribute :>> checkpoint=2; attribute :>> acceptedClasses=(0,3); }
+        item farRow : ClauseReads::ForecastMaskSupport { attribute :>> postingsView=1; attribute :>> complete=true;
+            attribute :>> checkpoint=3; attribute :>> acceptedClasses=(0,3); }
+        item reload : ClauseReads::ForecastMaskSupport { attribute :>> postingsView=2; attribute :>> complete=true;
+            attribute :>> checkpoint=3; attribute :>> acceptedClasses=(0,3); }
+        attribute pairLast : Integer = RegionAdmission::LatestCohortRoute(47,0,25,1,5,1,0,2);
+        attribute soloLast : Integer = RegionAdmission::LatestCohortRoute(47,0,25,1,2,1,0,2);
+        attribute lastScan : Integer = ThreadActorWake::PreviousServiceTurn((if pairLast < soloLast ? pairLast else soloLast),2,8,1);
+        return : Boolean;
+        SharedAttentionRules::ShareForecastMask(nearRow,farRow) and
+            not SharedAttentionRules::ShareForecastMask(nearRow,reload) and lastScan == 18 and
+            ThreadActorWake::ForecastMasksFit(3,4,13,1,2,lastScan) and
+            not ThreadActorWake::ForecastMasksFit(5,4,13,0,2,lastScan) and
+            ThreadActorWake::ForecastMasksFit(5,1,16,0,2,lastScan) and
+            not ThreadActorWake::ForecastMasksFit(3,1,16,1,2,lastScan) and
+            SharedAttentionRules::CoversForecastMasks((10,20,30,30,10),(1,2,3,3,4),(10,20,30,10)) and
+            not SharedAttentionRules::CoversForecastMasks((10,20,30,30,10),(1,2,3,4,4),(10,20,30,10)) and
+            ThreadActorWake::MaskLaneBookingFits((1,1,4,1),(0,0,1,0),4,13,1,lastScan) and
+            ThreadActorWake::CanLandFamilyNotice(22,22,7,7,true,true,true,true,false) and
+            not ThreadActorWake::CanLandFamilyNotice(33,22,8,7,true,true,true,true,false) and
+            not ThreadActorWake::CanLandFamilyNotice(22,22,7,7,true,false,true,true,false) and
+            not ThreadActorWake::CanLandFamilyNotice(22,22,7,7,true,true,true,true,true) and
+            not ThreadActorWake::MaskLaneBookingFits((1,1,4,1),(0,0,1,0),4,13,1,lastScan-1) and
+            not ThreadActorWake::MaskLaneBookingFits((1,1,4,1),(0,0,1,0),5,13,1,lastScan)
     }
 
     calc def PagedTreeBoundary {

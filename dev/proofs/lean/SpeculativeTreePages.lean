@@ -6,17 +6,26 @@ namespace Kontinuum.SpeculativeTreePages
 open SpeculativeTreeBudget
 
 /-- A protected peer consumes its physical positions in the same ticket. -/
+theorem cuts_with_peer [DecidableEq T] (cases : List C) (target : C → List T → T)
+    (cut : C → Nat) (peer capacity : Nat) :
+    (∃ rows : List (List T), rows.length + peer ≤ capacity ∧
+      ∀ c ∈ cases, (walk (qualified rows (target c)) (cut c) []).length = cut c) ↔
+      (requiredCuts cases target cut).length + peer ≤ capacity := by
+  constructor
+  · rintro ⟨rows,cap,ok⟩
+    have le := (minimum_cut_rows cases target cut rows.length).mp ⟨rows,Nat.le_refl _,ok⟩
+    omega
+  · intro fit
+    obtain ⟨rows,cap,ok⟩ := (minimum_cut_rows cases target cut (requiredCuts cases target cut).length).mpr (Nat.le_refl _)
+    exact ⟨rows,by omega,ok⟩
+
 theorem with_peer [DecidableEq T] (worlds : List (List T → T)) (depth peer capacity : Nat) :
     (∃ rows : List (List T), rows.length + peer ≤ capacity ∧
       ∀ o ∈ worlds, (walk (qualified rows o) depth []).length = depth) ↔
-      (required worlds depth).length + peer ≤ capacity := by
-  constructor
-  · rintro ⟨rows,cap,ok⟩
-    have le := (minimum_rows worlds depth rows.length).mp ⟨rows,Nat.le_refl _,ok⟩
-    omega
-  · intro fit
-    obtain ⟨rows,cap,ok⟩ := (minimum_rows worlds depth (required worlds depth).length).mpr (Nat.le_refl _)
-    exact ⟨rows,by omega,ok⟩
+      (required worlds depth).length + peer ≤ capacity :=
+  cuts_with_peer worlds id (fun _ => depth) peer capacity
+
+#print axioms cuts_with_peer
 
 /-- Each resident page-table entry selects one physical page. Both children
     write the same absolute position; the two destinations must be isolated.

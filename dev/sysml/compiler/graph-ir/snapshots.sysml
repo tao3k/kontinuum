@@ -37,4 +37,21 @@ package GraphIrSnapshots {
     }
 
     item sourceVersion : GraphSnapshot[0..*];
+
+    calc def MayReuseC4Order {
+        doc /* POO resolves an exact normalized declaration identity for each name in the
+           old successful precedence list, in its original order. Each identity covers
+           the name, ordered parent groups and suffix flag under the bound policy.
+           A missing lookup has a negative identity. ASCENT must cover this entire
+           footprint and independently establish uniqueness of reachable names. */
+        in item oldHead : GraphSnapshot; in item freshHead : GraphSnapshot;
+        in oldIds : Integer[1..*] ordered nonunique;
+        in resolvedIds : Integer[0..*] ordered nonunique;
+        in reachableUnique : Boolean; return : Boolean;
+        attribute n : Integer = oldIds->SequenceFunctions::size();
+        if not reachableUnique or oldHead.scopeId != freshHead.scopeId or
+            oldHead.ruleProgramId != freshHead.ruleProgramId or resolvedIds->SequenceFunctions::size() != n
+        ? false else (1..n)->ControlFunctions::forAll { in i : Integer;
+            oldIds#(i) >= 0 and oldIds#(i) == resolvedIds#(i) }
+    }
 }

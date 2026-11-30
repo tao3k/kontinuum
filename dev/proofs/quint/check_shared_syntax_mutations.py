@@ -210,6 +210,59 @@ FIFO_HEAD_FAULTS = [
     ("fifoEvidenceTest", "if (c.prefill and current and ok)", "if (c.prefill and current)"),
     ("fifoScheduleTest", "mode==Both or j==0", "mode==Both or j==1"),
     ("fifoScheduleTest", "i<start", "i<=start"),
+    ("fifoBookingTest", "i==start+s.pending[j]", "i==start+j"),
+    ("fifoBookingTest", "not(booked) or i==start+s.pending[j]", "true"),
+]
+
+CUT_TREE_FAULTS = [
+    ("treeConsumerCutTest", "need(left,near).union(need(right,far))", "cover(far)"),
+    ("treeConsumerCutTest", "need(left,near).union(need(right,far))", "need(right,far)"),
+    ("treeConsumerCutTest", "if (atTool or not(ticket.contains(out)))", "if (not(ticket.contains(out)))"),
+]
+
+SPARSE_SLOT_FAULTS = [
+    ("slotHolesTest", "old.length()!=wanted.length() or present.size()", "old.length()==wanted.length() or present.size()"),
+    ("slotDirectoryTest", "if (arena.pins!=Set()) arena", "if (arena.pins.size()>1) arena"),
+    ("slotAssignmentTest", "or known.get(a)!=m.get(a)", "or (a>=0 and known.get(a)!=m.get(a))"),
+    ("slotAbortTest", "known:s.known.keys().filter(stays).mapBy(a=>s.known.get(a))", "known:s.known"),
+    ("slotFenceTest", "s.ticket!=t or s.phase!=Issued", "s.ticket._2!=t._2 or s.phase!=Issued"),
+    ("slotFenceTest", "w.fifo.head()!=t or s.ticket!=t", "s.ticket!=t"),
+    ("slotResultTest", "T::greedy(packed.out[i].h,idsAt(bank,i))", "T::greedy(packed.out[i].h,idsAt(bank,ord[i]))"),
+    ("slotServiceTest", "val order=if (pairReady<=18)", "val order=if (pairReady<=19)"),
+    ("slotServiceTest", "receipt!=current or lists.length()!=6", "lists.length()!=6"),
+]
+
+
+TREE_MASK_FAULTS = [
+    ("maskFamilyReturnTest", "if (takeShared.contains(sig)) cell.images.get(sig)", "if (takeShared.contains(sig)) cell.images.get(signature(0))"),
+    ("maskOwnerTest", "ord[ix]!=5 or out.keys()!=ord.indices()", "out.keys()!=ord.indices()"),
+    ("maskOwnerTest", "G::enterWith(s,caller,(r,t)=>", "G::enterWith(s,G::branchActor,(r,t)=>"),
+    ("maskProgramTest", "(g==1 and c==3) or (g==2 and c==0)", "c==3"),
+    ("maskFamilyReturnTest", "q:edge(acc.q,classify(g,id))", "q:edge(if (acc.q==3) 2 else acc.q,classify(g,id))"),
+    ("maskFamilyReturnTest", "path:acc.path.append(id),q:edge", "path:acc.path.append(classify(g,id)),q:edge"),
+    ("maskAdmissionTest", "cell.key!=k or cell.images", "cell.key.image!=k.image or cell.images"),
+    ("maskAdmissionTest", "if (durable.hints.length()==1) durable", "if (durable.hints.length()==1) cell"),
+    ("maskAdmissionTest", "lanes=8-1-1-old", "lanes=8-1-old"),
+    ("maskAdmissionTest", "published<=18 and scan", "published<=19 and scan"),
+    ("maskSelectiveTest", "and priv.key==k and ss.subseteq", "and ss.subseteq"),
+    ("maskSelectiveTest", "val begin=if (ss==Set()) 13 else 14", "val begin=13"),
+    ("maskCausalTest", "P::stage(16,1,lower.out,order,lower.mem,3,P::Fanout)", "P::stage(16,1,lower.out,order,lower.mem,3,P::AliasedChildren)"),
+]
+
+
+SAMPLED_FAMILY_FAULTS = [
+    ("familyOverlapTest", "S::peak(ids.foldl([], (xs,t)=>xs.append(scores.get(t))))", "scores.keys().fold(0,(n,t)=>if (n>scores.get(t)) n else scores.get(t))"),
+    ("familyProducerTest", "a.mask.allowed==b.mask.allowed", "true"),
+    ("familyProducerTest", "a.orig.key.ctx==b.orig.key.ctx", "true"),
+    ("familyProducerTest", "preview(r.stream,r.start,fuel)", "preview(c.rows[0].stream,r.start,fuel)"),
+    ("familyEnvelopeTest", "val i = hits.head()", "val i = hits[hits.length()-1]"),
+    ("familyEnvelopeTest", "rank(lo,hi,u)", "u"),
+    ("familyEnvelopeTest", "words[i]<8/m*m", "words[i]%m<8/m*m"),
+    ("familyEnvelopeTest", "words[i]<5", "words[i]<=5"),
+    ("familyEnvelopeTest", "Spill((view,start+words.length()))", "Spill((view,start))"),
+    ("familyResidenceTest", "if (certain(preview(a.stream,a.live,fuel))) 0 else 1", "0"),
+    ("familyOwnerTest", "a.orig!=b.orig or a.stream!=b.stream", "a.stream!=b.stream"),
+    ("familyOwnerTest", "or hit._2>b.start+window", "or false"),
 ]
 
 
@@ -246,8 +299,20 @@ if __name__ == "__main__":
     suite.add_argument("--ranked-receipt", action="store_true")
     suite.add_argument("--guarded-cells", action="store_true")
     suite.add_argument("--fifo-head", action="store_true")
+    suite.add_argument("--tree-cuts", action="store_true")
+    suite.add_argument("--tree-masks", action="store_true")
+    suite.add_argument("--sparse-slot", action="store_true")
+    suite.add_argument("--sampled-family", action="store_true")
     options = args.parse_args()
-    if options.fifo_head:
+    if options.sampled_family:
+        check_mutations("sampled_family_draw.qnt", "^family.*Test$", SAMPLED_FAMILY_FAULTS)
+    elif options.sparse_slot:
+        check_mutations("sparse_slot_repair.qnt", "^slot.*Test$", SPARSE_SLOT_FAULTS)
+    elif options.tree_masks:
+        check_mutations("tree_mask_service.qnt", "^mask(Program|Owner|FamilyReturn|Admission|Selective|Causal)Test$", TREE_MASK_FAULTS)
+    elif options.tree_cuts:
+        check_mutations("speculative_tree_budget.qnt", "^tree.*Test$", CUT_TREE_FAULTS)
+    elif options.fifo_head:
         check_mutations("fifo_head_observation.qnt", "^fifo.*Test$", FIFO_HEAD_FAULTS)
     elif options.guarded_cells:
         check_mutations("guarded_head_cells.qnt", "^guard.*Test$", GUARD_CELL_FAULTS)

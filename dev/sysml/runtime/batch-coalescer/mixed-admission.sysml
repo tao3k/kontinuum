@@ -26,6 +26,16 @@ package MixedAdmission {
             quote.fixedTicks+loads*quote.ticksPerStaging <= slackTicks
     }
 
+    calc def TimelySparseLayout {
+        doc /* The issued physical order must bind target inputs, hidden, KV, masks and result owners together. A protected singleton may require a different free slot and different stores. Quote the original FIFO, both slots, bounded comparisons and the next GPU booking. */
+        in fullBinding : Boolean; in exclusiveSlot : Boolean; in singletonProtected : Boolean;
+        in cost : Integer[1..*] ordered nonunique; in lane : Integer[1..*] ordered nonunique;
+        in older : Integer; in grant : Integer; in setup : Integer; in lastAcquire : Integer;
+        return : Boolean;
+        fullBinding and exclusiveSlot and singletonProtected and
+            ThreadActorWake::MaskLaneBookingFits(cost,lane,older,grant,setup,lastAcquire)
+    }
+
     item def MixedBranchOffer :> BranchWork {
         doc /* Identity of the shared model and backend family resolved for this branch. Prefill and decode can have distinct standalone executable IDs. */
         attribute mixedFamilyId : Integer;
@@ -73,6 +83,13 @@ package MixedAdmission {
         start >= 0 and lastB >= start+1 and cycle > 0 and fencePhase >= 0 and fencePhase < cycle and
             aReadable >= 0 and aReadable <= (lastB-1)*cycle+fencePhase and
             bReadable >= 0 and bReadable <= lastB*cycle+fencePhase
+    }
+    calc def ProbeDue {
+        doc /* Ordinal is frozen at split submission. At most one reserved fence visit per original; earlier callback evidence is durable. The regular release owner still checks FIFO head and acquired outcome. */
+        in lastB : Integer; in originalOrdinal : Integer; in roundId : Integer;
+        in isHead : Boolean; in hasEvidence : Boolean; return : Boolean;
+        lastB >= 1 and (originalOrdinal == 0 or originalOrdinal == 1) and
+            isHead and not hasEvidence and roundId == lastB-1+originalOrdinal
     }
     enum def Dispatch { enum mixed; enum decodeOnly; enum waitForBResources; enum reconsiderWithoutB; }
     calc def RouteDispatch {

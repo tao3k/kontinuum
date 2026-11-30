@@ -50,6 +50,21 @@ establishes this comparison under its mass-image and review contracts. For
 the [[file:structured-batch-service.org::*From the masked projection to the sampling distribution][masked table policy]], the proof derives the ordered mass image from the
 loaded projection, its mask receipt and the table bytes. The production
 generator and native score-conversion binary still need qualification.
+The [[file:structured-batch-service.org::*Sharing a sampled head across continuation consumers][continuation-family adversary]]
+keeps the six merge-key axes fixed and varies the private word stream.
+The pure producer, the first accepted word and the external branch cut
+provide three distinct observations. Count shared projections against
+the union-score baseline and price private spill space at admission.
+
+The sampled-batch investigation closed at this boundary on 2026-11-29.
+The LeanPoo engine gate passed, the SysML sampled-family calculation evaluated
+to true, and six Quint scenarios passed with twelve deliberate faults detected.
+In the zero-free-cell trace the driver explicitly issues B alone. It establishes
+a feasible path through B's local SSE write. Selection of that path by a live
+arbiter, progress when B also needs the last occupied cell, and backend timing
+remain open. The proposed scheduling follow-up stopped at source inspection.
+Whole-engine acceptance still requires the obligations below.
+The next algorithm study compares [[file:c3-c4-context-order.org][C3/C4 context order and global prefix candidates]].
 
 A proposed optimization enters the engine comparison with a source policy,
 a stronger feasible alternative and the same admission budget. The adversary
@@ -58,6 +73,16 @@ within the stated contract. Record a witness where the source loses, one
 where the candidate loses or ties, and the condition that selects between
 them. A deliberately broken transition must fail the corresponding check.
 The [[*Adversarial selection under one target-pass budget][speculative tree comparison]] applies this test to target work.
+Its [[*Sizing a target pass to the next consumer cut][consumer-cut extension]] derives the number
+of target rows needed by a tool boundary from the observed prefix and reserves
+space for a live peer under the same physical offer.
+The [[file:structured-batch-service.org::*Protecting B when the older command's callback is late][two-ticket adversary]]
+holds model work fixed and delays the older completion. It compares callback
+waits, full scans, head scans and two deadline-driven observations through the
+next local flush. A C64 counterexample on the same row binding isolates the
+dynamic scope check that governs cleanup allocation. For a device-work
+comparison use the [[file:lineage-attention.org::*Adversarial packing at the existing width of eight][existing width-eight packing adversary]]
+and count physical slab stagings in both parts of the kernel.
 The [[file:structured-batch-service.org::*Keeping one recoverable terminal value for a continuation family][terminal family comparison]]
 challenges the need to materialize a hidden row per branch. Its oracles
 vary scores behind the same signed receipt, reorder mask arrivals and
@@ -827,6 +852,18 @@ one original retain-release event; the existing custody model covers individual 
 
 * What the Step C speculative run establishes
 
+The continuation tree's six-axis =merge_key_soundness= applies to functions
+of the merge key alone. A replayable random stream and its committed offset
+belong to a particular consumer. The [[file:../proofs/lean/SampledFamilyDraw.lean::theorem full_key_counterexample][same-key counterexample]]
+admits the pure merge and requires distinct sampled IDs and end offsets.
+Factor the read-only sampled head before the draw. On the initial two-row
+wave this computes one eligible weight vector for two private draws. The
+next wave has two different masks. The [[file:structured-batch-service.org::*Sharing a sampled head across continuation consumers][source law, adversarial traces and cost comparison]]
+set the acceptance conditions for this proposed route. Current
+[[file:../../server/http-gateway/scheduler-loop.ss::(def (find-coalesce-leader][HTTP request coalescing]]
+excludes streaming and contract requests. The counterexample challenges
+extending whole-result coalescing to independently seeded structured branches.
+
 On the repeated-manifest workload, Step C records 104.9 versus 24.6 tokens/s
 on the 3B Q4_0 load with K=6 versus K=0. It reports 4.92 completion tokens
 per counted verification pass. The proposer searches the tokenized history
@@ -845,7 +882,7 @@ speedup to capturing a Scheme continuation would require a separate comparison.
 
 [[file:../../../worktrees/kontinuum-p1-p2/benchmarks/eval_step_c_differentiation.py::def eval_speculative_cow][Step C harness]] ·
 [[file:../../../worktrees/kontinuum-p1-p2/bin/kontinuum-serve.ss::(spec-cands (if][Serving eligibility]] ·
-[[file:../../../worktrees/kontinuum-p1-p2/bin/lib/spec-pipeline.ss::(let ((ch (make-channel 4096)))][Shared post channel]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/server/spec-pipeline.ss::(let ((ch (make-channel 4096)))][Shared post channel in the current module layout]] ·
 [[file:../../../worktrees/kontinuum-p1-p2/csrc/core/speculative.c::int32_t kont_verify_speculative_cow_parity][Native conformance probe]]
 
 The existing Lean theorem =speculative_cow_verify_equivalence= proves that
@@ -963,6 +1000,313 @@ shared rows and recovery under the engine's observable-state contract.
 [[file:../sysml/clause/engine-verification.sysml::calc def BudgetedTreeBoundary][Cross-module acceptance]] ·
 [[https://arxiv.org/abs/2305.09781][SpecInfer]] ·
 [[https://proceedings.neurips.cc/paper_files/paper/2024/hash/ea1f5f0878d43ff4fb8bf64ef4a2326c-Abstract-Conference.html][Sequoia]]
+
+*** Sizing a target pass to the next consumer cut
+
+A tool boundary can depend on which tokens the target actually returns.
+Suppose the path starting with =1,0= hands control back after its third
+token and the path starting with =1,2= requires four. At issue the planner
+knows the qualified transition rules and the two draft prefixes. The target
+outcomes remain unknown. Freeze the proper prefixes required to reach each
+consumer's own boundary and take their union. Here the distinct input rows
+are the root, =[1]=, =[1,0]=, =[1,2]= and =[1,2,3]=. The actor inspects the
+actual validated path, stops at its own boundary, and leaves any tool call or
+SSE publication to the existing commit protocol.
+
+| Required near / far outputs | Minimum target rows for one pass across both forecasts | Strong comparison |
+|----------------------------+------------------------------------------------------+-------------------|
+| 2 / 4 | 4 | The far linear draft already contains both rows needed for the near cut. A chooser with this information ties the tree. |
+| 3 / 4 | 5 | Each single draft misses the other cut. A balanced depth-three tree stops one word short on the far path. A plan that spends its fifth row on the demanded far successor ties the minimum. |
+| 4 / 4 | 6 | The ordinary depth-four shared tree already attains the minimum. Independent full drafts require eight rows. |
+
+For 3 / 4, a six-row physical offer with one row reserved for B admits the
+five-row plan. Uniform depth four would need seven positions with B. At a
+four-row residual budget *every* tree misses at least one of the two cuts,
+requiring another target pass if that frontier must be reached. Outside the
+forecast family even a complete proposed tree may return only the root
+correction. If B takes a different kernel or the mixed launch cannot meet its
+deadline, row capacity alone does not admit the shared dispatch.
+
+POO supplies a versioned read footprint and the consumer's stop or demand
+under each guard. Ascent can deduplicate rows only under the same immutable
+root, semantic reads, ancestor state, numerical policy and original
+position. A shared next ID alone grants no equivalence. Where a future
+consumer is unknown, the actor retains the ordinary serial continuation.
+The backend must qualify ancestor-only KV and original row selection.
+The examples assume one greedy successor per evaluated target row and
+exclude a qualified forced-token shortcut.
+
+Lean proves the union is necessary and sufficient for any finite forecast
+family and any per-case output demand. Quint checks all 64 tickets on the
+six possible rows against all 25 pairs of demand lengths from zero to four.
+One test leaves spare rows on the ticket beyond the observed tool boundary.
+Removing the stop check, following the far draft unconditionally and
+padding both demands to four each have a failing witness. These counts
+measure target rows and opportunities to save a pass. Row mixing and
+physical KV, planning cost and wall time require their own measurements.
+[[file:../proofs/lean/SpeculativeTreeBudget.lean::theorem minimum_cut_rows][Minimum row cover]] ·
+[[file:../proofs/lean/SpeculativeTreePages.lean::theorem cuts_with_peer][Reserved physical peer row]] ·
+[[file:../proofs/quint/async-metal-pipeline/speculative_tree_budget.qnt::run treeConsumerCutTest][Consumer-cut adversary]] ·
+[[file:../sysml/compiler/ascent-scheduler/shared-attention.sysml::calc def RowsThroughConsumerCuts][Ascent row count]]
+
+*** Preparing the five masks before the peer's submission
+
+The 3 / 4 consumer cuts require five target inputs. Each input needs the mask
+of its own predecessor. With a frozen tokenizer, grammar and fact snapshot,
+the compiler can preview the two proposed prefixes before seeing the model's
+choices when the intervening transitions are pure. In this worked grammar
+the five inputs have three distinct sets of eligible original IDs.
+
+The comparison includes the companion checkout's Phase F coalescer
+(HEAD =42aa02c=, working C blob =b72e453d8010= and Lean blob
+=a870ed4b32a7=). Theorem 37 gives per-request serial acceptance for one
+oracle and counts released scratch references. The C submit supplies
+=masks[r]= to both the pending input and every draft input of request =r=.
+The serving entry excludes a live contract from this speculative route.
+The companion's six fault cases cover scratch aliasing, leaking a retired
+slab, evicting an in-flight spine, post-cancel commit, oracle drift and an
+orphan on drain.
+For a changing grammar, copying the root mask across one request selects
+=1,1= when the second row prefers ID 2. The serial selector returns =1,2=,
+and the parser rejects the second 1. This identifies the precise condition
+for extending coalescing to these constrained requests. Static eligibility
+can already use the one-mask representation.
+[[file:../../../worktrees/kontinuum-p1-p2/dev/proofs/lean/ContinuationKV.lean::theorem coalesced_multi_req_spec_verify_equivalence][Phase F coalescing theorem]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch_adversarial.qnt::run mutant5OracleDriftCaughtTest][Phase F adversarial cases]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/csrc/core/spec_batch.c::const kont_bitset_t *mr = masks][Native per-request mask]] ·
+[[file:../../../worktrees/kontinuum-p1-p2/bin/kontinuum-serve.ss::(spec-cands (if][Serving admission]] ·
+[[file:../proofs/quint/async-metal-pipeline/tree_mask_service.qnt::run maskProgramTest][Root-mask counterexample]]
+
+| Input path after the pending root input | Eligible original IDs | Example of a private successor |
+|-----------------------------------------+-----------------------+--------------------------------|
+| Empty path | 1, 7, 65 | ID 1 opens the fork. |
+| 1 | 0, 2 | ID 2 selects the far branch. |
+| 1, 0 | 0, 3, 130 | ID 130 reaches the tool boundary. |
+| 1, 2 | 0, 3, 130 | ID 130 advances the far grammar. Its new input path has no reserved successor row. |
+| 1, 2, 3 | 1, 7, 65 | ID 1 completes this branch. |
+
+POO binds the complete ID-to-bytes view, lexical context, terminal facts and
+original-ID exceptions. For the supported grammar, each accepted class
+has a posting list of original IDs. Ascent derives a signature from the
+outgoing edges, then materializes a candidate list from the accepted classes.
+The byte-parser theorem gives one sufficient check for the lowering. It
+includes excluded IDs, complete spellings and the original-ID terminal
+decision. A signature can be reused across different parser states. The
+private parser successor, hidden row, KV destination, score and actor wait
+remain bound to the original input path. Three witness states differ on
+eligibility of ID 1 or 2, so serving the five rows from complete immutable
+mask images requires at least three distinct images in this example.
+[[file:../proofs/lean/TreeMaskService.lean::theorem from_token_pieces][Token-byte and terminal contract]] ·
+[[file:../proofs/lean/TreeMaskPlan.lean::theorem cold_lower_bound][Image lower bound]] ·
+[[file:../proofs/lean/SpeculativeTreeBudget.lean::theorem masked_tree_cut][Composition with target selection and the actual stop]]
+
+Gerbil reserves one of eight runnable permits for control, one for B and
+charges four older live workers. That leaves two workers to prepare A. At
+the protected scan, the owner can read a durable result even when the hint
+channel is full. Both B's solo route and the six-position route must fit
+B's eager service bound. The fixture has a deadline of 47 for B's first
+adoption and a following GPU booking at 25. The latest usable submit visit
+is 19. The last acquire visit starts at 18. On a miss B takes the protected
+solo submission. Waiting for a publication at 19 would push the group to
+submit 27 and B's adoption to 63.
+
+Here the selected mask-building policy changes whether the five rows fit.
+All jobs in the table are ready at grant 13. The first shared job requires
+one additional tick of setup for the group. The quotes cover private
+construction or pool publication for a complete list of original IDs.
+
+| Grammar signature | Rows | Private work per row | One shared job |
+|-------------------+------+----------------------+----------------|
+| 1, 7 | 2 | 1 | 5 |
+| 0, 2 | 1 | 1 | 1 |
+| 0, 3 | 2 | 4 | 4 |
+
+Even with the best assignment to two lanes, all-private publishes at 19
+and all-shared at 19. Sharing just the last signature publishes at 18.
+One lane handles the four-tick shared job from 14 to 18. The other handles
+the three private one-tick jobs from 14 to 17. Sharing the singleton as
+well ties. The Lean comparison ranges over both choices per signature and
+all bookings of whole jobs on either lane. No admitted assignment for
+these quotes publishes by 17. The coalescer can check a proposed job list,
+the source row covered by each job, its timing receipt and each lane total
+on a bounded turn. Charge plan search, forecast parsing, lookup, generation
+checks, binding and notification through physical exit in the appropriate
+reservation. A delayed join still owns its worker.
+
+With uniform two-tick jobs and the same two workers, sharing all three
+publishes at 18 and private work at 19. With five workers and a later
+grant at 16, private work publishes at 18 and sharing at 19. Complete warm
+lists and direct sparse candidates participate in the private bid. These
+calendar ticks depend on enforceable bounds for each load, active worker
+reservations, the original device queue and a bounded owner scan.
+The exact search here is an offline comparator. A serving plan can store a
+chosen row-to-job assignment with the compiled grammar and verify the lane
+totals against current reservations on admission. Its guarantee covers the
+quoted whole jobs, two available lanes and a common setup for sharing. A
+different job decomposition or a cheaper native sparse builder changes that
+comparison.
+[[file:../proofs/lean/TreeMaskService.lean::theorem best_exact][Lane and policy search]] ·
+[[file:../sysml/clause/engine-verification.sysml::calc def TreeMaskServiceBoundary][SysML admission and coverage checks]]
+
+The six-row Quint example runs both layers on the shared and branch-private
+pages, masks the scores at the original row ordinal, and checks every visible
+KV position against token-major evaluation on each leaf. Varying the root
+input alone produces =1,0,0=, =1,2,3,7= and =1,2,130=. The last path needs
+another target submission to continue. IDs 130 and 3 have the same spelling
+in this tokenizer generation but name different embedding inputs. The same
+physical wave produces B's ID 193. Its next decode reads the written KV,
+selects ID 3 and finishes B's 12-byte local SSE frame with A's writer parked.
+B's branch actor registers its wait before the return. The issued directory
+maps the physical ordinal to the one logical subscriber only for the original
+engine, slot and epoch. Each decode posts to a fresh Gerbil Completion. The
+actor claims it on its turn, restores the captured prompt and dynamic context,
+and adopts the retained ID. A wrong physical ordinal leaves the submission
+pending. A cancelled or rebound wait leaves the reviewed token unadopted.
+The worker that produces a reusable mask has no right to enter B's continuation.
+The finite two-layer score function and the bounded calendar require separate
+qualification on any loaded device.
+[[file:../proofs/quint/async-metal-pipeline/tree_mask_service.qnt::run maskCausalTest][Packed return, serial leaf oracle and local byte sink]] ·
+[[file:../proofs/quint/async-metal-pipeline/tree_mask_service.qnt::run maskOwnerTest][Physical projection, cancellation and actor entry]] ·
+[[file:../proofs/lean/GambitActorHandoff.lean::theorem restored_owner_still_needs_current_receipt][Gambit/SMP owner and receipt contract]]
+
+In the current quantized Metal path, a successful sparse preparation first
+counts bits and then enumerates IDs across the words of each row. Sharing
+a host mask pointer leaves these native scans in place. With a 256-row
+vocabulary the five masks require 40 word visits in those two loops.
+Three certified candidate lists contain eight IDs in total and expand to
+fourteen ID entries in the existing five row-local slices. Supplying exact
+counts and IDs uses the existing proposed sparse handoff. Admission still
+requires all rows, including B, to qualify for the published binary. Pool
+lookup, pinning, copies and preparation of B's own row count toward service.
+The formal result establishes a scheduling choice. Real scan savings, GPU
+time and task throughput require matched device measurements.
+[[file:../../csrc/metal/kontinuum_metal_exec.m::static int try_prepare_sparse_lm_head][Native sparse preparation]] ·
+[[file:structured-batch-service.org::*From the compiled mask to the physical result row][Sparse payload and backend qualification]]
+
+*** Reusing the sparse head's retired slot
+
+The current sparse Metal head already reads a row-local count and the first
+=count= original IDs at =ordinal * 2048=. A physical count lives in a separate
+buffer from the IDs. The shader never reads the rest of that slice for this
+row. Native submit currently rebuilds the sparse lists. It chooses the first
+free slot and can replace the ID buffer when growing capacity. This makes
+a warm fixed-stride slot a stronger baseline than blindly copying a compiled
+list on every submission. The proposed host protocol keeps the existing
+shader address calculation. A compiler using an indirect directory would
+also need a separately qualified shader entry.
+[[file:../../csrc/metal/kontinuum_metal_exec.m::static int try_prepare_sparse_lm_head][Native submit, blob 2018c5a6cfd7]] ·
+[[file:../../csrc/metal/kontinuum_shaders_f16_gemm.h::uint count = sparse_counts][Sparse row reads, blob c1c48f543851]]
+
+For the five tree positions and the ordinary peer, generation one needs
+=[1,7,65], [0,2], [0,3,130], [0,3,130], [1,7,65], [67,193]=.
+After a tokenizer reload, ID 130 becomes admissible at the fork. Only the
+second list changes, to =[0,2,130]=. Ascent must certify all six current
+lists. A previous generation's completion cannot authorize this wave.
+The physical evidence for a word can survive the semantic reload if that
+same allocation, address and value have survived every intervening writer.
+
+| Starting evidence and route | 32-bit candidate/count stores |
+|-----------------------------+------------------------------|
+| Cold fixed stride, first generation | 16 IDs and 6 counts = 22 |
+| Cold fixed stride, second generation | 17 IDs and 6 counts = 23 |
+| First generation resident, second generation packed in arrival order =[2,5,3,0,4,1]= | 12 |
+| Same resident data, admissible order =[0,1,2,3,4,5]= | 1 ID and 1 count = 2 |
+| Identical starting state with a known 130 just beyond the fork's active count | 1 count |
+| Same generation, same live buffers and same layout | 0 |
+
+The extra evidence in the one-store case comes from a previous longer
+list shrinking from three IDs to two. The retired buffer still contains
+its third word. Its earlier materialization and retained storage belong
+in cumulative comparisons. If the word is unknown, a store is required
+for a guarantee without a fresh device-buffer read. A host probe instead
+pays for the read and its synchronization. The counts above exclude host
+comparisons, layout selection, ordinary input/page/status metadata,
+newly acquired execution rights and GPU traffic.
+
+Gerbil can choose a permitted physical row order using a minimum-cost
+assignment. The edge cost counts the count word and each required ID that
+the slot cannot already supply. The compiled plan must admit this permutation
+for inputs, weights, all causally addressable state, outputs and both
+service routes. For the two-store lower bound the row prices are
+=[0,2,1,1,0,0]= and the column debits =[0,0,1,1,0,0]=. On every edge the
+price is at most the edge cost plus its debit. Their sums differ by two,
+and the original order attains two. These inequalities certify a precomputed
+assignment without enumerating orders in the actor. Quint independently
+tries all 720 permutations. A fixed physical order can simply price its own
+patch. Selection work belongs in the time budget.
+[[file:../proofs/lean/SparseSlotRepair.lean::theorem assignment_bound][Assignment certificate]] ·
+[[file:../proofs/quint/async-metal-pipeline/sparse_slot_repair.qnt::run slotAssignmentTest][Physical placement and cold/warm counts]]
+
+There is a second placement decision *inside* a row. For a sparse greedy
+head that preserves each ID's rank across physical candidate lanes and
+uses the smaller original ID on ties, the provider can supply any exact
+permutation of the candidates. For distinct old and new lists of equal
+length, keep each still-eligible ID at its current address. Fill the
+positions of excluded IDs with the missing IDs, one per position.
+Every excluded ID forces one store. The construction attains that lower
+bound with no count change. For example, moving the allowed range from
+0–511 to 1–512 changes all 512 words of a sorted array. Putting 512 over
+0 leaves the other 511 words in place and yields the same greedy ID for
+every qualified rank function. Both routes still evaluate 512 scores.
+The comparison charges lookup of the missing IDs separately. Ordered
+logit outputs and samplers with order-dependent prefix sums require a
+different contract. The six-row two-store certificate above fixes the
+canonical list order. Other layouts must establish their own bounds.
+[[file:../proofs/lean/SparseSlotRepair.lean::theorem equal_length_minimum][Constructive minimum for arbitrary equal-length distinct lists]] ·
+[[file:../proofs/lean/SparseSlotRepair.lean::theorem sparse_choice][Greedy permutation law]] ·
+[[file:../proofs/quint/async-metal-pipeline/sparse_slot_repair.qnt::run slotHolesTest][Physical in-row reuse through B's output]]
+
+With the prior eight-permit calendar, the shared near/far job occupies
+one lane from 14 to 18. The other lane has two one-tick root jobs and the
+one-tick fork job plus its stores. In this explicit cost profile each store
+takes one tick and the other costs cover all checks and publication.
+One additional store fits. Two do not fit any allowed policy, even if
+redistributed across lanes. The second bank is reserved with B's singleton
+at ordinal zero. On a miss the owner submits B there with zero mask stores.
+On a hit A and B share the six-row command. B's next decode on the reserved
+bank needs two ID stores in either case, adopts the next token on its own
+actor, and finishes the same twelve-byte local frame. The trace uses the two
+original command tickets, the KV produced by the first wave, and a parked
+A writer. Protecting a singleton requires a valid physical bank and budget
+for its *singleton ordinal*. B's mask being present at ordinal five in a
+busy or mixed slot gives no such guarantee.
+[[file:../proofs/lean/SparseSlotRepair.lean::theorem two_stores_exceed_supply][Lower bound including both worker lanes]] ·
+[[file:../proofs/quint/async-metal-pipeline/sparse_slot_repair.qnt::run slotServiceTest][Both routes through the second physical decode and SSE]]
+
+The native preparation owner updates or invalidates word evidence as soon
+as it mutates RAM. If a failed preparation grew the fork from two to three
+IDs, starting over from the last committed metadata can issue an illegal
+130. Growing only the ID buffer invalidates its evidence while retaining
+counts on their original allocation. The allocator must distinguish
+allocation lifetimes even when the address or slot number repeats. A
+late callback from a retired epoch cannot change the new slot. Only the
+original terminal ticket at the FIFO head permits reuse. Version-aware
+whole-list receipts or small dirty ranges can avoid inspecting every word
+when qualified. A complete comparison remains an admissible cost baseline.
+[[file:../sysml/kernel/substrate/sparse-slot.sysml][Physical ownership and allocation bounds]] ·
+[[file:../sysml/clause/engine-verification.sysml::calc def SparseSlotBoundary][Composed admission cases]]
+
+A compact directory changes the tradeoff. For R rows, E expanded IDs and U
+IDs in distinct materialized lists, a cold offset/count directory plus local
+pool writes U + 2R words. Cold fixed stride writes E + R. On this six-row
+wave the totals tie in both generations. With six different hidden rows
+and the same 512 candidates, they are 524 and 3,078 words respectively.
+If the pool is already GPU-readable and immutable, borrowing it can avoid
+copying its IDs. Charge the physical row descriptors and the ticket's pin
+on the backing. A warm indirect directory can also retain its counts,
+offsets and spare capacity. Work saved depends on the actual resident
+layout and free banks of both alternatives.
+
+With two tickets borrowing one compact arena, retaining the buffer object
+alone allows its contents to change. In the counterexample compacting the
+next generation shifts B's list from offset 8 to offset 9. The old descriptor
+reads =[130,67]= and loses the correct ID 193. Both ticket pins must retire
+before reusing that backing. A new immutable allocation or a slot-local
+snapshot can serve the next generation if the original remains pinned.
+Any such fallback needs its own bytes and a timely submission. The formal
+costs establish neither device time nor generated tokens per second.
+[[file:../proofs/quint/async-metal-pipeline/sparse_slot_repair.qnt::run slotDirectoryTest][Compact directory and overlapping arena reads]] ·
+[[file:../proofs/lean/SparseSlotRepair.lean::theorem compact_gain][Cold word-cost boundary]]
 
 *** Lowering the four-row tree onto paged KV
 

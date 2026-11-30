@@ -26,6 +26,7 @@ package ToolPrefillDecode {
 
     calc def AdmitHeadObservation {
         doc /* A occupies the older slot, B the younger. Each original command has a certified terminal/visibility bound and private result custody. The timer books at most one native observation on a fence turn within the eight-permit service reservation. */
+        in item effects : InferenceRegion::PeerCutUses;
         in olderDeviceFree : Integer; in aSubmit : Integer; in bSubmit : Integer;
         in aGpu : Integer; in aVisibility : Integer; in bGpu : Integer; in bVisibility : Integer;
         in start : Integer; in lastB : Integer; in oneProbeFits : Boolean; in qualifiedVisibility : Boolean;
@@ -33,24 +34,36 @@ package ToolPrefillDecode {
         attribute aDone : Integer = (if olderDeviceFree > aSubmit ? olderDeviceFree else aSubmit)+aGpu;
         attribute bDone : Integer = (if aDone > bSubmit ? aDone else bSubmit)+bGpu;
         olderDeviceFree >= 0 and aSubmit >= 0 and bSubmit >= aSubmit and aGpu >= 0 and bGpu >= 0 and
-            aVisibility >= 0 and bVisibility >= 0 and oneProbeFits and qualifiedVisibility and
+            SharedAttentionRules::IndependentPeerCut(effects) and aVisibility >= 0 and bVisibility >= 0 and oneProbeFits and qualifiedVisibility and
             TwoRetirementsFit(start,lastB,aDone+aVisibility,bDone+bVisibility,4,8)
     }
     calc def HeadObservationBoundary {
         return : Boolean;
+        item separate : InferenceRegion::PeerCutUses { attribute :>> complete=true; attribute :>> jointCommit=false;
+            attribute :>> peerDependsOn=(2,4,6); attribute :>> childMayChange=(7,8); }
+        item sharedFailure : InferenceRegion::PeerCutUses { attribute :>> complete=true; attribute :>> jointCommit=false;
+            attribute :>> peerDependsOn=(2,4,6); attribute :>> childMayChange=(7,6); }
         item a : MetalSubmissionKey { attribute :>> queueInstance=7; attribute :>> slotId=0; attribute :>> submitEpoch=1; }
         item reused : MetalSubmissionKey { attribute :>> queueInstance=7; attribute :>> slotId=0; attribute :>> submitEpoch=3; }
         attribute ok : MetalRetirement::CommandObservation = MetalRetirement::CommandObservation::succeeded;
         attribute bad : MetalRetirement::CommandObservation = MetalRetirement::CommandObservation::failed;
+        attribute oneProbeFits : Boolean = ThreadActorWake::ControlTurnBudget(0,1,1,0) <= 1;
         MetalRetirement::ObserveOriginalHead(a,a,101,101,true,ok,true) == MetalRetirement::HeadEvidence::hasResult and
             MetalRetirement::ObserveOriginalHead(a,a,101,101,true,ok,false) == MetalRetirement::HeadEvidence::pending and
             MetalRetirement::ObserveOriginalHead(a,a,101,101,true,bad,false) == MetalRetirement::HeadEvidence::hasFailure and
             MetalRetirement::ObserveOriginalHead(reused,a,103,101,true,ok,true) == MetalRetirement::HeadEvidence::pending and
-            AdmitHeadObservation(0,0,3,6,2,8,1,2,3,true,true) and
-            not AdmitHeadObservation(0,0,3,6,2,8,1,3,3,true,true) and
-            not AdmitHeadObservation(0,0,3,6,15,8,1,2,3,true,true) and
-            not AdmitHeadObservation(0,0,3,6,2,8,15,2,3,true,true) and
-            not AdmitHeadObservation(0,0,3,6,2,8,1,2,3,false,true)
+            AdmitHeadObservation(separate,0,0,3,6,2,8,1,2,3,oneProbeFits,true) and
+            ThreadActorWake::ControlTurnBudget(0,2,1,0) > 1 and
+            ProbeDue(3,0,2,true,false) and ProbeDue(3,1,3,true,false) and
+            not ProbeDue(3,1,2,true,false) and not ProbeDue(3,0,2,true,true) and
+            not ProbeDue(3,1,3,false,false) and
+            ThreadActorWake::TailNoticeCleanupElidable(true,1,4,1,4,0,0) and
+            not ThreadActorWake::TailNoticeCleanupElidable(true,1,5,1,4,0,0) and
+            not AdmitHeadObservation(sharedFailure,0,0,3,6,2,8,1,2,3,true,true) and
+            not AdmitHeadObservation(separate,0,0,3,6,2,8,1,3,3,true,true) and
+            not AdmitHeadObservation(separate,0,0,3,6,15,8,1,2,3,true,true) and
+            not AdmitHeadObservation(separate,0,0,3,6,2,8,15,2,3,true,true) and
+            not AdmitHeadObservation(separate,0,0,3,6,2,8,1,2,3,false,true)
     }
 
     action def DecideToolBatch {

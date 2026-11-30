@@ -249,9 +249,74 @@ theorem split_deadline (s : Split) (start : Nat) :
 example : let s := Split.mk 0 0 6 2 3 8 1
     (s.aReadable,s.bReadable,firstProbe s.aReadable,firstProbe s.bReadable)=(8,15,1,2) := by decide
 
+/-- Authenticated callbacks stay eligible before the rescue reservation.
+    Every successful source describes the original ticket and reply. -/
+def threshold (start ready : Nat) (notice : Option Nat) :=
+  notice.elim (max start ready) (min (max start ready))
+
+theorem eligible (start ready round : Nat) (notice : Option Nat) :
+    threshold start ready notice ≤ round ↔
+      (start≤round ∧ ready≤round) ∨ ∃ c, notice=some c ∧ c≤round := by
+  cases notice <;> simp [threshold] <;> omega
+
+def admissibleNotice (ready : Nat) (notice : Option Nat) := ∀ c, notice=some c → ready≤c
+
+/-- Reserve the penultimate visit for the older original, the last visit for
+    the younger. Each native read of an unresolved original is then terminal
+    on its first attempt. Earlier authenticated notices still take effect. -/
+theorem last_two_visits (d a b : Nat) (positive : 0<d) (older : a<d) (younger : b≤d)
+    (ca cb : Option Nat) :
+    a≤d-1 ∧ b≤d ∧
+    secondRound 0 (threshold (d-1) a ca) (threshold d b cb) ≤ d := by
+  have low (due r : Nat) (ok : r≤due) (c : Option Nat) : threshold due r c ≤ due := by
+    cases c <;> simp [threshold, Nat.max_eq_left ok] <;> omega
+  have x := low (d-1) a (by omega) ca
+  have y := low d b younger cb
+  unfold secondRound
+  omega
+
+theorem single_inspection_turn (dispatch cost body : Nat) (costly : 0<cost) :
+    let budget := TurnBudget.mk dispatch 1 cost body
+    budget.covers ⟨dispatch,[cost],body⟩ ∧ ¬budget.covers ⟨dispatch,[cost,cost],body⟩ := by
+  simp [TurnBudget.covers,TurnWork.duration]
+  omega
+
+def meetsCut (r : Nat) := (firstRow r).adopted≤47 ∧ ∃ t≤128, cutTime r frameBytes=some t
+
+/-- Under independently deliverable notices there is no need to posit an
+    upper bound on their delay. Both can remain absent. The physical terminal
+    bounds, control turn capacity and successful B service remain necessary. -/
+theorem all_delivery_orders (s : Split) (start : Nat) :
+    (∀ a≤s.aReadable, ∀ b≤s.bReadable, ∀ ca cb,
+      admissibleNotice (firstProbe a) ca → admissibleNotice (firstProbe b) cb →
+      meetsCut (secondRound 0 (threshold start (firstProbe a) ca) (threshold start (firstProbe b) cb))) ↔
+    start≤2 ∧ s.aReadable≤20 ∧ s.bReadable≤28 := by
+  constructor
+  · intro all
+    have endCut := all s.aReadable (Nat.le_refl _) s.bReadable (Nat.le_refl _) none none
+      (by simp [admissibleNotice]) (by simp [admissibleNotice])
+    have r := (cut_deadline _).mp endCut
+    simp [secondRound,threshold] at r
+    have a := phase_bound s.aReadable 2
+    have b := phase_bound s.bReadable 3
+    omega
+  · rintro ⟨S,A,B⟩ a ha b hb ca cb _ _
+    apply (cut_deadline _).mpr
+    have left := (phase_bound a 2).mpr (Nat.le_trans ha A)
+    have right := (phase_bound b 3).mpr (Nat.le_trans hb B)
+    have early (r : Nat) (c : Option Nat) : threshold start r c ≤ max start r := by
+      cases c <;> simp [threshold] <;> omega
+    have x := early (firstProbe a) ca
+    have y := early (firstProbe b) cb
+    unfold secondRound
+    omega
+
 #print axioms same_rounds
 #print axioms pair_trace
 #print axioms rescue_cut
 #print axioms split_deadline
+#print axioms last_two_visits
+#print axioms single_inspection_turn
+#print axioms all_delivery_orders
 #print axioms silent_head
 end Kontinuum.FifoHeadObservation

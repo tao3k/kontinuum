@@ -50,6 +50,14 @@ package ExecutionLineage {
         attribute numericId : Integer;
         attribute pure : Boolean;
     }
+    enum def CowInstruction { enum forkCopy; enum continuePath; enum joinSubmit; }
+    calc def TailHandleInstruction {
+        doc /* At a reached tail operand the existing page authority classifies the write.
+           The continuation interpreter issues a producer only on the executed detach path.
+           A direct write retains its separate data-readiness contract. */
+        in writesTail : Boolean; in mustDetach : Boolean; return : CowInstruction;
+        if writesTail and mustDetach ? CowInstruction::forkCopy else CowInstruction::continuePath
+    }
     item def ProducerNode {
         doc /* One normalized SSA result on this exact plan. The registry qualifies its ordered operands, attributes, numbers and purity. Opaque, incomplete and state-writing entries have replayable false. */
         attribute resultPort : Integer; attribute operands : Integer[0..*] ordered nonunique;

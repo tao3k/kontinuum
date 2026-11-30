@@ -11,6 +11,7 @@ import Srfi226BarrierFullExtentAndOneshotPrecheckRefinement
 import NurseryCasCloseContinuableFinallyAndParkerSeqRefinement
 import ModalCapabilityRegionAndLifoResumeRefinement
 import ParallelEffectsAndDynamicThreadsRefinement
+import ScopeMatchedTailElisionAndFiberCtxRefinement
 
 namespace Kontinuum.GambitActorHandoff
 open FiberChannelCloseAndCrossSchedWake (routeTarget routeWake wake_always_targets_owning_scheduler)
@@ -244,4 +245,33 @@ theorem family_worker_notice (parent : GambitSMP.C63.ThreadCtx) (worker : Nat)
    notice_reaches_home .., landing_revocation_or_reuse_blocks_cut _ _ _ _ _ _ _ _ _ _ lost⟩
 
 #print axioms family_worker_notice
+
+open ScopeMatchedTailElisionAndFiberCtx
+
+/-- A scope-matched tail perform on the notification path can elide one
+    cleanup allocation even when a new wait revokes adoption at landing. -/
+theorem tail_notice_after_reuse (s : RuntimeScope) (frame : s.frameEh > 0)
+    (eh : s.curEh = s.frameEh) (dw : s.curDw = s.frameDw)
+    (p landing : Parked) (order : FiberChannelDekkerCrossSchedNursery.ScOrder)
+    (carrier : Option Nat) (ctx d w ex)
+    (lost : landing.current ≠ p.current ∨ landing.revoked = true) :
+    evalSlowNormal s = .normal s.handlers 1 ∧ evalFastNormal s = .normal s.handlers 0 ∧
+    (notice order carrier p).map noticeTarget = some p.home ∧
+    (deliverFiberRow order carrier p landing p.current.key.actor p.current ctx d w ex).2 = none :=
+  ⟨rfl, (elided_tail_perform_matches_slow_path_on_normal_and_escaping_exit s frame eh dw).1,
+    notice_reaches_home .., landing_revocation_or_reuse_blocks_cut _ _ _ _ _ _ _ _ _ _ lost⟩
+
+/-- A held row binding cannot supply the dynamic scope to an Ascent plan.
+    Under the same binding a fresh wind frame changes cleanup eligibility. -/
+theorem binding_alone_cannot_select_elision (key : Binding) (choose : Binding → Bool) :
+    ¬ (∀ s : RuntimeScope, choose key = canElide s) := by
+  intro all
+  let direct : RuntimeScope := ⟨1,4,1,4,0,0,3,1⟩
+  let nested := {direct with curDw := 5}
+  have x : choose key = true := all direct
+  have y : choose key = false := all nested
+  simp [x] at y
+
+#print axioms tail_notice_after_reuse
+#print axioms binding_alone_cannot_select_elision
 end Kontinuum.GambitActorHandoff

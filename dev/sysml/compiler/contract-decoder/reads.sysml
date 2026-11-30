@@ -64,6 +64,13 @@ package ClauseReads {
         attribute form : TerminalGuardForm; attribute terminalProgram : Integer;
         attribute orderedClasses : Integer;
     }
+    item def ForecastMaskSupport {
+        doc /* The bound view names the immutable original-ID postings, tokenizer/emission policy, content domain and grammar/fact reads. acceptedClasses is computed from the outgoing edges of this private parser checkpoint. Each accepted ID still advances its own checkpoint. */
+        attribute postingsView : Integer;
+        attribute checkpoint : Integer;
+        attribute acceptedClasses : Integer[0..*] ordered;
+        attribute complete : Boolean;
+    }
     calc def CanShareSyntax {
         doc /* The compiler supplies complete immutable byte-transition reads within the admitted sharing domain. domainView includes physical ID coverage and content/control classification. byteReads includes any POO fact consulted inside a transition. Each consumer applies its own terminal checks to the original ID and reached state. */
         in item a : MaskDependencies; in item b : MaskDependencies;

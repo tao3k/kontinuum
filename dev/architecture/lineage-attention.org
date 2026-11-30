@@ -878,6 +878,1070 @@ exclude the corresponding deadline guarantee.
 [[file:../../bin/kontinuum-serve.ss::(def (scheduler-loop!][Current serving loop]] ·
 [[file:../../csrc/metal/kontinuum_metal_exec.m::dispatch_semaphore_wait(fence.done][Current Metal wait]]
 
+* Sharing the lifetime of an immutable page directory
+
+The inspected Metal submit path first ensures that each write block is
+writable. It then deduplicates sequence pointers within the command and
+calls =kont_seq_fork= once per distinct sequence to pin its blocks. Each
+fork allocates a sequence and its block-ID array, retains each block and
+copies each ID. FIFO retirement walks every pinned sequence and releases
+those edges. Two distinct sequences with identical full-page prefixes
+therefore pay for both walks. Even after solving that problem, the present
+Metal row ABI copies the visible page table for each row on submit.
+[[file:../../csrc/metal/kontinuum_metal_exec.m::Pass 1b][pin acquisition]],
+[[file:../../csrc/kontinuum_arena.c::kont_seq_t *kont_seq_fork(][native fork]],
+[[file:../../csrc/metal/kontinuum_metal_exec.m::mc->retired_epoch = ticket.submit_epoch][original command retirement]],
+[[file:../../csrc/kontinuum_arena.c::int32_t kont_seq_release_all(][native release]].
+
+Use the existing immutable resident binding and full-block keep certificate
+to name a shared backing. POO lineage and Ascent may identify candidates.
+Exact state identity, device mapping, ABI, access authority and generation
+qualify the backing at runtime. A graph ancestor or token match alone
+cannot transfer a device lease. The compiler plan can declare a read-only
+directory operand and a private writable tail. Runtime supplies the actual
+handles on admission. Metal keeps each row's output, mask, position and
+destination tied to its original submission.
+[[file:../sysml/runtime/recurrent-state/parked-prefix.sysml::item def BlockPrefixEdit][existing prefix certificate]].
+
+| Owner | Operation |
+|-------+-----------|
+| Recurrent-state | Seal full prefix pages in one immutable directory. A fork acquires a fresh holder on that root; keep the mutable partial tail private. A write to a sealed page installs a fresh page in the writer's overlay. |
+| Gerbil branch actor | A suspended continuation owns its own root lease through resume or cancellation cleanup. The issuer preserves its acquisition serial across repeated waits by the same actor. |
+| Metal submit/retire | Intern read holds by exact =(queue instance, slot, submit epoch, qualified directory)=. The existing exact-key demand index yields one hold per distinct pair. Retire the hold at the original command fence. Other commands, private tails and per-row outputs keep their own leases. |
+| Arena | The last live family holder transfers the directory's page list once for release. Other direct page holds can keep a slab resident. A large final walk must fit an owner slice or remain retained for bounded reclamation; the latter needs a cursor and replay proof before deployment. |
+
+The projection of the directory plus a detached page agrees with an
+explicit page table at every index. For one shared backing, one leaf
+reference can serve several branches. Reusing the native rule that allows
+an in-place write at leaf count one changes the sibling's observed KV.
+Detaching the page preserves the sibling's bytes and the writer's
+untouched words. Two branches with equal contents and different residency
+generations cannot share a binding. Releasing all branch holders while
+either a continuation or a device command still holds the root leaves the
+directory intact. These proofs cover one immutable directory with direct
+holders and an individual page edit. Tree rebalancing, native refcount
+linearization and multi-overlay lookup require separate refinement.
+[[file:../proofs/lean/SharedPrefixLifetime.lean::theorem exact_command_pins][distinct qualified pins]],
+[[file:../proofs/lean/SharedPrefixLifetime.lean::theorem edges_once][last-holder transfer]],
+[[file:../proofs/lean/SharedPrefixLifetime.lean::theorem leaf_count_alone_breaks_isolation][write-isolation counterexample]].
+
+Let =F= count fork/pin lifetimes that would each walk the same =P= full
+pages. Excluding common parent setup and private tails, the flat scheme
+performs =2FP= leaf reference updates. Charging promotion and teardown in
+full, the proposed representation uses =2P= leaf updates and =2F= root
+updates before any command-level deduplication. For 64 lifetimes and 256
+pages this changes 32,768 reference updates to 640. One lifetime over a
+short prefix can cost more after promotion. A hot root cache line,
+generation/lease validation, hash probes and tail COW all have real costs.
+An abstraction using logical holder lists proves membership and lifetime;
+constant-time acquisition requires an indexed native representation.
+[[file:../proofs/lean/SharedPrefixLifetime.lean::theorem construction_break_even][operation-count boundary]].
+
+The comparison changes when the unit is a /command pin/. Consider 64
+distinct sequences in one command, with one row per sequence and the same
+256 sealed pages. A second command over the same backing has a new fence
+and needs its own pin. Charge one directory promotion and one teardown over
+the full run; exclude already live sequence and continuation leases on all
+three paths. The inspection column counts leaf IDs read to acquire pins.
+Each root plan also classifies its 64 row keys per command.
+With all 64 sequence pointers distinct, the existing nested duplicate check
+also performs 2,016 pointer comparisons. The exact-key index consumes 64
+input keys. Its probe count and cost depend on collisions and locality;
+the membership theorem only certifies the resulting holds.
+
+| Command pin strategy | One command: leaf IDs inspected | One command: leaf + root reference updates | Eight commands: leaf IDs inspected | Eight commands: leaf + root reference updates |
+|----------------------+---------------------------------+--------------------------------------------+------------------------------------+-----------------------------------------------|
+| Current distinct-sequence pins | 16,384 | 32,768 + 0 | 131,072 | 262,144 + 0 |
+| Per-command set of physical page generations | 16,384 | 512 + 0 | 131,072 | 4,096 + 0 |
+| One reusable sealed directory with one read pin per command | 256 | 512 + 2 | 256 | 512 + 16 |
+
+On a single cold command the per-page set actually uses two fewer reference
+updates. The directory avoids the repeated page inspection. Across eight
+commands it also amortizes leaf updates. Root updates on one shared cache
+line and leaf updates on many lines can have different costs. A baseline
+already caching an equally qualified directory can capture the same reuse.
+The fixed dense ABI still fills 64 KiB of common-prefix table entries per
+command in this example, plus any private entries. The proposed device representation and its write budget are specified
+in [[*Freezing the Metal page table at submit][Freezing the Metal page table at submit]].
+[[file:../proofs/lean/SharedPrefixLifetime.lean::theorem one_command_control][cold control]],
+[[file:../proofs/lean/SharedPrefixLifetime.lean::theorem repeated_command_control][warm control]],
+[[file:../../csrc/metal/kontinuum_metal_exec.m::Pass 2: populate per-slot Metal input metadata][dense page-table write]].
+
+For a future comparison hold the exact page contents, branch search,
+original commands and private writes fixed. Compare the current per-sequence
+fork, a per-command exact set of unique page generations, and a retained
+shared directory with a private tail. The middle control can already
+eliminate redundant slab atomics by scanning each row's pages. Count pages
+inspected as well as atomics, newly allocated block-ID arrays, page-table
+bytes copied, root contention, last-release CPU time and peak retained bytes.
+Report model passes and device attention reads separately. A warm root may
+save the host page walks while all attention arithmetic and reads persist.
+PagedAttention already demonstrates KV sharing. Hydragen studies a further
+device optimization that batches distinct queries over shared data. Each
+has a different unit of work and its own numerical acceptance conditions.
+[[https://arxiv.org/abs/2309.06180][Kwon et al., SOSP 2023]],
+[[https://arxiv.org/abs/2402.05099][Hydragen]],
+[[file:c3-c4-context-order.org::*Combining already visible retirements at one pool root][pool publication study]].
+
+** Freezing the Metal page table at submit
+
+For 64 sequences with the same 256 fully visible physical blocks, materialize
+their ordered page IDs once in a device-readable buffer shared by both submission
+slots. The queue owner interns the qualified backing during serialized submit.
+It publishes an initialized backing or orders its initialization before the first
+device read. The once-only count assumes successful submissions and continuous
+residency. Eviction, another device or arena generation, or a different ordered
+mapping starts another fill. Multiple independent first-fill owners would need a
+shared publication protocol. The present submit still copies each row's visible
+IDs. KV scatter, scalar attention and the flash GQA variants index the dense row
+directly. The model changes the address operand for all of those consumers.
+[[file:../../csrc/metal/kontinuum_metal_exec.m::memcpy(page_table][dense fill]],
+[[file:../../csrc/metal/kontinuum_metal_exec.m::os_unfair_lock_lock(&mc->owner_lock)][queue owner]],
+[[file:../../csrc/metal/kontinuum_shaders_attn.h::int  bid][scatter and attention]],
+[[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h::int my_bid][flash GQA]].
+
+| Module | Contract across submit |
+|--------+------------------------|
+| POO / Graph IR and Ascent | The existing ordered full-block view and keep certificate establish which rows share an exact physical prefix under this scope, arena, device, ABI, layout, descriptor and generation. Select this lowering only when every scheduled page-table consumer supports it. |
+| Recurrent-state and the Gerbil branch actor | Bind branch incarnation and monotone row revision. The row record contains visible block count, private-tail offset and optional prefix-exception offset. A mapping change publishes a fresh immutable record after checking the expected live row. A continuation holding the old view retains its own lease. |
+| Batch owner and Metal submit | Freeze the ordinal-to-row-version mapping in the original ticket. The ordinary segmented form copies one row handle per ordinal. With certified stable membership/order and at most one changed binding, publish one immutable packed template. Each command binds five 32-bit words: common base offset, prefix length, template offset, changed ordinal (or sentinel), replacement handle. Repacking or a second change outside the certificate uses explicit handles or a new template. |
+| Metal scatter, attention and retirement | Select the frozen ordinal override before dereferencing any row. Reject blocks outside the row's visible extent, select a row-local prefix exception first, otherwise read the common base or the private suffix at =block - prefixLength=. Existing per-row token position bounds the final page. Keep the template, records actually selected, tail arrays, overrides, root and reachable slabs stable through the original fence. |
+
+Host handles include allocation generations. A 32-bit device ID or offset
+requires the provider to check range, alignment, lifetime, and physical
+non-aliasing across all in-flight leases. The packed template has its own
+identity and lifetime. Its shadowed handle is never dereferenced. A stale template
+with a different packing cannot be certified by a branch number or pointer
+alone. Lean derives a single changed ordinal from a point update to the branch
+owner's map and a duplicate-free sequence of branch incarnations. Record the
+inverse ordinal when the coalescer first packs the batch. Subsequent submissions
+can consume the owner's edit against that exact order generation. Missing edits,
+duplicate incarnations or a new packing require a fresh binding. The model
+establishes the single-edit law. The publication protocol that produces
+the certificate is specified in [[*Two COWs with reversed notifications][Two COWs with reversed notifications]]. A new mapping inside the common prefix can use one immutable row exception =(block, fresh page)=. A second distinct prefix
+exception needs another base or the dense path. Address equivalence leaves
+model-state dependency and token revalidation to their existing contracts.
+
+*** One COW while two slots overlap
+
+1. Ticket =(queue 9, slot 0, epoch 41)= binds row 17 at revision 0, with tail
+   =(2017,4)=. The other 63 rows have their own tails. The common allocation
+   stays read-only. Each command's KV scatter writes only its authorized destination.
+2. The branch owner reserves a different physical slab =(3017,1)=. It can copy
+   from a source shared only by readers. An outstanding source writer must finish
+   successfully and make its last write visible, with further writers excluded
+   through the copy. Publish revision 1 only after the destination copy is visible.
+   A failed source, stale expected row or unfinished copy leaves revision 0 current.
+   The Quint writer case changes a source word from 11 to 29 before publication.
+   Metal synchronization must cover the actual resources and access scopes.
+   [[https://developer.apple.com/documentation/metal/resource-synchronization][Metal resource synchronization]].
+3. Ticket =(9,1,42)= freezes the new row handle. For logical block 255 both
+   commands read the same base entry. For block 256 ticket 41 still selects 2017
+   and ticket 42 selects 3017. Block 257 is outside both visible rows. New commands
+   use the new binding even if the scheduler moves branch 17 to another ordinal.
+4. Original terminal status, FIFO head and exact ticket authorize retirement.
+   After 41 retires, its old tail is reclaimable when no holder can reach it.
+   A delayed or duplicate notice for 41 cannot release ticket 43 even after
+   slot 0 is reused and 43 is terminal at the head. Ticket 42 and the live branch
+   keep their own holds. Result, mask, position and write authority retain their
+   existing per-row bindings.
+
+*** Host writes to device-readable addressing metadata
+
+One cold start, 8 successful commands, one group, 64 rows, one visible private
+block per row throughout, and exactly one private COW after command 1. All counts
+include initial materialization, in bytes of 32-bit ABI words. In-page token
+appends do not change a block ID. Both proposed encodings keep the 256-word
+backing across the two slots.
+
+| Address encoding | Common page IDs | Private page IDs | New row records | Packed row handles | Command headers | Total bytes |
+|------------------+-----------------+------------------+-----------------+--------------------+-----------------+-------------|
+| Current per-submit dense fill | 524288 | 2048 | 0 | 0 | 0 | 526336 |
+| Dense per-slot dirty update control | 131072 | 516 | 0 | 0 | 0 | 131588 |
+| Segmented, explicit ordinals | 1024 | 260 | 780 | 2048 | 64 | 4176 |
+| Segmented, stable packed template + one ordinal override | 1024 | 260 | 780 | 256 | 160 | 2480 |
+
+The stronger dense control assumes each slot keeps its previous complete
+binding. Slots 0 and 1 each need a cold fill, then slot 0 needs one changed
+word on its first reuse. The segmented alternatives materialize 64 initial
+row records and one fresh record with one tail ID. A warm stable-template
+command writes 20 header bytes. The single COW adds 16 bytes for the new
+record and page ID on first use. Longer private arrays, several newly allocated
+pages, evicted versions or a different packing require their actual costs.
+If the entire batch and binding are immutable across a longer interval, other
+encodings may also reuse command metadata. These figures exclude KV contents
+(including the COW payload), masks, positions, outputs, allocation alignment,
+coherence traffic, pins and GPU loads. The extra address indirection and any
+Metal resource declaration overhead remain backend qualification costs.
+
+Lean proves equality to the explicit dense oracle for arbitrary valid rows
+and logical blocks, including bounds, prefix exceptions and COW. It proves
+immutability of every old packed ordinal, qualification of the new lookup,
+and one base fill over any positive number of retained hits. Quint exercises
+the two-slot lifetime, writer failure, stale copy publication, reordered rows,
+late notices and all 24 orders of source completion, fork attempt, second
+submit and first retirement, checking every intermediate cut. The mutating
+old-record and follow-current-branch variants change what ticket 41 reads.
+Evaluate =LineageAttentionPilot::SegmentedDevicePageTable()= alongside the
+earlier =C4ContextClause::BatchedReturnWithSharedPrefix()=.
+[[file:../proofs/lean/SegmentedDevicePageTable.lean][Lean address, COW and write laws]],
+[[file:../proofs/quint/async-metal-pipeline/segmented_device_page_table.qnt][Quint schedules and controls]],
+[[file:../sysml/runtime/recurrent-state/edit-pages.sysml::calc def PageTableSegment][recurrent-state]],
+[[file:../sysml/kernel/substrate/metal-retirement.sysml::item def SegmentedPageBinding][Metal binding]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def SegmentedDevicePageTable][clause witness]].
+
+*** Two COWs with reversed notifications
+
+The previous one-ordinal header can encode the first COW. To encode two,
+select a distinct Metal capability with two frozen =(ordinal, row handle)=
+entries. Keep the 256-entry KV directory and the 64-entry base row table
+resident. Only this packing's owner serializes publication. Independent
+packing families and the COW copies keep their own concurrency.
+
+| Owner | What becomes authoritative |
+|-------+----------------------------|
+| Recurrent-state and branch actor | Prepare a fresh immutable row record after the existing source/copy visibility checks. Offer the full branch incarnation, expected handle and successor. For an enrolled packing the new handle becomes eligible for submit when the packing owner accepts it. The waiting command obtains its dependency through the dispatch contract below. |
+| Gerbil batch coalescer | At pack time, construct the template and the inverse hash index together. Reject duplicate incarnations. A repack, membership change or branch incarnation replacement creates a fresh generation, including reorder followed by undo. Resolve surviving rows from the captured live bindings. |
+| Packing owner on its authorized actor turn | Look up the incarnation once, compare the expected row at that ordinal, then prepare a child of the observed root. One parent-checked publication installs the new row binding, root revision and bounded list of dirty ordinals. Retain the immutable parent through the handoff. A losing producer rereads the parent before proposing another child. |
+| Metal submission and retirement | At submission reservation, compare the sampled root with the current issuer and head. Freeze the selected template, replacements and leases for this original ticket. Repacking or another COW after reservation belongs to a later cut. Both slots can hold different bindings concurrently. |
+
+The edit list starts empty when the template is built. A successful point
+edit inserts its ordinal or replaces that ordinal's handle in place in the
+*new child*. It takes at most two comparisons. A third distinct ordinal or
+loss of custody latches a rebuild marker, even if subsequent edits revisit
+the same two rows. Notices can wake the coalescer in any order and carry no
+authority to advance the cut. Lean proves that this rule preserves equality
+with the full live row table after each publication. Across any sequence of
+accepted edits, repacks and invalidations, equal generations within the same
+issuer imply equal base order. The initial inverse is constructed by the
+verified pack, including duplicate rejection. The fast submit reads the
+protected head and up to two entries. It never searches the other 62 rows.
+The cold index build, hash lookups, root publication and actual KV copies
+are distinct costs. The model gives no constant-time or latency bound for
+the underlying hash map or carrier.
+
+| Owner cut | Mailbox seen at #42 | What the command reads |
+|-----------+---------------------+------------------------|
+| Generation 10, revision 0 | Empty | #41 freezes both old handles. Its reads keep that meaning through the original fence. |
+| Revision 1 commits row 17 | Any | A command admitted here can use new 17 and old 23. For a continuation that dispatched both copies, the enrollment ledger below keeps its submit closed here. |
+| Revision 2 commits row 23 | Only notice 23, or both reversed, or none | #42 borrows the same base and freezes =(17, 17@1)= and =(23, 23@1)=. The other 62 ordinals retain their frozen handles. Late notice 17 cannot redirect either ticket. |
+| Sample revision 1, current revision 2 at reservation | Any | Reject that attempt, reread revision 2 and qualify again. The intervening edit alone costs no full-table rebuild. |
+
+Here =17@1= means revision 1 of branch 17 in its original incarnation.
+One possible inline header uses seven words for the directory offset, prefix
+length, template offset and two ordinal/handle pairs. It would
+write 28 bytes of header for #42. With exactly two one-page tail COWs, each
+requiring three fresh row-record words and one tail-ID word on first use, the
+conditional addressing total for this command is 60 bytes. The base row table
+and public directory are already resident at #41. This excludes physical KV
+payloads, allocation, pins and host journal traffic. The earlier 2,480-byte
+eight-command result applies to its original one-edit encoding and trace.
+
+On a current authoritative cut, materialize all 64 handles in its requested
+order if the retained template's identity, backing, or issuer differs, the
+summary overflowed or was invalidated, or the chosen kernel supports only one
+replacement. A cached independent complete template for that same cut is also
+eligible if qualified. A fresh dense binding uses separate storage while #41
+is in flight. A valid common KV directory can survive the row-table rebuild.
+If a producer may independently change a submit-visible row before this owner
+publishes the edit, even a walk of this owner's old root cannot establish the
+new cut. First synchronize with those producers or acquire an independently
+authoritative snapshot. These proofs model the single-publisher cut and its
+safety. Delivery fairness, native synchronization, and GPU performance remain
+separate obligations.
+
+The adversary substitutes row 31 for the first edit. Both histories then
+emit the same final notice for row 23 at the same revision, yet row 17 has
+different live handles. A second mutant publishes the row map and only the
+latest edit in a torn summary. The dense oracle detects its stale read.
+Quint also checks all 45 legal schedules of two ordered commits, two notices
+delivered after their respective commits, and sample before submit. Each
+accepted command agrees over all 64 rows with the authoritative cut at
+reservation. After a stale sample the fixture retries once after quiescence.
+[[file:../proofs/lean/PackedRowPublication.lean][packing, publication and history laws]],
+[[file:../proofs/quint/async-metal-pipeline/packed_row_publication.qnt][reverse deliveries and torn-publication controls]],
+[[file:../sysml/runtime/batch-coalescer/region-admission.sysml::item def PackedOrderCut][packing owner]],
+[[file:../sysml/kernel/substrate/metal-retirement.sysml::item def TwoEditCommandBinding][ticket binding]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def ReversedCowNotices][cross-module witness]].
+
+*** Registering the COW dependency when the continuation forks
+
+Use the packing-family coalescer actor as the owner of the *prospective submit
+attempt*. Allocate its identity when the continuation starts preparing work.
+Here “#42” names the command it can eventually reserve. The native ticket and
+second Metal slot are needed only after the join is ready. Each attempt starts
+with an empty enrollment ledger and a program counter at its first effect.
+
+| Boundary | Ownership and rule |
+|----------+--------------------|
+| Graph IR and recurrent-state | The plan exposes row reads, tail writes and the submit join. At a reached write the current page authority decides if it needs a detached tail. In the fixture the original #41 binding holds the two source tails and the sources are otherwise distinct. Inspect the touched ordinal through the retained index. A read emits no copy. |
+| Gerbil continuation and coalescer | Interpret the executed fork in one serialized owner transition. Append =(issuer, directory, packing generation, attempt, dispatch serial, branch incarnation, expected row, reserved successor)= to this attempt, advance the PC and expose the matching work grant. A worker can start only with that recorded grant. An unchosen path creates no edge. No caller supplies a second list of dependencies. |
+| Branch actor | Hold the source and reserved destination through the copy. Once data is visible, send the proposal under its original grant. A delayed proposal leaves the enrolled edge outstanding. A redelivery carries the same serial. |
+| Packing owner and Metal | Verify the original edge, expected handle and current parent. Install the row, update the two-entry summary, and record the exact receipt together. At the submit join check the attempt scope, receipts and live target handles, then use the existing same-head reservation and original ticket leases. A waking carrier takes no authority from the wake message. |
+
+Reaching the join closes enrollment in this model. A temporary empty wait set
+while the PC can still issue another fork cannot admit a command. The direct-fork law covers leaves. When producers can fork again, the owner
+applies the [[*Closing a join across descendant COW actors][descendant closure protocol]] as an additional gate. An independently started COW with no registered causal edge cannot
+be inferred from this ledger.
+
+| Cut in the requested trace | Owner ledger for the attempt | Reservation |
+|----------------------------+------------------------------+-------------|
+| Two tail writes encounter #41's holds | Serials 0 and 1 record 17 and 23. Both grants now exist. | Wait. |
+| 17 is locally ready, its proposal is delayed, 23 has installed its row | Receipt for serial 1 only. Row 17 still has its old submit-visible handle. | Wait, including on the dense route. |
+| The owner receives 17 and accepts it against the current parent | Both receipts name the current row versions. The root carries replacements for 23 then 17. | Borrow the 64-row template and freeze those two pairs. #41 keeps its old handles. |
+
+The dispatcher pays one registration per actual COW. The reservation in this
+model walks the two dependency records and checks their target rows by indexed
+lookup. It reads up to two dirty ordinals for the device binding. The full
+64-row walk is the verification oracle or the explicit dense fallback. A stale
+parent needs a fresh sample. A successor superseded in the meantime requires
+revalidation or a new attempt. A narrow one-replacement device ABI may use
+a dense binding only after both dependencies are satisfied. Permanent failure
+or non-delivery keeps this attempt unsubmitted. Successful completion requires
+delivery, owner service, a valid parent, and a qualifying reservation turn.
+
+Lean derives the enrolled footprint from the executed fork/select path, then
+proves that every required edge on any successful reserve has an actual owner
+installation in that run. The 64-row witness checks both old and new bindings.
+Quint tries to submit at all seven cuts of each of ten causal schedules.
+Its counterexample runs two continuations with identical packed roots, identical
+receipt for 23 and the same join instruction. One previously read 17 and can
+submit. The other dispatched a COW for 17 and must still wait. Reusing only
+the packed head to decide readiness would submit the latter too early.
+[[file:../proofs/lean/CowDispatchJoin.lean][dispatch, causal receipts and two-row binding]],
+[[file:../proofs/quint/async-metal-pipeline/cow_dispatch_join.qnt][delayed proposal and attempt isolation]],
+[[file:../sysml/compiler/graph-ir/execution-lineage.sysml::enum def CowInstruction][executed effect]],
+[[file:../sysml/runtime/batch-coalescer/region-admission.sysml::item def CowGrant][owner's grant and join]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def DelayedCowProposal][cross-module witness]].
+
+*** Closing a join across descendant COW actors
+
+Only the packing-family owner on the current submit-attempt turn may close #42's
+enrollment. A branch actor may end its *own* authority to dispatch children.
+Installing a row in the packed root and ending that actor's ability to spawn
+are two independent events. An actor parked with a resumable continuation
+retains its authority until it explicitly ends it.
+
+Start the owner roster with the root producer. Give each descendant an identity
+formed from the attempt scope, its parent's producer identity and a monotonically
+assigned local fork serial starting at zero. The persistent row handle and the
+producer identity have different lifetimes. Two producers operating on the same
+row would still need distinct dispatch identities and valid row publications.
+The flat grant used by the existing row-receipt protocol is assigned when the
+owner imports the child.
+
+| Owner | Transition and evidence |
+|-------+--------------------------|
+| Producer actor, including 17 | In its serialized turn, append the exact fork to its scoped outbox before exposing the grant to 31. The child may run and recursively fork while the parent's registration is in transit. A terminal turn disables further forks and fixes =END(n)= to the number actually emitted. Keep immutable messages for retry until accepted. |
+| Packing owner, registration | Import only the next local serial for an enrolled parent. In one publication advance that cursor, create a fresh open producer record for the child and append its row grant. A duplicate makes no change. Gaps and packets for an unknown parent require redelivery. Retain an authenticated =END(n)= even when it arrives first. |
+| Packing owner, closure | For every producer in the owner roster, require an authentic END and a contiguous import cursor equal to its final count. A leaf reports =END(0)=. The root also ends its local dispatch stream. Sealing this set disables subsequent registrations. |
+| Packing owner, Metal reservation | Join the exact installed row receipts at the same live cut using the original attempt, row incarnation, scope, head stamp and slot checks. It is safe to close enrollment with a row still outstanding. Only after the row succeeds can that cut feed the original Metal reserve. |
+
+The owner reads its enrolled tree. It does not need to inspect remote mailboxes.
+For each producer the imported log is a prefix of its real fork log. Once the
+two counts match an authentic END, those logs are equal and the source can no
+longer append. Starting with the root, induction along any actual dispatch path
+therefore includes every locally started descendant in the enrolled tree at
+closure. An active-count optimization would have to preserve the atomic
+transfer to the child. The supplying Gambit nursery model's zero-active refill
+law applies to the closed projection. It does not by itself establish the
+per-producer prefix invariant.
+[[file:../../../../dev/refactoring/modern-c/models/lean4/NurseryCasCloseContinuableFinallyAndParkerSeqRefinement.lean::theorem zero_active_absorbing_no_orphan][Gambit nursery refill law]].
+
+| Cut for #42 | What the packing owner can do |
+|-------------+-------------------------------|
+| 17 and 23 are paid. 17 has emitted serial 0 for 31, but registration is delayed. | Without 17's END, its right is open. If =END(1)= arrives first, 17's import cursor is still 0. Both orders block closure. |
+| Serial 0 is accepted. | 17's cursor becomes 1 and 31 gains an open producer record and an unpaid row grant in the same publication. The join remains open. |
+| 31 ends with zero children, all other rights have returned. | Close enrollment. If row 31 is still unpaid, keep #42 unsubmitted. If its receipt arrived first, the final END enables reservation instead. |
+| Both the final END and row 31's successful publication are present. | On the next valid owner reservation turn #42 can bind revisions 1 of rows 17, 23 and 31. The earlier two-replacement format overflows on the third distinct row. Rebuild the 64 row handles from this cut, retaining the 256-page base directory. Ticket #41 continues to read its original versions. |
+
+Progress requires a finite fork tree, irreversible producer ends, successful row
+copies, eventual delivery or redelivery after gaps, serviced owner turns, and a
+qualifying reservation with stable requested row versions. Lean constructs a
+delivery sequence for every missing suffix of a stopped producer. In the bounded
+trace Quint permutes the final message from 17, registration of 31, the end
+from 31 and its row publication. All 24 delivery orders are checked at their
+five prefix cuts. With the retained messages, an ordered retry pass after
+quiescence reaches one correct submit from every cut. Withholding registration
+forever admits a fixed waiting state. A mutant that advances 17's cursor before
+installing the child exposes an early submit with the old row 31.
+
+[[file:../proofs/lean/DescendantCowJoin.lean][producer-prefix law, descendant coverage and 64-row witness]],
+[[file:../proofs/quint/async-metal-pipeline/descendant_cow_join.qnt][out-of-order registration, release and reserve]],
+[[file:../sysml/runtime/batch-coalescer/region-admission.sysml::item def NestedCowCut][nested owner cut]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def NestedCowClose][cross-module witness]].
+
+*** Recovering a lost descendant registration at the join
+
+For #42, the packing owner has both row receipts for 17 and 23. Producer 17
+has stopped, its cursor at the owner is zero and its END reports one fork.
+Two executions, one dispatching 31 and one dispatching 37, have precisely
+this visible count and roster. The missing input to the next row grant is
+the original fork, including its old and successor handles. Guessing the row
+can bind #42 to stale KV.
+
+| Responsible module | Publication and lifetime |
+|--------------------+--------------------------|
+| Gerbil producer actor | Append each fork before dispatch, using the scoped parent path and its next serial. In the terminal turn disable further forks and transfer a stable reference to the immutable outbox to the attempt custodian before exposing END. The authenticated END binds the full attempt scope, producer incarnation, image generation and extent. An optional tail carries the last original fork from that image. A stopped actor may then shed its local storage. |
+| Runtime batch-coalescer, packing owner | Record END for an enrolled producer. If the current cursor is exactly the last serial and the inline fork matches, feed it to the usual next-serial import in this turn. Otherwise index the nonempty gap by producer, retaining the authentic last fork there when supplied. A repair turn acquires a read lease and fetches the record at the current cursor from the retained image. On completion compare the full read identity and cursor again. Push and pull use the same atomic parent advance, child enrollment and row-grant append. |
+| Attempt custodian and packing owner | Retain the image up to contiguous import of its final serial and release of outstanding read leases. A competing push may finish the parent while a read is held. A stale completion can retire its own lease. An old completion matching only the storage location cannot retire a newer lease. Preserve the enrollment and row receipts according to the existing submit protocol. |
+| Clause and Metal reservation | The scoped packing actor closes enrollment when its open-producer count reaches zero. The original live-row, attempt and slot checks still govern submit. #41 keeps its original binding through retirement. With 31 as the third distinct edited row, #42 takes the existing dense 64-handle fallback using the shared 256-page base. |
+
+**** What work each path performs
+
+Let =g = finalCount - cursor= at the owner after a valid END. The retained
+image is indexed by serial. For a fixed producer with no competing pushes,
+the repair proof constructs exactly =g= successful imports. The following
+counts cover owner-side reads of fork *payloads*. They exclude reading the
+END header, publication, and the producer's cost of constructing the image.
+
+| Input at the cut | Indexed fork payload reads | Owner work |
+|------------------+---------------------------+------------|
+| Original push already imported, g = 0 | 0 | Accept the END once. A duplicate push or END creates no child. |
+| END only, g = 1, push lost | 1 | Fetch the slot by cursor and import it without invoking the producer. |
+| END carries its authentic last fork, g = 1, push lost | 0 | Import directly from END. For 17 this is serial zero for 31. This saves one repair turn and one indexed read when a read has not already started. |
+| END carries the tail, g > 1, all pushes lost | g − 1 | Keep the tail in the gap entry. Repair earlier serials in order and import the saved fork when its serial becomes current. With two missing, this takes one indexed read and one import from END. |
+
+Exactly one successful import enrolls 31 across a race between all three
+sources. If a read already started, a push or inline END can win and the read
+can do redundant work. The bound =g= on successful imports is not a bound on
+all interleaved reads, delivery attempts or carrier turns. Inline END increases
+terminal message size by one fork on a nonempty log, even on a perfect push
+path. Keeping its payload across an earlier gap also occupies one owner entry
+field until the final import. A retained indexed image also costs storage until import and lease drain.
+Sharing an existing immutable buffer would avoid copying that buffer at freeze.
+The model specifies the view and its custody and leaves physical costs open.
+
+Maintain one open-producer count per packing attempt. Start the root at one.
+For an accepted event replace the contribution of the touched parent and add
+one for each newly enrolled child. A producer contributes zero exactly when
+its final count equals its contiguous import cursor. On importing 31, 17's
+contribution drops from one to zero and 31's rises from zero to one in the
+same publication. Its END(0) finally takes the total to zero. A row receipt
+does not change this count. If 31's row is unpaid, even a zero count still
+leaves #42 waiting.
+
+For Q close probes with H enrolled producers, a reference roster scan can
+inspect up to Q times H entries. The cached predicate uses one count read per
+probe plus local updates on actual transitions. Indexed fork lookups, map
+operations, row-receipt verification and the dense row-handle fallback retain
+their own costs. With few probes or small H, the bookkeeping and larger END
+can cost more than scanning or using the original push path. This is a
+control-plane hypothesis. The modeled executions use identical row versions
+and identical model work.
+
+**** Proof obligations and adversarial controls
+
+The Lean model proves next-serial replay from a sealed image for an arbitrary
+finite gap, the =max(g − 1, 0)= indexed reads and =min(1, g)= imports from END
+when the tail is retained, and the incremental count's
+equality with a reference roster scan. Induction over actual index transfers
+puts every visible descendant in the roster. Composing the zero count with
+the existing descendant-coverage and Gambit nursery model preserves the
+registration barrier at every depth. Publication is one serialized owner
+transition. Persisting the count and index separately would break this law.
+
+In Quint the sender's local outbox can disappear after freeze. Permutations of
+END(17), push(31), a pull turn, END(31) and the row-31 receipt exercise every
+prefix of 120 orders for each of the plain and tail-bearing END forms. At each cut the oracle checks the counter and gap index,
+drops further pushes and gives repair and the leaf their required turns.
+Additional controls cover the inline/push/pull race, the tail arriving two
+serials ahead of its cursor, releasing an image with a read still in flight,
+an old completion in a reused path in a new attempt, and a torn counter
+that lets #42 submit the old row 31. Code and weights do not enter the test.
+
+The message-driven variant above requires an authentic END made visible to the enrolled owner,
+retained readable backing for a missing prefix, and service for the indexed
+gap. ENDs arriving before their parent's enrollment still require later
+delivery or discovery. The model gives no unconditional carrier scheduling
+bound. Removing the backing, withholding END, or indefinitely withholding
+the repair turn has a fixed waiting execution. This is in-process SMP custody.
+Crash durability and process recovery are separate obligations.
+
+Dijkstra and Scholten's termination detector uses deficits to account for
+outstanding work. Here the unit is an unfinished producer log. The identity
+and contents of a missing row grant come from separate retained evidence.
+[[https://www.cs.utexas.edu/~EWD/transcriptions/EWD06xx/EWD684.html][Termination detection for diffusing computations]].
+
+[[file:../proofs/lean/SealedCowOutbox.lean][Indexed repair, inline tail and counted close]],
+[[file:../proofs/quint/async-metal-pipeline/sealed_cow_outbox.qnt][Lost push, competing readers and reordered events]],
+[[file:../sysml/runtime/batch-coalescer/region-admission.sysml::item def CowOutboxKey][Runtime contracts]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def LostCowRegistration][#42 witness]].
+
+*** Discovering a sealed producer after both notifications are lost
+
+For #42, 17 and 23 are enrolled and their rows are paid. 17 has dispatched
+31. Delete the fork packet and the END packet and remove 17's local actor.
+The batch still owes one open producer. Its gap set can be empty at this cut.
+The evidence that distinguishes a stopped 17 from a running 17 must survive
+normal exit and be discoverable by a different key than the unknown row 31.
+
+| Scheme module owner | Required action at the handoff |
+|---------------------+---------------------------------|
+| Runtime batch-coalescer, attempt custodian | Keep a strong reference to each immutable producer outbox in the lifetime of the scoped submit attempt. Publish the image, its new commit ordinal, the path-to-ordinal index and the incremented visible tail through one root. The ordinal is assigned on successful commit. A writer with a stale tail rereads the root before retrying. A duplicate for the same path keeps the first record. An incompatible image cannot obtain its exit receipt. |
+| Gerbil producer actor | Freeze after its last dispatch. Read back the indexed slot and verify the original scope, producer incarnation, generation, ordinal and frozen contents before dropping the private journal or returning normally. A lost handoff acknowledgment can be recovered by this keyed read. There is no dependency on either advisory packet. |
+| Gerbil thread/actor scheduler | Run one bounded turn per ready activation, visiting at most one seal and repairing at most one serial. The discovery proof uses the polling baseline. The [[*Parking a join at the committed directory tail][registered park protocol]] supplies activations for the same owner turn and releases its home FIFO entry on idle. |
+| Packing owner | Read =slot[next]= from one acquired committed root, then advance the attempt's discovery cursor. For an enrolled path use the stored authenticated extent to record its END and enqueue a nonempty gap once. Importing a new child also performs a keyed lookup in the same scoped directory at the current root. Row receipts and Metal reserve retain their existing identities. |
+
+A single root publication gives a reader either the old tail or the new
+committed record with its pin and index. A reserved position with an empty
+payload would allow an exited actor's slot to be lost or another writer to
+block the cursor indefinitely. An early visit to an unknown child can advance
+the cursor because the path index persists through enrollment. If enrollment
+came first, the subsequent cursor visit finds the enrolled producer. If the
+visit came first, enrollment finds the committed seal at its indexed ordinal.
+The two operations execute on the packing owner's serialized turns. The model
+keeps the slot and its image pinned through the live attempt, including every
+reader and producer still using the exit receipt. Earlier reclamation would
+need its own handoff proof. No actor-local memory is referenced after exit.
+
+| #42 cut with 31 sealed first | Discovery work and allowed result |
+|-----------------------------+-----------------------------------|
+| 31 commits at 0 and the owner visits before enrollment. | Advance to 1. Keep the indexed slot for 31. Producer 17 still holds the open count at one. |
+| 17 loses a stale-tail publish, then commits at 1 and exits on readback. Both packets are lost. | Failed publication leaves the private journal with 17. Successful publication makes =slot[1]= discoverable from the saved cursor. Exit leaves the open count unchanged. |
+| The next owner turn visits slot 1 and reads fork 0 from its image. | The usual import advances 17, appends the real grant and enrolls 31 in one owner publication. The transfer preserves the open count at one. The enrollment lookup finds 31's earlier END(0) and can now release that last spawning right. |
+| The receipt for the installed row 31 is still pending. | Enrollment may close. The reservation still waits for this receipt. Once it is available at a stable valid cut, #42 can submit exactly once with row revisions 17, 23 and 31 equal to one. #41 retains its original versions. |
+
+**** Work and progress bounds
+
+An ordinal with =m= unread predecessors is sampled within =m + 1= serviced
+discovery visits whose cursor sample follows its commit. A turn that already
+sampled the old tail can finish after publication and earns no visit toward
+this bound. Later commits append behind it.
+The owner visits one actual publication and does one indexed lookup per new
+enrollment. It maintains a FIFO and indexed membership for ready repairs.
+Its discovery work follows committed records and actual forks, without
+enumerating the producer roster. The existing dense rebuild of 64 row handles
+for the third distinct edit is a separate cost. The custodian pays one indexed
+publication and a retention hold per terminating producer. The polling baseline also pays an empty probe and tail re-link
+per service turn. The registered wait below replaces that recurring cost.
+
+The Lean rank proof permits arbitrary later appends and idle steps. The
+supplying [[file:../proofs/lean/PoolAdmissionWake.lean::theorem finite_hot_slices][home-carrier model]] gives a linked activation with =a= entries ahead service
+in at most =32(a + 1)= dispatch boundaries from a legal scheduler phase,
+provided the home carrier continues reaching boundaries and each intervening
+slice is finite. Each re-link starts with its own finite FIFO rank. These are
+visit and scheduler-boundary counts. They do not bound elapsed time.
+
+For the two-record case, once both seals are committed and the authenticated
+row-31 completion is available, two fresh scheduled owner turns suffice from every
+reachable cut with the original stable #42 reservation. The bound is tight
+when the unknown leaf is first and neither ordinal has been visited. If the
+producer cannot complete its handoff, it retains private ownership and cannot
+normally exit. If it dies before any surviving commit, or if the carrier
+ceases serving the ready link, progress cannot be guaranteed. The specification
+covers in-process actor exit. Whole-process loss, invalidated reservations and
+permanent row failure require separate recovery or abort protocols.
+
+**** Evidence and controls
+
+Lean checks exit readback against the exact recorded image, preservation under
+later publications, discovery by FIFO rank, and matching when enrollment and
+discovery reorder. The concrete witness feeds the recovered fork and extents
+into the existing 64-row reservation. Quint explores all 48 reachable states
+of the two-seal scenario under five actions (either commit, attempt exit,
+receive row evidence, run the owner). It verifies closure under every action,
+safe submission at every cut, and a decreasing remaining-turn rank after the
+evidence is ready. Mutants leave only the image without a discovery ordinal,
+drop the ready link, omit the enrollment lookup, or debit the open count at
+exit. The first three can leave the join waiting forever. The last one binds
+the stale row 31.
+
+[[file:../proofs/lean/CowSealDiscovery.lean][Custody, rank and 64-row proof]],
+[[file:../proofs/quint/async-metal-pipeline/cow_seal_discovery.qnt][Reachable cuts and negative controls]],
+[[file:../sysml/runtime/batch-coalescer/region-admission.sysml::calc def CowExitHasCustody][Exit and publication contract]],
+[[file:../sysml/runtime/thread-scheduler/thread-actor.sysml::calc def CowJoinReadyEntries][Home FIFO service]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def BothCowNotificationsLost][#42 cross-module witness]].
+
+*** Parking a join at the committed directory tail
+
+When #42 has consumed the directory tail, has no ready repair and has tried
+its current row-reservation cut, the packing actor may genuinely suspend.
+An open producer count or an unpaid row keeps the join alive. Neither creates
+immediate work. In a quiescent interval the suspended continuation owns one
+registered wait and consumes zero home FIFO entries and zero owner turns.
+
+| Module | Handoff |
+|--------+---------|
+| Batch coalescer, bounded owner turn | Keep the work revision of the cut just serviced. Immediate backlog (an unread seal or a ready serial) earns a bounded successor turn. A newly available row completion also publishes a work revision, even at an unchanged seal tail. The #42 model represents the revision by the committed tail plus the first retained row-31 completion. |
+| Gerbil thread/actor | At the safe point save the continuation, reserve capacity for one home entry, and register the attempt, actor incarnation, home and fresh wait generation. Registration transfers the resumption right to this wait. The old epilogue can only finish the handoff for its captured key. After registration recheck the consumed revision and actionable work. If either changed, try to claim the wait. Commit sleep only by a conditional transition of that same wait from armed to parked. |
+| Attempt custodian, including 17's terminal call | Publish the pinned seal, path index and revision. Then probe the wait cell on the synchronous publication path. A wait is eligible if its consumed revision precedes this publication. Offer a one-shot claim for its full key. Contenders resolve the same enqueue obligation. A stale probe which encounters a later wait that has already consumed this seal owes no wake. The optional FORK and END packets may both disappear. |
+| Home scheduler | Accept the single reserved enqueue and complete the worker-parker handoff. Retain the exact receipt until observing calls settle. External handoff targets the actor's home global FIFO. The publisher may return normally after exact log readback and its post-commit probe once any eligible wait it observed has this receipt. A late exit check can read the receipt after the owner has resumed. |
+| Resumed packing owner | Read the retained ordinal and repair serial zero from 17's image. Transfer the open obligation from 17 to 31. If 31's earlier seal is indexed, the enrollment lookup adopts it. The existing row and Metal reservation checks still govern #42. When only the receipt is missing the owner may park again; publication of that receipt uses the same wait path. |
+
+The receiver registers before its acquire recheck. The custodian publishes
+the work before probing for the waiter. Under the supplying SMP sequentially consistent handshake,
+a commit before waiter registration is visible to the recheck. A commit
+after registration makes that generation visible to the publisher, or another
+participant has already taken responsibility for it. Both sides can see the
+change. The first successful claim identifies the enqueue owed for this generation. A late
+armed-to-park operation cannot erase that claim or overwrite a newer waiting
+generation. The proof uses the same synchronization contract as
+[[file:../../../../dev/refactoring/modern-c/models/lean/FiberChannelDekkerCrossSchedNurseryRefinement.lean::theorem dekker_seq_cst_no_lost_wakeup][the Gambit receiver and worker parker model]].
+
+There is a second race at the home worker. It arms its parker, rechecks
+visible FIFO work and waits conditionally on the sampled parker sequence.
+An enqueue before its recheck is visible. A wake between recheck and sleep
+changes the sequence and defeats that sleep. Without the conditional wait,
+the worker can sleep through a completed enqueue. With a qualified home
+carrier, finite intervening work and continuing protected dispatch boundaries,
+the existing FIFO bound applies from actual link. The original =CowJoinPark=
+proof assumes the claimant finishes its epilogue. Release the directory writer
+before waiting for home acceptance. Home credit is required to arm the wait.
+The following refinement discharges the claimant-service assumption after reservation.
+
+Lean checks all 126 merges of four receiver steps and five publication steps
+and the prefix exit and single-entry conditions. Its service theorem connects
+the checked actor race, actual retained slot, worker parker and FIFO dispatch
+to one owner cursor advance. Quint also inserts an early service attempt at
+each of the ten cuts in every merge and checks generation turnover, duplicate
+completion and return after dequeue. It checks all ten worker park/enqueue
+orders, a late row at unchanged tail, and coalesced publications with actual
+backlog. The positive path ends in the existing single #42 reservation and
+leaves #41's binding intact.
+
+Two controls leave the fresh seal unread with no runnable owner. Skipping the
+post-registration recheck lets 17 finish before registration. Allowing normal
+exit immediately after log readback lets 17 disappear between the receiver's
+empty recheck and its conditional park. These cuts distinguish the mandatory
+runtime handoff from advisory transport. The cost trade is one wait record
+and reserved enqueue credit per sleeping attempt plus a waiter probe on new
+work. The model establishes the removal of recurring idle service; physical
+allocation cost, latency and device throughput remain unmeasured.
+
+[[file:../proofs/lean/CowJoinPark.lean][Wait, exit and serviced-seal proofs]],
+[[file:../proofs/quint/async-metal-pipeline/cow_join_park.qnt][Interleavings, genuine idle and fault controls]],
+[[file:../sysml/runtime/thread-scheduler/thread-actor.sysml::calc def MayParkCowJoin][Park and claim interface]],
+[[file:../sysml/runtime/batch-coalescer/region-admission.sysml::calc def MayExitAfterCowParkProbe][Normal-return guard]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def ParkAtCowSealTail][#42 cross-module witness]].
+
+*** Completing a wake after the claimant is suspended
+
+For #42 the home scheduler owns the outstanding wake. Actor 17 may finish it
+on the publication path. An independently scheduled Gambit timer shard can
+finish the same wake while 17 remains suspended. Only the packing actor on
+its home carrier may resume the saved continuation, enroll 31 or submit #42.
+
+| Cut in the #42 trace | Owner and retained evidence |
+|----------------------+----------------------------|
+| #42 parks at the tail | The home records the full attempt, actor incarnation, home, wait generation and pinned activation node. It reserves capacity. An idle wait has no FIFO ordinal, timer or recurring owner turn. |
+| 17 publishes its sealed log and observes this eligible wait | Before accepting a claim, arrange a finite one-shot deadline on an independent, started shard. Its payload is the exact wait and node. The receiving shard must have a path to inspect the published inbox. A signal, its last locked recheck or expiration of its previously armed receive can provide that path. If the alarm fires early, the handler itself may reserve the eligible offer. Clearing the timer payload on fire transfers custody to the running callback. |
+| 17 claims, then stops | One successful home-root publication assigns a fresh ordinal, binds the exact wait and immutable node to its initialized FIFO cell, and charges one pending credit. Contenders losing that publication resolve its retained binding. The unreadable cell is a reserved position in FIFO order. A party holding only the old tail sample cannot reserve a second position for this wait. |
+| Timer and 17 contend, in either order | Both use the original cell. A tagged CAS on =(ordinal, reserved)= makes the prepared node readable. This transition is the physical enqueue. A home-head take changes =readable= to =taken= and returns the credit once. A stale writer sees a different phase or ordinal. |
+| Home takes the node before a completion receipt exists | Either participant can still perform the worker-parker handoff and record acceptance for the original ticket. Both steps tolerate retry. Physical cell reuse requires take, retained acceptance and a fresh ordinal. The resolver and receipt for the old ticket survive reuse while 17 can still observe them. |
+| 17 remains stopped, then returns after #42 | The owner reads 17's seal, enrolls 31, consumes 31's later seal, and still waits for its exact row receipt. On the third generation it freezes #42 once and preserves #41's original binding. When 17 returns, its old cell operation cannot change the new generation. Its normal-exit probe reads the retained receipt for its original observation. |
+
+The native [[file:../../../../vendor/gambit/lib/gambit/fiber/context.scm::(define (%sched-enqueue-global!][external enqueue]]
+increments pending, appends to the global FIFO and signals a worker in successive operations.
+Repeating it from a helper after a delayed 17 has sampled the old state can append twice,
+including after the first entry was already taken. The model therefore requires a tagged
+FIFO cell and prepared payload. A separate “seen” flag followed by an ordinary append
+would reopen the same gap. Publication must make the node visible before a home reader
+can observe =readable=. Pinned storage and nonrepeating ordinals protect delayed observers.
+
+The supplying [[file:../../../../vendor/gambit/lib/gambit/fiber/timer.scm::(define (%timer-loop][timer loop]]
+detaches its inbox, drains a finite heap at a sampled clock, and invokes timer handlers
+on its own thread. [[file:../../../../dev/refactoring/modern-c/models/lean4/FiberTimerCompactOneshotTimeoutRefinement.lean][Live-timer compaction]]
+preserves live nodes. The engine model carries the exact offer through compaction
+and shows that every completed legal drain containing its live due alarm fires that
+payload, including deadline ties. A typed COW wake handler and a tagged home FIFO
+are refinement obligations for a future implementation. An ordinary timer sleep
+that enqueues a helper on the same home can leave it behind the unreadable head.
+
+Three obligations remain after claim. A participant makes the node readable,
+signals through the worker parker and retains acceptance. Every fresh helper inspection
+reduces positive rank. Intervening operations from 17, a stale claimant or a home
+dequeue cannot increase it. Three inspections are callback stages, not three timer
+periods. Progress requires the clock to reach the finite deadline, an independently
+serviced shard to drain the due batch and finish the short handler, and a home with
+finite predecessors and continuing qualified dispatch opportunities. Previous reserved
+holes ahead of this node must also become serviceable. Actual submit additionally
+requires 31's sealed log, its matching row receipt and a valid reservation. No
+wall-clock bound follows. This post-claim proof begins at confirmed registration.
+The following inbox refinement covers suspension after the write and before the
+sender's signal. Process loss remains outside the model.
+
+Lean also consumes three helped home turns in the concrete 64-row reservation.
+Withholding the row-31 receipt blocks #42. Supplying it lets the packing owner
+bind rows 17, 23 and 31 at revision one while #41 keeps revision zero everywhere.
+In Quint the seven actor, timer and home actions close over 14 reachable
+states after claim. A helper restricted to home dispatch can stutter forever behind
+the reserved head. An accepted entry can also wait forever on an unserved home.
+Replaying an ordinary push after another participant's take produces two lifetime
+insertions. In the selected design a real eligible wake carries a timer registration,
+a descriptor and a historical receipt. General reclamation of historical receipts
+and contention at initial reservation remain open costs.
+
+[[file:../proofs/lean/CowWakeHelp.lean][Timer, tagged slot and service proofs]],
+[[file:../proofs/quint/async-metal-pipeline/cow_wake_help.qnt][Paused 17, slot reuse and starvation controls]],
+[[file:../sysml/runtime/thread-scheduler/thread-actor.sysml::calc def CowWakeBackupCovers][Timer admission and FIFO rights]],
+[[file:../sysml/runtime/batch-coalescer/region-admission.sysml::calc def MayExitAfterHelpedCowWake][Retained exit receipt]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def HelpPausedCowClaim][#42 composition]].
+
+*** Discovering an inbox record while its sender is suspended
+
+In the #42 cut, 17 inserted the alarm for the original wait into its timer
+shard's inbox. The packing actor's home is asleep. Only the addressed shard
+detaches that inbox under =in-lock=. A mailbox wake carries no continuation.
+Its sole purpose is to make the shard look. The shard consumes the actual alarm
+and the home remains the sole executor of the saved continuation.
+
+| Where 17 stops | Source-backed result if 17 never runs again |
+|----------------+---------------------------------------------|
+| After the inbox store, still holding =in-lock= | The shard cannot detach the record. Even an independent timeout only takes it as far as lock acquisition. Progress requires release or a different publication primitive. |
+| After unlock, before the shard's last locked inbox check | That check observes the retained record and reenters the loop. No message is needed. |
+| After the last empty check, before or during an unbounded receive | With an empty mailbox and no independent wake the record can remain forever, even past its own deadline. A later producer on the same shard can see the cleared wake hint and omit its own send. |
+| After unlock while the receiver has any already armed finite heap timeout or an actual queued wake | The independent timeout or message returns control to the shard. A record discovered before its deadline stays in the heap until due. An older timeout can also fall after the new record's deadline. |
+| After unlock on a shard with bounded receives | Its saved receive deadline gives it another inspection opportunity even if the inbox was empty at the previous check, every advisory notification was lost, and 17 never sends. |
+
+In [[file:../../../../vendor/gambit/lib/gambit/fiber/timer.scm::(define (%timer-schedule!][Gambit's registration path]],
+the producer writes the inbox and may clear the published wake deadline to
+=-1.0= under the lock. It unlocks before =thread-send=. The
+[[file:../../../../vendor/gambit/lib/gambit/fiber/timer.scm::(define (%timer-loop][receiver]]
+flushes old mailbox tokens, checks its own inbox under that lock and saves a
+local receive target. Clearing the shared hint cannot change a receive already
+in progress. The native empty-heap branch waits indefinitely. The nonempty
+branch already uses a timed =thread-receive=. Its
+[[file:../../../../vendor/gambit/lib/_thread/smp-mailbox.scm::(define-prim (thread-receive][SMP mailbox wait]]
+uses a timed condition-variable wait. The owning fiber timer wheel does not
+have to drain itself to make this primitive time out.
+
+The bounded-receive policy applies to each started shard that admits COW wake backups.
+The spinlock version above checks the inbox under the lock before sleeping. If empty,
+it captures the earlier of the live heap deadline and =checkedAt + Δ=, for a
+positive, finite Δ. An empty heap uses =checkedAt + Δ=. The receive must keep
+that absolute target, including across the gap between unlock and blocking.
+The native timer loop passes a relative remainder. Implementing the modeled
+cutoff would require preserving it across a preemption before the mailbox wait.
+This policy must be active before admitting a backup on that shard. Applying
+a new setting while the daemon is already in a native infinite wait gives it
+no wake. The cost is an idle timed recheck per participating shard each Δ of
+idle time, independent of the number of parked joins. Δ controls this cost
+and the maximum clock interval until eligibility. It gives no wall-time bound
+on OS dispatch, acquiring the inbox lock, home service or Metal submission.
+
+In the concrete trace the shard went to sleep at 0 with a saved target of 16.
+17's alarm is due at 10. It replaces the published hint and stops after unlock.
+At 10 there is no runnable home entry. At 16 the timed mailbox wait can finish.
+The shard detaches the original live payload, fires the handler and resolves
+the wait to its tagged FIFO slot. On home service the owner enrolls 31. The
+matching seal and row receipt authorize exactly one #42 reservation, and #41
+keeps its old binding. If 17 later executes its owed send, the doorbell may
+cause one empty inspection. An original claim/link retry resolves the same
+historical ticket, including after dequeue and physical slot reuse.
+
+The Lean proof carries an arbitrary live inbox payload through compaction,
+the due drain and the existing Gambit-backed helper proof. The absolute cutoff
+is derived from the receiver's check time and survives the publisher's pause.
+Quint interleaves the store and release with four daemon steps in all 15
+orders and separately checks all 792 interleavings of the resumed publisher's
+five steps and the daemon's seven steps through the timeout handler.
+The end-to-end fixture pays the discovery cost for each of the three home
+turns and also withholds the final row receipt. Progress assumes an advancing
+clock, a functioning native timed wait, a started and serviced shard with
+finite prior drain and mailbox flush work, eventual lock access, a successful
+home-slot reservation or a matching winning descriptor, qualified home FIFO
+service and the existing row-reservation conditions. A stopped shard,
+a permanently held lock or an indefinitely starved carrier breaks that chain.
+The publication refinement below removes the publisher's lock from the shard's service path.
+
+[[file:../proofs/lean/CowTimerInbox.lean][Cutoff, discovery, starvation and 64-row proof]],
+[[file:../proofs/quint/async-metal-pipeline/cow_timer_inbox.qnt][Interleavings, replay and #42 submission]],
+[[file:../sysml/runtime/thread-scheduler/thread-actor.sysml::calc def CowTimerCanInspect][Receiving shard and mailbox contract]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def TimerInboxWithoutSender][Cross-module #42 scenario]].
+
+*** Publishing the timer inbox with SRFI-230 CAS
+
+For #42, 17 freezes a node containing the wait key (attempt, actor incarnation,
+home, generation), original activation handle, deadline and a link to the head
+it sampled. It roots the fully initialized, shareable node and sampled head.
+The publication point is the successful strong =atomic-box-compare-and-swap!=
+on the addressed shard incarnation's inbox root. At that instant anyone
+acquiring that root can reach the complete record. Only the shard consumes it.
+The CAS return belongs to 17's suspended call frame. The shard needs no return
+receipt, sender flag, unlock, or mailbox message from 17.
+
+| Cut | State visible to the shard | Consequence for #42 |
+|-----+----------------------------+---------------------|
+| 17 stops after preparation, before winning CAS | The root still names the old chain | 17's private record provides no wake. Under repeated contention a particular producer can keep losing. |
+| 17 wins CAS on marker 0, installing node 1, then stops | Node 1 contains the alarm and its complete successor link to 0 | The shard can take it using its previously armed bounded receive. The receiver checks the atomic root directly on wake and at its last check before sleep. |
+| A hot publisher prepends node 2 before the take | The consumer's atomic exchange installs fresh empty marker 3 and returns head 2 | The detached chain is 2 → 1 → 0, even if the shard's earlier peek saw 1. A later push lands on the new root. A publisher still expecting the old head gets the observed root back and must rebuild its link for a retry. |
+| The shard returns from exchange and pauses | The returned head remains rooted in the shard frame | Other publications continue on the new root. When serviced, the shard walks the finite detached chain once and feeds live records into its deadline heap. |
+| 17 returns after dispatch or reuse | Its successful CAS returned its original sampled head | It continues the original attempt. It can read the retained home receipt or help the same tagged slot. After dequeue, or after slot reuse, the old link cannot admit a second activation. |
+
+The consumer uses =atomic-box-swap!= with acquire-release ordering. The return
+is the actual previous head. A load followed by a separate empty store can
+discard a concurrent push. Each nonempty take uses a fresh empty *object*.
+Reusing an old empty marker can make a paused raw CAS succeed again when the
+physical head has cycled back. The logical sequence 0, 1, 2, 3 above denotes
+distinct rooted identities. No shared counter is needed to generate it.
+The producer retains its sampled head across the CAS and the shard retains
+the returned head across ingestion. Old objects become eligible for GC only
+when no saved samples, live nodes or detached batches reference them. The
+producer chain groups records for ingestion. The shard orders due work in
+its timer heap.
+An empty peek can skip a take. A concurrent push after that peek is covered
+by the already configured finite receive deadline, even with no doorbell.
+
+The supplying [[file:../../../../vendor/gambit/lib/srfi/230/230.scm::(define (atomic-box-compare-and-swap!][CAS]]
+and [[file:../../../../vendor/gambit/lib/srfi/230/230.scm::(define (atomic-box-swap!][exchange]]
+use the GC-aware object-slot primitives. The Lean refinement calls
+[[file:../../../../dev/refactoring/modern-c/models/lean/Slice3B2AtomicsChaseLevRefinement.lean::def atomicCas][the supplying atomic-box model]]
+for both root updates. It proves that any finite sequence of intervening
+producer attempts preserves the published suffix. When the older chain lacks
+this alarm and the other producers publish distinct alarms, the returned
+chain contains it exactly once. The successful exchange transfers the root
+in one RMW even under concurrent pushes. CAS failure permits a retry only
+for a still-eligible call after reading the winner. A late successful call
+must retain its own return value across suspension.
+
+The started shard exclusively owns its heap and detached roots. Its receive
+decision, root exchange, ingestion and due handler must all be reachable
+without the producer's =in-lock=. This is a replacement contract for an
+admitted shard incarnation. The current [[file:../../../../vendor/gambit/lib/gambit/fiber/timer.scm::(define (%timer-loop][native timer loop]]
+also takes that lock for wake hints and shutdown. A runtime refinement must
+keep stop/admission coordinated across incarnation changes and must keep the
+service path independent of that lock. Selecting the mode before admission
+avoids stranding records in a live legacy inbox.
+
+In the verified 64-row trace the home and shard start asleep, the shard's own
+cutoff expires at 16, and the alarm was due at 10. The shard claims or helps
+the original home slot. Only the home packing actor resumes #42. It discovers
+31 from 17's seal. Withholding 31's row receipt blocks the command. With its
+seal and receipt, #42 submits once and #41 keeps its old row versions. The
+test keeps the old lock unavailable and sends no mailbox wake throughout
+all three wait generations. Resuming 17 after the third generation preserves
+the link and dequeue histories, pending credit balance and command history.
+Quint checks all 90 legal interleavings of two prepare/CAS pairs and the
+shard's peek/exchange pair. It separately interleaves the publisher and
+callback at the home slot in 70 orders with nine possible dequeue cuts in
+each. The load-then-clear and reused-marker controls expose loss and replay.
+
+The progress statement starts at a successful CAS on a running shard, with
+a live eligible alarm. It requires finite clock progress to the relevant
+deadlines, service of the shard and its finite batch, deliverable home credit,
+qualified FIFO service and the row reservation. CAS alone cannot awaken a
+daemon in an infinite receive. Before successful publication, per-producer
+wait freedom is outside this contract. After publication there is no further
+producer step on the required path. The costs are one immutable node per
+prepared attempt, possible producer retries, and one fresh marker and one
+exchange per nonempty take. The chain walk visits the detached nodes.
+Native GC, scheduler progress and throughput have not been measured here.
+
+[[file:../proofs/lean/CowTimerCasInbox.lean][Published suffix, exchange, due drain and #42 proofs]],
+[[file:../proofs/quint/async-metal-pipeline/cow_timer_cas_inbox.qnt][Competing producers, ABA, late 17 and #42 replay]],
+[[file:../sysml/runtime/thread-scheduler/thread-actor.sysml::calc def CowTimerCasPublished][Scheduler publication and custody]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def CasTimerInboxHandoff][#42 cross-module witness]].
+
+*** Discovering #42 when 17 loses every timer-inbox CAS
+
+Both producers read the same inbox head. A hot producer installs its node,
+17 compares against the old head and loses, and the timer shard exchanges the
+hot node for a fresh marker. The same ordering is possible in every round.
+Even a continuously serviced shard sees only hot alarms in these cuts. The
+private candidate cannot supply the missing activation. The earlier handoff
+above covers successful pushes. This refinement gives an admitted wait a
+second source of evidence that precedes the first push.
+
+| Owner | Retained state and authority |
+|-------+------------------------------|
+| Attempt custodian | Publishes 17's sealed image at a stable ordinal in #42's directory and retains the indexed row receipt for 31. The work revision in this witness is the seal tail plus the monotone row-paid bit. An acquire of the pinned attempt can detect work even after more seals arrive. |
+| Timer shard | Before the packing actor parks, binds a free slot to the shard incarnation, physical index, fresh lease identity, full wait key, saved node, consumed revision, attempt handle and absolute deadline. Returns the binding to the actor. Holds it through the matching home receipt and dequeue. |
+| Packing actor and producer 17 | The actor requires this admission and the existing arm/recheck/conditional-park protocol. The optional hint carries the same offer and deadline. With the saved admission receipt, 17 can abandon the hint after its first failed CAS. Normal exit still consults the original home acknowledgement. |
+| Shard or returning helper | An indexed probe reads the scoped ledger. After work advances and the deadline matures, either route may CAS this lease from Armed to Ready. Ready retains the complete help descriptor. A helper that sees it can continue even if the first adopter stopped before reserving home. |
+| Home actor | The original offer resolves to one reserved FIFO ordinal and credit. The slot transition makes it runnable once. Nudge, retained receipt and take remain separate operations. Only the packing actor runs the continuation and checks the COW join. |
+
+Admission fixes the alarm's earliest service time, so reconstruction never
+requires a timestamp known only to 17. An elapsed deadline with an unchanged
+work revision leaves the wait parked. The registration ack is issued by the
+shard owner after installing the slot. Mailing an admission request through
+the contended inbox cannot substitute for that ack. A full roster cannot
+acknowledge an extra binding. The admission protocol below covers requests
+waiting for that capacity. The callback and scanner use the same fresh lease, home and
+generation even when a physical slot is recycled. Reuse requires the
+matching ack and take. Reconfiguration must retain the old epoch and cursor
+until outstanding waits drain, or provide a separately verified migration.
+
+The timer actor owns a cyclic cursor over =M > 0= physical slots in this
+admitted epoch. Each completed service quantum probes one index or spends
+one of at most =H= consecutive bounded hot-work units. Every probe advances
+the cursor, including probes of empty, cold or already-ready slots. Hot
+arrivals cannot refill the allowance. Inbox ingestion, heap draining and
+callbacks must yield at bounded units for this accounting to apply.
+Let =d= be the forward modular distance from the cursor to the target and
+=r= the remaining hot allowance. Once the evidence is visible and the
+deadline is due, detection takes at most =d*(H+1)+r+1 <= M*(H+1)= serviced
+quanta. An edit immediately after a negative probe counts from the next
+cursor position. For =M=3=, =H=2=, cursor 0, target 2 and =r=2=, hot work can
+delay the first match until quantum 9. This bound counts completed shard
+work, with no assumption about when a carrier supplies it.
+
+In #42 the first indexed wake consumes 17's retained image and discovers 31.
+The second consumes 31's seal. The third generation has the same seal tail
+and wakes only when the exact row receipt becomes visible. The final home
+turn submits #42 once with #41's old view intact. In the interrupted-adopter
+test the first helper stops just after publishing Ready. Starting at cursor
+0, four subsequent visits to slot 2 reserve, link, nudge and acknowledge. With
+continuous hot arrivals those visits occur at quanta 9, 18, 27 and 36. A late
+17 reads the retained receipt and exits. Replaying its sampled CAS, old hint
+or old link after slot reuse cannot enqueue the next generation.
+
+| Progress condition | Failure control or consequence |
+|--------------------+--------------------------------|
+| Watch acknowledged before park and scoped evidence retained | A private-only seal or hint is invisible. Admission blocked by capacity gives no post-admission bound. |
+| Clock reaches the deadline and the shard receives qualified service | Infinite receive without a doorbell, a stopped shard or a carrier that never schedules it leaves #42 parked. Finite timeout alone supplies no carrier turn. |
+| Stable cursor and enforced hot allowance | Refilling the allowance on each hot arrival gives a repeatable state at cursor 0. Even infinitely many shard turns can miss slot 2. |
+| Helpers can complete bounded probe/help steps and home reservation has deliverable capacity | Ready survives preemption. A permanently unavailable home credit or an unserviced home FIFO still blocks dispatch. |
+| 31's row receipt arrives and the packing reservation stays current | Without the receipt the tree can close with zero commands. Each wait generation has its own ticket. |
+
+The space cost is one pinned descriptor per admitted sleeping wait and a
+fixed-size roster per participating shard. Detection reads one indexed slot
+per probe. A longer roster or larger hot allowance increases worst-case
+latency. Sustained demand with a full allowance forces at least one probe per
+=H+1= quanta. There is no producer enumeration, join poll or model forward
+pass in this path. Actual shard quanta, memory traffic and latency remain
+runtime measurements.
+
+[[file:../../../../dev/refactoring/modern-c/models/lean/Slice3B2AtomicsChaseLevRefinement.lean::def atomicCas][Gambit strong object CAS]],
+[[file:../../../../dev/refactoring/modern-c/models/lean4/FiberTimerCompactOneshotTimeoutRefinement.lean][one-shot timer model]],
+[[file:../proofs/lean/CowTimerWatch.lean][unbounded root counterexecution, probe rank and home proof]],
+[[file:../proofs/quint/async-metal-pipeline/cow_timer_watch.qnt][admission, probe schedules, helper races and command #42]],
+[[file:../sysml/runtime/thread-scheduler/thread-actor.sysml::item def CowTimerWatch][shard contract]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def HotRootCowWatch][cross-module witness]].
+
+*** Admitting #42 while every timer watch is occupied
+
+When the packing actor reaches its wait instruction it still owns the
+Preparing continuation. Its home publishes an immutable intent at the tail
+of its registered lane for the addressed timer shard. The intent contains
+the shard epoch, full wait key, pinned node/attempt handle, consumed revision
+and deadline. The home is the only writer of this tail. A GC-aware SRFI-230
+object exchange publishes the initialized snapshot even when every watch is
+in use. The shard can acquire the current snapshot by its existing home
+directory entry. Publication requires no shared inbox win, free watch or
+subsequent sender nudge. Replaying the same wait preserves its first ordinal.
+The home retains the intent and continuation across carrier switches.
+
+The shard actor owns the read ordinals, rotating home cursor and leases in
+one epoch. Each physical seat has one current lessee. When its exact lease
+has both a home acknowledgement and a take, the shard accepts the return
+and holds that vacancy. It probes one home at a time, advancing its cursor
+even across empty lanes. The first visible FIFO head gets that seat. Later
+arrivals append behind their own home head. An arrival between selection
+and bind cannot replace the selected ordinal. While it holds a vacancy the
+shard retains its progress and serializes other releases. Replayed old
+receipts cannot release the new lease. If all lanes are empty it retains
+the credit and needs another serviced pass when work arrives.
+
+Only a committed grant installs the watch with a fresh lease tag, advances
+the selected lane's head and makes admission queryable by the original wait.
+The packing actor acquires that binding and performs the existing
+arm/recheck/conditional-park sequence. A seal published while #42 was
+queued is observed during the recheck. Losing a grant hint therefore
+requires consulting the retained slot on a qualified home turn. A pending
+ordinal alone gives no authority to park.
+
+**** Bound in actual slot returns
+
+Take the cut where the home publishes #42 while all seats are occupied.
+Let =L= be the number of registered home lanes in this epoch, =d= the forward
+distance from the shard's next probe to #42's home, and =h= the count of
+unserved requests already ahead of it at that home. The number of distinct
+qualified returns needed is at most =d + 1 + h*L=. Without the starting
+cursor, =(h+1)*L= bounds every alignment. Before the first visit
+at most =d= other homes can take one seat each. Each older request at the
+target home costs at most one further lap. A skipped empty lane spends no
+seat. The bound is tight when every intervening lane can supply a head on
+each visit. Home order is FIFO within a lane and cyclic across lanes.
+There is no single ordering by wall-clock arrival across homes.
+
+| Qualified return | 1 | 2 | 3 | 4 | 5 | 6 |
+|------------------+---+---+---+---+---+---|
+| Winning home | 1 | 2 | 3 | 1 | 2 | 3 |
+| Recipient | hot | hot | older request | hot | hot | #42 |
+
+This trace starts with two occupied seats, three lanes, cursor at home 1
+and one older request at home 3. Later requests also arrive at home 3.
+After return five #42 is still its pending head. Return six installs its
+watch on physical seat 1. A later seal wakes the exact continuation once.
+With a seal that arrived earlier it immediately takes the existing recheck
+path. The bound counts returns accepted and assigned by the shard. It
+cannot be applied to elapsed time, raw callback count or arbitrary releases
+before the home made its request visible.
+
+| Cut or policy | Progress evidence |
+|---------------+-------------------|
+| #42 still private on an unserviced home | Fair slot allocation can keep serving other homes before publication. The protected Gerbil home dispatch bound applies once its actor is linked and a qualified carrier gets finite dispatch intervals. Shard releases in that interval have no fixed count. |
+| #42 visible, epoch and lane membership stable | Each completed vacancy handoff lowers the return bound until the exact offer is bound. The shard must get service and enough old leases must actually supply both receipts. |
+| Slots remain occupied, or the sole shard owner stalls after selection | The intent and vacancy remain accounted for. Progress requires further retirements or resumption of that owner's turn. |
+| A fresh hot arrival can bind a vacancy before the rotating owner | Repeat a valid return and a hot bind indefinitely. Capacity stays balanced and the cold home retains the very same unread ordinal. |
+
+The design uses one pinned pending descriptor per live request and cursors
+per registered home/shard lane. Pending metadata must fit the admitted
+workload, independently of watch-slot capacity. Each grant inspects at most
+one lap while a continuously eligible request is visible. The model's lists
+denote ordered records and a wait-key lookup. They impose no copying of a
+whole lane per append. The proof assumes a stable home roster, acquired publications and a single
+serving owner for each epoch. The next section resolves cancellation at a selected head. Lane migration, persistence through process loss and
+real-time scheduling need their own contracts.
+
+[[file:../../../../dev/refactoring/modern-c/models/lean/Slice3B2AtomicsChaseLevRefinement.lean::def atomicExchange][Supplying GC-aware object exchange]],
+[[file:../proofs/lean/PoolAdmissionWake.lean::theorem finite_hot_slices][Gerbil/SMP qualified home turns]],
+[[file:../proofs/lean/CowWatchAdmission.lean][home publication, tight rank and bypass counterexecution]],
+[[file:../proofs/quint/async-metal-pipeline/cow_watch_admission.qnt][interleaved arrivals, full bank and stale returns]],
+[[file:../sysml/runtime/thread-scheduler/thread-actor.sysml::item def CowAdmissionIntent][runtime ownership]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def FullWatchBankAdmission][#42 admission and park witness]].
+
+*** Cancellation between selection and binding on return three
+
+Home 3 has two published intents in the captured FIFO prefix. Ordinal 0 is
+generation 6. Ordinal 1 is #42, generation 7. The shard holds the third
+authenticated vacancy after two hot grants. It has selected ordinal 0 and
+sampled tail 2. Selecting a head gives the shard a candidate. Home 3 still
+has authority to cancel that exact pending generation.
+
+Each posted intent has one pinned decision cell. Only the authenticated home
+for its wait key may CAS Pending to Cancelled. Only the owning shard with a
+matching current selection may CAS Pending to Awarded with a fully prepared
+grant descriptor. Both operations use the same strong SRFI-230 CAS. The first
+success settles the race. A cancel notification is a hint. The shard can
+acquire the terminal cell without the home sending or retrying that hint.
+
+| First successful CAS | Work on the third vacancy | When #42 gets a lease under continuous hot demand |
+|----------------------+---------------------------+---------------------------------------------------|
+| Home publishes Cancelled | The shard checks the exact tombstone, consumes ordinal 0 once and retains seat 0, return serial 3 and the original lane turn. Ordinal 1 is within tail 2. #42 wins its own decision and receives the same seat. | Return 3. |
+| Shard publishes Awarded for the older intent | The old grant owns seat 0 even if watch installation is delayed. A later home cancellation attaches to that exact lease for closing. The shard can finish installing the saved descriptor. Cancellation alone cannot release the seat or advance the FIFO a second time. | Returns 4 and 5 can serve hot homes. Return 6 reaches #42. The checked trace uses seat 1 for all three returns while the closing lease stays on seat 0. |
+
+In the first trace both candidates propose seat 0, lease tag 4 and return
+serial 3. The full binding also checks shard and epoch, lane and ordinal,
+attempt, home, actor incarnation, generation, saved node, consumed revision
+and deadline. A delayed install requires both that exact live selection and
+its matching Awarded cell. A delayed skip requires the matching Cancelled
+cell and the current head. Old posts retain their original ordinals.
+Descriptors and terminal decisions stay readable while delayed operations
+can name them. A twice-delivered cancellation, a delayed old grant and a
+duplicate release cannot touch #42. An index-and-tag-only mutant can install
+a watch for the cancelled actor on exactly the seat reserved for #42.
+
+Each skip advances within the tail acquired at entry to that lane. The
+retained vacancy is offered to the next head in that prefix. Upon reaching
+the fence the owner continues its ordinary rotation with the same vacancy.
+Fresh arrivals cannot prolong a cancelled prefix indefinitely. With a live
+target and finite visible prefixes, a target-lane visit either grants it
+immediately or spends one vacancy on an older live request and leaves fewer
+predecessors. Thus =d + 1 + h*L= remains an upper bound even when any other
+selected head loses the decision race. Skips add owner work, with zero extra
+slot returns. Progress requires serviced owner steps, observable terminal
+decisions, a stable epoch and enough genuine returned leases. A stalled
+owner, a cancelled target or absent retirement evidence provides no time
+or completion guarantee. Reclamation after a post-award cancellation stays
+subject to the existing exact-lease retirement contract.
+
+[[file:../proofs/lean/CowWatchCancellation.lean][CAS race, stale samples and return bound]],
+[[file:../proofs/quint/async-metal-pipeline/cow_watch_cancel.qnt][both winners, lost hint, replay and frozen-tail controls]],
+[[file:../sysml/runtime/thread-scheduler/thread-actor.sysml::calc def CowSkipCancelledHead][shard skip and vacancy custody]],
+[[file:../sysml/clause/lineage-attention.sysml::calc def CancelAtThirdWatchReturn][return-three witness]].
+
 * Acceptance on the eventual M2 run
 
 Keep the search policy, surviving IDs, arrivals, tokenizer, generation length,

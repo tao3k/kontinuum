@@ -124,10 +124,11 @@ module fifo_head_observation {
       adopted.endA==15 and adopted.kept==[ref.out[3].h] and adopted.endB==23 and
         done.stream.writers.get(B::a)==M::initial.stream.writers.get(B::a) and
         done.stream.writers.get(B::b).accepted==[100,97,116,97,58,32,44,49,50,93,10,10],
-      0.to(4).forall(i=>Set(0,1).forall(l=>{
-        val cell=ref.out[i].cell
-        adopted.kv.get(C::addr(C::table,l,cell))==ref.mem.get(C::key(l,cell))
-      })),
+      Set(41,52).forall(root=>range(0,if (root==41) 15 else 23).indices().forall(pos=>
+        Set(0,1).forall(l=>{
+          val cell=C::cell(root,pos)
+          adopted.kv.get(C::addr(C::table,l,cell))==ref.mem.get(C::key(l,cell))
+        }))),
     })
   }
 
@@ -165,18 +166,21 @@ module fifo_head_observation {
   }
 
   type Rounds={pending:List[int],cached:Set[int],retired:List[(int,int)],reads:int,peak:int}
-  pure def runVisits(a:int,b:int,ca:int,cb:int,start:int,mode:Policy): Rounds =
+  pure def runFences(a:int,b:int,ca:int,cb:int,start:int,mode:Policy,booked:bool): Rounds =
     range(0,7).foldl({pending:[0,1],cached:Set(),retired:[],reads:0,peak:0},(s,i)=>{
       val notified=s.pending.indices().map(j=>s.pending[j]).filter(k=>i>=(if (k==0) ca else cb))
       val known=s.cached.union(notified)
       val asked=if (mode==Callbacks or i<start) Set() else s.pending.indices().filter(j=>
-        (mode==Both or j==0) and not(known.contains(s.pending[j]))).map(j=>s.pending[j])
+        (mode==Both or j==0) and (not(booked) or i==start+s.pending[j]) and
+        not(known.contains(s.pending[j]))).map(j=>s.pending[j])
       val available=known.union(asked.filter(k=>i>=(if (k==0) a else b)))
       val take=s.pending!=[] and available.contains(s.pending.head())
       {pending:if (take) s.pending.tail() else s.pending,cached:available,
         retired:if (take) s.retired.append((i,s.pending.head())) else s.retired,
         reads:s.reads+asked.size(),peak:if (asked.size()>s.peak) asked.size() else s.peak}
     })
+  pure def runVisits(a:int,b:int,ca:int,cb:int,start:int,mode:Policy): Rounds =
+    runFences(a,b,ca,cb,start,mode,false)
   run fifoScheduleTest = {
     val omitted=9
     val schedules=tuples(0.to(3),0.to(3),Set(0,2,9),Set(0,2,9),0.to(4))
@@ -194,6 +198,25 @@ module fifo_head_observation {
         runVisits(1,2,omitted,omitted,2,Head).retired==[(2,0),(3,1)] and
         runVisits(1,2,omitted,omitted,3,Head).retired==[(3,0),(4,1)],
       runVisits(1,2,omitted,omitted,0,Both).peak==2,
+    })
+  }
+  run fifoBookingTest = {
+    val admitted=tuples(0.to(2),0.to(3),Set(0,2,9),Set(0,2,9))
+    val quiet=runFences(1,2,9,9,2,Head,true)
+    val timely=runFences(1,2,1,2,2,Head,true)
+    val one=runFences(0,3,0,9,2,Head,true)
+    assert(and {
+      admitted.forall(x=>{
+        val (a,b,da,db)=x
+        val f=runFences(a,b,a+da,b+db,2,Head,true)
+        val scan=runVisits(a,b,a+da,b+db,2,Head)
+        f.retired.length()==2 and f.retired[1]._1<=3 and f.peak<=1 and f.reads<=2 and f.reads<=scan.reads
+      }),
+      quiet.retired==[(2,0),(3,1)] and quiet.reads==2 and timely.reads==0,
+      one.retired==[(0,0),(3,1)] and one.reads==1 and runVisits(0,3,0,9,2,Head).reads==2,
+      runVisits(0,1,9,9,0,Head).retired==[(0,0),(1,1)] and
+        runFences(0,1,9,9,2,Head,true).retired==[(2,0),(3,1)],
+      runFences(3,2,9,9,2,Head,true).pending==[0,1],
     })
   }
 }

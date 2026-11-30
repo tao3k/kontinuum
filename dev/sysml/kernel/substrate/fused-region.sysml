@@ -14,6 +14,12 @@ package FusedRegionBackend {
         binary.signature == signature and binary.orderedIdAndState and binary.exactHeadAndBody and
             binary.missesReturnPrefix and binary.isolatedCuts and binary.originalRowMap
     }
+    calc def RotatedMassRank {
+        doc /* Physical order is hi followed by lo. Serial order is lo followed by hi. Totals refer to this row's eligible peak and original IDs. A negative return declines the route. */
+        in lo : Integer; in hi : Integer; in acceptedRank : Integer; in certifiedRotation : Boolean; return : Integer;
+        if not certifiedRotation or lo < 0 or hi < 0 or acceptedRank < 0 or acceptedRank >= lo+hi ? -1
+        else if acceptedRank < lo ? hi+acceptedRank else acceptedRank-lo
+    }
     item def MassImageQualification {
         doc /* Capability for a bound entry and packing shape. Include mass rows and shard summaries in the byte bound. Ordered shards cover the post-mask integer vector with qualified conversion, nonnegative weights and checked sums. */
         item model : LoadedModelBinding;

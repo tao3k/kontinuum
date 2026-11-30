@@ -458,6 +458,42 @@ verify-quint: verify-execution-checkpoint
     quint test --backend=typescript --max-samples=1 dev/proofs/quint/async-metal-pipeline/pool_issuer_restart.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/metal_receipt_custody.qnt
     quint test --backend=typescript --max-samples=1 dev/proofs/quint/async-metal-pipeline/metal_receipt_custody.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/pool_retirement_progress.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(allHotOrders|twoLapsAreTight|hotOnlyRecovery|bypassStarves|unsafeRebase)Test$' dev/proofs/quint/async-metal-pipeline/pool_retirement_progress.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/ordered_pool_retirement.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(tightCut|capacityAndLateDrain|interleavedHelpers|frontInsertionStarves)Test$' dev/proofs/quint/async-metal-pipeline/ordered_pool_retirement.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/two_queue_receipt_merge.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(distinctNativeAndPoolCut|twoPredecessorsAndDelayedProbe|allMergeInterleavings|priorityStarvesBeforeImport|takeoverKeepsMergeCursor)Test$' dev/proofs/quint/async-metal-pipeline/two_queue_receipt_merge.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/pool_admission_wake.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(allParkDrainOrders|protectedCarrierTurns|lostWakeAndHotCarrier)Test$' dev/proofs/quint/async-metal-pipeline/pool_admission_wake.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/segmented_device_page_table.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(eightCommands|oldAndNew|sourceHazards|mutants|raceCuts)Test$' dev/proofs/quint/async-metal-pipeline/segmented_device_page_table.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/packed_row_publication.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(lateFirstNotice|rebuildOrRetry|noticeOnlyCounterexample|allPublicationCuts)Test$' dev/proofs/quint/async-metal-pipeline/packed_row_publication.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/cow_dispatch_join.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(delayedProducer|enrollmentFollowsWork|indistinguishableRoot|exactReceipt|everyCausalCut)Test$' dev/proofs/quint/async-metal-pipeline/cow_dispatch_join.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/descendant_cow_join.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(pendingGrandchild|authorityAndGap|tornTransferAndWithheld|deepAndEmpty|allDeliveryOrders)Test$' dev/proofs/quint/async-metal-pipeline/descendant_cow_join.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/sealed_cow_outbox.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(missingPacket|inlineTail|overlappingReaders|adversarialRepairs|allRepairOrders)Test$' dev/proofs/quint/async-metal-pipeline/sealed_cow_outbox.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/cow_seal_discovery.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(exitAndDiscovery|childSealedFirst|lossAndStarvationControls|allCustodyCuts)Test$' dev/proofs/quint/async-metal-pipeline/cow_seal_discovery.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/cow_join_park.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(allSealParkOrders|earlyServiceCuts|coalescedBacklog|idleAndLateRow|pendingPublisherAndReplay|missedAndCarrierControls)Test$' dev/proofs/quint/async-metal-pipeline/cow_join_park.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/cow_wake_help.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(independentTakeover|interruptedAfterWrite|allHelperCuts|lostHelperAndDuplicateControls)Test$' dev/proofs/quint/async-metal-pipeline/cow_wake_help.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/cow_timer_inbox.qnt
+    quint test --backend=typescript --max-samples=1 --match '^inbox.*Test$' dev/proofs/quint/async-metal-pipeline/cow_timer_inbox.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/cow_timer_cas_inbox.qnt
+    quint test --backend=typescript --max-samples=1 --match '^cas.*Test$' dev/proofs/quint/async-metal-pipeline/cow_timer_cas_inbox.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/cow_timer_watch.qnt
+    quint test --backend=typescript --max-samples=1 --match '^watch.*Test$' dev/proofs/quint/async-metal-pipeline/cow_timer_watch.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/cow_watch_admission.qnt
+    quint test --backend=typescript --max-samples=1 --match '^gate.*Test$' dev/proofs/quint/async-metal-pipeline/cow_watch_admission.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/cow_watch_cancel.qnt
+    quint test --backend=typescript --max-samples=1 --match '^cancel.*Test$' dev/proofs/quint/async-metal-pipeline/cow_watch_cancel.qnt
+    quint typecheck dev/proofs/quint/async-metal-pipeline/pool_retirement_batch.qnt
+    quint test --backend=typescript --max-samples=1 --match '^(weightedBatchEquivalence|staleBatchAndBadTail|partialFlushAndHeadBudget)Test$' dev/proofs/quint/async-metal-pipeline/pool_retirement_batch.qnt
     quint test --backend=typescript dev/proofs/quint/async-metal-pipeline/tool_prefill_decode.qnt
     quint typecheck dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt
     quint test --backend=typescript --match '^(mixedChunkOrders|physicalIsolation|compactReturn)Test$' dev/proofs/quint/async-metal-pipeline/causal_chunk.qnt
@@ -712,9 +748,11 @@ verify-gambit-actor-handoff gambit_smp_dir:
     trap 'rm -rf "$artifacts"' EXIT
     sources=(
       lean/FiberChannelCloseAndCrossSchedWakeRefinement
+      lean/QuiescenceRootGuardFusedSwitchRefinement
       lean/ParallelWorkStealingForkJoinRefinement
       lean/VMResizeTransaction
       lean/Srfi230AtomicPairCasAndOrderRefinement
+      lean/Slice3B2AtomicsChaseLevRefinement
       lean/TicketCapabilityAst
       lean/TicketIdentityAlgebra
       lean/FiberChannelDekkerCrossSchedNurseryRefinement
@@ -723,13 +761,19 @@ verify-gambit-actor-handoff gambit_smp_dir:
       lean/Srfi226LockFreeOneShotRefinement
       lean4/FiberNurseryFinallyUnwindAndCloseAbaRefinement
       lean4/TwoPhaseWindingGuardAndGenFaultRefinement
-      lean4/Srfi226BarrierFullExtentAndOneshotPrecheckRefinement
       lean4/NurseryCasCloseContinuableFinallyAndParkerSeqRefinement
+      lean4/FiberTimerCompactOneshotTimeoutRefinement
       lean4/ModalCapabilityRegionAndLifoResumeRefinement
       lean4/ParallelEffectsAndDynamicThreadsRefinement
       lean4/ScopeMatchedTailElisionAndFiberCtxRefinement
     )
     export LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}"
+    srfi_models="$models/lean4"
+    if [[ -d "{{gambit_smp_dir}}/verification/srfi226-formal" ]]; then
+      srfi_models="{{gambit_smp_dir}}/verification/srfi226-formal/lean4"
+    fi
+    barrier=Srfi226BarrierFullExtentAndOneshotPrecheckRefinement
+    lean --root="$srfi_models" -o "$artifacts/$barrier.olean" "$srfi_models/$barrier.lean"
     for source in "${sources[@]}"; do
       lean --root="$models/${source%/*}" -o "$artifacts/${source##*/}.olean" "$models/$source.lean"
     done
@@ -739,7 +783,26 @@ verify-gambit-actor-handoff gambit_smp_dir:
     lean --root="$engine" -o "$artifacts/PhaseShardAdmission.olean" "$engine/PhaseShardAdmission.lean"
     lean --root="$engine" -o "$artifacts/ShardTicketPublication.olean" "$engine/ShardTicketPublication.lean"
     lean --root="$engine" -o "$artifacts/PoolIssuerRestart.olean" "$engine/PoolIssuerRestart.lean"
-    lean "$engine/MetalReceiptCustody.lean"
+    lean --root="$engine" -o "$artifacts/MetalReceiptCustody.olean" "$engine/MetalReceiptCustody.lean"
+    lean --root="$engine" -o "$artifacts/PoolRetirementProgress.olean" "$engine/PoolRetirementProgress.lean"
+    lean --root="$engine" -o "$artifacts/OrderedPoolRetirement.olean" "$engine/OrderedPoolRetirement.lean"
+    lean --root="$engine" -o "$artifacts/TwoQueueReceiptMerge.olean" "$engine/TwoQueueReceiptMerge.lean"
+    lean --root="$engine" -o "$artifacts/PoolAdmissionWake.olean" "$engine/PoolAdmissionWake.lean"
+    lean "$engine/PoolRetirementBatch.lean"
+    lean --root="$engine" -o "$artifacts/SharedPrefixLifetime.olean" "$engine/SharedPrefixLifetime.lean"
+    lean --root="$engine" -o "$artifacts/SegmentedDevicePageTable.olean" "$engine/SegmentedDevicePageTable.lean"
+    lean --root="$engine" -o "$artifacts/PackedRowPublication.olean" "$engine/PackedRowPublication.lean"
+    lean --root="$engine" -o "$artifacts/CowDispatchJoin.olean" "$engine/CowDispatchJoin.lean"
+    lean --root="$engine" -o "$artifacts/DescendantCowJoin.olean" "$engine/DescendantCowJoin.lean"
+    lean --root="$engine" -o "$artifacts/SealedCowOutbox.olean" "$engine/SealedCowOutbox.lean"
+    lean --root="$engine" -o "$artifacts/CowSealDiscovery.olean" "$engine/CowSealDiscovery.lean"
+    lean --root="$engine" -o "$artifacts/CowJoinPark.olean" "$engine/CowJoinPark.lean"
+    lean --root="$engine" -o "$artifacts/CowWakeHelp.olean" "$engine/CowWakeHelp.lean"
+    lean --root="$engine" -o "$artifacts/CowTimerInbox.olean" "$engine/CowTimerInbox.lean"
+    lean --root="$engine" -o "$artifacts/CowTimerCasInbox.olean" "$engine/CowTimerCasInbox.lean"
+    lean --root="$engine" -o "$artifacts/CowTimerWatch.olean" "$engine/CowTimerWatch.lean"
+    lean --root="$engine" -o "$artifacts/CowWatchAdmission.olean" "$engine/CowWatchAdmission.lean"
+    lean "$engine/CowWatchCancellation.lean"
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

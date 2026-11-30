@@ -29,6 +29,33 @@ module speculative_tree_budget {
   }
   pure val first = need(left,4)
   pure val balanced = cover(3)
+  pure def cutRows(near:int,far:int): Set[Path] = need(left,near).union(need(right,far))
+  // The observed grammar transition opens the tool wait on the near route.
+  // A single-realization ticket can contain extra rows after this boundary.
+  pure def throughTool(ticket:Set[Path],truth:Path,near:int): Path =
+    range(0,4).foldl([], (out,_)=>{
+      val atTool=out.length()>=near and out.length()>=2 and out.slice(0,2)==[1,0]
+      if (atTool or not(ticket.contains(out))) out else out.append(predicted(out,truth))
+    })
+  run treeConsumerCutTest = {
+    val tickets=cover(4).powerset()
+    val middle=cutRows(3,4)
+    val chain=need(right,4)
+    assert(and {
+      tuples(0.to(4),0.to(4)).forall(pair=>{
+        val (a,b)=pair
+        val rows=cutRows(a,b)
+        tickets.forall(t=>(retire(t,left).length()>=a and retire(t,right).length()>=b)==rows.subseteq(t)) and
+          tickets.forall(t=>not(rows.subseteq(t)) or t.size()>=rows.size())
+      }),
+      cutRows(2,4)==chain and chain.size()==4 and middle.size()==5 and cutRows(4,4).size()==6,
+      throughTool(first,right,3).length()==2 and throughTool(chain,left,3).length()==2 and
+        throughTool(balanced,right,3).length()==3,
+      throughTool(middle,left,3)==[1,0,0] and throughTool(middle,right,3)==right and
+        throughTool(cover(4),left,2)==[1,0] and throughTool(middle,[5,0,0,7],3)==[5],
+      not(tickets.exists(t=>t.size()<=4 and middle.subseteq(t))),
+    })
+  }
   run treeSourceOrderTest = assert(and {
     hits(history)==[[1,0,0],[1,2,3]], byLead(hits(history))==[[1,0,0]],
     first.size()==4,balanced.size()==4,

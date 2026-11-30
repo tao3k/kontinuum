@@ -6,6 +6,14 @@ package SharedAttentionRules {
     private import ExecutionLineage::*;
     enum def LateGreedy { enum ordinary; enum returnedId; enum residual; }
     item def CompletedMask { attribute ids : Integer[0..*] ordered; }
+    calc def ShareSampleMass {
+        doc /* Facts on the pure mass producer at the current cut. A qualified constant shift is in integer level space after decoding. Every consumer keeps its own state update, wait, word stream, review and output. */
+        in sameBindingAndPolicy : Boolean; in masksCompleteAndEqual : Boolean;
+        in sameEligibleScoreReads : Boolean; in qualifiedCommonLevelOffset : Boolean;
+        in purePrivateHead : Boolean; return : Boolean;
+        sameBindingAndPolicy and masksCompleteAndEqual and purePrivateHead and
+            (sameEligibleScoreReads or qualifiedCommonLevelOffset)
+    }
     calc def SameGuardClasses {
         in item a : ClauseReads::TerminalGuardPlan; in item b : ClauseReads::TerminalGuardPlan;
         return : Boolean;
@@ -99,14 +107,43 @@ package SharedAttentionRules {
             (not promisesTwo or (allLegalIdsCovered and allResultsFitCut))
     }
 
+    calc def PermuteCandidateIds {
+        doc /* The new physical order covers all eligible original IDs exactly once. The registered sparse head preserves each ID's rank across lane assignments and breaks ties by original ID. Ordered logits, prefix sums and order-sensitive samplers require their own law. */
+        in completeBijection : Boolean; in perIdRank : Boolean; in smallestIdOnTie : Boolean;
+        in onlyGreedyIdObserved : Boolean; in originalLoadAndRow : Boolean; return : Boolean;
+        completeBijection and perIdRank and smallestIdOnTie and onlyGreedyIdObserved and originalLoadAndRow
+    }
+    calc def ShareForecastMask {
+        in item a : ClauseReads::ForecastMaskSupport; in item b : ClauseReads::ForecastMaskSupport;
+        return : Boolean;
+        a.complete and b.complete and a.postingsView >= 0 and a.postingsView == b.postingsView and
+            a.acceptedClasses->ControlFunctions::forAll { in k : Integer; b.acceptedClasses->includes(k) } and
+            b.acceptedClasses->ControlFunctions::forAll { in k : Integer; a.acceptedClasses->includes(k) }
+    }
+    calc def CoversForecastMasks {
+        doc /* The plan's job indices are one-based. Freeze one support per physical row, each reachable through its own binding. A producer can cover multiple rows only for their certified, identical mask support in this version. */
+        in requiredSupport : Integer[0..*] ordered nonunique; in producer : Integer[0..*] ordered nonunique;
+        in jobSupport : Integer[0..*] ordered nonunique; return : Boolean;
+        attribute n : Integer = requiredSupport->SequenceFunctions::size();
+        attribute m : Integer = jobSupport->SequenceFunctions::size();
+        n > 0 and m > 0 and n == producer->SequenceFunctions::size() and
+            (1..n)->ControlFunctions::forAll { in i : Integer;
+                if producer#(i) < 1 or producer#(i) > m ? false else requiredSupport#(i) == jobSupport#(producer#(i)) } and
+            (1..m)->ControlFunctions::forAll { in j : Integer; producer->includes(j) }
+    }
+    calc def RowsThroughConsumerCuts {
+        doc /* One target row per distinct proper prefix up to each consumer's next cut. A shared root licenses the empty prefix. The clause supplies frozen branch-specific bounds and separately qualifies every previewed operation. */
+        in leftCut : Integer; in rightCut : Integer; in leftLength : Integer; in rightLength : Integer; in commonIds : Integer;
+        return : Integer;
+        attribute shorter : Integer = if leftCut < rightCut ? leftCut else rightCut;
+        attribute shared : Integer = if shorter < commonIds+1 ? shorter else commonIds+1;
+        if leftCut < 0 or rightCut < 0 or commonIds < 0 or commonIds > leftLength or commonIds > rightLength or
+            leftCut > leftLength+1 or rightCut > rightLength+1 ? -1 else leftCut+rightCut-shared
+    }
     calc def TwoForecastRows {
-        doc /* One row at each distinct proper prefix needed for the requested number of greedy outputs. Both forecasts must supply the first outputs-1 IDs. commonIds is their longest common prefix, measured from the same immutable pending-input root. */
         in outputs : Integer; in leftLength : Integer; in rightLength : Integer; in commonIds : Integer;
         return : Integer;
-        if outputs < 0 or commonIds < 0 or commonIds > leftLength or commonIds > rightLength or
-            outputs > leftLength+1 or outputs > rightLength+1 ? -1
-        else if outputs == 0 ? 0
-        else if commonIds >= outputs-1 ? outputs else 2*outputs-1-commonIds
+        RowsThroughConsumerCuts(outputs,outputs,leftLength,rightLength,commonIds)
     }
     calc def MayVerifyPrefixTree {
         doc /* Ascent derives eligibility on the frozen plan. The backend attests ancestor-only per-layer state and position-specific numerical/selector equivalence. The actor reserves the original ticket, state views, output and peer service before issue. */

@@ -28,6 +28,11 @@ package ProgramBranchOwner {
         return : Boolean;
         if totalMass <= 0 or totalMass > wordRange ? false else wordRange % totalMass == 0
     }
+    calc def PreviewCoversSupportedTotals {
+        doc /* A replayable preview begins at this wait's live cursor. For every supported mass in 1..R, some preview word is accepted exactly when the minimum word lies below floor(R/2)+1. The provider consumes the first admissible word in stream order. */
+        in wordRange : Integer; in previewMinimum : Integer; in wordCount : Integer; return : Boolean;
+        wordCount > 0 and wordRange > 0 and previewMinimum >= 0 and 2*previewMinimum <= wordRange
+    }
     calc def OwnsSampleDelta {
         doc /* Each word examined advances only the draw job's scratch cursor. The candidate carries the whole consumed range into token review. Stream identity includes the replayable generator binding. */
         in samePolicyAndImage : Boolean; in originalStream : Integer; in liveStream : Integer;

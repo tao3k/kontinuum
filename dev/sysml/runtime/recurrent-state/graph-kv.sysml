@@ -40,6 +40,33 @@ package GraphKv {
         return : Boolean;
         a.issuerIncarnation == b.issuerIncarnation and a.submissionId == b.submissionId
     }
+    item def IssuedPageLease {
+        item issuer : ThreadActorWake::PoolIssuer; attribute serial : Integer;
+        doc /* Exact original record supplies work, row and page generations.
+           binding denotes this immutable record in the scoped receipt namespace. */
+        attribute ticketBinding : Integer;
+    }
+    calc def RetireAfterRestart {
+        doc /* 0 refuses or awaits evidence, 1 proposes a return of the stored
+           pages, 2 acknowledges a settled original without releasing again.
+           A proposal needs a current owner turn and successful root CAS. */
+        in currentPool : Integer; in verifiedTerminal : Boolean;
+        in item recorded : IssuedPageLease; in item notice : IssuedPageLease;
+        in live : Boolean; in settled : Boolean; return : Integer;
+        if not verifiedTerminal or recorded.issuer.pool != currentPool or
+            not ThreadActorWake::SamePoolIssuer(recorded.issuer,notice.issuer) or
+            recorded.serial != notice.serial or recorded.ticketBinding != notice.ticketBinding or live == settled ? 0
+        else if live ? 1 else 2
+    }
+
+    calc def CanForgetOriginalReceipt {
+        doc /* Native collector reads the published pool directory. The settled lease retains the
+           original ticket and page generations after native record credit is returned. */
+        in currentPool : Integer; in ready : Boolean; in item ledger : IssuedPageLease;
+        in item receipt : IssuedPageLease; in rootLive : Boolean; in rootDone : Boolean; return : Boolean;
+        RetireAfterRestart(currentPool,ready,ledger,receipt,rootLive,rootDone) == 2
+    }
+
     item def CustodyView {
         doc /* Immutable observation of serialized physical state at the resource owner. All roots and page references in one view are canonical and generation qualified. */
         attribute observationVersion : Integer;
@@ -93,6 +120,23 @@ package GraphKv {
         in replayNow : Integer; in firstOrder : Integer; in oppositeOrder : Integer;
         return : Boolean;
         firstOrder < replayNow and oppositeOrder < replayNow
+    }
+    calc def CanResumeC4Prefix {
+        doc /* The state owner attests the resident backing at this cut, its live scope,
+           numeric/position binding and access rights. Compare full-prompt tokenizer
+           outputs. Positive cuts leave one requested input pending for this ABI. */
+        in resident : Integer[0..*] ordered nonunique; in requested : Integer[0..*] ordered nonunique;
+        in cut : Integer; in liveBoundStateAtCut : Boolean; return : Boolean;
+        if not liveBoundStateAtCut or cut <= 0 or cut >= requested->size() or cut > resident->size()
+        ? false else (1..cut)->forAll { in i : Integer; resident#(i) == requested#(i) }
+    }
+    calc def SlotEditPageKind {
+        doc /* Dense KV, zero-based page, pinned fork, positive remaining suffix.
+           0 shares a complete old page, 1 detaches a partly valid shared page
+           on first write, 2 allocates a fresh page. -1 is outside the request. */
+        in page : Integer; in width : Integer; in cut : Integer; in total : Integer; return : Integer;
+        if page < 0 or width <= 0 or cut < 0 or cut >= total or page*width >= total ? -1
+        else if (page+1)*width <= cut ? 0 else if page*width < cut ? 1 else 2
     }
     item def ArchiveCut {
         doc /* Read-only evidence across the engine. The application publishes an immutable manifest for a causally closed cut after its graph chunks are complete. Event watermarks are log positions, independent of device completion order. */

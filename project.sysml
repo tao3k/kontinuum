@@ -62,6 +62,8 @@ package 'Kontinuum' {
             part 'treeCancelRadixProof' : 'FormalArtifact';
             part graphHandoffModel : 'FormalArtifact';
             part graphCancelCustodyProof : 'FormalArtifact';
+            part clauseSuffixRejoinProof : 'FormalArtifact';
+            part entropyBranchGovernorProof : 'FormalArtifact';
         }
     }
 

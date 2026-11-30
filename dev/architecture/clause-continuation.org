@@ -553,6 +553,99 @@ quint repl --quiet --backend=typescript --require graph_clause_handoff.qnt::grap
 quint repl --quiet --backend=typescript --require branch_slot_reuse.qnt::branch_slot_reuse coverage </dev/null
 #+end_src
 
+* Rejoining an old suffix inside a repaired clause
+
+After Q changes, B starts at its original qualified checkpoint. Number the
+occurrences it actually reaches in the new execution, including loop iteration
+and branch identity. At each, look up old continuations with the same residual
+program, ports, control extent, logical position, and qualified model, numeric
+and effect contract. A change of fact revision is expected. The owner needs a
+current grant for the new head and generation. A token offset alone cannot
+align two different control paths.
+
+The first certifiable join is the earliest reached occurrence with an aligned
+old entry, complete matching evidence, a usable retained result and an
+admissible owner transition. If there is no such occurrence, B finishes cold.
+An unvisited cut cannot be selected. No oracle for future Q changes is used.
+Equality can occur earlier than this checker can establish it, for example
+when a proven parity observation suffices but a published entry records the
+entire integer. There is no universal token number for the join.
+
+** POO evidence and ASCENT decision
+
+| Owner | Required information for this contract |
+|-------+----------------------------------------|
+| POO, per retained residual program | Stable occurrence/contract key, certified old revision and a complete footprint of typed query keys and their observed answers, including control guards and empty relation results. Store or losslessly recover the reusable suffix delta and its effect horizon. Immutable roots and shared descriptors can supply these values. |
+| State and effect owners | The qualified observations include used KV/SSM state at the correct pending-token cursor, parser and verifier state, RNG stream/cursor, scoped tool identity/arguments/result and validity, and published output obligations wherever the suffix can see them. Concrete handles additionally need availability or a current reconstruction and lease. A common physical address cannot certify state version. |
+| Branch owner | Current head, generation, outstanding dependencies, committed cursor and single-use adoption right. Keep the repaired prefix and apply the old delta once. Honor already issued effects by receipt. Stop at an unresolved device write, new external effect or future external input unless separately proven safe. |
+
+The ASCENT relation contract below is a specification. Bind every relation to
+the same scope, residual program, occurrence and target revision. The finite
+Quint instance expresses the missing and different rows by set operations.
+
+#+begin_example
+Missing(c,k)   ← Requires(c,k,oldAnswer), not KnownAtHead(c,k).
+Different(c,k) ← Requires(c,k,oldAnswer), AnswerAtHead(c,k,newAnswer), oldAnswer ≠ newAnswer.
+Eligible(c)    ← Reached(c), Aligned(c), TrustedComplete(c), CoverageClosed(c),
+                  not ExistsMissing(c), not ExistsDifferent(c), OwnerReady(c).
+Earlier(c)     ← Reached(c), Eligible(d), ordinal(d) < ordinal(c).
+First(c)       ← Eligible(c), not Earlier(c).
+#+end_example
+
+KnownAtHead is derived from an authoritative, single-valued query answer.
+An empty membership result is a known answer. Anti-joins run only after the
+evidence producer closes the relevant input relations. Incomplete history
+requires a fresh lookup or more replay. The owner rechecks the head, cut,
+generation, pending resources and commit cursor when adopting the delta.
+An index from a changed key to old readers accelerates discovery. The index
+also has to cover membership changes and selectors that change which key is read.
+
+The Lean suffix reads a key and chooses its next query as a function of the
+answer. Induction shows that matching the complete old path reproduces its
+delta, even for data-dependent reads. Equality is tested on the suffix's
+observations. For opaque suffixes allowed to read any declared key, a
+single-key suffix distinguishes any omitted live value. For one specialized
+suffix, the exact information lower bound is finer: two states may share an
+encoding precisely to the extent that their observable behavior agrees for
+all admitted future inputs. This permits proven projections and does not
+require a physical copy per boundary. A recorded trace certifies its finite
+horizon. Extending through unknown draws or events requires quantifying over
+their common future or ending the reusable segment before the event.
+[[file:../proofs/lean/ClauseSuffixRejoin.lean][Lean laws and distinguishing clients]] · [[file:../sysml/clause/suffix-rejoin.sysml][SysML adoption contract]]
+
+** Maintenance, failed checks and break-even
+
+Cancel common prefix work on both paths. Up to and including the first hit
+at j, charge all lookup/coverage comparisons, including earlier misses.
+Reuse is strictly cheaper when the remaining cold work exceeds those probes,
+adoption and the allocated share of maintenance. With no hit the full cold
+cost is incurred plus all probes and maintenance. In common cost units let
+M be the once-per-retained-generation cost and g be the per-use net saving
+after probes and adoption. For g > 0 the first strict gain is
+floor(M/g)+1 uses. For mixed workloads sum actual gains and losses. The
+earliest safe cut need not minimize cost when adoption prices vary.
+
+In the anonymous fixture cold costs 3+8+32 = 43 units. The old footprint
+uses 16 (cut,key) edges across 3 descriptors. One insert and one retirement
+per edge/descriptor gives M = 38. At each probe count one descriptor lookup
+and one comparison per row. Adoption costs 2. These are model prices. A
+production ledger must also price actual bytes read or copied, time retaining
+pages, reverse-index updates, invalidation, ticket drain, and commit checks.
+
+| New trace from B's checkpoint | Earliest join | Per-use work including probes | Strict win with M = 38 |
+|-------------------------------+---------------+-------------------------------+-----------------------|
+| Q 0→2, same normalized state after the first operation | B1 | 18 | 2 uses |
+| Same Q edit and a KV discrepancy erased by the second operation | B2 | 32 | 4 uses |
+| Persistent KV mismatch, or a different observable tool receipt | None | 62 | No gain on this workload |
+
+Quint compares adoption against independent cold evaluation. For equal visible
+prefixes, a changed KV can change the next token. A changed receipt can leave
+even the final tokens identical while changing the authorization consumed.
+Dropping just the distinguishing read admits an incorrect cached result in
+both cases. The owner checks also cover double adoption, changed head or
+generation, cancellation, late resource readiness and a moved commit cursor.
+[[file:../proofs/quint/transactional-plan-rollback/clause_suffix_rejoin.qnt][Quint fixtures and cost enumeration]] · [[file:../paper/objects.ss][Dev.paper study]]
+
 * First consumer and later acceptance
 
 A document edit can reuse unchanged text as a draft even when an edit to the
