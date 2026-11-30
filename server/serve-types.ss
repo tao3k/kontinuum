@@ -110,6 +110,7 @@
    (bitset           :? :foreign)
    (step-bitset      :? :foreign)
    (dfa              :? :foreign)
+   (dfa-owned?       :- :boolean)
    (dfa-state        :- :fixnum)
    (ckpt-dfa-state   :- :fixnum)
    (repair-rules     :- :list)
@@ -157,6 +158,8 @@
    (gpu-cmds-base    :- :integer)
    ;; Clause-boundary SRFI-226 + COW checkpoint fields (for verified plan repair):
    (ckpt-seq         :? :foreign)
+   (ckpt-saved?      :- :boolean)
+   (ckpt-cut-policy  :- :symbol)
    (ckpt-step        :- :fixnum)
    (ckpt-pos         :- :fixnum)
    (ckpt-last-tok    :- :fixnum)
@@ -329,6 +332,10 @@
     (when r.step-bitset
       (c-kont-bitset-destroy r.step-bitset)
       (set! r.step-bitset #f))
+    (when (and r.dfa r.dfa-owned?)
+      (c-kont-dfa-destroy r.dfa))
+    (set! r.dfa #f)
+    (set! r.dfa-owned? #f)
     (when r.bitset
       (c-kont-bitset-destroy r.bitset)
       (set! r.bitset #f))

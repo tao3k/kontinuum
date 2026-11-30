@@ -17,11 +17,14 @@
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
 
 (export parse-dfa-and-tools-for-request
+        destroy-owned-dfa!
+        canonical-contract-digest
         dfa-cache-metrics
         apply-dfa-to-step-bitset!
         advance-req-dfa!
         req-dfa-meta-alist
         attach-dfa-meta!
+        attach-dfa-meta-from-bypass!
         serve-sse-req!
         serve-sync-req!)
 
@@ -37,6 +40,9 @@
         ("dfa_cache_hits" (atomic-fxbox-ref %dfa-cache-hits-cnt (memory-order acquire)))
         ("dfa_masked_steps" (atomic-fxbox-ref %dfa-masked-steps-cnt (memory-order acquire)))))
 
+;;; Returns `(values c-dfa owned?)`. When `%dfa-cache` is full (`>= 64` entries),
+;;; `owned?` is `#t` so the request deterministically frees the native `kont_dfa_t`
+;;; in `reclaim-req-resources!` / `destroy-owned-dfa!` with zero heap leaks.
 (def (%get-or-compile-dfa! (spec : response-format-spec))
   (let ((key (response-format-spec-key spec)))
     (mutex-lock! %dfa-cache-mu)
@@ -45,7 +51,7 @@
         (begin
           (mutex-unlock! %dfa-cache-mu)
           (atomic-fxbox-fetch-add! %dfa-cache-hits-cnt 1 (memory-order relaxed))
-          hit)
+          (values hit #f))
         (begin
           (mutex-unlock! %dfa-cache-mu)
           (let ((compiled (compile-response-format->c-dfa spec)))
@@ -56,16 +62,47 @@
                 (begin
                   (mutex-unlock! %dfa-cache-mu)
                   (c-kont-dfa-destroy compiled)
-                  again)
-                (begin
-                  (when (fx< (hash-length %dfa-cache) %dfa-cache-max)
+                  (values again #f))
+                (let ((cached? (fx< (hash-length %dfa-cache) %dfa-cache-max)))
+                  (when cached?
                     (hash-put! %dfa-cache key compiled))
                   (mutex-unlock! %dfa-cache-mu)
-                  compiled)))))))))
+                  (values compiled (not cached?)))))))))))
+
+(def (destroy-owned-dfa! cdfa (owned? : :boolean))
+  => :void
+  (when (and cdfa owned?)
+    (c-kont-dfa-destroy cdfa)))
+
+;;; Axis-5 canonical structured contract digest (`response_format` + OpenAI `tools`).
+;;; Returns `""` when unconstrained; otherwise uniquely identifies the structured
+;;; grammar & tool contract so distinct schemas/tools can NEVER cross-bypass in
+;;; the causal evidence store.
+(def (canonical-contract-digest tool-spec rf-spec)
+  => :string
+  (if (and (not tool-spec) (not rf-spec))
+    ""
+    (let ((out (open-output-string)))
+      (when rf-spec
+        (display "rf:" out)
+        (display (response-format-spec-key rf-spec) out))
+      (when tool-spec
+        (using (ts tool-spec :- tool-call-spec)
+          (when rf-spec (display "|" out))
+          (display "tools:" out)
+          (display (symbol->string ts.mode) out)
+          (display ":" out)
+          (display (if ts.parallel? "par" "seq") out)
+          (when ts.forced-name
+            (display ":" out)
+            (display ts.forced-name out))
+          (display ":" out)
+          (display ts.tools-prompt-text out)))
+      (get-output-string out))))
 
 ;;; Parse OpenAI `tools`/`tool_choice`/`parallel_tool_calls` and `response_format`
 ;;; (plus automatic `json_lines` Byte-DFA when `plan_contract.strict_json_lines` is set).
-;;; Returns `(values err-tag err-msg tool-spec rf-spec c-dfa)`.
+;;; Returns `(values err-tag err-msg tool-spec rf-spec c-dfa dfa-owned?)`.
 (def (parse-dfa-and-tools-for-request obj (is-chat? : :boolean) (contract :? plan-contract))
   (let ((tools-res
          (if is-chat?
@@ -74,7 +111,7 @@
              (lambda () (cons 'ok (parse-openai-tools-spec obj))))
            (cons 'ok #f))))
     (if (eq? (car tools-res) 'err)
-      (values "invalid_tools_spec" (cdr tools-res) #f #f #f)
+      (values "invalid_tools_spec" (cdr tools-res) #f #f #f #f)
       (let* ((tool-spec (cdr tools-res))
              (rf-res
               (with-catch
@@ -87,12 +124,15 @@
                          (tc-rf (and tool-spec (tool-call-spec-dfa-rf-spec tool-spec)))
                          (jl-rf (and contract (plan-contract-strict-json-lines? contract)
                                      (make-json-lines-rf-spec)))
-                         (rf (or rf0 tc-rf jl-rf))
-                         (cdfa (and rf (%get-or-compile-dfa! rf))))
-                    (cons 'ok (cons rf cdfa)))))))
+                         (rf (or rf0 tc-rf jl-rf)))
+                    (if rf
+                      (let-values (((cdfa owned?) (%get-or-compile-dfa! rf)))
+                        (cons 'ok (vector rf cdfa owned?)))
+                      (cons 'ok (vector #f #f #f))))))))
         (if (eq? (car rf-res) 'err)
-          (values "invalid_response_format" (cdr rf-res) #f #f #f)
-          (values #f #f tool-spec (cadr rf-res) (cddr rf-res)))))))
+          (values "invalid_response_format" (cdr rf-res) #f #f #f #f)
+          (let ((v (cdr rf-res)))
+            (values #f #f tool-spec (vector-ref v 0) (vector-ref v 1) (vector-ref v 2))))))))
 
 (def (apply-dfa-to-step-bitset! (st : server-state) (req : gen-req) base-bs)
   (using ((s st :- server-state)
@@ -134,6 +174,15 @@
                  (hash ("type" (symbol->string (response-format-spec-kind rf-spec)))
                        ("dfa_states" (if st-p (cdr st-p) 0))
                        ("dfa_accepted" (if (and ac-p (cdr ac-p)) #t #f))))))
+  kont-meta)
+
+(def (attach-dfa-meta-from-bypass! kont-meta rf-spec cdfa)
+  (when rf-spec
+    (hash-put! kont-meta "structured_output"
+               (hash ("type" (symbol->string (response-format-spec-kind rf-spec)))
+                     ("dfa_states" (if cdfa (c-kont-dfa-num-states cdfa) 0))
+                     ("dfa_accepted" #t)
+                     ("from_causal_bypass" #t))))
   kont-meta)
 
 (def (serve-sse-req! (st : server-state)

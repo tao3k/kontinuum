@@ -97,4 +97,42 @@
                         "p" 16 bad-decode)))
           (check (hash-get r-rej "auto_sealed") => #f)
           (check (hash-get r-rej "seal_blocked_reason") => "decode-unverified-or-rejected")
-          (check (evidence-store-count es2) => 0))))))
+          (check (evidence-store-count es2) => 0))))
+
+    (test-case "Axis-5 contract_digest isolates distinct response_format/tools contracts on same query_digest"
+      (let* ((fs (make-live-fact-store))
+             (es (make-live-evidence-store))
+             (p200 (hash ("weights_id" 100) ("prefix_layer" 200) ("numeric_mode" 1) ("kv_layout" 1)))
+             (decode-calls 0)
+             (cc-a (hash ("query_digest" 5555) ("contract_digest" "rf:schema-A") ("producer_digest" p200)
+                         ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 5)))
+                         ("dep_keys" '("F1")) ("policy_authorized" #t) ("taint_clean" #t)))
+             (cc-b (hash ("query_digest" 5555) ("contract_digest" "rf:schema-B") ("producer_digest" p200)
+                         ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 5)))
+                         ("dep_keys" '("F1")) ("policy_authorized" #t) ("taint_clean" #t))))
+        ;; 1. Cold Schema A -> seals under (5555 . "rf:schema-A")
+        (let ((ra1 (evidence-store-execute-or-bypass! es fs cc-a "p" 16
+                     (lambda (_p _m) (set! decode-calls (+ decode-calls 1)) (values "{\"a\":1}" 5 #t)))))
+          (check (hash-get ra1 "selected_tier") => "tier-full-cold")
+          (check (hash-get ra1 "auto_sealed") => #t)
+          (check decode-calls => 1))
+        ;; 2. Repeat Schema A -> Tier-0 Bypass
+        (let ((ra2 (evidence-store-execute-or-bypass! es fs cc-a "p" 16
+                     (lambda (_p _m) (set! decode-calls (+ decode-calls 1)) (values "unexpected" 1 #t)))))
+          (check (hash-get ra2 "selected_tier") => "tier-bypass")
+          (check (hash-get ra2 "text") => "{\"a\":1}")
+          (check decode-calls => 1))
+        ;; 3. Same query_digest (5555) with Schema B MUST NOT bypass with Schema A!
+        (let ((rb1 (evidence-store-execute-or-bypass! es fs cc-b "p" 16
+                     (lambda (_p _m) (set! decode-calls (+ decode-calls 1)) (values "{\"b\":true}" 6 #t)))))
+          (check (hash-get rb1 "selected_tier") => "tier-full-cold")
+          (check (hash-get rb1 "gpu_executed") => #t)
+          (check (hash-get rb1 "text") => "{\"b\":true}")
+          (check decode-calls => 2))
+        ;; 4. Both contracts coexist simultaneously in evidence-store (count == 2) and each bypasses cleanly
+        (check (evidence-store-count es) => 2)
+        (let ((rb2 (evidence-store-execute-or-bypass! es fs cc-b "p" 16
+                     (lambda (_p _m) (set! decode-calls (+ decode-calls 1)) (values "unexpected" 1 #t)))))
+          (check (hash-get rb2 "selected_tier") => "tier-bypass")
+          (check (hash-get rb2 "text") => "{\"b\":true}")
+          (check decode-calls => 2))))))

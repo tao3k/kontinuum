@@ -78,21 +78,25 @@
     (make-producer-digest 1 0 1 16)))
 
 (defstruct evidence-entry
-  ((query-digest : :fixnum)
-   (producer     : producer-digest)
-   (sealed-vt    : :fixnum)
-   (sealed-kt    : :fixnum)
-   (dep-keys     : :list)
-   (taint-clean? : :boolean)
-   (from-0ulp?   : :boolean)
-   (tokens-count : :fixnum)
-   (payload      : :t))
+  ((query-digest    : :fixnum)
+   (contract-digest : :string)
+   (producer        : producer-digest)
+   (sealed-vt       : :fixnum)
+   (sealed-kt       : :fixnum)
+   (dep-keys        : :list)
+   (taint-clean?    : :boolean)
+   (from-0ulp?      : :boolean)
+   (tokens-count    : :fixnum)
+   (payload         : :t))
   final: #t)
 
 (defstruct evidence-store
-  ((entries : :t)   ; hash-table: query-digest -> evidence-entry
+  ((entries : :t)   ; hash-table: (cons query-digest contract-digest) -> evidence-entry
    (mx      : :t))
   final: #t)
+
+(def (%evidence-key (qdig : :fixnum) (cdig : :string))
+  (cons qdig cdig))
 
 (def (make-live-evidence-store)
   => evidence-store
@@ -117,17 +121,19 @@
                            (from-0ulp? : :boolean)
                            (policy-auth? : :boolean)
                            (tokens-count : :fixnum)
-                           payload)
+                           payload
+                           (contract-digest : :string := ""))
   (using (s es :- evidence-store)
     (if (and from-0ulp? taint-clean? policy-auth?)
       (begin
         (mutex-lock! s.mx)
-        (hash-put! s.entries qdig
-                   (make-evidence-entry qdig prod sealed-vt sealed-kt dep-keys
+        (hash-put! s.entries (%evidence-key qdig contract-digest)
+                   (make-evidence-entry qdig contract-digest prod sealed-vt sealed-kt dep-keys
                                         taint-clean? from-0ulp? tokens-count payload))
         (mutex-unlock! s.mx)
         (hash ("sealed" #t)
               ("query_digest" qdig)
+              ("contract_digest" contract-digest)
               ("sealed_cut" (hash ("valid_time" sealed-vt) ("knowledge_time" sealed-kt)))))
       (hash ("sealed" #f)
             ("reason" "promotion-requires-0ulp-untainted-authorized")
@@ -162,6 +168,8 @@
   (using (es estore :- evidence-store)
     (let* ((t0        (%now-s))
            (qdig      (%as-fx (%hget cc-obj "query_digest") 0))
+           (cdig      (%as-str (%hget cc-obj "contract_digest") ""))
+           (ekey      (%evidence-key qdig cdig))
            (req-prod  (hash->producer-digest (%hget cc-obj "producer_digest")))
            (qcut      (%hget cc-obj "query_cut"))
            (qv        (if (hash-table? qcut) (%as-fx (%hget qcut "valid_time") 0) 0))
@@ -170,9 +178,10 @@
            (auth?     (%as-bool (%hget cc-obj "policy_authorized") #t))
            (taint-ok? (%as-bool (%hget cc-obj "taint_clean") #t)))
       (mutex-lock! es.mx)
-      (let ((entry (hash-get es.entries qdig)))
+      (let ((entry (hash-get es.entries ekey)))
         (mutex-unlock! es.mx)
-        (let* ((has-entry? (and entry (evidence-entry? entry)))
+        (let* ((has-entry? (and entry (evidence-entry? entry)
+                                (string=? (evidence-entry-contract-digest entry) cdig)))
                (dirty?     (if has-entry?
                              (using (e entry :- evidence-entry)
                                (fact-store-cone-dirty? facts e.dep-keys e.sealed-vt e.sealed-kt qv qk))
@@ -202,15 +211,18 @@
                    ("text" "")))
             ((eq? best 'tier-bypass)
              (using (e entry :- evidence-entry)
-               (hash ("selected_tier" "tier-bypass")
-                     ("admissible_tiers" (map symbol->string tiers))
-                     ("gpu_executed" #f)
-                     ("cone_dirty" #f)
-                     ("thinking_tokens" 0)
-                     ("tokens_saved" e.tokens-count)
-                     ("wall_ms" (* (- (%now-s) t0) 1000.0))
-                     ("text" (if (string? e.payload) e.payload ""))
-                     ("sealed_cut" (hash ("valid_time" e.sealed-vt) ("knowledge_time" e.sealed-kt))))))
+               (let ((out (hash ("selected_tier" "tier-bypass")
+                                ("admissible_tiers" (map symbol->string tiers))
+                                ("gpu_executed" #f)
+                                ("cone_dirty" #f)
+                                ("thinking_tokens" 0)
+                                ("tokens_saved" e.tokens-count)
+                                ("wall_ms" (* (- (%now-s) t0) 1000.0))
+                                ("text" (if (string? e.payload) e.payload ""))
+                                ("sealed_cut" (hash ("valid_time" e.sealed-vt) ("knowledge_time" e.sealed-kt))))))
+                 (when (fx> (string-length cdig) 0)
+                   (hash-put! out "contract_digest" cdig))
+                 out)))
             (else
              (call-with-values
                (lambda () (run-live-decode! prompt max-toks))
@@ -223,9 +235,9 @@
                         (can-seal? (and auth? taint-ok? elig? (fx> n-gen 0))))
                    (when can-seal?
                      (mutex-lock! es.mx)
-                     (hash-put! es.entries qdig
+                     (hash-put! es.entries ekey
                                 (make-evidence-entry
-                                  qdig req-prod qv qk deps #t #t n-gen gen-text))
+                                  qdig cdig req-prod qv qk deps #t #t n-gen gen-text))
                      (mutex-unlock! es.mx))
                    (let ((out (hash ("selected_tier" (symbol->string best))
                                     ("admissible_tiers" (map symbol->string tiers))
@@ -236,6 +248,8 @@
                                     ("wall_ms" (* (- (%now-s) t0) 1000.0))
                                     ("text" gen-text)
                                     ("auto_sealed" can-seal?))))
+                     (when (fx> (string-length cdig) 0)
+                       (hash-put! out "contract_digest" cdig))
                      (unless can-seal?
                        (hash-put! out "seal_blocked_reason" "decode-unverified-or-rejected"))
                      out)))))))))))

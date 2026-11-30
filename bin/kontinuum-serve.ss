@@ -23,7 +23,9 @@
         :kontinuum-serve/spec-batch
         :kontinuum-serve/prefill-coalescer
         :kontinuum-serve/dfa-tools
+        :kontinuum-serve/online-cut-policy
         :kontinuum-serve/metrics-routes
+        :tao3k/kontinuum/kernel/tile-schedule/online-solver
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/runtime/evidence/store
         :tao3k/kontinuum/runtime/evolution/engine)
@@ -51,6 +53,7 @@
     (let* ((ordered (reverse r.gen-ids))
            (n-gen (length ordered))
            (text (if r.stream? "" (decode-token-list s.tok ordered)))
+           (dfa-meta (req-dfa-meta-alist r))
            (t-rel0 (now-s)))
       (let ((receipt-obj
              (and r.contract
@@ -83,7 +86,8 @@
                         (sse-transactional . ,r.stream?)
                         (sse-discarded-tokens . ,r.sse-discarded)
                         (fact-invalidations . ,r.fact-inv-count)
-                        (external-writes-preserved . ,(fact-store-write-count s.facts))))))))
+                        (external-writes-preserved . ,(fact-store-write-count s.facts))
+                        (cut-policy . ,r.ckpt-cut-policy)))))))
         (unless r.contract
           (reclaim-req-resources! r))
         (publish-req-trajectory! r ordered reason)
@@ -104,7 +108,7 @@
                (peak-slabs (c-kont-arena-peak-live-blocks s.arena)))
           (smp-post-emit-done! s r
             (append
-              (req-dfa-meta-alist r)
+              dfa-meta
               `((req-id . ,r.id)
               (reason . ,reason)
               (text . ,text)
@@ -165,17 +169,25 @@
             (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))
         (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0)))))))
 
-(def (save-clause-checkpoint! (req : gen-req) (pos : :fixnum) (tok-id : :fixnum))
+(def (save-clause-checkpoint! (st : server-state) (req : gen-req)
+                              (pos : :fixnum) (tok-id : :fixnum)
+                              (active-count : :fixnum))
   => :void
   (using (r req :- gen-req)
-    (when r.ckpt-seq
-      (c-kont-seq-release-all r.ckpt-seq))
-    (set! r.ckpt-seq (and r.seq (c-kont-seq-fork r.seq)))
-    (set! r.ckpt-step r.decode-step)
-    (set! r.ckpt-pos pos)
-    (set! r.ckpt-last-tok tok-id)
-    (set! r.ckpt-gen-ids r.gen-ids)
-    (set! r.ckpt-dfa-state r.dfa-state)))
+    (let* ((plan (solve-clause-cut-policy! st req active-count))
+           (pol (online-exec-plan-cut-policy plan)))
+      (when r.ckpt-seq
+        (c-kont-seq-release-all r.ckpt-seq)
+        (set! r.ckpt-seq #f))
+      (when (eq? pol 'keep)
+        (set! r.ckpt-seq (and r.seq (c-kont-seq-fork r.seq))))
+      (set! r.ckpt-saved? #t)
+      (set! r.ckpt-cut-policy pol)
+      (set! r.ckpt-step r.decode-step)
+      (set! r.ckpt-pos pos)
+      (set! r.ckpt-last-tok tok-id)
+      (set! r.ckpt-gen-ids r.gen-ids)
+      (set! r.ckpt-dfa-state r.dfa-state))))
 
 (def (effective-step-bitset! (st : server-state) (req : gen-req))
   => (Maybe :foreign)
@@ -255,12 +267,18 @@
       (let ((t-rel0 (now-s)))
         (when r.seq (c-kont-seq-release-all r.seq))
         (set! r.release-ms (+ r.release-ms (* (- (now-s) t-rel0) 1000.0))))
-      ;; 3. Resume validated clause checkpoint via SRFI-226 handler + COW fork
+      ;; 3. Resume validated clause checkpoint via SRFI-226 handler:
+      ;;    'keep -> O(1) COW fork restore; 'replay -> exact 0-ULP KV prefix rebuild.
       (let* ((t-rst0 (now-s))
+             (had-ckpt-seq? (and r.ckpt-seq #t))
              (resumed
               (with-handler
                 (((%eff-serve-rollback k payload)
-                  (resume-multishot k (c-kont-seq-fork payload)))
+                  (if payload
+                    (resume-multishot k (c-kont-seq-fork payload))
+                    (begin
+                      (replay-checkpoint-prefix! s r)
+                      (resume-multishot k r.seq))))
                  (return: (v) v))
                 (perform %eff-serve-rollback r.ckpt-seq))))
         (set! r.restore-ms (+ r.restore-ms (* (- (now-s) t-rst0) 1000.0)))
@@ -271,7 +289,11 @@
         (set! r.dfa-state r.ckpt-dfa-state)
         (set! r.rb-ckpt-step r.ckpt-step)
         (set! r.rb-ckpt-gen-ids r.ckpt-gen-ids)
-        (set! r.prefill-pos (if (fx= r.ckpt-step 0) (fxmax 0 (fx- r.plen 1)) r.plen))
+        (set! r.prefill-pos
+              (cond
+               ((fx> r.ckpt-step 0) r.plen)
+               (had-ckpt-seq? (fxmax 0 (fx- r.plen 1)))
+               (else 0)))
         (set! r.repairs-used (fx+ r.repairs-used 1))
         (set! r.violations
               (cons `((rule . ,rule)
@@ -338,7 +360,7 @@
                   (let ((inv (req-consume-fact-invalidation! r)))
                     (when (and inv r.contract)
                       (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
-                      (if (and r.ckpt-seq
+                      (if (and r.ckpt-saved?
                                (fx< r.repairs-used (plan-contract-max-repairs r.contract)))
                         (trigger-plan-rollback! s r inv)
                         (begin
@@ -477,9 +499,10 @@
                           (when first-step?
                             (set! r.prefill-pos r.plen)
                             (maybe-pin-radix-ttl! s r)
-                            (when (and contract (not r.ckpt-seq))
-                              (save-clause-checkpoint! r (fx- r.plen 1)
-                                                       (vector-ref r.pvec (fx- r.plen 1)))))
+                            (when (and contract (not r.ckpt-saved?))
+                              (save-clause-checkpoint! s r (fx- r.plen 1)
+                                                       (vector-ref r.pvec (fx- r.plen 1))
+                                                       (length active))))
                           (when r.in-repair?
                             (set! r.recompute-toks (fx+ r.recompute-toks 1)))
                           (cond
@@ -563,7 +586,7 @@
                                     (fact-store-unbind-req! s.facts r.id)
                                     (bind-contract-watch-facts! s r)
                                     (save-clause-checkpoint!
-                                      r (fx+ r.plen r.decode-step -1) nt)
+                                      s r (fx+ r.plen r.decode-step -1) nt (length active))
                                     (when hit-len?
                                       (set! r.accepted? #t)
                                       (set! active (remove-eq r active))
@@ -601,13 +624,14 @@
                         (disable-sharing? : :boolean)
                         (tool-spec #f)
                         (rf-spec #f)
-                        (cdfa #f))
+                        (cdfa #f)
+                        (dfa-owned? #f))
   => :void
   (using (s st :- server-state)
     (let-values (((req plen)
                   (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
                                  tool-ttl-ms timeout-ms contract c4-receipt producer-key
-                                 spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa)))
+                                 spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa dfa-owned?)))
       (enqueue-request! s req)
       (if stream?
         (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec)
@@ -684,17 +708,20 @@
                        (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
                                  custom-rid
                                  (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
-                  (let-values (((dfa-err-tag dfa-err-msg tool-spec rf-spec cdfa)
+                  (let-values (((dfa-err-tag dfa-err-msg tool-spec rf-spec cdfa dfa-owned?)
                                 (parse-dfa-and-tools-for-request obj is-chat? contract)))
                     (if dfa-err-tag
                       (write-json-response! resp Bad-Request
                         (hash ("error" dfa-err-tag) ("message" dfa-err-msg)))
                       (let* ((tools-block (and tool-spec (tool-call-spec-tools-prompt-text tool-spec)))
+                             (contract-dig (canonical-contract-digest tool-spec rf-spec))
                              (base-prompt (cond ((list? msgs) (format-chat-prompt msgs tools-block))
                                                 ((string? raw-prompt) raw-prompt)
-                                                (else ""))))
+                                                (else "")))
+                             (dfa-handed-off? #f))
                         (with-catch
                           (lambda (e)
+                            (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
                             (write-json-response! resp Bad-Request
                               (hash ("error" "canonical_entrypoint_compile_error")
                                     ("detail" (call-with-output-string (lambda (p) (display-exception e p)))))))
@@ -718,16 +745,20 @@
                                          (live-pd-obj (json-get ep "producer_digest"))
                                          (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
                                               (hash-put! causal-ctx "producer_digest" live-pd-obj)))
+                                         ;; Axis-5 server-authoritative structured contract isolation
+                                         (_ (hash-put! causal-ctx "contract_digest" contract-dig))
                                          (pd-matches-live?
                                           (producer-digest-equal?
                                             (hash->producer-digest (json-get causal-ctx "producer_digest"))
                                             (hash->producer-digest live-pd-obj)))
                                          (run-governed-decode!
                                           (lambda ((p-str : :string) (m-toks : :fixnum))
+                                            (set! dfa-handed-off? #t)
                                             (let-values (((greq plen)
                                                           (build-gen-req s req-id p-str m-toks #f ban-substr eff-sid eff-ttl
                                                                          timeout-ms contract c4-receipt live-prod-key
-                                                                         spec-w spec-b ad-cut verify-logits? eff-disable-sharing? cdfa)))
+                                                                         spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
+                                                                         cdfa dfa-owned?)))
                                               (set! gpu-plen plen)
                                               (enqueue-request! s greq)
                                               (let wait-loop ()
@@ -740,9 +771,12 @@
                                                             (rcpt-p (assq 'receipt-obj info))
                                                             (rcpt (and rcpt-p (cdr rcpt-p)))
                                                             (contract-ok? (or (not rcpt) (eq? (cdr (assq 'accepted rcpt)) #t)))
+                                                            (dfa-ac-p (assq 'dfa-accepted? info))
+                                                            (dfa-ok? (or (not cdfa) (and dfa-ac-p (eq? (cdr dfa-ac-p) #t))))
                                                             (seal-ok? (and pd-matches-live?
                                                                            (not contaminated?)
                                                                            contract-ok?
+                                                                           dfa-ok?
                                                                            (or (eq? rsn 'stop) (eq? rsn 'length)))))
                                                        (set! gpu-info info)
                                                        (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)) seal-ok?)))
@@ -759,21 +793,31 @@
                                                        (gpu-info (cdr (assq 'reason gpu-info)))
                                                        (else 'stop)))
                                          (kont-meta (if gpu-info
-                                                      (build-kont-response-meta gpu-info gpu-plen c4-receipt 0.0)
-                                                      (hash ("batch_invariant_0ulp" #t) ("radix_ttl_hit" #f)
-                                                            ("radix_ttl_cached_tokens" 0) ("global_spine_hit" #f)
-                                                            ("producer_key" live-prod-key)))))
+                                                      (attach-dfa-meta!
+                                                        (build-kont-response-meta gpu-info gpu-plen c4-receipt 0.0)
+                                                        gpu-info rf-spec)
+                                                      (let ((bm (hash ("batch_invariant_0ulp" #t) ("radix_ttl_hit" #f)
+                                                                      ("radix_ttl_cached_tokens" 0) ("global_spine_hit" #f)
+                                                                      ("producer_key" live-prod-key))))
+                                                        (if (string=? tier "tier-bypass")
+                                                          (attach-dfa-meta-from-bypass! bm rf-spec cdfa)
+                                                          bm))))
+                                         (tcalls (and is-chat? tool-spec
+                                                      (extract-openai-tool-calls tool-spec req-id text))))
+                                    (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
                                     (hash-put! kont-meta "epoch_id" (json-get ep "epoch_id"))
                                     (hash-put! kont-meta "producer_digest" (json-get ep "producer_digest"))
                                     (hash-put! kont-meta "fact_updates_applied" (length applied-facts))
                                     (hash-put! kont-meta "causal_bypass" cb)
                                     (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
                                       (hash-put! kont-meta "c4_graph_kv" c4-receipt))
-                                    (write-completion-response! resp is-chat? req-id s.model-name reason text gpu-plen n-gen kont-meta))
-                                  (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
-                                                     ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                                     live-prod-key spec-w spec-b ad-cut verify-logits?
-                                                     eff-disable-sharing? tool-spec rf-spec cdfa))))))))))))))))
+                                    (write-completion-response! resp is-chat? req-id s.model-name reason text gpu-plen n-gen kont-meta tcalls))
+                                  (begin
+                                    (set! dfa-handed-off? #t)
+                                    (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
+                                                       ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
+                                                       live-prod-key spec-w spec-b ad-cut verify-logits?
+                                                       eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?)))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)
@@ -837,6 +881,7 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
            (_ (start-smp-post-worker! st))
            (_ (calibrate-hardware-wave-curve! st))
+           (_ (init-online-cut-solver! st))
            (httpd (new-http-server
                     (ServerConfig
                       mux: (make-http-router st)

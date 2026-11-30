@@ -18,7 +18,8 @@
         :kontinuum-serve/mode-selector
         :kontinuum-serve/spec-batch
         :kontinuum-serve/prefill-coalescer
-        :kontinuum-serve/dfa-tools)
+        :kontinuum-serve/dfa-tools
+        :kontinuum-serve/online-cut-policy)
 
 (export build-health-payload
         build-models-payload
@@ -58,6 +59,8 @@
           ("openai_tool_calling_dfa" #t)
           ("streaming_tool_calls_sse" #t)
           ("parallel_tool_calls_dfa" #t)
+          ("online_cut_solver" #t)
+          ("online_exec_plan" (online-solver-health-plan))
           ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
           ("c4_graph_kv" #t)
           ("plan_id" (c-kont-engine-active-plan-id s.engine))
@@ -109,6 +112,7 @@
             ("lineage_draft_pool" (lineage-pool-metrics))
             ("prefill_coalescer" (prefill-coalescer-metrics))
             ("dfa" (dfa-cache-metrics))
+            ("online_solver" (online-solver-metrics))
             ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
             ("gpu_active_ms_total" gpu-act)
             ("gpu_active_union_ms_total" gpu-uni)
