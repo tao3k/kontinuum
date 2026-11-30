@@ -112,3 +112,10 @@ bench-exp2 model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="a
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
       -o "{{ smp_exp2_bin }}" benchmarks/exp2-rollback-decomp-bench.ss
     KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" "{{ smp_exp2_bin }}" "-:p{{ workers }},max-heap=4G"
+
+# Canonical scenario-driven pure-Scheme live HTTP/SSE benchmark suite (ADR-0013 Stage 3B; zero Python).
+# Scenarios: all | single-req | spec-coexec | cpu-vs-metal | tiering-13k; models: 0.5b | 3b | both.
+[group('benchmark')]
+bench-suite scenario="all" model="0.5b" dtype="": build-serve
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
+      gxi {{ gerbil_runtime_opts }} benchmarks/kontinuum-suite.ss "{{ scenario }}" "{{ model }}" "{{ dtype }}"

@@ -116,6 +116,16 @@ int32_t       kont_verify_cow_dram_dedup_0ulp(uint32_t n_siblings, uint32_t shar
 uint64_t      kont_bench_cow_dram_dedup(uint32_t n_siblings, uint32_t shared_blocks,
                                         uint32_t priv_blocks, uint32_t block_bytes,
                                         uint32_t cycles, int32_t dedup_on);
+/* ADR-0013 Stage 3A (Quint Spec #23 & Lean Thms 75--77): Sliced Pipelined HBM<->DRAM Primitives */
+kont_offload_seq_t *kont_seq_offload_begin(kont_seq_t *seq);
+int32_t       kont_seq_offload_copy_slice(kont_offload_seq_t *off, const kont_seq_t *seq,
+                                          uint32_t start_blk, uint32_t count);
+int32_t       kont_seq_offload_commit(kont_offload_seq_t *off, kont_seq_t *seq);
+int32_t       kont_seq_copy_dram_slice(kont_seq_t *dst_seq, const kont_offload_seq_t *off,
+                                       uint32_t start_blk, uint32_t count);
+int32_t       kont_verify_sliced_kv_tiering_0ulp(uint32_t n_siblings, uint32_t shared_blocks,
+                                                 uint32_t priv_blocks, uint32_t block_bytes,
+                                                 uint32_t slice_blocks);
 
 /* =========================================================================
  * 3. Lock-Free C11 Atomic SPSC Host<->Device Command RingBuffer (32B slots)

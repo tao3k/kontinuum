@@ -42,6 +42,8 @@
         subvector-prefix
         make-hbm-pinned-session
         await-pinned-prefetch!
+        await-pinned-offload!
+        abort-pinned-offload!
         release-pinned-entry!
         pin-one-prefix-hash!
         pin-global-spine!
@@ -90,8 +92,8 @@
    ((string-contains? model-dir "1.5B") "Qwen/Qwen2.5-1.5B-Instruct")
    (else "Qwen/Qwen2.5-0.5B-Instruct")))
 
-;;; Fixed-slot Gerbil v0.19 typed session/spine entry pinned in Two-Tier HBM<->DRAM cache (ADR-0010).
-;;; `pf-state`: 0 = idle, 1 = SMP async copy in flight, 2 = reserved HBM ready, 3 = failed.
+;;; Fixed-slot Gerbil v0.19 typed session/spine entry pinned in Two-Tier HBM<->DRAM cache (ADR-0010 / ADR-0013 Stage 3A).
+;;; `pf-state` & `off-state`: 0 = idle, 1 = SMP slice in flight, 2 = ready to commit, 3 = failed, 4 = slice-paused.
 (defstruct pinned-session
   ((seq            :? :foreign)  ;; HBM kont_seq_t* when resident in HBM, #f when offloaded to DRAM
    (offload        :? :foreign)  ;; Host DRAM kont_offload_seq_t* when offloaded, #f when in HBM
@@ -102,9 +104,17 @@
    (last-access-ms :- :integer)
    (block-count    :- :fixnum)
    (spine-hash     :  :integer)  ;; Shared C4 spine lineage hash (> 0) for Q2 group-coherent spill
-   (pf-seq         :? :foreign)  ;; Disjoint reserved HBM kont_seq_t* during async prefetch (Phase N2)
+   (pf-seq         :? :foreign)  ;; Disjoint reserved HBM kont_seq_t* during sliced/async restore
    (pf-state       :  AtomicFxBox)
-   (pf-done        :? Completion))
+   (pf-done        :? Completion)
+   (pf-cursor      :- :fixnum)   ;; Next block index for sliced DRAM->HBM restore
+   (pf-total       :- :fixnum)   ;; Total blocks for sliced DRAM->HBM restore
+   (off-pending    :? :foreign)  ;; Staging kont_offload_seq_t* during sliced HBM->DRAM offload
+   (off-state      :  AtomicFxBox)
+   (off-done       :? Completion)
+   (off-cursor     :- :fixnum)   ;; Next block index for sliced HBM->DRAM offload
+   (off-total      :- :fixnum)   ;; Total blocks for sliced HBM->DRAM offload
+   (off-is-session? :- :boolean))
   final: #t)
 
 (def (make-hbm-pinned-session (seq : :foreign) (pvec : :vector) (phash : :integer)
@@ -113,7 +123,8 @@
                               (spine-hash : :integer := 0))
   => pinned-session
   (make-pinned-session seq #f pvec phash expire-ms producer-key now block-count
-                       spine-hash #f (make-atomic-fxbox 0) #f))
+                       spine-hash #f (make-atomic-fxbox 0) #f 0 0
+                       #f (make-atomic-fxbox 0) #f 0 0 #f))
 
 ;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
 (defstruct gen-req
@@ -475,7 +486,7 @@
         (lp (fx+ i 1))))
     out))
 
-;; Join barrier for any in-flight SMP async DRAM->HBM copy (Quint Spec #18 `invNoPrematureFreeWhileCopying`)
+;; Join barrier for any in-flight SMP async DRAM->HBM slice (Quint Specs #18 & #23)
 ;; via upstream `:std/sync/completion` (zero manual mutex/condvar wait loop).
 (def (await-pinned-prefetch! (entry : pinned-session))
   => :fixnum
@@ -488,7 +499,34 @@
             (completion-wait! comp))
           (atomic-fxbox-ref ps.pf-state (memory-order acquire)))))))
 
-;; Canonical zero-leak, zero-UAF destructor for a two-tier `pinned-session` (HBM, DRAM, or prefetching).
+;; Join barrier for any in-flight SMP sliced HBM->DRAM offload slice (Quint Spec #23).
+(def (await-pinned-offload! (entry : pinned-session))
+  => :fixnum
+  (using (ps entry :- pinned-session)
+    (let ((st (atomic-fxbox-ref ps.off-state (memory-order acquire))))
+      (if (not (fx= st 1))
+        st
+        (let ((comp ps.off-done))
+          (when comp
+            (completion-wait! comp))
+          (atomic-fxbox-ref ps.off-state (memory-order acquire)))))))
+
+;; Safe mid-slice offload abort / hit-rescue (Lean Theorem 76): waits for any active slice,
+;; frees staging DRAM slots cleanly, and leaves `ps.seq` 100% intact in HBM (0 leaks!).
+(def (abort-pinned-offload! (entry : pinned-session))
+  => :void
+  (using (ps entry :- pinned-session)
+    (await-pinned-offload! ps)
+    (set! ps.off-done #f)
+    (when ps.off-pending
+      (c-kont-offload-seq-destroy ps.off-pending)
+      (set! ps.off-pending #f))
+    (set! ps.off-cursor 0)
+    (set! ps.off-total 0)
+    (atomic-fxbox-set! ps.off-state 0 (memory-order release))
+    (void)))
+
+;; Canonical zero-leak, zero-UAF destructor for a two-tier `pinned-session` (HBM, DRAM, or slicing).
 (def (release-pinned-entry! (st : server-state) (entry : pinned-session) (is-session? : :boolean))
   => :void
   (using ((s st :- server-state)
@@ -498,7 +536,10 @@
     (when ps.pf-seq
       (c-kont-seq-release-all ps.pf-seq)
       (set! ps.pf-seq #f))
+    (set! ps.pf-cursor 0)
+    (set! ps.pf-total 0)
     (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
+    (abort-pinned-offload! ps)
     (when ps.seq
       (when is-session?
         (c-kont-radix-release s.radix ps.phash))

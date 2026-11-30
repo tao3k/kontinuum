@@ -368,3 +368,189 @@ uint64_t kont_bench_cow_dram_dedup(uint32_t n_siblings, uint32_t shared_blocks,
     kont_arena_destroy(arena);
     return checksum;
 }
+
+/* ADR-0013 Stage 3A (Quint Spec #23 & Lean Thms 75--76):
+ * Portable C11 0-ULP conformance oracle for Sliced Pipelined HBM<->DRAM Offload & Restore:
+ *   1. Non-divisor slice steps across K COW siblings (shared prefix + private tail).
+ *   2. Refuses premature commit (`cursor < num_blocks` -> returns 0).
+ *   3. Mid-slice offload abort & hit-rescue -> exact HBM & DRAM refcount conservation (0 leaks).
+ *   4. Mid-slice restore abort -> exact HBM & DRAM refcount conservation, 0 premature mirror links.
+ *   5. Full sliced COW-dedup offload + sliced COW-reconvergent restore -> memcmp == 0 vs oracle,
+ *      exact dedup/reconverge hits, HBM=0/DRAM=0 on drain, and idle OS pool trim == before_alloc. */
+int32_t kont_verify_sliced_kv_tiering_0ulp(uint32_t n_siblings, uint32_t shared_blocks,
+                                           uint32_t priv_blocks, uint32_t block_bytes,
+                                           uint32_t slice_blocks) {
+    if (n_siblings < 2u || n_siblings > 8u || shared_blocks == 0u ||
+        priv_blocks == 0u || block_bytes == 0u || slice_blocks == 0u) {
+        return 0;
+    }
+    uint32_t total_per_seq = shared_blocks + priv_blocks;
+    uint32_t cap = n_siblings * total_per_seq + 16u;
+    kont_arena_t *arena = kont_arena_create(cap, block_bytes);
+    if (!arena) return 0;
+    kont_arena_set_dram_pool_config(arena, 1, cap + KONT_DRAM_POOL_CHUNK_SLABS);
+    kont_arena_set_dram_cow_dedup(arena, 1);
+
+    uint8_t *ref_shared = (uint8_t *)malloc((size_t)shared_blocks * (size_t)block_bytes);
+    uint8_t *ref_priv = (uint8_t *)malloc((size_t)n_siblings * (size_t)priv_blocks * (size_t)block_bytes);
+    if (!ref_shared || !ref_priv) {
+        free(ref_shared);
+        free(ref_priv);
+        kont_arena_destroy(arena);
+        return 0;
+    }
+    for (uint32_t i = 0u; i < shared_blocks; ++i) {
+        for (uint32_t b = 0u; b < block_bytes; ++b) {
+            ref_shared[(size_t)i * block_bytes + b] = (uint8_t)((i * 53u + b * 17u + 9u) & 0xFFu);
+        }
+    }
+    for (uint32_t k = 0u; k < n_siblings; ++k) {
+        for (uint32_t p = 0u; p < priv_blocks; ++p) {
+            uint8_t *dst = ref_priv + ((size_t)k * priv_blocks + p) * block_bytes;
+            for (uint32_t b = 0u; b < block_bytes; ++b) {
+                dst[b] = (uint8_t)((k * 97u + p * 31u + b * 11u + 5u) & 0xFFu);
+            }
+        }
+    }
+
+    int ok = 1;
+    kont_seq_t *seqs[8] = {0};
+    kont_offload_seq_t *offs[8] = {0};
+    kont_seq_t *spine = kont_seq_create(arena, total_per_seq);
+    if (!spine) ok = 0;
+    for (uint32_t i = 0u; ok && i < shared_blocks; ++i) {
+        int32_t bid = kont_seq_append_new_block(spine);
+        if (bid < 0) { ok = 0; break; }
+        memcpy(arena->slab_mem + (size_t)bid * block_bytes,
+               ref_shared + (size_t)i * block_bytes, block_bytes);
+    }
+    for (uint32_t k = 0u; ok && k < n_siblings; ++k) {
+        seqs[k] = kont_seq_fork(spine);
+        if (!seqs[k]) { ok = 0; break; }
+        for (uint32_t p = 0u; p < priv_blocks; ++p) {
+            int32_t bid = kont_seq_append_new_block(seqs[k]);
+            if (bid < 0) { ok = 0; break; }
+            memcpy(arena->slab_mem + (size_t)bid * block_bytes,
+                   ref_priv + ((size_t)k * priv_blocks + p) * block_bytes, block_bytes);
+        }
+    }
+    if (spine) kont_seq_release_all(spine);
+
+    /* Test 1: Mid-slice offload premature-commit rejection + mid-slice abort conservation (Thm 76) */
+    if (ok) {
+        uint32_t hbm_before = kont_arena_live_blocks(arena);
+        uint32_t dram_before = kont_arena_dram_live_blocks(arena);
+        kont_offload_seq_t *ab = kont_seq_offload_begin(seqs[0]);
+        if (!ab) {
+            ok = 0;
+        } else {
+            uint32_t part = (slice_blocks < total_per_seq) ? slice_blocks : (total_per_seq > 1u ? 1u : 0u);
+            if (part > 0u && kont_seq_offload_copy_slice(ab, seqs[0], 0u, part) < 0) ok = 0;
+            /* Premature commit BEFORE cursor == num_blocks MUST fail closed! */
+            if (part < total_per_seq && kont_seq_offload_commit(ab, seqs[0]) != 0) ok = 0;
+            /* Abort mid-slice: DRAM slots recycled, HBM seq 100% intact! */
+            kont_offload_seq_destroy(ab);
+            if (kont_arena_live_blocks(arena) != hbm_before ||
+                kont_arena_dram_live_blocks(arena) != dram_before) {
+                ok = 0;
+            }
+        }
+    }
+
+    /* Test 2: Full sliced COW-dedup offload across all K siblings */
+    for (uint32_t k = 0u; ok && k < n_siblings; ++k) {
+        offs[k] = kont_seq_offload_begin(seqs[k]);
+        if (!offs[k]) { ok = 0; break; }
+        for (uint32_t cur = 0u; cur < total_per_seq; cur += slice_blocks) {
+            if (kont_seq_offload_copy_slice(offs[k], seqs[k], cur, slice_blocks) < 0) {
+                ok = 0;
+                break;
+            }
+        }
+        if (ok && kont_seq_offload_commit(offs[k], seqs[k]) != 1) {
+            ok = 0;
+            break;
+        }
+        if (ok) seqs[k] = NULL;
+    }
+    if (ok && kont_arena_live_blocks(arena) != 0u) ok = 0;
+
+    /* Test 3: Mid-slice restore abort conservation & zero premature mirror link (Thm 76) */
+    if (ok) {
+        uint32_t hbm_before = kont_arena_live_blocks(arena);
+        uint32_t dram_before = kont_arena_dram_live_blocks(arena);
+        kont_seq_t *ab_rst = kont_seq_reserve_for_restore(arena, offs[0], total_per_seq);
+        if (!ab_rst) {
+            ok = 0;
+        } else {
+            uint32_t part = (slice_blocks < total_per_seq) ? slice_blocks : (total_per_seq > 1u ? 1u : 0u);
+            if (part > 0u && kont_seq_copy_dram_slice(ab_rst, offs[0], 0u, part) != 1) ok = 0;
+            /* Before final slice, sibling 1 MUST NOT see premature reconverged HBM blocks! */
+            if (part < total_per_seq &&
+                kont_offload_seq_restore_new_hbm_blocks(arena, offs[1]) != total_per_seq) {
+                ok = 0;
+            }
+            kont_seq_release_all(ab_rst);
+            if (kont_arena_live_blocks(arena) != hbm_before ||
+                kont_arena_dram_live_blocks(arena) != dram_before) {
+                ok = 0;
+            }
+        }
+    }
+
+    /* Test 4: Full sliced COW-reconvergent restore across all K siblings + 0-ULP memcmp (Thm 75) */
+    for (uint32_t k = 0u; ok && k < n_siblings; ++k) {
+        seqs[k] = kont_seq_reserve_for_restore(arena, offs[k], total_per_seq);
+        if (!seqs[k]) { ok = 0; break; }
+        for (uint32_t cur = 0u; cur < total_per_seq; cur += slice_blocks) {
+            if (kont_seq_copy_dram_slice(seqs[k], offs[k], cur, slice_blocks) != 1) {
+                ok = 0;
+                break;
+            }
+        }
+        kont_offload_seq_destroy(offs[k]);
+        offs[k] = NULL;
+    }
+
+    /* Verify 0-ULP bitwise payload equality AND shared-prefix HBM slab reconvergence */
+    if (ok) {
+        for (uint32_t k = 0u; k < n_siblings; ++k) {
+            for (uint32_t i = 0u; i < shared_blocks; ++i) {
+                int32_t b0 = kont_seq_block_at(seqs[0], i);
+                int32_t bk = kont_seq_block_at(seqs[k], i);
+                if (bk != b0 || bk < 0 ||
+                    memcmp(arena->slab_mem + (size_t)bk * block_bytes,
+                           ref_shared + (size_t)i * block_bytes, block_bytes) != 0) {
+                    ok = 0;
+                }
+            }
+            for (uint32_t p = 0u; p < priv_blocks; ++p) {
+                int32_t bp = kont_seq_block_at(seqs[k], shared_blocks + p);
+                if (bp < 0 ||
+                    memcmp(arena->slab_mem + (size_t)bp * block_bytes,
+                           ref_priv + ((size_t)k * priv_blocks + p) * block_bytes, block_bytes) != 0) {
+                    ok = 0;
+                }
+            }
+        }
+    }
+
+    for (uint32_t k = 0u; k < n_siblings; ++k) {
+        if (seqs[k]) kont_seq_release_all(seqs[k]);
+        if (offs[k]) kont_offload_seq_destroy(offs[k]);
+    }
+    if (ok) {
+        uint64_t exp_dedup = (uint64_t)(n_siblings - 1u) * (uint64_t)shared_blocks;
+        if (kont_arena_live_blocks(arena) != 0u) ok = 0;
+        if (kont_arena_dram_live_blocks(arena) != 0u) ok = 0;
+        if (kont_arena_dram_dedup_offload_hits(arena) < exp_dedup) ok = 0;
+        if (kont_arena_dram_reconverge_restore_hits(arena) < exp_dedup) ok = 0;
+        uint32_t before_alloc = kont_arena_dram_pool_alloc_blocks(arena);
+        uint32_t trimmed = kont_arena_trim_dram_pool(arena);
+        if (trimmed != before_alloc || kont_arena_dram_pool_alloc_blocks(arena) != 0u) ok = 0;
+    }
+    free(ref_shared);
+    free(ref_priv);
+    kont_arena_destroy(arena);
+    return ok ? 1 : 0;
+}

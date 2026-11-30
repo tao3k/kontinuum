@@ -360,6 +360,7 @@
                (now (now-ms))
                (r-dec 0)
                (urgent-dec? #f)
+               (stream-dec? #f)
                (ctx-sum 0)
                (pf-cnt 0)
                (_ (for-each
@@ -369,6 +370,8 @@
                           (if (fx>= r.prefill-pos lim)
                             (begin
                               (set! r-dec (fx+ r-dec 1))
+                              (when r.stream?
+                                (set! stream-dec? #t))
                               (when (and r.deadline-ms (<= (- r.deadline-ms now) 500))
                                 (set! urgent-dec? #t)))
                             (begin
@@ -379,7 +382,7 @@
                (live-blks (c-kont-arena-live-blocks s.arena))
                (free-slabs (fxmax 0 (fx- s.arena-blocks live-blks))))
           (let-values (((budget clamped-itl? wide-chunk?)
-                        (select-adaptive-prefill-chunk s r-dec urgent-dec? mean-ctx free-slabs)))
+                        (select-adaptive-prefill-chunk s r-dec urgent-dec? mean-ctx free-slabs stream-dec?)))
             (atomic-fxbox-fetch-add! *pf-adp-waves-total* 1 (memory-order relaxed))
             (atomic-fxbox-set! *pf-adp-chunk-last* budget (memory-order relaxed))
             (when wide-chunk?

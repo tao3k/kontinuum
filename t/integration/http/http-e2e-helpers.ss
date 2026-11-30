@@ -3,10 +3,13 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 ;;; Pure-Scheme HTTP/1.1, SSE, and Isolated Metal Subprocess Test Helpers for
-;;; `t/integration/http/sealed-openai-e2e-test.ss` (ZERO Python dependencies).
+;;; `t/integration/http/sealed-*-e2e-test.ss` (ZERO Python dependencies).
+;;; ADR-0013 Stage 3B: delegates all HTTP/1.1, SSE, port-allocation, health-poll,
+;;; and POSIX SIGTERM helpers to the single canonical stdlib module
+;;; `benchmarks/lib/eval-http.ss` (zero duplicated client boilerplate).
 
 (import :std/encoding/json
-        :std/misc/ports)
+        "../../../benchmarks/lib/eval-http.ss")
 
 (export %string-contains?
         %string-join
@@ -29,6 +32,16 @@
         +valid-flash-gqa-msl+
         +drift-flash-gqa-msl+)
 
+(def %kill-pid! kill-pid!)
+(def %hget hget)
+(def %hpath hpath)
+(def %pick-free-port pick-free-port)
+(def %http-json http-json)
+(def %http-sse http-sse-frames)
+
+(def (%wait-health port proc (timeout-s 25.0))
+  (wait-health port proc timeout-s))
+
 (def (%string-contains? hay needle)
   (let ((hl (string-length hay))
         (nl (string-length needle)))
@@ -47,29 +60,6 @@
         acc
         (lp (cdr rest) (string-append acc sep (car rest)))))))
 
-(def (%kill-pid! pid)
-  (with-catch
-    void
-    (lambda ()
-      (let ((p (open-process (list path: "/bin/kill"
-                                   arguments: (list "-TERM" (number->string pid))
-                                   stderr-redirection: #t))))
-        (process-status p)
-        (close-port p)))))
-
-(def %json-opts
-  (JSONReadOptions key-as-symbol: #f array-as-vector: #f object-as-hash: #t))
-
-(def (%hget h k)
-  (and (hash-table? h) (hash-get h k)))
-
-(def (%hpath h . keys)
-  (let lp ((cur h) (ks keys))
-    (cond
-      ((null? ks) cur)
-      ((not (hash-table? cur)) #f)
-      (else (lp (hash-get cur (car ks)) (cdr ks))))))
-
 (def (%string-trim-cr s)
   (let ((n (string-length s)))
     (if (and (> n 0) (char=? (string-ref s (- n 1)) #\return))
@@ -83,108 +73,6 @@
         ((>= i n) #f)
         ((char=? (string-ref s i) ch) i)
         (else (lp (+ i 1)))))))
-
-(def (%pick-free-port)
-  (let* ((srv (open-tcp-server (list server-address: "127.0.0.1" port-number: 0)))
-         (info (tcp-server-socket-info srv))
-         (port (socket-info-port-number info)))
-    (close-port srv)
-    port))
-
-;;; Zero-dependency HTTP/1.1 JSON client over Gambit `open-tcp-client`.
-;;; Returns `(values status-code parsed-json-or-raw-hash)`.
-(def (%http-json port method path (payload #f) (extra-headers '()))
-  (let* ((body-str (if payload (json->string payload) ""))
-         (body-bytes (string->utf8 body-str))
-         (hdr-lines
-           (append
-             (list (string-append method " " path " HTTP/1.1")
-                   (string-append "Host: 127.0.0.1:" (number->string port))
-                   "Connection: close")
-             (if payload
-               (list "Content-Type: application/json"
-                     (string-append "Content-Length: " (number->string (u8vector-length body-bytes))))
-               '())
-             extra-headers))
-         (req-str (string-append (%string-join hdr-lines "\r\n") "\r\n\r\n"))
-         (p (open-tcp-client (list server-address: "127.0.0.1" port-number: port))))
-    (try
-      (begin
-        (write-subu8vector (string->utf8 req-str) 0 (u8vector-length (string->utf8 req-str)) p)
-        (when (> (u8vector-length body-bytes) 0)
-          (write-subu8vector body-bytes 0 (u8vector-length body-bytes) p))
-        (force-output p)
-        (let* ((raw-bytes (read-all-as-u8vector p))
-               (raw-str (utf8->string raw-bytes))
-               (n (string-length raw-str))
-               (sep
-                 (let lp ((i 0))
-                   (cond
-                     ((> (+ i 4) n) #f)
-                     ((string=? (substring raw-str i (+ i 4)) "\r\n\r\n") i)
-                     (else (lp (+ i 1))))))
-               (head (if sep (substring raw-str 0 sep) raw-str))
-               (body (if sep (substring raw-str (+ sep 4) n) ""))
-               (sp1 (%string-index head #\space 0))
-               (sp2 (and sp1 (%string-index head #\space (+ sp1 1))))
-               (status (if (and sp1 sp2)
-                         (or (string->number (substring head (+ sp1 1) sp2)) 0)
-                         0))
-               (parsed (with-catch
-                         (lambda (_e) (hash ("raw" body)))
-                         (lambda ()
-                           (if (> (string-length body) 0)
-                             (string->json body %json-opts)
-                             (hash))))))
-          (values status parsed)))
-      (finally (close-port p)))))
-
-;;; Pure-Scheme HTTP/1.1 SSE client over Gambit `open-tcp-client`.
-;;; Returns `(values status-code frames-list saw-done?)`.
-(def (%http-sse port path payload)
-  (let* ((body-str (json->string payload))
-         (body-bytes (string->utf8 body-str))
-         (req-str (string-append
-                    "POST " path " HTTP/1.1\r\n"
-                    "Host: 127.0.0.1:" (number->string port) "\r\n"
-                    "Connection: close\r\n"
-                    "Content-Type: application/json\r\n"
-                    "Content-Length: " (number->string (u8vector-length body-bytes)) "\r\n\r\n"))
-         (p (open-tcp-client (list server-address: "127.0.0.1" port-number: port))))
-    (try
-      (begin
-        (write-subu8vector (string->utf8 req-str) 0 (u8vector-length (string->utf8 req-str)) p)
-        (write-subu8vector body-bytes 0 (u8vector-length body-bytes) p)
-        (force-output p)
-        (let* ((raw-str (utf8->string (read-all-as-u8vector p)))
-               (n (string-length raw-str))
-               (sep (let lp ((i 0))
-                      (cond ((> (+ i 4) n) #f)
-                            ((string=? (substring raw-str i (+ i 4)) "\r\n\r\n") i)
-                            (else (lp (+ i 1))))))
-               (head (if sep (substring raw-str 0 sep) raw-str))
-               (body (if sep (substring raw-str (+ sep 4) n) ""))
-               (sp1 (%string-index head #\space 0))
-               (sp2 (and sp1 (%string-index head #\space (+ sp1 1))))
-               (status (if (and sp1 sp2)
-                         (or (string->number (substring head (+ sp1 1) sp2)) 0)
-                         0))
-               (frames '())
-               (saw-done? #f))
-          (let lp ((pos 0) (blen (string-length body)))
-            (when (< pos blen)
-              (let* ((nl (or (%string-index body #\newline pos) blen))
-                     (line (%string-trim-cr (substring body pos nl)))
-                     (ll (string-length line)))
-                (cond
-                 ((string=? line "data: [DONE]") (set! saw-done? #t))
-                 ((and (> ll 6) (string=? (substring line 0 6) "data: "))
-                  (with-catch void
-                    (lambda ()
-                      (set! frames (cons (string->json (substring line 6 ll) %json-opts) frames))))))
-                (lp (+ nl 1) blen))))
-          (values status (reverse frames) saw-done?)))
-      (finally (close-port p)))))
 
 (def (%run-metal-eval-worker worker-bin op msl-source fn-name dim batch (timeout-s 10))
   (let ((p (open-process
@@ -210,24 +98,6 @@
       (unless (= st 0)
         (error "kontinuum-metal-eval-worker failed" op st lines))
       (string->json (car (reverse lines)) %json-opts))))
-
-(def (%wait-health port proc (timeout-s 25.0))
-  (let ((deadline (+ (time->seconds (current-time)) timeout-s)))
-    (let lp ()
-      (cond
-        ((> (time->seconds (current-time)) deadline)
-         (error "kontinuum-serve did not become healthy in time" port))
-        (else
-         (let ((ok? (with-catch
-                      (lambda (_e) #f)
-                      (lambda ()
-                        (let-values (((st body) (%http-json port "GET" "/health")))
-                          (and (= st 200) (equal? (%hget body "status") "ok")))))))
-           (if ok?
-             #t
-             (begin
-               (thread-sleep! 0.15)
-               (lp)))))))))
 
 (def +valid-msl+
   (string-append

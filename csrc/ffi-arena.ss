@@ -34,6 +34,8 @@
   c-kont-arena-set-dram-cow-dedup c-kont-arena-dram-dedup-offload-hits
   c-kont-arena-dram-reconverge-restore-hits c-kont-offload-seq-restore-new-hbm-blocks
   c-kont-verify-cow-dram-dedup-0ulp c-kont-bench-cow-dram-dedup
+  c-kont-seq-offload-begin c-kont-seq-offload-copy-slice c-kont-seq-offload-commit
+  c-kont-seq-copy-dram-slice c-kont-verify-sliced-kv-tiering-0ulp
   ;; Lock-Free SPSC Ring, Bitset & Byte-Level DFA
   c-kont-dfa-create c-kont-dfa-destroy c-kont-dfa-num-states c-kont-dfa-start-state
   c-kont-dfa-cached-masks c-kont-dfa-set-accept c-kont-dfa-set-trans
@@ -110,6 +112,11 @@
   c-kont-offload-seq-restore-new-hbm-blocks
   c-kont-verify-cow-dram-dedup-0ulp
   c-kont-bench-cow-dram-dedup
+  c-kont-seq-offload-begin
+  c-kont-seq-offload-copy-slice
+  c-kont-seq-offload-commit
+  c-kont-seq-copy-dram-slice
+  c-kont-verify-sliced-kv-tiering-0ulp
   c-kont-dfa-create
   c-kont-dfa-destroy
   c-kont-dfa-num-states
@@ -238,6 +245,11 @@
               c-kont-offload-seq-restore-new-hbm-blocks
               c-kont-verify-cow-dram-dedup-0ulp
               c-kont-bench-cow-dram-dedup
+              c-kont-seq-offload-begin
+              c-kont-seq-offload-copy-slice
+              c-kont-seq-offload-commit
+              c-kont-seq-copy-dram-slice
+              c-kont-verify-sliced-kv-tiering-0ulp
               c-kont-dfa-create
               c-kont-dfa-destroy
               c-kont-dfa-num-states
@@ -344,6 +356,11 @@
   (define c-kont-offload-seq-restore-new-hbm-blocks (c-lambda (kont_arena_t* kont_offload_seq_t*) unsigned-int32 "kont_offload_seq_restore_new_hbm_blocks"))
   (define c-kont-verify-cow-dram-dedup-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_cow_dram_dedup_0ulp"))
   (define c-kont-bench-cow-dram-dedup (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 int32) unsigned-int64 "kont_bench_cow_dram_dedup"))
+  (define c-kont-seq-offload-begin (c-lambda (kont_seq_t*) kont_offload_seq_t* "kont_seq_offload_begin"))
+  (define c-kont-seq-offload-copy-slice (c-lambda (kont_offload_seq_t* kont_seq_t* unsigned-int32 unsigned-int32) int32 "kont_seq_offload_copy_slice"))
+  (define c-kont-seq-offload-commit (c-lambda (kont_offload_seq_t* kont_seq_t*) int32 "kont_seq_offload_commit"))
+  (define c-kont-seq-copy-dram-slice (c-lambda (kont_seq_t* kont_offload_seq_t* unsigned-int32 unsigned-int32) int32 "kont_seq_copy_dram_slice"))
+  (define c-kont-verify-sliced-kv-tiering-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_sliced_kv_tiering_0ulp"))
 
   (define c-kont-dfa-create (c-lambda (unsigned-int32 int32) kont_dfa_t* "kont_dfa_create"))
   (define c-kont-dfa-destroy (c-lambda (kont_dfa_t*) void "kont_dfa_destroy"))

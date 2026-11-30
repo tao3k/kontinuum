@@ -568,4 +568,9 @@
           (check (c-kont-verify-spec-coexec-dfa-sampling-0ulp "cpu" dt) => 1)
           (when (= (c-kont-backend-available "metal") 1)
             (check (c-kont-verify-spec-coexec-dfa-sampling-0ulp "metal" dt) => 1)))
-        '(0 1 2 6)))))
+        '(0 1 2 6)))
+
+    (test-case "ADR-0013 Stage 3A Sliced Pipelined HBM<->DRAM Offload/Restore, Partial-Abort Conservation & 0-ULP"
+      (check (c-kont-verify-sliced-kv-tiering-0ulp 2 17 5 4096 4) => 1)
+      (check (c-kont-verify-sliced-kv-tiering-0ulp 4 33 7 4096 8) => 1)
+      (check (c-kont-verify-sliced-kv-tiering-0ulp 6 19 3 2048 5) => 1))))

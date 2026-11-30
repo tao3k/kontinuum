@@ -72,7 +72,7 @@ jobs:
           echo "$OUT" | grep -q "PORTABLE_CPU_VERIFY_ALL_OK"
 
   lean4-formal-proofs:
-    name: "Lean 4 Formal Proofs (14 suites, 0 sorry)"
+    name: "Lean 4 Formal Proofs (15 suites, 0 sorry)"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -85,7 +85,7 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain stable
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Verify all 14 registered Lean 4 suites and zero sorry
+      - name: Verify all 15 registered Lean 4 suites and zero sorry
         shell: bash
         run: |
           set -euo pipefail
@@ -99,6 +99,7 @@ jobs:
             dev/proofs/lean/DramSlabPoolLifecycle.lean
             dev/proofs/lean/CowDramDedupTiering.lean
             dev/proofs/lean/SpeculativeCoexecDfaSampling.lean
+            dev/proofs/lean/SlicedPipelinedKvTiering.lean
             dev/proofs/lean/ContinuationTreeContract.lean
             dev/proofs/lean/TreeCancelRadixRefinement.lean
             dev/proofs/lean/MultiLevelTreeRefinement.lean
@@ -110,4 +111,4 @@ jobs:
             ! grep -En '\b(sorry|admit)\b' "$f"
             lean "$f"
           done
-          echo "LEAN_14_SUITES_OK"
+          echo "LEAN_15_SUITES_OK"

@@ -195,9 +195,10 @@ int main(void) {
     CHECK(kont_verify_dual_slot_logits_overlap_0ulp("cpu") == 1);
     CHECK(kont_verify_adaptive_chunk_0ulp_and_lazy_scratch("cpu") == 1);
 
-    /* 5. Phase P DRAM slab pool reuse, Phase Q COW DRAM dedup, two-tier offload & async prefetch */
+    /* 5. Phase P DRAM slab pool reuse, Phase Q COW DRAM dedup, Stage 3A sliced KV tiering & async prefetch */
     CHECK(kont_verify_dram_pool_reuse_0ulp(16u, 4096u, 4u) == 1);
     CHECK(kont_verify_cow_dram_dedup_0ulp(4u, 4u, 2u, 4096u, 3u) == 1);
+    CHECK(kont_verify_sliced_kv_tiering_0ulp(4u, 11u, 3u, 4096u, 4u) == 1);
     CHECK(kont_verify_two_tier_offload_0ulp("cpu") == 1);
     CHECK(kont_verify_async_prefetch_0ulp("cpu") == 1);
 

@@ -420,16 +420,26 @@
           (set! *hw-calibrated?* #t))))))
 
 ;; Unscaled startup-calibrated prefill chunk duration `T_pf,raw(chunk, mean_ctx)` (ms).
+;; ADR-0013 Stage 3A: supports sub-32 long-context slices (`4, 8, 16`) and exact
+;; 8-row `lineage_cow8` KV-tile scaling (`ceil(chunk / 8)` KV scans per wave).
 (def (estimate-prefill-chunk-ms-raw (chunk : :fixnum) (mean-ctx : :fixnum))
   => :flonum
-  (let* ((base-ms
+  (let* ((t1 (flmax 0.5 (f64vector-ref *hw-t-anchors* 0)))
+         (t32 (f64vector-ref *hw-pf-t-ms* 0))
+         (base-ms
           (cond
-           ((fx<= chunk 32)  (f64vector-ref *hw-pf-t-ms* 0))
+           ((fx< chunk 32)
+            (let ((frac (fl/ (fixnum->flonum (fxmax 1 chunk)) 32.0)))
+              (fl+ t1 (fl* frac (flmax 0.0 (fl- t32 t1))))))
+           ((fx<= chunk 32)  t32)
            ((fx<= chunk 64)  (f64vector-ref *hw-pf-t-ms* 1))
            ((fx<= chunk 128) (f64vector-ref *hw-pf-t-ms* 2))
            (else             (f64vector-ref *hw-pf-t-ms* 3))))
          (extra-k (fl/ (fixnum->flonum (fxmax 0 (fx- mean-ctx 128))) 1000.0))
-         (kv-scale (fl* (fl/ (fixnum->flonum chunk) 64.0) 0.55)))
+         (kv-tiles (fixnum->flonum (fxmax 1 (fxquotient (fx+ chunk 7) 8))))
+         (kv-scale (if (fx>= mean-ctx 4096)
+                     (fl* 0.85 kv-tiles)
+                     (fl* (fl/ (fixnum->flonum chunk) 64.0) 0.55))))
     (fl+ base-ms (fl* kv-scale (fl* *hw-kv-ms-per-k* extra-k)))))
 
 ;; Phase M2 (Lean Thm 59 & Quint #17): closed-loop EWMA-calibrated prefill chunk duration.
@@ -441,7 +451,7 @@
 ;; Feed live post-wave observed prefill latency back into bounded EWMA scale in `[0.65, 2.50]`.
 (def (record-prefill-wave-feedback! (chunk-rows : :fixnum) (mean-ctx : :fixnum) (obs-pf-ms : :flonum))
   => :void
-  (when (and *pf-closed-loop?* (fx>= chunk-rows 16) (fl> obs-pf-ms 0.5) (fl< obs-pf-ms 5000.0))
+  (when (and *pf-closed-loop?* (fx>= chunk-rows 4) (fl> obs-pf-ms 0.5) (fl< obs-pf-ms 5000.0))
     (let* ((raw-pred (flmax 0.5 (estimate-prefill-chunk-ms-raw chunk-rows mean-ctx)))
            (ratio (flmax 0.50 (flmin 3.00 (fl/ obs-pf-ms raw-pred))))
            (next-scale (flmax 0.65 (flmin 2.50 (fl+ (fl* 0.70 *hw-pf-scale-ewma*) (fl* 0.30 ratio))))))
@@ -451,12 +461,13 @@
       (atomic-fxbox-fetch-add! *pf-fb-updates* 1 (memory-order relaxed))))
   (void))
 
-;; Phase L1 + M2 (Quint Specs #16-#17 & Lean Thms 54-55, 59): ITL-Bounded Adaptive Prefill
-;; Chunk Selector with Closed-Loop EWMA & Concurrent Decode Latency Accounting.
+;; Phase L1 + M2 + ADR-0013 Stage 3A (Quint Specs #16--#17, #23 & Lean Thms 54--55, 59, 77):
+;; ITL-Bounded Adaptive Prefill Chunk Selector with Sub-32 Long-Context Streaming Protection.
 ;; Returns `(values chosen-chunk clamped-by-itl? wide?)`.
 (def (select-adaptive-prefill-chunk (st : server-state) (r-dec : :fixnum)
                                     (urgent-dec? : :boolean) (mean-ctx : :fixnum)
-                                    (free-slabs : :fixnum))
+                                    (free-slabs : :fixnum)
+                                    (stream-dec? : :boolean := #f))
   (using (s st :- server-state)
     (if (string=? *pf-chunk-mode* "fixed")
       (let ((c (fxmax 1 (fxmin *hw-pf-gpu-batch* s.prefill-chunk))))
@@ -464,8 +475,13 @@
       (let* ((reserve (if (fx> r-dec 0) (fxmax 1 r-dec) 0))
              (usable-slabs (fxmax 2 (fx- free-slabs reserve)))
              (arena-cap (fx* usable-slabs (fxmax 1 s.tokens-per-block)))
-             (hard-cap (fxmax 32 (fxmin *hw-pf-c-max* (fxmin *hw-pf-gpu-batch* arena-cap))))
-             (itl-lim (if urgent-dec? (fl* 0.60 *hw-itl-budget-ms*) *hw-itl-budget-ms*))
+             (long-victim? (and (fx> r-dec 0) (or urgent-dec? stream-dec?) (fx>= mean-ctx 4096)))
+             (min-chunk (if long-victim? 4 32))
+             (hard-cap (fxmax min-chunk (fxmin *hw-pf-c-max* (fxmin *hw-pf-gpu-batch* arena-cap))))
+             (itl-lim (cond
+                       (urgent-dec? (fl* 0.60 *hw-itl-budget-ms*))
+                       (long-victim? (fl* 0.62 *hw-itl-budget-ms*))
+                       (else *hw-itl-budget-ms*)))
              (dec-overhead (if (and *pf-closed-loop?* (fx> r-dec 0))
                              (flmax (estimate-wave-ms r-dec) *hw-dec-obs-ms*)
                              0.0)))
@@ -478,17 +494,18 @@
                     (else 32))))
             (values c #f (fx>= c 128)))
           ;; Mixed wave (`R_dec > 0`): pick largest feasible chunk with
-          ;; `scale * T_pf(c, ctx) + T_dec(R_dec) <= itl-lim` (Lean Theorem 59).
-          (let ((chosen
-                 (let lp ((cs '(256 128 64 32) :- :list))
-                   => :fixnum
-                   (cond
-                    ((null? cs) 32)
-                    ((let ((c (:- (car cs) :fixnum)))
-                       (and (fx<= c hard-cap)
-                            (fl<= (fl+ (estimate-prefill-chunk-ms c mean-ctx) dec-overhead) itl-lim)))
-                     (:- (car cs) :fixnum))
-                    (else (lp (cdr cs)))))))
+          ;; `scale * T_pf(c, ctx) + T_dec(R_dec) <= itl-lim` (Lean Thms 59 & 77).
+          (let* ((ladder (if long-victim? '(256 128 64 32 16 8 4) '(256 128 64 32)))
+                 (chosen
+                  (let lp ((cs ladder :- :list))
+                    => :fixnum
+                    (cond
+                     ((null? cs) min-chunk)
+                     ((let ((c (:- (car cs) :fixnum)))
+                        (and (fx<= c hard-cap)
+                             (fl<= (fl+ (estimate-prefill-chunk-ms c mean-ctx) dec-overhead) itl-lim)))
+                      (:- (car cs) :fixnum))
+                     (else (lp (cdr cs)))))))
             (values chosen (fx< chosen *hw-pf-c-max*) (fx>= chosen 128))))))))
 
 (def (current-active-wave-ms (r-cnt : :fixnum))
@@ -628,6 +645,7 @@
            (ms-vec (make-vector r-cnt #f))
            (ctx-sum 0)
            (urgent-any? #f)
+           (stream-any? #f)
            (auto-any? #f)
            (pre-staged? #f)
            (now (now-ms)))
@@ -638,6 +656,7 @@
         (when (fx< i r-cnt)
           (using (r (vector-ref req-vec i) :- gen-req)
             (set! ctx-sum (fx+ ctx-sum (fx+ r.plen r.decode-step)))
+            (when r.stream? (set! stream-any? #t))
             (let ((urg? (req-sla-urgent? r now)))
               (when urg? (set! urgent-any? #t))
               (cond
@@ -683,7 +702,12 @@
       (when auto-any?
         (let* ((mean-ctx (fxquotient ctx-sum (fxmax 1 r-cnt)))
                (extra-kv (estimate-kv-extra-ms r-cnt mean-ctx))
-               (row-cap (if urgent-any? (fxmin gpu-batch *hw-b-ridge*) gpu-batch))
+               ;; ADR-0013 Stage 3A (Lean Thm 77): when an active SSE victim shares a >=4K wave,
+               ;; cap speculative draft expansion so multi-tenant speculation never blows victim ITL.
+               (row-cap (cond
+                         ((and stream-any? (fx> r-cnt 1) (fx>= mean-ctx 4096)) r-cnt)
+                         (urgent-any? (fxmin gpu-batch *hw-b-ridge*))
+                         (else gpu-batch)))
                (base-rows r-cnt)
                (base-toks (fixnum->flonum r-cnt)))
           ;; Account for any fixed/ridge-cap rows already committed in Pass 1.

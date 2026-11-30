@@ -45,7 +45,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   =delta.tool_calls=), and causal Tier-0 bypass/taint governance.
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 21 Quint protocol models (124 adversarial mutants), and 71
+  scheduling, 23 Quint protocol models (140 adversarial mutants), and 77
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status

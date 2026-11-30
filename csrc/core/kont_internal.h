@@ -93,6 +93,13 @@ struct kont_offload_seq {
     uint8_t      *dram_mem;
     int32_t      *pool_slot_ids;
     uint8_t       from_pool;
+    /* ADR-0013 Stage 3A (Quint Spec #23 & Lean Thms 75--76):
+     * Transient sliced-offload staging state (freed on commit/destroy). */
+    uint8_t      *need_copy;
+    uint64_t     *saved_gen;
+    uint32_t      physical_new_dram;
+    uint32_t      copied_cursor;
+    uint8_t       staging;
 };
 
 struct kont_seq {
