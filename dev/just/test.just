@@ -11,6 +11,12 @@ test-layout: build
 test: test-layout
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 't/yanxu/...'
 
+# Run pure-Scheme True-SMP server module unit suites (zero live model weights required).
+[group('test')]
+test-server-unit:
+    @test -n "{{ smp_gerbil_bin }}" || { echo "ERR: True-SMP Gerbil toolchain not found (set KONTINUUM_SMP_GERBIL_BIN)"; exit 1; }
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_gerbil_path }}/lib:{{ smp_lib_dir }}:{{ justfile_directory() }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gerbil" -:p1,max-heap={{ gerbil_max_heap }},debug=q test -v 4 t/integration/server/*-test.ss </dev/null
+
 # Run the pure-Scheme sealed 5-route OpenAI + governance/tight-arena stress Metal 0-ULP live E2E suites.
 [group('test')]
 test-e2e: build-serve

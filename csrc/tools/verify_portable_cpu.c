@@ -150,16 +150,21 @@ int main(void) {
     CHECK(kont_backend_os_mask("cuda") == (uint32_t)KONT_OS_LINUX);
     CHECK(strcmp(kont_backend_vendor("rocm"), "AMD") == 0);
     CHECK(kont_backend_os_mask("rocm") == (uint32_t)KONT_OS_LINUX);
+    CHECK(strcmp(kont_backend_vendor("vulkan"), "Khronos") == 0);
+    CHECK(strcmp(kont_backend_runtime_api("vulkan"), "Vulkan Compute") == 0);
+    CHECK(kont_backend_device_class("vulkan") == (int32_t)KONT_DEVICE_CLASS_UNIFIED_GPU);
+    CHECK(kont_backend_os_mask("vulkan") == (uint32_t)KONT_OS_LINUX);
     CHECK(strcmp(kont_backend_vendor("metal"), "Apple") == 0);
     CHECK(kont_backend_os_mask("metal") == (uint32_t)KONT_OS_DARWIN);
     CHECK(kont_backend_os_mask("cpu") == (uint32_t)KONT_OS_POSIX);
 
-    /* Portable CPU-only build MUST fail closed on unavailable accelerators */
+    /* Portable CPU-only build MUST fail closed on all 5 unavailable accelerators */
     CHECK(kont_backend_available("cpu") == 1);
     CHECK(kont_backend_available("metal") == 0);
     CHECK(kont_backend_available("cuda") == 0);
     CHECK(kont_backend_available("ascend") == 0);
     CHECK(kont_backend_available("rocm") == 0);
+    CHECK(kont_backend_available("vulkan") == 0);
 
     /* 2. All 8 active CPU 0-ULP GEMM weight dtypes (incl. Q4_K_M / Q6_K block=256) */
     const int32_t all_dts[] = {
