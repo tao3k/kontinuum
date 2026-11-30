@@ -494,10 +494,16 @@
 
     (test-case "CPU backend real 0-ULP quantized GEMM verification across all 8 dtypes (no stub)"
       ;; KONT_OP_GEMM = 3; implemented dtypes: 0=F32, 1=F16, 2=Q4_0, 3=BF16, 4=FP8_E4M3, 6=Q8_0, 7=Q4_K_M, 8=Q6_K
+      ;; Exercises 4-way oracle + 1-row==4-row (N=dim+3) + B=1==B=8 + forced multi-thread invariance.
       (for-each
         (lambda (dt)
-          (check (c-kont-backend-verify-0ulp "cpu" 3 dt 256 4) => 1))
+          (check (c-kont-backend-verify-0ulp "cpu" 3 dt 256 8) => 1))
         '(0 1 2 3 4 6 7 8))
+      ;; Verify non-multiple-of-4/8 SIMD remainder tails (K=19) for elementwise dtypes
+      (for-each
+        (lambda (dt)
+          (check (c-kont-backend-verify-0ulp "cpu" 3 dt 19 4) => 1))
+        '(0 1 3 4))
       ;; Unimplemented dtype (5=FP8_E5M2) must fail closed with 0
       (check (c-kont-backend-verify-0ulp "cpu" 3 5 256 4) => 0))
 

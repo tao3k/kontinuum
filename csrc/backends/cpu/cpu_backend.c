@@ -10,6 +10,7 @@
 
 #include "kont_internal.h"
 #include "cpu_simd_q4.h"
+#include "cpu_simd_quant.h"
 
 #include <float.h>
 #include <math.h>
@@ -36,24 +37,6 @@ static float pairwise_sum_sq_f32(const float *x, uint32_t lo, uint32_t hi) {
     return pairwise_sum_sq_f32(x, lo, mid) + pairwise_sum_sq_f32(x, mid, hi);
 }
 
-static float pairwise_dot_f32(const float *a, const float *b, uint32_t lo, uint32_t hi) {
-    uint32_t n = hi - lo;
-    if (n == 0) return 0.0f;
-    if (n == 1) return a[lo] * b[lo];
-    if (n == 2) return (a[lo] * b[lo]) + (a[lo + 1] * b[lo + 1]);
-    uint32_t mid = lo + (n / 2);
-    return pairwise_dot_f32(a, b, lo, mid) + pairwise_dot_f32(a, b, mid, hi);
-}
-
-static float pairwise_dot_f32_f16(const float *a, const uint16_t *w, uint32_t lo, uint32_t hi) {
-    uint32_t n = hi - lo;
-    if (n == 0) return 0.0f;
-    if (n == 1) return a[lo] * kont_cpu_f16_lut_read(w[lo]);
-    if (n == 2) return (a[lo] * kont_cpu_f16_lut_read(w[lo])) + (a[lo + 1] * kont_cpu_f16_lut_read(w[lo + 1]));
-    uint32_t mid = lo + (n / 2);
-    return pairwise_dot_f32_f16(a, w, lo, mid) + pairwise_dot_f32_f16(a, w, mid, hi);
-}
-
 static void deterministic_rmsnorm_row_f32(const float *x, const float *w, float *out,
                                           uint32_t dim, float eps) {
     float sum_sq = pairwise_sum_sq_f32(x, 0, dim);
@@ -63,42 +46,9 @@ static void deterministic_rmsnorm_row_f32(const float *x, const float *w, float 
     }
 }
 
-typedef struct {
-    float       *y;
-    const float *x;
-    const void  *w;
-    uint32_t     B;
-    uint32_t     N;
-    uint32_t     K;
-} kont_det_gemm_task_t;
-
-static void det_gemm_f32_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
-    const kont_det_gemm_task_t *t = (const kont_det_gemm_task_t *)raw;
-    const float *w = (const float *)t->w;
-    for (uint32_t n = r_lo; n < r_hi; ++n) {
-        const float *wn = w + (size_t)n * t->K;
-        for (uint32_t b = 0u; b < t->B; ++b) {
-            t->y[(size_t)b * t->N + n] = pairwise_dot_f32(t->x + (size_t)b * t->K, wn, 0u, t->K);
-        }
-    }
-}
-
-static void det_gemm_f16_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
-    const kont_det_gemm_task_t *t = (const kont_det_gemm_task_t *)raw;
-    const uint16_t *w = (const uint16_t *)t->w;
-    for (uint32_t n = r_lo; n < r_hi; ++n) {
-        const uint16_t *wn = w + (size_t)n * t->K;
-        for (uint32_t b = 0u; b < t->B; ++b) {
-            t->y[(size_t)b * t->N + n] = pairwise_dot_f32_f16(t->x + (size_t)b * t->K, wn, 0u, t->K);
-        }
-    }
-}
-
 static void deterministic_gemm_nt_f32(float *y, const float *x, const float *w,
                                       uint32_t B, uint32_t N, uint32_t K) {
-    kont_det_gemm_task_t task = { y, x, w, B, N, K };
-    kont_cpu_pool_parallel_for_ex(det_gemm_f32_row_slice, &task, N,
-                                  (uint64_t)B * (uint64_t)N * (uint64_t)K, 0u, 0);
+    kont_gemm_nt_quant_simd_ex(KONT_DTYPE_F32, y, x, w, B, N, K, 0u, 0);
 }
 
 static void kont_gemm_nt_f32(float *y, const float *x, const float *w,
@@ -112,25 +62,13 @@ static void kont_gemm_nt_f32(float *y, const float *x, const float *w,
                 (int)B, (int)N, (int)K,
                 1.0f, x, (int)K, w, (int)K, 0.0f, y, (int)N);
 #else
-    for (uint32_t b = 0; b < B; ++b) {
-        const float *xb = x + (size_t)b * K;
-        float *yb = y + (size_t)b * N;
-        for (uint32_t n = 0; n < N; ++n) {
-            const float *wn = w + (size_t)n * K;
-            float acc = 0.0f;
-            for (uint32_t k = 0; k < K; ++k) acc += xb[k] * wn[k];
-            yb[n] = acc;
-        }
-    }
+    kont_gemm_nt_quant_simd_ex(KONT_DTYPE_F32, y, x, w, B, N, K, 0u, 0);
 #endif
 }
 
 static void kont_gemm_nt_f16(float *y, const float *x, const uint16_t *w,
                              uint32_t B, uint32_t N, uint32_t K) {
-    kont_cpu_f16_lut_ensure();
-    kont_det_gemm_task_t task = { y, x, w, B, N, K };
-    kont_cpu_pool_parallel_for_ex(det_gemm_f16_row_slice, &task, N,
-                                  (uint64_t)B * (uint64_t)N * (uint64_t)K, 0u, 0);
+    kont_gemm_nt_quant_simd_ex(KONT_DTYPE_F16, y, x, w, B, N, K, 0u, 0);
 }
 
 static void kont_gemm_nt_q4(float *y, const float *x, const uint8_t *w_q4,
@@ -223,26 +161,45 @@ int32_t kont_verify_batch_gemm_invariance_f32(uint32_t dim, uint32_t batch_size)
 static void apply_rope_f32(float *vec, uint32_t n_heads, uint32_t head_dim,
                            uint32_t pos, float theta, uint32_t rope_neox) {
     uint32_t half = head_dim / 2u;
-    for (uint32_t h = 0; h < n_heads; ++h) {
+    float cos_buf[256], sin_buf[256];
+    if (half <= 256u) {
+        for (uint32_t i = 0u; i < half; ++i) {
+            float freq = 1.0f / powf(theta, (float)(2u * i) / (float)head_dim);
+            float val = (float)pos * freq;
+            cos_buf[i] = cosf(val);
+            sin_buf[i] = sinf(val);
+        }
+        for (uint32_t h = 0u; h < n_heads; ++h) {
+            float *vh = vec + (size_t)h * head_dim;
+            if (rope_neox) {
+                for (uint32_t i = 0u; i < half; ++i) {
+                    float c = cos_buf[i], s = sin_buf[i];
+                    float v0 = vh[i], v1 = vh[i + half];
+                    vh[i]        = v0 * c - v1 * s;
+                    vh[i + half] = v0 * s + v1 * c;
+                }
+            } else {
+                for (uint32_t i = 0u; i < half; ++i) {
+                    float c = cos_buf[i], s = sin_buf[i];
+                    float v0 = vh[2u * i], v1 = vh[2u * i + 1u];
+                    vh[2u * i]      = v0 * c - v1 * s;
+                    vh[2u * i + 1u] = v0 * s + v1 * c;
+                }
+            }
+        }
+        return;
+    }
+    for (uint32_t h = 0u; h < n_heads; ++h) {
         float *vh = vec + (size_t)h * head_dim;
-        if (rope_neox) {
-            for (uint32_t i = 0; i < half; ++i) {
-                float freq = 1.0f / powf(theta, (float)(2u * i) / (float)head_dim);
-                float val = (float)pos * freq;
-                float c = cosf(val), s = sinf(val);
-                float v0 = vh[i], v1 = vh[i + half];
-                vh[i]        = v0 * c - v1 * s;
-                vh[i + half] = v0 * s + v1 * c;
-            }
-        } else {
-            for (uint32_t i = 0; i + 1 < head_dim; i += 2) {
-                float freq = 1.0f / powf(theta, (float)i / (float)head_dim);
-                float val = (float)pos * freq;
-                float c = cosf(val), s = sinf(val);
-                float v0 = vh[i], v1 = vh[i + 1];
-                vh[i]     = v0 * c - v1 * s;
-                vh[i + 1] = v0 * s + v1 * c;
-            }
+        for (uint32_t i = 0u; i < half; ++i) {
+            float freq = 1.0f / powf(theta, (float)(2u * i) / (float)head_dim);
+            float val = (float)pos * freq;
+            float c = cosf(val), s = sinf(val);
+            uint32_t i0 = rope_neox ? i : (2u * i);
+            uint32_t i1 = rope_neox ? (i + half) : (2u * i + 1u);
+            float v0 = vh[i0], v1 = vh[i1];
+            vh[i0] = v0 * c - v1 * s;
+            vh[i1] = v0 * s + v1 * c;
         }
     }
 }
@@ -281,10 +238,10 @@ static void gqa_cow_attention_row(const kont_model_t *m, kont_seq_t *seq, uint32
             float score;
             if (use_f16_kv) {
                 const uint16_t *kt = slab_kv_ptr_f16(m, seq->arena, t_bid, layer, t_slot, 0) + (size_t)kvh * m->head_dim;
-                score = pairwise_dot_f32_f16(qh, kt, 0, m->head_dim) * inv_sqrt_hd;
+                score = kont_dot_f16_1row(qh, kt, m->head_dim) * inv_sqrt_hd;
             } else {
                 const float *kt = slab_kv_ptr_f32(m, seq->arena, t_bid, layer, t_slot, 0) + (size_t)kvh * m->head_dim;
-                score = pairwise_dot_f32(qh, kt, 0, m->head_dim) * inv_sqrt_hd;
+                score = kont_dot_f32_1row(qh, kt, m->head_dim) * inv_sqrt_hd;
             }
             att_buf[t] = score;
             if (score > max_score) max_score = score;
@@ -303,7 +260,19 @@ static void gqa_cow_attention_row(const kont_model_t *m, kont_seq_t *seq, uint32
             uint32_t t_slot = t % m->tokens_per_block;
             if (use_f16_kv) {
                 const uint16_t *vt = slab_kv_ptr_f16(m, seq->arena, t_bid, layer, t_slot, 1) + (size_t)kvh * m->head_dim;
-                for (uint32_t d = 0; d < m->head_dim; ++d) out_h[d] += p * kont_cpu_f16_lut_read(vt[d]);
+                uint32_t d = 0u;
+#if defined(KONT_CPU_SIMD_NEON)
+                float32x4_t pv = vdupq_n_f32(p);
+                for (; d + 4u <= m->head_dim; d += 4u) {
+                    vst1q_f32(out_h + d, vfmaq_f32(vld1q_f32(out_h + d), pv, kont_neon_load_f16x4(vt + d)));
+                }
+#elif defined(KONT_CPU_SIMD_AVX2)
+                __m256 pv = _mm256_set1_ps(p);
+                for (; d + 8u <= m->head_dim; d += 8u) {
+                    _mm256_storeu_ps(out_h + d, _mm256_fmadd_ps(pv, kont_avx2_load_f16x8(vt + d), _mm256_loadu_ps(out_h + d)));
+                }
+#endif
+                for (; d < m->head_dim; ++d) out_h[d] += p * kont_cpu_f16_lut_read(vt[d]);
             } else {
                 const float *vt = slab_kv_ptr_f32(m, seq->arena, t_bid, layer, t_slot, 1) + (size_t)kvh * m->head_dim;
                 for (uint32_t d = 0; d < m->head_dim; ++d) out_h[d] += p * vt[d];
@@ -382,12 +351,11 @@ static void cpu_linear_wt_dispatch(const kont_weight_tensor_t *wt, float *y, con
         kont_gemm_nt_q4(y, x, (const uint8_t *)wt->data, B, N, K);
         return;
     }
-    if (wt->dtype == KONT_DTYPE_F16) {
-        kont_gemm_nt_f16(y, x, (const uint16_t *)wt->data, B, N, K);
-        return;
-    }
     if (wt->dtype == KONT_DTYPE_F32) {
         kont_gemm_nt_f32(y, x, (const float *)wt->data, B, N, K, det);
+        return;
+    }
+    if (kont_gemm_nt_quant_simd_ex(wt->dtype, y, x, wt->data, B, N, K, 0u, 0)) {
         return;
     }
     const kont_dtype_traits_t *tr = kont_dtype_traits(wt->dtype);
@@ -400,7 +368,7 @@ static void cpu_linear_wt_dispatch(const kont_weight_tensor_t *wt, float *y, con
     for (uint32_t n = 0; n < N; ++n) {
         tr->dequant_row_f32(base + (size_t)n * row_bytes, row_buf, K);
         for (uint32_t b = 0; b < B; ++b) {
-            y[(size_t)b * N + n] = pairwise_dot_f32(x + (size_t)b * K, row_buf, 0, K);
+            y[(size_t)b * N + n] = kont_dot_f32_1row(x + (size_t)b * K, row_buf, K);
         }
     }
     if (row_buf != stack_buf) free(row_buf);
@@ -814,66 +782,14 @@ static const float *cpu_logits_ptr(const void *ctx, uint32_t batch_idx) {
     return cc->last_logits + (size_t)batch_idx * cc->model->vocab_size;
 }
 
-static int32_t cpu_verify_quant_gemm_0ulp(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size) {
-    const kont_dtype_traits_t *tr = kont_dtype_traits(w_dtype);
-    if (!tr || tr->block_elems == 0u || tr->block_bytes == 0u) return 0;
-    uint32_t blk = tr->block_elems;
-    uint32_t K = ((dim > 0u ? dim : blk) + blk - 1u) / blk * blk;
-    uint32_t N = (dim >= 16u) ? ((dim > 64u) ? 64u : dim) : 16u;
-    uint32_t B = (batch_size >= 2u) ? ((batch_size > 16u) ? 16u : batch_size) : 2u;
-    size_t w_bytes = (size_t)N * ((size_t)K / (size_t)blk) * (size_t)tr->block_bytes;
-
-    float *x = (float *)malloc((size_t)B * K * sizeof(float));
-    float *w_f32 = (float *)malloc((size_t)N * K * sizeof(float));
-    uint8_t *w_q = (uint8_t *)malloc(w_bytes);
-    float *y_batched = (float *)malloc((size_t)B * N * sizeof(float));
-    float *y_single = (float *)malloc((size_t)N * sizeof(float));
-    if (!x || !w_f32 || !w_q || !y_batched || !y_single) {
-        free(x); free(w_f32); free(w_q); free(y_batched); free(y_single);
-        return 0;
-    }
-
-    uint64_t rng = 0x9e3779b97f4a7c15ULL ^ (uint64_t)w_dtype;
-    for (size_t i = 0; i < (size_t)B * K; ++i) {
-        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
-        x[i] = ((float)((int32_t)(rng >> 33) - 1073741824) / 1073741824.0f) * 1.25f;
-    }
-    for (size_t i = 0; i < (size_t)N * K; ++i) {
-        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
-        w_f32[i] = ((float)((int32_t)(rng >> 33) - 1073741824) / 1073741824.0f) * 0.5f;
-    }
-
-    int32_t ok = kont_quantize_f32_to_dtype(w_f32, N, K, w_dtype, w_q);
-    if (ok) {
-        kont_weight_tensor_t wt;
-        memset(&wt, 0, sizeof(wt));
-        wt.data = w_q;
-        wt.byte_len = w_bytes;
-        wt.rows = N;
-        wt.cols = K;
-        wt.dtype = w_dtype;
-        cpu_linear_wt_dispatch(&wt, y_batched, x, B, N, K, 1);
-        for (uint32_t b = 0; b < B && ok; ++b) {
-            cpu_linear_wt_dispatch(&wt, y_single, x + (size_t)b * K, 1u, N, K, 1);
-            if (memcmp(y_batched + (size_t)b * N, y_single, (size_t)N * sizeof(float)) != 0 ||
-                isnan(y_single[0])) {
-                ok = 0;
-            }
-        }
-    }
-    free(x); free(w_f32); free(w_q); free(y_batched); free(y_single);
-    return ok;
-}
-
 static int32_t cpu_verify_0ulp(kont_op_kind_t op_kind, kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size) {
     if (op_kind == KONT_OP_RMSNORM) return kont_verify_batch_invariance_f32(dim, batch_size);
-    if (op_kind == KONT_OP_GEMM && w_dtype == KONT_DTYPE_F32) return kont_verify_batch_gemm_invariance_f32(dim, batch_size);
     if (op_kind == KONT_OP_GEMM && w_dtype == KONT_DTYPE_Q4_0) return kont_verify_cpu_simd_q4_parity(dim, batch_size);
     if (op_kind == KONT_OP_GEMM &&
-        (w_dtype == KONT_DTYPE_F16 || w_dtype == KONT_DTYPE_BF16 ||
+        (w_dtype == KONT_DTYPE_F32 || w_dtype == KONT_DTYPE_F16 || w_dtype == KONT_DTYPE_BF16 ||
          w_dtype == KONT_DTYPE_FP8_E4M3 || w_dtype == KONT_DTYPE_Q8_0 ||
          w_dtype == KONT_DTYPE_Q4_K_M || w_dtype == KONT_DTYPE_Q6_K)) {
-        return cpu_verify_quant_gemm_0ulp(w_dtype, dim, batch_size);
+        return kont_verify_cpu_simd_quant_parity(w_dtype, dim, batch_size);
     }
     return 0;
 }

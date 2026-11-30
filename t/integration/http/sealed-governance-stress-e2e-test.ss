@@ -673,4 +673,68 @@
             (displayln "[SCHEME LIVE CPU SIMD BACKEND-AGNOSTIC E2E] backend=cpu adv_schema_dfa=#t cpu_radix_0ulp=#t auto_tool_sse=#t cpu_sampler_logprobs=#t"))
           (finally
             (%kill-pid! (process-pid proc))
-            (with-catch void (lambda () (close-port proc)))))))))
+            (with-catch void (lambda () (close-port proc)))))))
+
+    (test-case "Part 4: Phase 2 Live CPU SIMD vs Metal Q8_0 GGUF Parity, B=1==B=2 0-ULP & Throughput Gate"
+      (let ((gguf-path ".cache/models/qwen25-0.5b-q8_0.gguf")
+            (tok-path  ".cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json"))
+        (when (and (file-exists? gguf-path) (file-exists? tok-path))
+          (let* ((launch-gguf
+                  (lambda (port backend)
+                    (open-process
+                      (list path: ".gerbil/bin/kontinuum-serve"
+                            arguments: (list "-:p4,max-heap=2G")
+                            environment:
+                              (list (string-append "KONTINUUM_PORT=" (number->string port))
+                                    (string-append "KONTINUUM_MODEL_DIR=" gguf-path)
+                                    (string-append "KONTINUUM_TOKENIZER_PATH=" tok-path)
+                                    "KONTINUUM_DTYPE=q8_0"
+                                    "KONTINUUM_FORMAT=gguf"
+                                    (string-append "KONTINUUM_BACKEND=" backend)
+                                    "KONTINUUM_ARENA_BLOCKS=256")
+                            stdin-redirection: #f
+                            stdout-redirection: #f
+                            stderr-redirection: #f))))
+                 (req (hash ("prompt" "Explain binary search in one sentence:")
+                            ("max_tokens" 16)
+                            ("temperature" 0.0)
+                            ("verify_logits" #t)
+                            ("disable_sharing" #t)))
+                 (cpu-txt "") (metal-txt "") (cpu-tok-s 0.0))
+            (let* ((p-cpu (%pick-free-port))
+                   (proc-cpu (launch-gguf p-cpu "cpu")))
+              (try
+                (%wait-health p-cpu 60)
+                (let-values (((st1 r1) (%http-json p-cpu "POST" "/v1/completions" req)))
+                  (check st1 => 200)
+                  (set! cpu-txt (%hget (car (%hget r1 "choices")) "text"))
+                  (let* ((dms (%hpath r1 "kontinuum" "timeline" "decode_ms"))
+                         (ct (%hpath r1 "usage" "completion_tokens"))
+                         (chain1 (%hpath r1 "kontinuum" "logits_chain")))
+                    (set! cpu-tok-s (if (and (real? dms) (> dms 0.0)) (/ (* ct 1000.0) dms) 0.0))
+                    (check (>= cpu-tok-s 15.0) => #t)
+                    ;; Concurrent B=1 == B=2 0-ULP logits_chain parity on CPU Q8_0 GGUF
+                    (let* ((t1 (spawn (lambda () (%http-json p-cpu "POST" "/v1/completions" req))))
+                           (t2 (spawn (lambda () (%http-json p-cpu "POST" "/v1/completions"
+                                                   (hash ("prompt" "What is 2+2?") ("max_tokens" 8) ("disable_sharing" #t)))))))
+                      (let-values (((sb1 rb1) (thread-join! t1))
+                                   ((sb2 _rb2) (thread-join! t2)))
+                        (check sb1 => 200)
+                        (check sb2 => 200)
+                        (check (%hget (car (%hget rb1 "choices")) "text") => cpu-txt)
+                        (check (%hpath rb1 "kontinuum" "logits_chain") => chain1)))))
+                (finally
+                  (%kill-pid! (process-pid proc-cpu))
+                  (with-catch void (lambda () (close-port proc-cpu))))))
+            (let* ((p-met (%pick-free-port))
+                   (proc-met (launch-gguf p-met "metal")))
+              (try
+                (%wait-health p-met 60)
+                (let-values (((stm rm) (%http-json p-met "POST" "/v1/completions" req)))
+                  (check stm => 200)
+                  (set! metal-txt (%hget (car (%hget rm "choices")) "text")))
+                (finally
+                  (%kill-pid! (process-pid proc-met))
+                  (with-catch void (lambda () (close-port proc-met))))))
+            (check cpu-txt => metal-txt)
+            (displayln "[SCHEME PHASE-2 CPU vs METAL Q8_0 GGUF] exact_text_parity=#t cpu_b1_eq_b2_0ulp=#t cpu_tok_s=" cpu-tok-s)))))))
