@@ -1,0 +1,324 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+package GraphKvEpochAndRouter {
+    private import ScalarValues::*;
+    private import Kontinuum::KontinuumInvariant;
+    private import GraphKvCachePolicy::NonPrefixKvAdmitted;
+
+    // -------------------------------------------------------------------------
+    // Architectural Ownership & Verification Triad Requirements
+    // -------------------------------------------------------------------------
+
+    requirement <'REQ-SINGLE-SEARCH-OWNER'> singleSearchEngineOwnership : 'KontinuumInvariant' {
+        doc /* Marlin (`marlin-agent-core`) owns structural search, Org Elements / GQL / ASP AST projection, dual-digest evidence chains, DE01/ATMS/Dusa signals, and Tarjan SCC graphs. Kontinuum consumes ONLY a thin bound Graph-KV interface and MUST NOT duplicate a search engine or source-world domain layer. */
+    }
+
+    requirement <'REQ-FORMAL-TRIAD-SPLIT'> formalVerificationTriadSplit : 'KontinuumInvariant' {
+        doc /* Formal verification follows a non-overlapping triad: SysML v2 owns architectural ownership, requirements, and cross-plane admission boundaries; Lean 4 owns unbounded algebraic, cache-simulation, DAG-semantic, and phase-diagram theorems; Quint owns stateful concurrent protocol transitions, interleavings, and negative mutants without duplicating Lean arithmetic. */
+    }
+
+    requirement <'REQ-PEER-ORG-EPOCH'> peerSharedOrgEpochAndCas : 'KontinuumInvariant' {
+        doc /* Peer agents share one immutable L0/L1 Org-mode epoch cut with ASCENT scope-filtered L2/L3 delta tails and lock-free CAS claiming (zero Main/Sub-Agent hierarchy). Compaction cadence follows the Lean discrete global optimum (SharedOrgEpochAmortization.lean) and collapses to R*=1 under root churn. Concurrent peer CAS races and rollover are checked in shared_org_epoch_cas.qnt. */
+    }
+
+    requirement <'REQ-DECOUPLED-SHARED-CONSULT'> decoupledSharedContextConsultation : 'KontinuumInvariant' {
+        doc /* Unlike prompt-level vLLM Semantic Routing, BOTH open-weight local Kontinuum peers and closed Frontier models share ONE decoupled Org-mode as Context and Marlin evidence chain. Local peers first accumulate and distill M1 evidence into a compact slice; Frontier consultation is triggered by evidence-chain hazards (epistemic_conflict, active defeater, open frontiers, competing worlds) OR Frontier capability classes (worldKnowledge, deepCodeAudit, adversarialRedTeam). Frontier feedback writes back into shared Org context as epoch-fenced M2-frontier-advisory (Anti-LWW: never silently overwriting M1) and upgrades to M1 only via sound oracle verification (StructuralSemanticRouter.lean, structural_semantic_router.qnt). */
+    }
+
+    requirement <'REQ-ENGINE-LEVERAGE-CONTRACT'> engineGraphKvLeverageContract : 'KontinuumInvariant' {
+        doc /* Against the core-proposition strongest adversarial baseline — Marlin (search + topology sort + dual-digest) + vLLM/SGLang (APC/Radix + Session Handle + LRU + ngram spec-decode) — Kontinuum separates 0-ULP proactive zombie-KV HBM reclamation (subject to GPU-fence and shared-prefix refcount custody, zombie_kv_hbm_reclaim.qnt) from explicit ModelSpec DAG-Attention + Tree-RoPE non-prefix reuse, and gates end-to-end 10x claims by the measured raw kernel latency ratio kappa (GraphKvLeveragePhaseDiagram.lean). */
+    }
+
+    // -------------------------------------------------------------------------
+    // Cross-Plane Boundary Records
+    // -------------------------------------------------------------------------
+
+    item def PeerEpochCut {
+        doc /* Peer-to-peer Org-mode task slot at a shared epoch cut.
+           claimedByPeer == 0 represents an unclaimed task. */
+        attribute contextId : Integer;
+        attribute epoch : Integer;
+        attribute claimedByPeer : Integer;
+        attribute done : Boolean;
+    }
+
+    item def ConsultationSignals {
+        doc /* Decoupled shared-context consultation boundary:
+           capabilityKind: 0 = structuralLocal, 1 = worldKnowledge,
+           2 = deepCodeAudit, 3 = adversarialRedTeam. */
+        attribute capabilityKind : Integer;
+        attribute requiresRepoContext : Boolean;
+        attribute m1Converged : Boolean;
+        attribute de01Clean : Boolean;
+        attribute uniqueDeduction : Boolean;
+        attribute epistemicConflict : Boolean;
+        attribute activeDefeater : Boolean;
+        attribute openFrontiersNonEmpty : Boolean;
+        attribute competingWorlds : Boolean;
+        attribute distilledPacketReady : Boolean;
+    }
+
+    item def FrontierWritebackEnvelope {
+        doc /* Epoch-fenced Frontier feedback writeback into shared Org context. */
+        attribute consultEpoch : Integer;
+        attribute currentEpoch : Integer;
+        attribute contradictsM1 : Boolean;
+        attribute oracleVerified : Boolean;
+    }
+
+    item def TtlWindowPolicy {
+        doc /* Scenario A closed-API prompt-cache TTL window coalescer state.
+           Prevents the sparse-escalation cold-write TTL trap while guaranteeing
+           zero starvation for urgent or max-wait-expired requests. */
+        attribute nowMs : Integer;
+        attribute cacheExpiresAtMs : Integer;
+        attribute queuedCount : Integer;
+        attribute batchTarget : Integer;
+        attribute oldestAgeMs : Integer;
+        attribute maxWaitMs : Integer;
+        attribute urgent : Boolean;
+    }
+
+    item def ZombieSlabCustody {
+        doc /* Physical custody state for proactive HBM zombie-KV reclamation.
+           Proactive reclaim MUST NOT fire while a logical session holds the
+           slab, a GPU command ticket is in flight, or shared prefix refs > 0. */
+        attribute invalidatedBySource : Boolean;
+        attribute logicalLive : Boolean;
+        attribute gpuInflight : Boolean;
+        attribute sharedPrefixRefs : Integer;
+    }
+
+    // -------------------------------------------------------------------------
+    // Cross-Plane Admission Boundary Predicates
+    // -------------------------------------------------------------------------
+
+    calc def MayClaimPeerTask {
+        doc /* Lock-free peer CAS claim admission: succeeds only on an open,
+           unclaimed task whose epoch matches the peer's observed cut. */
+        in item slot : PeerEpochCut;
+        in expectedEpoch : Integer;
+        return : Boolean;
+        slot.claimedByPeer == 0 and not slot.done and slot.epoch == expectedEpoch
+    }
+
+    calc def MayCommitPeerTask {
+        doc /* Stale-epoch fencing on task settlement: only the claiming peer
+           holding the current authoritative epoch may commit completion. */
+        in item slot : PeerEpochCut;
+        in peer : Integer;
+        in heldEpoch : Integer;
+        return : Boolean;
+        peer > 0 and slot.claimedByPeer == peer and not slot.done and slot.epoch == heldEpoch
+    }
+
+    calc def SelectConsultationAction {
+        doc /* Decoupled Shared-Context Consultation dispatch:
+           0 = bypassM1 (clean structuralLocal only),
+           1 = localAccumulate (local open peer executes or distills evidence first),
+           2 = consultFrontier (send distilled evidence packet or stateless query). */
+        in item s : ConsultationSignals;
+        return : Integer;
+        if s.capabilityKind == 1 and not s.requiresRepoContext ? 2
+        else if (s.epistemicConflict or s.activeDefeater or s.openFrontiersNonEmpty or
+                 s.competingWorlds or s.capabilityKind == 1 or s.capabilityKind == 2 or
+                 s.capabilityKind == 3) ?
+            (if s.distilledPacketReady ? 2 else 1)
+        else if s.m1Converged and s.de01Clean and s.uniqueDeduction ? 0
+        else 1
+    }
+
+    calc def ClassifyFrontierWriteback {
+        doc /* Anti-LWW epoch-fenced writeback classification:
+           0 = rejectedStaleEpoch, 1 = epistemicConflict,
+           2 = m2FrontierAdvisory, 3 = m1VerifiedPromoted. */
+        in item w : FrontierWritebackEnvelope;
+        return : Integer;
+        if w.consultEpoch != w.currentEpoch ? 0
+        else if w.contradictsM1 ? 1
+        else if w.oracleVerified ? 3
+        else 2
+    }
+
+    calc def TtlWindowAction {
+        doc /* Scenario A TTL window coalescing decision:
+           0 = enqueue_wait (coalesce into next warm burst),
+           1 = flush_warm_hit (closed-API prefix cache is currently warm),
+           2 = flush_cold_window (urgent, batch full, or maxWait reached). */
+        in item p : TtlWindowPolicy;
+        return : Integer;
+        if p.nowMs < p.cacheExpiresAtMs ? 1
+        else if p.urgent or p.queuedCount >= p.batchTarget or p.oldestAgeMs >= p.maxWaitMs ? 2
+        else 0
+    }
+
+    calc def MayProactivelyReclaimSlab {
+        doc /* Proactive HBM zombie-KV reclaim boundary (Lever B, 0-ULP):
+           reclaim is legal ONLY after source invalidation, logical detachment,
+           GPU ticket retirement, and zero remaining shared-prefix references. */
+        in item c : ZombieSlabCustody;
+        return : Boolean;
+        c.invalidatedBySource and not c.logicalLive and not c.gpuInflight and c.sharedPrefixRefs == 0
+    }
+
+    calc def UnifiedSystemBoundary {
+        doc /* Cross-plane admission witness exercising positive and negative
+           controls across Peer Org-mode CAS, Decoupled Shared-Context
+           Consultation + Anti-LWW Writeback, Proactive HBM Zombie-KV Custody,
+           and ModelSpec DAG-Attention. */
+        return : Boolean;
+        item openSlot : PeerEpochCut {
+            attribute :>> contextId = 1;
+            attribute :>> epoch = 7;
+            attribute :>> claimedByPeer = 0;
+            attribute :>> done = false;
+        }
+        item claimedSlot : PeerEpochCut {
+            attribute :>> contextId = 1;
+            attribute :>> epoch = 8;
+            attribute :>> claimedByPeer = 3;
+            attribute :>> done = false;
+        }
+        item cleanBypass : ConsultationSignals {
+            attribute :>> capabilityKind = 0;
+            attribute :>> requiresRepoContext = true;
+            attribute :>> m1Converged = true;
+            attribute :>> de01Clean = true;
+            attribute :>> uniqueDeduction = true;
+            attribute :>> epistemicConflict = false;
+            attribute :>> activeDefeater = false;
+            attribute :>> openFrontiersNonEmpty = false;
+            attribute :>> competingWorlds = false;
+            attribute :>> distilledPacketReady = true;
+        }
+        item auditPreDistill : ConsultationSignals {
+            attribute :>> capabilityKind = 2;
+            attribute :>> requiresRepoContext = true;
+            attribute :>> m1Converged = false;
+            attribute :>> de01Clean = true;
+            attribute :>> uniqueDeduction = false;
+            attribute :>> epistemicConflict = false;
+            attribute :>> activeDefeater = false;
+            attribute :>> openFrontiersNonEmpty = false;
+            attribute :>> competingWorlds = false;
+            attribute :>> distilledPacketReady = false;
+        }
+        item auditDistilled : ConsultationSignals {
+            attribute :>> capabilityKind = 2;
+            attribute :>> requiresRepoContext = true;
+            attribute :>> m1Converged = true;
+            attribute :>> de01Clean = true;
+            attribute :>> uniqueDeduction = true;
+            attribute :>> epistemicConflict = false;
+            attribute :>> activeDefeater = false;
+            attribute :>> openFrontiersNonEmpty = false;
+            attribute :>> competingWorlds = false;
+            attribute :>> distilledPacketReady = true;
+        }
+        item statelessWorldKnowledge : ConsultationSignals {
+            attribute :>> capabilityKind = 1;
+            attribute :>> requiresRepoContext = false;
+            attribute :>> m1Converged = false;
+            attribute :>> de01Clean = true;
+            attribute :>> uniqueDeduction = false;
+            attribute :>> epistemicConflict = false;
+            attribute :>> activeDefeater = false;
+            attribute :>> openFrontiersNonEmpty = false;
+            attribute :>> competingWorlds = false;
+            attribute :>> distilledPacketReady = false;
+        }
+        item advisoryWb : FrontierWritebackEnvelope {
+            attribute :>> consultEpoch = 8;
+            attribute :>> currentEpoch = 8;
+            attribute :>> contradictsM1 = false;
+            attribute :>> oracleVerified = false;
+        }
+        item promotedWb : FrontierWritebackEnvelope {
+            attribute :>> consultEpoch = 8;
+            attribute :>> currentEpoch = 8;
+            attribute :>> contradictsM1 = false;
+            attribute :>> oracleVerified = true;
+        }
+        item conflictWb : FrontierWritebackEnvelope {
+            attribute :>> consultEpoch = 8;
+            attribute :>> currentEpoch = 8;
+            attribute :>> contradictsM1 = true;
+            attribute :>> oracleVerified = true;
+        }
+        item staleWb : FrontierWritebackEnvelope {
+            attribute :>> consultEpoch = 7;
+            attribute :>> currentEpoch = 8;
+            attribute :>> contradictsM1 = false;
+            attribute :>> oracleVerified = true;
+        }
+        item ttlWait : TtlWindowPolicy {
+            attribute :>> nowMs = 500;
+            attribute :>> cacheExpiresAtMs = 300;
+            attribute :>> queuedCount = 1;
+            attribute :>> batchTarget = 3;
+            attribute :>> oldestAgeMs = 10;
+            attribute :>> maxWaitMs = 200;
+            attribute :>> urgent = false;
+        }
+        item ttlWarm : TtlWindowPolicy {
+            attribute :>> nowMs = 200;
+            attribute :>> cacheExpiresAtMs = 300;
+            attribute :>> queuedCount = 1;
+            attribute :>> batchTarget = 3;
+            attribute :>> oldestAgeMs = 10;
+            attribute :>> maxWaitMs = 200;
+            attribute :>> urgent = false;
+        }
+        item ttlUrgent : TtlWindowPolicy {
+            attribute :>> nowMs = 500;
+            attribute :>> cacheExpiresAtMs = 300;
+            attribute :>> queuedCount = 1;
+            attribute :>> batchTarget = 3;
+            attribute :>> oldestAgeMs = 10;
+            attribute :>> maxWaitMs = 200;
+            attribute :>> urgent = true;
+        }
+        item safeZombie : ZombieSlabCustody {
+            attribute :>> invalidatedBySource = true;
+            attribute :>> logicalLive = false;
+            attribute :>> gpuInflight = false;
+            attribute :>> sharedPrefixRefs = 0;
+        }
+        item gpuPinnedZombie : ZombieSlabCustody {
+            attribute :>> invalidatedBySource = true;
+            attribute :>> logicalLive = false;
+            attribute :>> gpuInflight = true;
+            attribute :>> sharedPrefixRefs = 0;
+        }
+        item sharedPrefixSlab : ZombieSlabCustody {
+            attribute :>> invalidatedBySource = true;
+            attribute :>> logicalLive = false;
+            attribute :>> gpuInflight = false;
+            attribute :>> sharedPrefixRefs = 2;
+        }
+        MayClaimPeerTask(openSlot, 7) and
+            not MayClaimPeerTask(openSlot, 6) and
+            not MayClaimPeerTask(claimedSlot, 8) and
+            MayCommitPeerTask(claimedSlot, 3, 8) and
+            not MayCommitPeerTask(claimedSlot, 3, 7) and
+            not MayCommitPeerTask(claimedSlot, 4, 8) and
+            SelectConsultationAction(cleanBypass) == 0 and
+            SelectConsultationAction(auditPreDistill) == 1 and
+            SelectConsultationAction(auditDistilled) == 2 and
+            SelectConsultationAction(statelessWorldKnowledge) == 2 and
+            ClassifyFrontierWriteback(advisoryWb) == 2 and
+            ClassifyFrontierWriteback(promotedWb) == 3 and
+            ClassifyFrontierWriteback(conflictWb) == 1 and
+            ClassifyFrontierWriteback(staleWb) == 0 and
+            TtlWindowAction(ttlWait) == 0 and
+            TtlWindowAction(ttlWarm) == 1 and
+            TtlWindowAction(ttlUrgent) == 2 and
+            MayProactivelyReclaimSlab(safeZombie) and
+            not MayProactivelyReclaimSlab(gpuPinnedZombie) and
+            not MayProactivelyReclaimSlab(sharedPrefixSlab) and
+            not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
+            NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
+            not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)
+    }
+}

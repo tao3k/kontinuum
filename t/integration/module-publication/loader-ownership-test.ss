@@ -19,8 +19,8 @@
     (test-case "admit-module-test-layout! enforces every local Loader owner across all mounts and rejects flat t/ suites"
       (def published (admit-kontinuum-test-layout!))
       (check (pair? published) => #t)
-      ;; All 22 local Yuanxu owners across Profiles, Runtime, Compiler, Kernel, Server, Scenarios, Proofs.Quint
-      (check (>= (length published) 22) => #t)
+      ;; All 23 local Yuanxu owners across Profiles, Runtime, Compiler, Kernel, Server, Scenarios, Proofs.Quint
+      (check (>= (length published) 23) => #t)
       ;; Zero stray *-test.ss files directly under t/
       (check (filter (lambda (name) (string-suffix? "-test.ss" name))
                      (directory-files tests-root))
@@ -41,6 +41,7 @@
           tao3k/kontinuum/runtime/evolution/interface
           tao3k/kontinuum/compiler/contract-decoder/interface
           tao3k/kontinuum/compiler/ascent-scheduler/interface
+          tao3k/kontinuum/compiler/graph-kv-bridge/interface
           tao3k/kontinuum/compiler/graph-ir/interface
           tao3k/kontinuum/compiler/extension-registry/interface
           tao3k/kontinuum/compiler/live-evolution/interface

@@ -347,7 +347,7 @@ build-server: build-smp-substrate
       GERBIL_PATH="$stage" \
       GERBIL_LOADPATH="$stage/lib:{{ smp_lib_dir }}" \
       {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e \
-        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "runtime/concurrency/atomic") (gxc: "runtime/temporal-causality/store") (gxc: "runtime/evidence/store") (gxc: "runtime/evolution/engine") (gxc: "compiler/contract-decoder/dfa-compiler") (gxc: "compiler/contract-decoder/tool-call-compiler") (gxc: "kernel/tile-schedule/funcs") (gxc: "kernel/tile-schedule/online-solver") (gxc: "server/http-gateway/http-json") (gxc: "server/http-gateway/fact-store") (gxc: "server/http-gateway/plan-owner") (gxc: "server/http-gateway/plan-repair") (gxc: "server/http-gateway/serve-types") (gxc: "server/http-gateway/joint-scheduler") (gxc: "server/http-gateway/merge-contract") (gxc: "server/http-gateway/plas-scheduler") (gxc: "server/http-gateway/scheduler-loop") (gxc: "server/http-gateway/tree-orchestrator") (gxc: "server/http-gateway/tree-search") (gxc: "server/http-gateway/live-evolution-routes") (gxc: "server/http-gateway/http-routes") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" optimize: #t verbose: #t))'; \
+        '(import :std/make) (let ((cc "-I{{ justfile_directory() }}/csrc") (ld "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}")) (make `((gxc: "runtime/concurrency/atomic") (gxc: "runtime/temporal-causality/store") (gxc: "runtime/evidence/store") (gxc: "runtime/evolution/engine") (gxc: "compiler/contract-decoder/dfa-compiler") (gxc: "compiler/contract-decoder/tool-call-compiler") (gxc: "kernel/tile-schedule/funcs") (gxc: "kernel/tile-schedule/online-solver") (gxc: "server/http-gateway/http-json") (gxc: "server/http-gateway/fact-store") (gxc: "server/http-gateway/plan-owner") (gxc: "server/http-gateway/plan-repair") (gxc: "server/http-gateway/serve-types") (gxc: "server/http-gateway/joint-scheduler") (gxc: "server/http-gateway/merge-contract") (gxc: "server/http-gateway/plas-scheduler") (gxc: "server/http-gateway/scheduler-loop") (gxc: "server/http-gateway/tree-orchestrator") (gxc: "server/http-gateway/tree-search") (gxc: "server/http-gateway/live-evolution-routes") (gxc: "compiler/graph-kv-bridge/epoch-core") (gxc: "compiler/graph-kv-bridge/c11-custody") (gxc: "server/http-gateway/graph-kv-bridge-routes") (gxc: "server/http-gateway/http-routes") (exe: "server/http-gateway/main" bin: "kontinuum-serve" "-cc-options" ,cc "-ld-options" ,ld)) srcdir: "." libdir: "'"$stage/lib"'" bindir: "'"$stage/bin"'" prefix: "tao3k/kontinuum" optimize: #t verbose: #t))'; \
       if [ "$(uname -s)" = Darwin ]; then python3 "{{ justfile_directory() }}/server/http-gateway/package_macos_service.py" "$stage/bin/kontinuum-serve" "{{ smp_serve_dir }}"; \
       else mv "$stage/bin/kontinuum-serve" "{{ smp_serve_bin }}"; fi
 
@@ -437,6 +437,12 @@ verify-quint: verify-execution-checkpoint
     quint test dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/clause_checkpoint_handoff.qnt
     quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/clause_checkpoint_handoff.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/shared_org_epoch_cas.qnt
+    quint test --backend=typescript --max-samples=1 dev/proofs/quint/transactional-plan-rollback/shared_org_epoch_cas.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/structural_semantic_router.qnt
+    quint test --backend=typescript --max-samples=1 dev/proofs/quint/transactional-plan-rollback/structural_semantic_router.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
+    quint test --backend=typescript --max-samples=1 dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/clause_suffix_rejoin.qnt
     quint test --backend=typescript dev/proofs/quint/transactional-plan-rollback/clause_suffix_rejoin.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/entropy_branch_governor.qnt
@@ -612,6 +618,9 @@ verify-quint: verify-execution-checkpoint
 [group('proofs')]
 verify-lean:
     lean dev/proofs/lean/ClauseSuffixRejoin.lean
+    lean -DwarningAsError=true dev/proofs/lean/SharedOrgEpochAmortization.lean
+    lean -DwarningAsError=true dev/proofs/lean/StructuralSemanticRouter.lean
+    lean -DwarningAsError=true dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean
     lean dev/proofs/lean/EntropyBranchGovernor.lean
     lean dev/proofs/lean/ContinuationKV.lean
     lean dev/proofs/lean/TreeCancelRadixRefinement.lean

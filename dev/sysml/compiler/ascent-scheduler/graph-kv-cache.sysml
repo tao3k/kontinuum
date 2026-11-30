@@ -51,6 +51,35 @@ package GraphKvCachePolicy {
         candidate == 0 or (closedSupport and SameEvidenceCut(observed,current) and
             ((candidate == 1 and aLive) or (candidate == 2 and bLive)))
     }
+    calc def MarlinEvidenceKvAdmitted {
+        doc /* Bridges Marlin's dual-digest evidence chain (`evidence-chain.ss`)
+           into Kontinuum Graph-KV: M1 structural claims ignore content-only
+           comment/whitespace drift when `structuralClean` holds, while DE01
+           negative-domain expansion, ATMS total-justification loss, stale
+           fencing epoch, or untrusted taint reject KV reuse fail-closed. */
+        in isM1 : Boolean; in structuralClean : Boolean;
+        in contentSensitive : Boolean; in contentClean : Boolean;
+        in negDomainExpanded : Boolean; in atmsSurviving : Boolean;
+        in sameEpoch : Boolean; in untrustedTainted : Boolean; return : Boolean;
+        isM1 and structuralClean and (not contentSensitive or contentClean) and
+            not negDomainExpanded and atmsSurviving and sameEpoch and not untrustedTainted
+    }
+    calc def NonPrefixKvAdmitted {
+        doc /* Explicitly gates non-prefix KV reuse after an earlier edit at
+           `editPos < segPos` by the loaded ModelSpec attention contract:
+           contract 0 = denseCausal (forbidden), 1 = localWindow (`lookback`),
+           2 = certified dagCertified (`ancestorsClean`, Tree-RoPE + DAG mask). */
+        in contractKind : Integer; in ancestorsClean : Boolean;
+        in lookback : Integer; in editPos : Integer; in segPos : Integer;
+        in sameTokensAndBinding : Boolean; in liveAuthorized : Boolean; return : Boolean;
+        sameTokensAndBinding and liveAuthorized and
+            (if segPos < editPos ? true
+             else if segPos == editPos ? false
+             else if contractKind == 0 ? false
+             else if contractKind == 1 ? (editPos + lookback < segPos)
+             else if contractKind == 2 ? ancestorsClean
+             else false)
+    }
 
     item def EventParent {
         doc /* Source-issued edge in the finite temporal lens. Ranks certify

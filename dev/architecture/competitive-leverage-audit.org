@@ -26,6 +26,96 @@ suffix. A tool that has already performed a write needs a durable receipt and
 an application-defined retry policy. Restoring an inference continuation alone
 cannot undo an external write. This is a proposed acceptance scenario.
 
+* Deployment tiers, strongest adversarial baseline, and formal phase diagram
+:PROPERTIES:
+:CUSTOM_ID: adversarial-phase-diagram
+:END:
+
+Separate domain search ownership from engine KV custody before claiming any
+end-to-end multiplier. Marlin (=marlin-agent-core=) owns structural search,
+Org Elements / GQL / ASP AST projection, dual-digest evidence chains
+(=evidence-chain.ss=), DE01/ATMS/Dusa signals and Tarjan SCC graphs;
+Kontinuum consumes only a thin bound Graph-KV interface without duplicating a
+search engine. Formal verification follows a non-overlapping triad: SysML v2
+declares module ownership, requirements and cross-plane boundary predicates;
+Lean 4 proves unbounded algebraic, optimization, cache-simulation,
+DAG-semantic and phase-diagram theorems; Quint checks finite concurrent
+protocol interleavings, stateful TTL clocks and negative mutants without
+duplicating Lean arithmetic.
+[[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml::package GraphKvEpochAndRouter][Ownership, requirements and boundary contracts]] ·
+[[file:../sysml/clause/c4-context.sysml::calc def BeyondPrefixGraphKvBoundary][Cross-plane admission witness]]
+
+As a core proposition, measure engine-internal Graph-KV claims against the
+strongest adversarial baseline: *Marlin (full search + topology sort +
+dual-digest) + vLLM/SGLang (APC/Radix + Session Handle + LRU + ngram
+spec-decode)*. Any Kontinuum speedup over this baseline must arise from
+engine-internal topology/custody awareness and must explicitly debit
+Kontinuum's raw kernel latency ratio =\kappa = \text{kappa10} / 10= relative
+to the competitor (currently ~3.7–4.5× on local Metal Qwen2.5-0.5B prefill).
+
+| Operating tier / model | Verified leverage mechanism (Lean 4 + Quint) | Exact 10× threshold / witness | Red-Team falsifier (where it loses or ties) |
+|------------------------+----------------------------------------------+-------------------------------+---------------------------------------------|
+| Tier 0: Peer shared Org-mode epochs (works on closed APIs / vLLM / SGLang without self-hosting Kontinuum) | Frozen =L0/L1= backbone (=P=) + ASCENT-filtered =L2/L3= delta tail (=dScope=) + lock-free peer CAS claiming (no Main/Sub-Agent hierarchy). | Global discrete optimum =R^*= satisfies =A \cdot dScope \cdot (R^*-1)R^* \le 2P \le A \cdot dScope \cdot R^*(R^*+1)=. At =A=16, P=8000, L3=400, dScope=20, R^*=7=: 1,881,600 vs 119,040 (*15.80×* vs naive mutable shared prefix); saves exact =(A-1)P= cold tokens vs siloed agent chats. | When scoped churn reaches =A \cdot dScope \ge P=, =R^*=1= and frozen epochs collapse to rebuilding every round (=high_churn_collapses_to_r1=). |
+| Tier 1: Decoupled Shared-Context Consultation & Feedback Loop (open Kontinuum peers + closed Frontier models sharing one Org-mode context, distinct from prompt-level vLLM Semantic Router) | Local open peers + Marlin accumulate & distill M1 evidence (=tRaw \to tDistilled=) first; Frontier is consulted on compact distilled slices at evidence hazards (=epistemic_conflict=, defeater, open frontiers, competing worlds) OR Frontier capability classes (=worldKnowledge=, =deepCodeAudit=, =adversarialRedTeam=), and feedback writes back into shared Org context (Anti-LWW =M2-frontier-advisory= -> oracle-gated =M1=) inherited by all peers. | Deep code audit / adversarial review witness (=tRaw=50, tDistilled=3, kExplore=15, kAudit=1, kDrill=1, kFollowup=10=, 100% COLD Frontier pricing): *15,500 vs 400 = 38.75×* cheaper than warm vLLM prompt-level routing (=decoupled_tenfold_vs_vllm_router_witness=). | 1. Pure one-shot world-knowledge query (=kExplore=kFollowup=0, tDistilled=tRaw=) ties vLLM router at *1.0×* (=oneshot_world_knowledge_parity=). 2. Lossy distillation forcing 12 cold drill-downs costs 7,504 vs 1,400 (=lossy_distillation_drilldown_falsifier=). 3. Large un-distilled closed-API prefixes hit the *TTL trap* (12,331 vs 10,500, =ttl_trap_counterexample=) unless distilled or window-coalesced (=2,831=). |
+| Tier 2 (Lever B, 0-ULP on standard dense models): Proactive Zombie-KV HBM Reclaim | ASCENT source invalidation immediately frees zombie KV slabs after GPU ticket retirement and zero shared-prefix refs, preventing cyclic LRU HBM thrashing. | When =M + 1 \le \text{cap} < M + Z=, LRU scores exact *0/M* hits per cycle (=lru_cyclic_thrashing_zero_hits=) while Kontinuum holds *M/M* hits (=kont_all_live_hits=). | When HBM is over-provisioned (=M + Z \le \text{cap}=), LRU also scores *M/M* hits (*1.0×* parity, =lru_overprovisioned_full_hits=). Premature reclaim under in-flight GPU tickets or shared prefixes causes UAF/corruption (caught in =zombie_kv_hbm_reclaim.qnt=). |
+| Tier 2 (Lever A, explicit =ModelSpec=): DAG-Attention + Tree-RoPE non-prefix KV | Ancestor-only =treeRopePos= and DAG causal mask keep KV bit-exact for every node outside the edited node's forward cone across variable-length edits (=dag_nonprefix_kv_exact=). | Warm prefill clears 10× vs 1D linear prefix cache iff =20 \cdot \bar{c} \le N= (=dag_warm_tenfold_iff=). | Dense chains or giant Tarjan SCC cliques where =\bar{c} = N= fail (=dag_dense_scc_falsifier=); standard dense causal models are explicitly forbidden from non-prefix skip (=dense_causal_forbids_skip=). |
+
+Charging raw kernel latency =\kappa = \text{kappa10} / 10= end-to-end against
+the strongest baseline (=unified_tenfold_phase_diagram_iff=) yields four
+mechanized regimes in =phase_diagram_witnesses=:
+
+- *No HBM thrashing, dense model, current \kappa = 4.0×*: Kontinuum loses
+  (60,010 vs 15,100 scaled units; 3.97× slower). Host-only lookup wins cannot
+  overcome a 4× raw GPU deficit.
+- *HBM thrashing cliff (50× prefill) + 4× forced-span decode, current \kappa = 4.0×*:
+  Kontinuum wins *4.29×* end-to-end (60,100 vs 14,010), yet still misses 10×.
+- *Same 0-ULP HBM thrashing cliff + 4× forced-span decode at \kappa = 1.5×*:
+  clears 10× end-to-end (*11.43×*, 60,100 vs 5,260).
+- *Certified DAG-Attention (25× prefill) + 5× forced-span decode at \kappa = 1.5×*:
+  clears 10× end-to-end (*10.00×*, 60,100 vs 6,010) even without HBM pressure.
+
+Thin zero-duplication Scheme integration (=Compiler.graph-kv-bridge=) and the
+true-SMP HTTP/JSON gateway (=/v1/graph-kv/{epoch,consult,reconcile}=, configured
+via explicit =graph-kv-gateway-config= / =KONTINUUM_GRAPH_KV_*= env overrides with
+fail-closed HTTP 400 validation and native C11 =kont_arena_t= + =kont_radix_t=
+custody, bridged from Marlin's Rust gRPC =SearchGateway= / =AppServer= using
+official =reqwest= + =url= + =serde= + =wiremock= loopback-only =.no_proxy()=
+client and official Gerbil =:std/net/http/client= + =:std/encoding/hex=) realize
+Tiers 0/1 and Tier 2 Lever B without embedding a Rust sidecar in Kontinuum.
+On Kontinuum's native C11 =kont_arena_t= + =kont_radix_t= substrate (64 KiB
+slabs, 20 cycles, =M=256= live backbones, =Z=256= transient zombies, =cap=384=),
+LRU records *0 / 5,120* hits (384 peak slabs, 8.35 ms host slab time) whereas
+Lever B proactive reclaim records *5,120 / 5,120* hits (257 peak slabs, 3.40 ms
+host slab time, 0 leaked slabs on destroy). At =M=64, Z=64, cap=128=
+(over-provisioned Red-Team control), both arms score *1,280 / 1,280* hits
+(1.0× hit parity, with 65 vs 128 peak slabs).
+
+Live upstream DeepSeek API comparison (=benchmarks/deepseek-graph-kv-comparison.ss --live=,
+=https://api.deepseek.com/anthropic=, =deepseek-flash=, =run=1796054331924=,
+19,860 B shared =L0/L1= Org backbone, each arm isolated with a distinct nonce
+header so zero cross-arm prefix-cache leakage can occur):
+
+| Arm (6-turn peer code-audit workload) | API calls | Cold input tok | Upstream =cache_read= tok | Hit % | Effective bill units (10:1) | DeepSeek API wall (ms) |
+|---------------------------------------+-----------+----------------+---------------------------+-------+-----------------------------+------------------------|
+| Arm 1: Naive mutable prefix baseline | 6 | 40,076 | 0 | 0.0% | 400,760 (1.00×) | 6,368.5 |
+| Arm 2: Tier 0 Frozen =L0/L1= Org Epoch (0 local GPU) | 6 | 7,502 | 32,640 | 81.3% | 107,660 (3.72×) | 7,372.5 |
+| Arm 3: Tier 1A Structural Router + TTL Coalescer | 2 | 6,850 | 6,528 | 48.8% | 75,028 (5.34×) | 2,196.8 |
+| Arm 4: Tier 1B Decoupled Distilled Audit + Writeback | 1 | 151 | 0 | 0.0% | 1,510 (265.4× vs Arm 1; 71.3× vs Arm 2) | 1,174.5 |
+
+Arm 4 figures report upstream DeepSeek API spend/latency only; local Marlin
+search/distillation and open-weight Kontinuum turns for the offloaded exploration
+and post-writeback remediation steps are debited separately on local hardware.
+[[file:../../benchmarks/deepseek-graph-kv-comparison.ss][Reproducible DeepSeek 4-arm harness]] ·
+[[file:../../compiler/graph-kv-bridge/interface.ss][Yuanxu GraphKvBridge]] ·
+[[file:../../server/http-gateway/graph-kv-bridge-routes.ss][True-SMP HTTP/JSON gateway]] ·
+[[file:../../t/integration/marlin-graph-kv-bridge-test.ss][Live Marlin evidence-chain integration]] ·
+[[file:../proofs/lean/SharedOrgEpochAmortization.lean::theorem optimal_epoch_period_global][Discrete epoch optimum and churn collapse]] ·
+[[file:../proofs/quint/transactional-plan-rollback/shared_org_epoch_cas.qnt::run peerCasRaceTest][Peer CAS races and split-brain mutant]] ·
+[[file:../proofs/lean/StructuralSemanticRouter.lean::theorem decoupled_tenfold_vs_vllm_router_witness][Decoupled shared-context consultation vs vLLM prompt router & falsifiers]] ·
+[[file:../proofs/quint/transactional-plan-rollback/structural_semantic_router.qnt::run exhaustiveCapabilityAndSignalTest][1,024-state capability/signal matrix and Anti-LWW writeback mutants]] ·
+[[file:../proofs/lean/GraphKvLeveragePhaseDiagram.lean::theorem unified_tenfold_phase_diagram_iff][Unified HBM/DAG/kappa phase diagram]] ·
+[[file:../proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt::run exhaustiveReclaimInterleavingsTest][HBM reclaim interleavings and UAF/shared-prefix mutants]]
+
 * Audit basis and measured envelope
 
 Kontinuum reference revision =b5d8662a9da32c4f74359a0b45f08023d861d5d1=.

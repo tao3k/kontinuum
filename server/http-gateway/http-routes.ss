@@ -21,7 +21,8 @@
         "./scheduler-loop.ss"
         "./tree-orchestrator.ss"
         "./tree-search.ss"
-        "./live-evolution-routes.ss")
+        "./live-evolution-routes.ss"
+        "./graph-kv-bridge-routes.ss")
 
 (export make-http-router)
 
@@ -193,6 +194,11 @@
                 handle-evolution-calibrate
                 try-causal-bypass!)
       (make-evolution-gateway s.facts))
+    (defvalues (handle-graph-kv-epoch
+                handle-graph-kv-consult
+                handle-graph-kv-reconcile)
+      (make-graph-kv-gateway
+        (graph-kv-gateway-config-from-env (max 64 s.arena-blocks))))
     (def (handle-plans update?)
       (lambda ((req : Request) (resp : ResponseHandler))
         (def method (Request-method req))
@@ -603,4 +609,7 @@
       path: "/v1/tree/search" (new-closure-handler handle-tree-search)
       path: "/v1/evolution/epoch" (new-closure-handler handle-evolution-epoch)
       path: "/v1/evolution/admit" (new-closure-handler handle-evolution-admit)
-      path: "/v1/evolution/calibrate" (new-closure-handler handle-evolution-calibrate))))
+      path: "/v1/evolution/calibrate" (new-closure-handler handle-evolution-calibrate)
+      path: "/v1/graph-kv/epoch" (new-closure-handler handle-graph-kv-epoch)
+      path: "/v1/graph-kv/consult" (new-closure-handler handle-graph-kv-consult)
+      path: "/v1/graph-kv/reconcile" (new-closure-handler handle-graph-kv-reconcile))))

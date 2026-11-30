@@ -39,6 +39,7 @@ package 'Kontinuum' {
             part 'extensionRegistry' : 'YuanxuModule';
             part 'contractDecoder' : 'YuanxuModule';
             part 'ascentScheduler' : 'YuanxuModule';
+            part 'graphKvBridge' : 'YuanxuModule';
         }
 
         part 'kernelPlane' : 'ArchitecturalPlane' {
@@ -65,6 +66,9 @@ package 'Kontinuum' {
             part paper : 'YuanxuModule';
             part clauseSuffixRejoinProof : 'FormalArtifact';
             part entropyBranchGovernorProof : 'FormalArtifact';
+            part sharedOrgEpochAmortizationProof : 'FormalArtifact';
+            part structuralSemanticRouterProof : 'FormalArtifact';
+            part graphKvLeveragePhaseDiagramProof : 'FormalArtifact';
         }
     }
 
@@ -87,6 +91,12 @@ package 'Kontinuum' {
     dependency 'engine-uses-ascent-scheduler'
         from 'kontinuumEngine'::'runtimePlane'::'inferenceEngine'
         to 'kontinuumEngine'::'compilerPlane'::'ascentScheduler';
+    dependency 'graph-kv-bridge-uses-ascent-scheduler'
+        from 'kontinuumEngine'::'compilerPlane'::'graphKvBridge'
+        to 'kontinuumEngine'::'compilerPlane'::'ascentScheduler';
+    dependency 'graph-kv-bridge-uses-recurrent-state'
+        from 'kontinuumEngine'::'compilerPlane'::'graphKvBridge'
+        to 'kontinuumEngine'::'runtimePlane'::'recurrentState';
     dependency 'thread-scheduler-drives-substrate'
         from 'kontinuumEngine'::'runtimePlane'::'threadScheduler'
         to 'kontinuumEngine'::'kernelPlane'::'substrate';

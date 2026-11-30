@@ -8,6 +8,26 @@ package C4ContextClause {
     private import GraphKvCachePolicy::*;
     private import GraphKv::SlotEditPageKind;
 
+    calc def BeyondPrefixGraphKvBoundary {
+        doc /* Verifies Marlin dual-digest/DE01/ATMS KV admission, ModelSpec
+           non-prefix attention gating (denseCausal, localWindow, dagCertified),
+           and cross-plane Epoch CAS / Structural Semantic Router / Zombie-KV
+           custody boundaries without duplicating Lean algebra. */
+        return : Boolean;
+        GraphKvCachePolicy::MarlinEvidenceKvAdmitted(true,true,false,false,false,true,true,false) and
+            not GraphKvCachePolicy::MarlinEvidenceKvAdmitted(true,true,true,false,false,true,true,false) and
+            not GraphKvCachePolicy::MarlinEvidenceKvAdmitted(true,true,false,true,true,true,true,false) and
+            not GraphKvCachePolicy::MarlinEvidenceKvAdmitted(true,true,false,true,false,false,true,false) and
+            not GraphKvCachePolicy::MarlinEvidenceKvAdmitted(true,true,false,true,false,true,false,false) and
+            not GraphKvCachePolicy::MarlinEvidenceKvAdmitted(true,true,false,true,false,true,true,true) and
+            not GraphKvCachePolicy::NonPrefixKvAdmitted(0,true,0,2,50,true,true) and
+            GraphKvCachePolicy::NonPrefixKvAdmitted(1,true,4,2,7,true,true) and
+            not GraphKvCachePolicy::NonPrefixKvAdmitted(1,true,4,2,6,true,true) and
+            GraphKvCachePolicy::NonPrefixKvAdmitted(2,true,0,2,50,true,true) and
+            not GraphKvCachePolicy::NonPrefixKvAdmitted(2,false,0,2,50,true,true) and
+            GraphKvEpochAndRouter::UnifiedSystemBoundary()
+    }
+
     calc def BatchedReturnWithSharedPrefix {
         doc /* Pool 4 can settle multiple exclusive leases while a continuation
            still keeps its shared directory. The last directory release transfers

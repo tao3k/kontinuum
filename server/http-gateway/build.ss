@@ -22,6 +22,7 @@
     (gxc: "tree-orchestrator")
     (gxc: "tree-search")
     (gxc: "live-evolution-routes")
+    (gxc: "graph-kv-bridge-routes")
     (gxc: "http-routes")
     (exe: "main" bin: "kontinuum-serve")))
 
