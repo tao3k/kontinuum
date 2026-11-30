@@ -70,7 +70,8 @@
           tao3k/kontinuum/dev/proofs/quint/streaming-lineage-dual-slot/interface
           tao3k/kontinuum/dev/proofs/quint/adaptive-prefill-chunking/interface
           tao3k/kontinuum/dev/proofs/quint/kv-tiering-closed-loop-itl/interface
-          tao3k/kontinuum/dev/proofs/quint/async-prefetch-envelope-itl/interface))
+          tao3k/kontinuum/dev/proofs/quint/async-prefetch-envelope-itl/interface
+          tao3k/kontinuum/dev/proofs/quint/cost-gated-prefetch-longctx/interface))
       (def selected (.call qualification .select owners))
       (check (= (length (.get selected spec)) (length owners)) => #t)
       ((.get selected admit-current)))))

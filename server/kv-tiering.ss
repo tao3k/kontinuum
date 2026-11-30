@@ -46,7 +46,7 @@
 (def *kv-offload-ms-total*   0.0)
 (def *kv-restore-ms-total*   0.0)
 
-;; Phase N2 (Quint Spec #18 & Lean Thms 61--62): True-SMP Disjoint-Slab Async DRAM->HBM Prefetch Engine.
+;; Phase N2 + O1 (Quint Specs #18--#19 & Lean Thms 61--64): True-SMP Disjoint-Slab Cost-Gated Async Prefetch.
 (def *kv-pf-chan*            #f)
 (def *kv-pf-hint-mu*         (make-mutex 'kv-pf-hints))
 (def *kv-pf-hints*           '())
@@ -55,8 +55,43 @@
 (def *kv-pf-zero-stall-hits* (make-atomic-fxbox 0))
 (def *kv-pf-partial-waits*   (make-atomic-fxbox 0))
 (def *kv-pf-hint-count*      (make-atomic-fxbox 0))
+(def *kv-pf-cost-defers-victim* (make-atomic-fxbox 0))
+(def *kv-pf-cost-defers-heavy*  (make-atomic-fxbox 0))
+(def *kv-pf-cost-bypasses-fast* (make-atomic-fxbox 0))
 (def *kv-pf-bg-copy-ms*      0.0)
+(def *kv-copy-ms-per-blk*    0.03)
+(def *kv-copy-rate-samples*  0)
 (def *kv-pf-bg-mu*           (make-mutex 'kv-pf-bg-ms))
+
+(def (kv-prefetch-gate-mode)
+  => :string
+  (let ((v (getenv "KONTINUUM_KV_PREFETCH_GATE" #f)))
+    (cond
+     ((and v (or (string=? v "always") (string=? v "blind"))) "always")
+     ((and v (or (string=? v "hint") (string=? v "hint-only"))) "hint")
+     (else "cost"))))
+
+(def (current-copy-ms-per-blk)
+  => :flonum
+  (mutex-lock! *kv-pf-bg-mu*)
+  (let ((v *kv-copy-ms-per-blk*))
+    (mutex-unlock! *kv-pf-bg-mu*)
+    v))
+
+;; Phase O1 (Lean Thm 64 & Quint #19): bounded 70/30 EWMA copy-rate estimator in [0.004, 2.0] ms/slab.
+(def (record-copy-rate-obs! (nblks : :fixnum) (dt-ms : :flonum))
+  => :void
+  (when (and (fx> nblks 0) (fl> dt-ms 0.05) (fl< dt-ms 10000.0))
+    (let* ((raw (fl/ dt-ms (fixnum->flonum nblks)))
+           (clamped (flmax 0.004 (flmin 2.0 raw))))
+      (mutex-lock! *kv-pf-bg-mu*)
+      (set! *kv-copy-ms-per-blk*
+            (if (fx= *kv-copy-rate-samples* 0)
+              clamped
+              (flmax 0.004 (flmin 2.0 (fl+ (fl* 0.70 *kv-copy-ms-per-blk*) (fl* 0.30 clamped))))))
+      (set! *kv-copy-rate-samples* (fx+ *kv-copy-rate-samples* 1))
+      (mutex-unlock! *kv-pf-bg-mu*)))
+  (void))
 
 (def (kv-async-prefetch-enabled?)
   => :boolean
@@ -77,12 +112,16 @@
                 (let* ((ps (:- (vector-ref msg 0) pinned-session))
                        (dst-seq (vector-ref msg 1))
                        (off (vector-ref msg 2))
+                       (nblks (c-kont-offload-seq-block-count off))
                        (t0 (now-s))
                        (rc (c-kont-seq-copy-dram-into-reserved dst-seq off))
                        (dt (* (- (now-s) t0) 1000.0)))
                   (mutex-lock! *kv-pf-bg-mu*)
                   (set! *kv-pf-bg-copy-ms* (+ *kv-pf-bg-copy-ms* dt))
                   (mutex-unlock! *kv-pf-bg-mu*)
+                  ;; Note: do NOT feed GPU-contended background copy time into `*kv-copy-ms-per-blk*`;
+                  ;; doing so on unified-memory GPUs inflates quiescent `T_sync_copy` estimates 3x
+                  ;; and creates a positive feedback loop into `by-heavy?` deferrals.
                   (using (p ps :- pinned-session)
                     (mutex-lock! p.pf-mu)
                     (atomic-fxbox-set! p.pf-state (if (fx= rc 1) 2 3) (memory-order release))
@@ -120,10 +159,15 @@
   (atomic-fxbox-set! *kv-pf-zero-stall-hits* 0 (memory-order release))
   (atomic-fxbox-set! *kv-pf-partial-waits* 0 (memory-order release))
   (atomic-fxbox-set! *kv-pf-hint-count* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-pf-cost-defers-victim* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-pf-cost-defers-heavy* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-pf-cost-bypasses-fast* 0 (memory-order release))
   (set! *kv-offload-ms-total* 0.0)
   (set! *kv-restore-ms-total* 0.0)
   (mutex-lock! *kv-pf-bg-mu*)
   (set! *kv-pf-bg-copy-ms* 0.0)
+  (set! *kv-copy-ms-per-blk* 0.03)
+  (set! *kv-copy-rate-samples* 0)
   (mutex-unlock! *kv-pf-bg-mu*)
   (void))
 
@@ -213,6 +257,7 @@
                     (set! ps.offload off)
                     (set! ps.block-count nblks)
                     (set! *kv-offload-ms-total* (+ *kv-offload-ms-total* dt))
+                    (record-copy-rate-obs! nblks dt)
                     (atomic-fxbox-fetch-add! *kv-offload-events* 1 (memory-order relaxed))
                     nblks)
                   (begin
@@ -448,6 +493,7 @@
                       (when (> ps.expire-ms now)
                         (c-kont-radix-pin-ttl s.radix ps.phash now (- ps.expire-ms now))))))
                 (set! *kv-restore-ms-total* (+ *kv-restore-ms-total* dt))
+                (record-copy-rate-obs! need dt)
                 (atomic-fxbox-fetch-add! *kv-restore-events* 1 (memory-order relaxed))
                 (values #t #t dt))
               (values #f #f 0.0)))))
@@ -499,10 +545,11 @@
       (let ((shared-blks (fxquotient shared-hbm-toks tpb)))
         (fxmax 2 (fx- full-slabs shared-blks))))))
 
-;; Joint Prefill/Decode Slab Admission Gate (Lean Theorem 58, 61--62 & Quint Specs #17--#18):
-;; Returns `'admit`, `'defer` (bounded backpressure or 1-wave True-SMP async prefetch overlap
-;; while active GPU requests run), or `'oom`.
-(def (admit-headroom-check! (st : server-state) (req : gen-req) (active : :list) (now : :integer))
+;; Joint Prefill/Decode Slab Admission Gate (Lean Theorems 58, 61--65 & Quint Specs #17--#19):
+;; Returns `'admit`, `'defer` (bounded backpressure or O1 cost-gated 1-wave async prefetch
+;; overlap protecting streaming victims & heavy 12K+/PCIe restores), or `'oom`.
+(def (admit-headroom-check! (st : server-state) (req : gen-req) (active : :list) (now : :integer)
+                            (active-wave-ms 15.0) (itl-budget-ms 55.0))
   => :symbol
   (using ((s st :- server-state)
           (r req :- gen-req))
@@ -515,10 +562,25 @@
                           (if (null? xs)
                             acc
                             (lp (cdr xs) (fx+ acc (active-req-remaining-slabs s (car xs)))))))
-               ;; Phase N2 non-blocking GPU-overlap gate: if an active GPU wave is running and
-               ;; this incoming request needs a DRAM->HBM restore, kick Stage-1+2 async prefetch
-               ;; (< 15 us) and defer admission for 1 wave instead of stalling active GPU waves
-               ;; on a synchronous memcpy! Deadlock-free: bypassed whenever `active` is empty.
+               (has-victim?
+                (let vlp ((xs active :- :list))
+                  => :boolean
+                  (cond
+                   ((null? xs) #f)
+                   ((using (a (car xs) :- gen-req)
+                      (or a.stream?
+                          (and a.deadline-ms (< (- a.deadline-ms now) 2000))))
+                    #t)
+                   (else (vlp (cdr xs))))))
+               (gate-mode (kv-prefetch-gate-mode))
+               (rate-ms (current-copy-ms-per-blk))
+               (wave-ms (flmax 4.0 (if (flonum? active-wave-ms) active-wave-ms 15.0)))
+               (victim-floor (flmin 1.5 (fl* 0.12 (flmax 10.0 (if (flonum? itl-budget-ms) itl-budget-ms 55.0)))))
+               ;; Phase O1 Cost-Gated Async Prefetch Overlap (Quint #19 & Lean Thm 63):
+               ;;   - pf-state == 1 (already copying in background): ALWAYS defer 1 wave (free overlap).
+               ;;   - pf-state == 0: defer 1 wave IFF streaming victim protected (est_copy >= victim_floor)
+               ;;     OR heavy copy (2 * est_copy >= T_wave); fast non-streaming batch copies bypass!
+               ;;   - Deadlock-free: strictly bypassed whenever `active` is empty.
                (pf-defer?
                 (and (pair? active)
                      (kv-async-prefetch-enabled?)
@@ -536,7 +598,29 @@
                                              (cond
                                               ((fx= pst 1) #t)
                                               ((fx= pst 0)
-                                               (schedule-async-prefetch-for-entry! s p max-blks act-rem))
+                                               (let* ((nblks (c-kont-offload-seq-block-count p.offload))
+                                                      (est-copy (fl* (fixnum->flonum nblks) rate-ms))
+                                                      (by-victim? (and has-victim? (fl>= est-copy victim-floor)))
+                                                      (by-heavy? (fl>= (fl* 2.0 est-copy) wave-ms)))
+                                                 (cond
+                                                  ((string=? gate-mode "always")
+                                                   (and (schedule-async-prefetch-for-entry! s p max-blks act-rem)
+                                                        (begin
+                                                          (atomic-fxbox-fetch-add! *kv-pf-cost-defers-heavy* 1 (memory-order relaxed))
+                                                          #t)))
+                                                  ((string=? gate-mode "hint")
+                                                   (atomic-fxbox-fetch-add! *kv-pf-cost-bypasses-fast* 1 (memory-order relaxed))
+                                                   #f)
+                                                  ((or by-victim? by-heavy?)
+                                                   (and (schedule-async-prefetch-for-entry! s p max-blks act-rem)
+                                                        (begin
+                                                          (if by-victim?
+                                                            (atomic-fxbox-fetch-add! *kv-pf-cost-defers-victim* 1 (memory-order relaxed))
+                                                            (atomic-fxbox-fetch-add! *kv-pf-cost-defers-heavy* 1 (memory-order relaxed)))
+                                                          #t)))
+                                                  (else
+                                                   (atomic-fxbox-fetch-add! *kv-pf-cost-bypasses-fast* 1 (memory-order relaxed))
+                                                   #f))))
                                               (else #f)))))))))
                        (or (and r.session-id (check-entry! (hash-get s.session-seqs r.session-id)))
                            (and (> r.spine-hash 0) (check-entry! (hash-get s.spine-seqs r.spine-hash))))))))
@@ -577,11 +661,16 @@
             ("offload_ms_total" *kv-offload-ms-total*)
             ("restore_ms_total" *kv-restore-ms-total*)
             ("async_prefetch_enabled" (kv-async-prefetch-enabled?))
+            ("prefetch_gate_mode" (kv-prefetch-gate-mode))
+            ("copy_ms_per_slab_ewma" (current-copy-ms-per-blk))
             ("async_prefetch_hints" (atomic-fxbox-ref *kv-pf-hint-count* (memory-order acquire)))
             ("async_prefetch_started" (atomic-fxbox-ref *kv-pf-started* (memory-order acquire)))
             ("async_prefetch_commits" (atomic-fxbox-ref *kv-pf-commits* (memory-order acquire)))
             ("async_prefetch_zero_stall_hits" (atomic-fxbox-ref *kv-pf-zero-stall-hits* (memory-order acquire)))
             ("async_prefetch_partial_waits" (atomic-fxbox-ref *kv-pf-partial-waits* (memory-order acquire)))
+            ("async_prefetch_cost_defers_victim" (atomic-fxbox-ref *kv-pf-cost-defers-victim* (memory-order acquire)))
+            ("async_prefetch_cost_defers_heavy" (atomic-fxbox-ref *kv-pf-cost-defers-heavy* (memory-order acquire)))
+            ("async_prefetch_cost_bypasses_fast" (atomic-fxbox-ref *kv-pf-cost-bypasses-fast* (memory-order acquire)))
             ("async_prefetch_bg_copy_ms_total"
              (begin
                (mutex-lock! *kv-pf-bg-mu*)

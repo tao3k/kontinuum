@@ -360,6 +360,9 @@
         ;; Phase L regression (>4K / >256 shared blocks sandwiched private-suffix 0-ULP check!):
         (check (c-kont-verify-lineage-gqa-0ulp 64 8 4224 64) => 1)
         (check (c-kont-verify-lineage-gqa-0ulp 128 8 4224 64) => 1)
+        ;; Phase O2 regression (12K / 768 shared blocks long-context Lineage-GQA 0-ULP check!):
+        (check (c-kont-verify-lineage-gqa-0ulp 64 8 12288 64) => 1)
+        (check (c-kont-verify-lineage-gqa-0ulp 128 8 12288 64) => 1)
         ;; Phase H2 / Quint Spec #12 & Lean Thms 43-44: Lineage Trajectory Pool isolation + poison 0-ULP!
         (check (c-kont-verify-lineage-pool-isolation-and-0ulp "metal") => 1)
         ;; Phase J2 / Quint Spec #14 & Lean Thm 49: Selective Final-Token Logits coalesced prefill 0-ULP!

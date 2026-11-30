@@ -31,6 +31,8 @@
         calibrate-hardware-wave-curve!
         select-adaptive-prefill-chunk
         record-prefill-wave-feedback!
+        current-active-wave-ms
+        current-itl-budget-ms
         adaptive-prefill-config-metrics
         reset-mode-selector-stats!
         cleanup-req-mode-state!
@@ -474,6 +476,15 @@
                      (:- (car cs) :fixnum))
                     (else (lp (cdr cs)))))))
             (values chosen (fx< chosen *hw-pf-c-max*) (fx>= chosen 128))))))))
+
+(def (current-active-wave-ms (r-cnt : :fixnum))
+  => :flonum
+  (let ((est (estimate-wave-ms (fxmax 1 r-cnt))))
+    (flmax est *hw-dec-obs-ms*)))
+
+(def (current-itl-budget-ms)
+  => :flonum
+  *hw-itl-budget-ms*)
 
 (def (adaptive-prefill-config-metrics)
   (hash ("chunk_mode" *pf-chunk-mode*)

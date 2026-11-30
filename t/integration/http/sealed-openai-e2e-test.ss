@@ -851,6 +851,8 @@
                       (check (hash-table? kt) => #t)
                       (check (%hget kt "enabled") => #t)
                       (check (%hget kt "async_prefetch_enabled") => #t)
+                      (check (%hget kt "prefetch_gate_mode") => "cost")
+                      (check (> (%hget kt "copy_ms_per_slab_ewma") 0.0) => #t)
                       (check (>= (%hget kt "dram_max_blocks") 4096) => #t)
                       (check (%hget cfg "closed_loop_ewma") => #t)
                       (check (%hget cfg "itl_self_heal_enabled") => #t)

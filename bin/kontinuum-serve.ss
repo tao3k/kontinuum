@@ -352,7 +352,9 @@
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                   (finish-req! s r 'oom))
                  ((fx< (length active) s.max-batch)
-                  (let ((decision (admit-headroom-check! s r active now)))
+                  (let ((decision (admit-headroom-check! s r active now
+                                    (current-active-wave-ms (length active))
+                                    (current-itl-budget-ms))))
                     (cond
                      ((eq? decision 'admit)
                       (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
