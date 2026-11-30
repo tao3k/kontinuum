@@ -3,7 +3,7 @@
 
 # Portable OS-agnostic C11 core + formats + tokenizers + CPU SIMD substrate sources.
 # Shared identically across Linux (CPU/CUDA/Ascend/ROCm) and macOS (CPU/Metal) builds.
-c_portable_sources := "core/topology core/platform_catalog core/arena core/arena_dram core/scheduler core/model core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler formats/safetensors formats/quant_pack formats/gguf tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_backend"
+c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/scheduler core/model core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler formats/safetensors formats/quant_pack formats/gguf tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_backend"
 
 [private]
 prepare-store:
@@ -73,7 +73,7 @@ build-substrate: prepare-store
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
       csrc/ffi-platform.ss csrc/ffi.ss
 
-# Verify strictly portable POSIX C11 CPU-only substrate (ZERO Metal, ZERO Accelerate) + non-SDK accelerator adapters.
+# Verify strictly portable POSIX C11 CPU-only substrate (ZERO Metal, ZERO Accelerate) + execute native 0-ULP verifier on native SIMD & scalar fallback.
 [group('build')]
 verify-portable-c11: prepare-store
     mkdir -p "{{ native_runtime_dir }}/portable-check"
@@ -88,14 +88,24 @@ verify-portable-c11: prepare-store
         -o "${obj}"; \
       objs="${objs} ${obj}"; \
     done; \
+    {{ darwin_env }} cc -shared ${objs} -lpthread -lm -o "{{ native_runtime_dir }}/portable-check/libkontinuum_portable.{{ native_lib_ext }}"; \
+    {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -Werror \
+      -I"{{ justfile_directory() }}/csrc/include" \
+      "{{ justfile_directory() }}/csrc/tools/verify_portable_cpu.c" ${objs} \
+      -lpthread -lm -o "{{ native_runtime_dir }}/portable-check/verify_portable_native"; \
+    "{{ native_runtime_dir }}/portable-check/verify_portable_native"; \
     {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -Werror -DKONT_CPU_FORCE_SCALAR -fPIC -c \
       -I"{{ justfile_directory() }}/csrc/include" \
       -I"{{ justfile_directory() }}/csrc/core" \
       "{{ justfile_directory() }}/csrc/backends/cpu/cpu_backend.c" \
-      -o "{{ native_runtime_dir }}/portable-check/cpu_backend_scalar.o"; \
-    {{ darwin_env }} cc -shared ${objs} -lpthread -lm -o "{{ native_runtime_dir }}/portable-check/libkontinuum_portable.{{ native_lib_ext }}"
+      -o "{{ native_runtime_dir }}/portable-check/backends_cpu_cpu_backend.o"; \
+    {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -Werror \
+      -I"{{ justfile_directory() }}/csrc/include" \
+      "{{ justfile_directory() }}/csrc/tools/verify_portable_cpu.c" ${objs} \
+      -lpthread -lm -o "{{ native_runtime_dir }}/portable-check/verify_portable_scalar"; \
+    "{{ native_runtime_dir }}/portable-check/verify_portable_scalar"
     rm -rf "{{ native_runtime_dir }}/portable-check"
-    @echo "PORTABLE_POSIX_C11_SUBSTRATE_OK (zero Metal/Accelerate, zero warnings)"
+    @echo "PORTABLE_POSIX_C11_SUBSTRATE_OK (zero Metal/Accelerate, native SIMD + scalar executed & verified)"
 
 # Compile all Yuanxu domain mounts declared in init.ss via `gerbil build` (parallel GERBIL_BUILD_CORES).
 [group('build')]
