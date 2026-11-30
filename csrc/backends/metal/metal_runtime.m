@@ -478,6 +478,20 @@ static int32_t metal_probe(kont_backend_info_t *info) {
     return rt->ready;
 }
 
+static const float *kont_metal_plugin_logits_ptr(const void *ctx, uint32_t batch_idx) {
+    const kont_metal_ctx_t *mc = (const kont_metal_ctx_t *)ctx;
+    if (!mc || !mc->model || mc->last_logits_slot < 0 || (uint32_t)mc->last_logits_slot >= KONT_METAL_SLOTS) return NULL;
+    const kont_metal_cmd_slot_t *sl = &mc->slots[mc->last_logits_slot];
+    if (!sl->buf_logits) return NULL;
+    uint32_t row = batch_idx;
+    if (sl->logits_batch > 0u) {
+        if (batch_idx >= sl->logits_batch || !sl->logits_row_map || sl->logits_row_map[batch_idx] < 0) return NULL;
+        row = (uint32_t)sl->logits_row_map[batch_idx];
+    }
+    if (row >= sl->logits_cap) return NULL;
+    return (const float *)sl->buf_logits.contents + (size_t)row * mc->model->vocab_size;
+}
+
 static const kont_backend_ops_t g_metal_backend_ops = {
     .backend_id          = KONT_BACKEND_METAL,
     .name                = "metal",
@@ -492,6 +506,7 @@ static const kont_backend_ops_t g_metal_backend_ops = {
     .inflight_slots      = kont_metal_plugin_inflight_slots,
     .batch_logits_fnv64  = kont_metal_plugin_logits_fnv64,
     .batch_logits_equal  = kont_metal_plugin_logits_equal,
+    .batch_logits_ptr    = kont_metal_plugin_logits_ptr,
     .verify_0ulp         = metal_verify_0ulp,
     .bench_bitset_152k   = metal_bench_bitset_152k,
     .gpu_timeline_stats  = kont_metal_plugin_gpu_timeline_stats,

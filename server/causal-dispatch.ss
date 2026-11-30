@@ -54,7 +54,8 @@
                         (dfa-owned? : :boolean)
                         (contract-dig : :string)
                         (stop-seqs '())
-                        (include-usage? #f))
+                        (include-usage? #f)
+                        (sampling #f))
   => :void
   (using (s st :- server-state)
     (let* ((gpu-info #f)
@@ -79,7 +80,7 @@
                             (build-gen-req s req-id p-str m-toks #f ban-substr eff-sid eff-ttl
                                            timeout-ms contract c4-receipt live-prod-key
                                            spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                           cdfa dfa-owned? stop-seqs)))
+                                           cdfa dfa-owned? stop-seqs sampling)))
                 (set! gpu-plen plen)
                 (enqueue-request! s greq)
                 (let wait-loop ()

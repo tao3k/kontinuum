@@ -10,6 +10,7 @@
         :std/sync/completion
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/graph-kv-serve)
@@ -17,6 +18,7 @@
 (export (struct-out pinned-session)
         (struct-out gen-req)
         (struct-out server-state)
+        req-needs-host-sampler?
         env-int
         remove-eq
         shared-prefix-len
@@ -118,6 +120,8 @@
    (max-tokens       :  :fixnum)
    (ban-substr       :? :string)
    (stop-seqs        :  :list)
+   (sampling         :? sampling-params)
+   (logprob-entries  :- :list)
    (session-id       :? :string)
    (tool-ttl-ms      :? :fixnum)
    (deadline-ms      :? :integer)
@@ -338,6 +342,11 @@
   => :boolean
   (using (r req :- gen-req)
     (fx> (atomic-fxbox-ref r.cancelled? (memory-order acquire)) 0)))
+
+(def (req-needs-host-sampler? (req : gen-req))
+  => :boolean
+  (using (r req :- gen-req)
+    (sampling-params-needs-host-sampler? r.sampling)))
 
 (def (enqueue-request! (st : server-state) (req : gen-req))
   => :void

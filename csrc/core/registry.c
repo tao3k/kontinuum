@@ -848,6 +848,11 @@ int32_t kont_engine_batch_logits_equal(const kont_engine_t *eng, uint32_t idx_a,
     return eng->ops->batch_logits_equal(eng->backend_ctx, idx_a, idx_b);
 }
 
+const float *kont_engine_batch_logits_ptr(const kont_engine_t *eng, uint32_t batch_idx) {
+    if (!eng || !eng->ops || !eng->ops->batch_logits_ptr) return NULL;
+    return eng->ops->batch_logits_ptr(eng->backend_ctx, batch_idx);
+}
+
 int32_t kont_engine_gpu_timeline_stats(const kont_engine_t *eng, kont_gpu_timeline_stats_t *out) {
     if (!out) return 0;
     memset(out, 0, sizeof(*out));

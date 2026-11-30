@@ -220,7 +220,8 @@
                                  (plen : :fixnum)
                                  (n-gen : :fixnum)
                                  kont-meta
-                                 (tool-calls #f))
+                                 (tool-calls #f)
+                                 (logprobs-obj #f))
   => :void
   (cond
    ((eq? reason 'timeout)
@@ -237,34 +238,36 @@
                         ("tool_calls" tool-calls))
                   (hash ("role" "assistant")
                         ("content" text))))
-           (fin (if has-tc? "tool_calls" (symbol->string reason))))
+           (fin (if has-tc? "tool_calls" (symbol->string reason)))
+           (choice (hash ("index" 0)
+                         ("message" msg)
+                         ("finish_reason" fin))))
+      (when logprobs-obj (hash-put! choice "logprobs" logprobs-obj))
       (write-json-response! resp OK
         (hash ("id" req-id)
               ("object" "chat.completion")
               ("created" (now-epoch-s))
               ("model" model-name)
-              ("choices"
-               (list (hash ("index" 0)
-                           ("message" msg)
-                           ("finish_reason" fin))))
+              ("choices" (list choice))
               ("usage" (hash ("prompt_tokens" plen)
                              ("completion_tokens" n-gen)
                              ("total_tokens" (fx+ plen n-gen))))
               ("kontinuum" kont-meta)))))
    (else
-    (write-json-response! resp OK
-      (hash ("id" req-id)
-            ("object" "text_completion")
-            ("created" (now-epoch-s))
-            ("model" model-name)
-            ("choices"
-             (list (hash ("index" 0)
-                         ("text" text)
-                         ("finish_reason" (symbol->string reason)))))
-            ("usage" (hash ("prompt_tokens" plen)
-                           ("completion_tokens" n-gen)
-                           ("total_tokens" (fx+ plen n-gen))))
-            ("kontinuum" kont-meta))))))
+    (let ((choice (hash ("index" 0)
+                        ("text" text)
+                        ("finish_reason" (symbol->string reason)))))
+      (when logprobs-obj (hash-put! choice "logprobs" logprobs-obj))
+      (write-json-response! resp OK
+        (hash ("id" req-id)
+              ("object" "text_completion")
+              ("created" (now-epoch-s))
+              ("model" model-name)
+              ("choices" (list choice))
+              ("usage" (hash ("prompt_tokens" plen)
+                             ("completion_tokens" n-gen)
+                             ("total_tokens" (fx+ plen n-gen))))
+              ("kontinuum" kont-meta)))))))
 
 (def (begin-sse-stream! (resp : ResponseHandler))
   => BufferedWriter

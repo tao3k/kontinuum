@@ -347,7 +347,7 @@
              (if (null? xs)
                (reverse acc)
                (using (r (car xs) :- gen-req)
-                 (let ((lim (if (or r.contract r.dfa) (fx- r.plen 1) r.plen)))
+                 (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r)) (fx- r.plen 1) r.plen)))
                    (lp (cdr xs)
                        (if (and r.seq (not (req-single-flight-waiting? r)) (fx< r.prefill-pos lim))
                          (cons r acc)
@@ -364,7 +364,7 @@
                (pf-cnt 0)
                (_ (for-each
                     (lambda ((r :- gen-req))
-                      (let ((lim (if r.contract (fx- r.plen 1) r.plen)))
+                      (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r)) (fx- r.plen 1) r.plen)))
                         (when (and r.seq (not (req-single-flight-waiting? r)))
                           (if (fx>= r.prefill-pos lim)
                             (begin
@@ -395,7 +395,7 @@
             (when (and (pair? xs) (fx< total-rows budget))
               (using (r (car xs) :- gen-req)
                 (let* ((ppos r.prefill-pos)
-                       (step-masked? (or r.contract r.dfa))
+                       (step-masked? (or r.contract r.dfa (req-needs-host-sampler? r)))
                        (lim (if step-masked? (fx- r.plen 1) r.plen))
                        (rem (fx- lim ppos))
                        (room (fx- budget total-rows))

@@ -808,6 +808,12 @@ static int32_t cpu_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx_b)
                    cc->last_logits + (size_t)idx_b * V, (size_t)V * sizeof(float)) == 0) ? 1 : 0;
 }
 
+static const float *cpu_logits_ptr(const void *ctx, uint32_t batch_idx) {
+    const kont_cpu_ctx_t *cc = (const kont_cpu_ctx_t *)ctx;
+    if (!cc || !cc->model || !cc->last_logits || batch_idx >= cc->last_logits_batch) return NULL;
+    return cc->last_logits + (size_t)batch_idx * cc->model->vocab_size;
+}
+
 static int32_t cpu_verify_quant_gemm_0ulp(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size) {
     const kont_dtype_traits_t *tr = kont_dtype_traits(w_dtype);
     if (!tr || tr->block_elems == 0u || tr->block_bytes == 0u) return 0;
@@ -890,6 +896,7 @@ static const kont_backend_ops_t g_cpu_backend_ops = {
     .inflight_slots      = cpu_inflight_slots,
     .batch_logits_fnv64  = cpu_logits_fnv64,
     .batch_logits_equal  = cpu_logits_equal,
+    .batch_logits_ptr    = cpu_logits_ptr,
     .verify_0ulp         = cpu_verify_0ulp,
     .bench_bitset_152k   = cpu_bench_bitset_152k
 };

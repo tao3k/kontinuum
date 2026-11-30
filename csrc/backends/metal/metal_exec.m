@@ -548,7 +548,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             }
         }
 
-        const int use_sparse_lm = (eff_logits == 1) ? kont_metal_prepare_sparse_lm_head(mc, bc, slot, B, V) : 0;
+        const int use_sparse_lm = (eff_logits == 1 && compute_logits != 3) ? kont_metal_prepare_sparse_lm_head(mc, bc, slot, B, V) : 0;
 
         /* Pass 2: populate per-slot Metal input metadata, page tables, and vocab masks. */
         for (uint32_t b = 0; b < B; ++b) {

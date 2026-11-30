@@ -167,6 +167,7 @@ typedef struct kont_backend_ops {
     int32_t         (*inflight_slots)(void *ctx);
     uint64_t        (*batch_logits_fnv64)(const void *ctx, uint32_t batch_idx);
     int32_t         (*batch_logits_equal)(const void *ctx, uint32_t idx_a, uint32_t idx_b);
+    const float    *(*batch_logits_ptr)(const void *ctx, uint32_t batch_idx);
     int32_t         (*verify_0ulp)(kont_op_kind_t op_kind, kont_dtype_t w_dtype,
                                    uint32_t dim, uint32_t batch_size);
     uint64_t        (*bench_bitset_152k)(uint32_t batch_size, uint32_t iters);
@@ -227,6 +228,7 @@ int32_t             kont_engine_batch_exec(kont_engine_t *eng, kont_batch_ctx_t 
 int32_t             kont_engine_inflight_slots(kont_engine_t *eng);
 uint64_t            kont_engine_batch_logits_fnv64(const kont_engine_t *eng, uint32_t batch_idx);
 int32_t             kont_engine_batch_logits_equal(const kont_engine_t *eng, uint32_t idx_a, uint32_t idx_b);
+const float        *kont_engine_batch_logits_ptr(const kont_engine_t *eng, uint32_t batch_idx);
 int32_t             kont_engine_gpu_timeline_stats(const kont_engine_t *eng, kont_gpu_timeline_stats_t *out);
 void                kont_engine_gpu_timeline_reset(kont_engine_t *eng);
 uint64_t            kont_engine_gpu_cmd_count(const kont_engine_t *eng);

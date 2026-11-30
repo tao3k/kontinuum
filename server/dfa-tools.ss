@@ -10,6 +10,7 @@
         :std/net/http/server
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
@@ -365,7 +366,10 @@
                               (build-kont-response-meta info plen c4-receipt 0.0)
                               info rf-spec))
                  (tcalls (and is-chat? tool-spec
-                              (extract-openai-tool-calls tool-spec req-id text))))
+                              (extract-openai-tool-calls tool-spec req-id text)))
+                 (lp-p (assq 'logprob-entries info))
+                 (lp-obj (and lp-p (pair? (cdr lp-p))
+                              (build-openai-logprobs-obj is-chat? (cdr lp-p)))))
             (write-completion-response! resp is-chat? req-id s.model-name
-                                        reason text plen n-gen kont-meta tcalls)))
+                                        reason text plen n-gen kont-meta tcalls lp-obj)))
          (else (wait-done)))))))

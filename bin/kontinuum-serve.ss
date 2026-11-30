@@ -14,6 +14,7 @@
         :std/time/timeout
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/graph-kv-serve
@@ -116,6 +117,7 @@
               `((req-id . ,r.id)
               (reason . ,reason)
               (text . ,text)
+              (logprob-entries . ,(reverse r.logprob-entries))
               (plen . ,r.plen)
               (n-gen . ,n-gen)
               (ttl-hit? . ,r.ttl-hit?)
@@ -301,6 +303,12 @@
             (set! r.decode-step r.ckpt-step)
             (set! r.last-tok r.ckpt-last-tok)
             (set! r.gen-ids r.ckpt-gen-ids)
+            (when (pair? r.logprob-entries)
+              (let ((drop-n (fxmax 0 (fx- (length r.logprob-entries) r.ckpt-step))))
+                (let dlp ((xs r.logprob-entries :- :list) (k drop-n :- :fixnum))
+                  (if (or (null? xs) (fx<= k 0))
+                    (set! r.logprob-entries xs)
+                    (dlp (cdr xs) (fx- k 1))))))
             (set! r.dfa-state r.ckpt-dfa-state)
             (set! r.rb-ckpt-step r.ckpt-step)
             (set! r.rb-ckpt-gen-ids r.ckpt-gen-ids)
@@ -465,7 +473,7 @@
                                  (if bs
                                    (c-kont-batch-push s.bctx r.seq pos in-tok bs)
                                    (c-kont-batch-push-unmasked s.bctx r.seq pos in-tok))
-                                 (set! wave (cons (cons r first-step?) wave))))))
+                                 (set! wave (cons (vector r first-step? bs) wave))))))
                            cands)
                          (let* ((ow (reverse wave))
                                 (wl (length ow)))
@@ -473,7 +481,17 @@
                              (set! ordered-wave ow)
                              (set! wlen wl)
                              (set! dec-submit-s (now-s))
-                             (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx 1 1)))
+                             (let* ((need-dense?
+                                     (let lp ((ws ow :- :list))
+                                       => :boolean
+                                       (cond
+                                        ((null? ws) #f)
+                                        ((using (rr (vector-ref (car ws) 0) :- gen-req)
+                                           (or (req-needs-host-sampler? rr) rr.verify-logits?))
+                                         #t)
+                                        (else (lp (cdr ws))))))
+                                    (ticket (c-kont-engine-batch-submit-async
+                                              s.engine s.bctx 1 (if need-dense? 3 1))))
                                (if ticket
                                  (set! dec-ticket ticket)
                                  (set! dec-submit-failed? #t))))))))))
@@ -490,7 +508,7 @@
                     (ready '()))
                 (for-each
                   (lambda ((r :- gen-req))
-                    (let ((lim (if (or r.contract r.dfa) (fx- r.plen 1) r.plen)))
+                    (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r)) (fx- r.plen 1) r.plen)))
                       (when (and r.seq
                                  (not (req-single-flight-waiting? r))
                                  (not (in-pf? r))
@@ -508,7 +526,7 @@
                                                       finish-req! maybe-pin-radix-ttl!))
                 (resolve-single-flight-waiters! s active))
 
-              ;; Contract/DFA fast-path: if masked prefill just reached final prompt token with no decode wave.
+              ;; Contract/DFA/Sampler fast-path: if prefill just reached final prompt token with no decode wave.
               (when (and (pair? pf-entries) (not dec-ticket) (not dec-submit-failed?))
                 (let ((c-ready '()))
                   (for-each
@@ -516,7 +534,8 @@
                       (let ((r (vector-ref e 0)))
                         (when (and (memq r active)
                                    (using (rr r :- gen-req)
-                                     (and (or rr.contract rr.dfa) (fx>= rr.prefill-pos (fx- rr.plen 1)))))
+                                     (and (or rr.contract rr.dfa (req-needs-host-sampler? rr))
+                                          (fx>= rr.prefill-pos (fx- rr.plen 1)))))
                           (set! c-ready (cons r c-ready)))))
                     pf-entries)
                   (when (pair? c-ready) (stage-decode! (reverse c-ready)))))
@@ -530,8 +549,8 @@
                      (dc-ms (* (- (now-s) t-dc0) 1000.0)))
                 (if (not (fx= ran wlen))
                   (for-each
-                    (lambda (pair)
-                      (let ((r (car pair)))
+                    (lambda (wv)
+                      (let ((r (vector-ref wv 0)))
                         (set! active (remove-eq r active))
                         (finish-req! s r 'oom)))
                     ordered-wave)
@@ -539,10 +558,16 @@
                     (record-plain-wave-feedback! wlen dc-ms (not pf-ticket))
                     (let res-loop ((idx 0 :- :fixnum) (ws ordered-wave :- :list))
                     (when (pair? ws)
-                      (using (r (caar ws) :- gen-req)
-                        (let* ((first-step? (cdar ws))
-                               (nt (c-kont-batch-result-token s.bctx idx))
+                      (let ((wv (car ws)))
+                      (using (r (vector-ref wv 0) :- gen-req)
+                        (let* ((first-step? (vector-ref wv 1))
+                               (step-bs (vector-ref wv 2))
                                (contract r.contract))
+                          (let-values (((nt lp-entry)
+                                        (if (req-needs-host-sampler? r)
+                                          (sample-engine-batch-row!
+                                            s.engine s.tok idx step-bs r.gen-ids r.sampling r.decode-step)
+                                          (values (c-kont-batch-result-token s.bctx idx) #f))))
                           (set! r.decode-ms (+ r.decode-ms dc-ms))
                           (set! r.spec-passes (fx+ r.spec-passes 1))
                           (when first-step?
@@ -596,6 +621,8 @@
                                     (fnv64-chain r.logits-chain
                                                  (c-kont-engine-batch-logits-fnv64 s.engine idx))))
                             (set! r.gen-ids (cons nt r.gen-ids))
+                            (when lp-entry
+                              (set! r.logprob-entries (cons lp-entry r.logprob-entries)))
                             (set! r.last-tok nt)
                             (set! r.decode-step (fx+ r.decode-step 1))
                             (advance-req-dfa! s r nt)
@@ -662,7 +689,7 @@
                                 (finish-req! s r 'stop))
                                (hit-len?
                                 (set! active (remove-eq r active))
-                                (finish-req! s r 'length))))))))
+                                (finish-req! s r 'length))))))))))
                       (res-loop (fx+ idx 1) (cdr ws)))))))))))
 
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
@@ -696,7 +723,8 @@
                         (cdfa #f)
                         (dfa-owned? #f)
                         (stop-seqs '())
-                        (include-usage? #f))
+                        (include-usage? #f)
+                        (sampling #f))
   => :void
   (using (s st :- server-state)
     ;; Phase N2: trigger predictive async DRAM->HBM prefetch BEFORE BPE tokenization so copy overlaps!
@@ -706,7 +734,8 @@
     (let-values (((req plen)
                   (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
                                  tool-ttl-ms timeout-ms contract c4-receipt producer-key
-                                 spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa dfa-owned? stop-seqs)))
+                                 spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa dfa-owned?
+                                 stop-seqs sampling)))
       (enqueue-request! s req)
       (if stream?
         (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs)
@@ -758,7 +787,8 @@
             (write-json-response! resp Service-Unavailable
               (hash ("error" "evolution_worker_unhealthy_fail_closed") ("epoch_id" (json-get ep "epoch_id"))))
             (let* ((obj (read-request-json req))
-                   (contract-err (validate-canonical-generate-request obj)))
+                   (contract-err (or (validate-canonical-generate-request obj)
+                                     (validate-sampling-request obj))))
               (if contract-err
                 (write-json-response! resp Bad-Request
                   (hash ("error" "canonical_entrypoint_contract_violation") ("detail" contract-err)))
@@ -774,6 +804,7 @@
                        (stream-opts (json-get obj "stream_options"))
                        (include-usage? (and (hash-table? stream-opts) (eq? (json-get stream-opts "include_usage") #t)))
                        (stop-seqs (parse-stop-sequences obj))
+                       (sampling (parse-sampling-params obj (now-ms)))
                        (ban-raw (json-get obj "ban_substr")) (ban-substr (and (string? ban-raw) ban-raw))
                        (sid-raw (json-get obj "session_id")) (session-id (and (string? sid-raw) sid-raw))
                        (ttl-raw (json-get obj "tool_ttl_ms"))
@@ -827,14 +858,14 @@
                                       ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                       live-prod-key contaminated? applied-facts
                                       spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                      tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage?))
+                                      tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling))
                                   (begin
                                     (set! dfa-handed-off? #t)
                                     (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                                        ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                                        live-prod-key spec-w spec-b ad-cut verify-logits?
                                                        eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                                       stop-seqs include-usage?)))))))))))))))))
+                                                       stop-seqs include-usage? sampling)))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

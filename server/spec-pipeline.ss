@@ -16,6 +16,7 @@
         :std/sync/channel
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering)
@@ -843,7 +844,8 @@
                     (disable-sharing? : :boolean)
                     (cdfa #f)
                     (dfa-owned? #f)
-                    (stop-seqs '()))
+                    (stop-seqs '())
+                    (sampling #f))
   (using (s st :- server-state)
     (let* ((t-tok0 (now-s))
            (pvec (encode-to-vector s.tok prompt-str))
@@ -861,12 +863,13 @@
            (dl (and timeout-ms (> timeout-ms 0)
                     (+ (now-ms) (inexact->exact (floor timeout-ms)))))
            (dfa-start (if cdfa (c-kont-dfa-start-state cdfa) -1))
+           (host-samp? (sampling-params-needs-host-sampler? sampling))
            (req (make-gen-req
                   req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe producer-key) producer-key
-                  (fxmax 1 max-toks) ban-substr stop-seqs session-id tool-ttl-ms dl stream? contract
+                  (fxmax 1 max-toks) ban-substr stop-seqs sampling '() session-id tool-ttl-ms dl stream? contract
                   (make-atomic-fxbox 0)
                   #f #f #f cdfa (and cdfa dfa-owned? #t) dfa-start dfa-start '() 0 0 0 '() #f 0 #f 0.0 s-hash s-tlen p-entries #f
-                  (if (or cdfa (pair? stop-seqs)) 0 (fxmax -2 spec-w)) (fxmax 1 spec-b) (fxmax 0 ad-cut)
+                  (if (or cdfa (pair? stop-seqs) host-samp?) 0 (fxmax -2 spec-w)) (fxmax 1 spec-b) (fxmax 0 ad-cut)
                   verify-logits? disable-sharing?
                   0 0 0 0 0 2000 0 0 0.0 0 14695981039346656037
                   (now-s) 0.0 tok-ms 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0

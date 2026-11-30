@@ -386,7 +386,7 @@
       (for-each
         (lambda ((r :- gen-req))
           (cond
-           ((or (fx< r.prefill-pos r.plen) r.contract r.dfa)
+           ((or (fx< r.prefill-pos r.plen) r.contract r.dfa (req-needs-host-sampler? r) (pair? r.stop-seqs))
             (set! direct-rev (cons r direct-rev)))
            ((and (fx> r.spec-branches 1) (fx> r.speculative-w 0))
             (set! multi-rev (cons r multi-rev)))
