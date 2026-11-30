@@ -16,11 +16,15 @@
 
 (export now-s
         now-ms
+        now-epoch-s
         encode-to-vector
         decode-token-list
         string-contains?
         string-prefix?
         string-suffix?
+        parse-stop-sequences
+        find-earliest-stop-index
+        trim-at-stop-sequences
         hash-bytes-fnv1a
         hash-bytes-fnv1a-salted
         json-get
@@ -50,6 +54,10 @@
 (def (now-ms)
   => :integer
   (:- (inexact->exact (floor (* (now-s) 1000.0))) :integer))
+
+(def (now-epoch-s)
+  => :integer
+  (:- (inexact->exact (floor (now-s))) :integer))
 
 (def (encode-to-vector (tok : :foreign) (text : :string))
   => :vector
@@ -82,6 +90,53 @@
         (fl (string-length suf)))
     (and (fx>= sl fl)
          (string=? (substring s (fx- sl fl) sl) suf))))
+
+(def (%string-find-index (hay : :string) (needle : :string))
+  => :fixnum
+  (let ((hl (string-length hay))
+        (nl (string-length needle)))
+    (if (or (fx= nl 0) (fx> nl hl))
+      -1
+      (let lp ((i 0 :- :fixnum))
+        => :fixnum
+        (cond
+         ((fx> (fx+ i nl) hl) -1)
+         ((string=? (substring hay i (fx+ i nl)) needle) i)
+         (else (lp (fx+ i 1))))))))
+
+(def (parse-stop-sequences obj)
+  => :list
+  (let ((raw (and (hash-table? obj) (hash-key? obj "stop") (hash-get obj "stop"))))
+    (cond
+     ((or (not raw) (void? raw)) '())
+     ((and (string? raw) (fx> (string-length raw) 0)) (list raw))
+     ((list? raw)
+      (let lp ((xs raw :- :list) (acc '() :- :list) (cnt 0 :- :fixnum))
+        => :list
+        (cond
+         ((or (null? xs) (fx>= cnt 4)) (reverse acc))
+         ((and (string? (car xs)) (fx> (string-length (car xs)) 0))
+          (lp (cdr xs) (cons (car xs) acc) (fx+ cnt 1)))
+         (else (lp (cdr xs) acc cnt)))))
+     (else '()))))
+
+(def (find-earliest-stop-index (text : :string) (stops : :list))
+  => (Maybe :fixnum)
+  (let ((best (let lp ((xs stops :- :list) (b -1 :- :fixnum))
+                => :fixnum
+                (if (null? xs)
+                  b
+                  (let ((idx (%string-find-index text (:- (car xs) :string))))
+                    (lp (cdr xs)
+                        (if (and (fx>= idx 0) (or (fx< b 0) (fx< idx b))) idx b)))))))
+    (if (fx>= best 0) best #f)))
+
+(def (trim-at-stop-sequences (text : :string) (stops : :list))
+  => :string
+  (if (null? stops)
+    text
+    (let ((idx (find-earliest-stop-index text stops)))
+      (if idx (substring text 0 idx) text))))
 
 (def (hash-bytes-fnv1a (vec : :vector))
   => :integer
@@ -186,6 +241,7 @@
       (write-json-response! resp OK
         (hash ("id" req-id)
               ("object" "chat.completion")
+              ("created" (now-epoch-s))
               ("model" model-name)
               ("choices"
                (list (hash ("index" 0)
@@ -199,6 +255,7 @@
     (write-json-response! resp OK
       (hash ("id" req-id)
             ("object" "text_completion")
+            ("created" (now-epoch-s))
             ("model" model-name)
             ("choices"
              (list (hash ("index" 0)
@@ -215,15 +272,18 @@
                           '(("Content-Type" . "text/event-stream")
                             ("Cache-Control" . "no-cache"))))
 
-(def (write-sse-chunk! (writer : BufferedWriter) (req-id : :string) (piece : :string))
+(def (write-sse-chunk! (writer : BufferedWriter) (req-id : :string) (piece : :string)
+                       (model-name #f))
   => :void
   (let* ((chunk-obj
           (hash ("id" req-id)
                 ("object" "chat.completion.chunk")
+                ("created" (now-epoch-s))
                 ("choices"
                  (list (hash ("index" 0)
                              ("delta" (hash ("content" piece)))
                              ("finish_reason" #!void))))))
+         (_ (when (string? model-name) (hash-put! chunk-obj "model" model-name)))
          (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
     (BufferedWriter-write-string-utf8 writer payload)
     (BufferedWriter-flush writer)))
@@ -232,26 +292,23 @@
                                   (req-id : :string)
                                   (model-name : :string)
                                   (tool-calls : :list)
-                                  (kont-meta #f))
+                                  (kont-meta #f)
+                                  (usage-obj #f))
   => :void
   (def (%emit-chunk! delta fin meta?)
     (let ((chunk-obj
-           (if (and meta? kont-meta)
-             (hash ("id" req-id)
-                   ("object" "chat.completion.chunk")
-                   ("model" model-name)
-                   ("choices"
-                    (list (hash ("index" 0)
-                                ("delta" delta)
-                                ("finish_reason" fin))))
-                   ("kontinuum" kont-meta))
-             (hash ("id" req-id)
-                   ("object" "chat.completion.chunk")
-                   ("model" model-name)
-                   ("choices"
-                    (list (hash ("index" 0)
-                                ("delta" delta)
-                                ("finish_reason" fin))))))))
+           (hash ("id" req-id)
+                 ("object" "chat.completion.chunk")
+                 ("created" (now-epoch-s))
+                 ("model" model-name)
+                 ("choices"
+                  (list (hash ("index" 0)
+                              ("delta" delta)
+                              ("finish_reason" fin)))))))
+      (when (and meta? kont-meta)
+        (hash-put! chunk-obj "kontinuum" kont-meta))
+      (when (and meta? usage-obj)
+        (hash-put! chunk-obj "usage" usage-obj))
       (BufferedWriter-write-string-utf8
         writer (string-append "data: " (json->string chunk-obj) "\n\n"))
       (BufferedWriter-flush writer)))
@@ -296,16 +353,21 @@
 (def (write-sse-meta-chunk! (writer : BufferedWriter)
                             (req-id : :string)
                             (reason : :symbol)
-                            kont-meta)
+                            kont-meta
+                            (model-name #f)
+                            (usage-obj #f))
   => :void
   (let* ((chunk-obj
           (hash ("id" req-id)
                 ("object" "chat.completion.chunk")
+                ("created" (now-epoch-s))
                 ("choices"
                  (list (hash ("index" 0)
                              ("delta" (hash))
                              ("finish_reason" (symbol->string reason)))))
                 ("kontinuum" kont-meta)))
+         (_ (when (string? model-name) (hash-put! chunk-obj "model" model-name)))
+         (_ (when usage-obj (hash-put! chunk-obj "usage" usage-obj)))
          (payload (string-append "data: " (json->string chunk-obj) "\n\n")))
     (BufferedWriter-write-string-utf8 writer payload)
     (BufferedWriter-flush writer)))
@@ -339,6 +401,26 @@
   => LogSink
   (LogSink (make-quiet-http-sink "/kontinuum/httpd" ERROR)))
 
+;;; Extract plain text from either a string or an OpenAI content-part list
+;;; (`[{"type": "text", "text": "..."}, ...]`).
+(def (%message-content->string c)
+  => :string
+  (cond
+   ((string? c) c)
+   ((list? c)
+    (:- (call-with-output-string
+          (lambda (p)
+            (for-each
+              (lambda (part)
+                (cond
+                 ((string? part) (display part p))
+                 ((hash-table? part)
+                  (let ((txt (json-get part "text")))
+                    (when (string? txt) (display txt p))))))
+              c)))
+        :string))
+   (else "")))
+
 (def (format-chat-prompt messages (tools-block #f))
   => :string
   (:- (call-with-output-string
@@ -354,7 +436,7 @@
               (when (pair? xs)
                 (let* ((m (car xs))
                        (role (or (json-get m "role") "user"))
-                       (content (let ((c (json-get m "content"))) (if (string? c) c "")))
+                       (content (%message-content->string (json-get m "content")))
                        (tcalls (json-get m "tool_calls")))
                   (cond
                    ((and first? has-sys? (string? tools-block) (fx> (string-length tools-block) 0))
@@ -518,12 +600,31 @@
                   (%opt-bool? cc "taint_clean"))))
     #t #f))
 
+(def (%valid-stop-field? v)
+  => :boolean
+  (cond
+   ((or (not v) (void? v)) #t)
+   ((string? v) #t)
+   ((list? v)
+    (and (fx<= (length v) 4)
+         (let lp ((xs v :- :list))
+           => :boolean
+           (or (null? xs) (and (string? (car xs)) (lp (cdr xs)))))))
+   (else #f)))
+
 ;;; Returns `#f` when `obj` conforms to the sealed canonical OpenAI request
 ;;; envelope contract, or an error detail string when a contract check fails.
 (def (validate-canonical-generate-request obj)
   (cond
    ((not (hash-table? obj))
     "request body must be a JSON object")
+   ((and (hash-key? obj "stop") (not (%valid-stop-field? (hash-get obj "stop"))))
+    "invalid stop: expected string or list of up to 4 strings")
+   ((and (hash-key? obj "stream_options")
+         (let ((so (hash-get obj "stream_options")))
+           (not (or (void? so) (not so)
+                    (and (hash-table? so) (%opt-bool? so "include_usage"))))))
+    "invalid stream_options: expected object with optional boolean include_usage")
    ((and (hash-key? obj "fact_updates")
          (let ((fu (hash-get obj "fact_updates")))
            (not (and (list? fu)

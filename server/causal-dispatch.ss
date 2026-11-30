@@ -52,7 +52,9 @@
                         rf-spec
                         cdfa
                         (dfa-owned? : :boolean)
-                        (contract-dig : :string))
+                        (contract-dig : :string)
+                        (stop-seqs '())
+                        (include-usage? #f))
   => :void
   (using (s st :- server-state)
     (let* ((gpu-info #f)
@@ -77,7 +79,7 @@
                             (build-gen-req s req-id p-str m-toks #f ban-substr eff-sid eff-ttl
                                            timeout-ms contract c4-receipt live-prod-key
                                            spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                           cdfa dfa-owned?)))
+                                           cdfa dfa-owned? stop-seqs)))
                 (set! gpu-plen plen)
                 (enqueue-request! s greq)
                 (let wait-loop ()
@@ -131,15 +133,19 @@
       (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
         (hash-put! kont-meta "c4_graph_kv" c4-receipt))
       (if stream?
-        (let ((writer (begin-sse-stream! resp)))
+        (let ((writer (begin-sse-stream! resp))
+              (usage-obj (and include-usage?
+                              (hash ("prompt_tokens" gpu-plen)
+                                    ("completion_tokens" n-gen)
+                                    ("total_tokens" (fx+ gpu-plen n-gen))))))
           (with-catch
             (lambda (_e) (void))
             (lambda ()
               (if (and is-chat? (list? tcalls) (pair? tcalls))
-                (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta)
+                (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta usage-obj)
                 (begin
                   (when (and (string? text) (fx> (string-length text) 0))
-                    (write-sse-chunk! writer req-id text))
-                  (write-sse-meta-chunk! writer req-id reason kont-meta)))
+                    (write-sse-chunk! writer req-id text s.model-name))
+                  (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj)))
               (write-sse-done! writer))))
         (write-completion-response! resp is-chat? req-id s.model-name reason text gpu-plen n-gen kont-meta tcalls)))))

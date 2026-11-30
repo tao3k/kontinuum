@@ -836,7 +836,8 @@
                     (verify-logits? : :boolean)
                     (disable-sharing? : :boolean)
                     (cdfa #f)
-                    (dfa-owned? #f))
+                    (dfa-owned? #f)
+                    (stop-seqs '()))
   (using (s st :- server-state)
     (let* ((t-tok0 (now-s))
            (pvec (encode-to-vector s.tok prompt-str))
@@ -856,10 +857,10 @@
            (dfa-start (if cdfa (c-kont-dfa-start-state cdfa) -1))
            (req (make-gen-req
                   req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe producer-key) producer-key
-                  (fxmax 1 max-toks) ban-substr session-id tool-ttl-ms dl stream? contract
+                  (fxmax 1 max-toks) ban-substr stop-seqs session-id tool-ttl-ms dl stream? contract
                   (make-atomic-fxbox 0)
                   #f #f #f cdfa (and cdfa dfa-owned? #t) dfa-start dfa-start '() 0 0 0 '() #f 0 #f 0.0 s-hash s-tlen p-entries #f
-                  (if cdfa 0 (fxmax -2 spec-w)) (fxmax 1 spec-b) (fxmax 0 ad-cut)
+                  (if (or cdfa (pair? stop-seqs)) 0 (fxmax -2 spec-w)) (fxmax 1 spec-b) (fxmax 0 ad-cut)
                   verify-logits? disable-sharing?
                   0 0 0 0 0 2000 0 0 0.0 0 14695981039346656037
                   (now-s) 0.0 tok-ms 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0

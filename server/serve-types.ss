@@ -117,6 +117,7 @@
    (producer-key     :  :string)
    (max-tokens       :  :fixnum)
    (ban-substr       :? :string)
+   (stop-seqs        :  :list)
    (session-id       :? :string)
    (tool-ttl-ms      :? :fixnum)
    (deadline-ms      :? :integer)

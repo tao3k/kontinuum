@@ -221,6 +221,14 @@
       'matching)
      (else 'prose))))
 
+(def (%max-stop-holdback (stops : :list))
+  => :fixnum
+  (let lp ((xs stops :- :list) (mx 0 :- :fixnum))
+    => :fixnum
+    (if (null? xs)
+      (fxmax 0 (fx- mx 1))
+      (lp (cdr xs) (fxmax mx (string-length (:- (car xs) :string)))))))
+
 (def (serve-sse-req! (st : server-state)
                      (resp : ResponseHandler)
                      (is-chat? : :boolean)
@@ -229,7 +237,9 @@
                      (plen : :fixnum)
                      c4-receipt
                      tool-spec
-                     rf-spec)
+                     rf-spec
+                     (include-usage? #f)
+                     (stop-seqs '()))
   => :void
   (using (s st :- server-state)
     (let ((writer (begin-sse-stream! resp))
@@ -241,58 +251,93 @@
             ((and is-chat? tool-spec (eq? (tool-call-spec-mode tool-spec) 'auto))
              'matching)
             (else 'prose)))
+          (holdback (if (pair? stop-seqs) (%max-stop-holdback stop-seqs) 0))
           (sse-ms 0.0))
+      (def (%emit-prose-chunk! txt)
+        (when (fx> (string-length txt) 0)
+          (let ((tw0 (now-s)))
+            (write-sse-chunk! writer req-id txt s.model-name)
+            (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0))))))
       (with-catch
         (lambda (_e)
           (req-cancel! req)
           (void))
         (lambda ()
-          (let sloop ((mode init-mode :- :symbol) (buf-pieces '() :- :list))
+          (let sloop ((mode init-mode :- :symbol) (buf-pieces '() :- :list)
+                      (pending "" :- :string) (stopped? #f :- :boolean))
             (let ((ev (req-pop-event-timeout! req 0.25)))
               (when ev
                 (cond
                  ((eq? (car ev) 'timeout)
                   (write-sse-keepalive! writer)
-                  (sloop mode buf-pieces))
+                  (sloop mode buf-pieces pending stopped?))
                  ((eq? (car ev) 'token)
                   (let ((piece (:- (cdr ev) :string)))
                     (cond
+                     (stopped?
+                      (sloop mode buf-pieces "" #t))
                      ((eq? mode 'tool)
-                      (sloop 'tool (cons piece buf-pieces)))
+                      (sloop 'tool (cons piece buf-pieces) pending #f))
                      ((eq? mode 'matching)
                       (let* ((nbuf (cons piece buf-pieces))
                              (joined (apply string-append (reverse nbuf)))
                              (st-sym (%auto-tool-prefix-state joined)))
                         (if (eq? st-sym 'prose)
-                          (let ((tw0 (now-s)))
-                            (write-sse-chunk! writer req-id joined)
-                            (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0)))
-                            (sloop 'prose '()))
-                          (sloop st-sym nbuf))))
+                          (if (pair? stop-seqs)
+                            (let ((sidx (find-earliest-stop-index joined stop-seqs)))
+                              (if sidx
+                                (begin (%emit-prose-chunk! (substring joined 0 sidx))
+                                       (sloop 'prose '() "" #t))
+                                (let ((jlen (string-length joined)))
+                                  (if (fx> jlen holdback)
+                                    (begin (%emit-prose-chunk! (substring joined 0 (fx- jlen holdback)))
+                                           (sloop 'prose '() (substring joined (fx- jlen holdback) jlen) #f))
+                                    (sloop 'prose '() joined #f)))))
+                            (begin
+                              (%emit-prose-chunk! joined)
+                              (sloop 'prose '() "" #f)))
+                          (sloop st-sym nbuf "" #f))))
+                     ((pair? stop-seqs)
+                      (let* ((comb (string-append pending piece))
+                             (sidx (find-earliest-stop-index comb stop-seqs)))
+                        (if sidx
+                          (begin (%emit-prose-chunk! (substring comb 0 sidx))
+                                 (sloop 'prose '() "" #t))
+                          (let ((clen (string-length comb)))
+                            (if (fx> clen holdback)
+                              (begin (%emit-prose-chunk! (substring comb 0 (fx- clen holdback)))
+                                     (sloop 'prose '() (substring comb (fx- clen holdback) clen) #f))
+                              (sloop 'prose '() comb #f))))))
                      (else
-                      (let ((tw0 (now-s)))
-                        (write-sse-chunk! writer req-id piece)
-                        (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0)))
-                        (sloop 'prose buf-pieces))))))
+                      (%emit-prose-chunk! piece)
+                      (sloop 'prose buf-pieces "" #f)))))
                  ((eq? (car ev) 'done)
                   (let* ((info (cdr ev))
                          (reason (cdr (assq 'reason info)))
                          (text (cdr (assq 'text info)))
+                         (n-gen (cdr (assq 'n-gen info)))
+                         (usage-obj (and include-usage?
+                                         (hash ("prompt_tokens" plen)
+                                               ("completion_tokens" n-gen)
+                                               ("total_tokens" (fx+ plen n-gen)))))
                          (kont-meta (attach-dfa-meta!
                                       (build-kont-response-meta info plen c4-receipt sse-ms)
                                       info rf-spec)))
                     (if (or (eq? mode 'tool) (eq? mode 'matching))
-                      (let* ((full-text (if (and (string? text) (fx> (string-length text) 0))
-                                          text
-                                          (apply string-append (reverse buf-pieces))))
+                      (let* ((raw-text (if (and (string? text) (fx> (string-length text) 0))
+                                         text
+                                         (apply string-append (reverse buf-pieces))))
+                             (full-text (trim-at-stop-sequences raw-text stop-seqs))
                              (tcalls (extract-openai-tool-calls tool-spec req-id full-text)))
                         (if tcalls
-                          (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta)
+                          (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta usage-obj)
                           (begin
-                            (when (fx> (string-length full-text) 0)
-                              (write-sse-chunk! writer req-id full-text))
-                            (write-sse-meta-chunk! writer req-id reason kont-meta))))
-                      (write-sse-meta-chunk! writer req-id reason kont-meta))
+                            (%emit-prose-chunk! full-text)
+                            (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj))))
+                      (begin
+                        (when (and (not stopped?) (fx> (string-length pending) 0))
+                          (%emit-prose-chunk! (trim-at-stop-sequences pending stop-seqs)))
+                        (write-sse-meta-chunk! writer req-id reason kont-meta s.model-name usage-obj)))
                     (write-sse-done! writer))))))))))))
 
 (def (serve-sync-req! (st : server-state)

@@ -470,7 +470,67 @@
                   (check (hash-table? parsed) => #t)
                   (check (string? (%hget parsed "ticket")) => #t)
                   (check (hash-key? parsed "note") => #t)
-                  (check (%hget so "dfa_accepted") => #t))))
+                  (check (%hget so "dfa_accepted") => #t)
+                  (check (integer? (%hget r-d "created")) => #t))))
+            ;; 1b. OpenAI SDK compliance: structured content-parts array, max_completion_tokens,
+            ;;     non-streaming + zero-leak streaming `stop` sequences, `stream_options.include_usage`,
+            ;;     and HTTP 400 fail-closed validation on malformed stop/stream_options.
+            (let-values (((s-bad1 _b1) (%http-json port "POST" "/v1/chat/completions"
+                                         (hash ("messages" (list (hash ("role" "user") ("content" "hi"))))
+                                               ("stop" (list "a" "b" "c" "d" "e")))))
+                         ((s-bad2 _b2) (%http-json port "POST" "/v1/chat/completions"
+                                         (hash ("messages" (list (hash ("role" "user") ("content" "hi"))))
+                                               ("stream_options" (hash ("include_usage" "yes")))))))
+              (check s-bad1 => 400)
+              (check s-bad2 => 400))
+            (let-values (((s-arr r-arr)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages"
+                                   (list (hash ("role" "user")
+                                               ("content" (list (hash ("type" "text") ("text" "Count sequentially: "))
+                                                                (hash ("type" "text") ("text" "1, 2, 3, 4, 5, 6")))))))
+                                  ("max_completion_tokens" 24)
+                                  ("stop" (list "4" "END"))
+                                  ("disable_sharing" #t)))))
+              (check s-arr => 200)
+              (let ((txt (%hpath (car (%hget r-arr "choices")) "message" "content"))
+                    (fin (%hget (car (%hget r-arr "choices")) "finish_reason")))
+                (check (integer? (%hget r-arr "created")) => #t)
+                (check (%string-contains? txt "4") => #f)
+                (check (or (string=? fin "stop") (string=? fin "length")) => #t)))
+            (let-values (((s-mct r-mct)
+                          (%http-json port "POST" "/v1/completions"
+                            (hash ("prompt" "Write a long story about a spaceship:")
+                                  ("max_completion_tokens" 5)
+                                  ("disable_sharing" #t)))))
+              (check s-mct => 200)
+              (check (<= (%hpath r-mct "usage" "completion_tokens") 5) => #t))
+            (let-values (((s-st frames-st done-st?)
+                          (%http-sse port "/v1/completions"
+                            (hash ("prompt" "Count: 1, 2, 3,")
+                                  ("max_completion_tokens" 24)
+                                  ("stop" (list "6" "\n"))
+                                  ("stream" #t)
+                                  ("stream_options" (hash ("include_usage" #t)))
+                                  ("disable_sharing" #t)))))
+              (check s-st => 200)
+              (check done-st? => #t)
+              (let* ((sse-txt
+                      (apply string-append
+                        (map (lambda (f)
+                               (let ((c (%hpath (car (%hget f "choices")) "delta" "content")))
+                                 (if (string? c) c "")))
+                             frames-st)))
+                     (last-f (car (reverse frames-st)))
+                     (usg (%hget last-f "usage")))
+                (check (%string-contains? sse-txt "6") => #f)
+                (check (string? (%hget last-f "model")) => #t)
+                (check (integer? (%hget last-f "created")) => #t)
+                (check (hash-table? usg) => #t)
+                (check (> (%hget usg "prompt_tokens") 0) => #t)
+                (check (> (%hget usg "completion_tokens") 0) => #t)
+                (check (%hget usg "total_tokens")
+                       => (+ (%hget usg "prompt_tokens") (%hget usg "completion_tokens")))))
             ;; 2. CPU SIMD Radix-TTL warm reuse 0-ULP logits_chain parity vs cold
             (let* ((prompt "System: deterministic CPU SIMD verification.\nQuestion: What is 2+2?\nAnswer:")
                    (r-w0 (hash ("prompt" prompt) ("max_tokens" 8) ("verify_logits" #t)

@@ -54,7 +54,9 @@
         (discard-sse-buf! s r)))
     (let* ((ordered (reverse r.gen-ids))
            (n-gen (length ordered))
-           (text (if r.stream? "" (decode-token-list s.tok ordered)))
+           (text (if r.stream?
+                   ""
+                   (trim-at-stop-sequences (decode-token-list s.tok ordered) r.stop-seqs)))
            (dfa-meta (req-dfa-meta-alist r))
            (t-rel0 (now-s)))
       (let ((receipt-obj
@@ -597,10 +599,15 @@
                             (set! r.last-tok nt)
                             (set! r.decode-step (fx+ r.decode-step 1))
                             (advance-req-dfa! s r nt)
-                            (let ((hit-len? (fx>= r.decode-step r.max-tokens))
-                                  (piece (and contract
-                                              (c-kont-tok-decode-piece s.tok nt))))
-                              (unless (or contract hit-len?)
+                            (let* ((hit-len? (fx>= r.decode-step r.max-tokens))
+                                   (hit-stop? (and (pair? r.stop-seqs)
+                                                   (find-earliest-stop-index
+                                                     (decode-token-list s.tok (reverse r.gen-ids))
+                                                     r.stop-seqs)
+                                                   #t))
+                                   (piece (and contract
+                                               (c-kont-tok-decode-piece s.tok nt))))
+                              (unless (or contract hit-len? hit-stop?)
                                 (maybe-publish-stream-chunk! r))
                               (when r.stream?
                                 (if contract
@@ -621,7 +628,7 @@
                                         (bind-req-fact-dep! s r qid)))
                                     (extract-quote-ids recent-txt))))
                               (cond
-                               ((and contract (or hit-len?
+                               ((and contract (or hit-len? hit-stop?
                                                   (and (fx>= r.decode-step 4)
                                                        piece
                                                        (clause-boundary-piece? piece))))
@@ -635,21 +642,24 @@
                                       (unless (trigger-plan-rollback! s r (cdr vres))
                                         (set! active (remove-eq r active))
                                         (finish-req! s r 'oom))
-                                      (when hit-len?
+                                      (when (or hit-len? hit-stop?)
                                         (discard-sse-buf! s r)
                                         (set! r.accepted? #f)
                                         (set! active (remove-eq r active))
-                                        (finish-req! s r 'length))))
+                                        (finish-req! s r (if hit-stop? 'stop 'length)))))
                                    (else
                                     (flush-sse-buf! r)
                                     (fact-store-unbind-req! s.facts r.id)
                                     (bind-contract-watch-facts! s r)
                                     (save-clause-checkpoint!
                                       s r (fx+ r.plen r.decode-step -1) nt (length active))
-                                    (when hit-len?
+                                    (when (or hit-len? hit-stop?)
                                       (set! r.accepted? #t)
                                       (set! active (remove-eq r active))
-                                      (finish-req! s r 'length))))))
+                                      (finish-req! s r (if hit-stop? 'stop 'length)))))))
+                               (hit-stop?
+                                (set! active (remove-eq r active))
+                                (finish-req! s r 'stop))
                                (hit-len?
                                 (set! active (remove-eq r active))
                                 (finish-req! s r 'length))))))))
@@ -684,7 +694,9 @@
                         (tool-spec #f)
                         (rf-spec #f)
                         (cdfa #f)
-                        (dfa-owned? #f))
+                        (dfa-owned? #f)
+                        (stop-seqs '())
+                        (include-usage? #f))
   => :void
   (using (s st :- server-state)
     ;; Phase N2: trigger predictive async DRAM->HBM prefetch BEFORE BPE tokenization so copy overlaps!
@@ -694,10 +706,10 @@
     (let-values (((req plen)
                   (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
                                  tool-ttl-ms timeout-ms contract c4-receipt producer-key
-                                 spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa dfa-owned?)))
+                                 spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa dfa-owned? stop-seqs)))
       (enqueue-request! s req)
       (if stream?
-        (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec)
+        (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs)
         (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec)))))
 
 (def (make-http-router (st : server-state))
@@ -756,9 +768,12 @@
                        (ctx-graph (json-get obj "context_graph"))
                        (msgs (json-get obj "messages"))
                        (raw-prompt (json-get obj "prompt"))
-                       (mt-raw (json-get obj "max_tokens"))
+                       (mt-raw (or (json-get obj "max_completion_tokens") (json-get obj "max_tokens")))
                        (max-toks (if (and (real? mt-raw) (> mt-raw 0)) (inexact->exact (floor mt-raw)) 32))
                        (stream? (eq? (json-get obj "stream") #t))
+                       (stream-opts (json-get obj "stream_options"))
+                       (include-usage? (and (hash-table? stream-opts) (eq? (json-get stream-opts "include_usage") #t)))
+                       (stop-seqs (parse-stop-sequences obj))
                        (ban-raw (json-get obj "ban_substr")) (ban-substr (and (string? ban-raw) ban-raw))
                        (sid-raw (json-get obj "session_id")) (session-id (and (string? sid-raw) sid-raw))
                        (ttl-raw (json-get obj "tool_ttl_ms"))
@@ -811,13 +826,14 @@
                                       ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                       live-prod-key contaminated? applied-facts
                                       spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                      tool-spec rf-spec cdfa dfa-owned? contract-dig))
+                                      tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage?))
                                   (begin
                                     (set! dfa-handed-off? #t)
                                     (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                                        ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                                        live-prod-key spec-w spec-b ad-cut verify-logits?
-                                                       eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?)))))))))))))))))
+                                                       eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                                       stop-seqs include-usage?)))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)
