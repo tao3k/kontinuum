@@ -21,6 +21,7 @@
         destroy-owned-dfa!
         canonical-contract-digest
         dfa-cache-metrics
+        record-dfa-empty-intersection!
         apply-dfa-to-step-bitset!
         advance-req-dfa!
         req-dfa-meta-alist
@@ -42,6 +43,11 @@
         ("dfa_cache_hits" (atomic-fxbox-ref %dfa-cache-hits-cnt (memory-order acquire)))
         ("dfa_masked_steps" (atomic-fxbox-ref %dfa-masked-steps-cnt (memory-order acquire)))
         ("dfa_empty_intersections" (atomic-fxbox-ref %dfa-empty-intersections-cnt (memory-order acquire)))))
+
+(def (record-dfa-empty-intersection!)
+  => :void
+  (atomic-fxbox-fetch-add! %dfa-empty-intersections-cnt 1 (memory-order relaxed))
+  (void))
 
 ;;; Returns `(values c-dfa owned?)`. When `%dfa-cache` is full (`>= 64` entries),
 ;;; `owned?` is `#t` so the request deterministically frees the native `kont_dfa_t`

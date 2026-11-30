@@ -296,6 +296,28 @@ int32_t kont_engine_spec_tree_verify_step(kont_engine_t *eng,
                                           int32_t *out_winning_branch,
                                           uint64_t *out_logits_fnv64);
 typedef struct kont_spec_wave kont_spec_wave_t;
+struct kont_dfa;
+
+/* Optional per-request co-execution parameters for unified speculative waves
+ * (ADR-0013 Stage 2, Quint Spec #22, Lean Thms 72--74). */
+typedef struct {
+    struct kont_dfa        *dfa;                /* NULL if unconstrained */
+    const kont_tokenizer_t *tok;                /* required when dfa != NULL */
+    int32_t                 dfa_state;          /* root Byte-DFA state s_0 */
+    int32_t                 eos_id;             /* tokenizer EOS token id (-1 if none) */
+    int32_t                 use_host_sampler;   /* 1 => kont_engine_sample_batch_row */
+    double                  temperature;
+    double                  top_p;
+    int32_t                 top_k;
+    double                  repetition_penalty;
+    uint64_t                seed;
+    uint32_t                base_step;          /* r.decode_step before this wave */
+    int32_t                 want_logprobs;      /* 1 => collect chosen + top_n logprobs */
+    int32_t                 top_n;              /* 0..20 */
+    const int32_t          *hist_ids;           /* newest-first recent gen_ids (<= 512) */
+    uint32_t                hist_len;
+} kont_spec_coexec_t;
+
 int32_t kont_engine_spec_batch_verify_step(kont_engine_t *eng,
                                            kont_batch_ctx_t *bc,
                                            kont_seq_t **seqs,
@@ -321,6 +343,14 @@ int32_t           kont_spec_wave_push(kont_spec_wave_t *wave,
                                       const int32_t *drafts,
                                       uint32_t draft_len,
                                       const kont_bitset_t *mask);
+int32_t           kont_spec_wave_push_coexec(kont_spec_wave_t *wave,
+                                             kont_seq_t *seq,
+                                             uint32_t cur_pos,
+                                             int32_t cur_tok,
+                                             const int32_t *drafts,
+                                             uint32_t draft_len,
+                                             const kont_bitset_t *mask,
+                                             const kont_spec_coexec_t *coexec);
 int32_t           kont_spec_wave_exec(kont_spec_wave_t *wave,
                                       kont_engine_t *eng,
                                       kont_batch_ctx_t *bc,
@@ -329,7 +359,21 @@ int32_t           kont_spec_wave_exec(kont_spec_wave_t *wave,
                                       int32_t *out_accepted_tokens,
                                       uint32_t *out_accepted_counts,
                                       uint64_t *out_logits_fnv64);
+int32_t           kont_spec_wave_exec_ex(kont_spec_wave_t *wave,
+                                         kont_engine_t *eng,
+                                         kont_batch_ctx_t *bc,
+                                         int32_t deterministic_gemm,
+                                         int32_t collect_logits_hash,
+                                         int32_t *out_accepted_tokens,
+                                         uint32_t *out_accepted_counts,
+                                         uint32_t *out_eff_draft_lens,
+                                         uint64_t *out_logits_fnv64,
+                                         double *out_chosen_logprobs,
+                                         int32_t *out_top_counts,
+                                         int32_t *out_top_ids,
+                                         double *out_top_logprobs);
 int32_t kont_verify_coalesced_spec_batch_parity(const char *backend_name, int32_t dtype_int);
+int32_t kont_verify_spec_coexec_dfa_sampling_0ulp(const char *backend_name, int32_t dtype_int);
 int32_t kont_verify_speculative_cow_parity(const char *backend_name, int32_t dtype_int);
 int32_t kont_verify_speculative_tree_cow_parity(const char *backend_name, int32_t dtype_int);
 int32_t kont_verify_fused_swiglu_0ulp(int32_t dtype_int, uint32_t hidden_dim,

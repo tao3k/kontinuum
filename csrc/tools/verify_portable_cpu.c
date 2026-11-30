@@ -186,6 +186,7 @@ int main(void) {
         CHECK(kont_verify_speculative_cow_parity("cpu", spec_dts[i]) == 1);
         CHECK(kont_verify_speculative_tree_cow_parity("cpu", spec_dts[i]) == 1);
         CHECK(kont_verify_coalesced_spec_batch_parity("cpu", spec_dts[i]) == 1);
+        CHECK(kont_verify_spec_coexec_dfa_sampling_0ulp("cpu", spec_dts[i]) == 1);
     }
 
     /* 4. Lineage pool, selective logits, dual-slot overlap, adaptive chunking */

@@ -2,21 +2,25 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase F Coalesced Multi-Request 0-ULP Speculative Verification Wave
-;;; (Quint Spec #10 `concurrent_spec_batch.qnt`, Lean 4 Theorem 37
-;;; `coalesced_multi_req_spec_verify_equivalence`).
+;;; Phase F & ADR-0013 Stage 2 Coalesced Multi-Request 0-ULP Speculative
+;;; Co-Execution Wave (Quint Spec #10 `concurrent_spec_batch.qnt`, Quint Spec #22
+;;; `speculative_coexec_dfa_sampling.qnt`, Lean 4 Theorems 37, 72, 73, and 74).
 ;;;
-;;; Combines R >= 2 concurrent single-branch speculative requests into ONE
-;;; GPU forward batch (`kont_spec_wave_exec`), amortizing both weight reads
-;;; and E1 Lineage-Coalesced FlashGQA shared repo-spine KV reads simultaneously
-;;; while preserving independent O(1) COW commit and 0-ULP logits parity.
+;;; Combines R >= 1 concurrent speculative decode requests into ONE GPU/CPU
+;;; forward batch (`kont_spec_wave_exec_ex`), uniformly supporting:
+;;;   - Plain greedy & Lineage-Shared n-gram speculation
+;;;   - OpenAI `stop` sequences with exact sequential early truncation & zero SSE leak
+;;;   - Byte-DFA (`response_format` / `tools`) draft pruning & per-row 152k masks
+;;;   - SplitMix64 seeded deterministic sampling & calibrated `logprobs` (`w=W == w=0`)
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/mode-selector)
 
 (export run-coalesced-spec-wave!
@@ -32,7 +36,15 @@
 (def *shared-draft-buf* (make-s32vector 16 0))
 (def *shared-out-toks* (make-s32vector (* 64 16) 0))
 (def *shared-out-cnts* (make-u32vector 64 0))
+(def *shared-out-eff-w* (make-u32vector 64 0))
 (def *shared-out-hashes* (make-u64vector (* 64 16) 0))
+(def *shared-out-chosen-lps* (make-f64vector (* 64 16) 0.0))
+(def *shared-out-top-cnts* (make-s32vector (* 64 16) 0))
+(def *shared-out-top-ids* (make-s32vector (* 64 16 20) 0))
+(def *shared-out-top-lps* (make-f64vector (* 64 16 20) 0.0))
+(def *spec-coexec-cfg* (make-s32vector 8 0))
+(def *spec-coexec-f64* (make-f64vector 3 0.0))
+(def *spec-coexec-hist* (make-s32vector 512 0))
 
 (def (coalesced-spec-waves-count)
   => :fixnum
@@ -56,6 +68,47 @@
    (draft-len    :- :fixnum)
    (v-share-ms   :- :flonum))
   final: #t)
+
+(def (push-coexec-wave-entry! wave (st : server-state) (req : gen-req)
+                              (cur-pos : :fixnum) (drafts : :s32vector)
+                              (draft-off : :fixnum) (dlen : :fixnum) (eos : :fixnum))
+  => :fixnum
+  (using ((s st :- server-state)
+          (r req :- gen-req))
+    (let* ((host-samp? (req-needs-host-sampler? r))
+           (sp r.sampling)
+           (use-rep? (and host-samp? sp (fl> (sampling-params-repetition-penalty sp) 1.0)))
+           (hlen
+            (if use-rep?
+              (let lp ((xs r.gen-ids :- :list) (i 0 :- :fixnum))
+                => :fixnum
+                (if (or (null? xs) (fx>= i 512))
+                  i
+                  (begin
+                    (s32vector-set! *spec-coexec-hist* i (:- (car xs) :fixnum))
+                    (lp (cdr xs) (fx+ i 1)))))
+              0))
+           (want-lp? (and host-samp? sp (sampling-params-logprobs? sp)))
+           (top-n (if want-lp? (sampling-params-top-logprobs sp) 0))
+           (temp (if (and host-samp? sp) (sampling-params-temperature sp) 0.0))
+           (top-p (if (and host-samp? sp) (sampling-params-top-p sp) 1.0))
+           (top-k (if (and host-samp? sp) (sampling-params-top-k sp) 0))
+           (rep-p (if (and host-samp? sp) (sampling-params-repetition-penalty sp) 1.0))
+           (seed (if (and host-samp? sp) (sampling-params-seed sp) 0)))
+      (s32vector-set! *spec-coexec-cfg* 0 (if r.dfa r.dfa-state -1))
+      (s32vector-set! *spec-coexec-cfg* 1 eos)
+      (s32vector-set! *spec-coexec-cfg* 2 (if host-samp? 1 0))
+      (s32vector-set! *spec-coexec-cfg* 3 top-k)
+      (s32vector-set! *spec-coexec-cfg* 4 r.decode-step)
+      (s32vector-set! *spec-coexec-cfg* 5 (if want-lp? 1 0))
+      (s32vector-set! *spec-coexec-cfg* 6 top-n)
+      (s32vector-set! *spec-coexec-cfg* 7 hlen)
+      (f64vector-set! *spec-coexec-f64* 0 temp)
+      (f64vector-set! *spec-coexec-f64* 1 top-p)
+      (f64vector-set! *spec-coexec-f64* 2 rep-p)
+      (c-kont-spec-wave-push-coexec-s32
+        wave r.seq cur-pos r.last-tok drafts draft-off dlen
+        r.bitset r.dfa s.tok *spec-coexec-cfg* *spec-coexec-f64* seed *spec-coexec-hist*))))
 
 (def (update-adaptive-ctrl! (r : gen-req) (ctrl :? spec-phase-ctrl)
                             (struct-trig? : :boolean) (dlen : :fixnum)
@@ -115,8 +168,9 @@
       (let ((h (car cur)))
         (lp (cdr cur) (if (eq? h target) acc (cons h acc)))))))
 
-;; Executes one sub-wave of `req-w-triples` (`#(req assigned-w staged-idx)`) in ONE GPU batch.
-;; When `staged-drafts` is provided and `staged-idx >= 0`, consumes zero-waste pre-staged drafts directly!
+;; Executes one sub-wave of `req-w-triples` (`#(req assigned-w staged-idx)`) in ONE GPU/CPU batch.
+;; Supports heterogeneous mixes of plain greedy, `stop`, Byte-DFA, `logprobs`, and seeded stochastic
+;; requests inside a single coalesced wave (`kont_spec_wave_exec_ex`).
 (def (exec-coalesced-subwave! (st : server-state) (req-w-items : :list)
                               (active : :list) (eos : :fixnum)
                               (finish-fn : :procedure)
@@ -194,7 +248,14 @@
                                     (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
                                     (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
                                     nw))))))
+                           (need-coexec? (or r.dfa (req-needs-host-sampler? r)))
                            (rc (cond
+                                (need-coexec?
+                                 (push-coexec-wave-entry!
+                                   wave s r cur-pos
+                                   (if use-pre? staged-drafts *shared-draft-buf*)
+                                   (if use-pre? (fx* staged-idx 16) 0)
+                                   dlen eos))
                                 ((and use-pre? r.bitset)
                                  (c-kont-spec-wave-push-off-masked-s32
                                    wave r.seq cur-pos r.last-tok staged-drafts (fx* staged-idx 16) dlen r.bitset))
@@ -216,16 +277,18 @@
                                   cur-active
                                   (or need-hash? r.verify-logits?)
                                   (fx+ wave-rows (fx+ 1 dlen)))))))))))
-          ;; Execute ONE coalesced GPU batch for all staged entries!
+          ;; Execute ONE coalesced GPU/CPU batch for all staged entries!
           (let* ((entries (reverse entries-rev))
                  (n-staged (length entries)))
             (if (fx= n-staged 0)
               cur-active
               (let* ((t-gpu0 (now-s))
                      (cpu-pre-ms (* (- t-gpu0 t-cpu0) 1000.0))
-                     (ran (c-kont-spec-wave-exec-s32
+                     (ran (c-kont-spec-wave-exec-ex-s32
                             wave s.engine s.bctx 1 (if need-hash? 1 0)
-                            *shared-out-toks* *shared-out-cnts* *shared-out-hashes*))
+                            *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
+                            *shared-out-hashes* *shared-out-chosen-lps*
+                            *shared-out-top-cnts* *shared-out-top-ids* *shared-out-top-lps*))
                      (t-gpu1 (now-s))
                      (v-ms (* (- t-gpu1 t-gpu0) 1000.0)))
                 (when (fx>= n-staged 2)
@@ -246,8 +309,13 @@
                               (r e.req :- gen-req))
                         (let* ((t-post0 (now-s))
                                (acc (u32vector-ref *shared-out-cnts* idx))
+                               (eff-dlen (u32vector-ref *shared-out-eff-w* idx))
                                (base (fx* idx out-stride))
-                               (draft-hits (fxmax 0 (fx- acc 1))))
+                               (first-tok (if (fx> acc 0) (s32vector-ref *shared-out-toks* base) -1))
+                               (unsat0? (and (fx= acc 1) (fx< first-tok 0)))
+                               (draft-hits (if unsat0? 0 (fxmax 0 (fx- acc 1))))
+                               (want-lp? (let ((sp r.sampling)) (and sp (sampling-params-logprobs? sp))))
+                               (stochastic? (let ((sp r.sampling)) (and sp (fl> (sampling-params-temperature sp) 0.0)))))
                           (set! r.cpu-sched-ms (+ r.cpu-sched-ms (/ cpu-pre-ms (exact->inexact n-staged))))
                           (set! r.spec-verify-ms (+ r.spec-verify-ms v-ms))
                           (set! r.decode-ms (+ r.decode-ms v-ms))
@@ -261,41 +329,66 @@
                            ((and r.deadline-ms (>= (now-ms) r.deadline-ms))
                             (finish-fn s r 'timeout)
                             (commit-outer (fx+ idx 1) (cdr es) (remove-req-eq r act)))
+                           (unsat0?
+                            (when r.dfa (record-dfa-empty-intersection!))
+                            (finish-fn s r 'constraint_unsat)
+                            (commit-outer (fx+ idx 1) (cdr es) (remove-req-eq r act)))
                            (else
-                            (when (and (fx> e.draft-len 0) (fx< draft-hits e.draft-len))
+                            (when (and (fx> eff-dlen 0) (fx< draft-hits eff-dlen))
                               (set! r.spec-rejects (fx+ r.spec-rejects 1)))
                             (set! r.spec-passes (fx+ r.spec-passes 1))
-                            (set! r.spec-drafted (fx+ r.spec-drafted e.draft-len))
+                            (set! r.spec-drafted (fx+ r.spec-drafted eff-dlen))
                             (set! r.spec-accepted (fx+ r.spec-accepted draft-hits))
                             (atomic-fxbox-fetch-add! s.spec-passes-t 1 (memory-order relaxed))
-                            (atomic-fxbox-fetch-add! s.spec-drafted-t e.draft-len (memory-order relaxed))
+                            (atomic-fxbox-fetch-add! s.spec-drafted-t eff-dlen (memory-order relaxed))
                             (atomic-fxbox-fetch-add! s.spec-accepted-t draft-hits (memory-order relaxed))
-                            (update-adaptive-ctrl! r e.ctrl e.struct-trig? e.draft-len acc draft-hits v-ms)
-                            (record-wave-feedback! r e.assigned-w e.draft-len acc wave-rows v-ms)
-                            (let* ((prev-step r.decode-step)
-                                   (st-sym
-                                    (let tok-lp ((i 0 :- :fixnum))
-                                      => :symbol
-                                      (if (fx>= i acc)
-                                        'continue
-                                        (let ((nt (s32vector-ref *shared-out-toks* (fx+ base i))))
-                                          (if (fx= nt eos)
-                                            'stop
-                                            (begin
-                                              (when r.verify-logits?
-                                                (set! r.logits-chain
-                                                      (fnv64-chain r.logits-chain
-                                                                   (u64vector-ref *shared-out-hashes* (fx+ base i)))))
-                                              (set! r.gen-ids (cons nt r.gen-ids))
-                                              (set! r.last-tok nt)
-                                              (set! r.decode-step (fx+ r.decode-step 1))
-                                              (when r.stream?
-                                                (smp-post-emit-token! s r nt))
-                                              (if (fx>= r.decode-step r.max-tokens)
-                                                'length
-                                                (tok-lp (fx+ i 1))))))))))
-                              ;; Phase K1: cursor-tracked verified-only streaming publish across all wave sizes (incl. solo leader R=1!).
-                              (when (eq? st-sym 'continue)
+                            (update-adaptive-ctrl! r e.ctrl e.struct-trig? eff-dlen acc draft-hits v-ms)
+                            (record-wave-feedback! r e.assigned-w eff-dlen acc wave-rows v-ms)
+                            (let ((st-sym
+                                   (let tok-lp ((i 0 :- :fixnum))
+                                     => :symbol
+                                     (if (fx>= i acc)
+                                       'continue
+                                       (let* ((slot (fx+ base i))
+                                              (nt (s32vector-ref *shared-out-toks* slot)))
+                                         (cond
+                                          ((fx< nt 0)
+                                           (when r.dfa (record-dfa-empty-intersection!))
+                                           'constraint_unsat)
+                                          ((fx= nt eos)
+                                           'stop)
+                                          (else
+                                           (when r.verify-logits?
+                                             (set! r.logits-chain
+                                                   (fnv64-chain r.logits-chain
+                                                                (u64vector-ref *shared-out-hashes* slot))))
+                                           (set! r.gen-ids (cons nt r.gen-ids))
+                                           (when want-lp?
+                                             (let ((clp (f64vector-ref *shared-out-chosen-lps* slot))
+                                                   (tcnt (s32vector-ref *shared-out-top-cnts* slot)))
+                                               (set! r.logprob-entries
+                                                     (cons (build-logprob-entry-from-arrays
+                                                             s.tok nt clp tcnt
+                                                             *shared-out-top-ids* *shared-out-top-lps*
+                                                             (fx* slot 20))
+                                                           r.logprob-entries))))
+                                           (set! r.last-tok nt)
+                                           (set! r.decode-step (fx+ r.decode-step 1))
+                                           (advance-req-dfa! s r nt)
+                                           (let ((hit-len? (fx>= r.decode-step r.max-tokens))
+                                                 (hit-stop? (and (pair? r.stop-seqs)
+                                                                 (find-earliest-stop-index
+                                                                   (decode-token-list s.tok (reverse r.gen-ids))
+                                                                   r.stop-seqs)
+                                                                 #t)))
+                                             (when r.stream?
+                                               (smp-post-emit-token! s r nt))
+                                             (cond
+                                              (hit-stop? 'stop)
+                                              (hit-len? 'length)
+                                              (else (tok-lp (fx+ i 1))))))))))))
+                              ;; Phase K1: cursor-tracked verified-only streaming publish across deterministic waves.
+                              (when (and (eq? st-sym 'continue) (not stochastic?))
                                 (maybe-publish-stream-chunk! r))
                               (set! r.cpu-sched-ms (+ r.cpu-sched-ms (* (- (now-s) t-post0) 1000.0)))
                               (if (eq? st-sym 'continue)
@@ -341,16 +434,21 @@
           (multi-rev '()))
       (for-each
         (lambda ((r :- gen-req))
-          (if (fx> r.spec-branches 1)
+          (if (and (fx> r.spec-branches 1)
+                   (not r.dfa) (not (req-needs-host-sampler? r)) (null? r.stop-seqs))
             (set! multi-rev (cons r multi-rev))
             (set! single-rev (cons (vector r (fxmax 0 r.speculative-w) -1) single-rev))))
         spec-cands)
       (let* ((singles (reverse single-rev))
              (multis (reverse multi-rev))
-             (direct-list (if (fx<= (length singles) 1)
-                            (append multis (map (lambda (v) (vector-ref v 0)) singles))
+             (solo-plain?
+              (and (fx= (length singles) 1)
+                   (using (sr (:- (vector-ref (car singles) 0) gen-req) :- gen-req)
+                     (and (not sr.dfa) (not (req-needs-host-sampler? sr)) (null? sr.stop-seqs)))))
+             (direct-list (if solo-plain?
+                            (append multis (list (vector-ref (car singles) 0)))
                             multis))
-             (batch-items (if (fx> (length singles) 1) singles '()))
+             (batch-items (if solo-plain? '() singles))
              (act1
               (let lp ((xs direct-list :- :list) (act active :- :list))
                 => :list
@@ -365,11 +463,13 @@
                         (lp (cdr xs) (remove-req-eq r act)))))))))
         (exec-packed-wave-pairs! st batch-items act1 eos finish-fn #f)))))
 
-;; Phase G Unified Cost-Driven Wave Dispatcher (`M0_plain`, `M1_lineage`, `M2_spec`, `M3_coalesced_spec`):
-;; Evaluates ALL post-prefill non-contract ready requests jointly via `select-wave-plan!`:
+;; Phase G & ADR-0013 Stage 2 Unified Cost-Driven Wave Dispatcher (`M0..M3`):
+;; Evaluates ALL post-prefill non-contract ready requests jointly via `select-wave-plan!`
+;; — including `stop` sequences, Byte-DFA structured outputs, calibrated `logprobs`,
+;; and SplitMix64 seeded stochastic sampling:
 ;;   - Pure `M0/M1` (all `w_r == 0`) routes directly to zero-overhead `stage-decode-fn`.
 ;;   - `M2/M3` (including heterogeneous mixes of `w_r > 0` and `w_r = 0`) executes in ONE
-;;     coalesced GPU wave via `exec-packed-wave-pairs!`, avoiding double weight reads.
+;;     coalesced GPU/CPU wave via `exec-packed-wave-pairs!`, avoiding double weight reads.
 (def (dispatch-decode-wave! (st : server-state) (ready : :list) (pf-active? : :boolean)
                             (active : :list) (eos : :fixnum)
                             (finish-fn : :procedure) (stage-decode-fn : :procedure))
@@ -386,9 +486,10 @@
       (for-each
         (lambda ((r :- gen-req))
           (cond
-           ((or (fx< r.prefill-pos r.plen) r.contract r.dfa (req-needs-host-sampler? r) (pair? r.stop-seqs))
+           ((or (fx< r.prefill-pos r.plen) r.contract)
             (set! direct-rev (cons r direct-rev)))
-           ((and (fx> r.spec-branches 1) (fx> r.speculative-w 0))
+           ((and (fx> r.spec-branches 1) (fx> r.speculative-w 0)
+                 (not r.dfa) (not (req-needs-host-sampler? r)) (null? r.stop-seqs))
             (set! multi-rev (cons r multi-rev)))
            (else
             (set! elig-rev (cons r elig-rev)))))
@@ -396,7 +497,7 @@
       (let* ((direct-norm (reverse direct-rev))
              (multis (reverse multi-rev))
              (elig (reverse elig-rev))
-             ;; 1. Run multi-branch tree candidates via tree verifier.
+             ;; 1. Run unconstrained multi-branch tree candidates via tree verifier.
              (act1
               (let lp ((xs multis :- :list) (act active :- :list))
                 => :list
@@ -426,7 +527,11 @@
                        (first-r (car elig))
                        (use-single-fast?
                         (and (fx= n 1)
-                             (using (fr first-r :- gen-req) (fx> fr.speculative-w 0))))
+                             (using (fr first-r :- gen-req)
+                               (and (fx> fr.speculative-w 0)
+                                    (not fr.dfa)
+                                    (not (req-needs-host-sampler? fr))
+                                    (null? fr.stop-seqs)))))
                        (act2
                         (if use-single-fast?
                           (let ((st-sym (run-speculative-decode-step! st first-r eos)))

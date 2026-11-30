@@ -7,8 +7,8 @@
 
 * Status
 
-Accepted (Master Program); *Stage 1* implemented and verified on PR #2
-(=feat/inward-convergence-v2=).
+Accepted (Master Program); *Stage 1* (=88a2948=) and *Stage 2* implemented and
+verified on PR #2 (=feat/inward-convergence-v2=).
 
 * Context: Eliminating Fragmentation After Rapid Capability Expansion
 
@@ -73,3 +73,31 @@ coherent stages rather than piecemeal micro-patches:
    are restricted strictly to deterministic non-logprobs requests; host-sampled
    and =logprobs= requests run full GPU/CPU decode under causal governance and
    emit exact calibrated OpenAI =choices[0].logprobs=.
+
+* Stage 2 Verified Deliverables & Silicon Measurements
+
+- *Formal Proof Closure*: Quint Spec #22 (=speculative_coexec_dfa_sampling.qnt=,
+  8 invariants, 8/8 adversarial mutants, 10,000 traces x 25 steps 0 violations,
+  46th local Yuanxu owner) and Lean 4 Theorems 72--74
+  (=dev/proofs/lean/SpeculativeCoexecDfaSampling.lean=, 0 warnings, 0 =sorry=).
+- *Portable C11 & Unified Server Co-Execution*:
+  - Extended =kont_spec_wave_t= (=csrc/core/spec_batch.c=, 516L) with
+    =kont_spec_wave_push_coexec= / =kont_spec_wave_exec_ex=: pre-GPU Byte-DFA
+    draft pruning, per-row =dfa_mask(s_j) ∩ base_mask= 152k masks, pre-GPU
+    fail-closed =constraint_unsat=, SplitMix64 =(seed, base_step + i)= pathwise
+    exact sampling with incremental =repetition_penalty= history, calibrated
+    =logprobs= + =top_logprobs=, and exact O(1) COW slab conservation.
+  - Added portable C11 0-ULP conformance oracle =csrc/verify/verify_spec_coexec.c=
+    (verified across F32/F16/Q4_0/Q8_0 on ARM64 NEON, C11 scalar, and Metal).
+  - Unified =server/spec-batch.ss= & =server/spec-pipeline.ss= so =stop=,
+    Byte-DFA, =logprobs=, and seeded stochastic requests flow through one single
+    coalesced speculative engine with sequential stop truncation & zero-leak SSE.
+- *Apple M2 Pro Metal Q4_0 ABBA Co-Execution Parity & Speedup*:
+  - =0.5B-Q4= Byte-DFA JSON Schema (=T=0.0=): =352.2 -> 78.3 ms= (*4.50x*,
+    40 toks / 8 passes, =5.00 tok/pass=, 33 accepted, =0-ULP= exact).
+  - =0.5B-Q4= Byte-DFA + =T=0.7, seed=42= + Calibrated =logprobs=:
+    =347.1 -> 97.9 ms= (*3.54x*, 40 toks / 8 passes, =0-ULP= exact).
+  - =3B-Q4= Byte-DFA JSON Schema (=T=0.0=): =2,166.0 -> 1,711.5 ms= (*1.27x*,
+    58 toks / 45 passes, 14 accepted, =0-ULP= exact).
+  - =3B-Q4= Byte-DFA + =T=0.7, seed=42= + Calibrated =logprobs=:
+    =2,219.5 -> 1,687.9 ms= (*1.31x*, 58 toks / 45 passes, =0-ULP= exact).

@@ -59,8 +59,10 @@
   c-kont-spec-wave-create c-kont-spec-wave-destroy c-kont-spec-wave-reset
   c-kont-spec-wave-push-s32 c-kont-spec-wave-push-masked-s32
   c-kont-spec-wave-push-off-s32 c-kont-spec-wave-push-off-masked-s32
-  c-kont-spec-wave-exec-s32
-  c-kont-verify-coalesced-spec-batch-parity c-kont-verify-speculative-cow-parity
+  c-kont-spec-wave-push-coexec-s32
+  c-kont-spec-wave-exec-s32 c-kont-spec-wave-exec-ex-s32
+  c-kont-verify-coalesced-spec-batch-parity c-kont-verify-spec-coexec-dfa-sampling-0ulp
+  c-kont-verify-speculative-cow-parity
   c-kont-verify-speculative-tree-cow-parity c-kont-verify-fused-swiglu-0ulp
   c-kont-verify-fused-qkv-0ulp c-kont-verify-q4-lm-head-vec4-0ulp
   c-kont-lineage-pool-create c-kont-lineage-pool-destroy c-kont-lineage-pool-clear-all
@@ -185,8 +187,11 @@
   c-kont-spec-wave-push-masked-s32
   c-kont-spec-wave-push-off-s32
   c-kont-spec-wave-push-off-masked-s32
+  c-kont-spec-wave-push-coexec-s32
   c-kont-spec-wave-exec-s32
+  c-kont-spec-wave-exec-ex-s32
   c-kont-verify-coalesced-spec-batch-parity
+  c-kont-verify-spec-coexec-dfa-sampling-0ulp
   c-kont-verify-speculative-cow-parity
   c-kont-verify-speculative-tree-cow-parity
   c-kont-verify-fused-swiglu-0ulp
@@ -210,6 +215,7 @@
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
+  (c-declare "#include \"kont_dfa.h\"")
   (c-declare "#include \"kont_sampler.h\"")
   (c-declare "#include <string.h>")
   (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
@@ -266,6 +272,39 @@
   (c-declare "static int32_t kont_spec_wave_exec_s32_shim(kont_spec_wave_t *w, kont_engine_t *eng, kont_batch_ctx_t *bc, int32_t det, int32_t ch, ___SCMOBJ t, ___SCMOBJ c, ___SCMOBJ h) { return kont_spec_wave_exec(w, eng, bc, det, ch, ___CAST(int32_t*,___BODY_AS(t,___tS32VECTOR)), ___CAST(uint32_t*,___BODY_AS(c,___tU32VECTOR)), ___CAST(uint64_t*,___BODY_AS(h,___tU64VECTOR))); }")
   (c-declare "static int32_t kont_spec_wave_push_off_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ d, uint32_t off, uint32_t dl) { return kont_spec_wave_push(w, seq, pos, tok, ___CAST(const int32_t*,___BODY_AS(d,___tS32VECTOR))+off, dl, NULL); }")
   (c-declare "static int32_t kont_spec_wave_push_off_masked_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ d, uint32_t off, uint32_t dl, kont_bitset_t *m) { return kont_spec_wave_push(w, seq, pos, tok, ___CAST(const int32_t*,___BODY_AS(d,___tS32VECTOR))+off, dl, m); }")
+  (c-declare "static int32_t kont_spec_wave_push_coexec_s32_shim(kont_spec_wave_t *w, kont_seq_t *seq, uint32_t pos, int32_t tok, ___SCMOBJ d, uint32_t off, uint32_t dl, kont_bitset_t *m, kont_dfa_t *dfa, kont_tokenizer_t *tk, ___SCMOBJ cfg_s32, ___SCMOBJ fp_f64, uint64_t sd, ___SCMOBJ hist_s32) {
+    const int32_t *cfg = ___CAST(const int32_t *, ___BODY_AS(cfg_s32, ___tS32VECTOR));
+    const double *fp = ___CAST(const double *, ___BODY_AS(fp_f64, ___tF64VECTOR));
+    kont_spec_coexec_t cx;
+    memset(&cx, 0, sizeof(cx));
+    cx.dfa = dfa;
+    cx.tok = tk;
+    cx.dfa_state = cfg[0];
+    cx.eos_id = cfg[1];
+    cx.use_host_sampler = cfg[2];
+    cx.top_k = cfg[3];
+    cx.base_step = (uint32_t)cfg[4];
+    cx.want_logprobs = cfg[5];
+    cx.top_n = cfg[6];
+    cx.hist_len = (uint32_t)cfg[7];
+    cx.temperature = fp[0];
+    cx.top_p = fp[1];
+    cx.repetition_penalty = fp[2];
+    cx.seed = sd;
+    cx.hist_ids = (cx.hist_len > 0u) ? ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR)) : NULL;
+    return kont_spec_wave_push_coexec(w, seq, pos, tok, dl > 0u ? (___CAST(const int32_t*,___BODY_AS(d,___tS32VECTOR)) + off) : NULL, dl, m, &cx);
+  }")
+  (c-declare "static int32_t kont_spec_wave_exec_ex_s32_shim(kont_spec_wave_t *w, kont_engine_t *eng, kont_batch_ctx_t *bc, int32_t det, int32_t ch, ___SCMOBJ t, ___SCMOBJ c, ___SCMOBJ ew, ___SCMOBJ h, ___SCMOBJ clp, ___SCMOBJ tcnt, ___SCMOBJ tids, ___SCMOBJ tlps) {
+    return kont_spec_wave_exec_ex(w, eng, bc, det, ch,
+      ___CAST(int32_t*,___BODY_AS(t,___tS32VECTOR)),
+      ___CAST(uint32_t*,___BODY_AS(c,___tU32VECTOR)),
+      ___CAST(uint32_t*,___BODY_AS(ew,___tU32VECTOR)),
+      ___CAST(uint64_t*,___BODY_AS(h,___tU64VECTOR)),
+      ___CAST(double*,___BODY_AS(clp,___tF64VECTOR)),
+      ___CAST(int32_t*,___BODY_AS(tcnt,___tS32VECTOR)),
+      ___CAST(int32_t*,___BODY_AS(tids,___tS32VECTOR)),
+      ___CAST(double*,___BODY_AS(tlps,___tF64VECTOR)));
+  }")
   (c-declare "static int32_t kont_batch_push_unmasked_ex_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok, int32_t wl) { return kont_batch_push_ex(bc, seq, pos, tok, NULL, wl); }")
   (c-declare "static int32_t kont_lineage_pool_propose_ex_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ hist_s32, uint32_t hlen, uint32_t max_w, uint32_t min_n, ___SCMOBJ out_s32, uint32_t out_off, ___SCMOBJ meta_s32) {
     const int32_t *hp = ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR));
@@ -304,6 +343,8 @@
   (c-define-type kont_decode_ctx_t* (pointer kont_decode_ctx_t))
   (c-define-type kont_bitset_t "kont_bitset_t")
   (c-define-type kont_bitset_t* (pointer kont_bitset_t))
+  (c-define-type kont_dfa_t "kont_dfa_t")
+  (c-define-type kont_dfa_t* (pointer kont_dfa_t))
   (c-define-type kont_batch_ctx_t "kont_batch_ctx_t")
   (c-define-type kont_batch_ctx_t* (pointer kont_batch_ctx_t))
   (c-define-type kont_exec_ticket (struct "kont_exec_ticket"))
@@ -429,8 +470,11 @@
               c-kont-spec-wave-push-masked-s32
               c-kont-spec-wave-push-off-s32
               c-kont-spec-wave-push-off-masked-s32
+              c-kont-spec-wave-push-coexec-s32
               c-kont-spec-wave-exec-s32
+              c-kont-spec-wave-exec-ex-s32
               c-kont-verify-coalesced-spec-batch-parity
+              c-kont-verify-spec-coexec-dfa-sampling-0ulp
               c-kont-verify-speculative-cow-parity
               c-kont-verify-speculative-tree-cow-parity
               c-kont-verify-fused-swiglu-0ulp
@@ -587,8 +631,11 @@
   (define c-kont-spec-wave-push-masked-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 kont_bitset_t*) int32 "kont_spec_wave_push_masked_s32_shim"))
   (define c-kont-spec-wave-push-off-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32) int32 "kont_spec_wave_push_off_s32_shim"))
   (define c-kont-spec-wave-push-off-masked-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32 kont_bitset_t*) int32 "kont_spec_wave_push_off_masked_s32_shim"))
+  (define c-kont-spec-wave-push-coexec-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32 kont_bitset_t* kont_dfa_t* kont_tokenizer_t* scheme-object scheme-object unsigned-int64 scheme-object) int32 "kont_spec_wave_push_coexec_s32_shim"))
   (define c-kont-spec-wave-exec-s32 (c-lambda (kont_spec_wave_t* kont_engine_t* kont_batch_ctx_t* int32 int32 scheme-object scheme-object scheme-object) int32 "kont_spec_wave_exec_s32_shim"))
+  (define c-kont-spec-wave-exec-ex-s32 (c-lambda (kont_spec_wave_t* kont_engine_t* kont_batch_ctx_t* int32 int32 scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object) int32 "kont_spec_wave_exec_ex_s32_shim"))
   (define c-kont-verify-coalesced-spec-batch-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_coalesced_spec_batch_parity"))
+  (define c-kont-verify-spec-coexec-dfa-sampling-0ulp (c-lambda (nonnull-char-string int32) int32 "kont_verify_spec_coexec_dfa_sampling_0ulp"))
   (define c-kont-verify-speculative-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_cow_parity"))
   (define c-kont-verify-speculative-tree-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_tree_cow_parity"))
   (define c-kont-verify-fused-swiglu-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_swiglu_0ulp"))

@@ -560,4 +560,12 @@
       (let ((cs-flat (c-kont-bench-cow-dram-dedup 4 32 4 4096 3 0))
             (cs-dedup (c-kont-bench-cow-dram-dedup 4 32 4 4096 3 1)))
         (check (> cs-flat 0) => #t)
-        (check cs-dedup => cs-flat)))))
+        (check cs-dedup => cs-flat)))
+
+    (test-case "ADR-0013 Stage 2 Unified Speculative Co-Execution (Byte-DFA + Seeded Sampling + Calibrated Logprobs + Unsat 0-ULP)"
+      (for-each
+        (lambda (dt)
+          (check (c-kont-verify-spec-coexec-dfa-sampling-0ulp "cpu" dt) => 1)
+          (when (= (c-kont-backend-available "metal") 1)
+            (check (c-kont-verify-spec-coexec-dfa-sampling-0ulp "metal" dt) => 1)))
+        '(0 1 2 6)))))

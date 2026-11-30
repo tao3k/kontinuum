@@ -18,6 +18,7 @@
         sampling-params-needs-host-sampler?
         validate-sampling-request
         parse-sampling-params
+        build-logprob-entry-from-arrays
         sample-engine-batch-row!
         build-openai-logprobs-obj)
 
@@ -114,6 +115,36 @@
         acc
         (lp (fx- i 1) (cons (u8vector-ref bv i) acc))))))
 
+;;; Build one OpenAI `choices[0].logprobs.content[i]` hash entry directly from
+;;; reusable C11 output arrays at offset `top-off` (shared by both direct decode
+;;; and ADR-0013 Stage 2 speculative co-execution waves).
+(def (build-logprob-entry-from-arrays (tok : :foreign)
+                                      (nt : :fixnum)
+                                      (chosen-lp : :flonum)
+                                      (top-cnt : :fixnum)
+                                      (top-ids : :s32vector)
+                                      (top-lps : :f64vector)
+                                      (top-off : :fixnum := 0))
+  (let* ((piece (c-kont-tok-decode-piece tok nt))
+         (tops
+          (let lp ((i (fx- top-cnt 1) :- :fixnum) (acc '() :- :list))
+            => :list
+            (if (fx< i 0)
+              acc
+              (let* ((idx (fx+ top-off i))
+                     (tid (s32vector-ref top-ids idx))
+                     (tlp (f64vector-ref top-lps idx))
+                     (tp (c-kont-tok-decode-piece tok tid)))
+                (lp (fx- i 1)
+                    (cons (hash ("token" tp)
+                                ("logprob" tlp)
+                                ("bytes" (%string->utf8-int-list tp)))
+                          acc)))))))
+    (hash ("token" piece)
+          ("logprob" chosen-lp)
+          ("bytes" (%string->utf8-int-list piece))
+          ("top_logprobs" tops))))
+
 ;;; Sample one decode row from `engine` using the portable C11 0-ULP sampler.
 ;;; Returns `(values token-id logprob-entry-or-#f)`.
 (def (sample-engine-batch-row! (eng : :foreign)
@@ -142,27 +173,11 @@
                  *sampler-meta-f64* *sampler-top-ids* *sampler-top-lps*)))
       (if (or (fx< nt 0) (not p.logprobs?))
         (values nt #f)
-        (let* ((chosen-lp (f64vector-ref *sampler-meta-f64* 0))
-               (tcnt (inexact->exact (floor (f64vector-ref *sampler-meta-f64* 1))))
-               (piece (c-kont-tok-decode-piece tok nt))
-               (tops
-                (let lp ((i (fx- tcnt 1) :- :fixnum) (acc '() :- :list))
-                  => :list
-                  (if (fx< i 0)
-                    acc
-                    (let* ((tid (s32vector-ref *sampler-top-ids* i))
-                           (tlp (f64vector-ref *sampler-top-lps* i))
-                           (tp (c-kont-tok-decode-piece tok tid)))
-                      (lp (fx- i 1)
-                          (cons (hash ("token" tp)
-                                      ("logprob" tlp)
-                                      ("bytes" (%string->utf8-int-list tp)))
-                                acc)))))))
+        (let ((chosen-lp (f64vector-ref *sampler-meta-f64* 0))
+              (tcnt (inexact->exact (floor (f64vector-ref *sampler-meta-f64* 1)))))
           (values nt
-                  (hash ("token" piece)
-                        ("logprob" chosen-lp)
-                        ("bytes" (%string->utf8-int-list piece))
-                        ("top_logprobs" tops))))))))
+                  (build-logprob-entry-from-arrays
+                    tok nt chosen-lp tcnt *sampler-top-ids* *sampler-top-lps* 0)))))))
 
 (def (build-openai-logprobs-obj (is-chat? : :boolean) (entries : :list))
   (if (null? entries)

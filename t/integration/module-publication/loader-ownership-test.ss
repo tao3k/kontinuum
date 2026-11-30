@@ -94,7 +94,8 @@
           tao3k/kontinuum/dev/proofs/quint/async-prefetch-envelope-itl/interface
           tao3k/kontinuum/dev/proofs/quint/cost-gated-prefetch-longctx/interface
           tao3k/kontinuum/dev/proofs/quint/dram-slab-pool-lifecycle/interface
-          tao3k/kontinuum/dev/proofs/quint/cow-dram-dedup-tiering/interface))
+          tao3k/kontinuum/dev/proofs/quint/cow-dram-dedup-tiering/interface
+          tao3k/kontinuum/dev/proofs/quint/speculative-coexec-dfa-sampling/interface))
       (def selected (.call qualification .select owners))
       (check (= (length (.get selected spec)) (length owners)) => #t)
       ((.get selected admit-current)))))
