@@ -13,6 +13,7 @@
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/graph-kv-serve)
 
 (export (struct-out pinned-session)
@@ -127,17 +128,19 @@
    (off-done       :? Completion)
    (off-cursor     :- :fixnum)   ;; Next block index for sliced HBM->DRAM offload
    (off-total      :- :fixnum)   ;; Total blocks for sliced HBM->DRAM offload
-   (off-is-session? :- :boolean))
+   (off-is-session? :- :boolean)
+   (gov            :  kv-isolation-context))
   final: #t)
 
 (def (make-hbm-pinned-session (seq : :foreign) (pvec : :vector) (phash : :integer)
                               (expire-ms : :integer) (producer-key : :string)
                               (now : :integer) (block-count : :fixnum)
-                              (spine-hash : :integer := 0))
+                              (spine-hash : :integer := 0)
+                              (gov : kv-isolation-context := (default-kv-isolation-context producer-key)))
   => pinned-session
   (make-pinned-session seq #f pvec phash expire-ms producer-key now block-count
                        spine-hash #f (make-atomic-fxbox 0) #f 0 0
-                       #f (make-atomic-fxbox 0) #f 0 0 #f))
+                       #f (make-atomic-fxbox 0) #f 0 0 #f gov))
 
 ;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
 (defstruct gen-req
@@ -245,7 +248,10 @@
    (ev-mutex         :- :mutex)
    (ev-cv            :- :condvar)
    (ev-queue         :- :list)
-   (ev-closed?       :- :boolean))
+   (ev-closed?       :- :boolean)
+   ;; ADR-0014 Stage B: Upstream 4-tuple KV isolation & 5-level Trust Lattice context
+   (gov              :  kv-isolation-context)
+   (kv-admit-reason  :- :string))
   final: #t)
 
 ;;; Fixed-slot Gerbil v0.19 typed Global Continuous-Batching Server State.
@@ -577,7 +583,8 @@
          ((or (not existing)
               (using (ps existing :- pinned-session)
                 (or (>= now ps.expire-ms)
-                    (not (string=? ps.producer-key r.producer-key)))))
+                    (let-values (((ok? _rsn) (governed-kv-prefix-admit ps.gov r.gov "" "" #f)))
+                      (not ok?)))))
           (when existing
             (release-pinned-entry! s existing #f))
           (let ((forked (c-kont-seq-fork-prefix r.seq keep-blks)))
@@ -590,7 +597,8 @@
                                                   r.producer-key
                                                   now
                                                   (c-kont-seq-block-count forked)
-                                                  phash)))))
+                                                  phash
+                                                  r.gov)))))
          (else
           ;; Refresh TTL & LRU access timestamp on matching live global spine so session
           ;; and spine expiration stay aligned on follow-up turns.
@@ -621,12 +629,15 @@
             (when cand
               (using (ps cand :- pinned-session)
                 (when (and (< now ps.expire-ms)
-                           (or ps.seq ps.offload)
-                           (string=? ps.producer-key r.producer-key))
-                  (let ((m (shared-prefix-len ps.pvec r.pvec)))
-                    (when (fx> m best-len)
-                      (set! best cand)
-                      (set! best-len m)))))))))
+                           (or ps.seq ps.offload))
+                  (let-values (((ok? rsn) (governed-kv-prefix-admit ps.gov r.gov "" "" #t)))
+                    (if ok?
+                      (let ((m (shared-prefix-len ps.pvec r.pvec)))
+                        (when (fx> m best-len)
+                          (set! best cand)
+                          (set! best-len m)
+                          (set! r.kv-admit-reason rsn)))
+                      (set! r.kv-admit-reason rsn)))))))))
       (for-each
         (lambda (entry)
           (when (pair? entry) (consider! (car entry))))

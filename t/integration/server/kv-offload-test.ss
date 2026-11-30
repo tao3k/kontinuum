@@ -13,6 +13,7 @@
 
 (import :std/test
         :std/sync/atomic
+        :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-offload
         :tao3k/kontinuum/server/kv-tiering)
@@ -22,7 +23,8 @@
 (def (%mk-mock-ps (ts : :integer) (spine-hash : :integer))
   (make-pinned-session #f #f '#() 0 9999999 "pk" ts 4 spine-hash
                        #f (make-atomic-fxbox 0) #f 0 0
-                       #f (make-atomic-fxbox 0) #f 0 0 #f))
+                       #f (make-atomic-fxbox 0) #f 0 0 #f
+                       (default-kv-isolation-context "pk")))
 
 (def kv-offload-test
   (test-suite "server/kv-offload & kv-tiering modular split invariants"

@@ -14,6 +14,7 @@
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/mode-selector
@@ -146,7 +147,10 @@
                 (gpu-cmds . ,gpu-cmds)
                 (cpu-sched-ms . ,r.cpu-sched-ms)
                 (peak-slabs . ,peak-slabs)
-                (receipt-obj . ,receipt-obj)))))))))
+                (receipt-obj . ,receipt-obj)
+                (governance . ,(and (or (kv-isolation-context-explicit? r.gov)
+                                        (fx> (string-length r.kv-admit-reason) 0))
+                                    (kv-isolation-context->hash r.gov r.kv-admit-reason)))))))))))
 
 (def (maybe-pin-radix-ttl! (st : server-state) (req : gen-req))
   => :void
@@ -172,7 +176,8 @@
                                                     r.producer-key
                                                     now
                                                     (c-kont-seq-block-count forked)
-                                                    r.spine-hash))))
+                                                    r.spine-hash
+                                                    r.gov))))
             (pin-global-spine! s r now)
             (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))
         (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0)))))))

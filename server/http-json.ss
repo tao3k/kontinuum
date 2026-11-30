@@ -722,6 +722,57 @@
            (or (null? xs) (and (string? (car xs)) (lp (cdr xs)))))))
    (else #f)))
 
+(def (%valid-trust-role-name? s)
+  => :boolean
+  (and (string? s)
+       (or (string=? s "untrusted-data")
+           (string=? s "observed-fact")
+           (string=? s "model-proposal")
+           (string=? s "user-intent")
+           (string=? s "system-policy"))))
+
+(def (%opt-trust-role? obj (key : :string))
+  => :boolean
+  (if (and (hash-table? obj) (hash-key? obj key))
+    (%valid-trust-role-name? (hash-get obj key))
+    #t))
+
+(def (%restriction-envelope-obj? env)
+  => :boolean
+  (and (hash-table? env)
+       (%opt-str? env "domain")
+       (%opt-str-list? env "readers")
+       (%opt-str-list? env "destinations")
+       (%opt-str-list? env "capabilities")
+       (%opt-str-list? env "obligations")
+       (%opt-exact-int? env "lease_start")
+       (%opt-exact-int? env "lease_end")
+       (%opt-trust-role? env "trust_ceiling")))
+
+(def (%governance-obj? g)
+  => :boolean
+  (and (hash-table? g)
+       (%opt-str? g "domain")
+       (%opt-str? g "principal")
+       (%opt-str? g "restriction_digest")
+       (%opt-trust-role? g "origin_role")
+       (%opt-trust-role? g "requested_role")
+       (%opt-str? g "content_digest")
+       (%opt-str? g "live_cut")
+       (%opt-str? g "proposer")
+       (if (hash-key? g "restriction_envelope")
+         (%restriction-envelope-obj? (hash-get g "restriction_envelope"))
+         #t)
+       (if (hash-key? g "endorsement")
+         (let ((e (hash-get g "endorsement")))
+           (and (hash-table? e)
+                (%opt-str? e "proposer")
+                (%opt-str? e "endorser")
+                (%opt-str? e "bound_cut")
+                (%opt-str? e "content_digest")
+                (%opt-trust-role? e "target_role")))
+         #t)))
+
 ;;; Returns `#f` when `obj` conforms to the sealed canonical OpenAI request
 ;;; envelope contract, or an error detail string when a contract check fails.
 (def (validate-canonical-generate-request obj)
@@ -747,4 +798,7 @@
    ((and (hash-key? obj "causal_context")
          (not (%causal-context-obj? (hash-get obj "causal_context"))))
     "invalid causal_context: requires integer query_digest, exact integer query_cut(valid_time,knowledge_time), typed dep_keys")
+   ((and (hash-key? obj "governance")
+         (not (%governance-obj? (hash-get obj "governance"))))
+    "invalid governance: expected typed domain/principal/restriction_digest/trust_role/restriction_envelope/endorsement")
    (else #f)))

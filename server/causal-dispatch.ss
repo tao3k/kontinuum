@@ -15,6 +15,7 @@
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/spec-pipeline
@@ -57,22 +58,30 @@
                         (stop-seqs '())
                         (include-usage? #f)
                         (sampling #f)
-                        (priority-boost 0))
+                        (priority-boost 0)
+                        (gov-in #f))
   => :void
   (using (s st :- server-state)
     (let* ((gpu-info #f)
            (gpu-plen 0)
            (dfa-handed-off? #f)
+           (gov (if (kv-isolation-context? gov-in)
+                  gov-in
+                  (default-kv-isolation-context live-prod-key)))
+           (scope-key (kv-isolation-context-composite-scope-key gov))
            (host-samp? (sampling-params-needs-host-sampler? sampling))
            (live-pd-obj (json-get ep "producer_digest"))
            (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
                 (hash-put! causal-ctx "producer_digest" live-pd-obj)))
            ;; Axis-5 server-authoritative structured contract isolation + ADR-0013 Stage 1D
-           ;; stochastic/logprobs isolation: taint/auth `tier-decline` applies uniformly, while
-           ;; host-sampled or logprobs requests never hit or pollute the deterministic Tier-0 cache.
+           ;; stochastic/logprobs isolation + ADR-0014 Stage B 4-tuple governance scope isolation:
+           ;; distinct (domain, principal, restriction_digest) NEVER collide on Tier-0 Bypass!
+           (base-cdig (if (kv-isolation-context-explicit? gov)
+                        (string-append contract-dig "|gov:" scope-key)
+                        contract-dig))
            (eff-contract-dig (if host-samp?
-                               (string-append contract-dig "|host-sampler:" req-id)
-                               contract-dig))
+                               (string-append base-cdig "|host-sampler:" req-id)
+                               base-cdig))
            (_ (hash-put! causal-ctx "contract_digest" eff-contract-dig))
            (pd-matches-live?
             (producer-digest-equal?
@@ -83,12 +92,12 @@
               (set! dfa-handed-off? #t)
               (unless eff-disable-sharing?
                 (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
-                  (kv-tiering-hint-prefetch! s eff-sid (and (integer? sh) sh) live-prod-key)))
+                  (kv-tiering-hint-prefetch! s eff-sid (and (integer? sh) sh) scope-key)))
               (let-values (((greq plen)
                             (build-gen-req s req-id p-str m-toks #f ban-substr eff-sid eff-ttl
                                            timeout-ms contract c4-receipt live-prod-key
                                            spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                           cdfa dfa-owned? stop-seqs sampling priority-boost)))
+                                           cdfa dfa-owned? stop-seqs sampling priority-boost gov)))
                 (set! gpu-plen plen)
                 (enqueue-request! s greq)
                 (let wait-loop ()
@@ -157,6 +166,8 @@
           (when (pair? plans)
             (hash-put! kont-meta "fact_invalidation_plans" plans))))
       (hash-put! kont-meta "causal_bypass" cb)
+      (when (and (kv-isolation-context-explicit? gov) (not (hash-get kont-meta "governance")))
+        (hash-put! kont-meta "governance" (kv-isolation-context->hash gov "")))
       (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
         (hash-put! kont-meta "c4_graph_kv" c4-receipt))
       (if stream?

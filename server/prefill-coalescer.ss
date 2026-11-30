@@ -21,6 +21,7 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/mode-selector)
@@ -121,7 +122,7 @@
               (if (and reused
                        (using (ps reused :- pinned-session)
                          (and (< now ps.expire-ms)
-                              (string=? ps.producer-key r.producer-key)
+                              (let-values (((ok? _rsn) (governed-kv-prefix-admit ps.gov r.gov "" "" #f))) ok?)
                               (or ps.offload
                                   (and ps.seq (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))))
                 (using (ps reused :- pinned-session) (shared-prefix-len ps.pvec r.pvec))
@@ -132,13 +133,14 @@
                        (using (gp g-spine :- pinned-session)
                          (and (< now gp.expire-ms)
                               (or gp.seq gp.offload)
-                              (string=? gp.producer-key r.producer-key))))
+                              (let-values (((ok? _rsn) (governed-kv-prefix-admit gp.gov r.gov "" "" #f))) ok?))))
                 (using (gp g-spine :- pinned-session) (shared-prefix-len gp.pvec r.pvec))
                 0)))
         (fxmax lcp-sess lcp-glob)))))
 
 ;; Find the DEEPEST uncached stratum `(ph . tlen)` (> `cached-lcp`) that already has an
-;; active leader whose prompt tokens match `req.pvec` bit-for-bit on `[0 .. tlen-1]`.
+;; active leader whose prompt tokens match `req.pvec` bit-for-bit on `[0 .. tlen-1]`
+;; AND whose 4-tuple KV isolation context is admitted by upstream `kv-prefix-admit`.
 (def (find-matching-inflight-leader (req : gen-req) (strata : :list) (cached-lcp : :fixnum))
   => (Maybe :pair)
   (using (r req :- gen-req)
@@ -153,7 +155,7 @@
                    (not (eq? ld r))
                    (using (lreq ld :- gen-req)
                      (and (not lreq.disable-sharing?)
-                          (string=? lreq.producer-key r.producer-key)
+                          (let-values (((ok? _rsn) (governed-kv-prefix-admit lreq.gov r.gov "" "" #f))) ok?)
                           (fx>= (shared-prefix-len lreq.pvec r.pvec) tl))))
             (lp (cdr xs) entry)
             (lp (cdr xs) best)))))))

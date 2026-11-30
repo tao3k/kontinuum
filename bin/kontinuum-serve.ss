@@ -17,6 +17,7 @@
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -62,22 +63,28 @@
                         (stop-seqs '())
                         (include-usage? #f)
                         (sampling #f)
-                        (priority-boost 0))
+                        (priority-boost 0)
+                        (gov-in #f))
   => :void
   (using (s st :- server-state)
-    ;; Phase N2: trigger predictive async DRAM->HBM prefetch BEFORE BPE tokenization so copy overlaps!
-    (unless disable-sharing?
-      (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
-        (kv-tiering-hint-prefetch! s session-id (and (integer? sh) sh) producer-key)))
-    (let-values (((req plen)
-                  (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
-                                 tool-ttl-ms timeout-ms contract c4-receipt producer-key
-                                 spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa dfa-owned?
-                                 stop-seqs sampling priority-boost)))
-      (enqueue-request! s req)
-      (if stream?
-        (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs)
-        (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec)))))
+    (let* ((gov (if (kv-isolation-context? gov-in)
+                  gov-in
+                  (default-kv-isolation-context producer-key)))
+           (scope-key (kv-isolation-context-composite-scope-key gov)))
+      ;; Phase N2 + ADR-0014 Stage B: trigger predictive async DRAM->HBM prefetch BEFORE BPE tokenization,
+      ;; strictly scoped to `gov.composite-scope-key` (4-tuple domain x principal x restriction x producer)!
+      (unless disable-sharing?
+        (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
+          (kv-tiering-hint-prefetch! s session-id (and (integer? sh) sh) scope-key)))
+      (let-values (((req plen)
+                    (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
+                                   tool-ttl-ms timeout-ms contract c4-receipt producer-key
+                                   spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa dfa-owned?
+                                   stop-seqs sampling priority-boost gov)))
+        (enqueue-request! s req)
+        (if stream?
+          (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs)
+          (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec))))))
 
 (def (make-http-router (st : server-state))
   => ServerMux
@@ -104,13 +111,13 @@
     (def (apply-fact-updates! items)
       (if (list? items) (apply-server-fact-updates! s items) '()))
 
-    (def (compile-context-graph! graph-obj ep)
+    (def (compile-context-graph! graph-obj ep gov)
       (let* ((ep-id (let ((v (json-get ep "epoch_id"))) (if (fixnum? v) v 1)))
              (prod-key (epoch->producer-key ep))
              (healthy? (eq? (json-get ep "worker_healthy") #t))
              (retracted (fact-store-retracted-ids s.facts)))
         (graph-kv-compile-request!
-          s.graph-kv graph-obj ep-id prod-key healthy? retracted)))
+          s.graph-kv graph-obj ep-id prod-key healthy? retracted gov)))
 
     ;; Sole Canonical Client Entrypoint (`POST /v1/chat/completions` & `POST /v1/completions`):
     ;; Unifies standard OpenAI generation, bi-temporal `fact_updates`, C4 `context_graph`
@@ -142,8 +149,17 @@
                     "invalid_request_error"
                     "canonical_entrypoint_contract_violation")
                   (let* ((live-prod-key (epoch->producer-key ep))
-                         (fact-updates-raw (json-get obj "fact_updates"))
-                         (applied-facts (if (list? fact-updates-raw) (apply-fact-updates! fact-updates-raw) '()))
+                         (gov (parse-and-evaluate-trust-governance obj live-prod-key)))
+                    (if (not (kv-isolation-context-trust-admitted? gov))
+                      (write-openai-error! resp Forbidden
+                        (string-append "Trust Lattice escalation denied: "
+                                       (kv-isolation-context-trust-reason gov))
+                        "permission_error"
+                        "trust_lattice_escalation_denied"
+                        #f
+                        `(("governance" . ,(kv-isolation-context->hash gov ""))))
+                      (let* ((fact-updates-raw (json-get obj "fact_updates"))
+                             (applied-facts (if (list? fact-updates-raw) (apply-fact-updates! fact-updates-raw) '()))
                          (ctx-graph (json-get obj "context_graph"))
                          (msgs (json-get obj "messages"))
                          (raw-prompt (json-get obj "prompt"))
@@ -195,7 +211,7 @@
                             (lambda ()
                               (let-values (((prompt-str c4-receipt eff-sid eff-ttl contaminated?)
                                             (if (hash-table? ctx-graph)
-                                              (let-values (((g-prompt g-rcpt) (compile-context-graph! ctx-graph ep)))
+                                              (let-values (((g-prompt g-rcpt) (compile-context-graph! ctx-graph ep gov)))
                                                 (values
                                                   (if (fx> (string-length base-prompt) 0) (string-append g-prompt base-prompt) g-prompt)
                                                   g-rcpt
@@ -215,14 +231,14 @@
                                         ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                         live-prod-key contaminated? applied-facts
                                         spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                        tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost))
+                                        tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost gov))
                                     (begin
                                       (set! dfa-handed-off? #t)
                                       (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                                          ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                                          live-prod-key spec-w spec-b ad-cut verify-logits?
                                                          eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                                         stop-seqs include-usage? sampling prio-boost))))))))))))))))))
+                                                         stop-seqs include-usage? sampling prio-boost gov))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

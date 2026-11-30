@@ -12,6 +12,7 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -86,6 +87,7 @@
           ("online_exec_plan" (online-solver-health-plan))
           ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
           ("c4_graph_kv" #t)
+          ("trust_lattice_kv_isolation" #t)
           ("plan_id" (c-kont-engine-active-plan-id s.engine))
           ("epoch_id" (json-get ep "epoch_id"))
           ("worker_healthy" (json-get ep "worker_healthy"))
@@ -163,6 +165,7 @@
             ("external_writes_committed" (fact-store-write-count s.facts))
             ("inflight_engine_slots" (c-kont-engine-inflight-slots s.engine))
             ("c4_graph_kv" (graph-kv-store-stats s.graph-kv))
+            ("trust_governance" (trust-governance-metrics))
             ("rss_kb" (c-kont-process-rss-kb))
             ("peak_rss_kb" (c-kont-process-peak-rss-kb))))))
 

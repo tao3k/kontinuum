@@ -18,6 +18,7 @@
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/lineage-pool)
@@ -145,6 +146,9 @@
                            ("propose_avg_us" avg-prop-us))))))
     (when receipt-obj
       (hash-put! ht "plan_verification" receipt-obj))
+    (let ((gov-pair (assq 'governance info)))
+      (when (and gov-pair (hash-table? (cdr gov-pair)))
+        (hash-put! ht "governance" (cdr gov-pair))))
     (when c4-receipt
       (hash-put! c4-receipt "prompt_tokens" plen)
       (hash-put! c4-receipt "prefix_hit_tokens" ttl-cached)
@@ -255,7 +259,9 @@
               (if (and reused
                        (using (ps reused :- pinned-session)
                          (and (< now ps.expire-ms)
-                              (string=? ps.producer-key r.producer-key)
+                              (let-values (((ok? rsn) (governed-kv-prefix-admit ps.gov r.gov "" "" #t)))
+                                (set! r.kv-admit-reason rsn)
+                                ok?)
                               (or ps.offload
                                   (and ps.seq (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))))
                 (using (ps reused :- pinned-session) (shared-prefix-len ps.pvec r.pvec))
@@ -265,7 +271,8 @@
                        (using (gp g-spine :- pinned-session)
                          (and (< now gp.expire-ms)
                               (or gp.seq gp.offload)
-                              (string=? gp.producer-key r.producer-key))))
+                              (let-values (((ok? _rsn) (governed-kv-prefix-admit gp.gov r.gov "" "" #f)))
+                                ok?))))
                 (using (gp g-spine :- pinned-session) (shared-prefix-len gp.pvec r.pvec))
                 0))
              (use-glob? (and (fx> lcp-glob 0) (fx> lcp-glob lcp-sess)))
@@ -552,9 +559,14 @@
                     (dfa-owned? #f)
                     (stop-seqs '())
                     (sampling #f)
-                    (priority-boost 0))
+                    (priority-boost 0)
+                    (gov-in #f))
   (using (s st :- server-state)
     (let* ((t-tok0 (now-s))
+           (gov (if (kv-isolation-context? gov-in)
+                  gov-in
+                  (default-kv-isolation-context producer-key)))
+           (scope-key (kv-isolation-context-composite-scope-key gov))
            (pvec (encode-to-vector s.tok prompt-str))
            (plen (fxmax 1 (vector-length pvec)))
            (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id s.tok))))
@@ -573,7 +585,7 @@
            (pboost (if (fixnum? priority-boost) (fxmax -2 (fxmin 2 priority-boost)) 0))
            (dfa-start (if cdfa (c-kont-dfa-start-state cdfa) -1))
            (req (make-gen-req
-                  req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe producer-key) producer-key
+                  req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe scope-key) producer-key
                   (fxmax 1 max-toks) ban-substr stop-seqs sampling '() session-id tool-ttl-ms dl eseq pboost stream? contract
                   (make-atomic-fxbox 0)
                   #f #f #f cdfa (and cdfa dfa-owned? #t) dfa-start dfa-start '() 0 0 0 '() #f 0 #f 0.0 s-hash s-tlen p-entries #f
@@ -583,5 +595,6 @@
                   (now-s) 0.0 tok-ms 0.0 0.0 0.0 0.0 0.0 0 0.0 0.0 0.0 0
                   #f #f 'keep 0 0 0 '() 0 '() 0 '() #t #f 0.0 0.0 0.0 0.0 0.0 0 0 0
                   '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
-                  (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f)))
+                  (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f
+                  gov "")))
       (values req plen))))

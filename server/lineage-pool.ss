@@ -19,6 +19,7 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/serve-types)
 
 (export opt-hash-table?
@@ -200,7 +201,9 @@
     (cond
      ((or r.disable-sharing? (lineage-draft-disabled? r.id)) 0)
      ((> r.spine-hash 0)
-      (salt-lineage-key-with-producer r.spine-hash r.producer-key))
+      (salt-lineage-key-with-producer
+        r.spine-hash
+        (kv-isolation-context-composite-scope-key r.gov)))
      (else 0))))
 
 ;; Phase K1 (Lean Thm 52 & Quint Spec #15): cursor-tracked verified-only streaming
