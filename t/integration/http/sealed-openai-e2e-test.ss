@@ -59,7 +59,7 @@
 
     (test-case "Part 2: Live SMP kontinuum-serve Sealed 5-Route OpenAI + Graph-KV + Marlin Loop"
       (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
-             (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+             (model-dir (%resolve-cache-model "Qwen2.5-0.5B-Instruct" "KONTINUUM_MODEL_DIR"))
              (port (%pick-free-port)))
         (check (file-exists? serve-bin) => #t)
         (check (file-exists? model-dir) => #t)

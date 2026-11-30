@@ -29,7 +29,7 @@
 
 (def (%launch-serve port (extra-env '()) (backend "auto"))
   (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
-         (model-dir ".cache/models/Qwen2.5-0.5B-Instruct")
+         (model-dir (%resolve-cache-model "Qwen2.5-0.5B-Instruct" "KONTINUUM_MODEL_DIR"))
          (env (append
                 (list (string-append "KONTINUUM_PORT=" (number->string port))
                       (string-append "KONTINUUM_MODEL_DIR=" model-dir)
@@ -876,8 +876,8 @@
             (with-catch void (lambda () (close-port proc)))))))
 
     (test-case "Part 4: Phase 2 Live CPU SIMD vs Metal Q8_0 GGUF Parity, B=1==B=2 0-ULP & Throughput Gate"
-      (let ((gguf-path ".cache/models/qwen25-0.5b-q8_0.gguf")
-            (tok-path  ".cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json"))
+      (let ((gguf-path (%resolve-cache-model "qwen25-0.5b-q8_0.gguf"))
+            (tok-path  (%resolve-cache-model "Qwen2.5-0.5B-Instruct/tokenizer.json")))
         (when (and (file-exists? gguf-path) (file-exists? tok-path))
           (let* ((launch-gguf
                   (lambda (port backend)

@@ -24,6 +24,7 @@
         %http-sse
         %run-metal-eval-worker
         %wait-health
+        %resolve-cache-model
         +valid-msl+
         +drift-msl+
         +corrupt-weight-msl+
@@ -41,6 +42,18 @@
 
 (def (%wait-health port proc (timeout-s 25.0))
   (wait-health port proc timeout-s))
+
+(def (%resolve-cache-model rel-path (env-var #f))
+  (let* ((env-val (and env-var (getenv env-var #f)))
+         (cands (filter string?
+                        (list env-val
+                              (string-append ".cache/models/" rel-path)
+                              (string-append "../../kontinuum/.cache/models/" rel-path)))))
+    (let lp ((xs cands))
+      (cond
+       ((null? xs) (string-append ".cache/models/" rel-path))
+       ((file-exists? (car xs)) (car xs))
+       (else (lp (cdr xs)))))))
 
 (def (%string-contains? hay needle)
   (let ((hl (string-length hay))
