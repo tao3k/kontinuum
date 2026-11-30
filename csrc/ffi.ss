@@ -107,7 +107,9 @@
         c-kont-metal-eval-last-candidate-us c-kont-metal-eval-rmsnorm-candidate-0ulp
         c-kont-metal-eval-q4-gemm-candidate-0ulp c-kont-metal-eval-flash-gqa-candidate-0ulp
         c-kont-metal-promote-certified-pso c-kont-metal-pso-generation
-        c-kont-metal-rollback-psos)
+        c-kont-metal-rollback-psos
+        c-kont-cpu-simd-isa-name c-kont-cpu-pool-thread-count
+        c-kont-verify-cpu-simd-q4-parity)
 
 (extern
   c-kont-backend-kind
@@ -335,7 +337,10 @@
   c-kont-metal-eval-flash-gqa-candidate-0ulp
   c-kont-metal-promote-certified-pso
   c-kont-metal-pso-generation
-  c-kont-metal-rollback-psos)
+  c-kont-metal-rollback-psos
+  c-kont-cpu-simd-isa-name
+  c-kont-cpu-pool-thread-count
+  c-kont-verify-cpu-simd-q4-parity)
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
@@ -351,6 +356,7 @@
   (c-declare "static char *kont_engine_device_name_shim(const kont_engine_t *e) { return (char *)kont_engine_device_name(e); }")
   (c-declare "static char *kont_tok_decode_piece_shim(const kont_tokenizer_t *t, int32_t id) { return (char *)kont_tok_decode_piece(t, id); }")
   (c-declare "static char *kont_model_arch_name_shim(const kont_model_t *m) { return (char *)kont_model_arch_name(m); }")
+  (c-declare "static char *kont_cpu_simd_isa_name_shim(void) { return (char *)kont_cpu_simd_isa_name(); }")
   (c-declare "static int32_t kont_tok_encode_s32vec_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, int32_t cap) {
     if (!tok || !text || cap <= 0) return 0;
     int32_t *ptr = ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR));
@@ -699,7 +705,10 @@
               c-kont-metal-eval-flash-gqa-candidate-0ulp
               c-kont-metal-promote-certified-pso
               c-kont-metal-pso-generation
-              c-kont-metal-rollback-psos))
+              c-kont-metal-rollback-psos
+              c-kont-cpu-simd-isa-name
+              c-kont-cpu-pool-thread-count
+              c-kont-verify-cpu-simd-q4-parity))
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
   (define c-kont-os-thread-bucket (c-lambda () unsigned-int32 "kont_os_thread_bucket"))
@@ -957,7 +966,10 @@
   (define c-kont-metal-eval-flash-gqa-candidate-0ulp (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_flash_gqa_candidate_0ulp"))
   (define c-kont-metal-promote-certified-pso (c-lambda (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_promote_certified_pso"))
   (define c-kont-metal-pso-generation (c-lambda () unsigned-int64 "kont_metal_pso_generation"))
-  (define c-kont-metal-rollback-psos (c-lambda () void "kont_metal_rollback_psos")))
+  (define c-kont-metal-rollback-psos (c-lambda () void "kont_metal_rollback_psos"))
+  (define c-kont-cpu-simd-isa-name (c-lambda () nonnull-char-string "kont_cpu_simd_isa_name_shim"))
+  (define c-kont-cpu-pool-thread-count (c-lambda () unsigned-int32 "kont_cpu_pool_thread_count"))
+  (define c-kont-verify-cpu-simd-q4-parity (c-lambda (unsigned-int32 unsigned-int32) int32 "kont_verify_cpu_simd_q4_parity")))
 
 (def (c-kont-metal-available)
   (c-kont-backend-available "metal"))

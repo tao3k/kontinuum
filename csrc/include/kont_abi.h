@@ -366,6 +366,11 @@ uint64_t             kont_lineage_pool_appends(const kont_lineage_pool_t *pool);
 uint32_t             kont_lineage_pool_active_lineages(const kont_lineage_pool_t *pool);
 int32_t              kont_verify_lineage_pool_isolation_and_0ulp(const char *backend_name);
 
+/* Portable multi-arch CPU SIMD Q4_0 microkernel & pthread pool introspection/verifier. */
+const char          *kont_cpu_simd_isa_name(void);
+uint32_t             kont_cpu_pool_thread_count(void);
+int32_t              kont_verify_cpu_simd_q4_parity(uint32_t dim, uint32_t batch_size);
+
 #ifdef __cplusplus
 }
 #endif
