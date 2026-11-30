@@ -258,7 +258,92 @@
                         (displayln "[CPU E2E SSE DELTA.TOOL_CALLS] frames=" (length frames)
                                    " arg_chunks=" arg-chunks " exact_parity=True zero_leak=True"))))))
 
-              ;; 9. GET /metrics confirms Phase P/Q DRAM slab pool & COW dedup enabled on CPU backend
+              ;; 9. ADR-0013 Stage 2 Unified Speculative Co-Execution Parity (`speculative_w=4 == speculative_w=0`)
+              ;; 9a. Stage 2A: Speculative + OpenAI `stop` sequence exact parity & zero leak
+              (let* ((stop-msgs (list (hash ("role" "user") ("content" "Count 1, 2, 3, 4, 5.")))))
+                (let-values (((s0 r0)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" stop-msgs) ("max_tokens" 24) ("temperature" 0.0)
+                                      ("stop" (list "4")) ("speculative_w" 0))))
+                             ((s4 r4)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" stop-msgs) ("max_tokens" 24) ("temperature" 0.0)
+                                      ("stop" (list "4")) ("speculative_w" 4)))))
+                  (let ((t0 (%hpath (car (%hget r0 "choices")) "message" "content"))
+                        (t4 (%hpath (car (%hget r4 "choices")) "message" "content")))
+                    (check s0 => 200)
+                    (check s4 => 200)
+                    (check t4 => t0)
+                    (check (%string-contains? t4 "4") => #f)
+                    (check (> (%hpath r4 "kontinuum" "speculative" "verify_passes") 0) => #t)
+                    (displayln "[CPU E2E STAGE-2A SPEC+STOP] exact_parity=True verify_passes="
+                               (%hpath r4 "kontinuum" "speculative" "verify_passes") " text=" t4))))
+
+              ;; 9b. Stage 2B: Speculative + Byte-DFA JSON Schema exact parity
+              (let ((dfa-rf
+                      (hash ("type" "json_schema")
+                            ("json_schema"
+                             (hash ("name" "cpu_stage2_dfa")
+                                   ("schema"
+                                    (hash ("type" "object")
+                                          ("properties"
+                                           (hash ("city" (hash ("type" "string")))
+                                                 ("ok" (hash ("type" "boolean")))))
+                                          ("required" (list "city" "ok"))))))))
+                    (dfa-msgs (list (hash ("role" "user")
+                                          ("content" "Return JSON with city Tokyo and ok true.")))))
+                (let-values (((s0 r0)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" dfa-msgs) ("max_tokens" 48)
+                                      ("response_format" dfa-rf) ("speculative_w" 0))))
+                             ((s4 r4)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" dfa-msgs) ("max_tokens" 48)
+                                      ("response_format" dfa-rf) ("speculative_w" 4)))))
+                  (let ((t0 (%hpath (car (%hget r0 "choices")) "message" "content"))
+                        (t4 (%hpath (car (%hget r4 "choices")) "message" "content")))
+                    (check s0 => 200)
+                    (check s4 => 200)
+                    (check t4 => t0)
+                    (check (%hpath r4 "kontinuum" "structured_output" "dfa_accepted") => #t)
+                    (check (> (%hpath r4 "kontinuum" "speculative" "verify_passes") 0) => #t)
+                    (displayln "[CPU E2E STAGE-2B SPEC+DFA] exact_parity=True verify_passes="
+                               (%hpath r4 "kontinuum" "speculative" "verify_passes")))))
+
+              ;; 9c. Stage 2C: Speculative + Seeded Stochastic + Repetition Penalty + Calibrated Logprobs exact parity
+              (let ((s2c-msgs (list (hash ("role" "user") ("content" "List three colors.")))))
+                (let-values (((s0 r0)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" s2c-msgs) ("max_tokens" 16)
+                                      ("temperature" 0.8) ("top_p" 0.9) ("top_k" 8)
+                                      ("repetition_penalty" 1.15) ("seed" 424242)
+                                      ("logprobs" #t) ("top_logprobs" 3) ("speculative_w" 0))))
+                             ((s4 r4)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" s2c-msgs) ("max_tokens" 16)
+                                      ("temperature" 0.8) ("top_p" 0.9) ("top_k" 8)
+                                      ("repetition_penalty" 1.15) ("seed" 424242)
+                                      ("logprobs" #t) ("top_logprobs" 3) ("speculative_w" 4)))))
+                  (let* ((c0 (car (%hget r0 "choices")))
+                         (c4 (car (%hget r4 "choices")))
+                         (t0 (%hpath c0 "message" "content"))
+                         (t4 (%hpath c4 "message" "content"))
+                         (lp0 (%hpath c0 "logprobs" "content"))
+                         (lp4 (%hpath c4 "logprobs" "content")))
+                    (check s0 => 200)
+                    (check s4 => 200)
+                    (check t4 => t0)
+                    (check (length lp4) => (length lp0))
+                    (for-each
+                      (lambda (e0 e4)
+                        (check (%hget e4 "token") => (%hget e0 "token"))
+                        (check (< (abs (- (%hget e4 "logprob") (%hget e0 "logprob"))) 1e-12) => #t))
+                      lp0 lp4)
+                    (check (> (%hpath r4 "kontinuum" "speculative" "verify_passes") 0) => #t)
+                    (displayln "[CPU E2E STAGE-2C SPEC+STOCH+LOGPROBS] exact_parity=True tokens="
+                               (length lp4) " verify_passes=" (%hpath r4 "kontinuum" "speculative" "verify_passes")))))
+
+              ;; 10. GET /metrics confirms Phase P/Q DRAM slab pool & COW dedup enabled on CPU backend
               (let-values (((stm mm) (%http-json port "GET" "/metrics")))
                 (check stm => 200)
                 (check (> (%hget mm "arena_blocks_capacity") 0) => #t)

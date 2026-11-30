@@ -26,11 +26,11 @@ jobs:
             cflags: "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror -DKONT_CPU_FORCE_SCALAR"
             expected_isa: "c11-scalar"
           - label: "macOS ARM64 NEON (Zero Metal/Accelerate)"
-            os: macos-14
+            os: macos-latest
             cflags: "-O3 -std=c11 -Wall -Wextra -Werror"
             expected_isa: "arm64-neon"
           - label: "macOS ARM64 C11 Scalar Fallback"
-            os: macos-14
+            os: macos-latest
             cflags: "-O3 -std=c11 -Wall -Wextra -Werror -DKONT_CPU_FORCE_SCALAR"
             expected_isa: "c11-scalar"
     steps:
