@@ -10,7 +10,7 @@ build-serve: build-smp-ffi
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      runtime/evolution/atomic.ss runtime/temporal-causality/store.ss runtime/evidence/store.ss runtime/evolution/engine.ss kernel/tile-schedule/funcs.ss kernel/tile-schedule/online-solver.ss compiler/contract-decoder/dfa-compiler.ss compiler/contract-decoder/tool-call-compiler.ss
+      runtime/evolution/atomic.ss runtime/temporal-causality/store.ss runtime/evidence/store.ss runtime/evolution/engine.ss kernel/tile-schedule/funcs.ss kernel/tile-schedule/online-solver.ss compiler/c4-graph-kv/core.ss compiler/contract-decoder/plan-validator.ss compiler/contract-decoder/dfa-compiler.ss compiler/contract-decoder/tool-call-compiler.ss compiler/ascent-scheduler/admission.ss
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \

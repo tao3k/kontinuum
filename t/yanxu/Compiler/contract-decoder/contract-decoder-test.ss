@@ -7,6 +7,7 @@
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
+        :tao3k/kontinuum/compiler/contract-decoder/plan-validator
         (only-in :tao3k/kontinuum/compiler/contract-decoder/objects
                  decode-report-accepted?
                  decode-report-syntax-masked-count
@@ -156,4 +157,23 @@
       (check (with-catch (lambda (_e) 'err)
                (lambda ()
                  (json-schema->regex (hash ("type" "string") ("minLength" 5) ("maxLength" 1)))))
-             => 'err))))
+             => 'err))
+
+    (test-case "Phase 3 single-source plan-validator: budget, quote-id, tool allowlist & contextual digit mask"
+      (let* ((c (parse-plan-contract
+                  (hash ("allowed_tools" (list "book_flight"))
+                        ("valid_quote_ids" (list "Q-1001" "Q-1002"))
+                        ("max_budget" 150)
+                        ("strict_json_lines" #t))))
+             (v-ok (validate-plan-text c "{\"tool\":\"book_flight\",\"quote\":\"Q-1001\",\"price\":120}"))
+             (v-bad (validate-plan-text c "{\"tool\":\"book_flight\",\"quote\":\"Q-1001\",\"price\":1800}"))
+             (v-q (validate-plan-text c "{\"tool\":\"book_flight\",\"quote\":\"Q-9999\",\"price\":80}")))
+        (check (car v-ok) => #t)
+        (check (car v-bad) => #f)
+        (check (cdr (assq 'rule (cdr v-bad))) => "budget_exceeded")
+        (check (car v-q) => #f)
+        (check (cdr (assq 'rule (cdr v-q))) => "stale_quote_id")
+        (let* ((rule (make-contextual-rule (cdr v-bad) c))
+               (spec (compute-contextual-banned-digits (list rule) "{\"price\":")))
+          (check (car spec) => 'allow)
+          (check (not (memv 1 (cdr spec))) => #t))))))

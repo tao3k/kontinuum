@@ -22,7 +22,9 @@
         :tao3k/kontinuum/server/spec-batch
         :tao3k/kontinuum/server/prefill-coalescer
         :tao3k/kontinuum/server/dfa-tools
-        :tao3k/kontinuum/server/rollback-engine)
+        :tao3k/kontinuum/server/metrics-routes
+        :tao3k/kontinuum/server/rollback-engine
+        :tao3k/kontinuum/compiler/ascent-scheduler/admission)
 
 (export scheduler-loop!)
 
@@ -44,8 +46,35 @@
             (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release))
             (when (null? active) (reset-prefill-coalescer-state!)))
           (sweep-expired-sessions! s force-clear?))
-        (let ((now (now-ms))
-              (still-pending '()))
+        (let* ((now (now-ms))
+               (pending-ordered
+                (if (and (pair? s.pending-reqs) (pair? (cdr s.pending-reqs)))
+                  (let* ((pvec-reqs (list->vector s.pending-reqs))
+                         (n-p (vector-length pvec-reqs))
+                         (cands
+                          (let lp ((i 0 :- :fixnum) (acc '() :- :list))
+                            (if (fx>= i n-p)
+                              (reverse acc)
+                              (using (rr (vector-ref pvec-reqs i) :- gen-req)
+                                (let* ((warm-p
+                                        (cond
+                                         ((fx> rr.spine-tok-len 0) rr.spine-tok-len)
+                                         ((and rr.session-id (hash-get s.session-seqs rr.session-id))
+                                          (fxquotient rr.plen 2))
+                                         (else 0)))
+                                       (enq-ms (inexact->exact (floor (* rr.t-enqueue-s 1000.0)))))
+                                  (lp (fx+ i 1)
+                                      (cons (make-admission-candidate
+                                              i rr.enqueue-seq enq-ms rr.deadline-ms
+                                              (fx+ rr.plen rr.max-tokens) warm-p rr.priority-boost)
+                                            acc))))))))
+                    (let-values (((ord reord urg) (ascent-order-pending-candidates cands now)))
+                      (record-ascent-admission-stats! reord urg)
+                      (map (lambda ((c :- admission-candidate))
+                             (vector-ref pvec-reqs (admission-candidate-req-idx c)))
+                           ord)))
+                  s.pending-reqs))
+               (still-pending '()))
           (for-each
             (lambda ((r :- gen-req))
               (let ((dl r.deadline-ms))
@@ -75,7 +104,7 @@
                       (set! still-pending (append still-pending (list r)))))))
                  (else
                   (set! still-pending (append still-pending (list r)))))))
-            s.pending-reqs)
+            pending-ordered)
           (set! s.pending-reqs still-pending))
         (mutex-unlock! s.q-mutex)
 

@@ -821,6 +821,8 @@
                 (set! r.cpu-sched-ms (+ r.cpu-sched-ms (* (- (now-s) t-post0) 1000.0)))
                 res))))))))))
 
+(def %ascent-enqueue-seq (make-atomic-fxbox 0))
+
 ;; Canonical `gen-req` constructor shared by both direct GPU serving and
 ;; `causal_context` Tier-1/Tier-2 miss fallback (ensuring C4 spine/stratum KV
 ;; reuse, Radix-TTL pinning, `ProducerDigest` salting, `ban_substr` bitsets,
@@ -845,7 +847,8 @@
                     (cdfa #f)
                     (dfa-owned? #f)
                     (stop-seqs '())
-                    (sampling #f))
+                    (sampling #f)
+                    (priority-boost 0))
   (using (s st :- server-state)
     (let* ((t-tok0 (now-s))
            (pvec (encode-to-vector s.tok prompt-str))
@@ -862,11 +865,13 @@
            (tok-ms (* (- (now-s) t-tok0) 1000.0))
            (dl (and timeout-ms (> timeout-ms 0)
                     (+ (now-ms) (inexact->exact (floor timeout-ms)))))
+           (eseq (atomic-fxbox-fetch-add! %ascent-enqueue-seq 1 (memory-order relaxed)))
+           (pboost (if (fixnum? priority-boost) (fxmax -2 (fxmin 2 priority-boost)) 0))
            (dfa-start (if cdfa (c-kont-dfa-start-state cdfa) -1))
            (host-samp? (sampling-params-needs-host-sampler? sampling))
            (req (make-gen-req
                   req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe producer-key) producer-key
-                  (fxmax 1 max-toks) ban-substr stop-seqs sampling '() session-id tool-ttl-ms dl stream? contract
+                  (fxmax 1 max-toks) ban-substr stop-seqs sampling '() session-id tool-ttl-ms dl eseq pboost stream? contract
                   (make-atomic-fxbox 0)
                   #f #f #f cdfa (and cdfa dfa-owned? #t) dfa-start dfa-start '() 0 0 0 '() #f 0 #f 0.0 s-hash s-tlen p-entries #f
                   (if (or cdfa (pair? stop-seqs) host-samp?) 0 (fxmax -2 spec-w)) (fxmax 1 spec-b) (fxmax 0 ad-cut)

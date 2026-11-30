@@ -127,6 +127,8 @@
    (session-id       :? :string)
    (tool-ttl-ms      :? :fixnum)
    (deadline-ms      :? :integer)
+   (enqueue-seq      :  :fixnum)
+   (priority-boost   :  :fixnum)
    (stream?          :  :boolean)
    (contract         :? plan-contract)
    (cancelled?       :  AtomicFxBox)

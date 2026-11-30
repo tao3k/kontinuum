@@ -26,7 +26,28 @@
         build-models-payload
         build-metrics-payload
         apply-server-fact-updates!
-        epoch->producer-key)
+        epoch->producer-key
+        record-ascent-admission-stats!
+        ascent-scheduler-metrics)
+
+(def %ascent-plas-reorders (make-atomic-fxbox 0))
+(def %ascent-sla-urgent-admits (make-atomic-fxbox 0))
+(def %ascent-admission-passes (make-atomic-fxbox 0))
+
+(def (record-ascent-admission-stats! (reordered : :fixnum) (urgent : :fixnum))
+  => :void
+  (atomic-fxbox-fetch-add! %ascent-admission-passes 1 (memory-order relaxed))
+  (when (fx> reordered 0)
+    (atomic-fxbox-fetch-add! %ascent-plas-reorders reordered (memory-order relaxed)))
+  (when (fx> urgent 0)
+    (atomic-fxbox-fetch-add! %ascent-sla-urgent-admits urgent (memory-order relaxed)))
+  (void))
+
+(def (ascent-scheduler-metrics)
+  (hash ("policy" "plas_sla_aging")
+        ("admission_passes" (atomic-fxbox-ref %ascent-admission-passes (memory-order acquire)))
+        ("plas_reorders" (atomic-fxbox-ref %ascent-plas-reorders (memory-order acquire)))
+        ("sla_urgent_admissions" (atomic-fxbox-ref %ascent-sla-urgent-admits (memory-order acquire)))))
 
 (def (epoch->producer-key (ep :~ hash-table?))
   => :string
@@ -61,6 +82,7 @@
           ("streaming_tool_calls_sse" #t)
           ("parallel_tool_calls_dfa" #t)
           ("online_cut_solver" #t)
+          ("ascent_plas_admission" #t)
           ("online_exec_plan" (online-solver-health-plan))
           ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
           ("c4_graph_kv" #t)
@@ -119,6 +141,7 @@
             ("prefill_coalescer" (prefill-coalescer-metrics))
             ("dfa" (dfa-cache-metrics))
             ("online_solver" (online-solver-metrics))
+            ("ascent_scheduler" (ascent-scheduler-metrics))
             ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
             ("gpu_active_ms_total" gpu-act)
             ("gpu_active_union_ms_total" gpu-uni)

@@ -59,7 +59,8 @@
                         (dfa-owned? #f)
                         (stop-seqs '())
                         (include-usage? #f)
-                        (sampling #f))
+                        (sampling #f)
+                        (priority-boost 0))
   => :void
   (using (s st :- server-state)
     ;; Phase N2: trigger predictive async DRAM->HBM prefetch BEFORE BPE tokenization so copy overlaps!
@@ -70,7 +71,7 @@
                   (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
                                  tool-ttl-ms timeout-ms contract c4-receipt producer-key
                                  spec-w spec-b ad-cut verify-logits? disable-sharing? cdfa dfa-owned?
-                                 stop-seqs sampling)))
+                                 stop-seqs sampling priority-boost)))
       (enqueue-request! s req)
       (if stream?
         (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs)
@@ -140,6 +141,11 @@
                        (include-usage? (and (hash-table? stream-opts) (eq? (json-get stream-opts "include_usage") #t)))
                        (stop-seqs (parse-stop-sequences obj))
                        (sampling (parse-sampling-params obj (now-ms)))
+                       (prio-raw (json-get obj "priority"))
+                       (prio-boost (cond ((and (string? prio-raw) (string=? prio-raw "high")) 1)
+                                         ((and (string? prio-raw) (string=? prio-raw "low")) -1)
+                                         ((fixnum? prio-raw) (fxmax -2 (fxmin 2 prio-raw)))
+                                         (else 0)))
                        (ban-raw (json-get obj "ban_substr")) (ban-substr (and (string? ban-raw) ban-raw))
                        (sid-raw (json-get obj "session_id")) (session-id (and (string? sid-raw) sid-raw))
                        (ttl-raw (json-get obj "tool_ttl_ms"))
@@ -193,14 +199,14 @@
                                       ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                       live-prod-key contaminated? applied-facts
                                       spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                      tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling))
+                                      tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost))
                                   (begin
                                     (set! dfa-handed-off? #t)
                                     (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                                        ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                                        live-prod-key spec-w spec-b ad-cut verify-logits?
                                                        eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                                       stop-seqs include-usage? sampling)))))))))))))))))
+                                                       stop-seqs include-usage? sampling prio-boost)))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)
