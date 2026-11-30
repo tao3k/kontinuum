@@ -82,6 +82,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             g_metal_rt.pso_lm_head_sparse_f16     = compile_pso(dev, lib, @"kont_msl_lm_head_sparse_f16");
             g_metal_rt.pso_lm_head_sparse_q4      = compile_pso(dev, lib, @"kont_msl_lm_head_sparse_q4");
             g_metal_rt.pso_gemv_q4_0ulp           = compile_pso(dev, lib, @"kont_msl_gemv_q4_0ulp");
+            g_metal_rt.pso_gemv_q4_0ulp_b4        = compile_pso(dev, lib, @"kont_msl_gemv_q4_0ulp_b4");
             g_metal_rt.pso_splitk_reduce          = compile_pso(dev, lib, @"kont_msl_splitk_reduce");
             g_metal_rt.pso_gemm_q4_8sg_8x64       = compile_pso(dev, lib, @"kont_msl_gemm_q4_0ulp_8sg_8x64");
             g_metal_rt.pso_gate_up_swiglu_q4_8x64 = compile_pso(dev, lib, @"kont_msl_gate_up_swiglu_q4_0ulp_8sg_8x64");
@@ -124,7 +125,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 !g_metal_rt.pso_gemm_f16_16x64 || !g_metal_rt.pso_gemm_f16_32x64 ||
                 !g_metal_rt.pso_gemm_f16_64x64 || !g_metal_rt.pso_gemm_f16_64x64_dirA ||
                 !g_metal_rt.pso_lm_head_sparse_f16 || !g_metal_rt.pso_lm_head_sparse_q4 ||
-                !g_metal_rt.pso_gemv_q4_0ulp || !g_metal_rt.pso_splitk_reduce ||
+                !g_metal_rt.pso_gemv_q4_0ulp || !g_metal_rt.pso_gemv_q4_0ulp_b4 || !g_metal_rt.pso_splitk_reduce ||
                 !g_metal_rt.pso_gemm_q4_8sg_8x64 || !g_metal_rt.pso_gate_up_swiglu_q4_8x64 ||
                 !g_metal_rt.pso_gate_up_swiglu_q4_32x64 ||
                 !g_metal_rt.pso_gemm_q4_8x32 || !g_metal_rt.pso_gemm_q4_8x64 ||
@@ -432,7 +433,7 @@ int32_t kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
         [enc setBytes:&pSkN length:sizeof(pSkN) atIndex:2];
         [enc dispatchThreads:MTLSizeMake(batch_size * dim, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 
-        /* 3. Decode LM-head Q4_0 GEMV 0-ULP batch invariance (B=1 vs B=batch_size) */
+        /* 3. Decode LM-head Q4_0 GEMV 0-ULP batch invariance (B=1 single-row vs B=N 4-row weight-shared) */
         [enc setComputePipelineState:rt->pso_gemv_q4_0ulp];
         [enc setBuffer:bufA     offset:0 atIndex:0];
         [enc setBuffer:bufW     offset:0 atIndex:1];
@@ -441,9 +442,10 @@ int32_t kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
         [enc dispatchThreadgroups:MTLSizeMake((dim + 3u) / 4u, 1, 1)
             threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
 
+        [enc setComputePipelineState:rt->pso_gemv_q4_0ulp_b4];
         [enc setBuffer:bufGemvN offset:0 atIndex:2];
         [enc setBytes:&pN length:sizeof(pN) atIndex:3];
-        [enc dispatchThreadgroups:MTLSizeMake((dim + 3u) / 4u, batch_size, 1)
+        [enc dispatchThreadgroups:MTLSizeMake((dim + 3u) / 4u, (batch_size + 3u) / 4u, 1)
             threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
 
         /* 4. Fused Q4_0 gate+up+SwiGLU (8x64 B=1 and 32x64 B=batch_size) vs unfused reference */
@@ -487,6 +489,114 @@ int32_t kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
                 memcmp(bufGemv1.contents, bufGemvN.contents, row_bytes) == 0 &&
                 memcmp(bufC1.contents, bufFused8.contents, row_bytes) == 0 &&
                 memcmp(bufC1.contents, bufFusedN.contents, row_bytes) == 0) ? 1 : 0;
+    }
+}
+
+int32_t kont_metal_verify_0ulp_flash_gqa_s32(uint32_t n_heads, uint32_t batch_size) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || n_heads == 0 || (n_heads & 1u) != 0u || batch_size == 0) return 0;
+    @autoreleasepool {
+        const uint32_t head_dim = 64u;
+        const uint32_t n_kv_heads = (n_heads % 7u == 0u) ? (n_heads / 7u) : ((n_heads >= 4u) ? (n_heads / 4u) : 1u);
+        const uint32_t kv_mul = n_heads / n_kv_heads;
+        if (kv_mul > 8u) return 0;
+        const uint32_t H = n_heads * head_dim;
+        const uint32_t KV = n_kv_heads * head_dim;
+        const uint32_t tpb = 16u;
+        const uint32_t shared_blocks = 8u;
+        const uint32_t max_blocks_per_seq = shared_blocks + 1u;
+        const uint32_t total_slabs = shared_blocks + batch_size;
+        const uint32_t block_stride_elems = 2u * tpb * KV;
+        const uint32_t splits = KONT_FLASH_FAST_SPLITS;
+
+        size_t row_bytes      = (size_t)H * sizeof(float);
+        size_t q_bytes        = (size_t)batch_size * row_bytes;
+        size_t slab_bytes     = (size_t)total_slabs * block_stride_elems * sizeof(__fp16);
+        size_t pt_bytes       = (size_t)batch_size * max_blocks_per_seq * sizeof(int32_t);
+        size_t pos_bytes      = (size_t)batch_size * sizeof(uint32_t);
+        size_t split_o_bytes  = (size_t)batch_size * splits * row_bytes;
+        size_t split_ms_bytes = (size_t)batch_size * splits * n_heads * 2u * sizeof(float);
+
+        id<MTLBuffer> bufQ       = [rt->device newBufferWithLength:q_bytes        options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufSlab    = [rt->device newBufferWithLength:slab_bytes     options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufPT      = [rt->device newBufferWithLength:pt_bytes       options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufPos     = [rt->device newBufferWithLength:pos_bytes      options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufSplitO  = [rt->device newBufferWithLength:split_o_bytes  options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufSplitMS = [rt->device newBufferWithLength:split_ms_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufOut1    = [rt->device newBufferWithLength:row_bytes      options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufOutN    = [rt->device newBufferWithLength:q_bytes        options:MTLResourceStorageModeShared];
+        if (!bufQ || !bufSlab || !bufPT || !bufPos || !bufSplitO || !bufSplitMS || !bufOut1 || !bufOutN) return 0;
+
+        float *q = (float *)bufQ.contents;
+        for (size_t i = 0; i < (size_t)batch_size * H; ++i) {
+            q[i] = sinf((float)(i * 13u + 7u) * 0.017f) * 0.6f;
+        }
+        __fp16 *slabs = (__fp16 *)bufSlab.contents;
+        for (size_t i = 0; i < (size_t)total_slabs * block_stride_elems; ++i) {
+            slabs[i] = (__fp16)(cosf((float)(i * 11u + 3u) * 0.019f) * 0.4f);
+        }
+        int32_t *pt = (int32_t *)bufPT.contents;
+        uint32_t *pos = (uint32_t *)bufPos.contents;
+        for (uint32_t b = 0; b < batch_size; ++b) {
+            for (uint32_t k = 0; k < shared_blocks; ++k) {
+                pt[(size_t)b * max_blocks_per_seq + k] = (int32_t)k;
+            }
+            pt[(size_t)b * max_blocks_per_seq + shared_blocks] = (int32_t)(shared_blocks + b);
+            pos[b] = shared_blocks * tpb + (b % tpb);
+        }
+
+        host_rope_params_t rp1 = {
+            1u, H, KV, n_heads, n_kv_heads, head_dim, 0u, tpb,
+            block_stride_elems, max_blocks_per_seq, 0u, 1u, 10000.0f
+        };
+        host_rope_params_t rpN = rp1;
+        rpN.B = batch_size;
+
+        id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+        id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+
+        /* 1. Single-row Split-32 FlashGQA (B=1) */
+        [enc setComputePipelineState:rt->pso_flash_gqa_f16_s32_1row_d64];
+        [enc setBuffer:bufQ       offset:0 atIndex:0];
+        [enc setBuffer:bufSlab    offset:0 atIndex:1];
+        [enc setBuffer:bufPT      offset:0 atIndex:2];
+        [enc setBuffer:bufPos     offset:0 atIndex:3];
+        [enc setBuffer:bufSplitO  offset:0 atIndex:4];
+        [enc setBuffer:bufSplitMS offset:0 atIndex:5];
+        [enc setBytes:&rp1 length:sizeof(rp1) atIndex:6];
+        [enc dispatchThreadgroups:MTLSizeMake(n_kv_heads, 1, splits)
+            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        [enc setComputePipelineState:rt->pso_flash_gqa_f16_s32_merge];
+        [enc setBuffer:bufSplitO  offset:0 atIndex:0];
+        [enc setBuffer:bufSplitMS offset:0 atIndex:1];
+        [enc setBuffer:bufOut1    offset:0 atIndex:2];
+        [enc setBytes:&rp1 length:sizeof(rp1) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake(n_heads, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+
+        /* 2. Batched COW-coalesced Split-32 FlashGQA (B=batch_size, cow8 kernel) */
+        [enc setComputePipelineState:rt->pso_flash_gqa_f16_s32_d64];
+        [enc setBuffer:bufQ       offset:0 atIndex:0];
+        [enc setBuffer:bufSlab    offset:0 atIndex:1];
+        [enc setBuffer:bufPT      offset:0 atIndex:2];
+        [enc setBuffer:bufPos     offset:0 atIndex:3];
+        [enc setBuffer:bufSplitO  offset:0 atIndex:4];
+        [enc setBuffer:bufSplitMS offset:0 atIndex:5];
+        [enc setBytes:&rpN length:sizeof(rpN) atIndex:6];
+        [enc dispatchThreadgroups:MTLSizeMake(n_kv_heads, (batch_size + 7u) / 8u, splits)
+            threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        [enc setComputePipelineState:rt->pso_flash_gqa_f16_s32_merge];
+        [enc setBuffer:bufSplitO  offset:0 atIndex:0];
+        [enc setBuffer:bufSplitMS offset:0 atIndex:1];
+        [enc setBuffer:bufOutN    offset:0 atIndex:2];
+        [enc setBytes:&rpN length:sizeof(rpN) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake(n_heads, batch_size, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+
+        [enc endEncoding];
+        [cb commit];
+        [cb waitUntilCompleted];
+        return (memcmp(bufOut1.contents, bufOutN.contents, row_bytes) == 0) ? 1 : 0;
     }
 }
 

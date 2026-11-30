@@ -450,6 +450,98 @@ kernel void kont_msl_gemv_q4_0ulp(
     }
 }
 
+/* Multi-peer batched (B > 1) decode-only LM-head Q4_0 GEMV: shares each 128B
+ * coalesced Q4_0 weight cache-line load across up to 4 concurrent decode rows
+ * with zero inner-loop branches and bit-exact 0-ULP parity vs B=1 `gemv_q4_0ulp`. */
+kernel void kont_msl_gemv_q4_0ulp_b4(
+    device const float* A    [[buffer(0)]],
+    device const uchar* W_q4 [[buffer(1)]],
+    device float*       C    [[buffer(2)]],
+    constant Q4GemmParams& p [[buffer(3)]],
+    uint2 tgid               [[threadgroup_position_in_grid]],
+    uint  lane               [[thread_index_in_simdgroup]])
+{
+    uint r_local = lane >> 3u;
+    uint q8 = lane & 7u;
+    uint n = tgid.x * 4u + r_local;
+    uint b0 = tgid.y * 4u;
+    if (b0 >= p.B) return;
+    bool valid_n = (n < p.N);
+    uint rem = min(4u, p.B - b0);
+
+    ulong nb = ulong(p.K >> 5u);
+    device const uint4* qw = (device const uint4*)W_q4 + (valid_n ? ulong(n) * nb : 0ul);
+    device const half*  sc = (device const half*)(W_q4 + p.qs_offset_bytes) + (valid_n ? ulong(n) * nb : 0ul);
+    device const float* a0 = A + ulong(b0) * ulong(p.K);
+    device const float* a1 = A + ulong(b0 + (rem > 1u ? 1u : 0u)) * ulong(p.K);
+    device const float* a2 = A + ulong(b0 + (rem > 2u ? 2u : 0u)) * ulong(p.K);
+    device const float* a3 = A + ulong(b0 + (rem > 3u ? 3u : 0u)) * ulong(p.K);
+
+    float acc0 = 0.0f, acc1 = 0.0f, acc2 = 0.0f, acc3 = 0.0f;
+    if (valid_n) {
+        for (ulong blk = ulong(q8); blk < nb; blk += 8ul) {
+            uint4 w = qw[blk];
+            float d = float(sc[blk]);
+            ulong off = blk << 5u;
+            device const float4* ap0 = (device const float4*)(a0 + off);
+            device const float4* ap1 = (device const float4*)(a1 + off);
+            device const float4* ap2 = (device const float4*)(a2 + off);
+            device const float4* ap3 = (device const float4*)(a3 + off);
+            float4 s0 = float4(0.0f), s1 = float4(0.0f), s2 = float4(0.0f), s3 = float4(0.0f);
+            uint u;
+            float4 v0, v1;
+
+            u = w.x;
+            v0 = float4(float(u & 0xFu), float((u >> 4u) & 0xFu), float((u >> 8u) & 0xFu), float((u >> 12u) & 0xFu)) - 8.0f;
+            v1 = float4(float((u >> 16u) & 0xFu), float((u >> 20u) & 0xFu), float((u >> 24u) & 0xFu), float((u >> 28u) & 0xFu)) - 8.0f;
+            s0 = fma(ap0[0], v0, s0); s0 = fma(ap0[1], v1, s0);
+            s1 = fma(ap1[0], v0, s1); s1 = fma(ap1[1], v1, s1);
+            s2 = fma(ap2[0], v0, s2); s2 = fma(ap2[1], v1, s2);
+            s3 = fma(ap3[0], v0, s3); s3 = fma(ap3[1], v1, s3);
+
+            u = w.y;
+            v0 = float4(float(u & 0xFu), float((u >> 4u) & 0xFu), float((u >> 8u) & 0xFu), float((u >> 12u) & 0xFu)) - 8.0f;
+            v1 = float4(float((u >> 16u) & 0xFu), float((u >> 20u) & 0xFu), float((u >> 24u) & 0xFu), float((u >> 28u) & 0xFu)) - 8.0f;
+            s0 = fma(ap0[2], v0, s0); s0 = fma(ap0[3], v1, s0);
+            s1 = fma(ap1[2], v0, s1); s1 = fma(ap1[3], v1, s1);
+            s2 = fma(ap2[2], v0, s2); s2 = fma(ap2[3], v1, s2);
+            s3 = fma(ap3[2], v0, s3); s3 = fma(ap3[3], v1, s3);
+
+            u = w.z;
+            v0 = float4(float(u & 0xFu), float((u >> 4u) & 0xFu), float((u >> 8u) & 0xFu), float((u >> 12u) & 0xFu)) - 8.0f;
+            v1 = float4(float((u >> 16u) & 0xFu), float((u >> 20u) & 0xFu), float((u >> 24u) & 0xFu), float((u >> 28u) & 0xFu)) - 8.0f;
+            s0 = fma(ap0[4], v0, s0); s0 = fma(ap0[5], v1, s0);
+            s1 = fma(ap1[4], v0, s1); s1 = fma(ap1[5], v1, s1);
+            s2 = fma(ap2[4], v0, s2); s2 = fma(ap2[5], v1, s2);
+            s3 = fma(ap3[4], v0, s3); s3 = fma(ap3[5], v1, s3);
+
+            u = w.w;
+            v0 = float4(float(u & 0xFu), float((u >> 4u) & 0xFu), float((u >> 8u) & 0xFu), float((u >> 12u) & 0xFu)) - 8.0f;
+            v1 = float4(float((u >> 16u) & 0xFu), float((u >> 20u) & 0xFu), float((u >> 24u) & 0xFu), float((u >> 28u) & 0xFu)) - 8.0f;
+            s0 = fma(ap0[6], v0, s0); s0 = fma(ap0[7], v1, s0);
+            s1 = fma(ap1[6], v0, s1); s1 = fma(ap1[7], v1, s1);
+            s2 = fma(ap2[6], v0, s2); s2 = fma(ap2[7], v1, s2);
+            s3 = fma(ap3[6], v0, s3); s3 = fma(ap3[7], v1, s3);
+
+            acc0 = acc0 + ((s0.x + s0.y) + (s0.z + s0.w)) * d;
+            acc1 = acc1 + ((s1.x + s1.y) + (s1.z + s1.w)) * d;
+            acc2 = acc2 + ((s2.x + s2.y) + (s2.z + s2.w)) * d;
+            acc3 = acc3 + ((s3.x + s3.y) + (s3.z + s3.w)) * d;
+        }
+    }
+
+    acc0 = acc0 + simd_shuffle_down(acc0, 4); acc0 = acc0 + simd_shuffle_down(acc0, 2); acc0 = acc0 + simd_shuffle_down(acc0, 1);
+    acc1 = acc1 + simd_shuffle_down(acc1, 4); acc1 = acc1 + simd_shuffle_down(acc1, 2); acc1 = acc1 + simd_shuffle_down(acc1, 1);
+    acc2 = acc2 + simd_shuffle_down(acc2, 4); acc2 = acc2 + simd_shuffle_down(acc2, 2); acc2 = acc2 + simd_shuffle_down(acc2, 1);
+    acc3 = acc3 + simd_shuffle_down(acc3, 4); acc3 = acc3 + simd_shuffle_down(acc3, 2); acc3 = acc3 + simd_shuffle_down(acc3, 1);
+    if (valid_n && q8 == 0u) {
+        C[ulong(b0) * ulong(p.N) + ulong(n)] = acc0;
+        if (rem > 1u) C[ulong(b0 + 1u) * ulong(p.N) + ulong(n)] = acc1;
+        if (rem > 2u) C[ulong(b0 + 2u) * ulong(p.N) + ulong(n)] = acc2;
+        if (rem > 3u) C[ulong(b0 + 3u) * ulong(p.N) + ulong(n)] = acc3;
+    }
+}
+
 kernel void kont_msl_splitk_reduce(
     device const float* partials [[buffer(0)]],
     device float*       C        [[buffer(1)]],

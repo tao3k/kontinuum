@@ -808,16 +808,23 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
             } else {
                 if (mc->weight_dtype == 2u) {
                     /* Decode-only LM-head (`compute_logits == 1`): zero-TG-memory 8-lane
-                     * 128B-coalesced Q4_0 GEMV (~161 GB/s, bit-exact 0-ULP across ALL B). */
+                     * 128B-coalesced Q4_0 GEMV (B==1 single-row or B>1 4-row weight-shared,
+                     * bit-exact 0-ULP across ALL B=1..max_batch). */
                     id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                     host_q4_gemm_params_t qp = {(uint64_t)kont_q4_qs_bytes(V, H), B, V, H, 1u};
-                    [enc setComputePipelineState:rt->pso_gemv_q4_0ulp];
                     [enc setBuffer:mc->buf_XB     offset:0 atIndex:0];
                     [enc setBuffer:mc->lm_head    offset:0 atIndex:1];
                     [enc setBuffer:mc->buf_logits offset:0 atIndex:2];
                     [enc setBytes:&qp length:sizeof(qp) atIndex:3];
-                    [enc dispatchThreadgroups:MTLSizeMake((V + 3u) / 4u, B, 1)
-                        threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                    if (B <= 2u) {
+                        [enc setComputePipelineState:rt->pso_gemv_q4_0ulp];
+                        [enc dispatchThreadgroups:MTLSizeMake((V + 3u) / 4u, B, 1)
+                            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                    } else {
+                        [enc setComputePipelineState:rt->pso_gemv_q4_0ulp_b4];
+                        [enc dispatchThreadgroups:MTLSizeMake((V + 3u) / 4u, (B + 3u) / 4u, 1)
+                            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                    }
                 } else {
                     encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, mc->buf_logits, B, V, H, deterministic_gemm, false);
                 }

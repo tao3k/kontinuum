@@ -262,6 +262,7 @@ uint32_t          kont_metal_working_set_mb(void);
 int32_t           kont_metal_verify_0ulp_gemm_f32(uint32_t dim, uint32_t batch_size);
 int32_t           kont_metal_verify_0ulp_gemm_f16(uint32_t dim, uint32_t batch_size);
 int32_t           kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size);
+int32_t           kont_metal_verify_0ulp_flash_gqa_s32(uint32_t n_heads, uint32_t batch_size);
 int32_t           kont_metal_verify_0ulp_rmsnorm_f32(uint32_t dim, uint32_t batch_size);
 uint64_t          kont_metal_bench_bitset_152k(uint32_t batch_size, uint32_t iters);
 kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *model,

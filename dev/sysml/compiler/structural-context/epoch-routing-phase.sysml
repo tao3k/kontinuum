@@ -42,6 +42,10 @@ package GraphKvEpochAndRouter {
         doc /* Marlin's `SearchGatewayService` bridges workspace edits to Kontinuum `/v1/graph-kv/reconcile` using native `WorkspaceSearchIndex::project_prefiltered_edb` line-number-independent structural signatures (zero ad hoc regex parsers) and fail-closed loopback environment configuration (`KONTINUUM_GRAPH_KV_URL`). Comment/whitespace-only edits emit zero invalidations; structural AST mutations push exact drifted paths. */
     }
 
+    requirement <'REQ-MULTI-PEER-COW-BATCH-0ULP'> multiPeerConcurrentCowBatchAndDriftSync : 'KontinuumInvariant' {
+        doc /* Concurrent multi-peer Metal continuous batching MUST preserve bit-exact 0-ULP output parity between batched B>=3 weight-sharing LM-head GEMV (`pso_gemv_q4_0ulp_b4`) and solo B=1 (`pso_gemv_q4_0ulp`) as well as between batched Split-32 COW FlashGQA and solo 1-row FlashGQA; share read-only frozen Org COW prefix slabs across peers; require explicit epoch task registration (`ingest`) prior to peer CAS claim and fenced `commit`; and preserve Marlin's structural baseline on any reconcile failure so subsequent `search_step` calls fail closed and retry without losing drift. */
+    }
+
     // -------------------------------------------------------------------------
     // Cross-Plane Boundary Records
     // -------------------------------------------------------------------------
@@ -121,6 +125,15 @@ package GraphKvEpochAndRouter {
         attribute fusedGateUpExactSwiglu : Boolean;
         attribute flashSplitsUniformNonStrict : Boolean;
         attribute strictReferenceIsolated : Boolean;
+    }
+
+    item def MultiPeerBatchContract {
+        doc /* Phase 4 multi-peer concurrent Metal batching and Marlin drift-sync contract. */
+        attribute weightSharingGemvRowIndependent : Boolean;
+        attribute cowPrefixSharedReadOnly : Boolean;
+        attribute casEpochIngestRequiredBeforeClaim : Boolean;
+        attribute autoDriftFailClosedPreservesBaseline : Boolean;
+        attribute sharedWritebackInheritedByAllPeers : Boolean;
     }
 
     // -------------------------------------------------------------------------
@@ -212,6 +225,16 @@ package GraphKvEpochAndRouter {
         k.staticSplitKBatchIndependent and k.decodeOnlyLmHeadGemv and
             k.fusedGateUpExactSwiglu and k.flashSplitsUniformNonStrict and
             k.strictReferenceIsolated
+    }
+
+    calc def MultiPeerBatchAdmitted {
+        doc /* Admits Phase 4 multi-peer concurrent batching and automated
+           Marlin drift synchronization ONLY when all 5 safety invariants hold. */
+        in item m : MultiPeerBatchContract;
+        return : Boolean;
+        m.weightSharingGemvRowIndependent and m.cowPrefixSharedReadOnly and
+            m.casEpochIngestRequiredBeforeClaim and m.autoDriftFailClosedPreservesBaseline and
+            m.sharedWritebackInheritedByAllPeers
     }
 
     calc def UnifiedSystemBoundary {
@@ -375,6 +398,20 @@ package GraphKvEpochAndRouter {
             attribute :>> flashSplitsUniformNonStrict = true;
             attribute :>> strictReferenceIsolated = true;
         }
+        item safeMultiPeerContract : MultiPeerBatchContract {
+            attribute :>> weightSharingGemvRowIndependent = true;
+            attribute :>> cowPrefixSharedReadOnly = true;
+            attribute :>> casEpochIngestRequiredBeforeClaim = true;
+            attribute :>> autoDriftFailClosedPreservesBaseline = true;
+            attribute :>> sharedWritebackInheritedByAllPeers = true;
+        }
+        item unsafeDropBaselineOn503 : MultiPeerBatchContract {
+            attribute :>> weightSharingGemvRowIndependent = true;
+            attribute :>> cowPrefixSharedReadOnly = true;
+            attribute :>> casEpochIngestRequiredBeforeClaim = true;
+            attribute :>> autoDriftFailClosedPreservesBaseline = false;
+            attribute :>> sharedWritebackInheritedByAllPeers = true;
+        }
         MayClaimPeerTask(openSlot, 7) and
             not MayClaimPeerTask(openSlot, 6) and
             not MayClaimPeerTask(claimedSlot, 8) and
@@ -399,6 +436,8 @@ package GraphKvEpochAndRouter {
             not LiveSessionReleaseSafety(unsafeDirectHttpHandoff) and
             MetalZeroUlpKernelAdmitted(safeMetalKernelContract) and
             not MetalZeroUlpKernelAdmitted(unsafeDynamicBatchSplitK) and
+            MultiPeerBatchAdmitted(safeMultiPeerContract) and
+            not MultiPeerBatchAdmitted(unsafeDropBaselineOn503) and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

@@ -42,6 +42,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_lm_head_sparse_f16;
     id<MTLComputePipelineState> pso_lm_head_sparse_q4;
     id<MTLComputePipelineState> pso_gemv_q4_0ulp;
+    id<MTLComputePipelineState> pso_gemv_q4_0ulp_b4;
     id<MTLComputePipelineState> pso_splitk_reduce;
     id<MTLComputePipelineState> pso_gemm_q4_8sg_8x64;
     id<MTLComputePipelineState> pso_gate_up_swiglu_q4_8x64;

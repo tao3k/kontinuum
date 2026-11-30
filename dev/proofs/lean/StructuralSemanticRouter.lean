@@ -464,4 +464,131 @@ theorem phase3_calibrated_silicon_joint_ledger_exceeds_10x :
     6150 < 7834 := by
   decide
 
+-- ============================================================================
+-- 7. Phase 4 Multi-Peer 0-ULP Batched LM-Head, COW HBM Savings & 4-Peer Ledger
+-- ============================================================================
+
+/-- Lockstep 4-row weight-sharing GEMV accumulator matching `kont_msl_gemv_q4_0ulp_b4`:
+    loads each quantized Q4_0 block `loadWeight k` once and advances 4 independent
+    row accumulators `(a0, a1, a2, a3)` with arbitrary (possibly non-associative
+    IEEE-754) lane step `step`. -/
+def foldBatchedTile4 {W X Acc : Type}
+    (loadWeight : Nat → W)
+    (rowInput : Nat → Nat → X)
+    (step : Acc → W → X → Acc)
+    (r0 r1 r2 r3 : Nat)
+    (init : Acc × Acc × Acc × Acc)
+    (ks : List Nat) : Acc × Acc × Acc × Acc :=
+  ks.foldl
+    (fun (a0, a1, a2, a3) k =>
+      let w := loadWeight k
+      (step a0 w (rowInput r0 k),
+       step a1 w (rowInput r1 k),
+       step a2 w (rowInput r2 k),
+       step a3 w (rowInput r3 k)))
+    init
+
+/-- Solo 1-row GEMV accumulator matching `kont_msl_gemv_q4_0ulp` (`B = 1`). -/
+def foldSoloRow {W X Acc : Type}
+    (loadWeight : Nat → W)
+    (rowInput : Nat → Nat → X)
+    (step : Acc → W → X → Acc)
+    (r : Nat)
+    (init : Acc)
+    (ks : List Nat) : Acc :=
+  ks.foldl (fun a k => step a (loadWeight k) (rowInput r k)) init
+
+/-- Generalized inductive projection lemma: for ANY non-associative floating-point
+    operator `step`, every component of the 4-row weight-sharing lockstep fold
+    equals the independent solo 1-row fold over the exact same K-block sequence `ks`. -/
+theorem foldBatchedTile4_eq_solo {W X Acc : Type}
+    (loadWeight : Nat → W)
+    (rowInput : Nat → Nat → X)
+    (step : Acc → W → X → Acc)
+    (r0 r1 r2 r3 : Nat)
+    (a0 a1 a2 a3 : Acc)
+    (ks : List Nat) :
+    foldBatchedTile4 loadWeight rowInput step r0 r1 r2 r3 (a0, a1, a2, a3) ks =
+      (foldSoloRow loadWeight rowInput step r0 a0 ks,
+       foldSoloRow loadWeight rowInput step r1 a1 ks,
+       foldSoloRow loadWeight rowInput step r2 a2 ks,
+       foldSoloRow loadWeight rowInput step r3 a3 ks) := by
+  induction ks generalizing a0 a1 a2 a3 with
+  | nil => rfl
+  | cons k rest ih =>
+    simp only [foldBatchedTile4, foldSoloRow, List.foldl_cons]
+    exact ih _ _ _ _
+
+/-- Weight-Sharing Multi-Row GEMV 0-ULP Row-Independence Law (`kont_msl_gemv_q4_0ulp_b4`):
+    Applying any deterministic final 8-lane tree reduction `treeReduce` to each row
+    of the 4-row shared-weight tile over `List.range kBlocks` yields bit-identical
+    results to solo `B = 1` `kont_msl_gemv_q4_0ulp`, without assuming floating-point
+    associativity or commutativity. -/
+theorem batched_lm_head_gemv_0ulp_invariant
+    {W X Acc Val : Type}
+    (loadWeight : Nat → W)
+    (rowInput : Nat → Nat → X)
+    (step : Acc → W → X → Acc)
+    (treeReduce : Acc → Val)
+    (zero : Acc)
+    (r0 r1 r2 r3 kBlocks : Nat) :
+    let (o0, o1, o2, o3) :=
+      foldBatchedTile4 loadWeight rowInput step r0 r1 r2 r3 (zero, zero, zero, zero)
+        (List.range kBlocks)
+    treeReduce o0 = treeReduce (foldSoloRow loadWeight rowInput step r0 zero (List.range kBlocks)) ∧
+    treeReduce o1 = treeReduce (foldSoloRow loadWeight rowInput step r1 zero (List.range kBlocks)) ∧
+    treeReduce o2 = treeReduce (foldSoloRow loadWeight rowInput step r2 zero (List.range kBlocks)) ∧
+    treeReduce o3 = treeReduce (foldSoloRow loadWeight rowInput step r3 zero (List.range kBlocks)) := by
+  simp [foldBatchedTile4_eq_solo]
+
+/-- Exact Multi-Peer Shared COW Backbone HBM Conservation Identity:
+    When `P` concurrent peers share `S` read-only frozen Org backbone slabs and
+    each peer allocates `T` private tail slabs, total allocated slabs `S + P * T`
+    plus saved slabs `(P - 1) * S` equals naive unshared allocation `P * (S + T)`. -/
+theorem multi_peer_shared_cow_hbm_conservation (P S T : Nat) (hP : 1 ≤ P) :
+    (S + P * T) + (P - 1) * S = P * (S + T) := by
+  have hS : S + (P - 1) * S = P * S := by
+    calc
+      S + (P - 1) * S = 1 * S + (P - 1) * S := by simp
+      _ = (1 + (P - 1)) * S := by rw [Nat.add_mul]
+      _ = P * S := by rw [Nat.add_sub_cancel' hP]
+  calc
+    (S + P * T) + (P - 1) * S = (S + (P - 1) * S) + P * T := by omega
+    _ = P * S + P * T := by rw [hS]
+    _ = P * (S + T) := by rw [Nat.mul_add]
+
+/-- Shared Frontier Consultation Amortization Law:
+    When `P ≥ 1` peers inherit a single distilled Frontier consultation of cost
+    `cDistilled ≤ cPeerAudit` via Anti-LWW writeback instead of each peer paying
+    `cPeerAudit`, total consultation cost drops by at least `(P - 1) * cPeerAudit`. -/
+theorem multi_peer_shared_writeback_amortization (P cDistilled cPeerAudit : Nat)
+    (hP : 1 ≤ P) (hDist : cDistilled ≤ cPeerAudit) :
+    cDistilled + (P - 1) * cPeerAudit ≤ P * cPeerAudit := by
+  have h1 : cDistilled + (P - 1) * cPeerAudit ≤ cPeerAudit + (P - 1) * cPeerAudit :=
+    Nat.add_le_add_right hDist _
+  have h2 : cPeerAudit + (P - 1) * cPeerAudit = P * cPeerAudit := by
+    calc
+      cPeerAudit + (P - 1) * cPeerAudit = 1 * cPeerAudit + (P - 1) * cPeerAudit := by simp
+      _ = (1 + (P - 1)) * cPeerAudit := by rw [Nat.add_mul]
+      _ = P * cPeerAudit := by rw [Nat.add_sub_cancel' hP]
+  omega
+
+/-- Phase 4 Real-Silicon 4-Peer Calibrated Joint Total-Ledger Witness (Apple M2 Pro
+    Metal `Qwen/Qwen2.5-0.5B-Instruct` Q4_0 @ $0.50/GPU-hr + real Marlin + real
+    upstream DeepSeek `deepseek-flash`, `run=1796065410456`, full 8/8 peer work
+    turns, rounded conservatively upward in micro-USD = 1e-6 USD):
+      - Arm 1 (4 Naive Mutable All-DeepSeek, 12 live calls): 14,360 micro-USD
+      - Arm 2 (4 Frozen Org All-DeepSeek, 12 live calls):     3,907 micro-USD
+      - Arm 4 (Phase 4: 4 Concurrent Metal Peers + 1x cold prefill + peer-0 rebuild
+               + Marlin + 1 Shared Distilled DeepSeek + Anti-LWW Writeback):
+          localMarlin = 2, localMetal = 696, frontierApi = 137 => 835 micro-USD
+          (17.23x cheaper vs Arm 1, 4.69x cheaper vs Arm 2),
+          with 265 shared COW slabs vs 1,024 naive (>74% HBM saved). -/
+theorem phase4_multi_peer_silicon_joint_ledger_witness :
+    let arm4 : JointLedger := ⟨2, 696, 137⟩
+    17 * jointTotalCost arm4 ≤ 14360 ∧
+    4 * jointTotalCost arm4 ≤ 3907 ∧
+    100 * 265 ≤ 26 * 1024 := by
+  decide
+
 end Kontinuum.StructuralSemanticRouter

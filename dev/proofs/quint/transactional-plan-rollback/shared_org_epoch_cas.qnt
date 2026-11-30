@@ -77,4 +77,69 @@ module shared_org_epoch_cas {
       w2.frozenEpoch == 2 and w2.prefixHash == 701 and
       w2.scopeDeltas.get(0) == 0 and w2.scopeDeltas.get(1) == 0 and w2.scopeDeltas.get(2) == 0
   })
+
+  // Phase 4: 4-peer concurrent CAS + shared COW prefix + selective 4->3 Lever B
+  // reclaim + crash-safe baseline preservation on transient reconcile HTTP failure.
+  type PeerCluster = {
+    sharedPrefixSlabs: int,
+    peerPrivateSlabs: int -> int,
+    pinnedPeers: Set[int],
+    advisoryCount: int,
+    baselineDigest: int,
+    currentAstDigest: int
+  }
+
+  pure def totalCowSlabs(c: PeerCluster): int =
+    c.sharedPrefixSlabs +
+      c.pinnedPeers.fold(0, (acc, p) => acc + c.peerPrivateSlabs.get(p))
+
+  pure def selectiveReclaimPeer(c: PeerCluster, victim: int): PeerCluster =
+    { ...c, pinnedPeers: c.pinnedPeers.exclude(Set(victim)) }
+
+  pure def syncDriftFailClosed(c: PeerCluster, kontHealthy: bool): { cluster: PeerCluster, pendingDrift: bool } =
+    if (c.baselineDigest == c.currentAstDigest)
+      { cluster: c, pendingDrift: false }
+    else if (kontHealthy)
+      { cluster: { ...c, baselineDigest: c.currentAstDigest }, pendingDrift: false }
+    else
+      // Fail-closed: preserve old baselineDigest so the next search_step retries!
+      { cluster: c, pendingDrift: true }
+
+  run multiPeerConcurrentCasAndReclaimTest = assert({
+    // 1. 4 peers race on a registered task at epoch 1: exactly 1 winner, fenced commit.
+    val s0 = { claimedBy: -1, epoch: 1, done: false }
+    val c0 = casClaim(s0, 2, 1)
+    val c1 = casClaim(c0.slot, 0, 1)
+    val c2 = casClaim(c1.slot, 1, 1)
+    val c3 = casClaim(c2.slot, 3, 1)
+    val badNonOwner = commitDone(c3.slot, 0, 2)
+    val badStale = commitDone(c3.slot, 2, 1)
+    val goodCommit = commitDone(c3.slot, 2, 2)
+    val badReplay = commitDone(goodCommit.slot, 2, 2)
+
+    // 2. 4 pinned peers share 256 backbone slabs + 9 private slabs = 265 (vs 1,024 naive).
+    val k0 = {
+      sharedPrefixSlabs: 256,
+      peerPrivateSlabs: Map(0 -> 3, 1 -> 2, 2 -> 2, 3 -> 2),
+      pinnedPeers: Set(0, 1, 2, 3),
+      advisoryCount: 1,
+      baselineDigest: 100,
+      currentAstDigest: 101
+    }
+    // 3. Transient 503 during structural reconcile preserves baselineDigest == 100;
+    //    subsequent retry after recovery advances baseline and selectively reclaims peer 0!
+    val failStep = syncDriftFailClosed(k0, false)
+    val retryStep = syncDriftFailClosed(failStep.cluster, true)
+    val kAfter = selectiveReclaimPeer(retryStep.cluster, 0)
+
+    c0.ok and not(c1.ok) and not(c2.ok) and not(c3.ok) and
+      not(badNonOwner.ok) and not(badStale.ok) and goodCommit.ok and not(badReplay.ok) and
+      totalCowSlabs(k0) == 265 and
+      failStep.pendingDrift and failStep.cluster.baselineDigest == 100 and
+      not(retryStep.pendingDrift) and retryStep.cluster.baselineDigest == 101 and
+      kAfter.pinnedPeers == Set(1, 2, 3) and
+      totalCowSlabs(kAfter) == 262 and
+      kAfter.sharedPrefixSlabs == 256 and
+      kAfter.advisoryCount == 1
+  })
 }
