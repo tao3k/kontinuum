@@ -806,14 +806,18 @@
                           (cfg (%hpath mm "prefill_coalescer" "adaptive_chunk_config")))
                       (check (hash-table? kt) => #t)
                       (check (%hget kt "enabled") => #t)
+                      (check (%hget kt "async_prefetch_enabled") => #t)
                       (check (>= (%hget kt "dram_max_blocks") 4096) => #t)
                       (check (%hget cfg "closed_loop_ewma") => #t)
+                      (check (%hget cfg "itl_self_heal_enabled") => #t)
+                      (check (> (%hget cfg "t1_min_env_ms") 0.0) => #t)
                       (check (>= (%hget cfg "pf_feedback_updates") 1) => #t)
                       (let ((sc (%hget cfg "pf_scale_ewma")))
                         (check (and (>= sc 0.65) (<= sc 2.50)) => #t)
-                        (displayln "[PHASE M KV-TIERING + CLOSED-LOOP EWMA METRICS] hbm_peak_bytes="
+                        (displayln "[PHASE M/N KV-TIERING + ASYNC PREFETCH + SELF-HEAL EWMA METRICS] hbm_peak_bytes="
                                    (%hget mm "hbm_peak_bytes") " dram_cap=" (%hget kt "dram_max_blocks")
-                                   " pf_scale_ewma=" sc " fb_updates=" (%hget cfg "pf_feedback_updates"))))))))
+                                   " pf_scale_ewma=" sc " t1_min_env=" (%hget cfg "t1_min_env_ms")
+                                   " fb_updates=" (%hget cfg "pf_feedback_updates"))))))))
             (finally
               (%kill-pid! (process-pid proc))
               (with-catch void (lambda () (close-port proc))))))))))

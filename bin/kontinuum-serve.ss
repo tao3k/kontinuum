@@ -164,14 +164,13 @@
             (let ((forked (c-kont-seq-fork r.seq)))
               (when forked
                 (hash-put! s.session-seqs r.session-id
-                           (make-pinned-session forked
-                                                #f
-                                                r.pvec
-                                                r.phash
-                                                (+ now r.tool-ttl-ms)
-                                                r.producer-key
-                                                now
-                                                (c-kont-seq-block-count forked)))))
+                           (make-hbm-pinned-session forked
+                                                    r.pvec
+                                                    r.phash
+                                                    (+ now r.tool-ttl-ms)
+                                                    r.producer-key
+                                                    now
+                                                    (c-kont-seq-block-count forked)))))
             (pin-global-spine! s r now)
             (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))
         (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0)))))))
@@ -404,6 +403,8 @@
                                 (length active) 4)))
             (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) wave-need)
               (offload-cold-kv-for-headroom! s wave-need))))
+        ;; Phase N2: drive disjoint-slab async DRAM->HBM prefetches so SMP copies overlap active GPU waves!
+        (drive-async-prefetches! s active)
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
 
         ;; 3 & 4. Phase J/K Coalesced Multi-Request Prefill + Per-Slot Dual `buf_logits[2]` Overlap:
@@ -425,6 +426,7 @@
           (let ((ordered-wave '())
                 (wlen 0)
                 (dec-ticket #f)
+                (dec-submit-s 0.0)
                 (dec-submit-failed? #f))
             ;; Helper to stage and async-submit a decode wave on `s.bctx` (Slot 1 when overlapped).
             (let ((stage-decode!
@@ -457,6 +459,7 @@
                            (when (fx> wl 0)
                              (set! ordered-wave ow)
                              (set! wlen wl)
+                             (set! dec-submit-s (now-s))
                              (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx 1 1)))
                                (if ticket
                                  (set! dec-ticket ticket)
@@ -507,7 +510,7 @@
 
               ;; Step 4b: Retire Decode Slot 1 SECOND and commit/validate output tokens
             (when (or dec-ticket dec-submit-failed?)
-              (let* ((t-dc0 (now-s))
+              (let* ((t-dc0 (if pf-ticket (now-s) dec-submit-s))
                      (ran (if dec-ticket
                             (c-kont-engine-batch-await s.engine dec-ticket s.bctx)
                             0))
@@ -520,7 +523,7 @@
                         (finish-req! s r 'oom)))
                     ordered-wave)
                   (begin
-                    (record-plain-wave-feedback! wlen dc-ms)
+                    (record-plain-wave-feedback! wlen dc-ms (not pf-ticket))
                     (let res-loop ((idx 0 :- :fixnum) (ws ordered-wave :- :list))
                     (when (pair? ws)
                       (using (r (caar ws) :- gen-req)
@@ -665,6 +668,10 @@
                         (dfa-owned? #f))
   => :void
   (using (s st :- server-state)
+    ;; Phase N2: trigger predictive async DRAM->HBM prefetch BEFORE BPE tokenization so copy overlaps!
+    (unless disable-sharing?
+      (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
+        (kv-tiering-hint-prefetch! s session-id (and (integer? sh) sh))))
     (let-values (((req plen)
                   (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
                                  tool-ttl-ms timeout-ms contract c4-receipt producer-key
@@ -917,6 +924,7 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
            (_ (start-smp-post-worker! st))
+           (_ (start-kv-prefetch-worker!))
            (_ (calibrate-hardware-wave-curve! st))
            (_ (init-online-cut-solver! st))
            (httpd (new-http-server

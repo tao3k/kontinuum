@@ -93,6 +93,12 @@
 (def *pf-fb-updates* (make-atomic-fxbox 0))
 (def *pf-last-obs-ms* 0.0)
 (def *pf-last-pred-ms* 0.0)
+;; Phase N1 (Quint Spec #18 & Lean Thm 60): Online Minimum-Envelope T_1 ITL Self-Healing.
+(def *hw-itl-self-heal?* #t)
+(def *hw-itl-operator-pinned?* #f)
+(def *hw-t1-startup-ms* 15.0)
+(def *hw-t1-min-env-ms* 15.0)
+(def *hw-itl-heal-events* (make-atomic-fxbox 0))
 
 (def *mode-mu* (make-mutex 'mode-selector))
 (def *req-mode-tbl* (make-hash-table))
@@ -141,6 +147,7 @@
   (set! *req-mode-tbl* (make-hash-table))
   (mutex-unlock! *mode-mu*)
   (atomic-fxbox-set! *pf-fb-updates* 0 (memory-order release))
+  (atomic-fxbox-set! *hw-itl-heal-events* 0 (memory-order release))
   (atomic-fxbox-set! *sel-calls* 0 (memory-order release))
   (atomic-fxbox-set! *sel-switches* 0 (memory-order release))
   (atomic-fxbox-set! *sel-waves-m0* 0 (memory-order release))
@@ -376,11 +383,24 @@
                         (set! best-mpt mpt)))))
                 (clp (fx+ idx 1))))
             (set! *hw-pf-c-max* (fxmax 32 (fxmin gpu-batch best-c))))
-          (let ((itl-env (env-int "KONTINUUM_ITL_BUDGET_MS" 0)))
+          (let* ((itl-env (env-int "KONTINUUM_ITL_BUDGET_MS" 0))
+                 (sh-env (getenv "KONTINUUM_ITL_SELF_HEAL" #f))
+                 (stress-raw (getenv "KONTINUUM_ITL_CALIB_STRESS_MULT" #f))
+                 (stress-num (and stress-raw (string->number stress-raw)))
+                 (stress-mult (if (and (real? stress-num) (> stress-num 1.0))
+                                (flmin 8.0 (exact->inexact stress-num))
+                                1.0))
+                 (eff-t1 (fl* t1 stress-mult)))
+            (set! *hw-itl-self-heal?*
+                  (not (and sh-env (or (string=? sh-env "0") (string=? sh-env "false")))))
+            (set! *hw-itl-operator-pinned?* (fx> itl-env 0))
+            (set! *hw-t1-startup-ms* eff-t1)
+            (set! *hw-t1-min-env-ms* eff-t1)
+            (atomic-fxbox-set! *hw-itl-heal-events* 0 (memory-order release))
             (set! *hw-itl-budget-ms*
                   (if (fx> itl-env 0)
                     (fixnum->flonum itl-env)
-                    (flmax 55.0 (flmin 220.0 (fl* 6.5 t1))))))
+                    (flmax 55.0 (flmin 220.0 (fl* 6.5 eff-t1))))))
           (set! *hw-calibrated?* #t))))))
 
 ;; Unscaled startup-calibrated prefill chunk duration `T_pf,raw(chunk, mean_ctx)` (ms).
@@ -464,6 +484,11 @@
         ("pf_last_pred_ms" *pf-last-pred-ms*)
         ("calibrated_pf_chunk_max" *hw-pf-c-max*)
         ("itl_budget_ms" *hw-itl-budget-ms*)
+        ("itl_self_heal_enabled" *hw-itl-self-heal?*)
+        ("itl_operator_pinned" *hw-itl-operator-pinned?*)
+        ("t1_startup_ms" *hw-t1-startup-ms*)
+        ("t1_min_env_ms" *hw-t1-min-env-ms*)
+        ("itl_heal_events" (atomic-fxbox-ref *hw-itl-heal-events* (memory-order acquire)))
         ("calibrated_t_pf_ms"
          (hash ("C32"  (f64vector-ref *hw-pf-t-ms* 0))
                ("C64"  (f64vector-ref *hw-pf-t-ms* 1))
@@ -809,14 +834,31 @@
                   (set! m.miss-streak 0)
                   (set! m.tau-w4-milli (fxquotient (fx+ (fx* m.tau-w4-milli 2) acc-milli) 3)))))))))))
 
-(def (record-plain-wave-feedback! (wave-rows : :fixnum) (wave-ms : :flonum))
+(def (record-plain-wave-feedback! (wave-rows : :fixnum) (wave-ms : :flonum) (pure-decode? #t))
   => :void
-  (update-hw-curve-ewma! wave-rows wave-ms)
-  (when (and (fx> wave-rows 0) (fl> wave-ms 0.2) (fl< wave-ms 2000.0))
-    (set! *hw-dec-obs-ms*
-          (if (fl<= *hw-dec-obs-ms* 0.1)
-            wave-ms
-            (fl+ (fl* 0.70 *hw-dec-obs-ms*) (fl* 0.30 wave-ms))))))
+  (when pure-decode?
+    (update-hw-curve-ewma! wave-rows wave-ms))
+  (when (and (fx> wave-rows 0) (fl> wave-ms 0.5) (fl< wave-ms 2000.0))
+    (when pure-decode?
+      (set! *hw-dec-obs-ms*
+            (if (fl<= *hw-dec-obs-ms* 0.1)
+              wave-ms
+              (fl+ (fl* 0.70 *hw-dec-obs-ms*) (fl* 0.30 wave-ms)))))
+    ;; Phase N1 (Quint Spec #18 & Lean Thm 60): Online minimum-envelope T_1 floor self-healing!
+    ;; Pure non-overlapped small-batch decode waves (`1 <= B <= 4`, `pure-decode? = #t`) provide
+    ;; a strict conservative upper bound on clean T_1: whenever observed latency falls below the
+    ;; noisy startup envelope, monotonically contract `*hw-t1-min-env-ms*` downward and heal
+    ;; `*hw-itl-budget-ms*` without ever overriding an explicit operator-pinned SLA budget.
+    (when (and pure-decode?
+               *hw-itl-self-heal?*
+               (not *hw-itl-operator-pinned?*)
+               (fx<= wave-rows 4)
+               (fl< wave-ms (fl* 0.97 *hw-t1-min-env-ms*)))
+      (let* ((next-env (flmax 0.5 (fl* 0.50 (fl+ *hw-t1-min-env-ms* wave-ms))))
+             (next-b (flmax 55.0 (flmin 220.0 (fl* 6.5 next-env)))))
+        (set! *hw-t1-min-env-ms* next-env)
+        (set! *hw-itl-budget-ms* next-b)
+        (atomic-fxbox-fetch-add! *hw-itl-heal-events* 1 (memory-order relaxed))))))
 
 ;; Export live Phase G/I mode-selector metrics for `/metrics`.
 (def (mode-selector-metrics)

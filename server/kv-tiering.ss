@@ -23,11 +23,15 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
+        :std/sync/channel
         :kontinuum-substrate/ffi
         :kontinuum-serve/http-json
         :kontinuum-serve/serve-types)
 
 (export reset-kv-tiering-stats!
+        start-kv-prefetch-worker!
+        kv-tiering-hint-prefetch!
+        drive-async-prefetches!
         kv-tiering-dram-cap
         offload-pinned-entry!
         offload-cold-kv-for-headroom!
@@ -42,14 +46,85 @@
 (def *kv-offload-ms-total*   0.0)
 (def *kv-restore-ms-total*   0.0)
 
+;; Phase N2 (Quint Spec #18 & Lean Thms 61--62): True-SMP Disjoint-Slab Async DRAM->HBM Prefetch Engine.
+(def *kv-pf-chan*            #f)
+(def *kv-pf-hint-mu*         (make-mutex 'kv-pf-hints))
+(def *kv-pf-hints*           '())
+(def *kv-pf-started*         (make-atomic-fxbox 0))
+(def *kv-pf-commits*         (make-atomic-fxbox 0))
+(def *kv-pf-zero-stall-hits* (make-atomic-fxbox 0))
+(def *kv-pf-partial-waits*   (make-atomic-fxbox 0))
+(def *kv-pf-hint-count*      (make-atomic-fxbox 0))
+(def *kv-pf-bg-copy-ms*      0.0)
+(def *kv-pf-bg-mu*           (make-mutex 'kv-pf-bg-ms))
+
+(def (kv-async-prefetch-enabled?)
+  => :boolean
+  (let ((v (getenv "KONTINUUM_KV_ASYNC_PREFETCH" #f)))
+    (and (kv-tiering-enabled?)
+         (not (and v (or (string=? v "0") (string=? v "false") (string=? v "off")))))))
+
+(def (start-kv-prefetch-worker!)
+  => :void
+  (unless *kv-pf-chan*
+    (let ((ch (make-channel 256)))
+      (set! *kv-pf-chan* ch)
+      (spawn
+        (lambda ()
+          (let loop ()
+            (let ((msg (channel-get ch)))
+              (when (vector? msg)
+                (let* ((ps (:- (vector-ref msg 0) pinned-session))
+                       (dst-seq (vector-ref msg 1))
+                       (off (vector-ref msg 2))
+                       (t0 (now-s))
+                       (rc (c-kont-seq-copy-dram-into-reserved dst-seq off))
+                       (dt (* (- (now-s) t0) 1000.0)))
+                  (mutex-lock! *kv-pf-bg-mu*)
+                  (set! *kv-pf-bg-copy-ms* (+ *kv-pf-bg-copy-ms* dt))
+                  (mutex-unlock! *kv-pf-bg-mu*)
+                  (using (p ps :- pinned-session)
+                    (mutex-lock! p.pf-mu)
+                    (atomic-fxbox-set! p.pf-state (if (fx= rc 1) 2 3) (memory-order release))
+                    (condition-variable-broadcast! p.pf-cv)
+                    (mutex-unlock! p.pf-mu))))
+              (loop)))))))
+  (void))
+
+;; Thread-safe hint posted by HTTP worker threads BEFORE BPE tokenization finishes,
+;; waking the scheduler so Stage-1 slab reserve + Stage-2 SMP copy overlap tokenization & GPU!
+(def (kv-tiering-hint-prefetch! (st : server-state) (sid :? :string) (spine-hash :? :integer))
+  => :void
+  (when (and (kv-async-prefetch-enabled?) *kv-pf-chan*
+             (or (and (string? sid) (fx> (string-length sid) 0))
+                 (and (integer? spine-hash) (> spine-hash 0))))
+    (mutex-lock! *kv-pf-hint-mu*)
+    (when (fx< (length *kv-pf-hints*) 64)
+      (set! *kv-pf-hints* (cons (cons sid spine-hash) *kv-pf-hints*)))
+    (mutex-unlock! *kv-pf-hint-mu*)
+    (atomic-fxbox-fetch-add! *kv-pf-hint-count* 1 (memory-order relaxed))
+    (using (s st :- server-state)
+      (mutex-lock! s.q-mutex)
+      (condition-variable-signal! s.q-cv)
+      (mutex-unlock! s.q-mutex)))
+  (void))
+
 (def (reset-kv-tiering-stats!)
   => :void
   (atomic-fxbox-set! *kv-offload-events* 0 (memory-order release))
   (atomic-fxbox-set! *kv-restore-events* 0 (memory-order release))
   (atomic-fxbox-set! *kv-dram-evictions* 0 (memory-order release))
   (atomic-fxbox-set! *kv-admission-defers* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-pf-started* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-pf-commits* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-pf-zero-stall-hits* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-pf-partial-waits* 0 (memory-order release))
+  (atomic-fxbox-set! *kv-pf-hint-count* 0 (memory-order release))
   (set! *kv-offload-ms-total* 0.0)
   (set! *kv-restore-ms-total* 0.0)
+  (mutex-lock! *kv-pf-bg-mu*)
+  (set! *kv-pf-bg-copy-ms* 0.0)
+  (mutex-unlock! *kv-pf-bg-mu*)
   (void))
 
 (def (kv-tiering-dram-cap (st : server-state))
@@ -90,12 +165,14 @@
         (let ((cands '()))
           (hash-for-each
             (lambda (sid (ps :- pinned-session))
-              (when (and (not ps.seq) ps.offload)
+              (when (and (not ps.seq) ps.offload
+                         (fx= (atomic-fxbox-ref ps.pf-state (memory-order acquire)) 0))
                 (set! cands (cons (vector 'session sid ps ps.last-access-ms) cands))))
             s.session-seqs)
           (hash-for-each
             (lambda (sh (ps :- pinned-session))
-              (when (and (not ps.seq) ps.offload)
+              (when (and (not ps.seq) ps.offload
+                         (fx= (atomic-fxbox-ref ps.pf-state (memory-order acquire)) 0))
                 (set! cands (cons (vector 'spine sh ps ps.last-access-ms) cands))))
             s.spine-seqs)
           (let evlp ((xs (sort-lru-candidates cands) :- :list))
@@ -189,44 +266,193 @@
                       (hash-remove! s.session-seqs key)
                       (hash-remove! s.spine-seqs key)))))
               (lp (cdr xs))))
+          ;; Secondary safety reclamation: if HBM is still short after offloading all `ps.seq`,
+          ;; drop any already-completed (`pf-state == 2`) unclaimed speculative `pf-seq`
+          ;; (keeping its intact DRAM `ps.offload` copy for safe synchronous/next restore).
+          (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) need-free)
+            (let ((reclaim-ready!
+                   (lambda (tbl)
+                     (hash-for-each
+                       (lambda (_k (ps :- pinned-session))
+                         (when (and (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) need-free)
+                                    (not ps.seq) ps.pf-seq
+                                    (fx= (atomic-fxbox-ref ps.pf-state (memory-order acquire)) 2))
+                           (set! moved (fx+ moved (c-kont-seq-block-count ps.pf-seq)))
+                           (c-kont-seq-release-all ps.pf-seq)
+                           (set! ps.pf-seq #f)
+                           (atomic-fxbox-set! ps.pf-state 0 (memory-order release))))
+                       tbl))))
+              (reclaim-ready! s.session-seqs)
+              (reclaim-ready! s.spine-seqs)))
           moved)))))
 
-;; Transparent lossless DRAM->HBM restore on session/spine resume (Lean Thm 57 & Quint #17).
-;; Returns `(values ok? restored-from-dram? restore-ms)`.
+;; Stage 3 O(1) Commit of a finished async prefetch (destroys DRAM copy & re-pins radix).
+(def (commit-ready-prefetch! (st : server-state) (entry : pinned-session)
+                             (is-session? : :boolean) (now : :integer))
+  => :boolean
+  (using ((s st :- server-state)
+          (ps entry :- pinned-session))
+    (let ((pstate (atomic-fxbox-ref ps.pf-state (memory-order acquire))))
+      (cond
+       ((and (fx= pstate 2) ps.pf-seq)
+        (let ((restored ps.pf-seq)
+              (need (c-kont-seq-block-count ps.pf-seq)))
+          (set! ps.pf-seq #f)
+          (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
+          (when ps.offload
+            (c-kont-offload-seq-destroy ps.offload)
+            (set! ps.offload #f))
+          (set! ps.seq restored)
+          (set! ps.last-access-ms now)
+          (set! ps.block-count need)
+          (when is-session?
+            (let ((bid0 (c-kont-seq-block-at restored 0)))
+              (when (fx>= bid0 0)
+                (c-kont-radix-insert s.radix ps.phash bid0 now)
+                (when (> ps.expire-ms now)
+                  (c-kont-radix-pin-ttl s.radix ps.phash now (- ps.expire-ms now))))))
+          (atomic-fxbox-fetch-add! *kv-pf-commits* 1 (memory-order relaxed))
+          (atomic-fxbox-fetch-add! *kv-restore-events* 1 (memory-order relaxed))
+          #t))
+       ((fx= pstate 3)
+        (when ps.pf-seq
+          (c-kont-seq-release-all ps.pf-seq)
+          (set! ps.pf-seq #f))
+        (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
+        #f)
+       (else #f)))))
+
+;; Stage 1 (Scheduler-Thread < 15 us): reserve disjoint HBM slabs & dispatch SMP copy worker!
+(def (schedule-async-prefetch-for-entry! (st : server-state) (entry : pinned-session)
+                                         (max-blks : :fixnum) (extra-reserve : :fixnum))
+  => :boolean
+  (using ((s st :- server-state)
+          (ps entry :- pinned-session))
+    (if (not (and (kv-async-prefetch-enabled?) *kv-pf-chan*
+                  (not ps.seq) ps.offload
+                  (fx= (atomic-fxbox-ref ps.pf-state (memory-order acquire)) 0)))
+      #f
+      (let* ((need (c-kont-offload-seq-block-count ps.offload))
+             (headroom (fx+ need extra-reserve 2)))
+        (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) headroom)
+          (offload-cold-kv-for-headroom! s headroom))
+        (if (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) (fx+ need extra-reserve))
+          #f
+          (let ((res (c-kont-seq-reserve-for-restore s.arena ps.offload (fxmax max-blks need))))
+            (if (not res)
+              #f
+              (begin
+                (set! ps.pf-seq res)
+                (atomic-fxbox-set! ps.pf-state 1 (memory-order release))
+                (atomic-fxbox-fetch-add! *kv-pf-started* 1 (memory-order relaxed))
+                (channel-put *kv-pf-chan* (vector ps res ps.offload))
+                #t))))))))
+
+;; Drain HTTP arrival prefetch hints & queued requests on the scheduler thread,
+;; reserving disjoint HBM slabs and kicking background SMP copies to overlap active GPU waves!
+(def (drive-async-prefetches! (st : server-state) (active : :list))
+  => :void
+  (when (and (kv-async-prefetch-enabled?) *kv-pf-chan*)
+    (using (s st :- server-state)
+      (let* ((tpb (fxmax 1 s.tokens-per-block))
+             (max-blks (fx+ (fxquotient (fx+ s.max-seq-len tpb -1) tpb) 2))
+             (now (now-ms))
+             (act-rem (let lp ((xs active :- :list) (acc 0 :- :fixnum))
+                        => :fixnum
+                        (if (null? xs)
+                          acc
+                          (lp (cdr xs) (fx+ acc (active-req-remaining-slabs s (car xs)))))))
+             (hints (begin
+                      (mutex-lock! *kv-pf-hint-mu*)
+                      (let ((h (reverse *kv-pf-hints*)))
+                        (set! *kv-pf-hints* '())
+                        (mutex-unlock! *kv-pf-hint-mu*)
+                        h))))
+        (def (maybe-kick! sid sh)
+          (when (and (string? sid) (fx> (string-length sid) 0))
+            (let ((ps (hash-get s.session-seqs sid)))
+              (when (and ps (< now (pinned-session-expire-ms ps)))
+                (let ((pst (atomic-fxbox-ref (pinned-session-pf-state ps) (memory-order acquire))))
+                  (cond
+                   ((fx= pst 0) (schedule-async-prefetch-for-entry! s ps max-blks act-rem))
+                   ((fx= pst 3) (commit-ready-prefetch! s ps #t now)))))))
+          (when (and (integer? sh) (> sh 0))
+            (let ((ps (hash-get s.spine-seqs sh)))
+              (when (and ps (< now (pinned-session-expire-ms ps)))
+                (let ((pst (atomic-fxbox-ref (pinned-session-pf-state ps) (memory-order acquire))))
+                  (cond
+                   ((fx= pst 0) (schedule-async-prefetch-for-entry! s ps max-blks act-rem))
+                   ((fx= pst 3) (commit-ready-prefetch! s ps #f now))))))))
+        (for-each (lambda (p) (maybe-kick! (car p) (cdr p))) hints)
+        ;; Also look ahead into currently queued/deferred requests!
+        (mutex-lock! s.q-mutex)
+        (let ((pend s.pending-reqs))
+          (mutex-unlock! s.q-mutex)
+          (for-each
+            (lambda ((r :- gen-req))
+              (unless r.disable-sharing?
+                (maybe-kick! r.session-id (if (> r.spine-hash 0) r.spine-hash #f))))
+            pend)))))
+  (void))
+
+;; Transparent lossless DRAM->HBM restore on session/spine resume (Lean Thms 57, 61--62).
+;; Commits ready async prefetches in O(1) (0 ms copy stall), joins in-flight tail if copying,
+;; or falls back to synchronous restore. Returns `(values ok? restored-from-dram? restore-ms)`.
 (def (restore-pinned-entry-to-hbm! (st : server-state) (entry : pinned-session)
                                    (is-session? : :boolean) (max-blks : :fixnum)
                                    (now : :integer))
   (using ((s st :- server-state)
           (ps entry :- pinned-session))
-    (cond
-     (ps.seq
-      (set! ps.last-access-ms now)
-      (values #t #f 0.0))
-     (ps.offload
-      (let ((need (c-kont-offload-seq-block-count ps.offload)))
-        (offload-cold-kv-for-headroom! s (fx+ need 2))
-        (let* ((t0 (now-s))
-               (restored (c-kont-seq-restore-from-dram s.arena ps.offload (fxmax max-blks need))))
-          (if restored
+    (let ((pstate (atomic-fxbox-ref ps.pf-state (memory-order acquire))))
+      (cond
+       (ps.seq
+        (set! ps.last-access-ms now)
+        (values #t #f 0.0))
+       ((fx= pstate 2)
+        (let ((t0 (now-s)))
+          (if (commit-ready-prefetch! s ps is-session? now)
             (let ((dt (* (- (now-s) t0) 1000.0)))
-              ;; Mandatory DRAM cleanup immediately upon restore -> 0 leaked DRAM slabs!
-              (c-kont-offload-seq-destroy ps.offload)
-              (set! ps.offload #f)
-              (set! ps.seq restored)
-              (set! ps.last-access-ms now)
-              (set! ps.block-count need)
-              (when is-session?
-                (let ((bid0 (c-kont-seq-block-at restored 0)))
-                  (when (fx>= bid0 0)
-                    (c-kont-radix-insert s.radix ps.phash bid0 now)
-                    (when (> ps.expire-ms now)
-                      (c-kont-radix-pin-ttl s.radix ps.phash now (- ps.expire-ms now))))))
               (set! *kv-restore-ms-total* (+ *kv-restore-ms-total* dt))
-              (atomic-fxbox-fetch-add! *kv-restore-events* 1 (memory-order relaxed))
+              (atomic-fxbox-fetch-add! *kv-pf-zero-stall-hits* 1 (memory-order relaxed))
               (values #t #t dt))
-            (values #f #f 0.0)))))
-     (else
-      (values #f #f 0.0)))))
+            (values #f #f 0.0))))
+       ((fx= pstate 1)
+        (let* ((t0 (now-s))
+               (fin (await-pinned-prefetch! ps)))
+          (atomic-fxbox-fetch-add! *kv-pf-partial-waits* 1 (memory-order relaxed))
+          (if (and (fx= fin 2) (commit-ready-prefetch! s ps is-session? now))
+            (let ((dt (* (- (now-s) t0) 1000.0)))
+              (set! *kv-restore-ms-total* (+ *kv-restore-ms-total* dt))
+              (values #t #t dt))
+            (begin
+              (when ps.pf-seq (c-kont-seq-release-all ps.pf-seq) (set! ps.pf-seq #f))
+              (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
+              (values #f #f 0.0)))))
+       (ps.offload
+        (let ((need (c-kont-offload-seq-block-count ps.offload)))
+          (offload-cold-kv-for-headroom! s (fx+ need 2))
+          (let* ((t0 (now-s))
+                 (restored (c-kont-seq-restore-from-dram s.arena ps.offload (fxmax max-blks need))))
+            (if restored
+              (let ((dt (* (- (now-s) t0) 1000.0)))
+                ;; Mandatory DRAM cleanup immediately upon restore -> 0 leaked DRAM slabs!
+                (c-kont-offload-seq-destroy ps.offload)
+                (set! ps.offload #f)
+                (set! ps.seq restored)
+                (set! ps.last-access-ms now)
+                (set! ps.block-count need)
+                (when is-session?
+                  (let ((bid0 (c-kont-seq-block-at restored 0)))
+                    (when (fx>= bid0 0)
+                      (c-kont-radix-insert s.radix ps.phash bid0 now)
+                      (when (> ps.expire-ms now)
+                        (c-kont-radix-pin-ttl s.radix ps.phash now (- ps.expire-ms now))))))
+                (set! *kv-restore-ms-total* (+ *kv-restore-ms-total* dt))
+                (atomic-fxbox-fetch-add! *kv-restore-events* 1 (memory-order relaxed))
+                (values #t #t dt))
+              (values #f #f 0.0)))))
+       (else
+        (values #f #f 0.0))))))
 
 ;; Estimate remaining unallocated HBM slabs needed by a currently active request.
 (def (active-req-remaining-slabs (st : server-state) (req : gen-req))
@@ -251,13 +477,13 @@
         (let ((sess (and r.session-id (hash-get s.session-seqs r.session-id))))
           (when (and sess
                      (using (ps sess :- pinned-session)
-                       (and ps.seq (< now ps.expire-ms)
+                       (and (or ps.seq ps.pf-seq) (< now ps.expire-ms)
                             (string=? ps.producer-key r.producer-key))))
             (set! shared-hbm-toks
                   (fxmax shared-hbm-toks
                          (shared-prefix-len (pinned-session-pvec sess) r.pvec)))))
         (let ((gsp (lookup-longest-shared-prefix s r now)))
-          (when (and gsp (pinned-session-seq gsp))
+          (when (and gsp (or (pinned-session-seq gsp) (pinned-session-pf-seq gsp)))
             (set! shared-hbm-toks
                   (fxmax shared-hbm-toks
                          (shared-prefix-len (pinned-session-pvec gsp) r.pvec)))))
@@ -273,8 +499,9 @@
       (let ((shared-blks (fxquotient shared-hbm-toks tpb)))
         (fxmax 2 (fx- full-slabs shared-blks))))))
 
-;; Joint Prefill/Decode Slab Admission Gate (Lean Theorem 58 & Quint Spec #17):
-;; Returns `'admit`, `'defer` (bounded backpressure while active requests drain), or `'oom`.
+;; Joint Prefill/Decode Slab Admission Gate (Lean Theorem 58, 61--62 & Quint Specs #17--#18):
+;; Returns `'admit`, `'defer` (bounded backpressure or 1-wave True-SMP async prefetch overlap
+;; while active GPU requests run), or `'oom`.
 (def (admit-headroom-check! (st : server-state) (req : gen-req) (active : :list) (now : :integer))
   => :symbol
   (using ((s st :- server-state)
@@ -288,22 +515,49 @@
                           (if (null? xs)
                             acc
                             (lp (cdr xs) (fx+ acc (active-req-remaining-slabs s (car xs)))))))
-               (req-need (req-estimated-hbm-need s r active now))
-               (need-free (fx+ act-rem req-need))
-               (free0 (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena)))))
-          (when (fx< free0 need-free)
-            (offload-cold-kv-for-headroom! s need-free))
-          (let ((free1 (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena)))))
-            (cond
-             ((fx>= free1 need-free) 'admit)
-             ((pair? active)
-              (atomic-fxbox-fetch-add! *kv-admission-defers* 1 (memory-order relaxed))
-              'defer)
-             (else
-              ;; Active set is empty & prompt fits in arena: offload all remaining cold HBM caches
-              ;; and admit unconditionally (Theorem 58 progress / deadlock-freedom).
-              (offload-cold-kv-for-headroom! s s.arena-blocks)
-              'admit))))))))
+               ;; Phase N2 non-blocking GPU-overlap gate: if an active GPU wave is running and
+               ;; this incoming request needs a DRAM->HBM restore, kick Stage-1+2 async prefetch
+               ;; (< 15 us) and defer admission for 1 wave instead of stalling active GPU waves
+               ;; on a synchronous memcpy! Deadlock-free: bypassed whenever `active` is empty.
+               (pf-defer?
+                (and (pair? active)
+                     (kv-async-prefetch-enabled?)
+                     *kv-pf-chan*
+                     (not r.disable-sharing?)
+                     (let* ((max-blks (fx+ (fxquotient (fx+ s.max-seq-len tpb -1) tpb) 2))
+                            (check-entry!
+                             (lambda (ps)
+                               (and ps
+                                    (using (p ps :- pinned-session)
+                                      (and (not p.seq) p.offload
+                                           (< now p.expire-ms)
+                                           (string=? p.producer-key r.producer-key)
+                                           (let ((pst (atomic-fxbox-ref p.pf-state (memory-order acquire))))
+                                             (cond
+                                              ((fx= pst 1) #t)
+                                              ((fx= pst 0)
+                                               (schedule-async-prefetch-for-entry! s p max-blks act-rem))
+                                              (else #f)))))))))
+                       (or (and r.session-id (check-entry! (hash-get s.session-seqs r.session-id)))
+                           (and (> r.spine-hash 0) (check-entry! (hash-get s.spine-seqs r.spine-hash))))))))
+          (if pf-defer?
+            'defer
+            (let* ((req-need (req-estimated-hbm-need s r active now))
+                   (need-free (fx+ act-rem req-need))
+                   (free0 (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena)))))
+              (when (fx< free0 need-free)
+                (offload-cold-kv-for-headroom! s need-free))
+              (let ((free1 (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena)))))
+                (cond
+                 ((fx>= free1 need-free) 'admit)
+                 ((pair? active)
+                  (atomic-fxbox-fetch-add! *kv-admission-defers* 1 (memory-order relaxed))
+                  'defer)
+                 (else
+                  ;; Active set is empty & prompt fits in arena: offload all remaining cold HBM caches
+                  ;; and admit unconditionally (Theorem 58 progress / deadlock-freedom).
+                  (offload-cold-kv-for-headroom! s s.arena-blocks)
+                  'admit))))))))))
 
 ;; Separate, non-conflated Two-Tier HBM<->DRAM memory accounting for `/metrics`.
 (def (kv-tiering-metrics (st : server-state))
@@ -321,4 +575,16 @@
             ("dram_evictions" (atomic-fxbox-ref *kv-dram-evictions* (memory-order acquire)))
             ("admission_defers" (atomic-fxbox-ref *kv-admission-defers* (memory-order acquire)))
             ("offload_ms_total" *kv-offload-ms-total*)
-            ("restore_ms_total" *kv-restore-ms-total*)))))
+            ("restore_ms_total" *kv-restore-ms-total*)
+            ("async_prefetch_enabled" (kv-async-prefetch-enabled?))
+            ("async_prefetch_hints" (atomic-fxbox-ref *kv-pf-hint-count* (memory-order acquire)))
+            ("async_prefetch_started" (atomic-fxbox-ref *kv-pf-started* (memory-order acquire)))
+            ("async_prefetch_commits" (atomic-fxbox-ref *kv-pf-commits* (memory-order acquire)))
+            ("async_prefetch_zero_stall_hits" (atomic-fxbox-ref *kv-pf-zero-stall-hits* (memory-order acquire)))
+            ("async_prefetch_partial_waits" (atomic-fxbox-ref *kv-pf-partial-waits* (memory-order acquire)))
+            ("async_prefetch_bg_copy_ms_total"
+             (begin
+               (mutex-lock! *kv-pf-bg-mu*)
+               (let ((v *kv-pf-bg-copy-ms*))
+                 (mutex-unlock! *kv-pf-bg-mu*)
+                 v)))))))

@@ -2,15 +2,17 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: ADR-0010: Two-Tier HBM<->DRAM Cold-KV Offload, Joint Slab Admission & Closed-Loop Mixed-Wave ITL Self-Calibration (Phase M)
+#+TITLE: ADR-0010: Two-Tier HBM<->DRAM Cold-KV Offload, Closed-Loop ITL Self-Healing & True-SMP Disjoint-Slab Async Prefetch (Phases M--N)
 #+OPTIONS: toc:2
 
 * Status
 
 Accepted and live-verified on Apple M2 Pro Metal (=Qwen2.5-0.5B-Instruct= FP16 and
 =Qwen2.5-3B-Instruct= Q4_0) with full Quint + Lean 4 formal grounding and 100%
-pure-Gerbil Scheme verification (=benchmarks/phase-m-eval.ss=, =just verify-formal=,
-=just test=, =just test-e2e=). Continues [[file:adr-0008-mathematical-model-and-formal-guarantees.org][ADR-0008]] (kept under 1,000 lines).
+pure-Gerbil Scheme verification (=benchmarks/phase-m-eval.ss=,
+=benchmarks/phase-n-eval.ss=, =just verify-formal=, =just verify-portable-c11=,
+=just test=, =just test-e2e=). Continues
+[[file:adr-0008-mathematical-model-and-formal-guarantees.org][ADR-0008]] (kept under 1,000 lines).
 
 * Context & Problem Statement
 
@@ -152,3 +154,121 @@ run log =task-9632=, host load =22.75 -> 59.32 -> 20.79=.)
    across =lineage_cow8= prefill/decode batches, NOT resident memory savings.
    Resident RSS, Peak Active HBM Slabs/Bytes, and DRAM Offloaded Slabs/Bytes are
    reported independently.
+
+* Part II: Phase N --- Online Minimum-Envelope $T_1$ Self-Healing & True-SMP Disjoint-Slab Async Prefetch Overlap
+
+Phase N directly closes the two adversarial findings identified in Phase M:
+noisy-startup auto-$B_{\text{ITL}}$ inflation and synchronous scheduler-thread
+DRAM->HBM copy stalls on active GPU waves.
+
+** Formal Grounding (Before Implementation)
+- *Quint Spec #18* ([[file:../proofs/quint/async-prefetch-envelope-itl/async_prefetch_envelope_itl.qnt][async_prefetch_envelope_itl.qnt]],
+  [[file:../proofs/quint/async-prefetch-envelope-itl/async_prefetch_envelope_itl_adversarial.qnt][adversarial suite]]):
+  8 invariants (=invDisjointAsyncSlabs=, =invNoFreeWhileCopying=,
+  =invNoPrefetchCommitBeforeCopyDone=, =invExactAsyncDualTierConservation=,
+  =invAsyncZeroLeakOnDrain=, =invAsyncPrefetch0UlpExact=,
+  =invMinEnvelopeMonotoneBounded=, =invOperatorPinnedBudgetImmutable=); 8/8
+  adversarial suite passing (1 clean trace + 7 independent mutants) and 2,000
+  random traces (25 steps) with 0 violations. Registered as the 42nd local
+  Yuanxu owner in
+  [[file:../../t/integration/module-publication/loader-ownership-test.ss][loader-ownership-test.ss]].
+- *Lean 4 Theorems 60--62* ([[file:../proofs/lean/AsyncPrefetchEnvelopeItl.lean][AsyncPrefetchEnvelopeItl.lean]], 0 warnings, 0 =sorry=):
+  - *Theorem 60* (=min_envelope_t1_monotone_healing_and_bounds=): downward-only
+    halving contraction $\text{env}' = (\text{env} + \text{obs})/2$ when
+    $\text{obs} < 0.97 \cdot \text{env}$ preserves $[\text{floor}, \text{env}_0]$
+    monotonicity, strictly heals noisy startup $B_{\text{ITL}}$ toward
+    $\text{clamp}(6.5 \cdot \text{env}', 55, 220)$, and strictly preserves
+    operator-pinned =KONTINUUM_ITL_BUDGET_MS > 0=.
+  - *Theorem 61* (=disjoint_slab_async_prefetch_race_freedom_and_conservation=):
+    Stage-1 disjoint reservation + Stage-2 parallel =memcpy= + Stage-3 =O(1)=
+    commit (with mandatory join-before-free on cancel/sweep) is data-race-free
+    against concurrent active GPU waves, conserves dual-tier slab totals, and
+    drains to zero.
+  - *Theorem 62* (=async_prefetch_cpu_gpu_overlap_latency_bound=): overlapping
+    Stage-2 =memcpy= with active GPU/BPE work reduces critical-path scheduler
+    stall from $T_{\text{copy}}$ to $\max(0, T_{\text{copy}} - T_{\text{overlap}}) + T_{\text{commit}}$.
+
+** N1: Online Minimum-Envelope $T_1$ Floor Tracking & Self-Healing
+- [[file:../../server/mode-selector.ss][server/mode-selector.ss]] tracks =*hw-t1-startup-ms*=,
+  =*hw-t1-min-env-ms*=, =*hw-itl-operator-pinned?*=, and =*hw-itl-heal-events*=
+  (toggled via =KONTINUUM_ITL_SELF_HEAL=0|1=; deterministic fault-injection via
+  =KONTINUUM_ITL_CALIB_STRESS_MULT=).
+- [[file:../../bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] passes =(not pf-ticket)=
+  (=pure-decode?=) and exact pre-submit timing to =record-plain-wave-feedback!=
+  so only uncontended, non-overlapped small-batch decode waves ($1 \le B \le 4$)
+  update the minimum-envelope floor, preventing prefill-overlap residual waits
+  from ever undercutting true clean $T_1$.
+
+** N2: True-SMP Disjoint-Slab Async DRAM->HBM Prefetch Overlap
+- *C11 Two-Stage Restore ABI* ([[file:../../csrc/core/arena.c][csrc/core/arena.c]],
+  [[file:../../csrc/include/kont_abi.h][kont_abi.h]], [[file:../../csrc/ffi.ss][ffi.ss]]):
+  splits =kont_seq_restore_from_dram= into =kont_seq_reserve_for_restore=
+  (Stage-1 disjoint HBM slab allocation, zero =memcpy=) and
+  =kont_seq_copy_dram_into_reserved= (Stage-2 pure =memcpy= into reserved slots,
+  safe on a background OS thread concurrently with active Metal/CPU waves).
+- *C11 + Metal Concurrent-Pthread 0-ULP Oracle* (=kont_verify_async_prefetch_0ulp=
+  in [[file:../../csrc/core/spec_batch.c][csrc/core/spec_batch.c]], verified on
+  both CPU and Metal in [[file:../../t/yanxu/Kernel/substrate/substrate-test.ss][substrate-test.ss]]):
+  spawns a real POSIX =pthread= copying offloaded Session A's DRAM->HBM while
+  the main thread concurrently executes Session B on CPU/Metal, checks
+  $\text{reserved}_A \cap \text{active}_B = \emptyset$, joins, destroys DRAM,
+  runs Session A suffix, and asserts bit-exact token + FP32 logits FNV-64 parity
+  for BOTH A and B plus =hbm_live == 0 && dram_live == 0=.
+- *True-SMP Worker & Non-Blocking Scheduler Integration*
+  ([[file:../../server/serve-types.ss][serve-types.ss]],
+  [[file:../../server/kv-tiering.ss][kv-tiering.ss]],
+  [[file:../../bin/kontinuum-serve.ss][kontinuum-serve.ss]]):
+  - =pinned-session= carries =pf-seq=, atomic =pf-state= (0=idle, 1=copying,
+    2=ready, 3=failed), =pf-mu=, and =pf-cv=; =release-pinned-entry!= enforces
+    mandatory join-before-free (=await-pinned-prefetch!=) on TTL sweep/evict.
+  - =start-kv-prefetch-worker!= drains Stage-2 copies over =:std/sync/channel=;
+    HTTP workers post pre-BPE =kv-tiering-hint-prefetch!= hints;
+    =admit-headroom-check!= overlaps DRAM restores across 1 active GPU wave when
+    =active= is non-empty (strictly bypassed when =active= is empty for deadlock
+    freedom); =restore-pinned-entry-to-hbm!= commits ready prefetches in =O(1)=.
+
+** Live Apple M2 Pro Silicon & Adversarial Results (=benchmarks/phase-n-eval.ss=)
+(Run log =task-9886=, host load =29.52 -> 16.05 -> 19.17=, 100% 0-ULP output +
+151,936-vocab FP32 logits FNV-64 parity, =HBM_live = 0= & =DRAM_live = 0= on drain.)
+
+*** Exp N-A: Adversarial 3× Noisy-Startup ITL Fault Injection (=KONTINUUM_ITL_CALIB_STRESS_MULT=3.0=)
+
+| Model (Host Load) | Arm | $T_1$ Start -> Healed (ms) | $B_{\text{ITL}}$ Start -> End (ms, heals) | 4×SSE + 6.4K ITL =p50 / p95 / MAX= (ms) | Clamp / Total Waves | Storm Wall (ms) | 0-ULP / Live Slabs |
+|-------------------+-----+----------------------------+-------------------------------------------+-----------------------------------------+---------------------+-----------------+--------------------|
+| =0.5B-F16= (=load 29.5=) | =Static-NoHeal= | 23.25 -> 23.25 | 151.1 -> 151.1 (=0=) | 110.9 / 153.3 / 157.4 | 2 / 26 | 2,875.9 | 4/4 / 0 |
+| =0.5B-F16= (=load 29.5=) | *N1-SelfHeal* | *26.89 -> 9.99* | *174.8 -> 65.0* (*8*) | *53.9 / 66.0 / 67.0* (*2.35x* lower MAX) | 29 / 42 | 3,045.9 | *4/4 / 0* |
+| =0.5B-F16= (=load 29.5=) | =Operator-Pinned(90)= | 25.12 -> 25.12 | *90.0 -> 90.0* (=0=, pinned) | 72.6 / 93.1 / 97.5 | 24 / 37 | 3,022.5 | *4/4 / 0* |
+| =3B-Q4_0= (=load 16.1=) | =Static-NoHeal= | 87.90 -> 87.90 | 220.0 -> 220.0 (=0=) | 186.6 / 223.7 / 225.4 | 31 / 49 | 18,846.6 | 4/4 / 0 |
+| =3B-Q4_0= (=load 16.1=) | *N1-SelfHeal* | *90.68 -> 38.91* | 220.0 -> 220.0 (*9*, cap-bound) | 187.2 / 223.6 / 241.9 | 32 / 50 | 19,387.6 | *4/4 / 0* |
+| =3B-Q4_0= (=load 16.1=) | =Operator-Pinned(140)= | 93.83 -> 93.83 | *140.0 -> 140.0* (=0=, pinned) | *142.6 / 154.5 / 197.3* (*-30.9%* p95) | 32 / 52 | 19,626.3 | *4/4 / 0* |
+
+*** Exp N-B: True-SMP Async DRAM->HBM Prefetch vs Sync Restore + 8-Session / 16-Turn Zero-Drift Stress (=arena_blocks=760=)
+(8 distinct =3,987=-tok sessions = ~2,000 slabs = *2.63×* HBM capacity, 16 GPU-overlapped Turn-2/Turn-3 resumes, =63,728/63,896= tokens cached = =99.74%=.)
+
+| Model | Arm | Critical-Path Restore Stall (ms) | BG SMP Copy (ms) | AsyncPF (=start / commit / 0-stall=) | 16-Turn Wall (ms) | 0-ULP (out / log) | OOM / Drain (=HBM / DRAM=) | RSS / Peak RSS (MB) | HBM Peak (MB) / Cumul. Avoided KV-Read |
+|-------+-----+----------------------------------+------------------+--------------------------------------+-------------------+-------------------+----------------------------+---------------------+----------------------------------------|
+| =0.5B-F16= | =Sync-Restore(M)= | 48.30 | 0.00 | 0 / 0 / 0 | 3,907.7 | REF | 0 / =0 / 0= | 1,708.7 / 1,970.7 | 753/760 (141.2) / 634.80 GB |
+| =0.5B-F16= | *Async-Prefetch(N)* | *0.13* (*373x* lower) | 55.85 | *16 / 16 / 16* | 4,154.2 (+6.3%) | *16/16 / 16/16* | *0 / 0 / 0* | 1,662.4 / 1,970.2 | 753/760 (141.2) / 634.80 GB |
+| =3B-Q4_0= | =Sync-Restore(M)= | 210.67 | 0.00 | 0 / 0 / 0 | 12,703.3 | REF | 0 / =0 / 0= | 3,175.2 / 3,175.6 | 752/760 (423.0) / 1,904.39 GB |
+| =3B-Q4_0= | *Async-Prefetch(N)* | *0.30* (*709x* lower) | 212.36 | *16 / 16 / 16* | 13,007.8 (+2.4%) | *16/16 / 16/16* | *0 / 0 / 0* | 3,175.6 / 3,175.8 | 752/760 (423.0) / 1,904.39 GB |
+
+** Phase N Honest Adversarial Self-Audit
+1. *3B-Q4_0 Auto-Budget Ceiling Saturation under Moderate Load*: Under =load 16.1=,
+   N1 healed =3B= $T_1$ cleanly (=90.68 -> 38.91 ms=, 9 steps), but $6.5 \times 38.91
+   = 252.9\text{ ms} > 220\text{ ms}$, so auto $B_{\text{ITL}}$ remained at its
+   =220 ms= cap (unlike =0.5B= where $6.5 \times 9.99 = 65.0\text{ ms} \ll 220$,
+   delivering *2.35x* tighter MAX ITL). Passing explicit
+   =KONTINUUM_ITL_BUDGET_MS=140= is honored immutably (=heals=0=) and cuts =3B=
+   p95 ITL *-30.9%* (=223.7 -> 154.5 ms=).
+2. *Unified-Memory $T_{\text{copy}} < T_{\text{wave}}$ 1-Wave Deferral Tradeoff*:
+   On Apple M2 Pro unified memory, a 4K session =memcpy= takes only =3.0 ms=
+   (=0.5B=) / =13.2 ms= (=3B=), which is shorter than one active Metal decode
+   wave (=~15 ms= / =~32 ms=). Deferring a resuming request by 1 GPU wave
+   eliminated *99.7%* of critical-path scheduler stall (=48.30 -> 0.13 ms= /
+   =210.67 -> 0.30 ms=, protecting concurrent active SSE waves from CPU stall)
+   at the exact analytical cost of $16 \times (T_{\text{wave}} - T_{\text{copy}})$
+   on resuming-request wall (=+246.5 ms= / =+304.5 ms=, matching prediction
+   =300.8 ms= to =98.8%=). When pre-BPE hints arrive before wave completion
+   (measured in =task-9864=, =-94.9 ms= wall) or on discrete PCIe GPUs where
+   $T_{\text{copy}} \ge T_{\text{wave}}$, async prefetch improves both active
+   ITL and total wall simultaneously.

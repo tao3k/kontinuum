@@ -30,7 +30,8 @@
         c-kont-seq-create c-kont-seq-fork c-kont-seq-fork-prefix c-kont-seq-clone-eager
         c-kont-seq-append-new-block c-kont-seq-ensure-writable-block
         c-kont-seq-block-count c-kont-seq-block-at c-kont-seq-release-all
-        c-kont-seq-offload-to-dram c-kont-seq-restore-from-dram
+        c-kont-seq-offload-to-dram c-kont-seq-reserve-for-restore
+        c-kont-seq-copy-dram-into-reserved c-kont-seq-restore-from-dram
         c-kont-offload-seq-destroy c-kont-offload-seq-block-count
         c-kont-arena-dram-live-blocks c-kont-arena-offloaded-blocks c-kont-arena-restored-blocks
         ;; Lock-Free SPSC Ring, Bitset & Byte-Level DFA
@@ -57,6 +58,7 @@
         c-kont-batch-push-ex c-kont-batch-push-unmasked-ex
         c-kont-verify-selective-logits-0ulp c-kont-verify-dual-slot-logits-overlap-0ulp
         c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch c-kont-verify-two-tier-offload-0ulp
+        c-kont-verify-async-prefetch-0ulp
         c-kont-batch-exec c-kont-batch-result-token c-kont-batch-size
         c-kont-verify-cow-tree-decode c-kont-verify-partial-block-cow-isolation
         ;; RadixTree & PLAS
@@ -160,6 +162,8 @@
   c-kont-seq-block-at
   c-kont-seq-release-all
   c-kont-seq-offload-to-dram
+  c-kont-seq-reserve-for-restore
+  c-kont-seq-copy-dram-into-reserved
   c-kont-seq-restore-from-dram
   c-kont-offload-seq-destroy
   c-kont-offload-seq-block-count
@@ -227,6 +231,7 @@
   c-kont-verify-dual-slot-logits-overlap-0ulp
   c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
   c-kont-verify-two-tier-offload-0ulp
+  c-kont-verify-async-prefetch-0ulp
   c-kont-batch-exec
   c-kont-batch-result-token
   c-kont-batch-size
@@ -514,6 +519,8 @@
               c-kont-seq-block-at
               c-kont-seq-release-all
               c-kont-seq-offload-to-dram
+              c-kont-seq-reserve-for-restore
+              c-kont-seq-copy-dram-into-reserved
               c-kont-seq-restore-from-dram
               c-kont-offload-seq-destroy
               c-kont-offload-seq-block-count
@@ -581,6 +588,7 @@
               c-kont-verify-dual-slot-logits-overlap-0ulp
               c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
               c-kont-verify-two-tier-offload-0ulp
+              c-kont-verify-async-prefetch-0ulp
               c-kont-batch-exec
               c-kont-batch-result-token
               c-kont-batch-size
@@ -735,6 +743,8 @@
   (define c-kont-seq-block-at (c-lambda (kont_seq_t* unsigned-int32) int32 "kont_seq_block_at"))
   (define c-kont-seq-release-all (c-lambda (kont_seq_t*) int32 "kont_seq_release_all"))
   (define c-kont-seq-offload-to-dram (c-lambda (kont_seq_t*) kont_offload_seq_t* "kont_seq_offload_to_dram"))
+  (define c-kont-seq-reserve-for-restore (c-lambda (kont_arena_t* kont_offload_seq_t* unsigned-int32) kont_seq_t* "kont_seq_reserve_for_restore"))
+  (define c-kont-seq-copy-dram-into-reserved (c-lambda (kont_seq_t* kont_offload_seq_t*) int32 "kont_seq_copy_dram_into_reserved"))
   (define c-kont-seq-restore-from-dram (c-lambda (kont_arena_t* kont_offload_seq_t* unsigned-int32) kont_seq_t* "kont_seq_restore_from_dram"))
   (define c-kont-offload-seq-destroy (c-lambda (kont_offload_seq_t*) void "kont_offload_seq_destroy"))
   (define c-kont-offload-seq-block-count (c-lambda (kont_offload_seq_t*) unsigned-int32 "kont_offload_seq_block_count"))
@@ -820,6 +830,7 @@
   (define c-kont-verify-dual-slot-logits-overlap-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_dual_slot_logits_overlap_0ulp"))
   (define c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch (c-lambda (nonnull-char-string) int32 "kont_verify_adaptive_chunk_0ulp_and_lazy_scratch"))
   (define c-kont-verify-two-tier-offload-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_two_tier_offload_0ulp"))
+  (define c-kont-verify-async-prefetch-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_async_prefetch_0ulp"))
   (define c-kont-batch-exec (c-lambda (kont_model_t* kont_batch_ctx_t* int32) int32 "kont_batch_exec"))
   (define c-kont-batch-result-token (c-lambda (kont_batch_ctx_t* unsigned-int32) int32 "kont_batch_result_token"))
   (define c-kont-batch-size (c-lambda (kont_batch_ctx_t*) unsigned-int32 "kont_batch_size"))

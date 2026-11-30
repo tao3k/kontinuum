@@ -61,7 +61,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 16 Quint protocol models (with 89 adversarial fault-injection mutants) and 56 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 18 Quint protocol models (with 103 adversarial fault-injection mutants) and 62 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008, ADR-0010). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -80,9 +80,12 @@ package 'Kontinuum' {
             part 'quintStreamingLineageDualSlot' : 'FormalArtifact';
             part 'quintAdaptivePrefillChunking' : 'FormalArtifact';
             part 'quintKvTieringClosedLoopItl' : 'FormalArtifact';
+            part 'quintAsyncPrefetchEnvelopeItl' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
             part 'leanStreamingDualSlot' : 'FormalArtifact';
             part 'leanAdaptivePrefillChunking' : 'FormalArtifact';
+            part 'leanKvTieringClosedLoopItl' : 'FormalArtifact';
+            part 'leanAsyncPrefetchEnvelopeItl' : 'FormalArtifact';
         }
     }
 
@@ -176,6 +179,9 @@ package 'Kontinuum' {
         to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
     dependency 'proofs-verify-kv-tiering-closed-loop-itl'
         from 'kontinuumEngine'::'verificationPlane'::'quintKvTieringClosedLoopItl'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-async-prefetch-envelope-itl'
+        from 'kontinuumEngine'::'verificationPlane'::'quintAsyncPrefetchEnvelopeItl'
         to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
 
     // Architectural Requirements & Invariants

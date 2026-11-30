@@ -34,6 +34,8 @@
         bind-req-fact-dep!
         bind-contract-watch-facts!
         subvector-prefix
+        make-hbm-pinned-session
+        await-pinned-prefetch!
         release-pinned-entry!
         pin-one-prefix-hash!
         pin-global-spine!
@@ -83,6 +85,7 @@
    (else "Qwen/Qwen2.5-0.5B-Instruct")))
 
 ;;; Fixed-slot Gerbil v0.19 typed session/spine entry pinned in Two-Tier HBM<->DRAM cache (ADR-0010).
+;;; `pf-state`: 0 = idle, 1 = SMP async copy in flight, 2 = reserved HBM ready, 3 = failed.
 (defstruct pinned-session
   ((seq            :? :foreign)  ;; HBM kont_seq_t* when resident in HBM, #f when offloaded to DRAM
    (offload        :? :foreign)  ;; Host DRAM kont_offload_seq_t* when offloaded, #f when in HBM
@@ -91,8 +94,19 @@
    (expire-ms      :  :integer)
    (producer-key   :  :string)
    (last-access-ms :- :integer)
-   (block-count    :- :fixnum))
+   (block-count    :- :fixnum)
+   (pf-seq         :? :foreign)  ;; Disjoint reserved HBM kont_seq_t* during async prefetch (Phase N2)
+   (pf-state       :  AtomicFxBox)
+   (pf-mu          :- :mutex)
+   (pf-cv          :- :condvar))
   final: #t)
+
+(def (make-hbm-pinned-session (seq : :foreign) (pvec : :vector) (phash : :integer)
+                              (expire-ms : :integer) (producer-key : :string)
+                              (now : :integer) (block-count : :fixnum))
+  => pinned-session
+  (make-pinned-session seq #f pvec phash expire-ms producer-key now block-count
+                       #f (make-atomic-fxbox 0) (make-mutex 'pf-entry) (make-condition-variable 'pf-entry)))
 
 ;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
 (defstruct gen-req
@@ -425,11 +439,36 @@
         (lp (fx+ i 1))))
     out))
 
-;; Canonical zero-leak destructor for a two-tier `pinned-session` (HBM or DRAM).
+;; Join barrier for any in-flight SMP async DRAM->HBM copy (Quint Spec #18 `invNoPrematureFreeWhileCopying`).
+(def (await-pinned-prefetch! (entry : pinned-session))
+  => :fixnum
+  (using (ps entry :- pinned-session)
+    (let ((st (atomic-fxbox-ref ps.pf-state (memory-order acquire))))
+      (if (not (fx= st 1))
+        st
+        (begin
+          (mutex-lock! ps.pf-mu)
+          (let lp ()
+            (let ((cur (atomic-fxbox-ref ps.pf-state (memory-order acquire))))
+              (if (fx= cur 1)
+                (begin
+                  (mutex-unlock! ps.pf-mu ps.pf-cv)
+                  (mutex-lock! ps.pf-mu)
+                  (lp))
+                (begin
+                  (mutex-unlock! ps.pf-mu)
+                  cur)))))))))
+
+;; Canonical zero-leak, zero-UAF destructor for a two-tier `pinned-session` (HBM, DRAM, or prefetching).
 (def (release-pinned-entry! (st : server-state) (entry : pinned-session) (is-session? : :boolean))
   => :void
   (using ((s st :- server-state)
           (ps entry :- pinned-session))
+    (await-pinned-prefetch! ps)
+    (when ps.pf-seq
+      (c-kont-seq-release-all ps.pf-seq)
+      (set! ps.pf-seq #f))
+    (atomic-fxbox-set! ps.pf-state 0 (memory-order release))
     (when ps.seq
       (when is-session?
         (c-kont-radix-release s.radix ps.phash))
@@ -459,14 +498,13 @@
           (let ((forked (c-kont-seq-fork-prefix r.seq keep-blks)))
             (when forked
               (hash-put! s.spine-seqs phash
-                         (make-pinned-session forked
-                                              #f
-                                              (subvector-prefix r.pvec tok-len)
-                                              phash
-                                              (+ now ttl)
-                                              r.producer-key
-                                              now
-                                              (c-kont-seq-block-count forked))))))))))
+                         (make-hbm-pinned-session forked
+                                                  (subvector-prefix r.pvec tok-len)
+                                                  phash
+                                                  (+ now ttl)
+                                                  r.producer-key
+                                                  now
+                                                  (c-kont-seq-block-count forked))))))))))
 
 (def (pin-global-spine! (st : server-state) (req : gen-req) (now : :integer))
   => :void

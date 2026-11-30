@@ -91,6 +91,8 @@ uint32_t      kont_seq_block_count(const kont_seq_t *seq);
 int32_t       kont_seq_block_at(const kont_seq_t *seq, uint32_t idx);
 int32_t       kont_seq_release_all(kont_seq_t *seq);
 kont_offload_seq_t *kont_seq_offload_to_dram(kont_seq_t *seq);
+kont_seq_t   *kont_seq_reserve_for_restore(kont_arena_t *arena, const kont_offload_seq_t *off, uint32_t max_blocks);
+int32_t       kont_seq_copy_dram_into_reserved(kont_seq_t *dst_seq, const kont_offload_seq_t *off);
 kont_seq_t   *kont_seq_restore_from_dram(kont_arena_t *arena, const kont_offload_seq_t *off, uint32_t max_blocks);
 void          kont_offload_seq_destroy(kont_offload_seq_t *off);
 uint32_t      kont_offload_seq_block_count(const kont_offload_seq_t *off);
@@ -179,6 +181,7 @@ int32_t           kont_verify_selective_logits_0ulp(const char *backend_name);
 int32_t           kont_verify_dual_slot_logits_overlap_0ulp(const char *backend_name);
 int32_t           kont_verify_adaptive_chunk_0ulp_and_lazy_scratch(const char *backend_name);
 int32_t           kont_verify_two_tier_offload_0ulp(const char *backend_name);
+int32_t           kont_verify_async_prefetch_0ulp(const char *backend_name);
 int32_t           kont_batch_exec(const kont_model_t *model,
                                   kont_batch_ctx_t *bctx,
                                   int32_t deterministic_gemm);

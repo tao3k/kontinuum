@@ -18,6 +18,7 @@
 #include "kont_internal.h"
 
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -803,6 +804,155 @@ int32_t kont_verify_two_tier_offload_0ulp(const char *backend_name) {
     if (ok && (res_tok != ref_tok || res_h != ref_h || res_tok < 0)) ok = 0;
 
     if (s_a) kont_seq_release_all(s_a);
+    if (off_a) kont_offload_seq_destroy(off_a);
+    if (ok && (kont_arena_live_blocks(arena) != 0u || kont_arena_dram_live_blocks(arena) != 0u)) ok = 0;
+    kont_batch_ctx_destroy(bc);
+    kont_engine_destroy(eng);
+    kont_arena_destroy(arena);
+    kont_model_destroy(m);
+    return ok;
+}
+
+typedef struct {
+    kont_seq_t               *dst_seq;
+    const kont_offload_seq_t *off;
+    int32_t                   rc;
+} kont_async_pf_arg_t;
+
+static void *kont_async_pf_worker(void *arg) {
+    kont_async_pf_arg_t *a = (kont_async_pf_arg_t *)arg;
+    a->rc = kont_seq_copy_dram_into_reserved(a->dst_seq, a->off);
+    return NULL;
+}
+
+/* Phase N2 Conformance Oracle (Quint Spec #18 & Lean Theorems 61--62):
+ *   1. Offloads Session A (32 tok = 2 slabs) to Host DRAM, overwrites recycled HBM slabs.
+ *   2. Reserves 2 disjoint HBM slabs via `kont_seq_reserve_for_restore` and launches a real
+ *      POSIX pthread executing `kont_seq_copy_dram_into_reserved` CONCURRENTLY while the
+ *      main thread executes Session B (48 tok = 3 slabs) on `backend_name` (CPU or Metal!).
+ *   3. Joins the copy thread, verifies strict slab disjointness (`reserved ∩ active_B == ∅`),
+ *      destroys `off_a`, runs Session A's 16-tok suffix, and proves bit-exact 0-ULP token &
+ *      FP32 logits FNV-64 parity for BOTH Session A and Session B with `0` HBM/DRAM leaks. */
+int32_t kont_verify_async_prefetch_0ulp(const char *backend_name) {
+    kont_backend_id_t bid = kont_backend_parse(backend_name);
+    if (bid == KONT_BACKEND_AUTO) bid = KONT_BACKEND_CPU;
+    if (!kont_backend_available(kont_backend_name_of(bid))) return 0;
+
+    kont_model_t *m = kont_model_create(4u, 64u, 4u, 2u, 128u, 256u, 16u, 202618u);
+    if (!m) return 0;
+    kont_arena_t *arena = kont_arena_create(12u, kont_model_kv_block_bytes(m));
+    kont_engine_t *eng = arena ? kont_engine_create(kont_backend_name_of(bid), m, arena, 32u, 128u) : NULL;
+    kont_batch_ctx_t *bc = eng ? kont_batch_ctx_create(m, 32u, 128u) : NULL;
+    if (!arena || !eng || !bc) {
+        if (bc) kont_batch_ctx_destroy(bc);
+        if (eng) kont_engine_destroy(eng);
+        if (arena) kont_arena_destroy(arena);
+        kont_model_destroy(m);
+        return 0;
+    }
+
+    int32_t ok = 1;
+    kont_seq_t *s_ref_a = kont_seq_create(arena, 8u);
+    kont_seq_t *s_ref_b = kont_seq_create(arena, 8u);
+    kont_seq_t *s_a = kont_seq_create(arena, 8u);
+    kont_seq_t *s_b = kont_seq_create(arena, 8u);
+    kont_offload_seq_t *off_a = NULL;
+    int32_t ref_a_tok = -1, ref_b_tok = -1, got_a_tok = -1, got_b_tok = -1;
+    uint64_t ref_a_h = 0ULL, ref_b_h = 0ULL, got_a_h = 0ULL, got_b_h = 0ULL;
+    if (!s_ref_a || !s_ref_b || !s_a || !s_b) ok = 0;
+
+    /* 1. Compute reference Session A (48 tok) and Session B (48 tok). */
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < 32u; ++i)
+            kont_batch_push_ex(bc, s_ref_a, i, (int32_t)(13u + (i * 19u) % 220u), NULL, 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 0) != 32) ok = 0;
+    }
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < 16u; ++i)
+            kont_batch_push_ex(bc, s_ref_a, 32u + i, (int32_t)(9u + (i * 29u) % 220u), NULL, i == 15u ? 1 : 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 2) != 16) ok = 0;
+        else { ref_a_tok = kont_batch_result_token(bc, 15u); ref_a_h = kont_engine_batch_logits_fnv64(eng, 15u); }
+    }
+    if (s_ref_a) { kont_seq_release_all(s_ref_a); s_ref_a = NULL; }
+
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < 32u; ++i)
+            kont_batch_push_ex(bc, s_ref_b, i, (int32_t)(71u + (i * 11u) % 170u), NULL, 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 0) != 32) ok = 0;
+    }
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < 16u; ++i)
+            kont_batch_push_ex(bc, s_ref_b, 32u + i, (int32_t)(83u + (i * 7u) % 160u), NULL, i == 15u ? 1 : 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 2) != 16) ok = 0;
+        else { ref_b_tok = kont_batch_result_token(bc, 15u); ref_b_h = kont_engine_batch_logits_fnv64(eng, 15u); }
+    }
+    if (s_ref_b) { kont_seq_release_all(s_ref_b); s_ref_b = NULL; }
+
+    /* 2. Prefill Session A prefix (32 tok), offload to DRAM, prefill Session B prefix (32 tok). */
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < 32u; ++i)
+            kont_batch_push_ex(bc, s_a, i, (int32_t)(13u + (i * 19u) % 220u), NULL, 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 0) != 32) ok = 0;
+    }
+    if (ok) {
+        off_a = kont_seq_offload_to_dram(s_a);
+        s_a = NULL;
+        if (!off_a || kont_arena_live_blocks(arena) != 0u || kont_arena_dram_live_blocks(arena) != 2u) ok = 0;
+    }
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < 32u; ++i)
+            kont_batch_push_ex(bc, s_b, i, (int32_t)(71u + (i * 11u) % 170u), NULL, 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 0) != 32) ok = 0;
+    }
+
+    /* 3. Stage 1 reserve disjoint HBM slabs + Stage 2 concurrent pthread DRAM->HBM copy
+     *    OVERLAPPED with live Session B GPU/CPU execution! */
+    if (ok) {
+        s_a = kont_seq_reserve_for_restore(arena, off_a, 8u);
+        if (!s_a) ok = 0;
+    }
+    if (ok) {
+        for (uint32_t i = 0u; i < s_a->num_blocks && ok; ++i)
+            for (uint32_t j = 0u; j < s_b->num_blocks; ++j)
+                if (s_a->block_ids[i] == s_b->block_ids[j]) ok = 0;
+    }
+    if (ok) {
+        kont_async_pf_arg_t arg = { s_a, off_a, 0 };
+        pthread_t th;
+        int created = (pthread_create(&th, NULL, kont_async_pf_worker, &arg) == 0);
+        if (!created) {
+            ok = 0;
+        } else {
+            kont_batch_reset(bc);
+            for (uint32_t i = 0u; i < 16u; ++i)
+                kont_batch_push_ex(bc, s_b, 32u + i, (int32_t)(83u + (i * 7u) % 160u), NULL, i == 15u ? 1 : 0);
+            if (kont_engine_batch_exec(eng, bc, 1, 2) != 16) ok = 0;
+            else { got_b_tok = kont_batch_result_token(bc, 15u); got_b_h = kont_engine_batch_logits_fnv64(eng, 15u); }
+            pthread_join(th, NULL);
+            if (!arg.rc) ok = 0;
+        }
+        kont_offload_seq_destroy(off_a);
+        off_a = NULL;
+    }
+
+    /* 4. Execute Session A suffix on asynchronously prefetched HBM slabs -> 0-ULP! */
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < 16u; ++i)
+            kont_batch_push_ex(bc, s_a, 32u + i, (int32_t)(9u + (i * 29u) % 220u), NULL, i == 15u ? 1 : 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 2) != 16) ok = 0;
+        else { got_a_tok = kont_batch_result_token(bc, 15u); got_a_h = kont_engine_batch_logits_fnv64(eng, 15u); }
+    }
+    if (ok && (got_a_tok != ref_a_tok || got_a_h != ref_a_h || got_b_tok != ref_b_tok || got_b_h != ref_b_h)) ok = 0;
+
+    if (s_a) kont_seq_release_all(s_a);
+    if (s_b) kont_seq_release_all(s_b);
     if (off_a) kont_offload_seq_destroy(off_a);
     if (ok && (kont_arena_live_blocks(arena) != 0u || kont_arena_dram_live_blocks(arena) != 0u)) ok = 0;
     kont_batch_ctx_destroy(bc);

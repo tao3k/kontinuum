@@ -327,25 +327,49 @@ kont_offload_seq_t *kont_seq_offload_to_dram(kont_seq_t *seq) {
     return off;
 }
 
-kont_seq_t *kont_seq_restore_from_dram(kont_arena_t *arena,
-                                       const kont_offload_seq_t *off,
-                                       uint32_t max_blocks) {
+kont_seq_t *kont_seq_reserve_for_restore(kont_arena_t *arena,
+                                         const kont_offload_seq_t *off,
+                                         uint32_t max_blocks) {
     if (!arena || !off || !off->dram_mem || off->num_blocks == 0u) return NULL;
     if (off->bytes_per_block != arena->bytes_per_block || max_blocks < off->num_blocks) return NULL;
     kont_seq_t *seq = kont_seq_create(arena, max_blocks);
     if (!seq) return NULL;
-    size_t bsz = (size_t)arena->bytes_per_block;
     for (uint32_t i = 0u; i < off->num_blocks; ++i) {
         int32_t bid = kont_slab_alloc(arena);
         if (bid < 0) {
             kont_seq_release_all(seq);
             return NULL;
         }
-        memcpy(arena->slab_mem + (size_t)bid * bsz, off->dram_mem + (size_t)i * bsz, bsz);
         atomic_store_explicit(&arena->meta[bid].tier, KONT_TIER_HBM, memory_order_release);
         seq->block_ids[seq->num_blocks++] = bid;
     }
+    return seq;
+}
+
+int32_t kont_seq_copy_dram_into_reserved(kont_seq_t *dst_seq,
+                                         const kont_offload_seq_t *off) {
+    if (!dst_seq || !dst_seq->arena || !off || !off->dram_mem) return 0;
+    kont_arena_t *arena = dst_seq->arena;
+    if (dst_seq->num_blocks != off->num_blocks || off->bytes_per_block != arena->bytes_per_block) return 0;
+    size_t bsz = (size_t)arena->bytes_per_block;
+    for (uint32_t i = 0u; i < off->num_blocks; ++i) {
+        int32_t bid = dst_seq->block_ids[i];
+        if (bid < 0 || (uint32_t)bid >= arena->max_blocks) return 0;
+        memcpy(arena->slab_mem + (size_t)bid * bsz, off->dram_mem + (size_t)i * bsz, bsz);
+    }
     atomic_fetch_add_explicit(&arena->restored_blocks, (uint64_t)off->num_blocks, memory_order_acq_rel);
+    return 1;
+}
+
+kont_seq_t *kont_seq_restore_from_dram(kont_arena_t *arena,
+                                       const kont_offload_seq_t *off,
+                                       uint32_t max_blocks) {
+    kont_seq_t *seq = kont_seq_reserve_for_restore(arena, off, max_blocks);
+    if (!seq) return NULL;
+    if (!kont_seq_copy_dram_into_reserved(seq, off)) {
+        kont_seq_release_all(seq);
+        return NULL;
+    }
     return seq;
 }
 
