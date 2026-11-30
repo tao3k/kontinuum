@@ -132,14 +132,16 @@
 
 ;; Thread-safe hint posted by HTTP worker threads BEFORE BPE tokenization finishes,
 ;; waking the scheduler so Stage-1 slab reserve + Stage-2 SMP copy overlap tokenization & GPU!
-(def (kv-tiering-hint-prefetch! (st : server-state) (sid :? :string) (spine-hash :? :integer))
+;; Carries optional `producer-key` so stale-ProducerDigest DRAM entries are never prefetched.
+(def (kv-tiering-hint-prefetch! (st : server-state) (sid :? :string) (spine-hash :? :integer)
+                                (producer-key :? :string := #f))
   => :void
   (when (and (kv-async-prefetch-enabled?) *kv-pf-chan*
              (or (and (string? sid) (fx> (string-length sid) 0))
                  (and (integer? spine-hash) (> spine-hash 0))))
     (mutex-lock! *kv-pf-hint-mu*)
     (when (fx< (length *kv-pf-hints*) 64)
-      (set! *kv-pf-hints* (cons (cons sid spine-hash) *kv-pf-hints*)))
+      (set! *kv-pf-hints* (cons (vector sid spine-hash producer-key) *kv-pf-hints*)))
     (mutex-unlock! *kv-pf-hint-mu*)
     (atomic-fxbox-fetch-add! *kv-pf-hint-count* 1 (memory-order relaxed))
     (using (s st :- server-state)
@@ -413,22 +415,26 @@
                         (set! *kv-pf-hints* '())
                         (mutex-unlock! *kv-pf-hint-mu*)
                         h))))
-        (def (maybe-kick! sid sh)
+        (def (maybe-kick! sid sh prod-key)
           (when (and (string? sid) (fx> (string-length sid) 0))
             (let ((ps (hash-get s.session-seqs sid)))
-              (when (and ps (< now (pinned-session-expire-ms ps)))
+              (when (and ps (< now (pinned-session-expire-ms ps))
+                         (or (not prod-key)
+                             (string=? (pinned-session-producer-key ps) prod-key)))
                 (let ((pst (atomic-fxbox-ref (pinned-session-pf-state ps) (memory-order acquire))))
                   (cond
                    ((fx= pst 0) (schedule-async-prefetch-for-entry! s ps max-blks act-rem))
                    ((fx= pst 3) (commit-ready-prefetch! s ps #t now)))))))
           (when (and (integer? sh) (> sh 0))
             (let ((ps (hash-get s.spine-seqs sh)))
-              (when (and ps (< now (pinned-session-expire-ms ps)))
+              (when (and ps (< now (pinned-session-expire-ms ps))
+                         (or (not prod-key)
+                             (string=? (pinned-session-producer-key ps) prod-key)))
                 (let ((pst (atomic-fxbox-ref (pinned-session-pf-state ps) (memory-order acquire))))
                   (cond
                    ((fx= pst 0) (schedule-async-prefetch-for-entry! s ps max-blks act-rem))
                    ((fx= pst 3) (commit-ready-prefetch! s ps #f now))))))))
-        (for-each (lambda (p) (maybe-kick! (car p) (cdr p))) hints)
+        (for-each (lambda (h) (maybe-kick! (vector-ref h 0) (vector-ref h 1) (vector-ref h 2))) hints)
         ;; Also look ahead into currently queued/deferred requests!
         (mutex-lock! s.q-mutex)
         (let ((pend s.pending-reqs))
@@ -436,7 +442,7 @@
           (for-each
             (lambda ((r :- gen-req))
               (unless r.disable-sharing?
-                (maybe-kick! r.session-id (if (> r.spine-hash 0) r.spine-hash #f))))
+                (maybe-kick! r.session-id (if (> r.spine-hash 0) r.spine-hash #f) r.producer-key)))
             pend)))))
   (void))
 

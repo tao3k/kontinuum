@@ -15,6 +15,7 @@
         :kontinuum-serve/http-json
         :kontinuum-serve/plan-repair
         :kontinuum-serve/serve-types
+        :kontinuum-serve/kv-tiering
         :kontinuum-serve/spec-pipeline
         :kontinuum-serve/dfa-tools
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
@@ -69,6 +70,9 @@
            (run-governed-decode!
             (lambda ((p-str : :string) (m-toks : :fixnum))
               (set! dfa-handed-off? #t)
+              (unless eff-disable-sharing?
+                (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
+                  (kv-tiering-hint-prefetch! s eff-sid (and (integer? sh) sh) live-prod-key)))
               (let-values (((greq plen)
                             (build-gen-req s req-id p-str m-toks #f ban-substr eff-sid eff-ttl
                                            timeout-ms contract c4-receipt live-prod-key

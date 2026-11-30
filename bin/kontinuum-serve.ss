@@ -447,15 +447,23 @@
                                               (vector-ref r.pvec (fx- r.plen 1))
                                               r.last-tok))
                                     (bs (effective-step-bitset! s r)))
-                               (if (or (fx>= pos s.max-seq-len) (not r.seq))
-                                 (begin
-                                   (set! active (remove-eq r active))
-                                   (finish-req! s r 'length))
-                                 (begin
-                                   (if bs
-                                     (c-kont-batch-push s.bctx r.seq pos in-tok bs)
-                                     (c-kont-batch-push-unmasked s.bctx r.seq pos in-tok))
-                                   (set! wave (cons (cons r first-step?) wave))))))
+                               (cond
+                                ((or (fx>= pos s.max-seq-len) (not r.seq))
+                                 (set! active (remove-eq r active))
+                                 (finish-req! s r 'length))
+                                ((and bs (fx= (c-kont-bitset-popcount bs) 0))
+                                 ;; Unsatisfiable constraint intersection (popcount == 0): fail closed
+                                 ;; before dispatching GPU work (identical across Metal/CUDA/Ascend/CPU).
+                                 (when r.contract
+                                   (discard-sse-buf! s r)
+                                   (set! r.accepted? #f))
+                                 (set! active (remove-eq r active))
+                                 (finish-req! s r 'constraint_unsat))
+                                (else
+                                 (if bs
+                                   (c-kont-batch-push s.bctx r.seq pos in-tok bs)
+                                   (c-kont-batch-push-unmasked s.bctx r.seq pos in-tok))
+                                 (set! wave (cons (cons r first-step?) wave))))))
                            cands)
                          (let* ((ow (reverse wave))
                                 (wl (length ow)))
@@ -548,6 +556,14 @@
                            ((req-cancelled-now? r)
                             (set! active (remove-eq r active))
                             (finish-req! s r 'cancelled))
+                           ((fx< nt 0)
+                            ;; Unsatisfiable constraint intersection (empty bitset -> argmax -1):
+                            ;; fail closed immediately without pushing -1 or feeding OOB token to GPU.
+                            (when contract
+                              (discard-sse-buf! s r)
+                              (set! r.accepted? #f))
+                            (set! active (remove-eq r active))
+                            (finish-req! s r 'constraint_unsat))
                            ((fx= nt eos)
                             (if contract
                               (let* ((t-c0 (now-s))
@@ -674,7 +690,7 @@
     ;; Phase N2: trigger predictive async DRAM->HBM prefetch BEFORE BPE tokenization so copy overlaps!
     (unless disable-sharing?
       (let ((sh (and c4-receipt (json-get c4-receipt "spine_hash"))))
-        (kv-tiering-hint-prefetch! s session-id (and (integer? sh) sh))))
+        (kv-tiering-hint-prefetch! s session-id (and (integer? sh) sh) producer-key)))
     (let-values (((req plen)
                   (build-gen-req s req-id prompt-str max-toks stream? ban-substr session-id
                                  tool-ttl-ms timeout-ms contract c4-receipt producer-key

@@ -34,11 +34,13 @@
 (def %dfa-compiled-cnt (make-atomic-fxbox 0))
 (def %dfa-cache-hits-cnt (make-atomic-fxbox 0))
 (def %dfa-masked-steps-cnt (make-atomic-fxbox 0))
+(def %dfa-empty-intersections-cnt (make-atomic-fxbox 0))
 
 (def (dfa-cache-metrics)
   (hash ("dfa_schemas_compiled" (atomic-fxbox-ref %dfa-compiled-cnt (memory-order acquire)))
         ("dfa_cache_hits" (atomic-fxbox-ref %dfa-cache-hits-cnt (memory-order acquire)))
-        ("dfa_masked_steps" (atomic-fxbox-ref %dfa-masked-steps-cnt (memory-order acquire)))))
+        ("dfa_masked_steps" (atomic-fxbox-ref %dfa-masked-steps-cnt (memory-order acquire)))
+        ("dfa_empty_intersections" (atomic-fxbox-ref %dfa-empty-intersections-cnt (memory-order acquire)))))
 
 ;;; Returns `(values c-dfa owned?)`. When `%dfa-cache` is full (`>= 64` entries),
 ;;; `owned?` is `#t` so the request deterministically frees the native `kont_dfa_t`
@@ -147,6 +149,8 @@
                            (set! r.step-bitset created)
                            created))))
             (c-kont-bitset-intersect sbs dfa-bs base-bs)
+            (when (fx= (c-kont-bitset-popcount sbs) 0)
+              (atomic-fxbox-fetch-add! %dfa-empty-intersections-cnt 1 (memory-order relaxed)))
             sbs)
           (or dfa-bs base-bs)))
       base-bs)))

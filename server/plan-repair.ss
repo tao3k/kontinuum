@@ -487,11 +487,18 @@
                           (when (char-numeric? ch)
                             (set! allowed (add-unique-digit (fx- (char->integer ch) 48) allowed))))))
                     valids)
-                  (when (pair? allowed)
+                  (if (pair? allowed)
                     (for-each
                       (lambda ((d :- :fixnum))
                         (set! allow-digits (add-unique-digit d allow-digits)))
-                      allowed)))
+                      allowed)
+                    ;; Complete valid quote ID reached with no longer valid extension:
+                    ;; ban all digits 0..9 so the LLM cannot append stray digits (`Q-10010`).
+                    (when (member q-cur valids)
+                      (let ban-d ((d 0 :- :fixnum))
+                        (when (fx< d 10)
+                          (set! banned (add-unique-digit d banned))
+                          (ban-d (fx+ d 1)))))))
                 (when (and (fx< clen (string-length off-d))
                            (string-prefix? off-d q-cur))
                   (let ((ch (string-ref off-d clen)))
