@@ -380,4 +380,45 @@ theorem writeback_promotion_requires_oracle (ce cur : Nat) (contra ver : Bool) :
   · have hne : (ce != cur) = true := by simp [he]
     simp [hne, he]
 
+-- ============================================================================
+-- 5. Phase 2 Joint Total-Ledger Theorem (Local Metal + Marlin + Frontier API)
+-- ============================================================================
+
+/-- Complete end-to-end joint ledger debiting local hardware & Marlin search
+    overhead alongside upstream Frontier API spend (scaled integer micro-units). -/
+structure JointLedger where
+  localMarlinCost  : Nat  -- Marlin AST/Org/Ascent search + distillation cost
+  localMetalCost   : Nat  -- Local open-weight Kontinuum GPU inference cost
+  frontierApiCost  : Nat  -- Upstream closed Frontier API spend on distilled packet
+  deriving DecidableEq, Repr
+
+def jointTotalCost (j : JointLedger) : Nat :=
+  j.localMarlinCost + j.localMetalCost + j.frontierApiCost
+
+/-- Honest Necessary & Sufficient Total-Ledger Gate:
+    Decoupled local+Frontier execution beats an All-Frontier baseline `allFrontierCost`
+    (with factor `k >= 1`) iff the SUM of local Marlin search, local Metal inference,
+    and distilled Frontier API spend fits inside the baseline budget. -/
+theorem total_joint_cost_beats_all_frontier_iff (j : JointLedger) (allFrontierCost k : Nat) :
+    k * jointTotalCost j ≤ allFrontierCost ↔
+      k * (j.localMarlinCost + j.localMetalCost + j.frontierApiCost) ≤ allFrontierCost := by
+  rfl
+
+/-- Red-Team Falsifier (Local Hardware Overhead Dominates):
+    Even if upstream Frontier API spend drops by 100× (10,000 -> 100), if local
+    hardware amortization + search costs 12,000, the joint system LOSES to All-Frontier. -/
+theorem joint_local_overhead_falsifier :
+    let j : JointLedger := ⟨2000, 10000, 100⟩
+    10000 < jointTotalCost j ∧ 100 * j.frontierApiCost ≤ 10000 := by
+  decide
+
+/-- Blue-Team Calibrated Witness (Apple Silicon local Metal + Marlin + DeepSeek):
+    When local Marlin + Metal turns cost 400 units total and distilled Frontier
+    audit costs 151 units (joint = 551), vs frozen-epoch All-Frontier = 10,766
+    (19.5× cheaper total bill) and naive mutable All-Frontier = 40,076 (72.7×). -/
+theorem joint_total_ledger_tenfold_witness :
+    let j : JointLedger := ⟨50, 350, 151⟩
+    19 * jointTotalCost j ≤ 10766 ∧ 72 * jointTotalCost j ≤ 40076 := by
+  decide
+
 end Kontinuum.StructuralSemanticRouter

@@ -353,8 +353,11 @@
    (q-mutex          :- :mutex)
    (q-cv             :- :condvar)
    (pending-reqs     :- :list)
+   (pending-session-releases :- :list)
    (clear-sessions?  :  AtomicFxBox)
    (sweep-needed?    :  AtomicFxBox)
+   (proactive-zombie-releases : AtomicFxBox)
+   (live-pinned-sessions      : AtomicFxBox)
    (req-seq          :  AtomicFxBox)
    ;; Atomic telemetry counters:
    (active-reqs      :  AtomicFxBox)

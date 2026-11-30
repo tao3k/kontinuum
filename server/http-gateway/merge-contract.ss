@@ -391,6 +391,7 @@
                   (set! ps.offloaded #f)))
               (hash-remove! tbl sid))))
         to-del)
+      (atomic-fxbox-set! s.live-pinned-sessions (hash-length tbl) (memory-order release))
       (c-kont-radix-evict-lru s.radix (if force-all? (+ now 86400000) now) 256)
       (result-cache-sweep! s now force-all?)
       (void))))
@@ -425,6 +426,7 @@
                                             r.phash
                                             (+ now r.tool-ttl-ms)
                                             (fact-store-epoch s.facts)))
+            (atomic-fxbox-set! s.live-pinned-sessions (hash-length s.session-seqs) (memory-order release))
             (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))))))
 
 ;;; Post-decode COW KV pinning: retain prompt + decoded tokens [0..n-gen-2]
@@ -472,4 +474,5 @@
                                               ext-pvec
                                               ext-hash
                                               (+ now r.tool-ttl-ms)
-                                              (fact-store-epoch s.facts))))))))))
+                                              (fact-store-epoch s.facts)))
+              (atomic-fxbox-set! s.live-pinned-sessions (hash-length s.session-seqs) (memory-order release)))))))))

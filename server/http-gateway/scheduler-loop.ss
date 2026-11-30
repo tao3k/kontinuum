@@ -27,7 +27,8 @@
         await-gen-req!
         submit-req-and-await!
         wake-scheduler!
-        release-session-now!)
+        release-session-now!
+        enqueue-live-session-releases!)
 
 (def %eff-serve-rollback (make-effect 'kont-serve-rollback))
 
@@ -144,17 +145,28 @@
               (req-push-event! f done-ev))
             followers))))))
 
+;;; Single-writer scheduler handoff (`REQ-SINGLE-WRITER-LIVE-RECLAIM`):
+;;; HTTP threads NEVER touch `s.session-seqs` or `s.radix` directly; they enqueue
+;;; invalidated session IDs under `s.q-mutex` and wake the GPU scheduler thread,
+;;; which drains them at the post-wave safe point while C11 COW refcounts protect
+;;; any in-flight Metal request forks and surviving shared-prefix sessions.
+(def (enqueue-live-session-releases! (st : server-state) (sids : :list))
+  => :void
+  (when (pair? sids)
+    (using (s st :- server-state)
+      (mutex-lock! s.q-mutex)
+      (for-each
+        (lambda (sid)
+          (when (and (string? sid) (fx> (string-length sid) 0))
+            (set! s.pending-session-releases (cons sid s.pending-session-releases))))
+        sids)
+      (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
+      (condition-variable-signal! s.q-cv)
+      (mutex-unlock! s.q-mutex))))
+
 (def (release-session-now! (st : server-state) (sid : :string))
   => :void
-  (using (s st :- server-state)
-    (mutex-lock! s.q-mutex)
-    (let ((entry (hash-get s.session-seqs sid)))
-      (when entry
-        (using (ps entry :- pinned-session)
-          (set! ps.expire-ms 0))))
-    (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
-    (condition-variable-signal! s.q-cv)
-    (mutex-unlock! s.q-mutex)))
+  (enqueue-live-session-releases! st (list sid)))
 
 (def (admit-req! (st : server-state) (req : gen-req))
   => :void
@@ -396,14 +408,28 @@
         (mutex-lock! s.q-mutex)
         (when (and (null? active)
                    (null? s.pending-reqs)
+                   (null? s.pending-session-releases)
                    (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
                    (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
           (mutex-unlock! s.q-mutex s.q-cv)
           (mutex-lock! s.q-mutex))
-        (let ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)))
+        (let ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
+              (pending-rel s.pending-session-releases))
+          (when (pair? pending-rel)
+            (set! s.pending-session-releases '()))
           (when force-clear?
             (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release)))
           (atomic-fxbox-set! s.sweep-needed? 0 (memory-order release))
+          ;; Single-writer drain of HTTP-enqueued zombie-KV releases before sweep:
+          (for-each
+            (lambda ((sid :- :string))
+              (let ((entry (hash-get s.session-seqs sid)))
+                (when entry
+                  (using (ps entry :- pinned-session)
+                    (when (> ps.expire-ms 0)
+                      (set! ps.expire-ms 0)
+                      (atomic-fxbox-fetch-add! s.proactive-zombie-releases 1 (memory-order relaxed)))))))
+            pending-rel)
           (sweep-expired-sessions! s force-clear?))
         (let* ((now (now-ms))
                (now-sec (now-s))

@@ -105,7 +105,49 @@ header so zero cross-arm prefix-cache leakage can occur):
 Arm 4 figures report upstream DeepSeek API spend/latency only; local Marlin
 search/distillation and open-weight Kontinuum turns for the offloaded exploration
 and post-writeback remediation steps are debited separately on local hardware.
+
+Phase 2 live joint hardware & cross-process verification
+(=benchmarks/phase2-joint-metal-marlin-deepseek.ss --live-deepseek=,
+=run=1796059558589=, real true-SMP Metal =kontinuum-serve= on Apple M2 Pro with
+=Qwen/Qwen2.5-0.5B-Instruct= Q4_0 + real Marlin =reconcile-search-evidence-chain=
++ live DeepSeek =deepseek-flash= at explicit rates =USD 0.28 / 0.028 / 0.42= per 1M
+tokens and local Apple Silicon amortization =USD 0.50/GPU-hr=):
+
+- *Live Apple M2 Pro Metal Lever B (single-writer scheduler handoff)*: Pinning
+  two real Metal sessions (=sess-parser=, =sess-alloc=) sharing a 36-section
+  frozen Org backbone holds *183* live COW slabs (=live_pinned_sessions = 2=).
+  A comment-only edit on =src/allocator.rs= is proved structurally invariant by
+  Marlin dual-digest in 15.35 ms (*183* slabs retained, *0* evicted). A
+  structural AST edit on =src/allocator.rs= (9.29 ms Marlin reconcile ->
+  =/v1/graph-kv/reconcile= -> single-writer scheduler drain) physically drops
+  Metal =live_cow_slabs= from *183 -> 178* (*5* live Metal HBM slabs freed,
+  =proactive_zombie_releases = 1=, =live_pinned_sessions = 1=), while surviving
+  peer =sess-parser= retains =radix_ttl_hit = true= with *2,825* cached Metal KV
+  tokens.
+- *Cross-process Rust Marlin <-> live Metal Kontinuum wire verification*:
+  =marlin-agent-tooling= (=live_kontinuum_serve_wire_contract_roundtrip=,
+  =reqwest 0.13.5= + strict =serde::Deserialize=) passes all 7 live endpoints
+  (=/v1/graph-kv/{epoch,consult,reconcile}=) against the running true-SMP Metal
+  =kontinuum-serve= in 0.02 s with zero schema drift, alongside 4/4 offline
+  wiremock + live tonic gRPC =SearchGatewayService= tests and 0 =asp-rust=
+  diagnostics across all bridge code.
+- *Honest End-to-End Joint Total Ledger (debited local Metal + Marlin + DeepSeek API)*:
+
+| Arm (6-turn peer audit, 36 Org sections) | API calls | API cold / warm / out tok | Local Metal 5-turn + Marlin (ms) | End-to-end wall (ms) | API USD | Local USD (0.50/hr) | Joint Total USD |
+|------------------------------------------+-----------+---------------------------+----------------------------------+----------------------+---------+---------------------+-----------------|
+| Arm 1: Naive mutable All-DeepSeek | 6 | 18,536 / 0 / 819 | 0.0 | 8,015.4 | 0.005534 | 0.000000 | 0.005534 (1.00×) |
+| Arm 2: Tier 0 Frozen Org All-DeepSeek | 6 | 4,504 / 14,080 / 850 | 0.0 | 9,285.7 | 0.002012 | 0.000000 | 0.002012 (2.75×) |
+| Arm 4: Tier 1B Live Metal + Marlin + 1 Distilled DeepSeek + Writeback | 1 | 121 / 0 / 203 | 4,572.8 + 11.6 | 6,989.7 | 0.000119 | 0.000637 | 0.000756 (7.32× vs Arm 1; 2.66× vs Arm 2) |
+
+Crucially, debiting local hardware exposes the exact next architectural
+leverage point predicted by =StructuralSemanticRouter.JointLedger= and
+=GraphKvLeveragePhaseDiagram=: API spend drops *46.5×* vs Arm 1, yet local
+Metal inference accounts for *84.2%* of Arm 4's joint dollar ledger and *65.4%*
+of end-to-end wall-time at current Metal kernel ratio =\kappa \approx 4\times=.
+Closing =\kappa \to 1.5\times= directly pushes the honest joint total ledger
+past 10× while cutting end-to-end wall-time nearly in half.
 [[file:../../benchmarks/deepseek-graph-kv-comparison.ss][Reproducible DeepSeek 4-arm harness]] ·
+[[file:../../benchmarks/phase2-joint-metal-marlin-deepseek.ss][Reproducible Phase 2 live Metal+Marlin+DeepSeek joint harness]] ·
 [[file:../../compiler/graph-kv-bridge/interface.ss][Yuanxu GraphKvBridge]] ·
 [[file:../../server/http-gateway/graph-kv-bridge-routes.ss][True-SMP HTTP/JSON gateway]] ·
 [[file:../../t/integration/marlin-graph-kv-bridge-test.ss][Live Marlin evidence-chain integration]] ·

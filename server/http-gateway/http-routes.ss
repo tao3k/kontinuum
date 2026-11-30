@@ -196,9 +196,11 @@
       (make-evolution-gateway s.facts))
     (defvalues (handle-graph-kv-epoch
                 handle-graph-kv-consult
-                handle-graph-kv-reconcile)
+                handle-graph-kv-reconcile
+                bind-live-session-facts!)
       (make-graph-kv-gateway
-        (graph-kv-gateway-config-from-env (max 64 s.arena-blocks))))
+        (graph-kv-gateway-config-from-env (max 64 s.arena-blocks))
+        (lambda (sids) (enqueue-live-session-releases! s sids))))
     (def (handle-plans update?)
       (lambda ((req : Request) (resp : ResponseHandler))
         (def method (Request-method req))
@@ -306,6 +308,8 @@
               ("cow_copy_bytes" (c-kont-arena-cow-copy-bytes s.arena))
               ("radix_ttl_hits" (atomic-fxbox-ref s.ttl-hits (memory-order acquire)))
               ("radix_ttl_pins" (atomic-fxbox-ref s.ttl-pins (memory-order acquire)))
+              ("proactive_zombie_releases" (atomic-fxbox-ref s.proactive-zombie-releases (memory-order acquire)))
+              ("live_pinned_sessions" (atomic-fxbox-ref s.live-pinned-sessions (memory-order acquire)))
               ("semantic_bitset_guards" (atomic-fxbox-ref s.bitset-guards (memory-order acquire)))
               ("dfa_schemas_compiled" (atomic-fxbox-ref s.dfa-compiled (memory-order acquire)))
               ("dfa_cache_hits" (atomic-fxbox-ref s.dfa-cache-hits (memory-order acquire)))
@@ -465,7 +469,17 @@
                (ban-raw (json-get obj "ban_substr"))
                (ban-substr (and (string? ban-raw) ban-raw))
                (sid-raw (json-get obj "session_id"))
-               (session-id (and (string? sid-raw) sid-raw))
+               (session-id (and (string? sid-raw) (fx> (string-length sid-raw) 0) sid-raw))
+               (fks-raw (json-get obj "fact_keys"))
+               (fks-invalid?
+                (and fks-raw
+                     (or (not (and (list? fks-raw)
+                                   (let lp ((xs fks-raw))
+                                     (or (null? xs)
+                                         (and (string? (car xs))
+                                              (fx> (string-length (car xs)) 0)
+                                              (lp (cdr xs)))))))
+                         (and (pair? fks-raw) (not session-id)))))
                (psid-raw (json-get obj "parent_session_id"))
                (parent-session-id (and (string? psid-raw) psid-raw))
                (ttl-raw (json-get obj "tool_ttl_ms"))
@@ -502,6 +516,10 @@
             (write-json-response! resp Bad-Request
               (hash ("error" "invalid_response_format")
                     ("message" (cdr scfg-or-err)))))
+           (fks-invalid?
+            (write-json-response! resp Bad-Request
+              (hash ("error" "invalid_fact_keys")
+                    ("message" "fact_keys must be a JSON array of non-empty strings and requires a non-empty session_id"))))
            ((and (not stream?) (hash-table? causal-ctx))
             (let* ((cb (try-causal-bypass! causal-ctx prompt-str max-toks run-live-decode-sync!))
                    (text (or (json-get cb "text") ""))
@@ -516,6 +534,8 @@
               (write-completion-response! resp is-chat? req-id s.model-name
                                           reason text 0 n-gen kont-meta)))
            (else
+            (when (and session-id (list? fks-raw) (pair? fks-raw))
+              (bind-live-session-facts! session-id fks-raw))
             (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                ban-substr session-id tool-ttl-ms timeout-ms contract
                                parent-session-id (cdr scfg-or-err) tool-spec))))))

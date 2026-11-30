@@ -30,6 +30,10 @@ package GraphKvEpochAndRouter {
         doc /* Against the core-proposition strongest adversarial baseline — Marlin (search + topology sort + dual-digest) + vLLM/SGLang (APC/Radix + Session Handle + LRU + ngram spec-decode) — Kontinuum separates 0-ULP proactive zombie-KV HBM reclamation (subject to GPU-fence and shared-prefix refcount custody, zombie_kv_hbm_reclaim.qnt) from explicit ModelSpec DAG-Attention + Tree-RoPE non-prefix reuse, and gates end-to-end 10x claims by the measured raw kernel latency ratio kappa (GraphKvLeveragePhaseDiagram.lean). */
     }
 
+    requirement <'REQ-SINGLE-WRITER-LIVE-RECLAIM'> singleWriterLiveSessionReclaim : 'KontinuumInvariant' {
+        doc /* Live `kontinuum-serve` session tables (`session-seqs`) and C11 `kont_radix_t` have a single writer: the GPU scheduler thread. HTTP `/v1/graph-kv/reconcile` threads enqueue invalidated session IDs onto a mutex-guarded handoff queue; the scheduler drains that queue at the post-wave safe point while C11 atomic COW refcounts protect in-flight Metal forks and surviving peer prefixes (zombie_kv_hbm_reclaim.qnt::schedulerQueueSingleWriterAndCowFenceTest). */
+    }
+
     // -------------------------------------------------------------------------
     // Cross-Plane Boundary Records
     // -------------------------------------------------------------------------
@@ -88,6 +92,15 @@ package GraphKvEpochAndRouter {
         attribute logicalLive : Boolean;
         attribute gpuInflight : Boolean;
         attribute sharedPrefixRefs : Integer;
+    }
+
+    item def LiveSessionReleaseHandoff {
+        doc /* Cross-thread ownership contract between HTTP `/v1/graph-kv/reconcile`
+           and the single-writer GPU scheduler thread in `kontinuum-serve`. */
+        attribute httpEnqueuesOnly : Boolean;
+        attribute schedulerDrainsPostWave : Boolean;
+        attribute cowRefcountProtectsActive : Boolean;
+        attribute unsharedRadixCheck : Boolean;
     }
 
     // -------------------------------------------------------------------------
@@ -160,6 +173,15 @@ package GraphKvEpochAndRouter {
         in item c : ZombieSlabCustody;
         return : Boolean;
         c.invalidatedBySource and not c.logicalLive and not c.gpuInflight and c.sharedPrefixRefs == 0
+    }
+
+    calc def LiveSessionReleaseSafety {
+        doc /* Admits live Metal session reclamation ONLY under single-writer
+           scheduler queue drain with COW refcount and shared-radix guards. */
+        in item h : LiveSessionReleaseHandoff;
+        return : Boolean;
+        h.httpEnqueuesOnly and h.schedulerDrainsPostWave and
+            h.cowRefcountProtectsActive and h.unsharedRadixCheck
     }
 
     calc def UnifiedSystemBoundary {
@@ -297,6 +319,18 @@ package GraphKvEpochAndRouter {
             attribute :>> gpuInflight = false;
             attribute :>> sharedPrefixRefs = 2;
         }
+        item safeLiveHandoff : LiveSessionReleaseHandoff {
+            attribute :>> httpEnqueuesOnly = true;
+            attribute :>> schedulerDrainsPostWave = true;
+            attribute :>> cowRefcountProtectsActive = true;
+            attribute :>> unsharedRadixCheck = true;
+        }
+        item unsafeDirectHttpHandoff : LiveSessionReleaseHandoff {
+            attribute :>> httpEnqueuesOnly = false;
+            attribute :>> schedulerDrainsPostWave = true;
+            attribute :>> cowRefcountProtectsActive = true;
+            attribute :>> unsharedRadixCheck = true;
+        }
         MayClaimPeerTask(openSlot, 7) and
             not MayClaimPeerTask(openSlot, 6) and
             not MayClaimPeerTask(claimedSlot, 8) and
@@ -317,6 +351,8 @@ package GraphKvEpochAndRouter {
             MayProactivelyReclaimSlab(safeZombie) and
             not MayProactivelyReclaimSlab(gpuPinnedZombie) and
             not MayProactivelyReclaimSlab(sharedPrefixSlab) and
+            LiveSessionReleaseSafety(safeLiveHandoff) and
+            not LiveSessionReleaseSafety(unsafeDirectHttpHandoff) and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

@@ -78,6 +78,7 @@
 (def (with-graph-kv-http-server thunk)
   (let* ((port (allocate-ephemeral-loopback-port))
          (base (string-append "http://127.0.0.1:" (number->string port)))
+         (scheduled-live-releases '())
          (cfg (make-graph-kv-gateway-config
                 'e2e-shared-org
                 64     ; hbm-capacity
@@ -87,7 +88,11 @@
                 15000  ; ttl-max-wait-ms
                 30000  ; ttl-keepalive-lead-ms
                 #f)))
-    (defvalues (h-epoch h-consult h-reconcile) (make-graph-kv-gateway cfg))
+    (defvalues (h-epoch h-consult h-reconcile _bind-live!)
+      (make-graph-kv-gateway
+        cfg
+        (lambda (sids)
+          (set! scheduled-live-releases (append scheduled-live-releases sids)))))
     (let* ((mux (new-static-mux
                   path: "/v1/graph-kv/epoch" (new-closure-handler h-epoch)
                   path: "/v1/graph-kv/consult" (new-closure-handler h-consult)
@@ -103,7 +108,7 @@
       (Server-start! httpd)
       (dynamic-wind
         (lambda () (wait-for-http-ready! base))
-        (lambda () (thunk base))
+        (lambda () (thunk base (lambda () scheduled-live-releases)))
         (lambda () (Server-stop! httpd))))))
 
 (def graph-kv-http-e2e-test
@@ -111,7 +116,7 @@
 
     (test-case "Full Tier 0/1A/1B/2B wire contract + native C11 radix + fail-closed validation over real TCP sockets"
       (with-graph-kv-http-server
-        (lambda (base)
+        (lambda (base get-live-releases)
           (let ((u-epoch (string-append base "/v1/graph-kv/epoch"))
                 (u-consult (string-append base "/v1/graph-kv/consult"))
                 (u-reconcile (string-append base "/v1/graph-kv/reconcile")))
@@ -299,4 +304,30 @@
               (check (hash-get cst "radix_reclaims") => 1)
               (check (hash-get cst "radix_live_entries") => 2)
               ;; 2 backbone + 2 br-b private slabs still live = 4 C11 slabs!
-              (check (hash-get cst "live_c11_blocks") => 4))))))))
+              (check (hash-get cst "live_c11_blocks") => 4))
+
+            ;; 6. Phase 2 Live GPU Session Binding -> Single-Writer Scheduler Callback
+            (defvalues (bad-bind-st _bad-bind-body)
+              (http-json-call-status "POST" u-reconcile
+                (hash ("action" "bind_live_session") ("session_id" "") ("fact_keys" '()))))
+            (check bad-bind-st => 400)
+            (let* ((b1 (http-json-call "POST" u-reconcile
+                         (hash ("action" "bind_live_session")
+                               ("session_id" "live-metal-sess-alloc")
+                               ("fact_keys" (list "src/allocator.rs" "claim:alloc")))))
+                   (b2 (http-json-call "POST" u-reconcile
+                         (hash ("action" "bind_live_session")
+                               ("session_id" "live-metal-sess-parser")
+                               ("fact_keys" (list "src/parser.rs" "claim:parser")))))
+                   (rec-live (http-json-call "POST" u-reconcile
+                               (hash ("action" "reconcile")
+                                     ("structural_drifted" (list "src/allocator.rs")))))
+                   (ep2 (http-json-call "GET" u-epoch)))
+              (check (hash-get b1 "bound_fact_count") => 2)
+              (check (hash-get b2 "bound_fact_count") => 2)
+              ;; ONLY live-metal-sess-alloc is scheduled for single-writer scheduler release;
+              ;; live-metal-sess-parser remains bound and resident!
+              (check (hash-get rec-live "live_sessions_scheduled_release")
+                     => '("live-metal-sess-alloc"))
+              (check (get-live-releases) => '("live-metal-sess-alloc"))
+              (check (hash-get (hash-get ep2 "custody") "live_bound_sessions") => 1))))))))

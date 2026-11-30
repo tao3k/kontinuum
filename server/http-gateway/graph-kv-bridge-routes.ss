@@ -111,12 +111,94 @@
       al)
     ht))
 
-(def (make-graph-kv-gateway (config : graph-kv-gateway-config := (graph-kv-gateway-config-from-env)))
+(def (%nonempty-str? v)
+  => :boolean
+  (and (string? v) (fx> (string-length v) 0)))
+
+(def (%valid-fact-key-list? v)
+  => :boolean
+  (and (list? v)
+       (pair? v)
+       (let lp ((xs v))
+         => :boolean
+         (if (null? xs)
+           #t
+           (if (%nonempty-str? (car xs))
+             (lp (cdr xs))
+             #f)))))
+
+(def (%with-mutex mtx thunk)
+  (dynamic-wind
+    (lambda () (mutex-lock! mtx))
+    thunk
+    (lambda () (mutex-unlock! mtx))))
+
+(def (make-graph-kv-gateway (config : graph-kv-gateway-config := (graph-kv-gateway-config-from-env))
+                            (on-live-sessions-invalidated #f))
   (using (cfg config :- graph-kv-gateway-config)
     (let ((coord (create-shared-org-epoch-coordinator cfg.context-id ""))
           (custody (create-c11-kv-custody cfg.hbm-capacity cfg.slab-bytes cfg.external-arena))
           (ttl-coal (create-ttl-escalation-coalescer
-                      cfg.ttl-ms cfg.ttl-batch-target cfg.ttl-max-wait-ms cfg.ttl-keepalive-lead-ms)))
+                      cfg.ttl-ms cfg.ttl-batch-target cfg.ttl-max-wait-ms cfg.ttl-keepalive-lead-ms))
+          ;; Live GPU session reverse-fact index bridged to `scheduler-loop!` via
+          ;; single-writer `on-live-sessions-invalidated` callback (`REQ-SINGLE-WRITER-LIVE-RECLAIM`).
+          (live-mu (make-mutex 'kont-graph-kv-live-facts))
+          (live-session->facts (make-hash-table))
+          (live-fact->sessions (make-hash-table)))
+
+      (def (bind-live-session-facts! (sid : :string) (fact-keys : :list))
+        (%with-mutex live-mu
+          (lambda ()
+            (let ((prev (or (hash-get live-session->facts sid) '())))
+              (for-each
+                (lambda (fk)
+                  (unless (member fk prev)
+                    (set! prev (cons fk prev)))
+                  (let ((sids (or (hash-get live-fact->sessions fk) '())))
+                    (unless (member sid sids)
+                      (hash-put! live-fact->sessions fk (cons sid sids)))))
+                fact-keys)
+              (hash-put! live-session->facts sid prev)
+              (length prev)))))
+
+      (def (unbind-live-session-unlocked! sid)
+        (let ((fks (or (hash-get live-session->facts sid) '())))
+          (for-each
+            (lambda (fk)
+              (let ((rem (let lp ((xs (or (hash-get live-fact->sessions fk) '())) (acc '()))
+                           (if (null? xs)
+                             (reverse acc)
+                             (lp (cdr xs) (if (equal? (car xs) sid) acc (cons (car xs) acc)))))))
+                (if (null? rem)
+                  (hash-remove! live-fact->sessions fk)
+                  (hash-put! live-fact->sessions fk rem))))
+            fks)
+          (hash-remove! live-session->facts sid)))
+
+      (def (resolve-and-schedule-live-releases! all-keys)
+        (let ((affected
+               (%with-mutex live-mu
+                 (lambda ()
+                   (let ((sids '()))
+                     (for-each
+                       (lambda (raw-k)
+                         (let ((fk (if (pair? raw-k) (car raw-k) raw-k)))
+                           (for-each
+                             (lambda (sid)
+                               (unless (member sid sids)
+                                 (set! sids (cons sid sids))))
+                             (or (hash-get live-fact->sessions fk) '()))))
+                       all-keys)
+                     (let ((ordered (reverse sids)))
+                       (for-each unbind-live-session-unlocked! ordered)
+                       ordered))))))
+          (when (and on-live-sessions-invalidated (pair? affected))
+            (on-live-sessions-invalidated affected))
+          affected))
+
+      (def (live-bound-session-count)
+        (%with-mutex live-mu (lambda () (hash-length live-session->facts))))
+
       (values
         ;; 1. GET/POST /v1/graph-kv/epoch
         (lambda ((req : Request) (resp : ResponseHandler))
@@ -125,6 +207,7 @@
               ((string=? m "GET")
                (let ((ht (%alist->json-hash (coordinator-stats coord)))
                      (cst (%alist->json-hash (c11-custody-stats custody))))
+                 (hash-put! cst "live_bound_sessions" (live-bound-session-count))
                  (hash-put! ht "custody" cst)
                  (write-json-response! resp OK ht)))
               ((string=? m "POST")
@@ -379,14 +462,34 @@
                         ((string=? act "retire_gpu_ticket")
                          (let ((res (c11-custody-retire-gpu-ticket! custody (json-get obj "session_key"))))
                            (write-json-response! resp OK (%alist->json-hash res))))
+                        ((string=? act "bind_live_session")
+                         (let ((sid (json-get obj "session_id"))
+                               (fks (json-get obj "fact_keys")))
+                           (if (and (%nonempty-str? sid) (%valid-fact-key-list? fks))
+                             (let ((cnt (bind-live-session-facts! sid fks)))
+                               (write-json-response! resp OK
+                                 (hash ("session_id" sid) ("bound_fact_count" cnt))))
+                             (write-json-response! resp Bad-Request
+                               (hash ("error" "bind_live_session requires non-empty string session_id and non-empty string array fact_keys"))))))
                         ((string=? act "reconcile")
-                         (let* ((receipt
-                                 `((invalidated-claims . ,(%list (json-get obj "invalidated_claims")))
-                                   (structural-drifted . ,(%list (json-get obj "structural_drifted")))
-                                   (neg-expansions . ,(%list (json-get obj "neg_expansions")))
-                                   (kv-rejected . ,(%list (json-get obj "kv_rejected")))))
-                                (res (c11-custody-ingest-reconcile! custody receipt)))
-                           (write-json-response! resp OK (%alist->json-hash res))))
+                         (let* ((inv-c (%list (json-get obj "invalidated_claims")))
+                                (s-drf (%list (json-get obj "structural_drifted")))
+                                (neg-e (%list (json-get obj "neg_expansions")))
+                                (kv-r (%list (json-get obj "kv_rejected")))
+                                (receipt
+                                 `((invalidated-claims . ,inv-c)
+                                   (structural-drifted . ,s-drf)
+                                   (neg-expansions . ,neg-e)
+                                   (kv-rejected . ,kv-r)))
+                                (res (c11-custody-ingest-reconcile! custody receipt))
+                                (live-rel (resolve-and-schedule-live-releases!
+                                            (append inv-c s-drf neg-e kv-r)))
+                                (ht (%alist->json-hash res)))
+                           (hash-put! ht "live_sessions_scheduled_release" live-rel)
+                           (write-json-response! resp OK ht)))
                         (else
                          (write-json-response! resp Bad-Request
-                           (hash ("error" "unknown reconcile action"))))))))))))))))
+                           (hash ("error" "unknown reconcile action"))))))))))))
+
+        ;; 4. Native in-process live session fact-binding hook for `/v1/{completions,chat/completions}`
+        bind-live-session-facts!))))
