@@ -24,6 +24,7 @@
         :kontinuum-serve/spec-batch
         :kontinuum-serve/prefill-coalescer
         :kontinuum-serve/dfa-tools
+        :kontinuum-serve/causal-dispatch
         :kontinuum-serve/online-cut-policy
         :kontinuum-serve/metrics-routes
         :tao3k/kontinuum/kernel/tile-schedule/online-solver
@@ -783,79 +784,16 @@
                                          ((spec-w spec-b ad-cut verify-logits? disable-sharing?)
                                           (parse-spec-options obj req-id)))
                               (let ((eff-disable-sharing? (or disable-sharing? contaminated?)))
-                                (if (and (not stream?) (hash-table? causal-ctx))
-                                  (let* ((gpu-info #f)
-                                         (gpu-plen 0)
-                                         (live-pd-obj (json-get ep "producer_digest"))
-                                         (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
-                                              (hash-put! causal-ctx "producer_digest" live-pd-obj)))
-                                         ;; Axis-5 server-authoritative structured contract isolation
-                                         (_ (hash-put! causal-ctx "contract_digest" contract-dig))
-                                         (pd-matches-live?
-                                          (producer-digest-equal?
-                                            (hash->producer-digest (json-get causal-ctx "producer_digest"))
-                                            (hash->producer-digest live-pd-obj)))
-                                         (run-governed-decode!
-                                          (lambda ((p-str : :string) (m-toks : :fixnum))
-                                            (set! dfa-handed-off? #t)
-                                            (let-values (((greq plen)
-                                                          (build-gen-req s req-id p-str m-toks #f ban-substr eff-sid eff-ttl
-                                                                         timeout-ms contract c4-receipt live-prod-key
-                                                                         spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                                                         cdfa dfa-owned?)))
-                                              (set! gpu-plen plen)
-                                              (enqueue-request! s greq)
-                                              (let wait-loop ()
-                                                (let ((ev (req-pop-event! greq)))
-                                                  (cond
-                                                    ((not ev) (values "" 0 #f))
-                                                    ((eq? (car ev) 'done)
-                                                     (let* ((info (cdr ev))
-                                                            (rsn (cdr (assq 'reason info)))
-                                                            (rcpt-p (assq 'receipt-obj info))
-                                                            (rcpt (and rcpt-p (cdr rcpt-p)))
-                                                            (contract-ok? (or (not rcpt) (eq? (cdr (assq 'accepted rcpt)) #t)))
-                                                            (dfa-ac-p (assq 'dfa-accepted? info))
-                                                            (dfa-ok? (or (not cdfa) (and dfa-ac-p (eq? (cdr dfa-ac-p) #t))))
-                                                            (seal-ok? (and pd-matches-live?
-                                                                           (not contaminated?)
-                                                                           contract-ok?
-                                                                           dfa-ok?
-                                                                           (or (eq? rsn 'stop) (eq? rsn 'length)))))
-                                                       (set! gpu-info info)
-                                                       (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)) seal-ok?)))
-                                                    (else (wait-loop))))))))
-                                         (cb (evidence-store-execute-or-bypass!
-                                               ev-store s.facts causal-ctx prompt-str max-toks run-governed-decode!))
-                                         (text (or (json-get cb "text") ""))
-                                         (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
-                                         (tier (or (json-get cb "selected_tier") "tier-full-cold"))
-                                         (_ (when (string=? tier "tier-bypass")
-                                              (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))))
-                                         (reason (cond ((string=? tier "tier-bypass") 'causal_bypass)
-                                                       ((string=? tier "tier-decline") 'declined)
-                                                       (gpu-info (cdr (assq 'reason gpu-info)))
-                                                       (else 'stop)))
-                                         (kont-meta (if gpu-info
-                                                      (attach-dfa-meta!
-                                                        (build-kont-response-meta gpu-info gpu-plen c4-receipt 0.0)
-                                                        gpu-info rf-spec)
-                                                      (let ((bm (hash ("batch_invariant_0ulp" #t) ("radix_ttl_hit" #f)
-                                                                      ("radix_ttl_cached_tokens" 0) ("global_spine_hit" #f)
-                                                                      ("producer_key" live-prod-key))))
-                                                        (if (string=? tier "tier-bypass")
-                                                          (attach-dfa-meta-from-bypass! bm rf-spec cdfa)
-                                                          bm))))
-                                         (tcalls (and is-chat? tool-spec
-                                                      (extract-openai-tool-calls tool-spec req-id text))))
-                                    (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
-                                    (hash-put! kont-meta "epoch_id" (json-get ep "epoch_id"))
-                                    (hash-put! kont-meta "producer_digest" (json-get ep "producer_digest"))
-                                    (hash-put! kont-meta "fact_updates_applied" (length applied-facts))
-                                    (hash-put! kont-meta "causal_bypass" cb)
-                                    (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
-                                      (hash-put! kont-meta "c4_graph_kv" c4-receipt))
-                                    (write-completion-response! resp is-chat? req-id s.model-name reason text gpu-plen n-gen kont-meta tcalls))
+                                (if (hash-table? causal-ctx)
+                                  (begin
+                                    (set! dfa-handed-off? #t)
+                                    (serve-causal-req!
+                                      s resp ev-store causal-bypass-hits ep causal-ctx
+                                      is-chat? stream? req-id prompt-str max-toks
+                                      ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
+                                      live-prod-key contaminated? applied-facts
+                                      spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
+                                      tool-spec rf-spec cdfa dfa-owned? contract-dig))
                                   (begin
                                     (set! dfa-handed-off? #t)
                                     (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?

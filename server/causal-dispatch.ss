@@ -1,0 +1,141 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Unified Sync + Streaming SSE `causal_context` Governed Dispatch
+;;; (`server/causal-dispatch.ss`):
+;;;   Extracts causal evidence execution / Tier-0 Zero-Thinking Bypass out of
+;;;   `bin/kontinuum-serve.ss` and closes the streaming gap so `stream: true` +
+;;;   `causal_context` NEVER skips taint/authorization `tier-decline` gating or
+;;;   Tier-0 Bypass (including zero-leak SSE `delta.tool_calls` & Axis-5 isolation).
+;;; Strictly ZERO `Any` / `:t` types.
+
+(import :std/sync/atomic
+        :std/net/http/server
+        :kontinuum-serve/http-json
+        :kontinuum-serve/plan-repair
+        :kontinuum-serve/serve-types
+        :kontinuum-serve/spec-pipeline
+        :kontinuum-serve/dfa-tools
+        :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
+        :tao3k/kontinuum/runtime/evidence/store)
+
+(export serve-causal-req!)
+
+(def (serve-causal-req! (st : server-state)
+                        (resp : ResponseHandler)
+                        (ev-store : evidence-store)
+                        (causal-bypass-hits : AtomicFxBox)
+                        (ep :~ hash-table?)
+                        (causal-ctx :~ hash-table?)
+                        (is-chat? : :boolean)
+                        (stream? : :boolean)
+                        (req-id : :string)
+                        (prompt-str : :string)
+                        (max-toks : :fixnum)
+                        (ban-substr :? :string)
+                        (eff-sid :? :string)
+                        (eff-ttl :? :fixnum)
+                        (timeout-ms :? :real)
+                        (contract :? plan-contract)
+                        c4-receipt
+                        (live-prod-key : :string)
+                        (contaminated? : :boolean)
+                        (applied-facts : :list)
+                        (spec-w : :fixnum)
+                        (spec-b : :fixnum)
+                        (ad-cut : :fixnum)
+                        (verify-logits? : :boolean)
+                        (eff-disable-sharing? : :boolean)
+                        tool-spec
+                        rf-spec
+                        cdfa
+                        (dfa-owned? : :boolean)
+                        (contract-dig : :string))
+  => :void
+  (using (s st :- server-state)
+    (let* ((gpu-info #f)
+           (gpu-plen 0)
+           (dfa-handed-off? #f)
+           (live-pd-obj (json-get ep "producer_digest"))
+           (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
+                (hash-put! causal-ctx "producer_digest" live-pd-obj)))
+           ;; Axis-5 server-authoritative structured contract isolation
+           (_ (hash-put! causal-ctx "contract_digest" contract-dig))
+           (pd-matches-live?
+            (producer-digest-equal?
+              (hash->producer-digest (json-get causal-ctx "producer_digest"))
+              (hash->producer-digest live-pd-obj)))
+           (run-governed-decode!
+            (lambda ((p-str : :string) (m-toks : :fixnum))
+              (set! dfa-handed-off? #t)
+              (let-values (((greq plen)
+                            (build-gen-req s req-id p-str m-toks #f ban-substr eff-sid eff-ttl
+                                           timeout-ms contract c4-receipt live-prod-key
+                                           spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
+                                           cdfa dfa-owned?)))
+                (set! gpu-plen plen)
+                (enqueue-request! s greq)
+                (let wait-loop ()
+                  (let ((ev (req-pop-event! greq)))
+                    (cond
+                     ((not ev) (values "" 0 #f))
+                     ((eq? (car ev) 'done)
+                      (let* ((info (cdr ev))
+                             (rsn (cdr (assq 'reason info)))
+                             (rcpt-p (assq 'receipt-obj info))
+                             (rcpt (and rcpt-p (cdr rcpt-p)))
+                             (contract-ok? (or (not rcpt) (eq? (cdr (assq 'accepted rcpt)) #t)))
+                             (dfa-ac-p (assq 'dfa-accepted? info))
+                             (dfa-ok? (or (not cdfa) (and dfa-ac-p (eq? (cdr dfa-ac-p) #t))))
+                             (seal-ok? (and pd-matches-live?
+                                            (not contaminated?)
+                                            contract-ok?
+                                            dfa-ok?
+                                            (or (eq? rsn 'stop) (eq? rsn 'length)))))
+                        (set! gpu-info info)
+                        (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)) seal-ok?)))
+                     (else (wait-loop))))))))
+           (cb (evidence-store-execute-or-bypass!
+                 ev-store s.facts causal-ctx prompt-str max-toks run-governed-decode!))
+           (text (or (json-get cb "text") ""))
+           (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
+           (tier (or (json-get cb "selected_tier") "tier-full-cold"))
+           (_ (when (string=? tier "tier-bypass")
+                (atomic-fxbox-fetch-add! causal-bypass-hits 1 (memory-order relaxed))))
+           (reason (cond ((string=? tier "tier-bypass") 'causal_bypass)
+                         ((string=? tier "tier-decline") 'declined)
+                         (gpu-info (cdr (assq 'reason gpu-info)))
+                         (else 'stop)))
+           (kont-meta (if gpu-info
+                        (attach-dfa-meta!
+                          (build-kont-response-meta gpu-info gpu-plen c4-receipt 0.0)
+                          gpu-info rf-spec)
+                        (let ((bm (hash ("batch_invariant_0ulp" #t) ("radix_ttl_hit" #f)
+                                        ("radix_ttl_cached_tokens" 0) ("global_spine_hit" #f)
+                                        ("producer_key" live-prod-key))))
+                          (if (string=? tier "tier-bypass")
+                            (attach-dfa-meta-from-bypass! bm rf-spec cdfa)
+                            bm))))
+           (tcalls (and is-chat? tool-spec
+                        (extract-openai-tool-calls tool-spec req-id text))))
+      (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
+      (hash-put! kont-meta "epoch_id" (json-get ep "epoch_id"))
+      (hash-put! kont-meta "producer_digest" (json-get ep "producer_digest"))
+      (hash-put! kont-meta "fact_updates_applied" (length applied-facts))
+      (hash-put! kont-meta "causal_bypass" cb)
+      (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
+        (hash-put! kont-meta "c4_graph_kv" c4-receipt))
+      (if stream?
+        (let ((writer (begin-sse-stream! resp)))
+          (with-catch
+            (lambda (_e) (void))
+            (lambda ()
+              (if (and is-chat? (list? tcalls) (pair? tcalls))
+                (write-sse-tool-call-deltas! writer req-id s.model-name tcalls kont-meta)
+                (begin
+                  (when (and (string? text) (fx> (string-length text) 0))
+                    (write-sse-chunk! writer req-id text))
+                  (write-sse-meta-chunk! writer req-id reason kont-meta)))
+              (write-sse-done! writer))))
+        (write-completion-response! resp is-chat? req-id s.model-name reason text gpu-plen n-gen kont-meta tcalls)))))

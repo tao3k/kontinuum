@@ -12,6 +12,7 @@
         :kontinuum-substrate/ffi
         :kontinuum-serve/plan-repair
         :kontinuum-serve/serve-types
+        :kontinuum-serve/kv-tiering
         :tao3k/kontinuum/kernel/tile-schedule/online-solver)
 
 (export init-online-cut-solver!
@@ -127,60 +128,65 @@
   => :boolean
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (let ((new-seq (c-kont-seq-create s.arena s.max-seq-len)))
-      (if (not new-seq)
-        (begin
-          (set! r.seq #f)
-          #f)
-        (let* ((kept (reverse r.ckpt-gen-ids))
-               (kept-len (length kept))
-               (replay-end (if (fx= r.ckpt-step 0)
-                             0
-                             (fxmax 0 (fx- (fx+ r.plen kept-len) 1)))))
-          (atomic-fxbox-fetch-add! %solver-replay-rebuilds 1 (memory-order relaxed))
-          (if (fx<= replay-end 0)
-            (begin
-              (set! r.seq new-seq)
-              (set! r.recompute-toks (fx+ r.recompute-toks (fxmax 0 (fx- r.plen 1))))
-              #t)
-            (let ((full (make-vector (fx+ r.plen kept-len) 0)))
-              (let copy-p ((i 0 :- :fixnum))
-                (when (fx< i r.plen)
-                  (vector-set! full i (vector-ref r.pvec i))
-                  (copy-p (fx+ i 1))))
-              (let copy-k ((i r.plen :- :fixnum) (xs kept :- :list))
-                (when (pair? xs)
-                  (vector-set! full i (car xs))
-                  (copy-k (fx+ i 1) (cdr xs))))
-              (let ((chunk (fxmax 1 s.prefill-chunk)))
-                (let step-lp ((pos 0 :- :fixnum))
-                  => :boolean
-                  (if (fx>= pos replay-end)
-                    (begin
-                      (set! r.seq new-seq)
-                      (set! r.recompute-toks (fx+ r.recompute-toks replay-end))
-                      #t)
-                    (let ((take (fxmin chunk (fx- replay-end pos))))
-                      (c-kont-batch-reset s.bctx-pf)
-                      (let push-lp ((j 0 :- :fixnum))
-                        (when (fx< j take)
-                          (c-kont-batch-push-unmasked
-                            s.bctx-pf new-seq (fx+ pos j) (vector-ref full (fx+ pos j)))
-                          (push-lp (fx+ j 1))))
-                      ;; Strict 0-ULP batch-invariant GEMM (`det_gemm = 1`, `compute_logits = 0`).
-                      (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf 1 0)))
-                        (if (not ticket)
-                          (begin
-                            (c-kont-seq-release-all new-seq)
-                            (set! r.seq #f)
-                            #f)
-                          (let ((ran (c-kont-engine-batch-await s.engine ticket s.bctx-pf)))
-                            (if (fx= ran take)
-                              (step-lp (fx+ pos take))
-                              (begin
-                                (c-kont-seq-release-all new-seq)
-                                (set! r.seq #f)
-                                #f))))))))))))))))
+    (let* ((kept (reverse r.ckpt-gen-ids))
+           (kept-len (length kept))
+           (tpb (fxmax 1 s.tokens-per-block))
+           (need-blks (fx+ (fxquotient (fx+ r.plen kept-len (fx- tpb 1)) tpb) 2)))
+      ;; Phase M1 unified memory hierarchy: offload cold HBM caches to Host DRAM
+      ;; at this GPU-quiescent rollback boundary before allocating replay slabs.
+      (offload-cold-kv-for-headroom! s need-blks)
+      (let ((new-seq (c-kont-seq-create s.arena s.max-seq-len)))
+        (if (not new-seq)
+          (begin
+            (set! r.seq #f)
+            #f)
+          (let ((replay-end (if (fx= r.ckpt-step 0)
+                              0
+                              (fxmax 0 (fx- (fx+ r.plen kept-len) 1)))))
+            (atomic-fxbox-fetch-add! %solver-replay-rebuilds 1 (memory-order relaxed))
+            (if (fx<= replay-end 0)
+              (begin
+                (set! r.seq new-seq)
+                (set! r.recompute-toks (fx+ r.recompute-toks (fxmax 0 (fx- r.plen 1))))
+                #t)
+              (let ((full (make-vector (fx+ r.plen kept-len) 0)))
+                (let copy-p ((i 0 :- :fixnum))
+                  (when (fx< i r.plen)
+                    (vector-set! full i (vector-ref r.pvec i))
+                    (copy-p (fx+ i 1))))
+                (let copy-k ((i r.plen :- :fixnum) (xs kept :- :list))
+                  (when (pair? xs)
+                    (vector-set! full i (car xs))
+                    (copy-k (fx+ i 1) (cdr xs))))
+                (let ((chunk (fxmax 1 s.prefill-chunk)))
+                  (let step-lp ((pos 0 :- :fixnum))
+                    => :boolean
+                    (if (fx>= pos replay-end)
+                      (begin
+                        (set! r.seq new-seq)
+                        (set! r.recompute-toks (fx+ r.recompute-toks replay-end))
+                        #t)
+                      (let ((take (fxmin chunk (fx- replay-end pos))))
+                        (c-kont-batch-reset s.bctx-pf)
+                        (let push-lp ((j 0 :- :fixnum))
+                          (when (fx< j take)
+                            (c-kont-batch-push-unmasked
+                              s.bctx-pf new-seq (fx+ pos j) (vector-ref full (fx+ pos j)))
+                            (push-lp (fx+ j 1))))
+                        ;; Strict 0-ULP batch-invariant GEMM (`det_gemm = 1`, `compute_logits = 0`).
+                        (let ((ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf 1 0)))
+                          (if (not ticket)
+                            (begin
+                              (c-kont-seq-release-all new-seq)
+                              (set! r.seq #f)
+                              #f)
+                            (let ((ran (c-kont-engine-batch-await s.engine ticket s.bctx-pf)))
+                              (if (fx= ran take)
+                                (step-lp (fx+ pos take))
+                                (begin
+                                  (c-kont-seq-release-all new-seq)
+                                  (set! r.seq #f)
+                                  #f)))))))))))))))))
 
 (def (online-solver-health-plan)
   (mutex-lock! %cut-mode-mu)
