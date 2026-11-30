@@ -881,7 +881,46 @@
                             (displayln "[SCHEME UNSAT+JOINT DFA-ROLLBACK] unsat_fail_closed=#t empty_isects="
                                        (%hpath m-dm "dfa" "dfa_empty_intersections")
                                        " joint_repairs=" (%hget pv-jd "repairs_executed")
-                                       " joint_accepted=#t"))))))
+                                       " joint_accepted=#t"))))
+                      ;; 24i. Transactional Streaming SSE `plan_contract` + `strict_json_lines` Byte-DFA
+                      ;;      Budget Repair (`max_budget: 150`, `"price":1800` -> repaired `<= 150`,
+                      ;;      ZERO leaked `"1800"` over SSE wire, `sse_discarded_tokens > 0`, `accepted=#t`)!
+                      (let-values (((st-sb frames-sb done-sb?)
+                                    (%http-sse port "/v1/completions"
+                                      (hash ("prompt" "Copy this exact JSON line verbatim:\n{\"item\":\"gpu\",\"price\":1800}\nOutput:\n")
+                                            ("max_tokens" 20)
+                                            ("stream" #t)
+                                            ("disable_sharing" #t)
+                                            ("plan_contract"
+                                             (hash ("strict_json_lines" #t)
+                                                   ("max_budget" 150)
+                                                   ("max_repairs" 2)))))))
+                        (let ((wire-txt "")
+                              (last-fr (car (reverse frames-sb))))
+                          (check st-sb => 200)
+                          (check done-sb? => #t)
+                          (for-each
+                            (lambda (fr)
+                              (let ((c (%hpath (car (%hget fr "choices")) "delta" "content")))
+                                (when (string? c)
+                                  (set! wire-txt (string-append wire-txt c)))))
+                            frames-sb)
+                          (let ((pv-sb (%hpath last-fr "kontinuum" "plan_verification")))
+                            (check (hash-table? pv-sb) => #t)
+                            (check (%hget pv-sb "sse_transactional") => #t)
+                            (check (> (%hget pv-sb "sse_discarded_tokens") 0) => #t)
+                            (check (>= (%hget pv-sb "repairs_executed") 1) => #t)
+                            (check (%hget pv-sb "accepted") => #t)
+                            (check (not (%string-contains? wire-txt "1800")) => #t)
+                            (let* ((nl (%string-index wire-txt #\newline 0))
+                                   (ln0 (if nl (substring wire-txt 0 nl) wire-txt))
+                                   (obj (string->json ln0 %json-opts))
+                                   (pr (%hget obj "price")))
+                              (check (and (number? pr) (> pr 0) (<= pr 150)) => #t)
+                              (displayln "[SCHEME TRANSACTIONAL SSE BUDGET REPAIR] repairs="
+                                         (%hget pv-sb "repairs_executed")
+                                         " discarded_toks=" (%hget pv-sb "sse_discarded_tokens")
+                                         " repaired_price=" pr " zero_sse_leak=#t")))))))
 
                   ;; 25. Phase M separated memory accounting, kv_tiering & closed-loop ITL EWMA telemetry!
                   (let-values (((stm mm) (%http-json port "GET" "/metrics")))

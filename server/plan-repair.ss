@@ -536,10 +536,13 @@
                   (lp (fx+ d 1))))
               ;; Right after `"price":` (`clen == 0`), enforce a positive legal leading-digit allowlist
               ;; so JSON numeric values remain strictly RFC-8259 valid and <= max_budget.
+              ;; Note: for multi-digit budgets (`max_int >= 10`, e.g. 150), all digits `1..9` are valid
+              ;; leading digits (e.g. `95 <= 150`); subsequent digits are capped by the loop above.
               (when (and (fx= clen 0) (string-suffix? tail ":"))
-                (let ((max-d0 (fx- (char->integer (string-ref max-str 0)) 48)))
+                (let* ((max-d0 (fx- (char->integer (string-ref max-str 0)) 48))
+                       (hi-d0 (if (fx< max-int 10) max-d0 9)))
                   (let lp2 ((d 1 :- :fixnum))
-                    (when (fx<= d max-d0)
+                    (when (fx<= d hi-d0)
                       (unless (memv d banned)
                         (set! allow-digits (add-unique-digit d allow-digits)))
                       (lp2 (fx+ d 1))))))))))
@@ -562,7 +565,10 @@
           (for-each
             (lambda ((id :- :fixnum)) (c-kont-bitset-allow step-bs id))
             (vector-ref digit-table (fx+ 11 d))))
-        (cdr mask-spec)))
+        (cdr mask-spec))
+      ;; Honor static `base-bs` bans (`ban_substr` / forbidden tokens) in positive allowlist mode too.
+      (when base-bs
+        (c-kont-bitset-intersect step-bs step-bs base-bs)))
     (let ((banned-digits (if (and (pair? mask-spec) (eq? (car mask-spec) 'ban))
                            (cdr mask-spec)
                            mask-spec)))
