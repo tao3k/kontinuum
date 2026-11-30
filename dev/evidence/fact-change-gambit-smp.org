@@ -133,7 +133,7 @@ all four pairs on the final harness, with B returning “The”. [[file:../../be
    fork. Keep multi-shot capability for true sibling forks, and the checked
    fallback for a stolen Fiber, dynamic-wind, marks and nested handlers.
    Measure allocations, actual rewind hits and p99 resume latency before
-   specializing GSC. [[file:../../.cache/fact-change-smp-20261128/source/bin/kontinuum-serve.ss][Tested checkpoint handler]] · [[file:../../../worktrees/gerbil-smp/src/std/control/effect.ss][Gerbil one-shot and multi-shot dispatch]] · [[file:../../../worktrees/gerbil-smp/src/gambit/gsc/_t-c-2.scm][Gambit C-target lowering]] · [[file:../../../worktrees/gerbil-smp/src/gambit/lib/_kernel.scm][Native rewind primitive]]
+   specializing GSC. [[file:../../.cache/fact-change-smp-20261128/source/bin/kontinuum-serve.ss][Tested checkpoint handler]] · =Gerbil one-shot and multi-shot dispatch= · =Gambit C-target lowering= · =Native rewind primitive=
 2. *Use suspension-point liveness for expensive retained frames.* The C
    target already computes frame and GC maps. At recognized suspension
    sites record frame words, actual stack/heap bytes and pinned foreign
@@ -141,7 +141,7 @@ all four pairs on the final harness, with B returning “The”. [[file:../../be
    the layout while retaining the runtime's dynamic-environment and GC roots.
    Keep native KV and in-flight device lifetimes explicit through completion.
    Compare live bytes and GC pauses at 1, 32 and 256 suspended siblings.
-   [[file:../../../worktrees/gerbil-smp/src/gambit/gsc/_t-c-2.scm][Return-label GC maps and capture]]
+   =Return-label GC maps and capture=
 3. *Restrict reuse across effects to checked, versioned reads.* Begin at the
    Gerbil expansion of a known pure fact accessor. A published snapshot token
    can justify reusing a read while its dependencies agree. Treat actor
@@ -150,7 +150,7 @@ all four pairs on the final harness, with B returning “The”. [[file:../../be
    the read. Evaluate a GSC effect summary only if instrumentation shows
    repeated lookups survive macro specialization. Use a late reply, a
    version change under suspension and equal-price writes as controls.
-   [[file:../../../worktrees/gerbil-smp/src/gambit/gsc/_ptree2.scm][Existing side-effect analysis]] · [[file:../../../worktrees/gerbil-smp/src/std/sync/fiber/state.ss][Fiber wake and ownership]]
+   =Existing side-effect analysis= · =Fiber wake and ownership=
 
 * Published Qwen comparison
 
@@ -240,7 +240,7 @@ all decode steps keep the same dispatch. All four runs returned identical
 comparison across 13 workloads found FP32 logit differences on every real MPS
 dispatch workload. [[file:qwen05-mps-prefill.org][MPS qualification and formal HTTP result]]. SGLang's
 published total has no corresponding phase trace.
-[[file:../../bin/kontinuum-serve.ss::534][Prefill dispatch]] · [[file:../../csrc/metal/kontinuum_metal_exec.m::334][FP16 routing]] · [[file:../../benchmarks/fact-change/build_request_observer.py][Timing build]]
+[[file:../../bin/kontinuum-serve.ss::534][Prefill dispatch]] · [[file:../../csrc/backends/metal/metal_exec.m::334][FP16 routing]] · [[file:../../benchmarks/fact-change/build_request_observer.py][Timing build]]
 
 ** One changed quote on the same 0.5B FP16 model
 

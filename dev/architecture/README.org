@@ -1,0 +1,74 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Living Architecture Specification Index (dev/architecture)
+#+OPTIONS: toc:2
+
+This index organizes every Architecture Decision Record (ADR), subsystem design
+specification, live-evolution design note, and point-in-time architecture audit
+under =dev/architecture/= into one navigable map (ADR-0013 Stage 4B). For
+high-level RFCs and empirical evaluation reports, see [[file:../../docs/README.org][docs/README.org]],
+[[file:../../benchmarks/README.org][benchmarks/README.org]], and [[file:../proofs/README.org][dev/proofs/README.org]].
+
+* 1. Core Substrate, Compute Backends & Language Foundation
+
+| Document | Scope & Status |
+|----------+----------------|
+| [[file:six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]] | Canonical 6-layer vertical split across Profiles, Models, Runtime, Compiler, Kernel, and Server. |
+| [[file:adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate]] | Accepted; establishes direct Gambit-C -> C11 substrate with zero Rust/Tokio or Python control plane. |
+| [[file:adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]] | Accepted; declarative Scheme tile pipeline IR (`kernel/tile-ir/`, `kernel/tile-schedule/`). |
+| [[file:adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR 0005 — Dual-Layer Gerbil v0.19 Typed MOP + POO]] | Accepted; strict zero-`Any` typed records/contracts + Gerbil-POO C4 prototype dispatch. |
+| [[file:adr-0006-pluggable-full-engine-architecture.org][ADR 0006 — Pluggable Full-Engine Architecture]] | Accepted & implemented; orthogonal Format (Safetensors/GGUF), 11-Dtype, POO ModelSpec (Qwen2/Qwen3/Llama), and 6-tuple 0-ULP Backend Vtable. |
+| [[file:hardware-backends.org][Hardware Backends Architecture]] & [[file:../../docs/adr-0009-multi-os-hardware-backends.org][ADR 0009]] | Accepted & implemented; OS-neutral 6-backend taxonomy (`cpu`, `metal`, `cuda`, `rocm`, `vulkan`, `ascend`) + POSIX CI verification matrix. |
+
+* 2. KV Memory, C4 Graph-KV & Two-Tier HBM<->DRAM Tiering
+
+| Document | Scope & Status |
+|----------+----------------|
+| [[file:adr-0007-c4-graph-native-kv-engine.org][ADR 0007 — Agent-Core C4-Linearized Graph-Native KV Engine]] | Accepted & implemented; C4 prefix-tree linearization, Global Spine COW sharing, Lossless Epoch Rebase, and Ascent Tier-2 PIC gate. |
+| [[file:adr-0007-graph-kv-and-graphar.org][ADR 0007 Addendum — Native Plan Handoff & GraphAr Deferral]] | Accepted; retains native in-engine Graph-KV custody without external GraphAr coupling. |
+| [[file:adr-0010-tiered-kv-and-closed-loop-scheduling.org][ADR 0010 — Two-Tier HBM<->DRAM Tiering & Closed-Loop ITL]] | Accepted & implemented (Phases M--N); HBM<->DRAM offload/restore, EWMA mixed-wave ITL control, min-envelope $T_1$ healing, disjoint-slab async prefetch. |
+| [[file:adr-0011-cost-gated-prefetch-and-long-context.org][ADR 0011 — Cost-Gated Async Prefetch & 12K Long-Context Pool]] | Accepted & implemented (Phases O--P); quiescent copy-rate gate, 12K+ tight-HBM serving, zero-page-fault reusable Host-DRAM slab pool. |
+| [[file:adr-0012-cow-dedup-two-tier-kv.org][ADR 0012 — COW-Preserving Deduplicated Two-Tier KV]] | Accepted & implemented (Phase Q); COW-dedup HBM<->DRAM offload, reconvergent restore, and group-coherent cold-spine LRU spill. |
+
+* 3. Delimited Continuations, Scheduling & Execution Service
+
+| Document | Scope & Status |
+|----------+----------------|
+| [[file:clause-continuation.org][Clause Continuation Design]] | SRFI-226 checkpoint capture, clause-level semantic validation, and zero-leak SSE rollback semantics. |
+| [[file:lineage-attention.org][Lineage Attention Compilation]] | Shared-prefix continuation lineage clustering (`lineage_cow4`/`lineage_cow8` FlashGQA) and frozen read footprints. |
+| [[file:scheme-program-execution.org][Scheme Program Execution in Gerbil]] | Inference-program scheduling unit, cooperative nursery cancellation, and Gambit-SMP fiber/actor boundary. |
+| [[file:structured-batch-service.org][Structured Batch Service]] | True-SMP continuous-batching service invariants, Byte-DFA grammar masks, and backpressure boundaries. |
+| [[file:adr-0004-distributed-ensemble-concurrency-roadmap.org][ADR 0004 — Multi-Node Distributed Ensemble Roadmap]] | Roadmap; disaggregated prefill/decode and cross-node KV routing atop Gerbil v0.19 Ensemble hosts. |
+
+* 4. Formal Guarantees, Verification & Inward Convergence Program
+
+| Document | Scope & Status |
+|----------+----------------|
+| [[file:adr-0008-mathematical-model-and-formal-guarantees.org][ADR 0008 — Mathematical Model & Formal Guarantees]] | Accepted & mechanized; analytical bounds and formal specification index linking all 23 Quint specs & 77 Lean 4 theorems. |
+| [[file:adr-0013-inward-convergence-and-anti-fragmentation.org][ADR 0013 — Inward Convergence & Anti-Fragmentation Program]] | Accepted & completed (Stages 1--4); structural de-fragmentation, unified speculative co-execution, sliced pipelined 13K+ tiering, multi-arch parity (Qwen3/Llama-3/CUDA CI), and doc convergence. |
+| [[file:engine-verification.org][Kontinuum Engine Verification]] | Acceptance gates, 0-ULP conformance criteria, and cross-backend verification methodology. |
+
+* 5. Live Evolution & Marlin-Class Specialization ([[file:live-evolution/overview.org][live-evolution/]])
+
+| Document | Scope & Status |
+|----------+----------------|
+| [[file:live-evolution/overview.org][Live Evolution — Core Principles & Marlin Boundary]] | Namespace isolation, fail-closed qualification latch, and causal evidence store boundary. |
+| [[file:live-evolution/components.org][Live Evolution — Component Amplification]] | Scheme runtime amplification across evidence store, evolution worker, and hot-swappable PSOs. |
+| [[file:live-evolution/marlin-kernel-moat.org][Live Evolution — Marlin Kernel Moat Co-Design]] | Co-designed specialized kernel qualification and deterministic 0-ULP admission rules. |
+| [[file:live-evolution/self-evolution-eval.org][Live Evolution — Context-Graph Ground-Truth Eval]] | Anti-hallucination calibration and ground-truth evaluation loop for self-evolution. |
+| [[file:live-evolution/verification.org][Live Evolution — Formal Verification Matrix]] | Cross-reference of isolated Metal eval worker, evidence store, and live E2E gates. |
+
+* 6. Historical Design Audits & Point-in-Time Comparisons
+
+These documents are retained as historical engineering records and comparative
+studies; active runtime architecture and measured numbers are governed by the
+ADRs in Sections 1--4 and [[file:../../benchmarks/README.org][benchmarks/README.org]].
+
+- [[file:kontinuum-architecture.org][Kontinuum Forward-Looking Architecture Review (Post-vLLM Design)]]
+- [[file:kontinuum-architecture-audit.org][Kontinuum Frontier Literature & Architecture Audit (2023--2026)]]
+- [[file:competitive-leverage-audit.org][Competitive Leverage Audit — Verified Agent Task Cost]]
+- [[file:code-edit-kv-backends.org][Code-Edit KV Backends Study (vLLM / SGLang Source Comparison)]]
+- [[file:code-edit-two-rounds.org][Code-Edit Two-Round Prefix Retention Analysis]]
+- [[file:code-edit-verification.org][Code-Edit Verification on Ten SonicBoom Edits]]

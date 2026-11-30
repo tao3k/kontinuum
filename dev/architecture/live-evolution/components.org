@@ -14,7 +14,7 @@ Live Evolution:
 - *Current foundation*: [[file:../adr-0007-graph-kv-and-graphar.org][ADR-0007]] models live device holds as
   =submission leases root → root covers page=, with commuting and idempotent
   per-ticket retirement and off-heap C11 atomic-refcounted COW slabs
-  ([[file:../../csrc/kontinuum_arena.c][kontinuum_arena.c]]).
+  ([[file:../../../csrc/core/arena.c][arena.c]]).
 - *Amplification for Live Evolution*:
   1. Attach immutable =ProducerDigest= =(weightsId, prefixLayer, numericMode, kvLayout)=
      to every =RootVersion= so safe prefix reuse is derived, never guessed.
@@ -42,8 +42,8 @@ Live Evolution:
 
 ** 3. ASCENT (=gerbil-ascent= Incremental Dependency Invalidation)
 - *Current foundation*: Semi-naive incremental Datalog sessions for kernel
-  admissibility ([[file:../../compiler/extension-registry/objects.ss][extension-registry/objects.ss]]), KV/ETA scheduling, and
-  selective fact invalidation ([[file:../../server/http-gateway/plan-semantics.ss][plan-semantics.ss]]).
+  admissibility ([[file:../../../compiler/extension-registry/objects.ss][extension-registry/objects.ss]]), KV/ETA scheduling, and
+  selective fact invalidation (=plan-semantics.ss=).
 - *Amplification for Live Evolution*:
   1. *Minimal Dirty Cut*: Given a =CandidateEnvelope= from =marlin-agent-core=,
      derive the exact successor-closed set of affected Graph IR nodes,
@@ -56,7 +56,7 @@ Live Evolution:
 
 ** 4. ASCENT Dusa (=Ascent.FiniteChoice= Ground Finite-Choice Logic Programming)
 - *Current foundation*: Ground finite-choice semantics (=Ascent.FiniteChoice=)
-  already integrated in [[file:../../dev/proofs/lean/GraphKvDonorChoice.lean][GraphKvDonorChoice.lean]] for donor selection.
+  already integrated in =GraphKvDonorChoice.lean= for donor selection.
 - *Amplification for Live Evolution*:
   Where standard Datalog derives deterministic facts (what *is* dirty or
   admissible), *Dusa finite-choice* governs non-deterministic / policy-driven
@@ -74,7 +74,7 @@ Live Evolution:
 - *Current foundation*: True-SMP Gambit runtime with SRFI-230 atomic pair CAS
   & memory orders, SRFI-226 lock-free one-shot/multi-shot delimited
   continuations, Dekker seqCst cross-scheduler wake, and unified Gerbil
-  =:std/actor= / =:std/sync/nursery= ([[file:../../runtime/concurrency/interface.ss][runtime/concurrency]]).
+  =:std/actor= / =:std/sync/nursery= ([[file:../../../runtime/concurrency/interface.ss][runtime/concurrency]]).
 - *End-to-End Handoff Spine*:
   1. *SRFI-230 Atomic Pair Publication*: Store the live =(epochId, revisionDigest)=
      head in an SRFI-230 atomic pair cell. Hot-path readers execute acquire /

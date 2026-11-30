@@ -7,8 +7,9 @@
 
 * Status
 
-Accepted (Master Program); *Stage 1* (=88a2948=), *Stage 2* (=47ffb8a=), and
-*Stage 3* implemented and verified on PR #2 (=feat/inward-convergence-v2=).
+Completed (Master Program); *Stage 1* (=88a2948=), *Stage 2* (=47ffb8a=),
+*Stage 3* (=6e93ff6=), and *Stage 4* implemented and verified on PR #2
+(=feat/inward-convergence-v2=).
 
 * Context: Eliminating Fragmentation After Rapid Capability Expansion
 
@@ -53,10 +54,10 @@ coherent stages rather than piecemeal micro-patches:
 
 | Stage | Theme | Concrete Deliverables & Exit Gate |
 |-------+-------+-----------------------------------|
-| *Stage 1* (Active) | *Structural De-Fragmentation & Seam Closure* | (1A) Extract C11 verification/bench oracles out of =csrc/core/= into =csrc/verify/= (=arena_dram.c= 953->596L, =spec_batch.c= 963->257L); (1B) Split =csrc/ffi.ss= (983L) into domain-pure =ffi-platform.ss= (109L) + =ffi-arena.ss= (397L) + =ffi-engine.ss= (631L) behind a thin 19L =csrc/ffi.ss= facade (zero caller breakage); (1C) Slim =bin/kontinuum-serve.ss= (954->288L) by extracting =server/rollback-engine.ss= (326L) & =server/scheduler-core.ss= (394L); (1D) Close the =causal-dispatch.ss= <-> =sampler-config.ss= seam (calibrated =logprobs= + stochastic bypass isolation + live E2E test). |
-| *Stage 2* | *Unified Co-Execution: Speculation + Stop/DFA/Sampling* | (2A) Unify speculative decoding with OpenAI =stop= sequences (exact stop truncation + zero-leak SSE + KV rewind) and greedy =logprobs=; (2B) Formalize (Quint Spec #22 + Lean Thms 72--74) and implement Byte-DFA + speculative draft stepping with exact rollback on reject; (2C) Deterministic SplitMix64-seeded stochastic speculative rejection sampling preserving =B=1 == B=N= 0-ULP invariance. |
-| *Stage 3* | *3B+ Pipelined 13K+ Restore & Canonical Benchmark Suite* | (3A) Chunked/pipelined 13K+ DRAM->HBM restore interleaving small slice copies between decode waves to keep 3B 13K multi-repo SSE victim =p95= strictly under SLA budget; (3B) Consolidate =benchmarks/= into one scenario-driven pure-Scheme canonical suite (=benchmarks/kontinuum-suite.ss=) and unify shared HTTP test helpers. |
-| *Stage 4* | *Multi-Architecture & Living Documentation Convergence* | (4A) Live Qwen3 (QK-RMSNorm) & Llama-3 family E2E serving parity across Metal + Portable CPU SIMD + CUDA VMM CI harness; (4B) Consolidate scattered =dev/architecture/= topic notes into a coherent living specification index. |
+| *Stage 1* (Done) | *Structural De-Fragmentation & Seam Closure* | (1A) Extract C11 verification/bench oracles out of =csrc/core/= into =csrc/verify/= (=arena_dram.c= 953->596L, =spec_batch.c= 963->257L); (1B) Split =csrc/ffi.ss= (983L) into domain-pure =ffi-platform.ss= (109L) + =ffi-arena.ss= (397L) + =ffi-engine.ss= (631L) behind a thin 19L =csrc/ffi.ss= facade (zero caller breakage); (1C) Slim =bin/kontinuum-serve.ss= (954->288L) by extracting =server/rollback-engine.ss= (326L) & =server/scheduler-core.ss= (394L); (1D) Close the =causal-dispatch.ss= <-> =sampler-config.ss= seam (calibrated =logprobs= + stochastic bypass isolation + live E2E test). |
+| *Stage 2* (Done) | *Unified Co-Execution: Speculation + Stop/DFA/Sampling* | (2A) Unify speculative decoding with OpenAI =stop= sequences (exact stop truncation + zero-leak SSE + KV rewind) and greedy =logprobs=; (2B) Formalize (Quint Spec #22 + Lean Thms 72--74) and implement Byte-DFA + speculative draft stepping with exact rollback on reject; (2C) Deterministic SplitMix64-seeded stochastic speculative rejection sampling preserving =B=1 == B=N= 0-ULP invariance. |
+| *Stage 3* (Done) | *3B+ Pipelined 13K+ Restore & Canonical Benchmark Suite* | (3A) Chunked/pipelined 13K+ DRAM->HBM restore interleaving small slice copies between decode waves to keep 3B 13K multi-repo SSE victim =p95= strictly under SLA budget; (3B) Consolidate =benchmarks/= into one scenario-driven pure-Scheme canonical suite (=benchmarks/kontinuum-suite.ss=) and unify shared HTTP test helpers. |
+| *Stage 4* (Done) | *Multi-Architecture & Living Documentation Convergence* | (4A) Live Qwen3 (QK-RMSNorm) & Llama-3 family E2E serving parity across Metal + Portable CPU SIMD + CUDA VMM CI harness; (4B) Consolidate scattered =dev/architecture/= topic notes into a coherent living specification index. |
 
 * Stage 1 Engineering Decisions & Invariants
 
@@ -147,3 +148,63 @@ coherent stages rather than piecemeal micro-patches:
   - Authored single scenario-driven canonical pure-Scheme benchmark entrypoint
     =benchmarks/kontinuum-suite.ss= (367L) + =just bench-suite= covering =single-req=,
     =spec-coexec=, =cpu-vs-metal=, =tiering-13k=, and =all=.
+
+* Stage 4 Verified Deliverables & Multi-Architecture Parity
+
+- *Stage 4A — Multi-Architecture Runtime Parity (Qwen3 QK-RMSNorm & Llama-3 across CPU SIMD, Metal & CUDA VMM CI)*:
+  - *Six Multi-Architecture Loader/Tokenizer/Backend Bugs Closed*:
+    1. =csrc/formats/safetensors.c=: added Qwen3 =self_attn.q_norm.weight= /
+       =k_norm.weight= loading to =kont_load_hf_dir_f16=, optional bias + QK-norm
+       serialization to =kont_model_save_safetensors=, and F32 safetensors loading.
+    2. =csrc/formats/quant_pack.c=: added Qwen3 =q_norm= / =k_norm= loading to
+       =kont_load_hf_dir_q4= and upgraded =kont_q4_cache_hdr_t= to v2 with
+       =has_qk_norm= + per-layer QK-norm weights while retaining backward-compatible
+       v1 cache reading for existing Qwen2.5 =kontinuum_q4_0.bin= files.
+    3. =csrc/formats/gguf.c=: added =kont_model_save_gguf_ex= emitting embedded
+       =tokenizer.ggml.{tokens,token_type,eos_token_id}= metadata for self-contained
+       GGUF v3 serving.
+    4. =csrc/tokenizers/hf_bpe_loader.c= & =csrc/tokenizers/gguf_vocab.c=:
+       replaced hardcoded Qwen =151645= EOS with family-aware chat turn-end EOS
+       (=<|im_end|>= / =<|eot_id|>= -> =<|end_of_text|>= / =<|endoftext|>= / =</s>=),
+       and populated =t->specials[]= from GGUF =LLAMA_TOKEN_TYPE_CONTROL= (type 3)
+       so chat-template encoding and Byte-DFA special-token masking work identically
+       across Safetensors and standalone GGUF containers.
+    5. =csrc/backends/cpu/cpu_backend.c= & =csrc/core/kont_internal.h=: aligned
+       F32 scalar reference =kont_model_decode_step= with =has_qkv_bias= +
+       =has_qk_norm=; guarded =_Atomic= via =KONT_ATOMIC(T)= for strict C++17/NVCC
+       compilation.
+    6. =server/serve-types.ss=: extended =detect-model-name= to accurately label
+       =Llama-3.1/3.2/3= and =Qwen3= model checkpoints without altering Qwen2.5 IDs.
+  - *CUDA Driver VMM & Multi-Arch Portable CI Harness (=csrc/backends/cuda/cuda_backend.cu=, =csrc/verify/cuda_vmm_ci_stub.h=, =csrc/tools/verify_cuda_vmm_ci.cc=)*:
+    - Implemented true CUDA Driver VMM dynamic slab arena
+      (=cuMemAddressReserve= / =cuMemCreate= / =cuMemMap= / =cuMemSetAccess= with
+      atomic OOM rollback), Qwen3 per-head =kont_cu_head_rmsnorm_0ulp=, unified
+      multi-arch =kont_cu_rope_kv_scatter= (=rope_neox= + =has_bias=), and full
+      18-field =g_cuda_backend_ops= with 4 registered 0-ULP kernels.
+    - Compiled directly under C++17 =-Wall -Wextra -Werror= in =just verify-portable-c11=
+      and =.github/workflows/ci-portable-posix.yml= verifying zero-leak VMM grow/OOM
+      rollback and Qwen3/Llama-3 kernel dispatch without requiring physical NVIDIA silicon.
+  - *Portable C11 0-ULP Multi-Arch Oracle & Live 8-Launch HTTP/SSE E2E Parity (=csrc/verify/verify_multiarch.c=, =t/integration/http/sealed-multiarch-e2e-test.ss=, =just test-e2e-multiarch=)*:
+    - Verified =B=1 == B=4= 0-ULP invariance, active QK-RMSNorm logit sensitivity,
+      v2 Q4 cache reload, and CPU==Metal parity across Qwen3 (Safetensors F16/Q4_0/BF16
+      + GGUF Q8_0) and Llama-3 (Safetensors F16/Q4_0 NeoX RoPE + GGUF Q8_0 interleaved
+      RoPE) on ARM64 NEON, portable C11 scalar, and Apple Metal.
+    - Live =kontinuum-serve= HTTP/SSE E2E passed 8/8 launches (Qwen3 ST =q4_0=,
+      Qwen3 GGUF =q8_0=, Llama-3 ST =f16=, Llama-3 GGUF =q8_0= x CPU + Metal) across
+      =/health=, =/v1/models=, greedy + calibrated =logprobs=, SSE + =include_usage=,
+      same-backend SplitMix64 seeded replay, Byte-DFA strict JSON + =json_schema=,
+      =/metrics= Two-Tier KV, and clean SIGTERM exit 0 (=live_cow_slabs=0=):
+      - =qwen3-safetensors-q4_0=: greedy exact, Byte-DFA exact (={"city":"Paris","ok":true}=),
+        Metal vs CPU =lp_delta=5.42e-5=.
+      - =qwen3-gguf-q8_0=: greedy exact, Byte-DFA exact, Metal vs CPU =lp_delta=4.04e-6=.
+      - =llama3-safetensors-f16=: greedy exact, Byte-DFA exact, Metal vs CPU =lp_delta=1.35e-6=.
+      - =llama3-gguf-q8_0=: greedy exact, Byte-DFA exact, Metal vs CPU =lp_delta=2.09e-6=.
+- *Stage 4B — Living Documentation Convergence*:
+  - Created cohesive architecture index [[file:README.org][dev/architecture/README.org]]
+    indexing 30/30 files under =dev/architecture/= across 6 thematic sections.
+  - Synchronized [[file:../../README.org][README.org]], [[file:../../docs/README.org][docs/README.org]],
+    [[file:../proofs/README.org][dev/proofs/README.org]] (23 Quint specs / 140 mutants /
+    77 Lean 4 theorems across 15 suites), and [[file:../../benchmarks/README.org][benchmarks/README.org]].
+  - Repaired all stale internal relative =file:= links across 22 =.org= files and
+    added the missing REUSE 3.3 header on =docs/adr-0009-multi-os-hardware-backends.org=,
+    achieving =0= broken links, =0= missing SPDX headers, and =0= =.md= files repository-wide.

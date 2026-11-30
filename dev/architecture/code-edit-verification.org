@@ -87,7 +87,7 @@ operation is adopting a verified physical page map with a token-granular
 visible end. The page contract preserves COW isolation. Its proposed
 reservation copies just the valid rows of a protected partial page.
 The next cursor excludes all wholly rejected pages.
-[[file:../../runtime/recurrent-state/objects.ss::(def (state-fork st)][Gerbil fork and append]] · [[file:../../csrc/kontinuum_arena.c::int32_t kont_seq_ensure_writable_block][Native COW]] · [[file:../../csrc/metal/kontinuum_metal_exec.m::Pass 1b][Metal pins]] · [[file:../../runtime/recurrent-state/interface.ss][Published module]]
+[[file:../../runtime/recurrent-state/objects.ss::(def (state-fork st)][Gerbil fork and append]] · [[file:../../csrc/core/arena.c::int32_t kont_seq_ensure_writable_block][Native COW]] · [[file:../../csrc/backends/metal/metal_exec.m::Pass 1b][Metal pins]] · [[file:../../runtime/recurrent-state/interface.ss][Published module]]
 
 DeepInfer's V4 metadata checks that retained sliding-window history covers
 the window plus the allowed rollback. Its block pool returns a slab after

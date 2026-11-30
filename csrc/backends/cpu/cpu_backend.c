@@ -303,6 +303,20 @@ int32_t kont_model_decode_step(const kont_model_t *m, kont_decode_ctx_t *ctx,
         kont_matvec_f32(ctx->q, lw->wq, ctx->xb, m->hidden_dim, m->hidden_dim);
         kont_matvec_f32(ctx->k, lw->wk, ctx->xb, m->kv_dim, m->hidden_dim);
         kont_matvec_f32(ctx->v, lw->wv, ctx->xb, m->kv_dim, m->hidden_dim);
+        if (m->has_qkv_bias && lw->bq && lw->bk && lw->bv) {
+            for (uint32_t i = 0; i < m->hidden_dim; ++i) ctx->q[i] += lw->bq[i];
+            for (uint32_t i = 0; i < m->kv_dim; ++i) { ctx->k[i] += lw->bk[i]; ctx->v[i] += lw->bv[i]; }
+        }
+        if (m->has_qk_norm && lw->q_norm && lw->k_norm) {
+            for (uint32_t h = 0; h < m->n_heads; ++h) {
+                deterministic_rmsnorm_row_f32(ctx->q + (size_t)h * m->head_dim, lw->q_norm,
+                                              ctx->q + (size_t)h * m->head_dim, m->head_dim, m->rms_eps);
+            }
+            for (uint32_t h = 0; h < m->n_kv_heads; ++h) {
+                deterministic_rmsnorm_row_f32(ctx->k + (size_t)h * m->head_dim, lw->k_norm,
+                                              ctx->k + (size_t)h * m->head_dim, m->head_dim, m->rms_eps);
+            }
+        }
         apply_rope_f32(ctx->q, m->n_heads, m->head_dim, pos, m->rope_theta, m->rope_neox);
         apply_rope_f32(ctx->k, m->n_kv_heads, m->head_dim, pos, m->rope_theta, m->rope_neox);
 

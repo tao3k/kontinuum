@@ -268,7 +268,7 @@ in [[file:mvp1-real-qwen25-metal-report.org][mvp1-real-qwen25-metal-report.org]]
 gate is live NVIDIA H100/B200 hardware runs:
 
 1. *Live NVIDIA H100/B200 Cluster Benchmarks (Gate G1)*: Build
-   [[file:../../csrc/kontinuum_cuda.cu][csrc/kontinuum_cuda.cu]] via =just build-cuda sm_90= on a Linux + NVCC
+   [[file:../../csrc/backends/cuda/cuda_backend.cu][csrc/backends/cuda/cuda_backend.cu]] via =just build-cuda sm_90= on a Linux + NVCC
    H100/B200 host and run live head-to-head benchmarks against production vLLM
    V1 and SGLang on 7B--70B models (=Qwen2.5-7B= / =DeepSeek-R1-Distill=).
 2. *Simdgroup-Matrix =Q4_0= MMA & Multi-GPU NIXL (Gates G2--G3)*: Upgrade

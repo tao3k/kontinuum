@@ -337,6 +337,7 @@ kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
 
     char tmp[4096], raw[4096];
     uint32_t max_id = 0;
+    int eos_prio = 0;
 
     const char *at = strstr(buf, "\"added_tokens\"");
     if (at) {
@@ -368,7 +369,16 @@ kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
                                 t->id_to_utf8[id] = stored;
                                 t->id_to_utf8_len[id] = (uint32_t)clen;
                                 if ((uint32_t)id > max_id) max_id = (uint32_t)id;
-                                if (strcmp(stored, "<|im_end|>") == 0) t->eos_id = id;
+                                if (strcmp(stored, "<|im_end|>") == 0 || strcmp(stored, "<|eot_id|>") == 0) {
+                                    t->eos_id = id;
+                                    eos_prio = 2;
+                                } else if (eos_prio < 1 &&
+                                           (strcmp(stored, "<|end_of_text|>") == 0 ||
+                                            strcmp(stored, "<|endoftext|>") == 0 ||
+                                            strcmp(stored, "</s>") == 0)) {
+                                    t->eos_id = id;
+                                    eos_prio = 1;
+                                }
                             }
                         }
                     }
@@ -465,6 +475,9 @@ kont_tokenizer_t *kont_tok_load(const char *tokenizer_json_path) {
     }
 
     t->num_tokens = max_id + 1u;
+    if (eos_prio == 0 && t->num_tokens > 0u && (uint32_t)t->eos_id >= t->num_tokens) {
+        t->eos_id = (int32_t)(t->num_tokens - 1u);
+    }
     free(buf);
     return t;
 }

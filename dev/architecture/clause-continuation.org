@@ -31,7 +31,7 @@ The supporting contracts follow the same allocation.
 
 - [[file:../sysml/compiler/contract-decoder/reads.sysml][Compiler.contract-decoder]] records the clause's observed inputs, keys and relation queries.
   The engine issues the [[file:../sysml/runtime/inference-engine/branch-identity.sysml][branch instance key]] carried across these interfaces.
-- [[file:../sysml/runtime/fiber-scheduler/thread-actor.sysml][Runtime.fiber-scheduler]] delivers wakes through Gerbil's thread/actor protocol.
+- =Runtime.fiber-scheduler= delivers wakes through Gerbil's thread/actor protocol.
   The inference-engine actor claims the wait once. [[file:../sysml/runtime/continuation/resumption.sysml][Runtime.continuation]] invokes the delimited suffix with that grant.
 - [[file:../sysml/runtime/recurrent-state/host-kv.sysml][Runtime.recurrent-state]] owns host KV custody and safe detach.
   [[file:../sysml/kernel/substrate/metal-retirement.sysml][Kernel.substrate]] owns Metal completion and retirement of the original submission's pins.
@@ -119,9 +119,9 @@ The current [[file:../../runtime/continuation/objects.ss][Kontinuum control obje
 =trigger-plan-rollback!= performs the capture and resume later in the rollback
 handler. Moving capture into the original clause extent and joining it to the
 owned state is the first implementation change implied by this design.
-The [[file:../../csrc/kontinuum_arena.c][arena]] retains each referenced slab at fork, so fork cost includes this
+The [[file:../../csrc/core/arena.c][arena]] retains each referenced slab at fork, so fork cost includes this
 walk. The existing =REQ-CONT-COW= constant-time performance target remains
-open for the complete operation. [[file:../../csrc/metal/kontinuum_metal_exec.m][Metal]] has submit/await and per-submission pins.
+open for the complete operation. [[file:../../csrc/backends/metal/metal_exec.m][Metal]] has submit/await and per-submission pins.
 The [[file:../evidence/fact-change-gambit-smp.org::*Compiler priorities][Gambit/Gerbil source audit]] identifies the guarded rewind and compiler
 entry points. Existing implementations establish these individual capabilities.
 Their composition at the original clause boundary remains open.
@@ -288,7 +288,7 @@ can issue a receipt immediately. A parked or running thread with a borrow
 must finish using its handles, including unwind handlers that access them. Physical slab
 reuse becomes possible only after the last retain across all holders drops.
 
-The current [[file:../../csrc/metal/kontinuum_metal_exec.m::kont_metal_batch_await_ticket][Metal submit/await code]] pins each distinct sequence in a batch.
+The current [[file:../../csrc/backends/metal/metal_exec.m::kont_metal_batch_await_ticket][Metal submit/await code]] pins each distinct sequence in a batch.
 Its callback captures a submission-specific fence with an immutable ticket
 and signals that fence's semaphore. FIFO await reads the completed command
 buffer's status, copies successful output and releases the submission's pins.

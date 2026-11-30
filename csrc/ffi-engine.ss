@@ -22,6 +22,7 @@
   c-kont-model-state-kind c-kont-model-arch-name c-kont-model-has-qk-norm
   c-kont-model-save-safetensors c-kont-model-load-safetensors c-kont-verify-safetensors-roundtrip
   c-kont-model-save-gguf c-kont-verify-gguf-roundtrip c-kont-verify-qwen3-qk-norm-parity
+  c-kont-verify-multiarch-qwen3-llama3-0ulp c-kont-emit-multiarch-e2e-fixture
   c-kont-decode-ctx-create c-kont-decode-ctx-destroy c-kont-model-decode-step
   c-kont-batch-ctx-create c-kont-batch-ctx-destroy c-kont-batch-reset
   c-kont-batch-push c-kont-batch-push-unmasked
@@ -110,6 +111,8 @@
   c-kont-model-save-gguf
   c-kont-verify-gguf-roundtrip
   c-kont-verify-qwen3-qk-norm-parity
+  c-kont-verify-multiarch-qwen3-llama3-0ulp
+  c-kont-emit-multiarch-e2e-fixture
   c-kont-decode-ctx-create
   c-kont-decode-ctx-destroy
   c-kont-model-decode-step
@@ -393,6 +396,8 @@
               c-kont-model-save-gguf
               c-kont-verify-gguf-roundtrip
               c-kont-verify-qwen3-qk-norm-parity
+              c-kont-verify-multiarch-qwen3-llama3-0ulp
+              c-kont-emit-multiarch-e2e-fixture
               c-kont-decode-ctx-create
               c-kont-decode-ctx-destroy
               c-kont-model-decode-step
@@ -541,6 +546,8 @@
   (define c-kont-model-save-gguf (c-lambda (kont_model_t* nonnull-char-string int32) int32 "kont_model_save_gguf"))
   (define c-kont-verify-gguf-roundtrip (c-lambda (nonnull-char-string int32) int32 "kont_verify_gguf_roundtrip"))
   (define c-kont-verify-qwen3-qk-norm-parity (c-lambda (nonnull-char-string) int32 "kont_verify_qwen3_qk_norm_parity"))
+  (define c-kont-verify-multiarch-qwen3-llama3-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_multiarch_qwen3_llama3_0ulp"))
+  (define c-kont-emit-multiarch-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_multiarch_e2e_fixture"))
 
   (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))
   (define c-kont-decode-ctx-destroy (c-lambda (kont_decode_ctx_t*) void "kont_decode_ctx_destroy"))

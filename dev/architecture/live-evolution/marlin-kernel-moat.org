@@ -54,7 +54,7 @@ slightly faster" to *eliminating unnecessary Thinking tokens altogether* and
 
 * How Marlin-Class Causality Amplifies Kontinuum's Three Kernel Moat Tracks
 
-Connecting [[file:../../docs/kernel-moat-roadmap.org][docs/kernel-moat-roadmap.org]] directly to Marlin-class workloads
+Connecting [[file:../../../docs/kernel-moat-roadmap.org][docs/kernel-moat-roadmap.org]] directly to Marlin-class workloads
 turns each kernel track from a generic micro-optimization into an asymmetric
 end-to-end moat:
 

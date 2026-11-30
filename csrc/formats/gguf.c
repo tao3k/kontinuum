@@ -579,7 +579,9 @@ static int push_gguf_mat_or_wt(gguf_write_entry_t *arr, size_t *idx, const char 
     return push_gguf_mat(arr, idx, name, src, rows, cols, dt);
 }
 
-int32_t kont_model_save_gguf(const kont_model_t *m, const char *path, int32_t target_dtype) {
+int32_t kont_model_save_gguf_ex(const kont_model_t *m, const char *path, int32_t target_dtype,
+                                const char *const *vocab_tokens, const int32_t *token_types,
+                                uint32_t n_vocab, int32_t eos_id) {
     if (!m || !path || !m->rms_final) return 0;
     int has_f32 = (m->tok_embed != NULL && m->lm_head != NULL);
     int has_wt  = (m->wt_tok_embed.data != NULL);
@@ -628,13 +630,18 @@ int32_t kont_model_save_gguf(const kont_model_t *m, const char *path, int32_t ta
         off = (off + (uint64_t)entries[i].nbytes + 31u) & ~31ULL;
     }
 
+    const int has_vocab = (vocab_tokens != NULL && n_vocab > 0u);
+    const int has_ttypes = (has_vocab && token_types != NULL);
+    const int has_eos = (has_vocab && eos_id >= 0);
+    uint64_t kv_count = 10u + (has_vocab ? 1u : 0u) + (has_ttypes ? 1u : 0u) + (has_eos ? 1u : 0u);
+
     const char *arch = m->arch_name[0] ? m->arch_name : "llama";
     FILE *fp = ok ? fopen(path, "wb") : NULL;
     if (!fp) ok = 0;
     if (ok) {
         char kbuf[96];
         ok = wr_u32(fp, KONT_GGUF_MAGIC) && wr_u32(fp, 3u) &&
-             wr_u64(fp, (uint64_t)ne) && wr_u64(fp, 10u) &&
+             wr_u64(fp, (uint64_t)ne) && wr_u64(fp, kv_count) &&
              wr_kv_str(fp, "general.architecture", arch) &&
              wr_kv_u32(fp, "general.alignment", 32u);
         snprintf(kbuf, sizeof(kbuf), "%s.block_count", arch);                      ok = ok && wr_kv_u32(fp, kbuf, m->n_layers);
@@ -645,6 +652,24 @@ int32_t kont_model_save_gguf(const kont_model_t *m, const char *path, int32_t ta
         snprintf(kbuf, sizeof(kbuf), "%s.vocab_size", arch);                       ok = ok && wr_kv_u32(fp, kbuf, m->vocab_size);
         snprintf(kbuf, sizeof(kbuf), "%s.attention.layer_norm_rms_epsilon", arch); ok = ok && wr_kv_f32(fp, kbuf, m->rms_eps);
         snprintf(kbuf, sizeof(kbuf), "%s.rope.freq_base", arch);                   ok = ok && wr_kv_f32(fp, kbuf, m->rope_theta);
+        if (ok && has_vocab) {
+            ok = wr_str(fp, "tokenizer.ggml.tokens") && wr_u32(fp, GGUF_TYPE_ARRAY) &&
+                 wr_u32(fp, GGUF_TYPE_STRING) && wr_u64(fp, (uint64_t)n_vocab);
+            for (uint32_t v = 0; ok && v < n_vocab; ++v) {
+                ok = wr_str(fp, vocab_tokens[v] ? vocab_tokens[v] : "");
+            }
+        }
+        if (ok && has_ttypes) {
+            ok = wr_str(fp, "tokenizer.ggml.token_type") && wr_u32(fp, GGUF_TYPE_ARRAY) &&
+                 wr_u32(fp, GGUF_TYPE_INT32) && wr_u64(fp, (uint64_t)n_vocab);
+            for (uint32_t v = 0; ok && v < n_vocab; ++v) {
+                uint32_t tt = (uint32_t)token_types[v];
+                ok = wr_u32(fp, tt);
+            }
+        }
+        if (ok && has_eos) {
+            ok = wr_kv_u32(fp, "tokenizer.ggml.eos_token_id", (uint32_t)eos_id);
+        }
 
         for (size_t i = 0; ok && i < ne; ++i) {
             ok = wr_str(fp, entries[i].name) && wr_u32(fp, entries[i].n_dims);
@@ -667,6 +692,10 @@ int32_t kont_model_save_gguf(const kont_model_t *m, const char *path, int32_t ta
     for (size_t i = 0; i < ne; ++i) free(entries[i].buf);
     free(entries);
     return ok ? 1 : 0;
+}
+
+int32_t kont_model_save_gguf(const kont_model_t *m, const char *path, int32_t target_dtype) {
+    return kont_model_save_gguf_ex(m, path, target_dtype, NULL, NULL, 0u, -1);
 }
 
 int32_t kont_verify_gguf_roundtrip(const char *path, int32_t target_dtype) {

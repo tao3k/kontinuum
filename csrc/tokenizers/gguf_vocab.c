@@ -70,6 +70,26 @@ static int gt_skip(gtok_cur_t *c, uint32_t t) {
     return 1;
 }
 
+static void gguf_register_special(kont_tokenizer_t *t, uint32_t id) {
+    if (!t || id >= t->vocab_cap || t->num_specials >= 256u) return;
+    if (!t->id_to_utf8[id] || t->id_to_utf8_len[id] == 0u) return;
+    for (uint32_t i = 0u; i < t->num_specials; ++i) {
+        if ((uint32_t)t->specials[i].id == id) return;
+    }
+    t->specials[t->num_specials].content = t->id_to_utf8[id];
+    t->specials[t->num_specials].len     = t->id_to_utf8_len[id];
+    t->specials[t->num_specials].id      = (int32_t)id;
+    t->num_specials++;
+}
+
+static int gguf_looks_like_control_token(const char *s, size_t len) {
+    if (!s || len < 4u) return 0;
+    if (s[0] == '<' && s[1] == '|' && s[len - 2u] == '|' && s[len - 1u] == '>') return 1;
+    if ((len == 3u && memcmp(s, "<s>", 3u) == 0) ||
+        (len == 4u && memcmp(s, "</s>", 4u) == 0)) return 1;
+    return 0;
+}
+
 kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path) {
     if (!gguf_path) return NULL;
     FILE *fp = fopen(gguf_path, "rb");
@@ -97,6 +117,9 @@ kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path) {
 
     gtok_cur_t c = { buf, hdr_read, 24u };
     int got_tokens = 0;
+    int explicit_eos = 0;
+    int fallback_eos_prio = 0;
+    int32_t fallback_eos_id = -1;
     char key[160];
     for (uint64_t i = 0; i < kvc; ++i) {
         uint64_t klen = 0; uint32_t vtype = 0;
@@ -110,6 +133,7 @@ kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path) {
             uint32_t eid = 0;
             if (!gt_rd(&c, &eid, 4u)) break;
             t->eos_id = (int32_t)eid;
+            explicit_eos = 1;
             continue;
         }
         if (strcmp(key, "tokenizer.ggml.tokens") == 0 && vtype == GTOK_ARRAY) {
@@ -122,10 +146,43 @@ kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path) {
                 c.pos += (size_t)sl;
                 if (id < t->vocab_cap) {
                     kont_bpe_register_token(t, (uint32_t)id, sp, (size_t)sl);
+                    if (gguf_looks_like_control_token(sp, (size_t)sl)) {
+                        gguf_register_special(t, (uint32_t)id);
+                        if ((sl == 10u && memcmp(sp, "<|im_end|>", 10u) == 0) ||
+                            (sl == 10u && memcmp(sp, "<|eot_id|>", 10u) == 0)) {
+                            fallback_eos_id = (int32_t)id;
+                            fallback_eos_prio = 2;
+                        } else if (fallback_eos_prio < 1 &&
+                                   ((sl == 15u && memcmp(sp, "<|end_of_text|>", 15u) == 0) ||
+                                    (sl == 13u && memcmp(sp, "<|endoftext|>", 13u) == 0) ||
+                                    (sl == 4u && memcmp(sp, "</s>", 4u) == 0))) {
+                            fallback_eos_id = (int32_t)id;
+                            fallback_eos_prio = 1;
+                        }
+                    }
                 }
             }
             t->num_tokens = (uint32_t)((cnt < t->vocab_cap) ? cnt : t->vocab_cap);
             got_tokens = 1;
+            continue;
+        }
+        if (strcmp(key, "tokenizer.ggml.token_type") == 0 && vtype == GTOK_ARRAY) {
+            uint32_t et = 0; uint64_t cnt = 0;
+            if (!gt_rd(&c, &et, 4u) || !gt_rd(&c, &cnt, 8u)) break;
+            if (et == GTOK_INT32 || et == GTOK_UINT32) {
+                for (uint64_t id = 0; id < cnt; ++id) {
+                    uint32_t tt = 0u;
+                    if (!gt_rd(&c, &tt, 4u)) break;
+                    /* GGML token_type == 3 denotes LLAMA_TOKEN_TYPE_CONTROL. */
+                    if (tt == 3u && id < t->vocab_cap && t->id_to_utf8[id]) {
+                        gguf_register_special(t, (uint32_t)id);
+                    }
+                }
+            } else {
+                size_t s = gt_scalar_sz(et);
+                if (s == 0u || cnt > (c.size - c.pos) / s) break;
+                c.pos += (size_t)cnt * s;
+            }
             continue;
         }
         if (strcmp(key, "tokenizer.ggml.merges") == 0 && vtype == GTOK_ARRAY) {
@@ -148,6 +205,9 @@ kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path) {
         if (!gt_skip(&c, vtype)) break;
     }
 
+    if (!explicit_eos && fallback_eos_id >= 0) {
+        t->eos_id = fallback_eos_id;
+    }
     free(buf);
     if (!got_tokens || t->num_tokens == 0u) {
         kont_tok_destroy(t);

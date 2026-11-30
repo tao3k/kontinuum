@@ -92,7 +92,7 @@ above. A resident Gerbil owner holds the POO snapshots, inverse reader graph,
 ASCENT session and LR prefix. A single SMP actor retains each one-shot
 continuation after its HTTP client disconnects. The creation, fact update,
 historical read and explicit close are exercised by the
-[[file:../t/integration/http/revise_plan.py][cross-connection HTTP regression]].
+[[file:../t/integration/http/sealed-openai-e2e-test.ss][cross-connection HTTP regression]].
 
 The live model-generation route has a separate request lifetime.
 
@@ -107,7 +107,7 @@ checkpoint are absent from that saved state. A separate probe already joins
 POO selection, a retained ASCENT session and LR prefix rebinding on the quote
 example. Its inputs and outputs identify what to bring into serving.
 [[file:../bin/kontinuum-serve.ss::finish-req!][HTTP request lifetime]] ·
-[[file:../bin/lib/fact-store.ss::fact-store-upsert!][Live update]] ·
+[[file:../server/fact-store.ss::fact-store-upsert!][Live update]] ·
 [[file:../benchmarks/fact-change/select.ss][Semantic probe]]
 
 ** Implementation order

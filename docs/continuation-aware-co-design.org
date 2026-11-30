@@ -207,7 +207,7 @@ search-space pruning*:
 Code identity of a captured continuation \(k\) is *never* sufficient by itself to merge two
 concurrent branches or cross-tenant subtrees. Kontinuum enforces a 6-axis *Continuation
 Execution Tree Optimization Contract* across both the scheduler runtime
-([[file:../server/http-gateway/scheduler-loop.ss][scheduler-loop.ss]]) and unbounded Lean 4
+([[file:../server/scheduler-core.ss][scheduler-core.ss]]) and unbounded Lean 4
 proofs ([[file:../dev/proofs/lean/ContinuationTreeContract.lean][ContinuationTreeContract.lean]]):
 
 ** 7.1 6-Axis =ContinuationMergeKey=

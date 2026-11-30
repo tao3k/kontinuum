@@ -79,7 +79,7 @@ completion of their previous consumer. Durable accepted rows must survive
 any slot reuse. Share the request page table independently of command slots.
 The proposed shader interface takes a request-row index or descriptor for
 each token and applies the new position and causal bound.
-[[file:../../csrc/metal/kontinuum_metal_exec.m::sl->buf_in_tokens][Existing Metal buffers]] · [[file:../../csrc/metal/kontinuum_shaders_attn.h::page_table[b * p.max_blocks_per_seq][Current per-token row ABI]]
+[[file:../../csrc/backends/metal/metal_exec.m::sl->buf_in_tokens][Existing Metal buffers]] · [[file:../../csrc/backends/metal/shaders_attn.h::page_table[b * p.max_blocks_per_seq][Current per-token row ABI]]
 
 | Source-level operation, one request | Current Kontinuum Metal submit | Proposed resident row | vLLM V1 GPU, ordinary dense prepare |
 |------------------------------------+--------------------------------+-----------------------+-----------------------------------|
@@ -95,7 +95,7 @@ zero on the matched second round. In Kontinuum the native pin clone and
 row-by-row memcpy are independent concrete opportunities. Both engines
 still submit the second target forward. These are counts derived from code
 and specified geometry, not timings.
-[[file:../../csrc/kontinuum_arena.c::kont_seq_t *kont_seq_fork][Native sequence fork]] · [[file:../../csrc/metal/kontinuum_metal_exec.m::Pass 1b][Metal pin and table fill]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/core/single_type_kv_cache_manager.py#L524-L538][vLLM page growth]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/core/block_pool.py#L788-L839][Block refs]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/worker/gpu/model_runner.py#L1376-L1392][Append new block IDs]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/worker/gpu/model_runner.py#L1701-L1721][Attention preparation]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/worker/gpu/block_table.py#L335-L349][Gather loads and stores]]
+[[file:../../csrc/core/arena.c::kont_seq_t *kont_seq_fork][Native sequence fork]] · [[file:../../csrc/backends/metal/metal_exec.m::Pass 1b][Metal pin and table fill]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/core/single_type_kv_cache_manager.py#L524-L538][vLLM page growth]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/core/block_pool.py#L788-L839][Block refs]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/worker/gpu/model_runner.py#L1376-L1392][Append new block IDs]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/worker/gpu/model_runner.py#L1701-L1721][Attention preparation]] · [[https://github.com/vllm-project/vllm/blob/c5cd1ed2d526c29a7aa179348c014bc1c1f0bd89/vllm/v1/worker/gpu/block_table.py#L335-L349][Gather loads and stores]]
 
 Skip page publication only for the exact live root, native row/backing,
 arena/profile, device namespace and ABI. An immediate append-only successor

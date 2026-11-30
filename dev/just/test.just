@@ -21,6 +21,11 @@ test-e2e: build-serve
 test-e2e-cpu: build-serve
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/http/sealed-cpu-openai-e2e-test.ss
 
+# Run the pure-Scheme ADR-0013 Stage 4A multi-architecture (Qwen3 QK-RMSNorm & Llama-3) Safetensors+GGUF CPU/Metal live E2E parity suite.
+[group('test')]
+test-e2e-multiarch: build-serve
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/http/sealed-multiarch-e2e-test.ss
+
 # Execute the RFC 0001 Phase-0 verification scenario through the Yuanxu Scenarios mount.
 [group('verification')]
 verify-phase0: build

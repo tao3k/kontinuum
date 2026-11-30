@@ -15,7 +15,7 @@ The alternate path rounds FP32 input activations to FP16 before calling
 FP16 weights. Every tested workload that dispatched an MPS matrix product
 changed next-token logits. The three bitwise-equal controls executed zero
 MPS calls. The dispatch count is collected at the FP16 MPS encode site.
-[[file:../../csrc/metal/kontinuum_metal_exec.m][FP16 dispatch and operand types]]
+[[file:../../csrc/backends/metal/metal_exec.m][FP16 dispatch and operand types]]
 
 * Comparison protocol
 

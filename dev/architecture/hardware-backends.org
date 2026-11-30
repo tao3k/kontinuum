@@ -41,7 +41,7 @@ Layer 1: OS-Portable Core C11 Substrate (`csrc/kontinuum_*.c`)
 * 2. Pluggable Backend VTable Contract (=kont_backend_ops_t=)
 
 Every hardware accelerator backend registers a static =kont_backend_ops_t= table
-([[file:../../csrc/kontinuum_device.h][csrc/kontinuum_device.h]]) implementing:
+([[file:../../csrc/include/kont_backend.h][csrc/include/kont_backend.h]]) implementing:
 
 | VTable Method | Required Invariant / Contract |
 |---------------+-------------------------------|

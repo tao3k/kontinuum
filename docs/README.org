@@ -16,8 +16,9 @@ empirical evaluation reports for Kontinuum.
 - [[file:adr-0009-multi-os-hardware-backends.org][ADR 0009 — Multi-OS & Multi-Accelerator Hardware Targets]]
 - [[file:kernel-moat-roadmap.org][Kernel Research Roadmap]]
 
-* Architecture Decision Records ([[file:../dev/architecture/][dev/architecture/]])
+* Architecture Decision Records ([[file:../dev/architecture/README.org][Living Architecture Index]])
 
+- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 30 ADRs, subsystem designs & audits)]]
 - [[file:../dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]]
 - [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate (Zero Rust Sidecar)]]
 - [[file:../dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]]

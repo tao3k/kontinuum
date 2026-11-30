@@ -451,13 +451,27 @@ static size_t collect_model_tensors(const kont_model_t *m, kont_tensor_entry_t *
         entries[k].ptr = lw->w_up; entries[k].count = (size_t)m->ffn_dim * m->hidden_dim; entries[k].d0 = m->ffn_dim; entries[k].d1 = m->hidden_dim; k++;
         snprintf(entries[k].name, 128, "model.layers.%u.mlp.down_proj.weight", l);
         entries[k].ptr = lw->w_down; entries[k].count = (size_t)m->hidden_dim * m->ffn_dim; entries[k].d0 = m->hidden_dim; entries[k].d1 = m->ffn_dim; k++;
+        if (m->has_qkv_bias && lw->bq && lw->bk && lw->bv) {
+            snprintf(entries[k].name, 128, "model.layers.%u.self_attn.q_proj.bias", l);
+            entries[k].ptr = lw->bq; entries[k].count = m->hidden_dim; entries[k].d0 = m->hidden_dim; entries[k].d1 = 0; k++;
+            snprintf(entries[k].name, 128, "model.layers.%u.self_attn.k_proj.bias", l);
+            entries[k].ptr = lw->bk; entries[k].count = m->kv_dim; entries[k].d0 = m->kv_dim; entries[k].d1 = 0; k++;
+            snprintf(entries[k].name, 128, "model.layers.%u.self_attn.v_proj.bias", l);
+            entries[k].ptr = lw->bv; entries[k].count = m->kv_dim; entries[k].d0 = m->kv_dim; entries[k].d1 = 0; k++;
+        }
+        if (m->has_qk_norm && lw->q_norm && lw->k_norm) {
+            snprintf(entries[k].name, 128, "model.layers.%u.self_attn.q_norm.weight", l);
+            entries[k].ptr = lw->q_norm; entries[k].count = m->head_dim; entries[k].d0 = m->head_dim; entries[k].d1 = 0; k++;
+            snprintf(entries[k].name, 128, "model.layers.%u.self_attn.k_norm.weight", l);
+            entries[k].ptr = lw->k_norm; entries[k].count = m->head_dim; entries[k].d0 = m->head_dim; entries[k].d1 = 0; k++;
+        }
     }
     return k;
 }
 
 int32_t kont_model_save_safetensors(const kont_model_t *m, const char *path) {
     if (!m || !path) return 0;
-    size_t max_entries = 3u + (size_t)m->n_layers * 9u;
+    size_t max_entries = 3u + (size_t)m->n_layers * 14u;
     kont_tensor_entry_t *entries = (kont_tensor_entry_t *)calloc(max_entries, sizeof(kont_tensor_entry_t));
     if (!entries) return 0;
     size_t n_entries = collect_model_tensors(m, entries);
@@ -669,6 +683,20 @@ kont_model_t *kont_load_hf_dir_f16(const char *model_dir, uint32_t tokens_per_bl
             if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
                 !kont_load_tensor_f32_from_mmap(lw->bv, m->kv_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
         }
+        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.q_norm.weight", l);
+        if (kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1)) {
+            m->has_qk_norm = 1u;
+            if (!m->arch_name[0] || strcmp(m->arch_name, "transformer") == 0) {
+                snprintf(m->arch_name, sizeof(m->arch_name), "qwen3");
+            }
+            lw->q_norm = kont_alloc_aligned_f32(m->head_dim);
+            lw->k_norm = kont_alloc_aligned_f32(m->head_dim);
+            if (!lw->q_norm || !lw->k_norm ||
+                !kont_load_tensor_f32_from_mmap(lw->q_norm, m->head_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
+            snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.k_norm.weight", l);
+            if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
+                !kont_load_tensor_f32_from_mmap(lw->k_norm, m->head_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
+        }
     }
 
     kont_hf_shards_close(&hs);
@@ -741,7 +769,8 @@ static kont_model_t *safetensors_load_model(const char *path, const kont_model_l
     if (opts->target_dtype == KONT_DTYPE_F16) {
         return kont_load_hf_dir_f16(path, opts->tokens_per_block);
     }
-    if (opts->target_dtype == KONT_DTYPE_BF16 ||
+    if (opts->target_dtype == KONT_DTYPE_F32 ||
+        opts->target_dtype == KONT_DTYPE_BF16 ||
         opts->target_dtype == KONT_DTYPE_Q8_0 ||
         opts->target_dtype == KONT_DTYPE_FP8_E4M3 ||
         opts->target_dtype == KONT_DTYPE_Q4_K_M ||

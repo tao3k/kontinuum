@@ -3,7 +3,7 @@
 
 # Portable OS-agnostic C11 core + formats + tokenizers + CPU SIMD substrate sources.
 # Shared identically across Linux (CPU/CUDA/Ascend/ROCm) and macOS (CPU/Metal) builds.
-c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/scheduler core/model core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec formats/safetensors formats/quant_pack formats/gguf tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_backend"
+c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/scheduler core/model core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch formats/safetensors formats/quant_pack formats/gguf tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_backend"
 
 [private]
 prepare-store:
@@ -103,9 +103,16 @@ verify-portable-c11: prepare-store
       -I"{{ justfile_directory() }}/csrc/include" \
       "{{ justfile_directory() }}/csrc/tools/verify_portable_cpu.c" ${objs} \
       -lpthread -lm -o "{{ native_runtime_dir }}/portable-check/verify_portable_scalar"; \
-    "{{ native_runtime_dir }}/portable-check/verify_portable_scalar"
+    "{{ native_runtime_dir }}/portable-check/verify_portable_scalar"; \
+    {{ darwin_env }} c++ -O3 -std=c++17 -Wall -Wextra -Werror \
+      -I"{{ justfile_directory() }}/csrc/include" \
+      -I"{{ justfile_directory() }}/csrc/core" \
+      -I"{{ justfile_directory() }}/csrc/verify" \
+      "{{ justfile_directory() }}/csrc/tools/verify_cuda_vmm_ci.cc" ${objs} \
+      -lpthread -lm -o "{{ native_runtime_dir }}/portable-check/verify_cuda_vmm_ci"; \
+    "{{ native_runtime_dir }}/portable-check/verify_cuda_vmm_ci"
     rm -rf "{{ native_runtime_dir }}/portable-check"
-    @echo "PORTABLE_POSIX_C11_SUBSTRATE_OK (zero Metal/Accelerate, native SIMD + scalar executed & verified)"
+    @echo "PORTABLE_POSIX_C11_SUBSTRATE_OK (zero Metal/Accelerate, native SIMD + scalar + CUDA VMM CI executed & verified)"
 
 # Compile all Yuanxu domain mounts declared in init.ss via `gerbil build` (parallel GERBIL_BUILD_CORES).
 [group('build')]

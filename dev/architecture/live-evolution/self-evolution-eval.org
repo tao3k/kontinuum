@@ -84,13 +84,13 @@ Verified in [[file:../../proofs/lean/SelfEvolutionEval.lean][SelfEvolutionEval.l
 
 * Scheme & HTTP Engine Landing
 
-- *Compiler Module ([[file:../../compiler/live-evolution/objects.ss][compiler/live-evolution/objects.ss]])*:
+- *Compiler Module ([[file:../../../compiler/live-evolution/objects.ss][compiler/live-evolution/objects.ss]])*:
   - =broken-evidence-edges=, =calibrate-self-evolution-candidate= (runs live
     =:gerbil-ascent/program/api= Dusa =relational-choice-program= with
     =provenance?: #t=), and =rank-admissible-candidates= (drops every
     hallucinated candidate regardless of raw score, preserves all diverse
     admissible candidates, and ranks by Context-scoped =evidence-weights=).
-- *SMP HTTP/1.1 Endpoint ([[file:../../server/http-gateway/live-evolution-routes.ss][live-evolution-routes.ss]])*:
+- *SMP HTTP/1.1 Endpoint (=live-evolution-routes.ss=)*:
   - Internal =Runtime.evolution= + =Compiler.live-evolution= calibration returning =verdict=,
     =admissible_verdicts=, =hallucination_caught=, =effective_score=, and
     exact =broken_edges= for =marlin-agent-core=.

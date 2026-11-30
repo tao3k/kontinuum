@@ -125,7 +125,7 @@ official =SiliconBench= & LMSYS Qwen datasets:
 Every native MVP-1 component compiles cleanly under =-Wall -Wextra= with zero
 warnings and passes all 18 =MODULE-OK= suites plus both Quint bounded specs:
 
-1. *Native C11 Byte-Level BPE Tokenizer* ([[file:../../csrc/kontinuum_tokenizer.c][csrc/kontinuum_tokenizer.c]]):
+1. *Native C11 Byte-Level BPE Tokenizer* ([[file:../../csrc/tokenizers/hf_bpe_loader.c][csrc/tokenizers/hf_bpe_loader.c]]):
    - Directly parses HuggingFace =tokenizer.json= (=151,643= base vocabulary +
      =22= special tokens + =151,387= BPE merges) into O(1) open-addressing
      string-to-ID and merge-rank hash tables.
@@ -133,7 +133,7 @@ warnings and passes all 18 =MODULE-OK= suites plus both Quint bounded specs:
      boundary matching, Qwen2.5 7-branch pre-tokenizer (including single-digit
      splitting), greedy lowest-rank BPE merging, piece decoding, and direct
      151,936-vocab bitset semantic filters (=kont_tok_filter_bitset_ban_substr=).
-2. *Zero-Copy POSIX =mmap= HF =safetensors= FP16 Loader* ([[file:../../csrc/kontinuum_substrate.c][csrc/kontinuum_substrate.c]]):
+2. *Zero-Copy POSIX =mmap= HF =safetensors= FP16 Loader* ([[file:../../csrc/core/model.c][csrc/core/model.c]]):
    - =kont_model_load_hf_dir= parses =config.json= (auto-detecting =rms_norm_eps=,
      =rope_theta=, =tie_word_embeddings=, and QKV biases), =mmap=s
      =model.safetensors=, packs 2D weights (=BF16=/=F16=/=F32=) to hardware
@@ -141,7 +141,7 @@ warnings and passes all 18 =MODULE-OK= suites plus both Quint bounded specs:
      shares =lm_head_f16 = tok_embed_f16= (saving =272 MB= GPU RAM), and keeps
      activations/norms/biases/KV slabs in FP32 to prevent activation outlier
      overflow.
-3. *Zero-Barrier 128-Bit 0-ULP Metal FP16 Compute + Continuous Encoder* ([[file:../../csrc/kontinuum_metal.m][csrc/kontinuum_metal.m]]):
+3. *Zero-Barrier 128-Bit 0-ULP Metal FP16 Compute + Continuous Encoder* ([[file:../../csrc/backends/metal/metal_exec.m][csrc/backends/metal/metal_exec.m]]):
    - =kont_msl_gemv_f16_0ulp= uses 1 simdgroup (32 lanes) per output row,
      4 rows/threadgroup, dual-issue 128-bit =half4 x 2= loads along =K=, and a
      5-step zero-barrier =simd_shuffle_down= pairwise reduction tree (identical

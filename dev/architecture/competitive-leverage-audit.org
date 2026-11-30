@@ -73,7 +73,7 @@ pin and an NVIDIA hardware run remain open. [[file:../../gerbil.pkg][Dependency 
 | Kontinuum native runtime | The Metal path executes a real model. Native fork retains each prefix block and stores its ID. An append to a shared partial tail copies that slab. Release walks the block list. | Pair a native KV handle, position and model configuration with parser and contract state. Publish validated output to SSE at a commit boundary so recovery cannot invalidate previously emitted application data. |
 | Scheme Tile IR and kernel registry | The IR records device, dependencies and effect kind. Target methods map operators to symbols. Registry examples have built-in capability and verification fields. Real Metal executes through native dispatch. | Start with one replay-sensitive operator and compare it against an optimized backend. Bind eligibility to artifact digest, shapes, hardware and a measured numerical result. The ADR already permits an offline TileLang kernel behind the C ABI. |
 
-Implementation references are [[file:../../compiler/contract-decoder/objects.ss][decoder and contracts]], [[file:../../compiler/contract-decoder/funcs.ss][domain examples]], [[file:../../runtime/recurrent-state/objects.ss][Scheme state]], [[file:../../compiler/ascent-scheduler/objects.ss][relational policies]], [[file:../../bin/kontinuum-serve.ss][HTTP loop]], [[file:../../csrc/kontinuum_arena.c][native KV]], [[file:../../kernel/tile-pipeline/objects.ss][tile lowering]], [[file:../../compiler/extension-registry/objects.ss][extension selection]] and [[file:adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003]].
+Implementation references are [[file:../../compiler/contract-decoder/objects.ss][decoder and contracts]], [[file:../../compiler/contract-decoder/funcs.ss][domain examples]], [[file:../../runtime/recurrent-state/objects.ss][Scheme state]], [[file:../../compiler/ascent-scheduler/objects.ss][relational policies]], [[file:../../bin/kontinuum-serve.ss][HTTP loop]], [[file:../../csrc/core/arena.c][native KV]], [[file:../../kernel/tile-pipeline/objects.ss][tile lowering]], [[file:../../compiler/extension-registry/objects.ss][extension selection]] and [[file:adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003]].
 
 One correctness prerequisite for multi-turn evaluation is the lifetime of the
 session KV. The HTTP session entry stores a sequence and length. Admission
@@ -81,7 +81,7 @@ looks up the incoming prompt hash separately in the global cache. The session
 entry needs a verified association with the reused prefix. The server also
 needs to release its sequence when the retention policy evicts or closes the
 session. The current stress trace omits session retention. Exercise changing
-prompts and session churn and count slabs retained after eviction. [[file:../../bin/kontinuum-serve.ss][Admission and session pins]] · [[file:../../csrc/kontinuum_scheduler.c][Cache lookup and eviction]] · [[file:../../benchmarks/eval_http_sse_stress.py][Stress workload]]
+prompts and session churn and count slabs retained after eviction. [[file:../../bin/kontinuum-serve.ss][Admission and session pins]] · [[file:../../csrc/core/scheduler.c][Cache lookup and eviction]] · =Stress workload=
 
 * Where competitors set the baseline
 
@@ -214,7 +214,7 @@ durability and GPU execution each need their own test.
    constraint establishes that an alternative is impossible. Compare against
    dense masked execution across candidate widths, mixed batches and ties.
    Preserve full logits when requested. Include CPU mask construction, transfer
-   and GPU work in the measured cost. [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/compiler/include/sonicboom/compiler/BoomDemand.h#L18-L53][Backward demand]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/src/model/gemma4_plan.cpp#L3567-L3575][Gather and dense paths]] · [[file:../../csrc/metal/kontinuum_metal_exec.m][Kontinuum LM head]]
+   and GPU work in the measured cost. [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/compiler/include/sonicboom/compiler/BoomDemand.h#L18-L53][Backward demand]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/src/model/gemma4_plan.cpp#L3567-L3575][Gather and dense paths]] · [[file:../../csrc/backends/metal/metal_exec.m][Kontinuum LM head]]
 3. *Give the scheduler an explicit device-completion boundary.* The Metal
    dispatch commits and waits on its command buffer. An asynchronous variant
    could park the waiting Fiber and permit other ready work. A native completion
@@ -224,7 +224,7 @@ durability and GPU execution each need their own test.
    buffers before overlapping waves. Let Ascent choose among legally runnable
    branches. The scheduler/runtime still owns GC, delivery order and resource
    release. This is a design for measurement, and more overlapping work may
-   raise memory pressure. [[file:../../csrc/metal/kontinuum_metal_exec.m][Metal submission]] · [[file:../../bin/kontinuum-serve.ss][Serving loop]]
+   raise memory pressure. [[file:../../csrc/backends/metal/metal_exec.m][Metal submission]] · [[file:../../bin/kontinuum-serve.ss][Serving loop]]
 4. *Compare one change at a time.* Hold kernels, model, precision and request
    trace fixed. Compare the existing generic runtime, an explicit state
    machine and compiler-specialized direct-style Scheme. Include same-worker

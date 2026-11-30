@@ -34,8 +34,8 @@ ID once and applies the tile only to matching queries. Each row has private Q,
 mask/position and softmax accumulators. Groups cannot share threadgroup memory.
 The dispatch has separate small-batch and fallback paths. Any experiment must
 record the selected kernel and binary.
-[[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h::int my_bid = active_blk][Per-group staging and per-row arithmetic]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::if (B <= 2u)][Dispatch selection]]
+[[file:../../csrc/backends/metal/shaders_flash_gqa.h::int my_bid = active_blk][Per-group staging and per-row arithmetic]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::if (B <= 2u)][Dispatch selection]]
 
 For one layer, KV head and decode wave, count loaded 16-token slabs as the sum,
 over logical blocks and groups, of distinct active physical slab IDs in each
@@ -84,8 +84,8 @@ prices a specified number of threadgroups and requires an already-live ticket
 pin. The compiler still chooses which ready rows enter each group. The
 backend must qualify actual addresses, per-query arithmetic and last-use
 fences. The inspected supplier proof has blob =de838cf3b050=.
-[[file:../../../worktrees/kontinuum-p1-p2/dev/proofs/lean/ContinuationKV.lean::theorem lineage_two_phase_split8_0ulp_equivalence][Supplier's split and group-count laws]] ·
-[[file:../../csrc/metal/kontinuum_shaders_flash_gqa.h::int my_bid = active_blk][Shader's active-block and distinct-ID lookup]]
+[[file:../proofs/lean/ContinuationKV.lean::theorem lineage_two_phase_split8_0ulp_equivalence][Supplier's split and group-count laws]] ·
+[[file:../../csrc/backends/metal/shaders_flash_gqa.h::int my_bid = active_blk][Shader's active-block and distinct-ID lookup]]
 
 Consider a single decode command with 16 immediately ready rows. All rows
 share one sealed root slab. Four disjoint family intervals have depths
@@ -134,9 +134,9 @@ and dynamic slab staging separately, planning time, GPU time and local
 flush time. Choose the reordered plan only if net service improves within
 the admitted deadlines. The inspected planner and supplier proof above
 are working-tree sources in the companion checkout.
-[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/metal_lineage_gqa.m::int32_t kont_metal_build_lineage_plan][E1 grouping threshold, width and savings counter]] ·
-[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/shaders_lineage_gqa.h::int my_bid = sBids][E1 dynamic suffix staging]] ·
-[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/metal_exec.m::const int use_lineage_gqa][Dispatch eligibility]]
+[[file:../../csrc/backends/metal/metal_lineage_gqa.m::int32_t kont_metal_build_lineage_plan][E1 grouping threshold, width and savings counter]] ·
+[[file:../../csrc/backends/metal/shaders_lineage_gqa.h::int my_bid = sBids][E1 dynamic suffix staging]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::const int use_lineage_gqa][Dispatch eligibility]]
 
 For this topology the planner can minimize the extra loads exactly. After
 processing family =i=, keep the lowest cost for every occupied width of
@@ -183,9 +183,9 @@ sets the static depth from a second, uncapped comparison of its first and
 last row. In the static phase all active queries consume the representative
 row's tile. Within a capped-key tie, equal endpoints can hide a different
 middle page. This affects the original E1 ordering as well as new permutations.
-[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/metal_lineage_gqa.m::if (lim > 256u)][Capped comparator]] ·
-[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/metal_lineage_gqa.m::108][Group endpoints]] ·
-[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/shaders_lineage_gqa.h::132][Static representative read]]
+[[file:../../csrc/backends/metal/metal_lineage_gqa.m::if (lim > 256u)][Capped comparator]] ·
+[[file:../../csrc/backends/metal/metal_lineage_gqa.m::108][Group endpoints]] ·
+[[file:../../csrc/backends/metal/shaders_lineage_gqa.h::132][Static representative read]]
 
 Four fully visible 258-block rows have the same first 256 blocks. At
 zero-based block 256 their physical IDs are =700,704,704,700=. The final
@@ -201,8 +201,8 @@ split starts at or above the static depth. For a split that executes static
 work, its final static iteration seeds the first dynamic ID. The tests
 compare both entries with an independent per-row page sequence for all
 eight splits, including ragged rows and an empty static range.
-[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/shaders_lineage_gqa.h::if (pass + 1u == Q_PASSES][Q-pass seed]] ·
-[[file:../../../worktrees/kontinuum-p1-p2/csrc/backends/metal/shaders_lineage_gqa.h::if (nxt >= sh_blks][Static-to-dynamic seed]]
+[[file:../../csrc/backends/metal/shaders_lineage_gqa.h::if (pass + 1u == Q_PASSES][Q-pass seed]] ·
+[[file:../../csrc/backends/metal/shaders_lineage_gqa.h::if (nxt >= sh_blks][Static-to-dynamic seed]]
 
 | Owner | Contract |
 |-------+----------|
@@ -399,7 +399,7 @@ B can continue while A's socket is blocked if B
 has its own credit, the required owner turns run and prior device tickets
 retire. B's own exhausted credit or a stalled head fence can stop B.
 [[file:structured-batch-service.org][Structured batch and writer service conditions]] ·
-[[file:../sysml/runtime/fiber-scheduler/thread-actor.sysml][Actor and fiber routing]] ·
+=Actor and fiber routing= ·
 [[file:../sysml/runtime/continuation/resumption.sysml][Continuation adoption]] ·
 [[file:../sysml/clause/lineage-attention.sysml][Cross-module handoff]]
 
@@ -411,11 +411,11 @@ in a temporary directory with the same Lean executable as the bridge.
 
 | Imported result | What the composition uses |
 |-----------------+---------------------------|
-| [[file:../../../../dev/refactoring/modern-c/models/lean/FiberChannelCloseAndCrossSchedWakeRefinement.lean::theorem wake_always_targets_owning_scheduler][Fiber wake target]] and [[file:../../../../dev/refactoring/modern-c/models/lean/FiberChannelDekkerCrossSchedNurseryRefinement.lean::theorem dekker_seq_cst_no_lost_wakeup][channel park recheck]] | For either modeled SC publication order and any caller scheduler, the notice identifies the parked fiber's home. Given a subsequent owner turn, delivery refines the authenticated actor transition. |
-| [[file:../../../../dev/refactoring/modern-c/models/lean/Srfi226LockFreeOneShotRefinement.lean::theorem consumed_is_absorbing][Absorbing one-shot state]] and [[file:../../../../dev/refactoring/modern-c/models/lean/ComposableAndEffectResumeDynwindBarrierRefinement.lean::def transactionalCompose][effect replay across dynamic-wind]] | An authentic live wait can enter once. Caller barriers survive successful landing. An after-thunk that raises leaves no permission to adopt or retry that cell. Replacing the binding or revoking it during winding also excludes adoption. A multishot search child needs its own wait. |
-| [[file:../../../../dev/refactoring/modern-c/models/lean/EffectUnwindAndMultishotFreezeRefinement.lean::def casState][Gambit effect resume/promotion CAS]] | The provider's returned CAS state distinguishes a first one-shot claim from a replayable multishot. The bridge checks the mapping for all three states. A promoted continuation can replay control while failing the branch adoption guard. |
-| [[file:../../../../dev/refactoring/modern-c/models/lean4/FiberNurseryFinallyUnwindAndCloseAbaRefinement.lean::def nurseryUnwindHook][Fiber nursery suspend and unwind]] | Suspension preserves the nursery. Permanent unwind joins its children under the supplier model. The engine keeps device pins across either host transition. Original-ticket retirement owns their release. |
-| [[file:../../../../dev/refactoring/modern-c/models/lean4/TwoPhaseWindingGuardAndGenFaultRefinement.lean::def phase1GenGuardAfter][C57 generator winding, Gambit-SMP fad925fb]] | The [[file:../proofs/lean/GambitActorHandoff.lean::theorem generator_producer_exit][generator-backed producer]] retains its running scope on suspension and pairs a terminal caller abort with original nursery cleanup. Each subscriber still needs its independent owner receipt. |
+| =Fiber wake target= and =channel park recheck= | For either modeled SC publication order and any caller scheduler, the notice identifies the parked fiber's home. Given a subsequent owner turn, delivery refines the authenticated actor transition. |
+| =Absorbing one-shot state= and =effect replay across dynamic-wind= | An authentic live wait can enter once. Caller barriers survive successful landing. An after-thunk that raises leaves no permission to adopt or retry that cell. Replacing the binding or revoking it during winding also excludes adoption. A multishot search child needs its own wait. |
+| =Gambit effect resume/promotion CAS= | The provider's returned CAS state distinguishes a first one-shot claim from a replayable multishot. The bridge checks the mapping for all three states. A promoted continuation can replay control while failing the branch adoption guard. |
+| =Fiber nursery suspend and unwind= | Suspension preserves the nursery. Permanent unwind joins its children under the supplier model. The engine keeps device pins across either host transition. Original-ticket retirement owns their release. |
+| =C57 generator winding, Gambit-SMP fad925fb= | The [[file:../proofs/lean/GambitActorHandoff.lean::theorem generator_producer_exit][generator-backed producer]] retains its running scope on suspension and pairs a terminal caller abort with original nursery cleanup. Each subscriber still needs its independent owner receipt. |
 
 Inspected source was Gambit-SMP =68400b6e370c=, vendor Gambit =0c6f38f4e0a9=
 and Gerbil SMP =eff01ce600aa=. The Gambit fiber library imports both
@@ -431,12 +431,12 @@ and =sync/completion.ss= (=5ff84828222855d104d2e6b9535bebb81795c85491c9387505b86
 Gerbil's checked resume path handles captured marks and handlers. The
 single-value rewind shortcut also requires the same logical thread and
 eligible frame state. CPU affinity supplies neither condition.
-[[file:../../../../vendor/gambit/lib/gambit/fiber/fiber.sld][Fiber imports]] ·
-[[file:../../../../vendor/gambit/lib/gambit/effect/effect.sld][Gambit effect interface]] ·
-[[file:../../../../vendor/gambit/lib/gambit/fiber/context.scm::(define (%wake-fk! fk)][Native wake routing]] ·
-[[file:../../../worktrees/gerbil-smp/src/std/actor/nursery.ss::(def (actor-call-async][Gerbil local actor call]] ·
-[[file:../../../worktrees/gerbil-smp/src/std/sync/completion.ss::(defrule (do-completion-try-post!][Completion publication]] ·
-[[file:../../../worktrees/gerbil-smp/src/std/control/effect.ss::(def (%resume-1][Checked and guarded fast resume]]
+=Fiber imports= ·
+=Gambit effect interface= ·
+=Native wake routing= ·
+=Gerbil local actor call= ·
+=Completion publication= ·
+=Checked and guarded fast resume=
 
 ** A bounded wait for the rest of B's prefix group
 
@@ -569,7 +569,7 @@ at 47 with the same two output pieces. This failure needs neither an
 incorrect shared page nor an overloaded GPU. The current Gerbil server's
 decode path gathers ready rows, stages the batch, submits and awaits its
 ticket. A native mapping still has to establish the protected appointments.
-[[file:../../server/http-gateway/scheduler-loop.ss::(stage-decode! ready)][Gerbil decode staging and ticket handoff]]
+[[file:../../server/scheduler-core.ss::(stage-decode! ready)][Gerbil decode staging and ticket handoff]]
 
 For fixed route costs, local slot, prior FIFO retirement and protected
 clock, let =F(t,q)= be B's seal if the host wakes at =t= and the foreign
@@ -656,8 +656,8 @@ Neither the status value nor the signal carries a remaining-time bound. Two
 contexts can submit to the same physical queue with identical slot and epoch
 numbers. The Gerbil server stages its ready rows and awaits its issued tickets.
 The actor calendar below is the proposed service contract.
-[[file:../../csrc/metal/kontinuum_metal_exec.m::kont_ticket_status_t kont_metal_ticket_status][Native poll and consuming await]] ·
-[[file:../../server/http-gateway/scheduler-loop.ss::(stage-decode! ready)][Gerbil ready batch]]
+[[file:../../csrc/backends/metal/metal_exec.m::kont_ticket_status_t kont_metal_ticket_status][Native poll and consuming await]] ·
+[[file:../../server/scheduler-core.ss::(stage-decode! ready)][Gerbil ready batch]]
 
 Consider B at its first submit turn 3. A's mask arrives at 10 and can join
 at 11. Both previously committed commands are pending at 3 even under an
@@ -752,7 +752,7 @@ eligible on turn 6 modulo 16 and B on turn 14 modulo 16. During B's grant
 the logical B actor runs the one-shot and seals the current cut. Granting a
 permit without running the actor leaves the obligation outstanding. B's
 writer keeps its separate turn 15 and its own transport service condition.
-[[file:../sysml/runtime/fiber-scheduler/thread-actor.sysml::calc def VisitRowOwner][Gerbil actor turns]] ·
+=Gerbil actor turns= ·
 [[file:structured-batch-service.org::*From a sealed cut to a local SSE flush][Writer credit and flush]]
 
 Let Δ bound the time from the start of one reserved control turn to the next.
@@ -861,9 +861,9 @@ ready-to-owner bound. Neither source supplies a physical Δ. Lean exhibits
 recurrent calendars with arbitrarily long elapsed waits. With a fixed unit
 calendar it also exhibits arbitrarily late sealing when the old callback's
 finite delivery delay has no upper bound.
-[[file:../../../../vendor/gambit/lib/gambit/fiber/scheduler.scm::(define (%worker-poll-task ctx)][Gambit poll order]] ·
-[[file:../../../../dev/refactoring/modern-c/models/lean/QuiescenceRootGuardFusedSwitchRefinement.lean::theorem global_pending_zero_skip_exact][Scope of the upstream theorem]] ·
-[[file:../../../worktrees/gerbil-smp/src/std/actor/nursery.ss::(def (actor-call-async][Local actor path]] ·
+=Gambit poll order= ·
+=Scope of the upstream theorem= ·
+=Local actor path= ·
 [[file:../proofs/lean/ActorServiceClock.lean::theorem no_deadline_from_eventual_callback][Unbounded head-delay witness]]
 
 The current serving loop scans pending work and calls await on the earlier
@@ -876,7 +876,7 @@ capacity, and residual GPU/callback bounds for each admitted backend shape.
 If a bound is unavailable, the engine can retain ordinary FIFO service and
 exclude the corresponding deadline guarantee.
 [[file:../../bin/kontinuum-serve.ss::(def (scheduler-loop!][Current serving loop]] ·
-[[file:../../csrc/metal/kontinuum_metal_exec.m::dispatch_semaphore_wait(fence.done][Current Metal wait]]
+[[file:../../csrc/backends/metal/metal_exec.m::dispatch_semaphore_wait(fence.done][Current Metal wait]]
 
 * Acceptance on the eventual M2 run
 

@@ -1,0 +1,251 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Portable Host Mock Header for CUDA Driver VMM & Runtime CI Verification
+ * (`KONT_CUDA_CI_HOST_HARNESS`, ADR-0009 & ADR-0013 Stage 4A).
+ *
+ * Compiles `csrc/backends/cuda/cuda_backend.cu` cleanly under strict C++17
+ * `-Wall -Wextra -Werror` on any POSIX host (Linux x86-64 / macOS ARM64)
+ * without an NVIDIA GPU, exercising VMM slab reservation/mapping/unmapping
+ * balance, OOM fail-closed rollback, and 0-ULP kernel execution parity.
+ */
+
+#ifndef KONT_CUDA_VMM_CI_STUB_H
+#define KONT_CUDA_VMM_CI_STUB_H
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#define __global__
+#define __device__
+#define __forceinline__ inline
+#define __shared__ static
+#define __restrict__
+
+typedef int CUresult;
+typedef int CUdevice;
+typedef uint64_t CUdeviceptr;
+typedef uint64_t CUmemGenericAllocationHandle;
+
+enum {
+    CUDA_SUCCESS = 0,
+    CUDA_ERROR_OUT_OF_MEMORY = 2,
+    CUDA_ERROR_INVALID_VALUE = 1
+};
+
+typedef enum {
+    CU_MEM_ALLOCATION_TYPE_PINNED = 1
+} CUmemAllocationType;
+
+typedef enum {
+    CU_MEM_LOCATION_TYPE_DEVICE = 1
+} CUmemLocationType;
+
+typedef enum {
+    CU_MEM_ALLOC_GRANULARITY_MINIMUM = 0
+} CUmemAllocationGranularity_flags;
+
+typedef enum {
+    CU_MEM_ACCESS_FLAGS_PROT_READWRITE = 3
+} CUmemAccess_flags;
+
+typedef struct {
+    CUmemLocationType type;
+    int id;
+} CUmemLocation;
+
+typedef struct {
+    CUmemAllocationType type;
+    int requestedHandleTypes;
+    CUmemLocation location;
+} CUmemAllocationProp;
+
+typedef struct {
+    CUmemLocation location;
+    CUmemAccess_flags flags;
+} CUmemAccessDesc;
+
+typedef enum {
+    cudaSuccess = 0,
+    cudaErrorMemoryAllocation = 2
+} cudaError_t;
+
+typedef enum {
+    cudaMemcpyHostToDevice = 1,
+    cudaMemcpyDeviceToHost = 2
+} cudaMemcpyKind;
+
+struct dim3 {
+    uint32_t x, y, z;
+    dim3(uint32_t vx = 1u, uint32_t vy = 1u, uint32_t vz = 1u) : x(vx), y(vy), z(vz) {}
+};
+
+struct uint4 { uint32_t x, y, z, w; };
+struct float4 { float x, y, z, w; };
+typedef uint16_t __half;
+
+/* Host-side mock grid/thread indices updated by harness kernel launcher. */
+static thread_local dim3 blockIdx(0u, 0u, 0u);
+static thread_local dim3 threadIdx(0u, 0u, 0u);
+
+static inline void __syncthreads(void) {}
+static inline float __fadd_rn(float a, float b) { return a + b; }
+static inline float __fmul_rn(float a, float b) { return a * b; }
+static inline float __shfl_down_sync(unsigned, float v, unsigned) { return v; }
+static inline float __half2float(__half h) {
+    uint32_t sign = ((uint32_t)(h & 0x8000u)) << 16;
+    uint32_t exp  = (h >> 10) & 0x1Fu;
+    uint32_t mant = h & 0x03FFu;
+    uint32_t bits = 0u;
+    if (exp == 0u) {
+        if (mant == 0u) bits = sign;
+        else {
+            exp = 127u - 14u;
+            while ((mant & 0x0400u) == 0u) { mant <<= 1; exp--; }
+            mant &= 0x03FFu;
+            bits = sign | (exp << 23) | (mant << 13);
+        }
+    } else if (exp == 31u) {
+        bits = sign | 0x7F800000u | (mant << 13);
+    } else {
+        bits = sign | ((exp + (127u - 15u)) << 23) | (mant << 13);
+    }
+    float f = 0.0f;
+    std::memcpy(&f, &bits, sizeof(float));
+    return f;
+}
+
+/* Mock CUDA Driver VMM state tracker for deterministic CI leak/OOM assertions. */
+struct kont_cuda_vmm_mock_stats_t {
+    size_t   granularity;
+    uint64_t next_va;
+    uint64_t next_handle;
+    uint32_t live_va_ranges;
+    uint32_t live_handles;
+    uint64_t mapped_bytes;
+    uint32_t total_creates;
+    uint32_t fail_create_after; /* 0 = never fail; >0 = fail when total_creates >= N */
+};
+
+static kont_cuda_vmm_mock_stats_t g_cuda_vmm_mock = {
+    2u * 1024u * 1024u, 0x100000000ULL, 1ULL, 0u, 0u, 0ULL, 0u, 0u
+};
+
+static inline void kont_cuda_vmm_mock_reset(uint32_t fail_after) {
+    g_cuda_vmm_mock.granularity       = 2u * 1024u * 1024u;
+    g_cuda_vmm_mock.next_va           = 0x100000000ULL;
+    g_cuda_vmm_mock.next_handle       = 1ULL;
+    g_cuda_vmm_mock.live_va_ranges    = 0u;
+    g_cuda_vmm_mock.live_handles      = 0u;
+    g_cuda_vmm_mock.mapped_bytes      = 0ULL;
+    g_cuda_vmm_mock.total_creates     = 0u;
+    g_cuda_vmm_mock.fail_create_after = fail_after;
+}
+
+static inline CUresult cuMemGetAllocationGranularity(size_t *granularity,
+                                                     const CUmemAllocationProp *prop,
+                                                     CUmemAllocationGranularity_flags) {
+    if (!granularity || !prop) return CUDA_ERROR_INVALID_VALUE;
+    *granularity = g_cuda_vmm_mock.granularity;
+    return CUDA_SUCCESS;
+}
+
+static inline CUresult cuMemAddressReserve(CUdeviceptr *ptr, size_t size, size_t alignment,
+                                           CUdeviceptr, unsigned long long) {
+    if (!ptr || size == 0u) return CUDA_ERROR_INVALID_VALUE;
+    size_t align = alignment ? alignment : g_cuda_vmm_mock.granularity;
+    uint64_t base = (g_cuda_vmm_mock.next_va + (uint64_t)align - 1ULL) & ~((uint64_t)align - 1ULL);
+    g_cuda_vmm_mock.next_va = base + (uint64_t)size;
+    g_cuda_vmm_mock.live_va_ranges++;
+    *ptr = base;
+    return CUDA_SUCCESS;
+}
+
+static inline CUresult cuMemAddressFree(CUdeviceptr ptr, size_t size) {
+    if (ptr == 0ULL || size == 0u || g_cuda_vmm_mock.live_va_ranges == 0u) return CUDA_ERROR_INVALID_VALUE;
+    g_cuda_vmm_mock.live_va_ranges--;
+    return CUDA_SUCCESS;
+}
+
+static inline CUresult cuMemCreate(CUmemGenericAllocationHandle *handle, size_t size,
+                                   const CUmemAllocationProp *prop, unsigned long long) {
+    if (!handle || !prop || size == 0u || (size % g_cuda_vmm_mock.granularity) != 0u) {
+        return CUDA_ERROR_INVALID_VALUE;
+    }
+    if (g_cuda_vmm_mock.fail_create_after > 0u &&
+        g_cuda_vmm_mock.total_creates >= g_cuda_vmm_mock.fail_create_after) {
+        return CUDA_ERROR_OUT_OF_MEMORY;
+    }
+    g_cuda_vmm_mock.total_creates++;
+    g_cuda_vmm_mock.live_handles++;
+    *handle = g_cuda_vmm_mock.next_handle++;
+    return CUDA_SUCCESS;
+}
+
+static inline CUresult cuMemMap(CUdeviceptr ptr, size_t size, size_t,
+                                CUmemGenericAllocationHandle handle, unsigned long long) {
+    if (ptr == 0ULL || handle == 0ULL || size == 0u) return CUDA_ERROR_INVALID_VALUE;
+    g_cuda_vmm_mock.mapped_bytes += (uint64_t)size;
+    return CUDA_SUCCESS;
+}
+
+static inline CUresult cuMemSetAccess(CUdeviceptr ptr, size_t size,
+                                      const CUmemAccessDesc *desc, size_t count) {
+    if (ptr == 0ULL || size == 0u || !desc || count == 0u) return CUDA_ERROR_INVALID_VALUE;
+    return CUDA_SUCCESS;
+}
+
+static inline CUresult cuMemUnmap(CUdeviceptr ptr, size_t size) {
+    if (ptr == 0ULL || size == 0u || g_cuda_vmm_mock.mapped_bytes < (uint64_t)size) {
+        return CUDA_ERROR_INVALID_VALUE;
+    }
+    g_cuda_vmm_mock.mapped_bytes -= (uint64_t)size;
+    return CUDA_SUCCESS;
+}
+
+static inline CUresult cuMemRelease(CUmemGenericAllocationHandle handle) {
+    if (handle == 0ULL || g_cuda_vmm_mock.live_handles == 0u) return CUDA_ERROR_INVALID_VALUE;
+    g_cuda_vmm_mock.live_handles--;
+    return CUDA_SUCCESS;
+}
+
+struct cudaDeviceProp {
+    char   name[256];
+    int    major;
+    int    minor;
+    int    unifiedAddressing;
+    size_t totalGlobalMem;
+};
+
+static inline cudaError_t cudaGetDeviceCount(int *count) {
+    if (!count) return cudaErrorMemoryAllocation;
+    *count = 1;
+    return cudaSuccess;
+}
+
+static inline cudaError_t cudaGetDeviceProperties(cudaDeviceProp *prop, int) {
+    if (!prop) return cudaErrorMemoryAllocation;
+    std::snprintf(prop->name, sizeof(prop->name), "Mock-NVIDIA-H100-CI");
+    prop->major = 9;
+    prop->minor = 0;
+    prop->unifiedAddressing = 1;
+    prop->totalGlobalMem = 80ULL * 1024ULL * 1024ULL * 1024ULL;
+    return cudaSuccess;
+}
+
+static inline cudaError_t cudaMalloc(void **ptr, size_t bytes) {
+    *ptr = std::calloc(1u, bytes ? bytes : 1u);
+    return *ptr ? cudaSuccess : cudaErrorMemoryAllocation;
+}
+static inline cudaError_t cudaFree(void *ptr) { std::free(ptr); return cudaSuccess; }
+static inline cudaError_t cudaMemcpy(void *dst, const void *src, size_t n, cudaMemcpyKind) {
+    std::memcpy(dst, src, n);
+    return cudaSuccess;
+}
+static inline cudaError_t cudaDeviceSynchronize(void) { return cudaSuccess; }
+
+#endif /* KONT_CUDA_VMM_CI_STUB_H */

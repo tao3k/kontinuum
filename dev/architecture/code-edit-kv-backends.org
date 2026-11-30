@@ -85,7 +85,7 @@ six positions.
    reserved capacity are independent. Scheme holds a small descriptor
    with arena identity, execution profile, page mapping, extent and branch
    incarnation. The native arena holds the K/V arrays.
-   [[file:../sysml/runtime/recurrent-state/edit-pages.sysml::OpenEmptyEditCache][Empty request view]] · [[file:../../csrc/kontinuum_arena.c::kont_arena_create][Arena initialization]] · [[file:../../csrc/kontinuum_transformer.c::kont_model_kv_block_bytes][Slab size]] · [[file:../../csrc/metal/kontinuum_metal_exec.m::mc->slab_buf =][Metal buffer]]
+   [[file:../sysml/runtime/recurrent-state/edit-pages.sysml::OpenEmptyEditCache][Empty request view]] · [[file:../../csrc/core/arena.c::kont_arena_create][Arena initialization]] · [[file:../../csrc/backends/cpu/cpu_backend.c::kont_model_kv_block_bytes][Slab size]] · [[file:../../csrc/backends/metal/metal_exec.m::mc->slab_buf =][Metal buffer]]
 2. *Reserve once per proposal.* The inference actor freezes the ordered
    draft and wait. Recurrent-state secures all pages for the pending input
    and draft in one grant, including any COW destination. For 6→13 at
@@ -98,7 +98,7 @@ six positions.
    strides. Today's native COW copies the *whole* slab (4R = 224 KiB in
    the drawing). The proposed protected-tail path saves 2R against that
    implementation. Metadata and multiple short transfers can affect latency.
-   [[file:../sysml/runtime/recurrent-state/edit-pages.sysml::EditWriteWindow][Reservation]] · [[file:../sysml/runtime/inference-engine/edit-round.sysml::availableWindow][Admission]] · [[file:../../csrc/kontinuum_arena.c::int32_t kont_seq_ensure_writable_block][Current COW]]
+   [[file:../sysml/runtime/recurrent-state/edit-pages.sysml::EditWriteWindow][Reservation]] · [[file:../sysml/runtime/inference-engine/edit-round.sysml::availableWindow][Admission]] · [[file:../../csrc/core/arena.c::int32_t kont_seq_ensure_writable_block][Current COW]]
 3. *Verify and publish.* Pass the grant and positions across the native
    boundary once for the block. The branch actor receives the original
    device result, adopts the exact leading rows already in their final
@@ -113,7 +113,7 @@ six positions.
    a Scheme-managed KV array in the per-row GPU loop. Current Metal also
    fills a page table for each batch row, so count descriptor writes and
    native pin operations separately.
-   [[file:../sysml/kernel/substrate/edit-verifier.sysml::PreparedEditWindow][FFI contract]] · [[file:../sysml/clause/code-edit.sysml::availableWindow][Composition]] · [[file:../../runtime/recurrent-state/objects.ss::(def (state-append-token][Current Scheme state]] · [[file:../../csrc/metal/kontinuum_metal_exec.m::Pass 1b][Current native pins]]
+   [[file:../sysml/kernel/substrate/edit-verifier.sysml::PreparedEditWindow][FFI contract]] · [[file:../sysml/clause/code-edit.sysml::availableWindow][Composition]] · [[file:../../runtime/recurrent-state/objects.ss::(def (state-append-token][Current Scheme state]] · [[file:../../csrc/backends/metal/metal_exec.m::Pass 1b][Current native pins]]
 
 On edit 00 the concrete opportunity relative to the selected SGLang mover
 is eliminating its index preparation and identity copy. The vLLM live

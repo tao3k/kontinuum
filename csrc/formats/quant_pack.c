@@ -152,14 +152,26 @@ static int q4_cache_try_load(kont_model_t *m, const char *cache_path) {
     if (!fp) return 0;
     kont_q4_cache_hdr_t h;
     if (fread(&h, sizeof(h), 1, fp) != 1 ||
-        h.magic != KONT_Q4_CACHE_MAGIC || h.version != 1u ||
+        h.magic != KONT_Q4_CACHE_MAGIC || (h.version != 1u && h.version != 2u) ||
         h.n_layers != m->n_layers || h.hidden_dim != m->hidden_dim ||
         h.ffn_dim != m->ffn_dim || h.vocab_size != m->vocab_size) {
         fclose(fp);
         return 0;
     }
+    uint32_t has_qk_norm = 0u;
+    if (h.version == 2u) {
+        if (fread(&has_qk_norm, sizeof(uint32_t), 1, fp) != 1) {
+            fclose(fp);
+            return 0;
+        }
+    } else if (strcmp(m->arch_name, "qwen3") == 0) {
+        /* Reject legacy v1 Q4 cache for Qwen3 so QK-RMSNorm weights are never skipped. */
+        fclose(fp);
+        return 0;
+    }
     m->tie_word_embeddings = h.tie_emb;
     m->has_qkv_bias = h.has_qkv_bias;
+    m->has_qk_norm = has_qk_norm;
     m->rms_eps = h.rms_eps;
     m->rope_theta = h.rope_theta;
 
@@ -213,6 +225,13 @@ static int q4_cache_try_load(kont_model_t *m, const char *cache_path) {
                  fread(lw->bk, sizeof(float), m->kv_dim, fp) == m->kv_dim &&
                  fread(lw->bv, sizeof(float), m->kv_dim, fp) == m->kv_dim;
         }
+        if (ok && m->has_qk_norm) {
+            lw->q_norm = kont_alloc_aligned_f32(m->head_dim);
+            lw->k_norm = kont_alloc_aligned_f32(m->head_dim);
+            ok = lw->q_norm && lw->k_norm &&
+                 fread(lw->q_norm, sizeof(float), m->head_dim, fp) == m->head_dim &&
+                 fread(lw->k_norm, sizeof(float), m->head_dim, fp) == m->head_dim;
+        }
     }
     fclose(fp);
     return ok;
@@ -224,16 +243,18 @@ static void q4_cache_save(const kont_model_t *m, const char *cache_path) {
     FILE *fp = fopen(tmp_path, "wb");
     if (!fp) return;
     kont_q4_cache_hdr_t h = {
-        KONT_Q4_CACHE_MAGIC, 1u, m->n_layers, m->hidden_dim, m->n_heads,
+        KONT_Q4_CACHE_MAGIC, 2u, m->n_layers, m->hidden_dim, m->n_heads,
         m->n_kv_heads, m->ffn_dim, m->vocab_size, m->tie_word_embeddings,
         m->has_qkv_bias, m->rms_eps, m->rope_theta
     };
+    uint32_t has_qk_norm = m->has_qk_norm ? 1u : 0u;
     size_t emb_b  = kont_q4_matrix_bytes(m->vocab_size, m->hidden_dim);
     size_t wq_b   = kont_q4_matrix_bytes(m->hidden_dim, m->hidden_dim);
     size_t wkv_b  = kont_q4_matrix_bytes(m->kv_dim, m->hidden_dim);
     size_t wffn_b = kont_q4_matrix_bytes(m->ffn_dim, m->hidden_dim);
     size_t wdn_b  = kont_q4_matrix_bytes(m->hidden_dim, m->ffn_dim);
     int ok = fwrite(&h, sizeof(h), 1, fp) == 1 &&
+             fwrite(&has_qk_norm, sizeof(uint32_t), 1, fp) == 1 &&
              fwrite(m->tok_embed_q4, 1, emb_b, fp) == emb_b &&
              fwrite(m->rms_final, sizeof(float), m->hidden_dim, fp) == m->hidden_dim;
     if (ok && !m->tie_word_embeddings) {
@@ -254,6 +275,11 @@ static void q4_cache_save(const kont_model_t *m, const char *cache_path) {
             ok = fwrite(lw->bq, sizeof(float), m->hidden_dim, fp) == m->hidden_dim &&
                  fwrite(lw->bk, sizeof(float), m->kv_dim, fp) == m->kv_dim &&
                  fwrite(lw->bv, sizeof(float), m->kv_dim, fp) == m->kv_dim;
+        }
+        if (ok && m->has_qk_norm) {
+            ok = lw->q_norm && lw->k_norm &&
+                 fwrite(lw->q_norm, sizeof(float), m->head_dim, fp) == m->head_dim &&
+                 fwrite(lw->k_norm, sizeof(float), m->head_dim, fp) == m->head_dim;
         }
     }
     fclose(fp);
@@ -394,6 +420,20 @@ kont_model_t *kont_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_blo
             snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.v_proj.bias", l);
             if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
                 !kont_load_tensor_f32_from_mmap(lw->bv, m->kv_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
+        }
+        snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.q_norm.weight", l);
+        if (kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1)) {
+            m->has_qk_norm = 1u;
+            if (!m->arch_name[0] || strcmp(m->arch_name, "transformer") == 0) {
+                snprintf(m->arch_name, sizeof(m->arch_name), "qwen3");
+            }
+            lw->q_norm = kont_alloc_aligned_f32(m->head_dim);
+            lw->k_norm = kont_alloc_aligned_f32(m->head_dim);
+            if (!lw->q_norm || !lw->k_norm ||
+                !kont_load_tensor_f32_from_mmap(lw->q_norm, m->head_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
+            snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.k_norm.weight", l);
+            if (!kont_hf_shards_find(&hs, tname, &sh, dtype, &s0, &s1) ||
+                !kont_load_tensor_f32_from_mmap(lw->k_norm, m->head_dim, hs.shards[sh].data_base, hs.shards[sh].data_size, dtype, s0, s1)) { ok = 0; break; }
         }
     }
 

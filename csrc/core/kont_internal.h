@@ -22,7 +22,14 @@
 #include "kont_abi.h"
 
 #include <pthread.h>
+#ifdef __cplusplus
+#include <atomic>
+#define KONT_ATOMIC(T) std::atomic<T>
+extern "C" {
+#else
 #include <stdatomic.h>
+#define KONT_ATOMIC(T) _Atomic T
+#endif
 
 #define KONT_CACHELINE             64
 #define KONT_MAX_SHARDS            32
@@ -42,48 +49,48 @@ static inline size_t kont_q4_matrix_bytes(uint32_t N, uint32_t K) {
 }
 
 typedef struct {
-    _Atomic uint32_t refcount;
-    _Atomic int32_t  tier;
-    _Atomic int32_t  state_kind;
-    uint32_t         slot_index;
+    KONT_ATOMIC(uint32_t) refcount;
+    KONT_ATOMIC(int32_t)  tier;
+    KONT_ATOMIC(int32_t)  state_kind;
+    uint32_t              slot_index;
     /* Phase Q (Quint Spec #21 & Lean Thm 69): ABA-safe generation & COW-DRAM mirror slot. */
-    _Atomic uint64_t gen;
-    _Atomic int32_t  dram_slot;
+    KONT_ATOMIC(uint64_t) gen;
+    KONT_ATOMIC(int32_t)  dram_slot;
 } kont_slab_meta_t;
 
 struct kont_arena {
-    uint32_t          max_blocks;
-    uint32_t          bytes_per_block;
-    size_t            slab_alloc_bytes;
-    _Atomic uint32_t  live_blocks;
-    _Atomic uint32_t  peak_live_blocks;
-    _Atomic uint32_t  scan_cursor;
-    _Atomic uint64_t  cow_copy_blocks;
-    _Atomic uint64_t  cow_copy_bytes;
-    _Atomic uint32_t  dram_live_blocks;
-    _Atomic uint64_t  offloaded_blocks;
-    _Atomic uint64_t  restored_blocks;
-    kont_slab_meta_t *meta;
-    uint8_t          *slab_mem;
+    uint32_t              max_blocks;
+    uint32_t              bytes_per_block;
+    size_t                slab_alloc_bytes;
+    KONT_ATOMIC(uint32_t) live_blocks;
+    KONT_ATOMIC(uint32_t) peak_live_blocks;
+    KONT_ATOMIC(uint32_t) scan_cursor;
+    KONT_ATOMIC(uint64_t) cow_copy_blocks;
+    KONT_ATOMIC(uint64_t) cow_copy_bytes;
+    KONT_ATOMIC(uint32_t) dram_live_blocks;
+    KONT_ATOMIC(uint64_t) offloaded_blocks;
+    KONT_ATOMIC(uint64_t) restored_blocks;
+    kont_slab_meta_t     *meta;
+    uint8_t              *slab_mem;
     /* Phase P1 (Quint Spec #20 & Lean Thms 66--67): Zero-Page-Fault Reusable Host-DRAM Slab Pool.
      * Pointer-stable 64-slab chunks allow lock-free concurrent Stage-2 SMP memcpy readers. */
-    pthread_mutex_t   dram_pool_mu;
-    int32_t           dram_pool_enabled;
-    int32_t           dram_cow_dedup_enabled;
-    uint32_t          dram_pool_cap;
-    uint32_t          dram_pool_num_chunks;
-    uint32_t          dram_pool_alloc_blocks;
-    uint32_t          dram_pool_free_top;
-    uint8_t          *dram_pool_chunks[KONT_DRAM_POOL_MAX_CHUNKS];
-    int32_t          *dram_pool_free_stack;
+    pthread_mutex_t       dram_pool_mu;
+    int32_t               dram_pool_enabled;
+    int32_t               dram_cow_dedup_enabled;
+    uint32_t              dram_pool_cap;
+    uint32_t              dram_pool_num_chunks;
+    uint32_t              dram_pool_alloc_blocks;
+    uint32_t              dram_pool_free_top;
+    uint8_t              *dram_pool_chunks[KONT_DRAM_POOL_MAX_CHUNKS];
+    int32_t              *dram_pool_free_stack;
     /* Phase Q1 (Quint Spec #21 & Lean Thms 69--70): Lazy per-DRAM-slot refcount & HBM mirror metadata. */
-    uint32_t         *dram_slot_ref;
-    int32_t          *dram_to_hbm_bid;
-    uint64_t         *dram_to_hbm_gen;
-    _Atomic uint64_t  dram_pool_hits;
-    _Atomic uint64_t  dram_pool_misses;
-    _Atomic uint64_t  dram_dedup_offload_hits;
-    _Atomic uint64_t  dram_reconverge_restore_hits;
+    uint32_t             *dram_slot_ref;
+    int32_t              *dram_to_hbm_bid;
+    uint64_t             *dram_to_hbm_gen;
+    KONT_ATOMIC(uint64_t) dram_pool_hits;
+    KONT_ATOMIC(uint64_t) dram_pool_misses;
+    KONT_ATOMIC(uint64_t) dram_dedup_offload_hits;
+    KONT_ATOMIC(uint64_t) dram_reconverge_restore_hits;
 };
 
 struct kont_offload_seq {
@@ -293,6 +300,9 @@ int  kont_load_tensor_f32_from_mmap(float *dst, size_t count, const uint8_t *dat
 kont_model_t *kont_load_hf_dir_f16(const char *model_dir, uint32_t tokens_per_block);
 kont_model_t *kont_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_block);
 kont_model_t *kont_load_hf_dir_typed(const char *model_dir, kont_dtype_t target_dtype, uint32_t tokens_per_block);
+int32_t       kont_model_save_gguf_ex(const kont_model_t *m, const char *path, int32_t target_dtype,
+                                      const char *const *vocab_tokens, const int32_t *token_types,
+                                      uint32_t n_vocab, int32_t eos_id);
 kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path);
 
 /* Refcounted execution plan helpers shared by core registry and backend plugins. */
@@ -325,6 +335,10 @@ void kont_rocm_backend_register(void);
 #endif
 #if defined(KONT_ENABLE_VULKAN)
 void kont_vulkan_backend_register(void);
+#endif
+
+#ifdef __cplusplus
+}
 #endif
 
 #endif /* KONT_INTERNAL_H */

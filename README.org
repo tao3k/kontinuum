@@ -57,9 +57,9 @@ target (see [[file:dev/architecture/hardware-backends.org][ADR-0009]]):
 
 | Target | Status | Entrypoint / Code |
 |--------+--------+-------------------|
-| *CPU SIMD (NEON / AVX2 / AMX + C11)* | Live verified (0-ULP =Q4_0= + pthread pool + live HTTP/SSE E2E) | [[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]] |
-| *Apple Silicon Metal* | Live verified on M2 Pro (=Qwen2.5-0.5B/3B=, 0-ULP & live E2E) | [[file:csrc/backends/metal/metal_exec.m][metal_exec.m]] |
-| *NVIDIA CUDA (VMM + 0-ULP)* | Implemented & host-syntax checked (=just build-cuda sm_90=) | [[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] |
+| *CPU SIMD (NEON / AVX2 / AMX + C11)* | Live verified (0-ULP =Q4_0= + 8 dtypes + Qwen2.5/Qwen3/Llama-3 live HTTP/SSE E2E) | [[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]] |
+| *Apple Silicon Metal* | Live verified on M2 Pro (=Qwen2.5-0.5B/3B=, Qwen3 QK-RMSNorm & Llama-3 CPU==Metal E2E) | [[file:csrc/backends/metal/metal_exec.m][metal_exec.m]] |
+| *NVIDIA CUDA (VMM + 0-ULP)* | Implemented & CI-verified (=verify_cuda_vmm_ci.cc= VMM + Qwen3/Llama-3 kernels; =just build-cuda sm_90=) | [[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] |
 | *AMD ROCm / Vulkan / Huawei Ascend NPU* | ADR-0009 adapters registered & ABI-checked; awaiting silicon | [[file:csrc/backends/][csrc/backends/]] |
 
 * Architecture
@@ -100,8 +100,10 @@ just build
 # Run Yuanxu layout ownership gate + full pure-Scheme unit/property suite
 just test
 
-# Run live pure-Scheme OpenAI HTTP/SSE E2E suites (Metal + CPU SIMD)
+# Run live pure-Scheme OpenAI HTTP/SSE E2E suites (Metal + CPU SIMD + Multi-Arch Qwen3/Llama-3)
 just test-e2e
+just test-e2e-cpu
+just test-e2e-multiarch
 
 # Run formal verification (Quint models + adversarial mutants + Lean 4 proofs)
 just verify-formal
@@ -113,7 +115,7 @@ just serve 8080 .cache/models/Qwen2.5-0.5B-Instruct q4_0 auto auto 8
 * Benchmarks & Documentation
 
 - [[file:benchmarks/README.org][Benchmarks, Architecture Claims & Measured Results]] — Full claim-to-evidence matrix, phase-by-phase evaluations, and reproducible benchmark commands.
-- [[file:docs/README.org][Documentation Index]] — RFCs, Architecture Decision Records (ADRs 0002--0013), SysML v2 model, and empirical evidence reports.
+- [[file:docs/README.org][Documentation Index]] & [[file:dev/architecture/README.org][Living Architecture Index]] — RFCs, all ADRs (0002--0013), subsystem specifications, SysML v2 model, and empirical evidence reports.
 - [[file:dev/proofs/README.org][Formal Proofs (Quint & Lean 4)]] — Protocol specifications, adversarial mutant gates, and machine-checked theorem index.
 
 * Non-Goals
