@@ -32,6 +32,7 @@
         read-request-json
         write-json-response!
         write-json-response-with-headers!
+        write-openai-error!
         write-completion-response!
         begin-sse-stream!
         write-sse-chunk!
@@ -211,6 +212,22 @@
                           (cons '("Content-Type" . "application/json") extra-headers)
                           (json->u8vector obj)))
 
+(def (write-openai-error! (resp : ResponseHandler)
+                          (status : Status)
+                          (message : :string)
+                          (err-type : :string)
+                          (code : :string)
+                          (param :? :string := #f)
+                          (extra : :list := '()))
+  => :void
+  (let* ((err-obj (hash ("message" message)
+                        ("type" err-type)
+                        ("param" (or param #!void))
+                        ("code" code)))
+         (body (hash ("error" err-obj))))
+    (for-each (lambda (kv) (hash-put! body (car kv) (cdr kv))) extra)
+    (write-json-response! resp status body)))
+
 (def (write-completion-response! (resp : ResponseHandler)
                                  (is-chat? : :boolean)
                                  (req-id : :string)
@@ -225,11 +242,17 @@
   => :void
   (cond
    ((eq? reason 'timeout)
-    (write-json-response! resp Gateway-Timeout
-      (hash ("error" "request_timeout") ("partial_tokens" n-gen))))
+    (write-openai-error! resp Gateway-Timeout
+      "Request timed out before completion"
+      "timeout_error"
+      "request_timeout"
+      #f
+      `(("partial_tokens" . ,n-gen))))
    ((eq? reason 'oom)
-    (write-json-response! resp Service-Unavailable
-      (hash ("error" "kv_arena_exhausted_or_seq_too_long"))))
+    (write-openai-error! resp Service-Unavailable
+      "KV arena exhausted or sequence exceeds maximum length"
+      "server_error"
+      "kv_arena_exhausted_or_seq_too_long"))
    (is-chat?
     (let* ((has-tc? (and (list? tool-calls) (pair? tool-calls)))
            (msg (if has-tc?

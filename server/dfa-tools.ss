@@ -356,7 +356,10 @@
       (let ((ev (req-pop-event! req)))
         (cond
          ((not ev)
-          (write-json-response! resp Internal-Server-Error (hash ("error" "aborted"))))
+          (write-openai-error! resp Internal-Server-Error
+            "Request aborted before completion"
+            "server_error"
+            "aborted"))
          ((eq? (car ev) 'done)
           (let* ((info (cdr ev))
                  (reason (cdr (assq 'reason info)))

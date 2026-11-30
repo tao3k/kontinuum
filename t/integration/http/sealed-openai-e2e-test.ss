@@ -277,13 +277,17 @@
                                          (hash ("query_digest" "bad-type")
                                                ("query_cut" (hash ("valid_time" 1) ("knowledge_time" 1)))))))))
                     (check st-b1 => 400)
-                    (check (%hget b1 "error") => "canonical_entrypoint_contract_violation"))
+                    (check (%hpath b1 "error" "type") => "invalid_request_error")
+                    (check (%hpath b1 "error" "code") => "canonical_entrypoint_contract_violation")
+                    (check (string? (%hpath b1 "error" "message")) => #t))
                   (let-values (((st-b2 b2)
                                 (%http-json port "POST" "/v1/chat/completions"
                                   (hash ("messages" (list (hash ("role" "user") ("content" "hi"))))
                                         ("context_graph" (hash ("root_id" "")))))))
                     (check st-b2 => 400)
-                    (check (%hget b2 "error") => "canonical_entrypoint_contract_violation"))
+                    (check (%hpath b2 "error" "type") => "invalid_request_error")
+                    (check (%hpath b2 "error" "code") => "canonical_entrypoint_contract_violation")
+                    (check (string? (%hpath b2 "error" "message")) => #t))
 
                   ;; 19. Exact marlin-agent-core OpenAiCompatibleHttpClient wire-format loop
                   (let-values (((st-m rm)
@@ -494,7 +498,9 @@
                                           ("tool_choice" (hash ("type" "function")
                                                                ("function" (hash ("name" "undeclared")))))))))
                       (check st-bad => 400)
-                      (check (%hget b-bad "error") => "invalid_tools_spec"))
+                      (check (%hpath b-bad "error" "type") => "invalid_request_error")
+                      (check (%hpath b-bad "error" "code") => "invalid_tools_spec")
+                      (check (string? (%hpath b-bad "error" "message")) => #t))
                     ;; 21b. `response_format: {"type": "json_schema"}` & `{"type": "json_lines"}`
                     (let-values (((st-js r-js)
                                   (%http-json port "POST" "/v1/chat/completions"

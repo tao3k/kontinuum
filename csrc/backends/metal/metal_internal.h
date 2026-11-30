@@ -311,7 +311,11 @@ int                   kont_metal_encode_fused_qkv(kont_metal_runtime_t *rt, id<M
                                                   uint32_t B, uint32_t H, uint32_t KV);
 int32_t               kont_metal_verify_0ulp_ext(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size);
 
-/* Internal Metal backend plugin entry points wired by `metal_runtime.m`. */
+/* Internal Metal backend plugin entry points wired by `metal_runtime.m` (`metal_ctx.m` & `metal_exec.m`). */
+int                kont_metal_ensure_slot_mask_capacity(id<MTLDevice> dev, kont_metal_ctx_t *mc,
+                                                        kont_metal_cmd_slot_t *slot, uint32_t B);
+int                kont_metal_ensure_slot_logits_capacity(id<MTLDevice> dev, kont_metal_ctx_t *mc,
+                                                          kont_metal_cmd_slot_t *slot, uint32_t B);
 void              *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
                                                 uint32_t max_batch, uint32_t max_seq_len);
 void               kont_metal_plugin_ctx_destroy(void *ctx);

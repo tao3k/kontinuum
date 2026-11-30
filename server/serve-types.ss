@@ -30,6 +30,9 @@
         req-cancel!
         req-cancelled-now?
         enqueue-request!
+        server-shutting-down?
+        request-server-shutdown!
+        reset-server-shutdown!
         reclaim-req-resources!
         flush-sse-buf!
         discard-sse-buf!
@@ -351,6 +354,25 @@
   => :boolean
   (using (r req :- gen-req)
     (sampling-params-needs-host-sampler? r.sampling)))
+
+(def %server-shutting-down (make-atomic-fxbox 0))
+
+(def (server-shutting-down?)
+  => :boolean
+  (fx> (atomic-fxbox-ref %server-shutting-down (memory-order acquire)) 0))
+
+(def (reset-server-shutdown!)
+  => :void
+  (atomic-fxbox-set! %server-shutting-down 0 (memory-order release))
+  (void))
+
+(def (request-server-shutdown! (st : server-state))
+  => :void
+  (using (s st :- server-state)
+    (when (fx= (atomic-fxbox-swap! %server-shutting-down 1 (memory-order acquire-release)) 0)
+      (mutex-lock! s.q-mutex)
+      (condition-variable-broadcast! s.q-cv)
+      (mutex-unlock! s.q-mutex))))
 
 (def (enqueue-request! (st : server-state) (req : gen-req))
   => :void

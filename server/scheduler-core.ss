@@ -38,6 +38,7 @@
         (mutex-lock! s.q-mutex)
         (when (and (null? active)
                    (null? s.pending-reqs)
+                   (not (server-shutting-down?))
                    (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
           (mutex-unlock! s.q-mutex s.q-cv)
           (mutex-lock! s.q-mutex))
@@ -46,67 +47,82 @@
             (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release))
             (when (null? active) (reset-prefill-coalescer-state!)))
           (sweep-expired-sessions! s force-clear?))
-        (let* ((now (now-ms))
-               (pending-ordered
-                (if (and (pair? s.pending-reqs) (pair? (cdr s.pending-reqs)))
-                  (let* ((pvec-reqs (list->vector s.pending-reqs))
-                         (n-p (vector-length pvec-reqs))
-                         (cands
-                          (let lp ((i 0 :- :fixnum) (acc '() :- :list))
-                            (if (fx>= i n-p)
-                              (reverse acc)
-                              (using (rr (vector-ref pvec-reqs i) :- gen-req)
-                                (let* ((warm-p
-                                        (cond
-                                         ((fx> rr.spine-tok-len 0) rr.spine-tok-len)
-                                         ((and rr.session-id (hash-get s.session-seqs rr.session-id))
-                                          (fxquotient rr.plen 2))
-                                         (else 0)))
-                                       (enq-ms (inexact->exact (floor (* rr.t-enqueue-s 1000.0)))))
-                                  (lp (fx+ i 1)
-                                      (cons (make-admission-candidate
-                                              i rr.enqueue-seq enq-ms rr.deadline-ms
-                                              (fx+ rr.plen rr.max-tokens) warm-p rr.priority-boost)
-                                            acc))))))))
-                    (let-values (((ord reord urg) (ascent-order-pending-candidates cands now)))
-                      (record-ascent-admission-stats! reord urg)
-                      (map (lambda ((c :- admission-candidate))
-                             (vector-ref pvec-reqs (admission-candidate-req-idx c)))
-                           ord)))
-                  s.pending-reqs))
-               (still-pending '()))
-          (for-each
-            (lambda ((r :- gen-req))
-              (let ((dl r.deadline-ms))
-                (cond
-                 ((req-cancelled-now? r)
-                  (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                  (finish-req! s r 'cancelled))
-                 ((and dl (>= now dl))
-                  (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                  (finish-req! s r 'timeout))
-                 ((fx>= r.plen s.max-seq-len)
-                  (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                  (finish-req! s r 'oom))
-                 ((fx< (length active) s.max-batch)
-                  (let ((decision (admit-headroom-check! s r active now
-                                    (current-active-wave-ms (length active))
-                                    (current-itl-budget-ms))))
-                    (cond
-                     ((eq? decision 'admit)
-                      (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                      (admit-req-single-flight! s r)
-                      (set! active (append active (list r))))
-                     ((eq? decision 'oom)
-                      (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                      (finish-req! s r 'oom))
-                     (else
-                      (set! still-pending (append still-pending (list r)))))))
-                 (else
-                  (set! still-pending (append still-pending (list r)))))))
-            pending-ordered)
-          (set! s.pending-reqs still-pending))
+        (if (server-shutting-down?)
+          (begin
+            (for-each
+              (lambda ((r :- gen-req))
+                (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                (finish-req! s r 'cancelled))
+              s.pending-reqs)
+            (set! s.pending-reqs '()))
+          (let* ((now (now-ms))
+                 (pending-ordered
+                  (if (and (pair? s.pending-reqs) (pair? (cdr s.pending-reqs)))
+                    (let* ((pvec-reqs (list->vector s.pending-reqs))
+                           (n-p (vector-length pvec-reqs))
+                           (cands
+                            (let lp ((i 0 :- :fixnum) (acc '() :- :list))
+                              (if (fx>= i n-p)
+                                (reverse acc)
+                                (using (rr (vector-ref pvec-reqs i) :- gen-req)
+                                  (let* ((warm-p
+                                          (cond
+                                           ((fx> rr.spine-tok-len 0) rr.spine-tok-len)
+                                           ((and rr.session-id (hash-get s.session-seqs rr.session-id))
+                                            (fxquotient rr.plen 2))
+                                           (else 0)))
+                                         (enq-ms (inexact->exact (floor (* rr.t-enqueue-s 1000.0)))))
+                                    (lp (fx+ i 1)
+                                        (cons (make-admission-candidate
+                                                i rr.enqueue-seq enq-ms rr.deadline-ms
+                                                (fx+ rr.plen rr.max-tokens) warm-p rr.priority-boost)
+                                              acc))))))))
+                      (let-values (((ord reord urg) (ascent-order-pending-candidates cands now)))
+                        (record-ascent-admission-stats! reord urg)
+                        (map (lambda ((c :- admission-candidate))
+                               (vector-ref pvec-reqs (admission-candidate-req-idx c)))
+                             ord)))
+                    s.pending-reqs))
+                 (still-pending '()))
+            (for-each
+              (lambda ((r :- gen-req))
+                (let ((dl r.deadline-ms))
+                  (cond
+                   ((req-cancelled-now? r)
+                    (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                    (finish-req! s r 'cancelled))
+                   ((and dl (>= now dl))
+                    (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                    (finish-req! s r 'timeout))
+                   ((fx>= r.plen s.max-seq-len)
+                    (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                    (finish-req! s r 'oom))
+                   ((fx< (length active) s.max-batch)
+                    (let ((decision (admit-headroom-check! s r active now
+                                      (current-active-wave-ms (length active))
+                                      (current-itl-budget-ms))))
+                      (cond
+                       ((eq? decision 'admit)
+                        (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                        (admit-req-single-flight! s r)
+                        (set! active (append active (list r))))
+                       ((eq? decision 'oom)
+                        (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                        (finish-req! s r 'oom))
+                       (else
+                        (set! still-pending (append still-pending (list r)))))))
+                   (else
+                    (set! still-pending (append still-pending (list r)))))))
+              pending-ordered)
+            (set! s.pending-reqs still-pending)))
         (mutex-unlock! s.q-mutex)
+
+        ;; Graceful shutdown exit: once all in-flight active requests have drained, exit loop cleanly.
+        (if (and (server-shutting-down?) (null? active))
+          (begin
+            (atomic-fxbox-set! s.active-reqs 0 (memory-order release))
+            (void))
+          (begin
 
         ;; 2. Sweep active requests for cancellation, timeout, or mid-flight fact invalidation BEFORE GPU dispatch
         (let ((now (now-ms))
@@ -420,4 +436,4 @@
                           (res-loop (fx+ idx 1) (cdr ws)))))))))))
 
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
-        (loop)))))
+        (loop)))))))

@@ -33,7 +33,7 @@ build-substrate: prepare-store
           -o "${obj}"; \
         objs="${objs} ${obj}"; \
       done; \
-      for msrc in metal_runtime metal_eval_pso metal_quant_dispatch metal_lineage_gqa metal_exec; do \
+      for msrc in metal_runtime metal_eval_pso metal_quant_dispatch metal_lineage_gqa metal_ctx metal_exec; do \
         mobj="{{ native_runtime_dir }}/backends_metal_${msrc}.o"; \
         {{ darwin_env }} cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
           -I"{{ justfile_directory() }}/csrc/include" \

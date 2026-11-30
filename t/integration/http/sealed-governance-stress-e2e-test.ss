@@ -629,14 +629,20 @@
             ;; 1b. OpenAI SDK compliance: structured content-parts array, max_completion_tokens,
             ;;     non-streaming + zero-leak streaming `stop` sequences, `stream_options.include_usage`,
             ;;     and HTTP 400 fail-closed validation on malformed stop/stream_options.
-            (let-values (((s-bad1 _b1) (%http-json port "POST" "/v1/chat/completions"
+            (let-values (((s-bad1 b1) (%http-json port "POST" "/v1/chat/completions"
                                          (hash ("messages" (list (hash ("role" "user") ("content" "hi"))))
                                                ("stop" (list "a" "b" "c" "d" "e")))))
-                         ((s-bad2 _b2) (%http-json port "POST" "/v1/chat/completions"
+                         ((s-bad2 b2) (%http-json port "POST" "/v1/chat/completions"
                                          (hash ("messages" (list (hash ("role" "user") ("content" "hi"))))
                                                ("stream_options" (hash ("include_usage" "yes")))))))
               (check s-bad1 => 400)
-              (check s-bad2 => 400))
+              (check (%hpath b1 "error" "type") => "invalid_request_error")
+              (check (%hpath b1 "error" "code") => "canonical_entrypoint_contract_violation")
+              (check (string? (%hpath b1 "error" "message")) => #t)
+              (check s-bad2 => 400)
+              (check (%hpath b2 "error" "type") => "invalid_request_error")
+              (check (%hpath b2 "error" "code") => "canonical_entrypoint_contract_violation")
+              (check (string? (%hpath b2 "error" "message")) => #t))
             (let-values (((s-arr r-arr)
                           (%http-json port "POST" "/v1/chat/completions"
                             (hash ("messages"
@@ -744,9 +750,18 @@
                   (check (list? lps) => #t)
                   (check (> (length lps) 0) => #t)
                   (check (<= (car lps) 0.0) => #t))))
-            (displayln "[SCHEME LIVE CPU SIMD BACKEND-AGNOSTIC E2E] backend=cpu adv_schema_dfa=#t cpu_radix_0ulp=#t auto_tool_sse=#t cpu_sampler_logprobs=#t"))
+            ;; 5. Phase 4 live SIGTERM graceful shutdown & zero-leak drain (even with pinned cpu-s1 session!)
+            (let* ((pid (process-pid proc))
+                   (kproc (open-process
+                            (list path: "/bin/kill"
+                                  arguments: (list "-TERM" (number->string pid))))))
+              (process-status kproc)
+              (close-port kproc)
+              (let ((exit-st (process-status proc)))
+                (check exit-st => 0)))
+            (displayln "[SCHEME LIVE CPU SIMD E2E] backend=cpu adv_schema_dfa=#t cpu_radix_0ulp=#t auto_tool_sse=#t cpu_sampler_logprobs=#t openai_err_envelope=#t sigterm_drain_0slab=#t"))
           (finally
-            (%kill-pid! (process-pid proc))
+            (with-catch void (lambda () (%kill-pid! (process-pid proc))))
             (with-catch void (lambda () (close-port proc)))))))
 
     (test-case "Part 4: Phase 2 Live CPU SIMD vs Metal Q8_0 GGUF Parity, B=1==B=2 0-ULP & Throughput Gate"
