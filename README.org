@@ -60,7 +60,7 @@ target (see [[file:dev/architecture/hardware-backends.org][ADR-0009]]):
 | *CPU SIMD (NEON / AVX2 / AMX + C11)* | Live verified (0-ULP =Q4_0= + 8 dtypes + Qwen2.5/Qwen3/Llama-3 live HTTP/SSE E2E) | [[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]] |
 | *Apple Silicon Metal* | Live verified on M2 Pro (=Qwen2.5-0.5B/3B=, Qwen3 QK-RMSNorm & Llama-3 CPU==Metal E2E) | [[file:csrc/backends/metal/metal_exec.m][metal_exec.m]] |
 | *NVIDIA CUDA (VMM + 0-ULP)* | Implemented & CI-verified (=verify_cuda_vmm_ci.cc= VMM + Qwen3/Llama-3 kernels; =just build-cuda sm_90=) | [[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] |
-| *AMD ROCm / Vulkan / Huawei Ascend NPU* | ADR-0009 adapters registered & ABI-checked; awaiting silicon | [[file:csrc/backends/][csrc/backends/]] |
+| *AMD ROCm / Vulkan / Huawei Ascend NPU* | ADR-0009 18-field vtables, ACL stream OOM rollback & Lean Thm 15 fail-closed CI-verified (=verify_accel_backends_ci.c=); awaiting silicon | [[file:csrc/backends/][csrc/backends/]] |
 
 * Architecture
 

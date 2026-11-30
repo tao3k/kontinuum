@@ -38,10 +38,10 @@ implement the single =kont_backend_ops_t= plugin vtable (=csrc/include/kont_back
 | --- | --- | --- | --- | --- | --- | --- |
 | =cpu= (0) | =csrc/backends/cpu/= | Portable | =CPU= | =C11/SIMD/POSIX= | Linux + macOS | Production (0-ULP verified, ARM64 NEON + AVX2/FMA + scalar) |
 | =metal= (1) | =csrc/backends/metal/= | Apple | =UNIFIED_GPU= | =Metal/MSL= | macOS only | Production (0-ULP verified, macOS isolated) |
-| =cuda= (2) | =csrc/backends/cuda/= | NVIDIA | =DISCRETE_GPU= | =CUDA/cuBLAS/VMM= | Linux | Implemented (=just build-cuda=, Gate G1 hardware qualification) |
-| =rocm= (3) | =csrc/backends/rocm/= | AMD | =DISCRETE_GPU= | =ROCm/HIP/rocBLAS= | Linux | Adapter + fail-closed 0-ULP gate (=just build-rocm=) |
-| =vulkan= (4) | =csrc/backends/vulkan/= | Khronos | =UNIFIED_GPU= | =Vulkan Compute= | Linux | Adapter + fail-closed 0-ULP gate |
-| =ascend= (5) | =csrc/backends/ascend/= | Huawei | =NPU= | =CANN/AscendCL= | Linux | Adapter + ACL stream/ticket vtable + fail-closed 0-ULP gate (=just build-ascend=) |
+| =cuda= (2) | =csrc/backends/cuda/= | NVIDIA | =DISCRETE_GPU= | =CUDA/cuBLAS/VMM= | Linux | Implemented & CI-verified (=verify_cuda_vmm_ci.cc=, =just build-cuda=, Gate G1 silicon) |
+| =rocm= (3) | =csrc/backends/rocm/= | AMD | =DISCRETE_GPU= | =ROCm/HIP/rocBLAS= | Linux | 18-field vtable & CI fail-closed verified (=verify_accel_backends_ci.c=, =just build-rocm=) |
+| =vulkan= (4) | =csrc/backends/vulkan/= | Khronos | =UNIFIED_GPU= | =Vulkan Compute= | Linux | 18-field vtable & CI fail-closed verified (=verify_accel_backends_ci.c=) |
+| =ascend= (5) | =csrc/backends/ascend/= | Huawei | =NPU= | =CANN/AscendCL= | Linux | 18-field vtable, ACL stream OOM rollback & CI fail-closed verified (=verify_accel_backends_ci.c=, =just build-ascend=) |
 
 * Architectural Invariants
 

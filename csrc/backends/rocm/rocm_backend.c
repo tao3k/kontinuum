@@ -13,7 +13,11 @@
 #include <string.h>
 
 #if defined(KONT_ENABLE_ROCM)
+#if defined(KONT_ROCM_CI_HOST_HARNESS)
+#include "accel_ci_stubs.h"
+#else
 #include <hip/hip_runtime.h>
+#endif
 
 static int32_t rocm_probe(kont_backend_info_t *info) {
     static char dev_name[128] = "AMD ROCm/HIP GPU";
@@ -62,6 +66,7 @@ static int32_t rocm_await_ticket(void *ctx, kont_exec_ticket_t t, kont_batch_ctx
 static int32_t rocm_inflight_slots(void *ctx) { (void)ctx; return 0; }
 static uint64_t rocm_logits_fnv64(const void *ctx, uint32_t b) { (void)ctx; (void)b; return 0ULL; }
 static int32_t rocm_logits_equal(const void *ctx, uint32_t a, uint32_t b) { (void)ctx; (void)a; (void)b; return 0; }
+static const float *rocm_logits_ptr(const void *ctx, uint32_t b) { (void)ctx; (void)b; return NULL; }
 static int32_t rocm_verify_0ulp(kont_op_kind_t op, kont_dtype_t dt, uint32_t d, uint32_t b) {
     (void)op; (void)dt; (void)d; (void)b; return 0;
 }
@@ -81,6 +86,7 @@ static const kont_backend_ops_t g_rocm_backend_ops = {
     .inflight_slots      = rocm_inflight_slots,
     .batch_logits_fnv64  = rocm_logits_fnv64,
     .batch_logits_equal  = rocm_logits_equal,
+    .batch_logits_ptr    = rocm_logits_ptr,
     .verify_0ulp         = rocm_verify_0ulp,
     .bench_bitset_152k   = rocm_bench_bitset_152k,
     .gpu_timeline_stats  = NULL,
@@ -90,8 +96,10 @@ static const kont_backend_ops_t g_rocm_backend_ops = {
 void kont_rocm_backend_register(void) {
     kont_backend_register(&g_rocm_backend_ops);
     const kont_kernel_entry_t entries[] = {
-        { { KONT_BACKEND_ROCM, KONT_OP_GEMM, KONT_DTYPE_F16,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "rocm_hip_gemm_f16",  0u, 1u, 0u, 10u, NULL },
-        { { KONT_BACKEND_ROCM, KONT_OP_GEMM, KONT_DTYPE_Q4_0, KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "rocm_hip_gemm_q4_0", 0u, 1u, 0u, 10u, NULL }
+        { { KONT_BACKEND_ROCM, KONT_OP_RMSNORM,      KONT_DTYPE_F32,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "rocm_hip_rmsnorm_f32",         0u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_ROCM, KONT_OP_ROPE_SCATTER, KONT_DTYPE_F16,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "rocm_hip_rope_kv_scatter_f16", 0u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_ROCM, KONT_OP_GEMM,         KONT_DTYPE_F16,  KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "rocm_hip_gemm_f16",            0u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_ROCM, KONT_OP_GEMM,         KONT_DTYPE_Q4_0, KONT_DTYPE_F32, KONT_DTYPE_F16, 0u }, "rocm_hip_gemm_q4_0",           0u, 1u, 0u, 10u, NULL }
     };
     for (size_t i = 0u; i < sizeof(entries) / sizeof(entries[0]); ++i) {
         kont_registry_register_kernel(&entries[i]);

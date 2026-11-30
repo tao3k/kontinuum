@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-name: Portable POSIX C11 & Lean 4 Verification Matrix
+name: Portable POSIX C11, Multi-Backend & Formal Verification Matrix
 
 on:
   push:
@@ -77,6 +77,13 @@ jobs:
           CUDA_OUT=$(./build-ci/verify_cuda_vmm_ci)
           echo "$CUDA_OUT"
           echo "$CUDA_OUT" | grep -q "CUDA_VMM_CI_VERIFY_ALL_OK"
+          cc ${{ matrix.cflags }} \
+            -Icsrc/include -Icsrc/core -Icsrc/verify \
+            csrc/tools/verify_accel_backends_ci.c "${OBJS[@]}" \
+            -lpthread -lm -o build-ci/verify_accel_backends_ci
+          ACCEL_OUT=$(./build-ci/verify_accel_backends_ci)
+          echo "$ACCEL_OUT"
+          echo "$ACCEL_OUT" | grep -q "ACCEL_BACKENDS_CI_VERIFY_ALL_OK"
 
   lean4-formal-proofs:
     name: "Lean 4 Formal Proofs (15 suites, 0 sorry)"
@@ -119,3 +126,81 @@ jobs:
             lean "$f"
           done
           echo "LEAN_15_SUITES_OK"
+
+  quint-formal-specs:
+    name: "Quint Formal Specs (23 models + 21 adversarial suites)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js & install Quint 0.33.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Quint CLI
+        shell: bash
+        run: npm install -g @informalsystems/quint@0.33.0
+
+      - name: Typecheck 23 canonical Quint models & run all 21 adversarial mutant suites
+        shell: bash
+        run: |
+          set -euo pipefail
+          SPECS=(
+            dev/proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt
+            dev/proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt
+            dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
+            dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
+            dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch.qnt
+            dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache.qnt
+            dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline.qnt
+            dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt
+            dev/proofs/quint/lineage-batched-attention/lineage_batched_attention.qnt
+            dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch.qnt
+            dev/proofs/quint/execution-mode-selector/execution_mode_selector.qnt
+            dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator.qnt
+            dev/proofs/quint/match-guided-spec-scheduler/match_guided_spec_scheduler.qnt
+            dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill.qnt
+            dev/proofs/quint/streaming-lineage-dual-slot/streaming_lineage_dual_slot.qnt
+            dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking.qnt
+            dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl.qnt
+            dev/proofs/quint/async-prefetch-envelope-itl/async_prefetch_envelope_itl.qnt
+            dev/proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx.qnt
+            dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle.qnt
+            dev/proofs/quint/cow-dram-dedup-tiering/cow_dram_dedup_tiering.qnt
+            dev/proofs/quint/speculative-coexec-dfa-sampling/speculative_coexec_dfa_sampling.qnt
+            dev/proofs/quint/sliced-pipelined-kv-tiering/sliced_pipelined_kv_tiering.qnt
+          )
+          ADV_SPECS=(
+            dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
+            dev/proofs/quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt
+            dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch_adversarial.qnt
+            dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache_adversarial.qnt
+            dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline_adversarial.qnt
+            dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier_adversarial.qnt
+            dev/proofs/quint/lineage-batched-attention/lineage_batched_attention_adversarial.qnt
+            dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch_adversarial.qnt
+            dev/proofs/quint/execution-mode-selector/execution_mode_selector_adversarial.qnt
+            dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator_adversarial.qnt
+            dev/proofs/quint/match-guided-spec-scheduler/match_guided_spec_scheduler_adversarial.qnt
+            dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill_adversarial.qnt
+            dev/proofs/quint/streaming-lineage-dual-slot/streaming_lineage_dual_slot_adversarial.qnt
+            dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking_adversarial.qnt
+            dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl_adversarial.qnt
+            dev/proofs/quint/async-prefetch-envelope-itl/async_prefetch_envelope_itl_adversarial.qnt
+            dev/proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx_adversarial.qnt
+            dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle_adversarial.qnt
+            dev/proofs/quint/cow-dram-dedup-tiering/cow_dram_dedup_tiering_adversarial.qnt
+            dev/proofs/quint/speculative-coexec-dfa-sampling/speculative_coexec_dfa_sampling_adversarial.qnt
+            dev/proofs/quint/sliced-pipelined-kv-tiering/sliced_pipelined_kv_tiering_adversarial.qnt
+          )
+          for f in "${SPECS[@]}"; do
+            echo "Typechecking $f ..."
+            quint typecheck "$f"
+          done
+          for f in "${ADV_SPECS[@]}"; do
+            echo "Adversarial testing $f ..."
+            quint test "$f"
+          done
+          echo "QUINT_23_SPECS_21_ADV_OK"

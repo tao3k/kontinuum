@@ -110,9 +110,16 @@ verify-portable-c11: prepare-store
       -I"{{ justfile_directory() }}/csrc/verify" \
       "{{ justfile_directory() }}/csrc/tools/verify_cuda_vmm_ci.cc" ${objs} \
       -lpthread -lm -o "{{ native_runtime_dir }}/portable-check/verify_cuda_vmm_ci"; \
-    "{{ native_runtime_dir }}/portable-check/verify_cuda_vmm_ci"
+    "{{ native_runtime_dir }}/portable-check/verify_cuda_vmm_ci"; \
+    {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -Werror \
+      -I"{{ justfile_directory() }}/csrc/include" \
+      -I"{{ justfile_directory() }}/csrc/core" \
+      -I"{{ justfile_directory() }}/csrc/verify" \
+      "{{ justfile_directory() }}/csrc/tools/verify_accel_backends_ci.c" ${objs} \
+      -lpthread -lm -o "{{ native_runtime_dir }}/portable-check/verify_accel_backends_ci"; \
+    "{{ native_runtime_dir }}/portable-check/verify_accel_backends_ci"
     rm -rf "{{ native_runtime_dir }}/portable-check"
-    @echo "PORTABLE_POSIX_C11_SUBSTRATE_OK (zero Metal/Accelerate, native SIMD + scalar + CUDA VMM CI executed & verified)"
+    @echo "PORTABLE_POSIX_C11_SUBSTRATE_OK (zero Metal/Accelerate, native SIMD + scalar + CUDA/Ascend/ROCm/Vulkan CI executed & verified)"
 
 # Compile all Yuanxu domain mounts declared in init.ss via `gerbil build` (parallel GERBIL_BUILD_CORES).
 [group('build')]
