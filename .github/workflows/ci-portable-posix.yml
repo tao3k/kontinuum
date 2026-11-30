@@ -19,11 +19,11 @@ jobs:
         include:
           - label: "Linux x86-64 AVX2/FMA/F16C"
             os: ubuntu-latest
-            cflags: "-O3 -std=c11 -Wall -Wextra -Werror -mavx2 -mfma -mf16c"
+            cflags: "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror -mavx2 -mfma -mf16c"
             expected_isa: "x86_64-avx2-fma"
           - label: "Linux x86-64 C11 Scalar Fallback"
             os: ubuntu-latest
-            cflags: "-O3 -std=c11 -Wall -Wextra -Werror -DKONT_CPU_FORCE_SCALAR"
+            cflags: "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror -DKONT_CPU_FORCE_SCALAR"
             expected_isa: "c11-scalar"
           - label: "macOS ARM64 NEON (Zero Metal/Accelerate)"
             os: macos-14
@@ -68,6 +68,7 @@ jobs:
           OUT=$(./build-ci/verify_portable_cpu)
           echo "$OUT"
           echo "$OUT" | grep -q "simd_isa=${{ matrix.expected_isa }}"
+          echo "$OUT" | grep -q "gguf=7/7 sampler=ok"
           echo "$OUT" | grep -q "PORTABLE_CPU_VERIFY_ALL_OK"
 
   lean4-formal-proofs:

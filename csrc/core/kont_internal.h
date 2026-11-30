@@ -9,6 +9,16 @@
 #ifndef KONT_INTERNAL_H
 #define KONT_INTERNAL_H
 
+/* Expose POSIX.1-2008 (posix_memalign, sysconf, mmap, clock_gettime) on Linux
+ * glibc/musl under strict `-std=c11` BEFORE any standard C header pulls in
+ * `<features.h>`. Guarded to `__linux__` so macOS keeps Darwin sysctl/mach. */
+#if defined(__linux__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+#if defined(__linux__) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE
+#endif
+
 #include "kont_abi.h"
 
 #include <pthread.h>

@@ -57,7 +57,7 @@ build-substrate: prepare-store
       objs=""; \
       for src in {{ c_portable_sources }}; do \
         obj="{{ native_runtime_dir }}/$(echo "$src" | tr '/' '_').o"; \
-        {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
+        {{ darwin_env }} cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -fPIC -c \
           -I"{{ justfile_directory() }}/csrc/include" \
           -I"{{ justfile_directory() }}/csrc/core" \
           -I"{{ justfile_directory() }}/csrc/tokenizers" \
@@ -156,7 +156,7 @@ build-ascend cann_root="/usr/local/Ascend/ascend-toolkit/latest": prepare-store
     objs=""; \
     for src in {{ c_portable_sources }} backends/ascend/ascend_backend; do \
       obj="{{ native_runtime_dir }}/$(echo "$src" | tr '/' '_').o"; \
-      cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
+      cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -fPIC -c \
         -I"{{ justfile_directory() }}/csrc/include" \
         -I"{{ justfile_directory() }}/csrc/core" \
         -I"{{ justfile_directory() }}/csrc/tokenizers" \

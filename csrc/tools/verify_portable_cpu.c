@@ -6,15 +6,24 @@
  *   - Executes 0-ULP CPU SIMD verifiers across all 8 active weight dtypes
  *     (F32, F16, Q4_0, BF16, FP8_E4M3, Q8_0, Q4_K_M, Q6_K) on ARM64 NEON,
  *     x86-64 AVX2/FMA, and forced C11 scalar builds.
- *   - Runs full COW KV tree, speculative COW, tree verify, and coalesced batch
- *     0-ULP parity on the portable CPU backend.
+ *   - Verifies COW KV tree, speculative COW/tree/batch parity, lineage pool,
+ *     Phase P DRAM slab pool reuse, Phase Q COW-dedup two-tier tiering,
+ *     async prefetch, Qwen3 QK-RMSNorm, Safetensors/GGUF multi-quant roundtrip,
+ *     and the deterministic multi-mode sampler & calibrated logprobs engine.
  */
 
-#include "kont_abi.h"
+#if defined(__linux__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 
+#include "kont_abi.h"
+#include "kont_sampler.h"
+
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define CHECK(cond)                                                            \
     do {                                                                       \
@@ -23,6 +32,98 @@
             return 1;                                                          \
         }                                                                      \
     } while (0)
+
+static int verify_deterministic_sampler(void) {
+    /* 1. SplitMix64 uniform generator range & determinism */
+    double u1 = kont_sampler_uniform(42ULL, 7u);
+    double u2 = kont_sampler_uniform(42ULL, 7u);
+    double u3 = kont_sampler_uniform(42ULL, 8u);
+    CHECK(u1 >= 0.0 && u1 < 1.0);
+    CHECK(memcmp(&u1, &u2, sizeof(double)) == 0);
+    CHECK(u1 != u3);
+
+    /* 2. Greedy argmax + exact calibrated log-softmax normalization (V=16) */
+    const uint32_t V = 16u;
+    float logits[16] = {
+        -1.2f, 0.4f, 2.75f, 1.1f, -0.5f, 3.8f, 0.9f, 2.9f,
+        -2.0f, 1.5f, 0.0f, 3.1f, -0.3f, 0.2f, 1.8f, -1.0f
+    };
+    double chosen_lp = 1.0;
+    int32_t top_ids[KONT_SAMPLER_MAX_TOP_LOGPROBS];
+    double  top_lps[KONT_SAMPLER_MAX_TOP_LOGPROBS];
+    int32_t top_cnt = 0;
+
+    int32_t tok = kont_sample_logits_f32(
+        logits, V, NULL, NULL, 0u,
+        0.0, 1.0, 0, 1.0, 1234ULL, 0u, 16,
+        &chosen_lp, top_ids, top_lps, &top_cnt);
+    CHECK(tok == 5);
+    CHECK(top_cnt == 16);
+    CHECK(top_ids[0] == 5);
+    CHECK(isfinite(chosen_lp) && chosen_lp <= 0.0);
+    CHECK(fabs(chosen_lp - top_lps[0]) < 1e-12);
+    double prob_sum = 0.0;
+    for (int32_t i = 0; i < top_cnt; ++i) {
+        CHECK(isfinite(top_lps[i]) && top_lps[i] <= 0.0);
+        if (i > 0) CHECK(top_lps[i - 1] >= top_lps[i]);
+        prob_sum += exp(top_lps[i]);
+    }
+    CHECK(fabs(prob_sum - 1.0) < 1e-6);
+
+    /* 3. Bitset mask enforcement (banned peak +100.0 must never win) & empty-mask fail-closed */
+    float masked_logits[16];
+    memcpy(masked_logits, logits, sizeof(logits));
+    masked_logits[5] = 100.0f;
+    kont_bitset_t *bs = kont_bitset_create(V);
+    CHECK(bs != NULL);
+    kont_bitset_clear_all(bs);
+    CHECK(kont_sample_logits_f32(masked_logits, V, bs, NULL, 0u,
+                                 0.0, 1.0, 0, 1.0, 1ULL, 0u, 0,
+                                 NULL, NULL, NULL, NULL) == -1);
+    kont_bitset_allow(bs, 3u);
+    kont_bitset_allow(bs, 7u);
+    kont_bitset_allow(bs, 11u);
+    CHECK(kont_sample_logits_f32(masked_logits, V, bs, NULL, 0u,
+                                 0.0, 1.0, 0, 1.0, 1ULL, 0u, 3,
+                                 &chosen_lp, top_ids, top_lps, &top_cnt) == 11);
+    CHECK(top_cnt == 3);
+    for (uint32_t step = 0u; step < 32u; ++step) {
+        int32_t st = kont_sample_logits_f32(masked_logits, V, bs, NULL, 0u,
+                                            0.9, 0.95, 3, 1.0, 999ULL, step, 0,
+                                            NULL, NULL, NULL, NULL);
+        CHECK(st == 3 || st == 7 || st == 11);
+    }
+    kont_bitset_destroy(bs);
+
+    /* 4. Repetition penalty shifts peak logit to runner-up */
+    int32_t hist[1] = { 5 };
+    int32_t pen_tok = kont_sample_logits_f32(
+        logits, V, NULL, hist, 1u,
+        0.0, 1.0, 0, 2.0, 0ULL, 0u, 0,
+        NULL, NULL, NULL, NULL);
+    CHECK(pen_tok == 11);
+
+    /* 5. Stochastic (temperature + top_p + top_k + seed + step) bit-exact determinism */
+    double lp_a = 1.0, lp_b = 2.0;
+    int32_t ids_a[5], ids_b[5];
+    double  lps_a[5], lps_b[5];
+    int32_t cnt_a = 0, cnt_b = 0;
+    int32_t sa = kont_sample_logits_f32(
+        logits, V, NULL, hist, 1u,
+        0.8, 0.9, 4, 1.15, 0xCAFEBABEULL, 13u, 5,
+        &lp_a, ids_a, lps_a, &cnt_a);
+    int32_t sb = kont_sample_logits_f32(
+        logits, V, NULL, hist, 1u,
+        0.8, 0.9, 4, 1.15, 0xCAFEBABEULL, 13u, 5,
+        &lp_b, ids_b, lps_b, &cnt_b);
+    CHECK(sa >= 0 && sa < (int32_t)V);
+    CHECK(sa == sb);
+    CHECK(cnt_a == 5 && cnt_b == 5);
+    CHECK(memcmp(&lp_a, &lp_b, sizeof(double)) == 0);
+    CHECK(memcmp(ids_a, ids_b, sizeof(ids_a)) == 0);
+    CHECK(memcmp(lps_a, lps_b, sizeof(lps_a)) == 0);
+    return 0;
+}
 
 int main(void) {
     const char *os   = kont_host_os_name();
@@ -87,11 +188,38 @@ int main(void) {
         CHECK(kont_verify_coalesced_spec_batch_parity("cpu", spec_dts[i]) == 1);
     }
 
+    /* 4. Lineage pool, selective logits, dual-slot overlap, adaptive chunking */
     CHECK(kont_verify_lineage_pool_isolation_and_0ulp("cpu") == 1);
     CHECK(kont_verify_selective_logits_0ulp("cpu") == 1);
     CHECK(kont_verify_dual_slot_logits_overlap_0ulp("cpu") == 1);
     CHECK(kont_verify_adaptive_chunk_0ulp_and_lazy_scratch("cpu") == 1);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=8/8)\n", isa, threads);
+    /* 5. Phase P DRAM slab pool reuse, Phase Q COW DRAM dedup, two-tier offload & async prefetch */
+    CHECK(kont_verify_dram_pool_reuse_0ulp(16u, 4096u, 4u) == 1);
+    CHECK(kont_verify_cow_dram_dedup_0ulp(4u, 4u, 2u, 4096u, 3u) == 1);
+    CHECK(kont_verify_two_tier_offload_0ulp("cpu") == 1);
+    CHECK(kont_verify_async_prefetch_0ulp("cpu") == 1);
+
+    /* 6. Qwen3 QK-RMSNorm CPU parity + Safetensors & GGUF multi-quant roundtrip */
+    CHECK(kont_verify_qwen3_qk_norm_parity("cpu") == 1);
+    char tmp_path[128];
+    snprintf(tmp_path, sizeof(tmp_path), "/tmp/kont-portable-st-%ld.safetensors", (long)getpid());
+    CHECK(kont_verify_safetensors_roundtrip(tmp_path) == 1);
+    remove(tmp_path);
+
+    const int32_t gguf_dts[] = {
+        KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_BF16,
+        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K
+    };
+    for (size_t gi = 0u; gi < sizeof(gguf_dts) / sizeof(gguf_dts[0]); ++gi) {
+        snprintf(tmp_path, sizeof(tmp_path), "/tmp/kont-portable-gguf-%ld-%zu.gguf", (long)getpid(), gi);
+        CHECK(kont_verify_gguf_roundtrip(tmp_path, gguf_dts[gi]) == 1);
+        remove(tmp_path);
+    }
+
+    /* 7. Deterministic multi-mode sampler & calibrated logprobs */
+    CHECK(verify_deterministic_sampler() == 0);
+
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=8/8 gguf=7/7 sampler=ok)\n", isa, threads);
     return 0;
 }

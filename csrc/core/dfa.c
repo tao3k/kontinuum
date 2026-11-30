@@ -5,8 +5,8 @@
  * 152k-Token Bitset Cache.
  */
 
-#include "kont_dfa.h"
 #include "bpe_internal.h"
+#include "kont_dfa.h"
 
 #include <pthread.h>
 #include <stdatomic.h>

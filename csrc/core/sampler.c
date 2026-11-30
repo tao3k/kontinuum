@@ -4,8 +4,8 @@
  * Portable C11 Deterministic Multi-Mode Sampler & Calibrated Logprobs Engine.
  */
 
-#include "kont_sampler.h"
 #include "kont_internal.h"
+#include "kont_sampler.h"
 
 #include <float.h>
 #include <math.h>
