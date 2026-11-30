@@ -435,6 +435,23 @@ under [[file:../../init.ss][init.ss]].
     *Mutant 5* (=buggyLazyCpuScratchNullDeref=), *Mutant 6* (=buggyChunkCorruptsTokenOrder=),
     *Mutant 7* (=buggyAdaptiveChunkRetireLeaksSlab=).
 
+** 17. Two-Tier HBM<->DRAM Cold-KV Offload, Joint Slab Admission & Closed-Loop ITL EWMA (Phase M / ADR-0010)
+- Clean spec: [[file:quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl.qnt][kv_tiering_closed_loop_itl.qnt]]
+- Adversarial fault-injection suite: [[file:quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl_adversarial.qnt][kv_tiering_closed_loop_itl_adversarial.qnt]]
+- Parameter bounds: =SESS = {1..3}=, =HBM_CAP = 6=, =DRAM_CAP = 12=,
+  =SLABS_PER_SESS = 3=, =ITL_BUDGET_MS = 55=, =SCALE_MIN = 650=,
+  =SCALE_MAX = 2500=; =max-steps = 25=, =max-samples = 2000= (0 violations).
+- Checked safety invariants (=invAll=): =invTierExclusivity=,
+  =invNoGpuInflightOffload=, =invOffloadRestore0UlpExact=,
+  =invHbmCapacityBounded=, =invExactDualTierConservation=, =invZeroLeakOnDrain=,
+  =invEwmaScaleBounded=, =invClosedLoopMixedItlSafe=.
+- Adversarial negative-control mutants (=quint test=, 8/8 passing — 7 mutants + 1 clean trace):
+  - *Mutant 1* (=buggyOffloadForgotRadixRelease=), *Mutant 2* (=buggyOffloadDuringGpuInflight=),
+    *Mutant 3* (=buggyRestoreCorruptPayload=), *Mutant 4* (=buggyAdmitBypassHbmCap=),
+    *Mutant 5* (=buggyRestoreLeaksDramBuffer=), *Mutant 6* (=buggyUnclampedEwmaSpike=),
+    *Mutant 7* (=buggyOpenLoopMixedWave=).
+- Accompanying Lean 4 proofs: Theorems 57--59 in [[file:lean/KvTieringClosedLoopItl.lean][KvTieringClosedLoopItl.lean]] (0 warnings, 0 =sorry=).
+
 * Model-to-Implementation Correspondence
 
 | Quint Model Action / State | Implementation Symbol & File | Known Modeling Gap |

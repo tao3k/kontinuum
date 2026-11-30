@@ -79,6 +79,7 @@ package 'Kontinuum' {
             part 'quintSingleFlightCoalescedPrefill' : 'FormalArtifact';
             part 'quintStreamingLineageDualSlot' : 'FormalArtifact';
             part 'quintAdaptivePrefillChunking' : 'FormalArtifact';
+            part 'quintKvTieringClosedLoopItl' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
             part 'leanStreamingDualSlot' : 'FormalArtifact';
             part 'leanAdaptivePrefillChunking' : 'FormalArtifact';
@@ -173,6 +174,9 @@ package 'Kontinuum' {
     dependency 'proofs-verify-adaptive-prefill-chunking'
         from 'kontinuumEngine'::'verificationPlane'::'quintAdaptivePrefillChunking'
         to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
+    dependency 'proofs-verify-kv-tiering-closed-loop-itl'
+        from 'kontinuumEngine'::'verificationPlane'::'quintKvTieringClosedLoopItl'
+        to 'kontinuumEngine'::'kernelPlane'::'metalBackendAbi';
 
     // Architectural Requirements & Invariants
     requirement def 'KontinuumInvariant';
@@ -211,9 +215,9 @@ package 'Kontinuum' {
         part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
         part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
         part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
-        part 'server' { doc /* server/{http-json,fact-store,plan-repair,graph-kv-serve,serve-types,spec-pipeline,mode-selector,spec-batch,prefill-coalescer}.ss + bin/kontinuum-serve.ss (True-SMP OpenAI HTTP/SSE + Graph-KV + Single-Flight Coalesced Prefill + Hardware-Calibrated Mode Selector + Coalesced Speculative Gateway) */ }
+        part 'server' { doc /* server/{http-json,fact-store,plan-repair,graph-kv-serve,serve-types,kv-tiering,spec-pipeline,mode-selector,spec-batch,prefill-coalescer,metrics-routes}.ss + bin/kontinuum-serve.ss (True-SMP OpenAI HTTP/SSE + Graph-KV + Two-Tier HBM<->DRAM Offload + Closed-Loop ITL Adaptive Prefill + Single-Flight Coalesced Prefill + Mode Selector) */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
-        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0008, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
+        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0010, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }
         part 'tests' { doc /* t/yanxu/<Mount>/<owner>/*-test.ss + t/integration/module-publication/loader-ownership-test.ss */ }
     }

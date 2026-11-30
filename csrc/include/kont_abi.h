@@ -178,6 +178,7 @@ int32_t           kont_batch_push_ex(kont_batch_ctx_t *bctx, kont_seq_t *seq,
 int32_t           kont_verify_selective_logits_0ulp(const char *backend_name);
 int32_t           kont_verify_dual_slot_logits_overlap_0ulp(const char *backend_name);
 int32_t           kont_verify_adaptive_chunk_0ulp_and_lazy_scratch(const char *backend_name);
+int32_t           kont_verify_two_tier_offload_0ulp(const char *backend_name);
 int32_t           kont_batch_exec(const kont_model_t *model,
                                   kont_batch_ctx_t *bctx,
                                   int32_t deterministic_gemm);

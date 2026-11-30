@@ -757,7 +757,26 @@
                         (check (%hpath r-tr "kontinuum" "structured_output" "dfa_accepted") => #f)
                         (check (%hpath r-tr "kontinuum" "causal_bypass" "auto_sealed") => #f)
                         (check (%hpath r-tr "kontinuum" "causal_bypass" "seal_blocked_reason") => "decode-unverified-or-rejected")
-                        (displayln "[SCHEME AXIS-5 CAUSAL+DFA ISOLATION] cross_schema_blocked=#t causal_tools_bypass=#t truncated_seal_blocked=#t")))))))
+                        (displayln "[SCHEME AXIS-5 CAUSAL+DFA ISOLATION] cross_schema_blocked=#t causal_tools_bypass=#t truncated_seal_blocked=#t"))))
+
+                  ;; 25. Phase M separated memory accounting, kv_tiering & closed-loop ITL EWMA telemetry!
+                  (let-values (((stm mm) (%http-json port "GET" "/metrics")))
+                    (check stm => 200)
+                    (check (> (%hget mm "arena_blocks_capacity") 0) => #t)
+                    (check (> (%hget mm "bytes_per_slab") 0) => #t)
+                    (check (> (%hget mm "hbm_peak_bytes") 0) => #t)
+                    (let ((kt (%hget mm "kv_tiering"))
+                          (cfg (%hpath mm "prefill_coalescer" "adaptive_chunk_config")))
+                      (check (hash-table? kt) => #t)
+                      (check (%hget kt "enabled") => #t)
+                      (check (>= (%hget kt "dram_max_blocks") 4096) => #t)
+                      (check (%hget cfg "closed_loop_ewma") => #t)
+                      (check (>= (%hget cfg "pf_feedback_updates") 1) => #t)
+                      (let ((sc (%hget cfg "pf_scale_ewma")))
+                        (check (and (>= sc 0.65) (<= sc 2.50)) => #t)
+                        (displayln "[PHASE M KV-TIERING + CLOSED-LOOP EWMA METRICS] hbm_peak_bytes="
+                                   (%hget mm "hbm_peak_bytes") " dram_cap=" (%hget kt "dram_max_blocks")
+                                   " pf_scale_ewma=" sc " fb_updates=" (%hget cfg "pf_feedback_updates"))))))))
             (finally
               (%kill-pid! (process-pid proc))
               (with-catch void (lambda () (close-port proc))))))))))

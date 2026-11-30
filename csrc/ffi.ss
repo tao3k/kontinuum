@@ -56,7 +56,7 @@
         c-kont-batch-push c-kont-batch-push-unmasked
         c-kont-batch-push-ex c-kont-batch-push-unmasked-ex
         c-kont-verify-selective-logits-0ulp c-kont-verify-dual-slot-logits-overlap-0ulp
-        c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
+        c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch c-kont-verify-two-tier-offload-0ulp
         c-kont-batch-exec c-kont-batch-result-token c-kont-batch-size
         c-kont-verify-cow-tree-decode c-kont-verify-partial-block-cow-isolation
         ;; RadixTree & PLAS
@@ -226,6 +226,7 @@
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
   c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
+  c-kont-verify-two-tier-offload-0ulp
   c-kont-batch-exec
   c-kont-batch-result-token
   c-kont-batch-size
@@ -579,6 +580,7 @@
               c-kont-verify-selective-logits-0ulp
               c-kont-verify-dual-slot-logits-overlap-0ulp
               c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
+              c-kont-verify-two-tier-offload-0ulp
               c-kont-batch-exec
               c-kont-batch-result-token
               c-kont-batch-size
@@ -817,6 +819,7 @@
   (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))
   (define c-kont-verify-dual-slot-logits-overlap-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_dual_slot_logits_overlap_0ulp"))
   (define c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch (c-lambda (nonnull-char-string) int32 "kont_verify_adaptive_chunk_0ulp_and_lazy_scratch"))
+  (define c-kont-verify-two-tier-offload-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_two_tier_offload_0ulp"))
   (define c-kont-batch-exec (c-lambda (kont_model_t* kont_batch_ctx_t* int32) int32 "kont_batch_exec"))
   (define c-kont-batch-result-token (c-lambda (kont_batch_ctx_t* unsigned-int32) int32 "kont_batch_result_token"))
   (define c-kont-batch-size (c-lambda (kont_batch_ctx_t*) unsigned-int32 "kont_batch_size"))

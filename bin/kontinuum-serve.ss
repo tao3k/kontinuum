@@ -18,6 +18,7 @@
         :kontinuum-serve/plan-repair
         :kontinuum-serve/graph-kv-serve
         :kontinuum-serve/serve-types
+        :kontinuum-serve/kv-tiering
         :kontinuum-serve/spec-pipeline
         :kontinuum-serve/mode-selector
         :kontinuum-serve/spec-batch
@@ -116,6 +117,8 @@
               (n-gen . ,n-gen)
               (ttl-hit? . ,r.ttl-hit?)
               (ttl-cached . ,r.ttl-cached)
+              (dram-restored? . ,r.dram-restored?)
+              (dram-restore-ms . ,r.dram-restore-ms)
               (global-spine-hit? . ,r.global-spine-hit?)
               (producer-key . ,r.producer-key)
               (spec-w . ,r.speculative-w)
@@ -157,14 +160,18 @@
             (c-kont-radix-pin-ttl s.radix r.phash now r.tool-ttl-ms)
             (let ((old (hash-get s.session-seqs r.session-id)))
               (when old
-                (using (ps old :- pinned-session)
-                  (c-kont-seq-release-all ps.seq))))
-            (hash-put! s.session-seqs r.session-id
-                       (make-pinned-session (c-kont-seq-fork r.seq)
-                                            r.pvec
-                                            r.phash
-                                            (+ now r.tool-ttl-ms)
-                                            r.producer-key))
+                (release-pinned-entry! s old #t)))
+            (let ((forked (c-kont-seq-fork r.seq)))
+              (when forked
+                (hash-put! s.session-seqs r.session-id
+                           (make-pinned-session forked
+                                                #f
+                                                r.pvec
+                                                r.phash
+                                                (+ now r.tool-ttl-ms)
+                                                r.producer-key
+                                                now
+                                                (c-kont-seq-block-count forked)))))
             (pin-global-spine! s r now)
             (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))
         (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0)))))))
@@ -338,9 +345,17 @@
                   (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
                   (finish-req! s r 'oom))
                  ((fx< (length active) s.max-batch)
-                  (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
-                  (admit-req-single-flight! s r)
-                  (set! active (append active (list r))))
+                  (let ((decision (admit-headroom-check! s r active now)))
+                    (cond
+                     ((eq? decision 'admit)
+                      (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                      (admit-req-single-flight! s r)
+                      (set! active (append active (list r))))
+                     ((eq? decision 'oom)
+                      (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))
+                      (finish-req! s r 'oom))
+                     (else
+                      (set! still-pending (append still-pending (list r)))))))
                  (else
                   (set! still-pending (append still-pending (list r)))))))
             s.pending-reqs)
@@ -371,6 +386,13 @@
           (set! active (reverse survivors)))
         ;; Promote waiting followers immediately if a leader was cancelled/timed-out above!
         (resolve-single-flight-waiters! s active)
+        ;; Phase M1 GPU-quiescent pre-wave offload guard: spill cold cached KV to DRAM if
+        ;; active requests need HBM headroom for the upcoming prefill/decode wave.
+        (when (pair? active)
+          (let ((wave-need (fx+ (fxquotient s.prefill-chunk (fxmax 1 s.tokens-per-block))
+                                (length active) 4)))
+            (when (fx< (fxmax 0 (fx- s.arena-blocks (c-kont-arena-live-blocks s.arena))) wave-need)
+              (offload-cold-kv-for-headroom! s wave-need))))
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
 
         ;; 3 & 4. Phase J/K Coalesced Multi-Request Prefill + Per-Slot Dual `buf_logits[2]` Overlap:
@@ -866,7 +888,7 @@
            (radix (c-kont-radix-create arena 256))
            (st (make-server-state
                  model-name model tok digit-tbl arena engine bctx bctx-pf radix
-                 max-batch max-seq-len arena-blocks tpb prefill-chunk
+                 max-batch max-seq-len arena-blocks kv-bytes tpb prefill-chunk
                  (make-hash-table) (make-hash-table)
                  (make-live-fact-store)
                  (create-graph-kv-store)

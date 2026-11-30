@@ -72,6 +72,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking_adversarial.qnt
     quint test dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking.qnt
+    quint typecheck dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl.qnt
+    quint typecheck dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl_adversarial.qnt
+    quint test dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -79,6 +83,7 @@ verify-lean:
     lean dev/proofs/lean/ContinuationKV.lean
     lean dev/proofs/lean/StreamingDualSlot.lean
     lean dev/proofs/lean/AdaptivePrefillChunking.lean
+    lean dev/proofs/lean/KvTieringClosedLoopItl.lean
     lean dev/proofs/lean/ContinuationTreeContract.lean
     lean dev/proofs/lean/TreeCancelRadixRefinement.lean
     lean dev/proofs/lean/MultiLevelTreeRefinement.lean

@@ -34,6 +34,7 @@
         bind-req-fact-dep!
         bind-contract-watch-facts!
         subvector-prefix
+        release-pinned-entry!
         pin-one-prefix-hash!
         pin-global-spine!
         lookup-longest-shared-prefix
@@ -81,13 +82,16 @@
    ((string-contains? model-dir "1.5B") "Qwen/Qwen2.5-1.5B-Instruct")
    (else "Qwen/Qwen2.5-0.5B-Instruct")))
 
-;;; Fixed-slot Gerbil v0.19 typed session entry pinned in Radix-TTL cache.
+;;; Fixed-slot Gerbil v0.19 typed session/spine entry pinned in Two-Tier HBM<->DRAM cache (ADR-0010).
 (defstruct pinned-session
-  ((seq          : :foreign)
-   (pvec         : :vector)
-   (phash        : :integer)
-   (expire-ms    : :integer)
-   (producer-key : :string))
+  ((seq            :? :foreign)  ;; HBM kont_seq_t* when resident in HBM, #f when offloaded to DRAM
+   (offload        :? :foreign)  ;; Host DRAM kont_offload_seq_t* when offloaded, #f when in HBM
+   (pvec           :  :vector)
+   (phash          :  :integer)
+   (expire-ms      :  :integer)
+   (producer-key   :  :string)
+   (last-access-ms :- :integer)
+   (block-count    :- :fixnum))
   final: #t)
 
 ;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
@@ -120,6 +124,8 @@
    (gen-ids          :- :list)
    (ttl-hit?         :- :boolean)
    (ttl-cached       :- :fixnum)
+   (dram-restored?   :- :boolean)
+   (dram-restore-ms  :- :flonum)
    ;; Cross-session hierarchical content-addressed C4 Prefix-Tree COW sharing (ADR-0008 Model 1):
    (spine-hash       :  :integer)
    (spine-tok-len    :  :fixnum)
@@ -206,6 +212,7 @@
    (max-batch        :  :fixnum)
    (max-seq-len      :  :fixnum)
    (arena-blocks     :  :fixnum)
+   (bytes-per-block  :  :fixnum)
    (tokens-per-block :  :fixnum)
    (prefill-chunk    :  :fixnum)
    (session-seqs     :~ hash-table?)
@@ -418,6 +425,21 @@
         (lp (fx+ i 1))))
     out))
 
+;; Canonical zero-leak destructor for a two-tier `pinned-session` (HBM or DRAM).
+(def (release-pinned-entry! (st : server-state) (entry : pinned-session) (is-session? : :boolean))
+  => :void
+  (using ((s st :- server-state)
+          (ps entry :- pinned-session))
+    (when ps.seq
+      (when is-session?
+        (c-kont-radix-release s.radix ps.phash))
+      (c-kont-seq-release-all ps.seq)
+      (set! ps.seq #f))
+    (when ps.offload
+      (c-kont-offload-seq-destroy ps.offload)
+      (set! ps.offload #f))
+    (void)))
+
 (def (pin-one-prefix-hash! (st : server-state) (req : gen-req) (phash : :integer)
                            (tok-len : :fixnum) (now : :integer))
   => :void
@@ -433,15 +455,18 @@
                     (or (>= now ps.expire-ms)
                         (not (string=? ps.producer-key r.producer-key)))))
           (when existing
-            (using (ps existing :- pinned-session) (c-kont-seq-release-all ps.seq)))
+            (release-pinned-entry! s existing #f))
           (let ((forked (c-kont-seq-fork-prefix r.seq keep-blks)))
             (when forked
               (hash-put! s.spine-seqs phash
                          (make-pinned-session forked
+                                              #f
                                               (subvector-prefix r.pvec tok-len)
                                               phash
                                               (+ now ttl)
-                                              r.producer-key)))))))))
+                                              r.producer-key
+                                              now
+                                              (c-kont-seq-block-count forked))))))))))
 
 (def (pin-global-spine! (st : server-state) (req : gen-req) (now : :integer))
   => :void
@@ -466,6 +491,7 @@
             (when cand
               (using (ps cand :- pinned-session)
                 (when (and (< now ps.expire-ms)
+                           (or ps.seq ps.offload)
                            (string=? ps.producer-key r.producer-key))
                   (let ((m (shared-prefix-len ps.pvec r.pvec)))
                     (when (fx> m best-len)
@@ -486,10 +512,10 @@
       (hash-for-each
         (lambda (sh (entry :- pinned-session))
           (when (or force-all? (>= now entry.expire-ms))
-            (set! to-del (cons (cons sh entry.seq) to-del))))
+            (set! to-del (cons (cons sh entry) to-del))))
         tbl)
       (for-each
         (lambda (pair)
-          (c-kont-seq-release-all (cdr pair))
+          (release-pinned-entry! s (cdr pair) #f)
           (hash-remove! tbl (car pair)))
         to-del))))

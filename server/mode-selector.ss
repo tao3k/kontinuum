@@ -30,6 +30,7 @@
         (struct-out wave-plan)
         calibrate-hardware-wave-curve!
         select-adaptive-prefill-chunk
+        record-prefill-wave-feedback!
         adaptive-prefill-config-metrics
         reset-mode-selector-stats!
         cleanup-req-mode-state!
@@ -78,14 +79,20 @@
 (def *hw-b-ridge* 12)
 (def *hw-calibrated?* #f)
 
-;; Phase L1 (Quint Spec #16 & Lean Thms 54-55): hardware-calibrated prefill chunk curve
-;; and ITL-bounded adaptive prefill chunking configuration.
+;; Phase L1 + M2 (Quint Specs #16-#17 & Lean Thms 54-55, 59): hardware-calibrated prefill
+;; chunk curve, ITL-bounded adaptive chunking, and closed-loop online `prefill_ms` EWMA.
 (def *hw-pf-chunks* (vector 32 64 128 256))
 (def *hw-pf-t-ms* (f64vector 25.0 35.0 60.0 110.0))
 (def *hw-pf-c-max* 256)
 (def *hw-pf-gpu-batch* 256)
 (def *hw-itl-budget-ms* 180.0)
 (def *pf-chunk-mode* "adaptive")
+(def *pf-closed-loop?* #t)
+(def *hw-pf-scale-ewma* 1.0)
+(def *hw-dec-obs-ms* 0.0)
+(def *pf-fb-updates* (make-atomic-fxbox 0))
+(def *pf-last-obs-ms* 0.0)
+(def *pf-last-pred-ms* 0.0)
 
 (def *mode-mu* (make-mutex 'mode-selector))
 (def *req-mode-tbl* (make-hash-table))
@@ -126,9 +133,14 @@
   (set! *hold-rem* 0)
   (set! *hw-kv-res-ms* 0.0)
   (set! *hw-kv-res-r* 0)
+  (set! *hw-pf-scale-ewma* 1.0)
+  (set! *hw-dec-obs-ms* 0.0)
+  (set! *pf-last-obs-ms* 0.0)
+  (set! *pf-last-pred-ms* 0.0)
   (set! *sel-us-total* 0.0)
   (set! *req-mode-tbl* (make-hash-table))
   (mutex-unlock! *mode-mu*)
+  (atomic-fxbox-set! *pf-fb-updates* 0 (memory-order release))
   (atomic-fxbox-set! *sel-calls* 0 (memory-order release))
   (atomic-fxbox-set! *sel-switches* 0 (memory-order release))
   (atomic-fxbox-set! *sel-waves-m0* 0 (memory-order release))
@@ -207,6 +219,11 @@
            (base-max-blks (fxmax 64 (fx+ (fxquotient (fx+ ctx-long 15) (fxmax 1 s.tokens-per-block)) 8)))
            (base-seq (c-kont-seq-create s.arena base-max-blks)))
       (set! *pf-chunk-mode* pf-mode)
+      (let ((cl-env (getenv "KONTINUUM_PREFILL_CLOSED_LOOP" #f)))
+        (set! *pf-closed-loop?*
+              (not (and cl-env (or (string=? cl-env "0") (string=? cl-env "false"))))))
+      (set! *hw-pf-scale-ewma* 1.0)
+      (set! *hw-dec-obs-ms* 0.0)
       (set! *hw-pf-gpu-batch* gpu-batch)
       (when base-seq
         ;; Prefill `ctx-len` tokens in chunks of `gpu-batch` so attention reads realistic KV slabs.
@@ -366,8 +383,8 @@
                     (flmax 55.0 (flmin 220.0 (fl* 6.5 t1))))))
           (set! *hw-calibrated?* #t))))))
 
-;; Estimate prefill wave duration `T_pf(chunk, mean_ctx)` (ms) from hardware calibration + KV slope.
-(def (estimate-prefill-chunk-ms (chunk : :fixnum) (mean-ctx : :fixnum))
+;; Unscaled startup-calibrated prefill chunk duration `T_pf,raw(chunk, mean_ctx)` (ms).
+(def (estimate-prefill-chunk-ms-raw (chunk : :fixnum) (mean-ctx : :fixnum))
   => :flonum
   (let* ((base-ms
           (cond
@@ -379,7 +396,27 @@
          (kv-scale (fl* (fl/ (fixnum->flonum chunk) 64.0) 0.55)))
     (fl+ base-ms (fl* kv-scale (fl* *hw-kv-ms-per-k* extra-k)))))
 
-;; Phase L1 (Quint Spec #16 & Lean Thms 54-55): ITL-Bounded Adaptive Prefill Chunk Selector.
+;; Phase M2 (Lean Thm 59 & Quint #17): closed-loop EWMA-calibrated prefill chunk duration.
+(def (estimate-prefill-chunk-ms (chunk : :fixnum) (mean-ctx : :fixnum))
+  => :flonum
+  (let ((raw (estimate-prefill-chunk-ms-raw chunk mean-ctx)))
+    (if *pf-closed-loop?* (fl* *hw-pf-scale-ewma* raw) raw)))
+
+;; Feed live post-wave observed prefill latency back into bounded EWMA scale in `[0.65, 2.50]`.
+(def (record-prefill-wave-feedback! (chunk-rows : :fixnum) (mean-ctx : :fixnum) (obs-pf-ms : :flonum))
+  => :void
+  (when (and *pf-closed-loop?* (fx>= chunk-rows 16) (fl> obs-pf-ms 0.5) (fl< obs-pf-ms 5000.0))
+    (let* ((raw-pred (flmax 0.5 (estimate-prefill-chunk-ms-raw chunk-rows mean-ctx)))
+           (ratio (flmax 0.50 (flmin 3.00 (fl/ obs-pf-ms raw-pred))))
+           (next-scale (flmax 0.65 (flmin 2.50 (fl+ (fl* 0.70 *hw-pf-scale-ewma*) (fl* 0.30 ratio))))))
+      (set! *hw-pf-scale-ewma* next-scale)
+      (set! *pf-last-obs-ms* obs-pf-ms)
+      (set! *pf-last-pred-ms* (fl* next-scale raw-pred))
+      (atomic-fxbox-fetch-add! *pf-fb-updates* 1 (memory-order relaxed))))
+  (void))
+
+;; Phase L1 + M2 (Quint Specs #16-#17 & Lean Thms 54-55, 59): ITL-Bounded Adaptive Prefill
+;; Chunk Selector with Closed-Loop EWMA & Concurrent Decode Latency Accounting.
 ;; Returns `(values chosen-chunk clamped-by-itl? wide?)`.
 (def (select-adaptive-prefill-chunk (st : server-state) (r-dec : :fixnum)
                                     (urgent-dec? : :boolean) (mean-ctx : :fixnum)
@@ -392,7 +429,10 @@
              (usable-slabs (fxmax 2 (fx- free-slabs reserve)))
              (arena-cap (fx* usable-slabs (fxmax 1 s.tokens-per-block)))
              (hard-cap (fxmax 32 (fxmin *hw-pf-c-max* (fxmin *hw-pf-gpu-batch* arena-cap))))
-             (itl-lim (if urgent-dec? (fl* 0.60 *hw-itl-budget-ms*) *hw-itl-budget-ms*)))
+             (itl-lim (if urgent-dec? (fl* 0.60 *hw-itl-budget-ms*) *hw-itl-budget-ms*))
+             (dec-overhead (if (and *pf-closed-loop?* (fx> r-dec 0))
+                             (flmax (estimate-wave-ms r-dec) *hw-dec-obs-ms*)
+                             0.0)))
         (if (fx= r-dec 0)
           ;; Pure-prefill / cold-burst / Single-Flight Leader: widen to hardware throughput ceiling!
           (let ((c (cond
@@ -401,7 +441,8 @@
                     ((fx>= hard-cap 64) 64)
                     (else 32))))
             (values c #f (fx>= c 128)))
-          ;; Mixed wave (`R_dec > 0`): pick largest feasible chunk with `T_pf(c, ctx) <= itl-lim`.
+          ;; Mixed wave (`R_dec > 0`): pick largest feasible chunk with
+          ;; `scale * T_pf(c, ctx) + T_dec(R_dec) <= itl-lim` (Lean Theorem 59).
           (let ((chosen
                  (let lp ((cs '(256 128 64 32) :- :list))
                    => :fixnum
@@ -409,13 +450,18 @@
                     ((null? cs) 32)
                     ((let ((c (:- (car cs) :fixnum)))
                        (and (fx<= c hard-cap)
-                            (fl<= (estimate-prefill-chunk-ms c mean-ctx) itl-lim)))
+                            (fl<= (fl+ (estimate-prefill-chunk-ms c mean-ctx) dec-overhead) itl-lim)))
                      (:- (car cs) :fixnum))
                     (else (lp (cdr cs)))))))
             (values chosen (fx< chosen *hw-pf-c-max*) (fx>= chosen 128))))))))
 
 (def (adaptive-prefill-config-metrics)
   (hash ("chunk_mode" *pf-chunk-mode*)
+        ("closed_loop_ewma" *pf-closed-loop?*)
+        ("pf_scale_ewma" *hw-pf-scale-ewma*)
+        ("pf_feedback_updates" (atomic-fxbox-ref *pf-fb-updates* (memory-order acquire)))
+        ("pf_last_obs_ms" *pf-last-obs-ms*)
+        ("pf_last_pred_ms" *pf-last-pred-ms*)
         ("calibrated_pf_chunk_max" *hw-pf-c-max*)
         ("itl_budget_ms" *hw-itl-budget-ms*)
         ("calibrated_t_pf_ms"
@@ -765,7 +811,12 @@
 
 (def (record-plain-wave-feedback! (wave-rows : :fixnum) (wave-ms : :flonum))
   => :void
-  (update-hw-curve-ewma! wave-rows wave-ms))
+  (update-hw-curve-ewma! wave-rows wave-ms)
+  (when (and (fx> wave-rows 0) (fl> wave-ms 0.2) (fl< wave-ms 2000.0))
+    (set! *hw-dec-obs-ms*
+          (if (fl<= *hw-dec-obs-ms* 0.1)
+            wave-ms
+            (fl+ (fl* 0.70 *hw-dec-obs-ms*) (fl* 0.30 wave-ms))))))
 
 ;; Export live Phase G/I mode-selector metrics for `/metrics`.
 (def (mode-selector-metrics)

@@ -698,3 +698,116 @@ int32_t kont_verify_adaptive_chunk_0ulp_and_lazy_scratch(const char *backend_nam
     kont_model_destroy(m);
     return ok;
 }
+
+/* Phase M1 Conformance Oracle (Quint Spec #17 & Lean Theorem 57):
+ *   1. Tight HBM arena (`arena_blocks = 8`) prefills Session A (32 tok = 2 slabs)
+ *      and computes exact reference next-token + FP32 logits FNV-64 after a 16-tok suffix.
+ *   2. Offloads Session A to Host DRAM (`kont_seq_offload_to_dram`), verifies HBM drops
+ *      to 0 & DRAM rises to 2, then fills ALL 8 HBM slabs with Session C (128 tok = 8 slabs),
+ *      physically overwriting every recycled slab slot in `arena->slab_mem`.
+ *   3. Releases Session C, restores Session A from DRAM (`kont_seq_restore_from_dram`),
+ *      destroys `off_A`, runs the exact same 16-tok suffix, and proves bit-exact 0-ULP
+ *      token + FP32 logits FNV-64 parity and `hbm_live == 0 && dram_live == 0` on drain. */
+int32_t kont_verify_two_tier_offload_0ulp(const char *backend_name) {
+    kont_backend_id_t bid = kont_backend_parse(backend_name);
+    if (bid == KONT_BACKEND_AUTO) bid = KONT_BACKEND_CPU;
+    if (!kont_backend_available(kont_backend_name_of(bid))) return 0;
+
+    kont_model_t *m = kont_model_create(4u, 64u, 4u, 2u, 128u, 256u, 16u, 202617u);
+    if (!m) return 0;
+    kont_arena_t *arena = kont_arena_create(8u, kont_model_kv_block_bytes(m));
+    kont_engine_t *eng = arena ? kont_engine_create(kont_backend_name_of(bid), m, arena, 32u, 128u) : NULL;
+    kont_batch_ctx_t *bc = eng ? kont_batch_ctx_create(m, 32u, 128u) : NULL;
+    if (!arena || !eng || !bc) {
+        if (bc) kont_batch_ctx_destroy(bc);
+        if (eng) kont_engine_destroy(eng);
+        if (arena) kont_arena_destroy(arena);
+        kont_model_destroy(m);
+        return 0;
+    }
+
+    int32_t ok = 1;
+    kont_seq_t *s_ref = kont_seq_create(arena, 8u);
+    kont_seq_t *s_a = kont_seq_create(arena, 8u);
+    kont_offload_seq_t *off_a = NULL;
+    int32_t ref_tok = -1, res_tok = -1;
+    uint64_t ref_h = 0ULL, res_h = 0ULL;
+    if (!s_ref || !s_a) ok = 0;
+
+    /* 1. Compute reference full 48-token (32 prefix + 16 suffix) output & logits hash. */
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < 32u; ++i)
+            kont_batch_push_ex(bc, s_ref, i, (int32_t)(11u + (i * 17u) % 230u), NULL, 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 0) != 32) ok = 0;
+    }
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < 16u; ++i)
+            kont_batch_push_ex(bc, s_ref, 32u + i, (int32_t)(5u + (i * 23u) % 230u), NULL, i == 15u ? 1 : 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 2) != 16) ok = 0;
+        else {
+            ref_tok = kont_batch_result_token(bc, 15u);
+            ref_h   = kont_engine_batch_logits_fnv64(eng, 15u);
+        }
+    }
+    if (s_ref) { kont_seq_release_all(s_ref); s_ref = NULL; }
+
+    /* 2. Prefill Session A's 32-token prefix, then offload to Host DRAM. */
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < 32u; ++i)
+            kont_batch_push_ex(bc, s_a, i, (int32_t)(11u + (i * 17u) % 230u), NULL, 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 0) != 32) ok = 0;
+    }
+    if (ok) {
+        off_a = kont_seq_offload_to_dram(s_a);
+        s_a = NULL; /* consumed & released by kont_seq_offload_to_dram */
+        if (!off_a || kont_arena_live_blocks(arena) != 0u ||
+            kont_arena_dram_live_blocks(arena) != 2u ||
+            kont_arena_offloaded_blocks(arena) != 2ULL) ok = 0;
+    }
+
+    /* 3. Adversarially overwrite ALL 8 physical HBM slabs with Session C (128 tokens). */
+    if (ok) {
+        kont_seq_t *s_c = kont_seq_create(arena, 8u);
+        if (!s_c) ok = 0;
+        for (uint32_t blk = 0u; blk < 4u && ok; ++blk) {
+            kont_batch_reset(bc);
+            for (uint32_t i = 0u; i < 32u; ++i)
+                kont_batch_push_ex(bc, s_c, blk * 32u + i, (int32_t)(101u + ((blk * 32u + i) * 7u) % 140u), NULL, 0);
+            if (kont_engine_batch_exec(eng, bc, 1, 0) != 32) ok = 0;
+        }
+        if (ok && kont_arena_live_blocks(arena) != 8u) ok = 0;
+        if (s_c) kont_seq_release_all(s_c);
+    }
+
+    /* 4. Restore Session A from Host DRAM, destroy DRAM buffer, run 16-tok suffix -> 0-ULP! */
+    if (ok) {
+        s_a = kont_seq_restore_from_dram(arena, off_a, 8u);
+        kont_offload_seq_destroy(off_a);
+        off_a = NULL;
+        if (!s_a || kont_arena_dram_live_blocks(arena) != 0u ||
+            kont_arena_restored_blocks(arena) != 2ULL) ok = 0;
+    }
+    if (ok) {
+        kont_batch_reset(bc);
+        for (uint32_t i = 0u; i < 16u; ++i)
+            kont_batch_push_ex(bc, s_a, 32u + i, (int32_t)(5u + (i * 23u) % 230u), NULL, i == 15u ? 1 : 0);
+        if (kont_engine_batch_exec(eng, bc, 1, 2) != 16) ok = 0;
+        else {
+            res_tok = kont_batch_result_token(bc, 15u);
+            res_h   = kont_engine_batch_logits_fnv64(eng, 15u);
+        }
+    }
+    if (ok && (res_tok != ref_tok || res_h != ref_h || res_tok < 0)) ok = 0;
+
+    if (s_a) kont_seq_release_all(s_a);
+    if (off_a) kont_offload_seq_destroy(off_a);
+    if (ok && (kont_arena_live_blocks(arena) != 0u || kont_arena_dram_live_blocks(arena) != 0u)) ok = 0;
+    kont_batch_ctx_destroy(bc);
+    kont_engine_destroy(eng);
+    kont_arena_destroy(arena);
+    kont_model_destroy(m);
+    return ok;
+}

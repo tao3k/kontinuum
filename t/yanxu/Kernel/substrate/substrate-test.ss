@@ -367,11 +367,14 @@
         ;; Phase K2 / Quint Spec #15 & Lean Thm 51: Dual-Slot buf_logits[2] overlapped async 0-ULP!
         (check (c-kont-verify-dual-slot-logits-overlap-0ulp "metal") => 1)
         ;; Phase L1+L2 / Quint Spec #16 & Lean Thm 56: Adaptive chunk 0-ULP + zero-byte lazy CPU scratch!
-        (check (c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch "metal") => 1))
+        (check (c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch "metal") => 1)
+        ;; Phase M1 / Quint Spec #17 & Lean Thm 57: Two-tier HBM<->DRAM offload/overwrite/restore 0-ULP!
+        (check (c-kont-verify-two-tier-offload-0ulp "metal") => 1))
       (check (c-kont-verify-lineage-pool-isolation-and-0ulp "cpu") => 1)
       (check (c-kont-verify-selective-logits-0ulp "cpu") => 1)
       (check (c-kont-verify-dual-slot-logits-overlap-0ulp "cpu") => 1)
-      (check (c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch "cpu") => 1))
+      (check (c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch "cpu") => 1)
+      (check (c-kont-verify-two-tier-offload-0ulp "cpu") => 1))
 
     (test-case "Portable multi-arch CPU SIMD Q4_0 microkernel, pthread row-parallel pool & cross-backend parity"
       (let ((isa (c-kont-cpu-simd-isa-name))

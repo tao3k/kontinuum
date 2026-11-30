@@ -55,6 +55,7 @@
 (def *pf-adp-waves-clamped*  (make-atomic-fxbox 0))
 (def *pf-adp-chunk-last*     (make-atomic-fxbox 64))
 (def *pf-adp-tokens-sum*     (make-atomic-fxbox 0))
+(def *pf-wave-submit-s*      0.0)
 
 (def (record-dual-slot-logits-overlap!)
   => :void
@@ -121,7 +122,8 @@
                        (using (ps reused :- pinned-session)
                          (and (< now ps.expire-ms)
                               (string=? ps.producer-key r.producer-key)
-                              (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))
+                              (or ps.offload
+                                  (and ps.seq (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))))
                 (using (ps reused :- pinned-session) (shared-prefix-len ps.pvec r.pvec))
                 0))
              (g-spine (lookup-longest-shared-prefix s r now))
@@ -129,6 +131,7 @@
               (if (and g-spine
                        (using (gp g-spine :- pinned-session)
                          (and (< now gp.expire-ms)
+                              (or gp.seq gp.offload)
                               (string=? gp.producer-key r.producer-key))))
                 (using (gp g-spine :- pinned-session) (shared-prefix-len gp.pvec r.pvec))
                 0)))
@@ -426,6 +429,7 @@
               (values '() 0 #f #f active)
               (let* ((any-logits? (fx> logits-k 0))
                      (c-flag (if any-logits? 2 0))
+                     (_ (set! *pf-wave-submit-s* (now-s)))
                      (ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf 1 c-flag)))
                 (atomic-fxbox-fetch-add! *pf-adp-tokens-sum* total-rows (memory-order relaxed))
                 (when (fx>= (length entries) 2)
@@ -450,9 +454,10 @@
                                      (finish-fn : :procedure) (pin-ttl-fn : :procedure))
   => :list
   (using (s st :- server-state)
-    (let* ((t-pf0 (now-s))
+    (let* ((t-pf0 (if (> *pf-wave-submit-s* 0.0) *pf-wave-submit-s* (now-s)))
            (ran-pf (c-kont-engine-batch-await s.engine pf-ticket s.bctx-pf))
            (pf-ms (* (- (now-s) t-pf0) 1000.0)))
+      (set! *pf-wave-submit-s* 0.0)
       (if (not (fx= ran-pf total-rows))
         (let ((act active))
           (for-each
@@ -462,13 +467,17 @@
                 (finish-fn s r 'oom)))
             entries)
           act)
-        (let ((act active))
+        (let ((act active)
+              (ctx-sum 0)
+              (n-ent 0))
           (for-each
             (lambda (e)
               (let ((r (vector-ref e 0))
                     (ppos (:- (vector-ref e 1) :fixnum))
                     (cnt (:- (vector-ref e 2) :fixnum))
                     (fin-row (:- (vector-ref e 3) :fixnum)))
+                (set! ctx-sum (fx+ ctx-sum ppos))
+                (set! n-ent (fx+ n-ent 1))
                 (using (rr r :- gen-req)
                   (set! rr.prefill-ms (+ rr.prefill-ms pf-ms))
                   (set! rr.prefill-pos (fx+ ppos cnt))
@@ -501,6 +510,9 @@
                           (set! act (remove-eq rr act))
                           (finish-fn s rr 'length)))))))))
             entries)
+          ;; Phase M2: feed observed prefill wave duration back into closed-loop EWMA scale!
+          (when (fx> n-ent 0)
+            (record-prefill-wave-feedback! total-rows (fxquotient ctx-sum n-ent) pf-ms))
           act)))))
 
 (def (prefill-coalescer-metrics)

@@ -14,6 +14,7 @@
         :kontinuum-serve/fact-store
         :kontinuum-serve/graph-kv-serve
         :kontinuum-serve/serve-types
+        :kontinuum-serve/kv-tiering
         :kontinuum-serve/spec-pipeline
         :kontinuum-serve/mode-selector
         :kontinuum-serve/spec-batch
@@ -95,6 +96,11 @@
             ("tokens_generated" (atomic-fxbox-ref s.toks-generated (memory-order acquire)))
             ("live_cow_slabs" (c-kont-arena-live-blocks s.arena))
             ("peak_cow_slabs" (c-kont-arena-peak-live-blocks s.arena))
+            ("arena_blocks_capacity" s.arena-blocks)
+            ("bytes_per_slab" s.bytes-per-block)
+            ("hbm_live_bytes" (* (c-kont-arena-live-blocks s.arena) s.bytes-per-block))
+            ("hbm_peak_bytes" (* (c-kont-arena-peak-live-blocks s.arena) s.bytes-per-block))
+            ("kv_tiering" (kv-tiering-metrics s))
             ("cow_copy_blocks" (c-kont-arena-cow-copy-blocks s.arena))
             ("cow_copy_bytes" (c-kont-arena-cow-copy-bytes s.arena))
             ("radix_ttl_hits" (atomic-fxbox-ref s.ttl-hits (memory-order acquire)))

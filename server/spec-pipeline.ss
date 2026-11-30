@@ -17,7 +17,8 @@
         :kontinuum-substrate/ffi
         :kontinuum-serve/http-json
         :kontinuum-serve/plan-repair
-        :kontinuum-serve/serve-types)
+        :kontinuum-serve/serve-types
+        :kontinuum-serve/kv-tiering)
 
 (export opt-hash-table?
         spec-phase-ctrl
@@ -361,6 +362,10 @@
                                (sse-flush-ms : :flonum))
   (let* ((ttl-hit? (cdr (assq 'ttl-hit? info)))
          (ttl-cached (cdr (assq 'ttl-cached info)))
+         (dram-rest-pair (assq 'dram-restored? info))
+         (dram-rest? (and dram-rest-pair (eq? (cdr dram-rest-pair) #t)))
+         (dram-ms-pair (assq 'dram-restore-ms info))
+         (dram-ms (if (and dram-ms-pair (real? (cdr dram-ms-pair))) (cdr dram-ms-pair) 0.0))
          (global-spine-hit? (cdr (assq 'global-spine-hit? info)))
          (spec-w (cdr (assq 'spec-w info)))
          (spec-b (cdr (assq 'spec-branches info)))
@@ -381,6 +386,8 @@
          (ht (hash ("decoding_mode" "greedy")
                    ("radix_ttl_hit" ttl-hit?)
                    ("radix_ttl_cached_tokens" ttl-cached)
+                   ("dram_restored" dram-rest?)
+                   ("dram_restore_ms" dram-ms)
                    ("global_spine_hit" global-spine-hit?)
                    ("batch_invariant_0ulp" #t)
                    ("producer_key" (or producer-key "1:0:1:16"))
@@ -496,11 +503,11 @@
       (hash-for-each
         (lambda (sid (entry :- pinned-session))
           (when (or force-all? (>= now entry.expire-ms))
-            (set! to-del (cons (cons sid entry.seq) to-del))))
+            (set! to-del (cons (cons sid entry) to-del))))
         tbl)
       (for-each
         (lambda (pair)
-          (c-kont-seq-release-all (cdr pair))
+          (release-pinned-entry! s (cdr pair) #t)
           (hash-remove! tbl (car pair)))
         to-del)
       (sweep-global-spines! s now force-all?)
@@ -538,13 +545,15 @@
                        (using (ps reused :- pinned-session)
                          (and (< now ps.expire-ms)
                               (string=? ps.producer-key r.producer-key)
-                              (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))
+                              (or ps.offload
+                                  (and ps.seq (fx>= (c-kont-radix-lookup s.radix ps.phash now) 0))))))
                 (using (ps reused :- pinned-session) (shared-prefix-len ps.pvec r.pvec))
                 0))
              (lcp-glob
               (if (and g-spine
                        (using (gp g-spine :- pinned-session)
                          (and (< now gp.expire-ms)
+                              (or gp.seq gp.offload)
                               (string=? gp.producer-key r.producer-key))))
                 (using (gp g-spine :- pinned-session) (shared-prefix-len gp.pvec r.pvec))
                 0))
@@ -553,17 +562,25 @@
              (best-ps (if use-glob? g-spine reused)))
         (if (fx> best-lcp 0)
           (using (ps best-ps :- pinned-session)
-            (let* ((start-pos (if (fx= best-lcp r.plen) (fxmax 0 (fx- best-lcp 1)) best-lcp))
-                   (tpb s.tokens-per-block)
-                   (keep-blks (fxquotient (fx+ start-pos (fx- tpb 1)) tpb)))
-              (set! r.ttl-hit? #t)
-              (set! r.ttl-cached start-pos)
-              (set! r.global-spine-hit? use-glob?)
-              (set! r.seq (c-kont-seq-fork-prefix ps.seq keep-blks))
-              (set! r.prefill-pos start-pos)
-              (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
-              (when use-glob?
-                (atomic-fxbox-fetch-add! s.global-spine-hits 1 (memory-order relaxed)))))
+            (let-values (((ready? from-dram? rest-ms)
+                          (restore-pinned-entry-to-hbm! s ps (not use-glob?) max-blks now)))
+              (if (and ready? ps.seq)
+                (let* ((start-pos (if (fx= best-lcp r.plen) (fxmax 0 (fx- best-lcp 1)) best-lcp))
+                       (tpb s.tokens-per-block)
+                       (keep-blks (fxquotient (fx+ start-pos (fx- tpb 1)) tpb)))
+                  (set! r.ttl-hit? #t)
+                  (set! r.ttl-cached start-pos)
+                  (set! r.dram-restored? from-dram?)
+                  (set! r.dram-restore-ms rest-ms)
+                  (set! r.global-spine-hit? use-glob?)
+                  (set! r.seq (c-kont-seq-fork-prefix ps.seq keep-blks))
+                  (set! r.prefill-pos start-pos)
+                  (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+                  (when use-glob?
+                    (atomic-fxbox-fetch-add! s.global-spine-hits 1 (memory-order relaxed))))
+                (begin
+                  (set! r.seq (c-kont-seq-create s.arena max-blks))
+                  (set! r.prefill-pos 0)))))
           (begin
             (set! r.seq (c-kont-seq-create s.arena max-blks))
             (set! r.prefill-pos 0)))
@@ -841,7 +858,7 @@
                   req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe producer-key) producer-key
                   (fxmax 1 max-toks) ban-substr session-id tool-ttl-ms dl stream? contract
                   (make-atomic-fxbox 0)
-                  #f #f #f cdfa (and cdfa dfa-owned? #t) dfa-start dfa-start '() 0 0 0 '() #f 0 s-hash s-tlen p-entries #f
+                  #f #f #f cdfa (and cdfa dfa-owned? #t) dfa-start dfa-start '() 0 0 0 '() #f 0 #f 0.0 s-hash s-tlen p-entries #f
                   (if cdfa 0 (fxmax -2 spec-w)) (fxmax 1 spec-b) (fxmax 0 ad-cut)
                   verify-logits? disable-sharing?
                   0 0 0 0 0 2000 0 0 0.0 0 14695981039346656037
