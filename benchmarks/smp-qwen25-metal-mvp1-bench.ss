@@ -17,7 +17,7 @@
 
 (import :std/control
         :std/sync/atomic
-        :kontinuum-substrate/ffi)
+        :tao3k/kontinuum/csrc/ffi)
 (export main)
 
 (def (now-s) (##current-time-point))

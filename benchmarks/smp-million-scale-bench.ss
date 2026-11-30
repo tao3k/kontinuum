@@ -17,10 +17,10 @@
 (import :std/sync/atomic
         :std/sync/nursery
         :std/actor
-        :kontinuum-substrate/ffi
-        :kontinuum-bench/common
-        :kontinuum-bench/adaptive-scheduler
-        :kontinuum-bench/smp-fork-baselines)
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/benchmarks/lib/common
+        :tao3k/kontinuum/benchmarks/lib/adaptive-scheduler
+        :tao3k/kontinuum/benchmarks/lib/smp-fork-baselines)
 (export main)
 
 (def proto:/kont-million-rpc "/tao3k/kontinuum/million-rpc/v1")

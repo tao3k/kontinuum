@@ -8,7 +8,7 @@
 
 (import "./types.ss"
         "../concurrency/objects.ss"
-        :kontinuum-substrate/ffi)
+        :tao3k/kontinuum/csrc/ffi)
 (export with-finally
         with-cow-arena
         with-cow-fork

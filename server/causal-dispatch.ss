@@ -12,12 +12,12 @@
 
 (import :std/sync/atomic
         :std/net/http/server
-        :kontinuum-serve/http-json
-        :kontinuum-serve/plan-repair
-        :kontinuum-serve/serve-types
-        :kontinuum-serve/kv-tiering
-        :kontinuum-serve/spec-pipeline
-        :kontinuum-serve/dfa-tools
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/kv-tiering
+        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/runtime/evidence/store)
 

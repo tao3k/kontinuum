@@ -9,10 +9,10 @@
 ;;;   - `compare-tree-workloads.ss`:  [1] Deep MCTS Tree Search, [2] Semantic Rollback
 ;;;   - `compare-agent-workloads.ss`: [3] Linear Fence + Tool Agent, [4] 3-Tag Marks, [5] GRPO 0-ULP
 
-(import :kontinuum-substrate/ffi
-        :kontinuum-bench/common
-        :kontinuum-bench/compare-tree-workloads
-        :kontinuum-bench/compare-agent-workloads)
+(import :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/benchmarks/lib/common
+        :tao3k/kontinuum/benchmarks/lib/compare-tree-workloads
+        :tao3k/kontinuum/benchmarks/lib/compare-agent-workloads)
 (export main)
 
 (def (main . _args)

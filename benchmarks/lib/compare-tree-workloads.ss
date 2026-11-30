@@ -8,8 +8,8 @@
 ;;;   [2] Mid-Stream Dependent Semantic Contract Rollback (SRFI-226 Checkpoint)
 
 (import :std/control
-        :kontinuum-substrate/ffi
-        :kontinuum-bench/common)
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/benchmarks/lib/common)
 
 (export bench-mcts-tree-search
         bench-semantic-rollback)

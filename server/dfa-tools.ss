@@ -8,11 +8,11 @@
 
 (import :std/sync/atomic
         :std/net/http/server
-        :kontinuum-substrate/ffi
-        :kontinuum-serve/http-json
-        :kontinuum-serve/plan-repair
-        :kontinuum-serve/serve-types
-        :kontinuum-serve/spec-pipeline
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
 

@@ -11,7 +11,7 @@
 ;;; :std/actor/nursery, :std/control SRFI-226). Under stock non-SMP Gerbil,
 ;;; falls back to a portable sequential nursery.
 
-(import :kontinuum-substrate/ffi
+(import :tao3k/kontinuum/csrc/ffi
         "types.ss")
 
 (defsyntax (%if-unified-nursery stx)

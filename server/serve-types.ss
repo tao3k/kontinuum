@@ -7,11 +7,12 @@
 ;;; `kontinuum-serve` (ADR-0005).
 
 (import :std/sync/atomic
-        :kontinuum-substrate/ffi
-        :kontinuum-serve/http-json
-        :kontinuum-serve/fact-store
-        :kontinuum-serve/plan-repair
-        :kontinuum-serve/graph-kv-serve)
+        :std/sync/completion
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/graph-kv-serve)
 
 (export (struct-out pinned-session)
         (struct-out gen-req)
@@ -97,8 +98,7 @@
    (block-count    :- :fixnum)
    (pf-seq         :? :foreign)  ;; Disjoint reserved HBM kont_seq_t* during async prefetch (Phase N2)
    (pf-state       :  AtomicFxBox)
-   (pf-mu          :- :mutex)
-   (pf-cv          :- :condvar))
+   (pf-done        :? Completion))
   final: #t)
 
 (def (make-hbm-pinned-session (seq : :foreign) (pvec : :vector) (phash : :integer)
@@ -106,7 +106,7 @@
                               (now : :integer) (block-count : :fixnum))
   => pinned-session
   (make-pinned-session seq #f pvec phash expire-ms producer-key now block-count
-                       #f (make-atomic-fxbox 0) (make-mutex 'pf-entry) (make-condition-variable 'pf-entry)))
+                       #f (make-atomic-fxbox 0) #f))
 
 ;;; Fixed-slot Gerbil v0.19 typed per-request state owned by the GPU scheduler.
 (defstruct gen-req
@@ -439,25 +439,18 @@
         (lp (fx+ i 1))))
     out))
 
-;; Join barrier for any in-flight SMP async DRAM->HBM copy (Quint Spec #18 `invNoPrematureFreeWhileCopying`).
+;; Join barrier for any in-flight SMP async DRAM->HBM copy (Quint Spec #18 `invNoPrematureFreeWhileCopying`)
+;; via upstream `:std/sync/completion` (zero manual mutex/condvar wait loop).
 (def (await-pinned-prefetch! (entry : pinned-session))
   => :fixnum
   (using (ps entry :- pinned-session)
     (let ((st (atomic-fxbox-ref ps.pf-state (memory-order acquire))))
       (if (not (fx= st 1))
         st
-        (begin
-          (mutex-lock! ps.pf-mu)
-          (let lp ()
-            (let ((cur (atomic-fxbox-ref ps.pf-state (memory-order acquire))))
-              (if (fx= cur 1)
-                (begin
-                  (mutex-unlock! ps.pf-mu ps.pf-cv)
-                  (mutex-lock! ps.pf-mu)
-                  (lp))
-                (begin
-                  (mutex-unlock! ps.pf-mu)
-                  cur)))))))))
+        (let ((comp ps.pf-done))
+          (when comp
+            (completion-wait! comp))
+          (atomic-fxbox-ref ps.pf-state (memory-order acquire)))))))
 
 ;; Canonical zero-leak, zero-UAF destructor for a two-tier `pinned-session` (HBM, DRAM, or prefetching).
 (def (release-pinned-entry! (st : server-state) (entry : pinned-session) (is-session? : :boolean))
@@ -465,6 +458,7 @@
   (using ((s st :- server-state)
           (ps entry :- pinned-session))
     (await-pinned-prefetch! ps)
+    (set! ps.pf-done #f)
     (when ps.pf-seq
       (c-kont-seq-release-all ps.pf-seq)
       (set! ps.pf-seq #f))
@@ -489,10 +483,11 @@
              (keep-blks (fxquotient (fx+ tok-len (fx- tpb 1)) tpb))
              (ttl (or r.tool-ttl-ms 600000))
              (existing (hash-get s.spine-seqs phash)))
-        (when (or (not existing)
-                  (using (ps existing :- pinned-session)
-                    (or (>= now ps.expire-ms)
-                        (not (string=? ps.producer-key r.producer-key)))))
+        (cond
+         ((or (not existing)
+              (using (ps existing :- pinned-session)
+                (or (>= now ps.expire-ms)
+                    (not (string=? ps.producer-key r.producer-key)))))
           (when existing
             (release-pinned-entry! s existing #f))
           (let ((forked (c-kont-seq-fork-prefix r.seq keep-blks)))
@@ -504,7 +499,13 @@
                                                   (+ now ttl)
                                                   r.producer-key
                                                   now
-                                                  (c-kont-seq-block-count forked))))))))))
+                                                  (c-kont-seq-block-count forked))))))
+         (else
+          ;; Refresh TTL & LRU access timestamp on matching live global spine so session
+          ;; and spine expiration stay aligned on follow-up turns.
+          (using (ps existing :- pinned-session)
+            (set! ps.expire-ms (+ now ttl))
+            (set! ps.last-access-ms now))))))))
 
 (def (pin-global-spine! (st : server-state) (req : gen-req) (now : :integer))
   => :void

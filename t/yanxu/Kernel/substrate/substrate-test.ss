@@ -4,7 +4,7 @@
 
 (import :std/test
         :clan/poo/object
-        :kontinuum-substrate/ffi
+        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 (export substrate-test)
 
@@ -380,7 +380,11 @@
       (check (c-kont-verify-dual-slot-logits-overlap-0ulp "cpu") => 1)
       (check (c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch "cpu") => 1)
       (check (c-kont-verify-two-tier-offload-0ulp "cpu") => 1)
-      (check (c-kont-verify-async-prefetch-0ulp "cpu") => 1))
+      (check (c-kont-verify-async-prefetch-0ulp "cpu") => 1)
+      ;; Phase P1 / Quint Spec #20 & Lean Thms 66-67: Zero-Page-Fault Reusable Host-DRAM Slab Pool
+      ;; multi-cycle reuse, cross-tenant overwrite, concurrent pthread restore & safe idle trim!
+      (check (c-kont-verify-dram-pool-reuse-0ulp 128 16384 6) => 1)
+      (check (c-kont-verify-dram-pool-reuse-0ulp 720 4096 4) => 1))
 
     (test-case "Portable multi-arch CPU SIMD Q4_0 microkernel, pthread row-parallel pool & cross-backend parity"
       (let ((isa (c-kont-cpu-simd-isa-name))

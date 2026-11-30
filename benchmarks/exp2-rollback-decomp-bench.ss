@@ -18,8 +18,8 @@
 ;;;   4. release_ms   — GPU sync & COW slab reclamation
 
 (import :std/control
-        :kontinuum-substrate/ffi
-        :kontinuum-bench/common)
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/benchmarks/lib/common)
 (export main)
 
 (def %eff-rollback-ckpt (make-effect 'kont-rollback-ckpt))

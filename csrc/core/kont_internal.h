@@ -11,10 +11,13 @@
 
 #include "kont_abi.h"
 
+#include <pthread.h>
 #include <stdatomic.h>
 
-#define KONT_CACHELINE  64
-#define KONT_MAX_SHARDS 32
+#define KONT_CACHELINE             64
+#define KONT_MAX_SHARDS            32
+#define KONT_DRAM_POOL_CHUNK_SLABS 64u
+#define KONT_DRAM_POOL_MAX_CHUNKS  256u
 
 /* 16-byte-aligned split-SoA Q4_0 matrix layout (4.5 bits/weight, group_size=32):
  *   [0 .. qs_bytes-1]:      N * (K / 2) bytes of packed 4-bit nibbles (16B per 32-weight block)
@@ -49,6 +52,18 @@ struct kont_arena {
     _Atomic uint64_t  restored_blocks;
     kont_slab_meta_t *meta;
     uint8_t          *slab_mem;
+    /* Phase P1 (Quint Spec #20 & Lean Thms 66--67): Zero-Page-Fault Reusable Host-DRAM Slab Pool.
+     * Pointer-stable 64-slab chunks allow lock-free concurrent Stage-2 SMP memcpy readers. */
+    pthread_mutex_t   dram_pool_mu;
+    int32_t           dram_pool_enabled;
+    uint32_t          dram_pool_cap;
+    uint32_t          dram_pool_num_chunks;
+    uint32_t          dram_pool_alloc_blocks;
+    uint32_t          dram_pool_free_top;
+    uint8_t          *dram_pool_chunks[KONT_DRAM_POOL_MAX_CHUNKS];
+    int32_t          *dram_pool_free_stack;
+    _Atomic uint64_t  dram_pool_hits;
+    _Atomic uint64_t  dram_pool_misses;
 };
 
 struct kont_offload_seq {
@@ -56,6 +71,8 @@ struct kont_offload_seq {
     uint32_t      num_blocks;
     uint32_t      bytes_per_block;
     uint8_t      *dram_mem;
+    int32_t      *pool_slot_ids;
+    uint8_t       from_pool;
 };
 
 struct kont_seq {

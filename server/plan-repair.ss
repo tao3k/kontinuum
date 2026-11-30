@@ -12,7 +12,7 @@
 ;;;   - `max_budget`: per-step and cumulative numeric budget cap (`price`/`cost`/`amount`/`$N`)
 ;;;   - `forbidden_tokens`: policy / safety substring bans (case-insensitive)
 
-(import :kontinuum-substrate/ffi
+(import :tao3k/kontinuum/csrc/ffi
         "./http-json.ss")
 
 (export (struct-out plan-contract)

@@ -16,7 +16,7 @@
 
 (import :gerbil/runtime/c3
         :std/sync/atomic
-        :kontinuum-serve/http-json)
+        :tao3k/kontinuum/server/http-json)
 
 (export (struct-out graph-kv-store)
         gkv-json-value?

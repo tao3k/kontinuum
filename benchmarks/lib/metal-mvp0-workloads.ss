@@ -10,8 +10,8 @@
 (import :std/control
         :std/sync/atomic
         :std/sync/nursery
-        :kontinuum-substrate/ffi
-        :kontinuum-bench/common)
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/benchmarks/lib/common)
 
 (export bench-smp-12core-metal-mcts
         bench-metal-semantic-rollback

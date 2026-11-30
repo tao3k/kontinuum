@@ -659,6 +659,7 @@
                           (cfg (%hpath mm "prefill_coalescer" "adaptive_chunk_config")))
                       (check (hash-table? kt) => #t)
                       (check (%hget kt "enabled") => #t)
+                      (check (%hget kt "dram_pool_enabled") => #t)
                       (check (%hget kt "async_prefetch_enabled") => #t)
                       (check (%hget kt "prefetch_gate_mode") => "cost")
                       (check (> (%hget kt "copy_ms_per_slab_ewma") 0.0) => #t)

@@ -12,7 +12,7 @@
 ;;; execution with full C_token attribution and zero-leak KV verification.
 
 (import :gerbil-ascent/program/api
-        :kontinuum-substrate/ffi
+        :tao3k/kontinuum/csrc/ffi
         (only-in "../graph-ir/objects.ss"
                  make-transformer-decode-graph
                  graph-incremental-repair!

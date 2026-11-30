@@ -4,7 +4,7 @@
 
 ;;; Platform Hardware Taxonomy, Portable CPU SIMD Introspection, and
 ;;; Isolated Live-Evolution Metal PSO Qualification FFI bindings (ADR-0009).
-;;; Re-exported transparently by `:kontinuum-substrate/ffi`.
+;;; Re-exported transparently by `:tao3k/kontinuum/csrc/ffi`.
 
 (export
   ;; OS & Hardware Backend Taxonomy (ADR-0009)
@@ -63,7 +63,7 @@
   (c-declare "static char *kont_backend_runtime_api_shim(const char *nm) { return (char *)kont_backend_runtime_api(nm); }")
   (c-declare "static char *kont_cpu_simd_isa_name_shim(void) { return (char *)kont_cpu_simd_isa_name(); }")
 
-  (namespace ("kontinuum-substrate/ffi-platform#"
+  (namespace ("tao3k/kontinuum/csrc/ffi-platform#"
               c-kont-host-os-name
               c-kont-host-arch-name
               c-kont-backend-count

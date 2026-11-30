@@ -19,7 +19,7 @@
 ;;;   Pruning (dead-state free) -> C11 `kont_dfa_t*` with lazy per-state 152k
 ;;;   BPE vocabulary bitset masks.
 
-(import :kontinuum-substrate/ffi)
+(import :tao3k/kontinuum/csrc/ffi)
 
 (export (struct-out response-format-spec)
         canonical-json-string

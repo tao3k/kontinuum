@@ -18,7 +18,7 @@
         :std/sync/threads
         :gerbil/runtime/thread
         (prefix-in :std/control ctrl.)
-        :kontinuum-substrate/ffi
+        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/runtime/concurrency/objects)
 (export main)
 

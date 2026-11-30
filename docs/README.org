@@ -35,6 +35,7 @@ empirical evaluation reports for Kontinuum.
 
 - [[file:../dev/proofs/README.org][Model-Checked Execution Invariants & Lean 4 Theorems (Quint + Lean 4)]]
 - [[file:../benchmarks/README.org][Benchmarks, Architecture Claims & Measured Results]]
+- [[file:../dev/evidence/qwen05-sglang-matrix.org][Qwen2.5-0.5B Strict 0-ULP vs. SGLang Controlled Matrix (2.281 s audited)]]
 - [[file:../dev/evidence/m2-3b-competitive-evaluation.org][M2 Pro Competitive Evaluation (Experiments 1--6)]]
 - [[file:../dev/evidence/mvp2-q4-3b-million-smp-gateway-report.org][MVP-2 & True-SMP Gateway Report]]
 - [[file:../dev/evidence/mvp1-real-qwen25-metal-report.org][MVP-1 Real Qwen2.5 Report]]

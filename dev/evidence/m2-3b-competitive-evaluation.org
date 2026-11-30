@@ -394,7 +394,18 @@ client-disconnect cancellations, *8/8* matched =504= timeouts, *0* errors,
 | *3*: External tool-write receipt across rollback | =invExternalWriteMonotonicity= + Lean Thm 4 | *PASS*: Duplicate =W-search-tokyo-001= rejected idempotently (=created=false=); post-write rollback (=repairs=1=) preserved =external_writes_preserved=1=. |
 | *4*: Mid-stream TCP SSE drop + Radix-TTL drain | =invExactSlabRefcountConservation= + =invZeroLeakWhenDrained= | *PASS*: 250 ms keepalive detected dropped socket immediately (=cancelled=1=); post-=DELETE /v1/sessions= drained cleanly to =active=0=, =oom=0=, =live_cow_slabs=0=. |
 
-* Experiment 6: Formal-First P1/P2 Async Metal Pipeline, 2-Barrier In-Register FlashGQA, Fused Residual+RMSNorm, 189 GB/s 0-ULP LM-Head & SGLang Parity
+* Experiment 6: Formal-First P1/P2 Async Metal Pipeline, 2-Barrier In-Register FlashGQA, Fused Residual+RMSNorm & 189 GB/s 0-ULP LM-Head
+
+*Superseding Notice (Audited 2,048 -> 24 Matrix)*: The single-request
+=Qwen2.5-0.5B-Instruct= (=2,048-in -> 24-out=) latency rows below were early
+pre-ABI-matrix probes and are *superseded* by the controlled 20-call, 4-process
+release audit in [[file:qwen05-sglang-matrix.org][qwen05-sglang-matrix.org]]: current strict 0-ULP FP16 HTTP
+measures *2.281 s* pooled median (=2.139--2.670 s=, =max 0 ULP= across all
+=24 x 151,936= FP32 logits), and optional non-0-ULP MPS prefill measures
+*1.541 s* ([[file:qwen05-mps-prefill.org][qwen05-mps-prefill.org]]). Because upstream SGLang MLX PR #41264
+(*1.40 s* main / *1.14 s* PR on Apple M2 in BF16) differs in hardware, precision,
+and timing disclosure, it is *not* a same-host comparison and Kontinuum does
+*not* claim single-request leadership over SGLang on this workload.
 
 - *Formal-First Protocol & Unbounded Proofs*:
   - Quint model:
@@ -450,16 +461,16 @@ client-disconnect cancellations, *8/8* matched =504= timeouts, *0* errors,
     =w_gate=/=w_up= =N=4864= decode latency from *20.33 ms -> 7.90 ms*), and P2
     64-row single-wave padding (=buf_batch_cap=, eliminating all 187 tail
     dispatches on =B=2047= / =1023= / =127=).
-- *Single-Request SGLang Parity (Live HTTP/SSE =kontinuum-serve=, =Qwen2.5-0.5B-Instruct=, 2,048-in + 24-out, greedy, 0 cache hits)*:
+- *Single-Request =2,048-in -> 24-out= (=Qwen2.5-0.5B-Instruct=, greedy, 0 cache hits; synced to [[file:qwen05-sglang-matrix.org][qwen05-sglang-matrix.org]])*:
 
-| Engine / Configuration | Hardware | Weight & Activation Precision | Strict 0-ULP Batch Invariance | Median Total (min--max) | Speedup vs Baseline |
-|------------------------+----------+-------------------------------+-------------------------------+-------------------------+---------------------|
-| Kontinuum baseline (scalar GEMV prefill) | M2 Pro (19-core) | FP16 weights, FP32 act | Yes | *5.174 s* (4.17 s prior tree) | 1.00x |
-| SGLang MLX main (=6103a8c=, upstream) | M2 | BF16 weights, BF16 act | No | *1.40 s* | 3.70x |
-| SGLang MLX PR #41264 (upstream, unmerged) | M2 | BF16 weights, BF16 act | No | *1.14 s* | 4.54x |
-| Kontinuum P1 (0-ULP =64x64_dirA= + All-FP32 FlashGQA) | M2 Pro (19-core) | FP16 weights, full FP32 act | Yes (151,936-logit bit-exact) | *1.214 s* (1.162--1.250 s) | 4.26x |
-| *Kontinuum P2 (default strict 0-ULP FP16 + 2-Barrier FlashGQA + Fused Residual+RMSNorm + 189 GB/s LM-Head)* | M2 Pro (19-core) | *FP16 weights, full FP32 act* | *Yes (151,936-logit bit-exact)* | *1.137 s* (*1.027 s* warm / *1.046--1.150 s* T1--T5; =TTFT_min=659.2 ms=, =tail_min=15.06 ms/tok=) | *4.55x* (beats SGLang main by *18.8%* and beats PR #41264 even at median!) |
-| *Kontinuum P2 (=Q4_0= + 2-Barrier FlashGQA + Fused Residual+RMSNorm)* | M2 Pro (19-core) | Q4_0 weights, full FP32 act | *Yes (151,936-logit bit-exact)* | *1.005 s* (*0.995--1.097 s*; =TTFT_min=673.7 ms=, =tail_min=12.85 ms/tok=) | *5.15x* (beats PR #41264 by *11.8%*, sub-1.0 s min!) |
+| Engine / Configuration | Hardware | Weight & Activation Precision | Strict 0-ULP Batch Invariance | Median Total (range) | Audit Status / Notes |
+|------------------------+----------+-------------------------------+-------------------------------+----------------------+----------------------|
+| Kontinuum baseline (scalar GEMV prefill) | M2 Pro (19-core) | FP16 weights, FP32 act | Yes | *5.174 s* (4.17 s prior tree) | Historical baseline |
+| *Kontinuum current strict 0-ULP HTTP default (audited 20 calls / 4 procs)* | M2 Pro (19-core) | *FP16 weights, full FP32 act* | *Yes (24×151,936 FP32 0-ULP)* | *2.281 s* (=2.139--2.670 s=) | *Canonical audited release* ([[file:qwen05-sglang-matrix.org][matrix]]) |
+| Kontinuum optional MPS prefill (non-0-ULP) | M2 Pro (19-core) | FP16 weights, MPS prefill | No | *1.541 s* | Controlled matrix ([[file:qwen05-mps-prefill.org][mps-prefill]]) |
+| SGLang MLX main (=6103a8c=, upstream report, *not* same-host) | M2 | BF16 weights, BF16 act | No | *1.40 s* (upstream) | Different HW/precision/timer boundaries |
+| SGLang MLX PR #41264 (upstream report, *not* same-host) | M2 | BF16 weights, BF16 act | No | *1.14 s* (upstream) | Different HW/precision/timer boundaries |
+| Kontinuum P2 historical probe (superseded pre-ABI-matrix) | M2 Pro (19-core) | FP16 / Q4_0, FP32 act | Yes | 1.137 s (FP16) / 1.005 s (Q4_0) | *Superseded by 2.281 s audited matrix above* |
 
   Note: P2 also accelerates Kontinuum's differentiated *Qwen2.5-3B-Instruct =Q4_0=*
   4,096-token branching workload (Exp 1): 4K prefill drops from *12,546.10 ms ->
