@@ -273,7 +273,11 @@ __global__ void kont_cu_rope_kv_scatter(float *__restrict__ Q, float *__restrict
 __device__ __forceinline__ float cu_q4_dot_block(uint4 qw, const float4 *a4) {
     uint32_t words[4] = {qw.x, qw.y, qw.z, qw.w};
     float block_sum = 0.0f;
+#if defined(__CUDA_ARCH__) || defined(__clang__)
     #pragma unroll
+#elif defined(__GNUC__)
+    #pragma GCC unroll 4
+#endif
     for (int wi = 0; wi < 4; ++wi) {
         uint32_t w = words[wi];
         float4 lo = a4[wi * 2], hi = a4[wi * 2 + 1];
