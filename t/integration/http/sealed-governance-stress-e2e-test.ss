@@ -27,14 +27,14 @@
         (lp (+ i 1))))
     (get-output-string out)))
 
-(def (%launch-serve port (extra-env '()))
+(def (%launch-serve port (extra-env '()) (backend "auto"))
   (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
          (model-dir ".cache/models/Qwen2.5-0.5B-Instruct")
          (env (append
                 (list (string-append "KONTINUUM_PORT=" (number->string port))
                       (string-append "KONTINUUM_MODEL_DIR=" model-dir)
                       "KONTINUUM_DTYPE=q4_0"
-                      "KONTINUUM_BACKEND=auto"
+                      (string-append "KONTINUUM_BACKEND=" backend)
                       "KONTINUUM_FORMAT=auto")
                 extra-env)))
     (open-process
@@ -426,6 +426,90 @@
                              " restores=" (%hpath m "kv_tiering" "restore_events")
                              " replay_rebuilds=" (%hpath m "online_solver" "replay_rebuilds")
                              " oom=0 dram_restore_0ulp=#t")))))
+          (finally
+            (%kill-pid! (process-pid proc))
+            (with-catch void (lambda () (close-port proc)))))))
+
+    (test-case "Part 3: Live Backend-Agnostic CPU SIMD Serving + Advanced JSON Schema DFA + Auto-Tool SSE"
+      (let* ((port (%pick-free-port))
+             (proc (%launch-serve port '("KONTINUUM_ARENA_BLOCKS=256") "cpu")))
+        (try
+          (%wait-health port 60)
+          (let-values (((st-h h) (%http-json port "GET" "/health")))
+            (check st-h => 200)
+            (check (%hget h "backend") => "cpu")
+            ;; 1. Advanced JSON Schema (required + 7 optional fields + nullable + JSON-safe pattern) on CPU SIMD
+            (let* ((adv-schema
+                    (hash ("type" "object")
+                          ("properties"
+                           (hash ("ticket" (hash ("type" "string") ("pattern" "^TK-[0-9]{3}$")))
+                                 ("note"   (hash ("type" "string") ("maxLength" 12) ("nullable" #t)))
+                                 ("opt1"   (hash ("type" "boolean")))
+                                 ("opt2"   (hash ("type" "integer")))
+                                 ("opt3"   (hash ("type" "string") ("maxLength" 8)))
+                                 ("opt4"   (hash ("type" "boolean")))
+                                 ("opt5"   (hash ("type" "integer")))
+                                 ("opt6"   (hash ("type" "string") ("maxLength" 8)))
+                                 ("opt7"   (hash ("type" "boolean")))))
+                          ("required" (list "ticket" "note"))))
+                   (req-dfa
+                    (hash ("messages" (list (hash ("role" "user")
+                                                  ("content" "Return compact JSON with only ticket and note: {\"ticket\":\"TK-104\",\"note\":null}"))))
+                          ("max_tokens" 96)
+                          ("temperature" 0.0)
+                          ("disable_sharing" #t)
+                          ("response_format"
+                           (hash ("type" "json_schema")
+                                 ("json_schema" (hash ("name" "cpu_adv_schema")
+                                                      ("schema" adv-schema))))))))
+              (let-values (((st-d r-d) (%http-json port "POST" "/v1/chat/completions" req-dfa)))
+                (check st-d => 200)
+                (let* ((txt (%hpath (car (%hget r-d "choices")) "message" "content"))
+                       (parsed (string->json txt %json-opts))
+                       (so (%hpath r-d "kontinuum" "structured_output")))
+                  (check (hash-table? parsed) => #t)
+                  (check (string? (%hget parsed "ticket")) => #t)
+                  (check (hash-key? parsed "note") => #t)
+                  (check (%hget so "dfa_accepted") => #t))))
+            ;; 2. CPU SIMD Radix-TTL warm reuse 0-ULP logits_chain parity vs cold
+            (let* ((prompt "System: deterministic CPU SIMD verification.\nQuestion: What is 2+2?\nAnswer:")
+                   (r-w0 (hash ("prompt" prompt) ("max_tokens" 8) ("verify_logits" #t)
+                               ("session_id" "cpu-s1") ("tool_ttl_ms" 60000)))
+                   (r-w1 (hash ("prompt" (string-append prompt " 4. Next:")) ("max_tokens" 6) ("verify_logits" #t)
+                               ("session_id" "cpu-s1") ("tool_ttl_ms" 60000)))
+                   (r-c1 (hash ("prompt" (string-append prompt " 4. Next:")) ("max_tokens" 6) ("verify_logits" #t)
+                               ("disable_sharing" #t))))
+              (let-values (((s0 _0) (%http-json port "POST" "/v1/completions" r-w0))
+                           ((s1 j1) (%http-json port "POST" "/v1/completions" r-w1))
+                           ((sc jc) (%http-json port "POST" "/v1/completions" r-c1)))
+                (check s0 => 200)
+                (check s1 => 200)
+                (check sc => 200)
+                (check (%hpath j1 "kontinuum" "radix_ttl_hit") => #t)
+                (check (%hget (car (%hget j1 "choices")) "text")
+                       => (%hget (car (%hget jc "choices")) "text"))
+                (check (%hpath j1 "kontinuum" "logits_chain")
+                       => (%hpath jc "kontinuum" "logits_chain"))))
+            ;; 3. Streaming SSE under tool_choice="auto": prose streams immediately without blocking
+            (let* ((auto-tools
+                    (list (hash ("type" "function")
+                                ("function" (hash ("name" "get_weather")
+                                                  ("parameters" (hash ("type" "object")
+                                                                      ("properties" (hash ("city" (hash ("type" "string")))))
+                                                                      ("required" (list "city"))))))))))
+              (let-values (((st-s frames done?)
+                            (%http-sse port "/v1/chat/completions"
+                              (hash ("messages" (list (hash ("role" "user")
+                                                            ("content" "Reply with one short word: hello"))))
+                                    ("tools" auto-tools)
+                                    ("tool_choice" "auto")
+                                    ("max_tokens" 8)
+                                    ("stream" #t)
+                                    ("disable_sharing" #t)))))
+                (check st-s => 200)
+                (check done? => #t)
+                (check (> (length frames) 0) => #t)))
+            (displayln "[SCHEME LIVE CPU SIMD BACKEND-AGNOSTIC E2E] backend=cpu adv_schema_dfa=#t cpu_radix_0ulp=#t auto_tool_sse=#t"))
           (finally
             (%kill-pid! (process-pid proc))
             (with-catch void (lambda () (close-port proc)))))))))

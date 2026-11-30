@@ -99,6 +99,8 @@
           (lp (cdr cur) prev acc)
           (lp (cdr cur) v (cons v acc)))))))
 
+(def %hex-digits "0123456789abcdef")
+
 (def (json-escape-string (s : :string))
   => :string
   (let ((n (string-length s))
@@ -106,13 +108,20 @@
     (write-char #\" out)
     (let lp ((i 0 :- :fixnum))
       (when (fx< i n)
-        (let ((c (string-ref s i)))
+        (let* ((c (string-ref s i))
+               (cp (char->integer c)))
           (cond
            ((char=? c #\") (display "\\\"" out))
            ((char=? c #\\) (display "\\\\" out))
+           ((char=? c #\backspace) (display "\\b" out))
+           ((fx= cp 12) (display "\\f" out))
            ((char=? c #\newline) (display "\\n" out))
            ((char=? c #\return) (display "\\r" out))
            ((char=? c #\tab) (display "\\t" out))
+           ((fx< cp 32)
+            (display "\\u00" out)
+            (write-char (string-ref %hex-digits (fxarithmetic-shift-right cp 4)) out)
+            (write-char (string-ref %hex-digits (fxand cp 15)) out))
            (else (write-char c out))))
         (lp (fx+ i 1))))
     (write-char #\" out)
@@ -202,6 +211,20 @@
           (lp (cdr cur) (fx+ hi 1)
               (if (fx< pos lo) (cons (cons pos (fx- lo 1)) acc) acc)))))))
 
+(def (intersect-ranges (a : :list) (b : :list))
+  => :list
+  (let lp ((xs (normalize-ranges a)) (ys (normalize-ranges b)) (acc '()))
+    (if (or (null? xs) (null? ys))
+      (reverse acc)
+      (let* ((alo (caar xs)) (ahi (cdar xs))
+             (blo (caar ys)) (bhi (cdar ys))
+             (lo (fxmax alo blo))
+             (hi (fxmin ahi bhi))
+             (acc2 (if (fx<= lo hi) (cons (cons lo hi) acc) acc)))
+        (if (fx< ahi bhi)
+          (lp (cdr xs) ys acc2)
+          (lp xs (cdr ys) acc2))))))
+
 (def (re-empty) '(empty))
 (def (re-ranges rs) (list 'ranges (normalize-ranges rs)))
 (def (re-byte (b : :fixnum)) (list 'ranges (list (cons b b))))
@@ -238,6 +261,8 @@
 (def (re-opt e)  (if (eq? (car e) 'empty) e (list 'opt e)))
 
 (def (re-repeat e (min-n : :fixnum) (max-n :? :fixnum))
+  (when (and max-n (fx< max-n min-n))
+    (error "invalid repeat bounds: max < min" min-n max-n))
   (let* ((req (let lp ((k min-n) (acc '()))
                 (if (fx<= k 0) acc (lp (fx- k 1) (cons e acc)))))
          (tail (cond
@@ -262,8 +287,10 @@
 (def %word-ranges  '((48 . 57) (65 . 90) (95 . 95) (97 . 122)))
 (def %space-ranges '((9 . 13) (32 . 32)))
 (def %dot-ranges   '((0 . 9) (11 . 12) (14 . 255)))
+;; Printable ASCII safe inside an unescaped RFC 8259 JSON string (excludes " and \).
+(def %json-safe-dot-ranges '((32 . 33) (35 . 91) (93 . 126)))
 
-(def (parse-regex-string (pattern : :string))
+(def (parse-regex-string (pattern : :string) (json-str-safe? : :boolean := #f))
   (let* ((bytes (list->vector (string->utf8-bytes pattern)))
          (n (vector-length bytes))
          (start (if (and (fx> n 0) (fx= (vector-ref bytes 0) 94)) 1 0))
@@ -272,6 +299,8 @@
                   (fx- n 1)
                   n))
          (pos start))
+    (def (clamp-json rs)
+      (if json-str-safe? (intersect-ranges rs %json-safe-dot-ranges) rs))
     (def (peek) (if (fx< pos end) (vector-ref bytes pos) -1))
     (def (next!)
       (if (fx< pos end)
@@ -283,15 +312,15 @@
       (let ((c (next!)))
         (when (fx< c 0) (error "dangling backslash in regex"))
         (cond
-         ((fx= c 100) %digit-ranges)                 ; \d
-         ((fx= c 68)  (invert-ranges %digit-ranges)) ; \D
-         ((fx= c 119) %word-ranges)                  ; \w
-         ((fx= c 87)  (invert-ranges %word-ranges))  ; \W
-         ((fx= c 115) %space-ranges)                 ; \s
-         ((fx= c 83)  (invert-ranges %space-ranges)) ; \S
-         ((fx= c 110) '((10 . 10)))                  ; \n
-         ((fx= c 114) '((13 . 13)))                  ; \r
-         ((fx= c 116) '((9 . 9)))                    ; \t
+         ((fx= c 100) %digit-ranges)                              ; \d
+         ((fx= c 68)  (clamp-json (invert-ranges %digit-ranges))) ; \D
+         ((fx= c 119) %word-ranges)                               ; \w
+         ((fx= c 87)  (clamp-json (invert-ranges %word-ranges)))  ; \W
+         ((fx= c 115) (clamp-json %space-ranges))                 ; \s
+         ((fx= c 83)  (clamp-json (invert-ranges %space-ranges))) ; \S
+         ((fx= c 110) '((10 . 10)))                               ; \n
+         ((fx= c 114) '((13 . 13)))                               ; \r
+         ((fx= c 116) '((9 . 9)))                                 ; \t
          (else (list (cons c c))))))
     (def (parse-char-class)
       (let ((neg? (if (fx= (peek) 94) (begin (next!) #t) #f)))
@@ -301,7 +330,7 @@
              ((fx< b 0) (error "unterminated character class in regex"))
              ((and (not first?) (fx= b 93))
               (next!)
-              (re-ranges (if neg? (invert-ranges acc) acc)))
+              (re-ranges (if neg? (clamp-json (invert-ranges acc)) acc)))
              (else
               (let ((item-rs
                      (if (fx= b 92)
@@ -346,7 +375,7 @@
           (parse-char-class))
          ((fx= b 46) ; '.'
           (next!)
-          (re-ranges %dot-ranges))
+          (re-ranges (if json-str-safe? %json-safe-dot-ranges %dot-ranges)))
          ((fx= b 92) ; '\'
           (next!)
           (re-ranges (parse-escape-ranges)))
@@ -378,6 +407,8 @@
                         (if (fx= (peek) 125)
                           (begin
                             (next!)
+                            (when (and mx (fx< mx m))
+                              (error "invalid regex quantifier bounds: max < min" m mx))
                             (when (or (fx> m 64) (and mx (fx> mx 64)))
                               (error "regex quantifier exceeds cap (64)"))
                             (lp (re-repeat cur m mx)))
@@ -516,11 +547,17 @@
     (unless (hash-table? schema)
       (error "JSON schema node must be an object"))
     (let ((ref (%hget schema "$ref")))
-      (if (string? ref)
+      (cond
+       ((string? ref)
         (let ((target (resolve-json-ref root-s ref)))
           (if target
             (json-schema->regex target root-s (fx+ depth 1))
-            (error "unresolved $ref in JSON schema" ref)))
+            (error "unresolved $ref in JSON schema" ref))))
+       ((eq? (%hget schema "nullable") #t)
+        (let ((copy (hash-copy schema)))
+          (hash-remove! copy "nullable")
+          (re-alt (re-json-null) (json-schema->regex copy root-s (fx+ depth 1)))))
+       (else
         (let ((has-const? (hash-key? schema "const"))
               (const-v (hash-get schema "const"))
               (enum-v  (%hget schema "enum"))
@@ -544,9 +581,11 @@
             (let ((pat (%hget schema "pattern"))
                   (minl (%hget schema "minLength"))
                   (maxl (%hget schema "maxLength")))
+              (when (and (integer? minl) (integer? maxl) (< maxl minl))
+                (error "JSON schema string maxLength < minLength" minl maxl))
               (cond
                ((and (string? pat) (fx> (string-length pat) 0))
-                (re-seq (re-byte 34) (parse-regex-string pat) (re-byte 34)))
+                (re-seq (re-byte 34) (parse-regex-string pat #t) (re-byte 34)))
                ((or (and (integer? minl) (> minl 0)) (and (integer? maxl) (>= maxl 0)))
                 (let ((lo (if (and (integer? minl) (> minl 0)) (min 64 (inexact->exact minl)) 0))
                       (hi (and (integer? maxl) (>= maxl 0) (min 64 (inexact->exact maxl)))))
@@ -562,25 +601,30 @@
                               (json-schema->regex items-s root-s (fx+ depth 1))
                               (re-json-primitive)))
                    (min-i (%hget schema "minItems"))
-                   (max-i (%hget schema "maxItems"))
-                   (lo (if (and (integer? min-i) (> min-i 0)) (min 16 (inexact->exact min-i)) 0))
-                   (hi (and (integer? max-i) (>= max-i 0) (min 16 (inexact->exact max-i)))))
-              (if (and (fx= lo 0) (not hi))
-                (re-json-any-array elem-re)
-                (let* ((sep-elem (re-seq %re-ws (re-byte 44) %re-ws elem-re))
-                       (body (cond
-                              ((and hi (fx= hi 0)) (re-empty))
-                              ((fx= lo 0)
-                               (re-opt (re-seq elem-re
-                                               (re-repeat sep-elem 0 (and hi (fx- hi 1))))))
-                              (else
-                               (re-seq elem-re
-                                       (re-repeat sep-elem (fx- lo 1) (and hi (fx- hi 1))))))))
-                  (re-seq (re-byte 91) %re-ws body %re-ws (re-byte 93))))))
+                   (max-i (%hget schema "maxItems")))
+              (when (and (integer? min-i) (integer? max-i) (< max-i min-i))
+                (error "JSON schema array maxItems < minItems" min-i max-i))
+              (let ((lo (if (and (integer? min-i) (> min-i 0)) (min 16 (inexact->exact min-i)) 0))
+                    (hi (and (integer? max-i) (>= max-i 0) (min 16 (inexact->exact max-i)))))
+                (if (and (fx= lo 0) (not hi))
+                  (re-json-any-array elem-re)
+                  (let* ((sep-elem (re-seq %re-ws (re-byte 44) %re-ws elem-re))
+                         (body (cond
+                                ((and hi (fx= hi 0)) (re-empty))
+                                ((fx= lo 0)
+                                 (re-opt (re-seq elem-re
+                                                 (re-repeat sep-elem 0 (and hi (fx- hi 1))))))
+                                (else
+                                 (re-seq elem-re
+                                         (re-repeat sep-elem (fx- lo 1) (and hi (fx- hi 1))))))))
+                    (re-seq (re-byte 91) %re-ws body %re-ws (re-byte 93)))))))
            ((or (equal? type-v "object") (hash-table? (%hget schema "properties")))
-            (let ((props (%hget schema "properties")))
+            (let ((props (%hget schema "properties"))
+                  (addl  (%hget schema "additionalProperties")))
               (if (or (not (hash-table? props)) (fx= (hash-length props) 0))
-                (re-json-object-grammar 2)
+                (if (hash-table? addl)
+                  (re-json-any-object (json-schema->regex addl root-s (fx+ depth 1)))
+                  (re-json-object-grammar 2))
                 (let* ((req-raw (%hget schema "required"))
                        (req-list (if (list? req-raw)
                                    (filter (lambda (k) (and (string? k) (hash-key? props k))) req-raw)
@@ -589,39 +633,37 @@
                                    (filter (lambda (k) (and (string? k) (not (member k req-list))))
                                            (hash-keys props))
                                    string<?))
-                       (ordered (append req-list opt-list))
-                       (prop-entries
-                        (map (lambda (k)
-                               (let ((pre (re-seq (re-literal (json-escape-string k))
-                                                  %re-ws (re-byte 58) %re-ws
-                                                  (json-schema->regex (hash-ref props k) root-s (fx+ depth 1)))))
-                                 (cons pre (if (member k req-list) #t #f))))
-                             ordered)))
-                  (if (fx> (length opt-list) 6)
-                    ;; Fallback when too many optional fields: allow any defined key in a loop.
-                    (let ((any-pair (apply re-alt (map car prop-entries))))
+                       (mk-pair (lambda (k)
+                                  (re-seq (re-literal (json-escape-string k))
+                                          %re-ws (re-byte 58) %re-ws
+                                          (json-schema->regex (hash-ref props k) root-s (fx+ depth 1)))))
+                       (req-res (map mk-pair req-list))
+                       (opt-res (map mk-pair opt-list))
+                       (comma-re (re-seq %re-ws (re-byte 44) %re-ws))
+                       (opt-tail (lambda (xs)
+                                   (apply re-seq (map (lambda (p) (re-opt (re-seq comma-re p))) xs)))))
+                  (cond
+                   ((pair? req-res)
+                    ;; Strictly O(m + k) linear AST: enforce ALL required fields, then optional fields.
+                    (let ((req-body (apply re-seq
+                                           (cons (car req-res)
+                                                 (map (lambda (p) (re-seq comma-re p)) (cdr req-res))))))
+                      (re-seq (re-byte 123) %re-ws req-body (opt-tail opt-res) %re-ws (re-byte 125))))
+                   ((fx<= (length opt-res) 12)
+                    ;; Strictly O(k^2) AST: empty or first present optional field + linear optional tail.
+                    (let ((branches
+                           (let lp ((cur opt-res) (acc (list (re-empty))))
+                             (if (null? cur)
+                               (reverse acc)
+                               (lp (cdr cur)
+                                   (cons (re-seq (car cur) (opt-tail (cdr cur))) acc))))))
+                      (re-seq (re-byte 123) %re-ws (apply re-alt branches) %re-ws (re-byte 125))))
+                   (else
+                    (let ((any-pair (apply re-alt opt-res)))
                       (re-seq (re-byte 123) %re-ws
-                              (re-opt (re-seq any-pair
-                                              (re-star (re-seq %re-ws (re-byte 44) %re-ws any-pair))))
-                              %re-ws (re-byte 125)))
-                    (let ()
-                      (def (emit-fields entries has-prior?)
-                        (if (null? entries)
-                          (re-empty)
-                          (let* ((e (car entries))
-                                 (pre (car e))
-                                 (req? (cdr e))
-                                 (with-this (if has-prior?
-                                              (re-seq %re-ws (re-byte 44) %re-ws pre)
-                                              pre)))
-                            (if req?
-                              (re-seq with-this (emit-fields (cdr entries) #t))
-                              (re-alt (re-seq with-this (emit-fields (cdr entries) #t))
-                                      (emit-fields (cdr entries) has-prior?))))))
-                      (re-seq (re-byte 123) %re-ws
-                              (emit-fields prop-entries #f)
-                              %re-ws (re-byte 125))))))))
-           (else (re-json-primitive))))))))
+                              (re-opt (re-seq any-pair (re-star (re-seq comma-re any-pair))))
+                              %re-ws (re-byte 125)))))))))
+           (else (re-json-primitive)))))))))
 
 ;;; -------------------------------------------------------------------------
 ;;; Thompson NFA -> Equivalence Classes -> Subset Construction -> Live C11 DFA

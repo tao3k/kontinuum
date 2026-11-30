@@ -41,6 +41,10 @@ void        kont_dfa_set_trans_range(kont_dfa_t *dfa, int32_t from_state,
 
 int32_t     kont_dfa_is_accept(const kont_dfa_t *dfa, int32_t state);
 
+/* Return 1 iff the NUL-terminated UTF-8 byte sequence transitions cleanly from
+ * `start_state` to an accepting state; returns 0 otherwise. */
+int32_t     kont_dfa_match_utf8(const kont_dfa_t *dfa, const char *utf8);
+
 /* Advance DFA state by feeding the raw UTF-8 byte sequence of `token_id`.
  * If `token_id == tok->eos_id`, returns `state` iff `accept[state] == 1`, else -1.
  * Returns -1 on any invalid transition or dead state. */

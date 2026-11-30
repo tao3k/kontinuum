@@ -37,8 +37,8 @@
         ;; Lock-Free SPSC Ring, Bitset & Byte-Level DFA
         c-kont-dfa-create c-kont-dfa-destroy c-kont-dfa-num-states c-kont-dfa-start-state
         c-kont-dfa-cached-masks c-kont-dfa-set-accept c-kont-dfa-set-trans
-        c-kont-dfa-set-trans-range c-kont-dfa-is-accept c-kont-dfa-step-token
-        c-kont-dfa-get-state-mask
+        c-kont-dfa-set-trans-range c-kont-dfa-is-accept c-kont-dfa-match-utf8
+        c-kont-dfa-step-token c-kont-dfa-get-state-mask
         c-kont-ring-create c-kont-ring-destroy c-kont-ring-enqueue c-kont-ring-dequeue-checksum
         c-kont-ring-fence-epoch c-kont-ring-current-epoch c-kont-ring-bench-c
         c-kont-verify-batch-invariance-f32 c-kont-verify-batch-gemm-invariance-f32
@@ -179,6 +179,7 @@
   c-kont-dfa-set-trans
   c-kont-dfa-set-trans-range
   c-kont-dfa-is-accept
+  c-kont-dfa-match-utf8
   c-kont-dfa-step-token
   c-kont-dfa-get-state-mask
   c-kont-ring-create
@@ -536,6 +537,7 @@
               c-kont-dfa-set-trans
               c-kont-dfa-set-trans-range
               c-kont-dfa-is-accept
+              c-kont-dfa-match-utf8
               c-kont-dfa-step-token
               c-kont-dfa-get-state-mask
               c-kont-ring-create
@@ -761,6 +763,7 @@
   (define c-kont-dfa-set-trans (c-lambda (kont_dfa_t* int32 unsigned-int32 int32) void "kont_dfa_set_trans"))
   (define c-kont-dfa-set-trans-range (c-lambda (kont_dfa_t* int32 unsigned-int32 unsigned-int32 int32) void "kont_dfa_set_trans_range"))
   (define c-kont-dfa-is-accept (c-lambda (kont_dfa_t* int32) int32 "kont_dfa_is_accept"))
+  (define c-kont-dfa-match-utf8 (c-lambda (kont_dfa_t* UTF-8-string) int32 "kont_dfa_match_utf8"))
   (define c-kont-dfa-step-token (c-lambda (kont_dfa_t* kont_tokenizer_t* int32 int32) int32 "kont_dfa_step_token"))
   (define c-kont-dfa-get-state-mask (c-lambda (kont_dfa_t* kont_tokenizer_t* unsigned-int32 int32) kont_bitset_t* "kont_dfa_get_state_mask"))
 

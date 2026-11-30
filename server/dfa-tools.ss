@@ -153,7 +153,10 @@
             (when (fx= (c-kont-bitset-popcount sbs) 0)
               (atomic-fxbox-fetch-add! %dfa-empty-intersections-cnt 1 (memory-order relaxed)))
             sbs)
-          (or dfa-bs base-bs)))
+          (begin
+            (when (and dfa-bs (fx= (c-kont-bitset-popcount dfa-bs) 0))
+              (atomic-fxbox-fetch-add! %dfa-empty-intersections-cnt 1 (memory-order relaxed)))
+            (or dfa-bs base-bs))))
       base-bs)))
 
 (def (advance-req-dfa! (st : server-state) (req : gen-req) (tok-id : :fixnum))
@@ -190,6 +193,34 @@
                      ("from_causal_bypass" #t))))
   kont-meta)
 
+(def %auto-tool-open-tag "<tool_call>")
+
+;;; Classify accumulated prefix under `tool_choice="auto"` SSE streaming:
+;;;   'matching -> still whitespace or strict prefix of "<tool_call>" (hold back)
+;;;   'tool     -> starts with "<tool_call>" (buffer & emit zero-leak delta.tool_calls)
+;;;   'prose    -> diverged from "<tool_call>" (flush immediately & stream delta.content)
+(def (%auto-tool-prefix-state (s : :string))
+  => :symbol
+  (let* ((n (string-length s))
+         (i (let lp ((k 0 :- :fixnum))
+              (if (and (fx< k n)
+                       (let ((c (string-ref s k)))
+                         (or (char=? c #\space) (char=? c #\newline)
+                             (char=? c #\return) (char=? c #\tab))))
+                (lp (fx+ k 1))
+                k)))
+         (rem-len (fx- n i))
+         (tag-len (string-length %auto-tool-open-tag)))
+    (cond
+     ((fx= rem-len 0) 'matching)
+     ((fx>= rem-len tag-len)
+      (if (string=? (substring s i (fx+ i tag-len)) %auto-tool-open-tag)
+        'tool
+        'prose))
+     ((string=? (substring s i n) (substring %auto-tool-open-tag 0 rem-len))
+      'matching)
+     (else 'prose))))
+
 (def (serve-sse-req! (st : server-state)
                      (resp : ResponseHandler)
                      (is-chat? : :boolean)
@@ -202,28 +233,47 @@
   => :void
   (using (s st :- server-state)
     (let ((writer (begin-sse-stream! resp))
-          (stream-tools? (and is-chat? tool-spec
-                              (memq (tool-call-spec-mode tool-spec) '(required forced))))
+          (init-mode
+           (cond
+            ((and is-chat? tool-spec
+                  (memq (tool-call-spec-mode tool-spec) '(required forced)))
+             'tool)
+            ((and is-chat? tool-spec (eq? (tool-call-spec-mode tool-spec) 'auto))
+             'matching)
+            (else 'prose)))
           (sse-ms 0.0))
       (with-catch
         (lambda (_e)
           (req-cancel! req)
           (void))
         (lambda ()
-          (let sloop ((buf-pieces '()))
+          (let sloop ((mode init-mode :- :symbol) (buf-pieces '() :- :list))
             (let ((ev (req-pop-event-timeout! req 0.25)))
               (when ev
                 (cond
                  ((eq? (car ev) 'timeout)
                   (write-sse-keepalive! writer)
-                  (sloop buf-pieces))
+                  (sloop mode buf-pieces))
                  ((eq? (car ev) 'token)
-                  (if stream-tools?
-                    (sloop (cons (cdr ev) buf-pieces))
-                    (let ((tw0 (now-s)))
-                      (write-sse-chunk! writer req-id (cdr ev))
-                      (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0)))
-                      (sloop buf-pieces))))
+                  (let ((piece (:- (cdr ev) :string)))
+                    (cond
+                     ((eq? mode 'tool)
+                      (sloop 'tool (cons piece buf-pieces)))
+                     ((eq? mode 'matching)
+                      (let* ((nbuf (cons piece buf-pieces))
+                             (joined (apply string-append (reverse nbuf)))
+                             (st-sym (%auto-tool-prefix-state joined)))
+                        (if (eq? st-sym 'prose)
+                          (let ((tw0 (now-s)))
+                            (write-sse-chunk! writer req-id joined)
+                            (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0)))
+                            (sloop 'prose '()))
+                          (sloop st-sym nbuf))))
+                     (else
+                      (let ((tw0 (now-s)))
+                        (write-sse-chunk! writer req-id piece)
+                        (set! sse-ms (+ sse-ms (* (- (now-s) tw0) 1000.0)))
+                        (sloop 'prose buf-pieces))))))
                  ((eq? (car ev) 'done)
                   (let* ((info (cdr ev))
                          (reason (cdr (assq 'reason info)))
@@ -231,7 +281,7 @@
                          (kont-meta (attach-dfa-meta!
                                       (build-kont-response-meta info plen c4-receipt sse-ms)
                                       info rf-spec)))
-                    (if stream-tools?
+                    (if (or (eq? mode 'tool) (eq? mode 'matching))
                       (let* ((full-text (if (and (string? text) (fx> (string-length text) 0))
                                           text
                                           (apply string-append (reverse buf-pieces))))
