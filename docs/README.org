@@ -1,0 +1,45 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Kontinuum Documentation Index
+#+OPTIONS: toc:2
+
+This index collects the architecture design records, RFCs, formal models, and
+empirical evaluation reports for Kontinuum.
+
+* Core RFCs & System Model
+
+- [[file:../project.sysml][SysML v2 System Architecture Model (project.sysml)]]
+- [[file:architecture-rfc.org][RFC 0001 — Continuation-Based Inference Architecture]]
+- [[file:continuation-aware-co-design.org][RFC 0002 — Continuation-Aware Co-Design (Byte-DFA, Tools & Rollback)]]
+- [[file:adr-0009-multi-os-hardware-backends.org][ADR 0009 — Multi-OS & Multi-Accelerator Hardware Targets]]
+- [[file:kernel-moat-roadmap.org][Kernel Research Roadmap]]
+
+* Architecture Decision Records ([[file:../dev/architecture/][dev/architecture/]])
+
+- [[file:../dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]]
+- [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate (Zero Rust Sidecar)]]
+- [[file:../dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]]
+- [[file:../dev/architecture/adr-0004-distributed-ensemble-concurrency-roadmap.org][ADR 0004 — Multi-Node Distributed Serving & Ensemble Roadmap]]
+- [[file:../dev/architecture/adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR 0005 — Dual-Layer Gerbil v0.19 Typed MOP + POO Contracts]]
+- [[file:../dev/architecture/adr-0006-pluggable-full-engine-architecture.org][ADR 0006 — Pluggable Full-Engine Architecture (Formats, Dtypes, Models, Targets)]]
+- [[file:../dev/architecture/adr-0007-c4-graph-native-kv-engine.org][ADR 0007 — Agent-Core C4-Linearized Graph-Native KV Engine]]
+- [[file:../dev/architecture/adr-0008-mathematical-model-and-formal-guarantees.org][ADR 0008 — Mathematical Model, Analytical Bounds & Formal Guarantees]]
+- [[file:../dev/architecture/hardware-backends.org][ADR 0009 — Multi-OS & 6-Accelerator Hardware Target Architecture]]
+- [[file:../dev/architecture/adr-0010-tiered-kv-and-closed-loop-scheduling.org][ADR 0010 — Two-Tier HBM<->DRAM Cold-KV Offload & Closed-Loop ITL Self-Healing]]
+- [[file:../dev/architecture/adr-0011-cost-gated-prefetch-and-long-context.org][ADR 0011 — Cost-Gated Async Prefetch & 12K Long-Context Scheduling]]
+- [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
+
+* Formal Verification & Empirical Evidence
+
+- [[file:../dev/proofs/README.org][Model-Checked Execution Invariants & Lean 4 Theorems (Quint + Lean 4)]]
+- [[file:../benchmarks/README.org][Benchmarks, Architecture Claims & Measured Results]]
+- [[file:../dev/evidence/m2-3b-competitive-evaluation.org][M2 Pro Competitive Evaluation (Experiments 1--6)]]
+- [[file:../dev/evidence/mvp2-q4-3b-million-smp-gateway-report.org][MVP-2 & True-SMP Gateway Report]]
+- [[file:../dev/evidence/mvp1-real-qwen25-metal-report.org][MVP-1 Real Qwen2.5 Report]]
+- [[file:../dev/evidence/delimited-continuation-architecture-comparison.org][Delimited-Continuation Runtime Architecture Comparison]]
+- [[file:../dev/evidence/unified-tile-pipeline-comparison.org][Unified Scheme Tile Pipeline Comparison]]
+- [[file:../dev/evidence/coalesced-batching-plas-report.org][Coalesced Batching & PLAS Scheduling Report]]
+- [[file:../dev/evidence/phase1b-fiber-native-report.org][True-SMP Fibers, Actors & SRFI-226 Report]]
+- [[file:../dev/evidence/phase0-value-report.org][Phase-0 Baseline Verification Report]]
