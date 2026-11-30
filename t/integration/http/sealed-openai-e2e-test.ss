@@ -649,29 +649,66 @@
                               (displayln "[SEALED 5-ROUTE MULTITURN TOOL LOOP] t0_plen=" t0-plen
                                          " t1_cached=" cached))))))
                     ;; 23. Live Online Continuation Cut-Policy Solver (`kernel/tile-schedule/online-solver.ss`):
-                    ;;     Verify startup synthesized `online_exec_plan` on `/health` and live per-clause
-                    ;;     solving (`online_solver.solves >= 1` + `cut_policy` in repair receipt).
+                    ;;     Verify startup synthesized `online_exec_plan` on `/health` AND prove live
+                    ;;     0-ULP bitwise equivalence (`text` + 152k `logits_chain`) between `'keep`
+                    ;;     (O(1) COW fork) and `'replay` (zero-slab drop + `replay-checkpoint-prefix!`)
+                    ;;     across a REAL SRFI-226 plan rollback (`repairs_executed >= 1`)!
                     (check (%hget h0 "online_cut_solver") => #t)
                     (check (hash-table? (%hget h0 "online_exec_plan")) => #t)
                     (check (%hpath h0 "online_exec_plan" "feasible") => #t)
-                    (let-values (((st-pc r-pc)
-                                  (%http-json port "POST" "/v1/completions"
-                                    (hash ("prompt" "Plan step 1: check budget.\n")
-                                          ("max_tokens" 16)
-                                          ("plan_contract"
-                                           (hash ("forbidden_tokens" (list "FORBIDDEN_Z"))
-                                                 ("max_repairs" 1)))))))
-                      (check st-pc => 200)
-                      (let ((rcpt (%hpath r-pc "kontinuum" "plan_verification")))
-                        (check (hash-table? rcpt) => #t)
-                        (check (and (member (%hget rcpt "cut_policy") '("keep" "replay")) #t) => #t)))
-                    (let-values (((st-os m-os) (%http-json port "GET" "/metrics")))
-                      (check st-os => 200)
-                      (check (>= (%hpath m-os "online_solver" "solves") 1) => #t)
-                      (displayln "[SCHEME LIVE ONLINE-SOLVER] solves=" (%hpath m-os "online_solver" "solves")
-                                 " keep=" (%hpath m-os "online_solver" "keep_decisions")
-                                 " replay=" (%hpath m-os "online_solver" "replay_decisions")
-                                 " saved_us=" (%hpath m-os "online_solver" "estimated_saved_us_total")))
+                    (let* ((rb-prompt "Copy these two lines exactly:\nStep 1: vendor Alpha budget ok.\nStep 2: use quote Q-9999.\nOutput:\n")
+                           (make-rb-req
+                            (lambda (cp)
+                              (hash ("prompt" rb-prompt)
+                                    ("max_tokens" 48)
+                                    ("verify_logits" #t)
+                                    ("disable_sharing" #t)
+                                    ("plan_contract"
+                                     (hash ("valid_quote_ids" (list "Q-1001"))
+                                           ("use_live_facts" #f)
+                                           ("max_repairs" 2)
+                                           ("cut_policy" cp)))))))
+                      (let-values (((sk rk) (%http-json port "POST" "/v1/completions" (make-rb-req "always-keep")))
+                                   ((sr rr) (%http-json port "POST" "/v1/completions" (make-rb-req "always-replay"))))
+                        (let ((txt-k (%hget (car (%hget rk "choices")) "text"))
+                              (txt-r (%hget (car (%hget rr "choices")) "text"))
+                              (lc-k (%hpath rk "kontinuum" "logits_chain"))
+                              (lc-r (%hpath rr "kontinuum" "logits_chain"))
+                              (rc-k (%hpath rk "kontinuum" "plan_verification"))
+                              (rc-r (%hpath rr "kontinuum" "plan_verification")))
+                          (check sk => 200)
+                          (check sr => 200)
+                          (check (hash-table? rc-k) => #t)
+                          (check (hash-table? rc-r) => #t)
+                          (check (%hget rc-k "cut_policy") => "keep")
+                          (check (%hget rc-r "cut_policy") => "replay")
+                          (check (%hget rc-k "accepted") => #t)
+                          (check (%hget rc-r "accepted") => #t)
+                          (check (>= (%hget rc-k "repairs_executed") 1) => #t)
+                          (check (>= (%hget rc-k "checkpoint_step") 4) => #t)
+                          (check (%hget rc-r "checkpoint_step") => (%hget rc-k "checkpoint_step"))
+                          (check (%hget rc-r "repairs_executed") => (%hget rc-k "repairs_executed"))
+                          (check (> (%hget rc-k "tokens_saved_vs_resubmit") 0) => #t)
+                          (check (%hget rc-r "tokens_saved_vs_resubmit") => 0)
+                          (check (> (%hget rc-r "tokens_recomputed") (%hget rc-k "tokens_recomputed")) => #t)
+                          (check (not (%string-contains? txt-k "Q-9999")) => #t)
+                          (check (%string-contains? txt-k "Q-1001") => #t)
+                          ;; Strict 0-ULP bitwise parity across `'keep` COW fork vs `'replay` KV rebuild!
+                          (check txt-r => txt-k)
+                          (check lc-r => lc-k)
+                          (let-values (((st-os m-os) (%http-json port "GET" "/metrics")))
+                            (check st-os => 200)
+                            (check (>= (%hpath m-os "online_solver" "keep_decisions") 1) => #t)
+                            (check (>= (%hpath m-os "online_solver" "replay_decisions") 1) => #t)
+                            (check (>= (%hpath m-os "online_solver" "replay_rebuilds") 1) => #t)
+                            (displayln "[SCHEME LIVE ONLINE-SOLVER KEEP==REPLAY 0-ULP] repairs="
+                                       (%hget rc-k "repairs_executed")
+                                       " ckpt_step=" (%hget rc-k "checkpoint_step")
+                                       " keep_recomp=" (%hget rc-k "tokens_recomputed")
+                                       " replay_recomp=" (%hget rc-r "tokens_recomputed")
+                                       " accepted=#t logits_chain_exact=#t"
+                                       " solves=" (%hpath m-os "online_solver" "solves")
+                                       " rebuilds=" (%hpath m-os "online_solver" "replay_rebuilds"))))))
                     ;; 24. Axis-5 Cross-Schema Causal Isolation + Causal Tools Tier-0 Bypass +
                     ;;     Truncated Non-Accepting DFA Auto-Seal Block
                     (let* ((schema-a (hash ("type" "json_schema")

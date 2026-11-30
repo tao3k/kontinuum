@@ -35,7 +35,8 @@
    (max-repairs        :  :fixnum)
    (strict-json-lines? :  :boolean)
    (watch-facts        :~ (list-of? string?) :- :list)
-   (use-live-facts?    :  :boolean))
+   (use-live-facts?    :  :boolean)
+   (cut-policy-mode    :? :string))
   final: #t)
 
 (def (ascii-downcase (s : :string))
@@ -86,12 +87,19 @@
            (strict-json? (eq? (json-get obj "strict_json_lines") #t))
            (watch-facts (ensure-string-list (json-get obj "watch_facts")))
            (live-raw (json-get obj "use_live_facts"))
-           (use-live? (if (boolean? live-raw) live-raw #t)))
+           (use-live? (if (boolean? live-raw) live-raw #t))
+           (cp-raw (json-get obj "cut_policy"))
+           (cut-mode (and (string? cp-raw)
+                          (cond
+                           ((string=? cp-raw "auto") "auto")
+                           ((string=? cp-raw "always-keep") "always-keep")
+                           ((string=? cp-raw "always-replay") "always-replay")
+                           (else #f)))))
       (if (and (null? tools) (null? quotes) (not max-budget) (null? forb)
                (not strict-json?) (null? watch-facts))
         #f
         (make-plan-contract tools quotes max-budget forb max-rep
-                            strict-json? watch-facts use-live?)))))
+                            strict-json? watch-facts use-live? cut-mode)))))
 
 (def (clause-boundary-piece? (piece : :string))
   => :boolean
@@ -591,8 +599,9 @@
          (extw-cnt (if extw-pair (cdr extw-pair) 0))
          (cut-pair (assq 'cut-policy info))
          (cut-pol (if (and cut-pair (symbol? (cdr cut-pair))) (symbol->string (cdr cut-pair)) "keep"))
-         (saved-resubmit (if (fx> repairs 0) (fxmax 0 (fx+ plen ckpt-step)) 0))
-         (saved-prefix (if (fx> repairs 0) ckpt-step 0))
+         (keep-pol? (string=? cut-pol "keep"))
+         (saved-resubmit (if (and keep-pol? (fx> repairs 0)) (fxmax 0 (fx+ plen ckpt-step)) 0))
+         (saved-prefix (if (and keep-pol? (fx> repairs 0)) ckpt-step 0))
          (v-objs (map (lambda (v)
                         (hash ("rule" (cdr (assq 'rule v)))
                               ("offending" (cdr (assq 'offending v)))

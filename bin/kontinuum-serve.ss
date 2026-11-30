@@ -255,7 +255,7 @@
               vres)))))))
 
 (def (trigger-plan-rollback! (st : server-state) (req : gen-req) (violation : :list))
-  => :void
+  => :boolean
   (using ((s st :- server-state)
           (r req :- gen-req))
     (let ((rule (cdr (assq 'rule violation)))
@@ -272,7 +272,9 @@
       (apply-repair-constraints! s r violation)
       ;; 2. Release invalid suffix COW slabs
       (let ((t-rel0 (now-s)))
-        (when r.seq (c-kont-seq-release-all r.seq))
+        (when r.seq
+          (c-kont-seq-release-all r.seq)
+          (set! r.seq #f))
         (set! r.release-ms (+ r.release-ms (* (- (now-s) t-rel0) 1000.0))))
       ;; 3. Resume validated clause checkpoint via SRFI-226 handler:
       ;;    'keep -> O(1) COW fork restore; 'replay -> exact 0-ULP KV prefix rebuild.
@@ -283,33 +285,38 @@
                 (((%eff-serve-rollback k payload)
                   (if payload
                     (resume-multishot k (c-kont-seq-fork payload))
-                    (begin
-                      (replay-checkpoint-prefix! s r)
-                      (resume-multishot k r.seq))))
+                    (let ((ok? (replay-checkpoint-prefix! s r)))
+                      (resume-multishot k (if ok? r.seq #f)))))
                  (return: (v) v))
                 (perform %eff-serve-rollback r.ckpt-seq))))
         (set! r.restore-ms (+ r.restore-ms (* (- (now-s) t-rst0) 1000.0)))
-        (set! r.seq resumed)
-        (set! r.decode-step r.ckpt-step)
-        (set! r.last-tok r.ckpt-last-tok)
-        (set! r.gen-ids r.ckpt-gen-ids)
-        (set! r.dfa-state r.ckpt-dfa-state)
-        (set! r.rb-ckpt-step r.ckpt-step)
-        (set! r.rb-ckpt-gen-ids r.ckpt-gen-ids)
-        (set! r.prefill-pos
-              (cond
-               ((fx> r.ckpt-step 0) r.plen)
-               (had-ckpt-seq? (fxmax 0 (fx- r.plen 1)))
-               (else 0)))
-        (set! r.repairs-used (fx+ r.repairs-used 1))
-        (set! r.violations
-              (cons `((rule . ,rule)
-                      (offending . ,off)
-                      (rollback-step . ,r.ckpt-step))
-                    r.violations))
-        (set! r.in-repair? #t)
-        (set! r.repair-t0 (now-s))
-        (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))))))
+        (if (not resumed)
+          (begin
+            (set! r.seq #f)
+            #f)
+          (begin
+            (set! r.seq resumed)
+            (set! r.decode-step r.ckpt-step)
+            (set! r.last-tok r.ckpt-last-tok)
+            (set! r.gen-ids r.ckpt-gen-ids)
+            (set! r.dfa-state r.ckpt-dfa-state)
+            (set! r.rb-ckpt-step r.ckpt-step)
+            (set! r.rb-ckpt-gen-ids r.ckpt-gen-ids)
+            (set! r.prefill-pos
+                  (cond
+                   ((fx> r.ckpt-step 0) r.plen)
+                   (had-ckpt-seq? (fxmax 0 (fx- r.plen 1)))
+                   (else 0)))
+            (set! r.repairs-used (fx+ r.repairs-used 1))
+            (set! r.violations
+                  (cons `((rule . ,rule)
+                          (offending . ,off)
+                          (rollback-step . ,r.ckpt-step))
+                        r.violations))
+            (set! r.in-repair? #t)
+            (set! r.repair-t0 (now-s))
+            (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))
+            #t))))))
 
 (def (scheduler-loop! (st : server-state))
   => :void
@@ -372,16 +379,20 @@
                  ((req-cancelled-now? r) (finish-req! s r 'cancelled))
                  ((and dl (>= now dl)) (finish-req! s r 'timeout))
                  (else
-                  (let ((inv (req-consume-fact-invalidation! r)))
+                  (let ((inv (req-consume-fact-invalidation! r))
+                        (oom? #f))
                     (when (and inv r.contract)
                       (set! r.fact-inv-count (fx+ r.fact-inv-count 1))
                       (if (and r.ckpt-saved?
                                (fx< r.repairs-used (plan-contract-max-repairs r.contract)))
-                        (trigger-plan-rollback! s r inv)
+                        (unless (trigger-plan-rollback! s r inv)
+                          (set! oom? #t))
                         (begin
                           (fact-store-unbind-req! s.facts r.id)
-                          (apply-repair-constraints! s r inv)))))
-                  (set! survivors (cons r survivors))))))
+                          (apply-repair-constraints! s r inv))))
+                    (if oom?
+                      (finish-req! s r 'oom)
+                      (set! survivors (cons r survivors))))))))
             active)
           (set! active (reverse survivors)))
         ;; Promote waiting followers immediately if a leader was cancelled/timed-out above!
@@ -544,7 +555,9 @@
                                     (set! active (remove-eq r active))
                                     (finish-req! s r 'stop))
                                   (if (fx< r.repairs-used (plan-contract-max-repairs contract))
-                                    (trigger-plan-rollback! s r (cdr vres))
+                                    (unless (trigger-plan-rollback! s r (cdr vres))
+                                      (set! active (remove-eq r active))
+                                      (finish-req! s r 'oom))
                                     (begin
                                       (discard-sse-buf! s r)
                                       (set! r.accepted? #f)
@@ -597,7 +610,9 @@
                                   (cond
                                    ((not (car vres))
                                     (if (fx< r.repairs-used (plan-contract-max-repairs contract))
-                                      (trigger-plan-rollback! s r (cdr vres))
+                                      (unless (trigger-plan-rollback! s r (cdr vres))
+                                        (set! active (remove-eq r active))
+                                        (finish-req! s r 'oom))
                                       (when hit-len?
                                         (discard-sse-buf! s r)
                                         (set! r.accepted? #f)

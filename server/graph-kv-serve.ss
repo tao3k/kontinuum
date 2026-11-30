@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Server-Side Agent-Core C4-Linearized Graph-Native KV Compiler & Session Store
-;;; (`POST /v1/graph/execute`, ADR-0007).
+;;; (embedded `context_graph` inside canonical `/v1/completions` & `/v1/chat/completions`, ADR-0007).
 ;;;
 ;;; Directly invokes Gerbil's native `:gerbil/runtime/c3` (`c4-linearize*`) to
 ;;; compile Agent-Core Versioned DAG views into deterministic model-in-distribution
