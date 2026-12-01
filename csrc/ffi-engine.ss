@@ -50,6 +50,9 @@
   c-kont-engine-ticket-backend c-kont-engine-ticket-slot c-kont-engine-ticket-queue
   c-kont-engine-ticket-epoch c-kont-engine-ticket-plan
   c-kont-engine-batch-submit-async c-kont-engine-batch-await c-kont-engine-batch-exec
+  c-kont-engine-set-wake-fd c-kont-engine-ticket-status
+  c-kont-linear-resolve-det-flag c-kont-linear-active-provider-name
+  c-kont-linear-active-is-0ulp c-kont-linear-backend-self-test
   c-kont-engine-inflight-slots c-kont-engine-batch-logits-fnv64 c-kont-engine-batch-logits-equal
   c-kont-engine-gpu-timeline-reset c-kont-engine-gpu-cmd-count
   c-kont-engine-gpu-active-ms-total c-kont-engine-gpu-union-active-ms-total
@@ -183,6 +186,12 @@
   c-kont-engine-batch-submit-raw
   c-kont-engine-batch-await
   c-kont-engine-batch-exec
+  c-kont-engine-set-wake-fd
+  c-kont-engine-ticket-status
+  c-kont-linear-resolve-det-flag
+  c-kont-linear-active-provider-name
+  c-kont-linear-active-is-0ulp
+  c-kont-linear-backend-self-test
   c-kont-engine-inflight-slots
   c-kont-engine-batch-logits-fnv64
   c-kont-engine-batch-logits-equal
@@ -252,9 +261,11 @@
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
+  (c-declare "#include \"kont_linear_backend.h\"")
   (c-declare "#include \"kont_dfa.h\"")
   (c-declare "#include \"kont_sampler.h\"")
   (c-declare "#include <string.h>")
+  (c-declare "static char *kont_linear_active_provider_name_shim(const char *b, const char *m, uint32_t dt) { return (char *)kont_linear_active_provider_name(b, m, dt); }")
   (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
   (c-declare "static char *kont_dtype_name_shim(int32_t dt) { return (char *)kont_dtype_name((kont_dtype_t)dt); }")
   (c-declare "static char *kont_format_name_shim(int32_t fk) { return (char *)kont_format_name((kont_format_kind_t)fk); }")
@@ -523,6 +534,12 @@
               c-kont-engine-batch-submit-raw
               c-kont-engine-batch-await
               c-kont-engine-batch-exec
+              c-kont-engine-set-wake-fd
+              c-kont-engine-ticket-status
+              c-kont-linear-resolve-det-flag
+              c-kont-linear-active-provider-name
+              c-kont-linear-active-is-0ulp
+              c-kont-linear-backend-self-test
               c-kont-engine-inflight-slots
               c-kont-engine-batch-logits-fnv64
               c-kont-engine-batch-logits-equal
@@ -714,6 +731,18 @@
     (c-lambda (kont_engine_t* kont_exec_ticket kont_batch_ctx_t*) int32 "kont_engine_await_ticket"))
   (define c-kont-engine-batch-exec
     (c-lambda (kont_engine_t* kont_batch_ctx_t* int32 int32) int32 "kont_engine_batch_exec"))
+  (define c-kont-engine-set-wake-fd
+    (c-lambda (kont_engine_t* int32) void "kont_engine_set_wake_fd"))
+  (define c-kont-engine-ticket-status
+    (c-lambda (kont_engine_t* kont_exec_ticket) int32 "kont_engine_ticket_status"))
+  (define c-kont-linear-resolve-det-flag
+    (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32) int32 "kont_linear_resolve_det_flag"))
+  (define c-kont-linear-active-provider-name
+    (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32) nonnull-char-string "kont_linear_active_provider_name_shim"))
+  (define c-kont-linear-active-is-0ulp
+    (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32) int32 "kont_linear_active_is_0ulp"))
+  (define c-kont-linear-backend-self-test
+    (c-lambda () int32 "kont_linear_backend_self_test"))
   (define c-kont-engine-inflight-slots (c-lambda (kont_engine_t*) int32 "kont_engine_inflight_slots"))
   (define c-kont-engine-batch-logits-fnv64 (c-lambda (kont_engine_t* unsigned-int32) unsigned-int64 "kont_engine_batch_logits_fnv64"))
   (define c-kont-engine-batch-logits-equal (c-lambda (kont_engine_t* unsigned-int32 unsigned-int32) int32 "kont_engine_batch_logits_equal"))

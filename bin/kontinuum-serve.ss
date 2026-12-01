@@ -9,6 +9,9 @@
 ;;; verified plan rollback.
 
 (import :std/sync/atomic
+        :std/os/device
+        :std/os/fcntl
+        :std/os/pipe
         :std/os/signal
         :std/os/signal-handler
         :std/net/http/server
@@ -254,6 +257,7 @@
   (let* ((port-num (env-int "KONTINUUM_PORT" 8080))
          (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
          (backend-req (or (getenv "KONTINUUM_BACKEND" #f) "auto"))
+         (linear-mode-req (or (getenv "KONTINUUM_LINEAR_MODE" #f) "audit"))
          (format-req (or (getenv "KONTINUUM_FORMAT" #f) "auto"))
          (dtype-req (or (getenv "KONTINUUM_DTYPE" #f) "q4_0"))
          (kv-dtype-req (or (getenv "KONTINUUM_KV_DTYPE" #f) "auto"))
@@ -296,6 +300,21 @@
            (kv-bytes (c-kont-model-kv-block-bytes model))
            (arena (c-kont-arena-create arena-blocks kv-bytes))
            (engine (c-kont-engine-create backend-req model arena gpu-batch max-seq-len))
+           (active-backend (c-kont-engine-backend-name engine))
+           (w-dtype (c-kont-model-weight-dtype model))
+           (det-flag (c-kont-linear-resolve-det-flag active-backend linear-mode-req w-dtype))
+           (_ (when (fx< det-flag 0)
+                (error "Fail-closed KONTINUUM_LINEAR_MODE custody violation"
+                       linear-mode-req active-backend (c-kont-dtype-name w-dtype))))
+           (linear-mode-canon (if (fx= det-flag 1) "audit" "fast"))
+           (linear-provider (c-kont-linear-active-provider-name active-backend linear-mode-canon w-dtype))
+           (linear-0ulp? (fx= (c-kont-linear-active-is-0ulp active-backend linear-mode-canon w-dtype) 1))
+           (wake-pair (if (fx= (c-kont-engine-supports-async-pipeline engine) 1)
+                        (let-values (((idev ofd) (pipe 'in)))
+                          (fcntl-setfl! ofd O_NONBLOCK)
+                          (c-kont-engine-set-wake-fd engine ofd)
+                          (cons idev ofd))
+                        (cons #f -1)))
            (bctx (c-kont-batch-ctx-create model gpu-batch max-seq-len))
            (bctx-pf (c-kont-batch-ctx-create model gpu-batch max-seq-len))
            (radix (c-kont-radix-create arena 256))
@@ -312,6 +331,11 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 linear-mode-canon linear-provider linear-0ulp? det-flag
+                 '() '() (make-atomic-fxbox 0)
+                 (car wake-pair) (cdr wake-pair) #f
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
            (_ (start-smp-post-worker! st))
@@ -360,6 +384,9 @@
             (live-dram (c-kont-arena-dram-live-blocks arena)))
         (displayln "  SHUTDOWN_OK live_cow_slabs=" live-hbm " dram_live_slabs=" live-dram)
         (force-output)
+        (c-kont-engine-set-wake-fd engine -1)
+        (when (car wake-pair)
+          (with-catch void (lambda () (device-close (car wake-pair)))))
         (c-kont-radix-destroy radix)
         (c-kont-batch-ctx-destroy bctx-pf)
         (c-kont-batch-ctx-destroy bctx)

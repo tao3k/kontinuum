@@ -419,7 +419,9 @@ static const kont_backend_ops_t g_cuda_backend_ops = {
     .verify_0ulp         = cuda_verify_0ulp,
     .bench_bitset_152k   = NULL,
     .gpu_timeline_stats  = NULL,
-    .gpu_timeline_reset  = NULL
+    .gpu_timeline_reset  = NULL,
+    .set_wake_fd         = NULL,
+    .ticket_status       = NULL
 };
 
 extern "C" void kont_cuda_backend_register(void) {

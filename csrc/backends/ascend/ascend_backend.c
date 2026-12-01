@@ -219,7 +219,9 @@ static const kont_backend_ops_t g_ascend_backend_ops = {
     .verify_0ulp         = ascend_verify_0ulp,
     .bench_bitset_152k   = ascend_bench_bitset_152k,
     .gpu_timeline_stats  = NULL,
-    .gpu_timeline_reset  = NULL
+    .gpu_timeline_reset  = NULL,
+    .set_wake_fd         = NULL,
+    .ticket_status       = NULL
 };
 
 void kont_ascend_backend_register(void) {

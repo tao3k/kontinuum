@@ -25,18 +25,37 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static kont_metal_runtime_t g_metal_rt;
 static dispatch_once_t      g_metal_once;
 
 @implementation KontMetalFence
-- (instancetype)initWithTicket:(kont_exec_ticket_t)ticket {
+- (instancetype)initWithTicket:(kont_exec_ticket_t)ticket wakeFd:(int32_t)wakeFd {
     if ((self = [super init])) {
         _ticket = ticket;
+        _wakeFd = wakeFd;
+        atomic_init(&_signaled, 0);
         _done = dispatch_semaphore_create(0);
         if (!_done) return nil;
     }
     return self;
+}
+
+- (int32_t)isSignaled {
+    return atomic_load_explicit(&_signaled, memory_order_acquire);
+}
+
+- (void)signalDoneOnce {
+    if (atomic_exchange_explicit(&_signaled, 1, memory_order_acq_rel) == 0) {
+        dispatch_semaphore_signal(_done);
+        int32_t fd = _wakeFd;
+        if (fd >= 0) {
+            uint8_t byte = 1u;
+            ssize_t wr = write(fd, &byte, 1u);
+            (void)wr;
+        }
+    }
 }
 @end
 
@@ -534,7 +553,9 @@ static const kont_backend_ops_t g_metal_backend_ops = {
     .verify_0ulp         = metal_verify_0ulp,
     .bench_bitset_152k   = metal_bench_bitset_152k,
     .gpu_timeline_stats  = kont_metal_plugin_gpu_timeline_stats,
-    .gpu_timeline_reset  = kont_metal_plugin_gpu_timeline_reset
+    .gpu_timeline_reset  = kont_metal_plugin_gpu_timeline_reset,
+    .set_wake_fd         = kont_metal_plugin_set_wake_fd,
+    .ticket_status       = kont_metal_plugin_ticket_status
 };
 
 void kont_metal_backend_register(void) {

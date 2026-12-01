@@ -10,6 +10,7 @@
 ;;; Strictly ZERO `Any` / `:t` types.
 
 (import :std/sync/atomic
+        :std/sync/completion
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
@@ -40,14 +41,33 @@
         (when (and (null? active)
                    (null? s.pending-reqs)
                    (not (server-shutting-down?))
-                   (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
+                   (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
+                   (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
           (mutex-unlock! s.q-mutex s.q-cv)
           (mutex-lock! s.q-mutex))
-        (let ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)))
+        (let ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
+              (pending-rel s.pending-session-releases)
+              (pending-waiters s.pending-release-waiters))
+          (when (pair? pending-rel)
+            (set! s.pending-session-releases '()))
+          (when (pair? pending-waiters)
+            (set! s.pending-release-waiters '()))
           (when force-clear?
             (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release))
             (when (null? active) (reset-prefill-coalescer-state!)))
-          (sweep-expired-sessions! s force-clear?))
+          (atomic-fxbox-set! s.sweep-needed? 0 (memory-order release))
+          (for-each
+            (lambda (sid)
+              (when (string? sid)
+                (let ((entry (hash-get s.session-seqs sid)))
+                  (when entry
+                    (using (ps entry :- pinned-session)
+                      (set! ps.expire-ms 0))))))
+            pending-rel)
+          (sweep-expired-sessions! s force-clear?)
+          (when (pair? pending-waiters)
+            (atomic-fxbox-fetch-add! s.zero-sleep-reclaims (length pending-waiters) (memory-order relaxed))
+            (for-each (lambda (c) (completion-try-post! c #t)) pending-waiters)))
         (if (server-shutting-down?)
           (begin
             (for-each
@@ -243,7 +263,7 @@
                                          #t)
                                         (else (lp (cdr ws))))))
                                     (ticket (c-kont-engine-batch-submit-async
-                                              s.engine s.bctx 1 (if need-dense? 3 1))))
+                                              s.engine s.bctx s.deterministic-gemm (if need-dense? 3 1))))
                                (if ticket
                                  (set! dec-ticket ticket)
                                  (set! dec-submit-failed? #t))))))))))
@@ -304,7 +324,7 @@
               (when (or dec-ticket dec-submit-failed?)
                 (let* ((t-dc0 (if pf-ticket (now-s) dec-submit-s))
                        (ran (if dec-ticket
-                              (c-kont-engine-batch-await s.engine dec-ticket s.bctx)
+                              (await-engine-ticket-coop! s dec-ticket s.bctx)
                               0))
                        (dc-ms (* (- (now-s) t-dc0) 1000.0)))
                   (if (not (fx= ran wlen))

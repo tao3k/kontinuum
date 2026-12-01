@@ -52,7 +52,10 @@
     "server/online-cut-policy"
     "server/metrics-routes"
     "server/rollback-engine"
-    "server/scheduler-core"))
+    "server/scheduler-core"
+    "server/actor-protocol/ensemble-host"
+    "server/actor-protocol/engine-actor"
+    "server/actor-protocol/cluster-router"))
 
 (def (main . args)
   (let* ((mode        (if (and (pair? args) (string=? (car args) "--ffi-only")) 'ffi 'serve))
@@ -64,16 +67,18 @@
          (runtime-dir (or (getenv "KONTINUUM_NATIVE_RUNTIME_DIR" #f) ".gerbil/runtime"))
          (smp-rpath   (or (getenv "KONTINUUM_SMP_RPATH" #f) ""))
          (cc-opts     (string-append "-I" srcdir "/csrc/include -D___SINGLE_HOST_LIMIT=512"))
-         (ld-opts     (string-append "-L" runtime-dir " -lkontinuum_substrate -Wl,-rpath," runtime-dir smp-rpath))
-         (mk-gxc      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts "-ld-options" ,ld-opts)))
+         (ld-opts     (string-append "-L" runtime-dir " -lkontinuum_substrate"))
+         (exe-ld-opts (string-append "-L" runtime-dir " -lkontinuum_substrate -Wl,-rpath," runtime-dir))
+         (mk-ffi      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts "-ld-options" ,ld-opts)))
+         (mk-mod      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts)))
          (spec        (if (eq? mode 'ffi)
-                        (map mk-gxc +ffi-modules+)
-                        (append (map mk-gxc +ffi-modules+)
-                                (map mk-gxc +server-lib-modules+)
+                        (map mk-ffi +ffi-modules+)
+                        (append (map mk-ffi +ffi-modules+)
+                                (map mk-mod +server-lib-modules+)
                                 `((exe: "bin/kontinuum-serve"
                                         bin: "kontinuum-serve"
                                         "-cc-options" ,cc-opts
-                                        "-ld-options" ,ld-opts))))))
+                                        "-ld-options" ,exe-ld-opts))))))
     (make spec
           srcdir: srcdir
           libdir: libdir

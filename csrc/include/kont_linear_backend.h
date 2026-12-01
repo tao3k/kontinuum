@@ -1,0 +1,127 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Bare-Device-Pointer Zero-Python Commodity Linear Backend ABI
+ * (`csrc/backends/linear/`).
+ *
+ * Enforces the Phase 14 Leverage-Gated Architecture (`REQ-PHASE14-LEVERAGE-GATED-ARCHITECTURE`):
+ *   - Kontinuum owns its Gerbil Actor distributed/concurrent protocol, Gambit SMP
+ *     runtime (SRFI-226/230 + Fiber saturation), C11 COW KV slab arena, proactive
+ *     zombie-KV reclaim (Lever B), Byte-DFA/sparse LM-head, and DAG-Attention (Lever A).
+ *   - Commodity dense/quantized linear algebra (`kappa -> 1.0`) is decoupled behind
+ *     this thin bare-device-pointer C VTable (`MTLBuffer` / `CUdeviceptr` / host ptr),
+ *     with zero Python and zero heavy `libtorch` runtime glue.
+ *   - Cross-batch 0-ULP bit-exact determinism is an explicit, fail-closed `Audit0ULP`
+ *     mode (`KONTINUUM_LINEAR_MODE=audit`), never silently downgraded to a non-0-ULP
+ *     provider.
+ */
+
+#ifndef KONT_LINEAR_BACKEND_H
+#define KONT_LINEAR_BACKEND_H
+
+#include "kont_backend.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum {
+    KONT_LINEAR_MODE_FAST_COMMODITY = 0,
+    KONT_LINEAR_MODE_AUDIT_0ULP     = 1
+} kont_linear_exec_mode_t;
+
+typedef enum {
+    KONT_LINEAR_PROV_AUTO           = 0,
+    KONT_LINEAR_PROV_METAL_0ULP     = 1,
+    KONT_LINEAR_PROV_METAL_MPS      = 2,
+    KONT_LINEAR_PROV_CUDA_CUBLASLT  = 3,
+    KONT_LINEAR_PROV_CPU_ACCELERATE = 4,
+    KONT_LINEAR_PROV_EXTERNAL_C     = 5
+} kont_linear_provider_id_t;
+
+typedef enum {
+    KONT_LINEAR_DTYPE_F32  = KONT_DTYPE_F32,
+    KONT_LINEAR_DTYPE_F16  = KONT_DTYPE_F16,
+    KONT_LINEAR_DTYPE_Q4_0 = KONT_DTYPE_Q4_0
+} kont_linear_dtype_t;
+
+#define KONT_LINEAR_DTYPE_BIT(dt) (1u << (uint32_t)(dt))
+
+/* Bare-device-pointer GEMM descriptor passed directly to commodity or audit
+ * linear providers without intermediate tensor wrappers or host copies. */
+typedef struct {
+    void                   *stream_or_cb;   /* id<MTLCommandBuffer> / CUstream / NULL */
+    void                   *aux_state;      /* Optional backend encoder/ctx handle */
+    void                   *buf_a;          /* Bare device activation buffer */
+    void                   *buf_w;          /* Bare device weight buffer */
+    void                   *buf_c;          /* Bare device output buffer */
+    uint32_t                B;
+    uint32_t                N;
+    uint32_t                K;
+    uint32_t                weight_dtype;   /* kont_dtype_t */
+    kont_linear_exec_mode_t mode;
+    int32_t                 prefill;
+} kont_linear_gemm_desc_t;
+
+/* Pluggable zero-Python bare-pointer linear provider VTable.
+ * External C/C++ libraries (e.g. MPS bare-pointer, cuBLASLt/CUTLASS, ggml, mlx-c)
+ * implement this struct and register via `kont_linear_register_external()` at a
+ * scheduler wave safe-point. */
+typedef struct {
+    kont_linear_provider_id_t id;
+    const char               *name;
+    kont_backend_id_t         device_backend;
+    int32_t                   supports_audit_0ulp;
+    uint32_t                  dtype_mask;   /* Bitmask of KONT_LINEAR_DTYPE_BIT(*) */
+    int32_t                 (*available)(void);
+    /* Returns 1 if encoded/executed directly, 0 to fall back (FastCommodity only),
+     * or -1 on error. May be NULL for built-in in-engine descriptors. */
+    int32_t                 (*encode_gemm)(const kont_linear_gemm_desc_t *desc);
+} kont_linear_ops_t;
+
+/* Parse `KONTINUUM_LINEAR_MODE` fail-closed:
+ *   - NULL / "" / "fast" / "commodity" -> KONT_LINEAR_MODE_FAST_COMMODITY (returns 1)
+ *   - "audit" / "0ulp"                 -> KONT_LINEAR_MODE_AUDIT_0ULP     (returns 1)
+ *   - any other value                  -> fail closed                     (returns 0) */
+int32_t     kont_linear_parse_mode(const char *mode_str, kont_linear_exec_mode_t *out_mode);
+const char *kont_linear_mode_name(kont_linear_exec_mode_t mode);
+
+/* Register or unregister (ops == NULL) an external bare-pointer C/C++ linear
+ * provider at a scheduler wave safe-point. Returns 1 on success, 0 on invalid ops. */
+int32_t                  kont_linear_register_external(const kont_linear_ops_t *ops);
+const kont_linear_ops_t *kont_linear_get_external(void);
+
+/* Select the active linear provider matching `linear_backend_mode_custody.qnt`:
+ *   - Under `AUDIT_0ULP`: NEVER returns a provider with `supports_audit_0ulp == 0`
+ *     (fail-closed NULL if no verified 0-ULP provider exists for (dev, weight_dtype)).
+ *   - Under `FAST_COMMODITY`: prefers a registered matching external C provider,
+ *     then vendor commodity (MPS / cuBLASLt / Accelerate), then built-in 0-ULP. */
+const kont_linear_ops_t *kont_linear_select(kont_backend_id_t dev,
+                                            kont_linear_exec_mode_t mode,
+                                            uint32_t weight_dtype,
+                                            const char *provider_override);
+
+/* High-level FFI helpers consumed by `kontinuum-serve` (`csrc/ffi-engine.ss`):
+ *  - `resolve_det_flag`: returns 1 for audit, 0 for fast, -1 on invalid mode or
+ *    unverified audit provider (fail-closed).
+ *  - `active_provider_name`: returns resolved provider name or "unavailable".
+ *  - `active_is_0ulp`: returns 1 iff the active resolved provider guarantees 0-ULP. */
+int32_t     kont_linear_resolve_det_flag(const char *backend_name,
+                                         const char *mode_str,
+                                         uint32_t weight_dtype);
+const char *kont_linear_active_provider_name(const char *backend_name,
+                                             const char *mode_str,
+                                             uint32_t weight_dtype);
+int32_t     kont_linear_active_is_0ulp(const char *backend_name,
+                                       const char *mode_str,
+                                       uint32_t weight_dtype);
+
+/* Native C11 self-test verifying fail-closed mode parsing, non-downgrade audit
+ * integrity, and bare-pointer external C provider registration/dispatch. */
+int32_t     kont_linear_backend_self_test(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KONT_LINEAR_BACKEND_H */

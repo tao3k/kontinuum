@@ -1,0 +1,204 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Native Gerbil Actor Distributed & Concurrent Protocol Core
+;;; (`server/actor-protocol/engine-actor.ss`, `REQ-PHASE15-GERBIL-ACTOR-GAMBIT-SMP`,
+;;; `REQ-PHASE16-DISTRIBUTED-ACTOR-CLUSTER`):
+;;;   - Exposes `proto:/tao3k/kontinuum/engine/v1` via `:std/actor` (`LocalActor`
+;;;     zero-hop `DirectReplyPeer` AND remote `:std/ensemble` `Handle`).
+;;;   - Propagates active `current-actor-host` across spawned generation/reclaim
+;;;     workers so `(send-reply! info in-reply)` transparently streams binary
+;;;     `Envelope` replies over `:std/ensemble/network` TLS+UCAN connections.
+;;;   - Drives structured multi-branch continuation-tree fan-out natively over
+;;;     `with-actor-context` (SRFI-226 continuation marks), `with-actor-nursery`,
+;;;     `nursery-spawn-actor/name` (zero orphan actors), lock-free `:std/sync/completion`,
+;;;     and SRFI-230 atomic CAS pruning.
+
+(import :std/actor
+        :std/control
+        :std/sync/atomic
+        :std/sync/completion
+        :std/sync/threads
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/sampler-config
+        :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/kv-scope
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/spec-pipeline)
+
+(export proto:/kontinuum-engine
+        submit-actor-req-and-await!
+        start-engine-actor!
+        engine-actor-call
+        engine-actor-call-async
+        actor-fanout-branches!)
+
+(def proto:/kontinuum-engine "/tao3k/kontinuum/engine/v1")
+
+;; Submit one native non-streaming inference request into the continuous-batching
+;; scheduler and return a wire-clean Scheme alist suitable for `:std/actor/serde`.
+(def (submit-actor-req-and-await! (st : server-state)
+                                  (req-id : :string)
+                                  (prompt-str : :string)
+                                  (max-toks : :fixnum)
+                                  (ban-substr :? :string)
+                                  (session-id :? :string)
+                                  (tool-ttl-ms :? :fixnum)
+                                  (timeout-ms :? :real)
+                                  (contract :? plan-contract)
+                                  (parent-sid :? :string)
+                                  (sampling #f))
+  => :list
+  (using (s st :- server-state)
+    (let* ((prod-key "1:0:1:16")
+           (scope (default-kv-scope prod-key))
+           (eff-sampling (if (sampling-params? sampling) sampling #f)))
+      (let-values (((req plen)
+                    (build-gen-req s req-id prompt-str max-toks #f ban-substr session-id
+                                   tool-ttl-ms timeout-ms contract #f prod-key
+                                   0 1 0 #f #f #f #f '() eff-sampling 0 scope parent-sid)))
+        (enqueue-request! s req)
+        (let lp ()
+          (let ((ev (req-pop-event! req)))
+            (cond
+             ((not ev)
+              `((req-id . ,req-id) (reason . closed) (text . "") (plen . ,plen)
+                (n-gen . 0) (ttl-hit? . #f) (ttl-cached . 0)))
+             ((eq? (car ev) 'done)
+              (let ((info (cdr ev)))
+                (let ((get (lambda (k d) (let ((p (assq k info))) (if p (cdr p) d)))))
+                  `((req-id . ,(get 'req-id req-id))
+                    (reason . ,(get 'reason 'stop))
+                    (text . ,(get 'text ""))
+                    (plen . ,(get 'plen plen))
+                    (n-gen . ,(get 'n-gen 0))
+                    (ttl-hit? . ,(get 'ttl-hit? #f))
+                    (ttl-cached . ,(get 'ttl-cached 0))
+                    (prefill-ms . ,(get 'prefill-ms 0.0))
+                    (decode-ms . ,(get 'decode-ms 0.0))
+                    (gpu-active-ms . ,(get 'gpu-active-ms 0.0))))))
+             (else (lp)))))))))
+
+;;; Start the supervised native Gerbil `LocalActor` (and optional `:std/ensemble`
+;;; registered `Handle`) service for Kontinuum.
+;;; Accepts zero-hop local `actor-call` / `actor-call-async` AND remote
+;;; `:std/ensemble` binary `Envelope` calls without any JSON/HTTP hop.
+(def (start-engine-actor! (st : server-state)
+                          actor-host: (host :? ActorHost := #f)
+                          actor-name: (aname : :string := "kontinuum-engine"))
+  => Peer
+  (using (s st :- server-state)
+    (let* ((eff-host (or host (actor-local-host?)))
+           (ready-compl (make-completion 'engine-actor-ready))
+           (th (spawn/name 'kontinuum-engine-actor
+                 (lambda ()
+                   (let ((run-loop
+                          (lambda ()
+                            (when eff-host
+                              (ActorHost-register! eff-host aname))
+                            (completion-try-post! ready-compl #t)
+                            (let serve ()
+                              (<- protocol: proto:/kontinuum-engine
+                                  (['health]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (--> `((status . "ok")
+                                          (engine . "kontinuum")
+                                          (protocol . ,proto:/kontinuum-engine)
+                                          (backend . ,(c-kont-engine-backend-name s.engine))
+                                          (linear-mode . ,s.linear-mode)
+                                          (linear-provider . ,s.linear-provider)
+                                          (batch-invariant-0ulp . ,s.linear-0ulp?)))
+                                   (serve))
+                                  (['stats]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (--> `((actor-rpc-calls . ,(atomic-fxbox-ref s.actor-rpc-calls (memory-order acquire)))
+                                          (actor-tree-runs . ,(atomic-fxbox-ref s.actor-tree-runs (memory-order acquire)))
+                                          (actor-branch-spawns . ,(atomic-fxbox-ref s.actor-branch-spawns (memory-order acquire)))
+                                          (io-wake-events . ,(atomic-fxbox-ref s.io-wake-events (memory-order acquire)))
+                                          (completion-fastpath-hits . ,(atomic-fxbox-ref s.completion-fastpath-hits (memory-order acquire)))
+                                          (zero-sleep-reclaims . ,(atomic-fxbox-ref s.zero-sleep-reclaims (memory-order acquire)))
+                                          (ttl-hits . ,(atomic-fxbox-ref s.ttl-hits (memory-order acquire)))
+                                          (reqs-served . ,(atomic-fxbox-ref s.reqs-served (memory-order acquire)))
+                                          (linear-mode . ,s.linear-mode)
+                                          (linear-0ulp . ,s.linear-0ulp?)
+                                          (live-cow-slabs . ,(c-kont-arena-live-blocks s.arena))))
+                                   (serve))
+                                  (['generate req-id prompt-str max-toks ban-substr session-id tool-ttl-ms timeout-ms contract parent-sid scfg]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (let ((in-reply @envelope))
+                                     (spawn/name (list 'kont-gen-actor req-id)
+                                       (lambda ()
+                                         (let ((exec-gen
+                                                (lambda ()
+                                                  (with-actor-context `((req-id . ,req-id)
+                                                                        (session-id . ,session-id)
+                                                                        (linear-mode . ,s.linear-mode))
+                                                    (lambda ()
+                                                      (let ((info (submit-actor-req-and-await!
+                                                                    s req-id prompt-str max-toks ban-substr
+                                                                    session-id tool-ttl-ms timeout-ms contract
+                                                                    parent-sid scfg)))
+                                                        (send-reply! info in-reply)))))))
+                                           (if eff-host
+                                             (parameterize ((current-actor-host eff-host)) (exec-gen))
+                                             (exec-gen))))))
+                                   (serve))
+                                  (['release-sessions sids]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (let ((in-reply @envelope))
+                                     (spawn/name 'kont-reclaim-actor
+                                       (lambda ()
+                                         (let ((exec-rel
+                                                (lambda ()
+                                                  (release-sessions-and-await! s sids)
+                                                  (send-reply! (length sids) in-reply))))
+                                           (if eff-host
+                                             (parameterize ((current-actor-host eff-host)) (exec-rel))
+                                             (exec-rel))))))
+                                   (serve))
+                                  ('stop
+                                   (--> 'stopped)))))))
+                     (if eff-host
+                       (parameterize ((current-actor-host eff-host)) (run-loop))
+                       (run-loop))))))
+           (_ (completion-wait! ready-compl))
+           (peer (LocalActor th)))
+      (set! s.engine-actor peer)
+      peer)))
+
+(def (engine-actor-call (peer : Peer) msg timeout: (timeo : :real := 30.0))
+  (actor-call peer msg proto:/kontinuum-engine timeout: timeo))
+
+(def (engine-actor-call-async (peer : Peer) msg timeout: (timeo : :real := 30.0))
+  => Completion
+  (actor-call-async peer msg proto:/kontinuum-engine timeout: timeo))
+
+;;; Native `:std/actor` structured branch fan-out with SRFI-226 `with-actor-context`
+;;; propagation and `with-actor-nursery` zero-orphan supervision.
+(def (actor-fanout-branches! (st : server-state)
+                             (actor-ctx : :list)
+                             (items : :list)
+                             (branch-fn : :procedure))
+  => :list
+  (let ((n (length items)))
+    (if (fx= n 0)
+      '()
+      (using (s st :- server-state)
+        (let ((results (make-vector n #f)))
+          (atomic-fxbox-fetch-add! s.actor-tree-runs 1 (memory-order relaxed))
+          (atomic-fxbox-fetch-add! s.actor-branch-spawns n (memory-order relaxed))
+          (with-actor-context (cons (cons 'linear-mode s.linear-mode) actor-ctx)
+            (lambda ()
+              (with-actor-nursery
+                (lambda (an)
+                  (let lp ((xs items) (i 0))
+                    (when (pair? xs)
+                      (let ((item (car xs))
+                            (idx i))
+                        (nursery-spawn-actor/name an (list 'kont-branch idx)
+                          (lambda ()
+                            (vector-set! results idx (branch-fn item)))))
+                      (lp (cdr xs) (fx+ i 1))))))))
+          (vector->list results))))))

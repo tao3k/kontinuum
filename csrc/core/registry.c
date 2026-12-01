@@ -597,6 +597,18 @@ int32_t kont_engine_await_ticket(kont_engine_t *eng, kont_exec_ticket_t ticket, 
     return eng->ops->await_ticket(eng->backend_ctx, ticket, bctx);
 }
 
+void kont_engine_set_wake_fd(kont_engine_t *eng, int32_t wake_fd) {
+    if (!eng || !eng->ops || !eng->ops->set_wake_fd) return;
+    eng->ops->set_wake_fd(eng->backend_ctx, wake_fd);
+}
+
+int32_t kont_engine_ticket_status(kont_engine_t *eng, kont_exec_ticket_t ticket) {
+    if (!eng || !eng->ops) return -1;
+    if (ticket.backend_id != (int32_t)eng->ops->backend_id || ticket.slot_id < 0) return -1;
+    if (!eng->ops->ticket_status) return 1;
+    return eng->ops->ticket_status(eng->backend_ctx, ticket);
+}
+
 int32_t kont_engine_batch_exec(kont_engine_t *eng, kont_batch_ctx_t *bctx,
                                int32_t deterministic_gemm, int32_t compute_logits) {
     kont_exec_ticket_t ticket = kont_engine_submit_ticket(eng, bctx, deterministic_gemm, compute_logits);

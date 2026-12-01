@@ -67,8 +67,18 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
         mc->mask_n_words = (m->vocab_size + 63u) / 64u;
         mc->weight_dtype = m->weight_dtype;
         mc->owner_lock = (os_unfair_lock)OS_UNFAIR_LOCK_INIT;
+        atomic_init(&mc->wake_fd, -1);
         mc->queue_instance = allocate_queue_instance();
         if (!mc->queue_instance) { free(mc); return NULL; }
+        mc->shared_event = [rt->device newSharedEvent];
+        if (mc->shared_event) {
+            dispatch_queue_attr_t qattr = dispatch_queue_attr_make_with_qos_class(
+                DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
+            mc->event_queue = dispatch_queue_create("tao3k.kontinuum.metal.fence", qattr);
+            if (mc->event_queue) {
+                mc->event_listener = [[MTLSharedEventListener alloc] initWithDispatchQueue:mc->event_queue];
+            }
+        }
 
         mc->slab_buf = [rt->device newBufferWithBytesNoCopy:arena->slab_mem
                                                      length:arena->slab_alloc_bytes
@@ -182,6 +192,10 @@ void kont_metal_plugin_ctx_destroy(void *ctx) {
         mc->buf_attn_split_O = nil; mc->buf_attn_split_MS = nil;
         kont_metal_mla_moe_destroy(mc->mla_moe_ext);
         mc->mla_moe_ext = NULL;
+        atomic_store_explicit(&mc->wake_fd, -1, memory_order_release);
+        mc->event_listener = nil;
+        mc->event_queue = nil;
+        mc->shared_event = nil;
         free(mc);
     }
 }
@@ -286,6 +300,34 @@ void kont_metal_plugin_gpu_timeline_reset(void *ctx) {
     mc->lineage_shared_slabs_saved= 0ULL;
     mc->lineage_kv_bytes_saved    = 0ULL;
     os_unfair_lock_unlock(&mc->owner_lock);
+}
+
+void kont_metal_plugin_set_wake_fd(void *ctx, int32_t wake_fd) {
+    kont_metal_ctx_t *mc = (kont_metal_ctx_t *)ctx;
+    if (!mc) return;
+    atomic_store_explicit(&mc->wake_fd, wake_fd, memory_order_release);
+}
+
+int32_t kont_metal_plugin_ticket_status(void *ctx, kont_exec_ticket_t ticket) {
+    kont_metal_ctx_t *mc = (kont_metal_ctx_t *)ctx;
+    if (!mc || ticket.backend_id != (int32_t)KONT_BACKEND_METAL ||
+        ticket.queue_instance != mc->queue_instance ||
+        ticket.slot_id < 0 || (uint32_t)ticket.slot_id >= KONT_METAL_SLOTS) {
+        return -1;
+    }
+    os_unfair_lock_lock(&mc->owner_lock);
+    if (ticket.submit_epoch <= mc->retired_epoch) {
+        os_unfair_lock_unlock(&mc->owner_lock);
+        return 1;
+    }
+    kont_metal_cmd_slot_t *slot = &mc->slots[ticket.slot_id];
+    if (!slot->in_flight || !slot->fence || ticket.submit_epoch != slot->fence.ticket.submit_epoch) {
+        os_unfair_lock_unlock(&mc->owner_lock);
+        return -1;
+    }
+    int32_t sig = [slot->fence isSignaled];
+    os_unfair_lock_unlock(&mc->owner_lock);
+    return sig ? 1 : 0;
 }
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */

@@ -46,3 +46,14 @@ test-e2e-mla-moe: build-serve
 [group('verification')]
 verify-phase0: build
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gxi {{ gerbil_runtime_opts }} -e '(import (only-in :clan/poo/object .get) :tao3k/kontinuum/init) ((.get (.get Scenarios mvp-phase0) run-phase0-verification))'
+
+# Run the live multi-process distributed Gerbil :std/ensemble/network + :std/actor cluster E2E verifier.
+[group('verification')]
+verify-distributed-cluster model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe -o "{{ gerbil_path }}/bin/kontinuum-distributed-cluster-verify" \
+      -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      benchmarks/distributed-cluster-e2e-verify.ss
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-distributed-cluster-verify" -:p4,max-heap=1G

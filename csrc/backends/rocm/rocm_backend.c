@@ -90,7 +90,9 @@ static const kont_backend_ops_t g_rocm_backend_ops = {
     .verify_0ulp         = rocm_verify_0ulp,
     .bench_bitset_152k   = rocm_bench_bitset_152k,
     .gpu_timeline_stats  = NULL,
-    .gpu_timeline_reset  = NULL
+    .gpu_timeline_reset  = NULL,
+    .set_wake_fd         = NULL,
+    .ticket_status       = NULL
 };
 
 void kont_rocm_backend_register(void) {

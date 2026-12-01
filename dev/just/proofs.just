@@ -124,6 +124,17 @@ verify-quint:
     quint typecheck dev/proofs/quint/parametric-quant-tile-dispatch/parametric_quant_tile_dispatch_adversarial.qnt
     quint test dev/proofs/quint/parametric-quant-tile-dispatch/parametric_quant_tile_dispatch_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/parametric-quant-tile-dispatch/parametric_quant_tile_dispatch.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt
+    quint run --invariant=allSafetyInvariants --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/actor_smp_event_wakeup.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/actor_smp_event_wakeup.qnt
+    quint run --invariant=noDeadlockOrRaceInv --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/actor_smp_event_wakeup.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/distributed_actor_cluster.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/distributed_actor_cluster.qnt
+    quint run --invariant=clusterSafetyInv --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/distributed_actor_cluster.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -149,6 +160,11 @@ verify-lean:
     lean dev/proofs/lean/MlaLatentSparseMoe.lean
     lean dev/proofs/lean/QuantizedMlaMoeDsa.lean
     lean dev/proofs/lean/ParametricQuantTileInvariance.lean
+    lean -DwarningAsError=true dev/proofs/lean/MetalSeqFmaAndFence.lean
+    lean -DwarningAsError=true dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean
+    lean -DwarningAsError=true dev/proofs/lean/LeverageGatedSubstrate.lean
+    lean -DwarningAsError=true dev/proofs/lean/ActorSmpZeroSleepWakeup.lean
+    lean -DwarningAsError=true dev/proofs/lean/DistributedActorCluster.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

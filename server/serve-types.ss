@@ -6,8 +6,10 @@
 ;;; Transactional SSE Buffer, and Live Fact-Dependency Binding Helpers for
 ;;; `kontinuum-serve` (ADR-0005).
 
-(import :std/sync/atomic
+(import :std/os/device
+        :std/sync/atomic
         :std/sync/completion
+        :std/time/timeout
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
@@ -52,7 +54,9 @@
         pin-one-prefix-hash!
         pin-global-spine!
         lookup-longest-shared-prefix
-        sweep-global-spines!)
+        sweep-global-spines!
+        await-engine-ticket-coop!
+        release-sessions-and-await!)
 
 (def (env-int (name : :string) (default-val : :fixnum))
   => :fixnum
@@ -267,7 +271,9 @@
    ;; ADR-0018 Multi-Choice (`n > 1`) COW Fan-Out binding:
    (choice-index     :- :fixnum)
    (fanout           :? fanout-group)
-   (fanout-forked?   :- :boolean))
+   (fanout-forked?   :- :boolean)
+   ;; Phase 15/16 Distributed Tree COW Parent Session Lineage:
+   (parent-session-id :? :string))
   final: #t)
 
 ;;; Fixed-slot Gerbil v0.19 typed Global Continuous-Batching Server State.
@@ -318,7 +324,26 @@
    (spec-throttled-t :  AtomicFxBox)
    (bitset-guards    :  AtomicFxBox)
    (plan-repairs     :  AtomicFxBox)
-   (sse-discarded-t  :  AtomicFxBox))
+   (sse-discarded-t  :  AtomicFxBox)
+   ;; Phase 14 Bare-Pointer Linear Mode Custody (`KONTINUUM_LINEAR_MODE`):
+   (linear-mode      :  :string)
+   (linear-provider  :  :string)
+   (linear-0ulp?     :  :boolean)
+   (deterministic-gemm : :fixnum)
+   ;; Phase 15/16 Hardware-Fence `wake_fd` -> Gambit `##wait-for-io!`,
+   ;; Zero-Sleep Proactive COW Reclaim, & Native Gerbil Actor Telemetry:
+   (pending-session-releases :- :list)
+   (pending-release-waiters  :- :list)
+   (sweep-needed?    :  AtomicFxBox)
+   (wake-dev         :- :object)
+   (wake-ofd         :- :fixnum)
+   (engine-actor     :- :object)
+   (io-wake-events   :  AtomicFxBox)
+   (completion-fastpath-hits : AtomicFxBox)
+   (zero-sleep-reclaims : AtomicFxBox)
+   (actor-tree-runs  :  AtomicFxBox)
+   (actor-branch-spawns : AtomicFxBox)
+   (actor-rpc-calls  :  AtomicFxBox))
   final: #t)
 
 (def (fanout-push-event! (fg : fanout-group) (choice-idx : :fixnum) (ev : :pair))
@@ -713,3 +738,56 @@
           (release-pinned-entry! s (cdr pair) #f)
           (hash-remove! tbl (car pair)))
         to-del))))
+
+;; ============================================================================
+;; Phase 15 Event-Driven Hardware-Fence Wakeup (`##wait-for-io!`) & Zero-Sleep
+;; Proactive COW Session Reclamation (`ActorSmpZeroSleepWakeup.lean`).
+;; ============================================================================
+
+(def %gpu-wake-buf (make-u8vector 64 0))
+(def %gpu-wake-timeout (IOTimeout 0.05))
+
+(def (%drain-wake-pipe! wake-dev (buf : :u8vector))
+  => :void
+  (let lp ()
+    (let ((n (device-read wake-dev buf 0 (u8vector-length buf))))
+      (when (and (fixnum? n) (fx> n 0))
+        (lp)))))
+
+;; Proved lost-wakeup-free order (`ActorSmpZeroSleepWakeup.lean`):
+;; drain stale bytes BEFORE acquire-recheck of hardware fence status.
+(def (await-engine-ticket-coop! (st : server-state) ticket (bctx : :foreign))
+  => :fixnum
+  (using (s st :- server-state)
+    (let ((eng s.engine)
+          (wdev s.wake-dev)
+          (wbuf %gpu-wake-buf))
+      (if (not (fx= (c-kont-engine-ticket-status eng ticket) 0))
+        (atomic-fxbox-fetch-add! s.completion-fastpath-hits 1 (memory-order relaxed))
+        (let wait ()
+          (when (fx= (c-kont-engine-ticket-status eng ticket) 0)
+            (if wdev
+              (begin
+                (%drain-wake-pipe! wdev wbuf)
+                (when (fx= (c-kont-engine-ticket-status eng ticket) 0)
+                  (device-wait-input! wdev %gpu-wake-timeout)
+                  (atomic-fxbox-fetch-add! s.io-wake-events 1 (memory-order relaxed))
+                  (%drain-wake-pipe! wdev wbuf)))
+              (thread-yield!))
+            (wait))))
+      (c-kont-engine-batch-await eng ticket bctx))))
+
+;; Zero-sleep single-writer COW session release barrier via `:std/sync/completion`.
+(def (release-sessions-and-await! (st : server-state) (sids : :list))
+  => :void
+  (using (s st :- server-state)
+    (when (pair? sids)
+      (let ((done (make-completion 'kont-reclaim-done)))
+        (mutex-lock! s.q-mutex)
+        (set! s.pending-session-releases (append s.pending-session-releases sids))
+        (set! s.pending-release-waiters (cons done s.pending-release-waiters))
+        (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
+        (condition-variable-broadcast! s.q-cv)
+        (mutex-unlock! s.q-mutex)
+        (completion-wait! done)
+        (void)))))

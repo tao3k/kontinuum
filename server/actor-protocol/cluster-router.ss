@@ -1,0 +1,413 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Native Gerbil Distributed KV-Affinity Cluster Router Actor
+;;; (`server/actor-protocol/cluster-router.ss`, `REQ-PHASE16-DISTRIBUTED-ACTOR-CLUSTER`):
+;;;   - Exposes `proto:/tao3k/kontinuum/cluster/v1` over `:std/actor` and
+;;;     `EnsembleActorHost` (`:std/ensemble/network`, binary DAG `Envelope`s).
+;;;   - Guarantees deterministic COW KV-affinity routing for pinned sessions so
+;;;     shared-prefix tree branches never trigger wasted remote prefill.
+;;;   - Enforces fail-closed `Audit0ULP` node custody: an `Audit0ULP` request is
+;;;     NEVER silently downgraded to a `FastCommodity`-only worker shard.
+;;;   - Advances a monotonic `cluster-epoch` on worker disconnect or cross-node
+;;;     reclaim, rejecting stale-epoch route tickets and reclaiming zombie COW
+;;;     KV slabs in parallel across remote workers via `with-actor-nursery`.
+
+(import :std/actor
+        :std/control
+        :std/error
+        :std/sync/atomic
+        :std/sync/completion
+        :std/sync/mutex-guard
+        :std/sync/threads
+        :tao3k/kontinuum/server/actor-protocol/engine-actor
+        :tao3k/kontinuum/server/actor-protocol/ensemble-host)
+
+(export proto:/kontinuum-cluster
+        cluster-worker
+        cluster-worker?
+        cluster-state
+        cluster-state?
+        start-cluster-router!
+        cluster-call
+        cluster-call-async
+        cluster-fanout-branches!)
+
+(def proto:/kontinuum-cluster "/tao3k/kontinuum/cluster/v1")
+
+(defstruct cluster-worker
+  ((node-id       : :string)
+   (did           : :string)
+   (peer          : Peer)         ;; remote Handle OR local LocalActor
+   (linear-mode   : :string)      ;; "fast" or "audit"
+   (linear-0ulp?  : :boolean)
+   (healthy-b     : AtomicFxBox)  ;; 1=healthy, 0=down
+   (epoch-b       : AtomicFxBox)  ;; synced to cluster-epoch
+   (inflight-b    : AtomicFxBox)
+   (served-b      : AtomicFxBox)
+   (affinity-b    : AtomicFxBox))
+  final: #t)
+
+(defstruct cluster-state
+  ((ehost               : :object)      ;; #f or ensemble-actor-host
+   (actor-host          : :object)      ;; #f or ActorHost
+   (mu                  : :mutex)
+   (workers             : :list)        ;; list of cluster-worker
+   (affinity            :~ hash-table?) ;; sid -> (cons node-id epoch)
+   (epoch-b             : AtomicFxBox)  ;; monotonic clusterEpoch
+   (affinity-hits-b     : AtomicFxBox)
+   (audit-rejects-b     : AtomicFxBox)
+   (failover-events-b   : AtomicFxBox)
+   (stale-rejects-b     : AtomicFxBox)
+   (reclaims-b          : AtomicFxBox)
+   (nursery-fanouts-b   : AtomicFxBox)
+   (rpc-calls-b         : AtomicFxBox))
+  final: #t)
+
+(def (worker-healthy? (w : cluster-worker))
+  => :boolean
+  (fx= (atomic-fxbox-ref (cluster-worker-healthy-b w) (memory-order acquire)) 1))
+
+;; Exact formal admission predicate matching `DistributedActorCluster.lean::workerAdmitted`.
+(def (worker-admitted? (ce : :fixnum) (require-0ulp? : :boolean) (w : cluster-worker))
+  => :boolean
+  (using (cw w :- cluster-worker)
+    (and (worker-healthy? cw)
+         (fx= (atomic-fxbox-ref cw.epoch-b (memory-order acquire)) ce)
+         (if require-0ulp?
+           (and (equal? cw.linear-mode "audit") cw.linear-0ulp?)
+           #t))))
+
+(def (find-worker-by-id (workers : :list) (node-id : :string))
+  (let lp ((ws workers))
+    (cond
+     ((null? ws) #f)
+     ((equal? (cluster-worker-node-id (car ws)) node-id) (car ws))
+     (else (lp (cdr ws))))))
+
+(def (find-worker-by-did (workers : :list) (did : :string))
+  (let lp ((ws workers))
+    (cond
+     ((null? ws) #f)
+     ((equal? (cluster-worker-did (car ws)) did) (car ws))
+     (else (lp (cdr ws))))))
+
+;; Advance monotonic clusterEpoch and synchronize surviving healthy workers + affinity entries.
+(def (bump-cluster-epoch-locked! (cs : cluster-state) (dead-node-id :? :string))
+  => :fixnum
+  (using (s cs :- cluster-state)
+    (let ((new-ep (fx+ (atomic-fxbox-fetch-add! s.epoch-b 1 (memory-order acquire-release)) 1)))
+      (for-each
+        (lambda (w)
+          (when (worker-healthy? w)
+            (atomic-fxbox-set! (cluster-worker-epoch-b w) new-ep (memory-order release))))
+        s.workers)
+      ;; Evict affinity entries owned by dead worker; advance surviving entries to new-ep.
+      (let ((to-remove '())
+            (to-update '()))
+        (hash-for-each
+          (lambda (sid entry)
+            (let ((owner (car entry)))
+              (if (and dead-node-id (equal? owner dead-node-id))
+                (set! to-remove (cons sid to-remove))
+                (set! to-update (cons (cons sid owner) to-update)))))
+          s.affinity)
+        (for-each (lambda (sid) (hash-remove! s.affinity sid)) to-remove)
+        (for-each (lambda (p) (hash-put! s.affinity (car p) (cons (cdr p) new-ep))) to-update))
+      new-ep)))
+
+(def (mark-worker-down! (cs : cluster-state) (node-id-or-did : :string))
+  => :fixnum
+  (using (s cs :- cluster-state)
+    (do-with-lock s.mu
+      (let ((w (or (find-worker-by-id s.workers node-id-or-did)
+                   (find-worker-by-did s.workers node-id-or-did))))
+        (if (and w (fx= (atomic-fxbox-swap! (cluster-worker-healthy-b w) 0 (memory-order acquire-release)) 1))
+          (begin
+            (atomic-fxbox-fetch-add! s.failover-events-b 1 (memory-order relaxed))
+            (bump-cluster-epoch-locked! s (cluster-worker-node-id w)))
+          (atomic-fxbox-ref s.epoch-b (memory-order acquire)))))))
+
+(def (select-least-inflight (candidates : :list))
+  (let lp ((best (car candidates))
+           (best-load (atomic-fxbox-ref (cluster-worker-inflight-b (car candidates)) (memory-order acquire)))
+           (best-served (atomic-fxbox-ref (cluster-worker-served-b (car candidates)) (memory-order acquire)))
+           (rest (cdr candidates)))
+    (if (null? rest)
+      best
+      (let* ((w (car rest))
+             (ld (atomic-fxbox-ref (cluster-worker-inflight-b w) (memory-order acquire)))
+             (sv (atomic-fxbox-ref (cluster-worker-served-b w) (memory-order acquire))))
+        (if (or (fx< ld best-load)
+                (and (fx= ld best-load) (fx< sv best-served)))
+          (lp w ld sv (cdr rest))
+          (lp best best-load best-served (cdr rest)))))))
+
+;; Returns `(values worker affinity-hit? effective-parent-sid route-epoch)` or `(values #f #f #f ce)`.
+(def (select-worker-for-request! (cs : cluster-state)
+                                 (session-id :? :string)
+                                 (parent-sid :? :string)
+                                 (require-0ulp? : :boolean))
+  (using (s cs :- cluster-state)
+    (do-with-lock s.mu
+      (let* ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+             (lookup-sid (or parent-sid session-id))
+             (pinned (and lookup-sid (hash-get s.affinity lookup-sid))))
+        (if (and pinned (fx= (cdr pinned) ce))
+          (let ((owner (find-worker-by-id s.workers (car pinned))))
+            (if (and owner (worker-admitted? ce require-0ulp? owner))
+              (begin
+                (atomic-fxbox-fetch-add! (cluster-worker-affinity-b owner) 1 (memory-order relaxed))
+                (atomic-fxbox-fetch-add! s.affinity-hits-b 1 (memory-order relaxed))
+                (values owner #t parent-sid ce))
+              (let ((eligible (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) s.workers)))
+                (if (null? eligible)
+                  (begin
+                    (when require-0ulp?
+                      (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
+                    (values #f #f #f ce))
+                  (values (select-least-inflight eligible) #f #f ce)))))
+          (let ((eligible (filter (lambda (w) (worker-admitted? ce require-0ulp? w)) s.workers)))
+            (if (null? eligible)
+              (begin
+                (when require-0ulp?
+                  (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
+                (values #f #f #f ce))
+              (values (select-least-inflight eligible) #f parent-sid ce))))))))
+
+(def (dispatch-generate-to-cluster! (cs : cluster-state)
+                                    req-id prompt-str max-toks ban-substr
+                                    session-id tool-ttl-ms timeout-ms contract
+                                    parent-sid scfg require-0ulp?)
+  (using (s cs :- cluster-state)
+    (let ((ctx-audit? (equal? (actor-context-ref 'linear-mode) "audit")))
+      (let ((eff-require-0ulp? (or require-0ulp? ctx-audit?)))
+        (let-values (((worker aff-hit? eff-parent _ep)
+                      (select-worker-for-request! s session-id parent-sid eff-require-0ulp?)))
+          (if (not worker)
+            `((error . ,(if eff-require-0ulp? 'audit-0ulp-fail-closed 'cluster-unavailable))
+              (require-0ulp . ,eff-require-0ulp?)
+              (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire))))
+            (let ((run-call
+                   (lambda ()
+                     (atomic-fxbox-fetch-add! (cluster-worker-inflight-b worker) 1 (memory-order relaxed))
+                     (unwind-protect
+                       (with-catch
+                        (lambda (e)
+                          (mark-worker-down! s (cluster-worker-node-id worker))
+                          `((error . worker-rpc-failed)
+                            (node-id . ,(cluster-worker-node-id worker))
+                            (detail . ,(error-message e))))
+                        (lambda ()
+                          (let ((res (engine-actor-call
+                                       (cluster-worker-peer worker)
+                                       ['generate req-id prompt-str max-toks ban-substr
+                                                  session-id tool-ttl-ms timeout-ms contract
+                                                  eff-parent scfg]
+                                       timeout: (max 5.0 (/ (exact->inexact timeout-ms) 1000.0)))))
+                            (atomic-fxbox-fetch-add! (cluster-worker-served-b worker) 1 (memory-order relaxed))
+                            (when session-id
+                              (do-with-lock s.mu
+                                (when (worker-healthy? worker)
+                                  (let ((ep-now (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
+                                    (hash-put! s.affinity session-id
+                                               (cons (cluster-worker-node-id worker) ep-now))))))
+                            (append `((node-id . ,(cluster-worker-node-id worker))
+                                      (affinity-hit . ,aff-hit?)
+                                      (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire))))
+                                    res))))
+                       (atomic-fxbox-fetch-add! (cluster-worker-inflight-b worker) -1 (memory-order relaxed))))))
+              (if s.actor-host
+                (parameterize ((current-actor-host s.actor-host)) (run-call))
+                (run-call)))))))))
+
+(def (reclaim-sessions-across-cluster! (cs : cluster-state) (sids : :list))
+  => :list
+  (using (s cs :- cluster-state)
+    (let* ((by-worker (make-hash-table))
+           (new-ep
+            (do-with-lock s.mu
+              (for-each
+                (lambda (sid)
+                  (let ((entry (hash-get s.affinity sid)))
+                    (when entry
+                      (let ((w (find-worker-by-id s.workers (car entry))))
+                        (when (and w (worker-healthy? w))
+                          (hash-put! by-worker (cluster-worker-node-id w)
+                                     (cons sid (or (hash-get by-worker (cluster-worker-node-id w)) '()))))))
+                    (hash-remove! s.affinity sid)))
+                sids)
+              (when (and (fx= (hash-length by-worker) 0) (pair? sids))
+                (for-each
+                  (lambda (w)
+                    (when (worker-healthy? w)
+                      (hash-put! by-worker (cluster-worker-node-id w) sids)))
+                  s.workers))
+              (bump-cluster-epoch-locked! s #f)))
+           (targets (hash->list by-worker))
+           (total-box (make-atomic-fxbox 0)))
+      (atomic-fxbox-fetch-add! s.reclaims-b 1 (memory-order relaxed))
+      (when (pair? targets)
+        (let ((do-reclaim
+               (lambda ()
+                 (with-actor-nursery
+                   (lambda (an)
+                     (for-each
+                       (lambda (pair)
+                         (let* ((nid (car pair))
+                                (node-sids (cdr pair))
+                                (w (do-with-lock s.mu (find-worker-by-id s.workers nid))))
+                           (when (and w (worker-healthy? w))
+                             (nursery-spawn-actor/name an (list 'kont-cluster-reclaim nid)
+                               (lambda ()
+                                 (let ((n (with-catch
+                                           (lambda (_) 0)
+                                           (lambda ()
+                                             (engine-actor-call
+                                               (cluster-worker-peer w)
+                                               ['release-sessions node-sids]
+                                               timeout: 15.0)))))
+                                   (when (fixnum? n)
+                                     (atomic-fxbox-fetch-add! total-box n (memory-order relaxed)))))))))
+                       targets))))))
+          (if s.actor-host
+            (parameterize ((current-actor-host s.actor-host)) (do-reclaim))
+            (do-reclaim))))
+      `((reclaimed . ,(atomic-fxbox-ref total-box (memory-order acquire)))
+        (cluster-epoch . ,new-ep)))))
+
+;;; Structured cross-node speculative branch fan-out using SRFI-226 `with-actor-context`
+;;; + `with-actor-nursery` (zero orphan remote or local actors).
+(def (cluster-fanout-branches! (router : Peer)
+                               (actor-ctx : :list)
+                               (branch-specs : :list)
+                               actor-host: (host :? ActorHost := #f))
+  => :list
+  (let ((n (length branch-specs)))
+    (if (fx= n 0)
+      '()
+      (let* ((results (make-vector n #f))
+             (run-fanout
+             (lambda ()
+               (with-actor-context actor-ctx
+                 (lambda ()
+                   (with-actor-nursery
+                     (lambda (an)
+                       (let lp ((xs branch-specs) (i 0))
+                         (when (pair? xs)
+                           (let ((spec (car xs))
+                                 (idx i))
+                             (nursery-spawn-actor/name an (list 'kont-cluster-branch idx)
+                               (lambda ()
+                                 (vector-set! results idx (cluster-call router spec)))))
+                           (lp (cdr xs) (fx+ i 1)))))))))))
+        (if host
+          (parameterize ((current-actor-host host)) (run-fanout))
+          (run-fanout))
+        (vector->list results)))))
+
+(def (start-cluster-router! ensemble-host: (ehost :? ensemble-actor-host := #f))
+  => Peer
+  (let* ((ahost (and ehost (ensemble-host-actor-host ehost)))
+         (cs (make-cluster-state
+               ehost ahost (make-mutex 'kont-cluster) '() (make-hash-table)
+               (make-atomic-fxbox 1)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0))))
+    (when ehost
+      (ensemble-host-set-disconnect-hook! ehost
+        (lambda (peer-did) (mark-worker-down! cs peer-did))))
+    (let ((th (spawn/name 'kontinuum-cluster-router
+                (lambda ()
+                  (let ((serve-loop
+                         (lambda ()
+                           (let serve ()
+                             (<- protocol: proto:/kontinuum-cluster
+                                 (['register-worker node-id did peer linear-mode linear-0ulp?]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((ep (do-with-lock (cluster-state-mu cs)
+                                              (let* ((ce (atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire)))
+                                                     (w (make-cluster-worker
+                                                          node-id did peer linear-mode (and linear-0ulp? #t)
+                                                          (make-atomic-fxbox 1)
+                                                          (make-atomic-fxbox ce)
+                                                          (make-atomic-fxbox 0)
+                                                          (make-atomic-fxbox 0)
+                                                          (make-atomic-fxbox 0))))
+                                                (cluster-state-workers-set! cs
+                                                  (append (cluster-state-workers cs) (list w)))
+                                                ce))))
+                                    (--> `((registered . ,node-id) (cluster-epoch . ,ep))))
+                                  (serve))
+                                 (['mark-worker-down node-id]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((new-ep (mark-worker-down! cs node-id)))
+                                    (--> `((down . ,node-id) (cluster-epoch . ,new-ep))))
+                                  (serve))
+                                 (['verify-route-epoch ticket-epoch]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let* ((ce (atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire)))
+                                         (ok? (fx= ticket-epoch ce)))
+                                    (unless ok?
+                                      (atomic-fxbox-fetch-add! (cluster-state-stale-rejects-b cs) 1 (memory-order relaxed)))
+                                    (--> ok?))
+                                  (serve))
+                                 (['generate req-id prompt-str max-toks ban-substr session-id tool-ttl-ms timeout-ms contract parent-sid scfg require-0ulp?]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((in-reply @envelope))
+                                    (spawn/name (list 'kont-cgen req-id)
+                                      (lambda ()
+                                        (let ((res (dispatch-generate-to-cluster!
+                                                     cs req-id prompt-str max-toks ban-substr
+                                                     session-id tool-ttl-ms timeout-ms contract
+                                                     parent-sid scfg (and require-0ulp? #t))))
+                                          (send-reply! res in-reply)))))
+                                  (serve))
+                                 (['release-sessions sids]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((in-reply @envelope))
+                                    (spawn/name 'kont-creclaim
+                                      (lambda ()
+                                        (let ((res (reclaim-sessions-across-cluster! cs sids)))
+                                          (send-reply! res in-reply)))))
+                                  (serve))
+                                 (['cluster-stats]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let* ((ws (do-with-lock (cluster-state-mu cs) (cluster-state-workers cs)))
+                                         (healthy-n (length (filter worker-healthy? ws)))
+                                         (wstats
+                                          (map (lambda (w)
+                                                 `((node-id . ,(cluster-worker-node-id w))
+                                                   (healthy . ,(worker-healthy? w))
+                                                   (linear-mode . ,(cluster-worker-linear-mode w))
+                                                   (linear-0ulp . ,(cluster-worker-linear-0ulp? w))
+                                                   (served . ,(atomic-fxbox-ref (cluster-worker-served-b w) (memory-order acquire)))
+                                                   (affinity-hits . ,(atomic-fxbox-ref (cluster-worker-affinity-b w) (memory-order acquire)))))
+                                               ws)))
+                                    (--> `((cluster-epoch . ,(atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire)))
+                                           (healthy-workers . ,healthy-n)
+                                           (total-workers . ,(length ws))
+                                           (affinity-hits . ,(atomic-fxbox-ref (cluster-state-affinity-hits-b cs) (memory-order acquire)))
+                                           (audit-rejects . ,(atomic-fxbox-ref (cluster-state-audit-rejects-b cs) (memory-order acquire)))
+                                           (failover-events . ,(atomic-fxbox-ref (cluster-state-failover-events-b cs) (memory-order acquire)))
+                                           (stale-route-rejects . ,(atomic-fxbox-ref (cluster-state-stale-rejects-b cs) (memory-order acquire)))
+                                           (cross-node-reclaims . ,(atomic-fxbox-ref (cluster-state-reclaims-b cs) (memory-order acquire)))
+                                           (rpc-calls . ,(atomic-fxbox-ref (cluster-state-rpc-calls-b cs) (memory-order acquire)))
+                                           (workers . ,wstats))))
+                                  (serve))
+                                 ('stop
+                                  (--> 'stopped)))))))
+                    (if ahost
+                      (parameterize ((current-actor-host ahost)) (serve-loop))
+                      (serve-loop)))))))
+      (LocalActor th))))
+
+(def (cluster-call (router : Peer) msg timeout: (timeo : :real := 30.0))
+  (actor-call router msg proto:/kontinuum-cluster timeout: timeo))
+
+(def (cluster-call-async (router : Peer) msg timeout: (timeo : :real := 30.0))
+  => Completion
+  (actor-call-async router msg proto:/kontinuum-cluster timeout: timeo))

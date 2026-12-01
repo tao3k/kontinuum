@@ -1,0 +1,317 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Bare-Device-Pointer Linear Provider Registry & Fail-Closed Selector
+ * (`csrc/backends/linear/kontinuum_linear_registry.c`).
+ */
+
+#include "kont_linear_backend.h"
+
+#include <stdatomic.h>
+#include <stddef.h>
+#include <string.h>
+
+static _Atomic(const kont_linear_ops_t *) g_external_linear_ops = NULL;
+
+static int32_t avail_metal(void) {
+    return kont_backend_available("metal");
+}
+
+static int32_t avail_cuda(void) {
+    return kont_backend_available("cuda");
+}
+
+static int32_t avail_cpu(void) {
+    return 1;
+}
+
+static const uint32_t k_all_0ulp_dtypes =
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F32)      |
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F16)      |
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q4_0)     |
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_BF16)     |
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_FP8_E4M3) |
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q8_0)     |
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q4_K_M)   |
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q6_K);
+
+static const kont_linear_ops_t k_prov_metal_mps = {
+    .id                  = KONT_LINEAR_PROV_METAL_MPS,
+    .name                = "metal-mps-bareptr",
+    .device_backend      = KONT_BACKEND_METAL,
+    .supports_audit_0ulp = 0,
+    .dtype_mask          = KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F32) |
+                           KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F16),
+    .available           = avail_metal,
+    .encode_gemm         = NULL
+};
+
+static const kont_linear_ops_t k_prov_metal_0ulp = {
+    .id                  = KONT_LINEAR_PROV_METAL_0ULP,
+    .name                = "metal-0ulp-native",
+    .device_backend      = KONT_BACKEND_METAL,
+    .supports_audit_0ulp = 1,
+    .dtype_mask          = k_all_0ulp_dtypes,
+    .available           = avail_metal,
+    .encode_gemm         = NULL
+};
+
+static const kont_linear_ops_t k_prov_cuda_cublaslt = {
+    .id                  = KONT_LINEAR_PROV_CUDA_CUBLASLT,
+    .name                = "cuda-cublaslt-bareptr",
+    .device_backend      = KONT_BACKEND_CUDA,
+    .supports_audit_0ulp = 0,
+    .dtype_mask          = KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F32) |
+                           KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F16) |
+                           KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q4_0),
+    .available           = avail_cuda,
+    .encode_gemm         = NULL
+};
+
+static const kont_linear_ops_t k_prov_cpu_accel = {
+    .id                  = KONT_LINEAR_PROV_CPU_ACCELERATE,
+#if defined(KONT_ENABLE_ACCELERATE) && defined(__APPLE__)
+    .name                = "cpu-accelerate-blas",
+#else
+    .name                = "cpu-c11-native",
+#endif
+    .device_backend      = KONT_BACKEND_CPU,
+    .supports_audit_0ulp = 1,
+    .dtype_mask          = k_all_0ulp_dtypes,
+    .available           = avail_cpu,
+    .encode_gemm         = NULL
+};
+
+static kont_backend_id_t resolve_backend_id(const char *backend_name) {
+    if (!backend_name || backend_name[0] == '\0' || strcmp(backend_name, "auto") == 0) {
+        kont_backend_info_t info;
+        if (kont_backend_probe("auto", &info) && info.available) {
+            return info.backend_id;
+        }
+        return KONT_BACKEND_AUTO;
+    }
+    int32_t parsed = kont_backend_parse(backend_name);
+    if (parsed < 0 || parsed >= (int32_t)KONT_BACKEND_COUNT) {
+        return KONT_BACKEND_AUTO;
+    }
+    return (kont_backend_id_t)parsed;
+}
+
+static int provider_matches(const kont_linear_ops_t *ops,
+                            kont_backend_id_t dev,
+                            kont_linear_exec_mode_t mode,
+                            uint32_t weight_dtype) {
+    if (!ops || !ops->name || !ops->available) return 0;
+    if (ops->device_backend != dev) return 0;
+    if (weight_dtype >= (uint32_t)KONT_DTYPE_COUNT) return 0;
+    if ((ops->dtype_mask & KONT_LINEAR_DTYPE_BIT(weight_dtype)) == 0u) return 0;
+    if (mode == KONT_LINEAR_MODE_AUDIT_0ULP && !ops->supports_audit_0ulp) return 0;
+    return ops->available() == 1;
+}
+
+int32_t kont_linear_parse_mode(const char *mode_str, kont_linear_exec_mode_t *out_mode) {
+    if (!out_mode) return 0;
+    if (!mode_str || mode_str[0] == '\0' ||
+        strcmp(mode_str, "fast") == 0 ||
+        strcmp(mode_str, "commodity") == 0) {
+        *out_mode = KONT_LINEAR_MODE_FAST_COMMODITY;
+        return 1;
+    }
+    if (strcmp(mode_str, "audit") == 0 || strcmp(mode_str, "0ulp") == 0) {
+        *out_mode = KONT_LINEAR_MODE_AUDIT_0ULP;
+        return 1;
+    }
+    return 0;
+}
+
+const char *kont_linear_mode_name(kont_linear_exec_mode_t mode) {
+    return (mode == KONT_LINEAR_MODE_AUDIT_0ULP) ? "audit" : "fast";
+}
+
+int32_t kont_linear_register_external(const kont_linear_ops_t *ops) {
+    if (!ops) {
+        atomic_store_explicit(&g_external_linear_ops, NULL, memory_order_release);
+        return 1;
+    }
+    if (ops->id != KONT_LINEAR_PROV_EXTERNAL_C ||
+        !ops->name || ops->name[0] == '\0' ||
+        !ops->available || !ops->encode_gemm ||
+        ops->dtype_mask == 0u) {
+        return 0;
+    }
+    atomic_store_explicit(&g_external_linear_ops, ops, memory_order_release);
+    return 1;
+}
+
+const kont_linear_ops_t *kont_linear_get_external(void) {
+    return atomic_load_explicit(&g_external_linear_ops, memory_order_acquire);
+}
+
+const kont_linear_ops_t *kont_linear_select(kont_backend_id_t dev,
+                                            kont_linear_exec_mode_t mode,
+                                            uint32_t weight_dtype,
+                                            const char *provider_override) {
+    const kont_linear_ops_t *ext = kont_linear_get_external();
+    const kont_linear_ops_t *builtins[4] = {
+        &k_prov_metal_mps,
+        &k_prov_cuda_cublaslt,
+        &k_prov_metal_0ulp,
+        &k_prov_cpu_accel
+    };
+
+    if (provider_override && provider_override[0] != '\0' &&
+        strcmp(provider_override, "auto") != 0) {
+        if (ext && strcmp(ext->name, provider_override) == 0) {
+            return provider_matches(ext, dev, mode, weight_dtype) ? ext : NULL;
+        }
+        for (int i = 0; i < 4; ++i) {
+            if (strcmp(builtins[i]->name, provider_override) == 0) {
+                return provider_matches(builtins[i], dev, mode, weight_dtype) ? builtins[i] : NULL;
+            }
+        }
+        return NULL;
+    }
+
+    if (ext && provider_matches(ext, dev, mode, weight_dtype)) {
+        return ext;
+    }
+    if (mode == KONT_LINEAR_MODE_AUDIT_0ULP) {
+        /* Fail-closed: only verified 0-ULP providers may satisfy Audit0ULP. */
+        if (provider_matches(&k_prov_metal_0ulp, dev, mode, weight_dtype)) return &k_prov_metal_0ulp;
+        if (provider_matches(&k_prov_cpu_accel, dev, mode, weight_dtype))  return &k_prov_cpu_accel;
+        return NULL;
+    }
+    /* FastCommodity: prefer vendor commodity bare-pointer provider first, then built-in fallback. */
+    for (int i = 0; i < 4; ++i) {
+        if (provider_matches(builtins[i], dev, mode, weight_dtype)) {
+            return builtins[i];
+        }
+    }
+    return NULL;
+}
+
+int32_t kont_linear_resolve_det_flag(const char *backend_name,
+                                     const char *mode_str,
+                                     uint32_t weight_dtype) {
+    kont_linear_exec_mode_t mode = KONT_LINEAR_MODE_FAST_COMMODITY;
+    if (!kont_linear_parse_mode(mode_str, &mode)) return -1;
+    kont_backend_id_t dev = resolve_backend_id(backend_name);
+    if (dev == KONT_BACKEND_AUTO) return -1;
+    const kont_linear_ops_t *ops = kont_linear_select(dev, mode, weight_dtype, NULL);
+    if (!ops) return -1;
+    return (mode == KONT_LINEAR_MODE_AUDIT_0ULP) ? 1 : 0;
+}
+
+const char *kont_linear_active_provider_name(const char *backend_name,
+                                             const char *mode_str,
+                                             uint32_t weight_dtype) {
+    kont_linear_exec_mode_t mode = KONT_LINEAR_MODE_FAST_COMMODITY;
+    if (!kont_linear_parse_mode(mode_str, &mode)) return "invalid-mode";
+    kont_backend_id_t dev = resolve_backend_id(backend_name);
+    if (dev == KONT_BACKEND_AUTO) return "invalid-backend";
+    const kont_linear_ops_t *ops = kont_linear_select(dev, mode, weight_dtype, NULL);
+    return ops ? ops->name : "unavailable";
+}
+
+int32_t kont_linear_active_is_0ulp(const char *backend_name,
+                                   const char *mode_str,
+                                   uint32_t weight_dtype) {
+    kont_linear_exec_mode_t mode = KONT_LINEAR_MODE_FAST_COMMODITY;
+    if (!kont_linear_parse_mode(mode_str, &mode)) return 0;
+    kont_backend_id_t dev = resolve_backend_id(backend_name);
+    if (dev == KONT_BACKEND_AUTO) return 0;
+    const kont_linear_ops_t *ops = kont_linear_select(dev, mode, weight_dtype, NULL);
+    return (ops && ops->supports_audit_0ulp) ? 1 : 0;
+}
+
+/* --- Native C11 Self-Test (mirrors `linear_backend_mode_custody.qnt`) --- */
+
+static int32_t g_selftest_ext_calls = 0;
+static int32_t selftest_ext_avail(void) { return 1; }
+static int32_t selftest_ext_encode(const kont_linear_gemm_desc_t *desc) {
+    if (!desc || !desc->buf_a || !desc->buf_w || !desc->buf_c) return -1;
+    g_selftest_ext_calls++;
+    return 1;
+}
+
+int32_t kont_linear_backend_self_test(void) {
+    kont_linear_exec_mode_t m = KONT_LINEAR_MODE_AUDIT_0ULP;
+    if (!kont_linear_parse_mode("fast", &m) || m != KONT_LINEAR_MODE_FAST_COMMODITY) return 0;
+    if (!kont_linear_parse_mode("commodity", &m) || m != KONT_LINEAR_MODE_FAST_COMMODITY) return 0;
+    if (!kont_linear_parse_mode("audit", &m) || m != KONT_LINEAR_MODE_AUDIT_0ULP) return 0;
+    if (!kont_linear_parse_mode("0ulp", &m) || m != KONT_LINEAR_MODE_AUDIT_0ULP) return 0;
+    if (kont_linear_parse_mode("bogus-mode", &m) != 0) return 0;
+    if (kont_linear_resolve_det_flag("cpu", "bogus-mode", KONT_DTYPE_Q4_0) != -1) return 0;
+
+    /* 1. Reject invalid external descriptor (missing encode_gemm). */
+    kont_linear_ops_t bad_ext = {
+        .id = KONT_LINEAR_PROV_EXTERNAL_C,
+        .name = "bad-ext",
+        .device_backend = KONT_BACKEND_CPU,
+        .supports_audit_0ulp = 0,
+        .dtype_mask = KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q4_0),
+        .available = selftest_ext_avail,
+        .encode_gemm = NULL
+    };
+    if (kont_linear_register_external(&bad_ext) != 0) return 0;
+
+    /* 2. Non-0-ULP external C provider (e.g. MPS/ggml/mlx-c fast) MUST be selected under
+     *    FastCommodity and MUST NEVER silently satisfy Audit0ULP. */
+    kont_linear_ops_t fast_ext = {
+        .id = KONT_LINEAR_PROV_EXTERNAL_C,
+        .name = "ext-fast-bareptr-test",
+        .device_backend = KONT_BACKEND_CPU,
+        .supports_audit_0ulp = 0,
+        .dtype_mask = KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q4_0),
+        .available = selftest_ext_avail,
+        .encode_gemm = selftest_ext_encode
+    };
+    if (kont_linear_register_external(&fast_ext) != 1) return 0;
+    const kont_linear_ops_t *p_fast =
+        kont_linear_select(KONT_BACKEND_CPU, KONT_LINEAR_MODE_FAST_COMMODITY, KONT_DTYPE_Q4_0, NULL);
+    const kont_linear_ops_t *p_audit =
+        kont_linear_select(KONT_BACKEND_CPU, KONT_LINEAR_MODE_AUDIT_0ULP, KONT_DTYPE_Q4_0, NULL);
+    const kont_linear_ops_t *p_audit_override_bad =
+        kont_linear_select(KONT_BACKEND_CPU, KONT_LINEAR_MODE_AUDIT_0ULP, KONT_DTYPE_Q4_0, "ext-fast-bareptr-test");
+
+    int ok = (p_fast != NULL && strcmp(p_fast->name, "ext-fast-bareptr-test") == 0) &&
+             (p_audit != NULL && p_audit->supports_audit_0ulp == 1 &&
+              strcmp(p_audit->name, "ext-fast-bareptr-test") != 0) &&
+             (p_audit_override_bad == NULL);
+
+    /* 3. Verify bare-pointer encode_gemm invocation works with zero copies. */
+    float dummy_a = 1.0f, dummy_w = 2.0f, dummy_c = 0.0f;
+    g_selftest_ext_calls = 0;
+    kont_linear_gemm_desc_t desc = {
+        .stream_or_cb = NULL,
+        .aux_state = NULL,
+        .buf_a = &dummy_a,
+        .buf_w = &dummy_w,
+        .buf_c = &dummy_c,
+        .B = 1u, .N = 1u, .K = 1u,
+        .weight_dtype = KONT_DTYPE_Q4_0,
+        .mode = KONT_LINEAR_MODE_FAST_COMMODITY,
+        .prefill = 0
+    };
+    if (ok && p_fast->encode_gemm(&desc) != 1) ok = 0;
+    if (ok && g_selftest_ext_calls != 1) ok = 0;
+
+    /* 4. On Apple Metal, FastCommodity FP16 resolves to metal-mps-bareptr while
+     *    Audit0ULP FP16 strictly resolves to metal-0ulp-native (fail-closed). */
+    if (ok && avail_metal() == 1) {
+        const kont_linear_ops_t *mp_fast =
+            kont_linear_select(KONT_BACKEND_METAL, KONT_LINEAR_MODE_FAST_COMMODITY, KONT_DTYPE_F16, NULL);
+        const kont_linear_ops_t *mp_audit =
+            kont_linear_select(KONT_BACKEND_METAL, KONT_LINEAR_MODE_AUDIT_0ULP, KONT_DTYPE_F16, NULL);
+        const kont_linear_ops_t *mp_bad =
+            kont_linear_select(KONT_BACKEND_METAL, KONT_LINEAR_MODE_AUDIT_0ULP, KONT_DTYPE_F16, "metal-mps-bareptr");
+        if (!mp_fast || strcmp(mp_fast->name, "metal-mps-bareptr") != 0 ||
+            !mp_audit || strcmp(mp_audit->name, "metal-0ulp-native") != 0 ||
+            mp_bad != NULL) {
+            ok = 0;
+        }
+    }
+
+    kont_linear_register_external(NULL);
+    return ok ? 1 : 0;
+}

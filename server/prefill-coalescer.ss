@@ -440,7 +440,7 @@
               (let* ((any-logits? (fx> logits-k 0))
                      (c-flag (if any-logits? 2 0))
                      (_ (set! *pf-wave-submit-s* (now-s)))
-                     (ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf 1 c-flag)))
+                     (ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf s.deterministic-gemm c-flag)))
                 (atomic-fxbox-fetch-add! *pf-adp-tokens-sum* total-rows (memory-order relaxed))
                 (when (fx>= (length entries) 2)
                   (atomic-fxbox-fetch-add! *pf-coalesced-waves* 1 (memory-order relaxed)))
@@ -465,7 +465,7 @@
   => :list
   (using (s st :- server-state)
     (let* ((t-pf0 (if (> *pf-wave-submit-s* 0.0) *pf-wave-submit-s* (now-s)))
-           (ran-pf (c-kont-engine-batch-await s.engine pf-ticket s.bctx-pf))
+           (ran-pf (await-engine-ticket-coop! s pf-ticket s.bctx-pf))
            (pf-ms (* (- (now-s) t-pf0) 1000.0)))
       (set! *pf-wave-submit-s* 0.0)
       (if (not (fx= ran-pf total-rows))

@@ -11,6 +11,7 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_internal.h"
+#include "kont_linear_backend.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <stdatomic.h>
+#include <pthread/qos.h>
 #import <os/lock.h>
 
 static const kont_exec_ticket_t invalid_ticket = {
@@ -74,6 +76,38 @@ static void encode_gemm(kont_metal_runtime_t *rt,
                         kont_dtype_t w_dt,
                         uint32_t B, uint32_t N, uint32_t K,
                         int32_t deterministic_gemm) {
+    /* Phase 14/17 Bare-Device-Pointer Commodity Linear Dispatch Hook:
+     * Under `deterministic_gemm == 1` (Audit0ULP), non-0-ULP external providers
+     * are unconditionally skipped (fail-closed custody, Lean `AuditNonDowngrade`). */
+    {
+        const kont_linear_ops_t *ext_ops = kont_linear_get_external();
+        if (ext_ops &&
+            ext_ops->device_backend == KONT_BACKEND_METAL &&
+            (!deterministic_gemm || ext_ops->supports_audit_0ulp) &&
+            (uint32_t)w_dt < (uint32_t)KONT_DTYPE_COUNT &&
+            (ext_ops->dtype_mask & KONT_LINEAR_DTYPE_BIT(w_dt)) != 0u &&
+            ext_ops->available && ext_ops->available() == 1 &&
+            ext_ops->encode_gemm) {
+            flush_enc(enc_ptr);
+            kont_linear_gemm_desc_t ldesc = {
+                .stream_or_cb = (__bridge void *)cb,
+                .aux_state    = (void *)mc,
+                .buf_a        = (__bridge void *)bufA,
+                .buf_w        = (__bridge void *)bufW,
+                .buf_c        = (__bridge void *)bufC,
+                .B            = B,
+                .N            = N,
+                .K            = K,
+                .weight_dtype = (uint32_t)w_dt,
+                .mode         = deterministic_gemm ? KONT_LINEAR_MODE_AUDIT_0ULP
+                                                   : KONT_LINEAR_MODE_FAST_COMMODITY,
+                .prefill      = (B > 1u) ? 1 : 0
+            };
+            if (ext_ops->encode_gemm(&ldesc) == 1) {
+                return;
+            }
+        }
+    }
     if (w_dt == KONT_DTYPE_BF16 || w_dt == KONT_DTYPE_FP8_E4M3 ||
         w_dt == KONT_DTYPE_Q8_0 || w_dt == KONT_DTYPE_Q4_K_M || w_dt == KONT_DTYPE_Q6_K) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
@@ -322,10 +356,16 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         uint32_t *has_mask   = (uint32_t *)slot->buf_has_mask.contents;
         uint64_t *mask_words = (uint64_t *)slot->buf_mask_words.contents;
 
+        static _Thread_local int s_metal_qos_elevated = 0;
+        if (!s_metal_qos_elevated) {
+            (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+            s_metal_qos_elevated = 1;
+        }
         const kont_exec_ticket_t ticket = {
             (int32_t)KONT_BACKEND_METAL, slot_id, mc->queue_instance, mc->submitted_epoch + 1, plan->plan_id
         };
-        KontMetalFence *fence = [[KontMetalFence alloc] initWithTicket:ticket];
+        int32_t wfd = atomic_load_explicit(&mc->wake_fd, memory_order_acquire);
+        KontMetalFence *fence = [[KontMetalFence alloc] initWithTicket:ticket wakeFd:wfd];
         id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
         if (!fence || !cb) return invalid_ticket;
 
@@ -633,6 +673,20 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         }
         flush_enc(&active_enc);
 
+        if (mc->shared_event && mc->event_listener) {
+            [cb encodeSignalEvent:mc->shared_event value:ticket.submit_epoch];
+            [mc->shared_event notifyListener:mc->event_listener
+                                     atValue:ticket.submit_epoch
+                                       block:^(id<MTLSharedEvent> ev, uint64_t val) {
+                (void)ev; (void)val;
+                [fence signalDoneOnce];
+            }];
+        }
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> completedCb) {
+            (void)completedCb;
+            [fence signalDoneOnce];
+        }];
+
         kont_exec_plan_retain(plan);
         slot->pinned_plan = plan;
         slot->cb = cb;
@@ -669,12 +723,16 @@ int32_t kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kon
         return 0;
     }
     slot->retiring = 1;
+    KontMetalFence *wait_fence = slot->fence;
     id<MTLCommandBuffer> wait_cb = slot->cb;
     os_unfair_lock_unlock(&mc->owner_lock);
 
     @autoreleasepool {
         struct timespec tw0, tw1;
         clock_gettime(CLOCK_MONOTONIC, &tw0);
+        if (wait_fence) {
+            dispatch_semaphore_wait(wait_fence.done, DISPATCH_TIME_FOREVER);
+        }
         [wait_cb waitUntilCompleted];
         clock_gettime(CLOCK_MONOTONIC, &tw1);
         double wait_ms = ((double)(tw1.tv_sec - tw0.tv_sec) * 1000.0) +

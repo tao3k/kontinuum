@@ -173,6 +173,8 @@ typedef struct kont_backend_ops {
     uint64_t        (*bench_bitset_152k)(uint32_t batch_size, uint32_t iters);
     int32_t         (*gpu_timeline_stats)(const void *ctx, kont_gpu_timeline_stats_t *out);
     void            (*gpu_timeline_reset)(void *ctx);
+    void            (*set_wake_fd)(void *ctx, int32_t wake_fd);
+    int32_t         (*ticket_status)(void *ctx, kont_exec_ticket_t ticket);
 } kont_backend_ops_t;
 
 /* Backend & 6-Tuple Kernel Registry API. */
@@ -223,6 +225,8 @@ kont_exec_ticket_t  kont_engine_submit_ticket(kont_engine_t *eng, kont_batch_ctx
                                               int32_t deterministic_gemm, int32_t compute_logits);
 int32_t             kont_engine_await_ticket(kont_engine_t *eng, kont_exec_ticket_t ticket,
                                              kont_batch_ctx_t *bctx);
+void                kont_engine_set_wake_fd(kont_engine_t *eng, int32_t wake_fd);
+int32_t             kont_engine_ticket_status(kont_engine_t *eng, kont_exec_ticket_t ticket);
 int32_t             kont_engine_batch_exec(kont_engine_t *eng, kont_batch_ctx_t *bctx,
                                            int32_t deterministic_gemm, int32_t compute_logits);
 int32_t             kont_engine_inflight_slots(kont_engine_t *eng);

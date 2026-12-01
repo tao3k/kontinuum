@@ -15,6 +15,7 @@
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <dispatch/dispatch.h>
 #import <os/lock.h>
+#include <stdatomic.h>
 
 #include "kont_internal.h"
 
@@ -162,12 +163,17 @@ typedef struct {
     kont_lineage_group_t groups[KONT_LINEAGE_MAX_GROUPS];
 } kont_lineage_plan_t;
 
-/* Retained independently by the slot and completion block so delayed delivery
- * never dereferences reusable slot storage. */
-@interface KontMetalFence : NSObject
+/* Retained independently by the slot and completion/MTLSharedEvent block so
+ * delayed delivery never dereferences reusable slot storage (Phase 15). */
+@interface KontMetalFence : NSObject {
+    _Atomic int32_t _signaled;
+}
 @property(nonatomic, readonly) kont_exec_ticket_t ticket;
 @property(nonatomic, readonly, strong) dispatch_semaphore_t done;
-- (instancetype)initWithTicket:(kont_exec_ticket_t)ticket;
+@property(nonatomic, readonly) int32_t wakeFd;
+- (instancetype)initWithTicket:(kont_exec_ticket_t)ticket wakeFd:(int32_t)wakeFd;
+- (int32_t)isSignaled;
+- (void)signalDoneOnce;
 @end
 
 typedef struct {
@@ -263,6 +269,10 @@ typedef struct kont_metal_ctx {
     uint64_t               queue_instance;
     uint64_t               submitted_epoch;
     uint64_t               retired_epoch;
+    id<MTLSharedEvent>     shared_event;
+    MTLSharedEventListener *event_listener;
+    dispatch_queue_t       event_queue;
+    _Atomic int32_t        wake_fd;
 
     /* Hardware Metal GPU command-time coverage accumulators (`cb.GPUStartTime`/`GPUEndTime`, interval union). */
     uint64_t               gpu_cmd_count;
@@ -336,6 +346,8 @@ uint64_t           kont_metal_plugin_logits_fnv64(const void *ctx, uint32_t batc
 int32_t            kont_metal_plugin_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx_b);
 int32_t            kont_metal_plugin_gpu_timeline_stats(const void *ctx, kont_gpu_timeline_stats_t *out);
 void               kont_metal_plugin_gpu_timeline_reset(void *ctx);
+void               kont_metal_plugin_set_wake_fd(void *ctx, int32_t wake_fd);
+int32_t            kont_metal_plugin_ticket_status(void *ctx, kont_exec_ticket_t ticket);
 
 /* Phase E1: Lineage-Driven Shared-Prefix Batched Attention (`metal_lineage_gqa.m`). */
 int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc, uint32_t tpb, uint32_t head_dim,

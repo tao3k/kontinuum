@@ -243,7 +243,9 @@
                           2))
            (now (now-ms))
            (sharing? (not r.disable-sharing?))
-           (reused (and sharing? r.session-id (hash-get s.session-seqs r.session-id)))
+           (reused (and sharing?
+                        (or (and r.parent-session-id (hash-get s.session-seqs r.parent-session-id))
+                            (and r.session-id (hash-get s.session-seqs r.session-id)))))
            (g-spine (and sharing? (lookup-longest-shared-prefix s r now))))
       (set! r.queue-wait-ms (max 0.0 (* (- t-admit r.t-enqueue-s) 1000.0)))
       (set! r.gpu-active-base (c-kont-engine-gpu-active-ms-total s.engine))
@@ -577,7 +579,8 @@
                     (stop-seqs '())
                     (sampling #f)
                     (priority-boost 0)
-                    (gov-in #f))
+                    (gov-in #f)
+                    (parent-sid #f))
   (using (s st :- server-state)
     (let* ((t-tok0 (now-s))
            (gov (if (kv-scope? gov-in)
@@ -614,5 +617,6 @@
                   '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
                   (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f
                   gov ""
-                  0 #f #f)))
+                  0 #f #f
+                  (and (string? parent-sid) (fx> (string-length parent-sid) 0) parent-sid))))
       (values req plen))))
