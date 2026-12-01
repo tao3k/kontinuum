@@ -405,7 +405,12 @@
    (solver-paired-decisions :  AtomicFxBox)
    (solver-serial-decisions :  AtomicFxBox)
    (solver-wait-decisions   :  AtomicFxBox)
-   (solver-saved-us         :  AtomicFxBox))
+   (solver-saved-us         :  AtomicFxBox)
+   ;; Phase 14 bare-pointer commodity vs explicit Audit0ULP linear provider contract:
+   (linear-mode             :  :string)
+   (linear-provider         :  :string)
+   (linear-0ulp?            :  :boolean)
+   (deterministic-gemm      :  :fixnum))
   final: #t)
 
 (def (live-prefill-us-per-tok (st : server-state))

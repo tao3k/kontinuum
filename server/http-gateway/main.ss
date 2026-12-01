@@ -44,14 +44,24 @@
                                               (env-int "KONTINUUM_SHORT_RESERVE_SLOTS" 0))))
          (short-work-thresh (fxmax 16 (env-int "KONTINUUM_SHORT_WORK_THRESH" 200)))
          (backend-pref (or (getenv "KONTINUUM_BACKEND" #f) "auto"))
+         (linear-mode-env (or (getenv "KONTINUUM_LINEAR_MODE" #f) "fast"))
          (gpu-batch (fxmax max-batch prefill-chunk))
          (tok-path (string-append model-dir "/tokenizer.json"))
          (model-name (detect-model-name model-dir)))
     (unless (= (c-kont-exec-backend-available backend-pref) 1)
       (error "Requested hardware backend unavailable" backend-pref))
+    (let* ((weight-dtype (if use-q4? 2 1))
+           (det-flag (c-kont-linear-resolve-det-flag backend-pref linear-mode-env weight-dtype)))
+      (when (fx< det-flag 0)
+        (error "Invalid KONTINUUM_LINEAR_MODE or unavailable 0-ULP audit provider (expected fast|commodity|audit|0ulp)"
+               linear-mode-env backend-pref))
+      (let* ((linear-mode-canon (if (fx= det-flag 1) "audit" "fast"))
+             (linear-provider (c-kont-linear-active-provider-name backend-pref linear-mode-canon weight-dtype))
+             (linear-0ulp? (fx= (c-kont-linear-active-is-0ulp backend-pref linear-mode-canon weight-dtype) 1)))
     (displayln "=== Kontinuum Continuous-Batching Multi-Backend Inference Server ===")
     (displayln "  Loading " model-name " (" (if use-q4? "Q4_0" "FP16") ") from " model-dir
                " | backend=" backend-pref
+               " | linear_mode=" linear-mode-canon " (" linear-provider ")"
                " | max_batch=" max-batch " max_queue=" max-queue " admission=" admission-policy
                " plas_age_ms=" plas-age-ms " fastlane=" short-reserve-slots
                " http_timeout_s=" http-timeout-s
@@ -100,7 +110,8 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  exec-plan
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 linear-mode-canon linear-provider linear-0ulp? det-flag))
            (httpd (new-http-server
                     (ServerConfig
                       mux: (make-http-router st)
@@ -113,7 +124,8 @@
       (displayln "  READY on http://127.0.0.1:" port-num
                  " (Gerbil :std/net/http/server + v0.19 Typed MOP) | Backend: "
                  (c-kont-exec-backend-name ectx) " (" (c-kont-exec-device-name ectx) ")"
+                 " | Linear: " linear-mode-canon "/" linear-provider
                  " | RSS: " (quotient (c-kont-process-rss-kb) 1024) " MB"
                  " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms")
       (force-output)
-      (scheduler-loop! st))))
+      (scheduler-loop! st))))))

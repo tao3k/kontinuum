@@ -7,6 +7,7 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "kontinuum_metal_helpers.h"
+#include "backends/linear/kontinuum_linear_backend.h"
 
 
 /* Scale-free Static-Shape Split-K policy: depends ONLY on static shape (N, K),
@@ -47,6 +48,31 @@ void kont_metal_encode_gemm_ex(kont_metal_runtime_t *rt,
                            bool reuse_prefilled_f16a,
                            id<MTLBuffer> bufA_f16_override,
                            bool defer_splitk) {
+    /* Bare-device-pointer pluggable external C/C++ linear provider hook
+     * (e.g. ggml / mlx-c). Zero overhead when unregistered (single acquire load);
+     * respects fail-closed Audit0ULP mode (`deterministic_gemm != 0`). */
+    const kont_linear_ops_t *ext_lin = kont_linear_get_external();
+    if (ext_lin && !defer_splitk && !bufA_f16_override) {
+        const kont_linear_exec_mode_t lin_mode =
+            deterministic_gemm ? KONT_LINEAR_MODE_AUDIT_0ULP : KONT_LINEAR_MODE_FAST_COMMODITY;
+        const kont_linear_ops_t *sel = kont_linear_select(KONT_DEV_METAL, lin_mode, mc->weight_dtype, NULL);
+        if (sel && sel->id == KONT_LINEAR_PROV_EXTERNAL_C && sel->encode_gemm) {
+            flush_enc(enc_ptr);
+            kont_linear_gemm_desc_t desc = {
+                .stream_or_cb = (__bridge void *)cb,
+                .aux_state    = (void *)mc,
+                .buf_a        = (__bridge void *)bufA,
+                .buf_w        = (__bridge void *)bufW,
+                .buf_c        = (__bridge void *)bufC,
+                .B = B, .N = N, .K = K,
+                .weight_dtype = mc->weight_dtype,
+                .mode         = lin_mode,
+                .prefill      = prefill ? 1 : 0
+            };
+            if (sel->encode_gemm(&desc) == 1) return;
+        }
+    }
+
     if (mc->weight_dtype == 2u) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
         const uint32_t splits = kont_q4_splitk_count(N, K, mc->model->hidden_dim);

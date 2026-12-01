@@ -176,7 +176,11 @@
         c-kont-dfa-set-trans-range
         c-kont-dfa-is-accept
         c-kont-dfa-step-token
-        c-kont-dfa-get-state-mask)
+        c-kont-dfa-get-state-mask
+        c-kont-linear-resolve-det-flag
+        c-kont-linear-active-provider-name
+        c-kont-linear-active-is-0ulp
+        c-kont-linear-backend-self-test)
 
 (extern
   c-kont-backend-kind
@@ -348,12 +352,18 @@
   c-kont-dfa-set-trans-range
   c-kont-dfa-is-accept
   c-kont-dfa-step-token
-  c-kont-dfa-get-state-mask)
+  c-kont-dfa-get-state-mask
+  c-kont-linear-resolve-det-flag
+  c-kont-linear-active-provider-name
+  c-kont-linear-active-is-0ulp
+  c-kont-linear-backend-self-test)
 
 (begin-foreign
   (c-declare "#include \"kontinuum_substrate.h\"")
   (c-declare "#include \"kontinuum_device.h\"")
+  (c-declare "#include \"backends/linear/kontinuum_linear_backend.h\"")
   (c-declare "#include \"kontinuum_dfa.h\"")
+  (c-declare "static char *kont_linear_active_provider_name_shim(const char *b, const char *m, uint32_t dt) { return (char *)kont_linear_active_provider_name(b, m, dt); }")
   (c-declare "static char *kont_exec_default_backend_name_shim(void) { return (char *)kont_exec_default_backend_name(); }")
   (c-declare "static char *kont_exec_backend_name_shim(const kont_exec_ctx_t *e) { return (char *)kont_exec_backend_name(e); }")
   (c-declare "static char *kont_exec_device_name_shim(const kont_exec_ctx_t *e) { return (char *)kont_exec_device_name(e); }")
@@ -562,7 +572,11 @@
               c-kont-dfa-set-trans-range
               c-kont-dfa-is-accept
               c-kont-dfa-step-token
-              c-kont-dfa-get-state-mask))
+              c-kont-dfa-get-state-mask
+              c-kont-linear-resolve-det-flag
+              c-kont-linear-active-provider-name
+              c-kont-linear-active-is-0ulp
+              c-kont-linear-backend-self-test))
 
   (define c-kont-backend-kind (c-lambda () int "kont_backend_kind"))
   (define c-kont-os-thread-bucket (c-lambda () unsigned-int32 "kont_os_thread_bucket"))
@@ -764,7 +778,16 @@
   (define c-kont-dfa-set-trans-range (c-lambda (kont_dfa_t* int32 unsigned-int32 unsigned-int32 int32) void "kont_dfa_set_trans_range"))
   (define c-kont-dfa-is-accept (c-lambda (kont_dfa_t* int32) int32 "kont_dfa_is_accept"))
   (define c-kont-dfa-step-token (c-lambda (kont_dfa_t* kont_tokenizer_t* int32 int32) int32 "kont_dfa_step_token"))
-  (define c-kont-dfa-get-state-mask (c-lambda (kont_dfa_t* kont_tokenizer_t* unsigned-int32 int32) kont_bitset_t* "kont_dfa_get_state_mask")))
+  (define c-kont-dfa-get-state-mask (c-lambda (kont_dfa_t* kont_tokenizer_t* unsigned-int32 int32) kont_bitset_t* "kont_dfa_get_state_mask"))
+
+  (define c-kont-linear-resolve-det-flag
+    (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32) int32 "kont_linear_resolve_det_flag"))
+  (define c-kont-linear-active-provider-name
+    (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32) nonnull-char-string "kont_linear_active_provider_name_shim"))
+  (define c-kont-linear-active-is-0ulp
+    (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32) int32 "kont_linear_active_is_0ulp"))
+  (define c-kont-linear-backend-self-test
+    (c-lambda () int32 "kont_linear_backend_self_test")))
 
 ;; On success Gambit owns a by-value copy, independent of the reusable C slot.
 (def (c-kont-metal-batch-submit-async ctx batch deterministic logits)

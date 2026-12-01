@@ -70,7 +70,7 @@ deps:
 [private]
 build-native-substrate: prepare-store
     if [ "$(uname -s)" = "Darwin" ]; then \
-      for src in kontinuum_topology kontinuum_arena kontinuum_scheduler kontinuum_transformer kontinuum_safetensors kontinuum_q4_loader kontinuum_bpe_loader kontinuum_bpe_encode kontinuum_dfa kontinuum_device backends/cpu/kontinuum_backend_cpu backends/metal/kontinuum_backend_metal backends/cuda/kontinuum_backend_cuda backends/ascend/kontinuum_backend_ascend; do \
+      for src in kontinuum_topology kontinuum_arena kontinuum_scheduler kontinuum_transformer kontinuum_safetensors kontinuum_q4_loader kontinuum_bpe_loader kontinuum_bpe_encode kontinuum_dfa kontinuum_device backends/linear/kontinuum_linear_registry backends/cpu/kontinuum_backend_cpu backends/metal/kontinuum_backend_metal backends/cuda/kontinuum_backend_cuda backends/ascend/kontinuum_backend_ascend; do \
         base="$(basename "$src")"; \
         {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
           -I"{{ justfile_directory() }}/csrc" \
@@ -98,6 +98,7 @@ build-native-substrate: prepare-store
         "{{ native_runtime_dir }}/kontinuum_bpe_encode.o" \
         "{{ native_runtime_dir }}/kontinuum_dfa.o" \
         "{{ native_runtime_dir }}/kontinuum_device.o" \
+        "{{ native_runtime_dir }}/kontinuum_linear_registry.o" \
         "{{ native_runtime_dir }}/kontinuum_backend_cpu.o" \
         "{{ native_runtime_dir }}/kontinuum_backend_metal.o" \
         "{{ native_runtime_dir }}/kontinuum_backend_cuda.o" \
@@ -132,6 +133,7 @@ build-native-substrate: prepare-store
         "{{ justfile_directory() }}/csrc/kontinuum_bpe_encode.c" \
         "{{ justfile_directory() }}/csrc/kontinuum_dfa.c" \
         "{{ justfile_directory() }}/csrc/kontinuum_device.c" \
+        "{{ justfile_directory() }}/csrc/backends/linear/kontinuum_linear_registry.c" \
         "{{ justfile_directory() }}/csrc/backends/cpu/kontinuum_backend_cpu.c" \
         "{{ justfile_directory() }}/csrc/backends/metal/kontinuum_backend_metal.c" \
         "{{ justfile_directory() }}/csrc/backends/cuda/kontinuum_backend_cuda.c" \

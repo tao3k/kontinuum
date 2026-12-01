@@ -572,7 +572,7 @@
                           (pack-pf (fx+ k 1) budget)))))))
               (set! pf-items (reverse pf-items))
               (when (fx> pf-total 0)
-                (let ((ticket (c-kont-exec-batch-submit-async s.ectx s.bctx-pf 1 0)))
+                (let ((ticket (c-kont-exec-batch-submit-async s.ectx s.bctx-pf s.deterministic-gemm 0)))
                   (if ticket
                     (set! pf-ticket ticket)
                     (begin
@@ -627,7 +627,7 @@
                            (when (fx> wl 0)
                              (set! ordered-wave ow)
                              (set! wlen wl)
-                             (let ((ticket (c-kont-exec-batch-submit-async s.ectx s.bctx 1 1)))
+                             (let ((ticket (c-kont-exec-batch-submit-async s.ectx s.bctx s.deterministic-gemm 1)))
                                (if ticket
                                  (set! dec-ticket ticket)
                                  (set! dec-submit-failed? #t)))))))))))

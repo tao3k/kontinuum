@@ -16,15 +16,52 @@ independent layers:
 
 | Layer | Repository | Owned Responsibilities | Explicitly Out of Scope |
 |-------+------------+------------------------+-------------------------|
-| *Inference Engine* | =Kontinuum= | 0-ULP Metal/CPU kernels, paged COW KV slab arena + Radix prefix cache, GPU-fenced proactive zombie-KV reclamation, continuous batching + PLAS, SRFI-226 delimited continuations, Byte-DFA + sparse LM-head, thin engine HTTP/KV/session API. | Agent routing/grounding policy, source-world search engine, Governance, Frontier provider gateway. |
+| *Inference Engine* | =Kontinuum= | *Core moat*: Gerbil Actor distributed & concurrent protocol (=:std/actor=, =:std/ensemble=) over Gambit SMP foundation (SRFI-226 delimited continuations, SRFI-230 lock-free atomics, Fiber/SMP saturation); *owned GPU/memory levers*: single-writer C11 COW KV slab arena, GPU-fenced proactive zombie-KV reclaim, Byte-DFA + sparse LM-head, DAG-Attention; *commodity linear substrate*: pluggable bare-device-pointer zero-Python C/C++ linear backend (=csrc/backends/linear/=) with default =FastCommodity= (=\kappa \to 1.0=) and explicit fail-closed =Audit0ULP= mode. | Wrapping vLLM/SGLang, Python / heavy =libtorch= glue, hand-writing unleveraged commodity GEMMs outside =Audit0ULP=, Agent routing/search, Governance, Frontier gateway. |
 | *Agent Core* | =Marlin= (=marlin-agent-core=) | Scheme-first agent core: Open-EDB structural search, Org context projection, dual-digest evidence chains, Scheme policy (=scheme/policy/graph-kv-routing.ss=), thin zero-JSON Rust value projection & native effect boundary. | GPU inference kernels, KV slab custody, Governance, provider/budget gateway. |
 | *Agent Gateway & WEAVER* | =WEAVER= / Agent Gateway | Governance (Cedar Zero-Trust policy, profiles), provider configuration & routing, retries, shared budgets, and Frontier model dispatch. | Local GPU KV custody, SRFI-226 inference continuations, local Open-EDB structural search. |
 
-Kontinuum's job is to be a fast, deterministic, continuation-native inference
-engine. Engine-side claims are measured against the strongest adversarial
-baseline: *Marlin (full structural search + dual-digest) + vLLM/SGLang
-(APC/Radix + Session Handle + LRU + ngram spec-decode)*, explicitly debiting
-Kontinuum's raw kernel latency ratio =\kappa = \text{kappa10} / 10=.
+Kontinuum directly replaces vLLM/SGLang with a Gerbil Actor + Gambit SMP native
+engine. Every self-built layer MUST hold a formally verified architectural lever
+(=REQ-PHASE14-LEVERAGE-GATED-ARCHITECTURE=, =LeverageGatedSubstrate.lean=);
+commodity linear math is decoupled behind bare device pointers (=MTLBuffer= /
+=CUdeviceptr=) so raw kernel ratio =\kappa = \text{kappa10} / 10 \to 1.0=.
+
+* Phase 14 leverage-gated architecture & bare-pointer linear backend
+:PROPERTIES:
+:CUSTOM_ID: phase14-leverage-gated-substrate
+:END:
+
+- *Formal build-vs-reuse law*:
+  - *SysML v2* ([[file:../sysml/compiler/structural-context/leverage-gated-architecture.sysml][leverage-gated-architecture.sysml]]): locks the 4-layer
+    boundary (Gerbil Actor protocol core -> Gambit SMP runtime -> owned KV/Attention
+    levers -> pluggable bare-pointer linear backend) and rejects unleveraged
+    hand-written commodity GEMMs, Python/vLLM wrappers, heavy =libtorch= glue,
+    and unverified =Audit0ULP= downgrades (=69/69 -validate -strict=,
+    =UnifiedSystemBoundary() = true=).
+  - *Lean 4* ([[file:../proofs/lean/LeverageGatedSubstrate.lean][LeverageGatedSubstrate.lean]]): proves
+    =fast_commodity_forbids_handwritten_gemm=, =audit_mode_admits_verified_0ulp_iff=,
+    =lower_kappa_enlarges_victory_region=, and =zero_thrash_commodity_beats_python_vllm=
+    (at =\kappa = 1.0\times=, Gambit SMP host latency strictly beats Python-hosted
+    vLLM/SGLang even with zero HBM thrashing, and clears =>17\times= under HBM
+    thrashing; =-DwarningAsError=true=, =0 sorry=).
+  - *Quint* ([[file:../proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt][linear_backend_mode_custody.qnt]]): checks concurrent
+    =FastCommodity= / =Audit0ULP= switching, safe-point external bare-pointer C
+    provider registration (=ggml= / =mlx-c= / =CUTLASS=), zero-copy COW KV slab
+    pointer stability, and catches silent audit downgrade mutants (=10,000= test
+    samples + =2,000= invariant traces, 0 violations).
+- *Bare-device-pointer C ABI & =kontinuum-serve= wiring*
+  (=csrc/backends/linear/kontinuum_linear_{backend.h,registry.c}=):
+  - Exposes fail-closed =KONTINUUM_LINEAR_MODE= (=fast|commodity= default vs
+    =audit|0ulp= explicit audit mode; unknown modes exit fail-closed).
+  - Passes bare =MTLBuffer= / =CUdeviceptr= handles with zero intermediate tensor
+    copies (=kont_linear_register_external= for runtime C/C++ plugins; Apple FP16
+    =fast -> metal-mps-bareptr=, =audit -> metal-0ulp-native=; verified live via
+    =kont_linear_backend_self_test() == 1= and =/health= =linear_mode= / =linear_provider=).
+  - *Verified live concurrency & HTTP gates*: =just verify-concurrency-runtime=
+    (8-core Gambit SMP: =unified-threads=, =native-control= SRFI-226, 64-contender
+    SRFI-230 atomic CAS, 32-actor =ActorNursery= 256 RPCs, =0= orphans, =0= leaked
+    slabs), =31/31= Metal C 0-ULP, =test_backpressure_and_0ulp.py= (=7.46 ms= /
+    =2.37 ms= median 503), and =test_tree_serve.py= (=2.35\times= early prune).
 
 * Pure inference-engine silicon status (Apple M2 Pro, Q4_0 0-ULP)
 :PROPERTIES:
@@ -148,28 +185,35 @@ missing-edge fallback):
 
 Verification uses a strict non-overlapping triad:
 
-- *SysML v2* ([[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../sysml/compiler/structural-context/metal-engine-phase13.sysml][metal-engine-phase13.sysml]], [[file:../sysml/clause/c4-context.sysml][c4-context.sysml]]):
-  module ownership, Engine -> Agent | WEAVER separation requirements, and
-  cross-plane admission predicates (=sysml -validate -strict=, =UnifiedSystemBoundary() = true=).
-- *Lean 4* ([[file:../proofs/lean/MetalSeqFmaAndFence.lean][MetalSeqFmaAndFence.lean]],
+- *SysML v2* ([[file:../sysml/compiler/structural-context/leverage-gated-architecture.sysml][leverage-gated-architecture.sysml]], [[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../sysml/compiler/structural-context/metal-engine-phase13.sysml][metal-engine-phase13.sysml]], [[file:../sysml/clause/c4-context.sysml][c4-context.sysml]]):
+  module ownership, leverage-gated build-vs-reuse boundaries, and cross-plane
+  admission predicates (=sysml -validate -strict=, =UnifiedSystemBoundary() = true=).
+- *Lean 4* ([[file:../proofs/lean/LeverageGatedSubstrate.lean][LeverageGatedSubstrate.lean]],
+  [[file:../proofs/lean/MetalSeqFmaAndFence.lean][MetalSeqFmaAndFence.lean]],
   [[file:../proofs/lean/StructuralSemanticRouter.lean][StructuralSemanticRouter.lean]],
   [[file:../proofs/lean/SharedOrgEpochAmortization.lean][SharedOrgEpochAmortization.lean]],
   [[file:../proofs/lean/GraphKvLeveragePhaseDiagram.lean][GraphKvLeveragePhaseDiagram.lean]]):
-  unbounded static Split-K batch invariance, =R*= amortization, Anti-LWW
-  writeback monotonicity, DAG-KV exactness, and =\kappa=-debited phase diagram
-  (=lean -DwarningAsError=true=, 0 =sorry=).
-- *Quint* ([[file:../proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt][zombie_kv_hbm_reclaim.qnt]],
+  leverage-gated build calculus, unbounded static Split-K batch invariance,
+  =R*= amortization, Anti-LWW monotonicity, DAG-KV exactness, and =\kappa=-debited
+  phase diagram (=lean -DwarningAsError=true=, 0 =sorry=).
+- *Quint* ([[file:../proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt][linear_backend_mode_custody.qnt]],
+  [[file:../proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt][zombie_kv_hbm_reclaim.qnt]],
   [[file:../proofs/quint/transactional-plan-rollback/shared_org_epoch_cas.qnt][shared_org_epoch_cas.qnt]],
   [[file:../proofs/quint/transactional-plan-rollback/structural_semantic_router.qnt][structural_semantic_router.qnt]]):
-  finite concurrent interleavings, GPU-fenced slab custody, single-writer
-  scheduler handoff, and negative mutants (=16/16= passing).
+  linear mode/provider custody, GPU-fenced slab custody, single-writer scheduler
+  handoff, and negative mutants.
 
-** Engine-first next priorities
+** Engine-first next priorities (strict leverage order)
 
-1. *Close raw Metal kernel gap (=\kappa=)*: double-buffered async prefill chunk
-   pipelining across =Slot 0 / Slot 1= to eliminate the remaining host/sync
-   prefill bubble, plus deeper =gate+up= / FlashGQA decode bandwidth tuning.
-2. *In-engine continuation + parser co-design*: carry live =gerbil-parser=
-   checkpoints and Byte-DFA masks per COW branch for zero-resubmit semantic repair.
-3. *NVIDIA CUDA hardware qualification*: benchmark =csrc/kontinuum_cuda.cu=
-   (CUDA VMM COW slabs + 0-ULP kernels) on real H100/B200 silicon.
+1. *Drive Gerbil Actor distributed & concurrent protocol + Gambit SMP core*
+   (Phase 15): replace raw =mutex=/=condvar=/=thread-sleep!= loops in
+   =server/http-gateway/= with typed =:std/actor= / =:std/ensemble= protocols,
+   =DirectReplyPeer= / =:std/sync/completion= event wakeup, SRFI-226
+   continuation-native branch repair, and SRFI-230 lock-free SMP saturation.
+2. *Pluggable bare-pointer commodity linear providers (=\kappa \to 1.0=)*:
+   connect zero-Python =cuBLASLt=/=CUTLASS=/=FlashInfer= (NVIDIA H100/B200) and
+   optional =ggml=/=mlx-c= Q4_0 adapters through =kont_linear_register_external=
+   without touching KV custody or hand-tuning commodity GEMMs.
+3. *Model-conditional DAG-Attention + live parser/Byte-DFA COW repair*:
+   carry live =gerbil-parser= checkpoints and Byte-DFA masks per COW branch for
+   zero-resubmit semantic repair.
