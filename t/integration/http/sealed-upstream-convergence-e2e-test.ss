@@ -506,7 +506,65 @@
                 (check (%hpath r-hnd "kontinuum" "convergent_trunk" "runtime_executed") => #f)
                 (check st-rec => 200)
                 (check (%hpath r-rec "kontinuum" "convergent_trunk" "recovered") => #t)
-                (check (%hpath r-rec "kontinuum" "convergent_trunk" "zero_code_replay") => #t)))
+                (check (%hpath r-rec "kontinuum" "convergent_trunk" "zero_code_replay") => #t))
+
+              ;; 8c. Strict One-Shot AuthorizedEffectToken Mediation & Multi-Provider Exchange Join
+              (let-values (((st-ti r-ti)
+                            (%http-json port "POST" "/v1/chat/completions"
+                              (hash ("messages" (list (hash ("role" "user") ("content" "ti"))))
+                                    ("security_gates"
+                                     (hash ("action" "issue_effect_token")
+                                           ("channel_id" "e2e-ch")
+                                           ("nonce" "e2e-n1")
+                                           ("now_tick" 100)
+                                           ("expiry" 500)))))))
+                (check st-ti => 200)
+                (let ((tid (%hpath r-ti "kontinuum" "security_gates" "token_id"))
+                      (rt0 (%hpath r-ti "kontinuum" "security_gates" "expected_root")))
+                  (let-values (((st-m1 r-m1)
+                                (%http-json port "POST" "/v1/chat/completions"
+                                  (hash ("messages" (list (hash ("role" "user") ("content" "m1"))))
+                                        ("security_gates"
+                                         (hash ("action" "mediate_effect_token")
+                                               ("token_id" tid)
+                                               ("expected_root" rt0)
+                                               ("now_tick" 110)
+                                               ("observation" "applied"))))))
+                               ((st-m2 r-m2)
+                                (%http-json port "POST" "/v1/chat/completions"
+                                  (hash ("messages" (list (hash ("role" "user") ("content" "m2"))))
+                                        ("security_gates"
+                                         (hash ("action" "mediate_effect_token")
+                                               ("token_id" tid)
+                                               ("now_tick" 115)
+                                               ("observation" "replay"))))))
+                               ((st-jc r-jc)
+                                (%http-json port "POST" "/v1/chat/completions"
+                                  (hash ("messages" (list (hash ("role" "user") ("content" "jc"))))
+                                        ("epistemic_consolidation"
+                                         (hash ("action" "join_provider_receipts")
+                                               ("required_providers" (list "cedar" "metal"))
+                                               ("receipts"
+                                                (list (hash ("provider" "cedar") ("generation" 2) ("result_digest" "a") ("complete" #t))
+                                                      (hash ("provider" "cedar") ("generation" 2) ("result_digest" "b") ("complete" #t))
+                                                      (hash ("provider" "metal") ("generation" 2) ("result_digest" "m") ("complete" #t)))))))))
+                               ((st-jo r-jo)
+                                (%http-json port "POST" "/v1/chat/completions"
+                                  (hash ("messages" (list (hash ("role" "user") ("content" "jo"))))
+                                        ("epistemic_consolidation"
+                                         (hash ("action" "join_provider_receipts")
+                                               ("required_providers" (list "cedar" "metal"))
+                                               ("receipts"
+                                                (list (hash ("provider" "cedar") ("generation" 2) ("result_digest" "a") ("complete" #t))
+                                                      (hash ("provider" "metal") ("generation" 2) ("result_digest" "m") ("complete" #t))))))))))
+                    (check st-m1 => 200)
+                    (check (%hpath r-m1 "kontinuum" "security_gates" "outcome") => "committed")
+                    (check st-m2 => 409)
+                    (check (%hpath r-m2 "error" "code") => "token_reuse")
+                    (check st-jc => 409)
+                    (check (%hpath r-jc "error" "code") => "conflicting_same_generation_provider_retry")
+                    (check st-jo => 200)
+                    (check (%hpath r-jo "kontinuum" "epistemic_consolidation" "published") => #t)))))
 
             ;; 9. Metrics reflect all planes cleanly with zero live slabs leaked
             (let-values (((st-m m) (%http-json port "GET" "/metrics")))
@@ -525,11 +583,14 @@
               (check (>= (%hpath m "security_gates" "mcp_shadowing_blocked") 1) => #t)
               (check (>= (%hpath m "security_gates" "camel_sinks_blocked") 2) => #t)
               (check (>= (%hpath m "security_gates" "counterfactual_leaks_flagged") 1) => #t)
+              (check (>= (%hpath m "security_gates" "strict_effects_committed") 1) => #t)
+              (check (>= (%hpath m "security_gates" "strict_effects_rejected") 1) => #t)
               (check (>= (%hpath m "epistemic_consolidation" "projections_admitted") 1) => #t)
               (check (>= (%hpath m "epistemic_consolidation" "security_branches_blocked") 2) => #t)
               (check (>= (%hpath m "epistemic_consolidation" "consolidations_admitted") 1) => #t)
               (check (>= (%hpath m "epistemic_consolidation" "quotients_invalidated") 1) => #t)
               (check (>= (%hpath m "epistemic_consolidation" "audit_capsules_cold_verified") 1) => #t)
+              (check (>= (%hpath m "epistemic_consolidation" "provider_exchanges_published") 1) => #t)
               (check (%hget m "live_cow_slabs") => 0)))
           (finally
             (%kill-pid! (process-pid proc))

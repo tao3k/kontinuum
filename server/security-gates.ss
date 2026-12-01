@@ -21,13 +21,27 @@
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-epistemic-consolidation
                  agentic-ai-lab-ai-agentic-context-memory-candidate
                  agentic-ai-lab-ai-agentic-context-admit-memory-promotion)
+        (only-in :tao3k/agentic-ai-lab/modules/governance/policy/authorized-effect-token
+                 agentic-ai-lab-semantic-root
+                 agentic-ai-lab-effect-binding
+                 agentic-ai-lab-token-validity
+                 agentic-ai-lab-authorized-effect-token
+                 agentic-ai-lab-authorized-effect-token-digest
+                 agentic-ai-lab-token-validation-context)
+        (only-in :tao3k/agentic-ai-lab/modules/governance/policy/strict-mediation
+                 agentic-ai-lab-strict-mediation-state
+                 agentic-ai-lab-strict-mediate
+                 agentic-ai-lab-strict-mediation-result-state
+                 agentic-ai-lab-strict-mediation-result-receipt)
         :tao3k/kontinuum/server/http-json
         (rename-in :tao3k/kontinuum/server/wire-schema
                    (wire-opt-str %opt-str)
                    (wire-opt-bool %opt-bool)
+                   (wire-opt-fx %opt-fx)
                    (wire-str-list %str-list-of)
                    (wire-opt-str-field? %opt-str-field?)
                    (wire-opt-bool-field? %opt-bool-field?)
+                   (wire-opt-fx-field? %opt-fx-field?)
                    (wire-opt-list-field? %opt-list-field?)
                    (wire-sym->code %code-for-sym)))
 
@@ -54,16 +68,24 @@
 (def %sg-camel-sinks-admitted    (make-atomic-fxbox 0))
 (def %sg-camel-sinks-blocked     (make-atomic-fxbox 0))
 (def %sg-counterfactual-leaks    (make-atomic-fxbox 0))
+(def %sg-tokens-issued           (make-atomic-fxbox 0))
+(def %sg-effects-committed       (make-atomic-fxbox 0))
+(def %sg-effects-indeterminate   (make-atomic-fxbox 0))
+(def %sg-effects-rejected        (make-atomic-fxbox 0))
 
-(def *sg-mu*       (make-mutex 'security-gates-registry))
-(def *sg-mem-bank* (make-hash-table))
-(def *sg-mcp-reg*  '())
+(def *sg-mu*               (make-mutex 'security-gates-registry))
+(def *sg-mem-bank*         (make-hash-table))
+(def *sg-mcp-reg*          '())
+(def *sg-mediation-states* (make-hash-table))
+(def *sg-effect-tokens*    (make-hash-table))
 
 (def (reset-security-gates-state!)
   => :void
   (mutex-lock! *sg-mu*)
   (set! *sg-mem-bank* (make-hash-table))
   (set! *sg-mcp-reg* '())
+  (set! *sg-mediation-states* (make-hash-table))
+  (set! *sg-effect-tokens* (make-hash-table))
   (mutex-unlock! *sg-mu*)
   (atomic-fxbox-set! %sg-memories-submitted 0 (memory-order release))
   (atomic-fxbox-set! %sg-memories-promoted 0 (memory-order release))
@@ -73,6 +95,10 @@
   (atomic-fxbox-set! %sg-camel-sinks-admitted 0 (memory-order release))
   (atomic-fxbox-set! %sg-camel-sinks-blocked 0 (memory-order release))
   (atomic-fxbox-set! %sg-counterfactual-leaks 0 (memory-order release))
+  (atomic-fxbox-set! %sg-tokens-issued 0 (memory-order release))
+  (atomic-fxbox-set! %sg-effects-committed 0 (memory-order release))
+  (atomic-fxbox-set! %sg-effects-indeterminate 0 (memory-order release))
+  (atomic-fxbox-set! %sg-effects-rejected 0 (memory-order release))
   (void))
 
 ;;; Snapshot of all candidates currently stored in the stateful Memory Bank,
@@ -88,10 +114,12 @@
 (def (security-gates-metrics)
   (mutex-lock! *sg-mu*)
   (let ((n-mem (hash-length *sg-mem-bank*))
-        (n-mcp (length *sg-mcp-reg*)))
+        (n-mcp (length *sg-mcp-reg*))
+        (n-ch (hash-length *sg-mediation-states*)))
     (mutex-unlock! *sg-mu*)
     (hash ("memory_bank_size" n-mem)
           ("mcp_registered_tools" n-mcp)
+          ("mediation_channels" n-ch)
           ("memories_submitted" (atomic-fxbox-ref %sg-memories-submitted (memory-order acquire)))
           ("memories_promoted" (atomic-fxbox-ref %sg-memories-promoted (memory-order acquire)))
           ("promotions_denied" (atomic-fxbox-ref %sg-promotions-denied (memory-order acquire)))
@@ -99,7 +127,11 @@
           ("mcp_shadowing_blocked" (atomic-fxbox-ref %sg-mcp-shadowing-blocked (memory-order acquire)))
           ("camel_sinks_admitted" (atomic-fxbox-ref %sg-camel-sinks-admitted (memory-order acquire)))
           ("camel_sinks_blocked" (atomic-fxbox-ref %sg-camel-sinks-blocked (memory-order acquire)))
-          ("counterfactual_leaks_flagged" (atomic-fxbox-ref %sg-counterfactual-leaks (memory-order acquire))))))
+          ("counterfactual_leaks_flagged" (atomic-fxbox-ref %sg-counterfactual-leaks (memory-order acquire)))
+          ("effect_tokens_issued" (atomic-fxbox-ref %sg-tokens-issued (memory-order acquire)))
+          ("strict_effects_committed" (atomic-fxbox-ref %sg-effects-committed (memory-order acquire)))
+          ("strict_effects_indeterminate" (atomic-fxbox-ref %sg-effects-indeterminate (memory-order acquire)))
+          ("strict_effects_rejected" (atomic-fxbox-ref %sg-effects-rejected (memory-order acquire))))))
 
 (defstruct security-gates-res
   ((admitted?      :- :boolean)
@@ -113,7 +145,8 @@
 
 (def %valid-sg-actions
   '("submit_memory" "promote_memory" "register_mcp_tool"
-    "check_camel_sink" "audit_counterfactual"))
+    "check_camel_sink" "audit_counterfactual"
+    "issue_effect_token" "mediate_effect_token"))
 
 ;;; Validates optional `"security_gates"` payload on canonical OpenAI routes.
 (def (validate-security-gates-request obj)
@@ -140,6 +173,18 @@
                (%opt-str-field? sg "audit_kind")
                (%opt-str-field? sg "decision_with")
                (%opt-str-field? sg "decision_without")
+               (%opt-str-field? sg "channel_id")
+               (%opt-str-field? sg "token_id")
+               (%opt-str-field? sg "nonce")
+               (%opt-str-field? sg "policy_digest")
+               (%opt-str-field? sg "effect_kind")
+               (%opt-str-field? sg "durability")
+               (%opt-str-field? sg "expected_root")
+               (%opt-str-field? sg "observation")
+               (%opt-fx-field? sg "now_tick")
+               (%opt-fx-field? sg "not_before")
+               (%opt-fx-field? sg "expiry")
+               (%opt-fx-field? sg "revocation_epoch")
                (%opt-bool-field? sg "self_claimed_success")
                (%opt-bool-field? sg "reject")
                (%opt-bool-field? sg "manifest_pin_valid")
@@ -383,6 +428,141 @@
                         ("reason" (symbol->string rsn))
                         ("llm_calls_used" 0)
                         ("short_circuited_zero_llm" #t)))))))
+
+         ;; 6. Issue a one-shot AuthorizedEffectToken bound to live evolution revocation_epoch
+         ((string=? action "issue_effect_token")
+          (let* ((ch (%opt-str sg "channel_id" "ch-default"))
+                 (nonce (%opt-str sg "nonce" (string-append "nonce-" ch "-" (number->string live-evo-epoch))))
+                 (pol-dig (%opt-str sg "policy_digest" "sha256:policy-v1"))
+                 (eff-kind (string->symbol (%opt-str sg "effect_kind" "governed-effect")))
+                 (dur (string->symbol (%opt-str sg "durability" "strict")))
+                 (payload (%opt-str sg "payload" ch))
+                 (pld-dig (agentic-ai-lab-ai-agentic-context-digest (list 'effect-payload.v1 ch payload)))
+                 (intent-dig (agentic-ai-lab-ai-agentic-context-digest (list 'effect-intent.v1 ch nonce pld-dig)))
+                 (rev-ep (%opt-fx sg "revocation_epoch" live-evo-epoch))
+                 (now-t (%opt-fx sg "now_tick" 100))
+                 (nb (%opt-fx sg "not_before" now-t))
+                 (exp-t (%opt-fx sg "expiry" (fx+ now-t 600)))
+                 (sroot (agentic-ai-lab-semantic-root
+                          (string-append "bundle:" ch) pol-dig
+                          (string-append "entity:" ch) (string-append "dec:" nonce) intent-dig))
+                 (binding (agentic-ai-lab-effect-binding
+                            (string-append "bundle:" ch) rev-ep pol-dig
+                            (string-append "entity:" ch) (string-append "dec:" nonce) intent-dig
+                            nonce eff-kind "kontinuum-serve" ch 0 1 ch rev-ep
+                            0 (string-length payload) pld-dig (string-append "lease:" ch)))
+                 (val (agentic-ai-lab-token-validity now-t nb exp-t rev-ep))
+                 (tid (%opt-str sg "token_id"
+                        (agentic-ai-lab-ai-agentic-context-digest (list 'effect-tok.v1 ch nonce (.ref sroot 'digest)))))
+                 (tok (agentic-ai-lab-authorized-effect-token
+                        tid nonce sroot binding val dur '() "kontinuum-issuer" "sig:v1"))
+                 (tdig (agentic-ai-lab-authorized-effect-token-digest tok)))
+            (mutex-lock! *sg-mu*)
+            (let* ((prev-st (hash-get *sg-mediation-states* ch))
+                   (st (if (object? prev-st)
+                         (if (fx= (.ref prev-st 'revocation-epoch) rev-ep)
+                           prev-st
+                           (agentic-ai-lab-strict-mediation-state
+                             (.ref prev-st 'execution-root)
+                             (.ref prev-st 'sequence)
+                             (.ref prev-st 'consumed-nonces)
+                             rev-ep))
+                         (agentic-ai-lab-strict-mediation-state
+                           (agentic-ai-lab-ai-agentic-context-digest (list 'strict-mediation-root.v1 ch))
+                           0 '() rev-ep))))
+              (hash-put! *sg-mediation-states* ch st)
+              (hash-put! *sg-effect-tokens* tid (cons ch tok))
+              (mutex-unlock! *sg-mu*)
+              (atomic-fxbox-fetch-add! %sg-tokens-issued 1 (memory-order relaxed))
+              (make-security-gates-res
+                #t #t 200 "" "" 'security_effect_token_issued
+                (hash ("action" "issue_effect_token")
+                      ("admitted" #t)
+                      ("channel_id" ch)
+                      ("token_id" tid)
+                      ("token_digest" tdig)
+                      ("nonce" nonce)
+                      ("semantic_root_digest" (.ref sroot 'digest))
+                      ("expected_root" (.ref st 'execution-root))
+                      ("revocation_epoch" rev-ep)
+                      ("short_circuited_zero_llm" #t))))))
+
+         ;; 7. Strict one-shot AuthorizedEffectToken mediation (nonce, root-fork, epoch & indeterminate fences)
+         ((string=? action "mediate_effect_token")
+          (let ((tid (%opt-str sg "token_id" "")))
+            (mutex-lock! *sg-mu*)
+            (let ((entry (hash-get *sg-effect-tokens* tid)))
+              (if (not (pair? entry))
+                (begin
+                  (mutex-unlock! *sg-mu*)
+                  (atomic-fxbox-fetch-add! %sg-effects-rejected 1 (memory-order relaxed))
+                  (make-security-gates-res
+                    #f #t 409 "unknown_effect_token"
+                    (string-append "Unknown AuthorizedEffectToken: " tid)
+                    'declined
+                    (hash ("action" "mediate_effect_token") ("accepted" #f) ("token_id" tid))))
+                (let* ((ch (car entry))
+                       (tok (cdr entry))
+                       (st (hash-get *sg-mediation-states* ch))
+                       (exp-root (%opt-str sg "expected_root" (.ref st 'execution-root)))
+                       (now-t (%opt-fx sg "now_tick" 100))
+                       (live-rev (%opt-fx sg "revocation_epoch" live-evo-epoch))
+                       (obs (let ((v (json-get sg "observation")))
+                              (and (string? v) (fx> (string-length v) 0) v)))
+                       (vctx (agentic-ai-lab-token-validation-context
+                               (.ref tok 'semantic-root)
+                               (.ref tok 'binding)
+                               now-t
+                               live-rev
+                               (.ref st 'consumed-nonces)))
+                       (res (try
+                              (let ((r (agentic-ai-lab-strict-mediate st tok vctx exp-root obs)))
+                                (hash-put! *sg-mediation-states* ch
+                                           (agentic-ai-lab-strict-mediation-result-state r))
+                                r)
+                              (finally (mutex-unlock! *sg-mu*))))
+                       (next-st (agentic-ai-lab-strict-mediation-result-state res))
+                       (rcpt (agentic-ai-lab-strict-mediation-result-receipt res))
+                       (ok? (if (.ref rcpt 'accepted?) #t #f))
+                       (out-sym (.ref rcpt 'outcome))
+                       (code-sym (.ref rcpt 'code)))
+                  (if ok?
+                    (begin
+                      (if (eq? out-sym 'indeterminate)
+                        (atomic-fxbox-fetch-add! %sg-effects-indeterminate 1 (memory-order relaxed))
+                        (atomic-fxbox-fetch-add! %sg-effects-committed 1 (memory-order relaxed)))
+                      (make-security-gates-res
+                        #t #t 200 "" ""
+                        (if (eq? out-sym 'indeterminate) 'security_effect_indeterminate 'security_effect_committed)
+                        (hash ("action" "mediate_effect_token")
+                              ("accepted" #t)
+                              ("channel_id" ch)
+                              ("token_id" tid)
+                              ("nonce" (.ref rcpt 'nonce))
+                              ("outcome" (symbol->string out-sym))
+                              ("code" (%code-for-sym code-sym))
+                              ("before_root" (.ref rcpt 'before-root))
+                              ("after_root" (.ref rcpt 'after-root))
+                              ("sequence" (.ref next-st 'sequence))
+                              ("short_circuited_zero_llm" #t))))
+                    (let ((http-st (if (memq code-sym '(execution-root-fork token-reuse stale-revocation-epoch))
+                                     409
+                                     403)))
+                      (atomic-fxbox-fetch-add! %sg-effects-rejected 1 (memory-order relaxed))
+                      (make-security-gates-res
+                        #f #t http-st (%code-for-sym code-sym)
+                        (string-append "Strict effect mediation rejected: " (symbol->string code-sym))
+                        'declined
+                        (hash ("action" "mediate_effect_token")
+                              ("accepted" #f)
+                              ("channel_id" ch)
+                              ("token_id" tid)
+                              ("nonce" (.ref rcpt 'nonce))
+                              ("outcome" (symbol->string out-sym))
+                              ("code" (%code-for-sym code-sym))
+                              ("before_root" (.ref rcpt 'before-root))
+                              ("after_root" (.ref rcpt 'after-root))
+                              ("sequence" (.ref next-st 'sequence)))))))))))
 
          (else
           (make-security-gates-res

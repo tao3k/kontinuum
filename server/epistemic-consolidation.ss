@@ -12,7 +12,8 @@
                  agentic-ai-lab-ai-agentic-context-project-epistemic
                  agentic-ai-lab-ai-agentic-context-admit-security-branch
                  agentic-ai-lab-ai-agentic-context-admit-consolidation
-                 agentic-ai-lab-ai-agentic-context-quotient-survives?)
+                 agentic-ai-lab-ai-agentic-context-quotient-survives?
+                 agentic-ai-lab-ai-agentic-context-join-provider-receipts)
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-trust-lattice
                  agentic-ai-lab-ai-agentic-context-replay-audit-capsule)
         :tao3k/kontinuum/runtime/temporal-causality/store
@@ -52,6 +53,8 @@
 (def %ec-quotients-invalidated  (make-atomic-fxbox 0))
 (def %ec-capsules-cold-verified (make-atomic-fxbox 0))
 (def %ec-capsules-rejected      (make-atomic-fxbox 0))
+(def %ec-exchanges-published    (make-atomic-fxbox 0))
+(def %ec-exchanges-rejected     (make-atomic-fxbox 0))
 
 (def *ec-mu*          (make-mutex 'epistemic-consolidation-registry))
 (def *ec-projections* (make-hash-table))
@@ -72,6 +75,8 @@
   (atomic-fxbox-set! %ec-quotients-invalidated 0 (memory-order release))
   (atomic-fxbox-set! %ec-capsules-cold-verified 0 (memory-order release))
   (atomic-fxbox-set! %ec-capsules-rejected 0 (memory-order release))
+  (atomic-fxbox-set! %ec-exchanges-published 0 (memory-order release))
+  (atomic-fxbox-set! %ec-exchanges-rejected 0 (memory-order release))
   (void))
 
 (def (epistemic-consolidation-metrics)
@@ -89,7 +94,9 @@
           ("consolidations_denied" (atomic-fxbox-ref %ec-consolidations-denied (memory-order acquire)))
           ("quotients_invalidated" (atomic-fxbox-ref %ec-quotients-invalidated (memory-order acquire)))
           ("audit_capsules_cold_verified" (atomic-fxbox-ref %ec-capsules-cold-verified (memory-order acquire)))
-          ("audit_capsules_rejected" (atomic-fxbox-ref %ec-capsules-rejected (memory-order acquire))))))
+          ("audit_capsules_rejected" (atomic-fxbox-ref %ec-capsules-rejected (memory-order acquire)))
+          ("provider_exchanges_published" (atomic-fxbox-ref %ec-exchanges-published (memory-order acquire)))
+          ("provider_exchanges_rejected" (atomic-fxbox-ref %ec-exchanges-rejected (memory-order acquire))))))
 
 (defstruct epistemic-consolidation-res
   ((admitted?      :- :boolean)
@@ -103,7 +110,7 @@
 
 (def %valid-ec-actions
   '("project_epistemic" "admit_security_branch" "admit_consolidation"
-    "check_quotient_survival" "replay_audit_capsule"))
+    "check_quotient_survival" "replay_audit_capsule" "join_provider_receipts"))
 
 ;;; Validates optional `"epistemic_consolidation"` payload on canonical OpenAI routes.
 (def (validate-epistemic-consolidation-request obj)
@@ -149,6 +156,9 @@
                (%opt-str-field? ec "live_cut")
                (%opt-str-field? ec "expected_commitment")
                (%opt-bool-field? ec "require_hot_applicable")
+               (%opt-fx-field? ec "active_generation")
+               (%opt-list-field? ec "required_providers")
+               (%opt-list-field? ec "receipts")
                (%opt-bool-field? ec "execute_llm"))
         #f
         "invalid epistemic_consolidation: expected valid action and typed epistemic/consolidation/replay fields"))))
@@ -486,6 +496,67 @@
                       ("recomputed_commitment" recomp)
                       ("llm_calls_used" 0)
                       ("short_circuited_zero_llm" #t)))))))
+
+         ;; 6. Multi-Provider Same-Generation Exchange Join & Conflicting Retry Detector
+         ((string=? action "join_provider_receipts")
+          (let* ((act-gen (fxmax 1 (%opt-fx ec "active_generation" live-evo-epoch)))
+                 (req-provs (map string->symbol (%str-list-of ec "required_providers")))
+                 (raw-rcpts (json-get ec "receipts"))
+                 (rcpt-objs
+                  (if (list? raw-rcpts)
+                    (let lp ((xs raw-rcpts :- :list) (acc '() :- :list))
+                      => :list
+                      (if (null? xs)
+                        (reverse acc)
+                        (let ((r (car xs)))
+                          (lp (cdr xs)
+                              (if (hash-table? r)
+                                (let ((p (%opt-str r "provider" "")))
+                                  (if (fx> (string-length p) 0)
+                                    (cons (.o (provider := (string->symbol p))
+                                              (generation := (fxmax 1 (%opt-fx r "generation" act-gen)))
+                                              (result-digest := (%opt-str r "result_digest" ""))
+                                              (complete? := (%opt-bool r "complete" #f)))
+                                          acc)
+                                    acc))
+                                acc)))))
+                    '())))
+            (if (null? req-provs)
+              (begin
+                (atomic-fxbox-fetch-add! %ec-exchanges-rejected 1 (memory-order relaxed))
+                (make-epistemic-consolidation-res
+                  #f #t 403 "empty_required_providers"
+                  "Provider exchange join requires at least one required provider"
+                  'declined
+                  (hash ("action" "join_provider_receipts") ("published" #f))))
+              (let* ((j (agentic-ai-lab-ai-agentic-context-join-provider-receipts
+                          act-gen req-provs rcpt-objs))
+                     (pub? (if (.ref j 'published?) #t #f))
+                     (rsn (.ref j 'reason))
+                     (hist (.ref j 'retained-history-count)))
+                (if pub?
+                  (begin
+                    (atomic-fxbox-fetch-add! %ec-exchanges-published 1 (memory-order relaxed))
+                    (make-epistemic-consolidation-res
+                      #t #t 200 "" "" 'epistemic_exchange_published
+                      (hash ("action" "join_provider_receipts")
+                            ("published" #t)
+                            ("reason" (symbol->string rsn))
+                            ("active_generation" act-gen)
+                            ("retained_history_count" hist)
+                            ("action_authorized" #f)
+                            ("short_circuited_zero_llm" #t))))
+                  (begin
+                    (atomic-fxbox-fetch-add! %ec-exchanges-rejected 1 (memory-order relaxed))
+                    (make-epistemic-consolidation-res
+                      #f #t 409 (%code-for-sym rsn)
+                      (string-append "Provider exchange join rejected: " (symbol->string rsn))
+                      'declined
+                      (hash ("action" "join_provider_receipts")
+                            ("published" #f)
+                            ("reason" (symbol->string rsn))
+                            ("active_generation" act-gen)
+                            ("retained_history_count" hist)))))))))
 
          (else
           (make-epistemic-consolidation-res

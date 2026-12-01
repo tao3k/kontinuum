@@ -1,0 +1,61 @@
+#+TITLE: ADR-0023: Sealed Route-Contract Modular Split, Strict One-Shot AuthorizedEffectToken Mediation & Multi-Provider Exchange Join
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-01
+#+OPTIONS: toc:nil num:t
+
+* Context & Architectural Audit
+
+A root engineering audit of =server/= and upstream =tao3k/agentic-ai-lab=
+identified three high-leverage architectural closures:
+
+1. *Last near-ceiling server module (=server/http-json.ss=, 951 lines)*:
+   =server/http-json.ss= combined two distinct concerns: HTTP/1.1 + JSON + SSE
+   wire framing (~535 lines) and sealed 5-route surface + canonical OpenAI
+   payload contract validation (~420 lines). Splitting the sealed route and
+   request validator into =server/route-contract.ss= keeps every module in
+   =server/= well below 870 lines while preserving backwards compatibility via
+   native Gerbil re-export.
+2. *Upstream one-shot =AuthorizedEffectToken= & =strict-mediation=*:
+   Upstream =modules/governance/policy/{authorized-effect-token,strict-mediation}.ss=
+   implements pure cryptographic one-shot effect capability tokens and strict
+   linear execution-root mediation (fencing nonce reuse, execution-root forks,
+   binding substitution, expiry, diagnostic durability, and revocation-epoch
+   staleness, while still fencing nonces on indeterminate observations).
+3. *Upstream multi-provider same-generation exchange join*:
+   Already-compiled =funs-epistemic-consolidation= exports
+   =agentic-ai-lab-ai-agentic-context-join-provider-receipts=, which detects
+   conflicting same-generation provider retries and missing/incomplete active
+   generation providers while retaining full receipt history.
+
+* Decision
+
+1. *Modular Split (=server/route-contract.ss=)*:
+   - Move =+canonical-client-routes+=, =+admitted-server-routes+=,
+     =canonical-client-route?=, =admitted-server-route?=,
+     =assert-admitted-server-route!=, and =validate-canonical-generate-request=
+     into =server/route-contract.ss= with zero dependency on =server/http-json.ss=.
+   - Re-export =server/route-contract.ss= from =server/http-json.ss= so all
+     callers remain unbroken.
+2. *Strict One-Shot Effect Mediation (=server/security-gates.ss=)*:
+   - Compile upstream =governance/policy/{authorized-effect-token,strict-mediation}=
+     in =dev/just/build.just= (=build-smp-upstream=) and directly import them
+     into =server/security-gates.ss=.
+   - Expose ="issue_effect_token"= and ="mediate_effect_token"= on
+     ="security_gates"=, binding token =revocation_epoch= directly to Kontinuum's
+     live evolution epoch so epoch advances automatically fence stale tokens.
+3. *Multi-Provider Exchange Join (=server/epistemic-consolidation.ss=)*:
+   - Directly import =agentic-ai-lab-ai-agentic-context-join-provider-receipts=
+     and expose ="join_provider_receipts"= on ="epistemic_consolidation"=,
+     defaulting =active_generation= to the live evolution epoch.
+
+* Formal Verification & Solid Checklist
+
+- Lean 4 Theorems 128–132 (=dev/proofs/lean/StrictEffectMediationAndExchangeJoin.lean=):
+  nonce reuse rejection, execution-root fork rejection, stale revocation-epoch
+  rejection, indeterminate-observation nonce fencing, and multi-provider join
+  soundness.
+- Quint Spec #34 + 5 adversarial mutants
+  (=dev/proofs/quint/strict-effect-mediation-exchange-join/=).
+- Unit & adversarial suite (=t/integration/server/strict-mediation-exchange-test.ss=),
+  17/17 True-SMP server unit suites, and live Apple Metal E2E
+  (=t/integration/http/sealed-upstream-convergence-e2e-test.ss=).
