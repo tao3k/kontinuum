@@ -46,6 +46,10 @@ package GraphKvEpochAndRouter {
         doc /* Concurrent multi-peer Metal continuous batching MUST preserve bit-exact 0-ULP output parity between batched B>=3 weight-sharing LM-head GEMV (`pso_gemv_q4_0ulp_b4`) and solo B=1 (`pso_gemv_q4_0ulp`) as well as between batched Split-32 COW FlashGQA and solo 1-row FlashGQA; share read-only frozen Org COW prefix slabs across peers; require explicit epoch task registration (`ingest`) prior to peer CAS claim and fenced `commit`; and preserve Marlin's structural baseline on any reconcile failure so subsequent `search_step` calls fail closed and retry without losing drift. */
     }
 
+    requirement <'REQ-PHASE5-ASYNC-PREFILL-0ULP'> phase5AsyncOverlapAndPrefillZeroUlp : 'KontinuumInvariant' {
+        doc /* Phase 5 prefill acceleration and async Frontier overlap MUST enforce: (1) fail-closed `KONTINUUM_QUANT` parsing (`q4`/`q4_0` vs `f16`/`fp16`, rejecting unknown values instead of silently falling back to FP16); (2) 0-ULP bit-exact `64x64` fused Q4_0 Gate+Up+SwiGLU (`B > 32`) matching `8x64`/`32x64`; (3) FP16-MMA Split-32 D=64 FlashGQA (`1row == cow8 == 2slab` `memcmp == 0`) with host-verified monotonic uniform-sequence guard for 2-slab prefill and strict FP16 pipeline isolation; and (4) causally ordered Marlin distillation + Scenario A TTL coalescing prior to spawning non-blocking Frontier calls whose writeback remains epoch-fenced under Anti-LWW. */
+    }
+
     // -------------------------------------------------------------------------
     // Cross-Plane Boundary Records
     // -------------------------------------------------------------------------
@@ -134,6 +138,15 @@ package GraphKvEpochAndRouter {
         attribute casEpochIngestRequiredBeforeClaim : Boolean;
         attribute autoDriftFailClosedPreservesBaseline : Boolean;
         attribute sharedWritebackInheritedByAllPeers : Boolean;
+    }
+
+    item def Phase5AsyncPrefillContract {
+        doc /* Phase 5 fail-closed quant config, 0-ULP prefill kernels, and async Frontier overlap contract. */
+        attribute quantConfigFailClosed : Boolean;
+        attribute fusedGateUp64x64ZeroUlp : Boolean;
+        attribute h16TwoSlabUniformPtMonotonicGuard : Boolean;
+        attribute marlinDistillsBeforeAsyncSpawn : Boolean;
+        attribute asyncWritebackEpochFenced : Boolean;
     }
 
     // -------------------------------------------------------------------------
@@ -235,6 +248,16 @@ package GraphKvEpochAndRouter {
         m.weightSharingGemvRowIndependent and m.cowPrefixSharedReadOnly and
             m.casEpochIngestRequiredBeforeClaim and m.autoDriftFailClosedPreservesBaseline and
             m.sharedWritebackInheritedByAllPeers
+    }
+
+    calc def Phase5AsyncPrefillAdmitted {
+        doc /* Admits Phase 5 prefill kernels and async Frontier overlap ONLY when
+           all 5 fail-closed, 0-ULP, causal distillation, and epoch-fencing guards hold. */
+        in item p5 : Phase5AsyncPrefillContract;
+        return : Boolean;
+        p5.quantConfigFailClosed and p5.fusedGateUp64x64ZeroUlp and
+            p5.h16TwoSlabUniformPtMonotonicGuard and p5.marlinDistillsBeforeAsyncSpawn and
+            p5.asyncWritebackEpochFenced
     }
 
     calc def UnifiedSystemBoundary {
@@ -412,6 +435,27 @@ package GraphKvEpochAndRouter {
             attribute :>> autoDriftFailClosedPreservesBaseline = false;
             attribute :>> sharedWritebackInheritedByAllPeers = true;
         }
+        item safePhase5Contract : Phase5AsyncPrefillContract {
+            attribute :>> quantConfigFailClosed = true;
+            attribute :>> fusedGateUp64x64ZeroUlp = true;
+            attribute :>> h16TwoSlabUniformPtMonotonicGuard = true;
+            attribute :>> marlinDistillsBeforeAsyncSpawn = true;
+            attribute :>> asyncWritebackEpochFenced = true;
+        }
+        item unsafeSilentQuantFallback : Phase5AsyncPrefillContract {
+            attribute :>> quantConfigFailClosed = false;
+            attribute :>> fusedGateUp64x64ZeroUlp = true;
+            attribute :>> h16TwoSlabUniformPtMonotonicGuard = true;
+            attribute :>> marlinDistillsBeforeAsyncSpawn = true;
+            attribute :>> asyncWritebackEpochFenced = true;
+        }
+        item unsafeAsyncUnfencedWriteback : Phase5AsyncPrefillContract {
+            attribute :>> quantConfigFailClosed = true;
+            attribute :>> fusedGateUp64x64ZeroUlp = true;
+            attribute :>> h16TwoSlabUniformPtMonotonicGuard = true;
+            attribute :>> marlinDistillsBeforeAsyncSpawn = true;
+            attribute :>> asyncWritebackEpochFenced = false;
+        }
         MayClaimPeerTask(openSlot, 7) and
             not MayClaimPeerTask(openSlot, 6) and
             not MayClaimPeerTask(claimedSlot, 8) and
@@ -438,6 +482,9 @@ package GraphKvEpochAndRouter {
             not MetalZeroUlpKernelAdmitted(unsafeDynamicBatchSplitK) and
             MultiPeerBatchAdmitted(safeMultiPeerContract) and
             not MultiPeerBatchAdmitted(unsafeDropBaselineOn503) and
+            Phase5AsyncPrefillAdmitted(safePhase5Contract) and
+            not Phase5AsyncPrefillAdmitted(unsafeSilentQuantFallback) and
+            not Phase5AsyncPrefillAdmitted(unsafeAsyncUnfencedWriteback) and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

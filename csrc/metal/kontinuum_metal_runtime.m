@@ -87,6 +87,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             g_metal_rt.pso_gemm_q4_8sg_8x64       = compile_pso(dev, lib, @"kont_msl_gemm_q4_0ulp_8sg_8x64");
             g_metal_rt.pso_gate_up_swiglu_q4_8x64 = compile_pso(dev, lib, @"kont_msl_gate_up_swiglu_q4_0ulp_8sg_8x64");
             g_metal_rt.pso_gate_up_swiglu_q4_32x64= compile_pso(dev, lib, @"kont_msl_gate_up_swiglu_q4_0ulp_32x64");
+            g_metal_rt.pso_gate_up_swiglu_q4_64x64= compile_pso(dev, lib, @"kont_msl_gate_up_swiglu_q4_0ulp_64x64");
             g_metal_rt.pso_gemm_q4_8x32           = compile_pso(dev, lib, @"kont_msl_gemm_q4_0ulp_8x32");
             g_metal_rt.pso_gemm_q4_8x64           = compile_pso(dev, lib, @"kont_msl_gemm_q4_0ulp_8x64");
             g_metal_rt.pso_gemm_q4_16x64          = compile_pso(dev, lib, @"kont_msl_gemm_q4_0ulp_16x64");
@@ -106,6 +107,10 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             g_metal_rt.pso_flash_gqa_f16_s32_1row_d128 = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_f16_s8_1row_d128", false, KONT_FLASH_FAST_SPLITS);
             g_metal_rt.pso_flash_gqa_f16_s32_1row_d64  = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_f16_s8_1row_d64", false, KONT_FLASH_FAST_SPLITS);
             g_metal_rt.pso_flash_gqa_f16_s32_merge = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_f16_s8_merge", false, KONT_FLASH_FAST_SPLITS);
+            g_metal_rt.pso_flash_gqa_h16_s32_1row_d64  = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_h16_s32_1row_d64", false, KONT_FLASH_FAST_SPLITS);
+            g_metal_rt.pso_flash_gqa_h16_s32_cow8_d64  = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_h16_s32_cow8_d64", false, KONT_FLASH_FAST_SPLITS);
+            g_metal_rt.pso_flash_gqa_h16_s32_2slab_d64 = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_h16_s32_2slab_d64", false, KONT_FLASH_FAST_SPLITS);
+            g_metal_rt.pso_flash_gqa_h16_s32_merge_d64 = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_h16_s32_merge_d64", false, KONT_FLASH_FAST_SPLITS);
             if ([dev.name isEqualToString:@"Apple M2 Pro"]) {
                 g_metal_rt.pso_gemm_f16_strict_tile = compile_pso(dev, lib, @"kont_msl_gemm_f16_strict_tile");
                 g_metal_rt.pso_pack_gate_up = compile_pso(dev, lib, @"kont_msl_pack_gate_up");
@@ -127,7 +132,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 !g_metal_rt.pso_lm_head_sparse_f16 || !g_metal_rt.pso_lm_head_sparse_q4 ||
                 !g_metal_rt.pso_gemv_q4_0ulp || !g_metal_rt.pso_gemv_q4_0ulp_b4 || !g_metal_rt.pso_splitk_reduce ||
                 !g_metal_rt.pso_gemm_q4_8sg_8x64 || !g_metal_rt.pso_gate_up_swiglu_q4_8x64 ||
-                !g_metal_rt.pso_gate_up_swiglu_q4_32x64 ||
+                !g_metal_rt.pso_gate_up_swiglu_q4_32x64 || !g_metal_rt.pso_gate_up_swiglu_q4_64x64 ||
                 !g_metal_rt.pso_gemm_q4_8x32 || !g_metal_rt.pso_gemm_q4_8x64 ||
                 !g_metal_rt.pso_gemm_q4_16x64 || !g_metal_rt.pso_gemm_q4_32x64 ||
                 !g_metal_rt.pso_gemm_q4_64x64 ||
@@ -139,6 +144,8 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 !g_metal_rt.pso_flash_gqa_f16_s32_d128 || !g_metal_rt.pso_flash_gqa_f16_s32_d64 ||
                 !g_metal_rt.pso_flash_gqa_f16_s32_1row_d128 || !g_metal_rt.pso_flash_gqa_f16_s32_1row_d64 ||
                 !g_metal_rt.pso_flash_gqa_f16_s32_merge ||
+                !g_metal_rt.pso_flash_gqa_h16_s32_1row_d64 || !g_metal_rt.pso_flash_gqa_h16_s32_cow8_d64 ||
+                !g_metal_rt.pso_flash_gqa_h16_s32_2slab_d64 || !g_metal_rt.pso_flash_gqa_h16_s32_merge_d64 ||
                 !g_metal_rt.pso_residual_add || !g_metal_rt.pso_swiglu ||
                 !g_metal_rt.pso_bitset_argmax) {
                 return;
@@ -336,9 +343,10 @@ int32_t kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
         id<MTLBuffer> bufRefUp   = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
         id<MTLBuffer> bufFused8  = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
         id<MTLBuffer> bufFusedN  = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufFused64 = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
         if (!bufA || !bufW || !bufW2 || !bufC1 || !bufC_8x32 || !bufC_8sg64 || !bufCN ||
             !bufPart1 || !bufPartN || !bufSk1 || !bufSkN ||
-            !bufGemv1 || !bufGemvN || !bufRefUp || !bufFused8 || !bufFusedN) return 0;
+            !bufGemv1 || !bufGemvN || !bufRefUp || !bufFused8 || !bufFusedN || !bufFused64) return 0;
 
         float *a = (float *)bufA.contents;
         uint8_t *wraw = (uint8_t *)bufW.contents;
@@ -464,6 +472,12 @@ int32_t kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
         [enc dispatchThreadgroups:MTLSizeMake((dim + 63u) / 64u, (batch_size + 31u) / 32u, 1)
             threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 
+        [enc setComputePipelineState:rt->pso_gate_up_swiglu_q4_64x64];
+        [enc setBuffer:bufFused64 offset:0 atIndex:3];
+        [enc setBytes:&pN length:sizeof(pN) atIndex:4];
+        [enc dispatchThreadgroups:MTLSizeMake((dim + 63u) / 64u, (batch_size + 63u) / 64u, 1)
+            threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+
         /* Unfused reference: bufC1 holds W*A[0]; compute bufRefUp = W2*A[0], then SwiGLU in-place on bufC1. */
         [enc setComputePipelineState:rt->pso_gemm_q4_8x32];
         [enc setBuffer:bufA     offset:0 atIndex:0];
@@ -488,7 +502,8 @@ int32_t kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
                 memcmp(bufSk1.contents, bufSkN.contents, row_bytes) == 0 &&
                 memcmp(bufGemv1.contents, bufGemvN.contents, row_bytes) == 0 &&
                 memcmp(bufC1.contents, bufFused8.contents, row_bytes) == 0 &&
-                memcmp(bufC1.contents, bufFusedN.contents, row_bytes) == 0) ? 1 : 0;
+                memcmp(bufC1.contents, bufFusedN.contents, row_bytes) == 0 &&
+                memcmp(bufC1.contents, bufFused64.contents, row_bytes) == 0) ? 1 : 0;
     }
 }
 
@@ -523,9 +538,15 @@ int32_t kont_metal_verify_0ulp_flash_gqa_s32(uint32_t n_heads, uint32_t batch_si
         id<MTLBuffer> bufPos     = [rt->device newBufferWithLength:pos_bytes      options:MTLResourceStorageModeShared];
         id<MTLBuffer> bufSplitO  = [rt->device newBufferWithLength:split_o_bytes  options:MTLResourceStorageModeShared];
         id<MTLBuffer> bufSplitMS = [rt->device newBufferWithLength:split_ms_bytes options:MTLResourceStorageModeShared];
-        id<MTLBuffer> bufOut1    = [rt->device newBufferWithLength:row_bytes      options:MTLResourceStorageModeShared];
-        id<MTLBuffer> bufOutN    = [rt->device newBufferWithLength:q_bytes        options:MTLResourceStorageModeShared];
-        if (!bufQ || !bufSlab || !bufPT || !bufPos || !bufSplitO || !bufSplitMS || !bufOut1 || !bufOutN) return 0;
+        id<MTLBuffer> bufOut1      = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufOutN      = [rt->device newBufferWithLength:q_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufH16_1     = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufH16_Cow8  = [rt->device newBufferWithLength:q_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufPTUni     = [rt->device newBufferWithLength:pt_bytes  options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufPosUni    = [rt->device newBufferWithLength:pos_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufH16_2Slab = [rt->device newBufferWithLength:q_bytes   options:MTLResourceStorageModeShared];
+        if (!bufQ || !bufSlab || !bufPT || !bufPos || !bufSplitO || !bufSplitMS ||
+            !bufOut1 || !bufOutN || !bufH16_1 || !bufH16_Cow8 || !bufPTUni || !bufPosUni || !bufH16_2Slab) return 0;
 
         float *q = (float *)bufQ.contents;
         for (size_t i = 0; i < (size_t)batch_size * H; ++i) {
@@ -537,12 +558,17 @@ int32_t kont_metal_verify_0ulp_flash_gqa_s32(uint32_t n_heads, uint32_t batch_si
         }
         int32_t *pt = (int32_t *)bufPT.contents;
         uint32_t *pos = (uint32_t *)bufPos.contents;
+        int32_t *pt_uni = (int32_t *)bufPTUni.contents;
+        uint32_t *pos_uni = (uint32_t *)bufPosUni.contents;
         for (uint32_t b = 0; b < batch_size; ++b) {
             for (uint32_t k = 0; k < shared_blocks; ++k) {
                 pt[(size_t)b * max_blocks_per_seq + k] = (int32_t)k;
+                pt_uni[(size_t)b * max_blocks_per_seq + k] = (int32_t)k;
             }
             pt[(size_t)b * max_blocks_per_seq + shared_blocks] = (int32_t)(shared_blocks + b);
+            pt_uni[(size_t)b * max_blocks_per_seq + shared_blocks] = (int32_t)shared_blocks;
             pos[b] = shared_blocks * tpb + (b % tpb);
+            pos_uni[b] = shared_blocks * tpb + ((b < tpb) ? b : (tpb - 1u));
         }
 
         host_rope_params_t rp1 = {
@@ -555,7 +581,7 @@ int32_t kont_metal_verify_0ulp_flash_gqa_s32(uint32_t n_heads, uint32_t batch_si
         id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
         id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
 
-        /* 1. Single-row Split-32 FlashGQA (B=1) */
+        /* 1. FP32-MMA Split-32 FlashGQA: B=1 1row vs B=batch_size COW cow8 */
         [enc setComputePipelineState:rt->pso_flash_gqa_f16_s32_1row_d64];
         [enc setBuffer:bufQ       offset:0 atIndex:0];
         [enc setBuffer:bufSlab    offset:0 atIndex:1];
@@ -574,7 +600,6 @@ int32_t kont_metal_verify_0ulp_flash_gqa_s32(uint32_t n_heads, uint32_t batch_si
         [enc dispatchThreadgroups:MTLSizeMake(n_heads, 1, 1)
             threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
 
-        /* 2. Batched COW-coalesced Split-32 FlashGQA (B=batch_size, cow8 kernel) */
         [enc setComputePipelineState:rt->pso_flash_gqa_f16_s32_d64];
         [enc setBuffer:bufQ       offset:0 atIndex:0];
         [enc setBuffer:bufSlab    offset:0 atIndex:1];
@@ -593,10 +618,67 @@ int32_t kont_metal_verify_0ulp_flash_gqa_s32(uint32_t n_heads, uint32_t batch_si
         [enc dispatchThreadgroups:MTLSizeMake(n_heads, batch_size, 1)
             threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
 
+        /* 2. Phase 5 FP16-MMA Split-32 FlashGQA: B=1 1row == B=batch_size cow8 == B=batch_size uniform-PT 2slab */
+        [enc setComputePipelineState:rt->pso_flash_gqa_h16_s32_1row_d64];
+        [enc setBuffer:bufQ       offset:0 atIndex:0];
+        [enc setBuffer:bufSlab    offset:0 atIndex:1];
+        [enc setBuffer:bufPT      offset:0 atIndex:2];
+        [enc setBuffer:bufPos     offset:0 atIndex:3];
+        [enc setBuffer:bufSplitO  offset:0 atIndex:4];
+        [enc setBuffer:bufSplitMS offset:0 atIndex:5];
+        [enc setBytes:&rp1 length:sizeof(rp1) atIndex:6];
+        [enc dispatchThreadgroups:MTLSizeMake(n_kv_heads, 1, splits)
+            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        [enc setComputePipelineState:rt->pso_flash_gqa_h16_s32_merge_d64];
+        [enc setBuffer:bufSplitO  offset:0 atIndex:0];
+        [enc setBuffer:bufSplitMS offset:0 atIndex:1];
+        [enc setBuffer:bufH16_1   offset:0 atIndex:2];
+        [enc setBytes:&rp1 length:sizeof(rp1) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((n_heads + 1u) / 2u, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+
+        [enc setComputePipelineState:rt->pso_flash_gqa_h16_s32_cow8_d64];
+        [enc setBuffer:bufQ       offset:0 atIndex:0];
+        [enc setBuffer:bufSlab    offset:0 atIndex:1];
+        [enc setBuffer:bufPT      offset:0 atIndex:2];
+        [enc setBuffer:bufPos     offset:0 atIndex:3];
+        [enc setBuffer:bufSplitO  offset:0 atIndex:4];
+        [enc setBuffer:bufSplitMS offset:0 atIndex:5];
+        [enc setBytes:&rpN length:sizeof(rpN) atIndex:6];
+        [enc dispatchThreadgroups:MTLSizeMake(n_kv_heads, (batch_size + 7u) / 8u, splits)
+            threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        [enc setComputePipelineState:rt->pso_flash_gqa_h16_s32_merge_d64];
+        [enc setBuffer:bufSplitO   offset:0 atIndex:0];
+        [enc setBuffer:bufSplitMS  offset:0 atIndex:1];
+        [enc setBuffer:bufH16_Cow8 offset:0 atIndex:2];
+        [enc setBytes:&rpN length:sizeof(rpN) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((n_heads + 1u) / 2u, batch_size, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+
+        [enc setComputePipelineState:rt->pso_flash_gqa_h16_s32_2slab_d64];
+        [enc setBuffer:bufQ       offset:0 atIndex:0];
+        [enc setBuffer:bufSlab    offset:0 atIndex:1];
+        [enc setBuffer:bufPTUni   offset:0 atIndex:2];
+        [enc setBuffer:bufPosUni  offset:0 atIndex:3];
+        [enc setBuffer:bufSplitO  offset:0 atIndex:4];
+        [enc setBuffer:bufSplitMS offset:0 atIndex:5];
+        [enc setBytes:&rpN length:sizeof(rpN) atIndex:6];
+        [enc dispatchThreadgroups:MTLSizeMake(n_kv_heads, (batch_size + 7u) / 8u, splits)
+            threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        [enc setComputePipelineState:rt->pso_flash_gqa_h16_s32_merge_d64];
+        [enc setBuffer:bufSplitO    offset:0 atIndex:0];
+        [enc setBuffer:bufSplitMS   offset:0 atIndex:1];
+        [enc setBuffer:bufH16_2Slab offset:0 atIndex:2];
+        [enc setBytes:&rpN length:sizeof(rpN) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((n_heads + 1u) / 2u, batch_size, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+
         [enc endEncoding];
         [cb commit];
         [cb waitUntilCompleted];
-        return (memcmp(bufOut1.contents, bufOutN.contents, row_bytes) == 0) ? 1 : 0;
+        return (memcmp(bufOut1.contents, bufOutN.contents, row_bytes) == 0 &&
+                memcmp(bufH16_1.contents, bufH16_Cow8.contents, row_bytes) == 0 &&
+                memcmp(bufH16_1.contents, bufH16_2Slab.contents, row_bytes) == 0) ? 1 : 0;
     }
 }
 

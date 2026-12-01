@@ -47,6 +47,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_gemm_q4_8sg_8x64;
     id<MTLComputePipelineState> pso_gate_up_swiglu_q4_8x64;
     id<MTLComputePipelineState> pso_gate_up_swiglu_q4_32x64;
+    id<MTLComputePipelineState> pso_gate_up_swiglu_q4_64x64;
     id<MTLComputePipelineState> pso_gemm_q4_8x32;
     id<MTLComputePipelineState> pso_gemm_q4_8x64;
     id<MTLComputePipelineState> pso_gemm_q4_16x64;
@@ -66,6 +67,10 @@ typedef struct {
     id<MTLComputePipelineState> pso_flash_gqa_f16_s32_1row_d128;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s32_1row_d64;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s32_merge;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_1row_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_cow8_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_2slab_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_merge_d64;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
     id<MTLComputePipelineState> pso_bitset_argmax;

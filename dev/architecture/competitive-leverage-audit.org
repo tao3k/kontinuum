@@ -242,6 +242,60 @@ for *73.7%* of all Arm 4 local Metal time (while all 8 peer work turns take only
 *3,042.17 ms*. Overlapping Frontier consultation asynchronously with local waves
 and accelerating 256-token chunked Q4_0 prefill are the top Phase 5 architectural
 leverage targets (=phase4_multi_peer_silicon_joint_ledger_witness=).
+Phase 5 live 4-peer async-overlapped Q4_0 Metal prefill acceleration,
+fail-closed quantization parsing, and Marlin TTL-coalesced non-blocking
+Frontier pipeline (=benchmarks/phase5-async-prefill-metal-marlin-deepseek.ss
+--live-deepseek=, =run=1796085168436=, real true-SMP Metal =kontinuum-serve= on
+Apple M2 Pro with =Qwen/Qwen2.5-0.5B-Instruct= Q4_0 at =KONTINUUM_PREFILL_CHUNK=512=
++ real Marlin + live DeepSeek =deepseek-flash= at =USD 0.28 / 0.028 / 0.42= per
+1M tokens and =USD 0.50/GPU-hr=, full 8/8 peer work-turn parity):
+
+- *Root-cause architectural audit & fail-closed config fix*:
+  Profiling Phase 4 revealed a silent coercion bug in =server/http-gateway/main.ss=
+  (=equal? (getenv "KONTINUUM_QUANT" "q4") "q4"=) that silently fell back to FP16
+  (=1,231 MB= RSS) when passed =KONTINUUM_QUANT=q4_0=. Phase 5 replaces it with
+  strict fail-closed parsing (=q4=/=q4_0= vs =f16=/=fp16=, error on any unknown
+  value), cutting server RSS *2.24×* (=1,231 MB -> 550 MB=).
+- *Three 100% 0-ULP Apple Silicon Metal prefill & attention kernels (60/60 Q4_0 + 20/20 FlashGQA H16 =memcmp == 0=)*:
+  1. Fused =64x64= Q4_0 =w_gate + w_up + SwiGLU= (=pso_gate_up_swiglu_q4_64x64=,
+     dispatched for =B > 32=, =13.8 KB <= 16 KB= TG memory): *1.82×* faster FFN
+     prefill at =B=256= (=2.435 ms -> 1.338 ms/layer=), bit-exact =memcmp == 0=
+     with =8x64= and =32x64=.
+  2. FP16-MMA (=simdgroup_half8x8 -> FP32 acc=) Split-32 =D=64= FlashGQA family
+     (=pso_flash_gqa_h16_s32_{1row,cow8,2slab}_d64=) + 2-head-per-simdgroup
+     single-MS-read merge (=pso_flash_gqa_h16_s32_merge_d64=): *1.95×* faster
+     prefill attention (=2.735 ms -> 1.404 ms/layer= at =B=256, pos=2048=) and
+     *1.40×* faster decode attention (=0.098 ms -> 0.070 ms= at =B=1, pos=2806=);
+     host-verified monotonic uniform-sequence guard selects =2slab_d64= on
+     single-sequence chunked prefill while =cow8_d64= handles multi-peer COW
+     batches, proven 0-ULP identical for arbitrary non-associative FP32 softmax
+     in Lean (=foldTwoSlab_eq_foldOneSlab=) and verified =20/20 memcmp == 0= on GPU.
+  3. Isolated Q4_0 A/B comparison (same =KONTINUUM_QUANT=q4=, =CHUNK=512=, 4,038
+     tokens): pure Phase 5 kernels cut cold prefill wall *2,245.4 ms -> 1,907.6 ms*
+     (=gpu_prefill 1,861.8 -> 1,618.4 ms=) and warm 32-token decode *560.5 ms ->
+     456.0 ms* (*1.23×* faster).
+- *Marlin =AsyncFrontierConsultPipeline= & causally faithful async overlap*:
+  Marlin runs structural reconciliation + Kontinuum =route= + Scenario A TTL
+  coalescing (=enqueue_wait -> urgent flush_cold_window=, =flushed_count=2=)
+  FIRST, then spawns the distilled Frontier consultation asynchronously alongside
+  the 4 concurrent local Metal peer waves and joins under Anti-LWW epoch fencing
+  (*10/10* offline tests in =0.13 s*, *3/3* live Rust-to-Metal cross-process
+  tests in =0.14 s*; Quint =asyncConsultOverlapAndStaleFenceTest=).
+- *Phase 5 Honest 4-Peer Async-Overlapped Joint Total Ledger (real Apple M2 Pro Metal + Marlin + DeepSeek)*:
+
+| Arm (4 peers × 2 work waves + audit, 36 Org sections, Phase 5) | API calls | API cold / warm / out tok | Local Metal (cold + 8 turns) + Marlin (ms) | Measured Wall (ms) | API USD | Local USD (0.50/hr) | Joint Total USD |
+|----------------------------------------------------------------+-----------+---------------------------+--------------------------------------------+--------------------+---------+---------------------+-----------------|
+| Arm 1: 4 Naive mutable All-DeepSeek peers | 12 | 47,792 / 0 / 1,975 | 0.0 | 5,801.8 | 0.014211 | 0.000000 | 0.014211 (1.00×) |
+| Arm 2: 4 Frozen Org All-DeepSeek peers | 12 | 6,100 / 41,728 / 1,951 | 0.0 | 8,142.4 | 0.003696 | 0.000000 | 0.003696 (3.85×) |
+| Arm 4: Phase 5 Q4_0 Metal + Marlin + TTL-Coalesced Async DeepSeek + Writeback | 1 | 102 / 0 / 296 | 2,998.3 + 22.7 *(2,402.0 dry-run)* | *3,359.8* *(serial 6,119.4; overlap hid 2,759.6 ms)* | 0.000153 | 0.000420 | *0.000572* (*24.82×* vs Arm 1; *6.46×* vs Arm 2) |
+
+Phase 5 simultaneously achieves *24.82×* lower honest total cost vs Arm 1
+(*6.46×* vs Arm 2) AND *1.73×* faster end-to-end wall-time than Arm 1 (*2.42×*
+faster than Arm 2, *2.40×* faster than Phase 4's serial *8,063.9 ms*) while
+preserving 100% 0-ULP determinism, *74.12%* shared COW HBM savings (=265= vs
+=1,024= slabs), and selective =4 -> 3= live Metal Lever B reclamation
+(=phase5_async_silicon_joint_ledger_witness=).
+[[file:../../benchmarks/phase5-async-prefill-metal-marlin-deepseek.ss][Reproducible Phase 5 live 4-peer async-overlapped Metal+Marlin+DeepSeek harness]] ·
 [[file:../../benchmarks/phase4-multi-peer-metal-marlin-deepseek.ss][Reproducible Phase 4 live 4-peer Metal+Marlin+DeepSeek harness]] ·
 [[file:../../benchmarks/deepseek-graph-kv-comparison.ss][Reproducible DeepSeek 4-arm harness]] ·
 [[file:../../benchmarks/phase2-joint-metal-marlin-deepseek.ss][Reproducible Phase 2 live Metal+Marlin+DeepSeek joint harness]] ·

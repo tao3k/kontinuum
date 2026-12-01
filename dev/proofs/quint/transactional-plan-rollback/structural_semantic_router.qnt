@@ -330,4 +330,51 @@ module structural_semantic_router {
       n4.warmHits == 0
     })
   }
+
+  // Phase 5: Async non-blocking Frontier consultation overlapped with concurrent
+  // local Metal waves + TTL coalescing + mid-flight epoch rollover Anti-LWW fencing.
+  run asyncConsultOverlapAndStaleFenceTest = {
+    val s0 = onLocalDistill(initSharedContext, 102);
+    val t0 = initTtlCoalescer;
+    // 1. First non-urgent escalation waits in TTL window; second urgent escalation
+    //    flushes BOTH as 1 shared cold burst and spawns async Frontier at consultEpoch = s0.epoch.
+    val t1 = onEscalationArrive(t0, 21, 100, false);
+    val t2 = onEscalationArrive(t1, 22, 120, true);
+    val consultEp = s0.epoch;
+
+    // Path A: Local 4 peers finish concurrent waves with NO epoch rollover;
+    // async Frontier reply settles as M2 advisory and is inherited by all 4 peers.
+    val sSettled = onFrontierConsultAndWriteback(s0, consultEp, 301, false, false);
+    val sInherited = onLocalPeerInheritFeedback(
+      onLocalPeerInheritFeedback(
+        onLocalPeerInheritFeedback(
+          onLocalPeerInheritFeedback(sSettled, 301), 301), 301), 301);
+
+    // Path B: Mid-flight AST drift advances epoch while async Frontier call is in flight;
+    // safe Anti-LWW rejects stale reply (tier 0) with zero pollution of epoch + 1!
+    val sRolled = onEpochAdvance(s0);
+    val sStaleSafe = onFrontierConsultAndWriteback(sRolled, consultEp, 302, false, true);
+
+    // Negative Mutant: dropping epoch fence lets stale async reply pollute epoch + 1!
+    val sStaleMutant = onUnsafeMutantWriteback(sRolled, consultEp, 302, false, true);
+
+    init.expect(and {
+      t1.pendingIds.size() == 1,
+      t2.pendingIds.size() == 0,
+      t2.coldWrites == 1,
+      t2.warmHits == 1,
+      sSettled.advisoryFindings.contains(301),
+      not(sSettled.m1Facts.contains(301)),
+      sInherited.peerInheritedOps == 4,
+      sInherited.frontierCalls == 1,
+      invProtocolSafe(sInherited),
+      // Mid-flight epoch rollover fencing:
+      not(sStaleSafe.m1Facts.contains(302)),
+      not(sStaleSafe.advisoryFindings.contains(302)),
+      invProtocolSafe(sStaleSafe),
+      // Negative mutant caught:
+      not(invProtocolSafe(sStaleMutant)),
+      sStaleMutant.staleWritebacksApplied == 1
+    })
+  }
 }

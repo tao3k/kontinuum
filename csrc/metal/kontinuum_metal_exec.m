@@ -620,6 +620,12 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
             (uint32_t)(use_f16_kv ? sizeof(uint16_t) : sizeof(float));
         const uint32_t bh_len = B * H;
         const uint32_t bf_len = B * F;
+        bool uniform_pt = (B >= 3u);
+        for (uint32_t b = 1u; uniform_pt && b < B; ++b) {
+            if (bc->seqs[b] != bc->seqs[0] || bc->positions[b] < bc->positions[b - 1u]) {
+                uniform_pt = false;
+            }
+        }
 
         for (uint32_t l = 0; l < m->n_layers; ++l) {
             kont_metal_layer_t *ml = &mc->layers[l];
@@ -661,10 +667,13 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                 const uint32_t flash_splits = mc->strict_qwen_f16 ? KONT_FLASH_STRICT_SPLITS : KONT_FLASH_FAST_SPLITS;
                 if (use_f16_kv && m->tokens_per_block == 16u && kv_mul <= 8u &&
                     (m->head_dim == 128u || m->head_dim == 64u)) {
+                    const bool use_h16_fast_d64 = (!mc->strict_qwen_f16 && m->head_dim == 64u);
                     if (B <= 2u) {
                         [enc setComputePipelineState:(m->head_dim == 128u
                                                       ? rt->pso_flash_gqa_f16_s32_1row_d128
-                                                      : (mc->strict_qwen_f16 ? rt->pso_flash_strict_1row_d64 : rt->pso_flash_gqa_f16_s32_1row_d64))];
+                                                      : (mc->strict_qwen_f16
+                                                         ? rt->pso_flash_strict_1row_d64
+                                                         : rt->pso_flash_gqa_h16_s32_1row_d64))];
                         [enc setBuffer:mc->buf_Q             offset:0 atIndex:0];
                         [enc setBuffer:mc->slab_buf          offset:0 atIndex:1];
                         [enc setBuffer:slot->buf_page_table  offset:0 atIndex:2];
@@ -677,7 +686,11 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                     } else {
                         [enc setComputePipelineState:(m->head_dim == 128u
                                                       ? rt->pso_flash_gqa_f16_s32_d128
-                                                      : (mc->strict_qwen_f16 ? rt->pso_flash_strict_d64 : rt->pso_flash_gqa_f16_s32_d64))];
+                                                      : (mc->strict_qwen_f16
+                                                         ? rt->pso_flash_strict_d64
+                                                         : (uniform_pt
+                                                            ? rt->pso_flash_gqa_h16_s32_2slab_d64
+                                                            : rt->pso_flash_gqa_h16_s32_cow8_d64)))];
                         [enc setBuffer:mc->buf_Q             offset:0 atIndex:0];
                         [enc setBuffer:mc->slab_buf          offset:0 atIndex:1];
                         [enc setBuffer:slot->buf_page_table  offset:0 atIndex:2];
@@ -689,12 +702,16 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                             threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                     }
 
-                    [enc setComputePipelineState:(mc->strict_qwen_f16 ? rt->pso_flash_strict_merge : rt->pso_flash_gqa_f16_s32_merge)];
+                    [enc setComputePipelineState:(mc->strict_qwen_f16
+                                                  ? rt->pso_flash_strict_merge
+                                                  : (use_h16_fast_d64
+                                                     ? rt->pso_flash_gqa_h16_s32_merge_d64
+                                                     : rt->pso_flash_gqa_f16_s32_merge))];
                     [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
                     [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
                     [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
                     [enc setBytes:&rp length:sizeof(rp) atIndex:3];
-                    [enc dispatchThreadgroups:MTLSizeMake(m->n_heads, B, 1)
+                    [enc dispatchThreadgroups:MTLSizeMake(use_h16_fast_d64 ? ((m->n_heads + 1u) / 2u) : m->n_heads, B, 1)
                         threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
                 } else {
                     [enc setComputePipelineState:(use_f16_kv ? rt->pso_paged_gqa_f16 : rt->pso_paged_gqa)];
@@ -756,9 +773,13 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                     [enc setComputePipelineState:rt->pso_gate_up_swiglu_q4_8x64];
                     [enc dispatchThreadgroups:MTLSizeMake((F + 63u) / 64u, (B + 7u) / 8u, 1)
                         threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-                } else {
+                } else if (B <= 32u) {
                     [enc setComputePipelineState:rt->pso_gate_up_swiglu_q4_32x64];
                     [enc dispatchThreadgroups:MTLSizeMake((F + 63u) / 64u, (B + 31u) / 32u, 1)
+                        threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                } else {
+                    [enc setComputePipelineState:rt->pso_gate_up_swiglu_q4_64x64];
+                    [enc dispatchThreadgroups:MTLSizeMake((F + 63u) / 64u, (B + 63u) / 64u, 1)
                         threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                 }
             } else {

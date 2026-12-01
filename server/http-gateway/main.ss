@@ -22,7 +22,11 @@
 (def (main . _args)
   (let* ((port-num (env-int "KONTINUUM_PORT" 8080))
          (model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
-         (use-q4? (equal? (getenv "KONTINUUM_QUANT" "q4") "q4"))
+         (quant-env (getenv "KONTINUUM_QUANT" "q4"))
+         (use-q4? (cond
+                    ((or (equal? quant-env "q4") (equal? quant-env "q4_0")) #t)
+                    ((or (equal? quant-env "f16") (equal? quant-env "fp16")) #f)
+                    (else (error "Unsupported KONTINUUM_QUANT (expected q4, q4_0, f16, or fp16)" quant-env))))
          (max-seq-len (env-int "KONTINUUM_MAX_SEQ_LEN" 4096))
          (max-batch (env-int "KONTINUUM_MAX_BATCH" 16))
          (max-queue (env-int "KONTINUUM_MAX_QUEUE" 256))
