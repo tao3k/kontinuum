@@ -18,14 +18,10 @@
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/control-envelope
+        :tao3k/kontinuum/server/control-pipeline
         :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/marlin-dispatch
         :tao3k/kontinuum/server/evolution-dispatch
-        :tao3k/kontinuum/server/graph-frontier
-        :tao3k/kontinuum/server/convergent-trunk
-        :tao3k/kontinuum/server/fleet-orchestrator
-        :tao3k/kontinuum/server/security-gates
-        :tao3k/kontinuum/server/context-assembly
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -196,11 +192,7 @@
                 `(("epoch_id" . ,(json-get ep0 "epoch_id"))))
               (let ((contract-err (or (validate-canonical-generate-request obj)
                                       (validate-sampling-request obj)
-                                      (validate-graph-frontier-request obj)
-                                      (validate-convergent-trunk-request obj)
-                                      (validate-fleet-orchestrator-request obj)
-                                      (validate-security-gates-request obj)
-                                      (validate-governed-context-request obj))))
+                                      (validate-control-pipeline-request obj))))
                 (if contract-err
                   (write-openai-error! resp Bad-Request
                     contract-err
@@ -247,22 +239,9 @@
                                      (fact-updates-raw (json-get obj "fact_updates"))
                                      (applied-facts (if (list? fact-updates-raw) (apply-fact-updates! fact-updates-raw) '()))
                                      (live-evo-epoch (let ((v (json-get ep "epoch_id"))) (if (fixnum? v) v 1)))
-                                     (gf-res (evaluate-graph-frontier! obj s.facts live-evo-epoch))
-                                     (gf-receipt (and gf-res (graph-frontier-res-receipt gf-res)))
-                                     (ct-res (evaluate-convergent-trunk! obj s.facts live-evo-epoch live-prod-key))
-                                     (ct-receipt (and ct-res (convergent-trunk-res-receipt ct-res)))
-                                     (fl-res (evaluate-fleet-orchestrator! obj s.facts live-evo-epoch live-prod-key))
-                                     (fl-receipt (and fl-res (fleet-orch-res-receipt fl-res)))
-                                     (sg-res (evaluate-security-gates! obj live-evo-epoch))
-                                     (sg-receipt (and sg-res (security-gates-res-receipt sg-res)))
-                                     (ca-res (evaluate-governed-context! obj s.facts live-evo-epoch))
-                                     (ca-receipt (and ca-res (context-assembly-res-receipt ca-res)))
-                                     (ctrl-env (make-control-plane-envelope
-                                                 evo-receipt gf-receipt ct-receipt
-                                                 fl-receipt ca-receipt sg-receipt))
-                                     (ca-prefix (if (and ca-res (context-assembly-res-admitted? ca-res))
-                                                  (context-assembly-res-assembled-prompt ca-res)
-                                                  ""))
+                                     (pipe (evaluate-control-pipeline! obj s.facts live-evo-epoch live-prod-key evo-receipt))
+                                     (ctrl-env (control-pipeline-outcome-envelope pipe))
+                                     (ca-prefix (control-pipeline-outcome-context-prefix pipe))
                                      (ctx-graph (json-get obj "context_graph"))
                                      (msgs (json-get obj "messages"))
                                      (raw-prompt (json-get obj "prompt"))
@@ -286,71 +265,21 @@
                                      (contract (parse-plan-contract (json-get obj "plan_contract")))
                                      (causal-ctx (json-get obj "causal_context")))
                                 (cond
-                                 ((and gf-res (not (graph-frontier-res-admitted? gf-res)))
-                                  (write-openai-error! resp
-                                    (if (fx= (graph-frontier-res-http-status gf-res) 409) Conflict Forbidden)
-                                    (graph-frontier-res-error-message gf-res)
-                                    (if (fx= (graph-frontier-res-http-status gf-res) 409) "conflict_error" "permission_error")
-                                    (graph-frontier-res-error-code gf-res)
-                                    #f
-                                    `(("graph_frontier" . ,gf-receipt))))
-                                 ((and ct-res (not (convergent-trunk-res-admitted? ct-res)))
-                                  (write-openai-error! resp
-                                    (if (fx= (convergent-trunk-res-http-status ct-res) 409) Conflict Forbidden)
-                                    (convergent-trunk-res-error-message ct-res)
-                                    (if (fx= (convergent-trunk-res-http-status ct-res) 409) "conflict_error" "permission_error")
-                                    (convergent-trunk-res-error-code ct-res)
-                                    #f
-                                    `(("convergent_trunk" . ,ct-receipt))))
-                                 ((and fl-res (not (fleet-orch-res-admitted? fl-res)))
-                                  (write-openai-error! resp
-                                    (if (fx= (fleet-orch-res-http-status fl-res) 409) Conflict Forbidden)
-                                    (fleet-orch-res-error-message fl-res)
-                                    (if (fx= (fleet-orch-res-http-status fl-res) 409) "conflict_error" "permission_error")
-                                    (fleet-orch-res-error-code fl-res)
-                                    #f
-                                    `(("fleet_orchestrator" . ,fl-receipt))))
-                                 ((and sg-res (not (security-gates-res-admitted? sg-res)))
-                                  (write-openai-error! resp
-                                    (if (fx= (security-gates-res-http-status sg-res) 409) Conflict Forbidden)
-                                    (security-gates-res-error-message sg-res)
-                                    (if (fx= (security-gates-res-http-status sg-res) 409) "conflict_error" "permission_error")
-                                    (security-gates-res-error-code sg-res)
-                                    #f
-                                    `(("security_gates" . ,sg-receipt))))
-                                 ((and ca-res (not (context-assembly-res-admitted? ca-res)))
-                                  (write-openai-error! resp
-                                    (if (fx= (context-assembly-res-http-status ca-res) 409) Conflict Forbidden)
-                                    (context-assembly-res-error-message ca-res)
-                                    (if (fx= (context-assembly-res-http-status ca-res) 409) "conflict_error" "permission_error")
-                                    (context-assembly-res-error-code ca-res)
-                                    #f
-                                    `(("governed_context" . ,ca-receipt))))
-                                 ((and gf-res (graph-frontier-res-short-circuit? gf-res))
+                                 ((not (control-pipeline-outcome-admitted? pipe))
+                                  (let ((st-code (control-pipeline-outcome-http-status pipe)))
+                                    (write-openai-error! resp
+                                      (if (fx= st-code 409) Conflict Forbidden)
+                                      (control-pipeline-outcome-error-message pipe)
+                                      (if (fx= st-code 409) "conflict_error" "permission_error")
+                                      (control-pipeline-outcome-error-code pipe)
+                                      #f
+                                      (list (cons (control-pipeline-outcome-error-plane-key pipe)
+                                                  (control-pipeline-outcome-error-receipt pipe))))))
+                                 ((control-pipeline-outcome-short-circuit? pipe)
                                   (serve-control-short-circuit!
                                     resp is-chat? stream? include-usage? req-id
                                     ep live-prod-key gov marlin-ctx applied-facts
-                                    (graph-frontier-res-finish-reason gf-res) ctrl-env))
-                                 ((and ct-res (convergent-trunk-res-short-circuit? ct-res))
-                                  (serve-control-short-circuit!
-                                    resp is-chat? stream? include-usage? req-id
-                                    ep live-prod-key gov marlin-ctx applied-facts
-                                    (convergent-trunk-res-finish-reason ct-res) ctrl-env))
-                                 ((and fl-res (fleet-orch-res-short-circuit? fl-res))
-                                  (serve-control-short-circuit!
-                                    resp is-chat? stream? include-usage? req-id
-                                    ep live-prod-key gov marlin-ctx applied-facts
-                                    (fleet-orch-res-finish-reason fl-res) ctrl-env))
-                                 ((and sg-res (security-gates-res-short-circuit? sg-res))
-                                  (serve-control-short-circuit!
-                                    resp is-chat? stream? include-usage? req-id
-                                    ep live-prod-key gov marlin-ctx applied-facts
-                                    (security-gates-res-finish-reason sg-res) ctrl-env))
-                                 ((and ca-res (context-assembly-res-short-circuit? ca-res))
-                                  (serve-control-short-circuit!
-                                    resp is-chat? stream? include-usage? req-id
-                                    ep live-prod-key gov marlin-ctx applied-facts
-                                    (context-assembly-res-finish-reason ca-res) ctrl-env))
+                                    (control-pipeline-outcome-finish-reason pipe) ctrl-env))
                                  (else
                                   (let-values (((dfa-err-tag dfa-err-msg tool-spec rf-spec cdfa dfa-owned?)
                                                 (parse-dfa-and-tools-for-request obj is-chat? contract)))

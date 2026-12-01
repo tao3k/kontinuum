@@ -50,7 +50,8 @@
               (check (%hget h "convergent_context_trunk") => #t)
               (check (%hget h "multi_actor_fleet_orchestrator") => #t)
               (check (%hget h "governed_context_assembly") => #t)
-              (check (%hget h "security_gates_memory_bank") => #t))
+              (check (%hget h "security_gates_memory_bank") => #t)
+              (check (%hget h "epistemic_consolidation_replay") => #t))
 
             ;; 2. Trust Lattice escalation denied (HTTP 403) + Marlin Lethal-Trifecta denied (HTTP 403)
             (let-values (((st-t r-t)
@@ -353,9 +354,114 @@
               (check st-cam => 403)
               (check (%hpath r-cam "error" "code") => "camel_untrusted_origin_blocked_at_sensitive_sink")
               (check st-nt => 403)
-              (check (%hpath r-nt "error" "code") => "uncertified_secret_flipped_decision"))
+              (check (%hpath r-nt "error" "code") => "uncertified_secret_flipped_decision")
 
-            ;; 8. Metrics reflect all planes cleanly with zero live slabs leaked
+              ;; 8. Sequential Fail-Closed Pipeline & Epistemic Consolidation / AuditCapsule Cold+Hot Replay
+              (let* ((cap-comm (%hpath r-gc-bank "kontinuum" "governed_context" "audit_capsule_commitment"))
+                     (cap-org  (%hpath r-gc-bank "kontinuum" "governed_context" "audit_capsule_repaired_bytes"))
+                     (cap-jrn  (%hpath r-gc-bank "kontinuum" "governed_context" "audit_capsule_journal_entries")))
+                (let-values (((st-cmp r-cmp)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" (list (hash ("role" "user") ("content" "cmp"))))
+                                      ("security_gates"
+                                       (hash ("action" "check_camel_sink")
+                                             ("sink_kind" "sensitive")
+                                             ("arg_origin" "untrusted-data")))
+                                      ("epistemic_consolidation"
+                                       (hash ("action" "project_epistemic")
+                                             ("inquiry_id" "inq-never")
+                                             ("budget" 10)
+                                             ("live_hypotheses"
+                                              (list (hash ("id" "h1") ("cost" 1) ("defeaters" (list "d1")))))
+                                             ("selected_ids" (list "h1")))))))
+                             ((st-nm r-nm)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" (list (hash ("role" "user") ("content" "chk"))))
+                                      ("epistemic_consolidation"
+                                       (hash ("action" "admit_security_branch")
+                                             ("inquiry_id" "inq-never")
+                                             ("branch_id" "b0")
+                                             ("branch_kind" "read-discriminator")
+                                             ("evaluated_hypotheses" (list "h1")))))))
+                             ((st-ep r-ep)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" (list (hash ("role" "user") ("content" "proj"))))
+                                      ("epistemic_consolidation"
+                                       (hash ("action" "project_epistemic")
+                                             ("inquiry_id" "inq-e2e")
+                                             ("budget" 10)
+                                             ("live_hypotheses"
+                                              (list (hash ("id" "h1") ("cost" 2) ("defeaters" (list "d1")))
+                                                    (hash ("id" "h2") ("cost" 3) ("defeaters" (list "d2")))))
+                                             ("selected_ids" (list "h1")))))))
+                             ((st-bd r-bd)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" (list (hash ("role" "user") ("content" "bd"))))
+                                      ("epistemic_consolidation"
+                                       (hash ("action" "admit_security_branch")
+                                             ("inquiry_id" "inq-e2e")
+                                             ("branch_id" "b-destr")
+                                             ("branch_kind" "destructive-remediation")
+                                             ("evaluated_hypotheses" (list "h1"))
+                                             ("scope_grant_active" #t))))))
+                             ((st-c-ok r-c-ok)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" (list (hash ("role" "user") ("content" "cons"))))
+                                      ("epistemic_consolidation"
+                                       (hash ("action" "admit_consolidation")
+                                             ("insight_id" "ins-e2e")
+                                             ("proposer" "p1")
+                                             ("evidence_owner" "e1")
+                                             ("approver" "a1")
+                                             ("cited_premises" (list "prem-e2e"))
+                                             ("defeat_conditions" (list "retract-prem-e2e"))
+                                             ("raw_cost" 10)
+                                             ("quotient_cost" 3))))))
+                             ((st-c-ret r-c-ret)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" (list (hash ("role" "user") ("content" "ret"))))
+                                      ("fact_updates"
+                                       (list (hash ("id" "prem-e2e") ("valid" #f) ("label" "retracted"))))
+                                      ("epistemic_consolidation"
+                                       (hash ("action" "check_quotient_survival")
+                                             ("insight_id" "ins-e2e"))))))
+                             ((st-cap-ok r-cap-ok)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" (list (hash ("role" "user") ("content" "cap"))))
+                                      ("epistemic_consolidation"
+                                       (hash ("action" "replay_audit_capsule")
+                                             ("org_bytes" cap-org)
+                                             ("journal_entries" cap-jrn)
+                                             ("bound_cut" "cut:epoch-2")
+                                             ("expected_commitment" cap-comm)
+                                             ("require_hot_applicable" #t))))))
+                             ((st-cap-bad r-cap-bad)
+                              (%http-json port "POST" "/v1/chat/completions"
+                                (hash ("messages" (list (hash ("role" "user") ("content" "capbad"))))
+                                      ("epistemic_consolidation"
+                                       (hash ("action" "replay_audit_capsule")
+                                             ("org_bytes" (string-append cap-org " tampered"))
+                                             ("journal_entries" cap-jrn)
+                                             ("bound_cut" "cut:epoch-2")
+                                             ("expected_commitment" cap-comm)))))))
+                  (check st-cmp => 403)
+                  (check (%hpath r-cmp "error" "code") => "camel_untrusted_origin_blocked_at_sensitive_sink")
+                  (check st-nm => 409)
+                  (check (%hpath r-nm "error" "code") => "unknown_epistemic_projection")
+                  (check st-ep => 200)
+                  (check (%hpath r-ep "kontinuum" "epistemic_consolidation" "claims_exhaustive") => #f)
+                  (check st-bd => 403)
+                  (check (%hpath r-bd "error" "code") => "destructive_branch_blocked_by_omitted_alternatives")
+                  (check st-c-ok => 200)
+                  (check st-c-ret => 409)
+                  (check (%hpath r-c-ret "error" "code") => "cited_premise_retracted_or_uncertain")
+                  (check st-cap-ok => 200)
+                  (check (%hpath r-cap-ok "kontinuum" "epistemic_consolidation" "hot_applicable") => #t)
+                  (check (%hpath r-cap-ok "kontinuum" "epistemic_consolidation" "llm_calls_used") => 0)
+                  (check st-cap-bad => 403)
+                  (check (%hpath r-cap-bad "error" "code") => "audit_capsule_digest_mismatch"))))
+
+            ;; 9. Metrics reflect all planes cleanly with zero live slabs leaked
             (let-values (((st-m m) (%http-json port "GET" "/metrics")))
               (check st-m => 200)
               (check (>= (%hpath m "graph_frontier" "reconciliations") 4) => #t)
@@ -366,8 +472,13 @@
               (check (>= (%hpath m "context_assembly" "tool_schema_drifts_blocked") 1) => #t)
               (check (>= (%hpath m "security_gates" "memories_promoted") 1) => #t)
               (check (>= (%hpath m "security_gates" "mcp_shadowing_blocked") 1) => #t)
-              (check (>= (%hpath m "security_gates" "camel_sinks_blocked") 1) => #t)
+              (check (>= (%hpath m "security_gates" "camel_sinks_blocked") 2) => #t)
               (check (>= (%hpath m "security_gates" "counterfactual_leaks_flagged") 1) => #t)
+              (check (>= (%hpath m "epistemic_consolidation" "projections_admitted") 1) => #t)
+              (check (>= (%hpath m "epistemic_consolidation" "security_branches_blocked") 2) => #t)
+              (check (>= (%hpath m "epistemic_consolidation" "consolidations_admitted") 1) => #t)
+              (check (>= (%hpath m "epistemic_consolidation" "quotients_invalidated") 1) => #t)
+              (check (>= (%hpath m "epistemic_consolidation" "audit_capsules_cold_verified") 1) => #t)
               (check (%hget m "live_cow_slabs") => 0)))
           (finally
             (%kill-pid! (process-pid proc))

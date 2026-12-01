@@ -15,6 +15,7 @@
         control-plane-envelope-fl-receipt
         control-plane-envelope-ca-receipt
         control-plane-envelope-sg-receipt
+        control-plane-envelope-ec-receipt
         control-plane-envelope-receipt-count
         attach-control-plane-envelope!)
 
@@ -24,7 +25,8 @@
    ct-receipt
    fl-receipt
    ca-receipt
-   sg-receipt)
+   sg-receipt
+   ec-receipt)
   final: #t)
 
 (def (control-plane-envelope-receipt-count env)
@@ -37,7 +39,8 @@
            (if (hash-table? e.ct-receipt) 1 0)
            (if (hash-table? e.fl-receipt) 1 0)
            (if (hash-table? e.ca-receipt) 1 0)
-           (if (hash-table? e.sg-receipt) 1 0)))))
+           (if (hash-table? e.sg-receipt) 1 0)
+           (if (hash-table? e.ec-receipt) 1 0)))))
 
 (def (attach-control-plane-envelope! (kont-meta :~ hash-table?) env)
   => :void
@@ -54,5 +57,7 @@
       (when (hash-table? e.ca-receipt)
         (hash-put! kont-meta "governed_context" e.ca-receipt))
       (when (hash-table? e.sg-receipt)
-        (hash-put! kont-meta "security_gates" e.sg-receipt))))
+        (hash-put! kont-meta "security_gates" e.sg-receipt))
+      (when (hash-table? e.ec-receipt)
+        (hash-put! kont-meta "epistemic_consolidation" e.ec-receipt))))
   (void))

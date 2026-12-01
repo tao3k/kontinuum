@@ -270,6 +270,21 @@
       #t)
      (else (lp (cdr ps))))))
 
+(def (%serialize-journal-entries (entries : :list))
+  => :list
+  (let lp ((xs entries :- :list) (acc '() :- :list))
+    => :list
+    (if (null? xs)
+      (reverse acc)
+      (let ((e (car xs)))
+        (lp (cdr xs)
+            (cons (cond
+                   ((and (pair? e) (symbol? (car e)) (pair? (cdr e)))
+                    (list (symbol->string (car e)) (cadr e)))
+                   ((string? e) e)
+                   (else ""))
+                  acc))))))
+
 (def (%merge-memory-candidates (local-mems : :list) (bank-mems : :list))
   => :list
   (if (null? bank-mems)
@@ -360,6 +375,8 @@
                          ("frozen_prefix_count" (.ref tz 'frozen-prefix-count))
                          ("dynamic_suffix_count" (.ref tz 'dynamic-suffix-count))
                          ("audit_capsule_commitment" (.ref cap 'commitment))
+                         ("audit_capsule_repaired_bytes" (.ref cap 'repaired-bytes))
+                         ("audit_capsule_journal_entries" (%serialize-journal-entries (.ref cap 'journal-entries)))
                          ("audit_capsule_hot_applicable" (if (.ref (.ref cap 'replay) 'hot-applicable?) #t #f))
                          ("stall_suggest_park_or_cancel" (if (.ref stall 'suggest-park-or-cancel?) #t #f))
                          ("action_authorized" (if (.ref asm 'action-authorized?) #t #f))

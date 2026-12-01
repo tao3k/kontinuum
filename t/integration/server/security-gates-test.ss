@@ -19,18 +19,19 @@
 
 (def security-gates-test
   (test-suite "Control-Plane Envelope & Slice-51/55 Security Gates"
-    (test-case "Control-plane envelope attaches all six receipts losslessly without key collisions"
+    (test-case "Control-plane envelope attaches all seven receipts losslessly without key collisions"
       (let* ((r-evo (hash ("published_epoch" 2)))
              (r-gf  (hash ("frontier_mode" "deterministic")))
              (r-ct  (hash ("action" "create_trunk")))
              (r-fl  (hash ("action" "step_fleet")))
              (r-ca  (hash ("admitted" #t)))
              (r-sg  (hash ("action" "promote_memory")))
-             (env   (make-control-plane-envelope r-evo r-gf r-ct r-fl r-ca r-sg))
+             (r-ec  (hash ("action" "replay_audit_capsule")))
+             (env   (make-control-plane-envelope r-evo r-gf r-ct r-fl r-ca r-sg r-ec))
              (meta  (hash ("producer_key" "1:0:1:16")))
              (meta0 (hash ("producer_key" "1:0:1:16"))))
         (check (control-plane-envelope-receipt-count #f) => 0)
-        (check (control-plane-envelope-receipt-count env) => 6)
+        (check (control-plane-envelope-receipt-count env) => 7)
         (attach-control-plane-envelope! meta env)
         (attach-control-plane-envelope! meta0 #f)
         (check (hash-get meta "evolution_receipt") => r-evo)
@@ -39,7 +40,8 @@
         (check (hash-get meta "fleet_orchestrator") => r-fl)
         (check (hash-get meta "governed_context") => r-ca)
         (check (hash-get meta "security_gates") => r-sg)
-        (check (hash-length meta) => 7)
+        (check (hash-get meta "epistemic_consolidation") => r-ec)
+        (check (hash-length meta) => 8)
         (check (hash-length meta0) => 1)))
 
     (test-case "Stateful memory bank enforces quarantine, independent endorsement, live cut, and governed context recall"

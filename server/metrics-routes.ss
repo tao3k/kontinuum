@@ -17,6 +17,7 @@
         :tao3k/kontinuum/server/convergent-trunk
         :tao3k/kontinuum/server/fleet-orchestrator
         :tao3k/kontinuum/server/security-gates
+        :tao3k/kontinuum/server/epistemic-consolidation
         :tao3k/kontinuum/server/context-assembly
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
@@ -100,6 +101,7 @@
           ("multi_actor_fleet_orchestrator" #t)
           ("governed_context_assembly" #t)
           ("security_gates_memory_bank" #t)
+          ("epistemic_consolidation_replay" #t)
           ("plan_id" (c-kont-engine-active-plan-id s.engine))
           ("epoch_id" (json-get ep "epoch_id"))
           ("worker_healthy" (json-get ep "worker_healthy"))
@@ -185,6 +187,7 @@
             ("fleet_orchestrator" (fleet-orchestrator-metrics))
             ("context_assembly" (context-assembly-metrics))
             ("security_gates" (security-gates-metrics))
+            ("epistemic_consolidation" (epistemic-consolidation-metrics))
             ("rss_kb" (c-kont-process-rss-kb))
             ("peak_rss_kb" (c-kont-process-peak-rss-kb))))))
 

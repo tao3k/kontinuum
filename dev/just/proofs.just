@@ -132,6 +132,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/security-gates-memory-promotion/security_gates_memory_promotion_adversarial.qnt
     quint test dev/proofs/quint/security-gates-memory-promotion/security_gates_memory_promotion_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/security-gates-memory-promotion/security_gates_memory_promotion.qnt
+    quint typecheck dev/proofs/quint/control-pipeline-epistemic-consolidation/control_pipeline_epistemic_consolidation.qnt
+    quint typecheck dev/proofs/quint/control-pipeline-epistemic-consolidation/control_pipeline_epistemic_consolidation_adversarial.qnt
+    quint test dev/proofs/quint/control-pipeline-epistemic-consolidation/control_pipeline_epistemic_consolidation_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/control-pipeline-epistemic-consolidation/control_pipeline_epistemic_consolidation.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -159,6 +163,7 @@ verify-lean:
     lean dev/proofs/lean/DurableWorkRecoveryBridge.lean
     lean dev/proofs/lean/GovernedContextAssembly.lean
     lean dev/proofs/lean/SecurityGatesAndMemoryPromotion.lean
+    lean dev/proofs/lean/ControlPipelineAndEpistemicConsolidation.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

@@ -1,0 +1,74 @@
+#+TITLE: ADR-0021: Sequential Fail-Closed Control-Plane Pipeline & Epistemic Consolidation / Cold Audit Replay
+#+AUTHOR: tao3k team and Contributors
+#+DATE: 2026-12-01
+#+OPTIONS: toc:nil num:t
+
+* Context & Architectural Audit
+
+Through ADR-0014..0020, Kontinuum's sealed 5-route OpenAI HTTP/SSE surface
+converged six post-evolution control planes inside =bin/kontinuum-serve.ss=:
+=graph_frontier=, =convergent_trunk=, =fleet_orchestrator=, =security_gates=,
+and =governed_context= (with =control-plane-envelope= consolidating receipts).
+
+A root audit of =bin/kontinuum-serve.ss= uncovered two architectural leverage points:
+
+1. *Eager multi-plane evaluation vulnerability*: All five stateful plane
+   evaluators ran eagerly in a single =let*= before checking whether an earlier
+   gate denied the request. A compound payload combining a forbidden
+   =security_gates= request (e.g., tainted CaMeL sink) with a stateful
+   =convergent_trunk= or =fleet_orchestrator= mutation could mutate downstream
+   server state prior to returning HTTP 403. Additionally, HTTP 403/409 denial
+   and zero-LLM short-circuit dispatch boilerplate was duplicated five times.
+2. *Unintegrated upstream epistemic & forensic contracts*: Upstream
+   =tao3k/agentic-ai-lab/modules/ai-agentic-context= already provides four
+   compiled contracts not yet wired into Kontinuum:
+   - =project-epistemic= (bounded inquiry projection with mandatory defeater
+     retention and cryptographic =OmittedAlternativesReceipt=),
+   - =admit-security-branch= (forbidding shortcut authorities and blocking
+     =destructive-remediation= whenever =claims-exhaustive? == #f=),
+   - =admit-consolidation= & =quotient-survives?= (3-way Separation of Duties
+     =proposer != evidence-owner != approver=, strict entropy compression
+     =0 < quotient-cost < raw-cost=, and live retraction survival checks),
+   - =replay-audit-capsule= (zero-LLM cryptographic cold-forensic vs.
+     hot-applicable verification of =DeterministicAuditCapsule= commitments).
+
+* Decision
+
+1. *Sequential Fail-Closed Control-Plane Pipeline (=server/control-pipeline.ss=)*:
+   - Extend =control-plane-envelope= in =server/control-envelope.ss= with
+     =ec-receipt= (=epistemic_consolidation=).
+   - Execute all post-evolution control planes strictly sequentially in
+     fail-closed security order:
+     =security_gates= -> =epistemic_consolidation= -> =graph_frontier= ->
+     =convergent_trunk= -> =fleet_orchestrator= -> =governed_context=.
+   - On the first denial, immediately halt with zero evaluation or state
+     mutation of any subsequent plane, returning a single typed
+     =control-pipeline-outcome= struct consumed by =bin/kontinuum-serve.ss=.
+2. *Epistemic Consolidation & Cold Audit Replay Plane (=server/epistemic-consolidation.ss=)*:
+   - Directly import upstream =funs-epistemic-consolidation= and
+     =funs-trust-lattice= without reimplementation.
+   - Expose optional ="epistemic_consolidation"= actions on canonical OpenAI
+     routes: =project_epistemic=, =admit_security_branch=,
+     =admit_consolidation=, =check_quotient_survival=, and
+     =replay_audit_capsule=.
+   - Bind =check_quotient_survival= directly to Kontinuum's live bi-temporal
+     =fact-store-retracted-ids= (case-normalized via =canon-fact-id=) and bind
+     =replay_audit_capsule= directly to Kontinuum's live evolution cut
+     =cut:epoch-<E>=.
+
+* Formal Verification & Solid Checklist
+
+- Lean 4 Theorems 118–122 (=dev/proofs/lean/ControlPipelineAndEpistemicConsolidation.lean=):
+  fail-closed pipeline non-mutation on denial, omitted-alternatives blocking
+  destructive branches, 3-way SoD + strict compression, live retraction
+  invalidation with retained historical audit, and AuditCapsule hot-cut/digest
+  equivalence.
+- Quint Spec #32 + 5 adversarial mutants
+  (=dev/proofs/quint/control-pipeline-epistemic-consolidation/=).
+- Unit & adversarial suite (=t/integration/server/epistemic-consolidation-test.ss=),
+  including a compound-request regression test proving a denied =security_gates=
+  payload causes zero mutations in =epistemic_consolidation=, =convergent_trunk=,
+  and =fleet_orchestrator=.
+- 9-plane pure-Scheme live Apple Metal E2E
+  (=t/integration/http/sealed-upstream-convergence-e2e-test.ss=) verifying
+  =SHUTDOWN_OK live_cow_slabs=0 dram_live_slabs=0=.
