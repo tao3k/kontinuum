@@ -21,7 +21,11 @@
         (only-in :tao3k/agentic-ai-lab/modules/graph-engine/convergent-tree
                  make-context-trunk)
         (only-in :tao3k/agentic-ai-lab/modules/graph-engine/task-actor
-                 make-task-actor)
+                 make-task-actor
+                 enter-task-actor-detour)
+        (only-in :tao3k/agentic-ai-lab/modules/graph-engine/durable-event-bridge
+                 work-snapshot->obligation-graph
+                 durable-journal-event->obligation-event)
         (only-in :tao3k/agentic-ai-lab/modules/graph-engine/atomic-effect-orchestrator
                  make-cas-hit-receipt
                  make-cas-miss-receipt
@@ -74,6 +78,8 @@
 (def %fl-capsules-exported  (make-atomic-fxbox 0))
 (def %fl-wire-checkpoints   (make-atomic-fxbox 0))
 (def %fl-wire-restores      (make-atomic-fxbox 0))
+(def %fl-snapshots-ingested (make-atomic-fxbox 0))
+(def %fl-durable-events     (make-atomic-fxbox 0))
 
 (def *fl-mu*     (make-mutex 'fleet-orchestrator-registry))
 (def *fl-fleets* (make-hash-table))
@@ -94,6 +100,8 @@
   (atomic-fxbox-set! %fl-capsules-exported 0 (memory-order release))
   (atomic-fxbox-set! %fl-wire-checkpoints 0 (memory-order release))
   (atomic-fxbox-set! %fl-wire-restores 0 (memory-order release))
+  (atomic-fxbox-set! %fl-snapshots-ingested 0 (memory-order release))
+  (atomic-fxbox-set! %fl-durable-events 0 (memory-order release))
   (void))
 
 (def (fleet-orchestrator-metrics)
@@ -111,7 +119,9 @@
           ("actors_reopened" (atomic-fxbox-ref %fl-actors-reopened (memory-order acquire)))
           ("audit_capsules_exported" (atomic-fxbox-ref %fl-capsules-exported (memory-order acquire)))
           ("wire_checkpoints" (atomic-fxbox-ref %fl-wire-checkpoints (memory-order acquire)))
-          ("wire_restores" (atomic-fxbox-ref %fl-wire-restores (memory-order acquire))))))
+          ("wire_restores" (atomic-fxbox-ref %fl-wire-restores (memory-order acquire)))
+          ("work_snapshots_ingested" (atomic-fxbox-ref %fl-snapshots-ingested (memory-order acquire)))
+          ("durable_events_applied" (atomic-fxbox-ref %fl-durable-events (memory-order acquire))))))
 
 (defstruct fleet-orch-res
   ((admitted?      :- :boolean)
@@ -171,7 +181,8 @@
   '("create_fleet" "step_fleet" "spawn_sibling" "propagate_defeater"
     "bitemporal_event" "propose_hypothesis_branch" "peek_archived"
     "unpeek_archived" "reopen_archived" "export_audit_capsule"
-    "checkpoint_wire" "restore_wire"))
+    "checkpoint_wire" "restore_wire" "ingest_work_snapshot"
+    "apply_durable_event"))
 
 ;;; Validates optional `"fleet_orchestrator"` payload on canonical OpenAI routes.
 (def (validate-fleet-orchestrator-request obj)
@@ -190,6 +201,12 @@
                (%opt-str-field? fl "defeater_id")
                (%opt-str-field? fl "shared_premise_id")
                (%opt-str-field? fl "event_kind")
+               (%opt-str-field? fl "work_event_kind")
+               (%opt-str-field? fl "root_id")
+               (%opt-str-field? fl "root_title")
+               (%opt-str-field? fl "root_status")
+               (%opt-str-field? fl "attempt_id")
+               (%opt-str-field? fl "resolve_defeater_id")
                (%opt-str-field? fl "obligation_id")
                (%opt-str-field? fl "premise_id")
                (%opt-str-field? fl "branch_id")
@@ -198,12 +215,19 @@
                (%opt-fx-field? fl "max_branches")
                (%opt-bool-field? fl "auto_archive")
                (%opt-bool-field? fl "execute_llm")
+               (%opt-bool-field? fl "cedar_grant_live")
+               (%opt-bool-field? fl "mcp_manifest_healthy")
                (%opt-list-field? fl "actors")
                (%opt-list-field? fl "receipts")
                (%opt-list-field? fl "obligations")
                (%opt-list-field? fl "evidence")
                (%opt-list-field? fl "det_tasks")
-               (%opt-list-field? fl "evidence_refs"))
+               (%opt-list-field? fl "evidence_refs")
+               (%opt-list-field? fl "dag_nodes")
+               (%opt-list-field? fl "completed_node_ids")
+               (%opt-list-field? fl "unclosed_attempts")
+               (%opt-list-field? fl "open_blocker_detours")
+               (%opt-list-field? fl "unsatisfied_invariants"))
         #f
         "invalid fleet_orchestrator: expected valid action and typed fleet/actor fields"))))
 
@@ -525,6 +549,101 @@
                         ("short_circuited_zero_llm" #t)
                         ("fleet" (%fleet-summary->hash restored))))))
 
+             ;; 2b. Ingest a durable work snapshot + journal state via durable-event-bridge
+             ((string=? action "ingest_work_snapshot")
+              (let* ((tid (%opt-str fl "task_id" "work-1"))
+                     (rid (%opt-str fl "root_id" tid))
+                     (rtitle (%opt-str fl "root_title" tid))
+                     (rstatus (string->symbol (%opt-str fl "root_status" "todo")))
+                     (cut-val (%opt-fx fl "cut" live-evo-epoch))
+                     (cedar-live? (%opt-bool fl "cedar_grant_live" #t))
+                     (mcp-ok? (%opt-bool fl "mcp_manifest_healthy" #t))
+                     (unclosed (%str-list-of fl "unclosed_attempts"))
+                     (blockers (%str-list-of fl "open_blocker_detours"))
+                     (unsat-invs (%str-list-of fl "unsatisfied_invariants"))
+                     (done-nodes (%str-list-of fl "completed_node_ids"))
+                     (raw-nodes (let ((v (json-get fl "dag_nodes"))) (if (list? v) v '())))
+                     (dag-nodes
+                      (let lp ((xs raw-nodes :- :list) (acc '() :- :list))
+                        => :list
+                        (if (null? xs)
+                          (reverse acc)
+                          (let ((n (car xs)))
+                            (cond
+                             ((string? n) (lp (cdr xs) (cons n acc)))
+                             ((hash-table? n)
+                              (lp (cdr xs)
+                                  (cons (.o (id := (%opt-str n "id" (%opt-str n "node_id" "node")))
+                                            (deps := (%str-list-of n "deps")))
+                                        acc)))
+                             (else (lp (cdr xs) acc)))))))
+                     (snap (.o (task-id := tid)
+                               (root-id := rid)
+                               (root-title := rtitle)
+                               (root-status := rstatus)
+                               (dag-nodes := dag-nodes)
+                               (open-blocker-detours := blockers)
+                               (unsatisfied-invariants := unsat-invs)))
+                     (jstate (.o (unclosed-attempts := unclosed)
+                                 (completed-node-ids := done-nodes)
+                                 (cedar-grant-live? := cedar-live?)
+                                 (mcp-manifest-healthy? := mcp-ok?)))
+                     (og (work-snapshot->obligation-graph snap jstate cut: cut-val))
+                     (def-cnt (let lp ((obs (.ref og 'obligations) :- :list) (n 0 :- :fixnum))
+                                => :fixnum
+                                (if (null? obs)
+                                  n
+                                  (lp (cdr obs) (fx+ n (length (.ref (car obs) 'active-defeaters)))))))
+                     (blocked? (or (fx> def-cnt 0) (not cedar-live?) (not mcp-ok?)))
+                     (kv-dig (string-append "kv:" live-prod-key ":" tid ":cut-" (number->string cut-val)))
+                     (env (make-capability-envelope tid allowed-caps: '("context-read") denied-caps: '() egress-allowed?: #f))
+                     (trunk (make-context-trunk (string-append "trunk-" tid) rid og env
+                              shared-context-cut: cut-val
+                              kv-prefix-digest: kv-dig
+                              live-grant-epoch: live-evo-epoch
+                              trunk-grant-live?: cedar-live?))
+                     (base-actor (make-task-actor tid trunk '("scope-main")
+                                   title: rtitle
+                                   fencing-epoch: live-evo-epoch))
+                     (actor (if blocked?
+                              (.ref (enter-task-actor-detour base-actor 'blocker-active "durable-snapshot-blocker") 'actor)
+                              base-actor))
+                     (ctx (.o (context-cut := cut-val)
+                              (kv-prefix-digest := kv-dig)
+                              (disclosure-depth := (if blocked? 'L3 'L1))
+                              (has-active-defeater? := (fx> def-cnt 0))
+                              (sandbox-admitted? := #t)
+                              (cedar-handoff-valid? := cedar-live?)))
+                     (drv (make-unified-driver-state actor og ctx))
+                     (next-fl
+                      (begin
+                        (mutex-lock! *fl-mu*)
+                        (let* ((prev (hash-get *fl-fleets* fleet-id))
+                               (fl* (if (object? prev)
+                                      (let ((kept (let lp ((ds (.ref prev 'active-drivers) :- :list) (acc '() :- :list))
+                                                    (if (null? ds)
+                                                      (reverse acc)
+                                                      (if (equal? (.ref (.ref (car ds) 'actor) 'task-id) tid)
+                                                        (lp (cdr ds) acc)
+                                                        (lp (cdr ds) (cons (car ds) acc)))))))
+                                        (.o (:: @ prev) (active-drivers := (append kept (list drv)))))
+                                      (make-graph-fleet-state (list drv)))))
+                          (hash-put! *fl-fleets* fleet-id fl*)
+                          (mutex-unlock! *fl-mu*)
+                          fl*))))
+                (atomic-fxbox-fetch-add! %fl-snapshots-ingested 1 (memory-order relaxed))
+                (make-fleet-orch-res
+                  #t #t 200 "" "" 'fleet_work_snapshot_ingested
+                  (hash ("action" "ingest_work_snapshot")
+                        ("fleet_id" fleet-id)
+                        ("task_id" tid)
+                        ("root_id" rid)
+                        ("blocker_active" blocked?)
+                        ("root_defeaters_count" def-cnt)
+                        ("admitted" #t)
+                        ("short_circuited_zero_llm" #t)
+                        ("fleet" (%fleet-summary->hash next-fl))))))
+
              ;; All other actions operate on an existing Fleet
              (else
               (mutex-lock! *fl-mu*)
@@ -740,6 +859,42 @@
                                 ("short_circuited_zero_llm" #t)
                                 ("wire_string" ws)
                                 ("wire_bytes" (string-length ws))))))
+
+                     ;; 11. Translate & apply durable work journal event via durable-event-bridge
+                     ((string=? action "apply_durable_event")
+                      (let* ((tid (%opt-str fl "task_id" ""))
+                             (wk (string->symbol (%opt-str fl "work_event_kind" "work-attempt-interrupted")))
+                             (rid (%opt-str fl "root_id" tid))
+                             (aid (%opt-str fl "attempt_id" "att-1"))
+                             (pid (%opt-str fl "premise_id" ""))
+                             (res-def (let ((v (json-get fl "resolve_defeater_id")))
+                                        (and (string? v) (fx> (string-length v) 0) v)))
+                             (ev-fact (make-evidence-fact
+                                        (%opt-str fl "obligation_id" (string-append "ev:node:" tid))
+                                        (%opt-str fl "question" "verified")
+                                        cut: live-evo-epoch))
+                             (wev (.o (work-event-kind := wk)
+                                      (root-id := rid)
+                                      (attempt-id := aid)
+                                      (premise-id := pid)
+                                      (resolve-defeater-id := res-def)
+                                      (evidence := ev-fact)))
+                             (ob-ev (durable-journal-event->obligation-event wev))
+                             (next-fl (fleet-apply-bitemporal-event cur-fleet tid ob-ev)))
+                        (mutex-lock! *fl-mu*)
+                        (hash-put! *fl-fleets* fleet-id next-fl)
+                        (mutex-unlock! *fl-mu*)
+                        (atomic-fxbox-fetch-add! %fl-durable-events 1 (memory-order relaxed))
+                        (make-fleet-orch-res
+                          #t #t 200 "" "" 'fleet_durable_event_applied
+                          (hash ("action" "apply_durable_event")
+                                ("fleet_id" fleet-id)
+                                ("task_id" tid)
+                                ("work_event_kind" (symbol->string wk))
+                                ("translated_event_kind" (symbol->string (.ref ob-ev 'event-kind)))
+                                ("admitted" #t)
+                                ("short_circuited_zero_llm" #t)
+                                ("fleet" (%fleet-summary->hash next-fl))))))
 
                      (else
                       (make-fleet-orch-res

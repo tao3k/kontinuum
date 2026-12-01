@@ -1,0 +1,50 @@
+#+TITLE: ADR-0018: Durable Work Crash-Recovery Event Bridge & Full Cross-Plane Verification Closure
+#+DATE: 2026-12-01
+#+STATUS: Accepted
+
+* Context
+
+ADR-0014 through ADR-0017 integrated upstream temporal causality, Trust Lattice
+KV isolation, Marlin governed handoff, closed-loop self-evolution, Post-ReAct
+ASCENT/FunFlow frontier control, the Shared-Context Convergent Tree, and the
+Multi-Actor Fleet Orchestrator into True-SMP =kontinuum-serve=.
+
+Two final convergence requirements remained to close the entire upstream
+=tao3k/agentic-ai-lab/modules/graph-engine= stack cleanly:
+
+1. Direct True-SMP integration of upstream =durable-event-bridge.ss=
+   (=work-snapshot->obligation-graph= and
+   =durable-journal-event->obligation-event=), closing crash-recovery
+   resume-deadlock and unclosed-attempt hangs by projecting every unclosed
+   attempt, open blocker detour, and unsatisfied invariant as explicit root
+   obligation defeaters in the Fleet Orchestrator.
+2. A repeatable, pure-Scheme live Apple Metal E2E suite
+   (=t/integration/http/sealed-upstream-convergence-e2e-test.ss=) wired into
+   =dev/just/test.just= verifying all ADR-0014..0018 planes end-to-end against
+   the compiled =kontinuum-serve= binary, alongside full execution of
+   =just verify-formal= across all 29 Quint specs and 107 Lean 4 theorems.
+
+* Decision
+
+1. Add =modules/graph-engine/durable-event-bridge= to =build-smp-upstream= in
+   =dev/just/build.just=.
+2. Extend =server/fleet-orchestrator.ss= natively with two actions backed
+   directly by upstream =durable-event-bridge.ss=:
+   - =ingest_work_snapshot=: projects a durable work snapshot and journal state
+     via =work-snapshot->obligation-graph= into an active Fleet =TaskActor=.
+     When =unclosed_attempts=, =open_blocker_detours=, or
+     =unsatisfied_invariants= are non-empty, the actor automatically enters
+     =blocker-active= detour and =L3= disclosure so it can never silently settle
+     or archive.
+   - =apply_durable_event=: translates durable journal domain events
+     (=work-attempt-interrupted=, =work-attempt-recovered=,
+     =work-premise-changed=, =work-evidence-verified=, =work-cedar-revoked=,
+     =work-cedar-restored=, =work-mcp-mutated=, =work-human-approved=) via
+     =durable-journal-event->obligation-event= and applies them onto the target
+     Fleet actor via =fleet-apply-bitemporal-event=.
+3. Add Lean 4 Theorems 104-107 (=dev/proofs/lean/DurableWorkRecoveryBridge.lean=)
+   and Quint Spec #29 + 5 adversarial mutants
+   (=dev/proofs/quint/durable-work-recovery-bridge/=).
+4. Add pure-Scheme live E2E suite
+   =t/integration/http/sealed-upstream-convergence-e2e-test.ss= and register
+   =just test-e2e-convergence= in =dev/just/test.just=.

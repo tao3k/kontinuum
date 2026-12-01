@@ -20,7 +20,12 @@ test-server-unit:
 # Run the pure-Scheme sealed 5-route OpenAI + governance/tight-arena stress Metal 0-ULP live E2E suites.
 [group('test')]
 test-e2e: build-serve
-    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/http/sealed-openai-e2e-test.ss t/integration/http/sealed-governance-stress-e2e-test.ss
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/http/sealed-openai-e2e-test.ss t/integration/http/sealed-governance-stress-e2e-test.ss t/integration/http/sealed-upstream-convergence-e2e-test.ss
+
+# Run the pure-Scheme ADR-0014..0018 upstream convergence cross-plane live Metal E2E suite.
+[group('test')]
+test-e2e-convergence: build-serve
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/http/sealed-upstream-convergence-e2e-test.ss
 
 # Run the pure-Scheme sealed 5-route OpenAI HTTP/SSE live E2E suite on Portable POSIX C11 SMP CPU (ZERO Metal/CUDA).
 [group('test')]

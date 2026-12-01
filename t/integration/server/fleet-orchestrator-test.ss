@@ -224,4 +224,49 @@
         (check (>= (hash-get sib-entry "fencing_epoch") 5) => #t)
         (check (> (hash-get sib-entry "cut") 1) => #t)
         (check (fleet-orch-res-admitted? r-rest) => #t)
-        (check (if (member "t-sib" (hash-get fl-rest "active_task_ids")) #t #f) => #t)))))
+        (check (if (member "t-sib" (hash-get fl-rest "active_task_ids")) #t #f) => #t)))
+
+    (test-case "Bridges durable work snapshots and crash-recovery journal events into Fleet actors"
+      (reset-fleet-orchestrator-state!)
+      (let* ((facts (make-live-fact-store))
+             ;; Ingest snapshot with unclosed crash attempt -> projects blocker-active and blocks archive
+             (r-ing
+              (evaluate-fleet-orchestrator!
+                (hash ("fleet_orchestrator"
+                       (hash ("action" "ingest_work_snapshot")
+                             ("fleet_id" "fl-rec")
+                             ("task_id" "work-1")
+                             ("root_id" "work-1")
+                             ("root_status" "done")
+                             ("unclosed_attempts" '("att-crash-1")))))
+                facts 1 "1:0:1:16"))
+             ;; Step while blocked -> cannot prematurely archive
+             (r-blk-step
+              (evaluate-fleet-orchestrator!
+                (hash ("fleet_orchestrator"
+                       (hash ("action" "step_fleet") ("fleet_id" "fl-rec"))))
+                facts 1 "1:0:1:16"))
+             ;; Apply durable work-attempt-recovered event -> clears defeater & restores mainline
+             (r-rec
+              (evaluate-fleet-orchestrator!
+                (hash ("fleet_orchestrator"
+                       (hash ("action" "apply_durable_event")
+                             ("fleet_id" "fl-rec")
+                             ("task_id" "work-1")
+                             ("root_id" "work-1")
+                             ("work_event_kind" "work-attempt-recovered")
+                             ("attempt_id" "att-crash-1"))))
+                facts 1 "1:0:1:16"))
+             ;; Step after recovery -> settles cleanly & archives
+             (r-done
+              (evaluate-fleet-orchestrator!
+                (hash ("fleet_orchestrator"
+                       (hash ("action" "step_fleet") ("fleet_id" "fl-rec"))))
+                facts 1 "1:0:1:16")))
+        (check (fleet-orch-res-admitted? r-ing) => #t)
+        (check (hash-get (fleet-orch-res-receipt r-ing) "blocker_active") => #t)
+        (check (hash-get (fleet-orch-res-receipt r-ing) "root_defeaters_count") => 1)
+        (check (hash-get (fleet-orch-res-receipt r-blk-step) "newly_archived_ids") => '())
+        (check (fleet-orch-res-admitted? r-rec) => #t)
+        (check (hash-get (fleet-orch-res-receipt r-rec) "translated_event_kind") => "human-approved")
+        (check (hash-get (fleet-orch-res-receipt r-done) "newly_archived_ids") => '("work-1"))))))

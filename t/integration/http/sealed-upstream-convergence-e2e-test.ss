@@ -1,0 +1,235 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Pure-Scheme live Metal E2E convergence test covering the sealed OpenAI
+;;; HTTP/SSE surface across Trust Lattice & Marlin dispatch, closed-loop
+;;; self-evolution, Post-ReAct graph frontier control, Convergent Context Trunk,
+;;; Multi-Actor Fleet Orchestrator, and Durable Work crash-recovery bridge.
+
+(import :std/test
+        :std/encoding/json
+        "./http-e2e-helpers.ss")
+
+(export sealed-upstream-convergence-e2e-test)
+
+(def (%launch-serve port)
+  (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
+         (model-dir (%resolve-cache-model "Qwen2.5-0.5B-Instruct" "KONTINUUM_MODEL_DIR"))
+         (env (list (string-append "KONTINUUM_PORT=" (number->string port))
+                    (string-append "KONTINUUM_MODEL_DIR=" model-dir)
+                    "KONTINUUM_DTYPE=q4_0"
+                    "KONTINUUM_BACKEND=auto"
+                    "KONTINUUM_FORMAT=auto"
+                    "KONTINUUM_MAX_SEQ_LEN=512"
+                    "KONTINUUM_ARENA_BLOCKS=128")))
+    (open-process
+      (list path: serve-bin
+            arguments: (list "-:p4,max-heap=2G")
+            environment: env
+            stdin-redirection: #f
+            stdout-redirection: #f
+            stderr-redirection: #f))))
+
+(def sealed-upstream-convergence-e2e-test
+  (test-suite "Sealed 5-Route Upstream Convergence Live E2E (Pure Scheme)"
+    (test-case "End-to-end cross-plane verification across Trust, Marlin, Evolution, Graph-Frontier, Trunk, Fleet, and Durable Recovery"
+      (let* ((port (%pick-free-port))
+             (proc (%launch-serve port)))
+        (try
+          (begin
+            (%wait-health port proc)
+
+            ;; 1. Health advertises all converged control planes
+            (let-values (((st h) (%http-json port "GET" "/health")))
+              (check st => 200)
+              (check (%hget h "trust_lattice_kv_isolation") => #t)
+              (check (%hget h "marlin_graph_engine_handoff") => #t)
+              (check (%hget h "closed_loop_self_evolution") => #t)
+              (check (%hget h "post_react_graph_control_plane") => #t)
+              (check (%hget h "convergent_context_trunk") => #t)
+              (check (%hget h "multi_actor_fleet_orchestrator") => #t))
+
+            ;; 2. Trust Lattice escalation denied (HTTP 403) + Marlin Lethal-Trifecta denied (HTTP 403)
+            (let-values (((st-t r-t)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "hi"))))
+                                  ("governance" (hash ("origin_role" "untrusted-data")
+                                                      ("requested_role" "system-policy"))))))
+                         ((st-m r-m)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "hi"))))
+                                  ("marlin_dispatch"
+                                   (hash ("task_id" "m-lt")
+                                         ("fencing_epoch" 1)
+                                         ("sandbox" (hash ("has_untrusted_input" #t)
+                                                          ("has_private_data" #t)
+                                                          ("egress_enabled" #t)
+                                                          ("egress_endorsed" #f)
+                                                          ("lease_valid" #t)))))))))
+              (check st-t => 403)
+              (check (%hpath r-t "error" "code") => "trust_lattice_escalation_denied")
+              (check st-m => 403)
+              (check (%hpath r-m "error" "code") => "marlin_nono_sandbox_denied"))
+
+            ;; 3. Post-ReAct Graph Frontier: ungoverned cycle blocked (409), deterministic wave zero-LLM (200), hole idempotence
+            (let-values (((st-cyc r-cyc)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "cyc"))))
+                                  ("graph_frontier"
+                                   (hash ("graph_id" "e2e-cyc")
+                                         ("workflow_nodes"
+                                          (list (hash ("node_id" "A") ("depends_on" (list "B")))
+                                                (hash ("node_id" "B") ("depends_on" (list "A"))))))))))
+                         ((st-det r-det)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "det"))))
+                                  ("graph_frontier"
+                                   (hash ("graph_id" "e2e-det")
+                                         ("obligations"
+                                          (list (hash ("obligation_id" "ob-1")
+                                                      ("required_evidence_ids" (list "ev-1" "ev-2")))))
+                                         ("det_tasks"
+                                          (list (hash ("task_id" "t1") ("obligation_id" "ob-1")
+                                                      ("produces_evidence_id" "ev-1")
+                                                      ("read_footprint" (list "a.ss")) ("span" (list 1 10)))
+                                                (hash ("task_id" "t2") ("obligation_id" "ob-1")
+                                                      ("produces_evidence_id" "ev-2")
+                                                      ("write_footprint" (list "a.ss")) ("span" (list 20 30)))))
+                                         ("synthesis_holes"
+                                          (list (hash ("hole_id" "h-sup") ("obligation_id" "ob-1")))))))))
+                         ((st-h1 r-h1)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("max_tokens" 4)
+                                  ("messages" (list (hash ("role" "user") ("content" "Reply OK."))))
+                                  ("graph_frontier"
+                                   (hash ("graph_id" "e2e-hole")
+                                         ("obligations" (list (hash ("obligation_id" "ob-h") ("required_evidence_ids" (list "ev-h")))))
+                                         ("synthesis_holes" (list (hash ("hole_id" "h-1") ("obligation_id" "ob-h") ("premise_ids" (list "p1"))))))))))
+                         ((st-h2 r-h2)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("max_tokens" 4)
+                                  ("messages" (list (hash ("role" "user") ("content" "Reply OK."))))
+                                  ("graph_frontier"
+                                   (hash ("graph_id" "e2e-hole")
+                                         ("obligations" (list (hash ("obligation_id" "ob-h") ("required_evidence_ids" (list "ev-h")))))
+                                         ("synthesis_holes" (list (hash ("hole_id" "h-1") ("obligation_id" "ob-h") ("premise_ids" (list "p1")))))))))))
+              (check st-cyc => 409)
+              (check (%hpath r-cyc "error" "code") => "graph_ungoverned_cycle_forbidden")
+              (check st-det => 200)
+              (check (%hpath r-det "usage" "completion_tokens") => 0)
+              (check (%hpath r-det "kontinuum" "graph_frontier" "short_circuited_zero_llm") => #t)
+              (check st-h1 => 200)
+              (check (> (%hpath r-h1 "usage" "completion_tokens") 0) => #t)
+              (check st-h2 => 200)
+              (check (%hpath r-h2 "usage" "completion_tokens") => 0)
+              (check (%hpath r-h2 "kontinuum" "graph_frontier" "frontier_mode") => "quiescent-fixed-point"))
+
+            ;; 4. Convergent Context Trunk: attenuation + direct_finalize block (403) + Stage D epoch supersession (409)
+            (let-values (((st-ct1 _r-ct1)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "trunk"))))
+                                  ("convergent_trunk"
+                                   (hash ("action" "create_trunk") ("trunk_id" "t-e2e")
+                                         ("apex_obligation_id" "ob-apex")
+                                         ("allowed_caps" (list "read_repo" "shell_exec"))
+                                         ("denied_caps" (list "shell_exec")))))))
+                         ((st-sp r-sp)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "spawn"))))
+                                  ("convergent_trunk"
+                                   (hash ("action" "spawn_branch") ("trunk_id" "t-e2e") ("branch_id" "b-1")
+                                         ("requested_caps" (list "read_repo" "shell_exec")))))))
+                         ((st-df r-df)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "fin"))))
+                                  ("convergent_trunk"
+                                   (hash ("action" "direct_finalize") ("trunk_id" "t-e2e") ("branch_id" "b-1"))))))
+                         ;; Stage D evolution bumps epoch 1 -> 2
+                         ((st-ev r-ev)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("max_tokens" 4)
+                                  ("messages" (list (hash ("role" "user") ("content" "evo"))))
+                                  ("governance" (hash ("domain" "prod") ("principal" "evo-ctl")
+                                                      ("origin_role" "system-policy") ("requested_role" "system-policy")))
+                                  ("evolution_candidate" (hash ("artifact_sha256" "sha-e2e-2")
+                                                               ("trust_domain" "managed-logic")
+                                                               ("certified" #t))))))
+                         ;; Stale branch b-1 from epoch 1 automatically superseded -> HTTP 409
+                         ((st-st r-st)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "stale"))))
+                                  ("convergent_trunk"
+                                   (hash ("action" "branch_step") ("trunk_id" "t-e2e")
+                                         ("branch_id" "b-1") ("requested_cap" "read_repo")))))))
+              (check st-ct1 => 200)
+              (check st-sp => 200)
+              (check (%hpath r-sp "kontinuum" "convergent_trunk" "branch" "allowed_caps") => (list "read_repo"))
+              (check st-df => 403)
+              (check (%hpath r-df "error" "code") => "branch_cannot_finalize_trunk_directly")
+              (check st-ev => 200)
+              (check (%hpath r-ev "kontinuum" "evolution_receipt" "published_epoch") => 2)
+              (check st-st => 409)
+              (check (%hpath r-st "error" "code") => "branch_superseded_or_closed"))
+
+            ;; 5. Multi-Actor Fleet + Durable Work Crash-Recovery Bridge: unclosed attempt blocks archive until recovered
+            (let-values (((st-ing r-ing)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "snap"))))
+                                  ("fleet_orchestrator"
+                                   (hash ("action" "ingest_work_snapshot")
+                                         ("fleet_id" "fl-e2e")
+                                         ("task_id" "work-e2e")
+                                         ("root_id" "work-e2e")
+                                         ("root_status" "done")
+                                         ("unclosed_attempts" (list "att-crash-9")))))))
+                         ((st-blk r-blk)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "step blocked"))))
+                                  ("fleet_orchestrator"
+                                   (hash ("action" "step_fleet") ("fleet_id" "fl-e2e"))))))
+                         ((st-rec r-rec)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "recover"))))
+                                  ("fleet_orchestrator"
+                                   (hash ("action" "apply_durable_event")
+                                         ("fleet_id" "fl-e2e")
+                                         ("task_id" "work-e2e")
+                                         ("root_id" "work-e2e")
+                                         ("work_event_kind" "work-attempt-recovered")
+                                         ("attempt_id" "att-crash-9"))))))
+                         ((st-fin r-fin)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "step done"))))
+                                  ("fleet_orchestrator"
+                                   (hash ("action" "step_fleet") ("fleet_id" "fl-e2e"))))))
+                         ((st-reop r-reop)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "reopen"))))
+                                  ("fleet_orchestrator"
+                                   (hash ("action" "reopen_archived")
+                                         ("fleet_id" "fl-e2e")
+                                         ("task_id" "work-e2e")))))))
+              (check st-ing => 200)
+              (check (%hpath r-ing "kontinuum" "fleet_orchestrator" "blocker_active") => #t)
+              (check st-blk => 200)
+              (check (%hpath r-blk "kontinuum" "fleet_orchestrator" "newly_archived_ids") => '())
+              (check st-rec => 200)
+              (check (%hpath r-rec "kontinuum" "fleet_orchestrator" "translated_event_kind") => "human-approved")
+              (check st-fin => 200)
+              (check (%hpath r-fin "kontinuum" "fleet_orchestrator" "newly_archived_ids") => (list "work-e2e"))
+              (check st-reop => 200)
+              (let ((actors (%hpath r-reop "kontinuum" "fleet_orchestrator" "fleet" "active_actors")))
+                (check (>= (%hget (car actors) "fencing_epoch") 2) => #t)))
+
+            ;; 6. Metrics reflect all planes cleanly with zero live slabs leaked
+            (let-values (((st-m m) (%http-json port "GET" "/metrics")))
+              (check st-m => 200)
+              (check (>= (%hpath m "graph_frontier" "reconciliations") 4) => #t)
+              (check (>= (%hpath m "convergent_trunk" "branches_superseded") 1) => #t)
+              (check (>= (%hpath m "fleet_orchestrator" "work_snapshots_ingested") 1) => #t)
+              (check (>= (%hpath m "fleet_orchestrator" "durable_events_applied") 1) => #t)
+              (check (%hget m "live_cow_slabs") => 0)))
+          (finally
+            (%kill-pid! (process-pid proc))
+            (process-status proc)))))))
