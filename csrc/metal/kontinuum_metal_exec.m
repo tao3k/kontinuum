@@ -709,18 +709,28 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                         [enc setBytes:&rp length:sizeof(rp) atIndex:6];
                         [enc dispatchThreadgroups:MTLSizeMake(m->n_kv_heads, B, flash_splits)
                             threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                    } else if (use_h16_fast_d128) {
+                        /* Phase 8 4-SG overlaid-sP/sPh D=128 FlashGQA (10.88 KB TG, 1.27x prefill, 1.37x B=4 decode). */
+                        [enc setComputePipelineState:(uniform_pt
+                                                      ? rt->pso_flash_gqa_h16_s32_uni4_d128
+                                                      : rt->pso_flash_gqa_h16_s32_cow4_d128)];
+                        [enc setBuffer:mc->buf_Q             offset:0 atIndex:0];
+                        [enc setBuffer:mc->slab_buf          offset:0 atIndex:1];
+                        [enc setBuffer:slot->buf_page_table  offset:0 atIndex:2];
+                        [enc setBuffer:slot->buf_positions   offset:0 atIndex:3];
+                        [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:4];
+                        [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:5];
+                        [enc setBytes:&rp length:sizeof(rp) atIndex:6];
+                        [enc dispatchThreadgroups:MTLSizeMake(m->n_kv_heads, (B + 3u) / 4u, flash_splits)
+                            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
                     } else {
-                        [enc setComputePipelineState:(use_h16_fast_d128
-                                                      ? (uniform_pt
-                                                         ? rt->pso_flash_gqa_h16_s32_uni_d128
-                                                         : rt->pso_flash_gqa_h16_s32_cow8_d128)
-                                                      : (m->head_dim == 128u
-                                                         ? rt->pso_flash_gqa_f16_s32_d128
-                                                         : (mc->strict_qwen_f16
-                                                            ? rt->pso_flash_strict_d64
-                                                            : (uniform_pt
-                                                               ? rt->pso_flash_gqa_h16_s32_2slab_d64
-                                                               : rt->pso_flash_gqa_h16_s32_cow8_d64))))];
+                        [enc setComputePipelineState:(m->head_dim == 128u
+                                                      ? rt->pso_flash_gqa_f16_s32_d128
+                                                      : (mc->strict_qwen_f16
+                                                         ? rt->pso_flash_strict_d64
+                                                         : (uniform_pt
+                                                            ? rt->pso_flash_gqa_h16_s32_2slab_d64
+                                                            : rt->pso_flash_gqa_h16_s32_cow8_d64)))];
                         [enc setBuffer:mc->buf_Q             offset:0 atIndex:0];
                         [enc setBuffer:mc->slab_buf          offset:0 atIndex:1];
                         [enc setBuffer:slot->buf_page_table  offset:0 atIndex:2];

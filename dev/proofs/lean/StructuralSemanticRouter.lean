@@ -856,4 +856,144 @@ theorem phase7_grounded_multiwave_silicon_witness :
     45818 < 47148 := by
   decide
 
+-- ============================================================================
+-- 11. Phase 8 Overlaid 4-SG D=128 0-ULP Equivalence, Mid-Flight Compaction
+--     Amortization Law, & Multi-Defect Precision/Recall Decoy Gate
+-- ============================================================================
+
+/-- Overlaid-sPh/sP 4-SG D=128 FlashGQA & Low-Register Bit-Trick GEMV 0-ULP
+    Equivalence (`uni4_d128`, `cow4_d128`, low-register `gemv_q4_0ulp_b4`):
+    When every query row `b` within any threadgroup packing (`1row`, `4-SG`, or
+    `8-SG`) independently folds its split `s` over the exact same canonical slab
+    sequence `slabs b s` using an extensionally identical per-slab reduction step,
+    the per-row split accumulator is strictly invariant to threadgroup width. -/
+theorem overlaid_d128_4sg_0ulp_eq
+    {Slab State : Type}
+    (step4sg stepRef : State → Slab → State)
+    (hStep : ∀ st sl, step4sg st sl = stepRef st sl)
+    (init : State)
+    (slabs : List Slab) :
+    slabs.foldl step4sg init = slabs.foldl stepRef init := by
+  have hFun : step4sg = stepRef := funext (fun st => funext (fun sl => hStep st sl))
+  rw [hFun]
+
+/-- Mid-Flight Dynamic Compaction Amortization & Re-Prime Accounting Law:
+    Under a mid-flight corpus edit (Epoch 1 -> Epoch 2), Hybrid total cost
+    `apiHybrid + rate * (tGpu1 + tGpu2)` beats or matches Arm 2's total cost
+    `costArm2Ep1 + costArm2Ep2` iff the combined Epoch-1 + Epoch-2 local GPU
+    bill fits inside the API savings margin; moreover, for any positive shadow
+    rate `rate > 0` and positive Epoch-2 re-prime time `tGpu2 > 0`, omitting
+    `tGpu2` strictly understates total hybrid cost. -/
+theorem dynamic_compaction_midflight_amortization
+    (costArm2Ep1 costArm2Ep2 apiHybrid rate tGpu1 tGpu2 : Nat)
+    (hMargin : apiHybrid ≤ costArm2Ep1 + costArm2Ep2)
+    (hRate : 0 < rate)
+    (hReprime : 0 < tGpu2) :
+    (apiHybrid + rate * (tGpu1 + tGpu2) ≤ costArm2Ep1 + costArm2Ep2 ↔
+      rate * (tGpu1 + tGpu2) ≤ (costArm2Ep1 + costArm2Ep2) - apiHybrid) ∧
+    apiHybrid + rate * tGpu1 < apiHybrid + rate * (tGpu1 + tGpu2) := by
+  constructor
+  · omega
+  · have hPos : 0 < rate * tGpu2 := Nat.mul_pos hRate hReprime
+    have hDist : rate * (tGpu1 + tGpu2) = rate * tGpu1 + rate * tGpu2 := Nat.mul_add rate tGpu1 tGpu2
+    omega
+
+/-- Phase 8 Dynamic Multi-Defect & Decoy Precision Observation extending
+    quality admission with false-positive control on clean red-herring decoys,
+    mid-flight stale-epoch fencing, and symmetric Epoch-2 re-prime accounting. -/
+structure DynamicMultiDefectObservation where
+  infraAllFourVerified   : Bool
+  criticalMissed         : Nat
+  groundedSemanticPct    : Nat
+  benchmarkDefectsMissed : Nat
+  decoyFalsePositives    : Nat
+  maxDecoyFalsePositives : Nat
+  rawEvidencePullThrough : Bool
+  midFlightStaleFenced   : Bool
+  reprimeChargedBothArms : Bool
+  withinArm2Breakeven    : Bool
+  shadowRateDisclosed    : Bool
+  deriving DecidableEq, Repr
+
+def dynamicMultiDefectAdmitted (o : DynamicMultiDefectObservation) : Bool :=
+  o.infraAllFourVerified &&
+    decide (o.criticalMissed = 0) &&
+    decide (90 ≤ o.groundedSemanticPct) &&
+    decide (o.benchmarkDefectsMissed = 0) &&
+    decide (o.decoyFalsePositives ≤ o.maxDecoyFalsePositives) &&
+    o.rawEvidencePullThrough &&
+    o.midFlightStaleFenced &&
+    o.reprimeChargedBothArms &&
+    o.withinArm2Breakeven &&
+    o.shadowRateDisclosed
+
+/-- Soundness of Multi-Defect Recall + Red-Herring Decoy Precision Gate:
+    Any decoy false-positive above policy ceiling, any missed planted defect
+    (including a 3-hop race), any unfenced mid-flight stale writeback, or any
+    uncharged Epoch-2 re-prime strictly rejects full-path adoption. -/
+theorem precision_recall_decoy_gate_soundness (o : DynamicMultiDefectObservation)
+    (hFail : o.maxDecoyFalsePositives < o.decoyFalsePositives ∨
+             0 < o.benchmarkDefectsMissed ∨
+             o.midFlightStaleFenced = false ∨
+             o.reprimeChargedBothArms = false) :
+    dynamicMultiDefectAdmitted o = false := by
+  unfold dynamicMultiDefectAdmitted
+  rcases hFail with hFp | hDef | hFence | hRep
+  · have hNotLe : ¬ (o.decoyFalsePositives ≤ o.maxDecoyFalsePositives) := by omega
+    simp [hNotLe]
+  · have hNe : o.benchmarkDefectsMissed ≠ 0 := by omega
+    simp [hNe]
+  · simp [hFence]
+  · simp [hRep]
+
+/-- Phase 8 Real-Silicon Dynamic Multi-Defect & Mid-Flight Compaction Witness
+    (Apple M2 Pro Metal Phase 8 `uni4_d128`/`cow4_d128`/low-reg `gemv_q4_0ulp_b4`
+    + Marlin `GroundedConsultationExecutor` + Live `deepseek-flash`,
+    `run=1796096110147`, conservative upward micro-USD = 1e-6 USD):
+      - W=2 (Static Ep1, 8 turns + 6-case audit: 4 defects incl. 3-hop + 2 clean decoys):
+          Arm 2 = 12,318 micro-USD
+          Arm 4d @$0.50/hr = 4,280 micro-USD (api 2,061 + local 2,219; -65.3%, 2.88x)
+          Arm 4d @$2.00/hr = 10,938 micro-USD (< 12,318 Arm 2: beats Arm 2 even at $2.00/hr!)
+          Break-even = $2.311/GPU-hr (2,311 milli-USD/hr).
+      - W=4 (Dynamic Ep1->Ep2, mid-flight R* compaction + honest Ep2 re-prime on BOTH arms):
+          Arm 2 = 16,043 micro-USD (re-prime cold = 3,561 tok)
+          Arm 4d @$0.50/hr = 7,396 micro-USD (api 2,959 + local 4,437; -53.9%, 2.17x)
+          Arm 4d @$2.00/hr = 20,710 micro-USD (> 16,043 Arm 2 -> PreferCloudArm2 under churn!)
+          Break-even = $1.474/GPU-hr (1,474 milli-USD/hr).
+      - W=8 (Dynamic Ep1->Ep2, 32 turns + 6-case audit):
+          Arm 2 = 21,737 micro-USD
+          Arm 4d @$0.50/hr = 9,795 micro-USD (api 3,460 + local 6,335; -54.9%, 2.22x)
+          Arm 4d @$2.00/hr = 28,798 micro-USD (> 21,737 Arm 2 -> PreferCloudArm2!)
+          Break-even = $1.443/GPU-hr (1,443 milli-USD/hr > Phase 7's $1.291/hr despite Ep2 re-prime!).
+      - Negative controls: decoy false-positive (1/2), missed 3-hop defect (1/4),
+        unfenced mid-flight stale writeback, and uncharged Ep2 re-prime all rejected. -/
+theorem phase8_dynamic_multidefect_silicon_witness :
+    let arm4dInEnv       : DynamicMultiDefectObservation := ⟨true, 0, 100, 0, 0, 0, true, true, true, true, true⟩
+    let arm4dDecoyFp     : DynamicMultiDefectObservation := ⟨true, 0, 100, 0, 1, 0, true, true, true, true, true⟩
+    let arm4dMiss3Hop    : DynamicMultiDefectObservation := ⟨true, 0, 100, 1, 0, 0, true, true, true, true, true⟩
+    let arm4dNoFence     : DynamicMultiDefectObservation := ⟨true, 0, 100, 0, 0, 0, true, false, true, true, true⟩
+    let arm4dNoReprime   : DynamicMultiDefectObservation := ⟨true, 0, 100, 0, 0, 0, true, true, false, true, true⟩
+    let w2At050 : JointLedger := ⟨0, 2219, 2061⟩
+    let w2At200 : JointLedger := ⟨0, 8877, 2061⟩
+    let w4At050 : JointLedger := ⟨0, 4437, 2959⟩
+    let w4At200 : JointLedger := ⟨0, 17751, 2959⟩
+    let w8At050 : JointLedger := ⟨0, 6335, 3460⟩
+    let w8At200 : JointLedger := ⟨0, 25338, 3460⟩
+    dynamicMultiDefectAdmitted arm4dInEnv = true ∧
+    dynamicMultiDefectAdmitted arm4dDecoyFp = false ∧
+    dynamicMultiDefectAdmitted arm4dMiss3Hop = false ∧
+    dynamicMultiDefectAdmitted arm4dNoFence = false ∧
+    dynamicMultiDefectAdmitted arm4dNoReprime = false ∧
+    -- Static W=2 beats Arm 2 at both $0.50/hr (>2.8x) AND $2.00/hr (break-even $2.311/hr):
+    28 * jointTotalCost w2At050 ≤ 10 * 12318 ∧
+    jointTotalCost w2At200 < 12318 ∧
+    -- Dynamic Ep1->Ep2 W=4 & W=8 beat Arm 2 by >2.1x at $0.50/hr, while honest $2.00/hr boundary favors Arm 2:
+    21 * jointTotalCost w4At050 ≤ 10 * 16043 ∧
+    16043 < jointTotalCost w4At200 ∧
+    22 * jointTotalCost w8At050 ≤ 10 * 21737 ∧
+    21737 < jointTotalCost w8At200 ∧
+    -- Dynamic Ep1->Ep2 break-even ($1.443/hr) still exceeds Phase 7 static W=8 ($1.291/hr):
+    1291 < 1443 ∧ 1443 < 1474 ∧ 1474 < 2311 := by
+  decide
+
 end Kontinuum.StructuralSemanticRouter

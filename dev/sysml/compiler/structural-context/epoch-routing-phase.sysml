@@ -58,6 +58,10 @@ package GraphKvEpochAndRouter {
         doc /* Phase 7 Scale-Free 1-SG Zero-Barrier Silicon, Neuro-Symbolic Grounding & Arm 2 Break-Even Contract: (1) single-simdgroup zero-barrier Q4_0 decode kernels (`1sg_8x16`, `1sg_8x8`) and pre-converted FP16-A prefill kernels (`64x64_f16a`, `64x32_f16a`) MUST eliminate hardcoded output-width thresholds (`N <= 2048`) and maintain bit-exact `memcmp == 0` 0-ULP parity; (2) deterministic metadata lookups MUST bypass neural inference (`DeterministicM1Bypass`), while local neural synthesis MUST attach immutable verbatim M1 citations and verify semantic coverage via `VerbatimEvidenceGrounder`; (3) any missing critical fact or low-coverage local summary MUST escalate to Cloud carrying immutable raw evidence spans (never trapping Cloud inside a lossy local summary, verified by `structural_semantic_router.qnt::groundedEscalationAndRawPullThroughTest`); and (4) conditional adoption MUST be anchored against Arm 2 (Frozen Org All-Cloud) with explicit shadow GPU-hour break-even rate, latency budget, task-class/model-version scoping, benchmark-scoped defect reporting ("0 missed in benchmark suite"), and full-path rejection for 0.5B (restricted strictly to source-verified candidate extraction). */
     }
 
+    requirement <'REQ-PHASE8-DYNAMIC-DRIFT-AND-PRECISION-GATE'> phase8DynamicCompactionAndPrecisionGate : 'KontinuumInvariant' {
+        doc /* Phase 8 Overlaid 4-SG D=128 Silicon, Closed-Loop Grounded Orchestration, Mid-Flight Dynamic Compaction & Red-Herring Decoy Precision Contract: (1) 4-SG overlaid-sPh/sP D=128 FlashGQA (`uni4_d128`, `cow4_d128`) and low-register bit-trick `gemv_q4_0ulp_b4` MUST maintain bit-exact `memcmp == 0` 0-ULP parity across B=1..512 and end-to-end token parity; (2) Marlin's `GroundedConsultationExecutor` MUST close the full routing -> verbatim grounding -> raw-evidence pull-through -> live Frontier -> Anti-LWW M2 writeback -> oracle M1 promotion -> dynamic `R*` compaction loop fail-closed with zero silent fallbacks; (3) mid-flight structural edits triggering dynamic `R*` compaction (Epoch 1 -> Epoch 2) MUST reject stale pre-compaction writebacks (`rejected_stale_epoch`) and charge honest post-compaction re-priming costs to BOTH Arm 2 and Hybrid arms; and (4) quality admission MUST enforce BOTH multi-defect recall (including 3-hop defect chains) AND false-positive control on clean red-herring decoys (`benchmark_decoys_falsely_flagged <= max_benchmark_decoy_false_positives`) with strictly benchmark-scoped wording. */
+    }
+
     // -------------------------------------------------------------------------
     // Cross-Plane Boundary Records
     // -------------------------------------------------------------------------
@@ -184,6 +188,18 @@ package GraphKvEpochAndRouter {
         attribute withinArm2LatencyBudget : Boolean;
         attribute shadowRateWithinArm2Breakeven : Boolean;
         attribute ttlKeepaliveAndCompactionFenced : Boolean;
+    }
+
+    item def DynamicMultiDefectContract {
+        doc /* Phase 8 dynamic mid-flight compaction and multi-defect recall +
+           red-herring decoy precision admission contract. */
+        attribute overlaid4SgFlashAndLowRegGemvZeroUlp : Boolean;
+        attribute groundedExecutorClosedLoopFailClosed : Boolean;
+        attribute midFlightCompactionFencesStaleWriteback : Boolean;
+        attribute reprimeCostChargedToBothArms : Boolean;
+        attribute multiDefectIncluding3HopAllCaught : Boolean;
+        attribute zeroRedHerringDecoyFalsePositives : Boolean;
+        attribute shadowRateWithinArm2Breakeven : Boolean;
     }
 
     // -------------------------------------------------------------------------
@@ -319,6 +335,20 @@ package GraphKvEpochAndRouter {
             g.rawEvidencePullThroughEnabled and g.benchmarkSuiteDefectsAllCaught and
             g.withinArm2LatencyBudget and g.shadowRateWithinArm2Breakeven and
             g.ttlKeepaliveAndCompactionFenced
+    }
+
+    calc def DynamicMultiDefectAdmitted {
+        doc /* Admits a Phase 8 Dynamic Grounded Hybrid arm ONLY when overlaid
+           4-SG D=128 & low-reg GEMV 0-ULP, fail-closed GroundedConsultationExecutor,
+           mid-flight stale-epoch fencing, symmetric Epoch-2 re-prime accounting,
+           all planted multi-hop defects, zero red-herring decoy false positives,
+           and Arm 2 break-even compliance all hold. */
+        in item d : DynamicMultiDefectContract;
+        return : Boolean;
+        d.overlaid4SgFlashAndLowRegGemvZeroUlp and d.groundedExecutorClosedLoopFailClosed and
+            d.midFlightCompactionFencesStaleWriteback and d.reprimeCostChargedToBothArms and
+            d.multiDefectIncluding3HopAllCaught and d.zeroRedHerringDecoyFalsePositives and
+            d.shadowRateWithinArm2Breakeven
     }
 
     calc def UnifiedSystemBoundary {
@@ -580,6 +610,42 @@ package GraphKvEpochAndRouter {
             attribute :>> shadowRateWithinArm2Breakeven = false;
             attribute :>> ttlKeepaliveAndCompactionFenced = true;
         }
+        item admittedPhase8Dynamic3B : DynamicMultiDefectContract {
+            attribute :>> overlaid4SgFlashAndLowRegGemvZeroUlp = true;
+            attribute :>> groundedExecutorClosedLoopFailClosed = true;
+            attribute :>> midFlightCompactionFencesStaleWriteback = true;
+            attribute :>> reprimeCostChargedToBothArms = true;
+            attribute :>> multiDefectIncluding3HopAllCaught = true;
+            attribute :>> zeroRedHerringDecoyFalsePositives = true;
+            attribute :>> shadowRateWithinArm2Breakeven = true;
+        }
+        item rejectedDecoyFalsePositive : DynamicMultiDefectContract {
+            attribute :>> overlaid4SgFlashAndLowRegGemvZeroUlp = true;
+            attribute :>> groundedExecutorClosedLoopFailClosed = true;
+            attribute :>> midFlightCompactionFencesStaleWriteback = true;
+            attribute :>> reprimeCostChargedToBothArms = true;
+            attribute :>> multiDefectIncluding3HopAllCaught = true;
+            attribute :>> zeroRedHerringDecoyFalsePositives = false;
+            attribute :>> shadowRateWithinArm2Breakeven = true;
+        }
+        item rejectedUnfencedMidFlightStaleWriteback : DynamicMultiDefectContract {
+            attribute :>> overlaid4SgFlashAndLowRegGemvZeroUlp = true;
+            attribute :>> groundedExecutorClosedLoopFailClosed = true;
+            attribute :>> midFlightCompactionFencesStaleWriteback = false;
+            attribute :>> reprimeCostChargedToBothArms = true;
+            attribute :>> multiDefectIncluding3HopAllCaught = true;
+            attribute :>> zeroRedHerringDecoyFalsePositives = true;
+            attribute :>> shadowRateWithinArm2Breakeven = true;
+        }
+        item rejectedUnchargedReprimeCost : DynamicMultiDefectContract {
+            attribute :>> overlaid4SgFlashAndLowRegGemvZeroUlp = true;
+            attribute :>> groundedExecutorClosedLoopFailClosed = true;
+            attribute :>> midFlightCompactionFencesStaleWriteback = true;
+            attribute :>> reprimeCostChargedToBothArms = false;
+            attribute :>> multiDefectIncluding3HopAllCaught = true;
+            attribute :>> zeroRedHerringDecoyFalsePositives = true;
+            attribute :>> shadowRateWithinArm2Breakeven = true;
+        }
         MayClaimPeerTask(openSlot, 7) and
             not MayClaimPeerTask(openSlot, 6) and
             not MayClaimPeerTask(claimedSlot, 8) and
@@ -616,6 +682,10 @@ package GraphKvEpochAndRouter {
             not GroundedHybridAdmitted(rejectedMissedCriticalFact) and
             not GroundedHybridAdmitted(rejectedNoRawPullThrough) and
             not GroundedHybridAdmitted(rejectedAboveArm2Breakeven) and
+            DynamicMultiDefectAdmitted(admittedPhase8Dynamic3B) and
+            not DynamicMultiDefectAdmitted(rejectedDecoyFalsePositive) and
+            not DynamicMultiDefectAdmitted(rejectedUnfencedMidFlightStaleWriteback) and
+            not DynamicMultiDefectAdmitted(rejectedUnchargedReprimeCost) and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

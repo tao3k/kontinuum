@@ -414,6 +414,80 @@ Raw-Evidence Pull-Through, and Arm 2-Centric Multi-Wave (=W = 2, 4, 8=) Campaign
       <= Arm 2 break-even (=<= $1.040/hr= at =W=2=, =<= $1.291/hr= at =W=8=; at
       =$2.00/GPU-hr= high rental rates, Arm 2 remains preferred).
 
+Phase 8 Overlaid 4-SG =D=128= Metal Silicon, Marlin Closed-Loop
+=GroundedConsultationExecutor=, Mid-Flight Dynamic Compaction (=Epoch 1 -> 2=),
+and 6-Case Multi-Defect / Red-Herring Decoy Precision Campaign
+(=benchmarks/phase8-dynamic-multidefect-campaign.ss --live-deepseek=,
+=run=1796096110147=, Apple M2 Pro Metal =Qwen/Qwen2.5-3B-Instruct= Q4_0 + Marlin
+=grounded_executor.rs= commit =a66ad051= + live =deepseek-flash=):
+
+- *Empirically Pruned Phase 8 Apple Silicon 0-ULP Metal Kernels*
+  (=kontinuum_shaders_flash_gqa.h=, =kontinuum_shaders_gemm.h=,
+  =kontinuum_metal_exec.m=, =kontinuum_metal_runtime.m=): Real incompressible
+  36-layer-stride silicon ablation rejected pre-converted FP16-A =B<=8= decode
+  kernels (separate =f32_to_f16= barriers regressed =B=1/B=4= by +49..67 ms) and
+  retained ONLY the three verified net-win 0-ULP kernels: (1) 4-SG overlaid
+  =sPh/sP= (=10.88 KB= TG) =kont_msl_flash_gqa_h16_s32_uni4_d128= (*1.247x*
+  faster prefill FlashGQA across all 8 chunks, -361.2 ms); (2) 4-SG overlaid
+  =kont_msl_flash_gqa_h16_s32_cow4_d128= (*1.311x* faster =B=4= decode FlashGQA,
+  -1.44 ms/step); and (3) low-register IEEE-754 bit-trick
+  =kont_msl_gemv_q4_0ulp_b4= (=MaxThr 384 -> 576=, *1.20x* faster =B=4=
+  =lm_head=). Back-to-back live =Qwen2.5-3B Q4_0= A/B vs Phase 7: *100/100* GPU
+  0-ULP matrix, =BACKPRESSURE_AND_0ULP_OK=, exact token parity across cold
+  prefill / =B=1= / =B=4= waves, cold 4,102-tok prefill =10,592.4 -> 10,129.7 ms=
+  (*1.046x*, *-462.7 ms*), and concurrent 4-peer 48-tok decode avg
+  =2,632.1 -> 2,588.5 ms/wave= (*1.017x*, *-43.6 ms/wave*).
+- *Marlin Production =GroundedConsultationExecutor= & Decoy Precision Gate*
+  (=marlin-agent-core= =feat/kontinuum-graph-kv-bridge-phase8=, =a66ad051=):
+  Closes the full 3-tier difficulty routing -> deterministic M1 bypass ->
+  verbatim grounding -> immutable raw-evidence pull-through -> live Frontier ->
+  Anti-LWW epoch-fenced M2 writeback (=oracle_verified = false=) -> local oracle
+  =M2 -> M1= promotion -> dynamic =R*= compaction loop directly on
+  =SearchGatewayService::grounded_executor=. Extends
+  =evaluate_campaign_disposition= with explicit red-herring decoy false-positive
+  rejection (=max_benchmark_decoy_false_positives=) using benchmark-scoped FN/FP
+  wording. Zero =.unwrap_or*= / =.unwrap(= / =.expect(= across all 7 owned
+  bridge library modules; *20/20* offline tests (0.21 s) + *6/6* live
+  cross-process Rust + Phase 8 Metal + DeepSeek tests (21.31 s) pass.
+- *Arm 2-Centric Live Dynamic Multi-Defect & Mid-Flight Compaction Matrix
+  (=run=1796096110147=, 4 real defects incl. 3-hop =mod-18 x mod-34 x mod-10= +
+  2 clean red-herring decoys =mod-22= & =mod-25=, real structural edit + dynamic
+  =R*= compaction =Epoch 1 -> 2= between Wave 2 and Wave 3 with honest Epoch-2
+  re-priming charged to BOTH arms; assumed local shadow rate =$0.50/GPU-hr=
+  disclosed alongside =$0.00= and =$2.00= sensitivity)*:
+
+| Regime & Waves (=4W= turns + 6-case audit) | Arm 2 Frozen DeepSeek USD / Wall (ms) | Arm 4d Phase 8 3B API / Local GPU (ms) | Arm 4d Total USD (@$0.00 / @$0.50 / @$2.00) | Delta vs Arm 2 (@$0.50, Local Share) | Break-Even Shadow Rate vs Arm 2 | Wall-Clock Delta vs Arm 2 (Honest) | Quality (Crit / Raw->Gnd Sem / Defects / Decoy FP) |
+|--------------------------------------------+---------------------------------------+----------------------------------------+---------------------------------------------+--------------------------------------+---------------------------------+------------------------------------+----------------------------------------------------|
+| =W = 2= Static Ep1 (8 turns) | =$0.012318= / 93,063 | =$0.002060= / 15,979 | =$0.002060= / *=$0.004280=* / *=$0.010938=* | *-65.3%* (*2.88x*, local 51.9%) | *=$2.311/GPU-hr=* (beats @$2.00!) | +74,825 ms (+80.4%, Cloud tail) | 48/48 / 29->*32/32* (2/8 esc) / *4/4* / *0/2* |
+| =W = 4= Dynamic Ep1->Ep2 (16 turns) | =$0.016043= / 120,035 (Ep2 cold=3,561) | =$0.002958= / 31,952 (incl. 9,188ms Ep2) | =$0.002958= / *=$0.007396=* / =$0.020709= | *-53.9%* (*2.17x*, local 60.0%) | *=$1.474/GPU-hr=* | +70,006 ms (+58.3%, Cloud tail) | 96/96 / 58->*64/64* (5/16 esc) / *4/4* / *0/2* |
+| =W = 8= Dynamic Ep1->Ep2 (32 turns) | =$0.021737= / 131,178 (Ep2 cold=3,561) | =$0.003460= / 45,608 (incl. 9,188ms Ep2) | =$0.003460= / *=$0.009794=* / =$0.028798= | *-54.9%* (*2.22x*, local 64.7%) | *=$1.443/GPU-hr=* | +75,117 ms (+57.3%, Cloud tail) | 192/192 / 120->*128/128* (7/32 esc) / *4/4* / *0/2* |
+
+- *Non-Substitutable Infra Gates, Mid-Flight Churn Honesty & Adversarial 3-Hop Rescue*:
+  - COW HBM sharing =259/944= (*72.56%* saved); =4 -> 3= selective cancel freed
+    *2* slabs (=surviving_ttl_hits = #t=, =ep2_cow_hits = #t=); local =0-ULP = #t=;
+    =Anti-LWW = #t=; =decoy_zero_drift = #t= (Marlin Open EDB ignored clean
+    decoy comment edits); mid-flight dynamic =R* = 1= compaction (=epoch 1 -> 2=)
+    rejected stale Epoch-1 writeback (=midflight_stale_rejected = #t=); live
+    =ttl_keepalive = send_keepalive= (=pings = 1=).
+  - *Adversarial 3-Hop Omission Red-Team Gate* (=mod-34= deliberately dropped
+    from =mod-18 x mod-34 x mod-10=): Verbatim raw-evidence pull restored =mod-34=
+    -> Live DeepSeek rescued 3-hop D3 (=adv_3hop_rescued = #t=) while flagging
+    *0/2* clean decoys (*4/4 defects detected (0 missed), 0/2 red-herring decoys
+    falsely flagged in benchmark suite; does not generalize to universal FN/FP rates*).
+  - *Honest Adversarial Boundaries*: (1) Under mid-flight structural edits,
+    linear-prefix Epoch-2 re-priming (=9,188 ms=) lowers break-even from
+    =$2.311/GPU-hr= (static =W=2=) to =$1.474= / =$1.443/GPU-hr= (=W=4/8=), so
+    at =$2.00/GPU-hr= rental rates Arm 2 reclaims the cost lead whenever mid-flight
+    churn occurs — directly motivating ModelSpec DAG-Attention non-prefix KV
+    reuse in the next phase; (2) Upstream =deepseek-flash= multi-hop reasoning
+    tail variance caused Arm 4d's 6-case async audit thread to take ~152 s vs
+    Arm 2's ~80 s (+74.8 s wall delta; Waves 3..8 incremental wall was matched
+    at 38.4 s vs 38.1 s), meaning strict latency-SLA workloads must still route
+    or cap reasoning budgets rather than assuming hybrid is always faster
+    (=phase8_dynamic_multidefect_silicon_witness=,
+    =midFlightCompactionAndDecoyPrecisionTest=, =DynamicMultiDefectAdmitted=).
+
+[[file:../../benchmarks/phase8-dynamic-multidefect-campaign.ss][Reproducible Phase 8 dynamic 6-case multi-defect & mid-flight compaction campaign]] ·
 [[file:../../benchmarks/phase7-grounded-multiwave-campaign.ss][Reproducible Phase 7 Arm 2-centric grounded multi-wave (W=2,4,8) campaign]] ·
 [[file:../../benchmarks/phase6-quality-and-cost-campaign.ss][Reproducible Phase 6 36-module heterogeneous quality-equivalence & multi-model cost campaign]] ·
 [[file:../../benchmarks/phase5-async-prefill-metal-marlin-deepseek.ss][Reproducible Phase 5 live 4-peer async-overlapped Metal+Marlin+DeepSeek harness]] ·

@@ -117,7 +117,9 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             g_metal_rt.pso_flash_gqa_h16_s32_merge_d64 = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_h16_s32_merge_d64", false, KONT_FLASH_FAST_SPLITS);
             g_metal_rt.pso_flash_gqa_h16_s32_1row_d128 = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_h16_s32_1row_d128", false, KONT_FLASH_FAST_SPLITS);
             g_metal_rt.pso_flash_gqa_h16_s32_cow8_d128 = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_h16_s32_cow8_d128", false, KONT_FLASH_FAST_SPLITS);
+            g_metal_rt.pso_flash_gqa_h16_s32_cow4_d128 = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_h16_s32_cow4_d128", false, KONT_FLASH_FAST_SPLITS);
             g_metal_rt.pso_flash_gqa_h16_s32_uni_d128  = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_h16_s32_uni_d128", false, KONT_FLASH_FAST_SPLITS);
+            g_metal_rt.pso_flash_gqa_h16_s32_uni4_d128 = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_h16_s32_uni4_d128", false, KONT_FLASH_FAST_SPLITS);
             g_metal_rt.pso_flash_gqa_h16_s32_merge_d128 = compile_flash_pso(dev, lib, @"kont_msl_flash_gqa_h16_s32_merge_d128", false, KONT_FLASH_FAST_SPLITS);
             if ([dev.name isEqualToString:@"Apple M2 Pro"]) {
                 g_metal_rt.pso_gemm_f16_strict_tile = compile_pso(dev, lib, @"kont_msl_gemm_f16_strict_tile");
@@ -157,7 +159,8 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 !g_metal_rt.pso_flash_gqa_h16_s32_1row_d64 || !g_metal_rt.pso_flash_gqa_h16_s32_cow8_d64 ||
                 !g_metal_rt.pso_flash_gqa_h16_s32_2slab_d64 || !g_metal_rt.pso_flash_gqa_h16_s32_merge_d64 ||
                 !g_metal_rt.pso_flash_gqa_h16_s32_1row_d128 || !g_metal_rt.pso_flash_gqa_h16_s32_cow8_d128 ||
-                !g_metal_rt.pso_flash_gqa_h16_s32_uni_d128 || !g_metal_rt.pso_flash_gqa_h16_s32_merge_d128 ||
+                !g_metal_rt.pso_flash_gqa_h16_s32_cow4_d128 || !g_metal_rt.pso_flash_gqa_h16_s32_uni_d128 ||
+                !g_metal_rt.pso_flash_gqa_h16_s32_uni4_d128 || !g_metal_rt.pso_flash_gqa_h16_s32_merge_d128 ||
                 !g_metal_rt.pso_residual_add || !g_metal_rt.pso_swiglu ||
                 !g_metal_rt.pso_bitset_argmax) {
                 return;
@@ -357,10 +360,10 @@ int32_t kont_metal_verify_0ulp_gemm_q4(uint32_t dim, uint32_t batch_size) {
         id<MTLBuffer> bufFusedN   = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
         id<MTLBuffer> bufFused64  = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
         id<MTLBuffer> bufAf16     = [rt->device newBufferWithLength:(size_t)dim * batch_size * sizeof(uint16_t) options:MTLResourceStorageModeShared];
-        id<MTLBuffer> bufC_1sg    = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
-        id<MTLBuffer> bufC_64f16  = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
-        id<MTLBuffer> bufFused1sg = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
-        id<MTLBuffer> bufFused32f = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufC_1sg     = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufC_64f16   = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufFused1sg  = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufFused32f  = [rt->device newBufferWithLength:row_bytes * batch_size options:MTLResourceStorageModeShared];
         if (!bufA || !bufW || !bufW2 || !bufC1 || !bufC_8x32 || !bufC_8sg64 || !bufCN ||
             !bufPart1 || !bufPartN || !bufSk1 || !bufSkN ||
             !bufGemv1 || !bufGemvN || !bufRefUp || !bufFused8 || !bufFusedN || !bufFused64 ||
@@ -781,11 +784,13 @@ int32_t kont_metal_verify_0ulp_flash_gqa_d128_s32(uint32_t n_heads, uint32_t bat
         id<MTLBuffer> bufPosUni  = [rt->device newBufferWithLength:pos_bytes      options:MTLResourceStorageModeShared];
         id<MTLBuffer> bufSplitO  = [rt->device newBufferWithLength:split_o_bytes  options:MTLResourceStorageModeShared];
         id<MTLBuffer> bufSplitMS = [rt->device newBufferWithLength:split_ms_bytes options:MTLResourceStorageModeShared];
-        id<MTLBuffer> bufH16_1   = [rt->device newBufferWithLength:row_bytes      options:MTLResourceStorageModeShared];
-        id<MTLBuffer> bufH16_Cow = [rt->device newBufferWithLength:q_bytes        options:MTLResourceStorageModeShared];
-        id<MTLBuffer> bufH16_Uni = [rt->device newBufferWithLength:q_bytes        options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufH16_1    = [rt->device newBufferWithLength:row_bytes      options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufH16_Cow  = [rt->device newBufferWithLength:q_bytes        options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufH16_Cow4 = [rt->device newBufferWithLength:q_bytes        options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufH16_Uni  = [rt->device newBufferWithLength:q_bytes        options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufH16_Uni4 = [rt->device newBufferWithLength:q_bytes        options:MTLResourceStorageModeShared];
         if (!bufQ || !bufSlab || !bufPT || !bufPos || !bufPTUni || !bufPosUni ||
-            !bufSplitO || !bufSplitMS || !bufH16_1 || !bufH16_Cow || !bufH16_Uni) return 0;
+            !bufSplitO || !bufSplitMS || !bufH16_1 || !bufH16_Cow || !bufH16_Cow4 || !bufH16_Uni || !bufH16_Uni4) return 0;
 
         float *q = (float *)bufQ.contents;
         for (size_t i = 0; i < (size_t)batch_size * H; ++i) q[i] = sinf((float)(i * 13u + 7u) * 0.017f) * 0.6f;
@@ -844,11 +849,35 @@ int32_t kont_metal_verify_0ulp_flash_gqa_d128_s32(uint32_t n_heads, uint32_t bat
         [enc setBuffer:bufH16_Uni offset:0 atIndex:2]; [enc setBytes:&rpN length:sizeof(rpN) atIndex:3];
         [enc dispatchThreadgroups:MTLSizeMake(n_heads, batch_size, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
 
+        [enc setComputePipelineState:rt->pso_flash_gqa_h16_s32_cow4_d128];
+        [enc setBuffer:bufQ offset:0 atIndex:0]; [enc setBuffer:bufSlab offset:0 atIndex:1];
+        [enc setBuffer:bufPT offset:0 atIndex:2]; [enc setBuffer:bufPos offset:0 atIndex:3];
+        [enc setBuffer:bufSplitO offset:0 atIndex:4]; [enc setBuffer:bufSplitMS offset:0 atIndex:5];
+        [enc setBytes:&rpN length:sizeof(rpN) atIndex:6];
+        [enc dispatchThreadgroups:MTLSizeMake(n_kv_heads, (batch_size + 3u) / 4u, splits) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        [enc setComputePipelineState:rt->pso_flash_gqa_h16_s32_merge_d128];
+        [enc setBuffer:bufSplitO offset:0 atIndex:0]; [enc setBuffer:bufSplitMS offset:0 atIndex:1];
+        [enc setBuffer:bufH16_Cow4 offset:0 atIndex:2]; [enc setBytes:&rpN length:sizeof(rpN) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake(n_heads, batch_size, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+
+        [enc setComputePipelineState:rt->pso_flash_gqa_h16_s32_uni4_d128];
+        [enc setBuffer:bufQ offset:0 atIndex:0]; [enc setBuffer:bufSlab offset:0 atIndex:1];
+        [enc setBuffer:bufPTUni offset:0 atIndex:2]; [enc setBuffer:bufPosUni offset:0 atIndex:3];
+        [enc setBuffer:bufSplitO offset:0 atIndex:4]; [enc setBuffer:bufSplitMS offset:0 atIndex:5];
+        [enc setBytes:&rpN length:sizeof(rpN) atIndex:6];
+        [enc dispatchThreadgroups:MTLSizeMake(n_kv_heads, (batch_size + 3u) / 4u, splits) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        [enc setComputePipelineState:rt->pso_flash_gqa_h16_s32_merge_d128];
+        [enc setBuffer:bufSplitO offset:0 atIndex:0]; [enc setBuffer:bufSplitMS offset:0 atIndex:1];
+        [enc setBuffer:bufH16_Uni4 offset:0 atIndex:2]; [enc setBytes:&rpN length:sizeof(rpN) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake(n_heads, batch_size, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+
         [enc endEncoding];
         [cb commit];
         [cb waitUntilCompleted];
         return (memcmp(bufH16_1.contents, bufH16_Cow.contents, row_bytes) == 0 &&
-                memcmp(bufH16_1.contents, bufH16_Uni.contents, row_bytes) == 0) ? 1 : 0;
+                memcmp(bufH16_1.contents, bufH16_Cow4.contents, row_bytes) == 0 &&
+                memcmp(bufH16_1.contents, bufH16_Uni.contents, row_bytes) == 0 &&
+                memcmp(bufH16_1.contents, bufH16_Uni4.contents, row_bytes) == 0) ? 1 : 0;
     }
 }
 

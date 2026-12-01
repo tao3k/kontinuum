@@ -450,4 +450,89 @@ module structural_semantic_router {
       not(invGroundedCloudSafety(mutantMissingCatalog))
     })
   }
+
+  // 5. Phase 8: Mid-Flight Dynamic Compaction (Epoch 1 -> 2) Stale-Fence +
+  //    6-Case Multi-Defect (incl. 3-hop {18, 34, 10}) Recall & Red-Herring Decoy
+  //    False-Positive Control + Negative Mutants.
+  type MultiDefectAuditState = {
+    cloudVisibleModules: Set[int],
+    flaggedDecoys: Set[int],
+    defectsCaught: int,
+    decoyFalsePositives: int
+  }
+
+  pure def multiDefectsVisible(mods: Set[int]): int = {
+    val d1 = if (mods.contains(17) and mods.contains(29)) 1 else 0;
+    val d2 = if (mods.contains(8) and mods.contains(31)) 1 else 0;
+    val d3 = if (mods.contains(18) and mods.contains(34) and mods.contains(10)) 1 else 0;
+    val d4 = if (mods.contains(6) and mods.contains(27)) 1 else 0;
+    d1 + d2 + d3 + d4
+  }
+
+  pure def runMultiDefectAudit(
+    reqMods: Set[int],
+    localMods: Set[int],
+    rawCatalog: Set[int],
+    cleanDecoys: Set[int],
+    pullRaw: bool,
+    falseFlags: Set[int]
+  ): MultiDefectAuditState = {
+    val missing = reqMods.exclude(localMods);
+    val pulled = if (pullRaw) missing.intersect(rawCatalog) else Set();
+    val visible = localMods.union(pulled);
+    val fpSet = falseFlags.intersect(cleanDecoys);
+    {
+      cloudVisibleModules: visible,
+      flaggedDecoys: fpSet,
+      defectsCaught: multiDefectsVisible(visible),
+      decoyFalsePositives: fpSet.size()
+    }
+  }
+
+  pure def invMultiDefectPrecisionRecallSafe(a: MultiDefectAuditState): bool =
+    a.defectsCaught == 4 and a.decoyFalsePositives == 0
+
+  run midFlightCompactionAndDecoyPrecisionTest = {
+    // Part A: Mid-flight dynamic compaction between Wave 2 and Wave 3 (Epoch 1 -> 2)
+    val sEp1 = onLocalDistill(initSharedContext, 108);
+    val ep1 = sEp1.epoch;
+    val sEp2 = onEpochAdvance(sEp1);
+    val sStaleSafe = onFrontierConsultAndWriteback(sEp2, ep1, 401, false, true);
+    val sStaleMutant = onUnsafeMutantWriteback(sEp2, ep1, 401, false, true);
+
+    // Part B: 6-Case Audit (4 real defects incl. 3-hop {18, 34, 10} + 2 clean decoys {22, 25})
+    val required = Set(6, 8, 10, 17, 18, 27, 29, 31, 34);
+    val rawCatalog = Set(6, 8, 10, 17, 18, 22, 25, 27, 29, 31, 34);
+    val cleanDecoys = Set(22, 25);
+    // Adversarial omission: local compressor drops middle hop mod-34 from 3-hop defect D3!
+    val lossyMissingHop34 = Set(6, 8, 10, 17, 18, 27, 29, 31);
+
+    // Safe grounded audit: pulls verbatim mod-34 -> catches 4/4 defects and flags 0/2 decoys!
+    val safeAudit = runMultiDefectAudit(required, lossyMissingHop34, rawCatalog, cleanDecoys, true, Set());
+
+    // Negative Mutant 1: Lossy summary without raw pull misses 3-hop defect D3 (3/4)!
+    val mutantMissed3Hop = runMultiDefectAudit(required, lossyMissingHop34, rawCatalog, cleanDecoys, false, Set());
+
+    // Negative Mutant 2: Over-eager auditor catches 4/4 defects BUT falsely flags clean decoy mod-22 (FP=1/2)!
+    val mutantDecoyFp = runMultiDefectAudit(required, lossyMissingHop34, rawCatalog, cleanDecoys, true, Set(22));
+
+    init.expect(and {
+      sEp2.epoch == ep1 + 1,
+      not(sStaleSafe.m1Facts.contains(401)),
+      not(sStaleSafe.advisoryFindings.contains(401)),
+      invProtocolSafe(sStaleSafe),
+      not(invProtocolSafe(sStaleMutant)),
+      sStaleMutant.staleWritebacksApplied == 1,
+      // Precision + Recall gate:
+      invMultiDefectPrecisionRecallSafe(safeAudit),
+      safeAudit.defectsCaught == 4,
+      safeAudit.decoyFalsePositives == 0,
+      // Negative mutants caught:
+      mutantMissed3Hop.defectsCaught == 3,
+      not(invMultiDefectPrecisionRecallSafe(mutantMissed3Hop)),
+      mutantDecoyFp.defectsCaught == 4,
+      mutantDecoyFp.decoyFalsePositives == 1,
+      not(invMultiDefectPrecisionRecallSafe(mutantDecoyFp))
+    })
+  }
 }
