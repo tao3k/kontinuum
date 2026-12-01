@@ -19,7 +19,10 @@
 ;;;   cpu-vs-metal — Portable C11 SMP CPU vs Metal Exact Parity & Throughput
 ;;;   multi-choice — ADR-0018 ABBA Native Zero-Copy COW Multi-Choice (n=4 & n=8)
 ;;;                  vs Independent Cold Requests (wall speedup, KV slabs saved, 0-ULP)
-;;;   all          — Execute single-req, spec-coexec, cpu-vs-metal, multi-choice, and tiering-13k
+;;;   quant-tiled  — ADR-0021 Parametric 0-ULP AMX Multi-Quant Serving Benchmark
+;;;                  across standalone q8_0.gguf + HF bf16/fp8_e4m3/q4_k_m/q6_k
+;;;                  (cold prefill, ABBA w=0 vs w=4 spec, ABBA COW n=4, metadata ID)
+;;;   all          — Execute single-req, spec-coexec, cpu-vs-metal, multi-choice, quant-tiled, and tiering-13k
 
 (import "lib/eval-http.ss")
 
@@ -418,6 +421,117 @@
             '(4 8)))
         (finally (kill-pid! pid) (with-catch void (lambda () (process-status proc))) (close-port proc))))))
 
+;; ============================================================================
+;; Scenario 6: ADR-0021 Parametric 0-ULP Multi-Quant AMX Serving Benchmark
+;; ============================================================================
+(def (run-quant-tiled-arm serve-bin label model-path dtype (extra-env '()))
+  (let* ((port (pick-free-port))
+         (proc (launch-serve-env serve-bin port model-path dtype 1024 4096 extra-env 240))
+         (pid (process-pid proc)))
+    (try
+      (let* ((_h (let-values (((sth bh) (http-json port "GET" "/health")))
+                   (unless (= sth 200) (error "quant-tiled /health failed" label sth bh))
+                   bh))
+             (model-id (or (hget _h "model") ""))
+             (unit "Kontinuum ADR-0021 parametric 0-ULP AMX multi-quant tiled compute verification context.\n")
+             (pf-prompt (string-append (str-repeat unit 68) "\nSummarize the verification invariant in one concise sentence:\n"))
+             (spec-prompt "Mirror this exact JSON object verbatim: {\"status\":\"healthy\",\"service\":\"kontinuum-core\",\"region\":\"us-west-2\",\"code\":200,\"ok\":true}")
+             (call-pf
+              (lambda ()
+                (let ((t0 (now-ms)))
+                  (let-values (((st b)
+                                (http-json port "POST" "/v1/completions"
+                                  (hash ("prompt" pf-prompt) ("max_tokens" 24)
+                                        ("temperature" 0.0) ("disable_sharing" #t)
+                                        ("verify_logits_hash" #t)))))
+                    (unless (= st 200) (error "quant-tiled prefill failed" label st b))
+                    (hash ("ms" (- (now-ms) t0))
+                          ("ptoks" (hpath b "usage" "prompt_tokens"))
+                          ("ctoks" (hpath b "usage" "completion_tokens"))
+                          ("lg" (hpath b "kontinuum" "logits_chain_fnv64")))))))
+             (call-spec
+              (lambda (sw)
+                (let ((t0 (now-ms)))
+                  (let-values (((st b)
+                                (http-json port "POST" "/v1/chat/completions"
+                                  (hash ("messages" (list (hash ("role" "user") ("content" spec-prompt))))
+                                        ("max_tokens" 48) ("temperature" 0.0)
+                                        ("speculative_w" sw) ("verify_logits_hash" #t)
+                                        ("disable_sharing" #t)))))
+                    (unless (= st 200) (error "quant-tiled spec failed" label sw st b))
+                    (hash ("ms" (- (now-ms) t0))
+                          ("txt" (hpath (car (hget b "choices")) "message" "content"))
+                          ("lg" (hpath b "kontinuum" "logits_chain_fnv64"))
+                          ("acc" (or (hpath b "kontinuum" "speculative" "accepted_tokens") 0))
+                          ("passes" (or (hpath b "kontinuum" "speculative" "verify_passes") 0)))))))
+             (call-cow4
+              (lambda ()
+                (let ((t0 (now-ms)))
+                  (let-values (((st b)
+                                (http-json port "POST" "/v1/completions"
+                                  (hash ("prompt" pf-prompt) ("n" 4) ("max_tokens" 24)
+                                        ("temperature" 0.8) ("top_p" 0.9) ("min_p" 0.05)
+                                        ("presence_penalty" 0.3) ("seed" 4242)
+                                        ("disable_sharing" #t)))))
+                    (unless (= st 200) (error "quant-tiled cow4 failed" label st b))
+                    (hash ("ms" (- (now-ms) t0))
+                          ("slabs_sv" (or (hpath b "kontinuum" "cow_prompt_slabs_saved") 0))
+                          ("texts" (map (lambda (c) (hget c "text")) (hget b "choices"))))))))
+             (call-indep4
+              (lambda ()
+                (let ((t0 (now-ms)))
+                  (run-parallel
+                    (map (lambda (k)
+                           (lambda ()
+                             (let-values (((st b)
+                                           (http-json port "POST" "/v1/completions"
+                                             (hash ("prompt" pf-prompt) ("n" 1) ("max_tokens" 24)
+                                                   ("temperature" 0.8) ("top_p" 0.9) ("min_p" 0.05)
+                                                   ("presence_penalty" 0.3) ("seed" (+ 4242 (* k 97)))
+                                                   ("disable_sharing" #t)))))
+                               (unless (= st 200) (error "quant-tiled indep4 failed" label k st b))
+                               st)))
+                         '(0 1 2 3)))
+                  (- (now-ms) t0))))
+             (_warm (call-pf))
+             (pf1 (call-pf)) (pf2 (call-pf))
+             (pf-ms (* 0.5 (+ (hget pf1 "ms") (hget pf2 "ms"))))
+             (pf-0ulp? (equal? (hget pf1 "lg") (hget pf2 "lg")))
+             ;; ABBA spec w=0 vs w=4
+             (s0a (call-spec 0)) (s4a (call-spec 4)) (s4b (call-spec 4)) (s0b (call-spec 0))
+             (w0-ms (* 0.5 (+ (hget s0a "ms") (hget s0b "ms"))))
+             (w4-ms (* 0.5 (+ (hget s4a "ms") (hget s4b "ms"))))
+             (spec-0ulp? (and (equal? (hget s0a "txt") (hget s4a "txt"))
+                              (equal? (hget s0a "lg")  (hget s4a "lg"))
+                              (equal? (hget s4a "txt") (hget s4b "txt"))))
+             ;; ABBA COW n=4 vs 4x independent
+             (i0 (call-indep4)) (c1 (call-cow4)) (c2 (call-cow4)) (i3 (call-indep4))
+             (ind-ms (* 0.5 (+ i0 i3)))
+             (cow-ms (* 0.5 (+ (hget c1 "ms") (hget c2 "ms"))))
+             (cow-0ulp? (equal? (hget c1 "texts") (hget c2 "texts")))
+             (m-end (get-metrics port))
+             (live-end (or (hget m-end "live_cow_slabs") -1)))
+        (displayln "  [quant-tiled " label "] model_id=" model-id
+                   " | pf(~" (hget pf1 "ptoks") "t->24t)=" (r1 pf-ms) "ms (0ulp=" pf-0ulp? ")"
+                   " | spec(w0->w4)=" (r1 w0-ms) "->" (r1 w4-ms) "ms (" (r2 (/ w0-ms (max 0.1 w4-ms))) "x, acc="
+                   (hget s4a "acc") "/" (hget s4a "passes") "p, 0ulp=" spec-0ulp? ")"
+                   " | cow_n4=" (r1 ind-ms) "->" (r1 cow-ms) "ms (" (r2 (/ ind-ms (max 0.1 cow-ms))) "x, sv="
+                   (hget c1 "slabs_sv") ", 0ulp=" cow-0ulp? ")"
+                   " | live_slabs=" live-end)
+        (force-output))
+      (finally (kill-pid! pid) (with-catch void (lambda () (process-status proc))) (close-port proc)))))
+
+(def (run-scenario-quant-tiled serve-bin)
+  (displayln "\n=== Scenario: quant-tiled (ADR-0021 Parametric 0-ULP AMX Multi-Quant ABBA) | " (host-uptime) " ===")
+  (force-output)
+  (when (file-exists? ".cache/models/qwen25-0.5b-q8_0.gguf")
+    (run-quant-tiled-arm serve-bin "0.5B-q8_0.gguf(mmap)" ".cache/models/qwen25-0.5b-q8_0.gguf" "auto"
+                         (list "KONTINUUM_TOKENIZER_PATH=.cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json")))
+  (for-each
+    (lambda (dt)
+      (run-quant-tiled-arm serve-bin (string-append "0.5B-" dt) ".cache/models/Qwen2.5-0.5B-Instruct" dt))
+    '("bf16" "fp8_e4m3" "q4_k_m" "q6_k")))
+
 (def (main . args)
   (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
          (scenario (if (pair? args) (car args) "all"))
@@ -441,6 +555,8 @@
         (begin (run-scenario-multi-choice serve-bin "0.5b" "q4_0")
                (run-scenario-multi-choice serve-bin "3b" "q4_0"))
         (run-scenario-multi-choice serve-bin model-tag dtype-ov)))
+     ((string=? scenario "quant-tiled")
+      (run-scenario-quant-tiled serve-bin))
      ((string=? scenario "single-req")
       (run-scenario-single-req serve-bin model-tag dtype-ov))
      ((string=? scenario "cpu-vs-metal")
@@ -450,6 +566,7 @@
       (run-scenario-spec-coexec serve-bin model-tag "q4_0")
       (run-scenario-cpu-vs-metal serve-bin)
       (run-scenario-multi-choice serve-bin model-tag "q4_0")
+      (run-scenario-quant-tiled serve-bin)
       (run-scenario-tiering-13k serve-bin model-tag dtype-ov))
      (else
-      (error "Unknown scenario (expected: tiering-13k | spec-coexec | multi-choice | single-req | cpu-vs-metal | all)" scenario)))))
+      (error "Unknown scenario (expected: tiering-13k | spec-coexec | multi-choice | quant-tiled | single-req | cpu-vs-metal | all)" scenario)))))

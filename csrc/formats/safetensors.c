@@ -146,6 +146,28 @@ static int json_get_str(const char *json, const char *key, char *out, size_t out
     return 1;
 }
 
+static int json_get_first_array_str(const char *json, const char *key, char *out, size_t out_cap) {
+    char needle[96];
+    snprintf(needle, sizeof(needle), "\"%s\"", key);
+    const char *p = strstr(json, needle);
+    if (!p) return 0;
+    const char *c = strchr(p + strlen(needle), ':');
+    if (!c) return 0;
+    const char *lb = strchr(c + 1, '[');
+    if (!lb) return 0;
+    const char *rb = strchr(lb + 1, ']');
+    if (!rb) return 0;
+    const char *q1 = strchr(lb + 1, '"');
+    if (!q1 || q1 >= rb) return 0;
+    const char *q2 = strchr(q1 + 1, '"');
+    if (!q2 || q2 >= rb) return 0;
+    size_t len = (size_t)(q2 - (q1 + 1));
+    if (len == 0u || len >= out_cap) return 0;
+    memcpy(out, q1 + 1, len);
+    out[len] = '\0';
+    return 1;
+}
+
 void kont_parse_hf_arch_name(const char *model_dir, char *arch_out, size_t arch_cap) {
     if (!model_dir || !arch_out || arch_cap < 8u) return;
     char cfg_path[1024];
@@ -161,6 +183,47 @@ void kont_parse_hf_arch_name(const char *model_dir, char *arch_out, size_t arch_
     if (fread(cfg, 1, (size_t)sz, fp) == (size_t)sz) {
         cfg[sz] = '\0';
         (void)json_get_str(cfg, "model_type", arch_out, arch_cap);
+    }
+    free(cfg);
+    fclose(fp);
+}
+
+/* ADR-0021 (Quint #29 & Lean Thm 103): Path-rename-invariant HF model identity.
+ * Derives identity solely from container `config.json` metadata (`_name_or_path`
+ * if non-path, else `architectures[0]` stem + structural dimensions, else
+ * `arch_name` + dimensions) — NEVER from filesystem directory or filename strings. */
+void kont_parse_hf_model_name(const char *model_dir, const char *arch_name,
+                              uint32_t n_layers, uint32_t hidden_dim,
+                              char *name_out, size_t name_cap) {
+    if (!name_out || name_cap < 16u) return;
+    const char *arch = (arch_name && arch_name[0]) ? arch_name : "transformer";
+    snprintf(name_out, name_cap, "%s-%uL-%ud", arch, n_layers, hidden_dim);
+    if (!model_dir || !model_dir[0]) return;
+
+    char cfg_path[1024];
+    snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", model_dir);
+    FILE *fp = fopen(cfg_path, "rb");
+    if (!fp) return;
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return; }
+    long sz = ftell(fp);
+    if (sz <= 0 || sz > 1048576) { fclose(fp); return; }
+    rewind(fp);
+    char *cfg = (char *)malloc((size_t)sz + 1u);
+    if (!cfg) { fclose(fp); return; }
+    if (fread(cfg, 1, (size_t)sz, fp) == (size_t)sz) {
+        cfg[sz] = '\0';
+        char tmp[128] = "";
+        if (json_get_str(cfg, "_name_or_path", tmp, sizeof(tmp)) &&
+            tmp[0] != '\0' && tmp[0] != '/' && tmp[0] != '.') {
+            snprintf(name_out, name_cap, "%s", tmp);
+        } else if (json_get_first_array_str(cfg, "architectures", tmp, sizeof(tmp)) && tmp[0] != '\0') {
+            const char *suf = "ForCausalLM";
+            size_t tlen = strlen(tmp), slen = strlen(suf);
+            if (tlen > slen && strcmp(tmp + tlen - slen, suf) == 0) {
+                tmp[tlen - slen] = '\0';
+            }
+            snprintf(name_out, name_cap, "%s-%uL-%ud", tmp, n_layers, hidden_dim);
+        }
     }
     free(cfg);
     fclose(fp);
@@ -589,6 +652,8 @@ kont_model_t *kont_load_hf_dir_f16(const char *model_dir, uint32_t tokens_per_bl
     m->rms_eps = rms_eps;
     m->rope_theta = rope_theta;
     kont_parse_hf_arch_name(model_dir, m->arch_name, sizeof(m->arch_name));
+    kont_parse_hf_model_name(model_dir, m->arch_name, m->n_layers, m->hidden_dim,
+                             m->model_name, sizeof(m->model_name));
 
     int ok = 1;
     uint32_t sh = 0;

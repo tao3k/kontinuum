@@ -250,6 +250,7 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
     }
 
     char arch[32] = "llama";
+    char gname[128] = "";
     uint32_t n_layers = 0, hidden_dim = 0, n_heads = 0, n_kv_heads = 0, ffn_dim = 0, vocab_size = 0;
     uint32_t mla_kv_lora_rank = 0, mla_qk_nope_dim = 0, mla_qk_rope_dim = 0, mla_sparse_topk = 0;
     uint32_t n_routed_experts = 0, n_experts_per_tok = 0, moe_ffn_dim = 0, shared_ffn_dim = 0, moe_routing_kind = 0;
@@ -267,6 +268,10 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
         }
         if (strcmp(key, "general.architecture") == 0 && vtype == GGUF_TYPE_STRING) {
             if (!rd_str(&cur, arch, sizeof(arch))) { munmap(mapped, file_size); return NULL; }
+            continue;
+        }
+        if (strcmp(key, "general.name") == 0 && vtype == GGUF_TYPE_STRING) {
+            if (!rd_str(&cur, gname, sizeof(gname))) { munmap(mapped, file_size); return NULL; }
             continue;
         }
         if (strcmp(key, "general.alignment") == 0) {
@@ -411,6 +416,11 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
     m->rope_neox  = has_rope_neox ? rope_neox_val
                                   : ((strcmp(arch, "qwen2") == 0 || strcmp(arch, "qwen3") == 0) ? 1u : 0u);
     snprintf(m->arch_name, sizeof(m->arch_name), "%s", arch);
+    if (gname[0] != '\0') {
+        snprintf(m->model_name, sizeof(m->model_name), "%s", gname);
+    } else {
+        snprintf(m->model_name, sizeof(m->model_name), "%s-%uL-%ud", arch, n_layers, hidden_dim);
+    }
     if (is_mla) {
         m->state_kind             = (uint32_t)KONT_STATE_MLA_LATENT;
         m->mla_kv_lora_rank       = mla_kv_lora_rank;

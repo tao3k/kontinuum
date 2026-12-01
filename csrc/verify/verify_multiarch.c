@@ -141,12 +141,14 @@ static kont_model_t *build_arch_reference_model(int is_llama, int for_gguf, uint
     m->has_qkv_bias = 0u;
     if (is_llama) {
         snprintf(m->arch_name, sizeof(m->arch_name), "llama");
+        snprintf(m->model_name, sizeof(m->model_name), "meta-llama/Llama-3-2L-256d");
         m->has_qk_norm = 0u;
         m->rope_neox   = for_gguf ? 0u : 1u;
         m->rope_theta  = 500000.0f;
         m->rms_eps     = 1e-5f;
     } else {
         snprintf(m->arch_name, sizeof(m->arch_name), "qwen3");
+        snprintf(m->model_name, sizeof(m->model_name), "Qwen/Qwen3-2L-256d");
         m->has_qk_norm = 1u;
         m->rope_neox   = 1u;
         m->rope_theta  = 1000000.0f;
@@ -211,6 +213,7 @@ int32_t kont_emit_multiarch_e2e_fixture(const char *arch_name,
             if (cf) {
                 fprintf(cf,
                     "{\n"
+                    "  \"_name_or_path\": \"%s\",\n"
                     "  \"model_type\": \"%s\",\n"
                     "  \"architectures\": [\"%s\"],\n"
                     "  \"num_hidden_layers\": %u,\n"
@@ -223,6 +226,7 @@ int32_t kont_emit_multiarch_e2e_fixture(const char *arch_name,
                     "  \"rope_theta\": %.1f,\n"
                     "  \"tie_word_embeddings\": false\n"
                     "}\n",
+                    m->model_name,
                     is_llama ? "llama" : "qwen3",
                     is_llama ? "LlamaForCausalLM" : "Qwen3ForCausalLM",
                     m->n_layers, m->hidden_dim, m->n_heads, m->n_kv_heads,

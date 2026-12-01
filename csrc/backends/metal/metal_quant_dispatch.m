@@ -134,35 +134,46 @@ void kont_metal_encode_embed(kont_metal_runtime_t *rt, id<MTLComputeCommandEncod
     [enc dispatchThreads:MTLSizeMake(H, B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
 }
 
+static int ext_dtype_slot(kont_dtype_t w_dt) {
+    switch (w_dt) {
+        case KONT_DTYPE_BF16:     return 0;
+        case KONT_DTYPE_FP8_E4M3: return 1;
+        case KONT_DTYPE_Q8_0:     return 2;
+        case KONT_DTYPE_Q4_K_M:   return 3;
+        case KONT_DTYPE_Q6_K:     return 4;
+        default:                  return -1;
+    }
+}
+
 int kont_metal_encode_gemm_ext(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
                                kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K) {
-    if (w_dt == KONT_DTYPE_Q8_0 && B >= 2u) {
-        host_gemm_params_t p = {B, N, K};
-        [enc setComputePipelineState:rt->pso_gemm_q8_0_b8_0ulp];
-        [enc setBuffer:bufA offset:0 atIndex:0];
-        [enc setBuffer:bufW offset:0 atIndex:1];
-        [enc setBuffer:bufC offset:0 atIndex:2];
-        [enc setBytes:&p length:sizeof(p) atIndex:3];
-        [enc dispatchThreadgroups:MTLSizeMake((N + 3u) / 4u, (B + 7u) / 8u, 1) threadsPerThreadgroup:MTLSizeMake(32, 4, 1)];
-        return 1;
+    int ei = ext_dtype_slot(w_dt);
+    if (ei < 0 || !rt || !enc || B == 0u || N == 0u || K == 0u) return 0;
+    const kont_dtype_traits_t *tr = kont_dtype_traits(w_dt);
+    if (!tr || tr->block_elems == 0u || (K % tr->block_elems) != 0u) return 0;
+
+    /* ADR-0021 (Quint #29 & Lean Thms 100--102): pure B-driven 4-tile AMX dispatch.
+     * Every tile executes identical K=0..K-1 step-8 simdgroup_float8x8 MMA -> 0-ULP. */
+    uint32_t ti = 3u, bm = 64u, bn = 64u, tgx = 256u;
+    if (B <= 8u) {
+        ti = 0u; bm = 8u;  bn = 16u; tgx = 32u;
+    } else if (B <= 16u) {
+        ti = 1u; bm = 16u; bn = 64u; tgx = 128u;
+    } else if (B <= 32u) {
+        ti = 2u; bm = 32u; bn = 64u; tgx = 128u;
     }
-    id<MTLComputePipelineState> pso = nil;
-    switch (w_dt) {
-        case KONT_DTYPE_BF16:     pso = rt->pso_gemm_bf16_0ulp;     break;
-        case KONT_DTYPE_FP8_E4M3: pso = rt->pso_gemm_fp8_e4m3_0ulp; break;
-        case KONT_DTYPE_Q8_0:     pso = rt->pso_gemm_q8_0_0ulp;     break;
-        case KONT_DTYPE_Q4_K_M:   pso = rt->pso_gemm_q4_k_0ulp;     break;
-        case KONT_DTYPE_Q6_K:     pso = rt->pso_gemm_q6_k_0ulp;     break;
-        default:                  return 0;
-    }
+    id<MTLComputePipelineState> pso = rt->pso_ext_tiled[ei][ti];
+    if (!pso) return 0;
+
     host_gemm_params_t p = {B, N, K};
     [enc setComputePipelineState:pso];
     [enc setBuffer:bufA offset:0 atIndex:0];
     [enc setBuffer:bufW offset:0 atIndex:1];
     [enc setBuffer:bufC offset:0 atIndex:2];
     [enc setBytes:&p length:sizeof(p) atIndex:3];
-    [enc dispatchThreadgroups:MTLSizeMake(N, B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+    [enc dispatchThreadgroups:MTLSizeMake((N + bn - 1u) / bn, (B + bm - 1u) / bm, 1)
+        threadsPerThreadgroup:MTLSizeMake(tgx, 1, 1)];
     return 1;
 }
 
@@ -218,6 +229,156 @@ int32_t kont_metal_verify_0ulp_ext(kont_dtype_t w_dtype, uint32_t dim, uint32_t 
         [cb waitUntilCompleted];
         return (memcmp(bufC1.contents, bufCN.contents, row_bytes) == 0) ? 1 : 0;
     }
+}
+
+/* ADR-0021 Comprehensive 5-Dtype x 11-Batch x Aligned/Unaligned + Fail-Closed Oracle
+ * (Quint Spec #29 & Lean Theorems 100--102). */
+int32_t kont_metal_verify_ext_quant_tiled_0ulp(void) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready) return 0;
+
+    static const kont_dtype_t dtypes[5] = {
+        KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0,
+        KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K
+    };
+    static const uint32_t batches[11] = {1u, 2u, 7u, 8u, 9u, 16u, 17u, 32u, 33u, 64u, 65u};
+    static const uint32_t shapes_n[2] = {256u, 273u};
+    const uint32_t K = 256u;
+    const uint32_t max_B = 65u;
+    const uint32_t sentinel_bits = 0xDEADBEEFu;
+
+    @autoreleasepool {
+        /* 1. Fail-closed block alignment rejection (`invBlockAlignmentFailClosed`). */
+        {
+            id<MTLBuffer> dummy = [rt->device newBufferWithLength:4096 options:MTLResourceStorageModeShared];
+            if (!dummy) return 0;
+            id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+            id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+            int bad1 = kont_metal_encode_gemm_ext(rt, enc, dummy, dummy, dummy, KONT_DTYPE_Q8_0,   4u, 64u, 48u);
+            int bad2 = kont_metal_encode_gemm_ext(rt, enc, dummy, dummy, dummy, KONT_DTYPE_Q4_K_M, 4u, 64u, 128u);
+            int bad3 = kont_metal_encode_gemm_ext(rt, enc, dummy, dummy, dummy, KONT_DTYPE_Q6_K,   4u, 64u, 128u);
+            [enc endEncoding];
+            if (bad1 != 0 || bad2 != 0 || bad3 != 0) return 0;
+        }
+
+        /* 2. Matrix 0-ULP across every dtype, tile boundary, aligned & unaligned N,
+         *    CPU dequant parity, and out-of-bounds sentinel preservation. */
+        id<MTLBuffer> bufA = [rt->device newBufferWithLength:(size_t)max_B * K * sizeof(float)
+                                                    options:MTLResourceStorageModeShared];
+        if (!bufA) return 0;
+        float *a = (float *)bufA.contents;
+        for (uint32_t b = 0u; b < max_B; ++b) {
+            for (uint32_t k = 0u; k < K; ++k) {
+                float base = cosf((float)(k + 1u) * 0.113f) * 1.15f + sinf((float)(k + 3u) * 0.047f) * 0.35f;
+                a[(size_t)b * K + k] = (b == 0u) ? base : (base * 0.65f + (float)((b * 7u + k) % 13u) * 0.04f);
+            }
+        }
+
+        for (int si = 0; si < 2; ++si) {
+            uint32_t N = shapes_n[si];
+            size_t row_bytes = (size_t)N * sizeof(float);
+            size_t guard_floats = 64u;
+            size_t c_cap_floats = (size_t)max_B * N + guard_floats;
+
+            float *wf    = (float *)malloc((size_t)N * K * sizeof(float));
+            float *wdeq  = (float *)malloc((size_t)N * K * sizeof(float));
+            float *cref0 = (float *)malloc(row_bytes);
+            if (!wf || !wdeq || !cref0) {
+                free(wf); free(wdeq); free(cref0);
+                return 0;
+            }
+            for (size_t i = 0; i < (size_t)N * K; ++i) {
+                wf[i] = sinf((float)(i + 5u) * 0.019f) * 0.35f + cosf((float)(i + 11u) * 0.007f) * 0.15f;
+            }
+
+            id<MTLBuffer> bufC1 = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+            id<MTLBuffer> bufCN = [rt->device newBufferWithLength:c_cap_floats * sizeof(float) options:MTLResourceStorageModeShared];
+            if (!bufC1 || !bufCN) {
+                free(wf); free(wdeq); free(cref0);
+                return 0;
+            }
+
+            for (int di = 0; di < 5; ++di) {
+                kont_dtype_t dt = dtypes[di];
+                const kont_dtype_traits_t *tr = kont_dtype_traits(dt);
+                size_t wbytes = kont_dtype_matrix_bytes(dt, N, K);
+                if (!tr || !tr->dequant_row_f32 || wbytes == 0u) {
+                    free(wf); free(wdeq); free(cref0);
+                    return 0;
+                }
+                id<MTLBuffer> bufW = [rt->device newBufferWithLength:wbytes options:MTLResourceStorageModeShared];
+                if (!bufW || !kont_quantize_f32_to_dtype(wf, N, K, dt, (uint8_t *)bufW.contents)) {
+                    free(wf); free(wdeq); free(cref0);
+                    return 0;
+                }
+
+                /* Portable C11 CPU dequant reference for row 0. */
+                size_t row_wbytes = wbytes / (size_t)N;
+                const uint8_t *wraw = (const uint8_t *)bufW.contents;
+                for (uint32_t n = 0u; n < N; ++n) {
+                    tr->dequant_row_f32(wraw + (size_t)n * row_wbytes, wdeq + (size_t)n * K, K);
+                    double acc = 0.0;
+                    for (uint32_t k = 0u; k < K; ++k) {
+                        acc += (double)a[k] * (double)wdeq[(size_t)n * K + k];
+                    }
+                    cref0[n] = (float)acc;
+                }
+
+                /* Baseline B=1 via 1sg_8x16 tile. */
+                {
+                    id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+                    id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+                    int ok = kont_metal_encode_gemm_ext(rt, enc, bufA, bufW, bufC1, dt, 1u, N, K);
+                    [enc endEncoding];
+                    if (!ok) { free(wf); free(wdeq); free(cref0); return 0; }
+                    [cb commit];
+                    [cb waitUntilCompleted];
+                }
+
+                const float *c1 = (const float *)bufC1.contents;
+                for (uint32_t n = 0u; n < N; ++n) {
+                    float diff = fabsf(c1[n] - cref0[n]);
+                    if (!(diff < 1e-4f)) {
+                        free(wf); free(wdeq); free(cref0);
+                        return 0;
+                    }
+                }
+
+                /* Sweep all 11 batch sizes across all 4 tile boundaries. */
+                for (int bi = 0; bi < 11; ++bi) {
+                    uint32_t B = batches[bi];
+                    uint32_t *cu = (uint32_t *)bufCN.contents;
+                    size_t active_elems = (size_t)B * N;
+                    for (size_t g = 0u; g < guard_floats; ++g) {
+                        cu[active_elems + g] = sentinel_bits;
+                    }
+                    id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+                    id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+                    int ok = kont_metal_encode_gemm_ext(rt, enc, bufA, bufW, bufCN, dt, B, N, K);
+                    [enc endEncoding];
+                    if (!ok) { free(wf); free(wdeq); free(cref0); return 0; }
+                    [cb commit];
+                    [cb waitUntilCompleted];
+
+                    /* Literal 0-ULP invariance: row 0 at batch B == row 0 at batch 1. */
+                    if (memcmp(bufC1.contents, bufCN.contents, row_bytes) != 0) {
+                        free(wf); free(wdeq); free(cref0);
+                        return 0;
+                    }
+                    /* Zero out-of-bounds leak beyond active_elems (`invZeroOutOfBoundsLeak`). */
+                    for (size_t g = 0u; g < guard_floats; ++g) {
+                        if (cu[active_elems + g] != sentinel_bits) {
+                            free(wf); free(wdeq); free(cref0);
+                            return 0;
+                        }
+                    }
+                }
+            }
+
+            free(wf); free(wdeq); free(cref0);
+        }
+    }
+    return 1;
 }
 
 int kont_metal_encode_fused_gate_up_swiglu(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,

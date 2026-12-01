@@ -236,6 +236,7 @@ uint32_t      kont_model_vocab_size(const kont_model_t *model);
 uint32_t      kont_model_weight_dtype(const kont_model_t *model);
 uint32_t      kont_model_state_kind(const kont_model_t *model);
 const char   *kont_model_arch_name(const kont_model_t *model);
+const char   *kont_model_name(const kont_model_t *model);
 uint32_t      kont_model_has_qk_norm(const kont_model_t *model);
 
 int32_t       kont_model_save_safetensors(const kont_model_t *model, const char *path);
@@ -463,6 +464,7 @@ int32_t kont_verify_fused_qkv_0ulp(int32_t dtype_int, uint32_t hidden_dim,
                                    uint32_t kv_dim, uint32_t batch_size);
 int32_t kont_verify_q4_lm_head_vec4_0ulp(uint32_t vocab_size, uint32_t hidden_dim,
                                          uint32_t batch_size);
+int32_t kont_verify_ext_quant_tiled_0ulp(void);
 
 /* =========================================================================
  * 11. Phase H2: O(1) Bigram-Indexed Lineage-Shared Speculative Trajectory Pool

@@ -26,7 +26,7 @@
   c-kont-model-n-routed-experts c-kont-model-n-experts-per-tok
   c-kont-model-tokens-per-block c-kont-model-n-layers
   c-kont-model-hidden-dim c-kont-model-vocab-size c-kont-model-weight-dtype
-  c-kont-model-state-kind c-kont-model-arch-name c-kont-model-has-qk-norm
+  c-kont-model-state-kind c-kont-model-arch-name c-kont-model-name c-kont-model-has-qk-norm
   c-kont-model-save-safetensors c-kont-model-load-safetensors c-kont-verify-safetensors-roundtrip
   c-kont-model-save-gguf c-kont-verify-gguf-roundtrip c-kont-verify-qwen3-qk-norm-parity
   c-kont-verify-multiarch-qwen3-llama3-0ulp c-kont-verify-kv-quant-0ulp
@@ -76,6 +76,7 @@
   c-kont-verify-speculative-cow-parity
   c-kont-verify-speculative-tree-cow-parity c-kont-verify-fused-swiglu-0ulp
   c-kont-verify-fused-qkv-0ulp c-kont-verify-q4-lm-head-vec4-0ulp
+  c-kont-verify-ext-quant-tiled-0ulp
   c-kont-lineage-pool-create c-kont-lineage-pool-destroy c-kont-lineage-pool-clear-all
   c-kont-lineage-pool-evict c-kont-lineage-pool-append-s32
   c-kont-lineage-pool-propose-ex-s32 c-kont-lineage-pool-propose-ngram-s32
@@ -128,6 +129,7 @@
   c-kont-model-weight-dtype
   c-kont-model-state-kind
   c-kont-model-arch-name
+  c-kont-model-name
   c-kont-model-has-qk-norm
   c-kont-model-save-safetensors
   c-kont-model-load-safetensors
@@ -229,6 +231,7 @@
   c-kont-verify-fused-swiglu-0ulp
   c-kont-verify-fused-qkv-0ulp
   c-kont-verify-q4-lm-head-vec4-0ulp
+  c-kont-verify-ext-quant-tiled-0ulp
   c-kont-lineage-pool-create
   c-kont-lineage-pool-destroy
   c-kont-lineage-pool-clear-all
@@ -262,6 +265,7 @@
   (c-declare "static char *kont_engine_device_name_shim(const kont_engine_t *e) { return (char *)kont_engine_device_name(e); }")
   (c-declare "static char *kont_tok_decode_piece_shim(const kont_tokenizer_t *t, int32_t id) { return (char *)kont_tok_decode_piece(t, id); }")
   (c-declare "static char *kont_model_arch_name_shim(const kont_model_t *m) { return (char *)kont_model_arch_name(m); }")
+  (c-declare "static char *kont_model_name_shim(const kont_model_t *m) { return (char *)kont_model_name(m); }")
   (c-declare "static int32_t kont_sample_logits_f32_shim(___SCMOBJ lg, uint32_t V, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { double clp = 0.0; int32_t tc = 0; int32_t r = kont_sample_logits_f32(___CAST(const float*,___BODY_AS(lg,___tF32VECTOR)), V, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, tn, &clp, tn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, tn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, &tc); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }")
   (c-declare "static int32_t kont_engine_sample_row_s32_shim(kont_engine_t *e, uint32_t bi, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, double t, double tp, int32_t tk, double rp, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) { double clp = 0.0; int32_t tc = 0; int32_t r = kont_engine_sample_batch_row(e, bi, m, hl?___CAST(const int32_t*,___BODY_AS(h,___tS32VECTOR)):NULL, hl, t, tp, tk, rp, sd, st, tn, &clp, tn>0?___CAST(int32_t*,___BODY_AS(ti,___tS32VECTOR)):NULL, tn>0?___CAST(double*,___BODY_AS(tl,___tF64VECTOR)):NULL, &tc); double *out = ___CAST(double*,___BODY_AS(mf,___tF64VECTOR)); out[0]=clp; out[1]=(double)tc; return r; }")
   (c-declare "static int32_t kont_engine_sample_row_ex_s32_shim(kont_engine_t *e, uint32_t bi, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, ___SCMOBJ fp_f64, int32_t tk, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ bids_s32, ___SCMOBJ bvals_f64, uint32_t blen, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) {
@@ -465,6 +469,7 @@
               c-kont-model-weight-dtype
               c-kont-model-state-kind
               c-kont-model-arch-name
+              c-kont-model-name
               c-kont-model-has-qk-norm
               c-kont-model-save-safetensors
               c-kont-model-load-safetensors
@@ -566,6 +571,7 @@
               c-kont-verify-fused-swiglu-0ulp
               c-kont-verify-fused-qkv-0ulp
               c-kont-verify-q4-lm-head-vec4-0ulp
+              c-kont-verify-ext-quant-tiled-0ulp
               c-kont-lineage-pool-create
               c-kont-lineage-pool-destroy
               c-kont-lineage-pool-clear-all
@@ -640,6 +646,7 @@
   (define c-kont-model-weight-dtype (c-lambda (kont_model_t*) unsigned-int32 "kont_model_weight_dtype"))
   (define c-kont-model-state-kind (c-lambda (kont_model_t*) unsigned-int32 "kont_model_state_kind"))
   (define c-kont-model-arch-name (c-lambda (kont_model_t*) nonnull-char-string "kont_model_arch_name_shim"))
+  (define c-kont-model-name (c-lambda (kont_model_t*) nonnull-char-string "kont_model_name_shim"))
   (define c-kont-model-has-qk-norm (c-lambda (kont_model_t*) unsigned-int32 "kont_model_has_qk_norm"))
   (define c-kont-model-save-safetensors (c-lambda (kont_model_t* nonnull-char-string) int32 "kont_model_save_safetensors"))
   (define c-kont-model-load-safetensors
@@ -757,6 +764,7 @@
   (define c-kont-verify-fused-swiglu-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_swiglu_0ulp"))
   (define c-kont-verify-fused-qkv-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_qkv_0ulp"))
   (define c-kont-verify-q4-lm-head-vec4-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_q4_lm_head_vec4_0ulp"))
+  (define c-kont-verify-ext-quant-tiled-0ulp (c-lambda () int32 "kont_verify_ext_quant_tiled_0ulp"))
   (define c-kont-lineage-pool-create (c-lambda (unsigned-int32 unsigned-int32) kont_lineage_pool_t* "kont_lineage_pool_create"))
   (define c-kont-lineage-pool-destroy (c-lambda (kont_lineage_pool_t*) void "kont_lineage_pool_destroy"))
   (define c-kont-lineage-pool-clear-all (c-lambda (kont_lineage_pool_t*) void "kont_lineage_pool_clear_all"))

@@ -493,6 +493,19 @@ int32_t kont_verify_q4_lm_head_vec4_0ulp(uint32_t vocab_size, uint32_t hidden_di
 #endif
 }
 
+int32_t kont_verify_ext_quant_tiled_0ulp(void) {
+    registry_ensure_init();
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+    return kont_metal_verify_ext_quant_tiled_0ulp();
+#else
+    /* Portable C11 fallback: verify block-alignment fail-closed & 5-dtype traits. */
+    if (kont_dtype_matrix_bytes(KONT_DTYPE_Q8_0,   64u,  48u) != 0u) return 0;
+    if (kont_dtype_matrix_bytes(KONT_DTYPE_Q4_K_M, 64u, 128u) != 0u) return 0;
+    if (kont_dtype_matrix_bytes(KONT_DTYPE_Q6_K,   64u, 128u) != 0u) return 0;
+    return 1;
+#endif
+}
+
 int32_t kont_engine_backend_id(const kont_engine_t *eng) {
     return (eng && eng->ops) ? (int32_t)eng->ops->backend_id : (int32_t)KONT_BACKEND_AUTO;
 }

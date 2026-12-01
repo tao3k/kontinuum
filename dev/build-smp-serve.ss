@@ -1,0 +1,83 @@
+#!/usr/bin/env gxi
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Official Gerbil v0.19 `:std/make` incremental build driver for True-SMP
+;;; FFI modules, runtime/compiler/server libraries, and `kontinuum-serve`
+;;; executable (ADR-0021 Stage 21C — zero hand-rolled incremental shell logic).
+
+(import :std/make)
+
+(def +ffi-modules+
+  '("csrc/ffi-platform"
+    "csrc/ffi-arena"
+    "csrc/ffi-engine"
+    "csrc/ffi"))
+
+(def +server-lib-modules+
+  '("runtime/evolution/atomic"
+    "runtime/temporal-causality/store"
+    "runtime/evidence/store"
+    "runtime/evolution/engine"
+    "kernel/tile-schedule/funcs"
+    "kernel/tile-schedule/online-solver"
+    "compiler/c4-graph-kv/core"
+    "compiler/contract-decoder/plan-validator"
+    "compiler/contract-decoder/regex-ast"
+    "compiler/contract-decoder/dfa-compiler"
+    "compiler/contract-decoder/tool-call-compiler"
+    "compiler/ascent-scheduler/admission"
+    "server/route-contract"
+    "server/http-json"
+    "server/sampler-config"
+    "server/fact-store"
+    "server/plan-repair"
+    "server/kv-scope"
+    "server/graph-kv-serve"
+    "server/serve-types"
+    "server/kv-disk-store"
+    "server/kv-slice-worker"
+    "server/kv-offload"
+    "server/kv-tiering"
+    "server/lineage-pool"
+    "server/spec-pipeline"
+    "server/dfa-tools"
+    "server/multi-choice"
+    "server/hw-calibration"
+    "server/mode-selector"
+    "server/spec-batch"
+    "server/prefill-coalescer"
+    "server/causal-dispatch"
+    "server/online-cut-policy"
+    "server/metrics-routes"
+    "server/rollback-engine"
+    "server/scheduler-core"))
+
+(def (main . args)
+  (let* ((mode        (if (and (pair? args) (string=? (car args) "--ffi-only")) 'ffi 'serve))
+         (srcdir      (or (getenv "KONTINUUM_SRCDIR" #f) "."))
+         (libdir      (or (getenv "KONTINUUM_SMP_LIBDIR" #f) ".gerbil/smp-lib"))
+         (bindir      (or (getenv "KONTINUUM_BINDIR" #f) ".gerbil/bin"))
+         (deps-file   (or (getenv "KONTINUUM_SMP_BUILD_DEPS" #f)
+                          (string-append libdir "/smp-serve-build-deps")))
+         (runtime-dir (or (getenv "KONTINUUM_NATIVE_RUNTIME_DIR" #f) ".gerbil/runtime"))
+         (smp-rpath   (or (getenv "KONTINUUM_SMP_RPATH" #f) ""))
+         (cc-opts     (string-append "-I" srcdir "/csrc/include -D___SINGLE_HOST_LIMIT=512"))
+         (ld-opts     (string-append "-L" runtime-dir " -lkontinuum_substrate -Wl,-rpath," runtime-dir smp-rpath))
+         (mk-gxc      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts "-ld-options" ,ld-opts)))
+         (spec        (if (eq? mode 'ffi)
+                        (map mk-gxc +ffi-modules+)
+                        (append (map mk-gxc +ffi-modules+)
+                                (map mk-gxc +server-lib-modules+)
+                                `((exe: "bin/kontinuum-serve"
+                                        bin: "kontinuum-serve"
+                                        "-cc-options" ,cc-opts
+                                        "-ld-options" ,ld-opts))))))
+    (make spec
+          srcdir: srcdir
+          libdir: libdir
+          bindir: bindir
+          build-deps: deps-file
+          optimize: #t
+          parallelize: #t)))

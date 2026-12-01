@@ -27,7 +27,7 @@
         remove-eq
         shared-prefix-len
         take-recent-ids
-        detect-model-name
+        resolve-model-identity
         req-push-event!
         req-pop-event!
         req-pop-event-timeout!
@@ -87,27 +87,18 @@
       acc
       (lp (cdr xs) (fx- k 1) (cons (car xs) acc)))))
 
-(def (detect-model-name (model-dir : :string))
+;;; ADR-0021 (Quint Spec #29 & Lean Theorem 103): Path-rename-invariant model identity.
+;;; Derives model identity strictly from explicit `KONTINUUM_MODEL_NAME` override or
+;;; loaded container metadata (`kont_model_name(model)` -> GGUF `general.name` /
+;;; HF `config.json` `_name_or_path` / structural `<Arch>-<L>L-<H>d`), never from
+;;; directory or filename substring heuristics.
+(def (resolve-model-identity model (override-name :? :string := #f))
   => :string
-  (cond
-   ((or (string-contains? model-dir "Llama-3.1-8B") (string-contains? model-dir "llama-3.1-8b"))
-    "meta-llama/Llama-3.1-8B-Instruct")
-   ((or (string-contains? model-dir "Llama-3.2-3B") (string-contains? model-dir "llama-3.2-3b"))
-    "meta-llama/Llama-3.2-3B-Instruct")
-   ((or (string-contains? model-dir "Llama-3.2-1B") (string-contains? model-dir "llama-3.2-1b"))
-    "meta-llama/Llama-3.2-1B-Instruct")
-   ((or (string-contains? model-dir "Llama-3") (string-contains? model-dir "llama3") (string-contains? model-dir "llama"))
-    "meta-llama/Llama-3-Instruct")
-   ((or (string-contains? model-dir "Qwen3-8B") (string-contains? model-dir "qwen3-8b")) "Qwen/Qwen3-8B")
-   ((or (string-contains? model-dir "Qwen3-4B") (string-contains? model-dir "qwen3-4b")) "Qwen/Qwen3-4B")
-   ((or (string-contains? model-dir "Qwen3-1.7B") (string-contains? model-dir "qwen3-1.7b")) "Qwen/Qwen3-1.7B")
-   ((or (string-contains? model-dir "Qwen3-0.6B") (string-contains? model-dir "qwen3-0.6b")) "Qwen/Qwen3-0.6B")
-   ((or (string-contains? model-dir "Qwen3") (string-contains? model-dir "qwen3")) "Qwen/Qwen3")
-   ((string-contains? model-dir "8B") "Qwen/Qwen3-8B")
-   ((string-contains? model-dir "7B") "Qwen/Qwen2.5-7B-Instruct")
-   ((string-contains? model-dir "3B") "Qwen/Qwen2.5-3B-Instruct")
-   ((string-contains? model-dir "1.5B") "Qwen/Qwen2.5-1.5B-Instruct")
-   (else "Qwen/Qwen2.5-0.5B-Instruct")))
+  (let ((env-name (or override-name (getenv "KONTINUUM_MODEL_NAME" #f))))
+    (cond
+     ((and (string? env-name) (fx> (string-length env-name) 0)) env-name)
+     (model (:- (c-kont-model-name model) :string))
+     (else "unknown-model"))))
 
 ;;; Fixed-slot Gerbil v0.19 typed session/spine entry pinned in Two-Tier HBM<->DRAM cache (ADR-0010 / ADR-0013 Stage 3A).
 ;;; `pf-state` & `off-state`: 0 = idle, 1 = SMP slice in flight, 2 = ready to commit, 3 = failed, 4 = slice-paused.

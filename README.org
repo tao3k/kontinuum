@@ -37,20 +37,22 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   (=KONTINUUM_KV_DISK_DIR=, [[file:dev/architecture/adr-0017-tier3-disk-kv-store.org][ADR-0017]]).
 - *Deterministic 0-ULP Multi-Hardware Execution*: Pluggable C11 compute
   targets ([[file:csrc/include/kont_backend.h][kont_backend.h]]), zero-copy =mmap= =GGUF v2/v3= & =safetensors=
-  loaders, lock-free BPE tokenizers, 0-ULP weight kernels across =f32=, =f16=,
-  =bf16=, =fp8_e4m3=, =q8_0=, =q4_0=, =q4_k_m=, and =q6_k=, orthogonal
-  Split-SoA =Q8_0= KV cache compression (=KONTINUUM_KV_DTYPE=auto|f16|q8_0|f32=,
-  exact =17/32= slab size / =-46.9%= HBM & DRAM footprint,
-  [[file:dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]]), and model-version-agnostic orthogonal frontier primitives
-  (Weight-Absorbed MLA, DSA Top-K Sparse-MLA, GQA+QK-Norm, and 0-ULP Sparse
-  MoE with Softmax & Sigmoid+Aux-Free Bias routing,
-  [[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]),
-  including zero-copy quantized GGUF v3 loading & native quantized CPU/Metal
-  execution across =f32=, =f16=, =bf16=, =fp8_e4m3=, =q8_0=, and =q4_0=
-  ([[file:dev/architecture/adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]]).
+  loaders with metadata-driven model identity, lock-free BPE tokenizers,
+  parametric AMX =simdgroup_float8x8= 0-ULP tiled weight kernels across =f32=,
+  =f16=, =bf16=, =fp8_e4m3=, =q8_0=, =q4_0=, =q4_k_m=, and =q6_k=
+  ([[file:dev/architecture/adr-0021-parametric-quant-tiled-compute-and-zero-hardcoding.org][ADR-0021]]), orthogonal Split-SoA =Q8_0= KV cache compression
+  (=KONTINUUM_KV_DTYPE=auto|f16|q8_0|f32=, exact =17/32= slab size / =-46.9%=
+  HBM & DRAM footprint, [[file:dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]]), and model-version-agnostic orthogonal
+  frontier primitives (Weight-Absorbed MLA, DSA Top-K Sparse-MLA, GQA+QK-Norm,
+  and 0-ULP Sparse MoE with Softmax & Sigmoid+Aux-Free Bias routing,
+  [[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]), including zero-copy quantized GGUF v3 loading & native quantized
+  CPU/Metal execution across =f32=, =f16=, =bf16=, =fp8_e4m3=, =q8_0=, and
+  =q4_0= ([[file:dev/architecture/adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
-  ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]]) exposing strictly =/health=,
-  =/v1/models=, =/metrics=, =/v1/chat/completions=, and =/v1/completions=, with
+  ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]], incrementally built via official
+  Gerbil v0.19 =:std/make= in [[file:dev/build-smp-serve.ss][dev/build-smp-serve.ss]]) exposing strictly
+  =/health=, =/v1/models=, =/metrics=, =/v1/chat/completions=, and
+  =/v1/completions=, with typed declarative =chat-dialect= formatting,
   zero-copy COW multi-choice fan-out (=n > 1=, multiplexed SSE), full OpenAI
   sampling (=presence_penalty=, =frequency_penalty=, =min_p=, =logit_bias=,
   =logprobs=, [[file:dev/architecture/adr-0018-cow-multi-choice-and-full-openai-sampling.org][ADR-0018]]), Byte-DFA structured outputs (=json_schema=,
@@ -62,7 +64,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 28 Quint protocol models (170 adversarial mutants), and 99
+  scheduling, 29 Quint protocol models (177 adversarial mutants), and 103
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status
@@ -133,7 +135,7 @@ just serve 8080 .cache/models/Qwen2.5-0.5B-Instruct q4_0 auto auto 8
 * Benchmarks & Documentation
 
 - [[file:benchmarks/README.org][Benchmarks, Architecture Claims & Measured Results]] — Full claim-to-evidence matrix, phase-by-phase evaluations, and reproducible benchmark commands.
-- [[file:docs/README.org][Documentation Index]] & [[file:dev/architecture/README.org][Living Architecture Index]] — RFCs, all ADRs (0002--0013), subsystem specifications, SysML v2 model, and empirical evidence reports.
+- [[file:docs/README.org][Documentation Index]] & [[file:dev/architecture/README.org][Living Architecture Index]] — RFCs, all ADRs (0002--0021), subsystem specifications, SysML v2 model, and empirical evidence reports.
 - [[file:dev/proofs/README.org][Formal Proofs (Quint & Lean 4)]] — Protocol specifications, adversarial mutant gates, and machine-checked theorem index.
 
 * Non-Goals

@@ -270,18 +270,23 @@
          (tok-path (or (getenv "KONTINUUM_TOKENIZER_PATH" #f)
                        (if (= (c-kont-format-probe model-dir) 2)
                          model-dir
-                         (string-append model-dir "/tokenizer.json"))))
-         (model-name (detect-model-name model-dir)))
+                         (string-append model-dir "/tokenizer.json")))))
     (unless (= (c-kont-backend-available backend-req) 1)
       (error "Requested inference backend unavailable" backend-req))
     (displayln "=== Kontinuum True-SMP Inference Server ===")
-    (displayln "  Loading " model-name " (format=" format-req " dtype=" dtype-req " backend=" backend-req
+    (displayln "  Loading (format=" format-req " dtype=" dtype-req " backend=" backend-req
                ") from " model-dir
                " | max_batch=" max-batch " prefill_chunk=" prefill-chunk " max_seq=" max-seq-len
                " arena_blocks=" arena-blocks " tpb=" tpb)
+    (force-output)
     (let* ((t0 (now-s))
            (tok (c-kont-tok-load tok-path))
+           (_ (unless tok
+                (error "Failed to load tokenizer (for weight-only GGUF set KONTINUUM_TOKENIZER_PATH)" tok-path)))
            (model (c-kont-model-load model-dir format-req dtype-req tpb))
+           (_ (unless model
+                (error "Failed to load model" model-dir format-req dtype-req)))
+           (model-name (resolve-model-identity model))
            (_ (unless (string=? kv-dtype-req "auto")
                 (let ((kv-dt-id (c-kont-dtype-parse kv-dtype-req)))
                   (when (or (fx< kv-dt-id 0)
@@ -334,6 +339,7 @@
       (Server-start! httpd)
       (displayln "  READY on http://127.0.0.1:" port-num
                  " (Gerbil :std/net/http/server + v0.19 Typed MOP)"
+                 " | Model: " model-name
                  " | Backend: " (c-kont-engine-backend-name engine)
                  " | Device: " (c-kont-engine-device-name engine)
                  " | Dtype: " (c-kont-dtype-name (c-kont-model-weight-dtype model))

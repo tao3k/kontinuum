@@ -227,10 +227,12 @@ int32_t kont_model_save_gguf_ex(const kont_model_t *m, const char *path, int32_t
         off = (off + (uint64_t)entries[i].nbytes + 31u) & ~31ULL;
     }
 
-    const int has_vocab = (vocab_tokens != NULL && n_vocab > 0u);
+    const int has_name   = (m->model_name[0] != '\0');
+    const int has_vocab  = (vocab_tokens != NULL && n_vocab > 0u);
     const int has_ttypes = (has_vocab && token_types != NULL);
-    const int has_eos = (has_vocab && eos_id >= 0);
+    const int has_eos    = (has_vocab && eos_id >= 0);
     uint64_t kv_count = 11u
+        + (has_name ? 1u : 0u)
         + (is_mla ? 4u : 0u)
         + (is_moe ? 5u : 0u)
         + (has_vocab ? 1u : 0u) + (has_ttypes ? 1u : 0u) + (has_eos ? 1u : 0u);
@@ -244,6 +246,9 @@ int32_t kont_model_save_gguf_ex(const kont_model_t *m, const char *path, int32_t
              wr_u64(fp, (uint64_t)ne) && wr_u64(fp, kv_count) &&
              wr_kv_str(fp, "general.architecture", arch) &&
              wr_kv_u32(fp, "general.alignment", 32u);
+        if (ok && has_name) {
+            ok = wr_kv_str(fp, "general.name", m->model_name);
+        }
         snprintf(kbuf, sizeof(kbuf), "%s.block_count", arch);                      ok = ok && wr_kv_u32(fp, kbuf, m->n_layers);
         snprintf(kbuf, sizeof(kbuf), "%s.embedding_length", arch);                 ok = ok && wr_kv_u32(fp, kbuf, m->hidden_dim);
         snprintf(kbuf, sizeof(kbuf), "%s.attention.head_count", arch);             ok = ok && wr_kv_u32(fp, kbuf, m->n_heads);

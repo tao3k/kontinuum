@@ -102,12 +102,14 @@
         (check (c-kont-registry-lookup-name 1 3 1 0 1 1 64) => "kont_msl_gemm_f16_0ulp_64x64_dirA")
         ;; Uncertified MXFP4 kernel on Metal is rejected under require_0ulp=1
         (check (c-kont-registry-lookup-name 1 3 10 0 0 1 1) => "")
-        ;; Certified BF16/FP8_E4M3/Q8_0/Q4_K_M/Q6_K 0-ULP Metal kernels are admitted (kv_dtype=F16=1)
-        (check (c-kont-registry-lookup-name 1 3 3 0 1 1 1) => "kont_msl_gemm_bf16_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 4 0 1 1 1) => "kont_msl_gemm_fp8_e4m3_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 6 0 1 1 1) => "kont_msl_gemm_q8_0_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 7 0 1 1 1) => "kont_msl_gemm_q4_k_0ulp")
-        (check (c-kont-registry-lookup-name 1 3 8 0 1 1 1) => "kont_msl_gemm_q6_k_0ulp"))
+        ;; Certified ADR-0019 parametric AMX tiled BF16/FP8_E4M3/Q8_0/Q4_K_M/Q6_K 0-ULP Metal kernels (kv_dtype=F16=1)
+        (check (c-kont-registry-lookup-name 1 3 3 0 1 1 1) => "kont_msl_gemm_bf16_tiled")
+        (check (c-kont-registry-lookup-name 1 3 4 0 1 1 1) => "kont_msl_gemm_fp8_e4m3_tiled")
+        (check (c-kont-registry-lookup-name 1 3 6 0 1 1 1) => "kont_msl_gemm_q8_0_tiled")
+        (check (c-kont-registry-lookup-name 1 3 7 0 1 1 1) => "kont_msl_gemm_q4_k_tiled")
+        (check (c-kont-registry-lookup-name 1 3 8 0 1 1 1) => "kont_msl_gemm_q6_k_tiled")
+        ;; ADR-0019 Quint #27 & Lean Thms 90-92: 5 dtypes x 11 batch sizes x aligned/unaligned N + fail-closed K
+        (check (c-kont-verify-ext-quant-tiled-0ulp) => 1))
 
       ;; Lean Theorem 16 & Quint `invNoPlanUseAfterDestroy` + `invBackendIsolation`:
       ;; Hot-swap active plan while ticket is in flight; foreign backend ticket strictly rejected.

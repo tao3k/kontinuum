@@ -17,61 +17,65 @@ deps:
     if [ -L "{{ gerbil_path }}/pkg" ]; then rm "{{ gerbil_path }}/pkg"; fi
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} deps --install
 
-# Build the modular audited C11 + pluggable backend engine substrate library & Gerbil FFI (ADR-0002, ADR-0006, ADR-0009).
-[group('build')]
-build-substrate: prepare-store
-    if [ "$(uname -s)" = "Darwin" ]; then \
-      objs=""; \
-      for src in {{ c_portable_sources }}; do \
-        obj="{{ native_runtime_dir }}/$(echo "$src" | tr '/' '_').o"; \
-        {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
+# Build the modular audited C11 + pluggable backend native shared library (freshness-checked).
+[private]
+build-native-lib: prepare-store
+    if [ ! -f "{{ native_lib_path }}" ] || [ -n "$(find "{{ justfile_directory() }}/csrc" -type f \( -name '*.c' -o -name '*.m' -o -name '*.h' \) -newer "{{ native_lib_path }}" 2>/dev/null)" ]; then \
+      if [ "$(uname -s)" = "Darwin" ]; then \
+        objs=""; \
+        for src in {{ c_portable_sources }}; do \
+          obj="{{ native_runtime_dir }}/$(echo "$src" | tr '/' '_').o"; \
+          {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
+            -I"{{ justfile_directory() }}/csrc/include" \
+            -I"{{ justfile_directory() }}/csrc/core" \
+            -I"{{ justfile_directory() }}/csrc/tokenizers" \
+            -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL \
+            "{{ justfile_directory() }}/csrc/${src}.c" \
+            -o "${obj}"; \
+          objs="${objs} ${obj}"; \
+        done; \
+        for msrc in metal_runtime metal_eval_pso metal_quant_dispatch metal_lineage_gqa metal_mla_moe metal_ctx metal_exec; do \
+          mobj="{{ native_runtime_dir }}/backends_metal_${msrc}.o"; \
+          {{ darwin_env }} cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
+            -I"{{ justfile_directory() }}/csrc/include" \
+            -I"{{ justfile_directory() }}/csrc/core" \
+            -I"{{ justfile_directory() }}/csrc/backends/metal" \
+            -DKONT_ENABLE_METAL \
+            "{{ justfile_directory() }}/csrc/backends/metal/${msrc}.m" \
+            -o "${mobj}"; \
+          objs="${objs} ${mobj}"; \
+        done; \
+        {{ darwin_env }} cc -shared ${objs} \
+          -framework Accelerate -framework Metal -framework MetalPerformanceShaders -framework Foundation -lpthread -lm \
+          -install_name "{{ native_lib_path }}" \
+          -o "{{ native_lib_path }}"; \
+        {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra \
           -I"{{ justfile_directory() }}/csrc/include" \
-          -I"{{ justfile_directory() }}/csrc/core" \
-          -I"{{ justfile_directory() }}/csrc/tokenizers" \
-          -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL \
-          "{{ justfile_directory() }}/csrc/${src}.c" \
-          -o "${obj}"; \
-        objs="${objs} ${obj}"; \
-      done; \
-      for msrc in metal_runtime metal_eval_pso metal_quant_dispatch metal_lineage_gqa metal_mla_moe metal_ctx metal_exec; do \
-        mobj="{{ native_runtime_dir }}/backends_metal_${msrc}.o"; \
-        {{ darwin_env }} cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
-          -I"{{ justfile_directory() }}/csrc/include" \
-          -I"{{ justfile_directory() }}/csrc/core" \
-          -I"{{ justfile_directory() }}/csrc/backends/metal" \
-          -DKONT_ENABLE_METAL \
-          "{{ justfile_directory() }}/csrc/backends/metal/${msrc}.m" \
-          -o "${mobj}"; \
-        objs="${objs} ${mobj}"; \
-      done; \
-      {{ darwin_env }} cc -shared ${objs} \
-        -framework Accelerate -framework Metal -framework MetalPerformanceShaders -framework Foundation -lpthread -lm \
-        -install_name "{{ native_lib_path }}" \
-        -o "{{ native_lib_path }}"; \
-      {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra \
-        -I"{{ justfile_directory() }}/csrc/include" \
-        "{{ justfile_directory() }}/csrc/backends/metal/kontinuum_metal_eval_worker.c" \
-        -L"{{ native_runtime_dir }}" -lkontinuum_substrate -Wl,-rpath,"{{ native_runtime_dir }}" \
-        -o "{{ native_runtime_dir }}/kontinuum-metal-eval-worker"; \
-    else \
-      objs=""; \
-      for src in {{ c_portable_sources }}; do \
-        obj="{{ native_runtime_dir }}/$(echo "$src" | tr '/' '_').o"; \
-        {{ darwin_env }} cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -fPIC -c \
-          -I"{{ justfile_directory() }}/csrc/include" \
-          -I"{{ justfile_directory() }}/csrc/core" \
-          -I"{{ justfile_directory() }}/csrc/tokenizers" \
-          "{{ justfile_directory() }}/csrc/${src}.c" \
-          -o "${obj}"; \
-        objs="${objs} ${obj}"; \
-      done; \
-      {{ darwin_env }} cc -shared ${objs} -lpthread -lm -o "{{ native_lib_path }}"; \
+          "{{ justfile_directory() }}/csrc/backends/metal/kontinuum_metal_eval_worker.c" \
+          -L"{{ native_runtime_dir }}" -lkontinuum_substrate -Wl,-rpath,"{{ native_runtime_dir }}" \
+          -o "{{ native_runtime_dir }}/kontinuum-metal-eval-worker"; \
+      else \
+        objs=""; \
+        for src in {{ c_portable_sources }}; do \
+          obj="{{ native_runtime_dir }}/$(echo "$src" | tr '/' '_').o"; \
+          {{ darwin_env }} cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -fPIC -c \
+            -I"{{ justfile_directory() }}/csrc/include" \
+            -I"{{ justfile_directory() }}/csrc/core" \
+            -I"{{ justfile_directory() }}/csrc/tokenizers" \
+            "{{ justfile_directory() }}/csrc/${src}.c" \
+            -o "${obj}"; \
+          objs="${objs} ${obj}"; \
+        done; \
+        {{ darwin_env }} cc -shared ${objs} -lpthread -lm -o "{{ native_lib_path }}"; \
+      fi; \
     fi
-    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
-      gxc -O -d "{{ gerbil_path }}/lib" \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      csrc/ffi-platform.ss csrc/ffi-arena.ss csrc/ffi-engine.ss csrc/ffi.ss
+
+# Build the modular audited C11 + pluggable backend engine substrate library & Gerbil FFI (ADR-0002, ADR-0006, ADR-0009, ADR-0021).
+[group('build')]
+build-substrate: build-native-lib
+    KONTINUUM_SRCDIR="{{ justfile_directory() }}" KONTINUUM_SMP_LIBDIR="{{ gerbil_path }}/lib" KONTINUUM_BINDIR="{{ gerbil_path }}/bin" KONTINUUM_SMP_BUILD_DEPS="{{ gerbil_path }}/host-ffi-build-deps" KONTINUUM_NATIVE_RUNTIME_DIR="{{ native_runtime_dir }}" KONTINUUM_SMP_RPATH="" \
+      GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
+      gxi dev/build-smp-serve.ss --ffi-only
 
 # Verify strictly portable POSIX C11 CPU-only substrate (ZERO Metal, ZERO Accelerate) + execute native 0-ULP verifier on native SIMD & scalar fallback.
 [group('build')]
@@ -126,15 +130,13 @@ verify-portable-c11: prepare-store
 build *args: build-substrate
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} build {{ args }}
 
-# Compile only the True-SMP FFI modules into `smp_lib_dir` (shared by serve & SMP benchmarks).
+# Compile only the True-SMP FFI modules incrementally via official `:std/make` into `smp_lib_dir`.
 [private]
-build-smp-ffi: build-substrate
-    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      csrc/ffi-platform.ss csrc/ffi-arena.ss csrc/ffi-engine.ss csrc/ffi.ss
+build-smp-ffi: build-native-lib
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    KONTINUUM_SRCDIR="{{ justfile_directory() }}" KONTINUUM_SMP_LIBDIR="{{ smp_lib_dir }}" KONTINUUM_BINDIR="{{ gerbil_path }}/bin" KONTINUUM_SMP_BUILD_DEPS="{{ smp_gerbil_path }}/smp-ffi-build-deps" KONTINUUM_NATIVE_RUNTIME_DIR="{{ native_runtime_dir }}" KONTINUUM_SMP_RPATH="{{ smp_rpath }}" \
+      GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxi" dev/build-smp-serve.ss --ffi-only
 
 # Incrementally compile local upstream `gerbil-poo` + `gebril-yuanxu` + `gerbil-ascent` + `tao3k/agentic-ai-lab`
 # inference-boundary modules (`temporal-causality` + physical 4-tuple `kv-prefix-admit`) under True-SMP Gerbil into `smp_gerbil_path/lib`.

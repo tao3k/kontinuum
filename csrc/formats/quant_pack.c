@@ -304,6 +304,8 @@ kont_model_t *kont_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_blo
     m->rms_eps = rms_eps;
     m->rope_theta = rope_theta;
     kont_parse_hf_arch_name(model_dir, m->arch_name, sizeof(m->arch_name));
+    kont_parse_hf_model_name(model_dir, m->arch_name, m->n_layers, m->hidden_dim,
+                             m->model_name, sizeof(m->model_name));
 
     char cache_path[1024];
     snprintf(cache_path, sizeof(cache_path), "%s/kontinuum_q4_0.bin", model_dir);
@@ -318,6 +320,8 @@ kont_model_t *kont_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_blo
     m->rms_eps = rms_eps;
     m->rope_theta = rope_theta;
     kont_parse_hf_arch_name(model_dir, m->arch_name, sizeof(m->arch_name));
+    kont_parse_hf_model_name(model_dir, m->arch_name, m->n_layers, m->hidden_dim,
+                             m->model_name, sizeof(m->model_name));
 
     kont_hf_shards_t hs;
     if (!kont_hf_shards_open(&hs, model_dir)) { kont_model_destroy(m); return NULL; }
@@ -674,6 +678,8 @@ kont_model_t *kont_load_hf_dir_typed(const char *model_dir, kont_dtype_t target_
     m->rope_theta = rope_theta;
     snprintf(m->arch_name, sizeof(m->arch_name), "qwen2");
     kont_parse_hf_arch_name(model_dir, m->arch_name, sizeof(m->arch_name));
+    kont_parse_hf_model_name(model_dir, m->arch_name, m->n_layers, m->hidden_dim,
+                             m->model_name, sizeof(m->model_name));
 
     uint32_t sh = 0; char dtype[16], tname[128]; size_t s0 = 0, s1 = 0;
     m->rms_final = kont_alloc_aligned_f32(hidden_dim);

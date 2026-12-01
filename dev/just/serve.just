@@ -3,26 +3,16 @@
 
 smp_serve_bin := gerbil_path + "/bin/kontinuum-serve"
 
-# Compile the OpenAI HTTP/SSE True-SMP inference server binary without launching it.
-# Links directly against True-SMP-compiled upstream `tao3k/agentic-ai-lab` (ASCENT + POO)
-# in `smp_gerbil_path/lib` (ADR-0014).
+# Compile the OpenAI HTTP/SSE True-SMP inference server binary incrementally via official
+# Gerbil v0.19 `:std/make` (ADR-0014 & ADR-0021 Stage 21C), linking directly against
+# True-SMP-compiled upstream `tao3k/agentic-ai-lab` (ASCENT + POO) in `smp_gerbil_path/lib`.
 [group('serve')]
-build-serve: build-smp-ffi build-smp-upstream
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_gerbil_path }}/lib:{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      runtime/evolution/atomic.ss runtime/temporal-causality/store.ss runtime/evidence/store.ss runtime/evolution/engine.ss kernel/tile-schedule/funcs.ss kernel/tile-schedule/online-solver.ss compiler/c4-graph-kv/core.ss compiler/contract-decoder/plan-validator.ss compiler/contract-decoder/regex-ast.ss compiler/contract-decoder/dfa-compiler.ss compiler/contract-decoder/tool-call-compiler.ss compiler/ascent-scheduler/admission.ss
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_gerbil_path }}/lib:{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      server/route-contract.ss server/http-json.ss server/sampler-config.ss server/fact-store.ss server/plan-repair.ss server/kv-scope.ss server/graph-kv-serve.ss server/serve-types.ss server/kv-disk-store.ss server/kv-slice-worker.ss server/kv-offload.ss server/kv-tiering.ss server/lineage-pool.ss server/spec-pipeline.ss server/dfa-tools.ss server/multi-choice.ss server/hw-calibration.ss server/mode-selector.ss server/spec-batch.ss server/prefill-coalescer.ss server/causal-dispatch.ss server/online-cut-policy.ss server/metrics-routes.ss server/rollback-engine.ss server/scheduler-core.ss
-    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_gerbil_path }}/lib:{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
-      -o "{{ smp_serve_bin }}" bin/kontinuum-serve.ss
+build-serve: build-native-lib build-smp-upstream
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    rm -rf "{{ smp_gerbil_path }}/lib/tao3k/kontinuum" "{{ smp_gerbil_path }}/lib/static/tao3k__kontinuum__"*
+    KONTINUUM_SRCDIR="{{ justfile_directory() }}" KONTINUUM_SMP_LIBDIR="{{ smp_lib_dir }}" KONTINUUM_BINDIR="{{ gerbil_path }}/bin" KONTINUUM_SMP_BUILD_DEPS="{{ smp_gerbil_path }}/smp-serve-build-deps" KONTINUUM_NATIVE_RUNTIME_DIR="{{ native_runtime_dir }}" KONTINUUM_SMP_RPATH="{{ smp_rpath }}" \
+      GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxi" dev/build-smp-serve.ss
 
 # Compile and launch the True-SMP Continuous-Batching OpenAI HTTP/SSE inference server (zero Python/Rust).
 [group('serve')]

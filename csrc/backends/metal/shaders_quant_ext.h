@@ -1,12 +1,15 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Metal Shading Language (MSL) Kernels — Part 5 (ADR-0006 Step B):
- *   - Strict IEEE-754 (`fastMathEnabled = NO`) 0-ULP Multi-Quant Embeddings & GEMM:
- *       BF16, FP8_E4M3 (constant 256-entry LUT), Q8_0, Q4_K_M (GGML 144B), Q6_K (GGML 210B)
+ * Metal Shading Language (MSL) Kernels — Part 5 (ADR-0006 Step B + ADR-0021):
  *   - Qwen3 per-head QK-RMSNorm (`kont_msl_head_rmsnorm_0ulp`)
- *   - Fixed 32-lane simdgroup binary shuffle-down reduction guarantees bit-exact
- *     0-ULP invariance across all batch sizes B=1..2048.
+ *   - Multi-Quant Embedding Gathers (`BF16`, `FP8_E4M3`, `Q8_0`, `Q4_K_M`, `Q6_K`)
+ *   - ADR-0021 Parametric 0-ULP `simdgroup_float8x8` Tiled AMX GEMM Family
+ *     (`1sg_8x16`, `16x64`, `32x64`, `64x64`, `BK=32`, Quint #29 & Lean Thms 100--102):
+ *     ONE C++14 MSL template family parameterized by 5 compact `DequantLoader`
+ *     trait structs replaces all 5 legacy scalar 1x1 GEMV loops and ad-hoc `q8_0_b8`,
+ *     delivering 8x--64x weight reuse and literal `memcmp == 0` (0-ULP) invariance
+ *     across every batch size `B = 1..2048` on Apple Silicon AMX.
  */
 
 #ifndef KONTINUUM_SHADERS_QUANT_EXT_H
@@ -24,18 +27,13 @@ static inline float kont_f16_le_to_f32(uchar lo, uchar hi) {
 }
 
 static inline float kont_fp8_e4m3_unpack(uchar bits) {
-    uint sign = (uint(bits) >> 7u) & 1u;
-    uint exp  = (uint(bits) >> 3u) & 0xFu;
-    uint mant = uint(bits) & 0x7u;
-    float v;
-    if (exp == 0u) {
-        v = float(mant) * 0.001953125f; /* 2^-9 */
-    } else if (exp == 15u && mant == 7u) {
-        return 0.0f;
-    } else {
-        v = ldexp(1.0f + float(mant) * 0.125f, int(exp) - 7);
-    }
-    return sign ? -v : v;
+    uint u    = uint(bits);
+    uint sign = (u & 0x80u) << 24u;
+    uint em   = u & 0x7Fu;
+    uint norm = sign | ((em + (120u << 3u)) << 20u);
+    uint subn = sign | as_type<uint>(float(em) * 0.001953125f);
+    uint raw  = select(norm, subn, em < 8u);
+    return select(as_type<float>(raw), 0.0f, em == 0x7Fu);
 }
 
 static inline float kont_simd_reduce_sum_0ulp(float v) {
@@ -196,159 +194,545 @@ kernel void kont_msl_embed_gather_q6_k(
 }
 
 /* =========================================================================
- * 3. Deterministic 0-ULP Multi-Quant GEMM Kernels (1 simdgroup per (b, n))
+ * 3. ADR-0021 Parametric DequantLoader Traits (16 Contiguous Weights/Call)
+ *    Lean Theorems 100 & 101: exact 256 -> 8x32 -> 2x16 superblock bijection
+ *    with strict out-of-bounds zero-padding across arbitrary (N, K).
  * ========================================================================= */
 
-kernel void kont_msl_gemm_bf16_0ulp(
-    device const float*  A [[buffer(0)]],
-    device const ushort* W [[buffer(1)]],
-    device float*        C [[buffer(2)]],
-    constant GemmParams& p [[buffer(3)]],
-    uint2 tgid             [[threadgroup_position_in_grid]],
-    uint  lane             [[thread_index_in_simdgroup]])
-{
-    uint n = tgid.x, b = tgid.y;
-    if (b >= p.B || n >= p.N) return;
-    device const float*  ar = A + ulong(b) * p.K;
-    device const ushort* wr = W + ulong(n) * p.K;
-    float acc = 0.0f;
-    for (uint k = lane; k < p.K; k += 32u) {
-        acc = acc + (ar[k] * kont_bf16_bits_to_f32(wr[k]));
-    }
-    acc = kont_simd_reduce_sum_0ulp(acc);
-    if (lane == 0u) C[ulong(b) * p.N + n] = acc;
-}
-
-kernel void kont_msl_gemm_fp8_e4m3_0ulp(
-    device const float* A [[buffer(0)]],
-    device const uchar* W [[buffer(1)]],
-    device float*       C [[buffer(2)]],
-    constant GemmParams& p [[buffer(3)]],
-    uint2 tgid             [[threadgroup_position_in_grid]],
-    uint  lane             [[thread_index_in_simdgroup]])
-{
-    uint n = tgid.x, b = tgid.y;
-    if (b >= p.B || n >= p.N) return;
-    device const float* ar = A + ulong(b) * p.K;
-    device const uchar* wr = W + ulong(n) * p.K;
-    float acc = 0.0f;
-    for (uint k = lane; k < p.K; k += 32u) {
-        acc = acc + (ar[k] * kont_fp8_e4m3_unpack(wr[k]));
-    }
-    acc = kont_simd_reduce_sum_0ulp(acc);
-    if (lane == 0u) C[ulong(b) * p.N + n] = acc;
-}
-
-kernel void kont_msl_gemm_q8_0_0ulp(
-    device const float* A [[buffer(0)]],
-    device const uchar* W [[buffer(1)]],
-    device float*       C [[buffer(2)]],
-    constant GemmParams& p [[buffer(3)]],
-    uint2 tgid             [[threadgroup_position_in_grid]],
-    uint  lane             [[thread_index_in_simdgroup]])
-{
-    uint n = tgid.x, b = tgid.y;
-    if (b >= p.B || n >= p.N) return;
-    uint nb = p.K >> 5u;
-    device const float* ar = A + ulong(b) * p.K;
-    device const uchar* wr = W + ulong(n) * ulong(nb) * 34ul;
-    float acc = 0.0f;
-    for (uint blk = 0u; blk < nb; ++blk) {
-        device const uchar* bp = wr + ulong(blk) * 34ul;
-        float d = kont_f16_le_to_f32(bp[0], bp[1]);
-        float wv = float(char(bp[2u + lane])) * d;
-        acc = fma(ar[blk * 32u + lane], wv, acc);
-    }
-    acc = kont_simd_reduce_sum_0ulp(acc);
-    if (lane == 0u) C[ulong(b) * p.N + n] = acc;
-}
-
-kernel void kont_msl_gemm_q4_k_0ulp(
-    device const float* A [[buffer(0)]],
-    device const uchar* W [[buffer(1)]],
-    device float*       C [[buffer(2)]],
-    constant GemmParams& p [[buffer(3)]],
-    uint2 tgid             [[threadgroup_position_in_grid]],
-    uint  lane             [[thread_index_in_simdgroup]])
-{
-    uint n = tgid.x, b = tgid.y;
-    if (b >= p.B || n >= p.N) return;
-    uint nb = p.K >> 8u;
-    device const float* ar = A + ulong(b) * p.K;
-    device const uchar* wr = W + ulong(n) * ulong(nb) * 144ul;
-    float acc = 0.0f;
-    for (uint blk = 0u; blk < nb; ++blk) {
-        device const uchar* bp = wr + ulong(blk) * 144ul;
-        float d    = kont_f16_le_to_f32(bp[0], bp[1]);
-        float dmin = kont_f16_le_to_f32(bp[2], bp[3]);
-        device const uchar* sb = bp + 4u;
-        device const uchar* qs = bp + 16u;
-        uint sc[8], mn[8];
-        for (uint j = 0u; j < 4u; ++j) {
-            sc[j] = uint(sb[j] & 63u);
-            mn[j] = uint(sb[j + 4u] & 63u);
-        }
-        for (uint j = 4u; j < 8u; ++j) {
-            sc[j] = uint(sb[j + 4u] & 0xFu) | (uint(sb[j - 4u] >> 6u) << 4u);
-            mn[j] = uint(sb[j + 4u] >> 4u)  | (uint(sb[j] >> 6u) << 4u);
-        }
-        device const float* ab = ar + ulong(blk) * 256ul;
-        for (uint g = 0u; g < 4u; ++g) {
-            float d1 = d * float(sc[2u * g]);
-            float m1 = dmin * float(mn[2u * g]);
-            float d2 = d * float(sc[2u * g + 1u]);
-            float m2 = dmin * float(mn[2u * g + 1u]);
-            uchar qb = qs[g * 32u + lane];
-            float w1 = d1 * float(qb & 0xFu) - m1;
-            float w2 = d2 * float(qb >> 4u)  - m2;
-            acc = acc + (ab[g * 64u + lane] * w1);
-            acc = acc + (ab[g * 64u + 32u + lane] * w2);
+struct KontBf16Loader {
+    static inline void load_16(device const uchar* W_raw, uint ng, uint N,
+                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
+        uint c0 = k_base + (h16 << 4u);
+        if (ng < N && c0 + 15u < K) {
+            device const ushort* wp = (device const ushort*)W_raw + ulong(ng) * ulong(K) + ulong(c0);
+            if ((K & 3u) == 0u) {
+                #pragma unroll
+                for (uint j = 0u; j < 16u; j += 4u) {
+                    ushort4 b = *(device const ushort4*)(wp + j);
+                    *(threadgroup float4*)(dst16 + j) = float4(
+                        kont_bf16_bits_to_f32(b.x), kont_bf16_bits_to_f32(b.y),
+                        kont_bf16_bits_to_f32(b.z), kont_bf16_bits_to_f32(b.w));
+                }
+            } else {
+                #pragma unroll
+                for (uint j = 0u; j < 16u; j += 4u) {
+                    *(threadgroup float4*)(dst16 + j) = float4(
+                        kont_bf16_bits_to_f32(wp[j + 0u]), kont_bf16_bits_to_f32(wp[j + 1u]),
+                        kont_bf16_bits_to_f32(wp[j + 2u]), kont_bf16_bits_to_f32(wp[j + 3u]));
+                }
+            }
+        } else {
+            device const ushort* wr = (device const ushort*)W_raw + ulong(ng) * ulong(K);
+            for (uint j = 0u; j < 16u; ++j) {
+                dst16[j] = (ng < N && c0 + j < K) ? kont_bf16_bits_to_f32(wr[c0 + j]) : 0.0f;
+            }
         }
     }
-    acc = kont_simd_reduce_sum_0ulp(acc);
-    if (lane == 0u) C[ulong(b) * p.N + n] = acc;
-}
+};
 
-kernel void kont_msl_gemm_q6_k_0ulp(
-    device const float* A [[buffer(0)]],
-    device const uchar* W [[buffer(1)]],
-    device float*       C [[buffer(2)]],
-    constant GemmParams& p [[buffer(3)]],
-    uint2 tgid             [[threadgroup_position_in_grid]],
-    uint  lane             [[thread_index_in_simdgroup]])
-{
-    uint n = tgid.x, b = tgid.y;
-    if (b >= p.B || n >= p.N) return;
-    uint nb = p.K >> 8u;
-    device const float* ar = A + ulong(b) * p.K;
-    device const uchar* wr = W + ulong(n) * ulong(nb) * 210ul;
-    uint is = lane >> 4u;
-    float acc = 0.0f;
-    for (uint blk = 0u; blk < nb; ++blk) {
-        device const uchar* bp = wr + ulong(blk) * 210ul;
-        float d = kont_f16_le_to_f32(bp[208], bp[209]);
-        device const float* ab = ar + ulong(blk) * 256ul;
-        for (uint half_i = 0u; half_i < 2u; ++half_i) {
-            device const uchar* ql = bp + half_i * 64u;
-            device const uchar* qh = bp + 128u + half_i * 32u;
-            device const char*  sc = (device const char*)(bp + 192u) + half_i * 8u;
-            uchar qlo0 = ql[lane];
-            uchar qlo1 = ql[lane + 32u];
-            uchar qhi  = qh[lane];
-            int q1 = int((qlo0 & 0xFu) | (((qhi >> 0u) & 3u) << 4u)) - 32;
-            int q2 = int((qlo1 & 0xFu) | (((qhi >> 2u) & 3u) << 4u)) - 32;
-            int q3 = int((qlo0 >> 4u)  | (((qhi >> 4u) & 3u) << 4u)) - 32;
-            int q4 = int((qlo1 >> 4u)  | (((qhi >> 6u) & 3u) << 4u)) - 32;
-            device const float* ah = ab + half_i * 128u;
-            acc = acc + (ah[lane +  0u] * (d * float(sc[is + 0u]) * float(q1)));
-            acc = acc + (ah[lane + 32u] * (d * float(sc[is + 2u]) * float(q2)));
-            acc = acc + (ah[lane + 64u] * (d * float(sc[is + 4u]) * float(q3)));
-            acc = acc + (ah[lane + 96u] * (d * float(sc[is + 6u]) * float(q4)));
+struct KontFp8E4m3Loader {
+    static inline void load_16(device const uchar* W_raw, uint ng, uint N,
+                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
+        uint c0 = k_base + (h16 << 4u);
+        if (ng < N && c0 + 15u < K) {
+            device const uchar* wp = W_raw + ulong(ng) * ulong(K) + ulong(c0);
+            if ((K & 3u) == 0u) {
+                #pragma unroll
+                for (uint j = 0u; j < 16u; j += 4u) {
+                    uchar4 b = *(device const uchar4*)(wp + j);
+                    *(threadgroup float4*)(dst16 + j) = float4(
+                        kont_fp8_e4m3_unpack(b.x), kont_fp8_e4m3_unpack(b.y),
+                        kont_fp8_e4m3_unpack(b.z), kont_fp8_e4m3_unpack(b.w));
+                }
+            } else {
+                #pragma unroll
+                for (uint j = 0u; j < 16u; j += 4u) {
+                    *(threadgroup float4*)(dst16 + j) = float4(
+                        kont_fp8_e4m3_unpack(wp[j + 0u]), kont_fp8_e4m3_unpack(wp[j + 1u]),
+                        kont_fp8_e4m3_unpack(wp[j + 2u]), kont_fp8_e4m3_unpack(wp[j + 3u]));
+                }
+            }
+        } else {
+            device const uchar* wr = W_raw + ulong(ng) * ulong(K);
+            for (uint j = 0u; j < 16u; ++j) {
+                dst16[j] = (ng < N && c0 + j < K) ? kont_fp8_e4m3_unpack(wr[c0 + j]) : 0.0f;
+            }
         }
     }
-    acc = kont_simd_reduce_sum_0ulp(acc);
-    if (lane == 0u) C[ulong(b) * p.N + n] = acc;
+};
+
+struct KontQ80Loader {
+    static inline void load_16(device const uchar* W_raw, uint ng, uint N,
+                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
+        if (ng < N && k_base < K) {
+            ulong nb  = ulong(K >> 5u);
+            ulong blk = ulong(k_base >> 5u);
+            device const uchar* bp = W_raw + (ulong(ng) * nb + blk) * 34ul;
+            float d = kont_f16_le_to_f32(bp[0], bp[1]);
+            device const char* qp = (device const char*)(bp + 2u + (h16 << 4u));
+            #pragma unroll
+            for (uint j = 0u; j < 16u; j += 4u) {
+                *(threadgroup float4*)(dst16 + j) = float4(
+                    float(qp[j + 0u]) * d, float(qp[j + 1u]) * d,
+                    float(qp[j + 2u]) * d, float(qp[j + 3u]) * d);
+            }
+        } else {
+            #pragma unroll
+            for (uint j = 0u; j < 16u; j += 4u) *(threadgroup float4*)(dst16 + j) = float4(0.0f);
+        }
+    }
+};
+
+struct KontQ4KMLoader {
+    static inline void load_16(device const uchar* W_raw, uint ng, uint N,
+                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
+        if (ng < N && k_base < K) {
+            ulong nb  = ulong(K >> 8u);
+            ulong sb  = ulong(k_base >> 8u);
+            uint  sub = (k_base >> 5u) & 7u;
+            uint  g   = sub >> 1u;
+            bool  hi  = ((sub & 1u) != 0u);
+            device const uchar* bp = W_raw + (ulong(ng) * nb + sb) * 144ul;
+            float d    = kont_f16_le_to_f32(bp[0], bp[1]);
+            float dmin = kont_f16_le_to_f32(bp[2], bp[3]);
+            device const uchar* sba = bp + 4u;
+            uint sc, mn;
+            if (sub < 4u) {
+                sc = uint(sba[sub] & 63u);
+                mn = uint(sba[sub + 4u] & 63u);
+            } else {
+                sc = uint(sba[sub + 4u] & 0xFu) | (uint(sba[sub - 4u] >> 6u) << 4u);
+                mn = uint(sba[sub + 4u] >> 4u)  | (uint(sba[sub] >> 6u) << 4u);
+            }
+            float d_eff = d * float(sc);
+            float m_eff = dmin * float(mn);
+            device const uchar* qp = bp + 16u + g * 32u + (h16 << 4u);
+            #pragma unroll
+            for (uint j = 0u; j < 16u; j += 4u) {
+                uchar b0 = qp[j + 0u], b1 = qp[j + 1u], b2 = qp[j + 2u], b3 = qp[j + 3u];
+                float4 qv = hi
+                    ? float4(float(b0 >> 4u), float(b1 >> 4u), float(b2 >> 4u), float(b3 >> 4u))
+                    : float4(float(b0 & 0xFu), float(b1 & 0xFu), float(b2 & 0xFu), float(b3 & 0xFu));
+                *(threadgroup float4*)(dst16 + j) = d_eff * qv - m_eff;
+            }
+        } else {
+            #pragma unroll
+            for (uint j = 0u; j < 16u; j += 4u) *(threadgroup float4*)(dst16 + j) = float4(0.0f);
+        }
+    }
+};
+
+struct KontQ6KLoader {
+    static inline void load_16(device const uchar* W_raw, uint ng, uint N,
+                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
+        if (ng < N && k_base < K) {
+            ulong nb     = ulong(K >> 8u);
+            ulong sb     = ulong(k_base >> 8u);
+            uint  sub    = (k_base >> 5u) & 7u;
+            uint  half_i = sub >> 2u;
+            uint  quad   = sub & 3u;
+            device const uchar* bp = W_raw + (ulong(ng) * nb + sb) * 210ul;
+            float d = kont_f16_le_to_f32(bp[208], bp[209]);
+            device const char* sc = (device const char*)(bp + 192u) + half_i * 8u;
+            float ds = d * float(sc[quad * 2u + h16]);
+            uint l0 = h16 << 4u;
+            device const uchar* ql = bp + half_i * 64u + ((quad & 1u) ? 32u : 0u) + l0;
+            device const uchar* qh = bp + 128u + half_i * 32u + l0;
+            uint ql_sh = (quad >= 2u) ? 4u : 0u;
+            uint qh_sh = quad * 2u;
+            /* Note: block_q6_K is 210 bytes (210 % 4 == 2), so use byte-safe scalar loads. */
+            #pragma unroll
+            for (uint j = 0u; j < 16u; j += 4u) {
+                int q0 = int(((uint(ql[j + 0u]) >> ql_sh) & 0xFu) | (((uint(qh[j + 0u]) >> qh_sh) & 3u) << 4u)) - 32;
+                int q1 = int(((uint(ql[j + 1u]) >> ql_sh) & 0xFu) | (((uint(qh[j + 1u]) >> qh_sh) & 3u) << 4u)) - 32;
+                int q2 = int(((uint(ql[j + 2u]) >> ql_sh) & 0xFu) | (((uint(qh[j + 2u]) >> qh_sh) & 3u) << 4u)) - 32;
+                int q3 = int(((uint(ql[j + 3u]) >> ql_sh) & 0xFu) | (((uint(qh[j + 3u]) >> qh_sh) & 3u) << 4u)) - 32;
+                *(threadgroup float4*)(dst16 + j) = float4(
+                    ds * float(q0), ds * float(q1), ds * float(q2), ds * float(q3));
+            }
+        } else {
+            #pragma unroll
+            for (uint j = 0u; j < 16u; j += 4u) *(threadgroup float4*)(dst16 + j) = float4(0.0f);
+        }
+    }
+};
+
+/* =========================================================================
+ * 4. Universal 0-ULP `simdgroup_float8x8` Tile Templates (`BK=32`, step-8 MMA)
+ *    All 4 tiles execute identical K=0..K-1 step-8 hardware MMA -> `memcmp==0`.
+ * ========================================================================= */
+
+template <typename Loader>
+inline void kont_msl_ext_gemm_1sg_8x16_body(
+    device const float* A, device const uchar* W, device float* C,
+    constant GemmParams& p, uint2 tgid, uint lane,
+    threadgroup float (&sA)[8][36], threadgroup float (&sW)[16][36])
+{
+    uint b0 = tgid.y * 8u;
+    uint n0 = tgid.x * 16u;
+    if (b0 >= p.B || n0 >= p.N) return;
+    uint nr = min(8u, p.B - b0);
+
+    /* BK=32: 3,456 B TG SRAM -> zero threadgroup_barrier, peak simdgroup occupancy. */
+    for (uint r = nr; r < 8u; ++r) sA[r][lane] = 0.0f;
+
+    simdgroup_float8x8 c0 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c1 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+
+    uint rw = lane >> 1u;
+    uint hw = lane & 1u;
+    uint ng = n0 + rw;
+
+    for (uint k_base = 0u; k_base < p.K; k_base += 32u) {
+        bool valid_k = (k_base + lane < p.K);
+        for (uint r = 0u; r < nr; ++r) {
+            sA[r][lane] = valid_k ? A[ulong(b0 + r) * ulong(p.K) + ulong(k_base + lane)] : 0.0f;
+        }
+        Loader::load_16(W, ng, p.N, k_base, p.K, hw, &sW[rw][hw << 4u]);
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+
+        #pragma unroll
+        for (uint ks = 0u; ks < 32u; ks += 8u) {
+            simdgroup_float8x8 a_m, w0, w1;
+            simdgroup_load(a_m, &sA[0][ks], 36);
+            simdgroup_load(w0,  &sW[0][ks], 36, ulong2(0, 0), true);
+            simdgroup_load(w1,  &sW[8][ks], 36, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(c0, a_m, w0, c0);
+            simdgroup_multiply_accumulate(c1, a_m, w1, c1);
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    threadgroup float* sOut = &sW[0][0];
+    simdgroup_store(c0, sOut + 0u, 16);
+    simdgroup_store(c1, sOut + 8u, 16);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+
+    for (uint idx = lane; idx < nr * 16u; idx += 32u) {
+        uint r = idx >> 4u;
+        uint c = idx & 15u;
+        if (n0 + c < p.N) C[ulong(b0 + r) * ulong(p.N) + ulong(n0 + c)] = sOut[idx];
+    }
 }
+
+template <typename Loader>
+inline void kont_msl_ext_gemm_16x64_body(
+    device const float* A, device const uchar* W, device float* C,
+    constant GemmParams& p, uint2 tgid, uint tid, uint sg,
+    threadgroup float (&sA)[16][36], threadgroup float (&sW)[64][36])
+{
+    uint b0 = tgid.y * 16u;
+    uint n0 = tgid.x * 64u;
+    if (b0 >= p.B || n0 >= p.N) return;
+
+    /* 11,520 B TG SRAM (<= 16 KB -> 2 TGs/core). */
+    simdgroup_float8x8 c00 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c01 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c10 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c11 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+
+    uint sg_n = sg * 16u;
+    uint ra   = tid >> 3u;
+    uint ca   = (tid & 7u) << 2u;
+    uint bg   = b0 + ra;
+    bool va   = (bg < p.B);
+    if (!va) *(threadgroup float4*)(&sA[ra][ca]) = float4(0.0f);
+
+    uint rw = tid >> 1u;
+    uint hw = tid & 1u;
+    uint ng = n0 + rw;
+
+    for (uint k_base = 0u; k_base < p.K; k_base += 32u) {
+        if (va) {
+            if ((p.K & 3u) == 0u && k_base + ca + 3u < p.K) {
+                *(threadgroup float4*)(&sA[ra][ca]) =
+                    *(device const float4*)(A + ulong(bg) * ulong(p.K) + ulong(k_base + ca));
+            } else {
+                for (uint j = 0u; j < 4u; ++j)
+                    sA[ra][ca + j] = (k_base + ca + j < p.K) ? A[ulong(bg) * ulong(p.K) + ulong(k_base + ca + j)] : 0.0f;
+            }
+        }
+        Loader::load_16(W, ng, p.N, k_base, p.K, hw, &sW[rw][hw << 4u]);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        #pragma unroll
+        for (uint ks = 0u; ks < 32u; ks += 8u) {
+            simdgroup_float8x8 a0, a1, w0, w1;
+            simdgroup_load(a0, &sA[0][ks], 36);
+            simdgroup_load(a1, &sA[8][ks], 36);
+            simdgroup_load(w0, &sW[sg_n + 0u][ks], 36, ulong2(0, 0), true);
+            simdgroup_load(w1, &sW[sg_n + 8u][ks], 36, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(c00, a0, w0, c00);
+            simdgroup_multiply_accumulate(c01, a0, w1, c01);
+            simdgroup_multiply_accumulate(c10, a1, w0, c10);
+            simdgroup_multiply_accumulate(c11, a1, w1, c11);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    threadgroup float* sOut = &sW[0][0];
+    simdgroup_store(c00, sOut + 0u * 64u + sg_n + 0u, 64);
+    simdgroup_store(c01, sOut + 0u * 64u + sg_n + 8u, 64);
+    simdgroup_store(c10, sOut + 8u * 64u + sg_n + 0u, 64);
+    simdgroup_store(c11, sOut + 8u * 64u + sg_n + 8u, 64);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (va) {
+        uint co = (tid & 7u) << 3u;
+        if ((p.N & 3u) == 0u && n0 + co + 7u < p.N) {
+            *(device float4*)(C + ulong(bg) * ulong(p.N) + ulong(n0 + co + 0u)) = *(threadgroup float4*)(sOut + ra * 64u + co + 0u);
+            *(device float4*)(C + ulong(bg) * ulong(p.N) + ulong(n0 + co + 4u)) = *(threadgroup float4*)(sOut + ra * 64u + co + 4u);
+        } else {
+            for (uint j = 0u; j < 8u; ++j)
+                if (n0 + co + j < p.N) C[ulong(bg) * ulong(p.N) + ulong(n0 + co + j)] = sOut[ra * 64u + co + j];
+        }
+    }
+}
+
+template <typename Loader>
+inline void kont_msl_ext_gemm_32x64_body(
+    device const float* A, device const uchar* W, device float* C,
+    constant GemmParams& p, uint2 tgid, uint tid, uint sg,
+    threadgroup float (&sA)[32][36], threadgroup float (&sW)[64][36])
+{
+    uint b0 = tgid.y * 32u;
+    uint n0 = tgid.x * 64u;
+    if (b0 >= p.B || n0 >= p.N) return;
+
+    /* 13,824 B TG SRAM (<= 16 KB -> 2 TGs/core). */
+    simdgroup_float8x8 c00 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c01 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c02 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c03 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c10 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c11 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c12 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c13 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+
+    uint sg_m = (sg >> 1u) * 16u;
+    uint sg_n = (sg & 1u) * 32u;
+
+    uint ra = tid >> 2u;
+    uint ca = (tid & 3u) << 3u;
+    uint bg = b0 + ra;
+    bool va = (bg < p.B);
+    if (!va) {
+        *(threadgroup float4*)(&sA[ra][ca + 0u]) = float4(0.0f);
+        *(threadgroup float4*)(&sA[ra][ca + 4u]) = float4(0.0f);
+    }
+
+    uint rw = tid >> 1u;
+    uint hw = tid & 1u;
+    uint ng = n0 + rw;
+
+    for (uint k_base = 0u; k_base < p.K; k_base += 32u) {
+        if (va) {
+            if ((p.K & 3u) == 0u && k_base + ca + 7u < p.K) {
+                *(threadgroup float4*)(&sA[ra][ca + 0u]) = *(device const float4*)(A + ulong(bg) * ulong(p.K) + ulong(k_base + ca + 0u));
+                *(threadgroup float4*)(&sA[ra][ca + 4u]) = *(device const float4*)(A + ulong(bg) * ulong(p.K) + ulong(k_base + ca + 4u));
+            } else {
+                for (uint j = 0u; j < 8u; ++j)
+                    sA[ra][ca + j] = (k_base + ca + j < p.K) ? A[ulong(bg) * ulong(p.K) + ulong(k_base + ca + j)] : 0.0f;
+            }
+        }
+        Loader::load_16(W, ng, p.N, k_base, p.K, hw, &sW[rw][hw << 4u]);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        #pragma unroll
+        for (uint ks = 0u; ks < 32u; ks += 8u) {
+            simdgroup_float8x8 a0, a1, w0, w1, w2, w3;
+            simdgroup_load(a0, &sA[sg_m + 0u][ks], 36);
+            simdgroup_load(a1, &sA[sg_m + 8u][ks], 36);
+            simdgroup_load(w0, &sW[sg_n +  0u][ks], 36, ulong2(0, 0), true);
+            simdgroup_load(w1, &sW[sg_n +  8u][ks], 36, ulong2(0, 0), true);
+            simdgroup_load(w2, &sW[sg_n + 16u][ks], 36, ulong2(0, 0), true);
+            simdgroup_load(w3, &sW[sg_n + 24u][ks], 36, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(c00, a0, w0, c00);
+            simdgroup_multiply_accumulate(c01, a0, w1, c01);
+            simdgroup_multiply_accumulate(c02, a0, w2, c02);
+            simdgroup_multiply_accumulate(c03, a0, w3, c03);
+            simdgroup_multiply_accumulate(c10, a1, w0, c10);
+            simdgroup_multiply_accumulate(c11, a1, w1, c11);
+            simdgroup_multiply_accumulate(c12, a1, w2, c12);
+            simdgroup_multiply_accumulate(c13, a1, w3, c13);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    threadgroup float* sOut = &sW[0][0];
+    simdgroup_store(c00, sOut + (sg_m + 0u) * 64u + sg_n +  0u, 64);
+    simdgroup_store(c01, sOut + (sg_m + 0u) * 64u + sg_n +  8u, 64);
+    simdgroup_store(c02, sOut + (sg_m + 0u) * 64u + sg_n + 16u, 64);
+    simdgroup_store(c03, sOut + (sg_m + 0u) * 64u + sg_n + 24u, 64);
+    simdgroup_store(c10, sOut + (sg_m + 8u) * 64u + sg_n +  0u, 64);
+    simdgroup_store(c11, sOut + (sg_m + 8u) * 64u + sg_n +  8u, 64);
+    simdgroup_store(c12, sOut + (sg_m + 8u) * 64u + sg_n + 16u, 64);
+    simdgroup_store(c13, sOut + (sg_m + 8u) * 64u + sg_n + 24u, 64);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (va) {
+        uint co = (tid & 3u) << 4u;
+        if ((p.N & 3u) == 0u && n0 + co + 15u < p.N) {
+            #pragma unroll
+            for (uint j = 0u; j < 16u; j += 4u)
+                *(device float4*)(C + ulong(bg) * ulong(p.N) + ulong(n0 + co + j)) =
+                    *(threadgroup float4*)(sOut + ra * 64u + co + j);
+        } else {
+            for (uint j = 0u; j < 16u; ++j)
+                if (n0 + co + j < p.N) C[ulong(bg) * ulong(p.N) + ulong(n0 + co + j)] = sOut[ra * 64u + co + j];
+        }
+    }
+}
+
+template <typename Loader>
+inline void kont_msl_ext_gemm_64x64_body(
+    device const float* A, device const uchar* W, device float* C,
+    constant GemmParams& p, uint2 tgid, uint tid, uint sg,
+    threadgroup float (&sA)[64][36], threadgroup float (&sW)[64][36])
+{
+    uint b0 = tgid.y * 64u;
+    uint n0 = tgid.x * 64u;
+    if (b0 >= p.B || n0 >= p.N) return;
+
+    /* 18,432 B TG SRAM (<= 32 KB); 64x weight reuse; parallel A & W staging. */
+    simdgroup_float8x8 c00 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c01 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c02 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c03 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c10 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c11 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c12 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c13 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+
+    uint sg_m = (sg >> 1u) * 16u;
+    uint sg_n = (sg & 1u) * 32u;
+
+    uint t2 = tid & 127u;
+    uint r_half = t2 >> 1u;
+    uint h_half = t2 & 1u;
+    uint ca0 = h_half << 4u;
+    uint bg_a = b0 + r_half;
+    bool va = (bg_a < p.B);
+    if (tid >= 128u && !va) {
+        #pragma unroll
+        for (uint j = 0u; j < 16u; j += 4u) *(threadgroup float4*)(&sA[r_half][ca0 + j]) = float4(0.0f);
+    }
+
+    for (uint k_base = 0u; k_base < p.K; k_base += 32u) {
+        if (tid < 128u) {
+            Loader::load_16(W, n0 + r_half, p.N, k_base, p.K, h_half, &sW[r_half][ca0]);
+        } else if (va) {
+            if ((p.K & 3u) == 0u && k_base + ca0 + 15u < p.K) {
+                device const float* ap = A + ulong(bg_a) * ulong(p.K) + ulong(k_base + ca0);
+                #pragma unroll
+                for (uint j = 0u; j < 16u; j += 4u)
+                    *(threadgroup float4*)(&sA[r_half][ca0 + j]) = *(device const float4*)(ap + j);
+            } else {
+                for (uint j = 0u; j < 16u; ++j)
+                    sA[r_half][ca0 + j] = (k_base + ca0 + j < p.K)
+                        ? A[ulong(bg_a) * ulong(p.K) + ulong(k_base + ca0 + j)] : 0.0f;
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        #pragma unroll
+        for (uint ks = 0u; ks < 32u; ks += 8u) {
+            simdgroup_float8x8 a0, a1, w0, w1, w2, w3;
+            simdgroup_load(a0, &sA[sg_m + 0u][ks], 36);
+            simdgroup_load(a1, &sA[sg_m + 8u][ks], 36);
+            simdgroup_load(w0, &sW[sg_n +  0u][ks], 36, ulong2(0, 0), true);
+            simdgroup_load(w1, &sW[sg_n +  8u][ks], 36, ulong2(0, 0), true);
+            simdgroup_load(w2, &sW[sg_n + 16u][ks], 36, ulong2(0, 0), true);
+            simdgroup_load(w3, &sW[sg_n + 24u][ks], 36, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(c00, a0, w0, c00);
+            simdgroup_multiply_accumulate(c01, a0, w1, c01);
+            simdgroup_multiply_accumulate(c02, a0, w2, c02);
+            simdgroup_multiply_accumulate(c03, a0, w3, c03);
+            simdgroup_multiply_accumulate(c10, a1, w0, c10);
+            simdgroup_multiply_accumulate(c11, a1, w1, c11);
+            simdgroup_multiply_accumulate(c12, a1, w2, c12);
+            simdgroup_multiply_accumulate(c13, a1, w3, c13);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    if (b0 + 64u <= p.B && n0 + 64u <= p.N) {
+        simdgroup_store(c00, C + ulong(b0 + sg_m + 0u) * ulong(p.N) + ulong(n0 + sg_n +  0u), ulong(p.N));
+        simdgroup_store(c01, C + ulong(b0 + sg_m + 0u) * ulong(p.N) + ulong(n0 + sg_n +  8u), ulong(p.N));
+        simdgroup_store(c02, C + ulong(b0 + sg_m + 0u) * ulong(p.N) + ulong(n0 + sg_n + 16u), ulong(p.N));
+        simdgroup_store(c03, C + ulong(b0 + sg_m + 0u) * ulong(p.N) + ulong(n0 + sg_n + 24u), ulong(p.N));
+        simdgroup_store(c10, C + ulong(b0 + sg_m + 8u) * ulong(p.N) + ulong(n0 + sg_n +  0u), ulong(p.N));
+        simdgroup_store(c11, C + ulong(b0 + sg_m + 8u) * ulong(p.N) + ulong(n0 + sg_n +  8u), ulong(p.N));
+        simdgroup_store(c12, C + ulong(b0 + sg_m + 8u) * ulong(p.N) + ulong(n0 + sg_n + 16u), ulong(p.N));
+        simdgroup_store(c13, C + ulong(b0 + sg_m + 8u) * ulong(p.N) + ulong(n0 + sg_n + 24u), ulong(p.N));
+        return;
+    }
+
+    threadgroup float* outL = &sA[0][0];
+    threadgroup float* outR = &sW[0][0];
+    threadgroup float* dst = (sg_n == 0u) ? outL : outR;
+    simdgroup_store(c00, dst + (sg_m + 0u) * 32u +  0u, 32);
+    simdgroup_store(c01, dst + (sg_m + 0u) * 32u +  8u, 32);
+    simdgroup_store(c02, dst + (sg_m + 0u) * 32u + 16u, 32);
+    simdgroup_store(c03, dst + (sg_m + 0u) * 32u + 24u, 32);
+    simdgroup_store(c10, dst + (sg_m + 8u) * 32u +  0u, 32);
+    simdgroup_store(c11, dst + (sg_m + 8u) * 32u +  8u, 32);
+    simdgroup_store(c12, dst + (sg_m + 8u) * 32u + 16u, 32);
+    simdgroup_store(c13, dst + (sg_m + 8u) * 32u + 24u, 32);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    uint ro = tid >> 2u;
+    uint co = (tid & 3u) << 3u;
+    uint bg = b0 + ro;
+    if (bg < p.B) {
+        for (uint j = 0u; j < 8u; ++j) {
+            if (n0 + co + j < p.N)
+                C[ulong(bg) * ulong(p.N) + ulong(n0 + co + j)] = outL[ro * 32u + co + j];
+            if (n0 + 32u + co + j < p.N)
+                C[ulong(bg) * ulong(p.N) + ulong(n0 + 32u + co + j)] = outR[ro * 32u + co + j];
+        }
+    }
+}
+
+#define KONT_DEFINE_EXT_TILED_KERNELS(NAME, LOADER) \
+kernel void kont_msl_gemm_##NAME##_tiled_1sg_8x16( \
+    device const float* A [[buffer(0)]], device const uchar* W [[buffer(1)]], \
+    device float* C [[buffer(2)]], constant GemmParams& p [[buffer(3)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) { \
+    threadgroup float sA[8][36]; threadgroup float sW[16][36]; \
+    kont_msl_ext_gemm_1sg_8x16_body<LOADER>(A, W, C, p, tgid, lane, sA, sW); \
+} \
+kernel void kont_msl_gemm_##NAME##_tiled_16x64( \
+    device const float* A [[buffer(0)]], device const uchar* W [[buffer(1)]], \
+    device float* C [[buffer(2)]], constant GemmParams& p [[buffer(3)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], \
+    uint sg [[simdgroup_index_in_threadgroup]]) { \
+    threadgroup float sA[16][36]; threadgroup float sW[64][36]; \
+    kont_msl_ext_gemm_16x64_body<LOADER>(A, W, C, p, tgid, tid, sg, sA, sW); \
+} \
+kernel void kont_msl_gemm_##NAME##_tiled_32x64( \
+    device const float* A [[buffer(0)]], device const uchar* W [[buffer(1)]], \
+    device float* C [[buffer(2)]], constant GemmParams& p [[buffer(3)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], \
+    uint sg [[simdgroup_index_in_threadgroup]]) { \
+    threadgroup float sA[32][36]; threadgroup float sW[64][36]; \
+    kont_msl_ext_gemm_32x64_body<LOADER>(A, W, C, p, tgid, tid, sg, sA, sW); \
+} \
+kernel void kont_msl_gemm_##NAME##_tiled_64x64( \
+    device const float* A [[buffer(0)]], device const uchar* W [[buffer(1)]], \
+    device float* C [[buffer(2)]], constant GemmParams& p [[buffer(3)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], \
+    uint sg [[simdgroup_index_in_threadgroup]]) { \
+    threadgroup float sA[64][36]; threadgroup float sW[64][36]; \
+    kont_msl_ext_gemm_64x64_body<LOADER>(A, W, C, p, tgid, tid, sg, sA, sW); \
+}
+
+KONT_DEFINE_EXT_TILED_KERNELS(bf16,     KontBf16Loader)
+KONT_DEFINE_EXT_TILED_KERNELS(fp8_e4m3, KontFp8E4m3Loader)
+KONT_DEFINE_EXT_TILED_KERNELS(q8_0,     KontQ80Loader)
+KONT_DEFINE_EXT_TILED_KERNELS(q4_k,     KontQ4KMLoader)
+KONT_DEFINE_EXT_TILED_KERNELS(q6_k,     KontQ6KLoader)
+#undef KONT_DEFINE_EXT_TILED_KERNELS
 )";
 
 #endif /* KONTINUUM_SHADERS_QUANT_EXT_H */

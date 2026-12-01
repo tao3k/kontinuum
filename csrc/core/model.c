@@ -159,6 +159,7 @@ uint32_t kont_model_vocab_size(const kont_model_t *model)       { return model ?
 uint32_t kont_model_weight_dtype(const kont_model_t *model)     { return model ? model->weight_dtype : 0u; }
 uint32_t kont_model_state_kind(const kont_model_t *model)       { return model ? model->state_kind : 0u; }
 const char *kont_model_arch_name(const kont_model_t *model)     { return (model && model->arch_name[0]) ? model->arch_name : "transformer"; }
+const char *kont_model_name(const kont_model_t *model)          { return (model && model->model_name[0]) ? model->model_name : kont_model_arch_name(model); }
 uint32_t kont_model_has_qk_norm(const kont_model_t *model)      { return model ? model->has_qk_norm : 0u; }
 
 kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
@@ -194,6 +195,7 @@ kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
     m->rms_eps = 1e-5f;
     m->rope_theta = 10000.0f;
     snprintf(m->arch_name, sizeof(m->arch_name), "transformer");
+    snprintf(m->model_name, sizeof(m->model_name), "transformer-%uL-%ud", n_layers, hidden_dim);
     m->layers = (kont_layer_weights_t *)calloc(n_layers, sizeof(kont_layer_weights_t));
     if (!m->layers) {
         free(m);

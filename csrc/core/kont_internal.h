@@ -228,6 +228,7 @@ struct kont_model {
     float    rms_eps;
     float    rope_theta;
     char     arch_name[32];       /* "qwen2", "qwen3", "llama", "deepseek2", etc. */
+    char     model_name[128];     /* Path-rename-invariant metadata model ID (ADR-0021, Lean Thm 103) */
     void    *mmap_base;           /* Optional zero-copy container mmap (munmap on destroy) */
     size_t   mmap_size;
     float    *tok_embed;
@@ -326,6 +327,9 @@ void     kont_dequant_q4_k_row(const void *src, float *dst, size_t n_elems);
 void     kont_dequant_q6_k_row(const void *src, float *dst, size_t n_elems);
 
 void kont_parse_hf_arch_name(const char *model_dir, char *arch_out, size_t arch_cap);
+void kont_parse_hf_model_name(const char *model_dir, const char *arch_name,
+                              uint32_t n_layers, uint32_t hidden_dim,
+                              char *name_out, size_t name_cap);
 int  kont_parse_hf_config(const char *model_dir,
                           uint32_t *n_layers, uint32_t *hidden_dim,
                           uint32_t *n_heads, uint32_t *n_kv_heads,
@@ -356,6 +360,7 @@ kont_model_t       *kont_build_spec_test_model(kont_dtype_t dt, uint32_t vocab_s
 int32_t             kont_metal_verify_fused_swiglu_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t F, uint32_t B);
 int32_t             kont_metal_verify_fused_qkv_0ulp(kont_dtype_t w_dtype, uint32_t H, uint32_t KV, uint32_t B);
 int32_t             kont_metal_verify_q4_lm_head_vec4_0ulp(uint32_t V, uint32_t H, uint32_t B);
+int32_t             kont_metal_verify_ext_quant_tiled_0ulp(void);
 #endif
 
 /* Built-in plugin initializers invoked once by `csrc/core/registry.c`. */
