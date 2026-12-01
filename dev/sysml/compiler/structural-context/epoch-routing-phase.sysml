@@ -54,6 +54,10 @@ package GraphKvEpochAndRouter {
         doc /* Phase 6 Scale-Free Silicon, Oracle Promotion & Quality-Equivalence Contract: (1) `head_dim=128` FP16-MMA Split-32 FlashGQA MUST keep threadgroup memory <= 16 KB and preserve 0-ULP (`1row == cow8 == uni`) across B=1..16; (2) Q4_0 Split-K eligibility MUST use the scale-free aspect-ratio law (`K >= 4 * N`) rather than hardcoded 0.5B width ceilings (`N <= 1024`); (3) Marlin's `AnthropicFrontierConsultClient` MUST fail closed on missing text blocks and never self-certify `oracle_verified`, delegating `M2 -> M1` promotion and dynamic `R*` compaction to `EpochCompactionGovernor`; and (4) COW sharing, 4->3 selective cancel, local 0-ULP, and Anti-LWW are NON-SUBSTITUTABLE infrastructure checks that NEVER prove task quality equivalence — Campaign adoption requires passing an independent heterogeneous quality gate (>= 90% section recall, 2/2 planted defects, 0 escalation false negatives) plus explicit local GPU-hour shadow-rate disclosure. */
     }
 
+    requirement <'REQ-PHASE7-GROUNDED-ROUTING-AND-BREAKEVEN'> phase7GroundedRoutingAndBreakeven : 'KontinuumInvariant' {
+        doc /* Phase 7 Scale-Free 1-SG Zero-Barrier Silicon, Neuro-Symbolic Grounding & Arm 2 Break-Even Contract: (1) single-simdgroup zero-barrier Q4_0 decode kernels (`1sg_8x16`, `1sg_8x8`) and pre-converted FP16-A prefill kernels (`64x64_f16a`, `64x32_f16a`) MUST eliminate hardcoded output-width thresholds (`N <= 2048`) and maintain bit-exact `memcmp == 0` 0-ULP parity; (2) deterministic metadata lookups MUST bypass neural inference (`DeterministicM1Bypass`), while local neural synthesis MUST attach immutable verbatim M1 citations and verify semantic coverage via `VerbatimEvidenceGrounder`; (3) any missing critical fact or low-coverage local summary MUST escalate to Cloud carrying immutable raw evidence spans (never trapping Cloud inside a lossy local summary, verified by `structural_semantic_router.qnt::groundedEscalationAndRawPullThroughTest`); and (4) conditional adoption MUST be anchored against Arm 2 (Frozen Org All-Cloud) with explicit shadow GPU-hour break-even rate, latency budget, task-class/model-version scoping, benchmark-scoped defect reporting ("0 missed in benchmark suite"), and full-path rejection for 0.5B (restricted strictly to source-verified candidate extraction). */
+    }
+
     // -------------------------------------------------------------------------
     // Cross-Plane Boundary Records
     // -------------------------------------------------------------------------
@@ -165,6 +169,21 @@ package GraphKvEpochAndRouter {
         attribute independentQualityRecallPassed : Boolean;
         attribute zeroEscalationFalseNegatives : Boolean;
         attribute shadowRateExplicitlyDisclosed : Boolean;
+    }
+
+    item def GroundedHybridAdoptionContract {
+        doc /* Phase 7 Arm 2-anchored conditional adoption contract requiring
+           100% critical-fact preservation, immutable raw-evidence pull-through
+           on escalation, scale-free 1-SG/FP16-A 0-ULP silicon, TTL keepalive
+           wiring, latency budget compliance, and shadow GPU-hour rate <= Arm 2
+           break-even. */
+        attribute zeroBarrier1SgAndF16AZeroUlp : Boolean;
+        attribute deterministicM1CriticalComplete : Boolean;
+        attribute rawEvidencePullThroughEnabled : Boolean;
+        attribute benchmarkSuiteDefectsAllCaught : Boolean;
+        attribute withinArm2LatencyBudget : Boolean;
+        attribute shadowRateWithinArm2Breakeven : Boolean;
+        attribute ttlKeepaliveAndCompactionFenced : Boolean;
     }
 
     // -------------------------------------------------------------------------
@@ -288,6 +307,18 @@ package GraphKvEpochAndRouter {
             c.d128ZeroUlpAndScaleFreeSplitK and c.oracleGatedM1AndDynamicRStar and
             c.independentQualityRecallPassed and c.zeroEscalationFalseNegatives and
             c.shadowRateExplicitlyDisclosed
+    }
+
+    calc def GroundedHybridAdmitted {
+        doc /* Admits a Phase 7 Grounded Hybrid arm conditionally ONLY when
+           all 7 silicon, critical-fact completeness, raw-evidence pull-through,
+           Arm 2 latency/break-even, and TTL/compaction guards hold. */
+        in item g : GroundedHybridAdoptionContract;
+        return : Boolean;
+        g.zeroBarrier1SgAndF16AZeroUlp and g.deterministicM1CriticalComplete and
+            g.rawEvidencePullThroughEnabled and g.benchmarkSuiteDefectsAllCaught and
+            g.withinArm2LatencyBudget and g.shadowRateWithinArm2Breakeven and
+            g.ttlKeepaliveAndCompactionFenced
     }
 
     calc def UnifiedSystemBoundary {
@@ -513,6 +544,42 @@ package GraphKvEpochAndRouter {
             attribute :>> zeroEscalationFalseNegatives = true;
             attribute :>> shadowRateExplicitlyDisclosed = false;
         }
+        item admittedPhase7Grounded3B : GroundedHybridAdoptionContract {
+            attribute :>> zeroBarrier1SgAndF16AZeroUlp = true;
+            attribute :>> deterministicM1CriticalComplete = true;
+            attribute :>> rawEvidencePullThroughEnabled = true;
+            attribute :>> benchmarkSuiteDefectsAllCaught = true;
+            attribute :>> withinArm2LatencyBudget = true;
+            attribute :>> shadowRateWithinArm2Breakeven = true;
+            attribute :>> ttlKeepaliveAndCompactionFenced = true;
+        }
+        item rejectedMissedCriticalFact : GroundedHybridAdoptionContract {
+            attribute :>> zeroBarrier1SgAndF16AZeroUlp = true;
+            attribute :>> deterministicM1CriticalComplete = false;
+            attribute :>> rawEvidencePullThroughEnabled = true;
+            attribute :>> benchmarkSuiteDefectsAllCaught = true;
+            attribute :>> withinArm2LatencyBudget = true;
+            attribute :>> shadowRateWithinArm2Breakeven = true;
+            attribute :>> ttlKeepaliveAndCompactionFenced = true;
+        }
+        item rejectedNoRawPullThrough : GroundedHybridAdoptionContract {
+            attribute :>> zeroBarrier1SgAndF16AZeroUlp = true;
+            attribute :>> deterministicM1CriticalComplete = true;
+            attribute :>> rawEvidencePullThroughEnabled = false;
+            attribute :>> benchmarkSuiteDefectsAllCaught = true;
+            attribute :>> withinArm2LatencyBudget = true;
+            attribute :>> shadowRateWithinArm2Breakeven = true;
+            attribute :>> ttlKeepaliveAndCompactionFenced = true;
+        }
+        item rejectedAboveArm2Breakeven : GroundedHybridAdoptionContract {
+            attribute :>> zeroBarrier1SgAndF16AZeroUlp = true;
+            attribute :>> deterministicM1CriticalComplete = true;
+            attribute :>> rawEvidencePullThroughEnabled = true;
+            attribute :>> benchmarkSuiteDefectsAllCaught = true;
+            attribute :>> withinArm2LatencyBudget = true;
+            attribute :>> shadowRateWithinArm2Breakeven = false;
+            attribute :>> ttlKeepaliveAndCompactionFenced = true;
+        }
         MayClaimPeerTask(openSlot, 7) and
             not MayClaimPeerTask(openSlot, 6) and
             not MayClaimPeerTask(claimedSlot, 8) and
@@ -545,6 +612,10 @@ package GraphKvEpochAndRouter {
             CampaignDispositionAdmitted(admittedArm4b3B) and
             not CampaignDispositionAdmitted(rejectedArm4a05BLowRecall) and
             not CampaignDispositionAdmitted(rejectedUndisclosedShadowRate) and
+            GroundedHybridAdmitted(admittedPhase7Grounded3B) and
+            not GroundedHybridAdmitted(rejectedMissedCriticalFact) and
+            not GroundedHybridAdmitted(rejectedNoRawPullThrough) and
+            not GroundedHybridAdmitted(rejectedAboveArm2Breakeven) and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

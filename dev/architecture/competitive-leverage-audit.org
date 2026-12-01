@@ -349,6 +349,72 @@ audit, 36 heterogeneous modules =3,632= prompt tokens):
      on sunk or low-shadow-rate Apple Silicon; REJECT =0.5B= for heterogeneous
      long-context retrieval.
 
+Phase 7 Zero-Barrier 1-SG Metal Silicon, Neuro-Symbolic Grounding with Immutable
+Raw-Evidence Pull-Through, and Arm 2-Centric Multi-Wave (=W = 2, 4, 8=) Campaign
+(=benchmarks/phase7-grounded-multiwave-campaign.ss --live-deepseek=,
+=run=1796091834627=, Apple M2 Pro Metal =Qwen/Qwen2.5-3B-Instruct= Q4_0 + Marlin
+=grounding_gate.rs= + live =deepseek-flash=):
+
+- *Scale-Free Phase 7 Apple Silicon Q4_0 0-ULP Kernels* (=kontinuum_shaders_gemm.h=,
+  =kontinuum_metal_exec.m=, =kontinuum_metal_runtime.m=): Replaced the hardcoded
+  =N <= 2048u= decode threshold with zero-threadgroup-barrier 1-simdgroup
+  (=1.73 KB= TG, =maxThr=1024=) kernels (=kont_msl_gemm_q4_0ulp_1sg_8x16=,
+  =kont_msl_gate_up_swiglu_q4_0ulp_1sg_8x8=) and pre-converted FP16-A prefill
+  kernels (=kont_msl_gemm_q4_0ulp_64x64_f16a=, =kont_msl_gate_up_swiglu_q4_0ulp_64x32_f16a=)
+  with IEEE-754 exact bit-trick Q4 unpacking (=q4_unpack_h4_fast=). Passes
+  *100/100* GPU 0-ULP matrix (=60/60= Q4_0 + =20/20= D=64 + =20/20= D=128),
+  =BACKPRESSURE_AND_0ULP_OK=, and exact bit parity against Phase 6 while cutting
+  4,042-token 3B cold prefill from =10,599.0 -> 9,793.0 ms= (=gpu_prefill
+  9,958.9 -> 9,234.7 ms=, *1.078×* vs P6 / *1.117×* vs P5) and 32-token decode
+  from =1,642.9 -> 1,373.1 ms= (=gpu_decode 1,437.7 -> 1,206.2 ms=, *1.192×* vs
+  P6 / *1.338×* vs P5).
+- *Marlin Phase 7 Grounding Gate & Complete =/v1/graph-kv/*= Coverage*
+  (=marlin-agent-core= =grounding_gate.rs=, =consult_pipeline.rs=,
+  =kontinuum_bridge.rs=): Added fail-closed =ttl_keepalive= / =ttl_stats=
+  (=c_cold == 0= rejected), difficulty-aware 3-tier routing
+  (=DeterministicM1Bypass=, =LocalVerifiedSynthesis=,
+  =RestrictedSourceVerifiedExtraction=, =DirectCloudWithRawEvidence=),
+  =VerbatimEvidenceGrounder::verify_and_pull_raw= (attaching immutable
+  =RawEvidenceSpan=s on any missing critical fact or recall deficit so Cloud is
+  never trapped inside a lossy local summary), and Arm 2-centric break-even
+  =evaluate_campaign_disposition= (0 =.unwrap_or*= across all 6 owned modules;
+  *17/17* offline tests + *5/5* live cross-process Metal + DeepSeek tests pass,
+  including live adversarial =mod-29= omission rescue).
+- *Arm 2-Centric Live Multi-Wave Decision Matrix (=run=1796091834627=,
+  symmetric Tier-1 Deterministic M1 Bypass =32/32 = 100.0%= in =0.23 ms= /
+  =$0.00=, assumed local shadow rate =$0.50/GPU-hr= disclosed alongside
+  =$0.00= and =$2.00= sensitivity)*:
+
+| Waves (=W=, =4W= neural turns + defect audit) | Arm 2 Frozen DeepSeek USD / Wall (ms) | Arm 4c Grounded 3B API / Local GPU (ms) | Arm 4c Total USD (@$0.00 / @$0.50 / @$2.00) | Delta vs Arm 2 (@$0.50, Local Share) | Break-Even Shadow Rate vs Arm 2 | Wall-Clock Delta vs Arm 2 | Quality (Crit / Raw->Grounded Sem / Defects) |
+|-----------------------------------------------+---------------------------------------+-----------------------------------------+---------------------------------------------+--------------------------------------+---------------------------------+---------------------------+----------------------------------------------|
+| =W = 2= (8 turns + audit) | =$0.005475= / 23,385 | =$0.000987= / 15,539 | =$0.000987= / *=$0.003145=* / =$0.009620= | *-42.6%* (*1.74×*, local 68.6%) | *=$1.040/GPU-hr=* (up from P6 =$0.884=) | +1,307 ms (+5.59%) | 48/48 (100%) / 29/32 -> *32/32* (2/8 esc) / 2/2 |
+| =W = 4= (16 turns + audit) | =$0.007953= / 29,573 | =$0.000987= / 21,449 | =$0.000987= / *=$0.003966=* / =$0.012903= | *-50.1%* (*2.01×*, local 75.1%) | *=$1.169/GPU-hr=* | +1,031 ms (+3.48%) | 96/96 (100%) / 61/64 -> *64/64* (2/16 esc) / 2/2 |
+| =W = 8= (32 turns + audit) | =$0.013407= / 47,148 | =$0.001580= / 32,979 | =$0.001580= / *=$0.006161=* / =$0.019902= | *-54.0%* (*2.18×*, local 74.4%) | *=$1.291/GPU-hr=* | *-1,330 ms (-2.82%, FASTER!)* | 192/192 (100%) / 123/128 -> *128/128* (4/32 esc) / 2/2 |
+
+- *Non-Substitutable Infrastructure & Adversarial Red-Team Verification (strictly separate from quality)*:
+  - COW HBM sharing =246/908= (*72.91%* saved); =4 -> 3= single-writer selective
+    cancellation =246 -> 241= (freed *5* slabs, =surviving_ttl_hits = #t=);
+    local =0-ULP = #t=; =Anti-LWW = #t=; Dynamic =R* = 2= compaction
+    (=epoch 1 -> 2=, stale-epoch writeback rejected); live =ttl_keepalive =
+    send_keepalive= (=pings = 1=).
+  - *Adversarial Local-Omission Red-Team Gate* (=mod-29= deliberately omitted
+    from local summary): Verbatim grounder detects omission -> pulls immutable
+    raw =mod-29= span -> Live DeepSeek catches *2/2* planted defects (*0 missed
+    in benchmark suite; does not generalize to universal FN rate*).
+  - *Scoped Campaign Dispositions* (=phase7_grounded_multiwave_silicon_witness=,
+    =groundedEscalationAndRawPullThroughTest=, =GroundedHybridAdmitted=):
+    - =Qwen2.5-0.5B= (=Arm 4a=): *REJECT full execution path* (raw semantic
+      =11/16 = 68.75%=, =3/4= incomplete turns); restricted subtask
+      (source-verified candidate extraction only — never allowed to decide which
+      facts to drop; post-raw-pull =16/16=) evaluated separately.
+    - =Qwen2.5-3B= Phase 7 Grounded (=Arm 4c=): *RETAIN as candidate deployment
+      path; CONDITIONAL ADOPT* strictly within verified task class, model
+      version (=Qwen2.5-3B-Instruct Q4_0=), =100%= critical-fact grounding with
+      raw-evidence pull-through, latency budget, and shadow GPU-hour rate
+      <= Arm 2 break-even (=<= $1.040/hr= at =W=2=, =<= $1.291/hr= at =W=8=; at
+      =$2.00/GPU-hr= high rental rates, Arm 2 remains preferred).
+
+[[file:../../benchmarks/phase7-grounded-multiwave-campaign.ss][Reproducible Phase 7 Arm 2-centric grounded multi-wave (W=2,4,8) campaign]] ·
 [[file:../../benchmarks/phase6-quality-and-cost-campaign.ss][Reproducible Phase 6 36-module heterogeneous quality-equivalence & multi-model cost campaign]] ·
 [[file:../../benchmarks/phase5-async-prefill-metal-marlin-deepseek.ss][Reproducible Phase 5 live 4-peer async-overlapped Metal+Marlin+DeepSeek harness]] ·
 [[file:../../benchmarks/phase4-multi-peer-metal-marlin-deepseek.ss][Reproducible Phase 4 live 4-peer Metal+Marlin+DeepSeek harness]] ·

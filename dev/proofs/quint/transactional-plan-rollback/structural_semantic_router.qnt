@@ -377,4 +377,77 @@ module structural_semantic_router {
       sStaleMutant.staleWritebacksApplied == 1
     })
   }
+
+  // 4. Phase 7: Deterministic Critical-Fact Grounding & Immutable Raw-Evidence Pull-Through
+  //    Protocol + Negative Mutant (Lossy-Summary-Only Escalation Trap).
+  type GroundedEscalationState = {
+    requiredModules: Set[int],
+    localSummaryModules: Set[int],
+    rawSpansAttached: Set[int],
+    cloudVisibleModules: Set[int],
+    escalated: bool,
+    defectsCaught: int
+  }
+
+  pure def defectsVisibleToCloud(mods: Set[int]): int = {
+    val d1 = if (mods.contains(17) and mods.contains(29)) 1 else 0;
+    val d2 = if (mods.contains(8) and mods.contains(31)) 1 else 0;
+    d1 + d2
+  }
+
+  pure def invGroundedCloudSafety(g: GroundedEscalationState): bool =
+    g.requiredModules.subseteq(g.cloudVisibleModules) and g.defectsCaught == 2
+
+  pure def onGroundedVerifyAndEscalate(reqMods: Set[int], localMods: Set[int], rawCatalog: Set[int]): GroundedEscalationState = {
+    val missing = reqMods.exclude(localMods);
+    val pulled = missing.intersect(rawCatalog);
+    val visible = localMods.union(pulled);
+    {
+      requiredModules: reqMods,
+      localSummaryModules: localMods,
+      rawSpansAttached: pulled,
+      cloudVisibleModules: visible,
+      escalated: missing.size() > 0,
+      defectsCaught: defectsVisibleToCloud(visible)
+    }
+  }
+
+  // Negative Mutant: escalates ONLY the lossy local summary without pulling immutable raw spans!
+  pure def onUnsafeLossyOnlyEscalation(reqMods: Set[int], localMods: Set[int]): GroundedEscalationState = {
+    {
+      requiredModules: reqMods,
+      localSummaryModules: localMods,
+      rawSpansAttached: Set(),
+      cloudVisibleModules: localMods,
+      escalated: reqMods.exclude(localMods).size() > 0,
+      defectsCaught: defectsVisibleToCloud(localMods)
+    }
+  }
+
+  run groundedEscalationAndRawPullThroughTest = {
+    val required = Set(8, 17, 29, 31);
+    val rawCatalog = Set(8, 17, 29, 31);
+    // Adversarial local omission: local summary drops mod-29 completely!
+    val adversarialLossyLocal = Set(8, 17, 31);
+
+    // Safe grounded escalation pulls verbatim mod-29 from immutable rawCatalog -> Cloud sees 4/4 modules and catches 2/2 defects!
+    val safeRescued = onGroundedVerifyAndEscalate(required, adversarialLossyLocal, rawCatalog);
+
+    // Negative Mutant 1: Lossy-summary-only escalation traps Cloud without mod-29 -> misses Defect 1 (defectsCaught == 1)!
+    val mutantLossyTrap = onUnsafeLossyOnlyEscalation(required, adversarialLossyLocal);
+
+    // Negative Mutant 2: Missing mod-29 from rawCatalog fails safety invariant (must fail closed in runtime)!
+    val mutantMissingCatalog = onGroundedVerifyAndEscalate(required, adversarialLossyLocal, Set(8, 17, 31));
+
+    init.expect(and {
+      safeRescued.escalated,
+      safeRescued.rawSpansAttached == Set(29),
+      invGroundedCloudSafety(safeRescued),
+      // Negative mutants caught:
+      mutantLossyTrap.escalated,
+      mutantLossyTrap.defectsCaught == 1,
+      not(invGroundedCloudSafety(mutantLossyTrap)),
+      not(invGroundedCloudSafety(mutantMissingCatalog))
+    })
+  }
 }

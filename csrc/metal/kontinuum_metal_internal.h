@@ -45,14 +45,18 @@ typedef struct {
     id<MTLComputePipelineState> pso_gemv_q4_0ulp_b4;
     id<MTLComputePipelineState> pso_splitk_reduce;
     id<MTLComputePipelineState> pso_gemm_q4_8sg_8x64;
+    id<MTLComputePipelineState> pso_gemm_q4_1sg_8x16;
+    id<MTLComputePipelineState> pso_gate_up_swiglu_q4_1sg_8x8;
     id<MTLComputePipelineState> pso_gate_up_swiglu_q4_8x64;
     id<MTLComputePipelineState> pso_gate_up_swiglu_q4_32x64;
     id<MTLComputePipelineState> pso_gate_up_swiglu_q4_64x64;
+    id<MTLComputePipelineState> pso_gate_up_swiglu_q4_64x32_f16a;
     id<MTLComputePipelineState> pso_gemm_q4_8x32;
     id<MTLComputePipelineState> pso_gemm_q4_8x64;
     id<MTLComputePipelineState> pso_gemm_q4_16x64;
     id<MTLComputePipelineState> pso_gemm_q4_32x64;
     id<MTLComputePipelineState> pso_gemm_q4_64x64;
+    id<MTLComputePipelineState> pso_gemm_q4_64x64_f16a;
     id<MTLComputePipelineState> pso_rope_scatter;
     id<MTLComputePipelineState> pso_rope_scatter_f16;
     id<MTLComputePipelineState> pso_paged_gqa;

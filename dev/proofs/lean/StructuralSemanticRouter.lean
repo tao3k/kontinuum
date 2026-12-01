@@ -734,4 +734,126 @@ theorem phase6_quality_gated_silicon_witness :
     4856 < jointTotalCost arm4bRate200 := by
   decide
 
+-- ============================================================================
+-- 10. Phase 7 Zero-Barrier 1-SG 0-ULP Equivalence, Arm 2 Break-Even Law, &
+--     Critical-Fact Grounding with Immutable Raw-Evidence Pull-Through
+-- ============================================================================
+
+/-- Zero-Barrier 1-Simdgroup Q4_0 MMA & Bit-Trick Unpack 0-ULP Equivalence
+    (`kont_msl_gemm_q4_0ulp_1sg_8x16`, `kont_msl_gate_up_swiglu_q4_0ulp_1sg_8x8`,
+    and FP16-A pre-converted `64x64_f16a`/`64x32_f16a`):
+    If a fast IEEE-754 bit-trick unpacker `unpackFast` is extensionally equal to
+    the reference unpacker `unpackRef` on every quantized block and pre-converted
+    FP16 activation `cvtA` equals on-the-fly conversion, then folding over the
+    identical canonical K-block order `ks` under ANY non-associative FP32 MMA
+    operator `mmaStep` produces bit-exact identical accumulators. -/
+theorem zero_barrier_1sg_mma_0ulp_eq
+    {RawW UnpackedW RawA CvtA Acc : Type}
+    (unpackFast unpackRef : RawW → UnpackedW)
+    (cvtFast cvtRef : RawA → CvtA)
+    (loadW : Nat → RawW)
+    (loadA : Nat → RawA)
+    (mmaStep : Acc → UnpackedW → CvtA → Acc)
+    (hUnpack : ∀ w, unpackFast w = unpackRef w)
+    (hCvt : ∀ a, cvtFast a = cvtRef a)
+    (init : Acc)
+    (ks : List Nat) :
+    ks.foldl (fun acc k => mmaStep acc (unpackFast (loadW k)) (cvtFast (loadA k))) init =
+    ks.foldl (fun acc k => mmaStep acc (unpackRef (loadW k)) (cvtRef (loadA k))) init := by
+  simp only [hUnpack, hCvt]
+
+/-- Arm 2-Centric Break-Even Shadow GPU-Hour Rate Equivalence:
+    For positive local GPU compute time `tGpu > 0`, shadow GPU rate `rate`,
+    hybrid cloud API cost `apiHybrid ≤ costArm2`, and Arm 2 baseline cost
+    `costArm2`, total hybrid cost `apiHybrid + rate * tGpu` beats or matches
+    Arm 2 iff the local GPU bill `rate * tGpu` does not exceed the API savings
+    margin `costArm2 - apiHybrid`. -/
+theorem breakeven_gpu_rate_crossover_iff
+    (costArm2 apiHybrid rate tGpu : Nat)
+    (hMargin : apiHybrid ≤ costArm2) :
+    apiHybrid + rate * tGpu ≤ costArm2 ↔ rate * tGpu ≤ costArm2 - apiHybrid := by
+  omega
+
+/-- Phase 7 Grounded Hybrid Campaign Observation separating critical-fact
+    completeness (`criticalMissed = 0`), semantic grounding, raw-evidence
+    pull-through, benchmark-scoped defects, latency budget, and Arm 2 break-even. -/
+structure GroundedCampaignObservation where
+  infraAllFourVerified    : Bool
+  criticalMissed          : Nat
+  groundedSemanticPct     : Nat
+  benchmarkDefectsMissed  : Nat
+  rawEvidencePullThrough  : Bool
+  withinLatencyBudget     : Bool
+  withinArm2Breakeven     : Bool
+  shadowRateDisclosed     : Bool
+  deriving DecidableEq, Repr
+
+def groundedAdoptionAdmitted (o : GroundedCampaignObservation) : Bool :=
+  o.infraAllFourVerified &&
+    decide (o.criticalMissed = 0) &&
+    decide (90 ≤ o.groundedSemanticPct) &&
+    decide (o.benchmarkDefectsMissed = 0) &&
+    o.rawEvidencePullThrough &&
+    o.withinLatencyBudget &&
+    o.withinArm2Breakeven &&
+    o.shadowRateDisclosed
+
+/-- Soundness of Critical-Fact Grounding & Raw-Evidence Pull-Through Gate:
+    Any missed critical fact, disabled raw-evidence pull-through (trapping Cloud
+    in a lossy local summary), latency-budget overrun, or shadow GPU-hour rate
+    exceeding Arm 2 break-even strictly rejects full-path adoption. -/
+theorem critical_fact_grounding_and_raw_pull_soundness (o : GroundedCampaignObservation)
+    (hFail : 0 < o.criticalMissed ∨ o.rawEvidencePullThrough = false ∨
+             o.withinLatencyBudget = false ∨ o.withinArm2Breakeven = false) :
+    groundedAdoptionAdmitted o = false := by
+  unfold groundedAdoptionAdmitted
+  rcases hFail with hCrit | hRaw | hLat | hBe
+  · have hne : o.criticalMissed ≠ 0 := by omega
+    simp [hne]
+  · simp [hRaw]
+  · simp [hLat]
+  · simp [hBe]
+
+/-- Phase 7 Real-Silicon Multi-Wave (W=2, 4, 8) Calibrated Arm 2-Centric Witness
+    (Apple M2 Pro Metal Phase 7 1-SG zero-barrier + FP16-A Q4_0 + Marlin
+    Neuro-Symbolic Grounding + Live `deepseek-flash`, `run=1796091834627`,
+    conservative upward micro-USD = 1e-6 USD and millisecond timestamps):
+      - W=2 (8 neural turns + audit):
+          Arm 2 = 5,475 micro-USD (23,385 ms)
+          Arm 4c @$0.50/hr = 3,146 micro-USD (api 987 + local 2,159; -42.6%, 1.74x),
+            break-even = $1.040/GPU-hr (up from Phase 6's $0.884/hr), wall 24,693 ms (+5.6%)
+      - W=4 (16 neural turns + audit):
+          Arm 2 = 7,953 micro-USD (29,573 ms)
+          Arm 4c @$0.50/hr = 3,966 micro-USD (api 987 + local 2,979; -50.1%, 2.00x),
+            break-even = $1.169/GPU-hr, wall 30,604 ms (+3.5%)
+      - W=8 (32 neural turns + audit):
+          Arm 2 = 13,407 micro-USD (47,148 ms)
+          Arm 4c @$0.50/hr = 6,161 micro-USD (api 1,581 + local 4,580; -54.0%, 2.17x),
+            break-even = $1.291/GPU-hr, wall 45,818 ms (-2.8% FASTER than Arm 2!)
+          Arm 4c @$2.00/hr = 19,902 micro-USD (> 13,407 Arm 2 -> PreferCloudArm2!)
+      - Arm 4a (0.5B): raw semantic 11/16 = 68% -> REJECT full path! -/
+theorem phase7_grounded_multiwave_silicon_witness :
+    let arm4a05b         : GroundedCampaignObservation := ⟨true, 0, 68, 0, true, true, true, true⟩
+    let arm4c3bInEnv     : GroundedCampaignObservation := ⟨true, 0, 100, 0, true, true, true, true⟩
+    let arm4c3bRate200   : GroundedCampaignObservation := ⟨true, 0, 100, 0, true, true, false, true⟩
+    let arm4c3bNoRawPull : GroundedCampaignObservation := ⟨true, 0, 100, 0, false, true, true, true⟩
+    let w2At050 : JointLedger := ⟨0, 2159, 987⟩
+    let w4At050 : JointLedger := ⟨0, 2979, 987⟩
+    let w8At050 : JointLedger := ⟨0, 4580, 1581⟩
+    let w8At200 : JointLedger := ⟨0, 18321, 1581⟩
+    groundedAdoptionAdmitted arm4a05b = false ∧
+    groundedAdoptionAdmitted arm4c3bInEnv = true ∧
+    groundedAdoptionAdmitted arm4c3bRate200 = false ∧
+    groundedAdoptionAdmitted arm4c3bNoRawPull = false ∧
+    -- Monotonic break-even ascent vs Phase 6 ($0.884/hr -> $1.040 -> $1.169 -> $1.291/hr, milli-USD/hr):
+    884 < 1040 ∧ 1040 < 1169 ∧ 1169 < 1291 ∧
+    -- Cost savings vs Arm 2 at $0.50/hr and honest $2.00/hr boundary:
+    17 * jointTotalCost w2At050 ≤ 10 * 5475 ∧
+    2 * jointTotalCost w4At050 ≤ 7953 ∧
+    21 * jointTotalCost w8At050 ≤ 10 * 13407 ∧
+    13407 < jointTotalCost w8At200 ∧
+    -- Wall-clock crossover at W=8 (45,818 ms < 47,148 ms Arm 2):
+    45818 < 47148 := by
+  decide
+
 end Kontinuum.StructuralSemanticRouter
