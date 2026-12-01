@@ -254,6 +254,7 @@ int main(void) {
     CHECK(kont_verify_kv_quant_0ulp("cpu") == 1);
     CHECK(kont_verify_tier3_disk_kv_0ulp("cpu") == 1);
     CHECK(kont_verify_mla_moe_0ulp("cpu") == 1);
+    CHECK(kont_verify_mla_moe_gguf_0ulp("cpu") == 1);
     char tmp_path[128];
     snprintf(tmp_path, sizeof(tmp_path), "/tmp/kont-portable-st-%ld.safetensors", (long)getpid());
     CHECK(kont_verify_safetensors_roundtrip(tmp_path) == 1);

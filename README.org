@@ -44,7 +44,10 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   [[file:dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]]), and model-version-agnostic orthogonal frontier primitives
   (Weight-Absorbed MLA, DSA Top-K Sparse-MLA, GQA+QK-Norm, and 0-ULP Sparse
   MoE with Softmax & Sigmoid+Aux-Free Bias routing,
-  [[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]).
+  [[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]),
+  including zero-copy quantized GGUF v3 loading & native quantized CPU/Metal
+  execution across =f32=, =f16=, =bf16=, =fp8_e4m3=, =q8_0=, and =q4_0=
+  ([[file:dev/architecture/adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]]) exposing strictly =/health=,
   =/v1/models=, =/metrics=, =/v1/chat/completions=, and =/v1/completions=, with
@@ -59,7 +62,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 27 Quint protocol models (164 adversarial mutants), and 95
+  scheduling, 28 Quint protocol models (170 adversarial mutants), and 99
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status

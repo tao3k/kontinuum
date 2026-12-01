@@ -68,7 +68,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 27 Quint protocol models (with 164 adversarial fault-injection mutants) and 95 unbounded Lean 4.36.0 machine-checked theorems across 19 Lean files (ADR-0008, ADR-0010..0019). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 28 Quint protocol models (with 170 adversarial fault-injection mutants) and 99 unbounded Lean 4.36.0 machine-checked theorems across 20 Lean files (ADR-0008, ADR-0010..0020). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -97,6 +97,7 @@ package 'Kontinuum' {
             part 'quintTier3DiskKvStore' : 'FormalArtifact';
             part 'quintMultiChoiceCowFanout' : 'FormalArtifact';
             part 'quintMlaLatentSparseMoe' : 'FormalArtifact';
+            part 'quintQuantizedMlaMoeDsa' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
             part 'leanStreamingDualSlot' : 'FormalArtifact';
             part 'leanAdaptivePrefillChunking' : 'FormalArtifact';
@@ -111,6 +112,7 @@ package 'Kontinuum' {
             part 'leanTier3DiskKvPersistence' : 'FormalArtifact';
             part 'leanMultiChoiceCowFanout' : 'FormalArtifact';
             part 'leanMlaLatentSparseMoe' : 'FormalArtifact';
+            part 'leanQuantizedMlaMoeDsa' : 'FormalArtifact';
         }
     }
 
@@ -267,7 +269,7 @@ package 'Kontinuum' {
         part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, MLA/DSA/MoE, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
         part 'server' { doc /* server/{route-contract,http-json,sampler-config,fact-store,plan-repair,kv-scope,kv-disk-store,graph-kv-serve,serve-types,kv-slice-worker,kv-offload,kv-tiering,lineage-pool,spec-pipeline,dfa-tools,hw-calibration,mode-selector,spec-batch,prefill-coalescer,causal-dispatch,online-cut-policy,metrics-routes,rollback-engine,scheduler-core}.ss + bin/kontinuum-serve.ss (Sealed 5-route True-SMP OpenAI HTTP/SSE inference server + opaque 4-tuple KV scope isolation + C4 Graph-KV + Three-Tier HBM<->DRAM<->Disk KV hierarchy + Byte-DFA/tools + online cut solver; ZERO gateway routing or governance policy per ADR-0015) */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
-        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0018, six-layer foundation, Weaver-Kontinuum boundary, orthogonal Q8_0 KV cache, Tier-3 Disk KV store, orthogonal MLA/DSA/Sparse-MoE, frontier audit) + dev/evidence/ + project.sysml */ }
+        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0020, six-layer foundation, Weaver-Kontinuum boundary, orthogonal Q8_0 KV cache, Tier-3 Disk KV store, zero-copy multi-choice, orthogonal MLA/DSA/Sparse-MoE, quantized GGUF MLA/MoE serving, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }
         part 'tests' { doc /* t/yanxu/<Mount>/<owner>/*-test.ss + t/integration/module-publication/loader-ownership-test.ss */ }
     }

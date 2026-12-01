@@ -610,7 +610,7 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
             deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, lw->rms_ffn,
                                           bc->XB + (size_t)b * H, H, m->rms_eps);
         }
-        if (m->n_routed_experts > 0u && lw->moe_router) {
+        if (m->n_routed_experts > 0u && (lw->moe_router || lw->wt_moe_router.data)) {
             if (!kont_cpu_moe_ffn_batch(m, lw, bc->XB, bc->XB2, B)) return 0;
             for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
         } else {

@@ -1,8 +1,8 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Portable C11 Orthogonal Frontier Primitives (ADR-0018; Quint Spec #26;
- * Lean Thms 87--92):
+ * Portable C11 Orthogonal Frontier Primitives (ADR-0019 & ADR-0020;
+ * Quint Specs #27--#28; Lean Thms 90--99):
  *   - Multi-Head Latent Attention (MLA, `KONT_STATE_MLA_LATENT`) with Weight
  *     Absorption across `F32` / `F16` / Split-SoA `Q8_0` KV slabs.
  *   - Dynamic Sparse Attention (DSA) Top-K Latent Block Selection with
@@ -11,9 +11,11 @@
  *     Softmax and Sigmoid + Auxiliary-Free Expert-Bias routing, canonical
  *     tie-broken Top-K, rank-ordered SwiGLU experts, and optional Shared Expert,
  *     composable orthogonally with MLA, Sparse-MLA, or GQA (+ QK-Norm).
+ *   - Native quantized `kont_weight_tensor_t` execution (`F32`, `F16`, `Q4_0`,
+ *     `BF16`, `FP8_E4M3`, `Q8_0`, `Q4_K_M`, `Q6_K`) for zero-copy GGUF models.
  *
- * Zero hardcoded expert/rank/block stack limits: all routing and sparse-block
- * scratch arrays scale dynamically with model and sequence dimensions.
+ * Zero hardcoded expert/rank/block stack limits: all routing, dequantization,
+ * and sparse-block scratch arrays scale dynamically with model/sequence dims.
  */
 
 #include "kont_internal.h"
@@ -49,6 +51,11 @@ static float *mla_alloc_ones(size_t count) {
     return p;
 }
 
+static void free_wt(kont_weight_tensor_t *wt) {
+    if (wt && wt->owned && wt->data) free((void *)wt->data);
+    if (wt) memset(wt, 0, sizeof(*wt));
+}
+
 void kont_mla_moe_free_layer_weights(kont_layer_weights_t *lw) {
     if (!lw) return;
     free(lw->mla_w_q);         lw->mla_w_q         = NULL;
@@ -65,6 +72,11 @@ void kont_mla_moe_free_layer_weights(kont_layer_weights_t *lw) {
     free(lw->moe_sh_gate);     lw->moe_sh_gate     = NULL;
     free(lw->moe_sh_up);       lw->moe_sh_up       = NULL;
     free(lw->moe_sh_down);     lw->moe_sh_down     = NULL;
+    free_wt(&lw->wt_mla_q);    free_wt(&lw->wt_mla_dkv); free_wt(&lw->wt_mla_kr);
+    free_wt(&lw->wt_mla_uk);   free_wt(&lw->wt_mla_uv);
+    free_wt(&lw->wt_moe_router);
+    free_wt(&lw->wt_moe_gate); free_wt(&lw->wt_moe_up);  free_wt(&lw->wt_moe_down);
+    free_wt(&lw->wt_moe_sh_gate); free_wt(&lw->wt_moe_sh_up); free_wt(&lw->wt_moe_sh_down);
 }
 
 static int alloc_layer_moe_or_dense(kont_layer_weights_t *lw,
@@ -246,7 +258,7 @@ kont_model_t *kont_model_create_gqa_moe(uint32_t n_layers, uint32_t hidden_dim,
 }
 
 /* =========================================================================
- * Deterministic 0-ULP Primitives (Row-Independent -> B=1 == B=N Bit-Exact)
+ * Deterministic 0-ULP Primitives + Universal Quantized Row Dequantization
  * ========================================================================= */
 
 static inline float det_dot_f32(const float *a, const float *b, uint32_t n) {
@@ -262,10 +274,53 @@ static void det_rmsnorm_f32(const float *x, const float *w, float *out, uint32_t
     for (uint32_t i = 0u; i < n; ++i) out[i] = x[i] * inv * w[i];
 }
 
-static void det_matvec_f32(float *y, const float *x, const float *W, uint32_t M, uint32_t K) {
-    for (uint32_t m = 0u; m < M; ++m) {
-        y[m] = det_dot_f32(x, W + (size_t)m * K, K);
+static void det_dequant_wt_row(const kont_weight_tensor_t *wt, uint32_t row, float *dst, uint32_t cols) {
+    if (wt->dtype == KONT_DTYPE_F32) {
+        memcpy(dst, (const float *)wt->data + (size_t)row * cols, (size_t)cols * sizeof(float));
+        return;
     }
+    if (wt->dtype == KONT_DTYPE_Q4_0) {
+        size_t qs_off = kont_q4_qs_bytes(wt->rows, cols);
+        uint32_t nb = cols >> 5u;
+        const uint32_t *qs = (const uint32_t *)wt->data + ((size_t)row * nb) * 4u;
+        const uint16_t *sc = (const uint16_t *)((const uint8_t *)wt->data + qs_off) + (size_t)row * nb;
+        for (uint32_t blk = 0u; blk < nb; ++blk) {
+            float d = kont_f16_to_f32(sc[blk]);
+            for (uint32_t wi = 0u; wi < 4u; ++wi) {
+                uint32_t w = qs[(size_t)blk * 4u + wi];
+                for (uint32_t ni = 0u; ni < 8u; ++ni) {
+                    dst[blk * 32u + wi * 8u + ni] = (float)((int)((w >> (ni * 4u)) & 0xFu) - 8) * d;
+                }
+            }
+        }
+        return;
+    }
+    const kont_dtype_traits_t *tr = kont_dtype_traits(wt->dtype);
+    if (!tr || !tr->dequant_row_f32 || tr->block_elems == 0u) {
+        memset(dst, 0, (size_t)cols * sizeof(float));
+        return;
+    }
+    size_t row_bytes = ((size_t)cols / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
+    tr->dequant_row_f32((const uint8_t *)wt->data + (size_t)row * row_bytes, dst, cols);
+}
+
+static void det_matvec_slice(float *y, const float *x, const float *w_f32,
+                             const kont_weight_tensor_t *wt, uint32_t row_off,
+                             uint32_t M, uint32_t K, float *row_buf) {
+    if (wt && wt->data) {
+        if (wt->dtype == KONT_DTYPE_F32) {
+            const float *base = (const float *)wt->data + (size_t)row_off * K;
+            for (uint32_t m = 0u; m < M; ++m) y[m] = det_dot_f32(x, base + (size_t)m * K, K);
+            return;
+        }
+        for (uint32_t m = 0u; m < M; ++m) {
+            det_dequant_wt_row(wt, row_off + m, row_buf, K);
+            y[m] = det_dot_f32(x, row_buf, K);
+        }
+        return;
+    }
+    const float *base = w_f32 + (size_t)row_off * K;
+    for (uint32_t m = 0u; m < M; ++m) y[m] = det_dot_f32(x, base + (size_t)m * K, K);
 }
 
 static void apply_rope_single_head(float *v, uint32_t dim, uint32_t pos, float theta, uint32_t neox) {
@@ -357,14 +412,14 @@ static void mla_load_latent_slot(const kont_model_t *m, const kont_arena_t *aren
 }
 
 /* =========================================================================
- * Weight-Absorbed Dense & DSA Sparse-MLA Attention (Lean Thms 87 & 92)
+ * Weight-Absorbed Dense & DSA Sparse-MLA Attention (Lean Thms 90, 95, 98)
  * ========================================================================= */
 
 static void mla_attend_row_absorbed(const kont_model_t *m, const kont_layer_weights_t *lw,
                                     const kont_seq_t *seq, uint32_t layer, uint32_t pos,
                                     const float *q_row, float *out_row,
                                     float *tmp_qabs, float *tmp_lat, float *tmp_olat,
-                                    float *blk_scores, uint8_t *blk_sel) {
+                                    float *row_buf, float *blk_scores, uint8_t *blk_sel) {
     const uint32_t n_h      = m->n_heads;
     const uint32_t r_kv     = m->mla_kv_lora_rank;
     const uint32_t d_np     = m->mla_qk_nope_dim;
@@ -380,22 +435,23 @@ static void mla_attend_row_absorbed(const kont_model_t *m, const kont_layer_weig
     for (uint32_t h = 0u; h < n_h; ++h) {
         const float *q_nope = q_row + (size_t)h * q_hd;
         const float *q_pe   = q_nope + d_np;
-        const float *w_uk_h = lw->mla_w_uk + (size_t)h * d_np * r_kv;
-        const float *w_uv_h = lw->mla_w_uv + (size_t)h * d_v  * r_kv;
 
-        /* Absorb W_uk^T into q_nope once per query: q_abs[r] = sum_d W_uk[d, r] * q_nope[d] */
-        for (uint32_t r = 0u; r < r_kv; ++r) {
-            float acc = 0.0f;
-            for (uint32_t d = 0u; d < d_np; ++d) {
-                acc += w_uk_h[(size_t)d * r_kv + r] * q_nope[d];
+        /* Absorb W_uk^T into q_nope once per query: q_abs[r] = sum_d W_uk[h*d_np+d, r] * q_nope[d] */
+        memset(tmp_qabs, 0, (size_t)r_kv * sizeof(float));
+        memset(tmp_olat, 0, (size_t)r_kv * sizeof(float));
+        for (uint32_t d = 0u; d < d_np; ++d) {
+            const float qd = q_nope[d];
+            if (lw->wt_mla_uk.data) {
+                det_dequant_wt_row(&lw->wt_mla_uk, h * d_np + d, row_buf, r_kv);
+                for (uint32_t r = 0u; r < r_kv; ++r) tmp_qabs[r] += row_buf[r] * qd;
+            } else {
+                const float *wr = lw->mla_w_uk + (size_t)(h * d_np + d) * r_kv;
+                for (uint32_t r = 0u; r < r_kv; ++r) tmp_qabs[r] += wr[r] * qd;
             }
-            tmp_qabs[r] = acc;
-            tmp_olat[r] = 0.0f;
         }
 
         if (sparse) {
-            /* DSA Top-K Latent Block Selection: pin sink block 0 & active tail n_blocks - 1,
-             * canonically pick K_blk - 2 highest-scoring middle blocks (ties -> lower block_idx). */
+            /* DSA Top-K Latent Block Selection: pin sink block 0 & active tail n_blocks - 1 */
             memset(blk_sel, 0, (size_t)n_blocks);
             blk_sel[0u] = 1u;
             blk_sel[n_blocks - 1u] = 1u;
@@ -448,11 +504,12 @@ static void mla_attend_row_absorbed(const kont_model_t *m, const kont_layer_weig
         for (uint32_t r = 0u; r < r_kv; ++r) tmp_olat[r] *= inv_l;
 
         /* Project latent output back once per query: o_h = W_uv_h * o_lat */
-        det_matvec_f32(out_row + (size_t)h * d_v, tmp_olat, w_uv_h, d_v, r_kv);
+        det_matvec_slice(out_row + (size_t)h * d_v, tmp_olat,
+                         lw->mla_w_uv, &lw->wt_mla_uv, h * d_v, d_v, r_kv, row_buf);
     }
 }
 
-/* Oracle check: verify Weight-Absorbed MLA equals Decompressed Full-KV MLA (Lean Thm 87). */
+/* Oracle check: verify Weight-Absorbed MLA equals Decompressed Full-KV MLA (Lean Thm 90). */
 int32_t kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m) {
     if (!m || m->state_kind != (uint32_t)KONT_STATE_MLA_LATENT || m->n_layers == 0u) return 0;
     const uint32_t H    = m->hidden_dim;
@@ -465,6 +522,7 @@ int32_t kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m) {
     const uint32_t L    = m->mla_latent_dim;
     const uint32_t seq_len = 9u;
     const uint32_t n_blocks = ((seq_len - 1u) / m->tokens_per_block) + 1u;
+    const uint32_t rbuf_sz = (H > r_kv) ? H : r_kv;
 
     uint32_t bpb = kont_model_kv_block_bytes(m);
     kont_arena_t *arena = kont_arena_create(8u, bpb);
@@ -478,13 +536,16 @@ int32_t kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m) {
     float *tmp_olat = (float *)calloc(r_kv, sizeof(float));
     float *k_dec    = (float *)calloc(d_np, sizeof(float));
     float *v_dec    = (float *)calloc(d_v, sizeof(float));
+    float *row_buf  = (float *)calloc(rbuf_sz, sizeof(float));
+    float *x_tmp    = (float *)calloc(H, sizeof(float));
     float *blk_sc   = (float *)calloc(n_blocks, sizeof(float));
     uint8_t *blk_sl = (uint8_t *)calloc(n_blocks, sizeof(uint8_t));
     if (!arena || !seq || !q_row || !att_buf || !out_abs || !out_ref ||
-        !tmp_qabs || !tmp_lat || !tmp_olat || !k_dec || !v_dec || !blk_sc || !blk_sl) {
+        !tmp_qabs || !tmp_lat || !tmp_olat || !k_dec || !v_dec ||
+        !row_buf || !x_tmp || !blk_sc || !blk_sl) {
         free(q_row); free(att_buf); free(out_abs); free(out_ref);
         free(tmp_qabs); free(tmp_lat); free(tmp_olat); free(k_dec); free(v_dec);
-        free(blk_sc); free(blk_sl);
+        free(row_buf); free(x_tmp); free(blk_sc); free(blk_sl);
         if (seq) (void)kont_seq_release_all(seq);
         if (arena) kont_arena_destroy(arena);
         return 0;
@@ -493,35 +554,35 @@ int32_t kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m) {
     const kont_layer_weights_t *lw = &m->layers[0];
     for (uint32_t t = 0u; t < seq_len; ++t) {
         if (kont_seq_ensure_writable_block(seq, t / m->tokens_per_block) < 0) goto done_fail;
-        const float *x = m->tok_embed + (size_t)(t % m->vocab_size) * H;
-        det_matvec_f32(tmp_lat, x, lw->mla_w_dkv, r_kv, H);
+        uint32_t tid = t % m->vocab_size;
+        if (m->wt_tok_embed.data) det_dequant_wt_row(&m->wt_tok_embed, tid, x_tmp, H);
+        else memcpy(x_tmp, m->tok_embed + (size_t)tid * H, (size_t)H * sizeof(float));
+        det_matvec_slice(tmp_lat, x_tmp, lw->mla_w_dkv, &lw->wt_mla_dkv, 0u, r_kv, H, row_buf);
         det_rmsnorm_f32(tmp_lat, lw->mla_kv_norm, tmp_lat, r_kv, m->rms_eps);
-        det_matvec_f32(tmp_lat + r_kv, x, lw->mla_w_kr, d_rp, H);
+        det_matvec_slice(tmp_lat + r_kv, x_tmp, lw->mla_w_kr, &lw->wt_mla_kr, 0u, d_rp, H, row_buf);
         apply_rope_single_head(tmp_lat + r_kv, d_rp, t, m->rope_theta, m->rope_neox);
         mla_store_latent_slot(m, arena, seq->block_ids[t / m->tokens_per_block], 0u, t % m->tokens_per_block, tmp_lat);
     }
 
-    const float *xq = m->tok_embed + (size_t)(3u % m->vocab_size) * H;
-    det_matvec_f32(q_row, xq, lw->mla_w_q, n_h * q_hd, H);
+    uint32_t qtid = 3u % m->vocab_size;
+    if (m->wt_tok_embed.data) det_dequant_wt_row(&m->wt_tok_embed, qtid, x_tmp, H);
+    else memcpy(x_tmp, m->tok_embed + (size_t)qtid * H, (size_t)H * sizeof(float));
+    det_matvec_slice(q_row, x_tmp, lw->mla_w_q, &lw->wt_mla_q, 0u, n_h * q_hd, H, row_buf);
     for (uint32_t h = 0u; h < n_h; ++h) {
         apply_rope_single_head(q_row + (size_t)h * q_hd + d_np, d_rp, seq_len - 1u, m->rope_theta, m->rope_neox);
     }
 
-    /* 1. Weight-Absorbed MLA (force dense check when comparing full-KV decompression) */
     mla_attend_row_absorbed(m, lw, seq, 0u, seq_len - 1u, q_row, out_abs,
-                            tmp_qabs, tmp_lat, tmp_olat, blk_sc, blk_sl);
+                            tmp_qabs, tmp_lat, tmp_olat, row_buf, blk_sc, blk_sl);
 
-    /* 2. Reference Decompressed Full-KV MLA */
     const float inv_sq = 1.0f / sqrtf((float)q_hd);
     for (uint32_t h = 0u; h < n_h; ++h) {
         const float *q_nope = q_row + (size_t)h * q_hd;
         const float *q_pe   = q_nope + d_np;
-        const float *w_uk_h = lw->mla_w_uk + (size_t)h * d_np * r_kv;
-        const float *w_uv_h = lw->mla_w_uv + (size_t)h * d_v  * r_kv;
         float max_s = -FLT_MAX;
         for (uint32_t t = 0u; t < seq_len; ++t) {
             mla_load_latent_slot(m, arena, seq->block_ids[t / m->tokens_per_block], 0u, t % m->tokens_per_block, tmp_lat);
-            det_matvec_f32(k_dec, tmp_lat, w_uk_h, d_np, r_kv);
+            det_matvec_slice(k_dec, tmp_lat, lw->mla_w_uk, &lw->wt_mla_uk, h * d_np, d_np, r_kv, row_buf);
             float sc = (det_dot_f32(q_nope, k_dec, d_np) + det_dot_f32(q_pe, tmp_lat + r_kv, d_rp)) * inv_sq;
             att_buf[t] = sc;
             if (sc > max_s) max_s = sc;
@@ -533,7 +594,7 @@ int32_t kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m) {
         for (uint32_t t = 0u; t < seq_len; ++t) {
             float w = att_buf[t] / sum_e;
             mla_load_latent_slot(m, arena, seq->block_ids[t / m->tokens_per_block], 0u, t % m->tokens_per_block, tmp_lat);
-            det_matvec_f32(v_dec, tmp_lat, w_uv_h, d_v, r_kv);
+            det_matvec_slice(v_dec, tmp_lat, lw->mla_w_uv, &lw->wt_mla_uv, h * d_v, d_v, r_kv, row_buf);
             for (uint32_t d = 0u; d < d_v; ++d) oh[d] += w * v_dec[d];
         }
     }
@@ -544,7 +605,7 @@ int32_t kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m) {
     }
     free(q_row); free(att_buf); free(out_abs); free(out_ref);
     free(tmp_qabs); free(tmp_lat); free(tmp_olat); free(k_dec); free(v_dec);
-    free(blk_sc); free(blk_sl);
+    free(row_buf); free(x_tmp); free(blk_sc); free(blk_sl);
     (void)kont_seq_release_all(seq);
     if (kont_arena_live_blocks(arena) != 0u) ok = 0;
     kont_arena_destroy(arena);
@@ -553,7 +614,7 @@ int32_t kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m) {
 done_fail:
     free(q_row); free(att_buf); free(out_abs); free(out_ref);
     free(tmp_qabs); free(tmp_lat); free(tmp_olat); free(k_dec); free(v_dec);
-    free(blk_sc); free(blk_sl);
+    free(row_buf); free(x_tmp); free(blk_sc); free(blk_sl);
     (void)kont_seq_release_all(seq);
     kont_arena_destroy(arena);
     return 0;
@@ -561,7 +622,7 @@ done_fail:
 
 /* =========================================================================
  * 0-ULP Deterministic Sparse MoE FFN (Softmax & Sigmoid+Aux-Free Bias)
- * Dynamically sized for arbitrary E and K (zero hardcoded caps).
+ * Supports arbitrary E, K, and quantized `kont_weight_tensor_t` experts.
  * ========================================================================= */
 
 typedef struct {
@@ -573,6 +634,7 @@ typedef struct {
     float    *h1;
     float    *h2;
     float    *exp_y;
+    float    *row_buf;
 } moe_scratch_t;
 
 static int moe_scratch_init(moe_scratch_t *sc, uint32_t E, uint32_t K, uint32_t max_f, uint32_t H) {
@@ -580,6 +642,7 @@ static int moe_scratch_init(moe_scratch_t *sc, uint32_t E, uint32_t K, uint32_t 
     uint32_t e_sz = (E > 0u) ? E : 1u;
     uint32_t k_sz = (K > 0u) ? K : 1u;
     uint32_t f_sz = (max_f > 0u) ? max_f : 1u;
+    uint32_t r_sz = (H > f_sz) ? H : f_sz;
     sc->probs      = (float    *)calloc(e_sz, sizeof(float));
     sc->sel_scores = (float    *)calloc(e_sz, sizeof(float));
     sc->top_e      = (uint32_t *)calloc(k_sz, sizeof(uint32_t));
@@ -588,10 +651,12 @@ static int moe_scratch_init(moe_scratch_t *sc, uint32_t E, uint32_t K, uint32_t 
     sc->h1         = (float    *)calloc(f_sz, sizeof(float));
     sc->h2         = (float    *)calloc(f_sz, sizeof(float));
     sc->exp_y      = (float    *)calloc(H, sizeof(float));
+    sc->row_buf    = (float    *)calloc(r_sz, sizeof(float));
     if (!sc->probs || !sc->sel_scores || !sc->top_e || !sc->top_w ||
-        !sc->used || !sc->h1 || !sc->h2 || !sc->exp_y) {
+        !sc->used || !sc->h1 || !sc->h2 || !sc->exp_y || !sc->row_buf) {
         free(sc->probs); free(sc->sel_scores); free(sc->top_e); free(sc->top_w);
         free(sc->used);  free(sc->h1);         free(sc->h2);    free(sc->exp_y);
+        free(sc->row_buf);
         memset(sc, 0, sizeof(*sc));
         return 0;
     }
@@ -602,6 +667,7 @@ static void moe_scratch_free(moe_scratch_t *sc) {
     if (!sc) return;
     free(sc->probs); free(sc->sel_scores); free(sc->top_e); free(sc->top_w);
     free(sc->used);  free(sc->h1);         free(sc->h2);    free(sc->exp_y);
+    free(sc->row_buf);
     memset(sc, 0, sizeof(*sc));
 }
 
@@ -612,22 +678,18 @@ static void moe_ffn_row_f32(const kont_model_t *m, const kont_layer_weights_t *l
     const uint32_t K = m->n_experts_per_tok;
     const uint32_t F = m->moe_ffn_dim;
 
-    /* 1. Router logits -> Softmax OR Sigmoid + Aux-Free Expert Bias */
+    /* 1. Router logits (supports F32 or typed wt_moe_router) -> Softmax OR Sigmoid+Bias */
+    det_matvec_slice(sc->probs, x_in, lw->moe_router, &lw->wt_moe_router, 0u, E, H, sc->row_buf);
     if (m->moe_routing_kind == (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS) {
         for (uint32_t e = 0u; e < E; ++e) {
-            float logit = det_dot_f32(x_in, lw->moe_router + (size_t)e * H, H);
-            float prob  = 1.0f / (1.0f + expf(-logit));
-            float bias  = lw->moe_router_bias ? lw->moe_router_bias[e] : 0.0f;
+            float prob = 1.0f / (1.0f + expf(-sc->probs[e]));
+            float bias = lw->moe_router_bias ? lw->moe_router_bias[e] : 0.0f;
             sc->probs[e]      = prob;
             sc->sel_scores[e] = prob + bias;
         }
     } else {
         float max_r = -FLT_MAX;
-        for (uint32_t e = 0u; e < E; ++e) {
-            float s = det_dot_f32(x_in, lw->moe_router + (size_t)e * H, H);
-            sc->probs[e] = s;
-            if (s > max_r) max_r = s;
-        }
+        for (uint32_t e = 0u; e < E; ++e) if (sc->probs[e] > max_r) max_r = sc->probs[e];
         float sum_r = 0.0f;
         for (uint32_t e = 0u; e < E; ++e) {
             float p = expf(sc->probs[e] - max_r);
@@ -659,7 +721,6 @@ static void moe_ffn_row_f32(const kont_model_t *m, const kont_layer_weights_t *l
         }
         sc->used[best_e] = 1u;
         sc->top_e[k] = best_e;
-        /* Gate weight uses unbiased probability even when selection used bias */
         sc->top_w[k] = sc->probs[best_e];
         top_sum += sc->probs[best_e];
     }
@@ -673,29 +734,28 @@ static void moe_ffn_row_f32(const kont_model_t *m, const kont_layer_weights_t *l
     for (uint32_t k = 0u; k < K; ++k) {
         uint32_t e = sc->top_e[k];
         float w = sc->top_w[k];
-        const float *wg = lw->moe_w_gate + (size_t)e * F * H;
-        const float *wu = lw->moe_w_up   + (size_t)e * F * H;
-        const float *wd = lw->moe_w_down + (size_t)e * H * F;
-        det_matvec_f32(sc->h1, x_in, wg, F, H);
-        det_matvec_f32(sc->h2, x_in, wu, F, H);
+        det_matvec_slice(sc->h1, x_in, lw->moe_w_gate, &lw->wt_moe_gate, e * F, F, H, sc->row_buf);
+        det_matvec_slice(sc->h2, x_in, lw->moe_w_up,   &lw->wt_moe_up,   e * F, F, H, sc->row_buf);
         for (uint32_t i = 0u; i < F; ++i) {
             float g = sc->h1[i];
             sc->h1[i] = (g / (1.0f + expf(-g))) * sc->h2[i];
         }
-        det_matvec_f32(sc->exp_y, sc->h1, wd, H, F);
+        det_matvec_slice(sc->exp_y, sc->h1, lw->moe_w_down, &lw->wt_moe_down, e * H, H, F, sc->row_buf);
         for (uint32_t i = 0u; i < H; ++i) y_out[i] += w * sc->exp_y[i];
     }
 
     /* 4. Optional always-on Shared Expert */
-    if (m->shared_ffn_dim > 0u && lw->moe_sh_gate && lw->moe_sh_up && lw->moe_sh_down) {
+    if (m->shared_ffn_dim > 0u &&
+        ((lw->moe_sh_gate && lw->moe_sh_up && lw->moe_sh_down) ||
+         (lw->wt_moe_sh_gate.data && lw->wt_moe_sh_up.data && lw->wt_moe_sh_down.data))) {
         uint32_t SF = m->shared_ffn_dim;
-        det_matvec_f32(sc->h1, x_in, lw->moe_sh_gate, SF, H);
-        det_matvec_f32(sc->h2, x_in, lw->moe_sh_up,   SF, H);
+        det_matvec_slice(sc->h1, x_in, lw->moe_sh_gate, &lw->wt_moe_sh_gate, 0u, SF, H, sc->row_buf);
+        det_matvec_slice(sc->h2, x_in, lw->moe_sh_up,   &lw->wt_moe_sh_up,   0u, SF, H, sc->row_buf);
         for (uint32_t i = 0u; i < SF; ++i) {
             float g = sc->h1[i];
             sc->h1[i] = (g / (1.0f + expf(-g))) * sc->h2[i];
         }
-        det_matvec_f32(sc->exp_y, sc->h1, lw->moe_sh_down, H, SF);
+        det_matvec_slice(sc->exp_y, sc->h1, lw->moe_sh_down, &lw->wt_moe_sh_down, 0u, H, SF, sc->row_buf);
         for (uint32_t i = 0u; i < H; ++i) y_out[i] += sc->exp_y[i];
     }
 }
@@ -739,6 +799,9 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
     const uint32_t max_f = (m->moe_ffn_dim > m->shared_ffn_dim)
                          ? ((m->moe_ffn_dim > m->ffn_dim) ? m->moe_ffn_dim : m->ffn_dim)
                          : ((m->shared_ffn_dim > m->ffn_dim) ? m->shared_ffn_dim : m->ffn_dim);
+    uint32_t rbuf_sz = H;
+    if (max_f > rbuf_sz) rbuf_sz = max_f;
+    if (r_kv  > rbuf_sz) rbuf_sz = r_kv;
 
     uint32_t max_blocks = 1u;
     for (uint32_t b = 0u; b < B; ++b) {
@@ -748,20 +811,26 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
         uint32_t blk_idx = bc->positions[b] / m->tokens_per_block;
         if (blk_idx + 1u > max_blocks) max_blocks = blk_idx + 1u;
         if (kont_seq_ensure_writable_block(seq, blk_idx) < 0) return 0;
-        memcpy(bc->X + (size_t)b * H, m->tok_embed + (size_t)tid * H, (size_t)H * sizeof(float));
+        float *xrow = bc->X + (size_t)b * H;
+        if (m->wt_tok_embed.data) {
+            det_dequant_wt_row(&m->wt_tok_embed, (uint32_t)tid, xrow, H);
+        } else {
+            memcpy(xrow, m->tok_embed + (size_t)tid * H, (size_t)H * sizeof(float));
+        }
     }
 
     float   *q_row    = (float   *)calloc((size_t)n_h * q_hd, sizeof(float));
     float   *tmp_qabs = (float   *)calloc((r_kv > 0u ? r_kv : 1u), sizeof(float));
     float   *tmp_lat  = (float   *)calloc((L > 0u ? L : 1u), sizeof(float));
     float   *tmp_olat = (float   *)calloc((r_kv > 0u ? r_kv : 1u), sizeof(float));
+    float   *row_buf  = (float   *)calloc(rbuf_sz, sizeof(float));
     float   *blk_sc   = (float   *)calloc(max_blocks, sizeof(float));
     uint8_t *blk_sel  = (uint8_t *)calloc(max_blocks, sizeof(uint8_t));
     moe_scratch_t msc;
-    if (!q_row || !tmp_qabs || !tmp_lat || !tmp_olat || !blk_sc || !blk_sel ||
+    if (!q_row || !tmp_qabs || !tmp_lat || !tmp_olat || !row_buf || !blk_sc || !blk_sel ||
         !moe_scratch_init(&msc, m->n_routed_experts, m->n_experts_per_tok, max_f, H)) {
         free(q_row); free(tmp_qabs); free(tmp_lat); free(tmp_olat);
-        free(blk_sc); free(blk_sel);
+        free(row_buf); free(blk_sc); free(blk_sel);
         moe_scratch_free(&msc);
         return 0;
     }
@@ -777,13 +846,13 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
 
             /* 1. Attention RMSNorm + MLA Latent Compression & Scatter */
             det_rmsnorm_f32(x, lw->rms_att, xb, H, m->rms_eps);
-            det_matvec_f32(q_row, xb, lw->mla_w_q, n_h * q_hd, H);
+            det_matvec_slice(q_row, xb, lw->mla_w_q, &lw->wt_mla_q, 0u, n_h * q_hd, H, row_buf);
             for (uint32_t h = 0u; h < n_h; ++h) {
                 apply_rope_single_head(q_row + (size_t)h * q_hd + d_np, d_rp, pos, m->rope_theta, m->rope_neox);
             }
-            det_matvec_f32(tmp_lat, xb, lw->mla_w_dkv, r_kv, H);
+            det_matvec_slice(tmp_lat, xb, lw->mla_w_dkv, &lw->wt_mla_dkv, 0u, r_kv, H, row_buf);
             det_rmsnorm_f32(tmp_lat, lw->mla_kv_norm, tmp_lat, r_kv, m->rms_eps);
-            det_matvec_f32(tmp_lat + r_kv, xb, lw->mla_w_kr, d_rp, H);
+            det_matvec_slice(tmp_lat + r_kv, xb, lw->mla_w_kr, &lw->wt_mla_kr, 0u, d_rp, H, row_buf);
             apply_rope_single_head(tmp_lat + r_kv, d_rp, pos, m->rope_theta, m->rope_neox);
 
             int32_t dst_blk = seq->block_ids[pos / m->tokens_per_block];
@@ -793,23 +862,23 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
 
             /* 2. Weight-Absorbed MLA / DSA Sparse-MLA Attention + O-Proj + Residual */
             mla_attend_row_absorbed(m, lw, seq, l, pos, q_row, xb,
-                                    tmp_qabs, tmp_lat, tmp_olat, blk_sc, blk_sel);
-            det_matvec_f32(xb2, xb, lw->wo, H, H);
+                                    tmp_qabs, tmp_lat, tmp_olat, row_buf, blk_sc, blk_sel);
+            det_matvec_slice(xb2, xb, lw->wo, &lw->wt_o, 0u, H, H, row_buf);
             for (uint32_t i = 0u; i < H; ++i) x[i] += xb2[i];
 
             /* 3. FFN RMSNorm + Sparse MoE (or Dense SwiGLU) + Residual */
             det_rmsnorm_f32(x, lw->rms_ffn, xb, H, m->rms_eps);
-            if (m->n_routed_experts > 0u && lw->moe_router) {
+            if (m->n_routed_experts > 0u && (lw->moe_router || lw->wt_moe_router.data)) {
                 moe_ffn_row_f32(m, lw, xb, xb2, &msc);
             } else {
                 uint32_t F = m->ffn_dim;
-                det_matvec_f32(msc.h1, xb, lw->w_gate, F, H);
-                det_matvec_f32(msc.h2, xb, lw->w_up,   F, H);
+                det_matvec_slice(msc.h1, xb, lw->w_gate, &lw->wt_gate, 0u, F, H, row_buf);
+                det_matvec_slice(msc.h2, xb, lw->w_up,   &lw->wt_up,   0u, F, H, row_buf);
                 for (uint32_t i = 0u; i < F; ++i) {
                     float g = msc.h1[i];
                     msc.h1[i] = (g / (1.0f + expf(-g))) * msc.h2[i];
                 }
-                det_matvec_f32(xb2, msc.h1, lw->w_down, H, F);
+                det_matvec_slice(xb2, msc.h1, lw->w_down, &lw->wt_down, 0u, H, F, row_buf);
             }
             for (uint32_t i = 0u; i < H; ++i) x[i] += xb2[i];
         }
@@ -819,7 +888,8 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
         for (uint32_t b = 0u; b < B; ++b) {
             if (bc->want_logits && bc->want_logits[b]) {
                 det_rmsnorm_f32(bc->X + (size_t)b * H, m->rms_final, bc->XB + (size_t)b * H, H, m->rms_eps);
-                det_matvec_f32(bc->logits + (size_t)b * V, bc->XB + (size_t)b * H, m->lm_head, V, H);
+                det_matvec_slice(bc->logits + (size_t)b * V, bc->XB + (size_t)b * H,
+                                 m->lm_head, &m->wt_lm_head, 0u, V, H, row_buf);
                 bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
             } else {
                 bc->out_tokens[b] = -1;
@@ -828,7 +898,8 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
     } else if (compute_logits) {
         for (uint32_t b = 0u; b < B; ++b) {
             det_rmsnorm_f32(bc->X + (size_t)b * H, m->rms_final, bc->XB + (size_t)b * H, H, m->rms_eps);
-            det_matvec_f32(bc->logits + (size_t)b * V, bc->XB + (size_t)b * H, m->lm_head, V, H);
+            det_matvec_slice(bc->logits + (size_t)b * V, bc->XB + (size_t)b * H,
+                             m->lm_head, &m->wt_lm_head, 0u, V, H, row_buf);
             bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
         }
     } else {
@@ -836,7 +907,7 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
     }
 
     free(q_row); free(tmp_qabs); free(tmp_lat); free(tmp_olat);
-    free(blk_sc); free(blk_sel);
+    free(row_buf); free(blk_sc); free(blk_sel);
     moe_scratch_free(&msc);
     return (int32_t)B;
 }

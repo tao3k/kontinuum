@@ -116,6 +116,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/mla-latent-sparse-moe/mla_latent_sparse_moe_adversarial.qnt
     quint test dev/proofs/quint/mla-latent-sparse-moe/mla_latent_sparse_moe_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/mla-latent-sparse-moe/mla_latent_sparse_moe.qnt
+    quint typecheck dev/proofs/quint/quantized-mla-moe-dsa/quantized_mla_moe_dsa.qnt
+    quint typecheck dev/proofs/quint/quantized-mla-moe-dsa/quantized_mla_moe_dsa_adversarial.qnt
+    quint test dev/proofs/quint/quantized-mla-moe-dsa/quantized_mla_moe_dsa_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/quantized-mla-moe-dsa/quantized_mla_moe_dsa.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -139,6 +143,7 @@ verify-lean:
     lean dev/proofs/lean/KvQuantCompression.lean
     lean dev/proofs/lean/Tier3DiskKvPersistence.lean
     lean dev/proofs/lean/MlaLatentSparseMoe.lean
+    lean dev/proofs/lean/QuantizedMlaMoeDsa.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

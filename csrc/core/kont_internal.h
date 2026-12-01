@@ -188,6 +188,10 @@ typedef struct {
     float *moe_sh_gate;     /* [shared_ffn_dim, H] (optional) */
     float *moe_sh_up;       /* [shared_ffn_dim, H] (optional) */
     float *moe_sh_down;     /* [H, shared_ffn_dim] (optional) */
+    /* Typed quantized weight tensors for zero-copy GGUF MLA & Sparse MoE (ADR-0020) */
+    kont_weight_tensor_t wt_mla_q, wt_mla_dkv, wt_mla_kr, wt_mla_uk, wt_mla_uv;
+    kont_weight_tensor_t wt_moe_router, wt_moe_gate, wt_moe_up, wt_moe_down;
+    kont_weight_tensor_t wt_moe_sh_gate, wt_moe_sh_up, wt_moe_sh_down;
 } kont_layer_weights_t;
 
 struct kont_model {

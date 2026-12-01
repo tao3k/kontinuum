@@ -396,7 +396,8 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         kont_lineage_plan_t lineage_plan;
         memset(&lineage_plan, 0, sizeof(lineage_plan));
         const int use_lineage_gqa =
-            ((use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u &&
+            (m->state_kind == (uint32_t)KONT_STATE_PAGED_KV &&
+             (use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u &&
              kv_mul_check <= 8u && (m->head_dim == 128u || m->head_dim == 64u) &&
              (B >= 4u || (m->head_dim == 128u && B >= 3u)) &&
              kont_metal_build_lineage_plan(bc, m->tokens_per_block, m->head_dim,

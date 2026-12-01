@@ -3,8 +3,9 @@
  *
  * Apple Silicon Metal 0-ULP Execution Extension for Orthogonal Frontier
  * Primitives: MLA / DSA Sparse-MLA (`KONT_STATE_MLA_LATENT`) and Sparse MoE
- * (Softmax & Sigmoid + Aux-Free Bias), composable with both MLA and GQA
- * (ADR-0018; Quint Spec #26; Lean Thms 87--92).
+ * (Softmax & Sigmoid + Aux-Free Bias), with native zero-copy quantized
+ * `kont_weight_tensor_t` execution (`F32`/`F16`/`Q4_0`/`BF16`/`FP8_E4M3`/`Q8_0`)
+ * (ADR-0019 & ADR-0020; Quint Specs #27--#28; Lean Thms 90--99).
  */
 
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
@@ -14,8 +15,14 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 typedef struct {
+    uint64_t q4_off_q;
+    uint64_t q4_off_dkv;
+    uint64_t q4_off_kr;
+    uint64_t q4_off_uk;
+    uint64_t q4_off_uv;
     uint32_t B;
     uint32_t H;
     uint32_t n_heads;
@@ -33,11 +40,24 @@ typedef struct {
     uint32_t kv_dtype;
     uint32_t rope_neox;
     uint32_t sparse_topk_blocks;
+    uint32_t dt_q;
+    uint32_t dt_dkv;
+    uint32_t dt_kr;
+    uint32_t dt_uk;
+    uint32_t dt_uv;
     float    rope_theta;
     float    rms_eps;
+    uint32_t _pad;
 } host_mla_params_t;
 
 typedef struct {
+    uint64_t q4_off_router;
+    uint64_t q4_off_gate;
+    uint64_t q4_off_up;
+    uint64_t q4_off_down;
+    uint64_t q4_off_sh_gate;
+    uint64_t q4_off_sh_up;
+    uint64_t q4_off_sh_down;
     uint32_t B;
     uint32_t H;
     uint32_t E;
@@ -46,23 +66,31 @@ typedef struct {
     uint32_t F_sh;
     uint32_t norm_topk;
     uint32_t routing_kind;
+    uint32_t dt_router;
+    uint32_t dt_gate;
+    uint32_t dt_up;
+    uint32_t dt_down;
+    uint32_t dt_sh_gate;
+    uint32_t dt_sh_up;
+    uint32_t dt_sh_down;
+    uint32_t _pad;
 } host_moe_params_t;
 
 typedef struct {
-    id<MTLBuffer> w_q;
-    id<MTLBuffer> w_dkv;
+    id<MTLBuffer> w_q;            uint32_t dt_q;       uint64_t q4_off_q;
+    id<MTLBuffer> w_dkv;          uint32_t dt_dkv;     uint64_t q4_off_dkv;
     id<MTLBuffer> kv_norm;
-    id<MTLBuffer> w_kr;
-    id<MTLBuffer> w_uk;
-    id<MTLBuffer> w_uv;
-    id<MTLBuffer> moe_router;
+    id<MTLBuffer> w_kr;           uint32_t dt_kr;      uint64_t q4_off_kr;
+    id<MTLBuffer> w_uk;           uint32_t dt_uk;      uint64_t q4_off_uk;
+    id<MTLBuffer> w_uv;           uint32_t dt_uv;      uint64_t q4_off_uv;
+    id<MTLBuffer> moe_router;     uint32_t dt_router;  uint64_t q4_off_router;
     id<MTLBuffer> moe_router_bias;
-    id<MTLBuffer> moe_w_gate;
-    id<MTLBuffer> moe_w_up;
-    id<MTLBuffer> moe_w_down;
-    id<MTLBuffer> moe_sh_gate;
-    id<MTLBuffer> moe_sh_up;
-    id<MTLBuffer> moe_sh_down;
+    id<MTLBuffer> moe_w_gate;     uint32_t dt_gate;    uint64_t q4_off_gate;
+    id<MTLBuffer> moe_w_up;       uint32_t dt_up;      uint64_t q4_off_up;
+    id<MTLBuffer> moe_w_down;     uint32_t dt_down;    uint64_t q4_off_down;
+    id<MTLBuffer> moe_sh_gate;    uint32_t dt_sh_gate; uint64_t q4_off_sh_gate;
+    id<MTLBuffer> moe_sh_up;      uint32_t dt_sh_up;   uint64_t q4_off_sh_up;
+    id<MTLBuffer> moe_sh_down;    uint32_t dt_sh_down; uint64_t q4_off_sh_down;
 } kont_metal_mla_layer_t;
 
 typedef struct {
@@ -72,16 +100,15 @@ typedef struct {
     id<MTLComputePipelineState> pso_mla_absorbed_attn;
     id<MTLComputePipelineState> pso_moe_router_topk;
     id<MTLComputePipelineState> pso_moe_expert_up_swiglu;
+    id<MTLComputePipelineState> pso_moe_sh_up_swiglu;
     id<MTLComputePipelineState> pso_moe_down_accum;
     kont_metal_mla_layer_t     *layers;
-    /* Dynamically sized MLA + DSA device scratch (zero fixed stack caps) */
     id<MTLBuffer>               buf_mla_q;
     id<MTLBuffer>               buf_mla_lat;
     id<MTLBuffer>               buf_mla_qabs;
     id<MTLBuffer>               buf_mla_olat;
     id<MTLBuffer>               buf_mla_blk_scores;
     id<MTLBuffer>               buf_mla_blk_sel;
-    /* Dynamically sized Sparse MoE device scratch (unbounded E and K) */
     id<MTLBuffer>               buf_moe_top_idx;
     id<MTLBuffer>               buf_moe_top_w;
     id<MTLBuffer>               buf_moe_probs;
@@ -89,13 +116,36 @@ typedef struct {
     id<MTLBuffer>               buf_moe_used;
     id<MTLBuffer>               buf_moe_hb;
     id<MTLBuffer>               buf_sh_hb;
-    id<MTLBuffer>               buf_sh_hb2;
     id<MTLBuffer>               buf_zero_bias;
 } kont_metal_mla_moe_ext_t;
 
-static id<MTLBuffer> mla_upload_f32(id<MTLDevice> dev, const float *ptr, size_t count) {
-    if (!ptr || count == 0u) return nil;
-    return [dev newBufferWithBytes:ptr length:count * sizeof(float) options:MTLResourceStorageModeShared];
+static id<MTLBuffer> mla_wrap_or_copy(id<MTLDevice> dev, const void *ptr, size_t nbytes) {
+    if (!ptr || nbytes == 0u) return nil;
+    size_t page_sz = (size_t)sysconf(_SC_PAGESIZE);
+    if (page_sz >= 4096u && (((uintptr_t)ptr) & (page_sz - 1u)) == 0u) {
+        size_t aligned = (nbytes + page_sz - 1u) & ~(page_sz - 1u);
+        id<MTLBuffer> buf = [dev newBufferWithBytesNoCopy:(void *)ptr
+                                                   length:aligned
+                                                  options:MTLResourceStorageModeShared
+                                              deallocator:nil];
+        if (buf) return buf;
+    }
+    return [dev newBufferWithBytes:ptr length:nbytes options:MTLResourceStorageModeShared];
+}
+
+static id<MTLBuffer> mla_upload_wt_or_f32(id<MTLDevice> dev,
+                                          const kont_weight_tensor_t *wt,
+                                          const float *f32_ptr,
+                                          uint32_t rows, uint32_t cols,
+                                          uint32_t *dt_out, uint64_t *q4_off_out) {
+    if (wt && wt->data && wt->byte_len > 0u) {
+        *dt_out     = (uint32_t)wt->dtype;
+        *q4_off_out = (wt->dtype == KONT_DTYPE_Q4_0) ? (uint64_t)kont_q4_qs_bytes(rows, cols) : 0ULL;
+        return mla_wrap_or_copy(dev, wt->data, wt->byte_len);
+    }
+    *dt_out     = (uint32_t)KONT_DTYPE_F32;
+    *q4_off_out = 0ULL;
+    return mla_wrap_or_copy(dev, f32_ptr, (size_t)rows * cols * sizeof(float));
 }
 
 static int compile_mla_moe_psos(id<MTLDevice> dev, kont_metal_mla_moe_ext_t *ext) {
@@ -109,9 +159,11 @@ static int compile_mla_moe_psos(id<MTLDevice> dev, kont_metal_mla_moe_ext_t *ext
     ext->pso_mla_absorbed_attn    = kont_metal_compile_pso(dev, lib, @"kont_msl_mla_absorbed_attn_0ulp");
     ext->pso_moe_router_topk      = kont_metal_compile_pso(dev, lib, @"kont_msl_moe_router_topk_0ulp");
     ext->pso_moe_expert_up_swiglu = kont_metal_compile_pso(dev, lib, @"kont_msl_moe_expert_up_swiglu_0ulp");
+    ext->pso_moe_sh_up_swiglu     = kont_metal_compile_pso(dev, lib, @"kont_msl_moe_sh_up_swiglu_0ulp");
     ext->pso_moe_down_accum       = kont_metal_compile_pso(dev, lib, @"kont_msl_moe_down_accum_0ulp");
     return (ext->pso_mla_q_rope && ext->pso_mla_compress_scatter && ext->pso_mla_absorbed_attn &&
-            ext->pso_moe_router_topk && ext->pso_moe_expert_up_swiglu && ext->pso_moe_down_accum) ? 1 : 0;
+            ext->pso_moe_router_topk && ext->pso_moe_expert_up_swiglu &&
+            ext->pso_moe_sh_up_swiglu && ext->pso_moe_down_accum) ? 1 : 0;
 }
 
 int kont_metal_mla_moe_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m) {
@@ -159,34 +211,34 @@ int kont_metal_mla_moe_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_
         const kont_layer_weights_t *lw = &m->layers[l];
         kont_metal_mla_layer_t *ml = &ext->layers[l];
         if (is_mla) {
-            ml->w_q     = mla_upload_f32(dev, lw->mla_w_q,     (size_t)n_h * q_hd * H);
-            ml->w_dkv   = mla_upload_f32(dev, lw->mla_w_dkv,   (size_t)r_kv * H);
-            ml->kv_norm = mla_upload_f32(dev, lw->mla_kv_norm, (size_t)r_kv);
-            ml->w_kr    = mla_upload_f32(dev, lw->mla_w_kr,    (size_t)d_rp * H);
-            ml->w_uk    = mla_upload_f32(dev, lw->mla_w_uk,    (size_t)n_h * d_np * r_kv);
-            ml->w_uv    = mla_upload_f32(dev, lw->mla_w_uv,    (size_t)n_h * d_v  * r_kv);
+            ml->w_q     = mla_upload_wt_or_f32(dev, &lw->wt_mla_q,   lw->mla_w_q,   n_h * q_hd, H,    &ml->dt_q,   &ml->q4_off_q);
+            ml->w_dkv   = mla_upload_wt_or_f32(dev, &lw->wt_mla_dkv, lw->mla_w_dkv, r_kv,       H,    &ml->dt_dkv, &ml->q4_off_dkv);
+            ml->kv_norm = mla_wrap_or_copy(dev, lw->mla_kv_norm, (size_t)r_kv * sizeof(float));
+            ml->w_kr    = mla_upload_wt_or_f32(dev, &lw->wt_mla_kr,  lw->mla_w_kr,  d_rp,       H,    &ml->dt_kr,  &ml->q4_off_kr);
+            ml->w_uk    = mla_upload_wt_or_f32(dev, &lw->wt_mla_uk,  lw->mla_w_uk,  n_h * d_np, r_kv, &ml->dt_uk,  &ml->q4_off_uk);
+            ml->w_uv    = mla_upload_wt_or_f32(dev, &lw->wt_mla_uv,  lw->mla_w_uv,  n_h * d_v,  r_kv, &ml->dt_uv,  &ml->q4_off_uv);
             if (!ml->w_q || !ml->w_dkv || !ml->kv_norm || !ml->w_kr || !ml->w_uk || !ml->w_uv) {
                 kont_metal_mla_moe_destroy(ext);
                 return 0;
             }
         }
         if (E > 0u) {
-            ml->moe_router      = mla_upload_f32(dev, lw->moe_router, (size_t)E * H);
+            ml->moe_router      = mla_upload_wt_or_f32(dev, &lw->wt_moe_router, lw->moe_router, E,         H,     &ml->dt_router, &ml->q4_off_router);
             ml->moe_router_bias = lw->moe_router_bias
-                                ? mla_upload_f32(dev, lw->moe_router_bias, (size_t)E)
+                                ? mla_wrap_or_copy(dev, lw->moe_router_bias, (size_t)E * sizeof(float))
                                 : ext->buf_zero_bias;
-            ml->moe_w_gate      = mla_upload_f32(dev, lw->moe_w_gate, (size_t)E * F_exp * H);
-            ml->moe_w_up        = mla_upload_f32(dev, lw->moe_w_up,   (size_t)E * F_exp * H);
-            ml->moe_w_down      = mla_upload_f32(dev, lw->moe_w_down, (size_t)E * H * F_exp);
+            ml->moe_w_gate      = mla_upload_wt_or_f32(dev, &lw->wt_moe_gate, lw->moe_w_gate, E * F_exp, H,     &ml->dt_gate, &ml->q4_off_gate);
+            ml->moe_w_up        = mla_upload_wt_or_f32(dev, &lw->wt_moe_up,   lw->moe_w_up,   E * F_exp, H,     &ml->dt_up,   &ml->q4_off_up);
+            ml->moe_w_down      = mla_upload_wt_or_f32(dev, &lw->wt_moe_down, lw->moe_w_down, E * H,     F_exp, &ml->dt_down, &ml->q4_off_down);
             if (!ml->moe_router || !ml->moe_router_bias ||
                 !ml->moe_w_gate || !ml->moe_w_up || !ml->moe_w_down) {
                 kont_metal_mla_moe_destroy(ext);
                 return 0;
             }
             if (F_sh > 0u) {
-                ml->moe_sh_gate = mla_upload_f32(dev, lw->moe_sh_gate, (size_t)F_sh * H);
-                ml->moe_sh_up   = mla_upload_f32(dev, lw->moe_sh_up,   (size_t)F_sh * H);
-                ml->moe_sh_down = mla_upload_f32(dev, lw->moe_sh_down, (size_t)H * F_sh);
+                ml->moe_sh_gate = mla_upload_wt_or_f32(dev, &lw->wt_moe_sh_gate, lw->moe_sh_gate, F_sh, H,    &ml->dt_sh_gate, &ml->q4_off_sh_gate);
+                ml->moe_sh_up   = mla_upload_wt_or_f32(dev, &lw->wt_moe_sh_up,   lw->moe_sh_up,   F_sh, H,    &ml->dt_sh_up,   &ml->q4_off_sh_up);
+                ml->moe_sh_down = mla_upload_wt_or_f32(dev, &lw->wt_moe_sh_down, lw->moe_sh_down, H,    F_sh, &ml->dt_sh_down, &ml->q4_off_sh_down);
                 if (!ml->moe_sh_gate || !ml->moe_sh_up || !ml->moe_sh_down) {
                     kont_metal_mla_moe_destroy(ext);
                     return 0;
@@ -221,14 +273,9 @@ int kont_metal_mla_moe_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_
             return 0;
         }
     }
-    if (F_sh > 0u) {
-        ext->buf_sh_hb  = [dev newBufferWithLength:(size_t)B * F_sh * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_sh_hb2 = [dev newBufferWithLength:(size_t)B * F_sh * sizeof(float) options:MTLResourceStorageModeShared];
-    } else {
-        ext->buf_sh_hb  = [dev newBufferWithLength:16u options:MTLResourceStorageModeShared];
-        ext->buf_sh_hb2 = [dev newBufferWithLength:16u options:MTLResourceStorageModeShared];
-    }
-    if (!ext->buf_sh_hb || !ext->buf_sh_hb2) {
+    ext->buf_sh_hb = [dev newBufferWithLength:(F_sh > 0u ? (size_t)B * F_sh * sizeof(float) : 16u)
+                                      options:MTLResourceStorageModeShared];
+    if (!ext->buf_sh_hb) {
         kont_metal_mla_moe_destroy(ext);
         return 0;
     }
@@ -251,27 +298,72 @@ void kont_metal_mla_moe_destroy(void *ext_ptr) {
         free(ext->layers);
     }
     ext->pso_mla_q_rope = nil; ext->pso_mla_compress_scatter = nil; ext->pso_mla_absorbed_attn = nil;
-    ext->pso_moe_router_topk = nil; ext->pso_moe_expert_up_swiglu = nil; ext->pso_moe_down_accum = nil;
+    ext->pso_moe_router_topk = nil; ext->pso_moe_expert_up_swiglu = nil;
+    ext->pso_moe_sh_up_swiglu = nil; ext->pso_moe_down_accum = nil;
     ext->buf_mla_q = nil; ext->buf_mla_lat = nil; ext->buf_mla_qabs = nil; ext->buf_mla_olat = nil;
     ext->buf_mla_blk_scores = nil; ext->buf_mla_blk_sel = nil;
     ext->buf_moe_top_idx = nil; ext->buf_moe_top_w = nil; ext->buf_moe_probs = nil;
     ext->buf_moe_sel = nil; ext->buf_moe_used = nil; ext->buf_moe_hb = nil;
-    ext->buf_sh_hb = nil; ext->buf_sh_hb2 = nil; ext->buf_zero_bias = nil;
+    ext->buf_sh_hb = nil; ext->buf_zero_bias = nil;
     free(ext);
 }
 
-/* Single-source-of-truth 0-ULP Metal Sparse MoE FFN layer encoder (shared by MLA and GQA). */
+static void encode_typed_proj_0ulp(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                   id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                   kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K) {
+    if (w_dt == KONT_DTYPE_BF16 || w_dt == KONT_DTYPE_FP8_E4M3 ||
+        w_dt == KONT_DTYPE_Q8_0 || w_dt == KONT_DTYPE_Q4_K_M || w_dt == KONT_DTYPE_Q6_K) {
+        kont_metal_encode_gemm_ext(rt, enc, bufA, bufW, bufC, w_dt, B, N, K);
+        return;
+    }
+    if (w_dt == KONT_DTYPE_Q4_0) {
+        host_q4_gemm_params_t p = { (uint64_t)kont_q4_qs_bytes(N, K), B, N, K, 0u };
+        [enc setComputePipelineState:rt->pso_gemm_q4_8x32];
+        [enc setBuffer:bufA offset:0 atIndex:0];
+        [enc setBuffer:bufW offset:0 atIndex:1];
+        [enc setBuffer:bufC offset:0 atIndex:2];
+        [enc setBytes:&p length:sizeof(p) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + 7u) / 8u, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return;
+    }
+    if (w_dt == KONT_DTYPE_F16) {
+        host_gemm_params_t p = { B, N, K };
+        [enc setComputePipelineState:rt->pso_gemm_f16_8x32];
+        [enc setBuffer:bufA offset:0 atIndex:0];
+        [enc setBuffer:bufW offset:0 atIndex:1];
+        [enc setBuffer:bufC offset:0 atIndex:2];
+        [enc setBytes:&p length:sizeof(p) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((N + 31u) / 32u, (B + 7u) / 8u, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return;
+    }
+    host_gemm_params_t gp = { B, N, K };
+    [enc setComputePipelineState:rt->pso_gemm_0ulp];
+    [enc setBuffer:bufA offset:0 atIndex:0];
+    [enc setBuffer:bufW offset:0 atIndex:1];
+    [enc setBuffer:bufC offset:0 atIndex:2];
+    [enc setBytes:&gp length:sizeof(gp) atIndex:3];
+    [enc dispatchThreads:MTLSizeMake(N, B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+}
+
+/* Single-source-of-truth 0-ULP Metal Quantized Sparse MoE FFN layer encoder (MLA & GQA). */
 void kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                      id<MTLComputeCommandEncoder> enc,
                                      uint32_t layer_idx, uint32_t B) {
+    (void)rt;
     kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)mc->mla_moe_ext;
     const kont_model_t *m = mc->model;
     const uint32_t H = m->hidden_dim;
     kont_metal_mla_layer_t *ml = &ext->layers[layer_idx];
 
     host_moe_params_t moep = {
+        ml->q4_off_router, ml->q4_off_gate, ml->q4_off_up, ml->q4_off_down,
+        ml->q4_off_sh_gate, ml->q4_off_sh_up, ml->q4_off_sh_down,
         B, H, m->n_routed_experts, m->n_experts_per_tok,
-        m->moe_ffn_dim, m->shared_ffn_dim, m->moe_norm_topk_prob, m->moe_routing_kind
+        m->moe_ffn_dim, m->shared_ffn_dim, m->moe_norm_topk_prob, m->moe_routing_kind,
+        ml->dt_router, ml->dt_gate, ml->dt_up, ml->dt_down,
+        ml->dt_sh_gate, ml->dt_sh_up, ml->dt_sh_down, 0u
     };
     [enc setComputePipelineState:ext->pso_moe_router_topk];
     [enc setBuffer:mc->buf_XB offset:0 atIndex:0];
@@ -296,24 +388,14 @@ void kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ctx_t 
          threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
 
     if (m->shared_ffn_dim > 0u && ml->moe_sh_gate && ml->moe_sh_up && ml->moe_sh_down) {
-        host_gemm_params_t gsh = { B, m->shared_ffn_dim, H };
-        [enc setComputePipelineState:rt->pso_gemm_0ulp];
+        [enc setComputePipelineState:ext->pso_moe_sh_up_swiglu];
         [enc setBuffer:mc->buf_XB offset:0 atIndex:0];
         [enc setBuffer:ml->moe_sh_gate offset:0 atIndex:1];
-        [enc setBuffer:ext->buf_sh_hb offset:0 atIndex:2];
-        [enc setBytes:&gsh length:sizeof(gsh) atIndex:3];
-        [enc dispatchThreads:MTLSizeMake(m->shared_ffn_dim, B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
-
-        [enc setBuffer:ml->moe_sh_up offset:0 atIndex:1];
-        [enc setBuffer:ext->buf_sh_hb2 offset:0 atIndex:2];
-        [enc dispatchThreads:MTLSizeMake(m->shared_ffn_dim, B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
-
-        uint32_t sh_len = B * m->shared_ffn_dim;
-        [enc setComputePipelineState:rt->pso_swiglu];
-        [enc setBuffer:ext->buf_sh_hb offset:0 atIndex:0];
-        [enc setBuffer:ext->buf_sh_hb2 offset:0 atIndex:1];
-        [enc setBytes:&sh_len length:sizeof(sh_len) atIndex:2];
-        [enc dispatchThreads:MTLSizeMake(sh_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+        [enc setBuffer:ml->moe_sh_up offset:0 atIndex:2];
+        [enc setBuffer:ext->buf_sh_hb offset:0 atIndex:3];
+        [enc setBytes:&moep length:sizeof(moep) atIndex:4];
+        [enc dispatchThreads:MTLSizeMake(m->shared_ffn_dim, B, 1)
+             threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
     }
 
     [enc setComputePipelineState:ext->pso_moe_down_accum];
@@ -354,10 +436,13 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
         }
 
         host_mla_params_t mp = {
+            ml->q4_off_q, ml->q4_off_dkv, ml->q4_off_kr, ml->q4_off_uk, ml->q4_off_uv,
             B, H, m->n_heads, m->mla_kv_lora_rank, m->mla_qk_nope_dim, m->mla_qk_rope_dim,
             m->mla_v_head_dim, m->mla_latent_dim, m->n_layers, l, m->tokens_per_block,
             mc->max_blocks_per_seq, mc->arena->bytes_per_block, slot_b, kv_dt,
-            m->rope_neox, m->mla_sparse_topk_blocks, m->rope_theta, m->rms_eps
+            m->rope_neox, m->mla_sparse_topk_blocks,
+            ml->dt_q, ml->dt_dkv, ml->dt_kr, ml->dt_uk, ml->dt_uv,
+            m->rope_theta, m->rms_eps, 0u
         };
 
         /* 2. MLA Q + RoPE */
@@ -400,16 +485,8 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
         [enc setBytes:&mp length:sizeof(mp) atIndex:11];
         [enc dispatchThreads:MTLSizeMake(m->n_heads, B, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
 
-        /* 5. O-Proj (F32 0-ULP) + Fused Residual Add + FFN RMSNorm */
-        {
-            host_gemm_params_t gp = { B, H, H };
-            [enc setComputePipelineState:rt->pso_gemm_0ulp];
-            [enc setBuffer:mc->buf_XB offset:0 atIndex:0];
-            [enc setBuffer:bl->wo offset:0 atIndex:1];
-            [enc setBuffer:mc->buf_XB2 offset:0 atIndex:2];
-            [enc setBytes:&gp length:sizeof(gp) atIndex:3];
-            [enc dispatchThreads:MTLSizeMake(H, B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
-        }
+        /* 5. Quantized O-Proj (0-ULP) + Fused Residual Add + FFN RMSNorm */
+        encode_typed_proj_0ulp(rt, enc, mc->buf_XB, bl->wo, mc->buf_XB2, bl->wo_dt, B, H, H);
         {
             host_rms_params_t rp = { B, H, m->rms_eps };
             [enc setComputePipelineState:rt->pso_residual_add_rmsnorm_0ulp];
@@ -421,22 +498,12 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
             [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
         }
 
-        /* 6. Sparse MoE FFN OR Dense SwiGLU FFN */
+        /* 6. Quantized Sparse MoE FFN OR Dense SwiGLU FFN */
         if (m->n_routed_experts > 0u && ml->moe_router) {
             kont_metal_encode_moe_ffn_layer(rt, mc, enc, l, B);
         } else {
-            host_gemm_params_t gf = { B, F, H };
-            [enc setComputePipelineState:rt->pso_gemm_0ulp];
-            [enc setBuffer:mc->buf_XB offset:0 atIndex:0];
-            [enc setBuffer:bl->w_gate offset:0 atIndex:1];
-            [enc setBuffer:mc->buf_HB offset:0 atIndex:2];
-            [enc setBytes:&gf length:sizeof(gf) atIndex:3];
-            [enc dispatchThreads:MTLSizeMake(F, B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
-
-            [enc setBuffer:bl->w_up offset:0 atIndex:1];
-            [enc setBuffer:mc->buf_HB2 offset:0 atIndex:2];
-            [enc dispatchThreads:MTLSizeMake(F, B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
-
+            encode_typed_proj_0ulp(rt, enc, mc->buf_XB, bl->w_gate, mc->buf_HB,  bl->w_gate_dt, B, F, H);
+            encode_typed_proj_0ulp(rt, enc, mc->buf_XB, bl->w_up,   mc->buf_HB2, bl->w_up_dt,   B, F, H);
             uint32_t bf_len = B * F;
             [enc setComputePipelineState:rt->pso_swiglu];
             [enc setBuffer:mc->buf_HB offset:0 atIndex:0];
@@ -444,14 +511,7 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
             [enc setBytes:&bf_len length:sizeof(bf_len) atIndex:2];
             [enc dispatchThreads:MTLSizeMake(bf_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
 
-            host_gemm_params_t gd = { B, H, F };
-            [enc setComputePipelineState:rt->pso_gemm_0ulp];
-            [enc setBuffer:mc->buf_HB offset:0 atIndex:0];
-            [enc setBuffer:bl->w_down offset:0 atIndex:1];
-            [enc setBuffer:mc->buf_XB2 offset:0 atIndex:2];
-            [enc setBytes:&gd length:sizeof(gd) atIndex:3];
-            [enc dispatchThreads:MTLSizeMake(H, B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
-
+            encode_typed_proj_0ulp(rt, enc, mc->buf_HB, bl->w_down, mc->buf_XB2, bl->w_down_dt, B, H, F);
             uint32_t bh_len = B * H;
             [enc setComputePipelineState:rt->pso_residual_add];
             [enc setBuffer:mc->buf_X offset:0 atIndex:0];

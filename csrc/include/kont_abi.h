@@ -227,6 +227,8 @@ uint32_t      kont_model_n_routed_experts(const kont_model_t *model);
 uint32_t      kont_model_n_experts_per_tok(const kont_model_t *model);
 uint32_t      kont_model_moe_routing_kind(const kont_model_t *model);
 int32_t       kont_verify_mla_moe_0ulp(const char *backend_name);
+int32_t       kont_verify_mla_moe_gguf_0ulp(const char *backend_name);
+int32_t       kont_emit_mla_moe_e2e_fixture(const char *kind, const char *out_dir, int32_t target_dtype);
 uint32_t      kont_model_tokens_per_block(const kont_model_t *model);
 uint32_t      kont_model_n_layers(const kont_model_t *model);
 uint32_t      kont_model_hidden_dim(const kont_model_t *model);

@@ -33,8 +33,9 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/SlicedPipelinedKvTiering.lean][SlicedPipelinedKvTiering.lean]] (Theorems 75--77),
   [[file:lean/KvQuantCompression.lean][KvQuantCompression.lean]] (Theorems 78--82),
   [[file:lean/Tier3DiskKvPersistence.lean][Tier3DiskKvPersistence.lean]] (Theorems 83--86),
-  [[file:lean/MultiChoiceCowFanout.lean][MultiChoiceCowFanout.lean]] (Theorems 87--89), and
-  [[file:lean/MlaLatentSparseMoe.lean][MlaLatentSparseMoe.lean]] (Theorems 90--95) prove 95 unbounded algebraic,
+  [[file:lean/MultiChoiceCowFanout.lean][MultiChoiceCowFanout.lean]] (Theorems 87--89),
+  [[file:lean/MlaLatentSparseMoe.lean][MlaLatentSparseMoe.lean]] (Theorems 90--95), and
+  [[file:lean/QuantizedMlaMoeDsa.lean][QuantizedMlaMoeDsa.lean]] (Theorems 96--99) prove 99 unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -614,6 +615,18 @@ under [[file:../../init.ss][init.ss]].
   =moe_rank_ordered_accumulation_batch_invariance=,
   =mla_moe_cow_refcount_conservation=, and
   =sparse_mla_topk_block_subquadratic_bound_and_sink_retention=.
+
+** 28. Zero-Copy Quantized GGUF MLA/DSA & Sparse MoE (ADR-0020)
+- Clean spec: [[file:quint/quantized-mla-moe-dsa/quantized_mla_moe_dsa.qnt][quantized_mla_moe_dsa.qnt]]
+- Adversarial fault-injection suite: [[file:quint/quantized-mla-moe-dsa/quantized_mla_moe_dsa_adversarial.qnt][quantized_mla_moe_dsa_adversarial.qnt]]
+- Checked safety invariants (=invAll=, 6 invariants, 7/7 adversarial & positive tests including 6 negative-control mutants, 2,000 traces x 25 steps 0 violations):
+  =invNoMmapUaf=, =invQuantBlockAligned=, =invDsaSinkAndTailRetained=,
+  =invDsaSubquadraticBound=, =invExactSlabRefConservation=, =invZeroLeakDrained=.
+- Accompanying Lean 4 proofs: Theorems 96--99 in [[file:lean/QuantizedMlaMoeDsa.lean][QuantizedMlaMoeDsa.lean]] (0 warnings, 0 =sorry=):
+  =quantized_expert_weight_footprint_compression=,
+  =quantized_moe_rank_ordered_0ulp_invariance=,
+  =dsa_sparse_mla_sink_tail_and_tiebreak_determinism=, and
+  =gguf_mla_moe_metadata_fail_closed_roundtrip=.
 
 * Model-to-Implementation Correspondence
 

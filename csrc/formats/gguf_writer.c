@@ -12,6 +12,7 @@
 
 #include "gguf_internal.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -61,11 +62,45 @@ static int push_gguf_vec(gguf_write_entry_t *arr, size_t *idx, const char *name,
     return 1;
 }
 
+static int quantize_f32_to_ggml_q4_0(const float *src, uint32_t rows, uint32_t cols, uint8_t *dst) {
+    if (!src || !dst || (cols & 31u) != 0u) return 0;
+    uint32_t nb = cols / 32u;
+    for (uint32_t r = 0u; r < rows; ++r) {
+        for (uint32_t b = 0u; b < nb; ++b) {
+            const float *x = src + (size_t)r * cols + (size_t)b * 32u;
+            uint8_t *out = dst + ((size_t)r * nb + b) * 18u;
+            float amax = 0.0f;
+            for (uint32_t i = 0u; i < 32u; ++i) {
+                float a = fabsf(x[i]);
+                if (a > amax) amax = a;
+            }
+            float d = amax / 7.0f;
+            uint16_t d16 = kont_pack_f16(d);
+            memcpy(out, &d16, 2u);
+            float df = kont_f16_to_f32(d16);
+            float inv = (df > 0.0f) ? (1.0f / df) : 0.0f;
+            uint8_t q[32];
+            for (uint32_t i = 0u; i < 32u; ++i) {
+                int v = (int)lrintf(x[i] * inv) + 8;
+                if (v < 0) v = 0;
+                if (v > 15) v = 15;
+                q[i] = (uint8_t)v;
+            }
+            for (uint32_t i = 0u; i < 16u; ++i) {
+                out[2u + i] = (uint8_t)((q[i] & 0xFu) | ((q[i + 16u] & 0xFu) << 4u));
+            }
+        }
+    }
+    return 1;
+}
+
 static int push_gguf_mat(gguf_write_entry_t *arr, size_t *idx, const char *name,
                          const float *src, uint32_t rows, uint32_t cols, kont_dtype_t dt) {
     uint32_t gt = 0u;
-    if (!kont_dtype_to_ggml_type(dt, &gt)) return 0;
-    size_t nb = kont_dtype_matrix_bytes(dt, rows, cols);
+    if (!src || !kont_dtype_to_ggml_type(dt, &gt)) return 0;
+    size_t nb = (dt == KONT_DTYPE_Q4_0)
+        ? (((cols & 31u) == 0u) ? ((size_t)rows * (size_t)(cols / 32u) * 18u) : 0u)
+        : kont_dtype_matrix_bytes(dt, rows, cols);
     if (nb == 0u) return 0;
     gguf_write_entry_t *e = &arr[*idx];
     snprintf(e->name, sizeof(e->name), "%s", name);
@@ -74,7 +109,10 @@ static int push_gguf_mat(gguf_write_entry_t *arr, size_t *idx, const char *name,
     e->nbytes = nb;
     e->buf = (uint8_t *)malloc(nb);
     if (!e->buf) return 0;
-    if (!kont_quantize_f32_to_dtype(src, rows, cols, dt, e->buf)) { free(e->buf); e->buf = NULL; return 0; }
+    int qok = (dt == KONT_DTYPE_Q4_0)
+        ? quantize_f32_to_ggml_q4_0(src, rows, cols, e->buf)
+        : kont_quantize_f32_to_dtype(src, rows, cols, dt, e->buf);
+    if (!qok) { free(e->buf); e->buf = NULL; return 0; }
     (*idx)++;
     return 1;
 }
@@ -82,7 +120,7 @@ static int push_gguf_mat(gguf_write_entry_t *arr, size_t *idx, const char *name,
 static int push_gguf_mat_or_wt(gguf_write_entry_t *arr, size_t *idx, const char *name,
                                const float *src, const kont_weight_tensor_t *wt,
                                uint32_t rows, uint32_t cols, kont_dtype_t dt) {
-    if (wt && wt->data && wt->byte_len > 0u) {
+    if (wt && wt->data && wt->byte_len > 0u && wt->dtype != KONT_DTYPE_Q4_0) {
         uint32_t gt = 0u;
         if (!kont_dtype_to_ggml_type(wt->dtype, &gt)) return 0;
         gguf_write_entry_t *e = &arr[*idx];
@@ -107,9 +145,13 @@ int32_t kont_model_save_gguf_ex(const kont_model_t *m, const char *path, int32_t
     int has_wt  = (m->wt_tok_embed.data != NULL);
     if (!has_f32 && !has_wt) return 0;
     kont_dtype_t dt = (kont_dtype_t)target_dtype;
-    if ((uint32_t)dt >= (uint32_t)KONT_DTYPE_COUNT || dt == KONT_DTYPE_Q4_0) return 0;
+    if ((uint32_t)dt >= (uint32_t)KONT_DTYPE_COUNT) return 0;
 
-    size_t max_e = 3u + (size_t)m->n_layers * 14u;
+    const int is_mla = (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT);
+    const int is_moe = (m->n_routed_experts > 0u);
+    const uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
+
+    size_t max_e = 3u + (size_t)m->n_layers * 20u;
     gguf_write_entry_t *entries = (gguf_write_entry_t *)calloc(max_e, sizeof(gguf_write_entry_t));
     if (!entries) return 0;
     size_t ne = 0u;
@@ -126,21 +168,56 @@ int32_t kont_model_save_gguf_ex(const kont_model_t *m, const char *path, int32_t
         const kont_layer_weights_t *lw = &m->layers[l];
         snprintf(nm, sizeof(nm), "blk.%u.attn_norm.weight", l);   ok = ok && push_gguf_vec(entries, &ne, nm, lw->rms_att, m->hidden_dim);
         snprintf(nm, sizeof(nm), "blk.%u.ffn_norm.weight", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->rms_ffn, m->hidden_dim);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_q.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wq,     &lw->wt_q,    m->hidden_dim, m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_k.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wk,     &lw->wt_k,    m->kv_dim,     m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_v.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wv,     &lw->wt_v,    m->kv_dim,     m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_output.weight", l); ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wo,     &lw->wt_o,    m->hidden_dim, m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.ffn_gate.weight", l);    ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_gate, &lw->wt_gate, m->ffn_dim,    m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.ffn_up.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_up,   &lw->wt_up,   m->ffn_dim,    m->hidden_dim, dt);
-        snprintf(nm, sizeof(nm), "blk.%u.ffn_down.weight", l);    ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_down, &lw->wt_down, m->hidden_dim, m->ffn_dim,    dt);
-        if (m->has_qkv_bias && lw->bq && lw->bk && lw->bv) {
-            snprintf(nm, sizeof(nm), "blk.%u.attn_q.bias", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->bq, m->hidden_dim);
-            snprintf(nm, sizeof(nm), "blk.%u.attn_k.bias", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->bk, m->kv_dim);
-            snprintf(nm, sizeof(nm), "blk.%u.attn_v.bias", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->bv, m->kv_dim);
+        snprintf(nm, sizeof(nm), "blk.%u.attn_output.weight", l); ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wo, &lw->wt_o, m->hidden_dim, m->hidden_dim, dt);
+
+        if (is_mla) {
+            snprintf(nm, sizeof(nm), "blk.%u.attn_q.weight", l);             ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->mla_w_q,   &lw->wt_mla_q,   m->n_heads * q_hd, m->hidden_dim, dt);
+            snprintf(nm, sizeof(nm), "blk.%u.attn_kv_a_mqa.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->mla_w_dkv, &lw->wt_mla_dkv, m->mla_kv_lora_rank, m->hidden_dim, dt);
+            snprintf(nm, sizeof(nm), "blk.%u.attn_kv_a_layernorm.weight", l);ok = ok && push_gguf_vec(entries, &ne, nm, lw->mla_kv_norm, m->mla_kv_lora_rank);
+            snprintf(nm, sizeof(nm), "blk.%u.attn_k_rope.weight", l);        ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->mla_w_kr,  &lw->wt_mla_kr,  m->mla_qk_rope_dim, m->hidden_dim, dt);
+            snprintf(nm, sizeof(nm), "blk.%u.attn_k_b.weight", l);           ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->mla_w_uk,  &lw->wt_mla_uk,  m->n_heads * m->mla_qk_nope_dim, m->mla_kv_lora_rank, dt);
+            snprintf(nm, sizeof(nm), "blk.%u.attn_v_b.weight", l);           ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->mla_w_uv,  &lw->wt_mla_uv,  m->n_heads * m->mla_v_head_dim,  m->mla_kv_lora_rank, dt);
+        } else {
+            snprintf(nm, sizeof(nm), "blk.%u.attn_q.weight", l); ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wq, &lw->wt_q, m->hidden_dim, m->hidden_dim, dt);
+            snprintf(nm, sizeof(nm), "blk.%u.attn_k.weight", l); ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wk, &lw->wt_k, m->kv_dim,     m->hidden_dim, dt);
+            snprintf(nm, sizeof(nm), "blk.%u.attn_v.weight", l); ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wv, &lw->wt_v, m->kv_dim,     m->hidden_dim, dt);
+            if (m->has_qkv_bias && lw->bq && lw->bk && lw->bv) {
+                snprintf(nm, sizeof(nm), "blk.%u.attn_q.bias", l); ok = ok && push_gguf_vec(entries, &ne, nm, lw->bq, m->hidden_dim);
+                snprintf(nm, sizeof(nm), "blk.%u.attn_k.bias", l); ok = ok && push_gguf_vec(entries, &ne, nm, lw->bk, m->kv_dim);
+                snprintf(nm, sizeof(nm), "blk.%u.attn_v.bias", l); ok = ok && push_gguf_vec(entries, &ne, nm, lw->bv, m->kv_dim);
+            }
+            if (m->has_qk_norm && lw->q_norm && lw->k_norm) {
+                snprintf(nm, sizeof(nm), "blk.%u.attn_q_norm.weight", l); ok = ok && push_gguf_vec(entries, &ne, nm, lw->q_norm, m->head_dim);
+                snprintf(nm, sizeof(nm), "blk.%u.attn_k_norm.weight", l); ok = ok && push_gguf_vec(entries, &ne, nm, lw->k_norm, m->head_dim);
+            }
         }
-        if (m->has_qk_norm && lw->q_norm && lw->k_norm) {
-            snprintf(nm, sizeof(nm), "blk.%u.attn_q_norm.weight", l); ok = ok && push_gguf_vec(entries, &ne, nm, lw->q_norm, m->head_dim);
-            snprintf(nm, sizeof(nm), "blk.%u.attn_k_norm.weight", l); ok = ok && push_gguf_vec(entries, &ne, nm, lw->k_norm, m->head_dim);
+
+        if (is_moe) {
+            /* Keep MoE router FP32 for exact routing stability while quantizing all experts */
+            snprintf(nm, sizeof(nm), "blk.%u.ffn_gate_inp.weight", l);
+            ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->moe_router, &lw->wt_moe_router, m->n_routed_experts, m->hidden_dim, KONT_DTYPE_F32);
+            if (lw->moe_router_bias) {
+                snprintf(nm, sizeof(nm), "blk.%u.exp_probs_b.bias", l);
+                ok = ok && push_gguf_vec(entries, &ne, nm, lw->moe_router_bias, m->n_routed_experts);
+            }
+            snprintf(nm, sizeof(nm), "blk.%u.ffn_gate_exps.weight", l);
+            ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->moe_w_gate, &lw->wt_moe_gate, m->n_routed_experts * m->moe_ffn_dim, m->hidden_dim, dt);
+            snprintf(nm, sizeof(nm), "blk.%u.ffn_up_exps.weight", l);
+            ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->moe_w_up,   &lw->wt_moe_up,   m->n_routed_experts * m->moe_ffn_dim, m->hidden_dim, dt);
+            snprintf(nm, sizeof(nm), "blk.%u.ffn_down_exps.weight", l);
+            ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->moe_w_down, &lw->wt_moe_down, m->n_routed_experts * m->hidden_dim,  m->moe_ffn_dim, dt);
+            if (m->shared_ffn_dim > 0u && (lw->moe_sh_gate || lw->wt_moe_sh_gate.data)) {
+                snprintf(nm, sizeof(nm), "blk.%u.ffn_gate_shexp.weight", l);
+                ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->moe_sh_gate, &lw->wt_moe_sh_gate, m->shared_ffn_dim, m->hidden_dim, dt);
+                snprintf(nm, sizeof(nm), "blk.%u.ffn_up_shexp.weight", l);
+                ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->moe_sh_up,   &lw->wt_moe_sh_up,   m->shared_ffn_dim, m->hidden_dim, dt);
+                snprintf(nm, sizeof(nm), "blk.%u.ffn_down_shexp.weight", l);
+                ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->moe_sh_down, &lw->wt_moe_sh_down, m->hidden_dim, m->shared_ffn_dim, dt);
+            }
+        } else {
+            snprintf(nm, sizeof(nm), "blk.%u.ffn_gate.weight", l); ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_gate, &lw->wt_gate, m->ffn_dim,    m->hidden_dim, dt);
+            snprintf(nm, sizeof(nm), "blk.%u.ffn_up.weight", l);   ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_up,   &lw->wt_up,   m->ffn_dim,    m->hidden_dim, dt);
+            snprintf(nm, sizeof(nm), "blk.%u.ffn_down.weight", l); ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->w_down, &lw->wt_down, m->hidden_dim, m->ffn_dim,    dt);
         }
     }
 
@@ -153,7 +230,10 @@ int32_t kont_model_save_gguf_ex(const kont_model_t *m, const char *path, int32_t
     const int has_vocab = (vocab_tokens != NULL && n_vocab > 0u);
     const int has_ttypes = (has_vocab && token_types != NULL);
     const int has_eos = (has_vocab && eos_id >= 0);
-    uint64_t kv_count = 10u + (has_vocab ? 1u : 0u) + (has_ttypes ? 1u : 0u) + (has_eos ? 1u : 0u);
+    uint64_t kv_count = 11u
+        + (is_mla ? 4u : 0u)
+        + (is_moe ? 5u : 0u)
+        + (has_vocab ? 1u : 0u) + (has_ttypes ? 1u : 0u) + (has_eos ? 1u : 0u);
 
     const char *arch = m->arch_name[0] ? m->arch_name : "llama";
     FILE *fp = ok ? fopen(path, "wb") : NULL;
@@ -172,6 +252,20 @@ int32_t kont_model_save_gguf_ex(const kont_model_t *m, const char *path, int32_t
         snprintf(kbuf, sizeof(kbuf), "%s.vocab_size", arch);                       ok = ok && wr_kv_u32(fp, kbuf, m->vocab_size);
         snprintf(kbuf, sizeof(kbuf), "%s.attention.layer_norm_rms_epsilon", arch); ok = ok && wr_kv_f32(fp, kbuf, m->rms_eps);
         snprintf(kbuf, sizeof(kbuf), "%s.rope.freq_base", arch);                   ok = ok && wr_kv_f32(fp, kbuf, m->rope_theta);
+        snprintf(kbuf, sizeof(kbuf), "%s.rope.neox", arch);                        ok = ok && wr_kv_u32(fp, kbuf, m->rope_neox);
+        if (ok && is_mla) {
+            snprintf(kbuf, sizeof(kbuf), "%s.attention.kv_lora_rank", arch);       ok = ok && wr_kv_u32(fp, kbuf, m->mla_kv_lora_rank);
+            snprintf(kbuf, sizeof(kbuf), "%s.attention.qk_nope_head_dim", arch);   ok = ok && wr_kv_u32(fp, kbuf, m->mla_qk_nope_dim);
+            snprintf(kbuf, sizeof(kbuf), "%s.attention.qk_rope_head_dim", arch);   ok = ok && wr_kv_u32(fp, kbuf, m->mla_qk_rope_dim);
+            snprintf(kbuf, sizeof(kbuf), "%s.attention.sparse_topk_blocks", arch); ok = ok && wr_kv_u32(fp, kbuf, m->mla_sparse_topk_blocks);
+        }
+        if (ok && is_moe) {
+            snprintf(kbuf, sizeof(kbuf), "%s.expert_count", arch);                       ok = ok && wr_kv_u32(fp, kbuf, m->n_routed_experts);
+            snprintf(kbuf, sizeof(kbuf), "%s.expert_used_count", arch);                  ok = ok && wr_kv_u32(fp, kbuf, m->n_experts_per_tok);
+            snprintf(kbuf, sizeof(kbuf), "%s.expert_feed_forward_length", arch);         ok = ok && wr_kv_u32(fp, kbuf, m->moe_ffn_dim);
+            snprintf(kbuf, sizeof(kbuf), "%s.expert_shared_feed_forward_length", arch);  ok = ok && wr_kv_u32(fp, kbuf, m->shared_ffn_dim);
+            snprintf(kbuf, sizeof(kbuf), "%s.expert_routing_kind", arch);                ok = ok && wr_kv_u32(fp, kbuf, m->moe_routing_kind);
+        }
         if (ok && has_vocab) {
             ok = wr_str(fp, "tokenizer.ggml.tokens") && wr_u32(fp, GGUF_TYPE_ARRAY) &&
                  wr_u32(fp, GGUF_TYPE_STRING) && wr_u64(fp, (uint64_t)n_vocab);
