@@ -112,6 +112,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/post-react-graph-control-plane/post_react_graph_control_plane_adversarial.qnt
     quint test dev/proofs/quint/post-react-graph-control-plane/post_react_graph_control_plane_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/post-react-graph-control-plane/post_react_graph_control_plane.qnt
+    quint typecheck dev/proofs/quint/convergent-context-trunk/convergent_context_trunk.qnt
+    quint typecheck dev/proofs/quint/convergent-context-trunk/convergent_context_trunk_adversarial.qnt
+    quint test dev/proofs/quint/convergent-context-trunk/convergent_context_trunk_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/convergent-context-trunk/convergent_context_trunk.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -134,6 +138,7 @@ verify-lean:
     lean dev/proofs/lean/GovernedMarlinDispatch.lean
     lean dev/proofs/lean/ClosedLoopSelfEvolution.lean
     lean dev/proofs/lean/PostReactGraphControlPlane.lean
+    lean dev/proofs/lean/ConvergentContextTrunk.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

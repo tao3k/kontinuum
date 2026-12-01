@@ -21,6 +21,7 @@
         :tao3k/kontinuum/server/marlin-dispatch
         :tao3k/kontinuum/server/evolution-dispatch
         :tao3k/kontinuum/server/graph-frontier
+        :tao3k/kontinuum/server/convergent-trunk
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -70,7 +71,8 @@
                         (gov-in #f)
                         (marlin-ctx #f)
                         (evo-receipt #f)
-                        (gf-receipt #f))
+                        (gf-receipt #f)
+                        (ct-receipt #f))
   => :void
   (using (s st :- server-state)
     (let* ((gov (if (kv-isolation-context? gov-in)
@@ -87,8 +89,8 @@
                                    stop-seqs sampling priority-boost gov)))
         (enqueue-request! s req)
         (if stream?
-          (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs marlin-ctx producer-key evo-receipt gf-receipt)
-          (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec marlin-ctx producer-key evo-receipt gf-receipt))))))
+          (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs marlin-ctx producer-key evo-receipt gf-receipt ct-receipt)
+          (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec marlin-ctx producer-key evo-receipt gf-receipt ct-receipt))))))
 
 (def (make-http-router (st : server-state))
   => ServerMux
@@ -123,29 +125,33 @@
         (graph-kv-compile-request!
           s.graph-kv graph-obj ep-id prod-key healthy? retracted gov)))
 
-    (def (serve-graph-frontier-short-circuit! (resp : ResponseHandler)
-                                              (is-chat? : :boolean)
-                                              (stream? : :boolean)
-                                              (include-usage? : :boolean)
-                                              (req-id : :string)
-                                              ep
-                                              (live-prod-key : :string)
-                                              gov
-                                              marlin-ctx
-                                              evo-receipt
-                                              (applied-facts : :list)
-                                              (gf-res : graph-frontier-res))
+    (def (serve-control-short-circuit! (resp : ResponseHandler)
+                                       (is-chat? : :boolean)
+                                       (stream? : :boolean)
+                                       (include-usage? : :boolean)
+                                       (req-id : :string)
+                                       ep
+                                       (live-prod-key : :string)
+                                       gov
+                                       marlin-ctx
+                                       evo-receipt
+                                       (applied-facts : :list)
+                                       (fin-reason : :symbol)
+                                       gf-receipt
+                                       ct-receipt)
       => :void
-      (let* ((fin-reason (graph-frontier-res-finish-reason gf-res))
-             (kont-meta (hash ("batch_invariant_0ulp" #t)
-                              ("radix_ttl_hit" #f)
-                              ("radix_ttl_cached_tokens" 0)
-                              ("global_spine_hit" #f)
-                              ("producer_key" live-prod-key)
-                              ("epoch_id" (json-get ep "epoch_id"))
-                              ("producer_digest" (json-get ep "producer_digest"))
-                              ("fact_updates_applied" (length applied-facts))
-                              ("graph_frontier" (graph-frontier-res-receipt gf-res)))))
+      (let ((kont-meta (hash ("batch_invariant_0ulp" #t)
+                             ("radix_ttl_hit" #f)
+                             ("radix_ttl_cached_tokens" 0)
+                             ("global_spine_hit" #f)
+                             ("producer_key" live-prod-key)
+                             ("epoch_id" (json-get ep "epoch_id"))
+                             ("producer_digest" (json-get ep "producer_digest"))
+                             ("fact_updates_applied" (length applied-facts)))))
+        (when (hash-table? gf-receipt)
+          (hash-put! kont-meta "graph_frontier" gf-receipt))
+        (when (hash-table? ct-receipt)
+          (hash-put! kont-meta "convergent_trunk" ct-receipt))
         (when (kv-isolation-context-explicit? gov)
           (hash-put! kont-meta "governance" (kv-isolation-context->hash gov "")))
         (when marlin-ctx
@@ -195,7 +201,8 @@
                 `(("epoch_id" . ,(json-get ep0 "epoch_id"))))
               (let ((contract-err (or (validate-canonical-generate-request obj)
                                       (validate-sampling-request obj)
-                                      (validate-graph-frontier-request obj))))
+                                      (validate-graph-frontier-request obj)
+                                      (validate-convergent-trunk-request obj))))
                 (if contract-err
                   (write-openai-error! resp Bad-Request
                     contract-err
@@ -244,6 +251,8 @@
                                      (live-evo-epoch (let ((v (json-get ep "epoch_id"))) (if (fixnum? v) v 1)))
                                      (gf-res (evaluate-graph-frontier! obj s.facts live-evo-epoch))
                                      (gf-receipt (and gf-res (graph-frontier-res-receipt gf-res)))
+                                     (ct-res (evaluate-convergent-trunk! obj s.facts live-evo-epoch live-prod-key))
+                                     (ct-receipt (and ct-res (convergent-trunk-res-receipt ct-res)))
                                      (ctx-graph (json-get obj "context_graph"))
                                      (msgs (json-get obj "messages"))
                                      (raw-prompt (json-get obj "prompt"))
@@ -275,10 +284,24 @@
                                     (graph-frontier-res-error-code gf-res)
                                     #f
                                     `(("graph_frontier" . ,gf-receipt))))
+                                 ((and ct-res (not (convergent-trunk-res-admitted? ct-res)))
+                                  (write-openai-error! resp
+                                    (if (fx= (convergent-trunk-res-http-status ct-res) 409) Conflict Forbidden)
+                                    (convergent-trunk-res-error-message ct-res)
+                                    (if (fx= (convergent-trunk-res-http-status ct-res) 409) "conflict_error" "permission_error")
+                                    (convergent-trunk-res-error-code ct-res)
+                                    #f
+                                    `(("convergent_trunk" . ,ct-receipt))))
                                  ((and gf-res (graph-frontier-res-short-circuit? gf-res))
-                                  (serve-graph-frontier-short-circuit!
+                                  (serve-control-short-circuit!
                                     resp is-chat? stream? include-usage? req-id
-                                    ep live-prod-key gov marlin-ctx evo-receipt applied-facts gf-res))
+                                    ep live-prod-key gov marlin-ctx evo-receipt applied-facts
+                                    (graph-frontier-res-finish-reason gf-res) gf-receipt ct-receipt))
+                                 ((and ct-res (convergent-trunk-res-short-circuit? ct-res))
+                                  (serve-control-short-circuit!
+                                    resp is-chat? stream? include-usage? req-id
+                                    ep live-prod-key gov marlin-ctx evo-receipt applied-facts
+                                    (convergent-trunk-res-finish-reason ct-res) gf-receipt ct-receipt))
                                  (else
                                   (let-values (((dfa-err-tag dfa-err-msg tool-spec rf-spec cdfa dfa-owned?)
                                                 (parse-dfa-and-tools-for-request obj is-chat? contract)))
@@ -324,14 +347,14 @@
                                                       ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                                       live-prod-key contaminated? applied-facts
                                                       spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                                      tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost gov marlin-ctx evo-receipt gf-receipt))
+                                                      tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost gov marlin-ctx evo-receipt gf-receipt ct-receipt))
                                                   (begin
                                                     (set! dfa-handed-off? #t)
                                                     (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                                                        ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                                                        live-prod-key spec-w spec-b ad-cut verify-logits?
                                                                        eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                                                       stop-seqs include-usage? sampling prio-boost gov marlin-ctx evo-receipt gf-receipt))))))))))))))))))))))))))
+                                                                       stop-seqs include-usage? sampling prio-boost gov marlin-ctx evo-receipt gf-receipt ct-receipt))))))))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)
