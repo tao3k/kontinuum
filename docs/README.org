@@ -18,7 +18,7 @@ empirical evaluation reports for Kontinuum.
 
 * Architecture Decision Records ([[file:../dev/architecture/README.org][Living Architecture Index]])
 
-- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 33 ADRs, subsystem designs & audits)]]
+- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 34 ADRs, subsystem designs & audits)]]
 - [[file:../dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]]
 - [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate (Zero Rust Sidecar)]]
 - [[file:../dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]]
@@ -40,6 +40,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR 0019 — Orthogonal Frontier Attention (MLA / DSA Sparse-MLA / GQA+QK-Norm) & 0-ULP Sparse MoE]]
 - [[file:../dev/architecture/adr-0020-quantized-mla-moe-gguf-serving.org][ADR 0020 — Zero-Copy Quantized GGUF MLA / DSA Sparse-MLA & Sparse MoE Serving]]
 - [[file:../dev/architecture/adr-0021-parametric-quant-tiled-compute-and-zero-hardcoding.org][ADR 0021 — Parametric 0-ULP Multi-Quant Tiled Compute, Zero-Hardcoding Identity & Official =:std/make=]]
+- [[file:../dev/architecture/adr-0022-grouped-amx-moe-split8-mla-and-8dtype-convergence.org][ADR 0022 — Zero-Sync GPU-Indirect Grouped AMX Sparse MoE, Split-8 Flash-MLA, Unified 8-Dtype Traits & CPU SIMD Convergence]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

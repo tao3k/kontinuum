@@ -124,6 +124,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/parametric-quant-tile-dispatch/parametric_quant_tile_dispatch_adversarial.qnt
     quint test dev/proofs/quint/parametric-quant-tile-dispatch/parametric_quant_tile_dispatch_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/parametric-quant-tile-dispatch/parametric_quant_tile_dispatch.qnt
+    quint typecheck dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe.qnt
+    quint typecheck dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe_adversarial.qnt
+    quint test dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -149,6 +153,7 @@ verify-lean:
     lean dev/proofs/lean/MlaLatentSparseMoe.lean
     lean dev/proofs/lean/QuantizedMlaMoeDsa.lean
     lean dev/proofs/lean/ParametricQuantTileInvariance.lean
+    lean dev/proofs/lean/GroupedAmxMlaMoeInvariance.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

@@ -300,6 +300,24 @@ void          kont_arena_clear_hbm_dram_link(kont_arena_t *a, int32_t bid);
 int32_t       kont_slab_retain_if_live_gen(kont_arena_t *a, int32_t bid, uint64_t expected_gen);
 int           kont_batch_ctx_ensure_cpu_scratch(kont_batch_ctx_t *bc, const kont_model_t *m, int need_logits);
 void          kont_mla_moe_free_layer_weights(kont_layer_weights_t *lw);
+void          kont_cpu_dequant_wt_row(const kont_weight_tensor_t *wt, uint32_t row, float *dst, uint32_t cols);
+void          kont_cpu_gemm_nt_weight_slice(float *y, const float *x, const float *w_f32,
+                                            const kont_weight_tensor_t *wt, uint32_t row_off,
+                                            uint32_t B, uint32_t N, uint32_t K);
+float         kont_cpu_dot_f32_0ulp(const float *a, const float *b, uint32_t n);
+void          kont_mla_det_rmsnorm_f32(const float *x, const float *w, float *out, uint32_t n, float eps);
+void          kont_mla_apply_rope_single_head(float *v, uint32_t dim, uint32_t pos, float theta, uint32_t neox);
+void          kont_mla_store_latent_slot(const kont_model_t *m, const kont_arena_t *arena,
+                                         int32_t block_id, uint32_t layer, uint32_t slot,
+                                         const float *latent_vec);
+void          kont_mla_load_latent_slot(const kont_model_t *m, const kont_arena_t *arena,
+                                        int32_t block_id, uint32_t layer, uint32_t slot,
+                                        float *out_vec);
+void          kont_mla_attend_row_absorbed(const kont_model_t *m, const kont_layer_weights_t *lw,
+                                           const kont_seq_t *seq, uint32_t layer, uint32_t pos,
+                                           const float *q_row, float *out_row,
+                                           float *tmp_qabs, float *tmp_lat, float *tmp_olat,
+                                           float *row_buf, float *blk_scores, uint8_t *blk_sel);
 int32_t       kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
                                           int32_t deterministic_gemm, int32_t compute_logits);
 int32_t       kont_cpu_moe_ffn_batch(const kont_model_t *m, const kont_layer_weights_t *lw,

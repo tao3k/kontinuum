@@ -540,6 +540,7 @@ typedef struct {
     const float   *x;
     const uint8_t *w_q4;
     size_t         qs_off;
+    uint32_t       row_off;
     uint32_t       B;
     uint32_t       N;
     uint32_t       K;
@@ -550,13 +551,14 @@ static void kont_q4_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
     const uint32_t B = t->B;
     const uint32_t N = t->N;
     const uint32_t K = t->K;
+    const uint32_t row_off = t->row_off;
     uint32_t r = r_lo;
 
     /* 4-row outer tile keeps 4 Q4_0 rows L1-resident across all batch items b=0..B-1. */
     for (; r + 4u <= r_hi; r += 4u) {
         for (uint32_t b = 0u; b < B; ++b) {
             float o0 = 0.0f, o1 = 0.0f, o2 = 0.0f, o3 = 0.0f;
-            dot_f32_q4_4rows_simd(t->x + (size_t)b * K, t->w_q4, t->qs_off, r, K,
+            dot_f32_q4_4rows_simd(t->x + (size_t)b * K, t->w_q4, t->qs_off, row_off + r, K,
                                   &o0, &o1, &o2, &o3);
             float *yb = t->y + (size_t)b * N + r;
             yb[0] = o0;
@@ -568,18 +570,25 @@ static void kont_q4_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
     for (; r < r_hi; ++r) {
         for (uint32_t b = 0u; b < B; ++b) {
             t->y[(size_t)b * N + r] = dot_f32_q4_1row_simd(t->x + (size_t)b * K,
-                                                           t->w_q4, t->qs_off, r, K);
+                                                           t->w_q4, t->qs_off, row_off + r, K);
         }
     }
+}
+
+static void kont_gemm_nt_q4_slice_simd_ex(float *y, const float *x, const uint8_t *w_q4,
+                                          uint32_t total_rows, uint32_t row_off,
+                                          uint32_t B, uint32_t N, uint32_t K,
+                                          uint32_t max_threads, int force_parallel) {
+    kont_cpu_f16_lut_ensure();
+    kont_q4_gemm_task_t task = { y, x, w_q4, kont_q4_qs_bytes(total_rows, K), row_off, B, N, K };
+    uint64_t work_ops = (uint64_t)B * (uint64_t)N * (uint64_t)K;
+    kont_cpu_pool_parallel_for_ex(kont_q4_gemm_row_slice, &task, N, work_ops, max_threads, force_parallel);
 }
 
 static void kont_gemm_nt_q4_simd_ex(float *y, const float *x, const uint8_t *w_q4,
                                     uint32_t B, uint32_t N, uint32_t K,
                                     uint32_t max_threads, int force_parallel) {
-    kont_cpu_f16_lut_ensure();
-    kont_q4_gemm_task_t task = { y, x, w_q4, kont_q4_qs_bytes(N, K), B, N, K };
-    uint64_t work_ops = (uint64_t)B * (uint64_t)N * (uint64_t)K;
-    kont_cpu_pool_parallel_for_ex(kont_q4_gemm_row_slice, &task, N, work_ops, max_threads, force_parallel);
+    kont_gemm_nt_q4_slice_simd_ex(y, x, w_q4, N, 0u, B, N, K, max_threads, force_parallel);
 }
 
 int32_t kont_verify_cpu_simd_q4_parity(uint32_t dim, uint32_t batch_size) {

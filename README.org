@@ -46,8 +46,10 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   frontier primitives (Weight-Absorbed MLA, DSA Top-K Sparse-MLA, GQA+QK-Norm,
   and 0-ULP Sparse MoE with Softmax & Sigmoid+Aux-Free Bias routing,
   [[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]), including zero-copy quantized GGUF v3 loading & native quantized
-  CPU/Metal execution across =f32=, =f16=, =bf16=, =fp8_e4m3=, =q8_0=, and
-  =q4_0= ([[file:dev/architecture/adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]]).
+  CPU/Metal execution across all 8 dtypes (=f32=, =f16=, =bf16=, =fp8_e4m3=,
+  =q8_0=, =q4_0=, =q4_k_m=, =q6_k=, [[file:dev/architecture/adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]]) accelerated by zero-sync
+  GPU-indirect token-grouped AMX Sparse MoE, 256-thread Split-8 Flash-MLA,
+  and 8-thread Portable C11 NEON/AVX2 SIMD CPU MLA/MoE ([[file:dev/architecture/adr-0022-grouped-amx-moe-split8-mla-and-8dtype-convergence.org][ADR-0022]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]], incrementally built via official
   Gerbil v0.19 =:std/make= in [[file:dev/build-smp-serve.ss][dev/build-smp-serve.ss]]) exposing strictly
@@ -64,7 +66,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 29 Quint protocol models (177 adversarial mutants), and 103
+  scheduling, 30 Quint protocol models (184 adversarial mutants), and 107
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status
