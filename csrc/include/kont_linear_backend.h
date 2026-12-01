@@ -129,6 +129,9 @@ int32_t     kont_linear_mps_verify_and_bench(uint32_t B, uint32_t hidden_dim,
                                              uint32_t ffn_dim, uint32_t iters,
                                              double *out_mps_ms, double *out_audit_ms,
                                              float *out_max_abs_diff);
+int32_t     kont_linear_mps_bench_real_model(const kont_model_t *m, uint32_t B, uint32_t iters,
+                                             double *out_mps_ms, double *out_audit_ms,
+                                             float *out_max_abs_diff, uint64_t *out_ext_dispatches);
 
 #ifdef __cplusplus
 }

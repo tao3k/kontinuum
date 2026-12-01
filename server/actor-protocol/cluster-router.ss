@@ -391,6 +391,31 @@
                                                        (call-it))))))
                                             (send-reply! res in-reply))))))
                                   (serve))
+                                 (['tree-repair-race req-id prompt-str max-toks dfa-regex ckpt-delim
+                                   prefix-max-steps branch-specs race-mode max-repairs require-0ulp?]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((in-reply @envelope))
+                                    (spawn/name (list 'kont-ctree req-id)
+                                      (lambda ()
+                                        (let-values (((worker _aff _epar _ep)
+                                                      (select-worker-for-request! cs #f #f (and require-0ulp? #t))))
+                                          (let ((res
+                                                 (if (not worker)
+                                                   `((error . ,(if require-0ulp? 'audit-0ulp-fail-closed 'cluster-unavailable)))
+                                                   (let ((call-it
+                                                          (lambda ()
+                                                            (let ((r (engine-actor-call
+                                                                       (cluster-worker-peer worker)
+                                                                       ['tree-repair-race req-id prompt-str max-toks
+                                                                         dfa-regex ckpt-delim prefix-max-steps
+                                                                         branch-specs race-mode max-repairs]
+                                                                       timeout: 30.0)))
+                                                              (append `((node-id . ,(cluster-worker-node-id worker))) r)))))
+                                                     (if ahost
+                                                       (parameterize ((current-actor-host ahost)) (call-it))
+                                                       (call-it))))))
+                                            (send-reply! res in-reply))))))
+                                  (serve))
                                  (['release-sessions sids]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))

@@ -68,3 +68,14 @@ verify-phase17 model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
       benchmarks/phase17-directions-ab-verify.ss
     KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-phase17-verify" -:p4,max-heap=1G
+
+# Run the Phase 18A (Executing ModelSpec Graph IR + Real FP16 MPS) & 18B (Batched 4-Branch SRFI-226 COW Tree-Race) E2E verifier.
+[group('verification')]
+verify-phase18 model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe -o "{{ gerbil_path }}/bin/kontinuum-phase18-verify" \
+      -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      benchmarks/phase18-spec-tree-verify.ss
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-phase18-verify" -:p4,max-heap=1G

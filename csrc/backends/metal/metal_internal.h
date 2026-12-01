@@ -18,6 +18,7 @@
 #include <stdatomic.h>
 
 #include "kont_internal.h"
+#include "kont_model_spec.h"
 
 typedef struct {
     id<MTLDevice>               device;
@@ -304,6 +305,8 @@ typedef struct kont_metal_ctx {
     id<MTLBuffer>       buf_attn_split_O;
     id<MTLBuffer>       buf_attn_split_MS;
     void               *mla_moe_ext;
+    kont_model_spec_t   spec;
+    uint64_t            spec_op_dispatches;
 } kont_metal_ctx_t;
 
 kont_metal_runtime_t       *kont_metal_rt_get(void);

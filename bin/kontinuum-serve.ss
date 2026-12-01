@@ -307,6 +307,10 @@
                 (error "Fail-closed KONTINUUM_LINEAR_MODE custody violation"
                        linear-mode-req active-backend (c-kont-dtype-name w-dtype))))
            (linear-mode-canon (if (fx= det-flag 1) "audit" "fast"))
+           (_ (when (and (string=? linear-mode-canon "fast")
+                         (string=? active-backend "metal")
+                         (or (fx= w-dtype 0) (fx= w-dtype 1)))
+                (c-kont-linear-mps-register-external)))
            (linear-provider (c-kont-linear-active-provider-name active-backend linear-mode-canon w-dtype))
            (linear-0ulp? (fx= (c-kont-linear-active-is-0ulp active-backend linear-mode-canon w-dtype) 1))
            (wake-pair (if (fx= (c-kont-engine-supports-async-pipeline engine) 1)

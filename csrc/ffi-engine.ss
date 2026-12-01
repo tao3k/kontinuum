@@ -55,7 +55,7 @@
   c-kont-linear-active-is-0ulp c-kont-linear-backend-self-test
   c-kont-linear-mps-register-external c-kont-linear-mps-unregister-external
   c-kont-linear-mps-dispatch-count c-kont-linear-mps-reset-stats
-  c-kont-linear-mps-verify-and-bench-f64
+  c-kont-linear-mps-verify-and-bench-f64 c-kont-linear-mps-bench-real-model-f64
   c-kont-model-spec-attn-kind c-kont-model-spec-ffn-kind
   c-kont-model-spec-layer-op-count c-kont-model-spec-model-digest
   c-kont-model-spec-model-summary c-kont-model-spec-self-test
@@ -204,6 +204,7 @@
   c-kont-linear-mps-dispatch-count
   c-kont-linear-mps-reset-stats
   c-kont-linear-mps-verify-and-bench-f64
+  c-kont-linear-mps-bench-real-model-f64
   c-kont-model-spec-attn-kind
   c-kont-model-spec-ffn-kind
   c-kont-model-spec-layer-op-count
@@ -287,6 +288,7 @@
   (c-declare "static char *kont_linear_active_provider_name_shim(const char *b, const char *m, uint32_t dt) { return (char *)kont_linear_active_provider_name(b, m, dt); }")
   (c-declare "static char *kont_model_spec_model_summary_shim(const kont_model_t *m) { return (char *)kont_model_spec_model_summary(m); }")
   (c-declare "static int32_t kont_linear_mps_verify_and_bench_f64_shim(uint32_t B, uint32_t H, uint32_t F, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; int32_t ok = kont_linear_mps_verify_and_bench(B, H, F, iters, &mps_ms, &audit_ms, &max_d); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; return ok; }")
+  (c-declare "static int32_t kont_linear_mps_bench_real_model_f64_shim(const kont_model_t *m, uint32_t B, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; uint64_t ext_n = 0ULL; int32_t ok = kont_linear_mps_bench_real_model(m, B, iters, &mps_ms, &audit_ms, &max_d, &ext_n); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; o[3] = (double)ext_n; return ok; }")
   (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
   (c-declare "static char *kont_dtype_name_shim(int32_t dt) { return (char *)kont_dtype_name((kont_dtype_t)dt); }")
   (c-declare "static char *kont_format_name_shim(int32_t fk) { return (char *)kont_format_name((kont_format_kind_t)fk); }")
@@ -567,6 +569,7 @@
               c-kont-linear-mps-dispatch-count
               c-kont-linear-mps-reset-stats
               c-kont-linear-mps-verify-and-bench-f64
+              c-kont-linear-mps-bench-real-model-f64
               c-kont-model-spec-attn-kind
               c-kont-model-spec-ffn-kind
               c-kont-model-spec-layer-op-count
@@ -787,6 +790,8 @@
     (c-lambda () void "kont_linear_mps_reset_stats"))
   (define c-kont-linear-mps-verify-and-bench-f64
     (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_linear_mps_verify_and_bench_f64_shim"))
+  (define c-kont-linear-mps-bench-real-model-f64
+    (c-lambda (kont_model_t* unsigned-int32 unsigned-int32 scheme-object) int32 "kont_linear_mps_bench_real_model_f64_shim"))
   (define c-kont-model-spec-attn-kind
     (c-lambda (kont_model_t*) int32 "kont_model_spec_attn_kind"))
   (define c-kont-model-spec-ffn-kind

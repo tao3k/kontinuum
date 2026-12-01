@@ -331,4 +331,14 @@ int32_t kont_linear_mps_verify_and_bench(uint32_t B, uint32_t hidden_dim,
     if (out_max_abs_diff) *out_max_abs_diff = 0.0f;
     return 0;
 }
+int32_t kont_linear_mps_bench_real_model(const kont_model_t *m, uint32_t B, uint32_t iters,
+                                         double *out_mps_ms, double *out_audit_ms,
+                                         float *out_max_abs_diff, uint64_t *out_ext_dispatches) {
+    (void)m; (void)B; (void)iters;
+    if (out_mps_ms) *out_mps_ms = 0.0;
+    if (out_audit_ms) *out_audit_ms = 0.0;
+    if (out_max_abs_diff) *out_max_abs_diff = 0.0f;
+    if (out_ext_dispatches) *out_ext_dispatches = 0ULL;
+    return 0;
+}
 #endif

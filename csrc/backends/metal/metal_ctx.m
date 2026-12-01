@@ -60,6 +60,7 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
         kont_metal_ctx_t *mc = (kont_metal_ctx_t *)calloc(1, sizeof(kont_metal_ctx_t));
         if (!mc) return NULL;
         mc->model = m;
+        if (!kont_model_spec_derive(m, &mc->spec)) { free(mc); return NULL; }
         mc->arena = arena;
         mc->max_batch = max_batch;
         mc->max_seq_len = max_seq_len;

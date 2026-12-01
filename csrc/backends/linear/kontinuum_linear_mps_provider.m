@@ -301,4 +301,101 @@ int32_t kont_linear_mps_verify_and_bench(uint32_t B, uint32_t hidden_dim,
     return ok ? 1 : 0;
 }
 
+/* Phase 18A: Benchmark a REAL loaded FP16/FP32 model (e.g. Qwen2.5-0.5B-Instruct)
+ * prefill wave (`B` tokens) comparing `Audit0ULP` (`det=1`, external dispatches==0)
+ * against `FastCommodity` (`det=0`, bare-`MTLBuffer` `metal-mps-ext-v1`).
+ * Verifies exact Audit non-downgrade, real external MPS dispatches > 0, and
+ * top-1 argmax parity on the final prompt position. */
+int32_t kont_linear_mps_bench_real_model(const kont_model_t *m, uint32_t B, uint32_t iters,
+                                         double *out_mps_ms, double *out_audit_ms,
+                                         float *out_max_abs_diff, uint64_t *out_ext_dispatches) {
+    if (!mps_ext_available() || !m || B < 16u || iters == 0u) return 0;
+    uint32_t w_dt = kont_model_weight_dtype(m);
+    if (w_dt != (uint32_t)KONT_DTYPE_F16 && w_dt != (uint32_t)KONT_DTYPE_F32) return 0;
+
+    uint32_t vocab    = kont_model_vocab_size(m);
+    uint32_t kv_bytes = kont_model_kv_block_bytes(m);
+    uint32_t max_seq  = (B < 256u) ? 256u : (B + 64u);
+    kont_arena_t *arena = kont_arena_create(64u, kv_bytes);
+    kont_engine_t *eng  = arena ? kont_engine_create("metal", m, arena, B, max_seq) : NULL;
+    kont_batch_ctx_t *bc = eng ? kont_batch_ctx_create(m, B, max_seq) : NULL;
+    kont_seq_t *seq_a = bc ? kont_seq_create(arena, 32u) : NULL;
+    kont_seq_t *seq_f = seq_a ? kont_seq_create(arena, 32u) : NULL;
+    float *audit_logits = (float *)calloc(vocab, sizeof(float));
+    int ok = (arena && eng && bc && seq_a && seq_f && audit_logits);
+
+    double audit_ms = 0.0, mps_ms = 0.0;
+    float max_diff = 0.0f;
+    uint64_t ext_dispatches = 0ULL;
+    int32_t tok_audit = -1, tok_mps = -1;
+
+    if (ok) {
+        kont_linear_mps_reset_stats();
+        if (kont_linear_mps_register_external() != 1) ok = 0;
+
+        /* 1. Audit0ULP (`det=1`): external MPS dispatch count MUST remain 0! */
+        kont_batch_reset(bc);
+        for (uint32_t b = 0u; b < B; ++b) {
+            int32_t tok = (int32_t)(100u + (b * 37u) % ((vocab > 500u) ? 400u : vocab));
+            kont_batch_push_ex(bc, seq_a, b, tok, NULL, (b + 1u == B) ? 1 : 0);
+        }
+        if (kont_engine_batch_exec(eng, bc, 1, 2) != (int32_t)B) ok = 0;
+        if (ok && kont_linear_mps_dispatch_count() != 0ULL) ok = 0;
+        double t0 = now_ms_monotonic();
+        for (uint32_t it = 0u; ok && it < iters; ++it) {
+            if (kont_engine_batch_exec(eng, bc, 1, 2) != (int32_t)B) ok = 0;
+        }
+        audit_ms = (now_ms_monotonic() - t0) / (double)iters;
+        if (ok && kont_linear_mps_dispatch_count() != 0ULL) ok = 0;
+        tok_audit = kont_batch_result_token(bc, B - 1u);
+        const float *pa = ok ? kont_engine_batch_logits_ptr(eng, B - 1u) : NULL;
+        if (pa) memcpy(audit_logits, pa, (size_t)vocab * sizeof(float));
+        else ok = 0;
+    }
+
+    if (ok) {
+        /* 2. FastCommodity (`det=0`): MUST dispatch through `metal-mps-ext-v1`! */
+        kont_batch_reset(bc);
+        for (uint32_t b = 0u; b < B; ++b) {
+            int32_t tok = (int32_t)(100u + (b * 37u) % ((vocab > 500u) ? 400u : vocab));
+            kont_batch_push_ex(bc, seq_f, b, tok, NULL, (b + 1u == B) ? 1 : 0);
+        }
+        if (kont_engine_batch_exec(eng, bc, 0, 2) != (int32_t)B) ok = 0;
+        uint64_t after_warm = kont_linear_mps_dispatch_count();
+        if (ok && after_warm == 0ULL) ok = 0;
+        double t1 = now_ms_monotonic();
+        for (uint32_t it = 0u; ok && it < iters; ++it) {
+            if (kont_engine_batch_exec(eng, bc, 0, 2) != (int32_t)B) ok = 0;
+        }
+        mps_ms = (now_ms_monotonic() - t1) / (double)iters;
+        ext_dispatches = kont_linear_mps_dispatch_count();
+        if (ok && ext_dispatches <= after_warm) ok = 0;
+        tok_mps = kont_batch_result_token(bc, B - 1u);
+        const float *pf = ok ? kont_engine_batch_logits_ptr(eng, B - 1u) : NULL;
+        if (pf) {
+            for (uint32_t v = 0u; v < vocab; ++v) {
+                float d = fabsf(pf[v] - audit_logits[v]);
+                if (d > max_diff) max_diff = d;
+            }
+            if (tok_audit != tok_mps || !(max_diff < 1.0f)) ok = 0;
+        } else {
+            ok = 0;
+        }
+    }
+
+    kont_linear_mps_unregister_external();
+    free(audit_logits);
+    if (seq_f) kont_seq_release_all(seq_f);
+    if (seq_a) kont_seq_release_all(seq_a);
+    if (bc) kont_batch_ctx_destroy(bc);
+    if (eng) kont_engine_destroy(eng);
+    if (arena) kont_arena_destroy(arena);
+
+    if (out_mps_ms) *out_mps_ms = mps_ms;
+    if (out_audit_ms) *out_audit_ms = audit_ms;
+    if (out_max_abs_diff) *out_max_abs_diff = max_diff;
+    if (out_ext_dispatches) *out_ext_dispatches = ext_dispatches;
+    return ok ? 1 : 0;
+}
+
 #endif /* KONT_ENABLE_METAL && __APPLE__ */

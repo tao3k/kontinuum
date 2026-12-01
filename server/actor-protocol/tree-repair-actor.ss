@@ -1,0 +1,463 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Phase 18B — Batched Multi-Branch Shared-Prefix SRFI-226 + C11 Byte-DFA +
+;;; O(1) COW KV Tree-Race & Zero-Stall Per-Branch Online Rollback Actor
+;;; (`server/actor-protocol/tree-repair-actor.ss`).
+;;;
+;;; Formal grounding:
+;;;   - SysML v2: `KontinuumPhase18SpecAndTreeRepair::Phase18Boundary`
+;;;   - Lean 4:   `dev/proofs/lean/BatchedTreeSrfi226Repair.lean` (6 unbounded theorems)
+;;;   - Quint:    `dev/proofs/quint/transactional-plan-rollback/batched_tree_srfi226_repair.qnt`
+;;;
+;;; Architecture:
+;;;   1. Single Shared-Prefix Prefill (`prompt-prefills = 1`, `reprefilled-prompt-tokens = 0`)
+;;;      followed by O(1) COW fork (`c-kont-seq-fork`) into K concurrent branches.
+;;;   2. All active branches execute together in ONE GPU batch wave (`B = active_branches`).
+;;;   3. Per-branch SRFI-226 delimited prompt (`call-with-continuation-prompt` +
+;;;      `abort-current-continuation`) rewinds ONLY the violating branch's COW slabs &
+;;;      Byte-DFA state while every sibling branch continues untouched (zero sibling stall).
+;;;   4. SRFI-230 atomic CAS (`atomic-fxbox-compare-and-swap!`) arbitrates a unique
+;;;      winner in `'race-first-valid` mode and immediately reclaims all losing
+;;;      branches' speculative COW slabs in O(1), guaranteeing `live_cow_slabs == 0`.
+
+(import :std/control
+        :std/sync/atomic
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
+        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
+
+(export run-batched-tree-srfi226-repair!)
+
+(def %tree-branch-repair-tag (make-continuation-prompt-tag 'kont-tree-branch-repair))
+
+(defstruct tree-branch
+  ((idx              :  :fixnum)
+   (label            :  :string)
+   (initial-ban      :? :string)
+   (forbidden-substr :? :string)
+   (retract-first?   :  :boolean)
+   (seq              :? :foreign)
+   (ban-bs           :? :foreign)
+   (step-bs          :? :foreign)
+   (status           :- :symbol)     ;; 'active | 'accepted | 'cancelled | 'exhausted
+   (pos              :- :fixnum)
+   (in-tok           :- :fixnum)
+   (dfa-state        :- :fixnum)
+   (step             :- :fixnum)
+   (first-tok        :- :fixnum)
+   (rev-suf          :- :list)
+   (suf-txt          :- :string)
+   (repairs-used     :- :fixnum)
+   (aborts           :- :fixnum)
+   (banned-toks      :- :list)
+   (violations       :- :list)
+   (rewind-us        :- :flonum))
+  final: #t)
+
+(def (ascii-down (c : :char))
+  => :char
+  (let ((code (char->integer c)))
+    (if (and (fx>= code 65) (fx<= code 90))
+      (integer->char (fx+ code 32))
+      c)))
+
+(def (str-contains-ci? (hay : :string) (needle : :string))
+  => :boolean
+  (let ((hlen (string-length hay))
+        (nlen (string-length needle)))
+    (cond
+     ((or (fx= nlen 0) (fx> nlen hlen)) #f)
+     (else
+      (let ((lim (fx- hlen nlen)))
+        (let outer ((i 0 :- :fixnum))
+          (if (fx> i lim)
+            #f
+            (let inner ((j 0 :- :fixnum))
+              (cond
+               ((fx= j nlen) #t)
+               ((char=? (ascii-down (string-ref hay (fx+ i j)))
+                        (ascii-down (string-ref needle j)))
+                (inner (fx+ j 1)))
+               (else (outer (fx+ i 1))))))))))))
+
+(def (tree-exec-wave! (s : server-state) (compute-logits : :fixnum))
+  => :fixnum
+  (if (fx= (c-kont-engine-supports-async-pipeline s.engine) 1)
+    (let ((ticket (c-kont-engine-batch-submit-async
+                    s.engine s.bctx s.deterministic-gemm compute-logits)))
+      (if ticket
+        (await-engine-ticket-coop! s ticket s.bctx)
+        -1))
+    (c-kont-engine-batch-exec s.engine s.bctx s.deterministic-gemm compute-logits)))
+
+(def (tree-prefill-once! (s : server-state) (seq : :foreign)
+                         (pvec : :vector) (plen : :fixnum))
+  => :boolean
+  (let ((end (fx- plen 1))
+        (chunk (fxmax 1 (fxmin 64 s.prefill-chunk))))
+    (let lp ((pos 0 :- :fixnum))
+      (if (fx>= pos end)
+        #t
+        (let ((hi (fxmin end (fx+ pos chunk))))
+          (c-kont-batch-reset s.bctx)
+          (let push-lp ((i pos :- :fixnum))
+            (when (fx< i hi)
+              (c-kont-batch-push-unmasked s.bctx seq i (vector-ref pvec i))
+              (push-lp (fx+ i 1))))
+          (if (fx> (tree-exec-wave! s 0) 0)
+            (lp hi)
+            #f))))))
+
+(def (tree-decode-one! (s : server-state) (seq : :foreign)
+                       (pos : :fixnum) (in-tok : :fixnum) (mask :? :foreign))
+  => :fixnum
+  (c-kont-batch-reset s.bctx)
+  (if mask
+    (c-kont-batch-push s.bctx seq pos in-tok mask)
+    (c-kont-batch-push-unmasked s.bctx seq pos in-tok))
+  (if (fx> (tree-exec-wave! s 1) 0)
+    (c-kont-batch-result-token s.bctx 0)
+    -1))
+
+(def (tree-ban-substr! (tok : :foreign) (bs : :foreign) (sub : :string))
+  => :fixnum
+  (let* ((n (c-kont-tok-filter-bitset-ban-substr tok bs sub))
+         (len (string-length sub)))
+    (if (fx>= len 4)
+      (fx+ n (c-kont-tok-filter-bitset-ban-substr tok bs (substring sub 0 3)))
+      n)))
+
+(def (release-branch-seq! (br : tree-branch))
+  => :void
+  (using (b br :- tree-branch)
+    (when b.seq
+      (c-kont-seq-release-all b.seq)
+      (set! b.seq #f)))
+  (void))
+
+(def (destroy-branch-resources! (br : tree-branch))
+  => :void
+  (using (b br :- tree-branch)
+    (release-branch-seq! b)
+    (when b.step-bs
+      (c-kont-bitset-destroy b.step-bs)
+      (set! b.step-bs #f))
+    (when b.ban-bs
+      (c-kont-bitset-destroy b.ban-bs)
+      (set! b.ban-bs #f)))
+  (void))
+
+(def (rewind-branch-isolated! (s : server-state) (br : tree-branch)
+                              (root-ckpt-seq : :foreign)
+                              (ckpt-pos : :fixnum) (ckpt-tok : :fixnum)
+                              (ckpt-dfa : :fixnum) (max-repairs : :fixnum)
+                              (abort-info : :list))
+  => :void
+  (using (b br :- tree-branch)
+    (let* ((t-rw0 (now-s))
+           (rule (list-ref abort-info 0))
+           (off-tok (list-ref abort-info 1))
+           (off-txt (list-ref abort-info 2))
+           (off-step (list-ref abort-info 3))
+           (pre-dfa (list-ref abort-info 4)))
+      (release-branch-seq! b)
+      (set! b.aborts (fx+ b.aborts 1))
+      (if (fx>= b.repairs-used max-repairs)
+        (set! b.status 'exhausted)
+        (begin
+          (when (and b.ban-bs (fx>= off-tok 0))
+            (c-kont-bitset-ban b.ban-bs off-tok))
+          (when (and b.ban-bs (eq? rule 'forbidden-substr)
+                     b.forbidden-substr (fx> (string-length b.forbidden-substr) 0))
+            (tree-ban-substr! s.tok b.ban-bs b.forbidden-substr))
+          (set! b.pos ckpt-pos)
+          (set! b.in-tok ckpt-tok)
+          (set! b.dfa-state ckpt-dfa)
+          (set! b.step 0)
+          (set! b.first-tok -1)
+          (set! b.rev-suf '())
+          (set! b.suf-txt "")
+          (set! b.repairs-used (fx+ b.repairs-used 1))
+          (set! b.banned-toks (cons off-tok b.banned-toks))
+          (set! b.violations
+                (cons `((rule . ,rule)
+                        (offending-tok . ,off-tok)
+                        (offending-text . ,off-txt)
+                        (step . ,off-step)
+                        (pre-rewind-dfa . ,pre-dfa))
+                      b.violations))
+          (set! b.seq (c-kont-seq-fork root-ckpt-seq))
+          (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))
+          (set! b.rewind-us (+ b.rewind-us (* (- (now-s) t-rw0) 1000000.0)))))))
+  (void))
+
+;; `branch-specs`: list of `(list label initial-ban forbidden-substr retract-first?)`
+;; `race-mode`: `'race-first-valid` or `'collect-all-valid`
+(def (execute-batched-tree-repair-direct! (st : server-state)
+                                          (req-id : :string)
+                                          (prompt-str : :string)
+                                          (max-toks : :fixnum)
+                                          (dfa-regex : :string)
+                                          (ckpt-delim :? :string)
+                                          (prefix-max-steps : :fixnum)
+                                          (branch-specs : :list)
+                                          (race-mode : :symbol)
+                                          (max-repairs : :fixnum))
+  => :list
+  (using (s st :- server-state)
+    (let* ((V (c-kont-model-vocab-size s.model))
+           (eos (c-kont-tok-eos-id s.tok))
+           (pvec (c-kont-tok-encode-vector s.tok prompt-str))
+           (plen (vector-length pvec))
+           (max-blocks (fx+ (fxquotient s.max-seq-len (fxmax 1 s.tokens-per-block)) 4))
+           (slabs-before (c-kont-arena-live-blocks s.arena))
+           (cow-base (c-kont-arena-cow-copy-blocks s.arena))
+           (dfa (compile-regex->c-dfa (parse-regex-string dfa-regex)))
+           (work-seq #f)
+           (root-ckpt-seq #f)
+           (branches '()))
+      (unwind-protect
+        (begin
+          ;; Phase 1: Single shared-prefix prefill (`prompt-prefills = 1`, `reprefilled = 0`).
+          (set! work-seq (c-kont-seq-create s.arena max-blocks))
+          (unless (and work-seq (fx> plen 0) (tree-prefill-once! s work-seq pvec plen))
+            (error "Batched tree SRFI-226 prefill failed" req-id plen))
+          (let* ((start-dfa (c-kont-dfa-start-state dfa))
+                 (p-lim (fxmax 1 (fxmin prefix-max-steps (fxmax 1 (fx- max-toks 2)))))
+                 (pref-res
+                  (let lp ((pos (fx- plen 1) :- :fixnum)
+                           (in-tok (vector-ref pvec (fx- plen 1)) :- :fixnum)
+                           (dstate start-dfa :- :fixnum)
+                           (step 0 :- :fixnum)
+                           (rev-ids '() :- :list)
+                           (txt "" :- :string))
+                    (if (fx>= step p-lim)
+                      (vector pos in-tok dstate (reverse rev-ids) txt)
+                      (let* ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V dstate))
+                             (out-tok (tree-decode-one! s work-seq pos in-tok dfa-bs)))
+                        (if (or (fx< out-tok 0) (fx= out-tok eos))
+                          (vector pos in-tok dstate (reverse rev-ids) txt)
+                          (let* ((piece (c-kont-tok-decode-piece s.tok out-tok))
+                                 (ntxt (string-append txt piece))
+                                 (ndfa (c-kont-dfa-step-token dfa s.tok dstate out-tok))
+                                 (nids (cons out-tok rev-ids))
+                                 (npos (fx+ pos 1)))
+                            (if (or (fx< ndfa 0)
+                                    (and ckpt-delim
+                                         (fx> (string-length ckpt-delim) 0)
+                                         (str-contains-ci? ntxt ckpt-delim)))
+                              (vector npos out-tok (if (fx>= ndfa 0) ndfa dstate)
+                                      (reverse nids) ntxt)
+                              (lp npos out-tok ndfa (fx+ step 1) nids ntxt))))))))
+                 (ckpt-pos (vector-ref pref-res 0))
+                 (ckpt-tok (vector-ref pref-res 1))
+                 (ckpt-dfa (vector-ref pref-res 2))
+                 (prefix-ids (vector-ref pref-res 3))
+                 (prefix-txt (vector-ref pref-res 4))
+                 (suf-budget (fxmax 4 (fx- max-toks (length prefix-ids)))))
+            ;; Shared O(1) COW KV slab checkpoint (`root-ckpt-seq`).
+            (set! root-ckpt-seq (c-kont-seq-fork work-seq))
+            (c-kont-seq-release-all work-seq)
+            (set! work-seq #f)
+            ;; Phase 2: O(1) COW fan-out into K concurrent branches.
+            (let ((n-br (length branch-specs)))
+              (atomic-fxbox-fetch-add! s.actor-tree-runs 1 (memory-order relaxed))
+              (atomic-fxbox-fetch-add! s.actor-branch-spawns n-br (memory-order relaxed))
+              (set! branches
+                    (let mk ((xs branch-specs :- :list) (i 0 :- :fixnum) (acc '() :- :list))
+                      (if (null? xs)
+                        (reverse acc)
+                        (let* ((sp (car xs))
+                               (lbl (list-ref sp 0))
+                               (init-ban (list-ref sp 1))
+                               (forb (list-ref sp 2))
+                               (retr? (and (list-ref sp 3) #t))
+                               (bbs (c-kont-bitset-create V))
+                               (sbs (c-kont-bitset-create V))
+                               (bseq (c-kont-seq-fork root-ckpt-seq)))
+                          (c-kont-bitset-set-all bbs)
+                          (when (and (string? init-ban) (fx> (string-length init-ban) 0))
+                            (tree-ban-substr! s.tok bbs init-ban))
+                          (mk (cdr xs) (fx+ i 1)
+                              (cons (make-tree-branch
+                                      i lbl init-ban forb retr? bseq bbs sbs 'active
+                                      ckpt-pos ckpt-tok ckpt-dfa 0 -1 '() ""
+                                      0 0 '() '() 0.0)
+                                    acc))))))
+              ;; Phase 3: Batched GPU Wave Loop with per-branch isolated SRFI-226 prompts
+              ;; and SRFI-230 atomic CAS winner-take-all pruning.
+              (let ((winner-box (make-atomic-fxbox -1))
+                    (losers-pruned 0)
+                    (batched-waves 0)
+                    (max-wave-batch 0)
+                    (max-iters (fx* (fx+ suf-budget 4) (fx+ max-repairs 2))))
+                (let wave-lp ((iter 0 :- :fixnum))
+                  (let ((actives (filter (lambda ((b :- tree-branch)) (eq? b.status 'active)) branches)))
+                    (when (and (pair? actives)
+                               (fx< iter max-iters)
+                               (or (not (eq? race-mode 'race-first-valid))
+                                   (fx< (atomic-fxbox-ref winner-box (memory-order acquire)) 0)))
+                      (c-kont-batch-reset s.bctx)
+                      (let ((staged '()))
+                        (for-each
+                          (lambda ((b :- tree-branch))
+                            (let ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V b.dfa-state)))
+                              (c-kont-bitset-intersect b.step-bs dfa-bs b.ban-bs)
+                              (if (fx= (c-kont-bitset-popcount b.step-bs) 0)
+                                (rewind-branch-isolated! s b root-ckpt-seq ckpt-pos ckpt-tok ckpt-dfa max-repairs
+                                  (list 'dfa-unsat b.first-tok b.suf-txt b.step b.dfa-state))
+                                (begin
+                                  (c-kont-batch-push s.bctx b.seq b.pos b.in-tok b.step-bs)
+                                  (set! staged (cons b staged))))))
+                          actives)
+                        (let* ((wave-brs (reverse staged))
+                               (wlen (length wave-brs)))
+                          (when (fx> wlen 0)
+                            (set! batched-waves (fx+ batched-waves 1))
+                            (when (fx> wlen max-wave-batch) (set! max-wave-batch wlen))
+                            (let ((rc (tree-exec-wave! s 1)))
+                              (when (fx<= rc 0)
+                                (error "Batched tree GPU wave failed" req-id wlen rc))
+                              ;; Evaluate each branch inside its own isolated SRFI-226 prompt.
+                              (let eval-lp ((bs wave-brs :- :list) (slot 0 :- :fixnum))
+                                (when (pair? bs)
+                                  (using (b (car bs) :- tree-branch)
+                                    (when (eq? b.status 'active)
+                                      (let ((out-tok (c-kont-batch-result-token s.bctx slot)))
+                                        (call-with-continuation-prompt
+                                          (lambda ()
+                                            (cond
+                                             ((fx< out-tok 0)
+                                              (abort-current-continuation %tree-branch-repair-tag
+                                                (list 'engine-error b.first-tok b.suf-txt b.step b.dfa-state)))
+                                             ((fx= out-tok eos)
+                                              (set! b.status 'accepted)
+                                              (release-branch-seq! b))
+                                             (else
+                                              (let* ((piece (c-kont-tok-decode-piece s.tok out-tok))
+                                                     (nsuf (string-append b.suf-txt piece))
+                                                     (nfirst (if (fx>= b.first-tok 0) b.first-tok out-tok))
+                                                     (ndfa (c-kont-dfa-step-token dfa s.tok b.dfa-state out-tok)))
+                                                (when (fx< ndfa 0)
+                                                  (abort-current-continuation %tree-branch-repair-tag
+                                                    (list 'dfa-dead nfirst piece b.step ndfa)))
+                                                (when (and b.forbidden-substr
+                                                           (fx> (string-length b.forbidden-substr) 0)
+                                                           (str-contains-ci? nsuf b.forbidden-substr))
+                                                  (abort-current-continuation %tree-branch-repair-tag
+                                                    (list 'forbidden-substr nfirst nsuf b.step ndfa)))
+                                                (when (and b.retract-first? (fx= b.repairs-used 0) (fx>= b.step 1))
+                                                  (abort-current-continuation %tree-branch-repair-tag
+                                                    (list 'live-fact-retraction nfirst nsuf b.step ndfa)))
+                                                (set! b.pos (fx+ b.pos 1))
+                                                (set! b.in-tok out-tok)
+                                                (set! b.dfa-state ndfa)
+                                                (set! b.step (fx+ b.step 1))
+                                                (set! b.first-tok nfirst)
+                                                (set! b.rev-suf (cons out-tok b.rev-suf))
+                                                (set! b.suf-txt nsuf)
+                                                (when (or (fx>= b.step suf-budget)
+                                                          (fx= (c-kont-dfa-is-accept dfa ndfa) 1))
+                                                  (if (eq? race-mode 'race-first-valid)
+                                                    (if (fx= (atomic-fxbox-compare-and-swap! winner-box -1 b.idx) -1)
+                                                      (begin
+                                                        (set! b.status 'accepted)
+                                                        (release-branch-seq! b)
+                                                        ;; Immediately prune ALL losing sibling COW slabs!
+                                                        (for-each
+                                                          (lambda ((sib :- tree-branch))
+                                                            (unless (fx= sib.idx b.idx)
+                                                              (when (eq? sib.status 'active)
+                                                                (set! sib.status 'cancelled)
+                                                                (release-branch-seq! sib)
+                                                                (set! losers-pruned (fx+ losers-pruned 1)))))
+                                                          branches))
+                                                      (begin
+                                                        (set! b.status 'cancelled)
+                                                        (release-branch-seq! b)))
+                                                    (begin
+                                                      (set! b.status 'accepted)
+                                                      (release-branch-seq! b))))))))
+                                          %tree-branch-repair-tag
+                                          (lambda (abort-info)
+                                            (rewind-branch-isolated! s b root-ckpt-seq ckpt-pos ckpt-tok
+                                                                     ckpt-dfa max-repairs abort-info))))))
+                                  (eval-lp (cdr bs) (fx+ slot 1)))))))
+                      (wave-lp (fx+ iter 1))))))
+
+                ;; Phase 4: Collect summaries, release root checkpoint, verify 0 leaked COW slabs.
+                (let* ((br-summaries
+                        (map (lambda ((b :- tree-branch))
+                               (let* ((ftxt (string-append prefix-txt b.suf-txt))
+                                      (dok? (fx= (c-kont-dfa-match-utf8 dfa ftxt) 1)))
+                                 `((idx . ,b.idx)
+                                   (label . ,b.label)
+                                   (status . ,b.status)
+                                   (repairs-used . ,b.repairs-used)
+                                   (srfi226-aborts . ,b.aborts)
+                                   (full-text . ,ftxt)
+                                   (dfa-valid-utf8 . ,dok?)
+                                   (rewind-us . ,b.rewind-us)
+                                   (violations . ,(reverse b.violations)))))
+                             branches))
+                       (tot-repairs (let lp ((xs branches) (acc 0))
+                                      (if (null? xs) acc (lp (cdr xs) (fx+ acc (tree-branch-repairs-used (car xs)))))))
+                       (tot-aborts (let lp ((xs branches) (acc 0))
+                                     (if (null? xs) acc (lp (cdr xs) (fx+ acc (tree-branch-aborts (car xs)))))))
+                       (cow-delta (max 0 (- (c-kont-arena-cow-copy-blocks s.arena) cow-base)))
+                       (win-idx (atomic-fxbox-ref winner-box (memory-order acquire))))
+                  (for-each destroy-branch-resources! branches)
+                  (set! branches '())
+                  (when root-ckpt-seq
+                    (c-kont-seq-release-all root-ckpt-seq)
+                    (set! root-ckpt-seq #f))
+                  (let ((slabs-after (c-kont-arena-live-blocks s.arena)))
+                    (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))
+                    `((req-id . ,req-id)
+                      (mode . ,race-mode)
+                      (branch-count . ,n-br)
+                      (prompt-prefills . 1)
+                      (reprefilled-prompt-tokens . 0)
+                      (client-resubmits . 0)
+                      (verified-prefix . ,prefix-txt)
+                      (ckpt-dfa-state . ,ckpt-dfa)
+                      (max-wave-batch . ,max-wave-batch)
+                      (batched-waves . ,batched-waves)
+                      (winner-idx . ,win-idx)
+                      (losers-pruned . ,losers-pruned)
+                      (total-repairs . ,tot-repairs)
+                      (total-srfi226-aborts . ,tot-aborts)
+                      (cow-copy-blocks . ,cow-delta)
+                      (cow-slabs-before . ,slabs-before)
+                      (cow-slabs-after . ,slabs-after)
+                      (branches . ,br-summaries))))))))
+        (begin
+          (for-each destroy-branch-resources! branches)
+          (when root-ckpt-seq (c-kont-seq-release-all root-ckpt-seq))
+          (when work-seq (c-kont-seq-release-all work-seq))
+          (when dfa (c-kont-dfa-destroy dfa)))))))
+
+(def (run-batched-tree-srfi226-repair! (st : server-state)
+                                       (req-id : :string)
+                                       (prompt-str : :string)
+                                       (max-toks : :fixnum)
+                                       (dfa-regex : :string)
+                                       (ckpt-delim :? :string)
+                                       (prefix-max-steps : :fixnum)
+                                       (branch-specs : :list)
+                                       (race-mode : :symbol)
+                                       (max-repairs : :fixnum)
+                                       direct?: (direct? : :boolean := #f))
+  => :list
+  (let ((run-it
+         (lambda ()
+           (execute-batched-tree-repair-direct!
+             st req-id prompt-str max-toks dfa-regex ckpt-delim
+             prefix-max-steps branch-specs race-mode max-repairs))))
+    (if direct?
+      (run-it)
+      (enqueue-scheduler-exclusive! st run-it))))
