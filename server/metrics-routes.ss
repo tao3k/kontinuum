@@ -14,6 +14,7 @@
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/marlin-dispatch
+        :tao3k/kontinuum/server/evolution-dispatch
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -90,6 +91,7 @@
           ("c4_graph_kv" #t)
           ("trust_lattice_kv_isolation" #t)
           ("marlin_graph_engine_handoff" #t)
+          ("closed_loop_self_evolution" #t)
           ("plan_id" (c-kont-engine-active-plan-id s.engine))
           ("epoch_id" (json-get ep "epoch_id"))
           ("worker_healthy" (json-get ep "worker_healthy"))
@@ -169,6 +171,7 @@
             ("c4_graph_kv" (graph-kv-store-stats s.graph-kv))
             ("trust_governance" (trust-governance-metrics))
             ("marlin_dispatch" (marlin-dispatch-metrics))
+            ("self_evolution" (self-evolution-metrics))
             ("rss_kb" (c-kont-process-rss-kb))
             ("peak_rss_kb" (c-kont-process-peak-rss-kb))))))
 

@@ -249,7 +249,8 @@
                      (include-usage? #f)
                      (stop-seqs '())
                      (marlin-ctx #f)
-                     (live-prod-key "1:0:1:16"))
+                     (live-prod-key "1:0:1:16")
+                     (evo-receipt #f))
   => :void
   (using (s st :- server-state)
     (let ((writer (begin-sse-stream! resp))
@@ -338,6 +339,8 @@
                                              marlin-ctx (if (string? text) text "") reason live-prod-key))))
                     (when marlin-rcpt
                       (hash-put! kont-meta "marlin_handoff" marlin-rcpt))
+                    (when (hash-table? evo-receipt)
+                      (hash-put! kont-meta "evolution_receipt" evo-receipt))
                     (if (or (eq? mode 'tool) (eq? mode 'matching))
                       (let* ((raw-text (if (and (string? text) (fx> (string-length text) 0))
                                          text
@@ -365,7 +368,8 @@
                       tool-spec
                       rf-spec
                       (marlin-ctx #f)
-                      (live-prod-key "1:0:1:16"))
+                      (live-prod-key "1:0:1:16")
+                      (evo-receipt #f))
   => :void
   (using (s st :- server-state)
     (let wait-done ()
@@ -394,6 +398,8 @@
                               (build-openai-logprobs-obj is-chat? (cdr lp-p)))))
             (when marlin-rcpt
               (hash-put! kont-meta "marlin_handoff" marlin-rcpt))
+            (when (hash-table? evo-receipt)
+              (hash-put! kont-meta "evolution_receipt" evo-receipt))
             (write-completion-response! resp is-chat? req-id s.model-name
                                         reason text plen n-gen kont-meta tcalls lp-obj)))
          (else (wait-done)))))))

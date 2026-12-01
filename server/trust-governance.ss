@@ -23,6 +23,7 @@
         parse-trust-role
         valid-trust-role-str?
         default-kv-isolation-context
+        kv-isolation-context-with-producer
         parse-and-evaluate-trust-governance
         governed-kv-prefix-admit
         kv-isolation-context->hash
@@ -143,6 +144,26 @@
     ""
     ""
     #f))
+
+(def (kv-isolation-context-with-producer (gov : kv-isolation-context) (producer-key : :string))
+  => kv-isolation-context
+  (using (g gov :- kv-isolation-context)
+    (if (string=? g.producer-key producer-key)
+      g
+      (make-kv-isolation-context
+        g.domain
+        g.principal
+        g.restriction-digest
+        producer-key
+        (%make-scope-key g.domain g.principal g.restriction-digest producer-key)
+        g.origin-role
+        g.requested-role
+        g.effective-role
+        g.trust-admitted?
+        g.trust-reason
+        g.envelope-digest
+        g.endorsement-digest
+        g.explicit?))))
 
 ;;; Parse optional `"governance"` object from an OpenAI or `context_graph` payload
 ;;; and evaluate it directly through upstream `tao3k/agentic-ai-lab` Trust Lattice

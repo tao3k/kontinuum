@@ -104,6 +104,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/governed-marlin-dispatch/governed_marlin_dispatch_adversarial.qnt
     quint test dev/proofs/quint/governed-marlin-dispatch/governed_marlin_dispatch_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/governed-marlin-dispatch/governed_marlin_dispatch.qnt
+    quint typecheck dev/proofs/quint/closed-loop-self-evolution/closed_loop_self_evolution.qnt
+    quint typecheck dev/proofs/quint/closed-loop-self-evolution/closed_loop_self_evolution_adversarial.qnt
+    quint test dev/proofs/quint/closed-loop-self-evolution/closed_loop_self_evolution_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/closed-loop-self-evolution/closed_loop_self_evolution.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -124,6 +128,7 @@ verify-lean:
     lean dev/proofs/lean/CpuSimdQ4Invariance.lean
     lean dev/proofs/lean/HardwareBackendTaxonomy.lean
     lean dev/proofs/lean/GovernedMarlinDispatch.lean
+    lean dev/proofs/lean/ClosedLoopSelfEvolution.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

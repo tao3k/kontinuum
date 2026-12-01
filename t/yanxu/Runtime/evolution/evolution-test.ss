@@ -104,7 +104,31 @@
         (check (hash-get r-bad "status") => "declined")
         (check (hash-get r-bad "selected_route") => "decline")
         (check (hash-get r-eval "status") => "sandboxed")
-        (check (hash-get r-eval "selected_route") => "isolated-eval")))
+        (check (hash-get r-eval "selected_route") => "isolated-eval")
+        ;; Verify ASCENT Dusa calibration receipt attached to evolution admission
+        (let ((cal-ok (hash-get r-ok "evidence_calibration")))
+          (check (hash-table? cal-ok) => #t)
+          (check (hash-get cal-ok "verdict") => "promote")
+          (check (hash-get cal-ok "hallucination_caught") => #f)
+          (check (> (hash-get cal-ok "dusa_provenance_steps") 0) => #t))
+        ;; Anti-hallucination calibration: llm_claimed_pass=true with broken SHA/spec rejected
+        (let* ((r-hal (evolution-engine-admit!
+                        eng
+                        (hash ("artifact_sha256" "sha-expected")
+                              ("trust_domain" "managed-logic")
+                              ("certified" #t)
+                              ("producer_digest" p1)
+                              ("llm_claimed_pass" #t)
+                              ("calibration" (hash ("receipt_artifact_sha256" "sha-tampered")
+                                                   ("specification_verified" #f))))))
+               (cal-h (hash-get r-hal "evidence_calibration")))
+          (check (hash-get r-hal "status") => "calibrated-rejected")
+          (check (hash-get r-hal "selected_route") => "decline")
+          (check (hash-get r-hal "published_epoch") => 2)
+          (check (hash-get cal-h "verdict") => "calibrated-reject")
+          (check (hash-get cal-h "hallucination_caught") => #t)
+          (check (if (member "sha-mismatch" (hash-get cal-h "broken_edges")) #t #f) => #t)
+          (check (if (member "spec-violated" (hash-get cal-h "broken_edges")) #t #f) => #t))))
 
     (test-case "Live Metal PSO hot-swap, B=1==B=N invariance, input-buffer guard, and genesis rollback"
       (when (fx= (c-kont-metal-available) 1)

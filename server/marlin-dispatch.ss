@@ -58,6 +58,8 @@
         finalize-marlin-dispatch!
         marlin-dispatch-ctx->error-details
         marlin-dispatch-metrics
+        advance-marlin-evolution-epoch-floor!
+        marlin-evolution-epoch-floor
         reset-marlin-actor-registry!)
 
 ;; Atomic observability counters for `/metrics`
@@ -73,13 +75,29 @@
 (def %marlin-reconcile-stale-rejected (make-atomic-fxbox 0))
 
 ;; Live TaskActor registry (`task-id` -> `(cons actor governed-bundle)`), mutex-protected.
-(def *marlin-registry-mu* (make-mutex 'marlin-actor-registry))
-(def *marlin-registry*    (make-hash-table))
+(def *marlin-registry-mu*            (make-mutex 'marlin-actor-registry))
+(def *marlin-registry*               (make-hash-table))
+(def *marlin-evolution-epoch-floor*  (make-atomic-fxbox 1))
+
+(def (marlin-evolution-epoch-floor)
+  => :fixnum
+  (atomic-fxbox-ref *marlin-evolution-epoch-floor* (memory-order acquire)))
+
+(def (advance-marlin-evolution-epoch-floor! (new-floor : :fixnum))
+  => :fixnum
+  (let lp ()
+    (let ((cur (atomic-fxbox-ref *marlin-evolution-epoch-floor* (memory-order acquire))))
+      (if (fx>= cur new-floor)
+        cur
+        (if (fx= (atomic-fxbox-compare-and-swap! *marlin-evolution-epoch-floor* cur new-floor) cur)
+          new-floor
+          (lp))))))
 
 (def (reset-marlin-actor-registry!)
   => :void
   (mutex-lock! *marlin-registry-mu*)
   (set! *marlin-registry* (make-hash-table))
+  (atomic-fxbox-set! *marlin-evolution-epoch-floor* 1 (memory-order release))
   (mutex-unlock! *marlin-registry-mu*)
   (void))
 
@@ -88,6 +106,7 @@
   (let ((n-actors (hash-length *marlin-registry*)))
     (mutex-unlock! *marlin-registry-mu*)
     (hash ("active_task_actors" n-actors)
+          ("evolution_epoch_floor" (marlin-evolution-epoch-floor))
           ("dispatches_admitted" (atomic-fxbox-ref %marlin-dispatches-admitted (memory-order acquire)))
           ("dispatches_rejected" (atomic-fxbox-ref %marlin-dispatches-rejected (memory-order acquire)))
           ("sandbox_denied" (atomic-fxbox-ref %marlin-sandbox-denied (memory-order acquire)))
@@ -366,14 +385,21 @@
                (rec-ov-raw (json-get md "reconcile_fencing_epoch"))
                (rec-ov-epoch (if (fixnum? rec-ov-raw) rec-ov-raw -1))
                (rec-bos (%parse-branch-outcomes (json-get md "receipt_branch_outcomes")))
+               (eff-evo-floor (fxmax live-evo-epoch (marlin-evolution-epoch-floor)))
+               (sync-evo? (%opt-bool md "sync_evolution_epoch" #f))
                ;; Fetch or create TaskActor + GovernedBundle atomically
                (pair-entry
                 (begin
                   (mutex-lock! *marlin-registry-mu*)
                   (let* ((existing (hash-get *marlin-registry* task-id))
                          (base (or existing
-                                   (%build-default-actor-and-bundle task-id md live-evo-epoch gov)))
-                         (actor-next (%apply-actor-transitions! (car base) md))
+                                   (%build-default-actor-and-bundle task-id md eff-evo-floor gov)))
+                         (actor-base
+                          (let ((a0 (car base)))
+                            (if (and sync-evo? (fx< (:- (.ref a0 'fencing-epoch) :fixnum) eff-evo-floor))
+                              (.o (:: @ a0) (fencing-epoch := eff-evo-floor))
+                              a0)))
+                         (actor-next (%apply-actor-transitions! actor-base md))
                          (updated (cons actor-next (cdr base))))
                     (hash-put! *marlin-registry* task-id updated)
                     (mutex-unlock! *marlin-registry-mu*)
@@ -449,8 +475,17 @@
                         (.o (:: @ ch) (runtime-executed? := #t))
                         ch)))))
                (cedar-ok? (and (.ref cedar-handoff 'policy-valid?) (not cedar-forged-exec?) #t)))
-          ;; 1. Monotonic fencing-epoch check
+          ;; 1. Monotonic fencing-epoch and evolution-floor check
           (cond
+           ((fx< live-epoch eff-evo-floor)
+            (atomic-fxbox-fetch-add! %marlin-stale-epoch-blocked 1 (memory-order relaxed))
+            (%make-rejected-ctx
+              409 "marlin_fencing_epoch_stale"
+              (string-append "TaskActor fencing_epoch superseded by live evolution epoch: actor="
+                             (number->string live-epoch) ", floor="
+                             (number->string eff-evo-floor))
+              task-id live-epoch req-id op join-str sub eff-scope eff-detour
+              sbx-ok? sbx-rsn cedar-ok? (list "evolution-epoch-superseded")))
            ((and req-epoch (not (fx= req-epoch live-epoch)))
             (atomic-fxbox-fetch-add! %marlin-stale-epoch-blocked 1 (memory-order relaxed))
             (%make-rejected-ctx
@@ -585,24 +620,30 @@
                         branch-outcomes: c.receipt-branch-outcomes
                         substrate: (if (eq? c.substrate-target 'none) 'marlin-store c.substrate-target)))
              (join-id (marlin-dispatch-ctx-join-node-id c))
+             (cur-floor (marlin-evolution-epoch-floor))
+             (floor-superseded? (fx< receipt-epoch cur-floor))
              (rec-res
-              (begin
-                (mutex-lock! *marlin-registry-mu*)
-                (let* ((pair-entry (hash-get *marlin-registry* c.task-id))
-                       (live-actor (and pair-entry (car pair-entry)))
-                       (res (if (task-actor? live-actor)
-                              (reconcile-marlin-execution-receipt
-                                live-actor receipt join-node-id: join-id)
-                              #f)))
-                  (when (and res (.ref res 'accepted?) pair-entry)
-                    (hash-put! *marlin-registry* c.task-id (cons (.ref res 'actor) (cdr pair-entry))))
-                  (mutex-unlock! *marlin-registry-mu*)
-                  res)))
-             (accepted? (and rec-res (.ref rec-res 'accepted?) #t))
-             (rec-reason (if rec-res
+              (if floor-superseded?
+                #f
+                (begin
+                  (mutex-lock! *marlin-registry-mu*)
+                  (let* ((pair-entry (hash-get *marlin-registry* c.task-id))
+                         (live-actor (and pair-entry (car pair-entry)))
+                         (res (if (task-actor? live-actor)
+                                (reconcile-marlin-execution-receipt
+                                  live-actor receipt join-node-id: join-id)
+                                #f)))
+                    (when (and res (.ref res 'accepted?) pair-entry)
+                      (hash-put! *marlin-registry* c.task-id (cons (.ref res 'actor) (cdr pair-entry))))
+                    (mutex-unlock! *marlin-registry-mu*)
+                    res))))
+             (accepted? (and (not floor-superseded?) rec-res (.ref rec-res 'accepted?) #t))
+             (rec-reason (cond
+                          (floor-superseded? "evolution-epoch-superseded")
+                          (rec-res
                            (let ((r (.ref rec-res 'reason)))
-                             (if (symbol? r) (symbol->string r) "reconciled"))
-                           "actor-missing"))
+                             (if (symbol? r) (symbol->string r) "reconciled")))
+                          (else "actor-missing")))
              (next-action (if (and rec-res (.slot? rec-res 'next-action))
                             (symbol->string (.ref rec-res 'next-action))
                             "rejected"))

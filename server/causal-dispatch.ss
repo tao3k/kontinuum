@@ -61,7 +61,8 @@
                         (sampling #f)
                         (priority-boost 0)
                         (gov-in #f)
-                        (marlin-ctx #f))
+                        (marlin-ctx #f)
+                        (evo-receipt #f))
   => :void
   (using (s st :- server-state)
     (let* ((gpu-info #f)
@@ -174,6 +175,8 @@
         (let ((mrcpt (finalize-marlin-dispatch! marlin-ctx (if (string? text) text "") reason live-prod-key)))
           (when mrcpt
             (hash-put! kont-meta "marlin_handoff" mrcpt))))
+      (when (hash-table? evo-receipt)
+        (hash-put! kont-meta "evolution_receipt" evo-receipt))
       (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
         (hash-put! kont-meta "c4_graph_kv" c4-receipt))
       (if stream?

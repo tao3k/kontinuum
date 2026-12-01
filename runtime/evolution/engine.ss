@@ -18,7 +18,11 @@
 ;;;   - `dev/proofs/lean/LiveEvolutionActorHandoff.lean`
 ;;;   - `dev/proofs/quint/transactional-plan-rollback/live_evolution.qnt`
 
-(import "./atomic.ss"
+(import (only-in :clan/poo/object .ref)
+        (only-in :tao3k/agentic-ai-lab/modules/temporal-causality/evidence/calibration
+                 agentic-ai-lab-evidence-calibration-spec
+                 agentic-ai-lab-evidence-calibrate)
+        "./atomic.ss"
         "../evidence/store.ss"
         :tao3k/kontinuum/csrc/ffi)
 
@@ -36,6 +40,75 @@
 (def (%as-str v (d : :string)) => :string (if (string? v) v d))
 (def (%as-sym v (d : :symbol)) => :symbol (cond ((symbol? v) v) ((string? v) (string->symbol v)) (else d)))
 (def (%hget obj key) (and (hash-table? obj) (hash-get obj key)))
+
+(def (%hget-bool obj key (d : :boolean))
+  => :boolean
+  (if (and (hash-table? obj) (hash-key? obj key))
+    (let ((v (hash-get obj key)))
+      (cond ((eq? v #t) #t) ((eq? v #f) #f) (else d)))
+    d))
+
+(def (%producer-digest->key (pd : producer-digest))
+  => :string
+  (string-append
+    (number->string (producer-digest-weights-id pd)) ":"
+    (number->string (producer-digest-prefix-layer pd)) ":"
+    (number->string (producer-digest-numeric-mode pd)) ":"
+    (number->string (producer-digest-kv-layout pd))))
+
+(def (%run-evolution-calibration obj
+                                 (sha : :string)
+                                 (prod-key : :string)
+                                 (cur-ep : :fixnum)
+                                 (live-hw-ok? : :boolean))
+  (let* ((cal-obj     (let ((c (%hget obj "calibration"))) (if (hash-table? c) c obj)))
+         (eff-sha     (if (fx> (string-length sha) 0) sha (string-append "cand-ep-" (number->string cur-ep))))
+         (rec-sha-raw (%hget cal-obj "receipt_artifact_sha256"))
+         (rec-sha     (if (and (string? rec-sha-raw) (fx> (string-length rec-sha-raw) 0))
+                        rec-sha-raw
+                        eff-sha))
+         (rec-pd-raw  (%hget cal-obj "receipt_producer_digest"))
+         (rec-prod    (cond
+                        ((and (string? rec-pd-raw) (fx> (string-length rec-pd-raw) 0)) rec-pd-raw)
+                        ((hash-table? rec-pd-raw) (%producer-digest->key (hash->producer-digest rec-pd-raw)))
+                        (else prod-key)))
+         (cmd-ok?     (%hget-bool cal-obj "command_receipt_verified" #t))
+         (hw-in-ok?   (%hget-bool cal-obj "hardware_receipt_verified" #t))
+         (hw-ok?      (and hw-in-ok? live-hw-ok?))
+         (spec-ok?    (%hget-bool cal-obj "specification_verified" #t))
+         (bt-ok?      (%hget-bool cal-obj "bitemporal_cone_clean" #t))
+         (taint-ok?   (%hget-bool cal-obj "taint_clean" #t))
+         (llm-claim?  (or (%hget-bool cal-obj "llm_claimed_pass" #f)
+                          (%hget-bool obj "llm_claimed_pass" #f)))
+         (raw-score   (fxmax 0 (%as-fx (%hget cal-obj "raw_score") 100)))
+         (cid         (string-append "evo:" eff-sha ":e" (number->string cur-ep)))
+         (spec        (agentic-ai-lab-evidence-calibration-spec
+                        (string-append "spec:" cid) cid
+                        eff-sha rec-sha prod-key rec-prod
+                        cmd-ok? hw-ok? spec-ok? bt-ok? taint-ok?))
+         (rcpt        (agentic-ai-lab-evidence-calibrate
+                        (string-append "cal:" cid) spec llm-claim? raw-score))
+         (verdict     (.ref rcpt 'verdict))
+         (admissible  (.ref rcpt 'admissible-verdicts))
+         (halluc?     (if (.ref rcpt 'hallucination-caught?) #t #f))
+         (edges       (.ref rcpt 'broken-edges))
+         (eff-score   (.ref rcpt 'effective-score))
+         (prov        (.ref rcpt 'dusa-provenance))
+         (audit       (.ref rcpt 'lineage-audit))
+         (audit-dig   (.ref audit 'semantic-digest))
+         (cal-dig     (.ref rcpt 'semantic-digest)))
+    (values
+      verdict
+      halluc?
+      (hash ("verdict" (symbol->string verdict))
+            ("admissible_verdicts" (map symbol->string admissible))
+            ("hallucination_caught" halluc?)
+            ("broken_edges" (map symbol->string edges))
+            ("effective_score" eff-score)
+            ("dusa_provenance_steps" (if (list? prov) (length prov) 0))
+            ("lineage_audit_digest" audit-dig)
+            ("calibration_digest" cal-dig)
+            ("llm_claimed_pass" llm-claim?)))))
 
 (defstruct evolution-epoch-handle
   ((epoch-id        : :fixnum)
@@ -327,6 +400,13 @@
                                  (fx>= (fx- s.free-cells extra-ws) s.peer-b-reserve)
                                  (fx>= (fx- s.free-cells extra-ws) 0))))
              (kv-ok?      (and root-read? (fx> root-toks 0) (producer-digest-equal? root-prod prod)))
+             (pre-hw-ok?  (if (and (eq? domain 'native-prod) has-msl?)
+                            (and (hash-table? pre-mq)
+                                 (eq? (%hget pre-mq "exact_0ulp") #t)
+                                 (eq? (%hget pre-mq "weight_intact") #t)
+                                 (eq? (%hget pre-mq "worker_healthy") #t))
+                            #t))
+             (prod-key    (%producer-digest->key prod))
              (routes      (admissible-evolution-routes domain cert? healthy? kv-ok? budget-ok? quiescent?))
              (chosen      (cond
                             ((memq 'quiescent-reuse-kv routes) 'quiescent-reuse-kv)
@@ -337,63 +417,66 @@
              (final-ep    cur-ep)
              (status-sym  'declined)
              (pso-promoted? #f))
-        (cond
-          ((or (not (fx= cur-ep expected-ep)) (eq? chosen 'decline))
-           (set! chosen 'decline)
-           (set! status-sym 'declined))
-          ((eq? chosen 'isolated-eval)
-           (set! s.eval-active-sha sha)
-           (set! status-sym 'sandboxed))
-          (else
-           ;; If promoting a `native-prod` Metal kernel, require BOTH isolated subprocess 0-ULP pass
-           ;; AND atomic live Metal PSO swap before bumping the epoch handle.
-           (let ((gpu-ok?
-                  (if (and (eq? domain 'native-prod) has-msl?)
-                    (and (hash-table? pre-mq)
-                         (eq? (%hget pre-mq "exact_0ulp") #t)
-                         (eq? (%hget pre-mq "weight_intact") #t)
-                         (eq? (%hget pre-mq "worker_healthy") #t)
-                         (let ((prc (c-kont-metal-promote-certified-pso
-                                      eval-op msl-src msl-fn eval-dim eval-bs)))
-                           (if (fx= prc 1)
-                             (begin (set! pso-promoted? #t) #t)
-                             (begin
-                               (when (or (fx= prc -2) (fx= prc -3) (fx= prc -4))
-                                 (fx-counter-cas! s.health-flag 1 0))
-                               #f))))
-                    #t)))
-             (if (not gpu-ok?)
-               (begin
-                 (set! chosen 'decline)
-                 (set! status-sym 'declined))
-               (let* ((next-ep (fx+ cur-ep 1))
-                      (next-ws (fx+ (evolution-epoch-handle-workspace-cells s.current-handle) extra-ws))
-                      (next-h  (make-evolution-epoch-handle next-ep sha parser-rev prod domain cert? next-ws))
-                      (prev    (fx-counter-cas! s.epoch-counter cur-ep next-ep)))
-                 (when (fx= prev cur-ep)
-                   (set! s.free-cells (fx- s.free-cells extra-ws))
-                   (set! s.current-handle next-h)
-                   (set! final-ep next-ep)
-                   (set! status-sym 'published)))))))
-        (mutex-unlock! s.publish-mutex)
-        (let ((res (hash ("artifact_sha256" sha)
-                         ("selected_route" (symbol->string chosen))
-                         ("admissible_routes" (map symbol->string routes))
-                         ("published_epoch" final-ep)
-                         ("kv_reusable" kv-ok?)
-                         ("peer_budget_ok" budget-ok?)
-                         ("worker_healthy" (fx= (fx-counter-ref s.health-flag) 1))
-                         ("metal_pso_promoted" pso-promoted?)
-                         ("metal_pso_generation" (c-kont-metal-pso-generation))
-                         ("status" (symbol->string status-sym)))))
-          (when pre-mq
-            (hash-put! res "metal_qualification" pre-mq))
-          (when (and (eq? chosen 'isolated-eval) has-msl?)
-            (let* ((mq    (run-isolated-metal-eval
-                            eval-op msl-src msl-fn eval-dim eval-bs timeout-s))
-                   (m-ok? (eq? (%hget mq "worker_healthy") #t)))
-              (unless m-ok?
-                (fx-counter-cas! s.health-flag 1 0)
-                (hash-put! res "worker_healthy" #f))
-              (hash-put! res "metal_qualification" mq)))
-          res)))))
+        (let-values (((cal-verdict cal-halluc? cal-receipt)
+                      (%run-evolution-calibration obj sha prod-key cur-ep pre-hw-ok?)))
+          (cond
+            ((or (not (fx= cur-ep expected-ep)) (eq? chosen 'decline))
+             (set! chosen 'decline)
+             (set! status-sym 'declined))
+            ((eq? chosen 'isolated-eval)
+             (set! s.eval-active-sha sha)
+             (set! status-sym 'sandboxed))
+            ((not (eq? cal-verdict 'promote))
+             (set! chosen 'decline)
+             (set! status-sym (if cal-halluc? 'calibrated-rejected 'declined)))
+            (else
+             ;; If promoting a `native-prod` Metal kernel, require BOTH isolated subprocess 0-ULP pass
+             ;; AND atomic live Metal PSO swap before bumping the epoch handle.
+             (let ((gpu-ok?
+                    (if (and (eq? domain 'native-prod) has-msl?)
+                      (and pre-hw-ok?
+                           (let ((prc (c-kont-metal-promote-certified-pso
+                                        eval-op msl-src msl-fn eval-dim eval-bs)))
+                             (if (fx= prc 1)
+                               (begin (set! pso-promoted? #t) #t)
+                               (begin
+                                 (when (or (fx= prc -2) (fx= prc -3) (fx= prc -4))
+                                   (fx-counter-cas! s.health-flag 1 0))
+                                 #f))))
+                      #t)))
+               (if (not gpu-ok?)
+                 (begin
+                   (set! chosen 'decline)
+                   (set! status-sym 'declined))
+                 (let* ((next-ep (fx+ cur-ep 1))
+                        (next-ws (fx+ (evolution-epoch-handle-workspace-cells s.current-handle) extra-ws))
+                        (next-h  (make-evolution-epoch-handle next-ep sha parser-rev prod domain cert? next-ws))
+                        (prev    (fx-counter-cas! s.epoch-counter cur-ep next-ep)))
+                   (when (fx= prev cur-ep)
+                     (set! s.free-cells (fx- s.free-cells extra-ws))
+                     (set! s.current-handle next-h)
+                     (set! final-ep next-ep)
+                     (set! status-sym 'published)))))))
+          (mutex-unlock! s.publish-mutex)
+          (let ((res (hash ("artifact_sha256" sha)
+                           ("selected_route" (symbol->string chosen))
+                           ("admissible_routes" (map symbol->string routes))
+                           ("published_epoch" final-ep)
+                           ("kv_reusable" kv-ok?)
+                           ("peer_budget_ok" budget-ok?)
+                           ("worker_healthy" (fx= (fx-counter-ref s.health-flag) 1))
+                           ("metal_pso_promoted" pso-promoted?)
+                           ("metal_pso_generation" (c-kont-metal-pso-generation))
+                           ("evidence_calibration" cal-receipt)
+                           ("status" (symbol->string status-sym)))))
+            (when pre-mq
+              (hash-put! res "metal_qualification" pre-mq))
+            (when (and (eq? chosen 'isolated-eval) has-msl?)
+              (let* ((mq    (run-isolated-metal-eval
+                              eval-op msl-src msl-fn eval-dim eval-bs timeout-s))
+                     (m-ok? (eq? (%hget mq "worker_healthy") #t)))
+                (unless m-ok?
+                  (fx-counter-cas! s.health-flag 1 0)
+                  (hash-put! res "worker_healthy" #f))
+                (hash-put! res "metal_qualification" mq)))
+            res))))))
