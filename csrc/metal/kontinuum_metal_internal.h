@@ -14,12 +14,16 @@
 #import <Metal/Metal.h>
 #import <MetalPerformanceShaders/MetalPerformanceShaders.h>
 #import <dispatch/dispatch.h>
+#include <stdatomic.h>
 
 #include "kontinuum_internal.h"
 
 typedef struct {
     id<MTLDevice>               device;
     id<MTLCommandQueue>         queue;
+    id<MTLSharedEvent>          wake_event;
+    MTLSharedEventListener     *wake_listener;
+    _Atomic uint64_t            wake_seq;
     id<MTLComputePipelineState> pso_embed;
     id<MTLComputePipelineState> pso_embed_f16;
     id<MTLComputePipelineState> pso_embed_q4;
@@ -81,11 +85,14 @@ typedef struct {
     id<MTLComputePipelineState> pso_flash_gqa_f16_s32_1row_d64;
     id<MTLComputePipelineState> pso_flash_gqa_f16_s32_merge;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_1row_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_1row_4sg_seqfma_d64;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_cow8_d64;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_2slab_d64;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_merge_d64;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_merge_f16a_d64;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_1row_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_1row_4sg_seqfma_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_cow2_8sg_seqfma_d128;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_cow8_d128;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_cow4_d128;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_uni_d128;
@@ -131,11 +138,15 @@ typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t K; uint32_t max_
 #define KONT_Q4_MAX_SPLITK 8u
 
 /* Retained independently by the slot and completion block so delayed delivery
- * never dereferences reusable slot storage. */
+ * never dereferences reusable slot storage. Uses a level-triggered
+ * `dispatch_group_t` so bounded non-consuming status waits and `await_ticket`
+ * both wake immediately (<20 us) upon Metal completion. */
 @interface KontMetalFence : NSObject
 @property(nonatomic, readonly) kont_metal_ticket_t ticket;
-@property(nonatomic, readonly, strong) dispatch_semaphore_t done;
+@property(nonatomic, readonly, strong) dispatch_group_t doneGroup;
 - (instancetype)initWithTicket:(kont_metal_ticket_t)ticket;
+- (void)signalDoneOnce;
+- (BOOL)isSignaled;
 @end
 
 typedef struct {
@@ -185,6 +196,50 @@ typedef struct {
 } kont_metal_cmd_slot_t;
 
 kont_metal_runtime_t *kont_metal_rt_get(void);
+id<MTLComputePipelineState> kont_metal_compile_pso(id<MTLDevice> dev, id<MTLLibrary> lib, NSString *name);
+
+void kont_metal_encode_gemm_ex(kont_metal_runtime_t *rt,
+                               kont_metal_ctx_t *mc,
+                               id<MTLCommandBuffer> cb,
+                               id<MTLComputeCommandEncoder> __strong *enc_ptr,
+                               id<MTLBuffer> bufA,
+                               id<MTLBuffer> bufW,
+                               id<MTLBuffer> bufC,
+                               uint32_t B, uint32_t N, uint32_t K,
+                               int32_t deterministic_gemm, bool prefill,
+                               bool reuse_prefilled_f16a,
+                               id<MTLBuffer> bufA_f16_override,
+                               bool defer_splitk);
+void kont_metal_encode_gemm(kont_metal_runtime_t *rt,
+                            kont_metal_ctx_t *mc,
+                            id<MTLCommandBuffer> cb,
+                            id<MTLComputeCommandEncoder> __strong *enc_ptr,
+                            id<MTLBuffer> bufA,
+                            id<MTLBuffer> bufW,
+                            id<MTLBuffer> bufC,
+                            uint32_t B, uint32_t N, uint32_t K,
+                            int32_t deterministic_gemm, bool prefill,
+                            bool reuse_prefilled_f16a);
+void kont_metal_encode_rmsnorm(kont_metal_runtime_t *rt, id<MTLCommandBuffer> cb,
+                               id<MTLComputeCommandEncoder> __strong *enc_ptr,
+                               id<MTLBuffer> bufX, id<MTLBuffer> bufW, id<MTLBuffer> bufY,
+                               uint32_t B, uint32_t H, float eps);
+void kont_metal_encode_rmsnorm_f16a(kont_metal_runtime_t *rt, id<MTLCommandBuffer> cb,
+                                    id<MTLComputeCommandEncoder> __strong *enc_ptr,
+                                    id<MTLBuffer> bufX, id<MTLBuffer> bufW, id<MTLBuffer> bufY_f16,
+                                    uint32_t B, uint32_t H, float eps);
+void kont_metal_encode_splitk_res_rmsnorm(kont_metal_runtime_t *rt, id<MTLCommandBuffer> cb,
+                                          id<MTLComputeCommandEncoder> __strong *enc_ptr,
+                                          id<MTLBuffer> bufX, id<MTLBuffer> bufPartials,
+                                          id<MTLBuffer> bufW, id<MTLBuffer> bufY,
+                                          uint32_t B, uint32_t H, uint32_t splits, float eps,
+                                          bool out_f16);
+int kont_metal_try_prepare_sparse_lm_head(const kont_metal_ctx_t *mc,
+                                          const kont_batch_ctx_t *bc,
+                                          kont_metal_cmd_slot_t *slot,
+                                          uint32_t B, uint32_t V);
+kont_metal_ticket_t kont_metal_submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc,
+                                             int32_t deterministic_gemm, int32_t compute_logits);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONTINUUM_METAL_INTERNAL_H */

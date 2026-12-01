@@ -1,0 +1,567 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Metal Shading Language (MSL) — Split-8/Split-32 All-FP32 MMA COW-Coalesced 0-ULP FlashGQA.
+ */
+
+#ifndef KONTINUUM_METAL_SHADERS_FLASH_GQA_FP32_H
+#define KONTINUUM_METAL_SHADERS_FLASH_GQA_FP32_H
+
+static NSString *const kKontinuumMslFlashGqaFp32Part = @R"(
+// Specialize the reference query conversion, softmax, and split factor once per pipeline.
+constant bool kont_reference_attention [[function_constant(0)]];
+constant uint kont_flash_splits        [[function_constant(1)]];
+
+inline float kont_flash_exp(float x) {
+    return kont_reference_attention ? exp(x) : exp2(x);
+}
+
+inline float4 kont_flash_query(float4 q) {
+    return kont_reference_attention ? float4(half4(clamp(q, -65504.0f, 65504.0f))) : q;
+}
+
+template <uint N_D8, uint S_STRIDE>
+inline void kont_flash_sg_attend_slab(
+    thread simdgroup_float8x8 (&q_reg)[N_D8],
+    thread simdgroup_float8x8 (&o_reg)[N_D8],
+    threadgroup const float   (&sK)[16][S_STRIDE],
+    threadgroup const float   (&sV)[16][S_STRIDE],
+    threadgroup float         (&sP)[8][16],
+    threadgroup float         (&sScale)[8],
+    threadgroup float         (&sMax)[8],
+    threadgroup float         (&sSum)[8],
+    uint  lane,
+    uint  my_row0,
+    uint  my_row1,
+    uint  kv_mul,
+    uint  pos,
+    uint  t_base,
+    float score_scale)
+{
+    simdgroup_float8x8 s0 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 s1 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    #pragma unroll
+    for (uint di = 0u; di < N_D8; ++di) {
+        simdgroup_float8x8 k0, k1;
+        simdgroup_load(k0, &sK[0][di << 3u], S_STRIDE, ulong2(0, 0), true);
+        simdgroup_load(k1, &sK[8][di << 3u], S_STRIDE, ulong2(0, 0), true);
+        simdgroup_multiply_accumulate(s0, q_reg[di], k0, s0);
+        simdgroup_multiply_accumulate(s1, q_reg[di], k1, s1);
+    }
+    simdgroup_store(s0, &sP[0][0], 16);
+    simdgroup_store(s1, &sP[0][8], 16);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+
+    /* 4-lane-per-head exact-tree parallel online softmax (0-ULP identical to
+     * single-lane tree ((p0+p1)+(p2+p3)) + ... while 4x-parallelizing exp2). */
+    uint h  = lane >> 2u;
+    uint q4 = lane & 3u;
+    uint j0 = q4 << 2u;
+    bool active_h = (h < kv_mul);
+    float rmax = active_h ? sMax[h] : -FLT_MAX;
+    float rsum = active_h ? sSum[h] : 0.0f;
+    bool had_prev = (rsum > 0.0f);
+    float m_loc = -FLT_MAX;
+    float sc[4];
+    #pragma unroll
+    for (uint k = 0u; k < 4u; ++k) {
+        if (active_h && (t_base + j0 + k <= pos)) {
+            float v = sP[h][j0 + k] * score_scale;
+            sc[k] = v;
+            if (v > m_loc) m_loc = v;
+        } else {
+            sc[k] = -FLT_MAX;
+        }
+    }
+    float m_blk = max(m_loc, simd_shuffle_xor(m_loc, 1));
+    m_blk = max(m_blk, simd_shuffle_xor(m_blk, 2));
+
+    float new_max   = (m_blk > rmax) ? m_blk : rmax;
+    float scale_old = (active_h && had_prev) ? kont_flash_exp(rmax - new_max) : 0.0f;
+    float p_vals[4];
+    #pragma unroll
+    for (uint k = 0u; k < 4u; ++k) {
+        float w = (active_h && (t_base + j0 + k <= pos)) ? kont_flash_exp(sc[k] - new_max) : 0.0f;
+        p_vals[k] = w;
+        sP[h][j0 + k] = w;
+    }
+    float p_quad = (p_vals[0] + p_vals[1]) + (p_vals[2] + p_vals[3]);
+    float p_pair = p_quad + simd_shuffle_down(p_quad, 1);
+    float l_blk  = p_pair + simd_shuffle_down(p_pair, 2);
+    if (q4 == 0u) {
+        if (active_h) {
+            sMax[h] = new_max;
+            sSum[h] = rsum * scale_old + l_blk;
+            sScale[h] = scale_old;
+        } else {
+            sScale[h] = 0.0f;
+        }
+    }
+    bool need_rescale = simd_any(active_h && (q4 == 0u) && had_prev && (scale_old != 1.0f));
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+
+    simdgroup_float8x8 p0, p1;
+    simdgroup_load(p0, &sP[0][0], 16);
+    simdgroup_load(p1, &sP[0][8], 16);
+
+    if (need_rescale) {
+        float sc0 = sScale[my_row0];
+        float sc1 = sScale[my_row1];
+        #pragma unroll
+        for (uint di = 0u; di < N_D8; ++di) {
+            o_reg[di].thread_elements()[0] *= sc0;
+            o_reg[di].thread_elements()[1] *= sc1;
+        }
+    }
+
+    #pragma unroll
+    for (uint di = 0u; di < N_D8; ++di) {
+        simdgroup_float8x8 v0, v1;
+        simdgroup_load(v0, &sV[0][di << 3u], S_STRIDE);
+        simdgroup_load(v1, &sV[8][di << 3u], S_STRIDE);
+        simdgroup_multiply_accumulate(o_reg[di], p0, v0, o_reg[di]);
+        simdgroup_multiply_accumulate(o_reg[di], p1, v1, o_reg[di]);
+    }
+}
+
+template <uint D, uint N_D8, uint S_STRIDE, uint D4_SHIFT>
+inline void kont_flash_gqa_cow8_s8_body(
+    device const float* Q,
+    device const half*  slab_mem,
+    device const int*   page_table,
+    device const uint*  positions,
+    device float*       split_O,
+    device float2*      split_MS,
+    constant RopeScatterParams& p,
+    threadgroup float (&sK)[16][S_STRIDE],
+    threadgroup float (&sV)[16][S_STRIDE],
+    threadgroup float (&sP)[8][8][16],
+    threadgroup float (&sScale)[8][8],
+    threadgroup float (&sMax)[8][8],
+    threadgroup float (&sSum)[8][8],
+    threadgroup int   (&sBids)[8],
+    threadgroup uint& sMaxBlk,
+    uint3 tgid,
+    uint  tid,
+    uint  sg,
+    uint  lane)
+{
+    uint kvh   = tgid.x;
+    uint b0    = tgid.y * 8u;
+    uint split = tgid.z;
+    if (b0 >= p.B || kvh >= p.n_kv_heads) return;
+
+    uint kv_mul = p.n_heads / p.n_kv_heads;
+    uint h0     = kvh * kv_mul;
+    constexpr uint D4      = D >> 2u;
+    constexpr uint D4_MASK = D4 - 1u;
+    float score_scale = (kont_reference_attention ? 1.0f : 1.4426950408889634f) / sqrt(float(D));
+    ulong per_layer = ulong(p.tokens_per_block) * 2ul * ulong(p.KV);
+    ulong per_slot  = 2ul * ulong(p.KV);
+
+    uint b_sg     = b0 + sg;
+    bool valid_sg = (b_sg < p.B);
+    uint pos_sg   = valid_sg ? positions[b_sg] : 0u;
+
+    if (lane == 0u) sBids[sg] = valid_sg ? int(pos_sg >> 4u) : -1;
+    if (lane < 8u) { sMax[sg][lane] = -FLT_MAX; sSum[sg][lane] = 0.0f; sScale[sg][lane] = 1.0f; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (tid == 0u) {
+        int mb = -1;
+        for (uint s = 0u; s < 8u; ++s) if (sBids[s] > mb) mb = sBids[s];
+        sMaxBlk = (mb < 0) ? 0u : uint(mb);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    uint max_blk = sMaxBlk;
+
+    if (split > max_blk) {
+        if (valid_sg && lane < kv_mul) {
+            ulong ms_idx = (ulong(b_sg) * ulong(kont_flash_splits) + ulong(split)) * ulong(p.n_heads) + ulong(h0 + lane);
+            split_MS[ms_idx] = float2(-FLT_MAX, 0.0f);
+        }
+        return;
+    }
+
+    /* Portable per-lane fragment row indices for direct register-level o_reg rescaling. */
+    if (lane < 8u) {
+        #pragma unroll
+        for (uint col = 0u; col < 8u; ++col) sP[sg][lane][col] = float(lane);
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    simdgroup_float8x8 rmap;
+    simdgroup_load(rmap, &sP[sg][0][0], 16);
+    uint my_row0 = uint(rmap.thread_elements()[0]);
+    uint my_row1 = uint(rmap.thread_elements()[1]);
+
+    simdgroup_float8x8 q_reg[N_D8];
+    simdgroup_float8x8 o_reg[N_D8];
+    #pragma unroll
+    for (uint di = 0u; di < N_D8; ++di) {
+        q_reg[di] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+        o_reg[di] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    }
+
+    /* 2 passes x 4 simdgroups each (uses sK[0..15] + sV[0..15] = 32 float rows). */
+    for (uint pass = 0u; pass < 2u; ++pass) {
+        uint sg_lo = pass * 4u;
+        if (sg >= sg_lo && sg < sg_lo + 4u) {
+            uint local = sg - sg_lo;
+            threadgroup float (*dst_tile)[S_STRIDE] = (local < 2u) ? sK : sV;
+            uint row_off = (local & 1u) * 8u;
+            for (uint idx = lane; idx < 8u * D4; idx += 32u) {
+                uint r = idx >> D4_SHIFT;
+                uint c = (idx & D4_MASK) << 2u;
+                *(threadgroup float4*)(&dst_tile[row_off + r][c]) = (valid_sg && r < kv_mul)
+                    ? kont_flash_query(*(device const float4*)(Q + ulong(b_sg) * ulong(p.H) + ulong(h0 + r) * ulong(D) + ulong(c)))
+                    : float4(0.0f);
+            }
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+            #pragma unroll
+            for (uint di = 0u; di < N_D8; ++di) {
+                simdgroup_load(q_reg[di], &dst_tile[row_off][di << 3u], S_STRIDE);
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    for (uint blk_idx = split; blk_idx <= max_blk; blk_idx += kont_flash_splits) {
+        uint t_base = blk_idx << 4u;
+        bool active_blk = valid_sg && (t_base <= pos_sg);
+        int my_bid = active_blk ? page_table[b_sg * p.max_blocks_per_seq + blk_idx] : -1;
+        if (lane == 0u) sBids[sg] = my_bid;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        int first_bid = -1;
+        bool all_same = true;
+        for (uint s = 0u; s < 8u; ++s) {
+            int b_s = sBids[s];
+            if (b_s >= 0) {
+                if (first_bid < 0) first_bid = b_s;
+                else if (b_s != first_bid) { all_same = false; break; }
+            }
+        }
+
+        if (all_same && first_bid >= 0) {
+            ulong blk_base = ulong(first_bid) * ulong(p.block_stride_elems) + ulong(p.layer) * per_layer;
+            for (uint idx = tid; idx < 16u * D4; idx += 256u) {
+                uint j = idx >> D4_SHIFT;
+                uint c = (idx & D4_MASK) << 2u;
+                ulong kv_slot = blk_base + ulong(j) * per_slot + ulong(kvh) * ulong(D) + ulong(c);
+                *(threadgroup float4*)(&sK[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot));
+                *(threadgroup float4*)(&sV[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot + ulong(p.KV)));
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+
+            if (active_blk) {
+                kont_flash_sg_attend_slab<N_D8, S_STRIDE>(
+                    q_reg, o_reg, sK, sV, sP[sg], sScale[sg], sMax[sg], sSum[sg],
+                    lane, my_row0, my_row1, kv_mul, pos_sg, t_base, score_scale);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        } else {
+            for (uint u = 0u; u < 8u; ++u) {
+                int ubid = sBids[u];
+                if (ubid < 0) continue;
+                bool seen_earlier = false;
+                for (uint prev = 0u; prev < u; ++prev) {
+                    if (sBids[prev] == ubid) { seen_earlier = true; break; }
+                }
+                if (seen_earlier) continue;
+
+                ulong blk_base = ulong(ubid) * ulong(p.block_stride_elems) + ulong(p.layer) * per_layer;
+                for (uint idx = tid; idx < 16u * D4; idx += 256u) {
+                    uint j = idx >> D4_SHIFT;
+                    uint c = (idx & D4_MASK) << 2u;
+                    ulong kv_slot = blk_base + ulong(j) * per_slot + ulong(kvh) * ulong(D) + ulong(c);
+                    *(threadgroup float4*)(&sK[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot));
+                    *(threadgroup float4*)(&sV[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot + ulong(p.KV)));
+                }
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+
+                if (active_blk && my_bid == ubid) {
+                    kont_flash_sg_attend_slab<N_D8, S_STRIDE>(
+                        q_reg, o_reg, sK, sV, sP[sg], sScale[sg], sMax[sg], sSum[sg],
+                        lane, my_row0, my_row1, kv_mul, pos_sg, t_base, score_scale);
+                }
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+            }
+        }
+    }
+
+    if (valid_sg && lane < kv_mul) {
+        ulong ms_idx = (ulong(b_sg) * ulong(kont_flash_splits) + ulong(split)) * ulong(p.n_heads) + ulong(h0 + lane);
+        split_MS[ms_idx] = float2(sMax[sg][lane], sSum[sg][lane]);
+    }
+    /* 2 passes x 4 simdgroups each reusing sK + sV directly. */
+    for (uint pass = 0u; pass < 2u; ++pass) {
+        uint sg_lo = pass * 4u;
+        if (sg >= sg_lo && sg < sg_lo + 4u) {
+            uint local = sg - sg_lo;
+            threadgroup float (*dst_tile)[S_STRIDE] = (local < 2u) ? sK : sV;
+            uint row_off = (local & 1u) * 8u;
+            #pragma unroll
+            for (uint di = 0u; di < N_D8; ++di) {
+                simdgroup_store(o_reg[di], &dst_tile[row_off][di << 3u], S_STRIDE);
+            }
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+            if (valid_sg) {
+                ulong o_base = (ulong(b_sg) * ulong(kont_flash_splits) + ulong(split)) * ulong(p.H) + ulong(h0) * ulong(D);
+                for (uint idx = lane; idx < kv_mul * D4; idx += 32u) {
+                    uint r = idx >> D4_SHIFT;
+                    uint c = (idx & D4_MASK) << 2u;
+                    *(device float4*)(split_O + o_base + ulong(r) * ulong(D) + ulong(c)) =
+                        *(threadgroup float4*)(&dst_tile[row_off + r][c]);
+                }
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+
+kernel void kont_msl_flash_gqa_f16_s8_d128(
+    device const float* Q          [[buffer(0)]],
+    device const half*  slab_mem   [[buffer(1)]],
+    device const int*   page_table [[buffer(2)]],
+    device const uint*  positions  [[buffer(3)]],
+    device float*       split_O    [[buffer(4)]],
+    device float2*      split_MS   [[buffer(5)]],
+    constant RopeScatterParams& p  [[buffer(6)]],
+    uint3 tgid                     [[threadgroup_position_in_grid]],
+    uint  tid                      [[thread_index_in_threadgroup]],
+    uint  sg                       [[simdgroup_index_in_threadgroup]],
+    uint  lane                     [[thread_index_in_simdgroup]])
+{
+    threadgroup float sK[16][132];
+    threadgroup float sV[16][132];
+    threadgroup float sP[8][8][16];
+    threadgroup float sScale[8][8];
+    threadgroup float sMax[8][8];
+    threadgroup float sSum[8][8];
+    threadgroup int   sBids[8];
+    threadgroup uint  sMaxBlk;
+    kont_flash_gqa_cow8_s8_body<128u, 16u, 132u, 5u>(
+        Q, slab_mem, page_table, positions, split_O, split_MS, p,
+        sK, sV, sP, sScale, sMax, sSum, sBids, sMaxBlk, tgid, tid, sg, lane);
+}
+
+kernel void kont_msl_flash_gqa_f16_s8_d64(
+    device const float* Q          [[buffer(0)]],
+    device const half*  slab_mem   [[buffer(1)]],
+    device const int*   page_table [[buffer(2)]],
+    device const uint*  positions  [[buffer(3)]],
+    device float*       split_O    [[buffer(4)]],
+    device float2*      split_MS   [[buffer(5)]],
+    constant RopeScatterParams& p  [[buffer(6)]],
+    uint3 tgid                     [[threadgroup_position_in_grid]],
+    uint  tid                      [[thread_index_in_threadgroup]],
+    uint  sg                       [[simdgroup_index_in_threadgroup]],
+    uint  lane                     [[thread_index_in_simdgroup]])
+{
+    threadgroup float sK[16][68];
+    threadgroup float sV[16][68];
+    threadgroup float sP[8][8][16];
+    threadgroup float sScale[8][8];
+    threadgroup float sMax[8][8];
+    threadgroup float sSum[8][8];
+    threadgroup int   sBids[8];
+    threadgroup uint  sMaxBlk;
+    kont_flash_gqa_cow8_s8_body<64u, 8u, 68u, 4u>(
+        Q, slab_mem, page_table, positions, split_O, split_MS, p,
+        sK, sV, sP, sScale, sMax, sSum, sBids, sMaxBlk, tgid, tid, sg, lane);
+}
+
+/* Single-simdgroup (32-thread) Split-8 FlashGQA specialization for B <= 2 decode. */
+template <uint D, uint N_D8, uint S_STRIDE, uint D4_SHIFT>
+inline void kont_flash_gqa_1row_s8_body(
+    device const float* Q,
+    device const half*  slab_mem,
+    device const int*   page_table,
+    device const uint*  positions,
+    device float*       split_O,
+    device float2*      split_MS,
+    constant RopeScatterParams& p,
+    threadgroup float (&sK)[16][S_STRIDE],
+    threadgroup float (&sV)[16][S_STRIDE],
+    threadgroup float (&sP)[8][16],
+    threadgroup float (&sScale)[8],
+    threadgroup float (&sMax)[8],
+    threadgroup float (&sSum)[8],
+    uint3 tgid,
+    uint  lane)
+{
+    uint kvh   = tgid.x;
+    uint b     = tgid.y;
+    uint split = tgid.z;
+    if (b >= p.B || kvh >= p.n_kv_heads) return;
+
+    uint kv_mul = p.n_heads / p.n_kv_heads;
+    uint h0     = kvh * kv_mul;
+    constexpr uint D4      = D >> 2u;
+    constexpr uint D4_MASK = D4 - 1u;
+    float score_scale = (kont_reference_attention ? 1.0f : 1.4426950408889634f) / sqrt(float(D));
+    ulong per_layer = ulong(p.tokens_per_block) * 2ul * ulong(p.KV);
+    ulong per_slot  = 2ul * ulong(p.KV);
+
+    uint pos = positions[b];
+    uint max_blk = pos >> 4u;
+    if (split > max_blk) {
+        if (lane < kv_mul) {
+            ulong ms_idx = (ulong(b) * ulong(kont_flash_splits) + ulong(split)) * ulong(p.n_heads) + ulong(h0 + lane);
+            split_MS[ms_idx] = float2(-FLT_MAX, 0.0f);
+        }
+        return;
+    }
+
+    if (lane < 8u) {
+        sMax[lane] = -FLT_MAX;
+        sSum[lane] = 0.0f;
+        sScale[lane] = 1.0f;
+        #pragma unroll
+        for (uint col = 0u; col < 8u; ++col) sP[lane][col] = float(lane);
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    simdgroup_float8x8 rmap;
+    simdgroup_load(rmap, &sP[0][0], 16);
+    uint my_row0 = uint(rmap.thread_elements()[0]);
+    uint my_row1 = uint(rmap.thread_elements()[1]);
+
+    simdgroup_float8x8 q_reg[N_D8];
+    simdgroup_float8x8 o_reg[N_D8];
+    #pragma unroll
+    for (uint di = 0u; di < N_D8; ++di) {
+        q_reg[di] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+        o_reg[di] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    }
+
+    for (uint idx = lane; idx < 8u * D4; idx += 32u) {
+        uint r = idx >> D4_SHIFT;
+        uint c = (idx & D4_MASK) << 2u;
+        *(threadgroup float4*)(&sK[r][c]) = (r < kv_mul)
+            ? kont_flash_query(*(device const float4*)(Q + ulong(b) * ulong(p.H) + ulong(h0 + r) * ulong(D) + ulong(c)))
+            : float4(0.0f);
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    #pragma unroll
+    for (uint di = 0u; di < N_D8; ++di) {
+        simdgroup_load(q_reg[di], &sK[0][di << 3u], S_STRIDE);
+    }
+
+    for (uint blk_idx = split; blk_idx <= max_blk; blk_idx += kont_flash_splits) {
+        uint t_base = blk_idx << 4u;
+        int bid = page_table[b * p.max_blocks_per_seq + blk_idx];
+        ulong blk_base = ulong(bid) * ulong(p.block_stride_elems) + ulong(p.layer) * per_layer;
+        for (uint idx = lane; idx < 16u * D4; idx += 32u) {
+            uint j = idx >> D4_SHIFT;
+            uint c = (idx & D4_MASK) << 2u;
+            ulong kv_slot = blk_base + ulong(j) * per_slot + ulong(kvh) * ulong(D) + ulong(c);
+            *(threadgroup float4*)(&sK[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot));
+            *(threadgroup float4*)(&sV[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot + ulong(p.KV)));
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+
+        kont_flash_sg_attend_slab<N_D8, S_STRIDE>(
+            q_reg, o_reg, sK, sV, sP, sScale, sMax, sSum,
+            lane, my_row0, my_row1, kv_mul, pos, t_base, score_scale);
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    if (lane < kv_mul) {
+        ulong ms_idx = (ulong(b) * ulong(kont_flash_splits) + ulong(split)) * ulong(p.n_heads) + ulong(h0 + lane);
+        split_MS[ms_idx] = float2(sMax[lane], sSum[lane]);
+    }
+    #pragma unroll
+    for (uint di = 0u; di < N_D8; ++di) {
+        simdgroup_store(o_reg[di], &sK[0][di << 3u], S_STRIDE);
+    }
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    ulong o_base = (ulong(b) * ulong(kont_flash_splits) + ulong(split)) * ulong(p.H) + ulong(h0) * ulong(D);
+    for (uint idx = lane; idx < kv_mul * D4; idx += 32u) {
+        uint r = idx >> D4_SHIFT;
+        uint c = (idx & D4_MASK) << 2u;
+        *(device float4*)(split_O + o_base + ulong(r) * ulong(D) + ulong(c)) =
+            *(threadgroup float4*)(&sK[r][c]);
+    }
+}
+
+kernel void kont_msl_flash_gqa_f16_s8_1row_d128(
+    device const float* Q          [[buffer(0)]],
+    device const half*  slab_mem   [[buffer(1)]],
+    device const int*   page_table [[buffer(2)]],
+    device const uint*  positions  [[buffer(3)]],
+    device float*       split_O    [[buffer(4)]],
+    device float2*      split_MS   [[buffer(5)]],
+    constant RopeScatterParams& p  [[buffer(6)]],
+    uint3 tgid                     [[threadgroup_position_in_grid]],
+    uint  lane                     [[thread_index_in_simdgroup]])
+{
+    threadgroup float sK[16][132];
+    threadgroup float sV[16][132];
+    threadgroup float sP[8][16];
+    threadgroup float sScale[8];
+    threadgroup float sMax[8];
+    threadgroup float sSum[8];
+    kont_flash_gqa_1row_s8_body<128u, 16u, 132u, 5u>(
+        Q, slab_mem, page_table, positions, split_O, split_MS, p,
+        sK, sV, sP, sScale, sMax, sSum, tgid, lane);
+}
+
+kernel void kont_msl_flash_gqa_f16_s8_1row_d64(
+    device const float* Q          [[buffer(0)]],
+    device const half*  slab_mem   [[buffer(1)]],
+    device const int*   page_table [[buffer(2)]],
+    device const uint*  positions  [[buffer(3)]],
+    device float*       split_O    [[buffer(4)]],
+    device float2*      split_MS   [[buffer(5)]],
+    constant RopeScatterParams& p  [[buffer(6)]],
+    uint3 tgid                     [[threadgroup_position_in_grid]],
+    uint  lane                     [[thread_index_in_simdgroup]])
+{
+    threadgroup float sK[16][68];
+    threadgroup float sV[16][68];
+    threadgroup float sP[8][16];
+    threadgroup float sScale[8];
+    threadgroup float sMax[8];
+    threadgroup float sSum[8];
+    kont_flash_gqa_1row_s8_body<64u, 8u, 68u, 4u>(
+        Q, slab_mem, page_table, positions, split_O, split_MS, p,
+        sK, sV, sP, sScale, sMax, sSum, tgid, lane);
+}
+
+kernel void kont_msl_flash_gqa_f16_s8_merge(
+    device const float*         split_O  [[buffer(0)]],
+    device const float2*        split_MS [[buffer(1)]],
+    device float*               OUT      [[buffer(2)]],
+    constant RopeScatterParams& p        [[buffer(3)]],
+    uint2 tgid                           [[threadgroup_position_in_grid]],
+    uint  lane                           [[thread_index_in_simdgroup]])
+{
+    uint h = tgid.x;
+    uint b = tgid.y;
+    if (b >= p.B || h >= p.n_heads) return;
+
+    uint d0 = lane << 2u;
+    if (d0 >= p.head_dim) return;
+
+    float g_max = -FLT_MAX;
+    for (uint s = 0u; s < kont_flash_splits; ++s) {
+        float2 ms = split_MS[(ulong(b) * ulong(kont_flash_splits) + ulong(s)) * ulong(p.n_heads) + ulong(h)];
+        if (ms.y > 0.0f && ms.x > g_max) g_max = ms.x;
+    }
+
+    float  g_sum = 0.0f;
+    float4 g_out = float4(0.0f);
+    for (uint s = 0u; s < kont_flash_splits; ++s) {
+        float2 ms = split_MS[(ulong(b) * ulong(kont_flash_splits) + ulong(s)) * ulong(p.n_heads) + ulong(h)];
+        if (ms.y > 0.0f) {
+            float sc = kont_flash_exp(ms.x - g_max);
+            g_sum = g_sum + ms.y * sc;
+            ulong off = (ulong(b) * ulong(kont_flash_splits) + ulong(s)) * ulong(p.H) + ulong(h) * ulong(p.head_dim) + ulong(d0);
+            g_out = g_out + (*(device const float4*)(split_O + off)) * sc;
+        }
+    }
+    *(device float4*)(OUT + ulong(b) * ulong(p.H) + ulong(h) * ulong(p.head_dim) + ulong(d0)) = g_out / g_sum;
+}
+)";
+
+#endif /* KONTINUUM_METAL_SHADERS_FLASH_GQA_FP32_H */

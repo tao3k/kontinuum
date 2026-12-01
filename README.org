@@ -46,9 +46,9 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   cross-kernel =Q4_0= =simdgroup_matrix= (=half8x8 x half8x8 -> float8x8=,
   including compact 1.5 KB =1sg_8x16_f16a= decode, 4-SG =BK=64=
   =4sg_64x64_bk64_f16a= prefill, and batch-independent static Split-K in
-  [[file:csrc/metal/kontinuum_shaders_gemm.h][csrc/metal/kontinuum_shaders_gemm.h]]) paired with Split-32/Split-8
+  [[file:csrc/metal/shaders/gemm_q4_f16a.h][csrc/metal/shaders/gemm_q4_f16a.h]]) paired with Split-32/Split-8
   COW-Coalesced FlashGQA over FP16 KV slabs with FP32 accumulation
-  ([[file:csrc/metal/kontinuum_shaders_flash_gqa.h][csrc/metal/kontinuum_shaders_flash_gqa.h]]). Under =deterministic_gemm = 1=
+  ([[file:csrc/metal/shaders/flash_gqa_seqfma.h][csrc/metal/shaders/flash_gqa_seqfma.h]]). Under =deterministic_gemm = 1=
   (always active for =Q4_0=; active for =FP16= at =B < 24= or when forced),
   logits match bit-for-bit (=memcmp == 0=) across =B=1..512=, arbitrary
   batch-row permutations, chunked causal prefill, shared vs. diverged COW slabs,

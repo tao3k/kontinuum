@@ -78,13 +78,14 @@ build-native-substrate: prepare-store
           "{{ justfile_directory() }}/csrc/${src}.c" \
           -o "{{ native_runtime_dir }}/${base}.o"; \
       done; \
-      for msrc in kontinuum_metal_runtime kontinuum_metal_exec; do \
+      for msrc in runtime/init runtime/verify_gemm runtime/verify_flash_gqa runtime/live_eval exec/context exec/gemm_dispatch exec/forward exec/ticket; do \
+        mobj="$(echo "$msrc" | tr '/' '_')"; \
         {{ darwin_env }} cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
           -I"{{ justfile_directory() }}/csrc" \
           -I"{{ justfile_directory() }}/csrc/metal" \
           -DKONT_ENABLE_METAL \
           "{{ justfile_directory() }}/csrc/metal/${msrc}.m" \
-          -o "{{ native_runtime_dir }}/${msrc}.o"; \
+          -o "{{ native_runtime_dir }}/kontinuum_metal_${mobj}.o"; \
       done; \
       {{ darwin_env }} cc -shared \
         "{{ native_runtime_dir }}/kontinuum_topology.o" \
@@ -101,8 +102,14 @@ build-native-substrate: prepare-store
         "{{ native_runtime_dir }}/kontinuum_backend_metal.o" \
         "{{ native_runtime_dir }}/kontinuum_backend_cuda.o" \
         "{{ native_runtime_dir }}/kontinuum_backend_ascend.o" \
-        "{{ native_runtime_dir }}/kontinuum_metal_runtime.o" \
-        "{{ native_runtime_dir }}/kontinuum_metal_exec.o" \
+        "{{ native_runtime_dir }}/kontinuum_metal_runtime_init.o" \
+        "{{ native_runtime_dir }}/kontinuum_metal_runtime_verify_gemm.o" \
+        "{{ native_runtime_dir }}/kontinuum_metal_runtime_verify_flash_gqa.o" \
+        "{{ native_runtime_dir }}/kontinuum_metal_runtime_live_eval.o" \
+        "{{ native_runtime_dir }}/kontinuum_metal_exec_context.o" \
+        "{{ native_runtime_dir }}/kontinuum_metal_exec_gemm_dispatch.o" \
+        "{{ native_runtime_dir }}/kontinuum_metal_exec_forward.o" \
+        "{{ native_runtime_dir }}/kontinuum_metal_exec_ticket.o" \
         -framework Accelerate -framework Metal -framework MetalPerformanceShaders -framework Foundation -lm \
         -install_name "{{ native_lib_path }}" \
         -o "{{ native_lib_path }}"; \
@@ -620,6 +627,7 @@ verify-lean:
     lean dev/proofs/lean/ClauseSuffixRejoin.lean
     lean -DwarningAsError=true dev/proofs/lean/SharedOrgEpochAmortization.lean
     lean -DwarningAsError=true dev/proofs/lean/StructuralSemanticRouter.lean
+    lean -DwarningAsError=true dev/proofs/lean/MetalSeqFmaAndFence.lean
     lean -DwarningAsError=true dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean
     lean dev/proofs/lean/EntropyBranchGovernor.lean
     lean dev/proofs/lean/ContinuationKV.lean

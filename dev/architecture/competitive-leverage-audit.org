@@ -33,55 +33,62 @@ Kontinuum's raw kernel latency ratio =\kappa = \text{kappa10} / 10=.
 
 All measurements below run live on *Apple M2 Pro (12 CPU cores, 19-core Metal
 GPU, 32 GB unified memory, 200 GB/s DRAM)* using the same =kontinuum-serve=
-binary back-to-back across Phase 11 vs. Phase 12 =libkontinuum_substrate.dylib=
-(=csrc/metal/kontinuum_shaders_gemm.h=, =kontinuum_shaders_flash_gqa.h=,
-=kontinuum_metal_runtime.m=, =kontinuum_metal_exec.m=).
+binary back-to-back across Phase 12 vs. Phase 13 =libkontinuum_substrate.dylib=.
+In Phase 13, =csrc/metal/= was also modularized into clean domain namespaces
+(=shaders/=, =runtime/=, =exec/=) with every source file strictly =< 900= lines
+(max 878 lines).
 
-** Phase 12 0-ULP Metal silicon breakthrough & epilogue fusions
+** Phase 12–13 0-ULP Metal silicon breakthroughs, modularization & UI-QoS fence
 
 - *Key Apple Silicon finding*: empirical bit-exact probing (=opts.fastMathEnabled = NO=)
   established that Apple M2 Pro hardware =simdgroup_multiply_accumulate(float8x8,
   half8x8, half8x8, float8x8)= executes strict sequential IEEE-754 FMA order
-  (=max_ulp = 0= over 65,536 mixed-sign Q4_0 outputs). Gated by a `<0.5 ms` startup
-  probe (=probe_seqfma_0ulp_parity=), zero-TG sequential-FMA kernels execute =B=1=
-  decode at =101–165 GB/s= while preserving =memcmp == 0= parity with =B=512= MMA prefill.
-- *Landed (verified =20/20= Metal C =memcmp == 0= across =B=1..64= and =dim=896,2048=)*:
-  1. *Zero-TG Sequential-FMA =B=1= Q4_0 GEMV & 2-phase SwiGLU*:
-     =kont_msl_gemv_q4_0ulp_seqfma_b1_f16a= (=MaxThr=1024=, =2.24×= =wq+wo=, =1.56×= =w_down=)
-     and =kont_msl_gate_up_swiglu_q4_0ulp_seqfma_b1_f16io= (=MaxThr=1024=, =1.80×= FFN, =123 GB/s=).
-  2. *Direct-FP16IO fused =gate+up+SwiGLU=*: =1sg_8x16_f16io= (=B=2..8=, =1.21×–1.29×= FFN)
-     and =64x32_f16io= (=B>32= prefill, =-17.8 ms/chunk=), writing clamped FP16 directly to
-     =buf_HB= with zero FP32 round-trip or =f32_to_f16(B*F)= dispatch.
-  3. *4-in-1 fused epilogues (-288 Metal dispatches/wave on 36L 3B)*:
-     =kont_msl_splitk_res_rmsnorm_{f16a,f32}_0ulp= (=1.66×= at =B=512=),
-     =kont_msl_rmsnorm_f16a_0ulp=, and =kont_msl_flash_gqa_h16_s32_merge_f16a_{d64,d128}= (=1.12×–1.16×=).
-  4. *Multi-peer =B>4= COW8 FlashGQA*: dispatches existing =cow8_d128= (=MaxThr=1024=) for
-     =!uniform_pt && B > 4= (=1.19×–1.37×= COW decode attention by reading shared KV once).
-- *Pruned after empirical M2 Pro silicon ablation*: 64B/128B shuffle-coalesced MMA
-  (=0.67×–0.88×=), =cow8_ovl_d128= (=0.70×–0.76×= due to =MaxThr=896= + extra barrier),
-  =uni4_3tg_d128= (=0.92×=), =uni4_ovlkv_d128= (=0.86×=), and multi-row =seqfma_b4= (=0.60×–0.78×=).
+  (=max_ulp = 0=) for both Q4_0 GEMM and Split-32 FlashGQA. Gated by a `<0.5 ms`
+  startup probe (=probe_seqfma_0ulp_parity= in =csrc/metal/runtime/init.m=),
+  zero-MMA sequential-FMA kernels preserve =memcmp == 0= parity with hardware MMA.
+- *Phase 12 landed*: Zero-TG SeqFMA =B=1= Q4_0 GEMV & 2-phase SwiGLU
+  (=1.56×–2.24×=, =101–165 GB/s=), direct-FP16IO fused SwiGLU (=1sg_8x16_f16io=,
+  =64x32_f16io=), and 4-in-1 fused epilogues (=-288= Metal dispatches/wave on 36L 3B).
+- *Phase 13 landed (verified =31/31= Metal C =memcmp == 0= across =B=1..64= & =D=64,128=)*:
+  1. *Bank-conflict-free Zero-MMA SeqFMA FlashGQA* (=csrc/metal/shaders/flash_gqa_seqfma.h=):
+     =1row_4sg_seqfma_d128= (=MaxThr=1024=, =4.19×= =B=1= / =1.63×= =B=3= full-DRAM
+     attention), =cow2_8sg_seqfma_d128= (2 COW peers/TG, 1 peer/thread -> zero
+     register spill, =3.38×= =B=2=, =1.65×= =B=4=, =1.72×= =B=8=, =1.74×= =B=16=),
+     and =1row_4sg_seqfma_d64= (=5.5 KB= TG, =2.92×= =B=1=, =1.93×= =B=4=, =1.58×= =B=8=),
+     keeping uniform chunked prefill (=B>=3=) on hardware MMA (=uni4_d128= / =2slab_d64=).
+  2. *Hardware =MTLSharedEvent= (=QOS_CLASS_USER_INTERACTIVE=) fence + unretained CBs*
+     (=csrc/metal/exec/{context,forward,ticket}.m=): cuts completion tail wakeup
+     jitter from =+1.28–7.16 ms= (=addCompletedHandler:=) to =+0.12 ms= avg / =+0.23 ms=
+     max, with atomic single-leave fallback on error and strictly non-blocking
+     =kont_metal_ticket_status= (preserving Gambit SMP GC safepoints & =<50 ms= 503 SLO).
+  3. *Pruned after empirical M2 Pro silicon ablation*: multi-peer register-stacked
+     =cow4_seqfma= (=0.81×=), =cow4_16sg_d128= (=0.75×–0.93×=), =cow8_16sg_d128=
+     (=0.68×–0.86×=), =seqfma_b1_2row= (=0.96×=), =1sg_8x16_bk64= (=0.75×=),
+     =4sg_64x64_bk64_pipe= (=0.96×=), and blocking =50 ms= =ticket_status= (tripped
+     the 24-way burst 503 SLO at =142.49 ms= due to Gambit SMP GC safepoint stall).
 
-** Back-to-back A/B live =kontinuum-serve= throughput & 0-ULP parity
+** Back-to-back A/B live =kontinuum-serve= throughput & 0-ULP parity (3,385-tok COW root)
 
-| Metric (Apple M2 Pro Metal, 3,386-tok COW root) | Phase 11 Baseline | Phase 12 Optimized | Speedup | 0-ULP Check |
-|-------------------------------------------------+-------------------+--------------------+---------+-------------|
-| *Qwen2.5-3B Q4_0*: Prefill GPU (3,386 tok) | 7,232.0 ms (468.2 tok/s) | *6,965.6 ms (486.1 tok/s)* | *1.04×* | =memcmp==0= |
-| *Qwen2.5-3B Q4_0*: Prefill Wall (3,386 tok) | 7,376.8 ms | *7,097.9 ms* | *1.04×* | =B=1..64= |
-| *Qwen2.5-3B Q4_0*: =B=1= Decode GPU (64 tok) | 34.37 ms/tok (29.1 tok/s) | *23.25 ms/tok (43.0 tok/s)* | *1.48×* | =B=1==B=4= |
-| *Qwen2.5-3B Q4_0*: =B=1= Decode Wall (64 tok) | 2,624.3 ms (24.4 tok/s) | *1,977.4 ms (32.4 tok/s)* | *1.33×* | =B=4==B=8= |
-| *Qwen2.5-3B Q4_0*: =B=4= COW Decode GPU (128 tok) | 39.24 ms/w (96.0 agg tok/s) | *36.51 ms/w (103.1 agg tok/s)* | *1.07×* | =P11==P12= |
-| *Qwen2.5-3B Q4_0*: =B=8= COW Decode GPU (192 tok) | 45.58 ms/w (162.0 agg tok/s) | *42.17 ms/w (175.1 agg tok/s)* | *1.08×* | =P11==P12= |
-| *Qwen2.5-0.5B Q4_0*: =B=1= Decode GPU (64 tok) | 8.49 ms/tok (117.8 tok/s) | *6.48 ms/tok (154.2 tok/s)* | *1.31×* | odd =nb=28= OK |
-| *Qwen2.5-0.5B Q4_0*: =B=4 / B=8= COW GPU | 10.25 / 12.48 ms/w | *10.02 / 11.78 ms/w (603.9 agg tok/s)* | *1.02×–1.06×* | =P11==P12= |
+| Metric (Apple M2 Pro Metal, 3,385-tok COW root) | Phase 12 Baseline | Phase 13 Modular | Speedup | 0-ULP Check |
+|-------------------------------------------------+-------------------+------------------+---------+-------------|
+| *Qwen2.5-3B Q4_0*: Prefill GPU (3,385 tok) | 7,283.5 ms (464.7 tok/s) | *7,115.1 ms (475.7 tok/s)* | *1.02×* | =memcmp==0= |
+| *Qwen2.5-3B Q4_0*: =B=1= Decode GPU (64 tok) | 23.61 ms/tok (42.4 tok/s) | *20.07 ms/tok (49.8 tok/s)* | *1.18×* | =B=1==B=4= |
+| *Qwen2.5-3B Q4_0*: =B=1= Decode Wall (64 tok) | 2,148.1 ms (29.8 tok/s) | *1,964.9 ms (32.6 tok/s)* | *1.09×* | =B=4==B=8= |
+| *Qwen2.5-3B Q4_0*: =B=4= COW Decode GPU (128 tok) | 38.09 ms/w (105.0 agg tok/s) | *35.39 ms/w (113.0 agg tok/s)* | *1.08×* | =P12==P13= |
+| *Qwen2.5-3B Q4_0*: =B=4= COW Decode Wall (128 tok) | 1,916.0 ms (66.8 agg tok/s) | *1,784.2 ms (71.7 agg tok/s)* | *1.07×* | =P12==P13= |
+| *Qwen2.5-3B Q4_0*: =B=8= COW Decode GPU (192 tok) | 45.95 ms/w (174.1 agg tok/s) | *42.09 ms/w (190.1 agg tok/s)* | *1.09×* | =P12==P13= |
+| *Qwen2.5-0.5B Q4_0*: =B=1= Decode GPU (64 tok) | 6.64 ms/tok (150.5 tok/s) | *5.40 ms/tok (185.1 tok/s)* | *1.23×* | odd =nb=28= OK |
+| *Qwen2.5-0.5B Q4_0*: =B=4= COW GPU / Wall | 10.84 ms/w / 615.2 ms | *9.77 ms/w (409.3 agg) / 520.3 ms* | *1.11× / 1.18×* | =P12==P13= |
 
-- *Native Metal 0-ULP gate*: =14/14= Q4_0 (=dim=896,2048 × B=1..64=) + =6/6=
-  FlashGQA (=nh=14,16=, incl. =merge_f16a=) exact =memcmp == 0=; =just test-metal-ticket= OK.
+- *Native Metal 0-ULP gate*: =31/31= exact =memcmp == 0= (=14/14= Q4_0 =dim=896,2048 × B=1..64=,
+  =12/12= FlashGQA =D=64,128 × B=1..16= incl. =1row_4sg_seqfma= & =cow2_8sg_seqfma=,
+  =5/5= RMSNorm/FP32/FP16); =just test-metal-ticket= OK.
 - *Live COW tree serving, early pruning & backpressure (=Qwen2.5-3B Q4_0=)*:
   - =test_tree_serve.py=: 8/8 TTL hits (=3,088= shared COW tok), early-cancel
-    pruning =3,919.54 ms -> 1,647.65 ms= (*2.38×*, 7/8 cancelled early, 364 tok
+    pruning =3,807.62 ms -> 1,593.43 ms= (*2.39×*, 7/8 cancelled early, 364 tok
     saved), =0ulp_parity=True=, =live_cow_slabs=0=.
   - =test_backpressure_and_0ulp.py=: =B=[1,7,8,16,31,32,64]= 0-ULP OK, 503
-    rejection median =5.13 ms=, =live_cow_slabs=0=.
+    rejection median =17.38 ms= (24-way burst) / =6.28 ms= (8-tree burst), =live_cow_slabs=0=.
 - *Hardware boundaries*: NVIDIA CUDA VMM (=csrc/kontinuum_cuda.cu=) is
   syntax-checked only (not yet benchmarked on NVIDIA hardware). Earlier
   archived single-node evaluation series live in
@@ -141,10 +148,11 @@ missing-edge fallback):
 
 Verification uses a strict non-overlapping triad:
 
-- *SysML v2* ([[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../sysml/clause/c4-context.sysml][c4-context.sysml]]):
+- *SysML v2* ([[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../sysml/compiler/structural-context/metal-engine-phase13.sysml][metal-engine-phase13.sysml]], [[file:../sysml/clause/c4-context.sysml][c4-context.sysml]]):
   module ownership, Engine -> Agent | WEAVER separation requirements, and
   cross-plane admission predicates (=sysml -validate -strict=, =UnifiedSystemBoundary() = true=).
-- *Lean 4* ([[file:../proofs/lean/StructuralSemanticRouter.lean][StructuralSemanticRouter.lean]],
+- *Lean 4* ([[file:../proofs/lean/MetalSeqFmaAndFence.lean][MetalSeqFmaAndFence.lean]],
+  [[file:../proofs/lean/StructuralSemanticRouter.lean][StructuralSemanticRouter.lean]],
   [[file:../proofs/lean/SharedOrgEpochAmortization.lean][SharedOrgEpochAmortization.lean]],
   [[file:../proofs/lean/GraphKvLeveragePhaseDiagram.lean][GraphKvLeveragePhaseDiagram.lean]]):
   unbounded static Split-K batch invariance, =R*= amortization, Anti-LWW
