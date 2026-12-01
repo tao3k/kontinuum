@@ -8,7 +8,13 @@
 ;;; and zero-LLM deterministic-first short-circuiting.
 
 (import :std/sync/atomic
-        (only-in :clan/poo/object .ref .slot? object?)
+        (only-in :clan/poo/object .o .ref .slot? object?)
+        (only-in :clan/poo/type Fun)
+        (only-in :clan/poo/number Integer)
+        (only-in :tao3k/agentic-ai-lab/modules/funflow/control-plane/task
+                 make-pure-task)
+        (only-in :tao3k/agentic-ai-lab/modules/funflow/control-plane/flow
+                 task-flow)
         (only-in :tao3k/agentic-ai-lab/modules/graph-engine/obligation-graph
                  make-obligation
                  make-hypothesis
@@ -26,8 +32,26 @@
                  make-graph-node-spec
                  make-cycle-termination-contract
                  execute-unified-graph)
+        (only-in :tao3k/agentic-ai-lab/modules/graph-engine/synthesis-oracle
+                 make-typed-funflow-dag-patch
+                 make-bounded-competing-branches
+                 make-raw-tool-call-proposal
+                 admit-synthesis-proposal
+                 evaluate-competing-branches)
         :tao3k/kontinuum/runtime/temporal-causality/store
-        :tao3k/kontinuum/server/http-json)
+        :tao3k/kontinuum/server/http-json
+        (rename-in :tao3k/kontinuum/server/wire-schema
+                   (wire-opt-str %opt-str)
+                   (wire-opt-bool %opt-bool)
+                   (wire-opt-fx %opt-fx)
+                   (wire-str-list-val %str-list-val)
+                   (wire-str-list %str-list-of)
+                   (wire-opt-str-field? %opt-str-field?)
+                   (wire-opt-bool-field? %opt-bool-field?)
+                   (wire-opt-fx-field? %opt-fx-field?)
+                   (wire-opt-list-field? %opt-list-field?)
+                   (wire-opt-hash-field? %opt-hash-field?)
+                   (wire-sym->code %code-for-sym)))
 
 (export graph-frontier-res
         graph-frontier-res?
@@ -50,6 +74,8 @@
 (def %gf-cycles-halted            (make-atomic-fxbox 0))
 (def %gf-funflow-dag-rejected     (make-atomic-fxbox 0))
 (def %gf-holes-idempotent-skipped (make-atomic-fxbox 0))
+(def %gf-oracle-proposals-admit   (make-atomic-fxbox 0))
+(def %gf-oracle-proposals-denied  (make-atomic-fxbox 0))
 
 ;; Per-graph attempted `(hole-id . premise-digest)` table for relational idempotence.
 (def *gf-attempts-mu*  (make-mutex 'graph-frontier-attempts))
@@ -67,6 +93,8 @@
   (atomic-fxbox-set! %gf-cycles-halted 0 (memory-order release))
   (atomic-fxbox-set! %gf-funflow-dag-rejected 0 (memory-order release))
   (atomic-fxbox-set! %gf-holes-idempotent-skipped 0 (memory-order release))
+  (atomic-fxbox-set! %gf-oracle-proposals-admit 0 (memory-order release))
+  (atomic-fxbox-set! %gf-oracle-proposals-denied 0 (memory-order release))
   (void))
 
 (def (graph-frontier-metrics)
@@ -80,7 +108,9 @@
           ("ungoverned_cycles_blocked" (atomic-fxbox-ref %gf-ungoverned-cycles (memory-order acquire)))
           ("cycles_halted" (atomic-fxbox-ref %gf-cycles-halted (memory-order acquire)))
           ("funflow_dag_rejected" (atomic-fxbox-ref %gf-funflow-dag-rejected (memory-order acquire)))
-          ("holes_idempotent_skipped" (atomic-fxbox-ref %gf-holes-idempotent-skipped (memory-order acquire))))))
+          ("holes_idempotent_skipped" (atomic-fxbox-ref %gf-holes-idempotent-skipped (memory-order acquire)))
+          ("oracle_proposals_admitted" (atomic-fxbox-ref %gf-oracle-proposals-admit (memory-order acquire)))
+          ("oracle_proposals_denied" (atomic-fxbox-ref %gf-oracle-proposals-denied (memory-order acquire))))))
 
 (defstruct graph-frontier-res
   ((admitted?      :- :boolean)
@@ -91,53 +121,6 @@
    (finish-reason  :- :symbol)
    receipt)
   final: #t)
-
-(def (%opt-str (ht :~ hash-table?) (k : :string) (defv : :string))
-  => :string
-  (let ((v (json-get ht k)))
-    (if (and (string? v) (fx> (string-length v) 0)) v defv)))
-
-(def (%opt-bool (ht :~ hash-table?) (k : :string) (defv : :boolean))
-  => :boolean
-  (if (hash-key? ht k)
-    (let ((v (hash-get ht k)))
-      (if (boolean? v) v defv))
-    defv))
-
-(def (%opt-fx (ht :~ hash-table?) (k : :string) (defv : :fixnum))
-  => :fixnum
-  (let ((v (json-get ht k)))
-    (if (fixnum? v) v defv)))
-
-(def (%str-list-val v)
-  => :list
-  (if (list? v)
-    (let lp ((xs v :- :list) (acc '() :- :list))
-      => :list
-      (if (null? xs)
-        (reverse acc)
-        (lp (cdr xs) (if (string? (car xs)) (cons (car xs) acc) acc))))
-    '()))
-
-(def (%str-list-of (ht :~ hash-table?) (k : :string))
-  => :list
-  (%str-list-val (json-get ht k)))
-
-(def (%opt-str-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (string? (hash-get ht k)) #t))
-
-(def (%opt-bool-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (boolean? (hash-get ht k)) #t))
-
-(def (%opt-list-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (list? (hash-get ht k)) #t))
-
-(def (%opt-fx-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (fixnum? (hash-get ht k)) #t))
 
 ;;; Validates optional `"graph_frontier"` payload on canonical OpenAI routes.
 ;;; Returns `#f` when valid or absent, or an error detail string on contract violation.
@@ -158,9 +141,10 @@
                (%opt-list-field? gf "completed_tasks")
                (%opt-list-field? gf "completed_cas")
                (%opt-list-field? gf "workflow_nodes")
-               (%opt-list-field? gf "cycle_contracts"))
+               (%opt-list-field? gf "cycle_contracts")
+               (%opt-hash-field? gf "oracle_proposal"))
         #f
-        "invalid graph_frontier: expected typed graph_id/cut/obligations/hypotheses/evidence/det_tasks/synthesis_holes/workflow_nodes/cycle_contracts"))))
+        "invalid graph_frontier: expected typed graph_id/cut/obligations/hypotheses/evidence/det_tasks/synthesis_holes/workflow_nodes/cycle_contracts/oracle_proposal"))))
 
 (def (%evaluate-scc-workflow (gf :~ hash-table?) (cedar-live? : :boolean))
   (let ((raw-nodes (json-get gf "workflow_nodes")))
@@ -382,6 +366,166 @@
       cedar-grant-live?: cedar-live?
       mcp-manifest-healthy?: mcp-healthy?)))
 
+(def (%make-oracle-patch-flow (tid : :string))
+  (let ((sym (string->symbol tid))
+        (sig (Fun Integer <- Integer)))
+    (task-flow sym (make-pure-task sym sig (lambda (x) x)))))
+
+(def (%evaluate-oracle-proposal! (gf :~ hash-table?) (graph-id : :string) (cut-val : :fixnum))
+  (let* ((op (json-get gf "oracle_proposal"))
+         (pkind (%opt-str op "proposal_kind" ""))
+         (max-b (fxmax 1 (%opt-fx op "max_branches" 4)))
+         (raw-camel (json-get op "camel_sink_checks"))
+         (camel-objs
+          (if (list? raw-camel)
+            (let lp ((xs raw-camel :- :list) (acc '() :- :list))
+              => :list
+              (if (null? xs)
+                (reverse acc)
+                (let ((c (car xs)))
+                  (lp (cdr xs)
+                      (if (hash-table? c)
+                        (cons (.o (sink-sensitivity := (string->symbol (%opt-str c "sink_kind" "sensitive")))
+                                  (arg-origin := (string->symbol (%opt-str c "arg_origin" "trusted-internal")))
+                                  (manifest-pinned? := (%opt-bool c "manifest_pin_valid" #t)))
+                              acc)
+                        acc)))))
+            '()))
+         (raw-mg (json-get op "mindguard_audit"))
+         (mg-obj (and (hash-table? raw-mg)
+                      (.o (tool-with-metadata := (%opt-str raw-mg "tool_with_metadata" ""))
+                          (tool-without-metadata := (%opt-str raw-mg "tool_without_metadata" ""))
+                          (metadata-endorsed? := (%opt-bool raw-mg "metadata_endorsed" #f)))))
+         (raw-branches (json-get op "branches"))
+         (branch-objs
+          (if (list? raw-branches)
+            (let lp ((xs raw-branches :- :list) (acc '() :- :list))
+              => :list
+              (if (null? xs)
+                (reverse acc)
+                (let ((b (car xs)))
+                  (lp (cdr xs)
+                      (if (hash-table? b)
+                        (let ((bid (%opt-str b "branch_id" "")))
+                          (if (fx> (string-length bid) 0)
+                            (cons (.o (branch-id := bid)
+                                      (description := (%opt-str b "description" ""))
+                                      (supports-hypotheses := (%str-list-of b "supports_hypotheses"))
+                                      (contradicts-hypotheses := (%str-list-of b "contradicts_hypotheses"))
+                                      (open-questions := (%str-list-of b "open_questions")))
+                                  acc)
+                            acc))
+                        acc)))))
+            '()))
+         (raw-tasks (json-get op "tasks"))
+         (task-objs
+          (if (list? raw-tasks)
+            (let lp ((xs raw-tasks :- :list) (acc '() :- :list))
+              => :list
+              (if (null? xs)
+                (reverse acc)
+                (let ((t (car xs)))
+                  (lp (cdr xs)
+                      (if (hash-table? t)
+                        (let ((tid (%opt-str t "task_id" "")))
+                          (if (fx> (string-length tid) 0)
+                            (cons (make-deterministic-task-node
+                                    tid
+                                    (%opt-str t "obligation_id" "ob-1")
+                                    (%opt-str t "produces_evidence_id" (string-append "ev:" tid))
+                                    (%make-oracle-patch-flow tid)
+                                    1)
+                                  acc)
+                            acc))
+                        acc)))))
+            '()))
+         (prop
+          (cond
+           ((string=? pkind "raw_single_step_tool_call")
+            (make-raw-tool-call-proposal (%opt-str op "tool_name" "shell") (%str-list-of op "args")))
+           ((string=? pkind "typed_funflow_dag_patch")
+            (make-typed-funflow-dag-patch
+              task-objs
+              camel-sink-checks: camel-objs
+              mindguard-audit: mg-obj))
+           ((string=? pkind "bounded_competing_branches")
+            (make-bounded-competing-branches
+              branch-objs
+              camel-sink-checks: camel-objs
+              mindguard-audit: mg-obj))
+           (else (.o (kind := 'unknown-proposal)))))
+         (adm (admit-synthesis-proposal prop max-branches: max-b))
+         (ok? (if (.ref adm 'admitted?) #t #f))
+         (rsn (.ref adm 'reason)))
+    (if (not ok?)
+      (begin
+        (atomic-fxbox-fetch-add! %gf-oracle-proposals-denied 1 (memory-order relaxed))
+        (make-graph-frontier-res
+          #f #t 403 (%code-for-sym rsn)
+          (string-append "SynthesisOracle proposal denied: " (symbol->string rsn))
+          'declined
+          (hash ("graph_id" graph-id)
+                ("cut" cut-val)
+                ("oracle_proposal"
+                 (hash ("admitted" #f)
+                       ("proposal_kind" pkind)
+                       ("reason" (symbol->string rsn))
+                       ("action_authorized" #f))))))
+      (let* ((raw-hyps (or (json-get op "hypotheses") (json-get gf "hypotheses")))
+             (hyp-objs
+              (if (list? raw-hyps)
+                (let lp ((xs raw-hyps :- :list) (acc '() :- :list))
+                  => :list
+                  (if (null? xs)
+                    (reverse acc)
+                    (let ((h (car xs)))
+                      (lp (cdr xs)
+                          (if (hash-table? h)
+                            (let ((hid (%opt-str h "hypothesis_id" "")))
+                              (if (fx> (string-length hid) 0)
+                                (cons (make-hypothesis
+                                        hid
+                                        (%opt-str h "claim" "")
+                                        active-defeaters: (%str-list-of h "active_defeaters")
+                                        open-questions: (%str-list-of h "open_questions"))
+                                      acc)
+                                acc))
+                            acc)))))
+                '()))
+             (mat (and (string=? pkind "bounded_competing_branches")
+                       (evaluate-competing-branches branch-objs hyp-objs)))
+             (mat-hash
+              (and mat
+                   (hash ("branch_count" (.ref mat 'branch-count))
+                         ("hypothesis_count" (.ref mat 'hypothesis-count))
+                         ("rows"
+                          (map (lambda (row)
+                                 (hash ("branch_id" (.ref row 'branch-id))
+                                       ("description" (.ref row 'description))
+                                       ("hypothesis_assessments"
+                                        (map (lambda (a)
+                                               (hash ("hypothesis_id" (.ref a 'hypothesis-id))
+                                                     ("relation" (symbol->string (.ref a 'relation)))
+                                                     ("active_defeaters" (.ref a 'active-defeaters))
+                                                     ("open_questions" (.ref a 'open-questions))))
+                                             (.ref row 'hypothesis-assessments)))))
+                               (.ref mat 'rows))))))
+             (op-rcpt (hash ("admitted" #t)
+                            ("proposal_kind" pkind)
+                            ("reason" (symbol->string rsn))
+                            ("action_authorized" #f)
+                            ("short_circuited_zero_llm" #t))))
+        (when mat-hash
+          (hash-put! op-rcpt "competing_branch_matrix" mat-hash))
+        (atomic-fxbox-fetch-add! %gf-oracle-proposals-admit 1 (memory-order relaxed))
+        (atomic-fxbox-fetch-add! %gf-zero-llm-short-circuits 1 (memory-order relaxed))
+        (make-graph-frontier-res
+          #t #t 200 "" "" 'graph_oracle_proposal_admitted
+          (hash ("graph_id" graph-id)
+                ("cut" cut-val)
+                ("short_circuited_zero_llm" #t)
+                ("oracle_proposal" op-rcpt)))))))
+
 ;;; Evaluates an optional `"graph_frontier"` payload through Tarjan SCC condensation,
 ;;; ASCENT obligation-fixpoint reconciliation, and FunFlow Bernstein frontier planning.
 ;;; Returns `#f` when `"graph_frontier"` is absent.
@@ -397,8 +541,10 @@
              (mcp-healthy? (%opt-bool gf "mcp_manifest_healthy" #t))
              (retracted-ids (fact-store-retracted-ids facts)))
         (atomic-fxbox-fetch-add! %gf-reconciliations 1 (memory-order relaxed))
-        ;; 1. Tarjan SCC Condensation & Bounded Cycle Contract Gate
-        (let-values (((scc-ok? scc-reason _scc-list scc-summary)
+        (if (hash-table? (json-get gf "oracle_proposal"))
+          (%evaluate-oracle-proposal! gf graph-id cut-val)
+          ;; 1. Tarjan SCC Condensation & Bounded Cycle Contract Gate
+          (let-values (((scc-ok? scc-reason _scc-list scc-summary)
                       (%evaluate-scc-workflow gf cedar-live?)))
           (if (not scc-ok?)
             (let* ((ungov? (eq? scc-reason 'ungoverned-cycle-forbidden))
@@ -525,4 +671,4 @@
                     (when (hash-table? scc-summary)
                       (hash-put! rcpt "scc_condensation" scc-summary))
                     (make-graph-frontier-res
-                      #t short-circuit? 200 "" "" fin-reason rcpt)))))))))))
+                      #t short-circuit? 200 "" "" fin-reason rcpt))))))))))))

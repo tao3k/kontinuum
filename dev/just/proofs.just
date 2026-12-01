@@ -136,6 +136,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/control-pipeline-epistemic-consolidation/control_pipeline_epistemic_consolidation_adversarial.qnt
     quint test dev/proofs/quint/control-pipeline-epistemic-consolidation/control_pipeline_epistemic_consolidation_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/control-pipeline-epistemic-consolidation/control_pipeline_epistemic_consolidation.qnt
+    quint typecheck dev/proofs/quint/synthesis-oracle-trunk-recovery/synthesis_oracle_trunk_recovery.qnt
+    quint typecheck dev/proofs/quint/synthesis-oracle-trunk-recovery/synthesis_oracle_trunk_recovery_adversarial.qnt
+    quint test dev/proofs/quint/synthesis-oracle-trunk-recovery/synthesis_oracle_trunk_recovery_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/synthesis-oracle-trunk-recovery/synthesis_oracle_trunk_recovery.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -164,6 +168,7 @@ verify-lean:
     lean dev/proofs/lean/GovernedContextAssembly.lean
     lean dev/proofs/lean/SecurityGatesAndMemoryPromotion.lean
     lean dev/proofs/lean/ControlPipelineAndEpistemicConsolidation.lean
+    lean dev/proofs/lean/SynthesisOracleAndTrunkRecovery.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

@@ -459,13 +459,64 @@
                   (check (%hpath r-cap-ok "kontinuum" "epistemic_consolidation" "hot_applicable") => #t)
                   (check (%hpath r-cap-ok "kontinuum" "epistemic_consolidation" "llm_calls_used") => 0)
                   (check st-cap-bad => 403)
-                  (check (%hpath r-cap-bad "error" "code") => "audit_capsule_digest_mismatch"))))
+                  (check (%hpath r-cap-bad "error" "code") => "audit_capsule_digest_mismatch")))
+
+              ;; 8b. SynthesisOracle gate (raw ReAct 403 + competing-branch matrix 200) & Inert Trunk Handoff/Recovery
+              (let-values (((st-oraw r-oraw)
+                            (%http-json port "POST" "/v1/chat/completions"
+                              (hash ("messages" (list (hash ("role" "user") ("content" "oraw"))))
+                                    ("graph_frontier"
+                                     (hash ("graph_id" "e2e-ora")
+                                           ("oracle_proposal"
+                                            (hash ("proposal_kind" "raw_single_step_tool_call")
+                                                  ("tool_name" "shell"))))))))
+                           ((st-omat r-omat)
+                            (%http-json port "POST" "/v1/chat/completions"
+                              (hash ("messages" (list (hash ("role" "user") ("content" "omat"))))
+                                    ("graph_frontier"
+                                     (hash ("graph_id" "e2e-ora")
+                                           ("hypotheses"
+                                            (list (hash ("hypothesis_id" "H1") ("claim" "c1"))
+                                                  (hash ("hypothesis_id" "H2") ("claim" "c2"))))
+                                           ("oracle_proposal"
+                                            (hash ("proposal_kind" "bounded_competing_branches")
+                                                  ("branches"
+                                                   (list (hash ("branch_id" "b1") ("supports_hypotheses" (list "H1")))
+                                                         (hash ("branch_id" "b2") ("supports_hypotheses" (list "H2"))))))))))))
+                           ((st-hnd r-hnd)
+                            (%http-json port "POST" "/v1/chat/completions"
+                              (hash ("messages" (list (hash ("role" "user") ("content" "hnd"))))
+                                    ("convergent_trunk"
+                                     (hash ("action" "plan_journal_handoff")
+                                           ("trunk_id" "t-e2e")
+                                           ("event_id" "ev-e2e-1"))))))
+                           ((st-rec r-rec)
+                            (%http-json port "POST" "/v1/chat/completions"
+                              (hash ("messages" (list (hash ("role" "user") ("content" "rec"))))
+                                    ("convergent_trunk"
+                                     (hash ("action" "recover_trunk_snapshot")
+                                           ("trunk_id" "t-e2e")
+                                           ("drop_live_trunk" #t)))))))
+                (check st-oraw => 403)
+                (check (%hpath r-oraw "error" "code") => "raw_single_step_tool_call_forbidden")
+                (check st-omat => 200)
+                (check (%hpath r-omat "kontinuum" "graph_frontier" "oracle_proposal" "competing_branch_matrix" "branch_count") => 2)
+                (check (%hpath r-omat "kontinuum" "graph_frontier" "oracle_proposal" "competing_branch_matrix" "hypothesis_count") => 2)
+                (check st-hnd => 200)
+                (check (%hpath r-hnd "kontinuum" "convergent_trunk" "runtime_executed") => #f)
+                (check st-rec => 200)
+                (check (%hpath r-rec "kontinuum" "convergent_trunk" "recovered") => #t)
+                (check (%hpath r-rec "kontinuum" "convergent_trunk" "zero_code_replay") => #t)))
 
             ;; 9. Metrics reflect all planes cleanly with zero live slabs leaked
             (let-values (((st-m m) (%http-json port "GET" "/metrics")))
               (check st-m => 200)
-              (check (>= (%hpath m "graph_frontier" "reconciliations") 4) => #t)
+              (check (>= (%hpath m "graph_frontier" "reconciliations") 6) => #t)
+              (check (>= (%hpath m "graph_frontier" "oracle_proposals_admitted") 1) => #t)
+              (check (>= (%hpath m "graph_frontier" "oracle_proposals_denied") 1) => #t)
               (check (>= (%hpath m "convergent_trunk" "branches_superseded") 1) => #t)
+              (check (>= (%hpath m "convergent_trunk" "journal_handoffs_planned") 1) => #t)
+              (check (>= (%hpath m "convergent_trunk" "trunks_recovered") 1) => #t)
               (check (>= (%hpath m "fleet_orchestrator" "work_snapshots_ingested") 1) => #t)
               (check (>= (%hpath m "fleet_orchestrator" "durable_events_applied") 1) => #t)
               (check (>= (%hpath m "context_assembly" "turns_assembled") 2) => #t)

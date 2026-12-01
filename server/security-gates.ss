@@ -21,7 +21,15 @@
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-epistemic-consolidation
                  agentic-ai-lab-ai-agentic-context-memory-candidate
                  agentic-ai-lab-ai-agentic-context-admit-memory-promotion)
-        :tao3k/kontinuum/server/http-json)
+        :tao3k/kontinuum/server/http-json
+        (rename-in :tao3k/kontinuum/server/wire-schema
+                   (wire-opt-str %opt-str)
+                   (wire-opt-bool %opt-bool)
+                   (wire-str-list %str-list-of)
+                   (wire-opt-str-field? %opt-str-field?)
+                   (wire-opt-bool-field? %opt-bool-field?)
+                   (wire-opt-list-field? %opt-list-field?)
+                   (wire-sym->code %code-for-sym)))
 
 (export security-gates-res
         security-gates-res?
@@ -103,41 +111,6 @@
    receipt)
   final: #t)
 
-(def (%opt-str (ht :~ hash-table?) (k : :string) (defv : :string))
-  => :string
-  (let ((v (json-get ht k)))
-    (if (and (string? v) (fx> (string-length v) 0)) v defv)))
-
-(def (%opt-bool (ht :~ hash-table?) (k : :string) (defv : :boolean))
-  => :boolean
-  (if (hash-key? ht k)
-    (let ((v (hash-get ht k)))
-      (if (boolean? v) v defv))
-    defv))
-
-(def (%str-list-of (ht :~ hash-table?) (k : :string))
-  => :list
-  (let ((v (json-get ht k)))
-    (if (list? v)
-      (let lp ((xs v :- :list) (acc '() :- :list))
-        => :list
-        (if (null? xs)
-          (reverse acc)
-          (lp (cdr xs) (if (string? (car xs)) (cons (car xs) acc) acc))))
-      '())))
-
-(def (%opt-str-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (string? (hash-get ht k)) #t))
-
-(def (%opt-bool-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (boolean? (hash-get ht k)) #t))
-
-(def (%opt-list-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (list? (hash-get ht k)) #t))
-
 (def %valid-sg-actions
   '("submit_memory" "promote_memory" "register_mcp_tool"
     "check_camel_sink" "audit_counterfactual"))
@@ -176,18 +149,6 @@
                (%opt-list-field? sg "open_defeaters"))
         #f
         "invalid security_gates: expected valid action and typed security/memory fields"))))
-
-(def (%code-for-sym (s : :symbol))
-  => :string
-  (let* ((raw (symbol->string s))
-         (n (string-length raw))
-         (out (make-string n)))
-    (let lp ((i 0 :- :fixnum))
-      (when (fx< i n)
-        (let ((c (string-ref raw i)))
-          (string-set! out i (if (char=? c #\-) #\_ c)))
-        (lp (fx+ i 1))))
-    out))
 
 ;;; Evaluates an optional `"security_gates"` payload against the stateful Memory
 ;;; Promotion Bank, MCP Tool Registry, CaMeL Sink Gate, and NeuroTaint auditor.

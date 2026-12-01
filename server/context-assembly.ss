@@ -19,6 +19,18 @@
                  agentic-ai-lab-ai-agentic-context-assemble-governed-turn)
         :tao3k/kontinuum/runtime/temporal-causality/store
         :tao3k/kontinuum/server/http-json
+        (rename-in :tao3k/kontinuum/server/wire-schema
+                   (wire-opt-str %opt-str)
+                   (wire-opt-bool %opt-bool)
+                   (wire-opt-fx %opt-fx)
+                   (wire-str-list %str-list-of)
+                   (wire-opt-str-field? %opt-str-field?)
+                   (wire-opt-bool-field? %opt-bool-field?)
+                   (wire-opt-fx-field? %opt-fx-field?)
+                   (wire-opt-list-field? %opt-list-field?)
+                   (wire-opt-hash-field? %opt-hash-field?)
+                   (wire-sym->code %code-for-sym)
+                   (wire-premise-retracted? %premise-retracted?))
         :tao3k/kontinuum/server/security-gates)
 
 (export context-assembly-res
@@ -80,54 +92,6 @@
    (assembled-prompt :- :string)
    receipt)
   final: #t)
-
-(def (%opt-str (ht :~ hash-table?) (k : :string) (defv : :string))
-  => :string
-  (let ((v (json-get ht k)))
-    (if (and (string? v) (fx> (string-length v) 0)) v defv)))
-
-(def (%opt-bool (ht :~ hash-table?) (k : :string) (defv : :boolean))
-  => :boolean
-  (if (hash-key? ht k)
-    (let ((v (hash-get ht k)))
-      (if (boolean? v) v defv))
-    defv))
-
-(def (%opt-fx (ht :~ hash-table?) (k : :string) (defv : :fixnum))
-  => :fixnum
-  (let ((v (json-get ht k)))
-    (if (fixnum? v) v defv)))
-
-(def (%str-list-of (ht :~ hash-table?) (k : :string))
-  => :list
-  (let ((v (json-get ht k)))
-    (if (list? v)
-      (let lp ((xs v :- :list) (acc '() :- :list))
-        => :list
-        (if (null? xs)
-          (reverse acc)
-          (lp (cdr xs) (if (string? (car xs)) (cons (car xs) acc) acc))))
-      '())))
-
-(def (%opt-str-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (string? (hash-get ht k)) #t))
-
-(def (%opt-bool-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (boolean? (hash-get ht k)) #t))
-
-(def (%opt-list-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (list? (hash-get ht k)) #t))
-
-(def (%opt-fx-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (fixnum? (hash-get ht k)) #t))
-
-(def (%opt-hash-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (hash-table? (hash-get ht k)) #t))
 
 ;;; Validates optional `"governed_context"` payload on canonical OpenAI routes.
 (def (validate-governed-context-request obj)
@@ -247,27 +211,13 @@
                 (lp (cdr xs) acc)))
             (lp (cdr xs) acc)))))))
 
-(def (%code-for-sym (s : :symbol))
-  => :string
-  (let* ((raw (symbol->string s))
-         (n (string-length raw))
-         (out (make-string n)))
-    (let lp ((i 0 :- :fixnum))
-      (when (fx< i n)
-        (let ((c (string-ref raw i)))
-          (string-set! out i (if (char=? c #\-) #\_ c)))
-        (lp (fx+ i 1))))
-    out))
-
 (def (%any-premise-retracted? (premises : :list) (retracted-ids : :list))
   => :boolean
   (let lp ((ps premises :- :list))
     => :boolean
     (cond
      ((null? ps) #f)
-     ((or (member (car ps) retracted-ids)
-          (member (canon-fact-id (car ps)) retracted-ids))
-      #t)
+     ((%premise-retracted? (car ps) retracted-ids) #t)
      (else (lp (cdr ps))))))
 
 (def (%serialize-journal-entries (entries : :list))

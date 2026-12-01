@@ -18,6 +18,8 @@
                  obligation-graph-apply-event)
         (only-in :tao3k/agentic-ai-lab/modules/graph-engine/delegation-fence
                  make-capability-envelope)
+        (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-scope
+                 agentic-ai-lab-ai-agentic-context-digest)
         (only-in :tao3k/agentic-ai-lab/modules/graph-engine/convergent-tree
                  make-context-trunk
                  context-trunk?
@@ -29,8 +31,20 @@
                  absorb-branch-contribution
                  trunk-advance-cut-or-revoke
                  converge-trunk-to-apex)
+        (only-in :tao3k/agentic-ai-lab/modules/graph-engine/journal-handoff
+                 plan-trunk-journal-handoff
+                 project-recovered-trunk-receipt)
         :tao3k/kontinuum/runtime/temporal-causality/store
-        :tao3k/kontinuum/server/http-json)
+        :tao3k/kontinuum/server/http-json
+        (rename-in :tao3k/kontinuum/server/wire-schema
+                   (wire-opt-str %opt-str)
+                   (wire-opt-bool %opt-bool)
+                   (wire-opt-fx %opt-fx)
+                   (wire-str-list %str-list-of)
+                   (wire-opt-str-field? %opt-str-field?)
+                   (wire-opt-bool-field? %opt-bool-field?)
+                   (wire-opt-fx-field? %opt-fx-field?)
+                   (wire-opt-list-field? %opt-list-field?)))
 
 (export convergent-trunk-res
         convergent-trunk-res?
@@ -56,14 +70,18 @@
 (def %ct-branches-superseded      (make-atomic-fxbox 0))
 (def %ct-apex-converged           (make-atomic-fxbox 0))
 (def %ct-apex-blocked             (make-atomic-fxbox 0))
+(def %ct-handoffs-planned         (make-atomic-fxbox 0))
+(def %ct-trunks-recovered         (make-atomic-fxbox 0))
 
-(def *ct-mu*     (make-mutex 'convergent-trunk-registry))
-(def *ct-trunks* (make-hash-table))
+(def *ct-mu*        (make-mutex 'convergent-trunk-registry))
+(def *ct-trunks*    (make-hash-table))
+(def *ct-snapshots* (make-hash-table))
 
 (def (reset-convergent-trunk-state!)
   => :void
   (mutex-lock! *ct-mu*)
   (set! *ct-trunks* (make-hash-table))
+  (set! *ct-snapshots* (make-hash-table))
   (mutex-unlock! *ct-mu*)
   (atomic-fxbox-set! %ct-trunks-created 0 (memory-order release))
   (atomic-fxbox-set! %ct-branches-spawned 0 (memory-order release))
@@ -75,13 +93,17 @@
   (atomic-fxbox-set! %ct-branches-superseded 0 (memory-order release))
   (atomic-fxbox-set! %ct-apex-converged 0 (memory-order release))
   (atomic-fxbox-set! %ct-apex-blocked 0 (memory-order release))
+  (atomic-fxbox-set! %ct-handoffs-planned 0 (memory-order release))
+  (atomic-fxbox-set! %ct-trunks-recovered 0 (memory-order release))
   (void))
 
 (def (convergent-trunk-metrics)
   (mutex-lock! *ct-mu*)
-  (let ((n-trunks (hash-length *ct-trunks*)))
+  (let ((n-trunks (hash-length *ct-trunks*))
+        (n-snaps (hash-length *ct-snapshots*)))
     (mutex-unlock! *ct-mu*)
     (hash ("tracked_trunks" n-trunks)
+          ("inert_snapshots" n-snaps)
           ("trunks_created" (atomic-fxbox-ref %ct-trunks-created (memory-order acquire)))
           ("branches_spawned" (atomic-fxbox-ref %ct-branches-spawned (memory-order acquire)))
           ("branch_steps_admitted" (atomic-fxbox-ref %ct-branch-steps-admitted (memory-order acquire)))
@@ -91,7 +113,9 @@
           ("contributions_rejected" (atomic-fxbox-ref %ct-contributions-rejected (memory-order acquire)))
           ("branches_superseded" (atomic-fxbox-ref %ct-branches-superseded (memory-order acquire)))
           ("apex_converged" (atomic-fxbox-ref %ct-apex-converged (memory-order acquire)))
-          ("apex_blocked" (atomic-fxbox-ref %ct-apex-blocked (memory-order acquire))))))
+          ("apex_blocked" (atomic-fxbox-ref %ct-apex-blocked (memory-order acquire)))
+          ("journal_handoffs_planned" (atomic-fxbox-ref %ct-handoffs-planned (memory-order acquire)))
+          ("trunks_recovered" (atomic-fxbox-ref %ct-trunks-recovered (memory-order acquire))))))
 
 (defstruct convergent-trunk-res
   ((admitted?      :- :boolean)
@@ -103,53 +127,10 @@
    receipt)
   final: #t)
 
-(def (%opt-str (ht :~ hash-table?) (k : :string) (defv : :string))
-  => :string
-  (let ((v (json-get ht k)))
-    (if (and (string? v) (fx> (string-length v) 0)) v defv)))
-
-(def (%opt-bool (ht :~ hash-table?) (k : :string) (defv : :boolean))
-  => :boolean
-  (if (hash-key? ht k)
-    (let ((v (hash-get ht k)))
-      (if (boolean? v) v defv))
-    defv))
-
-(def (%opt-fx (ht :~ hash-table?) (k : :string) (defv : :fixnum))
-  => :fixnum
-  (let ((v (json-get ht k)))
-    (if (fixnum? v) v defv)))
-
-(def (%str-list-of (ht :~ hash-table?) (k : :string))
-  => :list
-  (let ((v (json-get ht k)))
-    (if (list? v)
-      (let lp ((xs v :- :list) (acc '() :- :list))
-        => :list
-        (if (null? xs)
-          (reverse acc)
-          (lp (cdr xs) (if (string? (car xs)) (cons (car xs) acc) acc))))
-      '())))
-
-(def (%opt-str-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (string? (hash-get ht k)) #t))
-
-(def (%opt-bool-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (boolean? (hash-get ht k)) #t))
-
-(def (%opt-list-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (list? (hash-get ht k)) #t))
-
-(def (%opt-fx-field? ht (k : :string))
-  => :boolean
-  (if (hash-key? ht k) (fixnum? (hash-get ht k)) #t))
-
 (def %valid-ct-actions
   '("create_trunk" "spawn_branch" "branch_step" "direct_finalize"
-    "absorb_contribution" "advance_cut" "revoke_trunk" "converge_apex"))
+    "absorb_contribution" "advance_cut" "revoke_trunk" "converge_apex"
+    "plan_journal_handoff" "recover_trunk_snapshot"))
 
 ;;; Validates optional `"convergent_trunk"` payload on canonical OpenAI routes.
 ;;; Returns `#f` when absent or valid, or an error detail string on violation.
@@ -171,6 +152,8 @@
                (%opt-str-field? ct "requested_kv_prefix")
                (%opt-str-field? ct "requested_apex_id")
                (%opt-str-field? ct "summary")
+               (%opt-str-field? ct "event_id")
+               (%opt-bool-field? ct "drop_live_trunk")
                (%opt-fx-field? ct "shared_context_cut")
                (%opt-fx-field? ct "requested_shared_cut")
                (%opt-fx-field? ct "new_cut")
@@ -429,6 +412,55 @@
                     ("short_circuited_zero_llm" #t)
                     ("trunk" (%trunk->hash trunk))))))
 
+         ;; 1b. Recover a ContextTrunk from an inert POO snapshot (zero code replay)
+         ((string=? action "recover_trunk_snapshot")
+          (let ((drop? (%opt-bool ct "drop_live_trunk" #f)))
+            (mutex-lock! *ct-mu*)
+            (when drop?
+              (hash-remove! *ct-trunks* trunk-id))
+            (let ((snap (hash-get *ct-snapshots* trunk-id)))
+              (mutex-unlock! *ct-mu*)
+              (let* ((head-dig (agentic-ai-lab-ai-agentic-context-digest
+                                 (list 'trunk-recovery-head.v1 trunk-id live-evo-epoch)))
+                     (rec (project-recovered-trunk-receipt
+                            snap
+                            journal-epoch: live-evo-epoch
+                            chain-head-hash: head-dig))
+                     (ok? (if (.ref rec 'recovered?) #t #f))
+                     (rsn (.ref rec 'reason)))
+                (if (not ok?)
+                  (make-convergent-trunk-res
+                    #f #t 409 "no_committed_trunk_snapshot"
+                    (string-append "No committed inert snapshot for trunk: " trunk-id)
+                    'declined
+                    (hash ("action" "recover_trunk_snapshot")
+                          ("recovered" #f)
+                          ("trunk_id" trunk-id)
+                          ("reason" (symbol->string rsn))))
+                  (let* ((t0 (.ref rec 'trunk))
+                         (before (%count-active-branches t0))
+                         (t-synced (%sync-trunk-evo-epoch t0 live-evo-epoch))
+                         (sup (fxmax 0 (fx- before (%count-active-branches t-synced)))))
+                    (mutex-lock! *ct-mu*)
+                    (hash-put! *ct-trunks* trunk-id t-synced)
+                    (mutex-unlock! *ct-mu*)
+                    (atomic-fxbox-fetch-add! %ct-trunks-recovered 1 (memory-order relaxed))
+                    (when (fx> sup 0)
+                      (atomic-fxbox-fetch-add! %ct-branches-superseded sup (memory-order relaxed)))
+                    (make-convergent-trunk-res
+                      #t #t 200 "" "" 'convergent_trunk_recovered
+                      (hash ("action" "recover_trunk_snapshot")
+                            ("recovered" #t)
+                            ("zero_code_replay" #t)
+                            ("reason" (symbol->string rsn))
+                            ("journal_epoch" (.ref rec 'journal-epoch))
+                            ("chain_head_hash" (.ref rec 'chain-head-hash))
+                            ("open_required_branch_ids" (.ref rec 'open-required-branch-ids))
+                            ("needs_branch_reconciliation" (if (.ref rec 'needs-branch-reconciliation?) #t #f))
+                            ("superseded_stale_branches" sup)
+                            ("short_circuited_zero_llm" #t)
+                            ("trunk" (%trunk->hash t-synced))))))))))
+
          ;; All other actions require an existing ContextTrunk
          (else
           (mutex-lock! *ct-mu*)
@@ -676,6 +708,33 @@
                                   ("reason" (symbol->string rsn))
                                   ("open_branch_ids" open-ids)
                                   ("trunk" (%trunk->hash t-next)))))))))
+
+                 ;; 8. Plan an inert zero-code-replay JournalHandoffIntent snapshot
+                 ((string=? action "plan_journal_handoff")
+                  (let* ((ev-id (%opt-str ct "event_id" (string-append "handoff-" trunk-id)))
+                         (intent (plan-trunk-journal-handoff ev-id "checkpoint" trunk))
+                         (snap (.ref intent 'inert-snapshot))
+                         (sdig (agentic-ai-lab-ai-agentic-context-digest
+                                 (list 'inert-trunk-snapshot.v1
+                                       trunk-id
+                                       (.ref snap 'shared-context-cut)
+                                       (length (.ref snap 'branches))))))
+                    (hash-put! *ct-snapshots* trunk-id snap)
+                    (mutex-unlock! *ct-mu*)
+                    (atomic-fxbox-fetch-add! %ct-handoffs-planned 1 (memory-order relaxed))
+                    (make-convergent-trunk-res
+                      #t #t 200 "" "" 'convergent_trunk_handoff_planned
+                      (hash ("action" "plan_journal_handoff")
+                            ("admitted" #t)
+                            ("trunk_id" trunk-id)
+                            ("state_key" (.ref intent 'state-key))
+                            ("event_id" ev-id)
+                            ("runtime_executed" (if (.ref intent 'runtime-executed?) #t #f))
+                            ("inert_branch_count" (length (.ref snap 'branches)))
+                            ("immutable_evidence_count" (length (.ref intent 'immutable-evidence-records)))
+                            ("snapshot_digest" sdig)
+                            ("short_circuited_zero_llm" #t)
+                            ("trunk" (%trunk->hash trunk))))))
 
                  (else
                   (mutex-unlock! *ct-mu*)
