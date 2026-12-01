@@ -2,23 +2,15 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Top-level server route payload and governance helpers: `/health`,
-;;; `/v1/models`, `/metrics` response builders, bi-temporal fact-update
-;;; dispatch, and ProducerDigest epoch-key formatting.
+;;; Top-level inference server route payload helpers: `/health`, `/v1/models`,
+;;; `/metrics` response builders, bi-temporal fact-update dispatch, and
+;;; ProducerDigest epoch-key formatting.
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/fact-store
-        :tao3k/kontinuum/server/trust-governance
-        :tao3k/kontinuum/server/marlin-dispatch
-        :tao3k/kontinuum/server/evolution-dispatch
-        :tao3k/kontinuum/server/graph-frontier
-        :tao3k/kontinuum/server/convergent-trunk
-        :tao3k/kontinuum/server/fleet-orchestrator
-        :tao3k/kontinuum/server/security-gates
-        :tao3k/kontinuum/server/epistemic-consolidation
-        :tao3k/kontinuum/server/context-assembly
+        :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -93,15 +85,7 @@
           ("online_exec_plan" (online-solver-health-plan))
           ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
           ("c4_graph_kv" #t)
-          ("trust_lattice_kv_isolation" #t)
-          ("marlin_graph_engine_handoff" #t)
-          ("closed_loop_self_evolution" #t)
-          ("post_react_graph_control_plane" #t)
-          ("convergent_context_trunk" #t)
-          ("multi_actor_fleet_orchestrator" #t)
-          ("governed_context_assembly" #t)
-          ("security_gates_memory_bank" #t)
-          ("epistemic_consolidation_replay" #t)
+          ("kv_scope_isolation" #t)
           ("plan_id" (c-kont-engine-active-plan-id s.engine))
           ("epoch_id" (json-get ep "epoch_id"))
           ("worker_healthy" (json-get ep "worker_healthy"))
@@ -179,15 +163,7 @@
             ("external_writes_committed" (fact-store-write-count s.facts))
             ("inflight_engine_slots" (c-kont-engine-inflight-slots s.engine))
             ("c4_graph_kv" (graph-kv-store-stats s.graph-kv))
-            ("trust_governance" (trust-governance-metrics))
-            ("marlin_dispatch" (marlin-dispatch-metrics))
-            ("self_evolution" (self-evolution-metrics))
-            ("graph_frontier" (graph-frontier-metrics))
-            ("convergent_trunk" (convergent-trunk-metrics))
-            ("fleet_orchestrator" (fleet-orchestrator-metrics))
-            ("context_assembly" (context-assembly-metrics))
-            ("security_gates" (security-gates-metrics))
-            ("epistemic_consolidation" (epistemic-consolidation-metrics))
+            ("kv_scope" (kv-scope-metrics))
             ("rss_kb" (c-kont-process-rss-kb))
             ("peak_rss_kb" (c-kont-process-peak-rss-kb))))))
 

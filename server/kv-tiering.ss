@@ -28,7 +28,7 @@
         :std/sync/completion
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/trust-governance
+        :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-slice-worker
         :tao3k/kontinuum/server/kv-offload)
@@ -214,7 +214,7 @@
           (let ((sess-matched? #f)
                 (scope-ok? (lambda ((ps :- pinned-session))
                              (or (not scope-or-prod-key)
-                                 (string=? (kv-isolation-context-composite-scope-key ps.gov) scope-or-prod-key)
+                                 (string=? (kv-scope-composite-scope-key ps.gov) scope-or-prod-key)
                                  (string=? ps.producer-key scope-or-prod-key)))))
             (when (and (string? sid) (fx> (string-length sid) 0))
               (let ((ps (hash-get s.session-seqs sid)))
@@ -247,7 +247,7 @@
             (lambda ((r :- gen-req))
               (unless r.disable-sharing?
                 (maybe-kick! r.session-id (if (> r.spine-hash 0) r.spine-hash #f)
-                             (kv-isolation-context-composite-scope-key r.gov))))
+                             (kv-scope-composite-scope-key r.gov))))
             pend)))))
   (void))
 
@@ -352,7 +352,7 @@
       acc
       (let* ((r (:- (car xs) gen-req))
              (sh (gen-req-spine-hash r))
-             (pk (kv-isolation-context-composite-scope-key (gen-req-gov r)))
+             (pk (kv-scope-composite-scope-key (gen-req-gov r)))
              (shareable? (and (not (gen-req-disable-sharing? r)) (> sh 0) (fx> (gen-req-spine-tok-len r) 0)))
              (already? (and shareable?
                             (let slp ((ys seen :- :list))
@@ -379,8 +379,8 @@
             (when (and sess
                        (using (ps sess :- pinned-session)
                          (and (< now ps.expire-ms)
-                              (string=? (kv-isolation-context-composite-scope-key ps.gov)
-                                        (kv-isolation-context-composite-scope-key r.gov)))))
+                              (string=? (kv-scope-composite-scope-key ps.gov)
+                                        (kv-scope-composite-scope-key r.gov)))))
               (using (ps sess :- pinned-session)
                 (cond
                  ((or ps.seq ps.pf-seq)
@@ -408,16 +408,16 @@
                    (and sess (not (kv-dram-cow-dedup-enabled?))
                         (using (ps sess :- pinned-session)
                           (and (not ps.seq) ps.offload (< now ps.expire-ms)
-                               (string=? (kv-isolation-context-composite-scope-key ps.gov)
-                                         (kv-isolation-context-composite-scope-key r.gov)))))))
+                               (string=? (kv-scope-composite-scope-key ps.gov)
+                                         (kv-scope-composite-scope-key r.gov)))))))
               (when (and (not flat-dram-sess?) (> r.spine-hash 0) (fx> r.spine-tok-len 0))
                 (for-each
                   (lambda ((a :- gen-req))
                     (when (and (not a.disable-sharing?)
                                (fx< a.prefill-pos a.spine-tok-len)
                                (= a.spine-hash r.spine-hash)
-                               (string=? (kv-isolation-context-composite-scope-key a.gov)
-                                         (kv-isolation-context-composite-scope-key r.gov)))
+                               (string=? (kv-scope-composite-scope-key a.gov)
+                                         (kv-scope-composite-scope-key r.gov)))
                       (set! shared-hbm-toks (fxmax shared-hbm-toks r.spine-tok-len))))
                   active)))))
         (let ((shared-blks (fxmax reconv-blks (fxquotient shared-hbm-toks tpb))))
@@ -459,8 +459,8 @@
                                     (using (p ps :- pinned-session)
                                       (and (not p.seq) p.offload
                                            (< now p.expire-ms)
-                                           (string=? (kv-isolation-context-composite-scope-key p.gov)
-                                                     (kv-isolation-context-composite-scope-key r.gov))
+                                           (string=? (kv-scope-composite-scope-key p.gov)
+                                                     (kv-scope-composite-scope-key r.gov))
                                            (let ((pst (atomic-fxbox-ref p.pf-state (memory-order acquire))))
                                              (cond
                                               ((or (fx= pst 1) (fx= pst 4)) #t)
@@ -493,8 +493,8 @@
                          (if (and sess
                                   (using (p sess :- pinned-session)
                                     (and (< now p.expire-ms)
-                                         (string=? (kv-isolation-context-composite-scope-key p.gov)
-                                                   (kv-isolation-context-composite-scope-key r.gov)))))
+                                         (string=? (kv-scope-composite-scope-key p.gov)
+                                                   (kv-scope-composite-scope-key r.gov)))))
                            (check-entry! sess)
                            (and (> r.spine-hash 0)
                                 (check-entry! (hash-get s.spine-seqs r.spine-hash)))))))))

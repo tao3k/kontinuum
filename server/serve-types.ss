@@ -13,7 +13,7 @@
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
-        :tao3k/kontinuum/server/trust-governance
+        :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/graph-kv-serve)
 
 (export (struct-out pinned-session)
@@ -129,14 +129,14 @@
    (off-cursor     :- :fixnum)   ;; Next block index for sliced HBM->DRAM offload
    (off-total      :- :fixnum)   ;; Total blocks for sliced HBM->DRAM offload
    (off-is-session? :- :boolean)
-   (gov            :  kv-isolation-context))
+   (gov            :  kv-scope))
   final: #t)
 
 (def (make-hbm-pinned-session (seq : :foreign) (pvec : :vector) (phash : :integer)
                               (expire-ms : :integer) (producer-key : :string)
                               (now : :integer) (block-count : :fixnum)
                               (spine-hash : :integer := 0)
-                              (gov : kv-isolation-context := (default-kv-isolation-context producer-key)))
+                              (gov : kv-scope := (default-kv-scope producer-key)))
   => pinned-session
   (make-pinned-session seq #f pvec phash expire-ms producer-key now block-count
                        spine-hash #f (make-atomic-fxbox 0) #f 0 0
@@ -249,8 +249,8 @@
    (ev-cv            :- :condvar)
    (ev-queue         :- :list)
    (ev-closed?       :- :boolean)
-   ;; ADR-0014 Stage B: Upstream 4-tuple KV isolation & 5-level Trust Lattice context
-   (gov              :  kv-isolation-context)
+   ;; Physical 4-tuple KV isolation scope `(domain, principal, restriction_digest, producer_key)`
+   (gov              :  kv-scope)
    (kv-admit-reason  :- :string))
   final: #t)
 
@@ -583,7 +583,7 @@
          ((or (not existing)
               (using (ps existing :- pinned-session)
                 (or (>= now ps.expire-ms)
-                    (let-values (((ok? _rsn) (governed-kv-prefix-admit ps.gov r.gov "" "" #f)))
+                    (let-values (((ok? _rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #f)))
                       (not ok?)))))
           (when existing
             (release-pinned-entry! s existing #f))
@@ -630,7 +630,7 @@
               (using (ps cand :- pinned-session)
                 (when (and (< now ps.expire-ms)
                            (or ps.seq ps.offload))
-                  (let-values (((ok? rsn) (governed-kv-prefix-admit ps.gov r.gov "" "" #t)))
+                  (let-values (((ok? rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #t)))
                     (if ok?
                       (let ((m (shared-prefix-len ps.pvec r.pvec)))
                         (when (fx> m best-len)

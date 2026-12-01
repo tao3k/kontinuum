@@ -42,7 +42,11 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   =/v1/models=, =/metrics=, =/v1/chat/completions=, and =/v1/completions=, with
   Byte-DFA structured outputs (=json_schema=, =json_object=, =json_lines=,
   =regex=), OpenAI =tools= / =parallel_tool_calls= (zero-leak SSE
-  =delta.tool_calls=), and causal Tier-0 bypass/taint governance.
+  =delta.tool_calls=), opaque 4-tuple =kv_scope= physical KV prefix isolation,
+  and causal Tier-0 deterministic cache. Gateway routing, Cedar policy
+  evaluation, Zero-Trust admission, and agent orchestration belong strictly to
+  *Weaver* (=github.com/tao3k/weaver=; see
+  [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
   scheduling, 23 Quint protocol models (140 adversarial mutants), and 77
@@ -122,6 +126,13 @@ just serve 8080 .cache/models/Qwen2.5-0.5B-Instruct q4_0 auto auto 8
 
 Kontinuum is intentionally *not*:
 
+- an AI Agent Gateway, router, or governance policy plane: routing, virtual
+  models, Cedar policy evaluation/minting, Zero-Trust admission/=FinalUse=,
+  authority ledgers, shared budgets, durable workflow recovery, memory
+  promotion banks, and multi-actor/sandbox orchestration belong strictly to
+  *Weaver* (=github.com/tao3k/weaver=) and the upstream Agent Runtime (see
+  [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]
+  and =REQ-GATEWAY-ENGINE-SEPARATION= in [[file:project.sysml][project.sysml]]);
 - a Python wrapper or HTTP proxy layered on top of vLLM or SGLang;
 - a Rust/Tokio sidecar introducing cross-runtime FFI serialization hops;
 - a CFG-only constrained-decoding library that discards prefix KV caches on semantic validation failures;

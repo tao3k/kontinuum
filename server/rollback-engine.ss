@@ -14,7 +14,7 @@
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
-        :tao3k/kontinuum/server/trust-governance
+        :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/mode-selector
@@ -148,9 +148,9 @@
                 (cpu-sched-ms . ,r.cpu-sched-ms)
                 (peak-slabs . ,peak-slabs)
                 (receipt-obj . ,receipt-obj)
-                (governance . ,(and (or (kv-isolation-context-explicit? r.gov)
-                                        (fx> (string-length r.kv-admit-reason) 0))
-                                    (kv-isolation-context->hash r.gov r.kv-admit-reason)))))))))))
+                (kv-scope . ,(and (or (kv-scope-explicit? r.gov)
+                                      (fx> (string-length r.kv-admit-reason) 0))
+                                  (kv-scope->hash r.gov r.kv-admit-reason)))))))))))
 
 (def (maybe-pin-radix-ttl! (st : server-state) (req : gen-req))
   => :void

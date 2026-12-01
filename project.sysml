@@ -3,16 +3,22 @@
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 // SysML v2 System Architecture Model for Kontinuum.
-// Declares the decoupled full-engine foundation (ADR-0002..0007), orthogonal
+// Declares the decoupled full-engine foundation (ADR-0002..0015), orthogonal
 // Format/Dtype/ModelSpec/Backend extension axes, Agent-Core C4 Graph-Native KV
-// compilation, Yuanxu mount boundaries, dependency edges, and formal invariants.
+// compilation, Yuanxu mount boundaries, strict Weaver (Agent Gateway) <->
+// Kontinuum (Inference Engine) separation, dependency edges, and formal invariants.
 package 'Kontinuum' {
-    doc /* Rule-driven, incrementally-compiled, continuation-native full LLM inference engine on true-SMP Gambit/Gerbil unified native threads (zero Rust/Python sidecar per ADR-0002 & ADR-0006). */
+    doc /* Rule-driven, incrementally-compiled, continuation-native full LLM inference engine on true-SMP Gambit/Gerbil unified native threads (zero Rust/Python sidecar per ADR-0002 & ADR-0006; strict separation from Weaver Agent Gateway per ADR-0015). */
 
     part def 'ArchitecturalPlane';
     part def 'YuanxuModule';
     part def 'FormalArtifact';
     part def 'SubstrateAbi';
+    part def 'ExternalSystem';
+
+    part <'EXT-GW'> 'externalAgentGateway' : 'ExternalSystem' {
+        doc /* External Policy-Governed AI Agent Gateway (Weaver, github.com/tao3k/weaver). Strictly owns routing, virtual models, Cedar policy evaluation/publication, Zero-Trust admission/FinalUse, authority ledgers, shared budgets, durable workflow recovery, protocol-person promotion, and multi-actor/tool orchestration. Invokes Kontinuum exclusively over the sealed 5-route OpenAI HTTP/SSE seam with opaque `kv_scope` isolation keys (ADR-0015). */
+    }
 
     part <'KONT-SYS'> 'kontinuumEngine' {
         part 'profilesPlane' : 'ArchitecturalPlane' {
@@ -199,8 +205,15 @@ package 'Kontinuum' {
         from 'kontinuumEngine'::'verificationPlane'::'quintCowDramDedupTiering'
         to 'kontinuumEngine'::'kernelPlane'::'substrate';
 
+    dependency 'gateway-invokes-engine-sealed-seam'
+        from 'externalAgentGateway'
+        to 'kontinuumEngine'::'runtimePlane'::'inferenceEngine';
+
     // Architectural Requirements & Invariants
     requirement def 'KontinuumInvariant';
+    requirement <'REQ-GATEWAY-ENGINE-SEPARATION'> 'strictGatewayInferenceSeparation' : 'KontinuumInvariant' {
+        doc /* Kontinuum is strictly an LLM inference engine and MUST maintain hard separation of concerns from the external Agent Gateway (Weaver, ADR-0015). Routing, virtual models, Cedar policy evaluation/minting, Trust Lattice endorsement/escalation, Zero-Trust authority ledgers, shared budgets, durable workflow recovery, protocol-person promotion, memory promotion banks, epistemic consolidation, and multi-actor/tool/sandbox orchestration belong exclusively in Weaver or the upstream Agent Runtime and are FORBIDDEN inside Kontinuum `server/`, `bin/`, and `runtime/`. Kontinuum exposes only the sealed 5-route OpenAI HTTP/SSE surface plus thin physical enforcement primitives co-located with KV slabs and weights (opaque 4-tuple `kv_scope` physical KV non-aliasing, C4 Graph-KV, bi-temporal `fact_updates` KV invalidation, Tier-0 `causal_context` cache, `ProducerDigest` weight/PSO epoch fencing, and Byte-DFA logit masking). */
+    }
     requirement <'REQ-CONT-COW'> 'zeroCopyContinuationFork' : 'KontinuumInvariant' {
         doc /* Multi-shot continuation fork, speculative COW tree verification, and structured thread-nursery cancellation MUST share/reclaim ancestor KV/MLA/SSM blocks in O(1) with exact C11 atomic refcount conservation. */
     }
@@ -236,9 +249,9 @@ package 'Kontinuum' {
         part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
         part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
         part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
-        part 'server' { doc /* server/{http-json,fact-store,plan-repair,graph-kv-serve,serve-types,kv-tiering,spec-pipeline,mode-selector,spec-batch,prefill-coalescer,metrics-routes}.ss + bin/kontinuum-serve.ss (True-SMP OpenAI HTTP/SSE + Graph-KV + Two-Tier HBM<->DRAM Offload + Closed-Loop ITL Adaptive Prefill + Single-Flight Coalesced Prefill + Mode Selector) */ }
+        part 'server' { doc /* server/{route-contract,http-json,sampler-config,fact-store,plan-repair,kv-scope,graph-kv-serve,serve-types,kv-slice-worker,kv-offload,kv-tiering,lineage-pool,spec-pipeline,dfa-tools,hw-calibration,mode-selector,spec-batch,prefill-coalescer,causal-dispatch,online-cut-policy,metrics-routes,rollback-engine,scheduler-core}.ss + bin/kontinuum-serve.ss (Sealed 5-route True-SMP OpenAI HTTP/SSE inference server + opaque 4-tuple KV scope isolation + C4 Graph-KV + Two-Tier HBM<->DRAM offload + Byte-DFA/tools + online cut solver; ZERO gateway routing or governance policy per ADR-0015) */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
-        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0010, six-layer foundation, frontier audit) + dev/evidence/ + project.sysml */ }
+        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0015, six-layer foundation, Weaver-Kontinuum boundary, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }
         part 'tests' { doc /* t/yanxu/<Mount>/<owner>/*-test.ss + t/integration/module-publication/loader-ownership-test.ss */ }
     }

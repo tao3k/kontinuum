@@ -32,6 +32,8 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0011-cost-gated-prefetch-and-long-context.org][ADR 0011 — Cost-Gated Async Prefetch & 12K Long-Context Scheduling]]
 - [[file:../dev/architecture/adr-0012-cow-dedup-two-tier-kv.org][ADR 0012 — COW-Preserving Deduplicated Two-Tier HBM<->DRAM & Group-Coherent Spill]]
 - [[file:../dev/architecture/adr-0013-inward-convergence-and-anti-fragmentation.org][ADR 0013 — Inward Convergence: Phased Anti-Fragmentation & Unified Execution Program]]
+- [[file:../dev/architecture/adr-0014-upstream-agentic-ai-lab-temporal-convergence.org][ADR 0014 — Direct True-SMP Linkage of Inference-Boundary agentic-ai-lab Primitives]]
+- [[file:../dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR 0015 — Strict Separation of Concerns: Weaver (Agent Gateway) <-> Kontinuum (Inference Engine)]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

@@ -9,8 +9,10 @@
 * Governing Principle
 
 #+begin_quote
-No monolithic inference engine. Stable semantic contracts, independently
-evolvable compiler extensions, and a unified true-SMP programmable runtime.
+No monolithic inference engine — and no gateway/governance control plane inside
+the inference engine. Stable semantic contracts, independently evolvable
+compiler extensions, a unified true-SMP programmable runtime, and strict
+separation from the external Weaver Agent Gateway ([[file:adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 #+end_quote
 
 With [[file:adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]] (zero Rust

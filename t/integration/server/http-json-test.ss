@@ -80,6 +80,10 @@
                       (hash ("root_id" "root-1")
                             ("wire_format" "compact-canonical")
                             ("producer_digest" (hash ("weights_id" 1) ("kv_layout" 2)))))
+                     ("kv_scope"
+                      (hash ("domain" "prod")
+                            ("principal" "svc-a")
+                            ("restriction_digest" "sha256:r1")))
                      ("causal_context"
                       (hash ("query_digest" 999)
                             ("query_cut" (hash ("valid_time" 10) ("knowledge_time" 20)
@@ -100,6 +104,8 @@
                         (hash ("causal_context"
                                (hash ("query_digest" 1)
                                      ("query_cut" (hash ("valid_time" 1.5) ("knowledge_time" 2)))))))) => #t)
+      (check (string? (validate-canonical-generate-request
+                        (hash ("kv_scope" (hash ("domain" "")))))) => #t)
       (check (string? (validate-canonical-generate-request
                         (hash ("fact_updates"
                                (list (hash ("id" "f1")

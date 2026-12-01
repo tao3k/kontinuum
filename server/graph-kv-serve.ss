@@ -12,7 +12,7 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/compiler/c4-graph-kv/core
         :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/trust-governance)
+        :tao3k/kontinuum/server/kv-scope)
 
 (export (struct-out graph-kv-store)
         gkv-json-value?
@@ -67,7 +67,7 @@
    (rebase-count      :- :fixnum)
    (last-epoch-id     :- :fixnum)
    (last-producer-key :- :string)
-   (last-gov          :- kv-isolation-context))
+   (last-gov          :- kv-scope))
   final: #t)
 
 (defstruct graph-kv-store
@@ -200,7 +200,7 @@
                                 (live-producer-key : :string := "1:0:1:16")
                                 (worker-healthy? : :boolean := #t)
                                 (retracted-facts : :list := '())
-                                (req-gov : kv-isolation-context := (default-kv-isolation-context live-producer-key)))
+                                (req-gov : kv-scope := (default-kv-scope live-producer-key)))
   (using (st store :- graph-kv-store)
     (unless worker-healthy?
       (error "Evolution worker unhealthy; refusing context_graph compilation"))
@@ -215,7 +215,7 @@
                            (eq? (hash-get obj "auto_rebase") #t)
                            #t))
            (req-producer-key (gkv-producer-key-from-obj obj live-producer-key))
-           (scope-key (kv-isolation-context-composite-scope-key req-gov))
+           (scope-key (kv-scope-composite-scope-key req-gov))
            (mut-raw (json-get obj "mutated_ids"))
            (req-mutated-ids (if (list? mut-raw) (map gkv-str mut-raw) '()))
            (nodes-raw (json-get obj "nodes"))
@@ -234,7 +234,7 @@
              (prev-gov (gkv-session-last-gov sess)))
         (let-values (((kv-admit? kv-admit-reason)
                       (if (pair? prev-segs)
-                        (governed-kv-prefix-admit prev-gov req-gov "" "" #t)
+                        (kv-scope-admit-prefix prev-gov req-gov "" "" #t)
                         (values #t "isolated-prefix-reusable"))))
           (let ((producer-contaminated?
                  (or (not (string=? req-producer-key live-producer-key))
@@ -365,9 +365,9 @@
                        (hash ("kind" "agentic-ai-lab.ai-agentic-context.kv-prefix-decision.v1")
                              ("reuse_admitted" kv-admit?)
                              ("reason" kv-admit-reason)
-                             ("domain" (kv-isolation-context-domain req-gov))
-                             ("principal" (kv-isolation-context-principal req-gov))
-                             ("restriction_digest" (kv-isolation-context-restriction-digest req-gov))))
+                             ("domain" (kv-scope-domain req-gov))
+                             ("principal" (kv-scope-principal req-gov))
+                             ("restriction_digest" (kv-scope-restriction-digest req-gov))))
                       ("fact_triggered_invalidations" fact-hits)
                       ("c4_order" emit-ids)
                       ("spine_len" spine-len)

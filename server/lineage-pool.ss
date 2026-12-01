@@ -19,7 +19,7 @@
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
-        :tao3k/kontinuum/server/trust-governance
+        :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types)
 
 (export opt-hash-table?
@@ -203,7 +203,7 @@
      ((> r.spine-hash 0)
       (salt-lineage-key-with-producer
         r.spine-hash
-        (kv-isolation-context-composite-scope-key r.gov)))
+        (kv-scope-composite-scope-key r.gov)))
      (else 0))))
 
 ;; Phase K1 (Lean Thm 52 & Quint Spec #15): cursor-tracked verified-only streaming

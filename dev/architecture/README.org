@@ -48,6 +48,8 @@ high-level RFCs and empirical evaluation reports, see [[file:../../docs/README.o
 |----------+----------------|
 | [[file:adr-0008-mathematical-model-and-formal-guarantees.org][ADR 0008 — Mathematical Model & Formal Guarantees]] | Accepted & mechanized; analytical bounds and formal specification index linking all 23 Quint specs & 77 Lean 4 theorems. |
 | [[file:adr-0013-inward-convergence-and-anti-fragmentation.org][ADR 0013 — Inward Convergence & Anti-Fragmentation Program]] | Accepted & completed (Stages 1--4); structural de-fragmentation, unified speculative co-execution, sliced pipelined 13K+ tiering, multi-arch parity (Qwen3/Llama-3/CUDA CI), and doc convergence. |
+| [[file:adr-0014-upstream-agentic-ai-lab-temporal-convergence.org][ADR 0014 — Direct True-SMP Linkage of Inference-Boundary agentic-ai-lab Primitives]] | Accepted (scoped by ADR-0015); links bi-temporal KV invalidation, 4-tuple physical =kv-prefix-admit=, and ASCENT kernel/PSO calibration into True-SMP =kontinuum-serve=. |
+| [[file:adr-0015-weaver-kontinuum-boundary.org][ADR 0015 — Strict Weaver (Agent Gateway) <-> Kontinuum (Inference Engine) Boundary]] | *Binding architectural charter* (=REQ-GATEWAY-ENGINE-SEPARATION= in =project.sysml=); forbids routing, Cedar/governance policy, authority ledgers, durable recovery, and agent orchestration inside Kontinuum. |
 | [[file:engine-verification.org][Kontinuum Engine Verification]] | Acceptance gates, 0-ULP conformance criteria, and cross-backend verification methodology. |
 
 * 5. Live Evolution & Marlin-Class Specialization ([[file:live-evolution/overview.org][live-evolution/]])

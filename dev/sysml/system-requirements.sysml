@@ -32,4 +32,7 @@ package KontinuumRequirements {
     requirement <'REQ-ONLINE-TREE-PRUNING'> onlineTreeCancellationAndRadixRelease : 'KontinuumInvariant' {
         doc /* Online multi-branch tree orchestration (`POST /v1/tree/generate`) MUST elect at most one first-accept cancellation trigger via lock-free `:std/sync/atomic` CAS, abort losing sibling branches on the next Metal wave while preserving 0-ULP winner parity, guard `kont_radix_release` against peer active sessions sharing `phash`, and guarantee `live_cow_slabs == 0` upon quiescent teardown. */
     }
+    requirement <'REQ-GATEWAY-ENGINE-SEPARATION'> strictGatewayInferenceSeparation : 'KontinuumInvariant' {
+        doc /* Kontinuum MUST remain a pure continuation-native LLM inference engine strictly decoupled from the external Agent Gateway (Weaver, ADR-0015). Routing, virtual model resolution, Cedar policy evaluation/minting, Trust Lattice endorsement/promotion, Zero-Trust authority ledgers, budget settlement, durable workflow recovery, memory promotion banks, epistemic consolidation, and multi-actor/sandbox orchestration belong exclusively in Weaver or the upstream Agent Runtime and MUST NOT be hosted in Kontinuum `server/` or `bin/`. Kontinuum enforces only inference-coupled boundary invariants: the sealed 5-route OpenAI surface, opaque 4-tuple `kv_scope` physical KV slab non-aliasing, C4 Graph-KV, bi-temporal KV invalidation, `ProducerDigest` weight/PSO epoch fencing, and Byte-DFA/semantic rollback. */
+    }
 }

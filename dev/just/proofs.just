@@ -100,50 +100,6 @@ verify-quint:
     quint typecheck dev/proofs/quint/sliced-pipelined-kv-tiering/sliced_pipelined_kv_tiering_adversarial.qnt
     quint test dev/proofs/quint/sliced-pipelined-kv-tiering/sliced_pipelined_kv_tiering_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/sliced-pipelined-kv-tiering/sliced_pipelined_kv_tiering.qnt
-    quint typecheck dev/proofs/quint/governed-marlin-dispatch/governed_marlin_dispatch.qnt
-    quint typecheck dev/proofs/quint/governed-marlin-dispatch/governed_marlin_dispatch_adversarial.qnt
-    quint test dev/proofs/quint/governed-marlin-dispatch/governed_marlin_dispatch_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/governed-marlin-dispatch/governed_marlin_dispatch.qnt
-    quint typecheck dev/proofs/quint/closed-loop-self-evolution/closed_loop_self_evolution.qnt
-    quint typecheck dev/proofs/quint/closed-loop-self-evolution/closed_loop_self_evolution_adversarial.qnt
-    quint test dev/proofs/quint/closed-loop-self-evolution/closed_loop_self_evolution_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/closed-loop-self-evolution/closed_loop_self_evolution.qnt
-    quint typecheck dev/proofs/quint/post-react-graph-control-plane/post_react_graph_control_plane.qnt
-    quint typecheck dev/proofs/quint/post-react-graph-control-plane/post_react_graph_control_plane_adversarial.qnt
-    quint test dev/proofs/quint/post-react-graph-control-plane/post_react_graph_control_plane_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/post-react-graph-control-plane/post_react_graph_control_plane.qnt
-    quint typecheck dev/proofs/quint/convergent-context-trunk/convergent_context_trunk.qnt
-    quint typecheck dev/proofs/quint/convergent-context-trunk/convergent_context_trunk_adversarial.qnt
-    quint test dev/proofs/quint/convergent-context-trunk/convergent_context_trunk_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/convergent-context-trunk/convergent_context_trunk.qnt
-    quint typecheck dev/proofs/quint/multi-actor-fleet-orchestrator/multi_actor_fleet_orchestrator.qnt
-    quint typecheck dev/proofs/quint/multi-actor-fleet-orchestrator/multi_actor_fleet_orchestrator_adversarial.qnt
-    quint test dev/proofs/quint/multi-actor-fleet-orchestrator/multi_actor_fleet_orchestrator_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/multi-actor-fleet-orchestrator/multi_actor_fleet_orchestrator.qnt
-    quint typecheck dev/proofs/quint/durable-work-recovery-bridge/durable_work_recovery_bridge.qnt
-    quint typecheck dev/proofs/quint/durable-work-recovery-bridge/durable_work_recovery_bridge_adversarial.qnt
-    quint test dev/proofs/quint/durable-work-recovery-bridge/durable_work_recovery_bridge_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/durable-work-recovery-bridge/durable_work_recovery_bridge.qnt
-    quint typecheck dev/proofs/quint/governed-context-assembly/governed_context_assembly.qnt
-    quint typecheck dev/proofs/quint/governed-context-assembly/governed_context_assembly_adversarial.qnt
-    quint test dev/proofs/quint/governed-context-assembly/governed_context_assembly_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/governed-context-assembly/governed_context_assembly.qnt
-    quint typecheck dev/proofs/quint/security-gates-memory-promotion/security_gates_memory_promotion.qnt
-    quint typecheck dev/proofs/quint/security-gates-memory-promotion/security_gates_memory_promotion_adversarial.qnt
-    quint test dev/proofs/quint/security-gates-memory-promotion/security_gates_memory_promotion_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/security-gates-memory-promotion/security_gates_memory_promotion.qnt
-    quint typecheck dev/proofs/quint/control-pipeline-epistemic-consolidation/control_pipeline_epistemic_consolidation.qnt
-    quint typecheck dev/proofs/quint/control-pipeline-epistemic-consolidation/control_pipeline_epistemic_consolidation_adversarial.qnt
-    quint test dev/proofs/quint/control-pipeline-epistemic-consolidation/control_pipeline_epistemic_consolidation_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/control-pipeline-epistemic-consolidation/control_pipeline_epistemic_consolidation.qnt
-    quint typecheck dev/proofs/quint/synthesis-oracle-trunk-recovery/synthesis_oracle_trunk_recovery.qnt
-    quint typecheck dev/proofs/quint/synthesis-oracle-trunk-recovery/synthesis_oracle_trunk_recovery_adversarial.qnt
-    quint test dev/proofs/quint/synthesis-oracle-trunk-recovery/synthesis_oracle_trunk_recovery_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/synthesis-oracle-trunk-recovery/synthesis_oracle_trunk_recovery.qnt
-    quint typecheck dev/proofs/quint/strict-effect-mediation-exchange-join/strict_effect_mediation_exchange_join.qnt
-    quint typecheck dev/proofs/quint/strict-effect-mediation-exchange-join/strict_effect_mediation_exchange_join_adversarial.qnt
-    quint test dev/proofs/quint/strict-effect-mediation-exchange-join/strict_effect_mediation_exchange_join_adversarial.qnt
-    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/strict-effect-mediation-exchange-join/strict_effect_mediation_exchange_join.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -163,17 +119,6 @@ verify-lean:
     lean dev/proofs/lean/MultiLevelTreeRefinement.lean
     lean dev/proofs/lean/CpuSimdQ4Invariance.lean
     lean dev/proofs/lean/HardwareBackendTaxonomy.lean
-    lean dev/proofs/lean/GovernedMarlinDispatch.lean
-    lean dev/proofs/lean/ClosedLoopSelfEvolution.lean
-    lean dev/proofs/lean/PostReactGraphControlPlane.lean
-    lean dev/proofs/lean/ConvergentContextTrunk.lean
-    lean dev/proofs/lean/MultiActorFleetOrchestrator.lean
-    lean dev/proofs/lean/DurableWorkRecoveryBridge.lean
-    lean dev/proofs/lean/GovernedContextAssembly.lean
-    lean dev/proofs/lean/SecurityGatesAndMemoryPromotion.lean
-    lean dev/proofs/lean/ControlPipelineAndEpistemicConsolidation.lean
-    lean dev/proofs/lean/SynthesisOracleAndTrunkRecovery.lean
-    lean dev/proofs/lean/StrictEffectMediationAndExchangeJoin.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

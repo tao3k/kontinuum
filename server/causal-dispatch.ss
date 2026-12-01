@@ -2,19 +2,17 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Unified Sync + Streaming SSE `causal_context` Governed Dispatch
+;;; Unified Sync + Streaming SSE `causal_context` Dispatch
 ;;; (`server/causal-dispatch.ss`): causal evidence execution and Tier-0
-;;; Zero-Thinking Bypass with taint/authorization `tier-decline` gating,
-;;; SSE `delta.tool_calls`, and contract/governance isolation.
+;;; Zero-Thinking Bypass with bi-temporal invalidation, SSE `delta.tool_calls`,
+;;; and physical 4-tuple KV scope isolation.
 
 (import :std/sync/atomic
         :std/net/http/server
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
-        :tao3k/kontinuum/server/control-envelope
-        :tao3k/kontinuum/server/trust-governance
-        :tao3k/kontinuum/server/marlin-dispatch
+        :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/spec-pipeline
@@ -58,27 +56,24 @@
                         (include-usage? #f)
                         (sampling #f)
                         (priority-boost 0)
-                        (gov-in #f)
-                        (marlin-ctx #f)
-                        (ctrl-env #f))
+                        (scope-in #f))
   => :void
   (using (s st :- server-state)
     (let* ((gpu-info #f)
            (gpu-plen 0)
            (dfa-handed-off? #f)
-           (gov (if (kv-isolation-context? gov-in)
-                  gov-in
-                  (default-kv-isolation-context live-prod-key)))
-           (scope-key (kv-isolation-context-composite-scope-key gov))
+           (scope (if (kv-scope? scope-in)
+                    scope-in
+                    (default-kv-scope live-prod-key)))
+           (scope-key (kv-scope-composite-scope-key scope))
            (host-samp? (sampling-params-needs-host-sampler? sampling))
            (live-pd-obj (json-get ep "producer_digest"))
            (_ (unless (hash-table? (json-get causal-ctx "producer_digest"))
                 (hash-put! causal-ctx "producer_digest" live-pd-obj)))
-           ;; Axis-5 server-authoritative structured contract isolation + ADR-0013 Stage 1D
-           ;; stochastic/logprobs isolation + ADR-0014 Stage B 4-tuple governance scope isolation:
-           ;; distinct (domain, principal, restriction_digest) NEVER collide on Tier-0 Bypass!
-           (base-cdig (if (kv-isolation-context-explicit? gov)
-                        (string-append contract-dig "|gov:" scope-key)
+           ;; Structured contract + host-sampler + physical KV scope isolation:
+           ;; distinct `(domain, principal, restriction_digest)` scopes never collide on Tier-0 Bypass.
+           (base-cdig (if (kv-scope-explicit? scope)
+                        (string-append contract-dig "|scope:" scope-key)
                         contract-dig))
            (eff-contract-dig (if host-samp?
                                (string-append base-cdig "|host-sampler:" req-id)
@@ -88,7 +83,7 @@
             (producer-digest-equal?
               (hash->producer-digest (json-get causal-ctx "producer_digest"))
               (hash->producer-digest live-pd-obj)))
-           (run-governed-decode!
+           (run-scoped-decode!
             (lambda ((p-str : :string) (m-toks : :fixnum))
               (set! dfa-handed-off? #t)
               (unless eff-disable-sharing?
@@ -98,7 +93,7 @@
                             (build-gen-req s req-id p-str m-toks #f ban-substr eff-sid eff-ttl
                                            timeout-ms contract c4-receipt live-prod-key
                                            spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                           cdfa dfa-owned? stop-seqs sampling priority-boost gov)))
+                                           cdfa dfa-owned? stop-seqs sampling priority-boost scope)))
                 (set! gpu-plen plen)
                 (enqueue-request! s greq)
                 (let wait-loop ()
@@ -123,7 +118,7 @@
                         (values (cdr (assq 'text info)) (cdr (assq 'n-gen info)) seal-ok?)))
                      (else (wait-loop))))))))
            (cb (evidence-store-execute-or-bypass!
-                 ev-store s.facts causal-ctx prompt-str max-toks run-governed-decode!))
+                 ev-store s.facts causal-ctx prompt-str max-toks run-scoped-decode!))
            (text (or (json-get cb "text") ""))
            (n-gen (let ((v (json-get cb "thinking_tokens"))) (if (fixnum? v) v 0)))
            (tier (or (json-get cb "selected_tier") "tier-full-cold"))
@@ -167,13 +162,8 @@
           (when (pair? plans)
             (hash-put! kont-meta "fact_invalidation_plans" plans))))
       (hash-put! kont-meta "causal_bypass" cb)
-      (when (and (kv-isolation-context-explicit? gov) (not (hash-get kont-meta "governance")))
-        (hash-put! kont-meta "governance" (kv-isolation-context->hash gov "")))
-      (when marlin-ctx
-        (let ((mrcpt (finalize-marlin-dispatch! marlin-ctx (if (string? text) text "") reason live-prod-key)))
-          (when mrcpt
-            (hash-put! kont-meta "marlin_handoff" mrcpt))))
-      (attach-control-plane-envelope! kont-meta ctrl-env)
+      (when (and (kv-scope-explicit? scope) (not (hash-get kont-meta "kv_scope")))
+        (hash-put! kont-meta "kv_scope" (kv-scope->hash scope "")))
       (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
         (hash-put! kont-meta "c4_graph_kv" c4-receipt))
       (if stream?

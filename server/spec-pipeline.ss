@@ -18,7 +18,7 @@
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
-        :tao3k/kontinuum/server/trust-governance
+        :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/lineage-pool)
@@ -146,9 +146,9 @@
                            ("propose_avg_us" avg-prop-us))))))
     (when receipt-obj
       (hash-put! ht "plan_verification" receipt-obj))
-    (let ((gov-pair (assq 'governance info)))
-      (when (and gov-pair (hash-table? (cdr gov-pair)))
-        (hash-put! ht "governance" (cdr gov-pair))))
+    (let ((scope-pair (assq 'kv-scope info)))
+      (when (and scope-pair (hash-table? (cdr scope-pair)))
+        (hash-put! ht "kv_scope" (cdr scope-pair))))
     (when c4-receipt
       (hash-put! c4-receipt "prompt_tokens" plen)
       (hash-put! c4-receipt "prefix_hit_tokens" ttl-cached)
@@ -259,7 +259,7 @@
               (if (and reused
                        (using (ps reused :- pinned-session)
                          (and (< now ps.expire-ms)
-                              (let-values (((ok? rsn) (governed-kv-prefix-admit ps.gov r.gov "" "" #t)))
+                              (let-values (((ok? rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #t)))
                                 (set! r.kv-admit-reason rsn)
                                 ok?)
                               (or ps.offload
@@ -271,7 +271,7 @@
                        (using (gp g-spine :- pinned-session)
                          (and (< now gp.expire-ms)
                               (or gp.seq gp.offload)
-                              (let-values (((ok? _rsn) (governed-kv-prefix-admit gp.gov r.gov "" "" #f)))
+                              (let-values (((ok? _rsn) (kv-scope-admit-prefix gp.gov r.gov "" "" #f)))
                                 ok?))))
                 (using (gp g-spine :- pinned-session) (shared-prefix-len gp.pvec r.pvec))
                 0))
@@ -563,10 +563,10 @@
                     (gov-in #f))
   (using (s st :- server-state)
     (let* ((t-tok0 (now-s))
-           (gov (if (kv-isolation-context? gov-in)
+           (gov (if (kv-scope? gov-in)
                   gov-in
-                  (default-kv-isolation-context producer-key)))
-           (scope-key (kv-isolation-context-composite-scope-key gov))
+                  (default-kv-scope producer-key)))
+           (scope-key (kv-scope-composite-scope-key gov))
            (pvec (encode-to-vector s.tok prompt-str))
            (plen (fxmax 1 (vector-length pvec)))
            (pvec-safe (if (fx> (vector-length pvec) 0) pvec (vector (c-kont-tok-eos-id s.tok))))
