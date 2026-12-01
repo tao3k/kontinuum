@@ -26,6 +26,7 @@
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/rollback-engine
+        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
         :tao3k/kontinuum/compiler/ascent-scheduler/admission)
 
 (export scheduler-loop!)
@@ -41,6 +42,7 @@
         (when (and (null? active)
                    (null? s.pending-reqs)
                    (not (server-shutting-down?))
+                   (not (has-scheduler-exclusive? s))
                    (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
                    (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
           (mutex-unlock! s.q-mutex s.q-cv)
@@ -68,6 +70,10 @@
           (when (pair? pending-waiters)
             (atomic-fxbox-fetch-add! s.zero-sleep-reclaims (length pending-waiters) (memory-order relaxed))
             (for-each (lambda (c) (completion-try-post! c #t)) pending-waiters)))
+        (when (and (null? active) (has-scheduler-exclusive? s))
+          (mutex-unlock! s.q-mutex)
+          (drain-scheduler-exclusive! s)
+          (mutex-lock! s.q-mutex))
         (if (server-shutting-down?)
           (begin
             (for-each

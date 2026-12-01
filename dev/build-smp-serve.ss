@@ -52,6 +52,7 @@
     "server/online-cut-policy"
     "server/metrics-routes"
     "server/rollback-engine"
+    "server/actor-protocol/semantic-repair-actor"
     "server/scheduler-core"
     "server/actor-protocol/ensemble-host"
     "server/actor-protocol/engine-actor"

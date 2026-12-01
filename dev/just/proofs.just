@@ -143,6 +143,12 @@ verify-quint:
     quint typecheck dev/proofs/quint/transactional-plan-rollback/distributed_actor_cluster.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/distributed_actor_cluster.qnt
     quint run --invariant=clusterSafetyInv --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/distributed_actor_cluster.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/model_spec_and_provider.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/model_spec_and_provider.qnt
+    quint run --invariant=modelSpecSafetyInv --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/model_spec_and_provider.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/srfi226_bytedfa_cow_repair.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/srfi226_bytedfa_cow_repair.qnt
+    quint run --invariant=repairSafetyInv --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/srfi226_bytedfa_cow_repair.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -175,6 +181,8 @@ verify-lean:
     lean -DwarningAsError=true dev/proofs/lean/LeverageGatedSubstrate.lean
     lean -DwarningAsError=true dev/proofs/lean/ActorSmpZeroSleepWakeup.lean
     lean -DwarningAsError=true dev/proofs/lean/DistributedActorCluster.lean
+    lean -DwarningAsError=true dev/proofs/lean/ModelSpecDecoupling.lean
+    lean -DwarningAsError=true dev/proofs/lean/Srfi226ByteDfaCowRepair.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

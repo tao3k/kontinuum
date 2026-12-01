@@ -17,6 +17,7 @@
 
 (import :std/actor
         :std/control
+        :std/error
         :std/sync/atomic
         :std/sync/completion
         :std/sync/threads
@@ -26,7 +27,8 @@
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types
-        :tao3k/kontinuum/server/spec-pipeline)
+        :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
 (export proto:/kontinuum-engine
         submit-actor-req-and-await!
@@ -157,6 +159,31 @@
                                            (if eff-host
                                              (parameterize ((current-actor-host eff-host)) (exec-rel))
                                              (exec-rel))))))
+                                   (serve))
+                                  (['generate-repairable req-id prompt-str max-toks dfa-regex ckpt-delim
+                                    prefix-max-steps forbidden-substr retract-first? max-repairs]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (let ((in-reply @envelope))
+                                     (spawn/name (list 'kont-repair-actor req-id)
+                                       (lambda ()
+                                         (let ((exec-rep
+                                                (lambda ()
+                                                  (with-actor-context `((req-id . ,req-id)
+                                                                        (linear-mode . ,s.linear-mode))
+                                                    (lambda ()
+                                                      (let ((info
+                                                             (with-catch
+                                                               (lambda (e) `((accepted . #f) (error . ,(error-message e))))
+                                                               (lambda ()
+                                                                 (run-srfi226-dfa-cow-repair!
+                                                                   s req-id prompt-str max-toks dfa-regex
+                                                                   ckpt-delim prefix-max-steps
+                                                                   forbidden-substr (and retract-first? #t)
+                                                                   max-repairs)))))
+                                                        (send-reply! info in-reply)))))))
+                                           (if eff-host
+                                             (parameterize ((current-actor-host eff-host)) (exec-rep))
+                                             (exec-rep))))))
                                    (serve))
                                   ('stop
                                    (--> 'stopped)))))))

@@ -315,3 +315,20 @@ int32_t kont_linear_backend_self_test(void) {
     kont_linear_register_external(NULL);
     return ok ? 1 : 0;
 }
+
+#if !(defined(KONT_ENABLE_METAL) && defined(__APPLE__))
+int32_t kont_linear_mps_register_external(void) { return 0; }
+int32_t kont_linear_mps_unregister_external(void) { return kont_linear_register_external(NULL); }
+uint64_t kont_linear_mps_dispatch_count(void) { return 0ULL; }
+void kont_linear_mps_reset_stats(void) {}
+int32_t kont_linear_mps_verify_and_bench(uint32_t B, uint32_t hidden_dim,
+                                         uint32_t ffn_dim, uint32_t iters,
+                                         double *out_mps_ms, double *out_audit_ms,
+                                         float *out_max_abs_diff) {
+    (void)B; (void)hidden_dim; (void)ffn_dim; (void)iters;
+    if (out_mps_ms) *out_mps_ms = 0.0;
+    if (out_audit_ms) *out_audit_ms = 0.0;
+    if (out_max_abs_diff) *out_max_abs_diff = 0.0f;
+    return 0;
+}
+#endif

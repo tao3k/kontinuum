@@ -53,6 +53,12 @@
   c-kont-engine-set-wake-fd c-kont-engine-ticket-status
   c-kont-linear-resolve-det-flag c-kont-linear-active-provider-name
   c-kont-linear-active-is-0ulp c-kont-linear-backend-self-test
+  c-kont-linear-mps-register-external c-kont-linear-mps-unregister-external
+  c-kont-linear-mps-dispatch-count c-kont-linear-mps-reset-stats
+  c-kont-linear-mps-verify-and-bench-f64
+  c-kont-model-spec-attn-kind c-kont-model-spec-ffn-kind
+  c-kont-model-spec-layer-op-count c-kont-model-spec-model-digest
+  c-kont-model-spec-model-summary c-kont-model-spec-self-test
   c-kont-engine-inflight-slots c-kont-engine-batch-logits-fnv64 c-kont-engine-batch-logits-equal
   c-kont-engine-gpu-timeline-reset c-kont-engine-gpu-cmd-count
   c-kont-engine-gpu-active-ms-total c-kont-engine-gpu-union-active-ms-total
@@ -193,6 +199,17 @@
   c-kont-linear-active-provider-name
   c-kont-linear-active-is-0ulp
   c-kont-linear-backend-self-test
+  c-kont-linear-mps-register-external
+  c-kont-linear-mps-unregister-external
+  c-kont-linear-mps-dispatch-count
+  c-kont-linear-mps-reset-stats
+  c-kont-linear-mps-verify-and-bench-f64
+  c-kont-model-spec-attn-kind
+  c-kont-model-spec-ffn-kind
+  c-kont-model-spec-layer-op-count
+  c-kont-model-spec-model-digest
+  c-kont-model-spec-model-summary
+  c-kont-model-spec-self-test
   c-kont-engine-inflight-slots
   c-kont-engine-batch-logits-fnv64
   c-kont-engine-batch-logits-equal
@@ -263,10 +280,13 @@
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
   (c-declare "#include \"kont_linear_backend.h\"")
+  (c-declare "#include \"kont_model_spec.h\"")
   (c-declare "#include \"kont_dfa.h\"")
   (c-declare "#include \"kont_sampler.h\"")
   (c-declare "#include <string.h>")
   (c-declare "static char *kont_linear_active_provider_name_shim(const char *b, const char *m, uint32_t dt) { return (char *)kont_linear_active_provider_name(b, m, dt); }")
+  (c-declare "static char *kont_model_spec_model_summary_shim(const kont_model_t *m) { return (char *)kont_model_spec_model_summary(m); }")
+  (c-declare "static int32_t kont_linear_mps_verify_and_bench_f64_shim(uint32_t B, uint32_t H, uint32_t F, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; int32_t ok = kont_linear_mps_verify_and_bench(B, H, F, iters, &mps_ms, &audit_ms, &max_d); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; return ok; }")
   (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
   (c-declare "static char *kont_dtype_name_shim(int32_t dt) { return (char *)kont_dtype_name((kont_dtype_t)dt); }")
   (c-declare "static char *kont_format_name_shim(int32_t fk) { return (char *)kont_format_name((kont_format_kind_t)fk); }")
@@ -542,6 +562,17 @@
               c-kont-linear-active-provider-name
               c-kont-linear-active-is-0ulp
               c-kont-linear-backend-self-test
+              c-kont-linear-mps-register-external
+              c-kont-linear-mps-unregister-external
+              c-kont-linear-mps-dispatch-count
+              c-kont-linear-mps-reset-stats
+              c-kont-linear-mps-verify-and-bench-f64
+              c-kont-model-spec-attn-kind
+              c-kont-model-spec-ffn-kind
+              c-kont-model-spec-layer-op-count
+              c-kont-model-spec-model-digest
+              c-kont-model-spec-model-summary
+              c-kont-model-spec-self-test
               c-kont-engine-inflight-slots
               c-kont-engine-batch-logits-fnv64
               c-kont-engine-batch-logits-equal
@@ -746,6 +777,28 @@
     (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32) int32 "kont_linear_active_is_0ulp"))
   (define c-kont-linear-backend-self-test
     (c-lambda () int32 "kont_linear_backend_self_test"))
+  (define c-kont-linear-mps-register-external
+    (c-lambda () int32 "kont_linear_mps_register_external"))
+  (define c-kont-linear-mps-unregister-external
+    (c-lambda () int32 "kont_linear_mps_unregister_external"))
+  (define c-kont-linear-mps-dispatch-count
+    (c-lambda () unsigned-int64 "kont_linear_mps_dispatch_count"))
+  (define c-kont-linear-mps-reset-stats
+    (c-lambda () void "kont_linear_mps_reset_stats"))
+  (define c-kont-linear-mps-verify-and-bench-f64
+    (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_linear_mps_verify_and_bench_f64_shim"))
+  (define c-kont-model-spec-attn-kind
+    (c-lambda (kont_model_t*) int32 "kont_model_spec_attn_kind"))
+  (define c-kont-model-spec-ffn-kind
+    (c-lambda (kont_model_t*) int32 "kont_model_spec_ffn_kind"))
+  (define c-kont-model-spec-layer-op-count
+    (c-lambda (kont_model_t*) unsigned-int32 "kont_model_spec_layer_op_count"))
+  (define c-kont-model-spec-model-digest
+    (c-lambda (kont_model_t*) unsigned-int64 "kont_model_spec_model_digest"))
+  (define c-kont-model-spec-model-summary
+    (c-lambda (kont_model_t*) nonnull-char-string "kont_model_spec_model_summary_shim"))
+  (define c-kont-model-spec-self-test
+    (c-lambda () int32 "kont_model_spec_self_test"))
   (define c-kont-engine-inflight-slots (c-lambda (kont_engine_t*) int32 "kont_engine_inflight_slots"))
   (define c-kont-engine-batch-logits-fnv64 (c-lambda (kont_engine_t* unsigned-int32) unsigned-int64 "kont_engine_batch_logits_fnv64"))
   (define c-kont-engine-batch-logits-equal (c-lambda (kont_engine_t* unsigned-int32 unsigned-int32) int32 "kont_engine_batch_logits_equal"))

@@ -78,6 +78,10 @@
           ("kv_dtype" (c-kont-dtype-name (c-kont-model-kv-dtype s.model)))
           ("arch" (c-kont-model-arch-name s.model))
           ("has_qk_norm" (= (c-kont-model-has-qk-norm s.model) 1))
+          ("model_spec"
+           (hash ("summary" (c-kont-model-spec-model-summary s.model))
+                 ("layer_ops" (c-kont-model-spec-layer-op-count s.model))
+                 ("topology_digest" (c-kont-model-spec-model-digest s.model))))
           ("model" s.model-name)
           ("continuous_batching" #t)
           ("max_batch" s.max-batch)
