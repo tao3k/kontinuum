@@ -30,7 +30,7 @@
   c-kont-model-save-safetensors c-kont-model-load-safetensors c-kont-verify-safetensors-roundtrip
   c-kont-model-save-gguf c-kont-verify-gguf-roundtrip c-kont-verify-qwen3-qk-norm-parity
   c-kont-verify-multiarch-qwen3-llama3-0ulp c-kont-verify-kv-quant-0ulp
-  c-kont-verify-mla-moe-0ulp c-kont-verify-mla-moe-gguf-0ulp
+  c-kont-verify-mla-moe-0ulp c-kont-verify-mla-moe-gguf-0ulp c-kont-bench-mla-moe-ms
   c-kont-emit-mla-moe-e2e-fixture c-kont-emit-multiarch-e2e-fixture
   c-kont-decode-ctx-create c-kont-decode-ctx-destroy c-kont-model-decode-step
   c-kont-batch-ctx-create c-kont-batch-ctx-destroy c-kont-batch-reset
@@ -144,6 +144,7 @@
   c-kont-verify-kv-quant-0ulp
   c-kont-verify-mla-moe-0ulp
   c-kont-verify-mla-moe-gguf-0ulp
+  c-kont-bench-mla-moe-ms
   c-kont-emit-mla-moe-e2e-fixture
   c-kont-emit-multiarch-e2e-fixture
   c-kont-decode-ctx-create
@@ -492,6 +493,7 @@
               c-kont-verify-kv-quant-0ulp
               c-kont-verify-mla-moe-0ulp
               c-kont-verify-mla-moe-gguf-0ulp
+              c-kont-bench-mla-moe-ms
               c-kont-emit-mla-moe-e2e-fixture
               c-kont-emit-multiarch-e2e-fixture
               c-kont-decode-ctx-create
@@ -678,6 +680,7 @@
   (define c-kont-verify-kv-quant-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_kv_quant_0ulp"))
   (define c-kont-verify-mla-moe-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mla_moe_0ulp"))
   (define c-kont-verify-mla-moe-gguf-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mla_moe_gguf_0ulp"))
+  (define c-kont-bench-mla-moe-ms (c-lambda (nonnull-char-string int32 int32 unsigned-int32) double "kont_bench_mla_moe_ms"))
   (define c-kont-emit-mla-moe-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_mla_moe_e2e_fixture"))
   (define c-kont-emit-multiarch-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_multiarch_e2e_fixture"))
 

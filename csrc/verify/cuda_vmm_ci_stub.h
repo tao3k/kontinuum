@@ -93,9 +93,26 @@ static thread_local dim3 blockIdx(0u, 0u, 0u);
 static thread_local dim3 threadIdx(0u, 0u, 0u);
 
 static inline void __syncthreads(void) {}
+static inline void __syncwarp(unsigned = 0xffffffffu) {}
 static inline float __fadd_rn(float a, float b) { return a + b; }
 static inline float __fmul_rn(float a, float b) { return a * b; }
 static inline float __shfl_down_sync(unsigned, float v, unsigned) { return v; }
+static inline float __shfl_sync(unsigned, float v, int) { return v; }
+static inline float __uint_as_float(uint32_t u) {
+    float f = 0.0f;
+    std::memcpy(&f, &u, sizeof(float));
+    return f;
+}
+static inline __half __float2half(float f) {
+    uint32_t bits = 0u;
+    std::memcpy(&bits, &f, sizeof(float));
+    uint32_t sign = (bits >> 16) & 0x8000u;
+    int32_t  exp  = (int32_t)((bits >> 23) & 0xFFu) - 127 + 15;
+    uint32_t mant = bits & 0x7FFFFFu;
+    if (exp <= 0) return (__half)sign;
+    if (exp >= 31) return (__half)(sign | 0x7C00u);
+    return (__half)(sign | ((uint32_t)exp << 10) | (mant >> 13));
+}
 static inline float __half2float(__half h) {
     uint32_t sign = ((uint32_t)(h & 0x8000u)) << 16;
     uint32_t exp  = (h >> 10) & 0x1Fu;

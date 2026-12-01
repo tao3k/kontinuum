@@ -1,10 +1,10 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Zero-Copy POSIX `mmap` GGUF v2/v3 Reader, Model-Family Metadata Decoder
- * (`qwen2`, `qwen3`, `llama`, `deepseek2`), and Format Registry Plugin
- * (ADR-0006 Step B). GGUF v3 writer and roundtrip/Qwen3 parity verifiers
- * live in `csrc/formats/gguf_writer.c`.
+ * Zero-Copy POSIX `mmap` GGUF v2/v3 Reader, Orthogonal Frontier Metadata
+ * Decoder (GQA / QK-Norm / MLA / DSA Sparse-MLA / Sparse MoE 3D Stacked
+ * `[K, N, E]` Experts & Merged `attn_kv_b.weight`), and Format Registry
+ * Plugin (ADR-0006, ADR-0020 & ADR-0023).
  */
 
 #include "gguf_internal.h"
@@ -196,12 +196,19 @@ static uint8_t *unpack_ggml_q4_0_to_soa(const uint8_t *src, size_t avail, uint32
     return dst;
 }
 
-/* Bind one 2D matrix from zero-copy GGUF mmap into `kont_weight_tensor_t` (and
- * optionally populate legacy typed pointers if uniformly F32/F16/Q4_0). */
+/* Bind one 2D matrix (or 3D stacked view `[cols, d1, d2]` with `d1*d2 == rows`)
+ * from zero-copy GGUF mmap into `kont_weight_tensor_t` with fail-closed shape check. */
 static int bind_gguf_matrix(kont_weight_tensor_t *wt, const gguf_tensor_desc_t *td,
                             uint32_t rows, uint32_t cols,
                             const uint8_t *data_base, size_t data_size) {
     if (!wt || !td || td->offset >= data_size) return 0;
+    if (td->n_dims == 2u) {
+        if (td->dims[0] != (uint64_t)cols || td->dims[1] != (uint64_t)rows) return 0;
+    } else if (td->n_dims == 3u) {
+        if (td->dims[0] != (uint64_t)cols || td->dims[1] * td->dims[2] != (uint64_t)rows) return 0;
+    } else {
+        return 0;
+    }
     const uint8_t *src = data_base + td->offset;
     size_t rem = data_size - (size_t)td->offset;
     if (td->kont_dtype == KONT_DTYPE_Q4_0) {
@@ -217,13 +224,95 @@ static int bind_gguf_matrix(kont_weight_tensor_t *wt, const gguf_tensor_desc_t *
     }
     size_t need = kont_dtype_matrix_bytes(td->kont_dtype, rows, cols);
     if (need == 0u || rem < need) return 0;
-    /* True zero-copy view directly into POSIX mmap! */
+    /* True zero-copy view directly into POSIX mmap (ADR-0023, Lean Thm 108). */
     wt->data     = src;
     wt->byte_len = need;
     wt->rows     = rows;
     wt->cols     = cols;
     wt->dtype    = td->kont_dtype;
     wt->owned    = 0u;
+    return 1;
+}
+
+/* Fail-closed 3D stacked `[cols, rows_per_exp, n_experts]` OR flat 2D
+ * `[cols, n_experts * rows_per_exp]` expert tensor binder (ADR-0023). */
+static int bind_gguf_expert_tensor(kont_weight_tensor_t *wt, const gguf_tensor_desc_t *td,
+                                   uint32_t n_experts, uint32_t rows_per_exp, uint32_t cols,
+                                   const uint8_t *data_base, size_t data_size) {
+    if (!td || n_experts == 0u || rows_per_exp == 0u || cols == 0u) return 0;
+    if (td->n_dims == 3u) {
+        if (td->dims[0] != (uint64_t)cols ||
+            td->dims[1] != (uint64_t)rows_per_exp ||
+            td->dims[2] != (uint64_t)n_experts) {
+            return 0;
+        }
+    } else if (td->n_dims != 2u ||
+               td->dims[0] != (uint64_t)cols ||
+               td->dims[1] != (uint64_t)n_experts * (uint64_t)rows_per_exp) {
+        return 0;
+    }
+    return bind_gguf_matrix(wt, td, n_experts * rows_per_exp, cols, data_base, data_size);
+}
+
+/* Adapt merged frontier `blk.L.attn_kv_b.weight` (`[r_kv, n_heads*(d_nope + d_v)]`
+ * or 3D `[r_kv, d_nope + d_v, n_heads]`) into quantized `wt_uk` & `wt_uv` with
+ * zero dequantization loss (ADR-0023, Lean Thm 109). */
+static int split_merged_kv_b_tensor(kont_weight_tensor_t *wt_uk, kont_weight_tensor_t *wt_uv,
+                                    const gguf_tensor_desc_t *td,
+                                    uint32_t n_heads, uint32_t d_nope, uint32_t d_v, uint32_t r_kv,
+                                    const uint8_t *data_base, size_t data_size) {
+    if (!wt_uk || !wt_uv || !td || td->offset >= data_size) return 0;
+    uint32_t hd_tot = d_nope + d_v;
+    int shape_ok =
+        (td->n_dims == 2u && td->dims[0] == (uint64_t)r_kv && td->dims[1] == (uint64_t)n_heads * hd_tot) ||
+        (td->n_dims == 3u && td->dims[0] == (uint64_t)r_kv && td->dims[1] == (uint64_t)hd_tot && td->dims[2] == (uint64_t)n_heads);
+    if (!shape_ok) return 0;
+
+    const uint8_t *src = data_base + td->offset;
+    size_t rem = data_size - (size_t)td->offset;
+    uint32_t uk_rows = n_heads * d_nope;
+    uint32_t uv_rows = n_heads * d_v;
+
+    if (td->kont_dtype == KONT_DTYPE_Q4_0) {
+        if ((r_kv & 31u) != 0u) return 0;
+        size_t row_b = (size_t)(r_kv / 32u) * 18u;
+        size_t tot_b = (size_t)n_heads * hd_tot * row_b;
+        if (rem < tot_b) return 0;
+        uint8_t *raw_uk = (uint8_t *)malloc((size_t)uk_rows * row_b);
+        uint8_t *raw_uv = (uint8_t *)malloc((size_t)uv_rows * row_b);
+        if (!raw_uk || !raw_uv) { free(raw_uk); free(raw_uv); return 0; }
+        for (uint32_t h = 0u; h < n_heads; ++h) {
+            const uint8_t *hsrc = src + (size_t)h * hd_tot * row_b;
+            memcpy(raw_uk + (size_t)h * d_nope * row_b, hsrc, (size_t)d_nope * row_b);
+            memcpy(raw_uv + (size_t)h * d_v    * row_b, hsrc + (size_t)d_nope * row_b, (size_t)d_v * row_b);
+        }
+        uint8_t *soa_uk = unpack_ggml_q4_0_to_soa(raw_uk, (size_t)uk_rows * row_b, uk_rows, r_kv);
+        uint8_t *soa_uv = unpack_ggml_q4_0_to_soa(raw_uv, (size_t)uv_rows * row_b, uv_rows, r_kv);
+        free(raw_uk);
+        free(raw_uv);
+        if (!soa_uk || !soa_uv) { free(soa_uk); free(soa_uv); return 0; }
+        wt_uk->data = soa_uk; wt_uk->byte_len = kont_q4_matrix_bytes(uk_rows, r_kv);
+        wt_uk->rows = uk_rows; wt_uk->cols = r_kv; wt_uk->dtype = KONT_DTYPE_Q4_0; wt_uk->owned = 1u;
+        wt_uv->data = soa_uv; wt_uv->byte_len = kont_q4_matrix_bytes(uv_rows, r_kv);
+        wt_uv->rows = uv_rows; wt_uv->cols = r_kv; wt_uv->dtype = KONT_DTYPE_Q4_0; wt_uv->owned = 1u;
+        return 1;
+    }
+
+    size_t row_b = kont_dtype_matrix_bytes(td->kont_dtype, 1u, r_kv);
+    size_t tot_b = (size_t)n_heads * hd_tot * row_b;
+    if (row_b == 0u || rem < tot_b) return 0;
+    uint8_t *dst_uk = kont_alloc_aligned_u8((size_t)uk_rows * row_b);
+    uint8_t *dst_uv = kont_alloc_aligned_u8((size_t)uv_rows * row_b);
+    if (!dst_uk || !dst_uv) { free(dst_uk); free(dst_uv); return 0; }
+    for (uint32_t h = 0u; h < n_heads; ++h) {
+        const uint8_t *hsrc = src + (size_t)h * hd_tot * row_b;
+        memcpy(dst_uk + (size_t)h * d_nope * row_b, hsrc, (size_t)d_nope * row_b);
+        memcpy(dst_uv + (size_t)h * d_v    * row_b, hsrc + (size_t)d_nope * row_b, (size_t)d_v * row_b);
+    }
+    wt_uk->data = dst_uk; wt_uk->byte_len = (size_t)uk_rows * row_b;
+    wt_uk->rows = uk_rows; wt_uk->cols = r_kv; wt_uk->dtype = td->kont_dtype; wt_uk->owned = 1u;
+    wt_uv->data = dst_uv; wt_uv->byte_len = (size_t)uv_rows * row_b;
+    wt_uv->rows = uv_rows; wt_uv->cols = r_kv; wt_uv->dtype = td->kont_dtype; wt_uv->owned = 1u;
     return 1;
 }
 
@@ -486,9 +575,23 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
             snprintf(tname, sizeof(tname), "blk.%u.attn_k_rope.weight", l);
             if (!bind_gguf_matrix(&lw->wt_mla_kr, find_gguf_tensor(ts, tensor_count, tname), mla_qk_rope_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
             snprintf(tname, sizeof(tname), "blk.%u.attn_k_b.weight", l);
-            if (!bind_gguf_matrix(&lw->wt_mla_uk, find_gguf_tensor(ts, tensor_count, tname), n_heads * mla_qk_nope_dim, mla_kv_lora_rank, data_base, data_size)) { ok = 0; break; }
+            const gguf_tensor_desc_t *td_kb = find_gguf_tensor(ts, tensor_count, tname);
             snprintf(tname, sizeof(tname), "blk.%u.attn_v_b.weight", l);
-            if (!bind_gguf_matrix(&lw->wt_mla_uv, find_gguf_tensor(ts, tensor_count, tname), n_heads * m->mla_v_head_dim, mla_kv_lora_rank, data_base, data_size)) { ok = 0; break; }
+            const gguf_tensor_desc_t *td_vb = find_gguf_tensor(ts, tensor_count, tname);
+            if (td_kb && td_vb) {
+                if (!bind_gguf_matrix(&lw->wt_mla_uk, td_kb, n_heads * mla_qk_nope_dim, mla_kv_lora_rank, data_base, data_size) ||
+                    !bind_gguf_matrix(&lw->wt_mla_uv, td_vb, n_heads * m->mla_v_head_dim, mla_kv_lora_rank, data_base, data_size)) {
+                    ok = 0; break;
+                }
+            } else {
+                snprintf(tname, sizeof(tname), "blk.%u.attn_kv_b.weight", l);
+                const gguf_tensor_desc_t *td_kvb = find_gguf_tensor(ts, tensor_count, tname);
+                if (!split_merged_kv_b_tensor(&lw->wt_mla_uk, &lw->wt_mla_uv, td_kvb,
+                                              n_heads, mla_qk_nope_dim, m->mla_v_head_dim,
+                                              mla_kv_lora_rank, data_base, data_size)) {
+                    ok = 0; break;
+                }
+            }
         } else {
             snprintf(tname, sizeof(tname), "blk.%u.attn_q.weight", l);
             if (!bind_gguf_matrix(&lw->wt_q, find_gguf_tensor(ts, tensor_count, tname), hidden_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
@@ -540,11 +643,11 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
                     !load_gguf_vec_f32(lw->moe_router_bias, n_routed_experts, tbias, data_base, data_size)) { ok = 0; break; }
             }
             snprintf(tname, sizeof(tname), "blk.%u.ffn_gate_exps.weight", l);
-            if (!bind_gguf_matrix(&lw->wt_moe_gate, find_gguf_tensor(ts, tensor_count, tname), n_routed_experts * moe_ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            if (!bind_gguf_expert_tensor(&lw->wt_moe_gate, find_gguf_tensor(ts, tensor_count, tname), n_routed_experts, moe_ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
             snprintf(tname, sizeof(tname), "blk.%u.ffn_up_exps.weight", l);
-            if (!bind_gguf_matrix(&lw->wt_moe_up, find_gguf_tensor(ts, tensor_count, tname), n_routed_experts * moe_ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
+            if (!bind_gguf_expert_tensor(&lw->wt_moe_up, find_gguf_tensor(ts, tensor_count, tname), n_routed_experts, moe_ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }
             snprintf(tname, sizeof(tname), "blk.%u.ffn_down_exps.weight", l);
-            if (!bind_gguf_matrix(&lw->wt_moe_down, find_gguf_tensor(ts, tensor_count, tname), n_routed_experts * hidden_dim, moe_ffn_dim, data_base, data_size)) { ok = 0; break; }
+            if (!bind_gguf_expert_tensor(&lw->wt_moe_down, find_gguf_tensor(ts, tensor_count, tname), n_routed_experts, hidden_dim, moe_ffn_dim, data_base, data_size)) { ok = 0; break; }
             if (shared_ffn_dim > 0u) {
                 snprintf(tname, sizeof(tname), "blk.%u.ffn_gate_shexp.weight", l);
                 if (!bind_gguf_matrix(&lw->wt_moe_sh_gate, find_gguf_tensor(ts, tensor_count, tname), shared_ffn_dim, hidden_dim, data_base, data_size)) { ok = 0; break; }

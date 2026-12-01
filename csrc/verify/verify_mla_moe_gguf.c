@@ -13,6 +13,7 @@
  */
 
 #include "kont_internal.h"
+#include "../formats/gguf_internal.h"
 
 #include <errno.h>
 #include <math.h>
@@ -20,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #define KONT_MOE_FIXTURE_VOCAB 320u
@@ -310,6 +312,79 @@ static int verify_one_gguf_roundtrip(const char *backend_name, int is_mla,
     return ok;
 }
 
+/* Verify frontier merged 3D `blk.L.attn_kv_b.weight` loads bit-identically to split
+ * `attn_k_b.weight` + `attn_v_b.weight` across superblock K-quant and Q4_0 (ADR-0023). */
+static int verify_merged_kv_b_bit_identical(const char *backend_name, int32_t target_dtype, uint32_t salt) {
+    kont_model_t *m_src = kont_model_create_mla_moe(2u, 256u, 4u, 256u, 64u, 32u, 8u, 2u, 256u, 256u, 256u, 8u, 7700ULL + salt);
+    if (!m_src) return 0;
+    if (kont_model_set_moe_routing_kind(m_src, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS) != 0 ||
+        kont_model_set_mla_sparse_topk_blocks(m_src, 3u) != 0) {
+        kont_model_destroy(m_src);
+        return 0;
+    }
+
+    char p_split[256], p_merged[256];
+    snprintf(p_split,  sizeof(p_split),  "/tmp/kont-kvb-split-%ld-%d.gguf",  (long)getpid(), target_dtype);
+    snprintf(p_merged, sizeof(p_merged), "/tmp/kont-kvb-merged-%ld-%d.gguf", (long)getpid(), target_dtype);
+    int saved = kont_model_save_gguf(m_src, p_split, target_dtype) &&
+                kont_model_save_gguf_merged_kv_b(m_src, p_merged, target_dtype);
+    kont_model_destroy(m_src);
+    if (!saved) { unlink(p_split); unlink(p_merged); return 0; }
+
+    kont_model_t *m_split  = kont_model_load(p_split,  "auto", "auto", 8u);
+    kont_model_t *m_merged = kont_model_load(p_merged, "auto", "auto", 8u);
+    unlink(p_split);
+    unlink(p_merged);
+    if (!m_split || !m_merged) {
+        kont_model_destroy(m_split); kont_model_destroy(m_merged);
+        return 0;
+    }
+
+    int ok = (kont_model_set_kv_dtype(m_split, (int32_t)KONT_DTYPE_Q8_0) == 0 &&
+              kont_model_set_kv_dtype(m_merged, (int32_t)KONT_DTYPE_Q8_0) == 0);
+    if (ok) {
+        kont_arena_t *a = kont_arena_create(64u, kont_model_kv_block_bytes(m_split));
+        kont_engine_t *e1 = a ? kont_engine_create(backend_name, m_split, a, 1u, 64u) : NULL;
+        kont_engine_t *e2 = a ? kont_engine_create(backend_name, m_merged, a, 1u, 64u) : NULL;
+        kont_batch_ctx_t *bc = kont_batch_ctx_create(m_split, 1u, 64u);
+        kont_seq_t *s1 = a ? kont_seq_create(a, 8u) : NULL;
+        kont_seq_t *s2 = a ? kont_seq_create(a, 8u) : NULL;
+        if (!a || !e1 || !e2 || !bc || !s1 || !s2) {
+            ok = 0;
+        } else {
+            for (uint32_t p = 0u; ok && p < 20u; ++p) {
+                int32_t tok = (int32_t)((p * 11u + 3u) % 256u);
+                int32_t lg  = (p + 1u == 20u) ? 1 : 0;
+                kont_batch_reset(bc);
+                kont_batch_push(bc, s1, p, tok, NULL);
+                if (kont_engine_batch_exec(e1, bc, 1, lg) != 1) { ok = 0; break; }
+                kont_batch_reset(bc);
+                kont_batch_push(bc, s2, p, tok, NULL);
+                if (kont_engine_batch_exec(e2, bc, 1, lg) != 1) { ok = 0; break; }
+            }
+            if (ok) {
+                const float *l1 = kont_engine_batch_logits_ptr(e1, 0u);
+                const float *l2 = kont_engine_batch_logits_ptr(e2, 0u);
+                if (!l1 || !l2 || memcmp(l1, l2, (size_t)m_split->vocab_size * sizeof(float)) != 0) {
+                    ok = 0;
+                }
+            }
+        }
+        if (s1) (void)kont_seq_release_all(s1);
+        if (s2) (void)kont_seq_release_all(s2);
+        if (bc) kont_batch_ctx_destroy(bc);
+        if (e1) kont_engine_destroy(e1);
+        if (e2) kont_engine_destroy(e2);
+        if (a) {
+            if (kont_arena_live_blocks(a) != 0u) ok = 0;
+            kont_arena_destroy(a);
+        }
+    }
+    kont_model_destroy(m_split);
+    kont_model_destroy(m_merged);
+    return ok;
+}
+
 int32_t kont_verify_mla_moe_gguf_0ulp(const char *backend_name) {
     if (!backend_name) return 0;
     static const int32_t dtypes[] = {
@@ -327,7 +402,87 @@ int32_t kont_verify_mla_moe_gguf_0ulp(const char *backend_name) {
         if (!verify_one_gguf_roundtrip(backend_name, 1, dtypes[i], (uint32_t)(i * 2u + 1u))) return 0;
         if (!verify_one_gguf_roundtrip(backend_name, 0, dtypes[i], (uint32_t)(i * 2u + 2u))) return 0;
     }
+    if (!verify_merged_kv_b_bit_identical(backend_name, (int32_t)KONT_DTYPE_Q4_K_M, 101u)) return 0;
+    if (!verify_merged_kv_b_bit_identical(backend_name, (int32_t)KONT_DTYPE_Q4_0,   102u)) return 0;
     return 1;
+}
+
+/* Measure wall-clock ms/decode-step for scaled frontier MLA/DSA+MoE or GQA+MoE
+ * across any of the 8 native quantized GGUF dtypes on CPU or Metal (ADR-0023). */
+double kont_bench_mla_moe_ms(const char *backend_name, int32_t is_mla,
+                             int32_t target_dtype, uint32_t n_steps) {
+    if (!backend_name || n_steps == 0u) return -1.0;
+    kont_model_t *m_src = is_mla
+        ? kont_model_create_mla_moe(2u, 1024u, 8u, 256u, 128u, 64u, 16u, 4u, 512u, 256u, 1024u, 16u, 9001ULL)
+        : kont_model_create_gqa_moe(2u, 1024u, 8u, 2u, 1u, 16u, 4u, 512u, 256u, 1024u, 16u, 9002ULL);
+    if (!m_src) return -1.0;
+    if (kont_model_set_moe_routing_kind(m_src, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS) != 0 ||
+        (is_mla && kont_model_set_mla_sparse_topk_blocks(m_src, 4u) != 0)) {
+        kont_model_destroy(m_src);
+        return -1.0;
+    }
+
+    char path[256];
+    snprintf(path, sizeof(path), "/tmp/kont-bench-mla-moe-%ld-%d-%d.gguf",
+             (long)getpid(), is_mla, target_dtype);
+    int saved = kont_model_save_gguf(m_src, path, target_dtype);
+    kont_model_destroy(m_src);
+    if (!saved) { unlink(path); return -1.0; }
+
+    kont_model_t *m = kont_model_load(path, "auto", "auto", 16u);
+    unlink(path);
+    if (!m || kont_model_set_kv_dtype(m, (int32_t)KONT_DTYPE_Q8_0) != 0) {
+        kont_model_destroy(m);
+        return -1.0;
+    }
+
+    const uint32_t prefill_n = 80u;
+    const uint32_t max_seq = prefill_n + n_steps + 8u;
+    const uint32_t max_blks = (max_seq + 15u) / 16u;
+    kont_arena_t *arena = kont_arena_create(max_blks + 4u, kont_model_kv_block_bytes(m));
+    kont_engine_t *eng  = arena ? kont_engine_create(backend_name, m, arena, 1u, max_seq) : NULL;
+    kont_batch_ctx_t *bc = kont_batch_ctx_create(m, 1u, max_seq);
+    kont_seq_t *seq = arena ? kont_seq_create(arena, max_blks) : NULL;
+    double ms_per_step = -1.0;
+
+    if (arena && eng && bc && seq) {
+        int ok = 1;
+        for (uint32_t p = 0u; ok && p < prefill_n; ++p) {
+            kont_batch_reset(bc);
+            kont_batch_push(bc, seq, p, (int32_t)((p * 17u + 3u) % 1024u), NULL);
+            if (kont_engine_batch_exec(eng, bc, 1, 0) != 1) ok = 0;
+        }
+        int32_t cur_tok = 42;
+        for (uint32_t w = 0u; ok && w < 2u; ++w) {
+            kont_batch_reset(bc);
+            kont_batch_push(bc, seq, prefill_n + w, cur_tok, NULL);
+            if (kont_engine_batch_exec(eng, bc, 1, 1) != 1) { ok = 0; break; }
+            cur_tok = kont_batch_result_token(bc, 0u);
+        }
+        if (ok) {
+            struct timespec t0, t1;
+            clock_gettime(CLOCK_MONOTONIC, &t0);
+            for (uint32_t s = 0u; ok && s < n_steps; ++s) {
+                kont_batch_reset(bc);
+                kont_batch_push(bc, seq, prefill_n + 2u + s, cur_tok, NULL);
+                if (kont_engine_batch_exec(eng, bc, 1, 1) != 1) { ok = 0; break; }
+                cur_tok = kont_batch_result_token(bc, 0u);
+            }
+            clock_gettime(CLOCK_MONOTONIC, &t1);
+            if (ok) {
+                double elapsed_ms = ((double)(t1.tv_sec - t0.tv_sec) * 1e3) +
+                                    ((double)(t1.tv_nsec - t0.tv_nsec) * 1e-6);
+                ms_per_step = elapsed_ms / (double)n_steps;
+            }
+        }
+    }
+
+    if (seq) (void)kont_seq_release_all(seq);
+    if (bc) kont_batch_ctx_destroy(bc);
+    if (eng) kont_engine_destroy(eng);
+    if (arena) kont_arena_destroy(arena);
+    kont_model_destroy(m);
+    return ms_per_step;
 }
 
 int32_t kont_emit_mla_moe_e2e_fixture(const char *kind, const char *out_dir, int32_t target_dtype) {

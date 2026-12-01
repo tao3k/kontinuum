@@ -36,8 +36,9 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/MultiChoiceCowFanout.lean][MultiChoiceCowFanout.lean]] (Theorems 87--89),
   [[file:lean/MlaLatentSparseMoe.lean][MlaLatentSparseMoe.lean]] (Theorems 90--95),
   [[file:lean/QuantizedMlaMoeDsa.lean][QuantizedMlaMoeDsa.lean]] (Theorems 96--99),
-  [[file:lean/ParametricQuantTileInvariance.lean][ParametricQuantTileInvariance.lean]] (Theorems 100--103), and
-  [[file:lean/GroupedAmxMlaMoeInvariance.lean][GroupedAmxMlaMoeInvariance.lean]] (Theorems 104--107) prove 107 unbounded algebraic,
+  [[file:lean/ParametricQuantTileInvariance.lean][ParametricQuantTileInvariance.lean]] (Theorems 100--103),
+  [[file:lean/GroupedAmxMlaMoeInvariance.lean][GroupedAmxMlaMoeInvariance.lean]] (Theorems 104--107), and
+  [[file:lean/FrontierGgufAndCudaMlaMoe.lean][FrontierGgufAndCudaMlaMoe.lean]] (Theorems 108--111) prove 111 unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -657,6 +658,18 @@ under [[file:../../init.ss][init.ss]].
   =grouped_amx_moe_0ulp_batch_invariance=,
   =all_eight_dtypes_total_non_silent_dispatch=, and
   =split8_flash_mla_canonical_partition_and_sram_bound=.
+
+** 31. Frontier 3D Stacked GGUF Experts, Merged =attn_kv_b= & CUDA 8-Dtype MLA/DSA/MoE (ADR-0023)
+- Clean spec: [[file:quint/frontier-gguf-cuda-mla-moe/frontier_gguf_cuda_mla_moe.qnt][frontier_gguf_cuda_mla_moe.qnt]]
+- Adversarial fault-injection suite: [[file:quint/frontier-gguf-cuda-mla-moe/frontier_gguf_cuda_mla_moe_adversarial.qnt][frontier_gguf_cuda_mla_moe_adversarial.qnt]]
+- Checked safety invariants (=invAll=, 6 invariants, 7/7 adversarial & positive tests including 6 negative-control mutants, 2,000 traces x 25 steps 0 violations):
+  =invSuperblockAligned=, =inv3DStackedShapeSound=, =invMergedKvBByteConserved=,
+  =invFixedWarp32TreeOrder=, =invNoUnloadWhileInflight=, =invBoundedInflightSlots=.
+- Accompanying Lean 4 proofs: Theorems 108--111 in [[file:lean/FrontierGgufAndCudaMlaMoe.lean][FrontierGgufAndCudaMlaMoe.lean]] (=-DwarningAsError=true=, 0 warnings, 0 =sorry=):
+  =expert_3d_stacked_view_bijection=,
+  =merged_kv_b_head_split_bijection=,
+  =cuda_metal_warp32_binary_tree_isomorphism=, and
+  =superblock_256_quant_footprint_and_alignment=.
 
 * Model-to-Implementation Correspondence
 

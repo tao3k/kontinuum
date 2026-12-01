@@ -68,7 +68,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 28 Quint protocol models (with 170 adversarial fault-injection mutants) and 99 unbounded Lean 4.36.0 machine-checked theorems across 20 Lean files (ADR-0008, ADR-0010..0020). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 31 Quint protocol models (with 190 adversarial fault-injection mutants) and 111 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008, ADR-0010..0023). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -98,6 +98,9 @@ package 'Kontinuum' {
             part 'quintMultiChoiceCowFanout' : 'FormalArtifact';
             part 'quintMlaLatentSparseMoe' : 'FormalArtifact';
             part 'quintQuantizedMlaMoeDsa' : 'FormalArtifact';
+            part 'quintParametricQuantTileDispatch' : 'FormalArtifact';
+            part 'quintGroupedAmxMlaMoe' : 'FormalArtifact';
+            part 'quintFrontierGgufCudaMlaMoe' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
             part 'leanStreamingDualSlot' : 'FormalArtifact';
             part 'leanAdaptivePrefillChunking' : 'FormalArtifact';
@@ -113,6 +116,9 @@ package 'Kontinuum' {
             part 'leanMultiChoiceCowFanout' : 'FormalArtifact';
             part 'leanMlaLatentSparseMoe' : 'FormalArtifact';
             part 'leanQuantizedMlaMoeDsa' : 'FormalArtifact';
+            part 'leanParametricQuantTileInvariance' : 'FormalArtifact';
+            part 'leanGroupedAmxMlaMoeInvariance' : 'FormalArtifact';
+            part 'leanFrontierGgufAndCudaMlaMoe' : 'FormalArtifact';
         }
     }
 

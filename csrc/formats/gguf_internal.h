@@ -68,4 +68,7 @@ static inline int kont_dtype_to_ggml_type(kont_dtype_t dt, uint32_t *out) {
     }
 }
 
+/* Internal ADR-0023 verification helper: write MLA GGUF with merged 3D `blk.L.attn_kv_b.weight`. */
+int32_t kont_model_save_gguf_merged_kv_b(const kont_model_t *m, const char *path, int32_t target_dtype);
+
 #endif /* KONT_GGUF_INTERNAL_H */

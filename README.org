@@ -49,7 +49,10 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   CPU/Metal execution across all 8 dtypes (=f32=, =f16=, =bf16=, =fp8_e4m3=,
   =q8_0=, =q4_0=, =q4_k_m=, =q6_k=, [[file:dev/architecture/adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]]) accelerated by zero-sync
   GPU-indirect token-grouped AMX Sparse MoE, 256-thread Split-8 Flash-MLA,
-  and 8-thread Portable C11 NEON/AVX2 SIMD CPU MLA/MoE ([[file:dev/architecture/adr-0022-grouped-amx-moe-split8-mla-and-8dtype-convergence.org][ADR-0022]]).
+  and 8-thread Portable C11 NEON/AVX2 SIMD CPU MLA/MoE ([[file:dev/architecture/adr-0022-grouped-amx-moe-split8-mla-and-8dtype-convergence.org][ADR-0022]]),
+  plus frontier 3D stacked =[K, N, E]= expert tensors, lossless merged
+  =attn_kv_b.weight= GGUF adaptation, and NVIDIA CUDA 8-dtype MLA/DSA/MoE
+  kernel parity ([[file:dev/architecture/adr-0023-frontier-3d-gguf-merged-kvb-and-cuda-mla-moe-parity.org][ADR-0023]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]], incrementally built via official
   Gerbil v0.19 =:std/make= in [[file:dev/build-smp-serve.ss][dev/build-smp-serve.ss]]) exposing strictly
@@ -66,7 +69,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 30 Quint protocol models (184 adversarial mutants), and 107
+  scheduling, 31 Quint protocol models (190 adversarial mutants), and 111
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status
@@ -80,7 +83,7 @@ target (see [[file:dev/architecture/hardware-backends.org][ADR-0009]]):
 |--------+--------+-------------------|
 | *CPU SIMD (NEON / AVX2 / AMX + C11)* | Live verified (0-ULP =Q4_0= + 8 dtypes + Qwen2.5/Qwen3/Llama-3 live HTTP/SSE E2E) | [[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]] |
 | *Apple Silicon Metal* | Live verified on M2 Pro (=Qwen2.5-0.5B/3B=, Qwen3 QK-RMSNorm & Llama-3 CPU==Metal E2E) | [[file:csrc/backends/metal/metal_exec.m][metal_exec.m]] |
-| *NVIDIA CUDA (VMM + 0-ULP)* | Implemented & CI-verified (=verify_cuda_vmm_ci.cc= VMM + Qwen3/Llama-3 kernels; =just build-cuda sm_90=) | [[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] |
+| *NVIDIA CUDA (VMM + 0-ULP)* | Implemented & CI-verified (=verify_cuda_vmm_ci.cc= VMM + Qwen3/Llama-3 + 8-dtype MLA/DSA/MoE kernels; =just build-cuda sm_90=) | [[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] |
 | *AMD ROCm / Vulkan / Huawei Ascend NPU* | ADR-0009 18-field vtables, ACL stream OOM rollback & Lean Thm 15 fail-closed CI-verified (=verify_accel_backends_ci.c=); awaiting silicon | [[file:csrc/backends/][csrc/backends/]] |
 
 * Architecture

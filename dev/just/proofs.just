@@ -128,6 +128,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe_adversarial.qnt
     quint test dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe.qnt
+    quint typecheck dev/proofs/quint/frontier-gguf-cuda-mla-moe/frontier_gguf_cuda_mla_moe.qnt
+    quint typecheck dev/proofs/quint/frontier-gguf-cuda-mla-moe/frontier_gguf_cuda_mla_moe_adversarial.qnt
+    quint test dev/proofs/quint/frontier-gguf-cuda-mla-moe/frontier_gguf_cuda_mla_moe_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/frontier-gguf-cuda-mla-moe/frontier_gguf_cuda_mla_moe.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt
@@ -165,6 +169,7 @@ verify-lean:
     lean dev/proofs/lean/QuantizedMlaMoeDsa.lean
     lean dev/proofs/lean/ParametricQuantTileInvariance.lean
     lean dev/proofs/lean/GroupedAmxMlaMoeInvariance.lean
+    lean -DwarningAsError=true dev/proofs/lean/FrontierGgufAndCudaMlaMoe.lean
     lean -DwarningAsError=true dev/proofs/lean/MetalSeqFmaAndFence.lean
     lean -DwarningAsError=true dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean
     lean -DwarningAsError=true dev/proofs/lean/LeverageGatedSubstrate.lean

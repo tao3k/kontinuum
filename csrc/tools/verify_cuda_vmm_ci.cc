@@ -110,6 +110,212 @@ static int verify_multiarch_cuda_kernels(void) {
     return 0;
 }
 
+#include <vector>
+
+static uint8_t *alloc_quant_mat_ci(const float *src, uint32_t rows, uint32_t cols,
+                                   kont_dtype_t dt, uint64_t *q4_off_out) {
+    *q4_off_out = 0ULL;
+    if (dt == KONT_DTYPE_Q4_0) {
+        size_t nb = kont_q4_matrix_bytes(rows, cols);
+        uint8_t *dst = (uint8_t *)std::calloc(1u, nb);
+        if (!dst) return NULL;
+        size_t qs_off = kont_q4_qs_bytes(rows, cols);
+        *q4_off_out = (uint64_t)qs_off;
+        uint32_t *qs_u32 = (uint32_t *)dst;
+        uint16_t *sc_u16 = (uint16_t *)(dst + qs_off);
+        uint32_t nblk = cols / 32u;
+        for (uint32_t r = 0u; r < rows; ++r) {
+            for (uint32_t b = 0u; b < nblk; ++b) {
+                const float *x = src + (size_t)r * cols + (size_t)b * 32u;
+                float amax = 0.0f;
+                for (uint32_t i = 0u; i < 32u; ++i) {
+                    float a = std::fabs(x[i]);
+                    if (a > amax) amax = a;
+                }
+                uint16_t d16 = (uint16_t)__float2half(amax / 7.0f);
+                sc_u16[(size_t)r * nblk + b] = d16;
+                float df = __half2float((__half)d16);
+                float inv = (df > 0.0f) ? (1.0f / df) : 0.0f;
+                uint32_t *out4 = qs_u32 + ((size_t)r * nblk + b) * 4u;
+                for (uint32_t w = 0u; w < 4u; ++w) {
+                    uint32_t packed = 0u;
+                    for (uint32_t j = 0u; j < 8u; ++j) {
+                        int v = (int)std::lrint(x[w * 8u + j] * inv) + 8;
+                        if (v < 0) v = 0;
+                        if (v > 15) v = 15;
+                        packed |= ((uint32_t)(v & 0xFu)) << (j * 4u);
+                    }
+                    out4[w] = packed;
+                }
+            }
+        }
+        return dst;
+    }
+    size_t nb = kont_dtype_matrix_bytes(dt, rows, cols);
+    if (nb == 0u) return NULL;
+    uint8_t *dst = (uint8_t *)std::calloc(1u, nb);
+    if (!dst) return NULL;
+    if (!kont_quantize_f32_to_dtype(src, rows, cols, dt, dst)) {
+        std::free(dst);
+        return NULL;
+    }
+    return dst;
+}
+
+static int verify_cuda_mla_dsa_moe_8dtype_0ulp(void) {
+    /* 256-aligned inner dims so all 8 dtypes including Q4_K_M & Q6_K execute cleanly. */
+    const uint32_t B4 = 4u, H = 256u, n_heads = 2u, r_kv = 256u, d_nope = 16u, d_rope = 32u, d_v = 128u;
+    const uint32_t L = r_kv + d_rope; /* 288 -> divisible by 32 for Q8_0 KV */
+    const uint32_t E = 4u, K = 2u, F_exp = 256u, F_sh = 256u;
+    const uint32_t tpb = 4u, n_blocks = 5u, max_blks = 8u;
+    const uint32_t slot_b = kont_mla_slot_bytes(L, (uint32_t)KONT_DTYPE_Q8_0);
+    const uint32_t blk_b  = tpb * slot_b;
+
+    std::vector<float> XB(B4 * H), Q(B4 * n_heads * (d_nope + d_rope));
+    std::vector<float> W_dkv_f(r_kv * H), W_kr_f(d_rope * H), kv_norm(r_kv, 1.0f);
+    std::vector<float> W_uk_f(n_heads * d_nope * r_kv), W_uv_f(n_heads * d_v * r_kv);
+    std::vector<float> W_r_f(E * H), W_rb(E), W_g_f(E * F_exp * H), W_u_f(E * F_exp * H), W_d_f(E * H * F_exp);
+    std::vector<float> W_sg_f(F_sh * H), W_su_f(F_sh * H), W_sd_f(H * F_sh);
+
+    for (size_t i = 0; i < XB.size(); ++i)     XB[i]     = 0.35f * std::sin((float)(i + 1u) * 0.13f);
+    for (size_t i = 0; i < Q.size(); ++i)      Q[i]      = 0.25f * std::cos((float)(i + 3u) * 0.19f);
+    for (size_t i = 0; i < W_dkv_f.size(); ++i) W_dkv_f[i] = 0.08f * std::sin((float)(i + 5u) * 0.07f);
+    for (size_t i = 0; i < W_kr_f.size(); ++i)  W_kr_f[i]  = 0.09f * std::cos((float)(i + 7u) * 0.11f);
+    for (size_t i = 0; i < W_uk_f.size(); ++i)  W_uk_f[i]  = 0.07f * std::sin((float)(i + 11u) * 0.05f);
+    for (size_t i = 0; i < W_uv_f.size(); ++i)  W_uv_f[i]  = 0.06f * std::cos((float)(i + 13u) * 0.09f);
+    for (size_t i = 0; i < W_r_f.size(); ++i)   W_r_f[i]   = 0.12f * std::sin((float)(i + 17u) * 0.17f);
+    for (uint32_t e = 0; e < E; ++e)            W_rb[e]    = 0.05f * (float)(e + 1u);
+    for (size_t i = 0; i < W_g_f.size(); ++i)   W_g_f[i]   = 0.05f * std::sin((float)(i + 19u) * 0.03f);
+    for (size_t i = 0; i < W_u_f.size(); ++i)   W_u_f[i]   = 0.05f * std::cos((float)(i + 23u) * 0.04f);
+    for (size_t i = 0; i < W_d_f.size(); ++i)   W_d_f[i]   = 0.04f * std::sin((float)(i + 29u) * 0.06f);
+    for (size_t i = 0; i < W_sg_f.size(); ++i)  W_sg_f[i]  = 0.05f * std::cos((float)(i + 31u) * 0.05f);
+    for (size_t i = 0; i < W_su_f.size(); ++i)  W_su_f[i]  = 0.05f * std::sin((float)(i + 37u) * 0.07f);
+    for (size_t i = 0; i < W_sd_f.size(); ++i)  W_sd_f[i]  = 0.04f * std::cos((float)(i + 41u) * 0.08f);
+
+    static const kont_dtype_t dtypes[8] = {
+        KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q4_0, KONT_DTYPE_BF16,
+        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K
+    };
+
+    for (size_t di = 0u; di < 8u; ++di) {
+        kont_dtype_t dt = dtypes[di];
+        uint64_t off_dkv = 0, off_kr = 0, off_uk = 0, off_uv = 0;
+        uint64_t off_r = 0, off_g = 0, off_u = 0, off_d = 0, off_sg = 0, off_su = 0, off_sd = 0;
+        uint8_t *w_dkv = alloc_quant_mat_ci(W_dkv_f.data(), r_kv, H, dt, &off_dkv);
+        uint8_t *w_kr  = alloc_quant_mat_ci(W_kr_f.data(), d_rope, H, dt, &off_kr);
+        uint8_t *w_uk  = alloc_quant_mat_ci(W_uk_f.data(), n_heads * d_nope, r_kv, dt, &off_uk);
+        uint8_t *w_uv  = alloc_quant_mat_ci(W_uv_f.data(), n_heads * d_v, r_kv, dt, &off_uv);
+        uint8_t *w_r   = alloc_quant_mat_ci(W_r_f.data(), E, H, KONT_DTYPE_F32, &off_r);
+        uint8_t *w_g   = alloc_quant_mat_ci(W_g_f.data(), E * F_exp, H, dt, &off_g);
+        uint8_t *w_u   = alloc_quant_mat_ci(W_u_f.data(), E * F_exp, H, dt, &off_u);
+        uint8_t *w_d   = alloc_quant_mat_ci(W_d_f.data(), E * H, F_exp, dt, &off_d);
+        uint8_t *w_sg  = alloc_quant_mat_ci(W_sg_f.data(), F_sh, H, dt, &off_sg);
+        uint8_t *w_su  = alloc_quant_mat_ci(W_su_f.data(), F_sh, H, dt, &off_su);
+        uint8_t *w_sd  = alloc_quant_mat_ci(W_sd_f.data(), H, F_sh, dt, &off_sd);
+        CHECK(w_dkv && w_kr && w_uk && w_uv && w_r && w_g && w_u && w_d && w_sg && w_su && w_sd);
+
+        /* Populate 5 blocks (positions 0..16) in Q8_0 COW slab for both B=1 and B=4 runs. */
+        std::vector<uint8_t> slab(B4 * max_blks * blk_b, 0u);
+        std::vector<int32_t> pt(B4 * max_blks, 0);
+        for (uint32_t b = 0u; b < B4; ++b) {
+            for (uint32_t blk = 0u; blk < max_blks; ++blk) pt[b * max_blks + blk] = (int32_t)(b * max_blks + blk);
+        }
+        std::vector<float> lat(B4 * L, 0.0f);
+        kont_cu_mla_params_t mp = {
+            off_dkv, off_kr, off_uk, off_uv,
+            B4, H, n_heads, r_kv, d_nope, d_rope, d_v, L,
+            0u, tpb, max_blks, blk_b, slot_b, (uint32_t)KONT_DTYPE_Q8_0,
+            0u, 3u, (uint32_t)dt, (uint32_t)dt, (uint32_t)dt, (uint32_t)dt,
+            10000.0f, 1e-6f
+        };
+        for (uint32_t p = 0u; p < n_blocks * tpb; ++p) {
+            uint32_t pos_arr[4] = { p, p, p, p };
+            for (uint32_t b = 0u; b < B4; ++b) {
+                blockIdx = dim3(b, 0u, 0u);
+                threadIdx = dim3(0u, 0u, 0u);
+                kont_cu_mla_compress_scatter_0ulp(XB.data(), w_dkv, kv_norm.data(), w_kr,
+                                                  pos_arr, pt.data(), slab.data(), lat.data(), mp);
+            }
+        }
+
+        /* Run DSA Sparse-MLA Attention (n_blocks=5, topk=3) for B=1 vs B=4 -> memcmp == 0! */
+        uint32_t pos_final[4] = { n_blocks * tpb - 1u, n_blocks * tpb - 1u, n_blocks * tpb - 1u, n_blocks * tpb - 1u };
+        std::vector<float> out1(H, 0.0f), out4(B4 * H, 0.0f);
+        std::vector<float> qabs(B4 * n_heads * r_kv, 0.0f), olat(B4 * n_heads * r_kv, 0.0f);
+        std::vector<float> bsc(B4 * n_heads * max_blks, 0.0f);
+        std::vector<uint8_t> bsel(B4 * n_heads * max_blks, 0u);
+
+        kont_cu_mla_params_t mp1 = mp;
+        mp1.B = 1u;
+        for (uint32_t h = 0u; h < n_heads; ++h) {
+            blockIdx = dim3(h, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+            kont_cu_mla_absorbed_dsa_attn_0ulp(Q.data(), w_uk, w_uv, pos_final, pt.data(), slab.data(),
+                                               out1.data(), qabs.data(), olat.data(), bsc.data(), bsel.data(), mp1);
+        }
+        /* Verify DSA retained sink block 0, tail block 4, and exact 3 active blocks! */
+        CHECK(bsel[0u] == 1u && bsel[n_blocks - 1u] == 1u);
+        uint32_t active_blks = 0u;
+        for (uint32_t blk = 0u; blk < n_blocks; ++blk) active_blks += bsel[blk];
+        CHECK(active_blks == 3u);
+
+        for (uint32_t b = 0u; b < B4; ++b) {
+            for (uint32_t h = 0u; h < n_heads; ++h) {
+                blockIdx = dim3(h, b, 0u); threadIdx = dim3(0u, 0u, 0u);
+                kont_cu_mla_absorbed_dsa_attn_0ulp(Q.data(), w_uk, w_uv, pos_final, pt.data(), slab.data(),
+                                                   out4.data(), qabs.data(), olat.data(), bsc.data(), bsel.data(), mp);
+            }
+        }
+        CHECK(std::memcmp(out1.data(), out4.data(), H * sizeof(float)) == 0);
+        float max_mla = 0.0f;
+        for (uint32_t i = 0u; i < H; ++i) {
+            CHECK(!std::isnan(out1[i]) && !std::isinf(out1[i]));
+            if (std::fabs(out1[i]) > max_mla) max_mla = std::fabs(out1[i]);
+        }
+        CHECK(max_mla > 1e-4f);
+
+        /* Run Sigmoid+Aux-Free Bias Sparse MoE Router + Canonical SwiGLU Down for B=1 vs B=4 -> memcmp == 0! */
+        kont_cu_moe_params_t moep = {
+            off_r, off_g, off_u, off_d, off_sg, off_su, off_sd,
+            B4, H, E, K, F_exp, F_sh, 1u, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS,
+            (uint32_t)KONT_DTYPE_F32, (uint32_t)dt, (uint32_t)dt, (uint32_t)dt,
+            (uint32_t)dt, (uint32_t)dt, (uint32_t)dt
+        };
+        kont_cu_moe_params_t moep1 = moep; moep1.B = 1u;
+
+        std::vector<uint32_t> top_idx(B4 * K, 0u);
+        std::vector<float> top_w(B4 * K, 0.0f), probs(B4 * E, 0.0f), sels(B4 * E, 0.0f);
+        std::vector<uint8_t> used(B4 * E, 0u);
+        std::vector<float> moe_hb(B4 * K * F_exp, 0.0f), sh_hb(B4 * F_sh, 0.0f);
+        std::vector<float> x1(out1.begin(), out1.end()), x4(out4.begin(), out4.end());
+
+        blockIdx = dim3(0u, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+        kont_cu_moe_router_topk_0ulp(XB.data(), w_r, W_rb.data(), top_idx.data(), top_w.data(),
+                                     probs.data(), sels.data(), used.data(), moep1);
+        kont_cu_moe_canonical_swiglu_down_0ulp(XB.data(), w_g, w_u, w_d, top_idx.data(), top_w.data(),
+                                               w_sg, w_su, w_sd, moe_hb.data(), sh_hb.data(), x1.data(), moep1);
+
+        for (uint32_t b = 0u; b < B4; ++b) {
+            blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+            kont_cu_moe_router_topk_0ulp(XB.data(), w_r, W_rb.data(), top_idx.data(), top_w.data(),
+                                         probs.data(), sels.data(), used.data(), moep);
+            kont_cu_moe_canonical_swiglu_down_0ulp(XB.data(), w_g, w_u, w_d, top_idx.data(), top_w.data(),
+                                                   w_sg, w_su, w_sd, moe_hb.data(), sh_hb.data(), x4.data(), moep);
+        }
+        CHECK(std::memcmp(x1.data(), x4.data(), H * sizeof(float)) == 0);
+        float max_moe = 0.0f;
+        for (uint32_t i = 0u; i < H; ++i) {
+            CHECK(!std::isnan(x1[i]) && !std::isinf(x1[i]));
+            if (std::fabs(x1[i] - out1[i]) > max_moe) max_moe = std::fabs(x1[i] - out1[i]);
+        }
+        CHECK(max_moe > 1e-4f);
+
+        std::free(w_dkv); std::free(w_kr); std::free(w_uk); std::free(w_uv);
+        std::free(w_r);   std::free(w_g);  std::free(w_u);  std::free(w_d);
+        std::free(w_sg);  std::free(w_su); std::free(w_sd);
+    }
+    return 0;
+}
+
 int main(void) {
     kont_cuda_backend_register();
 
@@ -120,16 +326,24 @@ int main(void) {
     CHECK(info.available == 1);
     CHECK(info.backend_id == KONT_BACKEND_CUDA);
     CHECK(info.supports_async_pipeline == 1);
-    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 4u);
+    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 8u);
 
-    const char *k_rms  = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,  KONT_DTYPE_F32, KONT_DTYPE_F16, 1, 1);
-    const char *k_hrms = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,  KONT_DTYPE_F32, KONT_DTYPE_F32, 1, 1);
-    const char *k_rope = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ROPE_SCATTER, KONT_DTYPE_F32,  KONT_DTYPE_F32, KONT_DTYPE_F16, 1, 1);
-    const char *k_q4   = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM,         KONT_DTYPE_Q4_0, KONT_DTYPE_F32, KONT_DTYPE_F16, 1, 4);
+    const char *k_rms  = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F16,  1, 1);
+    const char *k_hrms = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F32,  1, 1);
+    const char *k_rope = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ROPE_SCATTER, KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F16,  1, 1);
+    const char *k_q4   = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM,         KONT_DTYPE_Q4_0,   KONT_DTYPE_F32, KONT_DTYPE_F16,  1, 4);
+    const char *k_mla1 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ROPE_SCATTER, KONT_DTYPE_Q4_K_M, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 1);
+    const char *k_mla2 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_Q4_K_M, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 1);
+    const char *k_moe1 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM,         KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 1);
+    const char *k_moe2 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_SWIGLU,       KONT_DTYPE_Q6_K,   KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 1);
     CHECK(k_rms  && std::strcmp(k_rms,  "kont_cu_rmsnorm_0ulp") == 0);
     CHECK(k_hrms && std::strcmp(k_hrms, "kont_cu_head_rmsnorm_0ulp") == 0);
     CHECK(k_rope && std::strcmp(k_rope, "kont_cu_rope_kv_scatter") == 0);
     CHECK(k_q4   && std::strcmp(k_q4,   "kont_cu_gemm_q4_0ulp_b4") == 0);
+    CHECK(k_mla1 && std::strcmp(k_mla1, "kont_cu_mla_compress_scatter_0ulp") == 0);
+    CHECK(k_mla2 && std::strcmp(k_mla2, "kont_cu_mla_absorbed_dsa_attn_0ulp") == 0);
+    CHECK(k_moe1 && std::strcmp(k_moe1, "kont_cu_moe_router_topk_0ulp") == 0);
+    CHECK(k_moe2 && std::strcmp(k_moe2, "kont_cu_moe_canonical_swiglu_down_0ulp") == 0);
 
     /* 2. CUDA Driver VMM lifecycle + OOM rollback leak check */
     CHECK(verify_vmm_lifecycle_and_oom_rollback() == 0);
@@ -137,7 +351,10 @@ int main(void) {
     /* 3. Multi-arch CUDA kernels (Qwen3 QK-RMSNorm + Qwen3/Llama-3 RoPE/KV scatter) */
     CHECK(verify_multiarch_cuda_kernels() == 0);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=4 vmm_oom_rollback=ok multiarch=qwen3+llama3)\n",
+    /* 4. 8-Dtype CUDA MLA / DSA Sparse-MLA & Sigmoid+Bias Sparse MoE 0-ULP parity */
+    CHECK(verify_cuda_mla_dsa_moe_8dtype_0ulp() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=8 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_8dt=ok)\n",
                 info.device_name);
     return 0;
 }
