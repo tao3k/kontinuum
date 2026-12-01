@@ -501,6 +501,9 @@ static void cpu_dequant_embed_wt(const kont_weight_tensor_t *wt, int32_t tid, fl
 int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                                  int32_t deterministic_gemm, int32_t compute_logits) {
     if (!m || !bc || bc->cur_batch == 0) return 0;
+    if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT) {
+        return kont_cpu_mla_moe_batch_exec(m, bc, deterministic_gemm, compute_logits);
+    }
     kont_cpu_f16_lut_ensure();
     if (!kont_batch_ctx_ensure_cpu_scratch(bc, m, compute_logits != 0)) return 0;
     const uint32_t B  = bc->cur_batch;
@@ -607,14 +610,19 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
             deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, lw->rms_ffn,
                                           bc->XB + (size_t)b * H, H, m->rms_eps);
         }
-        cpu_linear_dispatch(m, bc->HB,  bc->XB, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, &lw->wt_gate, B, F, H, deterministic_gemm);
-        cpu_linear_dispatch(m, bc->HB2, bc->XB, lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   &lw->wt_up,   B, F, H, deterministic_gemm);
-        for (size_t i = 0; i < (size_t)B * F; ++i) {
-            float g = bc->HB[i];
-            bc->HB[i] = (g / (1.0f + expf(-g))) * bc->HB2[i];
+        if (m->n_routed_experts > 0u && lw->moe_router) {
+            if (!kont_cpu_moe_ffn_batch(m, lw, bc->XB, bc->XB2, B)) return 0;
+            for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
+        } else {
+            cpu_linear_dispatch(m, bc->HB,  bc->XB, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, &lw->wt_gate, B, F, H, deterministic_gemm);
+            cpu_linear_dispatch(m, bc->HB2, bc->XB, lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   &lw->wt_up,   B, F, H, deterministic_gemm);
+            for (size_t i = 0; i < (size_t)B * F; ++i) {
+                float g = bc->HB[i];
+                bc->HB[i] = (g / (1.0f + expf(-g))) * bc->HB2[i];
+            }
+            cpu_linear_dispatch(m, bc->XB, bc->HB, lw->w_down, lw->w_down_f16, lw->w_down_q4, &lw->wt_down, B, H, F, deterministic_gemm);
+            for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB[i];
         }
-        cpu_linear_dispatch(m, bc->XB, bc->HB, lw->w_down, lw->w_down_f16, lw->w_down_q4, &lw->wt_down, B, H, F, deterministic_gemm);
-        for (size_t i = 0; i < (size_t)B * H; ++i) bc->X[i] += bc->XB[i];
     }
 
     if (compute_logits == 2) {

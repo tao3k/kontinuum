@@ -38,10 +38,13 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
 - *Deterministic 0-ULP Multi-Hardware Execution*: Pluggable C11 compute
   targets ([[file:csrc/include/kont_backend.h][kont_backend.h]]), zero-copy =mmap= =GGUF v2/v3= & =safetensors=
   loaders, lock-free BPE tokenizers, 0-ULP weight kernels across =f32=, =f16=,
-  =bf16=, =fp8_e4m3=, =q8_0=, =q4_0=, =q4_k_m=, and =q6_k=, and orthogonal
+  =bf16=, =fp8_e4m3=, =q8_0=, =q4_0=, =q4_k_m=, and =q6_k=, orthogonal
   Split-SoA =Q8_0= KV cache compression (=KONTINUUM_KV_DTYPE=auto|f16|q8_0|f32=,
   exact =17/32= slab size / =-46.9%= HBM & DRAM footprint,
-  [[file:dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]]).
+  [[file:dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]]), and model-version-agnostic orthogonal frontier primitives
+  (Weight-Absorbed MLA, DSA Top-K Sparse-MLA, GQA+QK-Norm, and 0-ULP Sparse
+  MoE with Softmax & Sigmoid+Aux-Free Bias routing,
+  [[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]]) exposing strictly =/health=,
   =/v1/models=, =/metrics=, =/v1/chat/completions=, and =/v1/completions=, with
@@ -56,7 +59,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 26 Quint protocol models (158 adversarial mutants), and 89
+  scheduling, 27 Quint protocol models (164 adversarial mutants), and 95
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status
@@ -83,7 +86,7 @@ target (see [[file:dev/architecture/hardware-backends.org][ADR-0009]]):
   |  bin/kontinuum-serve.ss + server/*  |  Runtime (SRFI-226, Nurseries) |
   +----------------------------------------------------------------------+
   |  Compiler: Byte-DFA & Tools | C4 Graph-KV | Ascent Scheduler | IR    |
-  |  Models: POO ModelSpec (Qwen2, Qwen3, Llama) & 3-Axis Profiles       |
+  |  Models: POO ModelSpec & Orthogonal MLA/DSA/MoE Mixins & Profiles    |
   +----------------------------------------------------------------------+
   |  Direct Gambit-C FFI (csrc/ffi.ss, lock-free SPSC ring)              |
   +----------------------------------------------------------------------+
@@ -96,7 +99,7 @@ Core repository mounts ([[file:init.ss][init.ss]], single upstream dependency
 =github.com/tao3k/agentic-ai-lab= in [[file:gerbil.pkg][gerbil.pkg]]):
 
 - [[file:profiles/][profiles/]] — 3-axis orthogonal profile registry and monotonic governance floor.
-- [[file:models/][models/]] — Declarative POO =ModelSpec.= prototypes (=Qwen2=, =Qwen3=, =Llama=) and KV slab sizing.
+- [[file:models/][models/]] — Declarative POO =ModelSpec.= prototypes & orthogonal frontier capability mixins (=Qwen2=, =Qwen3=, =Llama=, =MLA/DSA/Sparse-MoE=) with KV/latent slab sizing.
 - [[file:runtime/][runtime/]] — SRFI-226 continuations, True-SMP nurseries, COW KV state, causal evidence store, and live evolution.
 - [[file:compiler/][compiler/]] — Byte-DFA & tool-call compiler, 4-domain semantic rollback, C4 Graph-KV, and Ascent scheduler.
 - [[file:kernel/][kernel/]] — Scheme tile pipeline DSL, online cut-policy solver, ring buffer, and C11/accelerator substrate ([[file:csrc/][csrc/]]).

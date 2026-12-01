@@ -196,10 +196,37 @@ kont_model_t *kont_model_create(uint32_t n_layers, uint32_t hidden_dim,
 kont_model_t *kont_model_load(const char *path, const char *format_name,
                               const char *dtype_name, uint32_t tokens_per_block);
 void          kont_model_destroy(kont_model_t *model);
+typedef enum {
+    KONT_MOE_ROUTE_SOFTMAX      = 0,
+    KONT_MOE_ROUTE_SIGMOID_BIAS = 1
+} kont_moe_routing_t;
+
 uint32_t      kont_model_kv_block_bytes(const kont_model_t *model);
 uint32_t      kont_kv_slot_bytes(uint32_t kv_dim, uint32_t kv_dtype);
+uint32_t      kont_mla_slot_bytes(uint32_t latent_dim, uint32_t kv_dtype);
 uint32_t      kont_model_kv_dtype(const kont_model_t *model);
 int32_t       kont_model_set_kv_dtype(kont_model_t *model, int32_t kv_dtype);
+kont_model_t *kont_model_create_mla_moe(uint32_t n_layers, uint32_t hidden_dim,
+                                        uint32_t n_heads, uint32_t kv_lora_rank,
+                                        uint32_t qk_nope_dim, uint32_t qk_rope_dim,
+                                        uint32_t n_routed_experts, uint32_t n_experts_per_tok,
+                                        uint32_t moe_ffn_dim, uint32_t shared_ffn_dim,
+                                        uint32_t vocab_size, uint32_t tokens_per_block,
+                                        uint64_t seed);
+kont_model_t *kont_model_create_gqa_moe(uint32_t n_layers, uint32_t hidden_dim,
+                                        uint32_t n_heads, uint32_t n_kv_heads,
+                                        uint32_t has_qk_norm, uint32_t n_routed_experts,
+                                        uint32_t n_experts_per_tok, uint32_t moe_ffn_dim,
+                                        uint32_t shared_ffn_dim, uint32_t vocab_size,
+                                        uint32_t tokens_per_block, uint64_t seed);
+int32_t       kont_model_set_mla_sparse_topk_blocks(kont_model_t *model, uint32_t topk_blocks);
+int32_t       kont_model_set_moe_routing_kind(kont_model_t *model, uint32_t routing_kind);
+uint32_t      kont_model_mla_latent_dim(const kont_model_t *model);
+uint32_t      kont_model_mla_sparse_topk_blocks(const kont_model_t *model);
+uint32_t      kont_model_n_routed_experts(const kont_model_t *model);
+uint32_t      kont_model_n_experts_per_tok(const kont_model_t *model);
+uint32_t      kont_model_moe_routing_kind(const kont_model_t *model);
+int32_t       kont_verify_mla_moe_0ulp(const char *backend_name);
 uint32_t      kont_model_tokens_per_block(const kont_model_t *model);
 uint32_t      kont_model_n_layers(const kont_model_t *model);
 uint32_t      kont_model_hidden_dim(const kont_model_t *model);

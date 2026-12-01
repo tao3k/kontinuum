@@ -78,15 +78,30 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
         ml->bk = lw->bk ? wrap_or_copy(dev, lw->bk, (size_t)m->kv_dim     * sizeof(float)) : mc->dummy_bias;
         ml->bv = lw->bv ? wrap_or_copy(dev, lw->bv, (size_t)m->kv_dim     * sizeof(float)) : mc->dummy_bias;
 
-        ml->wq     = upload_wt_or_legacy(dev, m, &lw->wt_q,    lw->wq,     lw->wq_f16,     lw->wq_q4,     m->hidden_dim, m->hidden_dim, &ml->wq_dt);
-        ml->wk     = upload_wt_or_legacy(dev, m, &lw->wt_k,    lw->wk,     lw->wk_f16,     lw->wk_q4,     m->kv_dim,     m->hidden_dim, &ml->wk_dt);
-        ml->wv     = upload_wt_or_legacy(dev, m, &lw->wt_v,    lw->wv,     lw->wv_f16,     lw->wv_q4,     m->kv_dim,     m->hidden_dim, &ml->wv_dt);
-        ml->wo     = upload_wt_or_legacy(dev, m, &lw->wt_o,    lw->wo,     lw->wo_f16,     lw->wo_q4,     m->hidden_dim, m->hidden_dim, &ml->wo_dt);
-        ml->w_gate = upload_wt_or_legacy(dev, m, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, m->ffn_dim,    m->hidden_dim, &ml->w_gate_dt);
-        ml->w_up   = upload_wt_or_legacy(dev, m, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   m->ffn_dim,    m->hidden_dim, &ml->w_up_dt);
-        ml->w_down = upload_wt_or_legacy(dev, m, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, m->hidden_dim, m->ffn_dim,    &ml->w_down_dt);
-        if (!ml->rms_att || !ml->rms_ffn || !ml->wq || !ml->wk || !ml->wv || !ml->wo ||
-            !ml->w_gate || !ml->w_up || !ml->w_down) return 0;
+        ml->wo = upload_wt_or_legacy(dev, m, &lw->wt_o, lw->wo, lw->wo_f16, lw->wo_q4, m->hidden_dim, m->hidden_dim, &ml->wo_dt);
+        if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT) {
+            if (m->n_routed_experts == 0u) {
+                ml->w_gate = upload_wt_or_legacy(dev, m, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, m->ffn_dim,    m->hidden_dim, &ml->w_gate_dt);
+                ml->w_up   = upload_wt_or_legacy(dev, m, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   m->ffn_dim,    m->hidden_dim, &ml->w_up_dt);
+                ml->w_down = upload_wt_or_legacy(dev, m, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, m->hidden_dim, m->ffn_dim,    &ml->w_down_dt);
+                if (!ml->w_gate || !ml->w_up || !ml->w_down) return 0;
+            }
+            if (!ml->rms_att || !ml->rms_ffn || !ml->wo) return 0;
+            continue;
+        }
+        ml->wq = upload_wt_or_legacy(dev, m, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, m->hidden_dim, m->hidden_dim, &ml->wq_dt);
+        ml->wk = upload_wt_or_legacy(dev, m, &lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, m->kv_dim,     m->hidden_dim, &ml->wk_dt);
+        ml->wv = upload_wt_or_legacy(dev, m, &lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, m->kv_dim,     m->hidden_dim, &ml->wv_dt);
+        if (m->n_routed_experts == 0u) {
+            ml->w_gate = upload_wt_or_legacy(dev, m, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, m->ffn_dim,    m->hidden_dim, &ml->w_gate_dt);
+            ml->w_up   = upload_wt_or_legacy(dev, m, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   m->ffn_dim,    m->hidden_dim, &ml->w_up_dt);
+            ml->w_down = upload_wt_or_legacy(dev, m, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, m->hidden_dim, m->ffn_dim,    &ml->w_down_dt);
+            if (!ml->w_gate || !ml->w_up || !ml->w_down) return 0;
+        }
+        if (!ml->rms_att || !ml->rms_ffn || !ml->wq || !ml->wk || !ml->wv || !ml->wo) return 0;
+    }
+    if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT || m->n_routed_experts > 0u) {
+        if (!kont_metal_mla_moe_init(dev, mc, m)) return 0;
     }
     return 1;
 }

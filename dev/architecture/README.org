@@ -21,6 +21,7 @@ high-level RFCs and empirical evaluation reports, see [[file:../../docs/README.o
 | [[file:adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR 0005 — Dual-Layer Gerbil v0.19 Typed MOP + POO]] | Accepted; strict zero-`Any` typed records/contracts + Gerbil-POO C4 prototype dispatch. |
 | [[file:adr-0006-pluggable-full-engine-architecture.org][ADR 0006 — Pluggable Full-Engine Architecture]] | Accepted & implemented; orthogonal Format (Safetensors/GGUF), 11-Dtype, POO ModelSpec (Qwen2/Qwen3/Llama), and 6-tuple 0-ULP Backend Vtable. |
 | [[file:hardware-backends.org][Hardware Backends Architecture]] & [[file:../../docs/adr-0009-multi-os-hardware-backends.org][ADR 0009]] | Accepted & implemented; OS-neutral 6-backend taxonomy (`cpu`, `metal`, `cuda`, `rocm`, `vulkan`, `ascend`) + POSIX CI verification matrix. |
+| [[file:adr-0019-mla-latent-sparse-moe.org][ADR 0019 — Orthogonal Frontier Attention (MLA / DSA Sparse-MLA / GQA+QK-Norm) & 0-ULP Sparse MoE]] | Accepted & implemented; model-version-agnostic Weight-Absorbed MLA (`KONT_STATE_MLA_LATENT`), DSA Top-K Sparse Latent Block Attention, and 0-ULP Sparse MoE (Softmax & Sigmoid+Aux-Free Bias, unbounded `E`) across Portable C11 CPU SIMD, Apple Metal, and `Models.mla-moe` (Quint #27 + Lean Thms 90--95). |
 
 * 2. KV Memory, C4 Graph-KV & Two-Tier HBM<->DRAM Tiering
 
@@ -48,7 +49,7 @@ high-level RFCs and empirical evaluation reports, see [[file:../../docs/README.o
 
 | Document | Scope & Status |
 |----------+----------------|
-| [[file:adr-0008-mathematical-model-and-formal-guarantees.org][ADR 0008 — Mathematical Model & Formal Guarantees]] | Accepted & mechanized; analytical bounds and formal specification index linking all 26 Quint specs & 89 Lean 4 theorems. |
+| [[file:adr-0008-mathematical-model-and-formal-guarantees.org][ADR 0008 — Mathematical Model & Formal Guarantees]] | Accepted & mechanized; analytical bounds and formal specification index linking all 27 Quint specs (164 mutants) & 95 Lean 4 theorems. |
 | [[file:adr-0013-inward-convergence-and-anti-fragmentation.org][ADR 0013 — Inward Convergence & Anti-Fragmentation Program]] | Accepted & completed (Stages 1--4); structural de-fragmentation, unified speculative co-execution, sliced pipelined 13K+ tiering, multi-arch parity (Qwen3/Llama-3/CUDA CI), and doc convergence. |
 | [[file:adr-0014-upstream-agentic-ai-lab-temporal-convergence.org][ADR 0014 — Direct True-SMP Linkage of Inference-Boundary agentic-ai-lab Primitives]] | Accepted (scoped by ADR-0015); links bi-temporal KV invalidation, 4-tuple physical =kv-prefix-admit=, and ASCENT kernel/PSO calibration into True-SMP =kontinuum-serve=. |
 | [[file:adr-0015-weaver-kontinuum-boundary.org][ADR 0015 — Strict Weaver (Agent Gateway) <-> Kontinuum (Inference Engine) Boundary]] | *Binding architectural charter* (=REQ-GATEWAY-ENGINE-SEPARATION= in =project.sysml=); forbids routing, Cedar/governance policy, authority ledgers, durable recovery, and agent orchestration inside Kontinuum. |

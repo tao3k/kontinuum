@@ -296,6 +296,7 @@ typedef struct kont_metal_ctx {
     id<MTLBuffer>       buf_A_f16;
     id<MTLBuffer>       buf_attn_split_O;
     id<MTLBuffer>       buf_attn_split_MS;
+    void               *mla_moe_ext;
 } kont_metal_ctx_t;
 
 kont_metal_runtime_t       *kont_metal_rt_get(void);
@@ -358,6 +359,16 @@ void     kont_metal_encode_gather_rows(kont_metal_runtime_t *rt, id<MTLComputeCo
                                        uint32_t K, uint32_t H);
 void     kont_metal_unpack_selective_results(kont_metal_ctx_t *mc, kont_metal_cmd_slot_t *slot,
                                              int32_t slot_id, kont_batch_ctx_t *bc, int32_t ran);
+
+/* ADR-0018: Orthogonal MLA / DSA Sparse-MLA & 0-ULP Sparse MoE (`metal_mla_moe.m`). */
+int      kont_metal_mla_moe_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
+void     kont_metal_mla_moe_destroy(void *ext_ptr);
+void     kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                         id<MTLComputeCommandEncoder> enc,
+                                         uint32_t layer_idx, uint32_t B);
+void     kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                          kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
+                                          uint32_t B, int32_t compute_logits);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */

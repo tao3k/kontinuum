@@ -172,6 +172,22 @@ typedef struct {
     kont_weight_tensor_t wt_gate;
     kont_weight_tensor_t wt_up;
     kont_weight_tensor_t wt_down;
+    /* Orthogonal MLA weights (NULL for GQA layers) */
+    float *mla_w_q;      /* [n_heads * (qk_nope_dim + qk_rope_dim), H] */
+    float *mla_w_dkv;    /* [kv_lora_rank, H] */
+    float *mla_kv_norm;  /* [kv_lora_rank] */
+    float *mla_w_kr;     /* [qk_rope_dim, H] */
+    float *mla_w_uk;     /* [n_heads * qk_nope_dim, kv_lora_rank] */
+    float *mla_w_uv;     /* [n_heads * v_head_dim, kv_lora_rank] */
+    /* Sparse MoE FFN weights (NULL for dense SwiGLU layers) */
+    float *moe_router;      /* [n_routed_experts, H] */
+    float *moe_router_bias; /* [n_routed_experts] (optional aux-free expert bias) */
+    float *moe_w_gate;      /* [n_routed_experts, moe_ffn_dim, H] */
+    float *moe_w_up;        /* [n_routed_experts, moe_ffn_dim, H] */
+    float *moe_w_down;      /* [n_routed_experts, H, moe_ffn_dim] */
+    float *moe_sh_gate;     /* [shared_ffn_dim, H] (optional) */
+    float *moe_sh_up;       /* [shared_ffn_dim, H] (optional) */
+    float *moe_sh_down;     /* [H, shared_ffn_dim] (optional) */
 } kont_layer_weights_t;
 
 struct kont_model {
@@ -187,6 +203,20 @@ struct kont_model {
     uint32_t weight_dtype;        /* kont_dtype_t: F32=0, F16=1, Q4_0=2, BF16=3, FP8_E4M3=4, Q8_0=6, Q4_K_M=7, ... */
     uint32_t kv_dtype;            /* 0xFFFFFFFFu = auto (F32->F32, else F16), or explicit F32/F16/Q8_0 */
     uint32_t state_kind;          /* kont_state_kind_t: PagedKV=0, MLA=1, SSM=2 */
+    /* MLA / Sparse-MLA (DSA) latent KV geometry (0 when state_kind != KONT_STATE_MLA_LATENT) */
+    uint32_t mla_kv_lora_rank;
+    uint32_t mla_qk_nope_dim;
+    uint32_t mla_qk_rope_dim;
+    uint32_t mla_v_head_dim;
+    uint32_t mla_latent_dim;          /* mla_kv_lora_rank + mla_qk_rope_dim */
+    uint32_t mla_sparse_topk_blocks;  /* 0 = dense MLA; >= 2 = DSA Top-K latent block attention */
+    /* Sparse MoE geometry (0 when dense SwiGLU FFN) */
+    uint32_t n_routed_experts;
+    uint32_t n_experts_per_tok;
+    uint32_t moe_ffn_dim;
+    uint32_t shared_ffn_dim;
+    uint32_t moe_norm_topk_prob;
+    uint32_t moe_routing_kind;        /* 0 = Softmax Top-K, 1 = Sigmoid + Aux-Free Expert-Bias Top-K */
     uint32_t tie_word_embeddings;
     uint32_t has_qkv_bias;
     uint32_t has_qk_norm;         /* 1 for Qwen3 per-head Q/K RMSNorm before RoPE */
@@ -264,6 +294,12 @@ void          kont_arena_dram_destroy(kont_arena_t *a);
 void          kont_arena_clear_hbm_dram_link(kont_arena_t *a, int32_t bid);
 int32_t       kont_slab_retain_if_live_gen(kont_arena_t *a, int32_t bid, uint64_t expected_gen);
 int           kont_batch_ctx_ensure_cpu_scratch(kont_batch_ctx_t *bc, const kont_model_t *m, int need_logits);
+void          kont_mla_moe_free_layer_weights(kont_layer_weights_t *lw);
+int32_t       kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
+                                          int32_t deterministic_gemm, int32_t compute_logits);
+int32_t       kont_cpu_moe_ffn_batch(const kont_model_t *m, const kont_layer_weights_t *lw,
+                                     const float *X_in, float *Y_out, uint32_t B);
+int32_t       kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m);
 int32_t       kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits, uint32_t vocab_size);
 float        *kont_alloc_aligned_f32(size_t count);
 uint16_t     *kont_alloc_aligned_u16(size_t count);

@@ -424,6 +424,10 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         const uint32_t bh_len = B * H;
         const uint32_t bf_len = B * F;
 
+        if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT && mc->mla_moe_ext) {
+            id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
+            kont_metal_encode_mla_moe_layers(rt, mc, slot, enc, B, eff_logits);
+        } else {
         if (m->n_layers > 0u) {
             encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->layers[0].rms_att, mc->buf_XB, B, H, m->rms_eps);
         }
@@ -537,35 +541,46 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
 
             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wo, mc->buf_XB2, ml->wo_dt, B, H, H, deterministic_gemm);
             encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, ml->rms_ffn, mc->buf_XB, B, H, m->rms_eps);
-            if (deterministic_gemm && ml->w_gate_dt == ml->w_up_dt &&
-                kont_metal_encode_fused_gate_up_swiglu(rt, ensure_enc(cb, &active_enc),
-                                                       mc->buf_XB, ml->w_gate, ml->w_up, mc->buf_HB,
-                                                       ml->w_gate_dt, B, F, H)) {
-                /* P3 0-ULP Fused Gate+Up+SwiGLU (Lean Theorem 27): bit-exact with unfused! */
+            if (m->n_routed_experts > 0u && mc->mla_moe_ext) {
+                /* Orthogonal GQA (+ QK-Norm) + 0-ULP Sparse MoE FFN (ADR-0018) */
+                kont_metal_encode_moe_ffn_layer(rt, mc, ensure_enc(cb, &active_enc), l, B);
+                if (l + 1u < m->n_layers) {
+                    encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->layers[l + 1u].rms_att, mc->buf_XB, B, H, m->rms_eps);
+                } else if (eff_logits) {
+                    encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->rms_final, mc->buf_XB, B, H, m->rms_eps);
+                }
             } else {
-                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_gate, mc->buf_HB,  ml->w_gate_dt, B, F, H, deterministic_gemm);
-                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_up,   mc->buf_HB2, ml->w_up_dt,   B, F, H, deterministic_gemm);
-                id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-                [enc setComputePipelineState:rt->pso_swiglu];
-                [enc setBuffer:mc->buf_HB  offset:0 atIndex:0];
-                [enc setBuffer:mc->buf_HB2 offset:0 atIndex:1];
-                [enc setBytes:&bf_len length:sizeof(bf_len) atIndex:2];
-                [enc dispatchThreads:MTLSizeMake(bf_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-            }
+                if (deterministic_gemm && ml->w_gate_dt == ml->w_up_dt &&
+                    kont_metal_encode_fused_gate_up_swiglu(rt, ensure_enc(cb, &active_enc),
+                                                           mc->buf_XB, ml->w_gate, ml->w_up, mc->buf_HB,
+                                                           ml->w_gate_dt, B, F, H)) {
+                    /* P3 0-ULP Fused Gate+Up+SwiGLU (Lean Theorem 27): bit-exact with unfused! */
+                } else {
+                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_gate, mc->buf_HB,  ml->w_gate_dt, B, F, H, deterministic_gemm);
+                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_up,   mc->buf_HB2, ml->w_up_dt,   B, F, H, deterministic_gemm);
+                    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
+                    [enc setComputePipelineState:rt->pso_swiglu];
+                    [enc setBuffer:mc->buf_HB  offset:0 atIndex:0];
+                    [enc setBuffer:mc->buf_HB2 offset:0 atIndex:1];
+                    [enc setBytes:&bf_len length:sizeof(bf_len) atIndex:2];
+                    [enc dispatchThreads:MTLSizeMake(bf_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                }
 
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB2, ml->w_down_dt, B, H, F, deterministic_gemm);
-            if (l + 1u < m->n_layers) {
-                encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, mc->layers[l + 1u].rms_att, mc->buf_XB, B, H, m->rms_eps);
-            } else if (eff_logits) {
-                encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, mc->rms_final, mc->buf_XB, B, H, m->rms_eps);
-            } else {
-                id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-                [enc setComputePipelineState:rt->pso_residual_add];
-                [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
-                [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
-                [enc setBytes:&bh_len length:sizeof(bh_len) atIndex:2];
-                [enc dispatchThreads:MTLSizeMake(bh_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB2, ml->w_down_dt, B, H, F, deterministic_gemm);
+                if (l + 1u < m->n_layers) {
+                    encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, mc->layers[l + 1u].rms_att, mc->buf_XB, B, H, m->rms_eps);
+                } else if (eff_logits) {
+                    encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, mc->rms_final, mc->buf_XB, B, H, m->rms_eps);
+                } else {
+                    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
+                    [enc setComputePipelineState:rt->pso_residual_add];
+                    [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
+                    [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
+                    [enc setBytes:&bh_len length:sizeof(bh_len) atIndex:2];
+                    [enc dispatchThreads:MTLSizeMake(bh_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                }
             }
+        }
         }
 
         if (eff_logits) {

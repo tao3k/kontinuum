@@ -27,11 +27,12 @@ package 'Kontinuum' {
         }
 
         part 'modelsPlane' : 'ArchitecturalPlane' {
-            doc /* Declarative POO C4 ModelSpec & StateLayout plane (ADR-0006 Step B, strictly zero Any types): base ModelSpec./TransformerSpec., Qwen2Spec., Qwen3Spec. (per-head QK-RMSNorm), and LlamaSpec. with HF<->GGUF tensor mapping and exact 64B KV slab sizing. */
+            doc /* Declarative POO C4 ModelSpec & Orthogonal Frontier Capability plane (ADR-0006 Step B, ADR-0018, strictly zero Any types, zero hardcoded model-version presets): base ModelSpec./TransformerSpec., Qwen2Spec., Qwen3Spec. (per-head QK-RMSNorm), LlamaSpec., and version-agnostic orthogonal Attention (GQA+QK-Norm | MLA | DSA Sparse-MLA) x FFN (Dense SwiGLU | Sparse MoE Softmax & Sigmoid+Aux-Free Bias) mixins (`models/mla-moe/`). */
             part 'spec' : 'YuanxuModule';
             part 'qwen2' : 'YuanxuModule';
             part 'qwen3' : 'YuanxuModule';
             part 'llama' : 'YuanxuModule';
+            part 'mlaMoe' : 'YuanxuModule';
         }
 
         part 'runtimePlane' : 'ArchitecturalPlane' {
@@ -67,7 +68,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 21 Quint protocol models (with 124 adversarial fault-injection mutants) and 71 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008, ADR-0010, ADR-0011, ADR-0012). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 27 Quint protocol models (with 164 adversarial fault-injection mutants) and 95 unbounded Lean 4.36.0 machine-checked theorems across 19 Lean files (ADR-0008, ADR-0010..0019). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -90,6 +91,12 @@ package 'Kontinuum' {
             part 'quintCostGatedPrefetchLongCtx' : 'FormalArtifact';
             part 'quintDramSlabPoolLifecycle' : 'FormalArtifact';
             part 'quintCowDramDedupTiering' : 'FormalArtifact';
+            part 'quintSpecCoexecDfaSampling' : 'FormalArtifact';
+            part 'quintSlicedPipelinedKvTiering' : 'FormalArtifact';
+            part 'quintKvQuantCompression' : 'FormalArtifact';
+            part 'quintTier3DiskKvStore' : 'FormalArtifact';
+            part 'quintMultiChoiceCowFanout' : 'FormalArtifact';
+            part 'quintMlaLatentSparseMoe' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
             part 'leanStreamingDualSlot' : 'FormalArtifact';
             part 'leanAdaptivePrefillChunking' : 'FormalArtifact';
@@ -98,6 +105,12 @@ package 'Kontinuum' {
             part 'leanCostGatedPrefetchLongCtx' : 'FormalArtifact';
             part 'leanDramSlabPoolLifecycle' : 'FormalArtifact';
             part 'leanCowDramDedupTiering' : 'FormalArtifact';
+            part 'leanSpecCoexecDfaSampling' : 'FormalArtifact';
+            part 'leanSlicedPipelinedKvTiering' : 'FormalArtifact';
+            part 'leanKvQuantCompression' : 'FormalArtifact';
+            part 'leanTier3DiskKvPersistence' : 'FormalArtifact';
+            part 'leanMultiChoiceCowFanout' : 'FormalArtifact';
+            part 'leanMlaLatentSparseMoe' : 'FormalArtifact';
         }
     }
 
@@ -233,7 +246,10 @@ package 'Kontinuum' {
         doc /* Under assurance.batch-invariant, the 6-tuple kernel registry MUST admit only 0-ULP certified kernels across all backends and dtypes, gated by reproducible bit-exact evidence. */
     }
     requirement <'REQ-ORTHOGONAL-PLUGINS'> 'orthogonalFormatDtypeModelBackend' : 'KontinuumInvariant' {
-        doc /* Adding a weight format (GGUF/safetensors), dtype/quantization (FP16/BF16/FP8/Q8_0/Q4_0/Q4_K_M/AWQ/MXFP4), model family (Qwen/Llama/DeepSeek/SSM), or accelerator backend (CPU/Metal/CUDA/ROCm) MUST occur via registered vtables/descriptors with ZERO edits to serving or scheduler loops (ADR-0006). */
+        doc /* Adding a weight format (GGUF/safetensors), dtype/quantization (FP16/BF16/FP8/Q8_0/Q4_0/Q4_K_M/AWQ/MXFP4), orthogonal attention/FFN capability (GQA+QK-Norm/MLA/DSA Sparse-MLA/Sparse MoE/SSM), or accelerator backend (CPU/Metal/CUDA/ROCm/Vulkan/Ascend) MUST occur via registered vtables/descriptors with ZERO edits to serving or scheduler loops (ADR-0006, ADR-0018). */
+    }
+    requirement <'REQ-ORTHOGONAL-CAPABILITY-AXES'> 'zeroHardcodedModelVersionPresets' : 'KontinuumInvariant' {
+        doc /* Engine primitives MUST expose model-version-agnostic orthogonal capability axes (Attention: GQA+QK-Norm | MLA | DSA Sparse-MLA x FFN: Dense SwiGLU | Sparse MoE Softmax & Sigmoid+Aux-Free Bias) with ZERO hardcoded model-version presets and ZERO fixed-size expert/rank/block stack limits; all geometry parameters flow dynamically from model metadata or caller-supplied descriptors (ADR-0018). */
     }
     requirement <'REQ-ZERO-MUTEX-SMP-PIPELINE'> 'lockFreeMultiCoreControlPlane' : 'KontinuumInvariant' {
         doc /* Tokenization MUST be stateless and thread-local (zero global tokenizer mutex), and post-step validation, 152k bitset compilation, and SSE dispatch MUST overlap with async GPU slots across SMP cores via :std/sync/nursery and lock-free Vyukov :std/sync/channel. */
@@ -245,13 +261,13 @@ package 'Kontinuum' {
     part 'placements' {
         part 'rootSelection' { doc /* init.ss + config.ss + build.ss + gerbil.pkg */ }
         part 'profiles' { doc /* profiles/inference-profiles/ (Mount: Profiles) */ }
-        part 'models' { doc /* models/{spec,qwen2,qwen3,llama}/ (Mount: Models — declarative POO C4 ModelSpecs, zero Any types) */ }
+        part 'models' { doc /* models/{spec,qwen2,qwen3,llama,mla-moe}/ (Mount: Models — declarative POO C4 ModelSpecs & orthogonal MLA/DSA/Sparse-MoE mixins, zero Any types, zero hardcoded version presets) */ }
         part 'runtime' { doc /* runtime/{continuation,fiber-scheduler,batch-coalescer,recurrent-state,inference-engine}/ (Mount: Runtime) */ }
         part 'compiler' { doc /* compiler/{graph-ir,c4-graph-kv,extension-registry,contract-decoder,ascent-scheduler}/ (Mount: Compiler) */ }
-        part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
+        part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, MLA/DSA/MoE, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
         part 'server' { doc /* server/{route-contract,http-json,sampler-config,fact-store,plan-repair,kv-scope,kv-disk-store,graph-kv-serve,serve-types,kv-slice-worker,kv-offload,kv-tiering,lineage-pool,spec-pipeline,dfa-tools,hw-calibration,mode-selector,spec-batch,prefill-coalescer,causal-dispatch,online-cut-policy,metrics-routes,rollback-engine,scheduler-core}.ss + bin/kontinuum-serve.ss (Sealed 5-route True-SMP OpenAI HTTP/SSE inference server + opaque 4-tuple KV scope isolation + C4 Graph-KV + Three-Tier HBM<->DRAM<->Disk KV hierarchy + Byte-DFA/tools + online cut solver; ZERO gateway routing or governance policy per ADR-0015) */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
-        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0017, six-layer foundation, Weaver-Kontinuum boundary, orthogonal Q8_0 KV cache, Tier-3 Disk KV store, frontier audit) + dev/evidence/ + project.sysml */ }
+        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0018, six-layer foundation, Weaver-Kontinuum boundary, orthogonal Q8_0 KV cache, Tier-3 Disk KV store, orthogonal MLA/DSA/Sparse-MoE, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }
         part 'tests' { doc /* t/yanxu/<Mount>/<owner>/*-test.ss + t/integration/module-publication/loader-ownership-test.ss */ }
     }

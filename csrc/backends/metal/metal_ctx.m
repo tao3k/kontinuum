@@ -180,6 +180,8 @@ void kont_metal_plugin_ctx_destroy(void *ctx) {
         mc->buf_Q = nil; mc->buf_K = nil; mc->buf_V = nil;
         mc->buf_HB = nil; mc->buf_HB2 = nil; mc->buf_A_f16 = nil;
         mc->buf_attn_split_O = nil; mc->buf_attn_split_MS = nil;
+        kont_metal_mla_moe_destroy(mc->mla_moe_ext);
+        mc->mla_moe_ext = NULL;
         free(mc);
     }
 }

@@ -17,13 +17,20 @@
   c-kont-registry-kernel-count c-kont-registry-lookup-name
   ;; Universal Model & Batch Staging
   c-kont-model-create c-kont-model-load c-kont-model-destroy
-  c-kont-model-kv-block-bytes c-kont-kv-slot-bytes c-kont-model-kv-dtype c-kont-model-set-kv-dtype
+  c-kont-model-kv-block-bytes c-kont-kv-slot-bytes c-kont-mla-slot-bytes
+  c-kont-model-kv-dtype c-kont-model-set-kv-dtype
+  c-kont-model-create-mla-moe c-kont-model-create-gqa-moe
+  c-kont-model-mla-latent-dim c-kont-model-mla-sparse-topk-blocks
+  c-kont-model-set-mla-sparse-topk-blocks c-kont-model-moe-routing-kind
+  c-kont-model-set-moe-routing-kind
+  c-kont-model-n-routed-experts c-kont-model-n-experts-per-tok
   c-kont-model-tokens-per-block c-kont-model-n-layers
   c-kont-model-hidden-dim c-kont-model-vocab-size c-kont-model-weight-dtype
   c-kont-model-state-kind c-kont-model-arch-name c-kont-model-has-qk-norm
   c-kont-model-save-safetensors c-kont-model-load-safetensors c-kont-verify-safetensors-roundtrip
   c-kont-model-save-gguf c-kont-verify-gguf-roundtrip c-kont-verify-qwen3-qk-norm-parity
-  c-kont-verify-multiarch-qwen3-llama3-0ulp c-kont-verify-kv-quant-0ulp c-kont-emit-multiarch-e2e-fixture
+  c-kont-verify-multiarch-qwen3-llama3-0ulp c-kont-verify-kv-quant-0ulp
+  c-kont-verify-mla-moe-0ulp c-kont-emit-multiarch-e2e-fixture
   c-kont-decode-ctx-create c-kont-decode-ctx-destroy c-kont-model-decode-step
   c-kont-batch-ctx-create c-kont-batch-ctx-destroy c-kont-batch-reset
   c-kont-batch-push c-kont-batch-push-unmasked
@@ -101,8 +108,18 @@
   c-kont-model-destroy
   c-kont-model-kv-block-bytes
   c-kont-kv-slot-bytes
+  c-kont-mla-slot-bytes
   c-kont-model-kv-dtype
   c-kont-model-set-kv-dtype
+  c-kont-model-create-mla-moe
+  c-kont-model-create-gqa-moe
+  c-kont-model-mla-latent-dim
+  c-kont-model-mla-sparse-topk-blocks
+  c-kont-model-set-mla-sparse-topk-blocks
+  c-kont-model-moe-routing-kind
+  c-kont-model-set-moe-routing-kind
+  c-kont-model-n-routed-experts
+  c-kont-model-n-experts-per-tok
   c-kont-model-tokens-per-block
   c-kont-model-n-layers
   c-kont-model-hidden-dim
@@ -119,6 +136,7 @@
   c-kont-verify-qwen3-qk-norm-parity
   c-kont-verify-multiarch-qwen3-llama3-0ulp
   c-kont-verify-kv-quant-0ulp
+  c-kont-verify-mla-moe-0ulp
   c-kont-emit-multiarch-e2e-fixture
   c-kont-decode-ctx-create
   c-kont-decode-ctx-destroy
@@ -425,8 +443,18 @@
               c-kont-model-destroy
               c-kont-model-kv-block-bytes
               c-kont-kv-slot-bytes
+              c-kont-mla-slot-bytes
               c-kont-model-kv-dtype
               c-kont-model-set-kv-dtype
+              c-kont-model-create-mla-moe
+              c-kont-model-create-gqa-moe
+              c-kont-model-mla-latent-dim
+              c-kont-model-mla-sparse-topk-blocks
+              c-kont-model-set-mla-sparse-topk-blocks
+              c-kont-model-moe-routing-kind
+              c-kont-model-set-moe-routing-kind
+              c-kont-model-n-routed-experts
+              c-kont-model-n-experts-per-tok
               c-kont-model-tokens-per-block
               c-kont-model-n-layers
               c-kont-model-hidden-dim
@@ -443,6 +471,7 @@
               c-kont-verify-qwen3-qk-norm-parity
               c-kont-verify-multiarch-qwen3-llama3-0ulp
               c-kont-verify-kv-quant-0ulp
+              c-kont-verify-mla-moe-0ulp
               c-kont-emit-multiarch-e2e-fixture
               c-kont-decode-ctx-create
               c-kont-decode-ctx-destroy
@@ -579,8 +608,26 @@
   (define c-kont-model-destroy (c-lambda (kont_model_t*) void "kont_model_destroy"))
   (define c-kont-model-kv-block-bytes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_kv_block_bytes"))
   (define c-kont-kv-slot-bytes (c-lambda (unsigned-int32 unsigned-int32) unsigned-int32 "kont_kv_slot_bytes"))
+  (define c-kont-mla-slot-bytes (c-lambda (unsigned-int32 unsigned-int32) unsigned-int32 "kont_mla_slot_bytes"))
   (define c-kont-model-kv-dtype (c-lambda (kont_model_t*) unsigned-int32 "kont_model_kv_dtype"))
   (define c-kont-model-set-kv-dtype (c-lambda (kont_model_t* int32) int32 "kont_model_set_kv_dtype"))
+  (define c-kont-model-create-mla-moe
+    (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64)
+              kont_model_t* "kont_model_create_mla_moe"))
+  (define c-kont-model-create-gqa-moe
+    (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64)
+              kont_model_t* "kont_model_create_gqa_moe"))
+  (define c-kont-model-mla-latent-dim (c-lambda (kont_model_t*) unsigned-int32 "kont_model_mla_latent_dim"))
+  (define c-kont-model-mla-sparse-topk-blocks (c-lambda (kont_model_t*) unsigned-int32 "kont_model_mla_sparse_topk_blocks"))
+  (define c-kont-model-set-mla-sparse-topk-blocks (c-lambda (kont_model_t* unsigned-int32) int32 "kont_model_set_mla_sparse_topk_blocks"))
+  (define c-kont-model-moe-routing-kind (c-lambda (kont_model_t*) unsigned-int32 "kont_model_moe_routing_kind"))
+  (define c-kont-model-set-moe-routing-kind (c-lambda (kont_model_t* unsigned-int32) int32 "kont_model_set_moe_routing_kind"))
+  (define c-kont-model-n-routed-experts (c-lambda (kont_model_t*) unsigned-int32 "kont_model_n_routed_experts"))
+  (define c-kont-model-n-experts-per-tok (c-lambda (kont_model_t*) unsigned-int32 "kont_model_n_experts_per_tok"))
   (define c-kont-model-tokens-per-block (c-lambda (kont_model_t*) unsigned-int32 "kont_model_tokens_per_block"))
   (define c-kont-model-n-layers (c-lambda (kont_model_t*) unsigned-int32 "kont_model_n_layers"))
   (define c-kont-model-hidden-dim (c-lambda (kont_model_t*) unsigned-int32 "kont_model_hidden_dim"))
@@ -600,6 +647,7 @@
   (define c-kont-verify-qwen3-qk-norm-parity (c-lambda (nonnull-char-string) int32 "kont_verify_qwen3_qk_norm_parity"))
   (define c-kont-verify-multiarch-qwen3-llama3-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_multiarch_qwen3_llama3_0ulp"))
   (define c-kont-verify-kv-quant-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_kv_quant_0ulp"))
+  (define c-kont-verify-mla-moe-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mla_moe_0ulp"))
   (define c-kont-emit-multiarch-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_multiarch_e2e_fixture"))
 
   (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))

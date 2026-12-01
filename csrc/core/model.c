@@ -74,6 +74,18 @@ uint32_t kont_kv_slot_bytes(uint32_t kv_dim, uint32_t kv_dtype) {
     return 2u * kv_dim * (uint32_t)sizeof(uint16_t);
 }
 
+uint32_t kont_mla_slot_bytes(uint32_t latent_dim, uint32_t kv_dtype) {
+    if (latent_dim == 0u) return 0u;
+    if (kv_dtype == (uint32_t)KONT_DTYPE_Q8_0) {
+        if ((latent_dim % 32u) != 0u) return 0u;
+        return latent_dim + 2u * (latent_dim / 32u);
+    }
+    if (kv_dtype == (uint32_t)KONT_DTYPE_F32) {
+        return latent_dim * (uint32_t)sizeof(float);
+    }
+    return latent_dim * (uint32_t)sizeof(uint16_t);
+}
+
 uint32_t kont_model_kv_dtype(const kont_model_t *model) {
     if (!model) return (uint32_t)KONT_DTYPE_F32;
     if (model->kv_dtype != 0xFFFFFFFFu) return model->kv_dtype;
@@ -93,7 +105,11 @@ int32_t kont_model_set_kv_dtype(kont_model_t *model, int32_t kv_dtype) {
         return 0;
     }
     if (kv_dtype == (int32_t)KONT_DTYPE_Q8_0) {
-        if ((model->head_dim % 32u) != 0u || (model->kv_dim % 32u) != 0u) return -1;
+        if (model->state_kind == (uint32_t)KONT_STATE_MLA_LATENT) {
+            if (model->mla_latent_dim == 0u || (model->mla_latent_dim % 32u) != 0u) return -1;
+        } else {
+            if ((model->head_dim % 32u) != 0u || (model->kv_dim % 32u) != 0u) return -1;
+        }
         model->kv_dtype = (uint32_t)KONT_DTYPE_Q8_0;
         return 0;
     }
@@ -103,11 +119,37 @@ int32_t kont_model_set_kv_dtype(kont_model_t *model, int32_t kv_dtype) {
 uint32_t kont_model_kv_block_bytes(const kont_model_t *model) {
     if (!model) return 0;
     uint32_t kv_dt = kont_model_kv_dtype(model);
-    uint32_t slot_b = kont_kv_slot_bytes(model->kv_dim, kv_dt);
+    uint32_t slot_b = (model->state_kind == (uint32_t)KONT_STATE_MLA_LATENT)
+        ? kont_mla_slot_bytes(model->mla_latent_dim, kv_dt)
+        : kont_kv_slot_bytes(model->kv_dim, kv_dt);
     if (slot_b == 0u) return 0u;
     size_t bytes = (size_t)model->n_layers * (size_t)model->tokens_per_block * (size_t)slot_b;
     size_t aligned = (bytes + KONT_CACHELINE - 1u) & ~(size_t)(KONT_CACHELINE - 1u);
     return (uint32_t)aligned;
+}
+
+uint32_t kont_model_mla_latent_dim(const kont_model_t *model)        { return model ? model->mla_latent_dim : 0u; }
+uint32_t kont_model_n_routed_experts(const kont_model_t *model)      { return model ? model->n_routed_experts : 0u; }
+uint32_t kont_model_n_experts_per_tok(const kont_model_t *model)     { return model ? model->n_experts_per_tok : 0u; }
+uint32_t kont_model_mla_sparse_topk_blocks(const kont_model_t *model){ return model ? model->mla_sparse_topk_blocks : 0u; }
+uint32_t kont_model_moe_routing_kind(const kont_model_t *model)      { return model ? model->moe_routing_kind : 0u; }
+
+int32_t kont_model_set_mla_sparse_topk_blocks(kont_model_t *model, uint32_t topk_blocks) {
+    if (!model) return -1;
+    /* 0 = dense MLA; >= 2 = DSA Top-K sparse latent blocks (pins sink block 0 + active tail; Lean Thm 92). */
+    if (topk_blocks == 1u) return -1;
+    model->mla_sparse_topk_blocks = topk_blocks;
+    return 0;
+}
+
+int32_t kont_model_set_moe_routing_kind(kont_model_t *model, uint32_t routing_kind) {
+    if (!model) return -1;
+    if (routing_kind != (uint32_t)KONT_MOE_ROUTE_SOFTMAX &&
+        routing_kind != (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS) {
+        return -1;
+    }
+    model->moe_routing_kind = routing_kind;
+    return 0;
 }
 
 uint32_t kont_model_tokens_per_block(const kont_model_t *model) { return model ? model->tokens_per_block : 0u; }
@@ -245,6 +287,7 @@ void kont_model_destroy(kont_model_t *m) {
             free_weight_tensor(&m->layers[l].wt_gate);
             free_weight_tensor(&m->layers[l].wt_up);
             free_weight_tensor(&m->layers[l].wt_down);
+            kont_mla_moe_free_layer_weights(&m->layers[l]);
         }
         free(m->layers);
     }

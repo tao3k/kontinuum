@@ -36,6 +36,8 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR 0015 — Strict Separation of Concerns: Weaver (Agent Gateway) <-> Kontinuum (Inference Engine)]]
 - [[file:../dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR 0016 — Orthogonal 0-ULP Quantized KV Cache (Split-SoA Q8_0 KV Slabs)]]
 - [[file:../dev/architecture/adr-0017-tier3-disk-kv-store.org][ADR 0017 — Tier-3 Content-Addressed Persistent NVMe/Disk KV Prefix Store (HBM <-> DRAM <-> Disk)]]
+- [[file:../dev/architecture/adr-0018-cow-multi-choice-and-full-openai-sampling.org][ADR 0018 — Zero-Copy COW Multi-Choice (n > 1) & Full OpenAI Sampling Co-Execution]]
+- [[file:../dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR 0019 — Orthogonal Frontier Attention (MLA / DSA Sparse-MLA / GQA+QK-Norm) & 0-ULP Sparse MoE]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

@@ -1,0 +1,312 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Portable C11 & Multi-Backend Oracle for Orthogonal Frontier Primitives:
+ * MLA / DSA Sparse-MLA (`KONT_STATE_MLA_LATENT`), GQA (+ QK-Norm), and
+ * 0-ULP Sparse MoE (Softmax & Sigmoid + Auxiliary-Free Expert-Bias)
+ * (ADR-0018; Quint Spec #26; Lean Thms 87--92).
+ *
+ * Verifies:
+ *   1. Fail-closed rejections: `32 !| latent_dim` for Q8_0 MLA, `sparse_topk_blocks == 1`,
+ *      and invalid `moe_routing_kind`.
+ *   2. Weight-Absorbed MLA == Decompressed Full-KV Reference (Lean Thm 87).
+ *   3. Exact MLA latent slab compression vs PagedKV + exact 17/32 Q8_0 ratio.
+ *   4. Bit-exact `B=1 == B=8` `memcmp == 0` 0-ULP batch invariance + COW fork +
+ *      HBM<->DRAM offload/restore + Tier-3 Disk warm-boot parity across:
+ *      (a) Dense MLA + Softmax MoE (`F32` / `F16` / `Q8_0`),
+ *      (b) Dense MLA + Sigmoid + Aux-Free Bias MoE (`Q8_0`),
+ *      (c) DSA Sparse-MLA (`sparse_topk_blocks = 3` over 6 latent blocks) + Sigmoid+Bias MoE,
+ *      (d) Orthogonal `GQA + QK-Norm + Sigmoid+Bias Sparse MoE` (`KONT_STATE_PAGED_KV`, `Q8_0`),
+ *      (e) Unbounded expert scaling (`E = 264 > 256`, `K = 4`) proving zero hardcoded 256-expert cap.
+ */
+
+#include "kont_internal.h"
+
+#include <dirent.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static void mla_rm_tree(const char *root) {
+    DIR *d = opendir(root);
+    if (!d) return;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0) continue;
+        char p[1024];
+        snprintf(p, sizeof(p), "%s/%s", root, de->d_name);
+        struct stat st;
+        if (stat(p, &st) == 0 && S_ISDIR(st.st_mode)) {
+            mla_rm_tree(p);
+            (void)rmdir(p);
+        } else {
+            (void)unlink(p);
+        }
+    }
+    closedir(d);
+    (void)rmdir(root);
+}
+
+static int run_model_0ulp_cow_dram_disk_matrix(const char *backend_name, kont_model_t *m,
+                                               uint32_t prefix_len, uint32_t suffix_len,
+                                               uint32_t max_seq, uint32_t salt,
+                                               int check_disk_dram) {
+    const uint32_t vocab = m->vocab_size;
+    const uint32_t tpb   = m->tokens_per_block;
+    const uint32_t B_par = 8u;
+    const uint32_t bpb   = kont_model_kv_block_bytes(m);
+    const uint32_t max_blks = (max_seq + tpb - 1u) / tpb;
+    const uint32_t total_len = prefix_len + suffix_len;
+
+    kont_arena_t *arena = kont_arena_create(128u, bpb);
+    kont_engine_t *eng  = arena ? kont_engine_create(backend_name, m, arena, B_par, max_seq) : NULL;
+    kont_batch_ctx_t *bc = kont_batch_ctx_create(m, B_par, max_seq);
+    float *ref_logits   = (float *)calloc(vocab, sizeof(float));
+    uint32_t *prompt    = (uint32_t *)calloc(total_len, sizeof(uint32_t));
+    if (!arena || !eng || !bc || !ref_logits || !prompt) {
+        free(prompt); free(ref_logits);
+        if (bc) kont_batch_ctx_destroy(bc);
+        if (eng) kont_engine_destroy(eng);
+        if (arena) kont_arena_destroy(arena);
+        return 0;
+    }
+
+    for (uint32_t i = 0u; i < total_len; ++i) prompt[i] = (i * 11u + 5u + salt) % vocab;
+
+    kont_seq_t *root = kont_seq_create(arena, max_blks);
+    if (!root) goto fail_clean;
+    for (uint32_t p = 0u; p < prefix_len; ++p) {
+        kont_batch_reset(bc);
+        if (kont_batch_push(bc, root, p, (int32_t)prompt[p], NULL) < 0 ||
+            kont_engine_batch_exec(eng, bc, 1, 0) != 1) {
+            (void)kont_seq_release_all(root);
+            goto fail_clean;
+        }
+    }
+
+    /* Serial B=1 reference on COW fork */
+    kont_seq_t *s_ref = kont_seq_fork(root);
+    if (!s_ref) { (void)kont_seq_release_all(root); goto fail_clean; }
+    int32_t ref_tok = -1;
+    for (uint32_t s = 0u; s < suffix_len; ++s) {
+        kont_batch_reset(bc);
+        if (kont_batch_push(bc, s_ref, prefix_len + s, (int32_t)prompt[prefix_len + s], NULL) < 0 ||
+            kont_engine_batch_exec(eng, bc, 1, (s + 1u == suffix_len) ? 1 : 0) != 1) {
+            (void)kont_seq_release_all(s_ref);
+            (void)kont_seq_release_all(root);
+            goto fail_clean;
+        }
+        if (s + 1u == suffix_len) {
+            ref_tok = kont_batch_result_token(bc, 0u);
+            const float *lp = kont_engine_batch_logits_ptr(eng, 0u);
+            if (!lp) {
+                (void)kont_seq_release_all(s_ref);
+                (void)kont_seq_release_all(root);
+                goto fail_clean;
+            }
+            memcpy(ref_logits, lp, (size_t)vocab * sizeof(float));
+        }
+    }
+
+    /* Parallel B=8 batch invariance (row 0 matches ref, rows 1..7 get distinct tokens) */
+    kont_seq_t *forks[8];
+    for (uint32_t b = 0u; b < B_par; ++b) forks[b] = kont_seq_fork(root);
+    int ok = 1;
+    for (uint32_t b = 0u; b < B_par; ++b) if (!forks[b]) ok = 0;
+    if (ok) {
+        for (uint32_t s = 0u; s < suffix_len; ++s) {
+            kont_batch_reset(bc);
+            for (uint32_t b = 0u; b < B_par; ++b) {
+                int32_t tok = (b == 0u) ? (int32_t)prompt[prefix_len + s]
+                                        : (int32_t)((prompt[prefix_len + s] + b * 7u) % vocab);
+                if (kont_batch_push(bc, forks[b], prefix_len + s, tok, NULL) < 0) { ok = 0; break; }
+            }
+            if (!ok || kont_engine_batch_exec(eng, bc, 1, (s + 1u == suffix_len) ? 1 : 0) != (int32_t)B_par) {
+                ok = 0; break;
+            }
+        }
+        if (ok) {
+            const float *lp0 = kont_engine_batch_logits_ptr(eng, 0u);
+            if (!lp0 || kont_batch_result_token(bc, 0u) != ref_tok ||
+                memcmp(lp0, ref_logits, (size_t)vocab * sizeof(float)) != 0) {
+                ok = 0;
+            }
+        }
+    }
+
+    /* Optional HBM <-> DRAM offload/restore + Tier-3 Disk warm-boot parity */
+    if (ok && check_disk_dram) {
+        kont_seq_t *off_src = kont_seq_fork(root);
+        kont_offload_seq_t *off = off_src ? kont_seq_offload_to_dram(off_src) : NULL;
+        kont_seq_t *rest = off ? kont_seq_restore_from_dram(arena, off, max_blks) : NULL;
+        if (off) kont_offload_seq_destroy(off);
+        if (!rest) {
+            ok = 0;
+        } else {
+            for (uint32_t s = 0u; s < suffix_len; ++s) {
+                kont_batch_reset(bc);
+                if (kont_batch_push(bc, rest, prefix_len + s, (int32_t)prompt[prefix_len + s], NULL) < 0 ||
+                    kont_engine_batch_exec(eng, bc, 1, (s + 1u == suffix_len) ? 1 : 0) != 1) {
+                    ok = 0; break;
+                }
+            }
+            const float *lpd = kont_engine_batch_logits_ptr(eng, 0u);
+            if (!lpd || memcmp(lpd, ref_logits, (size_t)vocab * sizeof(float)) != 0) ok = 0;
+            (void)kont_seq_release_all(rest);
+        }
+    }
+
+    if (ok && check_disk_dram) {
+        uint32_t full_blks = prefix_len / tpb;
+        char dpath[256];
+        snprintf(dpath, sizeof(dpath), "/tmp/kont-verify-mla-disk-%ld-%u", (long)getpid(), salt);
+        mla_rm_tree(dpath);
+        kont_disk_store_t *ds = kont_disk_store_create(
+            dpath, (64ULL + bpb) * (full_blks + 4ULL), bpb, tpb,
+            kont_model_kv_dtype(m), m->state_kind, 0);
+        if (!ds) {
+            ok = 0;
+        } else {
+            int32_t w = kont_disk_store_put_seq_prefix(ds, root, prompt, prefix_len, "orth-dom|p|r|prod");
+            uint32_t loaded = 0u;
+            kont_seq_t *dseq = (w == (int32_t)full_blks)
+                ? kont_disk_store_load_prefix(ds, arena, max_blks, prompt, prefix_len, "orth-dom|p|r|prod", &loaded)
+                : NULL;
+            if (!dseq || loaded != full_blks) {
+                ok = 0;
+            } else {
+                for (uint32_t s = 0u; s < suffix_len; ++s) {
+                    kont_batch_reset(bc);
+                    if (kont_batch_push(bc, dseq, prefix_len + s, (int32_t)prompt[prefix_len + s], NULL) < 0 ||
+                        kont_engine_batch_exec(eng, bc, 1, (s + 1u == suffix_len) ? 1 : 0) != 1) {
+                        ok = 0; break;
+                    }
+                }
+                const float *lpk = kont_engine_batch_logits_ptr(eng, 0u);
+                if (!lpk || memcmp(lpk, ref_logits, (size_t)vocab * sizeof(float)) != 0) ok = 0;
+                (void)kont_seq_release_all(dseq);
+            }
+            kont_disk_store_destroy(ds);
+        }
+        mla_rm_tree(dpath);
+    }
+
+    for (uint32_t b = 0u; b < B_par; ++b) if (forks[b]) (void)kont_seq_release_all(forks[b]);
+    (void)kont_seq_release_all(s_ref);
+    (void)kont_seq_release_all(root);
+    kont_batch_ctx_destroy(bc);
+    kont_engine_destroy(eng);
+    if (kont_arena_live_blocks(arena) != 0u || kont_arena_dram_live_blocks(arena) != 0u) ok = 0;
+    kont_arena_destroy(arena);
+    free(prompt);
+    free(ref_logits);
+    return ok;
+
+fail_clean:
+    if (bc) kont_batch_ctx_destroy(bc);
+    if (eng) kont_engine_destroy(eng);
+    if (arena) kont_arena_destroy(arena);
+    free(prompt);
+    free(ref_logits);
+    return 0;
+}
+
+static int verify_mla_moe_config(const char *backend_name, int32_t kv_dtype,
+                                 uint32_t routing_kind, uint32_t sparse_topk_blocks,
+                                 uint32_t prefix_len, uint32_t salt) {
+    /* Scaled orthogonal MLA+MoE geometry: H=128, n_heads=4, r_kv=48, d_nope=32, d_rope=16 -> L=64 (32 | L).
+     * Standard KV = 2*4*32 = 256 elems/slot -> MLA L=64 gives 4.0x compression (F16) & 7.53x (Q8_0). */
+    kont_model_t *m = kont_model_create_mla_moe(
+        2u, 128u, 4u, 48u, 32u, 16u, 8u, 2u, 96u, 64u, 128u, 8u, 7700ULL + salt);
+    if (!m) return 0;
+    if (kont_model_set_kv_dtype(m, kv_dtype) != 0 ||
+        kont_model_set_moe_routing_kind(m, routing_kind) != 0 ||
+        kont_model_set_mla_sparse_topk_blocks(m, sparse_topk_blocks) != 0) {
+        kont_model_destroy(m);
+        return 0;
+    }
+
+    if (kv_dtype == (int32_t)KONT_DTYPE_F32 && sparse_topk_blocks == 0u &&
+        !kont_mla_verify_absorbed_vs_decompressed(m)) {
+        kont_model_destroy(m);
+        return 0;
+    }
+
+    uint32_t slot_f16 = kont_mla_slot_bytes(m->mla_latent_dim, (uint32_t)KONT_DTYPE_F16);
+    uint32_t slot_q8  = kont_mla_slot_bytes(m->mla_latent_dim, (uint32_t)KONT_DTYPE_Q8_0);
+    uint32_t paged_f16 = kont_kv_slot_bytes(m->kv_dim, (uint32_t)KONT_DTYPE_F16);
+    if (slot_f16 >= paged_f16 || slot_q8 * 32u != slot_f16 * 17u) {
+        kont_model_destroy(m);
+        return 0;
+    }
+
+    int ok = run_model_0ulp_cow_dram_disk_matrix(backend_name, m, prefix_len, 4u, 64u, salt, 1);
+    kont_model_destroy(m);
+    return ok;
+}
+
+static int verify_gqa_qknorm_moe(const char *backend_name, int32_t kv_dtype,
+                                 uint32_t routing_kind, uint32_t salt) {
+    /* Orthogonal GQA + QK-Norm + Sparse MoE (`KONT_STATE_PAGED_KV`, H=128, n_h=4, n_kv=2, hd=32). */
+    kont_model_t *m = kont_model_create_gqa_moe(
+        2u, 128u, 4u, 2u, 1u, 8u, 2u, 96u, 64u, 128u, 8u, 8800ULL + salt);
+    if (!m) return 0;
+    if (kont_model_set_kv_dtype(m, kv_dtype) != 0 ||
+        kont_model_set_moe_routing_kind(m, routing_kind) != 0) {
+        kont_model_destroy(m);
+        return 0;
+    }
+    int ok = run_model_0ulp_cow_dram_disk_matrix(backend_name, m, 16u, 4u, 64u, salt, 1);
+    kont_model_destroy(m);
+    return ok;
+}
+
+static int verify_unbounded_experts_gt_256(const char *backend_name, uint32_t salt) {
+    /* Prove zero hardcoded 256-expert cap: E=264 routed experts, K=4 active, Sigmoid+Bias routing. */
+    kont_model_t *m = kont_model_create_gqa_moe(
+        1u, 64u, 2u, 2u, 1u, 264u, 4u, 16u, 16u, 64u, 8u, 9900ULL + salt);
+    if (!m) return 0;
+    if (kont_model_set_kv_dtype(m, (int32_t)KONT_DTYPE_Q8_0) != 0 ||
+        kont_model_set_moe_routing_kind(m, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS) != 0) {
+        kont_model_destroy(m);
+        return 0;
+    }
+    int ok = run_model_0ulp_cow_dram_disk_matrix(backend_name, m, 8u, 3u, 32u, salt, 0);
+    kont_model_destroy(m);
+    return ok;
+}
+
+int32_t kont_verify_mla_moe_0ulp(const char *backend_name) {
+    if (!backend_name) return 0;
+
+    /* 1. Fail-closed checks: 32 !| latent_dim for Q8_0, sparse_topk_blocks == 1, invalid routing_kind. */
+    kont_model_t *m_bad = kont_model_create_mla_moe(1u, 64u, 2u, 48u, 16u, 4u, 4u, 2u, 64u, 0u, 64u, 8u, 1u);
+    if (!m_bad) return 0;
+    int32_t rej_q8    = kont_model_set_kv_dtype(m_bad, (int32_t)KONT_DTYPE_Q8_0);
+    int32_t rej_dsa   = kont_model_set_mla_sparse_topk_blocks(m_bad, 1u);
+    int32_t rej_route = kont_model_set_moe_routing_kind(m_bad, 99u);
+    kont_model_destroy(m_bad);
+    if (rej_q8 == 0 || rej_dsa == 0 || rej_route == 0) return 0;
+
+    /* 2. Dense MLA + Softmax Sparse MoE across F32 / F16 / Q8_0 */
+    if (!verify_mla_moe_config(backend_name, (int32_t)KONT_DTYPE_F32,  (uint32_t)KONT_MOE_ROUTE_SOFTMAX, 0u, 16u, 1u)) return 0;
+    if (!verify_mla_moe_config(backend_name, (int32_t)KONT_DTYPE_F16,  (uint32_t)KONT_MOE_ROUTE_SOFTMAX, 0u, 16u, 2u)) return 0;
+    if (!verify_mla_moe_config(backend_name, (int32_t)KONT_DTYPE_Q8_0, (uint32_t)KONT_MOE_ROUTE_SOFTMAX, 0u, 16u, 3u)) return 0;
+
+    /* 3. Dense MLA + Sigmoid + Aux-Free Expert-Bias MoE (Q8_0) */
+    if (!verify_mla_moe_config(backend_name, (int32_t)KONT_DTYPE_Q8_0, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS, 0u, 16u, 4u)) return 0;
+
+    /* 4. DSA Sparse-MLA (Top-3 blocks over 6 blocks = 48 tokens) + Sigmoid+Bias MoE (Q8_0) */
+    if (!verify_mla_moe_config(backend_name, (int32_t)KONT_DTYPE_Q8_0, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS, 3u, 40u, 5u)) return 0;
+
+    /* 5. Orthogonal GQA + QK-Norm + Sigmoid+Bias Sparse MoE (`KONT_STATE_PAGED_KV`, Q8_0) */
+    if (!verify_gqa_qknorm_moe(backend_name, (int32_t)KONT_DTYPE_Q8_0, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS, 6u)) return 0;
+
+    /* 6. Unbounded expert count E=264 (> 256) proving zero hardcoded expert caps */
+    if (!verify_unbounded_experts_gt_256(backend_name, 7u)) return 0;
+
+    return 1;
+}
