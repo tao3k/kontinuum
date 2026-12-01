@@ -241,12 +241,13 @@ void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) {
     }
 }
 
-/* Static-Shape Split-K policy: depends ONLY on static layer matrix shape (N, K, H),
- * NEVER on dynamic batch size B -> preserves exact 0-ULP batch & chunk invariance. */
+/* Scale-free Static-Shape Split-K policy: depends ONLY on static aspect ratio
+ * K >= 4*N (zero hardcoded model hidden sizes, never dynamic batch size B) ->
+ * covers 0.5B/1.5B/3B/7B+ w_down and wk/wv while preserving exact 0-ULP invariance. */
 static inline uint32_t kont_q4_splitk_count(uint32_t N, uint32_t K, uint32_t max_splitk_n) {
     uint32_t nb = K >> 5u;
-    if (N > max_splitk_n || nb < 8u) return 1u;
-    if ((N <= 1024u && K >= 2048u) || (N <= 256u && K >= 512u)) return KONT_Q4_MAX_SPLITK;
+    if (N == 0u || N > max_splitk_n || nb < 8u) return 1u;
+    if ((uint64_t)K >= 4ULL * (uint64_t)N) return KONT_Q4_MAX_SPLITK;
     return 1u;
 }
 
@@ -667,13 +668,16 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                 const uint32_t flash_splits = mc->strict_qwen_f16 ? KONT_FLASH_STRICT_SPLITS : KONT_FLASH_FAST_SPLITS;
                 if (use_f16_kv && m->tokens_per_block == 16u && kv_mul <= 8u &&
                     (m->head_dim == 128u || m->head_dim == 64u)) {
-                    const bool use_h16_fast_d64 = (!mc->strict_qwen_f16 && m->head_dim == 64u);
+                    const bool use_h16_fast_d64  = (!mc->strict_qwen_f16 && m->head_dim == 64u);
+                    const bool use_h16_fast_d128 = (!mc->strict_qwen_f16 && m->head_dim == 128u);
                     if (B <= 2u) {
-                        [enc setComputePipelineState:(m->head_dim == 128u
-                                                      ? rt->pso_flash_gqa_f16_s32_1row_d128
-                                                      : (mc->strict_qwen_f16
-                                                         ? rt->pso_flash_strict_1row_d64
-                                                         : rt->pso_flash_gqa_h16_s32_1row_d64))];
+                        [enc setComputePipelineState:(use_h16_fast_d128
+                                                      ? rt->pso_flash_gqa_h16_s32_1row_d128
+                                                      : (m->head_dim == 128u
+                                                         ? rt->pso_flash_gqa_f16_s32_1row_d128
+                                                         : (mc->strict_qwen_f16
+                                                            ? rt->pso_flash_strict_1row_d64
+                                                            : rt->pso_flash_gqa_h16_s32_1row_d64)))];
                         [enc setBuffer:mc->buf_Q             offset:0 atIndex:0];
                         [enc setBuffer:mc->slab_buf          offset:0 atIndex:1];
                         [enc setBuffer:slot->buf_page_table  offset:0 atIndex:2];
@@ -684,13 +688,17 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                         [enc dispatchThreadgroups:MTLSizeMake(m->n_kv_heads, B, flash_splits)
                             threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
                     } else {
-                        [enc setComputePipelineState:(m->head_dim == 128u
-                                                      ? rt->pso_flash_gqa_f16_s32_d128
-                                                      : (mc->strict_qwen_f16
-                                                         ? rt->pso_flash_strict_d64
-                                                         : (uniform_pt
-                                                            ? rt->pso_flash_gqa_h16_s32_2slab_d64
-                                                            : rt->pso_flash_gqa_h16_s32_cow8_d64)))];
+                        [enc setComputePipelineState:(use_h16_fast_d128
+                                                      ? (uniform_pt
+                                                         ? rt->pso_flash_gqa_h16_s32_uni_d128
+                                                         : rt->pso_flash_gqa_h16_s32_cow8_d128)
+                                                      : (m->head_dim == 128u
+                                                         ? rt->pso_flash_gqa_f16_s32_d128
+                                                         : (mc->strict_qwen_f16
+                                                            ? rt->pso_flash_strict_d64
+                                                            : (uniform_pt
+                                                               ? rt->pso_flash_gqa_h16_s32_2slab_d64
+                                                               : rt->pso_flash_gqa_h16_s32_cow8_d64))))];
                         [enc setBuffer:mc->buf_Q             offset:0 atIndex:0];
                         [enc setBuffer:mc->slab_buf          offset:0 atIndex:1];
                         [enc setBuffer:slot->buf_page_table  offset:0 atIndex:2];
@@ -706,7 +714,9 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                                                   ? rt->pso_flash_strict_merge
                                                   : (use_h16_fast_d64
                                                      ? rt->pso_flash_gqa_h16_s32_merge_d64
-                                                     : rt->pso_flash_gqa_f16_s32_merge))];
+                                                     : (use_h16_fast_d128
+                                                        ? rt->pso_flash_gqa_h16_s32_merge_d128
+                                                        : rt->pso_flash_gqa_f16_s32_merge)))];
                     [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
                     [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
                     [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];

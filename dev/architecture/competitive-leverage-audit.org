@@ -295,6 +295,61 @@ faster than Arm 2, *2.40×* faster than Phase 4's serial *8,063.9 ms*) while
 preserving 100% 0-ULP determinism, *74.12%* shared COW HBM savings (=265= vs
 =1,024= slabs), and selective =4 -> 3= live Metal Lever B reclamation
 (=phase5_async_silicon_joint_ledger_witness=).
+Phase 6 Scale-Free =head_dim=128= Metal Silicon, Oracle-Gated Compaction, and
+Independent 36-Module Heterogeneous Quality-Equivalence Campaign
+(=run=1796087648193=, Apple M2 Pro Metal Q4_0 + Marlin dynamic Org slicing +
+live DeepSeek =deepseek-flash=, 4 peers × 2 work waves + cross-module defect
+audit, 36 heterogeneous modules =3,632= prompt tokens):
+
+- *Scale-free Apple Silicon Metal kernels*:
+  1. New =head_dim=128= FP16-MMA Split-32 0-ULP FlashGQA
+     (=kont_msl_flash_gqa_h16_s32_{1row,cow8,uni,merge}_d128=, TG <= 16 KB,
+     =maxThr = 1024=) delivers *1.78×* faster micro-profiled decode attention
+     (=0.474 -> 0.267 ms=) and *1.34×* faster prefill attention
+     (=10.057 -> 7.524 ms=).
+  2. Replaced hardcoded =0.5B=-specific =N <= 1024u= Split-K ceiling with the
+     scale-free geometric law =K >= 4 * N= (=scale_free_splitk_aspect_invariant=),
+     speeding 3B =w_down (2048, 11008)= decode *1.17×* (=0.429 -> 0.366 ms=).
+  3. Live =Qwen2.5-3B-Instruct (Q4_0, CHUNK=512, 4,042 tok)= end-to-end A/B:
+     GPU prefill *10,315.9 -> 9,958.9 ms* (=cold_wall 10,809.7 -> 10,599.0 ms=),
+     GPU decode *1,613.8 -> 1,437.7 ms* (*1.122×*, =warm_32tok 1,707.5 -> 1,642.9 ms=),
+     100% bit-exact =CHUNK=512 == CHUNK=256= parity, and *100/100* GPU 0-ULP
+     matrix (=60/60 Q4_0 + 20/20 D=64 + 20/20 D=128= =memcmp == 0=).
+- *Non-substitutable verification layers & Campaign model*:
+  COW HBM sharing (=~72.5%= saved), selective =4 -> 3= cancellation, local 0-ULP
+  (=B=4 == B=1=), and Anti-LWW state fencing verify infrastructure isolation and
+  consistency ONLY — *none proves task quality equivalence*
+  (=infra_alone_cannot_admit_low_quality_arm=). Local compute costs use an
+  *assumed shadow GPU-hour valuation rate* (=$0.50/hr= default; sensitivity at
+  =$0.00/hr= and =$2.00/hr=), NOT measured wall-socket electricity.
+
+| Campaign Arm (36 heterogeneous modules, 3,632 tok, =deepseek-flash=, =run=1796087648193=) | Cloud In / Out tok | Overlapped Wall (ms) | USD @0.00/hr | USD @0.50/hr | USD @2.00/hr | Q1 36-Mod Fact Recall | Q2 Cross-Mod Defects (Local -> Hybrid) | Infra (COW / 4->3 / 0-ULP / Anti-LWW) | Quality Gate & Disposition |
+|-------------------------------------------------------------------------------------------+--------------------+----------------------+--------------+--------------+--------------+-----------------------+----------------------------------------+---------------------------------------+----------------------------|
+| Arm 1: 4 Naive Mutable All-DeepSeek (12 calls) | 44,464 / 4,533 | 11,313.4 | 0.014354 | 0.014354 | 0.014354 | *32/32 (100.0%)* | 2/2 (cloud) | N/A | PASS (Baseline) |
+| Arm 2: 4 Frozen Org All-DeepSeek (12 calls) | 6,070 cold + 38,394 warm / 4,955 | 13,422.7 | 0.004856 | 0.004856 | 0.004856 | *32/32 (100.0%)* | 2/2 (cloud) | N/A | PASS (Strong Cloud Baseline) |
+| Arm 4a: Hybrid =Qwen2.5-0.5B= Q4_0 Metal + Marlin + Async DeepSeek | 731 / 1,504 (*60.8×* less in) | 12,290.3 *(hid 3,916.6 ms)* | 0.000836 (*17.16×* / *5.81×*) | 0.001396 (*10.28×* / *3.48×*) | 0.003074 (*4.67×* / *1.58×*) | *3/32 (9.375%)* FAIL | 0/2 -> 2/2 (0 FN) | 253/908 (72.14%) / freed 8 / 0-ULP=#t / Anti-LWW=#t | *FAIL -> REJECT / RESTRICT* |
+| Arm 4b: Hybrid =Qwen2.5-3B= Q4_0 Metal (Phase 6 D=128) + Marlin + Async DeepSeek | 729 / 1,281 (*61.0×* less in) | 16,963.4 *(hid 11,443.8 ms)* | *0.000742* (*19.34×* / *6.54×*) | *0.003069* (*4.68×* / *1.58×*) | 0.010050 (1.43× / 0.48×) | *29/32 (90.625%)* PASS | 0/2 -> 2/2 (0 FN) | 250/908 (72.47%) / freed 6 / 0-ULP=#t / Anti-LWW=#t | *PASS -> CONDITIONAL ADOPT* |
+
+- *Empirical Campaign Findings & Adoption Envelope* (=phase6_quality_gated_silicon_witness=):
+  1. =Arm-4a (0.5B)= passes all 4 infrastructure checks yet fails heterogeneous
+     36-module recall (=3/32 = 9.375%=) -> *REJECT / RESTRICT* (proves 0-ULP
+     cannot substitute for task quality).
+  2. Both =0.5B= and =3B= score =0/2= locally on cross-module defects
+     (=mod-17 × mod-29= COW UAF and =mod-08 × mod-31= stale-epoch ABA), proving
+     Marlin's dynamic structural-drift slice distillation (=9,594 -> 1,795 bytes=,
+     zero hand-written summary) and cloud escalation are essential (=0/2 -> 2/2=,
+     =0%= false-negative escalation).
+  3. =Arm-4b (3B)= passes the independent quality gate (=29/32 = 90.625%=,
+     =2/2= defects, Anti-LWW =mod-12= conflict preserved), hides *11,443.8 ms*
+     (*98.2%*) of cloud latency via async overlap, and saves *19.34× / 6.54×*
+     @=$0.00/hr= and *4.68× / 1.58×* @=$0.50/hr= on 2 waves; at =$2.00/hr=
+     high rental rates it loses to Arm 2 on 2 waves (=$0.010050 > $0.004856=)
+     until >= 6 waves amortize its 1-time =9.92 s= cold prefill. *Disposition*:
+     ADOPT =Arm-4b (3B)= within multi-wave read-heavy frozen-backbone workloads
+     on sunk or low-shadow-rate Apple Silicon; REJECT =0.5B= for heterogeneous
+     long-context retrieval.
+
+[[file:../../benchmarks/phase6-quality-and-cost-campaign.ss][Reproducible Phase 6 36-module heterogeneous quality-equivalence & multi-model cost campaign]] ·
 [[file:../../benchmarks/phase5-async-prefill-metal-marlin-deepseek.ss][Reproducible Phase 5 live 4-peer async-overlapped Metal+Marlin+DeepSeek harness]] ·
 [[file:../../benchmarks/phase4-multi-peer-metal-marlin-deepseek.ss][Reproducible Phase 4 live 4-peer Metal+Marlin+DeepSeek harness]] ·
 [[file:../../benchmarks/deepseek-graph-kv-comparison.ss][Reproducible DeepSeek 4-arm harness]] ·

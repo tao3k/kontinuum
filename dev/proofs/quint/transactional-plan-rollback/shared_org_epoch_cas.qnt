@@ -142,4 +142,66 @@ module shared_org_epoch_cas {
       kAfter.sharedPrefixSlabs == 256 and
       kAfter.advisoryCount == 1
   })
+
+  // Phase 6: Marlin EpochCompactionGovernor — sound M2 -> M1 oracle promotion
+  // gate, dynamic R* compaction trigger, post-compaction stale-epoch rejection,
+  // and negative mutant catching unverified M1 promotion bypass.
+  type GovernorState = {
+    epoch: int,
+    pendingDeltas: int,
+    optimalR: int,
+    m1Count: int,
+    m2Count: int,
+    conflicts: int,
+    staleRejected: int,
+    compactions: int
+  }
+
+  pure def promoteAdvisory(g: GovernorState, consultEpoch: int, hasOracleDigest: bool, contradictsM1: bool): { st: GovernorState, tier: str } =
+    if (consultEpoch != g.epoch)
+      { st: { ...g, staleRejected: g.staleRejected + 1 }, tier: "rejected_stale_epoch" }
+    else if (contradictsM1)
+      { st: { ...g, conflicts: g.conflicts + 1 }, tier: "epistemic_conflict" }
+    else if (hasOracleDigest)
+      { st: { ...g, m1Count: g.m1Count + 1 }, tier: "m1_verified_promoted" }
+    else
+      { st: { ...g, m2Count: g.m2Count + 1 }, tier: "m2_frontier_advisory" }
+
+  pure def recordDeltaMaybeCompact(g: GovernorState): { st: GovernorState, compacted: bool } =
+    if (g.pendingDeltas + 1 >= g.optimalR)
+      { st: { ...g, epoch: g.epoch + 1, pendingDeltas: 0, compactions: g.compactions + 1 }, compacted: true }
+    else
+      { st: { ...g, pendingDeltas: g.pendingDeltas + 1 }, compacted: false }
+
+  // Negative mutant: promotes without requiring a local oracle digest
+  pure def buggyPromoteWithoutOracle(g: GovernorState, consultEpoch: int): { st: GovernorState, tier: str } =
+    if (consultEpoch == g.epoch)
+      { st: { ...g, m1Count: g.m1Count + 1 }, tier: "m1_verified_promoted" }
+    else
+      { st: g, tier: "rejected_stale_epoch" }
+
+  run oraclePromotionAndDynamicCompactionTest = assert({
+    val g0 = { epoch: 1, pendingDeltas: 0, optimalR: 2, m1Count: 0, m2Count: 0, conflicts: 0, staleRejected: 0, compactions: 0 }
+    // 1. Unverified Frontier reply stays M2 advisory
+    val r1 = promoteAdvisory(g0, 1, false, false)
+    // 2. Conflicting advisory against M1 preserves epistemic_conflict (Anti-LWW)
+    val r2 = promoteAdvisory(r1.st, 1, true, true)
+    // 3. Verified local oracle digest promotes M2 -> M1 at epoch 1
+    val r3 = promoteAdvisory(r2.st, 1, true, false)
+    // 4. Delta 1 < R* (2) defers compaction; Delta 2 == R* compacts epoch 1 -> 2
+    val d1 = recordDeltaMaybeCompact(r3.st)
+    val d2 = recordDeltaMaybeCompact(d1.st)
+    // 5. Post-compaction stale epoch-1 promotion is rejected fail-closed
+    val rStale = promoteAdvisory(d2.st, 1, true, false)
+    // 6. Negative mutant check: buggy unverified promotion unlawfully inflates m1Count
+    val badMutant = buggyPromoteWithoutOracle(g0, 1)
+
+    r1.tier == "m2_frontier_advisory" and r1.st.m2Count == 1 and r1.st.m1Count == 0 and
+      r2.tier == "epistemic_conflict" and r2.st.conflicts == 1 and r2.st.m1Count == 0 and
+      r3.tier == "m1_verified_promoted" and r3.st.m1Count == 1 and
+      not(d1.compacted) and d1.st.epoch == 1 and d1.st.pendingDeltas == 1 and
+      d2.compacted and d2.st.epoch == 2 and d2.st.pendingDeltas == 0 and d2.st.compactions == 1 and
+      rStale.tier == "rejected_stale_epoch" and rStale.st.staleRejected == 1 and rStale.st.m1Count == 1 and
+      badMutant.tier == "m1_verified_promoted" and badMutant.st.m1Count != r1.st.m1Count
+  })
 }

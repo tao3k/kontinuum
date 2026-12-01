@@ -206,4 +206,5 @@ int32_t kont_metal_eval_flash_gqa_candidate_0ulp(const char *src, const char *fn
     (void)src; (void)fn; (void)nh; (void)bs; return -2;
 }
 int32_t kont_metal_verify_0ulp_flash_gqa_s32(uint32_t nh, uint32_t bs) { (void)nh; (void)bs; return 0; }
+int32_t kont_metal_verify_0ulp_flash_gqa_d128_s32(uint32_t nh, uint32_t bs) { (void)nh; (void)bs; return 0; }
 #endif

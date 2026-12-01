@@ -71,6 +71,10 @@ typedef struct {
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_cow8_d64;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_2slab_d64;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_merge_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_1row_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_cow8_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_uni_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_merge_d128;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
     id<MTLComputePipelineState> pso_bitset_argmax;

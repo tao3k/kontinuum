@@ -50,6 +50,10 @@ package GraphKvEpochAndRouter {
         doc /* Phase 5 prefill acceleration and async Frontier overlap MUST enforce: (1) fail-closed `KONTINUUM_QUANT` parsing (`q4`/`q4_0` vs `f16`/`fp16`, rejecting unknown values instead of silently falling back to FP16); (2) 0-ULP bit-exact `64x64` fused Q4_0 Gate+Up+SwiGLU (`B > 32`) matching `8x64`/`32x64`; (3) FP16-MMA Split-32 D=64 FlashGQA (`1row == cow8 == 2slab` `memcmp == 0`) with host-verified monotonic uniform-sequence guard for 2-slab prefill and strict FP16 pipeline isolation; and (4) causally ordered Marlin distillation + Scenario A TTL coalescing prior to spawning non-blocking Frontier calls whose writeback remains epoch-fenced under Anti-LWW. */
     }
 
+    requirement <'REQ-PHASE6-QUALITY-GATE-AND-D128'> phase6ScaleFreeSiliconAndQualityGate : 'KontinuumInvariant' {
+        doc /* Phase 6 Scale-Free Silicon, Oracle Promotion & Quality-Equivalence Contract: (1) `head_dim=128` FP16-MMA Split-32 FlashGQA MUST keep threadgroup memory <= 16 KB and preserve 0-ULP (`1row == cow8 == uni`) across B=1..16; (2) Q4_0 Split-K eligibility MUST use the scale-free aspect-ratio law (`K >= 4 * N`) rather than hardcoded 0.5B width ceilings (`N <= 1024`); (3) Marlin's `AnthropicFrontierConsultClient` MUST fail closed on missing text blocks and never self-certify `oracle_verified`, delegating `M2 -> M1` promotion and dynamic `R*` compaction to `EpochCompactionGovernor`; and (4) COW sharing, 4->3 selective cancel, local 0-ULP, and Anti-LWW are NON-SUBSTITUTABLE infrastructure checks that NEVER prove task quality equivalence — Campaign adoption requires passing an independent heterogeneous quality gate (>= 90% section recall, 2/2 planted defects, 0 escalation false negatives) plus explicit local GPU-hour shadow-rate disclosure. */
+    }
+
     // -------------------------------------------------------------------------
     // Cross-Plane Boundary Records
     // -------------------------------------------------------------------------
@@ -147,6 +151,20 @@ package GraphKvEpochAndRouter {
         attribute h16TwoSlabUniformPtMonotonicGuard : Boolean;
         attribute marlinDistillsBeforeAsyncSpawn : Boolean;
         attribute asyncWritebackEpochFenced : Boolean;
+    }
+
+    item def CampaignQualityGateContract {
+        doc /* Non-substitutable Phase 6 Campaign adoption contract separating
+           infrastructure checks (COW, selective cancel, local 0-ULP, Anti-LWW),
+           scale-free D=128/Split-K silicon, oracle-gated M2->M1 promotion,
+           independent task quality-equivalence, and shadow-rate disclosure. */
+        attribute infraCowAndSelectiveCancelVerified : Boolean;
+        attribute localZeroUlpAndAntiLwwVerified : Boolean;
+        attribute d128ZeroUlpAndScaleFreeSplitK : Boolean;
+        attribute oracleGatedM1AndDynamicRStar : Boolean;
+        attribute independentQualityRecallPassed : Boolean;
+        attribute zeroEscalationFalseNegatives : Boolean;
+        attribute shadowRateExplicitlyDisclosed : Boolean;
     }
 
     // -------------------------------------------------------------------------
@@ -258,6 +276,18 @@ package GraphKvEpochAndRouter {
         p5.quantConfigFailClosed and p5.fusedGateUp64x64ZeroUlp and
             p5.h16TwoSlabUniformPtMonotonicGuard and p5.marlinDistillsBeforeAsyncSpawn and
             p5.asyncWritebackEpochFenced
+    }
+
+    calc def CampaignDispositionAdmitted {
+        doc /* Admits a Hybrid Campaign arm ONLY when all non-substitutable
+           infrastructure, scale-free silicon, oracle-promotion, independent
+           quality-equivalence, and shadow-rate disclosure gates pass. */
+        in item c : CampaignQualityGateContract;
+        return : Boolean;
+        c.infraCowAndSelectiveCancelVerified and c.localZeroUlpAndAntiLwwVerified and
+            c.d128ZeroUlpAndScaleFreeSplitK and c.oracleGatedM1AndDynamicRStar and
+            c.independentQualityRecallPassed and c.zeroEscalationFalseNegatives and
+            c.shadowRateExplicitlyDisclosed
     }
 
     calc def UnifiedSystemBoundary {
@@ -456,6 +486,33 @@ package GraphKvEpochAndRouter {
             attribute :>> marlinDistillsBeforeAsyncSpawn = true;
             attribute :>> asyncWritebackEpochFenced = false;
         }
+        item admittedArm4b3B : CampaignQualityGateContract {
+            attribute :>> infraCowAndSelectiveCancelVerified = true;
+            attribute :>> localZeroUlpAndAntiLwwVerified = true;
+            attribute :>> d128ZeroUlpAndScaleFreeSplitK = true;
+            attribute :>> oracleGatedM1AndDynamicRStar = true;
+            attribute :>> independentQualityRecallPassed = true;
+            attribute :>> zeroEscalationFalseNegatives = true;
+            attribute :>> shadowRateExplicitlyDisclosed = true;
+        }
+        item rejectedArm4a05BLowRecall : CampaignQualityGateContract {
+            attribute :>> infraCowAndSelectiveCancelVerified = true;
+            attribute :>> localZeroUlpAndAntiLwwVerified = true;
+            attribute :>> d128ZeroUlpAndScaleFreeSplitK = true;
+            attribute :>> oracleGatedM1AndDynamicRStar = true;
+            attribute :>> independentQualityRecallPassed = false;
+            attribute :>> zeroEscalationFalseNegatives = true;
+            attribute :>> shadowRateExplicitlyDisclosed = true;
+        }
+        item rejectedUndisclosedShadowRate : CampaignQualityGateContract {
+            attribute :>> infraCowAndSelectiveCancelVerified = true;
+            attribute :>> localZeroUlpAndAntiLwwVerified = true;
+            attribute :>> d128ZeroUlpAndScaleFreeSplitK = true;
+            attribute :>> oracleGatedM1AndDynamicRStar = true;
+            attribute :>> independentQualityRecallPassed = true;
+            attribute :>> zeroEscalationFalseNegatives = true;
+            attribute :>> shadowRateExplicitlyDisclosed = false;
+        }
         MayClaimPeerTask(openSlot, 7) and
             not MayClaimPeerTask(openSlot, 6) and
             not MayClaimPeerTask(claimedSlot, 8) and
@@ -485,6 +542,9 @@ package GraphKvEpochAndRouter {
             Phase5AsyncPrefillAdmitted(safePhase5Contract) and
             not Phase5AsyncPrefillAdmitted(unsafeSilentQuantFallback) and
             not Phase5AsyncPrefillAdmitted(unsafeAsyncUnfencedWriteback) and
+            CampaignDispositionAdmitted(admittedArm4b3B) and
+            not CampaignDispositionAdmitted(rejectedArm4a05BLowRecall) and
+            not CampaignDispositionAdmitted(rejectedUndisclosedShadowRate) and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)
