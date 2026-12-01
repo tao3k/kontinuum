@@ -1,0 +1,53 @@
+# -*- mode: org -*-
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0015: Post-ReAct Graph-Engine Control Plane in Live Kontinuum
+#+DATE: 2026-12-01
+#+STATUS: Accepted
+#+BRANCH: feat/inward-convergence-v2
+
+* Context
+
+Following ADR-0014 (Stages A--D), Kontinuum links upstream =tao3k/agentic-ai-lab=
+directly into True-SMP =kontinuum-serve= for bi-temporal causality, 4-tuple
+governed KV isolation, Marlin handoff, and closed-loop self-evolution.
+
+However, multi-step agentic workflows still invoked GPU decoding without first
+reconciling declarative obligation graphs, Bernstein-disjoint deterministic
+task waves, or cyclic workflow condensation.
+
+* Architectural Decision
+
+Link three upstream =tao3k/agentic-ai-lab/modules/graph-engine= engines
+directly into =server/graph-frontier.ss= behind the sealed 5-route OpenAI
+HTTP/SSE surface via an optional =graph_frontier= request envelope:
+
+1. *Tarjan SCC Condensation (=cyclic-subgraph.ss=)*:
+   Condenses =workflow_nodes= into topological SCCs via =condense-graph-sccs=
+   and =execute-unified-graph=. Non-trivial cyclic SCCs without an explicit
+   =CycleTerminationContract.= fail closed (=HTTP 409
+   graph_ungoverned_cycle_forbidden=); state oscillation or budget exhaustion
+   halts fail-closed (=HTTP 409 graph_cycle_halted=).
+2. *ASCENT Obligation-Fixpoint Reconciler (=ascent-reconciler.ss=)*:
+   Executes =ascent-reconcile-frontier= over live =ObligationGraph.= values,
+   automatically marking any evidence ID retracted in =s.facts=
+   (=fact-store-retracted-ids=) as retracted so transitive obligation discharge
+   fails closed under bi-temporal retraction.
+3. *FunFlow C4 Bernstein Frontier Planner (=dag-frontier-scheduler.ss=)*:
+   Executes =plan-funflow-c4-frontier= over ready deterministic tasks to admit
+   pairwise Bernstein-disjoint parallel waves (no write-write, write-read, or
+   read-write footprint overlap) with CAS cache skipping.
+4. *Deterministic-First Zero-LLM Short-Circuit & Relational Hole Idempotence*:
+   Whenever deterministic FunFlow tasks are ready, governance blocks execution,
+   or the graph reaches a quiescent fixed point, =kontinuum-serve= short-circuits
+   with 0 GPU tokens generated (both sync JSON and SSE streaming). GPU synthesis
+   runs only on unattempted =(hole_id, premise_digest)= synthesis holes, which
+   are recorded in the live graph registry to prevent redundant re-synthesis on
+   unchanged premises.
+
+* Formal Verification
+
+- Lean 4 Theorems 89--93: =dev/proofs/lean/PostReactGraphControlPlane.lean=
+- Quint Spec #26 + 5 adversarial mutants:
+  =dev/proofs/quint/post-react-graph-control-plane/=

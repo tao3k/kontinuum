@@ -250,7 +250,8 @@
                      (stop-seqs '())
                      (marlin-ctx #f)
                      (live-prod-key "1:0:1:16")
-                     (evo-receipt #f))
+                     (evo-receipt #f)
+                     (gf-receipt #f))
   => :void
   (using (s st :- server-state)
     (let ((writer (begin-sse-stream! resp))
@@ -341,6 +342,8 @@
                       (hash-put! kont-meta "marlin_handoff" marlin-rcpt))
                     (when (hash-table? evo-receipt)
                       (hash-put! kont-meta "evolution_receipt" evo-receipt))
+                    (when (hash-table? gf-receipt)
+                      (hash-put! kont-meta "graph_frontier" gf-receipt))
                     (if (or (eq? mode 'tool) (eq? mode 'matching))
                       (let* ((raw-text (if (and (string? text) (fx> (string-length text) 0))
                                          text
@@ -369,7 +372,8 @@
                       rf-spec
                       (marlin-ctx #f)
                       (live-prod-key "1:0:1:16")
-                      (evo-receipt #f))
+                      (evo-receipt #f)
+                      (gf-receipt #f))
   => :void
   (using (s st :- server-state)
     (let wait-done ()
@@ -400,6 +404,8 @@
               (hash-put! kont-meta "marlin_handoff" marlin-rcpt))
             (when (hash-table? evo-receipt)
               (hash-put! kont-meta "evolution_receipt" evo-receipt))
+            (when (hash-table? gf-receipt)
+              (hash-put! kont-meta "graph_frontier" gf-receipt))
             (write-completion-response! resp is-chat? req-id s.model-name
                                         reason text plen n-gen kont-meta tcalls lp-obj)))
          (else (wait-done)))))))

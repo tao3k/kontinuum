@@ -108,6 +108,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/closed-loop-self-evolution/closed_loop_self_evolution_adversarial.qnt
     quint test dev/proofs/quint/closed-loop-self-evolution/closed_loop_self_evolution_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/closed-loop-self-evolution/closed_loop_self_evolution.qnt
+    quint typecheck dev/proofs/quint/post-react-graph-control-plane/post_react_graph_control_plane.qnt
+    quint typecheck dev/proofs/quint/post-react-graph-control-plane/post_react_graph_control_plane_adversarial.qnt
+    quint test dev/proofs/quint/post-react-graph-control-plane/post_react_graph_control_plane_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/post-react-graph-control-plane/post_react_graph_control_plane.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -129,6 +133,7 @@ verify-lean:
     lean dev/proofs/lean/HardwareBackendTaxonomy.lean
     lean dev/proofs/lean/GovernedMarlinDispatch.lean
     lean dev/proofs/lean/ClosedLoopSelfEvolution.lean
+    lean dev/proofs/lean/PostReactGraphControlPlane.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

@@ -62,7 +62,8 @@
                         (priority-boost 0)
                         (gov-in #f)
                         (marlin-ctx #f)
-                        (evo-receipt #f))
+                        (evo-receipt #f)
+                        (gf-receipt #f))
   => :void
   (using (s st :- server-state)
     (let* ((gpu-info #f)
@@ -177,6 +178,8 @@
             (hash-put! kont-meta "marlin_handoff" mrcpt))))
       (when (hash-table? evo-receipt)
         (hash-put! kont-meta "evolution_receipt" evo-receipt))
+      (when (hash-table? gf-receipt)
+        (hash-put! kont-meta "graph_frontier" gf-receipt))
       (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
         (hash-put! kont-meta "c4_graph_kv" c4-receipt))
       (if stream?
