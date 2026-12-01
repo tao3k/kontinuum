@@ -734,7 +734,8 @@ static const kont_backend_ops_t k_cpu_ops = {
     .await_ticket    = cpu_await_ticket,
     .inflight_slots  = cpu_inflight_slots,
     .prefill_us      = cpu_prefill_us,
-    .decode_us       = cpu_decode_us
+    .decode_us       = cpu_decode_us,
+    .set_wake_fd     = NULL
 };
 
 const kont_backend_ops_t *kont_backend_cpu_ops(void) {

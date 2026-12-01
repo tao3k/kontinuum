@@ -144,7 +144,7 @@ typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t K; uint32_t max_
 @interface KontMetalFence : NSObject
 @property(nonatomic, readonly) kont_metal_ticket_t ticket;
 @property(nonatomic, readonly, strong) dispatch_group_t doneGroup;
-- (instancetype)initWithTicket:(kont_metal_ticket_t)ticket;
+- (instancetype)initWithTicket:(kont_metal_ticket_t)ticket wakeFd:(int32_t)wakeFd;
 - (void)signalDoneOnce;
 - (BOOL)isSignaled;
 @end

@@ -166,6 +166,7 @@
         c-kont-exec-ctx-inflight-slots
         c-kont-exec-ctx-prefill-us
         c-kont-exec-ctx-decode-us
+        c-kont-exec-ctx-set-wake-fd
         c-kont-dfa-create
         c-kont-dfa-destroy
         c-kont-dfa-num-states
@@ -342,6 +343,7 @@
   c-kont-exec-ctx-inflight-slots
   c-kont-exec-ctx-prefill-us
   c-kont-exec-ctx-decode-us
+  c-kont-exec-ctx-set-wake-fd
   c-kont-dfa-create
   c-kont-dfa-destroy
   c-kont-dfa-num-states
@@ -562,6 +564,7 @@
               c-kont-exec-ctx-inflight-slots
               c-kont-exec-ctx-prefill-us
               c-kont-exec-ctx-decode-us
+              c-kont-exec-ctx-set-wake-fd
               c-kont-dfa-create
               c-kont-dfa-destroy
               c-kont-dfa-num-states
@@ -767,6 +770,7 @@
   (define c-kont-exec-ctx-inflight-slots (c-lambda (kont_exec_ctx_t*) int32 "kont_exec_ctx_inflight_slots"))
   (define c-kont-exec-ctx-prefill-us (c-lambda (kont_exec_ctx_t*) unsigned-int64 "kont_exec_ctx_prefill_us"))
   (define c-kont-exec-ctx-decode-us (c-lambda (kont_exec_ctx_t*) unsigned-int64 "kont_exec_ctx_decode_us"))
+  (define c-kont-exec-ctx-set-wake-fd (c-lambda (kont_exec_ctx_t* int32) void "kont_exec_ctx_set_wake_fd"))
 
   (define c-kont-dfa-create (c-lambda (unsigned-int32 int32) kont_dfa_t* "kont_dfa_create"))
   (define c-kont-dfa-destroy (c-lambda (kont_dfa_t*) void "kont_dfa_destroy"))

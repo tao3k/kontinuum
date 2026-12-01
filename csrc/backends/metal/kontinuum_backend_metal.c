@@ -47,6 +47,10 @@ static uint64_t metal_v_decode_us(void *impl) {
     return kont_metal_ctx_gpu_decode_us((kont_metal_ctx_t *)impl);
 }
 
+static void metal_v_set_wake_fd(void *impl, int32_t fd) {
+    kont_metal_ctx_set_wake_fd((kont_metal_ctx_t *)impl, fd);
+}
+
 static const kont_backend_ops_t k_metal_ops = {
     .id              = KONT_DEV_METAL,
     .name            = "metal",
@@ -60,7 +64,8 @@ static const kont_backend_ops_t k_metal_ops = {
     .await_ticket    = metal_v_await,
     .inflight_slots  = metal_v_inflight,
     .prefill_us      = metal_v_prefill_us,
-    .decode_us       = metal_v_decode_us
+    .decode_us       = metal_v_decode_us,
+    .set_wake_fd     = metal_v_set_wake_fd
 };
 
 #else
@@ -81,7 +86,8 @@ static const kont_backend_ops_t k_metal_ops = {
     .await_ticket    = NULL,
     .inflight_slots  = NULL,
     .prefill_us      = NULL,
-    .decode_us       = NULL
+    .decode_us       = NULL,
+    .set_wake_fd     = NULL
 };
 
 #endif

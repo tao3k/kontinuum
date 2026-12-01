@@ -25,25 +25,39 @@ static uint64_t allocate_queue_instance(void) {
 
 @implementation KontMetalFence {
     _Atomic int32_t _signaled;
+    int32_t         _wakeFd;
 }
-- (instancetype)initWithTicket:(kont_metal_ticket_t)ticket {
+- (instancetype)initWithTicket:(kont_metal_ticket_t)ticket wakeFd:(int32_t)wakeFd {
     if ((self = [super init])) {
         _ticket = ticket;
         _doneGroup = dispatch_group_create();
         atomic_init(&_signaled, 0);
+        _wakeFd = wakeFd;
         if (!_doneGroup) return nil;
     }
     return self;
 }
 - (void)signalDoneOnce {
+    /* Strict release-store-before-pipe-write ordering (`ActorSmpZeroSleepWakeup.lean`):
+     * guarantees zero lost wakeups against Gambit SMP `##wait-for-io!` drain-then-recheck. */
     if (atomic_exchange_explicit(&_signaled, 1, memory_order_acq_rel) == 0) {
         dispatch_group_leave(_doneGroup);
+        if (_wakeFd >= 0) {
+            uint8_t byte = 1u;
+            ssize_t n = write(_wakeFd, &byte, 1);
+            (void)n;
+        }
     }
 }
 - (BOOL)isSignaled {
     return atomic_load_explicit(&_signaled, memory_order_acquire) != 0;
 }
 @end
+
+void kont_metal_ctx_set_wake_fd(kont_metal_ctx_t *mc, int32_t fd) {
+    if (!mc) return;
+    atomic_store_explicit(&mc->wake_fd, fd, memory_order_release);
+}
 
 kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *arena,
                                         uint32_t max_batch, uint32_t max_seq_len) {
@@ -75,6 +89,11 @@ kont_metal_ctx_t *kont_metal_ctx_create(const kont_model_t *m, kont_arena_t *are
             return NULL;
         }
         mc->owner_lock = (os_unfair_lock)OS_UNFAIR_LOCK_INIT;
+        atomic_init(&mc->gpu_prefill_us, 0ULL);
+        atomic_init(&mc->gpu_decode_us, 0ULL);
+        atomic_init(&mc->wake_fd, -1);
+        mc->cb_drain_group = dispatch_group_create();
+        if (!mc->cb_drain_group) { free(mc); return NULL; }
         mc->queue_instance = allocate_queue_instance();
         if (!mc->queue_instance) { free(mc); return NULL; }
 
@@ -212,6 +231,10 @@ void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) {
     if (!mc) return;
     @autoreleasepool {
         drain_all_inflight_slots(mc);
+        if (mc->cb_drain_group) {
+            dispatch_group_wait(mc->cb_drain_group, DISPATCH_TIME_FOREVER);
+            mc->cb_drain_group = nil;
+        }
         if (mc->layers && mc->model) {
             for (uint32_t l = 0; l < mc->model->n_layers; ++l) {
                 mc->layers[l].rms_att = nil; mc->layers[l].wq     = nil;
@@ -264,18 +287,12 @@ int32_t kont_metal_ctx_inflight_slots(kont_metal_ctx_t *mc) {
 
 uint64_t kont_metal_ctx_gpu_prefill_us(kont_metal_ctx_t *mc) {
     if (!mc) return 0ULL;
-    os_unfair_lock_lock(&mc->owner_lock);
-    uint64_t v = mc->gpu_prefill_us;
-    os_unfair_lock_unlock(&mc->owner_lock);
-    return v;
+    return atomic_load_explicit(&mc->gpu_prefill_us, memory_order_acquire);
 }
 
 uint64_t kont_metal_ctx_gpu_decode_us(kont_metal_ctx_t *mc) {
     if (!mc) return 0ULL;
-    os_unfair_lock_lock(&mc->owner_lock);
-    uint64_t v = mc->gpu_decode_us;
-    os_unfair_lock_unlock(&mc->owner_lock);
-    return v;
+    return atomic_load_explicit(&mc->gpu_decode_us, memory_order_acquire);
 }
 
 uint64_t kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mc, uint32_t batch_idx) {

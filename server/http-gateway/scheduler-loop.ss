@@ -10,7 +10,10 @@
 ;;;   - Programmatic `submit-req-and-await!` for both HTTP routes and multi-branch trees.
 
 (import :std/control
+        :std/os/device
         :std/sync/atomic
+        :std/sync/completion
+        :std/time/timeout
         :kontinuum-substrate/ffi
         "../../kernel/tile-schedule/online-solver.ss"
         "./http-json.ss"
@@ -28,6 +31,7 @@
         submit-req-and-await!
         wake-scheduler!
         release-session-now!
+        release-sessions-and-await!
         enqueue-live-session-releases!)
 
 (def %eff-serve-rollback (make-effect 'kont-serve-rollback))
@@ -127,6 +131,8 @@
               (atomic-fxbox-fetch-add! s.reqs-oom 1 (memory-order relaxed)))
              (else
               (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))))
+            (unless r.stream?
+              (atomic-fxbox-fetch-add! s.completion-fastpath-hits 1 (memory-order relaxed)))
             (req-push-event! r done-ev))
           ;; Store pure read-only completions into the bounded epoch-guarded result cache.
           (result-cache-store! s r reason text n-gen r.sum-logprob tok-lps)
@@ -142,11 +148,13 @@
                 (atomic-fxbox-fetch-add! s.reqs-oom 1 (memory-order relaxed)))
                (else
                 (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))))
+              (unless f.stream?
+                (atomic-fxbox-fetch-add! s.completion-fastpath-hits 1 (memory-order relaxed)))
               (req-push-event! f done-ev))
             followers))))))
 
 ;;; Single-writer scheduler handoff (`REQ-SINGLE-WRITER-LIVE-RECLAIM`):
-;;; HTTP threads NEVER touch `s.session-seqs` or `s.radix` directly; they enqueue
+;;; HTTP/Actor threads NEVER touch `s.session-seqs` or `s.radix` directly; they enqueue
 ;;; invalidated session IDs under `s.q-mutex` and wake the GPU scheduler thread,
 ;;; which drains them at the post-wave safe point while C11 COW refcounts protect
 ;;; any in-flight Metal request forks and surviving shared-prefix sessions.
@@ -163,6 +171,27 @@
       (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
       (condition-variable-signal! s.q-cv)
       (mutex-unlock! s.q-mutex))))
+
+;;; Zero-sleep lock-free `:std/sync/completion` single-writer session reclaim receipt
+;;; (`REQ-PHASE15-GERBIL-ACTOR-GAMBIT-SMP`): eliminates `thread-sleep! 0.005` and
+;;; cross-thread `s.session-seqs` reads completely.
+(def (release-sessions-and-await! (st : server-state) (sids : :list))
+  => :void
+  (when (pair? sids)
+    (using (s st :- server-state)
+      (let ((compl (make-completion 'session-reclaim)))
+        (mutex-lock! s.q-mutex)
+        (for-each
+          (lambda (sid)
+            (when (and (string? sid) (fx> (string-length sid) 0))
+              (set! s.pending-session-releases (cons sid s.pending-session-releases))))
+          sids)
+        (set! s.pending-release-waiters (cons compl s.pending-release-waiters))
+        (atomic-fxbox-set! s.sweep-needed? 1 (memory-order release))
+        (condition-variable-signal! s.q-cv)
+        (mutex-unlock! s.q-mutex)
+        (completion-wait! compl)
+        (void)))))
 
 (def (release-session-now! (st : server-state) (sid : :string))
   => :void
@@ -389,14 +418,38 @@
         (set! r.repair-t0 (now-s))
         (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))))))
 
-(def (await-exec-ticket-coop! (ectx : :foreign) ticket (bctx : :foreign))
+(def %gpu-wake-timeout (IOTimeout 1.0))
+(def %gpu-wake-buf (make-u8vector 64))
+
+(def (%drain-wake-pipe! wake-dev (buf : :u8vector))
+  => :void
+  (let lp ()
+    (let ((n (device-read wake-dev buf 0 (u8vector-length buf))))
+      (when (and (fixnum? n) (fx> n 0))
+        (lp)))))
+
+;;; Event-driven hardware-fence -> Gambit SMP native `##wait-for-io!` wakeup
+;;; (`ActorSmpZeroSleepWakeup.lean` & `actor_smp_event_wakeup.qnt`):
+;;; ZERO `thread-sleep!` polling, ZERO C-blocking GC safepoint stalls, ~47 us wakeup.
+(def (await-exec-ticket-coop! (st : server-state) ticket (bctx : :foreign))
   => :fixnum
-  (let wait ((sleep-s 0.0002 :- :flonum))
-    (when (fx= (c-kont-exec-ticket-status ectx ticket) 1)
-      (thread-sleep! sleep-s)
-      (wait (let ((next (fl* sleep-s 2.0)))
-              (if (fl> next 0.001) 0.001 next)))))
-  (c-kont-exec-batch-await ectx ticket bctx))
+  (using (s st :- server-state)
+    (let ((ectx s.ectx)
+          (wdev s.wake-dev)
+          (wbuf %gpu-wake-buf))
+      (let wait ()
+        (when (fx= (c-kont-exec-ticket-status ectx ticket) 1)
+          (if wdev
+            (begin
+              ;; Proved lost-wakeup-free order: drain stale bytes BEFORE acquire-recheck.
+              (%drain-wake-pipe! wdev wbuf)
+              (when (fx= (c-kont-exec-ticket-status ectx ticket) 1)
+                (device-wait-input! wdev %gpu-wake-timeout)
+                (atomic-fxbox-fetch-add! s.io-wake-events 1 (memory-order relaxed))
+                (%drain-wake-pipe! wdev wbuf)))
+            (thread-yield!))
+          (wait)))
+      (c-kont-exec-batch-await ectx ticket bctx))))
 
 (def (scheduler-loop! (st : server-state))
   => :void
@@ -409,18 +462,22 @@
         (when (and (null? active)
                    (null? s.pending-reqs)
                    (null? s.pending-session-releases)
+                   (null? s.pending-release-waiters)
                    (fx= (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0)
                    (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0))
           (mutex-unlock! s.q-mutex s.q-cv)
           (mutex-lock! s.q-mutex))
         (let ((force-clear? (fx> (atomic-fxbox-ref s.clear-sessions? (memory-order acquire)) 0))
-              (pending-rel s.pending-session-releases))
+              (pending-rel s.pending-session-releases)
+              (pending-waiters s.pending-release-waiters))
           (when (pair? pending-rel)
             (set! s.pending-session-releases '()))
+          (when (pair? pending-waiters)
+            (set! s.pending-release-waiters '()))
           (when force-clear?
             (atomic-fxbox-set! s.clear-sessions? 0 (memory-order release)))
           (atomic-fxbox-set! s.sweep-needed? 0 (memory-order release))
-          ;; Single-writer drain of HTTP-enqueued zombie-KV releases before sweep:
+          ;; Single-writer drain of enqueued zombie-KV releases before sweep:
           (for-each
             (lambda ((sid :- :string))
               (let ((entry (hash-get s.session-seqs sid)))
@@ -430,7 +487,14 @@
                       (set! ps.expire-ms 0)
                       (atomic-fxbox-fetch-add! s.proactive-zombie-releases 1 (memory-order relaxed)))))))
             pending-rel)
-          (sweep-expired-sessions! s force-clear?))
+          (sweep-expired-sessions! s force-clear?)
+          ;; Resolve zero-sleep single-writer reclaim completions immediately post-sweep:
+          (when (pair? pending-waiters)
+            (for-each
+              (lambda ((c :- Completion))
+                (completion-try-post! c #t)
+                (atomic-fxbox-fetch-add! s.zero-sleep-reclaims 1 (memory-order relaxed)))
+              pending-waiters)))
         (let* ((now (now-ms))
                (now-sec (now-s))
                (plas? (string=? s.admission-policy "plas"))
@@ -646,7 +710,7 @@
 
             (when pf-ticket
               (let* ((t-pf0 (now-s))
-                     (ran-pf (await-exec-ticket-coop! s.ectx pf-ticket s.bctx-pf))
+                     (ran-pf (await-exec-ticket-coop! s pf-ticket s.bctx-pf))
                      (pf-us (inexact->exact (round (* (- (now-s) t-pf0) 1000000.0)))))
                 (atomic-fxbox-fetch-add! s.prefill-waves 1 (memory-order relaxed))
                 (atomic-fxbox-fetch-add! s.prefill-tokens (fxmax 0 ran-pf) (memory-order relaxed))
@@ -682,7 +746,7 @@
             (when (or dec-ticket dec-submit-failed?)
               (let* ((t-dec0 (now-s))
                      (ran (if dec-ticket
-                            (await-exec-ticket-coop! s.ectx dec-ticket s.bctx)
+                            (await-exec-ticket-coop! s dec-ticket s.bctx)
                             0))
                      (dec-us (if dec-ticket
                                (inexact->exact (round (* (- (now-s) t-dec0) 1000000.0)))
@@ -884,6 +948,7 @@
             '() 0 (make-atomic-fxbox 0) (make-mutex 'req-finv) '() 0
             (fact-store-epoch s.facts) '() #f 0.0
             eff-scfg 0.0 '() #f "" #f dfa dfa-owned? dfa-start dfa-start
+            (make-completion 'gen-req-done)
             (make-mutex 'req-ev) (make-condition-variable 'req-ev) '() #f))))))
 
 (def (wake-scheduler! (st : server-state))

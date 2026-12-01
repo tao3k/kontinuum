@@ -7,6 +7,7 @@ package GraphKvEpochAndRouter {
     private import GraphKvCachePolicy::NonPrefixKvAdmitted;
     private import KontinuumMetalEnginePhase13::Phase13FlashAndFenceBoundary;
     private import KontinuumLeverageGatedArchitecture::LeverageGatedArchitectureBoundary;
+    private import KontinuumGerbilActorSmpPhase15::Phase15ActorSmpBoundary;
 
     // -------------------------------------------------------------------------
     // Architectural Ownership & Verification Triad Requirements
@@ -929,6 +930,7 @@ package GraphKvEpochAndRouter {
             not Phase12EngineKernelAdmitted(rejectedAliasedFusedEpilogue) and
             Phase13FlashAndFenceBoundary() and
             LeverageGatedArchitectureBoundary() and
+            Phase15ActorSmpBoundary() and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

@@ -12,12 +12,12 @@
 ;;;      branch, and deterministically releases temporary COW prefix sessions.
 
 (import :std/sync/atomic
-        :std/sync/nursery
         :kontinuum-substrate/ffi
         "./http-json.ss"
         "./plan-repair.ss"
         "./serve-types.ss"
-        "./scheduler-loop.ss")
+        "./scheduler-loop.ss"
+        "../actor-protocol/engine-actor.ss")
 
 (export execute-tree-generate!)
 
@@ -137,11 +137,14 @@
                       (vector-set! reqs-vec i req)
                       (lp (cdr xs) (fx+ i 1) (cons (list i bid mt req (sample-cfg-seed b-scfg)) acc))))))
                ;; Enqueue all branches together so the scheduler coalesces them into
-               ;; contiguous prefix-lineage FlashGQA waves, then await concurrently
-               ;; inside `:std/sync/nursery` (`parallel-map`).
+               ;; contiguous prefix-lineage FlashGQA waves, then supervise all branches
+               ;; natively via `:std/actor` (`with-actor-context` + `with-actor-nursery`).
                (_ (for-each (lambda (e) (enqueue-reserved-request! s (cadddr e) budget)) branch-entries))
                (branch-results
-                (parallel-map
+                (actor-fanout-branches!
+                  s
+                  `((tree-id . ,tree-id) (session-id . ,sid))
+                  branch-entries
                   (lambda (entry)
                     (let* ((idx (car entry))
                            (bid (cadr entry))
@@ -159,16 +162,10 @@
                                             cancel-triggered 0 1 (memory-order acquire-release))
                                           0))
                             (%cancel-sibling-reqs! s reqs-vec idx))))
-                      (list idx bid mt (%score-branch-result info idx) info b-seed)))
-                  branch-entries)))
-          ;; Deterministically release temporary tree COW session if auto-created
+                      (list idx bid mt (%score-branch-result info idx) info b-seed))))))
+          ;; Zero-sleep single-writer completion receipt for COW session reclamation:
           (when auto-sid?
-            (release-session-now! s sid)
-            ;; Wait briefly for scheduler sweep to reclaim pinned session slabs
-            (let wait-sweep ((tries 0))
-              (when (and (fx< tries 20) (hash-get s.session-seqs sid))
-                (thread-sleep! 0.005)
-                (wait-sweep (fx+ tries 1)))))
+            (release-sessions-and-await! s (list sid)))
           ;; Phase 3: Rank branches, select winner, aggregate COW, packing & pruning receipts
           (let* ((wall-ms (* (- (now-s) t0) 1000.0))
                  (best #f)
@@ -279,5 +276,5 @@
                          ("joint_cuts_kept" cuts-kept-delta)
                          ("plan_repairs" repairs-delta)
                          ("wall_ms" wall-ms)
-                         ("batch_invariant_0ulp" #t)
+                         ("batch_invariant_0ulp" s.linear-0ulp?)
                          ("live_cow_slabs" (c-kont-arena-live-blocks s.arena)))))))))))

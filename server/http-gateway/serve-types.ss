@@ -7,6 +7,7 @@
 ;;; `kontinuum-serve` (ADR-0005).
 
 (import :std/sync/atomic
+        :std/sync/completion
         :kontinuum-substrate/ffi
         "../../compiler/contract-decoder/dfa-compiler.ss"
         "../../kernel/tile-schedule/online-solver.ss"
@@ -313,7 +314,9 @@
    (dfa-owned?        :- :boolean)
    (dfa-state         :- :fixnum)
    (ckpt-dfa-state    :- :fixnum)
-   ;; Thread-safe event mailbox from scheduler -> HTTP handler thread:
+   ;; Native lock-free `:std/sync/completion` for non-streaming requests +
+   ;; streaming SSE FIFO mailbox (only touched when `stream? == #t`):
+   (done-compl       :  Completion)
    (ev-mutex         :- :mutex)
    (ev-cv            :- :condvar)
    (ev-queue         :- :list)
@@ -410,7 +413,19 @@
    (linear-mode             :  :string)
    (linear-provider         :  :string)
    (linear-0ulp?            :  :boolean)
-   (deterministic-gemm      :  :fixnum))
+   (deterministic-gemm      :  :fixnum)
+   ;; Phase 15 native Gerbil Actor protocol + Gambit SMP `##wait-for-io!` wakeup +
+   ;; zero-sleep lock-free `:std/sync/completion` reclaim & telemetry:
+   (pending-release-waiters :- :list)
+   (wake-dev                :- :t)
+   (wake-ofd                :- :fixnum)
+   (engine-actor            :- :t)
+   (io-wake-events          :  AtomicFxBox)
+   (completion-fastpath-hits : AtomicFxBox)
+   (zero-sleep-reclaims     :  AtomicFxBox)
+   (actor-tree-runs         :  AtomicFxBox)
+   (actor-branch-spawns     :  AtomicFxBox)
+   (actor-rpc-calls         :  AtomicFxBox))
   final: #t)
 
 (def (live-prefill-us-per-tok (st : server-state))
@@ -469,33 +484,43 @@
 (def (req-push-event! (req : gen-req) (ev : :pair))
   => :void
   (using (r req :- gen-req)
-    (mutex-lock! r.ev-mutex)
-    (set! r.ev-queue (append r.ev-queue (list ev)))
-    (when (eq? (car ev) 'done)
-      (set! r.ev-closed? #t))
-    (condition-variable-broadcast! r.ev-cv)
-    (mutex-unlock! r.ev-mutex)))
+    (if (and (not r.stream?) (eq? (car ev) 'done))
+      ;; Lock-free `:std/sync/completion` fast path: zero mutex, zero condvar, zero append!
+      (begin
+        (completion-try-post! r.done-compl ev)
+        (void))
+      (begin
+        (mutex-lock! r.ev-mutex)
+        (set! r.ev-queue (append r.ev-queue (list ev)))
+        (when (eq? (car ev) 'done)
+          (set! r.ev-closed? #t))
+        (condition-variable-broadcast! r.ev-cv)
+        (mutex-unlock! r.ev-mutex)))))
 
 (def (req-pop-event! (req : gen-req))
   => (Maybe :pair)
   (using (r req :- gen-req)
-    (mutex-lock! r.ev-mutex)
-    (let loop ()
-      => (Maybe :pair)
-      (let ((q r.ev-queue))
-        (cond
-         ((pair? q)
-          (let ((ev (car q)))
-            (set! r.ev-queue (cdr q))
-            (mutex-unlock! r.ev-mutex)
-            ev))
-         (r.ev-closed?
-          (mutex-unlock! r.ev-mutex)
-          #f)
-         (else
-          (mutex-unlock! r.ev-mutex r.ev-cv)
-          (mutex-lock! r.ev-mutex)
-          (loop)))))))
+    (if (not r.stream?)
+      (let ((ev (completion-wait! r.done-compl)))
+        (if (pair? ev) ev #f))
+      (begin
+        (mutex-lock! r.ev-mutex)
+        (let loop ()
+          => (Maybe :pair)
+          (let ((q r.ev-queue))
+            (cond
+             ((pair? q)
+              (let ((ev (car q)))
+                (set! r.ev-queue (cdr q))
+                (mutex-unlock! r.ev-mutex)
+                ev))
+             (r.ev-closed?
+              (mutex-unlock! r.ev-mutex)
+              #f)
+             (else
+              (mutex-unlock! r.ev-mutex r.ev-cv)
+              (mutex-lock! r.ev-mutex)
+              (loop)))))))))
 
 (def (req-pop-event-timeout! (req : gen-req) (timeout-s : :flonum))
   => (Maybe :pair)

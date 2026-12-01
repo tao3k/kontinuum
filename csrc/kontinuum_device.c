@@ -133,3 +133,8 @@ uint64_t kont_exec_ctx_decode_us(kont_exec_ctx_t *ectx) {
     if (!ectx || !ectx->ops || !ectx->ops->decode_us) return 0ULL;
     return ectx->ops->decode_us(ectx->impl);
 }
+
+void kont_exec_ctx_set_wake_fd(kont_exec_ctx_t *ectx, int32_t fd) {
+    if (!ectx || !ectx->ops || !ectx->ops->set_wake_fd) return;
+    ectx->ops->set_wake_fd(ectx->impl, fd);
+}

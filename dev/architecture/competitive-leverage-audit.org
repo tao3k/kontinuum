@@ -26,6 +26,62 @@ engine. Every self-built layer MUST hold a formally verified architectural lever
 commodity linear math is decoupled behind bare device pointers (=MTLBuffer= /
 =CUdeviceptr=) so raw kernel ratio =\kappa = \text{kappa10} / 10 \to 1.0=.
 
+* Phase 15 native Gerbil Actor protocol & Gambit SMP zero-sleep engine
+:PROPERTIES:
+:CUSTOM_ID: phase15-gerbil-actor-smp-engine
+:END:
+
+Phase 15 eliminates every legacy =thread-sleep!= polling loop and raw
+=mutex=/=condvar= wait path in =server/=, fully embracing native Gerbil
+=:std/actor= + Gambit SMP (=##wait-for-io!=, =:std/sync/completion=, SRFI-226
+continuation marks, SRFI-230 lock-free atomics, and =with-actor-nursery=):
+
+- *Formal verification triad*:
+  - *SysML v2* ([[file:../sysml/compiler/structural-context/gerbil-actor-smp-phase15.sysml][gerbil-actor-smp-phase15.sysml]]): locks
+    =REQ-PHASE15-GERBIL-ACTOR-GAMBIT-SMP= across =server/actor-protocol/engine-actor.ss=,
+    hardware-fence =wake_fd= -> Gambit =##wait-for-io!=, lock-free =Completion=
+    delivery, zero-sleep COW reclaim, and P-core QoS pinning (=69/69 -validate -strict=,
+    =UnifiedSystemBoundary() = true=).
+  - *Lean 4* ([[file:../proofs/lean/ActorSmpZeroSleepWakeup.lean][ActorSmpZeroSleepWakeup.lean]]): proves
+    =event_pipe_no_lost_wakeup=, =buggy_check_before_drain_loses_wakeup=,
+    =zero_sleep_strictly_reduces_host_wait=, and =measured_m2_pro_host_wait_witness=
+    (=>22\times= host wakeup reduction; =-DwarningAsError=true=, =0 sorry=).
+  - *Quint* ([[file:../proofs/quint/transactional-plan-rollback/actor_smp_event_wakeup.qnt][actor_smp_event_wakeup.qnt]]): verifies drain-before-recheck
+    event-pipe wakeup, catches the check-before-drain lost-wakeup mutant
+    (=worstCaseRaceNoLostWakeupTest= & =lostWakeupMutantCaughtTest= PASS), and
+    checks =noDeadlockOrRaceInv= across =2,000= traces (0 violations).
+- *Native implementation* (all files strictly =< 1,000= lines; =0= =thread-sleep!= calls in =server/=):
+  - =server/actor-protocol/engine-actor.ss= (124 lines): native
+    =proto:/tao3k/kontinuum/engine/v1= via =:std/actor= (zero-hop =LocalActor= /
+    =DirectReplyPeer= and remote =:std/ensemble= =Handle=) + =actor-fanout-branches!=
+    over =with-actor-context= (SRFI-226 marks) & =with-actor-nursery= (zero orphans).
+  - Hardware-fenced =wake_fd= -> Gambit SMP =##wait-for-io!= (=csrc/kontinuum_device.{h,c}=,
+    =csrc/metal/exec/{context,forward,ticket}.m=, =server/http-gateway/scheduler-loop.ss=):
+    release-store =_signaled=1= -> =dispatch_group_leave= -> non-blocking 1-byte
+    pipe write (=~46.7–50.2 \mu s= wakeup), eliminating redundant =[cb waitUntilCompleted]=
+    with =cb_drain_group=-guarded async GPU timing and P-core =QOS_CLASS_USER_INTERACTIVE=.
+  - Lock-free =:std/sync/completion= (=done-compl=) delivery for all non-streaming
+    requests and completion-fenced =release-sessions-and-await!= COW slab reclamation.
+- *Verified live Apple M2 Pro results*:
+  - =just verify-actor-protocol= (8-core SMP): =ENGINE_ACTOR_PROTOCOL_E2E_OK=,
+    zero-hop =DirectReplyPeer= sync + async fan-out, =srfi226_ctx=OK=, zero-sleep
+    COW reclaim *=64 \mu s=* (vs =>=5,000 \mu s= polling, =>78\times=),
+    =parity=EXACT=, =live_cow_slabs=0=.
+  - Live =kontinuum-serve= =Qwen2.5-0.5B Q4_0= (3,385-tok COW root): =B=1= Wall
+    =575.6 -> 349.9 ms= (*111.2 -> 182.9 tok/s*, *1.65×*), host overhead
+    =120.0 -> 38.5 ms= (*3.11×* faster host, *0.60 ms/tok*), =Tree8= =242.5 -> 208.2 ms=
+    (*1.17×*), =io_wakes=261/261= (exact =1.000= wake/wave), =0-ULP= exact.
+  - C-direct =Qwen2.5-3B Q4_0= (=MTLSharedEvent= + =wake_fd= + P-core QoS):
+    *51.9 tok/s* (*0.79 ms/tok* host overhead = 95.9% of raw 54.2 tok/s GPU).
+  - Live =Qwen2.5-3B Q4_0= HTTP suites + concurrency & Metal gates:
+    =test_backpressure_and_0ulp.py= (=B=[1..64]= 0-ULP PASS, 24-way burst
+    *=3.67 ms=* median 503 vs 17.38 ms in Phase 13, 8-tree *=2.82 ms=*),
+    =test_tree_serve.py= (8/8 TTL hits, 3,088 COW tok, *2.43×* early prune),
+    =test_tree_search.py= (Depth-2 =:std/actor= search, 7,092 COW tok, 8 subtrees
+    avoided, *1.72×* prune, =winner_0ulp_parity=True=), =just verify-concurrency-runtime=
+    (=CONCURRENCY_RUNTIME_VERIFY_OK=), and =just test-metal-ticket= (=OK=), all
+    with =live_cow_slabs=0=.
+
 * Phase 14 leverage-gated architecture & bare-pointer linear backend
 :PROPERTIES:
 :CUSTOM_ID: phase14-leverage-gated-substrate
@@ -185,31 +241,35 @@ missing-edge fallback):
 
 Verification uses a strict non-overlapping triad:
 
-- *SysML v2* ([[file:../sysml/compiler/structural-context/leverage-gated-architecture.sysml][leverage-gated-architecture.sysml]], [[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../sysml/compiler/structural-context/metal-engine-phase13.sysml][metal-engine-phase13.sysml]], [[file:../sysml/clause/c4-context.sysml][c4-context.sysml]]):
-  module ownership, leverage-gated build-vs-reuse boundaries, and cross-plane
-  admission predicates (=sysml -validate -strict=, =UnifiedSystemBoundary() = true=).
-- *Lean 4* ([[file:../proofs/lean/LeverageGatedSubstrate.lean][LeverageGatedSubstrate.lean]],
+- *SysML v2* ([[file:../sysml/compiler/structural-context/gerbil-actor-smp-phase15.sysml][gerbil-actor-smp-phase15.sysml]], [[file:../sysml/compiler/structural-context/leverage-gated-architecture.sysml][leverage-gated-architecture.sysml]], [[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../sysml/compiler/structural-context/metal-engine-phase13.sysml][metal-engine-phase13.sysml]], [[file:../sysml/clause/c4-context.sysml][c4-context.sysml]]):
+  module ownership, leverage-gated build-vs-reuse boundaries, native Gerbil
+  Actor + Gambit SMP wakeup laws, and cross-plane admission predicates
+  (=sysml -validate -strict=, =UnifiedSystemBoundary() = true=).
+- *Lean 4* ([[file:../proofs/lean/ActorSmpZeroSleepWakeup.lean][ActorSmpZeroSleepWakeup.lean]],
+  [[file:../proofs/lean/LeverageGatedSubstrate.lean][LeverageGatedSubstrate.lean]],
   [[file:../proofs/lean/MetalSeqFmaAndFence.lean][MetalSeqFmaAndFence.lean]],
   [[file:../proofs/lean/StructuralSemanticRouter.lean][StructuralSemanticRouter.lean]],
   [[file:../proofs/lean/SharedOrgEpochAmortization.lean][SharedOrgEpochAmortization.lean]],
   [[file:../proofs/lean/GraphKvLeveragePhaseDiagram.lean][GraphKvLeveragePhaseDiagram.lean]]):
-  leverage-gated build calculus, unbounded static Split-K batch invariance,
-  =R*= amortization, Anti-LWW monotonicity, DAG-KV exactness, and =\kappa=-debited
-  phase diagram (=lean -DwarningAsError=true=, 0 =sorry=).
-- *Quint* ([[file:../proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt][linear_backend_mode_custody.qnt]],
+  event-pipe zero-lost-wakeup & host latency dominance, leverage-gated build
+  calculus, unbounded static Split-K batch invariance, =R*= amortization,
+  Anti-LWW monotonicity, DAG-KV exactness, and =\kappa=-debited phase diagram
+  (=lean -DwarningAsError=true=, 0 =sorry=).
+- *Quint* ([[file:../proofs/quint/transactional-plan-rollback/actor_smp_event_wakeup.qnt][actor_smp_event_wakeup.qnt]],
+  [[file:../proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt][linear_backend_mode_custody.qnt]],
   [[file:../proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt][zombie_kv_hbm_reclaim.qnt]],
   [[file:../proofs/quint/transactional-plan-rollback/shared_org_epoch_cas.qnt][shared_org_epoch_cas.qnt]],
   [[file:../proofs/quint/transactional-plan-rollback/structural_semantic_router.qnt][structural_semantic_router.qnt]]):
-  linear mode/provider custody, GPU-fenced slab custody, single-writer scheduler
+  drain-before-recheck wakeup & lost-wakeup mutant detection, linear
+  mode/provider custody, GPU-fenced slab custody, single-writer scheduler
   handoff, and negative mutants.
 
 ** Engine-first next priorities (strict leverage order)
 
-1. *Drive Gerbil Actor distributed & concurrent protocol + Gambit SMP core*
-   (Phase 15): replace raw =mutex=/=condvar=/=thread-sleep!= loops in
-   =server/http-gateway/= with typed =:std/actor= / =:std/ensemble= protocols,
-   =DirectReplyPeer= / =:std/sync/completion= event wakeup, SRFI-226
-   continuation-native branch repair, and SRFI-230 lock-free SMP saturation.
+1. *Cross-node =:std/ensemble= distributed Actor cluster & declarative =ModelSpec= decoupling*
+   (Phase 16): wire remote =:std/ensemble= actor handles over
+   =proto:/tao3k/kontinuum/engine/v1= for multi-node KV-affine scheduling, and
+   decouple model-family topology into a declarative =ModelSpec= graph IR.
 2. *Pluggable bare-pointer commodity linear providers (=\kappa \to 1.0=)*:
    connect zero-Python =cuBLASLt=/=CUTLASS=/=FlashInfer= (NVIDIA H100/B200) and
    optional =ggml=/=mlx-c= Q4_0 adapters through =kont_linear_register_external=

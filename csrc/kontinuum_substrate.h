@@ -302,6 +302,8 @@ int32_t           kont_metal_ctx_inflight_slots(kont_metal_ctx_t *mctx);
 /* Hardware Metal device timestamps accumulated from MTLCommandBuffer (GPUEndTime - GPUStartTime). */
 uint64_t          kont_metal_ctx_gpu_prefill_us(kont_metal_ctx_t *mctx);
 uint64_t          kont_metal_ctx_gpu_decode_us(kont_metal_ctx_t *mctx);
+/* Register a non-blocking pipe write fd signaled after hardware fence release-store. */
+void              kont_metal_ctx_set_wake_fd(kont_metal_ctx_t *mctx, int32_t fd);
 /* Exact bit-level FNV-1a 64-bit hash over the FP32 logits row `batch_idx` after `compute_logits=1`. */
 uint64_t          kont_metal_batch_logits_fnv64(const kont_metal_ctx_t *mctx, uint32_t batch_idx);
 /* Exact bit-for-bit `memcmp == 0` check comparing two FP32 logits rows in the last Metal batch. */

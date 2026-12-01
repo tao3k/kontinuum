@@ -8,14 +8,20 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "kontinuum_metal_helpers.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
 static const kont_metal_ticket_t invalid_ticket = { .slot_id = -1 };
+static _Thread_local int tl_metal_qos_elevated = 0;
 
 kont_metal_ticket_t kont_metal_batch_submit_ticket(kont_metal_ctx_t *mc, kont_batch_ctx_t *bc,
                                                   int32_t deterministic_gemm, int32_t compute_logits) {
     if (!mc) return invalid_ticket;
+    if (!tl_metal_qos_elevated) {
+        (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+        tl_metal_qos_elevated = 1;
+    }
     os_unfair_lock_lock(&mc->owner_lock);
     kont_metal_ticket_t ticket = kont_metal_submit_locked(mc, bc, deterministic_gemm, compute_logits);
     os_unfair_lock_unlock(&mc->owner_lock);
@@ -61,8 +67,16 @@ int32_t kont_metal_batch_await_ticket(kont_metal_ctx_t *mc, kont_metal_ticket_t 
     os_unfair_lock_unlock(&mc->owner_lock);
 
     @autoreleasepool {
+        kont_metal_runtime_t *rt = kont_metal_rt_get();
         dispatch_group_wait(fence.doneGroup, DISPATCH_TIME_FOREVER);
-        if (cb) [cb waitUntilCompleted];
+        /* When hardware `MTLSharedEvent` (`encodeSignalEvent` after final compute encoder)
+         * signaled completion, unified-memory outputs (`buf_out_tokens`, `buf_out_logprobs`,
+         * `slab_buf`) are already hardware-coherent; avoid redundant `[cb waitUntilCompleted]`
+         * (+1.5-5 ms Apple userspace CB completion lag) while `cb_drain_group` safely
+         * drains `addCompletedHandler:` timestamps & lifetime on context destroy. */
+        if (cb && (!rt->wake_event || cb.status == MTLCommandBufferStatusError)) {
+            [cb waitUntilCompleted];
+        }
         os_unfair_lock_lock(&mc->owner_lock);
         int32_t had_err = slot->cb.status == MTLCommandBufferStatusError;
         if (had_err) {
@@ -70,18 +84,6 @@ int32_t kont_metal_batch_await_ticket(kont_metal_ctx_t *mc, kont_metal_ticket_t 
                     (slot->cb && slot->cb.error) ? [[slot->cb.error localizedDescription] UTF8String] : "unknown");
         }
         int32_t ran = had_err ? 0 : slot->batch_len;
-        if (!had_err && slot->cb) {
-            double g0 = slot->cb.GPUStartTime;
-            double g1 = slot->cb.GPUEndTime;
-            if (g1 > g0) {
-                uint64_t gpu_us = (uint64_t)llround((g1 - g0) * 1000000.0);
-                if (slot->compute_logits) {
-                    mc->gpu_decode_us += gpu_us;
-                } else {
-                    mc->gpu_prefill_us += gpu_us;
-                }
-            }
-        }
         if (bc && ran > 0) {
             if (slot->compute_logits) {
                 memcpy(bc->out_tokens, slot->buf_out_tokens.contents, (size_t)ran * sizeof(int32_t));

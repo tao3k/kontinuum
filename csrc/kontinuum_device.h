@@ -57,6 +57,7 @@ typedef struct {
     int32_t            (*inflight_slots)(void *impl);
     uint64_t           (*prefill_us)(void *impl);
     uint64_t           (*decode_us)(void *impl);
+    void               (*set_wake_fd)(void *impl, int32_t fd);
 } kont_backend_ops_t;
 
 /* Backend descriptor constructors (each implemented in `csrc/backends/<name>/`). */
@@ -88,6 +89,7 @@ int32_t           kont_exec_batch_await_ticket(kont_exec_ctx_t *ectx,
 int32_t           kont_exec_ctx_inflight_slots(kont_exec_ctx_t *ectx);
 uint64_t          kont_exec_ctx_prefill_us(kont_exec_ctx_t *ectx);
 uint64_t          kont_exec_ctx_decode_us(kont_exec_ctx_t *ectx);
+void              kont_exec_ctx_set_wake_fd(kont_exec_ctx_t *ectx, int32_t fd);
 
 #ifdef __cplusplus
 }

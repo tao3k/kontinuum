@@ -7,10 +7,13 @@
 ;;; HTTP/SSE router (`http-routes.ss`), and enters `scheduler-loop!`.
 
 (import :std/sync/atomic
+        :std/os/pipe
+        :std/os/fcntl
         :std/net/http/server
         :std/time/timeout
         :kontinuum-substrate/ffi
         "../../kernel/tile-schedule/online-solver.ss"
+        "../actor-protocol/engine-actor.ss"
         "./http-json.ss"
         "./fact-store.ss"
         "./plan-repair.ss"
@@ -81,6 +84,11 @@
            (bctx (c-kont-batch-ctx-create model gpu-batch max-seq-len))
            (bctx-pf (c-kont-batch-ctx-create model gpu-batch max-seq-len))
            (radix (c-kont-radix-create arena 256))
+           ;; Native Gambit SMP `##wait-for-io!` hardware-fence wake pipe (zero `thread-sleep!`):
+           (wake-pair (let-values (((idev ofd) (pipe 'in)))
+                        (fcntl-setfl! ofd O_NONBLOCK)
+                        (c-kont-exec-ctx-set-wake-fd ectx ofd)
+                        (cons idev ofd)))
            (st (make-server-state
                  model-name model tok digit-tbl arena ectx bctx bctx-pf radix
                  max-batch max-queue max-seq-len arena-blocks tpb eff-prefill-chunk
@@ -111,7 +119,11 @@
                  exec-plan
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-                 linear-mode-canon linear-provider linear-0ulp? det-flag))
+                 linear-mode-canon linear-provider linear-0ulp? det-flag
+                 '() (car wake-pair) (cdr wake-pair) #f
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                 (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
+           (_actor (start-engine-actor! st))
            (httpd (new-http-server
                     (ServerConfig
                       mux: (make-http-router st)
@@ -122,9 +134,10 @@
                       response-timeout: (IOTimeout (fxmax 5 http-timeout-s))))))
       (Server-start! httpd)
       (displayln "  READY on http://127.0.0.1:" port-num
-                 " (Gerbil :std/net/http/server + v0.19 Typed MOP) | Backend: "
+                 " (Gerbil :std/actor + Gambit SMP ##wait-for-io!) | Backend: "
                  (c-kont-exec-backend-name ectx) " (" (c-kont-exec-device-name ectx) ")"
                  " | Linear: " linear-mode-canon "/" linear-provider
+                 " | Actor: " proto:/kontinuum-engine
                  " | RSS: " (quotient (c-kont-process-rss-kb) 1024) " MB"
                  " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms")
       (force-output)

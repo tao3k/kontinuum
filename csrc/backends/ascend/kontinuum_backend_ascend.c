@@ -40,7 +40,8 @@ static const kont_backend_ops_t k_ascend_ops = {
     .await_ticket    = kont_ascend_await_ticket,
     .inflight_slots  = kont_ascend_inflight_slots,
     .prefill_us      = kont_ascend_prefill_us,
-    .decode_us       = kont_ascend_decode_us
+    .decode_us       = kont_ascend_decode_us,
+    .set_wake_fd     = NULL
 };
 #else
 static int32_t ascend_unavail(void) { return 0; }
@@ -59,7 +60,8 @@ static const kont_backend_ops_t k_ascend_ops = {
     .await_ticket    = NULL,
     .inflight_slots  = NULL,
     .prefill_us      = NULL,
-    .decode_us       = NULL
+    .decode_us       = NULL,
+    .set_wake_fd     = NULL
 };
 #endif
 

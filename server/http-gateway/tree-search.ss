@@ -14,12 +14,12 @@
 ;;;   - Reclaims all nested COW Radix-TTL sessions bottom-up (`live_cow_slabs == 0`).
 
 (import :std/sync/atomic
-        :std/sync/nursery
         :kontinuum-substrate/ffi
         "./http-json.ss"
         "./plan-repair.ss"
         "./serve-types.ss"
-        "./scheduler-loop.ss")
+        "./scheduler-loop.ss"
+        "../actor-protocol/engine-actor.ss")
 
 (export execute-tree-search!)
 
@@ -74,19 +74,12 @@
 
 (def (%release-sessions-bottom-up! (st : server-state) (sessions-by-depth : :list))
   => :void
-  (using (s st :- server-state)
-    (for-each
-      (lambda (level-sids)
-        (for-each (lambda (sid) (release-session-now! s sid)) level-sids)
-        (let wait-level ((tries 0))
-          (when (and (fx< tries 30)
-                     (let any-live? ((xs level-sids))
-                       (and (pair? xs)
-                            (or (hash-get s.session-seqs (car xs))
-                                (any-live? (cdr xs))))))
-            (thread-sleep! 0.005)
-            (wait-level (fx+ tries 1)))))
-      sessions-by-depth)))
+  ;; Zero-sleep single-writer completion receipts bottom-up (zero `thread-sleep!`,
+  ;; zero cross-thread `session-seqs` polling).
+  (for-each
+    (lambda (level-sids)
+      (release-sessions-and-await! st level-sids))
+    sessions-by-depth))
 
 (def (execute-tree-search! (st : server-state) (body : :t) (on-round #f) (budget #f))
   (using (s st :- server-state)
@@ -158,9 +151,12 @@
                              (parse-sample-cfg rspec base-scfg)
                              base-scfg))
                    ;; Step A: Pin each surviving frontier node into its own child COW session,
-                   ;; inheriting ancestor slabs from `parent-sid` in O(1)!
+                   ;; inheriting ancestor slabs from `parent-sid` in O(1) via native `:std/actor`!
                    (pinned-frontier
-                    (parallel-map
+                    (actor-fanout-branches!
+                      s
+                      `((search-id . ,search-id) (depth . ,depth) (phase . pin))
+                      frontier
                       (lambda (fnode)
                         (let* ((fid (car fnode))
                                (fprompt (cadr fnode))
@@ -171,8 +167,7 @@
                                (pinfo (submit-req-and-await!
                                         s (string-append csid "-pin") fprompt 1 #f
                                         csid ttl-ms timeout-ms #f parent-sid)))
-                          (list fid fprompt csid fscore flineage pinfo)))
-                      frontier))
+                          (list fid fprompt csid fscore flineage pinfo)))))
                    (level-sids (map caddr pinned-frontier))
                    (pin-hits 0)
                    (pin-cached 0))
@@ -246,9 +241,13 @@
                       (vector-set! reqs-vec idx req)
                       (enqueue-reserved-request! s req budget)))
                   cand-specs)
-                ;; Step C: Fan-out await concurrently via `:std/sync/nursery` `parallel-map`
+                ;; Step C: Supervise all branch expansions natively via `:std/actor`
+                ;; (`with-actor-context` + `with-actor-nursery`) + SRFI-230 CAS pruning.
                 (let* ((cand-results
-                        (parallel-map
+                        (actor-fanout-branches!
+                          s
+                          `((search-id . ,search-id) (depth . ,depth) (phase . expand))
+                          cand-specs
                           (lambda (c)
                             (let* ((idx (car c))
                                    (node-id (list-ref c 1))
@@ -270,8 +269,7 @@
                                                     cancel-triggered 0 1 (memory-order acquire-release))
                                                   0))
                                     (%cancel-siblings! s reqs-vec idx))))
-                              (list idx node-id full-prompt csid lineage mt score ok? info)))
-                          cand-specs))
+                              (list idx node-id full-prompt csid lineage mt score ok? info)))))
                        (accepted-rows (filter (lambda (r) (list-ref r 7)) cand-results))
                        (sorted-accepted (%sort-desc accepted-rows (lambda (r) (list-ref r 6))))
                        (survivors (%take-n sorted-accepted beam-width))
@@ -427,5 +425,5 @@
                      ("plan_repairs" repairs-delta)
                      ("branches_repaired_and_survived" total-repaired-survived)
                      ("wall_ms" wall-ms)
-                     ("batch_invariant_0ulp" #t)
+                     ("batch_invariant_0ulp" s.linear-0ulp?)
                      ("live_cow_slabs" (c-kont-arena-live-blocks s.arena)))))))))

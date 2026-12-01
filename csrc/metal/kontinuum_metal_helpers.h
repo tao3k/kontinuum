@@ -49,8 +49,10 @@ struct kont_metal_ctx {
     uint64_t               queue_instance;
     uint64_t               submitted_epoch;
     uint64_t               retired_epoch;
-    uint64_t               gpu_prefill_us;
-    uint64_t               gpu_decode_us;
+    _Atomic uint64_t       gpu_prefill_us;
+    _Atomic uint64_t       gpu_decode_us;
+    _Atomic int32_t        wake_fd;
+    dispatch_group_t       cb_drain_group;
 
     /* Shared device scratch buffers (hazard-tracked serially by MTLCommandQueue). */
     id<MTLBuffer>       buf_X;

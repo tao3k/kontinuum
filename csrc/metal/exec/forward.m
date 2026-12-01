@@ -55,7 +55,8 @@ kont_metal_ticket_t kont_metal_submit_locked(kont_metal_ctx_t *mc, kont_batch_ct
         uint64_t *mask_words = (uint64_t *)slot->buf_mask_words.contents;
 
         const kont_metal_ticket_t ticket = { mc->queue_instance, slot_id, mc->submitted_epoch + 1 };
-        KontMetalFence *fence = [[KontMetalFence alloc] initWithTicket:ticket];
+        const int32_t wake_fd = atomic_load_explicit(&mc->wake_fd, memory_order_acquire);
+        KontMetalFence *fence = [[KontMetalFence alloc] initWithTicket:ticket wakeFd:wake_fd];
         /* All model, scratch, slab, and per-slot MTLBuffers outlive in-flight CBs
          * (`drain_all_inflight_slots` on destroy; Quint `invNoGpuUseAfterFree`). */
         id<MTLCommandBuffer> cb = [rt->queue commandBufferWithUnretainedReferences];
@@ -560,6 +561,8 @@ kont_metal_ticket_t kont_metal_submit_locked(kont_metal_ctx_t *mc, kont_batch_ct
         slot->in_flight = 1;
 
         dispatch_group_enter(fence.doneGroup);
+        dispatch_group_t drain_grp = mc->cb_drain_group;
+        if (drain_grp) dispatch_group_enter(drain_grp);
         if (rt->wake_event && rt->wake_listener) {
             uint64_t ev_val = atomic_fetch_add_explicit(&rt->wake_seq, 1ULL, memory_order_relaxed) + 1ULL;
             [rt->wake_event notifyListener:rt->wake_listener atValue:ev_val block:^(id<MTLSharedEvent> _ev, uint64_t _val) {
@@ -568,8 +571,22 @@ kont_metal_ticket_t kont_metal_submit_locked(kont_metal_ctx_t *mc, kont_batch_ct
             }];
             [cb encodeSignalEvent:rt->wake_event value:ev_val];
         }
-        [cb addCompletedHandler:^(id<MTLCommandBuffer> _) {
+        int32_t is_decode = compute_logits;
+        [cb addCompletedHandler:^(id<MTLCommandBuffer> completedCb) {
+            if (completedCb && completedCb.status != MTLCommandBufferStatusError) {
+                double g0 = completedCb.GPUStartTime;
+                double g1 = completedCb.GPUEndTime;
+                if (g1 > g0) {
+                    uint64_t gpu_us = (uint64_t)llround((g1 - g0) * 1000000.0);
+                    if (is_decode) {
+                        atomic_fetch_add_explicit(&mc->gpu_decode_us, gpu_us, memory_order_relaxed);
+                    } else {
+                        atomic_fetch_add_explicit(&mc->gpu_prefill_us, gpu_us, memory_order_relaxed);
+                    }
+                }
+            }
             [fence signalDoneOnce];
+            if (drain_grp) dispatch_group_leave(drain_grp);
         }];
         [cb commit];
         return ticket;
