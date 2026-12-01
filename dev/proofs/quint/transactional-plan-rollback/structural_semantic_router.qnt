@@ -535,4 +535,137 @@ module structural_semantic_router {
       not(invMultiDefectPrecisionRecallSafe(mutantDecoyFp))
     })
   }
+
+  // 6. Phase 9: Prefix-Stable Chronological Delta-Tail (`render_context`),
+  //    Epoch-2 Supersession Accuracy, & Marlin Open-EDB Connected-Component
+  //    Parallel Audit + 3 Negative Mutants (prepend breaks prefix, stale Ep1
+  //    supersession leak, unmodeled runtime edge splits 3-hop defect).
+  type DeltaTailState = {
+    epoch: int,
+    prefixIntact: bool,
+    deltaCount: int,
+    rStar: int,
+    // Latest effective limit for mod-06 (Ep1 = 769, Ep2 override = 773)
+    mod06EffectiveLimit: int,
+    staleEp1Leaks: int
+  }
+
+  pure def initDeltaTail(rStar: int): DeltaTailState = {
+    epoch: 1,
+    prefixIntact: true,
+    deltaCount: 0,
+    rStar: rStar,
+    mod06EffectiveLimit: 769,
+    staleEp1Leaks: 0
+  }
+
+  // Safe chronological append-only update (or compact when deltaCount + 1 >= rStar).
+  pure def applyDeltaTailOrCompact(s: DeltaTailState, newMod06Limit: int): DeltaTailState = {
+    val nextCount = s.deltaCount + 1;
+    if (nextCount < s.rStar) {
+      {
+        epoch: s.epoch,
+        prefixIntact: s.prefixIntact,
+        deltaCount: nextCount,
+        rStar: s.rStar,
+        mod06EffectiveLimit: newMod06Limit,
+        staleEp1Leaks: 0
+      }
+    } else {
+      {
+        epoch: s.epoch + 1,
+        prefixIntact: true,
+        deltaCount: 0,
+        rStar: s.rStar,
+        mod06EffectiveLimit: newMod06Limit,
+        staleEp1Leaks: 0
+      }
+    }
+  }
+
+  // Negative Mutant A: In-place mutation / prepend breaks dense-causal COW prefix invariance!
+  pure def mutantPrependDelta(s: DeltaTailState, newMod06Limit: int): DeltaTailState = {
+    epoch: s.epoch,
+    prefixIntact: false,
+    deltaCount: s.deltaCount + 1,
+    rStar: s.rStar,
+    mod06EffectiveLimit: newMod06Limit,
+    staleEp1Leaks: 0
+  }
+
+  // Negative Mutant B: Reader ignores appended delta tail and returns stale Ep1 limit (769)!
+  pure def mutantStaleEp1Reader(s: DeltaTailState): DeltaTailState = {
+    epoch: s.epoch,
+    prefixIntact: s.prefixIntact,
+    deltaCount: s.deltaCount,
+    rStar: s.rStar,
+    mod06EffectiveLimit: 769,
+    staleEp1Leaks: 1
+  }
+
+  pure def invDeltaTailSafe(s: DeltaTailState, expectedLimit: int): bool =
+    s.prefixIntact and s.mod06EffectiveLimit == expectedLimit and s.staleEp1Leaks == 0
+
+  // Component-partitioned recall: a defect is detected iff some single EDB component
+  // contains ALL modules participating in that defect!
+  pure def componentDefectsCaught(components: Set[Set[int]]): int = {
+    val d1 = if (components.exists(c => c.contains(17) and c.contains(29))) 1 else 0;
+    val d2 = if (components.exists(c => c.contains(8) and c.contains(31))) 1 else 0;
+    val d3 = if (components.exists(c => c.contains(18) and c.contains(34) and c.contains(10))) 1 else 0;
+    val d4 = if (components.exists(c => c.contains(6) and c.contains(27))) 1 else 0;
+    d1 + d2 + d3 + d4
+  }
+
+  run deltaTailPrefixAndComponentPartitionTest = {
+    // Part A: Chronological append-only delta tail (R* = 3) preserves prefix through delta 1 & 2,
+    // obeys Epoch-2 supersession (773), and triggers compaction advancing epoch on delta 3!
+    val d0 = initDeltaTail(3);
+    val d1 = applyDeltaTailOrCompact(d0, 773);
+    val d2 = applyDeltaTailOrCompact(d1, 773);
+    val d3Compacted = applyDeltaTailOrCompact(d2, 773);
+
+    val mPrepend = mutantPrependDelta(d0, 773);
+    val mStale = mutantStaleEp1Reader(d1);
+
+    // Part B: Dynamic EDB connected-component partitioning keeps 3-hop {10, 18, 34} intact
+    // while isolating clean decoys {22}, {25} -> catches all 4/4 defects!
+    val edbComponentsComplete = Set(
+      Set(6, 27),
+      Set(8, 31),
+      Set(10, 18, 34),
+      Set(17, 29),
+      Set(22),
+      Set(25)
+    );
+    // Negative Mutant C: Unmodeled runtime edge missing (34 -> 10) splits 3-hop chain into {18, 34} and {10}!
+    val edbComponentsMissingEdge = Set(
+      Set(6, 27),
+      Set(8, 31),
+      Set(18, 34),
+      Set(10),
+      Set(17, 29),
+      Set(22),
+      Set(25)
+    );
+
+    init.expect(and {
+      // Safe delta-tail lifecycle (R* = 3):
+      d1.epoch == 1,
+      d1.deltaCount == 1,
+      invDeltaTailSafe(d1, 773),
+      d2.epoch == 1,
+      d2.deltaCount == 2,
+      invDeltaTailSafe(d2, 773),
+      d3Compacted.epoch == 2,
+      d3Compacted.deltaCount == 0,
+      invDeltaTailSafe(d3Compacted, 773),
+      // Negative Mutants A & B caught:
+      not(invDeltaTailSafe(mPrepend, 773)),
+      not(invDeltaTailSafe(mStale, 773)),
+      // EDB component partitioning catches 4/4 when causal edges are in EDB,
+      // and honestly drops to 3/4 when a hidden runtime edge is absent from EDB!
+      componentDefectsCaught(edbComponentsComplete) == 4,
+      componentDefectsCaught(edbComponentsMissingEdge) == 3
+    })
+  }
 }

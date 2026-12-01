@@ -23,6 +23,7 @@
         peer-cas-claim-task!
         peer-commit-task-done!
         epoch-compact-backbone!
+        epoch-render-context
         (struct-out consultation-signals)
         receipt-alist->consultation-signals
         select-consultation-action
@@ -278,6 +279,34 @@
         `((epoch . ,c.epoch)
           (frozen-l0-l1-hash . ,c.frozen-l0-l1-hash)
           (compactions . ,c.compaction-count))))))
+
+;;; Prefix-stable chronological context renderer (Phase 9):
+;;; Composes the immutable `frozen-l0-l1` backbone followed by append-only
+;;; chronological L2/L3 `delta-tail` entries (`(reverse c.delta-tail)`),
+;;; guaranteeing 100% byte-for-byte prefix invariance on `frozen-l0-l1` and
+;;; earlier deltas for dense-causal 0-ULP COW KV reuse until compaction at R*.
+(def (epoch-render-context (coord : shared-org-epoch-coordinator))
+  => :list
+  (using (c coord :- shared-org-epoch-coordinator)
+    (with-lock c.mutex
+      (lambda ()
+        (let* ((ordered (reverse c.delta-tail))
+               (delta-str
+                (if (null? ordered)
+                  ""
+                  (let loop ((xs ordered)
+                             (parts (list "\n\n* AUTHORITATIVE EPOCH DELTA TAIL (SUPERSEDES EARLIER L0/L1 MODULE ENTRIES)\n")))
+                    (if (null? xs)
+                      (apply string-append (reverse parts))
+                      (let ((pay (alist-ref (car xs) 'payload "")))
+                        (loop (cdr xs)
+                              (cons "\n" (cons (if (string? pay) pay "") parts)))))))))
+          `((epoch . ,c.epoch)
+            (frozen-l0-l1-hash . ,c.frozen-l0-l1-hash)
+            (delta-tail-count . ,(length ordered))
+            (frozen-prefix-bytes . ,(u8vector-length (string->bytes c.frozen-l0-l1)))
+            (delta-tail-bytes . ,(u8vector-length (string->bytes delta-str)))
+            (rendered-context . ,(string-append c.frozen-l0-l1 delta-str))))))))
 
 (defstruct consultation-signals
   ((capability               : :symbol)

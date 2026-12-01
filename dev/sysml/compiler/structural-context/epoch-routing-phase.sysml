@@ -62,6 +62,10 @@ package GraphKvEpochAndRouter {
         doc /* Phase 8 Overlaid 4-SG D=128 Silicon, Closed-Loop Grounded Orchestration, Mid-Flight Dynamic Compaction & Red-Herring Decoy Precision Contract: (1) 4-SG overlaid-sPh/sP D=128 FlashGQA (`uni4_d128`, `cow4_d128`) and low-register bit-trick `gemv_q4_0ulp_b4` MUST maintain bit-exact `memcmp == 0` 0-ULP parity across B=1..512 and end-to-end token parity; (2) Marlin's `GroundedConsultationExecutor` MUST close the full routing -> verbatim grounding -> raw-evidence pull-through -> live Frontier -> Anti-LWW M2 writeback -> oracle M1 promotion -> dynamic `R*` compaction loop fail-closed with zero silent fallbacks; (3) mid-flight structural edits triggering dynamic `R*` compaction (Epoch 1 -> Epoch 2) MUST reject stale pre-compaction writebacks (`rejected_stale_epoch`) and charge honest post-compaction re-priming costs to BOTH Arm 2 and Hybrid arms; and (4) quality admission MUST enforce BOTH multi-defect recall (including 3-hop defect chains) AND false-positive control on clean red-herring decoys (`benchmark_decoys_falsely_flagged <= max_benchmark_decoy_false_positives`) with strictly benchmark-scoped wording. */
     }
 
+    requirement <'REQ-PHASE9-DELTA-TAIL-AND-COMPONENT-AUDIT'> phase9DeltaTailAndComponentParallelAudit : 'KontinuumInvariant' {
+        doc /* Phase 9 Prefix-Stable Chronological Delta-Tail & Marlin EDB Connected-Component Parallel Audit Contract: (1) under standard dense-causal weights (`NonPrefixKvAdmitted(0) == false`), mid-flight Epoch-2 structural edits with `delta_tail_count + 1 < R*` MUST append scoped deltas chronologically onto immutable `frozen_l0_l1` (`POST /v1/graph-kv/epoch` `action="render_context"`) to preserve 100% byte-for-byte prefix identity and dense-causal 0-ULP COW KV reuse, triggering backbone compaction and stale-epoch writeback fencing once `delta_tail_count + 1 >= R*`; (2) Epoch-2 supersession accuracy MUST be verified independently on the delta-tailed context with zero stale Epoch-1 leakage; (3) Frontier deep audits MUST partition target modules dynamically along Marlin Open EDB dependency edges into disjoint connected components executed concurrently via Tokio `JoinSet`, while explicitly disclosing that hidden runtime couplings absent from the EDB require periodic global fallback; and (4) benchmarks MUST log directly measured per-request latency timestamps (zero indirect attribution), compare against BOTH `Arm 2-InPlace` and the strongest adversarial Cloud control `Arm 2-Delta-Tail`, and explicitly disclose signed cost deltas at `$0.00 / $0.50 / $2.00` per GPU-hour. */
+    }
+
     // -------------------------------------------------------------------------
     // Cross-Plane Boundary Records
     // -------------------------------------------------------------------------
@@ -200,6 +204,19 @@ package GraphKvEpochAndRouter {
         attribute multiDefectIncluding3HopAllCaught : Boolean;
         attribute zeroRedHerringDecoyFalsePositives : Boolean;
         attribute shadowRateWithinArm2Breakeven : Boolean;
+    }
+
+    item def DeltaTailComponentAuditContract {
+        doc /* Phase 9 prefix-stable chronological delta-tail + Marlin Open-EDB
+           connected-component parallel audit admission contract. */
+        attribute chronologicalDeltaTailPrefixExact : Boolean;
+        attribute epoch2SupersessionZeroStaleLeak : Boolean;
+        attribute rStarCompactionFencesStaleEpoch : Boolean;
+        attribute edbComponentPartitionPreservesKnownEdges : Boolean;
+        attribute unmodeledEdgeGlobalFallbackDisclosed : Boolean;
+        attribute directPerRequestLatencyTelemetryLogged : Boolean;
+        attribute comparedAgainstBothArm2InPlaceAndDeltaTail : Boolean;
+        attribute shadowRateSignedDeltaDisclosed : Boolean;
     }
 
     // -------------------------------------------------------------------------
@@ -349,6 +366,21 @@ package GraphKvEpochAndRouter {
             d.midFlightCompactionFencesStaleWriteback and d.reprimeCostChargedToBothArms and
             d.multiDefectIncluding3HopAllCaught and d.zeroRedHerringDecoyFalsePositives and
             d.shadowRateWithinArm2Breakeven
+    }
+
+    calc def DeltaTailComponentAuditAdmitted {
+        doc /* Admits a Phase 9 Prefix-Stable Delta-Tail + EDB Component Parallel
+           Audit deployment ONLY when prefix-stable 0-ULP append, zero-leak
+           Epoch-2 supersession, R* compaction fencing, EDB component preservation,
+           explicit unmodeled-edge fallback disclosure, direct per-request latency
+           telemetry, symmetric Arm 2-InPlace + Arm 2-Delta-Tail controls, and
+           signed shadow-rate delta disclosure all hold. */
+        in item p : DeltaTailComponentAuditContract;
+        return : Boolean;
+        p.chronologicalDeltaTailPrefixExact and p.epoch2SupersessionZeroStaleLeak and
+            p.rStarCompactionFencesStaleEpoch and p.edbComponentPartitionPreservesKnownEdges and
+            p.unmodeledEdgeGlobalFallbackDisclosed and p.directPerRequestLatencyTelemetryLogged and
+            p.comparedAgainstBothArm2InPlaceAndDeltaTail and p.shadowRateSignedDeltaDisclosed
     }
 
     calc def UnifiedSystemBoundary {
@@ -646,6 +678,46 @@ package GraphKvEpochAndRouter {
             attribute :>> zeroRedHerringDecoyFalsePositives = true;
             attribute :>> shadowRateWithinArm2Breakeven = true;
         }
+        item admittedPhase9DeltaTail3B : DeltaTailComponentAuditContract {
+            attribute :>> chronologicalDeltaTailPrefixExact = true;
+            attribute :>> epoch2SupersessionZeroStaleLeak = true;
+            attribute :>> rStarCompactionFencesStaleEpoch = true;
+            attribute :>> edbComponentPartitionPreservesKnownEdges = true;
+            attribute :>> unmodeledEdgeGlobalFallbackDisclosed = true;
+            attribute :>> directPerRequestLatencyTelemetryLogged = true;
+            attribute :>> comparedAgainstBothArm2InPlaceAndDeltaTail = true;
+            attribute :>> shadowRateSignedDeltaDisclosed = true;
+        }
+        item rejectedStaleEpoch1SupersessionLeak : DeltaTailComponentAuditContract {
+            attribute :>> chronologicalDeltaTailPrefixExact = true;
+            attribute :>> epoch2SupersessionZeroStaleLeak = false;
+            attribute :>> rStarCompactionFencesStaleEpoch = true;
+            attribute :>> edbComponentPartitionPreservesKnownEdges = true;
+            attribute :>> unmodeledEdgeGlobalFallbackDisclosed = true;
+            attribute :>> directPerRequestLatencyTelemetryLogged = true;
+            attribute :>> comparedAgainstBothArm2InPlaceAndDeltaTail = true;
+            attribute :>> shadowRateSignedDeltaDisclosed = true;
+        }
+        item rejectedUnmodeledEdgeWithoutFallback : DeltaTailComponentAuditContract {
+            attribute :>> chronologicalDeltaTailPrefixExact = true;
+            attribute :>> epoch2SupersessionZeroStaleLeak = true;
+            attribute :>> rStarCompactionFencesStaleEpoch = true;
+            attribute :>> edbComponentPartitionPreservesKnownEdges = true;
+            attribute :>> unmodeledEdgeGlobalFallbackDisclosed = false;
+            attribute :>> directPerRequestLatencyTelemetryLogged = true;
+            attribute :>> comparedAgainstBothArm2InPlaceAndDeltaTail = true;
+            attribute :>> shadowRateSignedDeltaDisclosed = true;
+        }
+        item rejectedIndirectLatencyAttribution : DeltaTailComponentAuditContract {
+            attribute :>> chronologicalDeltaTailPrefixExact = true;
+            attribute :>> epoch2SupersessionZeroStaleLeak = true;
+            attribute :>> rStarCompactionFencesStaleEpoch = true;
+            attribute :>> edbComponentPartitionPreservesKnownEdges = true;
+            attribute :>> unmodeledEdgeGlobalFallbackDisclosed = true;
+            attribute :>> directPerRequestLatencyTelemetryLogged = false;
+            attribute :>> comparedAgainstBothArm2InPlaceAndDeltaTail = true;
+            attribute :>> shadowRateSignedDeltaDisclosed = true;
+        }
         MayClaimPeerTask(openSlot, 7) and
             not MayClaimPeerTask(openSlot, 6) and
             not MayClaimPeerTask(claimedSlot, 8) and
@@ -686,6 +758,10 @@ package GraphKvEpochAndRouter {
             not DynamicMultiDefectAdmitted(rejectedDecoyFalsePositive) and
             not DynamicMultiDefectAdmitted(rejectedUnfencedMidFlightStaleWriteback) and
             not DynamicMultiDefectAdmitted(rejectedUnchargedReprimeCost) and
+            DeltaTailComponentAuditAdmitted(admittedPhase9DeltaTail3B) and
+            not DeltaTailComponentAuditAdmitted(rejectedStaleEpoch1SupersessionLeak) and
+            not DeltaTailComponentAuditAdmitted(rejectedUnmodeledEdgeWithoutFallback) and
+            not DeltaTailComponentAuditAdmitted(rejectedIndirectLatencyAttribution) and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

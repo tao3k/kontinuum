@@ -252,6 +252,9 @@
                         (let* ((bb (%str (json-get obj "backbone") ""))
                                (res (epoch-compact-backbone! coord bb)))
                           (write-json-response! resp OK (%alist->json-hash res))))
+                       ((string=? act "render_context")
+                        (write-json-response! resp OK
+                          (%alist->json-hash (epoch-render-context coord))))
                        ((string=? act "optimal_period")
                         (let* ((a (json-get obj "peers"))
                                (p (json-get obj "backbone_tokens"))

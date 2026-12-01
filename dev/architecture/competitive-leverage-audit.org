@@ -487,6 +487,99 @@ and 6-Case Multi-Defect / Red-Herring Decoy Precision Campaign
     (=phase8_dynamic_multidefect_silicon_witness=,
     =midFlightCompactionAndDecoyPrecisionTest=, =DynamicMultiDefectAdmitted=).
 
+Phase 9 Prefix-Stable Chronological Delta-Tail (=render_context=), Marlin
+Open-EDB Connected-Component Parallel Cloud Audit, Strongest Adversarial
+=Arm 2-Delta-Tail= Control, and Direct Per-Request Latency Telemetry
+(=benchmarks/phase9-delta-tail-and-component-audit-campaign.ss --live-deepseek=,
+=run=1796097802207=, Apple M2 Pro Metal =Qwen/Qwen2.5-3B-Instruct= Q4_0 + Marlin
+=component_audit.rs= commit =fbe39ed4= + live =deepseek-flash=):
+
+- *Prefix-Stable Chronological Delta-Tail (=epoch-core.ss=,
+  =graph-kv-bridge-routes.ss=)*: Because standard dense-causal weights
+  (=NonPrefixKvAdmitted(0) == false=) forbid mutating =mod-06..34= in-place
+  without recomputing downstream KV slabs, Phase 9 exposes
+  =POST /v1/graph-kv/epoch= (=action="render_context"=) composing immutable
+  =frozen-l0-l1= plus chronological oldest-first =(reverse c.delta-tail)= with
+  exact UTF-8 byte-length accounting. While =delta_tail_count + 1 < R*=
+  (=R* = 3=), Epoch-2 updates append ONLY the scoped 4-module delta payload
+  (=2,039 B=) onto immutable =frozen-l0-l1= (=prefix_identical = #t=,
+  =radix_ttl_hit = #t=), collapsing mid-flight Epoch-2 local GPU transition
+  from Phase 8's =9,188.3 ms= to *=1,945.1 ms=* (*4.72x faster*, *-78.8%*) with
+  =Local 0-ULP (B=4==B=1) = #t= on delta-tailed =rendered-ep2= AND independent
+  *Epoch-2 Supersession Gate* passing =raw_3B_new_limit = 4/4=,
+  =raw_3B_stale_ep1_leaks = 0/4=, =raw_3B_ep2_feature = 4/4=, and
+  =M1_grounded_ep2 = 4/4= (=probe_wall = 2,125.2 ms=).
+- *Marlin Open-EDB Connected-Component Parallel Audit (=marlin-agent-core=
+  =feat/kontinuum-graph-kv-bridge-phase9=, =fbe39ed4=)*: Adds deterministic BFS
+  =partition_modules_by_dependency_edges= (zero hardcoded counts/sizes; keeps
+  3-hop =mod-18 x mod-34 x mod-10= intact inside one component while isolating
+  clean red-herring decoys =mod-22= and =mod-25=),
+  =PeerSessionCoordinator::render_epoch_context=,
+  =GroundedConsultationExecutor::apply_delta_tail_or_compact=, and concurrent
+  =tokio::task::JoinSet= =execute_component_partitioned_audit= logging directly
+  measured per-component =request_wall_ms= and Anti-LWW =oracle_verified = false=
+  writeback. Zero =.unwrap_or*= / =.unwrap(= / =.expect(= across all 8 owned
+  bridge library modules; *23/23* offline tests (0.27 s) + *7/7* live
+  cross-process Rust + Phase 9 Metal + DeepSeek tests (19.45 s; live 3-component
+  parallel audit =2,620 ms= wall vs =5,942 ms= sum = *2.27x* speedup).
+- *3-Arm Live Campaign Matrix (=run=1796097802207=, comparing Arm 4e against
+  BOTH =Arm 2-InPlace= AND the strongest adversarial Cloud baseline
+  =Arm 2-Delta-Tail= receiving the exact same chronological delta tail at W=3;
+  assumed shadow local rates =$0.00 / $0.50 / $2.00/GPU-hr= disclosed)*:
+
+| Regime & Waves (=4W= turns + 6-case audit) | Arm 2-InPlace USD / Wall (ms) | Arm 2-Delta-Tail USD / Wall (ms) | Arm 4e Phase 9 API / Local GPU (ms) / Wall (ms) | Arm 4e Total (@$0.50 / @$2.00) | Delta vs Arm 2-InPlace (@$0.50 / @$2.00 / BE / Wall) | Delta vs Arm 2-Delta-Tail (@$0.50 / @$2.00 / BE / Wall) |
+|--------------------------------------------+-------------------------------+----------------------------------+-------------------------------------------------+--------------------------------+------------------------------------------------------+---------------------------------------------------------|
+| =W = 2= Static Ep1 (8 turns) | =$0.010436= / 49,769 | =$0.008816= / 43,662 | =$0.002248= / 13,397 / *19,785* | *=$0.004109=* / =$0.009691= | *-60.6%* / *-7.1%* / =$2.200/hr= / *-60.2%* (*2.52x* faster) | *-53.4%* / *+9.9%* / =$1.765/hr= / *-54.7%* (*2.21x* faster) |
+| =W = 4= Dynamic Ep1->Ep2 (16 turns) | =$0.014473= / 62,242 (Ep2 cold=3,561) | =$0.012095= / 56,353 (Ep2 cold=1,012, warm=3,584) | =$0.003044= / 20,594 (Ep2=1,945ms) / *29,421* | *=$0.005905=* / =$0.014486= | *-59.2%* / *+0.1%* / =$1.998/hr= / *-52.7%* (*2.12x* faster) | *-51.2%* / *+19.8%* / =$1.582/hr= / *-47.8%* (*1.92x* faster) |
+| =W = 8= Dynamic Ep1->Ep2 (32 turns) | =$0.020605= / 78,677 | =$0.018036= / 68,999 | =$0.004496= / 30,743 / *51,493* | *=$0.008765=* / =$0.021575= | *-57.5%* / *+4.7%* / =$1.886/hr= / *-34.6%* (*1.53x* faster) | *-51.4%* / *+19.6%* / =$1.586/hr= / *-25.4%* (*1.34x* faster) |
+
+- *Directly Measured Per-Request Latency Telemetry (Zero Indirect Attribution)*:
+  - *Arm 2-InPlace*: Monolithic 4-peer audit =42,436.8 ms= (=p0=19,936.3 ms=,
+    =p1..p3=(19,630.5, 22,491.0, 8,988.2 ms)=); Wave 3 =Ep2-InPlace p0=3,281.1 ms=
+    (=cold=3,561, warm=384=); Waves 1..8 = =(3,103.7, 4,228.0, 7,897.6, 4,574.4,
+    5,507.2, 3,332.9, 3,366.8, 4,227.2 ms)=.
+  - *Arm 2-Delta-Tail*: Monolithic 4-peer audit =36,707.8 ms= (=p0=17,598.9 ms=,
+    =p1..p3=(9,649.5, 19,081.7, 14,212.1 ms)=); Wave 3 =Ep2-DeltaTail p0=2,697.7 ms=
+    (=cold=1,012, warm=3,584=); Waves 1..8 = =(3,149.5, 3,803.7, 8,539.9, 4,151.1,
+    1,933.0, 4,337.7, 3,323.5, 3,050.9 ms)=.
+  - *Arm 4e (Phase 9)*: Marlin EDB distill+partition = =68.4 ms= -> 6 concurrent
+    component DeepSeek calls (=comp-1-mod-06= =2,849.1 ms=, =comp-2-mod-08=
+    =1,999.8 ms=, 3-hop =comp-3-mod-10= =3,095.2 ms=, =comp-4-mod-17=
+    =3,607.9 ms=, decoy =comp-5-mod-22= =2,688.3 ms=, decoy =comp-6-mod-25=
+    =1,317.0 ms=) => *=parallel_wall = 3,623.6 ms=* vs =sum_wall = 15,557.4 ms=
+    (*4.3x* speedup), *=audit_join_wait_after_W2 = 0.0 ms=* (100% hidden behind
+    local Metal =ep1_prime = 7,969.8 ms= + Waves 1..2!). Local Metal waves 1..8 =
+    =(2,680.8, 2,745.8, 2,543.0, 2,709.7, 2,710.3, 2,481.3, 2,739.6, 2,217.6 ms)=,
+    =ep2_delta_prime = 1,945.1 ms=, and synchronous raw-evidence escalations
+    (9/32 turns) = =20,460.8 ms= across 9 logged calls (=1,681.0..4,625.2 ms=).
+- *Non-Substitutable Gates & Honest Adversarial Boundaries*:
+  - All 8 gates green: COW =259/944= (*72.6%* saved); =4->3= selective cancel
+    freed *3* slabs (=surviving_ttl_hits = #t=, =ep2_cow_hits = #t=);
+    =Local 0-ULP = #t=; =Ep2 Supersession = 4/4 (0/4 stale)=; =Anti-LWW = #t=,
+    =decoy_zero_drift = #t=, =R*= compaction =epoch 2->3= rejected stale Ep1
+    writeback; =ttl_keepalive = send_keepalive= (=pings = 1=); adversarial 3-hop
+    =mod-34= omission raw-pull rescued =#t= (=0/2= decoy FP); quality *256/256*
+    critical citations, *119->128/128* semantic grounding, *4/4* defects, *0/2*
+    decoy FPs (strictly benchmark-scoped).
+  - *Honest Boundaries*: (1) At =$2.00/GPU-hr= rental pricing, Arm 4e beats
+    =Arm 2-InPlace= at static =W=2= (*-7.1%*), ties at dynamic =W=4= (*+0.1%*,
+    break-even =$1.998/hr=), and is *+4.7%* above =Arm 2-InPlace= at =W=8= —
+    whereas against the strongest adversarial =Arm 2-Delta-Tail= baseline (where
+    Cloud ALSO reuses the immutable L0/L1 prefix), Arm 4e at =$2.00/GPU-hr= is
+    *+9.9%* (=W=2=), *+19.8%* (=W=4=), and *+19.6%* (=W=8=) more expensive
+    (break-even =$1.582..$1.765/GPU-hr=), while still delivering *-51.2%..-53.4%*
+    savings at =$0.50/GPU-hr= AND *-25.4%..-54.7%* faster interactive wall-clock
+    time; (2) EDB connected-component partitioning preserves recall *iff* defect
+    causal edges exist in the supplied EDB graph — hidden runtime couplings
+    absent from the EDB require periodic global fallback
+    (=append_only_delta_tail_prefix_0ulp_eq=,
+    =component_partition_recall_preservation_iff=,
+    =unmodeled_runtime_edge_falsifier=, =parallel_component_wall_bound=,
+    =phase9_delta_tail_component_silicon_witness=,
+    =deltaTailPrefixAndComponentPartitionTest=,
+    =DeltaTailComponentAuditAdmitted=).
+
+[[file:../../benchmarks/phase9-delta-tail-and-component-audit-campaign.ss][Reproducible Phase 9 prefix-stable delta-tail & EDB parallel component audit campaign]] ·
 [[file:../../benchmarks/phase8-dynamic-multidefect-campaign.ss][Reproducible Phase 8 dynamic 6-case multi-defect & mid-flight compaction campaign]] ·
 [[file:../../benchmarks/phase7-grounded-multiwave-campaign.ss][Reproducible Phase 7 Arm 2-centric grounded multi-wave (W=2,4,8) campaign]] ·
 [[file:../../benchmarks/phase6-quality-and-cost-campaign.ss][Reproducible Phase 6 36-module heterogeneous quality-equivalence & multi-model cost campaign]] ·
