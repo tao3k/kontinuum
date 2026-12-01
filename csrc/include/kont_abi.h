@@ -228,6 +228,8 @@ uint32_t      kont_model_n_experts_per_tok(const kont_model_t *model);
 uint32_t      kont_model_moe_routing_kind(const kont_model_t *model);
 int32_t       kont_verify_mla_moe_0ulp(const char *backend_name);
 int32_t       kont_verify_mla_moe_gguf_0ulp(const char *backend_name);
+int32_t       kont_model_save_safetensors_dir(const kont_model_t *model, const char *out_dir, int32_t target_dtype);
+int32_t       kont_verify_mla_moe_safetensors_0ulp(const char *backend_name);
 double        kont_bench_mla_moe_ms(const char *backend_name, int32_t is_mla,
                                     int32_t target_dtype, uint32_t n_steps);
 int32_t       kont_emit_mla_moe_e2e_fixture(const char *kind, const char *out_dir, int32_t target_dtype);

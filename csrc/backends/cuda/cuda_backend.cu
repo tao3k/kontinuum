@@ -332,6 +332,7 @@ __global__ void kont_cu_gemm_q4_0ulp_b4(const float *__restrict__ A, const uint8
 }
 
 #include "cuda_mla_moe.cuh"
+#include "cuda_exec.cuh"
 
 /* =========================================================================
  * 3. `kont_backend_ops_t` Plugin Probe, Verifier & 6-Tuple Kernel Registry
@@ -409,23 +410,23 @@ static const kont_backend_ops_t g_cuda_backend_ops = {
     .backend_id          = KONT_BACKEND_CUDA,
     .name                = "cuda",
     .probe               = cuda_probe,
-    .ctx_create          = NULL,
-    .ctx_destroy         = NULL,
-    .ctx_zero_copy_arena = NULL,
-    .plan_compile        = NULL,
-    .plan_destroy        = NULL,
-    .submit_ticket       = NULL,
-    .await_ticket        = NULL,
-    .inflight_slots      = NULL,
-    .batch_logits_fnv64  = NULL,
-    .batch_logits_equal  = NULL,
-    .batch_logits_ptr    = NULL,
+    .ctx_create          = cuda_ctx_create,
+    .ctx_destroy         = cuda_ctx_destroy,
+    .ctx_zero_copy_arena = cuda_zero_copy_arena,
+    .plan_compile        = cuda_plan_compile,
+    .plan_destroy        = cuda_plan_destroy,
+    .submit_ticket       = cuda_submit_ticket,
+    .await_ticket        = cuda_await_ticket,
+    .inflight_slots      = cuda_inflight_slots,
+    .batch_logits_fnv64  = cuda_logits_fnv64,
+    .batch_logits_equal  = cuda_logits_equal,
+    .batch_logits_ptr    = cuda_logits_ptr,
     .verify_0ulp         = cuda_verify_0ulp,
     .bench_bitset_152k   = NULL,
     .gpu_timeline_stats  = NULL,
     .gpu_timeline_reset  = NULL,
     .set_wake_fd         = NULL,
-    .ticket_status       = NULL
+    .ticket_status       = cuda_ticket_status
 };
 
 extern "C" void kont_cuda_backend_register(void) {
@@ -434,14 +435,29 @@ extern "C" void kont_cuda_backend_register(void) {
         { { KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F16,  1u }, "kont_cu_rmsnorm_0ulp",                   1u, 1u, 0u, 10u, NULL },
         { { KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F32,  1u }, "kont_cu_head_rmsnorm_0ulp",              1u, 1u, 0u, 10u, NULL },
         { { KONT_BACKEND_CUDA, KONT_OP_ROPE_SCATTER, KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F16,  1u }, "kont_cu_rope_kv_scatter",                1u, 1u, 0u, 10u, NULL },
-        { { KONT_BACKEND_CUDA, KONT_OP_GEMM,         KONT_DTYPE_Q4_0,   KONT_DTYPE_F32, KONT_DTYPE_F16,  1u }, "kont_cu_gemm_q4_0ulp_b4",                1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CUDA, KONT_OP_GEMM,         KONT_DTYPE_Q4_0,   KONT_DTYPE_F32, KONT_DTYPE_F16,  1u }, "kont_cu_gemm_q4_0ulp_b4",                1u, 1u, 0u, 20u, NULL },
         { { KONT_BACKEND_CUDA, KONT_OP_ROPE_SCATTER, KONT_DTYPE_Q4_K_M, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_mla_compress_scatter_0ulp",      1u, 1u, 0u, 10u, NULL },
         { { KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_Q4_K_M, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_mla_absorbed_dsa_attn_0ulp",     1u, 1u, 0u, 10u, NULL },
-        { { KONT_BACKEND_CUDA, KONT_OP_GEMM,         KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_moe_router_topk_0ulp",           1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CUDA, KONT_OP_GEMM,         KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_moe_router_topk_0ulp",           1u, 1u, 0u, 20u, NULL },
         { { KONT_BACKEND_CUDA, KONT_OP_SWIGLU,       KONT_DTYPE_Q6_K,   KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_moe_canonical_swiglu_down_0ulp", 1u, 1u, 0u, 10u, NULL }
     };
     for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
         kont_registry_register_kernel(&entries[i]);
+    }
+    /* Certified 0-ULP 8-dtype x {F32, F16, Q8_0} KV matrix for `kont_cu_matvec_8dt_0ulp` (ADR-0024). */
+    static const kont_dtype_t k_wdt[8] = {
+        KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3,
+        KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K
+    };
+    static const kont_dtype_t k_kvdt[3] = { KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q8_0 };
+    for (size_t w = 0u; w < 8u; ++w) {
+        for (size_t k = 0u; k < 3u; ++k) {
+            kont_kernel_entry_t e = {
+                { KONT_BACKEND_CUDA, KONT_OP_GEMM, k_wdt[w], KONT_DTYPE_F32, k_kvdt[k], 1u },
+                "kont_cu_matvec_8dt_0ulp", 1u, 1u, 0u, 10u, NULL
+            };
+            kont_registry_register_kernel(&e);
+        }
     }
 }
 

@@ -110,6 +110,7 @@ static int verify_multiarch_cuda_kernels(void) {
     return 0;
 }
 
+#include <unistd.h>
 #include <vector>
 
 static uint8_t *alloc_quant_mat_ci(const float *src, uint32_t rows, uint32_t cols,
@@ -316,6 +317,114 @@ static int verify_cuda_mla_dsa_moe_8dtype_0ulp(void) {
     return 0;
 }
 
+static int verify_cuda_full_engine_e2e_vs_cpu(void) {
+    /* 1. Full-model DSA Sparse-MLA + Sigmoid+Bias Sparse MoE (`Q4_K_M` 3D GGUF + `Q8_0` KV) */
+    for (int mode = 0; mode < 2; ++mode) {
+        const int is_mla = (mode == 0);
+        kont_model_t *m_src = is_mla
+            ? kont_model_create_mla_moe(2u, 256u, 4u, 256u, 64u, 32u, 4u, 2u, 256u, 256u, 128u, 8u, 9300ULL + (uint64_t)mode)
+            : kont_model_create_gqa_moe(2u, 256u, 4u, 2u, 1u, 4u, 2u, 256u, 256u, 128u, 8u, 9400ULL + (uint64_t)mode);
+        CHECK(m_src != NULL);
+        CHECK(kont_model_set_moe_routing_kind(m_src, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS) == 0);
+        if (is_mla) CHECK(kont_model_set_mla_sparse_topk_blocks(m_src, 3u) == 0);
+
+        kont_model_t *m = NULL;
+        if (is_mla) {
+            char gpath[256];
+            std::snprintf(gpath, sizeof(gpath), "/tmp/kont-cuda-ci-mla-%ld.gguf", (long)getpid());
+            CHECK(kont_model_save_gguf(m_src, gpath, (int32_t)KONT_DTYPE_Q4_K_M) == 1);
+            m = kont_model_load(gpath, "gguf", "auto", 8u);
+            unlink(gpath);
+        } else {
+            char st_dir[256], cfg_p[300], bin_p[300];
+            std::snprintf(st_dir, sizeof(st_dir), "/tmp/kont-cuda-ci-gqa-%ld", (long)getpid());
+            std::snprintf(cfg_p,  sizeof(cfg_p),  "%s/config.json", st_dir);
+            std::snprintf(bin_p,  sizeof(bin_p),  "%s/model.safetensors", st_dir);
+            CHECK(kont_model_save_safetensors_dir(m_src, st_dir, (int32_t)KONT_DTYPE_BF16) == 1);
+            m = kont_model_load(st_dir, "safetensors", "bf16", 8u);
+            unlink(cfg_p); unlink(bin_p); rmdir(st_dir);
+        }
+        kont_model_destroy(m_src);
+        CHECK(m != NULL);
+        CHECK(kont_model_set_kv_dtype(m, (int32_t)KONT_DTYPE_Q8_0) == 0);
+
+        kont_arena_t *a = kont_arena_create(64u, kont_model_kv_block_bytes(m));
+        kont_engine_t *cu_eng  = a ? kont_engine_create("cuda", m, a, 4u, 64u) : NULL;
+        kont_engine_t *cpu_eng = a ? kont_engine_create("cpu",  m, a, 1u, 64u) : NULL;
+        kont_batch_ctx_t *bc   = kont_batch_ctx_create(m, 4u, 64u);
+        CHECK(a && cu_eng && cpu_eng && bc);
+
+        const uint32_t prefill_n = is_mla ? 26u : 10u; /* MLA: 4 blocks > topk=3 */
+        kont_seq_t *s_cu1 = kont_seq_create(a, 8u);
+        kont_seq_t *s_cpu = kont_seq_create(a, 8u);
+        CHECK(s_cu1 && s_cpu);
+        for (uint32_t p = 0u; p < prefill_n; ++p) {
+            int32_t tok = (int32_t)((p * 11u + 5u) % 128u);
+            int32_t lg  = (p + 1u == prefill_n) ? 1 : 0;
+            kont_batch_reset(bc); kont_batch_push(bc, s_cu1, p, tok, NULL);
+            CHECK(kont_engine_batch_exec(cu_eng, bc, 1, lg) == 1);
+            kont_batch_reset(bc); kont_batch_push(bc, s_cpu, p, tok, NULL);
+            CHECK(kont_engine_batch_exec(cpu_eng, bc, 1, lg) == 1);
+        }
+        int32_t tok_cpu = kont_batch_result_token(bc, 0u);
+        const float *cu_lp1 = kont_engine_batch_logits_ptr(cu_eng, 0u);
+        const float *cp_lp  = kont_engine_batch_logits_ptr(cpu_eng, 0u);
+        CHECK(cu_lp1 && cp_lp);
+        std::vector<float> ref_cu(cu_lp1, cu_lp1 + m->vocab_size);
+        float max_diff = 0.0f;
+        int32_t tok_cu = 0; float bv = -1e30f;
+        for (uint32_t v = 0u; v < m->vocab_size; ++v) {
+            if (ref_cu[v] > bv) { bv = ref_cu[v]; tok_cu = (int32_t)v; }
+            float d = std::fabs(ref_cu[v] - cp_lp[v]);
+            if (d > max_diff) max_diff = d;
+        }
+        CHECK(tok_cu == tok_cpu);
+        CHECK(max_diff < 5e-3f);
+
+        /* Verify B=1 == B=4 memcmp==0 AND 2-slot async submit/await FIFO on CUDA engine! */
+        kont_seq_t *s_forks[4];
+        for (uint32_t b = 0u; b < 4u; ++b) { s_forks[b] = kont_seq_fork(s_cu1); CHECK(s_forks[b] != NULL); }
+        kont_seq_t *s_ref_step = kont_seq_fork(s_cu1); CHECK(s_ref_step != NULL);
+
+        /* Submit 2 back-to-back async tickets -> inflight_slots == 2 -> retire strictly FIFO */
+        kont_batch_reset(bc);
+        kont_batch_push(bc, s_ref_step, prefill_n, tok_cu, NULL);
+        kont_exec_ticket_t t0 = kont_engine_submit_ticket(cu_eng, bc, 1, 1);
+        CHECK(t0.slot_id >= 0);
+        CHECK(kont_engine_inflight_slots(cu_eng) == 1);
+
+        kont_batch_reset(bc);
+        for (uint32_t b = 0u; b < 4u; ++b) {
+            kont_batch_push(bc, s_forks[b], prefill_n, (b == 0u) ? tok_cu : (int32_t)((tok_cu + b * 7u) % 128u), NULL);
+        }
+        kont_exec_ticket_t t1 = kont_engine_submit_ticket(cu_eng, bc, 1, 1);
+        CHECK(t1.slot_id >= 0 && t1.slot_id != t0.slot_id);
+        CHECK(kont_engine_inflight_slots(cu_eng) == 2);
+
+        /* Out-of-order await t1 before t0 must fail closed! */
+        CHECK(kont_engine_await_ticket(cu_eng, t1, bc) == 0);
+        CHECK(kont_engine_await_ticket(cu_eng, t0, bc) == 1);
+        std::vector<float> step1_cu(kont_engine_batch_logits_ptr(cu_eng, 0u),
+                                    kont_engine_batch_logits_ptr(cu_eng, 0u) + m->vocab_size);
+        CHECK(kont_engine_await_ticket(cu_eng, t1, bc) == 4);
+        CHECK(std::memcmp(step1_cu.data(), kont_engine_batch_logits_ptr(cu_eng, 0u),
+                          (size_t)m->vocab_size * sizeof(float)) == 0);
+        CHECK(kont_engine_inflight_slots(cu_eng) == 0);
+
+        for (uint32_t b = 0u; b < 4u; ++b) (void)kont_seq_release_all(s_forks[b]);
+        (void)kont_seq_release_all(s_ref_step);
+        (void)kont_seq_release_all(s_cu1);
+        (void)kont_seq_release_all(s_cpu);
+        kont_batch_ctx_destroy(bc);
+        kont_engine_destroy(cu_eng);
+        kont_engine_destroy(cpu_eng);
+        CHECK(kont_arena_live_blocks(a) == 0u);
+        kont_arena_destroy(a);
+        kont_model_destroy(m);
+    }
+    return 0;
+}
+
 int main(void) {
     kont_cuda_backend_register();
 
@@ -326,7 +435,7 @@ int main(void) {
     CHECK(info.available == 1);
     CHECK(info.backend_id == KONT_BACKEND_CUDA);
     CHECK(info.supports_async_pipeline == 1);
-    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 8u);
+    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 32u);
 
     const char *k_rms  = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F16,  1, 1);
     const char *k_hrms = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F32,  1, 1);
@@ -354,7 +463,10 @@ int main(void) {
     /* 4. 8-Dtype CUDA MLA / DSA Sparse-MLA & Sigmoid+Bias Sparse MoE 0-ULP parity */
     CHECK(verify_cuda_mla_dsa_moe_8dtype_0ulp() == 0);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=8 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_8dt=ok)\n",
+    /* 5. Full-model CUDA Engine (`ctx_create`/`submit_ticket`/`await_ticket`) E2E vs CPU */
+    CHECK(verify_cuda_full_engine_e2e_vs_cpu() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=32 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_8dt=ok full_engine_e2e=ok)\n",
                 info.device_name);
     return 0;
 }

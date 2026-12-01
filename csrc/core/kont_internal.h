@@ -363,6 +363,8 @@ int  kont_load_tensor_f32_from_mmap(float *dst, size_t count, const uint8_t *dat
 kont_model_t *kont_load_hf_dir_f16(const char *model_dir, uint32_t tokens_per_block);
 kont_model_t *kont_load_hf_dir_q4(const char *model_dir, uint32_t tokens_per_block);
 kont_model_t *kont_load_hf_dir_typed(const char *model_dir, kont_dtype_t target_dtype, uint32_t tokens_per_block);
+int           kont_hf_dir_is_mla_or_moe(const char *model_dir);
+kont_model_t *kont_load_hf_dir_mla_moe(const char *model_dir, kont_dtype_t target_dtype, uint32_t tokens_per_block);
 int32_t       kont_model_save_gguf_ex(const kont_model_t *m, const char *path, int32_t target_dtype,
                                       const char *const *vocab_tokens, const int32_t *token_types,
                                       uint32_t n_vocab, int32_t eos_id);

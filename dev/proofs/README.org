@@ -38,7 +38,8 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/QuantizedMlaMoeDsa.lean][QuantizedMlaMoeDsa.lean]] (Theorems 96--99),
   [[file:lean/ParametricQuantTileInvariance.lean][ParametricQuantTileInvariance.lean]] (Theorems 100--103),
   [[file:lean/GroupedAmxMlaMoeInvariance.lean][GroupedAmxMlaMoeInvariance.lean]] (Theorems 104--107), and
-  [[file:lean/FrontierGgufAndCudaMlaMoe.lean][FrontierGgufAndCudaMlaMoe.lean]] (Theorems 108--111) prove 111 unbounded algebraic,
+  [[file:lean/FrontierGgufAndCudaMlaMoe.lean][FrontierGgufAndCudaMlaMoe.lean]] (Theorems 108--111), and
+  [[file:lean/SafetensorsMlaMoeAndCudaExec.lean][SafetensorsMlaMoeAndCudaExec.lean]] (Theorems 112--115) prove 115 unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -670,6 +671,18 @@ under [[file:../../init.ss][init.ss]].
   =merged_kv_b_head_split_bijection=,
   =cuda_metal_warp32_binary_tree_isomorphism=, and
   =superblock_256_quant_footprint_and_alignment=.
+
+** 32. Frontier HuggingFace =safetensors= MLA/DSA/MoE Adaptation & NVIDIA CUDA Dual-Slot Full-Engine Pipeline (ADR-0024)
+- Clean spec: [[file:quint/safetensors-mla-cuda-exec/safetensors_mla_cuda_exec.qnt][safetensors_mla_cuda_exec.qnt]]
+- Adversarial fault-injection suite: [[file:quint/safetensors-mla-cuda-exec/safetensors_mla_cuda_exec_adversarial.qnt][safetensors_mla_cuda_exec_adversarial.qnt]]
+- Checked safety invariants (=invAll=, 6 invariants, 7/7 adversarial & positive tests including 6 negative-control mutants, 2,000 traces x 25 steps 0 violations):
+  =invFifoEpochConservation=, =invBoundedDualSlots=, =invNoPlanUseAfterDestroy=,
+  =invSlotLogitsIsolated=, =invSafetensorsGgufWeightParity=, =invOrthogonalAxisSound=.
+- Accompanying Lean 4 proofs: Theorems 112--115 in [[file:lean/SafetensorsMlaMoeAndCudaExec.lean][SafetensorsMlaMoeAndCudaExec.lean]] (=-DwarningAsError=true=, 0 warnings, 0 =sorry=):
+  =safetensors_per_expert_stack_bijection=,
+  =safetensors_gguf_canonical_weight_equivalence=,
+  =cuda_dual_slot_ticket_fifo_and_pin_conservation=, and
+  =cuda_cpu_full_layer_0ulp_batch_invariance=.
 
 * Model-to-Implementation Correspondence
 

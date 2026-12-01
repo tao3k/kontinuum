@@ -109,9 +109,24 @@ static inline __half __float2half(float f) {
     uint32_t sign = (bits >> 16) & 0x8000u;
     int32_t  exp  = (int32_t)((bits >> 23) & 0xFFu) - 127 + 15;
     uint32_t mant = bits & 0x7FFFFFu;
-    if (exp <= 0) return (__half)sign;
+    if (exp <= 0) {
+        if (exp < -10) return (__half)sign;
+        mant |= 0x800000u;
+        uint32_t shift = (uint32_t)(14 - exp);
+        uint32_t r = (mant >> shift);
+        uint32_t rem = mant & ((1u << shift) - 1u);
+        uint32_t half_bit = 1u << (shift - 1u);
+        if (rem > half_bit || (rem == half_bit && (r & 1u))) r++;
+        return (__half)(sign | r);
+    }
     if (exp >= 31) return (__half)(sign | 0x7C00u);
-    return (__half)(sign | ((uint32_t)exp << 10) | (mant >> 13));
+    uint32_t round_bits = mant & 0x1FFFu;
+    uint32_t hm = mant >> 13;
+    if (round_bits > 0x1000u || (round_bits == 0x1000u && (hm & 1u))) {
+        hm++;
+        if (hm == 0x400u) { hm = 0u; exp++; if (exp >= 31) return (__half)(sign | 0x7C00u); }
+    }
+    return (__half)(sign | ((uint32_t)exp << 10) | hm);
 }
 static inline float __half2float(__half h) {
     uint32_t sign = ((uint32_t)(h & 0x8000u)) << 16;
