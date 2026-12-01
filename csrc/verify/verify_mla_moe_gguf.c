@@ -5,8 +5,8 @@
  * Conformance Oracle and Live HTTP/SSE E2E Fixture Emitter.
  *
  * Verifies GGUF v3 write -> zero-copy POSIX mmap reload -> 0-ULP B=1 == B=8
- * batch invariance & CPU == target backend parity across:
- *   - Weight dtypes: F32, F16, BF16, FP8_E4M3, Q8_0, Q4_0
+ * batch invariance, non-zero logit guard & CPU == target backend parity across:
+ *   - All 8 weight dtypes: F32, F16, BF16, FP8_E4M3, Q8_0, Q4_0, Q4_K_M, Q6_K
  *   - Orthogonal topologies:
  *       (1) DSA Sparse-MLA (`sparse_topk_blocks=3`) + Sigmoid+Bias Sparse MoE + Q8_0 KV
  *       (2) GQA + QK-Norm + Sigmoid+Bias Sparse MoE + Q8_0 KV
@@ -192,13 +192,23 @@ static int verify_gguf_model_0ulp_and_cpu_parity(const char *backend_name,
     }
     if (ok) {
         const float *lp0 = kont_engine_batch_logits_ptr(eng, 0u);
-        if (!lp0 || kont_batch_result_token(bc, 0u) != ref_tok ||
+        float max_abs = 0.0f;
+        if (lp0) {
+            for (uint32_t v = 0u; v < vocab; ++v) {
+                float a = fabsf(lp0[v]);
+                if (isnan(lp0[v]) || isinf(lp0[v])) { ok = 0; break; }
+                if (a > max_abs) max_abs = a;
+            }
+        }
+        /* Guard against silent-zero dequant fallthrough (ADR-0022, Lean Theorem 106). */
+        if (!lp0 || max_abs <= 1e-4f ||
+            kont_batch_result_token(bc, 0u) != ref_tok ||
             memcmp(lp0, ref_logits, (size_t)vocab * sizeof(float)) != 0) {
             ok = 0;
         }
     }
 
-    /* Cross-backend CPU argmax parity when verifying an accelerator (e.g. Metal) */
+    /* Cross-backend CPU argmax & logit parity when verifying an accelerator (e.g. Metal) */
     if (ok && strcmp(backend_name, "cpu") != 0) {
         kont_engine_t *cpu_eng = kont_engine_create("cpu", m_gguf, arena, 1u, max_seq);
         kont_seq_t *cseq = cpu_eng ? kont_seq_create(arena, max_blks) : NULL;
@@ -212,7 +222,16 @@ static int verify_gguf_model_0ulp_and_cpu_parity(const char *backend_name,
                     ok = 0; break;
                 }
             }
-            if (ok && kont_batch_result_token(bc, 0u) != ref_tok) ok = 0;
+            const float *clp = ok ? kont_engine_batch_logits_ptr(cpu_eng, 0u) : NULL;
+            if (ok) {
+                if (!clp || kont_batch_result_token(bc, 0u) != ref_tok) {
+                    ok = 0;
+                } else {
+                    for (uint32_t v = 0u; v < vocab; ++v) {
+                        if (fabsf(clp[v] - ref_logits[v]) > 5e-3f) { ok = 0; break; }
+                    }
+                }
+            }
         }
         if (cseq) (void)kont_seq_release_all(cseq);
         if (cpu_eng) kont_engine_destroy(cpu_eng);
@@ -232,10 +251,22 @@ static int verify_gguf_model_0ulp_and_cpu_parity(const char *backend_name,
 
 static int verify_one_gguf_roundtrip(const char *backend_name, int is_mla,
                                      int32_t target_dtype, uint32_t salt) {
-    /* All dims divisible by 32 so Q8_0 and Q4_0 quantize cleanly across every projection. */
+    /* K-quants (Q4_K_M, Q6_K) require 256-aligned K across every weight matrix;
+     * all other dtypes use 32-aligned dims (Lean Theorem 106). */
+    const int is_kquant = (target_dtype == (int32_t)KONT_DTYPE_Q4_K_M ||
+                           target_dtype == (int32_t)KONT_DTYPE_Q6_K);
+    const uint32_t H     = is_kquant ? 256u : 128u;
+    const uint32_t r_kv  = is_kquant ? 256u : 64u;
+    const uint32_t d_np  = is_kquant ? 64u  : 32u;
+    const uint32_t d_rp  = 32u;
+    const uint32_t F_exp = is_kquant ? 256u : 96u;
+    const uint32_t F_sh  = is_kquant ? 256u : 64u;
+    const uint32_t V     = is_kquant ? 256u : 128u;
+    const uint32_t exp_L = r_kv + d_rp;
+
     kont_model_t *m_src = is_mla
-        ? kont_model_create_mla_moe(2u, 128u, 4u, 64u, 32u, 32u, 8u, 2u, 96u, 64u, 128u, 8u, 5500ULL + salt)
-        : kont_model_create_gqa_moe(2u, 128u, 4u, 2u, 1u, 8u, 2u, 96u, 64u, 128u, 8u, 6600ULL + salt);
+        ? kont_model_create_mla_moe(2u, H, 4u, r_kv, d_np, d_rp, 8u, 2u, F_exp, F_sh, V, 8u, 5500ULL + salt)
+        : kont_model_create_gqa_moe(2u, H, 4u, 2u, 1u, 8u, 2u, F_exp, F_sh, V, 8u, 6600ULL + salt);
     if (!m_src) return 0;
     if (kont_model_set_moe_routing_kind(m_src, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS) != 0 ||
         (is_mla && kont_model_set_mla_sparse_topk_blocks(m_src, 3u) != 0)) {
@@ -261,7 +292,7 @@ static int verify_one_gguf_roundtrip(const char *backend_name, int is_mla,
               m_gguf->moe_routing_kind == (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS);
     if (is_mla) {
         ok = ok && (m_gguf->state_kind == (uint32_t)KONT_STATE_MLA_LATENT &&
-                    m_gguf->mla_latent_dim == 96u &&
+                    m_gguf->mla_latent_dim == exp_L &&
                     m_gguf->mla_sparse_topk_blocks == 3u &&
                     (target_dtype == (int32_t)KONT_DTYPE_Q4_0 || m_gguf->layers[0].wt_mla_q.owned == 0u));
     } else {
@@ -287,7 +318,9 @@ int32_t kont_verify_mla_moe_gguf_0ulp(const char *backend_name) {
         KONT_DTYPE_BF16,
         KONT_DTYPE_FP8_E4M3,
         KONT_DTYPE_Q8_0,
-        KONT_DTYPE_Q4_0
+        KONT_DTYPE_Q4_0,
+        KONT_DTYPE_Q4_K_M,
+        KONT_DTYPE_Q6_K
     };
     const size_t nd = sizeof(dtypes) / sizeof(dtypes[0]);
     for (size_t i = 0u; i < nd; ++i) {

@@ -15,6 +15,7 @@
 #include "shaders_f16_gemm.h"
 #include "shaders_attn.h"
 #include "shaders_flash_gqa.h"
+#include "shaders_dequant_traits.h"
 #include "shaders_quant_ext.h"
 #include "shaders_fused_p3.h"
 #include "shaders_p3b_decode.h"
@@ -89,6 +90,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 kKontinuumMslF16GemmPart,
                 kKontinuumMslAttnPart,
                 kKontinuumMslFlashGqaPart,
+                kKontinuumMslDequantTraitsPart,
                 kKontinuumMslQuantExtPart,
                 kKontinuumMslFusedP3Part,
                 kKontinuumMslP3bDecodePart,

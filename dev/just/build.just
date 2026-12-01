@@ -3,7 +3,7 @@
 
 # Portable OS-agnostic C11 core + formats + tokenizers + CPU SIMD substrate sources.
 # Shared identically across Linux (CPU/CUDA/Ascend/ROCm) and macOS (CPU/Metal) builds.
-c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/arena_disk core/scheduler core/model core/mla_moe core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch verify/verify_kv_quant verify/verify_disk_kv verify/verify_mla_moe verify/verify_mla_moe_gguf formats/safetensors formats/quant_pack formats/gguf formats/gguf_writer tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_kernels backends/cpu/cpu_backend backends/linear/kontinuum_linear_registry"
+c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/arena_disk core/scheduler core/model core/mla_moe core/mla_moe_fixtures core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch verify/verify_kv_quant verify/verify_disk_kv verify/verify_mla_moe verify/verify_mla_moe_gguf formats/safetensors formats/quant_pack formats/gguf formats/gguf_writer tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_kernels backends/cpu/cpu_backend backends/linear/kontinuum_linear_registry"
 
 [private]
 prepare-store:
@@ -161,7 +161,7 @@ build-smp-upstream: prepare-store
     echo "[build-smp-upstream] Compiling local gerbil-poo + gebril-yuanxu + gerbil-ascent + agentic-ai-lab inference-boundary modules ($lab_src) into $out ..."; \
     if [ ! -f "$out/clan/poo/object.ssi" ]; then \
       poo_src="$pkg_root/gerbil-poo"; \
-      if "{{ smp_gerbil_bin }}/gxi" -e '(import :std/hash/misc) (exit (if (procedure? hash-ref/else) 0 1))' >/dev/null 2>&1; then \
+      if ! GERBIL_HOME="{{ smp_gerbil_home }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" "{{ smp_gerbil_bin }}/gxi" -e '(import (only-in :std/hash/misc hash-ref/default))' >/dev/null 2>&1 && grep -q 'hash-ref/default' "$poo_src/object.ss" 2>/dev/null; then \
         poo_src="{{ smp_gerbil_path }}/src/gerbil-poo"; \
         rm -rf "$poo_src"; mkdir -p "$(dirname "$poo_src")"; \
         cp -R "$pkg_root/gerbil-poo" "$poo_src"; \

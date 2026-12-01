@@ -475,27 +475,78 @@ static void cpu_linear_dispatch(const kont_model_t *m, float *y, const float *x,
     }
 }
 
-static void cpu_dequant_embed_wt(const kont_weight_tensor_t *wt, int32_t tid, float *xrow, uint32_t H) {
+void kont_cpu_dequant_wt_row(const kont_weight_tensor_t *wt, uint32_t row, float *dst, uint32_t cols) {
+    if (!wt || !wt->data || !dst || cols == 0u) return;
+    if (wt->dtype == KONT_DTYPE_F32) {
+        memcpy(dst, (const float *)wt->data + (size_t)row * cols, (size_t)cols * sizeof(float));
+        return;
+    }
     if (wt->dtype == KONT_DTYPE_Q4_0) {
-        size_t qs_off = kont_q4_qs_bytes(wt->rows, H);
-        uint32_t nb = H >> 5u;
-        const uint32_t *qs = (const uint32_t *)wt->data + ((size_t)tid * nb) * 4u;
-        const uint16_t *sc = (const uint16_t *)((const uint8_t *)wt->data + qs_off) + (size_t)tid * nb;
-        for (uint32_t blk = 0; blk < nb; ++blk) {
-            float d = kont_f16_to_f32(sc[blk]);
-            for (uint32_t wi = 0; wi < 4u; ++wi) {
+        kont_cpu_f16_lut_ensure();
+        size_t qs_off = kont_q4_qs_bytes(wt->rows, cols);
+        uint32_t nb = cols >> 5u;
+        const uint32_t *qs = (const uint32_t *)wt->data + ((size_t)row * nb) * 4u;
+        const uint16_t *sc = (const uint16_t *)((const uint8_t *)wt->data + qs_off) + (size_t)row * nb;
+        for (uint32_t blk = 0u; blk < nb; ++blk) {
+            float d = kont_cpu_f16_lut_read(sc[blk]);
+            for (uint32_t wi = 0u; wi < 4u; ++wi) {
                 uint32_t w = qs[(size_t)blk * 4u + wi];
-                for (uint32_t ni = 0; ni < 8u; ++ni) {
-                    xrow[blk * 32u + wi * 8u + ni] = (float)((int)((w >> (ni * 4u)) & 0xFu) - 8) * d;
+                for (uint32_t ni = 0u; ni < 8u; ++ni) {
+                    dst[blk * 32u + wi * 8u + ni] = (float)((int)((w >> (ni * 4u)) & 0xFu) - 8) * d;
                 }
             }
         }
         return;
     }
     const kont_dtype_traits_t *tr = kont_dtype_traits(wt->dtype);
-    if (!tr || !tr->dequant_row_f32 || tr->block_elems == 0u) return;
-    size_t row_bytes = ((size_t)H / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
-    tr->dequant_row_f32((const uint8_t *)wt->data + (size_t)tid * row_bytes, xrow, H);
+    if (!tr || !tr->dequant_row_f32 || tr->block_elems == 0u) {
+        memset(dst, 0, (size_t)cols * sizeof(float));
+        return;
+    }
+    size_t row_bytes = ((size_t)cols / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
+    tr->dequant_row_f32((const uint8_t *)wt->data + (size_t)row * row_bytes, dst, cols);
+}
+
+void kont_cpu_gemm_nt_weight_slice(float *y, const float *x, const float *w_f32,
+                                   const kont_weight_tensor_t *wt, uint32_t row_off,
+                                   uint32_t B, uint32_t N, uint32_t K) {
+    if (!y || !x || B == 0u || N == 0u || K == 0u) return;
+    if (wt && wt->data) {
+        if (wt->dtype == KONT_DTYPE_Q4_0) {
+            uint32_t tot_rows = (wt->rows > 0u) ? wt->rows : (row_off + N);
+            kont_gemm_nt_q4_slice_simd_ex(y, x, (const uint8_t *)wt->data,
+                                          tot_rows, row_off, B, N, K, 0u, 0);
+            return;
+        }
+        const kont_dtype_traits_t *tr = kont_dtype_traits(wt->dtype);
+        if (tr && tr->block_elems > 0u && (K % tr->block_elems) == 0u) {
+            size_t row_bytes = ((size_t)K / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
+            const uint8_t *base = (const uint8_t *)wt->data + (size_t)row_off * row_bytes;
+            if (kont_gemm_nt_quant_simd_ex(wt->dtype, y, x, base, B, N, K, 0u, 0)) return;
+        }
+        float stack_buf[4096];
+        float *row_buf = (K <= 4096u) ? stack_buf : (float *)malloc((size_t)K * sizeof(float));
+        if (!row_buf) return;
+        for (uint32_t n = 0u; n < N; ++n) {
+            kont_cpu_dequant_wt_row(wt, row_off + n, row_buf, K);
+            for (uint32_t b = 0u; b < B; ++b) {
+                y[(size_t)b * N + n] = kont_dot_f32_1row(x + (size_t)b * K, row_buf, K);
+            }
+        }
+        if (row_buf != stack_buf) free(row_buf);
+        return;
+    }
+    if (w_f32) {
+        kont_gemm_nt_quant_simd_ex(KONT_DTYPE_F32, y, x, w_f32 + (size_t)row_off * K, B, N, K, 0u, 0);
+    }
+}
+
+float kont_cpu_dot_f32_0ulp(const float *a, const float *b, uint32_t n) {
+    return kont_dot_f32_1row(a, b, n);
+}
+
+static void cpu_dequant_embed_wt(const kont_weight_tensor_t *wt, int32_t tid, float *xrow, uint32_t H) {
+    kont_cpu_dequant_wt_row(wt, (uint32_t)tid, xrow, H);
 }
 
 int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,

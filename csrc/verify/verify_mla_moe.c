@@ -279,6 +279,22 @@ static int verify_unbounded_experts_gt_256(const char *backend_name, uint32_t sa
     return ok;
 }
 
+static int verify_high_rank_split8_spill(const char *backend_name, uint32_t salt) {
+    /* Prove zero hardcoded r_kv <= 512 cap in Split-8 Flash-MLA (Lean Thm 107):
+     * r_kv=640 > 512 triggers automatic dynamic device spill buffer on Metal. */
+    kont_model_t *m = kont_model_create_mla_moe(
+        1u, 128u, 4u, 640u, 32u, 32u, 4u, 2u, 64u, 32u, 64u, 8u, 10100ULL + salt);
+    if (!m) return 0;
+    if (kont_model_set_kv_dtype(m, (int32_t)KONT_DTYPE_Q8_0) != 0 ||
+        kont_model_set_moe_routing_kind(m, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS) != 0) {
+        kont_model_destroy(m);
+        return 0;
+    }
+    int ok = run_model_0ulp_cow_dram_disk_matrix(backend_name, m, 12u, 3u, 32u, salt, 0);
+    kont_model_destroy(m);
+    return ok;
+}
+
 int32_t kont_verify_mla_moe_0ulp(const char *backend_name) {
     if (!backend_name) return 0;
 
@@ -307,6 +323,9 @@ int32_t kont_verify_mla_moe_0ulp(const char *backend_name) {
 
     /* 6. Unbounded expert count E=264 (> 256) proving zero hardcoded expert caps */
     if (!verify_unbounded_experts_gt_256(backend_name, 7u)) return 0;
+
+    /* 7. High-rank Split-8 Flash-MLA spill (r_kv=640 > 512) proving zero rank cap */
+    if (!verify_high_rank_split8_spill(backend_name, 8u)) return 0;
 
     return 1;
 }

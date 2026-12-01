@@ -17,36 +17,9 @@
 
 static NSString *const kKontinuumMslQuantExtPart = @R"(
 
-static inline float kont_bf16_bits_to_f32(ushort b) {
-    return as_type<float>(uint(b) << 16u);
-}
-
-static inline float kont_f16_le_to_f32(uchar lo, uchar hi) {
-    ushort bits = ushort(lo) | (ushort(hi) << 8u);
-    return float(as_type<half>(bits));
-}
-
-static inline float kont_fp8_e4m3_unpack(uchar bits) {
-    uint u    = uint(bits);
-    uint sign = (u & 0x80u) << 24u;
-    uint em   = u & 0x7Fu;
-    uint norm = sign | ((em + (120u << 3u)) << 20u);
-    uint subn = sign | as_type<uint>(float(em) * 0.001953125f);
-    uint raw  = select(norm, subn, em < 8u);
-    return select(as_type<float>(raw), 0.0f, em == 0x7Fu);
-}
-
-static inline float kont_simd_reduce_sum_0ulp(float v) {
-    v = v + simd_shuffle_down(v, 16);
-    v = v + simd_shuffle_down(v, 8);
-    v = v + simd_shuffle_down(v, 4);
-    v = v + simd_shuffle_down(v, 2);
-    v = v + simd_shuffle_down(v, 1);
-    return v;
-}
-
 /* =========================================================================
  * 1. Qwen3 Per-Head Q/K RMSNorm (before RoPE)
+ *    Scalar helpers & 8-dtype DequantLoader traits live in `shaders_dequant_traits.h`.
  * ========================================================================= */
 struct HeadRmsParams {
     uint  B;
@@ -194,172 +167,9 @@ kernel void kont_msl_embed_gather_q6_k(
 }
 
 /* =========================================================================
- * 3. ADR-0021 Parametric DequantLoader Traits (16 Contiguous Weights/Call)
- *    Lean Theorems 100 & 101: exact 256 -> 8x32 -> 2x16 superblock bijection
- *    with strict out-of-bounds zero-padding across arbitrary (N, K).
- * ========================================================================= */
-
-struct KontBf16Loader {
-    static inline void load_16(device const uchar* W_raw, uint ng, uint N,
-                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
-        uint c0 = k_base + (h16 << 4u);
-        if (ng < N && c0 + 15u < K) {
-            device const ushort* wp = (device const ushort*)W_raw + ulong(ng) * ulong(K) + ulong(c0);
-            if ((K & 3u) == 0u) {
-                #pragma unroll
-                for (uint j = 0u; j < 16u; j += 4u) {
-                    ushort4 b = *(device const ushort4*)(wp + j);
-                    *(threadgroup float4*)(dst16 + j) = float4(
-                        kont_bf16_bits_to_f32(b.x), kont_bf16_bits_to_f32(b.y),
-                        kont_bf16_bits_to_f32(b.z), kont_bf16_bits_to_f32(b.w));
-                }
-            } else {
-                #pragma unroll
-                for (uint j = 0u; j < 16u; j += 4u) {
-                    *(threadgroup float4*)(dst16 + j) = float4(
-                        kont_bf16_bits_to_f32(wp[j + 0u]), kont_bf16_bits_to_f32(wp[j + 1u]),
-                        kont_bf16_bits_to_f32(wp[j + 2u]), kont_bf16_bits_to_f32(wp[j + 3u]));
-                }
-            }
-        } else {
-            device const ushort* wr = (device const ushort*)W_raw + ulong(ng) * ulong(K);
-            for (uint j = 0u; j < 16u; ++j) {
-                dst16[j] = (ng < N && c0 + j < K) ? kont_bf16_bits_to_f32(wr[c0 + j]) : 0.0f;
-            }
-        }
-    }
-};
-
-struct KontFp8E4m3Loader {
-    static inline void load_16(device const uchar* W_raw, uint ng, uint N,
-                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
-        uint c0 = k_base + (h16 << 4u);
-        if (ng < N && c0 + 15u < K) {
-            device const uchar* wp = W_raw + ulong(ng) * ulong(K) + ulong(c0);
-            if ((K & 3u) == 0u) {
-                #pragma unroll
-                for (uint j = 0u; j < 16u; j += 4u) {
-                    uchar4 b = *(device const uchar4*)(wp + j);
-                    *(threadgroup float4*)(dst16 + j) = float4(
-                        kont_fp8_e4m3_unpack(b.x), kont_fp8_e4m3_unpack(b.y),
-                        kont_fp8_e4m3_unpack(b.z), kont_fp8_e4m3_unpack(b.w));
-                }
-            } else {
-                #pragma unroll
-                for (uint j = 0u; j < 16u; j += 4u) {
-                    *(threadgroup float4*)(dst16 + j) = float4(
-                        kont_fp8_e4m3_unpack(wp[j + 0u]), kont_fp8_e4m3_unpack(wp[j + 1u]),
-                        kont_fp8_e4m3_unpack(wp[j + 2u]), kont_fp8_e4m3_unpack(wp[j + 3u]));
-                }
-            }
-        } else {
-            device const uchar* wr = W_raw + ulong(ng) * ulong(K);
-            for (uint j = 0u; j < 16u; ++j) {
-                dst16[j] = (ng < N && c0 + j < K) ? kont_fp8_e4m3_unpack(wr[c0 + j]) : 0.0f;
-            }
-        }
-    }
-};
-
-struct KontQ80Loader {
-    static inline void load_16(device const uchar* W_raw, uint ng, uint N,
-                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
-        if (ng < N && k_base < K) {
-            ulong nb  = ulong(K >> 5u);
-            ulong blk = ulong(k_base >> 5u);
-            device const uchar* bp = W_raw + (ulong(ng) * nb + blk) * 34ul;
-            float d = kont_f16_le_to_f32(bp[0], bp[1]);
-            device const char* qp = (device const char*)(bp + 2u + (h16 << 4u));
-            #pragma unroll
-            for (uint j = 0u; j < 16u; j += 4u) {
-                *(threadgroup float4*)(dst16 + j) = float4(
-                    float(qp[j + 0u]) * d, float(qp[j + 1u]) * d,
-                    float(qp[j + 2u]) * d, float(qp[j + 3u]) * d);
-            }
-        } else {
-            #pragma unroll
-            for (uint j = 0u; j < 16u; j += 4u) *(threadgroup float4*)(dst16 + j) = float4(0.0f);
-        }
-    }
-};
-
-struct KontQ4KMLoader {
-    static inline void load_16(device const uchar* W_raw, uint ng, uint N,
-                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
-        if (ng < N && k_base < K) {
-            ulong nb  = ulong(K >> 8u);
-            ulong sb  = ulong(k_base >> 8u);
-            uint  sub = (k_base >> 5u) & 7u;
-            uint  g   = sub >> 1u;
-            bool  hi  = ((sub & 1u) != 0u);
-            device const uchar* bp = W_raw + (ulong(ng) * nb + sb) * 144ul;
-            float d    = kont_f16_le_to_f32(bp[0], bp[1]);
-            float dmin = kont_f16_le_to_f32(bp[2], bp[3]);
-            device const uchar* sba = bp + 4u;
-            uint sc, mn;
-            if (sub < 4u) {
-                sc = uint(sba[sub] & 63u);
-                mn = uint(sba[sub + 4u] & 63u);
-            } else {
-                sc = uint(sba[sub + 4u] & 0xFu) | (uint(sba[sub - 4u] >> 6u) << 4u);
-                mn = uint(sba[sub + 4u] >> 4u)  | (uint(sba[sub] >> 6u) << 4u);
-            }
-            float d_eff = d * float(sc);
-            float m_eff = dmin * float(mn);
-            device const uchar* qp = bp + 16u + g * 32u + (h16 << 4u);
-            #pragma unroll
-            for (uint j = 0u; j < 16u; j += 4u) {
-                uchar b0 = qp[j + 0u], b1 = qp[j + 1u], b2 = qp[j + 2u], b3 = qp[j + 3u];
-                float4 qv = hi
-                    ? float4(float(b0 >> 4u), float(b1 >> 4u), float(b2 >> 4u), float(b3 >> 4u))
-                    : float4(float(b0 & 0xFu), float(b1 & 0xFu), float(b2 & 0xFu), float(b3 & 0xFu));
-                *(threadgroup float4*)(dst16 + j) = d_eff * qv - m_eff;
-            }
-        } else {
-            #pragma unroll
-            for (uint j = 0u; j < 16u; j += 4u) *(threadgroup float4*)(dst16 + j) = float4(0.0f);
-        }
-    }
-};
-
-struct KontQ6KLoader {
-    static inline void load_16(device const uchar* W_raw, uint ng, uint N,
-                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
-        if (ng < N && k_base < K) {
-            ulong nb     = ulong(K >> 8u);
-            ulong sb     = ulong(k_base >> 8u);
-            uint  sub    = (k_base >> 5u) & 7u;
-            uint  half_i = sub >> 2u;
-            uint  quad   = sub & 3u;
-            device const uchar* bp = W_raw + (ulong(ng) * nb + sb) * 210ul;
-            float d = kont_f16_le_to_f32(bp[208], bp[209]);
-            device const char* sc = (device const char*)(bp + 192u) + half_i * 8u;
-            float ds = d * float(sc[quad * 2u + h16]);
-            uint l0 = h16 << 4u;
-            device const uchar* ql = bp + half_i * 64u + ((quad & 1u) ? 32u : 0u) + l0;
-            device const uchar* qh = bp + 128u + half_i * 32u + l0;
-            uint ql_sh = (quad >= 2u) ? 4u : 0u;
-            uint qh_sh = quad * 2u;
-            /* Note: block_q6_K is 210 bytes (210 % 4 == 2), so use byte-safe scalar loads. */
-            #pragma unroll
-            for (uint j = 0u; j < 16u; j += 4u) {
-                int q0 = int(((uint(ql[j + 0u]) >> ql_sh) & 0xFu) | (((uint(qh[j + 0u]) >> qh_sh) & 3u) << 4u)) - 32;
-                int q1 = int(((uint(ql[j + 1u]) >> ql_sh) & 0xFu) | (((uint(qh[j + 1u]) >> qh_sh) & 3u) << 4u)) - 32;
-                int q2 = int(((uint(ql[j + 2u]) >> ql_sh) & 0xFu) | (((uint(qh[j + 2u]) >> qh_sh) & 3u) << 4u)) - 32;
-                int q3 = int(((uint(ql[j + 3u]) >> ql_sh) & 0xFu) | (((uint(qh[j + 3u]) >> qh_sh) & 3u) << 4u)) - 32;
-                *(threadgroup float4*)(dst16 + j) = float4(
-                    ds * float(q0), ds * float(q1), ds * float(q2), ds * float(q3));
-            }
-        } else {
-            #pragma unroll
-            for (uint j = 0u; j < 16u; j += 4u) *(threadgroup float4*)(dst16 + j) = float4(0.0f);
-        }
-    }
-};
-
-/* =========================================================================
- * 4. Universal 0-ULP `simdgroup_float8x8` Tile Templates (`BK=32`, step-8 MMA)
- *    All 4 tiles execute identical K=0..K-1 step-8 hardware MMA -> `memcmp==0`.
+ * 3. Universal 0-ULP `simdgroup_float8x8` Tile Templates (`BK=32`, step-8 MMA)
+ *    DequantLoader traits (`KontBf16Loader`, `KontFp8E4m3Loader`, `KontQ80Loader`,
+ *    `KontQ4KMLoader`, `KontQ6KLoader`) are shared from `shaders_dequant_traits.h`.
  * ========================================================================= */
 
 template <typename Loader>
@@ -388,7 +198,7 @@ inline void kont_msl_ext_gemm_1sg_8x16_body(
         for (uint r = 0u; r < nr; ++r) {
             sA[r][lane] = valid_k ? A[ulong(b0 + r) * ulong(p.K) + ulong(k_base + lane)] : 0.0f;
         }
-        Loader::load_16(W, ng, p.N, k_base, p.K, hw, &sW[rw][hw << 4u]);
+        Loader::load_16(W, 0ul, ng, p.N, k_base, p.K, hw, &sW[rw][hw << 4u]);
         simdgroup_barrier(mem_flags::mem_threadgroup);
 
         #pragma unroll
@@ -452,7 +262,7 @@ inline void kont_msl_ext_gemm_16x64_body(
                     sA[ra][ca + j] = (k_base + ca + j < p.K) ? A[ulong(bg) * ulong(p.K) + ulong(k_base + ca + j)] : 0.0f;
             }
         }
-        Loader::load_16(W, ng, p.N, k_base, p.K, hw, &sW[rw][hw << 4u]);
+        Loader::load_16(W, 0ul, ng, p.N, k_base, p.K, hw, &sW[rw][hw << 4u]);
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
         #pragma unroll
@@ -535,7 +345,7 @@ inline void kont_msl_ext_gemm_32x64_body(
                     sA[ra][ca + j] = (k_base + ca + j < p.K) ? A[ulong(bg) * ulong(p.K) + ulong(k_base + ca + j)] : 0.0f;
             }
         }
-        Loader::load_16(W, ng, p.N, k_base, p.K, hw, &sW[rw][hw << 4u]);
+        Loader::load_16(W, 0ul, ng, p.N, k_base, p.K, hw, &sW[rw][hw << 4u]);
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
         #pragma unroll
@@ -620,7 +430,7 @@ inline void kont_msl_ext_gemm_64x64_body(
 
     for (uint k_base = 0u; k_base < p.K; k_base += 32u) {
         if (tid < 128u) {
-            Loader::load_16(W, n0 + r_half, p.N, k_base, p.K, h_half, &sW[r_half][ca0]);
+            Loader::load_16(W, 0ul, n0 + r_half, p.N, k_base, p.K, h_half, &sW[r_half][ca0]);
         } else if (va) {
             if ((p.K & 3u) == 0u && k_base + ca0 + 15u < p.K) {
                 device const float* ap = A + ulong(bg_a) * ulong(p.K) + ulong(k_base + ca0);
