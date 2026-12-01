@@ -250,6 +250,17 @@ package GraphKvEpochAndRouter {
         attribute regressiveAblationCandidatesPruned : Boolean;
     }
 
+    item def Phase12SeqFmaAndFusedEpilogueContract {
+        doc /* Phase 12 Zero-TG Sequential-FMA 0-ULP Q4_0 B=1 decode, 4-in-1
+           Split-K+Residual+RMSNorm+FP16A epilogue fusion, direct-FP16IO FFN,
+           fused FlashGQA FP16A merge, and B>4 COW8 D=128 dispatch contract. */
+        attribute startupSiliconSeqFmaProbeVerified : Boolean;
+        attribute fusedEpilogueBitExactNoBufferAlias : Boolean;
+        attribute directF16IoGateUpAndMergeZeroUlp : Boolean;
+        attribute cow8D128DispatchedForMultiPeerGt4 : Boolean;
+        attribute regressiveCandidatesPrunedByAblation : Boolean;
+    }
+
     // -------------------------------------------------------------------------
     // Cross-Plane Admission Boundary Predicates
     // -------------------------------------------------------------------------
@@ -437,6 +448,18 @@ package GraphKvEpochAndRouter {
         p.governanceRemovedToWeaverGateway and p.kontinuumPureInferenceEngineOnly and
             p.staticSplitKS2S8BatchIndependent and p.metal1sgF16aAnd4sgBk64ZeroUlp and
             p.regressiveAblationCandidatesPruned
+    }
+
+    calc def Phase12EngineKernelAdmitted {
+        doc /* Admits Phase 12 ONLY when zero-TG sequential-FMA B=1 decode is
+           gated by startup silicon 0-ULP verification, 4-in-1 epilogue fusions
+           avoid buffer aliasing, direct-FP16IO gate+up and FlashGQA merge pass
+           memcmp==0, B>4 COW decode uses cow8_d128, and slow candidates are pruned. */
+        in item p : Phase12SeqFmaAndFusedEpilogueContract;
+        return : Boolean;
+        p.startupSiliconSeqFmaProbeVerified and p.fusedEpilogueBitExactNoBufferAlias and
+            p.directF16IoGateUpAndMergeZeroUlp and p.cow8D128DispatchedForMultiPeerGt4 and
+            p.regressiveCandidatesPrunedByAblation
     }
 
     calc def UnifiedSystemBoundary {
@@ -827,6 +850,27 @@ package GraphKvEpochAndRouter {
             attribute :>> metal1sgF16aAnd4sgBk64ZeroUlp = true;
             attribute :>> regressiveAblationCandidatesPruned = true;
         }
+        item admittedPhase12SeqFmaAndFused : Phase12SeqFmaAndFusedEpilogueContract {
+            attribute :>> startupSiliconSeqFmaProbeVerified = true;
+            attribute :>> fusedEpilogueBitExactNoBufferAlias = true;
+            attribute :>> directF16IoGateUpAndMergeZeroUlp = true;
+            attribute :>> cow8D128DispatchedForMultiPeerGt4 = true;
+            attribute :>> regressiveCandidatesPrunedByAblation = true;
+        }
+        item rejectedUnverifiedSeqFma : Phase12SeqFmaAndFusedEpilogueContract {
+            attribute :>> startupSiliconSeqFmaProbeVerified = false;
+            attribute :>> fusedEpilogueBitExactNoBufferAlias = true;
+            attribute :>> directF16IoGateUpAndMergeZeroUlp = true;
+            attribute :>> cow8D128DispatchedForMultiPeerGt4 = true;
+            attribute :>> regressiveCandidatesPrunedByAblation = true;
+        }
+        item rejectedAliasedFusedEpilogue : Phase12SeqFmaAndFusedEpilogueContract {
+            attribute :>> startupSiliconSeqFmaProbeVerified = true;
+            attribute :>> fusedEpilogueBitExactNoBufferAlias = false;
+            attribute :>> directF16IoGateUpAndMergeZeroUlp = true;
+            attribute :>> cow8D128DispatchedForMultiPeerGt4 = true;
+            attribute :>> regressiveCandidatesPrunedByAblation = true;
+        }
         MayClaimPeerTask(openSlot, 7) and
             not MayClaimPeerTask(openSlot, 6) and
             not MayClaimPeerTask(claimedSlot, 8) and
@@ -878,6 +922,9 @@ package GraphKvEpochAndRouter {
             Phase11EngineBoundaryAdmitted(admittedPhase11PureEngine) and
             not Phase11EngineBoundaryAdmitted(rejectedEngineEmbeddedGovernance) and
             not Phase11EngineBoundaryAdmitted(rejectedBatchDependentSplitK) and
+            Phase12EngineKernelAdmitted(admittedPhase12SeqFmaAndFused) and
+            not Phase12EngineKernelAdmitted(rejectedUnverifiedSeqFma) and
+            not Phase12EngineKernelAdmitted(rejectedAliasedFusedEpilogue) and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

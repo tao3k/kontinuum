@@ -267,43 +267,61 @@ static inline void encode_f32_to_f16(kont_metal_runtime_t *rt,
     [enc dispatchThreads:MTLSizeMake(len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
 
-static void encode_gemm(kont_metal_runtime_t *rt,
-                        kont_metal_ctx_t *mc,
-                        id<MTLCommandBuffer> cb,
-                        id<MTLComputeCommandEncoder> __strong *enc_ptr,
-                        id<MTLBuffer> bufA,
-                        id<MTLBuffer> bufW,
-                        id<MTLBuffer> bufC,
-                        uint32_t B, uint32_t N, uint32_t K,
-                        int32_t deterministic_gemm, bool prefill,
-                        bool reuse_prefilled_f16a) {
+static void encode_gemm_ex(kont_metal_runtime_t *rt,
+                           kont_metal_ctx_t *mc,
+                           id<MTLCommandBuffer> cb,
+                           id<MTLComputeCommandEncoder> __strong *enc_ptr,
+                           id<MTLBuffer> bufA,
+                           id<MTLBuffer> bufW,
+                           id<MTLBuffer> bufC,
+                           uint32_t B, uint32_t N, uint32_t K,
+                           int32_t deterministic_gemm, bool prefill,
+                           bool reuse_prefilled_f16a,
+                           id<MTLBuffer> bufA_f16_override,
+                           bool defer_splitk) {
     if (mc->weight_dtype == 2u) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
         const uint32_t splits = kont_q4_splitk_count(N, K, mc->model->hidden_dim);
         id<MTLBuffer> dst = (splits > 1u) ? mc->buf_splitk_partials : bufC;
+        id<MTLBuffer> af16 = bufA_f16_override ? bufA_f16_override : mc->buf_A_f16;
         host_q4_gemm_params_t p = {(uint64_t)kont_q4_qs_bytes(N, K), B, N, K, splits};
         if (B > 32u) {
-            if (!reuse_prefilled_f16a) {
-                encode_f32_to_f16(rt, cb, enc_ptr, bufA, mc->buf_A_f16, B * K);
+            if (!reuse_prefilled_f16a && !bufA_f16_override) {
+                encode_f32_to_f16(rt, cb, enc_ptr, bufA, af16, B * K);
             }
             [enc setComputePipelineState:rt->pso_gemm_q4_4sg_64x64_bk64_f16a];
-            [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
-            [enc setBuffer:bufW          offset:0 atIndex:1];
-            [enc setBuffer:dst           offset:0 atIndex:2];
+            [enc setBuffer:af16 offset:0 atIndex:0];
+            [enc setBuffer:bufW offset:0 atIndex:1];
+            [enc setBuffer:dst  offset:0 atIndex:2];
             [enc setBytes:&p length:sizeof(p) atIndex:3];
             [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, (B + 63u) / 64u, splits)
                 threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        } else if (B == 1u && rt->seqfma_0ulp_verified) {
+            /* Phase 12 Zero-TG Zero-Barrier Sequential-FMA 0-ULP Q4_0 GEMV (MaxThr=1024):
+             * executes exact sequential IEEE-754 FMA matching Apple Silicon simdgroup_half8x8
+             * MMA bit-for-bit (runtime-verified at init) at 101-165 GB/s (1.56x-2.24x decode). */
+            if (!reuse_prefilled_f16a && !bufA_f16_override) {
+                encode_f32_to_f16(rt, cb, enc_ptr, bufA, af16, B * K);
+            }
+            uint32_t tg_x = (64u / splits > 0u) ? (64u / splits) : 1u;
+            if (tg_x > N) tg_x = N;
+            [enc setComputePipelineState:rt->pso_gemv_q4_seqfma_b1_f16a];
+            [enc setBuffer:af16 offset:0 atIndex:0];
+            [enc setBuffer:bufW offset:0 atIndex:1];
+            [enc setBuffer:dst  offset:0 atIndex:2];
+            [enc setBytes:&p length:sizeof(p) atIndex:3];
+            [enc dispatchThreads:MTLSizeMake(N, splits, 1)
+                threadsPerThreadgroup:MTLSizeMake(tg_x, splits, 1)];
         } else if (B <= 8u) {
             /* Phase 11 compact-TG (1.5 KB) software-pipelined 1-SG 8x16 Q4_0 MMA
-             * with pre-converted FP16 activation + static Split-K (1.51x-1.74x wq/wo,
-             * 1.17x-1.21x w_down decode, 0-ULP bit-exact with B>32 prefill). */
-            if (!reuse_prefilled_f16a) {
-                encode_f32_to_f16(rt, cb, enc_ptr, bufA, mc->buf_A_f16, B * K);
+             * with pre-converted FP16 activation + static Split-K (0-ULP bit-exact). */
+            if (!reuse_prefilled_f16a && !bufA_f16_override) {
+                encode_f32_to_f16(rt, cb, enc_ptr, bufA, af16, B * K);
             }
             [enc setComputePipelineState:rt->pso_gemm_q4_1sg_8x16_f16a];
-            [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
-            [enc setBuffer:bufW          offset:0 atIndex:1];
-            [enc setBuffer:dst           offset:0 atIndex:2];
+            [enc setBuffer:af16 offset:0 atIndex:0];
+            [enc setBuffer:bufW offset:0 atIndex:1];
+            [enc setBuffer:dst  offset:0 atIndex:2];
             [enc setBytes:&p length:sizeof(p) atIndex:3];
             [enc dispatchThreadgroups:MTLSizeMake((N + 15u) / 16u, (B + 7u) / 8u, splits)
                 threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
@@ -322,7 +340,7 @@ static void encode_gemm(kont_metal_runtime_t *rt,
                     threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             }
         }
-        if (splits > 1u) {
+        if (splits > 1u && !defer_splitk) {
             uint32_t bn = B * N;
             [enc setComputePipelineState:rt->pso_splitk_reduce];
             [enc setBuffer:mc->buf_splitk_partials offset:0 atIndex:0];
@@ -469,6 +487,20 @@ static void encode_gemm(kont_metal_runtime_t *rt,
     }
 }
 
+static inline void encode_gemm(kont_metal_runtime_t *rt,
+                               kont_metal_ctx_t *mc,
+                               id<MTLCommandBuffer> cb,
+                               id<MTLComputeCommandEncoder> __strong *enc_ptr,
+                               id<MTLBuffer> bufA,
+                               id<MTLBuffer> bufW,
+                               id<MTLBuffer> bufC,
+                               uint32_t B, uint32_t N, uint32_t K,
+                               int32_t deterministic_gemm, bool prefill,
+                               bool reuse_prefilled_f16a) {
+    encode_gemm_ex(rt, mc, cb, enc_ptr, bufA, bufW, bufC, B, N, K,
+                   deterministic_gemm, prefill, reuse_prefilled_f16a, nil, false);
+}
+
 static void encode_rmsnorm(kont_metal_runtime_t *rt, id<MTLCommandBuffer> cb,
                            id<MTLComputeCommandEncoder> __strong *enc_ptr,
                            id<MTLBuffer> bufX, id<MTLBuffer> bufW, id<MTLBuffer> bufY,
@@ -480,6 +512,38 @@ static void encode_rmsnorm(kont_metal_runtime_t *rt, id<MTLCommandBuffer> cb,
     [enc setBuffer:bufW offset:0 atIndex:1];
     [enc setBuffer:bufY offset:0 atIndex:2];
     [enc setBytes:&p length:sizeof(p) atIndex:3];
+    [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+}
+
+static void encode_rmsnorm_f16a(kont_metal_runtime_t *rt, id<MTLCommandBuffer> cb,
+                                id<MTLComputeCommandEncoder> __strong *enc_ptr,
+                                id<MTLBuffer> bufX, id<MTLBuffer> bufW, id<MTLBuffer> bufYf16,
+                                uint32_t B, uint32_t H, float eps) {
+    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
+    [enc setComputePipelineState:rt->pso_rmsnorm_f16a_0ulp];
+    host_rms_params_t p = {B, H, eps};
+    [enc setBuffer:bufX    offset:0 atIndex:0];
+    [enc setBuffer:bufW    offset:0 atIndex:1];
+    [enc setBuffer:bufYf16 offset:0 atIndex:2];
+    [enc setBytes:&p length:sizeof(p) atIndex:3];
+    [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+}
+
+static void encode_splitk_res_rmsnorm(kont_metal_runtime_t *rt, id<MTLCommandBuffer> cb,
+                                      id<MTLComputeCommandEncoder> __strong *enc_ptr,
+                                      id<MTLBuffer> bufX, id<MTLBuffer> bufPartials,
+                                      id<MTLBuffer> bufW, id<MTLBuffer> bufY,
+                                      uint32_t B, uint32_t H, uint32_t splits, float eps,
+                                      bool out_f16) {
+    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
+    [enc setComputePipelineState:(out_f16 ? rt->pso_splitk_res_rmsnorm_f16a_0ulp
+                                          : rt->pso_splitk_res_rmsnorm_f32_0ulp)];
+    host_split_rms_params_t p = {B, H, splits, eps};
+    [enc setBuffer:bufX        offset:0 atIndex:0];
+    [enc setBuffer:bufPartials offset:0 atIndex:1];
+    [enc setBuffer:bufW        offset:0 atIndex:2];
+    [enc setBuffer:bufY        offset:0 atIndex:3];
+    [enc setBytes:&p length:sizeof(p) atIndex:4];
     [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 }
 
@@ -660,21 +724,30 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
             }
         }
 
+        const bool use_f16a_q4 = (mc->weight_dtype == 2u && (B <= 8u || B > 32u));
+        bool final_rms_done = false;
+        if (use_f16a_q4 && m->n_layers > 0u) {
+            /* Layer 0 pre-norm writes clamped FP16 directly to buf_A_f16; subsequent
+             * layers receive pre-populated buf_A_f16 from the previous layer's fused
+             * `w_down` Split-K + residual + RMSNorm epilogue. */
+            encode_rmsnorm_f16a(rt, cb, &active_enc, mc->buf_X, mc->layers[0].rms_att, mc->buf_A_f16, B, H, m->rms_eps);
+        }
+
         for (uint32_t l = 0; l < m->n_layers; ++l) {
             kont_metal_layer_t *ml = &mc->layers[l];
 
-            encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, ml->rms_att, mc->buf_XB, B, H, m->rms_eps);
+            if (!use_f16a_q4) {
+                encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, ml->rms_att, mc->buf_XB, B, H, m->rms_eps);
+            }
             /* Only K/V survive the last layer of a headless prefill. */
             const bool kv_only = mc->strict_qwen_f16 && deterministic_gemm && !compute_logits &&
                                  use_kv_only_tail(B) && l + 1u == m->n_layers;
-            if (mc->weight_dtype == 2u && (B > 32u || B <= 8u)) {
-                encode_f32_to_f16(rt, cb, &active_enc, mc->buf_XB, mc->buf_A_f16, bh_len);
-            }
             if (!kv_only)
-                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, mc->buf_Q, B, H,  H, deterministic_gemm, !compute_logits, true);
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, mc->buf_K, B, KV, H, deterministic_gemm, !compute_logits, true);
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, mc->buf_V, B, KV, H, deterministic_gemm, !compute_logits, true);
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, mc->buf_Q, B, H,  H, deterministic_gemm, !compute_logits, use_f16a_q4);
+            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, mc->buf_K, B, KV, H, deterministic_gemm, !compute_logits, use_f16a_q4);
+            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, mc->buf_V, B, KV, H, deterministic_gemm, !compute_logits, use_f16a_q4);
 
+            bool attn_out_in_f16a = false;
             {
                 host_rope_params_t rp = {
                     B, H, KV, kv_only ? 0u : m->n_heads, m->n_kv_heads, m->head_dim,
@@ -722,6 +795,19 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                         [enc setBytes:&rp length:sizeof(rp) atIndex:6];
                         [enc dispatchThreadgroups:MTLSizeMake(m->n_kv_heads, B, flash_splits)
                             threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                    } else if (use_h16_fast_d128 && !uniform_pt && B > 4u) {
+                        /* Phase 12 8-SG COW D=128 FlashGQA for B>4 multi-peer decode:
+                         * loads shared COW KV cache ONCE across up to 8 peers (1.19x-1.37x). */
+                        [enc setComputePipelineState:rt->pso_flash_gqa_h16_s32_cow8_d128];
+                        [enc setBuffer:mc->buf_Q             offset:0 atIndex:0];
+                        [enc setBuffer:mc->slab_buf          offset:0 atIndex:1];
+                        [enc setBuffer:slot->buf_page_table  offset:0 atIndex:2];
+                        [enc setBuffer:slot->buf_positions   offset:0 atIndex:3];
+                        [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:4];
+                        [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:5];
+                        [enc setBytes:&rp length:sizeof(rp) atIndex:6];
+                        [enc dispatchThreadgroups:MTLSizeMake(m->n_kv_heads, (B + 7u) / 8u, flash_splits)
+                            threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                     } else if (use_h16_fast_d128) {
                         /* Phase 8 4-SG overlaid-sP/sPh D=128 FlashGQA (10.88 KB TG, 1.27x prefill, 1.37x B=4 decode). */
                         [enc setComputePipelineState:(uniform_pt
@@ -755,17 +841,28 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                             threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                     }
 
-                    [enc setComputePipelineState:(mc->strict_qwen_f16
-                                                  ? rt->pso_flash_strict_merge
-                                                  : (use_h16_fast_d64
-                                                     ? rt->pso_flash_gqa_h16_s32_merge_d64
-                                                     : (use_h16_fast_d128
-                                                        ? rt->pso_flash_gqa_h16_s32_merge_d128
-                                                        : rt->pso_flash_gqa_f16_s32_merge)))];
-                    [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
-                    [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
-                    [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
-                    [enc setBytes:&rp length:sizeof(rp) atIndex:3];
+                    attn_out_in_f16a = (use_f16a_q4 && (use_h16_fast_d64 || use_h16_fast_d128));
+                    if (attn_out_in_f16a) {
+                        [enc setComputePipelineState:(use_h16_fast_d64
+                                                      ? rt->pso_flash_gqa_h16_s32_merge_f16a_d64
+                                                      : rt->pso_flash_gqa_h16_s32_merge_f16a_d128)];
+                        [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
+                        [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
+                        [enc setBuffer:mc->buf_A_f16         offset:0 atIndex:2];
+                        [enc setBytes:&rp length:sizeof(rp) atIndex:3];
+                    } else {
+                        [enc setComputePipelineState:(mc->strict_qwen_f16
+                                                      ? rt->pso_flash_strict_merge
+                                                      : (use_h16_fast_d64
+                                                         ? rt->pso_flash_gqa_h16_s32_merge_d64
+                                                         : (use_h16_fast_d128
+                                                            ? rt->pso_flash_gqa_h16_s32_merge_d128
+                                                            : rt->pso_flash_gqa_f16_s32_merge)))];
+                        [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
+                        [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
+                        [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
+                        [enc setBytes:&rp length:sizeof(rp) atIndex:3];
+                    }
                     [enc dispatchThreadgroups:MTLSizeMake(use_h16_fast_d64 ? ((m->n_heads + 1u) / 2u) : m->n_heads, B, 1)
                         threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
                 } else {
@@ -781,54 +878,101 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                 }
             }
 
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wo, mc->buf_XB2, B, H, H, deterministic_gemm, !compute_logits, false);
+            if (use_f16a_q4) {
+                const uint32_t wo_splits = kont_q4_splitk_count(H, H, H);
+                encode_gemm_ex(rt, mc, cb, &active_enc, mc->buf_XB, ml->wo, mc->buf_XB2,
+                               B, H, H, deterministic_gemm, !compute_logits, attn_out_in_f16a, nil, true);
+                /* 4-in-1 fused wo Split-K reduce + residual add + FFN RMSNorm -> buf_A_f16. */
+                encode_splitk_res_rmsnorm(rt, cb, &active_enc, mc->buf_X,
+                                          (wo_splits > 1u ? mc->buf_splitk_partials : mc->buf_XB2),
+                                          ml->rms_ffn, mc->buf_A_f16, B, H, wo_splits, m->rms_eps, true);
 
-            {
-                id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-                [enc setComputePipelineState:rt->pso_residual_add];
-                [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
-                [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
-                [enc setBytes:&bh_len length:sizeof(bh_len) atIndex:2];
-                [enc dispatchThreads:MTLSizeMake(bh_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-            }
-
-            encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, ml->rms_ffn, mc->buf_XB, B, H, m->rms_eps);
-            const bool fuse_gate_up = mc->strict_qwen_f16 && deterministic_gemm && !compute_logits &&
-                B == 2047u && F == 4864u && H == 896u &&
-                rt->pso_pack_gate_up.maxTotalThreadsPerThreadgroup >= 128u &&
-                rt->pso_gate_up_strict.threadExecutionWidth == 32u &&
-                rt->pso_gate_up_strict.maxTotalThreadsPerThreadgroup >= 128u;
-            if (fuse_gate_up) {
-                id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-                host_gemm_params_t p = {B, F, H};
-                // HB2 is free until down and holds both packed FP16 matrices on this shape.
-                [enc setComputePipelineState:rt->pso_pack_gate_up];
-                [enc setBuffer:ml->w_gate offset:0 atIndex:0];
-                [enc setBuffer:ml->w_up offset:0 atIndex:1];
-                [enc setBuffer:mc->buf_HB2 offset:0 atIndex:2];
-                [enc dispatchThreads:MTLSizeMake(F * (H / 4u), 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-                [enc setComputePipelineState:rt->pso_gate_up_strict];
-                [enc setBuffer:mc->buf_XB offset:0 atIndex:0];
-                [enc setBuffer:mc->buf_HB2 offset:0 atIndex:1];
-                [enc setBuffer:mc->buf_HB offset:0 atIndex:2];
-                [enc setBytes:&p length:sizeof(p) atIndex:3];
-                [enc dispatchThreadgroups:MTLSizeMake(F / 32u, (B + 1u) / 2u, 1)
-                    threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-            } else if (mc->weight_dtype == 2u) {
-                /* Fused 0-ULP Q4_0 w_gate + w_up + SwiGLU: reads buf_XB once,
-                 * writes buf_HB once with zero buf_HB2 DRAM traffic. */
+                /* Phase 12 direct-FP16IO fused gate+up+SwiGLU: reads buf_A_f16, writes clamped
+                 * FP16 SwiGLU directly into buf_HB (consumed directly by w_down, zero f32_to_f16). */
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                 host_q4_gemm_params_t qp = {(uint64_t)kont_q4_qs_bytes(F, H), B, F, H, 1u};
-                if (B <= 8u) {
-                    [enc setComputePipelineState:rt->pso_gate_up_swiglu_q4_1sg_8x8];
-                    [enc setBuffer:mc->buf_XB offset:0 atIndex:0];
-                    [enc setBuffer:ml->w_gate offset:0 atIndex:1];
-                    [enc setBuffer:ml->w_up   offset:0 atIndex:2];
-                    [enc setBuffer:mc->buf_HB offset:0 atIndex:3];
+                if (B == 1u && rt->seqfma_0ulp_verified) {
+                    [enc setComputePipelineState:rt->pso_gate_up_swiglu_q4_seqfma_b1_f16io];
+                    [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+                    [enc setBuffer:ml->w_gate    offset:0 atIndex:1];
+                    [enc setBuffer:ml->w_up      offset:0 atIndex:2];
+                    [enc setBuffer:mc->buf_HB    offset:0 atIndex:3];
                     [enc setBytes:&qp length:sizeof(qp) atIndex:4];
-                    [enc dispatchThreadgroups:MTLSizeMake((F + 7u) / 8u, (B + 7u) / 8u, 1)
+                    [enc dispatchThreads:MTLSizeMake(F, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                } else if (B <= 8u) {
+                    [enc setComputePipelineState:rt->pso_gate_up_swiglu_q4_1sg_8x16_f16io];
+                    [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+                    [enc setBuffer:ml->w_gate    offset:0 atIndex:1];
+                    [enc setBuffer:ml->w_up      offset:0 atIndex:2];
+                    [enc setBuffer:mc->buf_HB    offset:0 atIndex:3];
+                    [enc setBytes:&qp length:sizeof(qp) atIndex:4];
+                    [enc dispatchThreadgroups:MTLSizeMake((F + 15u) / 16u, (B + 7u) / 8u, 1)
                         threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
-                } else if (B <= 32u) {
+                } else {
+                    [enc setComputePipelineState:rt->pso_gate_up_swiglu_q4_64x32_f16io];
+                    [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+                    [enc setBuffer:ml->w_gate    offset:0 atIndex:1];
+                    [enc setBuffer:ml->w_up      offset:0 atIndex:2];
+                    [enc setBuffer:mc->buf_HB    offset:0 atIndex:3];
+                    [enc setBytes:&qp length:sizeof(qp) atIndex:4];
+                    [enc dispatchThreadgroups:MTLSizeMake((F + 31u) / 32u, (B + 63u) / 64u, 1)
+                        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                }
+
+                const uint32_t wd_splits = kont_q4_splitk_count(H, F, H);
+                encode_gemm_ex(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB,
+                               B, H, F, deterministic_gemm, !compute_logits, true, mc->buf_HB, true);
+                id<MTLBuffer> wd_src = (wd_splits > 1u) ? mc->buf_splitk_partials : mc->buf_XB;
+                if (l + 1u < m->n_layers) {
+                    /* Fuse w_down Split-K reduce + residual add + next layer rms_att -> buf_A_f16. */
+                    encode_splitk_res_rmsnorm(rt, cb, &active_enc, mc->buf_X, wd_src,
+                                              mc->layers[l + 1u].rms_att, mc->buf_A_f16,
+                                              B, H, wd_splits, m->rms_eps, true);
+                } else {
+                    /* Final layer (compute_logits == 1): fuse into rms_final -> FP32 buf_XB for LM-head. */
+                    encode_splitk_res_rmsnorm(rt, cb, &active_enc, mc->buf_X, wd_src,
+                                              mc->rms_final, mc->buf_XB,
+                                              B, H, wd_splits, m->rms_eps, false);
+                    final_rms_done = true;
+                }
+            } else {
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wo, mc->buf_XB2, B, H, H, deterministic_gemm, !compute_logits, false);
+
+                {
+                    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
+                    [enc setComputePipelineState:rt->pso_residual_add];
+                    [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
+                    [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
+                    [enc setBytes:&bh_len length:sizeof(bh_len) atIndex:2];
+                    [enc dispatchThreads:MTLSizeMake(bh_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                }
+
+                encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, ml->rms_ffn, mc->buf_XB, B, H, m->rms_eps);
+                const bool fuse_gate_up = mc->strict_qwen_f16 && deterministic_gemm && !compute_logits &&
+                    B == 2047u && F == 4864u && H == 896u &&
+                    rt->pso_pack_gate_up.maxTotalThreadsPerThreadgroup >= 128u &&
+                    rt->pso_gate_up_strict.threadExecutionWidth == 32u &&
+                    rt->pso_gate_up_strict.maxTotalThreadsPerThreadgroup >= 128u;
+                if (fuse_gate_up) {
+                    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
+                    host_gemm_params_t p = {B, F, H};
+                    // HB2 is free until down and holds both packed FP16 matrices on this shape.
+                    [enc setComputePipelineState:rt->pso_pack_gate_up];
+                    [enc setBuffer:ml->w_gate offset:0 atIndex:0];
+                    [enc setBuffer:ml->w_up offset:0 atIndex:1];
+                    [enc setBuffer:mc->buf_HB2 offset:0 atIndex:2];
+                    [enc dispatchThreads:MTLSizeMake(F * (H / 4u), 1, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    [enc setComputePipelineState:rt->pso_gate_up_strict];
+                    [enc setBuffer:mc->buf_XB offset:0 atIndex:0];
+                    [enc setBuffer:mc->buf_HB2 offset:0 atIndex:1];
+                    [enc setBuffer:mc->buf_HB offset:0 atIndex:2];
+                    [enc setBytes:&p length:sizeof(p) atIndex:3];
+                    [enc dispatchThreadgroups:MTLSizeMake(F / 32u, (B + 1u) / 2u, 1)
+                        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                } else if (mc->weight_dtype == 2u) {
+                    /* B in [9..32] Q4_0 path: fused 32x64 gate+up+SwiGLU. */
+                    id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
+                    host_q4_gemm_params_t qp = {(uint64_t)kont_q4_qs_bytes(F, H), B, F, H, 1u};
                     [enc setComputePipelineState:rt->pso_gate_up_swiglu_q4_32x64];
                     [enc setBuffer:mc->buf_XB offset:0 atIndex:0];
                     [enc setBuffer:ml->w_gate offset:0 atIndex:1];
@@ -838,44 +982,36 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
                     [enc dispatchThreadgroups:MTLSizeMake((F + 63u) / 64u, (B + 31u) / 32u, 1)
                         threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                 } else {
-                    encode_f32_to_f16(rt, cb, &active_enc, mc->buf_XB, mc->buf_A_f16, bh_len);
-                    [enc setComputePipelineState:rt->pso_gate_up_swiglu_q4_64x32_f16a];
-                    [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
-                    [enc setBuffer:ml->w_gate    offset:0 atIndex:1];
-                    [enc setBuffer:ml->w_up      offset:0 atIndex:2];
-                    [enc setBuffer:mc->buf_HB    offset:0 atIndex:3];
-                    [enc setBytes:&qp length:sizeof(qp) atIndex:4];
-                    [enc dispatchThreadgroups:MTLSizeMake((F + 31u) / 32u, (B + 63u) / 64u, 1)
-                        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_gate, mc->buf_HB,  B, F, H, deterministic_gemm, !compute_logits, false);
+                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_up,   mc->buf_HB2, B, F, H, deterministic_gemm, !compute_logits, false);
+
+                    {
+                        id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
+                        [enc setComputePipelineState:rt->pso_swiglu];
+                        [enc setBuffer:mc->buf_HB  offset:0 atIndex:0];
+                        [enc setBuffer:mc->buf_HB2 offset:0 atIndex:1];
+                        [enc setBytes:&bf_len length:sizeof(bf_len) atIndex:2];
+                        [enc dispatchThreads:MTLSizeMake(bf_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    }
                 }
-            } else {
-                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_gate, mc->buf_HB,  B, F, H, deterministic_gemm, !compute_logits, false);
-                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_up,   mc->buf_HB2, B, F, H, deterministic_gemm, !compute_logits, false);
+
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB, B, H, F, deterministic_gemm, !compute_logits, false);
 
                 {
                     id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-                    [enc setComputePipelineState:rt->pso_swiglu];
-                    [enc setBuffer:mc->buf_HB  offset:0 atIndex:0];
-                    [enc setBuffer:mc->buf_HB2 offset:0 atIndex:1];
-                    [enc setBytes:&bf_len length:sizeof(bf_len) atIndex:2];
-                    [enc dispatchThreads:MTLSizeMake(bf_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    [enc setComputePipelineState:rt->pso_residual_add];
+                    [enc setBuffer:mc->buf_X  offset:0 atIndex:0];
+                    [enc setBuffer:mc->buf_XB offset:0 atIndex:1];
+                    [enc setBytes:&bh_len length:sizeof(bh_len) atIndex:2];
+                    [enc dispatchThreads:MTLSizeMake(bh_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                 }
-            }
-
-            encode_gemm(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB, B, H, F, deterministic_gemm, !compute_logits, false);
-
-            {
-                id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-                [enc setComputePipelineState:rt->pso_residual_add];
-                [enc setBuffer:mc->buf_X  offset:0 atIndex:0];
-                [enc setBuffer:mc->buf_XB offset:0 atIndex:1];
-                [enc setBytes:&bh_len length:sizeof(bh_len) atIndex:2];
-                [enc dispatchThreads:MTLSizeMake(bh_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             }
         }
 
         if (compute_logits) {
-            encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->rms_final, mc->buf_XB, B, H, m->rms_eps);
+            if (!final_rms_done) {
+                encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->rms_final, mc->buf_XB, B, H, m->rms_eps);
+            }
             if (use_sparse_lm) {
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                 host_sparse_lm_params_t sp = {

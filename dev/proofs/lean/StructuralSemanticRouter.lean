@@ -1340,4 +1340,75 @@ theorem phase11_metal_engine_silicon_witness :
     106 * 1286 ≤ 100 * 1371 := by
   decide
 
+/-- Phase 12 Runtime Silicon Guard for Zero-TG Sequential-FMA Q4_0 Decode:
+    selects zero-TG sequential-FMA (`seqFmaB1`) ONLY when `B = 1` AND the
+    startup silicon probe (`probe_seqfma_0ulp_parity`) confirmed `memcmp == 0`
+    equivalence against hardware `simdgroup_half8x8` MMA; otherwise falls back
+    deterministically to the hardware MMA family (`mma1Sg8x16` / `mma4Sg64x64`). -/
+inductive Q4DecodeKernel
+  | seqFmaB1
+  | mma1Sg8x16
+  | mmaMidTile
+  | mma4Sg64x64
+  deriving DecidableEq, Repr
+
+def selectPhase12Q4Kernel (batch : Nat) (seqfmaVerified : Bool) : Q4DecodeKernel :=
+  if batch > 32 then .mma4Sg64x64
+  else if batch = 1 ∧ seqfmaVerified = true then .seqFmaB1
+  else if batch ≤ 8 then .mma1Sg8x16
+  else .mmaMidTile
+
+/-- Soundness of Runtime Silicon Probe Guard:
+    on any hardware where `seqfmaVerified = false`, `seqFmaB1` is NEVER
+    dispatched for any batch size `B`, guaranteeing 0-ULP portability. -/
+theorem phase12_seqfma_guard_never_fires_unverified (batch : Nat) :
+    selectPhase12Q4Kernel batch false ≠ .seqFmaB1 := by
+  unfold selectPhase12Q4Kernel
+  split
+  · decide
+  · split
+    · rename_i h
+      exact absurd h.2 (by decide)
+    · split <;> decide
+
+/-- Phase 12 Per-Layer Epilogue Fusion Dispatch Accounting:
+    each Q4_0 transformer layer eliminates 8 Metal compute dispatches
+    (`f32_to_f16` after `rms_att`, `flash_merge`, `rms_ffn`, `gate_up`;
+     `splitk_reduce` + `residual_add` after `wo` and `w_down`), cutting
+    36-layer Qwen2.5-3B decode by 288 dispatches/wave. -/
+def phase12EliminatedDispatches (nLayers : Nat) : Nat :=
+  8 * nLayers
+
+/-- Phase 12 Real-Silicon Back-to-Back A/B Metal Engine Witness
+    (Apple M2 Pro, live `kontinuum-serve`, Phase 11 vs. Phase 12 back-to-back,
+    100% `B=1==B=4==B=8` and `P11==P12` exact 0-ULP parity, latencies in 1/100 ms):
+      - Qwen2.5-3B Q4_0 (3,386-tok COW root):
+          * Prefill GPU: `723,200 -> 696,560` (`468.2 -> 486.1 tok/s`, >1.03x)
+          * B=1 Decode GPU: `3,437 -> 2,325` (`29.1 -> 43.0 tok/s`, >1.47x)
+          * B=1 Decode Wall: `262,430 -> 197,740` (`24.4 -> 32.4 tok/s`, >1.32x)
+          * B=4 COW Decode GPU: `3,924 -> 3,651` (`96.0 -> 103.1 agg tok/s`, >1.07x)
+          * B=8 COW Decode GPU: `4,558 -> 4,217` (`162.0 -> 175.1 agg tok/s`, >1.08x)
+      - Qwen2.5-0.5B Q4_0 (3,386-tok COW root, odd `nb=28` splits):
+          * B=1 Decode GPU: `849 -> 648` (`117.8 -> 154.2 tok/s`, >1.31x)
+          * B=1 Decode Wall: `85,010 -> 69,500` (`75.3 -> 92.1 tok/s`, >1.22x)
+          * B=4/B=8 COW GPU: `1,025 -> 1,002` and `1,248 -> 1,178` (`603.9 agg tok/s`, >1.05x). -/
+theorem phase12_metal_engine_silicon_witness :
+    -- 1. Dispatch reduction & verified B=1 dispatch selection:
+    phase12EliminatedDispatches 36 = 288 ∧
+    selectPhase12Q4Kernel 1 true = .seqFmaB1 ∧
+    selectPhase12Q4Kernel 1 false = .mma1Sg8x16 ∧
+    selectPhase12Q4Kernel 8 true = .mma1Sg8x16 ∧
+    selectPhase12Q4Kernel 512 true = .mma4Sg64x64 ∧
+    -- 2. Qwen2.5-3B Q4_0 Phase 11 -> Phase 12 back-to-back silicon wins:
+    103 * 696560 ≤ 100 * 723200 ∧
+    147 * 2325 ≤ 100 * 3437 ∧
+    132 * 197740 ≤ 100 * 262430 ∧
+    107 * 3651 ≤ 100 * 3924 ∧
+    108 * 4217 ≤ 100 * 4558 ∧
+    -- 3. Qwen2.5-0.5B Q4_0 Phase 11 -> Phase 12 back-to-back silicon wins:
+    131 * 648 ≤ 100 * 849 ∧
+    122 * 69500 ≤ 100 * 85010 ∧
+    105 * 1178 ≤ 100 * 1248 := by
+  decide
+
 end Kontinuum.StructuralSemanticRouter

@@ -33,46 +33,55 @@ Kontinuum's raw kernel latency ratio =\kappa = \text{kappa10} / 10=.
 
 All measurements below run live on *Apple M2 Pro (12 CPU cores, 19-core Metal
 GPU, 32 GB unified memory, 200 GB/s DRAM)* using the same =kontinuum-serve=
-binary back-to-back across Phase 10 baseline vs. Phase 11 =libkontinuum_substrate.dylib=
-(=csrc/metal/kontinuum_shaders_gemm.h=, =kontinuum_metal_exec.m=).
+binary back-to-back across Phase 11 vs. Phase 12 =libkontinuum_substrate.dylib=
+(=csrc/metal/kontinuum_shaders_gemm.h=, =kontinuum_shaders_flash_gqa.h=,
+=kontinuum_metal_runtime.m=, =kontinuum_metal_exec.m=).
 
-** Phase 11 0-ULP Metal kernel changes & ablation pruning
+** Phase 12 0-ULP Metal silicon breakthrough & epilogue fusions
 
-- *Landed (verified =memcmp == 0= 0-ULP wins across =B=1..64= and =dim=896,2048=)*:
-  1. =kont_msl_gemm_q4_0ulp_1sg_8x16_f16a=: compact 1.5 KB threadgroup memory
-     (=21= TGs/core), software-pipelined =uint2= + =half= Q4 prefetch, and
-     pre-converted =A_f16= amortized 3× across =wq/wk/wv=.
-  2. =kont_msl_gemm_q4_0ulp_4sg_64x64_bk64_f16a=: 4-SG (128-thread, =32x32/SG=,
-     =MaxThr=640=, 16 KB TG) =BK=64= (2 Q4 blocks/iter, =uint4= loads, half the
-     threadgroup barriers) replacing 8-SG =64x64_f16a= for =B > 32=.
-  3. Scale-free static Split-K (=kont_q4_splitk_count= depending strictly on
-     static =(N, K, H)=, never on dynamic batch =B=): 2-way on square =K >= N=
-     (=wq/wo=) and 8-way binary-tree =kont_msl_splitk_reduce= on wide-K
-     =K >= 4*N= (=w_down/wk/wv=).
-- *Pruned after empirical M2 Pro silicon ablation*: register-direct 0-TG
-  =simd_shuffle= (=0.47x–0.87x= due to register/L1 pressure), =BK=128/256=
-  decode (=0.46x–0.85x= due to TG occupancy drop), 8-SG FlashGQA =uni8_ovl=
-  (=0.91x= vs 4-SG =uni4_d128=), and =A_f16= fused =gate+up= at =B=1= (=0.95x=).
+- *Key Apple Silicon finding*: empirical bit-exact probing (=opts.fastMathEnabled = NO=)
+  established that Apple M2 Pro hardware =simdgroup_multiply_accumulate(float8x8,
+  half8x8, half8x8, float8x8)= executes strict sequential IEEE-754 FMA order
+  (=max_ulp = 0= over 65,536 mixed-sign Q4_0 outputs). Gated by a `<0.5 ms` startup
+  probe (=probe_seqfma_0ulp_parity=), zero-TG sequential-FMA kernels execute =B=1=
+  decode at =101–165 GB/s= while preserving =memcmp == 0= parity with =B=512= MMA prefill.
+- *Landed (verified =20/20= Metal C =memcmp == 0= across =B=1..64= and =dim=896,2048=)*:
+  1. *Zero-TG Sequential-FMA =B=1= Q4_0 GEMV & 2-phase SwiGLU*:
+     =kont_msl_gemv_q4_0ulp_seqfma_b1_f16a= (=MaxThr=1024=, =2.24×= =wq+wo=, =1.56×= =w_down=)
+     and =kont_msl_gate_up_swiglu_q4_0ulp_seqfma_b1_f16io= (=MaxThr=1024=, =1.80×= FFN, =123 GB/s=).
+  2. *Direct-FP16IO fused =gate+up+SwiGLU=*: =1sg_8x16_f16io= (=B=2..8=, =1.21×–1.29×= FFN)
+     and =64x32_f16io= (=B>32= prefill, =-17.8 ms/chunk=), writing clamped FP16 directly to
+     =buf_HB= with zero FP32 round-trip or =f32_to_f16(B*F)= dispatch.
+  3. *4-in-1 fused epilogues (-288 Metal dispatches/wave on 36L 3B)*:
+     =kont_msl_splitk_res_rmsnorm_{f16a,f32}_0ulp= (=1.66×= at =B=512=),
+     =kont_msl_rmsnorm_f16a_0ulp=, and =kont_msl_flash_gqa_h16_s32_merge_f16a_{d64,d128}= (=1.12×–1.16×=).
+  4. *Multi-peer =B>4= COW8 FlashGQA*: dispatches existing =cow8_d128= (=MaxThr=1024=) for
+     =!uniform_pt && B > 4= (=1.19×–1.37×= COW decode attention by reading shared KV once).
+- *Pruned after empirical M2 Pro silicon ablation*: 64B/128B shuffle-coalesced MMA
+  (=0.67×–0.88×=), =cow8_ovl_d128= (=0.70×–0.76×= due to =MaxThr=896= + extra barrier),
+  =uni4_3tg_d128= (=0.92×=), =uni4_ovlkv_d128= (=0.86×=), and multi-row =seqfma_b4= (=0.60×–0.78×=).
 
 ** Back-to-back A/B live =kontinuum-serve= throughput & 0-ULP parity
 
-| Metric (Apple M2 Pro Metal, 3,386-tok COW root) | Phase 10 Baseline | Phase 11 Optimized | Speedup | 0-ULP Check |
+| Metric (Apple M2 Pro Metal, 3,386-tok COW root) | Phase 11 Baseline | Phase 12 Optimized | Speedup | 0-ULP Check |
 |-------------------------------------------------+-------------------+--------------------+---------+-------------|
-| *Qwen2.5-3B Q4_0*: Prefill GPU (3,386 tok) | 7,687.70 ms (440.4 tok/s) | *7,316.65 ms (462.8 tok/s)* | *1.05×* | =memcmp==0= |
-| *Qwen2.5-3B Q4_0*: Prefill Wall (3,386 tok) | 8,204.19 ms | *7,668.58 ms* | *1.07×* | =B=1..64= |
-| *Qwen2.5-3B Q4_0*: =B=1= Decode GPU (64 tok) | 37.73 ms/tok (26.5 tok/s) | *34.80 ms/tok (28.7 tok/s)* | *1.08×* | =B=1==B=4= |
-| *Qwen2.5-3B Q4_0*: =B=4= COW Decode GPU (128 tok) | 44.97 ms/w (83.7 agg tok/s) | *40.76 ms/w (92.4 agg tok/s)* | *1.10×* | =B=4==B=8= |
-| *Qwen2.5-3B Q4_0*: =B=8= COW Decode GPU (192 tok) | 53.59 ms/w (137.8 agg tok/s) | *47.54 ms/w (155.4 agg tok/s)* | *1.13×* | =P10==P11= |
-| *Qwen2.5-0.5B Q4_0*: =B=1 / B=4 / B=8= GPU | 9.20 / 10.91 / 13.71 ms/w | *8.51 / 10.27 / 12.86 ms/w* | *1.06×–1.08×* | odd =nb=28= OK |
+| *Qwen2.5-3B Q4_0*: Prefill GPU (3,386 tok) | 7,232.0 ms (468.2 tok/s) | *6,965.6 ms (486.1 tok/s)* | *1.04×* | =memcmp==0= |
+| *Qwen2.5-3B Q4_0*: Prefill Wall (3,386 tok) | 7,376.8 ms | *7,097.9 ms* | *1.04×* | =B=1..64= |
+| *Qwen2.5-3B Q4_0*: =B=1= Decode GPU (64 tok) | 34.37 ms/tok (29.1 tok/s) | *23.25 ms/tok (43.0 tok/s)* | *1.48×* | =B=1==B=4= |
+| *Qwen2.5-3B Q4_0*: =B=1= Decode Wall (64 tok) | 2,624.3 ms (24.4 tok/s) | *1,977.4 ms (32.4 tok/s)* | *1.33×* | =B=4==B=8= |
+| *Qwen2.5-3B Q4_0*: =B=4= COW Decode GPU (128 tok) | 39.24 ms/w (96.0 agg tok/s) | *36.51 ms/w (103.1 agg tok/s)* | *1.07×* | =P11==P12= |
+| *Qwen2.5-3B Q4_0*: =B=8= COW Decode GPU (192 tok) | 45.58 ms/w (162.0 agg tok/s) | *42.17 ms/w (175.1 agg tok/s)* | *1.08×* | =P11==P12= |
+| *Qwen2.5-0.5B Q4_0*: =B=1= Decode GPU (64 tok) | 8.49 ms/tok (117.8 tok/s) | *6.48 ms/tok (154.2 tok/s)* | *1.31×* | odd =nb=28= OK |
+| *Qwen2.5-0.5B Q4_0*: =B=4 / B=8= COW GPU | 10.25 / 12.48 ms/w | *10.02 / 11.78 ms/w (603.9 agg tok/s)* | *1.02×–1.06×* | =P11==P12= |
 
-- *Native Metal 0-ULP gate*: =12/12= Q4_0 (=dim=896,2048 × B=1..64=) + =3/3=
-  FlashGQA (=nh=14,16=) exact =memcmp == 0=; =just test-metal-ticket= OK.
+- *Native Metal 0-ULP gate*: =14/14= Q4_0 (=dim=896,2048 × B=1..64=) + =6/6=
+  FlashGQA (=nh=14,16=, incl. =merge_f16a=) exact =memcmp == 0=; =just test-metal-ticket= OK.
 - *Live COW tree serving, early pruning & backpressure (=Qwen2.5-3B Q4_0=)*:
   - =test_tree_serve.py=: 8/8 TTL hits (=3,088= shared COW tok), early-cancel
-    pruning =4,185.14 ms -> 1,787.06 ms= (*2.34×*, 7/8 cancelled early, 364 tok
+    pruning =3,919.54 ms -> 1,647.65 ms= (*2.38×*, 7/8 cancelled early, 364 tok
     saved), =0ulp_parity=True=, =live_cow_slabs=0=.
   - =test_backpressure_and_0ulp.py=: =B=[1,7,8,16,31,32,64]= 0-ULP OK, 503
-    rejection median =5.08 ms=, =live_cow_slabs=0=.
+    rejection median =5.13 ms=, =live_cow_slabs=0=.
 - *Hardware boundaries*: NVIDIA CUDA VMM (=csrc/kontinuum_cuda.cu=) is
   syntax-checked only (not yet benchmarked on NVIDIA hardware). Earlier
   archived single-node evaluation series live in

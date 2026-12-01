@@ -25,6 +25,9 @@ typedef struct {
     id<MTLComputePipelineState> pso_embed_q4;
     id<MTLComputePipelineState> pso_f32_to_f16;
     id<MTLComputePipelineState> pso_rmsnorm_0ulp;
+    id<MTLComputePipelineState> pso_rmsnorm_f16a_0ulp;
+    id<MTLComputePipelineState> pso_splitk_res_rmsnorm_f16a_0ulp;
+    id<MTLComputePipelineState> pso_splitk_res_rmsnorm_f32_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
     id<MTLComputePipelineState> pso_gemm_f16_strict_tile;
@@ -59,6 +62,10 @@ typedef struct {
     id<MTLComputePipelineState> pso_gemm_q4_64x64;
     id<MTLComputePipelineState> pso_gemm_q4_64x64_f16a;
     id<MTLComputePipelineState> pso_gemm_q4_4sg_64x64_bk64_f16a;
+    id<MTLComputePipelineState> pso_gemv_q4_seqfma_b1_f16a;
+    id<MTLComputePipelineState> pso_gate_up_swiglu_q4_seqfma_b1_f16io;
+    id<MTLComputePipelineState> pso_gate_up_swiglu_q4_1sg_8x16_f16io;
+    id<MTLComputePipelineState> pso_gate_up_swiglu_q4_64x32_f16io;
     id<MTLComputePipelineState> pso_rope_scatter;
     id<MTLComputePipelineState> pso_rope_scatter_f16;
     id<MTLComputePipelineState> pso_paged_gqa;
@@ -77,22 +84,26 @@ typedef struct {
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_cow8_d64;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_2slab_d64;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_merge_d64;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_merge_f16a_d64;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_1row_d128;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_cow8_d128;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_cow4_d128;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_uni_d128;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_uni4_d128;
     id<MTLComputePipelineState> pso_flash_gqa_h16_s32_merge_d128;
+    id<MTLComputePipelineState> pso_flash_gqa_h16_s32_merge_f16a_d128;
     id<MTLComputePipelineState> pso_residual_add;
     id<MTLComputePipelineState> pso_swiglu;
     id<MTLComputePipelineState> pso_bitset_argmax;
     char                        dev_name[128];
     int32_t                     unified_memory;
     uint32_t                    working_set_mb;
+    int32_t                     seqfma_0ulp_verified;
     int32_t                     ready;
 } kont_metal_runtime_t;
 
 typedef struct { uint32_t B; uint32_t H; float eps; } host_rms_params_t;
+typedef struct { uint32_t B; uint32_t H; uint32_t splits; float eps; } host_split_rms_params_t;
 typedef struct { uint32_t B; uint32_t N; uint32_t K; } host_gemm_params_t;
 typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t N; uint32_t K; uint32_t splits; } host_q4_gemm_params_t;
 typedef struct { uint32_t B; uint32_t H; } host_embed_params_t;

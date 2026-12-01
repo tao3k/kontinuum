@@ -1095,6 +1095,43 @@ kernel void kont_msl_flash_gqa_h16_s32_merge_d64(
     *(device float4*)(OUT + ulong(b) * ulong(p.H) + ulong(h) * 64ul + ulong(d0)) = g_out / g_sum;
 }
 
+/* Phase 12 fused Split-32 D=64 merge writing clamped FP16 directly to buf_A_f16. */
+kernel void kont_msl_flash_gqa_h16_s32_merge_f16a_d64(
+    device const float*         split_O  [[buffer(0)]],
+    device const float2*        split_MS [[buffer(1)]],
+    device half*                OUT_f16  [[buffer(2)]],
+    constant RopeScatterParams& p        [[buffer(3)]],
+    uint2 tgid                           [[threadgroup_position_in_grid]],
+    uint  lane                           [[thread_index_in_simdgroup]])
+{
+    uint h = tgid.x * 2u + (lane >> 4u);
+    uint b = tgid.y;
+    if (b >= p.B || h >= p.n_heads) return;
+    uint d0 = (lane & 15u) << 2u;
+    float2 ms_arr[32];
+    float g_max = -FLT_MAX;
+    ulong ms_base = ulong(b) * ulong(kont_flash_splits) * ulong(p.n_heads) + ulong(h);
+    for (uint s = 0u; s < kont_flash_splits; ++s) {
+        float2 ms = split_MS[ms_base + ulong(s) * ulong(p.n_heads)];
+        ms_arr[s] = ms;
+        if (ms.y > 0.0f && ms.x > g_max) g_max = ms.x;
+    }
+    float  g_sum = 0.0f;
+    float4 g_out = float4(0.0f);
+    ulong o_base = ulong(b) * ulong(kont_flash_splits) * ulong(p.H) + ulong(h) * 64ul + ulong(d0);
+    for (uint s = 0u; s < kont_flash_splits; ++s) {
+        float2 ms = ms_arr[s];
+        if (ms.y > 0.0f) {
+            float sc = exp2(ms.x - g_max);
+            g_sum = g_sum + ms.y * sc;
+            g_out = g_out + (*(device const float4*)(split_O + o_base + ulong(s) * ulong(p.H))) * sc;
+        }
+    }
+    float4 y = g_out / g_sum;
+    *(device half4*)(OUT_f16 + ulong(b) * ulong(p.H) + ulong(h) * 64ul + ulong(d0)) =
+        half4(clamp(y, float4(-65504.0f), float4(65504.0f)));
+}
+
 /* ============================================================================
  * Phase 6: FP16-MMA (simdgroup_half8x8 -> FP32 acc) 0-ULP Split-32 D=128 FlashGQA
  *   Crosses Apple Silicon's 16 KB threadgroup memory cliff (21.8 KB -> 15.36 KB,
@@ -1589,6 +1626,42 @@ kernel void kont_msl_flash_gqa_h16_s32_merge_d128(
         }
     }
     *(device float4*)(OUT + ulong(b) * ulong(p.H) + ulong(h) * 128ul + ulong(d0)) = g_out / g_sum;
+}
+
+/* Phase 12 fused Split-32 D=128 merge writing clamped FP16 directly to buf_A_f16. */
+kernel void kont_msl_flash_gqa_h16_s32_merge_f16a_d128(
+    device const float*         split_O  [[buffer(0)]],
+    device const float2*        split_MS [[buffer(1)]],
+    device half*                OUT_f16  [[buffer(2)]],
+    constant RopeScatterParams& p        [[buffer(3)]],
+    uint2 tgid                           [[threadgroup_position_in_grid]],
+    uint  lane                           [[thread_index_in_simdgroup]])
+{
+    uint h = tgid.x, b = tgid.y;
+    if (b >= p.B || h >= p.n_heads) return;
+    uint d0 = lane << 2u;
+    float2 ms_arr[32];
+    float g_max = -FLT_MAX;
+    ulong ms_base = ulong(b) * ulong(kont_flash_splits) * ulong(p.n_heads) + ulong(h);
+    for (uint s = 0u; s < kont_flash_splits; ++s) {
+        float2 ms = split_MS[ms_base + ulong(s) * ulong(p.n_heads)];
+        ms_arr[s] = ms;
+        if (ms.y > 0.0f && ms.x > g_max) g_max = ms.x;
+    }
+    float  g_sum = 0.0f;
+    float4 g_out = float4(0.0f);
+    ulong o_base = ulong(b) * ulong(kont_flash_splits) * ulong(p.H) + ulong(h) * 128ul + ulong(d0);
+    for (uint s = 0u; s < kont_flash_splits; ++s) {
+        float2 ms = ms_arr[s];
+        if (ms.y > 0.0f) {
+            float sc = exp2(ms.x - g_max);
+            g_sum = g_sum + ms.y * sc;
+            g_out = g_out + (*(device const float4*)(split_O + o_base + ulong(s) * ulong(p.H))) * sc;
+        }
+    }
+    float4 y = g_out / g_sum;
+    *(device half4*)(OUT_f16 + ulong(b) * ulong(p.H) + ulong(h) * 128ul + ulong(d0)) =
+        half4(clamp(y, float4(-65504.0f), float4(65504.0f)));
 }
 
 /* =========================================================================
