@@ -579,6 +579,115 @@ Open-EDB Connected-Component Parallel Cloud Audit, Strongest Adversarial
     =deltaTailPrefixAndComponentPartitionTest=,
     =DeltaTailComponentAuditAdmitted=).
 
+Phase 10 Scheme-First Policy Consolidation, Pipelined Non-Blocking Escalation,
+Consecutive Multi-Delta =R*= Lifecycle, and Live Unmodeled-Edge Bounded
+Global-Coupling Fallback
+(=benchmarks/phase10-pipelined-escalation-and-fallback-campaign.ss --live-deepseek=,
+=run=1796101170254=, Apple M2 Pro Metal =Qwen/Qwen2.5-3B-Instruct= Q4_0 + Marlin
+Scheme single-source-of-truth =:marlin-agent-core/policy/graph-kv-routing=
+commit =98378cd5= + live =deepseek-flash=):
+
+- *Marlin Scheme-First Architectural Consolidation (=marlin-agent-core=
+  =feat/kontinuum-graph-kv-bridge-phase10=, =98378cd5=)*: Consolidates ALL
+  Graph-KV difficulty/model-trust routing, deterministic verbatim grounding +
+  immutable raw-evidence pull, Open-EDB BFS connected-component partitioning,
+  bounded global-coupling fallback triggering, =R*= compaction policy, and
+  Arm 2 break-even disposition into a single Gerbil Scheme module
+  (=scheme/policy/graph-kv-routing.ss=, published in =PolicyScope=, zero JSON
+  in Scheme, passing =scheme-arch-guard-test.ss= with =StyleCostTuple = (0 0 0)=).
+  Retires 9 duplicated Rust policy/orchestration/test modules from
+  =crates/marlin-agent-tooling= (*-5,340* lines removed, net *-3,231* lines
+  overall, *-4,072* net Rust lines) and replaces them with a razor-thin
+  zero-JSON =RootedSchemeObject= projection + Tokio =JoinSet= /
+  =PipelinedEffectPool= native effect boundary (=graph_kv_effects.rs=, *0*
+  non-comment defensive patterns, *12/12* offline tests + *3/3* live
+  cross-process Rust + Metal + DeepSeek tests in 5.32 s). Kontinuum's Phase 10
+  campaign imports =:marlin-agent-core/policy/graph-kv-routing= directly with
+  zero duplicated partitioner or fallback logic.
+- *Apple Silicon =B=4= Decode 0-ULP Ablation (Pruned Cleanly)*: Profiling the
+  incompressible 36-layer =Qwen2.5-3B Q4_0= =B=4= decode loop on M2 Pro
+  (=wq+wo = 5.32 ms=, =w_down = 7.93 ms=, =gate+up = 13.17 ms=, =lm_head = 2.28 ms=)
+  showed that coalesced =BK=128/64= threadgroup loads regressed 0.46x-0.82x and
+  zero-extra-TG register double-buffering regressed 0.90x-0.95x due to register
+  pressure reducing GPU core occupancy. All regressive kernel candidates were
+  pruned with zero Metal shader regressions.
+- *Pipelined Non-Blocking Escalation & Consecutive Multi-Delta =R*= Lifecycle*:
+  Spawning raw-evidence escalations asynchronously behind subsequent local
+  Metal waves hid *=17,706.7 ms=* (*82.4%*) of the =21,477.0 ms= Cloud
+  escalation sum (=blocking_drain_wait = 3,770.3 ms=, =0.0 ms= additional drain
+  wait across Waves 5-8), cutting =W=8= end-to-end interactive wall time from
+  Phase 9's =51,493 ms= down to *=36,367.3 ms=* (*-29.4%* on the exact same
+  GPU!). Consecutive chronological multi-delta appends (=R* = 3=) preserved
+  inductive prefix stability on live Metal: =Delta-1 (count=1 < R*)=
+  =prefix_ok = #t=, =ttl_hit = #t=, =prime = 2,069.6 ms=; =Delta-2 (count=2 < R*)=
+  =c2.startswith(c1) = #t=, =ttl_hit = #t=, =prime = 1,074.6 ms=; =Delta-3 (== R*)=
+  compacted =epoch 2 -> 3= and fenced a stale pre-compaction pipelined
+  escalation (=rejected_stale_epoch=). =Local 0-ULP (B=4==B=1) = #t= held on
+  the 2-delta chronological =rendered-d2=.
+- *3-Arm Live Campaign Matrix (=run=1796101170254=, symmetric Wave 3 Delta-1 +
+  Wave 6 Delta-2 across ALL 3 arms; assumed local shadow rates
+  =$0.00 / $0.50 / $2.00/GPU-hr= disclosed)*:
+
+| Regime & Waves (=4W= turns + 6-case audit) | Arm 2-InPlace USD / Wall (ms) | Arm 2-Delta-Tail USD / Wall (ms) | Arm 4f Phase 10 API / Local GPU (ms) / Wall (ms) | Arm 4f Total (@$0.50 / @$2.00) | Delta vs Arm 2-InPlace (@$0.50 / @$2.00 / BE / Wall) | Delta vs Arm 2-Delta-Tail (@$0.50 / @$2.00 / BE / Wall) |
+|--------------------------------------------+-------------------------------+----------------------------------+--------------------------------------------------+--------------------------------+------------------------------------------------------+---------------------------------------------------------|
+| =W = 2= Static Ep1 (8 turns) | =$0.012289= / 75,465 | =$0.010590= / 52,138 | =$0.002149= / 13,970 / *16,113* | *=$0.004089=* / =$0.009910= | *-66.7%* / *-19.4%* / =$2.613/hr= / *-78.6%* (*4.68x* faster) | *-61.4%* / *-6.4%* / =$2.175/hr= / *-69.1%* (*3.24x* faster) |
+| =W = 4= Dynamic D1 (16 turns) | =$0.016294= / 87,295 (D1 cold=3,565) | =$0.013877= / 62,155 (D1 cold=1,012, warm=3,584) | =$0.003096= / 20,871 (D1=2,070ms) / *24,812* | *=$0.005995=* / =$0.014691= | *-63.2%* / *-9.8%* / =$2.277/hr= / *-71.6%* (*3.52x* faster) | *-56.8%* / *+5.9%* / =$1.860/hr= / *-60.1%* (*2.51x* faster) |
+| =W = 8= Multi-Delta D1+D2 (32 turns) | =$0.022797= / 105,180 (D2 cold=2,956) | =$0.019833= / 79,599 (D2 cold=424, warm=4,480) | =$0.003859= / 32,389 (D2=1,075ms) / *36,367* | *=$0.008358=* / =$0.021853= | *-63.3%* / *-4.1%* / =$2.105/hr= / *-65.4%* (*2.89x* faster) | *-57.9%* / *+10.2%* / =$1.775/hr= / *-54.3%* (*2.19x* faster) |
+| =W = 8= Multi-Delta (*incl. live fallback*) | =$0.022797= / 105,180 | =$0.019833= / 79,599 | =$0.004239= (=+$0.000379= fb) / 32,389 / *36,367* | *=$0.008737=* / =$0.022232= | *-61.7%* / *-2.5%* / =$2.063/hr= / *-65.4%* (*2.89x* faster) | *-55.9%* / *+12.1%* / =$1.733/hr= / *-54.3%* (*2.19x* faster) |
+
+- *Directly Measured Per-Request Latency Telemetry (Zero Indirect Attribution)*:
+  - *Arm 2-InPlace*: Monolithic 4-peer audit =62,794.7 ms= (=p0=20,979.3 ms=,
+    =p1..p3=(26,190.8, 25,957.0, 41,802.4 ms)=); =W3 D1 p0=1,851.2 ms=,
+    =W6 D2 p0=2,762.3 ms=; Waves 1..8 = =(4,800.7, 7,867.9, 6,892.6, 4,935.3,
+    3,132.5, 5,937.6, 4,659.5, 4,154.9 ms)=.
+  - *Arm 2-Delta-Tail*: Monolithic 4-peer audit =42,964.8 ms= (=p0=14,813.4 ms=,
+    =p1..p3=(19,710.4, 28,141.0, 22,190.0 ms)=; =decoy_fp = 0..2/2= on one
+    monolithic peer call vs Arm 4f's =0/2= component-isolated decoy FP);
+    =W3 D1 p0=2,743.5 ms=, =W6 D2 p0=3,470.7 ms=; Waves 1..8 = =(3,280.1,
+    5,892.5, 7,448.4, 2,568.2, 3,224.5, 6,363.1, 3,797.2, 4,058.6 ms)=.
+  - *Arm 4f (Phase 10)*: Marlin Scheme EDB distill+partition = =42.5 ms= -> 6
+    concurrent component DeepSeek calls (=comp-1-mod-06= =1,911.0 ms=,
+    =comp-2-mod-08= =1,639.2 ms=, 3-hop =comp-3-mod-10= =4,454.2 ms=,
+    =comp-4-mod-17= =3,398.5 ms=, decoy =comp-5-mod-22= =1,362.0 ms=, decoy
+    =comp-6-mod-25= =1,467.9 ms=) => *=parallel_wall = 4,477.7 ms=* vs
+    =sum_wall = 14,232.8 ms= (*3.2x* speedup), *=audit_join_wait = 0.0 ms=*.
+    Local Metal =ep1_prime = 8,562.7 ms=, =d1_prime = 2,069.6 ms=,
+    =d2_prime = 1,074.6 ms=, Waves 1..8 = =(2,738.9, 2,668.1, 2,201.7, 2,630.1,
+    2,872.7, 2,501.9, 2,486.2, 2,582.0 ms)=; 8 pipelined escalations =
+    =21,477.0 ms= sum (=2,006.6..4,403.5 ms= per call) -> *=3,770.3 ms=*
+    blocking drain wait (*17,706.7 ms hidden behind GPU*).
+- *Live Adversarial Missing-Edge Falsifier + Bounded Global-Coupling Fallback &
+  Honest Multi-Delta 3B Supersession Diagnostics*:
+  - Removing static EDB edge =fn:reclaim_zombie_kv -> fn:mark_slab_bit= split
+    Marlin Scheme's EDB plan into *7* components (={mod-18, mod-34}= separated
+    from ={mod-10}=). On live =deepseek-flash=, component-only auditing
+    dropped to *=3/4= defects* (=D3 = #f=, =fp = 0/2=, =wall = 7,730.9 ms=),
+    empirically confirming Lean's =unmodeled_runtime_edge_falsifier=; firing
+    Marlin Scheme's =OnSuspectUnmodeledEdges= bounded global-coupling fallback
+    on ={mod-10, mod-18, mod-34}= rescued 3-hop D3 back to *=4/4= defects*
+    with *=0/2= decoy FPs* at *=3,083.4 ms=* and *=$0.000379=* (=510= in, =563=
+    out), explicitly charged in the table above.
+  - All infra & precision gates passed: COW =258/948= (*72.8%* saved),
+    =4->3= selective cancel freed *3* slabs, =Local 0-ULP = #t=, =Anti-LWW = #t=,
+    =decoy_zero_drift = #t=, =stale_pipelined_fenced = #t=, *256/256* critical
+    citations, *118->127/128* semantic grounding, *4/4* defects, *0/2* decoy
+    FPs (benchmark-scoped).
+  - *Honest Multi-Delta Raw 3B Supersession Diagnostic*: Inspecting all 6 raw
+    3B probe strings (=max_tokens = 40=) showed =3/6= strict matches
+    (=mod-18= =2243=, =mod-34= =4133=, =mod-12= =1567=), =mod-06= emitted
+    "=773 (supersedes old 769)=" (correct new limit, tripped strict
+    =not has-old?=), =mod-35= truncated mid-integer at "=from 4253 to 42=" due
+    to the 40-token cap, and =mod-27= echoed =[DELTA1-REV]= prose before the
+    limit — *0/6* genuine stale-limit hallucinations, while reinforcing why
+    deterministic M1 citations (*256/256*) remain mandatory for exact numeric
+    facts on 3B models (=pipelined_escalation_wall_hide_bound=,
+    =multi_delta_chronological_prefix_induction=,
+    =bounded_global_fallback_restores_unmodeled_recall=,
+    =phase10_pipelined_fallback_silicon_witness=,
+    =pipelinedEscalationAndGlobalFallbackTest=,
+    =Phase10SchemePipelinedFallbackAdmitted=).
+
+[[file:../../benchmarks/phase10-pipelined-escalation-and-fallback-campaign.ss][Reproducible Phase 10 Scheme-policy pipelined escalation & missing-edge fallback campaign]] ·
 [[file:../../benchmarks/phase9-delta-tail-and-component-audit-campaign.ss][Reproducible Phase 9 prefix-stable delta-tail & EDB parallel component audit campaign]] ·
 [[file:../../benchmarks/phase8-dynamic-multidefect-campaign.ss][Reproducible Phase 8 dynamic 6-case multi-defect & mid-flight compaction campaign]] ·
 [[file:../../benchmarks/phase7-grounded-multiwave-campaign.ss][Reproducible Phase 7 Arm 2-centric grounded multi-wave (W=2,4,8) campaign]] ·

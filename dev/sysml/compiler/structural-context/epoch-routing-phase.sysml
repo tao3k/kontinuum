@@ -66,6 +66,10 @@ package GraphKvEpochAndRouter {
         doc /* Phase 9 Prefix-Stable Chronological Delta-Tail & Marlin EDB Connected-Component Parallel Audit Contract: (1) under standard dense-causal weights (`NonPrefixKvAdmitted(0) == false`), mid-flight Epoch-2 structural edits with `delta_tail_count + 1 < R*` MUST append scoped deltas chronologically onto immutable `frozen_l0_l1` (`POST /v1/graph-kv/epoch` `action="render_context"`) to preserve 100% byte-for-byte prefix identity and dense-causal 0-ULP COW KV reuse, triggering backbone compaction and stale-epoch writeback fencing once `delta_tail_count + 1 >= R*`; (2) Epoch-2 supersession accuracy MUST be verified independently on the delta-tailed context with zero stale Epoch-1 leakage; (3) Frontier deep audits MUST partition target modules dynamically along Marlin Open EDB dependency edges into disjoint connected components executed concurrently via Tokio `JoinSet`, while explicitly disclosing that hidden runtime couplings absent from the EDB require periodic global fallback; and (4) benchmarks MUST log directly measured per-request latency timestamps (zero indirect attribution), compare against BOTH `Arm 2-InPlace` and the strongest adversarial Cloud control `Arm 2-Delta-Tail`, and explicitly disclose signed cost deltas at `$0.00 / $0.50 / $2.00` per GPU-hour. */
     }
 
+    requirement <'REQ-PHASE10-SCHEME-POLICY-PIPELINED-FALLBACK'> phase10SchemePolicyPipelinedAndFallback : 'KontinuumInvariant' {
+        doc /* Phase 10 Scheme-First Policy Consolidation, Pipelined Escalation & Bounded Global-Coupling Fallback Contract: (1) ALL Graph-KV routing, verbatim grounding, Open-EDB connected-component partitioning, bounded global-coupling fallback triggering, R* compaction policy, and Arm 2 break-even disposition logic MUST live in Marlin Gerbil Scheme (`scheme/policy/graph-kv-routing.ss`, zero JSON in Scheme, `StyleCostTuple = (0 0 0)`), while Rust `crates/marlin-agent-tooling` MUST remain strictly a thin zero-JSON `RootedSchemeObject` value projection and native Tokio/HTTP/gRPC effect boundary with zero duplicated policy engines; (2) raw-evidence escalations MAY overlap asynchronously behind subsequent local Metal waves ONLY when every in-flight escalation carries its exact `consult_epoch` and Anti-LWW fences stale pre-compaction writebacks (`rejected_stale_epoch`); (3) consecutive multi-delta chronological appends (`D1 < R*`, `D2 < R*`) MUST preserve inductive prefix stability (`c2.startswith(c1)`) and report honest raw 3B supersession probes alongside deterministic M1 citation coverage; and (4) unmodeled runtime edges absent from static EDB MUST be covered by Marlin Scheme's bounded global-coupling fallback (`Periodic` / `OnSuspectUnmodeledEdges`), with fallback API USD and per-request wall-ms charged honestly against BOTH `Arm 2-InPlace` and `Arm 2-Delta-Tail`. */
+    }
+
     // -------------------------------------------------------------------------
     // Cross-Plane Boundary Records
     // -------------------------------------------------------------------------
@@ -217,6 +221,18 @@ package GraphKvEpochAndRouter {
         attribute directPerRequestLatencyTelemetryLogged : Boolean;
         attribute comparedAgainstBothArm2InPlaceAndDeltaTail : Boolean;
         attribute shadowRateSignedDeltaDisclosed : Boolean;
+    }
+
+    item def Phase10SchemePipelinedFallbackContract {
+        doc /* Phase 10 single-source-of-truth Scheme policy ownership, thin Rust
+           effect boundary, pipelined escalation fencing, multi-delta prefix
+           induction, and bounded global-coupling fallback admission contract. */
+        attribute schemeSingleSourceOfTruthPolicy : Boolean;
+        attribute rustThinProjectionAndEffectBoundaryOnly : Boolean;
+        attribute pipelinedEscalationEpochFenced : Boolean;
+        attribute multiDeltaChronologicalPrefixInductive : Boolean;
+        attribute boundedGlobalFallbackRescuesUnmodeledEdges : Boolean;
+        attribute fallbackCostAndWallChargedHonestly : Boolean;
     }
 
     // -------------------------------------------------------------------------
@@ -381,6 +397,19 @@ package GraphKvEpochAndRouter {
             p.rStarCompactionFencesStaleEpoch and p.edbComponentPartitionPreservesKnownEdges and
             p.unmodeledEdgeGlobalFallbackDisclosed and p.directPerRequestLatencyTelemetryLogged and
             p.comparedAgainstBothArm2InPlaceAndDeltaTail and p.shadowRateSignedDeltaDisclosed
+    }
+
+    calc def Phase10SchemePipelinedFallbackAdmitted {
+        doc /* Admits Phase 10 ONLY when Marlin Scheme owns all Graph-KV policy
+           logic, Rust tooling remains a thin zero-JSON projection + Tokio effect
+           boundary, pipelined escalations are epoch-fenced against compaction,
+           multi-delta appends preserve prefix induction, and bounded global
+           fallback rescues unmodeled runtime edges with honest cost accounting. */
+        in item p : Phase10SchemePipelinedFallbackContract;
+        return : Boolean;
+        p.schemeSingleSourceOfTruthPolicy and p.rustThinProjectionAndEffectBoundaryOnly and
+            p.pipelinedEscalationEpochFenced and p.multiDeltaChronologicalPrefixInductive and
+            p.boundedGlobalFallbackRescuesUnmodeledEdges and p.fallbackCostAndWallChargedHonestly
     }
 
     calc def UnifiedSystemBoundary {
@@ -718,6 +747,38 @@ package GraphKvEpochAndRouter {
             attribute :>> comparedAgainstBothArm2InPlaceAndDeltaTail = true;
             attribute :>> shadowRateSignedDeltaDisclosed = true;
         }
+        item admittedPhase10SchemePipelined : Phase10SchemePipelinedFallbackContract {
+            attribute :>> schemeSingleSourceOfTruthPolicy = true;
+            attribute :>> rustThinProjectionAndEffectBoundaryOnly = true;
+            attribute :>> pipelinedEscalationEpochFenced = true;
+            attribute :>> multiDeltaChronologicalPrefixInductive = true;
+            attribute :>> boundedGlobalFallbackRescuesUnmodeledEdges = true;
+            attribute :>> fallbackCostAndWallChargedHonestly = true;
+        }
+        item rejectedDuplicatedRustPolicy : Phase10SchemePipelinedFallbackContract {
+            attribute :>> schemeSingleSourceOfTruthPolicy = true;
+            attribute :>> rustThinProjectionAndEffectBoundaryOnly = false;
+            attribute :>> pipelinedEscalationEpochFenced = true;
+            attribute :>> multiDeltaChronologicalPrefixInductive = true;
+            attribute :>> boundedGlobalFallbackRescuesUnmodeledEdges = true;
+            attribute :>> fallbackCostAndWallChargedHonestly = true;
+        }
+        item rejectedUnfencedPipelinedEscalation : Phase10SchemePipelinedFallbackContract {
+            attribute :>> schemeSingleSourceOfTruthPolicy = true;
+            attribute :>> rustThinProjectionAndEffectBoundaryOnly = true;
+            attribute :>> pipelinedEscalationEpochFenced = false;
+            attribute :>> multiDeltaChronologicalPrefixInductive = true;
+            attribute :>> boundedGlobalFallbackRescuesUnmodeledEdges = true;
+            attribute :>> fallbackCostAndWallChargedHonestly = true;
+        }
+        item rejectedUnchargedFallbackCost : Phase10SchemePipelinedFallbackContract {
+            attribute :>> schemeSingleSourceOfTruthPolicy = true;
+            attribute :>> rustThinProjectionAndEffectBoundaryOnly = true;
+            attribute :>> pipelinedEscalationEpochFenced = true;
+            attribute :>> multiDeltaChronologicalPrefixInductive = true;
+            attribute :>> boundedGlobalFallbackRescuesUnmodeledEdges = true;
+            attribute :>> fallbackCostAndWallChargedHonestly = false;
+        }
         MayClaimPeerTask(openSlot, 7) and
             not MayClaimPeerTask(openSlot, 6) and
             not MayClaimPeerTask(claimedSlot, 8) and
@@ -762,6 +823,10 @@ package GraphKvEpochAndRouter {
             not DeltaTailComponentAuditAdmitted(rejectedStaleEpoch1SupersessionLeak) and
             not DeltaTailComponentAuditAdmitted(rejectedUnmodeledEdgeWithoutFallback) and
             not DeltaTailComponentAuditAdmitted(rejectedIndirectLatencyAttribution) and
+            Phase10SchemePipelinedFallbackAdmitted(admittedPhase10SchemePipelined) and
+            not Phase10SchemePipelinedFallbackAdmitted(rejectedDuplicatedRustPolicy) and
+            not Phase10SchemePipelinedFallbackAdmitted(rejectedUnfencedPipelinedEscalation) and
+            not Phase10SchemePipelinedFallbackAdmitted(rejectedUnchargedFallbackCost) and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

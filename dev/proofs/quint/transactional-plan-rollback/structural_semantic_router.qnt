@@ -668,4 +668,116 @@ module structural_semantic_router {
       componentDefectsCaught(edbComponentsMissingEdge) == 3
     })
   }
+
+  // 7. Phase 10: Pipelined Non-Blocking Escalation + Consecutive Multi-Delta R*
+  //    Lifecycle (D1 < R*, D2 < R*, D3 == R* Compact Fencing Pre-Compaction
+  //    Pipelined Escalation) + Bounded Global-Coupling Fallback Rescuing Unmodeled
+  //    Runtime Edges + 2 Negative Mutants (unfenced stale pipelined writeback,
+  //    skipped fallback on suspect unmodeled boundary).
+  type PipelinedEscalationState = {
+    epoch: int,
+    pendingDeltas: int,
+    rStar: int,
+    inFlightEscalationEpochs: Set[int],
+    admittedM2Writebacks: int,
+    stalePipelinedFenced: int,
+    stalePipelinedCorrupted: int
+  }
+
+  pure def initPipelinedState(rStar: int): PipelinedEscalationState = {
+    epoch: 1,
+    pendingDeltas: 0,
+    rStar: rStar,
+    inFlightEscalationEpochs: Set(),
+    admittedM2Writebacks: 0,
+    stalePipelinedFenced: 0,
+    stalePipelinedCorrupted: 0
+  }
+
+  pure def spawnPipelinedEscalation(s: PipelinedEscalationState): PipelinedEscalationState = {
+    ...s,
+    inFlightEscalationEpochs: s.inFlightEscalationEpochs.union(Set(s.epoch))
+  }
+
+  pure def appendDeltaOrCompactPipelined(s: PipelinedEscalationState): PipelinedEscalationState = {
+    val nextCount = s.pendingDeltas + 1;
+    if (nextCount < s.rStar) {
+      { ...s, pendingDeltas: nextCount }
+    } else {
+      { ...s, epoch: s.epoch + 1, pendingDeltas: 0 }
+    }
+  }
+
+  // Safe Anti-LWW drain: admits current-epoch escalations as M2 and fences stale pre-compaction ones!
+  pure def drainPipelinedSafe(s: PipelinedEscalationState, escEpoch: int): PipelinedEscalationState =
+    if (escEpoch == s.epoch) {
+      {
+        ...s,
+        inFlightEscalationEpochs: s.inFlightEscalationEpochs.exclude(Set(escEpoch)),
+        admittedM2Writebacks: s.admittedM2Writebacks + 1
+      }
+    } else {
+      {
+        ...s,
+        inFlightEscalationEpochs: s.inFlightEscalationEpochs.exclude(Set(escEpoch)),
+        stalePipelinedFenced: s.stalePipelinedFenced + 1
+      }
+    }
+
+  // Negative Mutant A: Unfenced pipelined drain admits a pre-compaction escalation into post-compaction epoch!
+  pure def drainPipelinedUnfencedMutant(s: PipelinedEscalationState, escEpoch: int): PipelinedEscalationState = {
+    ...s,
+    inFlightEscalationEpochs: s.inFlightEscalationEpochs.exclude(Set(escEpoch)),
+    admittedM2Writebacks: s.admittedM2Writebacks + 1,
+    stalePipelinedCorrupted: if (escEpoch != s.epoch) s.stalePipelinedCorrupted + 1 else s.stalePipelinedCorrupted
+  }
+
+  pure def invPipelinedSafe(s: PipelinedEscalationState): bool =
+    s.stalePipelinedCorrupted == 0 and s.pendingDeltas < s.rStar
+
+  // Bounded global-coupling fallback augments missing-edge EDB components with one compact boundary slice.
+  pure def applyBoundedGlobalFallback(
+    components: Set[Set[int]],
+    triggerFallback: bool,
+    boundarySlice: Set[int]
+  ): Set[Set[int]] =
+    if (triggerFallback) components.union(Set(boundarySlice)) else components
+
+  run pipelinedEscalationAndGlobalFallbackTest = {
+    // Part A: Multi-delta R*=3 chronological lifecycle overlapping in-flight pipelined escalations:
+    // Ep1 spawns pipelined escalation -> Delta-1 (1<3, still Ep1) -> Delta-2 (2<3, still Ep1) ->
+    // Delta-3 (3==R*, compacts Ep1 -> Ep2) -> Ep2 spawns fresh escalation -> drain fences Ep1, admits Ep2!
+    val p0 = initPipelinedState(3);
+    val p1 = spawnPipelinedEscalation(p0);
+    val p2 = appendDeltaOrCompactPipelined(p1);
+    val p3 = appendDeltaOrCompactPipelined(p2);
+    val p4 = appendDeltaOrCompactPipelined(p3);
+    val p5 = spawnPipelinedEscalation(p4);
+    val pSafe1 = drainPipelinedSafe(p5, 1);
+    val pSafe2 = drainPipelinedSafe(pSafe1, 2);
+    val pMutant = drainPipelinedUnfencedMutant(p5, 1);
+
+    // Part B: Missing-edge EDB splits 3-hop {18, 34, 10} -> component-only drops to 3/4,
+    // while Marlin Scheme's bounded global-coupling fallback rescues recall to 4/4!
+    val edbMissing = Set(Set(6, 27), Set(8, 31), Set(18, 34), Set(10), Set(17, 29), Set(22), Set(25));
+    val boundarySlice = Set(10, 18, 34);
+    val rescued = applyBoundedGlobalFallback(edbMissing, true, boundarySlice);
+    val skippedMutant = applyBoundedGlobalFallback(edbMissing, false, boundarySlice);
+
+    init.expect(and {
+      p2.epoch == 1 and p2.pendingDeltas == 1,
+      p3.epoch == 1 and p3.pendingDeltas == 2,
+      p4.epoch == 2 and p4.pendingDeltas == 0,
+      pSafe2.admittedM2Writebacks == 1,
+      pSafe2.stalePipelinedFenced == 1,
+      invPipelinedSafe(pSafe2),
+      // Negative Mutant A caught: unfenced stale pipelined escalation corrupts epoch 2!
+      not(invPipelinedSafe(pMutant)),
+      pMutant.stalePipelinedCorrupted == 1,
+      // Bounded global fallback rescues missing-edge recall 3/4 -> 4/4; skipped mutant stays at 3/4!
+      componentDefectsCaught(edbMissing) == 3,
+      componentDefectsCaught(rescued) == 4,
+      componentDefectsCaught(skippedMutant) == 3
+    })
+  }
 }
