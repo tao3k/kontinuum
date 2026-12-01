@@ -16,6 +16,14 @@ C11, Apple Accelerate, and Metal GPU native substrate (zero Python control
 plane, zero Rust sidecar). All local modules are mounted declaratively through
 [[file:init.ss][init.ss]] (=yuanxu!=).
 
+*Ecosystem Boundary*: Kontinuum focuses strictly on *pure inference engine*
+responsibilities (0-ULP Metal/CPU kernels, COW KV slab arena, Radix prefix
+cache, continuous batching, SRFI-226 continuations, Byte-DFA/sparse LM-head).
+*Marlin* (=marlin-agent-core=) owns the Scheme-first Agent Core (Open-EDB
+structural search, Org context projection, agent routing/grounding policy),
+while *Agent Gateway & WEAVER* own Governance (Cedar Zero-Trust policy),
+provider routing, retries, budgets, and Frontier model dispatch.
+
 Instead of treating branching search, semantic validation retry, and tool-call
 suspension as stateless HTTP resubmission loops around a black-box engine,
 Kontinuum co-manages execution state (delimited continuations) and paged
@@ -35,13 +43,14 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   subsequent writes allocate fresh private blocks at block boundaries (and
   isolate shared partial blocks on mid-block writes).
 - *Deterministic Metal Inference (0-ULP Scope)*: Custom Metal =FP16= and
-  5-tile cross-kernel =Q4_0= =simdgroup_matrix= (=half8x8 x half8x8 -> float8x8=
-  across =8x32=, =8x64=, =16x64=, =32x64=, =64x64= tiles in
-  [[file:csrc/metal/kontinuum_shaders_gemm.h][csrc/metal/kontinuum_shaders_gemm.h]]) paired with Split-8 COW-Coalesced
-  register-resident FlashGQA over FP16 KV slabs with FP32 accumulation
+  cross-kernel =Q4_0= =simdgroup_matrix= (=half8x8 x half8x8 -> float8x8=,
+  including compact 1.5 KB =1sg_8x16_f16a= decode, 4-SG =BK=64=
+  =4sg_64x64_bk64_f16a= prefill, and batch-independent static Split-K in
+  [[file:csrc/metal/kontinuum_shaders_gemm.h][csrc/metal/kontinuum_shaders_gemm.h]]) paired with Split-32/Split-8
+  COW-Coalesced FlashGQA over FP16 KV slabs with FP32 accumulation
   ([[file:csrc/metal/kontinuum_shaders_flash_gqa.h][csrc/metal/kontinuum_shaders_flash_gqa.h]]). Under =deterministic_gemm = 1=
   (always active for =Q4_0=; active for =FP16= at =B < 24= or when forced),
-  logits match bit-for-bit (=memcmp == 0=) across =B=1..128=, arbitrary
+  logits match bit-for-bit (=memcmp == 0=) across =B=1..512=, arbitrary
   batch-row permutations, chunked causal prefill, shared vs. diverged COW slabs,
   and mid-block COW fork/rollback across all 24/36 Transformer layers on Apple
   M2 Pro. The optional =FP16= MPS fast path (=deterministic_gemm = 0=, =B >= 24=)
@@ -52,8 +61,8 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   ===>= return types power all hot-path runtime/server structs and all 15
   Yuanxu object modules, while Gerbil-POO (=:clan/poo/*=, sealed =Record= /
   =Function.= / =ObjectContract.=) governs open prototype inheritance
-  (=RecurrentState.=, =TileTarget.=), declarative =yuanxu!= mounts, and Band-5
-  monotonic profile floors; incremental =:gerbil-ascent= Datalog handles KV
+  (=RecurrentState.=, =TileTarget.=), declarative =yuanxu!= mounts, and engine
+  profile contracts; incremental =:gerbil-ascent= Datalog handles KV
   tiering/ETA planning, Autellix PLAS fairness, and tile-wave admissibility.
 - *Native Gerbil v0.19 HTTP/1.1 + SSE + Verified Tool-Plan Gateway*: Single
   compiled binary managed as a Yuanxu module ([[file:server/http-gateway/build.ss][server/http-gateway/build.ss]], [[file:server/http-gateway/main.ss][server/http-gateway/main.ss]]) directly on Gerbil v0.19
@@ -88,7 +97,7 @@ and explicit scope boundaries:
 | Architecture Claim | User Value | Verified Evidence (Apple M2 Pro, 32 GB) | Explicit Scope & Open Boundaries |
 |--------------------+------------+-----------------------------------------+----------------------------------|
 | *Continuation-native* | Snapshot execution position and explore or rewind branches from one point | Multi-shot =reset=/=shift=, 3-tag prompt nesting, continuation marks, linear one-shot replay rejection, and SRFI-226 =parameterize=/=dynamic-wind= tests ([[file:t/yanxu/Runtime/continuation/continuation-test.ss][continuation-test.ss]]); 3B =Q4_0= rollback recovery *4.48x--11.52x* faster than external resubmit and *2.06x--2.08x* faster than warm prefix cache (=462--590 ms= absolute recovery, [[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]) | Logical state restore takes =0.04 ms= and slab release =0.01 ms=; =98.0%--99.77%= of real rollback time is GPU recomputation, reported separately in Experiment 2. |
-| *POO-typed* | Reject invalid interfaces, profiles, states, and manifests at module/contract boundaries | Sealed =Record=/=Function.= contracts across all 17 Yuanxu mounts, Band-5 monotonic profile floor, 4-domain LR+POO semantic validators ([[file:t/yanxu/Compiler/contract-decoder/contract-decoder-test.ss][contract-decoder-test.ss]]) | POO checks interface shapes, sealed records, profile floors, and manifests at mount/boundary time; dynamic LLM token semantics (SQL/JSON/TS validity), arena capacity, and one-shot replay remain runtime checks. |
+| *POO-typed* | Reject invalid interfaces, profiles, states, and manifests at module/contract boundaries | Sealed =Record=/=Function.= contracts across all 17 Yuanxu mounts, orthogonal engine profile contracts, 4-domain LR+POO semantic validators ([[file:t/yanxu/Compiler/contract-decoder/contract-decoder-test.ss][contract-decoder-test.ss]]) | POO checks interface shapes, sealed records, engine profiles, and manifests at mount/boundary time; dynamic LLM token semantics (SQL/JSON/TS validity), arena capacity, and one-shot replay remain runtime checks. |
 | *Ascent-scheduled* | Schedule requests, KV tiers, and tile waves by dependency, ETA, and fairness policy | Autellix PLAS scheduling (=10.72x= short-agent TTFT gain in synthetic trace), Continuum Radix-TTL (=3.3x= HTTP Turn 2 resume), continuous-batching HTTP/SSE stress at concurrency 1/4/8/16 (*100.0%* completion across 64 reqs, =802 ms= cold boot, conc=1 TTFT p50 *336 ms*, conc=4 *921 ms*, flat *2.92 GB* RSS, =0= leaks, =0= deadlocks) | Under heavy concurrent prefill saturation (conc=16), queue wait still reflects serialized 64-token prefill chunks (~76% linear =Q4_0= SGMM compute; see [[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]). |
 | *COW KV* | Share prompt prefixes across active branches without duplicating full KV history | Real 3.09B =Q4_0= + FP16 KV (=36 KB/tok=) + Split-8 COW-Coalesced FlashGQA Experiment 1 ([[file:dev/evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]]): =0.38--0.55 MB= marginal KV per branch across 512/2K/4K (vs =144.5 MB/branch= eager), 4K/64 branches in *180 MB* (eager OOM at 27 branches in 4 GB), 4K COW decodes *2.33x--2.62x faster* than eager at 8--16 branches (*+18.1 ms/branch* at 4K/8 vs *+411.1 ms/branch* eager), mid-block COW -97.0% copy, zero leaks | Zero physical copy at fork time for shared prefix blocks; block-boundary writes allocate new private blocks; mid-block writes (=refcount > 1=) copy only the single shared tail slab via =kont_seq_ensure_writable_block=. |
 | *0-ULP* | Reproducible logits independent of batch composition under fixed configuration | Verified =memcmp == 0= (=kont_metal_batch_logits_fnv64=) across 5-tile SGMM =Q4_0= (=8x32/8x64/16x64/32x64/64x64=, =B=1..128=), Split-8 COW-Coalesced FlashGQA (=D=64= & =D=128=), chunked causal prefill vs =B=1=, mixed-batch row reordering, and mid-block COW fork/rollback on 36L =Qwen2.5-3B Q4_0= and 24L =Qwen2.5-0.5B Q4_0= | Holds under =deterministic_gemm = 1= (always on for =Q4_0=; on for =FP16= when =B < 24= or forced). Does *not* hold on the optional =FP16= MPS fast path (=B >= 24=, =deterministic_gemm = 0=). |
@@ -153,7 +162,7 @@ via =gerbil build=, and governed by 3-axis orthogonal profiles (=exec.*=,
 
 | Mount | Domain Path | Key Modules | Responsibility |
 |-------+-------------+-------------+----------------|
-| =Profiles= | [[file:profiles/inference-profiles/interface.ss][profiles/]] | =inference-profiles= | 3-axis orthogonal profile registry and Band-5 monotonic governance floor. |
+| =Profiles= | [[file:profiles/inference-profiles/interface.ss][profiles/]] | =inference-profiles= | 3-axis orthogonal engine profile registry (=exec.*=, =tiering.*=, =assurance.*=; external Governance lives in Agent Gateway / WEAVER). |
 | =Runtime= | [[file:runtime/continuation/interface.ss][runtime/]] | =continuation=, =thread-scheduler=, =batch-coalescer=, =recurrent-state=, =inference-engine= | SRFI-226 delimited continuations, unified N:M native Gambit thread nurseries + SRFI-230 atomics (`:std/sync/nursery`, `:std/sync/channel`, zero Fiber/Actor split), continuous batching, PLAS, Radix-TTL and vocabulary-sized token masks, POO =RecurrentState.= (=PagedKVState.=, =MLAState.=, =HybridSSMState.=), MCTS search, and tool suspend/resume. |
 | =Compiler= | [[file:compiler/graph-ir/interface.ss][compiler/]] | =graph-ir=, =extension-registry=, =contract-decoder=, =ascent-scheduler= | Semantic Compute Graph IR with POO incremental repair, =CompilerExtensionManifest= + Ascent admissibility gate, 4-domain =gerbil-parser= LR + POO semantic rollback, and retained =gerbil-ascent= KV/ETA + selective fact-invalidation planner. |
 | =Kernel= | [[file:kernel/tile-pipeline/interface.ss][kernel/]] | =tile-pipeline=, =tile-schedule=, =ring-buffer=, =substrate= | Scheme =def-tile-pipeline= DSL with POO target extensibility (ADR-0003), Ascent linear-effect & wave verifier, lock-free off-heap command ring, and modular C11 / Accelerate / Metal / CUDA substrate (=csrc/=). |
@@ -241,6 +250,8 @@ Kontinuum is intentionally *not*:
   (see [[file:dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR-0002]]);
 - a CFG-only constrained-decoding library that discards prefix KV caches on
   semantic validation failures;
+- an agent governance engine, Cedar policy evaluator, or Frontier provider
+  gateway (those responsibilities belong strictly to Agent Gateway / WEAVER);
 - an unverified ad-hoc concurrency runtime where KV slab refcounts, nursery
   cancellation, or cross-device ownership are tested only by happy-path smoke
   runs.

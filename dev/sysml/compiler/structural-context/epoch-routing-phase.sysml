@@ -70,6 +70,10 @@ package GraphKvEpochAndRouter {
         doc /* Phase 10 Scheme-First Policy Consolidation, Pipelined Escalation & Bounded Global-Coupling Fallback Contract: (1) ALL Graph-KV routing, verbatim grounding, Open-EDB connected-component partitioning, bounded global-coupling fallback triggering, R* compaction policy, and Arm 2 break-even disposition logic MUST live in Marlin Gerbil Scheme (`scheme/policy/graph-kv-routing.ss`, zero JSON in Scheme, `StyleCostTuple = (0 0 0)`), while Rust `crates/marlin-agent-tooling` MUST remain strictly a thin zero-JSON `RootedSchemeObject` value projection and native Tokio/HTTP/gRPC effect boundary with zero duplicated policy engines; (2) raw-evidence escalations MAY overlap asynchronously behind subsequent local Metal waves ONLY when every in-flight escalation carries its exact `consult_epoch` and Anti-LWW fences stale pre-compaction writebacks (`rejected_stale_epoch`); (3) consecutive multi-delta chronological appends (`D1 < R*`, `D2 < R*`) MUST preserve inductive prefix stability (`c2.startswith(c1)`) and report honest raw 3B supersession probes alongside deterministic M1 citation coverage; and (4) unmodeled runtime edges absent from static EDB MUST be covered by Marlin Scheme's bounded global-coupling fallback (`Periodic` / `OnSuspectUnmodeledEdges`), with fallback API USD and per-request wall-ms charged honestly against BOTH `Arm 2-InPlace` and `Arm 2-Delta-Tail`. */
     }
 
+    requirement <'REQ-PHASE11-PURE-ENGINE-AND-WEAVER-SEPARATION'> pureEngineFocusAndWeaverBoundary : 'KontinuumInvariant' {
+        doc /* Phase 11 Pure Inference-Engine Focus & Three-Layer Ecosystem Separation Contract: (1) Governance (Cedar Zero-Trust policy, budgets, provider routing, retries, and Frontier dispatch) is removed from Kontinuum and Marlin and owned strictly by Agent Gateway / WEAVER; Kontinuum owns pure inference-engine execution, 0-ULP kernels, COW KV/Radix custody, and SRFI-226 continuations, while Marlin owns the Scheme-first Agent Core; (2) Phase 11 Metal Q4_0 kernels (`1sg_8x16_f16a`, `4sg_64x64_bk64_f16a`) and static Split-K (`s2` square `K>=N`, `s8` wide-K `K>=4*N` via deterministic 8-way binary-tree `splitk_reduce`) MUST remain strictly independent of dynamic batch size `B` and pass bit-exact `memcmp == 0` 0-ULP parity across `B=1..64` and `dim=896,2048`; and (3) any ablated kernel candidate that regresses throughput or breaks 0-ULP MUST be pruned before merge. */
+    }
+
     // -------------------------------------------------------------------------
     // Cross-Plane Boundary Records
     // -------------------------------------------------------------------------
@@ -233,6 +237,17 @@ package GraphKvEpochAndRouter {
         attribute multiDeltaChronologicalPrefixInductive : Boolean;
         attribute boundedGlobalFallbackRescuesUnmodeledEdges : Boolean;
         attribute fallbackCostAndWallChargedHonestly : Boolean;
+    }
+
+    item def Phase11EngineSiliconAndBoundaryContract {
+        doc /* Phase 11 pure inference-engine silicon & 3-layer ecosystem
+           separation contract (Kontinuum Engine -> Marlin Agent Core |
+           Separated Agent Gateway & WEAVER). */
+        attribute governanceRemovedToWeaverGateway : Boolean;
+        attribute kontinuumPureInferenceEngineOnly : Boolean;
+        attribute staticSplitKS2S8BatchIndependent : Boolean;
+        attribute metal1sgF16aAnd4sgBk64ZeroUlp : Boolean;
+        attribute regressiveAblationCandidatesPruned : Boolean;
     }
 
     // -------------------------------------------------------------------------
@@ -410,6 +425,18 @@ package GraphKvEpochAndRouter {
         p.schemeSingleSourceOfTruthPolicy and p.rustThinProjectionAndEffectBoundaryOnly and
             p.pipelinedEscalationEpochFenced and p.multiDeltaChronologicalPrefixInductive and
             p.boundedGlobalFallbackRescuesUnmodeledEdges and p.fallbackCostAndWallChargedHonestly
+    }
+
+    calc def Phase11EngineBoundaryAdmitted {
+        doc /* Admits Phase 11 ONLY when Governance is separated to Agent Gateway
+           / WEAVER, Kontinuum remains strictly a pure inference engine, static
+           s2/s8 Split-K and Metal Q4_0 kernels preserve batch-independent 0-ULP
+           parity, and regressive ablated candidates are pruned. */
+        in item p : Phase11EngineSiliconAndBoundaryContract;
+        return : Boolean;
+        p.governanceRemovedToWeaverGateway and p.kontinuumPureInferenceEngineOnly and
+            p.staticSplitKS2S8BatchIndependent and p.metal1sgF16aAnd4sgBk64ZeroUlp and
+            p.regressiveAblationCandidatesPruned
     }
 
     calc def UnifiedSystemBoundary {
@@ -779,6 +806,27 @@ package GraphKvEpochAndRouter {
             attribute :>> boundedGlobalFallbackRescuesUnmodeledEdges = true;
             attribute :>> fallbackCostAndWallChargedHonestly = false;
         }
+        item admittedPhase11PureEngine : Phase11EngineSiliconAndBoundaryContract {
+            attribute :>> governanceRemovedToWeaverGateway = true;
+            attribute :>> kontinuumPureInferenceEngineOnly = true;
+            attribute :>> staticSplitKS2S8BatchIndependent = true;
+            attribute :>> metal1sgF16aAnd4sgBk64ZeroUlp = true;
+            attribute :>> regressiveAblationCandidatesPruned = true;
+        }
+        item rejectedEngineEmbeddedGovernance : Phase11EngineSiliconAndBoundaryContract {
+            attribute :>> governanceRemovedToWeaverGateway = false;
+            attribute :>> kontinuumPureInferenceEngineOnly = true;
+            attribute :>> staticSplitKS2S8BatchIndependent = true;
+            attribute :>> metal1sgF16aAnd4sgBk64ZeroUlp = true;
+            attribute :>> regressiveAblationCandidatesPruned = true;
+        }
+        item rejectedBatchDependentSplitK : Phase11EngineSiliconAndBoundaryContract {
+            attribute :>> governanceRemovedToWeaverGateway = true;
+            attribute :>> kontinuumPureInferenceEngineOnly = true;
+            attribute :>> staticSplitKS2S8BatchIndependent = false;
+            attribute :>> metal1sgF16aAnd4sgBk64ZeroUlp = true;
+            attribute :>> regressiveAblationCandidatesPruned = true;
+        }
         MayClaimPeerTask(openSlot, 7) and
             not MayClaimPeerTask(openSlot, 6) and
             not MayClaimPeerTask(claimedSlot, 8) and
@@ -827,6 +875,9 @@ package GraphKvEpochAndRouter {
             not Phase10SchemePipelinedFallbackAdmitted(rejectedDuplicatedRustPolicy) and
             not Phase10SchemePipelinedFallbackAdmitted(rejectedUnfencedPipelinedEscalation) and
             not Phase10SchemePipelinedFallbackAdmitted(rejectedUnchargedFallbackCost) and
+            Phase11EngineBoundaryAdmitted(admittedPhase11PureEngine) and
+            not Phase11EngineBoundaryAdmitted(rejectedEngineEmbeddedGovernance) and
+            not Phase11EngineBoundaryAdmitted(rejectedBatchDependentSplitK) and
             not NonPrefixKvAdmitted(0, true, 0, 2, 50, true, true) and
             NonPrefixKvAdmitted(2, true, 0, 2, 50, true, true) and
             not NonPrefixKvAdmitted(2, false, 0, 2, 50, true, true)

@@ -46,6 +46,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_splitk_reduce;
     id<MTLComputePipelineState> pso_gemm_q4_8sg_8x64;
     id<MTLComputePipelineState> pso_gemm_q4_1sg_8x16;
+    id<MTLComputePipelineState> pso_gemm_q4_1sg_8x16_f16a;
     id<MTLComputePipelineState> pso_gate_up_swiglu_q4_1sg_8x8;
     id<MTLComputePipelineState> pso_gate_up_swiglu_q4_8x64;
     id<MTLComputePipelineState> pso_gate_up_swiglu_q4_32x64;
@@ -57,6 +58,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_gemm_q4_32x64;
     id<MTLComputePipelineState> pso_gemm_q4_64x64;
     id<MTLComputePipelineState> pso_gemm_q4_64x64_f16a;
+    id<MTLComputePipelineState> pso_gemm_q4_4sg_64x64_bk64_f16a;
     id<MTLComputePipelineState> pso_rope_scatter;
     id<MTLComputePipelineState> pso_rope_scatter_f16;
     id<MTLComputePipelineState> pso_paged_gqa;
@@ -115,7 +117,7 @@ typedef struct { uint64_t qs_offset_bytes; uint32_t B; uint32_t K; uint32_t max_
 #define KONT_MPS_CACHE_CAP 32
 #define KONT_FLASH_STRICT_SPLITS 8u
 #define KONT_FLASH_FAST_SPLITS 32u
-#define KONT_Q4_MAX_SPLITK 4u
+#define KONT_Q4_MAX_SPLITK 8u
 
 /* Retained independently by the slot and completion block so delayed delivery
  * never dereferences reusable slot storage. */

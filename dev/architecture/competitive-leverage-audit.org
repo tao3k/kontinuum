@@ -2,1029 +2,157 @@
 #
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-#+TITLE: Where Kontinuum can reduce the cost of a verified agent task
-#+DATE: 2026-11-28
+#+TITLE: Kontinuum Engine Leverage & Engine-to-Agent Architecture Audit
+#+DATE: 2026-12-01
 
-* Product decision
-
-Start with tool plans that reference earlier results and carry a shared budget.
-Sell the ability to finish a valid plan with less regeneration and to explain
-which part changed. A customer can count accepted plans, inspect executed tool
-calls and measure GPU time. One workload exercises Gerbil-Parser, Gerbil-POO,
-Gerbil-Ascent and native KV ownership through a public serving entry point.
-For long-lived sessions the opportunity grows with the amount of reusable
-application state. POO can keep an indexed dependency graph across requests,
-Ascent can answer which branches a changed fact affects, and a Scheme
-continuation can preserve the model and parser position for the repair.
-Measure how much work a change causes per accepted task.
-
-For example, after a search and a quote, an agent proposes a reservation with
-a stale quote ID or a price over budget. The application can identify the
-invalid argument. The engine would preserve the validated prefix, restore
-the parser and model to the start of the affected clause, and sample a new
-suffix. A tool that has already performed a write needs a durable receipt and
-an application-defined retry policy. Restoring an inference continuation alone
-cannot undo an external write. This is a proposed acceptance scenario.
-
-* Deployment tiers, strongest adversarial baseline, and formal phase diagram
+* Ecosystem separation: Inference Engine -> Agent Core | Agent Gateway & WEAVER
 :PROPERTIES:
-:CUSTOM_ID: adversarial-phase-diagram
+:CUSTOM_ID: ecosystem-separation
 :END:
 
-Separate domain search ownership from engine KV custody before claiming any
-end-to-end multiplier. Marlin (=marlin-agent-core=) owns structural search,
-Org Elements / GQL / ASP AST projection, dual-digest evidence chains
-(=evidence-chain.ss=), DE01/ATMS/Dusa signals and Tarjan SCC graphs;
-Kontinuum consumes only a thin bound Graph-KV interface without duplicating a
-search engine. Formal verification follows a non-overlapping triad: SysML v2
-declares module ownership, requirements and cross-plane boundary predicates;
-Lean 4 proves unbounded algebraic, optimization, cache-simulation,
-DAG-semantic and phase-diagram theorems; Quint checks finite concurrent
-protocol interleavings, stateful TTL clocks and negative mutants without
-duplicating Lean arithmetic.
-[[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml::package GraphKvEpochAndRouter][Ownership, requirements and boundary contracts]] ·
-[[file:../sysml/clause/c4-context.sysml::calc def BeyondPrefixGraphKvBoundary][Cross-plane admission witness]]
-
-As a core proposition, measure engine-internal Graph-KV claims against the
-strongest adversarial baseline: *Marlin (full search + topology sort +
-dual-digest) + vLLM/SGLang (APC/Radix + Session Handle + LRU + ngram
-spec-decode)*. Any Kontinuum speedup over this baseline must arise from
-engine-internal topology/custody awareness and must explicitly debit
-Kontinuum's raw kernel latency ratio =\kappa = \text{kappa10} / 10= relative
-to the competitor (currently ~3.7–4.5× on local Metal Qwen2.5-0.5B prefill).
-
-| Operating tier / model | Verified leverage mechanism (Lean 4 + Quint) | Exact 10× threshold / witness | Red-Team falsifier (where it loses or ties) |
-|------------------------+----------------------------------------------+-------------------------------+---------------------------------------------|
-| Tier 0: Peer shared Org-mode epochs (works on closed APIs / vLLM / SGLang without self-hosting Kontinuum) | Frozen =L0/L1= backbone (=P=) + ASCENT-filtered =L2/L3= delta tail (=dScope=) + lock-free peer CAS claiming (no Main/Sub-Agent hierarchy). | Global discrete optimum =R^*= satisfies =A \cdot dScope \cdot (R^*-1)R^* \le 2P \le A \cdot dScope \cdot R^*(R^*+1)=. At =A=16, P=8000, L3=400, dScope=20, R^*=7=: 1,881,600 vs 119,040 (*15.80×* vs naive mutable shared prefix); saves exact =(A-1)P= cold tokens vs siloed agent chats. | When scoped churn reaches =A \cdot dScope \ge P=, =R^*=1= and frozen epochs collapse to rebuilding every round (=high_churn_collapses_to_r1=). |
-| Tier 1: Decoupled Shared-Context Consultation & Feedback Loop (open Kontinuum peers + closed Frontier models sharing one Org-mode context, distinct from prompt-level vLLM Semantic Router) | Local open peers + Marlin accumulate & distill M1 evidence (=tRaw \to tDistilled=) first; Frontier is consulted on compact distilled slices at evidence hazards (=epistemic_conflict=, defeater, open frontiers, competing worlds) OR Frontier capability classes (=worldKnowledge=, =deepCodeAudit=, =adversarialRedTeam=), and feedback writes back into shared Org context (Anti-LWW =M2-frontier-advisory= -> oracle-gated =M1=) inherited by all peers. | Deep code audit / adversarial review witness (=tRaw=50, tDistilled=3, kExplore=15, kAudit=1, kDrill=1, kFollowup=10=, 100% COLD Frontier pricing): *15,500 vs 400 = 38.75×* cheaper than warm vLLM prompt-level routing (=decoupled_tenfold_vs_vllm_router_witness=). | 1. Pure one-shot world-knowledge query (=kExplore=kFollowup=0, tDistilled=tRaw=) ties vLLM router at *1.0×* (=oneshot_world_knowledge_parity=). 2. Lossy distillation forcing 12 cold drill-downs costs 7,504 vs 1,400 (=lossy_distillation_drilldown_falsifier=). 3. Large un-distilled closed-API prefixes hit the *TTL trap* (12,331 vs 10,500, =ttl_trap_counterexample=) unless distilled or window-coalesced (=2,831=). |
-| Tier 2 (Lever B, 0-ULP on standard dense models): Proactive Zombie-KV HBM Reclaim | ASCENT source invalidation immediately frees zombie KV slabs after GPU ticket retirement and zero shared-prefix refs, preventing cyclic LRU HBM thrashing. | When =M + 1 \le \text{cap} < M + Z=, LRU scores exact *0/M* hits per cycle (=lru_cyclic_thrashing_zero_hits=) while Kontinuum holds *M/M* hits (=kont_all_live_hits=). | When HBM is over-provisioned (=M + Z \le \text{cap}=), LRU also scores *M/M* hits (*1.0×* parity, =lru_overprovisioned_full_hits=). Premature reclaim under in-flight GPU tickets or shared prefixes causes UAF/corruption (caught in =zombie_kv_hbm_reclaim.qnt=). |
-| Tier 2 (Lever A, explicit =ModelSpec=): DAG-Attention + Tree-RoPE non-prefix KV | Ancestor-only =treeRopePos= and DAG causal mask keep KV bit-exact for every node outside the edited node's forward cone across variable-length edits (=dag_nonprefix_kv_exact=). | Warm prefill clears 10× vs 1D linear prefix cache iff =20 \cdot \bar{c} \le N= (=dag_warm_tenfold_iff=). | Dense chains or giant Tarjan SCC cliques where =\bar{c} = N= fail (=dag_dense_scc_falsifier=); standard dense causal models are explicitly forbidden from non-prefix skip (=dense_causal_forbids_skip=). |
-
-Charging raw kernel latency =\kappa = \text{kappa10} / 10= end-to-end against
-the strongest baseline (=unified_tenfold_phase_diagram_iff=) yields four
-mechanized regimes in =phase_diagram_witnesses=:
-
-- *No HBM thrashing, dense model, current \kappa = 4.0×*: Kontinuum loses
-  (60,010 vs 15,100 scaled units; 3.97× slower). Host-only lookup wins cannot
-  overcome a 4× raw GPU deficit.
-- *HBM thrashing cliff (50× prefill) + 4× forced-span decode, current \kappa = 4.0×*:
-  Kontinuum wins *4.29×* end-to-end (60,100 vs 14,010), yet still misses 10×.
-- *Same 0-ULP HBM thrashing cliff + 4× forced-span decode at \kappa = 1.5×*:
-  clears 10× end-to-end (*11.43×*, 60,100 vs 5,260).
-- *Certified DAG-Attention (25× prefill) + 5× forced-span decode at \kappa = 1.5×*:
-  clears 10× end-to-end (*10.00×*, 60,100 vs 6,010) even without HBM pressure.
-
-Thin zero-duplication Scheme integration (=Compiler.graph-kv-bridge=) and the
-true-SMP HTTP/JSON gateway (=/v1/graph-kv/{epoch,consult,reconcile}=, configured
-via explicit =graph-kv-gateway-config= / =KONTINUUM_GRAPH_KV_*= env overrides with
-fail-closed HTTP 400 validation and native C11 =kont_arena_t= + =kont_radix_t=
-custody, bridged from Marlin's Rust gRPC =SearchGateway= / =AppServer= using
-official =reqwest= + =url= + =serde= + =wiremock= loopback-only =.no_proxy()=
-client and official Gerbil =:std/net/http/client= + =:std/encoding/hex=) realize
-Tiers 0/1 and Tier 2 Lever B without embedding a Rust sidecar in Kontinuum.
-On Kontinuum's native C11 =kont_arena_t= + =kont_radix_t= substrate (64 KiB
-slabs, 20 cycles, =M=256= live backbones, =Z=256= transient zombies, =cap=384=),
-LRU records *0 / 5,120* hits (384 peak slabs, 8.35 ms host slab time) whereas
-Lever B proactive reclaim records *5,120 / 5,120* hits (257 peak slabs, 3.40 ms
-host slab time, 0 leaked slabs on destroy). At =M=64, Z=64, cap=128=
-(over-provisioned Red-Team control), both arms score *1,280 / 1,280* hits
-(1.0× hit parity, with 65 vs 128 peak slabs).
-
-Live upstream DeepSeek API comparison (=benchmarks/deepseek-graph-kv-comparison.ss --live=,
-=https://api.deepseek.com/anthropic=, =deepseek-flash=, =run=1796054331924=,
-19,860 B shared =L0/L1= Org backbone, each arm isolated with a distinct nonce
-header so zero cross-arm prefix-cache leakage can occur):
-
-| Arm (6-turn peer code-audit workload) | API calls | Cold input tok | Upstream =cache_read= tok | Hit % | Effective bill units (10:1) | DeepSeek API wall (ms) |
-|---------------------------------------+-----------+----------------+---------------------------+-------+-----------------------------+------------------------|
-| Arm 1: Naive mutable prefix baseline | 6 | 40,076 | 0 | 0.0% | 400,760 (1.00×) | 6,368.5 |
-| Arm 2: Tier 0 Frozen =L0/L1= Org Epoch (0 local GPU) | 6 | 7,502 | 32,640 | 81.3% | 107,660 (3.72×) | 7,372.5 |
-| Arm 3: Tier 1A Structural Router + TTL Coalescer | 2 | 6,850 | 6,528 | 48.8% | 75,028 (5.34×) | 2,196.8 |
-| Arm 4: Tier 1B Decoupled Distilled Audit + Writeback | 1 | 151 | 0 | 0.0% | 1,510 (265.4× vs Arm 1; 71.3× vs Arm 2) | 1,174.5 |
-
-Arm 4 figures report upstream DeepSeek API spend/latency only; local Marlin
-search/distillation and open-weight Kontinuum turns for the offloaded exploration
-and post-writeback remediation steps are debited separately on local hardware.
-
-Phase 2 live joint hardware & cross-process verification
-(=benchmarks/phase2-joint-metal-marlin-deepseek.ss --live-deepseek=,
-=run=1796059558589=, real true-SMP Metal =kontinuum-serve= on Apple M2 Pro with
-=Qwen/Qwen2.5-0.5B-Instruct= Q4_0 + real Marlin =reconcile-search-evidence-chain=
-+ live DeepSeek =deepseek-flash= at explicit rates =USD 0.28 / 0.028 / 0.42= per 1M
-tokens and local Apple Silicon amortization =USD 0.50/GPU-hr=):
-
-- *Live Apple M2 Pro Metal Lever B (single-writer scheduler handoff)*: Pinning
-  two real Metal sessions (=sess-parser=, =sess-alloc=) sharing a 36-section
-  frozen Org backbone holds *183* live COW slabs (=live_pinned_sessions = 2=).
-  A comment-only edit on =src/allocator.rs= is proved structurally invariant by
-  Marlin dual-digest in 15.35 ms (*183* slabs retained, *0* evicted). A
-  structural AST edit on =src/allocator.rs= (9.29 ms Marlin reconcile ->
-  =/v1/graph-kv/reconcile= -> single-writer scheduler drain) physically drops
-  Metal =live_cow_slabs= from *183 -> 178* (*5* live Metal HBM slabs freed,
-  =proactive_zombie_releases = 1=, =live_pinned_sessions = 1=), while surviving
-  peer =sess-parser= retains =radix_ttl_hit = true= with *2,825* cached Metal KV
-  tokens.
-- *Cross-process Rust Marlin <-> live Metal Kontinuum wire verification*:
-  =marlin-agent-tooling= (=live_kontinuum_serve_wire_contract_roundtrip=,
-  =reqwest 0.13.5= + strict =serde::Deserialize=) passes all 7 live endpoints
-  (=/v1/graph-kv/{epoch,consult,reconcile}=) against the running true-SMP Metal
-  =kontinuum-serve= in 0.02 s with zero schema drift, alongside 4/4 offline
-  wiremock + live tonic gRPC =SearchGatewayService= tests and 0 =asp-rust=
-  diagnostics across all bridge code.
-- *Honest End-to-End Joint Total Ledger (debited local Metal + Marlin + DeepSeek API)*:
-
-| Arm (6-turn peer audit, 36 Org sections) | API calls | API cold / warm / out tok | Local Metal 5-turn + Marlin (ms) | End-to-end wall (ms) | API USD | Local USD (0.50/hr) | Joint Total USD |
-|------------------------------------------+-----------+---------------------------+----------------------------------+----------------------+---------+---------------------+-----------------|
-| Arm 1: Naive mutable All-DeepSeek | 6 | 18,536 / 0 / 819 | 0.0 | 8,015.4 | 0.005534 | 0.000000 | 0.005534 (1.00×) |
-| Arm 2: Tier 0 Frozen Org All-DeepSeek | 6 | 4,504 / 14,080 / 850 | 0.0 | 9,285.7 | 0.002012 | 0.000000 | 0.002012 (2.75×) |
-| Arm 4: Tier 1B Live Metal + Marlin + 1 Distilled DeepSeek + Writeback | 1 | 121 / 0 / 203 | 4,572.8 + 11.6 | 6,989.7 | 0.000119 | 0.000637 | 0.000756 (7.32× vs Arm 1; 2.66× vs Arm 2) |
-
-Crucially, debiting local hardware exposes the exact next architectural
-leverage point predicted by =StructuralSemanticRouter.JointLedger= and
-=GraphKvLeveragePhaseDiagram=: API spend drops *46.5×* vs Arm 1, yet local
-Metal inference accounts for *84.2%* of Arm 4's joint dollar ledger and *65.4%*
-of end-to-end wall-time at current Metal kernel ratio =\kappa \approx 4\times=.
-Closing =\kappa \to 1.5\times= directly pushes the honest joint total ledger
-past 10× while cutting end-to-end wall-time nearly in half.
-
-Phase 3 live 0-ULP Metal bandwidth optimization & native Marlin drift bridge
-(=benchmarks/phase2-joint-metal-marlin-deepseek.ss --live-deepseek=,
-=run=1796063823304=, real true-SMP Metal =kontinuum-serve= on Apple M2 Pro with
-=Qwen/Qwen2.5-0.5B-Instruct= Q4_0 + real Marlin + live DeepSeek =deepseek-flash=
-at =USD 0.28 / 0.028 / 0.42= per 1M tokens and =USD 0.50/GPU-hr=):
-
-- *Four 100% 0-ULP Apple Silicon Metal kernels (60/60 =(dim, B)= GPU =memcmp == 0=)*:
-  1. Static-Shape Split-K Q4_0 MMA (=splits = 4= selected strictly from static
-     =(N, K, H)=, never dynamic =B= -> Lean =static_splitk_0ulp_batch_invariant=):
-     cuts =w_down= (=896x4864=) decode =0.544 ms -> 0.070 ms= (*7.73×*) and
-     prefill (=B=256=) =1.224 ms -> 0.764 ms= (*1.60×*), plus =wk/wv= (*1.81×*).
-  2. Dual-buffer single-barrier Fused Q4_0 =w_gate + w_up + SwiGLU=
-     (=sWg/sWu= parallel load -> *2.50×* faster decode FFN, zero =buf_HB2= DRAM).
-  3. Zero-TG-memory 8-lane 128B-coalesced decode-only =lm_head= Q4_0 GEMV
-     (=161.6 GB/s=, =0.474 ms= vs =1.939 ms= old MMA, *4.09×* faster).
-  4. Uniform Split-32 4-lane exact-tree FlashGQA (=pso_flash_gqa_f16_s32_*=,
-     *3.86×* faster 2,806-tok decode attention, strictly isolated from Split-8
-     eval and =strict_qwen_f16=).
-- *Live Metal Lever B & cross-process Rust Marlin native Open EDB drift bridge*:
-  Live Metal Lever B holds identically (=183 -> 178= slabs, surviving peer
-  =radix_ttl_hit = true= with *2,825* cached tokens); Rust Marlin
-  =live_kontinuum_serve_wire_contract_roundtrip= passes against Phase 3 Metal
-  =kontinuum-serve= in *0.01 s*, alongside 6/6 offline unit tests covering
-  fail-closed =KONTINUUM_GRAPH_KV_URL= env config and native
-  =WorkspaceSearchIndex::project_prefiltered_edb= comment-vs-AST drift
-  reconciliation (0 =asp-rust= diagnostics).
-- *Phase 3 Honest End-to-End Joint Total Ledger (real Apple M2 Pro Metal + Marlin + DeepSeek)*:
-
-| Arm (6-turn peer audit, 36 Org sections, Phase 3) | API calls | API cold / warm / out tok | Local Metal 5-turn + Marlin (ms) | End-to-end wall (ms) | API USD | Local USD (0.50/hr) | Joint Total USD |
-|---------------------------------------------------+-----------+---------------------------+----------------------------------+----------------------+---------+---------------------+-----------------|
-| Arm 1: Naive mutable All-DeepSeek | 6 | 18,536 / 0 / 894 | 0.0 | 7,729.4 | 0.005566 | 0.000000 | 0.005566 (1.00×) |
-| Arm 2: Tier 0 Frozen Org All-DeepSeek | 6 | 4,504 / 14,080 / 787 | 0.0 | 7,833.9 | 0.001986 | 0.000000 | 0.001986 (2.80×) |
-| Arm 4: Phase 3 Metal + Marlin + 1 Distilled DeepSeek + Writeback | 1 | 119 / 0 / 246 | 2,979.3 + 5.7 | 6,150.2 | 0.000137 | 0.000415 | 0.000551 (*10.10×* vs Arm 1; *3.60×* vs Arm 2) |
-
-Local 5-turn Metal wall-time dropped from *4,572.8 ms -> 2,979.3 ms* (live run)
-and *2,764.2 ms* (offline dry-run, *1.65×* faster), pushing the honest,
-fully-debited Joint Total Ledger across the *10×* threshold (*10.10×* vs Arm 1,
-*3.60×* vs Arm 2) while beating BOTH All-DeepSeek baselines on end-to-end
-wall-time (*6,150.2 ms* vs *7,729.4 ms* / *7,833.9 ms*) and preserving 100%
-0-ULP determinism (=phase3_calibrated_silicon_joint_ledger_exceeds_10x=).
-Phase 4 live 4-peer concurrent Metal continuous batching, 0-ULP weight-sharing
-batched LM-head GEMV, and automated fail-closed Marlin drift coordination
-(=benchmarks/phase4-multi-peer-metal-marlin-deepseek.ss --live-deepseek=,
-=run=1796065410456=, real true-SMP Metal =kontinuum-serve= on Apple M2 Pro with
-=Qwen/Qwen2.5-0.5B-Instruct= Q4_0 + real Marlin + live DeepSeek =deepseek-flash=
-at =USD 0.28 / 0.028 / 0.42= per 1M tokens and =USD 0.50/GPU-hr=, full 8/8 peer
-work-turn parity):
-
-- *Multi-peer 0-ULP Metal kernels & GPU C ABI verification (60/60 Q4_0 + 20/20 FlashGQA S32 =memcmp == 0=)*:
-  1. Branch-free 4-row weight-sharing Q4_0 LM-head GEMV (=pso_gemv_q4_0ulp_b4=),
-     empirically dispatched for =B >= 3= (=pso_gemv_q4_0ulp= retained for =B <= 2=):
-     *1.20×* faster at =B=4= (=1.491 ms= vs =1.795 ms=) and =B=8= (=3.199 ms= vs
-     =3.841 ms=) with bit-exact 0-ULP parity against solo =B=1=
-     (mechanically proven for arbitrary non-associative IEEE-754 accumulation in
-     Lean =foldBatchedTile4_eq_solo= / =batched_lm_head_gemv_0ulp_invariant=).
-  2. Live batched Split-32 COW FlashGQA 0-ULP verifier
-     (=kont_metal_verify_0ulp_flash_gqa_s32=): *20/20* =(n_heads, B)= configurations
-     verified =memcmp == 0= against solo 1-row FlashGQA over shared COW prefix +
-     private tail slabs.
-- *Live 4-peer concurrent Metal batching, CAS + fenced commit, COW HBM, and selective 4->3 Lever B*:
-  - Experiment A1 (4 concurrent peers racing on registered epoch task): exact
-    *1* winner (=peer-0=, =held_epoch=2=) and *3* losers in *3.81 ms*; fail-closed
-    commit fencing rejects non-owner, stale epoch, and duplicate replay while
-    admitting the winning peer's =held_epoch= exactly once.
-  - Experiment A2/A3 (4 concurrent Metal peers sharing ONE 36-section frozen Org
-    backbone): concurrent =B=4= Wave 1 completes in *516.37 ms* (*2.76×* faster
-    than 4× sequential solo =1,426.82 ms=), preserves *100% 0-ULP bit-exact output
-    parity* (=B=4 peer-0 == B=1 solo=), and pins *265* live COW slabs vs *1,024*
-    naive (=4 × 256=) -> *74.12% HBM saved* (96.5% of the theoretical =1 - 1/4 =
-    75%= limit; Lean =multi_peer_shared_cow_hbm_conservation=).
-  - Experiment A4 (selective live Metal Lever B under 4 active peers): Marlin
-    structural reconcile on =src/allocator.rs= (*10.51 ms*) releases ONLY
-    =p4-peer-0= (=4 -> 3= pinned peers, =265 -> 262= live Metal slabs), while all
-    3 surviving peers complete Wave 2 concurrently in *496.35 ms* with *3/3*
-    =radix_ttl_hit = true=, followed by =p4-peer-0='s clean post-reclaim rebuild
-    (*298.72 ms*) for strict 8/8 work-turn parity.
-  - Cross-process Rust Marlin (=PeerSessionCoordinator= + automated crash-safe
-    =search_step= drift sync): *8/8* offline unit tests (*0.15 s*) and *2/2* live
-    Rust-to-Metal cross-process tests (*0.07 s*) pass, including preserving the
-    structural baseline across transient HTTP 503 reconcile errors so the next
-    =search_step= retries without dropping AST drift.
-- *Phase 4 Honest 4-Peer Multi-Agent Joint Total Ledger (real Apple M2 Pro Metal + Marlin + DeepSeek)*:
-
-| Arm (4 peers × 2 work waves + audit, 36 Org sections, Phase 4) | API calls | API cold / warm / out tok | Local Metal (cold + 8 turns) + Marlin (ms) | End-to-end wall (ms) | API USD | Local USD (0.50/hr) | Joint Total USD |
-|----------------------------------------------------------------+-----------+---------------------------+--------------------------------------------+----------------------+---------+---------------------+-----------------|
-| Arm 1: 4 Naive mutable All-DeepSeek peers | 12 | 47,756 / 0 / 2,353 | 0.0 | 6,184.4 | 0.014360 | 0.000000 | 0.014360 (1.00×) |
-| Arm 2: 4 Frozen Org All-DeepSeek peers | 12 | 6,576 / 41,216 / 2,170 | 0.0 | 7,603.8 | 0.003907 | 0.000000 | 0.003907 (3.68×) |
-| Arm 4: Phase 4 4-Peer Metal + Marlin + 1 Shared Distilled DeepSeek + Writeback | 1 | 102 / 0 / 256 | 5,011.2 + 10.5 | 8,063.9 (serial; 5,021.7 local critical path) | 0.000136 | 0.000697 | 0.000834 (*17.23×* vs Arm 1; *4.69×* vs Arm 2) |
-
-Honest bottleneck finding for Phase 5: =cold_prefill= (*3,699.79 ms*) accounts
-for *73.7%* of all Arm 4 local Metal time (while all 8 peer work turns take only
-*1,311.43 ms* = *163.9 ms/turn*), and serializing the Frontier call adds
-*3,042.17 ms*. Overlapping Frontier consultation asynchronously with local waves
-and accelerating 256-token chunked Q4_0 prefill are the top Phase 5 architectural
-leverage targets (=phase4_multi_peer_silicon_joint_ledger_witness=).
-Phase 5 live 4-peer async-overlapped Q4_0 Metal prefill acceleration,
-fail-closed quantization parsing, and Marlin TTL-coalesced non-blocking
-Frontier pipeline (=benchmarks/phase5-async-prefill-metal-marlin-deepseek.ss
---live-deepseek=, =run=1796085168436=, real true-SMP Metal =kontinuum-serve= on
-Apple M2 Pro with =Qwen/Qwen2.5-0.5B-Instruct= Q4_0 at =KONTINUUM_PREFILL_CHUNK=512=
-+ real Marlin + live DeepSeek =deepseek-flash= at =USD 0.28 / 0.028 / 0.42= per
-1M tokens and =USD 0.50/GPU-hr=, full 8/8 peer work-turn parity):
-
-- *Root-cause architectural audit & fail-closed config fix*:
-  Profiling Phase 4 revealed a silent coercion bug in =server/http-gateway/main.ss=
-  (=equal? (getenv "KONTINUUM_QUANT" "q4") "q4"=) that silently fell back to FP16
-  (=1,231 MB= RSS) when passed =KONTINUUM_QUANT=q4_0=. Phase 5 replaces it with
-  strict fail-closed parsing (=q4=/=q4_0= vs =f16=/=fp16=, error on any unknown
-  value), cutting server RSS *2.24×* (=1,231 MB -> 550 MB=).
-- *Three 100% 0-ULP Apple Silicon Metal prefill & attention kernels (60/60 Q4_0 + 20/20 FlashGQA H16 =memcmp == 0=)*:
-  1. Fused =64x64= Q4_0 =w_gate + w_up + SwiGLU= (=pso_gate_up_swiglu_q4_64x64=,
-     dispatched for =B > 32=, =13.8 KB <= 16 KB= TG memory): *1.82×* faster FFN
-     prefill at =B=256= (=2.435 ms -> 1.338 ms/layer=), bit-exact =memcmp == 0=
-     with =8x64= and =32x64=.
-  2. FP16-MMA (=simdgroup_half8x8 -> FP32 acc=) Split-32 =D=64= FlashGQA family
-     (=pso_flash_gqa_h16_s32_{1row,cow8,2slab}_d64=) + 2-head-per-simdgroup
-     single-MS-read merge (=pso_flash_gqa_h16_s32_merge_d64=): *1.95×* faster
-     prefill attention (=2.735 ms -> 1.404 ms/layer= at =B=256, pos=2048=) and
-     *1.40×* faster decode attention (=0.098 ms -> 0.070 ms= at =B=1, pos=2806=);
-     host-verified monotonic uniform-sequence guard selects =2slab_d64= on
-     single-sequence chunked prefill while =cow8_d64= handles multi-peer COW
-     batches, proven 0-ULP identical for arbitrary non-associative FP32 softmax
-     in Lean (=foldTwoSlab_eq_foldOneSlab=) and verified =20/20 memcmp == 0= on GPU.
-  3. Isolated Q4_0 A/B comparison (same =KONTINUUM_QUANT=q4=, =CHUNK=512=, 4,038
-     tokens): pure Phase 5 kernels cut cold prefill wall *2,245.4 ms -> 1,907.6 ms*
-     (=gpu_prefill 1,861.8 -> 1,618.4 ms=) and warm 32-token decode *560.5 ms ->
-     456.0 ms* (*1.23×* faster).
-- *Marlin =AsyncFrontierConsultPipeline= & causally faithful async overlap*:
-  Marlin runs structural reconciliation + Kontinuum =route= + Scenario A TTL
-  coalescing (=enqueue_wait -> urgent flush_cold_window=, =flushed_count=2=)
-  FIRST, then spawns the distilled Frontier consultation asynchronously alongside
-  the 4 concurrent local Metal peer waves and joins under Anti-LWW epoch fencing
-  (*10/10* offline tests in =0.13 s*, *3/3* live Rust-to-Metal cross-process
-  tests in =0.14 s*; Quint =asyncConsultOverlapAndStaleFenceTest=).
-- *Phase 5 Honest 4-Peer Async-Overlapped Joint Total Ledger (real Apple M2 Pro Metal + Marlin + DeepSeek)*:
-
-| Arm (4 peers × 2 work waves + audit, 36 Org sections, Phase 5) | API calls | API cold / warm / out tok | Local Metal (cold + 8 turns) + Marlin (ms) | Measured Wall (ms) | API USD | Local USD (0.50/hr) | Joint Total USD |
-|----------------------------------------------------------------+-----------+---------------------------+--------------------------------------------+--------------------+---------+---------------------+-----------------|
-| Arm 1: 4 Naive mutable All-DeepSeek peers | 12 | 47,792 / 0 / 1,975 | 0.0 | 5,801.8 | 0.014211 | 0.000000 | 0.014211 (1.00×) |
-| Arm 2: 4 Frozen Org All-DeepSeek peers | 12 | 6,100 / 41,728 / 1,951 | 0.0 | 8,142.4 | 0.003696 | 0.000000 | 0.003696 (3.85×) |
-| Arm 4: Phase 5 Q4_0 Metal + Marlin + TTL-Coalesced Async DeepSeek + Writeback | 1 | 102 / 0 / 296 | 2,998.3 + 22.7 *(2,402.0 dry-run)* | *3,359.8* *(serial 6,119.4; overlap hid 2,759.6 ms)* | 0.000153 | 0.000420 | *0.000572* (*24.82×* vs Arm 1; *6.46×* vs Arm 2) |
-
-Phase 5 simultaneously achieves *24.82×* lower honest total cost vs Arm 1
-(*6.46×* vs Arm 2) AND *1.73×* faster end-to-end wall-time than Arm 1 (*2.42×*
-faster than Arm 2, *2.40×* faster than Phase 4's serial *8,063.9 ms*) while
-preserving 100% 0-ULP determinism, *74.12%* shared COW HBM savings (=265= vs
-=1,024= slabs), and selective =4 -> 3= live Metal Lever B reclamation
-(=phase5_async_silicon_joint_ledger_witness=).
-Phase 6 Scale-Free =head_dim=128= Metal Silicon, Oracle-Gated Compaction, and
-Independent 36-Module Heterogeneous Quality-Equivalence Campaign
-(=run=1796087648193=, Apple M2 Pro Metal Q4_0 + Marlin dynamic Org slicing +
-live DeepSeek =deepseek-flash=, 4 peers × 2 work waves + cross-module defect
-audit, 36 heterogeneous modules =3,632= prompt tokens):
-
-- *Scale-free Apple Silicon Metal kernels*:
-  1. New =head_dim=128= FP16-MMA Split-32 0-ULP FlashGQA
-     (=kont_msl_flash_gqa_h16_s32_{1row,cow8,uni,merge}_d128=, TG <= 16 KB,
-     =maxThr = 1024=) delivers *1.78×* faster micro-profiled decode attention
-     (=0.474 -> 0.267 ms=) and *1.34×* faster prefill attention
-     (=10.057 -> 7.524 ms=).
-  2. Replaced hardcoded =0.5B=-specific =N <= 1024u= Split-K ceiling with the
-     scale-free geometric law =K >= 4 * N= (=scale_free_splitk_aspect_invariant=),
-     speeding 3B =w_down (2048, 11008)= decode *1.17×* (=0.429 -> 0.366 ms=).
-  3. Live =Qwen2.5-3B-Instruct (Q4_0, CHUNK=512, 4,042 tok)= end-to-end A/B:
-     GPU prefill *10,315.9 -> 9,958.9 ms* (=cold_wall 10,809.7 -> 10,599.0 ms=),
-     GPU decode *1,613.8 -> 1,437.7 ms* (*1.122×*, =warm_32tok 1,707.5 -> 1,642.9 ms=),
-     100% bit-exact =CHUNK=512 == CHUNK=256= parity, and *100/100* GPU 0-ULP
-     matrix (=60/60 Q4_0 + 20/20 D=64 + 20/20 D=128= =memcmp == 0=).
-- *Non-substitutable verification layers & Campaign model*:
-  COW HBM sharing (=~72.5%= saved), selective =4 -> 3= cancellation, local 0-ULP
-  (=B=4 == B=1=), and Anti-LWW state fencing verify infrastructure isolation and
-  consistency ONLY — *none proves task quality equivalence*
-  (=infra_alone_cannot_admit_low_quality_arm=). Local compute costs use an
-  *assumed shadow GPU-hour valuation rate* (=$0.50/hr= default; sensitivity at
-  =$0.00/hr= and =$2.00/hr=), NOT measured wall-socket electricity.
-
-| Campaign Arm (36 heterogeneous modules, 3,632 tok, =deepseek-flash=, =run=1796087648193=) | Cloud In / Out tok | Overlapped Wall (ms) | USD @0.00/hr | USD @0.50/hr | USD @2.00/hr | Q1 36-Mod Fact Recall | Q2 Cross-Mod Defects (Local -> Hybrid) | Infra (COW / 4->3 / 0-ULP / Anti-LWW) | Quality Gate & Disposition |
-|-------------------------------------------------------------------------------------------+--------------------+----------------------+--------------+--------------+--------------+-----------------------+----------------------------------------+---------------------------------------+----------------------------|
-| Arm 1: 4 Naive Mutable All-DeepSeek (12 calls) | 44,464 / 4,533 | 11,313.4 | 0.014354 | 0.014354 | 0.014354 | *32/32 (100.0%)* | 2/2 (cloud) | N/A | PASS (Baseline) |
-| Arm 2: 4 Frozen Org All-DeepSeek (12 calls) | 6,070 cold + 38,394 warm / 4,955 | 13,422.7 | 0.004856 | 0.004856 | 0.004856 | *32/32 (100.0%)* | 2/2 (cloud) | N/A | PASS (Strong Cloud Baseline) |
-| Arm 4a: Hybrid =Qwen2.5-0.5B= Q4_0 Metal + Marlin + Async DeepSeek | 731 / 1,504 (*60.8×* less in) | 12,290.3 *(hid 3,916.6 ms)* | 0.000836 (*17.16×* / *5.81×*) | 0.001396 (*10.28×* / *3.48×*) | 0.003074 (*4.67×* / *1.58×*) | *3/32 (9.375%)* FAIL | 0/2 -> 2/2 (0 FN) | 253/908 (72.14%) / freed 8 / 0-ULP=#t / Anti-LWW=#t | *FAIL -> REJECT / RESTRICT* |
-| Arm 4b: Hybrid =Qwen2.5-3B= Q4_0 Metal (Phase 6 D=128) + Marlin + Async DeepSeek | 729 / 1,281 (*61.0×* less in) | 16,963.4 *(hid 11,443.8 ms)* | *0.000742* (*19.34×* / *6.54×*) | *0.003069* (*4.68×* / *1.58×*) | 0.010050 (1.43× / 0.48×) | *29/32 (90.625%)* PASS | 0/2 -> 2/2 (0 FN) | 250/908 (72.47%) / freed 6 / 0-ULP=#t / Anti-LWW=#t | *PASS -> CONDITIONAL ADOPT* |
-
-- *Empirical Campaign Findings & Adoption Envelope* (=phase6_quality_gated_silicon_witness=):
-  1. =Arm-4a (0.5B)= passes all 4 infrastructure checks yet fails heterogeneous
-     36-module recall (=3/32 = 9.375%=) -> *REJECT / RESTRICT* (proves 0-ULP
-     cannot substitute for task quality).
-  2. Both =0.5B= and =3B= score =0/2= locally on cross-module defects
-     (=mod-17 × mod-29= COW UAF and =mod-08 × mod-31= stale-epoch ABA), proving
-     Marlin's dynamic structural-drift slice distillation (=9,594 -> 1,795 bytes=,
-     zero hand-written summary) and cloud escalation are essential (=0/2 -> 2/2=,
-     =0%= false-negative escalation).
-  3. =Arm-4b (3B)= passes the independent quality gate (=29/32 = 90.625%=,
-     =2/2= defects, Anti-LWW =mod-12= conflict preserved), hides *11,443.8 ms*
-     (*98.2%*) of cloud latency via async overlap, and saves *19.34× / 6.54×*
-     @=$0.00/hr= and *4.68× / 1.58×* @=$0.50/hr= on 2 waves; at =$2.00/hr=
-     high rental rates it loses to Arm 2 on 2 waves (=$0.010050 > $0.004856=)
-     until >= 6 waves amortize its 1-time =9.92 s= cold prefill. *Disposition*:
-     ADOPT =Arm-4b (3B)= within multi-wave read-heavy frozen-backbone workloads
-     on sunk or low-shadow-rate Apple Silicon; REJECT =0.5B= for heterogeneous
-     long-context retrieval.
-
-Phase 7 Zero-Barrier 1-SG Metal Silicon, Neuro-Symbolic Grounding with Immutable
-Raw-Evidence Pull-Through, and Arm 2-Centric Multi-Wave (=W = 2, 4, 8=) Campaign
-(=benchmarks/phase7-grounded-multiwave-campaign.ss --live-deepseek=,
-=run=1796091834627=, Apple M2 Pro Metal =Qwen/Qwen2.5-3B-Instruct= Q4_0 + Marlin
-=grounding_gate.rs= + live =deepseek-flash=):
-
-- *Scale-Free Phase 7 Apple Silicon Q4_0 0-ULP Kernels* (=kontinuum_shaders_gemm.h=,
-  =kontinuum_metal_exec.m=, =kontinuum_metal_runtime.m=): Replaced the hardcoded
-  =N <= 2048u= decode threshold with zero-threadgroup-barrier 1-simdgroup
-  (=1.73 KB= TG, =maxThr=1024=) kernels (=kont_msl_gemm_q4_0ulp_1sg_8x16=,
-  =kont_msl_gate_up_swiglu_q4_0ulp_1sg_8x8=) and pre-converted FP16-A prefill
-  kernels (=kont_msl_gemm_q4_0ulp_64x64_f16a=, =kont_msl_gate_up_swiglu_q4_0ulp_64x32_f16a=)
-  with IEEE-754 exact bit-trick Q4 unpacking (=q4_unpack_h4_fast=). Passes
-  *100/100* GPU 0-ULP matrix (=60/60= Q4_0 + =20/20= D=64 + =20/20= D=128),
-  =BACKPRESSURE_AND_0ULP_OK=, and exact bit parity against Phase 6 while cutting
-  4,042-token 3B cold prefill from =10,599.0 -> 9,793.0 ms= (=gpu_prefill
-  9,958.9 -> 9,234.7 ms=, *1.078×* vs P6 / *1.117×* vs P5) and 32-token decode
-  from =1,642.9 -> 1,373.1 ms= (=gpu_decode 1,437.7 -> 1,206.2 ms=, *1.192×* vs
-  P6 / *1.338×* vs P5).
-- *Marlin Phase 7 Grounding Gate & Complete =/v1/graph-kv/*= Coverage*
-  (=marlin-agent-core= =grounding_gate.rs=, =consult_pipeline.rs=,
-  =kontinuum_bridge.rs=): Added fail-closed =ttl_keepalive= / =ttl_stats=
-  (=c_cold == 0= rejected), difficulty-aware 3-tier routing
-  (=DeterministicM1Bypass=, =LocalVerifiedSynthesis=,
-  =RestrictedSourceVerifiedExtraction=, =DirectCloudWithRawEvidence=),
-  =VerbatimEvidenceGrounder::verify_and_pull_raw= (attaching immutable
-  =RawEvidenceSpan=s on any missing critical fact or recall deficit so Cloud is
-  never trapped inside a lossy local summary), and Arm 2-centric break-even
-  =evaluate_campaign_disposition= (0 =.unwrap_or*= across all 6 owned modules;
-  *17/17* offline tests + *5/5* live cross-process Metal + DeepSeek tests pass,
-  including live adversarial =mod-29= omission rescue).
-- *Arm 2-Centric Live Multi-Wave Decision Matrix (=run=1796091834627=,
-  symmetric Tier-1 Deterministic M1 Bypass =32/32 = 100.0%= in =0.23 ms= /
-  =$0.00=, assumed local shadow rate =$0.50/GPU-hr= disclosed alongside
-  =$0.00= and =$2.00= sensitivity)*:
-
-| Waves (=W=, =4W= neural turns + defect audit) | Arm 2 Frozen DeepSeek USD / Wall (ms) | Arm 4c Grounded 3B API / Local GPU (ms) | Arm 4c Total USD (@$0.00 / @$0.50 / @$2.00) | Delta vs Arm 2 (@$0.50, Local Share) | Break-Even Shadow Rate vs Arm 2 | Wall-Clock Delta vs Arm 2 | Quality (Crit / Raw->Grounded Sem / Defects) |
-|-----------------------------------------------+---------------------------------------+-----------------------------------------+---------------------------------------------+--------------------------------------+---------------------------------+---------------------------+----------------------------------------------|
-| =W = 2= (8 turns + audit) | =$0.005475= / 23,385 | =$0.000987= / 15,539 | =$0.000987= / *=$0.003145=* / =$0.009620= | *-42.6%* (*1.74×*, local 68.6%) | *=$1.040/GPU-hr=* (up from P6 =$0.884=) | +1,307 ms (+5.59%) | 48/48 (100%) / 29/32 -> *32/32* (2/8 esc) / 2/2 |
-| =W = 4= (16 turns + audit) | =$0.007953= / 29,573 | =$0.000987= / 21,449 | =$0.000987= / *=$0.003966=* / =$0.012903= | *-50.1%* (*2.01×*, local 75.1%) | *=$1.169/GPU-hr=* | +1,031 ms (+3.48%) | 96/96 (100%) / 61/64 -> *64/64* (2/16 esc) / 2/2 |
-| =W = 8= (32 turns + audit) | =$0.013407= / 47,148 | =$0.001580= / 32,979 | =$0.001580= / *=$0.006161=* / =$0.019902= | *-54.0%* (*2.18×*, local 74.4%) | *=$1.291/GPU-hr=* | *-1,330 ms (-2.82%, FASTER!)* | 192/192 (100%) / 123/128 -> *128/128* (4/32 esc) / 2/2 |
-
-- *Non-Substitutable Infrastructure & Adversarial Red-Team Verification (strictly separate from quality)*:
-  - COW HBM sharing =246/908= (*72.91%* saved); =4 -> 3= single-writer selective
-    cancellation =246 -> 241= (freed *5* slabs, =surviving_ttl_hits = #t=);
-    local =0-ULP = #t=; =Anti-LWW = #t=; Dynamic =R* = 2= compaction
-    (=epoch 1 -> 2=, stale-epoch writeback rejected); live =ttl_keepalive =
-    send_keepalive= (=pings = 1=).
-  - *Adversarial Local-Omission Red-Team Gate* (=mod-29= deliberately omitted
-    from local summary): Verbatim grounder detects omission -> pulls immutable
-    raw =mod-29= span -> Live DeepSeek catches *2/2* planted defects (*0 missed
-    in benchmark suite; does not generalize to universal FN rate*).
-  - *Scoped Campaign Dispositions* (=phase7_grounded_multiwave_silicon_witness=,
-    =groundedEscalationAndRawPullThroughTest=, =GroundedHybridAdmitted=):
-    - =Qwen2.5-0.5B= (=Arm 4a=): *REJECT full execution path* (raw semantic
-      =11/16 = 68.75%=, =3/4= incomplete turns); restricted subtask
-      (source-verified candidate extraction only — never allowed to decide which
-      facts to drop; post-raw-pull =16/16=) evaluated separately.
-    - =Qwen2.5-3B= Phase 7 Grounded (=Arm 4c=): *RETAIN as candidate deployment
-      path; CONDITIONAL ADOPT* strictly within verified task class, model
-      version (=Qwen2.5-3B-Instruct Q4_0=), =100%= critical-fact grounding with
-      raw-evidence pull-through, latency budget, and shadow GPU-hour rate
-      <= Arm 2 break-even (=<= $1.040/hr= at =W=2=, =<= $1.291/hr= at =W=8=; at
-      =$2.00/GPU-hr= high rental rates, Arm 2 remains preferred).
-
-Phase 8 Overlaid 4-SG =D=128= Metal Silicon, Marlin Closed-Loop
-=GroundedConsultationExecutor=, Mid-Flight Dynamic Compaction (=Epoch 1 -> 2=),
-and 6-Case Multi-Defect / Red-Herring Decoy Precision Campaign
-(=benchmarks/phase8-dynamic-multidefect-campaign.ss --live-deepseek=,
-=run=1796096110147=, Apple M2 Pro Metal =Qwen/Qwen2.5-3B-Instruct= Q4_0 + Marlin
-=grounded_executor.rs= commit =a66ad051= + live =deepseek-flash=):
-
-- *Empirically Pruned Phase 8 Apple Silicon 0-ULP Metal Kernels*
-  (=kontinuum_shaders_flash_gqa.h=, =kontinuum_shaders_gemm.h=,
-  =kontinuum_metal_exec.m=, =kontinuum_metal_runtime.m=): Real incompressible
-  36-layer-stride silicon ablation rejected pre-converted FP16-A =B<=8= decode
-  kernels (separate =f32_to_f16= barriers regressed =B=1/B=4= by +49..67 ms) and
-  retained ONLY the three verified net-win 0-ULP kernels: (1) 4-SG overlaid
-  =sPh/sP= (=10.88 KB= TG) =kont_msl_flash_gqa_h16_s32_uni4_d128= (*1.247x*
-  faster prefill FlashGQA across all 8 chunks, -361.2 ms); (2) 4-SG overlaid
-  =kont_msl_flash_gqa_h16_s32_cow4_d128= (*1.311x* faster =B=4= decode FlashGQA,
-  -1.44 ms/step); and (3) low-register IEEE-754 bit-trick
-  =kont_msl_gemv_q4_0ulp_b4= (=MaxThr 384 -> 576=, *1.20x* faster =B=4=
-  =lm_head=). Back-to-back live =Qwen2.5-3B Q4_0= A/B vs Phase 7: *100/100* GPU
-  0-ULP matrix, =BACKPRESSURE_AND_0ULP_OK=, exact token parity across cold
-  prefill / =B=1= / =B=4= waves, cold 4,102-tok prefill =10,592.4 -> 10,129.7 ms=
-  (*1.046x*, *-462.7 ms*), and concurrent 4-peer 48-tok decode avg
-  =2,632.1 -> 2,588.5 ms/wave= (*1.017x*, *-43.6 ms/wave*).
-- *Marlin Production =GroundedConsultationExecutor= & Decoy Precision Gate*
-  (=marlin-agent-core= =feat/kontinuum-graph-kv-bridge-phase8=, =a66ad051=):
-  Closes the full 3-tier difficulty routing -> deterministic M1 bypass ->
-  verbatim grounding -> immutable raw-evidence pull-through -> live Frontier ->
-  Anti-LWW epoch-fenced M2 writeback (=oracle_verified = false=) -> local oracle
-  =M2 -> M1= promotion -> dynamic =R*= compaction loop directly on
-  =SearchGatewayService::grounded_executor=. Extends
-  =evaluate_campaign_disposition= with explicit red-herring decoy false-positive
-  rejection (=max_benchmark_decoy_false_positives=) using benchmark-scoped FN/FP
-  wording. Zero =.unwrap_or*= / =.unwrap(= / =.expect(= across all 7 owned
-  bridge library modules; *20/20* offline tests (0.21 s) + *6/6* live
-  cross-process Rust + Phase 8 Metal + DeepSeek tests (21.31 s) pass.
-- *Arm 2-Centric Live Dynamic Multi-Defect & Mid-Flight Compaction Matrix
-  (=run=1796096110147=, 4 real defects incl. 3-hop =mod-18 x mod-34 x mod-10= +
-  2 clean red-herring decoys =mod-22= & =mod-25=, real structural edit + dynamic
-  =R*= compaction =Epoch 1 -> 2= between Wave 2 and Wave 3 with honest Epoch-2
-  re-priming charged to BOTH arms; assumed local shadow rate =$0.50/GPU-hr=
-  disclosed alongside =$0.00= and =$2.00= sensitivity)*:
-
-| Regime & Waves (=4W= turns + 6-case audit) | Arm 2 Frozen DeepSeek USD / Wall (ms) | Arm 4d Phase 8 3B API / Local GPU (ms) | Arm 4d Total USD (@$0.00 / @$0.50 / @$2.00) | Delta vs Arm 2 (@$0.50, Local Share) | Break-Even Shadow Rate vs Arm 2 | Wall-Clock Delta vs Arm 2 (Honest) | Quality (Crit / Raw->Gnd Sem / Defects / Decoy FP) |
-|--------------------------------------------+---------------------------------------+----------------------------------------+---------------------------------------------+--------------------------------------+---------------------------------+------------------------------------+----------------------------------------------------|
-| =W = 2= Static Ep1 (8 turns) | =$0.012318= / 93,063 | =$0.002060= / 15,979 | =$0.002060= / *=$0.004280=* / *=$0.010938=* | *-65.3%* (*2.88x*, local 51.9%) | *=$2.311/GPU-hr=* (beats @$2.00!) | +74,825 ms (+80.4%, Cloud tail) | 48/48 / 29->*32/32* (2/8 esc) / *4/4* / *0/2* |
-| =W = 4= Dynamic Ep1->Ep2 (16 turns) | =$0.016043= / 120,035 (Ep2 cold=3,561) | =$0.002958= / 31,952 (incl. 9,188ms Ep2) | =$0.002958= / *=$0.007396=* / =$0.020709= | *-53.9%* (*2.17x*, local 60.0%) | *=$1.474/GPU-hr=* | +70,006 ms (+58.3%, Cloud tail) | 96/96 / 58->*64/64* (5/16 esc) / *4/4* / *0/2* |
-| =W = 8= Dynamic Ep1->Ep2 (32 turns) | =$0.021737= / 131,178 (Ep2 cold=3,561) | =$0.003460= / 45,608 (incl. 9,188ms Ep2) | =$0.003460= / *=$0.009794=* / =$0.028798= | *-54.9%* (*2.22x*, local 64.7%) | *=$1.443/GPU-hr=* | +75,117 ms (+57.3%, Cloud tail) | 192/192 / 120->*128/128* (7/32 esc) / *4/4* / *0/2* |
-
-- *Non-Substitutable Infra Gates, Mid-Flight Churn Honesty & Adversarial 3-Hop Rescue*:
-  - COW HBM sharing =259/944= (*72.56%* saved); =4 -> 3= selective cancel freed
-    *2* slabs (=surviving_ttl_hits = #t=, =ep2_cow_hits = #t=); local =0-ULP = #t=;
-    =Anti-LWW = #t=; =decoy_zero_drift = #t= (Marlin Open EDB ignored clean
-    decoy comment edits); mid-flight dynamic =R* = 1= compaction (=epoch 1 -> 2=)
-    rejected stale Epoch-1 writeback (=midflight_stale_rejected = #t=); live
-    =ttl_keepalive = send_keepalive= (=pings = 1=).
-  - *Adversarial 3-Hop Omission Red-Team Gate* (=mod-34= deliberately dropped
-    from =mod-18 x mod-34 x mod-10=): Verbatim raw-evidence pull restored =mod-34=
-    -> Live DeepSeek rescued 3-hop D3 (=adv_3hop_rescued = #t=) while flagging
-    *0/2* clean decoys (*4/4 defects detected (0 missed), 0/2 red-herring decoys
-    falsely flagged in benchmark suite; does not generalize to universal FN/FP rates*).
-  - *Honest Adversarial Boundaries*: (1) Under mid-flight structural edits,
-    linear-prefix Epoch-2 re-priming (=9,188 ms=) lowers break-even from
-    =$2.311/GPU-hr= (static =W=2=) to =$1.474= / =$1.443/GPU-hr= (=W=4/8=), so
-    at =$2.00/GPU-hr= rental rates Arm 2 reclaims the cost lead whenever mid-flight
-    churn occurs — directly motivating ModelSpec DAG-Attention non-prefix KV
-    reuse in the next phase; (2) Upstream =deepseek-flash= multi-hop reasoning
-    tail variance caused Arm 4d's 6-case async audit thread to take ~152 s vs
-    Arm 2's ~80 s (+74.8 s wall delta; Waves 3..8 incremental wall was matched
-    at 38.4 s vs 38.1 s), meaning strict latency-SLA workloads must still route
-    or cap reasoning budgets rather than assuming hybrid is always faster
-    (=phase8_dynamic_multidefect_silicon_witness=,
-    =midFlightCompactionAndDecoyPrecisionTest=, =DynamicMultiDefectAdmitted=).
-
-Phase 9 Prefix-Stable Chronological Delta-Tail (=render_context=), Marlin
-Open-EDB Connected-Component Parallel Cloud Audit, Strongest Adversarial
-=Arm 2-Delta-Tail= Control, and Direct Per-Request Latency Telemetry
-(=benchmarks/phase9-delta-tail-and-component-audit-campaign.ss --live-deepseek=,
-=run=1796097802207=, Apple M2 Pro Metal =Qwen/Qwen2.5-3B-Instruct= Q4_0 + Marlin
-=component_audit.rs= commit =fbe39ed4= + live =deepseek-flash=):
-
-- *Prefix-Stable Chronological Delta-Tail (=epoch-core.ss=,
-  =graph-kv-bridge-routes.ss=)*: Because standard dense-causal weights
-  (=NonPrefixKvAdmitted(0) == false=) forbid mutating =mod-06..34= in-place
-  without recomputing downstream KV slabs, Phase 9 exposes
-  =POST /v1/graph-kv/epoch= (=action="render_context"=) composing immutable
-  =frozen-l0-l1= plus chronological oldest-first =(reverse c.delta-tail)= with
-  exact UTF-8 byte-length accounting. While =delta_tail_count + 1 < R*=
-  (=R* = 3=), Epoch-2 updates append ONLY the scoped 4-module delta payload
-  (=2,039 B=) onto immutable =frozen-l0-l1= (=prefix_identical = #t=,
-  =radix_ttl_hit = #t=), collapsing mid-flight Epoch-2 local GPU transition
-  from Phase 8's =9,188.3 ms= to *=1,945.1 ms=* (*4.72x faster*, *-78.8%*) with
-  =Local 0-ULP (B=4==B=1) = #t= on delta-tailed =rendered-ep2= AND independent
-  *Epoch-2 Supersession Gate* passing =raw_3B_new_limit = 4/4=,
-  =raw_3B_stale_ep1_leaks = 0/4=, =raw_3B_ep2_feature = 4/4=, and
-  =M1_grounded_ep2 = 4/4= (=probe_wall = 2,125.2 ms=).
-- *Marlin Open-EDB Connected-Component Parallel Audit (=marlin-agent-core=
-  =feat/kontinuum-graph-kv-bridge-phase9=, =fbe39ed4=)*: Adds deterministic BFS
-  =partition_modules_by_dependency_edges= (zero hardcoded counts/sizes; keeps
-  3-hop =mod-18 x mod-34 x mod-10= intact inside one component while isolating
-  clean red-herring decoys =mod-22= and =mod-25=),
-  =PeerSessionCoordinator::render_epoch_context=,
-  =GroundedConsultationExecutor::apply_delta_tail_or_compact=, and concurrent
-  =tokio::task::JoinSet= =execute_component_partitioned_audit= logging directly
-  measured per-component =request_wall_ms= and Anti-LWW =oracle_verified = false=
-  writeback. Zero =.unwrap_or*= / =.unwrap(= / =.expect(= across all 8 owned
-  bridge library modules; *23/23* offline tests (0.27 s) + *7/7* live
-  cross-process Rust + Phase 9 Metal + DeepSeek tests (19.45 s; live 3-component
-  parallel audit =2,620 ms= wall vs =5,942 ms= sum = *2.27x* speedup).
-- *3-Arm Live Campaign Matrix (=run=1796097802207=, comparing Arm 4e against
-  BOTH =Arm 2-InPlace= AND the strongest adversarial Cloud baseline
-  =Arm 2-Delta-Tail= receiving the exact same chronological delta tail at W=3;
-  assumed shadow local rates =$0.00 / $0.50 / $2.00/GPU-hr= disclosed)*:
-
-| Regime & Waves (=4W= turns + 6-case audit) | Arm 2-InPlace USD / Wall (ms) | Arm 2-Delta-Tail USD / Wall (ms) | Arm 4e Phase 9 API / Local GPU (ms) / Wall (ms) | Arm 4e Total (@$0.50 / @$2.00) | Delta vs Arm 2-InPlace (@$0.50 / @$2.00 / BE / Wall) | Delta vs Arm 2-Delta-Tail (@$0.50 / @$2.00 / BE / Wall) |
-|--------------------------------------------+-------------------------------+----------------------------------+-------------------------------------------------+--------------------------------+------------------------------------------------------+---------------------------------------------------------|
-| =W = 2= Static Ep1 (8 turns) | =$0.010436= / 49,769 | =$0.008816= / 43,662 | =$0.002248= / 13,397 / *19,785* | *=$0.004109=* / =$0.009691= | *-60.6%* / *-7.1%* / =$2.200/hr= / *-60.2%* (*2.52x* faster) | *-53.4%* / *+9.9%* / =$1.765/hr= / *-54.7%* (*2.21x* faster) |
-| =W = 4= Dynamic Ep1->Ep2 (16 turns) | =$0.014473= / 62,242 (Ep2 cold=3,561) | =$0.012095= / 56,353 (Ep2 cold=1,012, warm=3,584) | =$0.003044= / 20,594 (Ep2=1,945ms) / *29,421* | *=$0.005905=* / =$0.014486= | *-59.2%* / *+0.1%* / =$1.998/hr= / *-52.7%* (*2.12x* faster) | *-51.2%* / *+19.8%* / =$1.582/hr= / *-47.8%* (*1.92x* faster) |
-| =W = 8= Dynamic Ep1->Ep2 (32 turns) | =$0.020605= / 78,677 | =$0.018036= / 68,999 | =$0.004496= / 30,743 / *51,493* | *=$0.008765=* / =$0.021575= | *-57.5%* / *+4.7%* / =$1.886/hr= / *-34.6%* (*1.53x* faster) | *-51.4%* / *+19.6%* / =$1.586/hr= / *-25.4%* (*1.34x* faster) |
-
-- *Directly Measured Per-Request Latency Telemetry (Zero Indirect Attribution)*:
-  - *Arm 2-InPlace*: Monolithic 4-peer audit =42,436.8 ms= (=p0=19,936.3 ms=,
-    =p1..p3=(19,630.5, 22,491.0, 8,988.2 ms)=); Wave 3 =Ep2-InPlace p0=3,281.1 ms=
-    (=cold=3,561, warm=384=); Waves 1..8 = =(3,103.7, 4,228.0, 7,897.6, 4,574.4,
-    5,507.2, 3,332.9, 3,366.8, 4,227.2 ms)=.
-  - *Arm 2-Delta-Tail*: Monolithic 4-peer audit =36,707.8 ms= (=p0=17,598.9 ms=,
-    =p1..p3=(9,649.5, 19,081.7, 14,212.1 ms)=); Wave 3 =Ep2-DeltaTail p0=2,697.7 ms=
-    (=cold=1,012, warm=3,584=); Waves 1..8 = =(3,149.5, 3,803.7, 8,539.9, 4,151.1,
-    1,933.0, 4,337.7, 3,323.5, 3,050.9 ms)=.
-  - *Arm 4e (Phase 9)*: Marlin EDB distill+partition = =68.4 ms= -> 6 concurrent
-    component DeepSeek calls (=comp-1-mod-06= =2,849.1 ms=, =comp-2-mod-08=
-    =1,999.8 ms=, 3-hop =comp-3-mod-10= =3,095.2 ms=, =comp-4-mod-17=
-    =3,607.9 ms=, decoy =comp-5-mod-22= =2,688.3 ms=, decoy =comp-6-mod-25=
-    =1,317.0 ms=) => *=parallel_wall = 3,623.6 ms=* vs =sum_wall = 15,557.4 ms=
-    (*4.3x* speedup), *=audit_join_wait_after_W2 = 0.0 ms=* (100% hidden behind
-    local Metal =ep1_prime = 7,969.8 ms= + Waves 1..2!). Local Metal waves 1..8 =
-    =(2,680.8, 2,745.8, 2,543.0, 2,709.7, 2,710.3, 2,481.3, 2,739.6, 2,217.6 ms)=,
-    =ep2_delta_prime = 1,945.1 ms=, and synchronous raw-evidence escalations
-    (9/32 turns) = =20,460.8 ms= across 9 logged calls (=1,681.0..4,625.2 ms=).
-- *Non-Substitutable Gates & Honest Adversarial Boundaries*:
-  - All 8 gates green: COW =259/944= (*72.6%* saved); =4->3= selective cancel
-    freed *3* slabs (=surviving_ttl_hits = #t=, =ep2_cow_hits = #t=);
-    =Local 0-ULP = #t=; =Ep2 Supersession = 4/4 (0/4 stale)=; =Anti-LWW = #t=,
-    =decoy_zero_drift = #t=, =R*= compaction =epoch 2->3= rejected stale Ep1
-    writeback; =ttl_keepalive = send_keepalive= (=pings = 1=); adversarial 3-hop
-    =mod-34= omission raw-pull rescued =#t= (=0/2= decoy FP); quality *256/256*
-    critical citations, *119->128/128* semantic grounding, *4/4* defects, *0/2*
-    decoy FPs (strictly benchmark-scoped).
-  - *Honest Boundaries*: (1) At =$2.00/GPU-hr= rental pricing, Arm 4e beats
-    =Arm 2-InPlace= at static =W=2= (*-7.1%*), ties at dynamic =W=4= (*+0.1%*,
-    break-even =$1.998/hr=), and is *+4.7%* above =Arm 2-InPlace= at =W=8= —
-    whereas against the strongest adversarial =Arm 2-Delta-Tail= baseline (where
-    Cloud ALSO reuses the immutable L0/L1 prefix), Arm 4e at =$2.00/GPU-hr= is
-    *+9.9%* (=W=2=), *+19.8%* (=W=4=), and *+19.6%* (=W=8=) more expensive
-    (break-even =$1.582..$1.765/GPU-hr=), while still delivering *-51.2%..-53.4%*
-    savings at =$0.50/GPU-hr= AND *-25.4%..-54.7%* faster interactive wall-clock
-    time; (2) EDB connected-component partitioning preserves recall *iff* defect
-    causal edges exist in the supplied EDB graph — hidden runtime couplings
-    absent from the EDB require periodic global fallback
-    (=append_only_delta_tail_prefix_0ulp_eq=,
-    =component_partition_recall_preservation_iff=,
-    =unmodeled_runtime_edge_falsifier=, =parallel_component_wall_bound=,
-    =phase9_delta_tail_component_silicon_witness=,
-    =deltaTailPrefixAndComponentPartitionTest=,
-    =DeltaTailComponentAuditAdmitted=).
-
-Phase 10 Scheme-First Policy Consolidation, Pipelined Non-Blocking Escalation,
-Consecutive Multi-Delta =R*= Lifecycle, and Live Unmodeled-Edge Bounded
-Global-Coupling Fallback
-(=benchmarks/phase10-pipelined-escalation-and-fallback-campaign.ss --live-deepseek=,
-=run=1796101170254=, Apple M2 Pro Metal =Qwen/Qwen2.5-3B-Instruct= Q4_0 + Marlin
-Scheme single-source-of-truth =:marlin-agent-core/policy/graph-kv-routing=
-commit =98378cd5= + live =deepseek-flash=):
-
-- *Marlin Scheme-First Architectural Consolidation (=marlin-agent-core=
-  =feat/kontinuum-graph-kv-bridge-phase10=, =98378cd5=)*: Consolidates ALL
-  Graph-KV difficulty/model-trust routing, deterministic verbatim grounding +
-  immutable raw-evidence pull, Open-EDB BFS connected-component partitioning,
-  bounded global-coupling fallback triggering, =R*= compaction policy, and
-  Arm 2 break-even disposition into a single Gerbil Scheme module
-  (=scheme/policy/graph-kv-routing.ss=, published in =PolicyScope=, zero JSON
-  in Scheme, passing =scheme-arch-guard-test.ss= with =StyleCostTuple = (0 0 0)=).
-  Retires 9 duplicated Rust policy/orchestration/test modules from
-  =crates/marlin-agent-tooling= (*-5,340* lines removed, net *-3,231* lines
-  overall, *-4,072* net Rust lines) and replaces them with a razor-thin
-  zero-JSON =RootedSchemeObject= projection + Tokio =JoinSet= /
-  =PipelinedEffectPool= native effect boundary (=graph_kv_effects.rs=, *0*
-  non-comment defensive patterns, *12/12* offline tests + *3/3* live
-  cross-process Rust + Metal + DeepSeek tests in 5.32 s). Kontinuum's Phase 10
-  campaign imports =:marlin-agent-core/policy/graph-kv-routing= directly with
-  zero duplicated partitioner or fallback logic.
-- *Apple Silicon =B=4= Decode 0-ULP Ablation (Pruned Cleanly)*: Profiling the
-  incompressible 36-layer =Qwen2.5-3B Q4_0= =B=4= decode loop on M2 Pro
-  (=wq+wo = 5.32 ms=, =w_down = 7.93 ms=, =gate+up = 13.17 ms=, =lm_head = 2.28 ms=)
-  showed that coalesced =BK=128/64= threadgroup loads regressed 0.46x-0.82x and
-  zero-extra-TG register double-buffering regressed 0.90x-0.95x due to register
-  pressure reducing GPU core occupancy. All regressive kernel candidates were
-  pruned with zero Metal shader regressions.
-- *Pipelined Non-Blocking Escalation & Consecutive Multi-Delta =R*= Lifecycle*:
-  Spawning raw-evidence escalations asynchronously behind subsequent local
-  Metal waves hid *=17,706.7 ms=* (*82.4%*) of the =21,477.0 ms= Cloud
-  escalation sum (=blocking_drain_wait = 3,770.3 ms=, =0.0 ms= additional drain
-  wait across Waves 5-8), cutting =W=8= end-to-end interactive wall time from
-  Phase 9's =51,493 ms= down to *=36,367.3 ms=* (*-29.4%* on the exact same
-  GPU!). Consecutive chronological multi-delta appends (=R* = 3=) preserved
-  inductive prefix stability on live Metal: =Delta-1 (count=1 < R*)=
-  =prefix_ok = #t=, =ttl_hit = #t=, =prime = 2,069.6 ms=; =Delta-2 (count=2 < R*)=
-  =c2.startswith(c1) = #t=, =ttl_hit = #t=, =prime = 1,074.6 ms=; =Delta-3 (== R*)=
-  compacted =epoch 2 -> 3= and fenced a stale pre-compaction pipelined
-  escalation (=rejected_stale_epoch=). =Local 0-ULP (B=4==B=1) = #t= held on
-  the 2-delta chronological =rendered-d2=.
-- *3-Arm Live Campaign Matrix (=run=1796101170254=, symmetric Wave 3 Delta-1 +
-  Wave 6 Delta-2 across ALL 3 arms; assumed local shadow rates
-  =$0.00 / $0.50 / $2.00/GPU-hr= disclosed)*:
-
-| Regime & Waves (=4W= turns + 6-case audit) | Arm 2-InPlace USD / Wall (ms) | Arm 2-Delta-Tail USD / Wall (ms) | Arm 4f Phase 10 API / Local GPU (ms) / Wall (ms) | Arm 4f Total (@$0.50 / @$2.00) | Delta vs Arm 2-InPlace (@$0.50 / @$2.00 / BE / Wall) | Delta vs Arm 2-Delta-Tail (@$0.50 / @$2.00 / BE / Wall) |
-|--------------------------------------------+-------------------------------+----------------------------------+--------------------------------------------------+--------------------------------+------------------------------------------------------+---------------------------------------------------------|
-| =W = 2= Static Ep1 (8 turns) | =$0.012289= / 75,465 | =$0.010590= / 52,138 | =$0.002149= / 13,970 / *16,113* | *=$0.004089=* / =$0.009910= | *-66.7%* / *-19.4%* / =$2.613/hr= / *-78.6%* (*4.68x* faster) | *-61.4%* / *-6.4%* / =$2.175/hr= / *-69.1%* (*3.24x* faster) |
-| =W = 4= Dynamic D1 (16 turns) | =$0.016294= / 87,295 (D1 cold=3,565) | =$0.013877= / 62,155 (D1 cold=1,012, warm=3,584) | =$0.003096= / 20,871 (D1=2,070ms) / *24,812* | *=$0.005995=* / =$0.014691= | *-63.2%* / *-9.8%* / =$2.277/hr= / *-71.6%* (*3.52x* faster) | *-56.8%* / *+5.9%* / =$1.860/hr= / *-60.1%* (*2.51x* faster) |
-| =W = 8= Multi-Delta D1+D2 (32 turns) | =$0.022797= / 105,180 (D2 cold=2,956) | =$0.019833= / 79,599 (D2 cold=424, warm=4,480) | =$0.003859= / 32,389 (D2=1,075ms) / *36,367* | *=$0.008358=* / =$0.021853= | *-63.3%* / *-4.1%* / =$2.105/hr= / *-65.4%* (*2.89x* faster) | *-57.9%* / *+10.2%* / =$1.775/hr= / *-54.3%* (*2.19x* faster) |
-| =W = 8= Multi-Delta (*incl. live fallback*) | =$0.022797= / 105,180 | =$0.019833= / 79,599 | =$0.004239= (=+$0.000379= fb) / 32,389 / *36,367* | *=$0.008737=* / =$0.022232= | *-61.7%* / *-2.5%* / =$2.063/hr= / *-65.4%* (*2.89x* faster) | *-55.9%* / *+12.1%* / =$1.733/hr= / *-54.3%* (*2.19x* faster) |
-
-- *Directly Measured Per-Request Latency Telemetry (Zero Indirect Attribution)*:
-  - *Arm 2-InPlace*: Monolithic 4-peer audit =62,794.7 ms= (=p0=20,979.3 ms=,
-    =p1..p3=(26,190.8, 25,957.0, 41,802.4 ms)=); =W3 D1 p0=1,851.2 ms=,
-    =W6 D2 p0=2,762.3 ms=; Waves 1..8 = =(4,800.7, 7,867.9, 6,892.6, 4,935.3,
-    3,132.5, 5,937.6, 4,659.5, 4,154.9 ms)=.
-  - *Arm 2-Delta-Tail*: Monolithic 4-peer audit =42,964.8 ms= (=p0=14,813.4 ms=,
-    =p1..p3=(19,710.4, 28,141.0, 22,190.0 ms)=; =decoy_fp = 0..2/2= on one
-    monolithic peer call vs Arm 4f's =0/2= component-isolated decoy FP);
-    =W3 D1 p0=2,743.5 ms=, =W6 D2 p0=3,470.7 ms=; Waves 1..8 = =(3,280.1,
-    5,892.5, 7,448.4, 2,568.2, 3,224.5, 6,363.1, 3,797.2, 4,058.6 ms)=.
-  - *Arm 4f (Phase 10)*: Marlin Scheme EDB distill+partition = =42.5 ms= -> 6
-    concurrent component DeepSeek calls (=comp-1-mod-06= =1,911.0 ms=,
-    =comp-2-mod-08= =1,639.2 ms=, 3-hop =comp-3-mod-10= =4,454.2 ms=,
-    =comp-4-mod-17= =3,398.5 ms=, decoy =comp-5-mod-22= =1,362.0 ms=, decoy
-    =comp-6-mod-25= =1,467.9 ms=) => *=parallel_wall = 4,477.7 ms=* vs
-    =sum_wall = 14,232.8 ms= (*3.2x* speedup), *=audit_join_wait = 0.0 ms=*.
-    Local Metal =ep1_prime = 8,562.7 ms=, =d1_prime = 2,069.6 ms=,
-    =d2_prime = 1,074.6 ms=, Waves 1..8 = =(2,738.9, 2,668.1, 2,201.7, 2,630.1,
-    2,872.7, 2,501.9, 2,486.2, 2,582.0 ms)=; 8 pipelined escalations =
-    =21,477.0 ms= sum (=2,006.6..4,403.5 ms= per call) -> *=3,770.3 ms=*
-    blocking drain wait (*17,706.7 ms hidden behind GPU*).
-- *Live Adversarial Missing-Edge Falsifier + Bounded Global-Coupling Fallback &
-  Honest Multi-Delta 3B Supersession Diagnostics*:
-  - Removing static EDB edge =fn:reclaim_zombie_kv -> fn:mark_slab_bit= split
-    Marlin Scheme's EDB plan into *7* components (={mod-18, mod-34}= separated
-    from ={mod-10}=). On live =deepseek-flash=, component-only auditing
-    dropped to *=3/4= defects* (=D3 = #f=, =fp = 0/2=, =wall = 7,730.9 ms=),
-    empirically confirming Lean's =unmodeled_runtime_edge_falsifier=; firing
-    Marlin Scheme's =OnSuspectUnmodeledEdges= bounded global-coupling fallback
-    on ={mod-10, mod-18, mod-34}= rescued 3-hop D3 back to *=4/4= defects*
-    with *=0/2= decoy FPs* at *=3,083.4 ms=* and *=$0.000379=* (=510= in, =563=
-    out), explicitly charged in the table above.
-  - All infra & precision gates passed: COW =258/948= (*72.8%* saved),
-    =4->3= selective cancel freed *3* slabs, =Local 0-ULP = #t=, =Anti-LWW = #t=,
-    =decoy_zero_drift = #t=, =stale_pipelined_fenced = #t=, *256/256* critical
-    citations, *118->127/128* semantic grounding, *4/4* defects, *0/2* decoy
-    FPs (benchmark-scoped).
-  - *Honest Multi-Delta Raw 3B Supersession Diagnostic*: Inspecting all 6 raw
-    3B probe strings (=max_tokens = 40=) showed =3/6= strict matches
-    (=mod-18= =2243=, =mod-34= =4133=, =mod-12= =1567=), =mod-06= emitted
-    "=773 (supersedes old 769)=" (correct new limit, tripped strict
-    =not has-old?=), =mod-35= truncated mid-integer at "=from 4253 to 42=" due
-    to the 40-token cap, and =mod-27= echoed =[DELTA1-REV]= prose before the
-    limit — *0/6* genuine stale-limit hallucinations, while reinforcing why
-    deterministic M1 citations (*256/256*) remain mandatory for exact numeric
-    facts on 3B models (=pipelined_escalation_wall_hide_bound=,
-    =multi_delta_chronological_prefix_induction=,
-    =bounded_global_fallback_restores_unmodeled_recall=,
-    =phase10_pipelined_fallback_silicon_witness=,
-    =pipelinedEscalationAndGlobalFallbackTest=,
-    =Phase10SchemePipelinedFallbackAdmitted=).
-
-[[file:../../benchmarks/phase10-pipelined-escalation-and-fallback-campaign.ss][Reproducible Phase 10 Scheme-policy pipelined escalation & missing-edge fallback campaign]] ·
-[[file:../../benchmarks/phase9-delta-tail-and-component-audit-campaign.ss][Reproducible Phase 9 prefix-stable delta-tail & EDB parallel component audit campaign]] ·
-[[file:../../benchmarks/phase8-dynamic-multidefect-campaign.ss][Reproducible Phase 8 dynamic 6-case multi-defect & mid-flight compaction campaign]] ·
-[[file:../../benchmarks/phase7-grounded-multiwave-campaign.ss][Reproducible Phase 7 Arm 2-centric grounded multi-wave (W=2,4,8) campaign]] ·
-[[file:../../benchmarks/phase6-quality-and-cost-campaign.ss][Reproducible Phase 6 36-module heterogeneous quality-equivalence & multi-model cost campaign]] ·
-[[file:../../benchmarks/phase5-async-prefill-metal-marlin-deepseek.ss][Reproducible Phase 5 live 4-peer async-overlapped Metal+Marlin+DeepSeek harness]] ·
-[[file:../../benchmarks/phase4-multi-peer-metal-marlin-deepseek.ss][Reproducible Phase 4 live 4-peer Metal+Marlin+DeepSeek harness]] ·
-[[file:../../benchmarks/deepseek-graph-kv-comparison.ss][Reproducible DeepSeek 4-arm harness]] ·
-[[file:../../benchmarks/phase2-joint-metal-marlin-deepseek.ss][Reproducible Phase 2 live Metal+Marlin+DeepSeek joint harness]] ·
-[[file:../../compiler/graph-kv-bridge/interface.ss][Yuanxu GraphKvBridge]] ·
-[[file:../../server/http-gateway/graph-kv-bridge-routes.ss][True-SMP HTTP/JSON gateway]] ·
-[[file:../../t/integration/marlin-graph-kv-bridge-test.ss][Live Marlin evidence-chain integration]] ·
-[[file:../proofs/lean/SharedOrgEpochAmortization.lean::theorem optimal_epoch_period_global][Discrete epoch optimum and churn collapse]] ·
-[[file:../proofs/quint/transactional-plan-rollback/shared_org_epoch_cas.qnt::run peerCasRaceTest][Peer CAS races and split-brain mutant]] ·
-[[file:../proofs/lean/StructuralSemanticRouter.lean::theorem decoupled_tenfold_vs_vllm_router_witness][Decoupled shared-context consultation vs vLLM prompt router & falsifiers]] ·
-[[file:../proofs/quint/transactional-plan-rollback/structural_semantic_router.qnt::run exhaustiveCapabilityAndSignalTest][1,024-state capability/signal matrix and Anti-LWW writeback mutants]] ·
-[[file:../proofs/lean/GraphKvLeveragePhaseDiagram.lean::theorem unified_tenfold_phase_diagram_iff][Unified HBM/DAG/kappa phase diagram]] ·
-[[file:../proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt::run exhaustiveReclaimInterleavingsTest][HBM reclaim interleavings and UAF/shared-prefix mutants]]
-
-* Audit basis and measured envelope
-
-Kontinuum reference revision =b5d8662a9da32c4f74359a0b45f08023d861d5d1=.
-The checkout also had concurrent Metal and evidence work. The SGMM-series
-figures below are archived local observations on M2 Pro with Qwen2.5-3B
-Q4_0. FlashGQA-series observations are identified separately. Relating either
-set of logs to an exact binary would require a source and artifact digest.
-The repository describes the protocols in its [[file:../evidence/m2-3b-competitive-evaluation.org][M2 evaluation]] and implements the
-repair comparison in the [[file:../../benchmarks/exp2-rollback-decomp-bench.ss][three-strategy benchmark]].
-
-| SGMM experiment | Observation | What the comparison measures |
-|-----------------+-------------+------------------------------|
-| 4,096 prompt tokens, 64 branches | Peak live KV 180.00 MiB, including the shared prefix. The one-branch row used 145.12 MiB. | Real Metal inference with short generated suffixes and pruning. The in-process alternative copies the prefix eagerly. Other serving engines also share KV. |
-| Repair after rejection, 2,048 prompt tokens | Warm prompt 1,360.97 ms and 26 recomputed tokens. Clause checkpoint 668.59 ms and 12 recomputed tokens. | Three trials per strategy. Only the input prompt is cached for the warm comparator. The verifier tests absence of a forbidden substring. |
-| Complete episode for those same rows | Warm prompt 2,708.11 ms. Native checkpoint 10,537.92 ms. Full resubmission 19,789.50 ms. | The native arm pays cold prefill. Warm prompt plus native checkpoint needs a measured fourth arm. |
-| HTTP at concurrency 16 | 23 expected completions, 5 cancels, 4 timeouts. TTFT p99 21.81 s. Live slabs returned to zero for this workload. | A small mixed-load sample. It establishes cancellation/drain behavior for this trace and exposes queueing latency. |
-
-The FlashGQA candidate log records 12.55 s for 4K prefill versus 23.37 s in
-the SGMM run. Its 2K repair / complete-episode timings are 589.95 / 7,359.85
-ms for native resume and 1,227.39 / 2,428.45 ms for warm prompt. These series
-support the same distinction between repair cost and episode cost. The 0.5B
-MPS fast path also has a useful result at batch 32, 741.5 tokens/s versus
-595.3 for local mlx-lm. The same comparison favors MLX at batch 8, and the
-Kontinuum deterministic batch-32 row records 360.3 tokens/s. Each figure needs
-its mode and comparator. [[file:../../.cache/exp1-kont-3b-q4-sgmm.log][Branch sweep]] · [[file:../../.cache/exp2-kont-3b-q4-sgmm.log][SGMM repair rows]] · [[file:../../.cache/exp3-kont-3b-q4-sgmm.log][HTTP rows]] · [[file:../../.cache/exp1-kont-3b-q4-flashgqa.log][Candidate branch sweep]] · [[file:../../.cache/exp2-kont-3b-q4-flashgqa.log][Candidate repair rows]] · [[file:../evidence/mvp1-real-qwen25-metal-report.org][MLX comparison]]
-
-The 18 Gerbil loader/module test files passed using existing build products.
-The plan fixture reported 44 wasted tokens for whole-plan retry and 10 with
-local repair. The two Quint specifications passed typechecking and randomized
-simulation at 500 samples and 15 steps each. Lean checked the refcount
-conservation lemma. The models assume atomic actions and place GPU completion
-outside their transition system. The declared Lab dependency is =1d822fd8=,
-while the active shared package tag and checkout were =976b5c8e=. The Gerbil
-test result qualifies that local environment. A clean build from the declared
-pin and an NVIDIA hardware run remain open. [[file:../../gerbil.pkg][Dependency root]] · [[file:../../justfile][Recipes]] · [[file:../proofs/README.org][Model assumptions]] · [[file:../proofs/lean/ContinuationKV.lean][Lean lemma]]
-
-* Integration leverage
-
-| Owner | Implementation today | Next integration and verification |
-|-------+----------------------+-----------------------------------|
-| Gerbil-Parser | The Plan DSL uses a compiled LR machine. The adapter joins prefix strings, lexes from the beginning and tests candidates containing precisely one significant lexical token. The installed parser exposes checkpoint feed and prefix snapshot operations. | Carry the parser checkpoint and unfinished lexer bytes per branch. Test tokenizer pieces spanning terminals, split UTF-8, whitespace and EOS. Compare accepted output against an independent full parse and time mask construction. |
-| Gerbil-POO | The library provides graph partitions, reverse dependency traversal, persistent indexes, guarded slot access, lazy cells and construction caches. Kontinuum's Plan validator currently checks an ObjectContract, then scans costs and names. | Share a versioned fact snapshot across branches. Index quote IDs and dependent steps. Use a change to locate the first invalid clause, then check the incremental answer against full validation. Store parsed spans, tokenizer positions and sampler state with the repair boundary. |
-| Gerbil-Ascent | The library supports retained rule evaluation, bound graph queries and compact closure representations. Kontinuum's retained scheduling session derives runnable, offload, prefetch, reclaim and routing rows. The adapter currently requests all six outputs. | Use a bound query for continuations affected by one changed fact. Let the runtime act on a decision after checking live owners, device work and generation. Measure the incremental cost against a hand-indexed implementation of the same rules. |
-| POO Flow | The separate project has a journal-backed agenda and a trajectory/clue interface. Its application owns evidence, review and tool outcomes. | Make it the first consumer. Return contract identity, clause, diagnostic, parent branch, output and action receipt. Test a failed retry after a recorded tool write. Keep the generic relation engine independent of the application vocabulary. |
-| Kontinuum native runtime | The Metal path executes a real model. Native fork retains each prefix block and stores its ID. An append to a shared partial tail copies that slab. Release walks the block list. | Pair a native KV handle, position and model configuration with parser and contract state. Publish validated output to SSE at a commit boundary so recovery cannot invalidate previously emitted application data. |
-| Scheme Tile IR and kernel registry | The IR records device, dependencies and effect kind. Target methods map operators to symbols. Registry examples have built-in capability and verification fields. Real Metal executes through native dispatch. | Start with one replay-sensitive operator and compare it against an optimized backend. Bind eligibility to artifact digest, shapes, hardware and a measured numerical result. The ADR already permits an offline TileLang kernel behind the C ABI. |
-
-Implementation references are [[file:../../compiler/contract-decoder/objects.ss][decoder and contracts]], [[file:../../compiler/contract-decoder/funcs.ss][domain examples]], [[file:../../runtime/recurrent-state/objects.ss][Scheme state]], [[file:../../compiler/ascent-scheduler/objects.ss][relational policies]], [[file:../../bin/kontinuum-serve.ss][HTTP loop]], [[file:../../csrc/kontinuum_arena.c][native KV]], [[file:../../kernel/tile-pipeline/objects.ss][tile lowering]], [[file:../../compiler/extension-registry/objects.ss][extension selection]] and [[file:adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003]].
-
-One correctness prerequisite for multi-turn evaluation is the lifetime of the
-session KV. The HTTP session entry stores a sequence and length. Admission
-looks up the incoming prompt hash separately in the global cache. The session
-entry needs a verified association with the reused prefix. The server also
-needs to release its sequence when the retention policy evicts or closes the
-session. The current stress trace omits session retention. Exercise changing
-prompts and session churn and count slabs retained after eviction. [[file:../../bin/kontinuum-serve.ss][Admission and session pins]] · [[file:../../csrc/kontinuum_scheduler.c][Cache lookup and eviction]] · [[file:../../benchmarks/eval_http_sse_stress.py][Stress workload]]
-
-* Where competitors set the baseline
-
-- vLLM supplies shared KV, continuous scheduling, structured output and a
-  batch-invariance mode on supported configurations. Use its published
-  measurements with their recorded workload and cache settings.
-  [[https://arxiv.org/abs/2309.06180][PagedAttention]] · [[https://docs.vllm.ai/en/stable/usage/v1_guide/][V1 scheduling]] · [[https://docs.vllm.ai/en/latest/features/structured_outputs/][Structured output]] · [[https://docs.vllm.ai/en/latest/features/batch_invariance/][Batch invariance]]
-- SGLang provides generation and parallelism primitives, RadixAttention and
-  session-aware cache retention. Use the upstream trace, including its
-  accepted prefix and documented cache conditions, when testing Kontinuum
-  against a published result. [[https://arxiv.org/abs/2312.07104][SGLang paper]] · [[https://github.com/sgl-project/sglang/blob/main/docs/docs/advanced_features/session_radix_cache.mdx][Session-aware cache]]
-- XGrammar-2 supports dynamic grammar switching and cross-grammar caching.
-  ChopChop addresses programmable semantic constraints. For each constraint
-  both systems can express, compare early rejection with Kontinuum repair.
-  Some errors can be cheaply prevented before sampling. Other errors depend on
-  a late tool result and make recovery more valuable. [[https://arxiv.org/abs/2601.04426][XGrammar-2]] · [[https://arxiv.org/abs/2509.00360][ChopChop]]
-- Continuum already schedules tool-aware KV retention. FlashInfer already
-  optimizes attention across shared prefixes. TileLang supplies kernel
-  compilation, target backends and autotuning. Each sets a baseline for a
-  specific optimization. The additional information Kontinuum can supply is
-  which clauses are committed, which branches remain runnable and which effects
-  are replayable. [[https://arxiv.org/abs/2511.02230][Continuum]] · [[https://flashinfer.ai/2024/02/02/cascade-inference.html][FlashInfer Cascade]] · [[https://tilelang.com/][TileLang]]
-
-* Investment order and decision criteria
-
-The next engineering milestone is the [[file:../../docs/architecture-rfc.org::#revisable-plan][cross-request plan revision in the architecture RFC]].
-The workload becomes meaningful when a client can close the first response,
-change one fact, and retrieve which accepted decision was revised. The device
-timings below are historical evidence for individual operations.
-
-1. *Verified tool plans on one device.* Connect one Plan grammar and contract
-   to the real Qwen HTTP path. Expose a contract identifier through the existing
-   API. Buffer tentative clauses until committed. Store checkpoint identity
-   and actual repair cost. Include paired prompts that succeed first time,
-   fail locally, fail after a late result, or cannot be repaired. Use an
-   independent oracle for tool references, budget and task completion.
-2. *Attribute the win.* Run full retry, grammar plus best reusable prefix,
-   warm-prefix-plus-native-checkpoint, and that same native arm with Ascent.
-   Give each arm identical constraints and repair information. An additional
-   native KV plus explicit-state-machine control isolates the contribution of
-   delimited continuations. Use fixed weights, tokenizer, precision, hardware,
-   cache budget, request arrivals and seeds. Pair runs and report intervals.
-   Measure GPU-ms per valid task (all work including failures divided by
-   accepted tasks), accepted tasks per hour, semantic success including
-   unrepaired cases, committed-output p95, p99 TTFT, and peak KV. Publish
-   error-rate strata so the checkpoint overhead on clean traffic stays visible.
-3. *Test adoption outside the native engine.* Package each domain's grammar,
-   contract, verifier and anonymized repair traces together. Reusing a package
-   across checkpoints and engines makes a second customer or model cheaper to
-   onboard and yields a regression corpus that grows with real failures.
-   Use the two upstream projects' official benchmark results. Run only
-   Kontinuum on any matching published corpus and hardware. Offer
-   externally validated repair to users of either engine. An OpenAI-compatible
-   endpoint can submit an accepted prefix. A native checkpoint handle requires
-   a backend-specific interface. Compare the incremental benefit of owning KV
-   before funding another native backend.
-4. *Expand after the workload selects a bottleneck.* If live sibling branches
-   dominate KV reads, test a tree-attention kernel against optimized shared-prefix
-   attention on the same device. If tool waits dominate, test Ascent retention
-   against TTL under pressure. If replay quality drives adoption, separately
-   qualify logits and sampled trajectories under fixed hardware, kernels,
-   sampler and seeds. General-purpose CUDA serving, distributed tier movement
-   and verified RL rollout claims each require their own hardware evidence.
-
-For a planning estimate, a 2K repair saved about 692 ms in the SGMM trace.
-If 5% of requests experience exactly one such recoverable rejection, the
-expected saving is about 35 ms per request before checkpoint, parsing and
-scheduling costs. This provides a measurable break-even budget. A distinct
-product claim becomes defensible when the workload clears it at the same task
-quality and service latency on a real competing engine.
-
-* SonicBoom and the opportunity in the Scheme compiler
-
-This follow-up compares SonicBoom master =1d562cc643ac2277d77c1034a1350123d352692f=
-with Kontinuum =ebdf477b703df1a003d9af2a4fb0063ebaa9452b=. The local Gerbil SMP
-tree is based on =008972c8= with concurrent changes. Its Gambit gitlink is
-=3e54e5d4=. A concurrent Kontinuum worktree change adds an HTTP tool-plan
-route and a text-based repair validator. That route is a candidate consumer
-for the experiments below. Its end-to-end behavior was outside this follow-up.
-
-** What runs today
-
-SonicBoom exposes C++/CUDA inference through a C ABI and Guile. Its Boom IR
-represents the generation loop, including sampling, emission and the
-draft/verify/accept sequence. The Guile tracer can also resume a delimited
-continuation twice to discover and merge both sides of a tensor branch. A
-forward-op subset already lowers to the CPU library. Whole-model tracing,
-control-flow lowering and the production CUDA inference route have different
-coverage. The reported 471.1 tokens/s came from ten greedy code-edit turns on
-Qwen2.5-7B Q4_K_M, RTX 3050 8 GB. The same report gives 40.6 tokens/s for
-ordinary 512-context decode versus 43.3 for llama.cpp. Those numbers quantify
-the upstream workload and carry no cross-hardware ranking. [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/README.md#L22-L47][Benchmark conditions]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/docs/boom-ir.md#L102-L119][Generation IR]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/bindings/guile/scheme/sonicboom/trace/lower.scm#L6-L30][Guile lowering coverage]]
-
-Two upstream suites were run locally with Guile 3.0.11 and guile-json 4.7.3.
-The trace suite passed 49 checks and the macro suite passed 40. On their
-loop fixture the macro join produced 7, 14, 21 and 28 graph nodes at depths
-1–4. Exploring both paths by multi-resume produced 7, 21, 49 and 105 with
-the test's generous branch budget. This counts nodes produced while tracing.
-It demonstrates why a compiler should join visible pure branches early and
-budget dynamic exploration. It does not measure native continuation latency.
-[[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/bindings/guile/tests/trace/test-trace.scm#L161-L203][Graph break and resume tests]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/bindings/guile/tests/trace/test-trace-macro.scm#L136-L166][Node-count fixture]]
-
-On the local Gerbil SMP build a two-processor smoke run executed one Fiber
-calling a local Actor with 10. After the reply the Fiber captured a choice
-and resumed its arithmetic suffix twice, with 2 and 5. The two results summed
-to 27 and the Actor counted one application request. This tests the placement
-of the effect outside replay. Cross-worker migration, cancellation races,
-durability and GPU execution each need their own test.
-
-** Compiler changes worth trying
-
-1. *Describe effects before specializing a suspension.* SonicBoom makes KV
-   handles visible to the IR verifier and treats unknown effects conservatively.
-   In Gerbil, start after macro expansion with a small set of known primitives.
-   Classify direct tail calls, one-shot suspension, multishot capture and
-   externally visible actions. Use the existing same-thread rewind and checked
-   fallback. Unknown higher-order calls, FFI, handler scope changes and
-   externally visible sends constrain motion and replay. Keep bound checks,
-   prompt marks, dynamic-wind obligations, GC roots and one-shot consumption
-   intact. Instrument capture size, allocation and fast-path hits first.
-   SonicBoom's graph break exports all values defined in a segment because a
-   library tracer cannot see what the suffix uses. A compiler can test a
-   smaller live-out set when it proves what the suffix can observe.
-   [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/compiler/lib/BoomVerify.cpp#L17-L43][KV verifier]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/bindings/guile/scheme/sonicboom/trace/tracer.scm#L350-L370][Graph-break live outputs]]
-2. *Use valid token IDs to reduce model work.* SonicBoom propagates observed
-   rows backward and can gather the allowed output-head rows for narrow
-   grammars. Kontinuum's Metal path currently projects across the vocabulary
-   then masks the argmax. Feed sound tokenizer-aware candidate IDs from the
-   parser into a row-gather path. POO can further narrow the set only when a
-   constraint establishes that an alternative is impossible. Compare against
-   dense masked execution across candidate widths, mixed batches and ties.
-   Preserve full logits when requested. Include CPU mask construction, transfer
-   and GPU work in the measured cost. [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/compiler/include/sonicboom/compiler/BoomDemand.h#L18-L53][Backward demand]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/src/model/gemma4_plan.cpp#L3567-L3575][Gather and dense paths]] · [[file:../../csrc/metal/kontinuum_metal_exec.m][Kontinuum LM head]]
-3. *Give the scheduler an explicit device-completion boundary.* The Metal
-   dispatch commits and waits on its command buffer. An asynchronous variant
-   could park the waiting Fiber and permit other ready work. A native completion
-   ticket can notify a Scheme-owned worker queue. An Actor or another single
-   owner serializes commit, cancellation and release. The in-flight submission
-   retains its buffers and KV until completion. Pool submission-specific
-   buffers before overlapping waves. Let Ascent choose among legally runnable
-   branches. The scheduler/runtime still owns GC, delivery order and resource
-   release. This is a design for measurement, and more overlapping work may
-   raise memory pressure. [[file:../../csrc/metal/kontinuum_metal_exec.m][Metal submission]] · [[file:../../bin/kontinuum-serve.ss][Serving loop]]
-4. *Compare one change at a time.* Hold kernels, model, precision and request
-   trace fixed. Compare the existing generic runtime, an explicit state
-   machine and compiler-specialized direct-style Scheme. Include same-worker
-   reply, stolen work, cancel versus late reply, GC pressure, nested prompts
-   and branch rejection. Use a serial implementation as the semantic oracle.
-   Record committed token IDs, application effect counts, retain/release
-   balance, allocation per suspension, p99 wake-to-resume and GPU-ms per
-   accepted task. Preserve ordering required by each actor protocol, while
-   allowing independent tasks to finish in different orders. Report SMP at
-   1, 2 and multiple physical cores. Keep policy/kernel choices fixed during
-   paired runs, following SonicBoom's reference and measured tuning modes.
-   [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/docs/reproducibility.md#L19-L52][Reproducibility and tuning]]
-
-The first end-to-end experiment should place one recorded Actor result before
-a recoverable model clause. Fork two suffixes, reject one, and cancel while a
-device submission is outstanding. Require the expected committed output, a
-single tool effect and full release after the GPU fence. Run that case through
-the existing server and an explicit state machine before enabling a compiler
-pass. The incremental change in cost under the same semantics is the value
-attributable to maintaining the compiler and SMP runtime.
-
-* What large resident graphs buy during inference
-
-** Capacity and cost by operation
-
-On 2026-11-28 the three POO capacity suites passed locally against the shared
-installed graph library. Its package checkout was =49f9c308= (v0.1.3.1).
-The measurement and test modules were compiled with Gerbil =1cfb032= on Gambit
-=ea114fc=, Gerbil optimization and C =-O2=. Each shape ran once in a fresh
-native arm64 process with a 2 GiB heap ceiling and a 180 s timeout. Cold wall
-time includes owner symbols, packed CSR encoding, admission and SCC partition.
-Each run also verified 100,000 group-size queries. The symbols have deterministic
-hashes and structural admission makes zero business-provider calls.
-[[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/benchmarks/graph-capacity-test.ss][Capacity fixture]] · [[https://github.com/tao3k/gerbil-poo/pull/17#issuecomment-7104861923][Upstream independent process runs]]
-
-| Shape, 10,000,000 owners each | Input edges | Strongly connected components | Cold wall | 100K group-size queries, wall |
-|-------------------------------+-------------+-------------------------------+-----------+-------------------------------|
-| Chain | 9,999,999 | 10,000,000 | 2.328 s | 28.93 ms |
-| Ring | 10,000,000 | 1 | 2.650 s | 29.91 ms |
-| Mixed cyclic groups | 10,000,014 | 10 | 4.590 s | 32.42 ms |
-
-Native runner logs for these three observations are retained locally.
-[[file:../../.cache/graph-leverage-20261128/chain.log][Chain]] · [[file:../../.cache/graph-leverage-20261128/ring.log][Ring]] · [[file:../../.cache/graph-leverage-20261128/mixed.log][Mixed]]
-
-An order-preserving one-row edit on the admitted chain took 0.125 ms wall,
-checked two ranks and visited zero region owners. The complete ordered member
-walk visited all 10M owners of the ring in 74.05 ms wall. A separate upstream
-study on a 1M-owner graph with 15,999,864 edges shows the cost of a prepared
-reverse index. Preparation took 352.482 ms CPU. A resumed walk expanded 66
-buckets and 920 edges in 0.029 ms CPU. Walking the whole inverse graph took
-1,007.204 ms CPU. The public typed-source partition of the 1M band graph also
-charges declaration getters and certification and took 28.487 s wall.
-[[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/doc/graph-benchmark.org#L113-L149][Prepared inverse queries and typed-source costs]]
-
-The local Ascent package is =4a6a0e35=. PR #2 head =e3ac7e3c= retains the
-following upstream studies. Each number comes from its recorded experiment
-revision. A fresh local run of the global bridge suite passed 32 delete/restore
-cycles. At 10,240,000 restored logical rows, the first query by target returned
-all 3,200 matching rows in 83.79 µs p95. Publishing the restored version took
-3.754 ms p95. Only the candidate ran locally. [[file:../../.cache/graph-leverage-20261128/ascent-bridge.log][Local bridge run]]
-
-The installed Ascent package also passed shard 0 of each ten-million-row
-paging workload in a fresh process per width. Each of the 25 timed requests
-replaced the source cut and checked every output pair in order. Together the
-timed requests delivered 503,788,800 verified rows. The clock includes source
-replacement, the session run, paged delivery and the independent check.
-
-| Vertices per chain | Source facts per cut | Result rows per request | Verified rows/s | Complete request p95 |
-|--------------------+----------------------+-------------------------+-----------------+----------------------|
-| 128 | 157,480 | 10,078,720 | 56.95M | 255.96 ms |
-| 512 | 39,347 | 10,072,832 | 132.71M | 127.45 ms |
-
-Both local rates were below the upstream 40-shard rates in the table below.
-A regression comparison requires matched revisions, loaded build products,
-system load and sample populations. [[file:../../.cache/graph-leverage-20261128/ascent-pages-128.log][Width 128 run]] · [[file:../../.cache/graph-leverage-20261128/ascent-pages-512.log][Width 512 run]]
-
-| Ascent operation | Observed workload and result |
-|------------------+------------------------------|
-| Graph rules queried by target | For the restored global bridge, the reference visited 10,240,000 closure rows and took 130.619 ms p95 for the first target query. The reverse selector returned the same 3,200 rows in 40.458 µs p95. Publication of the restored version separately took 0.545 ms p95 in the candidate. [[https://github.com/tao3k/gerbil-ascent/blob/e3ac7e3ca9a8a4b48f58fd192cb2703e16f79646/docs/development/scc-right-selection.org#L55-L92][Native paired queries and publication]] |
-| Complete result delivery | Two chain workloads with 157,480 and 39,347 source facts produced 10,078,720 and 10,072,832 closure rows per request. The paging study checked 1,000 requests per width and recorded 210M and 242M verified result rows/s. A separate million-row projection-list arm in that study took 115.98 ms p95 against a 100 ms target. [[https://github.com/tao3k/gerbil-ascent/blob/e3ac7e3ca9a8a4b48f58fd192cb2703e16f79646/benchmarks/README.org#L284-L301][Inputs and outputs]] · [[https://github.com/tao3k/gerbil-ascent/blob/e3ac7e3ca9a8a4b48f58fd192cb2703e16f79646/docs/development/scc-right-selection.org#L94-L110][Delivery study]] |
-| Equality closure | The historical OpenJDK member-partition check covered 51,022 active members in 12,688 components, representing 440,438,706 logical pairs. The independent check compares member partitions. This result measures represented cardinality. [[https://github.com/tao3k/gerbil-ascent/blob/e3ac7e3ca9a8a4b48f58fd192cb2703e16f79646/docs/scheme-paper-closure.org#L244-L258][OpenJDK partition evidence]] |
-
-** What to keep in the serving process
-
-POO can own the snapshot of application objects and the links between them.
-Its large symbolic owner index stores compact 32-bit positions, checks symbol
-identity after hashing and provides a collision fallback. Index forks share
-the admitted base and path-copy sparse edits. Unique and grouped secondary
-indexes support lookup by business key. Ordered backends also support ranges.
-A lazy slot computes on first demand and retains a successful value for its
-receiver. ConstructionCache uses declared dependencies to rebuild dirty
-computations and skip clean builders. Changed source capture and snapshot
-copies can still visit all supported keys. Charge these costs in the serving
-benchmark. [[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/support/index.ss#L14-L59][Hash and persistent index]] · [[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/doc/table-indexes.md#L9-L49][Secondary indexes]] · [[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/doc/representation.md#L558-L566][Lazy cells]] · [[https://github.com/tao3k/gerbil-poo/blob/49f9c30891c724906995e772af1e3670e7b627d1/doc/construction-cache.org#L17-L60][Construction and invalidation]]
-
-For example, two pending reservations use quote Q and a third uses quote R.
-On a Q price update, a POO grouped index finds the two direct users. Ascent
-can follow dependencies through their plans and recheck the budget rule.
-Only branches whose prior clauses become invalid need a parser/model resume.
-A Fiber waiting on R can keep its checkpoint. An Actor publishes the chosen
-version and checks completed tool receipts before issuing another command.
-Demand expensive diagnostics only for a rejected branch. At the compiler
-boundary, reuse of a pure slot read requires its dependencies and version to
-match. A version-changing receive or an external write bounds that reuse.
-This is a proposed integration. Today the Plan validator sums the step list
-and collects its names, and the scheduler adapter exports whole result
-relations. [[file:../../compiler/contract-decoder/objects.ss][Plan validator]] · [[file:../../compiler/ascent-scheduler/objects.ss][Scheduler adapter]]
-
-Run the same update trace on a cold full validator, a resident hand-indexed
-validator, and POO with a retained Ascent session and branch checkpoints.
-Include independent branches, shared dependencies, a high-fanout price change
-and a change whose value preserves validity. Compare the affected branches,
-committed plans and tool effects against full recomputation. Charge cold
-build and resident memory separately. For each update record index probes,
-dependency edges visited, lazy slots forced, allocated bytes, update-to-decision
-p95/p99, regenerated tokens and GPU-ms per accepted task. The upstream
-comparison uses published vLLM and SGLang rows. A directly comparable result
-requires the same changed facts, indexes, verification policy and accepted
-prefix. The experiment below uses Kontinuum for both local strategies.
-
-The [[file:../evidence/fact-change-gambit-smp.org][fact-change experiment and compiler assessment]] records the
-executed three-branch trace, per-command GPU times, public HTTP validation
-results and the conditions of the published vLLM and SGLang comparisons.
+Following the architecture simplification, *Governance has been removed from
+Kontinuum and Marlin*. Responsibilities are separated cleanly across three
+independent layers:
+
+| Layer | Repository | Owned Responsibilities | Explicitly Out of Scope |
+|-------+------------+------------------------+-------------------------|
+| *Inference Engine* | =Kontinuum= | 0-ULP Metal/CPU kernels, paged COW KV slab arena + Radix prefix cache, GPU-fenced proactive zombie-KV reclamation, continuous batching + PLAS, SRFI-226 delimited continuations, Byte-DFA + sparse LM-head, thin engine HTTP/KV/session API. | Agent routing/grounding policy, source-world search engine, Governance, Frontier provider gateway. |
+| *Agent Core* | =Marlin= (=marlin-agent-core=) | Scheme-first agent core: Open-EDB structural search, Org context projection, dual-digest evidence chains, Scheme policy (=scheme/policy/graph-kv-routing.ss=), thin zero-JSON Rust value projection & native effect boundary. | GPU inference kernels, KV slab custody, Governance, provider/budget gateway. |
+| *Agent Gateway & WEAVER* | =WEAVER= / Agent Gateway | Governance (Cedar Zero-Trust policy, profiles), provider configuration & routing, retries, shared budgets, and Frontier model dispatch. | Local GPU KV custody, SRFI-226 inference continuations, local Open-EDB structural search. |
+
+Kontinuum's job is to be a fast, deterministic, continuation-native inference
+engine. Engine-side claims are measured against the strongest adversarial
+baseline: *Marlin (full structural search + dual-digest) + vLLM/SGLang
+(APC/Radix + Session Handle + LRU + ngram spec-decode)*, explicitly debiting
+Kontinuum's raw kernel latency ratio =\kappa = \text{kappa10} / 10=.
+
+* Pure inference-engine silicon status (Apple M2 Pro, Q4_0 0-ULP)
+:PROPERTIES:
+:CUSTOM_ID: engine-silicon-status
+:END:
+
+All measurements below run live on *Apple M2 Pro (12 CPU cores, 19-core Metal
+GPU, 32 GB unified memory, 200 GB/s DRAM)* using the same =kontinuum-serve=
+binary back-to-back across Phase 10 baseline vs. Phase 11 =libkontinuum_substrate.dylib=
+(=csrc/metal/kontinuum_shaders_gemm.h=, =kontinuum_metal_exec.m=).
+
+** Phase 11 0-ULP Metal kernel changes & ablation pruning
+
+- *Landed (verified =memcmp == 0= 0-ULP wins across =B=1..64= and =dim=896,2048=)*:
+  1. =kont_msl_gemm_q4_0ulp_1sg_8x16_f16a=: compact 1.5 KB threadgroup memory
+     (=21= TGs/core), software-pipelined =uint2= + =half= Q4 prefetch, and
+     pre-converted =A_f16= amortized 3× across =wq/wk/wv=.
+  2. =kont_msl_gemm_q4_0ulp_4sg_64x64_bk64_f16a=: 4-SG (128-thread, =32x32/SG=,
+     =MaxThr=640=, 16 KB TG) =BK=64= (2 Q4 blocks/iter, =uint4= loads, half the
+     threadgroup barriers) replacing 8-SG =64x64_f16a= for =B > 32=.
+  3. Scale-free static Split-K (=kont_q4_splitk_count= depending strictly on
+     static =(N, K, H)=, never on dynamic batch =B=): 2-way on square =K >= N=
+     (=wq/wo=) and 8-way binary-tree =kont_msl_splitk_reduce= on wide-K
+     =K >= 4*N= (=w_down/wk/wv=).
+- *Pruned after empirical M2 Pro silicon ablation*: register-direct 0-TG
+  =simd_shuffle= (=0.47x–0.87x= due to register/L1 pressure), =BK=128/256=
+  decode (=0.46x–0.85x= due to TG occupancy drop), 8-SG FlashGQA =uni8_ovl=
+  (=0.91x= vs 4-SG =uni4_d128=), and =A_f16= fused =gate+up= at =B=1= (=0.95x=).
+
+** Back-to-back A/B live =kontinuum-serve= throughput & 0-ULP parity
+
+| Metric (Apple M2 Pro Metal, 3,386-tok COW root) | Phase 10 Baseline | Phase 11 Optimized | Speedup | 0-ULP Check |
+|-------------------------------------------------+-------------------+--------------------+---------+-------------|
+| *Qwen2.5-3B Q4_0*: Prefill GPU (3,386 tok) | 7,687.70 ms (440.4 tok/s) | *7,316.65 ms (462.8 tok/s)* | *1.05×* | =memcmp==0= |
+| *Qwen2.5-3B Q4_0*: Prefill Wall (3,386 tok) | 8,204.19 ms | *7,668.58 ms* | *1.07×* | =B=1..64= |
+| *Qwen2.5-3B Q4_0*: =B=1= Decode GPU (64 tok) | 37.73 ms/tok (26.5 tok/s) | *34.80 ms/tok (28.7 tok/s)* | *1.08×* | =B=1==B=4= |
+| *Qwen2.5-3B Q4_0*: =B=4= COW Decode GPU (128 tok) | 44.97 ms/w (83.7 agg tok/s) | *40.76 ms/w (92.4 agg tok/s)* | *1.10×* | =B=4==B=8= |
+| *Qwen2.5-3B Q4_0*: =B=8= COW Decode GPU (192 tok) | 53.59 ms/w (137.8 agg tok/s) | *47.54 ms/w (155.4 agg tok/s)* | *1.13×* | =P10==P11= |
+| *Qwen2.5-0.5B Q4_0*: =B=1 / B=4 / B=8= GPU | 9.20 / 10.91 / 13.71 ms/w | *8.51 / 10.27 / 12.86 ms/w* | *1.06×–1.08×* | odd =nb=28= OK |
+
+- *Native Metal 0-ULP gate*: =12/12= Q4_0 (=dim=896,2048 × B=1..64=) + =3/3=
+  FlashGQA (=nh=14,16=) exact =memcmp == 0=; =just test-metal-ticket= OK.
+- *Live COW tree serving, early pruning & backpressure (=Qwen2.5-3B Q4_0=)*:
+  - =test_tree_serve.py=: 8/8 TTL hits (=3,088= shared COW tok), early-cancel
+    pruning =4,185.14 ms -> 1,787.06 ms= (*2.34×*, 7/8 cancelled early, 364 tok
+    saved), =0ulp_parity=True=, =live_cow_slabs=0=.
+  - =test_backpressure_and_0ulp.py=: =B=[1,7,8,16,31,32,64]= 0-ULP OK, 503
+    rejection median =5.08 ms=, =live_cow_slabs=0=.
+- *Hardware boundaries*: NVIDIA CUDA VMM (=csrc/kontinuum_cuda.cu=) is
+  syntax-checked only (not yet benchmarked on NVIDIA hardware). Earlier
+  archived single-node evaluation series live in
+  [[file:../evidence/m2-3b-competitive-evaluation.org][M2 3B Evaluation]] and
+  [[file:../evidence/mvp1-real-qwen25-metal-report.org][MVP-1 MLX Report]].
+
+* Engine-to-Agent boundary & current end-to-end evidence
+:PROPERTIES:
+:CUSTOM_ID: engine-to-agent-evidence
+:END:
+
+Kontinuum exposes a thin, domain-agnostic Graph-KV custody endpoint
+(=/v1/graph-kv/{epoch,consult,reconcile}=) backed by single-writer C11
+=kont_arena_t= + =kont_radix_t= COW slabs. Marlin (=marlin-agent-core=) owns
+all routing, grounding, EDB connected-component partitioning, bounded
+global-coupling fallback, and =R*= compaction policy in one Scheme module
+(=scheme/policy/graph-kv-routing.ss=), with Rust strictly a thin zero-JSON
+=RootedSchemeObject= projection and Tokio effect pool.
+
+** Verified engine-to-agent leverage mechanisms
+
+| Mechanism | Verified Behavior & Honest Falsifier |
+|-----------+--------------------------------------|
+| *Frozen =L0/L1= + Chronological Delta-Tail (=R*=)* | Under dense-causal weights (=NonPrefixKvAdmitted(0) == false=), appending scoped deltas chronologically for =delta_count < R*= preserves 100% prefix identity (=c2.startswith(c1)=#t=, =ttl_hit=#t=, =1.07–2.07 s= local delta primes vs =9.19 s= rebuild) and compacts at =R*= with Anti-LWW stale-epoch fencing (=rejected_stale_epoch=). Collapses to =R*=1= under root churn (=A·dScope >= P=). |
+| *GPU-Fenced Proactive Zombie-KV Reclaim (Lever B)* | Native C11 arena benchmark (=M=256, Z=256, cap=384=): *5,120 / 5,120* hits (257 peak slabs) vs LRU *0 / 5,120* (384 peak slabs), with GPU-fence & COW refcount custody preventing UAF. Over-provisioned control (=cap=128, M=Z=64=) yields 1.0× hit parity. |
+| *Scheme-First Grounding, Pipelined Escalation & Bounded Fallback* | Deterministic metadata bypasses neural inference; missing critical facts escalate asynchronously with immutable raw evidence spans (hiding *82.4%* of Cloud wait behind local waves). Marlin Open-EDB partitions parallel deep audits across connected components (3.2× faster, 0 ms join wait), while bounded global-coupling fallback rescues hidden runtime edges missing from static EDB. |
+| *Explicit =ModelSpec= DAG-Attention (Lever A, Model-Conditional)* | Proved in Lean 4 (=dag_nonprefix_kv_exact=, =dag_warm_tenfold_iff=): clears 10× iff =20·c̄ <= N=; fails on dense SCC cliques and is forbidden on standard dense-causal checkpoints (=dense_causal_forbids_skip=). |
+
+** Current end-to-end campaign snapshot (Apple M2 Pro =Qwen2.5-3B Q4_0= + Marlin Scheme + live =deepseek-flash=)
+
+Reference run =benchmarks/phase10-pipelined-escalation-and-fallback-campaign.ss=
+(=run=1796101170254=, direct per-request wall timestamps, USD 0.28 / 0.028 /
+0.42 per 1M tokens, =W=8= waves + 3-hop defects + 2 clean decoys + live
+missing-edge fallback):
+
+| Arm (W=8 interactive audit + E2 supersession) | Benchmark Defect Recall / Decoy FP | Interactive Wall (ms) | Total USD @ =$0.50/GPU-hr= | Total USD @ =$2.00/GPU-hr= |
+|-----------------------------------------------+------------------------------------+-----------------------+----------------------------+----------------------------|
+| *Arm 2-InPlace* (All-Cloud, in-place edit) | 4/4 / 0/2 | 105,180 ms | $0.022797 | $0.022797 |
+| *Arm 2-Delta-Tail* (All-Cloud strongest control) | 4/4 / 0/2 | 79,599 ms | $0.019833 | $0.019833 |
+| *Hybrid 3B + Marlin Scheme* (Pipelined + Fallback) | *4/4 / 0/2* | *36,367 ms* (-54.3% vs DT) | *$0.008738* (-55.9% vs DT) | *$0.022233* (+12.1% vs DT; -2.5% vs IP) |
+
+- *Disposition & honest bounds*:
+  - *Qwen2.5-0.5B*: *REJECT* as full autonomous path (earlier campaign recall
+    3/32); restrict strictly to source-verified candidate extraction.
+  - *Qwen2.5-3B + Marlin Scheme*: *CONDITIONAL ADOPT* — clears 4/4 benchmark
+    defects with 0/2 decoy FPs and beats both All-Cloud baselines by >2.1× on
+    interactive wall time (=W=2,4,8=), saving 55.9%–61.4% at =$0.50/GPU-hr=.
+    At =$2.00/GPU-hr= it still beats Arm 2-InPlace across all waves, while
+    crossing above Arm 2-Delta-Tail for =W=4,8= (break-even =$1.73–$1.86/GPU-hr=)
+    because local Metal GPU time dominates (~82%) at =$2.00/hr= — directly
+    motivating Phase 11+ pure inference-engine kernel acceleration.
+
+* Formal verification triad & engine-first roadmap
+:PROPERTIES:
+:CUSTOM_ID: formal-triad-and-roadmap
+:END:
+
+Verification uses a strict non-overlapping triad:
+
+- *SysML v2* ([[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../sysml/clause/c4-context.sysml][c4-context.sysml]]):
+  module ownership, Engine -> Agent | WEAVER separation requirements, and
+  cross-plane admission predicates (=sysml -validate -strict=, =UnifiedSystemBoundary() = true=).
+- *Lean 4* ([[file:../proofs/lean/StructuralSemanticRouter.lean][StructuralSemanticRouter.lean]],
+  [[file:../proofs/lean/SharedOrgEpochAmortization.lean][SharedOrgEpochAmortization.lean]],
+  [[file:../proofs/lean/GraphKvLeveragePhaseDiagram.lean][GraphKvLeveragePhaseDiagram.lean]]):
+  unbounded static Split-K batch invariance, =R*= amortization, Anti-LWW
+  writeback monotonicity, DAG-KV exactness, and =\kappa=-debited phase diagram
+  (=lean -DwarningAsError=true=, 0 =sorry=).
+- *Quint* ([[file:../proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt][zombie_kv_hbm_reclaim.qnt]],
+  [[file:../proofs/quint/transactional-plan-rollback/shared_org_epoch_cas.qnt][shared_org_epoch_cas.qnt]],
+  [[file:../proofs/quint/transactional-plan-rollback/structural_semantic_router.qnt][structural_semantic_router.qnt]]):
+  finite concurrent interleavings, GPU-fenced slab custody, single-writer
+  scheduler handoff, and negative mutants (=16/16= passing).
+
+** Engine-first next priorities
+
+1. *Close raw Metal kernel gap (=\kappa=)*: double-buffered async prefill chunk
+   pipelining across =Slot 0 / Slot 1= to eliminate the remaining host/sync
+   prefill bubble, plus deeper =gate+up= / FlashGQA decode bandwidth tuning.
+2. *In-engine continuation + parser co-design*: carry live =gerbil-parser=
+   checkpoints and Byte-DFA masks per COW branch for zero-resubmit semantic repair.
+3. *NVIDIA CUDA hardware qualification*: benchmark =csrc/kontinuum_cuda.cu=
+   (CUDA VMM COW slabs + 0-ULP kernels) on real H100/B200 silicon.

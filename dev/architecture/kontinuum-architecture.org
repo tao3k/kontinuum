@@ -10,7 +10,10 @@
 
 =Kontinuum= is a *Continuation-Native, POO-Typed, Ascent-Scheduled* inference
 engine built on true-SMP Gambit/Gerbil Scheme and the =tao3k/agentic-ai-lab=
-modular ecosystem.
+modular ecosystem. *Ecosystem separation*: Kontinuum owns pure inference-engine
+execution and KV custody; Marlin (=marlin-agent-core=) owns the Scheme-first
+Agent Core; Governance, Cedar policy, budgets, and Frontier routing belong
+exclusively to Agent Gateway / WEAVER.
 
 Rather than rewriting vLLM in another language, Kontinuum targets the
 structural bottlenecks that first-generation serving engines (vLLM, SGLang)
@@ -57,7 +60,7 @@ Companion artifacts:
 #+begin_src mermaid
 flowchart TB
     subgraph P1["1. Multi-Window Yuanxu & 3-Axis Profiles (init.ss + Profiles)"]
-        PROF["Profiles: exec.* / tiering.* / assurance.* + Band-5 Monotonic Governance Floor"]
+        PROF["Profiles: exec.* / tiering.* / assurance.* (Engine Profiles; Governance in WEAVER)"]
     end
 
     subgraph P2["2. Compiler & Semantic Verification Plane (Compiler)"]

@@ -241,13 +241,17 @@ void kont_metal_ctx_destroy(kont_metal_ctx_t *mc) {
     }
 }
 
-/* Scale-free Static-Shape Split-K policy: depends ONLY on static aspect ratio
- * K >= 4*N (zero hardcoded model hidden sizes, never dynamic batch size B) ->
- * covers 0.5B/1.5B/3B/7B+ w_down and wk/wv while preserving exact 0-ULP invariance. */
+/* Scale-free Static-Shape Split-K policy: depends ONLY on static shape (N, K),
+ * never on dynamic batch size B -> preserves bit-exact 0-ULP invariance across
+ * B=1..512 while saturating GPU cores on narrow/square decode matrices:
+ *  - K >= 4*N (w_down, wk/wv): 8-way Split-K (when nb >= 16, else 4-way)
+ *  - K >= N   (wq, wo):        2-way Split-K (when nb >= 16) -> 1.51x-1.74x decode,
+ *                              1.05x prefill with zero regression. */
 static inline uint32_t kont_q4_splitk_count(uint32_t N, uint32_t K, uint32_t max_splitk_n) {
     uint32_t nb = K >> 5u;
     if (N == 0u || N > max_splitk_n || nb < 8u) return 1u;
-    if ((uint64_t)K >= 4ULL * (uint64_t)N) return KONT_Q4_MAX_SPLITK;
+    if ((uint64_t)K >= 4ULL * (uint64_t)N) return (nb >= 16u) ? KONT_Q4_MAX_SPLITK : 4u;
+    if ((uint64_t)K >= (uint64_t)N && nb >= 16u) return 2u;
     return 1u;
 }
 
@@ -282,13 +286,27 @@ static void encode_gemm(kont_metal_runtime_t *rt,
             if (!reuse_prefilled_f16a) {
                 encode_f32_to_f16(rt, cb, enc_ptr, bufA, mc->buf_A_f16, B * K);
             }
-            [enc setComputePipelineState:rt->pso_gemm_q4_64x64_f16a];
+            [enc setComputePipelineState:rt->pso_gemm_q4_4sg_64x64_bk64_f16a];
             [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
             [enc setBuffer:bufW          offset:0 atIndex:1];
             [enc setBuffer:dst           offset:0 atIndex:2];
             [enc setBytes:&p length:sizeof(p) atIndex:3];
             [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, (B + 63u) / 64u, splits)
-                threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        } else if (B <= 8u) {
+            /* Phase 11 compact-TG (1.5 KB) software-pipelined 1-SG 8x16 Q4_0 MMA
+             * with pre-converted FP16 activation + static Split-K (1.51x-1.74x wq/wo,
+             * 1.17x-1.21x w_down decode, 0-ULP bit-exact with B>32 prefill). */
+            if (!reuse_prefilled_f16a) {
+                encode_f32_to_f16(rt, cb, enc_ptr, bufA, mc->buf_A_f16, B * K);
+            }
+            [enc setComputePipelineState:rt->pso_gemm_q4_1sg_8x16_f16a];
+            [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+            [enc setBuffer:bufW          offset:0 atIndex:1];
+            [enc setBuffer:dst           offset:0 atIndex:2];
+            [enc setBytes:&p length:sizeof(p) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake((N + 15u) / 16u, (B + 7u) / 8u, splits)
+                threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
         } else {
             [enc setBuffer:bufA offset:0 atIndex:0];
             [enc setBuffer:bufW offset:0 atIndex:1];
@@ -298,15 +316,10 @@ static void encode_gemm(kont_metal_runtime_t *rt,
                 [enc setComputePipelineState:rt->pso_gemm_q4_32x64];
                 [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, (B + 31u) / 32u, splits)
                     threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-            } else if (B > 8u) {
+            } else {
                 [enc setComputePipelineState:rt->pso_gemm_q4_16x64];
                 [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, (B + 15u) / 16u, splits)
                     threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
-            } else {
-                /* Scale-free zero-barrier 1-SG 8x16 Q4_0 MMA (1.68x-1.79x faster B<=8 decode). */
-                [enc setComputePipelineState:rt->pso_gemm_q4_1sg_8x16];
-                [enc dispatchThreadgroups:MTLSizeMake((N + 15u) / 16u, (B + 7u) / 8u, splits)
-                    threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
             }
         }
         if (splits > 1u) {
@@ -654,7 +667,7 @@ static kont_metal_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_batch_ctx_t 
             /* Only K/V survive the last layer of a headless prefill. */
             const bool kv_only = mc->strict_qwen_f16 && deterministic_gemm && !compute_logits &&
                                  use_kv_only_tail(B) && l + 1u == m->n_layers;
-            if (mc->weight_dtype == 2u && B > 32u) {
+            if (mc->weight_dtype == 2u && (B > 32u || B <= 8u)) {
                 encode_f32_to_f16(rt, cb, &active_enc, mc->buf_XB, mc->buf_A_f16, bh_len);
             }
             if (!kv_only)
