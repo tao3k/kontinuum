@@ -253,7 +253,8 @@
                      (evo-receipt #f)
                      (gf-receipt #f)
                      (ct-receipt #f)
-                     (fl-receipt #f))
+                     (fl-receipt #f)
+                     (ca-receipt #f))
   => :void
   (using (s st :- server-state)
     (let ((writer (begin-sse-stream! resp))
@@ -350,6 +351,8 @@
                       (hash-put! kont-meta "convergent_trunk" ct-receipt))
                     (when (hash-table? fl-receipt)
                       (hash-put! kont-meta "fleet_orchestrator" fl-receipt))
+                    (when (hash-table? ca-receipt)
+                      (hash-put! kont-meta "governed_context" ca-receipt))
                     (if (or (eq? mode 'tool) (eq? mode 'matching))
                       (let* ((raw-text (if (and (string? text) (fx> (string-length text) 0))
                                          text
@@ -381,7 +384,8 @@
                       (evo-receipt #f)
                       (gf-receipt #f)
                       (ct-receipt #f)
-                      (fl-receipt #f))
+                      (fl-receipt #f)
+                      (ca-receipt #f))
   => :void
   (using (s st :- server-state)
     (let wait-done ()
@@ -418,6 +422,8 @@
               (hash-put! kont-meta "convergent_trunk" ct-receipt))
             (when (hash-table? fl-receipt)
               (hash-put! kont-meta "fleet_orchestrator" fl-receipt))
+            (when (hash-table? ca-receipt)
+              (hash-put! kont-meta "governed_context" ca-receipt))
             (write-completion-response! resp is-chat? req-id s.model-name
                                         reason text plen n-gen kont-meta tcalls lp-obj)))
          (else (wait-done)))))))

@@ -65,7 +65,8 @@
                         (evo-receipt #f)
                         (gf-receipt #f)
                         (ct-receipt #f)
-                        (fl-receipt #f))
+                        (fl-receipt #f)
+                        (ca-receipt #f))
   => :void
   (using (s st :- server-state)
     (let* ((gpu-info #f)
@@ -186,6 +187,8 @@
         (hash-put! kont-meta "convergent_trunk" ct-receipt))
       (when (hash-table? fl-receipt)
         (hash-put! kont-meta "fleet_orchestrator" fl-receipt))
+      (when (hash-table? ca-receipt)
+        (hash-put! kont-meta "governed_context" ca-receipt))
       (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
         (hash-put! kont-meta "c4_graph_kv" c4-receipt))
       (if stream?

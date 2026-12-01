@@ -48,7 +48,8 @@
               (check (%hget h "closed_loop_self_evolution") => #t)
               (check (%hget h "post_react_graph_control_plane") => #t)
               (check (%hget h "convergent_context_trunk") => #t)
-              (check (%hget h "multi_actor_fleet_orchestrator") => #t))
+              (check (%hget h "multi_actor_fleet_orchestrator") => #t)
+              (check (%hget h "governed_context_assembly") => #t))
 
             ;; 2. Trust Lattice escalation denied (HTTP 403) + Marlin Lethal-Trifecta denied (HTTP 403)
             (let-values (((st-t r-t)
@@ -222,13 +223,52 @@
               (let ((actors (%hpath r-reop "kontinuum" "fleet_orchestrator" "fleet" "active_actors")))
                 (check (>= (%hget (car actors) "fencing_epoch") 2) => #t)))
 
-            ;; 6. Metrics reflect all planes cleanly with zero live slabs leaked
+            ;; 6. Governed Turn Context Assembly: tool drift blocked (403), stale cut blocked (409), admitted turn runs live Metal GPU
+            (let-values (((st-td r-td)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "tool"))))
+                                  ("governed_context"
+                                   (hash ("org_text" "* Tool")
+                                         ("tool_pin_checks"
+                                          (list (hash ("tool_id" "deploy")
+                                                      ("pinned_digest" "sha256:good")
+                                                      ("live_schema" "sha256:drifted")))))))))
+                         ((st-sc r-sc)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("messages" (list (hash ("role" "user") ("content" "stale"))))
+                                  ("governed_context"
+                                   (hash ("org_text" "* Stale") ("bound_cut" "cut:epoch-1"))))))
+                         ((st-ga r-ga)
+                          (%http-json port "POST" "/v1/chat/completions"
+                            (hash ("max_tokens" 4)
+                                  ("messages" (list (hash ("role" "user") ("content" "Reply OK."))))
+                                  ("governed_context"
+                                   (hash ("org_text" "* Work\n:PROPERTIES:\n:ID: w1")
+                                         ("requested_depth" 1)
+                                         ("execute_llm" #t)
+                                         ("frozen_entries"
+                                          (list (hash ("epoch" 2) ("node_id" "sys") ("content" "Be concise."))))
+                                         ("memory_candidates"
+                                          (list (hash ("candidate_id" "m-good") ("origin_trust" "trusted-internal") ("payload" "ok"))
+                                                (hash ("candidate_id" "m-bad") ("origin_trust" "untrusted-ingest") ("payload" "poison"))))))))))
+              (check st-td => 403)
+              (check (%hpath r-td "error" "code") => "tool_schema_drift_blocked")
+              (check st-sc => 409)
+              (check (%hpath r-sc "error" "code") => "audit_capsule_stale_cut")
+              (check st-ga => 200)
+              (check (> (%hpath r-ga "usage" "completion_tokens") 0) => #t)
+              (check (%hpath r-ga "kontinuum" "governed_context" "recalled_memory_ids") => (list "m-good"))
+              (check (%hpath r-ga "kontinuum" "governed_context" "quarantined_or_rejected_excluded") => 1))
+
+            ;; 7. Metrics reflect all planes cleanly with zero live slabs leaked
             (let-values (((st-m m) (%http-json port "GET" "/metrics")))
               (check st-m => 200)
               (check (>= (%hpath m "graph_frontier" "reconciliations") 4) => #t)
               (check (>= (%hpath m "convergent_trunk" "branches_superseded") 1) => #t)
               (check (>= (%hpath m "fleet_orchestrator" "work_snapshots_ingested") 1) => #t)
               (check (>= (%hpath m "fleet_orchestrator" "durable_events_applied") 1) => #t)
+              (check (>= (%hpath m "context_assembly" "turns_assembled") 1) => #t)
+              (check (>= (%hpath m "context_assembly" "tool_schema_drifts_blocked") 1) => #t)
               (check (%hget m "live_cow_slabs") => 0)))
           (finally
             (%kill-pid! (process-pid proc))

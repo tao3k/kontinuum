@@ -23,6 +23,7 @@
         :tao3k/kontinuum/server/graph-frontier
         :tao3k/kontinuum/server/convergent-trunk
         :tao3k/kontinuum/server/fleet-orchestrator
+        :tao3k/kontinuum/server/context-assembly
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -74,7 +75,8 @@
                         (evo-receipt #f)
                         (gf-receipt #f)
                         (ct-receipt #f)
-                        (fl-receipt #f))
+                        (fl-receipt #f)
+                        (ca-receipt #f))
   => :void
   (using (s st :- server-state)
     (let* ((gov (if (kv-isolation-context? gov-in)
@@ -91,8 +93,8 @@
                                    stop-seqs sampling priority-boost gov)))
         (enqueue-request! s req)
         (if stream?
-          (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs marlin-ctx producer-key evo-receipt gf-receipt ct-receipt fl-receipt)
-          (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec marlin-ctx producer-key evo-receipt gf-receipt ct-receipt fl-receipt))))))
+          (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs marlin-ctx producer-key evo-receipt gf-receipt ct-receipt fl-receipt ca-receipt)
+          (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec marlin-ctx producer-key evo-receipt gf-receipt ct-receipt fl-receipt ca-receipt))))))
 
 (def (make-http-router (st : server-state))
   => ServerMux
@@ -141,7 +143,8 @@
                                        (fin-reason : :symbol)
                                        gf-receipt
                                        ct-receipt
-                                       fl-receipt)
+                                       fl-receipt
+                                       ca-receipt)
       => :void
       (let ((kont-meta (hash ("batch_invariant_0ulp" #t)
                              ("radix_ttl_hit" #f)
@@ -157,6 +160,8 @@
           (hash-put! kont-meta "convergent_trunk" ct-receipt))
         (when (hash-table? fl-receipt)
           (hash-put! kont-meta "fleet_orchestrator" fl-receipt))
+        (when (hash-table? ca-receipt)
+          (hash-put! kont-meta "governed_context" ca-receipt))
         (when (kv-isolation-context-explicit? gov)
           (hash-put! kont-meta "governance" (kv-isolation-context->hash gov "")))
         (when marlin-ctx
@@ -208,7 +213,8 @@
                                       (validate-sampling-request obj)
                                       (validate-graph-frontier-request obj)
                                       (validate-convergent-trunk-request obj)
-                                      (validate-fleet-orchestrator-request obj))))
+                                      (validate-fleet-orchestrator-request obj)
+                                      (validate-governed-context-request obj))))
                 (if contract-err
                   (write-openai-error! resp Bad-Request
                     contract-err
@@ -261,6 +267,11 @@
                                      (ct-receipt (and ct-res (convergent-trunk-res-receipt ct-res)))
                                      (fl-res (evaluate-fleet-orchestrator! obj s.facts live-evo-epoch live-prod-key))
                                      (fl-receipt (and fl-res (fleet-orch-res-receipt fl-res)))
+                                     (ca-res (evaluate-governed-context! obj s.facts live-evo-epoch))
+                                     (ca-receipt (and ca-res (context-assembly-res-receipt ca-res)))
+                                     (ca-prefix (if (and ca-res (context-assembly-res-admitted? ca-res))
+                                                  (context-assembly-res-assembled-prompt ca-res)
+                                                  ""))
                                      (ctx-graph (json-get obj "context_graph"))
                                      (msgs (json-get obj "messages"))
                                      (raw-prompt (json-get obj "prompt"))
@@ -308,21 +319,34 @@
                                     (fleet-orch-res-error-code fl-res)
                                     #f
                                     `(("fleet_orchestrator" . ,fl-receipt))))
+                                 ((and ca-res (not (context-assembly-res-admitted? ca-res)))
+                                  (write-openai-error! resp
+                                    (if (fx= (context-assembly-res-http-status ca-res) 409) Conflict Forbidden)
+                                    (context-assembly-res-error-message ca-res)
+                                    (if (fx= (context-assembly-res-http-status ca-res) 409) "conflict_error" "permission_error")
+                                    (context-assembly-res-error-code ca-res)
+                                    #f
+                                    `(("governed_context" . ,ca-receipt))))
                                  ((and gf-res (graph-frontier-res-short-circuit? gf-res))
                                   (serve-control-short-circuit!
                                     resp is-chat? stream? include-usage? req-id
                                     ep live-prod-key gov marlin-ctx evo-receipt applied-facts
-                                    (graph-frontier-res-finish-reason gf-res) gf-receipt ct-receipt fl-receipt))
+                                    (graph-frontier-res-finish-reason gf-res) gf-receipt ct-receipt fl-receipt ca-receipt))
                                  ((and ct-res (convergent-trunk-res-short-circuit? ct-res))
                                   (serve-control-short-circuit!
                                     resp is-chat? stream? include-usage? req-id
                                     ep live-prod-key gov marlin-ctx evo-receipt applied-facts
-                                    (convergent-trunk-res-finish-reason ct-res) gf-receipt ct-receipt fl-receipt))
+                                    (convergent-trunk-res-finish-reason ct-res) gf-receipt ct-receipt fl-receipt ca-receipt))
                                  ((and fl-res (fleet-orch-res-short-circuit? fl-res))
                                   (serve-control-short-circuit!
                                     resp is-chat? stream? include-usage? req-id
                                     ep live-prod-key gov marlin-ctx evo-receipt applied-facts
-                                    (fleet-orch-res-finish-reason fl-res) gf-receipt ct-receipt fl-receipt))
+                                    (fleet-orch-res-finish-reason fl-res) gf-receipt ct-receipt fl-receipt ca-receipt))
+                                 ((and ca-res (context-assembly-res-short-circuit? ca-res))
+                                  (serve-control-short-circuit!
+                                    resp is-chat? stream? include-usage? req-id
+                                    ep live-prod-key gov marlin-ctx evo-receipt applied-facts
+                                    (context-assembly-res-finish-reason ca-res) gf-receipt ct-receipt fl-receipt ca-receipt))
                                  (else
                                   (let-values (((dfa-err-tag dfa-err-msg tool-spec rf-spec cdfa dfa-owned?)
                                                 (parse-dfa-and-tools-for-request obj is-chat? contract)))
@@ -333,10 +357,13 @@
                                         dfa-err-tag)
                                       (let* ((tools-block (and tool-spec (tool-call-spec-tools-prompt-text tool-spec)))
                                              (contract-dig (canonical-contract-digest tool-spec rf-spec))
-                                             (base-prompt (cond ((list? msgs)
-                                                                 (format-chat-prompt msgs tools-block (c-kont-model-arch-name s.model)))
-                                                                ((string? raw-prompt) raw-prompt)
-                                                                (else "")))
+                                             (raw-base-prompt (cond ((list? msgs)
+                                                                     (format-chat-prompt msgs tools-block (c-kont-model-arch-name s.model)))
+                                                                    ((string? raw-prompt) raw-prompt)
+                                                                    (else "")))
+                                             (base-prompt (if (fx> (string-length ca-prefix) 0)
+                                                            (string-append ca-prefix "\n" raw-base-prompt)
+                                                            raw-base-prompt))
                                              (dfa-handed-off? #f))
                                         (with-catch
                                           (lambda (e)
@@ -368,14 +395,14 @@
                                                       ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                                       live-prod-key contaminated? applied-facts
                                                       spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                                      tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost gov marlin-ctx evo-receipt gf-receipt ct-receipt fl-receipt))
+                                                      tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost gov marlin-ctx evo-receipt gf-receipt ct-receipt fl-receipt ca-receipt))
                                                   (begin
                                                     (set! dfa-handed-off? #t)
                                                     (submit-and-serve! s resp is-chat? req-id prompt-str max-toks stream?
                                                                        ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
                                                                        live-prod-key spec-w spec-b ad-cut verify-logits?
                                                                        eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                                                       stop-seqs include-usage? sampling prio-boost gov marlin-ctx evo-receipt gf-receipt ct-receipt fl-receipt))))))))))))))))))))))))))
+                                                                       stop-seqs include-usage? sampling prio-boost gov marlin-ctx evo-receipt gf-receipt ct-receipt fl-receipt ca-receipt))))))))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

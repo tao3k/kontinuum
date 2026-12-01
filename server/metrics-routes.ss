@@ -18,6 +18,7 @@
         :tao3k/kontinuum/server/graph-frontier
         :tao3k/kontinuum/server/convergent-trunk
         :tao3k/kontinuum/server/fleet-orchestrator
+        :tao3k/kontinuum/server/context-assembly
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -98,6 +99,7 @@
           ("post_react_graph_control_plane" #t)
           ("convergent_context_trunk" #t)
           ("multi_actor_fleet_orchestrator" #t)
+          ("governed_context_assembly" #t)
           ("plan_id" (c-kont-engine-active-plan-id s.engine))
           ("epoch_id" (json-get ep "epoch_id"))
           ("worker_healthy" (json-get ep "worker_healthy"))
@@ -181,6 +183,7 @@
             ("graph_frontier" (graph-frontier-metrics))
             ("convergent_trunk" (convergent-trunk-metrics))
             ("fleet_orchestrator" (fleet-orchestrator-metrics))
+            ("context_assembly" (context-assembly-metrics))
             ("rss_kb" (c-kont-process-rss-kb))
             ("peak_rss_kb" (c-kont-process-peak-rss-kb))))))
 
