@@ -44,12 +44,13 @@ jobs:
           mkdir -p build-ci
           PORTABLE_SRCS=(
             core/topology core/platform_catalog core/dtype_traits
-            core/arena core/arena_dram core/arena_disk core/scheduler core/model core/mla_moe core/mla_moe_fixtures core/registry
+            core/arena core/arena_dram core/arena_disk core/scheduler core/model core/model_spec core/mla_moe core/mla_moe_fixtures core/hybrid_ssm core/registry
             core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler
-            verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch verify/verify_kv_quant verify/verify_disk_kv verify/verify_mla_moe verify/verify_mla_moe_gguf
-            formats/safetensors formats/quant_pack formats/gguf formats/gguf_writer
+            verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch verify/verify_kv_quant verify/verify_disk_kv verify/verify_mla_moe verify/verify_mla_moe_gguf verify/verify_hybrid_ssm
+            formats/safetensors formats/safetensors_mla_moe formats/quant_pack formats/gguf formats/gguf_writer
             tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab
             backends/cpu/cpu_kernels backends/cpu/cpu_backend
+            backends/linear/kontinuum_linear_registry
             backends/ascend/ascend_backend
             backends/rocm/rocm_backend
             backends/vulkan/vulkan_backend
@@ -86,7 +87,7 @@ jobs:
           echo "$ACCEL_OUT" | grep -q "ACCEL_BACKENDS_CI_VERIFY_ALL_OK"
 
   lean4-formal-proofs:
-    name: "Lean 4 Formal Proofs (22 suites, 0 sorry)"
+    name: "Lean 4 Formal Proofs (25 suites, 0 sorry)"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -99,7 +100,7 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain stable
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Verify all 22 registered Lean 4 suites and zero sorry
+      - name: Verify all 25 registered Lean 4 suites and zero sorry
         shell: bash
         run: |
           set -euo pipefail
@@ -121,6 +122,9 @@ jobs:
             dev/proofs/lean/QuantizedMlaMoeDsa.lean
             dev/proofs/lean/ParametricQuantTileInvariance.lean
             dev/proofs/lean/GroupedAmxMlaMoeInvariance.lean
+            dev/proofs/lean/FrontierGgufAndCudaMlaMoe.lean
+            dev/proofs/lean/SafetensorsMlaMoeAndCudaExec.lean
+            dev/proofs/lean/HybridSsmCowCheckpoint.lean
             dev/proofs/lean/ContinuationTreeContract.lean
             dev/proofs/lean/TreeCancelRadixRefinement.lean
             dev/proofs/lean/MultiLevelTreeRefinement.lean
@@ -132,10 +136,10 @@ jobs:
             ! grep -En '\b(sorry|admit)\b' "$f"
             lean "$f"
           done
-          echo "LEAN_22_SUITES_OK"
+          echo "LEAN_25_SUITES_OK"
 
   quint-formal-specs:
-    name: "Quint Formal Specs (30 models + 28 adversarial suites)"
+    name: "Quint Formal Specs (33 models + 31 adversarial suites)"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -150,7 +154,7 @@ jobs:
         shell: bash
         run: npm install -g @informalsystems/quint@0.33.0
 
-      - name: Typecheck 30 canonical Quint models & run all 28 adversarial mutant suites
+      - name: Typecheck 33 canonical Quint models & run all 31 adversarial mutant suites
         shell: bash
         run: |
           set -euo pipefail
@@ -185,6 +189,9 @@ jobs:
             dev/proofs/quint/quantized-mla-moe-dsa/quantized_mla_moe_dsa.qnt
             dev/proofs/quint/parametric-quant-tile-dispatch/parametric_quant_tile_dispatch.qnt
             dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe.qnt
+            dev/proofs/quint/frontier-gguf-cuda-mla-moe/frontier_gguf_cuda_mla_moe.qnt
+            dev/proofs/quint/safetensors-mla-cuda-exec/safetensors_mla_cuda_exec.qnt
+            dev/proofs/quint/hybrid-ssm-cow-checkpoint/hybrid_ssm_cow_checkpoint.qnt
           )
           ADV_SPECS=(
             dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
@@ -215,6 +222,9 @@ jobs:
             dev/proofs/quint/quantized-mla-moe-dsa/quantized_mla_moe_dsa_adversarial.qnt
             dev/proofs/quint/parametric-quant-tile-dispatch/parametric_quant_tile_dispatch_adversarial.qnt
             dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe_adversarial.qnt
+            dev/proofs/quint/frontier-gguf-cuda-mla-moe/frontier_gguf_cuda_mla_moe_adversarial.qnt
+            dev/proofs/quint/safetensors-mla-cuda-exec/safetensors_mla_cuda_exec_adversarial.qnt
+            dev/proofs/quint/hybrid-ssm-cow-checkpoint/hybrid_ssm_cow_checkpoint_adversarial.qnt
           )
           for f in "${SPECS[@]}"; do
             echo "Typechecking $f ..."
@@ -224,4 +234,4 @@ jobs:
             echo "Adversarial testing $f ..."
             quint test "$f"
           done
-          echo "QUINT_30_SPECS_28_ADV_OK"
+          echo "QUINT_33_SPECS_31_ADV_OK"

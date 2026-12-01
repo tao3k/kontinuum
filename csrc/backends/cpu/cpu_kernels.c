@@ -555,6 +555,9 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
     if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT) {
         return kont_cpu_mla_moe_batch_exec(m, bc, deterministic_gemm, compute_logits);
     }
+    if (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
+        return kont_cpu_hybrid_ssm_batch_exec(m, bc, deterministic_gemm, compute_logits);
+    }
     kont_cpu_f16_lut_ensure();
     if (!kont_batch_ctx_ensure_cpu_scratch(bc, m, compute_logits != 0)) return 0;
     const uint32_t B  = bc->cur_batch;

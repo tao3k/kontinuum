@@ -188,10 +188,19 @@ static int32_t save_gguf_impl(const kont_model_t *m, const char *path, int32_t t
     if ((uint32_t)dt >= (uint32_t)KONT_DTYPE_COUNT) return 0;
 
     const int is_mla = (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT);
+    const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
     const int is_moe = (m->n_routed_experts > 0u);
     const uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
+    const uint32_t ssm_dk   = m->ssm_n_heads * m->ssm_head_k_dim;
+    const uint32_t ssm_dv   = m->ssm_n_heads * m->ssm_head_v_dim;
+    const uint32_t ssm_dqkv = 2u * ssm_dk + ssm_dv;
 
-    size_t max_e = 3u + (size_t)m->n_layers * 20u;
+    if (is_ssm && (!m->layer_kinds || m->ssm_n_heads == 0u || m->ssm_head_k_dim == 0u ||
+                   m->ssm_head_v_dim == 0u || m->ssm_conv_kernel < 2u)) {
+        return 0;
+    }
+
+    size_t max_e = 3u + (size_t)m->n_layers * 24u;
     gguf_write_entry_t *entries = (gguf_write_entry_t *)calloc(max_e, sizeof(gguf_write_entry_t));
     if (!entries) return 0;
     size_t ne = 0u;
@@ -206,11 +215,30 @@ static int32_t save_gguf_impl(const kont_model_t *m, const char *path, int32_t t
     char nm[128];
     for (uint32_t l = 0; ok && l < m->n_layers; ++l) {
         const kont_layer_weights_t *lw = &m->layers[l];
+        const int is_ssm_layer = (is_ssm && m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
         snprintf(nm, sizeof(nm), "blk.%u.attn_norm.weight", l);   ok = ok && push_gguf_vec(entries, &ne, nm, lw->rms_att, m->hidden_dim);
         snprintf(nm, sizeof(nm), "blk.%u.ffn_norm.weight", l);    ok = ok && push_gguf_vec(entries, &ne, nm, lw->rms_ffn, m->hidden_dim);
-        snprintf(nm, sizeof(nm), "blk.%u.attn_output.weight", l); ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wo, &lw->wt_o, m->hidden_dim, m->hidden_dim, dt);
+        snprintf(nm, sizeof(nm), "blk.%u.attn_output.weight", l);
+        ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->wo, &lw->wt_o,
+                                       m->hidden_dim, is_ssm_layer ? ssm_dv : m->hidden_dim, dt);
 
-        if (is_mla) {
+        if (is_ssm_layer) {
+            snprintf(nm, sizeof(nm), "blk.%u.ssm_qkv.weight", l);
+            ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->ssm_w_qkv, &lw->wt_ssm_qkv, ssm_dqkv, m->hidden_dim, dt);
+            snprintf(nm, sizeof(nm), "blk.%u.ssm_z.weight", l);
+            ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->ssm_w_z, &lw->wt_ssm_z, ssm_dv, m->hidden_dim, dt);
+            /* Keep tiny [n_h, H] recurrence gate projections FP32 for numerical stability */
+            snprintf(nm, sizeof(nm), "blk.%u.ssm_a.weight", l);
+            ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->ssm_w_a, &lw->wt_ssm_a, m->ssm_n_heads, m->hidden_dim, KONT_DTYPE_F32);
+            snprintf(nm, sizeof(nm), "blk.%u.ssm_b.weight", l);
+            ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->ssm_w_b, &lw->wt_ssm_b, m->ssm_n_heads, m->hidden_dim, KONT_DTYPE_F32);
+            snprintf(nm, sizeof(nm), "blk.%u.ssm_conv1d.weight", l);
+            ok = ok && push_gguf_vec(entries, &ne, nm, lw->ssm_conv_w, ssm_dqkv * m->ssm_conv_kernel);
+            snprintf(nm, sizeof(nm), "blk.%u.ssm_a.bias", l);
+            ok = ok && push_gguf_vec(entries, &ne, nm, lw->ssm_a_bias, m->ssm_n_heads);
+            snprintf(nm, sizeof(nm), "blk.%u.ssm_norm.weight", l);
+            ok = ok && push_gguf_vec(entries, &ne, nm, lw->ssm_norm_w, m->ssm_head_v_dim);
+        } else if (is_mla) {
             snprintf(nm, sizeof(nm), "blk.%u.attn_q.weight", l);             ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->mla_w_q,   &lw->wt_mla_q,   m->n_heads * q_hd, m->hidden_dim, dt);
             snprintf(nm, sizeof(nm), "blk.%u.attn_kv_a_mqa.weight", l);      ok = ok && push_gguf_mat_or_wt(entries, &ne, nm, lw->mla_w_dkv, &lw->wt_mla_dkv, m->mla_kv_lora_rank, m->hidden_dim, dt);
             snprintf(nm, sizeof(nm), "blk.%u.attn_kv_a_layernorm.weight", l);ok = ok && push_gguf_vec(entries, &ne, nm, lw->mla_kv_norm, m->mla_kv_lora_rank);
@@ -283,6 +311,7 @@ static int32_t save_gguf_impl(const kont_model_t *m, const char *path, int32_t t
     uint64_t kv_count = 11u
         + (has_name ? 1u : 0u)
         + (is_mla ? 4u : 0u)
+        + (is_ssm ? 5u : 0u)
         + (is_moe ? 5u : 0u)
         + (has_vocab ? 1u : 0u) + (has_ttypes ? 1u : 0u) + (has_eos ? 1u : 0u);
 
@@ -312,6 +341,23 @@ static int32_t save_gguf_impl(const kont_model_t *m, const char *path, int32_t t
             snprintf(kbuf, sizeof(kbuf), "%s.attention.qk_nope_head_dim", arch);   ok = ok && wr_kv_u32(fp, kbuf, m->mla_qk_nope_dim);
             snprintf(kbuf, sizeof(kbuf), "%s.attention.qk_rope_head_dim", arch);   ok = ok && wr_kv_u32(fp, kbuf, m->mla_qk_rope_dim);
             snprintf(kbuf, sizeof(kbuf), "%s.attention.sparse_topk_blocks", arch); ok = ok && wr_kv_u32(fp, kbuf, m->mla_sparse_topk_blocks);
+        }
+        if (ok && is_ssm) {
+            char *sched = (char *)malloc((size_t)m->n_layers + 1u);
+            if (!sched) {
+                ok = 0;
+            } else {
+                for (uint32_t l = 0u; l < m->n_layers; ++l) {
+                    sched[l] = (m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM) ? 'S' : 'A';
+                }
+                sched[m->n_layers] = '\0';
+                snprintf(kbuf, sizeof(kbuf), "%s.ssm.head_count", arch);   ok = ok && wr_kv_u32(fp, kbuf, m->ssm_n_heads);
+                snprintf(kbuf, sizeof(kbuf), "%s.ssm.head_k_dim", arch);   ok = ok && wr_kv_u32(fp, kbuf, m->ssm_head_k_dim);
+                snprintf(kbuf, sizeof(kbuf), "%s.ssm.head_v_dim", arch);   ok = ok && wr_kv_u32(fp, kbuf, m->ssm_head_v_dim);
+                snprintf(kbuf, sizeof(kbuf), "%s.ssm.conv_kernel", arch);  ok = ok && wr_kv_u32(fp, kbuf, m->ssm_conv_kernel);
+                snprintf(kbuf, sizeof(kbuf), "%s.ssm.layer_kinds", arch);  ok = ok && wr_kv_str(fp, kbuf, sched);
+                free(sched);
+            }
         }
         if (ok && is_moe) {
             snprintf(kbuf, sizeof(kbuf), "%s.expert_count", arch);                       ok = ok && wr_kv_u32(fp, kbuf, m->n_routed_experts);

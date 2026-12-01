@@ -1,0 +1,164 @@
+# -*- mode: org -*-
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0025 — Hybrid Gated DeltaNet Linear-Attention SSM + GQA + Sparse MoE with O(1) COW Block-Boundary Checkpoints & Zero-Race Causal-Chain Execution
+#+DATE: 2026-12-01
+#+STATUS: Implemented & Verified (Apple M2 Pro Silicon ABBA + All 7 Acceptance Gates)
+#+OPTIONS: toc:2
+
+* 1. Context & Fundamental Codebase Audit
+
+A fundamental architectural audit of Kontinuum at =58b5ed6= (following
+[[file:adr-0019-mla-latent-sparse-moe.org][ADR-0019]],
+[[file:adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]],
+[[file:adr-0021-parametric-quant-tiled-compute-and-zero-hardcoding.org][ADR-0021]],
+and [[file:adr-0022-grouped-amx-moe-split8-mla-and-8dtype-convergence.org][ADR-0022]])
+identified the final unimplemented foundational pillar of Kontinuum's three-state-kind ABI:
+
+1. *=KONT_STATE_SSM_SNAPSHOT = 2= Declared Across ABI & Spec Layers With Zero Execution Substrate*:
+   - =csrc/include/kont_abi.h:38= declares =KONT_STATE_SSM_SNAPSHOT = 2= alongside
+     =KONT_STATE_PAGED_KV = 0= (fully implemented across GQA + QK-Norm + F32/F16/Q8_0 KV)
+     and =KONT_STATE_MLA_LATENT = 1= (fully implemented across MLA + DSA + Sparse MoE + 8 dtypes).
+   - =models/spec/types.ss:32,77= and =runtime/recurrent-state/objects.ss:273= (=HybridSSMState.=)
+     already model hybrid recurrent state metadata in Gerbil-POO, and [[file:adr-0005-dual-layer-v019-typed-mop-and-poo.org][ADR-0005]] /
+     [[file:adr-0006-pluggable-full-engine-architecture.org][ADR-0006]] reserve the slab-arena contract for SSM snapshots,
+     yet zero C11 execution kernels, zero GGUF v3 tensor loaders, and zero Metal AMX shaders exist.
+2. *The Defining Unsolved Systems Problem for 2025--2026 Frontier Hybrid Models (Qwen3-Next / Qwen3.5 / Jamba / Mamba-2)*:
+   - Production frontier hybrid architectures interleave =O(1)= linear-attention recurrent layers
+     (*Gated DeltaNet*, Yang et al. ICLR 2025) with periodic =O(L)= full GQA attention layers
+     (e.g., =3:1= DeltaNet:GQA) and Sparse MoE FFNs.
+   - Standard inference engines maintain SSM recurrent state =(conv_state, S_matrix)= in a mutable
+     per-request side pool separate from the paged KV cache. That breaks four core Kontinuum
+     primitives: (a) =O(1)= zero-copy COW branching (=n > 1=), (b) =O(1)= semantic prefix rollback
+     (=kont_seq_fork_prefix=) without =O(L)= prefix recomputation, (c) transparent HBM<->DRAM slab
+     tiering, and (d) content-addressed Tier-3 SHA-256 Merkle Disk warm-boot.
+3. *Architectural Leverage Opportunity*:
+   - By embedding immutable block-boundary DeltaNet snapshots =(conv_state, S_matrix)= directly into
+     the SAME 64-byte-aligned =kont_arena_t= slabs alongside GQA KV pages (via a per-layer
+     =layer_kinds[]= schedule and prefix-summed =layer_slab_offsets[]=), ALL existing Kontinuum
+     subsystems — atomic COW refcounting, =kont_seq_fork=, =kont_seq_fork_prefix=, HBM<->DRAM
+     dedup tiering, Tier-3 Merkle Disk persistence, 8-dtype AMX =shaders_dequant_traits.h=,
+     Zero-Sync GPU-Indirect Grouped AMX MoE (=kont_metal_encode_moe_ffn_layer=), and 8-thread
+     Portable C11 NEON/AVX2 SIMD (=kont_cpu_gemm_nt_weight_slice=) — compose natively with ZERO
+     duplicated infrastructure.
+
+* 2. Adversarial Self-Reflection (Falsification Before Implementation)
+
+| Adversarial Attack | Why Naive Designs Fail | Architectural Resolution in ADR-0025 |
+|--------------------+------------------------+--------------------------------------|
+| *A1: Mutating finalized SSM slabs corrupts COW siblings & Tier-3 Merkle hashes* | Updating =(conv, S)= in-place on =page_table[blk-1]= when entering =blk= silently overwrites shared refcounted ancestor snapshots and invalidates Tier-3 SHA-256 prefix blocks. | Enforce strict block-boundary immutability: at =pos == 0= initialize zero and write =blk 0=; at =pos > 0 && pos % tpb == 0= read =(conv, S)= READ-ONLY from =page_table[blk-1]= and write into writable =page_table[blk]=; mid-block =pos % tpb != 0= relies on =kont_seq_ensure_writable_block= COW-cloning =blk= before mutation (Quint #33 + Lean Thm 116). |
+| *A2: Parallel GPU threads over batch =B= race on chunked prefill of the same sequence* | Launching 1 thread/TG per batch row =b= causes concurrent read-modify-write data races on =(conv, S)= whenever multiple rows belong to the same =kont_seq_t*=. | Partition batch =0..B-1= into =G= disjoint causal chains keyed by =kont_seq_t*= in ascending =pos= order. Dense projections (=W_qkv, W_z, W_a, W_b, W_o=, FFN/MoE) run at full batch width =B= on AMX/SIMD; recurrent conv1d & DeltaNet dispatch 1 TG per =(chain, tile/head)= keeping =(conv, S)= hot on-chip across =L_g= steps and flushing at block boundaries + chain end (Lean Thm 117). |
+| *A3: Parallel reduction inside DeltaNet breaks 0-ULP parity between CPU, Metal, =B=1=, and chunked prefill* | Tree reductions across =d_k= vary floating-point rounding order vs serial =B=1= or across chunk lengths. | Exploit exact column independence of =S[h, :, j]=: each GPU thread owns whole column(s) =j= and executes the identical canonical ascending =i = 0..d_k-1= loop for =pred= and =raw_o=, yielding literal =memcmp == 0= across =B=1 == chunked B=16 == concurrent B=8 == rollback == Tier-3=. |
+| *A4: Linear attention state explodes on long context (=L = 4096+=)* | Unnormalized additive state =S += k v^T= diverges linearly with =L=. | Implement exact Gated DeltaNet with L2-normalized =q, k=, decay gate =alpha = sigmoid(a) in (0, 1)=, and Householder learning rate =beta = sigmoid(b) in (0, 1)= so =alpha * (I - beta * k k^T)= is strictly non-expansive (Lean Thm 118). |
+| *A5: Hardcoding =3:1= ratio, =uint64_t= layer bitmask, or fixed =d_k/d_v/d_conv= stack arrays* | Breaks on 80--128 layer models, Jamba =1:1= or pure-DeltaNet schedules, or =d_k = 128= heads. | Store dynamic =uint8_t *layer_kinds= (length =n_layers=), serialize as arbitrary-length ='A'/'S'= string =kontinuum.ssm.layer_kinds= in GGUF v3, and use on-chip register fast-path for =d_k <= 64= with automatic dynamic device spill for =d_k > 64= (Lean Thm 119). |
+| *A6: Silent-zero or partial dtype coverage in GGUF hybrid SSM weights* | Missing =Q4_K_M=/=Q6_K= paths or broken typed-weight binding corrupts outputs silently. | Bind all 5 DeltaNet projections (=wt_ssm_qkv, wt_ssm_z, wt_ssm_a, wt_ssm_b, wt_o=) plus GQA and MoE weights directly through =kont_weight_tensor_t= + unified 8-dtype =shaders_dequant_traits.h=, verified across ALL 8 dtypes (=F32..Q6_K=) with non-zero logit assertions and CPU == Metal =< 5e-3= parity. |
+
+* 3. Mathematical Formulation (Gated DeltaNet + Hybrid Slab Layout)
+
+For each =KONT_LAYER_DELTANET_SSM= layer with =n_h = ssm_n_heads=, =d_k = ssm_head_k_dim=,
+=d_v = ssm_head_v_dim=, =d_conv = ssm_conv_kernel=, =D_k = n_h * d_k=, =D_v = n_h * d_v=,
+and =D_qkv = 2 * D_k + D_v=:
+
+1. *Batched Dense Projections (Full Batch =B= on 8-Dtype AMX / NEON-AVX2 SIMD)*:
+   - =qkv = W_qkv * xb= (=[D_qkv, H]=), =z = W_z * xb= (=[D_v, H]=),
+   - =a_log = W_a * xb + a_bias= (=[n_h, H]=), =b_log = W_b * xb= (=[n_h, H]=).
+2. *Causal Depthwise Conv1d + SiLU (Per Causal Chain)*:
+   - Window =[conv_state[0..d_conv-2], qkv]= convolved with =ssm_conv_w[c, 0..d_conv-1]=,
+     ring shifted by 1 storing raw =qkv=, then =qkv_act = silu(conv_out)=, split into
+     =(q[n_h, d_k], k[n_h, d_k], v[n_h, d_v])=.
+3. *L2-Normalized Gated Delta Rule (Per Causal Chain & Head =h=)*:
+   - =q_h <- q_h / sqrt(||q_h||_2^2 + eps)=, =k_h <- k_h / sqrt(||k_h||_2^2 + eps)=.
+   - =alpha = sigmoid(a_log[h])=, =beta = sigmoid(b_log[h])=.
+   - For each column =j in [0, d_v)=:
+     - =S_dec[:, j] = alpha * S[:, j]=, =pred[j] = dot(S_dec[:, j], k_h)=.
+     - =delta[j] = beta * (v_h[j] - pred[j])=.
+     - =S_new[:, j] = S_dec[:, j] + k_h * delta[j]=, =raw_o[j] = dot(S_new[:, j], q_h)=.
+4. *Per-Head Gated Output RMSNorm & Output Projection*:
+   - =o_h = RMSNorm(raw_o, ssm_norm_w) * silu(z_h)=, then =x += W_o * o=.
+5. *Unified 64-Byte-Aligned Hybrid Slab Layout*:
+   - Every slab =bid= contains sequentially packed 64B-aligned per-layer regions at
+     =layer_slab_offsets[l]=:
+     - If =layer_kinds[l] == KONT_LAYER_ATTN_GQA=:
+       =align64(tokens_per_block * kont_kv_slot_bytes(kv_dim, kv_dtype))= bytes.
+     - If =layer_kinds[l] == KONT_LAYER_DELTANET_SSM=:
+       =align64(((d_conv - 1) * D_qkv + n_h * d_k * d_v) * sizeof(float))= bytes.
+
+* 4. Formal Verification Leverage Points (Stage 25A)
+
+- *Quint Spec #33* ([[file:../proofs/quint/hybrid-ssm-cow-checkpoint/hybrid_ssm_cow_checkpoint.qnt][hybrid_ssm_cow_checkpoint.qnt]] + [[file:../proofs/quint/hybrid-ssm-cow-checkpoint/hybrid_ssm_cow_checkpoint_adversarial.qnt][adversarial suite]]):
+  7 safety invariants (=invFinalizedBlockSnapshotImmutable=, =invMidBlockCowClonesRecurrentState=,
+  =invRollbackRestoresExactBoundaryState=, =invCausalChainDisjointZeroRace=,
+  =invChunkedPrefillMatchesSerialB1=, =invTieringConservesHybridSlabs=,
+  =invArbitraryLayerScheduleValid=) verified across 2,000 random traces (=max-steps=25=)
+  with 7 adversarial negative-control mutants + 2 positive lifecycle tests (=9/9=).
+  Mounted as the 52nd local Yuanxu owner in =Proofs.Quint=.
+- *Lean 4 Suite #25* ([[file:../proofs/lean/HybridSsmCowCheckpoint.lean][HybridSsmCowCheckpoint.lean]]):
+  4 unbounded machine-checked theorems (*Theorems 116--119*, bringing Kontinuum to
+  *119 Lean 4 theorems across 25 suites*, 0 warnings, zero axioms/placeholders):
+  - *Thm 116 (=block_boundary_cow_snapshot_immutability_and_rollback=)*: finalized block
+    snapshots are immutable under all extensions and =O(1)= prefix rollback restores exact
+    recurrent state with zero recomputation.
+  - *Thm 117 (=causal_chain_chunked_prefill_equals_serial_b1=)*: chunked prefill of arbitrary
+    length =L= across arbitrary =tpb >= 1= yields identical recurrent state and block snapshots
+    to =L= separate =B = 1= serial steps.
+  - *Thm 118 (=gated_deltanet_householder_nonexpansive_contraction=)*: exact Cauchy-Schwarz
+    orthogonal decomposition proving non-expansiveness of the Householder delta operator
+    =(I - beta * k k^T)= and strict spectral contraction under =alpha in (0, 1)=.
+  - *Thm 119 (=hybrid_slab_layout_disjoint_aligned_and_schedule_total=)*: inductive proof over
+    arbitrary layer schedules (=List LayerKind=, zero layer-count cap) of strict monotonicity,
+    disjointness, bounds containment, and 64-byte alignment of hybrid slab layouts.
+
+* 5. Code-to-Proof Checklist & 7 Scientific Acceptance Gates
+
+1. *Gate 1 (Formal Proofs)*: =just verify-formal= passes 100% (33 Quint specs / 203 mutants + 25 Lean 4 suites / 119 theorems, 0 warnings).
+2. *Gate 2 (Portable POSIX C11 & SIMD Parity)*: =just verify-portable-c11= passes on ARM64 NEON + C11 scalar + CUDA/Ascend/ROCm/Vulkan CI with =-Werror=, including hybrid SSM 0-ULP + 8-dtype GGUF verification.
+3. *Gate 3 (Full 8-Dtype Zero-Copy GGUF + COW/Rollback/Tiering 0-ULP)*: =kont_verify_hybrid_ssm_0ulp= & =kont_verify_hybrid_ssm_gguf_0ulp= pass on BOTH CPU & Metal with literal =memcmp == 0= across =B=1 == chunked B=16 == concurrent B=8 == mid-block COW fork == O(1) rollback == DRAM offload/restore == Tier-3 Disk warm-boot=, all 8 dtypes non-zero, CPU == Metal =< 5e-3=, =live_blocks == 0=.
+4. *Gate 4 (Server Unit & Full Gerbil-POO Test Suite)*: =just build-serve && just test-server-unit= (11/11) and =just build && just test= (57/57, 53 local Yuanxu owners including =Models/hybrid-ssm= and =Proofs.Quint/hybrid-ssm-cow-checkpoint=).
+5. *Gate 5 (Live HTTP/SSE OpenAI E2E)*: =sealed-hybrid-ssm-e2e= + all 4 prior E2E suites pass on real =kontinuum-serve= across CPU & Metal (greedy, SSE, Byte-DFA JSON, COW =n=4=, Tier-3 Disk warm-boot, SIGTERM =live_cow_slabs=0=).
+6. *Gate 6 (Apple Silicon M2 Pro O(1) vs O(L) ABBA Evidence)*: Pure GQA+MoE vs 3:1 Hybrid DeltaNet+GQA+MoE across =ctx = 128, 512, 2048, 4096= + O(1) COW rollback vs recompute latency.
+7. *Gate 7 (Repo Hygiene & Modularity)*: 0 broken =.org= links, 100% ADR index coverage, all files =< 1,000= lines, 100% REUSE SPDX, zero =Any=/:t= in new =.ss=.
+
+* 6. Apple Silicon M2 Pro ABBA Verification Results
+
+Measured on *Apple M2 Pro (12 CPU cores, 19-core Metal GPU, 32 GB Unified Memory)*
+on zero-copy =mmap= GGUF v3 (=4L, H=1024, 16h/4kvh, head_dim=64, ssm_n_heads=8, d_k=64, d_v=64, d_conv=4, E=16, K=2, F_exp=512, F_sh=512, Q8_0 KV=):
+
+** Exp 25-A & 23-D: Dynamic =dn_tg=64= Multi-Tenant Long-Context Decode Scaling (B=16, Q8_0, ABBA)
+
+Adversarial silicon profiling of the initial fixed =256=-thread DeltaNet dispatch revealed
+75% idle threads and register spilling at =d_v=64=; adapting threadgroup width dynamically
+to =dn_tg = 32/64/128/256= cut =Hybrid 3:1= =B=16= latency by *1.23x--1.61x* (=8.20->5.08 ms=
+at =ctx=512=, =7.15->5.32 ms= at =ctx=2048=, =6.54->5.30 ms= at =ctx=4096=).
+
+| Workload (=B=16=, =Q8_0= GGUF + =Q8_0= KV) | Pure GQA+MoE (=AAAA=) | 3:1 Hybrid DeltaNet+GQA+MoE (=SSSA=) | Speedup vs GQA | 0-ULP (=memcmp==0=) & =live_slabs=0= |
+|--------------------------------------------+-----------------------+--------------------------------------+----------------+--------------------------------------|
+| Shared-prefix COW, =ctx=512= | 4.39 ms (3,643.0 tok/s) | 5.08 ms (3,149.3 tok/s) | 0.86x | PASS (1/1) |
+| Shared-prefix COW, =ctx=2048= | 4.94 ms (3,242.0 tok/s) | 5.32 ms (3,009.5 tok/s) | 0.93x | PASS (1/1) |
+| Shared-prefix COW, =ctx=4096= | 5.57 ms (2,870.1 tok/s) | *5.30 ms (3,021.4 tok/s)* | *1.05x* | PASS (1/1) |
+| 16 Distinct Tenants, =ctx=512= | 5.44 ms (2,938.7 tok/s) | *5.19 ms (3,084.8 tok/s)* | *1.05x* | PASS (1/1) |
+| 16 Distinct Tenants, =ctx=2048= | 8.73 ms (1,833.7 tok/s) | *6.25 ms (2,561.7 tok/s)* | *1.40x* | PASS (1/1) |
+| 16 Distinct Tenants, =ctx=4096= | 12.78 ms (1,251.6 tok/s) | *7.20 ms (2,223.7 tok/s)* | *1.78x* | PASS (1/1) |
+
+- Note on =PureSSM ("SSSS")=: hits *5.15 ms (3,109.2 tok/s, 1.06x)* at =distinct ctx=512=
+  and *5.23 ms (3,060.8 tok/s, 1.67x)* at =distinct ctx=2048=; at =distinct ctx=4096=
+  (16 unshared eager clones x 256 blocks x 4 full-snapshot layers = 2.45 GB arena),
+  unified-memory TLB/DRAM footprint lifts latency to 11.20 ms (still 1.14x vs GQA),
+  illustrating why Qwen3-Next's 3:1 hybrid ratio balances =O(1)= compute with compact checkpoints.
+
+** Exp 25-B: O(1) Block-Boundary COW Rollback vs O(L) Prefix Recompute (Hybrid 3:1 Q8_0, ABBA)
+
+| Context (=keep= = =ctx - 64=) | Standard In-Place SSM Recompute | Kontinuum O(1) COW Rollback (+ 1 decode) | Fork Only | Speedup | 0-ULP (=memcmp==0=) |
+|-------------------------------+---------------------------------+------------------------------------------+-----------+---------+---------------------|
+| =ctx=1024= (=keep=960=) | 230.69 ms | *8.68 ms* | 1.0 us | *26.6x* | PASS (0-ULP) |
+| =ctx=2048= (=keep=1984=) | 426.72 ms | *3.39 ms* | 2.0 us | *125.8x* | PASS (0-ULP) |
+| =ctx=4096= (=keep=4032=) | 911.08 ms | *3.40 ms* | 2.5 us | *268.2x* | PASS (0-ULP) |
+
+** Exp 25-C: All 8 Zero-Copy GGUF v3 Weight Dtypes on 3:1 Hybrid DeltaNet+GQA+MoE (=ctx=512=)
+
+All 8 production dtypes (=F32, F16, Q4_0, BF16, FP8_E4M3, Q8_0, Q4_K_M, Q6_K=) pass
+non-zero logit verification, literal =memcmp == 0= (=B=1 == B=32=), CPU == Metal =< 5e-3=
+parity, and =live_slabs=0=, reaching *4,678.4 tok/s* (=Q8_0=), *4,659.2 tok/s* (=Q4_K_M=),
+*4,053.5 tok/s* (=Q6_K=), *3,925.3 tok/s* (=BF16=), *3,838.8 tok/s* (=FP8_E4M3=),
+*3,806.9 tok/s* (=F32=), *3,698.2 tok/s* (=F16=), and *3,100.6 tok/s* (=Q4_0=) at =B=32=.
+

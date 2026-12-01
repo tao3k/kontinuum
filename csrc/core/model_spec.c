@@ -19,11 +19,12 @@ static uint64_t fnv64_mix_u32(uint64_t h, uint32_t v) {
 
 const char *kont_model_spec_attn_name(kont_attn_topology_t kind) {
     switch (kind) {
-        case KONT_ATTN_GQA:            return "gqa";
-        case KONT_ATTN_GQA_QKNORM:     return "gqa+qknorm";
-        case KONT_ATTN_MLA_LATENT:     return "mla-latent";
-        case KONT_ATTN_MLA_SPARSE_DSA: return "mla-sparse-dsa";
-        default:                       return "unknown";
+        case KONT_ATTN_GQA:                 return "gqa";
+        case KONT_ATTN_GQA_QKNORM:          return "gqa+qknorm";
+        case KONT_ATTN_MLA_LATENT:          return "mla-latent";
+        case KONT_ATTN_MLA_SPARSE_DSA:      return "mla-sparse-dsa";
+        case KONT_ATTN_HYBRID_DELTANET_SSM: return "hybrid-deltanet-ssm";
+        default:                            return "unknown";
     }
 }
 
@@ -55,6 +56,14 @@ uint64_t kont_model_spec_digest_fnv64(const kont_model_spec_t *spec) {
     h = fnv64_mix_u32(h, spec->tokens_per_block);
     h = fnv64_mix_u32(h, spec->mla_latent_dim);
     h = fnv64_mix_u32(h, spec->mla_sparse_topk_blocks);
+    if (spec->attn_kind == KONT_ATTN_HYBRID_DELTANET_SSM) {
+        h = fnv64_mix_u32(h, spec->ssm_n_heads);
+        h = fnv64_mix_u32(h, spec->ssm_head_k_dim);
+        h = fnv64_mix_u32(h, spec->ssm_head_v_dim);
+        h = fnv64_mix_u32(h, spec->ssm_conv_kernel);
+        h = fnv64_mix_u32(h, (uint32_t)(spec->ssm_schedule_fnv64 & 0xFFFFFFFFULL));
+        h = fnv64_mix_u32(h, (uint32_t)(spec->ssm_schedule_fnv64 >> 32));
+    }
     h = fnv64_mix_u32(h, spec->n_routed_experts);
     h = fnv64_mix_u32(h, spec->n_experts_per_tok);
     h = fnv64_mix_u32(h, spec->has_qkv_bias);
@@ -70,7 +79,9 @@ int32_t kont_model_spec_derive(const kont_model_t *m, kont_model_spec_t *out) {
     if (!m || !out) return 0;
     memset(out, 0, sizeof(*out));
 
-    if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT) {
+    if (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
+        out->attn_kind = KONT_ATTN_HYBRID_DELTANET_SSM;
+    } else if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT) {
         out->attn_kind = (m->mla_sparse_topk_blocks >= 2u)
                          ? KONT_ATTN_MLA_SPARSE_DSA
                          : KONT_ATTN_MLA_LATENT;
@@ -94,6 +105,18 @@ int32_t kont_model_spec_derive(const kont_model_t *m, kont_model_spec_t *out) {
     out->kv_block_bytes         = kont_model_kv_block_bytes(m);
     out->mla_latent_dim         = m->mla_latent_dim;
     out->mla_sparse_topk_blocks = m->mla_sparse_topk_blocks;
+    out->ssm_n_heads            = m->ssm_n_heads;
+    out->ssm_head_k_dim         = m->ssm_head_k_dim;
+    out->ssm_head_v_dim         = m->ssm_head_v_dim;
+    out->ssm_conv_kernel        = m->ssm_conv_kernel;
+    if (out->attn_kind == KONT_ATTN_HYBRID_DELTANET_SSM) {
+        uint64_t sh = 14695981039346656037ULL;
+        for (uint32_t l = 0u; l < m->n_layers; ++l) {
+            uint32_t lk = (m->layer_kinds != NULL) ? (uint32_t)m->layer_kinds[l] : (uint32_t)KONT_LAYER_ATTN_GQA;
+            sh = fnv64_mix_u32(sh, lk);
+        }
+        out->ssm_schedule_fnv64 = sh;
+    }
     out->n_routed_experts       = m->n_routed_experts;
     out->n_experts_per_tok      = m->n_experts_per_tok;
     out->has_qkv_bias           = m->has_qkv_bias;
@@ -102,7 +125,10 @@ int32_t kont_model_spec_derive(const kont_model_t *m, kont_model_spec_t *out) {
     /* Compile canonical per-layer dataflow op schedule matching `ModelSpecDecoupling.lean`. */
     uint32_t n = 0u;
     out->layer_ops[n++] = KONT_GRAPH_OP_RMSNORM_ATT;
-    if (out->attn_kind == KONT_ATTN_MLA_LATENT || out->attn_kind == KONT_ATTN_MLA_SPARSE_DSA) {
+    if (out->attn_kind == KONT_ATTN_HYBRID_DELTANET_SSM) {
+        out->layer_ops[n++] = KONT_GRAPH_OP_SSM_DELTANET;
+        out->layer_ops[n++] = KONT_GRAPH_OP_O_PROJ;
+    } else if (out->attn_kind == KONT_ATTN_MLA_LATENT || out->attn_kind == KONT_ATTN_MLA_SPARSE_DSA) {
         out->layer_ops[n++] = KONT_GRAPH_OP_MLA_LATENT_PROJ;
         out->layer_ops[n++] = (out->attn_kind == KONT_ATTN_MLA_SPARSE_DSA)
                               ? KONT_GRAPH_OP_MLA_SPARSE_DSA
@@ -216,6 +242,23 @@ int32_t kont_model_spec_self_test(void) {
                sp_gm.ffn_kind != KONT_FFN_SPARSE_MOE ||
                sp_gm.layer_op_count != 9u)) ok = 0;
     kont_model_destroy(gqa_moe);
+
+    /* 5. Hybrid Gated DeltaNet SSM + GQA + Sparse MoE rename invariance (ADR-0025). */
+    kont_model_t *ssm = kont_model_create_hybrid_ssm(
+        4u, 64u, 4u, 2u, 1u, 4u, 16u, 16u, 4u, "SSSA", 4u, 2u, 64u, 32u, 256u, 16u, 137ULL);
+    if (!ssm) return 0;
+    kont_model_spec_t sp_s1, sp_s2;
+    if (!kont_model_spec_derive(ssm, &sp_s1)) ok = 0;
+    snprintf(ssm->arch_name, sizeof(ssm->arch_name), "opaque-ssm-renamed");
+    snprintf(ssm->model_name, sizeof(ssm->model_name), "sha256-hybrid-0024");
+    if (!kont_model_spec_derive(ssm, &sp_s2)) ok = 0;
+    if (ok && (sp_s1.attn_kind != KONT_ATTN_HYBRID_DELTANET_SSM ||
+               sp_s1.ffn_kind != KONT_FFN_SPARSE_MOE ||
+               sp_s1.layer_op_count != 6u ||
+               sp_s1.kv_block_bytes == 0u ||
+               sp_s1.topology_digest_fnv64 != sp_s2.topology_digest_fnv64 ||
+               memcmp(sp_s1.layer_ops, sp_s2.layer_ops, sizeof(sp_s1.layer_ops)) != 0)) ok = 0;
+    kont_model_destroy(ssm);
 
     return ok ? 1 : 0;
 }

@@ -1,0 +1,391 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Metal Shading Language (MSL) Kernels for ADR-0025:
+ *   Hybrid Gated DeltaNet Linear-Attention SSM (`KONT_STATE_SSM_SNAPSHOT = 2`)
+ *   with O(1) Block-Boundary Immutable COW Checkpoints & Zero-Race Causal-Chain
+ *   Execution (Quint Spec #33; Lean 4 Theorems 116--119).
+ *
+ * Key Architectural Guarantees:
+ *   1. Causal-chain execution (`kont_msl_ssm_conv1d_chain_0ulp`,
+ *      `kont_msl_ssm_deltanet_chain_0ulp`) partitions batch rows by unique
+ *      `kont_seq_t*` in ascending `pos` order -> ZERO read-modify-write races
+ *      even on arbitrary-length chunked prefill waves crossing block boundaries.
+ *   2. Block-boundary immutability (Lean Thm 116): at `pos == 0` initialize
+ *      zero; at `pos > 0 && pos % tpb == 0` read `(conv, S)` READ-ONLY from
+ *      `page_table[b, blk - 1]`; flush to `page_table[b, blk]` strictly when
+ *      `pos % tpb == tpb - 1` or at chain end -> bit-exact `chunked == B=1`.
+ *   3. Exact column-parallel DeltaNet recurrence: each thread owns whole
+ *      column(s) `j` of `S[h, :, j]` and loops strictly ascending `i = 0..d_k-1`
+ *      in registers (fast path `d_k <= 64, d_v <= 256`) or dynamic device spill
+ *      (`d_k > 64 || d_v > 256`, zero hardcoded dim cap!) -> literal `memcmp == 0`
+ *      across `B=1 == chunked == concurrent == rollback == Tier-3` and tight
+ *      CPU == Metal parity.
+ */
+
+#ifndef KONTINUUM_SHADERS_HYBRID_SSM_H
+#define KONTINUUM_SHADERS_HYBRID_SSM_H
+
+static NSString *const kKontinuumMslHybridSsmPart = @R"(
+struct SsmLayerParams {
+    uint  B;
+    uint  n_chains;
+    uint  n_heads;
+    uint  d_k;
+    uint  d_v;
+    uint  d_conv;
+    uint  D_k;
+    uint  D_v;
+    uint  D_qkv;
+    uint  tokens_per_block;
+    uint  max_blocks_per_seq;
+    uint  block_stride_f32;
+    uint  conv_elems;
+    uint  state_elems;
+    float rms_eps;
+    uint  _pad;
+};
+
+inline float ssm_silu(float x) {
+    return x / (1.0f + exp(-x));
+}
+
+inline float ssm_sigmoid(float x) {
+    return 1.0f / (1.0f + exp(-x));
+}
+
+/* =========================================================================
+ * 1. Zero-Race Causal-Chain Depthwise Conv1d + SiLU
+ *    Grid: (ceil(D_qkv / 64), n_chains, 1), TG: (64, 1, 1)
+ *    slab_layer_f32 is bound with Metal buffer offset = layer_slab_offsets[l].
+ * ========================================================================= */
+kernel void kont_msl_ssm_conv1d_chain_0ulp(
+    device const float* qkv_in         [[buffer(0)]],
+    device const float* conv_w         [[buffer(1)]],
+    device float*       qkv_act        [[buffer(2)]],
+    device float*       slab_layer_f32 [[buffer(3)]],
+    device const int*   page_table     [[buffer(4)]],
+    device const uint*  positions      [[buffer(5)]],
+    device const uint*  chain_offsets  [[buffer(6)]],
+    device const uint*  chain_rows     [[buffer(7)]],
+    device float*       conv_spill     [[buffer(8)]],
+    constant SsmLayerParams& p         [[buffer(9)]],
+    uint2 tgid                         [[threadgroup_position_in_grid]],
+    uint  tid                          [[thread_index_in_threadgroup]])
+{
+    uint c = tgid.x * 64u + tid;
+    uint g = tgid.y;
+    if (c >= p.D_qkv || g >= p.n_chains) return;
+
+    uint c_start = chain_offsets[g];
+    uint c_end   = chain_offsets[g + 1u];
+    if (c_start >= c_end) return;
+
+    uint hist_taps = (p.d_conv > 1u) ? (p.d_conv - 1u) : 0u;
+    bool use_regs  = (hist_taps <= 7u);
+    float ring[7];
+    device float* ring_spill = use_regs ? nullptr
+        : (conv_spill + (ulong(g) * ulong(p.D_qkv) + ulong(c)) * ulong(hist_taps));
+
+    uint prev_pos = 0u;
+    for (uint idx = c_start; idx < c_end; ++idx) {
+        uint b   = chain_rows[idx];
+        uint pos = positions[b];
+
+        /* Load causal conv ring on chain entry or non-contiguous jump */
+        bool need_load = (idx == c_start) || (pos != prev_pos + 1u);
+        if (idx > c_start && pos != prev_pos + 1u) {
+            uint pb_prev = chain_rows[idx - 1u];
+            uint dst_blk_p = prev_pos / p.tokens_per_block;
+            int  dst_bid_p = page_table[pb_prev * p.max_blocks_per_seq + dst_blk_p];
+            device float* dst_p = slab_layer_f32 + ulong(dst_bid_p) * ulong(p.block_stride_f32)
+                                + ulong(c) * ulong(hist_taps);
+            for (uint t = 0u; t < hist_taps; ++t) {
+                dst_p[t] = use_regs ? ring[t] : ring_spill[t];
+            }
+        }
+        if (need_load) {
+            if (pos == 0u) {
+                for (uint t = 0u; t < hist_taps; ++t) {
+                    if (use_regs) ring[t] = 0.0f;
+                    else ring_spill[t] = 0.0f;
+                }
+            } else {
+                uint src_blk = ((pos % p.tokens_per_block) == 0u)
+                    ? ((pos / p.tokens_per_block) - 1u)
+                    : (pos / p.tokens_per_block);
+                int src_bid = page_table[b * p.max_blocks_per_seq + src_blk];
+                device const float* src = slab_layer_f32 + ulong(src_bid) * ulong(p.block_stride_f32)
+                                        + ulong(c) * ulong(hist_taps);
+                for (uint t = 0u; t < hist_taps; ++t) {
+                    if (use_regs) ring[t] = src[t];
+                    else ring_spill[t] = src[t];
+                }
+            }
+        }
+
+        float x_cur = qkv_in[ulong(b) * ulong(p.D_qkv) + ulong(c)];
+        ulong w_base = ulong(c) * ulong(p.d_conv);
+        float acc = 0.0f;
+        for (uint t = 0u; t < hist_taps; ++t) {
+            float rv = use_regs ? ring[t] : ring_spill[t];
+            acc += rv * conv_w[w_base + ulong(t)];
+        }
+        acc += x_cur * conv_w[w_base + ulong(hist_taps)];
+
+        /* Shift ring left by 1 and push raw x_cur */
+        for (uint t = 0u; t + 1u < hist_taps; ++t) {
+            if (use_regs) ring[t] = ring[t + 1u];
+            else ring_spill[t] = ring_spill[t + 1u];
+        }
+        if (hist_taps > 0u) {
+            if (use_regs) ring[hist_taps - 1u] = x_cur;
+            else ring_spill[hist_taps - 1u] = x_cur;
+        }
+
+        qkv_act[ulong(b) * ulong(p.D_qkv) + ulong(c)] = ssm_silu(acc);
+
+        /* Flush strictly at block boundary (pos % tpb == tpb - 1) OR chain end */
+        if (((pos % p.tokens_per_block) == (p.tokens_per_block - 1u)) || (idx + 1u == c_end)) {
+            uint dst_blk = pos / p.tokens_per_block;
+            int  dst_bid = page_table[b * p.max_blocks_per_seq + dst_blk];
+            device float* dst = slab_layer_f32 + ulong(dst_bid) * ulong(p.block_stride_f32)
+                              + ulong(c) * ulong(hist_taps);
+            for (uint t = 0u; t < hist_taps; ++t) {
+                dst[t] = use_regs ? ring[t] : ring_spill[t];
+            }
+        }
+        prev_pos = pos;
+    }
+}
+
+/* =========================================================================
+ * 2. Zero-Race Causal-Chain Column-Parallel Gated DeltaNet + Gated RMSNorm
+ *    Grid: (ssm_n_heads, n_chains, 1), TG: (256, 1, 1)
+ *    Register-resident fast path when d_k <= 64 && d_v <= 256; automatic
+ *    dynamic device spill otherwise (zero hardcoded dim caps!).
+ * ========================================================================= */
+kernel void kont_msl_ssm_deltanet_chain_0ulp(
+    device const float* qkv_act        [[buffer(0)]],
+    device const float* z_all          [[buffer(1)]],
+    device const float* a_all          [[buffer(2)]],
+    device const float* b_all          [[buffer(3)]],
+    device const float* a_bias         [[buffer(4)]],
+    device const float* norm_w         [[buffer(5)]],
+    device float*       o_all          [[buffer(6)]],
+    device float*       slab_layer_f32 [[buffer(7)]],
+    device const int*   page_table     [[buffer(8)]],
+    device const uint*  positions      [[buffer(9)]],
+    device const uint*  chain_offsets  [[buffer(10)]],
+    device const uint*  chain_rows     [[buffer(11)]],
+    device float*       S_spill        [[buffer(12)]],
+    device float*       raw_o_spill    [[buffer(13)]],
+    constant SsmLayerParams& p         [[buffer(14)]],
+    uint2 tgid                         [[threadgroup_position_in_grid]],
+    uint  tid                          [[thread_index_in_threadgroup]],
+    uint2 tg_dim                       [[threads_per_threadgroup]])
+{
+    uint tg_size = tg_dim.x;
+    uint h = tgid.x;
+    uint g = tgid.y;
+    if (h >= p.n_heads || g >= p.n_chains) return;
+
+    uint c_start = chain_offsets[g];
+    uint c_end   = chain_offsets[g + 1u];
+    if (c_start >= c_end) return;
+
+    const uint d_k = p.d_k;
+    const uint d_v = p.d_v;
+    const bool fast_s  = (d_k <= 64u && d_v <= 256u);
+    const bool fast_qk = (d_k <= 128u);
+    const bool fast_ro = (d_v <= 256u);
+
+    threadgroup float s_q[128];
+    threadgroup float s_k[128];
+    threadgroup float s_ro[256];
+    threadgroup float s_scalars[4]; /* [0]=inv_q, [1]=inv_k, [2]=alpha, [3]=beta; reused [0]=inv_rms */
+
+    float col_s[64];
+    const ulong head_s_off = ulong(p.conv_elems) + ulong(h) * ulong(d_k) * ulong(d_v);
+    device float* s_work_head = fast_s ? nullptr
+        : (S_spill + (ulong(g) * ulong(p.n_heads) + ulong(h)) * ulong(d_k) * ulong(d_v));
+    device float* ro_work_head = fast_ro ? nullptr
+        : (raw_o_spill + (ulong(g) * ulong(p.n_heads) + ulong(h)) * ulong(d_v));
+
+    uint prev_pos = 0u;
+    for (uint idx = c_start; idx < c_end; ++idx) {
+        uint b   = chain_rows[idx];
+        uint pos = positions[b];
+
+        /* A. Load recurrent state S[h, :, :] on chain entry or non-contiguous jump */
+        bool need_load = (idx == c_start) || (pos != prev_pos + 1u);
+        if (idx > c_start && pos != prev_pos + 1u) {
+            uint pb_prev = chain_rows[idx - 1u];
+            uint dst_blk_p = prev_pos / p.tokens_per_block;
+            int  dst_bid_p = page_table[pb_prev * p.max_blocks_per_seq + dst_blk_p];
+            device float* dst_h = slab_layer_f32 + ulong(dst_bid_p) * ulong(p.block_stride_f32) + head_s_off;
+            if (fast_s) {
+                if (tid < d_v) {
+                    for (uint i = 0u; i < d_k; ++i) dst_h[ulong(i) * ulong(d_v) + ulong(tid)] = col_s[i];
+                }
+            } else {
+                for (uint j = tid; j < d_v; j += tg_size) {
+                    for (uint i = 0u; i < d_k; ++i) {
+                        ulong off = ulong(i) * ulong(d_v) + ulong(j);
+                        dst_h[off] = s_work_head[off];
+                    }
+                }
+            }
+        }
+        if (need_load) {
+            if (pos == 0u) {
+                if (fast_s) {
+                    if (tid < d_v) {
+                        for (uint i = 0u; i < d_k; ++i) col_s[i] = 0.0f;
+                    }
+                } else {
+                    for (uint j = tid; j < d_v; j += tg_size) {
+                        for (uint i = 0u; i < d_k; ++i) s_work_head[ulong(i) * ulong(d_v) + ulong(j)] = 0.0f;
+                    }
+                }
+            } else {
+                uint src_blk = ((pos % p.tokens_per_block) == 0u)
+                    ? ((pos / p.tokens_per_block) - 1u)
+                    : (pos / p.tokens_per_block);
+                int src_bid = page_table[b * p.max_blocks_per_seq + src_blk];
+                device const float* src_h = slab_layer_f32 + ulong(src_bid) * ulong(p.block_stride_f32) + head_s_off;
+                if (fast_s) {
+                    if (tid < d_v) {
+                        for (uint i = 0u; i < d_k; ++i) col_s[i] = src_h[ulong(i) * ulong(d_v) + ulong(tid)];
+                    }
+                } else {
+                    for (uint j = tid; j < d_v; j += tg_size) {
+                        for (uint i = 0u; i < d_k; ++i) {
+                            ulong off = ulong(i) * ulong(d_v) + ulong(j);
+                            s_work_head[off] = src_h[off];
+                        }
+                    }
+                }
+            }
+        }
+
+        /* B. Canonical ascending L2-normalization of q_h, k_h + scalar gates (alpha, beta) */
+        device const float* q_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(h) * ulong(d_k);
+        device const float* k_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(p.D_k) + ulong(h) * ulong(d_k);
+        device const float* v_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(2u * p.D_k) + ulong(h) * ulong(d_v);
+
+        if (tid == 0u) {
+            float q_ss = 0.0f;
+            float k_ss = 0.0f;
+            for (uint i = 0u; i < d_k; ++i) {
+                float qv = q_src[i];
+                float kv = k_src[i];
+                q_ss += qv * qv;
+                k_ss += kv * kv;
+            }
+            s_scalars[0] = 1.0f / sqrt(q_ss + p.rms_eps);
+            s_scalars[1] = 1.0f / sqrt(k_ss + p.rms_eps);
+            s_scalars[2] = ssm_sigmoid(a_all[ulong(b) * ulong(p.n_heads) + ulong(h)] + a_bias[h]);
+            s_scalars[3] = ssm_sigmoid(b_all[ulong(b) * ulong(p.n_heads) + ulong(h)]);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        float inv_q = s_scalars[0];
+        float inv_k = s_scalars[1];
+        float alpha = s_scalars[2];
+        float beta  = s_scalars[3];
+        if (fast_qk) {
+            for (uint i = tid; i < d_k; i += tg_size) {
+                s_q[i] = q_src[i] * inv_q;
+                s_k[i] = k_src[i] * inv_k;
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+
+        /* C. Column-parallel exact ascending i = 0..d_k-1 Gated Delta Rule */
+        if (fast_s) {
+            if (tid < d_v) {
+                float pred = 0.0f;
+                for (uint i = 0u; i < d_k; ++i) {
+                    float s_dec = alpha * col_s[i];
+                    col_s[i] = s_dec;
+                    pred += s_dec * s_k[i];
+                }
+                float delta = beta * (v_src[tid] - pred);
+                float ro = 0.0f;
+                for (uint i = 0u; i < d_k; ++i) {
+                    float s_new = col_s[i] + s_k[i] * delta;
+                    col_s[i] = s_new;
+                    ro += s_new * s_q[i];
+                }
+                s_ro[tid] = ro;
+            }
+        } else {
+            for (uint j = tid; j < d_v; j += tg_size) {
+                float pred = 0.0f;
+                for (uint i = 0u; i < d_k; ++i) {
+                    ulong off = ulong(i) * ulong(d_v) + ulong(j);
+                    float s_dec = alpha * s_work_head[off];
+                    s_work_head[off] = s_dec;
+                    float ki = fast_qk ? s_k[i] : (k_src[i] * inv_k);
+                    pred += s_dec * ki;
+                }
+                float delta = beta * (v_src[j] - pred);
+                float ro = 0.0f;
+                for (uint i = 0u; i < d_k; ++i) {
+                    ulong off = ulong(i) * ulong(d_v) + ulong(j);
+                    float ki = fast_qk ? s_k[i] : (k_src[i] * inv_k);
+                    float qi = fast_qk ? s_q[i] : (q_src[i] * inv_q);
+                    float s_new = s_work_head[off] + ki * delta;
+                    s_work_head[off] = s_new;
+                    ro += s_new * qi;
+                }
+                if (fast_ro) s_ro[j] = ro;
+                else ro_work_head[j] = ro;
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        /* D. Canonical ascending per-head gated output RMSNorm */
+        if (tid == 0u) {
+            float o_ss = 0.0f;
+            for (uint j = 0u; j < d_v; ++j) {
+                float v = fast_ro ? s_ro[j] : ro_work_head[j];
+                o_ss += v * v;
+            }
+            s_scalars[0] = 1.0f / sqrt(o_ss / float(d_v) + p.rms_eps);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        float inv_rms = s_scalars[0];
+        device const float* zh = z_all + ulong(b) * ulong(p.D_v) + ulong(h) * ulong(d_v);
+        device float*       oh = o_all + ulong(b) * ulong(p.D_v) + ulong(h) * ulong(d_v);
+        for (uint j = tid; j < d_v; j += tg_size) {
+            float v = fast_ro ? s_ro[j] : ro_work_head[j];
+            oh[j] = v * inv_rms * norm_w[j] * ssm_silu(zh[j]);
+        }
+
+        /* E. Flush checkpoint strictly at block boundary (pos % tpb == tpb - 1) OR chain end */
+        if (((pos % p.tokens_per_block) == (p.tokens_per_block - 1u)) || (idx + 1u == c_end)) {
+            uint dst_blk = pos / p.tokens_per_block;
+            int  dst_bid = page_table[b * p.max_blocks_per_seq + dst_blk];
+            device float* dst_h = slab_layer_f32 + ulong(dst_bid) * ulong(p.block_stride_f32) + head_s_off;
+            if (fast_s) {
+                if (tid < d_v) {
+                    for (uint i = 0u; i < d_k; ++i) dst_h[ulong(i) * ulong(d_v) + ulong(tid)] = col_s[i];
+                }
+            } else {
+                for (uint j = tid; j < d_v; j += tg_size) {
+                    for (uint i = 0u; i < d_k; ++i) {
+                        ulong off = ulong(i) * ulong(d_v) + ulong(j);
+                        dst_h[off] = s_work_head[off];
+                    }
+                }
+            }
+        }
+        prev_pos = pos;
+    }
+}
+)";
+
+#endif /* KONTINUUM_SHADERS_HYBRID_SSM_H */

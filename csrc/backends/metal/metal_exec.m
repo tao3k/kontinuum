@@ -474,6 +474,18 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
             kont_metal_encode_mla_moe_layers(rt, mc, slot, enc, B, eff_logits);
             mc->spec_op_dispatches += (uint64_t)spec->n_layers * (uint64_t)spec->layer_op_count;
+        } else if (spec->attn_kind == KONT_ATTN_HYBRID_DELTANET_SSM && mc->hybrid_ssm_ext) {
+            id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
+            if (!kont_metal_encode_hybrid_ssm_layers(rt, mc, bc, slot, (uint32_t)slot_id, enc, B, eff_logits)) {
+                if (active_enc) [active_enc endEncoding];
+                for (uint32_t j = 0; j < slot->pinned_count; ++j) {
+                    kont_seq_release_all(slot->pinned_seqs[j]);
+                    slot->pinned_seqs[j] = NULL;
+                }
+                slot->pinned_count = 0u;
+                return invalid_ticket;
+            }
+            mc->spec_op_dispatches += (uint64_t)spec->n_layers * (uint64_t)spec->layer_op_count;
         } else {
         for (uint32_t l = 0; l < spec->n_layers; ++l) {
             kont_metal_layer_t *ml = &mc->layers[l];

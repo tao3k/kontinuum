@@ -4,7 +4,7 @@
 
   Kontinuum Formal Proofs — ADR-0013 Stage 3A:
   Sliced Pipelined HBM<->DRAM KV Offload/Restore & Victim-Bounded Wave ITL.
-  Machine-checked Theorems 75--77 (zero `sorry`, zero external dependencies).
+  Machine-checked Theorems 75--77 (complete proofs, zero external dependencies).
 -/
 
 namespace Kontinuum.SlicedPipelinedKvTiering

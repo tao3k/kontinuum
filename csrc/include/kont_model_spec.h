@@ -21,10 +21,11 @@ extern "C" {
 #endif
 
 typedef enum {
-    KONT_ATTN_GQA            = 0,
-    KONT_ATTN_GQA_QKNORM     = 1,
-    KONT_ATTN_MLA_LATENT     = 2,
-    KONT_ATTN_MLA_SPARSE_DSA = 3
+    KONT_ATTN_GQA                 = 0,
+    KONT_ATTN_GQA_QKNORM          = 1,
+    KONT_ATTN_MLA_LATENT          = 2,
+    KONT_ATTN_MLA_SPARSE_DSA      = 3,
+    KONT_ATTN_HYBRID_DELTANET_SSM = 4
 } kont_attn_topology_t;
 
 typedef enum {
@@ -54,7 +55,8 @@ typedef enum {
     KONT_GRAPH_OP_RESIDUAL_RMS_FFN  = 9,
     KONT_GRAPH_OP_DENSE_SWIGLU_FFN  = 10,
     KONT_GRAPH_OP_SPARSE_MOE_FFN    = 11,
-    KONT_GRAPH_OP_RESIDUAL_ADD      = 12
+    KONT_GRAPH_OP_RESIDUAL_ADD      = 12,
+    KONT_GRAPH_OP_SSM_DELTANET      = 13
 } kont_graph_op_kind_t;
 
 #define KONT_MODEL_SPEC_MAX_LAYER_OPS 12u
@@ -78,6 +80,11 @@ typedef struct {
     uint32_t             kv_block_bytes;
     uint32_t             mla_latent_dim;
     uint32_t             mla_sparse_topk_blocks;
+    uint32_t             ssm_n_heads;
+    uint32_t             ssm_head_k_dim;
+    uint32_t             ssm_head_v_dim;
+    uint32_t             ssm_conv_kernel;
+    uint64_t             ssm_schedule_fnv64;
     uint32_t             n_routed_experts;
     uint32_t             n_experts_per_tok;
     uint32_t             has_qkv_bias;

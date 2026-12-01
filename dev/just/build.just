@@ -3,7 +3,7 @@
 
 # Portable OS-agnostic C11 core + formats + tokenizers + CPU SIMD substrate sources.
 # Shared identically across Linux (CPU/CUDA/Ascend/ROCm) and macOS (CPU/Metal) builds.
-c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/arena_disk core/scheduler core/model core/model_spec core/mla_moe core/mla_moe_fixtures core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch verify/verify_kv_quant verify/verify_disk_kv verify/verify_mla_moe verify/verify_mla_moe_gguf formats/safetensors formats/safetensors_mla_moe formats/quant_pack formats/gguf formats/gguf_writer tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_kernels backends/cpu/cpu_backend backends/linear/kontinuum_linear_registry"
+c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/arena_disk core/scheduler core/model core/model_spec core/mla_moe core/mla_moe_fixtures core/hybrid_ssm core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch verify/verify_kv_quant verify/verify_disk_kv verify/verify_mla_moe verify/verify_mla_moe_gguf verify/verify_hybrid_ssm formats/safetensors formats/safetensors_mla_moe formats/quant_pack formats/gguf formats/gguf_writer tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_kernels backends/cpu/cpu_backend backends/linear/kontinuum_linear_registry"
 
 [private]
 prepare-store:
@@ -34,7 +34,7 @@ build-native-lib: prepare-store
             -o "${obj}"; \
           objs="${objs} ${obj}"; \
         done; \
-        for msrc in metal_runtime metal_eval_pso metal_quant_dispatch metal_lineage_gqa metal_mla_moe metal_ctx metal_exec; do \
+        for msrc in metal_runtime metal_eval_pso metal_quant_dispatch metal_lineage_gqa metal_mla_moe metal_hybrid_ssm metal_ctx metal_exec; do \
           mobj="{{ native_runtime_dir }}/backends_metal_${msrc}.o"; \
           {{ darwin_env }} cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
             -I"{{ justfile_directory() }}/csrc/include" \

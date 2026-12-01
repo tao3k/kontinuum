@@ -50,13 +50,17 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   =q8_0=, =q4_0=, =q4_k_m=, =q6_k=, [[file:dev/architecture/adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]]) accelerated by zero-sync
   GPU-indirect token-grouped AMX Sparse MoE, 256-thread Split-8 Flash-MLA,
   and 8-thread Portable C11 NEON/AVX2 SIMD CPU MLA/MoE ([[file:dev/architecture/adr-0022-grouped-amx-moe-split8-mla-and-8dtype-convergence.org][ADR-0022]]),
-  plus frontier 3D stacked =[K, N, E]= expert tensors, lossless merged
+  frontier 3D stacked =[K, N, E]= expert tensors, lossless merged
   =attn_kv_b.weight= GGUF adaptation, and NVIDIA CUDA 8-dtype MLA/DSA/MoE
-  kernel parity ([[file:dev/architecture/adr-0023-frontier-3d-gguf-merged-kvb-and-cuda-mla-moe-parity.org][ADR-0023]]), as well as frontier HuggingFace =safetensors=
+  kernel parity ([[file:dev/architecture/adr-0023-frontier-3d-gguf-merged-kvb-and-cuda-mla-moe-parity.org][ADR-0023]]), frontier HuggingFace =safetensors=
   MLA/DSA/MoE adaptation (=Safetensors == GGUF memcmp == 0= across all 8 dtypes
   on CPU & Metal) and complete NVIDIA CUDA dual-slot full-engine execution
   (=ctx_create= / =submit_ticket= / =await_ticket=, 32 certified 6-tuple
-  entries, [[file:dev/architecture/adr-0024-safetensors-mla-moe-and-cuda-full-engine-pipeline.org][ADR-0024]]).
+  entries, [[file:dev/architecture/adr-0024-safetensors-mla-moe-and-cuda-full-engine-pipeline.org][ADR-0024]]), plus Hybrid Gated DeltaNet Linear-Attention
+  SSM + GQA + Sparse MoE (=KONT_STATE_SSM_SNAPSHOT = 2=) with arbitrary
+  per-layer schedules, O(1) block-boundary COW checkpoints inside
+  =kont_arena_t=, and zero-race causal-chain execution across all 8 GGUF dtypes
+  ([[file:dev/architecture/adr-0025-hybrid-gated-deltanet-ssm-cow-checkpoints.org][ADR-0025]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]], incrementally built via official
   Gerbil v0.19 =:std/make= in [[file:dev/build-smp-serve.ss][dev/build-smp-serve.ss]]) exposing strictly
@@ -73,7 +77,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 32 Quint protocol models (196 adversarial mutants), and 115
+  scheduling, 33 Quint protocol models (203 adversarial mutants), and 119
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status

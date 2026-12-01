@@ -34,6 +34,12 @@
   c-kont-model-save-safetensors-dir c-kont-verify-mla-moe-safetensors-0ulp
   c-kont-bench-mla-moe-ms
   c-kont-emit-mla-moe-e2e-fixture c-kont-emit-multiarch-e2e-fixture
+  c-kont-model-create-hybrid-ssm c-kont-model-ssm-n-heads
+  c-kont-model-ssm-head-k-dim c-kont-model-ssm-head-v-dim
+  c-kont-model-ssm-conv-kernel c-kont-model-ssm-n-layers
+  c-kont-model-layer-kind c-kont-model-ssm-snapshot-bytes
+  c-kont-verify-hybrid-ssm-0ulp c-kont-verify-hybrid-ssm-gguf-0ulp
+  c-kont-emit-hybrid-ssm-e2e-fixture
   c-kont-decode-ctx-create c-kont-decode-ctx-destroy c-kont-model-decode-step
   c-kont-batch-ctx-create c-kont-batch-ctx-destroy c-kont-batch-reset
   c-kont-batch-push c-kont-batch-push-unmasked
@@ -157,6 +163,17 @@
   c-kont-bench-mla-moe-ms
   c-kont-emit-mla-moe-e2e-fixture
   c-kont-emit-multiarch-e2e-fixture
+  c-kont-model-create-hybrid-ssm
+  c-kont-model-ssm-n-heads
+  c-kont-model-ssm-head-k-dim
+  c-kont-model-ssm-head-v-dim
+  c-kont-model-ssm-conv-kernel
+  c-kont-model-ssm-n-layers
+  c-kont-model-layer-kind
+  c-kont-model-ssm-snapshot-bytes
+  c-kont-verify-hybrid-ssm-0ulp
+  c-kont-verify-hybrid-ssm-gguf-0ulp
+  c-kont-emit-hybrid-ssm-e2e-fixture
   c-kont-decode-ctx-create
   c-kont-decode-ctx-destroy
   c-kont-model-decode-step
@@ -524,6 +541,17 @@
               c-kont-bench-mla-moe-ms
               c-kont-emit-mla-moe-e2e-fixture
               c-kont-emit-multiarch-e2e-fixture
+              c-kont-model-create-hybrid-ssm
+              c-kont-model-ssm-n-heads
+              c-kont-model-ssm-head-k-dim
+              c-kont-model-ssm-head-v-dim
+              c-kont-model-ssm-conv-kernel
+              c-kont-model-ssm-n-layers
+              c-kont-model-layer-kind
+              c-kont-model-ssm-snapshot-bytes
+              c-kont-verify-hybrid-ssm-0ulp
+              c-kont-verify-hybrid-ssm-gguf-0ulp
+              c-kont-emit-hybrid-ssm-e2e-fixture
               c-kont-decode-ctx-create
               c-kont-decode-ctx-destroy
               c-kont-model-decode-step
@@ -725,6 +753,23 @@
   (define c-kont-bench-mla-moe-ms (c-lambda (nonnull-char-string int32 int32 unsigned-int32) double "kont_bench_mla_moe_ms"))
   (define c-kont-emit-mla-moe-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_mla_moe_e2e_fixture"))
   (define c-kont-emit-multiarch-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_multiarch_e2e_fixture"))
+  (define c-kont-model-create-hybrid-ssm
+    (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int32 nonnull-char-string
+               unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int32 unsigned-int32 unsigned-int64)
+              kont_model_t* "kont_model_create_hybrid_ssm"))
+  (define c-kont-model-ssm-n-heads (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_n_heads"))
+  (define c-kont-model-ssm-head-k-dim (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_head_k_dim"))
+  (define c-kont-model-ssm-head-v-dim (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_head_v_dim"))
+  (define c-kont-model-ssm-conv-kernel (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_conv_kernel"))
+  (define c-kont-model-ssm-n-layers (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_n_layers"))
+  (define c-kont-model-layer-kind (c-lambda (kont_model_t* unsigned-int32) unsigned-int32 "kont_model_layer_kind"))
+  (define c-kont-model-ssm-snapshot-bytes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_snapshot_bytes"))
+  (define c-kont-verify-hybrid-ssm-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_0ulp"))
+  (define c-kont-verify-hybrid-ssm-gguf-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_gguf_0ulp"))
+  (define c-kont-emit-hybrid-ssm-e2e-fixture (c-lambda (nonnull-char-string int32) int32 "kont_emit_hybrid_ssm_e2e_fixture"))
 
   (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))
   (define c-kont-decode-ctx-destroy (c-lambda (kont_decode_ctx_t*) void "kont_decode_ctx_destroy"))

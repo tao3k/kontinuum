@@ -305,6 +305,7 @@ typedef struct kont_metal_ctx {
     id<MTLBuffer>       buf_attn_split_O;
     id<MTLBuffer>       buf_attn_split_MS;
     void               *mla_moe_ext;
+    void               *hybrid_ssm_ext;
     kont_model_spec_t   spec;
     uint64_t            spec_op_dispatches;
 } kont_metal_ctx_t;
@@ -381,6 +382,18 @@ void     kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ct
 void     kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                           kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
                                           uint32_t B, int32_t compute_logits);
+void     kont_metal_encode_dense_amx_8dt(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                         id<MTLComputeCommandEncoder> enc,
+                                         id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                         kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K);
+
+/* ADR-0025: Hybrid Gated DeltaNet SSM + GQA + Sparse MoE (`metal_hybrid_ssm.m`). */
+int      kont_metal_hybrid_ssm_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
+void     kont_metal_hybrid_ssm_destroy(void *ext_ptr);
+int      kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                             const kont_batch_ctx_t *bc, kont_metal_cmd_slot_t *slot,
+                                             uint32_t slot_id, id<MTLComputeCommandEncoder> enc,
+                                             uint32_t B, int32_t compute_logits);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */

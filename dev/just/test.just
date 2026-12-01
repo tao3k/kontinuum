@@ -42,6 +42,11 @@ test-e2e-multi-choice: build-serve
 test-e2e-mla-moe: build-serve
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/http/sealed-mla-moe-e2e-test.ss
 
+# Run the pure-Scheme ADR-0023 Zero-Copy Quantized GGUF Hybrid Gated DeltaNet SSM + GQA + MoE live HTTP/SSE CPU/Metal parity & Disk warm-boot suite.
+[group('test')]
+test-e2e-hybrid-ssm: build-serve
+    GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/http/sealed-hybrid-ssm-e2e-test.ss
+
 # Execute the RFC 0001 Phase-0 verification scenario through the Yuanxu Scenarios mount.
 [group('verification')]
 verify-phase0: build

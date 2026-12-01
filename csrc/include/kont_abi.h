@@ -38,6 +38,11 @@ typedef enum {
     KONT_STATE_SSM_SNAPSHOT = 2
 } kont_state_kind_t;
 
+typedef enum {
+    KONT_LAYER_ATTN_GQA     = 0,
+    KONT_LAYER_DELTANET_SSM = 1
+} kont_layer_kind_t;
+
 typedef struct kont_ring        kont_ring_t;
 typedef struct kont_seq         kont_seq_t;
 typedef struct kont_offload_seq kont_offload_seq_t;
@@ -233,6 +238,27 @@ int32_t       kont_verify_mla_moe_safetensors_0ulp(const char *backend_name);
 double        kont_bench_mla_moe_ms(const char *backend_name, int32_t is_mla,
                                     int32_t target_dtype, uint32_t n_steps);
 int32_t       kont_emit_mla_moe_e2e_fixture(const char *kind, const char *out_dir, int32_t target_dtype);
+/* ADR-0025 (Quint Spec #33 & Lean Thms 116--119): Hybrid Gated DeltaNet SSM + GQA + Sparse MoE */
+kont_model_t *kont_model_create_hybrid_ssm(uint32_t n_layers, uint32_t hidden_dim,
+                                           uint32_t n_heads, uint32_t n_kv_heads,
+                                           uint32_t has_qk_norm,
+                                           uint32_t ssm_n_heads, uint32_t ssm_head_k_dim,
+                                           uint32_t ssm_head_v_dim, uint32_t ssm_conv_kernel,
+                                           const char *layer_schedule,
+                                           uint32_t n_routed_experts, uint32_t n_experts_per_tok,
+                                           uint32_t moe_ffn_dim, uint32_t shared_ffn_dim,
+                                           uint32_t vocab_size, uint32_t tokens_per_block,
+                                           uint64_t seed);
+uint32_t      kont_model_ssm_n_heads(const kont_model_t *model);
+uint32_t      kont_model_ssm_head_k_dim(const kont_model_t *model);
+uint32_t      kont_model_ssm_head_v_dim(const kont_model_t *model);
+uint32_t      kont_model_ssm_conv_kernel(const kont_model_t *model);
+uint32_t      kont_model_ssm_n_layers(const kont_model_t *model);
+uint32_t      kont_model_layer_kind(const kont_model_t *model, uint32_t layer_idx);
+uint32_t      kont_model_ssm_snapshot_bytes(const kont_model_t *model);
+int32_t       kont_verify_hybrid_ssm_0ulp(const char *backend_name);
+int32_t       kont_verify_hybrid_ssm_gguf_0ulp(const char *backend_name);
+int32_t       kont_emit_hybrid_ssm_e2e_fixture(const char *out_dir, int32_t target_dtype);
 uint32_t      kont_model_tokens_per_block(const kont_model_t *model);
 uint32_t      kont_model_n_layers(const kont_model_t *model);
 uint32_t      kont_model_hidden_dim(const kont_model_t *model);

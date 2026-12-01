@@ -98,19 +98,33 @@ int32_t kont_model_set_kv_dtype(kont_model_t *model, int32_t kv_dtype) {
     if (!model) return -1;
     if (kv_dtype < 0) {
         model->kv_dtype = 0xFFFFFFFFu;
+        if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
+            if (!kont_hybrid_ssm_recompute_slab_layout(model)) return -1;
+        }
         return 0;
     }
     if (kv_dtype == (int32_t)KONT_DTYPE_F32 || kv_dtype == (int32_t)KONT_DTYPE_F16) {
         model->kv_dtype = (uint32_t)kv_dtype;
+        if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
+            if (!kont_hybrid_ssm_recompute_slab_layout(model)) return -1;
+        }
         return 0;
     }
     if (kv_dtype == (int32_t)KONT_DTYPE_Q8_0) {
         if (model->state_kind == (uint32_t)KONT_STATE_MLA_LATENT) {
             if (model->mla_latent_dim == 0u || (model->mla_latent_dim % 32u) != 0u) return -1;
+        } else if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
+            if (model->attn_n_layers > 0u &&
+                ((model->head_dim % 32u) != 0u || (model->kv_dim % 32u) != 0u)) {
+                return -1;
+            }
         } else {
             if ((model->head_dim % 32u) != 0u || (model->kv_dim % 32u) != 0u) return -1;
         }
         model->kv_dtype = (uint32_t)KONT_DTYPE_Q8_0;
+        if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
+            if (!kont_hybrid_ssm_recompute_slab_layout(model)) return -1;
+        }
         return 0;
     }
     return -1;
@@ -118,6 +132,9 @@ int32_t kont_model_set_kv_dtype(kont_model_t *model, int32_t kv_dtype) {
 
 uint32_t kont_model_kv_block_bytes(const kont_model_t *model) {
     if (!model) return 0;
+    if (model->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
+        return (uint32_t)model->hybrid_slab_bytes;
+    }
     uint32_t kv_dt = kont_model_kv_dtype(model);
     uint32_t slot_b = (model->state_kind == (uint32_t)KONT_STATE_MLA_LATENT)
         ? kont_mla_slot_bytes(model->mla_latent_dim, kv_dt)
@@ -290,9 +307,12 @@ void kont_model_destroy(kont_model_t *m) {
             free_weight_tensor(&m->layers[l].wt_up);
             free_weight_tensor(&m->layers[l].wt_down);
             kont_mla_moe_free_layer_weights(&m->layers[l]);
+            kont_hybrid_ssm_free_layer_weights(&m->layers[l]);
         }
         free(m->layers);
     }
+    free(m->layer_kinds);
+    free(m->layer_slab_offsets);
     free(m->tok_embed);
     free(m->rms_final);
     free(m->lm_head);

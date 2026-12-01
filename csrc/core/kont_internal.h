@@ -192,6 +192,15 @@ typedef struct {
     kont_weight_tensor_t wt_mla_q, wt_mla_dkv, wt_mla_kr, wt_mla_uk, wt_mla_uv;
     kont_weight_tensor_t wt_moe_router, wt_moe_gate, wt_moe_up, wt_moe_down;
     kont_weight_tensor_t wt_moe_sh_gate, wt_moe_sh_up, wt_moe_sh_down;
+    /* Hybrid Gated DeltaNet SSM weights (ADR-0023; NULL on GQA layers) */
+    float *ssm_w_qkv;    /* [2 * D_k + D_v, H] */
+    float *ssm_w_z;      /* [D_v, H] output gate */
+    float *ssm_w_a;      /* [ssm_n_heads, H] decay gate logit */
+    float *ssm_w_b;      /* [ssm_n_heads, H] beta learning-rate logit */
+    float *ssm_conv_w;   /* [D_qkv, ssm_conv_kernel] depthwise causal conv1d */
+    float *ssm_a_bias;   /* [ssm_n_heads] decay gate bias */
+    float *ssm_norm_w;   /* [ssm_head_v_dim] per-head output RMSNorm */
+    kont_weight_tensor_t wt_ssm_qkv, wt_ssm_z, wt_ssm_a, wt_ssm_b;
 } kont_layer_weights_t;
 
 struct kont_model {
@@ -214,6 +223,16 @@ struct kont_model {
     uint32_t mla_v_head_dim;
     uint32_t mla_latent_dim;          /* mla_kv_lora_rank + mla_qk_rope_dim */
     uint32_t mla_sparse_topk_blocks;  /* 0 = dense MLA; >= 2 = DSA Top-K latent block attention */
+    /* Hybrid Gated DeltaNet SSM geometry (ADR-0023; 0 when state_kind != KONT_STATE_SSM_SNAPSHOT) */
+    uint32_t ssm_n_heads;
+    uint32_t ssm_head_k_dim;
+    uint32_t ssm_head_v_dim;
+    uint32_t ssm_conv_kernel;
+    uint32_t ssm_n_layers;
+    uint32_t attn_n_layers;
+    uint8_t *layer_kinds;             /* [n_layers]: KONT_LAYER_ATTN_GQA(0) or KONT_LAYER_DELTANET_SSM(1) */
+    size_t  *layer_slab_offsets;      /* [n_layers]: 64B-aligned byte offset of each layer inside every slab */
+    size_t   hybrid_slab_bytes;       /* Total 64B-aligned byte size of one hybrid slab */
     /* Sparse MoE geometry (0 when dense SwiGLU FFN) */
     uint32_t n_routed_experts;
     uint32_t n_experts_per_tok;
@@ -323,6 +342,14 @@ int32_t       kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_
 int32_t       kont_cpu_moe_ffn_batch(const kont_model_t *m, const kont_layer_weights_t *lw,
                                      const float *X_in, float *Y_out, uint32_t B);
 int32_t       kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m);
+/* Hybrid Gated DeltaNet SSM internals (ADR-0023) */
+void          kont_hybrid_ssm_free_layer_weights(kont_layer_weights_t *lw);
+int32_t       kont_hybrid_ssm_recompute_slab_layout(kont_model_t *m);
+uint32_t      kont_hybrid_build_causal_chains(const kont_batch_ctx_t *bc,
+                                              uint32_t *chain_offsets,
+                                              uint32_t *chain_rows);
+int32_t       kont_cpu_hybrid_ssm_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
+                                             int32_t deterministic_gemm, int32_t compute_logits);
 int32_t       kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits, uint32_t vocab_size);
 float        *kont_alloc_aligned_f32(size_t count);
 uint16_t     *kont_alloc_aligned_u16(size_t count);

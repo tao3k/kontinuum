@@ -136,6 +136,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/safetensors-mla-cuda-exec/safetensors_mla_cuda_exec_adversarial.qnt
     quint test dev/proofs/quint/safetensors-mla-cuda-exec/safetensors_mla_cuda_exec_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/safetensors-mla-cuda-exec/safetensors_mla_cuda_exec.qnt
+    quint typecheck dev/proofs/quint/hybrid-ssm-cow-checkpoint/hybrid_ssm_cow_checkpoint.qnt
+    quint typecheck dev/proofs/quint/hybrid-ssm-cow-checkpoint/hybrid_ssm_cow_checkpoint_adversarial.qnt
+    quint test dev/proofs/quint/hybrid-ssm-cow-checkpoint/hybrid_ssm_cow_checkpoint_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/hybrid-ssm-cow-checkpoint/hybrid_ssm_cow_checkpoint.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt
@@ -184,6 +188,7 @@ verify-lean:
     lean dev/proofs/lean/GroupedAmxMlaMoeInvariance.lean
     lean -DwarningAsError=true dev/proofs/lean/FrontierGgufAndCudaMlaMoe.lean
     lean -DwarningAsError=true dev/proofs/lean/SafetensorsMlaMoeAndCudaExec.lean
+    lean -DwarningAsError=true dev/proofs/lean/HybridSsmCowCheckpoint.lean
     lean -DwarningAsError=true dev/proofs/lean/MetalSeqFmaAndFence.lean
     lean -DwarningAsError=true dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean
     lean -DwarningAsError=true dev/proofs/lean/LeverageGatedSubstrate.lean

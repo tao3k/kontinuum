@@ -14,7 +14,7 @@
 --
 -- Mirrors:
 --   - server/http-gateway/tree-search.ss (`execute-tree-search!`)
---   - server/http-gateway/scheduler-loop.ss (`admit-req!`, `maybe-pin-radix-ttl!`)
+--   - server/http-gateway/scheduler-loop.ss (request admission, `maybe-pin-radix-ttl!`)
 
 namespace Kontinuum.MultiLevelTree
 

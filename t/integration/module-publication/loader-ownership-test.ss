@@ -73,6 +73,8 @@
           tao3k/kontinuum/models/qwen2/interface
           tao3k/kontinuum/models/qwen3/interface
           tao3k/kontinuum/models/llama/interface
+          tao3k/kontinuum/models/mla-moe/interface
+          tao3k/kontinuum/models/hybrid-ssm/interface
           tao3k/kontinuum/scenarios/mvp-phase0/interface
           tao3k/kontinuum/dev/proofs/quint/continuation-kv-lifecycle/interface
           tao3k/kontinuum/dev/proofs/quint/tile-task-effect-safety/interface
@@ -99,7 +101,8 @@
           tao3k/kontinuum/dev/proofs/quint/sliced-pipelined-kv-tiering/interface
           tao3k/kontinuum/dev/proofs/quint/multi-choice-cow-fanout/interface
           tao3k/kontinuum/dev/proofs/quint/parametric-quant-tile-dispatch/interface
-          tao3k/kontinuum/dev/proofs/quint/grouped-amx-mla-moe/interface))
+          tao3k/kontinuum/dev/proofs/quint/grouped-amx-mla-moe/interface
+          tao3k/kontinuum/dev/proofs/quint/hybrid-ssm-cow-checkpoint/interface))
       (def selected (.call qualification .select owners))
       (check (= (length (.get selected spec)) (length owners)) => #t)
       ((.get selected admit-current)))))
