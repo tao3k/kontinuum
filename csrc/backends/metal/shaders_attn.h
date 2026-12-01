@@ -177,6 +177,119 @@ kernel void kont_msl_rope_kv_scatter_f16(
     }
 }
 
+/* Split-SoA Q8_0 RoPE + KV scatter: 1 simdgroup (32 lanes) per (head h, batch b).
+ * Q is rotated in-place per pair by one lane; K and V are read-only inputs whose
+ * 32-element groups are reduced via deterministic butterfly max and quantized
+ * symmetrically to [-127, 127] with FP16 scales into `slab_bytes`. */
+kernel void kont_msl_rope_kv_scatter_q8_0(
+    device float*       Q          [[buffer(0)]],
+    device const float* K          [[buffer(1)]],
+    device const float* V          [[buffer(2)]],
+    device uchar*       slab_bytes [[buffer(3)]],
+    device const int*   page_table [[buffer(4)]],
+    device const uint*  positions  [[buffer(5)]],
+    constant RopeScatterParams& p  [[buffer(6)]],
+    device const float* bq         [[buffer(7)]],
+    device const float* bk         [[buffer(8)]],
+    device const float* bv         [[buffer(9)]],
+    uint2 tgid                     [[threadgroup_position_in_grid]],
+    uint  lane                     [[thread_index_in_simdgroup]])
+{
+    uint h = tgid.x;
+    uint b = tgid.y;
+    if (b >= p.B || h >= p.n_heads) return;
+
+    uint pos = positions[b];
+    uint half_hd = p.head_dim >> 1u;
+    uint qbase = b * p.H + h * p.head_dim;
+    uint qbi   = h * p.head_dim;
+    for (uint i = lane; i < half_hd; i += 32u) {
+        uint d0 = (p.rope_neox != 0u) ? i : (i << 1u);
+        uint d1 = (p.rope_neox != 0u) ? (i + half_hd) : (d0 + 1u);
+        float freq = 1.0f / pow(p.rope_theta, float(i << 1u) / float(p.head_dim));
+        float angle = float(pos) * freq;
+        float c = cos(angle);
+        float s = sin(angle);
+        float v0 = Q[qbase + d0] + ((p.has_bias != 0u) ? bq[qbi + d0] : 0.0f);
+        float v1 = Q[qbase + d1] + ((p.has_bias != 0u) ? bq[qbi + d1] : 0.0f);
+        Q[qbase + d0] = v0 * c - v1 * s;
+        Q[qbase + d1] = v0 * s + v1 * c;
+    }
+
+    if (h >= p.n_kv_heads) return;
+    uint kvh = h;
+    uint kbase = b * p.KV + kvh * p.head_dim;
+    uint kbi   = kvh * p.head_dim;
+    uint blk_idx  = pos / p.tokens_per_block;
+    uint blk_slot = pos % p.tokens_per_block;
+    int  bid      = page_table[b * p.max_blocks_per_seq + blk_idx];
+
+    uint kv_groups = p.KV >> 5u;
+    ulong slot_bytes = ulong(2u * p.KV + 4u * kv_groups);
+    ulong per_layer  = ulong(p.tokens_per_block) * slot_bytes;
+    ulong slot_off   = ulong(bid) * ulong(p.block_stride_elems)
+                     + ulong(p.layer) * per_layer
+                     + ulong(blk_slot) * slot_bytes;
+    uint hd_groups = p.head_dim >> 5u;
+    uint head_g0   = (kvh * p.head_dim) >> 5u;
+
+    for (uint g = 0u; g < hd_groups; ++g) {
+        uint d = (g << 5u) + lane;
+        uint i_pair, d0, d1;
+        bool is_hi;
+        if (p.rope_neox != 0u) {
+            is_hi  = (d >= half_hd);
+            i_pair = is_hi ? (d - half_hd) : d;
+            d0     = i_pair;
+            d1     = i_pair + half_hd;
+        } else {
+            is_hi  = ((d & 1u) != 0u);
+            i_pair = d >> 1u;
+            d0     = i_pair << 1u;
+            d1     = d0 + 1u;
+        }
+        float freq  = 1.0f / pow(p.rope_theta, float(i_pair << 1u) / float(p.head_dim));
+        float angle = float(pos) * freq;
+        float c = cos(angle);
+        float s = sin(angle);
+        float k0 = K[kbase + d0] + ((p.has_bias != 0u) ? bk[kbi + d0] : 0.0f);
+        float k1 = K[kbase + d1] + ((p.has_bias != 0u) ? bk[kbi + d1] : 0.0f);
+        float rk = is_hi ? (k0 * s + k1 * c) : (k0 * c - k1 * s);
+        float vv = V[kbase + d] + ((p.has_bias != 0u) ? bv[kbi + d] : 0.0f);
+
+        float amax_k = fabs(rk);
+        amax_k = max(amax_k, simd_shuffle_xor(amax_k, 16u));
+        amax_k = max(amax_k, simd_shuffle_xor(amax_k, 8u));
+        amax_k = max(amax_k, simd_shuffle_xor(amax_k, 4u));
+        amax_k = max(amax_k, simd_shuffle_xor(amax_k, 2u));
+        amax_k = max(amax_k, simd_shuffle_xor(amax_k, 1u));
+        half sc_kh = half(clamp((amax_k > 0.0f) ? (amax_k / 127.0f) : 0.0f, 0.0f, 65504.0f));
+        float dk = float(sc_kh);
+        float inv_dk = (dk > 0.0f) ? (1.0f / dk) : 0.0f;
+        char kq = char(clamp(rint(rk * inv_dk), -127.0f, 127.0f));
+
+        float amax_v = fabs(vv);
+        amax_v = max(amax_v, simd_shuffle_xor(amax_v, 16u));
+        amax_v = max(amax_v, simd_shuffle_xor(amax_v, 8u));
+        amax_v = max(amax_v, simd_shuffle_xor(amax_v, 4u));
+        amax_v = max(amax_v, simd_shuffle_xor(amax_v, 2u));
+        amax_v = max(amax_v, simd_shuffle_xor(amax_v, 1u));
+        half sc_vh = half(clamp((amax_v > 0.0f) ? (amax_v / 127.0f) : 0.0f, 0.0f, 65504.0f));
+        float dv = float(sc_vh);
+        float inv_dv = (dv > 0.0f) ? (1.0f / dv) : 0.0f;
+        char vq = char(clamp(rint(vv * inv_dv), -127.0f, 127.0f));
+
+        ulong elem_off = ulong(kvh * p.head_dim + d);
+        ((device char*)(slab_bytes + slot_off))[elem_off] = kq;
+        ((device char*)(slab_bytes + slot_off + ulong(p.KV)))[elem_off] = vq;
+        if (lane == 0u) {
+            uint g_idx = head_g0 + g;
+            *(device half*)(slab_bytes + slot_off + ulong(2u * p.KV) + ulong(g_idx) * 2ul) = sc_kh;
+            *(device half*)(slab_bytes + slot_off + ulong(2u * p.KV) + ulong(kv_groups + g_idx) * 2ul) = sc_vh;
+        }
+    }
+}
+
 kernel void kont_msl_paged_cow_gqa(
     device const float* Q          [[buffer(0)]],
     device const float* slab_mem   [[buffer(1)]],
@@ -333,6 +446,109 @@ kernel void kont_msl_paged_cow_gqa_f16(
 
         if (active_d) {
             float4 vv = float4(*(device const half4*)(slab_mem + v_off + ulong(d0)));
+            out_v = out_v * scale_old + weight_t * vv;
+        }
+    }
+
+    threadgroup float  tg_max[8];
+    threadgroup float  tg_sum[8];
+    threadgroup float4 tg_out[8][32];
+    if (lane == 0u) {
+        tg_max[sg] = rmax;
+        tg_sum[sg] = rsum;
+    }
+    tg_out[sg][lane] = out_v;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (sg == 0u && active_d) {
+        float g_max = -FLT_MAX;
+        for (uint s = 0u; s < 8u; ++s) {
+            if (tg_sum[s] > 0.0f && tg_max[s] > g_max) {
+                g_max = tg_max[s];
+            }
+        }
+        float  g_sum = 0.0f;
+        float4 g_out = float4(0.0f);
+        for (uint s = 0u; s < 8u; ++s) {
+            if (tg_sum[s] > 0.0f) {
+                float sc = exp(tg_max[s] - g_max);
+                g_sum = g_sum + tg_sum[s] * sc;
+                g_out = g_out + tg_out[s][lane] * sc;
+            }
+        }
+        *(device float4*)(OUT + b * p.H + h * p.head_dim + d0) = g_out / g_sum;
+    }
+}
+
+kernel void kont_msl_paged_cow_gqa_q8_0(
+    device const float* Q          [[buffer(0)]],
+    device const uchar* slab_bytes [[buffer(1)]],
+    device const int*   page_table [[buffer(2)]],
+    device const uint*  positions  [[buffer(3)]],
+    device float*       OUT        [[buffer(4)]],
+    constant RopeScatterParams& p  [[buffer(5)]],
+    uint2 tgid                     [[threadgroup_position_in_grid]],
+    uint tid                       [[thread_index_in_threadgroup]])
+{
+    uint h = tgid.x;
+    uint b = tgid.y;
+    if (b >= p.B || h >= p.n_heads) return;
+
+    uint pos = positions[b];
+    uint kv_mul = p.n_heads / p.n_kv_heads;
+    uint kvh = h / kv_mul;
+    float inv_sqrt_hd = 1.0f / sqrt(float(p.head_dim));
+    uint kv_groups = p.KV >> 5u;
+    ulong slot_bytes = ulong(2u * p.KV + 4u * kv_groups);
+    ulong per_layer  = ulong(p.tokens_per_block) * slot_bytes;
+    uint q_base = b * p.H + h * p.head_dim;
+
+    uint sg   = tid >> 5u;
+    uint lane = tid & 31u;
+    uint d0   = lane << 2u;
+    bool active_d = (d0 < p.head_dim);
+    uint elem = kvh * p.head_dim + d0;
+    uint g_idx = elem >> 5u;
+    float4 qv = active_d ? *(device const float4*)(Q + q_base + d0) : float4(0.0f);
+
+    float4 out_v = float4(0.0f);
+    float  rmax  = -FLT_MAX;
+    float  rsum  = 0.0f;
+
+    for (uint t = sg; t <= pos; t += 8u) {
+        uint blk_idx  = t / p.tokens_per_block;
+        uint blk_slot = t % p.tokens_per_block;
+        int  bid      = page_table[b * p.max_blocks_per_seq + blk_idx];
+        ulong slot_off = ulong(bid) * ulong(p.block_stride_elems)
+                       + ulong(p.layer) * per_layer
+                       + ulong(blk_slot) * slot_bytes;
+
+        float4 kv = float4(0.0f);
+        if (active_d) {
+            float sk = float(*(device const half*)(slab_bytes + slot_off + ulong(2u * p.KV) + ulong(g_idx) * 2ul));
+            char4 kq = *(device const char4*)(slab_bytes + slot_off + ulong(elem));
+            kv = float4(kq) * sk;
+        }
+        float4 pr = qv * kv;
+        float dot = (pr.x + pr.y) + (pr.z + pr.w);
+        dot = dot + simd_shuffle_down(dot, 16);
+        dot = dot + simd_shuffle_down(dot, 8);
+        dot = dot + simd_shuffle_down(dot, 4);
+        dot = dot + simd_shuffle_down(dot, 2);
+        dot = dot + simd_shuffle_down(dot, 1);
+        dot = simd_broadcast(dot, 0);
+
+        float score = dot * inv_sqrt_hd;
+        float new_max = (score > rmax) ? score : rmax;
+        float scale_old = (rsum == 0.0f) ? 0.0f : exp(rmax - new_max);
+        float weight_t  = exp(score - new_max);
+        rsum = rsum * scale_old + weight_t;
+        rmax = new_max;
+
+        if (active_d) {
+            float sv = float(*(device const half*)(slab_bytes + slot_off + ulong(2u * p.KV) + ulong(kv_groups + g_idx) * 2ul));
+            char4 vq = *(device const char4*)(slab_bytes + slot_off + ulong(p.KV) + ulong(elem));
+            float4 vv = float4(vq) * sv;
             out_v = out_v * scale_old + weight_t * vv;
         }
     }

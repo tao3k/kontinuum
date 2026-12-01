@@ -353,7 +353,7 @@ static kont_exec_plan_t *exec_plan_create(const kont_backend_ops_t *ops,
                                           uint8_t require_0ulp) {
     if (!ops || !model) return NULL;
     kont_dtype_t wdt = (kont_dtype_t)model->weight_dtype;
-    kont_dtype_t kvdt = (wdt == KONT_DTYPE_F32) ? KONT_DTYPE_F32 : KONT_DTYPE_F16;
+    kont_dtype_t kvdt = (kont_dtype_t)kont_model_kv_dtype(model);
     if (require_0ulp) {
         kont_kernel_key_t key = { ops->backend_id, KONT_OP_GEMM, wdt, KONT_DTYPE_F32, kvdt, 1u };
         const kont_kernel_entry_t *ke = kont_registry_select_kernel(&key, 1u);

@@ -112,7 +112,7 @@
 
     (def (compile-context-graph! graph-obj ep scope)
       (let* ((ep-id (let ((v (json-get ep "epoch_id"))) (if (fixnum? v) v 1)))
-             (prod-key (epoch->producer-key ep))
+             (prod-key (epoch->producer-key ep (c-kont-dtype-name (c-kont-model-kv-dtype s.model))))
              (healthy? (eq? (json-get ep "worker_healthy") #t))
              (retracted (fact-store-retracted-ids s.facts)))
         (graph-kv-compile-request!
@@ -147,7 +147,7 @@
                     contract-err
                     "invalid_request_error"
                     "canonical_entrypoint_contract_violation")
-                  (let* ((live-prod-key (epoch->producer-key ep))
+                  (let* ((live-prod-key (epoch->producer-key ep (c-kont-dtype-name (c-kont-model-kv-dtype s.model))))
                          (scope (parse-kv-scope obj live-prod-key))
                          (fact-updates-raw (json-get obj "fact_updates"))
                          (applied-facts (if (list? fact-updates-raw) (apply-fact-updates! fact-updates-raw) '()))
@@ -244,6 +244,7 @@
          (backend-req (or (getenv "KONTINUUM_BACKEND" #f) "auto"))
          (format-req (or (getenv "KONTINUUM_FORMAT" #f) "auto"))
          (dtype-req (or (getenv "KONTINUUM_DTYPE" #f) "q4_0"))
+         (kv-dtype-req (or (getenv "KONTINUUM_KV_DTYPE" #f) "auto"))
          (max-seq-len (env-int "KONTINUUM_MAX_SEQ_LEN" 4096))
          (max-batch (env-int "KONTINUUM_MAX_BATCH" 16))
          (tpb (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16))
@@ -269,6 +270,11 @@
     (let* ((t0 (now-s))
            (tok (c-kont-tok-load tok-path))
            (model (c-kont-model-load model-dir format-req dtype-req tpb))
+           (_ (unless (string=? kv-dtype-req "auto")
+                (let ((kv-dt-id (c-kont-dtype-parse kv-dtype-req)))
+                  (when (or (fx< kv-dt-id 0)
+                            (not (fx= (c-kont-model-set-kv-dtype model kv-dt-id) 0)))
+                    (error "Unsupported or incompatible KONTINUUM_KV_DTYPE for model" kv-dtype-req)))))
            (digit-tbl (build-digit-token-table tok (c-kont-model-vocab-size model)))
            (kv-bytes (c-kont-model-kv-block-bytes model))
            (arena (c-kont-arena-create arena-blocks kv-bytes))
@@ -313,6 +319,7 @@
                  " | Backend: " (c-kont-engine-backend-name engine)
                  " | Device: " (c-kont-engine-device-name engine)
                  " | Dtype: " (c-kont-dtype-name (c-kont-model-weight-dtype model))
+                 " | KV: " (c-kont-dtype-name (c-kont-model-kv-dtype model))
                  " | Plan: " (c-kont-engine-active-plan-id engine)
                  " | RSS: " (quotient (c-kont-process-rss-kb) 1024) " MB"
                  " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms")

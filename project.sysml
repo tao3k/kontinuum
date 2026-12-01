@@ -251,7 +251,7 @@ package 'Kontinuum' {
         part 'kernel' { doc /* kernel/{tile-schedule,tile-pipeline,ring-buffer,substrate}/ (Mount: Kernel) + csrc/ (Engine ABI, Core Registry, Spec Batch, Formats, Tokenizers, Backends) + benchmarks/ */ }
         part 'server' { doc /* server/{route-contract,http-json,sampler-config,fact-store,plan-repair,kv-scope,graph-kv-serve,serve-types,kv-slice-worker,kv-offload,kv-tiering,lineage-pool,spec-pipeline,dfa-tools,hw-calibration,mode-selector,spec-batch,prefill-coalescer,causal-dispatch,online-cut-policy,metrics-routes,rollback-engine,scheduler-core}.ss + bin/kontinuum-serve.ss (Sealed 5-route True-SMP OpenAI HTTP/SSE inference server + opaque 4-tuple KV scope isolation + C4 Graph-KV + Two-Tier HBM<->DRAM offload + Byte-DFA/tools + online cut solver; ZERO gateway routing or governance policy per ADR-0015) */ }
         part 'scenarios' { doc /* scenarios/mvp-phase0/ (Mount: Scenarios) */ }
-        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0015, six-layer foundation, Weaver-Kontinuum boundary, frontier audit) + dev/evidence/ + project.sysml */ }
+        part 'devArchitecture' { doc /* dev/architecture/ (ADR-0002..0016, six-layer foundation, Weaver-Kontinuum boundary, orthogonal Q8_0 KV cache, frontier audit) + dev/evidence/ + project.sysml */ }
         part 'devProofs' { doc /* dev/proofs/{quint,lean}/ (Mount: Proofs.Quint) */ }
         part 'tests' { doc /* t/yanxu/<Mount>/<owner>/*-test.ss + t/integration/module-publication/loader-ownership-test.ss */ }
     }

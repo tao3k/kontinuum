@@ -207,9 +207,10 @@ int main(void) {
     CHECK(kont_verify_two_tier_offload_0ulp("cpu") == 1);
     CHECK(kont_verify_async_prefetch_0ulp("cpu") == 1);
 
-    /* 6. Multi-Arch Qwen3 QK-RMSNorm & Llama-3 parity + Safetensors & GGUF multi-quant roundtrip */
+    /* 6. Multi-Arch Qwen3 QK-RMSNorm, Llama-3 & Orthogonal Q8_0 KV parity + Safetensors & GGUF roundtrip */
     CHECK(kont_verify_qwen3_qk_norm_parity("cpu") == 1);
     CHECK(kont_verify_multiarch_qwen3_llama3_0ulp("cpu") == 1);
+    CHECK(kont_verify_kv_quant_0ulp("cpu") == 1);
     char tmp_path[128];
     snprintf(tmp_path, sizeof(tmp_path), "/tmp/kont-portable-st-%ld.safetensors", (long)getpid());
     CHECK(kont_verify_safetensors_roundtrip(tmp_path) == 1);

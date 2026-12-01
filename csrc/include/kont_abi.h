@@ -165,6 +165,9 @@ kont_model_t *kont_model_load(const char *path, const char *format_name,
                               const char *dtype_name, uint32_t tokens_per_block);
 void          kont_model_destroy(kont_model_t *model);
 uint32_t      kont_model_kv_block_bytes(const kont_model_t *model);
+uint32_t      kont_kv_slot_bytes(uint32_t kv_dim, uint32_t kv_dtype);
+uint32_t      kont_model_kv_dtype(const kont_model_t *model);
+int32_t       kont_model_set_kv_dtype(kont_model_t *model, int32_t kv_dtype);
 uint32_t      kont_model_tokens_per_block(const kont_model_t *model);
 uint32_t      kont_model_n_layers(const kont_model_t *model);
 uint32_t      kont_model_hidden_dim(const kont_model_t *model);
@@ -184,6 +187,7 @@ int32_t       kont_verify_safetensors_roundtrip(const char *path);
 int32_t       kont_model_save_gguf(const kont_model_t *model, const char *path, int32_t target_dtype);
 int32_t       kont_verify_gguf_roundtrip(const char *path, int32_t target_dtype);
 int32_t       kont_verify_qwen3_qk_norm_parity(const char *backend_name);
+int32_t       kont_verify_kv_quant_0ulp(const char *backend_name);
 
 kont_decode_ctx_t *kont_decode_ctx_create(const kont_model_t *model, uint32_t max_seq_len);
 void               kont_decode_ctx_destroy(kont_decode_ctx_t *ctx);

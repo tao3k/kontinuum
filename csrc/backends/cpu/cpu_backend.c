@@ -290,7 +290,18 @@ void kont_cpu_backend_register(void) {
         { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_FP8_E4M3, KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_pairwise_gemm_fp8_e4m3_0ulp", 1u, 1u, 0u, 10u, NULL },
         { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q8_0,     KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_pairwise_gemm_q8_0_0ulp",     1u, 1u, 0u, 10u, NULL },
         { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q4_K_M,   KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_pairwise_gemm_q4_k_m_0ulp",   1u, 1u, 0u, 10u, NULL },
-        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q6_K,     KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "cpu_pairwise_gemm_q6_k_0ulp",     1u, 1u, 0u, 10u, NULL }
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q6_K,     KONT_DTYPE_F32, KONT_DTYPE_F16,  1u }, "cpu_pairwise_gemm_q6_k_0ulp",     1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_F32,      KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "cpu_pairwise_gemm_f32_kvq8_0ulp", 1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_F16,      KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "cpu_pairwise_gemm_f16_kvq8_0ulp", 1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q4_0,     KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "cpu_gemm_q4_0_kvq8_0ulp",         1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_BF16,     KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "cpu_pairwise_gemm_bf16_kvq8_0ulp",1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_FP8_E4M3, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "cpu_pairwise_gemm_fp8_kvq8_0ulp", 1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q8_0,     KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "cpu_pairwise_gemm_q8_0_kvq8_0ulp",1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q4_K_M,   KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "cpu_pairwise_gemm_q4km_kvq8_0ulp",1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q6_K,     KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "cpu_pairwise_gemm_q6_k_kvq8_0ulp",1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_F32,      KONT_DTYPE_F32, KONT_DTYPE_F16,  1u }, "cpu_pairwise_gemm_f32_kvf16_0ulp",1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_F16,      KONT_DTYPE_F32, KONT_DTYPE_F32,  1u }, "cpu_pairwise_gemm_f16_kvf32_0ulp",1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CPU, KONT_OP_GEMM,    KONT_DTYPE_Q4_0,     KONT_DTYPE_F32, KONT_DTYPE_F32,  1u }, "cpu_gemm_q4_0_kvf32_0ulp",        1u, 1u, 0u, 10u, NULL }
     };
     for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
         kont_registry_register_kernel(&entries[i]);

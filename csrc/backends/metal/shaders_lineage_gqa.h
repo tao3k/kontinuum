@@ -22,10 +22,10 @@
 
 static NSString *const kKontinuumMslLineageGqaPart = @R"(
 
-template <uint D, uint N_D8, uint S_STRIDE, uint D4_SHIFT, uint ROWS_PER_TG>
+template <bool IS_Q8, uint D, uint N_D8, uint S_STRIDE, uint D4_SHIFT, uint ROWS_PER_TG>
 inline void kont_flash_gqa_lineage_cow_body(
     device const float* Q,
-    device const half*  slab_mem,
+    device const uchar* slab_bytes,
     device const int*   page_table,
     device const uint*  positions,
     device const uint*  lineage_rows,
@@ -54,8 +54,8 @@ inline void kont_flash_gqa_lineage_cow_body(
     constexpr uint D4_MASK = D4 - 1u;
     constexpr uint NT      = ROWS_PER_TG * 32u;
     float score_scale = 1.4426950408889634f / sqrt(float(D));
-    ulong per_layer = ulong(p.tokens_per_block) * 2ul * ulong(p.KV);
-    ulong per_slot  = 2ul * ulong(p.KV);
+    ulong per_slot  = IS_Q8 ? ulong(2u * p.KV + 4u * (p.KV >> 5u)) : (2ul * ulong(p.KV));
+    ulong per_layer = ulong(p.tokens_per_block) * per_slot;
 
     uint raw_b    = lineage_rows[b0 + sg];
     bool valid_sg = (raw_b < p.B);
@@ -132,13 +132,8 @@ inline void kont_flash_gqa_lineage_cow_body(
     for (; blk_idx < sh_blks; blk_idx += 8u) {
         int bid = page_table[rep_pt_base + ulong(blk_idx)];
         ulong blk_base = ulong(bid) * ulong(p.block_stride_elems) + ulong(p.layer) * per_layer;
-        for (uint idx = tid; idx < 16u * D4; idx += NT) {
-            uint j = idx >> D4_SHIFT;
-            uint c = (idx & D4_MASK) << 2u;
-            ulong kv_slot = blk_base + ulong(j) * per_slot + ulong(kvh) * ulong(D) + ulong(c);
-            *(threadgroup float4*)(&sK[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot));
-            *(threadgroup float4*)(&sV[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot + ulong(p.KV)));
-        }
+        kont_flash_load_slab_tile<IS_Q8, D, S_STRIDE, D4_SHIFT, NT>(
+            slab_bytes, blk_base, per_slot, p.KV, kvh, tid, sK, sV);
         threadgroup_barrier(mem_flags::mem_threadgroup);
 
         if (valid_sg) {
@@ -173,13 +168,8 @@ inline void kont_flash_gqa_lineage_cow_body(
 
         if (all_same && first_bid >= 0) {
             ulong blk_base = ulong(first_bid) * ulong(p.block_stride_elems) + ulong(p.layer) * per_layer;
-            for (uint idx = tid; idx < 16u * D4; idx += NT) {
-                uint j = idx >> D4_SHIFT;
-                uint c = (idx & D4_MASK) << 2u;
-                ulong kv_slot = blk_base + ulong(j) * per_slot + ulong(kvh) * ulong(D) + ulong(c);
-                *(threadgroup float4*)(&sK[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot));
-                *(threadgroup float4*)(&sV[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot + ulong(p.KV)));
-            }
+            kont_flash_load_slab_tile<IS_Q8, D, S_STRIDE, D4_SHIFT, NT>(
+                slab_bytes, blk_base, per_slot, p.KV, kvh, tid, sK, sV);
             threadgroup_barrier(mem_flags::mem_threadgroup);
             if (active_blk) {
                 kont_flash_sg_attend_slab_reg<N_D8, S_STRIDE>(
@@ -197,13 +187,8 @@ inline void kont_flash_gqa_lineage_cow_body(
                 if (seen) continue;
 
                 ulong blk_base = ulong(ubid) * ulong(p.block_stride_elems) + ulong(p.layer) * per_layer;
-                for (uint idx = tid; idx < 16u * D4; idx += NT) {
-                    uint j = idx >> D4_SHIFT;
-                    uint c = (idx & D4_MASK) << 2u;
-                    ulong kv_slot = blk_base + ulong(j) * per_slot + ulong(kvh) * ulong(D) + ulong(c);
-                    *(threadgroup float4*)(&sK[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot));
-                    *(threadgroup float4*)(&sV[j][c]) = float4(*(device const half4*)(slab_mem + kv_slot + ulong(p.KV)));
-                }
+                kont_flash_load_slab_tile<IS_Q8, D, S_STRIDE, D4_SHIFT, NT>(
+                    slab_bytes, blk_base, per_slot, p.KV, kvh, tid, sK, sV);
                 threadgroup_barrier(mem_flags::mem_threadgroup);
                 if (active_blk && my_bid == ubid) {
                     kont_flash_sg_attend_slab_reg<N_D8, S_STRIDE>(
@@ -270,8 +255,8 @@ kernel void kont_msl_flash_gqa_lineage_cow8_d128(
     threadgroup float sV[16][132];
     threadgroup int   sBids[8];
     threadgroup uint  sMaxBlk;
-    kont_flash_gqa_lineage_cow_body<128u, 16u, 132u, 5u, 8u>(
-        Q, slab_mem, page_table, positions, lineage_rows, tg_shared_blks,
+    kont_flash_gqa_lineage_cow_body<false, 128u, 16u, 132u, 5u, 8u>(
+        Q, (device const uchar*)slab_mem, page_table, positions, lineage_rows, tg_shared_blks,
         split_O, split_MS, p, sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
 }
 
@@ -294,8 +279,8 @@ kernel void kont_msl_flash_gqa_lineage_cow8_d64(
     threadgroup float sV[16][68];
     threadgroup int   sBids[8];
     threadgroup uint  sMaxBlk;
-    kont_flash_gqa_lineage_cow_body<64u, 8u, 68u, 4u, 8u>(
-        Q, slab_mem, page_table, positions, lineage_rows, tg_shared_blks,
+    kont_flash_gqa_lineage_cow_body<false, 64u, 8u, 68u, 4u, 8u>(
+        Q, (device const uchar*)slab_mem, page_table, positions, lineage_rows, tg_shared_blks,
         split_O, split_MS, p, sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
 }
 
@@ -318,8 +303,8 @@ kernel void kont_msl_flash_gqa_lineage_cow4_d128(
     threadgroup float sV[16][132];
     threadgroup int   sBids[4];
     threadgroup uint  sMaxBlk;
-    kont_flash_gqa_lineage_cow_body<128u, 16u, 132u, 5u, 4u>(
-        Q, slab_mem, page_table, positions, lineage_rows, tg_shared_blks,
+    kont_flash_gqa_lineage_cow_body<false, 128u, 16u, 132u, 5u, 4u>(
+        Q, (device const uchar*)slab_mem, page_table, positions, lineage_rows, tg_shared_blks,
         split_O, split_MS, p, sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
 }
 
@@ -342,8 +327,104 @@ kernel void kont_msl_flash_gqa_lineage_cow4_d64(
     threadgroup float sV[16][68];
     threadgroup int   sBids[4];
     threadgroup uint  sMaxBlk;
-    kont_flash_gqa_lineage_cow_body<64u, 8u, 68u, 4u, 4u>(
-        Q, slab_mem, page_table, positions, lineage_rows, tg_shared_blks,
+    kont_flash_gqa_lineage_cow_body<false, 64u, 8u, 68u, 4u, 4u>(
+        Q, (device const uchar*)slab_mem, page_table, positions, lineage_rows, tg_shared_blks,
+        split_O, split_MS, p, sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
+}
+
+kernel void kont_msl_flash_gqa_lineage_q8_cow8_d128(
+    device const float* Q              [[buffer(0)]],
+    device const uchar* slab_bytes     [[buffer(1)]],
+    device const int*   page_table     [[buffer(2)]],
+    device const uint*  positions      [[buffer(3)]],
+    device const uint*  lineage_rows   [[buffer(4)]],
+    device const uint*  tg_shared_blks [[buffer(5)]],
+    device float*       split_O        [[buffer(6)]],
+    device float2*      split_MS       [[buffer(7)]],
+    constant RopeScatterParams& p      [[buffer(8)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint  tid  [[thread_index_in_threadgroup]],
+    uint  sg   [[simdgroup_index_in_threadgroup]],
+    uint  lane [[thread_index_in_simdgroup]])
+{
+    threadgroup float sK[16][132];
+    threadgroup float sV[16][132];
+    threadgroup int   sBids[8];
+    threadgroup uint  sMaxBlk;
+    kont_flash_gqa_lineage_cow_body<true, 128u, 16u, 132u, 5u, 8u>(
+        Q, slab_bytes, page_table, positions, lineage_rows, tg_shared_blks,
+        split_O, split_MS, p, sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
+}
+
+kernel void kont_msl_flash_gqa_lineage_q8_cow8_d64(
+    device const float* Q              [[buffer(0)]],
+    device const uchar* slab_bytes     [[buffer(1)]],
+    device const int*   page_table     [[buffer(2)]],
+    device const uint*  positions      [[buffer(3)]],
+    device const uint*  lineage_rows   [[buffer(4)]],
+    device const uint*  tg_shared_blks [[buffer(5)]],
+    device float*       split_O        [[buffer(6)]],
+    device float2*      split_MS       [[buffer(7)]],
+    constant RopeScatterParams& p      [[buffer(8)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint  tid  [[thread_index_in_threadgroup]],
+    uint  sg   [[simdgroup_index_in_threadgroup]],
+    uint  lane [[thread_index_in_simdgroup]])
+{
+    threadgroup float sK[16][68];
+    threadgroup float sV[16][68];
+    threadgroup int   sBids[8];
+    threadgroup uint  sMaxBlk;
+    kont_flash_gqa_lineage_cow_body<true, 64u, 8u, 68u, 4u, 8u>(
+        Q, slab_bytes, page_table, positions, lineage_rows, tg_shared_blks,
+        split_O, split_MS, p, sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
+}
+
+kernel void kont_msl_flash_gqa_lineage_q8_cow4_d128(
+    device const float* Q              [[buffer(0)]],
+    device const uchar* slab_bytes     [[buffer(1)]],
+    device const int*   page_table     [[buffer(2)]],
+    device const uint*  positions      [[buffer(3)]],
+    device const uint*  lineage_rows   [[buffer(4)]],
+    device const uint*  tg_shared_blks [[buffer(5)]],
+    device float*       split_O        [[buffer(6)]],
+    device float2*      split_MS       [[buffer(7)]],
+    constant RopeScatterParams& p      [[buffer(8)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint  tid  [[thread_index_in_threadgroup]],
+    uint  sg   [[simdgroup_index_in_threadgroup]],
+    uint  lane [[thread_index_in_simdgroup]])
+{
+    threadgroup float sK[16][132];
+    threadgroup float sV[16][132];
+    threadgroup int   sBids[4];
+    threadgroup uint  sMaxBlk;
+    kont_flash_gqa_lineage_cow_body<true, 128u, 16u, 132u, 5u, 4u>(
+        Q, slab_bytes, page_table, positions, lineage_rows, tg_shared_blks,
+        split_O, split_MS, p, sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
+}
+
+kernel void kont_msl_flash_gqa_lineage_q8_cow4_d64(
+    device const float* Q              [[buffer(0)]],
+    device const uchar* slab_bytes     [[buffer(1)]],
+    device const int*   page_table     [[buffer(2)]],
+    device const uint*  positions      [[buffer(3)]],
+    device const uint*  lineage_rows   [[buffer(4)]],
+    device const uint*  tg_shared_blks [[buffer(5)]],
+    device float*       split_O        [[buffer(6)]],
+    device float2*      split_MS       [[buffer(7)]],
+    constant RopeScatterParams& p      [[buffer(8)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint  tid  [[thread_index_in_threadgroup]],
+    uint  sg   [[simdgroup_index_in_threadgroup]],
+    uint  lane [[thread_index_in_simdgroup]])
+{
+    threadgroup float sK[16][68];
+    threadgroup float sV[16][68];
+    threadgroup int   sBids[4];
+    threadgroup uint  sMaxBlk;
+    kont_flash_gqa_lineage_cow_body<true, 64u, 8u, 68u, 4u, 4u>(
+        Q, slab_bytes, page_table, positions, lineage_rows, tg_shared_blks,
         split_O, split_MS, p, sK, sV, sBids, sMaxBlk, tgid, tid, sg, lane);
 }
 )";

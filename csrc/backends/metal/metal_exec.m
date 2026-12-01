@@ -389,11 +389,14 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             kont_metal_populate_selective_masks(mc, bc, slot, sel_k);
         }
 
+        const uint32_t kv_dt = kont_model_kv_dtype(m);
+        const int use_q8_kv  = (kv_dt == (uint32_t)KONT_DTYPE_Q8_0);
+        const int use_f16_kv = (kv_dt == (uint32_t)KONT_DTYPE_F16);
         const uint32_t kv_mul_check = m->n_heads / m->n_kv_heads;
         kont_lineage_plan_t lineage_plan;
         memset(&lineage_plan, 0, sizeof(lineage_plan));
         const int use_lineage_gqa =
-            (mc->weight_dtype != 0u && m->tokens_per_block == 16u &&
+            ((use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u &&
              kv_mul_check <= 8u && (m->head_dim == 128u || m->head_dim == 64u) &&
              (B >= 4u || (m->head_dim == 128u && B >= 3u)) &&
              kont_metal_build_lineage_plan(bc, m->tokens_per_block, m->head_dim,
@@ -402,7 +405,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                                            &lineage_plan) &&
              ((m->head_dim == 128u && B >= 4u) || B >= 5u || lineage_plan.total_slabs_saved >= 128u));
         if (use_lineage_gqa) {
-            uint64_t per_layer_kv_bytes = (uint64_t)m->tokens_per_block * 2ULL * (uint64_t)KV * sizeof(uint16_t);
+            uint64_t per_layer_kv_bytes = (uint64_t)m->tokens_per_block * (uint64_t)kont_kv_slot_bytes(KV, kv_dt);
             mc->lineage_gqa_batches += 1ULL;
             mc->lineage_shared_slabs_saved += lineage_plan.total_slabs_saved * (uint64_t)m->n_layers;
             mc->lineage_kv_bytes_saved += lineage_plan.total_slabs_saved * (uint64_t)m->n_layers * per_layer_kv_bytes;
@@ -415,9 +418,9 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             kont_metal_encode_embed(rt, enc, mc, slot->buf_in_tokens, B, H, V);
         }
 
-        const int use_f16_kv = (mc->weight_dtype != 0u);
-        const uint32_t block_stride_elems = mc->arena->bytes_per_block /
-            (uint32_t)(use_f16_kv ? sizeof(uint16_t) : sizeof(float));
+        const uint32_t block_stride_elems = use_q8_kv
+            ? mc->arena->bytes_per_block
+            : (mc->arena->bytes_per_block / (uint32_t)(use_f16_kv ? sizeof(uint16_t) : sizeof(float)));
         const uint32_t bh_len = B * H;
         const uint32_t bf_len = B * F;
 
@@ -452,7 +455,11 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     m->has_qkv_bias, m->rope_neox, m->rope_theta
                 };
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-                [enc setComputePipelineState:(use_f16_kv ? rt->pso_rope_scatter_f16 : rt->pso_rope_scatter)];
+                if (use_q8_kv) {
+                    [enc setComputePipelineState:rt->pso_rope_scatter_q8_0];
+                } else {
+                    [enc setComputePipelineState:(use_f16_kv ? rt->pso_rope_scatter_f16 : rt->pso_rope_scatter)];
+                }
                 [enc setBuffer:mc->buf_Q            offset:0 atIndex:0];
                 [enc setBuffer:mc->buf_K            offset:0 atIndex:1];
                 [enc setBuffer:mc->buf_V            offset:0 atIndex:2];
@@ -463,7 +470,11 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 [enc setBuffer:ml->bq               offset:0 atIndex:7];
                 [enc setBuffer:ml->bk               offset:0 atIndex:8];
                 [enc setBuffer:ml->bv               offset:0 atIndex:9];
-                [enc dispatchThreads:MTLSizeMake(H / 2u, B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                if (use_q8_kv) {
+                    [enc dispatchThreadgroups:MTLSizeMake(m->n_heads, B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                } else {
+                    [enc dispatchThreads:MTLSizeMake(H / 2u, B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+                }
 
                 /* With no logits, the last layer's persistent output ends at its KV scatter. */
                 if (!eff_logits && l + 1u == m->n_layers)
@@ -472,12 +483,13 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 const uint32_t kv_mul = m->n_heads / m->n_kv_heads;
                 if (use_lineage_gqa) {
                     kont_metal_encode_lineage_gqa(rt, mc, slot, enc, &rp, &lineage_plan);
-                } else if (use_f16_kv && m->tokens_per_block == 16u && kv_mul <= 8u &&
+                } else if ((use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u && kv_mul <= 8u &&
                     (m->head_dim == 128u || m->head_dim == 64u)) {
                     if (B <= 2u) {
-                        [enc setComputePipelineState:(m->head_dim == 128u
-                                                      ? rt->pso_flash_gqa_f16_s8_1row_d128
-                                                      : rt->pso_flash_gqa_f16_s8_1row_d64)];
+                        id<MTLComputePipelineState> pso_1r = use_q8_kv
+                            ? (m->head_dim == 128u ? rt->pso_flash_gqa_q8_s8_1row_d128 : rt->pso_flash_gqa_q8_s8_1row_d64)
+                            : (m->head_dim == 128u ? rt->pso_flash_gqa_f16_s8_1row_d128 : rt->pso_flash_gqa_f16_s8_1row_d64);
+                        [enc setComputePipelineState:pso_1r];
                         [enc setBuffer:mc->buf_Q             offset:0 atIndex:0];
                         [enc setBuffer:mc->slab_buf          offset:0 atIndex:1];
                         [enc setBuffer:slot->buf_page_table  offset:0 atIndex:2];
@@ -488,9 +500,10 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                         [enc dispatchThreadgroups:MTLSizeMake(m->n_kv_heads, B, 8)
                             threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
                     } else {
-                        [enc setComputePipelineState:(m->head_dim == 128u
-                                                      ? rt->pso_flash_gqa_f16_s8_d128
-                                                      : rt->pso_flash_gqa_f16_s8_d64)];
+                        id<MTLComputePipelineState> pso_c8 = use_q8_kv
+                            ? (m->head_dim == 128u ? rt->pso_flash_gqa_q8_s8_d128 : rt->pso_flash_gqa_q8_s8_d64)
+                            : (m->head_dim == 128u ? rt->pso_flash_gqa_f16_s8_d128 : rt->pso_flash_gqa_f16_s8_d64);
+                        [enc setComputePipelineState:pso_c8];
                         [enc setBuffer:mc->buf_Q             offset:0 atIndex:0];
                         [enc setBuffer:mc->slab_buf          offset:0 atIndex:1];
                         [enc setBuffer:slot->buf_page_table  offset:0 atIndex:2];
@@ -510,7 +523,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     [enc dispatchThreadgroups:MTLSizeMake(m->n_heads, B, 1)
                         threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
                 } else {
-                    [enc setComputePipelineState:(use_f16_kv ? rt->pso_paged_gqa_f16 : rt->pso_paged_gqa)];
+                    [enc setComputePipelineState:(use_q8_kv ? rt->pso_paged_gqa_q8_0 : (use_f16_kv ? rt->pso_paged_gqa_f16 : rt->pso_paged_gqa))];
                     [enc setBuffer:mc->buf_Q            offset:0 atIndex:0];
                     [enc setBuffer:mc->slab_buf         offset:0 atIndex:1];
                     [enc setBuffer:slot->buf_page_table offset:0 atIndex:2];

@@ -48,16 +48,21 @@
         ("plas_reorders" (atomic-fxbox-ref %ascent-plas-reorders (memory-order acquire)))
         ("sla_urgent_admissions" (atomic-fxbox-ref %ascent-sla-urgent-admits (memory-order acquire)))))
 
-(def (epoch->producer-key (ep :~ hash-table?))
+(def (epoch->producer-key (ep :~ hash-table?) (kv-dtype-name : :string := ""))
   => :string
-  (let ((pd (json-get ep "producer_digest")))
-    (if (hash-table? pd)
-      (string-append
-        (number->string (or (json-get pd "weights_id") 1)) ":"
-        (number->string (or (json-get pd "prefix_layer") 0)) ":"
-        (number->string (or (json-get pd "numeric_mode") 1)) ":"
-        (number->string (or (json-get pd "kv_layout") 16)))
-      "1:0:1:16")))
+  (let* ((pd (json-get ep "producer_digest"))
+         (base (if (hash-table? pd)
+                 (string-append
+                   (number->string (or (json-get pd "weights_id") 1)) ":"
+                   (number->string (or (json-get pd "prefix_layer") 0)) ":"
+                   (number->string (or (json-get pd "numeric_mode") 1)) ":"
+                   (number->string (or (json-get pd "kv_layout") 16)))
+                 "1:0:1:16")))
+    (if (and (fx> (string-length kv-dtype-name) 0)
+             (not (string=? kv-dtype-name "f16"))
+             (not (string=? kv-dtype-name "f32")))
+      (string-append base ":" kv-dtype-name)
+      base)))
 
 (def (build-health-payload (st : server-state) (ep :~ hash-table?)
                            (sealed-ev-count : :fixnum) (causal-bypass-hits : :fixnum))
@@ -68,6 +73,7 @@
           ("backend" (c-kont-engine-backend-name s.engine))
           ("device" (c-kont-engine-device-name s.engine))
           ("dtype" (c-kont-dtype-name (c-kont-model-weight-dtype s.model)))
+          ("kv_dtype" (c-kont-dtype-name (c-kont-model-kv-dtype s.model)))
           ("arch" (c-kont-model-arch-name s.model))
           ("has_qk_norm" (= (c-kont-model-has-qk-norm s.model) 1))
           ("model" s.model-name)
@@ -120,6 +126,7 @@
             ("peak_cow_slabs" (c-kont-arena-peak-live-blocks s.arena))
             ("arena_blocks_capacity" s.arena-blocks)
             ("bytes_per_slab" s.bytes-per-block)
+            ("kv_dtype" (c-kont-dtype-name (c-kont-model-kv-dtype s.model)))
             ("hbm_live_bytes" (* (c-kont-arena-live-blocks s.arena) s.bytes-per-block))
             ("hbm_peak_bytes" (* (c-kont-arena-peak-live-blocks s.arena) s.bytes-per-block))
             ("kv_tiering" (kv-tiering-metrics s))

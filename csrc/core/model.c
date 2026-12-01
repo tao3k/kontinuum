@@ -62,14 +62,50 @@ static float *alloc_ones_f32(size_t count) {
     return p;
 }
 
+uint32_t kont_kv_slot_bytes(uint32_t kv_dim, uint32_t kv_dtype) {
+    if (kv_dim == 0u) return 0u;
+    if (kv_dtype == (uint32_t)KONT_DTYPE_Q8_0) {
+        if ((kv_dim % 32u) != 0u) return 0u;
+        return 2u * kv_dim + 4u * (kv_dim / 32u);
+    }
+    if (kv_dtype == (uint32_t)KONT_DTYPE_F32) {
+        return 2u * kv_dim * (uint32_t)sizeof(float);
+    }
+    return 2u * kv_dim * (uint32_t)sizeof(uint16_t);
+}
+
+uint32_t kont_model_kv_dtype(const kont_model_t *model) {
+    if (!model) return (uint32_t)KONT_DTYPE_F32;
+    if (model->kv_dtype != 0xFFFFFFFFu) return model->kv_dtype;
+    return (model->weight_dtype != (uint32_t)KONT_DTYPE_F32)
+        ? (uint32_t)KONT_DTYPE_F16
+        : (uint32_t)KONT_DTYPE_F32;
+}
+
+int32_t kont_model_set_kv_dtype(kont_model_t *model, int32_t kv_dtype) {
+    if (!model) return -1;
+    if (kv_dtype < 0) {
+        model->kv_dtype = 0xFFFFFFFFu;
+        return 0;
+    }
+    if (kv_dtype == (int32_t)KONT_DTYPE_F32 || kv_dtype == (int32_t)KONT_DTYPE_F16) {
+        model->kv_dtype = (uint32_t)kv_dtype;
+        return 0;
+    }
+    if (kv_dtype == (int32_t)KONT_DTYPE_Q8_0) {
+        if ((model->head_dim % 32u) != 0u || (model->kv_dim % 32u) != 0u) return -1;
+        model->kv_dtype = (uint32_t)KONT_DTYPE_Q8_0;
+        return 0;
+    }
+    return -1;
+}
+
 uint32_t kont_model_kv_block_bytes(const kont_model_t *model) {
     if (!model) return 0;
-    size_t elems_per_block = (size_t)model->n_layers
-                           * (size_t)model->tokens_per_block
-                           * 2u
-                           * (size_t)model->kv_dim;
-    size_t elem_sz = (model->weight_dtype != (uint32_t)KONT_DTYPE_F32) ? sizeof(uint16_t) : sizeof(float);
-    size_t bytes = elems_per_block * elem_sz;
+    uint32_t kv_dt = kont_model_kv_dtype(model);
+    uint32_t slot_b = kont_kv_slot_bytes(model->kv_dim, kv_dt);
+    if (slot_b == 0u) return 0u;
+    size_t bytes = (size_t)model->n_layers * (size_t)model->tokens_per_block * (size_t)slot_b;
     size_t aligned = (bytes + KONT_CACHELINE - 1u) & ~(size_t)(KONT_CACHELINE - 1u);
     return (uint32_t)aligned;
 }
@@ -107,6 +143,7 @@ kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
     m->vocab_size = vocab_size;
     m->tokens_per_block = tokens_per_block;
     m->weight_dtype = (uint32_t)KONT_DTYPE_F32;
+    m->kv_dtype = 0xFFFFFFFFu;
     m->state_kind = (uint32_t)KONT_STATE_PAGED_KV;
     m->tie_word_embeddings = 0u;
     m->has_qkv_bias = 0u;

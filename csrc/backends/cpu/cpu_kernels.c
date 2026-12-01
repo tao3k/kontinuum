@@ -222,11 +222,63 @@ static inline uint16_t *slab_kv_ptr_f16(const kont_model_t *m, const kont_arena_
     return base + (size_t)layer * per_layer + (size_t)slot * per_slot + (size_t)is_v * (size_t)m->kv_dim;
 }
 
+static inline uint8_t *slab_kv_slot_ptr_q8(const kont_model_t *m, const kont_arena_t *arena,
+                                           int32_t block_id, uint32_t layer, uint32_t slot) {
+    size_t slot_b = (size_t)kont_kv_slot_bytes(m->kv_dim, (uint32_t)KONT_DTYPE_Q8_0);
+    size_t per_layer = (size_t)m->tokens_per_block * slot_b;
+    return arena->slab_mem + (size_t)block_id * (size_t)arena->bytes_per_block
+         + (size_t)layer * per_layer + (size_t)slot * slot_b;
+}
+
+static void cpu_quantize_vec_q8_0_kv(const float *src, int8_t *dst_qs, uint16_t *dst_scales, uint32_t n) {
+    const uint32_t n_groups = n >> 5u;
+    for (uint32_t g = 0u; g < n_groups; ++g) {
+        const float *xg = src + (size_t)g * 32u;
+        int8_t *qg = dst_qs + (size_t)g * 32u;
+        float amax = 0.0f;
+        for (uint32_t i = 0u; i < 32u; ++i) {
+            float a = fabsf(xg[i]);
+            if (a > amax) amax = a;
+        }
+        float sc_f32 = (amax > 0.0f) ? (amax / 127.0f) : 0.0f;
+        if (sc_f32 > 65504.0f) sc_f32 = 65504.0f;
+        uint16_t sc_h = kont_pack_f16(sc_f32);
+        dst_scales[g] = sc_h;
+        float d = kont_cpu_f16_lut_read(sc_h);
+        float inv_d = (d > 0.0f) ? (1.0f / d) : 0.0f;
+        for (uint32_t i = 0u; i < 32u; ++i) {
+            float qf = rintf(xg[i] * inv_d);
+            if (qf > 127.0f) qf = 127.0f;
+            else if (qf < -127.0f) qf = -127.0f;
+            qg[i] = (int8_t)qf;
+        }
+    }
+}
+
+static float cpu_dot_q8_0_kv_head(const float *qh, const int8_t *k_qs,
+                                  const uint16_t *k_scales, uint32_t head_dim) {
+    const uint32_t n_groups = head_dim >> 5u;
+    float total = 0.0f;
+    for (uint32_t g = 0u; g < n_groups; ++g) {
+        const float *qg = qh + (size_t)g * 32u;
+        const int8_t *kg = k_qs + (size_t)g * 32u;
+        float sc = kont_cpu_f16_lut_read(k_scales[g]);
+        float acc = 0.0f;
+        for (uint32_t i = 0u; i < 32u; ++i) {
+            acc += qg[i] * (float)kg[i];
+        }
+        total += acc * sc;
+    }
+    return total;
+}
+
 static void gqa_cow_attention_row(const kont_model_t *m, kont_seq_t *seq, uint32_t layer,
                                   uint32_t pos, const float *q_row, float *att_buf, float *out_row) {
     const uint32_t kv_mul = m->n_heads / m->n_kv_heads;
     const float inv_sqrt_hd = 1.0f / sqrtf((float)m->head_dim);
-    const int use_f16_kv = (m->weight_dtype != (uint32_t)KONT_DTYPE_F32);
+    const uint32_t kv_dt = kont_model_kv_dtype(m);
+    const uint32_t kv_groups = m->kv_dim >> 5u;
+    const uint32_t hd_groups = m->head_dim >> 5u;
     memset(out_row, 0, (size_t)m->hidden_dim * sizeof(float));
 
     for (uint32_t h = 0; h < m->n_heads; ++h) {
@@ -238,7 +290,12 @@ static void gqa_cow_attention_row(const kont_model_t *m, kont_seq_t *seq, uint32
             int32_t t_bid = seq->block_ids[t / m->tokens_per_block];
             uint32_t t_slot = t % m->tokens_per_block;
             float score;
-            if (use_f16_kv) {
+            if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
+                const uint8_t *sp = slab_kv_slot_ptr_q8(m, seq->arena, t_bid, layer, t_slot);
+                const int8_t *kt = (const int8_t *)sp + (size_t)kvh * m->head_dim;
+                const uint16_t *ks = (const uint16_t *)(sp + 2u * (size_t)m->kv_dim) + (size_t)kvh * hd_groups;
+                score = cpu_dot_q8_0_kv_head(qh, kt, ks, m->head_dim) * inv_sqrt_hd;
+            } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
                 const uint16_t *kt = slab_kv_ptr_f16(m, seq->arena, t_bid, layer, t_slot, 0) + (size_t)kvh * m->head_dim;
                 score = kont_dot_f16_1row(qh, kt, m->head_dim) * inv_sqrt_hd;
             } else {
@@ -260,7 +317,20 @@ static void gqa_cow_attention_row(const kont_model_t *m, kont_seq_t *seq, uint32
             float p = att_buf[t] * inv_sum;
             int32_t t_bid = seq->block_ids[t / m->tokens_per_block];
             uint32_t t_slot = t % m->tokens_per_block;
-            if (use_f16_kv) {
+            if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
+                const uint8_t *sp = slab_kv_slot_ptr_q8(m, seq->arena, t_bid, layer, t_slot);
+                const int8_t *vt = (const int8_t *)(sp + (size_t)m->kv_dim) + (size_t)kvh * m->head_dim;
+                const uint16_t *vs = (const uint16_t *)(sp + 2u * (size_t)m->kv_dim + 2u * (size_t)kv_groups)
+                                   + (size_t)kvh * hd_groups;
+                for (uint32_t g = 0u; g < hd_groups; ++g) {
+                    float ps = p * kont_cpu_f16_lut_read(vs[g]);
+                    const int8_t *vg = vt + (size_t)g * 32u;
+                    float *og = out_h + (size_t)g * 32u;
+                    for (uint32_t i = 0u; i < 32u; ++i) {
+                        og[i] += ps * (float)vg[i];
+                    }
+                }
+            } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
                 const uint16_t *vt = slab_kv_ptr_f16(m, seq->arena, t_bid, layer, t_slot, 1) + (size_t)kvh * m->head_dim;
                 uint32_t d = 0u;
 #if defined(KONT_CPU_SIMD_NEON)
@@ -438,7 +508,8 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
     const uint32_t KV = m->kv_dim;
     const uint32_t F  = m->ffn_dim;
     const uint32_t V  = m->vocab_size;
-    const int use_f16_kv = (m->weight_dtype != (uint32_t)KONT_DTYPE_F32);
+    const uint32_t kv_dt = kont_model_kv_dtype(m);
+    const uint32_t kv_groups = KV >> 5u;
 
     for (uint32_t b = 0; b < B; ++b) {
         kont_seq_t *seq = bc->seqs[b];
@@ -506,7 +577,15 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
             apply_rope_f32(kb, m->n_kv_heads, m->head_dim, pos, m->rope_theta, m->rope_neox);
             int32_t dst_block = seq->block_ids[pos / m->tokens_per_block];
             uint32_t blk_slot = pos % m->tokens_per_block;
-            if (use_f16_kv) {
+            if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
+                uint8_t *sp = slab_kv_slot_ptr_q8(m, seq->arena, dst_block, l, blk_slot);
+                int8_t *k_qs = (int8_t *)sp;
+                int8_t *v_qs = (int8_t *)(sp + (size_t)KV);
+                uint16_t *k_sc = (uint16_t *)(sp + 2u * (size_t)KV);
+                uint16_t *v_sc = (uint16_t *)(sp + 2u * (size_t)KV + 2u * (size_t)kv_groups);
+                cpu_quantize_vec_q8_0_kv(kb, k_qs, k_sc, KV);
+                cpu_quantize_vec_q8_0_kv(vb, v_qs, v_sc, KV);
+            } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
                 uint16_t *kdst = slab_kv_ptr_f16(m, seq->arena, dst_block, l, blk_slot, 0);
                 uint16_t *vdst = slab_kv_ptr_f16(m, seq->arena, dst_block, l, blk_slot, 1);
                 for (uint32_t i = 0; i < KV; ++i) { kdst[i] = kont_pack_f16(kb[i]); vdst[i] = kont_pack_f16(vb[i]); }

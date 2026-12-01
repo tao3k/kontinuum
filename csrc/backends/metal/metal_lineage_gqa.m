@@ -141,10 +141,15 @@ void kont_metal_encode_lineage_gqa(kont_metal_runtime_t *rt,
     const uint32_t D = m->head_dim;
     const uint32_t tg_rows = (plan->groups[0].row_offset == 4u) ? 4u : 8u;
     const uint32_t n_tgs   = plan->n_groups;
+    const int use_q8_kv    = (kont_model_kv_dtype(m) == (uint32_t)KONT_DTYPE_Q8_0);
 
-    id<MTLComputePipelineState> pso = (tg_rows == 4u)
-        ? (D == 128u ? rt->pso_flash_gqa_lineage_cow4_d128 : rt->pso_flash_gqa_lineage_cow4_d64)
-        : (D == 128u ? rt->pso_flash_gqa_lineage_cow8_d128 : rt->pso_flash_gqa_lineage_cow8_d64);
+    id<MTLComputePipelineState> pso = use_q8_kv
+        ? ((tg_rows == 4u)
+            ? (D == 128u ? rt->pso_flash_gqa_lineage_q8_cow4_d128 : rt->pso_flash_gqa_lineage_q8_cow4_d64)
+            : (D == 128u ? rt->pso_flash_gqa_lineage_q8_cow8_d128 : rt->pso_flash_gqa_lineage_q8_cow8_d64))
+        : ((tg_rows == 4u)
+            ? (D == 128u ? rt->pso_flash_gqa_lineage_cow4_d128 : rt->pso_flash_gqa_lineage_cow4_d64)
+            : (D == 128u ? rt->pso_flash_gqa_lineage_cow8_d128 : rt->pso_flash_gqa_lineage_cow8_d64));
 
     [enc setComputePipelineState:pso];
     [enc setBuffer:mc->buf_Q                  offset:0 atIndex:0];

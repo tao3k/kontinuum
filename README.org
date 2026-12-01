@@ -35,8 +35,11 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   zero-leak OS trim on drain), and cost-gated async prefetch.
 - *Deterministic 0-ULP Multi-Hardware Execution*: Pluggable C11 compute
   targets ([[file:csrc/include/kont_backend.h][kont_backend.h]]), zero-copy =mmap= =GGUF v2/v3= & =safetensors=
-  loaders, lock-free BPE tokenizers, and 0-ULP kernels across =f32=, =f16=,
-  =bf16=, =fp8_e4m3=, =q8_0=, =q4_0=, =q4_k_m=, and =q6_k=.
+  loaders, lock-free BPE tokenizers, 0-ULP weight kernels across =f32=, =f16=,
+  =bf16=, =fp8_e4m3=, =q8_0=, =q4_0=, =q4_k_m=, and =q6_k=, and orthogonal
+  Split-SoA =Q8_0= KV cache compression (=KONTINUUM_KV_DTYPE=auto|f16|q8_0|f32=,
+  exact =17/32= slab size / =-46.9%= HBM & DRAM footprint,
+  [[file:dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]]) exposing strictly =/health=,
   =/v1/models=, =/metrics=, =/v1/chat/completions=, and =/v1/completions=, with
@@ -49,7 +52,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 23 Quint protocol models (140 adversarial mutants), and 77
+  scheduling, 24 Quint protocol models (145 adversarial mutants), and 82
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status

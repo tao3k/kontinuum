@@ -185,6 +185,7 @@ struct kont_model {
     uint32_t vocab_size;
     uint32_t tokens_per_block;
     uint32_t weight_dtype;        /* kont_dtype_t: F32=0, F16=1, Q4_0=2, BF16=3, FP8_E4M3=4, Q8_0=6, Q4_K_M=7, ... */
+    uint32_t kv_dtype;            /* 0xFFFFFFFFu = auto (F32->F32, else F16), or explicit F32/F16/Q8_0 */
     uint32_t state_kind;          /* kont_state_kind_t: PagedKV=0, MLA=1, SSM=2 */
     uint32_t tie_word_embeddings;
     uint32_t has_qkv_bias;
