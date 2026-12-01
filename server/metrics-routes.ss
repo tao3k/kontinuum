@@ -2,11 +2,9 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase L3 Top-Level Server Route Payload & Governance Helpers:
-;;;   Extracts `/health`, `/v1/models`, `/metrics` response builders, bi-temporal
-;;;   fact-update dispatch, and ProducerDigest epoch-key formatting out of
-;;;   `bin/kontinuum-serve.ss` to keep the server entrypoint thin (< 850 lines).
-;;; Strictly ZERO `Any` / `:t` types.
+;;; Top-level server route payload and governance helpers: `/health`,
+;;; `/v1/models`, `/metrics` response builders, bi-temporal fact-update
+;;; dispatch, and ProducerDigest epoch-key formatting.
 
 (import :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
@@ -18,6 +16,7 @@
         :tao3k/kontinuum/server/graph-frontier
         :tao3k/kontinuum/server/convergent-trunk
         :tao3k/kontinuum/server/fleet-orchestrator
+        :tao3k/kontinuum/server/security-gates
         :tao3k/kontinuum/server/context-assembly
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
@@ -100,6 +99,7 @@
           ("convergent_context_trunk" #t)
           ("multi_actor_fleet_orchestrator" #t)
           ("governed_context_assembly" #t)
+          ("security_gates_memory_bank" #t)
           ("plan_id" (c-kont-engine-active-plan-id s.engine))
           ("epoch_id" (json-get ep "epoch_id"))
           ("worker_healthy" (json-get ep "worker_healthy"))
@@ -184,6 +184,7 @@
             ("convergent_trunk" (convergent-trunk-metrics))
             ("fleet_orchestrator" (fleet-orchestrator-metrics))
             ("context_assembly" (context-assembly-metrics))
+            ("security_gates" (security-gates-metrics))
             ("rss_kb" (c-kont-process-rss-kb))
             ("peak_rss_kb" (c-kont-process-peak-rss-kb))))))
 

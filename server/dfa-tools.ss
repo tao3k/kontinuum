@@ -12,6 +12,7 @@
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/control-envelope
         :tao3k/kontinuum/server/marlin-dispatch
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
@@ -250,11 +251,7 @@
                      (stop-seqs '())
                      (marlin-ctx #f)
                      (live-prod-key "1:0:1:16")
-                     (evo-receipt #f)
-                     (gf-receipt #f)
-                     (ct-receipt #f)
-                     (fl-receipt #f)
-                     (ca-receipt #f))
+                     (ctrl-env #f))
   => :void
   (using (s st :- server-state)
     (let ((writer (begin-sse-stream! resp))
@@ -343,16 +340,7 @@
                                              marlin-ctx (if (string? text) text "") reason live-prod-key))))
                     (when marlin-rcpt
                       (hash-put! kont-meta "marlin_handoff" marlin-rcpt))
-                    (when (hash-table? evo-receipt)
-                      (hash-put! kont-meta "evolution_receipt" evo-receipt))
-                    (when (hash-table? gf-receipt)
-                      (hash-put! kont-meta "graph_frontier" gf-receipt))
-                    (when (hash-table? ct-receipt)
-                      (hash-put! kont-meta "convergent_trunk" ct-receipt))
-                    (when (hash-table? fl-receipt)
-                      (hash-put! kont-meta "fleet_orchestrator" fl-receipt))
-                    (when (hash-table? ca-receipt)
-                      (hash-put! kont-meta "governed_context" ca-receipt))
+                    (attach-control-plane-envelope! kont-meta ctrl-env)
                     (if (or (eq? mode 'tool) (eq? mode 'matching))
                       (let* ((raw-text (if (and (string? text) (fx> (string-length text) 0))
                                          text
@@ -381,11 +369,7 @@
                       rf-spec
                       (marlin-ctx #f)
                       (live-prod-key "1:0:1:16")
-                      (evo-receipt #f)
-                      (gf-receipt #f)
-                      (ct-receipt #f)
-                      (fl-receipt #f)
-                      (ca-receipt #f))
+                      (ctrl-env #f))
   => :void
   (using (s st :- server-state)
     (let wait-done ()
@@ -414,16 +398,7 @@
                               (build-openai-logprobs-obj is-chat? (cdr lp-p)))))
             (when marlin-rcpt
               (hash-put! kont-meta "marlin_handoff" marlin-rcpt))
-            (when (hash-table? evo-receipt)
-              (hash-put! kont-meta "evolution_receipt" evo-receipt))
-            (when (hash-table? gf-receipt)
-              (hash-put! kont-meta "graph_frontier" gf-receipt))
-            (when (hash-table? ct-receipt)
-              (hash-put! kont-meta "convergent_trunk" ct-receipt))
-            (when (hash-table? fl-receipt)
-              (hash-put! kont-meta "fleet_orchestrator" fl-receipt))
-            (when (hash-table? ca-receipt)
-              (hash-put! kont-meta "governed_context" ca-receipt))
+            (attach-control-plane-envelope! kont-meta ctrl-env)
             (write-completion-response! resp is-chat? req-id s.model-name
                                         reason text plen n-gen kont-meta tcalls lp-obj)))
          (else (wait-done)))))))

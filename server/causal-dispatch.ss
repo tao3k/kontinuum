@@ -3,18 +3,16 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Unified Sync + Streaming SSE `causal_context` Governed Dispatch
-;;; (`server/causal-dispatch.ss`):
-;;;   Extracts causal evidence execution / Tier-0 Zero-Thinking Bypass out of
-;;;   `bin/kontinuum-serve.ss` and closes the streaming gap so `stream: true` +
-;;;   `causal_context` NEVER skips taint/authorization `tier-decline` gating or
-;;;   Tier-0 Bypass (including zero-leak SSE `delta.tool_calls` & Axis-5 isolation).
-;;; Strictly ZERO `Any` / `:t` types.
+;;; (`server/causal-dispatch.ss`): causal evidence execution and Tier-0
+;;; Zero-Thinking Bypass with taint/authorization `tier-decline` gating,
+;;; SSE `delta.tool_calls`, and contract/governance isolation.
 
 (import :std/sync/atomic
         :std/net/http/server
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
+        :tao3k/kontinuum/server/control-envelope
         :tao3k/kontinuum/server/trust-governance
         :tao3k/kontinuum/server/marlin-dispatch
         :tao3k/kontinuum/server/serve-types
@@ -62,11 +60,7 @@
                         (priority-boost 0)
                         (gov-in #f)
                         (marlin-ctx #f)
-                        (evo-receipt #f)
-                        (gf-receipt #f)
-                        (ct-receipt #f)
-                        (fl-receipt #f)
-                        (ca-receipt #f))
+                        (ctrl-env #f))
   => :void
   (using (s st :- server-state)
     (let* ((gpu-info #f)
@@ -179,16 +173,7 @@
         (let ((mrcpt (finalize-marlin-dispatch! marlin-ctx (if (string? text) text "") reason live-prod-key)))
           (when mrcpt
             (hash-put! kont-meta "marlin_handoff" mrcpt))))
-      (when (hash-table? evo-receipt)
-        (hash-put! kont-meta "evolution_receipt" evo-receipt))
-      (when (hash-table? gf-receipt)
-        (hash-put! kont-meta "graph_frontier" gf-receipt))
-      (when (hash-table? ct-receipt)
-        (hash-put! kont-meta "convergent_trunk" ct-receipt))
-      (when (hash-table? fl-receipt)
-        (hash-put! kont-meta "fleet_orchestrator" fl-receipt))
-      (when (hash-table? ca-receipt)
-        (hash-put! kont-meta "governed_context" ca-receipt))
+      (attach-control-plane-envelope! kont-meta ctrl-env)
       (when (and c4-receipt (not (hash-get kont-meta "c4_graph_kv")))
         (hash-put! kont-meta "c4_graph_kv" c4-receipt))
       (if stream?

@@ -18,7 +18,8 @@
         (only-in :tao3k/agentic-ai-lab/modules/ai-agentic-context/funs-assembly-pipeline
                  agentic-ai-lab-ai-agentic-context-assemble-governed-turn)
         :tao3k/kontinuum/runtime/temporal-causality/store
-        :tao3k/kontinuum/server/http-json)
+        :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/security-gates)
 
 (export context-assembly-res
         context-assembly-res?
@@ -145,6 +146,7 @@
                (%opt-bool-field? gc "has_active_defeater")
                (%opt-bool-field? gc "explicit_drill_down")
                (%opt-bool-field? gc "execute_llm")
+               (%opt-bool-field? gc "include_memory_bank")
                (%opt-hash-field? gc "detour_return")
                (%opt-list-field? gc "frozen_entries")
                (%opt-list-field? gc "memory_candidates")
@@ -268,6 +270,20 @@
       #t)
      (else (lp (cdr ps))))))
 
+(def (%merge-memory-candidates (local-mems : :list) (bank-mems : :list))
+  => :list
+  (if (null? bank-mems)
+    local-mems
+    (let ((seen (make-hash-table)))
+      (for-each (lambda (m) (hash-put! seen (.ref m 'candidate-id) #t)) local-mems)
+      (let lp ((xs bank-mems :- :list) (acc (reverse local-mems) :- :list))
+        => :list
+        (if (null? xs)
+          (reverse acc)
+          (let* ((m (car xs))
+                 (cid (.ref m 'candidate-id)))
+            (lp (cdr xs) (if (hash-get seen cid) acc (cons m acc)))))))))
+
 ;;; Evaluates an optional `"governed_context"` payload through the 5-stage
 ;;; upstream Governed Turn Context Assembly pipeline.
 ;;; Returns `#f` when `"governed_context"` is absent.
@@ -289,8 +305,12 @@
              (req-depth (%opt-fx gc "requested_depth" 2))
              (drill? (%opt-bool gc "explicit_drill_down" #f))
              (exec-llm? (%opt-bool gc "execute_llm" #t))
+             (include-bank? (%opt-bool gc "include_memory_bank" #t))
              (frozen (%parse-frozen-entries (json-get gc "frozen_entries") epoch))
-             (mems (%parse-memory-candidates (json-get gc "memory_candidates")))
+             (local-mems (%parse-memory-candidates (json-get gc "memory_candidates")))
+             (mems (if include-bank?
+                     (%merge-memory-candidates local-mems (security-gates-bank-candidates))
+                     local-mems))
              (detour (%parse-detour-return (json-get gc "detour_return") bound-cut live-cut))
              (pins (%parse-tool-pin-checks (json-get gc "tool_pin_checks")))
              (extra-suf (%str-list-of gc "extra_suffix_frames"))
