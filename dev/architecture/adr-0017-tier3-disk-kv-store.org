@@ -1,0 +1,90 @@
+# -*- mode: org -*-
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0017 — Tier-3 Content-Addressed Persistent NVMe/Disk KV Prefix Store (HBM <-> DRAM <-> Disk)
+#+OPTIONS: toc:2
+
+* Status
+
+Accepted and implemented (pure inference-engine memory hierarchy extension;
+strictly scoped inside Kontinuum per [[file:adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
+
+* Context
+
+Kontinuum already implements a two-tier volatile KV memory hierarchy:
+- *Tier-1 (HBM / Unified GPU Memory)*: off-heap C11 atomic-refcounted COW slab
+  arena ([[file:../../csrc/core/arena.c][csrc/core/arena.c]]) supporting both =FP16= and orthogonal Split-SoA
+  =Q8_0= KV slabs ([[file:adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]], exact =17/32= slab bytes / =-46.9%= footprint).
+- *Tier-2 (Host DRAM)*: zero-page-fault reusable COW-deduplicated slab pool
+  ([[file:../../csrc/core/arena_dram.c][csrc/core/arena_dram.c]], [[file:../../server/kv-tiering.ss][server/kv-tiering.ss]]).
+
+However, when the server restarts or cold multi-tenant / long-context prefix
+spines age out of Host DRAM, every cached prefix slab vanishes and requests must
+pay full cold prefill latency.
+
+* Decision
+
+Introduce a zero-dependency, POSIX C11 *Tier-3 Content-Addressed Persistent
+NVMe/Disk Prefix Slab Store* ([[file:../../csrc/core/arena_disk.c][csrc/core/arena_disk.c]] +
+[[file:../../server/kv-disk-store.ss][server/kv-disk-store.ss]]) completing Kontinuum's three-tier
+=HBM <-> DRAM <-> Disk= KV hierarchy:
+
+1. *Merkle Chain-Hashed Block Identity (Pure C11 FIPS 180-4 SHA-256)*:
+   - Domain root digest:
+     $$H_0 = \mathrm{SHA256}(\text{"KONT\_KV\_DISK\_V1"} \,\|\, \text{u32(kv\_dtype)} \,\|\, \text{u32(state\_kind)} \,\|\, \text{u32(bytes\_per\_block)} \,\|\, \text{u32(tokens\_per\_block)} \,\|\, \text{domain\_key})$$
+     where =domain_key= is the opaque 4-tuple =kv_scope.composite_scope_key=
+     (=domain|principal|restriction_digest|producer_key=) and =producer_key=
+     already includes =model_id=, =backend=, =weight_dtype=, =kv_dtype=, and
+     =tokens_per_block=.
+   - For each *complete* block $b = 0, \dots, N_{\text{full}} - 1$ holding
+     exactly =tokens_per_block= token IDs $T_b$:
+     $$H_{b+1} = \mathrm{SHA256}(H_b \,\|\, \text{u32}(b) \,\|\, T_b).$$
+   - Partial tail blocks are never persisted to Tier-3 Disk; any change to
+     model, backend, weight dtype, KV dtype (=f16= vs =q8_0=), or opaque
+     =kv_scope= shifts $H_0$ and makes cross-domain aliasing impossible.
+
+2. *Crash-Safe Atomic On-Disk Format & Fail-Closed SHA-256 Verification*:
+   - Sharded path: =<root_dir>/<hex[0..1]>/<hex[0..63]>.kslab=.
+   - Fixed 64-byte header (=magic="KONTSLB1"=, =version=1=, =kv_dtype=,
+     =state_kind=, =bytes_per_block=, =tokens_per_block=, =reserved=0=,
+     =payload_sha256[32]=) followed by exactly =bytes_per_block= raw slab bytes.
+   - Writes stage into =<root_dir>/.tmp.<pid>.<seq>=, optionally =fsync=, and
+     publish via POSIX atomic =rename()= (deduplicating already-present keys in
+     O(1)). Startup sweeps any stale =.tmp.*= debris and rebuilds the LRU index.
+   - Reads load directly into a freshly allocated HBM slab and recompute the
+     full-payload SHA-256 before exposing the slab. Any truncated, header-mismatched,
+     or bit-flipped file immediately releases the HBM slab (0 leak), increments
+     =corrupt_rejects=, and falls back cleanly to normal prefill.
+
+3. *Bounded Disk Byte Budget & LRU Eviction*:
+   - Controlled via =KONTINUUM_KV_DISK_DIR= (opt-in; disabled when unset) and
+     =KONTINUUM_KV_DISK_MAX_MB= (default =1024= MB, =KONTINUUM_KV_DISK_FSYNC=0|1=).
+   - Every insert enforces =used_bytes <= max_bytes= by unlinking the oldest
+     LRU =.kslab= entries first; startup trims pre-existing entries if they
+     exceed the configured budget.
+
+4. *Synergy with ADR-0016 Split-SoA Q8_0 KV Cache*:
+   - Because Tier-3 persists opaque =bytes_per_block= slabs, enabling
+     =KONTINUUM_KV_DTYPE=q8_0= automatically reduces Tier-3 Disk writes and
+     warm-boot reads by exact =15/32= (=-46.9%=) and amplifies fixed disk
+     capacity by =32/17= (=1.882x=).
+
+* Formal Verification & Acceptance Criteria
+
+- *Lean 4* ([[file:../proofs/lean/Tier3DiskKvPersistence.lean][Tier3DiskKvPersistence.lean]], Theorems 83--86): Merkle prefix
+  domain separation, atomic-rename + checksum fail-closed slab conservation,
+  bounded 3-tier LRU budget invariance, and =Q8_0= Disk I/O & capacity
+  amplification (0 warnings, 0 =sorry=).
+- *Quint* ([[file:../proofs/quint/tier3-disk-kv-store/tier3_disk_kv_store.qnt][Spec #25]] + 6 adversarial mutants in
+  [[file:../proofs/quint/tier3-disk-kv-store/tier3_disk_kv_store_adversarial.qnt][tier3_disk_kv_store_adversarial.qnt]]): torn write, corrupt-payload bypass,
+  cross-kv-dtype load, cross-kv-scope load, disk budget overflow, and abort
+  HBM slab leak.
+- *Native C11 + Metal/CPU 0-ULP Oracle* ([[file:../../csrc/verify/verify_disk_kv.c][verify_disk_kv.c]]): cold prefill vs
+  restart warm-boot =memcmp == 0= 0-ULP parity on both =FP16= and =Q8_0= KV,
+  tamper fail-closed with 0 slab leaks, cross-scope/cross-dtype isolation, and
+  LRU budget enforcement.
+- *Live Real-Model Warm-Boot E2E* ([[file:../../t/integration/http/sealed-disk-kv-e2e-test.ss][sealed-disk-kv-e2e-test.ss]]): live
+  =kontinuum-serve= on =Qwen2.5-0.5B-Instruct= across Apple Metal & Portable CPU
+  with full server restart warm-boot 0-ULP parity, tampered =.kslab= fail-closed
+  recovery, cross-=kv_scope= & cross-=kv_dtype= isolation, and =live_cow_slabs=0=.

@@ -15,6 +15,7 @@
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/kv-scope
+        :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/mode-selector
@@ -156,6 +157,8 @@
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
+    (when (and (not r.disable-sharing?) r.seq (kv-disk-store-enabled?) (fx>= r.plen s.tokens-per-block))
+      (kv-disk-persist-prefix! r.seq r.pvec r.plen (kv-scope-composite-scope-key r.gov)))
     (when (and (not r.disable-sharing?) r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0) r.seq)
       (let ((t-pin0 (now-s))
             (bid (c-kont-seq-block-at r.seq 0)))

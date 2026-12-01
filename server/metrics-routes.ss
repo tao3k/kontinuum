@@ -11,6 +11,7 @@
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/kv-scope
+        :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -92,6 +93,7 @@
           ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
           ("c4_graph_kv" #t)
           ("kv_scope_isolation" #t)
+          ("kv_disk_enabled" (kv-disk-store-enabled?))
           ("plan_id" (c-kont-engine-active-plan-id s.engine))
           ("epoch_id" (json-get ep "epoch_id"))
           ("worker_healthy" (json-get ep "worker_healthy"))
@@ -130,6 +132,7 @@
             ("hbm_live_bytes" (* (c-kont-arena-live-blocks s.arena) s.bytes-per-block))
             ("hbm_peak_bytes" (* (c-kont-arena-peak-live-blocks s.arena) s.bytes-per-block))
             ("kv_tiering" (kv-tiering-metrics s))
+            ("kv_disk_tier" (kv-disk-store-metrics))
             ("cow_copy_blocks" (c-kont-arena-cow-copy-blocks s.arena))
             ("cow_copy_bytes" (c-kont-arena-cow-copy-bytes s.arena))
             ("radix_ttl_hits" (atomic-fxbox-ref s.ttl-hits (memory-order acquire)))

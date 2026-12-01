@@ -36,6 +36,14 @@
   c-kont-verify-cow-dram-dedup-0ulp c-kont-bench-cow-dram-dedup
   c-kont-seq-offload-begin c-kont-seq-offload-copy-slice c-kont-seq-offload-commit
   c-kont-seq-copy-dram-slice c-kont-verify-sliced-kv-tiering-0ulp
+  ;; Tier-3 Content-Addressed Persistent NVMe/Disk KV Prefix Store (ADR-0017)
+  c-kont-disk-store-create c-kont-disk-store-destroy
+  c-kont-disk-store-put-seq-prefix c-kont-disk-store-load-prefix
+  c-kont-disk-store-used-bytes c-kont-disk-store-max-bytes
+  c-kont-disk-store-entry-count c-kont-disk-store-put-blocks
+  c-kont-disk-store-hit-blocks c-kont-disk-store-miss-lookups
+  c-kont-disk-store-dedup-skips c-kont-disk-store-evictions
+  c-kont-disk-store-corrupt-rejects c-kont-verify-tier3-disk-kv-0ulp
   ;; Lock-Free SPSC Ring, Bitset & Byte-Level DFA
   c-kont-dfa-create c-kont-dfa-destroy c-kont-dfa-num-states c-kont-dfa-start-state
   c-kont-dfa-cached-masks c-kont-dfa-set-accept c-kont-dfa-set-trans
@@ -117,6 +125,20 @@
   c-kont-seq-offload-commit
   c-kont-seq-copy-dram-slice
   c-kont-verify-sliced-kv-tiering-0ulp
+  c-kont-disk-store-create
+  c-kont-disk-store-destroy
+  c-kont-disk-store-put-seq-prefix
+  c-kont-disk-store-load-prefix
+  c-kont-disk-store-used-bytes
+  c-kont-disk-store-max-bytes
+  c-kont-disk-store-entry-count
+  c-kont-disk-store-put-blocks
+  c-kont-disk-store-hit-blocks
+  c-kont-disk-store-miss-lookups
+  c-kont-disk-store-dedup-skips
+  c-kont-disk-store-evictions
+  c-kont-disk-store-corrupt-rejects
+  c-kont-verify-tier3-disk-kv-0ulp
   c-kont-dfa-create
   c-kont-dfa-destroy
   c-kont-dfa-num-states
@@ -173,6 +195,10 @@
   (c-define-type kont_seq_t* (pointer kont_seq_t))
   (c-define-type kont_offload_seq_t "kont_offload_seq_t")
   (c-define-type kont_offload_seq_t* (pointer kont_offload_seq_t))
+  (c-define-type kont_disk_store_t "kont_disk_store_t")
+  (c-define-type kont_disk_store_t* (pointer kont_disk_store_t))
+  (c-declare "static int32_t kont_disk_put_u32_shim(kont_disk_store_t *ds, kont_seq_t *seq, ___SCMOBJ tok_u32, uint32_t n_tokens, const char *dom) { const uint32_t *tp = ___CAST(const uint32_t*, ___BODY_AS(tok_u32, ___tU32VECTOR)); return kont_disk_store_put_seq_prefix(ds, seq, tp, n_tokens, dom); }")
+  (c-declare "static kont_seq_t* kont_disk_load_u32_shim(kont_disk_store_t *ds, kont_arena_t *a, uint32_t max_blks, ___SCMOBJ tok_u32, uint32_t n_tokens, const char *dom, ___SCMOBJ out_u32) { const uint32_t *tp = ___CAST(const uint32_t*, ___BODY_AS(tok_u32, ___tU32VECTOR)); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out_u32, ___tU32VECTOR)); uint32_t loaded = 0u; kont_seq_t *s = kont_disk_store_load_prefix(ds, a, max_blks, tp, n_tokens, dom, &loaded); op[0] = loaded; return s; }")
   (c-define-type kont_dfa_t "kont_dfa_t")
   (c-define-type kont_dfa_t* (pointer kont_dfa_t))
   (c-define-type kont_ring_t "kont_ring_t")
@@ -250,6 +276,20 @@
               c-kont-seq-offload-commit
               c-kont-seq-copy-dram-slice
               c-kont-verify-sliced-kv-tiering-0ulp
+              c-kont-disk-store-create
+              c-kont-disk-store-destroy
+              c-kont-disk-store-put-seq-prefix
+              c-kont-disk-store-load-prefix
+              c-kont-disk-store-used-bytes
+              c-kont-disk-store-max-bytes
+              c-kont-disk-store-entry-count
+              c-kont-disk-store-put-blocks
+              c-kont-disk-store-hit-blocks
+              c-kont-disk-store-miss-lookups
+              c-kont-disk-store-dedup-skips
+              c-kont-disk-store-evictions
+              c-kont-disk-store-corrupt-rejects
+              c-kont-verify-tier3-disk-kv-0ulp
               c-kont-dfa-create
               c-kont-dfa-destroy
               c-kont-dfa-num-states
@@ -361,6 +401,20 @@
   (define c-kont-seq-offload-commit (c-lambda (kont_offload_seq_t* kont_seq_t*) int32 "kont_seq_offload_commit"))
   (define c-kont-seq-copy-dram-slice (c-lambda (kont_seq_t* kont_offload_seq_t* unsigned-int32 unsigned-int32) int32 "kont_seq_copy_dram_slice"))
   (define c-kont-verify-sliced-kv-tiering-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_sliced_kv_tiering_0ulp"))
+  (define c-kont-disk-store-create (c-lambda (nonnull-char-string unsigned-int64 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 int32) kont_disk_store_t* "kont_disk_store_create"))
+  (define c-kont-disk-store-destroy (c-lambda (kont_disk_store_t*) void "kont_disk_store_destroy"))
+  (define c-kont-disk-store-put-seq-prefix (c-lambda (kont_disk_store_t* kont_seq_t* scheme-object unsigned-int32 nonnull-char-string) int32 "kont_disk_put_u32_shim"))
+  (define c-kont-disk-store-load-prefix (c-lambda (kont_disk_store_t* kont_arena_t* unsigned-int32 scheme-object unsigned-int32 nonnull-char-string scheme-object) kont_seq_t* "kont_disk_load_u32_shim"))
+  (define c-kont-disk-store-used-bytes (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_used_bytes"))
+  (define c-kont-disk-store-max-bytes (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_max_bytes"))
+  (define c-kont-disk-store-entry-count (c-lambda (kont_disk_store_t*) unsigned-int32 "kont_disk_store_entry_count"))
+  (define c-kont-disk-store-put-blocks (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_put_blocks"))
+  (define c-kont-disk-store-hit-blocks (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_hit_blocks"))
+  (define c-kont-disk-store-miss-lookups (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_miss_lookups"))
+  (define c-kont-disk-store-dedup-skips (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_dedup_skips"))
+  (define c-kont-disk-store-evictions (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_evictions"))
+  (define c-kont-disk-store-corrupt-rejects (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_corrupt_rejects"))
+  (define c-kont-verify-tier3-disk-kv-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_tier3_disk_kv_0ulp"))
 
   (define c-kont-dfa-create (c-lambda (unsigned-int32 int32) kont_dfa_t* "kont_dfa_create"))
   (define c-kont-dfa-destroy (c-lambda (kont_dfa_t*) void "kont_dfa_destroy"))

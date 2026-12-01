@@ -27,12 +27,14 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   checkpoints (=reset=/=shift=, multi-prompt tags, continuation marks, linear
   one-shot guards) with in-engine semantic rollback and online cut-policy
   selection.
-- *COW KV Sharing & Two-Tier Memory*: Off-heap C11 atomic-refcounted
-  KV/MLA/SSM slab arena ([[file:csrc/core/arena.c][csrc/core/arena.c]] + [[file:csrc/core/arena_dram.c][csrc/core/arena_dram.c]]) with O(1) prefix forking,
-  mid-block write isolation, C4 Graph-KV global spine sharing, COW-preserving
-  deduplicated HBM<->DRAM offload & reconvergent restore with a zero-page-fault
-  reusable Host-DRAM slab pool (group-coherent cold-spine spill + automatic
-  zero-leak OS trim on drain), and cost-gated async prefetch.
+- *COW KV Sharing & Three-Tier Memory*: Off-heap C11 atomic-refcounted
+  KV/MLA/SSM slab arena ([[file:csrc/core/arena.c][csrc/core/arena.c]] + [[file:csrc/core/arena_dram.c][csrc/core/arena_dram.c]] +
+  [[file:csrc/core/arena_disk.c][csrc/core/arena_disk.c]]) with O(1) prefix forking, mid-block write
+  isolation, C4 Graph-KV global spine sharing, COW-preserving deduplicated
+  HBM<->DRAM offload & reconvergent restore with a zero-page-fault reusable
+  Host-DRAM slab pool, cost-gated async prefetch, and Tier-3 SHA-256
+  content-addressed persistent NVMe/Disk warm-boot prefix storage
+  (=KONTINUUM_KV_DISK_DIR=, [[file:dev/architecture/adr-0017-tier3-disk-kv-store.org][ADR-0017]]).
 - *Deterministic 0-ULP Multi-Hardware Execution*: Pluggable C11 compute
   targets ([[file:csrc/include/kont_backend.h][kont_backend.h]]), zero-copy =mmap= =GGUF v2/v3= & =safetensors=
   loaders, lock-free BPE tokenizers, 0-ULP weight kernels across =f32=, =f16=,
@@ -52,7 +54,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 24 Quint protocol models (145 adversarial mutants), and 82
+  scheduling, 25 Quint protocol models (151 adversarial mutants), and 86
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status

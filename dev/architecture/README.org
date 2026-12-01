@@ -32,6 +32,7 @@ high-level RFCs and empirical evaluation reports, see [[file:../../docs/README.o
 | [[file:adr-0011-cost-gated-prefetch-and-long-context.org][ADR 0011 — Cost-Gated Async Prefetch & 12K Long-Context Pool]] | Accepted & implemented (Phases O--P); quiescent copy-rate gate, 12K+ tight-HBM serving, zero-page-fault reusable Host-DRAM slab pool. |
 | [[file:adr-0012-cow-dedup-two-tier-kv.org][ADR 0012 — COW-Preserving Deduplicated Two-Tier KV]] | Accepted & implemented (Phase Q); COW-dedup HBM<->DRAM offload, reconvergent restore, and group-coherent cold-spine LRU spill. |
 | [[file:adr-0016-orthogonal-q8-kv-cache.org][ADR 0016 — Orthogonal 0-ULP Quantized KV Cache (Split-SoA Q8_0 KV Slabs)]] | Accepted & implemented; exact 17/32 (-46.9%) Split-SoA Q8_0 KV compression across CPU SIMD, Metal FlashGQA/Lineage-GQA, COW Arena, HBM<->DRAM tiering & ProducerDigest fencing. |
+| [[file:adr-0017-tier3-disk-kv-store.org][ADR 0017 — Tier-3 Content-Addressed Persistent NVMe/Disk KV Prefix Store]] | Accepted & implemented; SHA-256 Merkle prefix-chained HBM<->DRAM<->Disk three-tier KV store with atomic-rename crash safety, fail-closed integrity checks, bounded LRU eviction & warm-boot 0-ULP restoration. |
 
 * 3. Delimited Continuations, Scheduling & Execution Service
 

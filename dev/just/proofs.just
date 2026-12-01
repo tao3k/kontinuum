@@ -104,6 +104,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/kv-quant-tiering/kv_quant_tiering_adversarial.qnt
     quint test dev/proofs/quint/kv-quant-tiering/kv_quant_tiering_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/kv-quant-tiering/kv_quant_tiering.qnt
+    quint typecheck dev/proofs/quint/tier3-disk-kv-store/tier3_disk_kv_store.qnt
+    quint typecheck dev/proofs/quint/tier3-disk-kv-store/tier3_disk_kv_store_adversarial.qnt
+    quint test dev/proofs/quint/tier3-disk-kv-store/tier3_disk_kv_store_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/tier3-disk-kv-store/tier3_disk_kv_store.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -124,6 +128,7 @@ verify-lean:
     lean dev/proofs/lean/CpuSimdQ4Invariance.lean
     lean dev/proofs/lean/HardwareBackendTaxonomy.lean
     lean dev/proofs/lean/KvQuantCompression.lean
+    lean dev/proofs/lean/Tier3DiskKvPersistence.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

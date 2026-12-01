@@ -41,6 +41,7 @@ typedef enum {
 typedef struct kont_ring        kont_ring_t;
 typedef struct kont_seq         kont_seq_t;
 typedef struct kont_offload_seq kont_offload_seq_t;
+typedef struct kont_disk_store  kont_disk_store_t;
 typedef struct kont_decode_ctx  kont_decode_ctx_t;
 typedef struct kont_bitset     kont_bitset_t;
 typedef struct kont_radix      kont_radix_t;
@@ -126,6 +127,37 @@ int32_t       kont_seq_copy_dram_slice(kont_seq_t *dst_seq, const kont_offload_s
 int32_t       kont_verify_sliced_kv_tiering_0ulp(uint32_t n_siblings, uint32_t shared_blocks,
                                                  uint32_t priv_blocks, uint32_t block_bytes,
                                                  uint32_t slice_blocks);
+/* ADR-0017 (Quint Spec #25 & Lean Thms 83--86): Tier-3 Content-Addressed Persistent Disk KV Store */
+kont_disk_store_t *kont_disk_store_create(const char *root_dir,
+                                          uint64_t max_bytes,
+                                          uint32_t bytes_per_block,
+                                          uint32_t tokens_per_block,
+                                          uint32_t kv_dtype,
+                                          uint32_t state_kind,
+                                          int32_t do_fsync);
+void          kont_disk_store_destroy(kont_disk_store_t *ds);
+int32_t       kont_disk_store_put_seq_prefix(kont_disk_store_t *ds,
+                                             const kont_seq_t *seq,
+                                             const uint32_t *tokens,
+                                             uint32_t n_tokens,
+                                             const char *domain_key);
+kont_seq_t   *kont_disk_store_load_prefix(kont_disk_store_t *ds,
+                                          kont_arena_t *arena,
+                                          uint32_t max_blocks,
+                                          const uint32_t *tokens,
+                                          uint32_t n_tokens,
+                                          const char *domain_key,
+                                          uint32_t *out_loaded_blocks);
+uint64_t      kont_disk_store_used_bytes(const kont_disk_store_t *ds);
+uint64_t      kont_disk_store_max_bytes(const kont_disk_store_t *ds);
+uint32_t      kont_disk_store_entry_count(const kont_disk_store_t *ds);
+uint64_t      kont_disk_store_put_blocks(const kont_disk_store_t *ds);
+uint64_t      kont_disk_store_hit_blocks(const kont_disk_store_t *ds);
+uint64_t      kont_disk_store_miss_lookups(const kont_disk_store_t *ds);
+uint64_t      kont_disk_store_dedup_skips(const kont_disk_store_t *ds);
+uint64_t      kont_disk_store_evictions(const kont_disk_store_t *ds);
+uint64_t      kont_disk_store_corrupt_rejects(const kont_disk_store_t *ds);
+int32_t       kont_verify_tier3_disk_kv_0ulp(const char *backend_name);
 
 /* =========================================================================
  * 3. Lock-Free C11 Atomic SPSC Host<->Device Command RingBuffer (32B slots)

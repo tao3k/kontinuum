@@ -19,6 +19,7 @@
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/kv-scope
+        :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/lineage-pool)
@@ -299,9 +300,25 @@
                 (begin
                   (set! r.seq (c-kont-seq-create s.arena max-blks))
                   (set! r.prefill-pos 0)))))
-          (begin
-            (set! r.seq (c-kont-seq-create s.arena max-blks))
-            (set! r.prefill-pos 0)))
+          (if (and sharing? (kv-disk-store-enabled?) (fx> r.plen s.tokens-per-block))
+            (let-values (((dseq dblocks dms)
+                          (kv-disk-restore-prefix!
+                            s.arena max-blks r.pvec r.plen
+                            (kv-scope-composite-scope-key r.gov))))
+              (if (and dseq (fx> dblocks 0))
+                (let ((cached-toks (fx* dblocks s.tokens-per-block)))
+                  (set! r.seq dseq)
+                  (set! r.prefill-pos cached-toks)
+                  (set! r.ttl-hit? #t)
+                  (set! r.ttl-cached cached-toks)
+                  (set! r.dram-restore-ms dms)
+                  (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed)))
+                (begin
+                  (set! r.seq (c-kont-seq-create s.arena max-blks))
+                  (set! r.prefill-pos 0))))
+            (begin
+              (set! r.seq (c-kont-seq-create s.arena max-blks))
+              (set! r.prefill-pos 0))))
         (bind-contract-watch-facts! s r)))))
 
 ;; ============================================================================

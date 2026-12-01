@@ -19,6 +19,7 @@
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/kv-scope
+        :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
@@ -299,6 +300,12 @@
                  (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)))
            (_ (start-smp-post-worker! st))
            (_ (configure-kv-dram-pool! st))
+           (_ (let ((disk-dir (getenv "KONTINUUM_KV_DISK_DIR" #f))
+                    (disk-mb  (env-int "KONTINUUM_KV_DISK_MAX_MB" 1024))
+                    (disk-fs  (fx> (env-int "KONTINUUM_KV_DISK_FSYNC" 0) 0)))
+                (when (and (string? disk-dir) (fx> (string-length disk-dir) 0))
+                  (unless (configure-kv-disk-store! st disk-dir disk-mb disk-fs)
+                    (error "Failed to initialize KONTINUUM_KV_DISK_DIR" disk-dir)))))
            (_ (start-kv-prefetch-worker!))
            (_ (calibrate-hardware-wave-curve! st))
            (_ (init-online-cut-solver! st))
@@ -330,6 +337,7 @@
       (with-catch void (lambda () (Server-stop! httpd)))
       (sweep-expired-sessions! st #t)
       (c-kont-arena-trim-dram-pool arena)
+      (shutdown-kv-disk-store!)
       (clear-lineage-pool!)
       (let ((live-hbm (c-kont-arena-live-blocks arena))
             (live-dram (c-kont-arena-dram-live-blocks arena)))

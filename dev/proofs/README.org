@@ -30,8 +30,9 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/DramSlabPoolLifecycle.lean][DramSlabPoolLifecycle.lean]] (Theorems 66--68),
   [[file:lean/CowDramDedupTiering.lean][CowDramDedupTiering.lean]] (Theorems 69--71),
   [[file:lean/SpeculativeCoexecDfaSampling.lean][SpeculativeCoexecDfaSampling.lean]] (Theorems 72--74),
-  [[file:lean/SlicedPipelinedKvTiering.lean][SlicedPipelinedKvTiering.lean]] (Theorems 75--77), and
-  [[file:lean/KvQuantCompression.lean][KvQuantCompression.lean]] (Theorems 78--82) prove 82 unbounded algebraic,
+  [[file:lean/SlicedPipelinedKvTiering.lean][SlicedPipelinedKvTiering.lean]] (Theorems 75--77),
+  [[file:lean/KvQuantCompression.lean][KvQuantCompression.lean]] (Theorems 78--82), and
+  [[file:lean/Tier3DiskKvPersistence.lean][Tier3DiskKvPersistence.lean]] (Theorems 83--86) prove 86 unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -572,6 +573,18 @@ under [[file:../../init.ss][init.ss]].
   =symmetric_q8_clamp_bounds_and_zero=,
   =kv_dtype_producer_digest_fencing_and_batch_invariance=, and
   =q8_two_tier_capacity_amplification=.
+
+** 25. Tier-3 Content-Addressed Persistent NVMe/Disk KV Prefix Store (ADR-0017)
+- Clean spec: [[file:quint/tier3-disk-kv-store/tier3_disk_kv_store.qnt][tier3_disk_kv_store.qnt]]
+- Adversarial fault-injection suite: [[file:quint/tier3-disk-kv-store/tier3_disk_kv_store_adversarial.qnt][tier3_disk_kv_store_adversarial.qnt]]
+- Checked safety invariants (=invAll=, 6 invariants, 7/7 adversarial & positive tests including 6 negative-control mutants, 2,000 traces x 25 steps 0 violations):
+  =invNoCorruptSlabAdmitted=, =invStrictDomainSeparation=, =invDiskBudgetBounded=,
+  =invExactHbmRefConservation=, =invZeroLeakDrained=, =invPublishedMetadataValid=.
+- Accompanying Lean 4 proofs: Theorems 83--86 in [[file:lean/Tier3DiskKvPersistence.lean][Tier3DiskKvPersistence.lean]] (0 warnings, 0 =sorry=):
+  =disk_merkle_prefix_domain_separation=,
+  =disk_atomic_rename_and_checksum_fail_closed=,
+  =three_tier_disk_lru_budget_conservation=, and
+  =q8_tier3_disk_io_and_capacity_amplification=.
 
 * Model-to-Implementation Correspondence
 
