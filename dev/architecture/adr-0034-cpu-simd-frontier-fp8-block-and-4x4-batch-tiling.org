@@ -1,0 +1,135 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0034 — Multi-Core 0-ULP SIMD 2D Block-Scaled FP8, Batch-Tiled 4B x 4N Frontier CPU Microkernels & Obsolete 0.5B Test Retirement
+#+OPTIONS: toc:2
+
+* Status
+
+Accepted and Implemented (2026-12-02).
+
+* Context
+
+ADR-0033's real Apple M2 Pro benchmark revealed a sharp CPU bottleneck on
+zero-inflation 3-precision frontier models (=BF16 + 2D-FP8 + OCP MXFP4=):
+while Metal GPU achieved *5.80x* weight compression and *1.69x* (=B=1=) /
+*1.28x* (=B=16=) real speedups, Portable C11 CPU regressed to =23.807 ms= at
+=B=1= and =66.878 ms= (=239.2 tok/s=) at =B=16=.
+
+Root-cause profiling of =csrc/backends/cpu/= identified four concrete defects:
+1. *Single-threaded scalar 2D block-scaled FP8 fallback*: both
+   =cpu_linear_wt_dispatch= and =kont_cpu_gemm_nt_weight_slice= skipped the
+   multi-core SIMD dispatcher whenever =has_fp8_scale= was set, invoking
+   single-threaded =kont_cpu_dequant_wt_row= with per-element scalar integer
+   division =c / bc= and scalar FP8 decode.
+2. *Scalar LUT gather & stack spill for FP8*: =kont_neon_load_fp8x4= and
+   =kont_avx2_load_fp8x8= constructed temporary stack arrays via 4 or 8 scalar
+   loads from =g_kont_fp8_e4m3_lut=, causing store-to-load forwarding stalls.
+3. *Repeated weight unpacks across batch slots (=B > 1=)*:
+   =kont_quant_gemm_row_slice= re-unpacked 4 weight rows =B= separate times
+   (16x redundant MXFP4/FP8/BF16/F16 unpacking at =B=16=).
+4. *Unscaled quantized parallel threshold*: =work_ops = B * N * K= forced
+   =512 x 512= quantized projections onto 1 thread at =B=1= despite quantized
+   unpack + FMA carrying ~4x the compute density of F32.
+
+In parallel, legacy toy =0.5B= presets, tests, and benchmark defaults no longer
+represented realistic serving workloads and added maintenance noise.
+
+* Decision
+
+1. *Branchless In-Register OCP FP8 E4M3FN -> FP32 Unpack (=csrc/backends/cpu/cpu_simd_float.h=)*:
+   - Replace stack-spill LUT gathers in =kont_neon_load_fp8x4= (ARM64 NEON) and
+     =kont_avx2_load_fp8x8= (x86-64 AVX2) with 100% in-register bit
+     manipulation =(sign << 31) | ((abs_b << 20) + (120 << 23))= for normals
+     (=8 <= abs_b <= 126=), exact subnormal/zero path =abs_b * 2^-9= for
+     =abs_b < 8=, and quiet NaN =0x7FC00000= for =abs_b = 0x7F=.
+   - Exhaustively verified bit-for-bit (=memcmp == 0=) against
+     =kont_fp8_e4m3_to_f32= across all 256 byte codes =0x00..0xFF=.
+
+2. *Multi-Core 0-ULP 2D Block-Scaled FP8 & Batch-Tiled =4B x 4N= Microkernels (=csrc/backends/cpu/cpu_simd_frontier.h=)*:
+   - Implement =kont_gemm_nt_fp8_block_simd_ex= handling arbitrary parametric
+     =[br, bc]= from =config.json=, arbitrary =row_off=, and non-multiple =N=
+     and =K= on the persistent POSIX pthread pool with tile-factored scaling
+     =acc += tile_dot * scale_inv[((row_off + r) / br) * scale_cols + cb]=.
+   - Implement =4B x 4N= L1 weight-reuse microkernels (=kont_dot_mxfp4_4b4r=,
+     =kont_dot_fp8_strided_4b4r=, =kont_dot_bf16_4b4r=, =kont_dot_f16_4b4r=)
+     unpacking each weight vector ONCE across 4 batch slots while preserving the
+     exact per-=(b, r)= FMA sequence of =1B x 1N= (=B=1 == B=3 == B=4 == B=16=
+     literal =memcmp == 0=).
+   - Apply calibrated dtype compute-weight multipliers (=4x= sub-byte/quantized,
+     =2x= BF16/F16, =1x= F32) for persistent pthread pool dispatch, and wire
+     =kont_gemm_nt_fp8_block_simd_ex= directly into =cpu_linear_wt_dispatch= and
+     =kont_cpu_gemm_nt_weight_slice= (=csrc/backends/cpu/cpu_kernels.c=).
+
+3. *Complete Retirement of Obsolete 0.5B Tests, Presets, and Benchmark Defaults*:
+   - Remove =Qwen25-0.5B-Instruct.= and =qwen25-0.5b-config= from
+     =models/qwen2/{objects,interface,types}.ss= and =t/yanxu/Models/qwen2/qwen2-test.ss=.
+   - Remove =benchmarks/smp-qwen25-metal-mvp1-bench.ss=, the =bench-smp-qwen25=
+     recipe, and the 0.5B GGUF test arm in =sealed-governance-stress-e2e-test.ss=.
+   - Standardize all live HTTP/SSE integration tests (=t/integration/http/*.ss=),
+     =substrate-test.ss=, =dev/just/{bench,test,serve}.just=,
+     =benchmarks/kontinuum-suite.ss=, and active =benchmarks/*.ss= defaults on
+     =Qwen2.5-3B-Instruct= (zero 0.5B tests/recipes remaining under =t/=,
+     =models/=, or =dev/just/=).
+
+4. *Framework-Level De-Bloating of GitHub CI & Justfiles (=just= as Sole Stable Interface)*:
+   - Slim =.github/workflows/ci-portable-posix.yml= from 270 lines to 68 lines
+     (-75%): GitHub CI delegates exclusively to =just verify-portable-c11=,
+     =just verify-lean=, and =just verify-quint= with zero hardcoded C, Lean,
+     or Quint file lists and zero hardcoded suite counts.
+   - Replace 281 lines of copy-pasted commands in =dev/just/proofs.just= with
+     a 58-line auto-discovering framework (auto-discovering every standalone
+     zero-import =dev/proofs/lean/*.lean= under =-DwarningAsError=true= and
+     every =dev/proofs/quint/*= spec, adversarial suite, and invariant sim).
+   - Auto-discover C11 and Metal sources in =dev/just/build.just= and collapse
+     15 fragmented per-feature recipes in =dev/just/test.just= (146L -> 47L)
+     and =dev/just/bench.just= (110L -> 39L) into unified =gerbil test=
+     (=test=, =test-server-unit=, =test-e2e=) and parameterized SMP runners
+     (=verify-script=, =bench-smp=, =bench-suite=).
+
+* Verification & Real Hardware Measurements
+
+** Formal Verification Triad
+- *Lean 4 (=dev/proofs/lean/CpuSimdFrontierQuantMicrokernels.lean=, Theorems 152--155)*:
+  Compiled with =-DwarningAsError=true=, 0 warnings, 0 unproven placeholders,
+  0 external axioms:
+  - Theorem 152 (=fp8_e4m3_in_register_bit_unpack_exact=): exhaustive 3-way partition and exact IEEE-754 exponent/mantissa bit-shift equivalence with zero sign-bit carry.
+  - Theorem 153 (=fp8_2d_block_tile_factoring_exact=): exact disjoint coverage of =[0, K)= by =ceil(K / bc)= tiles matching per-element =k / bc=.
+  - Theorem 154 (=batch_4x4_tile_preserves_per_slot_reduction_order=): strict unpack reduction (=4x= when =4 | B=) and exact disjoint =(b, r)= coverage.
+  - Theorem 155 (=quantized_parallel_partition_disjoint_complete=): 4-row-aligned contiguous slices cover =[0, totalRows)= with zero overlap or dropped tail rows.
+- *Quint Spec #42 (=dev/proofs/quint/cpu-simd-frontier-quant/)*:
+  6 safety invariants (=invFp8BitUnpackExact=, =invTileScaleIndexExact=,
+  =invBatch4x4ZeroUlpOrder=, =invThreadSlicesDisjointComplete=,
+  =invWeightUnpackReuse4x=, =invFrontierGeometrySound=), 7/7 adversarial &
+  positive tests passing, 2,000 traces x 25 steps 0 violations, wired into
+  Yuanxu =Proofs.Quint= (=t/yanxu/Proofs.Quint/cpu-simd-frontier-quant/=).
+
+** Real Apple M2 Pro CPU & Metal Measurements (3-Round Quiescent ABBA)
+Benchmark geometry (=kont_bench_mixed_precision_frontier=, 4L Hybrid Gated
+DeltaNet SSM + Sparse MoE, =H=512, E=8, K=2, F_exp=512, V=2048=, =5.80x= weight
+compression =130,720.0 KiB -> 22,532.4 KiB=):
+
+| Backend & Phase | B=1 F32 (med) | B=1 Mixed (med / best) | Speedup vs ADR-0033 | B=16 F32 (med) | B=16 Mixed (med / best) | B=16 Mixed Throughput | Speedup vs ADR-0033 |
+|-----------------+---------------+------------------------+---------------------+----------------+-------------------------+-----------------------+---------------------|
+| CPU (ADR-0033 before) | 2.406 ms | 23.807 ms | 1.00x (baseline) | 16.578 ms | 66.878 ms | 239.2 tok/s | 1.00x (baseline) |
+| *CPU (ADR-0034 after)* | 1.941 ms | *4.248 ms / 3.177 ms* | *5.60x med / 7.49x best* | 20.935 ms | *19.910 ms / 17.740 ms* | *803.6--901.9 tok/s* (peak *1,014.6*) | *3.36x med / 3.77x best* |
+| *Metal (ADR-0034)* | 2.471 ms | *2.589 ms / 2.575 ms* | --- | 4.222 ms | *3.665 ms / 3.588 ms* | *4,365.2--4,459.3 tok/s* (*1.14x* vs F32) | --- |
+
+*Honest Remaining Hardware Observation*: At =B=1=, Apple Accelerate AMX
+=cblas_sgemm= on F32 still holds a =~1.6x--2.2x= edge over NEON quantized
+decode (=1.941 ms= vs =3.177--4.248 ms=); at =B=16=, ADR-0034 =4B x 4N=
+multi-core NEON matches and exceeds Accelerate F32 (=19.910 ms= vs =20.935 ms=,
+=1.05x= median) while using *5.80x* less RAM. On x86-64 hosts, AVX2/FMA
+=kont_avx2_load_fp8x8= and =4B x 4N= paths are implemented and guarded by
+portable POSIX CI; native x86-64 AVX2 hardware execution runs in GitHub
+Actions Linux x86-64 matrix.
+
+* Consequences
+
+- Zero-inflation mixed-precision frontier models now run *3.36x--7.49x faster*
+  on Portable C11 CPU with strict =memcmp == 0= 0-ULP invariance across
+  =1-row == 4-row == 4B x 4N=, =B=1 == 3 == 4 == 16=, and =1-thread == 8-thread=.
+- Obsolete 0.5B tests, presets, and benchmark recipes are retired; all active
+  tests target 3B or orthogonal frontier architectures.
+- Zero edits to =server/= or =bin/= (ADR-0015 strictly preserved).

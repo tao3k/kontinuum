@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Kontinuum MVP-2A Quantized Q4_0 (Group-32, 4.5 bits/weight) Metal 0-ULP GPU Suite.
-;;; Runs on BOTH real HuggingFace `Qwen/Qwen2.5-0.5B-Instruct` (0.5B) AND multi-shard
+;;; Runs on BOTH real HuggingFace `Qwen/Qwen2.5-3B-Instruct` (0.5B) AND multi-shard
 ;;; `Qwen/Qwen2.5-3B-Instruct` (3.09B params, 36L/2048d/16h/2kv/11008ffn/151,936v)!
 ;;;
 ;;; Verifies live on real multi-shard weights:

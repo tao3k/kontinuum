@@ -5,7 +5,7 @@
 ;;; ModelSpec Graph IR + SRFI-226 Byte-DFA COW Repair Live E2E Verification
 ;;; (`benchmarks/model-spec-and-srfi226-repair-verify.ss`):
 ;;;   - Direction A: Declarative `ModelSpec` Graph IR (4 topologies + rename
-;;;     invariance + live `Qwen2.5-0.5B-Instruct`) & real bare-`MTLBuffer`
+;;;     invariance + live `Qwen2.5-3B-Instruct`) & real bare-`MTLBuffer`
 ;;;     external `MPSMatrixMultiplication` provider (`kappa` speedup + Audit0ULP
 ;;;     zero-external-dispatch isolation).
 ;;;   - Direction B: Live SRFI-226 delimited continuation + C11 Byte-DFA +
@@ -71,7 +71,7 @@
                         (cons idev ofd))
                       (cons #f -1)))
          (st (make-server-state
-               "Qwen2.5-0.5B-Instruct" model tok digit-tbl arena engine bctx bctx-pf radix
+               "Qwen2.5-3B-Instruct" model tok digit-tbl arena engine bctx bctx-pf radix
                8 512 256 kv-bytes 16 64
                (make-hash-table) (make-hash-table)
                (make-live-fact-store)
@@ -274,7 +274,7 @@
    ((and (pair? args) (equal? (car args) "worker"))
     (run-worker-proc (list-ref args 1) (list-ref args 2) (list-ref args 3) (list-ref args 4)))
    (else
-    (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+    (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct"))
           (exe  (or (and (pair? (command-line)) (car (command-line)))
                     ".gerbil/bin/kontinuum-model-spec-repair-verify")))
       (run-coordinator exe mdir)))))

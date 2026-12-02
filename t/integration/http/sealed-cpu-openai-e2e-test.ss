@@ -17,17 +17,17 @@
           (filter string?
                   (list (getenv "KONTINUUM_CPU_MODEL_DIR" #f)
                         (getenv "KONTINUUM_MODEL_DIR" #f)
-                        ".cache/models/Qwen2.5-0.5B-Instruct"
-                        "../../kontinuum/.cache/models/Qwen2.5-0.5B-Instruct"))))
+                        ".cache/models/Qwen2.5-3B-Instruct"
+                        "../../kontinuum/.cache/models/Qwen2.5-3B-Instruct"))))
     (let lp ((xs candidates))
       (cond
-        ((null? xs) ".cache/models/Qwen2.5-0.5B-Instruct")
+        ((null? xs) ".cache/models/Qwen2.5-3B-Instruct")
         ((file-exists? (car xs)) (car xs))
         (else (lp (cdr xs)))))))
 
 (def sealed-cpu-openai-e2e-test
   (test-suite "Sealed 5-Route OpenAI Live E2E on Portable POSIX C11 SMP CPU (Pure Scheme)"
-    (test-case "Live KONTINUUM_BACKEND=cpu Qwen2.5-0.5B Q4_0 HTTP/SSE, Sampler, Byte-DFA & Tool Calls"
+    (test-case "Live KONTINUUM_BACKEND=cpu Qwen2.5-3B Q4_0 HTTP/SSE, Sampler, Byte-DFA & Tool Calls"
       (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
              (model-dir (%resolve-cpu-model-dir))
              (port (%pick-free-port)))

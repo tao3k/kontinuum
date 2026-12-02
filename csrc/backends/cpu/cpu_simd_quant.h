@@ -570,7 +570,10 @@ static void kont_dot_mxfp4_4rows(const float *a, const uint8_t *w0, uint32_t K,
 
 /* =========================================================================
  * 7. Unified Pthread Row-Tiled Multi-Quant GEMM Dispatcher & 0-ULP Verifier
+ *    Includes ADR-0034 4B x 4N L1 weight-reuse & 2D block-scaled FP8 kernels.
  * ========================================================================= */
+
+#include "cpu_simd_frontier.h"
 
 typedef struct {
     float         *y;
@@ -587,11 +590,48 @@ static void kont_quant_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
     const kont_quant_gemm_task_t *t = (const kont_quant_gemm_task_t *)raw;
     const uint32_t B = t->B, N = t->N, K = t->K;
     const size_t rb = t->row_bytes;
+    const int use_4b4r = (t->dtype == KONT_DTYPE_MXFP4 ||
+                          t->dtype == KONT_DTYPE_FP8_E4M3 ||
+                          t->dtype == KONT_DTYPE_BF16 ||
+                          t->dtype == KONT_DTYPE_F16);
     uint32_t r = r_lo;
 
     for (; r + 4u <= r_hi; r += 4u) {
         const uint8_t *wr = t->w + (size_t)r * rb;
-        for (uint32_t b = 0u; b < B; ++b) {
+        uint32_t b = 0u;
+        if (use_4b4r) {
+            for (; b + 4u <= B; b += 4u) {
+                const float *x0 = t->x + (size_t)(b + 0u) * K;
+                const float *x1 = t->x + (size_t)(b + 1u) * K;
+                const float *x2 = t->x + (size_t)(b + 2u) * K;
+                const float *x3 = t->x + (size_t)(b + 3u) * K;
+                float out4[4][4];
+                switch (t->dtype) {
+                    case KONT_DTYPE_MXFP4:
+                        kont_dot_mxfp4_4b4r(x0, x1, x2, x3, wr, K, out4);
+                        break;
+                    case KONT_DTYPE_FP8_E4M3:
+                        kont_dot_fp8_strided_4b4r(x0, x1, x2, x3,
+                                                  wr, wr + rb, wr + 2u * rb, wr + 3u * rb, K, out4);
+                        break;
+                    case KONT_DTYPE_BF16:
+                        kont_dot_bf16_4b4r(x0, x1, x2, x3, (const uint16_t *)wr, K, out4);
+                        break;
+                    case KONT_DTYPE_F16:
+                        kont_dot_f16_4b4r(x0, x1, x2, x3, (const uint16_t *)wr, K, out4);
+                        break;
+                    default:
+                        memset(out4, 0, sizeof(out4));
+                        break;
+                }
+                for (uint32_t bi = 0u; bi < 4u; ++bi) {
+                    float *yb = t->y + (size_t)(b + bi) * N + r;
+                    yb[0] = out4[bi][0]; yb[1] = out4[bi][1];
+                    yb[2] = out4[bi][2]; yb[3] = out4[bi][3];
+                }
+            }
+        }
+        for (; b < B; ++b) {
             const float *xb = t->x + (size_t)b * K;
             float o0 = 0.0f, o1 = 0.0f, o2 = 0.0f, o3 = 0.0f;
             switch (t->dtype) {
@@ -635,19 +675,20 @@ static int kont_gemm_nt_quant_simd_ex(kont_dtype_t dtype, float *y, const float 
                                       uint32_t max_threads, int force_parallel) {
     if (!y || !x || !w || B == 0u || N == 0u || K == 0u) return 0;
     size_t row_bytes = 0u;
+    uint64_t cost_mult = 1ULL;
     switch (dtype) {
-        case KONT_DTYPE_F32:      row_bytes = (size_t)K * sizeof(float); break;
-        case KONT_DTYPE_F16:      kont_cpu_f16_lut_ensure(); row_bytes = (size_t)K * sizeof(uint16_t); break;
-        case KONT_DTYPE_BF16:     row_bytes = (size_t)K * sizeof(uint16_t); break;
-        case KONT_DTYPE_FP8_E4M3: kont_cpu_fp8_lut_ensure(); row_bytes = (size_t)K; break;
-        case KONT_DTYPE_Q8_0:     if ((K & 31u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 5u) * 34u; break;
-        case KONT_DTYPE_Q4_K_M:   if ((K & 255u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 8u) * 144u; break;
-        case KONT_DTYPE_Q6_K:     if ((K & 255u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 8u) * 210u; break;
-        case KONT_DTYPE_MXFP4:    if ((K & 31u) != 0u) return 0; row_bytes = (size_t)(K >> 5u) * 17u; break;
+        case KONT_DTYPE_F32:      row_bytes = (size_t)K * sizeof(float); cost_mult = 1ULL; break;
+        case KONT_DTYPE_F16:      kont_cpu_f16_lut_ensure(); row_bytes = (size_t)K * sizeof(uint16_t); cost_mult = 2ULL; break;
+        case KONT_DTYPE_BF16:     row_bytes = (size_t)K * sizeof(uint16_t); cost_mult = 2ULL; break;
+        case KONT_DTYPE_FP8_E4M3: kont_cpu_fp8_lut_ensure(); row_bytes = (size_t)K; cost_mult = 4ULL; break;
+        case KONT_DTYPE_Q8_0:     if ((K & 31u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 5u) * 34u; cost_mult = 4ULL; break;
+        case KONT_DTYPE_Q4_K_M:   if ((K & 255u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 8u) * 144u; cost_mult = 4ULL; break;
+        case KONT_DTYPE_Q6_K:     if ((K & 255u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 8u) * 210u; cost_mult = 4ULL; break;
+        case KONT_DTYPE_MXFP4:    if ((K & 31u) != 0u) return 0; row_bytes = (size_t)(K >> 5u) * 17u; cost_mult = 4ULL; break;
         default: return 0;
     }
     kont_quant_gemm_task_t task = { y, x, (const uint8_t *)w, row_bytes, B, N, K, dtype };
-    uint64_t work_ops = (uint64_t)B * (uint64_t)N * (uint64_t)K;
+    uint64_t work_ops = (uint64_t)B * (uint64_t)N * (uint64_t)K * cost_mult;
     kont_cpu_pool_parallel_for_ex(kont_quant_gemm_row_slice, &task, N, work_ops, max_threads, force_parallel);
     return 1;
 }

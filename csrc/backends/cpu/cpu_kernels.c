@@ -444,6 +444,9 @@ static void cpu_linear_wt_dispatch(const kont_weight_tensor_t *wt, float *y, con
         kont_gemm_nt_f32(y, x, (const float *)wt->data, B, N, K, det);
         return;
     }
+    if (has_fp8_scale && kont_gemm_nt_fp8_block_simd_ex(wt, 0u, y, x, B, N, K, 0u, 0)) {
+        return;
+    }
     if (!has_fp8_scale && kont_gemm_nt_quant_simd_ex(wt->dtype, y, x, wt->data, B, N, K, 0u, 0)) {
         return;
     }
@@ -527,6 +530,9 @@ void kont_cpu_gemm_nt_weight_slice(float *y, const float *x, const float *w_f32,
                                           tot_rows, row_off, B, N, K, 0u, 0);
             return;
         }
+        if (has_fp8_scale && kont_gemm_nt_fp8_block_simd_ex(wt, row_off, y, x, B, N, K, 0u, 0)) {
+            return;
+        }
         const kont_dtype_traits_t *tr = kont_dtype_traits(wt->dtype);
         if (!has_fp8_scale && tr && tr->block_elems > 0u && (K % tr->block_elems) == 0u) {
             size_t row_bytes = ((size_t)K / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
@@ -552,6 +558,10 @@ void kont_cpu_gemm_nt_weight_slice(float *y, const float *x, const float *w_f32,
 
 float kont_cpu_dot_f32_0ulp(const float *a, const float *b, uint32_t n) {
     return kont_dot_f32_1row(a, b, n);
+}
+
+int32_t kont_verify_cpu_simd_frontier_0ulp(void) {
+    return kont_verify_cpu_simd_frontier_0ulp_impl();
 }
 
 static void cpu_dequant_embed_wt(const kont_weight_tensor_t *wt, int32_t tid, float *xrow, uint32_t H) {

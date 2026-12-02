@@ -59,7 +59,7 @@
 
     (test-case "Part 2: Live SMP kontinuum-serve Sealed 5-Route OpenAI + Graph-KV + Marlin Loop"
       (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
-             (model-dir (%resolve-cache-model "Qwen2.5-0.5B-Instruct" "KONTINUUM_MODEL_DIR"))
+             (model-dir (%resolve-cache-model "Qwen2.5-3B-Instruct" "KONTINUUM_MODEL_DIR"))
              (port (%pick-free-port)))
         (check (file-exists? serve-bin) => #t)
         (check (file-exists? model-dir) => #t)
@@ -292,7 +292,7 @@
                   ;; 19. Exact marlin-agent-core OpenAiCompatibleHttpClient wire-format loop
                   (let-values (((st-m rm)
                                 (%http-json port "POST" "/v1/chat/completions"
-                                  (hash ("model" (or (%hget h0 "model") "Qwen2.5-0.5B-Instruct"))
+                                  (hash ("model" (or (%hget h0 "model") "Qwen2.5-3B-Instruct"))
                                         ("messages"
                                          (list (hash ("role" "system") ("content" "You are a concise verification assistant."))
                                                (hash ("role" "user") ("content" "Reply with one short line confirming status."))))

@@ -16,5 +16,5 @@ build-serve: build-native-lib build-smp-upstream
 
 # Compile and launch the True-SMP Continuous-Batching OpenAI HTTP/SSE inference server (zero Python/Rust).
 [group('serve')]
-serve port="8080" model_dir=".cache/models/Qwen2.5-0.5B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8": build-serve
+serve port="8080" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype="q4_0" backend="auto" format="auto" workers="8": build-serve
     KONTINUUM_PORT="{{ port }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" KONTINUUM_FORMAT="{{ format }}" "{{ smp_serve_bin }}" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"

@@ -74,7 +74,7 @@ local HuggingFace weights (=Qwen/Qwen2.5-0.5B-Instruct= and
 
 #+begin_src sh
 # Canonical scenario-driven pure-Scheme live HTTP/SSE benchmark suite (ADR-0013 Stage 3B, zero Python)
-just bench-suite all 0.5b             # single-req + spec-coexec + cpu-vs-metal + tiering-13k ABBA
+just bench-suite all 3b               # single-req + spec-coexec + cpu-vs-metal + tiering-13k ABBA
 just bench-suite tiering-13k 3b       # Stage 3A 3B-Q4 13.2K ABBA Monolithic vs Sliced Pipelined
 just bench-suite spec-coexec both     # Stage 2 ABBA Byte-DFA + Seeded Sampling + Logprobs (0.5B & 3B)
 just bench-suite multi-choice both    # ADR-0018 ABBA Native COW n=4 & n=8 Multi-Choice Fan-Out (0.5B & 3B)

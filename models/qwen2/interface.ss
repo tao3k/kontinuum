@@ -15,8 +15,6 @@
       scope-contract: Qwen2ScopeType
       exports:
       (.o Qwen2Spec.: impl.Qwen2Spec.
-          Qwen25-0.5B-Instruct.: impl.Qwen25-0.5B-Instruct.
           Qwen25-3B-Instruct.: impl.Qwen25-3B-Instruct.
-          qwen25-0.5b-config: impl.qwen25-0.5b-config
           qwen25-3b-config: impl.qwen25-3b-config))
   features: (.o))

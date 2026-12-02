@@ -27,11 +27,11 @@
   (let ((candidates
           (filter string?
                   (list (getenv "KONTINUUM_MODEL_DIR" #f)
-                        ".cache/models/Qwen2.5-0.5B-Instruct"
-                        "../../kontinuum/.cache/models/Qwen2.5-0.5B-Instruct"))))
+                        ".cache/models/Qwen2.5-3B-Instruct"
+                        "../../kontinuum/.cache/models/Qwen2.5-3B-Instruct"))))
     (let lp ((xs candidates))
       (cond
-        ((null? xs) ".cache/models/Qwen2.5-0.5B-Instruct")
+        ((null? xs) ".cache/models/Qwen2.5-3B-Instruct")
         ((file-exists? (car xs)) (car xs))
         (else (lp (cdr xs)))))))
 

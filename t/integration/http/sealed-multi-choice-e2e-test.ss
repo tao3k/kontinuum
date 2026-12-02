@@ -29,7 +29,7 @@
 (export sealed-multi-choice-e2e-test)
 
 (def (%resolve-model-dir)
-  (%resolve-cache-model "Qwen2.5-0.5B-Instruct" "KONTINUUM_MODEL_DIR"))
+  (%resolve-cache-model "Qwen2.5-3B-Instruct" "KONTINUUM_MODEL_DIR"))
 
 (def (%run-multi-choice-backend-suite serve-bin model-dir backend)
   (let* ((port (%pick-free-port))

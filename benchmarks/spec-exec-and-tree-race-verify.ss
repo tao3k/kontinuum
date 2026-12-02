@@ -5,7 +5,7 @@
 ;;; Executing ModelSpec Graph IR + Batched 4-Branch SRFI-226 Tree-Race E2E Verification
 ;;; (`benchmarks/spec-exec-and-tree-race-verify.ss`):
 ;;;   - Executing ModelSpec + FP16 MPS: Executing `ModelSpec` Graph IR across GQA/QK-Norm/MLA+MoE +
-;;;     Real `Qwen2.5-0.5B-Instruct` FP16 Safetensors bare-`MTLBuffer`
+;;;     Real `Qwen2.5-3B-Instruct` FP16 Safetensors bare-`MTLBuffer`
 ;;;     `metal-mps-ext-v1` vs `Audit0ULP` speedup & top-1 parity.
 ;;;   - Batched 4-Branch SRFI-226 Tree-Race: 4-Branch Shared-Prefix Batched GPU Wave (`B=4`, `prefills=1`)
 ;;;     SRFI-226 + C11 Byte-DFA + zero-KV-copy COW Tree-Repair (zero sibling stall on
@@ -69,7 +69,7 @@
                         (cons idev ofd))
                       (cons #f -1)))
          (st (make-server-state
-               "Qwen2.5-0.5B-Instruct" model tok digit-tbl arena engine bctx bctx-pf radix
+               "Qwen2.5-3B-Instruct" model tok digit-tbl arena engine bctx bctx-pf radix
                8 512 256 kv-bytes 16 64
                (make-hash-table) (make-hash-table)
                (make-live-fact-store)
@@ -270,7 +270,7 @@
    ((and (pair? args) (equal? (car args) "worker"))
     (run-worker-proc (list-ref args 1) (list-ref args 2) (list-ref args 3) (list-ref args 4)))
    (else
-    (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+    (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct"))
           (exe  (or (and (pair? (command-line)) (car (command-line)))
                     ".gerbil/bin/kontinuum-spec-tree-race-verify")))
       (run-coordinator exe mdir)))))

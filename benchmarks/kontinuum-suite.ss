@@ -26,16 +26,10 @@
 
 (import "lib/eval-http.ss")
 
-(def (resolve-model-spec tag dtype-override)
-  (cond
-   ((string=? tag "3b")
-    (values "Qwen2.5-3B-Instruct"
-            ".cache/models/Qwen2.5-3B-Instruct"
-            (if (and dtype-override (> (string-length dtype-override) 0)) dtype-override "q4_0")))
-   (else
-    (values "Qwen2.5-0.5B-Instruct"
-            ".cache/models/Qwen2.5-0.5B-Instruct"
-            (if (and dtype-override (> (string-length dtype-override) 0)) dtype-override "f16")))))
+(def (resolve-model-spec _tag dtype-override)
+  (values "Qwen2.5-3B-Instruct"
+          ".cache/models/Qwen2.5-3B-Instruct"
+          (if (and dtype-override (> (string-length dtype-override) 0)) dtype-override "q4_0")))
 
 (def (make-repo-spine prefix idx repeat-k)
   (let* ((tag (string-append prefix "_R" (number->string idx)))
@@ -315,7 +309,7 @@
 ;; ============================================================================
 (def (run-scenario-cpu-vs-metal serve-bin)
   (displayln "\n=== Scenario: cpu-vs-metal (Portable POSIX C11 SMP CPU vs Metal Parity) ===")
-  (let* ((model-dir ".cache/models/Qwen2.5-0.5B-Instruct")
+  (let* ((model-dir ".cache/models/Qwen2.5-3B-Instruct")
          (run-be
           (lambda (be)
             (let* ((port (pick-free-port))
@@ -335,7 +329,7 @@
                 (finally (kill-pid! pid) (with-catch void (lambda () (process-status proc))) (close-port proc))))))
          (cpu (run-be "cpu"))
          (mtl (run-be "metal")))
-    (displayln "  [cpu-vs-metal 0.5B-Q4] CPU=" (r1 (hget cpu "ms")) "ms (" (r1 (hget cpu "tok_s"))
+    (displayln "  [cpu-vs-metal 3B-Q4] CPU=" (r1 (hget cpu "ms")) "ms (" (r1 (hget cpu "tok_s"))
                " tok/s) vs Metal=" (r1 (hget mtl "ms")) "ms (" (r1 (hget mtl "tok_s"))
                " tok/s) | exact_text_parity=" (equal? (hget cpu "txt") (hget mtl "txt"))
                " | reply=" (hget cpu "txt"))
@@ -524,37 +518,25 @@
 (def (run-scenario-quant-tiled serve-bin)
   (displayln "\n=== Scenario: quant-tiled (ADR-0021 Parametric 0-ULP AMX Multi-Quant ABBA) | " (host-uptime) " ===")
   (force-output)
-  (when (file-exists? ".cache/models/qwen25-0.5b-q8_0.gguf")
-    (run-quant-tiled-arm serve-bin "0.5B-q8_0.gguf(mmap)" ".cache/models/qwen25-0.5b-q8_0.gguf" "auto"
-                         (list "KONTINUUM_TOKENIZER_PATH=.cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json")))
   (for-each
     (lambda (dt)
-      (run-quant-tiled-arm serve-bin (string-append "0.5B-" dt) ".cache/models/Qwen2.5-0.5B-Instruct" dt))
+      (run-quant-tiled-arm serve-bin (string-append "3B-" dt) ".cache/models/Qwen2.5-3B-Instruct" dt))
     '("bf16" "fp8_e4m3" "q4_k_m" "q6_k")))
 
 (def (main . args)
   (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
          (scenario (if (pair? args) (car args) "all"))
-         (model-tag (if (and (pair? args) (pair? (cdr args))) (cadr args) "0.5b"))
+         (model-tag (if (and (pair? args) (pair? (cdr args))) (cadr args) "3b"))
          (dtype-ov (if (and (pair? args) (pair? (cdr args)) (pair? (cddr args))) (caddr args) "")))
     (unless (file-exists? serve-bin)
       (error "Missing .gerbil/bin/kontinuum-serve — run `just build-serve` first"))
     (cond
      ((string=? scenario "tiering-13k")
-      (if (string=? model-tag "both")
-        (begin (run-scenario-tiering-13k serve-bin "0.5b" "f16")
-               (run-scenario-tiering-13k serve-bin "3b" "q4_0"))
-        (run-scenario-tiering-13k serve-bin model-tag dtype-ov)))
+      (run-scenario-tiering-13k serve-bin model-tag dtype-ov))
      ((string=? scenario "spec-coexec")
-      (if (string=? model-tag "both")
-        (begin (run-scenario-spec-coexec serve-bin "0.5b" "q4_0")
-               (run-scenario-spec-coexec serve-bin "3b" "q4_0"))
-        (run-scenario-spec-coexec serve-bin model-tag dtype-ov)))
+      (run-scenario-spec-coexec serve-bin model-tag dtype-ov))
      ((string=? scenario "multi-choice")
-      (if (string=? model-tag "both")
-        (begin (run-scenario-multi-choice serve-bin "0.5b" "q4_0")
-               (run-scenario-multi-choice serve-bin "3b" "q4_0"))
-        (run-scenario-multi-choice serve-bin model-tag dtype-ov)))
+      (run-scenario-multi-choice serve-bin model-tag dtype-ov))
      ((string=? scenario "quant-tiled")
       (run-scenario-quant-tiled serve-bin))
      ((string=? scenario "single-req")

@@ -53,12 +53,23 @@ static inline float32x4_t kont_neon_load_bf16x4(const uint16_t *p) {
     return vreinterpretq_f32_u32(vshlq_n_u32(vmovl_u16(vld1_u16(p)), 16));
 }
 
+/* Branchless in-register OCP FP8 E4M3FN -> IEEE-754 FP32 unpack (ADR-0034):
+ * zero LUT memory gather, zero stack spill, bit-exact across all 256 codes. */
 static inline float32x4_t kont_neon_load_fp8x4(const uint8_t *p) {
-    float tmp[4] = {
-        g_kont_fp8_e4m3_lut[p[0]], g_kont_fp8_e4m3_lut[p[1]],
-        g_kont_fp8_e4m3_lut[p[2]], g_kont_fp8_e4m3_lut[p[3]]
-    };
-    return vld1q_f32(tmp);
+    uint32_t raw4 = 0u;
+    memcpy(&raw4, p, sizeof(uint32_t));
+    uint8x8_t  b8       = vreinterpret_u8_u32(vdup_n_u32(raw4));
+    uint32x4_t u        = vmovl_u16(vget_low_u16(vmovl_u8(b8)));
+    uint32x4_t sign_bit = vshlq_n_u32(vandq_u32(u, vdupq_n_u32(0x80u)), 24);
+    uint32x4_t abs_b    = vandq_u32(u, vdupq_n_u32(0x7Fu));
+    uint32x4_t norm_u   = vorrq_u32(sign_bit, vaddq_u32(vshlq_n_u32(abs_b, 20), vdupq_n_u32(120u << 23)));
+    uint32x4_t sub_mask = vcltq_u32(abs_b, vdupq_n_u32(8u));
+    float32x4_t sub_f   = vmulq_f32(vcvtq_f32_u32(abs_b), vdupq_n_f32(1.0f / 512.0f));
+    uint32x4_t sub_u    = vorrq_u32(sign_bit, vreinterpretq_u32_f32(sub_f));
+    uint32x4_t nan_mask = vceqq_u32(abs_b, vdupq_n_u32(0x7Fu));
+    uint32x4_t res_u    = vbslq_u32(sub_mask, sub_u, norm_u);
+    res_u               = vbslq_u32(nan_mask, vdupq_n_u32(0x7FC00000u), res_u);
+    return vreinterpretq_f32_u32(res_u);
 }
 
 static inline float32x4_t kont_neon_dot_s8x16_f32(const float *ap, int8x16_t q) {
@@ -102,14 +113,21 @@ static inline __m256 kont_avx2_load_bf16x8(const uint16_t *p) {
     return _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_cvtepu16_epi32(raw), 16));
 }
 
+/* Branchless in-register OCP FP8 E4M3FN -> IEEE-754 FP32 unpack (ADR-0034):
+ * zero LUT memory gather, zero stack spill, bit-exact across all 256 codes. */
 static inline __m256 kont_avx2_load_fp8x8(const uint8_t *p) {
-    float tmp[8] = {
-        g_kont_fp8_e4m3_lut[p[0]], g_kont_fp8_e4m3_lut[p[1]],
-        g_kont_fp8_e4m3_lut[p[2]], g_kont_fp8_e4m3_lut[p[3]],
-        g_kont_fp8_e4m3_lut[p[4]], g_kont_fp8_e4m3_lut[p[5]],
-        g_kont_fp8_e4m3_lut[p[6]], g_kont_fp8_e4m3_lut[p[7]]
-    };
-    return _mm256_loadu_ps(tmp);
+    __m128i b8       = _mm_loadl_epi64((const __m128i *)p);
+    __m256i u        = _mm256_cvtepu8_epi32(b8);
+    __m256i sign_bit = _mm256_slli_epi32(_mm256_and_si256(u, _mm256_set1_epi32(0x80)), 24);
+    __m256i abs_b    = _mm256_and_si256(u, _mm256_set1_epi32(0x7F));
+    __m256i norm_u   = _mm256_or_si256(sign_bit, _mm256_add_epi32(_mm256_slli_epi32(abs_b, 20), _mm256_set1_epi32(120 << 23)));
+    __m256i sub_mask = _mm256_cmpgt_epi32(_mm256_set1_epi32(8), abs_b);
+    __m256  sub_f    = _mm256_mul_ps(_mm256_cvtepi32_ps(abs_b), _mm256_set1_ps(1.0f / 512.0f));
+    __m256i sub_u    = _mm256_or_si256(sign_bit, _mm256_castps_si256(sub_f));
+    __m256i nan_mask = _mm256_cmpeq_epi32(abs_b, _mm256_set1_epi32(0x7F));
+    __m256  res      = _mm256_blendv_ps(_mm256_castsi256_ps(norm_u), _mm256_castsi256_ps(sub_u), _mm256_castsi256_ps(sub_mask));
+    res              = _mm256_blendv_ps(res, _mm256_castsi256_ps(_mm256_set1_epi32(0x7FC00000)), _mm256_castsi256_ps(nan_mask));
+    return res;
 }
 
 static inline __m256 kont_avx2_dot_s8x16_f32(const float *ap, __m128i q) {

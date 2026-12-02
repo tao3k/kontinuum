@@ -5,7 +5,7 @@
 ;;; Multi-Backend ModelSpec + 4-Process SIGKILL-Resilient Distributed Race E2E Verification
 ;;; (`benchmarks/crash-resilient-distributed-race-verify.ss`):
 ;;;   - Multi-Backend ModelSpec Self-Test: Cross-Backend `ModelSpec` self-test (GQA/QK-Norm/MLA/DSA/Hybrid-SSM/MoE)
-;;;     + live CPU == Metal 0-ULP parity on real `Qwen2.5-0.5B-Instruct`.
+;;;     + live CPU == Metal 0-ULP parity on real `Qwen2.5-3B-Instruct`.
 ;;;   - 4-Process SIGKILL-Resilient Race: 4 Separate OS Worker Processes (`worker-audit-1`, `worker-audit-2`,
 ;;;     `worker-audit-3`, `worker-fast-4`) over `:std/ensemble/network` (Mutual TLS +
 ;;;     Ed25519 DID + UCAN + binary DAG `:std/actor/serde`):
@@ -82,7 +82,7 @@
                         (cons idev ofd))
                       (cons #f -1)))
          (st (make-server-state
-               "Qwen2.5-0.5B-Instruct" model tok digit-tbl arena engine bctx bctx-pf radix
+               "Qwen2.5-3B-Instruct" model tok digit-tbl arena engine bctx bctx-pf radix
                8 512 256 kv-bytes 16 64
                (make-hash-table) (make-hash-table)
                (make-live-fact-store)
@@ -354,7 +354,7 @@
                      (list-ref args 4) (list-ref args 5) (list-ref args 6)
                      (list-ref args 7)))
    (else
-    (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+    (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct"))
           (exe  (or (and (pair? (command-line)) (car (command-line)))
                     ".gerbil/bin/kontinuum-crash-resilient-verify")))
       (run-coordinator exe mdir)))))

@@ -299,6 +299,6 @@
                       (exit 0))))))))))))
 
 (def (main . _args)
-  (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+  (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct"))
         (srv  (or (getenv "KONTINUUM_SERVE_BIN" #f) "/private/tmp/wt-pr2-converge/.gerbil/bin/kontinuum-serve")))
     (run-production-serve-cluster-verify srv mdir)))

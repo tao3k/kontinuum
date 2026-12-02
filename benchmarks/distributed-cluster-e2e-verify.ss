@@ -61,7 +61,7 @@
                         (cons idev ofd))
                       (cons #f -1)))
          (st (make-server-state
-               "Qwen2.5-0.5B-Instruct" model tok digit-tbl arena engine bctx bctx-pf radix
+               "Qwen2.5-3B-Instruct" model tok digit-tbl arena engine bctx bctx-pf radix
                8 512 256 kv-bytes 16 64
                (make-hash-table) (make-hash-table)
                (make-live-fact-store)
@@ -140,7 +140,7 @@
       (values p (list-ref parts 2) (string->address (list-ref parts 3))))))
 
 (def (run-coordinator-e2e exe-path)
-  (let* ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+  (let* ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct"))
          (tmp-dir (string-append "/tmp/kont-cluster-e2e-"
                                  (number->string (inexact->exact (round (* (##current-time-point) 1000.0))))))
          (_ (create-directory tmp-dir))

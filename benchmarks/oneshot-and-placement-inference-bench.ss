@@ -12,7 +12,7 @@
 ;;;        and on-demand `promote-one-shot-continuation!`.
 ;;;      - Benchmarks 20,000 suspend/resume cycles: native one-shot vs always-multi-shot
 ;;;        vs on-demand promotion (reporting driver execution mode transparently).
-;;;   2. Real Inference Workload Bridge (`Qwen2.5-0.5B-Instruct` FP16 Metal, 16 episodes):
+;;;   2. Real Inference Workload Bridge (`Qwen2.5-3B-Instruct` FP16 Metal, 16 episodes):
 ;;;      - 75% (12/16) common single-wait/single-resume paths (native one-shot default).
 ;;;      - 25% (4/16) semantic violation repair paths (explicit on-demand promotion +
 ;;;        `UnifiedCheckpointProtocol` zero-KV-copy COW fork `O(prefix_blocks)` + Byte-DFA).
@@ -726,7 +726,7 @@
             (drain-sigterm! p3 "serve-fast-3")))))))
 
 (def (main . _args)
-  (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+  (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct"))
         (srv  (or (getenv "KONTINUUM_SERVE_BIN" #f) "/private/tmp/wt-pr2-converge/.gerbil/bin/kontinuum-serve")))
     (verify-and-bench-native-oneshot!)
     (run-inference-bridge! mdir)

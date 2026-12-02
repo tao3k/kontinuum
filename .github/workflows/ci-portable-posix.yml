@@ -1,267 +1,80 @@
 # SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 # SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-name: Portable POSIX C11, Multi-Backend & Formal Verification Matrix
+# Portable POSIX C11 Substrate & Formal Verification CI (ADR-0009, ADR-0034).
+# Delegates exclusively to `just` as the single stable build/verify interface so
+# new C modules, Lean 4 proofs, and Quint specs are auto-discovered without
+# editing workflow YAML.
+
+name: Portable POSIX C11 Substrate & Formal Verification
 
 on:
   push:
-    branches: [main, "feat/**"]
+    branches: ["main", "feat/*"]
   pull_request:
-    branches: [main]
+    branches: ["main"]
 
 jobs:
-  portable-c11-matrix:
-    name: "Portable C11 (${{ matrix.label }})"
+  portable-c11-substrate:
+    name: "${{ matrix.label }}"
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - label: "Linux x86-64 AVX2/FMA/F16C"
+          - label: "Linux x86_64 (AVX2/FMA SIMD)"
             os: ubuntu-latest
             cflags: "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror -mavx2 -mfma -mf16c"
             expected_isa: "x86_64-avx2-fma"
-          - label: "Linux x86-64 C11 Scalar Fallback"
+          - label: "Linux x86_64 (Portable C11 Scalar)"
             os: ubuntu-latest
             cflags: "-O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -Werror -DKONT_CPU_FORCE_SCALAR"
             expected_isa: "c11-scalar"
-          - label: "macOS ARM64 NEON (Zero Metal/Accelerate)"
-            os: macos-latest
+          - label: "macOS ARM64 (NEON SIMD, zero Metal/Accelerate)"
+            os: macos-14
             cflags: "-O3 -std=c11 -Wall -Wextra -Werror"
             expected_isa: "arm64-neon"
-          - label: "macOS ARM64 C11 Scalar Fallback"
-            os: macos-latest
+          - label: "macOS ARM64 (Portable C11 Scalar)"
+            os: macos-14
             cflags: "-O3 -std=c11 -Wall -Wextra -Werror -DKONT_CPU_FORCE_SCALAR"
             expected_isa: "c11-scalar"
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
 
-      - name: Build & execute portable POSIX C11 verifier (zero Metal / zero Accelerate)
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p build-ci
-          PORTABLE_SRCS=(
-            core/topology core/platform_catalog core/dtype_traits
-            core/arena core/arena_dram core/arena_disk core/scheduler core/model core/model_spec core/mla_moe core/mla_moe_fixtures core/hybrid_ssm core/hybrid_ssm_cpu core/registry
-            core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler
-            verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch verify/verify_kv_quant verify/verify_disk_kv verify/verify_mla_moe verify/verify_mla_moe_gguf verify/verify_hybrid_ssm verify/verify_hybrid_ssm_spec verify/verify_mxfp4
-            formats/safetensors formats/safetensors_common formats/safetensors_mla_moe formats/safetensors_hybrid_ssm formats/safetensors_fp8_block formats/safetensors_hybrid_fp8 formats/safetensors_mxfp4 formats/quant_pack formats/gguf formats/gguf_writer
-            tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab
-            backends/cpu/cpu_kernels backends/cpu/cpu_backend
-            backends/linear/kontinuum_linear_registry
-            backends/ascend/ascend_backend
-            backends/rocm/rocm_backend
-            backends/vulkan/vulkan_backend
-          )
-          OBJS=()
-          for src in "${PORTABLE_SRCS[@]}"; do
-            obj="build-ci/$(echo "$src" | tr '/' '_').o"
-            cc ${{ matrix.cflags }} -fPIC -c \
-              -Icsrc/include -Icsrc/core -Icsrc/tokenizers \
-              "csrc/${src}.c" -o "${obj}"
-            OBJS+=("${obj}")
-          done
-          cc ${{ matrix.cflags }} -Icsrc/include \
-            csrc/tools/verify_portable_cpu.c "${OBJS[@]}" \
-            -lpthread -lm -o build-ci/verify_portable_cpu
-          OUT=$(./build-ci/verify_portable_cpu)
-          echo "$OUT"
-          echo "$OUT" | grep -q "simd_isa=${{ matrix.expected_isa }}"
-          echo "$OUT" | grep -q "gguf=8/8 mxfp4=ok sampler=ok"
-          echo "$OUT" | grep -q "PORTABLE_CPU_VERIFY_ALL_OK"
-          c++ -O3 -std=c++17 -Wall -Wextra -Werror \
-            -Icsrc/include -Icsrc/core -Icsrc/verify \
-            csrc/tools/verify_cuda_vmm_ci.cc "${OBJS[@]}" \
-            -lpthread -lm -o build-ci/verify_cuda_vmm_ci
-          CUDA_OUT=$(./build-ci/verify_cuda_vmm_ci)
-          echo "$CUDA_OUT"
-          echo "$CUDA_OUT" | grep -q "kernels=70"
-          echo "$CUDA_OUT" | grep -q "flash_gqa_mla_smem=ok"
-          echo "$CUDA_OUT" | grep -q "mixed_frontier_e2e=ok"
-          echo "$CUDA_OUT" | grep -q "CUDA_VMM_CI_VERIFY_ALL_OK"
-          cc ${{ matrix.cflags }} \
-            -Icsrc/include -Icsrc/core -Icsrc/verify \
-            csrc/tools/verify_accel_backends_ci.c "${OBJS[@]}" \
-            -lpthread -lm -o build-ci/verify_accel_backends_ci
-          ACCEL_OUT=$(./build-ci/verify_accel_backends_ci)
-          echo "$ACCEL_OUT"
-          echo "$ACCEL_OUT" | grep -q "ACCEL_BACKENDS_CI_VERIFY_ALL_OK"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: extractions/setup-just@v2
+      - name: Verify portable C11 substrate, CUDA 70-kernel CI & accelerator backends
+        env:
+          KONTINUUM_CPU_CFLAGS: ${{ matrix.cflags }}
+          KONTINUUM_EXPECTED_ISA: ${{ matrix.expected_isa }}
+          KONTINUUM_VERIFY_SCALAR: "0"
+        run: just verify-portable-c11
 
   lean4-formal-proofs:
-    name: "Lean 4 Formal Proofs (34 suites, 0 sorry)"
+    name: "Lean 4 Formal Proofs (auto-discovered, -DwarningAsError=true)"
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
+      - uses: actions/checkout@v4
+      - uses: extractions/setup-just@v2
       - name: Install elan & Lean 4
         shell: bash
         run: |
           set -euo pipefail
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain stable
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-
-      - name: Verify all 34 registered Lean 4 suites and zero sorry
-        shell: bash
-        run: |
-          set -euo pipefail
-          SUITES=(
-            dev/proofs/lean/ContinuationKV.lean
-            dev/proofs/lean/StreamingDualSlot.lean
-            dev/proofs/lean/AdaptivePrefillChunking.lean
-            dev/proofs/lean/KvTieringClosedLoopItl.lean
-            dev/proofs/lean/AsyncPrefetchEnvelopeItl.lean
-            dev/proofs/lean/CostGatedPrefetchLongCtx.lean
-            dev/proofs/lean/DramSlabPoolLifecycle.lean
-            dev/proofs/lean/CowDramDedupTiering.lean
-            dev/proofs/lean/SpeculativeCoexecDfaSampling.lean
-            dev/proofs/lean/SlicedPipelinedKvTiering.lean
-            dev/proofs/lean/KvQuantCompression.lean
-            dev/proofs/lean/Tier3DiskKvPersistence.lean
-            dev/proofs/lean/MultiChoiceCowFanout.lean
-            dev/proofs/lean/MlaLatentSparseMoe.lean
-            dev/proofs/lean/QuantizedMlaMoeDsa.lean
-            dev/proofs/lean/ParametricQuantTileInvariance.lean
-            dev/proofs/lean/GroupedAmxMlaMoeInvariance.lean
-            dev/proofs/lean/FrontierGgufAndCudaMlaMoe.lean
-            dev/proofs/lean/SafetensorsMlaMoeAndCudaExec.lean
-            dev/proofs/lean/HybridSsmCowCheckpoint.lean
-            dev/proofs/lean/SpeculativeHybridSsmConvergence.lean
-            dev/proofs/lean/BlockScaledFp8AndCudaAsyncGroupedMoe.lean
-            dev/proofs/lean/CudaTiledGemmAndWakeFdFp8E2e.lean
-            dev/proofs/lean/HybridSsmFp8AndCudaTimelineUnion.lean
-            dev/proofs/lean/StateAwarePrefixBoundary.lean
-            dev/proofs/lean/OcpMxfp4Microscaling.lean
-            dev/proofs/lean/CudaBoundedSmemFlashAttn.lean
-            dev/proofs/lean/HybridSsmSimdLineageAndSrfi226.lean
-            dev/proofs/lean/MixedPrecisionFrontierSafetensors.lean
-            dev/proofs/lean/ContinuationTreeContract.lean
-            dev/proofs/lean/TreeCancelRadixRefinement.lean
-            dev/proofs/lean/MultiLevelTreeRefinement.lean
-            dev/proofs/lean/CpuSimdQ4Invariance.lean
-            dev/proofs/lean/HardwareBackendTaxonomy.lean
-          )
-          for f in "${SUITES[@]}"; do
-            echo "Checking $f ..."
-            ! grep -En '\b(sorry|admit)\b' "$f"
-            lean "$f"
-          done
-          echo "LEAN_34_SUITES_OK"
+      - name: Verify all standalone Lean 4 proof suites via just
+        run: just verify-lean
 
   quint-formal-specs:
-    name: "Quint Formal Specs (42 models + 40 adversarial suites)"
+    name: "Quint Formal Specs (auto-discovered typecheck, adversarial & sim)"
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js & install Quint 0.33.0
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: extractions/setup-just@v2
+      - uses: actions/setup-node@v4
         with:
           node-version: "22"
-
       - name: Install Quint CLI
         shell: bash
         run: npm install -g @informalsystems/quint@0.33.0
-
-      - name: Typecheck 42 canonical Quint models & run all 40 adversarial mutant suites
-        shell: bash
-        run: |
-          set -euo pipefail
-          SPECS=(
-            dev/proofs/quint/continuation-kv-lifecycle/continuation_kv_lifecycle.qnt
-            dev/proofs/quint/tile-task-effect-safety/tile_task_effect_safety.qnt
-            dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback.qnt
-            dev/proofs/quint/async-metal-pipeline/async_metal_pipeline.qnt
-            dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch.qnt
-            dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache.qnt
-            dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline.qnt
-            dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier.qnt
-            dev/proofs/quint/lineage-batched-attention/lineage_batched_attention.qnt
-            dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch.qnt
-            dev/proofs/quint/execution-mode-selector/execution_mode_selector.qnt
-            dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator.qnt
-            dev/proofs/quint/match-guided-spec-scheduler/match_guided_spec_scheduler.qnt
-            dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill.qnt
-            dev/proofs/quint/streaming-lineage-dual-slot/streaming_lineage_dual_slot.qnt
-            dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking.qnt
-            dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl.qnt
-            dev/proofs/quint/async-prefetch-envelope-itl/async_prefetch_envelope_itl.qnt
-            dev/proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx.qnt
-            dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle.qnt
-            dev/proofs/quint/cow-dram-dedup-tiering/cow_dram_dedup_tiering.qnt
-            dev/proofs/quint/speculative-coexec-dfa-sampling/speculative_coexec_dfa_sampling.qnt
-            dev/proofs/quint/sliced-pipelined-kv-tiering/sliced_pipelined_kv_tiering.qnt
-            dev/proofs/quint/kv-quant-tiering/kv_quant_tiering.qnt
-            dev/proofs/quint/tier3-disk-kv-store/tier3_disk_kv_store.qnt
-            dev/proofs/quint/multi-choice-cow-fanout/multi_choice_cow_fanout.qnt
-            dev/proofs/quint/mla-latent-sparse-moe/mla_latent_sparse_moe.qnt
-            dev/proofs/quint/quantized-mla-moe-dsa/quantized_mla_moe_dsa.qnt
-            dev/proofs/quint/parametric-quant-tile-dispatch/parametric_quant_tile_dispatch.qnt
-            dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe.qnt
-            dev/proofs/quint/frontier-gguf-cuda-mla-moe/frontier_gguf_cuda_mla_moe.qnt
-            dev/proofs/quint/safetensors-mla-cuda-exec/safetensors_mla_cuda_exec.qnt
-            dev/proofs/quint/hybrid-ssm-cow-checkpoint/hybrid_ssm_cow_checkpoint.qnt
-            dev/proofs/quint/speculative-hybrid-ssm-ring/speculative_hybrid_ssm_ring.qnt
-            dev/proofs/quint/fp8-blockscale-cuda-async-moe/fp8_blockscale_cuda_async_moe.qnt
-            dev/proofs/quint/cuda-tiled-wakefd-fp8-e2e/cuda_tiled_wakefd_fp8_e2e.qnt
-            dev/proofs/quint/hybrid-ssm-fp8-cuda-timeline/hybrid_ssm_fp8_cuda_timeline.qnt
-            dev/proofs/quint/state-aware-prefix-boundary/state_aware_prefix_boundary.qnt
-            dev/proofs/quint/ocp-mxfp4-microscaling/ocp_mxfp4_microscaling.qnt
-            dev/proofs/quint/cuda-bounded-smem-flash-attn/cuda_bounded_smem_flash_attn.qnt
-            dev/proofs/quint/hybrid-ssm-simd-lineage-rollback/hybrid_ssm_simd_lineage_rollback.qnt
-            dev/proofs/quint/mixed-precision-frontier-safetensors/mixed_precision_frontier_safetensors.qnt
-          )
-          ADV_SPECS=(
-            dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
-            dev/proofs/quint/async-metal-pipeline/async_metal_pipeline_adversarial.qnt
-            dev/proofs/quint/engine-plugin-dispatch/engine_plugin_dispatch_adversarial.qnt
-            dev/proofs/quint/c4-graph-kv-cache/c4_graph_kv_cache_adversarial.qnt
-            dev/proofs/quint/smp-speculative-cow-pipeline/smp_speculative_cow_pipeline_adversarial.qnt
-            dev/proofs/quint/cow-speculative-tree-verifier/cow_speculative_tree_verifier_adversarial.qnt
-            dev/proofs/quint/lineage-batched-attention/lineage_batched_attention_adversarial.qnt
-            dev/proofs/quint/concurrent-spec-batch/concurrent_spec_batch_adversarial.qnt
-            dev/proofs/quint/execution-mode-selector/execution_mode_selector_adversarial.qnt
-            dev/proofs/quint/lineage-trajectory-speculator/lineage_trajectory_speculator_adversarial.qnt
-            dev/proofs/quint/match-guided-spec-scheduler/match_guided_spec_scheduler_adversarial.qnt
-            dev/proofs/quint/single-flight-coalesced-prefill/single_flight_coalesced_prefill_adversarial.qnt
-            dev/proofs/quint/streaming-lineage-dual-slot/streaming_lineage_dual_slot_adversarial.qnt
-            dev/proofs/quint/adaptive-prefill-chunking/adaptive_prefill_chunking_adversarial.qnt
-            dev/proofs/quint/kv-tiering-closed-loop-itl/kv_tiering_closed_loop_itl_adversarial.qnt
-            dev/proofs/quint/async-prefetch-envelope-itl/async_prefetch_envelope_itl_adversarial.qnt
-            dev/proofs/quint/cost-gated-prefetch-longctx/cost_gated_prefetch_longctx_adversarial.qnt
-            dev/proofs/quint/dram-slab-pool-lifecycle/dram_slab_pool_lifecycle_adversarial.qnt
-            dev/proofs/quint/cow-dram-dedup-tiering/cow_dram_dedup_tiering_adversarial.qnt
-            dev/proofs/quint/speculative-coexec-dfa-sampling/speculative_coexec_dfa_sampling_adversarial.qnt
-            dev/proofs/quint/sliced-pipelined-kv-tiering/sliced_pipelined_kv_tiering_adversarial.qnt
-            dev/proofs/quint/kv-quant-tiering/kv_quant_tiering_adversarial.qnt
-            dev/proofs/quint/tier3-disk-kv-store/tier3_disk_kv_store_adversarial.qnt
-            dev/proofs/quint/multi-choice-cow-fanout/multi_choice_cow_fanout_adversarial.qnt
-            dev/proofs/quint/mla-latent-sparse-moe/mla_latent_sparse_moe_adversarial.qnt
-            dev/proofs/quint/quantized-mla-moe-dsa/quantized_mla_moe_dsa_adversarial.qnt
-            dev/proofs/quint/parametric-quant-tile-dispatch/parametric_quant_tile_dispatch_adversarial.qnt
-            dev/proofs/quint/grouped-amx-mla-moe/grouped_amx_mla_moe_adversarial.qnt
-            dev/proofs/quint/frontier-gguf-cuda-mla-moe/frontier_gguf_cuda_mla_moe_adversarial.qnt
-            dev/proofs/quint/safetensors-mla-cuda-exec/safetensors_mla_cuda_exec_adversarial.qnt
-            dev/proofs/quint/hybrid-ssm-cow-checkpoint/hybrid_ssm_cow_checkpoint_adversarial.qnt
-            dev/proofs/quint/speculative-hybrid-ssm-ring/speculative_hybrid_ssm_ring_adversarial.qnt
-            dev/proofs/quint/fp8-blockscale-cuda-async-moe/fp8_blockscale_cuda_async_moe_adversarial.qnt
-            dev/proofs/quint/cuda-tiled-wakefd-fp8-e2e/cuda_tiled_wakefd_fp8_e2e_adversarial.qnt
-            dev/proofs/quint/hybrid-ssm-fp8-cuda-timeline/hybrid_ssm_fp8_cuda_timeline_adversarial.qnt
-            dev/proofs/quint/state-aware-prefix-boundary/state_aware_prefix_boundary_adversarial.qnt
-            dev/proofs/quint/ocp-mxfp4-microscaling/ocp_mxfp4_microscaling_adversarial.qnt
-            dev/proofs/quint/cuda-bounded-smem-flash-attn/cuda_bounded_smem_flash_attn_adversarial.qnt
-            dev/proofs/quint/hybrid-ssm-simd-lineage-rollback/hybrid_ssm_simd_lineage_rollback_adversarial.qnt
-            dev/proofs/quint/mixed-precision-frontier-safetensors/mixed_precision_frontier_safetensors_adversarial.qnt
-          )
-          for f in "${SPECS[@]}"; do
-            echo "Typechecking $f ..."
-            quint typecheck "$f"
-          done
-          for f in "${ADV_SPECS[@]}"; do
-            echo "Adversarial testing $f ..."
-            quint test "$f"
-          done
-          echo "QUINT_42_SPECS_40_ADV_OK"
+      - name: Verify all Quint specs & adversarial suites via just
+        run: just verify-quint

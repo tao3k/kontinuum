@@ -21,11 +21,11 @@
   (let ((candidates
           (filter string?
                   (list (getenv "KONTINUUM_MODEL_DIR" #f)
-                        ".cache/models/Qwen2.5-0.5B-Instruct"
-                        "../../kontinuum/.cache/models/Qwen2.5-0.5B-Instruct"))))
+                        ".cache/models/Qwen2.5-3B-Instruct"
+                        "../../kontinuum/.cache/models/Qwen2.5-3B-Instruct"))))
     (let lp ((xs candidates))
       (cond
-        ((null? xs) ".cache/models/Qwen2.5-0.5B-Instruct")
+        ((null? xs) ".cache/models/Qwen2.5-3B-Instruct")
         ((file-exists? (car xs)) (car xs))
         (else (lp (cdr xs)))))))
 
@@ -52,7 +52,7 @@
           (%wait-health port proc 40.0)
 
           ;; 1. /health and /metrics report kv_dtype=q8_0 and exact 17/32 slab compression
-          ;; Qwen2.5-0.5B: 24L * 16 tpb * (2*128 + 4*4) = 104,448 B (vs 196,608 B in FP16)
+          ;; Qwen2.5-3B: 36L * 16 tpb * (2*256 + 4*8) = 313,344 B (vs 589,824 B in FP16)
           (let-values (((st h0) (%http-json port "GET" "/health"))
                        ((stm m0) (%http-json port "GET" "/metrics")))
             (check st => 200)
@@ -61,7 +61,7 @@
             (check (%hget h0 "kv_dtype") => "q8_0")
             (check stm => 200)
             (check (%hget m0 "kv_dtype") => "q8_0")
-            (check (%hget m0 "bytes_per_slab") => 104448))
+            (check (%hget m0 "bytes_per_slab") => 313344))
 
           ;; 2. Deterministic greedy Q&A repeatability + Radix-TTL + opaque kv_scope isolation
           (let ((msgs (list (hash ("role" "system") ("content" "Answer concisely."))

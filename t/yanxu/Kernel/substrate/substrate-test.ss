@@ -163,7 +163,7 @@
         (c-kont-bitset-ban bs 151645)
         (check (c-kont-bitset-popcount bs) => 151934)
         (c-kont-bitset-destroy bs))
-      (let ((tok-path ".cache/models/Qwen2.5-0.5B-Instruct/tokenizer.json"))
+      (let ((tok-path ".cache/models/Qwen2.5-3B-Instruct/tokenizer.json"))
         (when (file-exists? tok-path)
           (let* ((tok (c-kont-tok-load tok-path))
                  (prompt (string-append
@@ -413,7 +413,7 @@
       (let* ((env-dir (getenv "KONTINUUM_PARITY_MODEL_DIR" #f))
              (mdir (if (and env-dir (file-exists? (string-append env-dir "/config.json")))
                      env-dir
-                     ".cache/models/Qwen2.5-0.5B-Instruct")))
+                     ".cache/models/Qwen2.5-3B-Instruct")))
         (when (and (= (c-kont-backend-available "metal") 1)
                    (file-exists? (string-append mdir "/config.json"))
                    (file-exists? (string-append mdir "/tokenizer.json")))

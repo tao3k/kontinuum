@@ -469,7 +469,7 @@
                    " | live_slabs=" live)))))
 
 (def (main . _args)
-  (let* ((model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+  (let* ((model-dir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct"))
          (quant (getenv "KONTINUUM_QUANT" "q4"))
          (use-q4? (string=? quant "q4"))
          (tpb (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16))

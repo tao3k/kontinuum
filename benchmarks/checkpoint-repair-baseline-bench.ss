@@ -6,7 +6,7 @@
 ;;; (`benchmarks/checkpoint-repair-baseline-bench.ss`).
 ;;;
 ;;; Directly evaluates three concrete claims on the SAME model, SAME hardware,
-;;; and SAME deterministic 0-ULP FP16 precision (`Qwen2.5-0.5B-Instruct` Metal):
+;;; and SAME deterministic 0-ULP FP16 precision (`Qwen2.5-3B-Instruct` Metal):
 ;;;   1. Unified Checkpoint Protocol boundary enforcement (`server/checkpoint-protocol.ss`):
 ;;;      - Jointly binds (continuation prompt tag, KV cursor + pending input token,
 ;;;        Byte-DFA state, sampler/RNG state, fact revision + generation + producer digest,
@@ -631,7 +631,7 @@
 
 (def (main . _args)
   (let* ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f)
-                   ".cache/models/Qwen2.5-0.5B-Instruct"))
+                   ".cache/models/Qwen2.5-3B-Instruct"))
          (model (c-kont-model-load mdir "auto" "fp16" 16))
          (tok (c-kont-tok-load (string-append mdir "/tokenizer.json")))
          (V (c-kont-model-vocab-size model))

@@ -5,7 +5,7 @@
 ;;; Cross-Backend ModelSpec + 3-Worker Distributed Parallel Tree-Race & Remote Cancel E2E Verification
 ;;; (`benchmarks/distributed-tree-race-cancel-verify.ss`):
 ;;;   - Cross-Backend ModelSpec CPU/Metal: Cross-Backend Unified `ModelSpec` Graph IR (`CPU == Metal` 0-ULP
-;;;     parity across QK-Norm, MLA+MoE, and live `Qwen2.5-0.5B-Instruct`).
+;;;     parity across QK-Norm, MLA+MoE, and live `Qwen2.5-3B-Instruct`).
 ;;;   - 3-Worker Distributed Tree-Race Cancel: 3 Separate OS Worker Processes (`worker-audit-1`, `worker-audit-2`,
 ;;;     `worker-fast-3`) over `:std/ensemble/network` (Mutual TLS + Ed25519 DID + UCAN):
 ;;;       * Fail-closed `Audit0ULP` custody excludes `worker-fast-3` (`served = 0`).
@@ -72,7 +72,7 @@
                         (cons idev ofd))
                       (cons #f -1)))
          (st (make-server-state
-               "Qwen2.5-0.5B-Instruct" model tok digit-tbl arena engine bctx bctx-pf radix
+               "Qwen2.5-3B-Instruct" model tok digit-tbl arena engine bctx bctx-pf radix
                8 512 256 kv-bytes 16 64
                (make-hash-table) (make-hash-table)
                (make-live-fact-store)
@@ -284,7 +284,7 @@
     (run-worker-proc (list-ref args 1) (list-ref args 2) (list-ref args 3)
                      (list-ref args 4) (list-ref args 5) (list-ref args 6)))
    (else
-    (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
+    (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct"))
           (exe  (or (and (pair? (command-line)) (car (command-line)))
                     ".gerbil/bin/kontinuum-dist-tree-race-verify")))
       (run-coordinator exe mdir)))))

@@ -402,6 +402,6 @@
 
 (def (main . _args)
   (let ((serve-bin (or (getenv "KONTINUUM_SERVE_BIN" #f) ".gerbil/bin/kontinuum-serve"))
-        (mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct")))
+        (mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-3B-Instruct")))
     (bench-concurrent-oneshot-waves!)
     (run-organic-placement-and-crash-recovery! serve-bin mdir)))

@@ -48,8 +48,9 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/StateAwarePrefixBoundary.lean][StateAwarePrefixBoundary.lean]] (Theorems 136--139),
   [[file:lean/OcpMxfp4Microscaling.lean][OcpMxfp4Microscaling.lean]] (Theorems 140--143),
   [[file:lean/CudaBoundedSmemFlashAttn.lean][CudaBoundedSmemFlashAttn.lean]] (Theorems 144--147),
-  [[file:lean/HybridSsmSimdLineageAndSrfi226.lean][HybridSsmSimdLineageAndSrfi226.lean]] (=Kontinuum.HybridSsm.SimdLineageRollback=, 4 theorems), and
-  [[file:lean/MixedPrecisionFrontierSafetensors.lean][MixedPrecisionFrontierSafetensors.lean]] (Theorems 148--151) prove 155+ unbounded algebraic,
+  [[file:lean/HybridSsmSimdLineageAndSrfi226.lean][HybridSsmSimdLineageAndSrfi226.lean]] (=Kontinuum.HybridSsm.SimdLineageRollback=, 4 theorems),
+  [[file:lean/MixedPrecisionFrontierSafetensors.lean][MixedPrecisionFrontierSafetensors.lean]] (Theorems 148--151), and
+  [[file:lean/CpuSimdFrontierQuantMicrokernels.lean][CpuSimdFrontierQuantMicrokernels.lean]] (Theorems 152--155) prove 159+ unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -807,6 +808,19 @@ under [[file:../../init.ss][init.ss]].
   =per_tensor_dispatch_priority_deterministic=,
   =moe_fp8_row_block_gcd_refinement=, and
   =mixed_frontier_compression_monotonicity=.
+
+** 42. Multi-Core 0-ULP SIMD 2D Block-Scaled FP8 & 4B x 4N Frontier CPU Microkernels (ADR-0034)
+- Clean spec: [[file:quint/cpu-simd-frontier-quant/cpu_simd_frontier_quant.qnt][cpu_simd_frontier_quant.qnt]]
+- Adversarial fault-injection suite: [[file:quint/cpu-simd-frontier-quant/cpu_simd_frontier_quant_adversarial.qnt][cpu_simd_frontier_quant_adversarial.qnt]]
+- Checked safety invariants (=invAll=, 6 invariants, 7/7 adversarial & positive tests including 6 negative-control mutants, 2,000 traces x 25 steps 0 violations):
+  =invFp8BitUnpackExact=, =invTileScaleIndexExact=, =invBatch4x4ZeroUlpOrder=,
+  =invThreadSlicesDisjointComplete=, =invWeightUnpackReuse4x=,
+  =invFrontierGeometrySound=.
+- Accompanying Lean 4 proofs: Theorems 152--155 in [[file:lean/CpuSimdFrontierQuantMicrokernels.lean][CpuSimdFrontierQuantMicrokernels.lean]] (=-DwarningAsError=true=, 0 warnings, 0 =sorry=):
+  =fp8_e4m3_in_register_bit_unpack_exact=,
+  =fp8_2d_block_tile_factoring_exact=,
+  =batch_4x4_tile_preserves_per_slot_reduction_order=, and
+  =quantized_parallel_partition_disjoint_complete=.
 
 * Model-to-Implementation Correspondence
 
