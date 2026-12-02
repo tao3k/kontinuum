@@ -45,6 +45,8 @@
 (export (struct-out unified-checkpoint)
         (struct-out checkpoint-restore-view)
         (struct-out checkpoint-commit-verdict)
+        valid-state-kind?
+        model-state-kind->symbol
         capture-unified-checkpoint!
         checkpoint-revoked?
         revoke-unified-checkpoint!
@@ -59,6 +61,22 @@
         make-portable-checkpoint-descriptor
         portable-checkpoint-validate)
 
+(def (valid-state-kind? (sk : :symbol))
+  => :boolean
+  (or (eq? sk 'paged-kv)
+      (eq? sk 'mla-latent)
+      (eq? sk 'ssm-snapshot)))
+
+;; Canonical mapping from C11 `kont_model_state_kind` integer ABI to symbolic
+;; checkpoint state kind (`Kontinuum.Runtime.CheckpointMoeCudaSsm`).
+(def (model-state-kind->symbol (sk : :fixnum))
+  => :symbol
+  (cond
+   ((fx= sk 0) 'paged-kv)
+   ((fx= sk 1) 'mla-latent)
+   ((fx= sk 2) 'ssm-snapshot)
+   (else (error "Unsupported model state kind for unified checkpoint" sk))))
+
 (defstruct unified-checkpoint
   ((branch-id              :  :string)
    (incarnation            :  :fixnum)
@@ -70,6 +88,7 @@
    ;; Model recurrent state (KV / MLA / SSM):
    (kv-seq                 :? :foreign)
    (state-kind             :  :symbol)     ;; 'paged-kv | 'mla-latent | 'ssm-snapshot
+   (cut-policy             :  :symbol)     ;; 'keep | 'replay
    (materialized-kv-pos    :  :fixnum)     ;; last position materialized in KV/SSM slabs
    (pending-input-tok      :  :fixnum)     ;; accepted token awaiting forward pass (-1 if none)
    (prefix-block-count     :  :fixnum)     ;; exact block table length -> O(prefix_blocks) metadata
@@ -96,10 +115,12 @@
   final: #t)
 
 (defstruct checkpoint-restore-view
-  ((seq                    :  :foreign)
+  ((seq                    :? :foreign)    ;; live COW handle on 'keep; #f on 'replay
    (branch-id              :  :string)
    (incarnation            :  :fixnum)
    (generation             :  :fixnum)
+   (state-kind             :  :symbol)
+   (cut-policy             :  :symbol)
    (materialized-kv-pos    :  :fixnum)
    (pending-input-tok      :  :fixnum)
    (dfa-state              :  :fixnum)
@@ -141,16 +162,20 @@
          (not (checkpoint-revoked? c))
          (fx= (atomic-fxbox-compare-and-swap! c.oneshot-claim 0 1) 0))))
 
-;; Capture a coherent checkpoint across all 6 runtime boundaries.
-;; Rejects incoherent cuts (e.g. `committed-output-pos > materialized-kv-pos`).
+;; Capture a coherent state-aware checkpoint across all 6 runtime boundaries.
+;; Supports both `'keep` (0 KV tensor data copied, `O(prefix_blocks)` COW metadata)
+;; and `'replay` (no pinned sequence handle; deferred deterministic prefix rebuild).
+;; Rejects incoherent cuts (`committed-output-pos > materialized-kv-pos`, unknown
+;; `state-kind`, unknown `cut-policy`, or `'keep` without a live `source-seq`).
 (def (capture-unified-checkpoint!
        branch-id: (branch-id : :string)
        incarnation: (incarnation : :fixnum := 1)
        generation: (generation : :fixnum := 0)
        prompt-tag-name: (prompt-tag-name : :symbol := 'kont-unified-checkpoint)
        prompt-tag: (prompt-tag #f)
-       source-seq: (source-seq : :foreign)
+       source-seq: (source-seq :? :foreign := #f)
        state-kind: (state-kind : :symbol := 'paged-kv)
+       cut-policy: (cut-policy : :symbol := 'keep)
        materialized-kv-pos: (materialized-kv-pos : :fixnum)
        pending-input-tok: (pending-input-tok : :fixnum)
        prefix-ids: (prefix-ids : :list)
@@ -167,6 +192,10 @@
        external-receipt-count: (external-receipt-count : :fixnum := 0)
        gpu-fence-pending?: (gpu-fence-pending? : :boolean := #f))
   => unified-checkpoint
+  (unless (valid-state-kind? state-kind)
+    (error "Unified checkpoint requires valid state-kind" branch-id state-kind))
+  (unless (or (eq? cut-policy 'keep) (eq? cut-policy 'replay))
+    (error "Unified checkpoint requires cut-policy 'keep or 'replay" branch-id cut-policy))
   (when (fx< materialized-kv-pos 0)
     (error "Unified checkpoint requires non-negative materialized-kv-pos"
            branch-id materialized-kv-pos))
@@ -176,17 +205,21 @@
   (when (fx< external-receipt-count 0)
     (error "Unified checkpoint requires non-negative external-receipt-count"
            branch-id external-receipt-count))
+  (when (and (eq? cut-policy 'keep) (not source-seq))
+    (error "Unified checkpoint 'keep policy requires live source-seq" branch-id))
   (let* ((t0 (now-s))
-         (forked (c-kont-seq-fork source-seq)))
-    (unless forked
+         (forked (if (eq? cut-policy 'keep)
+                   (c-kont-seq-fork source-seq)
+                   #f)))
+    (when (and (eq? cut-policy 'keep) (not forked))
       (error "Unified checkpoint COW prefix fork failed" branch-id))
-    (let* ((n-blocks (c-kont-seq-block-count forked))
+    (let* ((n-blocks (if forked (c-kont-seq-block-count forked) 0))
            (cap-us (* (- (now-s) t0) 1000000.0))
            (tag (or prompt-tag (make-continuation-prompt-tag prompt-tag-name))))
       (make-unified-checkpoint
         branch-id incarnation generation prompt-tag-name tag
         (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-        forked state-kind materialized-kv-pos pending-input-tok
+        forked state-kind cut-policy materialized-kv-pos pending-input-tok
         n-blocks prefix-ids prefix-text
         dfa-state
         sampler-seed sampler-step sampling-mode custody-mode
@@ -194,10 +227,11 @@
         committed-output-pos external-receipt-count gpu-fence-pending?
         cap-us #f))))
 
-;; Pre-flight coherence check before restoring from `ckpt`.
+;; Pre-flight state-aware coherence check before restoring from `ckpt`.
 ;; Returns `(values ok? reason)`.
 (def (checkpoint-can-restore?
        (ckpt : unified-checkpoint)
+       expected-state-kind: (exp-kind :? :symbol := #f)
        current-producer-digest: (cur-digest : :string := "")
        current-committed-pos: (cur-committed-pos : :fixnum := 0)
        current-external-receipts: (cur-receipts : :fixnum := 0)
@@ -205,10 +239,12 @@
        next-generation: (next-gen : :fixnum := 0))
   (using (c ckpt :- unified-checkpoint)
     (cond
-     ((or c.released? (not c.kv-seq))
+     ((or c.released? (and (eq? c.cut-policy 'keep) (not c.kv-seq)))
       (values #f 'checkpoint-released))
      ((checkpoint-revoked? c)
       (values #f 'checkpoint-revoked))
+     ((and exp-kind (not (eq? c.state-kind exp-kind)))
+      (values #f 'state-kind-mismatch))
      ((and (fx> (string-length c.producer-digest) 0)
            (fx> (string-length cur-digest) 0)
            (not (string=? c.producer-digest cur-digest)))
@@ -224,9 +260,12 @@
       (values #t 'ok)))))
 
 ;; Restore a fresh writable COW branch tail from `ckpt` at the exact logical cut.
-;; Performs 0 bytes of KV tensor copy and `O(prefix_blocks)` block-ID/refcount retains.
+;; On `'keep`: performs 0 bytes of KV tensor copy and `O(prefix_blocks)` metadata retains.
+;; On `'replay`: validates identical boundary guards and returns `seq = #f` so the
+;; caller runs deterministic prefix rebuild.
 (def (restore-unified-checkpoint!
        (ckpt : unified-checkpoint)
+       expected-state-kind: (exp-kind :? :symbol := #f)
        current-producer-digest: (cur-digest : :string := "")
        current-committed-pos: (cur-committed-pos : :fixnum := 0)
        current-external-receipts: (cur-receipts : :fixnum := 0)
@@ -236,6 +275,7 @@
   (let-values (((ok? reason)
                 (checkpoint-can-restore?
                   ckpt
+                  expected-state-kind: exp-kind
                   current-producer-digest: cur-digest
                   current-committed-pos: cur-committed-pos
                   current-external-receipts: cur-receipts
@@ -247,14 +287,17 @@
     (using (c ckpt :- unified-checkpoint)
       (let* ((t0 (now-s))
              (kv-handle c.kv-seq)
-             (fresh-seq (and kv-handle (c-kont-seq-fork kv-handle))))
-        (unless fresh-seq
+             (fresh-seq (if (eq? c.cut-policy 'keep)
+                          (and kv-handle (c-kont-seq-fork kv-handle))
+                          #f)))
+        (when (and (eq? c.cut-policy 'keep) (not fresh-seq))
           (error "Unified checkpoint COW fork returned NULL" c.branch-id))
         (let* ((rst-us (* (- (now-s) t0) 1000000.0))
                (eff-gen (if (fx> next-gen c.generation) next-gen c.generation))
                (eff-committed (fxmax cur-committed-pos c.committed-output-pos)))
           (make-checkpoint-restore-view
             fresh-seq c.branch-id c.incarnation eff-gen
+            c.state-kind c.cut-policy
             c.materialized-kv-pos c.pending-input-tok
             c.dfa-state c.sampler-seed c.sampler-step
             cur-fact-rev eff-committed
@@ -330,6 +373,7 @@
       (incarnation . ,c.incarnation)
       (generation . ,c.generation)
       (state-kind . ,c.state-kind)
+      (cut-policy . ,c.cut-policy)
       (materialized-kv-pos . ,c.materialized-kv-pos)
       (pending-input-tok . ,c.pending-input-tok)
       (prefix-block-count . ,c.prefix-block-count)

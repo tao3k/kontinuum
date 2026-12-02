@@ -400,6 +400,10 @@ void     kont_metal_mla_moe_destroy(void *ext_ptr);
 void     kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                          id<MTLComputeCommandEncoder> enc,
                                          uint32_t layer_idx, uint32_t B);
+void     kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                   id<MTLComputeCommandEncoder> enc,
+                                                   uint32_t layer_idx, uint32_t B,
+                                                   id<MTLBuffer> next_rms_w);
 void     kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                           kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
                                           uint32_t B, int32_t compute_logits);

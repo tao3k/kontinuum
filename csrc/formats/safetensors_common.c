@@ -364,6 +364,24 @@ int kont_st_wr_push_mat3d(kont_st_wr_entry_t *arr, size_t *ne, const char *name,
     return 1;
 }
 
+int kont_st_wr_push_raw(kont_st_wr_entry_t *arr, size_t *ne, const char *name,
+                        const char *dtype_str, uint32_t rank, const size_t shape[3],
+                        uint8_t *owned_buf, size_t nbytes) {
+    if (!arr || !ne || !name || !dtype_str || !owned_buf || rank == 0u || rank > 3u) {
+        free(owned_buf);
+        return 0;
+    }
+    kont_st_wr_entry_t *e = &arr[*ne];
+    snprintf(e->name, sizeof(e->name), "%s", name);
+    snprintf(e->dtype, sizeof(e->dtype), "%s", dtype_str);
+    e->rank = rank;
+    for (uint32_t i = 0u; i < 3u; ++i) e->shape[i] = (i < rank) ? shape[i] : 0u;
+    e->buf = owned_buf;
+    e->nbytes = nbytes;
+    (*ne)++;
+    return 1;
+}
+
 int kont_st_wr_flush_and_free(const char *out_dir, kont_st_wr_entry_t *entries, size_t ne, int ok) {
     size_t hdr_cap = ne * 256u + 512u;
     char *hdr = ok ? (char *)malloc(hdr_cap) : NULL;

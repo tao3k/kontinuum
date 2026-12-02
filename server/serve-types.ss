@@ -16,7 +16,8 @@
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/kv-scope
-        :tao3k/kontinuum/server/graph-kv-serve)
+        :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/checkpoint-protocol)
 
 (export (struct-out pinned-session)
         (struct-out fanout-group)
@@ -231,8 +232,8 @@
    (gpu-union-base   :- :flonum)
    (gpu-gap-base     :- :flonum)
    (gpu-cmds-base    :- :integer)
-   ;; Clause-boundary SRFI-226 + COW checkpoint fields (for verified plan repair):
-   (ckpt-seq         :? :foreign)
+   ;; Clause-boundary SRFI-226 + Unified Checkpoint Protocol fields (verified plan repair):
+   (ckpt             :? unified-checkpoint)
    (ckpt-saved?      :- :boolean)
    (ckpt-cut-policy  :- :symbol)
    (ckpt-step        :- :fixnum)
@@ -504,9 +505,9 @@
     (when r.bitset
       (c-kont-bitset-destroy r.bitset)
       (set! r.bitset #f))
-    (when r.ckpt-seq
-      (c-kont-seq-release-all r.ckpt-seq)
-      (set! r.ckpt-seq #f))
+    (when r.ckpt
+      (release-unified-checkpoint! r.ckpt)
+      (set! r.ckpt #f))
     (when r.seq
       (c-kont-seq-release-all r.seq)
       (set! r.seq #f))))

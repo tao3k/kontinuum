@@ -111,6 +111,7 @@ typedef uint16_t __half;
 /* Host-side mock grid/thread indices updated by harness kernel launcher. */
 static thread_local dim3 blockIdx(0u, 0u, 0u);
 static thread_local dim3 threadIdx(0u, 0u, 0u);
+static thread_local dim3 blockDim(1u, 1u, 1u);
 
 static inline void __syncthreads(void) {}
 static inline void __syncwarp(unsigned = 0xffffffffu) {}

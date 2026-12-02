@@ -428,108 +428,8 @@ static int verify_cuda_full_engine_e2e_vs_cpu(void) {
     return 0;
 }
 
-static int verify_cuda_hybrid_ssm_full_engine(void) {
-    /* 1. Full CUDA Hybrid Gated DeltaNet SSM + GQA + QK-Norm + Sigmoid+Bias Sparse MoE
-     *    on BOTH Q4_K_M GGUF and BF16 Split-QKV + Per-Expert Safetensors vs CPU! */
-    for (int use_st = 0; use_st <= 1; ++use_st) {
-        kont_model_t *m_src = kont_model_create_hybrid_ssm(
-            4u, 256u, 4u, 2u, 1u,
-            4u, 64u, 64u, 4u, "SSSA",
-            8u, 2u, 256u, 256u, 128u, 8u, 20262688ULL + (uint64_t)use_st);
-        CHECK(m_src != NULL);
-        CHECK(kont_model_set_moe_routing_kind(m_src, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS) == 0);
-
-        kont_model_t *m = NULL;
-        if (!use_st) {
-            char gpath[256];
-            std::snprintf(gpath, sizeof(gpath), "/tmp/kont-cuda-ci-ssm-%ld.gguf", (long)getpid());
-            CHECK(kont_model_save_gguf(m_src, gpath, (int32_t)KONT_DTYPE_Q4_K_M) == 1);
-            m = kont_model_load(gpath, "gguf", "auto", 8u);
-            unlink(gpath);
-        } else {
-            char st_dir[256], cfg_p[300], bin_p[300];
-            std::snprintf(st_dir, sizeof(st_dir), "/tmp/kont-cuda-ci-ssm-st-%ld", (long)getpid());
-            std::snprintf(cfg_p,  sizeof(cfg_p),  "%s/config.json", st_dir);
-            std::snprintf(bin_p,  sizeof(bin_p),  "%s/model.safetensors", st_dir);
-            CHECK(kont_model_save_hybrid_ssm_safetensors_dir(m_src, st_dir, (int32_t)KONT_DTYPE_BF16, 1, 1) == 1);
-            m = kont_model_load(st_dir, "safetensors", "bf16", 8u);
-            unlink(cfg_p); unlink(bin_p); rmdir(st_dir);
-        }
-        kont_model_destroy(m_src);
-        CHECK(m != NULL);
-        CHECK(kont_model_set_kv_dtype(m, (int32_t)KONT_DTYPE_Q8_0) == 0);
-
-        kont_arena_t *a = kont_arena_create(64u, kont_model_kv_block_bytes(m));
-        kont_engine_t *cu_eng  = a ? kont_engine_create("cuda", m, a, 4u, 64u) : NULL;
-        kont_engine_t *cpu_eng = a ? kont_engine_create("cpu",  m, a, 1u, 64u) : NULL;
-        kont_batch_ctx_t *bc   = kont_batch_ctx_create(m, 4u, 64u);
-        CHECK(a && cu_eng && cpu_eng && bc);
-
-        const uint32_t prefill_n = 11u; /* Crosses block boundary 8 */
-        kont_seq_t *s_cu  = kont_seq_create(a, 8u);
-        kont_seq_t *s_cpu = kont_seq_create(a, 8u);
-        CHECK(s_cu && s_cpu);
-        for (uint32_t p = 0u; p < prefill_n; ++p) {
-            int32_t tok = (int32_t)((p * 13u + 3u) % 128u);
-            int32_t lg  = (p + 1u == prefill_n) ? 1 : 0;
-            kont_batch_reset(bc); kont_batch_push(bc, s_cu, p, tok, NULL);
-            CHECK(kont_engine_batch_exec(cu_eng, bc, 1, lg) == 1);
-            kont_batch_reset(bc); kont_batch_push(bc, s_cpu, p, tok, NULL);
-            CHECK(kont_engine_batch_exec(cpu_eng, bc, 1, lg) == 1);
-        }
-        int32_t tok_cpu = kont_batch_result_token(bc, 0u);
-        const float *cu_lp = kont_engine_batch_logits_ptr(cu_eng, 0u);
-        const float *cp_lp = kont_engine_batch_logits_ptr(cpu_eng, 0u);
-        CHECK(cu_lp && cp_lp);
-        std::vector<float> ref_cu(cu_lp, cu_lp + m->vocab_size);
-        float max_diff = 0.0f;
-        int32_t tok_cu = 0; float bv = -1e30f;
-        for (uint32_t v = 0u; v < m->vocab_size; ++v) {
-            if (ref_cu[v] > bv) { bv = ref_cu[v]; tok_cu = (int32_t)v; }
-            float d = std::fabs(ref_cu[v] - cp_lp[v]);
-            if (d > max_diff) max_diff = d;
-        }
-        CHECK(tok_cu == tok_cpu);
-        CHECK(max_diff < 5e-3f);
-
-        /* Verify B=1 == B=4 memcmp==0 across COW forks on CUDA Hybrid SSM */
-        kont_seq_t *s_ref = kont_seq_fork(s_cu);
-        kont_seq_t *s_f[4];
-        for (uint32_t b = 0u; b < 4u; ++b) { s_f[b] = kont_seq_fork(s_cu); CHECK(s_f[b] != NULL); }
-        CHECK(s_ref != NULL);
-        kont_batch_reset(bc);
-        kont_batch_push(bc, s_ref, prefill_n, tok_cu, NULL);
-        CHECK(kont_engine_batch_exec(cu_eng, bc, 1, 1) == 1);
-        std::vector<float> b1_lp(kont_engine_batch_logits_ptr(cu_eng, 0u),
-                                 kont_engine_batch_logits_ptr(cu_eng, 0u) + m->vocab_size);
-        kont_batch_reset(bc);
-        for (uint32_t b = 0u; b < 4u; ++b) {
-            kont_batch_push(bc, s_f[b], prefill_n, (b == 0u) ? tok_cu : (int32_t)((tok_cu + b * 5u) % 128u), NULL);
-        }
-        CHECK(kont_engine_batch_exec(cu_eng, bc, 1, 1) == 4);
-        CHECK(std::memcmp(b1_lp.data(), kont_engine_batch_logits_ptr(cu_eng, 0u),
-                          (size_t)m->vocab_size * sizeof(float)) == 0);
-
-        for (uint32_t b = 0u; b < 4u; ++b) (void)kont_seq_release_all(s_f[b]);
-        (void)kont_seq_release_all(s_ref);
-        (void)kont_seq_release_all(s_cu);
-        (void)kont_seq_release_all(s_cpu);
-        kont_batch_ctx_destroy(bc);
-        kont_engine_destroy(cu_eng);
-        kont_engine_destroy(cpu_eng);
-        CHECK(kont_arena_live_blocks(a) == 0u);
-        kont_arena_destroy(a);
-        kont_model_destroy(m);
-    }
-
-    /* 2. Full Hybrid SSM COW/Tiering + Speculative Step-Ring (`w=4 == w=0 memcmp==0`)
-     *    + 8-Dtype Safetensors==GGUF conformance directly on CUDA engine! */
-    CHECK(kont_verify_hybrid_ssm_0ulp("cuda") == 1);
-    CHECK(kont_verify_hybrid_ssm_spec_0ulp("cuda") == 1);
-    return 0;
-}
-
 #include "verify_cuda_frontier_ci.cuh"
+#include "verify_cuda_vmm_suites.hpp"
 
 int main(void) {
     kont_cuda_backend_register();
@@ -604,14 +504,17 @@ int main(void) {
     CHECK(kont_verify_mxfp4_e2e_0ulp("cuda") == 1);
     CHECK(kont_verify_mxfp4_e2e_0ulp("cpu") == 1);
 
-    /* 10. Bounded-SMEM Online-Softmax Flash-GQA (hd=320) & Flash-MLA/DSA (r_kv=640) (ADR-0032) */
+    /* 10. Bounded-SMEM Online-Softmax Flash-GQA (hd=320) & Flash-MLA/DSA (r_kv=640) */
     CHECK(verify_cuda_flash_gqa_and_mla_bounded_smem() == 0);
 
-    /* 11. Zero-Inflation Mixed-Precision Frontier Safetensors (BF16+2D-FP8+MXFP4) E2E (ADR-0033) */
+    /* 11. Zero-Inflation Mixed-Precision Frontier Safetensors (BF16+2D-FP8+MXFP4) E2E */
     CHECK(kont_verify_mixed_precision_frontier_0ulp("cuda") == 1);
     CHECK(kont_verify_mixed_precision_frontier_0ulp("cpu") == 1);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=70 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok)\n",
+    /* 12. Column-Parallel Bounded-SMEM CUDA Hybrid SSM (d_k=160 >128 spill, d_v=192, B=1==4==13) */
+    CHECK(verify_cuda_parallel_ssm_oversized_and_bounded_smem() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=70 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok)\n",
                 info.device_name);
     return 0;
 }

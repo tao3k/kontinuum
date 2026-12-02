@@ -20,6 +20,10 @@
  *      (e) Unbounded expert scaling (`E = 264 > 256`, `K = 4`) proving zero hardcoded 256-expert cap.
  */
 
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
+
 #include "kont_internal.h"
 
 #include <dirent.h>
@@ -295,6 +299,88 @@ static int verify_high_rank_split8_spill(const char *backend_name, uint32_t salt
     return ok;
 }
 
+static int verify_fused_moe_rmsnorm_arch(const char *backend_name, kont_model_t *m) {
+    if (!m) return 0;
+    const uint32_t V = m->vocab_size;
+    kont_arena_t *a = kont_arena_create(32u, kont_model_kv_block_bytes(m));
+    kont_engine_t *e = a ? kont_engine_create(backend_name, m, a, 4u, 32u) : NULL;
+    kont_batch_ctx_t *bc = kont_batch_ctx_create(m, 4u, 32u);
+    if (!a || !e || !bc) {
+        kont_batch_ctx_destroy(bc); kont_engine_destroy(e); kont_arena_destroy(a);
+        return 0;
+    }
+    const char *prev_r = getenv("KONTINUUM_METAL_FUSED_MOE_RMSNORM");
+    const char *prev_f = getenv("KONTINUUM_METAL_FUSED_MOE_FFN");
+    char prev_rbuf[32] = {0}, prev_fbuf[32] = {0};
+    int had_prev_r = 0, had_prev_f = 0;
+    if (prev_r) { snprintf(prev_rbuf, sizeof(prev_rbuf), "%s", prev_r); had_prev_r = 1; }
+    if (prev_f) { snprintf(prev_fbuf, sizeof(prev_fbuf), "%s", prev_f); had_prev_f = 1; }
+
+    float *l_unfused = (float *)malloc((size_t)4u * V * sizeof(float));
+    float *l_fused   = (float *)malloc((size_t)4u * V * sizeof(float));
+    int ok = (l_unfused != NULL && l_fused != NULL);
+    for (int mode = 0; ok && mode <= 1; ++mode) {
+        setenv("KONTINUUM_METAL_FUSED_MOE_RMSNORM", mode ? "1" : "0", 1);
+        setenv("KONTINUUM_METAL_FUSED_MOE_FFN",     mode ? "1" : "0", 1);
+        kont_seq_t *seqs[4] = {0};
+        for (uint32_t b = 0u; ok && b < 4u; ++b) {
+            seqs[b] = kont_seq_create(a, 8u);
+            if (!seqs[b]) ok = 0;
+        }
+        for (uint32_t p = 0u; ok && p < 4u; ++p) {
+            kont_batch_reset(bc);
+            for (uint32_t b = 0u; b < 4u; ++b) {
+                int32_t tk = (int32_t)((p * 11u + b * 7u + 3u) % V);
+                kont_batch_push(bc, seqs[b], p, tk, NULL);
+            }
+            int32_t lg = (p == 3u) ? 1 : 0;
+            if (kont_engine_batch_exec(e, bc, 1, lg) != 4) ok = 0;
+        }
+        if (ok) {
+            float *dst = mode ? l_fused : l_unfused;
+            for (uint32_t b = 0u; b < 4u; ++b) {
+                const float *lp = kont_engine_batch_logits_ptr(e, b);
+                if (!lp) { ok = 0; break; }
+                memcpy(dst + (size_t)b * V, lp, (size_t)V * sizeof(float));
+            }
+        }
+        for (uint32_t b = 0u; b < 4u; ++b) if (seqs[b]) kont_seq_release_all(seqs[b]);
+    }
+    if (ok && memcmp(l_unfused, l_fused, (size_t)4u * V * sizeof(float)) != 0) ok = 0;
+
+    if (had_prev_r) setenv("KONTINUUM_METAL_FUSED_MOE_RMSNORM", prev_rbuf, 1);
+    else unsetenv("KONTINUUM_METAL_FUSED_MOE_RMSNORM");
+    if (had_prev_f) setenv("KONTINUUM_METAL_FUSED_MOE_FFN", prev_fbuf, 1);
+    else unsetenv("KONTINUUM_METAL_FUSED_MOE_FFN");
+    free(l_unfused); free(l_fused);
+    kont_batch_ctx_destroy(bc); kont_engine_destroy(e);
+    if (kont_arena_live_blocks(a) != 0u) ok = 0;
+    kont_arena_destroy(a);
+    return ok;
+}
+
+static int verify_fused_moe_rmsnorm_all_archs(const char *backend_name) {
+    kont_model_t *m_mla = kont_model_create_mla_moe(3u, 128u, 4u, 48u, 32u, 16u, 8u, 2u, 96u, 64u, 128u, 8u, 11201ULL);
+    kont_model_t *m_gqa = kont_model_create_gqa_moe(3u, 128u, 4u, 2u, 1u, 8u, 2u, 96u, 64u, 128u, 8u, 11202ULL);
+    kont_model_t *m_ssm = kont_model_create_hybrid_ssm(4u, 128u, 4u, 2u, 1u, 4u, 32u, 32u, 4u, "SSSA", 8u, 2u, 96u, 64u, 128u, 8u, 11203ULL);
+    int ok = (m_mla && m_gqa && m_ssm);
+    if (ok) {
+        (void)kont_model_set_kv_dtype(m_mla, (int32_t)KONT_DTYPE_Q8_0);
+        (void)kont_model_set_kv_dtype(m_gqa, (int32_t)KONT_DTYPE_Q8_0);
+        (void)kont_model_set_kv_dtype(m_ssm, (int32_t)KONT_DTYPE_Q8_0);
+        (void)kont_model_set_moe_routing_kind(m_mla, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS);
+        (void)kont_model_set_moe_routing_kind(m_gqa, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS);
+        (void)kont_model_set_moe_routing_kind(m_ssm, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS);
+        ok = verify_fused_moe_rmsnorm_arch(backend_name, m_mla) &&
+             verify_fused_moe_rmsnorm_arch(backend_name, m_gqa) &&
+             verify_fused_moe_rmsnorm_arch(backend_name, m_ssm);
+    }
+    kont_model_destroy(m_mla);
+    kont_model_destroy(m_gqa);
+    kont_model_destroy(m_ssm);
+    return ok;
+}
+
 int32_t kont_verify_mla_moe_0ulp(const char *backend_name) {
     if (!backend_name) return 0;
 
@@ -326,6 +412,10 @@ int32_t kont_verify_mla_moe_0ulp(const char *backend_name) {
 
     /* 7. High-rank Split-8 Flash-MLA spill (r_kv=640 > 512) proving zero rank cap */
     if (!verify_high_rank_split8_spill(backend_name, 8u)) return 0;
+
+    /* 8. Cross-layer fused Sparse MoE canonical reduce + next RMSNorm 0-ULP memcmp==0
+     *    across MLA+MoE, GQA+MoE, and Hybrid Gated DeltaNet SSM+MoE. */
+    if (!verify_fused_moe_rmsnorm_all_archs(backend_name)) return 0;
 
     return 1;
 }

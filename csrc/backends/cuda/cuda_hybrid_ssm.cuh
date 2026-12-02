@@ -1,18 +1,34 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * NVIDIA CUDA Hybrid Gated DeltaNet Linear-Attention SSM Kernels
- * (`kont_cu_ssm_conv1d_silu_0ulp`, `kont_cu_ssm_deltanet_0ulp`, ADR-0026;
- * Quint Spec #34; Lean 4 Theorems 120--123).
+ * NVIDIA CUDA Column-Parallel Bounded-SMEM Hybrid Gated DeltaNet Linear-Attention
+ * SSM Kernels (`kont_cu_ssm_conv1d_silu_0ulp`, `kont_cu_ssm_deltanet_0ulp`;
+ * `Kontinuum.Runtime.CheckpointMoeCudaSsm`).
  *
- * Zero-race causal-chain execution with immutable block-boundary COW snapshots,
- * dynamic arbitrary-dimension scratch (zero hardcoded stack limits), and
- * in-wave speculative step-snapshot ring capture (`ring_capture != 0`).
- * Compiles identically under `nvcc` and `KONT_CUDA_CI_HOST_HARNESS` (C++17).
+ * Architectural guarantees:
+ *   1. Zero-race causal-chain execution with immutable block-boundary COW
+ *      snapshots and optional per-step speculative ring capture (`ring_capture`).
+ *   2. Coalesced 64-thread Conv1d channel tiling (`KONT_CU_SSM_CONV_TG = 64`) and
+ *      column-parallel DeltaNet warps (`dn_tg = cu_ssm_deltanet_tg(d_v)` in
+ *      `{32, 64, 128, 256}`, strictly independent of batch size `B` and chain
+ *      count -> bit-exact `B=1 == B=4 == B=13` batch invariance).
+ *   3. Constant static CTA shared memory:
+ *        `s_q[128] + s_k[128] + s_red_q[8] + s_red_k[8] + s_scalars[4]`
+ *        = `1,104 B <= 49,152 B` (48 KiB), independent of `d_k`, `d_v`, `d_c`,
+ *        `B`, or `seq_len`. Dimensions `d_k > 128` automatically spill normalized
+ *        vectors to `qn_work`/`kn_work` (zero hardcoded dimension caps).
+ *   4. Identical fixed-width warp+block binary-tree reduction schedule under both
+ *      `nvcc` and `KONT_CUDA_CI_HOST_HARNESS` (C++17).
  */
 
 #ifndef KONT_CUDA_HYBRID_SSM_CUH
 #define KONT_CUDA_HYBRID_SSM_CUH
+
+#define KONT_CU_SSM_CONV_TG          64u
+#define KONT_CU_SSM_QK_SMEM_CAP     128u
+#define KONT_CU_SSM_MAX_WARPS         8u
+#define KONT_CU_SSM_DELTANET_SMEM_BYTES \
+    ((2u * KONT_CU_SSM_QK_SMEM_CAP + 2u * KONT_CU_SSM_MAX_WARPS + 4u) * 4u)
 
 typedef struct {
     uint32_t n_chains;
@@ -30,6 +46,10 @@ typedef struct {
     float    rms_eps;
 } kont_cu_ssm_params_t;
 
+static inline uint32_t cu_ssm_deltanet_tg(uint32_t d_v) {
+    return (d_v <= 32u) ? 32u : ((d_v <= 64u) ? 64u : ((d_v <= 128u) ? 128u : 256u));
+}
+
 __device__ __forceinline__ float cu_ssm_silu(float x) {
     return x / __fadd_rn(1.0f, expf(-x));
 }
@@ -38,9 +58,38 @@ __device__ __forceinline__ float cu_ssm_sigmoid(float x) {
     return 1.0f / __fadd_rn(1.0f, expf(-x));
 }
 
-/* Kernel 1: Causal-chain depthwise Conv1D + SiLU with block-boundary snapshot
- * persistence and optional per-step speculative ring capture.
- * Grid: dim3(d_qkv, n_chains, 1), Block: dim3(1, 1, 1). */
+#if !defined(KONT_CUDA_CI_HOST_HARNESS)
+__device__ __forceinline__ float cu_ssm_warp_reduce_sum(float v) {
+    v = __fadd_rn(v, __shfl_down_sync(0xffffffffu, v, 16u));
+    v = __fadd_rn(v, __shfl_down_sync(0xffffffffu, v, 8u));
+    v = __fadd_rn(v, __shfl_down_sync(0xffffffffu, v, 4u));
+    v = __fadd_rn(v, __shfl_down_sync(0xffffffffu, v, 2u));
+    v = __fadd_rn(v, __shfl_down_sync(0xffffffffu, v, 1u));
+    return v;
+}
+#else
+static inline float cu_ssm_host_tree_reduce_sum(const float *vals, uint32_t tg_size) {
+    const uint32_t n_warps = tg_size >> 5u;
+    float warp_sums[KONT_CU_SSM_MAX_WARPS];
+    for (uint32_t w = 0u; w < n_warps; ++w) {
+        float lane_v[32];
+        for (uint32_t l = 0u; l < 32u; ++l) lane_v[l] = vals[w * 32u + l];
+        for (uint32_t off = 16u; off > 0u; off >>= 1u) {
+            for (uint32_t l = 0u; l < off; ++l) {
+                lane_v[l] = __fadd_rn(lane_v[l], lane_v[l + off]);
+            }
+        }
+        warp_sums[w] = lane_v[0];
+    }
+    float total = 0.0f;
+    for (uint32_t w = 0u; w < n_warps; ++w) total = __fadd_rn(total, warp_sums[w]);
+    return total;
+}
+#endif
+
+/* Kernel 1: Coalesced 64-thread causal-chain depthwise Conv1D + SiLU with
+ * block-boundary snapshot persistence and optional speculative ring capture.
+ * Grid: dim3(ceil(d_qkv / 64), n_chains, 1), Block: dim3(64, 1, 1). */
 __global__ void kont_cu_ssm_conv1d_silu_0ulp(const float *__restrict__ qkv_in,
                                              const float *__restrict__ conv_w,
                                              float *__restrict__ qkv_act,
@@ -52,7 +101,7 @@ __global__ void kont_cu_ssm_conv1d_silu_0ulp(const float *__restrict__ qkv_in,
                                              const uint32_t *__restrict__ chain_offsets,
                                              const uint32_t *__restrict__ chain_rows,
                                              kont_cu_ssm_params_t p) {
-    uint32_t c = blockIdx.x;
+    uint32_t c = blockIdx.x * KONT_CU_SSM_CONV_TG + threadIdx.x;
     uint32_t g = blockIdx.y;
     if (c >= p.d_qkv || g >= p.n_chains) return;
 
@@ -114,9 +163,9 @@ __global__ void kont_cu_ssm_conv1d_silu_0ulp(const float *__restrict__ qkv_in,
     }
 }
 
-/* Kernel 2: Per-head L2-normalized Gated DeltaNet recurrence + Gated RMSNorm
- * with block-boundary snapshot persistence and optional step-ring capture.
- * Grid: dim3(n_heads, n_chains, 1), Block: dim3(1, 1, 1). */
+/* Kernel 2: Column-parallel warp-reduced Gated DeltaNet recurrence + Gated RMSNorm
+ * with constant bounded static SMEM (1,104 B <= 48 KiB) and automatic d_k > 128 spill.
+ * Grid: dim3(n_heads, n_chains, 1), Block: dim3(cu_ssm_deltanet_tg(d_v), 1, 1). */
 __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
                                           const float *__restrict__ z_all,
                                           const float *__restrict__ a_all,
@@ -151,10 +200,16 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
     const size_t slot_id    = (size_t)g * p.n_heads + h;
 
     float *Sh  = S_work  + slot_id * head_elems;
-    float *qhn = qn_work + slot_id * p.d_k;
-    float *khn = kn_work + slot_id * p.d_k;
     float *raw = ro_work + slot_id * p.d_v;
+    const bool use_smem_qk = (p.d_k <= KONT_CU_SSM_QK_SMEM_CAP);
     uint32_t prev_pos = 0u;
+
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    const uint32_t tg_size = cu_ssm_deltanet_tg(p.d_v);
+    float s_q[KONT_CU_SSM_QK_SMEM_CAP];
+    float s_k[KONT_CU_SSM_QK_SMEM_CAP];
+    float *qhn = use_smem_qk ? s_q : (qn_work + slot_id * p.d_k);
+    float *khn = use_smem_qk ? s_k : (kn_work + slot_id * p.d_k);
 
     for (uint32_t idx = c_start; idx < c_end; ++idx) {
         uint32_t row = chain_rows[idx];
@@ -181,11 +236,18 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         const float *k_src = qkv_act + (size_t)row * p.d_qkv + (size_t)D_k + (size_t)h * p.d_k;
         const float *v_src = qkv_act + (size_t)row * p.d_qkv + (size_t)(2u * D_k) + (size_t)h * p.d_v;
 
-        float q_ss = 0.0f, k_ss = 0.0f;
-        for (uint32_t i = 0u; i < p.d_k; ++i) {
-            q_ss = __fadd_rn(q_ss, __fmul_rn(q_src[i], q_src[i]));
-            k_ss = __fadd_rn(k_ss, __fmul_rn(k_src[i], k_src[i]));
+        float lq_arr[256], lk_arr[256];
+        for (uint32_t tid = 0u; tid < tg_size; ++tid) {
+            float lq = 0.0f, lk = 0.0f;
+            for (uint32_t i = tid; i < p.d_k; i += tg_size) {
+                lq = __fadd_rn(lq, __fmul_rn(q_src[i], q_src[i]));
+                lk = __fadd_rn(lk, __fmul_rn(k_src[i], k_src[i]));
+            }
+            lq_arr[tid] = lq;
+            lk_arr[tid] = lk;
         }
+        float q_ss  = cu_ssm_host_tree_reduce_sum(lq_arr, tg_size);
+        float k_ss  = cu_ssm_host_tree_reduce_sum(lk_arr, tg_size);
         float inv_q = 1.0f / sqrtf(__fadd_rn(q_ss, p.rms_eps));
         float inv_k = 1.0f / sqrtf(__fadd_rn(k_ss, p.rms_eps));
         for (uint32_t i = 0u; i < p.d_k; ++i) {
@@ -196,25 +258,30 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         float alpha = cu_ssm_sigmoid(__fadd_rn(a_all[(size_t)row * p.n_heads + h], a_bias ? a_bias[h] : 0.0f));
         float beta  = cu_ssm_sigmoid(b_all[(size_t)row * p.n_heads + h]);
 
-        for (uint32_t j = 0u; j < p.d_v; ++j) {
-            float pred = 0.0f;
-            for (uint32_t i = 0u; i < p.d_k; ++i) {
-                float s_dec = __fmul_rn(alpha, Sh[(size_t)i * p.d_v + j]);
-                Sh[(size_t)i * p.d_v + j] = s_dec;
-                pred = __fadd_rn(pred, __fmul_rn(s_dec, khn[i]));
+        float lo_arr[256];
+        for (uint32_t tid = 0u; tid < tg_size; ++tid) {
+            float lo = 0.0f;
+            for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                float pred = 0.0f;
+                for (uint32_t i = 0u; i < p.d_k; ++i) {
+                    float s_dec = __fmul_rn(alpha, Sh[(size_t)i * p.d_v + j]);
+                    Sh[(size_t)i * p.d_v + j] = s_dec;
+                    pred = __fadd_rn(pred, __fmul_rn(s_dec, khn[i]));
+                }
+                float delta = __fmul_rn(beta, __fadd_rn(v_src[j], -pred));
+                float ro = 0.0f;
+                for (uint32_t i = 0u; i < p.d_k; ++i) {
+                    float s_new = __fadd_rn(Sh[(size_t)i * p.d_v + j], __fmul_rn(khn[i], delta));
+                    Sh[(size_t)i * p.d_v + j] = s_new;
+                    ro = __fadd_rn(ro, __fmul_rn(s_new, qhn[i]));
+                }
+                raw[j] = ro;
+                lo = __fadd_rn(lo, __fmul_rn(ro, ro));
             }
-            float delta = __fmul_rn(beta, __fadd_rn(v_src[j], -pred));
-            float ro = 0.0f;
-            for (uint32_t i = 0u; i < p.d_k; ++i) {
-                float s_new = __fadd_rn(Sh[(size_t)i * p.d_v + j], __fmul_rn(khn[i], delta));
-                Sh[(size_t)i * p.d_v + j] = s_new;
-                ro = __fadd_rn(ro, __fmul_rn(s_new, qhn[i]));
-            }
-            raw[j] = ro;
+            lo_arr[tid] = lo;
         }
 
-        float o_ss = 0.0f;
-        for (uint32_t j = 0u; j < p.d_v; ++j) o_ss = __fadd_rn(o_ss, __fmul_rn(raw[j], raw[j]));
+        float o_ss    = cu_ssm_host_tree_reduce_sum(lo_arr, tg_size);
         float inv_rms = 1.0f / sqrtf(__fadd_rn(o_ss / (float)p.d_v, p.rms_eps));
         const float *zh = z_all + (size_t)row * D_v + (size_t)h * p.d_v;
         float *oh       = o_all + (size_t)row * D_v + (size_t)h * p.d_v;
@@ -226,7 +293,6 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
             float *rdst = spec_ring + (size_t)row * p.ring_row_stride_f32 + head_off;
             for (size_t e = 0u; e < head_elems; ++e) rdst[e] = Sh[e];
         }
-
         if (((pos % p.tpb) == (p.tpb - 1u)) || (idx + 1u == c_end)) {
             int32_t dst_bid = page_table[(size_t)row * p.max_blks + (pos / p.tpb)];
             float *dst = (float *)(slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset) + head_off;
@@ -234,6 +300,148 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         }
         prev_pos = pos;
     }
+#else
+    __shared__ float s_q[KONT_CU_SSM_QK_SMEM_CAP];
+    __shared__ float s_k[KONT_CU_SSM_QK_SMEM_CAP];
+    __shared__ float s_red_q[KONT_CU_SSM_MAX_WARPS];
+    __shared__ float s_red_k[KONT_CU_SSM_MAX_WARPS];
+    __shared__ float s_scalars[4];
+
+    const uint32_t tid     = threadIdx.x;
+    const uint32_t tg_size = blockDim.x;
+    const uint32_t lane    = tid & 31u;
+    const uint32_t warp_id = tid >> 5u;
+    const uint32_t n_warps = tg_size >> 5u;
+    float *qhn = use_smem_qk ? s_q : (qn_work + slot_id * p.d_k);
+    float *khn = use_smem_qk ? s_k : (kn_work + slot_id * p.d_k);
+
+    for (uint32_t idx = c_start; idx < c_end; ++idx) {
+        uint32_t row = chain_rows[idx];
+        uint32_t pos = positions[row];
+
+        if (idx == c_start || pos != prev_pos + 1u) {
+            if (idx > c_start) {
+                uint32_t prev_row = chain_rows[idx - 1u];
+                int32_t dst_bid = page_table[(size_t)prev_row * p.max_blks + (prev_pos / p.tpb)];
+                float *dst = (float *)(slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset) + head_off;
+                for (uint32_t i = 0u; i < p.d_k; ++i) {
+                    for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                        size_t off = (size_t)i * p.d_v + j;
+                        dst[off] = Sh[off];
+                    }
+                }
+            }
+            if (pos == 0u) {
+                for (uint32_t i = 0u; i < p.d_k; ++i) {
+                    for (uint32_t j = tid; j < p.d_v; j += tg_size) Sh[(size_t)i * p.d_v + j] = 0.0f;
+                }
+            } else {
+                uint32_t src_blk = ((pos % p.tpb) == 0u) ? ((pos / p.tpb) - 1u) : (pos / p.tpb);
+                int32_t src_bid  = page_table[(size_t)row * p.max_blks + src_blk];
+                const float *src = (const float *)(slab_mem + (size_t)src_bid * p.block_bytes + p.layer_slab_offset) + head_off;
+                for (uint32_t i = 0u; i < p.d_k; ++i) {
+                    for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                        size_t off = (size_t)i * p.d_v + j;
+                        Sh[off] = src[off];
+                    }
+                }
+            }
+            __syncthreads();
+        }
+
+        const float *q_src = qkv_act + (size_t)row * p.d_qkv + (size_t)h * p.d_k;
+        const float *k_src = qkv_act + (size_t)row * p.d_qkv + (size_t)D_k + (size_t)h * p.d_k;
+        const float *v_src = qkv_act + (size_t)row * p.d_qkv + (size_t)(2u * D_k) + (size_t)h * p.d_v;
+
+        float lq = 0.0f, lk = 0.0f;
+        for (uint32_t i = tid; i < p.d_k; i += tg_size) {
+            lq = __fadd_rn(lq, __fmul_rn(q_src[i], q_src[i]));
+            lk = __fadd_rn(lk, __fmul_rn(k_src[i], k_src[i]));
+        }
+        lq = cu_ssm_warp_reduce_sum(lq);
+        lk = cu_ssm_warp_reduce_sum(lk);
+        if (lane == 0u) { s_red_q[warp_id] = lq; s_red_k[warp_id] = lk; }
+        __syncthreads();
+        if (tid == 0u) {
+            float q_ss = 0.0f, k_ss = 0.0f;
+            for (uint32_t w = 0u; w < n_warps; ++w) {
+                q_ss = __fadd_rn(q_ss, s_red_q[w]);
+                k_ss = __fadd_rn(k_ss, s_red_k[w]);
+            }
+            s_scalars[0] = 1.0f / sqrtf(__fadd_rn(q_ss, p.rms_eps));
+            s_scalars[1] = 1.0f / sqrtf(__fadd_rn(k_ss, p.rms_eps));
+            s_scalars[2] = cu_ssm_sigmoid(__fadd_rn(a_all[(size_t)row * p.n_heads + h], a_bias ? a_bias[h] : 0.0f));
+            s_scalars[3] = cu_ssm_sigmoid(b_all[(size_t)row * p.n_heads + h]);
+        }
+        __syncthreads();
+        const float inv_q = s_scalars[0], inv_k = s_scalars[1];
+        const float alpha = s_scalars[2], beta  = s_scalars[3];
+        for (uint32_t i = tid; i < p.d_k; i += tg_size) {
+            qhn[i] = __fmul_rn(q_src[i], inv_q);
+            khn[i] = __fmul_rn(k_src[i], inv_k);
+        }
+        __syncthreads();
+
+        float lo = 0.0f;
+        for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+            float pred = 0.0f;
+            for (uint32_t i = 0u; i < p.d_k; ++i) {
+                size_t off = (size_t)i * p.d_v + j;
+                float s_dec = __fmul_rn(alpha, Sh[off]);
+                Sh[off] = s_dec;
+                pred = __fadd_rn(pred, __fmul_rn(s_dec, khn[i]));
+            }
+            float delta = __fmul_rn(beta, __fadd_rn(v_src[j], -pred));
+            float ro = 0.0f;
+            for (uint32_t i = 0u; i < p.d_k; ++i) {
+                size_t off = (size_t)i * p.d_v + j;
+                float s_new = __fadd_rn(Sh[off], __fmul_rn(khn[i], delta));
+                Sh[off] = s_new;
+                ro = __fadd_rn(ro, __fmul_rn(s_new, qhn[i]));
+            }
+            raw[j] = ro;
+            lo = __fadd_rn(lo, __fmul_rn(ro, ro));
+        }
+
+        lo = cu_ssm_warp_reduce_sum(lo);
+        if (lane == 0u) s_red_q[warp_id] = lo;
+        __syncthreads();
+        if (tid == 0u) {
+            float o_ss = 0.0f;
+            for (uint32_t w = 0u; w < n_warps; ++w) o_ss = __fadd_rn(o_ss, s_red_q[w]);
+            s_scalars[0] = 1.0f / sqrtf(__fadd_rn(o_ss / (float)p.d_v, p.rms_eps));
+        }
+        __syncthreads();
+        const float inv_rms = s_scalars[0];
+        const float *zh = z_all + (size_t)row * D_v + (size_t)h * p.d_v;
+        float *oh       = o_all + (size_t)row * D_v + (size_t)h * p.d_v;
+        for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+            oh[j] = __fmul_rn(__fmul_rn(__fmul_rn(raw[j], inv_rms), norm_w[j]), cu_ssm_silu(zh[j]));
+        }
+
+        if (p.ring_capture && spec_ring) {
+            float *rdst = spec_ring + (size_t)row * p.ring_row_stride_f32 + head_off;
+            for (uint32_t i = 0u; i < p.d_k; ++i) {
+                for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                    size_t off = (size_t)i * p.d_v + j;
+                    rdst[off] = Sh[off];
+                }
+            }
+        }
+        if (((pos % p.tpb) == (p.tpb - 1u)) || (idx + 1u == c_end)) {
+            int32_t dst_bid = page_table[(size_t)row * p.max_blks + (pos / p.tpb)];
+            float *dst = (float *)(slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset) + head_off;
+            for (uint32_t i = 0u; i < p.d_k; ++i) {
+                for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                    size_t off = (size_t)i * p.d_v + j;
+                    dst[off] = Sh[off];
+                }
+            }
+        }
+        __syncthreads();
+        prev_pos = pos;
+    }
+#endif
 }
 
 static inline void cu_launch_ssm_layer_0ulp(cudaStream_t stream,
@@ -247,15 +455,21 @@ static inline void cu_launch_ssm_layer_0ulp(cudaStream_t stream,
                                             const int32_t *d_page_table, const uint32_t *d_positions,
                                             const uint32_t *d_chain_offsets, const uint32_t *d_chain_rows,
                                             kont_cu_ssm_params_t p) {
+    const uint32_t conv_gx = (p.d_qkv + KONT_CU_SSM_CONV_TG - 1u) / KONT_CU_SSM_CONV_TG;
+    const uint32_t dn_tg   = cu_ssm_deltanet_tg(p.d_v);
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
     (void)stream;
     for (uint32_t g = 0u; g < p.n_chains; ++g) {
-        for (uint32_t c = 0u; c < p.d_qkv; ++c) {
-            blockIdx = dim3(c, g, 0u); threadIdx = dim3(0u, 0u, 0u);
-            kont_cu_ssm_conv1d_silu_0ulp(d_qkv, conv_w, d_qkv_act, slab_mem, d_spec_ring,
-                                         d_conv_work, d_page_table, d_positions,
-                                         d_chain_offsets, d_chain_rows, p);
+        blockDim = dim3(KONT_CU_SSM_CONV_TG, 1u, 1u);
+        for (uint32_t bx = 0u; bx < conv_gx; ++bx) {
+            for (uint32_t tx = 0u; tx < KONT_CU_SSM_CONV_TG; ++tx) {
+                blockIdx = dim3(bx, g, 0u); threadIdx = dim3(tx, 0u, 0u);
+                kont_cu_ssm_conv1d_silu_0ulp(d_qkv, conv_w, d_qkv_act, slab_mem, d_spec_ring,
+                                             d_conv_work, d_page_table, d_positions,
+                                             d_chain_offsets, d_chain_rows, p);
+            }
         }
+        blockDim = dim3(dn_tg, 1u, 1u);
         for (uint32_t h = 0u; h < p.n_heads; ++h) {
             blockIdx = dim3(h, g, 0u); threadIdx = dim3(0u, 0u, 0u);
             kont_cu_ssm_deltanet_0ulp(d_qkv_act, d_z, d_a, d_b, a_bias, norm_w, d_o,
@@ -265,10 +479,10 @@ static inline void cu_launch_ssm_layer_0ulp(cudaStream_t stream,
         }
     }
 #else
-    kont_cu_ssm_conv1d_silu_0ulp<<<dim3(p.d_qkv, p.n_chains, 1u), dim3(1u, 1u, 1u), 0, stream>>>(
+    kont_cu_ssm_conv1d_silu_0ulp<<<dim3(conv_gx, p.n_chains, 1u), dim3(KONT_CU_SSM_CONV_TG, 1u, 1u), 0, stream>>>(
         d_qkv, conv_w, d_qkv_act, slab_mem, d_spec_ring, d_conv_work,
         d_page_table, d_positions, d_chain_offsets, d_chain_rows, p);
-    kont_cu_ssm_deltanet_0ulp<<<dim3(p.n_heads, p.n_chains, 1u), dim3(1u, 1u, 1u), 0, stream>>>(
+    kont_cu_ssm_deltanet_0ulp<<<dim3(p.n_heads, p.n_chains, 1u), dim3(dn_tg, 1u, 1u), 0, stream>>>(
         d_qkv_act, d_z, d_a, d_b, a_bias, norm_w, d_o, slab_mem, d_spec_ring,
         d_S_work, d_qn_work, d_kn_work, d_ro_work, d_page_table, d_positions,
         d_chain_offsets, d_chain_rows, p);

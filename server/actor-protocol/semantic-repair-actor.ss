@@ -231,9 +231,10 @@
                  (ckpt-dfa-state (vector-ref pref-res 2))
                  (prefix-ids (vector-ref pref-res 3))
                  (prefix-txt (vector-ref pref-res 4))
+                 (state-kind (model-state-kind->symbol (c-kont-model-state-kind s.model)))
                  (suf-budget (fxmax 4 (fx- max-toks (length prefix-ids)))))
-            ;; Capture Unified Checkpoint across continuation, KV cursor + pending token,
-            ;; Byte-DFA state, sampler, generation, and monotonic output cursor.
+            ;; Capture state-aware Unified Checkpoint across continuation, KV/MLA/SSM cursor,
+            ;; pending token, Byte-DFA state, sampler, generation, and monotonic output cursor.
             ;; Zero KV tensor data copied; `O(prefix_blocks)` block-ID/refcount metadata.
             (set! ckpt (capture-unified-checkpoint!
                          branch-id: req-id
@@ -242,7 +243,8 @@
                          prompt-tag-name: 'kont-srfi226-repair
                          prompt-tag: %srfi226-repair-tag
                          source-seq: work-seq
-                         state-kind: 'paged-kv
+                         state-kind: state-kind
+                         cut-policy: 'keep
                          materialized-kv-pos: ckpt-pos
                          pending-input-tok: ckpt-tok
                          prefix-ids: prefix-ids
@@ -269,6 +271,7 @@
                               (restored-dfa ckpt-dfa-state :- :fixnum))
                 (let* ((rv (restore-unified-checkpoint!
                              ckpt
+                             expected-state-kind: state-kind
                              current-producer-digest: s.model-name
                              current-committed-pos: 0
                              current-external-receipts: (fact-store-write-count s.facts)
@@ -355,6 +358,7 @@
                                                    (fx+ (length prefix-ids) (length suf-ids))
                                                    (memory-order relaxed))
                           `((req-id . ,req-id)
+                            (state-kind . ,state-kind)
                             (accepted . ,admitted?)
                             (commit-verdict-reason . ,(checkpoint-commit-verdict-reason verdict))
                             (repairs-used . ,repairs)

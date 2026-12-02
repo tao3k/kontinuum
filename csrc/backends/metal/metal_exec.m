@@ -618,8 +618,10 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     break;
                 case KONT_GRAPH_OP_SPARSE_MOE_FFN:
                     if (mc->mla_moe_ext) {
-                        /* Orthogonal GQA (+ QK-Norm) + 0-ULP Sparse MoE FFN (ADR-0018) */
-                        kont_metal_encode_moe_ffn_layer(rt, mc, ensure_enc(cb, &active_enc), l, B);
+                        id<MTLBuffer> next_rms = (l + 1u < spec->n_layers)
+                            ? mc->layers[l + 1u].rms_att
+                            : (eff_logits ? mc->rms_final : nil);
+                        kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, ensure_enc(cb, &active_enc), l, B, next_rms);
                     }
                     break;
                 case KONT_GRAPH_OP_DENSE_SWIGLU_FFN:
@@ -642,11 +644,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     break;
                 case KONT_GRAPH_OP_RESIDUAL_ADD:
                     if (spec->ffn_kind == KONT_FFN_SPARSE_MOE && mc->mla_moe_ext) {
-                        if (l + 1u < spec->n_layers) {
-                            encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->layers[l + 1u].rms_att, mc->buf_XB, B, H, m->rms_eps);
-                        } else if (eff_logits) {
-                            encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->rms_final, mc->buf_XB, B, H, m->rms_eps);
-                        }
+                        /* Residual reduction + next-layer RMSNorm already fused in KONT_GRAPH_OP_SPARSE_MOE_FFN. */
                     } else {
                         if (l + 1u < spec->n_layers) {
                             encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, mc->layers[l + 1u].rms_att, mc->buf_XB, B, H, m->rms_eps);

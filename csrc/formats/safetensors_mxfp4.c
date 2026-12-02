@@ -507,39 +507,30 @@ kont_model_t *kont_load_hf_dir_mxfp4(const char *model_dir, uint32_t tokens_per_
 
 /* =========================================================================
  * 4. Frontier MXFP4 & Mixed-Precision (`BF16 + 2D-FP8 + MXFP4`) Exporters
+ *    (Unified onto `kont_st_wr_*` binary serializer in `safetensors_common.c`)
  * ========================================================================= */
 
 typedef struct {
-    char     name[256];
-    char     dtype[16];
-    uint32_t rank;
-    uint32_t shape[4];
-    uint8_t *data;
-    size_t   nbytes;
-} mxfp4_st_entry_t;
-
-typedef struct {
-    mxfp4_st_entry_t *items;
-    uint32_t          len;
-    uint32_t          cap;
+    kont_st_wr_entry_t *items;
+    size_t              len;
+    size_t              cap;
 } mxfp4_st_list_t;
 
 static int mxfp4_st_push(mxfp4_st_list_t *list, const char *name, const char *dtype,
                          uint32_t rank, const uint32_t shape[4], uint8_t *owned_data, size_t nbytes) {
-    if (!owned_data) return 0;
+    if (!owned_data || rank > 3u) { free(owned_data); return 0; }
     if (list->len == list->cap) {
-        uint32_t ncap = list->cap ? (list->cap * 2u) : 64u;
-        mxfp4_st_entry_t *ni = (mxfp4_st_entry_t *)realloc(list->items, (size_t)ncap * sizeof(*ni));
+        size_t ncap = list->cap ? (list->cap * 2u) : 64u;
+        kont_st_wr_entry_t *ni = (kont_st_wr_entry_t *)realloc(list->items, ncap * sizeof(*ni));
         if (!ni) { free(owned_data); return 0; }
         list->items = ni; list->cap = ncap;
     }
-    mxfp4_st_entry_t *e = &list->items[list->len++];
-    snprintf(e->name, sizeof(e->name), "%s", name);
-    snprintf(e->dtype, sizeof(e->dtype), "%s", dtype);
-    e->rank = rank;
-    for (uint32_t i = 0u; i < 4u; ++i) e->shape[i] = (i < rank) ? shape[i] : 0u;
-    e->data = owned_data; e->nbytes = nbytes;
-    return 1;
+    size_t sh3[3] = {
+        (rank > 0u) ? (size_t)shape[0] : 0u,
+        (rank > 1u) ? (size_t)shape[1] : 0u,
+        (rank > 2u) ? (size_t)shape[2] : 0u
+    };
+    return kont_st_wr_push_raw(list->items, &list->len, name, dtype, rank, sh3, owned_data, nbytes);
 }
 
 static float *mxfp4_materialize_f32(const float *src, const kont_weight_tensor_t *wt,
@@ -674,40 +665,6 @@ static int mxfp4_st_push_paired(mxfp4_st_list_t *list, const char *prefix,
     return mxfp4_st_push(list, ns, "U8", 2u, sh_s, s_buf, s_bytes);
 }
 
-static int mxfp4_write_safetensors_file(const char *path, const mxfp4_st_list_t *list) {
-    size_t cap = 4096u + (size_t)list->len * 256u;
-    char *hdr = (char *)malloc(cap);
-    if (!hdr) return 0;
-    size_t pos = 0u, off = 0u;
-    hdr[pos++] = '{';
-    for (uint32_t i = 0u; i < list->len; ++i) {
-        const mxfp4_st_entry_t *e = &list->items[i];
-        if (pos + 384u > cap) {
-            cap *= 2u;
-            char *nh = (char *)realloc(hdr, cap);
-            if (!nh) { free(hdr); return 0; }
-            hdr = nh;
-        }
-        pos += (size_t)snprintf(hdr + pos, cap - pos, "%s\"%s\":{\"dtype\":\"%s\",\"shape\":[",
-                                i ? "," : "", e->name, e->dtype);
-        for (uint32_t r = 0u; r < e->rank; ++r)
-            pos += (size_t)snprintf(hdr + pos, cap - pos, "%s%u", r ? "," : "", e->shape[r]);
-        pos += (size_t)snprintf(hdr + pos, cap - pos, "],\"data_offsets\":[%zu,%zu]}", off, off + e->nbytes);
-        off += e->nbytes;
-    }
-    hdr[pos++] = '}';
-    while ((pos & 7u) != 0u) hdr[pos++] = ' ';
-    FILE *fp = fopen(path, "wb");
-    if (!fp) { free(hdr); return 0; }
-    uint64_t hlen = (uint64_t)pos;
-    int ok = (fwrite(&hlen, sizeof(uint64_t), 1u, fp) == 1u) && (fwrite(hdr, 1u, pos, fp) == pos);
-    for (uint32_t i = 0u; ok && i < list->len; ++i)
-        ok = (fwrite(list->items[i].data, 1u, list->items[i].nbytes, fp) == list->items[i].nbytes);
-    fclose(fp);
-    free(hdr);
-    return ok ? 1 : 0;
-}
-
 static int save_frontier_dir_impl(const kont_model_t *m, const char *dir_path,
                                   int mixed_mode, uint32_t fp8_br, uint32_t fp8_bc) {
     if (!m || !dir_path || dir_path[0] == '\0') return 0;
@@ -828,12 +785,9 @@ static int save_frontier_dir_impl(const kont_model_t *m, const char *dir_path,
         }
     }
 
-    char st_path[1024], cfg_path[1024];
-    snprintf(st_path, sizeof(st_path), "%s/model.safetensors", dir_path);
+    char cfg_path[1024];
     snprintf(cfg_path, sizeof(cfg_path), "%s/config.json", dir_path);
-    ok = ok && mxfp4_write_safetensors_file(st_path, &list);
-    for (uint32_t i = 0u; i < list.len; ++i) free(list.items[i].data);
-    free(list.items);
+    ok = kont_st_wr_flush_and_free(dir_path, list.items, list.len, ok);
     if (!ok) return 0;
 
     FILE *fp = fopen(cfg_path, "wb");

@@ -530,26 +530,12 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
         }
 
         /* 5. Zero-Sync GPU-Indirect Grouped AMX Sparse MoE OR Fused 0-ULP Dense AMX SwiGLU FFN
-         *    followed by cross-layer fused Residual + next RMSNorm / rms_final (ADR-0030 Lean Thm 139). */
+         *    followed by cross-layer fused residual reduction + next RMSNorm / rms_final. */
         if (m->n_routed_experts > 0u && mc->mla_moe_ext) {
-            kont_metal_encode_moe_ffn_layer(rt, mc, enc, l, B);
-            if (l + 1u < m->n_layers) {
-                host_rms_params_t rp = { B, H, m->rms_eps };
-                [enc setComputePipelineState:kont_metal_active_pso_rmsnorm(rt)];
-                [enc setBuffer:mc->buf_X                  offset:0 atIndex:0];
-                [enc setBuffer:mc->layers[l + 1u].rms_att offset:0 atIndex:1];
-                [enc setBuffer:mc->buf_XB                 offset:0 atIndex:2];
-                [enc setBytes:&rp length:sizeof(rp) atIndex:3];
-                [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-            } else if (compute_logits) {
-                host_rms_params_t rp = { B, H, m->rms_eps };
-                [enc setComputePipelineState:kont_metal_active_pso_rmsnorm(rt)];
-                [enc setBuffer:mc->buf_X     offset:0 atIndex:0];
-                [enc setBuffer:mc->rms_final offset:0 atIndex:1];
-                [enc setBuffer:mc->buf_XB    offset:0 atIndex:2];
-                [enc setBytes:&rp length:sizeof(rp) atIndex:3];
-                [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-            }
+            id<MTLBuffer> next_rms = (l + 1u < m->n_layers)
+                ? mc->layers[l + 1u].rms_att
+                : (compute_logits ? mc->rms_final : nil);
+            kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, l, B, next_rms);
         } else {
             if (bl->w_gate_dt == bl->w_up_dt &&
                 bl->w_gate_scale_off == 0ULL && bl->w_up_scale_off == 0ULL &&

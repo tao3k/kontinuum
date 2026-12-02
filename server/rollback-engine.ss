@@ -12,10 +12,12 @@
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/kv-disk-store
+        :tao3k/kontinuum/server/checkpoint-protocol
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/mode-selector
@@ -194,14 +196,45 @@
                               (pos : :fixnum) (tok-id : :fixnum)
                               (active-count : :fixnum))
   => :void
-  (using (r req :- gen-req)
+  (using ((s st :- server-state)
+          (r req :- gen-req))
     (let* ((plan (solve-clause-cut-policy! st req active-count))
-           (pol (online-exec-plan-cut-policy plan)))
-      (when r.ckpt-seq
-        (c-kont-seq-release-all r.ckpt-seq)
-        (set! r.ckpt-seq #f))
-      (when (eq? pol 'keep)
-        (set! r.ckpt-seq (and r.seq (c-kont-seq-fork r.seq))))
+           (pol (online-exec-plan-cut-policy plan))
+           (eff-pol (if (and (eq? pol 'keep) r.seq) 'keep 'replay))
+           (sk (model-state-kind->symbol (c-kont-model-state-kind s.model)))
+           (s-mode (if (req-needs-host-sampler? r) 'seeded 'greedy))
+           (s-seed (let ((sp r.sampling))
+                     (if sp (sampling-params-seed sp) 0))))
+      (when r.ckpt
+        (release-unified-checkpoint! r.ckpt)
+        (set! r.ckpt #f))
+      (let ((captured
+             (with-catch
+               (lambda (_e) #f)
+               (lambda ()
+                 (capture-unified-checkpoint!
+                   branch-id: r.id
+                   incarnation: 1
+                   generation: r.repairs-used
+                   prompt-tag-name: 'kont-serve-clause-checkpoint
+                   source-seq: (and (eq? eff-pol 'keep) r.seq)
+                   state-kind: sk
+                   cut-policy: eff-pol
+                   materialized-kv-pos: (fxmax 0 pos)
+                   pending-input-tok: tok-id
+                   prefix-ids: r.gen-ids
+                   prefix-text: ""
+                   dfa-state: r.dfa-state
+                   sampler-seed: s-seed
+                   sampler-step: r.decode-step
+                   sampling-mode: s-mode
+                   custody-mode: (if s.linear-0ulp? 'audit-0ulp 'fast-commodity)
+                   fact-revision: 0
+                   producer-digest: r.producer-key
+                   kv-scope-key: (kv-scope-composite-scope-key r.gov)
+                   committed-output-pos: 0
+                   external-receipt-count: (fact-store-write-count s.facts))))))
+        (set! r.ckpt captured))
       (set! r.ckpt-saved? #t)
       (set! r.ckpt-cut-policy pol)
       (set! r.ckpt-step r.decode-step)
@@ -290,19 +323,41 @@
           (c-kont-seq-release-all r.seq)
           (set! r.seq #f))
         (set! r.release-ms (+ r.release-ms (* (- (now-s) t-rel0) 1000.0))))
-      ;; 3. Resume validated clause checkpoint via SRFI-226 handler:
+      ;; 3. Resume validated clause checkpoint via SRFI-226 handler & Unified Checkpoint Protocol:
       ;;    'keep -> zero-KV-copy COW fork (`O(prefix_blocks)` metadata); 'replay -> exact 0-ULP KV prefix rebuild.
       (let* ((t-rst0 (now-s))
-             (had-ckpt-seq? (and r.ckpt-seq #t))
+             (sk (model-state-kind->symbol (c-kont-model-state-kind s.model)))
+             (u-ckpt r.ckpt)
+             (had-ckpt-seq? (and u-ckpt
+                                 (eq? (unified-checkpoint-cut-policy u-ckpt) 'keep)
+                                 (unified-checkpoint-kv-seq u-ckpt)
+                                 #t))
              (resumed
               (with-handler
-                (((%eff-serve-rollback k payload)
-                  (if payload
-                    (resume-multishot k (c-kont-seq-fork payload))
+                (((%eff-serve-rollback k ckpt)
+                  (if ckpt
+                    (let ((rv (with-catch
+                                (lambda (_e) #f)
+                                (lambda ()
+                                  (restore-unified-checkpoint!
+                                    ckpt
+                                    expected-state-kind: sk
+                                    current-producer-digest: r.producer-key
+                                    current-committed-pos: 0
+                                    current-external-receipts: (fact-store-write-count s.facts)
+                                    current-fact-revision: 0
+                                    next-generation: (fx+ r.repairs-used 1))))))
+                      (if (not rv)
+                        (resume-multishot k #f)
+                        (let ((rseq (checkpoint-restore-view-seq rv)))
+                          (if rseq
+                            (resume-multishot k rseq)
+                            (let ((ok? (replay-checkpoint-prefix! s r)))
+                              (resume-multishot k (if ok? r.seq #f)))))))
                     (let ((ok? (replay-checkpoint-prefix! s r)))
                       (resume-multishot k (if ok? r.seq #f)))))
                  (return: (v) v))
-                (perform %eff-serve-rollback r.ckpt-seq))))
+                (perform %eff-serve-rollback u-ckpt))))
         (set! r.restore-ms (+ r.restore-ms (* (- (now-s) t-rst0) 1000.0)))
         (if (not resumed)
           (begin

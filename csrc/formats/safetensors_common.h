@@ -62,6 +62,9 @@ int kont_st_wr_push_mat(kont_st_wr_entry_t *arr, size_t *ne, const char *name,
                         const float *src, uint32_t rows, uint32_t cols, kont_dtype_t dt);
 int kont_st_wr_push_mat3d(kont_st_wr_entry_t *arr, size_t *ne, const char *name,
                           const float *src, uint32_t d0, uint32_t d1, uint32_t d2, kont_dtype_t dt);
+int kont_st_wr_push_raw(kont_st_wr_entry_t *arr, size_t *ne, const char *name,
+                        const char *dtype_str, uint32_t rank, const size_t shape[3],
+                        uint8_t *owned_buf, size_t nbytes);
 int kont_st_wr_flush_and_free(const char *out_dir, kont_st_wr_entry_t *entries, size_t ne, int ok);
 
 #endif /* KONT_SAFETENSORS_COMMON_H */

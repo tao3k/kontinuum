@@ -218,8 +218,10 @@
                      b.forbidden-substr (fx> (string-length b.forbidden-substr) 0))
             (tree-ban-substr! s.tok b.ban-bs b.forbidden-substr))
           (let* ((next-rep (fx+ b.repairs-used 1))
+                 (state-kind (model-state-kind->symbol (c-kont-model-state-kind s.model)))
                  (rv (restore-unified-checkpoint!
                        root-ckpt
+                       expected-state-kind: state-kind
                        current-producer-digest: s.model-name
                        current-committed-pos: 0
                        current-external-receipts: (fact-store-write-count s.facts)
@@ -311,8 +313,9 @@
                  (ckpt-dfa (vector-ref pref-res 2))
                  (prefix-ids (vector-ref pref-res 3))
                  (prefix-txt (vector-ref pref-res 4))
+                 (state-kind (model-state-kind->symbol (c-kont-model-state-kind s.model)))
                  (suf-budget (fxmax 4 (fx- max-toks (length prefix-ids)))))
-            ;; Shared zero-KV-copy COW checkpoint via Unified Checkpoint Protocol
+            ;; Shared zero-KV-copy COW checkpoint via state-aware Unified Checkpoint Protocol
             ;; (`O(prefix_blocks)` block-ID/refcount metadata retain, 0 KV bytes copied).
             (set! root-ckpt (capture-unified-checkpoint!
                               branch-id: req-id
@@ -321,7 +324,8 @@
                               prompt-tag-name: 'kont-tree-branch-repair
                               prompt-tag: %tree-branch-repair-tag
                               source-seq: work-seq
-                              state-kind: 'paged-kv
+                              state-kind: state-kind
+                              cut-policy: 'keep
                               materialized-kv-pos: ckpt-pos
                               pending-input-tok: ckpt-tok
                               prefix-ids: prefix-ids
@@ -354,6 +358,7 @@
                                (sbs (c-kont-bitset-create V))
                                (rv (restore-unified-checkpoint!
                                      root-ckpt
+                                     expected-state-kind: state-kind
                                      current-producer-digest: s.model-name
                                      current-committed-pos: 0
                                      current-external-receipts: (fact-store-write-count s.facts)
@@ -511,6 +516,7 @@
                   (let ((slabs-after (c-kont-arena-live-blocks s.arena)))
                     (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))
                     `((req-id . ,req-id)
+                      (state-kind . ,state-kind)
                       (mode . ,race-mode)
                       (branch-count . ,n-br)
                       (prompt-prefills . 1)
