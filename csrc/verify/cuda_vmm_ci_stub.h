@@ -310,8 +310,9 @@ struct kont_cuda_stream_mock_stats_t {
     uint32_t host_callbacks;
     uint32_t elapsed_queries;
     uint64_t clock_us;
+    uint64_t next_start_rewind_us; /* >0 rewinds next event record to simulate dual-stream overlap */
 };
-static kont_cuda_stream_mock_stats_t g_cuda_stream_mock = { 1ULL, 0u, 0u, 0u, 0u, 0u, 0u, 1000ULL };
+static kont_cuda_stream_mock_stats_t g_cuda_stream_mock = { 1ULL, 0u, 0u, 0u, 0u, 0u, 0u, 1000ULL, 0ULL };
 
 static inline cudaError_t cudaStreamCreate(cudaStream_t *s) {
     if (!s) return cudaErrorMemoryAllocation;
@@ -348,7 +349,13 @@ static inline cudaError_t cudaEventDestroy(cudaEvent_t e) {
 }
 static inline cudaError_t cudaEventRecord(cudaEvent_t e, cudaStream_t) {
     if (!e || !e->alive) return cudaErrorMemoryAllocation;
-    g_cuda_stream_mock.clock_us += 250ULL;
+    if (g_cuda_stream_mock.next_start_rewind_us > 0ULL &&
+        g_cuda_stream_mock.clock_us > g_cuda_stream_mock.next_start_rewind_us) {
+        g_cuda_stream_mock.clock_us -= g_cuda_stream_mock.next_start_rewind_us;
+        g_cuda_stream_mock.next_start_rewind_us = 0ULL;
+    } else {
+        g_cuda_stream_mock.clock_us += 250ULL;
+    }
     e->recorded = 1u;
     e->ready = 1u;
     e->stamp_us = g_cuda_stream_mock.clock_us;

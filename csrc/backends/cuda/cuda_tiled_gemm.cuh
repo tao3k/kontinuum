@@ -230,4 +230,48 @@ static void cuda_wake_host_cb(void *user_data) {
     }
 }
 
+/* Exact dual-stream time-interval union accounting (ADR-0029, Lean Thm 133):
+ * Preserves `union + gap == window` and `raw_active - union == overlap >= 0`. */
+static inline void cuda_timeline_record_interval(kont_gpu_timeline_stats_t *tl,
+                                                 double *first_start_ms,
+                                                 double *last_end_ms,
+                                                 int32_t *has_window,
+                                                 double start_ms, double end_ms) {
+    if (!tl || !first_start_ms || !last_end_ms || !has_window) return;
+    if (end_ms < start_ms) end_ms = start_ms;
+    double dur = end_ms - start_ms;
+    tl->cmd_count++;
+    tl->gpu_active_ms_total += dur;
+    tl->last_gpu_active_ms   = dur;
+    if (!(*has_window)) {
+        *first_start_ms               = start_ms;
+        *last_end_ms                  = end_ms;
+        *has_window                   = 1;
+        tl->gpu_union_active_ms_total = dur;
+        tl->gpu_overlap_ms_total      = 0.0;
+        tl->gpu_gap_ms_total          = 0.0;
+        tl->gpu_window_ms_total       = dur;
+        tl->last_gpu_gap_ms           = 0.0;
+        return;
+    }
+    if (start_ms < *first_start_ms) *first_start_ms = start_ms;
+    if (start_ms < *last_end_ms) {
+        double new_end     = (end_ms > *last_end_ms) ? end_ms : *last_end_ms;
+        double added_union = new_end - *last_end_ms;
+        double ovl         = dur - added_union;
+        if (ovl < 0.0) ovl = 0.0;
+        tl->gpu_union_active_ms_total += added_union;
+        tl->gpu_overlap_ms_total      += ovl;
+        tl->last_gpu_gap_ms            = 0.0;
+        *last_end_ms                   = new_end;
+    } else {
+        double gap = start_ms - *last_end_ms;
+        tl->gpu_union_active_ms_total += dur;
+        tl->gpu_gap_ms_total          += gap;
+        tl->last_gpu_gap_ms            = gap;
+        *last_end_ms                   = end_ms;
+    }
+    tl->gpu_window_ms_total = *last_end_ms - *first_start_ms;
+}
+
 #endif /* KONT_CUDA_TILED_GEMM_CUH */

@@ -502,3 +502,46 @@ int32_t kont_emit_hybrid_ssm_e2e_fixture(const char *out_dir, int32_t target_dty
     kont_model_destroy(m);
     return ok ? 1 : 0;
 }
+
+int32_t kont_emit_hybrid_ssm_fp8_block_e2e_fixture(const char *out_dir,
+                                                   uint32_t block_r, uint32_t block_c,
+                                                   int32_t split_qkv, int32_t per_expert_moe) {
+    if (!out_dir || out_dir[0] == '\0' || block_r == 0u || block_c == 0u) return 0;
+    if (mkdir(out_dir, 0755) != 0 && errno != EEXIST) return 0;
+
+    char tok_buf[KONT_SSM_FIXTURE_VOCAB][32];
+    const char *tok_ptrs[KONT_SSM_FIXTURE_VOCAB];
+    int32_t tok_types[KONT_SSM_FIXTURE_VOCAB];
+    int32_t eos_id = -1;
+    build_ssm_fixture_vocab(tok_buf, tok_ptrs, tok_types, &eos_id);
+
+    /* Non-multiple moe_ffn_dim=96 when block_r=64 exercises exact GCD expert-scale refinement live! */
+    uint32_t moe_ffn = (block_r == 64u) ? 96u : 128u;
+    kont_model_t *m = kont_model_create_hybrid_ssm(
+        4u, 256u, 4u, 2u, 1u,
+        4u, 64u, 64u, 4u, "SSSA",
+        8u, 2u, moe_ffn, 128u, KONT_SSM_FIXTURE_VOCAB, 16u, 20262999ULL);
+    if (!m) return 0;
+    (void)kont_model_set_moe_routing_kind(m, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS);
+    snprintf(m->model_name, sizeof(m->model_name), "hybrid-deltanet-moe-fp8blk-e2e");
+
+    /* Amplify alternating 2D blocks so block-wise *.weight_scale_inv is actively exercised. */
+    for (uint32_t l = 0u; l < m->n_layers; ++l) {
+        float *wo = m->layers[l].wo;
+        if (wo) {
+            for (uint32_t r = 0u; r < m->hidden_dim; ++r) {
+                for (uint32_t c = 0u; c < m->hidden_dim; ++c) {
+                    uint32_t par = ((r / block_r) + (c / block_c)) & 1u;
+                    wo[(size_t)r * m->hidden_dim + c] *= par ? 4.0f : 0.25f;
+                }
+            }
+        }
+    }
+
+    char tok_path[512];
+    snprintf(tok_path, sizeof(tok_path), "%s/tokenizer.json", out_dir);
+    int ok = kont_model_save_hybrid_ssm_fp8_block_dir(m, out_dir, block_r, block_c, split_qkv, per_expert_moe) &&
+             write_ssm_tokenizer_json(tok_path, tok_ptrs);
+    kont_model_destroy(m);
+    return ok ? 1 : 0;
+}

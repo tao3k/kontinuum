@@ -53,8 +53,8 @@ void kont_st_parse_fp8_block_size(const char *cfg_json, uint32_t *br_out, uint32
     if (bc_out) *bc_out = (uint32_t)bc;
 }
 
-static int decode_scale_tensor_f32(const uint8_t *raw, size_t nbytes, const char *dstr,
-                                   float *dst, size_t count) {
+int kont_st_decode_fp8_scale_f32(const uint8_t *raw, size_t nbytes, const char *dstr,
+                                 float *dst, size_t count) {
     if (!raw || !dstr || !dst || count == 0u) return 0;
     if (strcmp(dstr, "F32") == 0) {
         if (nbytes != count * sizeof(float)) return 0;
@@ -76,9 +76,14 @@ static int decode_scale_tensor_f32(const uint8_t *raw, size_t nbytes, const char
     return 0;
 }
 
-static int attach_single_scale(const kont_hf_shards_t *hs, const char *scale_tname,
-                               kont_weight_tensor_t *wt, uint32_t rows, uint32_t cols,
-                               uint32_t br, uint32_t bc) {
+static inline int decode_scale_tensor_f32(const uint8_t *raw, size_t nbytes, const char *dstr,
+                                          float *dst, size_t count) {
+    return kont_st_decode_fp8_scale_f32(raw, nbytes, dstr, dst, count);
+}
+
+int kont_st_attach_single_fp8_scale(const kont_hf_shards_t *hs, const char *scale_tname,
+                                    kont_weight_tensor_t *wt, uint32_t rows, uint32_t cols,
+                                    uint32_t br, uint32_t bc) {
     if (!wt || !wt->data || wt->dtype != KONT_DTYPE_FP8_E4M3) return 1;
     uint32_t sh = 0u; char dstr[16]; size_t s0 = 0u, s1 = 0u;
     if (!kont_hf_shards_find(hs, scale_tname, &sh, dstr, &s0, &s1)) return 1;
@@ -100,10 +105,16 @@ static int attach_single_scale(const kont_hf_shards_t *hs, const char *scale_tna
     return 1;
 }
 
-static int attach_moe_expert_scales(const kont_hf_shards_t *hs, uint32_t layer,
-                                    const char *proj, kont_weight_tensor_t *wt,
-                                    uint32_t E, uint32_t exp_rows, uint32_t cols,
-                                    uint32_t br, uint32_t bc) {
+static inline int attach_single_scale(const kont_hf_shards_t *hs, const char *scale_tname,
+                                      kont_weight_tensor_t *wt, uint32_t rows, uint32_t cols,
+                                      uint32_t br, uint32_t bc) {
+    return kont_st_attach_single_fp8_scale(hs, scale_tname, wt, rows, cols, br, bc);
+}
+
+int kont_st_attach_moe_fp8_scales(const kont_hf_shards_t *hs, uint32_t layer,
+                                  const char *proj, kont_weight_tensor_t *wt,
+                                  uint32_t E, uint32_t exp_rows, uint32_t cols,
+                                  uint32_t br, uint32_t bc) {
     if (!wt || !wt->data || wt->dtype != KONT_DTYPE_FP8_E4M3) return 1;
     char tname[160];
     snprintf(tname, sizeof(tname), "model.layers.%u.mlp.experts.%s_proj.weight_scale_inv", layer, proj);
@@ -250,9 +261,9 @@ int kont_st_attach_model_fp8_scales(const kont_hf_shards_t *hs, kont_model_t *m,
         }
 
         if (is_moe) {
-            if (!attach_moe_expert_scales(hs, l, "gate", &lw->wt_moe_gate, m->n_routed_experts, m->moe_ffn_dim, H, br, bc) ||
-                !attach_moe_expert_scales(hs, l, "up",   &lw->wt_moe_up,   m->n_routed_experts, m->moe_ffn_dim, H, br, bc) ||
-                !attach_moe_expert_scales(hs, l, "down", &lw->wt_moe_down, m->n_routed_experts, H, m->moe_ffn_dim, br, bc)) {
+            if (!kont_st_attach_moe_fp8_scales(hs, l, "gate", &lw->wt_moe_gate, m->n_routed_experts, m->moe_ffn_dim, H, br, bc) ||
+                !kont_st_attach_moe_fp8_scales(hs, l, "up",   &lw->wt_moe_up,   m->n_routed_experts, m->moe_ffn_dim, H, br, bc) ||
+                !kont_st_attach_moe_fp8_scales(hs, l, "down", &lw->wt_moe_down, m->n_routed_experts, H, m->moe_ffn_dim, br, bc)) {
                 return 0;
             }
             if (m->shared_ffn_dim > 0u) {

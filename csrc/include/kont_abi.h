@@ -270,6 +270,15 @@ int32_t       kont_model_save_hybrid_ssm_safetensors_dir(const kont_model_t *mod
                                                          int32_t split_qkv,
                                                          int32_t per_expert_moe);
 int32_t       kont_verify_hybrid_ssm_safetensors_0ulp(const char *backend_name);
+/* ADR-0029 (Quint Spec #37 & Lean Thms 132--135): Hybrid SSM Parametric 2D Block-Scaled FP8 */
+int32_t       kont_model_save_hybrid_ssm_fp8_block_dir(const kont_model_t *model,
+                                                       const char *out_dir,
+                                                       uint32_t block_r, uint32_t block_c,
+                                                       int32_t split_qkv, int32_t per_expert_moe);
+int32_t       kont_verify_hybrid_ssm_fp8_block_0ulp(const char *backend_name);
+int32_t       kont_emit_hybrid_ssm_fp8_block_e2e_fixture(const char *out_dir,
+                                                         uint32_t block_r, uint32_t block_c,
+                                                         int32_t split_qkv, int32_t per_expert_moe);
 double        kont_bench_hybrid_ssm_spec_ms(const char *backend_name,
                                             int32_t weight_dtype,
                                             uint32_t draft_w,

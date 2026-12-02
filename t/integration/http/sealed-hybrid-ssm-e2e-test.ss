@@ -60,7 +60,9 @@
             stdout-redirection: #t
             stderr-redirection: #t))))
 
-(def (%run-live-hybrid-ssm-suite! serve-bin model-path format-req dtype-req backend disk-dir)
+(def (%run-live-hybrid-ssm-suite! serve-bin model-path format-req dtype-req backend disk-dir
+                                  (expected-arch "qwen3next")
+                                  (expected-id "qwen3next-deltanet-moe-e2e"))
   (let* ((port (%pick-free-port))
          (proc (%launch-server serve-bin model-path format-req dtype-req backend disk-dir port))
          (long-prompt
@@ -82,7 +84,7 @@
           (check st => 200)
           (check (%hget h "status") => "ok")
           (check (%hget h "backend") => backend)
-          (check (%hget h "arch") => "qwen3next")
+          (check (%hget h "arch") => expected-arch)
           (check (%hget h "has_qk_norm") => #t)
           (check (%hget h "kv_dtype") => "q8_0")
           (check (%hget h "batch_invariant_0ulp") => #t))
@@ -92,7 +94,7 @@
           (check stm => 200)
           (let ((items (%hget rm "data")))
             (check (pair? items) => #t)
-            (check (%hget (car items) "id") => "qwen3next-deltanet-moe-e2e")))
+            (check (%hget (car items) "id") => expected-id)))
 
         ;; 3. Non-streaming greedy decode (w=0 baseline, spans >= 3 blocks -> populates Tier-3 Disk!)
         (let-values (((st1 r1)
@@ -238,4 +240,24 @@
                 (check (car warm-res) => (car cpu-gguf)))))
           (finally
             (%rm-rf! dir-ssm)
-            (%rm-rf! disk-dir)))))))
+            (%rm-rf! disk-dir)))))
+
+    (test-case "ADR-0029 Live parametric [64,64] block-scaled FP8 safetensors Hybrid DeltaNet SSM + MoE (GCD exp_rows=96, Spec w=4==w=0, Metal==CPU)"
+      (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
+             (tag (number->string (inexact->exact (floor (* (time->seconds (current-time)) 1000.0)))))
+             (dir-fp8 (string-append "/tmp/kont-e2e-hybrid-ssm-fp8blk-" tag))
+             (has-metal (= (c-kont-backend-available "metal") 1)))
+        (check (file-exists? serve-bin) => #t)
+        (%rm-rf! dir-fp8)
+        (try
+          ;; Emit [64,64] split-QKV + per-expert block-scaled FP8 Hybrid SSM dir (moe_ffn_dim=96 -> GCD=32!)
+          (check (c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture dir-fp8 64 64 1 1) => 1)
+          (let ((cpu-fp8 (%run-live-hybrid-ssm-suite! serve-bin dir-fp8 "safetensors" "fp8_e4m3" "cpu" #f
+                                                      "hybrid-ssm" "hybrid-deltanet-moe-fp8blk-e2e")))
+            (check (> (string-length (car cpu-fp8)) 0) => #t)
+            (when has-metal
+              (let ((metal-fp8 (%run-live-hybrid-ssm-suite! serve-bin dir-fp8 "safetensors" "fp8_e4m3" "metal" #f
+                                                            "hybrid-ssm" "hybrid-deltanet-moe-fp8blk-e2e")))
+                (check (car metal-fp8) => (car cpu-fp8)))))
+          (finally
+            (%rm-rf! dir-fp8)))))))

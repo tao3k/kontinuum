@@ -106,6 +106,7 @@ package 'Kontinuum' {
             part 'quintSpeculativeHybridSsmRing' : 'FormalArtifact';
             part 'quintFp8BlockscaleCudaAsyncMoe' : 'FormalArtifact';
             part 'quintCudaTiledWakeFdFp8E2e' : 'FormalArtifact';
+            part 'quintHybridSsmFp8CudaTimeline' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
             part 'leanStreamingDualSlot' : 'FormalArtifact';
             part 'leanAdaptivePrefillChunking' : 'FormalArtifact';
@@ -129,6 +130,7 @@ package 'Kontinuum' {
             part 'leanSpeculativeHybridSsmConvergence' : 'FormalArtifact';
             part 'leanBlockScaledFp8AndCudaAsyncGroupedMoe' : 'FormalArtifact';
             part 'leanCudaTiledGemmAndWakeFdFp8E2e' : 'FormalArtifact';
+            part 'leanHybridSsmFp8AndCudaTimelineUnion' : 'FormalArtifact';
         }
     }
 

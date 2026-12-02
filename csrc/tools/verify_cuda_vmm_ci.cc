@@ -692,12 +692,30 @@ static int verify_cuda_tiled_gemm_wakefd_and_timeline(void) {
     CHECK(kont_engine_gpu_timeline_stats(eng, &ts) == 1);
     CHECK(ts.cmd_count == 2ULL);
     CHECK(ts.gpu_active_ms_total > 0.0);
-    CHECK(ts.last_gpu_active_ms > 0.0);
-    CHECK(g_cuda_stream_mock.elapsed_queries >= el_before + 2u);
+    CHECK(ts.gpu_gap_ms_total > 0.0);
+    CHECK(std::fabs((ts.gpu_union_active_ms_total + ts.gpu_gap_ms_total) - ts.gpu_window_ms_total) < 1e-6);
+    CHECK(std::fabs((ts.gpu_active_ms_total - ts.gpu_union_active_ms_total) - ts.gpu_overlap_ms_total) < 1e-6);
+    CHECK(g_cuda_stream_mock.elapsed_queries >= el_before + 4u);
 
+    /* 3. Dual-stream overlapping interval union conservation (`overlap > 0` & `union + gap == window`) */
     kont_engine_gpu_timeline_reset(eng);
     CHECK(kont_engine_gpu_timeline_stats(eng, &ts) == 1);
     CHECK(ts.cmd_count == 0ULL && ts.gpu_active_ms_total == 0.0);
+
+    kont_batch_reset(bc); kont_batch_push(bc, s0, 1u, 4, NULL);
+    kont_exec_ticket_t t2 = kont_engine_submit_ticket(eng, bc, 1, 1);
+    CHECK(t2.slot_id >= 0);
+    g_cuda_stream_mock.next_start_rewind_us = 100ULL; /* Slot 1 starts 100us BEFORE Slot 0 ends! */
+    kont_batch_reset(bc); kont_batch_push(bc, s1, 2u, 6, NULL);
+    kont_exec_ticket_t t3 = kont_engine_submit_ticket(eng, bc, 1, 1);
+    CHECK(t3.slot_id >= 0);
+    CHECK(kont_engine_await_ticket(eng, t2, bc) == 1);
+    CHECK(kont_engine_await_ticket(eng, t3, bc) == 1);
+    CHECK(kont_engine_gpu_timeline_stats(eng, &ts) == 1);
+    CHECK(ts.cmd_count == 2ULL);
+    CHECK(ts.gpu_overlap_ms_total > 0.0);
+    CHECK(std::fabs((ts.gpu_union_active_ms_total + ts.gpu_gap_ms_total) - ts.gpu_window_ms_total) < 1e-6);
+    CHECK(std::fabs((ts.gpu_active_ms_total - ts.gpu_union_active_ms_total) - ts.gpu_overlap_ms_total) < 1e-6);
 
     kont_engine_set_wake_fd(eng, -1);
     close(pfd[0]); close(pfd[1]);
@@ -710,6 +728,12 @@ static int verify_cuda_tiled_gemm_wakefd_and_timeline(void) {
     CHECK(kont_arena_live_blocks(a) == 0u);
     kont_arena_destroy(a);
     kont_model_destroy(m);
+
+    /* 4. Full-model Hybrid Gated DeltaNet SSM + Parametric 2D Block-Scaled FP8 + Spec Ring on CUDA & CPU (ADR-0029) */
+    CHECK(kont_verify_hybrid_ssm_fp8_block_0ulp("cuda") == 1);
+    CHECK(kont_verify_hybrid_ssm_fp8_block_0ulp("cpu") == 1);
+    CHECK(g_cuda_stream_mock.live_streams == 0u);
+    CHECK(g_cuda_stream_mock.live_events  == 0u);
     return 0;
 }
 

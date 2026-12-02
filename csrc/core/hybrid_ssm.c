@@ -54,6 +54,7 @@ static inline float det_sigmoid_f32(float x) {
 
 static void free_wt_if_owned(kont_weight_tensor_t *wt) {
     if (wt && wt->owned && wt->data) free((void *)wt->data);
+    if (wt && wt->scale_owned && wt->scale_inv) free((void *)wt->scale_inv);
     if (wt) memset(wt, 0, sizeof(*wt));
 }
 

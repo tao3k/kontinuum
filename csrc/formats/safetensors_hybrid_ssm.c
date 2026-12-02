@@ -521,6 +521,8 @@ kont_model_t *kont_load_hf_dir_hybrid_ssm(const char *model_dir, kont_dtype_t ta
             ok = 0;
         }
     }
+    uint32_t fp8_br = 0u, fp8_bc = 0u;
+    kont_st_parse_fp8_block_size(cfg, &fp8_br, &fp8_bc);
     free(cfg);
 
     const int is_moe = (n_exp > 0u);
@@ -684,6 +686,11 @@ kont_model_t *kont_load_hf_dir_hybrid_ssm(const char *model_dir, kont_dtype_t ta
         }
     }
 
+    if (ok && target_dtype == KONT_DTYPE_FP8_E4M3 && fp8_br > 0u && fp8_bc > 0u) {
+        m->fp8_block_r = fp8_br;
+        m->fp8_block_c = fp8_bc;
+        if (!kont_st_attach_hybrid_ssm_fp8_scales(&hs, m, fp8_br, fp8_bc)) ok = 0;
+    }
     kont_hf_shards_close(&hs);
     if (ok && !kont_hybrid_ssm_recompute_slab_layout(m)) ok = 0;
     if (!ok) { kont_model_destroy(m); return NULL; }

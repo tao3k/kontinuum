@@ -398,6 +398,10 @@ void     kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ct
 void     kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                           kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
                                           uint32_t B, int32_t compute_logits);
+void     kont_metal_encode_dense_amx_8dt_ex(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                            id<MTLComputeCommandEncoder> enc,
+                                            id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                            kont_dtype_t w_dt, uint64_t scale_off, uint32_t B, uint32_t N, uint32_t K);
 void     kont_metal_encode_dense_amx_8dt(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                          id<MTLComputeCommandEncoder> enc,
                                          id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,

@@ -430,10 +430,21 @@ int32_t             kont_metal_verify_q4_lm_head_vec4_0ulp(uint32_t V, uint32_t 
 int32_t             kont_metal_verify_ext_quant_tiled_0ulp(void);
 #endif
 
-/* Parametric 2D block-scaled FP8 Safetensors helpers (`csrc/formats/safetensors_fp8_block.c`, ADR-0025). */
+/* Parametric 2D block-scaled FP8 Safetensors helpers (`csrc/formats/safetensors_fp8_block.c`, ADR-0027/0029). */
 void kont_st_parse_fp8_block_size(const char *cfg_json, uint32_t *br_out, uint32_t *bc_out);
+int  kont_st_decode_fp8_scale_f32(const uint8_t *raw, size_t nbytes, const char *dstr,
+                                  float *dst, size_t count);
+int  kont_st_attach_single_fp8_scale(const kont_hf_shards_t *hs, const char *scale_tname,
+                                     kont_weight_tensor_t *wt, uint32_t rows, uint32_t cols,
+                                     uint32_t br, uint32_t bc);
+int  kont_st_attach_moe_fp8_scales(const kont_hf_shards_t *hs, uint32_t layer,
+                                   const char *proj, kont_weight_tensor_t *wt,
+                                   uint32_t E, uint32_t exp_rows, uint32_t cols,
+                                   uint32_t br, uint32_t bc);
 int  kont_st_attach_model_fp8_scales(const kont_hf_shards_t *hs, kont_model_t *m,
                                      uint32_t br, uint32_t bc);
+int  kont_st_attach_hybrid_ssm_fp8_scales(const kont_hf_shards_t *hs, kont_model_t *m,
+                                          uint32_t br, uint32_t bc);
 
 /* Built-in plugin initializers invoked once by `csrc/core/registry.c`. */
 void kont_safetensors_format_register(void);

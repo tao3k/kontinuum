@@ -70,7 +70,11 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   execution ([[file:dev/architecture/adr-0027-parametric-fp8-block-scale-and-cuda-async-grouped-moe.org][ADR-0027]]), CUDA shared-memory tiled 8-dtype 0-ULP GEMM
   (=BM=8, BN=16, BK=32=, 58 certified CUDA 6-tuple entries) with non-blocking
   =wake_fd= (=cudaLaunchHostFunc=) + =gpu_timeline_stats= and zero-edit live
-  =kontinuum-serve= block-scaled FP8 HTTP/SSE E2E ([[file:dev/architecture/adr-0028-cuda-tiled-gemm-wakefd-and-fp8-block-e2e.org][ADR-0028]]).
+  =kontinuum-serve= block-scaled FP8 HTTP/SSE E2E ([[file:dev/architecture/adr-0028-cuda-tiled-gemm-wakefd-and-fp8-block-e2e.org][ADR-0028]]), plus
+  orthogonal Hybrid Gated DeltaNet SSM + parametric 2D block-scaled FP8
+  (fused/split QKV & GCD expert-scale refinement across CPU/Metal AMX/CUDA +
+  speculative =w=4 == w=0=), CUDA per-slot SSM stream binding, and exact
+  dual-stream interval-union GPU timeline telemetry ([[file:dev/architecture/adr-0029-hybrid-ssm-fp8-block-and-cuda-timeline-union.org][ADR-0029]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]], incrementally built via official
   Gerbil v0.19 =:std/make= in [[file:dev/build-smp-serve.ss][dev/build-smp-serve.ss]]) exposing strictly
@@ -87,7 +91,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 36+ Quint protocol models (222+ adversarial mutants), and 131+
+  scheduling, 37+ Quint protocol models (228+ adversarial mutants), and 135+
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Why Zero-Python Native & Distributed? (Beyond Pure C/C++ Rewrites)

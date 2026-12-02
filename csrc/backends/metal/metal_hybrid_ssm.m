@@ -47,10 +47,10 @@ typedef struct {
 } host_ssm_layer_params_t;
 
 typedef struct {
-    id<MTLBuffer> w_qkv;  kont_dtype_t dt_qkv;
-    id<MTLBuffer> w_z;    kont_dtype_t dt_z;
-    id<MTLBuffer> w_a;    kont_dtype_t dt_a;
-    id<MTLBuffer> w_b;    kont_dtype_t dt_b;
+    id<MTLBuffer> w_qkv;  kont_dtype_t dt_qkv; uint64_t scale_off_qkv;
+    id<MTLBuffer> w_z;    kont_dtype_t dt_z;   uint64_t scale_off_z;
+    id<MTLBuffer> w_a;    kont_dtype_t dt_a;   uint64_t scale_off_a;
+    id<MTLBuffer> w_b;    kont_dtype_t dt_b;   uint64_t scale_off_b;
     id<MTLBuffer> conv_w;
     id<MTLBuffer> a_bias;
     id<MTLBuffer> norm_w;
@@ -95,9 +95,28 @@ static id<MTLBuffer> ssm_upload_wt_or_f32(id<MTLDevice> dev,
                                           const kont_weight_tensor_t *wt,
                                           const float *f32_ptr,
                                           uint32_t rows, uint32_t cols,
-                                          kont_dtype_t *dt_out) {
+                                          kont_dtype_t *dt_out,
+                                          uint64_t *scale_off_out) {
+    if (scale_off_out) *scale_off_out = 0ULL;
     if (wt && wt->data && wt->byte_len > 0u) {
         *dt_out = wt->dtype;
+        if (wt->dtype == KONT_DTYPE_FP8_E4M3 && wt->scale_inv &&
+            wt->scale_block_r > 0u && wt->scale_block_c > 0u && wt->scale_cols > 0u) {
+            uint32_t srows = (wt->rows + wt->scale_block_r - 1u) / wt->scale_block_r;
+            size_t   sbytes = (size_t)srows * (size_t)wt->scale_cols * sizeof(float);
+            size_t   afp8   = (wt->byte_len + 15u) & ~(size_t)15u;
+            id<MTLBuffer> buf = [dev newBufferWithLength:(afp8 + 16u + sbytes)
+                                                 options:MTLResourceStorageModeShared];
+            if (!buf) return nil;
+            uint8_t *dst = (uint8_t *)[buf contents];
+            memcpy(dst, wt->data, wt->byte_len);
+            if (afp8 > wt->byte_len) memset(dst + wt->byte_len, 0, afp8 - wt->byte_len);
+            uint32_t meta[4] = { wt->scale_block_r, wt->scale_block_c, wt->scale_cols, 0u };
+            memcpy(dst + afp8, meta, sizeof(meta));
+            memcpy(dst + afp8 + 16u, wt->scale_inv, sbytes);
+            if (scale_off_out) *scale_off_out = (uint64_t)afp8;
+            return buf;
+        }
         return ssm_wrap_or_copy(dev, wt->data, wt->byte_len);
     }
     *dt_out = KONT_DTYPE_F32;
@@ -153,10 +172,10 @@ int kont_metal_hybrid_ssm_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const ko
         if (m->layer_kinds[l] != (uint8_t)KONT_LAYER_DELTANET_SSM) continue;
         const kont_layer_weights_t *lw = &m->layers[l];
         kont_metal_ssm_layer_t *sl = &ext->layers[l];
-        sl->w_qkv  = ssm_upload_wt_or_f32(dev, &lw->wt_ssm_qkv, lw->ssm_w_qkv, D_qkv, H, &sl->dt_qkv);
-        sl->w_z    = ssm_upload_wt_or_f32(dev, &lw->wt_ssm_z,   lw->ssm_w_z,   D_v,   H, &sl->dt_z);
-        sl->w_a    = ssm_upload_wt_or_f32(dev, &lw->wt_ssm_a,   lw->ssm_w_a,   n_h,   H, &sl->dt_a);
-        sl->w_b    = ssm_upload_wt_or_f32(dev, &lw->wt_ssm_b,   lw->ssm_w_b,   n_h,   H, &sl->dt_b);
+        sl->w_qkv  = ssm_upload_wt_or_f32(dev, &lw->wt_ssm_qkv, lw->ssm_w_qkv, D_qkv, H, &sl->dt_qkv, &sl->scale_off_qkv);
+        sl->w_z    = ssm_upload_wt_or_f32(dev, &lw->wt_ssm_z,   lw->ssm_w_z,   D_v,   H, &sl->dt_z,   &sl->scale_off_z);
+        sl->w_a    = ssm_upload_wt_or_f32(dev, &lw->wt_ssm_a,   lw->ssm_w_a,   n_h,   H, &sl->dt_a,   &sl->scale_off_a);
+        sl->w_b    = ssm_upload_wt_or_f32(dev, &lw->wt_ssm_b,   lw->ssm_w_b,   n_h,   H, &sl->dt_b,   &sl->scale_off_b);
         sl->conv_w = ssm_wrap_or_copy(dev, lw->ssm_conv_w, (size_t)D_qkv * d_c * sizeof(float));
         sl->a_bias = ssm_wrap_or_copy(dev, lw->ssm_a_bias, (size_t)n_h * sizeof(float));
         sl->norm_w = ssm_wrap_or_copy(dev, lw->ssm_norm_w, (size_t)d_v * sizeof(float));
@@ -312,11 +331,11 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
         if (m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
             kont_metal_ssm_layer_t *sl = &ext->layers[l];
 
-            /* 2a. Full-batch 8-dtype AMX dense projections */
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, sl->w_qkv, ext->buf_ssm_qkv, sl->dt_qkv, B, D_qkv, H);
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, sl->w_z,   ext->buf_ssm_z,   sl->dt_z,   B, D_v,   H);
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, sl->w_a,   ext->buf_ssm_a,   sl->dt_a,   B, n_h,   H);
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, sl->w_b,   ext->buf_ssm_b,   sl->dt_b,   B, n_h,   H);
+            /* 2a. Full-batch 8-dtype AMX dense projections (with parametric FP8 block scales) */
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_qkv, ext->buf_ssm_qkv, sl->dt_qkv, sl->scale_off_qkv, B, D_qkv, H);
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_z,   ext->buf_ssm_z,   sl->dt_z,   sl->scale_off_z,   B, D_v,   H);
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_a,   ext->buf_ssm_a,   sl->dt_a,   sl->scale_off_a,   B, n_h,   H);
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_b,   ext->buf_ssm_b,   sl->dt_b,   sl->scale_off_b,   B, n_h,   H);
 
             NSUInteger ring_layer_off = ring_capture ? ((NSUInteger)ssm_slot * (NSUInteger)ssm_layer_b) : 0u;
 
@@ -363,12 +382,12 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
             if (!compute_logits && l + 1u == m->n_layers) break;
 
             /* 2d. Output projection [H, D_v] via unified 8-dtype AMX */
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, ext->buf_ssm_o, bl->wo, mc->buf_XB2, bl->wo_dt, B, H, D_v);
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, ext->buf_ssm_o, bl->wo, mc->buf_XB2, bl->wo_dt, bl->wo_scale_off, B, H, D_v);
         } else {
             /* 3a. GQA Q/K/V projections via unified 8-dtype AMX */
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, bl->wq, mc->buf_Q, bl->wq_dt, B, H,  H);
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, bl->wk, mc->buf_K, bl->wk_dt, B, KV, H);
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, bl->wv, mc->buf_V, bl->wv_dt, B, KV, H);
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, bl->wq, mc->buf_Q, bl->wq_dt, bl->wq_scale_off, B, H,  H);
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, bl->wk, mc->buf_K, bl->wk_dt, bl->wk_scale_off, B, KV, H);
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, bl->wv, mc->buf_V, bl->wv_dt, bl->wv_scale_off, B, KV, H);
 
             if (m->has_qk_norm && bl->q_norm && bl->k_norm) {
                 kont_metal_encode_head_rmsnorm(rt, enc, mc->buf_Q, bl->q_norm, B, m->n_heads, m->head_dim, m->rms_eps);
@@ -457,7 +476,7 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
             }
 
             /* 3d. GQA output projection [H, H] via unified 8-dtype AMX */
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, bl->wo, mc->buf_XB2, bl->wo_dt, B, H, H);
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, bl->wo, mc->buf_XB2, bl->wo_dt, bl->wo_scale_off, B, H, H);
         }
 
         /* 4. Fused Residual Add + FFN RMSNorm */
@@ -476,8 +495,8 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
         if (m->n_routed_experts > 0u && mc->mla_moe_ext) {
             kont_metal_encode_moe_ffn_layer(rt, mc, enc, l, B);
         } else {
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, bl->w_gate, mc->buf_HB,  bl->w_gate_dt, B, F, H);
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, bl->w_up,   mc->buf_HB2, bl->w_up_dt,   B, F, H);
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, bl->w_gate, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, bl->w_up,   mc->buf_HB2, bl->w_up_dt,   bl->w_up_scale_off,   B, F, H);
             uint32_t bf_len = B * F;
             [enc setComputePipelineState:rt->pso_swiglu];
             [enc setBuffer:mc->buf_HB  offset:0 atIndex:0];
@@ -485,7 +504,7 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
             [enc setBytes:&bf_len length:sizeof(bf_len) atIndex:2];
             [enc dispatchThreads:MTLSizeMake(bf_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 
-            kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_HB, bl->w_down, mc->buf_XB2, bl->w_down_dt, B, H, F);
+            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_HB, bl->w_down, mc->buf_XB2, bl->w_down_dt, bl->w_down_scale_off, B, H, F);
             uint32_t bh_len = B * H;
             [enc setComputePipelineState:rt->pso_residual_add];
             [enc setBuffer:mc->buf_X   offset:0 atIndex:0];

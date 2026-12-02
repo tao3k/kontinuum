@@ -236,7 +236,8 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
     }
 }
 
-static inline void cu_launch_ssm_layer_0ulp(const float *d_qkv, const float *conv_w,
+static inline void cu_launch_ssm_layer_0ulp(cudaStream_t stream,
+                                            const float *d_qkv, const float *conv_w,
                                             float *d_qkv_act, const float *d_z,
                                             const float *d_a, const float *d_b,
                                             const float *a_bias, const float *norm_w,
@@ -247,6 +248,7 @@ static inline void cu_launch_ssm_layer_0ulp(const float *d_qkv, const float *con
                                             const uint32_t *d_chain_offsets, const uint32_t *d_chain_rows,
                                             kont_cu_ssm_params_t p) {
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
     for (uint32_t g = 0u; g < p.n_chains; ++g) {
         for (uint32_t c = 0u; c < p.d_qkv; ++c) {
             blockIdx = dim3(c, g, 0u); threadIdx = dim3(0u, 0u, 0u);
@@ -263,10 +265,10 @@ static inline void cu_launch_ssm_layer_0ulp(const float *d_qkv, const float *con
         }
     }
 #else
-    kont_cu_ssm_conv1d_silu_0ulp<<<dim3(p.d_qkv, p.n_chains, 1u), dim3(1u, 1u, 1u)>>>(
+    kont_cu_ssm_conv1d_silu_0ulp<<<dim3(p.d_qkv, p.n_chains, 1u), dim3(1u, 1u, 1u), 0, stream>>>(
         d_qkv, conv_w, d_qkv_act, slab_mem, d_spec_ring, d_conv_work,
         d_page_table, d_positions, d_chain_offsets, d_chain_rows, p);
-    kont_cu_ssm_deltanet_0ulp<<<dim3(p.n_heads, p.n_chains, 1u), dim3(1u, 1u, 1u)>>>(
+    kont_cu_ssm_deltanet_0ulp<<<dim3(p.n_heads, p.n_chains, 1u), dim3(1u, 1u, 1u), 0, stream>>>(
         d_qkv_act, d_z, d_a, d_b, a_bias, norm_w, d_o, slab_mem, d_spec_ring,
         d_S_work, d_qn_work, d_kn_work, d_ro_work, d_page_table, d_positions,
         d_chain_offsets, d_chain_rows, p);

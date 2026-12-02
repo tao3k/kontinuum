@@ -238,6 +238,10 @@ typedef struct {
     uint64_t            submitted_epoch;
     uint64_t            retired_epoch;
     int32_t             wake_fd;
+    cudaEvent_t         timeline_origin;
+    double              tl_first_start_ms;
+    double              tl_last_end_ms;
+    int32_t             tl_has_window;
     kont_gpu_timeline_stats_t timeline;
     pthread_mutex_t     lock;
     kont_cuda_slot_t    slots[KONT_CUDA_SLOTS];
@@ -376,6 +380,7 @@ static void cuda_ctx_destroy(void *ctx) {
         free(cc->slots[s].out_tokens);
         free(cc->slots[s].slot_logits);
     }
+    if (cc->timeline_origin) (void)cudaEventDestroy(cc->timeline_origin);
     pthread_mutex_unlock(&cc->lock);
     pthread_mutex_destroy(&cc->lock);
     for (uint32_t i = 0u; i < cc->fp8_pack_len; ++i) cudaFree(cc->fp8_packs[i].packed_buf);
@@ -440,6 +445,8 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
             cudaEventCreateWithFlags(&cc->slots[s].start_event, 0u) != cudaSuccess ||
             cudaEventCreateWithFlags(&cc->slots[s].done_event, 0u) != cudaSuccess) ok = 0;
     }
+    if (ok && (cudaEventCreateWithFlags(&cc->timeline_origin, 0u) != cudaSuccess ||
+               cudaEventRecord(cc->timeline_origin, cc->slots[0].stream) != cudaSuccess)) ok = 0;
 
     ok = ok && (cudaMalloc((void **)&cc->d_X,   (size_t)B * H * sizeof(float)) == cudaSuccess)
             && (cudaMalloc((void **)&cc->d_XB,  (size_t)B * H * sizeof(float)) == cudaSuccess)
@@ -617,7 +624,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 (uint32_t)m->layer_slab_offsets[l], (uint32_t)ssm_ring_on,
                 (uint64_t)ssm_ring_row_stride_f32, m->rms_eps
             };
-            cu_launch_ssm_layer_0ulp(cc->d_ssm_qkv, lw->ssm_conv_w, cc->d_ssm_qkv_act,
+            cu_launch_ssm_layer_0ulp(stream, cc->d_ssm_qkv, lw->ssm_conv_w, cc->d_ssm_qkv_act,
                                      cc->d_ssm_z, cc->d_ssm_a, cc->d_ssm_b,
                                      lw->ssm_a_bias, lw->ssm_norm_w, cc->d_ssm_o,
                                      cc->arena->slab_mem, ring_layer,
@@ -891,15 +898,13 @@ static int32_t cuda_await_ticket(void *ctx, kont_exec_ticket_t ticket, kont_batc
         return 0;
     }
     (void)cudaEventSynchronize(slot->done_event);
-    float gpu_ms = 0.0f;
-    if (slot->start_event && slot->done_event &&
-        cudaEventElapsedTime(&gpu_ms, slot->start_event, slot->done_event) == cudaSuccess) {
-        if (gpu_ms < 0.0f) gpu_ms = 0.0f;
-        cc->timeline.cmd_count++;
-        cc->timeline.gpu_active_ms_total       += (double)gpu_ms;
-        cc->timeline.gpu_union_active_ms_total += (double)gpu_ms;
-        cc->timeline.gpu_window_ms_total       += (double)gpu_ms;
-        cc->timeline.last_gpu_active_ms         = (double)gpu_ms;
+    float s_ms = 0.0f, e_ms = 0.0f;
+    if (cc->timeline_origin && slot->start_event && slot->done_event &&
+        cudaEventElapsedTime(&s_ms, cc->timeline_origin, slot->start_event) == cudaSuccess &&
+        cudaEventElapsedTime(&e_ms, cc->timeline_origin, slot->done_event) == cudaSuccess) {
+        cuda_timeline_record_interval(&cc->timeline, &cc->tl_first_start_ms,
+                                      &cc->tl_last_end_ms, &cc->tl_has_window,
+                                      (double)s_ms, (double)e_ms);
     }
     int32_t ran = slot->batch_len;
     if (slot->compute_logits && cc->last_logits && slot->slot_logits && ran > 0) {
@@ -946,57 +951,44 @@ static uint64_t cuda_logits_fnv64(const void *ctx, uint32_t batch_idx) {
     for (uint32_t i = 0u; i < V; ++i) { h ^= (uint64_t)words[i]; h *= 1099511628211ULL; }
     return h;
 }
-
 static int32_t cuda_logits_equal(const void *ctx, uint32_t idx_a, uint32_t idx_b) {
     const kont_cuda_ctx_t *cc = (const kont_cuda_ctx_t *)ctx;
     if (!cc || !cc->model || idx_a >= cc->last_logits_batch || idx_b >= cc->last_logits_batch) return 0;
     const uint32_t V = cc->model->vocab_size;
-    return (memcmp(cc->last_logits + (size_t)idx_a * V,
-                   cc->last_logits + (size_t)idx_b * V, (size_t)V * sizeof(float)) == 0) ? 1 : 0;
+    return (memcmp(cc->last_logits + (size_t)idx_a * V, cc->last_logits + (size_t)idx_b * V, (size_t)V * sizeof(float)) == 0) ? 1 : 0;
 }
-
 static const float *cuda_logits_ptr(const void *ctx, uint32_t batch_idx) {
     const kont_cuda_ctx_t *cc = (const kont_cuda_ctx_t *)ctx;
-    if (!cc || !cc->model || !cc->last_logits || batch_idx >= cc->last_logits_batch) return NULL;
-    return cc->last_logits + (size_t)batch_idx * cc->model->vocab_size;
+    return (!cc || !cc->model || !cc->last_logits || batch_idx >= cc->last_logits_batch) ? NULL : (cc->last_logits + (size_t)batch_idx * cc->model->vocab_size);
 }
-
 static int32_t cuda_gpu_timeline_stats(const void *ctx, kont_gpu_timeline_stats_t *out) {
     if (!ctx || !out) return 0;
     kont_cuda_ctx_t *cc = (kont_cuda_ctx_t *)ctx;
-    pthread_mutex_lock(&cc->lock);
-    *out = cc->timeline;
-    pthread_mutex_unlock(&cc->lock);
+    pthread_mutex_lock(&cc->lock); *out = cc->timeline; pthread_mutex_unlock(&cc->lock);
     return 1;
 }
-
 static void cuda_gpu_timeline_reset(void *ctx) {
     kont_cuda_ctx_t *cc = (kont_cuda_ctx_t *)ctx;
     if (!cc) return;
     pthread_mutex_lock(&cc->lock);
     memset(&cc->timeline, 0, sizeof(cc->timeline));
+    cc->tl_first_start_ms = 0.0; cc->tl_last_end_ms = 0.0; cc->tl_has_window = 0;
+    if (cc->timeline_origin && cc->slots[0].stream) (void)cudaEventRecord(cc->timeline_origin, cc->slots[0].stream);
     pthread_mutex_unlock(&cc->lock);
 }
-
 static void cuda_set_wake_fd(void *ctx, int32_t wake_fd) {
     kont_cuda_ctx_t *cc = (kont_cuda_ctx_t *)ctx;
-    if (!cc) return;
-    __atomic_store_n(&cc->wake_fd, wake_fd, __ATOMIC_RELEASE);
+    if (cc) __atomic_store_n(&cc->wake_fd, wake_fd, __ATOMIC_RELEASE);
 }
-
 static int32_t cuda_ticket_status(void *ctx, kont_exec_ticket_t ticket) {
     kont_cuda_ctx_t *cc = (kont_cuda_ctx_t *)ctx;
-    if (!cc || ticket.backend_id != (int32_t)KONT_BACKEND_CUDA ||
-        ticket.queue_instance != cc->queue_instance ||
+    if (!cc || ticket.backend_id != (int32_t)KONT_BACKEND_CUDA || ticket.queue_instance != cc->queue_instance ||
         ticket.slot_id < 0 || (uint32_t)ticket.slot_id >= KONT_CUDA_SLOTS) return -1;
     pthread_mutex_lock(&cc->lock);
     kont_cuda_slot_t *slot = &cc->slots[ticket.slot_id];
-    int32_t st = -1;
-    if (slot->in_flight && slot->ticket.submit_epoch == ticket.submit_epoch) {
-        st = (cudaEventQuery(slot->done_event) == cudaSuccess) ? 1 : 0;
-    }
+    int32_t st = (slot->in_flight && slot->ticket.submit_epoch == ticket.submit_epoch)
+               ? ((cudaEventQuery(slot->done_event) == cudaSuccess) ? 1 : 0) : -1;
     pthread_mutex_unlock(&cc->lock);
     return st;
 }
-
 #endif /* KONT_CUDA_EXEC_CUH */

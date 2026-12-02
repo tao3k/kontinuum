@@ -447,13 +447,20 @@ static void encode_dense_amx_0ulp(kont_metal_runtime_t *rt, kont_metal_mla_moe_e
     }
 }
 
+void kont_metal_encode_dense_amx_8dt_ex(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                        id<MTLComputeCommandEncoder> enc,
+                                        id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                        kont_dtype_t w_dt, uint64_t scale_off, uint32_t B, uint32_t N, uint32_t K) {
+    kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)mc->mla_moe_ext;
+    if (!ext) return;
+    encode_dense_amx_0ulp(rt, ext, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K);
+}
+
 void kont_metal_encode_dense_amx_8dt(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                      id<MTLComputeCommandEncoder> enc,
                                      id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
                                      kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K) {
-    kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)mc->mla_moe_ext;
-    if (!ext) return;
-    encode_dense_amx_0ulp(rt, ext, enc, bufA, bufW, bufC, w_dt, 0ULL, B, N, K);
+    kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, bufA, bufW, bufC, w_dt, 0ULL, B, N, K);
 }
 
 static void encode_moe_grouped_indirect(kont_metal_mla_moe_ext_t *ext,
