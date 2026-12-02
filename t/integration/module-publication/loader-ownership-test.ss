@@ -109,7 +109,8 @@
           tao3k/kontinuum/dev/proofs/quint/checkpoint-moe-cuda-ssm/interface
           tao3k/kontinuum/dev/proofs/quint/portable-state-moe-parallel/interface
           tao3k/kontinuum/dev/proofs/quint/parallel-attention-and-fusion/interface
-          tao3k/kontinuum/dev/proofs/quint/scheme-dag-lowering/interface))
+          tao3k/kontinuum/dev/proofs/quint/scheme-dag-lowering/interface
+          tao3k/kontinuum/dev/proofs/quint/closed-loop-dag-and-splitk/interface))
       (def selected (.call qualification .select owners))
       (check (= (length (.get selected spec)) (length owners)) => #t)
       ((.get selected admit-current)))))

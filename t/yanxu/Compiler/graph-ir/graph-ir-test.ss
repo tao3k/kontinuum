@@ -871,4 +871,89 @@
                 spec-q8
                 name: 'scheme-vs-c11-q8-0-kv-quantize-dequant-parity
                 cases: 120 seed: 20260449)))
+        (require-passed rep)))
+
+    (test-case "PBT: Split-K online-softmax combine, C11 DFA bitset parity & regime-aware DAG lowering (120 cases)"
+      (let* ((mod (.get Compiler graph-ir))
+             (compile-dag (.get mod compile-scheme-dag))
+             (repair-dag  (.get mod repair-scheme-dag))
+             (val-dag     (.get mod validate-lowered-dag))
+             (eq-dag?     (.get mod lowered-dag-equivalent?))
+             (gen-mix
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 1 48)    ;; T kv_len
+                      (gen.generator-integer-range 2 8)     ;; D head_dim
+                      (gen.generator-elements '(decode mixed prefill))
+                      (gen.generator-elements '(#t #f))     ;; audit-0ulp?
+                      (gen.generator-integer-range 8 32)    ;; b-ridge
+                      (gen.generator-integer-range 1 99999))))
+             (spec-mix
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 6)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-mix
+                (lambda (tup)
+                  (let* ((T (list-ref tup 0))
+                         (D (list-ref tup 1))
+                         (reg (list-ref tup 2))
+                         (aud? (list-ref tup 3))
+                         (ridge (list-ref tup 4))
+                         (sd (list-ref tup 5))
+                         ;; 1. Split-K (1 vs 4 vs 8 splits) online-softmax exact monoid parity
+                         (scores (make-vector T 0.0))
+                         (vals (make-vector T '#())))
+                    (let lp ((t 0))
+                      (when (< t T)
+                        (vector-set! scores t (* 0.25 (- (modulo (+ sd (* t 13)) 29) 14)))
+                        (let ((row (make-vector D 0.0)))
+                          (let dlp ((d 0))
+                            (when (< d D)
+                              (vector-set! row d (* 0.1 (- (modulo (+ sd (* t 7) (* d 11)) 21) 10)))
+                              (dlp (+ d 1))))
+                          (vector-set! vals t row))
+                        (lp (+ t 1))))
+                    (let* ((o1 (oracle-splitk-gqa-combine scores vals 1))
+                           (o4 (oracle-splitk-gqa-combine scores vals 4))
+                           (o8 (oracle-splitk-gqa-combine scores vals 8))
+                           (splitk-ok?
+                            (let dlp ((d 0))
+                              (if (= d D)
+                                #t
+                                (and (< (abs (- (vector-ref o1 d) (vector-ref o4 d))) 1e-11)
+                                     (< (abs (- (vector-ref o1 d) (vector-ref o8 d))) 1e-11)
+                                     (dlp (+ d 1))))))
+                           ;; 2. Pure-Scheme DFA bitset oracle vs native C11 kont_bitset_t (including OOB guard)
+                           (V 137)
+                           (allows (list (modulo sd V) (modulo (+ sd 19) V) (modulo (+ sd 41) V) (+ V 5)))
+                           (bans   (list (modulo (+ sd 19) V) (+ V 9)))
+                           (orc-pop (oracle-dfa-bitset-intersect-popcount V allows bans))
+                           (bs-a (c-kont-bitset-create V))
+                           (bs-b (c-kont-bitset-create V))
+                           (bs-o (c-kont-bitset-create V))
+                           (_ (begin
+                                (c-kont-bitset-clear-all bs-a)
+                                (for-each (lambda (x) (when (< x V) (c-kont-bitset-allow bs-a x))) allows)
+                                (c-kont-bitset-set-all bs-b)
+                                (for-each (lambda (x) (when (< x V) (c-kont-bitset-ban bs-b x))) bans)
+                                (c-kont-bitset-intersect bs-o bs-a bs-b)))
+                           (c-pop (c-kont-bitset-popcount bs-o))
+                           (_ (begin
+                                (c-kont-bitset-destroy bs-a)
+                                (c-kont-bitset-destroy bs-b)
+                                (c-kont-bitset-destroy bs-o)))
+                           (bs-ok? (= orc-pop c-pop))
+                           ;; 3. Regime-aware repair == cold compile + Audit0ULP custody non-downgrade
+                           (d-base (compile-dag 'cuda-sm90 aud? 16 1 'mixed 'gqa-dense 4 #f '()))
+                           (d-rep  (repair-dag d-base reg ridge aud? 4 #f '()))
+                           (d-cold (compile-dag 'cuda-sm90 aud? ridge 9 reg 'gqa-dense 4 #f '()))
+                           (dag-ok?
+                            (and (eq? (val-dag d-rep aud?) 'ok)
+                                 (eq-dag? d-rep d-cold)
+                                 (or (not aud?)
+                                     (eq? (val-dag d-rep #t) 'ok)))))
+                      (and splitk-ok? bs-ok? dag-ok?))))
+                spec-mix
+                name: 'splitk-bitset-and-regime-dag-laws
+                cases: 120 seed: 20260444)))
         (require-passed rep)))))

@@ -29,7 +29,9 @@
         oracle-spec-propose-ngram
         oracle-spec-propose-tree-branches
         oracle-spec-verify-greedy
-        oracle-spec-keep-blocks)
+        oracle-spec-keep-blocks
+        oracle-splitk-gqa-combine
+        oracle-dfa-bitset-intersect-popcount)
 
 ;;; =========================================================================
 ;;; 1. Numerics & Normalization Oracles (Batch-Invariant Canonical Order)
@@ -515,3 +517,106 @@
   (when (or (fx< cur-pos 0) (fx< accepted 1) (fx<= tpb 0))
     (error "oracle-spec-keep-blocks invalid args" cur-pos accepted tpb))
   (fxquotient (fx+ (fx+ cur-pos accepted) (fx- tpb 1)) tpb))
+
+;;; =========================================================================
+;;; 4. Split-K Flash-Decoding Online-Softmax & Byte-DFA Bitset Oracles
+;;; =========================================================================
+
+;; Pure-Scheme reference oracle for 2-pass Split-K Flash-Decoding GQA:
+;; partitions `scores` (length T) and `values` (vector of T vectors of dim D)
+;; into `n-splits` disjoint contiguous chunks, runs exact online-softmax per
+;; split, and combines in canonical index order `0 .. n-splits - 1`.
+;; Mathematically identical to single-pass softmax-weighted average.
+(def (oracle-splitk-gqa-combine (scores : :vector)
+                                (values-mat : :vector)
+                                (n-splits : :fixnum))
+  => :vector
+  (let* ((T (vector-length scores))
+         (S (if (fx> n-splits 0) n-splits 1)))
+    (when (or (fx<= T 0) (not (fx= (vector-length values-mat) T)))
+      (error "oracle-splitk-gqa-combine invalid geometry" T (vector-length values-mat)))
+    (let* ((D (vector-length (vector-ref values-mat 0)))
+           (chunk (fxquotient (fx+ T (fx- S 1)) S))
+           (ms (make-vector S -1.0e38))
+           (ls (make-vector S 0.0))
+           (os (make-vector S #f)))
+      ;; Pass 1: independent online-softmax per disjoint split `[t0, t1)`.
+      (let slp ((s 0))
+        (when (fx< s S)
+          (let* ((t0 (fx* s chunk))
+                 (t1 (fxmin T (fx+ t0 chunk)))
+                 (acc (make-vector D 0.0)))
+            (vector-set! os s acc)
+            (when (fx< t0 t1)
+              (let tlp ((t t0) (m-cur -1.0e38) (l-cur 0.0))
+                (if (fx= t t1)
+                  (begin
+                    (vector-set! ms s m-cur)
+                    (vector-set! ls s l-cur))
+                  (let* ((sc (exact->inexact (vector-ref scores t)))
+                         (m-new (if (fx= t t0) sc (if (> sc m-cur) sc m-cur)))
+                         (alpha (if (fx= t t0) 0.0 (exp (- m-cur m-new))))
+                         (pv (exp (- sc m-new)))
+                         (vt (vector-ref values-mat t)))
+                    (let dlp ((d 0))
+                      (when (fx< d D)
+                        (vector-set! acc d (+ (* (vector-ref acc d) alpha)
+                                              (* pv (exact->inexact (vector-ref vt d)))))
+                        (dlp (fx+ d 1))))
+                    (tlp (fx+ t 1) m-new (+ (* l-cur alpha) pv)))))))
+          (slp (fx+ s 1))))
+      ;; Pass 2: canonical order `s = 0 .. S-1` log-sum-exp combine.
+      (let* ((g-max (let mlp ((s 0) (gm -1.0e38))
+                      (if (fx= s S)
+                        gm
+                        (let ((ls-s (vector-ref ls s))
+                              (ms-s (vector-ref ms s)))
+                          (mlp (fx+ s 1) (if (and (> ls-s 0.0) (> ms-s gm)) ms-s gm))))))
+             (g-sum (let llp ((s 0) (gs 0.0))
+                      (if (fx= s S)
+                        gs
+                        (let ((ls-s (vector-ref ls s)))
+                          (llp (fx+ s 1)
+                               (if (> ls-s 0.0)
+                                 (+ gs (* ls-s (exp (- (vector-ref ms s) g-max))))
+                                 gs))))))
+             (inv-l (if (> g-sum 0.0) (/ 1.0 g-sum) 0.0))
+             (out (make-vector D 0.0)))
+        (let dlp ((d 0))
+          (when (fx< d D)
+            (let ((sum-d
+                   (let clp ((s 0) (acc 0.0))
+                     (if (fx= s S)
+                       acc
+                       (let ((ls-s (vector-ref ls s)))
+                         (clp (fx+ s 1)
+                              (if (> ls-s 0.0)
+                                (+ acc (* (vector-ref (vector-ref os s) d)
+                                          (exp (- (vector-ref ms s) g-max))))
+                                acc)))))))
+              (vector-set! out d (* sum-d inv-l)))
+            (dlp (fx+ d 1))))
+        out))))
+
+;; Pure-Scheme reference oracle for fail-closed vocab bitset intersection
+;; `(allow ∩ ~ban)` over `[0, vocab-size)`. Out-of-bounds indices are ignored
+;; fail-closed (never wrap or corrupt adjacent words); returns exact popcount.
+(def (oracle-dfa-bitset-intersect-popcount (vocab-size : :fixnum)
+                                           (allow-list : :list)
+                                           (ban-list : :list))
+  => :fixnum
+  (if (fx<= vocab-size 0)
+    0
+    (let ((bits (make-u8vector vocab-size 0)))
+      (for-each (lambda (tok)
+                  (when (and (fixnum? tok) (fx>= tok 0) (fx< tok vocab-size))
+                    (u8vector-set! bits tok 1)))
+                allow-list)
+      (for-each (lambda (tok)
+                  (when (and (fixnum? tok) (fx>= tok 0) (fx< tok vocab-size))
+                    (u8vector-set! bits tok 0)))
+                ban-list)
+      (let lp ((i 0) (cnt 0))
+        (if (fx= i vocab-size)
+          cnt
+          (lp (fx+ i 1) (fx+ cnt (u8vector-ref bits i))))))))

@@ -9,7 +9,8 @@
 ;;;   `kont_dag_desc_t` atomically onto the active engine via direct `c-lambda`,
 ;;;   and publishes live DAG telemetry for `/health` and `/metrics`.
 
-(import :tao3k/kontinuum/csrc/ffi
+(import :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/hw-calibration)
@@ -18,13 +19,32 @@
         install-lowered-dag-on-engine!
         install-server-dag!
         hotswap-server-dag!
+        sync-engine-dag-regime!
+        sync-server-dag-regime!
+        reset-server-dag-controller!
+        server-dag-hotswap-count
         current-server-lowered-dag
         scheme-dag-health-payload)
 
 (def *active-server-dag* #f)
+(def *dag-pending-regime* #f)
+(def *dag-pending-streak* 0)
+(def *dag-last-b-ridge* 0)
+(def *dag-hotswap-count* (make-fx-counter 0))
+(def *dag-o1-repair-count* (make-fx-counter 0))
 
 (def (current-server-lowered-dag)
   *active-server-dag*)
+
+(def (server-dag-hotswap-count) => :fixnum
+  (fx-counter-ref *dag-hotswap-count*))
+
+(def (reset-server-dag-controller!) => :void
+  (set! *dag-pending-regime* #f)
+  (set! *dag-pending-streak* 0)
+  (set! *dag-last-b-ridge* 0)
+  (fx-counter-set! *dag-hotswap-count* 0)
+  (fx-counter-set! *dag-o1-repair-count* 0))
 
 ;;; Derive canonical Compute DAG architecture kind from loaded native model metadata.
 (def (model->dag-arch-kind model)
@@ -84,6 +104,9 @@
         (error "Fail-closed rejection installing Scheme Compute DAG onto engine"
                backend arch-kind audit?))
       (set! *active-server-dag* dag)
+      (set! *dag-last-b-ridge* b-ridge)
+      (set! *dag-pending-regime* #f)
+      (set! *dag-pending-streak* 0)
       dag)))
 
 ;;; Incremental online DAG hot-swap under regime or calibration change.
@@ -97,7 +120,8 @@
            (b-ridge (if (fx> new-b-ridge 0) new-b-ridge (hw-b-ridge)))
            (audit?  (fx= s.deterministic-gemm 1))
            (nlayers (c-kont-model-n-layers s.model))
-           (next    (if (lowered-dag? prev)
+           (was-prev? (lowered-dag? prev))
+           (next    (if was-prev?
                       (repair-scheme-dag prev new-regime b-ridge audit? nlayers #f overrides)
                       (compile-scheme-dag (c-kont-engine-backend-name s.engine)
                                           audit? b-ridge 1 new-regime
@@ -107,7 +131,85 @@
         (error "Fail-closed rejection during incremental Scheme DAG hot-swap"
                new-regime b-ridge))
       (set! *active-server-dag* next)
+      (set! *dag-last-b-ridge* b-ridge)
+      (set! *dag-pending-regime* #f)
+      (set! *dag-pending-streak* 0)
+      (fx-counter-add! *dag-hotswap-count* 1)
+      (when (and was-prev?
+                 (eq? (lowered-dag-nodes prev) (lowered-dag-nodes next)))
+        (fx-counter-add! *dag-o1-repair-count* 1))
       next)))
+
+;;; Closed-loop hysteresis-guarded Compute DAG regime synchronizer on any
+;;; `(engine model audit? observed-regime b-ridge hold-waves)`. Steady-state
+;;; waves pay 1 symbol check (0 allocations); a new regime must persist for
+;;; `hold-waves` consecutive waves (default 2) or `b-ridge` must change before
+;;; triggering O(1) topology-reusing `repair-scheme-dag` + atomic C11 hot-swap.
+;;; Returns `#t` iff a live atomic Compute DAG hot-swap was installed.
+(def (sync-engine-dag-regime! engine
+                              model
+                              (audit? : :boolean)
+                              (observed-regime : :symbol)
+                              (b-ridge : :fixnum := 16)
+                              (hold-waves : :fixnum := 2))
+  => :boolean
+  (let* ((cur *active-server-dag*)
+         (eff-ridge (if (fx> b-ridge 0) b-ridge 16))
+         (eff-hold (if (fx> hold-waves 0) hold-waves 1))
+         (nlayers (c-kont-model-n-layers model))
+         (do-swap!
+          (lambda ()
+            (let* ((was-prev? (lowered-dag? cur))
+                   (next (if was-prev?
+                           (repair-scheme-dag cur observed-regime eff-ridge audit? nlayers #f '())
+                           (compile-scheme-dag (c-kont-engine-backend-name engine)
+                                               audit? eff-ridge 1 observed-regime
+                                               (model->dag-arch-kind model)
+                                               nlayers #f '()))))
+              (unless (install-lowered-dag-on-engine! engine next)
+                (error "Fail-closed rejection during closed-loop Scheme DAG hot-swap"
+                       observed-regime eff-ridge))
+              (set! *active-server-dag* next)
+              (set! *dag-last-b-ridge* eff-ridge)
+              (set! *dag-pending-regime* #f)
+              (set! *dag-pending-streak* 0)
+              (fx-counter-add! *dag-hotswap-count* 1)
+              (when (and was-prev?
+                         (eq? (lowered-dag-nodes cur) (lowered-dag-nodes next)))
+                (fx-counter-add! *dag-o1-repair-count* 1))
+              #t))))
+    (if (not (lowered-dag? cur))
+      (do-swap!)
+      (using (d cur :- lowered-dag)
+        (let ((ridge-changed? (not (fx= eff-ridge *dag-last-b-ridge*))))
+          (cond
+            ((and (eq? d.regime observed-regime) (not ridge-changed?))
+             (set! *dag-pending-regime* #f)
+             (set! *dag-pending-streak* 0)
+             #f)
+            (ridge-changed?
+             (do-swap!))
+            ((eq? *dag-pending-regime* observed-regime)
+             (let ((next-streak (fx+ *dag-pending-streak* 1)))
+               (set! *dag-pending-streak* next-streak)
+               (if (fx>= next-streak eff-hold)
+                 (do-swap!)
+                 #f)))
+            (else
+             (set! *dag-pending-regime* observed-regime)
+             (set! *dag-pending-streak* 1)
+             (if (fx<= eff-hold 1)
+               (do-swap!)
+               #f))))))))
+
+;;; Server-state wrapper called on every live scheduler wave (`server/scheduler-core.ss`).
+(def (sync-server-dag-regime! (st : server-state)
+                              (observed-regime : :symbol)
+                              (hold-waves : :fixnum := 2))
+  => :boolean
+  (using (s st :- server-state)
+    (sync-engine-dag-regime! s.engine s.model (fx= s.deterministic-gemm 1)
+                             observed-regime (hw-b-ridge) hold-waves)))
 
 ;;; JSON-ready telemetry object for `/health` and `/metrics`.
 (def (scheme-dag-health-payload engine)
@@ -115,7 +217,10 @@
          (eng-digest (c-kont-engine-active-dag-digest engine))
          (eng-flags  (c-kont-engine-active-dag-flags engine))
          (eng-gen    (c-kont-engine-active-dag-generation engine))
-         (owned?     (not (= (bitwise-and eng-flags +dag-scheme-owned+) 0))))
+         (owned?     (not (= (bitwise-and eng-flags +dag-scheme-owned+) 0)))
+         (splitk?    (not (= (bitwise-and eng-flags +dag-cuda-splitk-gqa+) 0)))
+         (hotswaps   (fx-counter-ref *dag-hotswap-count*))
+         (o1-repairs (fx-counter-ref *dag-o1-repair-count*)))
     (if (lowered-dag? cur)
       (using (d cur :- lowered-dag)
         (hash ("owner" "gerbil-scheme")
@@ -123,6 +228,9 @@
               ("dag_digest_fnv64" (number->string eng-digest 16))
               ("flags" eng-flags)
               ("generation" eng-gen)
+              ("hotswaps" hotswaps)
+              ("o1_repairs" o1-repairs)
+              ("cuda_splitk_gqa" splitk?)
               ("backend" (symbol->string d.backend))
               ("arch_kind" (symbol->string d.arch-kind))
               ("regime" (symbol->string d.regime))

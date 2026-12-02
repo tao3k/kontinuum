@@ -32,6 +32,7 @@ extern "C" {
 #define KONT_DAG_REQUIRE_0ULP         (1u << 10)
 #define KONT_DAG_METAL_FAST_B1_DECODE (1u << 11) /* FastCommodity only; fail-closed rejected under Audit0ULP */
 #define KONT_DAG_METAL_FUSED_QKV      (1u << 12)
+#define KONT_DAG_CUDA_SPLITK_GQA      (1u << 13) /* 2-pass Split-8 Flash-Decoding GQA on CUDA */
 #define KONT_DAG_SCHEME_OWNED         (1u << 31)
 
 #define KONT_DAG_KNOWN_FLAGS_MASK \
@@ -40,14 +41,14 @@ extern "C" {
      KONT_DAG_METAL_MOE_FUSED_RMS | KONT_DAG_METAL_HYBRID_LINEAGE | \
      KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS | \
      KONT_DAG_REQUIRE_0ULP | KONT_DAG_METAL_FAST_B1_DECODE | \
-     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_SCHEME_OWNED)
+     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA | KONT_DAG_SCHEME_OWNED)
 
 #define KONT_DAG_DEFAULT_FLAGS \
     (KONT_DAG_CPU_GQA_PARALLEL | KONT_DAG_CPU_MLA_PARALLEL | KONT_DAG_CPU_SSM_PARALLEL | \
      KONT_DAG_METAL_MLA_AMX | KONT_DAG_METAL_MOE_FUSED_GU | KONT_DAG_METAL_MOE_4SG | \
      KONT_DAG_METAL_MOE_FUSED_RMS | KONT_DAG_METAL_HYBRID_LINEAGE | \
      KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS | \
-     KONT_DAG_METAL_FUSED_QKV)
+     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA)
 
 /* Hardware ceiling bounds enforced fail-closed by `kont_dag_desc_validate`. */
 #define KONT_DAG_MAX_CPU_MIN_OPS          67108864u /* 64M ops upper safety cap */
@@ -140,6 +141,13 @@ static inline int kont_dag_metal_fast_b1_allowed(const kont_dag_desc_t *d, int d
 static inline int kont_dag_metal_fused_qkv_allowed(const kont_dag_desc_t *d, uint32_t B) {
     if (!d || !(d->flags & KONT_DAG_METAL_FUSED_QKV)) return 0;
     return (B <= (uint32_t)d->metal_multi_proj_max_b) ? 1 : 0;
+}
+
+/* Split-8 Flash-Decoding GQA on CUDA: enabled declaratively by Scheme DAG for long contexts
+ * (`max_pos >= 63`, i.e. >= 64 KV tokens) to saturate GPU SMs with exact B=1==B=N 0-ULP parity. */
+static inline int kont_dag_cuda_splitk_gqa(const kont_dag_desc_t *d, uint32_t max_pos) {
+    if (!d || !(d->flags & KONT_DAG_CUDA_SPLITK_GQA)) return 0;
+    return (max_pos >= 63u) ? 1 : 0;
 }
 
 #ifdef __cplusplus

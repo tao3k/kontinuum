@@ -27,6 +27,7 @@
         +dag-require-0ulp+
         +dag-metal-fast-b1-decode+
         +dag-metal-fused-qkv+
+        +dag-cuda-splitk-gqa+
         +dag-scheme-owned+
         +dag-known-flags-mask+
         +dag-default-flags+
@@ -68,6 +69,7 @@
 (def +dag-require-0ulp+         1024)       ;; (1 << 10)
 (def +dag-metal-fast-b1-decode+ 2048)       ;; (1 << 11) FastCommodity only
 (def +dag-metal-fused-qkv+      4096)       ;; (1 << 12)
+(def +dag-cuda-splitk-gqa+      8192)       ;; (1 << 13) Split-8 Flash-Decoding GQA
 (def +dag-scheme-owned+         #x80000000) ;; (1 << 31)
 
 (def +dag-default-flags+
@@ -81,7 +83,8 @@
                +dag-metal-hybrid-lineage+
                +dag-cuda-graph-capture+
                +dag-cuda-cross-layer-rms+
-               +dag-metal-fused-qkv+))
+               +dag-metal-fused-qkv+
+               +dag-cuda-splitk-gqa+))
 
 (def +dag-known-flags-mask+
   (bitwise-ior +dag-default-flags+
@@ -430,17 +433,28 @@
 
 ;;; Resolve calibrated 10-field descriptor parameters (single source of truth
 ;;; shared by cold `compile-scheme-dag` and incremental `repair-scheme-dag`).
+;;; Regime-aware calibration (`decode` vs `mixed` vs `prefill`) preserves O(1)
+;;; topology reuse across live closed-loop regime transitions while never
+;;; downgrading `Audit0ULP` custody.
 (def (resolve-dag-desc-params backend
                               (audit-0ulp? : :boolean)
                               (b-ridge : :fixnum)
+                              (regime : :symbol)
                               (read-env? : :boolean)
                               (overrides : :list))
   (let* ((bk (normalize-dag-backend backend))
-         (base-flags (bitwise-ior +dag-default-flags+
-                                  +dag-scheme-owned+
-                                  (if audit-0ulp?
-                                    +dag-require-0ulp+
-                                    +dag-metal-fast-b1-decode+)))
+         (is-prefill? (eq? regime 'prefill))
+         (is-decode?  (eq? regime 'decode))
+         (allow-fast-b1? (and (not audit-0ulp?) (not is-prefill?)))
+         (base-flags0 (bitwise-ior +dag-default-flags+
+                                   +dag-scheme-owned+
+                                   (if audit-0ulp? +dag-require-0ulp+ 0)
+                                   (if allow-fast-b1? +dag-metal-fast-b1-decode+ 0)))
+         ;; Prefill waves already saturate SMs via high `B * n_heads`; reserve Split-8 GQA
+         ;; for decode and mixed long-context waves unless explicitly overridden.
+         (base-flags (if is-prefill?
+                       (flag-clear base-flags0 +dag-cuda-splitk-gqa+)
+                       base-flags0))
          ;; Calibrate Metal 4sg threshold from measured silicon ridge batch size
          ;; while remaining bounded in [8, 32] (16 on Apple M2 Pro ridge=16).
          (cal-4sg-b (if (fx> b-ridge 0) (clamp-fixnum b-ridge 8 32) +dag-default-moe-4sg-min-b+))
@@ -451,8 +465,11 @@
          (moe-4sg-b   cal-4sg-b)
          (moe-4sg-dim +dag-default-moe-4sg-min-dim+)
          (moe-rms-b   +dag-default-moe-rms-min-b+)
-         (swiglu-max  +dag-default-swiglu-max-b+)
-         (mproj-max   +dag-default-multi-proj-max-b+)
+         (swiglu-max  (if is-prefill? 32 +dag-default-swiglu-max-b+))
+         (mproj-max   (cond
+                        (is-prefill? +dag-max-metal-multi-batch+)
+                        (is-decode?  32)
+                        (else        +dag-default-multi-proj-max-b+)))
          (cgraph-max  +dag-default-cuda-graph-max-b+))
     ;; One-time startup operator overrides (Scheme-side only; zero C hot-loop getenv).
     (when read-env?
@@ -484,7 +501,9 @@
       (when (env-str-eq? "KONTINUUM_CUDA_GRAPH_CAPTURE" "0")
         (set! flags (flag-clear flags +dag-cuda-graph-capture+)))
       (when (env-str-eq? "KONTINUUM_CUDA_CROSS_LAYER_RMS" "0")
-        (set! flags (flag-clear flags +dag-cuda-cross-layer-rms+))))
+        (set! flags (flag-clear flags +dag-cuda-cross-layer-rms+)))
+      (when (env-str-eq? "KONTINUUM_CUDA_SPLITK_GQA" "0")
+        (set! flags (flag-clear flags +dag-cuda-splitk-gqa+))))
     ;; Explicit declarative alist overrides (Scheme caller control plane).
     (when (pair? overrides)
       (unless (alist-opt-bool overrides 'cpu-gqa-parallel? #t)
@@ -509,7 +528,9 @@
         (set! flags (flag-clear flags +dag-cuda-cross-layer-rms+)))
       (unless (alist-opt-bool overrides 'metal-fused-qkv? #t)
         (set! flags (flag-clear flags +dag-metal-fused-qkv+)))
-      (unless (alist-opt-bool overrides 'metal-fast-b1-decode? (not audit-0ulp?))
+      (unless (alist-opt-bool overrides 'cuda-splitk-gqa? (not is-prefill?))
+        (set! flags (flag-clear flags +dag-cuda-splitk-gqa+)))
+      (unless (alist-opt-bool overrides 'metal-fast-b1-decode? allow-fast-b1?)
         (set! flags (flag-clear flags +dag-metal-fast-b1-decode+)))
       (set! cpu-gqa-min (clamp-fixnum (alist-opt-int overrides 'cpu-gqa-min-ops cpu-gqa-min) 0 +dag-max-cpu-min-ops+))
       (set! cpu-mla-min (clamp-fixnum (alist-opt-int overrides 'cpu-mla-min-ops cpu-mla-min) 0 +dag-max-cpu-min-ops+))
@@ -538,7 +559,7 @@
   => lowered-dag
   (let-values (((bk flags cpu-gqa-min cpu-mla-min cpu-ssm-min
                  moe-4sg-b moe-4sg-dim moe-rms-b swiglu-max mproj-max cgraph-max)
-                (resolve-dag-desc-params backend audit-0ulp? b-ridge read-env? overrides)))
+                (resolve-dag-desc-params backend audit-0ulp? b-ridge regime read-env? overrides)))
     (let* ((raw-nodes   (build-arch-compute-dag arch-kind n-layers))
            (fused-nodes (fuse-compute-dag raw-nodes bk flags))
            (n-raw       (:- (length raw-nodes) :fixnum))
@@ -570,7 +591,7 @@
   (using (p prev :- lowered-dag)
     (let-values (((bk flags cpu-gqa-min cpu-mla-min cpu-ssm-min
                    moe-4sg-b moe-4sg-dim moe-rms-b swiglu-max mproj-max cgraph-max)
-                  (resolve-dag-desc-params p.backend new-audit-0ulp? new-b-ridge read-env? overrides)))
+                  (resolve-dag-desc-params p.backend new-audit-0ulp? new-b-ridge new-regime read-env? overrides)))
       (let* ((same-topo?
               (and (fx= p.unfused-nodes (arch-unfused-node-count p.arch-kind n-layers))
                    (= (bitwise-and flags +dag-topology-flags-mask+)
@@ -644,4 +665,5 @@
           (cons "metal_moe_rms_min_batch" d.metal-moe-rms-min-batch)
           (cons "metal_fused_swiglu_max_b" d.metal-fused-swiglu-max-b)
           (cons "metal_multi_proj_max_b" d.metal-multi-proj-max-b)
-          (cons "cuda_graph_max_batch" d.cuda-graph-max-batch))))
+          (cons "cuda_graph_max_batch" d.cuda-graph-max-batch)
+          (cons "cuda_splitk_gqa" (flag-on? d.flags +dag-cuda-splitk-gqa+)))))

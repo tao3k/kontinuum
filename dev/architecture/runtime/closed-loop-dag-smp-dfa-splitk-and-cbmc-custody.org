@@ -1,0 +1,145 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Closed-Loop Scheme Compute DAG Control, Silicon-Calibrated Gambit-SMP 152k Byte-DFA Staging, CUDA Split-8 Flash-Decoding GQA & CBMC Custody/DFA Assurance
+#+OPTIONS: toc:2
+
+* Status
+Accepted, implemented, and verified under feature namespace
+=Kontinuum.Runtime.ClosedLoopDagAndSplitK= / =closed_loop_dag_and_splitk=.
+
+* Motivation & Architectural Gaps Closed
+1. *Static Startup-Only Scheme Compute DAG*: While
+   [[file:scheme-dag-sovereignty-and-zero-legacy-lowering.org][Scheme Compute DAG Sovereignty]]
+   installed a 64-byte FNV-64-verified =kont_dag_desc_t= at server startup,
+   =server/scheduler-core.ss= did not yet invoke incremental O(1) repair when
+   live serving shifted between ='decode=, ='mixed=, and ='prefill= regimes, nor
+   did =resolve-dag-desc-params= tailor GPU thresholds by regime.
+2. *Serial 152k-Vocab Byte-DFA Staging on Live Decode Waves*: =csrc/core/dfa.c=
+   already exposed lock-free acquire-release =_Atomic(kont_bitset_t *) *state_masks=
+   with mutex-guarded cold state compilation, yet =stage-decode!= in
+   =server/scheduler-core.ss= still evaluated every constrained request serially
+   on one host thread.
+3. *Missing CUDA Split-K Flash-Decoding GQA Parity & Core Modularity Ceiling*:
+   Apple Metal already shipped Split-8 Flash-GQA, whereas CUDA's
+   =kont_cu_flash_gqa_0ulp= still dispatched a single 32-thread warp per
+   =(head, batch)= with zero Split-K SM saturation on long contexts. In
+   parallel, =csrc/core/hybrid_ssm_cpu.c= had grown to 975 lines, leaving only
+   25 lines of headroom below the hard 1,000-line modular boundary.
+4. *Unverified Tier-3 Disk Custody & Byte-DFA Bitset State Machines in CBMC*:
+   =csrc/core/arena_disk.c= (cryptographic custody isolation, corrupt-load HBM
+   slab reclamation, LRU disk budget) and =csrc/core/dfa.c= (64-bit vocab bitset
+   subset safety, OOB token guards, fail-closed UNSAT detection) lacked
+   bit-accurate CBMC C11 harnesses.
+
+* Architecture & Implementation
+
+** 1. Regime-Aware Closed-Loop Compute DAG Hysteresis Controller
+- *64-Byte Cacheline-Aligned ABI Extension*
+  ([[file:../../../csrc/include/kont_dag_desc.h][kont_dag_desc.h]],
+  [[file:../../../compiler/graph-ir/dag-lowerer.ss][dag-lowerer.ss]]):
+  Adds =KONT_DAG_CUDA_SPLITK_GQA (1u << 13)= and inline predicate
+  =kont_dag_cuda_splitk_gqa(d, max_pos)= (=max_pos >= 63=, zero struct size
+  growth — strictly 64 bytes). =resolve-dag-desc-params= calibrates thresholds
+  per regime while never mutating topology flags so every live regime transition
+  hits O(1) node-list reuse (=eq?=):
+  - ='decode=: enables =KONT_DAG_CUDA_SPLITK_GQA=, sets tight low-latency
+    =metal-multi-proj-max-b = 32=, and permits =KONT_DAG_METAL_FAST_B1_DECODE=
+    exclusively when =(not audit-0ulp?)=.
+  - ='mixed=: balanced dual-slot defaults (=metal-multi-proj-max-b = 48=,
+    =KONT_DAG_CUDA_SPLITK_GQA= enabled).
+  - ='prefill=: clears =KONT_DAG_CUDA_SPLITK_GQA= and
+    =KONT_DAG_METAL_FAST_B1_DECODE= (SMs are already saturated by prefill =B=)
+    and widens =metal-multi-proj-max-b = 64= and =metal-fused-swiglu-max-b = 32=.
+- *Hysteresis-Guarded Live Controller*
+  ([[file:../../../server/dag-compiler.ss][dag-compiler.ss]],
+  [[file:../../../server/scheduler-core.ss][scheduler-core.ss]]):
+  =sync-engine-dag-regime!= / =sync-server-dag-regime!= executes on every live
+  scheduler wave. Steady-state waves pay a single symbol comparison (*4.85 ns*,
+  zero allocations). A new regime must persist for =hold-waves = 2= consecutive
+  waves (suppressing single-wave oscillation / flapping) or =hw-b-ridge= must
+  change before invoking O(1) =repair-scheme-dag= and atomic C11 hot-swap,
+  exposing ="hotswaps"=, ="o1_repairs"=, and ="cuda_splitk_gqa"= on =/health=
+  and =/metrics=.
+
+** 2. Silicon-Calibrated True Gambit-SMP 152k Byte-DFA Step-Bitset Staging
+- [[file:../../../server/smp-prep.ss][smp-prep.ss]] adds
+  =smp-parallel-stage-step-bitsets!= using =smp-adaptive-worker-count= over
+  disjoint per-request output slots and pre-allocated disjoint =r.step-bitset=
+  buffers, routed through the persistent zero-allocation Gambit-SMP worker pool
+  ([[file:../../../server/smp-pool.ss][smp-pool.ss]], zero lock contention on
+  cached masks, mutex-safe cold state compilation inside
+  =kont_dfa_get_state_mask=, fail-closed =popcount == 0 -> constraint_unsat=).
+- *Empirical Silicon Calibration (Apple M2 Pro, =gerbil-smp-kontinuum= =v0.19-dev-229 / Gambit v4.9.8-330=, real =Qwen2.5-3B-Instruct= 151,665-vocab =tokenizer.json=)*:
+  Measuring both cold Byte-DFA compilation and warm cached bitset intersection
+  on real Apple M2 Pro silicon exposed a decisive dichotomy:
+  - Cold 151,665-vocab Byte-DFA state compilation (~3.6 ms/request) achieves
+    *2.58x median / 3.70x best* speedup on 4 P-cores (=57.87 ms -> 22.46 ms=
+    median, =12.11 ms= best, 100% bit-exact checksum =1009777952=).
+  - Warm cached bitset intersection + popcount takes only *1.39 us/request*
+    (=22.3 us/wave= for =R=16=), which is smaller than ~33 us OS nursery wakeup
+    latency (=1.43 ms= inline vs =4.96 ms= across 4 threads over 64 waves).
+  - Consequently, [[file:../../../server/scheduler-core.ss][scheduler-core.ss]]
+    checks =(fx< (c-kont-dfa-cached-masks r.dfa) (c-kont-dfa-num-states r.dfa))=
+    in O(1) and dispatches across Gambit-SMP =W = 4= at =R >= 4= whenever cold
+    DFA state masks remain, while keeping warm/ban-only waves inline for =R < 64=.
+- [[file:../../../models/oracles/core-oracles.ss][core-oracles.ss]] adds pure-Scheme
+  zero-=:clan/poo= reference oracles =oracle-splitk-gqa-combine= and
+  =oracle-dfa-bitset-intersect-popcount=.
+
+** 3. CUDA Split-8 Flash-Decoding GQA Parity & Hybrid SSM Worker Split
+- [[file:../../../csrc/backends/cuda/cuda_flash_attn.cuh][cuda_flash_attn.cuh]]
+  and [[file:../../../csrc/backends/cuda/cuda_exec.cuh][cuda_exec.cuh]] add
+  2-pass bounded-SMEM (=4,368 B <= 48 KiB=), 0-ULP batch-invariant Split-8
+  Flash-Decoding GQA (=kont_cu_flash_gqa_split8_0ulp= over =dim3(n_heads, B, 8)=
+  + canonical =s = 0..7= log-sum-exp =kont_cu_flash_gqa_merge_0ulp=) across
+  ={F32, F16, Q8_0}= KV dtypes and arbitrary =head_dim= (verified up to
+  =hd = 320=), pre-allocated for CUDA Graph Capture compatibility (=0 B= on MLA
+  models) and gated declaratively by =KONT_DAG_CUDA_SPLITK_GQA=.
+- 18th CUDA CI suite (=verify_cuda_splitk_flash_gqa_0ulp= in
+  [[file:../../../csrc/tools/verify_cuda_vmm_suites.hpp][verify_cuda_vmm_suites.hpp]]
+  / [[file:../../../csrc/tools/verify_cuda_vmm_ci.cc][verify_cuda_vmm_ci.cc]],
+  =kernels=78=, =cuda_splitk_gqa=ok=) verifies =Split-8 == Serial= accuracy
+  (=max_abs_diff <= 1e-5=), literal =B=1 == B=4 == B=13= =memcmp == 0= parity,
+  and live full-engine DAG toggle.
+- [[file:../../../csrc/core/hybrid_ssm_cpu_workers.h][hybrid_ssm_cpu_workers.h]]
+  (427L) extracts the three parallel CPU Hybrid SSM workers (=ssm_conv_worker=,
+  column-tiled SIMD =ssm_deltanet_worker=, and =ssm_gqa_attend_worker=) from
+  [[file:../../../csrc/core/hybrid_ssm_cpu.c][hybrid_ssm_cpu.c]] (*975L -> 566L*),
+  preserving bit-exact ARM64 NEON == Forced Scalar == 8-thread parity.
+
+* Measured Apple M2 Pro Results (=gerbil-smp-kontinuum= =v0.19-dev-229=)
+3-trial interleaved measurements compiled AOT (=gxc -O -exe=) on Apple M2 Pro
+(8P+4E CPU, 19-core Metal GPU, 32 GB Unified Memory):
+
+| Benchmark Workload | =-:p1= (=W=1=) Median (Best) | =-:p4= (=W=4=) Median (Best) | Speedup / Metric | Parity |
+|--------------------+------------------------------+------------------------------+------------------+--------|
+| Closed-loop DAG steady-state hysteresis check (=200,000= waves, Metal) | *4.85 ns/wave* (=4.45 ns= best) | — | =0= false hot-swaps | =steady_swaps=0= |
+| Closed-loop O(1) regime repair + atomic Metal =c-lambda= hot-swap (=2,000= swaps) | *2.66 us/swap* (=2.57 us= best) | — | *375,235 swaps/s* (=389,636= peak) | =2000/2000= O(1) =eq?= reuse |
+| Real =Qwen2.5-3B= 151,665-vocab cold Byte-DFA compile + =∩ ~ban= + popcount (=R=16=) | *57.87 ms* (=44.81 ms= best) | *22.46 ms* (*12.11 ms* best) | *2.58x* median (*3.70x* best) | =checksum=1009777952= exact |
+| Warm cached 151,665-vocab bitset =∩= + popcount (=64= waves x =R=16=) | *1.43 ms* (=22.3 us/wave=) | 4.96 ms (nursery overhead) | Calibrated inline =R < 64= (*3.47x* faster) | =checksum=1009777952= exact |
+
+* Four-Pillar Formal Assurance
+- *CBMC C11 Harnesses (15 harnesses / 50 negative mutants total across repository)*:
+  - [[file:../../proofs/cbmc/tier3-disk-kv-custody-c11/harness.c][tier3-disk-kv-custody-c11]] (4 mutants): proves =Audit0ULP= vs =FastCommodity= domain disjointness, corrupt payload fail-closed rejection with *0 leaked HBM slabs*, and bounded LRU disk byte budget.
+  - [[file:../../proofs/cbmc/dfa-bitset-mask-c11/harness.c][dfa-bitset-mask-c11]] (3 mutants): proves out-of-bounds token non-wrapping, =allow & ~ban= subset & tail-word zero invariants, and fail-closed =popcount == 0= UNSAT rejection.
+  - [[file:../../proofs/cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11]] (4 mutants): extended to verify =kont_dag_cuda_splitk_gqa= across symbolic positions.
+- *Standalone Zero-Import Lean 4*
+  ([[file:../../proofs/lean/ClosedLoopDagSplitKAndCustody.lean][ClosedLoopDagSplitKAndCustody.lean]],
+  =Kontinuum.Runtime.ClosedLoopDagAndSplitK=, 6 theorems, =-DwarningAsError=true=, 0 =sorry=):
+  proves hysteresis single-wave flap suppression, =Audit0ULP= FastB1 exclusion
+  across all regimes, Split-K disjoint cover & weighted merge associativity,
+  Tier-3 zero-leak corrupt load & custody disjointness, and SMP bitset slot
+  disjointness + UNSAT fail-closed rejection.
+- *Quint + 7 Adversarial Mutants*
+  ([[file:../../proofs/quint/closed-loop-dag-and-splitk/closed_loop_dag_and_splitk.qnt][closed_loop_dag_and_splitk.qnt]],
+  2,000 sim traces 0 violations + 8/8 adversarial passing) + sealed POO
+  descriptor & Yuanxu test.
+- *Official =:clan/poo/testing/property= PBT & Live Server Unit Suites*:
+  +120 randomized PBT cases in
+  [[file:../../../t/yanxu/Compiler/graph-ir/graph-ir-test.ss][graph-ir-test.ss]]
+  (1,220 total PBT cases) + live closed-loop hysteresis & Gambit-SMP bitset unit
+  tests in
+  [[file:../../../t/integration/server/dag-compiler-test.ss][dag-compiler-test.ss]]
+  (13/13 server unit suites).

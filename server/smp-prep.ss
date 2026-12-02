@@ -20,7 +20,8 @@
 ;;; Zero `:clan/poo` dependency so this module compiles cleanly into BOTH
 ;;; Yuanxu test suites AND AOT True-SMP `gsc -O` binaries.
 
-(import :tao3k/kontinuum/runtime/concurrency/nursery
+(import :tao3k/kontinuum/runtime/concurrency/atomic
+        :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/server/smp-pool
@@ -32,10 +33,17 @@
         smp-parallel-propose-drafts
         smp-parallel-propose-drafts-c11
         smp-parallel-stage-spec-drafts!
+        smp-parallel-stage-step-bitsets!
+        smp-parallel-bitset-waves-count
         smp-parallel-propose-and-plan
         smp-parallel-compile-bitsets
         smp-parallel-eval-oracles
         smp-prep-result-checksum)
+
+(def *smp-parallel-bitset-waves* (make-fx-counter 0))
+
+(def (smp-parallel-bitset-waves-count) => :fixnum
+  (fx-counter-ref *smp-parallel-bitset-waves*))
 
 (def (smp-prep-runtime-kind) => :symbol
   (thread-runtime-kind))
@@ -173,6 +181,66 @@
             (lp (fx+ idx 1)))))
       (let ((pool (ensure-default-smp-pool! w)))
         (smp-pool-stage-spec-drafts! pool jobs out-drafts out-lens cap)))
+    w))
+
+;; Live serving multi-request 152k-vocab DFA + ban-bitset step-mask staging
+;; (`server/scheduler-core.ss`). Each entry in `jobs` is either `#f` (unconstrained
+;; or contextual repair fallback) or `(vector dfa dfa-state base-bs step-bs)` where
+;; `step-bs` is the request's disjoint pre-allocated `kont_bitset_t*`.
+;; Writes the effective `kont_bitset_t*` (or `#f`) into `out-bs[idx]` and exact
+;; allowed-token popcount (`-1` if unconstrained, `0` if fail-closed UNSAT) into
+;; `out-pop[idx]`. Thread-safe via acquire-release `kont_dfa_get_state_mask` +
+;; strictly disjoint `step-bs` buffers (`workers=1 == workers=4` bit-exact).
+;; When `W > 1`, dispatches through the persistent zero-allocation Gambit-SMP
+;; worker pool (`server/smp-pool.ss`) to avoid ephemeral nursery wakeup overhead.
+(def (smp-parallel-stage-step-bitsets! (jobs : :vector)
+                                       (out-bs : :vector)
+                                       (out-pop : :s32vector)
+                                       (vocab-size : :fixnum)
+                                       tok
+                                       (min-parallel : :fixnum)
+                                       (max-workers : :fixnum))
+  => :fixnum
+  (let* ((n (vector-length jobs))
+         (w (smp-adaptive-worker-count n min-parallel max-workers))
+         (stage-one!
+          (lambda (idx)
+            (let ((job (vector-ref jobs idx)))
+              (if (not job)
+                (begin
+                  (vector-set! out-bs idx #f)
+                  (s32vector-set! out-pop idx -1))
+                (let* ((dfa (vector-ref job 0))
+                       (dfa-state (:- (vector-ref job 1) :fixnum))
+                       (base-bs (vector-ref job 2))
+                       (step-bs (vector-ref job 3))
+                       (dfa-bs (if (and dfa (fx>= dfa-state 0))
+                                 (c-kont-dfa-get-state-mask dfa tok vocab-size dfa-state)
+                                 #f))
+                       (eff-bs (cond
+                                 ((and dfa-bs base-bs step-bs)
+                                  (c-kont-bitset-intersect step-bs dfa-bs base-bs)
+                                  step-bs)
+                                 (dfa-bs dfa-bs)
+                                 (else base-bs)))
+                       (pop (if eff-bs (c-kont-bitset-popcount eff-bs) -1)))
+                  (vector-set! out-bs idx eff-bs)
+                  (s32vector-set! out-pop idx pop)))))))
+    (if (fx= w 1)
+      (let lp ((idx 0))
+        (when (fx< idx n)
+          (stage-one! idx)
+          (lp (fx+ idx 1))))
+      (let ((pool (ensure-default-smp-pool! w)))
+        (smp-pool-for-each-range!
+         pool n
+         (lambda (_tid _sbuf lo hi)
+           (let lp ((idx lo))
+             (when (fx< idx hi)
+               (stage-one! idx)
+               (lp (fx+ idx 1))))))))
+    (when (fx> w 1)
+      (fx-counter-add! *smp-parallel-bitset-waves* 1))
     w))
 
 ;; Concurrent speculative draft proposal + pure-Scheme Compute DAG lowering

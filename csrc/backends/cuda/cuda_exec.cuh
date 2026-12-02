@@ -83,6 +83,9 @@ typedef struct {
     float              *d_V;
     float              *d_HB;
     float              *d_HB2;
+    /* Split-8 Flash-Decoding GQA partial scratch (0 B on MLA models; pre-allocated for CUDA Graph capture) */
+    float              *d_gqa_split_O;
+    float              *d_gqa_split_MS;
     float              *d_mla_q;
     float              *d_mla_ckv;
     float              *d_mla_kpe;
@@ -217,6 +220,7 @@ static void cuda_ctx_destroy(void *ctx) {
     cudaFree(cc->d_X); cudaFree(cc->d_XB); cudaFree(cc->d_XB2);
     cudaFree(cc->d_Q); cudaFree(cc->d_K); cudaFree(cc->d_V);
     cudaFree(cc->d_HB); cudaFree(cc->d_HB2);
+    cudaFree(cc->d_gqa_split_O); cudaFree(cc->d_gqa_split_MS);
     cudaFree(cc->d_mla_q); cudaFree(cc->d_mla_ckv); cudaFree(cc->d_mla_kpe);
     cudaFree(cc->d_mla_lat); cudaFree(cc->d_mla_qabs);
     cudaFree(cc->d_mla_olat); cudaFree(cc->d_mla_blk_scores); cudaFree(cc->d_mla_blk_sel);
@@ -291,6 +295,10 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
             && (cudaMalloc((void **)&cc->d_positions,  (size_t)B * sizeof(uint32_t)) == cudaSuccess)
             && (cudaMalloc((void **)&cc->d_tokens,     (size_t)B * sizeof(int32_t)) == cudaSuccess);
 
+    if (ok && !is_mla) {
+        ok = (cudaMalloc((void **)&cc->d_gqa_split_O,  (size_t)B * KONT_CU_GQA_SPLITS * H * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_gqa_split_MS, (size_t)B * m->n_heads * KONT_CU_GQA_SPLITS * 2u * sizeof(float)) == cudaSuccess);
+    }
     if (ok && is_mla) {
         uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
         ok = (cudaMalloc((void **)&cc->d_mla_q,          (size_t)B * m->n_heads * q_hd * sizeof(float)) == cudaSuccess) &&
@@ -474,6 +482,13 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         }
     }
 
+    uint32_t max_pos = 0u;
+    for (uint32_t b = 0u; b < B; ++b) {
+        if (bc->positions[b] > max_pos) max_pos = bc->positions[b];
+    }
+    const int use_splitk_gqa = (!is_mla && cc->d_gqa_split_O && cc->d_gqa_split_MS &&
+                                kont_dag_cuda_splitk_gqa(&cc->active_dag, max_pos)) ? 1 : 0;
+
     uint32_t dt_emb = 0u; uint64_t off_emb = 0ULL;
     const uint8_t *w_emb = cu_wt_ptr_and_meta(cc, &m->wt_tok_embed, m->tok_embed, m->vocab_size, H, &dt_emb, &off_emb);
     cu_launch_embed_8dt_0ulp(stream, w_emb, cc->d_tokens, cc->d_X, B, H, dt_emb, off_emb);
@@ -581,9 +596,16 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                                             gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
                                             cc->max_blks, kv_dt, m->has_qkv_bias, m->has_qk_norm,
                                             m->rope_neox, m->rope_theta, m->rms_eps);
-            cu_launch_flash_gqa_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
-                                     cc->d_XB, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                                     gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
+            if (use_splitk_gqa) {
+                cu_launch_flash_gqa_split8_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
+                                                cc->d_gqa_split_O, cc->d_gqa_split_MS, cc->d_XB,
+                                                B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
+                                                gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
+            } else {
+                cu_launch_flash_gqa_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
+                                         cc->d_XB, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
+                                         gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
+            }
                 }
             } else if (op == KONT_GRAPH_OP_O_PROJ) {
                 uint32_t o_k = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : H;

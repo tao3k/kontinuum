@@ -857,4 +857,111 @@ static int verify_cuda_scheme_dag_hotswap_0ulp(void) {
     return 0;
 }
 
+static int verify_cuda_splitk_flash_gqa_0ulp(void) {
+    /* 1. Direct kernel parity across F32/F16/Q8_0 and hd=64 + oversized hd=320 (seq_len=80, B=1==4==13). */
+    const uint32_t hds[2] = { 64u, 320u };
+    const uint32_t dts[3] = { (uint32_t)KONT_DTYPE_F32, (uint32_t)KONT_DTYPE_F16, (uint32_t)KONT_DTYPE_Q8_0 };
+    const uint32_t Bmax = 13u, n_heads = 2u, n_kv_heads = 1u, tpb = 8u, seq_len = 80u, max_blks = 12u;
+    for (int hi = 0; hi < 2; ++hi) {
+        const uint32_t hd = hds[hi], H = n_heads * hd, KV = n_kv_heads * hd;
+        for (int di = 0; di < 3; ++di) {
+            const uint32_t kv_dt = dts[di];
+            const uint32_t slot_b = kont_kv_slot_bytes(KV, kv_dt);
+            const uint32_t blk_b = tpb * slot_b;
+            std::vector<uint8_t> slab((size_t)max_blks * blk_b, 0u);
+            std::vector<int32_t> pt((size_t)Bmax * max_blks, 0);
+            std::vector<uint32_t> pos(Bmax, seq_len - 1u);
+            for (uint32_t b = 0u; b < Bmax; ++b) {
+                for (uint32_t k = 0u; k < max_blks; ++k) pt[(size_t)b * max_blks + k] = (int32_t)k;
+            }
+            /* Populate shared KV blocks once via canonical scatter. */
+            std::vector<float> Q1(H), K1(KV), V1(KV);
+            for (uint32_t t = 0u; t < seq_len; ++t) {
+                for (uint32_t d = 0u; d < H; ++d) Q1[d] = 0.25f * std::sin((float)(t * 17u + d + 1u) * 0.09f);
+                for (uint32_t d = 0u; d < KV; ++d) {
+                    K1[d] = 0.20f * std::cos((float)(t * 13u + d + 3u) * 0.07f);
+                    V1[d] = 0.15f * std::sin((float)(t * 11u + d + 5u) * 0.05f);
+                }
+                uint32_t p1[1] = { t };
+                cu_launch_gqa_rope_scatter_0ulp(0, Q1.data(), K1.data(), V1.data(), slab.data(),
+                                                pt.data(), p1, NULL, NULL, NULL, NULL, NULL,
+                                                1u, H, KV, n_heads, n_kv_heads, hd,
+                                                0u, tpb, blk_b, slot_b, max_blks, kv_dt, 0u, 0u, 1u, 10000.0f, 1e-6f);
+            }
+            std::vector<float> Q(Bmax * H);
+            for (uint32_t b = 0u; b < Bmax; ++b) std::memcpy(Q.data() + (size_t)b * H, Q1.data(), (size_t)H * sizeof(float));
+            std::vector<float> out_ser(H), out_s1(H), out_s4(4u * H), out_s13(Bmax * H);
+            std::vector<float> spO((size_t)Bmax * KONT_CU_GQA_SPLITS * H, 0.0f);
+            std::vector<float> spMS((size_t)Bmax * n_heads * KONT_CU_GQA_SPLITS * 2u, 0.0f);
+
+            cu_launch_flash_gqa_0ulp(0, Q.data(), slab.data(), pt.data(), pos.data(), out_ser.data(),
+                                     1u, H, KV, n_heads, n_kv_heads, hd, 0u, tpb, blk_b, slot_b, max_blks, kv_dt);
+            cu_launch_flash_gqa_split8_0ulp(0, Q.data(), slab.data(), pt.data(), pos.data(),
+                                            spO.data(), spMS.data(), out_s1.data(),
+                                            1u, H, KV, n_heads, n_kv_heads, hd, 0u, tpb, blk_b, slot_b, max_blks, kv_dt);
+            cu_launch_flash_gqa_split8_0ulp(0, Q.data(), slab.data(), pt.data(), pos.data(),
+                                            spO.data(), spMS.data(), out_s4.data(),
+                                            4u, H, KV, n_heads, n_kv_heads, hd, 0u, tpb, blk_b, slot_b, max_blks, kv_dt);
+            cu_launch_flash_gqa_split8_0ulp(0, Q.data(), slab.data(), pt.data(), pos.data(),
+                                            spO.data(), spMS.data(), out_s13.data(),
+                                            Bmax, H, KV, n_heads, n_kv_heads, hd, 0u, tpb, blk_b, slot_b, max_blks, kv_dt);
+            float max_diff = 0.0f;
+            for (uint32_t d = 0u; d < H; ++d) {
+                float df = std::fabs(out_s1[d] - out_ser[d]);
+                if (df > max_diff) max_diff = df;
+            }
+            CHECK(max_diff <= 1e-5f);
+            for (uint32_t b = 0u; b < 4u; ++b) CHECK(std::memcmp(out_s4.data() + (size_t)b * H, out_s1.data(), (size_t)H * sizeof(float)) == 0);
+            for (uint32_t b = 0u; b < Bmax; ++b) CHECK(std::memcmp(out_s13.data() + (size_t)b * H, out_s1.data(), (size_t)H * sizeof(float)) == 0);
+        }
+    }
+
+    /* 2. Full-engine live Compute DAG toggle of KONT_DAG_CUDA_SPLITK_GQA at seq_len=70 (pos=69 >= 63). */
+    kont_model_t *m = kont_model_create_gqa_moe(
+        1u, 128u, 2u, 1u, 0u, 4u, 2u, 128u, 64u, 64u, 8u, 77331ULL);
+    CHECK(m != NULL);
+    kont_arena_t *a = kont_arena_create(32u, kont_model_kv_block_bytes(m));
+    kont_engine_t *e = kont_engine_create("cuda", m, a, 2u, 96u);
+    kont_batch_ctx_t *bc = kont_batch_ctx_create(m, 2u, 96u);
+    CHECK(a && e && bc);
+    std::vector<float> lg_on(m->vocab_size), lg_off(m->vocab_size);
+    for (int mode = 0; mode <= 1; ++mode) {
+        uint32_t fl = KONT_DAG_DEFAULT_FLAGS | KONT_DAG_REQUIRE_0ULP | KONT_DAG_SCHEME_OWNED;
+        if (mode == 1) fl &= ~KONT_DAG_CUDA_SPLITK_GQA;
+        uint64_t dig = kont_dag_desc_compute_digest_fields(
+            fl, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+            KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_MOE_4SG_MIN_B,
+            KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM, KONT_DAG_DEFAULT_MOE_RMS_MIN_B,
+            KONT_DAG_DEFAULT_SWIGLU_MAX_B, KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B, 32u);
+        CHECK(kont_engine_install_scheme_dag(
+            e, KONT_REGIME_DECODE, 1, dig, fl,
+            KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+            KONT_DAG_DEFAULT_MOE_4SG_MIN_B, KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM, KONT_DAG_DEFAULT_MOE_RMS_MIN_B,
+            KONT_DAG_DEFAULT_SWIGLU_MAX_B, KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B, 32u, (uint32_t)(20 + mode)) == 1);
+        kont_seq_t *seq = kont_seq_create(a, 12u);
+        CHECK(seq != NULL);
+        for (uint32_t p = 0u; p < 70u; ++p) {
+            kont_batch_reset(bc);
+            kont_batch_push(bc, seq, p, (int32_t)((p * 7u + 3u) % m->vocab_size), NULL);
+            CHECK(kont_engine_batch_exec(e, bc, 1, (p == 69u) ? 1 : 0) == 1);
+        }
+        const float *lp = kont_engine_batch_logits_ptr(e, 0u);
+        CHECK(lp != NULL);
+        std::memcpy(mode ? lg_off.data() : lg_on.data(), lp, (size_t)m->vocab_size * sizeof(float));
+        kont_seq_release_all(seq);
+    }
+    float max_ld = 0.0f;
+    for (uint32_t v = 0u; v < m->vocab_size; ++v) {
+        float d = std::fabs(lg_on[v] - lg_off[v]);
+        if (d > max_ld) max_ld = d;
+    }
+    CHECK(max_ld <= 1e-4f);
+    kont_batch_ctx_destroy(bc);
+    kont_engine_destroy(e);
+    CHECK(kont_arena_live_blocks(a) == 0u);
+    kont_arena_destroy(a);
+    kont_model_destroy(m);
+    return 0;
+}
+
 #endif /* KONT_VERIFY_CUDA_VMM_SUITES_HPP */

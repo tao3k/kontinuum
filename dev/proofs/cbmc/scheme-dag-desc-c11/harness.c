@@ -92,6 +92,13 @@ int main(void) {
            ((ops_any >= (uint64_t)no4sg.cpu_gqa_min_ops) ? 1 : 0));
     assert(kont_dag_metal_moe_fused_rms(&no4sg, B_any) ==
            ((B_any >= (uint32_t)no4sg.metal_moe_rms_min_batch) ? 1 : 0));
+    uint32_t pos_any = nondet_uint32();
+    assert(kont_dag_cuda_splitk_gqa(&no4sg, pos_any) == ((pos_any >= 63u) ? 1 : 0));
+    kont_dag_desc_t nosplit = no4sg;
+    nosplit.flags &= ~KONT_DAG_CUDA_SPLITK_GQA;
+    nosplit.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&nosplit);
+    assert(kont_dag_desc_validate(&nosplit, 1u) == 1);
+    assert(kont_dag_cuda_splitk_gqa(&nosplit, pos_any) == 0);
 
     return 0;
 }
