@@ -76,6 +76,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/runtime/smp-tokenizer-and-cuda-q2t-gdn.org][Runtime — Lock-Free C11 BPE Hardening, Persistent-Pool True-SMP Batch Tokenize+Prefix-Hash, NVIDIA CUDA Split-SoA Q2T & FastCommodity FP16 GDN State]]
 - [[file:../dev/architecture/adr-0048-format-mmap-parser-failclosed-and-zerocopy-smp.org][ADR 0048 — Zero-Copy mmap GGUF/Safetensors Fail-Closed Parser Hardening, Zero-Copy u8vector SMP BPE (3.49x), Parallel Span Audit (3.94x) & CBMC #28]]
 - [[file:../dev/architecture/runtime/container-safety-cuda-lineage-and-smp-c4.org][Runtime — Zero-Copy Container Memory-Safety Hardening, Cross-Backend COW Lineage-Batched CUDA Flash-GQA & Persistent-Pool True-SMP Batch C4 DAG Linearization]]
+- [[file:../dev/architecture/adr-0049-plas-scheduler-failclosed-and-smp-multishard.org][ADR 0049 — Autellix PLAS Scheduler & Radix LRU Fail-Closed C11 Hardening, Zero-Alloc Multi-Shard True-SMP Scheduling (3.62x) & CBMC #31]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

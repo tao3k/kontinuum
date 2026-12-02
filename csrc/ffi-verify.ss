@@ -60,6 +60,7 @@
   c-kont-container-check-st-shard-name
   c-kont-container-check-gguf-align
   c-kont-lineage-build-plan-flat
+  c-kont-plas-step-arrays
   ;; Engine Pipeline, COW, Linear Provider & Speculative Conformance Oracles
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
@@ -136,6 +137,7 @@
   c-kont-container-check-st-shard-name
   c-kont-container-check-gguf-align
   c-kont-lineage-build-plan-flat
+  c-kont-plas-step-arrays
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
   c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -317,6 +319,28 @@
     meta[2] = saved;
     return active;
   }")
+  (c-declare "static int32_t kont_plas_step_arrays_shim(uint32_t n_progs, ___SCMOBJ act_s32, ___SCMOBJ pid_u32, ___SCMOBJ att_u32, ___SCMOBJ rem_u32, ___SCMOBJ arr_u64, uint32_t budget, int32_t use_plas, ___SCMOBJ out_u32, uint32_t out_off, uint32_t out_cap) {
+    if (n_progs == 0u || out_cap == 0u) return 0;
+    if ((size_t)___S32VECTORSIZE(act_s32) < (size_t)n_progs ||
+        (size_t)___U32VECTORSIZE(pid_u32) < (size_t)n_progs ||
+        (size_t)___U32VECTORSIZE(att_u32) < (size_t)n_progs ||
+        (size_t)___U32VECTORSIZE(rem_u32) < (size_t)n_progs ||
+        (size_t)___U64VECTORSIZE(arr_u64) < (size_t)n_progs) return 0;
+    size_t out_len = (size_t)___U32VECTORSIZE(out_u32);
+    if ((size_t)out_off >= out_len) return 0;
+    size_t avail = out_len - (size_t)out_off;
+    uint32_t eff_cap = ((size_t)out_cap > avail) ? (uint32_t)avail : out_cap;
+    return kont_plas_step_arrays(
+      n_progs,
+      ___CAST(int32_t *,        ___BODY_AS(act_s32, ___tS32VECTOR)),
+      ___CAST(const uint32_t *, ___BODY_AS(pid_u32, ___tU32VECTOR)),
+      ___CAST(uint32_t *,       ___BODY_AS(att_u32, ___tU32VECTOR)),
+      ___CAST(uint32_t *,       ___BODY_AS(rem_u32, ___tU32VECTOR)),
+      ___CAST(const uint64_t *, ___BODY_AS(arr_u64, ___tU64VECTOR)),
+      budget, use_plas,
+      ___CAST(uint32_t *, ___BODY_AS(out_u32, ___tU32VECTOR)) + out_off,
+      eff_cap);
+  }")
 
   (c-define-type kont_model_t "kont_model_t")
   (c-define-type kont_model_t* (pointer kont_model_t))
@@ -378,6 +402,7 @@
               c-kont-container-check-st-shard-name
               c-kont-container-check-gguf-align
               c-kont-lineage-build-plan-flat
+              c-kont-plas-step-arrays
               c-kont-verify-selective-logits-0ulp
               c-kont-verify-dual-slot-logits-overlap-0ulp
               c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -452,6 +477,7 @@
   (define c-kont-container-check-st-shard-name (c-lambda (UTF-8-string) int32 "kont_container_check_st_shard_name"))
   (define c-kont-container-check-gguf-align (c-lambda (unsigned-int64 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_container_check_gguf_align_u64_shim"))
   (define c-kont-lineage-build-plan-flat (c-lambda (scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_lineage_build_plan_flat_shim"))
+  (define c-kont-plas-step-arrays (c-lambda (unsigned-int32 scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32) int32 "kont_plas_step_arrays_shim"))
   (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))
   (define c-kont-verify-dual-slot-logits-overlap-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_dual_slot_logits_overlap_0ulp"))
   (define c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch (c-lambda (nonnull-char-string) int32 "kont_verify_adaptive_chunk_0ulp_and_lazy_scratch"))

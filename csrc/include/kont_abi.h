@@ -479,6 +479,16 @@ kont_plas_t  *kont_plas_create(uint32_t max_programs);
 void          kont_plas_destroy(kont_plas_t *sched);
 int32_t       kont_plas_submit(kont_plas_t *sched, uint32_t prog_id, uint32_t remaining_tokens, uint64_t arrival_step);
 int32_t       kont_plas_step(kont_plas_t *sched, uint32_t token_budget, int32_t use_plas);
+int32_t       kont_plas_step_arrays(uint32_t n_progs,
+                                    int32_t *active,
+                                    const uint32_t *prog_id,
+                                    uint32_t *attained,
+                                    uint32_t *remaining,
+                                    const uint64_t *arrival,
+                                    uint32_t token_budget,
+                                    int32_t use_plas,
+                                    uint32_t *out_picked,
+                                    uint32_t out_cap);
 uint32_t      kont_plas_last_picked_count(const kont_plas_t *sched);
 uint32_t      kont_plas_last_picked_at(const kont_plas_t *sched, uint32_t idx);
 uint32_t      kont_plas_bench_vs_fifo_x100(uint32_t n_monoliths, uint32_t n_short_agents, uint32_t budget);

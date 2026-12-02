@@ -50,6 +50,8 @@
         smp-parallel-span-hash-waves-count
         smp-parallel-compile-c4-dags!
         smp-c4-compile-waves-count
+        smp-parallel-plas-schedule-shards!
+        smp-parallel-plas-waves-count
         smp-parallel-propose-and-plan
         smp-parallel-compile-bitsets
         smp-parallel-eval-oracles
@@ -61,6 +63,7 @@
 (def *smp-parallel-tokenize-waves* (make-fx-counter 0))
 (def *smp-parallel-span-hash-waves* (make-fx-counter 0))
 (def *smp-parallel-c4-compile-waves* (make-fx-counter 0))
+(def *smp-parallel-plas-waves* (make-fx-counter 0))
 
 (def (smp-parallel-bitset-waves-count) => :fixnum
   (fx-counter-ref *smp-parallel-bitset-waves*))
@@ -82,6 +85,9 @@
 
 (def (smp-c4-compile-waves-count) => :fixnum
   (fx-counter-ref *smp-parallel-c4-compile-waves*))
+
+(def (smp-parallel-plas-waves-count) => :fixnum
+  (fx-counter-ref *smp-parallel-plas-waves*))
 
 ;; Pre-allocated per-lane zero-allocation sampler scratch slots
 ;; (`tid -> #(hist-s32-512 fp64-6 meta-f64-2 top-ids-20 top-lps-20)`).
@@ -803,6 +809,7 @@
               (lp (fx+ idx 1)))))
         n))))
 
+<<<<<<< HEAD
 ;; Persistent-pool True-SMP batch C4 Graph-KV linearization, lossless Epoch
 ;; Rebase, canonical FNV-64 content hashing, and wire projection.
 ;; Each entry in `dags-vec` is `#(root-id node-specs wire-format)` where each
@@ -897,6 +904,62 @@
           (let lp ((idx 0))
             (when (fx< idx n)
               (run-one! idx)
+              (lp (fx+ idx 1)))))
+        n))))
+
+;; Persistent-pool Gambit-SMP multi-shard Autellix PLAS/FIFO scheduling (ADR-0049):
+;; Each shard entry in `shards-vec` is
+;; `#(n-progs active-s32 prog-id-u32 attained-u32 remaining-u32 arrival-u64)`.
+;; Schedules `S` independent tenant/model queues concurrently across persistent
+;; OS worker threads with zero locks and zero per-step heap allocations, writing
+;; each shard's picked `prog_id`s into disjoint `[s * pick-stride, (s + 1) * pick-stride)`.
+(def (smp-parallel-plas-schedule-shards! (shards-vec : :vector)
+                                         (token-budget : :fixnum)
+                                         (use-plas : :fixnum)
+                                         (out-picked-u32 : :u32vector)
+                                         (out-counts-s32 : :s32vector)
+                                         (pick-stride : :fixnum)
+                                         (workers : :fixnum := 4)) => :fixnum
+  (let ((n (vector-length shards-vec)))
+    (if (or (fx<= n 0) (fx<= token-budget 0) (fx<= pick-stride 0))
+      0
+      (let* ((total-work
+              (let lp ((i 0) (acc 0))
+                (if (fx>= i n) acc
+                  (let ((sh (vector-ref shards-vec i)))
+                    (lp (fx+ i 1) (if sh (fx+ acc (vector-ref sh 0)) acc))))))
+             (step-one!
+              (lambda (idx)
+                (let ((sh (vector-ref shards-vec idx)))
+                  (if (not sh)
+                    (s32vector-set! out-counts-s32 idx 0)
+                    (let ((cnt (c-kont-plas-step-arrays
+                                 (vector-ref sh 0)
+                                 (vector-ref sh 1)
+                                 (vector-ref sh 2)
+                                 (vector-ref sh 3)
+                                 (vector-ref sh 4)
+                                 (vector-ref sh 5)
+                                 token-budget
+                                 use-plas
+                                 out-picked-u32
+                                 (fx* idx pick-stride)
+                                 pick-stride)))
+                      (s32vector-set! out-counts-s32 idx (if (fx< cnt 0) 0 cnt))))))))
+        (if (and (fx>= n 2) (fx>= total-work 512) (fx> workers 1))
+          (begin
+            (fx-counter-add! *smp-parallel-plas-waves* 1)
+            (smp-pool-for-each-range!
+              (ensure-default-smp-pool! workers)
+              n
+              (lambda (_tid _sbuf lo hi)
+                (let lp ((idx lo))
+                  (when (fx< idx hi)
+                    (step-one! idx)
+                    (lp (fx+ idx 1)))))))
+          (let lp ((idx 0))
+            (when (fx< idx n)
+              (step-one! idx)
               (lp (fx+ idx 1)))))
         n))))
 

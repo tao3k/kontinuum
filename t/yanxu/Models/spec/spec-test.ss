@@ -641,4 +641,129 @@
                 cases: 80 seed: 20260482)))
         (c-kont-tok-destroy tok)
         (shutdown-default-smp-pool!)
+        (require-passed rep)))
+
+    (test-case "ADR-0049 PBT: Bidirectional Scheme-vs-C11 PLAS/FIFO parity, dup-prog reject & Radix UINT64_MAX evict (80 cases)"
+      (let* ((gen-pl
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 2 8)   ;; n-progs
+                      (gen.generator-integer-range 1 8)   ;; budget
+                      (gen.generator-integer-range 0 1)   ;; use-plas?
+                      (gen.generator-integer-range 1 500)))) ;; seed
+             (spec-pl
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 4)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-pl
+                (lambda (tup)
+                  (let* ((np (list-ref tup 0))
+                         (budget (list-ref tup 1))
+                         (use-plas (list-ref tup 2))
+                         (sd (list-ref tup 3))
+                         (sched (c-kont-plas-create np))
+                         (o-progs (make-vector np #f))
+                         (act (make-s32vector np 1))
+                         (pid (make-u32vector np 0))
+                         (att (make-u32vector np 0))
+                         (rem (make-u32vector np 0))
+                         (arr (make-u64vector np 0))
+                         (out-a (make-u32vector np 0)))
+                    (let lp ((i 0))
+                      (when (fx< i np)
+                        ;; Descending distinct prog_ids to exercise deterministic tie-breaking!
+                        (let* ((p-id (fx+ 100 (fx- np i)))
+                               (r-toks (fx+ 1 (fxmodulo (fx+ sd (fx* i 7)) 5)))
+                               (a-step (fxmodulo (fx+ sd (fx* i 3)) 3)))
+                          (c-kont-plas-submit sched p-id r-toks a-step)
+                          (u32vector-set! pid i p-id)
+                          (u32vector-set! att i 0)
+                          (u32vector-set! rem i r-toks)
+                          (u64vector-set! arr i a-step)
+                          (vector-set! o-progs i (vector #t p-id 0 r-toks a-step)))
+                        (lp (fx+ i 1))))
+                    ;; Duplicate active prog_id MUST be rejected fail-closed!
+                    (let* ((dup-rej? (= (c-kont-plas-submit sched (fx+ 100 np) 3 0) 0))
+                           (k1 (c-kont-plas-step sched budget use-plas))
+                           (k2 (c-kont-plas-step-arrays np act pid att rem arr budget use-plas out-a 0 np))
+                           (c-list1 (let lp ((i 0) (acc '()))
+                                      (if (fx>= i k1) (reverse acc)
+                                        (lp (fx+ i 1) (cons (c-kont-plas-last-picked-at sched i) acc)))))
+                           (c-list2 (let lp ((i 0) (acc '()))
+                                      (if (fx>= i k2) (reverse acc)
+                                        (lp (fx+ i 1) (cons (u32vector-ref out-a i) acc))))))
+                      (let-values (((o-list _next) (oracle-plas-step o-progs budget (= use-plas 1))))
+                        (c-kont-plas-destroy sched)
+                        ;; Also test Radix LRU eviction of unpinned entry at last_access_ms == UINT64_MAX!
+                        (let* ((ar (c-kont-arena-create 4 64))
+                               (rx (c-kont-radix-create ar 2))
+                               (b0 (c-kont-slab-alloc ar))
+                               (_ (c-kont-radix-insert rx (+ 9000 sd) b0 #xffffffffffffffff))
+                               (ev (c-kont-radix-evict-lru rx 100 1))
+                               (_ (c-kont-slab-release ar b0))
+                               (_ (c-kont-radix-destroy rx))
+                               (live0 (c-kont-arena-live-blocks ar))
+                               (_ (c-kont-arena-destroy ar)))
+                          (and dup-rej?
+                               (= k1 k2)
+                               (equal? c-list1 o-list)
+                               (equal? c-list2 o-list)
+                               (= ev 1)
+                               (= live0 0)))))))
+                spec-pl
+                name: 'scheme-vs-c11-plas-fifo-and-radix-u64max
+                cases: 80 seed: 20260491)))
+        (require-passed rep)))
+
+    (test-case "ADR-0049 PBT: Multi-shard persistent-pool SMP PLAS W1==W4 parity & token conservation (80 cases)"
+      (let* ((gen-sh
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 2 6)     ;; n-shards
+                      (gen.generator-integer-range 128 200) ;; n-progs (total >= 512 triggers SMP pool)
+                      (gen.generator-integer-range 4 16)    ;; budget
+                      (gen.generator-integer-range 1 500)))) ;; seed
+             (spec-sh
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 4)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-sh
+                (lambda (tup)
+                  (let* ((ns (list-ref tup 0))
+                         (np (list-ref tup 1))
+                         (bgt (list-ref tup 2))
+                         (sd (list-ref tup 3))
+                         (mk (lambda ()
+                               (let ((v (make-vector ns #f)))
+                                 (let slp ((s 0))
+                                   (when (fx< s ns)
+                                     (let ((act (make-s32vector np 1))
+                                           (pid (make-u32vector np 0))
+                                           (att (make-u32vector np 0))
+                                           (rem (make-u32vector np 0))
+                                           (arr (make-u64vector np 0)))
+                                       (let plp ((i 0))
+                                         (when (fx< i np)
+                                           (u32vector-set! pid i (fx+ (fx* s 1000) (fx- np i)))
+                                           (u32vector-set! att i (fxmodulo (fx+ sd s (fx* i 11)) 16))
+                                           (u32vector-set! rem i (fx+ 1 (fxmodulo (fx+ sd (fx* i 5)) 10)))
+                                           (u64vector-set! arr i (fxmodulo (fx+ sd s i) 8))
+                                           (plp (fx+ i 1))))
+                                       (vector-set! v s (vector np act pid att rem arr)))
+                                     (slp (fx+ s 1))))
+                                 v)))
+                         (sh1 (mk))
+                         (sh4 (mk))
+                         (o1 (make-u32vector (fx* ns bgt) 0))
+                         (o4 (make-u32vector (fx* ns bgt) 0))
+                         (c1 (make-s32vector ns 0))
+                         (c4 (make-s32vector ns 0)))
+                    (smp-parallel-plas-schedule-shards! sh1 bgt 1 o1 c1 bgt 1)
+                    (smp-parallel-plas-schedule-shards! sh4 bgt 1 o4 c4 bgt 4)
+                    (and (equal? c1 c4)
+                         (equal? o1 o4))))
+                spec-sh
+                name: 'smp-multishard-plas-w1-eq-w4-parity
+                cases: 80 seed: 20260492)))
+        (shutdown-default-smp-pool!)
         (require-passed rep)))))

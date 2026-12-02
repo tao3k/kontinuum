@@ -8,6 +8,7 @@
 #include "kont_internal.h"
 
 #include <stdlib.h>
+#include <string.h>
 
 /* =========================================================================
  * 1. RadixTree Prefix Cache + Continuum Tool-Aware TTL Pinning
@@ -127,7 +128,7 @@ uint32_t kont_radix_evict_lru(kont_radix_t *r, uint64_t now_ms, uint32_t max_evi
             if (!e->occupied) continue;
             /* Continuum TTL Guard: NEVER evict a block pinned for an active tool call! */
             if (now_ms < e->ttl_expire_ms) continue;
-            if (e->last_access_ms < oldest) {
+            if (victim < 0 || e->last_access_ms < oldest) {
                 oldest = e->last_access_ms;
                 victim = (int32_t)i;
             }
@@ -185,8 +186,21 @@ struct kont_plas {
     uint32_t           max_programs;
     uint32_t           last_picked_count;
     uint32_t          *last_picked;
+    uint8_t           *chosen_scratch;
     kont_prog_entry_t *progs;
 };
+
+static inline int plas_entry_better(uint32_t att_a, uint64_t arr_a, uint32_t id_a,
+                                    uint32_t att_b, uint64_t arr_b, uint32_t id_b,
+                                    int32_t use_plas) {
+    if (use_plas) {
+        if (att_a != att_b) return att_a < att_b;
+        if (arr_a != arr_b) return arr_a < arr_b;
+        return id_a < id_b;
+    }
+    if (arr_a != arr_b) return arr_a < arr_b;
+    return id_a < id_b;
+}
 
 kont_plas_t *kont_plas_create(uint32_t max_programs) {
     if (max_programs == 0) return NULL;
@@ -194,8 +208,9 @@ kont_plas_t *kont_plas_create(uint32_t max_programs) {
     if (!s) return NULL;
     s->progs = (kont_prog_entry_t *)calloc(max_programs, sizeof(kont_prog_entry_t));
     s->last_picked = (uint32_t *)calloc(max_programs, sizeof(uint32_t));
-    if (!s->progs || !s->last_picked) {
-        free(s->progs); free(s->last_picked); free(s);
+    s->chosen_scratch = (uint8_t *)calloc(max_programs, sizeof(uint8_t));
+    if (!s->progs || !s->last_picked || !s->chosen_scratch) {
+        free(s->progs); free(s->last_picked); free(s->chosen_scratch); free(s);
         return NULL;
     }
     s->max_programs = max_programs;
@@ -206,59 +221,111 @@ void kont_plas_destroy(kont_plas_t *s) {
     if (!s) return;
     free(s->progs);
     free(s->last_picked);
+    free(s->chosen_scratch);
     free(s);
 }
 
 int32_t kont_plas_submit(kont_plas_t *s, uint32_t prog_id, uint32_t remaining_tokens, uint64_t arrival_step) {
     if (!s || remaining_tokens == 0) return 0;
+    int32_t free_slot = -1;
     for (uint32_t i = 0; i < s->max_programs; ++i) {
-        if (!s->progs[i].active) {
-            s->progs[i].active = 1;
-            s->progs[i].prog_id = prog_id;
-            s->progs[i].attained_tokens = 0;
-            s->progs[i].remaining_tokens = remaining_tokens;
-            s->progs[i].arrival_step = arrival_step;
-            return 1;
+        if (s->progs[i].active) {
+            /* Fail closed: reject duplicate active prog_id to preserve unique-per-step scheduling. */
+            if (s->progs[i].prog_id == prog_id) return 0;
+        } else if (free_slot < 0) {
+            free_slot = (int32_t)i;
         }
     }
-    return 0;
+    if (free_slot < 0) return 0;
+    s->progs[free_slot].active = 1;
+    s->progs[free_slot].prog_id = prog_id;
+    s->progs[free_slot].attained_tokens = 0;
+    s->progs[free_slot].remaining_tokens = remaining_tokens;
+    s->progs[free_slot].arrival_step = arrival_step;
+    return 1;
 }
 
 int32_t kont_plas_step(kont_plas_t *s, uint32_t token_budget, int32_t use_plas) {
     if (!s || token_budget == 0) return 0;
     s->last_picked_count = 0;
-    uint8_t *chosen = (uint8_t *)calloc(s->max_programs, 1);
-    if (!chosen) return 0;
+    uint32_t eff_budget = (token_budget > s->max_programs) ? s->max_programs : token_budget;
+    uint8_t *chosen = s->chosen_scratch;
+    memset(chosen, 0, (size_t)s->max_programs);
 
-    for (uint32_t slot = 0; slot < token_budget; ++slot) {
+    for (uint32_t slot = 0; slot < eff_budget; ++slot) {
         int32_t best = -1;
         for (uint32_t i = 0; i < s->max_programs; ++i) {
             if (!s->progs[i].active || chosen[i]) continue;
-            if (best < 0) {
+            if (best < 0 ||
+                plas_entry_better(s->progs[i].attained_tokens, s->progs[i].arrival_step, s->progs[i].prog_id,
+                                  s->progs[best].attained_tokens, s->progs[best].arrival_step, s->progs[best].prog_id,
+                                  use_plas)) {
                 best = (int32_t)i;
-            } else if (use_plas) {
-                if (s->progs[i].attained_tokens < s->progs[best].attained_tokens ||
-                    (s->progs[i].attained_tokens == s->progs[best].attained_tokens &&
-                     s->progs[i].arrival_step < s->progs[best].arrival_step)) {
-                    best = (int32_t)i;
-                }
-            } else {
-                if (s->progs[i].arrival_step < s->progs[best].arrival_step) {
-                    best = (int32_t)i;
-                }
             }
         }
         if (best < 0) break;
         chosen[best] = 1;
         s->last_picked[s->last_picked_count++] = s->progs[best].prog_id;
-        s->progs[best].attained_tokens++;
-        s->progs[best].remaining_tokens--;
-        if (s->progs[best].remaining_tokens == 0) {
+        if (s->progs[best].attained_tokens < UINT32_MAX) {
+            s->progs[best].attained_tokens++;
+        }
+        if (s->progs[best].remaining_tokens > 0u) {
+            s->progs[best].remaining_tokens--;
+        }
+        if (s->progs[best].remaining_tokens == 0u) {
             s->progs[best].active = 0;
         }
     }
-    free(chosen);
     return (int32_t)s->last_picked_count;
+}
+
+/* Lock-free stateless C11 PLAS/FIFO step evaluator over caller-owned shard arrays
+ * (ADR-0049): zero per-step heap allocations for `n_progs <= 1024`, deterministic
+ * total order `(attained, arrival, prog_id)`, safe for concurrent True-SMP shards. */
+int32_t kont_plas_step_arrays(uint32_t n_progs,
+                              int32_t *active,
+                              const uint32_t *prog_id,
+                              uint32_t *attained,
+                              uint32_t *remaining,
+                              const uint64_t *arrival,
+                              uint32_t token_budget,
+                              int32_t use_plas,
+                              uint32_t *out_picked,
+                              uint32_t out_cap) {
+    if (n_progs == 0u || !active || !prog_id || !attained || !remaining ||
+        !arrival || !out_picked || token_budget == 0u || out_cap == 0u) {
+        return 0;
+    }
+    uint32_t eff_budget = token_budget;
+    if (eff_budget > n_progs) eff_budget = n_progs;
+    if (eff_budget > out_cap) eff_budget = out_cap;
+
+    uint8_t stk_chosen[1024];
+    uint8_t *chosen = (n_progs <= 1024u) ? stk_chosen : (uint8_t *)calloc(n_progs, 1u);
+    if (!chosen) return 0;
+    if (n_progs <= 1024u) memset(stk_chosen, 0, n_progs);
+
+    uint32_t picked = 0u;
+    for (uint32_t slot = 0u; slot < eff_budget; ++slot) {
+        int32_t best = -1;
+        for (uint32_t i = 0u; i < n_progs; ++i) {
+            if (!active[i] || remaining[i] == 0u || chosen[i]) continue;
+            if (best < 0 ||
+                plas_entry_better(attained[i], arrival[i], prog_id[i],
+                                  attained[best], arrival[best], prog_id[best],
+                                  use_plas)) {
+                best = (int32_t)i;
+            }
+        }
+        if (best < 0) break;
+        chosen[best] = 1u;
+        out_picked[picked++] = prog_id[best];
+        if (attained[best] < UINT32_MAX) attained[best]++;
+        remaining[best]--;
+        if (remaining[best] == 0u) active[best] = 0;
+    }
+    if (chosen != stk_chosen) free(chosen);
+    return (int32_t)picked;
 }
 
 uint32_t kont_plas_last_picked_count(const kont_plas_t *s) {
@@ -278,8 +345,9 @@ static int cmp_u32(const void *a, const void *b) {
 
 static uint32_t run_plas_sim_p95(uint32_t n_monoliths, uint32_t n_short_agents,
                                  uint32_t budget, int32_t use_plas) {
+    if ((uint64_t)n_monoliths + (uint64_t)n_short_agents > (uint64_t)(UINT32_MAX - 8u)) return 1u;
     uint32_t total = n_monoliths + n_short_agents;
-    kont_plas_t *sched = kont_plas_create(total + 8);
+    kont_plas_t *sched = kont_plas_create(total + 8u);
     uint32_t *short_lat = (uint32_t *)calloc(n_short_agents, sizeof(uint32_t));
     uint32_t *short_done = (uint32_t *)calloc(n_short_agents, sizeof(uint32_t));
     if (!sched || !short_lat || !short_done) {
@@ -312,7 +380,7 @@ static uint32_t run_plas_sim_p95(uint32_t n_monoliths, uint32_t n_short_agents,
         }
     }
     qsort(short_lat, n_short_agents, sizeof(uint32_t), cmp_u32);
-    uint32_t p95_idx = (uint32_t)((n_short_agents * 95u) / 100u);
+    uint32_t p95_idx = (uint32_t)(((uint64_t)n_short_agents * 95ULL) / 100ULL);
     if (p95_idx >= n_short_agents) p95_idx = n_short_agents - 1u;
     uint32_t p95 = short_lat[p95_idx];
     kont_plas_destroy(sched);

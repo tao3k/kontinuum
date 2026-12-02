@@ -17,7 +17,8 @@
         oracle-st-hdr-bounds-valid?
         oracle-st-shard-filename-safe?
         oracle-gguf-align-up
-        oracle-format-fnv64-span-u8)
+        oracle-format-fnv64-span-u8
+        oracle-plas-step)
 
 ;; Exact 64-bit FNV-1a salt over an ASCII scope string (matches C11
 ;; `kont_prefix_block_hashes_s32` scope_salt & `server/http-json.ss` domain).
@@ -239,3 +240,60 @@
                   (* (bitwise-xor h (u8vector-ref buf (+ off i)))
                      1099511628211)
                   mask64))))))))
+
+;; Exact pure-Scheme Autellix PLAS / FIFO scheduler oracle (`kont_plas_step` &
+;; `kont_plas_step_arrays`, ADR-0049):
+;; `progs` is a vector of `#(active? prog-id attained remaining arrival)`.
+;; Enforces strict deterministic lexicographic priority `(attained, arrival, prog-id)`
+;; under PLAS (or `(arrival, prog-id)` under FIFO), saturating `attained` at `UINT32_MAX`,
+;; unique selection per step, and exact `remaining` conservation.
+;; Returns `(values picked-prog-ids-list next-progs-vec)`.
+(def (oracle-plas-step (progs : :vector)
+                       (token-budget : :fixnum)
+                       (use-plas? : :boolean))
+  (let* ((n (vector-length progs))
+         (eff-budget (fxmin (fxmax 0 token-budget) n))
+         (next (make-vector n #f))
+         (chosen (make-vector n #f))
+         (better?
+          (lambda (a b)
+            (let ((att-a (vector-ref a 2)) (arr-a (vector-ref a 4)) (id-a (vector-ref a 1))
+                  (att-b (vector-ref b 2)) (arr-b (vector-ref b 4)) (id-b (vector-ref b 1)))
+              (if use-plas?
+                (cond
+                 ((not (= att-a att-b)) (< att-a att-b))
+                 ((not (= arr-a arr-b)) (< arr-a arr-b))
+                 (else (< id-a id-b)))
+                (if (not (= arr-a arr-b)) (< arr-a arr-b) (< id-a id-b)))))))
+    (let cp ((i 0))
+      (when (fx< i n)
+        (let ((e (vector-ref progs i)))
+          (vector-set! next i
+            (vector (vector-ref e 0) (vector-ref e 1) (vector-ref e 2)
+                    (vector-ref e 3) (vector-ref e 4))))
+        (cp (fx+ i 1))))
+    (let slp ((slot 0) (picked '()))
+      (if (fx>= slot eff-budget)
+        (values (reverse picked) next)
+        (let find ((i 0) (best -1))
+          (if (fx>= i n)
+            (if (fx< best 0)
+              (values (reverse picked) next)
+              (let* ((e (vector-ref next best))
+                     (att (vector-ref e 2))
+                     (rem (vector-ref e 3))
+                     (n-att (if (< att #xffffffff) (+ att 1) #xffffffff))
+                     (n-rem (- rem 1)))
+                (vector-set! chosen best #t)
+                (vector-set! e 2 n-att)
+                (vector-set! e 3 n-rem)
+                (when (= n-rem 0) (vector-set! e 0 #f))
+                (slp (fx+ slot 1) (cons (vector-ref e 1) picked))))
+            (let ((e (vector-ref next i)))
+              (if (and (vector-ref e 0)
+                       (> (vector-ref e 3) 0)
+                       (not (vector-ref chosen i))
+                       (or (fx< best 0)
+                           (better? e (vector-ref next best))))
+                (find (fx+ i 1) i)
+                (find (fx+ i 1) best)))))))))
