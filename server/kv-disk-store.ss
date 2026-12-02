@@ -62,7 +62,9 @@
                   (string-append s.model-name "|"
                                  (c-kont-engine-backend-name s.engine) "|"
                                  (c-kont-dtype-name (c-kont-model-weight-dtype s.model)) "|"
-                                 (c-kont-dtype-name kv-dt) "|"))
+                                 (c-kont-dtype-name kv-dt) "|"
+                                 s.linear-mode "|"
+                                 (if s.linear-0ulp? "0ulp" "non0ulp") "|"))
             #t)
           #f)))))
 

@@ -217,6 +217,12 @@ verify-quint:
     quint typecheck dev/proofs/quint/transactional-plan-rollback/lost_kv_crash_failover.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/lost_kv_crash_failover.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/lost_kv_crash_failover.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/tier3_disk_custody_failover.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/tier3_disk_custody_failover.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/tier3_disk_custody_failover.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/coordinator_epoch_ledger_ha.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/coordinator_epoch_ledger_ha.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/coordinator_epoch_ledger_ha.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -270,6 +276,8 @@ verify-lean:
     lean -DwarningAsError=true dev/proofs/lean/StatePlacementRouting.lean
     lean -DwarningAsError=true dev/proofs/lean/PersistentPrefixSegmentCow.lean
     lean -DwarningAsError=true dev/proofs/lean/LostKvCrashFailover.lean
+    lean -DwarningAsError=true dev/proofs/lean/Tier3DiskCustodyFailover.lean
+    lean -DwarningAsError=true dev/proofs/lean/CoordinatorEpochLedgerHA.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

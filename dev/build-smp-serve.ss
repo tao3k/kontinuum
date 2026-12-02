@@ -58,6 +58,7 @@
     "server/actor-protocol/tree-repair-actor"
     "server/scheduler-core"
     "server/actor-protocol/ensemble-host"
+    "server/actor-protocol/epoch-ledger"
     "server/actor-protocol/engine-actor"
     "server/actor-protocol/cluster-router"
     "server/actor-protocol/serve-ensemble"))

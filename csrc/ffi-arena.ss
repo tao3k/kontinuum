@@ -46,6 +46,7 @@
   c-kont-disk-store-hit-blocks c-kont-disk-store-miss-lookups
   c-kont-disk-store-dedup-skips c-kont-disk-store-evictions
   c-kont-disk-store-corrupt-rejects c-kont-verify-tier3-disk-kv-0ulp
+  c-kont-epoch-ledger-read c-kont-epoch-ledger-persist
   ;; Lock-Free SPSC Ring, Bitset & Byte-Level DFA
   c-kont-dfa-create c-kont-dfa-destroy c-kont-dfa-num-states c-kont-dfa-start-state
   c-kont-dfa-cached-masks c-kont-dfa-set-accept c-kont-dfa-set-trans
@@ -144,6 +145,8 @@
   c-kont-disk-store-evictions
   c-kont-disk-store-corrupt-rejects
   c-kont-verify-tier3-disk-kv-0ulp
+  c-kont-epoch-ledger-read
+  c-kont-epoch-ledger-persist
   c-kont-dfa-create
   c-kont-dfa-destroy
   c-kont-dfa-num-states
@@ -298,6 +301,8 @@
               c-kont-disk-store-evictions
               c-kont-disk-store-corrupt-rejects
               c-kont-verify-tier3-disk-kv-0ulp
+              c-kont-epoch-ledger-read
+              c-kont-epoch-ledger-persist
               c-kont-dfa-create
               c-kont-dfa-destroy
               c-kont-dfa-num-states
@@ -426,6 +431,8 @@
   (define c-kont-disk-store-evictions (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_evictions"))
   (define c-kont-disk-store-corrupt-rejects (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_corrupt_rejects"))
   (define c-kont-verify-tier3-disk-kv-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_tier3_disk_kv_0ulp"))
+  (define c-kont-epoch-ledger-read (c-lambda (nonnull-char-string) int64 "kont_epoch_ledger_read"))
+  (define c-kont-epoch-ledger-persist (c-lambda (nonnull-char-string unsigned-int64) int64 "kont_epoch_ledger_persist"))
 
   (define c-kont-dfa-create (c-lambda (unsigned-int32 int32) kont_dfa_t* "kont_dfa_create"))
   (define c-kont-dfa-destroy (c-lambda (kont_dfa_t*) void "kont_dfa_destroy"))

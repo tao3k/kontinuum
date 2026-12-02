@@ -26,6 +26,7 @@
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/kv-scope
+        :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
@@ -58,7 +59,9 @@
   (using (s st :- server-state)
     (let* ((prod-key "1:0:1:16")
            (scope (default-kv-scope prod-key))
-           (eff-sampling (if (sampling-params? sampling) sampling #f)))
+           (eff-sampling (if (sampling-params? sampling) sampling #f))
+           (disk-hits-before (hash-ref (kv-disk-store-metrics) "hit_blocks" 0))
+           (disk-puts-before (hash-ref (kv-disk-store-metrics) "put_blocks" 0)))
       (let-values (((req plen)
                     (build-gen-req s req-id prompt-str max-toks #f ban-substr session-id
                                    tool-ttl-ms timeout-ms contract #f prod-key
@@ -69,9 +72,13 @@
             (cond
              ((not ev)
               `((req-id . ,req-id) (reason . closed) (text . "") (plen . ,plen)
-                (n-gen . 0) (ttl-hit? . #f) (ttl-cached . 0)))
+                (n-gen . 0) (ttl-hit? . #f) (ttl-cached . 0)
+                (disk-hit-blocks . 0) (disk-put-blocks . 0)))
              ((eq? (car ev) 'done)
-              (let ((info (cdr ev)))
+              (let* ((info (cdr ev))
+                     (dm (kv-disk-store-metrics))
+                     (dh-delta (fxmax 0 (fx- (hash-ref dm "hit_blocks" 0) disk-hits-before)))
+                     (dp-delta (fxmax 0 (fx- (hash-ref dm "put_blocks" 0) disk-puts-before))))
                 (let ((get (lambda (k d) (let ((p (assq k info))) (if p (cdr p) d)))))
                   `((req-id . ,(get 'req-id req-id))
                     (reason . ,(get 'reason 'stop))
@@ -80,6 +87,8 @@
                     (n-gen . ,(get 'n-gen 0))
                     (ttl-hit? . ,(get 'ttl-hit? #f))
                     (ttl-cached . ,(get 'ttl-cached 0))
+                    (disk-hit-blocks . ,dh-delta)
+                    (disk-put-blocks . ,dp-delta)
                     (prefill-ms . ,(get 'prefill-ms 0.0))
                     (decode-ms . ,(get 'decode-ms 0.0))
                     (gpu-active-ms . ,(get 'gpu-active-ms 0.0))))))
@@ -117,17 +126,23 @@
                                    (serve))
                                   (['stats]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
-                                   (--> `((actor-rpc-calls . ,(atomic-fxbox-ref s.actor-rpc-calls (memory-order acquire)))
-                                          (actor-tree-runs . ,(atomic-fxbox-ref s.actor-tree-runs (memory-order acquire)))
-                                          (actor-branch-spawns . ,(atomic-fxbox-ref s.actor-branch-spawns (memory-order acquire)))
-                                          (io-wake-events . ,(atomic-fxbox-ref s.io-wake-events (memory-order acquire)))
-                                          (completion-fastpath-hits . ,(atomic-fxbox-ref s.completion-fastpath-hits (memory-order acquire)))
-                                          (zero-sleep-reclaims . ,(atomic-fxbox-ref s.zero-sleep-reclaims (memory-order acquire)))
-                                          (ttl-hits . ,(atomic-fxbox-ref s.ttl-hits (memory-order acquire)))
-                                          (reqs-served . ,(atomic-fxbox-ref s.reqs-served (memory-order acquire)))
-                                          (linear-mode . ,s.linear-mode)
-                                          (linear-0ulp . ,s.linear-0ulp?)
-                                          (live-cow-slabs . ,(c-kont-arena-live-blocks s.arena))))
+                                   (let ((dm (kv-disk-store-metrics)))
+                                     (--> `((actor-rpc-calls . ,(atomic-fxbox-ref s.actor-rpc-calls (memory-order acquire)))
+                                            (actor-tree-runs . ,(atomic-fxbox-ref s.actor-tree-runs (memory-order acquire)))
+                                            (actor-branch-spawns . ,(atomic-fxbox-ref s.actor-branch-spawns (memory-order acquire)))
+                                            (io-wake-events . ,(atomic-fxbox-ref s.io-wake-events (memory-order acquire)))
+                                            (completion-fastpath-hits . ,(atomic-fxbox-ref s.completion-fastpath-hits (memory-order acquire)))
+                                            (zero-sleep-reclaims . ,(atomic-fxbox-ref s.zero-sleep-reclaims (memory-order acquire)))
+                                            (ttl-hits . ,(atomic-fxbox-ref s.ttl-hits (memory-order acquire)))
+                                            (reqs-served . ,(atomic-fxbox-ref s.reqs-served (memory-order acquire)))
+                                            (linear-mode . ,s.linear-mode)
+                                            (linear-0ulp . ,s.linear-0ulp?)
+                                            (disk-enabled . ,(hash-ref dm "enabled" #f))
+                                            (disk-put-blocks . ,(hash-ref dm "put_blocks" 0))
+                                            (disk-hit-blocks . ,(hash-ref dm "hit_blocks" 0))
+                                            (disk-restore-hits . ,(hash-ref dm "restore_hits" 0))
+                                            (disk-corrupt-rejects . ,(hash-ref dm "corrupt_rejects" 0))
+                                            (live-cow-slabs . ,(c-kont-arena-live-blocks s.arena)))))
                                    (serve))
                                   (['generate req-id prompt-str max-toks ban-substr session-id tool-ttl-ms timeout-ms contract parent-sid scfg]
                                    (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))

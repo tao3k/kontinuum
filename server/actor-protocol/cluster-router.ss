@@ -22,7 +22,8 @@
         :std/sync/mutex-guard
         :std/sync/threads
         :tao3k/kontinuum/server/actor-protocol/engine-actor
-        :tao3k/kontinuum/server/actor-protocol/ensemble-host)
+        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/server/actor-protocol/epoch-ledger)
 
 (export proto:/kontinuum-cluster
         cluster-worker
@@ -55,6 +56,7 @@
 (defstruct cluster-state
   ((ehost               : :object)      ;; #f or ensemble-actor-host
    (actor-host          : :object)      ;; #f or ActorHost
+   (epoch-ledger        :? coordinator-epoch-ledger) ;; #f or POSIX atomic fsync+rename epoch ledger
    (mu                  : :mutex)
    (workers             : :list)        ;; list of cluster-worker
    (affinity            :~ hash-table?) ;; sid -> (cons node-id epoch)
@@ -103,6 +105,8 @@
   => :fixnum
   (using (s cs :- cluster-state)
     (let ((new-ep (fx+ (atomic-fxbox-fetch-add! s.epoch-b 1 (memory-order acquire-release)) 1)))
+      (when (coordinator-epoch-ledger? s.epoch-ledger)
+        (epoch-ledger-commit! s.epoch-ledger new-ep))
       (for-each
         (lambda (w)
           (when (worker-healthy? w)
@@ -592,12 +596,16 @@
           (run-fanout))
         (vector->list results)))))
 
-(def (start-cluster-router! ensemble-host: (ehost :? ensemble-actor-host := #f))
+(def (start-cluster-router! ensemble-host: (ehost :? ensemble-actor-host := #f)
+                            epoch-ledger-path: (ledger-path :? :string := #f))
   => Peer
   (let* ((ahost (and ehost (ensemble-host-actor-host ehost)))
+         (ledger (and ledger-path (fx> (string-length ledger-path) 0)
+                      (epoch-ledger-open-and-advance! ledger-path)))
+         (boot-ep (if ledger (coordinator-epoch-ledger-boot-epoch ledger) 1))
          (cs (make-cluster-state
-               ehost ahost (make-mutex 'kont-cluster) '() (make-hash-table)
-               (make-atomic-fxbox 1)
+               ehost ahost ledger (make-mutex 'kont-cluster) '() (make-hash-table)
+               (make-atomic-fxbox boot-ep)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
@@ -786,6 +794,8 @@
                                                    (affinity-hits . ,(atomic-fxbox-ref (cluster-worker-affinity-b w) (memory-order acquire)))))
                                                ws)))
                                     (--> `((cluster-epoch . ,(atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire)))
+                                           (ledger-epoch . ,(let ((lg (cluster-state-epoch-ledger cs)))
+                                                              (if (coordinator-epoch-ledger? lg) (epoch-ledger-current lg) 0)))
                                            (healthy-workers . ,healthy-n)
                                            (total-workers . ,(length ws))
                                            (affinity-hits . ,(atomic-fxbox-ref (cluster-state-affinity-hits-b cs) (memory-order acquire)))

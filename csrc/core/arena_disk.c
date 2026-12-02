@@ -669,22 +669,23 @@ kont_seq_t *kont_disk_store_load_prefix(kont_disk_store_t *ds,
 
         pthread_mutex_lock(&ds->mu);
         kont_disk_entry_t *ent = index_find_locked(ds, chain_h);
-        int found = (ent != NULL);
+        int in_index = (ent != NULL);
         pthread_mutex_unlock(&ds->mu);
 
-        if (!found) {
-            if (b == 0u) atomic_fetch_add_explicit(&ds->miss_lookups, 1ULL, memory_order_relaxed);
-            break;
-        }
-
+        /* Cross-process peer discovery: even if `chain_h` is absent from our
+         * in-memory index (written via atomic `rename()` by a peer shard after
+         * boot), probe the content-addressed path and enforce full `"KONTSLB1"`
+         * header + constant-time SHA-256 verification before admitting to HBM. */
         char fpath[KONT_DISK_PATH_MAX];
         build_slab_path(ds, chain_h, NULL, fpath);
         int fd = open(fpath, O_RDONLY);
         if (fd < 0) {
-            pthread_mutex_lock(&ds->mu);
-            kont_disk_entry_t *stale = index_find_locked(ds, chain_h);
-            if (stale) index_remove_locked(ds, stale);
-            pthread_mutex_unlock(&ds->mu);
+            if (in_index) {
+                pthread_mutex_lock(&ds->mu);
+                kont_disk_entry_t *stale = index_find_locked(ds, chain_h);
+                if (stale) index_remove_locked(ds, stale);
+                pthread_mutex_unlock(&ds->mu);
+            }
             if (b == 0u) atomic_fetch_add_explicit(&ds->miss_lookups, 1ULL, memory_order_relaxed);
             break;
         }
@@ -751,6 +752,20 @@ kont_seq_t *kont_disk_store_load_prefix(kont_disk_store_t *ds,
         if (hit) {
             lru_unlink(ds, hit);
             lru_push_front(ds, hit);
+        } else if (expected_fsize <= ds->max_bytes) {
+            /* Admit peer-written verified slab into local LRU index without unlinking it. */
+            evict_until_budget_locked(ds, expected_fsize);
+            kont_disk_entry_t *ne = (kont_disk_entry_t *)calloc(1u, sizeof(*ne));
+            if (ne) {
+                memcpy(ne->key, chain_h, 32u);
+                ne->file_bytes = expected_fsize;
+                uint32_t hbk = key_bucket(chain_h);
+                ne->hash_next = ds->buckets[hbk];
+                ds->buckets[hbk] = ne;
+                lru_push_front(ds, ne);
+                ds->used_bytes += expected_fsize;
+                ds->entry_count++;
+            }
         }
         pthread_mutex_unlock(&ds->mu);
         atomic_fetch_add_explicit(&ds->hit_blocks, 1ULL, memory_order_relaxed);
@@ -806,4 +821,99 @@ uint64_t kont_disk_store_evictions(const kont_disk_store_t *ds) {
 
 uint64_t kont_disk_store_corrupt_rejects(const kont_disk_store_t *ds) {
     return ds ? atomic_load_explicit(&ds->corrupt_rejects, memory_order_relaxed) : 0ULL;
+}
+
+/* =========================================================================
+ * Crash-Safe POSIX Atomic Monotonic Coordinator Epoch Ledger
+ * Format (24 bytes): "KONTEP01" (8B) || le64(epoch) (8B) || le64(~epoch) (8B)
+ * ========================================================================= */
+
+#define KONT_EPOCH_LEDGER_BYTES 24u
+static _Atomic uint64_t g_epoch_tmp_seq = 0ULL;
+
+static void put_le64(uint8_t *dst, uint64_t v) {
+    for (int i = 0; i < 8; ++i) dst[i] = (uint8_t)((v >> (i * 8)) & 0xFFu);
+}
+
+static uint64_t get_le64(const uint8_t *src) {
+    uint64_t v = 0ULL;
+    for (int i = 0; i < 8; ++i) v |= ((uint64_t)src[i]) << (i * 8);
+    return v;
+}
+
+static void fsync_parent_dir(const char *path) {
+    const char *slash = strrchr(path, '/');
+    char dir_buf[KONT_DISK_PATH_MAX];
+    if (!slash) {
+        dir_buf[0] = '.';
+        dir_buf[1] = '\0';
+    } else if (slash == path) {
+        dir_buf[0] = '/';
+        dir_buf[1] = '\0';
+    } else {
+        size_t len = (size_t)(slash - path);
+        if (len >= sizeof(dir_buf)) return;
+        memcpy(dir_buf, path, len);
+        dir_buf[len] = '\0';
+    }
+    int dfd = open(dir_buf, O_RDONLY);
+    if (dfd >= 0) {
+        (void)fsync(dfd);
+        close(dfd);
+    }
+}
+
+int64_t kont_epoch_ledger_read(const char *path) {
+    if (!path || path[0] == '\0') return -1;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return (errno == ENOENT) ? 0 : -1;
+    }
+    struct stat st;
+    uint8_t buf[KONT_EPOCH_LEDGER_BYTES];
+    int ok = (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+              (uint64_t)st.st_size == (uint64_t)KONT_EPOCH_LEDGER_BYTES &&
+              read_all_fd(fd, buf, KONT_EPOCH_LEDGER_BYTES));
+    close(fd);
+    if (!ok || memcmp(buf, "KONTEP01", 8u) != 0) return -1;
+    uint64_t ep  = get_le64(buf + 8u);
+    uint64_t inv = get_le64(buf + 16u);
+    if (ep == 0ULL || inv != ~ep || ep > (uint64_t)INT64_MAX) return -1;
+    return (int64_t)ep;
+}
+
+int64_t kont_epoch_ledger_persist(const char *path, uint64_t new_epoch) {
+    if (!path || path[0] == '\0' || new_epoch == 0ULL || new_epoch > (uint64_t)INT64_MAX) {
+        return -1;
+    }
+    int64_t cur = kont_epoch_ledger_read(path);
+    if (cur < 0) return -1;                      /* Fail-closed on corrupt ledger */
+    if (cur > 0 && new_epoch <= (uint64_t)cur) { /* Refuse monotonic regression */
+        return -2;
+    }
+    char tmp_path[KONT_DISK_PATH_MAX];
+    uint64_t seq = atomic_fetch_add_explicit(&g_epoch_tmp_seq, 1ULL, memory_order_relaxed);
+    int n = snprintf(tmp_path, sizeof(tmp_path), "%s.tmp.%ld.%llu",
+                     path, (long)getpid(), (unsigned long long)seq);
+    if (n <= 0 || (size_t)n >= sizeof(tmp_path)) return -1;
+
+    uint8_t buf[KONT_EPOCH_LEDGER_BYTES];
+    memcpy(buf, "KONTEP01", 8u);
+    put_le64(buf + 8u, new_epoch);
+    put_le64(buf + 16u, ~new_epoch);
+
+    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd < 0) return -1;
+    int ok = write_all_fd(fd, buf, KONT_EPOCH_LEDGER_BYTES) && (fsync(fd) == 0);
+    if (close(fd) != 0) ok = 0;
+    if (!ok) {
+        (void)unlink(tmp_path);
+        return -1;
+    }
+    if (rename(tmp_path, path) != 0) {
+        (void)unlink(tmp_path);
+        return -1;
+    }
+    fsync_parent_dir(path);
+    return (int64_t)new_epoch;
 }
