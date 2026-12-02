@@ -56,7 +56,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   MLA/DSA/MoE adaptation (=Safetensors == GGUF memcmp == 0= across all 8 dtypes
   on CPU & Metal) and complete NVIDIA CUDA dual-slot full-engine execution
   (=ctx_create= / =submit_ticket= / =await_ticket=, 32 certified 6-tuple
-  entries, [[file:dev/architecture/adr-0024-safetensors-mla-moe-and-cuda-full-engine-pipeline.org][ADR-0024]]), plus Hybrid Gated DeltaNet Linear-Attention
+  entries, [[file:dev/architecture/adr-0024-safetensors-mla-moe-and-cuda-full-engine-pipeline.org][ADR-0024]]), Hybrid Gated DeltaNet Linear-Attention
   SSM + GQA + Sparse MoE (=KONT_STATE_SSM_SNAPSHOT = 2=) with arbitrary
   per-layer schedules, O(1) block-boundary COW checkpoints inside
   =kont_arena_t=, and zero-race causal-chain execution across all 8 GGUF dtypes
@@ -64,7 +64,10 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   (=w=4 == w=0 memcmp == 0=, *2.47x* M2 Pro Metal speedup), HuggingFace
   =safetensors= Hybrid SSM adaptation (=Safetensors == GGUF memcmp == 0= across
   all 8 dtypes), and complete NVIDIA CUDA 34-kernel Hybrid SSM full-engine
-  parity ([[file:dev/architecture/adr-0026-speculative-hybrid-ssm-safetensors-and-cuda-parity.org][ADR-0026]]).
+  parity ([[file:dev/architecture/adr-0026-speculative-hybrid-ssm-safetensors-and-cuda-parity.org][ADR-0026]]), plus parametric 2D block-scaled =FP8_E4M3=
+  (=*.weight_scale_inv=, zero hardcoded block dimensions across CPU, Metal AMX,
+  and CUDA) and CUDA dual-stream async event + CSR token-grouped Sparse MoE
+  execution ([[file:dev/architecture/adr-0027-parametric-fp8-block-scale-and-cuda-async-grouped-moe.org][ADR-0027]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]], incrementally built via official
   Gerbil v0.19 =:std/make= in [[file:dev/build-smp-serve.ss][dev/build-smp-serve.ss]]) exposing strictly
@@ -81,7 +84,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 34 Quint protocol models (210 adversarial mutants), and 123
+  scheduling, 35 Quint protocol models (216 adversarial mutants), and 127
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status

@@ -96,6 +96,17 @@ __device__ __forceinline__ float cu_fp8_e4m3_to_f32(uint8_t bits) {
     return __uint_as_float(sign | f_exp | f_mant);
 }
 
+/* Parametric 2D block-wise FP8 inverse scale lookup (ADR-0025, Lean Thm 116):
+ * Mirrors Metal `kont_fp8_block_scale`; zero overhead when `scale_off == 0`. */
+__device__ __forceinline__ float cu_fp8_block_scale(const uint8_t *W, uint64_t scale_off,
+                                                    uint32_t row, uint32_t col) {
+    if (scale_off == 0ULL) return 1.0f;
+    const uint32_t *meta = (const uint32_t *)(W + scale_off);
+    uint32_t br = meta[0], bc = meta[1], scols = meta[2];
+    const float *sc = (const float *)(W + scale_off + 16ULL);
+    return sc[(size_t)(row / br) * scols + (col / bc)];
+}
+
 /* Exact single-element reader across all 8 weight dtypes (used for transposed W_uk). */
 __device__ __forceinline__ float cu_read_wt_elem_8dt(const uint8_t *W, uint32_t row, uint32_t col,
                                                      uint32_t cols, uint32_t w_dtype, uint64_t q4_off) {
@@ -107,7 +118,8 @@ __device__ __forceinline__ float cu_read_wt_elem_8dt(const uint8_t *W, uint32_t 
         uint16_t b = ((const uint16_t *)W)[(size_t)row * cols + col];
         return __uint_as_float(((uint32_t)b) << 16u);
     } else if (w_dtype == 4u) {
-        return cu_fp8_e4m3_to_f32(W[(size_t)row * cols + col]);
+        return __fmul_rn(cu_fp8_e4m3_to_f32(W[(size_t)row * cols + col]),
+                         cu_fp8_block_scale(W, q4_off, row, col));
     } else if (w_dtype == 6u) {
         uint32_t nb = cols >> 5u, blk = col >> 5u, sub = col & 31u;
         const uint8_t *bp = W + ((size_t)row * nb + blk) * 34u;
@@ -538,6 +550,129 @@ __global__ void kont_cu_moe_canonical_swiglu_down_0ulp(
             float w = top_w[(size_t)b * p.K + k];
             const float *hb = moe_hb + ((size_t)b * p.K + k) * p.F_exp;
             float d_val = cu_mla_dot_wt_row_0ulp(hb, W_down, e * p.H + h, p.F_exp, p.dt_down, p.q4_off_down, lane);
+            y = __fadd_rn(y, __fmul_rn(w, d_val));
+        }
+        if (p.F_sh > 0u && W_sh_down) {
+            const float *sh = sh_hb + (size_t)b * p.F_sh;
+            float sh_val = cu_mla_dot_wt_row_0ulp(sh, W_sh_down, h, p.F_sh, p.dt_sh_down, p.q4_off_sh_down, lane);
+            y = __fadd_rn(y, sh_val);
+        }
+        if (lane == 0u) {
+            X_inout[(size_t)b * p.H + h] = __fadd_rn(X_inout[(size_t)b * p.H + h], y);
+        }
+    }
+}
+
+/* 5. CUDA GPU-Side Token-Grouped Sparse MoE Routing Plan Builder (ADR-0025, Lean Thm 119):
+ * Partitions all `B * K` routed `(b, k)` assignments into contiguous per-expert CSR buckets
+ * (`sum_e counts[e] == B * K`), skipping inactive experts (`counts[e] == 0`) completely. */
+__global__ void kont_cu_moe_build_group_plan(
+    const uint32_t *__restrict__ top_idx,
+    uint32_t *__restrict__ counts,
+    uint32_t *__restrict__ offsets,
+    uint32_t *__restrict__ cursors,
+    uint32_t *__restrict__ sorted_b,
+    uint32_t *__restrict__ sorted_k,
+    uint32_t B, uint32_t E, uint32_t K)
+{
+    if (blockIdx.x != 0u || threadIdx.x != 0u) return;
+    for (uint32_t e = 0u; e < E; ++e) counts[e] = 0u;
+    for (uint32_t b = 0u; b < B; ++b) {
+        for (uint32_t k = 0u; k < K; ++k) {
+            uint32_t e = top_idx[(size_t)b * K + k];
+            if (e < E) counts[e]++;
+        }
+    }
+    uint32_t acc = 0u;
+    for (uint32_t e = 0u; e < E; ++e) {
+        offsets[e] = acc;
+        cursors[e] = acc;
+        acc += counts[e];
+    }
+    for (uint32_t b = 0u; b < B; ++b) {
+        for (uint32_t k = 0u; k < K; ++k) {
+            uint32_t e = top_idx[(size_t)b * K + k];
+            if (e < E) {
+                uint32_t slot = cursors[e]++;
+                sorted_b[slot] = b;
+                sorted_k[slot] = k;
+            }
+        }
+    }
+}
+
+/* 6. CUDA Token-Grouped Expert SwiGLU + Down Projection (Grid: dim3(E, 1, 1), Block: 32):
+ * Processes only active experts (`counts[e] > 0`) with contiguous expert weight reuse,
+ * writing exact per-`(b, k)` expert outputs into `moe_out_bk[(b * K + k) * H]`. */
+__global__ void kont_cu_moe_grouped_expert_exec_0ulp(
+    const float *__restrict__ XB,
+    const uint8_t *__restrict__ W_gate,
+    const uint8_t *__restrict__ W_up,
+    const uint8_t *__restrict__ W_down,
+    const uint32_t *__restrict__ counts,
+    const uint32_t *__restrict__ offsets,
+    const uint32_t *__restrict__ sorted_b,
+    const uint32_t *__restrict__ sorted_k,
+    float *__restrict__ moe_hb,
+    float *__restrict__ moe_out_bk,
+    kont_cu_moe_params_t p)
+{
+    uint32_t e = blockIdx.x, lane = threadIdx.x;
+    if (e >= p.E) return;
+    uint32_t cnt = counts[e];
+    if (cnt == 0u) return;
+    uint32_t off = offsets[e];
+    for (uint32_t s = 0u; s < cnt; ++s) {
+        uint32_t b = sorted_b[off + s];
+        uint32_t k = sorted_k[off + s];
+        const float *x = XB + (size_t)b * p.H;
+        float *hb = moe_hb + ((size_t)b * p.K + k) * p.F_exp;
+        for (uint32_t f = 0u; f < p.F_exp; ++f) {
+            uint32_t row = e * p.F_exp + f;
+            float g = cu_mla_dot_wt_row_0ulp(x, W_gate, row, p.H, p.dt_gate, p.q4_off_gate, lane);
+            float u = cu_mla_dot_wt_row_0ulp(x, W_up,   row, p.H, p.dt_up,   p.q4_off_up,   lane);
+            if (lane == 0u) hb[f] = __fmul_rn(g / (1.0f + expf(-g)), u);
+        }
+        __syncwarp();
+        float *out_bk = moe_out_bk + ((size_t)b * p.K + k) * p.H;
+        for (uint32_t h = 0u; h < p.H; ++h) {
+            float d_val = cu_mla_dot_wt_row_0ulp(hb, W_down, e * p.H + h, p.F_exp, p.dt_down, p.q4_off_down, lane);
+            if (lane == 0u) out_bk[h] = d_val;
+        }
+        __syncwarp();
+    }
+}
+
+/* 7. CUDA Canonical Ascending Rank-Order Reduction (`k = 0..K-1`) + Optional Shared Expert:
+ * Guarantees literal `memcmp == 0` parity with per-row execution and `B = 1 == B = N`. */
+__global__ void kont_cu_moe_canonical_reduce_0ulp(
+    const float *__restrict__ XB,
+    const float *__restrict__ moe_out_bk,
+    const float *__restrict__ top_w,
+    const uint8_t *__restrict__ W_sh_gate,
+    const uint8_t *__restrict__ W_sh_up,
+    const uint8_t *__restrict__ W_sh_down,
+    float *__restrict__ sh_hb,
+    float *__restrict__ X_inout,
+    kont_cu_moe_params_t p)
+{
+    uint32_t b = blockIdx.x, lane = threadIdx.x;
+    if (b >= p.B) return;
+    const float *x = XB + (size_t)b * p.H;
+    if (p.F_sh > 0u && W_sh_gate && W_sh_up && W_sh_down) {
+        float *sh = sh_hb + (size_t)b * p.F_sh;
+        for (uint32_t f = 0u; f < p.F_sh; ++f) {
+            float g = cu_mla_dot_wt_row_0ulp(x, W_sh_gate, f, p.H, p.dt_sh_gate, p.q4_off_sh_gate, lane);
+            float u = cu_mla_dot_wt_row_0ulp(x, W_sh_up,   f, p.H, p.dt_sh_up,   p.q4_off_sh_up,   lane);
+            if (lane == 0u) sh[f] = __fmul_rn(g / (1.0f + expf(-g)), u);
+        }
+        __syncwarp();
+    }
+    for (uint32_t h = 0u; h < p.H; ++h) {
+        float y = 0.0f;
+        for (uint32_t k = 0u; k < p.K; ++k) {
+            float w = top_w[(size_t)b * p.K + k];
+            float d_val = moe_out_bk[((size_t)b * p.K + k) * p.H + h];
             y = __fadd_rn(y, __fmul_rn(w, d_val));
         }
         if (p.F_sh > 0u && W_sh_down) {

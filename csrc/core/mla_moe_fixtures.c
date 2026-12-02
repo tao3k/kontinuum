@@ -43,6 +43,7 @@ static float *mla_alloc_ones(size_t count) {
 
 static void free_wt(kont_weight_tensor_t *wt) {
     if (wt && wt->owned && wt->data) free((void *)wt->data);
+    if (wt && wt->scale_owned && wt->scale_inv) free((void *)wt->scale_inv);
     if (wt) memset(wt, 0, sizeof(*wt));
 }
 

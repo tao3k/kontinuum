@@ -107,6 +107,9 @@ int kont_hf_dir_is_mla_or_moe(const char *model_dir) {
               (st_json_get_u32(cfg, "n_routed_experts", &v) && v > 0u) ||
               (st_json_get_u32(cfg, "num_experts", &v) && v > 0u) ||
               (st_json_get_u32(cfg, "num_local_experts", &v) && v > 0u);
+    uint32_t fp8_br = 0u, fp8_bc = 0u;
+    kont_st_parse_fp8_block_size(cfg, &fp8_br, &fp8_bc);
+    if (fp8_br > 0u && fp8_bc > 0u) yes = 1;
     free(cfg);
     return yes ? 1 : 0;
 }
@@ -389,6 +392,8 @@ kont_model_t *kont_load_hf_dir_mla_moe(const char *model_dir, kont_dtype_t targe
         else if (strcmp(sfunc, "softmax") == 0) routing_kind = (uint32_t)KONT_MOE_ROUTE_SOFTMAX;
         else ok = 0;
     }
+    uint32_t fp8_br = 0u, fp8_bc = 0u;
+    kont_st_parse_fp8_block_size(cfg, &fp8_br, &fp8_bc);
     free(cfg);
 
     const int is_mla = (r_kv > 0u);
@@ -574,6 +579,12 @@ kont_model_t *kont_load_hf_dir_mla_moe(const char *model_dir, kont_dtype_t targe
             snprintf(tname, sizeof(tname), "model.layers.%u.mlp.down_proj.weight", l);
             if (!st_load_matrix_wt(&hs, tname, &lw->wt_down, H, ffn_dim, dt)) { ok = 0; break; }
         }
+    }
+
+    m->fp8_block_r = fp8_br;
+    m->fp8_block_c = fp8_bc;
+    if (ok && dt == KONT_DTYPE_FP8_E4M3 && fp8_br > 0u && fp8_bc > 0u) {
+        ok = kont_st_attach_model_fp8_scales(&hs, m, fp8_br, fp8_bc);
     }
 
     kont_hf_shards_close(&hs);

@@ -130,6 +130,12 @@ typedef struct {
     uint32_t     cols;
     kont_dtype_t dtype;
     uint8_t      owned;  /* 1 = heap allocated (free on destroy), 0 = zero-copy mmap */
+    /* Parametric 2D block-wise FP8_E4M3 inverse scales `[ceil(rows/br), ceil(cols/bc)]` (ADR-0025). */
+    const float *scale_inv;
+    uint32_t     scale_block_r;
+    uint32_t     scale_block_c;
+    uint32_t     scale_cols;
+    uint8_t      scale_owned;
 } kont_weight_tensor_t;
 
 typedef struct {
@@ -243,6 +249,8 @@ struct kont_model {
     uint32_t tie_word_embeddings;
     uint32_t has_qkv_bias;
     uint32_t has_qk_norm;         /* 1 for Qwen3 per-head Q/K RMSNorm before RoPE */
+    uint32_t fp8_block_r;         /* Parametric 2D FP8 block height from config.json (0 = unscaled) */
+    uint32_t fp8_block_c;         /* Parametric 2D FP8 block width  from config.json (0 = unscaled) */
     uint32_t rope_neox;
     float    rms_eps;
     float    rope_theta;
@@ -421,6 +429,11 @@ int32_t             kont_metal_verify_fused_qkv_0ulp(kont_dtype_t w_dtype, uint3
 int32_t             kont_metal_verify_q4_lm_head_vec4_0ulp(uint32_t V, uint32_t H, uint32_t B);
 int32_t             kont_metal_verify_ext_quant_tiled_0ulp(void);
 #endif
+
+/* Parametric 2D block-scaled FP8 Safetensors helpers (`csrc/formats/safetensors_fp8_block.c`, ADR-0025). */
+void kont_st_parse_fp8_block_size(const char *cfg_json, uint32_t *br_out, uint32_t *bc_out);
+int  kont_st_attach_model_fp8_scales(const kont_hf_shards_t *hs, kont_model_t *m,
+                                     uint32_t br, uint32_t bc);
 
 /* Built-in plugin initializers invoked once by `csrc/core/registry.c`. */
 void kont_safetensors_format_register(void);

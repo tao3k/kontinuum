@@ -32,6 +32,7 @@
   c-kont-verify-multiarch-qwen3-llama3-0ulp c-kont-verify-kv-quant-0ulp
   c-kont-verify-mla-moe-0ulp c-kont-verify-mla-moe-gguf-0ulp
   c-kont-model-save-safetensors-dir c-kont-verify-mla-moe-safetensors-0ulp
+  c-kont-model-save-safetensors-fp8-block-dir c-kont-verify-fp8-block-scale-0ulp
   c-kont-bench-mla-moe-ms
   c-kont-emit-mla-moe-e2e-fixture c-kont-emit-multiarch-e2e-fixture
   c-kont-model-create-hybrid-ssm c-kont-model-ssm-n-heads
@@ -162,6 +163,8 @@
   c-kont-verify-mla-moe-gguf-0ulp
   c-kont-model-save-safetensors-dir
   c-kont-verify-mla-moe-safetensors-0ulp
+  c-kont-model-save-safetensors-fp8-block-dir
+  c-kont-verify-fp8-block-scale-0ulp
   c-kont-bench-mla-moe-ms
   c-kont-emit-mla-moe-e2e-fixture
   c-kont-emit-multiarch-e2e-fixture
@@ -551,6 +554,8 @@
               c-kont-verify-mla-moe-gguf-0ulp
               c-kont-model-save-safetensors-dir
               c-kont-verify-mla-moe-safetensors-0ulp
+              c-kont-model-save-safetensors-fp8-block-dir
+              c-kont-verify-fp8-block-scale-0ulp
               c-kont-bench-mla-moe-ms
               c-kont-emit-mla-moe-e2e-fixture
               c-kont-emit-multiarch-e2e-fixture
@@ -767,6 +772,8 @@
   (define c-kont-verify-mla-moe-gguf-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mla_moe_gguf_0ulp"))
   (define c-kont-model-save-safetensors-dir (c-lambda (kont_model_t* nonnull-char-string int32) int32 "kont_model_save_safetensors_dir"))
   (define c-kont-verify-mla-moe-safetensors-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mla_moe_safetensors_0ulp"))
+  (define c-kont-model-save-safetensors-fp8-block-dir (c-lambda (kont_model_t* nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_model_save_safetensors_fp8_block_dir"))
+  (define c-kont-verify-fp8-block-scale-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_fp8_block_scale_0ulp"))
   (define c-kont-bench-mla-moe-ms (c-lambda (nonnull-char-string int32 int32 unsigned-int32) double "kont_bench_mla_moe_ms"))
   (define c-kont-emit-mla-moe-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_mla_moe_e2e_fixture"))
   (define c-kont-emit-multiarch-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_multiarch_e2e_fixture"))

@@ -235,6 +235,9 @@ int32_t       kont_verify_mla_moe_0ulp(const char *backend_name);
 int32_t       kont_verify_mla_moe_gguf_0ulp(const char *backend_name);
 int32_t       kont_model_save_safetensors_dir(const kont_model_t *model, const char *out_dir, int32_t target_dtype);
 int32_t       kont_verify_mla_moe_safetensors_0ulp(const char *backend_name);
+int32_t       kont_model_save_safetensors_fp8_block_dir(const kont_model_t *model, const char *out_dir,
+                                                        uint32_t block_r, uint32_t block_c);
+int32_t       kont_verify_fp8_block_scale_0ulp(const char *backend_name);
 double        kont_bench_mla_moe_ms(const char *backend_name, int32_t is_mla,
                                     int32_t target_dtype, uint32_t n_steps);
 int32_t       kont_emit_mla_moe_e2e_fixture(const char *kind, const char *out_dir, int32_t target_dtype);

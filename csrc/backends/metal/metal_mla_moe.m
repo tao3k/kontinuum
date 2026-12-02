@@ -163,7 +163,11 @@ static id<MTLBuffer> mla_upload_wt_or_f32(id<MTLDevice> dev,
                                           uint32_t rows, uint32_t cols,
                                           uint32_t *dt_out, uint64_t *q4_off_out) {
     if (wt && wt->data && wt->byte_len > 0u) {
-        *dt_out     = (uint32_t)wt->dtype;
+        *dt_out = (uint32_t)wt->dtype;
+        if (wt->dtype == KONT_DTYPE_FP8_E4M3 && wt->scale_inv &&
+            wt->scale_block_r > 0u && wt->scale_block_c > 0u) {
+            return kont_metal_pack_fp8_block_scaled(dev, wt, q4_off_out);
+        }
         *q4_off_out = (wt->dtype == KONT_DTYPE_Q4_0) ? (uint64_t)kont_q4_qs_bytes(rows, cols) : 0ULL;
         return mla_wrap_or_copy(dev, wt->data, wt->byte_len);
     }
@@ -385,10 +389,10 @@ void kont_metal_mla_moe_destroy(void *ext_ptr) {
 static void encode_dense_amx_0ulp(kont_metal_runtime_t *rt, kont_metal_mla_moe_ext_t *ext,
                                   id<MTLComputeCommandEncoder> enc,
                                   id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
-                                  kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K) {
+                                  kont_dtype_t w_dt, uint64_t scale_off, uint32_t B, uint32_t N, uint32_t K) {
     if (w_dt == KONT_DTYPE_BF16 || w_dt == KONT_DTYPE_FP8_E4M3 ||
         w_dt == KONT_DTYPE_Q8_0 || w_dt == KONT_DTYPE_Q4_K_M || w_dt == KONT_DTYPE_Q6_K) {
-        (void)kont_metal_encode_gemm_ext(rt, enc, bufA, bufW, bufC, w_dt, B, N, K);
+        (void)kont_metal_encode_gemm_ext_ex(rt, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K);
         return;
     }
     if (w_dt == KONT_DTYPE_Q4_0) {
@@ -449,7 +453,7 @@ void kont_metal_encode_dense_amx_8dt(kont_metal_runtime_t *rt, kont_metal_ctx_t 
                                      kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K) {
     kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)mc->mla_moe_ext;
     if (!ext) return;
-    encode_dense_amx_0ulp(rt, ext, enc, bufA, bufW, bufC, w_dt, B, N, K);
+    encode_dense_amx_0ulp(rt, ext, enc, bufA, bufW, bufC, w_dt, 0ULL, B, N, K);
 }
 
 static void encode_moe_grouped_indirect(kont_metal_mla_moe_ext_t *ext,
@@ -498,7 +502,7 @@ void kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ctx_t 
 
     /* 1. Router logits via unified 8-dtype AMX dense GEMM: XB * W_router^T -> buf_moe_probs */
     encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, ml->moe_router, ext->buf_moe_probs,
-                          (kont_dtype_t)ml->dt_router, B, E, H);
+                          (kont_dtype_t)ml->dt_router, ml->q4_off_router, B, E, H);
 
     /* 2. Parallel 32-lane Router Activation + Canonical Tie-Broken Top-K */
     [enc setComputePipelineState:ext->pso_moe_router_select_topk];
@@ -542,9 +546,9 @@ void kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ctx_t 
     /* 5. Optional Shared Expert via Unified AMX Dense GEMM */
     if (F_sh > 0u && ml->moe_sh_gate && ml->moe_sh_up && ml->moe_sh_down) {
         encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, ml->moe_sh_gate, ext->buf_sh_hb,
-                              (kont_dtype_t)ml->dt_sh_gate, B, F_sh, H);
+                              (kont_dtype_t)ml->dt_sh_gate, ml->q4_off_sh_gate, B, F_sh, H);
         encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, ml->moe_sh_up, ext->buf_sh_hb2,
-                              (kont_dtype_t)ml->dt_sh_up, B, F_sh, H);
+                              (kont_dtype_t)ml->dt_sh_up, ml->q4_off_sh_up, B, F_sh, H);
         uint32_t b_fsh = B * F_sh;
         [enc setComputePipelineState:rt->pso_swiglu];
         [enc setBuffer:ext->buf_sh_hb  offset:0 atIndex:0];
@@ -552,7 +556,7 @@ void kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ctx_t 
         [enc setBytes:&b_fsh length:sizeof(b_fsh) atIndex:2];
         [enc dispatchThreads:MTLSizeMake(b_fsh, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
         encode_dense_amx_0ulp(rt, ext, enc, ext->buf_sh_hb, ml->moe_sh_down, ext->buf_sh_out,
-                              (kont_dtype_t)ml->dt_sh_down, B, H, F_sh);
+                              (kont_dtype_t)ml->dt_sh_down, ml->q4_off_sh_down, B, H, F_sh);
     }
 
     /* 6. Canonical Ascending Rank-Order Reduction k=0..K-1 + Shared Expert Residual (Lean Thm 105) */
@@ -603,7 +607,7 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
 
         /* 2. MLA Q via AMX Dense GEMM + Parallel In-Place Decoupled RoPE */
         encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, ml->w_q, ext->buf_mla_q,
-                              (kont_dtype_t)ml->dt_q, B, m->n_heads * q_hd, H);
+                              (kont_dtype_t)ml->dt_q, ml->q4_off_q, B, m->n_heads * q_hd, H);
         [enc setComputePipelineState:ext->pso_mla_q_rope_inplace];
         [enc setBuffer:ext->buf_mla_q      offset:0 atIndex:0];
         [enc setBuffer:slot->buf_positions offset:0 atIndex:1];
@@ -612,9 +616,9 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
 
         /* 3. MLA Latent Compression via AMX Dense GEMM (W_dkv, W_kr) + 256-Thread Norm/RoPE/Scatter */
         encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, ml->w_dkv, ext->buf_mla_ckv,
-                              (kont_dtype_t)ml->dt_dkv, B, m->mla_kv_lora_rank, H);
+                              (kont_dtype_t)ml->dt_dkv, ml->q4_off_dkv, B, m->mla_kv_lora_rank, H);
         encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, ml->w_kr, ext->buf_mla_kpe,
-                              (kont_dtype_t)ml->dt_kr, B, m->mla_qk_rope_dim, H);
+                              (kont_dtype_t)ml->dt_kr, ml->q4_off_kr, B, m->mla_qk_rope_dim, H);
         [enc setComputePipelineState:ext->pso_mla_norm_rope_scatter];
         [enc setBuffer:ext->buf_mla_ckv     offset:0 atIndex:0];
         [enc setBuffer:ml->kv_norm          offset:0 atIndex:1];
@@ -646,7 +650,7 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
         [enc dispatchThreadgroups:MTLSizeMake(m->n_heads, B, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 
         /* 5. Unified 8-Dtype AMX O-Proj + Fused Residual Add + FFN RMSNorm */
-        encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, bl->wo, mc->buf_XB2, bl->wo_dt, B, H, H);
+        encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, bl->wo, mc->buf_XB2, bl->wo_dt, bl->wo_scale_off, B, H, H);
         {
             host_rms_params_t rp = { B, H, m->rms_eps };
             [enc setComputePipelineState:rt->pso_residual_add_rmsnorm_0ulp];
@@ -662,8 +666,8 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
         if (m->n_routed_experts > 0u && ml->moe_router) {
             kont_metal_encode_moe_ffn_layer(rt, mc, enc, l, B);
         } else {
-            encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, bl->w_gate, mc->buf_HB,  bl->w_gate_dt, B, F, H);
-            encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, bl->w_up,   mc->buf_HB2, bl->w_up_dt,   B, F, H);
+            encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, bl->w_gate, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);
+            encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, bl->w_up,   mc->buf_HB2, bl->w_up_dt,   bl->w_up_scale_off,   B, F, H);
             uint32_t bf_len = B * F;
             [enc setComputePipelineState:rt->pso_swiglu];
             [enc setBuffer:mc->buf_HB  offset:0 atIndex:0];
@@ -671,7 +675,7 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
             [enc setBytes:&bf_len length:sizeof(bf_len) atIndex:2];
             [enc dispatchThreads:MTLSizeMake(bf_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 
-            encode_dense_amx_0ulp(rt, ext, enc, mc->buf_HB, bl->w_down, mc->buf_XB2, bl->w_down_dt, B, H, F);
+            encode_dense_amx_0ulp(rt, ext, enc, mc->buf_HB, bl->w_down, mc->buf_XB2, bl->w_down_dt, bl->w_down_scale_off, B, H, F);
             uint32_t bh_len = B * H;
             [enc setComputePipelineState:rt->pso_residual_add];
             [enc setBuffer:mc->buf_X   offset:0 atIndex:0];

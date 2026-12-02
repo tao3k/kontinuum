@@ -40,6 +40,18 @@ static inline float kont_fp8_e4m3_unpack(uchar bits) {
     return select(as_type<float>(raw), 0.0f, em == 0x7Fu);
 }
 
+/* Parametric 2D block-wise FP8 inverse scale lookup (ADR-0025, Lean Thm 116):
+ * When `scale_off == 0ul`, returns 1.0f with zero extra memory reads. */
+static inline float kont_fp8_block_scale(device const uchar* W_raw, ulong scale_off, uint row, uint col) {
+    if (scale_off == 0ul) return 1.0f;
+    device const uint* meta = (device const uint*)(W_raw + scale_off);
+    uint br    = meta[0];
+    uint bc    = meta[1];
+    uint scols = meta[2];
+    device const float* sc = (device const float*)(W_raw + scale_off + 16ul);
+    return sc[ulong(row / br) * ulong(scols) + ulong(col / bc)];
+}
+
 static inline float kont_simd_reduce_sum_0ulp(float v) {
     v = v + simd_shuffle_down(v, 16);
     v = v + simd_shuffle_down(v, 8);
@@ -179,30 +191,51 @@ struct KontBf16Loader {
 struct KontFp8E4m3Loader {
     static inline void load_16(device const uchar* W_raw, ulong q4_qs_off, uint ng, uint N,
                                uint k_base, uint K, uint h16, threadgroup float* dst16) {
-        (void)q4_qs_off;
         uint c0 = k_base + (h16 << 4u);
         if (ng < N && c0 + 15u < K) {
             device const uchar* wp = W_raw + ulong(ng) * ulong(K) + ulong(c0);
-            if ((K & 3u) == 0u) {
-                #pragma unroll
-                for (uint j = 0u; j < 16u; j += 4u) {
-                    uchar4 b = *(device const uchar4*)(wp + j);
-                    *(threadgroup float4*)(dst16 + j) = float4(
-                        kont_fp8_e4m3_unpack(b.x), kont_fp8_e4m3_unpack(b.y),
-                        kont_fp8_e4m3_unpack(b.z), kont_fp8_e4m3_unpack(b.w));
+            if (q4_qs_off == 0ul) {
+                if ((K & 3u) == 0u) {
+                    #pragma unroll
+                    for (uint j = 0u; j < 16u; j += 4u) {
+                        uchar4 b = *(device const uchar4*)(wp + j);
+                        *(threadgroup float4*)(dst16 + j) = float4(
+                            kont_fp8_e4m3_unpack(b.x), kont_fp8_e4m3_unpack(b.y),
+                            kont_fp8_e4m3_unpack(b.z), kont_fp8_e4m3_unpack(b.w));
+                    }
+                } else {
+                    #pragma unroll
+                    for (uint j = 0u; j < 16u; j += 4u) {
+                        *(threadgroup float4*)(dst16 + j) = float4(
+                            kont_fp8_e4m3_unpack(wp[j + 0u]), kont_fp8_e4m3_unpack(wp[j + 1u]),
+                            kont_fp8_e4m3_unpack(wp[j + 2u]), kont_fp8_e4m3_unpack(wp[j + 3u]));
+                    }
                 }
             } else {
-                #pragma unroll
-                for (uint j = 0u; j < 16u; j += 4u) {
-                    *(threadgroup float4*)(dst16 + j) = float4(
-                        kont_fp8_e4m3_unpack(wp[j + 0u]), kont_fp8_e4m3_unpack(wp[j + 1u]),
-                        kont_fp8_e4m3_unpack(wp[j + 2u]), kont_fp8_e4m3_unpack(wp[j + 3u]));
+                device const uint* meta = (device const uint*)(W_raw + q4_qs_off);
+                uint br = meta[0], bc = meta[1], scols = meta[2];
+                device const float* srow = (device const float*)(W_raw + q4_qs_off + 16ul) + ulong(ng / br) * ulong(scols);
+                uint b0 = c0 / bc;
+                if ((c0 + 15u) / bc == b0) {
+                    float sc = srow[b0];
+                    #pragma unroll
+                    for (uint j = 0u; j < 16u; j += 4u) {
+                        *(threadgroup float4*)(dst16 + j) = float4(
+                            kont_fp8_e4m3_unpack(wp[j + 0u]) * sc, kont_fp8_e4m3_unpack(wp[j + 1u]) * sc,
+                            kont_fp8_e4m3_unpack(wp[j + 2u]) * sc, kont_fp8_e4m3_unpack(wp[j + 3u]) * sc);
+                    }
+                } else {
+                    for (uint j = 0u; j < 16u; ++j) {
+                        dst16[j] = kont_fp8_e4m3_unpack(wp[j]) * srow[(c0 + j) / bc];
+                    }
                 }
             }
         } else {
             device const uchar* wr = W_raw + ulong(ng) * ulong(K);
             for (uint j = 0u; j < 16u; ++j)
-                dst16[j] = (ng < N && c0 + j < K) ? kont_fp8_e4m3_unpack(wr[c0 + j]) : 0.0f;
+                dst16[j] = (ng < N && c0 + j < K)
+                    ? (kont_fp8_e4m3_unpack(wr[c0 + j]) * kont_fp8_block_scale(W_raw, q4_qs_off, ng, c0 + j))
+                    : 0.0f;
         }
     }
 };
@@ -321,7 +354,8 @@ static inline float kont_read_wt_elem_8dt(device const uchar* W, ulong q4_qs_off
     } else if (w_dtype == 3u) {
         return kont_bf16_bits_to_f32(((device const ushort*)W)[ulong(row) * ulong(cols) + ulong(col)]);
     } else if (w_dtype == 4u) {
-        return kont_fp8_e4m3_unpack(W[ulong(row) * ulong(cols) + ulong(col)]);
+        return kont_fp8_e4m3_unpack(W[ulong(row) * ulong(cols) + ulong(col)])
+             * kont_fp8_block_scale(W, q4_qs_off, row, col);
     } else if (w_dtype == 6u) {
         ulong nb  = ulong(cols >> 5u);
         ulong blk = ulong(col >> 5u);

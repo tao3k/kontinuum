@@ -74,6 +74,7 @@ static void encode_gemm(kont_metal_runtime_t *rt,
                         id<MTLBuffer> bufW,
                         id<MTLBuffer> bufC,
                         kont_dtype_t w_dt,
+                        uint64_t scale_off,
                         uint32_t B, uint32_t N, uint32_t K,
                         int32_t deterministic_gemm) {
     /* Phase 14/17 Bare-Device-Pointer Commodity Linear Dispatch Hook:
@@ -111,7 +112,7 @@ static void encode_gemm(kont_metal_runtime_t *rt,
     if (w_dt == KONT_DTYPE_BF16 || w_dt == KONT_DTYPE_FP8_E4M3 ||
         w_dt == KONT_DTYPE_Q8_0 || w_dt == KONT_DTYPE_Q4_K_M || w_dt == KONT_DTYPE_Q6_K) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
-        kont_metal_encode_gemm_ext(rt, enc, bufA, bufW, bufC, w_dt, B, N, K);
+        kont_metal_encode_gemm_ext_ex(rt, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K);
         return;
     }
     if (w_dt == KONT_DTYPE_Q4_0) {
@@ -512,9 +513,9 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                                                     ml->wq_dt, B, H, KV)) {
                         /* P3b Single-Pass Fused QKV (Lean Theorem 32): 100% 0-ULP! */
                     } else {
-                        encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, mc->buf_Q, ml->wq_dt, B, H,  H, deterministic_gemm);
-                        encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, mc->buf_K, ml->wk_dt, B, KV, H, deterministic_gemm);
-                        encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, mc->buf_V, ml->wv_dt, B, KV, H, deterministic_gemm);
+                        encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, mc->buf_Q, ml->wq_dt, ml->wq_scale_off, B, H,  H, deterministic_gemm);
+                        encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, mc->buf_K, ml->wk_dt, ml->wk_scale_off, B, KV, H, deterministic_gemm);
+                        encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, mc->buf_V, ml->wv_dt, ml->wv_scale_off, B, KV, H, deterministic_gemm);
                     }
                     break;
                 case KONT_GRAPH_OP_QK_NORM:
@@ -609,7 +610,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     break;
                 }
                 case KONT_GRAPH_OP_O_PROJ:
-                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wo, mc->buf_XB2, ml->wo_dt, B, H, H, deterministic_gemm);
+                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wo, mc->buf_XB2, ml->wo_dt, ml->wo_scale_off, B, H, H, deterministic_gemm);
                     break;
                 case KONT_GRAPH_OP_RESIDUAL_RMS_FFN:
                     encode_residual_rmsnorm(rt, cb, &active_enc, mc->buf_X, mc->buf_XB2, ml->rms_ffn, mc->buf_XB, B, H, m->rms_eps);
@@ -627,8 +628,8 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                                                                ml->w_gate_dt, B, F, H)) {
                         /* P3 0-ULP Fused Gate+Up+SwiGLU (Lean Theorem 27): bit-exact with unfused! */
                     } else {
-                        encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_gate, mc->buf_HB,  ml->w_gate_dt, B, F, H, deterministic_gemm);
-                        encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_up,   mc->buf_HB2, ml->w_up_dt,   B, F, H, deterministic_gemm);
+                        encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_gate, mc->buf_HB,  ml->w_gate_dt, ml->w_gate_scale_off, B, F, H, deterministic_gemm);
+                        encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_up,   mc->buf_HB2, ml->w_up_dt,   ml->w_up_scale_off,   B, F, H, deterministic_gemm);
                         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                         [enc setComputePipelineState:rt->pso_swiglu];
                         [enc setBuffer:mc->buf_HB  offset:0 atIndex:0];
@@ -636,7 +637,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                         [enc setBytes:&bf_len length:sizeof(bf_len) atIndex:2];
                         [enc dispatchThreads:MTLSizeMake(bf_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
                     }
-                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB2, ml->w_down_dt, B, H, F, deterministic_gemm);
+                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB2, ml->w_down_dt, ml->w_down_scale_off, B, H, F, deterministic_gemm);
                     break;
                 case KONT_GRAPH_OP_RESIDUAL_ADD:
                     if (spec->ffn_kind == KONT_FFN_SPARSE_MOE && mc->mla_moe_ext) {
@@ -674,7 +675,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             if (eff_logits == 2) {
                 kont_metal_encode_gather_rows(rt, ensure_enc(cb, &active_enc),
                                               mc->buf_XB, mc->buf_XB2, slot->buf_sel_idx, sel_k, H);
-                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB2, mc->lm_head, slot->buf_logits, mc->lm_head_dt, sel_k, V, H, deterministic_gemm);
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB2, mc->lm_head, slot->buf_logits, mc->lm_head_dt, mc->lm_head_scale_off, sel_k, V, H, deterministic_gemm);
                 host_argmax_params_t ap = {sel_k, V, mc->mask_n_words};
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
                 [enc setComputePipelineState:rt->pso_bitset_argmax];
@@ -701,7 +702,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 [enc setBytes:&sp length:sizeof(sp) atIndex:5];
                 [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             } else {
-                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, slot->buf_logits, mc->lm_head_dt, B, V, H, deterministic_gemm);
+                encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, mc->lm_head, slot->buf_logits, mc->lm_head_dt, mc->lm_head_scale_off, B, V, H, deterministic_gemm);
 
                 host_argmax_params_t ap = {B, V, mc->mask_n_words};
                 id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);

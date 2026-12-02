@@ -71,8 +71,25 @@ typedef struct {
 
 typedef enum {
     cudaSuccess = 0,
-    cudaErrorMemoryAllocation = 2
+    cudaErrorMemoryAllocation = 2,
+    cudaErrorNotReady = 600
 } cudaError_t;
+
+enum {
+    cudaEventDisableTiming = 0x02
+};
+
+typedef struct kont_mock_cuda_stream {
+    uint64_t id;
+    uint32_t alive;
+} *cudaStream_t;
+
+typedef struct kont_mock_cuda_event {
+    uint64_t id;
+    uint32_t alive;
+    uint32_t recorded;
+    uint32_t ready;
+} *cudaEvent_t;
 
 typedef enum {
     cudaMemcpyHostToDevice = 1,
@@ -279,5 +296,66 @@ static inline cudaError_t cudaMemcpy(void *dst, const void *src, size_t n, cudaM
     return cudaSuccess;
 }
 static inline cudaError_t cudaDeviceSynchronize(void) { return cudaSuccess; }
+
+/* Mock CUDA async stream & event tracker for deterministic CI lifecycle assertions (ADR-0025). */
+struct kont_cuda_stream_mock_stats_t {
+    uint64_t next_id;
+    uint32_t live_streams;
+    uint32_t live_events;
+    uint32_t event_records;
+    uint32_t event_syncs;
+};
+static kont_cuda_stream_mock_stats_t g_cuda_stream_mock = { 1ULL, 0u, 0u, 0u, 0u };
+
+static inline cudaError_t cudaStreamCreate(cudaStream_t *s) {
+    if (!s) return cudaErrorMemoryAllocation;
+    *s = (cudaStream_t)std::calloc(1u, sizeof(struct kont_mock_cuda_stream));
+    if (!*s) return cudaErrorMemoryAllocation;
+    (*s)->id = g_cuda_stream_mock.next_id++;
+    (*s)->alive = 1u;
+    g_cuda_stream_mock.live_streams++;
+    return cudaSuccess;
+}
+static inline cudaError_t cudaStreamDestroy(cudaStream_t s) {
+    if (!s) return cudaSuccess;
+    if (s->alive && g_cuda_stream_mock.live_streams > 0u) g_cuda_stream_mock.live_streams--;
+    s->alive = 0u;
+    std::free(s);
+    return cudaSuccess;
+}
+static inline cudaError_t cudaStreamSynchronize(cudaStream_t) { return cudaSuccess; }
+static inline cudaError_t cudaEventCreateWithFlags(cudaEvent_t *e, unsigned int) {
+    if (!e) return cudaErrorMemoryAllocation;
+    *e = (cudaEvent_t)std::calloc(1u, sizeof(struct kont_mock_cuda_event));
+    if (!*e) return cudaErrorMemoryAllocation;
+    (*e)->id = g_cuda_stream_mock.next_id++;
+    (*e)->alive = 1u;
+    g_cuda_stream_mock.live_events++;
+    return cudaSuccess;
+}
+static inline cudaError_t cudaEventDestroy(cudaEvent_t e) {
+    if (!e) return cudaSuccess;
+    if (e->alive && g_cuda_stream_mock.live_events > 0u) g_cuda_stream_mock.live_events--;
+    e->alive = 0u;
+    std::free(e);
+    return cudaSuccess;
+}
+static inline cudaError_t cudaEventRecord(cudaEvent_t e, cudaStream_t) {
+    if (!e || !e->alive) return cudaErrorMemoryAllocation;
+    e->recorded = 1u;
+    e->ready = 1u;
+    g_cuda_stream_mock.event_records++;
+    return cudaSuccess;
+}
+static inline cudaError_t cudaEventQuery(cudaEvent_t e) {
+    if (!e || !e->alive) return cudaErrorMemoryAllocation;
+    return e->ready ? cudaSuccess : cudaErrorNotReady;
+}
+static inline cudaError_t cudaEventSynchronize(cudaEvent_t e) {
+    if (!e || !e->alive) return cudaErrorMemoryAllocation;
+    e->ready = 1u;
+    g_cuda_stream_mock.event_syncs++;
+    return cudaSuccess;
+}
 
 #endif /* KONT_CUDA_VMM_CI_STUB_H */

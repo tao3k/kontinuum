@@ -526,6 +526,68 @@ static int verify_cuda_hybrid_ssm_full_engine(void) {
     return 0;
 }
 
+static int verify_cuda_fp8_blockscale_and_async_grouped_moe(void) {
+    /* 1. Full-model CUDA == CPU parity on Parametric 2D Block-Scaled FP8 `[64,64]` & `[128,128]`
+     *    + Real Dual-Stream Async Event Lifecycle + Token-Grouped Sparse MoE (ADR-0027). */
+    const uint32_t before_rec  = g_cuda_stream_mock.event_records;
+    const uint32_t before_sync = g_cuda_stream_mock.event_syncs;
+    CHECK(kont_verify_fp8_block_scale_0ulp("cuda") == 1);
+    CHECK(kont_verify_fp8_block_scale_0ulp("cpu") == 1);
+    CHECK(g_cuda_stream_mock.live_streams == 0u);
+    CHECK(g_cuda_stream_mock.live_events  == 0u);
+    CHECK(g_cuda_stream_mock.event_records > before_rec);
+    CHECK(g_cuda_stream_mock.event_syncs   > before_sync);
+
+    /* 2. Direct CSR Token-Grouped MoE Partition Conservation & Grouped == Per-Row memcmp==0 */
+    const uint32_t B = 4u, H = 64u, E = 6u, K = 2u, F_exp = 64u, F_sh = 32u;
+    std::vector<float> XB(B * H), W_r(E * H), bias(E), W_g(E * F_exp * H), W_u(E * F_exp * H), W_d(E * H * F_exp);
+    std::vector<float> W_sg(F_sh * H), W_su(F_sh * H), W_sd(H * F_sh);
+    for (size_t i = 0; i < XB.size(); ++i)   XB[i]   = 0.1f * std::sin((float)(i + 1));
+    for (size_t i = 0; i < W_r.size(); ++i)  W_r[i]  = 0.12f * std::cos((float)(i * 3 + 1));
+    for (size_t i = 0; i < bias.size(); ++i) bias[i] = 0.05f * (float)i;
+    for (size_t i = 0; i < W_g.size(); ++i)  W_g[i]  = 0.08f * std::sin((float)(i * 5 + 2));
+    for (size_t i = 0; i < W_u.size(); ++i)  W_u[i]  = 0.08f * std::cos((float)(i * 7 + 3));
+    for (size_t i = 0; i < W_d.size(); ++i)  W_d[i]  = 0.08f * std::sin((float)(i * 11 + 4));
+    for (size_t i = 0; i < W_sg.size(); ++i) W_sg[i] = 0.07f * std::cos((float)(i * 2 + 1));
+    for (size_t i = 0; i < W_su.size(); ++i) W_su[i] = 0.07f * std::sin((float)(i * 3 + 2));
+    for (size_t i = 0; i < W_sd.size(); ++i) W_sd[i] = 0.07f * std::cos((float)(i * 5 + 3));
+
+    std::vector<uint32_t> top_idx(B * K), counts(E), offsets(E), cursors(E), sb(B * K), sk(B * K);
+    std::vector<float> top_w(B * K), probs(B * E), sel(B * E), hb(B * K * F_exp), out_bk(B * K * H), sh_hb(B * F_sh);
+    std::vector<uint8_t> used(B * E);
+    std::vector<float> X_ref(B * H, 0.25f), X_grp(B * H, 0.25f);
+    kont_cu_moe_params_t mp = { 0,0,0,0,0,0,0, B, H, E, K, F_exp, F_sh, 1u, 1u, 0,0,0,0,0,0,0 };
+
+    for (uint32_t b = 0u; b < B; ++b) {
+        blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+        kont_cu_moe_router_topk_0ulp(XB.data(), (const uint8_t *)W_r.data(), bias.data(),
+                                     top_idx.data(), top_w.data(), probs.data(), sel.data(), used.data(), mp);
+        kont_cu_moe_canonical_swiglu_down_0ulp(XB.data(), (const uint8_t *)W_g.data(), (const uint8_t *)W_u.data(),
+                                               (const uint8_t *)W_d.data(), top_idx.data(), top_w.data(),
+                                               (const uint8_t *)W_sg.data(), (const uint8_t *)W_su.data(),
+                                               (const uint8_t *)W_sd.data(), hb.data(), sh_hb.data(), X_ref.data(), mp);
+    }
+    blockIdx = dim3(0u, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+    kont_cu_moe_build_group_plan(top_idx.data(), counts.data(), offsets.data(), cursors.data(), sb.data(), sk.data(), B, E, K);
+    uint32_t sum_cnt = 0u;
+    for (uint32_t e = 0u; e < E; ++e) sum_cnt += counts[e];
+    CHECK(sum_cnt == B * K);
+    for (uint32_t e = 0u; e < E; ++e) {
+        blockIdx = dim3(e, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+        kont_cu_moe_grouped_expert_exec_0ulp(XB.data(), (const uint8_t *)W_g.data(), (const uint8_t *)W_u.data(),
+                                             (const uint8_t *)W_d.data(), counts.data(), offsets.data(),
+                                             sb.data(), sk.data(), hb.data(), out_bk.data(), mp);
+    }
+    for (uint32_t b = 0u; b < B; ++b) {
+        blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+        kont_cu_moe_canonical_reduce_0ulp(XB.data(), out_bk.data(), top_w.data(),
+                                          (const uint8_t *)W_sg.data(), (const uint8_t *)W_su.data(),
+                                          (const uint8_t *)W_sd.data(), sh_hb.data(), X_grp.data(), mp);
+    }
+    CHECK(std::memcmp(X_ref.data(), X_grp.data(), X_ref.size() * sizeof(float)) == 0);
+    return 0;
+}
+
 int main(void) {
     kont_cuda_backend_register();
 
@@ -574,7 +636,10 @@ int main(void) {
     /* 6. Full-model CUDA Hybrid Gated DeltaNet SSM + Speculative Ring + Safetensors/GGUF E2E */
     CHECK(verify_cuda_hybrid_ssm_full_engine() == 0);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=34 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_8dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok)\n",
+    /* 7. Parametric 2D Block-Scaled FP8 + Dual-Stream Async Events + Token-Grouped MoE (ADR-0027) */
+    CHECK(verify_cuda_fp8_blockscale_and_async_grouped_moe() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=34 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_8dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok)\n",
                 info.device_name);
     return 0;
 }

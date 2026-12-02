@@ -434,6 +434,8 @@ int32_t kont_model_decode_step(const kont_model_t *m, kont_decode_ctx_t *ctx,
 
 static void cpu_linear_wt_dispatch(const kont_weight_tensor_t *wt, float *y, const float *x,
                                    uint32_t B, uint32_t N, uint32_t K, int32_t det) {
+    const int has_fp8_scale = (wt->dtype == KONT_DTYPE_FP8_E4M3 &&
+                               wt->scale_inv && wt->scale_block_r > 0u && wt->scale_block_c > 0u);
     if (wt->dtype == KONT_DTYPE_Q4_0) {
         kont_gemm_nt_q4(y, x, (const uint8_t *)wt->data, B, N, K);
         return;
@@ -442,18 +444,14 @@ static void cpu_linear_wt_dispatch(const kont_weight_tensor_t *wt, float *y, con
         kont_gemm_nt_f32(y, x, (const float *)wt->data, B, N, K, det);
         return;
     }
-    if (kont_gemm_nt_quant_simd_ex(wt->dtype, y, x, wt->data, B, N, K, 0u, 0)) {
+    if (!has_fp8_scale && kont_gemm_nt_quant_simd_ex(wt->dtype, y, x, wt->data, B, N, K, 0u, 0)) {
         return;
     }
-    const kont_dtype_traits_t *tr = kont_dtype_traits(wt->dtype);
-    if (!tr || !tr->dequant_row_f32 || tr->block_elems == 0u) return;
-    size_t row_bytes = ((size_t)K / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
     float stack_buf[4096];
     float *row_buf = (K <= 4096u) ? stack_buf : (float *)malloc((size_t)K * sizeof(float));
     if (!row_buf) return;
-    const uint8_t *base = (const uint8_t *)wt->data;
     for (uint32_t n = 0; n < N; ++n) {
-        tr->dequant_row_f32(base + (size_t)n * row_bytes, row_buf, K);
+        kont_cpu_dequant_wt_row(wt, n, row_buf, K);
         for (uint32_t b = 0; b < B; ++b) {
             y[(size_t)b * N + n] = kont_dot_f32_1row(x + (size_t)b * K, row_buf, K);
         }
@@ -506,6 +504,14 @@ void kont_cpu_dequant_wt_row(const kont_weight_tensor_t *wt, uint32_t row, float
     }
     size_t row_bytes = ((size_t)cols / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
     tr->dequant_row_f32((const uint8_t *)wt->data + (size_t)row * row_bytes, dst, cols);
+    if (wt->dtype == KONT_DTYPE_FP8_E4M3 &&
+        wt->scale_inv && wt->scale_block_r > 0u && wt->scale_block_c > 0u && wt->scale_cols > 0u) {
+        const float *srow = wt->scale_inv + (size_t)(row / wt->scale_block_r) * wt->scale_cols;
+        uint32_t bc = wt->scale_block_c;
+        for (uint32_t c = 0u; c < cols; ++c) {
+            dst[c] *= srow[c / bc];
+        }
+    }
 }
 
 void kont_cpu_gemm_nt_weight_slice(float *y, const float *x, const float *w_f32,
@@ -513,6 +519,8 @@ void kont_cpu_gemm_nt_weight_slice(float *y, const float *x, const float *w_f32,
                                    uint32_t B, uint32_t N, uint32_t K) {
     if (!y || !x || B == 0u || N == 0u || K == 0u) return;
     if (wt && wt->data) {
+        const int has_fp8_scale = (wt->dtype == KONT_DTYPE_FP8_E4M3 &&
+                                   wt->scale_inv && wt->scale_block_r > 0u && wt->scale_block_c > 0u);
         if (wt->dtype == KONT_DTYPE_Q4_0) {
             uint32_t tot_rows = (wt->rows > 0u) ? wt->rows : (row_off + N);
             kont_gemm_nt_q4_slice_simd_ex(y, x, (const uint8_t *)wt->data,
@@ -520,7 +528,7 @@ void kont_cpu_gemm_nt_weight_slice(float *y, const float *x, const float *w_f32,
             return;
         }
         const kont_dtype_traits_t *tr = kont_dtype_traits(wt->dtype);
-        if (tr && tr->block_elems > 0u && (K % tr->block_elems) == 0u) {
+        if (!has_fp8_scale && tr && tr->block_elems > 0u && (K % tr->block_elems) == 0u) {
             size_t row_bytes = ((size_t)K / (size_t)tr->block_elems) * (size_t)tr->block_bytes;
             const uint8_t *base = (const uint8_t *)wt->data + (size_t)row_off * row_bytes;
             if (kont_gemm_nt_quant_simd_ex(wt->dtype, y, x, base, B, N, K, 0u, 0)) return;

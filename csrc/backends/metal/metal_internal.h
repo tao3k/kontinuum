@@ -199,6 +199,13 @@ typedef struct {
     kont_dtype_t  w_gate_dt;
     kont_dtype_t  w_up_dt;
     kont_dtype_t  w_down_dt;
+    uint64_t      wq_scale_off;
+    uint64_t      wk_scale_off;
+    uint64_t      wv_scale_off;
+    uint64_t      wo_scale_off;
+    uint64_t      w_gate_scale_off;
+    uint64_t      w_up_scale_off;
+    uint64_t      w_down_scale_off;
 } kont_metal_layer_t;
 
 typedef struct {
@@ -258,6 +265,8 @@ typedef struct kont_metal_ctx {
     id<MTLBuffer>       dummy_bias;
     kont_dtype_t        tok_embed_dt;
     kont_dtype_t        lm_head_dt;
+    uint64_t            tok_embed_scale_off;
+    uint64_t            lm_head_scale_off;
     kont_metal_layer_t *layers;
 
     id<MTLBuffer>       slab_buf;
@@ -316,9 +325,16 @@ int                   kont_metal_upload_model_weights(id<MTLDevice> dev, kont_me
 void                  kont_metal_encode_embed(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                               kont_metal_ctx_t *mc, id<MTLBuffer> buf_in_tokens,
                                               uint32_t B, uint32_t H, uint32_t V);
+id<MTLBuffer>         kont_metal_pack_fp8_block_scaled(id<MTLDevice> dev,
+                                                       const kont_weight_tensor_t *wt,
+                                                       uint64_t *scale_off_out);
 int                   kont_metal_encode_gemm_ext(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                                  id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
                                                  kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K);
+int                   kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                    id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                                    kont_dtype_t w_dt, uint64_t scale_off,
+                                                    uint32_t B, uint32_t N, uint32_t K);
 void                  kont_metal_encode_head_rmsnorm(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                                      id<MTLBuffer> bufX, id<MTLBuffer> bufW,
                                                      uint32_t B, uint32_t n_heads, uint32_t head_dim, float eps);

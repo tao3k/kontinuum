@@ -18,7 +18,7 @@ empirical evaluation reports for Kontinuum.
 
 * Architecture Decision Records ([[file:../dev/architecture/README.org][Living Architecture Index]])
 
-- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 36 ADRs, subsystem designs & audits)]]
+- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 39 ADRs, subsystem designs & audits)]]
 - [[file:../dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]]
 - [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate (Zero Rust Sidecar)]]
 - [[file:../dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]]
@@ -45,6 +45,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0024-safetensors-mla-moe-and-cuda-full-engine-pipeline.org][ADR 0024 — Frontier HuggingFace Safetensors MLA/DSA/MoE Adaptation & Complete NVIDIA CUDA Full-Engine Pipeline]]
 - [[file:../dev/architecture/adr-0025-hybrid-gated-deltanet-ssm-cow-checkpoints.org][ADR 0025 — Hybrid Gated DeltaNet Linear-Attention SSM + GQA + Sparse MoE with O(1) COW Checkpoints & Causal-Chain Execution]]
 - [[file:../dev/architecture/adr-0026-speculative-hybrid-ssm-safetensors-and-cuda-parity.org][ADR 0026 — Zero-Recompute Speculative Hybrid DeltaNet SSM Step-Ring, HuggingFace Safetensors Hybrid Adaptation & NVIDIA CUDA Hybrid SSM Parity]]
+- [[file:../dev/architecture/adr-0027-parametric-fp8-block-scale-and-cuda-async-grouped-moe.org][ADR 0027 — Parametric 2D Block-Scaled FP8 Safetensors Adaptation & CUDA Dual-Stream Async Event + Token-Grouped Sparse MoE]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

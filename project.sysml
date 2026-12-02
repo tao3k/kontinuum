@@ -68,7 +68,7 @@ package 'Kontinuum' {
         }
 
         part 'verificationPlane' : 'ArchitecturalPlane' {
-            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 32 Quint protocol models (with 196 adversarial fault-injection mutants) and 115 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008, ADR-0010..0024). */
+            doc /* Formal & Empirical Evidence Plane: executable RFC scenarios plus 33 Quint protocol models (with 202 adversarial fault-injection mutants) and 119 unbounded Lean 4.36.0 machine-checked theorems (ADR-0008, ADR-0010..0025). */
             part 'mvpPhase0' : 'YuanxuModule';
             part 'quintKvLifecycle' : 'FormalArtifact';
             part 'quintTileTaskEffectSafety' : 'FormalArtifact';
@@ -102,6 +102,9 @@ package 'Kontinuum' {
             part 'quintGroupedAmxMlaMoe' : 'FormalArtifact';
             part 'quintFrontierGgufCudaMlaMoe' : 'FormalArtifact';
             part 'quintSafetensorsMlaCudaExec' : 'FormalArtifact';
+            part 'quintHybridSsmCowCheckpoint' : 'FormalArtifact';
+            part 'quintSpeculativeHybridSsmRing' : 'FormalArtifact';
+            part 'quintFp8BlockscaleCudaAsyncMoe' : 'FormalArtifact';
             part 'leanRefcountConservation' : 'FormalArtifact';
             part 'leanStreamingDualSlot' : 'FormalArtifact';
             part 'leanAdaptivePrefillChunking' : 'FormalArtifact';
@@ -121,6 +124,9 @@ package 'Kontinuum' {
             part 'leanGroupedAmxMlaMoeInvariance' : 'FormalArtifact';
             part 'leanFrontierGgufAndCudaMlaMoe' : 'FormalArtifact';
             part 'leanSafetensorsMlaMoeAndCudaExec' : 'FormalArtifact';
+            part 'leanHybridSsmCowCheckpoint' : 'FormalArtifact';
+            part 'leanSpeculativeHybridSsmConvergence' : 'FormalArtifact';
+            part 'leanBlockScaledFp8AndCudaAsyncGroupedMoe' : 'FormalArtifact';
         }
     }
 
