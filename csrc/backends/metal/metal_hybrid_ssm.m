@@ -360,11 +360,24 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
         if (m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
             kont_metal_ssm_layer_t *sl = &ext->layers[l];
 
-            /* 2a. Full-batch 8-dtype AMX dense projections (with parametric FP8 block scales) */
-            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_qkv, ext->buf_ssm_qkv, sl->dt_qkv, sl->scale_off_qkv, B, D_qkv, H);
-            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_z,   ext->buf_ssm_z,   sl->dt_z,   sl->scale_off_z,   B, D_v,   H);
-            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_a,   ext->buf_ssm_a,   sl->dt_a,   sl->scale_off_a,   B, n_h,   H);
-            kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_b,   ext->buf_ssm_b,   sl->dt_b,   sl->scale_off_b,   B, n_h,   H);
+            /* 2a. Full-batch ADR-0035 Fused 4-way (or heterogeneous 2-way+2-way) AMX projections */
+            {
+                id<MTLBuffer> ws4[4] = { sl->w_qkv, sl->w_z, sl->w_a, sl->w_b };
+                id<MTLBuffer> cs4[4] = { ext->buf_ssm_qkv, ext->buf_ssm_z, ext->buf_ssm_a, ext->buf_ssm_b };
+                kont_dtype_t dts4[4] = { sl->dt_qkv, sl->dt_z, sl->dt_a, sl->dt_b };
+                uint64_t     sos4[4] = { sl->scale_off_qkv, sl->scale_off_z, sl->scale_off_a, sl->scale_off_b };
+                uint32_t     ns4[4]  = { D_qkv, D_v, n_h, n_h };
+                if (!kont_metal_encode_ext_fused_multi_proj(rt, enc, mc->buf_XB, 4u, ws4, cs4, dts4, sos4, ns4, B, H)) {
+                    if (!kont_metal_encode_ext_fused_multi_proj(rt, enc, mc->buf_XB, 2u, ws4, cs4, dts4, sos4, ns4, B, H)) {
+                        kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_qkv, ext->buf_ssm_qkv, sl->dt_qkv, sl->scale_off_qkv, B, D_qkv, H);
+                        kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_z,   ext->buf_ssm_z,   sl->dt_z,   sl->scale_off_z,   B, D_v,   H);
+                    }
+                    if (!kont_metal_encode_ext_fused_multi_proj(rt, enc, mc->buf_XB, 2u, ws4 + 2, cs4 + 2, dts4 + 2, sos4 + 2, ns4 + 2, B, H)) {
+                        kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_a, ext->buf_ssm_a, sl->dt_a, sl->scale_off_a, B, n_h, H);
+                        kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, sl->w_b, ext->buf_ssm_b, sl->dt_b, sl->scale_off_b, B, n_h, H);
+                    }
+                }
+            }
 
             NSUInteger ring_layer_off = ring_capture ? ((NSUInteger)ssm_slot * (NSUInteger)ssm_layer_b) : 0u;
 
@@ -413,11 +426,14 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
             /* 2d. Output projection [H, D_v] via unified 8-dtype AMX */
             kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, ext->buf_ssm_o, bl->wo, mc->buf_XB2, bl->wo_dt, bl->wo_scale_off, B, H, D_v);
         } else {
-            /* 3a. GQA Q/K/V projections: P3b single-pass 0-ULP Fused QKV (unscaled) or 8-dtype AMX (with FP8 block scales) */
-            if (B <= 32u && bl->wq_dt == bl->wk_dt && bl->wk_dt == bl->wv_dt &&
-                bl->wq_scale_off == 0ULL && bl->wk_scale_off == 0ULL && bl->wv_scale_off == 0ULL &&
-                kont_metal_encode_fused_qkv(rt, enc, mc->buf_XB, bl->wq, bl->wk, bl->wv,
-                                            mc->buf_Q, mc->buf_K, mc->buf_V, bl->wq_dt, B, H, KV)) {
+            /* 3a. GQA Q/K/V projections: P3b & ADR-0035 single-pass 0-ULP Fused QKV (incl. 2D FP8 scales) */
+            if (B <= 48u && bl->wq_dt == bl->wk_dt && bl->wk_dt == bl->wv_dt &&
+                kont_metal_encode_fused_qkv_ex(rt, enc, mc->buf_XB, bl->wq, bl->wk, bl->wv,
+                                               mc->buf_Q, mc->buf_K, mc->buf_V,
+                                               bl->wq_dt, bl->wq_scale_off,
+                                               bl->wk_dt, bl->wk_scale_off,
+                                               bl->wv_dt, bl->wv_scale_off,
+                                               B, H, KV)) {
                 /* 0-ULP single-pass fused QKV */
             } else {
                 kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, bl->wq, mc->buf_Q, bl->wq_dt, bl->wq_scale_off, B, H,  H);
@@ -538,10 +554,12 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
             kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, l, B, next_rms);
         } else {
             if (bl->w_gate_dt == bl->w_up_dt &&
-                bl->w_gate_scale_off == 0ULL && bl->w_up_scale_off == 0ULL &&
-                kont_metal_encode_fused_gate_up_swiglu(rt, enc, mc->buf_XB, bl->w_gate, bl->w_up,
-                                                       mc->buf_HB, bl->w_gate_dt, B, F, H)) {
-                /* P3 0-ULP Fused Gate+Up+SwiGLU (Lean Thm 27) */
+                kont_metal_encode_fused_gate_up_swiglu_ex(rt, enc, mc->buf_XB, bl->w_gate, bl->w_up,
+                                                          mc->buf_HB,
+                                                          bl->w_gate_dt, bl->w_gate_scale_off,
+                                                          bl->w_up_dt,   bl->w_up_scale_off,
+                                                          B, F, H)) {
+                /* P3 & ADR-0035 0-ULP Fused Gate+Up+SwiGLU (Lean Thms 27 & 157) */
             } else {
                 kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, bl->w_gate, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);
                 kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, mc->buf_XB, bl->w_up,   mc->buf_HB2, bl->w_up_dt,   bl->w_up_scale_off,   B, F, H);

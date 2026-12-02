@@ -245,10 +245,73 @@ inline void kont_msl_ext_gemm_1sg_8x16_body(
     }
 }
 
+/* ADR-0035: High-Occupancy 4-Simdgroup BK=64 8x32 Extended AMX Tile (`128` threads,
+ * `10.9 KB` TG SRAM <= 16 KB, full 128B cache-line row fetches for BF16, ONLY 1
+ * accumulator/sg -> zero register spill, 2x fewer barriers, identical step-8 MMA -> 0-ULP). */
+template <typename Loader>
+inline void kont_msl_ext_gemm_8x32_body(
+    device const float* A, device const uchar* W, device float* C,
+    Q4GemmParams p, uint2 tgid, uint tid, uint sg,
+    threadgroup float (&sA)[8][68], threadgroup float (&sW)[32][68])
+{
+    uint b0 = tgid.y * 8u;
+    uint n0 = tgid.x * 32u;
+    if (b0 >= p.B || n0 >= p.N) return;
+
+    simdgroup_float8x8 acc = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    uint sg_n = sg * 8u;
+
+    uint r_a = tid >> 4u;
+    uint ca0 = (tid & 15u) << 2u;
+    uint bg  = b0 + r_a;
+    bool va  = (bg < p.B);
+    if (!va) *(threadgroup float4*)(&sA[r_a][ca0]) = float4(0.0f);
+
+    uint r_w = tid >> 2u;
+    uint bi  = (tid >> 1u) & 1u;
+    uint hw  = tid & 1u;
+    uint ng  = n0 + r_w;
+
+    for (uint k_base = 0u; k_base < p.K; k_base += 64u) {
+        if (va) {
+            if ((p.K & 3u) == 0u && k_base + ca0 + 3u < p.K) {
+                *(threadgroup float4*)(&sA[r_a][ca0]) =
+                    *(device const float4*)(A + ulong(bg) * ulong(p.K) + ulong(k_base + ca0));
+            } else {
+                for (uint j = 0u; j < 4u; ++j)
+                    sA[r_a][ca0 + j] = (k_base + ca0 + j < p.K)
+                        ? A[ulong(bg) * ulong(p.K) + ulong(k_base + ca0 + j)] : 0.0f;
+            }
+        }
+        uint kb32 = k_base + (bi << 5u);
+        Loader::load_16(W, p.qs_offset_bytes, ng, p.N, kb32, p.K, hw, &sW[r_w][(bi << 5u) + (hw << 4u)]);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        #pragma unroll
+        for (uint ks = 0u; ks < 64u; ks += 8u) {
+            simdgroup_float8x8 a_m, w_m;
+            simdgroup_load(a_m, &sA[0][ks], 68);
+            simdgroup_load(w_m, &sW[sg_n][ks], 68, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(acc, a_m, w_m, acc);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    threadgroup float* sOut = &sW[0][0];
+    simdgroup_store(acc, sOut + sg_n, 32);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    if (va) {
+        uint co = (tid & 15u) << 1u;
+        if (n0 + co      < p.N) C[ulong(bg) * ulong(p.N) + ulong(n0 + co)]      = sOut[r_a * 32u + co];
+        if (n0 + co + 1u < p.N) C[ulong(bg) * ulong(p.N) + ulong(n0 + co + 1u)] = sOut[r_a * 32u + co + 1u];
+    }
+}
+
 template <typename Loader>
 inline void kont_msl_ext_gemm_16x64_body(
     device const float* A, device const uchar* W, device float* C,
-    constant Q4GemmParams& p, uint2 tgid, uint tid, uint sg,
+    Q4GemmParams p, uint2 tgid, uint tid, uint sg,
     threadgroup float (&sA)[16][36], threadgroup float (&sW)[64][36])
 {
     uint b0 = tgid.y * 16u;
@@ -322,7 +385,7 @@ inline void kont_msl_ext_gemm_16x64_body(
 template <typename Loader>
 inline void kont_msl_ext_gemm_32x64_body(
     device const float* A, device const uchar* W, device float* C,
-    constant Q4GemmParams& p, uint2 tgid, uint tid, uint sg,
+    Q4GemmParams p, uint2 tgid, uint tid, uint sg,
     threadgroup float (&sA)[32][36], threadgroup float (&sW)[64][36])
 {
     uint b0 = tgid.y * 32u;
@@ -531,6 +594,14 @@ kernel void kont_msl_gemm_##NAME##_tiled_1sg_8x16( \
     uint2 tgid [[threadgroup_position_in_grid]], uint lane [[thread_index_in_simdgroup]]) { \
     threadgroup float sA[8][36]; threadgroup float sW[16][36]; \
     kont_msl_ext_gemm_1sg_8x16_body<LOADER>(A, W, C, p, tgid, lane, sA, sW); \
+} \
+kernel void kont_msl_gemm_##NAME##_tiled_8x32( \
+    device const float* A [[buffer(0)]], device const uchar* W [[buffer(1)]], \
+    device float* C [[buffer(2)]], constant Q4GemmParams& p [[buffer(3)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], \
+    uint sg [[simdgroup_index_in_threadgroup]]) { \
+    threadgroup float sA[8][68]; threadgroup float sW[32][68]; \
+    kont_msl_ext_gemm_8x32_body<LOADER>(A, W, C, p, tgid, tid, sg, sA, sW); \
 } \
 kernel void kont_msl_gemm_##NAME##_tiled_16x64( \
     device const float* A [[buffer(0)]], device const uchar* W [[buffer(1)]], \

@@ -50,8 +50,9 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/CudaBoundedSmemFlashAttn.lean][CudaBoundedSmemFlashAttn.lean]] (Theorems 144--147),
   [[file:lean/HybridSsmSimdLineageAndSrfi226.lean][HybridSsmSimdLineageAndSrfi226.lean]] (=Kontinuum.HybridSsm.SimdLineageRollback=, 4 theorems),
   [[file:lean/MixedPrecisionFrontierSafetensors.lean][MixedPrecisionFrontierSafetensors.lean]] (Theorems 148--151),
-  [[file:lean/CpuSimdFrontierQuantMicrokernels.lean][CpuSimdFrontierQuantMicrokernels.lean]] (Theorems 152--155), and
-  [[file:lean/StateAwareCheckpointMoeAndCudaSsm.lean][StateAwareCheckpointMoeAndCudaSsm.lean]] (=Kontinuum.Runtime.CheckpointMoeCudaSsm=, 5 theorems) prove 164+ unbounded algebraic,
+  [[file:lean/CpuSimdFrontierQuantMicrokernels.lean][CpuSimdFrontierQuantMicrokernels.lean]] (Theorems 152--155),
+  [[file:lean/StateAwareCheckpointMoeAndCudaSsm.lean][StateAwareCheckpointMoeAndCudaSsm.lean]] (=Kontinuum.Runtime.CheckpointMoeCudaSsm=, 5 theorems), and
+  [[file:lean/MetalFrontierFusionZeroSpill.lean][MetalFrontierFusionZeroSpill.lean]] (Theorems 156--159) prove 168+ unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -822,6 +823,19 @@ under [[file:../../init.ss][init.ss]].
   =fp8_2d_block_tile_factoring_exact=,
   =batch_4x4_tile_preserves_per_slot_reduction_order=, and
   =quantized_parallel_partition_disjoint_complete=.
+
+** 43. Unified 0-ULP Parametric Frontier Metal Fusion & Zero-Spill AMX Tiling (ADR-0035)
+- Clean spec: [[file:quint/metal-frontier-fusion/metal_frontier_fusion.qnt][metal_frontier_fusion.qnt]]
+- Adversarial fault-injection suite: [[file:quint/metal-frontier-fusion/metal_frontier_fusion_adversarial.qnt][metal_frontier_fusion_adversarial.qnt]]
+- Checked safety invariants (=invAll=, 6 invariants, 7/7 adversarial & positive tests including 6 negative-control mutants, 2,000 traces x 20 steps 0 violations):
+  =invZeroUlpExact=, =invTgSramOccupancyBound=, =invZeroSpillAccumulatorBound=,
+  =invFusionStrictDispatchReduction=, =invFailClosedTypeAndAlign=,
+  =invTilePartitionComplete=.
+- Accompanying Lean 4 proofs: Theorems 156--159 in [[file:lean/MetalFrontierFusionZeroSpill.lean][MetalFrontierFusionZeroSpill.lean]] (=-DwarningAsError=true=, 0 warnings, 0 unproven placeholders):
+  =ext_tile_bk64_partition_complete=,
+  =fused_swiglu_exact_dram_and_dispatch_reduction=,
+  =multi_proj_tile_boundary_bijection=, and
+  =moe_parallel_load_8x8_lockstep_and_zero_spill=.
 
 * Model-to-Implementation Correspondence
 

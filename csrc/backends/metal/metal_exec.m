@@ -507,12 +507,16 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     }
                     break;
                 case KONT_GRAPH_OP_QKV_PROJ:
-                    if (deterministic_gemm && B <= 32u && ml->wq_dt == ml->wk_dt && ml->wk_dt == ml->wv_dt &&
-                        kont_metal_encode_fused_qkv(rt, ensure_enc(cb, &active_enc),
-                                                    mc->buf_XB, ml->wq, ml->wk, ml->wv,
-                                                    mc->buf_Q, mc->buf_K, mc->buf_V,
-                                                    ml->wq_dt, B, H, KV)) {
-                        /* P3b Single-Pass Fused QKV (Lean Theorem 32): 100% 0-ULP! */
+                    if ((deterministic_gemm || kont_frontier_ext_dtype_slot(ml->wq_dt) >= 0) &&
+                        B <= 48u && ml->wq_dt == ml->wk_dt && ml->wk_dt == ml->wv_dt &&
+                        kont_metal_encode_fused_qkv_ex(rt, ensure_enc(cb, &active_enc),
+                                                       mc->buf_XB, ml->wq, ml->wk, ml->wv,
+                                                       mc->buf_Q, mc->buf_K, mc->buf_V,
+                                                       ml->wq_dt, ml->wq_scale_off,
+                                                       ml->wk_dt, ml->wk_scale_off,
+                                                       ml->wv_dt, ml->wv_scale_off,
+                                                       B, H, KV)) {
+                        /* P3b & ADR-0035 Single-Pass Fused QKV (Lean Thms 32 & 158): 100% 0-ULP! */
                     } else {
                         encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, mc->buf_Q, ml->wq_dt, ml->wq_scale_off, B, H,  H, deterministic_gemm);
                         encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, mc->buf_K, ml->wk_dt, ml->wk_scale_off, B, KV, H, deterministic_gemm);
@@ -625,11 +629,14 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     }
                     break;
                 case KONT_GRAPH_OP_DENSE_SWIGLU_FFN:
-                    if (deterministic_gemm && ml->w_gate_dt == ml->w_up_dt &&
-                        kont_metal_encode_fused_gate_up_swiglu(rt, ensure_enc(cb, &active_enc),
-                                                               mc->buf_XB, ml->w_gate, ml->w_up, mc->buf_HB,
-                                                               ml->w_gate_dt, B, F, H)) {
-                        /* P3 0-ULP Fused Gate+Up+SwiGLU (Lean Theorem 27): bit-exact with unfused! */
+                    if ((deterministic_gemm || kont_frontier_ext_dtype_slot(ml->w_gate_dt) >= 0) &&
+                        ml->w_gate_dt == ml->w_up_dt &&
+                        kont_metal_encode_fused_gate_up_swiglu_ex(rt, ensure_enc(cb, &active_enc),
+                                                                  mc->buf_XB, ml->w_gate, ml->w_up, mc->buf_HB,
+                                                                  ml->w_gate_dt, ml->w_gate_scale_off,
+                                                                  ml->w_up_dt,   ml->w_up_scale_off,
+                                                                  B, F, H)) {
+                        /* P3 & ADR-0035 0-ULP Fused Gate+Up+SwiGLU (Lean Thms 27 & 157): bit-exact! */
                     } else {
                         encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_gate, mc->buf_HB,  ml->w_gate_dt, ml->w_gate_scale_off, B, F, H, deterministic_gemm);
                         encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->w_up,   mc->buf_HB2, ml->w_up_dt,   ml->w_up_scale_off,   B, F, H, deterministic_gemm);

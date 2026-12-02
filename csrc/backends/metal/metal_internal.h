@@ -19,6 +19,7 @@
 
 #include "kont_internal.h"
 #include "kont_model_spec.h"
+#include "kont_frontier_fusion.h"
 
 typedef struct {
     id<MTLDevice>               device;
@@ -38,9 +39,12 @@ typedef struct {
     id<MTLComputePipelineState> pso_head_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
-    /* ADR-0021 & ADR-0030 Parametric 0-ULP Multi-Quant AMX Tiled GEMM table:
-     * [0:bf16, 1:fp8_e4m3, 2:q8_0, 3:q4_k, 4:q6_k, 5:mxfp4] x [0:1sg_8x16, 1:16x64, 2:32x64, 3:64x64]. */
-    id<MTLComputePipelineState> pso_ext_tiled[6][4];
+    /* ADR-0021, ADR-0030 & ADR-0035 Parametric 0-ULP Multi-Quant AMX Tiled GEMM table:
+     * [0:bf16, 1:fp8_e4m3, 2:q8_0, 3:q4_k, 4:q6_k, 5:mxfp4] x [0:1sg_8x16, 1:8x32, 2:16x64, 3:32x64, 4:64x64]. */
+    id<MTLComputePipelineState> pso_ext_tiled[6][5];
+    /* ADR-0035 Zero-Spill BK=64 Fused `Gate+Up+SwiGLU` ([0:8x32, 1:16x32]) & `Multi-Proj` ([0:8x32, 1:16x64, 2:32x64]). */
+    id<MTLComputePipelineState> pso_ext_fused_swiglu[6][2];
+    id<MTLComputePipelineState> pso_ext_fused_multi[6][3];
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
     id<MTLComputePipelineState> pso_gemm_f16_8x64;
     id<MTLComputePipelineState> pso_gemm_f16_16x64;
@@ -343,11 +347,38 @@ int                   kont_metal_encode_fused_gate_up_swiglu(kont_metal_runtime_
                                                              id<MTLBuffer> bufA, id<MTLBuffer> bufWGate,
                                                              id<MTLBuffer> bufWUp, id<MTLBuffer> bufHB,
                                                              kont_dtype_t w_dt, uint32_t B, uint32_t F, uint32_t H);
+int                   kont_metal_encode_fused_gate_up_swiglu_ex(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                                id<MTLBuffer> bufA, id<MTLBuffer> bufWGate,
+                                                                id<MTLBuffer> bufWUp, id<MTLBuffer> bufHB,
+                                                                kont_dtype_t gate_dt, uint64_t gate_scale_off,
+                                                                kont_dtype_t up_dt,   uint64_t up_scale_off,
+                                                                uint32_t B, uint32_t F, uint32_t H);
 int                   kont_metal_encode_fused_qkv(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                                   id<MTLBuffer> bufA, id<MTLBuffer> bufWq, id<MTLBuffer> bufWk,
                                                   id<MTLBuffer> bufWv, id<MTLBuffer> bufQ, id<MTLBuffer> bufK,
                                                   id<MTLBuffer> bufV, kont_dtype_t w_dt,
                                                   uint32_t B, uint32_t H, uint32_t KV);
+int                   kont_metal_encode_fused_qkv_ex(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                     id<MTLBuffer> bufA, id<MTLBuffer> bufWq, id<MTLBuffer> bufWk,
+                                                     id<MTLBuffer> bufWv, id<MTLBuffer> bufQ, id<MTLBuffer> bufK,
+                                                     id<MTLBuffer> bufV,
+                                                     kont_dtype_t q_dt, uint64_t q_scale_off,
+                                                     kont_dtype_t k_dt, uint64_t k_scale_off,
+                                                     kont_dtype_t v_dt, uint64_t v_scale_off,
+                                                     uint32_t B, uint32_t H, uint32_t KV);
+int                   kont_metal_encode_ext_fused_swiglu(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                         id<MTLBuffer> bufA, id<MTLBuffer> bufWGate,
+                                                         id<MTLBuffer> bufWUp, id<MTLBuffer> bufHB,
+                                                         kont_dtype_t gate_dt, uint64_t gate_scale_off,
+                                                         kont_dtype_t up_dt,   uint64_t up_scale_off,
+                                                         uint32_t B, uint32_t F, uint32_t H);
+int                   kont_metal_encode_ext_fused_multi_proj(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                             id<MTLBuffer> bufA, uint32_t n_projs,
+                                                             id<MTLBuffer> const *bufWs, id<MTLBuffer> const *bufCs,
+                                                             const kont_dtype_t *dts, const uint64_t *scale_offs,
+                                                             const uint32_t *Ns, uint32_t B, uint32_t K);
+int32_t               kont_metal_verify_frontier_fusion_0ulp(void);
+int32_t               kont_metal_verify_moe_grouped_fused_0ulp(void);
 int32_t               kont_metal_verify_0ulp_ext(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size);
 
 /* Internal Metal backend plugin entry points wired by `metal_runtime.m` (`metal_ctx.m` & `metal_exec.m`). */

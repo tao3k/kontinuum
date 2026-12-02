@@ -294,6 +294,7 @@ int32_t       kont_verify_mxfp4_e2e_0ulp(const char *backend_name);
 int32_t       kont_verify_mixed_precision_frontier_0ulp(const char *backend_name);
 int32_t       kont_bench_mixed_precision_frontier(const char *backend_name);
 int32_t       kont_verify_cpu_simd_frontier_0ulp(void);
+int32_t       kont_verify_frontier_metal_fusion_0ulp(void);
 int32_t       kont_emit_mxfp4_e2e_fixture(const char *out_dir, int32_t emit_gguf);
 double        kont_bench_hybrid_ssm_spec_ms(const char *backend_name,
                                             int32_t weight_dtype,

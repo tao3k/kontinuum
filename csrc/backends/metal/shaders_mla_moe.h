@@ -744,6 +744,12 @@ kernel void kont_msl_moe_build_group_plan(
         ind_args[1].tg_y = n_tiles;
         ind_args[1].tg_z = 1u;
         ind_args[1]._pad = 0u;
+
+        /* ADR-0035: parallel-load zero-spill 1sg_8x8 fused Gate+Up+SwiGLU indirect grid */
+        ind_args[2].tg_x = (p.F_exp + 7u) >> 3u;
+        ind_args[2].tg_y = n_tiles;
+        ind_args[2].tg_z = 1u;
+        ind_args[2]._pad = 0u;
     }
 }
 

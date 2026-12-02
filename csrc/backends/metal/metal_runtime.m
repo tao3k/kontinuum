@@ -17,6 +17,7 @@
 #include "shaders_flash_gqa.h"
 #include "shaders_dequant_traits.h"
 #include "shaders_quant_ext.h"
+#include "shaders_fused_ext.h"
 #include "shaders_fused_p3.h"
 #include "shaders_p3b_decode.h"
 #include "shaders_lineage_gqa.h"
@@ -92,6 +93,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 kKontinuumMslFlashGqaPart,
                 kKontinuumMslDequantTraitsPart,
                 kKontinuumMslQuantExtPart,
+                kKontinuumMslFusedExtPart,
                 kKontinuumMslFusedP3Part,
                 kKontinuumMslP3bDecodePart,
                 kKontinuumMslLineageGqaPart,
@@ -123,12 +125,22 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             g_metal_rt.pso_gemm_0ulp                 = compile_pso(dev, lib, @"kont_msl_gemm_0ulp");
             g_metal_rt.pso_gemv_f16_0ulp             = compile_pso(dev, lib, @"kont_msl_gemv_f16_0ulp");
             {
-                static NSString *const ext_names[6]  = {@"bf16", @"fp8_e4m3", @"q8_0", @"q4_k", @"q6_k", @"mxfp4"};
-                static NSString *const tile_names[4] = {@"1sg_8x16", @"16x64", @"32x64", @"64x64"};
+                static NSString *const ext_names[6]    = {@"bf16", @"fp8_e4m3", @"q8_0", @"q4_k", @"q6_k", @"mxfp4"};
+                static NSString *const tile_names[5]   = {@"1sg_8x16", @"8x32", @"16x64", @"32x64", @"64x64"};
+                static NSString *const swiglu_names[2] = {@"8x32", @"16x64"};
+                static NSString *const multi_names[3]  = {@"8x32", @"16x64", @"32x64"};
                 for (int ei = 0; ei < 6; ++ei) {
-                    for (int ti = 0; ti < 4; ++ti) {
+                    for (int ti = 0; ti < 5; ++ti) {
                         NSString *kname = [NSString stringWithFormat:@"kont_msl_gemm_%@_tiled_%@", ext_names[ei], tile_names[ti]];
                         g_metal_rt.pso_ext_tiled[ei][ti] = compile_pso(dev, lib, kname);
+                    }
+                    for (int si = 0; si < 2; ++si) {
+                        NSString *s_name = [NSString stringWithFormat:@"kont_msl_ext_fused_swiglu_%@_%@", ext_names[ei], swiglu_names[si]];
+                        g_metal_rt.pso_ext_fused_swiglu[ei][si] = compile_pso(dev, lib, s_name);
+                    }
+                    for (int fi = 0; fi < 3; ++fi) {
+                        NSString *m_name = [NSString stringWithFormat:@"kont_msl_ext_fused_multi_%@_%@", ext_names[ei], multi_names[fi]];
+                        g_metal_rt.pso_ext_fused_multi[ei][fi] = compile_pso(dev, lib, m_name);
                     }
                 }
             }
@@ -190,8 +202,14 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
 
             int ext_tiled_ok = 1;
             for (int ei = 0; ei < 6; ++ei) {
-                for (int ti = 0; ti < 4; ++ti) {
+                for (int ti = 0; ti < 5; ++ti) {
                     if (!g_metal_rt.pso_ext_tiled[ei][ti]) ext_tiled_ok = 0;
+                }
+                for (int si = 0; si < 2; ++si) {
+                    if (!g_metal_rt.pso_ext_fused_swiglu[ei][si]) ext_tiled_ok = 0;
+                }
+                for (int fi = 0; fi < 3; ++fi) {
+                    if (!g_metal_rt.pso_ext_fused_multi[ei][fi]) ext_tiled_ok = 0;
                 }
             }
 

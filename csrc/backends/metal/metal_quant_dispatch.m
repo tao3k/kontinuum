@@ -175,38 +175,19 @@ void kont_metal_encode_embed(kont_metal_runtime_t *rt, id<MTLComputeCommandEncod
     [enc dispatchThreads:MTLSizeMake(H, B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
 }
 
-static int ext_dtype_slot(kont_dtype_t w_dt) {
-    switch (w_dt) {
-        case KONT_DTYPE_BF16:     return 0;
-        case KONT_DTYPE_FP8_E4M3: return 1;
-        case KONT_DTYPE_Q8_0:     return 2;
-        case KONT_DTYPE_Q4_K_M:   return 3;
-        case KONT_DTYPE_Q6_K:     return 4;
-        case KONT_DTYPE_MXFP4:    return 5;
-        default:                  return -1;
-    }
-}
-
 int kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                   id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
                                   kont_dtype_t w_dt, uint64_t scale_off,
                                   uint32_t B, uint32_t N, uint32_t K) {
-    int ei = ext_dtype_slot(w_dt);
-    if (ei < 0 || !rt || !enc || B == 0u || N == 0u || K == 0u) return 0;
-    const kont_dtype_traits_t *tr = kont_dtype_traits(w_dt);
-    if (!tr || tr->block_elems == 0u || (K % tr->block_elems) != 0u) return 0;
+    int ei = kont_frontier_ext_dtype_slot(w_dt);
+    kont_ext_tile_plan_t tp;
+    if (ei < 0 || !rt || !enc || !kont_frontier_select_ext_tile(w_dt, B, N, K, &tp)) return 0;
 
-    /* ADR-0021 (Quint #29 & Lean Thms 100--102): pure B-driven 4-tile AMX dispatch.
-     * Every tile executes identical K=0..K-1 step-8 simdgroup_float8x8 MMA -> 0-ULP. */
-    uint32_t ti = 3u, bm = 64u, bn = 64u, tgx = 256u;
-    if (B <= 8u) {
-        ti = 0u; bm = 8u;  bn = 16u; tgx = 32u;
-    } else if (B <= 16u) {
-        ti = 1u; bm = 16u; bn = 64u; tgx = 128u;
-    } else if (B <= 32u) {
-        ti = 2u; bm = 32u; bn = 64u; tgx = 128u;
-    }
-    id<MTLComputePipelineState> pso = rt->pso_ext_tiled[ei][ti];
+    /* ADR-0021 & ADR-0035 (Quint #29 & #43; Lean Thms 100--102, 156):
+     * Geometry-driven 5-tile AMX dispatch (`1sg_8x16` tiny, `8x64` high-occupancy
+     * decode/speculative, `16x64`/`32x64`/`64x64` prefill). Every tile executes
+     * identical K=0..K-1 step-8 simdgroup_float8x8 MMA -> literal 0-ULP! */
+    id<MTLComputePipelineState> pso = rt->pso_ext_tiled[ei][tp.tile_id];
     if (!pso) return 0;
 
     host_q4_gemm_params_t p = {scale_off, B, N, K, 0u};
@@ -215,8 +196,8 @@ int kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommand
     [enc setBuffer:bufW offset:0 atIndex:1];
     [enc setBuffer:bufC offset:0 atIndex:2];
     [enc setBytes:&p length:sizeof(p) atIndex:3];
-    [enc dispatchThreadgroups:MTLSizeMake((N + bn - 1u) / bn, (B + bm - 1u) / bm, 1)
-        threadsPerThreadgroup:MTLSizeMake(tgx, 1, 1)];
+    [enc dispatchThreadgroups:MTLSizeMake(tp.grid_x, tp.grid_y, 1)
+        threadsPerThreadgroup:MTLSizeMake(tp.tgx, 1, 1)];
     return 1;
 }
 
@@ -429,6 +410,42 @@ int32_t kont_metal_verify_ext_quant_tiled_0ulp(void) {
         }
     }
     return 1;
+}
+
+int kont_metal_encode_fused_gate_up_swiglu_ex(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                              id<MTLBuffer> bufA, id<MTLBuffer> bufWGate,
+                                              id<MTLBuffer> bufWUp, id<MTLBuffer> bufHB,
+                                              kont_dtype_t gate_dt, uint64_t gate_scale_off,
+                                              kont_dtype_t up_dt,   uint64_t up_scale_off,
+                                              uint32_t B, uint32_t F, uint32_t H) {
+    if (gate_dt != up_dt || B == 0u || B > 48u) return 0;
+    if (kont_frontier_ext_dtype_slot(gate_dt) >= 0) {
+        return kont_metal_encode_ext_fused_swiglu(rt, enc, bufA, bufWGate, bufWUp, bufHB,
+                                                  gate_dt, gate_scale_off, up_dt, up_scale_off, B, F, H);
+    }
+    if (gate_scale_off != 0ULL || up_scale_off != 0ULL) return 0;
+    return kont_metal_encode_fused_gate_up_swiglu(rt, enc, bufA, bufWGate, bufWUp, bufHB, gate_dt, B, F, H);
+}
+
+int kont_metal_encode_fused_qkv_ex(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                   id<MTLBuffer> bufA, id<MTLBuffer> bufWq, id<MTLBuffer> bufWk,
+                                   id<MTLBuffer> bufWv, id<MTLBuffer> bufQ, id<MTLBuffer> bufK,
+                                   id<MTLBuffer> bufV,
+                                   kont_dtype_t q_dt, uint64_t q_scale_off,
+                                   kont_dtype_t k_dt, uint64_t k_scale_off,
+                                   kont_dtype_t v_dt, uint64_t v_scale_off,
+                                   uint32_t B, uint32_t H, uint32_t KV) {
+    if (q_dt != k_dt || k_dt != v_dt || B == 0u || B > 48u) return 0;
+    if (kont_frontier_ext_dtype_slot(q_dt) >= 0) {
+        id<MTLBuffer> ws[3] = { bufWq, bufWk, bufWv };
+        id<MTLBuffer> cs[3] = { bufQ,  bufK,  bufV  };
+        kont_dtype_t dts[3] = { q_dt,  k_dt,  v_dt  };
+        uint64_t     sos[3] = { q_scale_off, k_scale_off, v_scale_off };
+        uint32_t     ns[3]  = { H, KV, KV };
+        return kont_metal_encode_ext_fused_multi_proj(rt, enc, bufA, 3u, ws, cs, dts, sos, ns, B, H);
+    }
+    if (q_scale_off != 0ULL || k_scale_off != 0ULL || v_scale_off != 0ULL) return 0;
+    return kont_metal_encode_fused_qkv(rt, enc, bufA, bufWq, bufWk, bufWv, bufQ, bufK, bufV, q_dt, B, H, KV);
 }
 
 int kont_metal_encode_fused_gate_up_swiglu(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,

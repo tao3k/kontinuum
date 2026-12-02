@@ -55,6 +55,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0033-zero-inflation-mixed-precision-frontier-safetensors.org][ADR 0033 — Zero-Inflation Per-Tensor Heterogeneous Mixed-Precision Frontier Safetensors (BF16 + 2D-FP8 + OCP MXFP4)]]
 - [[file:../dev/architecture/adr-0034-cpu-simd-frontier-fp8-block-and-4x4-batch-tiling.org][ADR 0034 — Multi-Core 0-ULP SIMD 2D Block-Scaled FP8, 4B x 4N Batch-Tiled CPU Microkernels & Obsolete 0.5B Test Retirement]]
 - [[file:../dev/architecture/runtime/state-aware-checkpoint-moe-fusion-and-cuda-ssm.org][Runtime — State-Aware Unified Checkpoint Protocol, Metal Fused Grouped AMX MoE & Column-Parallel CUDA Hybrid SSM]]
+- [[file:../dev/architecture/adr-0035-metal-frontier-fusion-zero-spill-amx.org][ADR 0035 — Unified 0-ULP Parametric Frontier Metal Fusion & Zero-Spill High-Occupancy AMX Tiling]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence
