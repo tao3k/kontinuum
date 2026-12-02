@@ -147,7 +147,8 @@
   (using (s st :- server-state)
     (let* ((skip-calib? (fx> (env-int "KONTINUUM_SKIP_HW_CALIB" 0) 0))
            (cpu-target? (string=? (c-kont-engine-backend-name s.engine) "cpu"))
-           (large-slab? (fx>= s.bytes-per-block 16777216))
+           (large-slab? (or (fx>= s.bytes-per-block 16777216)
+                            (fx>= (c-kont-model-ssm-pool-slot-bytes s.model) 16777216)))
            (det-flag s.deterministic-gemm)
            (pf-mode (or (getenv "KONTINUUM_PREFILL_CHUNK_MODE" #f) "adaptive"))
            (pf-max-cfg (if (string=? pf-mode "fixed")
@@ -162,7 +163,11 @@
                        ctx-len
                        (fxmin 640 (fxmin arena-toks (fxmax ctx-len (fx- s.max-seq-len 8))))))
            (ctx-blks (fxmax 1 (fxquotient (fx+ ctx-len (fx- tpb 1)) tpb)))
-           (max-fork-slabs (fxmax 1 (fx- s.arena-blocks (fx+ ctx-blks 2))))
+           (ssm-cap (if (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                      (fxmax 2 (c-kont-arena-ssm-capacity s.arena))
+                      s.arena-blocks))
+           (max-fork-slabs (fxmin (fxmax 1 (fx- ssm-cap 2))
+                                  (fxmax 1 (fx- s.arena-blocks (fx+ ctx-blks 2)))))
            (b-reps (if (or cpu-target? large-slab?) 2 5))
            (b-probe-cap (cond (cpu-target? (fxmin 8 max-fork-slabs))
                               (large-slab? (fxmin 8 (fxmin gpu-batch max-fork-slabs)))
@@ -361,6 +366,7 @@
                   (if (fx> itl-env 0)
                     (fixnum->flonum itl-env)
                     (flmax 55.0 (flmin 220.0 (fl* 6.5 eff-t1))))))
+          (c-kont-engine-reclaim-idle-gpu-mem s.engine)
           (set! *hw-calibrated?* #t))))))
 
 ;; Unscaled startup-calibrated prefill chunk duration `T_pf,raw(chunk, mean_ctx)` (ms).

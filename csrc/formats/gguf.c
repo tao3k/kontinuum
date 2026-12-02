@@ -853,6 +853,36 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
         }
     }
     gguf_prism_meta_free(&hadamard_meta);
+    if (ok) {
+        /* Optional zero-copy Qwen3.5 / Bonsai MTP head detection (`mtp.fc.weight` etc.).
+         * Leaves `m->mtp_head == NULL` cleanly when checkpoint carries no MTP tensors. */
+        const gguf_tensor_desc_t *td_mtp_fc = find_gguf_tensor(ts, tensor_count, "mtp.fc.weight");
+        if (td_mtp_fc) {
+            struct kont_mtp_head *mh = (struct kont_mtp_head *)calloc(1, sizeof(struct kont_mtp_head));
+            if (mh) {
+                mh->n_mtp_layers = 1u;
+                mh->hidden_dim   = hidden_dim;
+                const gguf_tensor_desc_t *td_ne = find_gguf_tensor(ts, tensor_count, "mtp.pre_fc_norm_embedding.weight");
+                const gguf_tensor_desc_t *td_nh = find_gguf_tensor(ts, tensor_count, "mtp.pre_fc_norm_hidden.weight");
+                const gguf_tensor_desc_t *td_nf = find_gguf_tensor(ts, tensor_count, "mtp.norm.weight");
+                int mtp_ok = bind_gguf_matrix(&mh->wt_fc, td_mtp_fc, hidden_dim, 2u * hidden_dim, data_base, data_size);
+                if (mtp_ok && td_ne) {
+                    mh->pre_fc_norm_emb = kont_alloc_aligned_f32(hidden_dim);
+                    mtp_ok = (mh->pre_fc_norm_emb && load_gguf_vec_f32(mh->pre_fc_norm_emb, hidden_dim, td_ne, data_base, data_size));
+                }
+                if (mtp_ok && td_nh) {
+                    mh->pre_fc_norm_hid = kont_alloc_aligned_f32(hidden_dim);
+                    mtp_ok = (mh->pre_fc_norm_hid && load_gguf_vec_f32(mh->pre_fc_norm_hid, hidden_dim, td_nh, data_base, data_size));
+                }
+                if (mtp_ok && td_nf) {
+                    mh->final_norm = kont_alloc_aligned_f32(hidden_dim);
+                    mtp_ok = (mh->final_norm && load_gguf_vec_f32(mh->final_norm, hidden_dim, td_nf, data_base, data_size));
+                }
+                if (mtp_ok) m->mtp_head = mh;
+                else kont_mtp_head_destroy(mh);
+            }
+        }
+    }
     if (ok && is_ssm && !kont_hybrid_ssm_recompute_slab_layout(m)) {
         ok = 0;
     }

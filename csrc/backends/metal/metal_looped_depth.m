@@ -514,10 +514,10 @@ void kont_metal_looped_encode_gdn_v_perm(kont_metal_ctx_t *mc, id<MTLComputeComm
     [enc dispatchThreads:MTLSizeMake(d_v, (size_t)B * n_v, 1) threadsPerThreadgroup:MTLSizeMake(tgx, 1, 1)];
 }
 
-int kont_metal_looped_encode_rmsnorm_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
-                                          id<MTLBuffer> bufX, id<MTLBuffer> bufW,
-                                          id<MTLBuffer> bufY, id<MTLBuffer> bufYRot,
-                                          uint32_t B, uint32_t H, float eps, uint32_t block) {
+int kont_metal_looped_encode_rmsnorm_fwht_off(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                              id<MTLBuffer> bufX, id<MTLBuffer> bufW, uint64_t w_off,
+                                              id<MTLBuffer> bufY, id<MTLBuffer> bufYRot,
+                                              uint32_t B, uint32_t H, float eps, uint32_t block) {
     kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
     if (!ext || !ext->pso_rmsnorm_fwht || !ext->buf_hadamard_signs ||
         !bufX || !bufW || !bufY || !bufYRot || bufY == bufYRot ||
@@ -525,11 +525,40 @@ int kont_metal_looped_encode_rmsnorm_fwht(kont_metal_ctx_t *mc, id<MTLComputeCom
     host_qwen35_rms_fwht_params_t rp = { B, H, eps, block };
     [enc setComputePipelineState:ext->pso_rmsnorm_fwht];
     [enc setBuffer:bufX                    offset:0 atIndex:0];
-    [enc setBuffer:bufW                    offset:0 atIndex:1];
+    [enc setBuffer:bufW                    offset:(NSUInteger)w_off atIndex:1];
     [enc setBuffer:ext->buf_hadamard_signs offset:0 atIndex:2];
     [enc setBuffer:bufY                    offset:0 atIndex:3];
     [enc setBuffer:bufYRot                 offset:0 atIndex:4];
     [enc setBytes:&rp length:sizeof(rp) atIndex:5];
+    [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+    return 1;
+}
+
+int kont_metal_looped_encode_rmsnorm_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                          id<MTLBuffer> bufX, id<MTLBuffer> bufW,
+                                          id<MTLBuffer> bufY, id<MTLBuffer> bufYRot,
+                                          uint32_t B, uint32_t H, float eps, uint32_t block) {
+    return kont_metal_looped_encode_rmsnorm_fwht_off(mc, enc, bufX, bufW, 0ULL, bufY, bufYRot, B, H, eps, block);
+}
+
+int kont_metal_looped_encode_residual_rmsnorm_fwht_off(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                                       id<MTLBuffer> bufX, id<MTLBuffer> bufAdd,
+                                                       id<MTLBuffer> bufW, uint64_t w_off,
+                                                       id<MTLBuffer> bufY, id<MTLBuffer> bufYRot,
+                                                       uint32_t B, uint32_t H, float eps, uint32_t block) {
+    kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
+    if (!ext || !ext->pso_residual_rmsnorm_fwht || !ext->buf_hadamard_signs ||
+        !bufX || !bufAdd || !bufW || !bufY || !bufYRot || bufY == bufYRot ||
+        B == 0u || block == 0u || block > 1024u || (block & (block - 1u)) != 0u || (H % block) != 0u) return 0;
+    host_qwen35_rms_fwht_params_t rp = { B, H, eps, block };
+    [enc setComputePipelineState:ext->pso_residual_rmsnorm_fwht];
+    [enc setBuffer:bufX                    offset:0 atIndex:0];
+    [enc setBuffer:bufAdd                  offset:0 atIndex:1];
+    [enc setBuffer:bufW                    offset:(NSUInteger)w_off atIndex:2];
+    [enc setBuffer:ext->buf_hadamard_signs offset:0 atIndex:3];
+    [enc setBuffer:bufY                    offset:0 atIndex:4];
+    [enc setBuffer:bufYRot                 offset:0 atIndex:5];
+    [enc setBytes:&rp length:sizeof(rp) atIndex:6];
     [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
     return 1;
 }
@@ -539,21 +568,7 @@ int kont_metal_looped_encode_residual_rmsnorm_fwht(kont_metal_ctx_t *mc, id<MTLC
                                                    id<MTLBuffer> bufW, id<MTLBuffer> bufY,
                                                    id<MTLBuffer> bufYRot, uint32_t B, uint32_t H,
                                                    float eps, uint32_t block) {
-    kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
-    if (!ext || !ext->pso_residual_rmsnorm_fwht || !ext->buf_hadamard_signs ||
-        !bufX || !bufAdd || !bufW || !bufY || !bufYRot || bufY == bufYRot ||
-        B == 0u || block == 0u || block > 1024u || (block & (block - 1u)) != 0u || (H % block) != 0u) return 0;
-    host_qwen35_rms_fwht_params_t rp = { B, H, eps, block };
-    [enc setComputePipelineState:ext->pso_residual_rmsnorm_fwht];
-    [enc setBuffer:bufX                    offset:0 atIndex:0];
-    [enc setBuffer:bufAdd                  offset:0 atIndex:1];
-    [enc setBuffer:bufW                    offset:0 atIndex:2];
-    [enc setBuffer:ext->buf_hadamard_signs offset:0 atIndex:3];
-    [enc setBuffer:bufY                    offset:0 atIndex:4];
-    [enc setBuffer:bufYRot                 offset:0 atIndex:5];
-    [enc setBytes:&rp length:sizeof(rp) atIndex:6];
-    [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-    return 1;
+    return kont_metal_looped_encode_residual_rmsnorm_fwht_off(mc, enc, bufX, bufAdd, bufW, 0ULL, bufY, bufYRot, B, H, eps, block);
 }
 
 int kont_metal_looped_encode_gdn_v_perm_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,

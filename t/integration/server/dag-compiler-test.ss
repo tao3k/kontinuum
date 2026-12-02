@@ -146,7 +146,8 @@
                      => 0)))
           (list +dag-metal-fast-b1-decode+
                 +dag-metal-gdn-state-f16+
-                +dag-metal-ptq1-amx-prefill+))
+                +dag-metal-ptq1-amx-prefill+
+                +dag-metal-gdn-state-q8+))
         ;; Active engine DAG MUST remain unchanged after all rejections
         (check (= (c-kont-engine-active-dag-digest eng) (lowered-dag-digest good)) => #t)
         (check (c-kont-engine-active-dag-generation eng) => 5)

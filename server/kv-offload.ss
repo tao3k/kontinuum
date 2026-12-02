@@ -201,7 +201,7 @@
   => :fixnum
   (using ((s st :- server-state)
           (ps entry :- pinned-session))
-    (if (not ps.seq)
+    (if (or (not ps.seq) (fx= (c-kont-model-ssm-decoupled s.model) 1))
       0
       (let ((ost (await-pinned-offload! ps)))
         (cond
@@ -259,7 +259,8 @@
 (def (kick-sliced-offload-for-headroom! (st : server-state) (need-free : :fixnum) (slice-sz : :fixnum))
   => :boolean
   (using (s st :- server-state)
-    (if (not (and (kv-tiering-enabled?) *kv-pf-chan* (fx> slice-sz 0)))
+    (if (or (fx= (c-kont-model-ssm-decoupled s.model) 1)
+            (not (and (kv-tiering-enabled?) *kv-pf-chan* (fx> slice-sz 0))))
       #f
       (let ((in-flight? #f)
             (cands '()))

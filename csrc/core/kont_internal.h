@@ -93,6 +93,9 @@ struct kont_arena {
     KONT_ATOMIC(uint64_t) dram_dedup_offload_hits;
     KONT_ATOMIC(uint64_t) dram_reconverge_restore_hits;
     KONT_ATOMIC(uint64_t) live_prefix_segs;
+    uint8_t               slab_mem_is_mmap;
+    /* Decoupled O(1) COW Hybrid-SSM State Pool (optional; NULL when coupled). */
+    kont_arena_t         *ssm_pool;
 };
 
 /* Immutable persistent page-table prefix segment (`O(1)` logical COW fork &
@@ -137,10 +140,16 @@ struct kont_seq {
     uint32_t       prefix_blocks;
     uint8_t        block_ids_owned;
     uint8_t       *restore_reconverged;
+    int32_t        ssm_slot_id;
 };
 
 int kont_seq_block_is_shared(const kont_seq_t *seq, uint32_t idx);
 int kont_seq_adopt(kont_seq_t *dst_seq, kont_seq_t *committed);
+int32_t kont_seq_ensure_writable_ssm_slot(kont_seq_t *seq);
+uint32_t kont_arena_high_water_live_index(const kont_arena_t *arena);
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+void kont_metal_reclaim_idle_gpu_mem(void *bctx);
+#endif
 
 struct kont_bitset {
     uint32_t  vocab_size;
@@ -235,6 +244,16 @@ typedef struct {
     kont_weight_tensor_t wt_ssm_qkv, wt_ssm_z, wt_ssm_a, wt_ssm_b;
 } kont_layer_weights_t;
 
+struct kont_mtp_head {
+    uint32_t             n_mtp_layers;
+    uint32_t             hidden_dim;
+    float               *pre_fc_norm_emb; /* [H] */
+    float               *pre_fc_norm_hid; /* [H] */
+    float               *final_norm;      /* [H] */
+    kont_weight_tensor_t wt_fc;           /* [H, 2*H] */
+};
+void kont_mtp_head_destroy(struct kont_mtp_head *mh);
+
 struct kont_model {
     uint32_t n_layers;
     uint32_t hidden_dim;
@@ -266,7 +285,12 @@ struct kont_model {
     uint8_t *layer_kinds;             /* [n_layers]: KONT_LAYER_ATTN_GQA(0) or KONT_LAYER_DELTANET_SSM(1) */
     uint8_t *slot_kinds;              /* [logical_cache_slots]: layer kind per logical cache slot */
     size_t  *layer_slab_offsets;      /* [logical_cache_slots]: 64B-aligned byte offset per logical slot */
-    size_t   hybrid_slab_bytes;       /* Total 64B-aligned byte size of one hybrid slab */
+    size_t   hybrid_slab_bytes;       /* Total 64B-aligned byte size of one hybrid slab (or GQA-only when decoupled) */
+    size_t  *ssm_slot_offsets;        /* [logical_cache_slots]: byte offset per SSM layer inside decoupled SSM pool slot */
+    size_t   ssm_pool_slot_bytes;     /* Total 64B-aligned byte size of one decoupled O(1) SSM pool slot */
+    uint8_t  weight_mem_mode;         /* 0=auto, 1=zero-copy mmap (skip Q2T), 2=eager Q2T */
+    uint8_t  ssm_state_mode;          /* 0=F32 (Audit0ULP), 1=F16 (2x), 2=Q8_0 (4x) */
+    uint8_t  ssm_decoupled_pool;      /* 0=coupled per-block slab, 1=decoupled O(1) SSM pool + compact GQA slabs */
     struct kont_looped_adapter *loop_adapter; /* Optional Looped-Qwen3.8 recurrent depth overlay */
     uint32_t hadamard_block;          /* Optional PrismML Bonsai blockwise FWHT block size (0 = off) */
     float   *hadamard_signs;          /* [hidden_dim] +-1.0f signs for FWHT or NULL */
@@ -308,6 +332,7 @@ struct kont_model {
     uint8_t  *lm_head_q4;
     kont_weight_tensor_t wt_tok_embed;
     kont_weight_tensor_t wt_lm_head;
+    struct kont_mtp_head *mtp_head; /* Optional generic Qwen3.5/Bonsai MTP head (NULL when absent) */
     kont_layer_weights_t *layers;
 };
 

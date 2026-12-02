@@ -655,12 +655,18 @@
           (r req :- gen-req))
     ;; ADR-0030 (Quint #38 & Lean Thm 137): State-aware stratum publication length & blocks.
     ;; On SSM_SNAPSHOT, only finalized full blocks (`floor(tok_len / tpb)`) are immutable.
-    (let* ((pub-toks (if (fx> tok-len 0)
-                       (c-kont-model-prefix-publish-tokens s.model tok-len)
-                       0))
-           (keep-blks (if (fx> pub-toks 0)
-                        (c-kont-model-prefix-keep-blocks s.model pub-toks)
-                        0)))
+    ;; On Decoupled SSM Pool, publish only full-spine boundaries (`tok-len == r.plen`)
+    ;; so `c-kont-seq-fork-prefix` preserves the exact terminal SSM slot in O(1).
+    (let* ((decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+           (pub-toks (cond
+                      (decoupled-ssm? (if (and (fx> tok-len 0) (fx= tok-len r.plen)) tok-len 0))
+                      ((fx> tok-len 0) (c-kont-model-prefix-publish-tokens s.model tok-len))
+                      (else 0)))
+           (keep-blks (cond
+                       (decoupled-ssm?
+                        (if (and (fx> pub-toks 0) r.seq) (c-kont-seq-block-count r.seq) 0))
+                       ((fx> pub-toks 0) (c-kont-model-prefix-keep-blocks s.model pub-toks))
+                       (else 0))))
       (when (and (> phash 0) (fx> pub-toks 0) (fx> keep-blks 0) r.seq)
         (let* ((ttl (or r.tool-ttl-ms 600000))
                (existing (hash-get s.spine-seqs phash)))

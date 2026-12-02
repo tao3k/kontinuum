@@ -283,12 +283,27 @@
              (best-ps (if use-glob? g-spine reused))
              ;; ADR-0030 (Quint #38 & Lean Thm 136): Canonical state-aware prefix alignment.
              ;; On SSM_SNAPSHOT, only finalized full blocks (`floor(max_pos / tpb)`) are immutable.
-             (start-pos (if (fx> best-lcp 0)
-                          (c-kont-model-prefix-align-pos s.model best-lcp r.plen)
-                          0))
-             (keep-blks (if (fx> start-pos 0)
-                          (c-kont-model-prefix-keep-blocks s.model start-pos)
-                          0)))
+             ;; On Decoupled SSM Pool, recurrent state is valid ONLY at the exact end of the
+             ;; cached spine (`best-lcp == cached-len < r.plen`), inheriting the SSM slot in O(1).
+             (decoupled-ssm? (fx= (c-kont-model-ssm-decoupled s.model) 1))
+             (decoupled-full-hit?
+              (and decoupled-ssm? best-ps
+                   (using (ps best-ps :- pinned-session)
+                     (and ps.seq
+                          (fx> best-lcp 0)
+                          (fx= best-lcp (vector-length ps.pvec))
+                          (fx< best-lcp r.plen)))))
+             (start-pos (cond
+                         (decoupled-ssm? (if decoupled-full-hit? best-lcp 0))
+                         ((fx> best-lcp 0) (c-kont-model-prefix-align-pos s.model best-lcp r.plen))
+                         (else 0)))
+             (keep-blks (cond
+                         (decoupled-ssm?
+                          (if decoupled-full-hit?
+                            (using (ps best-ps :- pinned-session) (c-kont-seq-block-count ps.seq))
+                            0))
+                         ((fx> start-pos 0) (c-kont-model-prefix-keep-blocks s.model start-pos))
+                         (else 0))))
         (if (and (fx> start-pos 0) (fx> keep-blks 0))
           (using (ps best-ps :- pinned-session)
             (let-values (((ready? from-dram? rest-ms)

@@ -13,6 +13,7 @@
   '("csrc/ffi-platform"
     "csrc/ffi-arena"
     "csrc/ffi-engine"
+    "csrc/ffi-looped"
     "csrc/ffi-verify"
     "csrc/ffi"))
 
@@ -55,6 +56,7 @@
     "server/kv-tiering"
     "server/lineage-pool"
     "server/spec-pipeline"
+    "server/self-spec"
     "server/dfa-tools"
     "server/multi-choice"
     "server/hw-calibration"

@@ -108,6 +108,7 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
             sl->buf_in_tokens     = [rt->device newBufferWithLength:(size_t)B * sizeof(int32_t) options:MTLResourceStorageModeShared];
             sl->buf_positions     = [rt->device newBufferWithLength:(size_t)B * sizeof(uint32_t) options:MTLResourceStorageModeShared];
             sl->buf_page_table    = [rt->device newBufferWithLength:(size_t)B * mc->max_blocks_per_seq * sizeof(int32_t) options:MTLResourceStorageModeShared];
+            sl->buf_ssm_slots     = [rt->device newBufferWithLength:(size_t)B * sizeof(int32_t) options:MTLResourceStorageModeShared];
             sl->buf_has_mask      = [rt->device newBufferWithLength:(size_t)B * sizeof(uint32_t) options:MTLResourceStorageModeShared];
             sl->buf_out_tokens    = [rt->device newBufferWithLength:(size_t)B * sizeof(int32_t) options:MTLResourceStorageModeShared];
             sl->buf_sparse_counts  = [rt->device newBufferWithLength:(size_t)B * sizeof(uint32_t) options:MTLResourceStorageModeShared];
@@ -117,7 +118,7 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
             sl->logits_row_map     = (int32_t *)calloc(B, sizeof(int32_t));
             sl->sel_src_rows       = (uint32_t *)calloc(B, sizeof(uint32_t));
             sl->pinned_seqs        = (kont_seq_t **)calloc(B, sizeof(kont_seq_t *));
-            if (!sl->buf_in_tokens || !sl->buf_positions || !sl->buf_page_table ||
+            if (!sl->buf_in_tokens || !sl->buf_positions || !sl->buf_page_table || !sl->buf_ssm_slots ||
                 !sl->buf_has_mask || !sl->buf_out_tokens || !sl->buf_sparse_counts ||
                 !sl->buf_lineage_rows || !sl->buf_row_shared_blks || !sl->buf_sel_idx ||
                 !sl->logits_row_map || !sl->sel_src_rows || !sl->pinned_seqs ||
@@ -173,11 +174,14 @@ void kont_metal_plugin_ctx_destroy(void *ctx) {
             free(mc->layers);
         }
         mc->tok_embed = nil; mc->rms_final = nil; mc->lm_head = nil; mc->dummy_bias = nil;
+        mc->mmap_weights_buf = nil;
         mc->slab_buf = nil;
+        mc->ssm_slab_buf = nil;
         for (uint32_t i = 0; i < mc->mps_cache_len; ++i) mc->mps_cache[i].mm = nil;
         for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
             kont_metal_cmd_slot_t *sl = &mc->slots[s];
             sl->buf_in_tokens = nil; sl->buf_positions = nil; sl->buf_page_table = nil;
+            sl->buf_ssm_slots = nil;
             sl->buf_has_mask = nil; sl->buf_mask_words = nil; sl->buf_out_tokens = nil;
             sl->buf_sparse_ids = nil; sl->buf_sparse_counts = nil;
             sl->buf_lineage_rows = nil; sl->buf_row_shared_blks = nil; sl->buf_sel_idx = nil;

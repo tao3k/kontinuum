@@ -469,6 +469,15 @@ const kont_model_t *kont_engine_model(const kont_engine_t *eng) {
     return eng ? eng->model : NULL;
 }
 
+void kont_engine_reclaim_idle_gpu_mem(kont_engine_t *eng) {
+    if (!eng || !eng->backend_ctx) return;
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+    if (eng->info.backend_id == (int32_t)KONT_BACKEND_METAL) {
+        kont_metal_reclaim_idle_gpu_mem(eng->backend_ctx);
+    }
+#endif
+}
+
 int32_t kont_verify_fused_swiglu_0ulp(int32_t dtype_int, uint32_t hidden_dim,
                                       uint32_t ffn_dim, uint32_t batch_size) {
     registry_ensure_init();

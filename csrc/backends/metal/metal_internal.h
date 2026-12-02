@@ -56,6 +56,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_ptq1_fast[3];
     id<MTLComputePipelineState> pso_ptq1_fused_swiglu_fast[3];
     id<MTLComputePipelineState> pso_ptq1_fused_multi_fast[3];
+    id<MTLComputePipelineState> pso_ptq1_amx_half_8x16;
     id<MTLComputePipelineState> pso_ptq1_amx_half_16x64;
     id<MTLComputePipelineState> pso_ptq1_amx_half_64x64;
     id<MTLComputePipelineState> pso_ptq1_amx_half_64x64_dirA;
@@ -237,6 +238,21 @@ typedef struct {
     uint64_t      w_gate_scale_off;
     uint64_t      w_up_scale_off;
     uint64_t      w_down_scale_off;
+    /* Zero-copy file-backed mmap byte offsets inside `mc->mmap_weights_buf` (0 for standalone buffers). */
+    uint64_t      rms_att_off;
+    uint64_t      q_norm_off;
+    uint64_t      k_norm_off;
+    uint64_t      wq_off;
+    uint64_t      wk_off;
+    uint64_t      wv_off;
+    uint64_t      bq_off;
+    uint64_t      bk_off;
+    uint64_t      bv_off;
+    uint64_t      wo_off;
+    uint64_t      rms_ffn_off;
+    uint64_t      w_gate_off;
+    uint64_t      w_up_off;
+    uint64_t      w_down_off;
 } kont_metal_layer_t;
 
 typedef struct {
@@ -252,6 +268,7 @@ typedef struct {
     id<MTLBuffer>        buf_in_tokens;
     id<MTLBuffer>        buf_positions;
     id<MTLBuffer>        buf_page_table;
+    id<MTLBuffer>        buf_ssm_slots;
     id<MTLBuffer>        buf_has_mask;
     id<MTLBuffer>        buf_mask_words;
     id<MTLBuffer>        buf_out_tokens;
@@ -290,6 +307,8 @@ typedef struct kont_metal_ctx {
     int32_t             zero_copy_arena;
     uint32_t            weight_dtype;
 
+    id<MTLBuffer>       mmap_weights_buf;
+    size_t              mmap_weights_len;
     id<MTLBuffer>       tok_embed;
     id<MTLBuffer>       rms_final;
     id<MTLBuffer>       lm_head;
@@ -298,9 +317,14 @@ typedef struct kont_metal_ctx {
     kont_dtype_t        lm_head_dt;
     uint64_t            tok_embed_scale_off;
     uint64_t            lm_head_scale_off;
+    uint64_t            tok_embed_off;
+    uint64_t            rms_final_off;
+    uint64_t            lm_head_off;
     kont_metal_layer_t *layers;
 
     id<MTLBuffer>       slab_buf;
+    id<MTLBuffer>       ssm_slab_buf;
+    uint32_t            ssm_slab_bound_slots;
 
     kont_mps_cache_entry_t mps_cache[KONT_MPS_CACHE_CAP];
     uint32_t               mps_cache_len;
@@ -487,7 +511,7 @@ void     kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ct
 void     kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                                    id<MTLComputeCommandEncoder> enc,
                                                    uint32_t layer_idx, uint32_t B,
-                                                   id<MTLBuffer> next_rms_w);
+                                                   id<MTLBuffer> next_rms_w, uint64_t next_rms_off);
 void     kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                           kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
                                           uint32_t B, int32_t compute_logits);
@@ -584,6 +608,81 @@ int           kont_metal_q2t_encode_fused_multi_b1(kont_metal_runtime_t *rt, kon
                                                    id<MTLBuffer> const *bufWs, id<MTLBuffer> const *bufCs,
                                                    const uint32_t *Ns, uint32_t B, uint32_t K);
 int32_t       kont_metal_verify_q2t_0ulp(void);
+
+/* Wave B1: Zero-Copy mmap Metal Weights & Decoupled O(1) SSM Pool (`metal_mmap_pool.m`). */
+void          kont_metal_mmap_weights_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
+id<MTLBuffer> kont_metal_wrap_mmap_or_copy(id<MTLDevice> dev, kont_metal_ctx_t *mc,
+                                           const void *ptr, size_t nbytes, uint64_t *off_out);
+int           kont_metal_ssm_pool_bind(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
+int           kont_metal_ssm_pool_sync(id<MTLDevice> dev, kont_metal_ctx_t *mc,
+                                       const int32_t *ssm_slots, uint32_t B);
+int32_t       kont_metal_verify_mmap_and_decoupled_ssm_0ulp(void);
+
+/* Offset-aware Metal encoder variants for zero-copy single-buffer mmap weight views. */
+int           kont_metal_encode_gemm_ext_off(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                             id<MTLBuffer> bufA, id<MTLBuffer> bufW, uint64_t w_off,
+                                             id<MTLBuffer> bufC, kont_dtype_t w_dt, uint64_t scale_off,
+                                             uint32_t B, uint32_t N, uint32_t K);
+void          kont_metal_encode_head_rmsnorm_off(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                 id<MTLBuffer> bufX, id<MTLBuffer> bufW, uint64_t w_off,
+                                                 uint32_t B, uint32_t n_heads, uint32_t head_dim, float eps);
+void          kont_metal_encode_dense_amx_8dt_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                  id<MTLComputeCommandEncoder> enc,
+                                                  id<MTLBuffer> bufA, id<MTLBuffer> bufW, uint64_t w_off,
+                                                  id<MTLBuffer> bufC, kont_dtype_t w_dt, uint64_t scale_off,
+                                                  uint32_t B, uint32_t N, uint32_t K);
+int           kont_metal_encode_ext_fused_swiglu_off(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                     id<MTLBuffer> bufA,
+                                                     id<MTLBuffer> bufWGate, uint64_t gate_off,
+                                                     id<MTLBuffer> bufWUp,   uint64_t up_off,
+                                                     id<MTLBuffer> bufHB,
+                                                     kont_dtype_t gate_dt, uint64_t gate_scale_off,
+                                                     kont_dtype_t up_dt,   uint64_t up_scale_off,
+                                                     uint32_t B, uint32_t F, uint32_t H);
+int           kont_metal_encode_ext_fused_multi_proj_off(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                         id<MTLBuffer> bufA, uint32_t n_projs,
+                                                         id<MTLBuffer> const *bufWs, const uint64_t *w_offs,
+                                                         id<MTLBuffer> const *bufCs,
+                                                         const kont_dtype_t *dts, const uint64_t *scale_offs,
+                                                         const uint32_t *Ns, uint32_t B, uint32_t K);
+int           kont_metal_encode_ext_fast_gemv_off(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                  id<MTLBuffer> bufA, id<MTLBuffer> bufW, uint64_t w_off,
+                                                  id<MTLBuffer> bufC, kont_dtype_t w_dt, uint64_t scale_off,
+                                                  uint32_t B, uint32_t N, uint32_t K, int32_t deterministic_gemm);
+int           kont_metal_encode_ext_fast_swiglu_off(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                    id<MTLBuffer> bufA,
+                                                    id<MTLBuffer> bufWGate, uint64_t gate_off,
+                                                    id<MTLBuffer> bufWUp,   uint64_t up_off,
+                                                    id<MTLBuffer> bufHB,
+                                                    kont_dtype_t gate_dt, uint64_t gate_scale_off,
+                                                    kont_dtype_t up_dt,   uint64_t up_scale_off,
+                                                    uint32_t B, uint32_t F, uint32_t H, int32_t deterministic_gemm);
+int           kont_metal_encode_ext_fast_multi_proj_off(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                        id<MTLBuffer> bufA, uint32_t n_projs,
+                                                        id<MTLBuffer> const *bufWs, const uint64_t *w_offs,
+                                                        id<MTLBuffer> const *bufCs,
+                                                        const kont_dtype_t *dts, const uint64_t *scale_offs,
+                                                        const uint32_t *Ns, uint32_t B, uint32_t K,
+                                                        int32_t deterministic_gemm);
+int           kont_metal_encode_ptq1_prefill_fast_off(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                      id<MTLBuffer> bufA, id<MTLBuffer> bufW, uint64_t w_off,
+                                                      id<MTLBuffer> bufC, uint32_t B, uint32_t N, uint32_t K,
+                                                      int32_t deterministic_gemm);
+int           kont_metal_encode_ptq1_prefill_dirA_f16_off(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                          id<MTLBuffer> bufA_f16, id<MTLBuffer> bufW, uint64_t w_off,
+                                                          id<MTLBuffer> bufC, uint32_t B, uint32_t N, uint32_t K,
+                                                          int32_t deterministic_gemm);
+int           kont_metal_looped_encode_rmsnorm_fwht_off(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                                        id<MTLBuffer> bufX, id<MTLBuffer> bufW, uint64_t w_off,
+                                                        id<MTLBuffer> bufY, id<MTLBuffer> bufYRot,
+                                                        uint32_t B, uint32_t H, float eps, uint32_t block);
+int           kont_metal_looped_encode_residual_rmsnorm_fwht_off(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                                                 id<MTLBuffer> bufX, id<MTLBuffer> bufAdd,
+                                                                 id<MTLBuffer> bufW, uint64_t w_off,
+                                                                 id<MTLBuffer> bufY, id<MTLBuffer> bufYRot,
+                                                                 uint32_t B, uint32_t H, float eps, uint32_t block);
+
+void          kont_metal_hybrid_ssm_detach_spec_ring(void *ext_ptr, void **ptr_out, size_t *cap_out);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */

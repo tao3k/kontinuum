@@ -202,6 +202,12 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
 
     /* Replace `seq`'s block list with retained prefix of `scratch` (O(1) segment transfer). */
     kont_seq_t *committed = kont_seq_fork_prefix(scratch, keep_blks);
+    if (m->ssm_decoupled_pool && committed && committed->ssm_slot_id < 0 &&
+        scratch->ssm_slot_id >= 0 && scratch->arena && scratch->arena->ssm_pool) {
+        if (kont_slab_retain(scratch->arena->ssm_pool, scratch->ssm_slot_id) > 0) {
+            committed->ssm_slot_id = scratch->ssm_slot_id;
+        }
+    }
     kont_seq_release_all(scratch);
     if (!committed) return -1;
     if (!kont_seq_adopt(seq, committed)) {
@@ -216,6 +222,12 @@ static int commit_winning_fork(kont_seq_t *dst_seq, kont_seq_t *winner, uint32_t
     if (keep_blks > winner->num_blocks) keep_blks = winner->num_blocks;
     kont_seq_t *committed = kont_seq_fork_prefix(winner, keep_blks);
     if (!committed) return 0;
+    if (committed->ssm_slot_id < 0 && winner->ssm_slot_id >= 0 &&
+        winner->arena && winner->arena->ssm_pool) {
+        if (kont_slab_retain(winner->arena->ssm_pool, winner->ssm_slot_id) > 0) {
+            committed->ssm_slot_id = winner->ssm_slot_id;
+        }
+    }
     if (!kont_seq_adopt(dst_seq, committed)) {
         kont_seq_release_all(committed);
         return 0;

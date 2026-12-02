@@ -91,8 +91,19 @@ uint32_t kont_model_ssm_snapshot_bytes(const kont_model_t *m) {
     size_t d_v = (size_t)m->ssm_n_heads * (size_t)m->ssm_head_v_dim;
     size_t d_qkv = 2u * d_k + d_v;
     size_t conv_elems = ((m->ssm_conv_kernel > 1u) ? (size_t)(m->ssm_conv_kernel - 1u) : 0u) * d_qkv;
+    size_t conv_bytes = conv_elems * sizeof(float);
     size_t state_elems = (size_t)m->ssm_n_heads * (size_t)m->ssm_head_k_dim * (size_t)m->ssm_head_v_dim;
-    return (uint32_t)align64_sz((conv_elems + state_elems) * sizeof(float));
+    size_t state_bytes = 0u;
+    if (m->ssm_state_mode == 2u && m->ssm_head_k_dim == 128u) {
+        /* Split-SoA Q8_0 per-64-elem half-column: [state_elems x int8] + [2 * n_heads * d_v x fp16 scale]. */
+        size_t n_halves = (size_t)m->ssm_n_heads * (size_t)m->ssm_head_v_dim * 2u;
+        state_bytes = state_elems * sizeof(int8_t) + n_halves * sizeof(uint16_t);
+    } else if (m->ssm_state_mode == 1u) {
+        state_bytes = state_elems * sizeof(uint16_t);
+    } else {
+        state_bytes = state_elems * sizeof(float);
+    }
+    return (uint32_t)align64_sz(conv_bytes + state_bytes);
 }
 
 int32_t kont_hybrid_ssm_recompute_slab_layout(kont_model_t *m) {
@@ -101,10 +112,12 @@ int32_t kont_hybrid_ssm_recompute_slab_layout(kont_model_t *m) {
     if (m->loop_adapter && m->loop_adapter->max_passes > 1u) {
         total_slots = m->n_layers + (m->loop_adapter->max_passes - 1u) * m->loop_adapter->n_core;
     }
-    size_t  *new_offs  = (size_t *)calloc(total_slots, sizeof(size_t));
-    uint8_t *new_kinds = (uint8_t *)calloc(total_slots, sizeof(uint8_t));
-    if (!new_offs || !new_kinds) {
+    size_t  *new_offs     = (size_t *)calloc(total_slots, sizeof(size_t));
+    size_t  *new_ssm_offs = (size_t *)calloc(total_slots, sizeof(size_t));
+    uint8_t *new_kinds    = (uint8_t *)calloc(total_slots, sizeof(uint8_t));
+    if (!new_offs || !new_ssm_offs || !new_kinds) {
         free(new_offs);
+        free(new_ssm_offs);
         free(new_kinds);
         return 0;
     }
@@ -126,40 +139,59 @@ int32_t kont_hybrid_ssm_recompute_slab_layout(kont_model_t *m) {
     size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
     if (ssm_layer_b == 0u) {
         free(new_offs);
+        free(new_ssm_offs);
         free(new_kinds);
         return 0;
     }
 
-    size_t off = 0u;
+    size_t off = 0u, ssm_off = 0u;
     uint32_t n_ssm = 0u, n_attn = 0u;
     for (uint32_t s = 0u; s < total_slots; ++s) {
-        new_offs[s] = off;
         if (new_kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
-            off += ssm_layer_b;
+            if (m->ssm_decoupled_pool) {
+                new_offs[s]     = 0u;
+                new_ssm_offs[s] = ssm_off;
+                ssm_off        += ssm_layer_b;
+            } else {
+                new_offs[s]     = off;
+                new_ssm_offs[s] = off;
+                off            += ssm_layer_b;
+            }
             n_ssm++;
         } else {
             if (gqa_layer_b == 0u) {
                 free(new_offs);
+                free(new_ssm_offs);
                 free(new_kinds);
                 return 0;
             }
-            off += gqa_layer_b;
+            new_offs[s]     = off;
+            new_ssm_offs[s] = 0u;
+            off            += gqa_layer_b;
             n_attn++;
         }
     }
-    if (n_ssm == 0u || off == 0u || (off % KONT_CACHELINE) != 0u) {
+    if (n_ssm == 0u || (off % KONT_CACHELINE) != 0u || (ssm_off % KONT_CACHELINE) != 0u ||
+        (!m->ssm_decoupled_pool && off == 0u) ||
+        (m->ssm_decoupled_pool && ssm_off == 0u)) {
         free(new_offs);
+        free(new_ssm_offs);
         free(new_kinds);
         return 0;
     }
+    /* Pure-SSM model in decoupled mode still needs a minimal 64B KV slab stride. */
+    if (m->ssm_decoupled_pool && off == 0u) off = KONT_CACHELINE;
     free(m->layer_slab_offsets);
+    free(m->ssm_slot_offsets);
     free(m->slot_kinds);
     m->layer_slab_offsets  = new_offs;
+    m->ssm_slot_offsets    = new_ssm_offs;
     m->slot_kinds          = new_kinds;
     m->logical_cache_slots = total_slots;
     m->ssm_n_layers        = n_ssm;
     m->attn_n_layers       = n_attn;
     m->hybrid_slab_bytes   = off;
+    m->ssm_pool_slot_bytes = m->ssm_decoupled_pool ? ssm_off : 0u;
     return 1;
 }
 
@@ -402,12 +434,23 @@ int32_t kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
     size_t row_b = (size_t)m->ssm_n_layers * ssm_layer_b;
     if (ssm_layer_b == 0u || ((size_t)(win_row + 1u) * row_b) > bc->spec_ssm_ring_cap_bytes) return 0;
 
-    if (kont_seq_ensure_writable_block(seq, win_blk) < 0) return 0;
-    int32_t dst_bid = seq->block_ids[win_blk];
-    if (dst_bid < 0 || (uint32_t)dst_bid >= seq->arena->max_blocks) return 0;
-
     const uint8_t *src_row = bc->spec_ssm_ring + (size_t)win_row * row_b;
-    uint8_t *dst_slab = seq->arena->slab_mem + (size_t)dst_bid * (size_t)seq->arena->bytes_per_block;
+    uint8_t *dst_slab = NULL;
+    const size_t *ssm_offs = NULL;
+    if (m->ssm_decoupled_pool) {
+        if (!seq->arena->ssm_pool || !m->ssm_slot_offsets) return 0;
+        int32_t dst_sid = kont_seq_ensure_writable_ssm_slot(seq);
+        if (dst_sid < 0 || (uint32_t)dst_sid >= seq->arena->ssm_pool->max_blocks) return 0;
+        dst_slab = seq->arena->ssm_pool->slab_mem +
+                   (size_t)dst_sid * (size_t)seq->arena->ssm_pool->bytes_per_block;
+        ssm_offs = m->ssm_slot_offsets;
+    } else {
+        if (kont_seq_ensure_writable_block(seq, win_blk) < 0) return 0;
+        int32_t dst_bid = seq->block_ids[win_blk];
+        if (dst_bid < 0 || (uint32_t)dst_bid >= seq->arena->max_blocks) return 0;
+        dst_slab = seq->arena->slab_mem + (size_t)dst_bid * (size_t)seq->arena->bytes_per_block;
+        ssm_offs = m->layer_slab_offsets;
+    }
     const uint32_t total_slots = (m->logical_cache_slots > 0u) ? m->logical_cache_slots : m->n_layers;
     const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
     const struct kont_looped_adapter *ad = m->loop_adapter;
@@ -419,7 +462,7 @@ int32_t kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
     for (uint32_t s = 0u; s < total_slots; ++s) {
         if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
             if (s < skip_lo || s >= skip_hi) {
-                memcpy(dst_slab + m->layer_slab_offsets[s],
+                memcpy(dst_slab + ssm_offs[s],
                        src_row + (size_t)ssm_slot * ssm_layer_b,
                        ssm_layer_b);
             }

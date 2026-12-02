@@ -177,6 +177,49 @@ uint32_t kont_model_vocab_size(const kont_model_t *model)       { return model ?
 uint32_t kont_model_weight_dtype(const kont_model_t *model)     { return model ? model->weight_dtype : 0u; }
 uint32_t kont_model_state_kind(const kont_model_t *model)       { return model ? model->state_kind : 0u; }
 
+int32_t kont_model_set_weight_mem_mode(kont_model_t *model, uint32_t mode) {
+    if (!model || mode > 2u) return -1;
+    model->weight_mem_mode = (uint8_t)mode;
+    return 0;
+}
+
+uint32_t kont_model_weight_mem_mode(const kont_model_t *model) {
+    return model ? (uint32_t)model->weight_mem_mode : 0u;
+}
+
+uint64_t kont_model_mmap_bytes(const kont_model_t *model) {
+    return (model && model->mmap_base) ? (uint64_t)model->mmap_size : 0ULL;
+}
+
+int32_t kont_model_set_ssm_pool_config(kont_model_t *model, uint32_t state_mode, uint32_t decoupled) {
+    if (!model || model->state_kind != (uint32_t)KONT_STATE_SSM_SNAPSHOT) return -1;
+    if (state_mode > 2u || decoupled > 1u) return -1;
+    if (state_mode == 2u && model->ssm_head_k_dim != 128u) return -1;
+    uint8_t prev_mode = model->ssm_state_mode;
+    uint8_t prev_dec  = model->ssm_decoupled_pool;
+    model->ssm_state_mode     = (uint8_t)state_mode;
+    model->ssm_decoupled_pool = (uint8_t)decoupled;
+    if (!kont_hybrid_ssm_recompute_slab_layout(model)) {
+        model->ssm_state_mode     = prev_mode;
+        model->ssm_decoupled_pool = prev_dec;
+        (void)kont_hybrid_ssm_recompute_slab_layout(model);
+        return -1;
+    }
+    return 0;
+}
+
+uint32_t kont_model_ssm_pool_slot_bytes(const kont_model_t *model) {
+    return model ? (uint32_t)model->ssm_pool_slot_bytes : 0u;
+}
+
+uint32_t kont_model_ssm_state_mode(const kont_model_t *model) {
+    return model ? (uint32_t)model->ssm_state_mode : 0u;
+}
+
+uint32_t kont_model_ssm_decoupled(const kont_model_t *model) {
+    return model ? (uint32_t)model->ssm_decoupled_pool : 0u;
+}
+
 /* ADR-0030 (Quint Spec #38 & Lean Thms 136--137): Canonical state-aware prefix
  * boundary contract shared identically by C11 and Gerbil serving planes.
  * - PAGED_KV / MLA_LATENT (slot-addressed): exact token reuse up to plen-1, ceil blocks.
@@ -366,8 +409,11 @@ void kont_model_destroy(kont_model_t *m) {
     free(m->layer_kinds);
     free(m->slot_kinds);
     free(m->layer_slab_offsets);
+    free(m->ssm_slot_offsets);
     kont_looped_adapter_destroy(m->loop_adapter);
     m->loop_adapter = NULL;
+    kont_mtp_head_destroy(m->mtp_head);
+    m->mtp_head = NULL;
     free(m->hadamard_signs);
     m->hadamard_signs = NULL;
     free(m->hadamard_signs_qdim);
@@ -481,7 +527,9 @@ void kont_batch_ctx_destroy(kont_batch_ctx_t *bc) {
     free(bc->Q); free(bc->K);  free(bc->V);
     free(bc->HB); free(bc->HB2);
     free(bc->att); free(bc->logits);
-    free(bc->spec_ssm_ring);
+    if (bc->spec_ssm_ring && bc->spec_ssm_ring_cap_bytes > 0u) {
+        munmap(bc->spec_ssm_ring, bc->spec_ssm_ring_cap_bytes);
+    }
     kont_hybrid_ssm_cpu_scratch_destroy(bc->ssm_cpu_scratch);
     kont_mla_moe_cpu_scratch_destroy(bc->mla_moe_cpu_scratch);
     free(bc->gqa_worker_att);
@@ -501,10 +549,18 @@ int32_t kont_batch_ensure_spec_ssm_ring(kont_batch_ctx_t *bc, const kont_model_t
     size_t page_sz = (ps > 0) ? (size_t)ps : 4096u;
     if (page_sz < 4096u) page_sz = 4096u;
     size_t alloc_b = (need + page_sz - 1u) & ~(page_sz - 1u);
-    void *ptr = NULL;
-    if (posix_memalign(&ptr, page_sz, alloc_b) != 0 || !ptr) return 0;
-    memset(ptr, 0, alloc_b);
-    free(bc->spec_ssm_ring);
+#if defined(MAP_ANON)
+    const int map_anon = MAP_ANON;
+#elif defined(MAP_ANONYMOUS)
+    const int map_anon = MAP_ANONYMOUS;
+#else
+    const int map_anon = 0;
+#endif
+    void *ptr = mmap(NULL, alloc_b, PROT_READ | PROT_WRITE, MAP_PRIVATE | map_anon, -1, 0);
+    if (ptr == MAP_FAILED) return 0;
+    if (bc->spec_ssm_ring && bc->spec_ssm_ring_cap_bytes > 0u) {
+        munmap(bc->spec_ssm_ring, bc->spec_ssm_ring_cap_bytes);
+    }
     bc->spec_ssm_ring = (uint8_t *)ptr;
     bc->spec_ssm_ring_cap_bytes = alloc_b;
     return 1;

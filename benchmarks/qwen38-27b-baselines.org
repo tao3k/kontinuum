@@ -103,6 +103,57 @@ and fail-closed =KONTINUUM_MAX_MEM_MB= physical footprint admission in
 | Live =kontinuum-serve= Looped =T=3= (HTTP/SSE, =fast=, =KONTINUUM_LOOP_OVERLAY=) | Sync =1,236.8 ms= (=" Paris."=); SSE TTFT =1,485.8 ms=, ITL =197.7 ms= (="Paris"=) | =9,593 MB= (=9.37 GiB=) | Ready in =21.9 s= (incl. calib), =scheme_owned=true=, =SHUTDOWN_OK live=0 dram=0= |
 | Live =kontinuum-serve= Negative Control (=KONTINUUM_MAX_MEM_MB=2048=) | Fail-closed exit code =70= before serving | =8,837 MB > 2,048 MB= | Clean teardown of engine, arena, model, and tokenizer |
 
+** 5--6 GiB-Class Ultra-Low-RSS Deployment: Zero-Copy =mmap= Metal Weights & Decoupled =O(1)= COW Hybrid-SSM Pool (Wave B1)
+
+Wave B1 eliminates the 5.8--6.8 GiB anonymous GPU weight allocation and decouples
+per-block GQA KV storage from recurrent Hybrid-SSM snapshots:
+- *Single-Buffer Zero-Copy =mmap= Metal Weights* (=KONT_DAG_METAL_MMAP_WEIGHTS=):
+  wraps the page-aligned read-only GGUF =mmap= once via =newBufferWithBytesNoCopy=
+  and dispatches all 32B-aligned tensor views via Metal =offset:= (0 MiB anonymous
+  weight RAM; 0-ULP safe; ~0.48 s C11 load, 1.36--3.11 s cold HTTP/SSE ready).
+- *Decoupled =O(1)= COW Hybrid-SSM State Pool* (=arena->ssm_pool=): separates
+  small GQA KV slabs (=2.12 MiB= =Q8_0= / =4.00 MiB= =F16=) from recurrent SSM
+  slots (=42.75 MiB= Split-SoA =Q8_0= / =75.25 MiB= =F16= / =149.6 MiB= =F32=),
+  giving a *70.6x* KV slab reduction (64 KV blocks = 4K ctx in 136 MiB instead of
+  9.6 GiB!). Uses lowest-index packing, Pass-1 pre-pin COW safety (=0= spurious
+  per-token copies), dynamic high-water GPU prefix binding
+  (=kont_metal_ssm_pool_sync=), and race-free
+  =gen++ -> MADV_FREE_REUSABLE -> CAS 1->0= reclamation
+  (=kont_engine_reclaim_idle_gpu_mem=).
+
+Honest Dual-Metric RAM Accounting (Apple M2 Pro, real 27B =5.582 GiB= GGUF, 4K ctx = 64 KV blks + 12 SSM slots):
+
+| Workload (Real 27B on Apple M2 Pro, 200 GB/s) | Measured Speed / Latency | True =phys_footprint= (Anon + Wired GPU) | Total Unified RAM (incl. Clean =mmap= File Cache) | Regime & Drain |
+|-----------------------------------------------+--------------------------+------------------------------------------+---------------------------------------------------+----------------|
+| C11 =Q8_KV + Q8_SSM= (=FastCommodity=, =MMAP=) | =B=1=: =8.50--9.63 tok/s=; =P=128=: =55.4 tok/s=; =COW K=4=: =11.09 tok/s= | Idle =119 MiB= / =B=1= *=149 MiB=* / =K=4= =471 -> 257 MiB= | *=5.46 GiB=* active / *=5.73 GiB=* full-file (< half of upstream =12.1 GiB=!) | =FastCommodity=, =load=478 ms=, =drain=(0,0)= |
+| C11 =Q8_KV + F16_SSM= (=FastCommodity=, =MMAP=) | =B=1=: =8.62--9.20 tok/s=; =P=128=: =48.3 tok/s= | =B=1= *=147 MiB=* / =K=4= =644 -> 256 MiB= | *=5.73 GiB=* full-file | =FastCommodity=, exact output, =drain=(0,0)= |
+| C11 =F16_KV + F32_SSM= (=Audit0ULP=, =MMAP=) | =B=1=: =8.71 tok/s= | =B=1= *=145 MiB=* / =K=4= =1,001 -> 522 MiB= | *=5.73 GiB=* full-file | =Audit0ULP= (0-ULP safe), =drain=(0,0)= |
+| Live =kontinuum-serve= Base =T=1= (=KONTINUUM_MAX_MEM_MB=2048=) | Ready *=3,114 ms=*; Sync =" Paris."=; SSE TTFT =870.9 ms= | Startup *=189 MB=* / Idle =358 MB= | =6,074 MB= (=5.93 GiB=, =mmap_file=5,716 MB=) | =weight_mem=mmap_zero_copy=, =SHUTDOWN_OK (0,0,0)= |
+| Live =kontinuum-serve= Looped =T=3= (=ckpt_200=, =KONTINUUM_MAX_MEM_MB=2048=) | Ready *=1,359 ms=*; Sync =" Paris."=; SSE TTFT =1,363.1 ms= | Startup *=813 MB=* / Idle =1,009 MB= | =6,725 MB= (=6.57 GiB=, =mmap_file=5,716 MB=) | =SHUTDOWN_OK (0,0,0)= |
+| Fail-Closed Negative Controls (=MAX_MEM=32 MB=; =Audit0ULP+Q8_SSM=) | Rejected before serving (=rc=70=) | — | — | Clean fail-closed teardown |
+
+** Zero-Extra-RAM Self-Speculation, Dynamic Depth & Reclaimable =mmap= Step-Ring (Wave B2)
+
+Wave B2 closes cross-block decoupled-SSM speculative rewind
+(=kont_seq_fork_prefix= SSM slot retention), adds 1-ns zero-refold =T=1 <-> T=3=
+switching (=folded_for_passes=), draft-free =T=1 -> T=3= self-speculation
+(=kont_engine_looped_self_spec_step=), SRFI-226 entropy/margin dynamic depth
+(=kont_engine_dynamic_depth_step=), optional zero-copy =mtp.*= head binding
+(=has_mtp=0= on local =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=), Pareto-optimal
+small-batch =PTQ1_0= dispatch (=B=1: fast_b1=, =B=2..4: fast_b4 0-ULP=,
+=B=5..8: 6 KB 8x16 AMX=, =B=9..47: 16x64 AMX=, =B>=48: 64x64 AMX=), and
+demand-zero =mmap(MAP_ANON)= reclaimable =spec_ssm_ring= (dropping =dlen=7=
+speculative =phys_footprint= *4.6x* from =1,038 MiB -> 225 MiB=):
+
+| Wave B2 Workload (Real 27B M2 Pro, Decoupled =Q8_KV+Q8_SSM=) | =MMAP= Zero-Copy (=phys_footprint=) | =Q2T= Anonymous (=phys_footprint=) | Parity & Drain |
+|--------------------------------------------------------------+-------------------------------------+------------------------------------+----------------|
+| Base =T=1= Serial =B=1= vs ADR-0043 Lineage Spec (=tau=2.58=) | =9.35 -> 9.70 tok/s= (*1.04x*, =384 MiB=) | =8.93 -> 9.40 tok/s= (*1.05x*, =6,875 MiB=) | =lossless_exact=1=, =drain=(0,0)= |
+| Looped =T=3= Structured: Serial vs Lossless Hybrid Spec (=tau=3.80=) | =5.65 -> 6.02 tok/s= (*1.06x*, =988 MiB=) | =5.30 -> 5.52 tok/s= (*1.04x*, =7,592 MiB=) | =lossless_exact=1=, =drain=(0,0)= |
+| Looped =T=3= Structured: SRFI-226 Dynamic Depth (=T=1 <-> T=3=, =w=1=) | =5.65 -> 6.19 tok/s= (*1.10x*, 15 =T=1= / 4 =T=3=) | =5.30 -> 5.94 tok/s= (*1.12x*) | =drain=(0,0)= |
+| Looped =T=3= Open Reasoning (0 lineage overlap): Dynamic Depth (=w=1=) | =5.66 -> 5.72 tok/s= (*1.01x*, 13 =T=1= / 6 =T=3=) | =5.24 -> 5.20 tok/s= (=0.99x=) | =drain=(0,0)= |
+| Looped =T=3= Open Reasoning: Pure =T=1 -> T=3= Self-Spec (=tau=3.17=) | =3.74 tok/s= (=0.66x=, =exact=1=) | =3.59 tok/s= (=0.68x=, =exact=1=) | Lossless; bottlenecked by =T=1= draft + =B=4..5= base-3 unpack (Wave B3 target) |
+| =kontinuum-serve= =KONTINUUM_SELF_SPEC= (=off / looped / dynamic=) | Wired via =server/self-spec.ss= + =/health= & =/metrics= | Same | Fail-closed when =loop_max_passes <= 1= |
+
 * Root-Cause Attribution & Remaining Roofline Gap
 
 ** Eliminated Bottlenecks (100% Inside Leaf Metal Kernels — 0% Scheme Overhead)
@@ -162,7 +213,7 @@ and fail-closed =KONTINUUM_MAX_MEM_MB= physical footprint admission in
 
 * Formal Guarantees Covering These Kernels & Stress Bounds
 
-- *Lean 4*: [[file:../dev/proofs/lean/Ptq1AlgebraicCollapseAndRoofline.lean][Ptq1AlgebraicCollapseAndRoofline.lean]] (exact telescoping identity for all 256 bytes + IEEE-754 FP32 exactness, uniform 8-lane/block zero-divergence bijection, dual-regime custody & 16--32 KiB SRAM bounds, concurrent =T=3= COW stress memory ceiling & zero-leak drain) and [[file:../dev/proofs/lean/Ptq1Q2tBijectionAndServeDag.lean][Ptq1Q2tBijectionAndServeDag.lean]] (exact =PTQ1_0 <-> Q2T= 34 B/128-wt bijection, IEEE-754 =0x6400= FP16 magic unpack exactness, 16.0 KiB Direct-=A_f16= =8x64=/=64x64= SRAM bounds, Scheme-DAG =Audit0ULP= fail-closed mask, and zero-duplicate streaming upload budget).
-- *Quint*: [[file:../dev/proofs/quint/ptq1-roofline-stress-regime/ptq1_roofline_stress_regime.qnt][ptq1_roofline_stress_regime.qnt]] (dual-regime dispatch custody, roofline invariants, and concurrent COW stress admission) and [[file:../dev/proofs/quint/ptq1-q2t-dag-custody/ptq1_q2t_dag_custody.qnt][ptq1_q2t_dag_custody.qnt]] (Scheme-owned =Q2T= / =state_f16= / AMX prefill custody, zero-padded =B_pad= bounds, and fail-closed memory budget admission with 5 adversarial mutants).
-- *CBMC*: [[file:../dev/proofs/cbmc/qwen35-ptq1-ops-c11/harness.c][qwen35-ptq1-ops-c11/harness.c]] (bit-accurate C11 verification of =PTQ1_0= algebraic collapse + =qwen35_ops.h=) and [[file:../dev/proofs/cbmc/q2t-bijection-dag-c11/harness.c][q2t-bijection-dag-c11/harness.c]] (bit-accurate C11 verification of strided 16/8/2 =PTQ1_0 <-> Q2T= packing, =0x6400= FP16 magic, and =kont_dag_desc_validate= fail-closed rejection with 4 negative mutants).
-- *SysML v2*: [[file:../dev/sysml/compiler/structural-context/looped-recurrent-depth-ptq1.sysml][looped-recurrent-depth-ptq1.sysml]] (structural requirements for =Q2T= zero-duplicate streaming custody, =state_f16= GDN DRAM compression, Scheme-DAG sovereignty, and fail-closed =KONTINUUM_MAX_MEM_MB= admission).
+- *Lean 4*: [[file:../dev/proofs/lean/Ptq1AlgebraicCollapseAndRoofline.lean][Ptq1AlgebraicCollapseAndRoofline.lean]] (exact telescoping identity for all 256 bytes + IEEE-754 FP32 exactness, uniform 8-lane/block zero-divergence bijection, dual-regime custody & 16--32 KiB SRAM bounds, concurrent =T=3= COW stress memory ceiling & zero-leak drain), [[file:../dev/proofs/lean/Ptq1Q2tBijectionAndServeDag.lean][Ptq1Q2tBijectionAndServeDag.lean]] (exact =PTQ1_0 <-> Q2T= 34 B/128-wt bijection, IEEE-754 =0x6400= FP16 magic unpack exactness, 16.0 KiB Direct-=A_f16= =8x64=/=64x64= SRAM bounds, Scheme-DAG =Audit0ULP= fail-closed mask, and zero-duplicate streaming upload budget), [[file:../dev/proofs/lean/MmapZeroCopyAndDecoupledSsmPool.lean][MmapZeroCopyAndDecoupledSsmPool.lean]] (Wave B1: 7 theorems covering zero-copy =mmap= offset bounds, 70.6x KV slab decoupling, Split-SoA =Q8_0= SSM 42.75 MiB layout, dynamic high-water prefix residency, race-free =gen++ -> MADV_FREE -> CAS 1->0=, =Audit0ULP= shrunk-SSM custody, and sub-6 GiB 27B 4K unified RAM ceiling), and [[file:../dev/proofs/lean/LoopedSelfSpecAndDynamicDepth.lean][LoopedSelfSpecAndDynamicDepth.lean]] (Wave B2: 6 theorems covering 1-ns zero-refold pass switching, lossless =T=1 -> T=3= serial equivalence, cross-block decoupled-SSM speculative rewind preservation, SRFI-226 dynamic depth watermark monotonicity, zero extra weight RAM / optional MTP, and speedup dominance).
+- *Quint*: [[file:../dev/proofs/quint/ptq1-roofline-stress-regime/ptq1_roofline_stress_regime.qnt][ptq1_roofline_stress_regime.qnt]], [[file:../dev/proofs/quint/ptq1-q2t-dag-custody/ptq1_q2t_dag_custody.qnt][ptq1_q2t_dag_custody.qnt]], [[file:../dev/proofs/quint/mmap-decoupled-ssm-pool/mmap_decoupled_ssm_pool.qnt][mmap_decoupled_ssm_pool.qnt]] (Wave B1: 2,000 traces x 40 steps, 5/5 mutants caught), and [[file:../dev/proofs/quint/looped-self-spec-dynamic-depth/looped_self_spec_dynamic_depth.qnt][looped_self_spec_dynamic_depth.qnt]] (Wave B2: 2,000 traces x 40 steps, 5/5 mutants caught).
+- *CBMC*: [[file:../dev/proofs/cbmc/qwen35-ptq1-ops-c11/harness.c][qwen35-ptq1-ops-c11/harness.c]], [[file:../dev/proofs/cbmc/q2t-bijection-dag-c11/harness.c][q2t-bijection-dag-c11/harness.c]], [[file:../dev/proofs/cbmc/mmap-decoupled-ssm-c11/harness.c][mmap-decoupled-ssm-c11/harness.c]] (Wave B1: 424/424 properties, 4/4 mutants =rc=10=), and [[file:../dev/proofs/cbmc/looped-self-spec-c11/harness.c][looped-self-spec-c11/harness.c]] (Wave B2: 4/4 mutants =rc=10=).
+- *SysML v2*: [[file:../dev/sysml/compiler/structural-context/looped-recurrent-depth-ptq1.sysml][looped-recurrent-depth-ptq1.sysml]] (structural requirements for =Q2T= streaming custody, =mmap= zero-copy weights, decoupled =O(1)= COW Hybrid-SSM pool, Scheme-DAG sovereignty, fail-closed =KONTINUUM_MAX_MEM_MB= admission, and Wave B2 zero-extra-RAM self-speculation + dynamic depth).

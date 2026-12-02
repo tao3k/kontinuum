@@ -87,6 +87,22 @@
           (and (fx= rc 1)
                (= (c-kont-engine-active-dag-digest engine) d.digest)))))))
 
+;;; Derive model-driven memory/state DAG overrides so `/health` and Metal hot loops
+;;; stay synchronized with `weight_mem_mode` and `ssm_state_mode` across repairs.
+(def (model-memory-dag-overrides model (audit? : :boolean))
+  => :list
+  (let ((wmode (c-kont-model-weight-mem-mode model))
+        (smode (c-kont-model-ssm-state-mode model))
+        (ov '()))
+    (when (fx= wmode 1)
+      (set! ov (cons (cons 'metal-mmap-weights? #t)
+                     (cons (cons 'metal-ptq1-q2t? #f) ov))))
+    (when (fx= wmode 2)
+      (set! ov (cons (cons 'metal-mmap-weights? #f) ov)))
+    (when (and (not audit?) (fx= smode 2))
+      (set! ov (cons (cons 'metal-gdn-state-q8? #t) ov)))
+    ov))
+
 ;;; Startup installation called right after `calibrate-hardware-wave-curve!` in
 ;;; `kontinuum-serve`. Reads operator env overrides ONCE inside Scheme.
 (def (install-server-dag! (st : server-state) (regime : :symbol := 'mixed))
@@ -101,8 +117,9 @@
            (gen        (if (lowered-dag? prev)
                          (fx+ (lowered-dag-generation prev) 1)
                          1))
+           (ov         (model-memory-dag-overrides s.model audit?))
            (dag        (compile-scheme-dag backend audit? b-ridge gen regime
-                                           arch-kind n-layers #t '())))
+                                           arch-kind n-layers #t ov)))
       (unless (install-lowered-dag-on-engine! s.engine dag)
         (error "Fail-closed rejection installing Scheme Compute DAG onto engine"
                backend arch-kind audit?))
@@ -123,13 +140,14 @@
            (b-ridge (if (fx> new-b-ridge 0) new-b-ridge (hw-b-ridge)))
            (audit?  (fx= s.deterministic-gemm 1))
            (nlayers (c-kont-model-n-layers s.model))
+           (eff-ov  (if (pair? overrides) overrides (model-memory-dag-overrides s.model audit?)))
            (was-prev? (lowered-dag? prev))
            (next    (if was-prev?
-                      (repair-scheme-dag prev new-regime b-ridge audit? nlayers #f overrides)
+                      (repair-scheme-dag prev new-regime b-ridge audit? nlayers #f eff-ov)
                       (compile-scheme-dag (c-kont-engine-backend-name s.engine)
                                           audit? b-ridge 1 new-regime
                                           (model->dag-arch-kind s.model)
-                                          nlayers #f overrides))))
+                                          nlayers #f eff-ov))))
       (unless (install-lowered-dag-on-engine! s.engine next)
         (error "Fail-closed rejection during incremental Scheme DAG hot-swap"
                new-regime b-ridge))
@@ -163,12 +181,13 @@
          (do-swap!
           (lambda ()
             (let* ((was-prev? (lowered-dag? cur))
+                   (ov (model-memory-dag-overrides model audit?))
                    (next (if was-prev?
-                           (repair-scheme-dag cur observed-regime eff-ridge audit? nlayers #f '())
+                           (repair-scheme-dag cur observed-regime eff-ridge audit? nlayers #f ov)
                            (compile-scheme-dag (c-kont-engine-backend-name engine)
                                                audit? eff-ridge 1 observed-regime
                                                (model->dag-arch-kind model)
-                                               nlayers #f '()))))
+                                               nlayers #f ov))))
               (unless (install-lowered-dag-on-engine! engine next)
                 (error "Fail-closed rejection during closed-loop Scheme DAG hot-swap"
                        observed-regime eff-ridge))
@@ -263,7 +282,9 @@
               ("cuda_graph_max_batch" d.cuda-graph-max-batch)
               ("metal_ptq1_q2t" (not (= (bitwise-and eng-flags +dag-metal-ptq1-q2t+) 0)))
               ("metal_gdn_state_f16" (not (= (bitwise-and eng-flags +dag-metal-gdn-state-f16+) 0)))
-              ("metal_ptq1_amx_prefill" (not (= (bitwise-and eng-flags +dag-metal-ptq1-amx-prefill+) 0)))))
+              ("metal_ptq1_amx_prefill" (not (= (bitwise-and eng-flags +dag-metal-ptq1-amx-prefill+) 0)))
+              ("metal_mmap_weights" (not (= (bitwise-and eng-flags +dag-metal-mmap-weights+) 0)))
+              ("metal_gdn_state_q8" (not (= (bitwise-and eng-flags +dag-metal-gdn-state-q8+) 0)))))
       (hash ("owner" (if owned? "gerbil-scheme" "default-c11-fallback"))
             ("scheme_owned" owned?)
             ("dag_digest_fnv64" (number->string eng-digest 16))

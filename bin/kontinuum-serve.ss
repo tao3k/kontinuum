@@ -27,6 +27,7 @@
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/self-spec
         :tao3k/kontinuum/server/mode-selector
         :tao3k/kontinuum/server/hw-calibration
         :tao3k/kontinuum/server/dfa-tools
@@ -265,6 +266,10 @@
          (format-req (or (getenv "KONTINUUM_FORMAT" #f) "auto"))
          (dtype-req (or (getenv "KONTINUUM_DTYPE" #f) "q4_0"))
          (kv-dtype-req (or (getenv "KONTINUUM_KV_DTYPE" #f) "auto"))
+         (weight-mem-req (or (getenv "KONTINUUM_WEIGHT_MEM" #f) "auto"))
+         (ssm-decoupled-req (or (getenv "KONTINUUM_SSM_DECOUPLED" #f) "auto"))
+         (ssm-state-req (or (getenv "KONTINUUM_SSM_STATE" #f) "auto"))
+         (ssm-slots-env (getenv "KONTINUUM_SSM_SLOTS" #f))
          (max-seq-len (env-int "KONTINUUM_MAX_SEQ_LEN" 4096))
          (max-batch (env-int "KONTINUUM_MAX_BATCH" 16))
          (tpb-env (getenv "KONTINUUM_TOKENS_PER_BLOCK" #f))
@@ -285,6 +290,15 @@
          (loop-omega (let* ((s (getenv "KONTINUUM_LOOP_OMEGA" #f))
                             (n (and s (string->number s))))
                        (if (real? n) (exact->inexact n) 0.5)))
+         (self-spec-req (or (getenv "KONTINUUM_SELF_SPEC" #f) "off"))
+         (dd-margin (let* ((s (getenv "KONTINUUM_DYNAMIC_DEPTH_MARGIN" #f))
+                           (n (and s (string->number s))))
+                      (if (real? n) (exact->inexact n) 1.5)))
+         (dd-prob (let* ((s (getenv "KONTINUUM_DYNAMIC_DEPTH_PROB" #f))
+                         (n (and s (string->number s))))
+                    (if (real? n) (exact->inexact n) 0.70)))
+         (self-spec-win (env-int "KONTINUUM_SELF_SPEC_WINDOW"
+                                 (if (string=? self-spec-req "looped") 4 1)))
          (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 64))
          (pf-chunk-mode (or (getenv "KONTINUUM_PREFILL_CHUNK_MODE" #f) "adaptive"))
          (pf-chunk-max (if (string=? pf-chunk-mode "fixed")
@@ -322,27 +336,121 @@
                   (c-kont-model-destroy model)
                   (c-kont-tok-destroy tok)
                   (error "Failed to attach KONTINUUM_LOOP_OVERLAY" loop-overlay))))
+           (_ (cond
+               ((or (string=? self-spec-req "off") (string=? self-spec-req "auto"))
+                (configure-self-spec! "off" dd-margin dd-prob self-spec-win 1))
+               ((or (string=? self-spec-req "looped") (string=? self-spec-req "dynamic"))
+                (unless (fx> (c-kont-model-loop-max-passes model) 1)
+                  (c-kont-model-destroy model)
+                  (c-kont-tok-destroy tok)
+                  (error "Fail-closed KONTINUUM_SELF_SPEC requires KONTINUUM_LOOP_OVERLAY with max_passes > 1"
+                         self-spec-req))
+                (configure-self-spec! self-spec-req dd-margin dd-prob self-spec-win
+                                      (c-kont-model-loop-passes model)))
+               (else
+                (c-kont-model-destroy model)
+                (c-kont-tok-destroy tok)
+                (error "Unknown KONTINUUM_SELF_SPEC mode (expected off|looped|dynamic)"
+                       self-spec-req))))
            (model-name (resolve-model-identity model))
-           (_ (unless (string=? kv-dtype-req "auto")
+           (w-dtype (c-kont-model-weight-dtype model))
+           (backend-canon (if (string=? backend-req "auto")
+                            (cond ((= (c-kont-backend-available "metal") 1) "metal")
+                                  ((= (c-kont-backend-available "cuda") 1) "cuda")
+                                  (else "cpu"))
+                            backend-req))
+           (det-flag (c-kont-linear-resolve-det-flag backend-canon linear-mode-req w-dtype))
+           (_ (when (fx< det-flag 0)
+                (c-kont-model-destroy model)
+                (c-kont-tok-destroy tok)
+                (error "Fail-closed KONTINUUM_LINEAR_MODE custody violation"
+                       linear-mode-req backend-canon (c-kont-dtype-name w-dtype))))
+           ;; Wave B1: Zero-copy single-buffer mmap Metal weight views (default on >= 2 GiB mmap models).
+           (mmap-bytes (c-kont-model-mmap-bytes model))
+           (wmem-mode (cond ((string=? weight-mem-req "mmap") 1)
+                            ((string=? weight-mem-req "q2t") 2)
+                            ((and (string=? weight-mem-req "auto")
+                                  (> mmap-bytes 0)
+                                  (or (fx= w-dtype 11) (>= mmap-bytes 2147483648)))
+                             1)
+                            (else 0)))
+           (_ (when (fx> wmem-mode 0)
+                (unless (fx= (c-kont-model-set-weight-mem-mode model wmem-mode) 0)
+                  (c-kont-model-destroy model)
+                  (c-kont-tok-destroy tok)
+                  (error "Unsupported KONTINUUM_WEIGHT_MEM for model" weight-mem-req))))
+           ;; Wave B1: Decoupled O(1) COW Hybrid-SSM State Pool (F32 / F16 / Split-SoA Q8_0).
+           (is-hybrid-ssm? (fx= (c-kont-model-state-kind model) 2))
+           (ssm-decoupled
+            (if (not is-hybrid-ssm?)
+              0
+              (cond ((string=? ssm-decoupled-req "1") 1)
+                    ((string=? ssm-decoupled-req "0") 0)
+                    ((>= (c-kont-model-ssm-snapshot-bytes model) 1048576) 1)
+                    (else 0))))
+           (ssm-state-mode
+            (if (not is-hybrid-ssm?)
+              0
+              (cond ((string=? ssm-state-req "f32") 0)
+                    ((string=? ssm-state-req "f16") 1)
+                    ((or (string=? ssm-state-req "q8") (string=? ssm-state-req "q8_0")) 2)
+                    ((fx= det-flag 1) 0)
+                    ((and (fx= ssm-decoupled 1) (fx= (c-kont-model-ssm-head-k-dim model) 128)) 2)
+                    ((fx= ssm-decoupled 1) 1)
+                    (else 0))))
+           (_ (when (and is-hybrid-ssm? (fx= det-flag 1) (fx> ssm-state-mode 0))
+                (c-kont-model-destroy model)
+                (c-kont-tok-destroy tok)
+                (error "Fail-closed KONTINUUM_SSM_STATE shrunk F16/Q8_0 slab disallowed in Audit0ULP mode"
+                       ssm-state-req)))
+           (_ (when is-hybrid-ssm?
+                (unless (fx= (c-kont-model-set-ssm-pool-config model ssm-state-mode ssm-decoupled) 0)
+                  (c-kont-model-destroy model)
+                  (c-kont-tok-destroy tok)
+                  (error "Unsupported KONTINUUM_SSM_STATE / KONTINUUM_SSM_DECOUPLED for model"
+                         ssm-state-req ssm-decoupled))))
+           (_ (if (string=? kv-dtype-req "auto")
+                (when (and is-hybrid-ssm? (fx= ssm-decoupled 1) (fx= det-flag 0))
+                  (let ((q8-id (c-kont-dtype-parse "q8_0")))
+                    (when (fx>= q8-id 0)
+                      (c-kont-model-set-kv-dtype model q8-id))))
                 (let ((kv-dt-id (c-kont-dtype-parse kv-dtype-req)))
                   (when (or (fx< kv-dt-id 0)
                             (not (fx= (c-kont-model-set-kv-dtype model kv-dt-id) 0)))
+                    (c-kont-model-destroy model)
+                    (c-kont-tok-destroy tok)
                     (error "Unsupported or incompatible KONTINUUM_KV_DTYPE for model" kv-dtype-req)))))
            (digit-tbl (build-digit-token-table tok (c-kont-model-vocab-size model)))
            (kv-bytes (c-kont-model-kv-block-bytes model))
+           (ssm-slot-bytes (c-kont-model-ssm-pool-slot-bytes model))
            ;; Declarative fail-closed physical memory budget governance:
-           ;; auto-cap default arena at 2.0 GiB on large-slab models (preventing 1024 x 153 MB = 157 GB OOM)
-           ;; and fail-closed whenever explicit KONTINUUM_MAX_MEM_MB would be exceeded.
+           ;; demand-paged virtual arena + prefix-bound decoupled SSM pool.
+           (min-ctx-blks (fxmax 16 (fx+ (fxquotient (fx+ max-seq-len tpb -1) tpb) 8)))
            (arena-blocks (if (and arena-blocks-env (fx> (string-length arena-blocks-env) 0))
                            (env-int "KONTINUUM_ARENA_BLOCKS" 1024)
-                           (fxmin 1024 (fxmax 8 (quotient (* 2048 1024 1024) (fxmax 1 kv-bytes))))))
-           (arena-mb (quotient (* arena-blocks kv-bytes) (* 1024 1024)))
-           (_ (when (and (fx> max-mem-mb 0) (> arena-mb max-mem-mb))
+                           (if (fx= ssm-decoupled 1)
+                             (fxmin 1024 (fxmax min-ctx-blks (quotient (* 512 1024 1024) (fxmax 1 kv-bytes))))
+                             (fxmin 1024 (fxmax 8 (quotient (* 2048 1024 1024) (fxmax 1 kv-bytes)))))))
+           (ssm-slots (if (fx= ssm-decoupled 1)
+                        (if (and ssm-slots-env (fx> (string-length ssm-slots-env) 0))
+                          (env-int "KONTINUUM_SSM_SLOTS" 12)
+                          (fxmax 8 (fxmin 32 (fx* max-batch 2))))
+                        0))
+           (min-commit-mb (if (fx= ssm-decoupled 1)
+                            (quotient (+ (* (fxmin arena-blocks 8) kv-bytes) ssm-slot-bytes) (* 1024 1024))
+                            (quotient (* arena-blocks kv-bytes) (* 1024 1024))))
+           (_ (when (and (fx> max-mem-mb 0) (> min-commit-mb max-mem-mb))
                 (c-kont-model-destroy model)
                 (c-kont-tok-destroy tok)
                 (error "Fail-closed KONTINUUM_MAX_MEM_MB budget exceeded before arena creation"
-                       arena-mb max-mem-mb arena-blocks kv-bytes)))
+                       min-commit-mb max-mem-mb arena-blocks kv-bytes ssm-slot-bytes)))
            (arena (c-kont-arena-create arena-blocks kv-bytes))
+           (_ (when (and (fx= ssm-decoupled 1) (fx> ssm-slots 0) (fx> ssm-slot-bytes 0))
+                (unless (fx= (c-kont-arena-attach-ssm-pool arena ssm-slots ssm-slot-bytes) 0)
+                  (c-kont-arena-destroy arena)
+                  (c-kont-model-destroy model)
+                  (c-kont-tok-destroy tok)
+                  (error "Failed to attach decoupled SSM pool" ssm-slots ssm-slot-bytes))))
            (engine (c-kont-engine-create backend-req model arena gpu-batch max-seq-len))
            (rss-after-init-mb (quotient (c-kont-process-rss-kb) 1024))
            (_ (when (and (fx> max-mem-mb 0) (> rss-after-init-mb max-mem-mb))
@@ -353,11 +461,6 @@
                 (error "Fail-closed KONTINUUM_MAX_MEM_MB physical footprint budget exceeded"
                        rss-after-init-mb max-mem-mb)))
            (active-backend (c-kont-engine-backend-name engine))
-           (w-dtype (c-kont-model-weight-dtype model))
-           (det-flag (c-kont-linear-resolve-det-flag active-backend linear-mode-req w-dtype))
-           (_ (when (fx< det-flag 0)
-                (error "Fail-closed KONTINUUM_LINEAR_MODE custody violation"
-                       linear-mode-req active-backend (c-kont-dtype-name w-dtype))))
            (linear-mode-canon (if (fx= det-flag 1) "audit" "fast"))
            (_ (when (and (string=? linear-mode-canon "fast")
                          (string=? active-backend "metal")
@@ -430,7 +533,18 @@
                  " | KV: " (c-kont-dtype-name (c-kont-model-kv-dtype model))
                  " | Plan: " (c-kont-engine-active-plan-id engine)
                  " | DAG: " (number->string (c-kont-engine-active-dag-digest engine) 16)
-                 " | RSS: " (quotient (c-kont-process-rss-kb) 1024) " MB"
+                 " | Footprint: " (quotient (c-kont-process-rss-kb) 1024) " MB"
+                 " | MmapFile: " (quotient (c-kont-model-mmap-bytes model) (* 1024 1024)) " MB"
+                 (if (fx= (c-kont-model-ssm-decoupled model) 1)
+                   (string-append " | DecoupledSSM: "
+                                  (cond ((fx= (c-kont-model-ssm-state-mode model) 2) "q8_0")
+                                        ((fx= (c-kont-model-ssm-state-mode model) 1) "f16")
+                                        (else "f32"))
+                                  "x" (number->string (c-kont-arena-ssm-capacity arena)))
+                   "")
+                 (if (not (string=? (self-spec-mode) "off"))
+                   (string-append " | SelfSpec: " (self-spec-mode))
+                   "")
                  " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms"
                  (if (serve-ensemble-handle? ens-hdl)
                    (string-append " | Ensemble: " (serve-ensemble-handle-did ens-hdl)
@@ -445,12 +559,16 @@
       (stop-serve-ensemble-listener! ens-hdl)
       (shutdown-default-smp-pool!)
       (sweep-expired-sessions! st #t)
+      (c-kont-engine-reclaim-idle-gpu-mem engine)
       (c-kont-arena-trim-dram-pool arena)
       (shutdown-kv-disk-store!)
       (clear-lineage-pool!)
       (let ((live-hbm (c-kont-arena-live-blocks arena))
+            (live-ssm (c-kont-arena-ssm-live-slots arena))
             (live-dram (c-kont-arena-dram-live-blocks arena)))
-        (displayln "  SHUTDOWN_OK live_cow_slabs=" live-hbm " dram_live_slabs=" live-dram)
+        (displayln "  SHUTDOWN_OK live_cow_slabs=" live-hbm
+                   " ssm_live_slots=" live-ssm
+                   " dram_live_slabs=" live-dram)
         (force-output)
         (c-kont-engine-set-wake-fd engine -1)
         (when (car wake-pair)
@@ -462,6 +580,6 @@
         (c-kont-arena-destroy arena)
         (c-kont-model-destroy model)
         (c-kont-tok-destroy tok)
-        (when (or (fx> live-hbm 0) (fx> live-dram 0))
+        (when (or (fx> live-hbm 0) (fx> live-ssm 0) (fx> live-dram 0))
           (exit 2)))
       (void))))

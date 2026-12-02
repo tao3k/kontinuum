@@ -28,6 +28,22 @@ typedef struct {
     size_t                              ring_row_stride_f32;
 } ssm_conv_task_ctx_t;
 
+static inline float *cpu_ssm_slot_ptr(const kont_model_t *m, const kont_seq_t *seq,
+                                      uint32_t pos, int is_src, uint32_t layer) {
+    if (m->ssm_decoupled_pool && seq->arena && seq->arena->ssm_pool && m->ssm_slot_offsets) {
+        int32_t sid = seq->ssm_slot_id;
+        return (float *)(seq->arena->ssm_pool->slab_mem +
+                         (size_t)sid * (size_t)seq->arena->ssm_pool->bytes_per_block +
+                         m->ssm_slot_offsets[layer]);
+    }
+    const uint32_t tpb = m->tokens_per_block;
+    uint32_t blk_idx = is_src
+        ? (((pos % tpb) == 0u) ? ((pos / tpb) - 1u) : (pos / tpb))
+        : (pos / tpb);
+    int32_t bid = seq->block_ids[blk_idx];
+    return (float *)hybrid_layer_slab_ptr(m, seq->arena, bid, layer);
+}
+
 static void load_conv_slice(const kont_model_t *m, const kont_seq_t *seq, uint32_t layer,
                             uint32_t pos, uint32_t c0, uint32_t len, uint32_t hist_taps,
                             float *dst) {
@@ -37,10 +53,7 @@ static void load_conv_slice(const kont_model_t *m, const kont_seq_t *seq, uint32
         memset(dst, 0, n * sizeof(float));
         return;
     }
-    const uint32_t tpb = m->tokens_per_block;
-    uint32_t src_blk_idx = ((pos % tpb) == 0u) ? ((pos / tpb) - 1u) : (pos / tpb);
-    int32_t src_bid = seq->block_ids[src_blk_idx];
-    const float *src = (const float *)hybrid_layer_slab_ptr(m, seq->arena, src_bid, layer);
+    const float *src = cpu_ssm_slot_ptr(m, seq, pos, 1, layer);
     memcpy(dst, src + (size_t)c0 * hist_taps, n * sizeof(float));
 }
 
@@ -49,9 +62,7 @@ static void store_conv_slice(const kont_model_t *m, const kont_seq_t *seq, uint3
                              const float *src) {
     const size_t n = (size_t)len * hist_taps;
     if (n == 0u) return;
-    uint32_t dst_blk_idx = pos / m->tokens_per_block;
-    int32_t dst_bid = seq->block_ids[dst_blk_idx];
-    float *dst = (float *)hybrid_layer_slab_ptr(m, seq->arena, dst_bid, layer);
+    float *dst = cpu_ssm_slot_ptr(m, seq, pos, 0, layer);
     memcpy(dst + (size_t)c0 * hist_taps, src, n * sizeof(float));
 }
 
@@ -225,18 +236,13 @@ static void load_head_state(const kont_model_t *m, const kont_seq_t *seq, uint32
         memset(dst, 0, head_elems * sizeof(float));
         return;
     }
-    const uint32_t tpb = m->tokens_per_block;
-    uint32_t src_blk_idx = ((pos % tpb) == 0u) ? ((pos / tpb) - 1u) : (pos / tpb);
-    int32_t src_bid = seq->block_ids[src_blk_idx];
-    const float *src = (const float *)hybrid_layer_slab_ptr(m, seq->arena, src_bid, layer);
+    const float *src = cpu_ssm_slot_ptr(m, seq, pos, 1, layer);
     memcpy(dst, src + head_off_f32, head_elems * sizeof(float));
 }
 
 static void store_head_state(const kont_model_t *m, const kont_seq_t *seq, uint32_t layer,
                              uint32_t pos, size_t head_off_f32, size_t head_elems, const float *src) {
-    uint32_t dst_blk_idx = pos / m->tokens_per_block;
-    int32_t dst_bid = seq->block_ids[dst_blk_idx];
-    float *dst = (float *)hybrid_layer_slab_ptr(m, seq->arena, dst_bid, layer);
+    float *dst = cpu_ssm_slot_ptr(m, seq, pos, 0, layer);
     memcpy(dst + head_off_f32, src, head_elems * sizeof(float));
 }
 

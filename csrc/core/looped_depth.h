@@ -101,6 +101,7 @@ struct kont_looped_adapter {
     uint32_t                 n_core;
     uint32_t                 max_passes;
     uint32_t                 active_passes;
+    uint32_t                 folded_for_passes;
     uint32_t                 entry_rank;
     uint32_t                 mixer_rank;
     uint32_t                 lora_rank;

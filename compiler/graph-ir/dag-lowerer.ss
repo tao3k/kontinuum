@@ -36,6 +36,8 @@
         +dag-cuda-looped-depth+
         +dag-cuda-ptq1-q2t+
         +dag-cuda-gdn-state-f16+
+        +dag-metal-mmap-weights+
+        +dag-metal-gdn-state-q8+
         +dag-fast-only-flags-mask+
         +dag-scheme-owned+
         +dag-known-flags-mask+
@@ -87,13 +89,16 @@
 (def +dag-cuda-looped-depth+       524288)     ;; (1 << 19) 0-ULP Looped Recurrent Depth & Signed FWHT
 (def +dag-cuda-ptq1-q2t+           1048576)    ;; (1 << 20) Lossless bijective CUDA Split-SoA Q2T (0-ULP safe)
 (def +dag-cuda-gdn-state-f16+      2097152)    ;; (1 << 21) FastCommodity only: CUDA FP16 GDN state DRAM
+(def +dag-metal-mmap-weights+      4194304)    ;; (1 << 22) Zero-copy single-buffer mmap Metal weights (0-ULP safe)
+(def +dag-metal-gdn-state-q8+      8388608)    ;; (1 << 23) FastCommodity only: Split-SoA Q8_0 GDN state DRAM
 (def +dag-scheme-owned+            #x80000000) ;; (1 << 31)
 
 (def +dag-fast-only-flags-mask+
   (bitwise-ior +dag-metal-fast-b1-decode+
                +dag-metal-gdn-state-f16+
                +dag-metal-ptq1-amx-prefill+
-               +dag-cuda-gdn-state-f16+))
+               +dag-cuda-gdn-state-f16+
+               +dag-metal-gdn-state-q8+))
 
 (def +dag-default-flags+
   (bitwise-ior +dag-cpu-gqa-parallel+
@@ -112,7 +117,8 @@
                +dag-metal-ptq1-q2t+
                +dag-cuda-selective-logits+
                +dag-cuda-looped-depth+
-               +dag-cuda-ptq1-q2t+))
+               +dag-cuda-ptq1-q2t+
+               +dag-metal-mmap-weights+))
 
 (def +dag-known-flags-mask+
   (bitwise-ior +dag-default-flags+
@@ -546,8 +552,19 @@
         (set! flags (flag-clear flags +dag-cuda-ptq1-alg-collapse+)))
       (when (env-str-eq? "KONTINUUM_PTQ1_Q2T" "0")
         (set! flags (flag-clear flags +dag-metal-ptq1-q2t+)))
+      (when (env-str-eq? "KONTINUUM_WEIGHT_MEM" "q2t")
+        (set! flags (flag-clear flags +dag-metal-mmap-weights+)))
+      (when (env-str-eq? "KONTINUUM_WEIGHT_MEM" "mmap")
+        (set! flags (flag-set flags +dag-metal-mmap-weights+))
+        (set! flags (flag-clear flags +dag-metal-ptq1-q2t+)))
       (when (env-str-eq? "KONTINUUM_GDN_STATE_F16" "0")
         (set! flags (flag-clear flags +dag-metal-gdn-state-f16+)))
+      (when (and (not audit-0ulp?)
+                 (or (env-str-eq? "KONTINUUM_GDN_STATE_Q8" "1")
+                     (env-str-eq? "KONTINUUM_SSM_STATE" "q8")))
+        (set! flags (flag-set flags +dag-metal-gdn-state-q8+)))
+      (when (env-str-eq? "KONTINUUM_GDN_STATE_Q8" "0")
+        (set! flags (flag-clear flags +dag-metal-gdn-state-q8+)))
       (when (env-str-eq? "KONTINUUM_PTQ1_AMX_PREFILL" "0")
         (set! flags (flag-clear flags +dag-metal-ptq1-amx-prefill+)))
       (when (env-str-eq? "KONTINUUM_CUDA_SELECTIVE_LOGITS" "0")
@@ -598,8 +615,12 @@
         (set! flags (flag-clear flags +dag-metal-fast-b1-decode+)))
       (unless (alist-opt-bool overrides 'metal-ptq1-q2t? #t)
         (set! flags (flag-clear flags +dag-metal-ptq1-q2t+)))
+      (unless (alist-opt-bool overrides 'metal-mmap-weights? #t)
+        (set! flags (flag-clear flags +dag-metal-mmap-weights+)))
       (unless (alist-opt-bool overrides 'metal-gdn-state-f16? (not audit-0ulp?))
         (set! flags (flag-clear flags +dag-metal-gdn-state-f16+)))
+      (when (alist-opt-bool overrides 'metal-gdn-state-q8? #f)
+        (set! flags (flag-set flags +dag-metal-gdn-state-q8+)))
       (unless (alist-opt-bool overrides 'metal-ptq1-amx-prefill? (not audit-0ulp?))
         (set! flags (flag-clear flags +dag-metal-ptq1-amx-prefill+)))
       (set! cpu-gqa-min (clamp-fixnum (alist-opt-int overrides 'cpu-gqa-min-ops cpu-gqa-min) 0 +dag-max-cpu-min-ops+))
@@ -744,4 +765,6 @@
           (cons "cuda_selective_logits" (flag-on? d.flags +dag-cuda-selective-logits+))
           (cons "cuda_looped_depth" (flag-on? d.flags +dag-cuda-looped-depth+))
           (cons "cuda_ptq1_q2t" (flag-on? d.flags +dag-cuda-ptq1-q2t+))
-          (cons "cuda_gdn_state_f16" (flag-on? d.flags +dag-cuda-gdn-state-f16+)))))
+          (cons "cuda_gdn_state_f16" (flag-on? d.flags +dag-cuda-gdn-state-f16+))
+          (cons "metal_mmap_weights" (flag-on? d.flags +dag-metal-mmap-weights+))
+          (cons "metal_gdn_state_q8" (flag-on? d.flags +dag-metal-gdn-state-q8+)))))

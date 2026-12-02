@@ -56,33 +56,41 @@ static id<MTLBuffer> upload_wt_or_legacy(id<MTLDevice> dev, kont_metal_ctx_t *mc
                                          const kont_weight_tensor_t *wt,
                                          const float *w_f32, const uint16_t *w_f16, const uint8_t *w_q4,
                                          uint32_t rows, uint32_t cols, int allow_q2t_inplace,
-                                         kont_dtype_t *dt_out, uint64_t *scale_off_out) {
+                                         kont_dtype_t *dt_out, uint64_t *scale_off_out, uint64_t *buf_off_out) {
     if (scale_off_out) *scale_off_out = 0ULL;
+    if (buf_off_out)   *buf_off_out   = 0ULL;
     if (wt && wt->data && wt->byte_len > 0u) {
         *dt_out = wt->dtype;
-        if (allow_q2t_inplace && wt->dtype == KONT_DTYPE_PTQ1_0 && (cols & 127u) == 0u) {
+        if (allow_q2t_inplace && m->weight_mem_mode != 1u &&
+            wt->dtype == KONT_DTYPE_PTQ1_0 && (cols & 127u) == 0u) {
             id<MTLBuffer> q2t = kont_metal_q2t_upload_direct(dev, mc, wt, rows, cols);
             if (q2t) return q2t;
         }
-        return kont_metal_pack_fp8_block_scaled(dev, wt, scale_off_out);
+        if (wt->dtype == KONT_DTYPE_FP8_E4M3 && wt->scale_inv &&
+            wt->scale_block_r > 0u && wt->scale_block_c > 0u && wt->scale_cols > 0u) {
+            return kont_metal_pack_fp8_block_scaled(dev, wt, scale_off_out);
+        }
+        return kont_metal_wrap_mmap_or_copy(dev, mc, wt->data, wt->byte_len, buf_off_out);
     }
     if (m->weight_dtype == (uint32_t)KONT_DTYPE_Q4_0) {
         *dt_out = KONT_DTYPE_Q4_0;
-        return wrap_or_copy(dev, w_q4, kont_q4_matrix_bytes(rows, cols));
+        return kont_metal_wrap_mmap_or_copy(dev, mc, w_q4, kont_q4_matrix_bytes(rows, cols), buf_off_out);
     }
     if (m->weight_dtype == (uint32_t)KONT_DTYPE_F16) {
         *dt_out = KONT_DTYPE_F16;
-        return wrap_or_copy(dev, w_f16, (size_t)rows * cols * sizeof(uint16_t));
+        return kont_metal_wrap_mmap_or_copy(dev, mc, w_f16, (size_t)rows * cols * sizeof(uint16_t), buf_off_out);
     }
     *dt_out = KONT_DTYPE_F32;
-    return wrap_or_copy(dev, w_f32, (size_t)rows * cols * sizeof(float));
+    return kont_metal_wrap_mmap_or_copy(dev, mc, w_f32, (size_t)rows * cols * sizeof(float), buf_off_out);
 }
 
 int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m) {
-    mc->rms_final = wrap_or_copy(dev, m->rms_final, (size_t)m->hidden_dim * sizeof(float));
+    kont_metal_mmap_weights_init(dev, mc, m);
+    mc->rms_final = kont_metal_wrap_mmap_or_copy(dev, mc, m->rms_final, (size_t)m->hidden_dim * sizeof(float), &mc->rms_final_off);
     mc->tok_embed = upload_wt_or_legacy(dev, mc, m, &m->wt_tok_embed,
                                         m->tok_embed, m->tok_embed_f16, m->tok_embed_q4,
-                                        m->vocab_size, m->hidden_dim, 0, &mc->tok_embed_dt, &mc->tok_embed_scale_off);
+                                        m->vocab_size, m->hidden_dim, 0, &mc->tok_embed_dt,
+                                        &mc->tok_embed_scale_off, &mc->tok_embed_off);
     int tied = (m->tie_word_embeddings &&
                 ((m->wt_tok_embed.data && m->wt_lm_head.data == m->wt_tok_embed.data) ||
                  (m->tok_embed_f16 && m->lm_head_f16 == m->tok_embed_f16) ||
@@ -91,10 +99,12 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
         mc->lm_head           = mc->tok_embed;
         mc->lm_head_dt        = mc->tok_embed_dt;
         mc->lm_head_scale_off = mc->tok_embed_scale_off;
+        mc->lm_head_off       = mc->tok_embed_off;
     } else {
         mc->lm_head = upload_wt_or_legacy(dev, mc, m, &m->wt_lm_head,
                                           m->lm_head, m->lm_head_f16, m->lm_head_q4,
-                                          m->vocab_size, m->hidden_dim, 1, &mc->lm_head_dt, &mc->lm_head_scale_off);
+                                          m->vocab_size, m->hidden_dim, 1, &mc->lm_head_dt,
+                                          &mc->lm_head_scale_off, &mc->lm_head_off);
     }
     mc->layers = (kont_metal_layer_t *)calloc(m->n_layers, sizeof(kont_metal_layer_t));
     if (!mc->tok_embed || !mc->rms_final || !mc->lm_head || !mc->layers || !mc->dummy_bias) return 0;
@@ -102,38 +112,38 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
     for (uint32_t l = 0; l < m->n_layers; ++l) {
         const kont_layer_weights_t *lw = &m->layers[l];
         kont_metal_layer_t *ml = &mc->layers[l];
-        ml->rms_att = wrap_or_copy(dev, lw->rms_att, (size_t)m->hidden_dim * sizeof(float));
-        ml->rms_ffn = wrap_or_copy(dev, lw->rms_ffn, (size_t)m->hidden_dim * sizeof(float));
-        ml->q_norm  = lw->q_norm ? wrap_or_copy(dev, lw->q_norm, (size_t)m->head_dim * sizeof(float)) : nil;
-        ml->k_norm  = lw->k_norm ? wrap_or_copy(dev, lw->k_norm, (size_t)m->head_dim * sizeof(float)) : nil;
+        ml->rms_att = kont_metal_wrap_mmap_or_copy(dev, mc, lw->rms_att, (size_t)m->hidden_dim * sizeof(float), &ml->rms_att_off);
+        ml->rms_ffn = kont_metal_wrap_mmap_or_copy(dev, mc, lw->rms_ffn, (size_t)m->hidden_dim * sizeof(float), &ml->rms_ffn_off);
+        ml->q_norm  = lw->q_norm ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->q_norm, (size_t)m->head_dim * sizeof(float), &ml->q_norm_off) : nil;
+        ml->k_norm  = lw->k_norm ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->k_norm, (size_t)m->head_dim * sizeof(float), &ml->k_norm_off) : nil;
         const uint32_t q_dim = kont_model_q_dim(m);
         const uint32_t wq_rows = m->has_attn_q_gate ? (2u * q_dim) : q_dim;
-        ml->bq = lw->bq ? wrap_or_copy(dev, lw->bq, (size_t)q_dim * sizeof(float)) : mc->dummy_bias;
-        ml->bk = lw->bk ? wrap_or_copy(dev, lw->bk, (size_t)m->kv_dim     * sizeof(float)) : mc->dummy_bias;
-        ml->bv = lw->bv ? wrap_or_copy(dev, lw->bv, (size_t)m->kv_dim     * sizeof(float)) : mc->dummy_bias;
+        ml->bq = lw->bq ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->bq, (size_t)q_dim * sizeof(float), &ml->bq_off) : mc->dummy_bias;
+        ml->bk = lw->bk ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->bk, (size_t)m->kv_dim * sizeof(float), &ml->bk_off) : mc->dummy_bias;
+        ml->bv = lw->bv ? kont_metal_wrap_mmap_or_copy(dev, mc, lw->bv, (size_t)m->kv_dim * sizeof(float), &ml->bv_off) : mc->dummy_bias;
 
         const int is_ssm_layer = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT &&
                                   m->layer_kinds &&
                                   m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
         const uint32_t wo_cols = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : q_dim;
-        ml->wo = upload_wt_or_legacy(dev, mc, m, &lw->wt_o, lw->wo, lw->wo_f16, lw->wo_q4, m->hidden_dim, wo_cols, 1, &ml->wo_dt, &ml->wo_scale_off);
+        ml->wo = upload_wt_or_legacy(dev, mc, m, &lw->wt_o, lw->wo, lw->wo_f16, lw->wo_q4, m->hidden_dim, wo_cols, 1, &ml->wo_dt, &ml->wo_scale_off, &ml->wo_off);
         if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT || is_ssm_layer) {
             if (m->n_routed_experts == 0u) {
-                ml->w_gate = upload_wt_or_legacy(dev, mc, m, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, m->ffn_dim,    m->hidden_dim, 1, &ml->w_gate_dt, &ml->w_gate_scale_off);
-                ml->w_up   = upload_wt_or_legacy(dev, mc, m, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   m->ffn_dim,    m->hidden_dim, 1, &ml->w_up_dt,   &ml->w_up_scale_off);
-                ml->w_down = upload_wt_or_legacy(dev, mc, m, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, m->hidden_dim, m->ffn_dim,    1, &ml->w_down_dt, &ml->w_down_scale_off);
+                ml->w_gate = upload_wt_or_legacy(dev, mc, m, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, m->ffn_dim,    m->hidden_dim, 1, &ml->w_gate_dt, &ml->w_gate_scale_off, &ml->w_gate_off);
+                ml->w_up   = upload_wt_or_legacy(dev, mc, m, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   m->ffn_dim,    m->hidden_dim, 1, &ml->w_up_dt,   &ml->w_up_scale_off,   &ml->w_up_off);
+                ml->w_down = upload_wt_or_legacy(dev, mc, m, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, m->hidden_dim, m->ffn_dim,    1, &ml->w_down_dt, &ml->w_down_scale_off, &ml->w_down_off);
                 if (!ml->w_gate || !ml->w_up || !ml->w_down) return 0;
             }
             if (!ml->rms_att || !ml->rms_ffn || !ml->wo) return 0;
             continue;
         }
-        ml->wq = upload_wt_or_legacy(dev, mc, m, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, wq_rows,   m->hidden_dim, 1, &ml->wq_dt, &ml->wq_scale_off);
-        ml->wk = upload_wt_or_legacy(dev, mc, m, &lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, m->kv_dim, m->hidden_dim, 1, &ml->wk_dt, &ml->wk_scale_off);
-        ml->wv = upload_wt_or_legacy(dev, mc, m, &lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, m->kv_dim, m->hidden_dim, 1, &ml->wv_dt, &ml->wv_scale_off);
+        ml->wq = upload_wt_or_legacy(dev, mc, m, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, wq_rows,   m->hidden_dim, 1, &ml->wq_dt, &ml->wq_scale_off, &ml->wq_off);
+        ml->wk = upload_wt_or_legacy(dev, mc, m, &lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, m->kv_dim, m->hidden_dim, 1, &ml->wk_dt, &ml->wk_scale_off, &ml->wk_off);
+        ml->wv = upload_wt_or_legacy(dev, mc, m, &lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, m->kv_dim, m->hidden_dim, 1, &ml->wv_dt, &ml->wv_scale_off, &ml->wv_off);
         if (m->n_routed_experts == 0u) {
-            ml->w_gate = upload_wt_or_legacy(dev, mc, m, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, m->ffn_dim,    m->hidden_dim, 1, &ml->w_gate_dt, &ml->w_gate_scale_off);
-            ml->w_up   = upload_wt_or_legacy(dev, mc, m, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   m->ffn_dim,    m->hidden_dim, 1, &ml->w_up_dt,   &ml->w_up_scale_off);
-            ml->w_down = upload_wt_or_legacy(dev, mc, m, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, m->hidden_dim, m->ffn_dim,    1, &ml->w_down_dt, &ml->w_down_scale_off);
+            ml->w_gate = upload_wt_or_legacy(dev, mc, m, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, m->ffn_dim,    m->hidden_dim, 1, &ml->w_gate_dt, &ml->w_gate_scale_off, &ml->w_gate_off);
+            ml->w_up   = upload_wt_or_legacy(dev, mc, m, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   m->ffn_dim,    m->hidden_dim, 1, &ml->w_up_dt,   &ml->w_up_scale_off,   &ml->w_up_off);
+            ml->w_down = upload_wt_or_legacy(dev, mc, m, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, m->hidden_dim, m->ffn_dim,    1, &ml->w_down_dt, &ml->w_down_scale_off, &ml->w_down_off);
             if (!ml->w_gate || !ml->w_up || !ml->w_down) return 0;
         }
         if (!ml->rms_att || !ml->rms_ffn || !ml->wq || !ml->wk || !ml->wv || !ml->wo) return 0;
@@ -144,6 +154,7 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
         if (!kont_metal_mla_moe_init(dev, mc, m)) return 0;
     }
     if (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
+        if (!kont_metal_ssm_pool_bind(dev, mc, m)) return 0;
         if (!kont_metal_hybrid_ssm_init(dev, mc, m)) return 0;
     }
     kont_metal_q2t_finish_upload(mc);
@@ -153,7 +164,7 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
 void kont_metal_encode_embed(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                              kont_metal_ctx_t *mc, id<MTLBuffer> buf_in_tokens,
                              uint32_t B, uint32_t H, uint32_t V) {
-    [enc setBuffer:mc->tok_embed offset:0 atIndex:0];
+    [enc setBuffer:mc->tok_embed offset:(NSUInteger)mc->tok_embed_off atIndex:0];
     [enc setBuffer:buf_in_tokens offset:0 atIndex:1];
     [enc setBuffer:mc->buf_X     offset:0 atIndex:2];
     if (mc->tok_embed_dt == KONT_DTYPE_Q4_0) {
@@ -183,10 +194,10 @@ void kont_metal_encode_embed(kont_metal_runtime_t *rt, id<MTLComputeCommandEncod
     [enc dispatchThreads:MTLSizeMake(H, B, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
 }
 
-int kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
-                                  id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
-                                  kont_dtype_t w_dt, uint64_t scale_off,
-                                  uint32_t B, uint32_t N, uint32_t K) {
+int kont_metal_encode_gemm_ext_off(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                   id<MTLBuffer> bufA, id<MTLBuffer> bufW, uint64_t w_off,
+                                   id<MTLBuffer> bufC, kont_dtype_t w_dt, uint64_t scale_off,
+                                   uint32_t B, uint32_t N, uint32_t K) {
     if (w_dt == KONT_DTYPE_PTQ1_0) {
         if (!rt || !enc || !bufA || !bufW || !bufC || B == 0u || N == 0u || K == 0u || (K % 128u) != 0u) return 0;
         uint32_t pi = (B == 1u) ? 0u : 1u;
@@ -197,7 +208,7 @@ int kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommand
         host_q4_gemm_params_t p = {scale_off, B, N, K, 0u};
         [enc setComputePipelineState:pso];
         [enc setBuffer:bufA offset:0 atIndex:0];
-        [enc setBuffer:bufW offset:0 atIndex:1];
+        [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];
         [enc setBuffer:bufC offset:0 atIndex:2];
         [enc setBytes:&p length:sizeof(p) atIndex:3];
         [enc dispatchThreadgroups:MTLSizeMake((N + bn - 1u) / bn, (B + bm - 1u) / bm, 1)
@@ -223,7 +234,7 @@ int kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommand
     host_q4_gemm_params_t p = {scale_off, B, N, K, 0u};
     [enc setComputePipelineState:pso];
     [enc setBuffer:bufA offset:0 atIndex:0];
-    [enc setBuffer:bufW offset:0 atIndex:1];
+    [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];
     [enc setBuffer:bufC offset:0 atIndex:2];
     [enc setBytes:&p length:sizeof(p) atIndex:3];
     [enc dispatchThreadgroups:MTLSizeMake(tp.grid_x, tp.grid_y, 1)
@@ -231,21 +242,34 @@ int kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommand
     return 1;
 }
 
+int kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                  id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                  kont_dtype_t w_dt, uint64_t scale_off,
+                                  uint32_t B, uint32_t N, uint32_t K) {
+    return kont_metal_encode_gemm_ext_off(rt, enc, bufA, bufW, 0ULL, bufC, w_dt, scale_off, B, N, K);
+}
+
 int kont_metal_encode_gemm_ext(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
                                kont_dtype_t w_dt, uint32_t B, uint32_t N, uint32_t K) {
-    return kont_metal_encode_gemm_ext_ex(rt, enc, bufA, bufW, bufC, w_dt, 0ULL, B, N, K);
+    return kont_metal_encode_gemm_ext_off(rt, enc, bufA, bufW, 0ULL, bufC, w_dt, 0ULL, B, N, K);
+}
+
+void kont_metal_encode_head_rmsnorm_off(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                        id<MTLBuffer> bufX, id<MTLBuffer> bufW, uint64_t w_off,
+                                        uint32_t B, uint32_t n_heads, uint32_t head_dim, float eps) {
+    host_head_rms_params_t p = {B, n_heads, head_dim, eps};
+    [enc setComputePipelineState:rt->pso_head_rmsnorm_0ulp];
+    [enc setBuffer:bufX offset:0 atIndex:0];
+    [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];
+    [enc setBytes:&p length:sizeof(p) atIndex:2];
+    [enc dispatchThreadgroups:MTLSizeMake(n_heads, B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
 }
 
 void kont_metal_encode_head_rmsnorm(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                     id<MTLBuffer> bufX, id<MTLBuffer> bufW,
                                     uint32_t B, uint32_t n_heads, uint32_t head_dim, float eps) {
-    host_head_rms_params_t p = {B, n_heads, head_dim, eps};
-    [enc setComputePipelineState:rt->pso_head_rmsnorm_0ulp];
-    [enc setBuffer:bufX offset:0 atIndex:0];
-    [enc setBuffer:bufW offset:0 atIndex:1];
-    [enc setBytes:&p length:sizeof(p) atIndex:2];
-    [enc dispatchThreadgroups:MTLSizeMake(n_heads, B, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+    kont_metal_encode_head_rmsnorm_off(rt, enc, bufX, bufW, 0ULL, B, n_heads, head_dim, eps);
 }
 
 int32_t kont_metal_verify_0ulp_ext(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size) {

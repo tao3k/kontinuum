@@ -32,6 +32,9 @@ package KontinuumLoopedRecurrentDepthPtq1 {
     attribute q2tAmxSmallTileM : Integer = 8;        // 16.0 KB Direct-A_f16 HW-transpose 8x64 AMX (B in 2..24)
     attribute q2tAmxLargeTileM : Integer = 64;       // 16.0 KB Direct-A_f16 HW-transpose 64x64 AMX (B >= 25)
     attribute gdnStateF16FastOnly : Boolean = true;  // 2x GDN state DRAM halving (302 -> 151 MB/tok, FastCommodity only)
+    attribute mmapZeroCopyWeights : Boolean = true;  // Single-buffer mmap Metal weights: 0 MiB anon weight RAM, 114.7 GB/s
+    attribute ssmDecoupledPool : Boolean = true;     // O(1) COW decoupled SSM pool separating 2.12 MiB KV from 42.75 MiB Q8_0 SSM
+    attribute ssmPrefixGpuBound : Boolean = true;    // Lowest-index dynamic GPU prefix binding + MADV_FREE_REUSABLE idle reclaim
     attribute cowStressCeilingMiB : Integer = 24576; // 24 GiB macOS unified-memory safety ceiling
   }
 
@@ -108,7 +111,7 @@ package KontinuumLoopedRecurrentDepthPtq1 {
     doc /* Byte-owning BK=128 simdgroup_half8x8 -> float8x8 AMX prefill (16 KB exact
          * Direct-A_f16 64x64 for 2 concurrent TGs/core, zero-OOB boundary epilogue)
          * is strictly gated on FastCommodity (deterministic_gemm == 0) and fail-closed
-         * rejected under Audit0ULP (deterministic_gemm == 1), B < 8, or K % 128 != 0. */
+         * rejected under Audit0ULP (deterministic_gemm == 1), B < 2, or K % 128 != 0. */
     attribute admitted : Boolean = true;
   }
 
@@ -147,6 +150,27 @@ package KontinuumLoopedRecurrentDepthPtq1 {
     attribute admitted : Boolean = true;
   }
 
+  requirement def ReqZeroCopyMmapWeightsAndDecoupledSsmPool {
+    doc /* Wrapping the read-only page-aligned container mmap once in Metal with 32B-aligned
+         * per-tensor byte offsets eliminates anonymous weight copies (0 MiB anon weight RAM,
+         * 114.7 GB/s bandwidth, ~0.48s load). Coupling with a decoupled O(1) COW Hybrid-SSM
+         * pool (F32 / F16 / Split-SoA Q8_0, Pass-1 pre-pin COW isolation, lowest-index dynamic
+         * GPU prefix binding, and race-free gen++ -> MADV_FREE_REUSABLE -> CAS 1->0 reclaim)
+         * cuts 27B 4K-context B=1 phys_footprint to 149 MiB (~5.46 GiB active / 5.73 GiB full
+         * total unified RAM -- less than half of 12.1 GiB upstream) while failing closed on
+         * shrunk SSM slabs or GDN_STATE_Q8 (bit 23) under Audit0ULP. */
+    attribute admitted : Boolean = true;
+  }
+
+  requirement def ReqZeroExtraRamSelfSpecAndDynamicDepth {
+    doc /* Draft-free T=1 -> T=3 Looped self-speculation (with 1-ns zero-refold pass switching),
+         * zero-cost ADR-0043 Lineage/Suffix speculation, cross-block decoupled SSM speculative
+         * rewind slot preservation, SRFI-226 entropy/margin dynamic depth escalation (T=1 <-> T=3
+         * with O(1) rollback and PassWatermark sync), and optional generic zero-copy mtp.* head
+         * binding deliver single-stream decode acceleration at 0 MiB extra weight RAM. */
+    attribute admitted : Boolean = true;
+  }
+
   part loopedEngine : SchemeFirstLoopedArchitecture;
   requirement reqPtq1 : ReqPtq1BlockPackingAndTritBounds;
   requirement reqSlotBijection : ReqPassIndexedSlotBijectionAndStableCodaOffset;
@@ -158,4 +182,6 @@ package KontinuumLoopedRecurrentDepthPtq1 {
   requirement reqCowStress : ReqConcurrentCowStressCeiling24GiB;
   requirement reqQwen35GdnAlign : ReqQwen35GroupedDeltaNetAndLoraAlignment;
   requirement reqQ2tDirectUpload : ReqQ2tZeroDuplicateDirectUploadAndMemoryBudget;
+  requirement reqMmapDecoupledSsm : ReqZeroCopyMmapWeightsAndDecoupledSsmPool;
+  requirement reqZeroRamSelfSpec : ReqZeroExtraRamSelfSpecAndDynamicDepth;
 }

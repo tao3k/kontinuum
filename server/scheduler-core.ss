@@ -39,6 +39,11 @@
     (let ((active '())
           (eos (c-kont-tok-eos-id s.tok)))
       (let loop ()
+        ;; 0. Reclaim idle decoupled SSM GPU prefix mapping back to macOS when drained.
+        (when (and (null? active)
+                   (fx= (c-kont-model-ssm-decoupled s.model) 1)
+                   (fx= (c-kont-arena-ssm-live-slots s.arena) 0))
+          (c-kont-engine-reclaim-idle-gpu-mem s.engine))
         ;; 1. Admit pending requests (wait on condvar if completely idle)
         (mutex-lock! s.q-mutex)
         (when (and (null? active)

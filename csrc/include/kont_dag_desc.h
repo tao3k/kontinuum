@@ -41,11 +41,14 @@ extern "C" {
 #define KONT_DAG_CUDA_LOOPED_DEPTH      (1u << 19) /* 0-ULP CUDA Looped Recurrent Depth & Signed FWHT */
 #define KONT_DAG_CUDA_PTQ1_Q2T          (1u << 20) /* Lossless bijective Split-SoA 2-bit Q2T on CUDA (0-ULP safe) */
 #define KONT_DAG_CUDA_GDN_STATE_F16     (1u << 21) /* FastCommodity only: FP16 GDN state DRAM on CUDA (2x BW) */
+#define KONT_DAG_METAL_MMAP_WEIGHTS     (1u << 22) /* Zero-copy file-backed mmap Metal weights (0-ULP safe) */
+#define KONT_DAG_METAL_GDN_STATE_Q8     (1u << 23) /* FastCommodity only: Q8_0 GDN 128x128 state DRAM (4x BW/RAM) */
 #define KONT_DAG_SCHEME_OWNED           (1u << 31)
 
 #define KONT_DAG_FAST_ONLY_FLAGS_MASK \
     (KONT_DAG_METAL_FAST_B1_DECODE | KONT_DAG_METAL_GDN_STATE_F16 | \
-     KONT_DAG_METAL_PTQ1_AMX_PREFILL | KONT_DAG_CUDA_GDN_STATE_F16)
+     KONT_DAG_METAL_PTQ1_AMX_PREFILL | KONT_DAG_CUDA_GDN_STATE_F16 | \
+     KONT_DAG_METAL_GDN_STATE_Q8)
 
 #define KONT_DAG_KNOWN_FLAGS_MASK \
     (KONT_DAG_CPU_GQA_PARALLEL | KONT_DAG_CPU_MLA_PARALLEL | KONT_DAG_CPU_SSM_PARALLEL | \
@@ -58,6 +61,7 @@ extern "C" {
      KONT_DAG_METAL_GDN_STATE_F16 | KONT_DAG_METAL_PTQ1_AMX_PREFILL | \
      KONT_DAG_CUDA_SELECTIVE_LOGITS | KONT_DAG_CUDA_LOOPED_DEPTH | \
      KONT_DAG_CUDA_PTQ1_Q2T | KONT_DAG_CUDA_GDN_STATE_F16 | \
+     KONT_DAG_METAL_MMAP_WEIGHTS | KONT_DAG_METAL_GDN_STATE_Q8 | \
      KONT_DAG_SCHEME_OWNED)
 
 #define KONT_DAG_DEFAULT_FLAGS \
@@ -68,7 +72,7 @@ extern "C" {
      KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA | \
      KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE | KONT_DAG_METAL_PTQ1_Q2T | \
      KONT_DAG_CUDA_SELECTIVE_LOGITS | KONT_DAG_CUDA_LOOPED_DEPTH | \
-     KONT_DAG_CUDA_PTQ1_Q2T)
+     KONT_DAG_CUDA_PTQ1_Q2T | KONT_DAG_METAL_MMAP_WEIGHTS)
 
 /* Hardware ceiling bounds enforced fail-closed by `kont_dag_desc_validate`. */
 #define KONT_DAG_MAX_CPU_MIN_OPS          67108864u /* 64M ops upper safety cap */
@@ -222,6 +226,17 @@ static inline int kont_dag_cuda_gdn_state_f16_allowed(const kont_dag_desc_t *d, 
     if (deterministic_gemm || !d) return 0;
     if ((d->flags & KONT_DAG_REQUIRE_0ULP) != 0u) return 0;
     return ((d->flags & KONT_DAG_CUDA_GDN_STATE_F16) != 0u) ? 1 : 0;
+}
+
+static inline int kont_dag_metal_mmap_weights_allowed(const kont_dag_desc_t *d) {
+    if (!d) return 0;
+    return ((d->flags & KONT_DAG_METAL_MMAP_WEIGHTS) != 0u) ? 1 : 0;
+}
+
+static inline int kont_dag_metal_gdn_state_q8_allowed(const kont_dag_desc_t *d, int deterministic_gemm) {
+    if (deterministic_gemm || !d) return 0;
+    if ((d->flags & KONT_DAG_REQUIRE_0ULP) != 0u) return 0;
+    return ((d->flags & KONT_DAG_METAL_GDN_STATE_Q8) != 0u) ? 1 : 0;
 }
 
 #ifdef __cplusplus

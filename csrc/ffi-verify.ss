@@ -35,6 +35,7 @@
   c-kont-verify-mxfp4-e2e-0ulp
   c-kont-emit-mxfp4-e2e-fixture
   c-kont-verify-looped-ptq1-0ulp
+  c-kont-verify-looped-self-spec-0ulp
   c-kont-bench-ptq1-gemm-gbs
   c-kont-ptq1-quantize-dequant-f32
   c-kont-mxfp4-quantize-dequant-f32
@@ -101,6 +102,7 @@
   c-kont-verify-mxfp4-e2e-0ulp
   c-kont-emit-mxfp4-e2e-fixture
   c-kont-verify-looped-ptq1-0ulp
+  c-kont-verify-looped-self-spec-0ulp
   c-kont-bench-ptq1-gemm-gbs
   c-kont-ptq1-quantize-dequant-f32
   c-kont-mxfp4-quantize-dequant-f32
@@ -289,6 +291,7 @@
               c-kont-verify-mxfp4-e2e-0ulp
               c-kont-emit-mxfp4-e2e-fixture
               c-kont-verify-looped-ptq1-0ulp
+  c-kont-verify-looped-self-spec-0ulp
               c-kont-bench-ptq1-gemm-gbs
               c-kont-ptq1-quantize-dequant-f32
               c-kont-mxfp4-quantize-dequant-f32
@@ -353,6 +356,7 @@
   (define c-kont-verify-mxfp4-e2e-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mxfp4_e2e_0ulp"))
   (define c-kont-emit-mxfp4-e2e-fixture (c-lambda (nonnull-char-string int32) int32 "kont_emit_mxfp4_e2e_fixture"))
   (define c-kont-verify-looped-ptq1-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_looped_ptq1_0ulp"))
+  (define c-kont-verify-looped-self-spec-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_looped_self_spec_0ulp"))
   (define c-kont-bench-ptq1-gemm-gbs (c-lambda (nonnull-char-string int32 unsigned-int32 unsigned-int32 unsigned-int32) double "kont_bench_ptq1_gemm_gbs"))
   (define c-kont-ptq1-quantize-dequant-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32) int32 "kont_ptq1_quantize_dequant_f32_shim"))
   (define c-kont-mxfp4-quantize-dequant-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32) int32 "kont_mxfp4_quantize_dequant_f32_shim"))

@@ -160,6 +160,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                     g_metal_rt.pso_ptq1_fused_swiglu_fast[pi] = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_ext_fused_swiglu_ptq1_0_fast_%@", ptq1_sfxs[pi]]);
                     g_metal_rt.pso_ptq1_fused_multi_fast[pi]  = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_ext_fused_multi_ptq1_0_fast_%@", ptq1_sfxs[pi]]);
                 }
+                g_metal_rt.pso_ptq1_amx_half_8x16       = compile_pso(dev, lib, @"kont_msl_ptq1_amx_half_8x16");
                 g_metal_rt.pso_ptq1_amx_half_16x64      = compile_pso(dev, lib, @"kont_msl_ptq1_amx_half_16x64");
                 g_metal_rt.pso_ptq1_amx_half_64x64      = compile_pso(dev, lib, @"kont_msl_ptq1_amx_half_64x64");
                 g_metal_rt.pso_ptq1_amx_half_64x64_dirA = compile_pso(dev, lib, @"kont_msl_ptq1_amx_half_64x64_dirA");
@@ -251,7 +252,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                     !g_metal_rt.pso_ptq1_fused_swiglu_fast[pi] ||
                     !g_metal_rt.pso_ptq1_fused_multi_fast[pi]) ext_tiled_ok = 0;
             }
-            if (!g_metal_rt.pso_ptq1_amx_half_16x64 || !g_metal_rt.pso_ptq1_amx_half_64x64 ||
+            if (!g_metal_rt.pso_ptq1_amx_half_8x16 || !g_metal_rt.pso_ptq1_amx_half_16x64 || !g_metal_rt.pso_ptq1_amx_half_64x64 ||
                 !g_metal_rt.pso_ptq1_amx_half_64x64_dirA ||
                 !g_metal_rt.pso_ptq1_to_q2t_repack || !g_metal_rt.pso_f32_to_f16_pad ||
                 !g_metal_rt.pso_q2t_gemv_b1_nr2 || !g_metal_rt.pso_q2t_gemv_b1_nr4 ||

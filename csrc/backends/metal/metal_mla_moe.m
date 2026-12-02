@@ -431,22 +431,22 @@ void kont_metal_mla_moe_destroy(void *ext_ptr) {
 }
 
 /* Unified 8-dtype AMX 0-ULP dense projection dispatcher (zero scalar 1x1 GEMV). */
-static void encode_dense_amx_0ulp(kont_metal_runtime_t *rt, kont_metal_mla_moe_ext_t *ext,
-                                  id<MTLComputeCommandEncoder> enc,
-                                  id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
-                                  kont_dtype_t w_dt, uint64_t scale_off, uint32_t B, uint32_t N, uint32_t K) {
+static void encode_dense_amx_0ulp_off(kont_metal_runtime_t *rt, kont_metal_mla_moe_ext_t *ext,
+                                      id<MTLComputeCommandEncoder> enc,
+                                      id<MTLBuffer> bufA, id<MTLBuffer> bufW, uint64_t w_off, id<MTLBuffer> bufC,
+                                      kont_dtype_t w_dt, uint64_t scale_off, uint32_t B, uint32_t N, uint32_t K) {
     if (w_dt == KONT_DTYPE_BF16 || w_dt == KONT_DTYPE_FP8_E4M3 ||
         w_dt == KONT_DTYPE_Q8_0 || w_dt == KONT_DTYPE_Q4_K_M ||
         w_dt == KONT_DTYPE_Q6_K || w_dt == KONT_DTYPE_MXFP4 ||
         w_dt == KONT_DTYPE_PTQ1_0) {
-        (void)kont_metal_encode_gemm_ext_ex(rt, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K);
+        (void)kont_metal_encode_gemm_ext_off(rt, enc, bufA, bufW, w_off, bufC, w_dt, scale_off, B, N, K);
         return;
     }
     if (w_dt == KONT_DTYPE_Q4_0) {
         /* Full-FP32 simdgroup_float8x8 AMX (zero FP16 activation truncation -> bit-tight CPU parity). */
         host_q4_gemm_params_t p = { (uint64_t)kont_q4_qs_bytes(N, K), B, N, K, 0u };
         [enc setBuffer:bufA offset:0 atIndex:0];
-        [enc setBuffer:bufW offset:0 atIndex:1];
+        [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];
         [enc setBuffer:bufC offset:0 atIndex:2];
         [enc setBytes:&p length:sizeof(p) atIndex:3];
         if (B <= 8u) {
@@ -461,7 +461,7 @@ static void encode_dense_amx_0ulp(kont_metal_runtime_t *rt, kont_metal_mla_moe_e
     if (w_dt == KONT_DTYPE_F16) {
         host_gemm_params_t p = { B, N, K };
         [enc setBuffer:bufA offset:0 atIndex:0];
-        [enc setBuffer:bufW offset:0 atIndex:1];
+        [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];
         [enc setBuffer:bufC offset:0 atIndex:2];
         [enc setBytes:&p length:sizeof(p) atIndex:3];
         if (B > 32u) {
@@ -482,7 +482,7 @@ static void encode_dense_amx_0ulp(kont_metal_runtime_t *rt, kont_metal_mla_moe_e
     /* F32: full-FP32 AMX (1sg_8x16 for B<=8, 32x64 for B>8) with 0-ULP invariance! */
     host_q4_gemm_params_t gp = { 0ULL, B, N, K, 0u };
     [enc setBuffer:bufA offset:0 atIndex:0];
-    [enc setBuffer:bufW offset:0 atIndex:1];
+    [enc setBuffer:bufW offset:(NSUInteger)w_off atIndex:1];
     [enc setBuffer:bufC offset:0 atIndex:2];
     [enc setBytes:&gp length:sizeof(gp) atIndex:3];
     if (B <= 8u) {
@@ -494,13 +494,27 @@ static void encode_dense_amx_0ulp(kont_metal_runtime_t *rt, kont_metal_mla_moe_e
     }
 }
 
+static inline void encode_dense_amx_0ulp(kont_metal_runtime_t *rt, kont_metal_mla_moe_ext_t *ext,
+                                         id<MTLComputeCommandEncoder> enc,
+                                         id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                         kont_dtype_t w_dt, uint64_t scale_off, uint32_t B, uint32_t N, uint32_t K) {
+    encode_dense_amx_0ulp_off(rt, ext, enc, bufA, bufW, 0ULL, bufC, w_dt, scale_off, B, N, K);
+}
+
+void kont_metal_encode_dense_amx_8dt_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                         id<MTLComputeCommandEncoder> enc,
+                                         id<MTLBuffer> bufA, id<MTLBuffer> bufW, uint64_t w_off, id<MTLBuffer> bufC,
+                                         kont_dtype_t w_dt, uint64_t scale_off, uint32_t B, uint32_t N, uint32_t K) {
+    kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)mc->mla_moe_ext;
+    if (!ext) return;
+    encode_dense_amx_0ulp_off(rt, ext, enc, bufA, bufW, w_off, bufC, w_dt, scale_off, B, N, K);
+}
+
 void kont_metal_encode_dense_amx_8dt_ex(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                         id<MTLComputeCommandEncoder> enc,
                                         id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
                                         kont_dtype_t w_dt, uint64_t scale_off, uint32_t B, uint32_t N, uint32_t K) {
-    kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)mc->mla_moe_ext;
-    if (!ext) return;
-    encode_dense_amx_0ulp(rt, ext, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K);
+    kont_metal_encode_dense_amx_8dt_off(rt, mc, enc, bufA, bufW, 0ULL, bufC, w_dt, scale_off, B, N, K);
 }
 
 void kont_metal_encode_dense_amx_8dt(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
@@ -589,7 +603,7 @@ typedef struct {
 void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                                id<MTLComputeCommandEncoder> enc,
                                                uint32_t layer_idx, uint32_t B,
-                                               id<MTLBuffer> next_rms_w) {
+                                               id<MTLBuffer> next_rms_w, uint64_t next_rms_off) {
     kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)mc->mla_moe_ext;
     const kont_model_t *m = mc->model;
     const uint32_t H     = m->hidden_dim;
@@ -694,7 +708,7 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
         [enc setBuffer:ext->buf_moe_top_w  offset:0 atIndex:1];
         [enc setBuffer:ext->buf_sh_out     offset:0 atIndex:2];
         [enc setBuffer:mc->buf_X           offset:0 atIndex:3];
-        [enc setBuffer:next_rms_w          offset:0 atIndex:4];
+        [enc setBuffer:next_rms_w          offset:(NSUInteger)next_rms_off atIndex:4];
         [enc setBuffer:mc->buf_XB          offset:0 atIndex:5];
         [enc setBytes:&frp length:sizeof(frp) atIndex:6];
         [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
@@ -710,7 +724,7 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
             host_rms_params_t rmp = { B, H, m->rms_eps };
             [enc setComputePipelineState:kont_metal_active_pso_rmsnorm(rt)];
             [enc setBuffer:mc->buf_X  offset:0 atIndex:0];
-            [enc setBuffer:next_rms_w offset:0 atIndex:1];
+            [enc setBuffer:next_rms_w offset:(NSUInteger)next_rms_off atIndex:1];
             [enc setBuffer:mc->buf_XB offset:0 atIndex:2];
             [enc setBytes:&rmp length:sizeof(rmp) atIndex:3];
             [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
@@ -721,7 +735,7 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
 void kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                      id<MTLComputeCommandEncoder> enc,
                                      uint32_t layer_idx, uint32_t B) {
-    kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, layer_idx, B, nil);
+    kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, layer_idx, B, nil, 0ULL);
 }
 
 static int mla_can_use_amx_proj(const kont_metal_ctx_t *mc, uint32_t dt, uint32_t r_kv) {
@@ -748,7 +762,7 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
         host_rms_params_t rp = { B, H, m->rms_eps };
         [enc setComputePipelineState:kont_metal_active_pso_rmsnorm(rt)];
         [enc setBuffer:mc->buf_X             offset:0 atIndex:0];
-        [enc setBuffer:mc->layers[0].rms_att offset:0 atIndex:1];
+        [enc setBuffer:mc->layers[0].rms_att offset:(NSUInteger)mc->layers[0].rms_att_off atIndex:1];
         [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
         [enc setBytes:&rp length:sizeof(rp) atIndex:3];
         [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
@@ -846,13 +860,13 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
         }
 
         /* 5. Unified 9-Dtype AMX O-Proj + Fused Residual Add + FFN RMSNorm */
-        encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, bl->wo, mc->buf_XB2, bl->wo_dt, bl->wo_scale_off, B, H, H);
+        encode_dense_amx_0ulp_off(rt, ext, enc, mc->buf_XB, bl->wo, bl->wo_off, mc->buf_XB2, bl->wo_dt, bl->wo_scale_off, B, H, H);
         {
             host_rms_params_t rp = { B, H, m->rms_eps };
             [enc setComputePipelineState:rt->pso_residual_add_rmsnorm_0ulp];
             [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
             [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
-            [enc setBuffer:bl->rms_ffn offset:0 atIndex:2];
+            [enc setBuffer:bl->rms_ffn offset:(NSUInteger)bl->rms_ffn_off atIndex:2];
             [enc setBuffer:mc->buf_XB  offset:0 atIndex:3];
             [enc setBytes:&rp length:sizeof(rp) atIndex:4];
             [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
@@ -863,14 +877,19 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
         id<MTLBuffer> next_rms = (l + 1u < m->n_layers)
             ? mc->layers[l + 1u].rms_att
             : (compute_logits ? mc->rms_final : nil);
+        uint64_t next_rms_off = (l + 1u < m->n_layers)
+            ? mc->layers[l + 1u].rms_att_off
+            : (compute_logits ? mc->rms_final_off : 0ULL);
         if (m->n_routed_experts > 0u && ml->moe_router) {
-            kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, l, B, next_rms);
+            kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, l, B, next_rms, next_rms_off);
         } else {
-            if (!kont_metal_encode_ext_fused_swiglu(rt, enc, mc->buf_XB, bl->w_gate, bl->w_up, mc->buf_HB,
-                                                    bl->w_gate_dt, bl->w_gate_scale_off,
-                                                    bl->w_up_dt,   bl->w_up_scale_off, B, F, H)) {
-                encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, bl->w_gate, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);
-                encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, bl->w_up,   mc->buf_HB2, bl->w_up_dt,   bl->w_up_scale_off,   B, F, H);
+            if (!kont_metal_encode_ext_fused_swiglu_off(rt, enc, mc->buf_XB,
+                                                        bl->w_gate, bl->w_gate_off,
+                                                        bl->w_up,   bl->w_up_off, mc->buf_HB,
+                                                        bl->w_gate_dt, bl->w_gate_scale_off,
+                                                        bl->w_up_dt,   bl->w_up_scale_off, B, F, H)) {
+                encode_dense_amx_0ulp_off(rt, ext, enc, mc->buf_XB, bl->w_gate, bl->w_gate_off, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);
+                encode_dense_amx_0ulp_off(rt, ext, enc, mc->buf_XB, bl->w_up,   bl->w_up_off,   mc->buf_HB2, bl->w_up_dt,   bl->w_up_scale_off,   B, F, H);
                 uint32_t bf_len = B * F;
                 [enc setComputePipelineState:rt->pso_swiglu];
                 [enc setBuffer:mc->buf_HB  offset:0 atIndex:0];
@@ -879,13 +898,13 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
                 [enc dispatchThreads:MTLSizeMake(bf_len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
             }
 
-            encode_dense_amx_0ulp(rt, ext, enc, mc->buf_HB, bl->w_down, mc->buf_XB2, bl->w_down_dt, bl->w_down_scale_off, B, H, F);
+            encode_dense_amx_0ulp_off(rt, ext, enc, mc->buf_HB, bl->w_down, bl->w_down_off, mc->buf_XB2, bl->w_down_dt, bl->w_down_scale_off, B, H, F);
             if (next_rms != nil) {
                 host_rms_params_t rp = { B, H, m->rms_eps };
                 [enc setComputePipelineState:rt->pso_residual_add_rmsnorm_0ulp];
                 [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
                 [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
-                [enc setBuffer:next_rms    offset:0 atIndex:2];
+                [enc setBuffer:next_rms    offset:(NSUInteger)next_rms_off atIndex:2];
                 [enc setBuffer:mc->buf_XB  offset:0 atIndex:3];
                 [enc setBytes:&rp length:sizeof(rp) atIndex:4];
                 [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
@@ -904,7 +923,7 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
         host_rms_params_t rp = { B, H, m->rms_eps };
         [enc setComputePipelineState:kont_metal_active_pso_rmsnorm(rt)];
         [enc setBuffer:mc->buf_X     offset:0 atIndex:0];
-        [enc setBuffer:mc->rms_final offset:0 atIndex:1];
+        [enc setBuffer:mc->rms_final offset:(NSUInteger)mc->rms_final_off atIndex:1];
         [enc setBuffer:mc->buf_XB    offset:0 atIndex:2];
         [enc setBytes:&rp length:sizeof(rp) atIndex:3];
         [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];

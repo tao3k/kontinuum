@@ -20,6 +20,7 @@
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/self-spec
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/smp-spec-verify
         :tao3k/kontinuum/server/dfa-tools
@@ -624,7 +625,21 @@
           (begin
             (when (pair? direct-norm) (stage-decode-fn direct-norm))
             act1)
-          (let ((plan (select-wave-plan! st elig)))
+          (if (and (fx= (length elig) 1)
+                   (self-spec-active-for-req? st (car elig)))
+            ;; Wave B2: Zero-extra-RAM Looped Self-Speculation (`looped`) or
+            ;; SRFI-226 Entropy/Margin Dynamic Depth (`dynamic`) on solo ready request.
+            (let* ((first-r (car elig))
+                   (st-sym (run-self-spec-step! st first-r eos))
+                   (act2 (if (eq? st-sym 'continue)
+                           act1
+                           (begin
+                             (finish-fn st first-r st-sym)
+                             (remove-req-eq first-r act1)))))
+              (when (pair? direct-norm)
+                (stage-decode-fn direct-norm))
+              act2)
+            (let ((plan (select-wave-plan! st elig)))
             (using (p plan :- wave-plan)
               (if (not p.use-spec?)
                 ;; M0/M1: Zero scratch-fork overhead via async `stage-decode-fn`.
@@ -664,4 +679,4 @@
                             (exec-packed-wave-pairs! st items act1 eos finish-fn p.staged-drafts)))))
                   (when (pair? direct-norm)
                     (stage-decode-fn direct-norm))
-                  act2))))))))))
+                  act2)))))))))))

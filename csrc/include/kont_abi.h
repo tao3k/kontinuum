@@ -316,6 +316,44 @@ double        kont_bench_ptq1_gemm_gbs(const char *backend_name, int32_t dtype_i
 int32_t       kont_verify_looped_ptq1_0ulp(const char *backend_name);
 uint32_t      kont_model_layer_kind(const kont_model_t *model, uint32_t layer_idx);
 uint32_t      kont_model_ssm_snapshot_bytes(const kont_model_t *model);
+int32_t       kont_model_set_weight_mem_mode(kont_model_t *model, uint32_t mode);
+uint32_t      kont_model_weight_mem_mode(const kont_model_t *model);
+uint64_t      kont_model_mmap_bytes(const kont_model_t *model);
+int32_t       kont_model_set_ssm_pool_config(kont_model_t *model, uint32_t state_mode, uint32_t decoupled);
+uint32_t      kont_model_ssm_pool_slot_bytes(const kont_model_t *model);
+uint32_t      kont_model_ssm_state_mode(const kont_model_t *model);
+uint32_t      kont_model_ssm_decoupled(const kont_model_t *model);
+int32_t       kont_arena_attach_ssm_pool(kont_arena_t *arena, uint32_t max_ssm_slots, uint32_t ssm_slot_bytes);
+uint32_t      kont_arena_ssm_live_slots(const kont_arena_t *arena);
+uint32_t      kont_arena_ssm_capacity(const kont_arena_t *arena);
+void          kont_engine_reclaim_idle_gpu_mem(kont_engine_t *eng);
+/* Wave B2: Zero-Extra-RAM T=1->T=3 Self-Speculation, SRFI-226 Dynamic Depth & Optional MTP Head */
+uint32_t      kont_model_has_mtp_head(const kont_model_t *model);
+int32_t       kont_model_attach_synthetic_mtp_head(kont_model_t *model, uint64_t seed);
+int32_t       kont_engine_row_confidence_f32(const kont_engine_t *eng, uint32_t batch_idx,
+                                             int32_t *out_top1_id, float *out_top1_prob,
+                                             float *out_margin, float *out_entropy);
+int32_t       kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
+                                                kont_seq_t *seq, uint32_t cur_pos, int32_t cur_tok,
+                                                uint32_t draft_passes, uint32_t draft_w,
+                                                float draft_min_margin,
+                                                const int32_t *prefill_drafts,
+                                                uint32_t prefill_draft_len,
+                                                const kont_bitset_t *mask,
+                                                int32_t deterministic_gemm,
+                                                int32_t *out_accepted_tokens,
+                                                uint32_t *out_drafted_count);
+int32_t       kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
+                                             kont_seq_t *seq, uint32_t cur_pos, int32_t cur_tok,
+                                             uint32_t target_passes, uint32_t window_w,
+                                             float margin_thresh, float prob_thresh,
+                                             const kont_bitset_t *mask,
+                                             int32_t deterministic_gemm,
+                                             int32_t *out_tokens,
+                                             uint32_t *out_used_passes,
+                                             uint32_t *out_escalated,
+                                             float *out_min_margin);
+int32_t       kont_verify_looped_self_spec_0ulp(const char *backend_name);
 int32_t       kont_verify_hybrid_ssm_0ulp(const char *backend_name);
 int32_t       kont_verify_hybrid_ssm_gguf_0ulp(const char *backend_name);
 int32_t       kont_emit_hybrid_ssm_e2e_fixture(const char *out_dir, int32_t target_dtype);

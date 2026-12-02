@@ -43,6 +43,12 @@ static int adopt_committed_fork(kont_seq_t *dst_seq, kont_seq_t *scratch, uint32
     if (keep_blks > scratch->num_blocks) keep_blks = scratch->num_blocks;
     kont_seq_t *committed = kont_seq_fork_prefix(scratch, keep_blks);
     if (!committed) return 0;
+    if (committed->ssm_slot_id < 0 && scratch->ssm_slot_id >= 0 &&
+        scratch->arena && scratch->arena->ssm_pool) {
+        if (kont_slab_retain(scratch->arena->ssm_pool, scratch->ssm_slot_id) > 0) {
+            committed->ssm_slot_id = scratch->ssm_slot_id;
+        }
+    }
     if (!kont_seq_adopt(dst_seq, committed)) {
         kont_seq_release_all(committed);
         return 0;

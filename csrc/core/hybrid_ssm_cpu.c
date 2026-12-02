@@ -441,6 +441,7 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
     (void)deterministic_gemm;
     if (!m || !bc || bc->cur_batch == 0u || bc->cur_batch > bc->max_batch) return 0;
     if (!m->layer_kinds || !m->layer_slab_offsets || m->hybrid_slab_bytes == 0u) return 0;
+    if (m->ssm_state_mode > 0u) return 0; /* Shrunk F16/Q8_0 slabs are Metal FastCommodity-only */
     if (!kont_batch_ctx_ensure_cpu_scratch(bc, m, compute_logits != 0)) return 0;
 
     const uint32_t B = bc->cur_batch, H = m->hidden_dim, V = m->vocab_size;
@@ -451,6 +452,7 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
         int32_t tid = bc->in_tokens[b];
         if (!seq || !seq->arena || tid < 0 || (uint32_t)tid >= V) return 0;
         if (kont_seq_ensure_writable_block(seq, bc->positions[b] / m->tokens_per_block) < 0) return 0;
+        if (m->ssm_decoupled_pool && kont_seq_ensure_writable_ssm_slot(seq) < 0) return 0;
         float *xrow = bc->X + (size_t)b * H;
         if (m->wt_tok_embed.data) {
             kont_cpu_dequant_wt_row(&m->wt_tok_embed, (uint32_t)tid, xrow, H);

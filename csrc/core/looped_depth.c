@@ -224,6 +224,9 @@ int32_t kont_looped_adapter_refold(struct kont_looped_adapter *ad) {
     for (uint32_t k = 0u; k < ad->coda_lora_layers; ++k) {
         if (!layer_lora_refold(&ad->coda_lora[k], n_extra, 1)) return 0;
     }
+    if (ad->active_passes > 1u) {
+        ad->folded_for_passes = ad->active_passes;
+    }
     atomic_fetch_add_explicit(&ad->fold_epoch, 1ULL, memory_order_release);
     return 1;
 }
@@ -819,6 +822,12 @@ int32_t kont_model_set_loop_passes(kont_model_t *m, uint32_t active_passes) {
     struct kont_looped_adapter *ad = m->loop_adapter;
     if (active_passes < 1u || active_passes > ad->max_passes) return 0;
     ad->active_passes = active_passes;
+    /* O(1) zero-refold fast path: T=1 executes the frozen base trunk without touching
+     * extra-pass gates/LoRA, and returning to `folded_for_passes` reuses the already
+     * uploaded Metal/CPU folded tables in ~1 ns with zero GPU re-upload. */
+    if (active_passes == 1u || active_passes == ad->folded_for_passes) {
+        return 1;
+    }
     return kont_looped_adapter_refold(ad);
 }
 

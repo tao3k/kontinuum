@@ -18,6 +18,7 @@
   c-kont-slab-release c-kont-slab-refcount c-kont-slab-set-tier c-kont-slab-get-tier
   c-kont-slab-set-state-kind c-kont-slab-get-state-kind
   c-kont-arena-live-blocks c-kont-arena-peak-live-blocks
+  c-kont-arena-attach-ssm-pool c-kont-arena-ssm-live-slots c-kont-arena-ssm-capacity
   c-kont-arena-cow-copy-blocks c-kont-arena-cow-copy-bytes
   c-kont-arena-reset-stats c-kont-arena-bench-cow-ops
   c-kont-seq-create c-kont-seq-fork c-kont-seq-fork-prefix c-kont-seq-clone-eager
@@ -89,6 +90,9 @@
   c-kont-slab-get-state-kind
   c-kont-arena-live-blocks
   c-kont-arena-peak-live-blocks
+  c-kont-arena-attach-ssm-pool
+  c-kont-arena-ssm-live-slots
+  c-kont-arena-ssm-capacity
   c-kont-arena-cow-copy-blocks
   c-kont-arena-cow-copy-bytes
   c-kont-arena-reset-stats
@@ -249,6 +253,9 @@
               c-kont-slab-get-state-kind
               c-kont-arena-live-blocks
               c-kont-arena-peak-live-blocks
+              c-kont-arena-attach-ssm-pool
+              c-kont-arena-ssm-live-slots
+              c-kont-arena-ssm-capacity
               c-kont-arena-cow-copy-blocks
               c-kont-arena-cow-copy-bytes
               c-kont-arena-reset-stats
@@ -381,6 +388,9 @@
   (define c-kont-slab-get-state-kind (c-lambda (kont_arena_t* int32) int32 "kont_slab_get_state_kind"))
   (define c-kont-arena-live-blocks (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_live_blocks"))
   (define c-kont-arena-peak-live-blocks (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_peak_live_blocks"))
+  (define c-kont-arena-attach-ssm-pool (c-lambda (kont_arena_t* unsigned-int32 unsigned-int32) int32 "kont_arena_attach_ssm_pool"))
+  (define c-kont-arena-ssm-live-slots (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_ssm_live_slots"))
+  (define c-kont-arena-ssm-capacity (c-lambda (kont_arena_t*) unsigned-int32 "kont_arena_ssm_capacity"))
   (define c-kont-arena-cow-copy-blocks (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_cow_copy_blocks"))
   (define c-kont-arena-cow-copy-bytes (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_cow_copy_bytes"))
   (define c-kont-arena-reset-stats (c-lambda (kont_arena_t*) void "kont_arena_reset_stats"))

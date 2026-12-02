@@ -70,7 +70,10 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/SmpPersistentPoolAndBarrierSafety.lean][SmpPersistentPoolAndBarrierSafety.lean]] (Theorems 182--184),
   [[file:lean/LoopedRecurrentDepthPtq1.lean][LoopedRecurrentDepthPtq1.lean]] (8 theorems: =ptq1_0_block_bytes_and_bpw_exact=, =ptq1_0_trit_decode_bounded_ternary=, =ptq1_0_base3_pack_unpack_msb_exact=, =fwht_2x2_and_sign_preserves_inner_product=, =looped_cache_slot_bijection_and_disjoint_offsets=, =looped_qwen38_27b_slot_counts_exact=, =looped_t1_identity_and_zero_gate_exactness=, =pass_watermark_soundness_and_cow_slab_conservation=),
   [[file:lean/Ptq1RegisterKernelAndQwen38Gdn.lean][Ptq1RegisterKernelAndQwen38Gdn.lean]] (10 theorems: =ptq1_lut_256x5_bounded=, =ptq1_lut_243_chunked_decide=, =ptq1_lut_256x5_exhaustive_exact_and_ternary=, =ptq1_lane32_block128_bijection_coverage=, =qwen35_gdn_tiled_grouped_bijection_and_involution=, =qwen38_27b_gdn_48_heads_exact_bijection=, =qwen35_partial_rope_and_qg_interleave_exact=, =qwen35_three_width_fwht_basis_aligned=, =qwen35_lora_kpar_128_partition_disjoint_and_complete=, =qwen38_27b_live_macos_32gb_cow_budget_bounded=), and
-  [[file:lean/Ptq1AlgebraicCollapseAndRoofline.lean][Ptq1AlgebraicCollapseAndRoofline.lean]] (8 theorems: =ptq1_algebraic_floor_trit_identity_all_256=, =ptq1_algebraic_telescoping_dot_exact=, =ptq1_fp32_exactness_and_zero_lut_bound=, =ptq1_8lane_uniform_work_and_bijection=, =ptq1_dual_regime_custody_and_sram_bounds=, =deltanet_d128_register_resident_dram_dominance=, =qwen35_gdn_v_perm_involution_and_bijection=, =qwen38_27b_concurrent_cow_stress_ceiling_and_drain=) prove 275+ unbounded algebraic,
+  [[file:lean/Ptq1AlgebraicCollapseAndRoofline.lean][Ptq1AlgebraicCollapseAndRoofline.lean]] (8 theorems: =ptq1_algebraic_floor_trit_identity_all_256=, =ptq1_algebraic_telescoping_dot_exact=, =ptq1_fp32_exactness_and_zero_lut_bound=, =ptq1_8lane_uniform_work_and_bijection=, =ptq1_dual_regime_custody_and_sram_bounds=, =deltanet_d128_register_resident_dram_dominance=, =qwen35_gdn_v_perm_involution_and_bijection=, =qwen38_27b_concurrent_cow_stress_ceiling_and_drain=),
+  [[file:lean/Ptq1Q2tBijectionAndServeDag.lean][Ptq1Q2tBijectionAndServeDag.lean]] (7 theorems),
+  [[file:lean/MmapZeroCopyAndDecoupledSsmPool.lean][MmapZeroCopyAndDecoupledSsmPool.lean]] (7 theorems: =mmap_zero_copy_offset_bounds_and_alignment=, =decoupled_ssm_pool_kv_block_reduction_27b=, =q8_0_split_soa_ssm_exact_layout_and_reduction=, =prefix_bound_ssm_gpu_residency_and_reclaim_exact=, =race_free_gen_bump_madvise_before_cas_zero=, =wave_b1_dag_flags_and_shrunk_ssm_audit_custody=, =total_27b_4k_unified_ram_below_6gb_ceiling=), and
+  [[file:lean/LoopedSelfSpecAndDynamicDepth.lean][LoopedSelfSpecAndDynamicDepth.lean]] (6 theorems: =zero_refold_pass_switch_preserves_fold_epoch=, =looped_self_spec_exact_serial_equivalence=, =decoupled_ssm_cross_block_spec_rewind_preservation=, =srfi226_dynamic_depth_escalation_and_watermark=, =zero_extra_weight_ram_and_optional_mtp=, =dynamic_depth_and_lineage_speedup_dominance=) prove 295+ unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -937,7 +940,7 @@ under [[file:../../init.ss][init.ss]].
   =q2t_ieee754_fp16_magic_exact_ternary=, =q2t_amx_16kb_sram_and_padded_bounds=,
   =gdn_state_f16_exact_halving_and_inplace_fit=, =scheme_dag_fast_only_audit_custody_non_downgrade=, and
   =zero_duplicate_direct_q2t_memory_budget_bounded=.
-- Accompanying CBMC bit-accurate C11 harness (#18, 4 negative mutants caught with =rc=10= in 1.5s via FunFlow+SMP; 18 harnesses / 62 negative mutants repository-wide):
+- Accompanying CBMC bit-accurate C11 harness (#18, 4 negative mutants caught with =rc=10= in 1.5s via FunFlow+SMP):
   [[file:cbmc/q2t-bijection-dag-c11/harness.c][q2t-bijection-dag-c11]] (=MUTANT_ALLOW_GDN_F16_IN_AUDIT=, =MUTANT_ALLOW_PTQ1_AMX_IN_AUDIT=, =MUTANT_WRONG_PTQ1_INDEX_DIV5=, =MUTANT_UNPADDED_AMX_B=).
 
 ** Lock-Free BPE Tokenizer, Persistent-Pool True-SMP Batch Tokenize+Hash, CUDA Split-SoA =Q2T= & FastCommodity FP16 GDN State (=Kontinuum.Runtime.SmpTokenizerAndCudaQ2tGdn=)
@@ -952,10 +955,39 @@ under [[file:../../init.ss][init.ss]].
   =utf8_step_progress_and_non_swallow=, =q2t_magic_unpack_and_layout=,
   =hybrid_ssm_slab_aligned_and_f16_halving=, and
   =cuda_q2t_gdn_custody_and_smp_disjoint=.
-- Accompanying CBMC bit-accurate C11 harnesses (expanding repository total to 25 harnesses / 90 negative mutants caught):
+- Accompanying CBMC bit-accurate C11 harnesses:
   - [[file:cbmc/bpe-special-slice-c11/harness.c][bpe-special-slice-c11]] (4 negative mutants: =MUTANT_ONLY_LT_SPECIAL=, =MUTANT_SKIP_3BYTE_BOS=, =MUTANT_BAD_UTF8_SWALLOW=, =MUTANT_SKIP_CAP_BOUND=).
   - [[file:cbmc/hybrid-ssm-layout-c11/harness.c][hybrid-ssm-layout-c11]] (4 negative mutants: =MUTANT_UNALIGNED_SNAP=, =MUTANT_OVERLAP_SLAB_OFFSET=, =MUTANT_WRONG_Q2T_MAGIC=, =MUTANT_ALLOW_F16_GDN_AUDIT=).
   - [[file:cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11]] (extended with symbolic CUDA Q2T bit-20 & fail-closed Audit0ULP CUDA FP16 GDN bit-21 custody proofs).
+
+** Zero-Copy Single-Buffer =mmap= Metal Weights & Decoupled =O(1)= COW Hybrid-SSM State Pool (Wave B1, =mmap-decoupled-ssm-pool=)
+- Clean spec: [[file:quint/mmap-decoupled-ssm-pool/mmap_decoupled_ssm_pool.qnt][mmap_decoupled_ssm_pool.qnt]]
+- Adversarial fault-injection suite: [[file:quint/mmap-decoupled-ssm-pool/mmap_decoupled_ssm_pool_adversarial.qnt][mmap_decoupled_ssm_pool_adversarial.qnt]]
+- Interface-Mounted =PureCAS.= FunFlow proof unit: [[file:quint/mmap-decoupled-ssm-pool/interface.ss][interface.ss]] (=just verify-formal-unit mmap-decoupled-ssm-pool=).
+- Checked safety invariants (=invAll=, 7 invariants, 6/6 adversarial & positive tests including 5 negative-control mutants, 2,000 traces x 40 steps 0 violations):
+  =invZeroAnonWeightRam=, =invAuditCustodyNoShrunkSsm=, =invBoundPrefixTight=,
+  =invZeroSpuriousSoloCow=, =invPartialForkNoStaleSsm=, =invRaceFreeMadvise=, =invTotalUnifiedRamBounded=.
+- Accompanying Lean 4 proofs: 7 theorems in [[file:lean/MmapZeroCopyAndDecoupledSsmPool.lean][MmapZeroCopyAndDecoupledSsmPool.lean]] (zero imports, =-DwarningAsError=true=, 0 warnings, 0 =sorry=):
+  =mmap_zero_copy_offset_bounds_and_alignment=, =decoupled_ssm_pool_kv_block_reduction_27b=,
+  =q8_0_split_soa_ssm_exact_layout_and_reduction=, =prefix_bound_ssm_gpu_residency_and_reclaim_exact=,
+  =race_free_gen_bump_madvise_before_cas_zero=, =wave_b1_dag_flags_and_shrunk_ssm_audit_custody= (bits 22/23), and
+  =total_27b_4k_unified_ram_below_6gb_ceiling=.
+- Accompanying CBMC bit-accurate C11 harness (#26, 424/424 properties SUCCESS, 4 negative mutants caught with =rc=10=):
+  [[file:cbmc/mmap-decoupled-ssm-c11/harness.c][mmap-decoupled-ssm-c11]] (=MUTANT_ALLOW_GDN_Q8_IN_AUDIT=, =MUTANT_PARTIAL_FORK_INHERITS_SSM=, =MUTANT_POST_PIN_COW_COPY=, =MUTANT_MADVISE_AFTER_CAS_ZERO=).
+
+** Zero-Extra-RAM Looped Self-Speculation, Cross-Block Decoupled-SSM Rewind & SRFI-226 Dynamic Depth (Wave B2, =looped-self-spec-dynamic-depth=)
+- Clean spec: [[file:quint/looped-self-spec-dynamic-depth/looped_self_spec_dynamic_depth.qnt][looped_self_spec_dynamic_depth.qnt]]
+- Adversarial fault-injection suite: [[file:quint/looped-self-spec-dynamic-depth/looped_self_spec_dynamic_depth_adversarial.qnt][looped_self_spec_dynamic_depth_adversarial.qnt]]
+- Interface-Mounted =PureCAS.= FunFlow proof unit: [[file:quint/looped-self-spec-dynamic-depth/interface.ss][interface.ss]] (=just verify-formal-unit looped-self-spec-dynamic-depth=).
+- Checked safety invariants (=invAll=, 5 core invariants, 6/6 adversarial & positive tests including 5 negative-control mutants, 2,000 traces x 40 steps 0 violations):
+  =invZeroExtraDraftRam=, =invZeroRefoldOnFastToggle=, =invDecoupledSsmPreserved=,
+  =invAcceptanceBoundsAndLossless=, =invEscalationWatermarkExact=.
+- Accompanying Lean 4 proofs: 6 theorems in [[file:lean/LoopedSelfSpecAndDynamicDepth.lean][LoopedSelfSpecAndDynamicDepth.lean]] (zero imports, =-DwarningAsError=true=, 0 warnings, 0 =sorry=):
+  =zero_refold_pass_switch_preserves_fold_epoch=, =looped_self_spec_exact_serial_equivalence=,
+  =decoupled_ssm_cross_block_spec_rewind_preservation=, =srfi226_dynamic_depth_escalation_and_watermark=,
+  =zero_extra_weight_ram_and_optional_mtp=, and =dynamic_depth_and_lineage_speedup_dominance=.
+- Accompanying CBMC bit-accurate C11 harness (#27, 4 negative mutants caught with =rc=10= in < 1 s; expanding repository total to 27 harnesses / 98 negative mutants):
+  [[file:cbmc/looped-self-spec-c11/harness.c][looped-self-spec-c11]] (=MUTANT_REFOLD_ON_T1_SWITCH=, =MUTANT_DROP_DECOUPLED_SSM_ON_CROSS_BLOCK_REJECT=, =MUTANT_SKIP_ESCALATION_LOW_MARGIN=, =MUTANT_LEAK_DRAFT_FORK_SLOT=).
 
 * Model-to-Implementation Correspondence
 

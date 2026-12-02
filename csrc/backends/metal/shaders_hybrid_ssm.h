@@ -48,8 +48,75 @@ struct SsmLayerParams {
     uint  n_k_heads;
     uint  q_scale_inv_sqrt;
     uint  has_a_scale;
-    uint  state_f16;
+    uint  state_mode;      /* 0=F32 (Audit0ULP), 1=F16 (2x), 2=Q8_0 (3.9x, d_k=d_v=128) */
+    uint  decoupled_ssm;   /* 0=page_table coupled slab, 1=ssm_slots O(1) decoupled pool */
 };
+
+inline int ssm_resolve_src_bid(device const int* page_table, device const int* ssm_slots,
+                               uint b, uint pos, constant SsmLayerParams& p) {
+    if (p.decoupled_ssm != 0u) return ssm_slots[b];
+    uint src_blk = ((pos % p.tokens_per_block) == 0u)
+        ? ((pos / p.tokens_per_block) - 1u)
+        : (pos / p.tokens_per_block);
+    return page_table[b * p.max_blocks_per_seq + src_blk];
+}
+
+inline int ssm_resolve_dst_bid(device const int* page_table, device const int* ssm_slots,
+                               uint b, uint pos, constant SsmLayerParams& p) {
+    if (p.decoupled_ssm != 0u) return ssm_slots[b];
+    return page_table[b * p.max_blocks_per_seq + (pos / p.tokens_per_block)];
+}
+
+inline void ssm_d128_load_state(device const uchar* s_region, uint h, uint n_heads,
+                                uint q, uint j, uint state_mode, thread float* col_s) {
+    const uint i0 = q * 64u;
+    if (state_mode == 2u) {
+        device const char* s_q8 = (device const char*)(s_region + ulong(h) * 16384ul);
+        device const half* s_sc = (device const half*)(s_region + ulong(n_heads) * 16384ul) + ulong(h) * 256ul;
+        float sc = float(s_sc[ulong(q) * 128ul + ulong(j)]);
+        for (uint ii = 0u; ii < 64u; ++ii) {
+            col_s[ii] = float(s_q8[ulong(i0 + ii) * 128ul + ulong(j)]) * sc;
+        }
+    } else if (state_mode == 1u) {
+        device const half* s_16 = (device const half*)(s_region + ulong(h) * 32768ul);
+        for (uint ii = 0u; ii < 64u; ++ii) {
+            col_s[ii] = float(s_16[ulong(i0 + ii) * 128ul + ulong(j)]);
+        }
+    } else {
+        device const float* s_32 = (device const float*)(s_region + ulong(h) * 65536ul);
+        for (uint ii = 0u; ii < 64u; ++ii) {
+            col_s[ii] = s_32[ulong(i0 + ii) * 128ul + ulong(j)];
+        }
+    }
+}
+
+inline void ssm_d128_store_state(device uchar* s_region, uint h, uint n_heads,
+                                 uint q, uint j, uint state_mode, thread const float* col_s) {
+    const uint i0 = q * 64u;
+    if (state_mode == 2u) {
+        float amax = 0.0f;
+        for (uint ii = 0u; ii < 64u; ++ii) amax = fmax(amax, fabs(col_s[ii]));
+        float sc = amax * (1.0f / 127.0f);
+        float inv_sc = (amax > 1e-12f) ? (127.0f / amax) : 0.0f;
+        device char* s_q8 = (device char*)(s_region + ulong(h) * 16384ul);
+        device half* s_sc = (device half*)(s_region + ulong(n_heads) * 16384ul) + ulong(h) * 256ul;
+        s_sc[ulong(q) * 128ul + ulong(j)] = half(sc);
+        for (uint ii = 0u; ii < 64u; ++ii) {
+            float v = clamp(rint(col_s[ii] * inv_sc), -127.0f, 127.0f);
+            s_q8[ulong(i0 + ii) * 128ul + ulong(j)] = char(int(v));
+        }
+    } else if (state_mode == 1u) {
+        device half* s_16 = (device half*)(s_region + ulong(h) * 32768ul);
+        for (uint ii = 0u; ii < 64u; ++ii) {
+            s_16[ulong(i0 + ii) * 128ul + ulong(j)] = half(col_s[ii]);
+        }
+    } else {
+        device float* s_32 = (device float*)(s_region + ulong(h) * 65536ul);
+        for (uint ii = 0u; ii < 64u; ++ii) {
+            s_32[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
+        }
+    }
+}
 
 inline float ssm_silu(float x) {
     return x / (1.0f + exp(-x));
@@ -80,6 +147,7 @@ kernel void kont_msl_ssm_conv1d_chain_0ulp(
     device float*       conv_spill     [[buffer(8)]],
     constant SsmLayerParams& p         [[buffer(9)]],
     device float*       spec_ring      [[buffer(10)]],
+    device const int*   ssm_slots      [[buffer(11)]],
     uint2 tgid                         [[threadgroup_position_in_grid]],
     uint  tid                          [[thread_index_in_threadgroup]])
 {
@@ -106,8 +174,7 @@ kernel void kont_msl_ssm_conv1d_chain_0ulp(
         bool need_load = (idx == c_start) || (pos != prev_pos + 1u);
         if (idx > c_start && pos != prev_pos + 1u) {
             uint pb_prev = chain_rows[idx - 1u];
-            uint dst_blk_p = prev_pos / p.tokens_per_block;
-            int  dst_bid_p = page_table[pb_prev * p.max_blocks_per_seq + dst_blk_p];
+            int  dst_bid_p = ssm_resolve_dst_bid(page_table, ssm_slots, pb_prev, prev_pos, p);
             device float* dst_p = slab_layer_f32 + ulong(dst_bid_p) * ulong(p.block_stride_f32)
                                 + ulong(c) * ulong(hist_taps);
             for (uint t = 0u; t < hist_taps; ++t) {
@@ -121,10 +188,7 @@ kernel void kont_msl_ssm_conv1d_chain_0ulp(
                     else ring_spill[t] = 0.0f;
                 }
             } else {
-                uint src_blk = ((pos % p.tokens_per_block) == 0u)
-                    ? ((pos / p.tokens_per_block) - 1u)
-                    : (pos / p.tokens_per_block);
-                int src_bid = page_table[b * p.max_blocks_per_seq + src_blk];
+                int src_bid = ssm_resolve_src_bid(page_table, ssm_slots, b, pos, p);
                 device const float* src = slab_layer_f32 + ulong(src_bid) * ulong(p.block_stride_f32)
                                         + ulong(c) * ulong(hist_taps);
                 for (uint t = 0u; t < hist_taps; ++t) {
@@ -164,10 +228,10 @@ kernel void kont_msl_ssm_conv1d_chain_0ulp(
             }
         }
 
-        /* Flush strictly at block boundary (pos % tpb == tpb - 1) OR chain end */
-        if (((pos % p.tokens_per_block) == (p.tokens_per_block - 1u)) || (idx + 1u == c_end)) {
-            uint dst_blk = pos / p.tokens_per_block;
-            int  dst_bid = page_table[b * p.max_blocks_per_seq + dst_blk];
+        /* Flush strictly at block boundary (coupled) OR chain end */
+        if (((p.decoupled_ssm == 0u) && ((pos % p.tokens_per_block) == (p.tokens_per_block - 1u))) ||
+            (idx + 1u == c_end)) {
+            int dst_bid = ssm_resolve_dst_bid(page_table, ssm_slots, b, pos, p);
             device float* dst = slab_layer_f32 + ulong(dst_bid) * ulong(p.block_stride_f32)
                               + ulong(c) * ulong(hist_taps);
             for (uint t = 0u; t < hist_taps; ++t) {
@@ -202,6 +266,7 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
     constant SsmLayerParams& p         [[buffer(14)]],
     device float*       spec_ring      [[buffer(15)]],
     device const float* a_scale        [[buffer(16)]],
+    device const int*   ssm_slots      [[buffer(17)]],
     uint2 tgid                         [[threadgroup_position_in_grid]],
     uint  tid                          [[thread_index_in_threadgroup]],
     uint2 tg_dim                       [[threads_per_threadgroup]],
@@ -246,8 +311,7 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
         bool need_load = (idx == c_start) || (pos != prev_pos + 1u);
         if (idx > c_start && pos != prev_pos + 1u) {
             uint pb_prev = chain_rows[idx - 1u];
-            uint dst_blk_p = prev_pos / p.tokens_per_block;
-            int  dst_bid_p = page_table[pb_prev * p.max_blocks_per_seq + dst_blk_p];
+            int  dst_bid_p = ssm_resolve_dst_bid(page_table, ssm_slots, pb_prev, prev_pos, p);
             device float* dst_h = slab_layer_f32 + ulong(dst_bid_p) * ulong(p.block_stride_f32) + head_s_off;
             if (fast_s) {
                 if (tid < d_v) {
@@ -274,10 +338,7 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
                     }
                 }
             } else {
-                uint src_blk = ((pos % p.tokens_per_block) == 0u)
-                    ? ((pos / p.tokens_per_block) - 1u)
-                    : (pos / p.tokens_per_block);
-                int src_bid = page_table[b * p.max_blocks_per_seq + src_blk];
+                int src_bid = ssm_resolve_src_bid(page_table, ssm_slots, b, pos, p);
                 device const float* src_h = slab_layer_f32 + ulong(src_bid) * ulong(p.block_stride_f32) + head_s_off;
                 if (fast_s) {
                     if (tid < d_v) {
@@ -463,10 +524,10 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
             }
         }
 
-        /* F. Flush checkpoint strictly at block boundary (pos % tpb == tpb - 1) OR chain end */
-        if (((pos % p.tokens_per_block) == (p.tokens_per_block - 1u)) || (idx + 1u == c_end)) {
-            uint dst_blk = pos / p.tokens_per_block;
-            int  dst_bid = page_table[b * p.max_blocks_per_seq + dst_blk];
+        /* F. Flush checkpoint strictly at block boundary (coupled) OR chain end */
+        if (((p.decoupled_ssm == 0u) && ((pos % p.tokens_per_block) == (p.tokens_per_block - 1u))) ||
+            (idx + 1u == c_end)) {
+            int dst_bid = ssm_resolve_dst_bid(page_table, ssm_slots, b, pos, p);
             device float* dst_h = slab_layer_f32 + ulong(dst_bid) * ulong(p.block_stride_f32) + head_s_off;
             if (fast_s) {
                 if (tid < d_v) {
@@ -511,6 +572,7 @@ kernel void kont_msl_ssm_deltanet_chain_d128_0ulp(
     constant SsmLayerParams& p         [[buffer(14)]],
     device float*       spec_ring      [[buffer(15)]],
     device const float* a_scale        [[buffer(16)]],
+    device const int*   ssm_slots      [[buffer(17)]],
     uint2 tgid                         [[threadgroup_position_in_grid]],
     uint  tid                          [[thread_index_in_threadgroup]],
     uint  simd_lane                    [[thread_index_in_simdgroup]],
@@ -539,7 +601,7 @@ kernel void kont_msl_ssm_deltanet_chain_d128_0ulp(
     threadgroup float s_scalars[4];
 
     float col_s[64];
-    const ulong head_s_off = ulong(p.conv_elems) + ulong(h) * 16384ul;
+    const ulong conv_bytes = ulong(p.conv_elems) * 4ul;
     const uint  k_h = (p.n_k_heads > 0u) ? (h % p.n_k_heads) : h;
     const float q_sc = (p.q_scale_inv_sqrt != 0u) ? (1.0f / sqrt(128.0f)) : 1.0f;
 
@@ -551,31 +613,17 @@ kernel void kont_msl_ssm_deltanet_chain_d128_0ulp(
         bool need_load = (idx == c_start) || (pos != prev_pos + 1u);
         if (idx > c_start && pos != prev_pos + 1u) {
             uint pb_prev = chain_rows[idx - 1u];
-            uint dst_blk_p = prev_pos / p.tokens_per_block;
-            int  dst_bid_p = page_table[pb_prev * p.max_blocks_per_seq + dst_blk_p];
-            device float* dst_h = slab_layer_f32 + ulong(dst_bid_p) * ulong(p.block_stride_f32) + head_s_off;
-            if (p.state_f16 != 0u) {
-                device half* dst_16 = (device half*)dst_h;
-                for (uint ii = 0u; ii < 64u; ++ii) dst_16[ulong(i0 + ii) * 128ul + ulong(j)] = half(col_s[ii]);
-            } else {
-                for (uint ii = 0u; ii < 64u; ++ii) dst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
-            }
+            int  dst_bid_p = ssm_resolve_dst_bid(page_table, ssm_slots, pb_prev, prev_pos, p);
+            device uchar* dst_reg = (device uchar*)(slab_layer_f32 + ulong(dst_bid_p) * ulong(p.block_stride_f32)) + conv_bytes;
+            ssm_d128_store_state(dst_reg, h, p.n_heads, q, j, p.state_mode, col_s);
         }
         if (need_load) {
             if (pos == 0u) {
                 for (uint ii = 0u; ii < 64u; ++ii) col_s[ii] = 0.0f;
             } else {
-                uint src_blk = ((pos % p.tokens_per_block) == 0u)
-                    ? ((pos / p.tokens_per_block) - 1u)
-                    : (pos / p.tokens_per_block);
-                int src_bid = page_table[b * p.max_blocks_per_seq + src_blk];
-                device const float* src_h = slab_layer_f32 + ulong(src_bid) * ulong(p.block_stride_f32) + head_s_off;
-                if (p.state_f16 != 0u) {
-                    device const half* src_16 = (device const half*)src_h;
-                    for (uint ii = 0u; ii < 64u; ++ii) col_s[ii] = float(src_16[ulong(i0 + ii) * 128ul + ulong(j)]);
-                } else {
-                    for (uint ii = 0u; ii < 64u; ++ii) col_s[ii] = src_h[ulong(i0 + ii) * 128ul + ulong(j)];
-                }
+                int src_bid = ssm_resolve_src_bid(page_table, ssm_slots, b, pos, p);
+                device const uchar* src_reg = (device const uchar*)(slab_layer_f32 + ulong(src_bid) * ulong(p.block_stride_f32)) + conv_bytes;
+                ssm_d128_load_state(src_reg, h, p.n_heads, q, j, p.state_mode, col_s);
             }
         }
 
@@ -655,24 +703,14 @@ kernel void kont_msl_ssm_deltanet_chain_d128_0ulp(
         }
 
         if (p.ring_capture != 0u) {
-            device float* rdst_h = spec_ring + ulong(b) * ulong(p.ring_row_stride_f32) + head_s_off;
-            if (p.state_f16 != 0u) {
-                device half* rdst_16 = (device half*)rdst_h;
-                for (uint ii = 0u; ii < 64u; ++ii) rdst_16[ulong(i0 + ii) * 128ul + ulong(j)] = half(col_s[ii]);
-            } else {
-                for (uint ii = 0u; ii < 64u; ++ii) rdst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
-            }
+            device uchar* rdst_reg = (device uchar*)(spec_ring + ulong(b) * ulong(p.ring_row_stride_f32)) + conv_bytes;
+            ssm_d128_store_state(rdst_reg, h, p.n_heads, q, j, p.state_mode, col_s);
         }
-        if (((pos % p.tokens_per_block) == (p.tokens_per_block - 1u)) || (idx + 1u == c_end)) {
-            uint dst_blk = pos / p.tokens_per_block;
-            int  dst_bid = page_table[b * p.max_blocks_per_seq + dst_blk];
-            device float* dst_h = slab_layer_f32 + ulong(dst_bid) * ulong(p.block_stride_f32) + head_s_off;
-            if (p.state_f16 != 0u) {
-                device half* dst_16 = (device half*)dst_h;
-                for (uint ii = 0u; ii < 64u; ++ii) dst_16[ulong(i0 + ii) * 128ul + ulong(j)] = half(col_s[ii]);
-            } else {
-                for (uint ii = 0u; ii < 64u; ++ii) dst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
-            }
+        if (((p.decoupled_ssm == 0u) && ((pos % p.tokens_per_block) == (p.tokens_per_block - 1u))) ||
+            (idx + 1u == c_end)) {
+            int dst_bid = ssm_resolve_dst_bid(page_table, ssm_slots, b, pos, p);
+            device uchar* dst_reg = (device uchar*)(slab_layer_f32 + ulong(dst_bid) * ulong(p.block_stride_f32)) + conv_bytes;
+            ssm_d128_store_state(dst_reg, h, p.n_heads, q, j, p.state_mode, col_s);
         }
         prev_pos = pos;
     }
