@@ -79,12 +79,13 @@ static void gguf_register_special(kont_tokenizer_t *t, uint32_t id) {
     t->specials[t->num_specials].content = t->id_to_utf8[id];
     t->specials[t->num_specials].len     = t->id_to_utf8_len[id];
     t->specials[t->num_specials].id      = (int32_t)id;
+    kont_bpe_mark_special_first_byte(t, (unsigned char)t->id_to_utf8[id][0]);
     t->num_specials++;
 }
 
 static int gguf_looks_like_control_token(const char *s, size_t len) {
-    if (!s || len < 4u) return 0;
-    if (s[0] == '<' && s[1] == '|' && s[len - 2u] == '|' && s[len - 1u] == '>') return 1;
+    if (!s || len < 3u) return 0;
+    if (len >= 4u && s[0] == '<' && s[1] == '|' && s[len - 2u] == '|' && s[len - 1u] == '>') return 1;
     if ((len == 3u && memcmp(s, "<s>", 3u) == 0) ||
         (len == 4u && memcmp(s, "</s>", 4u) == 0)) return 1;
     return 0;

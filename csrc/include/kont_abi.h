@@ -461,6 +461,8 @@ typedef struct kont_tok_ops {
 } kont_tok_ops_t;
 
 kont_tokenizer_t *kont_tok_load(const char *tokenizer_path);
+kont_tokenizer_t *kont_tok_create_synthetic_bpe(void);
+uint32_t          kont_bpe_decode_utf8_cp_packed(const uint8_t *buf, uint32_t len);
 void              kont_tok_destroy(kont_tokenizer_t *tok);
 uint32_t          kont_tok_vocab_size(const kont_tokenizer_t *tok);
 int32_t           kont_tok_eos_id(const kont_tokenizer_t *tok);

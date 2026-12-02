@@ -72,6 +72,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0045-fp8-2d-gcd-oracles-smp-prefix-hashing-and-radix-ttl-cbmc.org][ADR 0045 — Parametric 2D-FP8 GCD & Prefix-Hash Scheme Oracles, 2.99x SMP Batch Prefix Hashing, Radix Saturating TTL CBMC & Interface-Mounted FunFlow]]
 - [[file:../dev/architecture/runtime/smp-spec-coexec-and-cuda-looped-selective.org][Runtime — Scheme-Owned True-SMP Coalesced Speculative Co-Execution, Fail-Closed CUDA Selective Logits & CUDA Looped Recurrent Depth / Signed FWHT]]
 - [[file:../dev/architecture/adr-0046-spec-batch-coexec-failclosed-and-smp-prefix-admission.org][ADR 0046 — Coalesced Spec-Batch Fail-Closed C11 Hardening, Persistent-Pool SMP Prefix Admission & CBMC #22]]
+- [[file:../dev/architecture/adr-0047-bpe-tokenizer-failclosed-and-smp-parallel-tokenization.org][ADR 0047 — Lock-Free Stateless Byte-Level BPE Fail-Closed C11 Hardening, Persistent-Pool SMP Batch Tokenization & CBMC #23]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

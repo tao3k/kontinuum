@@ -54,11 +54,20 @@ struct kont_tokenizer {
 
     tok_special_t        *specials;
     uint32_t              num_specials;
+    uint64_t              special_first_byte[4];
 
     char                  byte_to_utf8[256][4];
     uint8_t               byte_to_utf8_len[256];
     int16_t               cp_to_byte[512];
 };
+
+static inline void kont_bpe_mark_special_first_byte(kont_tokenizer_t *t, unsigned char b) {
+    t->special_first_byte[b >> 6u] |= (1ULL << (b & 63u));
+}
+
+static inline int kont_bpe_has_special_first_byte(const kont_tokenizer_t *t, unsigned char b) {
+    return (int)((t->special_first_byte[b >> 6u] >> (b & 63u)) & 1ULL);
+}
 
 uint32_t kont_bpe_decode_utf8_cp(const char *s, size_t len, size_t *consumed);
 int32_t  kont_bpe_vocab_ht_get(const kont_tokenizer_t *t, const char *key, uint32_t key_len);

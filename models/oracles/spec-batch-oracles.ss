@@ -11,7 +11,9 @@
 (export oracle-spec-batch-pack-wave
         oracle-spec-batch-keep-blks
         oracle-prefix-block-lcp-blocks
-        oracle-prefix-scope-salt-u64)
+        oracle-prefix-scope-salt-u64
+        oracle-utf8-decode-cp
+        oracle-bpe-greedy-merge)
 
 ;; Exact 64-bit FNV-1a salt over an ASCII scope string (matches C11
 ;; `kont_prefix_block_hashes_s32` scope_salt & `server/http-json.ss` domain).
@@ -92,3 +94,80 @@
                (= (vector-ref cached-hashes k) (vector-ref req-hashes k)))
         (lp (fx+ k 1))
         k))))
+
+;; Exact pure-Scheme UTF-8 decoder oracle matching `kont_bpe_decode_utf8_cp`
+;; (`csrc/tokenizers/hf_bpe_loader.c`, ADR-0047): validates every continuation
+;; byte `(b & 0xC0) == 0x80` and fails closed on empty input or truncated/bad
+;; sequences by advancing 1 raw byte. Returns `(values cp consumed)`.
+(def (oracle-utf8-decode-cp (bytes : :u8vector) (len : :fixnum))
+  (let ((eff-len (fxmin (fxmax 0 len) (u8vector-length bytes))))
+    (if (fx<= eff-len 0)
+      (values 0 0)
+      (let ((c0 (u8vector-ref bytes 0)))
+        (cond
+         ((fx< c0 #x80)
+          (values c0 1))
+         ((and (fx= (fxand c0 #xE0) #xC0)
+               (fx>= eff-len 2)
+               (fx= (fxand (u8vector-ref bytes 1) #xC0) #x80))
+          (let ((c1 (u8vector-ref bytes 1)))
+            (values (fxior (fxarithmetic-shift-left (fxand c0 #x1F) 6)
+                           (fxand c1 #x3F))
+                    2)))
+         ((and (fx= (fxand c0 #xF0) #xE0)
+               (fx>= eff-len 3)
+               (fx= (fxand (u8vector-ref bytes 1) #xC0) #x80)
+               (fx= (fxand (u8vector-ref bytes 2) #xC0) #x80))
+          (let ((c1 (u8vector-ref bytes 1))
+                (c2 (u8vector-ref bytes 2)))
+            (values (fxior (fxarithmetic-shift-left (fxand c0 #x0F) 12)
+                           (fxarithmetic-shift-left (fxand c1 #x3F) 6)
+                           (fxand c2 #x3F))
+                    3)))
+         ((and (fx= (fxand c0 #xF8) #xF0)
+               (fx>= eff-len 4)
+               (fx= (fxand (u8vector-ref bytes 1) #xC0) #x80)
+               (fx= (fxand (u8vector-ref bytes 2) #xC0) #x80)
+               (fx= (fxand (u8vector-ref bytes 3) #xC0) #x80))
+          (let ((c1 (u8vector-ref bytes 1))
+                (c2 (u8vector-ref bytes 2))
+                (c3 (u8vector-ref bytes 3)))
+            (values (fxior (fxarithmetic-shift-left (fxand c0 #x07) 18)
+                           (fxarithmetic-shift-left (fxand c1 #x3F) 12)
+                           (fxarithmetic-shift-left (fxand c2 #x3F) 6)
+                           (fxand c3 #x3F))
+                    4)))
+         (else
+          (values c0 1)))))))
+
+;; Exact pure-Scheme greedy rank-ordered BPE merge oracle matching
+;; `bpe_encode_chunk` (`csrc/tokenizers/hf_bpe_encode.c`, ADR-0047):
+;; `merge-rules` is a list of `(a b rank merged)` 4-tuples. Repeatedly merges
+;; the leftmost adjacent pair with strictly lowest rank until no merge applies.
+(def (oracle-bpe-greedy-merge (ids-list : :list) (merge-rules : :list)) => :list
+  (let ((lookup-merge
+         (lambda (a b)
+           (let lp ((rs merge-rules))
+             (cond
+              ((null? rs) #f)
+              ((and (fx= (car (car rs)) a) (fx= (cadr (car rs)) b))
+               (cddr (car rs)))
+              (else (lp (cdr rs))))))))
+    (let outer ((cur ids-list))
+      (if (or (null? cur) (null? (cdr cur)))
+        cur
+        (let find-best ((xs cur) (pos 0) (best-pos -1) (best-rank -1) (best-m 0))
+          (if (or (null? xs) (null? (cdr xs)))
+            (if (fx< best-pos 0)
+              cur
+              (let rebuild ((ys cur) (i 0) (acc '()))
+                (cond
+                 ((null? ys) (outer (reverse acc)))
+                 ((fx= i best-pos)
+                  (rebuild (cddr ys) (fx+ i 2) (cons best-m acc)))
+                 (else
+                  (rebuild (cdr ys) (fx+ i 1) (cons (car ys) acc))))))
+            (let ((hit (lookup-merge (car xs) (cadr xs))))
+              (if (and hit (or (fx< best-pos 0) (fx< (car hit) best-rank)))
+                (find-best (cdr xs) (fx+ pos 1) pos (car hit) (cadr hit))
+                (find-best (cdr xs) (fx+ pos 1) best-pos best-rank best-m)))))))))

@@ -47,6 +47,9 @@
   c-kont-fwht-f32
   c-kont-looped-cd-hidden-eval-f32
   c-kont-sample-logits-ex-f32
+  c-kont-tok-create-synthetic-bpe
+  c-kont-tok-encode-into-s32-off
+  c-kont-bpe-decode-utf8-cp
   ;; Engine Pipeline, COW, Linear Provider & Speculative Conformance Oracles
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
@@ -110,6 +113,9 @@
   c-kont-fwht-f32
   c-kont-looped-cd-hidden-eval-f32
   c-kont-sample-logits-ex-f32
+  c-kont-tok-create-synthetic-bpe
+  c-kont-tok-encode-into-s32-off
+  c-kont-bpe-decode-utf8-cp
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
   c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -232,11 +238,28 @@
     out[0] = clp; out[1] = (double)tc;
     return r;
   }")
+  (c-declare "static int32_t kont_tok_encode_s32vec_off_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, uint32_t out_off, int32_t cap) {
+    if (!tok || !text || cap <= 0) return 0;
+    size_t vec_len = (size_t)___S32VECTORSIZE(s32vec);
+    if ((size_t)out_off >= vec_len) return 0;
+    size_t avail = vec_len - (size_t)out_off;
+    int32_t eff_cap = ((size_t)cap > avail) ? (int32_t)avail : cap;
+    int32_t *ptr = ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR));
+    return kont_tok_encode_into(tok, text, strlen(text), ptr + out_off, eff_cap);
+  }")
+  (c-declare "static uint32_t kont_bpe_decode_utf8_cp_u8_shim(___SCMOBJ u8vec, uint32_t len) {
+    size_t vec_len = (size_t)___U8VECTORSIZE(u8vec);
+    uint32_t eff_len = ((size_t)len > vec_len) ? (uint32_t)vec_len : len;
+    const uint8_t *ptr = ___CAST(const uint8_t *, ___BODY_AS(u8vec, ___tU8VECTOR));
+    return kont_bpe_decode_utf8_cp_packed(ptr, eff_len);
+  }")
 
   (c-define-type kont_model_t "kont_model_t")
   (c-define-type kont_model_t* (pointer kont_model_t))
   (c-define-type kont_bitset_t "kont_bitset_t")
   (c-define-type kont_bitset_t* (pointer kont_bitset_t))
+  (c-define-type kont_tokenizer_t "kont_tokenizer_t")
+  (c-define-type kont_tokenizer_t* (pointer kont_tokenizer_t))
 
   (namespace ("tao3k/kontinuum/csrc/ffi-verify#"
               c-kont-backend-verify-0ulp
@@ -278,6 +301,9 @@
               c-kont-fwht-f32
               c-kont-looped-cd-hidden-eval-f32
               c-kont-sample-logits-ex-f32
+              c-kont-tok-create-synthetic-bpe
+              c-kont-tok-encode-into-s32-off
+              c-kont-bpe-decode-utf8-cp
               c-kont-verify-selective-logits-0ulp
               c-kont-verify-dual-slot-logits-overlap-0ulp
               c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -339,6 +365,9 @@
   (define c-kont-fwht-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 int32) int32 "kont_fwht_f32_shim"))
   (define c-kont-looped-cd-hidden-eval-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 float32 unsigned-int32) int32 "kont_looped_cd_hidden_eval_f32_shim"))
   (define c-kont-sample-logits-ex-f32 (c-lambda (scheme-object unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_ex_f32_shim"))
+  (define c-kont-tok-create-synthetic-bpe (c-lambda () kont_tokenizer_t* "kont_tok_create_synthetic_bpe"))
+  (define c-kont-tok-encode-into-s32-off (c-lambda (kont_tokenizer_t* nonnull-char-string scheme-object unsigned-int32 int32) int32 "kont_tok_encode_s32vec_off_shim"))
+  (define c-kont-bpe-decode-utf8-cp (c-lambda (scheme-object unsigned-int32) unsigned-int32 "kont_bpe_decode_utf8_cp_u8_shim"))
   (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))
   (define c-kont-verify-dual-slot-logits-overlap-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_dual_slot_logits_overlap_0ulp"))
   (define c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch (c-lambda (nonnull-char-string) int32 "kont_verify_adaptive_chunk_0ulp_and_lazy_scratch"))

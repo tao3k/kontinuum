@@ -378,4 +378,130 @@
                 name: 'prefix-block-lcp-scope-isolation-and-smp-parity
                 cases: 80 seed: 20260462)))
         (shutdown-default-smp-pool!)
+        (require-passed rep)))
+
+    (test-case "ADR-0047 PBT: Bidirectional Scheme-vs-C11 UTF-8 decode parity & malformed continuation guard (80 cases)"
+      (let* ((gen-u8
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 0 255) ;; b0
+                      (gen.generator-integer-range 0 255) ;; b1
+                      (gen.generator-integer-range 0 255) ;; b2
+                      (gen.generator-integer-range 0 255) ;; b3
+                      (gen.generator-integer-range 0 4)   ;; len
+                      (gen.generator-integer-range 0 3)))) ;; lead-bias mode
+             (spec-u8
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 6)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-u8
+                (lambda (tup)
+                  (let* ((raw0 (list-ref tup 0))
+                         (b1 (list-ref tup 1))
+                         (b2 (list-ref tup 2))
+                         (b3 (list-ref tup 3))
+                         (len (list-ref tup 4))
+                         (mode (list-ref tup 5))
+                         ;; Bias b0 across ASCII, 2-byte, 3-byte, 4-byte leads to test every branch
+                         (b0 (cond
+                              ((fx= mode 0) raw0)
+                              ((fx= mode 1) (fxior #xC0 (fxand raw0 #x1F)))
+                              ((fx= mode 2) (fxior #xE0 (fxand raw0 #x0F)))
+                              (else         (fxior #xF0 (fxand raw0 #x07)))))
+                         (buf (u8vector b0 b1 b2 b3))
+                         (packed (c-kont-bpe-decode-utf8-cp buf len))
+                         (c-cp (fxarithmetic-shift-right packed 3))
+                         (c-adv (fxand packed 7)))
+                    (let-values (((o-cp o-adv) (oracle-utf8-decode-cp buf len)))
+                      (and (fx= o-cp c-cp)
+                           (fx= o-adv c-adv)
+                           (if (fx= len 0)
+                             (and (fx= c-adv 0) (fx= c-cp 0))
+                             (and (fx>= c-adv 1) (fx<= c-adv len)))
+                           (if (fx>= c-adv 2) (fx= (fxand b1 #xC0) #x80) #t)
+                           (if (fx>= c-adv 3) (fx= (fxand b2 #xC0) #x80) #t)
+                           (if (fx= c-adv 4) (fx= (fxand b3 #xC0) #x80) #t)))))
+                spec-u8
+                name: 'scheme-vs-c11-utf8-decode-and-continuation-guard
+                cases: 80 seed: 20260471)))
+        (require-passed rep)))
+
+    (test-case "ADR-0047 PBT: Synthetic BPE [INST]/<|im_end|> special dispatch, greedy merge oracle & SMP W1==W4 parity (80 cases)"
+      (let* ((tok (c-kont-tok-create-synthetic-bpe))
+             (rules '((116 104 0 256) (256 101 1 257) (97 110 2 258) (105 110 3 259)))
+             (gen-bpe
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 2 6)   ;; n-reqs
+                      (gen.generator-integer-range 4 10)  ;; repeats (ensures >1024B SMP dispatch)
+                      (gen.generator-integer-range 32 128) ;; stride (tests clamp & full encode)
+                      (gen.generator-integer-range 1 500)))) ;; seed
+             (spec-bpe
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 4)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-bpe
+                (lambda (tup)
+                  (let* ((nr (list-ref tup 0))
+                         (reps (list-ref tup 1))
+                         (stride (list-ref tup 2))
+                         (sd (list-ref tup 3))
+                         (texts (make-vector nr ""))
+                         (out1 (make-s32vector (fx* nr stride) -1))
+                         (out4 (make-s32vector (fx* nr stride) -1))
+                         (lens1 (make-s32vector nr -1))
+                         (lens4 (make-s32vector nr -1)))
+                    ;; Verify exact special-token & greedy BPE parity on canonical probe string
+                    (let* ((probe (make-s32vector 8 -1))
+                           (pn (c-kont-tok-encode-into-s32-off
+                                 tok "[INST]the[/INST]<|im_end|>" probe 0 8))
+                           (probe-ok (and (fx= pn 4)
+                                          (fx= (s32vector-ref probe 0) 261)
+                                          (fx= (s32vector-ref probe 1) 257)
+                                          (fx= (s32vector-ref probe 2) 262)
+                                          (fx= (s32vector-ref probe 3) 260)))
+                           ;; Verify Scheme greedy merge oracle matches C11 on "the" & "than"
+                           (m-the (oracle-bpe-greedy-merge '(116 104 101) rules))
+                           (m-than (oracle-bpe-greedy-merge '(116 104 97 110) rules))
+                           (c-than (make-s32vector 4 -1))
+                           (n-than (c-kont-tok-encode-into-s32-off tok "than" c-than 0 4))
+                           (oracle-ok (and (equal? m-the '(257))
+                                           (equal? m-than '(256 258))
+                                           (fx= n-than 2)
+                                           (fx= (s32vector-ref c-than 0) 256)
+                                           (fx= (s32vector-ref c-than 1) 258))))
+                      (let rlp ((r 0))
+                        (when (fx< r nr)
+                          (let ((seg (string-append
+                                       "[INST]the than thin in an "
+                                       (number->string (fx+ sd (fx* r 13)))
+                                       "[/INST]<|im_end|> ")))
+                            (let rep-lp ((k 0) (acc '()))
+                              (if (fx>= k reps)
+                                (vector-set! texts r (apply string-append acc))
+                                (rep-lp (fx+ k 1) (cons seg acc)))))
+                          (rlp (fx+ r 1))))
+                      (smp-parallel-tokenize-batch! tok texts out1 lens1 stride 1)
+                      (smp-parallel-tokenize-batch! tok texts out4 lens4 stride 4)
+                      (and probe-ok
+                           oracle-ok
+                           (let lchk ((r 0))
+                             (if (fx>= r nr) #t
+                               (let ((l1 (s32vector-ref lens1 r))
+                                     (l4 (s32vector-ref lens4 r)))
+                                 (and (fx= l1 l4)
+                                      (fx>= l1 0)
+                                      (fx<= l1 stride)
+                                      (let ichk ((i 0))
+                                        (if (fx>= i l1) #t
+                                          (let ((idx (fx+ (fx* r stride) i)))
+                                            (and (fx= (s32vector-ref out1 idx)
+                                                      (s32vector-ref out4 idx))
+                                                 (ichk (fx+ i 1))))))
+                                      (lchk (fx+ r 1))))))))))
+                spec-bpe
+                name: 'bpe-special-dispatch-greedy-oracle-and-smp-parity
+                cases: 80 seed: 20260472)))
+        (c-kont-tok-destroy tok)
+        (shutdown-default-smp-pool!)
         (require-passed rep)))))

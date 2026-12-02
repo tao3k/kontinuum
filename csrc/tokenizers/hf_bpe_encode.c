@@ -33,10 +33,10 @@ static int is_qwen_space(uint32_t cp) {
 
 static int32_t bpe_encode_chunk(const kont_tokenizer_t *t, const char *chunk, size_t len,
                                 int32_t *out_ids, int32_t max_ids) {
-    if (len == 0) return 0;
+    if (len == 0u || max_ids <= 0 || len > (size_t)UINT32_MAX - 4u) return 0;
     uint32_t cap = (uint32_t)len + 4u;
     int32_t stack_ids[256];
-    int32_t *ids = (cap <= 256u) ? stack_ids : (int32_t *)malloc(cap * sizeof(int32_t));
+    int32_t *ids = (cap <= 256u) ? stack_ids : (int32_t *)malloc((size_t)cap * sizeof(int32_t));
     if (!ids) return 0;
 
     uint32_t n = 0;
@@ -157,7 +157,8 @@ static int32_t encode_plain_span(const kont_tokenizer_t *t, const char *s, size_
             else chunk_len = j - i;
         }
 
-        if (chunk_len == 0) chunk_len = adv;
+        if (chunk_len == 0u) chunk_len = adv;
+        if (chunk_len == 0u) break;
         total += bpe_encode_chunk(t, s + i, chunk_len, out_ids + total, max_ids - total);
         i += chunk_len;
     }
@@ -173,7 +174,8 @@ int32_t kont_hf_bpe_encode_into(const kont_tokenizer_t *t, const char *text, siz
     while (i < len && total < max_ids) {
         int32_t matched_id = -1;
         uint32_t matched_len = 0;
-        if (text[i] == '<') {
+        if (t->num_specials > 0u &&
+            kont_bpe_has_special_first_byte(t, (unsigned char)text[i])) {
             for (uint32_t s = 0; s < t->num_specials; ++s) {
                 uint32_t sl = t->specials[s].len;
                 if (sl > matched_len && i + sl <= len &&
