@@ -257,8 +257,9 @@ int32_t kont_sample_logits_ex(
                 (double)logits[v], (int32_t)v,
                 bias_arr, bias_len, hist_cnts, hist_cnt_len,
                 repetition_penalty, frequency_penalty, presence_penalty);
+            if (!isfinite(lv)) continue;
             allowed_cnt++;
-            if (lv > max_adj) {
+            if (best_tok < 0 || lv > max_adj) {
                 max_adj = lv;
                 best_tok = (int32_t)v;
             }
@@ -277,8 +278,9 @@ int32_t kont_sample_logits_ex(
                     (double)logits[v], (int32_t)v,
                     bias_arr, bias_len, hist_cnts, hist_cnt_len,
                     repetition_penalty, frequency_penalty, presence_penalty);
+                if (!isfinite(lv)) continue;
                 allowed_cnt++;
-                if (lv > max_adj) {
+                if (best_tok < 0 || lv > max_adj) {
                     max_adj = lv;
                     best_tok = (int32_t)v;
                 }
@@ -302,6 +304,7 @@ int32_t kont_sample_logits_ex(
                     (double)logits[v], (int32_t)v,
                     bias_arr, bias_len, hist_cnts, hist_cnt_len,
                     repetition_penalty, frequency_penalty, presence_penalty);
+                if (!isfinite(lv)) continue;
                 sum_exp += exp(lv - max_adj);
             }
         } else {
@@ -317,6 +320,7 @@ int32_t kont_sample_logits_ex(
                         (double)logits[v], (int32_t)v,
                         bias_arr, bias_len, hist_cnts, hist_cnt_len,
                         repetition_penalty, frequency_penalty, presence_penalty);
+                    if (!isfinite(lv)) continue;
                     sum_exp += exp(lv - max_adj);
                 }
             }
@@ -362,6 +366,7 @@ int32_t kont_sample_logits_ex(
                     (double)logits[v], (int32_t)v,
                     bias_arr, bias_len, hist_cnts, hist_cnt_len,
                     repetition_penalty, frequency_penalty, presence_penalty);
+                if (!isfinite(lv)) continue;
                 double sv = lv * inv_temp;
                 if (sv >= thresh) PUSH_CAND(sv, (int32_t)v);
             }
@@ -378,6 +383,7 @@ int32_t kont_sample_logits_ex(
                         (double)logits[v], (int32_t)v,
                         bias_arr, bias_len, hist_cnts, hist_cnt_len,
                         repetition_penalty, frequency_penalty, presence_penalty);
+                    if (!isfinite(lv)) continue;
                     double sv = lv * inv_temp;
                     if (sv >= thresh) PUSH_CAND(sv, (int32_t)v);
                 }

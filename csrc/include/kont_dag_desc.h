@@ -33,6 +33,7 @@ extern "C" {
 #define KONT_DAG_METAL_FAST_B1_DECODE (1u << 11) /* FastCommodity only; fail-closed rejected under Audit0ULP */
 #define KONT_DAG_METAL_FUSED_QKV      (1u << 12)
 #define KONT_DAG_CUDA_SPLITK_GQA      (1u << 13) /* 2-pass Split-8 Flash-Decoding GQA on CUDA */
+#define KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE (1u << 14) /* Pure float-pipe algebraic-collapse PTQ1_0 on CUDA */
 #define KONT_DAG_SCHEME_OWNED         (1u << 31)
 
 #define KONT_DAG_KNOWN_FLAGS_MASK \
@@ -41,14 +42,15 @@ extern "C" {
      KONT_DAG_METAL_MOE_FUSED_RMS | KONT_DAG_METAL_HYBRID_LINEAGE | \
      KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS | \
      KONT_DAG_REQUIRE_0ULP | KONT_DAG_METAL_FAST_B1_DECODE | \
-     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA | KONT_DAG_SCHEME_OWNED)
+     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA | \
+     KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE | KONT_DAG_SCHEME_OWNED)
 
 #define KONT_DAG_DEFAULT_FLAGS \
     (KONT_DAG_CPU_GQA_PARALLEL | KONT_DAG_CPU_MLA_PARALLEL | KONT_DAG_CPU_SSM_PARALLEL | \
      KONT_DAG_METAL_MLA_AMX | KONT_DAG_METAL_MOE_FUSED_GU | KONT_DAG_METAL_MOE_4SG | \
      KONT_DAG_METAL_MOE_FUSED_RMS | KONT_DAG_METAL_HYBRID_LINEAGE | \
      KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS | \
-     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA)
+     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA | KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE)
 
 /* Hardware ceiling bounds enforced fail-closed by `kont_dag_desc_validate`. */
 #define KONT_DAG_MAX_CPU_MIN_OPS          67108864u /* 64M ops upper safety cap */
@@ -148,6 +150,14 @@ static inline int kont_dag_metal_fused_qkv_allowed(const kont_dag_desc_t *d, uin
 static inline int kont_dag_cuda_splitk_gqa(const kont_dag_desc_t *d, uint32_t max_pos) {
     if (!d || !(d->flags & KONT_DAG_CUDA_SPLITK_GQA)) return 0;
     return (max_pos >= 63u) ? 1 : 0;
+}
+
+/* Pure float-pipe algebraic-collapse PTQ1_0 GEMM/Matvec on CUDA: enabled declaratively
+ * by Scheme DAG for 128-aligned ternary PTQ1_0 weights (`w_dtype == 11`, zero LUT/SMEM). */
+static inline int kont_dag_cuda_ptq1_alg_collapse(const kont_dag_desc_t *d,
+                                                  uint32_t w_dtype, uint32_t cols) {
+    if (!d || !(d->flags & KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE)) return 0;
+    return (w_dtype == 11u && cols >= 128u && (cols & 127u) == 0u) ? 1 : 0;
 }
 
 #ifdef __cplusplus

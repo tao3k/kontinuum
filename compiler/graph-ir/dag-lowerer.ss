@@ -28,6 +28,7 @@
         +dag-metal-fast-b1-decode+
         +dag-metal-fused-qkv+
         +dag-cuda-splitk-gqa+
+        +dag-cuda-ptq1-alg-collapse+
         +dag-scheme-owned+
         +dag-known-flags-mask+
         +dag-default-flags+
@@ -69,8 +70,9 @@
 (def +dag-require-0ulp+         1024)       ;; (1 << 10)
 (def +dag-metal-fast-b1-decode+ 2048)       ;; (1 << 11) FastCommodity only
 (def +dag-metal-fused-qkv+      4096)       ;; (1 << 12)
-(def +dag-cuda-splitk-gqa+      8192)       ;; (1 << 13) Split-8 Flash-Decoding GQA
-(def +dag-scheme-owned+         #x80000000) ;; (1 << 31)
+(def +dag-cuda-splitk-gqa+         8192)       ;; (1 << 13) Split-8 Flash-Decoding GQA
+(def +dag-cuda-ptq1-alg-collapse+  16384)      ;; (1 << 14) Algebraic-Collapse PTQ1_0 GEMM/Matvec
+(def +dag-scheme-owned+            #x80000000) ;; (1 << 31)
 
 (def +dag-default-flags+
   (bitwise-ior +dag-cpu-gqa-parallel+
@@ -84,7 +86,8 @@
                +dag-cuda-graph-capture+
                +dag-cuda-cross-layer-rms+
                +dag-metal-fused-qkv+
-               +dag-cuda-splitk-gqa+))
+               +dag-cuda-splitk-gqa+
+               +dag-cuda-ptq1-alg-collapse+))
 
 (def +dag-known-flags-mask+
   (bitwise-ior +dag-default-flags+
@@ -503,7 +506,9 @@
       (when (env-str-eq? "KONTINUUM_CUDA_CROSS_LAYER_RMS" "0")
         (set! flags (flag-clear flags +dag-cuda-cross-layer-rms+)))
       (when (env-str-eq? "KONTINUUM_CUDA_SPLITK_GQA" "0")
-        (set! flags (flag-clear flags +dag-cuda-splitk-gqa+))))
+        (set! flags (flag-clear flags +dag-cuda-splitk-gqa+)))
+      (when (env-str-eq? "KONTINUUM_CUDA_PTQ1_ALG_COLLAPSE" "0")
+        (set! flags (flag-clear flags +dag-cuda-ptq1-alg-collapse+))))
     ;; Explicit declarative alist overrides (Scheme caller control plane).
     (when (pair? overrides)
       (unless (alist-opt-bool overrides 'cpu-gqa-parallel? #t)
@@ -530,6 +535,8 @@
         (set! flags (flag-clear flags +dag-metal-fused-qkv+)))
       (unless (alist-opt-bool overrides 'cuda-splitk-gqa? (not is-prefill?))
         (set! flags (flag-clear flags +dag-cuda-splitk-gqa+)))
+      (unless (alist-opt-bool overrides 'cuda-ptq1-alg-collapse? #t)
+        (set! flags (flag-clear flags +dag-cuda-ptq1-alg-collapse+)))
       (unless (alist-opt-bool overrides 'metal-fast-b1-decode? allow-fast-b1?)
         (set! flags (flag-clear flags +dag-metal-fast-b1-decode+)))
       (set! cpu-gqa-min (clamp-fixnum (alist-opt-int overrides 'cpu-gqa-min-ops cpu-gqa-min) 0 +dag-max-cpu-min-ops+))

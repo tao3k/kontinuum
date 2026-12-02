@@ -430,6 +430,7 @@ static int verify_cuda_full_engine_e2e_vs_cpu(void) {
 
 #include "verify_cuda_frontier_ci.cuh"
 #include "verify_cuda_vmm_suites.hpp"
+#include "verify_cuda_vmm_ptq1.hpp"
 
 int main(void) {
     kont_cuda_backend_register();
@@ -441,7 +442,7 @@ int main(void) {
     CHECK(info.available == 1);
     CHECK(info.backend_id == KONT_BACKEND_CUDA);
     CHECK(info.supports_async_pipeline == 1);
-    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 76u);
+    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 79u);
     static const kont_dtype_t k_fa_kv[3] = { KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q8_0 };
     for (int k = 0; k < 3; ++k) {
         const char *k_fg = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_F16,  KONT_DTYPE_F32, k_fa_kv[k], 1, 1);
@@ -532,7 +533,10 @@ int main(void) {
     /* Split-8 Flash-Decoding GQA (F32/F16/Q8_0, hd=64 & hd=320, B=1==4==13 & live DAG toggle) */
     CHECK(verify_cuda_splitk_flash_gqa_0ulp() == 0);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=78 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok)\n",
+    /* Pure Float-Pipe Algebraic-Collapse PTQ1_0 (256/256 telescoping identity, B=1==4==13 & DAG flag) */
+    CHECK(verify_cuda_ptq1_algebraic_0ulp() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=79 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok)\n",
                 info.device_name);
     return 0;
 }

@@ -11,8 +11,11 @@
 ;;;   - `online-exec-plan->hash` & `online-solver-metrics` telemetry invariants
 
 (import :std/test
+        :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/kernel/tile-schedule/online-solver
         :tao3k/kontinuum/server/sampler-config
+        :tao3k/kontinuum/server/smp-prep
+        :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/online-cut-policy)
 
 (export sampler-config-test)
@@ -76,4 +79,62 @@
         (check (string? (hash-ref h "cut_policy")) => #t)
         (check (integer? (hash-ref h "prefill_chunk")) => #t)
         (check (hash-key? m "solves") => #t)
-        (check (string? (hash-ref m "mode")) => #t)))))
+        (check (string? (hash-ref m "mode")) => #t)))
+
+    (test-case "persistent-pool smp-parallel-sample-logits-f32! achieves W=1 == W=4 parity, NaN isolation & UNSAT fail-closed"
+      (let* ((V 128)
+             (R 12)
+             (jobs (make-vector R #f))
+             (empty-ids (make-s32vector 0 0))
+             (empty-vals (make-f64vector 0 0.0))
+             (unsat-bs (c-kont-bitset-create V))
+             (half-bs  (c-kont-bitset-create V)))
+        (c-kont-bitset-clear-all unsat-bs)
+        (c-kont-bitset-clear-all half-bs)
+        (let lp ((i 0))
+          (when (< i V)
+            (when (= (modulo i 2) 0) (c-kont-bitset-allow half-bs i))
+            (lp (+ i 1))))
+        (let ilp ((i 0))
+          (when (< i R)
+            (let ((lv (make-f32vector V 0.0)))
+              (let vlp ((j 0))
+                (when (< j V)
+                  (f32vector-set! lv j (* 0.2 (exact->inexact (- (modulo (+ (* i 17) (* j 7)) 23) 11))))
+                  (vlp (+ j 1))))
+              ;; Inject stray NaN into slot 3 of every row to verify NaN isolation.
+              (f32vector-set! lv 3 +nan.0)
+              (vector-set! jobs i
+                (vector lv
+                        (cond ((= i 0) unsat-bs) ((= (modulo i 2) 1) half-bs) (else #f))
+                        (list 2 4 2) #t
+                        0.8 0.9 0.05 16 1.15 0.2 0.1
+                        (+ 1000 (* i 31)) (+ i 1) 4
+                        empty-ids empty-vals 0)))
+            (ilp (+ i 1))))
+        (let ((t1 (make-s32vector R -1)) (c1 (make-f64vector R 0.0))
+              (n1 (make-s32vector R 0))  (i1 (make-s32vector (* R 20) 0))
+              (l1 (make-f64vector (* R 20) 0.0))
+              (t4 (make-s32vector R -1)) (c4 (make-f64vector R 0.0))
+              (n4 (make-s32vector R 0))  (i4 (make-s32vector (* R 20) 0))
+              (l4 (make-f64vector (* R 20) 0.0))
+              (w0 (smp-parallel-sample-waves-count)))
+          (check (smp-parallel-sample-logits-f32! V jobs t1 c1 n1 i1 l1 4 1) => 1)
+          (check (smp-parallel-sample-logits-f32! V jobs t4 c4 n4 i4 l4 4 4) => 4)
+          (check (> (smp-parallel-sample-waves-count) w0) => #t)
+          (check (s32vector-ref t1 0) => -1)
+          (check (equal? t1 t4) => #t)
+          (check (equal? c1 c4) => #t)
+          (check (equal? n1 n4) => #t)
+          (check (equal? i1 i4) => #t)
+          (check (equal? l1 l4) => #t)
+          (let lp ((i 1))
+            (when (< i R)
+              (check (and (>= (s32vector-ref t4 i) 0) (< (s32vector-ref t4 i) V)) => #t)
+              (check (finite? (f64vector-ref c4 i)) => #t)
+              (when (= (modulo i 2) 1)
+                (check (= (modulo (s32vector-ref t4 i) 2) 0) => #t))
+              (lp (+ i 1))))
+          (shutdown-default-smp-pool!)
+          (c-kont-bitset-destroy unsat-bs)
+          (c-kont-bitset-destroy half-bs))))))

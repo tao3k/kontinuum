@@ -179,6 +179,18 @@ static const uint8_t *cu_wt_ptr_and_meta(kont_cuda_ctx_t *cc, const kont_weight_
     return (const uint8_t *)f32_ptr;
 }
 
+static inline void cu_launch_linear_dag(cudaStream_t stream,
+                                        const kont_dag_desc_t *dag,
+                                        const float *A, const uint8_t *W, float *C,
+                                        uint32_t B, uint32_t N, uint32_t K,
+                                        uint32_t dt, uint64_t q4_off) {
+    if (kont_dag_cuda_ptq1_alg_collapse(dag, dt, K)) {
+        cu_launch_gemm_ptq1_alg_0ulp(stream, A, W, C, B, N, K);
+    } else {
+        cu_launch_matvec(stream, A, W, C, B, N, K, dt, q4_off);
+    }
+}
+
 static void cuda_release_slot_locked(kont_cuda_slot_t *slot) {
     for (uint32_t j = 0u; j < slot->pinned_count; ++j) {
         if (slot->pinned_seqs[j]) {
@@ -612,7 +624,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 const float *o_in = is_ssm_layer ? cc->d_ssm_o : cc->d_XB;
                 uint32_t dt_o; uint64_t off_o;
                 const uint8_t *wo = cu_wt_ptr_and_meta(cc, &lw->wt_o, lw->wo, H, o_k, &dt_o, &off_o);
-                cu_launch_matvec(stream, o_in, wo, cc->d_XB2, B, H, o_k, dt_o, off_o);
+                cu_launch_linear_dag(stream, &cc->active_dag, o_in, wo, cc->d_XB2, B, H, o_k, dt_o, off_o);
             } else if (op == KONT_GRAPH_OP_RESIDUAL_RMS_FFN) {
                 cu_launch_residual_add_rmsnorm_0ulp(stream, cc->d_X, cc->d_XB2, lw->rms_ffn,
                                                     cc->d_XB, B, H, m->rms_eps);
@@ -673,7 +685,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 const uint8_t *wd = cu_wt_ptr_and_meta(cc, &lw->wt_down, lw->w_down, H, F, &dt_d, &off_d);
                 cu_launch_fused_gate_up_swiglu_9dt(stream, cc->d_XB, wg, wu, cc->d_HB,
                                                    B, F, H, dt_g, off_g, dt_u, off_u);
-                cu_launch_matvec(stream, cc->d_HB, wd, cc->d_XB2, B, H, F, dt_d, off_d);
+                cu_launch_linear_dag(stream, &cc->active_dag, cc->d_HB, wd, cc->d_XB2, B, H, F, dt_d, off_d);
                 if (next_rms) {
                     cu_launch_residual_add_rmsnorm_0ulp(stream, cc->d_X, cc->d_XB2, next_rms, cc->d_XB, B, H, m->rms_eps);
                 } else {
@@ -694,7 +706,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         }
         uint32_t dt_lm; uint64_t off_lm;
         const uint8_t *w_lm = cu_wt_ptr_and_meta(cc, &m->wt_lm_head, m->lm_head, m->vocab_size, H, &dt_lm, &off_lm);
-        cu_launch_matvec(stream, cc->d_XB, w_lm, slot->slot_logits, B, m->vocab_size, H, dt_lm, off_lm);
+        cu_launch_linear_dag(stream, &cc->active_dag, cc->d_XB, w_lm, slot->slot_logits, B, m->vocab_size, H, dt_lm, off_lm);
     }
     if (capturing_now) {
         cudaGraph_t cap_graph = NULL;

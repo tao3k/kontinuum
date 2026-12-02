@@ -44,6 +44,7 @@
   c-kont-core-ops-eval-f32
   c-kont-fwht-f32
   c-kont-looped-cd-hidden-eval-f32
+  c-kont-sample-logits-ex-f32
   ;; Engine Pipeline, COW, Linear Provider & Speculative Conformance Oracles
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
@@ -104,6 +105,7 @@
   c-kont-core-ops-eval-f32
   c-kont-fwht-f32
   c-kont-looped-cd-hidden-eval-f32
+  c-kont-sample-logits-ex-f32
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
   c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -127,7 +129,9 @@
   c-kont-verify-lineage-pool-isolation-and-0ulp)
 
 (begin-foreign
+  (c-declare "#include <string.h>")
   (c-declare "#include \"kont_abi.h\"")
+  (c-declare "#include \"kont_sampler.h\"")
   (c-declare "#include \"kont_linear_backend.h\"")
   (c-declare "#include \"kont_model_spec.h\"")
   (c-declare "static int32_t kont_linear_mps_verify_and_bench_f64_shim(uint32_t B, uint32_t H, uint32_t F, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; int32_t ok = kont_linear_mps_verify_and_bench(B, H, F, iters, &mps_ms, &audit_ms, &max_d); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; return ok; }")
@@ -193,9 +197,30 @@
     float *op       = ___CAST(float *,       ___BODY_AS(o_v,  ___tF32VECTOR));
     return kont_looped_cd_hidden_eval_f32(sf, sr, op, B, H, omega, rms_m);
   }")
+  (c-declare "static int32_t kont_sample_logits_ex_f32_shim(___SCMOBJ lg, uint32_t V, kont_bitset_t *m, ___SCMOBJ h, uint32_t hl, ___SCMOBJ fp_f64, int32_t tk, uint64_t sd, uint32_t st, int32_t tn, ___SCMOBJ bids_s32, ___SCMOBJ bvals_f64, uint32_t blen, ___SCMOBJ mf, ___SCMOBJ ti, ___SCMOBJ tl) {
+    const double *fp = ___CAST(const double *, ___BODY_AS(fp_f64, ___tF64VECTOR));
+    kont_sampler_cfg_t cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.temperature = fp[0]; cfg.top_p = fp[1]; cfg.min_p = fp[2];
+    cfg.repetition_penalty = fp[3]; cfg.presence_penalty = fp[4]; cfg.frequency_penalty = fp[5];
+    cfg.top_k = tk; cfg.seed = sd; cfg.step = st; cfg.top_n = tn;
+    cfg.bias_ids = (blen > 0u) ? ___CAST(const int32_t *, ___BODY_AS(bids_s32, ___tS32VECTOR)) : NULL;
+    cfg.bias_vals = (blen > 0u) ? ___CAST(const double *, ___BODY_AS(bvals_f64, ___tF64VECTOR)) : NULL;
+    cfg.bias_len = blen;
+    double clp = 0.0; int32_t tc = 0;
+    int32_t r = kont_sample_logits_ex(___CAST(const float *, ___BODY_AS(lg, ___tF32VECTOR)), V, m,
+      hl ? ___CAST(const int32_t *, ___BODY_AS(h, ___tS32VECTOR)) : NULL, hl, &cfg, &clp,
+      tn > 0 ? ___CAST(int32_t *, ___BODY_AS(ti, ___tS32VECTOR)) : NULL,
+      tn > 0 ? ___CAST(double *, ___BODY_AS(tl, ___tF64VECTOR)) : NULL, &tc);
+    double *out = ___CAST(double *, ___BODY_AS(mf, ___tF64VECTOR));
+    out[0] = clp; out[1] = (double)tc;
+    return r;
+  }")
 
   (c-define-type kont_model_t "kont_model_t")
   (c-define-type kont_model_t* (pointer kont_model_t))
+  (c-define-type kont_bitset_t "kont_bitset_t")
+  (c-define-type kont_bitset_t* (pointer kont_bitset_t))
 
   (namespace ("tao3k/kontinuum/csrc/ffi-verify#"
               c-kont-backend-verify-0ulp
@@ -234,6 +259,7 @@
               c-kont-core-ops-eval-f32
               c-kont-fwht-f32
               c-kont-looped-cd-hidden-eval-f32
+              c-kont-sample-logits-ex-f32
               c-kont-verify-selective-logits-0ulp
               c-kont-verify-dual-slot-logits-overlap-0ulp
               c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -292,6 +318,7 @@
   (define c-kont-core-ops-eval-f32 (c-lambda (unsigned-int32 scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 float32) int32 "kont_core_ops_eval_f32_shim"))
   (define c-kont-fwht-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 int32) int32 "kont_fwht_f32_shim"))
   (define c-kont-looped-cd-hidden-eval-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 float32 unsigned-int32) int32 "kont_looped_cd_hidden_eval_f32_shim"))
+  (define c-kont-sample-logits-ex-f32 (c-lambda (scheme-object unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_ex_f32_shim"))
   (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))
   (define c-kont-verify-dual-slot-logits-overlap-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_dual_slot_logits_overlap_0ulp"))
   (define c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch (c-lambda (nonnull-char-string) int32 "kont_verify_adaptive_chunk_0ulp_and_lazy_scratch"))

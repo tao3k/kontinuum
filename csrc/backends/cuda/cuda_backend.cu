@@ -332,6 +332,7 @@ __global__ void kont_cu_gemm_q4_0ulp_b4(const float *__restrict__ A, const uint8
 }
 
 #include "cuda_mla_moe.cuh"
+#include "cuda_ptq1_fast.cuh"
 #include "cuda_tiled_gemm.cuh"
 #include "cuda_fused_frontier.cuh"
 #include "cuda_graph_capture.cuh"
@@ -487,6 +488,11 @@ extern "C" void kont_cuda_backend_register(void) {
             "kont_cu_flash_mla_dsa_0ulp", 1u, 0u, 0u, 20u, NULL
         };
         kont_registry_register_kernel(&e_fmla);
+        kont_kernel_entry_t e_ptq1 = {
+            { KONT_BACKEND_CUDA, KONT_OP_GEMM, KONT_DTYPE_PTQ1_0, KONT_DTYPE_F32, k_kvdt[k], 1u },
+            "kont_cu_gemm_ptq1_alg_0ulp", 1u, 1u, 0u, 20u, NULL
+        };
+        kont_registry_register_kernel(&e_ptq1);
     }
 }
 

@@ -100,5 +100,15 @@ int main(void) {
     assert(kont_dag_desc_validate(&nosplit, 1u) == 1);
     assert(kont_dag_cuda_splitk_gqa(&nosplit, pos_any) == 0);
 
+    uint32_t dt_any = nondet_uint32();
+    uint32_t cols_any = nondet_uint32();
+    assert(kont_dag_cuda_ptq1_alg_collapse(&no4sg, dt_any, cols_any) ==
+           ((dt_any == 11u && cols_any >= 128u && (cols_any & 127u) == 0u) ? 1 : 0));
+    kont_dag_desc_t noptq = no4sg;
+    noptq.flags &= ~KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE;
+    noptq.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&noptq);
+    assert(kont_dag_desc_validate(&noptq, 1u) == 1);
+    assert(kont_dag_cuda_ptq1_alg_collapse(&noptq, dt_any, cols_any) == 0);
+
     return 0;
 }

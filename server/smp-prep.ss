@@ -35,15 +35,54 @@
         smp-parallel-stage-spec-drafts!
         smp-parallel-stage-step-bitsets!
         smp-parallel-bitset-waves-count
+        smp-parallel-sample-batch!
+        smp-parallel-sample-logits-f32!
+        smp-parallel-sample-waves-count
         smp-parallel-propose-and-plan
         smp-parallel-compile-bitsets
         smp-parallel-eval-oracles
         smp-prep-result-checksum)
 
 (def *smp-parallel-bitset-waves* (make-fx-counter 0))
+(def *smp-parallel-sample-waves* (make-fx-counter 0))
 
 (def (smp-parallel-bitset-waves-count) => :fixnum
   (fx-counter-ref *smp-parallel-bitset-waves*))
+
+(def (smp-parallel-sample-waves-count) => :fixnum
+  (fx-counter-ref *smp-parallel-sample-waves*))
+
+;; Pre-allocated per-lane zero-allocation sampler scratch slots
+;; (`tid -> #(hist-s32-512 fp64-6 meta-f64-2 top-ids-20 top-lps-20)`).
+(def *smp-sampler-lane-mu* (make-mutex 'kont-smp-sampler-lanes))
+(def *smp-sampler-lanes* '#())
+
+(def (%ensure-sampler-lanes! (n-lanes : :fixnum)) => :vector
+  (let ((cur *smp-sampler-lanes*))
+    (if (fx>= (vector-length cur) n-lanes)
+      cur
+      (begin
+        (mutex-lock! *smp-sampler-lane-mu*)
+        (let ((v *smp-sampler-lanes*))
+          (when (fx< (vector-length v) n-lanes)
+            (let ((nv (make-vector n-lanes #f)))
+              (let lp ((i 0))
+                (when (fx< i (vector-length v))
+                  (vector-set! nv i (vector-ref v i))
+                  (lp (fx+ i 1))))
+              (let lp ((i (vector-length v)))
+                (when (fx< i n-lanes)
+                  (vector-set! nv i
+                    (vector (make-s32vector 512 0)
+                            (make-f64vector 6 0.0)
+                            (make-f64vector 2 0.0)
+                            (make-s32vector 20 0)
+                            (make-f64vector 20 0.0)))
+                  (lp (fx+ i 1))))
+              (set! *smp-sampler-lanes* nv)))
+          (let ((res *smp-sampler-lanes*))
+            (mutex-unlock! *smp-sampler-lane-mu*)
+            res))))))
 
 (def (smp-prep-runtime-kind) => :symbol
   (thread-runtime-kind))
@@ -241,6 +280,159 @@
                (lp (fx+ idx 1))))))))
     (when (fx> w 1)
       (fx-counter-add! *smp-parallel-bitset-waves* 1))
+    w))
+
+;; Helper: fill per-lane scratch buffers and invoke either engine-row or direct f32vector
+;; C11 deterministic sampler, copying results into disjoint per-request output arrays.
+(def (%smp-sample-one! eng
+                       (vocab-size : :fixnum)
+                       (lane-scratch : :vector)
+                       (idx : :fixnum)
+                       job
+                       (out-toks : :s32vector)
+                       (out-chosen-lps : :f64vector)
+                       (out-top-cnts : :s32vector)
+                       (out-top-ids : :s32vector)
+                       (out-top-lps : :f64vector))
+  (if (not job)
+    (begin
+      (s32vector-set! out-toks idx -1)
+      (f64vector-set! out-chosen-lps idx 0.0)
+      (s32vector-set! out-top-cnts idx 0))
+    (let* ((hist-buf (vector-ref lane-scratch 0))
+           (fp64-buf (vector-ref lane-scratch 1))
+           (meta-buf (vector-ref lane-scratch 2))
+           (tids-buf (vector-ref lane-scratch 3))
+           (tlps-buf (vector-ref lane-scratch 4))
+           (src-key   (vector-ref job 0))
+           (mask      (vector-ref job 1))
+           (rev-hist  (vector-ref job 2))
+           (need-h?   (vector-ref job 3))
+           (temp      (vector-ref job 4))
+           (top-p     (vector-ref job 5))
+           (min-p     (vector-ref job 6))
+           (top-k     (:- (vector-ref job 7) :fixnum))
+           (rep-p     (vector-ref job 8))
+           (pres-p    (vector-ref job 9))
+           (freq-p    (vector-ref job 10))
+           (seed      (vector-ref job 11))
+           (step      (:- (vector-ref job 12) :fixnum))
+           (top-n     (:- (vector-ref job 13) :fixnum))
+           (bias-ids  (vector-ref job 14))
+           (bias-vals (vector-ref job 15))
+           (bias-len  (:- (vector-ref job 16) :fixnum))
+           (hlen (if need-h?
+                   (let lp ((xs rev-hist) (i 0))
+                     (if (or (null? xs) (fx>= i 512))
+                       i
+                       (begin
+                         (s32vector-set! hist-buf i (:- (car xs) :fixnum))
+                         (lp (cdr xs) (fx+ i 1)))))
+                   0)))
+      (f64vector-set! fp64-buf 0 temp)
+      (f64vector-set! fp64-buf 1 top-p)
+      (f64vector-set! fp64-buf 2 min-p)
+      (f64vector-set! fp64-buf 3 rep-p)
+      (f64vector-set! fp64-buf 4 pres-p)
+      (f64vector-set! fp64-buf 5 freq-p)
+      (let* ((nt (if eng
+                   (c-kont-engine-sample-row-ex-s32
+                     eng (:- src-key :fixnum) mask hist-buf hlen
+                     fp64-buf top-k seed step top-n
+                     bias-ids bias-vals bias-len
+                     meta-buf tids-buf tlps-buf)
+                   (c-kont-sample-logits-ex-f32
+                     src-key vocab-size mask hist-buf hlen
+                     fp64-buf top-k seed step top-n
+                     bias-ids bias-vals bias-len
+                     meta-buf tids-buf tlps-buf)))
+             (clp (f64vector-ref meta-buf 0))
+             (tcnt (if (and (fx>= nt 0) (fx> top-n 0))
+                     (fxmin 20 (inexact->exact (floor (f64vector-ref meta-buf 1))))
+                     0))
+             (base (fx* idx 20)))
+        (s32vector-set! out-toks idx nt)
+        (f64vector-set! out-chosen-lps idx clp)
+        (s32vector-set! out-top-cnts idx tcnt)
+        (let cp ((k 0))
+          (when (fx< k tcnt)
+            (s32vector-set! out-top-ids (fx+ base k) (s32vector-ref tids-buf k))
+            (f64vector-set! out-top-lps (fx+ base k) (f64vector-ref tlps-buf k))
+            (cp (fx+ k 1))))))))
+
+;; Live serving multi-request 152k-248k vocab batch sampling via persistent
+;; zero-allocation Gambit-SMP worker pool (`server/smp-pool.ss`).
+;; Guarantees 100% bit-exact parity (`workers=1 == workers=4 == workers=8`)
+;; because every row reads a disjoint engine logits slice and uses only its
+;; own `(seed, step)` SplitMix64 stream plus its lane-private scratch slot.
+(def (smp-parallel-sample-batch! eng
+                                 (jobs : :vector)
+                                 (out-toks : :s32vector)
+                                 (out-chosen-lps : :f64vector)
+                                 (out-top-cnts : :s32vector)
+                                 (out-top-ids : :s32vector)
+                                 (out-top-lps : :f64vector)
+                                 (min-parallel : :fixnum)
+                                 (max-workers : :fixnum))
+  => :fixnum
+  (let* ((n (vector-length jobs))
+         (w (smp-adaptive-worker-count n min-parallel max-workers))
+         (lanes (%ensure-sampler-lanes! w)))
+    (if (fx= w 1)
+      (let ((ls (vector-ref lanes 0)))
+        (let lp ((idx 0))
+          (when (fx< idx n)
+            (%smp-sample-one! eng 0 ls idx (vector-ref jobs idx)
+                              out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
+            (lp (fx+ idx 1)))))
+      (let ((pool (ensure-default-smp-pool! w)))
+        (smp-pool-for-each-range!
+         pool n
+         (lambda (tid _sbuf lo hi)
+           (let ((ls (vector-ref lanes tid)))
+             (let lp ((idx lo))
+               (when (fx< idx hi)
+                 (%smp-sample-one! eng 0 ls idx (vector-ref jobs idx)
+                                   out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
+                 (lp (fx+ idx 1)))))))))
+    (when (fx> w 1)
+      (fx-counter-add! *smp-parallel-sample-waves* 1))
+    w))
+
+;; Direct `f32vector` batch sampler over the same persistent zero-alloc SMP pool
+;; (enables standalone AOT 152k/248k silicon benchmarks & PBT parity tests).
+(def (smp-parallel-sample-logits-f32! (vocab-size : :fixnum)
+                                      (jobs : :vector)
+                                      (out-toks : :s32vector)
+                                      (out-chosen-lps : :f64vector)
+                                      (out-top-cnts : :s32vector)
+                                      (out-top-ids : :s32vector)
+                                      (out-top-lps : :f64vector)
+                                      (min-parallel : :fixnum)
+                                      (max-workers : :fixnum))
+  => :fixnum
+  (let* ((n (vector-length jobs))
+         (w (smp-adaptive-worker-count n min-parallel max-workers))
+         (lanes (%ensure-sampler-lanes! w)))
+    (if (fx= w 1)
+      (let ((ls (vector-ref lanes 0)))
+        (let lp ((idx 0))
+          (when (fx< idx n)
+            (%smp-sample-one! #f vocab-size ls idx (vector-ref jobs idx)
+                              out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
+            (lp (fx+ idx 1)))))
+      (let ((pool (ensure-default-smp-pool! w)))
+        (smp-pool-for-each-range!
+         pool n
+         (lambda (tid _sbuf lo hi)
+           (let ((ls (vector-ref lanes tid)))
+             (let lp ((idx lo))
+               (when (fx< idx hi)
+                 (%smp-sample-one! #f vocab-size ls idx (vector-ref jobs idx)
+                                   out-toks out-chosen-lps out-top-cnts out-top-ids out-top-lps)
+                 (lp (fx+ idx 1)))))))))
+    (when (fx> w 1)
+      (fx-counter-add! *smp-parallel-sample-waves* 1))
     w))
 
 ;; Concurrent speculative draft proposal + pure-Scheme Compute DAG lowering

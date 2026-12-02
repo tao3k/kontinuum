@@ -405,18 +405,69 @@
                       ordered-wave)
                     (begin
                       (record-plain-wave-feedback! wlen dc-ms (not pf-ticket))
+                      ;; Persistent-pool Gambit-SMP parallel batch sampling for multi-request
+                      ;; stochastic / penalty / logprobs decode waves (`n-host >= 2`, 100% bit-exact).
+                      (let* ((n-host-smp
+                              (let cnt-lp ((ws ordered-wave :- :list) (c 0 :- :fixnum))
+                                => :fixnum
+                                (if (null? ws)
+                                  c
+                                  (using (rr (vector-ref (car ws) 0) :- gen-req)
+                                    (cnt-lp (cdr ws) (if (req-needs-host-sampler? rr) (fx+ c 1) c))))))
+                             (use-smp-sample? (fx>= n-host-smp 2))
+                             (smp-row-slot (if use-smp-sample? (make-s32vector wlen -1) '#s32()))
+                             (smp-toks     (if use-smp-sample? (make-s32vector n-host-smp -1) '#s32()))
+                             (smp-clps     (if use-smp-sample? (make-f64vector n-host-smp 0.0) '#f64()))
+                             (smp-tcnts    (if use-smp-sample? (make-s32vector n-host-smp 0) '#s32()))
+                             (smp-tids     (if use-smp-sample? (make-s32vector (fx* n-host-smp 20) 0) '#s32()))
+                             (smp-tlps     (if use-smp-sample? (make-f64vector (fx* n-host-smp 20) 0.0) '#f64())))
+                        (when use-smp-sample?
+                          (let ((s-jobs (make-vector n-host-smp #f)))
+                            (let fill ((idx 0 :- :fixnum) (slot 0 :- :fixnum) (ws ordered-wave :- :list))
+                              (when (pair? ws)
+                                (let ((wv (car ws)))
+                                  (using (rr (vector-ref wv 0) :- gen-req)
+                                    (if (req-needs-host-sampler? rr)
+                                      (using (p rr.sampling :- sampling-params)
+                                        (s32vector-set! smp-row-slot idx slot)
+                                        (vector-set! s-jobs slot
+                                          (vector idx (vector-ref wv 2) rr.gen-ids
+                                                  (sampling-params-needs-history? p)
+                                                  p.temperature p.top-p p.min-p p.top-k
+                                                  p.repetition-penalty p.presence-penalty p.frequency-penalty
+                                                  p.seed rr.decode-step
+                                                  (if p.logprobs? p.top-logprobs 0)
+                                                  p.bias-ids p.bias-vals p.bias-len))
+                                        (fill (fx+ idx 1) (fx+ slot 1) (cdr ws)))
+                                      (fill (fx+ idx 1) slot (cdr ws)))))))
+                            (smp-parallel-sample-batch!
+                              s.engine s-jobs smp-toks smp-clps smp-tcnts smp-tids smp-tlps 2 4)))
                       (let res-loop ((idx 0 :- :fixnum) (ws ordered-wave :- :list))
                         (when (pair? ws)
                           (let ((wv (car ws)))
                             (using (r (vector-ref wv 0) :- gen-req)
                               (let* ((first-step? (vector-ref wv 1))
                                      (step-bs (vector-ref wv 2))
-                                     (contract r.contract))
+                                     (contract r.contract)
+                                     (pslot (if use-smp-sample? (s32vector-ref smp-row-slot idx) -1)))
                                 (let-values (((nt lp-entry)
-                                              (if (req-needs-host-sampler? r)
-                                                (sample-engine-batch-row!
-                                                  s.engine s.tok idx step-bs r.gen-ids r.sampling r.decode-step)
-                                                (values (c-kont-batch-result-token s.bctx idx) #f))))
+                                              (cond
+                                                ((fx>= pslot 0)
+                                                 (let ((ptok (s32vector-ref smp-toks pslot)))
+                                                   (using (p r.sampling :- sampling-params)
+                                                     (if (or (fx< ptok 0) (not p.logprobs?))
+                                                       (values ptok #f)
+                                                       (values ptok
+                                                               (build-logprob-entry-from-arrays
+                                                                 s.tok ptok
+                                                                 (f64vector-ref smp-clps pslot)
+                                                                 (s32vector-ref smp-tcnts pslot)
+                                                                 smp-tids smp-tlps (fx* pslot 20)))))))
+                                                ((req-needs-host-sampler? r)
+                                                 (sample-engine-batch-row!
+                                                   s.engine s.tok idx step-bs r.gen-ids r.sampling r.decode-step))
+                                                (else
+                                                 (values (c-kont-batch-result-token s.bctx idx) #f)))))
                                   (set! r.decode-ms (+ r.decode-ms dc-ms))
                                   (set! r.spec-passes (fx+ r.spec-passes 1))
                                   (when first-step?
@@ -535,7 +586,7 @@
                                        (hit-len?
                                         (set! active (remove-eq r active))
                                         (finish-req! s r 'length))))))))))
-                          (res-loop (fx+ idx 1) (cdr ws)))))))))))
+                          (res-loop (fx+ idx 1) (cdr ws))))))))))))
 
         (atomic-fxbox-set! s.active-reqs (length active) (memory-order release))
         (loop))))))))

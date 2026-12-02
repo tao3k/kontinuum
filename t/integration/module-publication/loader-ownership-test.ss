@@ -110,7 +110,16 @@
           tao3k/kontinuum/dev/proofs/quint/portable-state-moe-parallel/interface
           tao3k/kontinuum/dev/proofs/quint/parallel-attention-and-fusion/interface
           tao3k/kontinuum/dev/proofs/quint/scheme-dag-lowering/interface
-          tao3k/kontinuum/dev/proofs/quint/closed-loop-dag-and-splitk/interface))
+          tao3k/kontinuum/dev/proofs/quint/closed-loop-dag-and-splitk/interface
+          tao3k/kontinuum/dev/proofs/quint/smp-batch-sampler-and-cuda-ptq1/interface))
       (def selected (.call qualification .select owners))
-      (check (= (length (.get selected spec)) (length owners)) => #t)
+      ;; Owners may publish multiple modular *-test.ss suites (e.g. Compiler/graph-ir
+      ;; splits graph-ir-test.ss and sampler-and-ptq1-oracle-test.ss to stay compact);
+      ;; verify every owner resolves at least one test file and passes admission.
+      (check (>= (length (.get selected spec)) (length owners)) => #t)
+      (check (let lp ((xs owners))
+               (or (null? xs)
+                   (and (pair? (.get (.call qualification .select (list (car xs))) spec))
+                        (lp (cdr xs)))))
+             => #t)
       ((.get selected admit-current)))))
