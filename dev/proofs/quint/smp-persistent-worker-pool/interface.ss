@@ -12,10 +12,12 @@
   tags: '(kontinuum
           kontinuum.layer.proof
           kontinuum.assurance.formal-quint
+          kontinuum.assurance.formal-funflow
           kontinuum.cap.smp-persistent-worker-pool)
   core:
   (.o admissions: (.o)
       scope-contract: SmpPersistentWorkerPoolProofScopeType
       exports:
-      (.o descriptor: impl.SmpPersistentWorkerPoolDescriptor))
+      (.o descriptor: impl.SmpPersistentWorkerPoolDescriptor
+          funflow: impl.SmpPersistentWorkerPoolFunflow))
   features: (.o))

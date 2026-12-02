@@ -295,6 +295,13 @@ int32_t       kont_fp8_e4m3_pack_dequant_f32(const float *src, uint8_t *out_pack
                                              float *out_dequant, uint32_t n_elems);
 int32_t       kont_fp8_e4m3_dequant_u8_f32(const uint8_t *src_u8, float *out_dequant,
                                            uint32_t n_elems);
+int32_t       kont_fp8_2d_block_matvec_f32(const uint8_t *w_fp8, const float *scale_inv,
+                                           const float *x, float *out_y,
+                                           uint32_t rows, uint32_t cols,
+                                           uint32_t br, uint32_t bc);
+int32_t       kont_prefix_block_hashes_s32(const int32_t *toks, uint32_t n_toks,
+                                           uint32_t tpb, uint64_t scope_salt,
+                                           uint64_t *out_hashes);
 int32_t       kont_core_ops_eval_f32(uint32_t op_kind, const float *a, const float *b,
                                      float *out, uint32_t n, uint32_t rope_dim,
                                      uint32_t pos, float param);

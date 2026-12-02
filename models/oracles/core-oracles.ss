@@ -26,6 +26,10 @@
         oracle-fp8-e4m3-pack
         oracle-q8-0-quantize-block
         oracle-q8-0-dequant-block
+        oracle-fp8-2d-scale-index
+        oracle-fp8-2d-gcd-refine-scales
+        oracle-fp8-2d-block-matvec-f32
+        oracle-prefix-block-hashes
         oracle-spec-propose-ngram
         oracle-spec-propose-tree-branches
         oracle-spec-verify-greedy
@@ -399,6 +403,110 @@
                (sb (if (fx>= ub 128) (fx- ub 256) ub)))
           (vector-set! out i (* (exact->inexact sb) d)))
         (lp (fx+ i 1))))
+    out))
+
+;;; =========================================================================
+;;; 2c. Parametric 2D Block-Scaled FP8 & Chained FNV-64 Prefix Block Oracles
+;;;     Exact mirror of `csrc/formats/safetensors_fp8_block.c:132-159` and
+;;;     `kont_prefix_block_hashes_s32` (`csrc/core/scheduler.c`, ADR-0045).
+;;; =========================================================================
+
+;; Exact 2D block-scale flat index `(r / br) * scols + (c / bc)`.
+(def (oracle-fp8-2d-scale-index (r : :fixnum) (c : :fixnum)
+                                (br : :fixnum) (bc : :fixnum) (scols : :fixnum))
+  => :fixnum
+  (when (or (fx< r 0) (fx< c 0) (fx<= br 0) (fx<= bc 0) (fx<= scols 0))
+    (error "oracle-fp8-2d-scale-index invalid args" r c br bc scols))
+  (fx+ (fx* (fxquotient r br) scols) (fxquotient c bc)))
+
+;; Exact GCD row-block refinement for per-expert 2D-FP8 scales when
+;; `exp-rows % br != 0` (`csrc/formats/safetensors_fp8_block.c:132-159`).
+;; Returns `(values g refined-scales-vector)` where `g = gcd(exp-rows, br)`.
+(def (oracle-fp8-2d-gcd-refine-scales (expert-scales : :vector)
+                                      (n-experts : :fixnum)
+                                      (exp-rows : :fixnum)
+                                      (br : :fixnum)
+                                      (scols : :fixnum))
+  (when (or (fx<= n-experts 0) (fx<= exp-rows 0) (fx<= br 0) (fx<= scols 0))
+    (error "oracle-fp8-2d-gcd-refine-scales invalid geometry" n-experts exp-rows br scols))
+  (let* ((g (let glp ((a exp-rows) (b br))
+              (if (fx= b 0) a (glp b (fxremainder a b)))))
+         (k-sub (fxquotient br g))
+         (src-sr (fxquotient (fx+ exp-rows (fx- br 1)) br))
+         (dst-sr (fxquotient exp-rows g))
+         (src-per (fx* src-sr scols))
+         (dst-per (fx* dst-sr scols))
+         (out (make-vector (fx* n-experts dst-per) 0.0)))
+    (let elp ((e 0))
+      (when (fx< e n-experts)
+        (let ((sbase (fx* e src-per))
+              (dbase (fx* e dst-per)))
+          (let jlp ((j 0))
+            (when (fx< j dst-sr)
+              (let ((sb (fxquotient j k-sub)))
+                (let clp ((c 0))
+                  (when (fx< c scols)
+                    (vector-set! out (fx+ dbase (fx* j scols) c)
+                                 (exact->inexact
+                                  (vector-ref expert-scales (fx+ sbase (fx* sb scols) c))))
+                    (clp (fx+ c 1)))))
+              (jlp (fx+ j 1)))))
+        (elp (fx+ e 1))))
+    (values g out)))
+
+;; Exact parametric 2D block-scaled FP8 matvec `y = (W_fp8 * scale_inv) * x`
+;; in canonical column order `0 .. cols - 1`.
+(def (oracle-fp8-2d-block-matvec-f32 (w-fp8 : :vector) (scale-inv : :vector)
+                                     (x : :vector) (rows : :fixnum) (cols : :fixnum)
+                                     (br : :fixnum) (bc : :fixnum))
+  => :vector
+  (when (or (fx<= rows 0) (fx<= cols 0) (fx<= br 0) (fx<= bc 0)
+            (not (fx= (vector-length w-fp8) (fx* rows cols)))
+            (not (fx= (vector-length x) cols)))
+    (error "oracle-fp8-2d-block-matvec-f32 invalid geometry" rows cols br bc))
+  (let* ((scols (fxquotient (fx+ cols (fx- bc 1)) bc))
+         (out (make-vector rows 0.0)))
+    (let rlp ((r 0))
+      (when (fx< r rows)
+        (let ((rbase (fx* r cols))
+              (sr (fxquotient r br)))
+          (vector-set! out r
+            (let clp ((c 0) (acc 0.0))
+              (if (fx= c cols)
+                acc
+                (let* ((w0 (oracle-fp8-e4m3-to-f32 (vector-ref w-fp8 (fx+ rbase c))))
+                       (sc (exact->inexact (vector-ref scale-inv (fx+ (fx* sr scols) (fxquotient c bc)))))
+                       (xc (exact->inexact (vector-ref x c))))
+                  (clp (fx+ c 1) (+ acc (* (* w0 sc) xc))))))))
+        (rlp (fx+ r 1))))
+    out))
+
+(def +fnv64-offset+ #xcbf29ce484222325)
+(def +fnv64-prime+  #x100000001b3)
+(def +u64-mask+     #xffffffffffffffff)
+
+;; Exact 64-bit chained FNV-1a prefix-block Merkle hash oracle matching
+;; `kont_prefix_block_hashes_s32` (`csrc/core/scheduler.c`) bit-for-bit.
+(def (oracle-prefix-block-hashes (toks : :vector) (tpb : :fixnum) (scope-salt : :integer))
+  => :vector
+  (when (fx<= tpb 0)
+    (error "oracle-prefix-block-hashes requires tpb > 0" tpb))
+  (let* ((n-toks (vector-length toks))
+         (n-blks (fxquotient n-toks tpb))
+         (out (make-vector n-blks 0))
+         (salt (bitwise-and scope-salt +u64-mask+)))
+    (let blp ((b 0) (h (bitwise-xor +fnv64-offset+ salt)))
+      (when (fx< b n-blks)
+        (let* ((h1 (bitwise-and (* (bitwise-xor h b) +fnv64-prime+) +u64-mask+))
+               (base (fx* b tpb))
+               (h2 (let ilp ((i 0) (acc h1))
+                     (if (fx= i tpb)
+                       acc
+                       (let ((tv (bitwise-and (vector-ref toks (fx+ base i)) #xffffffff)))
+                         (ilp (fx+ i 1)
+                              (bitwise-and (* (bitwise-xor acc tv) +fnv64-prime+) +u64-mask+)))))))
+          (vector-set! out b h2)
+          (blp (fx+ b 1) h2))))
     out))
 
 ;;; =========================================================================

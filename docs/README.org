@@ -69,6 +69,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0044-multi-caller-smp-pool-q8-fp8-scheme-oracles-and-hbm-dram-pso-proof.org][ADR 0044 — Multi-Caller Hardened SMP Worker Pool, Pure-Scheme Q8_0 / FP8 E4M3FN Oracles & HBM<->DRAM PSO Self-Deadlock Fix]]
 - [[file:../dev/architecture/runtime/closed-loop-dag-smp-dfa-splitk-and-cbmc-custody.org][Runtime — Closed-Loop Compute DAG Hysteresis, Silicon-Calibrated Gambit-SMP 152k Byte-DFA Staging, CUDA Split-8 Flash-Decoding GQA & CBMC Custody/DFA Assurance]]
 - [[file:../dev/architecture/runtime/smp-batch-sampler-and-cuda-ptq1-algebraic-collapse.org][Runtime — Persistent-Pool Gambit-SMP Parallel 152k/248k Batch Sampling, Pure-Scheme Sampler Oracle Parity, CUDA Algebraic-Collapse PTQ1_0 & CBMC Sampler/Looped-Depth Proofs]]
+- [[file:../dev/architecture/adr-0045-fp8-2d-gcd-oracles-smp-prefix-hashing-and-radix-ttl-cbmc.org][ADR 0045 — Parametric 2D-FP8 GCD & Prefix-Hash Scheme Oracles, 2.99x SMP Batch Prefix Hashing, Radix Saturating TTL CBMC & Interface-Mounted FunFlow]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

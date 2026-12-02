@@ -54,6 +54,14 @@
     export: ScenariosSource
     :test-dir "./t"
 
+  ;; ── Declarative Functional Formal Proof FunFlow Contract ──
+  :load-modules "./dev/proofs/funflow"
+    mode: auto
+    mount: Proofs.Funflow
+    export: ProofsFunflowSource
+    :profiles (assurance.formal-bounded)
+    :test-dir "./t"
+
   ;; ── Co-located Formal Verification Models (Quint / Lean) ──
   :load-modules "./dev/proofs/quint"
     mode: auto

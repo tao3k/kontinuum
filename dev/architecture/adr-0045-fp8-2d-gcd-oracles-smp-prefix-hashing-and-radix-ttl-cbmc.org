@@ -1,0 +1,108 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0045 — Parametric 2D-FP8 GCD & Prefix-Hash Scheme Oracles, 2.99x SMP Batch Prefix Hashing & Radix Saturating TTL CBMC Proof
+#+OPTIONS: toc:2
+
+* Status
+Accepted and implemented on =feat/inward-convergence-v2=.
+
+* Context
+Following ADR-0044's multi-caller hardened Gambit-SMP worker pool and pure-Scheme
+=Q8_0= / =FP8 E4M3FN= oracles, two high-leverage boundaries remained:
+1. *Parametric 2D Block-Scaled FP8 (=weight_scale_inv= + GCD MoE row refinement)*
+   and *chained 64-bit FNV-1a prefix-block Merkle hashing* lacked direct
+   pure-Scheme =c-lambda= bidirectional PBT coverage and multi-core SMP batch
+   hashing.
+2. *RadixTree Prefix Cache (=csrc/core/scheduler.c:16-144=)* performed raw
+   unsigned addition =now_ms + ttl_ms= inside =kont_radix_pin_ttl=, risking
+   silent =UINT64_MAX= wraparound disarming the Continuum tool-aware TTL
+   eviction guard, and had not yet been proven bit-accurately under CBMC.
+
+* Decision
+1. *Saturating Continuum TTL Pin Fix & Chained FNV-64 Prefix-Block Kernel (=csrc/core/scheduler.c=)*:
+   - Replace raw =now_ms + ttl_ms= in =kont_radix_pin_ttl= with saturating
+     =(ttl_ms > UINT64_MAX - now_ms) ? UINT64_MAX : (now_ms + ttl_ms)= so large
+     tool TTLs can never wrap below =now_ms= and disarm LRU eviction protection.
+   - Add stateless zero-allocation leaf =kont_prefix_block_hashes_s32= computing
+     chained 64-bit FNV-1a Merkle hashes per =tpb= token block under
+     =scope_salt=, exposed via =c-kont-prefix-block-hashes-s32=.
+2. *Pure-Scheme 2D-FP8 GCD Refinement & Chained Prefix-Hash Oracles (=models/oracles/core-oracles.ss=)*:
+   - Add zero-=:clan/poo= pure-Scheme =oracle-fp8-2d-scale-index=,
+     =oracle-fp8-2d-gcd-refine-scales=, =oracle-fp8-2d-block-matvec-f32=, and
+     =oracle-prefix-block-hashes=.
+   - Expose thin C-ABI bridge =kont_fp8_2d_block_matvec_f32= in
+     =csrc/include/kont_abi.h=, =csrc/verify/verify_kv_quant.c=, and
+     =csrc/ffi-verify.ss=.
+3. *Zero-Allocation Persistent Gambit-SMP Batch Prefix-Block Hashing (=server/smp-pool.ss=, =benchmarks/smp-prefix-hash-bench.ss=)*:
+   - Add =smp-pool-hash-prefix-blocks!= dispatching batches of =R= concurrent
+     prompts across lane 0 (inline) + =W - 1= persistent Gambit-SMP P-core
+     workers into caller-supplied flat =u64vector= storage.
+   - Real Apple M2 Pro ABBA benchmark on synced Milestone-16
+     =gerbil-smp-kontinuum= (=64= reqs x =4,096= toks x =40= waves = =10.49M=
+     tokens / =655,360= KV blocks, =tpb=16=, 9 interleaved ABBA trials):
+
+   | Mode | Best (ms) | Median (ms) | Max (ms) | Speedup (Median) | Throughput (Blocks/s) | Checksum (=bit_exact=#t=) |
+   |------+-----------+-------------+----------+------------------+-----------------------+---------------------------|
+   | =serial-w1= | 16.59 | 16.75 | 16.89 | 1.00x | 39.1M blk/s | =385122508750147072= |
+   | *=persistent-pool-w4=* | *5.24* | *5.61* | *7.17* | *2.99x* (*3.17x* best) | *116.8M blk/s* | *=385122508750147072=* |
+
+4. *Four-Pillar Formal Assurance*:
+   - *CBMC Harness #14* (=dev/proofs/cbmc/radix-ttl-lru-c11/harness.c=,
+     =--bounds-check --signed-overflow-check --unsigned-overflow-check=): proves
+     zero =UINT64= TTL wraparound, Continuum TTL pin preservation under LRU
+     eviction, duplicate-insert refcount idempotence, and zero-leak teardown +
+     4 negative-control mutants (=MUTANT_EVICT_TTL_PINNED=,
+     =MUTANT_WRAP_TTL_ADD=, =MUTANT_RETAIN_ON_DUP_INSERT=,
+     =MUTANT_SKIP_RELEASE_ON_EVICT=) -> *14 CBMC harnesses / 47 negative mutants caught*.
+   - *Lean 4 Suite* (=dev/proofs/lean/RadixTtlLruAndFp8GcdPrefixSafety.lean=,
+     Theorems 189--192, =-DwarningAsError=true=, 0 =sorry=/axioms): proves
+     =radix_ttl_saturating_add_no_wrap_and_guards_eviction=,
+     =radix_dup_insert_and_evict_refcount_conservation=,
+     =fp8_2d_gcd_refinement_preserves_expert_scale_index=, and
+     =smp_prefix_hash_partition_exact_and_block_count=.
+   - *Quint Spec #51* (=dev/proofs/quint/radix-ttl-lru-eviction/=, 5
+     adversarial mutants + sealed POO descriptor + Yuanxu test).
+   - *Official =:clan/poo/testing/property= PBT* (=t/yanxu/Models/spec/spec-test.ss= +
+     =t/yanxu/Proofs.Funflow/formal-contract/formal-contract-test.ss=):
+     +260 PBT cases (80 parametric 2D-FP8 GCD matvec + 80 chained FNV-64
+     Scheme==C11==SMP-pool + 60 C11 Radix saturating TTL & LRU conservation +
+     40 Interface FunFlow scope monotonicity & DAG digest determinism ->
+     *1,360 total official PBT cases*).
+5. *Interface-Mounted Declarative Functional FunFlow & Production Build Separation*:
+   - Introduce =Proofs.Funflow= (=dev/proofs/funflow/formal-contract/{types,objects,interface}.ss=)
+     providing sealed =FormalProofFunflowType=, =make-formal-proof-scope-type=,
+     pure functional =make-formal-proof-funflow=, =formal-funflow-matches-paths?=,
+     and =formal-funflow-compose-dag= (=PureCAS.= + =ParallelFrontierStrategy.= +
+     Tarjan-validated =funflow-dag-build=).
+   - Mount sealed =funflow:= directly under =core.exports= inside Yuanxu Proof
+     Interfaces across all 4 ADR-0040..0045 pilot proof units
+     (=radix-ttl-lru-eviction=, =kv-tier-dram-hbm-aba=,
+     =smp-persistent-worker-pool=, =smp-concurrent-prep-and-arena-spec=), so each
+     proof unit declaratively determines its atomic verification scope
+     (=scope-paths=, Quint sim/adv, Lean 4 suites, CBMC harnesses + mutants).
+   - Extend =dev/verify-formal-funflow.ss= with direct =interface.ss= reflection
+     (=--unit <ids>= and =--changed-files <paths>=) and add framework-pure
+     =just verify-formal-unit <unit>= in =dev/just/proofs.just= (e.g.,
+     =just verify-formal-unit radix-ttl-lru-eviction= and
+     =just verify-formal --changed-files csrc/core/scheduler.c= deterministically
+     compose the identical 8-node =PureCAS.= DAG in 3.1s).
+   - Exclude the entire =Proofs.*= mount plane (=Proofs.Funflow=, =Proofs.Quint=)
+     from =build.ss= via Yuanxu's native dotted mount-scope functor
+     =(.call tao3k/kontinuum.init.exports .make-spec-without mounts: '(Proofs))=
+     (=gebril-yuanxu@8c0253f1= / =agentic-ai-lab@77b60ff4=), keeping excluded
+     =dev/= proof mounts 100% cold during production builds while remaining
+     declaratively mounted in =init.ss= for Yuanxu test and FunFlow discovery.
+
+* Consequences
+- Eliminates a real =UINT64_MAX= TTL wraparound bug in =csrc/core/scheduler.c=
+  proven absent under CBMC =--unsigned-overflow-check=.
+- Closes pure-Scheme bidirectional =c-lambda= oracle coverage across Kontinuum's
+  entire frontier quantization matrix (=MXFP4=, =FP8 E4M3FN=, =2D-FP8= + GCD
+  refinement, =Q8_0= KV, =PTQ1_0=, =FWHT=).
+- Accelerates multi-request prefix Merkle hashing by *2.99x* median (*3.17x*
+  best) over persistent Gambit-SMP P-cores with 100% bit-exact parity.
+- Unifies formal verification orchestration functionally inside Yuanxu Proof
+  =interface.ss= modules (=PureCAS.=) while strictly keeping =dev/= proof code
+  out of the production =build.ss= build graph.

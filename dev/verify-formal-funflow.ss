@@ -18,6 +18,11 @@
 ;;;     and transitive source/header content hashes (`--no-cache` forces cold).
 
 (import (only-in :clan/poo/object .o .ref .slot? object?)
+        (only-in :gerbil/expander
+                 import-module
+                 module-context-export
+                 module-context-ns
+                 module-export-name)
         (only-in :std/crypto/digest sha256)
         (only-in :std/encoding/hex hex-encode)
         (only-in :std/list/list filter find every)
@@ -431,6 +436,122 @@
      (dir-sorted-entries "dev/proofs/cbmc"))
     (reverse tasks)))
 
+;;; ── Declarative Interface-Mounted FunFlow Proof Loader (ADR-0045) ──
+
+;; Dynamically loads `dev/proofs/quint/<unit>/interface.ss` directly from source
+;; (zero `init.ss` overhead, zero `dev/` build-graph coupling) and extracts its
+;; sealed pure-functional `core.exports.funflow` object if present.
+(def (load-interface-funflow unit-name)
+  (let ((iface-path (string-append "dev/proofs/quint/" unit-name "/interface.ss")))
+    (if (not (file-exists? iface-path))
+      #f
+      (with-catch
+       (lambda (_e) #f)
+       (lambda ()
+         (let* ((mod (import-module iface-path #t #t))
+                (ns0 (module-context-ns mod))
+                (ns  (if (symbol? ns0) (symbol->string ns0) ns0)))
+           (let lp ((exps (module-context-export mod)))
+             (if (null? exps)
+               #f
+               (let* ((sym (string->symbol
+                            (string-append ns "#" (symbol->string (module-export-name (car exps))))))
+                      (val (with-catch (lambda (_) #f) (lambda () (eval sym)))))
+                 (if (and (object? val)
+                          (.slot? val 'core)
+                          (let ((core (.ref val 'core)))
+                            (and (object? core)
+                                 (.slot? core 'exports)
+                                 (let ((ex (.ref core 'exports)))
+                                   (and (object? ex) (.slot? ex 'funflow))))))
+                   (.ref (.ref (.ref val 'core) 'exports) 'funflow)
+                   (lp (cdr exps))))))))))))
+
+(def (discover-interface-funflows)
+  (let ((out '()))
+    (for-each
+     (lambda (dir-name)
+       (let ((iface (string-append "dev/proofs/quint/" dir-name "/interface.ss")))
+         (when (and (file-exists? iface)
+                    (find (lambda (ln) (str-index-of ln "funflow:")) (read-lines-file iface)))
+           (let ((ff (load-interface-funflow dir-name)))
+             (when ff (set! out (cons ff out)))))))
+     (dir-sorted-entries "dev/proofs/quint"))
+    (reverse out)))
+
+(def (expand-interface-funflow-tasks ff quint-exe q-ver q-steps q-samples q-tmo
+                                     lean-exe l-ver l-tmo cbmc-exe c-ver c-tmo
+                                     sha-cache sha-mu)
+  (let* ((q-env (funflow-canonical-sha256 (list 'quint q-ver q-steps q-samples)))
+         (l-env (funflow-canonical-sha256 (list 'lean l-ver "-DwarningAsError=true")))
+         (c-env (funflow-canonical-sha256 (list 'cbmc c-ver)))
+         (id-str (symbol->string (.ref ff 'identity)))
+         (q-dir (string-append "dev/proofs/quint/" id-str))
+         (all-qnts (map (lambda (f) (string-append q-dir "/" f))
+                        (filter (lambda (f) (str-suffix? ".qnt" f))
+                                (dir-sorted-entries q-dir))))
+         (tasks '()))
+    (for-each
+     (lambda (sp)
+       (let ((fam (.ref sp 'family))
+             (role (.ref sp 'role))
+             (file (.ref sp 'file))
+             (nid (.ref sp 'id)))
+         (cond
+          ((and (eq? fam 'quint) (eq? role 'sim) quint-exe (file-exists? file))
+           (let ((inv (or (.ref sp 'invariant) "invAll")))
+             (set! tasks
+               (cons (make-task-record nid 'quint 'sim q-tmo
+                                       (list (list quint-exe (list "typecheck" file) 0)
+                                             (list quint-exe (list "run" (string-append "--invariant=" inv)
+                                                                   (string-append "--max-steps=" q-steps)
+                                                                   (string-append "--max-samples=" q-samples)
+                                                                   file) 0))
+                                       0 (if (pair? all-qnts) all-qnts (list file))
+                                       q-env sha-cache sha-mu)
+                     tasks))))
+          ((and (eq? fam 'quint) (eq? role 'adv) quint-exe (file-exists? file))
+           (set! tasks
+             (cons (make-task-record nid 'quint 'adv q-tmo
+                                     (list (list quint-exe (list "typecheck" file) 0)
+                                           (list quint-exe (list "test" file) 0))
+                                     0 (if (pair? all-qnts) all-qnts (list file))
+                                     q-env sha-cache sha-mu)
+                   tasks)))
+          ((and (eq? fam 'lean) lean-exe (file-exists? file))
+           (set! tasks
+             (cons (make-task-record nid 'lean 'suite l-tmo
+                                     (list (list lean-exe (list "-DwarningAsError=true" file) 0))
+                                     0 (list file) l-env sha-cache sha-mu)
+                   tasks)))
+          ((and (eq? fam 'cbmc) cbmc-exe (file-exists? file))
+           (let* ((lines (read-lines-file file))
+                  (flags (extract-cbmc-directive lines "CBMC_FLAGS:"))
+                  (mutants (extract-cbmc-directive lines "CBMC_MUTANTS:"))
+                  (deps (collect-c-transitive-files file))
+                  (cname (let ((s (symbol->string nid)))
+                           (if (str-prefix? "cbmc/" s) (substring s 5 (string-length s)) s)))
+                  (base-id (string->symbol (string-append "cbmc/" cname "/baseline")))
+                  (base-args (append (list "-I" "csrc/include" "-I" "csrc/core") flags (list file))))
+             (set! tasks
+               (cons (make-task-record base-id 'cbmc 'baseline c-tmo
+                                       (list (list cbmc-exe base-args 0))
+                                       0 deps c-env sha-cache sha-mu)
+                     tasks))
+             (for-each
+              (lambda (m)
+                (let ((mid (string->symbol (string-append "cbmc/" cname "/mutant/" m)))
+                      (margs (append (list "-I" "csrc/include" "-I" "csrc/core" (string-append "-D" m))
+                                     flags (list file))))
+                  (set! tasks
+                    (cons (make-task-record mid 'cbmc 'mutant c-tmo
+                                            (list (list cbmc-exe margs 10))
+                                            10 deps c-env sha-cache sha-mu)
+                          tasks))))
+              mutants))))))
+     ((.ref ff 'node-specs)))
+    (reverse tasks)))
+
 ;;; ── Crash-Atomic Persistent Disk CAS (FunFlow Fingerprint Keyed) ──
 
 (def (fp->hex fp)
@@ -552,6 +673,8 @@
                                                         (env-num "GERBIL_BUILD_CORES" 8))))))
         (timeout-override #f)
         (filter-sub #f)
+        (units '())
+        (changed-files '())
         (no-cache? (equal? (getenv "KONTINUUM_FORMAL_NO_CACHE" "0") "1"))
         (list-only? #f)
         (q-steps (getenv "KONTINUUM_QUINT_STEPS" "25"))
@@ -565,6 +688,8 @@
            ((string=? a "--workers") (set! workers (max 1 (string->number (cadr xs)))) (lp (cddr xs)))
            ((string=? a "--timeout") (set! timeout-override (string->number (cadr xs))) (lp (cddr xs)))
            ((string=? a "--filter") (set! filter-sub (cadr xs)) (lp (cddr xs)))
+           ((string=? a "--unit") (set! units (append units (str-split-char (cadr xs) #\,))) (lp (cddr xs)))
+           ((string=? a "--changed-files") (set! changed-files (append changed-files (str-split-char (cadr xs) #\,))) (lp (cddr xs)))
            ((string=? a "--no-cache") (set! no-cache? #t) (lp (cdr xs)))
            ((string=? a "--list") (set! list-only? #t) (lp (cdr xs)))
            ((string=? a "--quint-steps") (set! q-steps (cadr xs)) (lp (cddr xs)))
@@ -573,7 +698,8 @@
            (else (error "Unknown argument to verify-formal-funflow.ss" a))))))
     (.o bind-these: #f
         scope: scope workers: workers timeout-override: timeout-override
-        filter-sub: filter-sub no-cache?: no-cache? list-only?: list-only?
+        filter-sub: filter-sub units: units changed-files: changed-files
+        no-cache?: no-cache? list-only?: list-only?
         q-steps: q-steps q-samples: q-samples cas-dir: cas-dir)))
 
 (def (main . args)
@@ -583,14 +709,17 @@
          (workers (.ref cfg 'workers))
          (t-ov (.ref cfg 'timeout-override))
          (f-sub (.ref cfg 'filter-sub))
+         (units (.ref cfg 'units))
+         (changed-files (filter (lambda (s) (> (string-length s) 0)) (.ref cfg 'changed-files)))
          (no-cache? (.ref cfg 'no-cache?))
          (cas-dir (.ref cfg 'cas-dir))
          (q-tmo (or t-ov (env-num "KONTINUUM_QUINT_TIMEOUT" 240)))
          (l-tmo (or t-ov (env-num "KONTINUUM_LEAN_TIMEOUT" 120)))
          (c-tmo (or t-ov (env-num "KONTINUUM_CBMC_TIMEOUT" 180)))
-         (want-q? (memq scope '(all quint)))
-         (want-l? (memq scope '(all lean)))
-         (want-c? (memq scope '(all cbmc)))
+         (unit-mode? (or (pair? units) (pair? changed-files)))
+         (want-q? (or unit-mode? (memq scope '(all quint))))
+         (want-l? (or unit-mode? (memq scope '(all lean))))
+         (want-c? (or unit-mode? (memq scope '(all cbmc))))
          (quint-exe (and want-q? (find-exe "quint")))
          (lean-exe (and want-l? (find-exe "lean")))
          (cbmc-exe (and want-c? (find-exe "cbmc")))
@@ -599,19 +728,46 @@
     (when (and want-q? (not quint-exe)) (error "quint binary not found in PATH"))
     (when (and want-l? (not lean-exe)) (error "lean binary not found in PATH"))
     (ensure-dir! (string-append cas-dir "/nodes"))
-    (let* ((q-tasks (if want-q?
-                      (discover-quint-tasks quint-exe (tool-version-string quint-exe '("--version"))
-                                            (.ref cfg 'q-steps) (.ref cfg 'q-samples) q-tmo sha-cache sha-mu)
-                      '()))
-           (l-tasks (if want-l?
-                      (discover-lean-tasks lean-exe (tool-version-string lean-exe '("--version"))
-                                           l-tmo sha-cache sha-mu)
-                      '()))
-           (c-tasks (if (and want-c? cbmc-exe)
-                      (discover-cbmc-tasks cbmc-exe (tool-version-string cbmc-exe '("--version"))
-                                           c-tmo sha-cache sha-mu)
-                      '()))
-           (all-tasks0 (append q-tasks l-tasks c-tasks))
+    (let* ((q-ver (if want-q? (tool-version-string quint-exe '("--version")) ""))
+           (l-ver (if want-l? (tool-version-string lean-exe '("--version")) ""))
+           (c-ver (if (and want-c? cbmc-exe) (tool-version-string cbmc-exe '("--version")) ""))
+           (all-tasks0
+            (if unit-mode?
+              (let* ((ffs (if (pair? units)
+                            (map (lambda (u)
+                                   (or (load-interface-funflow u)
+                                       (error "Interface does not mount declarative funflow:" u)))
+                                 units)
+                            (filter (lambda (ff) ((.ref ff 'matches-paths?) changed-files))
+                                    (discover-interface-funflows))))
+                     (seen (make-hash-table-eq))
+                     (out '()))
+                (for-each
+                 (lambda (ff)
+                   (for-each
+                    (lambda (t)
+                      (let ((tid (.ref t 'id)))
+                        (unless (hash-key? seen tid)
+                          (hash-put! seen tid #t)
+                          (set! out (cons t out)))))
+                    (expand-interface-funflow-tasks
+                      ff quint-exe q-ver (.ref cfg 'q-steps) (.ref cfg 'q-samples) q-tmo
+                      lean-exe l-ver l-tmo cbmc-exe c-ver c-tmo sha-cache sha-mu)))
+                 ffs)
+                (reverse out))
+              (let ((q-tasks (if want-q?
+                               (discover-quint-tasks quint-exe q-ver (.ref cfg 'q-steps) (.ref cfg 'q-samples) q-tmo sha-cache sha-mu)
+                               '()))
+                    (l-tasks (if want-l?
+                               (discover-lean-tasks lean-exe l-ver l-tmo sha-cache sha-mu)
+                               '()))
+                    (c-tasks (if (and want-c? cbmc-exe)
+                               (discover-cbmc-tasks cbmc-exe c-ver c-tmo sha-cache sha-mu)
+                               '())))
+                (append q-tasks l-tasks c-tasks))))
+           (_ (when (and (pair? changed-files) (null? all-tasks0))
+                (displayln "FORMAL_UNIT_NONE (no interface-mounted FunFlow units matched changed paths)")
+                (exit 0)))
            (all-tasks (if f-sub
                         (filter (lambda (t) (str-index-of (symbol->string (.ref t 'id)) f-sub)) all-tasks0)
                         all-tasks0))

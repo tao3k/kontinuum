@@ -256,3 +256,26 @@ int32_t kont_fp8_e4m3_dequant_u8_f32(const uint8_t *src_u8, float *out_dequant,
     tr->dequant_row_f32(src_u8, out_dequant, (size_t)n_elems);
     return 1;
 }
+
+/* ADR-0045 thin C-ABI bridge for pure-Scheme parametric 2D block-scaled FP8
+ * (`[B_r, B_c]` + `weight_scale_inv`) matvec oracle cross-validation. */
+int32_t kont_fp8_2d_block_matvec_f32(const uint8_t *w_fp8, const float *scale_inv,
+                                     const float *x, float *out_y,
+                                     uint32_t rows, uint32_t cols,
+                                     uint32_t br, uint32_t bc) {
+    if (!w_fp8 || !scale_inv || !x || !out_y ||
+        rows == 0u || cols == 0u || br == 0u || bc == 0u) return 0;
+    uint32_t scols = (cols + bc - 1u) / bc;
+    for (uint32_t r = 0u; r < rows; ++r) {
+        uint32_t sr = r / br;
+        const uint8_t *wrow = w_fp8 + (size_t)r * (size_t)cols;
+        const float   *srow = scale_inv + (size_t)sr * (size_t)scols;
+        float acc = 0.0f;
+        for (uint32_t c = 0u; c < cols; ++c) {
+            float w = kont_fp8_e4m3_to_f32(wrow[c]) * srow[c / bc];
+            acc += w * x[c];
+        }
+        out_y[r] = acc;
+    }
+    return 1;
+}

@@ -12,10 +12,12 @@
   tags: '(kontinuum
           kontinuum.layer.proof
           kontinuum.assurance.formal-quint
+          kontinuum.assurance.formal-funflow
           kontinuum.cap.smp-concurrent-prep-and-arena-spec)
   core:
   (.o admissions: (.o)
       scope-contract: SmpConcurrentPrepArenaSpecProofScopeType
       exports:
-      (.o descriptor: impl.SmpConcurrentPrepArenaSpecDescriptor))
+      (.o descriptor: impl.SmpConcurrentPrepArenaSpecDescriptor
+          funflow: impl.SmpConcurrentPrepArenaSpecFunflow))
   features: (.o))

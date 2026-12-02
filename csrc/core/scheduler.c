@@ -91,7 +91,9 @@ int32_t kont_radix_pin_ttl(kont_radix_t *r, uint64_t prefix_hash, uint64_t now_m
     if (!r) return 0;
     for (uint32_t i = 0; i < r->capacity; ++i) {
         if (r->entries[i].occupied && r->entries[i].prefix_hash == prefix_hash) {
-            uint64_t exp = now_ms + ttl_ms;
+            /* ADR-0045 CBMC #14 fix: saturating addition prevents UINT64 wraparound
+             * from silently disarming the Continuum tool-aware TTL eviction guard. */
+            uint64_t exp = (ttl_ms > UINT64_MAX - now_ms) ? UINT64_MAX : (now_ms + ttl_ms);
             if (exp > r->entries[i].ttl_expire_ms) r->entries[i].ttl_expire_ms = exp;
             r->entries[i].last_access_ms = now_ms;
             return 1;
@@ -141,6 +143,30 @@ uint32_t kont_radix_evict_lru(kont_radix_t *r, uint64_t now_ms, uint32_t max_evi
 
 uint32_t kont_radix_live_entries(const kont_radix_t *r) {
     return r ? r->live_entries : 0;
+}
+
+/* ADR-0045 stateless chained 64-bit FNV-1a prefix-block Merkle hash leaf:
+ * maps `[0 .. (n_toks / tpb) - 1]` full blocks of `tpb` token IDs under
+ * `scope_salt` into `out_hashes[0 .. n_blks - 1]`. Safe for concurrent
+ * zero-allocation Gambit-SMP dispatch across disjoint request slots. */
+int32_t kont_prefix_block_hashes_s32(const int32_t *toks, uint32_t n_toks,
+                                     uint32_t tpb, uint64_t scope_salt,
+                                     uint64_t *out_hashes) {
+    if (!toks || !out_hashes || tpb == 0u) return -1;
+    uint32_t n_blks = n_toks / tpb;
+    uint64_t h = 0xcbf29ce484222325ULL ^ scope_salt;
+    for (uint32_t b = 0u; b < n_blks; ++b) {
+        h ^= (uint64_t)b;
+        h *= 0x100000001b3ULL;
+        const int32_t *blk = toks + (size_t)b * (size_t)tpb;
+        for (uint32_t i = 0u; i < tpb; ++i) {
+            uint64_t tv = (uint64_t)(uint32_t)blk[i];
+            h ^= tv;
+            h *= 0x100000001b3ULL;
+        }
+        out_hashes[b] = h;
+    }
+    return (int32_t)n_blks;
 }
 
 /* =========================================================================

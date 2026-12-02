@@ -41,6 +41,8 @@
   c-kont-q8-0-kv-quantize-dequant-f32
   c-kont-fp8-e4m3-pack-dequant-f32
   c-kont-fp8-e4m3-dequant-u8-f32
+  c-kont-fp8-2d-block-matvec-f32
+  c-kont-prefix-block-hashes-s32
   c-kont-core-ops-eval-f32
   c-kont-fwht-f32
   c-kont-looped-cd-hidden-eval-f32
@@ -102,6 +104,8 @@
   c-kont-q8-0-kv-quantize-dequant-f32
   c-kont-fp8-e4m3-pack-dequant-f32
   c-kont-fp8-e4m3-dequant-u8-f32
+  c-kont-fp8-2d-block-matvec-f32
+  c-kont-prefix-block-hashes-s32
   c-kont-core-ops-eval-f32
   c-kont-fwht-f32
   c-kont-looped-cd-hidden-eval-f32
@@ -178,6 +182,18 @@
     const uint8_t *sp = ___CAST(const uint8_t *, ___BODY_AS(src_v, ___tU8VECTOR));
     float *dp         = ___CAST(float *,         ___BODY_AS(deq_v, ___tF32VECTOR));
     return kont_fp8_e4m3_dequant_u8_f32(sp, dp, n);
+  }")
+  (c-declare "static int32_t kont_fp8_2d_block_matvec_f32_shim(___SCMOBJ w_v, ___SCMOBJ s_v, ___SCMOBJ x_v, ___SCMOBJ y_v, uint32_t rows, uint32_t cols, uint32_t br, uint32_t bc) {
+    const uint8_t *wp = ___CAST(const uint8_t *, ___BODY_AS(w_v, ___tU8VECTOR));
+    const float *sp   = ___CAST(const float *,   ___BODY_AS(s_v, ___tF32VECTOR));
+    const float *xp   = ___CAST(const float *,   ___BODY_AS(x_v, ___tF32VECTOR));
+    float *yp         = ___CAST(float *,         ___BODY_AS(y_v, ___tF32VECTOR));
+    return kont_fp8_2d_block_matvec_f32(wp, sp, xp, yp, rows, cols, br, bc);
+  }")
+  (c-declare "static int32_t kont_prefix_block_hashes_s32_shim(___SCMOBJ tok_v, uint32_t n_toks, uint32_t tpb, uint64_t salt, ___SCMOBJ out_v, uint32_t out_off) {
+    const int32_t *tp = ___CAST(const int32_t *, ___BODY_AS(tok_v, ___tS32VECTOR));
+    uint64_t *op      = ___CAST(uint64_t *,      ___BODY_AS(out_v, ___tU64VECTOR));
+    return kont_prefix_block_hashes_s32(tp, n_toks, tpb, salt, op + out_off);
   }")
   (c-declare "static int32_t kont_core_ops_eval_f32_shim(uint32_t op, ___SCMOBJ a_v, ___SCMOBJ b_v, ___SCMOBJ o_v, uint32_t n, uint32_t rdim, uint32_t pos, float param) {
     const float *ap = ___CAST(const float *, ___BODY_AS(a_v, ___tF32VECTOR));
@@ -256,6 +272,8 @@
               c-kont-q8-0-kv-quantize-dequant-f32
               c-kont-fp8-e4m3-pack-dequant-f32
               c-kont-fp8-e4m3-dequant-u8-f32
+              c-kont-fp8-2d-block-matvec-f32
+              c-kont-prefix-block-hashes-s32
               c-kont-core-ops-eval-f32
               c-kont-fwht-f32
               c-kont-looped-cd-hidden-eval-f32
@@ -315,6 +333,8 @@
   (define c-kont-q8-0-kv-quantize-dequant-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32) int32 "kont_q8_0_kv_quantize_dequant_f32_shim"))
   (define c-kont-fp8-e4m3-pack-dequant-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32) int32 "kont_fp8_e4m3_pack_dequant_f32_shim"))
   (define c-kont-fp8-e4m3-dequant-u8-f32 (c-lambda (scheme-object scheme-object unsigned-int32) int32 "kont_fp8_e4m3_dequant_u8_f32_shim"))
+  (define c-kont-fp8-2d-block-matvec-f32 (c-lambda (scheme-object scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_fp8_2d_block_matvec_f32_shim"))
+  (define c-kont-prefix-block-hashes-s32 (c-lambda (scheme-object unsigned-int32 unsigned-int32 unsigned-int64 scheme-object unsigned-int32) int32 "kont_prefix_block_hashes_s32_shim"))
   (define c-kont-core-ops-eval-f32 (c-lambda (unsigned-int32 scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 float32) int32 "kont_core_ops_eval_f32_shim"))
   (define c-kont-fwht-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 int32) int32 "kont_fwht_f32_shim"))
   (define c-kont-looped-cd-hidden-eval-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 float32 unsigned-int32) int32 "kont_looped_cd_hidden_eval_f32_shim"))

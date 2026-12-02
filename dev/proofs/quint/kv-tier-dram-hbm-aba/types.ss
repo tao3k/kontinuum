@@ -2,8 +2,10 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-(import (only-in :clan/poo/object .cc .get)
-        (only-in :clan/poo/type define-type Type. Record))
+(import (only-in :clan/poo/object .get)
+        (only-in :clan/poo/type define-type Type.)
+        (only-in "../../funflow/formal-contract/types.ss"
+                 make-formal-proof-scope-type))
 (export KvTierDramHbmAbaDescriptorType
         KvTierDramHbmAbaProofScopeType)
 
@@ -16,6 +18,6 @@
                     (list? (.get v invariants)))))
 
 (define-type KvTierDramHbmAbaProofScopeType
-  (.cc (Record descriptor: [KvTierDramHbmAbaDescriptorType])
-       identity: 'kv-tier-dram-hbm-aba/scope
-       sealed: #t))
+  (make-formal-proof-scope-type
+    'kv-tier-dram-hbm-aba/scope
+    KvTierDramHbmAbaDescriptorType))

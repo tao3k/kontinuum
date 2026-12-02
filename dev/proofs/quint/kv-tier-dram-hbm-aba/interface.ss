@@ -12,10 +12,12 @@
   tags: '(kontinuum
           kontinuum.layer.proof
           kontinuum.assurance.formal-quint
+          kontinuum.assurance.formal-funflow
           kontinuum.cap.kv-tier-dram-hbm-aba)
   core:
   (.o admissions: (.o)
       scope-contract: KvTierDramHbmAbaProofScopeType
       exports:
-      (.o descriptor: impl.KvTierDramHbmAbaDescriptor))
+      (.o descriptor: impl.KvTierDramHbmAbaDescriptor
+          funflow: impl.KvTierDramHbmAbaFunflow))
   features: (.o))

@@ -68,6 +68,13 @@ verify-cbmc-harness harness *args:
     just --justfile "{{ justfile() }}" run-formal-funflow cbmc --filter "cbmc/${name}/" {{ args }}; \
     echo "CBMC_HARNESS_OK (harness=${name})"
 
+# Atomic: verify a declarative Interface-Mounted FunFlow Proof Unit (Quint + Lean + CBMC together) via SMP + CAS.
+[group('proofs')]
+verify-formal-unit unit *args:
+    @set -euo pipefail; \
+    just --justfile "{{ justfile() }}" run-formal-funflow all --unit "{{ unit }}" {{ args }}; \
+    echo "FORMAL_UNIT_OK (unit={{ unit }})"
+
 # Scoped: verify an explicit list of Quint specs, Lean 4 suites, and/or CBMC harnesses.
 [group('proofs')]
 verify-formal-scope +targets:
