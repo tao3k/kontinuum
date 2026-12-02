@@ -66,6 +66,7 @@
    (audit-rejects-b     : AtomicFxBox)
    (failover-events-b   : AtomicFxBox)
    (lost-kv-recoveries-b : AtomicFxBox)
+   (ckpt-migrations-b   : AtomicFxBox)
    (stale-rejects-b     : AtomicFxBox)
    (reclaims-b          : AtomicFxBox)
    (nursery-fanouts-b   : AtomicFxBox)
@@ -610,7 +611,7 @@
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-               (make-atomic-fxbox 0))))
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
     (when ehost
       (ensemble-host-set-disconnect-hook! ehost
         (lambda (peer-did) (mark-worker-down! cs peer-did))))
@@ -772,6 +773,52 @@
                                                      (and require-0ulp? #t))))
                                           (send-reply! res in-reply)))))
                                   (serve))
+                                 (['migrate-resume-checkpoint desc max-toks forbidden-substr retract-first?
+                                   max-repairs cur-fact-rev cur-committed-pos cur-receipts next-gen require-0ulp?]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((in-reply @envelope))
+                                    (spawn/name 'kont-cmigrate-ckpt
+                                      (lambda ()
+                                        (let ((req-0? (and require-0ulp? #t)))
+                                          (let retry ((try-i 0))
+                                            (let-values (((worker _aff _epar _ep)
+                                                          (select-worker-for-request! cs #f #f req-0?)))
+                                              (if (not worker)
+                                                (send-reply!
+                                                  `((accepted . #f)
+                                                    (error . ,(if req-0? 'audit-0ulp-fail-closed 'cluster-unavailable))
+                                                    (cluster-epoch . ,(atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire))))
+                                                  in-reply)
+                                                (let* ((wnode (cluster-worker-node-id worker))
+                                                       (call-it
+                                                        (lambda ()
+                                                          (with-catch
+                                                            (lambda (e)
+                                                              (mark-worker-down! cs wnode)
+                                                              (cons 'rpc-err (error-message e)))
+                                                            (lambda ()
+                                                              (let ((r (engine-actor-call
+                                                                         (cluster-worker-peer worker)
+                                                                         ['resume-portable-checkpoint desc max-toks
+                                                                           forbidden-substr retract-first? max-repairs
+                                                                           cur-fact-rev cur-committed-pos cur-receipts next-gen]
+                                                                         timeout: 30.0)))
+                                                                (atomic-fxbox-fetch-add! (cluster-worker-served-b worker) 1 (memory-order relaxed))
+                                                                (when (alist-get/cr r 'accepted #f)
+                                                                  (atomic-fxbox-fetch-add! (cluster-state-ckpt-migrations-b cs) 1 (memory-order relaxed)))
+                                                                (cons 'ok
+                                                                      (append `((node-id . ,wnode)
+                                                                                (cluster-epoch . ,(atomic-fxbox-ref (cluster-state-epoch-b cs) (memory-order acquire))))
+                                                                              r)))))))
+                                                       (out (if ahost
+                                                              (parameterize ((current-actor-host ahost)) (call-it))
+                                                              (call-it))))
+                                                  (if (eq? (car out) 'ok)
+                                                    (send-reply! (cdr out) in-reply)
+                                                    (if (fx< try-i 1)
+                                                      (retry (fx+ try-i 1))
+                                                      (send-reply! `((accepted . #f) (error . worker-rpc-failed) (node-id . ,wnode) (detail . ,(cdr out))) in-reply)))))))))))
+                                  (serve))
                                  (['release-sessions sids]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
                                   (let ((in-reply @envelope))
@@ -803,6 +850,7 @@
                                            (audit-rejects . ,(atomic-fxbox-ref (cluster-state-audit-rejects-b cs) (memory-order acquire)))
                                            (failover-events . ,(atomic-fxbox-ref (cluster-state-failover-events-b cs) (memory-order acquire)))
                                            (lost-kv-recoveries . ,(atomic-fxbox-ref (cluster-state-lost-kv-recoveries-b cs) (memory-order acquire)))
+                                           (checkpoint-migrations . ,(atomic-fxbox-ref (cluster-state-ckpt-migrations-b cs) (memory-order acquire)))
                                            (stale-route-rejects . ,(atomic-fxbox-ref (cluster-state-stale-rejects-b cs) (memory-order acquire)))
                                            (cross-node-reclaims . ,(atomic-fxbox-ref (cluster-state-reclaims-b cs) (memory-order acquire)))
                                            (rpc-calls . ,(atomic-fxbox-ref (cluster-state-rpc-calls-b cs) (memory-order acquire)))

@@ -190,6 +190,9 @@ merely "removing Python":
      - *Cross-custody Tier-3 isolation*: =serve-fast-3= (=FastCommodity=) writes =37= blocks of a 600-token prompt into shared =KONTINUUM_KV_DISK_DIR=; =serve-audit-2= (=Audit0ULP=) verifies *=audit_cross_custody_disk_hits=0=* (linear custody is cryptographically bound into the SHA-256 Tier-3 domain root — zero =FastCommodity= poisoning).
      - *Shared Tier-3 warm =SIGKILL= failover* (=prompt_toks=635=, =39= KV blocks = ~7.5 MB): hard-killing =serve-audit-1= mid-flight triggers peer discovery on already-booted =serve-audit-2= (=39/39= SHA-256 verified blocks loaded from shared disk, =recovered_output_exact=#t=), cutting failover prompt prefill from =243.15 ms= (cold rebuild) to *=15.30 ms=* (*15.89x prefill speedup*; E2E failover =380.26 -> 277.63 ms=, *1.37x*).
      - *OS-process Coordinator =SIGKILL= & restart handover* ([[file:server/actor-protocol/epoch-ledger.ss][epoch-ledger.ss]]): hard-killing Coordinator #1 (=epoch=2=) and booting Coordinator #2 against the POSIX atomic (=write+fsync+rename=) epoch ledger strictly advances =boot_epoch=3=, rejects stale pre-crash tickets (=stale_ticket_rejected=#t=), reconnects surviving live =serve-audit-2= with *=worker_restarts=0=*, hydrates =36= Tier-3 blocks, and returns bit-identical output (=coord2_output_exact=#t=, =sigterm_survivor_slabs=0=).
+   - *Portable Cross-Node Unified Checkpoint Migration & Semantic Repair Across =SIGKILL=* (=just verify-script benchmarks/portable-checkpoint-migration-bench.ss=, [[file:server/actor-protocol/portable-checkpoint-actor.ss][portable-checkpoint-actor.ss]], [[file:benchmarks/portable-checkpoint-migration-bench.ss][portable-checkpoint-migration-bench.ss]], 4 real =kontinuum-serve= OS processes on =Qwen2.5-3B-Instruct= =Q4_0=):
+     - *5 live fail-closed boundary negative controls* over Mutual TLS + UCAN on =serve-audit-2= (=custody-mismatch=, =producer-digest-mismatch=, =would-retract-committed-output=, =external-receipt-monotonicity-violation=, =fact-change-requires-fresh-generation=): =5/5= rejected BEFORE allocating any HBM slab (=leaked_slabs=0=).
+     - *Live mid-generation =SIGKILL= cross-node migration & SRFI-226 repair*: =serve-audit-1= prefills prompt + decodes verified Clause 1 up to =mat_pos=687= (=dfa_state=24=), persists =42= full blocks (=672= tokens) to custody-isolated Tier-3 storage, and receives hard OS =SIGKILL= mid-reasoning. =cluster-router= fails over to already-booted =serve-audit-2= (zero local HBM state; =fast_cluster_served=0=), peer-hydrates =42/42= SHA-256-verified blocks in =181.80 ms=, replays strictly the =15= (=< 16=) remainder tail tokens in =148.83 ms=, jumps directly to =dfa_state=24=, and completes SRFI-226 semantic rollback repair (=repairs=1=, =318.98 ms=) in *=649.91 ms=* (=654.44 ms= wall E2E) vs *=2,402.22 ms=* cold full-restart repair on =serve-audit-cold= (*3.70x* resume speedup / *3.67x* wall speedup, *bit-identical* JSON =migrated_output_exact=#t=, =live_cow_slabs=0=, clean =SIGTERM= drain across survivors).
 
 * Verification Scope & Implementation-to-Guarantee Mapping
 
@@ -198,10 +201,10 @@ measurements, every guarantee is classified by its exact verification boundary:
 
 | Verification Layer | What Is Verified | Explicit Scope Boundary (What Is NOT Claimed) |
 |--------------------+------------------+-----------------------------------------------|
-| *Abstract Formal Models* (SysML v2, Quint =0.33.0=, Lean =4.36.0=; [[file:dev/proofs/README.org][dev/proofs/README.org]]) | Protocol-level consistency of state-machine & algebraic rules: persistent prefix-segment =O(1)= fork / non-final discard / zero-zombie rewind / retain-before-release detach, monotonic output/receipt guards, stale-generation exclusion, custody non-downgrade, disconnect wake-up, organic placement, custody-isolated Tier-3 peer discovery & atomic coordinator epoch ledger (52+ Quint specs with adversarial mutants; 205+ Lean 4 theorems, =0 sorry=, =-DwarningAsError=true=) | *Not* a mechanized refinement proof to C11 memory safety or GPU kernels. Quint =run= uses bounded randomized simulation (not exhaustive TLC/Apalache); abstract Lean transitions verify rule consistency, not low-level kernel equivalence. |
-| *Source-Level & CI Gates* (=just test=, =verify-portable-c11=, =verify_cuda_vmm_ci.cc=, =verify_accel_backends_ci.c=) | Portable C11/C++17 compilation (=0= warnings under =-Werror=), 4-thread =pthread= persistent prefix-segment COW storm (=live_blocks=0=, =live_prefix_segs=0=), cross-process Tier-3 peer discovery & POSIX atomic epoch ledger corruption/regression checks, CUDA/Ascend/ROCm/Vulkan ABI & VMM/ACL OOM rollback stubs, 9 Unified Checkpoint negative-control guards | CUDA/ROCm/Vulkan/Ascend CI stubs verify host/ABI compilation and rollback logic, not live non-Apple silicon throughput. |
+| *Abstract Formal Models* (SysML v2, Quint =0.33.0=, Lean =4.36.0=; [[file:dev/proofs/README.org][dev/proofs/README.org]]) | Protocol-level consistency of state-machine & algebraic rules: persistent prefix-segment =O(1)= fork / non-final discard / zero-zombie rewind / retain-before-release detach, monotonic output/receipt guards, stale-generation exclusion, custody non-downgrade, disconnect wake-up, organic placement, custody-isolated Tier-3 peer discovery, atomic coordinator epoch ledger, and portable cross-node checkpoint migration (53+ Quint specs with adversarial mutants; 211+ Lean 4 theorems, =0 sorry=, =-DwarningAsError=true=) | *Not* a mechanized refinement proof to C11 memory safety or GPU kernels. Quint =run= uses bounded randomized simulation (not exhaustive TLC/Apalache); abstract Lean transitions verify rule consistency, not low-level kernel equivalence. |
+| *Source-Level & CI Gates* (=just test=, =verify-portable-c11=, =verify_cuda_vmm_ci.cc=, =verify_accel_backends_ci.c=) | Portable C11/C++17 compilation (=0= warnings under =-Werror=), 4-thread =pthread= persistent prefix-segment COW storm (=live_blocks=0=, =live_prefix_segs=0=), cross-process Tier-3 peer discovery & POSIX atomic epoch ledger corruption/regression checks, CUDA/Ascend/ROCm/Vulkan ABI & VMM/ACL OOM rollback stubs, 9 Unified Checkpoint + 5 portable-migration negative-control guards | CUDA/ROCm/Vulkan/Ascend CI stubs verify host/ABI compilation and rollback logic, not live non-Apple silicon throughput. |
 | *Determinism (=Audit0ULP= vs =FastCommodity=)* | *Same-backend batch-invariant =memcmp == 0=* (=kont_engine_batch_logits_fnv64=) across =B=1..2048= under =deterministic_gemm=1= on CPU or Metal; live HTTP & shared Tier-3 disk custody isolation (=fast= hits =168= bare-=MTLBuffer= MPS dispatches, =audit= hits =0=, =audit_cross_custody_disk_hits=0=) | Does *not* claim cross-backend CPU-vs-Metal bitwise =memcmp == 0= (cross-backend checks verify greedy token parity and numeric tolerance) and does *not* hold when opting into =FastCommodity= (=deterministic_gemm=0=). |
-| *Live Multi-Process Distributed Tests* ([[file:benchmarks/production-serve-ensemble-cluster-verify.ss][production-serve-ensemble-cluster-verify.ss]], [[file:benchmarks/oneshot-and-placement-inference-bench.ss][oneshot-and-placement-inference-bench.ss]], [[file:benchmarks/concurrent-placement-and-crash-recovery-bench.ss][concurrent-placement-and-crash-recovery-bench.ss]], [[file:benchmarks/tier3-warm-failover-and-coordinator-ha-bench.ss][tier3-warm-failover-and-coordinator-ha-bench.ss]]) | 4--6 independent OS processes on loopback (real dual-plane =kontinuum-serve= workers + separate coordinator OS processes): Mutual TLS/UCAN RPC, organic in-flight saturation spilling, fail-closed =Audit0ULP= admission & exhaustion, remote cancel, sub-ms =SIGKILL= wake-up, surviving-branch completion, cold & Tier-3 shared-disk warm lost-KV failover (*15.89x* prefill speedup, =recovered_output_exact=#t=), and coordinator =SIGKILL= restart handover via POSIX atomic epoch ledger (=worker_restarts=0=), clean =SIGTERM= shutdown (=live_cow_slabs=0=) | Loopback single-host process crashes & local shared filesystem only. Does *not* yet verify cross-host network partitions, multi-coordinator Raft/Paxos split-brain consensus, or distributed object-store replication. |
+| *Live Multi-Process Distributed Tests* ([[file:benchmarks/production-serve-ensemble-cluster-verify.ss][production-serve-ensemble-cluster-verify.ss]], [[file:benchmarks/oneshot-and-placement-inference-bench.ss][oneshot-and-placement-inference-bench.ss]], [[file:benchmarks/concurrent-placement-and-crash-recovery-bench.ss][concurrent-placement-and-crash-recovery-bench.ss]], [[file:benchmarks/tier3-warm-failover-and-coordinator-ha-bench.ss][tier3-warm-failover-and-coordinator-ha-bench.ss]], [[file:benchmarks/portable-checkpoint-migration-bench.ss][portable-checkpoint-migration-bench.ss]]) | 4--6 independent OS processes on loopback (real dual-plane =kontinuum-serve= workers + separate coordinator OS processes): Mutual TLS/UCAN RPC, organic in-flight saturation spilling, fail-closed =Audit0ULP= admission & exhaustion, remote cancel, sub-ms =SIGKILL= wake-up, surviving-branch completion, cold & Tier-3 shared-disk warm lost-KV failover (*15.89x* prefill speedup, =recovered_output_exact=#t=), cross-node mid-generation =SIGKILL= portable checkpoint migration & SRFI-226 repair on =Qwen2.5-3B-Instruct Q4_0= (*3.70x* resume speedup, =migrated_output_exact=#t=, =5/5= negative controls), coordinator =SIGKILL= restart handover via POSIX atomic epoch ledger (=worker_restarts=0=), clean =SIGTERM= shutdown (=live_cow_slabs=0=) | Loopback single-host process crashes & local shared filesystem only. Does *not* yet verify cross-host network partitions, multi-coordinator Raft/Paxos split-brain consensus, or distributed object-store replication. |
 
 * Hardware Targets & Status
 
@@ -261,27 +264,30 @@ just build
 just test
 
 # Run Unified Checkpoint guards, O(1) persistent prefix-segment COW scaling, & 3-arm benchmark
-just verify-checkpoint-attribution
+just verify-script benchmarks/checkpoint-repair-baseline-bench.ss
 
 # Run compiled One-Shot inference bridge & 3-serve Cost-Aware State-Placement benchmark
-just verify-oneshot-and-placement
+just verify-script benchmarks/oneshot-and-placement-inference-bench.ss
 
 # Run concurrent SMP one-shot waves, organic saturation spill & live SIGKILL lost-KV failover E2E
-just verify-concurrent-placement-and-crash-recovery
+just verify-script benchmarks/concurrent-placement-and-crash-recovery-bench.ss
 
 # Run custody-isolated Tier-3 shared-disk warm SIGKILL failover & Coordinator SIGKILL handover E2E
-just verify-tier3-warm-failover-and-coordinator-ha
+just verify-script benchmarks/tier3-warm-failover-and-coordinator-ha-bench.ss
+
+# Run cross-node portable unified checkpoint migration & semantic repair across SIGKILL E2E (3B Q4_0)
+just verify-script benchmarks/portable-checkpoint-migration-bench.ss
 
 # Run live pure-Scheme OpenAI HTTP/SSE & Dual-Plane Cluster E2E suites
 just test-e2e
 just test-e2e-cpu
-just verify-serve-ensemble-cluster
+just verify-script benchmarks/production-serve-ensemble-cluster-verify.ss
 
 # Run formal verification (Quint models + adversarial mutants + Lean 4 proofs)
 just verify-formal
 
 # Launch the OpenAI-compatible HTTP/1.1 + SSE inference server (backend: auto|cpu|metal|cuda)
-just serve 8080 .cache/models/Qwen2.5-0.5B-Instruct q4_0 auto auto 8
+just serve 8080 .cache/models/Qwen2.5-3B-Instruct q4_0 auto auto 8
 #+end_src
 
 * Benchmarks & Documentation

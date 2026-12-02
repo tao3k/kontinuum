@@ -31,6 +31,7 @@
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
+        :tao3k/kontinuum/server/actor-protocol/portable-checkpoint-actor
         :tao3k/kontinuum/server/actor-protocol/tree-repair-actor)
 
 (export proto:/kontinuum-engine
@@ -201,6 +202,52 @@
                                            (if eff-host
                                              (parameterize ((current-actor-host eff-host)) (exec-rep))
                                              (exec-rep))))))
+                                   (serve))
+                                  (['capture-portable-checkpoint req-id prompt-str dfa-regex ckpt-delim prefix-max-steps]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (let ((in-reply @envelope))
+                                     (spawn/name (list 'kont-cap-ckpt req-id)
+                                       (lambda ()
+                                         (let ((exec-cap
+                                                (lambda ()
+                                                  (with-actor-context `((req-id . ,req-id)
+                                                                        (linear-mode . ,s.linear-mode))
+                                                    (lambda ()
+                                                      (let ((info
+                                                             (with-catch
+                                                               (lambda (e) `((error . ,(error-message e))))
+                                                               (lambda ()
+                                                                 (capture-portable-checkpoint-actor!
+                                                                   s req-id prompt-str dfa-regex
+                                                                   ckpt-delim prefix-max-steps)))))
+                                                        (send-reply! info in-reply)))))))
+                                           (if eff-host
+                                             (parameterize ((current-actor-host eff-host)) (exec-cap))
+                                             (exec-cap))))))
+                                   (serve))
+                                  (['resume-portable-checkpoint desc max-toks forbidden-substr retract-first?
+                                    max-repairs cur-fact-rev cur-committed-pos cur-receipts next-gen]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (let ((in-reply @envelope))
+                                     (spawn/name 'kont-res-ckpt
+                                       (lambda ()
+                                         (let ((exec-res
+                                                (lambda ()
+                                                  (with-actor-context `((linear-mode . ,s.linear-mode))
+                                                    (lambda ()
+                                                      (let ((info
+                                                             (with-catch
+                                                               (lambda (e) `((accepted . #f) (error . ,(error-message e))))
+                                                               (lambda ()
+                                                                 (resume-portable-checkpoint-actor!
+                                                                   s desc max-toks forbidden-substr
+                                                                   (and retract-first? #t) max-repairs
+                                                                   cur-fact-rev cur-committed-pos
+                                                                   cur-receipts next-gen)))))
+                                                        (send-reply! info in-reply)))))))
+                                           (if eff-host
+                                             (parameterize ((current-actor-host eff-host)) (exec-res))
+                                             (exec-res))))))
                                    (serve))
                                   (['tree-repair-race req-id prompt-str max-toks dfa-regex ckpt-delim
                                     prefix-max-steps branch-specs race-mode max-repairs]

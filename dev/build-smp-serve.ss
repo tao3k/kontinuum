@@ -55,6 +55,7 @@
     "server/checkpoint-protocol"
     "server/rollback-engine"
     "server/actor-protocol/semantic-repair-actor"
+    "server/actor-protocol/portable-checkpoint-actor"
     "server/actor-protocol/tree-repair-actor"
     "server/scheduler-core"
     "server/actor-protocol/ensemble-host"
