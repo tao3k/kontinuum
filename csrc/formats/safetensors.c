@@ -849,7 +849,8 @@ static kont_model_t *safetensors_load_model(const char *path, const kont_model_l
         opts->target_dtype == KONT_DTYPE_FP8_E4M3 ||
         opts->target_dtype == KONT_DTYPE_Q4_K_M ||
         opts->target_dtype == KONT_DTYPE_Q6_K ||
-        opts->target_dtype == KONT_DTYPE_MXFP4) {
+        opts->target_dtype == KONT_DTYPE_MXFP4 ||
+        opts->target_dtype == KONT_DTYPE_PTQ1_0) {
         return kont_load_hf_dir_typed(path, opts->target_dtype, opts->tokens_per_block);
     }
     return NULL;

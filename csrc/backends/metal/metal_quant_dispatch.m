@@ -166,6 +166,7 @@ void kont_metal_encode_embed(kont_metal_runtime_t *rt, id<MTLComputeCommandEncod
             case KONT_DTYPE_Q4_K_M:   pso = rt->pso_embed_q4_k;     break;
             case KONT_DTYPE_Q6_K:     pso = rt->pso_embed_q6_k;     break;
             case KONT_DTYPE_MXFP4:    pso = rt->pso_embed_mxfp4;    break;
+            case KONT_DTYPE_PTQ1_0:   pso = rt->pso_embed_ptq1_0;   break;
             default:                  pso = rt->pso_embed;          break;
         }
         [enc setComputePipelineState:pso];
@@ -267,9 +268,10 @@ int32_t kont_metal_verify_ext_quant_tiled_0ulp(void) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!rt->ready) return 0;
 
-    static const kont_dtype_t dtypes[6] = {
+    static const kont_dtype_t dtypes[7] = {
         KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0,
-        KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K, KONT_DTYPE_MXFP4
+        KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K, KONT_DTYPE_MXFP4,
+        KONT_DTYPE_PTQ1_0
     };
     static const uint32_t batches[11] = {1u, 2u, 7u, 8u, 9u, 16u, 17u, 32u, 33u, 64u, 65u};
     static const uint32_t shapes_n[2] = {256u, 273u};
@@ -288,8 +290,9 @@ int32_t kont_metal_verify_ext_quant_tiled_0ulp(void) {
             int bad2 = kont_metal_encode_gemm_ext(rt, enc, dummy, dummy, dummy, KONT_DTYPE_Q4_K_M, 4u, 64u, 128u);
             int bad3 = kont_metal_encode_gemm_ext(rt, enc, dummy, dummy, dummy, KONT_DTYPE_Q6_K,   4u, 64u, 128u);
             int bad4 = kont_metal_encode_gemm_ext(rt, enc, dummy, dummy, dummy, KONT_DTYPE_MXFP4,  4u, 64u, 48u);
+            int bad5 = kont_metal_encode_gemm_ext(rt, enc, dummy, dummy, dummy, KONT_DTYPE_PTQ1_0, 4u, 64u, 64u);
             [enc endEncoding];
-            if (bad1 != 0 || bad2 != 0 || bad3 != 0 || bad4 != 0) return 0;
+            if (bad1 != 0 || bad2 != 0 || bad3 != 0 || bad4 != 0 || bad5 != 0) return 0;
         }
 
         /* 2. Matrix 0-ULP across every dtype, tile boundary, aligned & unaligned N,
@@ -329,7 +332,7 @@ int32_t kont_metal_verify_ext_quant_tiled_0ulp(void) {
                 return 0;
             }
 
-            for (int di = 0; di < 6; ++di) {
+            for (int di = 0; di < 7; ++di) {
                 kont_dtype_t dt = dtypes[di];
                 const kont_dtype_traits_t *tr = kont_dtype_traits(dt);
                 size_t wbytes = kont_dtype_matrix_bytes(dt, N, K);

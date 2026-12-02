@@ -19,6 +19,7 @@ int kont_frontier_ext_dtype_slot(kont_dtype_t w_dt) {
         case KONT_DTYPE_Q4_K_M:   return 3;
         case KONT_DTYPE_Q6_K:     return 4;
         case KONT_DTYPE_MXFP4:    return 5;
+        case KONT_DTYPE_PTQ1_0:   return 6;
         default:                  return -1;
     }
 }
@@ -136,6 +137,7 @@ static int any_9dt_k_aligned(kont_dtype_t w_dt, uint32_t K) {
         case KONT_DTYPE_Q4_K_M:
         case KONT_DTYPE_Q6_K:
         case KONT_DTYPE_MXFP4:
+        case KONT_DTYPE_PTQ1_0:
             break;
         default:
             return 0;
@@ -177,15 +179,16 @@ int kont_frontier_plan_multi_proj_9dt(uint32_t n_projs, const kont_dtype_t *dts,
 }
 
 int32_t kont_verify_frontier_fusion_plan_c11(void) {
-    static const kont_dtype_t ext_dts[6] = {
+    static const kont_dtype_t ext_dts[7] = {
         KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0,
-        KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K, KONT_DTYPE_MXFP4
+        KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K, KONT_DTYPE_MXFP4,
+        KONT_DTYPE_PTQ1_0
     };
     kont_ext_tile_plan_t tp;
     kont_multi_proj_plan_t mp;
 
     /* 1. Verify high-occupancy BK=64 8x32 vs tiny 1sg_8x16 boundary & full coverage */
-    for (int d = 0; d < 6; ++d) {
+    for (int d = 0; d < 7; ++d) {
         if (!kont_frontier_select_ext_tile(ext_dts[d], 1u, 16u, 256u, &tp) ||
             tp.tile_id != (uint32_t)KONT_EXT_TILE_1SG_8X16 || tp.grid_x * tp.bn < 16u) return 0;
         if (!kont_frontier_select_ext_tile(ext_dts[d], 8u, 256u, 256u, &tp) ||

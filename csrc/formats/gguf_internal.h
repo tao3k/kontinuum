@@ -38,7 +38,8 @@ enum {
     GGML_TYPE_Q6_K     = 14,
     GGML_TYPE_BF16     = 30,
     GGML_TYPE_FP8_E4M3 = 35, /* Kontinuum OCP FP8 E4M3 extension */
-    GGML_TYPE_MXFP4    = 39  /* Official GGML OCP MXFP4 (17B / 32 elems, E8M0 + E2M1) */
+    GGML_TYPE_MXFP4    = 39, /* Official GGML OCP MXFP4 (17B / 32 elems, E8M0 + E2M1) */
+    GGML_TYPE_PTQ1_0   = 143 /* PrismML Bonsai 1.75 bpw ternary g128 (28B / 128 elems) */
 };
 
 static inline int ggml_type_to_kont_dtype(uint32_t ggml_t, kont_dtype_t *out) {
@@ -52,6 +53,7 @@ static inline int ggml_type_to_kont_dtype(uint32_t ggml_t, kont_dtype_t *out) {
         case GGML_TYPE_BF16:     *out = KONT_DTYPE_BF16;     return 1;
         case GGML_TYPE_FP8_E4M3: *out = KONT_DTYPE_FP8_E4M3; return 1;
         case GGML_TYPE_MXFP4:    *out = KONT_DTYPE_MXFP4;    return 1;
+        case GGML_TYPE_PTQ1_0:   *out = KONT_DTYPE_PTQ1_0;   return 1;
         default:                 return 0;
     }
 }
@@ -67,6 +69,7 @@ static inline int kont_dtype_to_ggml_type(kont_dtype_t dt, uint32_t *out) {
         case KONT_DTYPE_BF16:     *out = GGML_TYPE_BF16;     return 1;
         case KONT_DTYPE_FP8_E4M3: *out = GGML_TYPE_FP8_E4M3; return 1;
         case KONT_DTYPE_MXFP4:    *out = GGML_TYPE_MXFP4;    return 1;
+        case KONT_DTYPE_PTQ1_0:   *out = GGML_TYPE_PTQ1_0;   return 1;
         default:                  return 0;
     }
 }

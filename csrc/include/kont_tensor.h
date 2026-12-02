@@ -31,7 +31,8 @@ typedef enum {
     KONT_DTYPE_Q6_K     = 8,
     KONT_DTYPE_AWQ_INT4 = 9,
     KONT_DTYPE_MXFP4    = 10,
-    KONT_DTYPE_COUNT    = 11
+    KONT_DTYPE_PTQ1_0   = 11, /* PrismML Bonsai 1.75 bpw ternary g128 (GGML_TYPE_PTQ1_0 = 143) */
+    KONT_DTYPE_COUNT    = 12
 } kont_dtype_t;
 
 typedef enum {

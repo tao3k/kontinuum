@@ -264,6 +264,35 @@ uint32_t      kont_model_ssm_head_k_dim(const kont_model_t *model);
 uint32_t      kont_model_ssm_head_v_dim(const kont_model_t *model);
 uint32_t      kont_model_ssm_conv_kernel(const kont_model_t *model);
 uint32_t      kont_model_ssm_n_layers(const kont_model_t *model);
+uint32_t      kont_model_logical_cache_slots(const kont_model_t *model);
+uint32_t      kont_model_loop_passes(const kont_model_t *model);
+uint32_t      kont_model_loop_max_passes(const kont_model_t *model);
+int32_t       kont_model_attach_synthetic_looped_adapter(kont_model_t *model,
+                                                         uint32_t core_start, uint32_t core_end,
+                                                         uint32_t max_passes, uint32_t active_passes,
+                                                         uint32_t entry_rank, uint32_t mixer_rank,
+                                                         uint32_t lora_rank, float lora_alpha,
+                                                         uint32_t coda_lora_layers,
+                                                         float loop_cd_omega,
+                                                         int32_t zero_init, uint64_t seed);
+int32_t       kont_model_load_looped_adapter(kont_model_t *model, const char *safetensors_path,
+                                             uint32_t core_start, uint32_t core_end,
+                                             uint32_t max_passes, uint32_t active_passes,
+                                             float lora_alpha, uint32_t coda_lora_layers,
+                                             float loop_cd_omega);
+int32_t       kont_model_set_loop_passes(kont_model_t *model, uint32_t active_passes);
+int32_t       kont_model_set_loop_cd(kont_model_t *model, float omega, uint32_t ref_first, uint32_t rms_match);
+int32_t       kont_model_set_hadamard(kont_model_t *model, uint32_t block_size, const float *signs);
+int32_t       kont_fwht_f32(const float *x, const float *signs, float *out,
+                            uint32_t B, uint32_t width, uint32_t block, int32_t inverse);
+int32_t       kont_ptq1_quantize_dequant_f32(const float *src, uint8_t *out_packed,
+                                             float *out_dequant, uint32_t n_elems);
+int32_t       kont_looped_cd_hidden_eval_f32(const float *s_final, const float *s_ref,
+                                             float *out, uint32_t B, uint32_t H,
+                                             float omega, uint32_t rms_match);
+double        kont_bench_ptq1_gemm_gbs(const char *backend_name, int32_t dtype_int,
+                                       uint32_t dim, uint32_t batch_size, uint32_t iters);
+int32_t       kont_verify_looped_ptq1_0ulp(const char *backend_name);
 uint32_t      kont_model_layer_kind(const kont_model_t *model, uint32_t layer_idx);
 uint32_t      kont_model_ssm_snapshot_bytes(const kont_model_t *model);
 int32_t       kont_verify_hybrid_ssm_0ulp(const char *backend_name);

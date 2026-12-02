@@ -41,6 +41,14 @@
   c-kont-model-save-hybrid-ssm-safetensors-dir
   c-kont-model-save-hybrid-ssm-fp8-block-dir
   c-kont-model-save-mxfp4-safetensors-dir
+  c-kont-model-logical-cache-slots
+  c-kont-model-loop-passes
+  c-kont-model-loop-max-passes
+  c-kont-model-attach-synthetic-looped-adapter
+  c-kont-model-load-looped-adapter
+  c-kont-model-set-loop-passes
+  c-kont-model-set-loop-cd
+  c-kont-model-set-hadamard-f32
   c-kont-decode-ctx-create c-kont-decode-ctx-destroy c-kont-model-decode-step
   c-kont-batch-ctx-create c-kont-batch-ctx-destroy c-kont-batch-reset
   c-kont-batch-push c-kont-batch-push-unmasked
@@ -155,6 +163,14 @@
   c-kont-model-save-hybrid-ssm-safetensors-dir
   c-kont-model-save-hybrid-ssm-fp8-block-dir
   c-kont-model-save-mxfp4-safetensors-dir
+  c-kont-model-logical-cache-slots
+  c-kont-model-loop-passes
+  c-kont-model-loop-max-passes
+  c-kont-model-attach-synthetic-looped-adapter
+  c-kont-model-load-looped-adapter
+  c-kont-model-set-loop-passes
+  c-kont-model-set-loop-cd
+  c-kont-model-set-hadamard-f32
   c-kont-decode-ctx-create
   c-kont-decode-ctx-destroy
   c-kont-model-decode-step
@@ -502,6 +518,14 @@
               c-kont-model-save-hybrid-ssm-safetensors-dir
               c-kont-model-save-hybrid-ssm-fp8-block-dir
               c-kont-model-save-mxfp4-safetensors-dir
+              c-kont-model-logical-cache-slots
+              c-kont-model-loop-passes
+              c-kont-model-loop-max-passes
+              c-kont-model-attach-synthetic-looped-adapter
+              c-kont-model-load-looped-adapter
+              c-kont-model-set-loop-passes
+              c-kont-model-set-loop-cd
+              c-kont-model-set-hadamard-f32
               c-kont-decode-ctx-create
               c-kont-decode-ctx-destroy
               c-kont-model-decode-step
@@ -691,6 +715,25 @@
   (define c-kont-model-save-hybrid-ssm-safetensors-dir (c-lambda (kont_model_t* nonnull-char-string int32 int32 int32) int32 "kont_model_save_hybrid_ssm_safetensors_dir"))
   (define c-kont-model-save-hybrid-ssm-fp8-block-dir (c-lambda (kont_model_t* nonnull-char-string unsigned-int32 unsigned-int32 int32 int32) int32 "kont_model_save_hybrid_ssm_fp8_block_dir"))
   (define c-kont-model-save-mxfp4-safetensors-dir (c-lambda (kont_model_t* nonnull-char-string) int32 "kont_model_save_mxfp4_safetensors_dir"))
+  (c-declare "static int32_t kont_model_set_hadamard_f32_shim(kont_model_t *m, uint32_t block_size, ___SCMOBJ signs_obj) {
+    const float *sp = (signs_obj == ___FAL) ? NULL : ___CAST(const float *, ___BODY_AS(signs_obj, ___tF32VECTOR));
+    return kont_model_set_hadamard(m, block_size, sp);
+  }")
+  (define c-kont-model-logical-cache-slots (c-lambda (kont_model_t*) unsigned-int32 "kont_model_logical_cache_slots"))
+  (define c-kont-model-loop-passes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_loop_passes"))
+  (define c-kont-model-loop-max-passes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_loop_max_passes"))
+  (define c-kont-model-attach-synthetic-looped-adapter
+    (c-lambda (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int32 unsigned-int32 unsigned-int32 float32 unsigned-int32
+               float32 int32 unsigned-int64)
+              int32 "kont_model_attach_synthetic_looped_adapter"))
+  (define c-kont-model-load-looped-adapter
+    (c-lambda (kont_model_t* nonnull-char-string unsigned-int32 unsigned-int32
+               unsigned-int32 unsigned-int32 float32 unsigned-int32 float32)
+              int32 "kont_model_load_looped_adapter"))
+  (define c-kont-model-set-loop-passes (c-lambda (kont_model_t* unsigned-int32) int32 "kont_model_set_loop_passes"))
+  (define c-kont-model-set-loop-cd (c-lambda (kont_model_t* float32 unsigned-int32 unsigned-int32) int32 "kont_model_set_loop_cd"))
+  (define c-kont-model-set-hadamard-f32 (c-lambda (kont_model_t* unsigned-int32 scheme-object) int32 "kont_model_set_hadamard_f32_shim"))
 
   (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))
   (define c-kont-decode-ctx-destroy (c-lambda (kont_decode_ctx_t*) void "kont_decode_ctx_destroy"))

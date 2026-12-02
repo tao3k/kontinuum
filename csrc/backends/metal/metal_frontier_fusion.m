@@ -159,11 +159,12 @@ int32_t kont_metal_verify_frontier_fusion_0ulp(void) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!rt->ready) return 0;
 
-    static const kont_dtype_t dtypes[7] = {
+    static const kont_dtype_t dtypes[8] = {
         KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_FP8_E4M3,
-        KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K, KONT_DTYPE_MXFP4
+        KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K, KONT_DTYPE_MXFP4,
+        KONT_DTYPE_PTQ1_0
     };
-    static const int use_scale[7] = { 0, 0, 1, 0, 0, 0, 0 };
+    static const int use_scale[8] = { 0, 0, 1, 0, 0, 0, 0, 0 };
     static const uint32_t batches[7] = { 1u, 7u, 8u, 9u, 16u, 17u, 48u };
     const uint32_t K = 256u;
     const uint32_t F = 273u; /* unaligned N tests all boundary guards */
@@ -198,7 +199,7 @@ int32_t kont_metal_verify_frontier_fusion_0ulp(void) {
         float *b1_swiglu_ref = (float *)malloc((size_t)F * sizeof(float));
         if (!b1_swiglu_ref) return 0;
 
-        for (int di = 0; di < 7; ++di) {
+        for (int di = 0; di < 8; ++di) {
             kont_dtype_t dt = dtypes[di];
             int sc = use_scale[di];
             uint64_t sg_off = 0ULL, su_off = 0ULL;

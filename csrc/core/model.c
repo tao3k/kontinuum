@@ -6,6 +6,7 @@
  */
 
 #include "kont_internal.h"
+#include "looped_depth.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -349,7 +350,12 @@ void kont_model_destroy(kont_model_t *m) {
         free(m->layers);
     }
     free(m->layer_kinds);
+    free(m->slot_kinds);
     free(m->layer_slab_offsets);
+    kont_looped_adapter_destroy(m->loop_adapter);
+    m->loop_adapter = NULL;
+    free(m->hadamard_signs);
+    m->hadamard_signs = NULL;
     free(m->tok_embed);
     free(m->rms_final);
     free(m->lm_head);

@@ -13,10 +13,10 @@ int32_t kont_metal_verify_moe_grouped_fused_0ulp(void) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!rt->ready) return 0;
 
-    static const kont_dtype_t dtypes[9] = {
+    static const kont_dtype_t dtypes[10] = {
         KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q4_0,
         KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0,
-        KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K, KONT_DTYPE_MXFP4
+        KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K, KONT_DTYPE_MXFP4, KONT_DTYPE_PTQ1_0
     };
     const uint32_t B = 13u, H = 256u, E = 4u, K = 2u, F_exp = 73u;
     const uint32_t total_slots = B * K;
@@ -83,7 +83,7 @@ int32_t kont_metal_verify_moe_grouped_fused_0ulp(void) {
         }
 
         int ok = 1;
-        for (int di = 0; di < 9 && ok; ++di) {
+        for (int di = 0; di < 10 && ok; ++di) {
             kont_dtype_t dt = dtypes[di];
             size_t wb = (dt == KONT_DTYPE_Q4_0) ? kont_q4_matrix_bytes(rows, H) : kont_dtype_matrix_bytes(dt, rows, H);
             uint64_t qoff = (dt == KONT_DTYPE_Q4_0) ? (uint64_t)kont_q4_qs_bytes(rows, H) : 0ULL;

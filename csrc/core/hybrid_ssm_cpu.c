@@ -22,6 +22,7 @@
  */
 
 #include "kont_internal.h"
+#include "looped_depth.h"
 
 #include <float.h>
 #include <math.h>
@@ -76,10 +77,20 @@ struct kont_hybrid_ssm_cpu_scratch {
     float    *a_all;
     float    *b_all;
     float    *o_all;
+    uint32_t  cap_H;
+    uint32_t  cap_R;
+    uint32_t  cap_looped;
+    uint32_t  cap_hadamard;
     float    *worker_conv;
     float    *worker_S;
     float    *worker_qk;
     float    *worker_att;
+    float    *lp_anchor;
+    float    *lp_m_prev;
+    float    *lp_s_ref;
+    float    *lp_tmp_2h;
+    float    *lp_tmp_r;
+    float    *lp_x_rot;
 };
 
 #define KONT_SSM_CONV_TILE_W 64u
@@ -97,6 +108,13 @@ static void free_scratch_arrays(struct kont_hybrid_ssm_cpu_scratch *sc) {
     free(sc->worker_S);      sc->worker_S      = NULL;
     free(sc->worker_qk);     sc->worker_qk     = NULL;
     free(sc->worker_att);    sc->worker_att    = NULL;
+    free(sc->lp_anchor);     sc->lp_anchor     = NULL;
+    free(sc->lp_m_prev);     sc->lp_m_prev     = NULL;
+    free(sc->lp_s_ref);      sc->lp_s_ref      = NULL;
+    free(sc->lp_tmp_2h);     sc->lp_tmp_2h     = NULL;
+    free(sc->lp_tmp_r);      sc->lp_tmp_r      = NULL;
+    free(sc->lp_x_rot);      sc->lp_x_rot      = NULL;
+    sc->cap_H = sc->cap_R = sc->cap_looped = sc->cap_hadamard = 0u;
     sc->cap_bytes = 0u;
 }
 
@@ -135,6 +153,15 @@ static struct kont_hybrid_ssm_cpu_scratch *ensure_ssm_cpu_scratch(kont_batch_ctx
     const size_t want_qk_s   = pad16_f32((size_t)(2u * d_k + d_v));
     const size_t want_att_s  = pad16_f32((size_t)(bc->max_seq_len > 0u ? bc->max_seq_len : 1u));
 
+    const uint32_t want_looped   = (m->loop_adapter != NULL) ? 1u : 0u;
+    const uint32_t want_hadamard = (m->hadamard_block > 0u && m->hadamard_signs != NULL) ? 1u : 0u;
+    uint32_t want_R = 16u;
+    if (m->loop_adapter) {
+        if (m->loop_adapter->entry_rank > want_R) want_R = m->loop_adapter->entry_rank;
+        if (m->loop_adapter->mixer_rank > want_R) want_R = m->loop_adapter->mixer_rank;
+        if (m->loop_adapter->lora_rank  > want_R) want_R = m->loop_adapter->lora_rank;
+    }
+
     struct kont_hybrid_ssm_cpu_scratch *sc = bc->ssm_cpu_scratch;
     if (sc &&
         sc->cap_B >= want_B && sc->cap_D_qkv >= D_qkv &&
@@ -143,7 +170,9 @@ static struct kont_hybrid_ssm_cpu_scratch *ensure_ssm_cpu_scratch(kont_batch_ctx
         sc->worker_conv_stride >= want_conv_s &&
         sc->worker_S_stride >= want_S_s &&
         sc->worker_qk_stride >= want_qk_s &&
-        sc->worker_att_stride >= want_att_s) {
+        sc->worker_att_stride >= want_att_s &&
+        (!want_looped   || (sc->cap_looped && sc->cap_H >= m->hidden_dim && sc->cap_R >= want_R)) &&
+        (!want_hadamard || (sc->cap_hadamard && sc->cap_H >= m->hidden_dim))) {
         return sc;
     }
 
@@ -167,10 +196,22 @@ static struct kont_hybrid_ssm_cpu_scratch *ensure_ssm_cpu_scratch(kont_batch_ctx
     sc->worker_S      = kont_alloc_aligned_f32((size_t)n_workers * want_S_s);
     sc->worker_qk     = kont_alloc_aligned_f32((size_t)n_workers * want_qk_s);
     sc->worker_att    = kont_alloc_aligned_f32((size_t)n_workers * want_att_s);
+    if (want_looped) {
+        sc->lp_anchor = kont_alloc_aligned_f32((size_t)want_B * m->hidden_dim);
+        sc->lp_m_prev = kont_alloc_aligned_f32((size_t)want_B * m->hidden_dim);
+        sc->lp_s_ref  = kont_alloc_aligned_f32((size_t)want_B * m->hidden_dim);
+        sc->lp_tmp_2h = kont_alloc_aligned_f32(2u * (size_t)m->hidden_dim);
+        sc->lp_tmp_r  = kont_alloc_aligned_f32((size_t)want_R);
+    }
+    if (want_hadamard) {
+        sc->lp_x_rot  = kont_alloc_aligned_f32((size_t)want_B * m->hidden_dim);
+    }
 
     if (!sc->chain_offsets || !sc->chain_rows || !sc->qkv_all || !sc->qkv_act_all ||
         !sc->z_all || !sc->a_all || !sc->b_all || !sc->o_all ||
-        !sc->worker_conv || !sc->worker_S || !sc->worker_qk || !sc->worker_att) {
+        !sc->worker_conv || !sc->worker_S || !sc->worker_qk || !sc->worker_att ||
+        (want_looped && (!sc->lp_anchor || !sc->lp_m_prev || !sc->lp_s_ref || !sc->lp_tmp_2h || !sc->lp_tmp_r)) ||
+        (want_hadamard && !sc->lp_x_rot)) {
         free_scratch_arrays(sc);
         return NULL;
     }
@@ -180,6 +221,10 @@ static struct kont_hybrid_ssm_cpu_scratch *ensure_ssm_cpu_scratch(kont_batch_ctx
     sc->cap_D_v            = D_v;
     sc->cap_n_h            = n_h;
     sc->cap_workers        = n_workers;
+    sc->cap_H              = m->hidden_dim;
+    sc->cap_R              = want_R;
+    sc->cap_looped         = want_looped;
+    sc->cap_hadamard       = want_hadamard;
     sc->worker_conv_stride = want_conv_s;
     sc->worker_S_stride    = want_S_s;
     sc->worker_qk_stride   = want_qk_s;
@@ -188,7 +233,9 @@ static struct kont_hybrid_ssm_cpu_scratch *ensure_ssm_cpu_scratch(kont_batch_ctx
     sc->cap_bytes =
         ((size_t)want_B + 1u + (size_t)want_B) * sizeof(uint32_t) +
         ((size_t)want_B * (2u * D_qkv + 2u * D_v + 2u * n_h) +
-         (size_t)n_workers * (want_conv_s + want_S_s + want_qk_s + want_att_s)) * sizeof(float);
+         (size_t)n_workers * (want_conv_s + want_S_s + want_qk_s + want_att_s) +
+         (want_looped ? ((size_t)want_B * 3u * m->hidden_dim + 2u * m->hidden_dim + want_R) : 0u) +
+         (want_hadamard ? ((size_t)want_B * m->hidden_dim) : 0u)) * sizeof(float);
     return sc;
 }
 
@@ -666,6 +713,146 @@ static void ssm_gqa_attend_worker(void *raw, uint32_t worker_id, uint32_t t_lo, 
  * 5. Complete 0-ULP Portable C11 SIMD Parallel Hybrid SSM Batch Forward Pass
  * ========================================================================= */
 
+static uint32_t ssm_slot_for_cache_slot(const kont_model_t *m, uint32_t cache_slot) {
+    const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
+    uint32_t cnt = 0u;
+    for (uint32_t s = 0u; s < cache_slot; ++s) {
+        if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) cnt++;
+    }
+    return cnt;
+}
+
+typedef struct {
+    const kont_model_t                 *m;
+    kont_batch_ctx_t                   *bc;
+    struct kont_hybrid_ssm_cpu_scratch *sc;
+    uint32_t                            n_chains;
+    uint32_t                            n_ch_tiles;
+    size_t                              ssm_layer_b;
+    size_t                              ring_row_stride_f32;
+    int                                 capture_ring;
+    int                                 compute_logits;
+    uint32_t                            max_threads;
+    int                                 force_par;
+    int                                 force_scalar;
+} hybrid_layer_exec_env_t;
+
+static int exec_hybrid_layer_cpu(const hybrid_layer_exec_env_t *e,
+                                 uint32_t phys_l, uint32_t cache_slot,
+                                 const kont_loop_layer_lora_t *ll, int32_t lora_p_idx,
+                                 int is_final_exec) {
+    const kont_model_t *m = e->m;
+    kont_batch_ctx_t *bc = e->bc;
+    struct kont_hybrid_ssm_cpu_scratch *sc = e->sc;
+    const kont_layer_weights_t *lw = &m->layers[phys_l];
+    const uint32_t B = bc->cur_batch, H = m->hidden_dim, KV = m->kv_dim, F = m->ffn_dim;
+    const uint32_t n_h = m->ssm_n_heads, d_k = m->ssm_head_k_dim, d_v = m->ssm_head_v_dim;
+    const uint32_t D_v = n_h * d_v, D_qkv = 2u * n_h * d_k + D_v;
+    const int use_fwht = (m->hadamard_block > 0u && m->hadamard_signs != NULL);
+
+    for (uint32_t b = 0u; b < B; ++b) {
+        kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, lw->rms_att,
+                                 bc->XB + (size_t)b * H, H, m->rms_eps);
+    }
+    if (use_fwht) kont_fwht_f32(bc->XB, m->hadamard_signs, sc->lp_x_rot, B, H, m->hadamard_block, 0);
+    const float *x_att = use_fwht ? sc->lp_x_rot : bc->XB;
+
+    if (m->layer_kinds[phys_l] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
+        kont_cpu_gemm_nt_weight_slice(sc->qkv_all, x_att, lw->ssm_w_qkv, &lw->wt_ssm_qkv, 0u, B, D_qkv, H);
+        kont_cpu_gemm_nt_weight_slice(sc->z_all,   x_att, lw->ssm_w_z,   &lw->wt_ssm_z,   0u, B, D_v,   H);
+        kont_cpu_gemm_nt_weight_slice(sc->a_all,   x_att, lw->ssm_w_a,   &lw->wt_ssm_a,   0u, B, n_h,   H);
+        kont_cpu_gemm_nt_weight_slice(sc->b_all,   x_att, lw->ssm_w_b,   &lw->wt_ssm_b,   0u, B, n_h,   H);
+        if (ll) {
+            kont_looped_lora_add_f32(&ll->ssm_qkv, lora_p_idx, bc->XB, sc->qkv_all, B, sc->lp_tmp_r);
+            kont_looped_lora_add_f32(&ll->ssm_a,   lora_p_idx, bc->XB, sc->a_all,   B, sc->lp_tmp_r);
+            kont_looped_lora_add_f32(&ll->ssm_b,   lora_p_idx, bc->XB, sc->b_all,   B, sc->lp_tmp_r);
+        }
+        uint32_t ssm_slot = e->capture_ring ? ssm_slot_for_cache_slot(m, cache_slot) : 0u;
+        float *ring_layer_base = e->capture_ring
+            ? (float *)(bc->spec_ssm_ring + (size_t)ssm_slot * e->ssm_layer_b) : NULL;
+
+        ssm_conv_task_ctx_t cctx = {
+            m, lw, bc, sc, cache_slot, e->n_chains, e->n_ch_tiles, ring_layer_base, e->ring_row_stride_f32
+        };
+        uint64_t conv_ops = (uint64_t)B * (uint64_t)D_qkv * (uint64_t)m->ssm_conv_kernel * 4ULL;
+        kont_cpu_pool_parallel_for_tasks(ssm_conv_worker, &cctx, e->n_chains * e->n_ch_tiles,
+                                         conv_ops, e->max_threads, e->force_par);
+
+        ssm_deltanet_task_ctx_t dctx = {
+            m, lw, bc, sc, cache_slot, e->n_chains, e->force_scalar, ring_layer_base, e->ring_row_stride_f32
+        };
+        uint64_t dn_ops = (uint64_t)B * (uint64_t)n_h * (uint64_t)d_k * (uint64_t)d_v * 6ULL;
+        kont_cpu_pool_parallel_for_tasks(ssm_deltanet_worker, &dctx, e->n_chains * n_h,
+                                         dn_ops, e->max_threads, e->force_par);
+        if (!e->compute_logits && is_final_exec) return 1;
+
+        kont_cpu_gemm_nt_weight_slice(bc->XB2, sc->o_all, lw->wo, &lw->wt_o, 0u, B, H, D_v);
+        if (ll) kont_looped_lora_add_f32(&ll->ssm_o, lora_p_idx, sc->o_all, bc->XB2, B, sc->lp_tmp_r);
+        for (size_t i = 0u; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
+    } else {
+        kont_cpu_gemm_nt_weight_slice(bc->Q, x_att, lw->wq, &lw->wt_q, 0u, B, H,  H);
+        kont_cpu_gemm_nt_weight_slice(bc->K, x_att, lw->wk, &lw->wt_k, 0u, B, KV, H);
+        kont_cpu_gemm_nt_weight_slice(bc->V, x_att, lw->wv, &lw->wt_v, 0u, B, KV, H);
+        if (ll) {
+            kont_looped_lora_add_f32(&ll->q, lora_p_idx, bc->XB, bc->Q, B, sc->lp_tmp_r);
+            kont_looped_lora_add_f32(&ll->k, lora_p_idx, bc->XB, bc->K, B, sc->lp_tmp_r);
+            kont_looped_lora_add_f32(&ll->v, lora_p_idx, bc->XB, bc->V, B, sc->lp_tmp_r);
+        }
+
+        uint64_t max_pos_sum = 0ULL;
+        for (uint32_t b = 0u; b < B; ++b) {
+            uint32_t pos = bc->positions[b];
+            max_pos_sum += (uint64_t)(pos + 1u);
+            kont_seq_t *seq = bc->seqs[b];
+            float *qb = bc->Q + (size_t)b * H, *kb = bc->K + (size_t)b * KV, *vb = bc->V + (size_t)b * KV;
+            if (m->has_qkv_bias && lw->bq && lw->bk && lw->bv) {
+                for (uint32_t i = 0u; i < H;  ++i) qb[i] += lw->bq[i];
+                for (uint32_t i = 0u; i < KV; ++i) { kb[i] += lw->bk[i]; vb[i] += lw->bv[i]; }
+            }
+            if (m->has_qk_norm && lw->q_norm && lw->k_norm) {
+                for (uint32_t h = 0u; h < m->n_heads; ++h)
+                    kont_mla_det_rmsnorm_f32(qb + (size_t)h * m->head_dim, lw->q_norm, qb + (size_t)h * m->head_dim, m->head_dim, m->rms_eps);
+                for (uint32_t h = 0u; h < m->n_kv_heads; ++h)
+                    kont_mla_det_rmsnorm_f32(kb + (size_t)h * m->head_dim, lw->k_norm, kb + (size_t)h * m->head_dim, m->head_dim, m->rms_eps);
+            }
+            for (uint32_t h = 0u; h < m->n_heads; ++h)
+                kont_mla_apply_rope_single_head(qb + (size_t)h * m->head_dim, m->head_dim, pos, m->rope_theta, m->rope_neox);
+            for (uint32_t h = 0u; h < m->n_kv_heads; ++h)
+                kont_mla_apply_rope_single_head(kb + (size_t)h * m->head_dim, m->head_dim, pos, m->rope_theta, m->rope_neox);
+            int32_t dst_bid = seq->block_ids[pos / m->tokens_per_block];
+            hybrid_gqa_store_kv_slot(m, seq->arena, dst_bid, cache_slot, pos % m->tokens_per_block, kb, vb);
+        }
+        if (!e->compute_logits && is_final_exec) return 1;
+
+        ssm_gqa_task_ctx_t gctx = { m, bc, sc, cache_slot };
+        uint64_t gqa_ops = max_pos_sum * (uint64_t)m->n_heads * (uint64_t)m->head_dim * 4ULL;
+        kont_cpu_pool_parallel_for_tasks(ssm_gqa_attend_worker, &gctx, B * m->n_heads,
+                                         gqa_ops, e->max_threads, e->force_par);
+        kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->XB, lw->wo, &lw->wt_o, 0u, B, H, H);
+        if (ll) kont_looped_lora_add_f32(&ll->o, lora_p_idx, bc->XB, bc->XB2, B, sc->lp_tmp_r);
+        for (size_t i = 0u; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
+    }
+
+    for (uint32_t b = 0u; b < B; ++b) {
+        kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, lw->rms_ffn,
+                                 bc->XB + (size_t)b * H, H, m->rms_eps);
+    }
+    if (use_fwht) kont_fwht_f32(bc->XB, m->hadamard_signs, sc->lp_x_rot, B, H, m->hadamard_block, 0);
+    const float *x_ffn = use_fwht ? sc->lp_x_rot : bc->XB;
+    if (m->n_routed_experts > 0u && (lw->moe_router || lw->wt_moe_router.data)) {
+        if (!kont_cpu_moe_ffn_batch_ctx(bc, m, lw, x_ffn, bc->XB2, B)) return 0;
+    } else {
+        kont_cpu_gemm_nt_weight_slice(bc->HB,  x_ffn, lw->w_gate, &lw->wt_gate, 0u, B, F, H);
+        kont_cpu_gemm_nt_weight_slice(bc->HB2, x_ffn, lw->w_up,   &lw->wt_up,   0u, B, F, H);
+        if (ll) kont_looped_lora_add_f32(&ll->mlp_up, lora_p_idx, bc->XB, bc->HB2, B, sc->lp_tmp_r);
+        for (size_t i = 0u; i < (size_t)B * F; ++i) bc->HB[i] = ssm_det_silu_f32(bc->HB[i]) * bc->HB2[i];
+        kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->HB, lw->w_down, &lw->wt_down, 0u, B, H, F);
+        if (ll) kont_looped_lora_add_f32(&ll->mlp_down, lora_p_idx, bc->HB, bc->XB2, B, sc->lp_tmp_r);
+    }
+    for (size_t i = 0u; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
+    return 1;
+}
+
 int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                                           int32_t deterministic_gemm, int32_t compute_logits,
                                           uint32_t max_threads, int force_scalar) {
@@ -674,24 +861,14 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
     if (!m->layer_kinds || !m->layer_slab_offsets || m->hybrid_slab_bytes == 0u) return 0;
     if (!kont_batch_ctx_ensure_cpu_scratch(bc, m, compute_logits != 0)) return 0;
 
-    const uint32_t B     = bc->cur_batch;
-    const uint32_t H     = m->hidden_dim;
-    const uint32_t KV    = m->kv_dim;
-    const uint32_t F     = m->ffn_dim;
-    const uint32_t V     = m->vocab_size;
-    const uint32_t n_h   = m->ssm_n_heads;
-    const uint32_t d_k   = m->ssm_head_k_dim;
-    const uint32_t d_v   = m->ssm_head_v_dim;
-    const uint32_t D_k   = n_h * d_k;
-    const uint32_t D_v   = n_h * d_v;
-    const uint32_t D_qkv = 2u * D_k + D_v;
+    const uint32_t B = bc->cur_batch, H = m->hidden_dim, V = m->vocab_size;
+    const uint32_t D_qkv = 2u * m->ssm_n_heads * m->ssm_head_k_dim + m->ssm_n_heads * m->ssm_head_v_dim;
 
     for (uint32_t b = 0u; b < B; ++b) {
         kont_seq_t *seq = bc->seqs[b];
         int32_t tid = bc->in_tokens[b];
         if (!seq || !seq->arena || tid < 0 || (uint32_t)tid >= V) return 0;
-        uint32_t blk_idx = bc->positions[b] / m->tokens_per_block;
-        if (kont_seq_ensure_writable_block(seq, blk_idx) < 0) return 0;
+        if (kont_seq_ensure_writable_block(seq, bc->positions[b] / m->tokens_per_block) < 0) return 0;
         float *xrow = bc->X + (size_t)b * H;
         if (m->wt_tok_embed.data) {
             kont_cpu_dequant_wt_row(&m->wt_tok_embed, (uint32_t)tid, xrow, H);
@@ -709,114 +886,72 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
     const size_t ring_row_stride_f32 = ((size_t)m->ssm_n_layers * ssm_layer_b) / sizeof(float);
     const int capture_ring = (bc->spec_ssm_capture && bc->spec_ssm_ring &&
                               ((size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b <= bc->spec_ssm_ring_cap_bytes));
-    const uint32_t n_ch_tiles = (D_qkv + KONT_SSM_CONV_TILE_W - 1u) / KONT_SSM_CONV_TILE_W;
-    const int force_par = (max_threads > 1u) ? 1 : 0;
-    uint32_t ssm_slot = 0u;
+    const hybrid_layer_exec_env_t env = {
+        m, bc, sc, n_chains, (D_qkv + KONT_SSM_CONV_TILE_W - 1u) / KONT_SSM_CONV_TILE_W,
+        ssm_layer_b, ring_row_stride_f32, capture_ring, compute_logits,
+        max_threads, (max_threads > 1u) ? 1 : 0, force_scalar
+    };
 
-    for (uint32_t l = 0u; ok && l < m->n_layers; ++l) {
-        const kont_layer_weights_t *lw = &m->layers[l];
-        for (uint32_t b = 0u; b < B; ++b) {
-            kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, lw->rms_att,
-                                     bc->XB + (size_t)b * H, H, m->rms_eps);
+    if (!m->loop_adapter) {
+        for (uint32_t l = 0u; ok && l < m->n_layers; ++l) {
+            ok = exec_hybrid_layer_cpu(&env, l, l, NULL, -1, (l + 1u == m->n_layers));
         }
+    } else {
+        const struct kont_looped_adapter *ad = m->loop_adapter;
+        const uint32_t T = ad->active_passes;
+        const uint32_t n_coda = m->n_layers - ad->core_end;
+        const size_t x_bytes = (size_t)B * H * sizeof(float);
 
-        if (m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
-            kont_cpu_gemm_nt_weight_slice(sc->qkv_all, bc->XB, lw->ssm_w_qkv, &lw->wt_ssm_qkv, 0u, B, D_qkv, H);
-            kont_cpu_gemm_nt_weight_slice(sc->z_all,   bc->XB, lw->ssm_w_z,   &lw->wt_ssm_z,   0u, B, D_v,   H);
-            kont_cpu_gemm_nt_weight_slice(sc->a_all,   bc->XB, lw->ssm_w_a,   &lw->wt_ssm_a,   0u, B, n_h,   H);
-            kont_cpu_gemm_nt_weight_slice(sc->b_all,   bc->XB, lw->ssm_w_b,   &lw->wt_ssm_b,   0u, B, n_h,   H);
-
-            float *ring_layer_base = capture_ring
-                ? (float *)(bc->spec_ssm_ring + (size_t)ssm_slot * ssm_layer_b)
-                : NULL;
-
-            ssm_conv_task_ctx_t cctx = {
-                m, lw, bc, sc, l, n_chains, n_ch_tiles, ring_layer_base, ring_row_stride_f32
-            };
-            uint64_t conv_ops = (uint64_t)B * (uint64_t)D_qkv * (uint64_t)m->ssm_conv_kernel * 4ULL;
-            kont_cpu_pool_parallel_for_tasks(ssm_conv_worker, &cctx, n_chains * n_ch_tiles,
-                                             conv_ops, max_threads, force_par);
-
-            ssm_deltanet_task_ctx_t dctx = {
-                m, lw, bc, sc, l, n_chains, force_scalar, ring_layer_base, ring_row_stride_f32
-            };
-            uint64_t dn_ops = (uint64_t)B * (uint64_t)n_h * (uint64_t)d_k * (uint64_t)d_v * 6ULL;
-            kont_cpu_pool_parallel_for_tasks(ssm_deltanet_worker, &dctx, n_chains * n_h,
-                                             dn_ops, max_threads, force_par);
-            ssm_slot++;
-            if (!compute_logits && l + 1u == m->n_layers) break;
-
-            kont_cpu_gemm_nt_weight_slice(bc->XB2, sc->o_all, lw->wo, &lw->wt_o, 0u, B, H, D_v);
-            for (size_t i = 0u; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
-        } else {
-            kont_cpu_gemm_nt_weight_slice(bc->Q, bc->XB, lw->wq, &lw->wt_q, 0u, B, H,  H);
-            kont_cpu_gemm_nt_weight_slice(bc->K, bc->XB, lw->wk, &lw->wt_k, 0u, B, KV, H);
-            kont_cpu_gemm_nt_weight_slice(bc->V, bc->XB, lw->wv, &lw->wt_v, 0u, B, KV, H);
-
-            uint64_t max_pos_sum = 0ULL;
-            for (uint32_t b = 0u; b < B; ++b) {
-                uint32_t pos = bc->positions[b];
-                max_pos_sum += (uint64_t)(pos + 1u);
-                kont_seq_t *seq = bc->seqs[b];
-                float *qb = bc->Q + (size_t)b * H;
-                float *kb = bc->K + (size_t)b * KV;
-                float *vb = bc->V + (size_t)b * KV;
-                if (m->has_qkv_bias && lw->bq && lw->bk && lw->bv) {
-                    for (uint32_t i = 0u; i < H;  ++i) qb[i] += lw->bq[i];
-                    for (uint32_t i = 0u; i < KV; ++i) { kb[i] += lw->bk[i]; vb[i] += lw->bv[i]; }
+        for (uint32_t l = 0u; ok && l < ad->core_start; ++l) {
+            ok = exec_hybrid_layer_cpu(&env, l, l, NULL, -1, 0);
+        }
+        if (ok && T > 1u) memcpy(sc->lp_anchor, bc->X, x_bytes);
+        for (uint32_t j = 0u; ok && j < ad->n_core; ++j) {
+            int is_fin = (T == 1u && n_coda == 0u && j + 1u == ad->n_core);
+            ok = exec_hybrid_layer_cpu(&env, ad->core_start + j, ad->core_start + j, NULL, -1, is_fin);
+        }
+        if (ok && T > 1u) {
+            memcpy(sc->lp_m_prev, bc->X, x_bytes);
+            if (ad->loop_cd_omega != 0.0f && ad->loop_cd_ref_first) memcpy(sc->lp_s_ref, bc->X, x_bytes);
+            for (uint32_t p = 1u; ok && p < T; ++p) {
+                uint32_t p_idx = p - 1u;
+                if (ad->loop_cd_omega != 0.0f && !ad->loop_cd_ref_first && p == T - 1u) {
+                    memcpy(sc->lp_s_ref, sc->lp_m_prev, x_bytes);
                 }
-                if (m->has_qk_norm && lw->q_norm && lw->k_norm) {
-                    for (uint32_t h = 0u; h < m->n_heads; ++h) {
-                        kont_mla_det_rmsnorm_f32(qb + (size_t)h * m->head_dim, lw->q_norm,
-                                                 qb + (size_t)h * m->head_dim, m->head_dim, m->rms_eps);
-                    }
-                    for (uint32_t h = 0u; h < m->n_kv_heads; ++h) {
-                        kont_mla_det_rmsnorm_f32(kb + (size_t)h * m->head_dim, lw->k_norm,
-                                                 kb + (size_t)h * m->head_dim, m->head_dim, m->rms_eps);
-                    }
+                kont_looped_workspace_entry_f32(&ad->ws, p_idx, sc->lp_anchor, sc->lp_m_prev,
+                                                bc->X, B, H, sc->lp_tmp_2h, sc->lp_tmp_r);
+                for (uint32_t j = 0u; ok && j < ad->n_core; ++j) {
+                    kont_looped_cross_pass_mixer_f32(&ad->mixers[j], p_idx, bc->X, sc->lp_m_prev,
+                                                     B, H, sc->lp_tmp_2h, sc->lp_tmp_r);
+                    uint32_t slot = ad->core_start + p * ad->n_core + j;
+                    int is_fin = (n_coda == 0u && p + 1u == T && j + 1u == ad->n_core);
+                    ok = exec_hybrid_layer_cpu(&env, ad->core_start + j, slot, &ad->core_lora[j], (int32_t)p_idx, is_fin);
                 }
-                for (uint32_t h = 0u; h < m->n_heads; ++h) {
-                    kont_mla_apply_rope_single_head(qb + (size_t)h * m->head_dim, m->head_dim, pos, m->rope_theta, m->rope_neox);
-                }
-                for (uint32_t h = 0u; h < m->n_kv_heads; ++h) {
-                    kont_mla_apply_rope_single_head(kb + (size_t)h * m->head_dim, m->head_dim, pos, m->rope_theta, m->rope_neox);
-                }
-                int32_t dst_bid = seq->block_ids[pos / m->tokens_per_block];
-                uint32_t sl     = pos % m->tokens_per_block;
-                hybrid_gqa_store_kv_slot(m, seq->arena, dst_bid, l, sl, kb, vb);
+                if (ok) memcpy(sc->lp_m_prev, bc->X, x_bytes);
             }
-            if (!compute_logits && l + 1u == m->n_layers) break;
-
-            ssm_gqa_task_ctx_t gctx = { m, bc, sc, l };
-            uint64_t gqa_ops = max_pos_sum * (uint64_t)m->n_heads * (uint64_t)m->head_dim * 4ULL;
-            kont_cpu_pool_parallel_for_tasks(ssm_gqa_attend_worker, &gctx, B * m->n_heads,
-                                             gqa_ops, max_threads, force_par);
-            kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->XB, lw->wo, &lw->wt_o, 0u, B, H, H);
-            for (size_t i = 0u; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
-        }
-
-        for (uint32_t b = 0u; b < B; ++b) {
-            kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, lw->rms_ffn,
-                                     bc->XB + (size_t)b * H, H, m->rms_eps);
-        }
-        if (m->n_routed_experts > 0u && (lw->moe_router || lw->wt_moe_router.data)) {
-            if (!kont_cpu_moe_ffn_batch_ctx(bc, m, lw, bc->XB, bc->XB2, B)) { ok = 0; break; }
-        } else {
-            kont_cpu_gemm_nt_weight_slice(bc->HB,  bc->XB, lw->w_gate, &lw->wt_gate, 0u, B, F, H);
-            kont_cpu_gemm_nt_weight_slice(bc->HB2, bc->XB, lw->w_up,   &lw->wt_up,   0u, B, F, H);
-            for (size_t i = 0u; i < (size_t)B * F; ++i) {
-                bc->HB[i] = ssm_det_silu_f32(bc->HB[i]) * bc->HB2[i];
+            if (ok && ad->loop_cd_omega != 0.0f) {
+                kont_looped_cd_hidden_f32(sc->lp_m_prev, sc->lp_s_ref, bc->X, B, H,
+                                          ad->loop_cd_omega, ad->loop_cd_rms_match);
             }
-            kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->HB, lw->w_down, &lw->wt_down, 0u, B, H, F);
         }
-        for (size_t i = 0u; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
+        for (uint32_t k = 0u; ok && k < n_coda; ++k) {
+            uint32_t slot = ad->core_start + ad->max_passes * ad->n_core + k;
+            const kont_loop_layer_lora_t *ll = (T > 1u && k < ad->coda_lora_layers) ? &ad->coda_lora[k] : NULL;
+            ok = exec_hybrid_layer_cpu(&env, ad->core_end + k, slot, ll, -1, (k + 1u == n_coda));
+        }
     }
 
+    const int use_fwht = (m->hadamard_block > 0u && m->hadamard_signs != NULL);
     if (ok && compute_logits == 2) {
         for (uint32_t b = 0u; b < B; ++b) {
             if (bc->want_logits && bc->want_logits[b]) {
                 kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, m->rms_final, bc->XB + (size_t)b * H, H, m->rms_eps);
-                kont_cpu_gemm_nt_weight_slice(bc->logits + (size_t)b * V, bc->XB + (size_t)b * H,
+                const float *xf = bc->XB + (size_t)b * H;
+                if (use_fwht) {
+                    kont_fwht_f32(xf, m->hadamard_signs, sc->lp_x_rot + (size_t)b * H, 1u, H, m->hadamard_block, 0);
+                    xf = sc->lp_x_rot + (size_t)b * H;
+                }
+                kont_cpu_gemm_nt_weight_slice(bc->logits + (size_t)b * V, xf,
                                               m->lm_head, &m->wt_lm_head, 0u, 1u, V, H);
                 bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
             } else {
@@ -827,7 +962,9 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
         for (uint32_t b = 0u; b < B; ++b) {
             kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, m->rms_final, bc->XB + (size_t)b * H, H, m->rms_eps);
         }
-        kont_cpu_gemm_nt_weight_slice(bc->logits, bc->XB, m->lm_head, &m->wt_lm_head, 0u, B, V, H);
+        if (use_fwht) kont_fwht_f32(bc->XB, m->hadamard_signs, sc->lp_x_rot, B, H, m->hadamard_block, 0);
+        kont_cpu_gemm_nt_weight_slice(bc->logits, use_fwht ? sc->lp_x_rot : bc->XB,
+                                      m->lm_head, &m->wt_lm_head, 0u, B, V, H);
         for (uint32_t b = 0u; b < B; ++b) {
             bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
         }

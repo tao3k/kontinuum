@@ -260,9 +260,14 @@ struct kont_model {
     uint32_t ssm_conv_kernel;
     uint32_t ssm_n_layers;
     uint32_t attn_n_layers;
+    uint32_t logical_cache_slots;     /* n_layers + (max_passes - 1) * n_core when looped */
     uint8_t *layer_kinds;             /* [n_layers]: KONT_LAYER_ATTN_GQA(0) or KONT_LAYER_DELTANET_SSM(1) */
-    size_t  *layer_slab_offsets;      /* [n_layers]: 64B-aligned byte offset of each layer inside every slab */
+    uint8_t *slot_kinds;              /* [logical_cache_slots]: layer kind per logical cache slot */
+    size_t  *layer_slab_offsets;      /* [logical_cache_slots]: 64B-aligned byte offset per logical slot */
     size_t   hybrid_slab_bytes;       /* Total 64B-aligned byte size of one hybrid slab */
+    struct kont_looped_adapter *loop_adapter; /* Optional Looped-Qwen3.8 recurrent depth overlay */
+    uint32_t hadamard_block;          /* Optional PrismML Bonsai blockwise FWHT block size (0 = off) */
+    float   *hadamard_signs;          /* [hidden_dim] +-1.0f signs for FWHT or NULL */
     /* Sparse MoE geometry (0 when dense SwiGLU FFN) */
     uint32_t n_routed_experts;
     uint32_t n_experts_per_tok;
@@ -436,12 +441,16 @@ float    kont_e8m0_to_f32(uint8_t e);
 float    kont_mxfp4_e2m1_to_f32(uint8_t nib);
 uint8_t  kont_pack_fp4_e2m1(float v);
 void     kont_quantize_f32_to_mxfp4_block(const float *xb, uint8_t *dst17);
+void     kont_quantize_f32_to_ptq1_0_block(const float *xb, uint8_t *dst28);
 size_t   kont_dtype_matrix_bytes(kont_dtype_t dtype, uint32_t rows, uint32_t cols);
 int      kont_quantize_f32_to_dtype(const float *src, uint32_t rows, uint32_t cols,
                                     kont_dtype_t dtype, uint8_t *dst_buf);
 void     kont_dequant_q4_k_row(const void *src, float *dst, size_t n_elems);
 void     kont_dequant_q6_k_row(const void *src, float *dst, size_t n_elems);
 void     kont_dequant_mxfp4_row(const void *src, float *dst, size_t n_elems);
+void     kont_dequant_ptq1_0_row(const void *src, float *dst, size_t n_elems);
+int32_t  kont_fwht_f32(const float *x, const float *signs, float *out,
+                       uint32_t B, uint32_t width, uint32_t block, int32_t inverse);
 int           kont_hf_dir_is_mxfp4(const char *model_dir);
 kont_model_t *kont_load_hf_dir_mxfp4(const char *model_dir, uint32_t tokens_per_block);
 int           kont_mxfp4_repack_hf_to_canonical(const uint8_t *blocks, const uint8_t *scales,

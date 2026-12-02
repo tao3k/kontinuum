@@ -437,8 +437,80 @@ struct KontMxfp4Loader {
     }
 };
 
-/* Total 9-dtype element reader: F32(0), F16(1), Q4_0(2), BF16(3), FP8_E4M3(4),
- * Q8_0(6), Q4_K_M(7), Q6_K(8), MXFP4(10). Zero silent-zero across all 9 formats (Lean Thms 106 & 139). */
+static inline float kont_ptq1_trit_decode(uchar byte_q, uint n, float d) {
+    const uchar pow3[5] = { 1u, 3u, 9u, 27u, 81u };
+    uchar q = uchar(byte_q * pow3[n]);
+    int   t = int((uint(q) * 3u) >> 8u) - 1;
+    return float(t) * d;
+}
+
+static inline float kont_ptq1_read_in_block(device const uchar* bp, uint sub, float d) {
+    if (sub < 80u) {
+        return kont_ptq1_trit_decode(bp[sub & 15u], sub >> 4u, d);
+    } else if (sub < 120u) {
+        uint r = sub - 80u;
+        return kont_ptq1_trit_decode(bp[16u + (r & 7u)], r >> 3u, d);
+    } else {
+        uint r = sub - 120u;
+        return kont_ptq1_trit_decode(bp[24u + (r & 1u)], r >> 1u, d);
+    }
+}
+
+struct KontPtq1Loader {
+    static inline float4 decode_u4(uchar4 v, uchar p3, float d) {
+        uchar4 q = uchar4(uchar(v.x * p3), uchar(v.y * p3), uchar(v.z * p3), uchar(v.w * p3));
+        return float4(
+            float(int((uint(q.x) * 3u) >> 8u) - 1) * d,
+            float(int((uint(q.y) * 3u) >> 8u) - 1) * d,
+            float(int((uint(q.z) * 3u) >> 8u) - 1) * d,
+            float(int((uint(q.w) * 3u) >> 8u) - 1) * d);
+    }
+    static inline void load_16(device const uchar* W_raw, ulong q4_qs_off, uint ng, uint N,
+                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
+        (void)q4_qs_off;
+        if (ng < N && k_base < K) {
+            ulong nb  = ulong(K >> 7u);
+            ulong blk = ulong(k_base >> 7u);
+            device const uchar* bp = W_raw + (ulong(ng) * nb + blk) * 28ul;
+            float d = kont_f16_le_to_f32(bp[26], bp[27]);
+            uint sub0 = (k_base & 127u) + (h16 << 4u);
+            const uchar pow3[5] = { 1u, 3u, 9u, 27u, 81u };
+            if (sub0 < 80u) {
+                uchar p3 = pow3[sub0 >> 4u];
+                device const uchar4* b4 = (device const uchar4*)bp;
+                *(threadgroup float4*)(dst16 +  0u) = decode_u4(b4[0], p3, d);
+                *(threadgroup float4*)(dst16 +  4u) = decode_u4(b4[1], p3, d);
+                *(threadgroup float4*)(dst16 +  8u) = decode_u4(b4[2], p3, d);
+                *(threadgroup float4*)(dst16 + 12u) = decode_u4(b4[3], p3, d);
+            } else if (sub0 < 112u) {
+                uint n0 = (sub0 - 80u) >> 3u;
+                uchar p0 = pow3[n0], p1 = pow3[n0 + 1u];
+                device const uchar4* b4 = (device const uchar4*)(bp + 16u);
+                *(threadgroup float4*)(dst16 +  0u) = decode_u4(b4[0], p0, d);
+                *(threadgroup float4*)(dst16 +  4u) = decode_u4(b4[1], p0, d);
+                *(threadgroup float4*)(dst16 +  8u) = decode_u4(b4[0], p1, d);
+                *(threadgroup float4*)(dst16 + 12u) = decode_u4(b4[1], p1, d);
+            } else {
+                device const uchar4* b4 = (device const uchar4*)(bp + 16u);
+                *(threadgroup float4*)(dst16 +  0u) = decode_u4(b4[0], 81u, d);
+                *(threadgroup float4*)(dst16 +  4u) = decode_u4(b4[1], 81u, d);
+                uchar qh0 = bp[24], qh1 = bp[25];
+                *(threadgroup float4*)(dst16 +  8u) = float4(
+                    kont_ptq1_trit_decode(qh0, 0u, d), kont_ptq1_trit_decode(qh1, 0u, d),
+                    kont_ptq1_trit_decode(qh0, 1u, d), kont_ptq1_trit_decode(qh1, 1u, d));
+                *(threadgroup float4*)(dst16 + 12u) = float4(
+                    kont_ptq1_trit_decode(qh0, 2u, d), kont_ptq1_trit_decode(qh1, 2u, d),
+                    kont_ptq1_trit_decode(qh0, 3u, d), kont_ptq1_trit_decode(qh1, 3u, d));
+            }
+        } else {
+            #pragma unroll
+            for (uint j = 0u; j < 16u; j += 4u) *(threadgroup float4*)(dst16 + j) = float4(0.0f);
+        }
+    }
+};
+
+/* Total 10-dtype element reader: F32(0), F16(1), Q4_0(2), BF16(3), FP8_E4M3(4),
+ * Q8_0(6), Q4_K_M(7), Q6_K(8), MXFP4(10), PTQ1_0(11). Zero silent-zero across all 10 formats. */
 static inline float kont_read_wt_elem_8dt(device const uchar* W, ulong q4_qs_off,
                                           uint row, uint col, uint cols, uint w_dtype) {
     if (w_dtype == 0u) {
@@ -510,6 +582,12 @@ static inline float kont_read_wt_elem_8dt(device const uchar* W, ulong q4_qs_off
         uchar qb = bp[1u + (sub & 15u)];
         uint nib = (sub < 16u) ? uint(qb & 0xFu) : uint(qb >> 4u);
         return kont_mxfp4_e2m1_to_f32(nib) * kont_e8m0_to_f32(bp[0]);
+    } else if (w_dtype == 11u) {
+        ulong nb  = ulong(cols >> 7u);
+        ulong blk = ulong(col >> 7u);
+        uint  sub = col & 127u;
+        device const uchar* bp = W + (ulong(row) * nb + blk) * 28ul;
+        return kont_ptq1_read_in_block(bp, sub, kont_f16_le_to_f32(bp[26], bp[27]));
     }
     return 0.0f;
 }

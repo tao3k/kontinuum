@@ -188,6 +188,28 @@ __device__ __forceinline__ float cu_read_wt_elem_8dt(const uint8_t *W, uint32_t 
         uint8_t qb = bp[1u + (sub & 15u)];
         uint32_t nib = (sub < 16u) ? (uint32_t)(qb & 0xFu) : (uint32_t)(qb >> 4u);
         return __fmul_rn(cu_mxfp4_e2m1_to_f32(nib), cu_e8m0_to_f32(bp[0]));
+    } else if (w_dtype == 11u) {
+        static const uint8_t pow3[5] = { 1u, 3u, 9u, 27u, 81u };
+        uint32_t nb = cols >> 7u, blk = col >> 7u, sub = col & 127u;
+        const uint8_t *bp = W + ((size_t)row * nb + blk) * 28u;
+        float d = cu_f16_le_to_f32(bp[26], bp[27]);
+        uint8_t byte_q;
+        uint32_t n;
+        if (sub < 80u) {
+            byte_q = bp[sub & 15u];
+            n = sub >> 4u;
+        } else if (sub < 120u) {
+            uint32_t r = sub - 80u;
+            byte_q = bp[16u + (r & 7u)];
+            n = r >> 3u;
+        } else {
+            uint32_t r = sub - 120u;
+            byte_q = bp[24u + (r & 1u)];
+            n = r >> 1u;
+        }
+        uint8_t q = (uint8_t)(byte_q * pow3[n]);
+        int32_t t = (int32_t)(((uint32_t)q * 3u) >> 8u) - 1;
+        return __fmul_rn((float)t, d);
     }
     return 0.0f;
 }

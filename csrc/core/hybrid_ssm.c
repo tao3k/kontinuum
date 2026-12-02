@@ -8,6 +8,7 @@
  */
 
 #include "kont_internal.h"
+#include "looped_depth.h"
 
 #include <float.h>
 #include <math.h>
@@ -95,33 +96,69 @@ uint32_t kont_model_ssm_snapshot_bytes(const kont_model_t *m) {
 
 int32_t kont_hybrid_ssm_recompute_slab_layout(kont_model_t *m) {
     if (!m || m->state_kind != (uint32_t)KONT_STATE_SSM_SNAPSHOT || !m->layer_kinds) return 0;
-    if (!m->layer_slab_offsets) {
-        m->layer_slab_offsets = (size_t *)calloc(m->n_layers, sizeof(size_t));
-        if (!m->layer_slab_offsets) return 0;
+    uint32_t total_slots = m->n_layers;
+    if (m->loop_adapter && m->loop_adapter->max_passes > 1u) {
+        total_slots = m->n_layers + (m->loop_adapter->max_passes - 1u) * m->loop_adapter->n_core;
     }
+    size_t  *new_offs  = (size_t *)calloc(total_slots, sizeof(size_t));
+    uint8_t *new_kinds = (uint8_t *)calloc(total_slots, sizeof(uint8_t));
+    if (!new_offs || !new_kinds) {
+        free(new_offs);
+        free(new_kinds);
+        return 0;
+    }
+    if (m->loop_adapter && m->loop_adapter->max_passes > 1u) {
+        const struct kont_looped_adapter *ad = m->loop_adapter;
+        uint32_t slot = 0u;
+        for (uint32_t l = 0u; l < ad->core_start; ++l) new_kinds[slot++] = m->layer_kinds[l];
+        for (uint32_t p = 0u; p < ad->max_passes; ++p) {
+            for (uint32_t j = 0u; j < ad->n_core; ++j) new_kinds[slot++] = m->layer_kinds[ad->core_start + j];
+        }
+        for (uint32_t l = ad->core_end; l < m->n_layers; ++l) new_kinds[slot++] = m->layer_kinds[l];
+    } else {
+        memcpy(new_kinds, m->layer_kinds, (size_t)m->n_layers);
+    }
+
     uint32_t kv_dt = kont_model_kv_dtype(m);
     size_t kv_slot_b = (size_t)kont_kv_slot_bytes(m->kv_dim, kv_dt);
     size_t gqa_layer_b = align64_sz((size_t)m->tokens_per_block * kv_slot_b);
     size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
-    if (ssm_layer_b == 0u) return 0;
+    if (ssm_layer_b == 0u) {
+        free(new_offs);
+        free(new_kinds);
+        return 0;
+    }
 
     size_t off = 0u;
     uint32_t n_ssm = 0u, n_attn = 0u;
-    for (uint32_t l = 0u; l < m->n_layers; ++l) {
-        m->layer_slab_offsets[l] = off;
-        if (m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
+    for (uint32_t s = 0u; s < total_slots; ++s) {
+        new_offs[s] = off;
+        if (new_kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
             off += ssm_layer_b;
             n_ssm++;
         } else {
-            if (gqa_layer_b == 0u) return 0;
+            if (gqa_layer_b == 0u) {
+                free(new_offs);
+                free(new_kinds);
+                return 0;
+            }
             off += gqa_layer_b;
             n_attn++;
         }
     }
-    if (n_ssm == 0u || off == 0u || (off % KONT_CACHELINE) != 0u) return 0;
-    m->ssm_n_layers      = n_ssm;
-    m->attn_n_layers     = n_attn;
-    m->hybrid_slab_bytes = off;
+    if (n_ssm == 0u || off == 0u || (off % KONT_CACHELINE) != 0u) {
+        free(new_offs);
+        free(new_kinds);
+        return 0;
+    }
+    free(m->layer_slab_offsets);
+    free(m->slot_kinds);
+    m->layer_slab_offsets  = new_offs;
+    m->slot_kinds          = new_kinds;
+    m->logical_cache_slots = total_slots;
+    m->ssm_n_layers        = n_ssm;
+    m->attn_n_layers       = n_attn;
+    m->hybrid_slab_bytes   = off;
     return 1;
 }
 
@@ -370,12 +407,21 @@ int32_t kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
 
     const uint8_t *src_row = bc->spec_ssm_ring + (size_t)win_row * row_b;
     uint8_t *dst_slab = seq->arena->slab_mem + (size_t)dst_bid * (size_t)seq->arena->bytes_per_block;
+    const uint32_t total_slots = (m->logical_cache_slots > 0u) ? m->logical_cache_slots : m->n_layers;
+    const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
+    const struct kont_looped_adapter *ad = m->loop_adapter;
+    const uint32_t skip_lo = (ad && ad->active_passes < ad->max_passes)
+        ? (ad->core_start + ad->active_passes * ad->n_core) : total_slots;
+    const uint32_t skip_hi = (ad && ad->active_passes < ad->max_passes)
+        ? (ad->core_start + ad->max_passes * ad->n_core) : total_slots;
     uint32_t ssm_slot = 0u;
-    for (uint32_t l = 0u; l < m->n_layers; ++l) {
-        if (m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
-            memcpy(dst_slab + m->layer_slab_offsets[l],
-                   src_row + (size_t)ssm_slot * ssm_layer_b,
-                   ssm_layer_b);
+    for (uint32_t s = 0u; s < total_slots; ++s) {
+        if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
+            if (s < skip_lo || s >= skip_hi) {
+                memcpy(dst_slab + m->layer_slab_offsets[s],
+                       src_row + (size_t)ssm_slot * ssm_layer_b,
+                       ssm_layer_b);
+            }
             ssm_slot++;
         }
     }

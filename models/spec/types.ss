@@ -32,7 +32,7 @@
 (def (activation-kind? x) => :boolean (if (memq x '(swiglu geglu gelu)) #t #f))
 (def (state-kind-sym? x) => :boolean (if (memq x '(paged-kv mla-latent ssm-snapshot)) #t #f))
 (def (weight-dtype-sym? x) => :boolean
-  (if (memq x '(f32 f16 bf16 fp8_e4m3 fp8_e5m2 q8_0 q4_0 q4_k_m q6_k awq_int4 mxfp4)) #t #f))
+  (if (memq x '(f32 f16 bf16 fp8_e4m3 fp8_e5m2 q8_0 q4_0 q4_k_m q6_k awq_int4 mxfp4 ptq1_0)) #t #f))
 (def (container-format-sym? x) => :boolean (if (memq x '(safetensors gguf)) #t #f))
 (def (model-family-sym? x) => :boolean
   (if (memq x '(qwen2 qwen3 llama mla-moe gqa-moe hybrid-ssm)) #t #f))
@@ -83,7 +83,7 @@
   (Or (Exactly 'f32) (Exactly 'f16) (Exactly 'bf16)
       (Exactly 'fp8_e4m3) (Exactly 'fp8_e5m2)
       (Exactly 'q8_0) (Exactly 'q4_0) (Exactly 'q4_k_m) (Exactly 'q6_k)
-      (Exactly 'awq_int4) (Exactly 'mxfp4)))
+      (Exactly 'awq_int4) (Exactly 'mxfp4) (Exactly 'ptq1_0)))
 (define-type ContainerFormatSymbol (Or (Exactly 'safetensors) (Exactly 'gguf)))
 (define-type ModelFamilySymbol
   (Or (Exactly 'qwen2) (Exactly 'qwen3) (Exactly 'llama)

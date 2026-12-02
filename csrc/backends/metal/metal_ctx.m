@@ -195,6 +195,8 @@ void kont_metal_plugin_ctx_destroy(void *ctx) {
         mc->mla_moe_ext = NULL;
         kont_metal_hybrid_ssm_destroy(mc->hybrid_ssm_ext);
         mc->hybrid_ssm_ext = NULL;
+        kont_metal_looped_destroy(mc->looped_ext);
+        mc->looped_ext = NULL;
         atomic_store_explicit(&mc->wake_fd, -1, memory_order_release);
         mc->event_listener = nil;
         mc->event_queue = nil;

@@ -186,6 +186,23 @@ kernel void kont_msl_embed_gather_mxfp4(
     X[ulong(b) * p.H + h] = kont_mxfp4_e2m1_to_f32(nib) * kont_e8m0_to_f32(bp[0]);
 }
 
+kernel void kont_msl_embed_gather_ptq1_0(
+    device const uchar* tok_embed [[buffer(0)]],
+    device const int*   in_tokens [[buffer(1)]],
+    device float*       X         [[buffer(2)]],
+    constant EmbedParams& p       [[buffer(3)]],
+    uint2 gid                     [[thread_position_in_grid]])
+{
+    uint h = gid.x, b = gid.y;
+    if (b >= p.B || h >= p.H) return;
+    ulong tid = ulong(uint(in_tokens[b]));
+    ulong nb  = ulong(p.H >> 7u);
+    ulong blk = ulong(h >> 7u);
+    uint  inb = h & 127u;
+    device const uchar* bp = tok_embed + (tid * nb + blk) * 28ul;
+    X[ulong(b) * p.H + h] = kont_ptq1_read_in_block(bp, inb, kont_f16_le_to_f32(bp[26], bp[27]));
+}
+
 /* =========================================================================
  * 3. Universal 0-ULP `simdgroup_float8x8` Tile Templates (`BK=32`, step-8 MMA)
  *    DequantLoader traits (`KontBf16Loader`, `KontFp8E4m3Loader`, `KontQ80Loader`,
@@ -634,6 +651,7 @@ KONT_DEFINE_EXT_TILED_KERNELS(q8_0,     KontQ80Loader)
 KONT_DEFINE_EXT_TILED_KERNELS(q4_k,     KontQ4KMLoader)
 KONT_DEFINE_EXT_TILED_KERNELS(q6_k,     KontQ6KLoader)
 KONT_DEFINE_EXT_TILED_KERNELS(mxfp4,    KontMxfp4Loader)
+KONT_DEFINE_EXT_TILED_KERNELS(ptq1_0,   KontPtq1Loader)
 #undef KONT_DEFINE_EXT_TILED_KERNELS
 )";
 

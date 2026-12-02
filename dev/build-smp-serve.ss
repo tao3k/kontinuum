@@ -29,6 +29,7 @@
     "compiler/contract-decoder/dfa-compiler"
     "compiler/contract-decoder/tool-call-compiler"
     "compiler/ascent-scheduler/admission"
+    "models/looped-depth/oracles"
     "server/route-contract"
     "server/http-json"
     "server/sampler-config"

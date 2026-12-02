@@ -34,6 +34,11 @@
   c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture
   c-kont-verify-mxfp4-e2e-0ulp
   c-kont-emit-mxfp4-e2e-fixture
+  c-kont-verify-looped-ptq1-0ulp
+  c-kont-bench-ptq1-gemm-gbs
+  c-kont-ptq1-quantize-dequant-f32
+  c-kont-fwht-f32
+  c-kont-looped-cd-hidden-eval-f32
   ;; Engine Pipeline, COW, Linear Provider & Speculative Conformance Oracles
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
@@ -84,6 +89,11 @@
   c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture
   c-kont-verify-mxfp4-e2e-0ulp
   c-kont-emit-mxfp4-e2e-fixture
+  c-kont-verify-looped-ptq1-0ulp
+  c-kont-bench-ptq1-gemm-gbs
+  c-kont-ptq1-quantize-dequant-f32
+  c-kont-fwht-f32
+  c-kont-looped-cd-hidden-eval-f32
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
   c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -126,6 +136,24 @@
     op[0] = saved;
     return ms;
   }")
+  (c-declare "static int32_t kont_ptq1_quantize_dequant_f32_shim(___SCMOBJ src_v, ___SCMOBJ pkt_v, ___SCMOBJ deq_v, uint32_t n) {
+    const float *sp = ___CAST(const float *, ___BODY_AS(src_v, ___tF32VECTOR));
+    uint8_t *pp     = ___CAST(uint8_t *,     ___BODY_AS(pkt_v, ___tU8VECTOR));
+    float *dp       = ___CAST(float *,       ___BODY_AS(deq_v, ___tF32VECTOR));
+    return kont_ptq1_quantize_dequant_f32(sp, pp, dp, n);
+  }")
+  (c-declare "static int32_t kont_fwht_f32_shim(___SCMOBJ x_v, ___SCMOBJ s_v, ___SCMOBJ o_v, uint32_t B, uint32_t width, uint32_t block, int32_t inv) {
+    const float *xp = ___CAST(const float *, ___BODY_AS(x_v, ___tF32VECTOR));
+    const float *sp = ___CAST(const float *, ___BODY_AS(s_v, ___tF32VECTOR));
+    float *op       = ___CAST(float *,       ___BODY_AS(o_v, ___tF32VECTOR));
+    return kont_fwht_f32(xp, sp, op, B, width, block, inv);
+  }")
+  (c-declare "static int32_t kont_looped_cd_hidden_eval_f32_shim(___SCMOBJ sf_v, ___SCMOBJ sr_v, ___SCMOBJ o_v, uint32_t B, uint32_t H, float omega, uint32_t rms_m) {
+    const float *sf = ___CAST(const float *, ___BODY_AS(sf_v, ___tF32VECTOR));
+    const float *sr = ___CAST(const float *, ___BODY_AS(sr_v, ___tF32VECTOR));
+    float *op       = ___CAST(float *,       ___BODY_AS(o_v,  ___tF32VECTOR));
+    return kont_looped_cd_hidden_eval_f32(sf, sr, op, B, H, omega, rms_m);
+  }")
 
   (c-define-type kont_model_t "kont_model_t")
   (c-define-type kont_model_t* (pointer kont_model_t))
@@ -157,6 +185,11 @@
               c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture
               c-kont-verify-mxfp4-e2e-0ulp
               c-kont-emit-mxfp4-e2e-fixture
+              c-kont-verify-looped-ptq1-0ulp
+              c-kont-bench-ptq1-gemm-gbs
+              c-kont-ptq1-quantize-dequant-f32
+              c-kont-fwht-f32
+              c-kont-looped-cd-hidden-eval-f32
               c-kont-verify-selective-logits-0ulp
               c-kont-verify-dual-slot-logits-overlap-0ulp
               c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -205,6 +238,11 @@
   (define c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32 int32 int32) int32 "kont_emit_hybrid_ssm_fp8_block_e2e_fixture"))
   (define c-kont-verify-mxfp4-e2e-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mxfp4_e2e_0ulp"))
   (define c-kont-emit-mxfp4-e2e-fixture (c-lambda (nonnull-char-string int32) int32 "kont_emit_mxfp4_e2e_fixture"))
+  (define c-kont-verify-looped-ptq1-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_looped_ptq1_0ulp"))
+  (define c-kont-bench-ptq1-gemm-gbs (c-lambda (nonnull-char-string int32 unsigned-int32 unsigned-int32 unsigned-int32) double "kont_bench_ptq1_gemm_gbs"))
+  (define c-kont-ptq1-quantize-dequant-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32) int32 "kont_ptq1_quantize_dequant_f32_shim"))
+  (define c-kont-fwht-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 int32) int32 "kont_fwht_f32_shim"))
+  (define c-kont-looped-cd-hidden-eval-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 float32 unsigned-int32) int32 "kont_looped_cd_hidden_eval_f32_shim"))
   (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))
   (define c-kont-verify-dual-slot-logits-overlap-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_dual_slot_logits_overlap_0ulp"))
   (define c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch (c-lambda (nonnull-char-string) int32 "kont_verify_adaptive_chunk_0ulp_and_lazy_scratch"))

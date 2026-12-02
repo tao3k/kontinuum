@@ -574,6 +574,7 @@ static void kont_dot_mxfp4_4rows(const float *a, const uint8_t *w0, uint32_t K,
  * ========================================================================= */
 
 #include "cpu_simd_frontier.h"
+#include "cpu_simd_ptq1.h"
 
 typedef struct {
     float         *y;
@@ -591,6 +592,7 @@ static void kont_quant_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
     const uint32_t B = t->B, N = t->N, K = t->K;
     const size_t rb = t->row_bytes;
     const int use_4b4r = (t->dtype == KONT_DTYPE_MXFP4 ||
+                          t->dtype == KONT_DTYPE_PTQ1_0 ||
                           t->dtype == KONT_DTYPE_FP8_E4M3 ||
                           t->dtype == KONT_DTYPE_BF16 ||
                           t->dtype == KONT_DTYPE_F16);
@@ -609,6 +611,9 @@ static void kont_quant_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
                 switch (t->dtype) {
                     case KONT_DTYPE_MXFP4:
                         kont_dot_mxfp4_4b4r(x0, x1, x2, x3, wr, K, out4);
+                        break;
+                    case KONT_DTYPE_PTQ1_0:
+                        kont_dot_ptq1_4b4r(x0, x1, x2, x3, wr, K, out4);
                         break;
                     case KONT_DTYPE_FP8_E4M3:
                         kont_dot_fp8_strided_4b4r(x0, x1, x2, x3,
@@ -643,6 +648,7 @@ static void kont_quant_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
                 case KONT_DTYPE_Q4_K_M:   kont_dot_q4k_4rows(xb, wr, K, &o0, &o1, &o2, &o3); break;
                 case KONT_DTYPE_Q6_K:     kont_dot_q6k_4rows(xb, wr, K, &o0, &o1, &o2, &o3); break;
                 case KONT_DTYPE_MXFP4:    kont_dot_mxfp4_4rows(xb, wr, K, &o0, &o1, &o2, &o3); break;
+                case KONT_DTYPE_PTQ1_0:   kont_dot_ptq1_4rows(xb, wr, K, &o0, &o1, &o2, &o3); break;
                 default: break;
             }
             float *yb = t->y + (size_t)b * N + r;
@@ -663,6 +669,7 @@ static void kont_quant_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
                 case KONT_DTYPE_Q4_K_M:   v = kont_dot_q4k_1row(xb, wr, K); break;
                 case KONT_DTYPE_Q6_K:     v = kont_dot_q6k_1row(xb, wr, K); break;
                 case KONT_DTYPE_MXFP4:    v = kont_dot_mxfp4_1row(xb, wr, K); break;
+                case KONT_DTYPE_PTQ1_0:   v = kont_dot_ptq1_1row(xb, wr, K); break;
                 default: break;
             }
             t->y[(size_t)b * N + r] = v;
@@ -685,6 +692,7 @@ static int kont_gemm_nt_quant_simd_ex(kont_dtype_t dtype, float *y, const float 
         case KONT_DTYPE_Q4_K_M:   if ((K & 255u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 8u) * 144u; cost_mult = 4ULL; break;
         case KONT_DTYPE_Q6_K:     if ((K & 255u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 8u) * 210u; cost_mult = 4ULL; break;
         case KONT_DTYPE_MXFP4:    if ((K & 31u) != 0u) return 0; row_bytes = (size_t)(K >> 5u) * 17u; cost_mult = 4ULL; break;
+        case KONT_DTYPE_PTQ1_0:   if ((K & 127u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 7u) * 28u; cost_mult = 4ULL; break;
         default: return 0;
     }
     kont_quant_gemm_task_t task = { y, x, (const uint8_t *)w, row_bytes, B, N, K, dtype };
@@ -756,6 +764,7 @@ static int32_t kont_verify_cpu_simd_quant_parity(kont_dtype_t w_dtype, uint32_t 
                 case KONT_DTYPE_Q4_K_M:   got = kont_dot_q4k_1row(x1, wr, K); break;
                 case KONT_DTYPE_Q6_K:     got = kont_dot_q6k_1row(x1, wr, K); break;
                 case KONT_DTYPE_MXFP4:    got = kont_dot_mxfp4_1row(x1, wr, K); break;
+                case KONT_DTYPE_PTQ1_0:   got = kont_dot_ptq1_1row(x1, wr, K); break;
                 default: ok = 0; break;
             }
             y_1r[r] = got;

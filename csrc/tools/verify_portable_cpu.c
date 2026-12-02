@@ -349,7 +349,7 @@ int main(void) {
     const int32_t all_dts[] = {
         KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q4_0, KONT_DTYPE_BF16,
         KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K,
-        KONT_DTYPE_MXFP4
+        KONT_DTYPE_MXFP4, KONT_DTYPE_PTQ1_0
     };
     const uint32_t batches[] = { 1u, 4u, 8u };
     for (size_t di = 0u; di < sizeof(all_dts) / sizeof(all_dts[0]); ++di) {
@@ -404,6 +404,7 @@ int main(void) {
     CHECK(kont_verify_cpu_simd_frontier_0ulp() == 1);
     CHECK(kont_verify_frontier_metal_fusion_0ulp() == 1);
     CHECK(kont_verify_graph_capture_cache_c11() == 1);
+    CHECK(kont_verify_looped_ptq1_0ulp("cpu") == 1);
     char tmp_path[128];
     snprintf(tmp_path, sizeof(tmp_path), "/tmp/kont-portable-st-%ld.safetensors", (long)getpid());
     CHECK(kont_verify_safetensors_roundtrip(tmp_path) == 1);
@@ -412,7 +413,7 @@ int main(void) {
     const int32_t gguf_dts[] = {
         KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_BF16,
         KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K,
-        KONT_DTYPE_MXFP4
+        KONT_DTYPE_MXFP4, KONT_DTYPE_PTQ1_0
     };
     for (size_t gi = 0u; gi < sizeof(gguf_dts) / sizeof(gguf_dts[0]); ++gi) {
         snprintf(tmp_path, sizeof(tmp_path), "/tmp/kont-portable-gguf-%ld-%zu.gguf", (long)getpid(), gi);
@@ -424,6 +425,6 @@ int main(void) {
     CHECK(verify_deterministic_sampler() == 0);
     CHECK(verify_persistent_prefix_segment_cow() == 0);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=9/9 gguf=8/8 mxfp4=ok sampler=ok pt_seg_cow=ok)\n", isa, threads);
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok)\n", isa, threads);
     return 0;
 }

@@ -280,6 +280,137 @@ void kont_dequant_mxfp4_row(const void *src, float *dst, size_t n_elems) {
     }
 }
 
+/* Exact PrismML Bonsai `PTQ1_0` ternary g128 codec (1.75 bpw = 28 B / 128 elems,
+ * GGML_TYPE_PTQ1_0 = 143, bit-compatible with `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf`):
+ *   - bytes  0..15 (`qs[0..15]`): 16 B, 5 trits/byte -> elems   0..79 (`n*16 + m`)
+ *   - bytes 16..23 (`qs[16..23]`): 8 B, 5 trits/byte -> elems  80..119 (`80 + n*8 + m`)
+ *   - bytes 24..25 (`qh[0..1]`):   2 B, 4 trits/byte -> elems 120..127 (`120 + n*2 + h`)
+ *   - bytes 26..27 (`d`): IEEE-754 FP16 shared block scale.
+ * Trit decode: `q = (uint8_t)(byte * pow3[n]); trit = (((uint16_t)q * 3u) >> 8u) - 1` in {-1, 0, +1}. */
+static const uint8_t k_kont_ptq1_pow3[5] = { 1u, 3u, 9u, 27u, 81u };
+
+void kont_quantize_f32_to_ptq1_0_block(const float *xb, uint8_t *dst28) {
+    float amax = 0.0f;
+    for (uint32_t i = 0u; i < 128u; ++i) {
+        if (isfinite(xb[i])) {
+            float a = fabsf(xb[i]);
+            if (a > amax) amax = a;
+        }
+    }
+    uint16_t d_bits = kont_pack_f16(amax);
+    float d = kont_f16_to_f32(d_bits);
+    float inv_d = (d > 0.0f) ? (1.0f / d) : 0.0f;
+
+    /* Stage 1: c=16 -> qs[0..15] covers xb[0..79]. */
+    for (uint32_t m = 0u; m < 16u; ++m) {
+        uint32_t q = 0u;
+        for (uint32_t n = 0u; n < 5u; ++n) {
+            float v = isfinite(xb[m + n * 16u]) ? (xb[m + n * 16u] * inv_d) : 0.0f;
+            int xi = (v > 0.5f) ? 2 : ((v < -0.5f) ? 0 : 1);
+            q = q * 3u + (uint32_t)xi;
+        }
+        dst28[m] = (uint8_t)((q * 256u + 242u) / 243u);
+    }
+    /* Stage 2: c=8 -> qs[16..23] covers xb[80..119]. */
+    for (uint32_t m = 0u; m < 8u; ++m) {
+        uint32_t q = 0u;
+        for (uint32_t n = 0u; n < 5u; ++n) {
+            float v = isfinite(xb[80u + m + n * 8u]) ? (xb[80u + m + n * 8u] * inv_d) : 0.0f;
+            int xi = (v > 0.5f) ? 2 : ((v < -0.5f) ? 0 : 1);
+            q = q * 3u + (uint32_t)xi;
+        }
+        dst28[16u + m] = (uint8_t)((q * 256u + 242u) / 243u);
+    }
+    /* Tail: qh[0..1] covers xb[120..127] (4 trits per byte, shifted to MSB trit). */
+    for (uint32_t h = 0u; h < 2u; ++h) {
+        uint32_t q = 0u;
+        for (uint32_t n = 0u; n < 4u; ++n) {
+            float v = isfinite(xb[120u + h + n * 2u]) ? (xb[120u + h + n * 2u] * inv_d) : 0.0f;
+            int xi = (v > 0.5f) ? 2 : ((v < -0.5f) ? 0 : 1);
+            q = q * 3u + (uint32_t)xi;
+        }
+        q *= 3u;
+        dst28[24u + h] = (uint8_t)((q * 256u + 242u) / 243u);
+    }
+    memcpy(dst28 + 26u, &d_bits, sizeof(uint16_t));
+}
+
+void kont_dequant_ptq1_0_row(const void *src, float *dst, size_t n_elems) {
+    const uint8_t *p = (const uint8_t *)src;
+    size_t nb = n_elems / 128u;
+    for (size_t b = 0u; b < nb; ++b) {
+        uint16_t d_bits = 0u;
+        memcpy(&d_bits, p + 26u, sizeof(uint16_t));
+        float d = kont_f16_to_f32(d_bits);
+        float *y = dst + b * 128u;
+        for (uint32_t n = 0u; n < 5u; ++n) {
+            uint8_t p3 = k_kont_ptq1_pow3[n];
+            for (uint32_t m = 0u; m < 16u; ++m) {
+                uint8_t q = (uint8_t)(p[m] * p3);
+                int32_t t = (int32_t)(((uint32_t)q * 3u) >> 8u) - 1;
+                y[n * 16u + m] = (float)t * d;
+            }
+        }
+        for (uint32_t n = 0u; n < 5u; ++n) {
+            uint8_t p3 = k_kont_ptq1_pow3[n];
+            for (uint32_t m = 0u; m < 8u; ++m) {
+                uint8_t q = (uint8_t)(p[16u + m] * p3);
+                int32_t t = (int32_t)(((uint32_t)q * 3u) >> 8u) - 1;
+                y[80u + n * 8u + m] = (float)t * d;
+            }
+        }
+        for (uint32_t n = 0u; n < 4u; ++n) {
+            uint8_t p3 = k_kont_ptq1_pow3[n];
+            for (uint32_t h = 0u; h < 2u; ++h) {
+                uint8_t q = (uint8_t)(p[24u + h] * p3);
+                int32_t t = (int32_t)(((uint32_t)q * 3u) >> 8u) - 1;
+                y[120u + n * 2u + h] = (float)t * d;
+            }
+        }
+        p += 28u;
+    }
+}
+
+/* Exact deterministic blockwise signed Fast Walsh-Hadamard Transform (FWHT):
+ *   forward (inverse=0): y = H_B(x * signs) / sqrt(B)
+ *   inverse (inverse=1): y = H_B(x) / sqrt(B) * signs
+ * Orthogonal involution matching PrismML Bonsai / `prism_hadamard_qwen35`. */
+int32_t kont_fwht_f32(const float *x, const float *signs, float *out,
+                      uint32_t B, uint32_t width, uint32_t block, int32_t inverse) {
+    if (!x || !out || B == 0u || width == 0u || block == 0u) return 0;
+    if ((block & (block - 1u)) != 0u || (width % block) != 0u) return 0;
+    const float inv_sqrt = 1.0f / sqrtf((float)block);
+    const uint32_t n_blk = width / block;
+    for (uint32_t r = 0u; r < B; ++r) {
+        const float *xr = x + (size_t)r * width;
+        float       *yr = out + (size_t)r * width;
+        if (!inverse && signs) {
+            for (uint32_t i = 0u; i < width; ++i) yr[i] = xr[i] * signs[i];
+        } else if (yr != xr) {
+            memcpy(yr, xr, (size_t)width * sizeof(float));
+        }
+        for (uint32_t blk = 0u; blk < n_blk; ++blk) {
+            float *v = yr + (size_t)blk * block;
+            for (uint32_t len = 1u; len < block; len <<= 1u) {
+                const uint32_t step = len << 1u;
+                for (uint32_t i = 0u; i < block; i += step) {
+                    for (uint32_t j = 0u; j < len; ++j) {
+                        float a = v[i + j];
+                        float b = v[i + j + len];
+                        v[i + j]       = a + b;
+                        v[i + j + len] = a - b;
+                    }
+                }
+            }
+            for (uint32_t i = 0u; i < block; ++i) v[i] *= inv_sqrt;
+        }
+        if (inverse && signs) {
+            for (uint32_t i = 0u; i < width; ++i) yr[i] *= signs[i];
+        }
+    }
+    return 1;
+}
+
 static void dequant_unimplemented_row(const void *src, float *dst, size_t n_elems) {
     (void)src;
     memset(dst, 0, n_elems * sizeof(float));
@@ -296,7 +427,8 @@ static const kont_dtype_traits_t g_dtype_traits[KONT_DTYPE_COUNT] = {
     [KONT_DTYPE_Q4_K_M]   = { KONT_DTYPE_Q4_K_M,   "q4_k_m", 256u, 144u,  16u, 1u, 1u, kont_dequant_q4_k_row },
     [KONT_DTYPE_Q6_K]     = { KONT_DTYPE_Q6_K,     "q6_k",   256u, 210u,  16u, 1u, 1u, kont_dequant_q6_k_row },
     [KONT_DTYPE_AWQ_INT4] = { KONT_DTYPE_AWQ_INT4, "awq_int4", 128u, 72u, 16u, 1u, 1u, dequant_unimplemented_row },
-    [KONT_DTYPE_MXFP4]    = { KONT_DTYPE_MXFP4,    "mxfp4",   32u,  17u,  16u, 1u, 1u, kont_dequant_mxfp4_row }
+    [KONT_DTYPE_MXFP4]    = { KONT_DTYPE_MXFP4,    "mxfp4",   32u,  17u,  16u, 1u, 1u, kont_dequant_mxfp4_row },
+    [KONT_DTYPE_PTQ1_0]   = { KONT_DTYPE_PTQ1_0,   "ptq1_0", 128u,  28u,  16u, 1u, 1u, kont_dequant_ptq1_0_row }
 };
 
 size_t kont_dtype_matrix_bytes(kont_dtype_t dtype, uint32_t rows, uint32_t cols) {
@@ -329,6 +461,7 @@ int32_t kont_dtype_parse(const char *name) {
     if (dtype_str_eq_ci(name, "q6_k"))                                                                     return KONT_DTYPE_Q6_K;
     if (dtype_str_eq_ci(name, "awq") || dtype_str_eq_ci(name, "awq_int4"))                                 return KONT_DTYPE_AWQ_INT4;
     if (dtype_str_eq_ci(name, "mxfp4"))                                                                    return KONT_DTYPE_MXFP4;
+    if (dtype_str_eq_ci(name, "ptq1_0") || dtype_str_eq_ci(name, "ptq1") || dtype_str_eq_ci(name, "bonsai")) return KONT_DTYPE_PTQ1_0;
     return -1;
 }
 

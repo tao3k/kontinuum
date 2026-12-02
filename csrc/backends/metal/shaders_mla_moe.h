@@ -865,6 +865,7 @@ KONT_DEFINE_MOE_GROUPED_KERNEL(q8_0,     KontQ80Loader)
 KONT_DEFINE_MOE_GROUPED_KERNEL(q4_k,     KontQ4KMLoader)
 KONT_DEFINE_MOE_GROUPED_KERNEL(q6_k,     KontQ6KLoader)
 KONT_DEFINE_MOE_GROUPED_KERNEL(mxfp4,    KontMxfp4Loader)
+KONT_DEFINE_MOE_GROUPED_KERNEL(ptq1_0,   KontPtq1Loader)
 #undef KONT_DEFINE_MOE_GROUPED_KERNEL
 
 /* =========================================================================

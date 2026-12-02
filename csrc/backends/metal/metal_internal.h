@@ -33,6 +33,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_embed_q4_k;
     id<MTLComputePipelineState> pso_embed_q6_k;
     id<MTLComputePipelineState> pso_embed_mxfp4;
+    id<MTLComputePipelineState> pso_embed_ptq1_0;
     id<MTLComputePipelineState> pso_f32_to_f16;
     id<MTLComputePipelineState> pso_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_residual_add_rmsnorm_0ulp;
@@ -40,11 +41,11 @@ typedef struct {
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
     /* ADR-0021, ADR-0030 & ADR-0035 Parametric 0-ULP Multi-Quant AMX Tiled GEMM table:
-     * [0:bf16, 1:fp8_e4m3, 2:q8_0, 3:q4_k, 4:q6_k, 5:mxfp4] x [0:1sg_8x16, 1:8x32, 2:16x64, 3:32x64, 4:64x64]. */
-    id<MTLComputePipelineState> pso_ext_tiled[6][5];
-    /* ADR-0035 Zero-Spill BK=64 Fused `Gate+Up+SwiGLU` ([0:8x32, 1:16x32]) & `Multi-Proj` ([0:8x32, 1:16x64, 2:32x64]). */
-    id<MTLComputePipelineState> pso_ext_fused_swiglu[6][2];
-    id<MTLComputePipelineState> pso_ext_fused_multi[6][3];
+     * [0:bf16, 1:fp8_e4m3, 2:q8_0, 3:q4_k, 4:q6_k, 5:mxfp4, 6:ptq1_0] x [0:1sg_8x16, 1:8x32, 2:16x64, 3:32x64, 4:64x64]. */
+    id<MTLComputePipelineState> pso_ext_tiled[7][5];
+    /* ADR-0035 Zero-Spill BK=64 Fused `Gate+Up+SwiGLU` ([0:8x32, 1:16x64]) & `Multi-Proj` ([0:8x32, 1:16x64, 2:32x64]). */
+    id<MTLComputePipelineState> pso_ext_fused_swiglu[7][2];
+    id<MTLComputePipelineState> pso_ext_fused_multi[7][3];
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
     id<MTLComputePipelineState> pso_gemm_f16_8x64;
     id<MTLComputePipelineState> pso_gemm_f16_16x64;
@@ -320,6 +321,7 @@ typedef struct kont_metal_ctx {
     id<MTLBuffer>       buf_attn_split_MS;
     void               *mla_moe_ext;
     void               *hybrid_ssm_ext;
+    void               *looped_ext;
     kont_model_spec_t   spec;
     uint64_t            spec_op_dispatches;
 } kont_metal_ctx_t;
@@ -454,6 +456,27 @@ int      kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_meta
                                              const kont_batch_ctx_t *bc, kont_metal_cmd_slot_t *slot,
                                              uint32_t slot_id, id<MTLComputeCommandEncoder> enc,
                                              uint32_t B, int32_t compute_logits);
+
+/* Looped Recurrent Latent Depth + Blockwise Signed FWHT (`metal_looped_depth.m`). */
+int      kont_metal_looped_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
+void     kont_metal_looped_destroy(void *ext_ptr);
+void     kont_metal_looped_sync_epoch(kont_metal_ctx_t *mc, const kont_model_t *m);
+id<MTLBuffer> kont_metal_looped_buf(kont_metal_ctx_t *mc, int which);
+void     kont_metal_looped_encode_copy(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                       id<MTLBuffer> src, id<MTLBuffer> dst, uint32_t count);
+void     kont_metal_looped_encode_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                       id<MTLBuffer> src, id<MTLBuffer> dst,
+                                       uint32_t B, uint32_t width, uint32_t block, uint32_t inverse);
+void     kont_metal_looped_encode_workspace_entry(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                                  uint32_t p_idx, uint32_t B, uint32_t H);
+void     kont_metal_looped_encode_cross_mixer(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                              uint32_t core_j, uint32_t p_idx, uint32_t B, uint32_t H);
+void     kont_metal_looped_encode_cd_hidden(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                            uint32_t B, uint32_t H, float omega, uint32_t rms_match);
+int      kont_metal_looped_encode_lora_add(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                           int is_coda, uint32_t idx, int32_t p_idx, int target_id,
+                                           id<MTLBuffer> bufX, id<MTLBuffer> bufY, uint32_t B);
+int      kont_metal_looped_has_mlp_up_lora(kont_metal_ctx_t *mc, int is_coda, uint32_t idx);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */

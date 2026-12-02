@@ -633,6 +633,18 @@ int kont_quantize_f32_to_dtype(const float *src, uint32_t rows, uint32_t cols,
         }
         return 1;
     }
+    if (dtype == KONT_DTYPE_PTQ1_0) {
+        if ((cols & 127u) != 0u) return 0;
+        uint32_t nb = cols / 128u;
+        uint8_t *p = dst_buf;
+        for (uint32_t r = 0u; r < rows; ++r) {
+            for (uint32_t b = 0u; b < nb; ++b) {
+                kont_quantize_f32_to_ptq1_0_block(src + (size_t)r * cols + (size_t)b * 128u, p);
+                p += 28u;
+            }
+        }
+        return 1;
+    }
     return 0;
 }
 
@@ -643,9 +655,11 @@ static int load_hf_matrix_typed(kont_weight_tensor_t *wt, uint32_t rows, uint32_
     char dtype[16];
     size_t s0 = 0, s1 = 0;
     if (!kont_hf_shards_find(hs, tname, &sh, dtype, &s0, &s1)) return 0;
-    /* Fall back cleanly to Q8_0 for tensors whose K is not 256-aligned under Q4_K_M/Q6_K. */
+    /* Fall back cleanly to Q8_0 for tensors whose K is not superblock-aligned. */
     kont_dtype_t eff_dt = target_dtype;
     if ((eff_dt == KONT_DTYPE_Q4_K_M || eff_dt == KONT_DTYPE_Q6_K) && (cols & 255u) != 0u) {
+        eff_dt = KONT_DTYPE_Q8_0;
+    } else if (eff_dt == KONT_DTYPE_PTQ1_0 && (cols & 127u) != 0u) {
         eff_dt = KONT_DTYPE_Q8_0;
     }
     size_t out_bytes = kont_dtype_matrix_bytes(eff_dt, rows, cols);
