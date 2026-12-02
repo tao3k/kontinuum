@@ -46,7 +46,7 @@ struct MlaParams {
     uint sparse_topk_blocks;
     uint dt_uk;
     uint dt_uv;
-    uint _pad;
+    uint amx_proj_flags;
     float rope_theta;
     float rms_eps;
 };
@@ -433,13 +433,16 @@ kernel void kont_msl_mla_absorbed_attn_split8_0ulp(
     device float*       q_abs  = qabs_buf + hb_idx * ulong(p.r_kv);
     device float*       o_lat  = olat_buf + hb_idx * ulong(p.r_kv);
 
-    /* Step A: Parallel W_uk^T absorption into q_nope across all 256 threads */
-    for (uint r = tid; r < p.r_kv; r += 256u) {
-        float acc = 0.0f;
-        for (uint d = 0u; d < p.d_nope; ++d) {
-            acc += kont_read_wt_elem_8dt(W_uk, p.q4_off_uk, h * p.d_nope + d, r, p.r_kv, p.dt_uk) * q_nope[d];
+    /* Step A: Parallel W_uk^T absorption into q_nope across all 256 threads
+     *         (skipped when precomputed by batched 9-dtype AMX W_uk kernel). */
+    if ((p.amx_proj_flags & 1u) == 0u) {
+        for (uint r = tid; r < p.r_kv; r += 256u) {
+            float acc = 0.0f;
+            for (uint d = 0u; d < p.d_nope; ++d) {
+                acc += kont_read_wt_elem_8dt(W_uk, p.q4_off_uk, h * p.d_nope + d, r, p.r_kv, p.dt_uk) * q_nope[d];
+            }
+            q_abs[r] = acc;
         }
-        q_abs[r] = acc;
     }
 
     uint  pos      = pos_buf[b];
@@ -590,16 +593,19 @@ kernel void kont_msl_mla_absorbed_attn_split8_0ulp(
     }
     threadgroup_barrier(mem_flags::mem_device);
 
-    /* Step E: Simdgroup-parallel W_uv projection across all 8 weight dtypes */
-    device float* oh = out_buf + ulong(b) * ulong(p.H) + ulong(h) * ulong(p.d_v);
-    for (uint d = sg; d < p.d_v; d += 8u) {
-        uint row = h * p.d_v + d;
-        float part = 0.0f;
-        for (uint r = lane; r < p.r_kv; r += 32u) {
-            part += kont_read_wt_elem_8dt(W_uv, p.q4_off_uv, row, r, p.r_kv, p.dt_uv) * o_lat[r];
+    /* Step E: Simdgroup-parallel W_uv projection across all 9 weight dtypes
+     *         (skipped when followed by batched 9-dtype AMX W_uv kernel). */
+    if ((p.amx_proj_flags & 2u) == 0u) {
+        device float* oh = out_buf + ulong(b) * ulong(p.H) + ulong(h) * ulong(p.d_v);
+        for (uint d = sg; d < p.d_v; d += 8u) {
+            uint row = h * p.d_v + d;
+            float part = 0.0f;
+            for (uint r = lane; r < p.r_kv; r += 32u) {
+                part += kont_read_wt_elem_8dt(W_uv, p.q4_off_uv, row, r, p.r_kv, p.dt_uv) * o_lat[r];
+            }
+            float val = kont_simd_reduce_sum_0ulp(part);
+            if (lane == 0u) oh[d] = val;
         }
-        float val = kont_simd_reduce_sum_0ulp(part);
-        if (lane == 0u) oh[d] = val;
     }
 }
 

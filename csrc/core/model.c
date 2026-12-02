@@ -463,6 +463,7 @@ void kont_batch_ctx_destroy(kont_batch_ctx_t *bc) {
     free(bc->spec_ssm_ring);
     kont_hybrid_ssm_cpu_scratch_destroy(bc->ssm_cpu_scratch);
     kont_mla_moe_cpu_scratch_destroy(bc->mla_moe_cpu_scratch);
+    free(bc->gqa_worker_att);
     free(bc);
 }
 

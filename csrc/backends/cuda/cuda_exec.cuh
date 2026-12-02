@@ -83,6 +83,8 @@ typedef struct {
     float              *d_HB;
     float              *d_HB2;
     float              *d_mla_q;
+    float              *d_mla_ckv;
+    float              *d_mla_kpe;
     float              *d_mla_lat;
     float              *d_mla_qabs;
     float              *d_mla_olat;
@@ -101,6 +103,7 @@ typedef struct {
     float              *d_moe_hb;
     float              *d_moe_out_bk;
     float              *d_sh_hb;
+    float              *d_sh_out;
     /* Dynamically sized Hybrid Gated DeltaNet SSM device scratch (NULL for non-SSM) */
     float              *d_ssm_qkv;
     float              *d_ssm_qkv_act;
@@ -213,13 +216,14 @@ static void cuda_ctx_destroy(void *ctx) {
     cudaFree(cc->d_X); cudaFree(cc->d_XB); cudaFree(cc->d_XB2);
     cudaFree(cc->d_Q); cudaFree(cc->d_K); cudaFree(cc->d_V);
     cudaFree(cc->d_HB); cudaFree(cc->d_HB2);
-    cudaFree(cc->d_mla_q); cudaFree(cc->d_mla_lat); cudaFree(cc->d_mla_qabs);
+    cudaFree(cc->d_mla_q); cudaFree(cc->d_mla_ckv); cudaFree(cc->d_mla_kpe);
+    cudaFree(cc->d_mla_lat); cudaFree(cc->d_mla_qabs);
     cudaFree(cc->d_mla_olat); cudaFree(cc->d_mla_blk_scores); cudaFree(cc->d_mla_blk_sel);
     cudaFree(cc->d_moe_top_idx); cudaFree(cc->d_moe_top_w); cudaFree(cc->d_moe_probs);
     cudaFree(cc->d_moe_sel); cudaFree(cc->d_moe_used);
     cudaFree(cc->d_moe_counts); cudaFree(cc->d_moe_offsets); cudaFree(cc->d_moe_cursors);
     cudaFree(cc->d_moe_sorted_b); cudaFree(cc->d_moe_sorted_k);
-    cudaFree(cc->d_moe_hb); cudaFree(cc->d_moe_out_bk); cudaFree(cc->d_sh_hb);
+    cudaFree(cc->d_moe_hb); cudaFree(cc->d_moe_out_bk); cudaFree(cc->d_sh_hb); cudaFree(cc->d_sh_out);
     cudaFree(cc->d_ssm_qkv); cudaFree(cc->d_ssm_qkv_act); cudaFree(cc->d_ssm_z);
     cudaFree(cc->d_ssm_a); cudaFree(cc->d_ssm_b); cudaFree(cc->d_ssm_o);
     cudaFree(cc->d_ssm_conv_work); cudaFree(cc->d_ssm_S_work);
@@ -288,6 +292,8 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
     if (ok && is_mla) {
         uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
         ok = (cudaMalloc((void **)&cc->d_mla_q,          (size_t)B * m->n_heads * q_hd * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_mla_ckv,        (size_t)B * m->mla_kv_lora_rank * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_mla_kpe,        (size_t)B * m->mla_qk_rope_dim * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_mla_lat,        (size_t)B * m->mla_latent_dim * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_mla_qabs,       (size_t)B * m->n_heads * m->mla_kv_lora_rank * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_mla_olat,       (size_t)B * m->n_heads * m->mla_kv_lora_rank * sizeof(float)) == cudaSuccess) &&
@@ -332,7 +338,8 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
              (cudaMalloc((void **)&cc->d_moe_sorted_k, (size_t)B * K * sizeof(uint32_t)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_moe_hb,       (size_t)B * K * m->moe_ffn_dim * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_moe_out_bk,   (size_t)B * K * H * sizeof(float)) == cudaSuccess) &&
-             (cudaMalloc((void **)&cc->d_sh_hb,        (m->shared_ffn_dim > 0u ? (size_t)B * m->shared_ffn_dim * sizeof(float) : 16u)) == cudaSuccess);
+             (cudaMalloc((void **)&cc->d_sh_hb,        (m->shared_ffn_dim > 0u ? (size_t)B * m->shared_ffn_dim * sizeof(float) : 16u)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_sh_out,       (m->shared_ffn_dim > 0u ? (size_t)B * H * sizeof(float) : 16u)) == cudaSuccess);
     }
     if (!ok) { cuda_ctx_destroy(cc); return NULL; }
     return cc;
@@ -468,15 +475,24 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
     const uint8_t *w_emb = cu_wt_ptr_and_meta(cc, &m->wt_tok_embed, m->tok_embed, m->vocab_size, H, &dt_emb, &off_emb);
     cu_launch_embed_8dt_0ulp(stream, w_emb, cc->d_tokens, cc->d_X, B, H, dt_emb, off_emb);
 
+    /* Hoist Layer-0 pre-attention RMSNorm once; subsequent layer transitions fuse
+     * post-FFN residual reduction + next rms_att / rms_final in a single 256-thread pass. */
+    if (mspec->n_layers > 0u) {
+        cu_launch_rmsnorm_0ulp(stream, cc->d_X, m->layers[0].rms_att, cc->d_XB, B, H, m->rms_eps);
+    }
+
     uint32_t ssm_layer_slot = 0u;
     for (uint32_t l = 0u; l < mspec->n_layers; ++l) {
         const kont_layer_weights_t *lw = &m->layers[l];
         const int is_ssm_layer = (is_ssm && m->layer_kinds && m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
+        const float *next_rms = (l + 1u < mspec->n_layers)
+            ? m->layers[l + 1u].rms_att
+            : (compute_logits ? m->rms_final : NULL);
         int attn_ran = 0;
         for (uint32_t oi = 0u; oi < mspec->layer_op_count; ++oi) {
             kont_graph_op_kind_t op = mspec->layer_ops[oi];
             if (op == KONT_GRAPH_OP_RMSNORM_ATT) {
-                cu_launch_rmsnorm_0ulp(stream, cc->d_X, lw->rms_att, cc->d_XB, B, H, m->rms_eps);
+                /* Already computed by Layer-0 hoist or fused into previous layer's post-FFN kernel. */
             } else if (!attn_ran && (op == KONT_GRAPH_OP_SSM_DELTANET ||
                                      op == KONT_GRAPH_OP_MLA_LATENT_PROJ ||
                                      op == KONT_GRAPH_OP_QKV_PROJ)) {
@@ -528,25 +544,17 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 cc->arena->bytes_per_block, slot_b, kv_dt, m->rope_neox, m->mla_sparse_topk_blocks,
                 dt_dkv, dt_kr, dt_uk, dt_uv, m->rope_theta, m->rms_eps
             };
-#if defined(KONT_CUDA_CI_HOST_HARNESS)
-            for (uint32_t b = 0u; b < B; ++b) {
-                for (uint32_t h = 0u; h < m->n_heads; ++h) {
-                    blockIdx = dim3(h, b, 0u); threadIdx = dim3(0u, 0u, 0u);
-                    kont_cu_mla_q_rope_0ulp(cc->d_XB, w_q, cc->d_positions, cc->d_mla_q, B, H, m->n_heads,
-                                            m->mla_qk_nope_dim, m->mla_qk_rope_dim, m->rope_neox, m->rope_theta, dt_q, off_q);
-                }
-                blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
-                kont_cu_mla_compress_scatter_0ulp(cc->d_XB, w_dkv, lw->mla_kv_norm, w_kr, cc->d_positions,
-                                                  cc->d_page_table, cc->arena->slab_mem, cc->d_mla_lat, mp);
-            }
-#else
-            kont_cu_mla_q_rope_0ulp<<<dim3(m->n_heads, B, 1u), dim3(32u, 1u, 1u), 0, stream>>>(
-                cc->d_XB, w_q, cc->d_positions, cc->d_mla_q, B, H, m->n_heads,
-                m->mla_qk_nope_dim, m->mla_qk_rope_dim, m->rope_neox, m->rope_theta, dt_q, off_q);
-            kont_cu_mla_compress_scatter_0ulp<<<dim3(B, 1u, 1u), dim3(32u, 1u, 1u), 0, stream>>>(
-                cc->d_XB, w_dkv, lw->mla_kv_norm, w_kr, cc->d_positions,
-                cc->d_page_table, cc->arena->slab_mem, cc->d_mla_lat, mp);
-#endif
+            const uint8_t *mla_Ws[3] = { w_q, w_dkv, w_kr };
+            float         *mla_Cs[3] = { cc->d_mla_q, cc->d_mla_ckv, cc->d_mla_kpe };
+            const uint32_t mla_Ns[3] = { m->n_heads * q_hd, m->mla_kv_lora_rank, m->mla_qk_rope_dim };
+            const uint32_t mla_ds[3] = { dt_q, dt_dkv, dt_kr };
+            const uint64_t mla_os[3] = { off_q, off_dkv, off_kr };
+            cu_launch_multi_proj_9dt(stream, cc->d_XB, 3u, mla_Ws, mla_Cs, mla_Ns, mla_ds, mla_os, B, H);
+            cu_launch_mla_q_rope_inplace_0ulp(stream, cc->d_mla_q, cc->d_positions, B, m->n_heads,
+                                              m->mla_qk_nope_dim, m->mla_qk_rope_dim, m->rope_neox, m->rope_theta);
+            cu_launch_mla_norm_rope_scatter_0ulp(stream, cc->d_mla_ckv, lw->mla_kv_norm, cc->d_mla_kpe,
+                                                 cc->d_positions, cc->d_page_table, cc->arena->slab_mem,
+                                                 cc->d_mla_lat, mp);
             cu_launch_flash_mla_dsa_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
                                          cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
                                          cc->d_mla_blk_scores, cc->d_mla_blk_sel, mp);
@@ -598,40 +606,34 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                     B, H, m->n_routed_experts, m->n_experts_per_tok, m->moe_ffn_dim, m->shared_ffn_dim,
                     m->moe_norm_topk_prob, m->moe_routing_kind, dt_r, dt_g, dt_u, dt_d, dt_sg, dt_su, dt_sd
                 };
+                cu_launch_matvec(stream, cc->d_XB, wr, cc->d_moe_probs, B, m->n_routed_experts, H, dt_r, off_r);
+                cu_launch_moe_router_select_topk_0ulp(stream, cc->d_moe_probs, lw->moe_router_bias,
+                                                      cc->d_moe_top_idx, cc->d_moe_top_w,
+                                                      cc->d_moe_sel, cc->d_moe_used, moep);
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
-                for (uint32_t b = 0u; b < B; ++b) {
-                    blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
-                    kont_cu_moe_router_topk_0ulp(cc->d_XB, wr, lw->moe_router_bias, cc->d_moe_top_idx, cc->d_moe_top_w,
-                                                 cc->d_moe_probs, cc->d_moe_sel, cc->d_moe_used, moep);
-                }
                 blockIdx = dim3(0u, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
                 kont_cu_moe_build_group_plan(cc->d_moe_top_idx, cc->d_moe_counts, cc->d_moe_offsets,
                                              cc->d_moe_cursors, cc->d_moe_sorted_b, cc->d_moe_sorted_k,
                                              B, m->n_routed_experts, m->n_experts_per_tok);
-                cu_launch_moe_grouped_fused_9dt(stream, cc->d_XB, wg, wu, wd,
-                                                cc->d_moe_counts, cc->d_moe_offsets,
-                                                cc->d_moe_sorted_b, cc->d_moe_sorted_k,
-                                                cc->d_moe_hb, cc->d_moe_out_bk, moep);
-                for (uint32_t b = 0u; b < B; ++b) {
-                    blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
-                    kont_cu_moe_canonical_reduce_0ulp(cc->d_XB, cc->d_moe_out_bk, cc->d_moe_top_w,
-                                                      wsg, wsu, wsd, cc->d_sh_hb, cc->d_X, moep);
-                }
 #else
-                kont_cu_moe_router_topk_0ulp<<<dim3(B, 1u, 1u), dim3(32u, 1u, 1u), 0, stream>>>(
-                    cc->d_XB, wr, lw->moe_router_bias, cc->d_moe_top_idx, cc->d_moe_top_w,
-                    cc->d_moe_probs, cc->d_moe_sel, cc->d_moe_used, moep);
                 kont_cu_moe_build_group_plan<<<dim3(1u, 1u, 1u), dim3(KONT_CU_CORE_TG, 1u, 1u), 0, stream>>>(
                     cc->d_moe_top_idx, cc->d_moe_counts, cc->d_moe_offsets,
                     cc->d_moe_cursors, cc->d_moe_sorted_b, cc->d_moe_sorted_k,
                     B, m->n_routed_experts, m->n_experts_per_tok);
+#endif
                 cu_launch_moe_grouped_fused_9dt(stream, cc->d_XB, wg, wu, wd,
                                                 cc->d_moe_counts, cc->d_moe_offsets,
                                                 cc->d_moe_sorted_b, cc->d_moe_sorted_k,
                                                 cc->d_moe_hb, cc->d_moe_out_bk, moep);
-                kont_cu_moe_canonical_reduce_0ulp<<<dim3(B, 1u, 1u), dim3(32u, 1u, 1u), 0, stream>>>(
-                    cc->d_XB, cc->d_moe_out_bk, cc->d_moe_top_w, wsg, wsu, wsd, cc->d_sh_hb, cc->d_X, moep);
-#endif
+                if (m->shared_ffn_dim > 0u && wsg && wsu && wsd) {
+                    cu_launch_fused_gate_up_swiglu_9dt(stream, cc->d_XB, wsg, wsu, cc->d_sh_hb,
+                                                       B, m->shared_ffn_dim, H, dt_sg, off_sg, dt_su, off_su);
+                    cu_launch_matvec(stream, cc->d_sh_hb, wsd, cc->d_sh_out, B, H, m->shared_ffn_dim, dt_sd, off_sd);
+                }
+                cu_launch_moe_canonical_reduce_rmsnorm_0ulp(stream, cc->d_moe_out_bk, cc->d_moe_top_w,
+                                                            (m->shared_ffn_dim > 0u && wsd) ? cc->d_sh_out : NULL,
+                                                            cc->d_X, next_rms, next_rms ? cc->d_XB : NULL,
+                                                            B, H, m->n_experts_per_tok, m->shared_ffn_dim, m->rms_eps);
             } else if (op == KONT_GRAPH_OP_DENSE_SWIGLU_FFN) {
                 uint32_t dt_g, dt_u, dt_d; uint64_t off_g, off_u, off_d;
                 const uint8_t *wg = cu_wt_ptr_and_meta(cc, &lw->wt_gate, lw->w_gate, F, H, &dt_g, &off_g);
@@ -640,7 +642,11 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 cu_launch_fused_gate_up_swiglu_9dt(stream, cc->d_XB, wg, wu, cc->d_HB,
                                                    B, F, H, dt_g, off_g, dt_u, off_u);
                 cu_launch_matvec(stream, cc->d_HB, wd, cc->d_XB2, B, H, F, dt_d, off_d);
-                cu_launch_residual_add_0ulp(stream, cc->d_X, cc->d_XB2, B * H);
+                if (next_rms) {
+                    cu_launch_residual_add_rmsnorm_0ulp(stream, cc->d_X, cc->d_XB2, next_rms, cc->d_XB, B, H, m->rms_eps);
+                } else {
+                    cu_launch_residual_add_0ulp(stream, cc->d_X, cc->d_XB2, B * H);
+                }
             }
         }
     }
@@ -651,7 +657,9 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
     }
 
     if (compute_logits) {
-        cu_launch_rmsnorm_0ulp(stream, cc->d_X, m->rms_final, cc->d_XB, B, H, m->rms_eps);
+        if (mspec->n_layers == 0u) {
+            cu_launch_rmsnorm_0ulp(stream, cc->d_X, m->rms_final, cc->d_XB, B, H, m->rms_eps);
+        }
         uint32_t dt_lm; uint64_t off_lm;
         const uint8_t *w_lm = cu_wt_ptr_and_meta(cc, &m->wt_lm_head, m->lm_head, m->vocab_size, H, &dt_lm, &off_lm);
         cu_launch_matvec(stream, cc->d_XB, w_lm, slot->slot_logits, B, m->vocab_size, H, dt_lm, off_lm);

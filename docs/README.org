@@ -18,7 +18,7 @@ empirical evaluation reports for Kontinuum.
 
 * Architecture Decision Records ([[file:../dev/architecture/README.org][Living Architecture Index]])
 
-- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 56 architecture specs, ADRs & audits)]]
+- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 58 architecture specs, ADRs & audits)]]
 - [[file:../dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]]
 - [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate (Zero Rust Sidecar)]]
 - [[file:../dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]]
@@ -59,6 +59,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0036-declarative-graph-fusion-mlir-boundary-and-cuda-parity.org][ADR 0036 — Declarative Scheme Graph-IR Frontier Fusion, Layer-4 Offline MLIR / SonicBoom C-ABI Admission Boundary & Cross-Backend 9-Dtype CUDA Parity]]
 - [[file:../dev/architecture/runtime/portable-state-moe-4sg-and-cuda-core-parallel.org][Runtime — State-Aware Portable Cross-Node Checkpoints, Zero-Churn Parallel CPU MLA/MoE, Metal 4-Simdgroup 8x64 AMX MoE & Parallel CUDA Core Kernels]]
 - [[file:../dev/architecture/adr-0037-piecewise-graph-capture-cbmc-and-pbt-assurance.org][ADR 0037 — Piecewise Graph Capture, 128-Bit Vectorized Metal Loads, CBMC Bit-Accurate C11/PSO Verification & Official :clan/poo/testing PBT]]
+- [[file:../dev/architecture/runtime/parallel-cpu-gqa-metal-amx-mla-and-cuda-parity.org][Compute — Parallel SIMD CPU GQA Attention, Metal Batched AMX MLA Projections & CUDA Cross-Layer Frontier Fusion]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

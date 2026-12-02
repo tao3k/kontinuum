@@ -344,6 +344,12 @@ struct kont_batch_ctx {
     /* Lazy zero-churn CPU MLA/MoE scratch (0 bytes on Metal/CUDA;
      * freed in `kont_batch_ctx_destroy`; Kontinuum.Runtime.PortableStateMoeParallel). */
     struct kont_mla_moe_cpu_scratch    *mla_moe_cpu_scratch;
+    /* Lazy zero-churn CPU parallel GQA per-worker att scratch (0 bytes on Metal/CUDA;
+     * freed in `kont_batch_ctx_destroy`; Kontinuum.Compute.ParallelAttentionAndFusion). */
+    float                              *gqa_worker_att;
+    size_t                              gqa_worker_att_stride;
+    uint32_t                            gqa_worker_att_workers;
+    uint32_t                            gqa_worker_att_reallocs;
 };
 
 typedef struct {
@@ -395,6 +401,8 @@ int32_t       kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_
 void          kont_mla_moe_cpu_scratch_destroy(struct kont_mla_moe_cpu_scratch *sc);
 size_t        kont_batch_ctx_mla_moe_cpu_scratch_bytes(const kont_batch_ctx_t *bc);
 uint32_t      kont_batch_ctx_mla_moe_cpu_scratch_reallocs(const kont_batch_ctx_t *bc);
+size_t        kont_batch_ctx_gqa_worker_att_bytes(const kont_batch_ctx_t *bc);
+uint32_t      kont_batch_ctx_gqa_worker_att_reallocs(const kont_batch_ctx_t *bc);
 int32_t       kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m);
 /* Hybrid Gated DeltaNet SSM internals (`hybrid_ssm.c` & `hybrid_ssm_cpu.c`) */
 typedef void (*kont_cpu_task_fn_t)(void *arg, uint32_t worker_id, uint32_t task_lo, uint32_t task_hi);

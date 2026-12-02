@@ -107,7 +107,8 @@
           tao3k/kontinuum/dev/proofs/quint/state-aware-prefix-boundary/interface
           tao3k/kontinuum/dev/proofs/quint/hybrid-ssm-simd-lineage-rollback/interface
           tao3k/kontinuum/dev/proofs/quint/checkpoint-moe-cuda-ssm/interface
-          tao3k/kontinuum/dev/proofs/quint/portable-state-moe-parallel/interface))
+          tao3k/kontinuum/dev/proofs/quint/portable-state-moe-parallel/interface
+          tao3k/kontinuum/dev/proofs/quint/parallel-attention-and-fusion/interface))
       (def selected (.call qualification .select owners))
       (check (= (length (.get selected spec)) (length owners)) => #t)
       ((.get selected admit-current)))))

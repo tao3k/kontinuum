@@ -632,4 +632,127 @@ static int verify_cuda_graph_capture_and_replay_0ulp(void) {
     return 0;
 }
 
+static int verify_cuda_mla_moe_cross_layer_fusion_0ulp(void) {
+    /* 1. Heterogeneous 9-dtype 3-way MLA Multi-Proj (MXFP4 + FP8 + Q4_K_M) + parallel
+     *    Q-RoPE & norm/rope/scatter vs unfused matvec + same post-ops (`memcmp == 0`),
+     *    and strict B=1 == B=7 == B=13 cross-batch invariance. */
+    const uint32_t H = 256u, n_h = 4u, d_np = 32u, d_rp = 32u, r_kv = 64u;
+    const uint32_t q_hd = d_np + d_rp, L = r_kv + d_rp;
+    const uint32_t Nq = n_h * q_hd, slot_b = kont_mla_slot_bytes(L, (uint32_t)KONT_DTYPE_Q8_0);
+    CHECK(slot_b > 0u);
+    const uint32_t tpb = 8u, blk_b = tpb * slot_b;
+    const float eps = 1e-6f;
+
+    std::vector<float> wq_f((size_t)Nq * H), wdkv_f((size_t)r_kv * H), wkr_f((size_t)d_rp * H);
+    for (size_t i = 0; i < wq_f.size(); ++i)   wq_f[i]   = 0.08f * std::sin((float)(i + 11u) * 0.031f);
+    for (size_t i = 0; i < wdkv_f.size(); ++i) wdkv_f[i] = 0.09f * std::cos((float)(i + 17u) * 0.029f);
+    for (size_t i = 0; i < wkr_f.size(); ++i)  wkr_f[i]  = 0.07f * std::sin((float)(i + 23u) * 0.037f);
+    uint64_t off_q = 0ULL, off_dkv = 0ULL, off_kr = 0ULL;
+    uint8_t *wq   = alloc_quant_mat_ci(wq_f.data(),   Nq,   H, KONT_DTYPE_MXFP4,  &off_q);
+    uint8_t *wdkv = alloc_fp8_2d_packed_ci(wdkv_f.data(), r_kv, H, 32u, 64u, 0.85f, &off_dkv);
+    uint8_t *wkr  = alloc_quant_mat_ci(wkr_f.data(),  d_rp, H, KONT_DTYPE_Q4_K_M, &off_kr);
+    CHECK(wq && wdkv && wkr);
+    std::vector<float> kv_norm(r_kv), x_row0(H);
+    for (uint32_t r = 0u; r < r_kv; ++r) kv_norm[r] = 0.8f + 0.2f * std::cos((float)r * 0.07f);
+    for (uint32_t k = 0u; k < H; ++k) x_row0[k] = 0.9f * std::sin((float)(k + 1u) * 0.043f);
+
+    const uint32_t Bs[3] = { 1u, 7u, 13u };
+    std::vector<float> b1_q(Nq);
+    std::vector<uint8_t> b1_slot(slot_b);
+    for (int bi = 0; bi < 3; ++bi) {
+        const uint32_t B = Bs[bi];
+        std::vector<float> X((size_t)B * H);
+        std::vector<uint32_t> pos(B);
+        std::vector<int32_t> pt((size_t)B * 2u, 0);
+        for (uint32_t b = 0u; b < B; ++b) {
+            float s = (b == 0u) ? 1.0f : (0.6f + 0.11f * (float)(b % 5u));
+            for (uint32_t k = 0u; k < H; ++k) X[(size_t)b * H + k] = x_row0[k] * s;
+            pos[b] = (b == 0u) ? 5u : (b % 7u);
+            pt[(size_t)b * 2u] = (int32_t)b;
+        }
+        std::vector<float> q_f((size_t)B * Nq), ckv_f((size_t)B * r_kv), kpe_f((size_t)B * d_rp), lat_f((size_t)B * L);
+        std::vector<float> q_u((size_t)B * Nq), ckv_u((size_t)B * r_kv), kpe_u((size_t)B * d_rp), lat_u((size_t)B * L);
+        std::vector<uint8_t> slab_f((size_t)B * blk_b, 0u), slab_u((size_t)B * blk_b, 0u);
+        const uint8_t *Ws[3] = { wq, wdkv, wkr };
+        float         *Cs[3] = { q_f.data(), ckv_f.data(), kpe_f.data() };
+        const uint32_t Ns[3] = { Nq, r_kv, d_rp };
+        const uint32_t ds[3] = { (uint32_t)KONT_DTYPE_MXFP4, (uint32_t)KONT_DTYPE_FP8_E4M3, (uint32_t)KONT_DTYPE_Q4_K_M };
+        const uint64_t os[3] = { off_q, off_dkv, off_kr };
+        kont_cu_mla_params_t mp;
+        std::memset(&mp, 0, sizeof(mp));
+        mp.B = B; mp.H = H; mp.n_heads = n_h; mp.r_kv = r_kv; mp.d_nope = d_np; mp.d_rope = d_rp;
+        mp.latent_dim = L; mp.tokens_per_block = tpb; mp.max_blocks_per_seq = 2u;
+        mp.block_bytes = blk_b; mp.slot_bytes = slot_b; mp.kv_dtype = (uint32_t)KONT_DTYPE_Q8_0;
+        mp.rope_neox = 1u; mp.rope_theta = 10000.0f; mp.rms_eps = eps;
+
+        cu_launch_multi_proj_9dt(NULL, X.data(), 3u, Ws, Cs, Ns, ds, os, B, H);
+        cu_launch_mla_q_rope_inplace_0ulp(NULL, q_f.data(), pos.data(), B, n_h, d_np, d_rp, 1u, 10000.0f);
+        cu_launch_mla_norm_rope_scatter_0ulp(NULL, ckv_f.data(), kv_norm.data(), kpe_f.data(),
+                                             pos.data(), pt.data(), slab_f.data(), lat_f.data(), mp);
+
+        cu_launch_matvec(NULL, X.data(), wq,   q_u.data(),   B, Nq,   H, ds[0], os[0]);
+        cu_launch_matvec(NULL, X.data(), wdkv, ckv_u.data(), B, r_kv, H, ds[1], os[1]);
+        cu_launch_matvec(NULL, X.data(), wkr,  kpe_u.data(), B, d_rp, H, ds[2], os[2]);
+        cu_launch_mla_q_rope_inplace_0ulp(NULL, q_u.data(), pos.data(), B, n_h, d_np, d_rp, 1u, 10000.0f);
+        cu_launch_mla_norm_rope_scatter_0ulp(NULL, ckv_u.data(), kv_norm.data(), kpe_u.data(),
+                                             pos.data(), pt.data(), slab_u.data(), lat_u.data(), mp);
+
+        CHECK(std::memcmp(q_f.data(), q_u.data(), q_f.size() * sizeof(float)) == 0);
+        CHECK(std::memcmp(slab_f.data(), slab_u.data(), slab_f.size()) == 0);
+        const uint8_t *row0_sl = slab_f.data() + (size_t)5u * slot_b;
+        if (bi == 0) {
+            std::memcpy(b1_q.data(), q_f.data(), (size_t)Nq * sizeof(float));
+            std::memcpy(b1_slot.data(), row0_sl, slot_b);
+        } else {
+            CHECK(std::memcmp(b1_q.data(), q_f.data(), (size_t)Nq * sizeof(float)) == 0);
+            CHECK(std::memcmp(b1_slot.data(), row0_sl, slot_b) == 0);
+        }
+    }
+    std::free(wq); std::free(wdkv); std::free(wkr);
+
+    /* 2. Cross-layer fused MoE canonical reduce + shared expert + next RMSNorm ==
+     *    unfused canonical reduce + standalone kont_cu_rmsnorm_0ulp (`memcmp == 0`). */
+    const uint32_t Hm = 384u, K = 4u, F_sh = 128u;
+    std::vector<float> rms_w(Hm), ref_xf(Hm), ref_xbf(Hm);
+    for (uint32_t h = 0u; h < Hm; ++h) rms_w[h] = 0.75f + 0.25f * std::sin((float)h * 0.037f);
+    for (int bi = 0; bi < 3; ++bi) {
+        const uint32_t B = Bs[bi];
+        std::vector<float> moe_out((size_t)B * K * Hm), top_w((size_t)B * K), sh_out((size_t)B * Hm);
+        std::vector<float> xf((size_t)B * Hm), xu((size_t)B * Hm), xbf((size_t)B * Hm), xbu((size_t)B * Hm);
+        for (uint32_t b = 0u; b < B; ++b) {
+            float sc = (b == 0u) ? 1.0f : (0.55f + 0.13f * (float)(b % 5u));
+            for (uint32_t k = 0u; k < K; ++k) {
+                top_w[(size_t)b * K + k] = (0.15f + 0.07f * (float)k) * (b == 0u ? 1.0f : 0.9f);
+                for (uint32_t h = 0u; h < Hm; ++h) {
+                    moe_out[((size_t)b * K + k) * Hm + h] =
+                        0.4f * std::sin((float)(h * 5u + k * 13u + 1u) * 0.021f) * sc;
+                }
+            }
+            for (uint32_t h = 0u; h < Hm; ++h) {
+                sh_out[(size_t)b * Hm + h] = 0.3f * std::cos((float)(h * 3u + 2u) * 0.029f) * sc;
+                xf[(size_t)b * Hm + h] = 0.7f * std::sin((float)(h + 7u) * 0.017f) * sc;
+                xu[(size_t)b * Hm + h] = xf[(size_t)b * Hm + h];
+            }
+        }
+        cu_launch_moe_canonical_reduce_rmsnorm_0ulp(NULL, moe_out.data(), top_w.data(), sh_out.data(),
+                                                    xf.data(), rms_w.data(), xbf.data(),
+                                                    B, Hm, K, F_sh, eps);
+        cu_launch_moe_canonical_reduce_rmsnorm_0ulp(NULL, moe_out.data(), top_w.data(), sh_out.data(),
+                                                    xu.data(), NULL, NULL,
+                                                    B, Hm, K, F_sh, eps);
+        cu_launch_rmsnorm_0ulp(NULL, xu.data(), rms_w.data(), xbu.data(), B, Hm, eps);
+
+        CHECK(std::memcmp(xf.data(),  xu.data(),  xf.size()  * sizeof(float)) == 0);
+        CHECK(std::memcmp(xbf.data(), xbu.data(), xbf.size() * sizeof(float)) == 0);
+        if (bi == 0) {
+            std::memcpy(ref_xf.data(),  xf.data(),  (size_t)Hm * sizeof(float));
+            std::memcpy(ref_xbf.data(), xbf.data(), (size_t)Hm * sizeof(float));
+        } else {
+            CHECK(std::memcmp(ref_xf.data(),  xf.data(),  (size_t)Hm * sizeof(float)) == 0);
+            CHECK(std::memcmp(ref_xbf.data(), xbf.data(), (size_t)Hm * sizeof(float)) == 0);
+        }
+    }
+    return 0;
+}
+
 #endif /* KONT_VERIFY_CUDA_VMM_SUITES_HPP */

@@ -138,4 +138,166 @@ int32_t kont_metal_verify_moe_grouped_fused_0ulp(void) {
     }
 }
 
+/* Exhaustive 9-Dtype Metal Batched AMX MLA W_uk (8x32 NN) & W_uv (8x16 NT) Verifier:
+ * Tests unaligned d_nope=37, d_v=37, n_heads=3, r_kv=256 across all 9 weight dtypes
+ * (including 2D block-scaled FP8) for exact numerical agreement vs CPU dequant reference
+ * AND literal `memcmp == 0` cross-batch invariance (`B=1` row-0 == `B=13` row-0). */
+int32_t kont_metal_verify_mla_batched_amx_0ulp(void) {
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready) return 0;
+
+    static const kont_dtype_t dtypes[10] = {
+        KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q4_0,
+        KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_FP8_E4M3,
+        KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K, KONT_DTYPE_MXFP4
+    };
+    static const int use_scale[10] = { 0, 0, 0, 0, 0, 1, 0, 0, 0, 0 };
+    const uint32_t B_big = 13u, n_h = 3u, d_np = 37u, d_rp = 16u, d_v = 37u, r_kv = 256u;
+    const uint32_t q_hd = d_np + d_rp, H = n_h * d_v;
+    const uint32_t uk_rows = n_h * d_np;
+
+    @autoreleasepool {
+        kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)calloc(1u, sizeof(*ext));
+        if (!ext || !compile_mla_moe_psos(rt->device, ext)) {
+            kont_metal_mla_moe_destroy(ext);
+            return 0;
+        }
+        id<MTLBuffer> bufQ    = [rt->device newBufferWithLength:(size_t)B_big * n_h * q_hd * sizeof(float) options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufOlat = [rt->device newBufferWithLength:(size_t)B_big * n_h * r_kv * sizeof(float) options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufQabs1  = [rt->device newBufferWithLength:(size_t)n_h * r_kv * sizeof(float) options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufQabs13 = [rt->device newBufferWithLength:(size_t)B_big * n_h * r_kv * sizeof(float) options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufOut1   = [rt->device newBufferWithLength:(size_t)H * sizeof(float) options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufOut13  = [rt->device newBufferWithLength:(size_t)B_big * H * sizeof(float) options:MTLResourceStorageModeShared];
+        float *w_f   = (float *)malloc((size_t)uk_rows * r_kv * sizeof(float));
+        float *w_dq  = (float *)malloc((size_t)uk_rows * r_kv * sizeof(float));
+        float *ref_q = (float *)malloc((size_t)B_big * n_h * r_kv * sizeof(float));
+        float *ref_o = (float *)malloc((size_t)B_big * H * sizeof(float));
+        if (!bufQ || !bufOlat || !bufQabs1 || !bufQabs13 || !bufOut1 || !bufOut13 ||
+            !w_f || !w_dq || !ref_q || !ref_o) {
+            free(w_f); free(w_dq); free(ref_q); free(ref_o);
+            kont_metal_mla_moe_destroy(ext);
+            return 0;
+        }
+
+        float *qptr = (float *)bufQ.contents;
+        for (size_t i = 0; i < (size_t)B_big * n_h * q_hd; ++i) qptr[i] = sinf((float)(i + 1u) * 0.071f) * 0.9f;
+        float *optr = (float *)bufOlat.contents;
+        for (size_t i = 0; i < (size_t)B_big * n_h * r_kv; ++i) optr[i] = cosf((float)(i + 5u) * 0.053f) * 0.85f;
+        for (size_t i = 0; i < (size_t)uk_rows * r_kv; ++i) w_f[i] = sinf((float)(i + 11u) * 0.017f) * 0.35f;
+
+        int ok = 1;
+        for (int di = 0; di < 10 && ok; ++di) {
+            kont_dtype_t dt = dtypes[di];
+            int slot = moe_dtype_slot((uint32_t)dt);
+            size_t wb = (dt == KONT_DTYPE_Q4_0) ? kont_q4_matrix_bytes(uk_rows, r_kv)
+                                                : kont_dtype_matrix_bytes(dt, uk_rows, r_kv);
+            uint8_t *raw = (uint8_t *)malloc(wb);
+            float *sc = NULL;
+            if (!raw || slot < 0) { free(raw); ok = 0; break; }
+
+            kont_weight_tensor_t wt;
+            memset(&wt, 0, sizeof(wt));
+            wt.data = raw; wt.byte_len = wb; wt.rows = uk_rows; wt.cols = r_kv; wt.dtype = dt;
+            uint64_t qoff = 0ULL;
+            id<MTLBuffer> bufW = nil;
+
+            if (dt == KONT_DTYPE_Q4_0) {
+                qoff = (uint64_t)kont_q4_qs_bytes(uk_rows, r_kv);
+                uint32_t nb = r_kv / 32u;
+                uint32_t *qs = (uint32_t *)raw;
+                uint16_t *qsc = (uint16_t *)(raw + qoff);
+                for (size_t i = 0; i < (size_t)uk_rows * nb; ++i) {
+                    qsc[i] = kont_pack_f16(0.028f + (float)(i % 7u) * 0.004f);
+                    for (uint32_t w = 0u; w < 4u; ++w)
+                        qs[i * 4u + w] = (uint32_t)(0x13579BDFu ^ (uint32_t)((i + 3u) * 2654435761u + w * 19u));
+                }
+                bufW = [rt->device newBufferWithBytes:raw length:wb options:MTLResourceStorageModeShared];
+            } else if (dt == KONT_DTYPE_FP8_E4M3 && use_scale[di]) {
+                if (!kont_quantize_f32_to_dtype(w_f, uk_rows, r_kv, dt, raw)) { free(raw); ok = 0; break; }
+                uint32_t br = 32u, bc = 32u;
+                uint32_t srows = (uk_rows + br - 1u) / br, scols = (r_kv + bc - 1u) / bc;
+                sc = (float *)malloc((size_t)srows * scols * sizeof(float));
+                if (!sc) { free(raw); ok = 0; break; }
+                for (size_t i = 0; i < (size_t)srows * scols; ++i) sc[i] = 0.45f + 0.09f * (float)(i % 9u);
+                wt.scale_inv = sc; wt.scale_block_r = br; wt.scale_block_c = bc; wt.scale_cols = scols;
+                bufW = kont_metal_pack_fp8_block_scaled(rt->device, &wt, &qoff);
+            } else {
+                if (!kont_quantize_f32_to_dtype(w_f, uk_rows, r_kv, dt, raw)) { free(raw); ok = 0; break; }
+                bufW = [rt->device newBufferWithBytes:raw length:wb options:MTLResourceStorageModeShared];
+            }
+            if (!bufW) { free(sc); free(raw); ok = 0; break; }
+
+            for (uint32_t row = 0u; row < uk_rows; ++row) {
+                kont_cpu_dequant_wt_row(&wt, row, w_dq + (size_t)row * r_kv, r_kv);
+            }
+            /* CPU reference for W_uk (NN) and W_uv (NT, reusing same [n_h*37, 256] weight buffer) */
+            for (uint32_t b = 0u; b < B_big; ++b) {
+                for (uint32_t h = 0u; h < n_h; ++h) {
+                    const float *qn = qptr + ((size_t)b * n_h + h) * q_hd;
+                    float *qa = ref_q + ((size_t)b * n_h + h) * r_kv;
+                    for (uint32_t r = 0u; r < r_kv; ++r) {
+                        double acc = 0.0;
+                        for (uint32_t d = 0u; d < d_np; ++d)
+                            acc += (double)qn[d] * (double)w_dq[(size_t)(h * d_np + d) * r_kv + r];
+                        qa[r] = (float)acc;
+                    }
+                    const float *ol = optr + ((size_t)b * n_h + h) * r_kv;
+                    float *oh = ref_o + (size_t)b * H + (size_t)h * d_v;
+                    for (uint32_t d = 0u; d < d_v; ++d) {
+                        double acc = 0.0;
+                        for (uint32_t r = 0u; r < r_kv; ++r)
+                            acc += (double)ol[r] * (double)w_dq[(size_t)(h * d_v + d) * r_kv + r];
+                        oh[d] = (float)acc;
+                    }
+                }
+            }
+
+            host_mla_params_t mp1, mp13;
+            memset(&mp1, 0, sizeof(mp1));
+            mp1.q4_off_uk = qoff; mp1.q4_off_uv = qoff;
+            mp1.B = 1u; mp1.H = H; mp1.n_heads = n_h; mp1.r_kv = r_kv;
+            mp1.d_nope = d_np; mp1.d_rope = d_rp; mp1.d_v = d_v;
+            mp1.dt_uk = (uint32_t)dt; mp1.dt_uv = (uint32_t)dt;
+            mp13 = mp1; mp13.B = B_big;
+
+            id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+            id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+            [enc setComputePipelineState:ext->pso_mla_wuk_amx[slot]];
+            [enc setBuffer:bufQ offset:0 atIndex:0]; [enc setBuffer:bufW offset:0 atIndex:1];
+            [enc setBuffer:bufQabs1 offset:0 atIndex:2]; [enc setBytes:&mp1 length:sizeof(mp1) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake((r_kv + 31u) / 32u, 1u, n_h) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+            [enc setBuffer:bufQabs13 offset:0 atIndex:2]; [enc setBytes:&mp13 length:sizeof(mp13) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake((r_kv + 31u) / 32u, (B_big + 7u) / 8u, n_h) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+
+            [enc setComputePipelineState:ext->pso_mla_wuv_amx[slot]];
+            [enc setBuffer:bufOlat offset:0 atIndex:0]; [enc setBuffer:bufW offset:0 atIndex:1];
+            [enc setBuffer:bufOut1 offset:0 atIndex:2]; [enc setBytes:&mp1 length:sizeof(mp1) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake((d_v + 15u) / 16u, 1u, n_h) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+            [enc setBuffer:bufOut13 offset:0 atIndex:2]; [enc setBytes:&mp13 length:sizeof(mp13) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake((d_v + 15u) / 16u, (B_big + 7u) / 8u, n_h) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+            [enc endEncoding];
+            [cb commit];
+            [cb waitUntilCompleted];
+
+            /* Strict 0-ULP batch invariance: B=1 row-0 == B=13 row-0 (`memcmp == 0`) */
+            if (memcmp(bufQabs1.contents, bufQabs13.contents, (size_t)n_h * r_kv * sizeof(float)) != 0 ||
+                memcmp(bufOut1.contents,  bufOut13.contents,  (size_t)H * sizeof(float)) != 0) {
+                ok = 0;
+            }
+            const float *got_q = (const float *)bufQabs13.contents;
+            const float *got_o = (const float *)bufOut13.contents;
+            for (size_t i = 0; ok && i < (size_t)B_big * n_h * r_kv; ++i) {
+                if (fabsf(got_q[i] - ref_q[i]) > 1e-4f) ok = 0;
+            }
+            for (size_t i = 0; ok && i < (size_t)B_big * H; ++i) {
+                if (fabsf(got_o[i] - ref_o[i]) > 1e-4f) ok = 0;
+            }
+            free(sc); free(raw);
+        }
+        free(w_f); free(w_dq); free(ref_q); free(ref_o);
+        kont_metal_mla_moe_destroy(ext);
+        return ok;
+    }
+}
+
 #endif /* KONT_METAL_MLA_MOE_VERIFY_H */

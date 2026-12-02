@@ -559,6 +559,97 @@ static int verify_metal_moe_4sg_all_archs(const char *backend_name) {
     return ok;
 }
 
+static int verify_cpu_gqa_parallel_0ulp(const char *backend_name) {
+    static const int32_t kv_dts[3] = { KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q8_0 };
+    const uint32_t B = 8u, H = 128u, V = 64u, n_h = 4u, n_kv = 2u;
+    const int is_cpu = (strcmp(backend_name, "cpu") == 0);
+
+    for (int di = 0; di < 3; ++di) {
+        kont_model_t *m = kont_model_create(2u, H, n_h, n_kv, 256u, V, 8u, 7731ULL + (uint64_t)di);
+        if (!m) return 0;
+        (void)kont_model_set_kv_dtype(m, kv_dts[di]);
+        kont_arena_t *a = kont_arena_create(64u, kont_model_kv_block_bytes(m));
+        kont_engine_t *e = kont_engine_create(backend_name, m, a, B, 32u);
+        kont_batch_ctx_t *bc_base = kont_batch_ctx_create(m, B, 32u);
+        kont_batch_ctx_t *bc_opt  = kont_batch_ctx_create(m, B, 32u);
+        float *l_base = (float *)calloc((size_t)B * V, sizeof(float));
+        float *l_opt  = (float *)calloc((size_t)B * V, sizeof(float));
+        int ok = (a && e && bc_base && bc_opt && l_base && l_opt);
+
+        if (ok && !is_cpu) {
+            kont_seq_t *seqs[8] = {0};
+            for (uint32_t b = 0u; ok && b < B; ++b) {
+                seqs[b] = kont_seq_create(a, 8u);
+                if (!seqs[b]) ok = 0;
+            }
+            for (uint32_t p = 0u; ok && p < 4u; ++p) {
+                kont_batch_reset(bc_opt);
+                for (uint32_t b = 0u; b < B; ++b) {
+                    kont_batch_push(bc_opt, seqs[b], p, (int32_t)((p * 7u + b * 5u + 1u) % V), NULL);
+                }
+                if (kont_engine_batch_exec(e, bc_opt, 1, (p == 3u) ? 1 : 0) != (int32_t)B) ok = 0;
+            }
+            if (ok && kont_batch_ctx_gqa_worker_att_bytes(bc_opt) != 0u) ok = 0;
+            for (uint32_t b = 0u; b < B; ++b) if (seqs[b]) (void)kont_seq_release_all(seqs[b]);
+        } else if (ok) {
+            const char *prev_opt = getenv("KONTINUUM_CPU_GQA_OPT");
+            const char *prev_par = getenv("KONTINUUM_CPU_GQA_FORCE_PARALLEL");
+            char buf_opt[32] = {0}, buf_par[32] = {0};
+            int had_opt = 0, had_par = 0;
+            if (prev_opt) { snprintf(buf_opt, sizeof(buf_opt), "%s", prev_opt); had_opt = 1; }
+            if (prev_par) { snprintf(buf_par, sizeof(buf_par), "%s", prev_par); had_par = 1; }
+
+            for (int mode = 0; ok && mode <= 1; ++mode) {
+                setenv("KONTINUUM_CPU_GQA_OPT", mode ? "1" : "0", 1);
+                setenv("KONTINUUM_CPU_GQA_FORCE_PARALLEL", mode ? "1" : "0", 1);
+                kont_batch_ctx_t *bc = mode ? bc_opt : bc_base;
+                kont_seq_t *seqs[8] = {0};
+                for (uint32_t b = 0u; ok && b < B; ++b) {
+                    seqs[b] = kont_seq_create(a, 8u);
+                    if (!seqs[b]) ok = 0;
+                }
+                for (uint32_t p = 0u; ok && p < 6u; ++p) {
+                    kont_batch_reset(bc);
+                    for (uint32_t b = 0u; b < B; ++b) {
+                        kont_batch_push(bc, seqs[b], p, (int32_t)((p * 11u + b * 7u + 3u) % V), NULL);
+                    }
+                    if (kont_engine_batch_exec(e, bc, 1, (p == 5u) ? 1 : 0) != (int32_t)B) ok = 0;
+                }
+                if (ok) {
+                    float *dst = mode ? l_opt : l_base;
+                    for (uint32_t b = 0u; b < B; ++b) {
+                        const float *lp = kont_engine_batch_logits_ptr(e, b);
+                        if (!lp) { ok = 0; break; }
+                        memcpy(dst + (size_t)b * V, lp, (size_t)V * sizeof(float));
+                    }
+                }
+                for (uint32_t b = 0u; b < B; ++b) if (seqs[b]) (void)kont_seq_release_all(seqs[b]);
+            }
+
+            if (ok && memcmp(l_base, l_opt, (size_t)B * V * sizeof(float)) != 0) ok = 0;
+            if (ok && (kont_batch_ctx_gqa_worker_att_bytes(bc_opt) == 0u ||
+                       kont_batch_ctx_gqa_worker_att_reallocs(bc_opt) != 1u ||
+                       kont_batch_ctx_gqa_worker_att_bytes(bc_base) != 0u)) {
+                ok = 0;
+            }
+            if (had_opt) setenv("KONTINUUM_CPU_GQA_OPT", buf_opt, 1);
+            else unsetenv("KONTINUUM_CPU_GQA_OPT");
+            if (had_par) setenv("KONTINUUM_CPU_GQA_FORCE_PARALLEL", buf_par, 1);
+            else unsetenv("KONTINUUM_CPU_GQA_FORCE_PARALLEL");
+        }
+
+        free(l_base); free(l_opt);
+        kont_batch_ctx_destroy(bc_base);
+        kont_batch_ctx_destroy(bc_opt);
+        kont_engine_destroy(e);
+        if (a && kont_arena_live_blocks(a) != 0u) ok = 0;
+        kont_arena_destroy(a);
+        kont_model_destroy(m);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
 int32_t kont_verify_mla_moe_0ulp(const char *backend_name) {
     if (!backend_name) return 0;
 
@@ -603,6 +694,10 @@ int32_t kont_verify_mla_moe_0ulp(const char *backend_name) {
      *     literal memcmp==0 parity (fused & unfused, full-64 & partial-64 tails)
      *     across MLA+MoE, GQA+MoE, and Hybrid-SSM+MoE. */
     if (!verify_metal_moe_4sg_all_archs(backend_name)) return 0;
+
+    /* 11. Parallel SIMD CPU GQA attention 0-ULP parity across F32/F16/Q8_0 KV,
+     *     steady-state realloc_count == 1, and zero worker_att bytes on GPU backends. */
+    if (!verify_cpu_gqa_parallel_0ulp(backend_name)) return 0;
 
     return 1;
 }

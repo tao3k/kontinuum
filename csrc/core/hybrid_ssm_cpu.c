@@ -23,6 +23,7 @@
 
 #include "kont_internal.h"
 #include "looped_depth.h"
+#include "cpu_gqa_simd.h"
 
 #include <float.h>
 #include <math.h>
@@ -656,19 +657,13 @@ static void ssm_gqa_attend_worker(void *raw, uint32_t worker_id, uint32_t t_lo, 
             if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
                 const int8_t   *k_qs = (const int8_t *)sp + (size_t)kvh * hd;
                 const uint16_t *k_sc = (const uint16_t *)(sp + 2u * (size_t)KV) + (size_t)(kvh * (hd >> 5u));
-                uint32_t hg = hd >> 5u;
-                for (uint32_t g = 0u; g < hg; ++g) {
-                    float dsc = kont_f16_to_f32(k_sc[g]);
-                    for (uint32_t i = 0u; i < 32u; ++i) {
-                        dot += qh[(size_t)g * 32u + i] * ((float)k_qs[(size_t)g * 32u + i] * dsc);
-                    }
-                }
+                dot = kont_gqa_dot_q8_0_head_simd(qh, k_qs, k_sc, hd);
             } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
                 const uint16_t *kh = (const uint16_t *)sp + (size_t)kvh * hd;
-                for (uint32_t i = 0u; i < hd; ++i) dot += qh[i] * kont_f16_to_f32(kh[i]);
+                dot = kont_gqa_dot_f16_head_simd(qh, kh, hd);
             } else {
                 const float *kh = (const float *)sp + (size_t)kvh * hd;
-                for (uint32_t i = 0u; i < hd; ++i) dot += qh[i] * kh[i];
+                dot = kont_gqa_dot_f32_head_simd(qh, kh, hd);
             }
             float s = dot * inv_sq;
             att_buf[t] = s;
@@ -691,19 +686,13 @@ static void ssm_gqa_attend_worker(void *raw, uint32_t worker_id, uint32_t t_lo, 
             if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
                 const int8_t   *v_qs = (const int8_t *)(sp + (size_t)KV) + (size_t)kvh * hd;
                 const uint16_t *v_sc = (const uint16_t *)(sp + 2u * (size_t)KV + 2u * (size_t)ng) + (size_t)(kvh * (hd >> 5u));
-                uint32_t hg = hd >> 5u;
-                for (uint32_t g = 0u; g < hg; ++g) {
-                    float dsc = kont_f16_to_f32(v_sc[g]);
-                    for (uint32_t i = 0u; i < 32u; ++i) {
-                        oh[(size_t)g * 32u + i] += w * ((float)v_qs[(size_t)g * 32u + i] * dsc);
-                    }
-                }
+                kont_gqa_axpy_q8_0_head_simd(oh, v_qs, v_sc, w, hd);
             } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
                 const uint16_t *vh = (const uint16_t *)sp + KV + (size_t)kvh * hd;
-                for (uint32_t i = 0u; i < hd; ++i) oh[i] += w * kont_f16_to_f32(vh[i]);
+                kont_gqa_axpy_f16_head_simd(oh, vh, w, hd);
             } else {
                 const float *vh = (const float *)sp + KV + (size_t)kvh * hd;
-                for (uint32_t i = 0u; i < hd; ++i) oh[i] += w * vh[i];
+                kont_gqa_axpy_f32_head_simd(oh, vh, w, hd);
             }
         }
     }

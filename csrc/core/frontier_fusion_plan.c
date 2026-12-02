@@ -262,6 +262,7 @@ int32_t kont_verify_frontier_fusion_plan_c11(void) {
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 extern int32_t kont_metal_verify_frontier_fusion_0ulp(void);
 extern int32_t kont_metal_verify_moe_grouped_fused_0ulp(void);
+extern int32_t kont_metal_verify_mla_batched_amx_0ulp(void);
 #endif
 
 int32_t kont_verify_frontier_metal_fusion_0ulp(void) {
@@ -269,6 +270,7 @@ int32_t kont_verify_frontier_metal_fusion_0ulp(void) {
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
     if (!kont_metal_verify_frontier_fusion_0ulp()) return 0;
     if (!kont_metal_verify_moe_grouped_fused_0ulp()) return 0;
+    if (!kont_metal_verify_mla_batched_amx_0ulp()) return 0;
 #endif
     return 1;
 }

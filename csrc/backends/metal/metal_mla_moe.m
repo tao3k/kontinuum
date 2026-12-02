@@ -14,6 +14,7 @@
 #include "metal_internal.h"
 #include "shaders_dequant_traits.h"
 #include "shaders_mla_moe.h"
+#include "shaders_mla_amx.h"
 #include "shaders_moe_fused.h"
 
 #include <stdio.h>
@@ -43,7 +44,7 @@ typedef struct {
     uint32_t sparse_topk_blocks;
     uint32_t dt_uk;
     uint32_t dt_uv;
-    uint32_t _pad;
+    uint32_t amx_proj_flags;
     float    rope_theta;
     float    rms_eps;
 } host_mla_params_t;
@@ -129,6 +130,8 @@ typedef struct {
     id<MTLComputePipelineState> pso_moe_grouped_fused[10];
     id<MTLComputePipelineState> pso_moe_grouped_4sg[10];
     id<MTLComputePipelineState> pso_moe_grouped_fused_gu_4sg[10];
+    id<MTLComputePipelineState> pso_mla_wuk_amx[10];
+    id<MTLComputePipelineState> pso_mla_wuv_amx[10];
     id<MTLComputePipelineState> pso_moe_canonical_reduce;
     id<MTLComputePipelineState> pso_moe_canonical_reduce_rmsnorm;
     kont_metal_mla_layer_t     *layers;
@@ -200,6 +203,7 @@ static int compile_mla_moe_psos(id<MTLDevice> dev, kont_metal_mla_moe_ext_t *ext
         @"#include <metal_stdlib>\nusing namespace metal;\n",
         kKontinuumMslDequantTraitsPart,
         kKontinuumMslMlaMoePart,
+        kKontinuumMslMlaAmxPart,
         kKontinuumMslMoeFusedPart
     ] componentsJoinedByString:@""];
     MTLCompileOptions *opts = [[MTLCompileOptions alloc] init];
@@ -234,12 +238,17 @@ static int compile_mla_moe_psos(id<MTLDevice> dev, kont_metal_mla_moe_ext_t *ext
         NSString *fname = [NSString stringWithFormat:@"kont_msl_moe_grouped_fused_swiglu_8x8_%@", dt_names[i]];
         NSString *k4name = [NSString stringWithFormat:@"kont_msl_moe_grouped_amx_8x64_%@", dt_names[i]];
         NSString *f4name = [NSString stringWithFormat:@"kont_msl_moe_grouped_gate_up_swiglu_amx_8x64_%@", dt_names[i]];
+        NSString *ukname = [NSString stringWithFormat:@"kont_msl_mla_batched_wuk_amx_8x32_%@", dt_names[i]];
+        NSString *uvname = [NSString stringWithFormat:@"kont_msl_mla_batched_wuv_amx_8x16_%@", dt_names[i]];
         ext->pso_moe_grouped[i]              = kont_metal_compile_pso(dev, lib, kname);
         ext->pso_moe_grouped_fused[i]        = kont_metal_compile_pso(dev, lib, fname);
         ext->pso_moe_grouped_4sg[i]          = kont_metal_compile_pso(dev, lib, k4name);
         ext->pso_moe_grouped_fused_gu_4sg[i] = kont_metal_compile_pso(dev, lib, f4name);
+        ext->pso_mla_wuk_amx[i]              = kont_metal_compile_pso(dev, lib, ukname);
+        ext->pso_mla_wuv_amx[i]              = kont_metal_compile_pso(dev, lib, uvname);
         if (!ext->pso_moe_grouped[i] || !ext->pso_moe_grouped_fused[i] ||
-            !ext->pso_moe_grouped_4sg[i] || !ext->pso_moe_grouped_fused_gu_4sg[i]) grouped_ok = 0;
+            !ext->pso_moe_grouped_4sg[i] || !ext->pso_moe_grouped_fused_gu_4sg[i] ||
+            !ext->pso_mla_wuk_amx[i] || !ext->pso_mla_wuv_amx[i]) grouped_ok = 0;
     }
     return (grouped_ok && ext->pso_dense_f32_1sg_8x16 && ext->pso_dense_f32_32x64 &&
             ext->pso_dense_q4_f32_1sg_8x16 && ext->pso_dense_q4_f32_32x64 &&
@@ -403,6 +412,8 @@ void kont_metal_mla_moe_destroy(void *ext_ptr) {
         ext->pso_moe_grouped_fused[i] = nil;
         ext->pso_moe_grouped_4sg[i] = nil;
         ext->pso_moe_grouped_fused_gu_4sg[i] = nil;
+        ext->pso_mla_wuk_amx[i] = nil;
+        ext->pso_mla_wuv_amx[i] = nil;
     }
     ext->pso_moe_canonical_reduce = nil;
     ext->pso_moe_canonical_reduce_rmsnorm = nil;
@@ -726,6 +737,14 @@ void kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ctx_t 
     kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, layer_idx, B, nil);
 }
 
+static int mla_can_use_amx_proj(uint32_t dt, uint32_t r_kv) {
+    const char *env = getenv("KONTINUUM_METAL_MLA_AMX_PROJ");
+    if (env && strcmp(env, "0") == 0) return 0;
+    if (moe_dtype_slot(dt) < 0 || r_kv == 0u) return 0;
+    const kont_dtype_traits_t *tr = kont_dtype_traits((kont_dtype_t)dt);
+    return (tr && tr->block_elems > 0u && (r_kv % tr->block_elems) == 0u) ? 1 : 0;
+}
+
 void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                       kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
                                       uint32_t B, int32_t compute_logits) {
@@ -753,13 +772,19 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
         kont_metal_layer_t *bl = &mc->layers[l];
         kont_metal_mla_layer_t *ml = &ext->layers[l];
 
+        const int slot_uk = moe_dtype_slot(ml->dt_uk);
+        const int slot_uv = moe_dtype_slot(ml->dt_uv);
+        const int use_amx_wuk = (mla_can_use_amx_proj(ml->dt_uk, m->mla_kv_lora_rank) &&
+                                 slot_uk >= 0 && ext->pso_mla_wuk_amx[slot_uk] != nil);
+        const int use_amx_wuv = (mla_can_use_amx_proj(ml->dt_uv, m->mla_kv_lora_rank) &&
+                                 slot_uv >= 0 && ext->pso_mla_wuv_amx[slot_uv] != nil);
         host_mla_params_t mp = {
             ml->q4_off_uk, ml->q4_off_uv,
             B, H, m->n_heads, m->mla_kv_lora_rank, m->mla_qk_nope_dim, m->mla_qk_rope_dim,
             m->mla_v_head_dim, m->mla_latent_dim, m->n_layers, l, m->tokens_per_block,
             mc->max_blocks_per_seq, mc->arena->bytes_per_block, slot_b, kv_dt,
             m->rope_neox, m->mla_sparse_topk_blocks,
-            ml->dt_uk, ml->dt_uv, 0u,
+            ml->dt_uk, ml->dt_uv, (use_amx_wuk ? 1u : 0u) | (use_amx_wuv ? 2u : 0u),
             m->rope_theta, m->rms_eps
         };
 
@@ -799,7 +824,16 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
 
         if (!compute_logits && l + 1u == m->n_layers) break;
 
-        /* 4. 256-Thread Split-8 Simdgroup Flash-MLA / DSA Sparse-MLA -> XB */
+        /* 4. Batched 9-Dtype AMX W_uk -> 256-Thread Split-8 Flash-MLA / DSA -> Batched AMX W_uv */
+        if (use_amx_wuk) {
+            [enc setComputePipelineState:ext->pso_mla_wuk_amx[slot_uk]];
+            [enc setBuffer:ext->buf_mla_q    offset:0 atIndex:0];
+            [enc setBuffer:ml->w_uk          offset:0 atIndex:1];
+            [enc setBuffer:ext->buf_mla_qabs offset:0 atIndex:2];
+            [enc setBytes:&mp length:sizeof(mp) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake((m->mla_kv_lora_rank + 31u) / 32u, (B + 7u) / 8u, m->n_heads)
+                threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        }
         [enc setComputePipelineState:ext->pso_mla_absorbed_attn_split8];
         [enc setBuffer:ext->buf_mla_q          offset:0 atIndex:0];
         [enc setBuffer:ml->w_uk                offset:0 atIndex:1];
@@ -815,6 +849,15 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
         [enc setBuffer:ext->buf_mla_sg_olat    offset:0 atIndex:11];
         [enc setBytes:&mp length:sizeof(mp) atIndex:12];
         [enc dispatchThreadgroups:MTLSizeMake(m->n_heads, B, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        if (use_amx_wuv) {
+            [enc setComputePipelineState:ext->pso_mla_wuv_amx[slot_uv]];
+            [enc setBuffer:ext->buf_mla_olat offset:0 atIndex:0];
+            [enc setBuffer:ml->w_uv          offset:0 atIndex:1];
+            [enc setBuffer:mc->buf_XB        offset:0 atIndex:2];
+            [enc setBytes:&mp length:sizeof(mp) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake((m->mla_v_head_dim + 15u) / 16u, (B + 7u) / 8u, m->n_heads)
+                threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        }
 
         /* 5. Unified 9-Dtype AMX O-Proj + Fused Residual Add + FFN RMSNorm */
         encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, bl->wo, mc->buf_XB2, bl->wo_dt, bl->wo_scale_off, B, H, H);
