@@ -399,6 +399,7 @@ int main(void) {
     CHECK(kont_verify_hybrid_ssm_safetensors_0ulp("cpu") == 1);
     CHECK(kont_verify_mxfp4_e2e_0ulp("cpu") == 1);
     CHECK(kont_verify_hybrid_ssm_simd_lineage_0ulp("cpu") == 1);
+    CHECK(kont_verify_mixed_precision_frontier_0ulp("cpu") == 1);
     char tmp_path[128];
     snprintf(tmp_path, sizeof(tmp_path), "/tmp/kont-portable-st-%ld.safetensors", (long)getpid());
     CHECK(kont_verify_safetensors_roundtrip(tmp_path) == 1);

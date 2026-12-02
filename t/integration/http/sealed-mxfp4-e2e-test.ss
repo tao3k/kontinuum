@@ -170,7 +170,7 @@
         (check (%stop-clean! proc) => 0)))))
 
 (def sealed-mxfp4-e2e-test
-  (test-suite "ADR-0031 live zero-edit kontinuum-serve OCP MXFP4 (Safetensors + GGUF 39)"
+  (test-suite "ADR-0031/ADR-0033 live zero-edit kontinuum-serve OCP MXFP4 & Mixed-Precision Frontier"
     (test-case "Safetensors (*.blocks+*.scales) and GGUF (39) pass CPU & Metal live HTTP/SSE with exact parity"
       (let* ((root (current-directory))
              (serve-bin (path-expand ".gerbil/bin/kontinuum-serve" root))
@@ -205,4 +205,24 @@
                   (check (car mtl-st) => (car cpu-st))))))
           (finally
             (%rm-rf! st-dir)
-            (%rm-rf! gguf-path)))))))
+            (%rm-rf! gguf-path)))))
+    (test-case "ADR-0033 Zero-Inflation Mixed-Precision Frontier Safetensors (BF16+2D-FP8+MXFP4) passes CPU & Metal live HTTP/SSE"
+      (let* ((root (current-directory))
+             (serve-bin (path-expand ".gerbil/bin/kontinuum-serve" root))
+             (pid (number->string (##os-getpid)))
+             (mixed-dir (string-append "/tmp/kont-mixed-frontier-e2e-" pid)))
+        (check (file-exists? serve-bin) => #t)
+        (%rm-rf! mixed-dir)
+        (try
+          (begin
+            (check (c-kont-emit-mxfp4-e2e-fixture mixed-dir 2) => 1)
+            (let ((m-mx (c-kont-model-load mixed-dir "auto" "auto" 8)))
+              (check (c-kont-model-name m-mx) => "mxfp4-hybrid-ssm-e2e")
+              (check (c-kont-model-arch-name m-mx) => "hybrid-ssm")
+              (c-kont-model-destroy m-mx))
+            (let ((cpu-mx (%run-live-mxfp4-suite! serve-bin mixed-dir "auto" "auto" "cpu")))
+              (when (= (c-kont-backend-available "metal") 1)
+                (let ((mtl-mx (%run-live-mxfp4-suite! serve-bin mixed-dir "auto" "auto" "metal")))
+                  (check (car mtl-mx) => (car cpu-mx))))))
+          (finally
+            (%rm-rf! mixed-dir)))))))

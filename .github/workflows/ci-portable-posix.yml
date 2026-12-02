@@ -79,6 +79,7 @@ jobs:
           echo "$CUDA_OUT"
           echo "$CUDA_OUT" | grep -q "kernels=70"
           echo "$CUDA_OUT" | grep -q "flash_gqa_mla_smem=ok"
+          echo "$CUDA_OUT" | grep -q "mixed_frontier_e2e=ok"
           echo "$CUDA_OUT" | grep -q "CUDA_VMM_CI_VERIFY_ALL_OK"
           cc ${{ matrix.cflags }} \
             -Icsrc/include -Icsrc/core -Icsrc/verify \
@@ -89,7 +90,7 @@ jobs:
           echo "$ACCEL_OUT" | grep -q "ACCEL_BACKENDS_CI_VERIFY_ALL_OK"
 
   lean4-formal-proofs:
-    name: "Lean 4 Formal Proofs (33 suites, 0 sorry)"
+    name: "Lean 4 Formal Proofs (34 suites, 0 sorry)"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -102,7 +103,7 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain stable
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Verify all 33 registered Lean 4 suites and zero sorry
+      - name: Verify all 34 registered Lean 4 suites and zero sorry
         shell: bash
         run: |
           set -euo pipefail
@@ -135,6 +136,7 @@ jobs:
             dev/proofs/lean/OcpMxfp4Microscaling.lean
             dev/proofs/lean/CudaBoundedSmemFlashAttn.lean
             dev/proofs/lean/HybridSsmSimdLineageAndSrfi226.lean
+            dev/proofs/lean/MixedPrecisionFrontierSafetensors.lean
             dev/proofs/lean/ContinuationTreeContract.lean
             dev/proofs/lean/TreeCancelRadixRefinement.lean
             dev/proofs/lean/MultiLevelTreeRefinement.lean
@@ -146,10 +148,10 @@ jobs:
             ! grep -En '\b(sorry|admit)\b' "$f"
             lean "$f"
           done
-          echo "LEAN_33_SUITES_OK"
+          echo "LEAN_34_SUITES_OK"
 
   quint-formal-specs:
-    name: "Quint Formal Specs (41 models + 39 adversarial suites)"
+    name: "Quint Formal Specs (42 models + 40 adversarial suites)"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -164,7 +166,7 @@ jobs:
         shell: bash
         run: npm install -g @informalsystems/quint@0.33.0
 
-      - name: Typecheck 41 canonical Quint models & run all 39 adversarial mutant suites
+      - name: Typecheck 42 canonical Quint models & run all 40 adversarial mutant suites
         shell: bash
         run: |
           set -euo pipefail
@@ -210,6 +212,7 @@ jobs:
             dev/proofs/quint/ocp-mxfp4-microscaling/ocp_mxfp4_microscaling.qnt
             dev/proofs/quint/cuda-bounded-smem-flash-attn/cuda_bounded_smem_flash_attn.qnt
             dev/proofs/quint/hybrid-ssm-simd-lineage-rollback/hybrid_ssm_simd_lineage_rollback.qnt
+            dev/proofs/quint/mixed-precision-frontier-safetensors/mixed_precision_frontier_safetensors.qnt
           )
           ADV_SPECS=(
             dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
@@ -251,6 +254,7 @@ jobs:
             dev/proofs/quint/ocp-mxfp4-microscaling/ocp_mxfp4_microscaling_adversarial.qnt
             dev/proofs/quint/cuda-bounded-smem-flash-attn/cuda_bounded_smem_flash_attn_adversarial.qnt
             dev/proofs/quint/hybrid-ssm-simd-lineage-rollback/hybrid_ssm_simd_lineage_rollback_adversarial.qnt
+            dev/proofs/quint/mixed-precision-frontier-safetensors/mixed_precision_frontier_safetensors_adversarial.qnt
           )
           for f in "${SPECS[@]}"; do
             echo "Typechecking $f ..."
@@ -260,4 +264,4 @@ jobs:
             echo "Adversarial testing $f ..."
             quint test "$f"
           done
-          echo "QUINT_41_SPECS_39_ADV_OK"
+          echo "QUINT_42_SPECS_40_ADV_OK"

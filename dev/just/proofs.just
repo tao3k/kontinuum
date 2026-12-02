@@ -172,6 +172,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/hybrid-ssm-simd-lineage-rollback/hybrid_ssm_simd_lineage_rollback_adversarial.qnt
     quint test dev/proofs/quint/hybrid-ssm-simd-lineage-rollback/hybrid_ssm_simd_lineage_rollback_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/hybrid-ssm-simd-lineage-rollback/hybrid_ssm_simd_lineage_rollback.qnt
+    quint typecheck dev/proofs/quint/mixed-precision-frontier-safetensors/mixed_precision_frontier_safetensors.qnt
+    quint typecheck dev/proofs/quint/mixed-precision-frontier-safetensors/mixed_precision_frontier_safetensors_adversarial.qnt
+    quint test dev/proofs/quint/mixed-precision-frontier-safetensors/mixed_precision_frontier_safetensors_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/mixed-precision-frontier-safetensors/mixed_precision_frontier_safetensors.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt
@@ -250,6 +254,7 @@ verify-lean:
     lean -DwarningAsError=true dev/proofs/lean/OcpMxfp4Microscaling.lean
     lean -DwarningAsError=true dev/proofs/lean/CudaBoundedSmemFlashAttn.lean
     lean -DwarningAsError=true dev/proofs/lean/HybridSsmSimdLineageAndSrfi226.lean
+    lean -DwarningAsError=true dev/proofs/lean/MixedPrecisionFrontierSafetensors.lean
     lean -DwarningAsError=true dev/proofs/lean/MetalSeqFmaAndFence.lean
     lean -DwarningAsError=true dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean
     lean -DwarningAsError=true dev/proofs/lean/LeverageGatedSubstrate.lean

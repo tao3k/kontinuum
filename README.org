@@ -27,9 +27,10 @@ zero =libtorch= glue; all local modules mounted declaratively via
    =GGUF v2/v3= & unified =safetensors= loaders, Split-SoA =Q8_0= KV compression
    ([[file:dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]]),
    frontier MLA/DSA/Sparse-MoE, Hybrid Gated DeltaNet SSM checkpoints with
-   state-aware prefix-boundary alignment, and NVIDIA CUDA bounded-SMEM
-   online-softmax Flash-GQA & Flash-MLA/DSA
-   ([[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]--[[file:dev/architecture/adr-0032-cuda-bounded-smem-flash-gqa-mla.org][ADR-0032]]),
+   state-aware prefix-boundary alignment, NVIDIA CUDA bounded-SMEM
+   online-softmax Flash-GQA & Flash-MLA/DSA, and zero-inflation per-tensor
+   mixed-precision frontier Safetensors (=BF16= + =2D-FP8= + OCP =MXFP4=)
+   ([[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]--[[file:dev/architecture/adr-0033-zero-inflation-mixed-precision-frontier-safetensors.org][ADR-0033]]),
    and fail-closed linear custody separating same-backend batch-invariant
    =Audit0ULP= (=deterministic_gemm=1=) from opt-in bare-device-pointer
    =FastCommodity= vendor GEMM (=MPSMatrixMultiplication= via

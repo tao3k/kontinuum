@@ -1,0 +1,134 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0033 — Zero-Inflation Per-Tensor Heterogeneous Mixed-Precision Frontier Safetensors (OCP MXFP4 + 2D Block-Scaled FP8 + BF16 + F16 + F32)
+#+OPTIONS: toc:2
+
+* Status
+
+Accepted and Implemented (2026-12-02).
+
+* Context
+
+2026 frontier open-weight checkpoints (e.g., Sparse-MoE, MLA/DSA, and Hybrid
+Gated DeltaNet SSM models published in HuggingFace Safetensors format) no longer
+quantize every matrix to one uniform precision. Instead, they store a
+*per-tensor heterogeneous 3-precision layout* inside a single checkpoint:
+
+1. *High-sensitivity tensors* (=embed_tokens=, =lm_head=, MoE routers, and SSM
+   control projections) remain in native =BF16= or =F16= (=16 bpw=).
+2. *Medium-sensitivity projections* (Attention / MLA / Gated DeltaNet SSM) use
+   parametric 2D block-scaled =FP8_E4M3= (=*.weight= + =*.weight_scale_inv=,
+   =[br, bc]= from =config.json=, =~8.02 bpw=).
+3. *Capacity-dominant MoE / FFN expert matrices* use OCP Microscaling =MXFP4=
+   (=*.blocks= + =*.scales=, 32 elements / 17 B = =4.25 bpw=).
+
+Prior to ADR-0033, Kontinuum's compute backends (CPU SIMD, Apple Metal AMX, and
+NVIDIA CUDA) already stored and dispatched per-tensor =(wt->dtype, scale_off)=
+across all 9 dtypes and 2D FP8 block scales, *but* =csrc/formats/safetensors_mxfp4.c=
+had two structural gaps:
+- Non-MXFP4 tensors (=BF16=, =F16=, =FP8_E4M3=) were inflated to =F32= (=32 bpw=,
+  2x--4x unnecessary HBM/RAM bloat) during loading.
+- =safetensors_mxfp4.c= duplicated ~70 lines of JSON/config helpers already
+  unified in =csrc/formats/safetensors_common.{h,c}=.
+- =csrc/tools/verify_cuda_vmm_ci.cc= had grown to 976 lines, approaching the
+  1,000-line file hygiene ceiling.
+
+* Decision
+
+1. *Zero-Inflation Per-Tensor Mixed-Precision Loader (=csrc/formats/safetensors_mxfp4.c=)*:
+   - Eliminate all duplicated JSON/config helpers by reusing
+     =safetensors_common.h= and =safetensors_fp8_block.c=
+     (=kont_st_read_config_json=, =kont_st_json_get_*=, =kont_st_load_vec_f32=,
+     =kont_st_dtype_str_to_kont=, =kont_st_parse_fp8_block_size=,
+     =kont_st_attach_single_fp8_scale=, =kont_st_attach_moe_fp8_scales=).
+   - Recognize both ="quant_method":"mxfp4"= and ="quant_method":"mixed"= in
+     =kont_hf_dir_is_mxfp4=.
+   - Resolve *every* matrix tensor purely by structural inspection (zero
+     hardcoded layer-name lists, strictly adhering to
+     =REQ-ORTHOGONAL-CAPABILITY-AXES=):
+     - *Tier 1*: =prefix.blocks= (=U8=) + =prefix.scales= (=U8=) -> lossless
+       split-half repack into native =KONT_DTYPE_MXFP4= (=4.25 bpw=); fail-closed
+       if =.scales= is absent.
+     - *Tier 2*: =prefix.weight= (=F8_E4M3=) -> native =KONT_DTYPE_FP8_E4M3=
+       (=8 bpw=) + fail-closed attachment of =prefix.weight_scale_inv= using
+       parametric =[br, bc]= from =config.json= (plus exact GCD row-block
+       refinement =br' = gcd(rows_per_expert, br)= for stacked MoE experts via
+       =kont_st_attach_moe_fp8_scales= so scale tiles never cross expert
+       boundaries).
+     - *Tier 3*: =prefix.weight= (=BF16= / =F16= / =F32=) -> exact zero-inflation
+       native =KONT_DTYPE_BF16= (=16 bpw=), =KONT_DTYPE_F16= (=16 bpw=), or
+       =KONT_DTYPE_F32= (=32 bpw=).
+   - Export native 3-precision frontier checkpoints via
+     =kont_model_save_mixed_frontier_safetensors_dir(m, dir_path, fp8_br, fp8_bc)=
+     (=BF16= embed/head/router + =2D-FP8[br,bc]= attention/MLA/SSM + =MXFP4=
+     MoE/FFN experts).
+
+2. *Zero Edits to =server/= or =bin/= (ADR-0015)*:
+   - Extend =kont_emit_mxfp4_e2e_fixture(out_dir, emit_gguf)= with mode =2=
+     (Zero-Inflation Mixed-Precision Frontier Safetensors) so unmodified
+     =kontinuum-serve= serves 3-precision checkpoints over HTTP/SSE across both
+     CPU and Metal with =KONTINUUM_DTYPE=auto=.
+
+3. *CUDA CI Structural De-fragmentation*:
+   - Extract ADR-0027..0032 CUDA frontier oracles into
+     =csrc/tools/verify_cuda_frontier_ci.cuh= (377 lines), reducing
+     =csrc/tools/verify_cuda_vmm_ci.cc= from 976 lines to 617 lines (< 850L),
+     and add Step 11 (=mixed_frontier_e2e=ok=) verifying CPU + CUDA E2E parity.
+
+* Verification & Real Hardware Measurements
+
+** Formal Verification Triad
+- *Lean 4 (=dev/proofs/lean/MixedPrecisionFrontierSafetensors.lean=, Theorems 148--151)*:
+  Compiled with =-DwarningAsError=true=, 0 warnings, 0 =sorry=, 0 external axioms:
+  - Theorem 148 (=zero_inflation_native_bpw_strict_bound=): strict byte bound vs F32 across =BF16=, =F16=, 2D-FP8 (=br, bc >= 16=), and =MXFP4= (=32 | cols=).
+  - Theorem 149 (=per_tensor_dispatch_priority_deterministic=): total, layer-name-independent, fail-closed 3-tier per-tensor resolution.
+  - Theorem 150 (=moe_fp8_row_block_gcd_refinement=): =br' = gcd(R_e, br)= satisfies =0 < br' <= br=, =br' | R_e=, and =br' | (E * R_e)= (zero cross-expert scale aliasing).
+  - Theorem 151 (=mixed_frontier_compression_monotonicity=): 3-zone mixed-precision storage is strictly smaller than both pure F32 and pure BF16 storage.
+- *Quint Spec #41 (=dev/proofs/quint/mixed-precision-frontier-safetensors/)*:
+  6 safety invariants (=invZeroInflationStrict=, =invFp8ScaleFailClosed=,
+  =invMxfp4PairFailClosed=, =invNoCrossExpertScaleAliasing=,
+  =invBackendDtypeDispatchSound=, =invZeroLeakOnUnload=), 7/7 adversarial &
+  positive mutant tests passing, 2,000 traces x 25 steps 0 violations, wired
+  into Yuanxu =Proofs.Quint= (=t/yanxu/Proofs.Quint/mixed-precision-frontier-safetensors/=).
+
+** Real Apple M2 Pro Metal & Portable C11 CPU Measurements
+Benchmark geometry (=kont_bench_mixed_precision_frontier=): 4-layer Hybrid
+Gated DeltaNet SSM + Sparse MoE (=H=512, E=8, K=2, F_exp=512, V=2048=), F32
+baseline vs ADR-0033 Mixed-Precision Frontier (=BF16 + 2D-FP8[64,64] + MXFP4=):
+
+| Backend | F32 Weight Mem | Mixed Weight Mem | Mem Compression | B=1 F32 | B=1 Mixed | B=1 Speedup | B=16 F32 | B=16 Mixed | B=16 Speedup | B=16 Mixed Throughput |
+|---------+----------------+------------------+-----------------+---------+-----------+-------------+----------+------------+--------------+-----------------------|
+| Apple M2 Pro Metal | 130,720.0 KiB | 22,532.4 KiB | *5.80x (-82.8%)* | 4.661 ms | *2.764 ms* | *1.69x* | 4.769 ms | *3.716 ms* | *1.28x* | *4,305.2 tok/s* |
+| Portable C11 CPU (M2 Pro) | 130,720.0 KiB | 22,532.4 KiB | *5.80x (-82.8%)* | 2.406 ms | 23.807 ms | 0.10x | 16.578 ms | 66.878 ms | 0.25x | 239.2 tok/s |
+
+*Honest CPU Observation*: On macOS, F32 CPU linear projections dispatch into
+Apple Accelerate AMX =cblas_sgemm=, whereas CPU =FP8=/=MXFP4=/=BF16= currently
+execute scalar/NEON per-element dequantize-dot loops. Metal GPU executes fused
+native MSL simdgroup kernels across all 3 precisions directly from unified
+memory and achieves both *5.80x* weight compression and *1.69x* (=B=1=) /
+*1.28x* (=B=16=) real wall-clock speedups. Vectorized ARM64 NEON/SME and x86-64
+AVX-512/AMX quantized CPU microkernels remain an explicit future optimization.
+
+** Cross-Architecture & Live Zero-Edit HTTP/SSE Parity
+- =kont_verify_mixed_precision_frontier_0ulp= passed on Portable C11 CPU
+  (ARM64 NEON + C11 scalar), real Apple M2 Pro Metal GPU
+  (=METAL_MIXED_PRECISION_FRONTIER_OK=1=), and CUDA C++17 CI
+  (=mixed_frontier_e2e=ok=) across all 3 orthogonal architectures
+  (=Dense GQA+QK-Norm=, =MLA/DSA+MoE=, =Hybrid DeltaNet SSM+MoE= with =[64,64]=
+  & =[128,128]= FP8 block scales, =B=1 == B=4 memcmp == 0=, speculative
+  =w=4 == w=0=, and =live_blocks == 0=).
+- =t/integration/http/sealed-mxfp4-e2e-test.ss= passed live against unmodified
+  =kontinuum-serve= on both CPU and Metal (=Metal == CPU= text parity,
+  =speculative_w=4 == w=0= FNV-64 hash parity, SSE streaming, Byte-DFA
+  =json_object=, COW =n=4=, =live_cow_slabs == 0=).
+
+* Consequences
+
+- Kontinuum now natively loads, executes, and serves 2026 frontier 3-precision
+  Safetensors checkpoints without F32 memory inflation, hardcoded layer lists,
+  or any server/gateway modifications.
+- NVIDIA CUDA execution continues to be verified via the C++17 host-emulated
+  mock SM 9.0 CI oracle (=verify_cuda_vmm_ci=, 70 kernels); physical NVIDIA
+  Hopper/Blackwell GPU benchmarking remains pending physical hardware access.

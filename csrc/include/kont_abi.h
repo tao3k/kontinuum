@@ -284,7 +284,11 @@ int32_t       kont_emit_hybrid_ssm_fp8_block_e2e_fixture(const char *out_dir,
                                                          int32_t split_qkv, int32_t per_expert_moe);
 /* ADR-0031 (Quint Spec #39 & Lean Thms 140--143): Full-Stack 9-Dtype OCP Microscaling MXFP4 */
 int32_t       kont_model_save_mxfp4_safetensors_dir(const kont_model_t *model, const char *dir_path);
+int32_t       kont_model_save_mixed_frontier_safetensors_dir(const kont_model_t *model, const char *dir_path,
+                                                             uint32_t fp8_br, uint32_t fp8_bc);
 int32_t       kont_verify_mxfp4_e2e_0ulp(const char *backend_name);
+int32_t       kont_verify_mixed_precision_frontier_0ulp(const char *backend_name);
+int32_t       kont_bench_mixed_precision_frontier(const char *backend_name);
 int32_t       kont_emit_mxfp4_e2e_fixture(const char *out_dir, int32_t emit_gguf);
 double        kont_bench_hybrid_ssm_spec_ms(const char *backend_name,
                                             int32_t weight_dtype,

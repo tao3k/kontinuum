@@ -18,7 +18,7 @@ empirical evaluation reports for Kontinuum.
 
 * Architecture Decision Records ([[file:../dev/architecture/README.org][Living Architecture Index]])
 
-- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 50 architecture specs, ADRs & audits)]]
+- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 51 architecture specs, ADRs & audits)]]
 - [[file:../dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]]
 - [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate (Zero Rust Sidecar)]]
 - [[file:../dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]]
@@ -52,6 +52,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0031-ocp-mxfp4-microscaling-nine-dtype-parity.org][ADR 0031 — Full-Stack 9-Dtype OCP Microscaling MXFP4 (E2M1 + UE8M0) Across CPU SIMD, Apple Metal AMX, NVIDIA CUDA, GGUF (39), and Safetensors]]
 - [[file:../dev/architecture/adr-0032-cuda-bounded-smem-flash-gqa-mla.org][ADR 0032 — Structural De-fragmentation & NVIDIA CUDA Bounded-SMEM Online-Softmax Flash-GQA and Flash-MLA/DSA]]
 - [[file:../dev/architecture/hybrid-ssm/simd-lineage-and-rollback.org][Hybrid SSM — Column-Tiled SIMD CPU Engine, Metal Lineage-Clustered Shared-Prefix Flash-GQA, SRFI-226 Pre-Tail Rollback & Core Modularization]]
+- [[file:../dev/architecture/adr-0033-zero-inflation-mixed-precision-frontier-safetensors.org][ADR 0033 — Zero-Inflation Per-Tensor Heterogeneous Mixed-Precision Frontier Safetensors (BF16 + 2D-FP8 + OCP MXFP4)]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence
