@@ -18,7 +18,7 @@ empirical evaluation reports for Kontinuum.
 
 * Architecture Decision Records ([[file:../dev/architecture/README.org][Living Architecture Index]])
 
-- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 70 architecture specs, ADRs & audits)]]
+- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 74 architecture specs, ADRs & audits)]]
 - [[file:../dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]]
 - [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate (Zero Rust Sidecar)]]
 - [[file:../dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]]
@@ -75,6 +75,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0047-bpe-tokenizer-failclosed-and-smp-parallel-tokenization.org][ADR 0047 — Lock-Free Stateless Byte-Level BPE Fail-Closed C11 Hardening, Persistent-Pool SMP Batch Tokenization & CBMC #23]]
 - [[file:../dev/architecture/runtime/smp-tokenizer-and-cuda-q2t-gdn.org][Runtime — Lock-Free C11 BPE Hardening, Persistent-Pool True-SMP Batch Tokenize+Prefix-Hash, NVIDIA CUDA Split-SoA Q2T & FastCommodity FP16 GDN State]]
 - [[file:../dev/architecture/adr-0048-format-mmap-parser-failclosed-and-zerocopy-smp.org][ADR 0048 — Zero-Copy mmap GGUF/Safetensors Fail-Closed Parser Hardening, Zero-Copy u8vector SMP BPE (3.49x), Parallel Span Audit (3.94x) & CBMC #28]]
+- [[file:../dev/architecture/runtime/container-safety-cuda-lineage-and-smp-c4.org][Runtime — Zero-Copy Container Memory-Safety Hardening, Cross-Backend COW Lineage-Batched CUDA Flash-GQA & Persistent-Pool True-SMP Batch C4 DAG Linearization]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

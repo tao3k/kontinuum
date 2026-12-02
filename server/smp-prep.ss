@@ -22,6 +22,7 @@
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/runtime/concurrency/nursery
+        :tao3k/kontinuum/compiler/c4-graph-kv/core
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/server/smp-pool
@@ -47,6 +48,8 @@
         smp-tokenize-waves-count
         smp-parallel-hash-tensor-spans!
         smp-parallel-span-hash-waves-count
+        smp-parallel-compile-c4-dags!
+        smp-c4-compile-waves-count
         smp-parallel-propose-and-plan
         smp-parallel-compile-bitsets
         smp-parallel-eval-oracles
@@ -57,6 +60,7 @@
 (def *smp-parallel-prefix-hash-waves* (make-fx-counter 0))
 (def *smp-parallel-tokenize-waves* (make-fx-counter 0))
 (def *smp-parallel-span-hash-waves* (make-fx-counter 0))
+(def *smp-parallel-c4-compile-waves* (make-fx-counter 0))
 
 (def (smp-parallel-bitset-waves-count) => :fixnum
   (fx-counter-ref *smp-parallel-bitset-waves*))
@@ -75,6 +79,9 @@
 
 (def (smp-parallel-span-hash-waves-count) => :fixnum
   (fx-counter-ref *smp-parallel-span-hash-waves*))
+
+(def (smp-c4-compile-waves-count) => :fixnum
+  (fx-counter-ref *smp-parallel-c4-compile-waves*))
 
 ;; Pre-allocated per-lane zero-allocation sampler scratch slots
 ;; (`tid -> #(hist-s32-512 fp64-6 meta-f64-2 top-ids-20 top-lps-20)`).
@@ -793,6 +800,103 @@
           (let lp ((idx 0))
             (when (fx< idx n)
               (hash-one! idx)
+              (lp (fx+ idx 1)))))
+        n))))
+
+;; Persistent-pool True-SMP batch C4 Graph-KV linearization, lossless Epoch
+;; Rebase, canonical FNV-64 content hashing, and wire projection.
+;; Each entry in `dags-vec` is `#(root-id node-specs wire-format)` where each
+;; node-spec is `#(id stratum birth-epoch suffix? parents deps payload supersedes)`.
+;; Writes disjointly into `out-wire-vec[r]`, `out-hashes-u64[r]`, and
+;; `out-node-cnts[r]` with zero cross-worker locking (`W=1 == W=4` bit-exact).
+(def (%compile-one-c4-dag (spec : :vector))
+  (let* ((root-id (vector-ref spec 0))
+         (node-specs (vector-ref spec 1))
+         (wire-fmt (vector-ref spec 2))
+         (tbl (make-hash-table)))
+    (for-each
+      (lambda (ns)
+        (let* ((id (vector-ref ns 0))
+               (stratum (vector-ref ns 1))
+               (birth (vector-ref ns 2))
+               (suffix? (vector-ref ns 3))
+               (parents (vector-ref ns 4))
+               (deps (vector-ref ns 5))
+               (payload (vector-ref ns 6))
+               (sup (vector-ref ns 7))
+               (chash (c4-fnv1a-64-string (c4-sexpr->canonical-string payload))))
+          (hash-put! tbl id (vector id stratum birth suffix? parents deps payload chash sup))))
+      node-specs)
+    (let* ((get-id (lambda (nd) (vector-ref nd 0)))
+           (get-str (lambda (nd) (vector-ref nd 1)))
+           (get-bir (lambda (nd) (vector-ref nd 2)))
+           (get-suf (lambda (nd) (vector-ref nd 3)))
+           (get-par (lambda (nd) (vector-ref nd 4)))
+           (get-dep (lambda (nd) (vector-ref nd 5)))
+           (get-pay (lambda (nd) (vector-ref nd 6)))
+           (get-hsh (lambda (nd) (vector-ref nd 7)))
+           (get-sup (lambda (nd) (vector-ref nd 8)))
+           (emit0 (reverse (c4-linearize-node-table tbl root-id get-id get-str get-bir get-hsh get-suf get-par))))
+      (let-values (((tbl1 rebased?)
+                    (c4-epoch-rebase-node-table
+                      tbl emit0 get-par get-dep get-sup
+                      (lambda (nd ps ds sup)
+                        (vector (vector-ref nd 0) (vector-ref nd 1) (vector-ref nd 2)
+                                (vector-ref nd 3) ps ds (vector-ref nd 6) (vector-ref nd 7) sup)))))
+        (let* ((final-tbl (if rebased? tbl1 tbl))
+               (emit (if rebased?
+                       (reverse (c4-linearize-node-table final-tbl root-id get-id get-str get-bir get-hsh get-suf get-par))
+                       emit0))
+               (out (open-output-string)))
+          (for-each
+            (lambda (nid)
+              (let ((nd (hash-get final-tbl nid)))
+                (when nd
+                  (display (c4-render-node-wire-fields
+                             (get-id nd) (get-str nd) (get-hsh nd) (get-pay nd) wire-fmt)
+                           out)
+                  (write-char #\newline out))))
+            emit)
+          (let* ((wire (get-output-string out))
+                 (digest (c4-fnv1a-64-string wire)))
+            (values wire digest (length emit))))))))
+
+(def (smp-parallel-compile-c4-dags! (dags-vec : :vector)
+                                    (out-wire-vec : :vector)
+                                    (out-hashes-u64 : :u64vector)
+                                    (out-node-cnts : :s32vector)
+                                    (min-parallel : :fixnum := 2)
+                                    (workers : :fixnum := 4))
+  => :fixnum
+  (let ((n (vector-length dags-vec)))
+    (if (fx<= n 0)
+      0
+      (let ((run-one!
+             (lambda (idx)
+               (let ((spec (vector-ref dags-vec idx)))
+                 (if (not (vector? spec))
+                   (begin
+                     (vector-set! out-wire-vec idx "")
+                     (u64vector-set! out-hashes-u64 idx 0)
+                     (s32vector-set! out-node-cnts idx 0))
+                   (let-values (((wire digest cnt) (%compile-one-c4-dag spec)))
+                     (vector-set! out-wire-vec idx wire)
+                     (u64vector-set! out-hashes-u64 idx digest)
+                     (s32vector-set! out-node-cnts idx cnt)))))))
+        (if (and (fx>= n min-parallel) (fx> workers 1))
+          (begin
+            (fx-counter-add! *smp-parallel-c4-compile-waves* 1)
+            (smp-pool-for-each-range!
+              (ensure-default-smp-pool! workers)
+              n
+              (lambda (_tid _sbuf lo hi)
+                (let lp ((idx lo))
+                  (when (fx< idx hi)
+                    (run-one! idx)
+                    (lp (fx+ idx 1)))))))
+          (let lp ((idx 0))
+            (when (fx< idx n)
+              (run-one! idx)
               (lp (fx+ idx 1)))))
         n))))
 

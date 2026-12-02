@@ -56,6 +56,10 @@
   c-kont-st-shard-filename-safe
   c-kont-gguf-align-up-checked
   c-kont-format-fnv64-span-u8
+  c-kont-container-check-st-header
+  c-kont-container-check-st-shard-name
+  c-kont-container-check-gguf-align
+  c-kont-lineage-build-plan-flat
   ;; Engine Pipeline, COW, Linear Provider & Speculative Conformance Oracles
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
@@ -128,6 +132,10 @@
   c-kont-st-shard-filename-safe
   c-kont-gguf-align-up-checked
   c-kont-format-fnv64-span-u8
+  c-kont-container-check-st-header
+  c-kont-container-check-st-shard-name
+  c-kont-container-check-gguf-align
+  c-kont-lineage-build-plan-flat
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
   c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -282,6 +290,33 @@
     const uint8_t *ptr = ___CAST(const uint8_t *, ___BODY_AS(u8vec, ___tU8VECTOR));
     return kont_format_fnv64_span(ptr, vec_len, off, len);
   }")
+  (c-declare "static int32_t kont_container_check_gguf_align_u64_shim(uint64_t pos, uint64_t alignment, uint64_t file_size, ___SCMOBJ out_u64) {
+    uint64_t res = 0ULL;
+    int32_t ok = kont_container_check_gguf_align(pos, alignment, file_size, &res);
+    if (___U64VECTORSIZE(out_u64) >= 1) {
+      ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR))[0] = res;
+    }
+    return ok;
+  }")
+  (c-declare "static int32_t kont_lineage_build_plan_flat_shim(___SCMOBJ pt_s32, ___SCMOBJ pos_u32, uint32_t B, uint32_t max_blks, uint32_t tpb, ___SCMOBJ out_rows_u32, ___SCMOBJ out_sh_u32, ___SCMOBJ meta_u64) {
+    if (___S32VECTORSIZE(pt_s32) < (___SIZE_TS)B * max_blks ||
+        ___U32VECTORSIZE(pos_u32) < (___SIZE_TS)B ||
+        ___U32VECTORSIZE(out_rows_u32) < 512 ||
+        ___U32VECTORSIZE(out_sh_u32) < 64 ||
+        ___U64VECTORSIZE(meta_u64) < 3) return 0;
+    const int32_t  *pt  = ___CAST(const int32_t *,  ___BODY_AS(pt_s32,       ___tS32VECTOR));
+    const uint32_t *pos = ___CAST(const uint32_t *, ___BODY_AS(pos_u32,      ___tU32VECTOR));
+    uint32_t *rows      = ___CAST(uint32_t *,       ___BODY_AS(out_rows_u32, ___tU32VECTOR));
+    uint32_t *sh        = ___CAST(uint32_t *,       ___BODY_AS(out_sh_u32,   ___tU32VECTOR));
+    uint64_t *meta      = ___CAST(uint64_t *,       ___BODY_AS(meta_u64,     ___tU64VECTOR));
+    uint32_t tg_rows = 0u, n_groups = 0u;
+    uint64_t saved = 0ULL;
+    int32_t active = kont_lineage_build_plan_flat(pt, pos, B, max_blks, tpb, rows, sh, &tg_rows, &n_groups, &saved);
+    meta[0] = (uint64_t)tg_rows;
+    meta[1] = (uint64_t)n_groups;
+    meta[2] = saved;
+    return active;
+  }")
 
   (c-define-type kont_model_t "kont_model_t")
   (c-define-type kont_model_t* (pointer kont_model_t))
@@ -339,6 +374,10 @@
               c-kont-st-shard-filename-safe
               c-kont-gguf-align-up-checked
               c-kont-format-fnv64-span-u8
+              c-kont-container-check-st-header
+              c-kont-container-check-st-shard-name
+              c-kont-container-check-gguf-align
+              c-kont-lineage-build-plan-flat
               c-kont-verify-selective-logits-0ulp
               c-kont-verify-dual-slot-logits-overlap-0ulp
               c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -402,13 +441,17 @@
   (define c-kont-looped-cd-hidden-eval-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 float32 unsigned-int32) int32 "kont_looped_cd_hidden_eval_f32_shim"))
   (define c-kont-sample-logits-ex-f32 (c-lambda (scheme-object unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_ex_f32_shim"))
   (define c-kont-tok-create-synthetic-bpe (c-lambda () kont_tokenizer_t* "kont_tok_create_synthetic_bpe"))
-  (define c-kont-tok-encode-into-s32-off (c-lambda (kont_tokenizer_t* nonnull-char-string scheme-object unsigned-int32 int32) int32 "kont_tok_encode_s32vec_off_shim"))
+  (define c-kont-tok-encode-into-s32-off (c-lambda (kont_tokenizer_t* UTF-8-string scheme-object unsigned-int32 int32) int32 "kont_tok_encode_s32vec_off_shim"))
   (define c-kont-tok-encode-u8-into-s32-off (c-lambda (kont_tokenizer_t* scheme-object unsigned-int32 unsigned-int32 scheme-object unsigned-int32 int32) int32 "kont_tok_encode_u8_s32vec_off_shim"))
   (define c-kont-bpe-decode-utf8-cp (c-lambda (scheme-object unsigned-int32) unsigned-int32 "kont_bpe_decode_utf8_cp_u8_shim"))
   (define c-kont-st-hdr-bounds-valid (c-lambda (unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_st_hdr_bounds_valid"))
   (define c-kont-st-shard-filename-safe (c-lambda (nonnull-char-string) int32 "kont_st_shard_filename_safe"))
   (define c-kont-gguf-align-up-checked (c-lambda (unsigned-int64 unsigned-int64 unsigned-int64) int64 "kont_gguf_align_up_checked"))
   (define c-kont-format-fnv64-span-u8 (c-lambda (scheme-object unsigned-int64 unsigned-int64) unsigned-int64 "kont_format_fnv64_span_u8_shim"))
+  (define c-kont-container-check-st-header (c-lambda (unsigned-int64 unsigned-int64) int32 "kont_container_check_st_header"))
+  (define c-kont-container-check-st-shard-name (c-lambda (UTF-8-string) int32 "kont_container_check_st_shard_name"))
+  (define c-kont-container-check-gguf-align (c-lambda (unsigned-int64 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_container_check_gguf_align_u64_shim"))
+  (define c-kont-lineage-build-plan-flat (c-lambda (scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_lineage_build_plan_flat_shim"))
   (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))
   (define c-kont-verify-dual-slot-logits-overlap-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_dual_slot_logits_overlap_0ulp"))
   (define c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch (c-lambda (nonnull-char-string) int32 "kont_verify_adaptive_chunk_0ulp_and_lazy_scratch"))

@@ -17,6 +17,7 @@
 #endif
 
 #include "kont_abi.h"
+#include "kont_container_bounds.h"
 #include "kont_graph_capture.h"
 #include "kont_sampler.h"
 
@@ -341,6 +342,74 @@ static int verify_bpe_tokenizer_fixes(void) {
     return 0;
 }
 
+static int verify_container_format_security(void) {
+    /* 1. Safetensors uint64_t header-length wraparound & 64 MiB DoS cap */
+    CHECK(kont_container_check_st_header(0ULL, 1024ULL) == 0);
+    CHECK(kont_container_check_st_header(UINT64_MAX, 1024ULL) == 0);
+    CHECK(kont_container_check_st_header(UINT64_MAX - 7ULL, 1024ULL) == 0);
+    CHECK(kont_container_check_st_header((uint64_t)KONT_ST_MAX_HEADER_BYTES + 1ULL,
+                                         (uint64_t)KONT_ST_MAX_HEADER_BYTES + 1024ULL) == 0);
+    CHECK(kont_container_check_st_header(64ULL, 71ULL) == 0);
+    CHECK(kont_container_check_st_header(64ULL, 72ULL) == 1);
+
+    /* 2. Safetensors index.json shard filename path-traversal rejection */
+    CHECK(kont_container_check_st_shard_name("model-00001-of-00004.safetensors") == 1);
+    CHECK(kont_container_check_st_shard_name("../etc/passwd.safetensors") == 0);
+    CHECK(kont_container_check_st_shard_name("/etc/passwd.safetensors") == 0);
+    CHECK(kont_container_check_st_shard_name("sub/model.safetensors") == 0);
+    CHECK(kont_container_check_st_shard_name("sub\\model.safetensors") == 0);
+    CHECK(kont_container_check_st_shard_name(".hidden.safetensors") == 0);
+    CHECK(kont_container_check_st_shard_name("a..b.safetensors") == 0);
+    CHECK(kont_container_check_st_shard_name("") == 0);
+
+    /* 3. GGUF strict power-of-2 alignment & cursor wraparound rejection */
+    uint64_t aligned = 0ULL;
+    CHECK(kont_container_check_gguf_align(100ULL, 3ULL, 4096ULL, &aligned) == 0);
+    CHECK(kont_container_check_gguf_align(100ULL, 0ULL, 4096ULL, &aligned) == 0);
+    CHECK(kont_container_check_gguf_align(100ULL, 8192ULL, 16384ULL, &aligned) == 0);
+    CHECK(kont_container_check_gguf_align(4090ULL, 32ULL, 4095ULL, &aligned) == 0);
+    CHECK(kont_container_check_gguf_align(4090ULL, 32ULL, 4096ULL, &aligned) == 1 && aligned == 4096ULL);
+    CHECK(kont_container_check_gguf_align(100ULL, 32ULL, 4096ULL, &aligned) == 1 && aligned == 128ULL);
+    CHECK(kont_gguf_cursor_can_advance(16u, 64u, UINT64_MAX) == 0);
+    CHECK(kont_gguf_cursor_can_advance(16u, 64u, 48ULL) == 1);
+    CHECK(kont_gguf_cursor_can_advance(16u, 64u, 49ULL) == 0);
+    CHECK(kont_st_validate_tensor_span(0u, 16u, 16u, (SIZE_MAX / 4u) + 1u, 4u) == 0);
+
+    /* 4. Adversarial on-disk .safetensors with wrapped hdr_len = UINT64_MAX - 3 MUST fail closed */
+    char bad_st[128];
+    snprintf(bad_st, sizeof(bad_st), "/tmp/kont-bad-st-%ld.safetensors", (long)getpid());
+    FILE *fp = fopen(bad_st, "wb");
+    CHECK(fp != NULL);
+    uint64_t evil_hdr = UINT64_MAX - 3ULL;
+    uint8_t pad[32];
+    memset(pad, 0, sizeof(pad));
+    CHECK(fwrite(&evil_hdr, 8u, 1u, fp) == 1u);
+    CHECK(fwrite(pad, 1u, sizeof(pad), fp) == sizeof(pad));
+    fclose(fp);
+    kont_model_t *bad_m = kont_model_load(bad_st, "safetensors", "f32", 16u);
+    CHECK(bad_m == NULL);
+    remove(bad_st);
+
+    /* 5. Adversarial on-disk .gguf with non-power-of-2 alignment=3 MUST fail closed */
+    char bad_gguf[128];
+    snprintf(bad_gguf, sizeof(bad_gguf), "/tmp/kont-bad-gguf-%ld.gguf", (long)getpid());
+    fp = fopen(bad_gguf, "wb");
+    CHECK(fp != NULL);
+    uint32_t magic = 0x46554747u, ver = 3u, vtype_u32 = 4u, bad_align = 3u;
+    uint64_t tc = 1ULL, kvc = 1ULL;
+    const char *ak = "general.alignment";
+    uint64_t aklen = (uint64_t)strlen(ak);
+    CHECK(fwrite(&magic, 4u, 1u, fp) == 1u && fwrite(&ver, 4u, 1u, fp) == 1u &&
+          fwrite(&tc, 8u, 1u, fp) == 1u && fwrite(&kvc, 8u, 1u, fp) == 1u &&
+          fwrite(&aklen, 8u, 1u, fp) == 1u && fwrite(ak, 1u, (size_t)aklen, fp) == (size_t)aklen &&
+          fwrite(&vtype_u32, 4u, 1u, fp) == 1u && fwrite(&bad_align, 4u, 1u, fp) == 1u &&
+          fwrite(pad, 1u, sizeof(pad), fp) == sizeof(pad));
+    fclose(fp);
+    CHECK(kont_model_load(bad_gguf, "gguf", "auto", 16u) == NULL);
+    remove(bad_gguf);
+    return 0;
+}
+
 int main(void) {
     const char *os   = kont_host_os_name();
     const char *arch = kont_host_arch_name();
@@ -458,11 +527,12 @@ int main(void) {
         remove(tmp_path);
     }
 
-    /* 7. Deterministic multi-mode sampler, calibrated logprobs, O(1) prefix-segment COW, & BPE fixes */
+    /* 7. Deterministic multi-mode sampler, calibrated logprobs, O(1) prefix-segment COW, BPE & container safety */
     CHECK(verify_deterministic_sampler() == 0);
     CHECK(verify_persistent_prefix_segment_cow() == 0);
     CHECK(verify_bpe_tokenizer_fixes() == 0);
+    CHECK(verify_container_format_security() == 0);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok)\n", isa, threads);
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok)\n", isa, threads);
     return 0;
 }

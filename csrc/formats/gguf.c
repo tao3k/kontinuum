@@ -8,6 +8,7 @@
  */
 
 #include "gguf_internal.h"
+#include "kont_container_bounds.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -25,7 +26,7 @@ typedef struct {
 } gguf_cursor_t;
 
 static int rd_bytes(gguf_cursor_t *c, void *dst, size_t n) {
-    if (!c || c->pos > c->size || n > c->size - c->pos) return 0;
+    if (!c || !kont_gguf_cursor_can_advance(c->pos, c->size, (uint64_t)n)) return 0;
     if (n > 0u) memcpy(dst, c->base + c->pos, n);
     c->pos += n;
     return 1;
@@ -37,9 +38,10 @@ static int rd_f32(gguf_cursor_t *c, float *out)    { return rd_bytes(c, out, 4u)
 
 static int rd_str(gguf_cursor_t *c, char *out, size_t cap) {
     uint64_t len = 0;
-    if (!rd_u64(c, &len) || len > (uint64_t)(c->size - c->pos)) return 0;
+    if (!rd_u64(c, &len) || !kont_gguf_cursor_can_advance(c->pos, c->size, len)) return 0;
     if (out && cap > 0u) {
-        size_t copy = ((size_t)len < cap - 1u) ? (size_t)len : (cap - 1u);
+        size_t max_copy = cap - 1u;
+        size_t copy = ((size_t)len < max_copy) ? (size_t)len : max_copy;
         if (copy > 0u) memcpy(out, c->base + c->pos, copy);
         out[copy] = '\0';
     }
@@ -49,7 +51,7 @@ static int rd_str(gguf_cursor_t *c, char *out, size_t cap) {
 
 static char *rd_str_alloc(gguf_cursor_t *c) {
     uint64_t len = 0;
-    if (!rd_u64(c, &len) || len > 1048576u || len > (uint64_t)(c->size - c->pos)) return NULL;
+    if (!rd_u64(c, &len) || len > 1048576u || !kont_gguf_cursor_can_advance(c->pos, c->size, len)) return NULL;
     char *s = (char *)malloc((size_t)len + 1u);
     if (!s) return NULL;
     if (len > 0u) memcpy(s, c->base + c->pos, (size_t)len);
@@ -76,10 +78,10 @@ static size_t gguf_scalar_size(uint32_t vtype) {
 }
 
 static int skip_gguf_value_depth(gguf_cursor_t *c, uint32_t vtype, uint32_t depth) {
-    if (!c || depth >= 16u || c->pos > c->size) return 0;
+    if (!c || depth > KONT_GGUF_MAX_ARRAY_DEPTH || c->pos > c->size) return 0;
     if (vtype == GGUF_TYPE_STRING) {
         uint64_t len = 0;
-        if (!rd_u64(c, &len) || len > (uint64_t)(c->size - c->pos)) return 0;
+        if (!rd_u64(c, &len) || !kont_gguf_cursor_can_advance(c->pos, c->size, len)) return 0;
         c->pos += (size_t)len;
         return 1;
     }
@@ -93,13 +95,14 @@ static int skip_gguf_value_depth(gguf_cursor_t *c, uint32_t vtype, uint32_t dept
             c->pos += (size_t)count * ssz;
             return 1;
         }
+        if (count > (uint64_t)(c->size - c->pos)) return 0;
         for (uint64_t i = 0; i < count; ++i) {
             if (!skip_gguf_value_depth(c, elem_type, depth + 1u)) return 0;
         }
         return 1;
     }
     size_t sz = gguf_scalar_size(vtype);
-    if (sz == 0u || sz > c->size - c->pos) return 0;
+    if (sz == 0u || !kont_gguf_cursor_can_advance(c->pos, c->size, (uint64_t)sz)) return 0;
     c->pos += sz;
     return 1;
 }
@@ -221,12 +224,10 @@ static int bind_gguf_matrix(kont_weight_tensor_t *wt, const gguf_tensor_desc_t *
     if (td->n_dims == 2u) {
         if (td->dims[0] != (uint64_t)cols || td->dims[1] != (uint64_t)rows) return 0;
     } else if (td->n_dims == 3u) {
+        uint64_t prod = 0u;
         if (td->dims[0] != (uint64_t)cols ||
-            td->dims[1] == 0u || td->dims[2] == 0u ||
-            td->dims[1] > (uint64_t)rows || td->dims[2] > (uint64_t)rows ||
-            td->dims[1] * td->dims[2] != (uint64_t)rows) {
-            return 0;
-        }
+            !kont_mul_u64_checked(td->dims[1], td->dims[2], &prod) ||
+            prod != (uint64_t)rows) return 0;
     } else {
         return 0;
     }
@@ -261,7 +262,8 @@ static int bind_gguf_expert_tensor(kont_weight_tensor_t *wt, const gguf_tensor_d
                                    uint32_t n_experts, uint32_t rows_per_exp, uint32_t cols,
                                    const uint8_t *data_base, size_t data_size) {
     if (!td || n_experts == 0u || rows_per_exp == 0u || cols == 0u) return 0;
-    if ((uint64_t)n_experts * (uint64_t)rows_per_exp > (uint64_t)UINT32_MAX) return 0;
+    uint32_t total_rows = 0u;
+    if (!kont_mul_u32_checked(n_experts, rows_per_exp, &total_rows)) return 0;
     if (td->n_dims == 3u) {
         if (td->dims[0] != (uint64_t)cols ||
             td->dims[1] != (uint64_t)rows_per_exp ||
@@ -270,10 +272,10 @@ static int bind_gguf_expert_tensor(kont_weight_tensor_t *wt, const gguf_tensor_d
         }
     } else if (td->n_dims != 2u ||
                td->dims[0] != (uint64_t)cols ||
-               td->dims[1] != (uint64_t)n_experts * (uint64_t)rows_per_exp) {
+               td->dims[1] != (uint64_t)total_rows) {
         return 0;
     }
-    return bind_gguf_matrix(wt, td, n_experts * rows_per_exp, cols, data_base, data_size);
+    return bind_gguf_matrix(wt, td, total_rows, cols, data_base, data_size);
 }
 
 /* Adapt merged frontier `blk.L.attn_kv_b.weight` (`[r_kv, n_heads*(d_nope + d_v)]`
@@ -357,7 +359,8 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
     if (!rd_u32(&cur, &magic) || magic != KONT_GGUF_MAGIC ||
         !rd_u32(&cur, &version) || (version != 2u && version != 3u) ||
         !rd_u64(&cur, &tensor_count) || !rd_u64(&cur, &kv_count) ||
-        tensor_count == 0u || tensor_count > 65536u) {
+        tensor_count == 0u || tensor_count > KONT_GGUF_MAX_TENSOR_COUNT ||
+        kv_count > KONT_GGUF_MAX_KV_COUNT) {
         munmap(mapped, file_size);
         return NULL;
     }
@@ -563,11 +566,14 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
         }
     }
 
-    int64_t aligned_off = kont_gguf_align_up_checked((uint64_t)cur.pos, (uint64_t)alignment, (uint64_t)file_size);
-    if (aligned_off < 0) {
-        gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL;
+    size_t data_off = 0u;
+    if (!kont_gguf_align_data_offset(cur.pos, (uint64_t)alignment, file_size, &data_off)) {
+        gguf_prism_meta_free(&hadamard_meta);
+        free(ssm_layer_kinds_str);
+        free(ts);
+        munmap(mapped, file_size);
+        return NULL;
     }
-    size_t data_off = (size_t)aligned_off;
     const uint8_t *data_base = (const uint8_t *)mapped + data_off;
     size_t data_size = file_size - data_off;
 

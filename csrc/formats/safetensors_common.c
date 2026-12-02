@@ -7,66 +7,77 @@
  */
 
 #include "safetensors_common.h"
+#include "kont_container_bounds.h"
 
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 /* =========================================================================
- * 1. Orthogonal `config.json` Capability Parsers
+ * 1. Orthogonal `config.json` Capability Parsers (Strict Key-Colon Guard)
  * ========================================================================= */
 
-int kont_st_json_get_u32(const char *json, const char *key, uint32_t *out) {
+static const char *st_json_find_value(const char *json, const char *key) {
+    if (!json || !key || !key[0]) return NULL;
     char needle[96];
-    snprintf(needle, sizeof(needle), "\"%s\"", key);
-    const char *p = strstr(json, needle);
-    if (!p) return 0;
-    const char *c = strchr(p + strlen(needle), ':');
-    if (!c) return 0;
-    *out = (uint32_t)strtoul(c + 1, NULL, 10);
+    int nlen = snprintf(needle, sizeof(needle), "\"%s\"", key);
+    if (nlen <= 2 || (size_t)nlen >= sizeof(needle)) return NULL;
+    const char *p = json;
+    while ((p = strstr(p, needle)) != NULL) {
+        const char *q = p + (size_t)nlen;
+        while (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r') ++q;
+        if (*q == ':') {
+            ++q;
+            while (*q == ' ' || *q == '\t' || *q == '\n' || *q == '\r') ++q;
+            return q;
+        }
+        p += (size_t)nlen;
+    }
+    return NULL;
+}
+
+int kont_st_json_get_u32(const char *json, const char *key, uint32_t *out) {
+    if (!out) return 0;
+    const char *v = st_json_find_value(json, key);
+    if (!v || *v < '0' || *v > '9') return 0;
+    char *end = NULL;
+    unsigned long long parsed = strtoull(v, &end, 10);
+    if (!end || end == v || parsed > (unsigned long long)UINT32_MAX) return 0;
+    *out = (uint32_t)parsed;
     return 1;
 }
 
 int kont_st_json_get_f32(const char *json, const char *key, float *out) {
-    char needle[96];
-    snprintf(needle, sizeof(needle), "\"%s\"", key);
-    const char *p = strstr(json, needle);
-    if (!p) return 0;
-    const char *c = strchr(p + strlen(needle), ':');
-    if (!c) return 0;
-    *out = (float)strtod(c + 1, NULL);
+    if (!out) return 0;
+    const char *v = st_json_find_value(json, key);
+    if (!v) return 0;
+    char *end = NULL;
+    double parsed = strtod(v, &end);
+    if (!end || end == v || !isfinite(parsed)) return 0;
+    *out = (float)parsed;
     return 1;
 }
 
 int kont_st_json_get_bool(const char *json, const char *key, uint32_t *out) {
-    char needle[96];
-    snprintf(needle, sizeof(needle), "\"%s\"", key);
-    const char *p = strstr(json, needle);
-    if (!p) return 0;
-    const char *c = strchr(p + strlen(needle), ':');
-    if (!c) return 0;
-    ++c;
-    while (*c == ' ' || *c == '\t' || *c == '\n' || *c == '\r') ++c;
-    if (strncmp(c, "true", 4) == 0)  { *out = 1u; return 1; }
-    if (strncmp(c, "false", 5) == 0) { *out = 0u; return 1; }
+    if (!out) return 0;
+    const char *v = st_json_find_value(json, key);
+    if (!v) return 0;
+    if (strncmp(v, "true", 4) == 0)  { *out = 1u; return 1; }
+    if (strncmp(v, "false", 5) == 0) { *out = 0u; return 1; }
     return 0;
 }
 
 int kont_st_json_get_str(const char *json, const char *key, char *out, size_t cap) {
-    char needle[96];
-    snprintf(needle, sizeof(needle), "\"%s\"", key);
-    const char *p = strstr(json, needle);
-    if (!p) return 0;
-    const char *c = strchr(p + strlen(needle), ':');
-    if (!c) return 0;
-    const char *q1 = strchr(c + 1, '"');
-    if (!q1) return 0;
-    const char *q2 = strchr(q1 + 1, '"');
+    if (!out || cap < 2u) return 0;
+    const char *v = st_json_find_value(json, key);
+    if (!v || *v != '"') return 0;
+    const char *q2 = strchr(v + 1, '"');
     if (!q2) return 0;
-    size_t len = (size_t)(q2 - (q1 + 1));
+    size_t len = (size_t)(q2 - (v + 1));
     if (len == 0u || len >= cap) return 0;
-    memcpy(out, q1 + 1, len);
+    memcpy(out, v + 1, len);
     out[len] = '\0';
     return 1;
 }
@@ -131,18 +142,18 @@ int kont_st_decode_slice_to_f32(float *dst, size_t count, const uint8_t *src,
                                 size_t nbytes, kont_dtype_t src_dt) {
     if (!dst || !src) return 0;
     if (src_dt == KONT_DTYPE_F32) {
-        if (count > SIZE_MAX / 4u || nbytes != count * 4u) return 0;
+        if (!kont_st_validate_tensor_span(0u, nbytes, nbytes, count, 4u)) return 0;
         memcpy(dst, src, nbytes);
         return 1;
     }
     if (src_dt == KONT_DTYPE_F16) {
-        if (count > SIZE_MAX / 2u || nbytes != count * 2u) return 0;
+        if (!kont_st_validate_tensor_span(0u, nbytes, nbytes, count, 2u)) return 0;
         const uint16_t *h = (const uint16_t *)src;
         for (size_t i = 0u; i < count; ++i) dst[i] = kont_f16_to_f32(h[i]);
         return 1;
     }
     if (src_dt == KONT_DTYPE_BF16) {
-        if (count > SIZE_MAX / 2u || nbytes != count * 2u) return 0;
+        if (!kont_st_validate_tensor_span(0u, nbytes, nbytes, count, 2u)) return 0;
         const uint16_t *b = (const uint16_t *)src;
         for (size_t i = 0u; i < count; ++i) dst[i] = kont_bf16_to_f32(b[i]);
         return 1;
@@ -153,6 +164,25 @@ int kont_st_decode_slice_to_f32(float *dst, size_t count, const uint8_t *src,
         return 1;
     }
     return 0;
+}
+
+/* Thin C11 ABI entrypoints for cross-language Scheme <-> C11 container bounds verification. */
+int32_t kont_container_check_st_header(uint64_t hdr_len, uint64_t file_size) {
+    if (file_size > (uint64_t)SIZE_MAX) return 0;
+    return kont_st_validate_header_bounds(hdr_len, (size_t)file_size) ? 1 : 0;
+}
+
+int32_t kont_container_check_st_shard_name(const char *fname) {
+    return kont_st_is_safe_shard_filename(fname) ? 1 : 0;
+}
+
+int32_t kont_container_check_gguf_align(uint64_t pos, uint64_t alignment,
+                                        uint64_t file_size, uint64_t *out_off) {
+    if (pos > (uint64_t)SIZE_MAX || file_size > (uint64_t)SIZE_MAX) return 0;
+    size_t res = 0u;
+    if (!kont_gguf_align_data_offset((size_t)pos, alignment, (size_t)file_size, &res)) return 0;
+    if (out_off) *out_off = (uint64_t)res;
+    return 1;
 }
 
 int kont_st_quantize_f32_to_split_soa_q4(const float *src, uint32_t rows,

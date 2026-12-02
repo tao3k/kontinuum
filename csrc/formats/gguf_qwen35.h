@@ -34,11 +34,11 @@ static int gguf_rd_i32_scalar(gguf_cursor_t *c, uint32_t vtype, int32_t *out) {
         *out = (int32_t)u; return 1;
     }
     if (vtype == GGUF_TYPE_INT8) {
-        if (c->pos + 1u > c->size) return 0;
+        if (!kont_gguf_cursor_can_advance(c->pos, c->size, 1u)) return 0;
         *out = (int32_t)(int8_t)c->base[c->pos++]; return 1;
     }
     if (vtype == GGUF_TYPE_INT16) {
-        if (c->pos + 2u > c->size) return 0;
+        if (!kont_gguf_cursor_can_advance(c->pos, c->size, 2u)) return 0;
         int16_t s = 0; memcpy(&s, c->base + c->pos, 2u); c->pos += 2u;
         *out = (int32_t)s; return 1;
     }
@@ -61,7 +61,7 @@ static int gguf_try_parse_prism_hadamard_kv(gguf_cursor_t *cur, const char *key,
         return 1;
     }
     if (strcmp(suf, "gdn_v_grouped") == 0 && vtype == GGUF_TYPE_BOOL) {
-        if (cur->pos + 1u > cur->size) return -1;
+        if (!kont_gguf_cursor_can_advance(cur->pos, cur->size, 1u)) return -1;
         hm->gdn_v_grouped = cur->base[cur->pos++] ? 1u : 0u;
         return 1;
     }

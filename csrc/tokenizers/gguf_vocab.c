@@ -8,6 +8,7 @@
  */
 
 #include "bpe_internal.h"
+#include "kont_container_bounds.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,8 +30,8 @@ typedef struct {
 } gtok_cur_t;
 
 static int gt_rd(gtok_cur_t *c, void *dst, size_t n) {
-    if (c->pos + n > c->size) return 0;
-    memcpy(dst, c->base + c->pos, n);
+    if (!c || !kont_gguf_cursor_can_advance(c->pos, c->size, (uint64_t)n)) return 0;
+    if (n > 0u) memcpy(dst, c->base + c->pos, n);
     c->pos += n;
     return 1;
 }
@@ -45,10 +46,11 @@ static size_t gt_scalar_sz(uint32_t t) {
     }
 }
 
-static int gt_skip(gtok_cur_t *c, uint32_t t) {
+static int gt_skip_depth(gtok_cur_t *c, uint32_t t, uint32_t depth) {
+    if (depth > KONT_GGUF_MAX_ARRAY_DEPTH) return 0;
     if (t == GTOK_STRING) {
         uint64_t l = 0;
-        if (!gt_rd(c, &l, 8u) || c->pos + (size_t)l > c->size) return 0;
+        if (!gt_rd(c, &l, 8u) || !kont_gguf_cursor_can_advance(c->pos, c->size, l)) return 0;
         c->pos += (size_t)l;
         return 1;
     }
@@ -57,17 +59,22 @@ static int gt_skip(gtok_cur_t *c, uint32_t t) {
         if (!gt_rd(c, &et, 4u) || !gt_rd(c, &n, 8u)) return 0;
         size_t s = gt_scalar_sz(et);
         if (s > 0u) {
-            if (n > (c->size - c->pos) / s) return 0;
+            if (n > (uint64_t)((c->size - c->pos) / s)) return 0;
             c->pos += (size_t)n * s;
             return 1;
         }
-        for (uint64_t i = 0; i < n; ++i) if (!gt_skip(c, et)) return 0;
+        if (n > (uint64_t)(c->size - c->pos)) return 0;
+        for (uint64_t i = 0; i < n; ++i) if (!gt_skip_depth(c, et, depth + 1u)) return 0;
         return 1;
     }
     size_t s = gt_scalar_sz(t);
-    if (s == 0u || c->pos + s > c->size) return 0;
+    if (s == 0u || !kont_gguf_cursor_can_advance(c->pos, c->size, (uint64_t)s)) return 0;
     c->pos += s;
     return 1;
+}
+
+static int gt_skip(gtok_cur_t *c, uint32_t t) {
+    return gt_skip_depth(c, t, 0u);
 }
 
 static void gguf_register_special(kont_tokenizer_t *t, uint32_t id) {
@@ -102,7 +109,8 @@ kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path) {
     uint64_t tc = 0, kvc = 0;
     if (fread(&magic, 4u, 1u, fp) != 1u || magic != KONT_GGUF_TOK_MAGIC ||
         fread(&version, 4u, 1u, fp) != 1u || (version != 2u && version != 3u) ||
-        fread(&tc, 8u, 1u, fp) != 1u || fread(&kvc, 8u, 1u, fp) != 1u) {
+        fread(&tc, 8u, 1u, fp) != 1u || fread(&kvc, 8u, 1u, fp) != 1u ||
+        kvc > KONT_GGUF_MAX_KV_COUNT) {
         fclose(fp);
         return NULL;
     }
@@ -127,7 +135,7 @@ kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path) {
     char key[160];
     for (uint64_t i = 0; i < kvc; ++i) {
         uint64_t klen = 0; uint32_t vtype = 0;
-        if (!gt_rd(&c, &klen, 8u) || c.pos + (size_t)klen > c.size) break;
+        if (!gt_rd(&c, &klen, 8u) || !kont_gguf_cursor_can_advance(c.pos, c.size, klen)) break;
         size_t kc = ((size_t)klen < sizeof(key) - 1u) ? (size_t)klen : (sizeof(key) - 1u);
         memcpy(key, c.base + c.pos, kc); key[kc] = '\0';
         c.pos += (size_t)klen;
@@ -142,10 +150,11 @@ kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path) {
         }
         if (strcmp(key, "tokenizer.ggml.tokens") == 0 && vtype == GTOK_ARRAY) {
             uint32_t et = 0; uint64_t cnt = 0;
-            if (!gt_rd(&c, &et, 4u) || !gt_rd(&c, &cnt, 8u) || et != GTOK_STRING) break;
+            if (!gt_rd(&c, &et, 4u) || !gt_rd(&c, &cnt, 8u) || et != GTOK_STRING ||
+                cnt > (uint64_t)(c.size - c.pos)) break;
             for (uint64_t id = 0; id < cnt; ++id) {
                 uint64_t sl = 0;
-                if (!gt_rd(&c, &sl, 8u) || c.pos + (size_t)sl > c.size) break;
+                if (!gt_rd(&c, &sl, 8u) || !kont_gguf_cursor_can_advance(c.pos, c.size, sl)) break;
                 const char *sp = (const char *)(c.base + c.pos);
                 c.pos += (size_t)sl;
                 if (id < t->vocab_cap) {
@@ -191,10 +200,11 @@ kont_tokenizer_t *kont_tok_load_gguf(const char *gguf_path) {
         }
         if (strcmp(key, "tokenizer.ggml.merges") == 0 && vtype == GTOK_ARRAY) {
             uint32_t et = 0; uint64_t cnt = 0;
-            if (!gt_rd(&c, &et, 4u) || !gt_rd(&c, &cnt, 8u) || et != GTOK_STRING) break;
+            if (!gt_rd(&c, &et, 4u) || !gt_rd(&c, &cnt, 8u) || et != GTOK_STRING ||
+                cnt > (uint64_t)(c.size - c.pos)) break;
             for (uint64_t r = 0; r < cnt; ++r) {
                 uint64_t sl = 0;
-                if (!gt_rd(&c, &sl, 8u) || c.pos + (size_t)sl > c.size) break;
+                if (!gt_rd(&c, &sl, 8u) || !kont_gguf_cursor_can_advance(c.pos, c.size, sl)) break;
                 const char *sp = (const char *)(c.base + c.pos);
                 c.pos += (size_t)sl;
                 const char *space = (const char *)memchr(sp, ' ', (size_t)sl);

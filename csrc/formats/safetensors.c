@@ -6,6 +6,8 @@
  */
 
 #include "kont_internal.h"
+#include "kont_container_bounds.h"
+#include "safetensors_common.h"
 
 #include <fcntl.h>
 #include <stdio.h>
@@ -89,61 +91,23 @@ uint16_t kont_pack_f16(float f) {
 }
 
 /* =========================================================================
- * 2. Minimal JSON Config & Safetensors Header Parsers
+ * 2. Minimal JSON Config & Safetensors Header Parsers (Delegated to Common)
  * ========================================================================= */
 
 static int json_get_u32(const char *json, const char *key, uint32_t *out) {
-    char needle[96];
-    snprintf(needle, sizeof(needle), "\"%s\"", key);
-    const char *p = strstr(json, needle);
-    if (!p) return 0;
-    const char *c = strchr(p + strlen(needle), ':');
-    if (!c) return 0;
-    *out = (uint32_t)strtoul(c + 1, NULL, 10);
-    return 1;
+    return kont_st_json_get_u32(json, key, out);
 }
 
 static int json_get_f32(const char *json, const char *key, float *out) {
-    char needle[96];
-    snprintf(needle, sizeof(needle), "\"%s\"", key);
-    const char *p = strstr(json, needle);
-    if (!p) return 0;
-    const char *c = strchr(p + strlen(needle), ':');
-    if (!c) return 0;
-    *out = (float)strtod(c + 1, NULL);
-    return 1;
+    return kont_st_json_get_f32(json, key, out);
 }
 
 static int json_get_bool(const char *json, const char *key, uint32_t *out) {
-    char needle[96];
-    snprintf(needle, sizeof(needle), "\"%s\"", key);
-    const char *p = strstr(json, needle);
-    if (!p) return 0;
-    const char *c = strchr(p + strlen(needle), ':');
-    if (!c) return 0;
-    ++c;
-    while (*c == ' ' || *c == '\t' || *c == '\n' || *c == '\r') ++c;
-    if (strncmp(c, "true", 4) == 0)  { *out = 1u; return 1; }
-    if (strncmp(c, "false", 5) == 0) { *out = 0u; return 1; }
-    return 0;
+    return kont_st_json_get_bool(json, key, out);
 }
 
 static int json_get_str(const char *json, const char *key, char *out, size_t out_cap) {
-    char needle[96];
-    snprintf(needle, sizeof(needle), "\"%s\"", key);
-    const char *p = strstr(json, needle);
-    if (!p) return 0;
-    const char *c = strchr(p + strlen(needle), ':');
-    if (!c) return 0;
-    const char *q1 = strchr(c + 1, '"');
-    if (!q1) return 0;
-    const char *q2 = strchr(q1 + 1, '"');
-    if (!q2) return 0;
-    size_t len = (size_t)(q2 - (q1 + 1));
-    if (len == 0u || len >= out_cap) return 0;
-    memcpy(out, q1 + 1, len);
-    out[len] = '\0';
-    return 1;
+    return kont_st_json_get_str(json, key, out, out_cap);
 }
 
 static int json_get_first_array_str(const char *json, const char *key, char *out, size_t out_cap) {
@@ -351,20 +315,21 @@ static int parse_safetensors_tensor_meta(const char *json, size_t json_len,
 int kont_load_tensor_f32_from_mmap(float *dst, size_t count, const uint8_t *data_base,
                                    size_t data_size, const char *dtype,
                                    size_t off_start, size_t off_end) {
+    if (!dst || !data_base || !dtype) return 0;
     if (off_end < off_start || off_end > data_size) return 0;
     size_t nbytes = off_end - off_start;
     const uint8_t *src = data_base + off_start;
     if (strcmp(dtype, "F32") == 0) {
-        if (count > SIZE_MAX / sizeof(float) || nbytes != count * sizeof(float)) return 0;
+        if (!kont_st_validate_tensor_span(off_start, off_end, data_size, count, sizeof(float))) return 0;
         memcpy(dst, src, nbytes);
         return 1;
     } else if (strcmp(dtype, "F16") == 0) {
-        if (count > SIZE_MAX / sizeof(uint16_t) || nbytes != count * sizeof(uint16_t)) return 0;
+        if (!kont_st_validate_tensor_span(off_start, off_end, data_size, count, sizeof(uint16_t))) return 0;
         const uint16_t *h = (const uint16_t *)src;
         for (size_t i = 0; i < count; ++i) dst[i] = kont_f16_to_f32(h[i]);
         return 1;
     } else if (strcmp(dtype, "BF16") == 0) {
-        if (count > SIZE_MAX / sizeof(uint16_t) || nbytes != count * sizeof(uint16_t)) return 0;
+        if (!kont_st_validate_tensor_span(off_start, off_end, data_size, count, sizeof(uint16_t))) return 0;
         const uint16_t *b = (const uint16_t *)src;
         for (size_t i = 0; i < count; ++i) dst[i] = kont_bf16_to_f32(b[i]);
         return 1;
@@ -375,15 +340,16 @@ int kont_load_tensor_f32_from_mmap(float *dst, size_t count, const uint8_t *data
 static int load_tensor_f16_from_mmap(uint16_t *dst, size_t count, const uint8_t *data_base,
                                      size_t data_size, const char *dtype,
                                      size_t off_start, size_t off_end) {
+    if (!dst || !data_base || !dtype) return 0;
     if (off_end < off_start || off_end > data_size) return 0;
     size_t nbytes = off_end - off_start;
     const uint8_t *src = data_base + off_start;
     if (strcmp(dtype, "F16") == 0) {
-        if (nbytes != count * sizeof(uint16_t)) return 0;
+        if (!kont_st_validate_tensor_span(off_start, off_end, data_size, count, sizeof(uint16_t))) return 0;
         memcpy(dst, src, nbytes);
         return 1;
     } else if (strcmp(dtype, "BF16") == 0) {
-        if (nbytes != count * sizeof(uint16_t)) return 0;
+        if (!kont_st_validate_tensor_span(off_start, off_end, data_size, count, sizeof(uint16_t))) return 0;
         const uint16_t *b = (const uint16_t *)src;
 #if defined(__aarch64__) && defined(__APPLE__)
         __fp16 *h = (__fp16 *)dst;
@@ -398,7 +364,7 @@ static int load_tensor_f16_from_mmap(uint16_t *dst, size_t count, const uint8_t 
 #endif
         return 1;
     } else if (strcmp(dtype, "F32") == 0) {
-        if (nbytes != count * sizeof(float)) return 0;
+        if (!kont_st_validate_tensor_span(off_start, off_end, data_size, count, sizeof(float))) return 0;
         const float *f = (const float *)src;
 #if defined(__aarch64__) && defined(__APPLE__)
         __fp16 *h = (__fp16 *)dst;
@@ -424,10 +390,7 @@ static int hf_shards_add_file(kont_hf_shards_t *hs, const char *path) {
     const uint8_t *bytes = (const uint8_t *)mapped;
     uint64_t hdr_len = 0;
     memcpy(&hdr_len, bytes, sizeof(uint64_t));
-    if (!kont_st_hdr_bounds_valid((uint64_t)file_size, hdr_len, 100ULL * 1024ULL * 1024ULL)) {
-        munmap(mapped, file_size);
-        return 0;
-    }
+    if (!kont_st_validate_header_bounds(hdr_len, file_size)) { munmap(mapped, file_size); return 0; }
     char *json = (char *)malloc((size_t)hdr_len + 1u);
     if (!json) { munmap(mapped, file_size); return 0; }
     memcpy(json, bytes + 8u, (size_t)hdr_len);
@@ -482,7 +445,7 @@ int kont_hf_shards_open(kont_hf_shards_t *hs, const char *model_dir) {
                 char fname[256];
                 memcpy(fname, q + 1, len);
                 fname[len] = '\0';
-                if (!kont_st_shard_filename_safe(fname)) {
+                if (!kont_st_is_safe_shard_filename(fname)) {
                     free(idx_json);
                     kont_hf_shards_close(hs);
                     return 0;

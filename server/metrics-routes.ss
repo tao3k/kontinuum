@@ -24,7 +24,9 @@
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/online-cut-policy
         :tao3k/kontinuum/server/dag-compiler
-        (only-in :tao3k/kontinuum/server/smp-prep smp-tokenize-waves-count))
+        (only-in :tao3k/kontinuum/server/smp-prep
+                 smp-tokenize-waves-count
+                 smp-c4-compile-waves-count))
 
 (export build-health-payload
         build-models-payload
@@ -202,6 +204,7 @@
             ("coalesced_spec_reqs" (coalesced-spec-reqs-count))
             ("smp_parallel_spec_verify_waves" (smp-parallel-spec-verify-waves-count))
             ("smp_tokenize_waves" (smp-tokenize-waves-count))
+            ("smp_c4_compile_waves" (smp-c4-compile-waves-count))
             ("mode_selector" (mode-selector-metrics))
             ("self_spec" (self-spec-metrics))
             ("lineage_draft_pool" (lineage-pool-metrics))

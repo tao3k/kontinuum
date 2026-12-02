@@ -87,9 +87,13 @@ typedef struct {
     float              *d_V;
     float              *d_HB;
     float              *d_HB2;
-    /* Split-8 Flash-Decoding GQA partial scratch (0 B on MLA models; pre-allocated for CUDA Graph capture) */
+    /* Split-8 Flash-Decoding & Lineage-Batched GQA scratch (0 B on MLA models) */
     float              *d_gqa_split_O;
     float              *d_gqa_split_MS;
+    uint32_t           *d_lin_rows;
+    uint32_t           *d_lin_sh_blks;
+    uint32_t           *h_lin_rows;
+    uint32_t           *h_lin_sh_blks;
     float              *d_mla_q;
     float              *d_mla_ckv;
     float              *d_mla_kpe;
@@ -239,6 +243,8 @@ static void cuda_ctx_destroy(void *ctx) {
     cudaFree(cc->d_Q); cudaFree(cc->d_K); cudaFree(cc->d_V);
     cudaFree(cc->d_HB); cudaFree(cc->d_HB2);
     cudaFree(cc->d_gqa_split_O); cudaFree(cc->d_gqa_split_MS);
+    cudaFree(cc->d_lin_rows); cudaFree(cc->d_lin_sh_blks);
+    free(cc->h_lin_rows); free(cc->h_lin_sh_blks);
     cudaFree(cc->d_mla_q); cudaFree(cc->d_mla_ckv); cudaFree(cc->d_mla_kpe);
     cudaFree(cc->d_mla_lat); cudaFree(cc->d_mla_qabs);
     cudaFree(cc->d_mla_olat); cudaFree(cc->d_mla_blk_scores); cudaFree(cc->d_mla_blk_sel);
@@ -317,8 +323,13 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
             && (cudaMalloc((void **)&cc->d_tokens,     (size_t)B * sizeof(int32_t)) == cudaSuccess);
 
     if (ok && !is_mla) {
-        ok = (cudaMalloc((void **)&cc->d_gqa_split_O,  (size_t)B * KONT_CU_GQA_SPLITS * H * sizeof(float)) == cudaSuccess) &&
-             (cudaMalloc((void **)&cc->d_gqa_split_MS, (size_t)B * m->n_heads * KONT_CU_GQA_SPLITS * 2u * sizeof(float)) == cudaSuccess);
+        cc->h_lin_rows    = (uint32_t *)calloc(512u, sizeof(uint32_t));
+        cc->h_lin_sh_blks = (uint32_t *)calloc(64u, sizeof(uint32_t));
+        ok = (cc->h_lin_rows != NULL && cc->h_lin_sh_blks != NULL) &&
+             (cudaMalloc((void **)&cc->d_gqa_split_O,  (size_t)B * KONT_CU_GQA_SPLITS * H * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_gqa_split_MS, (size_t)B * m->n_heads * KONT_CU_GQA_SPLITS * 2u * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_lin_rows,     512u * sizeof(uint32_t)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_lin_sh_blks,  64u * sizeof(uint32_t)) == cudaSuccess);
     }
     if (ok && is_mla) {
         uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
@@ -411,6 +422,24 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         }
     }
 
+    uint32_t lin_tg_rows = 0u, lin_n_groups = 0u;
+    uint64_t lin_slabs_saved = 0ULL;
+    int use_lineage_gqa = 0;
+    if (!is_mla && m->tokens_per_block == 16u && cc->d_lin_rows && cc->d_lin_sh_blks &&
+        kont_dag_cuda_lineage_gqa(&cc->active_dag, B)) {
+        use_lineage_gqa = kont_lineage_build_plan_flat(
+            cc->d_page_table, cc->d_positions, B, cc->max_blks, 16u,
+            cc->h_lin_rows, cc->h_lin_sh_blks, &lin_tg_rows, &lin_n_groups, &lin_slabs_saved);
+        if (use_lineage_gqa && lin_n_groups > 0u) {
+            (void)cudaMemcpy(cc->d_lin_rows, cc->h_lin_rows,
+                             (size_t)lin_n_groups * lin_tg_rows * sizeof(uint32_t), cudaMemcpyHostToDevice);
+            (void)cudaMemcpy(cc->d_lin_sh_blks, cc->h_lin_sh_blks,
+                             (size_t)lin_n_groups * sizeof(uint32_t), cudaMemcpyHostToDevice);
+        } else {
+            use_lineage_gqa = 0;
+        }
+    }
+
     /* ADR-0037 Bucketed CUDA Graph Capture & Replay:
      * Invalidate stale plans fail-closed; on bucket hit replay entire layer graph
      * with ONE `cudaGraphLaunch` call (zero per-layer CPU launch overhead!). */
@@ -420,7 +449,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                                     ((uint64_t)m->vocab_size << 32u) ^
                                     cc->active_dag.dag_digest_fnv64;
     (void)kont_graph_cache_invalidate_stale(&slot->graph_cache, active_plan_id, active_digest);
-    const int can_graph = (compute_logits != 2) &&
+    const int can_graph = (compute_logits != 2) && !use_lineage_gqa &&
                           kont_cuda_graph_capture_eligible_dag(B, is_ssm, &cc->active_dag);
     kont_graph_capture_key_t gkey = kont_cuda_make_graph_key(
         active_plan_id, active_digest, B, compute_logits, deterministic_gemm, kv_dt, (uint32_t)mspec->state_kind);
@@ -619,7 +648,14 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                                             gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
                                             cc->max_blks, kv_dt, m->has_qkv_bias, m->has_qk_norm,
                                             m->rope_neox, m->rope_theta, m->rms_eps);
-            if (use_splitk_gqa) {
+            if (use_lineage_gqa) {
+                cu_launch_flash_gqa_lineage_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
+                                                 cc->d_lin_rows, cc->d_lin_sh_blks, cc->d_XB,
+                                                 B, lin_tg_rows, lin_n_groups, H, KV,
+                                                 m->n_heads, m->n_kv_heads, m->head_dim,
+                                                 gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block,
+                                                 slot_b, cc->max_blks, kv_dt);
+            } else if (use_splitk_gqa) {
                 cu_launch_flash_gqa_split8_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
                                                 cc->d_gqa_split_O, cc->d_gqa_split_MS, cc->d_XB,
                                                 B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,

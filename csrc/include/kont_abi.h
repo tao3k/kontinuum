@@ -711,6 +711,22 @@ int32_t              kont_emit_multiarch_e2e_fixture(const char *arch_name,
                                                      const char *out_path,
                                                      int32_t format_gguf);
 
+/* Fail-closed container bounds validators & cross-backend COW lineage cluster planner. */
+int32_t              kont_container_check_st_header(uint64_t hdr_len, uint64_t file_size);
+int32_t              kont_container_check_st_shard_name(const char *fname);
+int32_t              kont_container_check_gguf_align(uint64_t pos, uint64_t alignment,
+                                                     uint64_t file_size, uint64_t *out_off);
+int32_t              kont_lineage_build_plan_flat(const int32_t *page_table,
+                                                  const uint32_t *positions,
+                                                  uint32_t B,
+                                                  uint32_t max_blks,
+                                                  uint32_t tpb,
+                                                  uint32_t *out_lineage_rows,
+                                                  uint32_t *out_tg_shared_blks,
+                                                  uint32_t *out_tg_rows,
+                                                  uint32_t *out_n_groups,
+                                                  uint64_t *out_slabs_saved);
+
 #ifdef __cplusplus
 }
 #endif

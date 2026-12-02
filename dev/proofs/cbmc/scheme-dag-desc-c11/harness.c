@@ -46,7 +46,7 @@ int main(void) {
 
     /* 4. Unknown flag bits & out-of-bounds thresholds MUST fail closed even with valid digest. */
     kont_dag_desc_t bad_flags = def_audit;
-    bad_flags.flags |= (1u << 22);
+    bad_flags.flags |= (1u << 25);
     bad_flags.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&bad_flags);
     assert(kont_dag_desc_validate(&bad_flags, 1u) == 0);
 
@@ -140,6 +140,14 @@ int main(void) {
     noq2t.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&noq2t);
     assert(kont_dag_desc_validate(&noq2t, 1u) == 1);
     assert(kont_dag_cuda_ptq1_q2t_allowed(&noq2t, dt_any, cols_any) == 0);
+
+    assert(kont_dag_cuda_lineage_gqa(&no4sg, B_any) ==
+           ((B_any >= 2u && B_any <= 256u) ? 1 : 0));
+    kont_dag_desc_t nolin = no4sg;
+    nolin.flags &= ~KONT_DAG_CUDA_LINEAGE_GQA;
+    nolin.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&nolin);
+    assert(kont_dag_desc_validate(&nolin, 1u) == 1);
+    assert(kont_dag_cuda_lineage_gqa(&nolin, B_any) == 0);
 
     return 0;
 }
