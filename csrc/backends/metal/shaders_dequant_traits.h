@@ -128,7 +128,16 @@ struct KontF16Loader {
         uint c0 = k_base + (h16 << 4u);
         if (ng < N && c0 + 15u < K) {
             device const half* wp = (device const half*)W_raw + ulong(ng) * ulong(K) + ulong(c0);
-            if ((K & 3u) == 0u) {
+            if ((K & 7u) == 0u) {
+                /* ADR-0037: 2x 128-bit (`uint4`) coalesced global loads for 16 F16 weights. */
+                device const uint4* wp4 = (device const uint4*)wp;
+                uint4 u0 = wp4[0];
+                uint4 u1 = wp4[1];
+                *(threadgroup float4*)(dst16 +  0u) = float4(float2(as_type<half2>(u0.x)), float2(as_type<half2>(u0.y)));
+                *(threadgroup float4*)(dst16 +  4u) = float4(float2(as_type<half2>(u0.z)), float2(as_type<half2>(u0.w)));
+                *(threadgroup float4*)(dst16 +  8u) = float4(float2(as_type<half2>(u1.x)), float2(as_type<half2>(u1.y)));
+                *(threadgroup float4*)(dst16 + 12u) = float4(float2(as_type<half2>(u1.z)), float2(as_type<half2>(u1.w)));
+            } else if ((K & 3u) == 0u) {
                 #pragma unroll
                 for (uint j = 0u; j < 16u; j += 4u)
                     *(threadgroup float4*)(dst16 + j) = float4(*(device const half4*)(wp + j));
@@ -183,7 +192,24 @@ struct KontBf16Loader {
         uint c0 = k_base + (h16 << 4u);
         if (ng < N && c0 + 15u < K) {
             device const ushort* wp = (device const ushort*)W_raw + ulong(ng) * ulong(K) + ulong(c0);
-            if ((K & 3u) == 0u) {
+            if ((K & 7u) == 0u) {
+                /* ADR-0037: 2x 128-bit (`uint4`) coalesced loads + zero-shift odd-element BF16 unpack. */
+                device const uint4* wp4 = (device const uint4*)wp;
+                uint4 u0 = wp4[0];
+                uint4 u1 = wp4[1];
+                *(threadgroup float4*)(dst16 +  0u) = float4(
+                    as_type<float>((u0.x & 0xFFFFu) << 16u), as_type<float>(u0.x & 0xFFFF0000u),
+                    as_type<float>((u0.y & 0xFFFFu) << 16u), as_type<float>(u0.y & 0xFFFF0000u));
+                *(threadgroup float4*)(dst16 +  4u) = float4(
+                    as_type<float>((u0.z & 0xFFFFu) << 16u), as_type<float>(u0.z & 0xFFFF0000u),
+                    as_type<float>((u0.w & 0xFFFFu) << 16u), as_type<float>(u0.w & 0xFFFF0000u));
+                *(threadgroup float4*)(dst16 +  8u) = float4(
+                    as_type<float>((u1.x & 0xFFFFu) << 16u), as_type<float>(u1.x & 0xFFFF0000u),
+                    as_type<float>((u1.y & 0xFFFFu) << 16u), as_type<float>(u1.y & 0xFFFF0000u));
+                *(threadgroup float4*)(dst16 + 12u) = float4(
+                    as_type<float>((u1.z & 0xFFFFu) << 16u), as_type<float>(u1.z & 0xFFFF0000u),
+                    as_type<float>((u1.w & 0xFFFFu) << 16u), as_type<float>(u1.w & 0xFFFF0000u));
+            } else if ((K & 3u) == 0u) {
                 #pragma unroll
                 for (uint j = 0u; j < 16u; j += 4u) {
                     ushort4 b = *(device const ushort4*)(wp + j);
@@ -214,7 +240,22 @@ struct KontFp8E4m3Loader {
         if (ng < N && c0 + 15u < K) {
             device const uchar* wp = W_raw + ulong(ng) * ulong(K) + ulong(c0);
             if (q4_qs_off == 0ul) {
-                if ((K & 3u) == 0u) {
+                if ((K & 15u) == 0u) {
+                    /* ADR-0037: Single 128-bit (`uint4`) coalesced load for all 16 FP8 weights. */
+                    uint4 w = *(device const uint4*)wp;
+                    *(threadgroup float4*)(dst16 +  0u) = float4(
+                        kont_fp8_e4m3_unpack(uchar(w.x)),       kont_fp8_e4m3_unpack(uchar(w.x >> 8u)),
+                        kont_fp8_e4m3_unpack(uchar(w.x >> 16u)), kont_fp8_e4m3_unpack(uchar(w.x >> 24u)));
+                    *(threadgroup float4*)(dst16 +  4u) = float4(
+                        kont_fp8_e4m3_unpack(uchar(w.y)),       kont_fp8_e4m3_unpack(uchar(w.y >> 8u)),
+                        kont_fp8_e4m3_unpack(uchar(w.y >> 16u)), kont_fp8_e4m3_unpack(uchar(w.y >> 24u)));
+                    *(threadgroup float4*)(dst16 +  8u) = float4(
+                        kont_fp8_e4m3_unpack(uchar(w.z)),       kont_fp8_e4m3_unpack(uchar(w.z >> 8u)),
+                        kont_fp8_e4m3_unpack(uchar(w.z >> 16u)), kont_fp8_e4m3_unpack(uchar(w.z >> 24u)));
+                    *(threadgroup float4*)(dst16 + 12u) = float4(
+                        kont_fp8_e4m3_unpack(uchar(w.w)),       kont_fp8_e4m3_unpack(uchar(w.w >> 8u)),
+                        kont_fp8_e4m3_unpack(uchar(w.w >> 16u)), kont_fp8_e4m3_unpack(uchar(w.w >> 24u)));
+                } else if ((K & 3u) == 0u) {
                     #pragma unroll
                     for (uint j = 0u; j < 16u; j += 4u) {
                         uchar4 b = *(device const uchar4*)(wp + j);
@@ -237,11 +278,28 @@ struct KontFp8E4m3Loader {
                 uint b0 = c0 / bc;
                 if ((c0 + 15u) / bc == b0) {
                     float sc = srow[b0];
-                    #pragma unroll
-                    for (uint j = 0u; j < 16u; j += 4u) {
-                        *(threadgroup float4*)(dst16 + j) = float4(
-                            kont_fp8_e4m3_unpack(wp[j + 0u]) * sc, kont_fp8_e4m3_unpack(wp[j + 1u]) * sc,
-                            kont_fp8_e4m3_unpack(wp[j + 2u]) * sc, kont_fp8_e4m3_unpack(wp[j + 3u]) * sc);
+                    if ((K & 15u) == 0u) {
+                        /* ADR-0037: 16x fewer global load instructions on 2D block-scaled FP8! */
+                        uint4 w = *(device const uint4*)wp;
+                        *(threadgroup float4*)(dst16 +  0u) = float4(
+                            kont_fp8_e4m3_unpack(uchar(w.x))        * sc, kont_fp8_e4m3_unpack(uchar(w.x >> 8u))  * sc,
+                            kont_fp8_e4m3_unpack(uchar(w.x >> 16u)) * sc, kont_fp8_e4m3_unpack(uchar(w.x >> 24u)) * sc);
+                        *(threadgroup float4*)(dst16 +  4u) = float4(
+                            kont_fp8_e4m3_unpack(uchar(w.y))        * sc, kont_fp8_e4m3_unpack(uchar(w.y >> 8u))  * sc,
+                            kont_fp8_e4m3_unpack(uchar(w.y >> 16u)) * sc, kont_fp8_e4m3_unpack(uchar(w.y >> 24u)) * sc);
+                        *(threadgroup float4*)(dst16 +  8u) = float4(
+                            kont_fp8_e4m3_unpack(uchar(w.z))        * sc, kont_fp8_e4m3_unpack(uchar(w.z >> 8u))  * sc,
+                            kont_fp8_e4m3_unpack(uchar(w.z >> 16u)) * sc, kont_fp8_e4m3_unpack(uchar(w.z >> 24u)) * sc);
+                        *(threadgroup float4*)(dst16 + 12u) = float4(
+                            kont_fp8_e4m3_unpack(uchar(w.w))        * sc, kont_fp8_e4m3_unpack(uchar(w.w >> 8u))  * sc,
+                            kont_fp8_e4m3_unpack(uchar(w.w >> 16u)) * sc, kont_fp8_e4m3_unpack(uchar(w.w >> 24u)) * sc);
+                    } else {
+                        #pragma unroll
+                        for (uint j = 0u; j < 16u; j += 4u) {
+                            *(threadgroup float4*)(dst16 + j) = float4(
+                                kont_fp8_e4m3_unpack(wp[j + 0u]) * sc, kont_fp8_e4m3_unpack(wp[j + 1u]) * sc,
+                                kont_fp8_e4m3_unpack(wp[j + 2u]) * sc, kont_fp8_e4m3_unpack(wp[j + 3u]) * sc);
+                        }
                     }
                 } else {
                     for (uint j = 0u; j < 16u; ++j) {

@@ -52,8 +52,9 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/MixedPrecisionFrontierSafetensors.lean][MixedPrecisionFrontierSafetensors.lean]] (Theorems 148--151),
   [[file:lean/CpuSimdFrontierQuantMicrokernels.lean][CpuSimdFrontierQuantMicrokernels.lean]] (Theorems 152--155),
   [[file:lean/StateAwareCheckpointMoeAndCudaSsm.lean][StateAwareCheckpointMoeAndCudaSsm.lean]] (=Kontinuum.Runtime.CheckpointMoeCudaSsm=, 5 theorems),
-  [[file:lean/MetalFrontierFusionZeroSpill.lean][MetalFrontierFusionZeroSpill.lean]] (Theorems 156--159), and
-  [[file:lean/DeclarativeFusionAndCudaParity.lean][DeclarativeFusionAndCudaParity.lean]] (Theorems 160--163) prove 172+ unbounded algebraic,
+  [[file:lean/MetalFrontierFusionZeroSpill.lean][MetalFrontierFusionZeroSpill.lean]] (Theorems 156--159),
+  [[file:lean/DeclarativeFusionAndCudaParity.lean][DeclarativeFusionAndCudaParity.lean]] (Theorems 160--163), and
+  [[file:lean/PiecewiseGraphCaptureAndVectorLoad.lean][PiecewiseGraphCaptureAndVectorLoad.lean]] (Theorems 164--167) prove 176+ unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -850,6 +851,22 @@ under [[file:../../init.ss][init.ss]].
   =offline_mlir_cabi_admission_soundness=,
   =cuda_heterogeneous_multi_proj_tile_partition_bijection=, and
   =cuda_fused_frontier_smem_and_moe_group_bound=.
+
+** 45. Piecewise Graph Capture Cache, CBMC C11/PSO Verification & Official =:clan/poo/testing= PBT (ADR-0037)
+- File: [[file:quint/piecewise-graph-capture-cache/piecewise_graph_capture_cache.qnt][piecewise_graph_capture_cache.qnt]]
+- Adversarial suite: [[file:quint/piecewise-graph-capture-cache/piecewise_graph_capture_cache_adversarial.qnt][piecewise_graph_capture_cache_adversarial.qnt]]
+- Checked safety invariants (=invAll=, 6 invariants, 7/7 adversarial & positive tests, 2,000 traces x 20 steps 0 violations):
+  =invHandleConservation=, =invZeroDoubleFree=, =invAuditNonAliasing=,
+  =invNoStalePlanReplay=, =invCanonicalBucket=, =invZeroUlpReplay=.
+- Accompanying Lean 4 proofs: Theorems 164--167 in [[file:lean/PiecewiseGraphCaptureAndVectorLoad.lean][PiecewiseGraphCaptureAndVectorLoad.lean]] (=-DwarningAsError=true=, 0 warnings, 0 unproven placeholders):
+  =capture_bucket_power_of_two_monotone_and_idempotent=,
+  =capture_cache_7tuple_custody_non_aliasing=,
+  =vector_128bit_load_instruction_reduction=, and
+  =pbt_shrink_strict_descent_and_cache_bound=.
+- Accompanying CBMC bit-accurate C11 & weak-memory PSO harnesses (=just verify-cbmc=, CBMC 6.11.0, 3 harnesses + 10/10 negative mutants caught with =rc=10=):
+  [[file:cbmc/graph-capture-cache-c11/harness.c][graph-capture-cache-c11]],
+  [[file:cbmc/frontier-fusion-plan-c11/harness.c][frontier-fusion-plan-c11]], and
+  [[file:cbmc/cow-prefix-seg-pso/harness.c][cow-prefix-seg-pso]].
 
 * Model-to-Implementation Correspondence
 

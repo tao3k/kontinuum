@@ -387,4 +387,84 @@ static inline cudaError_t cudaLaunchHostFunc(cudaStream_t stream, cudaHostFn_t f
     return cudaSuccess;
 }
 
+/* Mock CUDA Runtime Graph Capture & Replay APIs (ADR-0037):
+ * Tracks exact live `cudaGraph_t` / `cudaGraphExec_t` handles and replay counts. */
+typedef enum {
+    cudaStreamCaptureModeGlobal      = 0,
+    cudaStreamCaptureModeThreadLocal = 1,
+    cudaStreamCaptureModeRelaxed     = 2
+} cudaStreamCaptureMode;
+
+typedef struct kont_mock_cuda_graph {
+    uint64_t id;
+    uint32_t alive;
+    uint32_t captured;
+} *cudaGraph_t;
+
+typedef struct kont_mock_cuda_graph_exec {
+    uint64_t id;
+    uint32_t alive;
+    uint64_t launches;
+} *cudaGraphExec_t;
+
+struct kont_cuda_graph_mock_stats_t {
+    uint64_t next_id;
+    uint32_t live_graphs;
+    uint32_t live_graph_execs;
+    uint64_t total_captures;
+    uint64_t total_launches;
+    uint32_t capturing_streams;
+};
+static kont_cuda_graph_mock_stats_t g_cuda_graph_mock = { 1ULL, 0u, 0u, 0ULL, 0ULL, 0u };
+
+static inline cudaError_t cudaStreamBeginCapture(cudaStream_t stream, cudaStreamCaptureMode) {
+    if (!stream || !stream->alive) return cudaErrorMemoryAllocation;
+    g_cuda_graph_mock.capturing_streams++;
+    return cudaSuccess;
+}
+static inline cudaError_t cudaStreamEndCapture(cudaStream_t stream, cudaGraph_t *pGraph) {
+    if (!stream || !stream->alive || !pGraph || g_cuda_graph_mock.capturing_streams == 0u) {
+        return cudaErrorMemoryAllocation;
+    }
+    g_cuda_graph_mock.capturing_streams--;
+    *pGraph = (cudaGraph_t)std::calloc(1u, sizeof(struct kont_mock_cuda_graph));
+    if (!*pGraph) return cudaErrorMemoryAllocation;
+    (*pGraph)->id = g_cuda_graph_mock.next_id++;
+    (*pGraph)->alive = 1u;
+    (*pGraph)->captured = 1u;
+    g_cuda_graph_mock.live_graphs++;
+    g_cuda_graph_mock.total_captures++;
+    return cudaSuccess;
+}
+static inline cudaError_t cudaGraphInstantiate(cudaGraphExec_t *pGraphExec, cudaGraph_t graph, unsigned long long) {
+    if (!pGraphExec || !graph || !graph->alive) return cudaErrorMemoryAllocation;
+    *pGraphExec = (cudaGraphExec_t)std::calloc(1u, sizeof(struct kont_mock_cuda_graph_exec));
+    if (!*pGraphExec) return cudaErrorMemoryAllocation;
+    (*pGraphExec)->id = g_cuda_graph_mock.next_id++;
+    (*pGraphExec)->alive = 1u;
+    (*pGraphExec)->launches = 0ULL;
+    g_cuda_graph_mock.live_graph_execs++;
+    return cudaSuccess;
+}
+static inline cudaError_t cudaGraphLaunch(cudaGraphExec_t graphExec, cudaStream_t stream) {
+    if (!graphExec || !graphExec->alive || !stream || !stream->alive) return cudaErrorMemoryAllocation;
+    graphExec->launches++;
+    g_cuda_graph_mock.total_launches++;
+    return cudaSuccess;
+}
+static inline cudaError_t cudaGraphDestroy(cudaGraph_t graph) {
+    if (!graph) return cudaSuccess;
+    if (graph->alive && g_cuda_graph_mock.live_graphs > 0u) g_cuda_graph_mock.live_graphs--;
+    graph->alive = 0u;
+    std::free(graph);
+    return cudaSuccess;
+}
+static inline cudaError_t cudaGraphExecDestroy(cudaGraphExec_t graphExec) {
+    if (!graphExec) return cudaSuccess;
+    if (graphExec->alive && g_cuda_graph_mock.live_graph_execs > 0u) g_cuda_graph_mock.live_graph_execs--;
+    graphExec->alive = 0u;
+    std::free(graphExec);
+    return cudaSuccess;
+}
+
 #endif /* KONT_CUDA_VMM_CI_STUB_H */

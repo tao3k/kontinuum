@@ -47,6 +47,7 @@ typedef struct {
     cudaEvent_t           start_event;
     cudaEvent_t           done_event;
     kont_cuda_wake_ctx_t  wake_ctx;
+    kont_graph_cache_t    graph_cache;
 } kont_cuda_slot_t;
 
 typedef struct {
@@ -197,6 +198,7 @@ static void cuda_ctx_destroy(void *ctx) {
         }
         if (cc->slots[s].done_event)  (void)cudaEventDestroy(cc->slots[s].done_event);
         if (cc->slots[s].start_event) (void)cudaEventDestroy(cc->slots[s].start_event);
+        kont_graph_cache_clear(&cc->slots[s].graph_cache);
         if (cc->slots[s].stream)      (void)cudaStreamDestroy(cc->slots[s].stream);
         free(cc->slots[s].pinned_seqs);
         free(cc->slots[s].out_tokens);
@@ -262,6 +264,7 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
         cc->slots[s].slot_logits        = (float *)calloc((size_t)B * m->vocab_size, sizeof(float));
         cc->slots[s].wake_ctx.wake_fd_ptr = &cc->wake_fd;
         cc->slots[s].wake_ctx.slot_tag    = (uint8_t)s;
+        kont_graph_cache_init(&cc->slots[s].graph_cache, kont_cuda_graph_handle_destroy);
         if (!cc->slots[s].pinned_seqs || !cc->slots[s].out_tokens || !cc->slots[s].slot_logits ||
             cudaStreamCreate(&cc->slots[s].stream) != cudaSuccess ||
             cudaEventCreateWithFlags(&cc->slots[s].start_event, 0u) != cudaSuccess ||
@@ -340,7 +343,8 @@ static void   *cuda_plan_compile(void *ctx, kont_exec_regime_t, uint8_t) { retur
 static void    cuda_plan_destroy(void *) {}
 
 static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slot,
-                                      kont_batch_ctx_t *bc, int32_t compute_logits) {
+                                      kont_exec_plan_t *plan, kont_batch_ctx_t *bc,
+                                      int32_t deterministic_gemm, int32_t compute_logits) {
     const kont_model_t *m = cc->model;
     const kont_model_spec_t *mspec = &cc->spec;
     const uint32_t B = bc->cur_batch, H = mspec->hidden_dim, KV = m->kv_dim, F = mspec->ffn_dim;
@@ -366,6 +370,71 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         cc->d_tokens[b]    = bc->in_tokens[b];
         for (uint32_t k = 0u; k <= blk_idx; ++k) {
             cc->d_page_table[(size_t)b * cc->max_blks + k] = bc->seqs[b]->block_ids[k];
+        }
+    }
+
+    /* ADR-0037 Bucketed CUDA Graph Capture & Replay:
+     * Invalidate stale plans fail-closed; on bucket hit replay entire layer graph
+     * with ONE `cudaGraphLaunch` call (zero per-layer CPU launch overhead!). */
+    const uint64_t active_plan_id = plan ? plan->plan_id : 0ULL;
+    const uint64_t active_digest  = ((uint64_t)(uintptr_t)m) ^
+                                    ((uint64_t)m->n_layers << 16u) ^
+                                    ((uint64_t)m->vocab_size << 32u);
+    (void)kont_graph_cache_invalidate_stale(&slot->graph_cache, active_plan_id, active_digest);
+    const int can_graph = kont_cuda_graph_capture_eligible(B, is_ssm);
+    kont_graph_capture_key_t gkey = kont_cuda_make_graph_key(
+        active_plan_id, active_digest, B, compute_logits, deterministic_gemm, kv_dt, (uint32_t)mspec->state_kind);
+    kont_cuda_graph_handle_t *ghit = can_graph
+        ? (kont_cuda_graph_handle_t *)kont_graph_cache_lookup(&slot->graph_cache, &gkey)
+        : NULL;
+    int capturing_now = 0;
+    if (ghit && ghit->exec) {
+        (void)cudaGraphLaunch(ghit->exec, stream);
+#if !defined(KONT_CUDA_CI_HOST_HARNESS)
+        (void)cudaEventRecord(slot->done_event, stream);
+        if (__atomic_load_n(&cc->wake_fd, __ATOMIC_ACQUIRE) >= 0) {
+            (void)cudaLaunchHostFunc(stream, cuda_wake_host_cb, &slot->wake_ctx);
+        }
+        return (int32_t)B;
+#endif
+    } else if (can_graph) {
+        /* Pre-warm any lazy 2D FP8 packs BEFORE `cudaStreamBeginCapture` (no cudaMalloc in capture). */
+        uint32_t dt_tmp = 0u; uint64_t off_tmp = 0ULL;
+        (void)cu_wt_ptr_and_meta(cc, &m->wt_tok_embed, m->tok_embed, m->vocab_size, H, &dt_tmp, &off_tmp);
+        if (compute_logits) (void)cu_wt_ptr_and_meta(cc, &m->wt_lm_head, m->lm_head, m->vocab_size, H, &dt_tmp, &off_tmp);
+        for (uint32_t l = 0u; l < mspec->n_layers; ++l) {
+            const kont_layer_weights_t *lw = &m->layers[l];
+            if (is_mla) {
+                uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_q,   lw->mla_w_q,   m->n_heads * q_hd, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_dkv, lw->mla_w_dkv, m->mla_kv_lora_rank, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_kr,  lw->mla_w_kr,  m->mla_qk_rope_dim, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_uk,  lw->mla_w_uk,  m->n_heads * m->mla_qk_nope_dim, m->mla_kv_lora_rank, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_mla_uv,  lw->mla_w_uv,  m->n_heads * m->mla_v_head_dim,  m->mla_kv_lora_rank, &dt_tmp, &off_tmp);
+            } else {
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_q, lw->wq, H,  H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_k, lw->wk, KV, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_v, lw->wv, KV, H, &dt_tmp, &off_tmp);
+            }
+            (void)cu_wt_ptr_and_meta(cc, &lw->wt_o, lw->wo, H, H, &dt_tmp, &off_tmp);
+            if (mspec->n_routed_experts > 0u) {
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_router, lw->moe_router, m->n_routed_experts, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_gate,   lw->moe_w_gate, m->n_routed_experts * m->moe_ffn_dim, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_up,     lw->moe_w_up,   m->n_routed_experts * m->moe_ffn_dim, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_down,   lw->moe_w_down, m->n_routed_experts * H, m->moe_ffn_dim, &dt_tmp, &off_tmp);
+                if (m->shared_ffn_dim > 0u) {
+                    (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_gate, lw->moe_sh_gate, m->shared_ffn_dim, H, &dt_tmp, &off_tmp);
+                    (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_up,   lw->moe_sh_up,   m->shared_ffn_dim, H, &dt_tmp, &off_tmp);
+                    (void)cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_down, lw->moe_sh_down, H, m->shared_ffn_dim, &dt_tmp, &off_tmp);
+                }
+            } else {
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_gate, lw->w_gate, F, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_up,   lw->w_up,   F, H, &dt_tmp, &off_tmp);
+                (void)cu_wt_ptr_and_meta(cc, &lw->wt_down, lw->w_down, H, F, &dt_tmp, &off_tmp);
+            }
+        }
+        if (cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal) == cudaSuccess) {
+            capturing_now = 1;
         }
     }
 
@@ -587,6 +656,24 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         const uint8_t *w_lm = cu_wt_ptr_and_meta(cc, &m->wt_lm_head, m->lm_head, m->vocab_size, H, &dt_lm, &off_lm);
         cu_launch_matvec(stream, cc->d_XB, w_lm, slot->slot_logits, B, m->vocab_size, H, dt_lm, off_lm);
     }
+    if (capturing_now) {
+        cudaGraph_t cap_graph = NULL;
+        if (cudaStreamEndCapture(stream, &cap_graph) == cudaSuccess && cap_graph) {
+            cudaGraphExec_t cap_exec = NULL;
+            if (cudaGraphInstantiate(&cap_exec, cap_graph, 0ULL) == cudaSuccess && cap_exec) {
+                kont_cuda_graph_handle_t *gh = (kont_cuda_graph_handle_t *)calloc(1u, sizeof(*gh));
+                if (gh) {
+                    gh->exec = cap_exec;
+                    if (kont_graph_cache_insert(&slot->graph_cache, &gkey, gh)) {
+                        (void)cudaGraphLaunch(cap_exec, stream);
+                    }
+                } else {
+                    (void)cudaGraphExecDestroy(cap_exec);
+                }
+            }
+            (void)cudaGraphDestroy(cap_graph);
+        }
+    }
     (void)cudaEventRecord(slot->done_event, stream);
     if (__atomic_load_n(&cc->wake_fd, __ATOMIC_ACQUIRE) >= 0) {
         (void)cudaLaunchHostFunc(stream, cuda_wake_host_cb, &slot->wake_ctx);
@@ -596,7 +683,6 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
 
 static kont_exec_ticket_t cuda_submit_ticket(void *ctx, kont_exec_plan_t *plan, kont_batch_ctx_t *bc,
                                              int32_t deterministic_gemm, int32_t compute_logits) {
-    (void)deterministic_gemm;
     kont_exec_ticket_t invalid = { (int32_t)KONT_BACKEND_CUDA, -1, 0ULL, 0ULL, 0ULL };
     kont_cuda_ctx_t *cc = (kont_cuda_ctx_t *)ctx;
     if (!cc || !plan || !bc || bc->cur_batch == 0u || bc->cur_batch > cc->max_batch) return invalid;
@@ -625,7 +711,7 @@ static kont_exec_ticket_t cuda_submit_ticket(void *ctx, kont_exec_plan_t *plan, 
         }
     }
 
-    int32_t ran = cuda_exec_forward_0ulp(cc, slot, bc, compute_logits);
+    int32_t ran = cuda_exec_forward_0ulp(cc, slot, plan, bc, deterministic_gemm, compute_logits);
     if (ran <= 0) {
         cuda_release_slot_locked(slot);
         pthread_mutex_unlock(&cc->lock);

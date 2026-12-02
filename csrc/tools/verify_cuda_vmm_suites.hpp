@@ -562,4 +562,74 @@ static int verify_cuda_parallel_core_and_fused_rmsnorm(void) {
     return 0;
 }
 
+static int verify_cuda_graph_capture_and_replay_0ulp(void) {
+    /* Verify portable C11 bucketed graph cache + live CUDA Graph capture/replay lifecycle
+     * (hit/miss, Audit0ULP vs FastCommodity isolation, eager bypass, zero handle leaks). */
+    CHECK(kont_verify_graph_capture_cache_c11() == 1);
+    const uint64_t cap0 = g_cuda_graph_mock.total_captures;
+    const uint64_t lch0 = g_cuda_graph_mock.total_launches;
+
+    kont_model_t *m = kont_model_create_gqa_moe(
+        2u, 256u, 4u, 2u, 1u, 4u, 2u, 256u, 256u, 128u, 8u, 20263700ULL);
+    CHECK(m != NULL);
+    kont_arena_t *a = kont_arena_create(64u, kont_model_kv_block_bytes(m));
+    kont_engine_t *cu_eng = a ? kont_engine_create("cuda", m, a, 8u, 64u) : NULL;
+    kont_batch_ctx_t *bc  = kont_batch_ctx_create(m, 8u, 64u);
+    CHECK(a && cu_eng && bc);
+
+    kont_seq_t *s0 = kont_seq_create(a, 8u);
+    CHECK(s0 != NULL);
+    /* 1. 4 decode steps at B=1 Audit0ULP: 1 capture miss + 3 replay hits! */
+    for (uint32_t p = 0u; p < 4u; ++p) {
+        kont_batch_reset(bc);
+        kont_batch_push(bc, s0, p, (int32_t)(5u + p * 3u), NULL);
+        CHECK(kont_engine_batch_exec(cu_eng, bc, 1, 1) == 1);
+    }
+    CHECK(g_cuda_graph_mock.total_captures == cap0 + 1ULL);
+    CHECK(g_cuda_graph_mock.total_launches == lch0 + 4ULL);
+    CHECK(g_cuda_graph_mock.live_graphs == 0u);
+    CHECK(g_cuda_graph_mock.live_graph_execs == 1u);
+
+    /* 2. Switching Audit0ULP -> FastCommodity MUST NOT alias captured graph! */
+    kont_seq_t *s_fast = kont_seq_fork(s0);
+    CHECK(s_fast != NULL);
+    kont_batch_reset(bc);
+    kont_batch_push(bc, s_fast, 4u, 19, NULL);
+    CHECK(kont_engine_batch_exec(cu_eng, bc, 0, 1) == 1);
+    CHECK(g_cuda_graph_mock.total_captures == cap0 + 2ULL);
+    CHECK(g_cuda_graph_mock.live_graph_execs == 2u);
+
+    /* 3. Captured B=1 replay == eager non-bucket B=3 row 0 memcmp==0! */
+    kont_seq_t *s_cap = kont_seq_fork(s0);
+    kont_seq_t *s_eag[3];
+    for (int i = 0; i < 3; ++i) { s_eag[i] = kont_seq_fork(s0); CHECK(s_eag[i] != NULL); }
+    CHECK(s_cap != NULL);
+    kont_batch_reset(bc);
+    kont_batch_push(bc, s_cap, 4u, 23, NULL);
+    CHECK(kont_engine_batch_exec(cu_eng, bc, 1, 1) == 1);
+    CHECK(g_cuda_graph_mock.total_captures == cap0 + 2ULL); /* Hit existing Audit0ULP B=1 graph! */
+    std::vector<float> cap_logits(kont_engine_batch_logits_ptr(cu_eng, 0u),
+                                  kont_engine_batch_logits_ptr(cu_eng, 0u) + m->vocab_size);
+    kont_batch_reset(bc);
+    for (int i = 0; i < 3; ++i) kont_batch_push(bc, s_eag[i], 4u, (i == 0) ? 23 : (31 + i), NULL);
+    CHECK(kont_engine_batch_exec(cu_eng, bc, 1, 1) == 3);
+    CHECK(g_cuda_graph_mock.total_captures == cap0 + 2ULL); /* B=3 eager bypass -> 0 captures! */
+    CHECK(std::memcmp(cap_logits.data(), kont_engine_batch_logits_ptr(cu_eng, 0u),
+                      (size_t)m->vocab_size * sizeof(float)) == 0);
+
+    for (int i = 0; i < 3; ++i) (void)kont_seq_release_all(s_eag[i]);
+    (void)kont_seq_release_all(s_cap);
+    (void)kont_seq_release_all(s_fast);
+    (void)kont_seq_release_all(s0);
+    kont_batch_ctx_destroy(bc);
+    kont_engine_destroy(cu_eng);
+    CHECK(g_cuda_graph_mock.live_graphs == 0u);
+    CHECK(g_cuda_graph_mock.live_graph_execs == 0u);
+    CHECK(g_cuda_graph_mock.capturing_streams == 0u);
+    CHECK(kont_arena_live_blocks(a) == 0u);
+    kont_arena_destroy(a);
+    kont_model_destroy(m);
+    return 0;
+}
+
 #endif /* KONT_VERIFY_CUDA_VMM_SUITES_HPP */

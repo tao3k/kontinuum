@@ -63,6 +63,33 @@ verify-lean:
     done; \
     echo "LEAN_VERIFY_ALL_OK (suites=${count} warning_as_error=true)"
 
-# Run the complete formal verification gate (Quint + Lean 4).
+# Run CBMC bit-accurate C11 & weak-memory PSO harnesses under dev/proofs/cbmc/*/harness.c,
+# verifying every baseline harness passes (rc=0) AND every declared negative mutant fails (rc=10).
 [group('proofs')]
-verify-formal: verify-quint verify-lean
+verify-cbmc:
+    @set -euo pipefail; \
+    if ! command -v cbmc >/dev/null 2>&1; then \
+      echo "CBMC_SKIPPED (cbmc binary not installed on host)"; exit 0; \
+    fi; \
+    harnesses=0; mutants=0; \
+    for h in dev/proofs/cbmc/*/harness.c; do \
+      [ -f "$h" ] || continue; \
+      flags=$(sed -n 's/.*CBMC_FLAGS:[[:space:]]*//p' "$h" | head -n 1); \
+      mlist=$(sed -n 's/.*CBMC_MUTANTS:[[:space:]]*//p' "$h" | head -n 1); \
+      echo "[cbmc] baseline: $h"; \
+      cbmc -I csrc/include -I csrc/core $flags "$h" >/dev/null; \
+      harnesses=$((harnesses + 1)); \
+      for m in $mlist; do \
+        echo "[cbmc] negative mutant (-D${m}): $h"; \
+        set +e; cbmc -I csrc/include -I csrc/core -D"${m}" $flags "$h" >/dev/null 2>&1; rc=$?; set -e; \
+        if [ "$rc" -ne 10 ]; then \
+          echo "ERROR: mutant -D${m} in $h exited with rc=${rc} (expected 10 = verification failure)"; exit 1; \
+        fi; \
+        mutants=$((mutants + 1)); \
+      done; \
+    done; \
+    echo "CBMC_VERIFY_ALL_OK (harnesses=${harnesses} negative_mutants_caught=${mutants})"
+
+# Run the complete formal verification gate (Quint + Lean 4 + CBMC).
+[group('proofs')]
+verify-formal: verify-quint verify-lean verify-cbmc
