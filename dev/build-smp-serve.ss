@@ -35,6 +35,7 @@
     "compiler/ascent-scheduler/admission"
     "models/looped-depth/oracles"
     "models/oracles/core-oracles"
+    "server/smp-pool"
     "server/smp-prep"
     "server/route-contract"
     "server/http-json"

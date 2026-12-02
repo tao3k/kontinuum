@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0043 — Persistent Zero-Allocation Gambit-SMP Worker Pool & 5.47x Tail-Latency Elimination
+#+OPTIONS: toc:2
+
+* Status
+Accepted and implemented on =feat/inward-convergence-v2=.
+
+* Context
+ADR-0042's M16 =gerbil-smp-kontinuum= benchmark revealed that while ephemeral
+=:std/sync/nursery= dispatch delivered *1.66x--2.19x* median speedup on
+long-context 4,096-token waves, spawning fresh worker threads and allocating
+per-request =make-s32vector= buffers on every wave occasionally collided with
+Gambit's STW GC, creating a *23.31 ms* max tail spike (vs *4.25 ms* median).
+
+* Decision
+1. *Persistent Zero-Allocation Gambit-SMP Worker Pool (=server/smp-pool.ss=)*:
+   - Spawn =W - 1= persistent background OS threads ONCE at pool creation,
+     communicating over M16's zero-=dynamic-wind= lazy-sync =:std/sync/channel=
+     (via =runtime/concurrency/nursery=).
+   - Pre-allocate one private =s32vector= scratch buffer and one reusable
+     dispatch packet per lane (=0 .. W - 1=) — *ZERO per-wave thread creation*
+     and *ZERO per-request scratch allocation* inside hot loops.
+   - Execute lane 0 (=[0, chunk)=) inline on the caller thread so zero P-cores
+     sit idle while dispatching =W - 1= background workers.
+   - Verify exact monotone =epoch= on every completion token and enforce
+     idempotent fail-closed =smp-worker-pool-close!= (subsequent dispatches
+     fail closed; zero leaked OS threads).
+   - Wire lazy process-global =ensure-default-smp-pool!= directly into
+     =server/smp-prep.ss= (=smp-parallel-stage-spec-drafts!=) and
+     =dev/build-smp-serve.ss= so live =server/spec-batch.ss= automatically uses
+     the persistent zero-alloc 4-P-core pool.
+2. *Direct Head-to-Head ABBA Benchmark (=benchmarks/smp-pool-vs-nursery-bench.ss=)*:
+   Measured on Apple M2 Pro under synced Milestone-16 =gerbil-smp-kontinuum=
+   (=Gerbil v0.19-dev-229 / Gambit v4.9.8-330=, 9 trials x 20 waves x 64 reqs
+   x 4,096-token scans):
+
+   | Mode | Best (ms) | Median (ms) | Max / Tail (ms) | Speedup vs Serial | Tail Ratio vs Nursery | Checksum (=bit_exact=#t=) |
+   |------+-----------+-------------+-----------------+-------------------+-----------------------+---------------------------|
+   | =serial-w1= | 8.29 | 9.32 | 11.44 | 1.00x | -- | =734490874= |
+   | =ephemeral-nursery-w4= | 2.77 | 4.25 | 23.31 | 2.19x | 1.00x | =734490874= |
+   | *=persistent-pool-w4=* | *2.87* | *3.78* | *4.26* | *2.47x* | *5.47x lower tail* | *=734490874=* |
+
+3. *Four-Pillar Formal Assurance*:
+   - *CBMC Harness #11* (=dev/proofs/cbmc/smp-worker-pool-epoch-pso/harness.c=,
+     =--mm pso=): proves weak-memory PSO work-packet publish visibility,
+     completion output visibility, monotone epoch check across reused waves, and
+     clean shutdown + 3 negative mutants (=MUTANT_RELAXED_WORK_PUBLISH=,
+     =MUTANT_DROP_DONE_FENCE=, =MUTANT_REUSE_STALE_EPOCH=) -> *11 CBMC harnesses /
+     35 negative mutants caught*.
+   - *Lean 4 Suite* (=dev/proofs/lean/SmpPersistentPoolAndBarrierSafety.lean=,
+     Theorems 182--184, =-DwarningAsError=true=, 0 =sorry=/axioms): proves
+     =pool_inline_plus_bg_partition_exact=,
+     =pool_epoch_monotone_and_closed_reject=, and
+     =pool_scratch_buffers_disjoint_and_zero_alloc=.
+   - *Quint Spec #49* (=dev/proofs/quint/smp-persistent-worker-pool/=, 5
+     adversarial mutants + sealed POO descriptor + Yuanxu test).
+   - *Official =:clan/poo/testing/property= Stateful Lifecycle PBT*
+     (=t/yanxu/Compiler/graph-ir/graph-ir-test.ss=): +80 multi-wave pool
+     lifecycle traces (monotone epoch, bit-exact parity, idempotent double-close,
+     fail-closed dispatch-after-close -> *840 total official PBT cases*).
+
+* Consequences
+- Cuts worst-case tail latency by *5.47x* (=23.31 ms -> 4.26 ms=) while beating
+  both serial (*2.47x*) and ephemeral nursery (*1.13x*) on median latency with
+  100% bit-exact output identity.
+- Eliminates per-wave thread spawn and per-request scratch allocation on live
+  =server/spec-batch.ss= multi-request waves.

@@ -23,6 +23,7 @@
 (import :tao3k/kontinuum/runtime/concurrency/nursery
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
+        :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/csrc/ffi)
 
 (export smp-prep-runtime-kind
@@ -130,6 +131,9 @@
 ;; or `#f` for requests that skip proposal (`out-lens[i] = 0`).
 ;; Writes each request's proposed tokens into its disjoint slice
 ;; `out-drafts[i*stride .. i*stride + nw - 1]` and records `nw` in `out-lens[i]`.
+;; When `W > 1`, dispatches through the persistent zero-allocation 4-P-core
+;; Gambit-SMP worker pool (`server/smp-pool.ss`) to eliminate per-wave nursery
+;; creation and per-request scratch allocation.
 ;; Returns the adaptive worker count `W` actually used (`1` when below threshold).
 (def (smp-parallel-stage-spec-drafts! (jobs : :vector)
                                       (out-drafts : :s32vector)
@@ -139,38 +143,36 @@
                                       (max-workers : :fixnum))
   => :fixnum
   (let* ((n (vector-length jobs))
-         (w (smp-adaptive-worker-count n min-parallel max-workers)))
-    (smp-parallel-map-vector
-     (lambda (idx job)
-       (if (not job)
-         (begin
-           (s32vector-set! out-lens idx 0)
-           0)
-         (let* ((hist (vector-ref job 0))
-                (hlen (vector-ref job 1))
-                (max-w (vector-ref job 2))
-                (lkey (vector-ref job 3))
-                (lpool (vector-ref job 4))
-                (cap (if (fx> stride 0) stride 16))
-                (mw (if (fx< max-w cap) max-w cap)))
-           (if (fx<= mw 0)
-             (begin
-               (s32vector-set! out-lens idx 0)
-               0)
-             (let* ((local-buf (make-s32vector cap 0))
-                    (nw (if (and lpool (> lkey 0))
-                          (c-kont-lineage-pool-propose-ngram-s32 lpool lkey hist hlen mw 2 local-buf)
-                          (c-kont-spec-propose-ngram-s32 hist hlen mw 2 local-buf)))
-                    (clamped (cond ((fx< nw 0) 0) ((fx> nw cap) cap) (else nw)))
-                    (base (fx* idx cap)))
-               (let cp ((k 0))
-                 (when (fx< k clamped)
-                   (s32vector-set! out-drafts (fx+ base k) (s32vector-ref local-buf k))
-                   (cp (fx+ k 1))))
-               (s32vector-set! out-lens idx clamped)
-               clamped)))))
-     jobs
-     w)
+         (w (smp-adaptive-worker-count n min-parallel max-workers))
+         (cap (if (fx> stride 0) stride 16)))
+    (if (fx= w 1)
+      (let ((local-buf (make-s32vector cap 0)))
+        (let lp ((idx 0))
+          (when (fx< idx n)
+            (let ((job (vector-ref jobs idx)))
+              (if (not job)
+                (s32vector-set! out-lens idx 0)
+                (let* ((hist (vector-ref job 0))
+                       (hlen (vector-ref job 1))
+                       (max-w (vector-ref job 2))
+                       (lkey (vector-ref job 3))
+                       (lpool (vector-ref job 4))
+                       (mw (if (fx< max-w cap) max-w cap)))
+                  (if (fx<= mw 0)
+                    (s32vector-set! out-lens idx 0)
+                    (let* ((nw (if (and lpool (> lkey 0))
+                                 (c-kont-lineage-pool-propose-ngram-s32 lpool lkey hist hlen mw 2 local-buf)
+                                 (c-kont-spec-propose-ngram-s32 hist hlen mw 2 local-buf)))
+                           (clamped (cond ((fx< nw 0) 0) ((fx> nw cap) cap) (else nw)))
+                           (base (fx* idx cap)))
+                      (let cp ((k 0))
+                        (when (fx< k clamped)
+                          (s32vector-set! out-drafts (fx+ base k) (s32vector-ref local-buf k))
+                          (cp (fx+ k 1))))
+                      (s32vector-set! out-lens idx clamped))))))
+            (lp (fx+ idx 1)))))
+      (let ((pool (ensure-default-smp-pool! w)))
+        (smp-pool-stage-spec-drafts! pool jobs out-drafts out-lens cap)))
     w))
 
 ;; Concurrent speculative draft proposal + pure-Scheme Compute DAG lowering

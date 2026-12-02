@@ -8,6 +8,7 @@
         (prefix-in :clan/poo/testing/property/generator gen.)
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/models/oracles/core-oracles
+        :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
@@ -578,4 +579,74 @@
                 spec-ops
                 name: 'scheme-vs-c11-core-ops-parity
                 cases: 120 seed: 20260445)))
+        (require-passed rep)))
+
+    (test-case "ADR-0043 PBT: persistent zero-alloc smp-worker-pool multi-wave lifecycle, bit-exactness & fail-closed close (80 cases)"
+      (let* ((gen-pool
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 1 4)        ;; workers W
+                      (gen.generator-integer-range 1 12)       ;; wave reqs R
+                      (gen.generator-integer-range 1 4)        ;; num waves K
+                      (gen.generator-integer-range 1 99999)))) ;; seed
+             (spec-pool
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 4)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-pool
+                (lambda (tup)
+                  (let* ((w (list-ref tup 0))
+                         (r-cnt (list-ref tup 1))
+                         (k-waves (list-ref tup 2))
+                         (sd (list-ref tup 3))
+                         (pool (create-smp-worker-pool w 16))
+                         (jobs (make-vector r-cnt #f))
+                         (dp (make-s32vector (* r-cnt 16) 0))
+                         (lp-v (make-s32vector r-cnt 0))
+                         (ds (make-s32vector (* r-cnt 16) 0))
+                         (ls-v (make-s32vector r-cnt 0)))
+                    (let ilp ((i 0))
+                      (when (< i r-cnt)
+                        (let ((hs (make-s32vector 24 0)))
+                          (let jlp ((j 0))
+                            (when (< j 24)
+                              (s32vector-set! hs j (modulo (+ sd (* i 7) (* j 3)) 4))
+                              (jlp (+ j 1))))
+                          (vector-set! jobs i (vector hs 24 6 0 #f)))
+                        (ilp (+ i 1))))
+                    (smp-parallel-stage-spec-drafts! jobs ds ls-v 16 4 1)
+                    (let* ((waves-ok?
+                            (let wlp ((k 1))
+                              (if (> k k-waves)
+                                #t
+                                (begin
+                                  (smp-pool-stage-spec-drafts! pool jobs dp lp-v 16)
+                                  (and (= (smp-worker-pool-epoch pool) k)
+                                       (equal? lp-v ls-v)
+                                       (let cmp ((i 0))
+                                         (if (= i r-cnt)
+                                           #t
+                                           (let ((n (s32vector-ref ls-v i)))
+                                             (and (let kcmp ((j 0))
+                                                    (cond
+                                                     ((= j n) #t)
+                                                     ((not (= (s32vector-ref dp (+ (* i 16) j))
+                                                              (s32vector-ref ds (+ (* i 16) j)))) #f)
+                                                     (else (kcmp (+ j 1)))))
+                                                  (cmp (+ i 1))))))
+                                       (wlp (+ k 1)))))))
+                           (_ (smp-worker-pool-close! pool))
+                           ;; Idempotent double close
+                           (_ (smp-worker-pool-close! pool))
+                           (closed-ok? (smp-worker-pool-closed? pool))
+                           ;; Fail-closed dispatch after shutdown MUST raise
+                           (reject-ok?
+                            (with-catch (lambda (_e) #t)
+                              (lambda ()
+                                (smp-pool-stage-spec-drafts! pool jobs dp lp-v 16)
+                                #f))))
+                      (and waves-ok? closed-ok? reject-ok?))))
+                spec-pool
+                name: 'persistent-smp-pool-lifecycle-and-parity
+                cases: 80 seed: 20260446)))
         (require-passed rep)))))
