@@ -38,6 +38,8 @@
         smp-parallel-sample-batch!
         smp-parallel-sample-logits-f32!
         smp-parallel-sample-waves-count
+        smp-parallel-hash-prefix-batch!
+        smp-parallel-prefix-hash-waves-count
         smp-parallel-propose-and-plan
         smp-parallel-compile-bitsets
         smp-parallel-eval-oracles
@@ -45,12 +47,16 @@
 
 (def *smp-parallel-bitset-waves* (make-fx-counter 0))
 (def *smp-parallel-sample-waves* (make-fx-counter 0))
+(def *smp-parallel-prefix-hash-waves* (make-fx-counter 0))
 
 (def (smp-parallel-bitset-waves-count) => :fixnum
   (fx-counter-ref *smp-parallel-bitset-waves*))
 
 (def (smp-parallel-sample-waves-count) => :fixnum
   (fx-counter-ref *smp-parallel-sample-waves*))
+
+(def (smp-parallel-prefix-hash-waves-count) => :fixnum
+  (fx-counter-ref *smp-parallel-prefix-hash-waves*))
 
 ;; Pre-allocated per-lane zero-allocation sampler scratch slots
 ;; (`tid -> #(hist-s32-512 fp64-6 meta-f64-2 top-ids-20 top-lps-20)`).
@@ -536,6 +542,48 @@
        (inexact->exact (round (* total 1000000.0)))))
    jobs-vec
    workers))
+
+;; Adaptive persistent-pool Gambit-SMP batch prefix-block Merkle hashing (ADR-0046):
+;; Each entry in `jobs` is `#(tok-s32vec n-toks scope-salt)` or `#f`.
+;; Writes chained 64-bit FNV-1a block hashes directly into caller-supplied flat
+;; `out-hashes-u64` (stride `blk-stride`) and per-request block counts into
+;; `out-counts-s32`. Uses persistent `ensure-default-smp-pool!` when `R >= 2`
+;; and total prompt tokens >= 2048; runs inline C11 leaf for tiny bursts.
+(def (smp-parallel-hash-prefix-batch! (jobs : :vector)
+                                      (tpb : :fixnum)
+                                      (out-hashes-u64 : :u64vector)
+                                      (out-counts-s32 : :s32vector)
+                                      (blk-stride : :fixnum)
+                                      (workers : :fixnum := 4)) => :fixnum
+  (let* ((n (vector-length jobs))
+         (total-toks
+          (let lp ((i 0) (acc 0))
+            (if (fx>= i n) acc
+              (let ((j (vector-ref jobs i)))
+                (lp (fx+ i 1) (if j (fx+ acc (vector-ref j 1)) acc)))))))
+    (cond
+     ((fx<= n 0) 0)
+     ((and (fx>= n 2) (fx>= total-toks 2048) (fx> workers 1))
+      (fx-counter-add! *smp-parallel-prefix-hash-waves* 1)
+      (smp-pool-hash-prefix-blocks!
+        (ensure-default-smp-pool! workers)
+        jobs tpb out-hashes-u64 out-counts-s32 blk-stride))
+     (else
+      (let lp ((i 0))
+        (when (fx< i n)
+          (let ((job (vector-ref jobs i)))
+            (if (not job)
+              (s32vector-set! out-counts-s32 i 0)
+              (let* ((toks (vector-ref job 0))
+                     (ntoks (vector-ref job 1))
+                     (salt (vector-ref job 2))
+                     (max-toks (fx* blk-stride tpb))
+                     (eff-toks (if (fx> ntoks max-toks) max-toks ntoks))
+                     (nb (c-kont-prefix-block-hashes-s32
+                           toks eff-toks tpb salt out-hashes-u64 (fx* i blk-stride))))
+                (s32vector-set! out-counts-s32 i (if (fx< nb 0) 0 nb)))))
+          (lp (fx+ i 1))))
+      n))))
 
 ;; Deterministic FNV-like mixing checksum over an integer result vector to
 ;; verify bit-exact parity across `p1`, `p4`, and `p8` runs.

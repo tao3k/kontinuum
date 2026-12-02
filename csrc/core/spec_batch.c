@@ -74,7 +74,8 @@ static int32_t spec_batch_verify_core(kont_engine_t *eng,
                                       double *out_top_logprobs) {
     if (!eng || !bc || !seqs || !cur_positions || !cur_tokens ||
         !out_accepted_tokens || !out_accepted_counts ||
-        num_reqs == 0u || num_reqs > KONT_MAX_COALESCED_SPEC_REQS) {
+        num_reqs == 0u || num_reqs > KONT_MAX_COALESCED_SPEC_REQS ||
+        draft_stride == UINT32_MAX) {
         return -1;
     }
     const kont_model_t *m = kont_engine_model(eng);
@@ -120,13 +121,15 @@ static int32_t spec_batch_verify_core(kont_engine_t *eng,
         const kont_bitset_t *m0 = base_m;
         if (cx && cx->dfa && cx->tok && cur_s >= 0) {
             kont_bitset_t *dfa_bs = kont_dfa_get_state_mask(cx->dfa, cx->tok, V, cur_s);
-            if (dfa_bs && base_m) {
+            /* Fail closed if active Byte-DFA mask lookup fails; never fall back to unconstrained. */
+            if (!dfa_bs) goto fail;
+            if (base_m) {
                 kont_bitset_t *inter = kont_bitset_create(V);
                 if (!inter) goto fail;
                 kont_bitset_intersect(inter, dfa_bs, base_m);
                 tmp_masks[n_tmp_masks++] = inter;
                 m0 = inter;
-            } else if (dfa_bs) {
+            } else {
                 m0 = dfa_bs;
             }
         }
@@ -160,13 +163,15 @@ static int32_t spec_batch_verify_core(kont_engine_t *eng,
                 int32_t next_s = kont_dfa_step_token(cx->dfa, cx->tok, cur_s, dj);
                 if (next_s < 0) break;
                 kont_bitset_t *dfa_bs = kont_dfa_get_state_mask(cx->dfa, cx->tok, V, next_s);
-                if (dfa_bs && base_m) {
+                /* Fail closed: prune speculative step if stepped DFA mask cannot be materialized. */
+                if (!dfa_bs) break;
+                if (base_m) {
                     kont_bitset_t *inter = kont_bitset_create(V);
                     if (!inter) goto fail;
                     kont_bitset_intersect(inter, dfa_bs, base_m);
                     tmp_masks[n_tmp_masks++] = inter;
                     mj1 = inter;
-                } else if (dfa_bs) {
+                } else {
                     mj1 = dfa_bs;
                 }
                 /* Do not dispatch a draft row whose stepped mask is empty; if dj is accepted,
@@ -309,8 +314,8 @@ static int32_t spec_batch_verify_core(kont_engine_t *eng,
             }
         }
 
-        uint32_t committed_kv_toks = cur_positions[r] + accepted;
-        uint32_t keep_blks = (committed_kv_toks + tpb - 1u) / tpb;
+        uint64_t committed_kv_toks = (uint64_t)cur_positions[r] + (uint64_t)accepted;
+        uint32_t keep_blks = (uint32_t)((committed_kv_toks + (uint64_t)tpb - 1ULL) / (uint64_t)tpb);
         if (any_ssm_drafts && eff_w[r] > 0u && accepted >= 1u && accepted < 1u + eff_w[r]) {
             uint32_t win_blk = (cur_positions[r] + accepted - 1u) / tpb;
             uint32_t win_row = row_off[r] + accepted - 1u;
@@ -444,13 +449,14 @@ int32_t kont_spec_wave_push_coexec(kont_spec_wave_t *wave,
                                    const kont_spec_coexec_t *coexec) {
     if (!wave || !seq || wave->count >= wave->max_reqs) return -1;
     uint32_t idx = wave->count;
+    if (!drafts) draft_len = 0u;
     if (draft_len > wave->max_w) draft_len = wave->max_w;
     wave->seqs[idx]          = seq;
     wave->cur_positions[idx] = cur_pos;
     wave->cur_tokens[idx]    = cur_tok;
     wave->draft_lens[idx]    = draft_len;
     wave->masks[idx]         = mask;
-    if (draft_len > 0u && drafts) {
+    if (draft_len > 0u) {
         memcpy(wave->draft_tokens + (size_t)idx * wave->max_w,
                drafts, (size_t)draft_len * sizeof(int32_t));
     }
@@ -469,15 +475,15 @@ int32_t kont_spec_wave_push_coexec(kont_spec_wave_t *wave,
                 wave->hist_buf = (int32_t *)malloc(
                     (size_t)wave->max_reqs * KONT_SPEC_HIST_CAP * sizeof(int32_t));
             }
-            if (wave->hist_buf) {
-                uint32_t take = (coexec->hist_len < KONT_SPEC_HIST_CAP)
-                                ? coexec->hist_len
-                                : KONT_SPEC_HIST_CAP;
-                int32_t *dst = wave->hist_buf + (size_t)idx * KONT_SPEC_HIST_CAP;
-                memcpy(dst, coexec->hist_ids, (size_t)take * sizeof(int32_t));
-                wave->coexecs[idx].hist_ids = dst;
-                wave->coexecs[idx].hist_len = take;
-            }
+            /* Fail closed under Audit0ULP: never silently drop history penalties on OOM. */
+            if (!wave->hist_buf) return -1;
+            uint32_t take = (coexec->hist_len < KONT_SPEC_HIST_CAP)
+                            ? coexec->hist_len
+                            : KONT_SPEC_HIST_CAP;
+            int32_t *dst = wave->hist_buf + (size_t)idx * KONT_SPEC_HIST_CAP;
+            memcpy(dst, coexec->hist_ids, (size_t)take * sizeof(int32_t));
+            wave->coexecs[idx].hist_ids = dst;
+            wave->coexecs[idx].hist_len = take;
         }
         if (coexec->bias_ids && coexec->bias_vals && coexec->bias_len > 0u) {
             if (!wave->bias_id_buf) {
@@ -488,18 +494,18 @@ int32_t kont_spec_wave_push_coexec(kont_spec_wave_t *wave,
                 wave->bias_val_buf = (double *)malloc(
                     (size_t)wave->max_reqs * KONT_SAMPLER_MAX_LOGIT_BIAS * sizeof(double));
             }
-            if (wave->bias_id_buf && wave->bias_val_buf) {
-                uint32_t blen = (coexec->bias_len < KONT_SAMPLER_MAX_LOGIT_BIAS)
-                                ? coexec->bias_len
-                                : KONT_SAMPLER_MAX_LOGIT_BIAS;
-                int32_t *bd = wave->bias_id_buf + (size_t)idx * KONT_SAMPLER_MAX_LOGIT_BIAS;
-                double  *bv = wave->bias_val_buf + (size_t)idx * KONT_SAMPLER_MAX_LOGIT_BIAS;
-                memcpy(bd, coexec->bias_ids, (size_t)blen * sizeof(int32_t));
-                memcpy(bv, coexec->bias_vals, (size_t)blen * sizeof(double));
-                wave->coexecs[idx].bias_ids  = bd;
-                wave->coexecs[idx].bias_vals = bv;
-                wave->coexecs[idx].bias_len  = blen;
-            }
+            /* Fail closed under Audit0ULP: never silently drop logit_bias on OOM. */
+            if (!wave->bias_id_buf || !wave->bias_val_buf) return -1;
+            uint32_t blen = (coexec->bias_len < KONT_SAMPLER_MAX_LOGIT_BIAS)
+                            ? coexec->bias_len
+                            : KONT_SAMPLER_MAX_LOGIT_BIAS;
+            int32_t *bd = wave->bias_id_buf + (size_t)idx * KONT_SAMPLER_MAX_LOGIT_BIAS;
+            double  *bv = wave->bias_val_buf + (size_t)idx * KONT_SAMPLER_MAX_LOGIT_BIAS;
+            memcpy(bd, coexec->bias_ids, (size_t)blen * sizeof(int32_t));
+            memcpy(bv, coexec->bias_vals, (size_t)blen * sizeof(double));
+            wave->coexecs[idx].bias_ids  = bd;
+            wave->coexecs[idx].bias_vals = bv;
+            wave->coexecs[idx].bias_len  = blen;
         }
         wave->has_coexec[idx] = 1u;
     } else {

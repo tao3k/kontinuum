@@ -36,6 +36,7 @@
     "models/looped-depth/oracles"
     "models/oracles/core-oracles"
     "models/oracles/spec-and-looped-oracles"
+    "models/oracles/spec-batch-oracles"
     "server/smp-pool"
     "server/smp-prep"
     "server/route-contract"

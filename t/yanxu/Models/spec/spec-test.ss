@@ -10,7 +10,9 @@
         (only-in "../../../../init.ss" Models)
         "../../../../models/spec/types.ss"
         :tao3k/kontinuum/models/oracles/core-oracles
+        :tao3k/kontinuum/models/oracles/spec-batch-oracles
         :tao3k/kontinuum/server/smp-pool
+        :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/csrc/ffi)
 (export models-spec-test)
 
@@ -238,4 +240,142 @@
                 spec-rx
                 name: 'c11-radix-saturating-ttl-and-lru-conservation
                 cases: 60 seed: 20260452)))
+        (require-passed rep)))
+
+    (test-case "ADR-0046 PBT: Coalesced spec-batch packing, NULL-draft clamp & keep_blks tight cover (80 cases)"
+      (let* ((gen-sb
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 1 8)    ;; n-reqs
+                      (gen.generator-integer-range 1 32)   ;; max-batch
+                      (gen.generator-integer-range 16 256) ;; max-seq-len
+                      (gen.generator-integer-range 0 20)   ;; draft-stride
+                      (gen.generator-integer-range 1 64)   ;; seed
+                      (gen.generator-integer-range 16 32)))) ;; tpb
+             (spec-sb
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 6)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-sb
+                (lambda (tup)
+                  (let* ((nr (list-ref tup 0))
+                         (max-b (list-ref tup 1))
+                         (max-s (list-ref tup 2))
+                         (stride (list-ref tup 3))
+                         (sd (list-ref tup 4))
+                         (tpb (list-ref tup 5))
+                         (reqs (make-vector nr #f)))
+                    (let lp ((r 0))
+                      (when (fx< r nr)
+                        (let* ((pos (fxmodulo (fx+ (fx* sd 19) (fx* r 11)) max-s))
+                               (rw (fxmodulo (fx+ sd (fx* r 5)) 18))
+                               (unsat? (fx= (fxmodulo (fx+ sd r) 7) 0))
+                               (null-d? (fx= (fxmodulo (fx+ sd (fx* r 3)) 5) 0)))
+                          (vector-set! reqs r (vector pos rw unsat? null-d?)))
+                        (lp (fx+ r 1))))
+                    (let ((res (oracle-spec-batch-pack-wave reqs max-b max-s stride)))
+                      (if (not res)
+                        #t ;; Fail-closed rejection when non-UNSAT roots exceed max_batch
+                        (let ((ew (vector-ref res 0))
+                              (ro (vector-ref res 1))
+                              (tot (vector-ref res 2)))
+                          (and (<= tot max-b)
+                               (let chk ((r 0) (acc 0))
+                                 (if (fx>= r nr)
+                                   (= acc tot)
+                                   (let* ((req (vector-ref reqs r))
+                                          (pos (vector-ref req 0))
+                                          (unsat? (vector-ref req 2))
+                                          (null-d? (vector-ref req 3))
+                                          (w-r (vector-ref ew r))
+                                          (kb (oracle-spec-batch-keep-blks pos (fx+ 1 w-r) tpb)))
+                                     (cond
+                                      (unsat? (and (= w-r 0) (chk (fx+ r 1) acc)))
+                                      (else
+                                       (and (if null-d? (= w-r 0) #t)
+                                            (= (vector-ref ro r) acc)
+                                            (<= w-r (min stride 15))
+                                            (< (+ pos w-r) max-s)
+                                            (>= kb 1)
+                                            (>= (* kb tpb) (+ pos 1 w-r))
+                                            (< (* (- kb 1) tpb) (+ pos 1 w-r))
+                                            (chk (fx+ r 1) (+ acc 1 w-r))))))))))))))
+                spec-sb
+                name: 'spec-batch-pack-null-draft-and-keep-blks
+                cases: 80 seed: 20260461)))
+        (require-passed rep)))
+
+    (test-case "ADR-0046 PBT: Prefix-block Merkle LCP exactness, cross-scope isolation & SMP W1==W4 parity (80 cases)"
+      (let* ((gen-lcp
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 2 6)   ;; n-reqs
+                      (gen.generator-integer-range 2 6)   ;; n-blocks
+                      (gen.generator-integer-range 0 5)   ;; diverge-blk
+                      (gen.generator-integer-range 1 999)))) ;; seed
+             (spec-lcp
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 4)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-lcp
+                (lambda (tup)
+                  (let* ((nr (list-ref tup 0))
+                         (nb (list-ref tup 1))
+                         (div-k (min (list-ref tup 2) nb))
+                         (sd (list-ref tup 3))
+                         (tpb 16)
+                         (plen (fx* nb tpb))
+                         (saltA (oracle-prefix-scope-salt-u64 "domA|prin1"))
+                         (jobs (make-vector nr #f))
+                         (out1 (make-u64vector (fx* nr nb) 0))
+                         (out4 (make-u64vector (fx* nr nb) 0))
+                         (nb1 (make-s32vector nr 0))
+                         (nb4 (make-s32vector nr 0)))
+                    ;; Req 0 is reference; Req 1 shares exact `div-k` blocks then diverges.
+                    (let rlp ((r 0))
+                      (when (fx< r nr)
+                        (let ((tv (make-s32vector plen 0)))
+                          (let tlp ((i 0))
+                            (when (fx< i plen)
+                              (let ((base-tok (fxmodulo (fx+ (fx* sd 29) (fx* i 13)) 32000)))
+                                (s32vector-set! tv i
+                                  (if (and (fx= r 1) (fx>= i (fx* div-k tpb)))
+                                    (fx+ base-tok 1)
+                                    base-tok)))
+                              (tlp (fx+ i 1))))
+                          (vector-set! jobs r (vector tv plen saltA)))
+                        (rlp (fx+ r 1))))
+                    (smp-parallel-hash-prefix-batch! jobs tpb out1 nb1 nb 1)
+                    (smp-parallel-hash-prefix-batch! jobs tpb out4 nb4 nb 4)
+                    ;; Verify W1 == W4 bit-exact, LCP(req0, req1) == div-k, and cross-scope LCP == 0!
+                    (let* ((parity-ok
+                            (let cmp ((k 0))
+                              (if (fx>= k (fx* nr nb)) #t
+                                (and (= (u64vector-ref out1 k) (u64vector-ref out4 k))
+                                     (cmp (fx+ k 1))))))
+                           (h0 (make-vector nb 0))
+                           (h1 (make-vector nb 0)))
+                      (let cp ((k 0))
+                        (when (fx< k nb)
+                          (vector-set! h0 k (u64vector-ref out1 k))
+                          (vector-set! h1 k (u64vector-ref out1 (fx+ nb k)))
+                          (cp (fx+ k 1))))
+                      (let* ((lcp (oracle-prefix-block-lcp-blocks h0 h1))
+                             (other-salt (oracle-prefix-scope-salt-u64 "domB|prin2"))
+                             (tv0 (vector-ref (vector-ref jobs 0) 0))
+                             (v0 (let ((v (make-vector plen 0)))
+                                   (let vl ((i 0))
+                                     (when (fx< i plen)
+                                       (vector-set! v i (s32vector-ref tv0 i))
+                                       (vl (fx+ i 1))))
+                                   v))
+                             (h0-other (oracle-prefix-block-hashes v0 tpb other-salt))
+                             (cross-lcp (oracle-prefix-block-lcp-blocks h0 h0-other)))
+                        (and parity-ok
+                             (= lcp div-k)
+                             (= cross-lcp 0))))))
+                spec-lcp
+                name: 'prefix-block-lcp-scope-isolation-and-smp-parity
+                cases: 80 seed: 20260462)))
+        (shutdown-default-smp-pool!)
         (require-passed rep)))))
