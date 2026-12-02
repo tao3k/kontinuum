@@ -199,3 +199,60 @@ int32_t kont_verify_kv_quant_0ulp(const char *backend_name) {
     }
     return 1;
 }
+
+/* ADR-0044 thin C-ABI bridges for pure-Scheme Q8_0 KV & OCP FP8 E4M3FN
+ * reference oracle cross-validation (`models/oracles/core-oracles.ss` +
+ * official `:clan/poo/testing/property` PBT). */
+int32_t kont_q8_0_kv_quantize_dequant_f32(const float *src, uint8_t *out_packed,
+                                          float *out_dequant, uint32_t n_blocks) {
+    if (!src || !out_packed || !out_dequant || n_blocks == 0u) return 0;
+    const kont_dtype_traits_t *tr = kont_dtype_traits(KONT_DTYPE_Q8_0);
+    if (!tr || !tr->dequant_row_f32) return 0;
+    for (uint32_t b = 0u; b < n_blocks; ++b) {
+        const float *xg = src + (size_t)b * 32u;
+        uint8_t *p = out_packed + (size_t)b * 34u;
+        float amax = 0.0f;
+        for (uint32_t i = 0u; i < 32u; ++i) {
+            if (isfinite(xg[i])) {
+                float a = fabsf(xg[i]);
+                if (a > amax) amax = a;
+            }
+        }
+        float sc_f32 = (amax > 0.0f) ? (amax / 127.0f) : 0.0f;
+        if (sc_f32 > 65504.0f) sc_f32 = 65504.0f;
+        uint16_t d16 = kont_pack_f16(sc_f32);
+        memcpy(p, &d16, sizeof(uint16_t));
+        float df = kont_f16_to_f32(d16);
+        float inv_d = (df > 0.0f) ? (1.0f / df) : 0.0f;
+        int8_t *qs = (int8_t *)(p + 2u);
+        for (uint32_t i = 0u; i < 32u; ++i) {
+            int q = isfinite(xg[i]) ? (int)lrintf(xg[i] * inv_d) : 0;
+            if (q > 127) q = 127;
+            else if (q < -127) q = -127;
+            qs[i] = (int8_t)q;
+        }
+    }
+    tr->dequant_row_f32(out_packed, out_dequant, (size_t)n_blocks * 32u);
+    return 1;
+}
+
+int32_t kont_fp8_e4m3_pack_dequant_f32(const float *src, uint8_t *out_packed,
+                                       float *out_dequant, uint32_t n_elems) {
+    if (!src || !out_packed || !out_dequant || n_elems == 0u) return 0;
+    const kont_dtype_traits_t *tr = kont_dtype_traits(KONT_DTYPE_FP8_E4M3);
+    if (!tr || !tr->dequant_row_f32) return 0;
+    for (uint32_t i = 0u; i < n_elems; ++i) {
+        out_packed[i] = kont_pack_fp8_e4m3(src[i]);
+    }
+    tr->dequant_row_f32(out_packed, out_dequant, (size_t)n_elems);
+    return 1;
+}
+
+int32_t kont_fp8_e4m3_dequant_u8_f32(const uint8_t *src_u8, float *out_dequant,
+                                     uint32_t n_elems) {
+    if (!src_u8 || !out_dequant || n_elems == 0u) return 0;
+    const kont_dtype_traits_t *tr = kont_dtype_traits(KONT_DTYPE_FP8_E4M3);
+    if (!tr || !tr->dequant_row_f32) return 0;
+    tr->dequant_row_f32(src_u8, out_dequant, (size_t)n_elems);
+    return 1;
+}

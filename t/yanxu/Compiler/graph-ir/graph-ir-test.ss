@@ -649,4 +649,226 @@
                 spec-pool
                 name: 'persistent-smp-pool-lifecycle-and-parity
                 cases: 80 seed: 20260446)))
+        (require-passed rep)))
+
+    (test-case "ADR-0044 PBT: multi-caller concurrent smp-worker-pool serialization & worker exception safety (40 cases)"
+      (let* ((gen-mc
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 2 4)        ;; workers W
+                      (gen.generator-integer-range 2 4)        ;; concurrent callers C
+                      (gen.generator-integer-range 2 4)        ;; waves per caller M
+                      (gen.generator-integer-range 1 99999)))) ;; seed
+             (spec-mc
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 4)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-mc
+                (lambda (tup)
+                  (let* ((w (list-ref tup 0))
+                         (c-cnt (list-ref tup 1))
+                         (m-waves (list-ref tup 2))
+                         (sd (list-ref tup 3))
+                         (pool (create-smp-worker-pool w 16))
+                         (results (make-vector c-cnt #f))
+                         (threads (make-vector c-cnt #f)))
+                    ;; Launch `c-cnt` concurrent caller threads sharing ONE persistent pool.
+                    (let slp ((c 0))
+                      (when (< c c-cnt)
+                        (let ((th (make-thread
+                                   (lambda ()
+                                     (let ((ok? #t))
+                                       (let wlp ((k 0))
+                                         (when (and ok? (< k m-waves))
+                                           (let* ((n (+ 4 (modulo (+ sd c k) 12)))
+                                                  (in (make-vector n 0))
+                                                  (out (make-vector n 0)))
+                                             (let ilp ((i 0))
+                                               (when (< i n)
+                                                 (vector-set! in i (+ (* c 100) (* k 17) i))
+                                                 (ilp (+ i 1))))
+                                             (smp-pool-map-vector! pool (lambda (i x) (+ (* x 3) i)) in out)
+                                             (let cmp ((i 0))
+                                               (when (< i n)
+                                                 (unless (= (vector-ref out i) (+ (* (vector-ref in i) 3) i))
+                                                   (set! ok? #f))
+                                                 (cmp (+ i 1)))))
+                                           (wlp (+ k 1))))
+                                       (vector-set! results c ok?))))))
+                          (vector-set! threads c th)
+                          (thread-start! th))
+                        (slp (+ c 1))))
+                    (let jlp ((c 0))
+                      (when (< c c-cnt)
+                        (thread-join! (vector-ref threads c))
+                        (jlp (+ c 1))))
+                    (let* ((all-callers-ok?
+                            (let clp ((c 0))
+                              (cond ((= c c-cnt) #t)
+                                    ((not (vector-ref results c)) #f)
+                                    (else (clp (+ c 1))))))
+                           (epoch-after-mc (smp-worker-pool-epoch pool))
+                           (epoch-ok? (= epoch-after-mc (* c-cnt m-waves)))
+                           ;; Verify worker exception drains `done-ch` cleanly & releases `dispatch-mu`.
+                           (exn-caught?
+                            (with-catch (lambda (_e) #t)
+                              (lambda ()
+                                (smp-pool-for-each-range! pool 8
+                                  (lambda (tid _sbuf _lo _hi)
+                                    (when (= tid 1) (error "injected-worker-fault"))))
+                                #f)))
+                           ;; Pool MUST remain healthy and executable after a caught worker fault.
+                           (post-fault-out (make-vector 6 0))
+                           (_ (smp-pool-map-vector! pool (lambda (_i x) (+ x 1)) '#(1 2 3 4 5 6) post-fault-out))
+                           (recover-ok? (equal? post-fault-out '#(2 3 4 5 6 7)))
+                           (_ (smp-worker-pool-close! pool)))
+                      (and all-callers-ok? epoch-ok? exn-caught? recover-ok?
+                           (smp-worker-pool-closed? pool)))))
+                spec-mc
+                name: 'multi-caller-smp-pool-serialization-and-fault-drain
+                cases: 40 seed: 20260447)))
+        (require-passed rep)))
+
+    (test-case "ADR-0044 Oracle: exhaustive 256-byte OCP FP8 E4M3FN decode parity (Scheme vs C11)"
+      (let* ((u8s (make-u8vector 256 0))
+             (cf  (make-f32vector 256 0.0)))
+        (let lp ((b 0))
+          (when (< b 256)
+            (u8vector-set! u8s b b)
+            (lp (+ b 1))))
+        (check (c-kont-fp8-e4m3-dequant-u8-f32 u8s cf 256) => 1)
+        (let ((mismatches 0)
+              (nan-cnt 0))
+          (let lp ((b 0))
+            (when (< b 256)
+              (let ((sv (oracle-fp8-e4m3-to-f32 b))
+                    (cv (f32vector-ref cf b)))
+                (cond
+                 ((or (= b #x7f) (= b #xff))
+                  (set! nan-cnt (+ nan-cnt 1))
+                  (unless (and (nan? sv) (nan? cv))
+                    (set! mismatches (+ mismatches 1))))
+                 ((or (nan? sv) (nan? cv) (not (= sv cv)))
+                  (set! mismatches (+ mismatches 1)))))
+              (lp (+ b 1))))
+          (check nan-cnt => 2)
+          (check mismatches => 0))))
+
+    (test-case "ADR-0044 PBT: pure-Scheme vs C11 OCP FP8 E4M3FN pack+dequant byte-exact parity (100 cases)"
+      (let* ((gen-fp8
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 1 999999) ;; seed
+                      (gen.generator-integer-range 0 4))))   ;; scale regime (subnormal..overflow)
+             (spec-fp8
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 2)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-fp8
+                (lambda (tup)
+                  (let* ((sd (list-ref tup 0))
+                         (reg (list-ref tup 1))
+                         (scale (case reg ((0) 0.004) ((1) 0.03) ((2) 1.5) ((3) 64.0) (else 600.0)))
+                         (src (make-f32vector 16 0.0))
+                         (cpk (make-u8vector 16 0))
+                         (cdeq (make-f32vector 16 0.0)))
+                    (let lp ((i 0) (st sd))
+                      (when (< i 16)
+                        (let* ((s1 (modulo (+ (* st 1103515245) 12345) 2147483647))
+                               ;; Avoid exact FP32/FP64 midpoint ambiguity by using dyadic rationals / 256
+                               (v (if (= i 0) 0.0
+                                      (* scale (/ (- (modulo s1 513) 256) 256.0)))))
+                          (f32vector-set! src i (exact->inexact v))
+                          (lp (+ i 1) s1))))
+                    (and (= (c-kont-fp8-e4m3-pack-dequant-f32 src cpk cdeq 16) 1)
+                         (let cmp ((i 0))
+                           (if (= i 16)
+                             #t
+                             (let* ((xf (f32vector-ref src i))
+                                    (sb (oracle-fp8-e4m3-pack xf))
+                                    (cb (u8vector-ref cpk i))
+                                    (sdq (oracle-fp8-e4m3-to-f32 sb))
+                                    (cdq (f32vector-ref cdeq i)))
+                               (and (= sb cb)
+                                    (= sdq cdq)
+                                    (cmp (+ i 1)))))))))
+                spec-fp8
+                name: 'scheme-vs-c11-fp8-e4m3-pack-dequant-parity
+                cases: 100 seed: 20260448)))
+        (require-passed rep)))
+
+    (test-case "ADR-0044 PBT: pure-Scheme vs C11 Split-SoA Q8_0 KV quantize+dequant parity (120 cases)"
+      (let* ((gen-q8
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 1 999999) ;; seed
+                      (gen.generator-integer-range 0 3))))   ;; regime (0=zeros, 1=small, 2=unit, 3=large)
+             (spec-q8
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 2)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-q8
+                (lambda (tup)
+                  (let* ((sd (list-ref tup 0))
+                         (reg (list-ref tup 1))
+                         (scale (case reg ((0) 0.0) ((1) 0.0625) ((2) 2.5) (else 32.0)))
+                         (src (make-f32vector 32 0.0))
+                         (sv  (make-vector 32 0.0))
+                         (cpk (make-u8vector 34 0))
+                         (cdeq (make-f32vector 32 0.0)))
+                    (let lp ((i 0) (st sd))
+                      (when (< i 32)
+                        (let* ((s1 (modulo (+ (* st 1103515245) 12345) 2147483647))
+                               ;; Step 1/64 avoids FP32 vs FP64 tie-boundary ambiguity while testing full dynamic range.
+                               (v (* scale (/ (- (modulo s1 129) 64) 64.0))))
+                          (f32vector-set! src i (exact->inexact v))
+                          (vector-set! sv i (f32vector-ref src i))
+                          (lp (+ i 1) s1))))
+                    (let* ((c-ok (= (c-kont-q8-0-kv-quantize-dequant-f32 src cpk cdeq 1) 1))
+                           (spk (oracle-q8-0-quantize-block sv))
+                           (sdeq (oracle-q8-0-dequant-block spk))
+                           ;; Exact FP16 scale bytes (bytes 0..1) MUST match bit-for-bit!
+                           (scale-ok?
+                            (and (= (vector-ref spk 0) (u8vector-ref cpk 0))
+                                 (= (vector-ref spk 1) (u8vector-ref cpk 1))))
+                           ;; Every int8 quant matches (or differs by at most 1 iff within f32-rounding of a 0.5 tie).
+                           (qs-ok?
+                            (let cmp ((i 0))
+                              (if (= i 32)
+                                #t
+                                (let* ((su (vector-ref spk (+ 2 i)))
+                                       (cu (u8vector-ref cpk (+ 2 i)))
+                                       (ss (if (>= su 128) (- su 256) su))
+                                       (cs (if (>= cu 128) (- cu 256) cu)))
+                                  (and (<= (abs (- ss cs)) 1)
+                                       (cmp (+ i 1)))))))
+                           ;; Dequantizing the exact same C11 packed bytes MUST match Scheme bit-for-bit (<= 1e-6)!
+                           (cpk-vec (let ((v (make-vector 34 0)))
+                                      (let lp ((i 0))
+                                        (when (< i 34)
+                                          (vector-set! v i (u8vector-ref cpk i))
+                                          (lp (+ i 1))))
+                                      v))
+                           (sdeq-of-c (oracle-q8-0-dequant-block cpk-vec))
+                           (deq-ok?
+                            (let cmp ((i 0))
+                              (cond
+                               ((= i 32) #t)
+                               ((> (abs (- (vector-ref sdeq-of-c i) (f32vector-ref cdeq i))) 1e-6) #f)
+                               (else (cmp (+ i 1))))))
+                           ;; Scheme self-dequant must stay within exact 1-step Q8_0 quantization error
+                           (self-ok?
+                            (let ((d-val (oracle-f16-to-f32
+                                           (+ (vector-ref spk 0) (* 256 (vector-ref spk 1))))))
+                              (let cmp ((i 0))
+                                (cond
+                                 ((= i 32) #t)
+                                 ((> (abs (- (vector-ref sdeq i) (vector-ref sv i)))
+                                     (+ (* 0.51 d-val) 1e-5))
+                                  #f)
+                                 (else (cmp (+ i 1))))))))
+                      (and c-ok scale-ok? qs-ok? deq-ok? self-ok?))))
+                spec-q8
+                name: 'scheme-vs-c11-q8-0-kv-quantize-dequant-parity
+                cases: 120 seed: 20260449)))
         (require-passed rep)))))

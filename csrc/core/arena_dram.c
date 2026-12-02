@@ -382,20 +382,36 @@ kont_seq_t *kont_seq_reserve_for_restore(kont_arena_t *arena,
 
     uint32_t reconv_hits = 0u;
     if (try_reconverge) {
+        /* ADR-0044 deadlock fix (CBMC #12 `MUTANT_HOLD_MU_ACROSS_RETAIN`):
+         * Snapshot `(dram_to_hbm_bid, dram_to_hbm_gen)` under `dram_pool_mu`,
+         * release `dram_pool_mu`, and THEN execute lock-free
+         * `kont_slab_retain_if_live_gen`. Holding non-recursive `dram_pool_mu`
+         * across `retain_if_live_gen` could self-deadlock if post-CAS gen
+         * mismatch triggers `kont_slab_release -> kont_arena_clear_hbm_dram_link`. */
+        uint64_t *cand_gens = (uint64_t *)malloc((size_t)nblks * sizeof(uint64_t));
+        if (!cand_gens) {
+            kont_seq_release_all(seq);
+            return NULL;
+        }
         pthread_mutex_lock(&arena->dram_pool_mu);
         for (uint32_t i = 0u; i < nblks; ++i) {
             int32_t sid = off->pool_slot_ids[i];
-            int32_t live_bid = -1;
+            int32_t cand = -1;
+            uint64_t expected_gen = 0ULL;
             if (sid >= 0 && (uint32_t)sid < arena->dram_pool_cap &&
                 arena->dram_to_hbm_bid && arena->dram_to_hbm_gen) {
-                int32_t cand = arena->dram_to_hbm_bid[sid];
-                uint64_t expected_gen = arena->dram_to_hbm_gen[sid];
-                if (cand >= 0 && kont_slab_retain_if_live_gen(arena, cand, expected_gen)) {
-                    live_bid = cand;
-                }
+                cand = arena->dram_to_hbm_bid[sid];
+                expected_gen = arena->dram_to_hbm_gen[sid];
             }
-            if (live_bid >= 0) {
-                seq->block_ids[i] = live_bid;
+            seq->block_ids[i] = cand;
+            cand_gens[i] = expected_gen;
+        }
+        pthread_mutex_unlock(&arena->dram_pool_mu);
+
+        for (uint32_t i = 0u; i < nblks; ++i) {
+            int32_t cand = seq->block_ids[i];
+            if (cand >= 0 && kont_slab_retain_if_live_gen(arena, cand, cand_gens[i])) {
+                seq->block_ids[i] = cand;
                 seq->restore_reconverged[i] = 1u;
                 reconv_hits++;
             } else {
@@ -403,7 +419,7 @@ kont_seq_t *kont_seq_reserve_for_restore(kont_arena_t *arena,
                 seq->restore_reconverged[i] = 0u;
             }
         }
-        pthread_mutex_unlock(&arena->dram_pool_mu);
+        free(cand_gens);
     } else {
         for (uint32_t i = 0u; i < nblks; ++i) {
             seq->block_ids[i] = -1;

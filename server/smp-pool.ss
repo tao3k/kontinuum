@@ -40,6 +40,7 @@
    (threads      :- :vector)
    (scratch-bufs :- :vector)
    (work-msgs    :- :vector)
+   (dispatch-mu  :- :t)
    (epoch        :- :fixnum)
    (closed?      :- :boolean))
   final: #t)
@@ -56,7 +57,8 @@
          (done-ch (make-msg-channel (fxmax 8 (fx* w 2))))
          (threads (make-vector bg #f))
          (scratch-bufs (make-vector w #f))
-         (work-msgs (make-vector bg #f)))
+         (work-msgs (make-vector bg #f))
+         (dispatch-mu (make-mutex 'kont-smp-pool-dispatch)))
     (let slp ((i 0))
       (when (fx< i w)
         (vector-set! scratch-bufs i (make-s32vector cap 0))
@@ -76,8 +78,12 @@
                                   (fn (vector-ref pkt 1))
                                   (lo (vector-ref pkt 2))
                                   (hi (vector-ref pkt 3)))
-                              (fn tid sbuf lo hi)
-                              (msg-channel-put done-ch ep))
+                              (with-catch
+                                (lambda (err)
+                                  (msg-channel-put done-ch (cons ep err)))
+                                (lambda ()
+                                  (fn tid sbuf lo hi)
+                                  (msg-channel-put done-ch ep))))
                             (loop)))))
                     'kont-smp-pool-worker)))
           (vector-set! req-chs k rch)
@@ -85,76 +91,120 @@
           (vector-set! threads k th)
           (thread-start! th))
         (blp (fx+ k 1))))
-    (make-smp-worker-pool w cap req-chs done-ch threads scratch-bufs work-msgs 0 #f)))
+    (make-smp-worker-pool w cap req-chs done-ch threads scratch-bufs work-msgs dispatch-mu 0 #f)))
 
-;; Idempotent clean shutdown: signals every background worker, joins all
-;; threads, and closes every channel so zero OS threads leak.
+;; Idempotent clean shutdown serialized under `dispatch-mu`: drains any
+;; in-flight wave, signals every background worker, joins all threads, and
+;; closes every channel so zero OS threads leak.
 (def (smp-worker-pool-close! (pool : smp-worker-pool)) => :void
   (using (p pool :- smp-worker-pool)
-    (unless p.closed?
-      (set! p.closed? #t)
-      (let ((bg (vector-length p.req-chs)))
-        (let slp ((k 0))
-          (when (fx< k bg)
-            (msg-channel-put (vector-ref p.req-chs k) 'shutdown)
-            (slp (fx+ k 1))))
-        (let jlp ((k 0))
-          (when (fx< k bg)
-            (with-catch (lambda (_e) (void))
-              (lambda () (thread-join! (vector-ref p.threads k))))
-            (msg-channel-close (vector-ref p.req-chs k))
-            (jlp (fx+ k 1))))
-        (msg-channel-close p.done-ch)))))
+    (mutex-lock! p.dispatch-mu)
+    (with-catch
+      (lambda (e)
+        (mutex-unlock! p.dispatch-mu)
+        (raise e))
+      (lambda ()
+        (unless p.closed?
+          (set! p.closed? #t)
+          (let ((bg (vector-length p.req-chs)))
+            (let slp ((k 0))
+              (when (fx< k bg)
+                (msg-channel-put (vector-ref p.req-chs k) 'shutdown)
+                (slp (fx+ k 1))))
+            (let jlp ((k 0))
+              (when (fx< k bg)
+                (with-catch (lambda (_e) (void))
+                  (lambda () (thread-join! (vector-ref p.threads k))))
+                (msg-channel-close (vector-ref p.req-chs k))
+                (jlp (fx+ k 1))))
+            (msg-channel-close p.done-ch)))
+        (mutex-unlock! p.dispatch-mu)
+        (void)))))
 
 ;; Execute `(worker-fn tid scratch-buf lo hi)` across static disjoint slices
-;; covering `[0, n)`. Reuses pre-allocated per-worker packet vectors and
+;; covering `[0, n)`. Serialized across concurrent callers via `dispatch-mu`
+;; (ADR-0044) while reusing pre-allocated per-worker packet vectors and
 ;; scratch buffers (zero thread spawn and zero per-wave heap allocation).
 (def (smp-pool-for-each-range! (pool : smp-worker-pool)
                                (n : :fixnum)
                                (worker-fn : :procedure))
   => :fixnum
   (using (p pool :- smp-worker-pool)
-    (when p.closed?
-      (error "smp-worker-pool is closed"))
-    (if (fx<= n 0)
-      0
-      (let* ((w p.workers)
-             (eff-w (if (fx< n w) n w)))
-        (if (fx<= eff-w 1)
-          (begin
-            (set! p.epoch (fx+ p.epoch 1))
-            (worker-fn 0 (vector-ref p.scratch-bufs 0) 0 n)
-            1)
-          (let* ((ep (fx+ p.epoch 1))
-                 (chunk (fxquotient (fx+ n (fx- eff-w 1)) eff-w))
-                 (dispatched 0))
-            (set! p.epoch ep)
-            ;; Dispatch background lanes `1 .. eff-w - 1` using reusable packet vectors.
-            (let dlp ((tid 1))
-              (when (fx< tid eff-w)
-                (let* ((lo (fx* tid chunk))
-                       (hi-raw (fx+ lo chunk))
-                       (hi (if (fx< hi-raw n) hi-raw n)))
-                  (when (fx< lo hi)
-                    (let ((pkt (vector-ref p.work-msgs (fx- tid 1))))
-                      (vector-set! pkt 0 ep)
-                      (vector-set! pkt 1 worker-fn)
-                      (vector-set! pkt 2 lo)
-                      (vector-set! pkt 3 hi)
-                      (msg-channel-put (vector-ref p.req-chs (fx- tid 1)) pkt)
-                      (set! dispatched (fx+ dispatched 1)))))
-                (dlp (fx+ tid 1))))
-            ;; Run lane 0 inline on caller thread while background P-cores work.
-            (let ((hi0 (if (fx< chunk n) chunk n)))
-              (worker-fn 0 (vector-ref p.scratch-bufs 0) 0 hi0))
-            ;; Collect exact `dispatched` epoch-verified completion tokens.
-            (let wlp ((rem dispatched))
-              (when (fx> rem 0)
-                (let ((got-ep (msg-channel-get p.done-ch)))
-                  (unless (fx= got-ep ep)
-                    (error "smp-worker-pool epoch mismatch" got-ep ep)))
-                (wlp (fx- rem 1))))
-            (fx+ dispatched 1)))))))
+    (mutex-lock! p.dispatch-mu)
+    (with-catch
+      (lambda (e)
+        (mutex-unlock! p.dispatch-mu)
+        (raise e))
+      (lambda ()
+        (when p.closed?
+          (error "smp-worker-pool is closed"))
+        (let ((lanes
+               (if (fx<= n 0)
+                 0
+                 (let* ((w p.workers)
+                        (eff-w (if (fx< n w) n w)))
+                   (if (fx<= eff-w 1)
+                     (begin
+                       (set! p.epoch (fx+ p.epoch 1))
+                       (worker-fn 0 (vector-ref p.scratch-bufs 0) 0 n)
+                       1)
+                     (let* ((ep (fx+ p.epoch 1))
+                            (chunk (fxquotient (fx+ n (fx- eff-w 1)) eff-w))
+                            (dispatched 0)
+                            (lane0-err #f)
+                            (worker-err #f))
+                       (set! p.epoch ep)
+                       ;; Dispatch background lanes `1 .. eff-w - 1` using reusable packet vectors.
+                       (let dlp ((tid 1))
+                         (when (fx< tid eff-w)
+                           (let* ((lo (fx* tid chunk))
+                                  (hi-raw (fx+ lo chunk))
+                                  (hi (if (fx< hi-raw n) hi-raw n)))
+                             (when (fx< lo hi)
+                               (let ((pkt (vector-ref p.work-msgs (fx- tid 1))))
+                                 (vector-set! pkt 0 ep)
+                                 (vector-set! pkt 1 worker-fn)
+                                 (vector-set! pkt 2 lo)
+                                 (vector-set! pkt 3 hi)
+                                 (msg-channel-put (vector-ref p.req-chs (fx- tid 1)) pkt)
+                                 (set! dispatched (fx+ dispatched 1)))))
+                           (dlp (fx+ tid 1))))
+                       ;; Run lane 0 inline on caller thread while background P-cores work.
+                       (with-catch
+                         (lambda (e) (set! lane0-err e))
+                         (lambda ()
+                           (let ((hi0 (if (fx< chunk n) chunk n)))
+                             (worker-fn 0 (vector-ref p.scratch-bufs 0) 0 hi0))))
+                       ;; ALWAYS drain all `dispatched` completion tokens before propagating errors.
+                       (let wlp ((rem dispatched))
+                         (when (fx> rem 0)
+                           (let ((got (msg-channel-get p.done-ch)))
+                             (cond
+                              ((fixnum? got)
+                               (unless (fx= got ep)
+                                 (unless worker-err
+                                   (set! worker-err
+                                     (list 'smp-worker-pool-epoch-mismatch got ep)))))
+                              ((pair? got)
+                               (unless (and (fixnum? (car got)) (fx= (car got) ep))
+                                 (unless worker-err
+                                   (set! worker-err
+                                     (list 'smp-worker-pool-epoch-mismatch (car got) ep))))
+                               (unless worker-err
+                                 (set! worker-err (cdr got))))
+                              (else
+                               (unless worker-err
+                                 (set! worker-err
+                                   (list 'smp-worker-pool-bad-token got ep))))))
+                           (wlp (fx- rem 1))))
+                       (when lane0-err (raise lane0-err))
+                       (when worker-err
+                         (if (pair? worker-err)
+                           (error "smp-worker-pool barrier failure" worker-err)
+                           (raise worker-err)))
+                       (fx+ dispatched 1)))))))
+          (mutex-unlock! p.dispatch-mu)
+          lanes)))))
 
 ;; Zero-thread-creation parallel map into caller-supplied `out` vector.
 (def (smp-pool-map-vector! (pool : smp-worker-pool)

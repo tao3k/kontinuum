@@ -289,6 +289,12 @@ int32_t       kont_ptq1_quantize_dequant_f32(const float *src, uint8_t *out_pack
                                              float *out_dequant, uint32_t n_elems);
 int32_t       kont_mxfp4_quantize_dequant_f32(const float *src, uint8_t *out_packed,
                                               float *out_dequant, uint32_t n_blocks);
+int32_t       kont_q8_0_kv_quantize_dequant_f32(const float *src, uint8_t *out_packed,
+                                                float *out_dequant, uint32_t n_blocks);
+int32_t       kont_fp8_e4m3_pack_dequant_f32(const float *src, uint8_t *out_packed,
+                                             float *out_dequant, uint32_t n_elems);
+int32_t       kont_fp8_e4m3_dequant_u8_f32(const uint8_t *src_u8, float *out_dequant,
+                                           uint32_t n_elems);
 int32_t       kont_core_ops_eval_f32(uint32_t op_kind, const float *a, const float *b,
                                      float *out, uint32_t n, uint32_t rope_dim,
                                      uint32_t pos, float param);

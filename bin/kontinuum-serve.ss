@@ -35,6 +35,7 @@
         :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/scheduler-core
+        :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/actor-protocol/serve-ensemble
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/runtime/evidence/store
@@ -391,6 +392,7 @@
       ;; flush all pinned HBM/DRAM sessions & spines, verify live_cow_slabs == 0.
       (with-catch void (lambda () (Server-stop! httpd)))
       (stop-serve-ensemble-listener! ens-hdl)
+      (shutdown-default-smp-pool!)
       (sweep-expired-sessions! st #t)
       (c-kont-arena-trim-dram-pool arena)
       (shutdown-kv-disk-store!)

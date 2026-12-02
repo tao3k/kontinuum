@@ -20,6 +20,12 @@
         oracle-mxfp4-pack-e2m1
         oracle-mxfp4-quantize-block
         oracle-mxfp4-dequant-block
+        oracle-f16-to-f32
+        oracle-f16-pack
+        oracle-fp8-e4m3-to-f32
+        oracle-fp8-e4m3-pack
+        oracle-q8-0-quantize-block
+        oracle-q8-0-dequant-block
         oracle-spec-propose-ngram
         oracle-spec-propose-tree-branches
         oracle-spec-verify-greedy
@@ -232,6 +238,161 @@
           (vector-set! out (fx+ j 16)
                        (* (oracle-mxfp4-e2m1-to-f32 (fxarithmetic-shift-right qb 4)) s)))
         (lp (fx+ j 1))))
+    out))
+
+;;; =========================================================================
+;;; 2b. IEEE-754 FP16, OCP FP8 E4M3FN, and Split-SoA Q8_0 KV Oracles (ADR-0044)
+;;;     Exact bit-for-bit mirror of `csrc/formats/safetensors.c:22-89`,
+;;;     `csrc/core/dtype_traits.c:24-71,97-108`, and `cpu_quantize_vec_q8_0_kv`.
+;;; =========================================================================
+
+(def (%exact-floor-log2 (a : :flonum)) => :fixnum
+  (let* ((e0 (inexact->exact (floor (/ (log a) (log 2.0)))))
+         (e1 (let up ((e e0))
+               (if (>= a (expt 2.0 (fx+ e 1))) (up (fx+ e 1)) e))))
+    (let dn ((e e1))
+      (if (< a (expt 2.0 e)) (dn (fx- e 1)) e))))
+
+(def (%neg-zero? (v : :flonum)) => :boolean
+  (and (= v 0.0) (< (/ 1.0 v) 0.0)))
+
+;; Exact IEEE-754 binary16 -> flonum decoder (`kont_f16_to_f32`).
+(def (oracle-f16-to-f32 (h : :fixnum)) => :flonum
+  (let* ((hb   (fxand h #xffff))
+         (sign (fxarithmetic-shift-right hb 15))
+         (exp  (fxand (fxarithmetic-shift-right hb 10) #x1f))
+         (mant (fxand hb #x3ff)))
+    (cond
+     ((fx= exp 0)
+      (if (fx= mant 0)
+        (if (fx= sign 1) -0.0 0.0)
+        (let ((v (* (exact->inexact mant) (expt 2.0 -24))))
+          (if (fx= sign 1) (- v) v))))
+     ((fx= exp 31)
+      (if (fx= mant 0)
+        (if (fx= sign 1) -inf.0 +inf.0)
+        +nan.0))
+     (else
+      (let ((v (* (+ 1.0 (/ (exact->inexact mant) 1024.0))
+                  (expt 2.0 (fx- exp 15)))))
+        (if (fx= sign 1) (- v) v))))))
+
+;; Exact IEEE-754 binary16 RNE encoder (`kont_pack_f16` on finite inputs;
+;; finite overflow saturates cleanly to `±65504.0` = `0x7BFF`/`0xFBFF`).
+(def (oracle-f16-pack (f : :real)) => :fixnum
+  (let ((vf (exact->inexact f)))
+    (cond
+     ((nan? vf) #x7e00)
+     (else
+      (let* ((neg? (or (< vf 0.0) (%neg-zero? vf)))
+             (sign (if neg? #x8000 0))
+             (a (abs vf)))
+        (cond
+         ((infinite? vf) (fxior sign #x7c00))
+         ((= a 0.0) sign)
+         ((>= a 65504.0) (fxior sign #x7bff))
+         ((< a (expt 2.0 -14))
+          (let ((q (inexact->exact (round (* a (expt 2.0 24))))))
+            (cond
+             ((fx<= q 0) sign)
+             ((fx>= q 1024) (fxior sign #x0400))
+             (else (fxior sign q)))))
+         (else
+          (let* ((e (%exact-floor-log2 a))
+                 (m-raw (inexact->exact (round (* (/ a (expt 2.0 e)) 1024.0))))
+                 (e-adj (if (fx>= m-raw 2048) (fx+ e 1) e))
+                 (m-adj (if (fx>= m-raw 2048) 1024 m-raw))
+                 (exp-bits (fx+ e-adj 15)))
+            (if (fx>= exp-bits 31)
+              (fxior sign #x7bff)
+              (fxior sign (fxior (fxarithmetic-shift-left exp-bits 10)
+                                 (fxand m-adj #x3ff))))))))))))
+
+;; Exact OCP FP8 E4M3FN decoder (`kont_fp8_e4m3_to_f32`):
+;; 1 sign, 4 exp (bias 7), 3 mant; no Inf, NaN = `0x7F`/`0xFF`, max = `±448.0`.
+(def (oracle-fp8-e4m3-to-f32 (bits : :fixnum)) => :flonum
+  (let* ((b    (fxand bits #xff))
+         (sign (fxand (fxarithmetic-shift-right b 7) 1))
+         (exp  (fxand (fxarithmetic-shift-right b 3) #xf))
+         (mant (fxand b 7)))
+    (if (and (fx= exp 15) (fx= mant 7))
+      +nan.0
+      (let ((v (if (fx= exp 0)
+                 (* (exact->inexact mant) (expt 2.0 -9))
+                 (* (+ 1.0 (* (exact->inexact mant) 0.125))
+                    (expt 2.0 (fx- exp 7))))))
+        (if (fx= sign 1) (- v) v)))))
+
+;; Exact OCP FP8 E4M3FN RNE encoder (`kont_pack_fp8_e4m3`).
+(def (oracle-fp8-e4m3-pack (f : :real)) => :fixnum
+  (let* ((vf   (exact->inexact f))
+         (neg? (and (not (nan? vf)) (or (< vf 0.0) (%neg-zero? vf))))
+         (sign (if neg? #x80 0)))
+    (if (nan? vf)
+      #x7f
+      (let ((a (abs vf)))
+        (cond
+         ((>= a 448.0) (fxior sign #x7e))
+         ((< a (expt 2.0 -6))
+          (let ((q (inexact->exact (round (* a 512.0)))))
+            (cond
+             ((fx<= q 0) sign)
+             ((fx>= q 8) (fxior sign #x08))
+             (else (fxior sign q)))))
+         (else
+          (let* ((e (%exact-floor-log2 a))
+                 (m-raw (inexact->exact (round (* (/ a (expt 2.0 e)) 8.0))))
+                 (e-adj (if (fx>= m-raw 16) (fx+ e 1) e))
+                 (m-adj (if (fx>= m-raw 16) 8 m-raw))
+                 (exp-fp8 (fx+ e-adj 7))
+                 (code (fxior (fxarithmetic-shift-left exp-fp8 3) (fxand m-adj 7))))
+            (fxior sign (if (fx> code #x7e) #x7e code)))))))))
+
+;; Exact Split-SoA Q8_0 KV 32-element block encoder (`kont_q8_0_kv_quantize_dequant_f32`):
+;; returns 34-byte vector `[d16_lo, d16_hi, q0..q31]` (two's-complement uint8).
+(def (oracle-q8-0-quantize-block (x32 : :vector)) => :vector
+  (when (not (fx= (vector-length x32) 32))
+    (error "oracle-q8-0-quantize-block requires 32-element vector" (vector-length x32)))
+  (let* ((amax (let lp ((i 0) (m 0.0))
+                 (if (fx= i 32)
+                   m
+                   (let ((xi (exact->inexact (vector-ref x32 i))))
+                     (lp (fx+ i 1)
+                         (if (and (finite? xi) (> (abs xi) m)) (abs xi) m))))))
+         (sc-raw (if (> amax 0.0) (/ amax 127.0) 0.0))
+         (sc-clamped (if (> sc-raw 65504.0) 65504.0 sc-raw))
+         (d16 (oracle-f16-pack sc-clamped))
+         (df (oracle-f16-to-f32 d16))
+         (inv (if (> df 0.0) (/ 1.0 df) 0.0))
+         (out (make-vector 34 0)))
+    (vector-set! out 0 (fxand d16 #xff))
+    (vector-set! out 1 (fxand (fxarithmetic-shift-right d16 8) #xff))
+    (let lp ((i 0))
+      (when (fx< i 32)
+        (let* ((xi (exact->inexact (vector-ref x32 i)))
+               (qf (if (finite? xi) (inexact->exact (round (* xi inv))) 0))
+               (qc (cond ((fx> qf 127) 127)
+                         ((fx< qf -127) -127)
+                         (else qf))))
+          (vector-set! out (fx+ 2 i) (fxand qc #xff)))
+        (lp (fx+ i 1))))
+    out))
+
+;; Exact Q8_0 34-byte block decoder (`dequant_q8_0_row`).
+(def (oracle-q8-0-dequant-block (b34 : :vector)) => :vector
+  (when (not (fx= (vector-length b34) 34))
+    (error "oracle-q8-0-dequant-block requires 34-byte vector" (vector-length b34)))
+  (let* ((lo (fxand (vector-ref b34 0) #xff))
+         (hi (fxand (vector-ref b34 1) #xff))
+         (d16 (fxior lo (fxarithmetic-shift-left hi 8)))
+         (d (oracle-f16-to-f32 d16))
+         (out (make-vector 32 0.0)))
+    (let lp ((i 0))
+      (when (fx< i 32)
+        (let* ((ub (fxand (vector-ref b34 (fx+ 2 i)) #xff))
+               (sb (if (fx>= ub 128) (fx- ub 256) ub)))
+          (vector-set! out i (* (exact->inexact sb) d)))
+        (lp (fx+ i 1))))
     out))
 
 ;;; =========================================================================
