@@ -483,6 +483,179 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
         prev_pos = pos;
     }
 }
+
+/* =========================================================================
+ * 3. Register-Resident 2-Split d_k=128, d_v=128 Gated DeltaNet + Gated RMSNorm
+ *    Grid: (ssm_n_heads, n_chains, 1), TG: (256, 1, 1) (8 simdgroups)
+ *    Each thread owns 64 elements of column j (`col_s[64]`, matches fast_s
+ *    register footprint, fits cleanly in TG <= maxTotalThreadsPerThreadgroup,
+ *    zero `S_spill` DRAM traffic -> 256x less DRAM traffic on P=128 prefill and
+ *    4x less DRAM traffic on B=1 decode!). Fixed 2-way tree -> literal 0-ULP!
+ * ========================================================================= */
+kernel void kont_msl_ssm_deltanet_chain_d128_0ulp(
+    device const float* qkv_act        [[buffer(0)]],
+    device const float* z_all          [[buffer(1)]],
+    device const float* a_all          [[buffer(2)]],
+    device const float* b_all          [[buffer(3)]],
+    device const float* a_bias         [[buffer(4)]],
+    device const float* norm_w         [[buffer(5)]],
+    device float*       o_all          [[buffer(6)]],
+    device float*       slab_layer_f32 [[buffer(7)]],
+    device const int*   page_table     [[buffer(8)]],
+    device const uint*  positions      [[buffer(9)]],
+    device const uint*  chain_offsets  [[buffer(10)]],
+    device const uint*  chain_rows     [[buffer(11)]],
+    device float*       S_spill        [[buffer(12)]],
+    device float*       raw_o_spill    [[buffer(13)]],
+    constant SsmLayerParams& p         [[buffer(14)]],
+    device float*       spec_ring      [[buffer(15)]],
+    device const float* a_scale        [[buffer(16)]],
+    uint2 tgid                         [[threadgroup_position_in_grid]],
+    uint  tid                          [[thread_index_in_threadgroup]],
+    uint  simd_lane                    [[thread_index_in_simdgroup]],
+    uint  simd_id                      [[simdgroup_index_in_threadgroup]])
+{
+    (void)S_spill;
+    (void)raw_o_spill;
+    uint h = tgid.x;
+    uint g = tgid.y;
+    if (h >= p.n_heads || g >= p.n_chains) return;
+
+    uint c_start = chain_offsets[g];
+    uint c_end   = chain_offsets[g + 1u];
+    if (c_start >= c_end) return;
+
+    const uint j  = tid & 127u; /* 0..127 coalesced across simdgroups */
+    const uint q  = tid >> 7u;  /* 0..1 row-half */
+    const uint i0 = q * 64u;
+
+    threadgroup float s_q[128];
+    threadgroup float s_k[128];
+    threadgroup float s_part[2][128];
+    threadgroup float s_delta[128];
+    threadgroup float s_red_q[4];
+    threadgroup float s_red_k[4];
+    threadgroup float s_scalars[4];
+
+    float col_s[64];
+    const ulong head_s_off = ulong(p.conv_elems) + ulong(h) * 16384ul;
+    const uint  k_h = (p.n_k_heads > 0u) ? (h % p.n_k_heads) : h;
+    const float q_sc = (p.q_scale_inv_sqrt != 0u) ? (1.0f / sqrt(128.0f)) : 1.0f;
+
+    uint prev_pos = 0u;
+    for (uint idx = c_start; idx < c_end; ++idx) {
+        uint b   = chain_rows[idx];
+        uint pos = positions[b];
+
+        bool need_load = (idx == c_start) || (pos != prev_pos + 1u);
+        if (idx > c_start && pos != prev_pos + 1u) {
+            uint pb_prev = chain_rows[idx - 1u];
+            uint dst_blk_p = prev_pos / p.tokens_per_block;
+            int  dst_bid_p = page_table[pb_prev * p.max_blocks_per_seq + dst_blk_p];
+            device float* dst_h = slab_layer_f32 + ulong(dst_bid_p) * ulong(p.block_stride_f32) + head_s_off;
+            for (uint ii = 0u; ii < 64u; ++ii) dst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
+        }
+        if (need_load) {
+            if (pos == 0u) {
+                for (uint ii = 0u; ii < 64u; ++ii) col_s[ii] = 0.0f;
+            } else {
+                uint src_blk = ((pos % p.tokens_per_block) == 0u)
+                    ? ((pos / p.tokens_per_block) - 1u)
+                    : (pos / p.tokens_per_block);
+                int src_bid = page_table[b * p.max_blocks_per_seq + src_blk];
+                device const float* src_h = slab_layer_f32 + ulong(src_bid) * ulong(p.block_stride_f32) + head_s_off;
+                for (uint ii = 0u; ii < 64u; ++ii) col_s[ii] = src_h[ulong(i0 + ii) * 128ul + ulong(j)];
+            }
+        }
+
+        device const float* q_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(k_h) * 128ul;
+        device const float* k_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(p.D_k) + ulong(k_h) * 128ul;
+        device const float* v_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(2u * p.D_k) + ulong(h) * 128ul;
+
+        float qv = 0.0f, kv = 0.0f;
+        if (q == 0u) {
+            qv = q_src[j];
+            kv = k_src[j];
+            float lq = simd_sum(qv * qv);
+            float lk = simd_sum(kv * kv);
+            if (simd_lane == 0u) {
+                s_red_q[simd_id] = lq;
+                s_red_k[simd_id] = lk;
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (tid == 0u) {
+            float q_ss = (s_red_q[0] + s_red_q[1]) + (s_red_q[2] + s_red_q[3]);
+            float k_ss = (s_red_k[0] + s_red_k[1]) + (s_red_k[2] + s_red_k[3]);
+            float a_in = a_all[ulong(b) * ulong(p.n_heads) + ulong(h)] + a_bias[h];
+            s_scalars[0] = q_sc / sqrt(q_ss + p.rms_eps);
+            s_scalars[1] = 1.0f / sqrt(k_ss + p.rms_eps);
+            s_scalars[2] = (p.has_a_scale != 0u) ? exp(a_scale[h] * ssm_softplus(a_in)) : ssm_sigmoid(a_in);
+            s_scalars[3] = ssm_sigmoid(b_all[ulong(b) * ulong(p.n_heads) + ulong(h)]);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (q == 0u) {
+            s_q[j] = qv * s_scalars[0];
+            s_k[j] = kv * s_scalars[1];
+        }
+        float alpha = s_scalars[2];
+        float beta  = s_scalars[3];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        float pred_p = 0.0f;
+        for (uint ii = 0u; ii < 64u; ++ii) {
+            float s_dec = alpha * col_s[ii];
+            col_s[ii] = s_dec;
+            pred_p += s_dec * s_k[i0 + ii];
+        }
+        s_part[q][j] = pred_p;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (q == 0u) {
+            float pred = s_part[0][j] + s_part[1][j];
+            s_delta[j] = beta * (v_src[j] - pred);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float delta = s_delta[j];
+        float ro_p = 0.0f;
+        for (uint ii = 0u; ii < 64u; ++ii) {
+            float s_new = col_s[ii] + s_k[i0 + ii] * delta;
+            col_s[ii] = s_new;
+            ro_p += s_new * s_q[i0 + ii];
+        }
+        s_part[q][j] = ro_p;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        float my_ro = 0.0f;
+        if (q == 0u) {
+            my_ro = s_part[0][j] + s_part[1][j];
+            float lo = simd_sum(my_ro * my_ro);
+            if (simd_lane == 0u) s_red_q[simd_id] = lo;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (tid == 0u) {
+            float o_ss = (s_red_q[0] + s_red_q[1]) + (s_red_q[2] + s_red_q[3]);
+            s_scalars[0] = 1.0f / sqrt(o_ss / 128.0f + p.rms_eps);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (q == 0u) {
+            device const float* zh = z_all + ulong(b) * ulong(p.D_v) + ulong(h) * 128ul;
+            device float*       oh = o_all + ulong(b) * ulong(p.D_v) + ulong(h) * 128ul;
+            oh[j] = my_ro * s_scalars[0] * norm_w[j] * ssm_silu(zh[j]);
+        }
+
+        if (p.ring_capture != 0u) {
+            device float* rdst_h = spec_ring + ulong(b) * ulong(p.ring_row_stride_f32) + head_s_off;
+            for (uint ii = 0u; ii < 64u; ++ii) rdst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
+        }
+        if (((pos % p.tokens_per_block) == (p.tokens_per_block - 1u)) || (idx + 1u == c_end)) {
+            uint dst_blk = pos / p.tokens_per_block;
+            int  dst_bid = page_table[b * p.max_blocks_per_seq + dst_blk];
+            device float* dst_h = slab_layer_f32 + ulong(dst_bid) * ulong(p.block_stride_f32) + head_s_off;
+            for (uint ii = 0u; ii < 64u; ++ii) dst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
+        }
+        prev_pos = pos;
+    }
+}
 )";
 
 #endif /* KONTINUUM_SHADERS_HYBRID_SSM_H */

@@ -114,6 +114,10 @@ static void encode_gemm(kont_metal_runtime_t *rt,
         w_dt == KONT_DTYPE_Q6_K || w_dt == KONT_DTYPE_MXFP4 ||
         w_dt == KONT_DTYPE_PTQ1_0) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
+        if (!deterministic_gemm && w_dt == KONT_DTYPE_PTQ1_0 && B >= 8u &&
+            kont_metal_encode_ptq1_prefill_fast(rt, enc, bufA, bufW, bufC, B, N, K, deterministic_gemm)) {
+            return;
+        }
         if (kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) && B == 1u &&
             kont_metal_encode_ext_fast_gemv(rt, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K, deterministic_gemm)) {
             return;
@@ -488,7 +492,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             mc->spec_op_dispatches += (uint64_t)spec->n_layers * (uint64_t)spec->layer_op_count;
         } else if (spec->attn_kind == KONT_ATTN_HYBRID_DELTANET_SSM && mc->hybrid_ssm_ext) {
             id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
-            if (!kont_metal_encode_hybrid_ssm_layers(rt, mc, bc, slot, (uint32_t)slot_id, enc, B, eff_logits)) {
+            if (!kont_metal_encode_hybrid_ssm_layers(rt, mc, bc, slot, (uint32_t)slot_id, enc, B, deterministic_gemm, eff_logits)) {
                 if (active_enc) [active_enc endEncoding];
                 for (uint32_t j = 0; j < slot->pinned_count; ++j) {
                     kont_seq_release_all(slot->pinned_seqs[j]);

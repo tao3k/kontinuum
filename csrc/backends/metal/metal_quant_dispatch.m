@@ -186,7 +186,7 @@ int kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommand
         if (!rt || !enc || !bufA || !bufW || !bufC || B == 0u || N == 0u || K == 0u || (K % 128u) != 0u) return 0;
         uint32_t pi = (B == 1u) ? 0u : 1u;
         uint32_t bm = (pi == 0u) ? 1u : 4u;
-        uint32_t bn = (pi == 0u) ? 16u : 8u; /* 4 sg x RN (4 for b1, 2 for b4) */
+        uint32_t bn = (pi == 0u) ? 16u : 4u; /* 2 sg x NR0 (8 for b1, 2 for b4) */
         id<MTLComputePipelineState> pso = rt->pso_ptq1_fast[pi];
         if (!pso) return 0;
         host_q4_gemm_params_t p = {scale_off, B, N, K, 0u};
@@ -196,7 +196,7 @@ int kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommand
         [enc setBuffer:bufC offset:0 atIndex:2];
         [enc setBytes:&p length:sizeof(p) atIndex:3];
         [enc dispatchThreadgroups:MTLSizeMake((N + bn - 1u) / bn, (B + bm - 1u) / bm, 1)
-            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
         return 1;
     }
     int ei = kont_frontier_ext_dtype_slot(w_dt);

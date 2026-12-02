@@ -47,7 +47,7 @@ int kont_metal_encode_ext_fused_swiglu(kont_metal_runtime_t *rt, id<MTLComputeCo
     if (gate_dt == KONT_DTYPE_PTQ1_0) {
         uint32_t pi = (B == 1u) ? 0u : 1u;
         uint32_t bm = (pi == 0u) ? 1u : 4u;
-        uint32_t bn = (pi == 0u) ? 16u : 8u;
+        uint32_t bn = (pi == 0u) ? 8u : 2u; /* 2 sg x NR0 (4 for b1, 1 for b4) */
         id<MTLComputePipelineState> pso = rt->pso_ptq1_fused_swiglu_fast[pi];
         if (!pso) return 0;
         host_ext_fused_swiglu_params_t p = { gate_scale_off, up_scale_off, B, F, H, 0u };
@@ -58,7 +58,7 @@ int kont_metal_encode_ext_fused_swiglu(kont_metal_runtime_t *rt, id<MTLComputeCo
         [enc setBuffer:bufHB    offset:0 atIndex:3];
         [enc setBytes:&p length:sizeof(p) atIndex:4];
         [enc dispatchThreadgroups:MTLSizeMake((F + bn - 1u) / bn, (B + bm - 1u) / bm, 1)
-            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
         return 1;
     }
     id<MTLComputePipelineState> pso = rt->pso_ext_fused_swiglu[ei][tp.tile_id];
@@ -92,7 +92,7 @@ int kont_metal_encode_ext_fused_multi_proj(kont_metal_runtime_t *rt, id<MTLCompu
     if (dts[0] == KONT_DTYPE_PTQ1_0) {
         uint32_t pi = (B == 1u) ? 0u : 1u;
         uint32_t bm = (pi == 0u) ? 1u : 4u;
-        uint32_t bn = (pi == 0u) ? 16u : 8u;
+        uint32_t bn = (pi == 0u) ? 16u : 4u; /* 2 sg x NR0 (8 for b1, 2 for b4) */
         id<MTLComputePipelineState> pso = rt->pso_ptq1_fused_multi_fast[pi];
         if (!pso) return 0;
         host_ext_fused_multi_params_t p;
@@ -115,7 +115,7 @@ int kont_metal_encode_ext_fused_multi_proj(kont_metal_runtime_t *rt, id<MTLCompu
         }
         [enc setBytes:&p length:sizeof(p) atIndex:9];
         [enc dispatchThreadgroups:MTLSizeMake(cum, (B + bm - 1u) / bm, 1)
-            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
         return 1;
     }
     id<MTLComputePipelineState> pso = rt->pso_ext_fused_multi[ei][mp.tile_id];
@@ -159,6 +159,9 @@ int kont_metal_encode_ext_fast_gemv(kont_metal_runtime_t *rt, id<MTLComputeComma
                                     uint32_t B, uint32_t N, uint32_t K, int32_t deterministic_gemm) {
     if (deterministic_gemm || !rt || !enc || !bufA || !bufW || !bufC ||
         B != 1u || N == 0u || !fast_decode_k_ok(w_dt, K)) return 0;
+    if (w_dt == KONT_DTYPE_PTQ1_0) {
+        return kont_metal_encode_gemm_ext_ex(rt, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K);
+    }
     int ei = kont_frontier_ext_dtype_slot(w_dt);
     if (ei < 0 || !rt->pso_ext_fast_gemv[ei]) return 0;
     host_q4_gemm_params_t p = { scale_off, 1u, N, K, 0u };
@@ -180,6 +183,10 @@ int kont_metal_encode_ext_fast_swiglu(kont_metal_runtime_t *rt, id<MTLComputeCom
                                       uint32_t B, uint32_t F, uint32_t H, int32_t deterministic_gemm) {
     if (deterministic_gemm || !rt || !enc || !bufA || !bufWGate || !bufWUp || !bufHB ||
         gate_dt != up_dt || B != 1u || F == 0u || !fast_decode_k_ok(gate_dt, H)) return 0;
+    if (gate_dt == KONT_DTYPE_PTQ1_0) {
+        return kont_metal_encode_ext_fused_swiglu(rt, enc, bufA, bufWGate, bufWUp, bufHB,
+                                                  gate_dt, gate_scale_off, up_dt, up_scale_off, B, F, H);
+    }
     int ei = kont_frontier_ext_dtype_slot(gate_dt);
     if (ei < 0 || !rt->pso_ext_fast_swiglu[ei]) return 0;
     host_ext_fused_swiglu_params_t p = { gate_scale_off, up_scale_off, 1u, F, H, 0u };
@@ -202,6 +209,9 @@ int kont_metal_encode_ext_fast_multi_proj(kont_metal_runtime_t *rt, id<MTLComput
                                           int32_t deterministic_gemm) {
     if (deterministic_gemm || !rt || !enc || !bufA || !bufWs || !bufCs || !dts || !Ns ||
         n_projs < 2u || n_projs > 4u || B != 1u || !fast_decode_k_ok(dts[0], K)) return 0;
+    if (dts[0] == KONT_DTYPE_PTQ1_0) {
+        return kont_metal_encode_ext_fused_multi_proj(rt, enc, bufA, n_projs, bufWs, bufCs, dts, scale_offs, Ns, B, K);
+    }
     int ei = kont_frontier_ext_dtype_slot(dts[0]);
     if (ei < 0 || !rt->pso_ext_fast_multi[ei]) return 0;
     host_ext_fused_multi_params_t p;
@@ -227,6 +237,53 @@ int kont_metal_encode_ext_fast_multi_proj(kont_metal_runtime_t *rt, id<MTLComput
     [enc setBytes:&p length:sizeof(p) atIndex:9];
     [enc dispatchThreadgroups:MTLSizeMake(cum, 1, 1)
         threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+    return 1;
+}
+
+/* ADR-0038 FastCommodity Byte-Owning BK=128 AMX Half Prefill for PTQ1_0
+ * (`deterministic_gemm == 0 && B >= 8` ONLY; fail-closed 0 under `Audit0ULP`). */
+int kont_metal_encode_ptq1_prefill_fast(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                        id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                        uint32_t B, uint32_t N, uint32_t K, int32_t deterministic_gemm) {
+    if (deterministic_gemm || !rt || !enc || !bufA || !bufW || !bufC ||
+        B < 8u || N == 0u || K == 0u || (K % 128u) != 0u) return 0;
+    host_q4_gemm_params_t p = { 0ULL, B, N, K, 0u };
+    if (B >= 32u) {
+        if (!rt->pso_ptq1_amx_half_64x64) return 0;
+        [enc setComputePipelineState:rt->pso_ptq1_amx_half_64x64];
+        [enc setBuffer:bufA offset:0 atIndex:0];
+        [enc setBuffer:bufW offset:0 atIndex:1];
+        [enc setBuffer:bufC offset:0 atIndex:2];
+        [enc setBytes:&p length:sizeof(p) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, (B + 63u) / 64u, 1)
+            threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        return 1;
+    }
+    if (!rt->pso_ptq1_amx_half_16x64) return 0;
+    [enc setComputePipelineState:rt->pso_ptq1_amx_half_16x64];
+    [enc setBuffer:bufA offset:0 atIndex:0];
+    [enc setBuffer:bufW offset:0 atIndex:1];
+    [enc setBuffer:bufC offset:0 atIndex:2];
+    [enc setBytes:&p length:sizeof(p) atIndex:3];
+    [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, (B + 15u) / 16u, 1)
+        threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+    return 1;
+}
+
+int kont_metal_encode_ptq1_prefill_dirA_f16(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                            id<MTLBuffer> bufA_f16, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                            uint32_t B, uint32_t N, uint32_t K, int32_t deterministic_gemm) {
+    if (deterministic_gemm || !rt || !enc || !bufA_f16 || !bufW || !bufC ||
+        B < 64u || (B & 63u) != 0u || N == 0u || K == 0u || (K % 128u) != 0u ||
+        !rt->pso_ptq1_amx_half_64x64_dirA) return 0;
+    host_q4_gemm_params_t p = { 0ULL, B, N, K, 0u };
+    [enc setComputePipelineState:rt->pso_ptq1_amx_half_64x64_dirA];
+    [enc setBuffer:bufA_f16 offset:0 atIndex:0];
+    [enc setBuffer:bufW     offset:0 atIndex:1];
+    [enc setBuffer:bufC     offset:0 atIndex:2];
+    [enc setBytes:&p length:sizeof(p) atIndex:3];
+    [enc dispatchThreadgroups:MTLSizeMake((N + 63u) / 64u, B / 64u, 1)
+        threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
     return 1;
 }
 
@@ -473,6 +530,81 @@ int32_t kont_metal_verify_frontier_fusion_0ulp(void) {
                 for (size_t i = 0; i < (size_t)F; ++i) {
                     if (fabsf(fs[i] - rs[i]) > 1e-4f + 1e-5f * fabsf(rs[i])) {
                         free(b1_swiglu_ref); return 0;
+                    }
+                }
+
+                /* E. PTQ1_0 FastCommodity Byte-Owning BK=128 AMX Half Prefill:
+                 *    Fail-closed rejection (`deterministic_gemm == 1`, `B < 8`, `K % 128 != 0`)
+                 *    + unaligned `(B=17, N=273)` `16x64` & `(B=65, N=273)` `64x64` parity + zero-OOB! */
+                if (dt == KONT_DTYPE_PTQ1_0) {
+                    const uint32_t B65 = 65u, guard = 64u, sent = 0xDEADBEEFu;
+                    id<MTLBuffer> bufA65 = [rt->device newBufferWithLength:(size_t)B65 * K * sizeof(float) options:MTLResourceStorageModeShared];
+                    id<MTLBuffer> bufRef17 = [rt->device newBufferWithLength:(size_t)17u * F * sizeof(float) options:MTLResourceStorageModeShared];
+                    id<MTLBuffer> bufRef65 = [rt->device newBufferWithLength:(size_t)B65 * F * sizeof(float) options:MTLResourceStorageModeShared];
+                    id<MTLBuffer> bufAmx17 = [rt->device newBufferWithLength:((size_t)17u * F + guard) * sizeof(float) options:MTLResourceStorageModeShared];
+                    id<MTLBuffer> bufAmx65 = [rt->device newBufferWithLength:((size_t)B65 * F + guard) * sizeof(float) options:MTLResourceStorageModeShared];
+                    if (!bufA65 || !bufRef17 || !bufRef65 || !bufAmx17 || !bufAmx65) {
+                        free(b1_swiglu_ref); return 0;
+                    }
+                    float *a65 = (float *)bufA65.contents;
+                    for (uint32_t b = 0u; b < B65; ++b)
+                        for (uint32_t k = 0u; k < K; ++k)
+                            a65[(size_t)b * K + k] = cosf((float)(b * 13u + k + 5u) * 0.041f) * 0.9f;
+                    uint32_t *u17 = (uint32_t *)bufAmx17.contents, *u65 = (uint32_t *)bufAmx65.contents;
+                    for (uint32_t g = 0u; g < guard; ++g) {
+                        u17[(size_t)17u * F + g] = sent;
+                        u65[(size_t)B65 * F + g] = sent;
+                    }
+                    id<MTLCommandBuffer> cb2 = [rt->queue commandBuffer];
+                    id<MTLComputeCommandEncoder> enc2 = [cb2 computeCommandEncoder];
+                    if (kont_metal_encode_ptq1_prefill_fast(rt, enc2, bufA65, bufWG, bufAmx17, 17u, F, K, 1) != 0 ||
+                        kont_metal_encode_ptq1_prefill_fast(rt, enc2, bufA65, bufWG, bufAmx17,  7u, F, K, 0) != 0 ||
+                        kont_metal_encode_ptq1_prefill_fast(rt, enc2, bufA65, bufWG, bufAmx17, 16u, F, 64u, 0) != 0 ||
+                        !kont_metal_encode_gemm_ext_ex(rt, enc2, bufA65, bufWG, bufRef17, dt, 0ULL, 17u, F, K) ||
+                        !kont_metal_encode_gemm_ext_ex(rt, enc2, bufA65, bufWG, bufRef65, dt, 0ULL, B65, F, K) ||
+                        !kont_metal_encode_ptq1_prefill_fast(rt, enc2, bufA65, bufWG, bufAmx17, 17u, F, K, 0) ||
+                        !kont_metal_encode_ptq1_prefill_fast(rt, enc2, bufA65, bufWG, bufAmx65, B65, F, K, 0)) {
+                        [enc2 endEncoding]; free(b1_swiglu_ref); return 0;
+                    }
+                    [enc2 endEncoding]; [cb2 commit]; [cb2 waitUntilCompleted];
+                    const float *r17 = (const float *)bufRef17.contents, *m17 = (const float *)bufAmx17.contents;
+                    const float *r65 = (const float *)bufRef65.contents, *m65 = (const float *)bufAmx65.contents;
+                    for (size_t i = 0u; i < (size_t)17u * F; ++i) {
+                        if (fabsf(m17[i] - r17[i]) > 5e-3f + 5e-3f * fabsf(r17[i])) { free(b1_swiglu_ref); return 0; }
+                    }
+                    for (size_t i = 0u; i < (size_t)B65 * F; ++i) {
+                        if (fabsf(m65[i] - r65[i]) > 5e-3f + 5e-3f * fabsf(r65[i])) { free(b1_swiglu_ref); return 0; }
+                    }
+                    for (uint32_t g = 0u; g < guard; ++g) {
+                        if (u17[(size_t)17u * F + g] != sent || u65[(size_t)B65 * F + g] != sent) {
+                            free(b1_swiglu_ref); return 0;
+                        }
+                    }
+                    /* Verify 16KB Direct-A_f16 64x64_dirA (B=64, unaligned N=273) + fail-closed guards! */
+                    id<MTLBuffer> bufA64h = [rt->device newBufferWithLength:(size_t)64u * K * sizeof(uint16_t) options:MTLResourceStorageModeShared];
+                    id<MTLBuffer> bufDirC = [rt->device newBufferWithLength:((size_t)64u * F + guard) * sizeof(float) options:MTLResourceStorageModeShared];
+                    if (!bufA64h || !bufDirC) { free(b1_swiglu_ref); return 0; }
+                    uint32_t *ud = (uint32_t *)bufDirC.contents;
+                    for (uint32_t g = 0u; g < guard; ++g) ud[(size_t)64u * F + g] = sent;
+                    id<MTLCommandBuffer> cb3 = [rt->queue commandBuffer];
+                    id<MTLComputeCommandEncoder> enc3 = [cb3 computeCommandEncoder];
+                    uint32_t bk64 = 64u * K;
+                    [enc3 setComputePipelineState:rt->pso_f32_to_f16];
+                    [enc3 setBuffer:bufA65 offset:0 atIndex:0]; [enc3 setBuffer:bufA64h offset:0 atIndex:1];
+                    [enc3 setBytes:&bk64 length:sizeof(bk64) atIndex:2];
+                    [enc3 dispatchThreads:MTLSizeMake(bk64, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                    if (kont_metal_encode_ptq1_prefill_dirA_f16(rt, enc3, bufA64h, bufWG, bufDirC, 64u, F, K, 1) != 0 ||
+                        kont_metal_encode_ptq1_prefill_dirA_f16(rt, enc3, bufA64h, bufWG, bufDirC, 65u, F, K, 0) != 0 ||
+                        !kont_metal_encode_ptq1_prefill_dirA_f16(rt, enc3, bufA64h, bufWG, bufDirC, 64u, F, K, 0)) {
+                        [enc3 endEncoding]; free(b1_swiglu_ref); return 0;
+                    }
+                    [enc3 endEncoding]; [cb3 commit]; [cb3 waitUntilCompleted];
+                    const float *md = (const float *)bufDirC.contents;
+                    for (size_t i = 0u; i < (size_t)64u * F; ++i) {
+                        if (fabsf(md[i] - r65[i]) > 5e-3f + 5e-3f * fabsf(r65[i])) { free(b1_swiglu_ref); return 0; }
+                    }
+                    for (uint32_t g = 0u; g < guard; ++g) {
+                        if (ud[(size_t)64u * F + g] != sent) { free(b1_swiglu_ref); return 0; }
                     }
                 }
             }

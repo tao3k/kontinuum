@@ -26,6 +26,8 @@ typedef struct { uint32_t B, H; float omega; uint32_t rms_match; } host_loop_cd_
 typedef struct { uint32_t B, width, block, inverse; } host_loop_fwht_params_t;
 typedef struct { uint32_t B, n_heads, hd, _pad; } host_qwen35_split_qg_params_t;
 typedef struct { uint32_t B, n_k, n_v, d_v; } host_qwen35_gdn_perm_params_t;
+typedef struct { uint32_t B, H; float eps; uint32_t block; } host_qwen35_rms_fwht_params_t;
+typedef struct { uint32_t B, n_k, n_v, d_v, block, write_grouped; } host_qwen35_gdn_perm_fwht_params_t;
 
 typedef struct {
     uint32_t      in_dim;
@@ -64,6 +66,9 @@ typedef struct {
     id<MTLComputePipelineState> pso_split_qg;
     id<MTLComputePipelineState> pso_sigmoid_gate;
     id<MTLComputePipelineState> pso_gdn_v_perm;
+    id<MTLComputePipelineState> pso_rmsnorm_fwht;
+    id<MTLComputePipelineState> pso_residual_rmsnorm_fwht;
+    id<MTLComputePipelineState> pso_gdn_v_perm_fwht;
 
     /* WorkspaceEntry */
     uint32_t                    ws_rank;
@@ -191,6 +196,7 @@ void kont_metal_looped_destroy(void *ext_ptr) {
     ext->pso_mixer_prep = nil; ext->pso_mixer_combine = nil;
     ext->pso_cd_hidden = nil; ext->pso_fwht = nil;
     ext->pso_split_qg = nil; ext->pso_sigmoid_gate = nil; ext->pso_gdn_v_perm = nil;
+    ext->pso_rmsnorm_fwht = nil; ext->pso_residual_rmsnorm_fwht = nil; ext->pso_gdn_v_perm_fwht = nil;
     ext->ws_norm_s = nil; ext->ws_norm_a = nil;
     ext->ws_entry_a = nil; ext->ws_entry_b = nil;
     for (uint32_t p = 0u; p < KONT_LOOP_MAX_PASSES; ++p) {
@@ -261,12 +267,16 @@ int kont_metal_looped_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_m
     ext->pso_mixer_combine = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_mixer_combine_0ulp");
     ext->pso_cd_hidden     = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_cd_hidden_0ulp");
     ext->pso_fwht          = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_fwht_f32_0ulp");
-    ext->pso_split_qg      = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_split_qg");
-    ext->pso_sigmoid_gate  = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_apply_sigmoid_gate");
-    ext->pso_gdn_v_perm    = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_gdn_v_perm");
+    ext->pso_split_qg             = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_split_qg");
+    ext->pso_sigmoid_gate         = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_apply_sigmoid_gate");
+    ext->pso_gdn_v_perm           = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_gdn_v_perm");
+    ext->pso_rmsnorm_fwht         = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_rmsnorm_fwht_f32_0ulp");
+    ext->pso_residual_rmsnorm_fwht = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_residual_rmsnorm_fwht_f32_0ulp");
+    ext->pso_gdn_v_perm_fwht      = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp");
     if (!ext->pso_copy || !ext->pso_matvec || !ext->pso_matvec_kpar || !ext->pso_ws_prep || !ext->pso_ws_combine ||
         !ext->pso_mixer_prep || !ext->pso_mixer_combine || !ext->pso_cd_hidden || !ext->pso_fwht ||
-        !ext->pso_split_qg || !ext->pso_sigmoid_gate || !ext->pso_gdn_v_perm) {
+        !ext->pso_split_qg || !ext->pso_sigmoid_gate || !ext->pso_gdn_v_perm ||
+        !ext->pso_rmsnorm_fwht || !ext->pso_residual_rmsnorm_fwht || !ext->pso_gdn_v_perm_fwht) {
         kont_metal_looped_destroy(ext);
         return 0;
     }
@@ -502,6 +512,71 @@ void kont_metal_looped_encode_gdn_v_perm(kont_metal_ctx_t *mc, id<MTLComputeComm
     [enc setBytes:&gp length:sizeof(gp) atIndex:2];
     uint32_t tgx = (d_v < 64u) ? d_v : 64u;
     [enc dispatchThreads:MTLSizeMake(d_v, (size_t)B * n_v, 1) threadsPerThreadgroup:MTLSizeMake(tgx, 1, 1)];
+}
+
+int kont_metal_looped_encode_rmsnorm_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                          id<MTLBuffer> bufX, id<MTLBuffer> bufW,
+                                          id<MTLBuffer> bufY, id<MTLBuffer> bufYRot,
+                                          uint32_t B, uint32_t H, float eps, uint32_t block) {
+    kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
+    if (!ext || !ext->pso_rmsnorm_fwht || !ext->buf_hadamard_signs ||
+        !bufX || !bufW || !bufY || !bufYRot || bufY == bufYRot ||
+        B == 0u || block == 0u || block > 1024u || (block & (block - 1u)) != 0u || (H % block) != 0u) return 0;
+    host_qwen35_rms_fwht_params_t rp = { B, H, eps, block };
+    [enc setComputePipelineState:ext->pso_rmsnorm_fwht];
+    [enc setBuffer:bufX                    offset:0 atIndex:0];
+    [enc setBuffer:bufW                    offset:0 atIndex:1];
+    [enc setBuffer:ext->buf_hadamard_signs offset:0 atIndex:2];
+    [enc setBuffer:bufY                    offset:0 atIndex:3];
+    [enc setBuffer:bufYRot                 offset:0 atIndex:4];
+    [enc setBytes:&rp length:sizeof(rp) atIndex:5];
+    [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+    return 1;
+}
+
+int kont_metal_looped_encode_residual_rmsnorm_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                                   id<MTLBuffer> bufX, id<MTLBuffer> bufAdd,
+                                                   id<MTLBuffer> bufW, id<MTLBuffer> bufY,
+                                                   id<MTLBuffer> bufYRot, uint32_t B, uint32_t H,
+                                                   float eps, uint32_t block) {
+    kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
+    if (!ext || !ext->pso_residual_rmsnorm_fwht || !ext->buf_hadamard_signs ||
+        !bufX || !bufAdd || !bufW || !bufY || !bufYRot || bufY == bufYRot ||
+        B == 0u || block == 0u || block > 1024u || (block & (block - 1u)) != 0u || (H % block) != 0u) return 0;
+    host_qwen35_rms_fwht_params_t rp = { B, H, eps, block };
+    [enc setComputePipelineState:ext->pso_residual_rmsnorm_fwht];
+    [enc setBuffer:bufX                    offset:0 atIndex:0];
+    [enc setBuffer:bufAdd                  offset:0 atIndex:1];
+    [enc setBuffer:bufW                    offset:0 atIndex:2];
+    [enc setBuffer:ext->buf_hadamard_signs offset:0 atIndex:3];
+    [enc setBuffer:bufY                    offset:0 atIndex:4];
+    [enc setBuffer:bufYRot                 offset:0 atIndex:5];
+    [enc setBytes:&rp length:sizeof(rp) atIndex:6];
+    [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+    return 1;
+}
+
+int kont_metal_looped_encode_gdn_v_perm_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                             id<MTLBuffer> src_tiled, id<MTLBuffer> dst_grouped,
+                                             id<MTLBuffer> dst_rot, uint32_t B, uint32_t n_k,
+                                             uint32_t n_v, uint32_t d_v, uint32_t block) {
+    kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
+    uint32_t width = n_v * d_v;
+    if (!ext || !ext->pso_gdn_v_perm_fwht || !ext->buf_hadamard_signs_qdim ||
+        !src_tiled || !dst_rot || src_tiled == dst_rot ||
+        (dst_grouped && (src_tiled == dst_grouped || dst_grouped == dst_rot)) ||
+        B == 0u || width == 0u || block == 0u || block > 1024u ||
+        (block & (block - 1u)) != 0u || (width % block) != 0u) return 0;
+    host_qwen35_gdn_perm_fwht_params_t gp = { B, n_k, n_v, d_v, block, (dst_grouped != nil) ? 1u : 0u };
+    [enc setComputePipelineState:ext->pso_gdn_v_perm_fwht];
+    [enc setBuffer:src_tiled                         offset:0 atIndex:0];
+    [enc setBuffer:ext->buf_hadamard_signs_qdim      offset:0 atIndex:1];
+    [enc setBuffer:(dst_grouped ? dst_grouped : dst_rot) offset:0 atIndex:2];
+    [enc setBuffer:dst_rot                           offset:0 atIndex:3];
+    [enc setBytes:&gp length:sizeof(gp) atIndex:4];
+    uint32_t tg = (block < 32u) ? 32u : ((block > 256u) ? 256u : block);
+    [enc dispatchThreadgroups:MTLSizeMake(width / block, B, 1) threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+    return 1;
 }
 
 id<MTLBuffer> kont_metal_looped_buf(kont_metal_ctx_t *mc, int which) {

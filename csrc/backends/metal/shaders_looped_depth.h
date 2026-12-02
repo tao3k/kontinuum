@@ -340,6 +340,8 @@ kernel void kont_msl_looped_fwht_f32_0ulp(
 
 struct Qwen35SplitQgParams { uint B; uint n_heads; uint hd; uint _pad; };
 struct Qwen35GdnPermParams { uint B; uint n_k; uint n_v; uint d_v; };
+struct Qwen35RmsFwhtParams { uint B; uint H; float eps; uint block; };
+struct Qwen35GdnPermFwhtParams { uint B; uint n_k; uint n_v; uint d_v; uint block; uint write_grouped; };
 
 kernel void kont_msl_qwen35_split_qg(
     device const float*         q_full   [[buffer(0)]],
@@ -389,6 +391,244 @@ kernel void kont_msl_qwen35_gdn_v_perm(
     ulong dv_tot = (ulong)p.n_v * (ulong)p.d_v;
     dst_grouped[(ulong)b * dv_tot + (ulong)dst_h * (ulong)p.d_v + (ulong)d] =
         src_tiled[(ulong)b * dv_tot + (ulong)src_h * (ulong)p.d_v + (ulong)d];
+}
+
+/* 0-ULP Fused RMSNorm + Blockwise Signed FWHT (writes both unrotated Y and rotated Y_rot in one pass).
+ * Uses register-resident SIMD-shuffle butterfly for stages h=1..16 (4x fewer TG barriers, bit-exact 0-ULP!). */
+static inline float kont_fwht_simd32_0ulp(float val, uint lane, uint blk) {
+    #pragma unroll
+    for (uint h = 1u; h <= 16u; h <<= 1u) {
+        if (h < blk) {
+            float partner = simd_shuffle_xor(val, h);
+            val = ((lane & h) == 0u) ? (val + partner) : (partner - val);
+        }
+    }
+    return val;
+}
+
+static inline void kont_qwen35_rmsnorm_fwht_finish(
+    device const float* X,
+    device const float* weight,
+    device const float* signs,
+    device float*       Y,
+    device float*       Y_rot,
+    ulong               base,
+    uint                H,
+    uint                blk,
+    float               inv_rms,
+    uint                tid,
+    threadgroup float   (&fbuf)[1024])
+{
+    float inv_sqrt = 1.0f / sqrt(float(blk));
+    uint half_blk = blk >> 1u;
+    uint lane = tid & 31u;
+    if (blk <= 256u) {
+        uint n_par = 256u / blk;
+        uint sub   = tid / blk;
+        uint lt    = tid % blk;
+        for (uint b0 = 0u; b0 < H; b0 += n_par * blk) {
+            uint col0 = b0 + sub * blk;
+            bool valid = (col0 < H);
+            float val = 0.0f;
+            if (valid) {
+                uint col = col0 + lt;
+                float y = X[base + col] * inv_rms * weight[col];
+                Y[base + col] = y;
+                val = y * signs[col];
+            }
+            if (blk >= 32u) {
+                val = kont_fwht_simd32_0ulp(val, lane, blk);
+                if (blk == 32u) {
+                    if (valid) Y_rot[base + col0 + lt] = val * inv_sqrt;
+                    continue;
+                }
+                if (valid) fbuf[sub * blk + lt] = val;
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+                for (uint h = 32u; h < blk; h <<= 1u) {
+                    if (valid && lt < half_blk) {
+                        uint group = lt / h;
+                        uint pos   = lt % h;
+                        uint i0    = sub * blk + group * (h << 1u) + pos;
+                        uint i1    = i0 + h;
+                        float u = fbuf[i0];
+                        float v = fbuf[i1];
+                        fbuf[i0] = u + v;
+                        fbuf[i1] = u - v;
+                    }
+                    threadgroup_barrier(mem_flags::mem_threadgroup);
+                }
+                if (valid) Y_rot[base + col0 + lt] = fbuf[sub * blk + lt] * inv_sqrt;
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+            } else {
+                if (valid) fbuf[sub * blk + lt] = val;
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+                for (uint h = 1u; h < blk; h <<= 1u) {
+                    if (valid && lt < half_blk) {
+                        uint group = lt / h;
+                        uint pos   = lt % h;
+                        uint i0    = sub * blk + group * (h << 1u) + pos;
+                        uint i1    = i0 + h;
+                        float u = fbuf[i0];
+                        float v = fbuf[i1];
+                        fbuf[i0] = u + v;
+                        fbuf[i1] = u - v;
+                    }
+                    threadgroup_barrier(mem_flags::mem_threadgroup);
+                }
+                if (valid) Y_rot[base + col0 + lt] = fbuf[sub * blk + lt] * inv_sqrt;
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+            }
+        }
+    } else {
+        for (uint b0 = 0u; b0 < H; b0 += blk) {
+            for (uint i = tid; i < blk; i += 256u) {
+                uint col = b0 + i;
+                float y = X[base + col] * inv_rms * weight[col];
+                Y[base + col] = y;
+                fbuf[i] = kont_fwht_simd32_0ulp(y * signs[col], lane, blk);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            for (uint h = 32u; h < blk; h <<= 1u) {
+                for (uint pair = tid; pair < half_blk; pair += 256u) {
+                    uint group = pair / h;
+                    uint pos   = pair % h;
+                    uint i0    = group * (h << 1u) + pos;
+                    uint i1    = i0 + h;
+                    float u = fbuf[i0];
+                    float v = fbuf[i1];
+                    fbuf[i0] = u + v;
+                    fbuf[i1] = u - v;
+                }
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+            }
+            for (uint i = tid; i < blk; i += 256u) {
+                Y_rot[base + b0 + i] = fbuf[i] * inv_sqrt;
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+}
+
+kernel void kont_msl_qwen35_rmsnorm_fwht_f32_0ulp(
+    device const float*          X      [[buffer(0)]],
+    device const float*          weight [[buffer(1)]],
+    device const float*          signs  [[buffer(2)]],
+    device float*                Y      [[buffer(3)]],
+    device float*                Y_rot  [[buffer(4)]],
+    constant Qwen35RmsFwhtParams& p     [[buffer(5)]],
+    uint b                              [[threadgroup_position_in_grid]],
+    uint tid                            [[thread_index_in_threadgroup]])
+{
+    if (b >= p.B) return;
+    threadgroup float sdata[256];
+    threadgroup float fbuf[1024];
+    ulong base = ulong(b) * ulong(p.H);
+    float partial = 0.0f;
+    for (uint i = tid; i < p.H; i += 256u) {
+        float v = X[base + i];
+        partial = partial + (v * v);
+    }
+    sdata[tid] = partial;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) sdata[tid] = sdata[tid] + sdata[tid + stride];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    float inv_rms = 1.0f / sqrt(sdata[0] / float(p.H) + p.eps);
+    kont_qwen35_rmsnorm_fwht_finish(X, weight, signs, Y, Y_rot, base, p.H, p.block, inv_rms, tid, fbuf);
+}
+
+kernel void kont_msl_qwen35_residual_rmsnorm_fwht_f32_0ulp(
+    device float*                X      [[buffer(0)]],
+    device const float*          Add    [[buffer(1)]],
+    device const float*          weight [[buffer(2)]],
+    device const float*          signs  [[buffer(3)]],
+    device float*                Y      [[buffer(4)]],
+    device float*                Y_rot  [[buffer(5)]],
+    constant Qwen35RmsFwhtParams& p     [[buffer(6)]],
+    uint b                              [[threadgroup_position_in_grid]],
+    uint tid                            [[thread_index_in_threadgroup]])
+{
+    if (b >= p.B) return;
+    threadgroup float sdata[256];
+    threadgroup float fbuf[1024];
+    ulong base = ulong(b) * ulong(p.H);
+    float partial = 0.0f;
+    for (uint i = tid; i < p.H; i += 256u) {
+        float v = X[base + i] + Add[base + i];
+        X[base + i] = v;
+        partial = partial + (v * v);
+    }
+    sdata[tid] = partial;
+    threadgroup_barrier(mem_flags::mem_device);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint stride = 128u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) sdata[tid] = sdata[tid] + sdata[tid + stride];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    float inv_rms = 1.0f / sqrt(sdata[0] / float(p.H) + p.eps);
+    kont_qwen35_rmsnorm_fwht_finish(X, weight, signs, Y, Y_rot, base, p.H, p.block, inv_rms, tid, fbuf);
+}
+
+/* 0-ULP Fused GDN v-head tiled->grouped permute + blockwise signed FWHT (disjoint buffers). */
+kernel void kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp(
+    device const float*              src_tiled   [[buffer(0)]],
+    device const float*              signs       [[buffer(1)]],
+    device float*                    dst_grouped [[buffer(2)]],
+    device float*                    dst_rot     [[buffer(3)]],
+    constant Qwen35GdnPermFwhtParams& p          [[buffer(4)]],
+    uint2                            tgp         [[threadgroup_position_in_grid]],
+    uint2                            tid2        [[thread_position_in_threadgroup]],
+    uint2                            tgd2        [[threads_per_threadgroup]])
+{
+    uint blk_idx = tgp.x;
+    uint b       = tgp.y;
+    uint tid     = tid2.x;
+    uint tg_size = tgd2.x;
+    uint width   = p.n_v * p.d_v;
+    uint n_blks  = width / p.block;
+    if (blk_idx >= n_blks || b >= p.B) return;
+
+    threadgroup float buf[1024];
+    uint  base_col = blk_idx * p.block;
+    ulong row_base = ulong(b) * ulong(width);
+    ulong row_off  = row_base + ulong(base_col);
+    bool  do_perm  = (p.n_k > 0u && p.n_k < p.n_v && (p.n_v % p.n_k) == 0u);
+    uint  rep      = do_perm ? (p.n_v / p.n_k) : 1u;
+
+    uint lane = tid & 31u;
+    for (uint i = tid; i < p.block; i += tg_size) {
+        uint col   = base_col + i;
+        uint dst_h = col / p.d_v;
+        uint d     = col % p.d_v;
+        uint src_h = do_perm ? ((dst_h % rep) * p.n_k + (dst_h / rep)) : dst_h;
+        float v    = src_tiled[row_base + ulong(src_h) * ulong(p.d_v) + ulong(d)];
+        if (p.write_grouped != 0u) dst_grouped[row_off + i] = v;
+        float s = v * signs[col];
+        buf[i] = (p.block >= 32u) ? kont_fwht_simd32_0ulp(s, lane, p.block) : s;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    uint half_blk = p.block >> 1u;
+    uint h_start = (p.block >= 32u) ? 32u : 1u;
+    for (uint h = h_start; h < p.block; h <<= 1u) {
+        for (uint pair = tid; pair < half_blk; pair += tg_size) {
+            uint group = pair / h;
+            uint pos   = pair % h;
+            uint i0    = group * (h << 1u) + pos;
+            uint i1    = i0 + h;
+            float u = buf[i0];
+            float v = buf[i1];
+            buf[i0] = u + v;
+            buf[i1] = u - v;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    float inv_sqrt = 1.0f / sqrt(float(p.block));
+    for (uint i = tid; i < p.block; i += tg_size) {
+        dst_rot[row_off + i] = buf[i] * inv_sqrt;
+    }
 }
 
 )MSL";

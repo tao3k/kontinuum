@@ -7,6 +7,9 @@
 
 This document holds the full architectural claim-to-evidence matrix and
 phase-by-phase hardware benchmark results referenced from [[file:../README.org][README.org]].
+Live 27B (=Ternary-Bonsai-2.5-27B-PTQ1_0= & =Looped-Qwen3.8-27B=) official vs
+Kontinuum silicon baselines, roofline analysis, and multi-branch COW stress
+results are recorded in [[file:qwen38-27b-baselines.org][qwen38-27b-baselines.org]].
 All live GPU numbers below were recorded on our primary verification workstation
 (*Apple M2 Pro, 12 CPU cores, 19-core Metal GPU, 32 GB Unified Memory*).
 Detailed methodology, ablations, and raw logs live under [[file:../dev/evidence/][dev/evidence/]].

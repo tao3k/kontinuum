@@ -51,10 +51,14 @@ typedef struct {
     id<MTLComputePipelineState> pso_ext_fast_gemv[7];
     id<MTLComputePipelineState> pso_ext_fast_swiglu[7];
     id<MTLComputePipelineState> pso_ext_fast_multi[7];
-    /* Register-resident 0-ULP PTQ1_0 (1.75 bpw) microkernel family: [0:b1, 1:b4, 2:b8]. */
+    /* Pure float-pipe algebraic-collapse 0-ULP PTQ1_0 (1.75 bpw) microkernel family: [0:b1, 1:b4, 2:b8]
+     * + ADR-0038 FastCommodity byte-owning BK=128 AMX half prefill (`deterministic_gemm == 0` ONLY). */
     id<MTLComputePipelineState> pso_ptq1_fast[3];
     id<MTLComputePipelineState> pso_ptq1_fused_swiglu_fast[3];
     id<MTLComputePipelineState> pso_ptq1_fused_multi_fast[3];
+    id<MTLComputePipelineState> pso_ptq1_amx_half_16x64;
+    id<MTLComputePipelineState> pso_ptq1_amx_half_64x64;
+    id<MTLComputePipelineState> pso_ptq1_amx_half_64x64_dirA;
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
     id<MTLComputePipelineState> pso_gemm_f16_8x64;
     id<MTLComputePipelineState> pso_gemm_f16_16x64;
@@ -408,6 +412,12 @@ int                   kont_metal_encode_ext_fast_multi_proj(kont_metal_runtime_t
                                                             const kont_dtype_t *dts, const uint64_t *scale_offs,
                                                             const uint32_t *Ns, uint32_t B, uint32_t K,
                                                             int32_t deterministic_gemm);
+int                   kont_metal_encode_ptq1_prefill_fast(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                          id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                                          uint32_t B, uint32_t N, uint32_t K, int32_t deterministic_gemm);
+int                   kont_metal_encode_ptq1_prefill_dirA_f16(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                              id<MTLBuffer> bufA_f16, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                                              uint32_t B, uint32_t N, uint32_t K, int32_t deterministic_gemm);
 int32_t               kont_metal_verify_frontier_fusion_0ulp(void);
 int32_t               kont_metal_verify_moe_grouped_fused_0ulp(void);
 int32_t               kont_metal_verify_0ulp_ext(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size);
@@ -484,7 +494,7 @@ void     kont_metal_hybrid_ssm_destroy(void *ext_ptr);
 int      kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                              const kont_batch_ctx_t *bc, kont_metal_cmd_slot_t *slot,
                                              uint32_t slot_id, id<MTLComputeCommandEncoder> enc,
-                                             uint32_t B, int32_t compute_logits);
+                                             uint32_t B, int32_t deterministic_gemm, int32_t compute_logits);
 
 /* Looped Recurrent Latent Depth + Blockwise Signed FWHT (`metal_looped_depth.m`). */
 int      kont_metal_looped_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
@@ -507,6 +517,19 @@ void     kont_metal_looped_encode_sigmoid_gate(kont_metal_ctx_t *mc, id<MTLCompu
 void     kont_metal_looped_encode_gdn_v_perm(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
                                              id<MTLBuffer> src_tiled, id<MTLBuffer> dst_grouped,
                                              uint32_t B, uint32_t n_k, uint32_t n_v, uint32_t d_v);
+int      kont_metal_looped_encode_rmsnorm_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                               id<MTLBuffer> bufX, id<MTLBuffer> bufW,
+                                               id<MTLBuffer> bufY, id<MTLBuffer> bufYRot,
+                                               uint32_t B, uint32_t H, float eps, uint32_t block);
+int      kont_metal_looped_encode_residual_rmsnorm_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                                        id<MTLBuffer> bufX, id<MTLBuffer> bufAdd,
+                                                        id<MTLBuffer> bufW, id<MTLBuffer> bufY,
+                                                        id<MTLBuffer> bufYRot, uint32_t B, uint32_t H,
+                                                        float eps, uint32_t block);
+int      kont_metal_looped_encode_gdn_v_perm_fwht(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                                  id<MTLBuffer> src_tiled, id<MTLBuffer> dst_grouped,
+                                                  id<MTLBuffer> dst_rot, uint32_t B, uint32_t n_k,
+                                                  uint32_t n_v, uint32_t d_v, uint32_t block);
 void     kont_metal_looped_encode_workspace_entry(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
                                                   uint32_t p_idx, uint32_t B, uint32_t H);
 void     kont_metal_looped_encode_cross_mixer(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,

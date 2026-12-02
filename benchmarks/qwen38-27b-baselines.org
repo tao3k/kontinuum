@@ -1,0 +1,127 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Ternary-Bonsai-2.5-27B & Looped-Qwen3.8-27B Silicon Baselines & Roofline Analysis
+#+OPTIONS: toc:2
+
+This document records first-hand official external 27B baselines alongside live
+Kontinuum Metal measurements on *Apple M2 Pro (32 GB Unified Memory, 200 GB/s
+peak DRAM bandwidth, 19-core GPU / 16 active compute cores in Metal)* using
+real 64-layer =Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= (5.99 GB, 1.75 bpw, 48 Gated
+DeltaNet SSM + 16 GQA layers, =H=5120=, =F=17408=, =V=248320=, =d_k=d_v=128=)
+and =Looped-Qwen3.8-27B= (=v3.1/ckpt_200.safetensors=, 251 MB, =T=3= -> 96
+effective layers with =WorkspaceEntry=, =CrossPassMixer=, pass-gated LoRA, and
+=LoopCD-Hidden=).
+
+* Scope Note on vLLM / SGLang on 24 GB macOS
+
+Neither =vLLM= nor =SGLang= provides a native Apple Silicon Metal backend for
+24 GB macOS hosts (both target CUDA GPUs; the official macOS 27B serving
+reference engines are =mlx-serve= + =liblooped_qwen38.dylib=, PrismML's
+=llama.cpp= Metal fork using =PQ2_0=, and Apple =MLX= 2-bit exported from
+=PQ2_0=). All official numbers below cite their exact hardware, quantization,
+and Multi-Token Prediction (MTP) settings so comparisons remain transparent and
+bandwidth-normalized.
+
+* Official External 27B Baselines (Published First-Hand Numbers)
+
+| Engine / Runtime | Platform & Peak BW | Weights & Format | MTP | Single-Stream Decode (=tok/s=, =ms/tok=) | Prefill (=tok/s=) | Concurrent / Peak RAM |
+|------------------+--------------------+------------------+-----+------------------------------------------+-------------------+-----------------------|
+| PrismML =llama.cpp= Metal | Apple M4 Pro (273 GB/s) | Bonsai-2.5-27B =PQ2_0= (6.7 GB) | OFF | =22.9 tok/s= (=43.7 ms/tok=) | =126 tok/s= (=pp2048=) | ~8 GB |
+| PrismML =llama.cpp= Metal | Apple M4 Pro (273 GB/s) | Bonsai-2.5-27B =PQ2_0= (6.7 GB) | ON | =29.2 tok/s= (=34.2 ms/tok=) | =126 tok/s= (=pp2048=) | ~9 GB |
+| PrismML =llama.cpp= Metal | Apple M5 Pro | Bonsai-2.5-27B =PQ2_0= (6.7 GB) | OFF | =30.2 tok/s= (=33.1 ms/tok=) | =416 tok/s= (=pp512=) | ~8 GB |
+| Apple =MLX= (2-bit) | Apple M5 Pro | Bonsai-2.5-27B 2-bit | OFF | =21.7 tok/s= (=46.1 ms/tok=) | =348 tok/s= (=pp512=) | ~8 GB |
+| =mlx-serve= + =liblooped_qwen38= | Apple M2 Max (400 GB/s) | Looped-Qwen3.8-27B 1.76b (=T=1=) | ON | =20.36 tok/s= (=49.1 ms/tok=) | — | =12.1 GB= (=10.6 GB= no-MTP) |
+| =mlx-serve= + =liblooped_qwen38= | Apple M2 Max (400 GB/s) | Looped-Qwen3.8-27B 1.76b (=T=3 + LoopCD=) | ON | =11.21 tok/s= (=89.2 ms/tok=) | — | =13.7 GB= (=11.8 GB= no-MTP) |
+| =mlx-serve= + =liblooped_qwen38= | 24 GB M4 Pro Mac mini (273 GB/s) | Looped-Qwen3.8-27B (=v3.1.2=, 6x 16k streams) | OFF | — | — | =18.35 tok/s= agg (~3.06/stream) in =12.1 GB= |
+| PrismML CUDA | NVIDIA RTX 4090 (1008 GB/s) | Bonsai-2.5-27B =PTQ1_0= | OFF -> ON | =112 -> 204 tok/s= (=8.9 -> 4.9 ms/tok=) | =3,452 tok/s= (=pp2048=) | ~8 GB VRAM |
+| PrismML CUDA | NVIDIA H100 (3350 GB/s) | Bonsai-2.5-27B =PTQ1_0= | OFF -> ON | =186 -> 291 tok/s= (=5.4 -> 3.4 ms/tok=) | =2,987 tok/s= (=pp2048=) | ~8 GB VRAM |
+
+Sources:
+- =https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF=
+- =https://huggingface.co/sliderforthewin/Looped-Qwen3.8-27B=
+- =https://github.com/jasontitus/loopedqwen=
+
+* Kontinuum Live Apple M2 Pro Results (200 GB/s, Native =PTQ1_0=, MTP OFF)
+
+** Before vs After Algebraic-Collapse =PTQ1_0=, Direct-A AMX Prefill & Register-Resident =d128= DeltaNet
+
+| Workload (Real 27B on Apple M2 Pro, 200 GB/s) | Prior LUT Baseline | Optimized Substrate | Speedup | Regime & Parity |
+|-----------------------------------------------+--------------------+---------------------+---------+-----------------|
+| Base =T=1= (64L) =B=1= Decode (=Audit0ULP=) | =3.76 tok/s= (=266.2 ms/tok=) | =9.13 tok/s= (=109.6 ms/tok=) | *2.43x* | =Audit0ULP= (=EXACT_0ULP_OK=, 64L CPU==Metal =2.19e-4=, top-5 exact) |
+| Base =T=1= (64L) =B=1= Decode (=FastCommodity=) | =3.76 tok/s= (=266.2 ms/tok=) | =9.49 tok/s= (=105.3 ms/tok=) | *2.52x* | =FastCommodity= (0-LUT algebraic collapse, zero extra RAM) |
+| Base =T=1= (64L) Prefill (=P=16=, =Audit0ULP=) | =5.6 tok/s= (=178.6 ms/tok=) | =14.0 tok/s= (=71.2 ms/tok=) | *2.50x* | =Audit0ULP= (=ALG_0ULP_B4=, literal =B=1==B=16 memcmp==0=) |
+| Base =T=1= (64L) Prefill (=P=16=, =FastCommodity=) | =5.6 tok/s= (=178.6 ms/tok=) | =31.9 tok/s= (=31.4 ms/tok=) | *5.70x* | =FastCommodity= (=AMX_HALF_16x64=, =max_abs_diff=0.0020=, top-1 exact) |
+| Base =T=1= (64L) Prefill (=P=64=, =FastCommodity=) | =5.6 tok/s= (=178.6 ms/tok=) | =57.6 tok/s= (=17.4 ms/tok=) | *10.29x* | =FastCommodity= (16 KB Direct-=A_f16= =AMX_HALF_64x64_dirA=, top-1 exact) |
+| Base =T=1= (64L) Prefill (=P=128=, =FastCommodity=) | =5.6 tok/s= (=178.6 ms/tok=) | =61.0 tok/s= (=16.4 ms/tok=) | *10.89x* | =FastCommodity= (16 KB Direct-=A_f16= + reg-resident =d128= DeltaNet) |
+| Looped =T=3= (96L + =LoopCD=) =B=1= Decode | =2.33 tok/s= (=429.2 ms/tok=) | =5.47 tok/s= (=182.9 ms/tok=) | *2.35x* | =Audit0ULP= (=EXACT_0ULP_OK=, =ckpt_200.safetensors=) |
+| Looped =T=3= (96L + =LoopCD=) Prefill (=P=64=) | ~3.5 tok/s | =32.3 tok/s= (=31.0 ms/tok=) | *~9.2x* | =FastCommodity= (16 KB Direct-=A_f16= AMX) |
+
+** Live Multi-Branch Concurrent COW Stress (Real 27B on Apple M2 Pro, =FastCommodity=)
+
+Each stress scenario prefills a shared prompt of =P= tokens, forks =K=
+concurrent diverging branches via =O(1)= COW (=kont_seq_fork=), decodes 8
+batched steps across all =K= streams simultaneously, checks prefix-slab /
+prefix-segment refcount invariants, and verifies zero slab and prefix-segment
+leaks on release:
+
+| Stress Scenario | Shared Prefix Prefill | Concurrent Batched Decode | Slabs (=prefill -> fork -> peak / cap=) | Prefix Sharing Proof | Peak RSS | Leak Check |
+|-----------------+-----------------------+---------------------------+-----------------------------------------+----------------------+----------+------------|
+| Base =T=1= (=P=64, K=4=) | =1,122.6 ms= (=57.0 tok/s=) | =12.09 tok/s= agg (=3.02=/stream) | =1 -> 1 -> 5 / 24= | =rc0=5= (=K+1=) | =5.64 GB= | =live=0, pseg=0= |
+| Base =T=1= (=P=64, K=8=) | =1,111.3 ms= (=57.6 tok/s=) | =15.92 tok/s= agg (=1.99=/stream) | =1 -> 1 -> 9 / 24= | =rc0=9= (=K+1=) | =5.64 GB= | =live=0, pseg=0= |
+| Base =T=1= (=P=128, K=4=) | =2,111.5 ms= (=60.6 tok/s=) | =12.49 tok/s= agg (=3.12=/stream) | =2 -> 2 -> 6 / 24= | =psrc=5= (=O(1)= seg) | =5.64 GB= | =live=0, pseg=0= |
+| Looped =T=3= (=P=64, K=4=) | =1,978.9 ms= (=32.3 tok/s=) | =7.51 tok/s= agg (=1.88=/stream) | =1 -> 1 -> 5 / 16= | =rc0=5= (=K+1=) | =9.56 GB= | =live=0, pseg=0= |
+
+* Root-Cause Attribution & Remaining Roofline Gap
+
+** Eliminated Bottlenecks (100% Inside Leaf Metal Kernels — 0% Scheme Overhead)
+
+1. *Constant-LUT Replay & Idle-Lane Warp Divergence*: Replacing the
+   =constant half4[256]= LUT and =lane < 24= branch with the exact pure
+   float-pipe algebraic telescoping collapse (=floor(3^k * u)=, 8 lanes/block,
+   4 blocks = 112 B coalesced per simdgroup, =ushort= 16-bit load, 0% idle
+   lanes, 0 LUT, 0 TG SRAM) accelerated =PTQ1_0= GEMV by *3.19x--4.05x*
+   (reaching *94.8 GB/s* compressed = *867 GB/s* FP16-equivalent on
+   =248320x5120= =lm_head=).
+2. *Byte-Owning =BK=128= 16 KB Direct-=A_f16= AMX Prefill*: Replacing scalar
+   =BM=4= prefill and 5x byte-reload AMX loaders with 1x-read byte-owning
+   =simdgroup_half8x8 -> float8x8= (=16x64= at =B in [8..31]=, =64x64= at
+   =B >= 32=, and 16.0 KB Direct-=A_f16= =64x64_dirA= at =B % 64 == 0= for 2
+   concurrent threadgroups/core) accelerated 64-layer prefill by *10.89x*.
+3. *Register-Resident =d_k=d_v=128= Gated DeltaNet*: Eliminating the
+   =d_k <= 64= spill cliff via 2-split 256-thread register-resident
+   =kont_msl_ssm_deltanet_chain_d128_0ulp= (=col_s[64]=, fail-closed
+   =maxTotalThreadsPerThreadgroup >= 256=) cut per-token GDN state DRAM traffic
+   by *4x* at =B=1= (=1,152 -> 288 MB/tok=) and *256x* at =P=128=
+   (=73.7 GB -> 288 MB=), while freeing =402 MB= of unused spill RAM.
+4. *0-ULP Non-GEMM Fusions*: Fusing =RMSNorm + FWHT= / =ResidualAdd + RMSNorm + FWHT=
+   (with register-resident SIMD-shuffle butterfly for =h = 1..16=) and
+   disjoint-buffer =gdn_v_perm + FWHT= eliminated *177* dispatches and
+   intermediate DRAM round-trips per token on =T=1= (~260 on =T=3=).
+
+** Honest Remaining Gap vs Bandwidth-Normalized Official Baselines
+
+- *Concurrent Multi-Stream Serving*: At =K=8= concurrent streams on M2 Pro
+  (200 GB/s), Kontinuum achieves *=15.92 tok/s= aggregate in =5.64 GB= peak
+  RSS*, exceeding bandwidth-normalized =mlx-serve= on 24 GB M4 Pro
+  (=18.35 * 200/273 = 13.4 tok/s= in =12.1 GB= RAM) in less than half the RAM.
+- *Prefill*: M2 Pro =61.0 tok/s= (=P=128=, 64L hybrid GDN+GQA) reaches ~81% of
+  M4 Pro compute-normalized PrismML =llama.cpp= =PQ2_0= (=126 tok/s= on M4 Pro
+  ~75 tok/s compute-normalized on M2 Pro) while keeping zero extra weight RAM.
+- *Single-Stream =B=1= Decode*: Bandwidth-normalized PrismML =llama.cpp=
+  =PQ2_0= (M4 Pro =22.9 tok/s= -> =16.8 tok/s= / =59.5 ms/tok= on M2 Pro, MTP
+  OFF) remains *1.77x* faster than Kontinuum's native =PTQ1_0= =9.49 tok/s=
+  (=105.3 ms/tok=). The remaining =45.8 ms/tok= breaks down into:
+  (a) =PTQ1_0= 15-op FP32 =floor(3^k * u)= decode arithmetic ceiling (~75--95
+  GB/s vs ~125--145 GB/s for 2-bit shift/mask =PQ2_0=, saving 12.5% weight RAM),
+  (b) ~29 ms of non-GEMM ops (48 GDN =128x128= state slabs = 288 MB DRAM/tok,
+  Conv1D, 16 GQA, FWHT), and
+  (c) MTP speculative draft heads (OFF here; official =mlx-serve= and PrismML
+  MTP ON numbers gain an additional +35%--41%).
+
+* Formal Guarantees Covering These Kernels & Stress Bounds
+
+- *Lean 4*: [[file:../dev/proofs/lean/Ptq1AlgebraicCollapseAndRoofline.lean][Ptq1AlgebraicCollapseAndRoofline.lean]] (exact telescoping identity for all 256 bytes + IEEE-754 FP32 exactness, uniform 8-lane/block zero-divergence bijection, dual-regime custody & 16--32 KiB SRAM bounds, concurrent =T=3= COW stress memory ceiling & zero-leak drain).
+- *Quint*: [[file:../dev/proofs/quint/ptq1-roofline-stress-regime/ptq1_roofline_stress_regime.qnt][ptq1_roofline_stress_regime.qnt]] (dual-regime dispatch custody, roofline invariants, and concurrent COW stress admission with adversarial negative-control mutants).
+- *CBMC*: [[file:../dev/proofs/cbmc/qwen35-ptq1-ops-c11/harness.c][qwen35-ptq1-ops-c11/harness.c]] (bit-accurate C11 verification of =PTQ1_0= algebraic collapse across all symbolic =uint8_t= bytes + =qwen35_ops.h= memory safety & involution with negative mutants).
