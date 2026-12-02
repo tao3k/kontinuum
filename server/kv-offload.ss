@@ -74,7 +74,9 @@
     (let ((env-cap (env-int "KONTINUUM_KV_DRAM_MAX_BLOCKS" 0)))
       (if (fx> env-cap 0)
         env-cap
-        (fxmax 4096 (fx* 4 s.arena-blocks))))))
+        (let* ((slab-b (fxmax 1 s.bytes-per-block))
+               (mem-cap-blks (fxmax 4 (quotient (* 2048 1024 1024) slab-b))))
+          (fxmin mem-cap-blks (fxmax 4096 (fx* 4 s.arena-blocks))))))))
 
 ;; Sort `(kind key ps last-access-ms)` candidate tuples ascending by `last-access-ms` (LRU)
 ;; using Gerbil Core O(N log N) `list-sort`.

@@ -48,6 +48,7 @@ struct SsmLayerParams {
     uint  n_k_heads;
     uint  q_scale_inv_sqrt;
     uint  has_a_scale;
+    uint  state_f16;
 };
 
 inline float ssm_silu(float x) {
@@ -553,7 +554,12 @@ kernel void kont_msl_ssm_deltanet_chain_d128_0ulp(
             uint dst_blk_p = prev_pos / p.tokens_per_block;
             int  dst_bid_p = page_table[pb_prev * p.max_blocks_per_seq + dst_blk_p];
             device float* dst_h = slab_layer_f32 + ulong(dst_bid_p) * ulong(p.block_stride_f32) + head_s_off;
-            for (uint ii = 0u; ii < 64u; ++ii) dst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
+            if (p.state_f16 != 0u) {
+                device half* dst_16 = (device half*)dst_h;
+                for (uint ii = 0u; ii < 64u; ++ii) dst_16[ulong(i0 + ii) * 128ul + ulong(j)] = half(col_s[ii]);
+            } else {
+                for (uint ii = 0u; ii < 64u; ++ii) dst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
+            }
         }
         if (need_load) {
             if (pos == 0u) {
@@ -564,7 +570,12 @@ kernel void kont_msl_ssm_deltanet_chain_d128_0ulp(
                     : (pos / p.tokens_per_block);
                 int src_bid = page_table[b * p.max_blocks_per_seq + src_blk];
                 device const float* src_h = slab_layer_f32 + ulong(src_bid) * ulong(p.block_stride_f32) + head_s_off;
-                for (uint ii = 0u; ii < 64u; ++ii) col_s[ii] = src_h[ulong(i0 + ii) * 128ul + ulong(j)];
+                if (p.state_f16 != 0u) {
+                    device const half* src_16 = (device const half*)src_h;
+                    for (uint ii = 0u; ii < 64u; ++ii) col_s[ii] = float(src_16[ulong(i0 + ii) * 128ul + ulong(j)]);
+                } else {
+                    for (uint ii = 0u; ii < 64u; ++ii) col_s[ii] = src_h[ulong(i0 + ii) * 128ul + ulong(j)];
+                }
             }
         }
 
@@ -645,13 +656,23 @@ kernel void kont_msl_ssm_deltanet_chain_d128_0ulp(
 
         if (p.ring_capture != 0u) {
             device float* rdst_h = spec_ring + ulong(b) * ulong(p.ring_row_stride_f32) + head_s_off;
-            for (uint ii = 0u; ii < 64u; ++ii) rdst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
+            if (p.state_f16 != 0u) {
+                device half* rdst_16 = (device half*)rdst_h;
+                for (uint ii = 0u; ii < 64u; ++ii) rdst_16[ulong(i0 + ii) * 128ul + ulong(j)] = half(col_s[ii]);
+            } else {
+                for (uint ii = 0u; ii < 64u; ++ii) rdst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
+            }
         }
         if (((pos % p.tokens_per_block) == (p.tokens_per_block - 1u)) || (idx + 1u == c_end)) {
             uint dst_blk = pos / p.tokens_per_block;
             int  dst_bid = page_table[b * p.max_blocks_per_seq + dst_blk];
             device float* dst_h = slab_layer_f32 + ulong(dst_bid) * ulong(p.block_stride_f32) + head_s_off;
-            for (uint ii = 0u; ii < 64u; ++ii) dst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
+            if (p.state_f16 != 0u) {
+                device half* dst_16 = (device half*)dst_h;
+                for (uint ii = 0u; ii < 64u; ++ii) dst_16[ulong(i0 + ii) * 128ul + ulong(j)] = half(col_s[ii]);
+            } else {
+                for (uint ii = 0u; ii < 64u; ++ii) dst_h[ulong(i0 + ii) * 128ul + ulong(j)] = col_s[ii];
+            }
         }
         prev_pos = pos;
     }

@@ -126,7 +126,8 @@
 (define-type FrontierArchSymbol
   (Or (Exactly 'gqa-dense)
       (Exactly 'mla-moe)
-      (Exactly 'hybrid-ssm-moe)))
+      (Exactly 'hybrid-ssm-moe)
+      (Exactly 'looped-qwen35-ptq1)))
 
 (define-type CompilerKindSymbol
   (Or (Exactly 'offline-mlir)

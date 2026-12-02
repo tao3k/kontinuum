@@ -30,11 +30,17 @@ extern "C" {
 #define KONT_DAG_CUDA_GRAPH_CAPTURE   (1u << 8)
 #define KONT_DAG_CUDA_CROSS_LAYER_RMS (1u << 9)
 #define KONT_DAG_REQUIRE_0ULP         (1u << 10)
-#define KONT_DAG_METAL_FAST_B1_DECODE (1u << 11) /* FastCommodity only; fail-closed rejected under Audit0ULP */
-#define KONT_DAG_METAL_FUSED_QKV      (1u << 12)
-#define KONT_DAG_CUDA_SPLITK_GQA      (1u << 13) /* 2-pass Split-8 Flash-Decoding GQA on CUDA */
+#define KONT_DAG_METAL_FAST_B1_DECODE   (1u << 11) /* FastCommodity only; fail-closed rejected under Audit0ULP */
+#define KONT_DAG_METAL_FUSED_QKV        (1u << 12)
+#define KONT_DAG_CUDA_SPLITK_GQA        (1u << 13) /* 2-pass Split-8 Flash-Decoding GQA on CUDA */
 #define KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE (1u << 14) /* Pure float-pipe algebraic-collapse PTQ1_0 on CUDA */
-#define KONT_DAG_SCHEME_OWNED         (1u << 31)
+#define KONT_DAG_METAL_PTQ1_Q2T         (1u << 15) /* Lossless bijective Split-SoA 2-bit Q2T view (0-ULP safe) */
+#define KONT_DAG_METAL_GDN_STATE_F16    (1u << 16) /* FastCommodity only: FP16 GDN 128x128 state DRAM (2x BW) */
+#define KONT_DAG_METAL_PTQ1_AMX_PREFILL (1u << 17) /* FastCommodity only: 16KB Direct-A 8x64/64x64 AMX prefill */
+#define KONT_DAG_SCHEME_OWNED           (1u << 31)
+
+#define KONT_DAG_FAST_ONLY_FLAGS_MASK \
+    (KONT_DAG_METAL_FAST_B1_DECODE | KONT_DAG_METAL_GDN_STATE_F16 | KONT_DAG_METAL_PTQ1_AMX_PREFILL)
 
 #define KONT_DAG_KNOWN_FLAGS_MASK \
     (KONT_DAG_CPU_GQA_PARALLEL | KONT_DAG_CPU_MLA_PARALLEL | KONT_DAG_CPU_SSM_PARALLEL | \
@@ -43,14 +49,17 @@ extern "C" {
      KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS | \
      KONT_DAG_REQUIRE_0ULP | KONT_DAG_METAL_FAST_B1_DECODE | \
      KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA | \
-     KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE | KONT_DAG_SCHEME_OWNED)
+     KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE | KONT_DAG_METAL_PTQ1_Q2T | \
+     KONT_DAG_METAL_GDN_STATE_F16 | KONT_DAG_METAL_PTQ1_AMX_PREFILL | \
+     KONT_DAG_SCHEME_OWNED)
 
 #define KONT_DAG_DEFAULT_FLAGS \
     (KONT_DAG_CPU_GQA_PARALLEL | KONT_DAG_CPU_MLA_PARALLEL | KONT_DAG_CPU_SSM_PARALLEL | \
      KONT_DAG_METAL_MLA_AMX | KONT_DAG_METAL_MOE_FUSED_GU | KONT_DAG_METAL_MOE_4SG | \
      KONT_DAG_METAL_MOE_FUSED_RMS | KONT_DAG_METAL_HYBRID_LINEAGE | \
      KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS | \
-     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA | KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE)
+     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA | \
+     KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE | KONT_DAG_METAL_PTQ1_Q2T)
 
 /* Hardware ceiling bounds enforced fail-closed by `kont_dag_desc_validate`. */
 #define KONT_DAG_MAX_CPU_MIN_OPS          67108864u /* 64M ops upper safety cap */
@@ -158,6 +167,23 @@ static inline int kont_dag_cuda_ptq1_alg_collapse(const kont_dag_desc_t *d,
                                                   uint32_t w_dtype, uint32_t cols) {
     if (!d || !(d->flags & KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE)) return 0;
     return (w_dtype == 11u && cols >= 128u && (cols & 127u) == 0u) ? 1 : 0;
+}
+
+static inline int kont_dag_metal_ptq1_q2t_allowed(const kont_dag_desc_t *d) {
+    if (!d) return 0;
+    return ((d->flags & KONT_DAG_METAL_PTQ1_Q2T) != 0u) ? 1 : 0;
+}
+
+static inline int kont_dag_metal_gdn_state_f16_allowed(const kont_dag_desc_t *d, int deterministic_gemm) {
+    if (deterministic_gemm || !d) return 0;
+    if ((d->flags & KONT_DAG_REQUIRE_0ULP) != 0u) return 0;
+    return ((d->flags & KONT_DAG_METAL_GDN_STATE_F16) != 0u) ? 1 : 0;
+}
+
+static inline int kont_dag_metal_ptq1_amx_allowed(const kont_dag_desc_t *d, int deterministic_gemm) {
+    if (deterministic_gemm || !d) return 0;
+    if ((d->flags & KONT_DAG_REQUIRE_0ULP) != 0u) return 0;
+    return ((d->flags & KONT_DAG_METAL_PTQ1_AMX_PREFILL) != 0u) ? 1 : 0;
 }
 
 #ifdef __cplusplus

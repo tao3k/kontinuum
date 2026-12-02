@@ -62,7 +62,7 @@ void kont_dag_desc_init_default(kont_dag_desc_t *out, uint8_t require_0ulp) {
     if (!out) return;
     memset(out, 0, sizeof(*out));
     out->flags = KONT_DAG_DEFAULT_FLAGS |
-                 (require_0ulp ? KONT_DAG_REQUIRE_0ULP : KONT_DAG_METAL_FAST_B1_DECODE);
+                 (require_0ulp ? KONT_DAG_REQUIRE_0ULP : KONT_DAG_FAST_ONLY_FLAGS_MASK);
     out->cpu_gqa_min_ops          = KONT_DAG_DEFAULT_CPU_MIN_OPS;
     out->cpu_mla_min_ops          = KONT_DAG_DEFAULT_CPU_MIN_OPS;
     out->cpu_ssm_min_ops          = KONT_DAG_DEFAULT_CPU_MIN_OPS;
@@ -81,11 +81,12 @@ int32_t kont_dag_desc_validate(const kont_dag_desc_t *d, uint8_t require_0ulp) {
     /* Reject unknown/unrecognized flag bits fail-closed. */
     if ((d->flags & ~KONT_DAG_KNOWN_FLAGS_MASK) != 0u) return 0;
     /* Custody non-downgrade: Audit0ULP graphs MUST carry KONT_DAG_REQUIRE_0ULP
-     * and MUST NEVER enable non-deterministic FastCommodity B=1 decode. */
+     * and MUST NEVER enable non-deterministic FastCommodity flags
+     * (FAST_B1_DECODE, GDN_STATE_F16, PTQ1_AMX_PREFILL). */
 #ifndef MUTANT_ALLOW_AUDIT_DOWNGRADE
     if (require_0ulp && ((d->flags & KONT_DAG_REQUIRE_0ULP) == 0u)) return 0;
     if ((require_0ulp || ((d->flags & KONT_DAG_REQUIRE_0ULP) != 0u)) &&
-        ((d->flags & KONT_DAG_METAL_FAST_B1_DECODE) != 0u)) return 0;
+        ((d->flags & KONT_DAG_FAST_ONLY_FLAGS_MASK) != 0u)) return 0;
 #endif
     /* Threshold upper/lower bounds check (prevents overflow or disabled-by-zero traps). */
 #ifndef MUTANT_SKIP_BOUNDS_CHECK

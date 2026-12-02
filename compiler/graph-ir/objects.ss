@@ -158,7 +158,7 @@
                             (att  (add-node! 'kont.ir.attention 'flash-mla-dsa (list pq pdkv pkr) '(att-out)
                                              '(batch-size kv-tier dtype deterministic-mode device-cap))))
                        att))
-                    ((hybrid-ssm-moe)
+                    ((hybrid-ssm-moe looped-qwen35-ptq1)
                      (let* ((pqkv (add-node! 'kont.ir.linear 'ssm-qkv-proj (list n1) '(ssm-qkv)
                                              '(batch-size dtype deterministic-mode device-cap)))
                             (pz   (add-node! 'kont.ir.linear 'ssm-z-proj   (list n1) '(ssm-z)
@@ -185,7 +185,8 @@
                  (n2 (add-node! 'kont.ir.norm 'rms-ffn (list wo) '(xb2)
                                 '(dtype deterministic-mode)))
                  (ffn-out
-                  (if (eq? arch-kind 'gqa-dense)
+                  (if (or (eq? arch-kind 'gqa-dense)
+                          (eq? arch-kind 'looped-qwen35-ptq1))
                     (let* ((pg   (add-node! 'kont.ir.linear 'gate-proj (list n2) '(hb-gate)
                                             '(batch-size dtype deterministic-mode device-cap)))
                            (pu   (add-node! 'kont.ir.linear 'up-proj   (list n2) '(hb-up)

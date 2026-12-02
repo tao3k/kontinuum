@@ -27,6 +27,11 @@ package KontinuumLoopedRecurrentDepthPtq1 {
     attribute amxDirASramBytes : Integer = 16384; // 16 KB exact Direct-A_f16 BK=128 AMX prefill (2 TGs/core)
     attribute deltaNetD128TgThreads : Integer = 256; // 2-split col_s[64] register-resident (<= maxTG=384)
     attribute deltaNetD128SpillBytes : Integer = 0;
+    attribute q2tBlockBytes : Integer = 34;          // Split-SoA: 32 B 16B-aligned 2-bit codes + 2 B FP16 scale
+    attribute q2tStagingCapMiB : Integer = 32;       // Zero-duplicate direct PTQ1_0 -> Q2T chunked staging ceiling
+    attribute q2tAmxSmallTileM : Integer = 8;        // 16.0 KB Direct-A_f16 HW-transpose 8x64 AMX (B in 2..24)
+    attribute q2tAmxLargeTileM : Integer = 64;       // 16.0 KB Direct-A_f16 HW-transpose 64x64 AMX (B >= 25)
+    attribute gdnStateF16FastOnly : Boolean = true;  // 2x GDN state DRAM halving (302 -> 151 MB/tok, FastCommodity only)
     attribute cowStressCeilingMiB : Integer = 24576; // 24 GiB macOS unified-memory safety ceiling
   }
 
@@ -132,6 +137,16 @@ package KontinuumLoopedRecurrentDepthPtq1 {
     attribute admitted : Boolean = true;
   }
 
+  requirement def ReqQ2tZeroDuplicateDirectUploadAndMemoryBudget {
+    doc /* Split-SoA 2-bit Q2T (34 B/128 weights, IEEE-754 0x6400 FP16 magic unpack into
+         * FP32-exact accumulators) streams directly from PTQ1_0 via a <= 32 MiB reusable
+         * staging buffer + madvise(MADV_DONTNEED), eliminating duplicate raw PTQ1_0 Metal
+         * copies (8.62 GiB T=1 / 9.70 GiB T=3 true Darwin phys_footprint) and enforcing
+         * fail-closed KONTINUUM_MAX_MEM_MB budget admission + Scheme DAG custody rejection
+         * of GDN_STATE_F16 and PTQ1_AMX_PREFILL under Audit0ULP. */
+    attribute admitted : Boolean = true;
+  }
+
   part loopedEngine : SchemeFirstLoopedArchitecture;
   requirement reqPtq1 : ReqPtq1BlockPackingAndTritBounds;
   requirement reqSlotBijection : ReqPassIndexedSlotBijectionAndStableCodaOffset;
@@ -142,4 +157,5 @@ package KontinuumLoopedRecurrentDepthPtq1 {
   requirement reqDeltaNetD128 : ReqRegisterResidentD128DeltaNetZeroSpill;
   requirement reqCowStress : ReqConcurrentCowStressCeiling24GiB;
   requirement reqQwen35GdnAlign : ReqQwen35GroupedDeltaNetAndLoraAlignment;
+  requirement reqQ2tDirectUpload : ReqQ2tZeroDuplicateDirectUploadAndMemoryBudget;
 }

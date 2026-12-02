@@ -114,9 +114,15 @@ static void encode_gemm(kont_metal_runtime_t *rt,
         w_dt == KONT_DTYPE_Q6_K || w_dt == KONT_DTYPE_MXFP4 ||
         w_dt == KONT_DTYPE_PTQ1_0) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
-        if (!deterministic_gemm && w_dt == KONT_DTYPE_PTQ1_0 && B >= 8u &&
-            kont_metal_encode_ptq1_prefill_fast(rt, enc, bufA, bufW, bufC, B, N, K, deterministic_gemm)) {
-            return;
+        if (w_dt == KONT_DTYPE_PTQ1_0) {
+            if (kont_metal_q2t_encode_gemm_f16a(rt, mc, enc, bufA, 0, bufW, bufC, B, N, K, deterministic_gemm)) {
+                return;
+            }
+            bufW = kont_metal_q2t_resolve_raw_ptq1(mc, bufW, N, K);
+            if (kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm) && B >= 8u &&
+                kont_metal_encode_ptq1_prefill_fast(rt, enc, bufA, bufW, bufC, B, N, K, deterministic_gemm)) {
+                return;
+            }
         }
         if (kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) && B == 1u &&
             kont_metal_encode_ext_fast_gemv(rt, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K, deterministic_gemm)) {
@@ -342,6 +348,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
     const uint32_t V  = m->vocab_size;
     if (B > mc->max_batch) return invalid_ticket;
     mc->active_dag = plan->dag;
+    kont_metal_q2t_ensure_repacked(rt, mc);
 
     int32_t slot_id = -1;
     for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
@@ -520,7 +527,21 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                         encode_rmsnorm(rt, cb, &active_enc, mc->buf_X, ml->rms_att, mc->buf_XB, B, H, m->rms_eps);
                     }
                     break;
-                case KONT_GRAPH_OP_QKV_PROJ:
+                case KONT_GRAPH_OP_QKV_PROJ: {
+                    const int qkv_q2t = (ml->wq_dt == KONT_DTYPE_PTQ1_0 &&
+                                         kont_metal_q2t_lookup(mc, ml->wq, H, H) != nil);
+                    if (ml->wq_dt == KONT_DTYPE_PTQ1_0) {
+                        id<MTLBuffer> ws[3] = { ml->wq, ml->wk, ml->wv };
+                        id<MTLBuffer> cs[3] = { mc->buf_Q, mc->buf_K, mc->buf_V };
+                        uint32_t ns[3]      = { H, KV, KV };
+                        if (!qkv_q2t || !kont_metal_q2t_encode_fused_multi_b1(rt, mc, ensure_enc(cb, &active_enc),
+                                                                              mc->buf_XB, 3u, ws, cs, ns, B, H)) {
+                            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, mc->buf_Q, ml->wq_dt, ml->wq_scale_off, B, H,  H, deterministic_gemm);
+                            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, mc->buf_K, ml->wk_dt, ml->wk_scale_off, B, KV, H, deterministic_gemm);
+                            encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, mc->buf_V, ml->wv_dt, ml->wv_scale_off, B, KV, H, deterministic_gemm);
+                        }
+                        break;
+                    }
                     if (kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) && B == 1u &&
                         kont_frontier_ext_dtype_slot(ml->wq_dt) >= 0 &&
                         ml->wq_dt == ml->wk_dt && ml->wk_dt == ml->wv_dt) {
@@ -552,6 +573,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                         encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, mc->buf_V, ml->wv_dt, ml->wv_scale_off, B, KV, H, deterministic_gemm);
                     }
                     break;
+                }
                 case KONT_GRAPH_OP_QK_NORM:
                     if (ml->q_norm && ml->k_norm) {
                         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
@@ -657,8 +679,15 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                         kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, ensure_enc(cb, &active_enc), l, B, next_rms);
                     }
                     break;
-                case KONT_GRAPH_OP_DENSE_SWIGLU_FFN:
-                    if (kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) && B == 1u &&
+                case KONT_GRAPH_OP_DENSE_SWIGLU_FFN: {
+                    const int ffn_q2t = (ml->w_gate_dt == KONT_DTYPE_PTQ1_0 && ml->w_up_dt == KONT_DTYPE_PTQ1_0 &&
+                                         kont_metal_q2t_lookup(mc, ml->w_gate, F, H) != nil);
+                    if (ffn_q2t &&
+                        kont_metal_q2t_encode_fused_swiglu(rt, mc, ensure_enc(cb, &active_enc),
+                                                           mc->buf_XB, ml->w_gate, ml->w_up, mc->buf_HB,
+                                                           B, F, H, deterministic_gemm)) {
+                        /* 0-ULP Q2T Fused Gate+Up+SwiGLU */
+                    } else if (!ffn_q2t && ml->w_gate_dt != KONT_DTYPE_PTQ1_0 && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) && B == 1u &&
                         kont_frontier_ext_dtype_slot(ml->w_gate_dt) >= 0 &&
                         ml->w_gate_dt == ml->w_up_dt &&
                         kont_metal_encode_ext_fast_swiglu(rt, ensure_enc(cb, &active_enc),
@@ -667,7 +696,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                                                           ml->w_up_dt,   ml->w_up_scale_off,
                                                           B, F, H, deterministic_gemm)) {
                         /* FastCommodity 0-SRAM Fused Gate+Up+SwiGLU (B == 1, Scheme-gated). */
-                    } else if ((deterministic_gemm || kont_frontier_ext_dtype_slot(ml->w_gate_dt) >= 0) &&
+                    } else if (!ffn_q2t && ml->w_gate_dt != KONT_DTYPE_PTQ1_0 && (deterministic_gemm || kont_frontier_ext_dtype_slot(ml->w_gate_dt) >= 0) &&
                         B <= (uint32_t)mc->active_dag.metal_fused_swiglu_max_b &&
                         ml->w_gate_dt == ml->w_up_dt &&
                         kont_metal_encode_fused_gate_up_swiglu_ex(rt, ensure_enc(cb, &active_enc),
@@ -688,6 +717,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     }
                     encode_gemm(rt, mc, cb, &active_enc, mc->buf_HB, ml->w_down, mc->buf_XB2, ml->w_down_dt, ml->w_down_scale_off, B, H, F, deterministic_gemm);
                     break;
+                }
                 case KONT_GRAPH_OP_RESIDUAL_ADD:
                     if (spec->ffn_kind == KONT_FFN_SPARSE_MOE && mc->mla_moe_ext) {
                         /* Residual reduction + next-layer RMSNorm already fused in KONT_GRAPH_OP_SPARSE_MOE_FFN. */

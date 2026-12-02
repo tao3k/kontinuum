@@ -145,22 +145,35 @@
 (def (calibrate-hardware-wave-curve! (st : server-state))
   => :void
   (using (s st :- server-state)
-    (let* ((cpu-target? (string=? (c-kont-engine-backend-name s.engine) "cpu"))
+    (let* ((skip-calib? (fx> (env-int "KONTINUUM_SKIP_HW_CALIB" 0) 0))
+           (cpu-target? (string=? (c-kont-engine-backend-name s.engine) "cpu"))
+           (large-slab? (fx>= s.bytes-per-block 16777216))
+           (det-flag s.deterministic-gemm)
            (pf-mode (or (getenv "KONTINUUM_PREFILL_CHUNK_MODE" #f) "adaptive"))
            (pf-max-cfg (if (string=? pf-mode "fixed")
                          s.prefill-chunk
                          (fxmax s.prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK_MAX" 256))))
            (gpu-batch (fxmax s.max-batch pf-max-cfg))
-           (ctx-len (fxmin (if cpu-target? 32 128) (fxmax 16 (fx- s.max-seq-len 8))))
-           (ctx-long (if cpu-target?
+           (tpb (fxmax 1 s.tokens-per-block))
+           (arena-toks (fx* (fxmax 1 (fx- s.arena-blocks 2)) tpb))
+           (ctx-len (fxmin (cond (cpu-target? 32) (large-slab? 64) (else 128))
+                           (fxmin arena-toks (fxmax 16 (fx- s.max-seq-len 8)))))
+           (ctx-long (if (or cpu-target? large-slab?)
                        ctx-len
-                       (fxmin 640 (fxmax ctx-len (fx- s.max-seq-len 8)))))
-           (b-reps (if cpu-target? 2 5))
-           (b-probe-cap (if cpu-target? 8 gpu-batch))
-           (pf-reps (if cpu-target? 2 3))
-           (pf-probe-cap (if cpu-target? (fxmin 32 gpu-batch) gpu-batch))
-           (base-max-blks (fxmax 64 (fx+ (fxquotient (fx+ ctx-long 15) (fxmax 1 s.tokens-per-block)) 8)))
-           (base-seq (c-kont-seq-create s.arena base-max-blks)))
+                       (fxmin 640 (fxmin arena-toks (fxmax ctx-len (fx- s.max-seq-len 8))))))
+           (ctx-blks (fxmax 1 (fxquotient (fx+ ctx-len (fx- tpb 1)) tpb)))
+           (max-fork-slabs (fxmax 1 (fx- s.arena-blocks (fx+ ctx-blks 2))))
+           (b-reps (if (or cpu-target? large-slab?) 2 5))
+           (b-probe-cap (cond (cpu-target? (fxmin 8 max-fork-slabs))
+                              (large-slab? (fxmin 8 (fxmin gpu-batch max-fork-slabs)))
+                              (else (fxmin gpu-batch max-fork-slabs))))
+           (pf-reps (if (or cpu-target? large-slab?) 2 3))
+           (pf-arena-toks (fx* (fxmax 1 (fx- s.arena-blocks 1)) tpb))
+           (pf-probe-cap (cond (cpu-target? (fxmin 32 (fxmin gpu-batch pf-arena-toks)))
+                               (large-slab? (fxmin 64 (fxmin gpu-batch pf-arena-toks)))
+                               (else (fxmin gpu-batch pf-arena-toks))))
+           (base-max-blks (fxmax 16 (fx+ (fxquotient (fx+ ctx-long (fx- tpb 1)) tpb) 8)))
+           (base-seq (if skip-calib? #f (c-kont-seq-create s.arena base-max-blks))))
       (set! *pf-chunk-mode* pf-mode)
       (let ((cl-env (getenv "KONTINUUM_PREFILL_CLOSED_LOOP" #f)))
         (set! *pf-closed-loop?*
@@ -168,6 +181,10 @@
       (set! *hw-pf-scale-ewma* 1.0)
       (set! *hw-dec-obs-ms* 0.0)
       (set! *hw-pf-gpu-batch* gpu-batch)
+      (when skip-calib?
+        (set! *hw-b-ridge* (fxmax 8 (fxmin gpu-batch 16)))
+        (set! *hw-pf-c-max* (fxmax 32 (fxmin gpu-batch (fxmin 64 pf-max-cfg))))
+        (set! *hw-calibrated?* #t))
       (when base-seq
         ;; Prefill `ctx-len` tokens in chunks of `gpu-batch` so attention reads realistic KV slabs.
         (let chunk-lp ((pos 0 :- :fixnum))
@@ -178,7 +195,7 @@
                 (when (fx< j cnt)
                   (c-kont-batch-push-unmasked s.bctx base-seq (fx+ pos j) (fx+ 10 (fxmodulo (fx+ pos j) 64)))
                   (plp (fx+ j 1))))
-              (c-kont-engine-batch-exec s.engine s.bctx 1 0)
+              (c-kont-engine-batch-exec s.engine s.bctx det-flag 0)
               (chunk-lp (fx+ pos cnt)))))
 
         (let ((n (vector-length *hw-b-anchors*)))
@@ -186,7 +203,7 @@
             (when (fx< idx n)
               (let ((b-raw (:- (vector-ref *hw-b-anchors* idx) :fixnum)))
                 (if (and (fx> idx 0) (fx> b-raw b-probe-cap))
-                  ;; On CPU targets, extrapolate B > 8 anchors linearly from measured B=1..8.
+                  ;; Extrapolate anchors beyond `b-probe-cap` linearly from measured anchors.
                   (let* ((prev-b (:- (vector-ref *hw-b-anchors* (fx- idx 1)) :fixnum))
                          (prev-t (f64vector-ref *hw-t-anchors* (fx- idx 1)))
                          (ratio (fl/ (fixnum->flonum b-raw) (fixnum->flonum (fxmax 1 prev-b)))))
@@ -209,7 +226,7 @@
                                   (c-kont-batch-push-unmasked s.bctx fk ctx-len (fx+ 42 (fxmodulo j 32)))))
                               (push-lp (fx+ j 1))))
                           (let* ((t0 (now-s))
-                                 (_ran (c-kont-engine-batch-exec s.engine s.bctx 1 0))
+                                 (_ran (c-kont-engine-batch-exec s.engine s.bctx det-flag 0))
                                  (dt (* (- (now-s) t0) 1000.0)))
                             (when (and (fx> rep 0) (< dt best-ms))
                               (set! best-ms dt)))
@@ -233,7 +250,7 @@
                   (when (fx< j cnt)
                     (c-kont-batch-push-unmasked s.bctx base-seq (fx+ pos j) (fx+ 10 (fxmodulo (fx+ pos j) 64)))
                     (plp2 (fx+ j 1))))
-                (c-kont-engine-batch-exec s.engine s.bctx 1 0)
+                (c-kont-engine-batch-exec s.engine s.bctx det-flag 0)
                 (chunk2 (fx+ pos cnt)))))
           (let ((best-long 999999.0))
             (let rlp2 ((rep 0 :- :fixnum))
@@ -243,7 +260,7 @@
                     (c-kont-batch-reset s.bctx)
                     (c-kont-batch-push-unmasked s.bctx fk ctx-long 42)
                     (let* ((t0 (now-s))
-                           (_ran (c-kont-engine-batch-exec s.engine s.bctx 1 0))
+                           (_ran (c-kont-engine-batch-exec s.engine s.bctx det-flag 0))
                            (dt (* (- (now-s) t0) 1000.0)))
                       (when (and (fx> rep 0) (< dt best-long))
                         (set! best-long dt)))
@@ -257,7 +274,7 @@
         (c-kont-seq-release-all base-seq)
 
         ;; Phase L1: probe real prefill chunk latencies across `C in {32, 64, 128, 256}`
-        ;; (up to `pf-probe-cap`) on fresh temporary sequences (max 16 slabs, 0 leaked slabs!).
+        ;; (up to `pf-probe-cap`) on fresh temporary sequences (0 leaked slabs!).
         (let ((npf (vector-length *hw-pf-chunks*))
               (pf-cap-seq (fxmax 32 (fx- s.max-seq-len 8))))
           (let plp-c ((idx 0 :- :fixnum))
@@ -275,7 +292,7 @@
                                 (c-kont-batch-push-unmasked s.bctx-pf pf-seq j (fx+ 20 (fxmodulo j 64)))
                                 (fill (fx+ j 1))))
                             (let* ((t0 (now-s))
-                                   (ran (c-kont-engine-batch-exec s.engine s.bctx-pf 1 0))
+                                   (ran (c-kont-engine-batch-exec s.engine s.bctx-pf det-flag 0))
                                    (dt (* (- (now-s) t0) 1000.0)))
                               (when (and (fx= ran c) (fx> rep 0) (fl< dt best-ms))
                                 (set! best-ms dt)))

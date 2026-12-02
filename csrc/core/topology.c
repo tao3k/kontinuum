@@ -124,6 +124,14 @@ uint32_t kont_hw_l2_cache_kb(void) {
 
 uint64_t kont_process_rss_kb(void) {
 #if defined(__APPLE__)
+    /* On Darwin/Apple Silicon, `TASK_VM_INFO.phys_footprint` reports the true physical
+     * footprint (CPU + Metal wired GPU buffers + compressed pages, matching Activity Monitor). */
+    task_vm_info_data_t vm;
+    mach_msg_type_number_t vcount = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&vm, &vcount) == KERN_SUCCESS &&
+        vm.phys_footprint > 0u) {
+        return (uint64_t)vm.phys_footprint / 1024ULL;
+    }
     mach_task_basic_info_data_t info;
     mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
     if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &count) == KERN_SUCCESS) {

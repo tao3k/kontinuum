@@ -923,8 +923,22 @@ under [[file:../../init.ss][init.ss]].
   =ptq1_dual_regime_custody_and_sram_bounds=, =deltanet_d128_register_resident_dram_dominance=,
   =qwen35_gdn_v_perm_involution_and_bijection=, and
   =qwen38_27b_concurrent_cow_stress_ceiling_and_drain=.
-- Accompanying CBMC bit-accurate C11 harness (#12, 4 negative mutants caught with =rc=10= in sub-4s total via linear standard-basis decomposition; 12 harnesses / 39 negative mutants repository-wide):
+- Accompanying CBMC bit-accurate C11 harness (#12, 4 negative mutants caught with =rc=10= in sub-4s total via linear standard-basis decomposition):
   [[file:cbmc/qwen35-ptq1-ops-c11/harness.c][qwen35-ptq1-ops-c11]] (=MUTANT_DROP_SUMY=, =MUTANT_WRONG_COEFF_3=, =MUTANT_SWAP_GDN_PERM=, =MUTANT_OOB_SPLIT_QG=).
+
+** 49. Split-SoA =Q2T= Bijective View, 16 KB Direct-A =8x64=/=64x64= HW-Transpose AMX, FP16 GDN State & Fail-Closed 27B Serving Memory Governance
+- Clean spec: [[file:quint/ptq1-q2t-dag-custody/ptq1_q2t_dag_custody.qnt][ptq1_q2t_dag_custody.qnt]]
+- Adversarial fault-injection suite: [[file:quint/ptq1-q2t-dag-custody/ptq1_q2t_dag_custody_adversarial.qnt][ptq1_q2t_dag_custody_adversarial.qnt]]
+- Checked safety invariants (=invAll=, 6 invariants, 6/6 adversarial & positive tests including 5 negative-control mutants, 2,000 traces x 25 steps 0 violations):
+  =invAuditCustodyNonDowngrade=, =invZeroDuplicateBudget=, =invMemoryBudgetAdmitted=,
+  =invAmxPaddedZeroOob=, =invCowSlabsBounded=, =invDagGenerationPositive=.
+- Accompanying Lean 4 proofs: 6 theorems in [[file:lean/Ptq1Q2tBijectionAndServeDag.lean][Ptq1Q2tBijectionAndServeDag.lean]] (=-DwarningAsError=true=, 0 warnings, 0 =sorry=):
+  =q2t_split_soa_geometry_and_alignment=, =q2t_ptq1_strided_index_bijection=,
+  =q2t_ieee754_fp16_magic_exact_ternary=, =q2t_amx_16kb_sram_and_padded_bounds=,
+  =gdn_state_f16_exact_halving_and_inplace_fit=, =scheme_dag_fast_only_audit_custody_non_downgrade=, and
+  =zero_duplicate_direct_q2t_memory_budget_bounded=.
+- Accompanying CBMC bit-accurate C11 harness (#18, 4 negative mutants caught with =rc=10= in 1.5s via FunFlow+SMP; 18 harnesses / 62 negative mutants repository-wide):
+  [[file:cbmc/q2t-bijection-dag-c11/harness.c][q2t-bijection-dag-c11]] (=MUTANT_ALLOW_GDN_F16_IN_AUDIT=, =MUTANT_ALLOW_PTQ1_AMX_IN_AUDIT=, =MUTANT_WRONG_PTQ1_INDEX_DIV5=, =MUTANT_UNPADDED_AMX_B=).
 
 * Model-to-Implementation Correspondence
 

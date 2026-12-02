@@ -52,14 +52,18 @@ id<MTLBuffer> kont_metal_pack_fp8_block_scaled(id<MTLDevice> dev,
     return buf;
 }
 
-static id<MTLBuffer> upload_wt_or_legacy(id<MTLDevice> dev, const kont_model_t *m,
+static id<MTLBuffer> upload_wt_or_legacy(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m,
                                          const kont_weight_tensor_t *wt,
                                          const float *w_f32, const uint16_t *w_f16, const uint8_t *w_q4,
-                                         uint32_t rows, uint32_t cols,
+                                         uint32_t rows, uint32_t cols, int allow_q2t_inplace,
                                          kont_dtype_t *dt_out, uint64_t *scale_off_out) {
     if (scale_off_out) *scale_off_out = 0ULL;
     if (wt && wt->data && wt->byte_len > 0u) {
         *dt_out = wt->dtype;
+        if (allow_q2t_inplace && wt->dtype == KONT_DTYPE_PTQ1_0 && (cols & 127u) == 0u) {
+            id<MTLBuffer> q2t = kont_metal_q2t_upload_direct(dev, mc, wt, rows, cols);
+            if (q2t) return q2t;
+        }
         return kont_metal_pack_fp8_block_scaled(dev, wt, scale_off_out);
     }
     if (m->weight_dtype == (uint32_t)KONT_DTYPE_Q4_0) {
@@ -76,9 +80,9 @@ static id<MTLBuffer> upload_wt_or_legacy(id<MTLDevice> dev, const kont_model_t *
 
 int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m) {
     mc->rms_final = wrap_or_copy(dev, m->rms_final, (size_t)m->hidden_dim * sizeof(float));
-    mc->tok_embed = upload_wt_or_legacy(dev, m, &m->wt_tok_embed,
+    mc->tok_embed = upload_wt_or_legacy(dev, mc, m, &m->wt_tok_embed,
                                         m->tok_embed, m->tok_embed_f16, m->tok_embed_q4,
-                                        m->vocab_size, m->hidden_dim, &mc->tok_embed_dt, &mc->tok_embed_scale_off);
+                                        m->vocab_size, m->hidden_dim, 0, &mc->tok_embed_dt, &mc->tok_embed_scale_off);
     int tied = (m->tie_word_embeddings &&
                 ((m->wt_tok_embed.data && m->wt_lm_head.data == m->wt_tok_embed.data) ||
                  (m->tok_embed_f16 && m->lm_head_f16 == m->tok_embed_f16) ||
@@ -88,9 +92,9 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
         mc->lm_head_dt        = mc->tok_embed_dt;
         mc->lm_head_scale_off = mc->tok_embed_scale_off;
     } else {
-        mc->lm_head = upload_wt_or_legacy(dev, m, &m->wt_lm_head,
+        mc->lm_head = upload_wt_or_legacy(dev, mc, m, &m->wt_lm_head,
                                           m->lm_head, m->lm_head_f16, m->lm_head_q4,
-                                          m->vocab_size, m->hidden_dim, &mc->lm_head_dt, &mc->lm_head_scale_off);
+                                          m->vocab_size, m->hidden_dim, 1, &mc->lm_head_dt, &mc->lm_head_scale_off);
     }
     mc->layers = (kont_metal_layer_t *)calloc(m->n_layers, sizeof(kont_metal_layer_t));
     if (!mc->tok_embed || !mc->rms_final || !mc->lm_head || !mc->layers || !mc->dummy_bias) return 0;
@@ -112,24 +116,24 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
                                   m->layer_kinds &&
                                   m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
         const uint32_t wo_cols = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : q_dim;
-        ml->wo = upload_wt_or_legacy(dev, m, &lw->wt_o, lw->wo, lw->wo_f16, lw->wo_q4, m->hidden_dim, wo_cols, &ml->wo_dt, &ml->wo_scale_off);
+        ml->wo = upload_wt_or_legacy(dev, mc, m, &lw->wt_o, lw->wo, lw->wo_f16, lw->wo_q4, m->hidden_dim, wo_cols, 1, &ml->wo_dt, &ml->wo_scale_off);
         if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT || is_ssm_layer) {
             if (m->n_routed_experts == 0u) {
-                ml->w_gate = upload_wt_or_legacy(dev, m, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, m->ffn_dim,    m->hidden_dim, &ml->w_gate_dt, &ml->w_gate_scale_off);
-                ml->w_up   = upload_wt_or_legacy(dev, m, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   m->ffn_dim,    m->hidden_dim, &ml->w_up_dt,   &ml->w_up_scale_off);
-                ml->w_down = upload_wt_or_legacy(dev, m, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, m->hidden_dim, m->ffn_dim,    &ml->w_down_dt, &ml->w_down_scale_off);
+                ml->w_gate = upload_wt_or_legacy(dev, mc, m, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, m->ffn_dim,    m->hidden_dim, 1, &ml->w_gate_dt, &ml->w_gate_scale_off);
+                ml->w_up   = upload_wt_or_legacy(dev, mc, m, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   m->ffn_dim,    m->hidden_dim, 1, &ml->w_up_dt,   &ml->w_up_scale_off);
+                ml->w_down = upload_wt_or_legacy(dev, mc, m, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, m->hidden_dim, m->ffn_dim,    1, &ml->w_down_dt, &ml->w_down_scale_off);
                 if (!ml->w_gate || !ml->w_up || !ml->w_down) return 0;
             }
             if (!ml->rms_att || !ml->rms_ffn || !ml->wo) return 0;
             continue;
         }
-        ml->wq = upload_wt_or_legacy(dev, m, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, wq_rows,   m->hidden_dim, &ml->wq_dt, &ml->wq_scale_off);
-        ml->wk = upload_wt_or_legacy(dev, m, &lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, m->kv_dim,     m->hidden_dim, &ml->wk_dt, &ml->wk_scale_off);
-        ml->wv = upload_wt_or_legacy(dev, m, &lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, m->kv_dim,     m->hidden_dim, &ml->wv_dt, &ml->wv_scale_off);
+        ml->wq = upload_wt_or_legacy(dev, mc, m, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, wq_rows,   m->hidden_dim, 1, &ml->wq_dt, &ml->wq_scale_off);
+        ml->wk = upload_wt_or_legacy(dev, mc, m, &lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, m->kv_dim, m->hidden_dim, 1, &ml->wk_dt, &ml->wk_scale_off);
+        ml->wv = upload_wt_or_legacy(dev, mc, m, &lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, m->kv_dim, m->hidden_dim, 1, &ml->wv_dt, &ml->wv_scale_off);
         if (m->n_routed_experts == 0u) {
-            ml->w_gate = upload_wt_or_legacy(dev, m, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, m->ffn_dim,    m->hidden_dim, &ml->w_gate_dt, &ml->w_gate_scale_off);
-            ml->w_up   = upload_wt_or_legacy(dev, m, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   m->ffn_dim,    m->hidden_dim, &ml->w_up_dt,   &ml->w_up_scale_off);
-            ml->w_down = upload_wt_or_legacy(dev, m, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, m->hidden_dim, m->ffn_dim,    &ml->w_down_dt, &ml->w_down_scale_off);
+            ml->w_gate = upload_wt_or_legacy(dev, mc, m, &lw->wt_gate, lw->w_gate, lw->w_gate_f16, lw->w_gate_q4, m->ffn_dim,    m->hidden_dim, 1, &ml->w_gate_dt, &ml->w_gate_scale_off);
+            ml->w_up   = upload_wt_or_legacy(dev, mc, m, &lw->wt_up,   lw->w_up,   lw->w_up_f16,   lw->w_up_q4,   m->ffn_dim,    m->hidden_dim, 1, &ml->w_up_dt,   &ml->w_up_scale_off);
+            ml->w_down = upload_wt_or_legacy(dev, mc, m, &lw->wt_down, lw->w_down, lw->w_down_f16, lw->w_down_q4, m->hidden_dim, m->ffn_dim,    1, &ml->w_down_dt, &ml->w_down_scale_off);
             if (!ml->w_gate || !ml->w_up || !ml->w_down) return 0;
         }
         if (!ml->rms_att || !ml->rms_ffn || !ml->wq || !ml->wk || !ml->wv || !ml->wo) return 0;
@@ -142,6 +146,7 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
     if (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
         if (!kont_metal_hybrid_ssm_init(dev, mc, m)) return 0;
     }
+    kont_metal_q2t_finish_upload(mc);
     return 1;
 }
 

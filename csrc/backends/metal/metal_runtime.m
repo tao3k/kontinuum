@@ -20,6 +20,7 @@
 #include "shaders_fused_ext.h"
 #include "shaders_decode_fast.h"
 #include "shaders_ptq1_fast.h"
+#include "shaders_q2t.h"
 #include "shaders_fused_p3.h"
 #include "shaders_p3b_decode.h"
 #include "shaders_lineage_gqa.h"
@@ -98,6 +99,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 kKontinuumMslFusedExtPart,
                 kKontinuumMslDecodeFastPart,
                 kKontinuumMslPtq1FastPart,
+                kKontinuumMslQ2tPart,
                 kKontinuumMslFusedP3Part,
                 kKontinuumMslP3bDecodePart,
                 kKontinuumMslLineageGqaPart,
@@ -161,6 +163,16 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 g_metal_rt.pso_ptq1_amx_half_16x64      = compile_pso(dev, lib, @"kont_msl_ptq1_amx_half_16x64");
                 g_metal_rt.pso_ptq1_amx_half_64x64      = compile_pso(dev, lib, @"kont_msl_ptq1_amx_half_64x64");
                 g_metal_rt.pso_ptq1_amx_half_64x64_dirA = compile_pso(dev, lib, @"kont_msl_ptq1_amx_half_64x64_dirA");
+                g_metal_rt.pso_ptq1_to_q2t_repack       = compile_pso(dev, lib, @"kont_msl_ptq1_to_q2t_repack");
+                g_metal_rt.pso_f32_to_f16_pad           = compile_pso(dev, lib, @"kont_msl_f32_to_f16_pad");
+                g_metal_rt.pso_q2t_gemv_b1_nr2          = compile_pso(dev, lib, @"kont_msl_q2t_gemv_b1_nr2");
+                g_metal_rt.pso_q2t_gemv_b1_nr4          = compile_pso(dev, lib, @"kont_msl_q2t_gemv_b1_nr4");
+                g_metal_rt.pso_q2t_gemm_0ulp_b4         = compile_pso(dev, lib, @"kont_msl_q2t_gemm_0ulp_b4");
+                g_metal_rt.pso_q2t_fused_swiglu_b1      = compile_pso(dev, lib, @"kont_msl_q2t_fused_swiglu_b1");
+                g_metal_rt.pso_q2t_fused_swiglu_0ulp_b4 = compile_pso(dev, lib, @"kont_msl_q2t_fused_swiglu_0ulp_b4");
+                g_metal_rt.pso_q2t_fused_multi_b1       = compile_pso(dev, lib, @"kont_msl_q2t_fused_multi_b1");
+                g_metal_rt.pso_q2t_amx_8x64_dirA        = compile_pso(dev, lib, @"kont_msl_q2t_amx_8x64_dirA");
+                g_metal_rt.pso_q2t_amx_64x64_dirA       = compile_pso(dev, lib, @"kont_msl_q2t_amx_64x64_dirA");
             }
             g_metal_rt.pso_gemm_f16_8x32             = compile_pso(dev, lib, @"kont_msl_gemm_f16_0ulp_8x32");
             g_metal_rt.pso_gemm_f16_8x64             = compile_pso(dev, lib, @"kont_msl_gemm_f16_0ulp_8x64");
@@ -240,7 +252,12 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                     !g_metal_rt.pso_ptq1_fused_multi_fast[pi]) ext_tiled_ok = 0;
             }
             if (!g_metal_rt.pso_ptq1_amx_half_16x64 || !g_metal_rt.pso_ptq1_amx_half_64x64 ||
-                !g_metal_rt.pso_ptq1_amx_half_64x64_dirA) ext_tiled_ok = 0;
+                !g_metal_rt.pso_ptq1_amx_half_64x64_dirA ||
+                !g_metal_rt.pso_ptq1_to_q2t_repack || !g_metal_rt.pso_f32_to_f16_pad ||
+                !g_metal_rt.pso_q2t_gemv_b1_nr2 || !g_metal_rt.pso_q2t_gemv_b1_nr4 ||
+                !g_metal_rt.pso_q2t_gemm_0ulp_b4 || !g_metal_rt.pso_q2t_fused_swiglu_b1 ||
+                !g_metal_rt.pso_q2t_fused_swiglu_0ulp_b4 || !g_metal_rt.pso_q2t_fused_multi_b1 ||
+                !g_metal_rt.pso_q2t_amx_8x64_dirA || !g_metal_rt.pso_q2t_amx_64x64_dirA) ext_tiled_ok = 0;
 
             if (!ext_tiled_ok ||
                 !g_metal_rt.pso_embed || !g_metal_rt.pso_embed_f16 || !g_metal_rt.pso_embed_q4 ||

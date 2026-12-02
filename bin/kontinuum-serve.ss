@@ -28,6 +28,7 @@
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/mode-selector
+        :tao3k/kontinuum/server/hw-calibration
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/causal-dispatch
@@ -266,8 +267,24 @@
          (kv-dtype-req (or (getenv "KONTINUUM_KV_DTYPE" #f) "auto"))
          (max-seq-len (env-int "KONTINUUM_MAX_SEQ_LEN" 4096))
          (max-batch (env-int "KONTINUUM_MAX_BATCH" 16))
-         (tpb (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16))
-         (arena-blocks (env-int "KONTINUUM_ARENA_BLOCKS" 1024))
+         (tpb-env (getenv "KONTINUUM_TOKENS_PER_BLOCK" #f))
+         (tpb (if (and tpb-env (fx> (string-length tpb-env) 0))
+                (env-int "KONTINUUM_TOKENS_PER_BLOCK" 16)
+                (if (or (string=? dtype-req "ptq1_0") (string=? dtype-req "bonsai")) 64 16)))
+         (arena-blocks-env (getenv "KONTINUUM_ARENA_BLOCKS" #f))
+         (max-mem-mb (env-int "KONTINUUM_MAX_MEM_MB" 0))
+         (loop-overlay (getenv "KONTINUUM_LOOP_OVERLAY" #f))
+         (loop-core-start (env-int "KONTINUUM_LOOP_CORE_START" 24))
+         (loop-core-end (env-int "KONTINUUM_LOOP_CORE_END" 40))
+         (loop-max-passes (env-int "KONTINUUM_LOOP_MAX_PASSES" 3))
+         (loop-passes (env-int "KONTINUUM_LOOP_PASSES" 3))
+         (loop-coda-layers (env-int "KONTINUUM_LOOP_CODA_LAYERS" 12))
+         (loop-lora-alpha (let* ((s (getenv "KONTINUUM_LOOP_LORA_ALPHA" #f))
+                                 (n (and s (string->number s))))
+                            (if (real? n) (exact->inexact n) 32.0)))
+         (loop-omega (let* ((s (getenv "KONTINUUM_LOOP_OMEGA" #f))
+                            (n (and s (string->number s))))
+                       (if (real? n) (exact->inexact n) 0.5)))
          (prefill-chunk (env-int "KONTINUUM_PREFILL_CHUNK" 64))
          (pf-chunk-mode (or (getenv "KONTINUUM_PREFILL_CHUNK_MODE" #f) "adaptive"))
          (pf-chunk-max (if (string=? pf-chunk-mode "fixed")
@@ -284,7 +301,11 @@
     (displayln "  Loading (format=" format-req " dtype=" dtype-req " backend=" backend-req
                ") from " model-dir
                " | max_batch=" max-batch " prefill_chunk=" prefill-chunk " max_seq=" max-seq-len
-               " arena_blocks=" arena-blocks " tpb=" tpb)
+               " tpb=" tpb
+               (if (and (string? loop-overlay) (fx> (string-length loop-overlay) 0))
+                 (string-append " | loop_overlay=" loop-overlay " T=" (number->string loop-passes)
+                                " omega=" (number->string loop-omega))
+                 ""))
     (force-output)
     (let* ((t0 (now-s))
            (tok (c-kont-tok-load tok-path))
@@ -293,6 +314,14 @@
            (model (c-kont-model-load model-dir format-req dtype-req tpb))
            (_ (unless model
                 (error "Failed to load model" model-dir format-req dtype-req)))
+           (_ (when (and (string? loop-overlay) (fx> (string-length loop-overlay) 0))
+                (unless (fx= (c-kont-model-load-looped-adapter
+                               model loop-overlay loop-core-start loop-core-end
+                               loop-max-passes loop-passes loop-lora-alpha
+                               loop-coda-layers loop-omega) 1)
+                  (c-kont-model-destroy model)
+                  (c-kont-tok-destroy tok)
+                  (error "Failed to attach KONTINUUM_LOOP_OVERLAY" loop-overlay))))
            (model-name (resolve-model-identity model))
            (_ (unless (string=? kv-dtype-req "auto")
                 (let ((kv-dt-id (c-kont-dtype-parse kv-dtype-req)))
@@ -301,8 +330,28 @@
                     (error "Unsupported or incompatible KONTINUUM_KV_DTYPE for model" kv-dtype-req)))))
            (digit-tbl (build-digit-token-table tok (c-kont-model-vocab-size model)))
            (kv-bytes (c-kont-model-kv-block-bytes model))
+           ;; Declarative fail-closed physical memory budget governance:
+           ;; auto-cap default arena at 2.0 GiB on large-slab models (preventing 1024 x 153 MB = 157 GB OOM)
+           ;; and fail-closed whenever explicit KONTINUUM_MAX_MEM_MB would be exceeded.
+           (arena-blocks (if (and arena-blocks-env (fx> (string-length arena-blocks-env) 0))
+                           (env-int "KONTINUUM_ARENA_BLOCKS" 1024)
+                           (fxmin 1024 (fxmax 8 (quotient (* 2048 1024 1024) (fxmax 1 kv-bytes))))))
+           (arena-mb (quotient (* arena-blocks kv-bytes) (* 1024 1024)))
+           (_ (when (and (fx> max-mem-mb 0) (> arena-mb max-mem-mb))
+                (c-kont-model-destroy model)
+                (c-kont-tok-destroy tok)
+                (error "Fail-closed KONTINUUM_MAX_MEM_MB budget exceeded before arena creation"
+                       arena-mb max-mem-mb arena-blocks kv-bytes)))
            (arena (c-kont-arena-create arena-blocks kv-bytes))
            (engine (c-kont-engine-create backend-req model arena gpu-batch max-seq-len))
+           (rss-after-init-mb (quotient (c-kont-process-rss-kb) 1024))
+           (_ (when (and (fx> max-mem-mb 0) (> rss-after-init-mb max-mem-mb))
+                (c-kont-engine-destroy engine)
+                (c-kont-arena-destroy arena)
+                (c-kont-model-destroy model)
+                (c-kont-tok-destroy tok)
+                (error "Fail-closed KONTINUUM_MAX_MEM_MB physical footprint budget exceeded"
+                       rss-after-init-mb max-mem-mb)))
            (active-backend (c-kont-engine-backend-name engine))
            (w-dtype (c-kont-model-weight-dtype model))
            (det-flag (c-kont-linear-resolve-det-flag active-backend linear-mode-req w-dtype))
@@ -354,8 +403,10 @@
                   (unless (configure-kv-disk-store! st disk-dir disk-mb disk-fs)
                     (error "Failed to initialize KONTINUUM_KV_DISK_DIR" disk-dir)))))
            (_ (start-kv-prefetch-worker!))
-           (_ (calibrate-hardware-wave-curve! st))
            (_ (install-server-dag! st))
+           (_ (calibrate-hardware-wave-curve! st))
+           (_ (unless (fx= (hw-b-ridge) 16)
+                (hotswap-server-dag! st 'mixed (hw-b-ridge))))
            (_ (init-online-cut-solver! st))
            (ens-hdl (start-serve-ensemble-listener! st))
            (httpd (new-http-server

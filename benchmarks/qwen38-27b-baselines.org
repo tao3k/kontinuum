@@ -68,10 +68,40 @@ leaks on release:
 
 | Stress Scenario | Shared Prefix Prefill | Concurrent Batched Decode | Slabs (=prefill -> fork -> peak / cap=) | Prefix Sharing Proof | Peak RSS | Leak Check |
 |-----------------+-----------------------+---------------------------+-----------------------------------------+----------------------+----------+------------|
-| Base =T=1= (=P=64, K=4=) | =1,122.6 ms= (=57.0 tok/s=) | =12.09 tok/s= agg (=3.02=/stream) | =1 -> 1 -> 5 / 24= | =rc0=5= (=K+1=) | =5.64 GB= | =live=0, pseg=0= |
-| Base =T=1= (=P=64, K=8=) | =1,111.3 ms= (=57.6 tok/s=) | =15.92 tok/s= agg (=1.99=/stream) | =1 -> 1 -> 9 / 24= | =rc0=9= (=K+1=) | =5.64 GB= | =live=0, pseg=0= |
-| Base =T=1= (=P=128, K=4=) | =2,111.5 ms= (=60.6 tok/s=) | =12.49 tok/s= agg (=3.12=/stream) | =2 -> 2 -> 6 / 24= | =psrc=5= (=O(1)= seg) | =5.64 GB= | =live=0, pseg=0= |
-| Looped =T=3= (=P=64, K=4=) | =1,978.9 ms= (=32.3 tok/s=) | =7.51 tok/s= agg (=1.88=/stream) | =1 -> 1 -> 5 / 16= | =rc0=5= (=K+1=) | =9.56 GB= | =live=0, pseg=0= |
+| Base =T=1= (=P=64, K=4=) | =1,122.6 ms= (=57.0 tok/s=) | =12.09 tok/s= agg (=3.02=/stream) | =1 -> 1 -> 5 / 24= | =rc0=5= (=K+1=) | =5.64 GB= (res.) | =live=0, pseg=0= |
+| Base =T=1= (=P=64, K=8=) | =1,111.3 ms= (=57.6 tok/s=) | =15.92 tok/s= agg (=1.99=/stream) | =1 -> 1 -> 9 / 24= | =rc0=9= (=K+1=) | =5.64 GB= (res.) | =live=0, pseg=0= |
+| Base =T=1= (=P=128, K=4=) | =2,111.5 ms= (=60.6 tok/s=) | =12.49 tok/s= agg (=3.12=/stream) | =2 -> 2 -> 6 / 24= | =psrc=5= (=O(1)= seg) | =5.64 GB= (res.) | =live=0, pseg=0= |
+| Looped =T=3= (=P=64, K=4=) | =1,978.9 ms= (=32.3 tok/s=) | =7.51 tok/s= agg (=1.88=/stream) | =1 -> 1 -> 5 / 16= | =rc0=5= (=K+1=) | =9.56 GB= (res.) | =live=0, pseg=0= |
+
+#+BEGIN_QUOTE
+*Measurement Note*: The table above recorded macOS =MACH_TASK_BASIC_INFO.resident_size= (=(res.)=), which excludes wired Metal GPU buffers. In the Split-SoA =Q2T= + Scheme-DAG Serving wave below, =kont_process_rss_kb()= on Darwin was upgraded to =TASK_VM_INFO.phys_footprint= (exact Activity Monitor parity including wired Metal buffers and compressed pages).
+#+END_QUOTE
+
+** Split-SoA =Q2T= Zero-Duplicate Streaming Upload, =state_f16= GDN & Live 27B =kontinuum-serve= (Wave A)
+
+Wave A adds a lossless bijective Split-SoA 2-bit ternary format (=Q2T=: 34 B per
+128 weights = 32 B 16B-aligned =q = t + 1 in {0,1,2}= + 2 B FP16 scale) streamed
+directly from read-only GGUF =mmap= chunks (=<= 32 MB= staging buffer freed after
+upload + =madvise(MADV_DONTNEED)=), IEEE-754 =0x6400= FP16 magic unpack into
+FP32-exact accumulators (=Audit0ULP= literal =memcmp == 0=), 16.0 KB Direct-=A_f16=
+=8x64= (=B=2..24=) / =64x64= (=B>=25=) HW-transpose =Q2T= AMX, =FastCommodity=
+FP16 Gated DeltaNet =128x128= state DRAM (=state_f16=, halving 48L GDN state
+traffic =302 -> 151 MB/tok=), Scheme-owned Compute DAG flags (=looped-qwen35-ptq1=),
+and fail-closed =KONTINUUM_MAX_MEM_MB= physical footprint admission in
+=kontinuum-serve=.
+
+| Workload (Real 27B on Apple M2 Pro, 200 GB/s) | Measured Throughput / Latency | True =phys_footprint= | Regime & Verification |
+|-----------------------------------------------+-------------------------------+-----------------------+-----------------------|
+| Base =T=1= (64L) =B=1= Decode (=Audit0ULP= =Q2T=) | =9.07--9.49 tok/s= (=105.4--110.2 ms/tok=) | =8.62 GiB= (12 COW slabs) | =EXACT_0ULP_OK=, 64L CPU==Metal =1.12e-4=, top-1 exact |
+| Base =T=1= (64L) =B=1= Decode (=FastCommodity= =Q2T+state_f16=) | =9.26 tok/s= (=108.0 ms/tok=) | =8.62 GiB= | =FastCommodity= (hoisted =Q2T= + FP16 GDN state DRAM) |
+| Base =T=1= (64L) Prefill (=P=16 / P=64 / P=128=, =FastCommodity=) | =29.4 / 56.4 / 58.7 tok/s= (=34.0 / 17.8 / 17.0 ms/tok=) | =8.62 GiB= | 16 KB =8x64= / =64x64= HW-transpose =Q2T= AMX, =P=16= diff =0.0020=, top-1 exact |
+| Base =T=1= (64L) COW Batched Decode (=K=4=, =FastCommodity=) | =12.09 tok/s= agg (=330.9 ms/step=) | =8.63 GiB= | =shared=1=, =live=0, pseg=0= |
+| Base =T=1= (64L) COW Batched Decode (=K=8=, =FastCommodity=) | *=22.28 tok/s= agg* (=359.0 ms/step=, =2.79=/stream) | =8.63 GiB= | *1.40x* faster than Wave 7 (=15.92 tok/s=), *1.66x* faster than BW-norm =mlx-serve= (=13.4 tok/s=) |
+| Looped =T=3= (96L, =omega=0.5=) =B=1= Decode (=Audit0ULP=) | =5.45 tok/s= (=183.3 ms/tok=) | =9.63 GiB= (10 COW slabs) | =EXACT_0ULP_OK=, =ckpt_200.safetensors= |
+| Looped =T=3= (96L, =omega=0.5=) Prefill (=P=64=) / COW (=K=4=) | =32.2 tok/s= / =7.38 tok/s= agg (=541.7 ms/step=) | =9.70 GiB= | =stress_ok=1= (=shared=1, leak_free=1=) |
+| Live =kontinuum-serve= Base =T=1= (HTTP/SSE, =fast=, =KONTINUUM_MAX_MEM_MB=12288=) | Sync =822.0 ms= (=" Paris."=); SSE TTFT =848.6 ms=, ITL =110.1 ms= (="Paris"=) | =8,883 MB= (=8.67 GiB=) | Ready in =25.5 s= (incl. calib), =scheme_owned=true=, =SHUTDOWN_OK live=0 dram=0= |
+| Live =kontinuum-serve= Looped =T=3= (HTTP/SSE, =fast=, =KONTINUUM_LOOP_OVERLAY=) | Sync =1,236.8 ms= (=" Paris."=); SSE TTFT =1,485.8 ms=, ITL =197.7 ms= (="Paris"=) | =9,593 MB= (=9.37 GiB=) | Ready in =21.9 s= (incl. calib), =scheme_owned=true=, =SHUTDOWN_OK live=0 dram=0= |
+| Live =kontinuum-serve= Negative Control (=KONTINUUM_MAX_MEM_MB=2048=) | Fail-closed exit code =70= before serving | =8,837 MB > 2,048 MB= | Clean teardown of engine, arena, model, and tokenizer |
 
 * Root-Cause Attribution & Remaining Roofline Gap
 
@@ -103,25 +133,36 @@ leaks on release:
 ** Honest Remaining Gap vs Bandwidth-Normalized Official Baselines
 
 - *Concurrent Multi-Stream Serving*: At =K=8= concurrent streams on M2 Pro
-  (200 GB/s), Kontinuum achieves *=15.92 tok/s= aggregate in =5.64 GB= peak
-  RSS*, exceeding bandwidth-normalized =mlx-serve= on 24 GB M4 Pro
-  (=18.35 * 200/273 = 13.4 tok/s= in =12.1 GB= RAM) in less than half the RAM.
-- *Prefill*: M2 Pro =61.0 tok/s= (=P=128=, 64L hybrid GDN+GQA) reaches ~81% of
+  (200 GB/s), Kontinuum achieves *=22.28 tok/s= aggregate in =8.63 GiB= true
+  Darwin =phys_footprint=* (up *1.40x* from Wave 7's =15.92 tok/s= via 16 KB
+  =8x64= HW-transpose =Q2T= AMX + =state_f16= GDN), exceeding
+  bandwidth-normalized =mlx-serve= on 24 GB M4 Pro (=18.35 * 200/273 = 13.4
+  tok/s= in =12.1 GB= RAM) by *1.66x* in ~29% less physical RAM.
+- *Zero-Duplicate Memory Custody*: Streaming =PTQ1_0 -> Q2T= directly from
+  read-only GGUF =mmap= chunks (=<= 32 MB= staging + =madvise(MADV_DONTNEED)=)
+  eliminated the 5.8 GB duplicate raw Metal buffer copy that initially pushed
+  live 27B footprint to ~17 GB, stabilizing steady-state true =phys_footprint=
+  at =8.62--8.67 GiB= (=T=1=) and =9.37--9.70 GiB= (=T=3=), guarded by
+  fail-closed =KONTINUUM_MAX_MEM_MB= admission and 2 GiB auto-budgeting in
+  =kontinuum-serve=.
+- *Prefill*: M2 Pro =58.7--61.0 tok/s= (=P=128=, 64L hybrid GDN+GQA) reaches ~80% of
   M4 Pro compute-normalized PrismML =llama.cpp= =PQ2_0= (=126 tok/s= on M4 Pro
-  ~75 tok/s compute-normalized on M2 Pro) while keeping zero extra weight RAM.
+  ~75 tok/s compute-normalized on M2 Pro).
 - *Single-Stream =B=1= Decode*: Bandwidth-normalized PrismML =llama.cpp=
   =PQ2_0= (M4 Pro =22.9 tok/s= -> =16.8 tok/s= / =59.5 ms/tok= on M2 Pro, MTP
-  OFF) remains *1.77x* faster than Kontinuum's native =PTQ1_0= =9.49 tok/s=
-  (=105.3 ms/tok=). The remaining =45.8 ms/tok= breaks down into:
-  (a) =PTQ1_0= 15-op FP32 =floor(3^k * u)= decode arithmetic ceiling (~75--95
-  GB/s vs ~125--145 GB/s for 2-bit shift/mask =PQ2_0=, saving 12.5% weight RAM),
-  (b) ~29 ms of non-GEMM ops (48 GDN =128x128= state slabs = 288 MB DRAM/tok,
-  Conv1D, 16 GQA, FWHT), and
-  (c) MTP speculative draft heads (OFF here; official =mlx-serve= and PrismML
-  MTP ON numbers gain an additional +35%--41%).
+  OFF) remains *1.77x* faster than Kontinuum's single-stream =9.49 tok/s=
+  (=105.3 ms/tok=). The remaining gap is dominated by:
+  (a) 64L per-token dispatch + non-GEMM ops (48 GDN =128x128= state slabs =
+  151 MB DRAM/tok in =state_f16=, Conv1D, 16 GQA, FWHT),
+  (b) M2 Pro per-buffer cold DRAM ceiling (~104 GB/s measured on =Q2T= vs
+  200 GB/s peak theoretical), and
+  (c) MTP / self-speculative decoding (Wave B: =T=1 -> T=3= draft-free
+  self-speculation via Hybrid-SSM Step-Snapshot Ring + native Qwen3.5/Bonsai
+  MTP head + =ADR-0043= persistent SMP Lineage speculation).
 
 * Formal Guarantees Covering These Kernels & Stress Bounds
 
-- *Lean 4*: [[file:../dev/proofs/lean/Ptq1AlgebraicCollapseAndRoofline.lean][Ptq1AlgebraicCollapseAndRoofline.lean]] (exact telescoping identity for all 256 bytes + IEEE-754 FP32 exactness, uniform 8-lane/block zero-divergence bijection, dual-regime custody & 16--32 KiB SRAM bounds, concurrent =T=3= COW stress memory ceiling & zero-leak drain).
-- *Quint*: [[file:../dev/proofs/quint/ptq1-roofline-stress-regime/ptq1_roofline_stress_regime.qnt][ptq1_roofline_stress_regime.qnt]] (dual-regime dispatch custody, roofline invariants, and concurrent COW stress admission with adversarial negative-control mutants).
-- *CBMC*: [[file:../dev/proofs/cbmc/qwen35-ptq1-ops-c11/harness.c][qwen35-ptq1-ops-c11/harness.c]] (bit-accurate C11 verification of =PTQ1_0= algebraic collapse across all symbolic =uint8_t= bytes + =qwen35_ops.h= memory safety & involution with negative mutants).
+- *Lean 4*: [[file:../dev/proofs/lean/Ptq1AlgebraicCollapseAndRoofline.lean][Ptq1AlgebraicCollapseAndRoofline.lean]] (exact telescoping identity for all 256 bytes + IEEE-754 FP32 exactness, uniform 8-lane/block zero-divergence bijection, dual-regime custody & 16--32 KiB SRAM bounds, concurrent =T=3= COW stress memory ceiling & zero-leak drain) and [[file:../dev/proofs/lean/Ptq1Q2tBijectionAndServeDag.lean][Ptq1Q2tBijectionAndServeDag.lean]] (exact =PTQ1_0 <-> Q2T= 34 B/128-wt bijection, IEEE-754 =0x6400= FP16 magic unpack exactness, 16.0 KiB Direct-=A_f16= =8x64=/=64x64= SRAM bounds, Scheme-DAG =Audit0ULP= fail-closed mask, and zero-duplicate streaming upload budget).
+- *Quint*: [[file:../dev/proofs/quint/ptq1-roofline-stress-regime/ptq1_roofline_stress_regime.qnt][ptq1_roofline_stress_regime.qnt]] (dual-regime dispatch custody, roofline invariants, and concurrent COW stress admission) and [[file:../dev/proofs/quint/ptq1-q2t-dag-custody/ptq1_q2t_dag_custody.qnt][ptq1_q2t_dag_custody.qnt]] (Scheme-owned =Q2T= / =state_f16= / AMX prefill custody, zero-padded =B_pad= bounds, and fail-closed memory budget admission with 5 adversarial mutants).
+- *CBMC*: [[file:../dev/proofs/cbmc/qwen35-ptq1-ops-c11/harness.c][qwen35-ptq1-ops-c11/harness.c]] (bit-accurate C11 verification of =PTQ1_0= algebraic collapse + =qwen35_ops.h=) and [[file:../dev/proofs/cbmc/q2t-bijection-dag-c11/harness.c][q2t-bijection-dag-c11/harness.c]] (bit-accurate C11 verification of strided 16/8/2 =PTQ1_0 <-> Q2T= packing, =0x6400= FP16 magic, and =kont_dag_desc_validate= fail-closed rejection with 4 negative mutants).
+- *SysML v2*: [[file:../dev/sysml/compiler/structural-context/looped-recurrent-depth-ptq1.sysml][looped-recurrent-depth-ptq1.sysml]] (structural requirements for =Q2T= zero-duplicate streaming custody, =state_f16= GDN DRAM compression, Scheme-DAG sovereignty, and fail-closed =KONTINUUM_MAX_MEM_MB= admission).

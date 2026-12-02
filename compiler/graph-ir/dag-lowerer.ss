@@ -29,6 +29,10 @@
         +dag-metal-fused-qkv+
         +dag-cuda-splitk-gqa+
         +dag-cuda-ptq1-alg-collapse+
+        +dag-metal-ptq1-q2t+
+        +dag-metal-gdn-state-f16+
+        +dag-metal-ptq1-amx-prefill+
+        +dag-fast-only-flags-mask+
         +dag-scheme-owned+
         +dag-known-flags-mask+
         +dag-default-flags+
@@ -67,12 +71,20 @@
 (def +dag-metal-hybrid-lineage+ 128)        ;; (1 << 7)
 (def +dag-cuda-graph-capture+   256)        ;; (1 << 8)
 (def +dag-cuda-cross-layer-rms+ 512)        ;; (1 << 9)
-(def +dag-require-0ulp+         1024)       ;; (1 << 10)
-(def +dag-metal-fast-b1-decode+ 2048)       ;; (1 << 11) FastCommodity only
-(def +dag-metal-fused-qkv+      4096)       ;; (1 << 12)
+(def +dag-require-0ulp+            1024)       ;; (1 << 10)
+(def +dag-metal-fast-b1-decode+    2048)       ;; (1 << 11) FastCommodity only
+(def +dag-metal-fused-qkv+         4096)       ;; (1 << 12)
 (def +dag-cuda-splitk-gqa+         8192)       ;; (1 << 13) Split-8 Flash-Decoding GQA
 (def +dag-cuda-ptq1-alg-collapse+  16384)      ;; (1 << 14) Algebraic-Collapse PTQ1_0 GEMM/Matvec
+(def +dag-metal-ptq1-q2t+          32768)      ;; (1 << 15) Lossless bijective Split-SoA Q2T (0-ULP safe)
+(def +dag-metal-gdn-state-f16+     65536)      ;; (1 << 16) FastCommodity only: FP16 GDN state DRAM
+(def +dag-metal-ptq1-amx-prefill+  131072)     ;; (1 << 17) FastCommodity only: 16KB Direct-A AMX prefill
 (def +dag-scheme-owned+            #x80000000) ;; (1 << 31)
+
+(def +dag-fast-only-flags-mask+
+  (bitwise-ior +dag-metal-fast-b1-decode+
+               +dag-metal-gdn-state-f16+
+               +dag-metal-ptq1-amx-prefill+))
 
 (def +dag-default-flags+
   (bitwise-ior +dag-cpu-gqa-parallel+
@@ -87,12 +99,13 @@
                +dag-cuda-cross-layer-rms+
                +dag-metal-fused-qkv+
                +dag-cuda-splitk-gqa+
-               +dag-cuda-ptq1-alg-collapse+))
+               +dag-cuda-ptq1-alg-collapse+
+               +dag-metal-ptq1-q2t+))
 
 (def +dag-known-flags-mask+
   (bitwise-ior +dag-default-flags+
                +dag-require-0ulp+
-               +dag-metal-fast-b1-decode+
+               +dag-fast-only-flags-mask+
                +dag-scheme-owned+))
 
 ;;; Hardware ceiling bounds enforced fail-closed by both Scheme and C11 validator.
@@ -267,7 +280,7 @@
                             (att  (emit! 'mla-attn     (list wuk pdkv pkr)))
                             (wuv  (emit! 'mla-wuv-proj (list att))))
                        wuv))
-                    ((hybrid-ssm-moe)
+                    ((hybrid-ssm-moe looped-qwen35-ptq1)
                      (let* ((pqkv (emit! 'ssm-qkv-proj (list n1)))
                             (pz   (emit! 'ssm-z-proj   (list n1)))
                             (pa   (emit! 'ssm-a-proj   (list n1)))
@@ -281,7 +294,8 @@
                  (wo (emit! 'o-proj (list att-out)))
                  (n2 (emit! 'residual-rms-ffn (list prev wo)))
                  (ffn-out
-                  (if (eq? arch-kind 'gqa-dense)
+                  (if (or (eq? arch-kind 'gqa-dense)
+                          (eq? arch-kind 'looped-qwen35-ptq1))
                     (let* ((pg (emit! 'gate-proj  (list n2)))
                            (pu (emit! 'up-proj    (list n2)))
                            (sw (emit! 'swiglu-act (list pg pu)))
@@ -396,6 +410,10 @@
                   (not (= (bitwise-and d.flags +dag-require-0ulp+) 0)))
               (not (= (bitwise-and d.flags +dag-metal-fast-b1-decode+) 0)))
          'audit-forbids-fast-b1-decode)
+        ((and (or require-0ulp?
+                  (not (= (bitwise-and d.flags +dag-require-0ulp+) 0)))
+              (not (= (bitwise-and d.flags +dag-fast-only-flags-mask+) 0)))
+         'audit-forbids-fast-only-flag)
         ((or (fx< d.cpu-gqa-min-ops 0) (fx> d.cpu-gqa-min-ops +dag-max-cpu-min-ops+)
              (fx< d.cpu-mla-min-ops 0) (fx> d.cpu-mla-min-ops +dag-max-cpu-min-ops+)
              (fx< d.cpu-ssm-min-ops 0) (fx> d.cpu-ssm-min-ops +dag-max-cpu-min-ops+))
@@ -421,13 +439,13 @@
 ;;; to detect layer-count changes in O(1) without rebuilding the Compute DAG.
 (def (arch-unfused-node-count (arch-kind : :symbol) (n-layers : :fixnum))
   => :fixnum
-  (let ((layers (if (fx> n-layers 0) n-layers 1))
-        (per-layer (case arch-kind
-                     ((mla-moe)        15)
-                     ((hybrid-ssm-moe) 14)
-                     ((gqa-moe)        13)
-                     (else             12))))
-    (fx+ 4 (fx* per-layer layers))))
+    (let ((layers (if (fx> n-layers 0) n-layers 1))
+          (per-layer (case arch-kind
+                       ((mla-moe)            15)
+                       ((hybrid-ssm-moe)     14)
+                       ((gqa-moe looped-qwen35-ptq1) 13)
+                       (else                 12))))
+      (fx+ 4 (fx* per-layer layers))))
 
 (def +dag-topology-flags-mask+
   (bitwise-ior +dag-metal-moe-fused-gu+
@@ -451,8 +469,12 @@
          (allow-fast-b1? (and (not audit-0ulp?) (not is-prefill?)))
          (base-flags0 (bitwise-ior +dag-default-flags+
                                    +dag-scheme-owned+
-                                   (if audit-0ulp? +dag-require-0ulp+ 0)
-                                   (if allow-fast-b1? +dag-metal-fast-b1-decode+ 0)))
+                                   (if audit-0ulp?
+                                     +dag-require-0ulp+
+                                     (bitwise-ior
+                                       (if allow-fast-b1? +dag-metal-fast-b1-decode+ 0)
+                                       +dag-metal-gdn-state-f16+
+                                       +dag-metal-ptq1-amx-prefill+))))
          ;; Prefill waves already saturate SMs via high `B * n_heads`; reserve Split-8 GQA
          ;; for decode and mixed long-context waves unless explicitly overridden.
          (base-flags (if is-prefill?
@@ -508,7 +530,13 @@
       (when (env-str-eq? "KONTINUUM_CUDA_SPLITK_GQA" "0")
         (set! flags (flag-clear flags +dag-cuda-splitk-gqa+)))
       (when (env-str-eq? "KONTINUUM_CUDA_PTQ1_ALG_COLLAPSE" "0")
-        (set! flags (flag-clear flags +dag-cuda-ptq1-alg-collapse+))))
+        (set! flags (flag-clear flags +dag-cuda-ptq1-alg-collapse+)))
+      (when (env-str-eq? "KONTINUUM_PTQ1_Q2T" "0")
+        (set! flags (flag-clear flags +dag-metal-ptq1-q2t+)))
+      (when (env-str-eq? "KONTINUUM_GDN_STATE_F16" "0")
+        (set! flags (flag-clear flags +dag-metal-gdn-state-f16+)))
+      (when (env-str-eq? "KONTINUUM_PTQ1_AMX_PREFILL" "0")
+        (set! flags (flag-clear flags +dag-metal-ptq1-amx-prefill+))))
     ;; Explicit declarative alist overrides (Scheme caller control plane).
     (when (pair? overrides)
       (unless (alist-opt-bool overrides 'cpu-gqa-parallel? #t)
@@ -539,6 +567,12 @@
         (set! flags (flag-clear flags +dag-cuda-ptq1-alg-collapse+)))
       (unless (alist-opt-bool overrides 'metal-fast-b1-decode? allow-fast-b1?)
         (set! flags (flag-clear flags +dag-metal-fast-b1-decode+)))
+      (unless (alist-opt-bool overrides 'metal-ptq1-q2t? #t)
+        (set! flags (flag-clear flags +dag-metal-ptq1-q2t+)))
+      (unless (alist-opt-bool overrides 'metal-gdn-state-f16? (not audit-0ulp?))
+        (set! flags (flag-clear flags +dag-metal-gdn-state-f16+)))
+      (unless (alist-opt-bool overrides 'metal-ptq1-amx-prefill? (not audit-0ulp?))
+        (set! flags (flag-clear flags +dag-metal-ptq1-amx-prefill+)))
       (set! cpu-gqa-min (clamp-fixnum (alist-opt-int overrides 'cpu-gqa-min-ops cpu-gqa-min) 0 +dag-max-cpu-min-ops+))
       (set! cpu-mla-min (clamp-fixnum (alist-opt-int overrides 'cpu-mla-min-ops cpu-mla-min) 0 +dag-max-cpu-min-ops+))
       (set! cpu-ssm-min (clamp-fixnum (alist-opt-int overrides 'cpu-ssm-min-ops cpu-ssm-min) 0 +dag-max-cpu-min-ops+))
@@ -673,4 +707,7 @@
           (cons "metal_fused_swiglu_max_b" d.metal-fused-swiglu-max-b)
           (cons "metal_multi_proj_max_b" d.metal-multi-proj-max-b)
           (cons "cuda_graph_max_batch" d.cuda-graph-max-batch)
-          (cons "cuda_splitk_gqa" (flag-on? d.flags +dag-cuda-splitk-gqa+)))))
+          (cons "cuda_splitk_gqa" (flag-on? d.flags +dag-cuda-splitk-gqa+))
+          (cons "metal_ptq1_q2t" (flag-on? d.flags +dag-metal-ptq1-q2t+))
+          (cons "metal_gdn_state_f16" (flag-on? d.flags +dag-metal-gdn-state-f16+))
+          (cons "metal_ptq1_amx_prefill" (flag-on? d.flags +dag-metal-ptq1-amx-prefill+)))))

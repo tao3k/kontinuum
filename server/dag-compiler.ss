@@ -47,11 +47,14 @@
   (fx-counter-set! *dag-o1-repair-count* 0))
 
 ;;; Derive canonical Compute DAG architecture kind from loaded native model metadata.
+;;; `KONT_DTYPE_PTQ1_0 = 11` on a dense Hybrid-SSM model maps to `'looped-qwen35-ptq1`.
 (def (model->dag-arch-kind model)
   => :symbol
-  (let ((sk (c-kont-model-state-kind model))
-        (ne (c-kont-model-n-routed-experts model)))
+  (let ((sk  (c-kont-model-state-kind model))
+        (ne  (c-kont-model-n-routed-experts model))
+        (wdt (c-kont-model-weight-dtype model)))
     (cond
+      ((and (fx= sk 2) (fx= ne 0) (fx= wdt 11)) 'looped-qwen35-ptq1)
       ((fx= sk 2) 'hybrid-ssm-moe)
       ((fx= sk 1) 'mla-moe)
       ((fx> ne 0) 'gqa-moe)
@@ -249,7 +252,10 @@
               ("metal_moe_rms_min_batch" d.metal-moe-rms-min-batch)
               ("metal_fused_swiglu_max_b" d.metal-fused-swiglu-max-b)
               ("metal_multi_proj_max_b" d.metal-multi-proj-max-b)
-              ("cuda_graph_max_batch" d.cuda-graph-max-batch)))
+              ("cuda_graph_max_batch" d.cuda-graph-max-batch)
+              ("metal_ptq1_q2t" (not (= (bitwise-and eng-flags +dag-metal-ptq1-q2t+) 0)))
+              ("metal_gdn_state_f16" (not (= (bitwise-and eng-flags +dag-metal-gdn-state-f16+) 0)))
+              ("metal_ptq1_amx_prefill" (not (= (bitwise-and eng-flags +dag-metal-ptq1-amx-prefill+) 0)))))
       (hash ("owner" (if owned? "gerbil-scheme" "default-c11-fallback"))
             ("scheme_owned" owned?)
             ("dag_digest_fnv64" (number->string eng-digest 16))

@@ -76,6 +76,8 @@
             (check (> c-dig 0) => #t)))
         (list (list 'apple-metal #t 16 '())
               (list 'apple-metal #f 8  '((metal-moe-4sg? . #f) (metal-mla-amx? . #f)))
+              (list 'apple-metal #f 16 '((metal-ptq1-q2t? . #t) (metal-gdn-state-f16? . #t) (metal-ptq1-amx-prefill? . #t)))
+              (list 'apple-metal #t 16 '((metal-ptq1-q2t? . #f)))
               (list 'cpu-c11     #t 12 '((cpu-gqa-min-ops . 0) (cpu-mla-min-ops . 0)))
               (list 'cuda-sm90   #t 32 '((cuda-graph-max-batch . 16) (cuda-cross-layer-rms? . #f))))))
 
@@ -90,7 +92,7 @@
             (check (< (lowered-dag-fused-nodes gpu-dag) (lowered-dag-unfused-nodes gpu-dag)) => #t)
             (check (lowered-dag-generation repaired) => 2)
             (check (lowered-dag-equivalent? repaired cold) => #t)))
-        '(gqa-dense gqa-moe mla-moe hybrid-ssm-moe)))
+        '(gqa-dense gqa-moe mla-moe hybrid-ssm-moe looped-qwen35-ptq1)))
 
     (test-case "Fail-closed custody non-downgrade, bounds, and forged digest rejection on C11 engine"
       (let* ((m     (c-kont-model-create 2 128 4 2 256 64 8 8801))
@@ -127,14 +129,24 @@
                    eng 2 1 oob-dig (lowered-dag-flags good)
                    786432 786432 786432 16 512 8 16 48 99 8)
                  => 0))
-        ;; FastCommodity B=1 decode bit combined with Audit0ULP MUST be rejected fail-closed
-        (let* ((bad-flags (bitwise-ior (lowered-dag-flags good) +dag-metal-fast-b1-decode+))
-               (bad-dig   (c-kont-dag-desc-compute-digest-fields
-                            bad-flags 786432 786432 786432 16 512 8 16 48 32)))
-          (check (c-kont-engine-install-scheme-dag
-                   eng 2 1 bad-dig bad-flags
-                   786432 786432 786432 16 512 8 16 48 32 9)
-                 => 0))
+        ;; FastCommodity-only bits (fast-b1-decode, gdn-state-f16, ptq1-amx-prefill)
+        ;; combined with Audit0ULP MUST ALL be rejected fail-closed in BOTH Scheme and C11!
+        (for-each
+          (lambda (fast-bit)
+            (let* ((bad-flags (bitwise-ior (lowered-dag-flags good) fast-bit))
+                   (bad-dig   (c-kont-dag-desc-compute-digest-fields
+                                bad-flags 786432 786432 786432 16 512 8 16 48 32))
+                   (bad-dag   (make-lowered-dag
+                                bad-dig bad-flags 786432 786432 786432 16 512 8 16 48 32
+                                9 'apple-metal 'looped-qwen35-ptq1 'mixed #t 56 32 24 '())))
+              (check (not (eq? (validate-lowered-dag bad-dag #t) 'ok)) => #t)
+              (check (c-kont-engine-install-scheme-dag
+                       eng 2 1 bad-dig bad-flags
+                       786432 786432 786432 16 512 8 16 48 32 9)
+                     => 0)))
+          (list +dag-metal-fast-b1-decode+
+                +dag-metal-gdn-state-f16+
+                +dag-metal-ptq1-amx-prefill+))
         ;; Active engine DAG MUST remain unchanged after all rejections
         (check (= (c-kont-engine-active-dag-digest eng) (lowered-dag-digest good)) => #t)
         (check (c-kont-engine-active-dag-generation eng) => 5)

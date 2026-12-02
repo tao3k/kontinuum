@@ -59,6 +59,17 @@ typedef struct {
     id<MTLComputePipelineState> pso_ptq1_amx_half_16x64;
     id<MTLComputePipelineState> pso_ptq1_amx_half_64x64;
     id<MTLComputePipelineState> pso_ptq1_amx_half_64x64_dirA;
+    /* Split-SoA 2-bit Ternary (`Q2T`) bijective PTQ1_0 runtime kernels (`shaders_q2t.h`). */
+    id<MTLComputePipelineState> pso_ptq1_to_q2t_repack;
+    id<MTLComputePipelineState> pso_f32_to_f16_pad;
+    id<MTLComputePipelineState> pso_q2t_gemv_b1_nr2;
+    id<MTLComputePipelineState> pso_q2t_gemv_b1_nr4;
+    id<MTLComputePipelineState> pso_q2t_gemm_0ulp_b4;
+    id<MTLComputePipelineState> pso_q2t_fused_swiglu_b1;
+    id<MTLComputePipelineState> pso_q2t_fused_swiglu_0ulp_b4;
+    id<MTLComputePipelineState> pso_q2t_fused_multi_b1;
+    id<MTLComputePipelineState> pso_q2t_amx_8x64_dirA;
+    id<MTLComputePipelineState> pso_q2t_amx_64x64_dirA;
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
     id<MTLComputePipelineState> pso_gemm_f16_8x64;
     id<MTLComputePipelineState> pso_gemm_f16_16x64;
@@ -336,6 +347,7 @@ typedef struct kont_metal_ctx {
     void               *mla_moe_ext;
     void               *hybrid_ssm_ext;
     void               *looped_ext;
+    void               *q2t_ext;
     kont_model_spec_t   spec;
     uint64_t            spec_op_dispatches;
     /* Lowered 64-byte Scheme Compute DAG descriptor stamped on submit (zero getenv()). */
@@ -540,6 +552,38 @@ int      kont_metal_looped_encode_lora_add(kont_metal_ctx_t *mc, id<MTLComputeCo
                                            int is_coda, uint32_t idx, int32_t p_idx, int target_id,
                                            id<MTLBuffer> bufX, id<MTLBuffer> bufY, uint32_t B);
 int      kont_metal_looped_has_mlp_up_lora(kont_metal_ctx_t *mc, int is_coda, uint32_t idx);
+
+/* Split-SoA 2-bit Ternary (`Q2T`) bijective PTQ1_0 runtime (`metal_q2t.m`). */
+typedef void (*kont_ptq1_visit_fn)(void *user, id<MTLBuffer> orig, kont_dtype_t dt, uint32_t N, uint32_t K);
+void          kont_metal_hybrid_ssm_for_each_ptq1(kont_metal_ctx_t *mc, void *user, kont_ptq1_visit_fn fn);
+void          kont_metal_q2t_destroy(void *ext_ptr);
+id<MTLBuffer> kont_metal_q2t_upload_direct(id<MTLDevice> dev, kont_metal_ctx_t *mc,
+                                           const kont_weight_tensor_t *wt, uint32_t rows, uint32_t cols);
+void          kont_metal_q2t_finish_upload(kont_metal_ctx_t *mc);
+id<MTLBuffer> kont_metal_q2t_resolve_raw_ptq1(kont_metal_ctx_t *mc, id<MTLBuffer> bufW, uint32_t N, uint32_t K);
+int           kont_metal_q2t_ensure_repacked(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc);
+id<MTLBuffer> kont_metal_q2t_lookup(const kont_metal_ctx_t *mc, id<MTLBuffer> orig, uint32_t N, uint32_t K);
+int           kont_metal_q2t_f32_to_f16_pad(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                            id<MTLComputeCommandEncoder> enc,
+                                            id<MTLBuffer> bufA, uint32_t B, uint32_t K,
+                                            int32_t deterministic_gemm);
+int           kont_metal_q2t_encode_gemm_f16a(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                              id<MTLComputeCommandEncoder> enc,
+                                              id<MTLBuffer> bufA, int b_pad_f16,
+                                              id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                              uint32_t B, uint32_t N, uint32_t K,
+                                              int32_t deterministic_gemm);
+int           kont_metal_q2t_encode_fused_swiglu(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                 id<MTLComputeCommandEncoder> enc,
+                                                 id<MTLBuffer> bufA, id<MTLBuffer> bufWg, id<MTLBuffer> bufWu,
+                                                 id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H,
+                                                 int32_t deterministic_gemm);
+int           kont_metal_q2t_encode_fused_multi_b1(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                   id<MTLComputeCommandEncoder> enc,
+                                                   id<MTLBuffer> bufA, uint32_t n_outs,
+                                                   id<MTLBuffer> const *bufWs, id<MTLBuffer> const *bufCs,
+                                                   const uint32_t *Ns, uint32_t B, uint32_t K);
+int32_t       kont_metal_verify_q2t_0ulp(void);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */
