@@ -164,6 +164,9 @@ verify-quint:
     quint typecheck dev/proofs/quint/transactional-plan-rollback/batched_tree_srfi226_repair.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/batched_tree_srfi226_repair.qnt
     quint run --invariant=treeRepairSafetyInv --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/batched_tree_srfi226_repair.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/distributed_tree_race_cancel.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/distributed_tree_race_cancel.qnt
+    quint run --invariant=distributedRaceSafetyInv --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/distributed_tree_race_cancel.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -202,6 +205,7 @@ verify-lean:
     lean -DwarningAsError=true dev/proofs/lean/ModelSpecDecoupling.lean
     lean -DwarningAsError=true dev/proofs/lean/Srfi226ByteDfaCowRepair.lean
     lean -DwarningAsError=true dev/proofs/lean/BatchedTreeSrfi226Repair.lean
+    lean -DwarningAsError=true dev/proofs/lean/DistributedTreeRaceCancel.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

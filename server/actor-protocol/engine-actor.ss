@@ -210,6 +210,37 @@
                                              (parameterize ((current-actor-host eff-host)) (exec-tree))
                                              (exec-tree))))))
                                    (serve))
+                                  (['tree-repair-race-shard race-id req-id prompt-str max-toks dfa-regex ckpt-delim
+                                    prefix-max-steps branch-specs race-mode max-repairs]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (let ((in-reply @envelope))
+                                     (spawn/name (list 'kont-tree-shard race-id req-id)
+                                       (lambda ()
+                                         (let ((exec-sh
+                                                (lambda ()
+                                                  (with-actor-context `((race-id . ,race-id)
+                                                                        (req-id . ,req-id)
+                                                                        (linear-mode . ,s.linear-mode))
+                                                    (lambda ()
+                                                      (let ((info
+                                                             (with-catch
+                                                               (lambda (e) `((error . ,(error-message e))))
+                                                               (lambda ()
+                                                                 (run-batched-tree-srfi226-repair!
+                                                                   s req-id prompt-str max-toks dfa-regex
+                                                                   ckpt-delim prefix-max-steps
+                                                                   branch-specs race-mode max-repairs
+                                                                   race-id: race-id)))))
+                                                        (send-reply! info in-reply)))))))
+                                           (if eff-host
+                                             (parameterize ((current-actor-host eff-host)) (exec-sh))
+                                             (exec-sh))))))
+                                   (serve))
+                                  (['cancel-tree-race race-id]
+                                   (atomic-fxbox-fetch-add! s.actor-rpc-calls 1 (memory-order relaxed))
+                                   (cancel-tree-race! race-id)
+                                   (--> 'cancelled)
+                                   (serve))
                                   ('stop
                                    (--> 'stopped)))))))
                      (if eff-host

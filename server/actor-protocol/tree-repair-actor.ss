@@ -24,15 +24,50 @@
 
 (import :std/control
         :std/sync/atomic
+        :std/sync/mutex-guard
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
-(export run-batched-tree-srfi226-repair!)
+(export run-batched-tree-srfi226-repair!
+        cancel-tree-race!)
 
 (def %tree-branch-repair-tag (make-continuation-prompt-tag 'kont-tree-branch-repair))
+
+;; Phase 19B: Lock-safe race cancellation registry (`race-id -> AtomicFxBox`).
+;; Supports pre-cancel arrival (cancel arrives before worker enters wave 0) with zero race.
+(def %race-cancel-mu (make-mutex 'kont-race-cancel))
+(def %race-cancel-map (make-hash-table))
+
+(def (acquire-race-cancel-box! (race-id : :string))
+  => AtomicFxBox
+  (do-with-lock %race-cancel-mu
+    (let ((existing (hash-get %race-cancel-map race-id)))
+      (if existing
+        existing
+        (let ((b (make-atomic-fxbox 0)))
+          (hash-put! %race-cancel-map race-id b)
+          b)))))
+
+(def (cancel-tree-race! (race-id : :string))
+  => :boolean
+  (let ((b (do-with-lock %race-cancel-mu
+             (let ((existing (hash-get %race-cancel-map race-id)))
+               (if existing
+                 existing
+                 (let ((fresh (make-atomic-fxbox 1)))
+                   (hash-put! %race-cancel-map race-id fresh)
+                   fresh))))))
+    (atomic-fxbox-set! b 1 (memory-order release))
+    #t))
+
+(def (release-race-cancel-box! (race-id : :string))
+  => :void
+  (do-with-lock %race-cancel-mu
+    (hash-remove! %race-cancel-map race-id))
+  (void))
 
 (defstruct tree-branch
   ((idx              :  :fixnum)
@@ -206,7 +241,8 @@
                                           (prefix-max-steps : :fixnum)
                                           (branch-specs : :list)
                                           (race-mode : :symbol)
-                                          (max-repairs : :fixnum))
+                                          (max-repairs : :fixnum)
+                                          (race-id :? :string := #f))
   => :list
   (using (s st :- server-state)
     (let* ((V (c-kont-model-vocab-size s.model))
@@ -216,6 +252,7 @@
            (max-blocks (fx+ (fxquotient s.max-seq-len (fxmax 1 s.tokens-per-block)) 4))
            (slabs-before (c-kont-arena-live-blocks s.arena))
            (cow-base (c-kont-arena-cow-copy-blocks s.arena))
+           (cancel-box (and race-id (acquire-race-cancel-box! race-id)))
            (dfa (compile-regex->c-dfa (parse-regex-string dfa-regex)))
            (work-seq #f)
            (root-ckpt-seq #f)
@@ -294,13 +331,24 @@
                     (losers-pruned 0)
                     (batched-waves 0)
                     (max-wave-batch 0)
+                    (cancelled-by-coord? #f)
                     (max-iters (fx* (fx+ suf-budget 4) (fx+ max-repairs 2))))
                 (let wave-lp ((iter 0 :- :fixnum))
                   (let ((actives (filter (lambda ((b :- tree-branch)) (eq? b.status 'active)) branches)))
-                    (when (and (pair? actives)
-                               (fx< iter max-iters)
-                               (or (not (eq? race-mode 'race-first-valid))
-                                   (fx< (atomic-fxbox-ref winner-box (memory-order acquire)) 0)))
+                    (if (and cancel-box (fx> (atomic-fxbox-ref cancel-box (memory-order acquire)) 0))
+                      (begin
+                        (set! cancelled-by-coord? #t)
+                        (for-each
+                          (lambda ((b :- tree-branch))
+                            (when (eq? b.status 'active)
+                              (set! b.status 'cancelled)
+                              (release-branch-seq! b)
+                              (set! losers-pruned (fx+ losers-pruned 1))))
+                          branches))
+                      (when (and (pair? actives)
+                                 (fx< iter max-iters)
+                                 (or (not (eq? race-mode 'race-first-valid))
+                                     (fx< (atomic-fxbox-ref winner-box (memory-order acquire)) 0)))
                       (c-kont-batch-reset s.bctx)
                       (let ((staged '()))
                         (for-each
@@ -387,7 +435,7 @@
                                             (rewind-branch-isolated! s b root-ckpt-seq ckpt-pos ckpt-tok
                                                                      ckpt-dfa max-repairs abort-info))))))
                                   (eval-lp (cdr bs) (fx+ slot 1)))))))
-                      (wave-lp (fx+ iter 1))))))
+                      (wave-lp (fx+ iter 1)))))))
 
                 ;; Phase 4: Collect summaries, release root checkpoint, verify 0 leaked COW slabs.
                 (let* ((br-summaries
@@ -429,6 +477,7 @@
                       (batched-waves . ,batched-waves)
                       (winner-idx . ,win-idx)
                       (losers-pruned . ,losers-pruned)
+                      (cancelled-by-coordinator . ,cancelled-by-coord?)
                       (total-repairs . ,tot-repairs)
                       (total-srfi226-aborts . ,tot-aborts)
                       (cow-copy-blocks . ,cow-delta)
@@ -436,6 +485,7 @@
                       (cow-slabs-after . ,slabs-after)
                       (branches . ,br-summaries))))))))
         (begin
+          (when race-id (release-race-cancel-box! race-id))
           (for-each destroy-branch-resources! branches)
           (when root-ckpt-seq (c-kont-seq-release-all root-ckpt-seq))
           (when work-seq (c-kont-seq-release-all work-seq))
@@ -451,13 +501,14 @@
                                        (branch-specs : :list)
                                        (race-mode : :symbol)
                                        (max-repairs : :fixnum)
-                                       direct?: (direct? : :boolean := #f))
+                                       direct?: (direct? : :boolean := #f)
+                                       race-id: (race-id :? :string := #f))
   => :list
   (let ((run-it
          (lambda ()
            (execute-batched-tree-repair-direct!
              st req-id prompt-str max-toks dfa-regex ckpt-delim
-             prefix-max-steps branch-specs race-mode max-repairs))))
+             prefix-max-steps branch-specs race-mode max-repairs race-id))))
     (if direct?
       (run-it)
       (enqueue-scheduler-exclusive! st run-it))))

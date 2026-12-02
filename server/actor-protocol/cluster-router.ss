@@ -277,6 +277,124 @@
       `((reclaimed . ,(atomic-fxbox-ref total-box (memory-order acquire)))
         (cluster-epoch . ,new-ep)))))
 
+;; Phase 19B: Cross-Node Distributed Parallel SRFI-226/230 Tree-Race with
+;; Fail-Closed Audit0ULP Shard Custody, Unique SRFI-230 Atomic CAS Winner,
+;; Monotonic Cluster-Epoch Advance, and Live Remote `['cancel-tree-race ...]` Broadcast.
+(def (alist-get/cr al k (defval #f))
+  (let ((p (and (list? al) (assq k al))))
+    (if p (cdr p) defval)))
+
+(def (dispatch-distributed-tree-race! (cs : cluster-state)
+                                      (race-id : :string)
+                                      (prompt-str : :string)
+                                      (dfa-regex : :string)
+                                      (ckpt-delim :? :string)
+                                      (prefix-max-steps : :fixnum)
+                                      (shard-configs : :list)
+                                      (max-repairs : :fixnum)
+                                      (require-0ulp? : :boolean))
+  => :list
+  (using (s cs :- cluster-state)
+    (let* ((ctx-audit? (equal? (actor-context-ref 'linear-mode) "audit"))
+           (eff-req-0ulp? (or require-0ulp? ctx-audit?)))
+      (let-values (((admitted excluded-fast-n)
+                    (do-with-lock s.mu
+                      (let* ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+                             (healthy (filter worker-healthy? s.workers))
+                             (ok-ws (filter (lambda (w) (worker-admitted? ce eff-req-0ulp? w)) healthy))
+                             (excl (fx- (length healthy) (length ok-ws))))
+                        (when (and (null? ok-ws) eff-req-0ulp?)
+                          (atomic-fxbox-fetch-add! s.audit-rejects-b 1 (memory-order relaxed)))
+                        (values ok-ws excl)))))
+        (if (null? admitted)
+          `((error . ,(if eff-req-0ulp? 'audit-0ulp-fail-closed 'cluster-unavailable))
+            (require-0ulp . ,eff-req-0ulp?)
+            (excluded-fast-shards . ,excluded-fast-n))
+          (let* ((wvec (list->vector admitted))
+                 (nw (vector-length wvec))
+                 (n-shards (fxmin nw (length shard-configs)))
+                 (assignments
+                  (let lp ((i 0) (cfgs shard-configs) (acc '()))
+                    (if (or (fx>= i n-shards) (null? cfgs))
+                      (reverse acc)
+                      (lp (fx+ i 1) (cdr cfgs) (cons (cons (vector-ref wvec i) (car cfgs)) acc)))))
+                 (results (make-vector n-shards #f))
+                 (win-box (make-atomic-fxbox -1))
+                 (win-node-box (box #f))
+                 (win-json-box (box ""))
+                 (cancel-bcast-box (make-atomic-fxbox 0))
+                 (run-race
+                  (lambda ()
+                    (with-actor-nursery
+                      (lambda (an)
+                        (let lp ((xs assignments) (k 0))
+                          (when (pair? xs)
+                            (let* ((pair (car xs))
+                                   (w (car pair))
+                                   (cfg (cdr pair))
+                                   (sh-max-toks (list-ref cfg 0))
+                                   (sh-branches (list-ref cfg 1))
+                                   (idx k))
+                              (nursery-spawn-actor/name an (list 'kont-dist-race race-id idx)
+                                (lambda ()
+                                  (let ((res
+                                         (with-catch
+                                           (lambda (e) `((error . ,(error-message e))))
+                                           (lambda ()
+                                             (engine-actor-call
+                                               (cluster-worker-peer w)
+                                               ['tree-repair-race-shard race-id
+                                                 (string-append race-id "-sh" (number->string idx))
+                                                 prompt-str sh-max-toks dfa-regex ckpt-delim
+                                                 prefix-max-steps sh-branches 'race-first-valid max-repairs]
+                                               timeout: 30.0)))))
+                                    (atomic-fxbox-fetch-add! (cluster-worker-served-b w) 1 (memory-order relaxed))
+                                    (vector-set! results idx
+                                      (append `((shard-idx . ,idx) (node-id . ,(cluster-worker-node-id w))) res))
+                                    (let ((widx (alist-get/cr res 'winner-idx -1)))
+                                      (when (and (fixnum? widx) (fx>= widx 0))
+                                        (when (fx= (atomic-fxbox-compare-and-swap! win-box -1 idx) -1)
+                                          (set-box! win-node-box (cluster-worker-node-id w))
+                                          (let* ((brs (alist-get/cr res 'branches '()))
+                                                 (wbr (and (pair? brs) (fx< widx (length brs)) (list-ref brs widx))))
+                                            (when wbr
+                                              (set-box! win-json-box (alist-get/cr wbr 'full-text ""))))
+                                          (do-with-lock s.mu (bump-cluster-epoch-locked! s #f))
+                                          ;; Broadcast live remote cancel to EVERY losing sibling worker!
+                                          (let clp ((ys assignments) (j 0))
+                                            (when (pair? ys)
+                                              (unless (fx= j idx)
+                                                (let ((lw (car (car ys))))
+                                                  (atomic-fxbox-fetch-add! cancel-bcast-box 1 (memory-order relaxed))
+                                                  (nursery-spawn-actor/name an (list 'kont-dist-cancel race-id j)
+                                                    (lambda ()
+                                                      (with-catch void
+                                                        (lambda ()
+                                                          (engine-actor-call
+                                                            (cluster-worker-peer lw)
+                                                            ['cancel-tree-race race-id]
+                                                            timeout: 5.0)))))))
+                                              (clp (cdr ys) (fx+ j 1)))))))))))
+                            (lp (cdr xs) (fx+ k 1)))))))))
+            (if s.actor-host
+              (parameterize ((current-actor-host s.actor-host)) (run-race))
+              (run-race))
+            (let* ((res-list (vector->list results))
+                   (cancelled-n
+                    (length (filter (lambda (r) (eq? (alist-get/cr r 'cancelled-by-coordinator #f) #t))
+                                    res-list))))
+              `((race-id . ,race-id)
+                (require-0ulp . ,eff-req-0ulp?)
+                (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire)))
+                (admitted-shards . ,n-shards)
+                (excluded-fast-shards . ,excluded-fast-n)
+                (winner-shard-idx . ,(atomic-fxbox-ref win-box (memory-order acquire)))
+                (winner-node-id . ,(unbox win-node-box))
+                (winner-json . ,(unbox win-json-box))
+                (cancel-broadcasts-sent . ,(atomic-fxbox-ref cancel-bcast-box (memory-order acquire)))
+                (remote-cancelled-shards . ,cancelled-n)
+                (shard-results . ,res-list)))))))))
+
 ;;; Structured cross-node speculative branch fan-out using SRFI-226 `with-actor-context`
 ;;; + `with-actor-nursery` (zero orphan remote or local actors).
 (def (cluster-fanout-branches! (router : Peer)
@@ -415,6 +533,18 @@
                                                        (parameterize ((current-actor-host ahost)) (call-it))
                                                        (call-it))))))
                                             (send-reply! res in-reply))))))
+                                  (serve))
+                                 (['distributed-tree-race race-id prompt-str dfa-regex ckpt-delim
+                                   prefix-max-steps shard-configs max-repairs require-0ulp?]
+                                  (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
+                                  (let ((in-reply @envelope))
+                                    (spawn/name (list 'kont-cdistrace race-id)
+                                      (lambda ()
+                                        (let ((res (dispatch-distributed-tree-race!
+                                                     cs race-id prompt-str dfa-regex ckpt-delim
+                                                     prefix-max-steps shard-configs max-repairs
+                                                     (and require-0ulp? #t))))
+                                          (send-reply! res in-reply)))))
                                   (serve))
                                  (['release-sessions sids]
                                   (atomic-fxbox-fetch-add! (cluster-state-rpc-calls-b cs) 1 (memory-order relaxed))
