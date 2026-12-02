@@ -447,20 +447,27 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
     const uint32_t B = bc->cur_batch, H = m->hidden_dim, V = m->vocab_size;
     const uint32_t D_qkv = 2u * kont_model_ssm_n_k_heads(m) * m->ssm_head_k_dim + m->ssm_n_heads * m->ssm_head_v_dim;
 
+    const uint8_t lstage = m->loop_adapter ? bc->looped_stage_mode : 0u;
+    if (lstage != 0u && (!bc->looped_anchor_buf || !bc->looped_core0_buf || bc->looped_buf_cap_rows < B)) {
+        return 0;
+    }
+
     for (uint32_t b = 0u; b < B; ++b) {
         kont_seq_t *seq = bc->seqs[b];
         int32_t tid = bc->in_tokens[b];
         if (!seq || !seq->arena || tid < 0 || (uint32_t)tid >= V) return 0;
         if (kont_seq_ensure_writable_block(seq, bc->positions[b] / m->tokens_per_block) < 0) return 0;
         if (m->ssm_decoupled_pool && kont_seq_ensure_writable_ssm_slot(seq) < 0) return 0;
-        float *xrow = bc->X + (size_t)b * H;
-        if (m->wt_tok_embed.data) {
-            kont_cpu_dequant_wt_row(&m->wt_tok_embed, (uint32_t)tid, xrow, H);
-        } else {
-            memcpy(xrow, m->tok_embed + (size_t)tid * H, (size_t)H * sizeof(float));
+        if (lstage != 2u) {
+            float *xrow = bc->X + (size_t)b * H;
+            if (m->wt_tok_embed.data) {
+                kont_cpu_dequant_wt_row(&m->wt_tok_embed, (uint32_t)tid, xrow, H);
+            } else {
+                memcpy(xrow, m->tok_embed + (size_t)tid * H, (size_t)H * sizeof(float));
+            }
         }
     }
-    if (m->hadamard_inv_embed && m->hadamard_block > 0u && m->hadamard_signs) {
+    if (lstage != 2u && m->hadamard_inv_embed && m->hadamard_block > 0u && m->hadamard_signs) {
         kont_fwht_f32(bc->X, m->hadamard_signs, bc->X, B, H, m->hadamard_block, 1);
     }
 
@@ -489,17 +496,30 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
         const uint32_t n_coda = m->n_layers - ad->core_end;
         const size_t x_bytes = (size_t)B * H * sizeof(float);
 
-        for (uint32_t l = 0u; ok && l < ad->core_start; ++l) {
-            ok = exec_hybrid_layer_cpu(&env, l, l, NULL, -1, 0);
-        }
-        if (ok && T > 1u) memcpy(sc->lp_anchor, bc->X, x_bytes);
-        for (uint32_t j = 0u; ok && j < ad->n_core; ++j) {
-            int is_fin = (T == 1u && n_coda == 0u && j + 1u == ad->n_core);
-            ok = exec_hybrid_layer_cpu(&env, ad->core_start + j, ad->core_start + j, NULL, -1, is_fin);
+        if (lstage != 2u) {
+            for (uint32_t l = 0u; ok && l < ad->core_start; ++l) {
+                ok = exec_hybrid_layer_cpu(&env, l, l, NULL, -1, 0);
+            }
+            if (ok && (T > 1u || lstage == 1u || lstage == 3u)) memcpy(sc->lp_anchor, bc->X, x_bytes);
+            if (ok && (lstage == 1u || lstage == 3u)) memcpy(bc->looped_anchor_buf, bc->X, x_bytes);
+            for (uint32_t j = 0u; ok && j < ad->n_core; ++j) {
+                int is_fin = (lstage != 3u && T == 1u && n_coda == 0u && j + 1u == ad->n_core);
+                ok = exec_hybrid_layer_cpu(&env, ad->core_start + j, ad->core_start + j, NULL, -1, is_fin);
+            }
+            if (ok && (T > 1u || lstage == 1u || lstage == 3u)) memcpy(sc->lp_m_prev, bc->X, x_bytes);
+            if (ok && (lstage == 1u || lstage == 3u)) memcpy(bc->looped_core0_buf, bc->X, x_bytes);
+            if (lstage == 3u) {
+                memset(bc->out_tokens, 0, (size_t)B * sizeof(int32_t));
+                return ok ? (int32_t)B : 0;
+            }
+        } else if (ok) {
+            memcpy(sc->lp_anchor, bc->looped_anchor_buf, x_bytes);
+            memcpy(sc->lp_m_prev, bc->looped_core0_buf,  x_bytes);
+            memcpy(bc->X,         bc->looped_core0_buf,  x_bytes);
+            bc->looped_prelude_skips += 1ULL;
         }
         if (ok && T > 1u) {
-            memcpy(sc->lp_m_prev, bc->X, x_bytes);
-            if (ad->loop_cd_omega != 0.0f && ad->loop_cd_ref_first) memcpy(sc->lp_s_ref, bc->X, x_bytes);
+            if (ad->loop_cd_omega != 0.0f && ad->loop_cd_ref_first) memcpy(sc->lp_s_ref, sc->lp_m_prev, x_bytes);
             for (uint32_t p = 1u; ok && p < T; ++p) {
                 uint32_t p_idx = p - 1u;
                 if (ad->loop_cd_omega != 0.0f && !ad->loop_cd_ref_first && p == T - 1u) {

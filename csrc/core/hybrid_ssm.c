@@ -471,3 +471,205 @@ int32_t kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
     }
     return 1;
 }
+
+/* Wave B3-B: Snapshot ONLY Prelude + Core Pass 0 SSM slots (`s < ad->core_end`)
+ * from `seq` into `bc->spec_ssm_ring[row_idx]` after a `T=1` draft step so a
+ * subsequent `T=target` `RESUME_CORE1` wave can skip Prelude + Core0 while still
+ * preserving exact rollback snapshots across every speculative row. */
+int32_t kont_hybrid_ssm_capture_prelude_core0_row(const kont_model_t *m, const kont_seq_t *seq,
+                                                  uint32_t blk_idx, kont_batch_ctx_t *bc,
+                                                  uint32_t row_idx) {
+    if (!m || !seq || !seq->arena || !bc || !m->loop_adapter) return 0;
+    if (m->state_kind != (uint32_t)KONT_STATE_SSM_SNAPSHOT || m->ssm_n_layers == 0u) return 1;
+    if (!m->layer_kinds || !m->layer_slab_offsets || !bc->spec_ssm_ring) return 0;
+
+    const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
+    const size_t row_b = (size_t)m->ssm_n_layers * ssm_layer_b;
+    if (ssm_layer_b == 0u || ((size_t)(row_idx + 1u) * row_b) > bc->spec_ssm_ring_cap_bytes) return 0;
+
+    const uint8_t *src_slab = NULL;
+    const size_t *ssm_offs = NULL;
+    if (m->ssm_decoupled_pool) {
+        if (!seq->arena->ssm_pool || !m->ssm_slot_offsets || seq->ssm_slot_id < 0 ||
+            (uint32_t)seq->ssm_slot_id >= seq->arena->ssm_pool->max_blocks) return 0;
+        src_slab = seq->arena->ssm_pool->slab_mem +
+                   (size_t)seq->ssm_slot_id * (size_t)seq->arena->ssm_pool->bytes_per_block;
+        ssm_offs = m->ssm_slot_offsets;
+    } else {
+        if (blk_idx >= seq->num_blocks) return 0;
+        int32_t bid = seq->block_ids[blk_idx];
+        if (bid < 0 || (uint32_t)bid >= seq->arena->max_blocks) return 0;
+        src_slab = seq->arena->slab_mem + (size_t)bid * (size_t)seq->arena->bytes_per_block;
+        ssm_offs = m->layer_slab_offsets;
+    }
+
+    uint8_t *dst_row = bc->spec_ssm_ring + (size_t)row_idx * row_b;
+    const uint32_t total_slots = (m->logical_cache_slots > 0u) ? m->logical_cache_slots : m->n_layers;
+    const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
+    const uint32_t core_end = m->loop_adapter->core_end;
+    uint32_t ssm_slot = 0u;
+    for (uint32_t s = 0u; s < total_slots && s < core_end; ++s) {
+        if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
+            memcpy(dst_row + (size_t)ssm_slot * ssm_layer_b,
+                   src_slab + ssm_offs[s],
+                   ssm_layer_b);
+            ssm_slot++;
+        }
+    }
+    return 1;
+}
+
+/* Wave B3-B: Restore ONLY Coda SSM slots (`s >= core_start + max_passes * n_core`)
+ * on `dst_seq` from pre-draft committed `src_seq` before launching a `T=target`
+ * `RESUME_CORE1` wave (Prelude+Core0 remain at draft state; Core1..Core_{T-1}
+ * were untouched by T=1 draft and already match `src_seq`!). */
+int32_t kont_hybrid_ssm_restore_coda_from_seq(const kont_model_t *m, kont_seq_t *dst_seq,
+                                              const kont_seq_t *src_seq, uint32_t cur_pos) {
+    if (!m || !dst_seq || !src_seq || !dst_seq->arena || !src_seq->arena || !m->loop_adapter) return 0;
+    if (cur_pos == 0u || m->state_kind != (uint32_t)KONT_STATE_SSM_SNAPSHOT || m->ssm_n_layers == 0u) return 1;
+    if (!m->layer_kinds || !m->layer_slab_offsets) return 0;
+
+    const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
+    if (ssm_layer_b == 0u) return 0;
+
+    const uint8_t *src_slab = NULL;
+    uint8_t *dst_slab = NULL;
+    const size_t *ssm_offs = NULL;
+    if (m->ssm_decoupled_pool) {
+        if (src_seq->ssm_slot_id < 0) return 1;
+        if (!dst_seq->arena->ssm_pool || !src_seq->arena->ssm_pool || !m->ssm_slot_offsets) return 0;
+        int32_t dst_sid = kont_seq_ensure_writable_ssm_slot(dst_seq);
+        if (dst_sid < 0 || (uint32_t)dst_sid >= dst_seq->arena->ssm_pool->max_blocks ||
+            (uint32_t)src_seq->ssm_slot_id >= src_seq->arena->ssm_pool->max_blocks) return 0;
+        src_slab = src_seq->arena->ssm_pool->slab_mem +
+                   (size_t)src_seq->ssm_slot_id * (size_t)src_seq->arena->ssm_pool->bytes_per_block;
+        dst_slab = dst_seq->arena->ssm_pool->slab_mem +
+                   (size_t)dst_sid * (size_t)dst_seq->arena->ssm_pool->bytes_per_block;
+        ssm_offs = m->ssm_slot_offsets;
+    } else {
+        if ((cur_pos % m->tokens_per_block) == 0u) return 1; /* prev block untouched by draft */
+        uint32_t cur_blk = cur_pos / m->tokens_per_block;
+        if (cur_blk >= src_seq->num_blocks || cur_blk >= dst_seq->num_blocks) return 0;
+        if (kont_seq_ensure_writable_block(dst_seq, cur_blk) < 0) return 0;
+        int32_t sbid = src_seq->block_ids[cur_blk];
+        int32_t dbid = dst_seq->block_ids[cur_blk];
+        if (sbid < 0 || dbid < 0 ||
+            (uint32_t)sbid >= src_seq->arena->max_blocks ||
+            (uint32_t)dbid >= dst_seq->arena->max_blocks) return 0;
+        src_slab = src_seq->arena->slab_mem + (size_t)sbid * (size_t)src_seq->arena->bytes_per_block;
+        dst_slab = dst_seq->arena->slab_mem + (size_t)dbid * (size_t)dst_seq->arena->bytes_per_block;
+        ssm_offs = m->layer_slab_offsets;
+    }
+
+    const uint32_t total_slots = (m->logical_cache_slots > 0u) ? m->logical_cache_slots : m->n_layers;
+    const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
+    const uint32_t coda_start = m->loop_adapter->core_start +
+                                m->loop_adapter->max_passes * m->loop_adapter->n_core;
+    for (uint32_t s = coda_start; s < total_slots; ++s) {
+        if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
+            memcpy(dst_slab + ssm_offs[s], src_slab + ssm_offs[s], ssm_layer_b);
+        }
+    }
+    return 1;
+}
+
+/* Wave B3-B zero-fork w=1 dynamic depth: backup/restore ONLY Coda SSM slots
+ * (`s >= coda_start`, 18/72 layers = 10.9 MiB on 27B Q8_0) so w=1 dynamic depth
+ * executes directly in-place on `seq` with ZERO fork, ZERO 42.75 MiB COW copy,
+ * and ZERO 262 MiB speculative SSM ring allocation! */
+int32_t kont_hybrid_ssm_backup_coda_slots(const kont_model_t *m, const kont_seq_t *seq,
+                                          uint32_t cur_pos, kont_batch_ctx_t *bc) {
+    if (!m || !seq || !seq->arena || !bc || !m->loop_adapter) return 0;
+    if (cur_pos == 0u || m->state_kind != (uint32_t)KONT_STATE_SSM_SNAPSHOT || m->ssm_n_layers == 0u) return 1;
+    if (!m->layer_kinds || !m->layer_slab_offsets) return 0;
+
+    const uint8_t *src_slab = NULL;
+    const size_t *ssm_offs = NULL;
+    if (m->ssm_decoupled_pool) {
+        if (seq->ssm_slot_id < 0) return 1;
+        if (!seq->arena->ssm_pool || !m->ssm_slot_offsets ||
+            (uint32_t)seq->ssm_slot_id >= seq->arena->ssm_pool->max_blocks) return 0;
+        src_slab = seq->arena->ssm_pool->slab_mem +
+                   (size_t)seq->ssm_slot_id * (size_t)seq->arena->ssm_pool->bytes_per_block;
+        ssm_offs = m->ssm_slot_offsets;
+    } else {
+        if ((cur_pos % m->tokens_per_block) == 0u) return 1;
+        uint32_t cur_blk = cur_pos / m->tokens_per_block;
+        if (cur_blk >= seq->num_blocks) return 0;
+        int32_t bid = seq->block_ids[cur_blk];
+        if (bid < 0 || (uint32_t)bid >= seq->arena->max_blocks) return 0;
+        src_slab = seq->arena->slab_mem + (size_t)bid * (size_t)seq->arena->bytes_per_block;
+        ssm_offs = m->layer_slab_offsets;
+    }
+
+    const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
+    const uint32_t total_slots = (m->logical_cache_slots > 0u) ? m->logical_cache_slots : m->n_layers;
+    const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
+    const uint32_t coda_start = m->loop_adapter->core_start +
+                                m->loop_adapter->max_passes * m->loop_adapter->n_core;
+    uint32_t n_coda_ssm = 0u;
+    for (uint32_t s = coda_start; s < total_slots; ++s) {
+        if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) n_coda_ssm++;
+    }
+    if (n_coda_ssm == 0u) return 1;
+    size_t need_b = (size_t)n_coda_ssm * ssm_layer_b;
+    if (bc->looped_coda_ssm_cap < need_b) {
+        uint8_t *nb = (uint8_t *)malloc(need_b);
+        if (!nb) return 0;
+        free(bc->looped_coda_ssm_buf);
+        bc->looped_coda_ssm_buf = nb;
+        bc->looped_coda_ssm_cap = need_b;
+    }
+    uint32_t idx = 0u;
+    for (uint32_t s = coda_start; s < total_slots; ++s) {
+        if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
+            memcpy(bc->looped_coda_ssm_buf + (size_t)idx * ssm_layer_b,
+                   src_slab + ssm_offs[s], ssm_layer_b);
+            idx++;
+        }
+    }
+    return 1;
+}
+
+int32_t kont_hybrid_ssm_restore_coda_slots(const kont_model_t *m, kont_seq_t *seq,
+                                           uint32_t cur_pos, const kont_batch_ctx_t *bc) {
+    if (!m || !seq || !seq->arena || !bc || !m->loop_adapter) return 0;
+    if (cur_pos == 0u || m->state_kind != (uint32_t)KONT_STATE_SSM_SNAPSHOT || m->ssm_n_layers == 0u) return 1;
+    if (!m->layer_kinds || !m->layer_slab_offsets) return 0;
+
+    uint8_t *dst_slab = NULL;
+    const size_t *ssm_offs = NULL;
+    if (m->ssm_decoupled_pool) {
+        if (seq->ssm_slot_id < 0) return 1;
+        if (!seq->arena->ssm_pool || !m->ssm_slot_offsets) return 0;
+        int32_t dst_sid = kont_seq_ensure_writable_ssm_slot(seq);
+        if (dst_sid < 0 || (uint32_t)dst_sid >= seq->arena->ssm_pool->max_blocks) return 0;
+        dst_slab = seq->arena->ssm_pool->slab_mem +
+                   (size_t)dst_sid * (size_t)seq->arena->ssm_pool->bytes_per_block;
+        ssm_offs = m->ssm_slot_offsets;
+    } else {
+        if ((cur_pos % m->tokens_per_block) == 0u) return 1;
+        uint32_t cur_blk = cur_pos / m->tokens_per_block;
+        if (cur_blk >= seq->num_blocks || kont_seq_ensure_writable_block(seq, cur_blk) < 0) return 0;
+        int32_t bid = seq->block_ids[cur_blk];
+        if (bid < 0 || (uint32_t)bid >= seq->arena->max_blocks) return 0;
+        dst_slab = seq->arena->slab_mem + (size_t)bid * (size_t)seq->arena->bytes_per_block;
+        ssm_offs = m->layer_slab_offsets;
+    }
+
+    const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
+    const uint32_t total_slots = (m->logical_cache_slots > 0u) ? m->logical_cache_slots : m->n_layers;
+    const uint8_t *kinds = m->slot_kinds ? m->slot_kinds : m->layer_kinds;
+    const uint32_t coda_start = m->loop_adapter->core_start +
+                                m->loop_adapter->max_passes * m->loop_adapter->n_core;
+    uint32_t idx = 0u;
+    for (uint32_t s = coda_start; s < total_slots; ++s) {
+        if (kinds[s] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
+            if (((size_t)(idx + 1u) * ssm_layer_b) > bc->looped_coda_ssm_cap || !bc->looped_coda_ssm_buf) return 0;
+            memcpy(dst_slab + ssm_offs[s],
+                   bc->looped_coda_ssm_buf + (size_t)idx * ssm_layer_b, ssm_layer_b);
+            idx++;
+        }
+    }
+    return 1;
+}

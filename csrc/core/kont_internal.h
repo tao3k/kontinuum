@@ -149,6 +149,7 @@ int32_t kont_seq_ensure_writable_ssm_slot(kont_seq_t *seq);
 uint32_t kont_arena_high_water_live_index(const kont_arena_t *arena);
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 void kont_metal_reclaim_idle_gpu_mem(void *bctx);
+uint64_t kont_metal_q2t_mmap_bytes(const void *bctx);
 #endif
 
 struct kont_bitset {
@@ -288,7 +289,7 @@ struct kont_model {
     size_t   hybrid_slab_bytes;       /* Total 64B-aligned byte size of one hybrid slab (or GQA-only when decoupled) */
     size_t  *ssm_slot_offsets;        /* [logical_cache_slots]: byte offset per SSM layer inside decoupled SSM pool slot */
     size_t   ssm_pool_slot_bytes;     /* Total 64B-aligned byte size of one decoupled O(1) SSM pool slot */
-    uint8_t  weight_mem_mode;         /* 0=auto, 1=zero-copy mmap (skip Q2T), 2=eager Q2T */
+    uint8_t  weight_mem_mode;         /* 0=auto, 1=zero-copy mmap (skip Q2T), 2=eager Q2T, 3=file-backed q2t-mmap */
     uint8_t  ssm_state_mode;          /* 0=F32 (Audit0ULP), 1=F16 (2x), 2=Q8_0 (4x) */
     uint8_t  ssm_decoupled_pool;      /* 0=coupled per-block slab, 1=decoupled O(1) SSM pool + compact GQA slabs */
     struct kont_looped_adapter *loop_adapter; /* Optional Looped-Qwen3.8 recurrent depth overlay */
@@ -321,6 +322,7 @@ struct kont_model {
     float    rope_theta;
     char     arch_name[32];       /* "qwen2", "qwen3", "llama", "deepseek2", etc. */
     char     model_name[128];     /* Path-rename-invariant metadata model ID (ADR-0021, Lean Thm 103) */
+    char    *source_path;         /* Optional container file path (for content-addressed .q2t mmap sidecar) */
     void    *mmap_base;           /* Optional zero-copy container mmap (munmap on destroy) */
     size_t   mmap_size;
     float    *tok_embed;
@@ -375,6 +377,15 @@ struct kont_batch_ctx {
     uint8_t *spec_ssm_ring;
     size_t   spec_ssm_ring_cap_bytes;
     int32_t  spec_ssm_capture;
+    /* Wave B3-B: 0-ULP Looped Prelude+Core0 Skip staging (0 bytes unless looped self-spec/dynamic).
+     * looped_stage_mode: 0=full, 1=capture_core0, 2=resume_core1, 3=capture_core0_only. */
+    uint8_t  looped_stage_mode;
+    uint32_t looped_buf_cap_rows;
+    float   *looped_anchor_buf;   /* [looped_buf_cap_rows * H] post-Prelude (Layer core_start-1) */
+    float   *looped_core0_buf;    /* [looped_buf_cap_rows * H] post-Core0 (Layer core_end-1) */
+    uint8_t *looped_coda_ssm_buf; /* Coda-only SSM backup (~10.9 MiB Q8_0 on 27B) for zero-fork w=1 dynamic depth */
+    size_t   looped_coda_ssm_cap;
+    uint64_t looped_prelude_skips;
     /* Lazy zero-churn CPU Hybrid SSM scratch (0 bytes on Metal/CUDA or non-SSM;
      * freed in `kont_batch_ctx_destroy`; Kontinuum.HybridSsm.SimdLineageRollback). */
     struct kont_hybrid_ssm_cpu_scratch *ssm_cpu_scratch;
@@ -411,6 +422,15 @@ void          kont_arena_dram_destroy(kont_arena_t *a);
 void          kont_arena_clear_hbm_dram_link(kont_arena_t *a, int32_t bid);
 int32_t       kont_slab_retain_if_live_gen(kont_arena_t *a, int32_t bid, uint64_t expected_gen);
 int           kont_batch_ctx_ensure_cpu_scratch(kont_batch_ctx_t *bc, const kont_model_t *m, int need_logits);
+int           kont_batch_ensure_looped_stage_bufs(kont_batch_ctx_t *bc, const kont_model_t *m, uint32_t rows);
+int32_t       kont_hybrid_ssm_capture_prelude_core0_row(const kont_model_t *m, const kont_seq_t *seq,
+                                                        uint32_t blk_idx, kont_batch_ctx_t *bc, uint32_t row_idx);
+int32_t       kont_hybrid_ssm_restore_coda_from_seq(const kont_model_t *m, kont_seq_t *dst_seq,
+                                                    const kont_seq_t *src_seq, uint32_t cur_pos);
+int32_t       kont_hybrid_ssm_backup_coda_slots(const kont_model_t *m, const kont_seq_t *seq,
+                                                uint32_t cur_pos, kont_batch_ctx_t *bc);
+int32_t       kont_hybrid_ssm_restore_coda_slots(const kont_model_t *m, kont_seq_t *seq,
+                                                 uint32_t cur_pos, const kont_batch_ctx_t *bc);
 void          kont_mla_moe_free_layer_weights(kont_layer_weights_t *lw);
 void          kont_cpu_dequant_wt_row(const kont_weight_tensor_t *wt, uint32_t row, float *dst, uint32_t cols);
 void          kont_cpu_gemm_nt_weight_slice(float *y, const float *x, const float *w_f32,

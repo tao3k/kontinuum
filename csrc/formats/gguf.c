@@ -618,8 +618,13 @@ static kont_model_t *gguf_load_model(const char *path, const kont_model_load_opt
                                                 explicit_head_dim,
                                                 ffn_dim, vocab_size, opts->tokens_per_block);
     if (!m) { gguf_prism_meta_free(&hadamard_meta); free(ssm_layer_kinds_str); free(ts); munmap(mapped, file_size); return NULL; }
-    m->mmap_base  = mapped;
-    m->mmap_size  = file_size;
+    m->mmap_base   = mapped;
+    m->mmap_size   = file_size;
+    if (path && path[0]) {
+        size_t plen = strlen(path) + 1u;
+        m->source_path = (char *)malloc(plen);
+        if (m->source_path) memcpy(m->source_path, path, plen);
+    }
     m->rms_eps    = rms_eps;
     m->rope_theta = rope_theta;
     m->rope_dim   = rope_dim;

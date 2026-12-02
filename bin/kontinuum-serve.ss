@@ -369,6 +369,8 @@
            (mmap-bytes (c-kont-model-mmap-bytes model))
            (wmem-mode (cond ((string=? weight-mem-req "mmap") 1)
                             ((string=? weight-mem-req "q2t") 2)
+                            ((or (string=? weight-mem-req "q2t-mmap")
+                                 (string=? weight-mem-req "q2t_mmap")) 3)
                             ((and (string=? weight-mem-req "auto")
                                   (> mmap-bytes 0)
                                   (or (fx= w-dtype 11) (>= mmap-bytes 2147483648)))

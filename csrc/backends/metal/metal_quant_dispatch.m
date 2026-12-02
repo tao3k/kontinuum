@@ -61,7 +61,7 @@ static id<MTLBuffer> upload_wt_or_legacy(id<MTLDevice> dev, kont_metal_ctx_t *mc
     if (buf_off_out)   *buf_off_out   = 0ULL;
     if (wt && wt->data && wt->byte_len > 0u) {
         *dt_out = wt->dtype;
-        if (allow_q2t_inplace && m->weight_mem_mode != 1u &&
+        if (allow_q2t_inplace && m->weight_mem_mode != 1u && m->weight_mem_mode != 3u &&
             wt->dtype == KONT_DTYPE_PTQ1_0 && (cols & 127u) == 0u) {
             id<MTLBuffer> q2t = kont_metal_q2t_upload_direct(dev, mc, wt, rows, cols);
             if (q2t) return q2t;
@@ -156,6 +156,9 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
     if (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
         if (!kont_metal_ssm_pool_bind(dev, mc, m)) return 0;
         if (!kont_metal_hybrid_ssm_init(dev, mc, m)) return 0;
+    }
+    if (m->weight_mem_mode == 3u) {
+        (void)kont_metal_q2t_mmap_init(dev, mc, m);
     }
     kont_metal_q2t_finish_upload(mc);
     return 1;

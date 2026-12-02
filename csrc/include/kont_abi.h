@@ -327,6 +327,8 @@ int32_t       kont_arena_attach_ssm_pool(kont_arena_t *arena, uint32_t max_ssm_s
 uint32_t      kont_arena_ssm_live_slots(const kont_arena_t *arena);
 uint32_t      kont_arena_ssm_capacity(const kont_arena_t *arena);
 void          kont_engine_reclaim_idle_gpu_mem(kont_engine_t *eng);
+uint64_t      kont_engine_q2t_mmap_bytes(const kont_engine_t *eng);
+uint64_t      kont_batch_looped_prelude_skips(const kont_batch_ctx_t *bc);
 /* Wave B2: Zero-Extra-RAM T=1->T=3 Self-Speculation, SRFI-226 Dynamic Depth & Optional MTP Head */
 uint32_t      kont_model_has_mtp_head(const kont_model_t *model);
 int32_t       kont_model_attach_synthetic_mtp_head(kont_model_t *model, uint64_t seed);

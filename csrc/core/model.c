@@ -178,7 +178,7 @@ uint32_t kont_model_weight_dtype(const kont_model_t *model)     { return model ?
 uint32_t kont_model_state_kind(const kont_model_t *model)       { return model ? model->state_kind : 0u; }
 
 int32_t kont_model_set_weight_mem_mode(kont_model_t *model, uint32_t mode) {
-    if (!model || mode > 2u) return -1;
+    if (!model || mode > 3u) return -1;
     model->weight_mem_mode = (uint8_t)mode;
     return 0;
 }
@@ -434,6 +434,7 @@ void kont_model_destroy(kont_model_t *m) {
     if (m->mmap_base && m->mmap_size > 0) {
         munmap(m->mmap_base, m->mmap_size);
     }
+    free(m->source_path);
     free(m);
 }
 
@@ -530,6 +531,9 @@ void kont_batch_ctx_destroy(kont_batch_ctx_t *bc) {
     if (bc->spec_ssm_ring && bc->spec_ssm_ring_cap_bytes > 0u) {
         munmap(bc->spec_ssm_ring, bc->spec_ssm_ring_cap_bytes);
     }
+    free(bc->looped_anchor_buf);
+    free(bc->looped_core0_buf);
+    free(bc->looped_coda_ssm_buf);
     kont_hybrid_ssm_cpu_scratch_destroy(bc->ssm_cpu_scratch);
     kont_mla_moe_cpu_scratch_destroy(bc->mla_moe_cpu_scratch);
     free(bc->gqa_worker_att);
@@ -570,10 +574,34 @@ void kont_batch_set_spec_ssm_capture(kont_batch_ctx_t *bc, int32_t enable) {
     if (bc) bc->spec_ssm_capture = enable ? 1 : 0;
 }
 
+int kont_batch_ensure_looped_stage_bufs(kont_batch_ctx_t *bc, const kont_model_t *m, uint32_t rows) {
+    if (!bc || !m || rows == 0u || m->hidden_dim == 0u) return 0;
+    if (bc->looped_anchor_buf && bc->looped_core0_buf && bc->looped_buf_cap_rows >= rows) return 1;
+    size_t elems = (size_t)rows * (size_t)m->hidden_dim;
+    float *ab = kont_alloc_aligned_f32(elems);
+    float *cb = kont_alloc_aligned_f32(elems);
+    if (!ab || !cb) {
+        free(ab);
+        free(cb);
+        return 0;
+    }
+    free(bc->looped_anchor_buf);
+    free(bc->looped_core0_buf);
+    bc->looped_anchor_buf   = ab;
+    bc->looped_core0_buf    = cb;
+    bc->looped_buf_cap_rows = rows;
+    return 1;
+}
+
+uint64_t kont_batch_looped_prelude_skips(const kont_batch_ctx_t *bc) {
+    return bc ? bc->looped_prelude_skips : 0ULL;
+}
+
 void kont_batch_reset(kont_batch_ctx_t *bc) {
     if (bc) {
         bc->cur_batch = 0;
         bc->spec_ssm_capture = 0;
+        bc->looped_stage_mode = 0u;
     }
 }
 

@@ -478,6 +478,16 @@ void kont_engine_reclaim_idle_gpu_mem(kont_engine_t *eng) {
 #endif
 }
 
+uint64_t kont_engine_q2t_mmap_bytes(const kont_engine_t *eng) {
+    if (!eng || !eng->backend_ctx) return 0ULL;
+#if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
+    if (eng->info.backend_id == (int32_t)KONT_BACKEND_METAL) {
+        return kont_metal_q2t_mmap_bytes(eng->backend_ctx);
+    }
+#endif
+    return 0ULL;
+}
+
 int32_t kont_verify_fused_swiglu_0ulp(int32_t dtype_int, uint32_t hidden_dim,
                                       uint32_t ffn_dim, uint32_t batch_size) {
     registry_ensure_init();

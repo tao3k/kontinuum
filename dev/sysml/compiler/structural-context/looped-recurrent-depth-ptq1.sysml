@@ -171,6 +171,19 @@ package KontinuumLoopedRecurrentDepthPtq1 {
     attribute admitted : Boolean = true;
   }
 
+  requirement def ReqQ2tMmapSidecar1SgAmxAndPreludeCore0Skip {
+    doc /* Wave B3 pairs zero-copy single-buffer file-backed .q2t mmap sidecar cache
+         * (KQ2T0001, weight_mem_mode=3 / KONTINUUM_WEIGHT_MEM=q2t-mmap, atomic <=32.5 MiB
+         * GPU build + fsync + rename, fail-closed FNV-64 header/source/directory integrity,
+         * 4096B-aligned offsets, 0 B anonymous Q2T weight RAM, 189 MB Base / 813 MB Looped
+         * startup phys_footprint, 454 ms cold HTTP load) + 2.25 KB 1-Simdgroup 8x16/16x16
+         * BK=64 padded overflow-safe FMA Q2T AMX kernels (2.21x--2.57x vs PTQ1_0, 9.47 tok/s
+         * 1.72x Looped T=3 hybrid spec) with 0-ULP bit-exact Prelude + Core Pass 0 Skip
+         * (40/96 layers = -41.7% compute, zero-fork w=1 10.9 MiB Coda-only SSM backup,
+         * 7.45--7.86 tok/s / 1.34x--1.35x dynamic depth, memcmp == 0 on CPU & Metal). */
+    attribute admitted : Boolean = true;
+  }
+
   part loopedEngine : SchemeFirstLoopedArchitecture;
   requirement reqPtq1 : ReqPtq1BlockPackingAndTritBounds;
   requirement reqSlotBijection : ReqPassIndexedSlotBijectionAndStableCodaOffset;
@@ -184,4 +197,5 @@ package KontinuumLoopedRecurrentDepthPtq1 {
   requirement reqQ2tDirectUpload : ReqQ2tZeroDuplicateDirectUploadAndMemoryBudget;
   requirement reqMmapDecoupledSsm : ReqZeroCopyMmapWeightsAndDecoupledSsmPool;
   requirement reqZeroRamSelfSpec : ReqZeroExtraRamSelfSpecAndDynamicDepth;
+  requirement reqQ2tMmapPreludeSkip : ReqQ2tMmapSidecar1SgAmxAndPreludeCore0Skip;
 }

@@ -71,6 +71,8 @@ typedef struct {
     id<MTLComputePipelineState> pso_q2t_fused_multi_b1;
     id<MTLComputePipelineState> pso_q2t_amx_8x64_dirA;
     id<MTLComputePipelineState> pso_q2t_amx_64x64_dirA;
+    id<MTLComputePipelineState> pso_q2t_amx_8x16_bk64_1sg;
+    id<MTLComputePipelineState> pso_q2t_amx_16x16_bk64_1sg;
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
     id<MTLComputePipelineState> pso_gemm_f16_8x64;
     id<MTLComputePipelineState> pso_gemm_f16_16x64;
@@ -291,6 +293,7 @@ typedef struct {
     uint32_t             pinned_count;
     int32_t              batch_len;
     int32_t              compute_logits;
+    uint8_t              looped_stage_mode;
     int32_t              in_flight;
     int32_t              retiring;
 } kont_metal_cmd_slot_t;
@@ -528,7 +531,7 @@ void     kont_metal_encode_dense_amx_8dt(kont_metal_runtime_t *rt, kont_metal_ct
 int      kont_metal_hybrid_ssm_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
 void     kont_metal_hybrid_ssm_destroy(void *ext_ptr);
 int      kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
-                                             const kont_batch_ctx_t *bc, kont_metal_cmd_slot_t *slot,
+                                             kont_batch_ctx_t *bc, kont_metal_cmd_slot_t *slot,
                                              uint32_t slot_id, id<MTLComputeCommandEncoder> enc,
                                              uint32_t B, int32_t deterministic_gemm, int32_t compute_logits);
 
@@ -577,31 +580,63 @@ int      kont_metal_looped_encode_lora_add(kont_metal_ctx_t *mc, id<MTLComputeCo
                                            id<MTLBuffer> bufX, id<MTLBuffer> bufY, uint32_t B);
 int      kont_metal_looped_has_mlp_up_lora(kont_metal_ctx_t *mc, int is_coda, uint32_t idx);
 
-/* Split-SoA 2-bit Ternary (`Q2T`) bijective PTQ1_0 runtime (`metal_q2t.m`). */
+/* Split-SoA 2-bit Ternary (`Q2T`) bijective PTQ1_0 runtime (`metal_q2t.m` & `metal_q2t_mmap.m`). */
 typedef void (*kont_ptq1_visit_fn)(void *user, id<MTLBuffer> orig, kont_dtype_t dt, uint32_t N, uint32_t K);
+typedef void (*kont_ptq1_visit_off_fn)(void *user, id<MTLBuffer> orig, uint64_t orig_off,
+                                       const kont_weight_tensor_t *wt, kont_dtype_t dt,
+                                       uint32_t N, uint32_t K);
 void          kont_metal_hybrid_ssm_for_each_ptq1(kont_metal_ctx_t *mc, void *user, kont_ptq1_visit_fn fn);
+void          kont_metal_hybrid_ssm_for_each_ptq1_off(kont_metal_ctx_t *mc, void *user, kont_ptq1_visit_off_fn fn);
 void          kont_metal_q2t_destroy(void *ext_ptr);
 id<MTLBuffer> kont_metal_q2t_upload_direct(id<MTLDevice> dev, kont_metal_ctx_t *mc,
                                            const kont_weight_tensor_t *wt, uint32_t rows, uint32_t cols);
 void          kont_metal_q2t_finish_upload(kont_metal_ctx_t *mc);
+int           kont_metal_q2t_register_mmap_backing(kont_metal_ctx_t *mc, void *mmap_base,
+                                                   size_t mmap_size, id<MTLBuffer> mmap_buf);
+int           kont_metal_q2t_register_mmap_entry(kont_metal_ctx_t *mc, id<MTLBuffer> orig_buf, uint64_t orig_off,
+                                                 id<MTLBuffer> q2t_buf, uint64_t q2t_off, uint32_t N, uint32_t K);
+void          kont_metal_q2t_mark_repacked(kont_metal_ctx_t *mc);
+int           kont_metal_q2t_mmap_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
+int32_t       kont_metal_q2t_mmap_verify_sidecar(void);
 id<MTLBuffer> kont_metal_q2t_resolve_raw_ptq1(kont_metal_ctx_t *mc, id<MTLBuffer> bufW, uint32_t N, uint32_t K);
 int           kont_metal_q2t_ensure_repacked(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc);
+id<MTLBuffer> kont_metal_q2t_lookup_off(const kont_metal_ctx_t *mc, id<MTLBuffer> orig, uint64_t orig_off,
+                                        uint32_t N, uint32_t K, uint64_t *q2t_off_out);
 id<MTLBuffer> kont_metal_q2t_lookup(const kont_metal_ctx_t *mc, id<MTLBuffer> orig, uint32_t N, uint32_t K);
 int           kont_metal_q2t_f32_to_f16_pad(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                             id<MTLComputeCommandEncoder> enc,
                                             id<MTLBuffer> bufA, uint32_t B, uint32_t K,
                                             int32_t deterministic_gemm);
+int           kont_metal_q2t_encode_gemm_f16a_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                  id<MTLComputeCommandEncoder> enc,
+                                                  id<MTLBuffer> bufA, int b_pad_f16,
+                                                  id<MTLBuffer> bufW, uint64_t w_off, id<MTLBuffer> bufC,
+                                                  uint32_t B, uint32_t N, uint32_t K,
+                                                  int32_t deterministic_gemm);
 int           kont_metal_q2t_encode_gemm_f16a(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                               id<MTLComputeCommandEncoder> enc,
                                               id<MTLBuffer> bufA, int b_pad_f16,
                                               id<MTLBuffer> bufW, id<MTLBuffer> bufC,
                                               uint32_t B, uint32_t N, uint32_t K,
                                               int32_t deterministic_gemm);
+int           kont_metal_q2t_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                     id<MTLComputeCommandEncoder> enc,
+                                                     id<MTLBuffer> bufA,
+                                                     id<MTLBuffer> bufWg, uint64_t wg_off,
+                                                     id<MTLBuffer> bufWu, uint64_t wu_off,
+                                                     id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H,
+                                                     int32_t deterministic_gemm);
 int           kont_metal_q2t_encode_fused_swiglu(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                                  id<MTLComputeCommandEncoder> enc,
                                                  id<MTLBuffer> bufA, id<MTLBuffer> bufWg, id<MTLBuffer> bufWu,
                                                  id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H,
                                                  int32_t deterministic_gemm);
+int           kont_metal_q2t_encode_fused_multi_b1_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                       id<MTLComputeCommandEncoder> enc,
+                                                       id<MTLBuffer> bufA, uint32_t n_outs,
+                                                       id<MTLBuffer> const *bufWs, const uint64_t *w_offs,
+                                                       id<MTLBuffer> const *bufCs,
+                                                       const uint32_t *Ns, uint32_t B, uint32_t K);
 int           kont_metal_q2t_encode_fused_multi_b1(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                                    id<MTLComputeCommandEncoder> enc,
                                                    id<MTLBuffer> bufA, uint32_t n_outs,

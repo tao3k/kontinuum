@@ -135,7 +135,72 @@ int32_t kont_engine_row_confidence_f32(const kont_engine_t *eng, uint32_t batch_
 }
 
 /* =========================================================================
- * 3. Lossless Zero-RAM T=1 -> T=3 Looped Self-Speculation Step
+ * 3. Wave B3-B: 0-ULP Bit-Exact Prelude + Core Pass 0 Skip Helper
+ * ========================================================================= */
+
+static int32_t looped_resume_core1_verify(kont_engine_t *eng, kont_batch_ctx_t *bc,
+                                          kont_seq_t *seq, kont_seq_t *draft_seq,
+                                          uint32_t cur_pos, int32_t cur_tok,
+                                          const int32_t *drafts, uint32_t dlen,
+                                          const float *saved_anchor, const float *saved_core0,
+                                          const kont_bitset_t *mask,
+                                          int32_t deterministic_gemm,
+                                          int32_t *out_accepted_tokens) {
+    const kont_model_t *m = kont_engine_model(eng);
+    if (!m || !bc || !seq || !draft_seq || !saved_anchor || !saved_core0 || !out_accepted_tokens) return -1;
+    const uint32_t total_b = dlen + 1u;
+    const uint32_t H = m->hidden_dim;
+    const uint32_t tpb = m->tokens_per_block;
+    const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
+    if (tpb == 0u) return -1;
+
+    if (is_ssm && !kont_hybrid_ssm_restore_coda_from_seq(m, draft_seq, seq, cur_pos)) return -1;
+    if (!kont_batch_ensure_looped_stage_bufs(bc, m, total_b)) return -1;
+    memcpy(bc->looped_anchor_buf, saved_anchor, (size_t)total_b * H * sizeof(float));
+    memcpy(bc->looped_core0_buf,  saved_core0,  (size_t)total_b * H * sizeof(float));
+
+    kont_batch_reset(bc);
+    if (kont_batch_push(bc, draft_seq, cur_pos, cur_tok, mask) < 0) return -1;
+    for (uint32_t i = 0u; i < dlen; ++i) {
+        if (kont_batch_push(bc, draft_seq, cur_pos + 1u + i, drafts[i], mask) < 0) return -1;
+    }
+    bc->looped_stage_mode = 2u; /* RESUME_CORE1: skip Prelude + Core0 (-41.7% layers, 0-ULP exact!) */
+    bc->spec_ssm_capture  = is_ssm ? 1 : 0;
+    int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 1);
+    bc->looped_stage_mode = 0u;
+    bc->spec_ssm_capture  = 0;
+    if (ran != (int32_t)total_b) return -1;
+
+    uint32_t accepted = 0u;
+    for (uint32_t i = 0u; i <= dlen; ++i) {
+        int32_t y_i = kont_batch_result_token(bc, i);
+        out_accepted_tokens[accepted++] = y_i;
+        if (i == dlen || y_i != drafts[i]) break;
+    }
+
+    uint32_t keep_blks = (cur_pos + accepted + tpb - 1u) / tpb;
+    if (keep_blks > draft_seq->num_blocks) keep_blks = draft_seq->num_blocks;
+    if (is_ssm && accepted >= 1u && accepted < total_b) {
+        uint32_t win_blk = (cur_pos + accepted - 1u) / tpb;
+        if (!kont_hybrid_ssm_commit_spec_row(m, draft_seq, win_blk, bc, accepted - 1u)) return -1;
+    }
+    kont_seq_t *committed = kont_seq_fork_prefix(draft_seq, keep_blks);
+    if (m->ssm_decoupled_pool && committed && committed->ssm_slot_id < 0 &&
+        draft_seq->ssm_slot_id >= 0 && draft_seq->arena && draft_seq->arena->ssm_pool) {
+        if (kont_slab_retain(draft_seq->arena->ssm_pool, draft_seq->ssm_slot_id) > 0) {
+            committed->ssm_slot_id = draft_seq->ssm_slot_id;
+        }
+    }
+    if (!committed) return -1;
+    if (!kont_seq_adopt(seq, committed)) {
+        kont_seq_release_all(committed);
+        return -1;
+    }
+    return (int32_t)accepted;
+}
+
+/* =========================================================================
+ * 4. Lossless Zero-RAM T=1 -> T=3 Looped Self-Speculation Step
  * ========================================================================= */
 
 int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
@@ -173,33 +238,106 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
         /* Priority 2 (Zero extra weight RAM): O(1) COW fork + 1-ns switch to T=draft_passes. */
         kont_model_t *m = (kont_model_t *)cm;
         const uint32_t target_passes = m->loop_adapter->active_passes;
+        const uint32_t H = m->hidden_dim;
+        const uint32_t tpb = m->tokens_per_block;
+        const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
+        const int use_skip = (draft_passes == 1u && is_ssm && m->loop_adapter->core_end > 0u);
         kont_seq_t *draft_seq = kont_seq_fork(seq);
         if (!draft_seq) return -1;
 
+        float *saved_buf = NULL;
+        float *saved_anchor = NULL;
+        float *saved_core0 = NULL;
+        if (use_skip) {
+            if (!kont_batch_ensure_looped_stage_bufs(bc, m, max_w + 1u) ||
+                !kont_batch_ensure_spec_ssm_ring(bc, m, max_w + 1u)) {
+                kont_seq_release_all(draft_seq);
+                return -1;
+            }
+            saved_buf = (float *)malloc((size_t)2u * (size_t)(max_w + 1u) * (size_t)H * sizeof(float));
+            if (!saved_buf) {
+                kont_seq_release_all(draft_seq);
+                return -1;
+            }
+            saved_anchor = saved_buf;
+            saved_core0  = saved_buf + (size_t)(max_w + 1u) * (size_t)H;
+        }
+
         if (!kont_model_set_loop_passes(m, draft_passes)) {
+            free(saved_buf);
             kont_seq_release_all(draft_seq);
             return -1;
         }
 
         int32_t prev_tok = cur_tok;
         const int want_conf = (draft_min_margin > 0.0f);
+        int draft_ok = 1;
         for (uint32_t i = 0u; i < max_w; ++i) {
             kont_batch_reset(bc);
-            if (kont_batch_push(bc, draft_seq, cur_pos + i, prev_tok, mask) < 0) break;
-            if (kont_engine_batch_exec(eng, bc, deterministic_gemm, want_conf ? 3 : 1) != 1) break;
+            if (kont_batch_push(bc, draft_seq, cur_pos + i, prev_tok, mask) < 0) { draft_ok = 0; break; }
+            bc->looped_stage_mode = use_skip ? 1u : 0u;
+            int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, want_conf ? 3 : 1);
+            bc->looped_stage_mode = 0u;
+            if (ran != 1) { draft_ok = 0; break; }
             int32_t dt = kont_batch_result_token(bc, 0u);
-            if (dt < 0) break;
+            if (dt < 0) { draft_ok = 0; break; }
+            if (use_skip) {
+                memcpy(saved_anchor + (size_t)dlen * H, bc->looped_anchor_buf, (size_t)H * sizeof(float));
+                memcpy(saved_core0  + (size_t)dlen * H, bc->looped_core0_buf,  (size_t)H * sizeof(float));
+                if (!kont_hybrid_ssm_capture_prelude_core0_row(m, draft_seq, (cur_pos + i) / tpb, bc, dlen)) {
+                    draft_ok = 0;
+                    break;
+                }
+            }
             drafts[dlen++] = dt;
             prev_tok = dt;
             if (want_conf) {
                 float margin = 0.0f;
                 if (kont_engine_row_confidence_f32(eng, 0u, NULL, NULL, &margin, NULL) &&
                     margin < draft_min_margin) {
-                    /* Early-stop drafting once confidence dips below margin threshold. */
                     break;
                 }
             }
         }
+
+        /* Wave B3-B: capture bonus token Prelude+Core0 (40L, no Coda/LM-head), then RESUME_CORE1 (56L)! */
+        if (use_skip && draft_ok && dlen > 0u) {
+            kont_batch_reset(bc);
+            int bonus_ok = (kont_batch_push(bc, draft_seq, cur_pos + dlen, drafts[dlen - 1u], mask) >= 0);
+            if (bonus_ok) {
+                bc->looped_stage_mode = 3u; /* CAPTURE_CORE0_ONLY */
+                int32_t bran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 0);
+                bc->looped_stage_mode = 0u;
+                if (bran == 1) {
+                    memcpy(saved_anchor + (size_t)dlen * H, bc->looped_anchor_buf, (size_t)H * sizeof(float));
+                    memcpy(saved_core0  + (size_t)dlen * H, bc->looped_core0_buf,  (size_t)H * sizeof(float));
+                    bonus_ok = kont_hybrid_ssm_capture_prelude_core0_row(
+                        m, draft_seq, (cur_pos + dlen) / tpb, bc, dlen);
+                } else {
+                    bonus_ok = 0;
+                }
+            }
+            if (!kont_model_set_loop_passes(m, target_passes)) {
+                free(saved_buf);
+                kont_seq_release_all(draft_seq);
+                return -1;
+            }
+            if (out_drafted_count) *out_drafted_count = dlen;
+            if (bonus_ok) {
+                int32_t acc = looped_resume_core1_verify(
+                    eng, bc, seq, draft_seq, cur_pos, cur_tok, drafts, dlen,
+                    saved_anchor, saved_core0, mask, deterministic_gemm, out_accepted_tokens);
+                free(saved_buf);
+                kont_seq_release_all(draft_seq);
+                return acc;
+            }
+            free(saved_buf);
+            kont_seq_release_all(draft_seq);
+            return kont_engine_spec_verify_step(
+                eng, bc, seq, cur_pos, cur_tok, drafts, dlen, mask, deterministic_gemm, out_accepted_tokens);
+        }
+
+        free(saved_buf);
         kont_seq_release_all(draft_seq);
         if (!kont_model_set_loop_passes(m, target_passes)) return -1;
     }
@@ -212,7 +350,7 @@ int32_t kont_engine_looped_self_spec_step(kont_engine_t *eng, kont_batch_ctx_t *
 }
 
 /* =========================================================================
- * 4. SRFI-226 Entropy/Margin Dynamic Depth Escalation (T=1 <-> T=3)
+ * 5. SRFI-226 Entropy/Margin Dynamic Depth Escalation (T=1 <-> T=3)
  * ========================================================================= */
 
 int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
@@ -247,10 +385,91 @@ int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
 
     kont_model_t *m = (kont_model_t *)cm;
     const uint32_t orig_passes = m->loop_adapter->active_passes;
+    const uint32_t H = m->hidden_dim;
+    const uint32_t tpb = m->tokens_per_block;
+    const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
+    const int use_skip = (is_ssm && m->loop_adapter->core_end > 0u);
+
+    /* Wave B3-B Zero-Fork w=1 Fast Path:
+     * Prelude+Core0 are bit-identical for T=1 and T=target, Core1..T-1 are untouched
+     * by T=1, and Coda KV at `cur_pos` is overwritten on escalate. Backup ONLY the
+     * 18 Coda SSM layers (~10.9 MiB Q8_0 vs 42.75 MiB COW fork + 262 MiB ring) and
+     * execute directly in-place on `seq` -> ZERO fork, ZERO extra SSM slot, 0-ULP! */
+    if (w == 1u && use_skip) {
+        if (!kont_batch_ensure_looped_stage_bufs(bc, m, 1u) ||
+            !kont_hybrid_ssm_backup_coda_slots(m, seq, cur_pos, bc) ||
+            !kont_model_set_loop_passes(m, 1u)) {
+            return -1;
+        }
+        kont_batch_reset(bc);
+        if (kont_batch_push(bc, seq, cur_pos, cur_tok, mask) < 0) {
+            (void)kont_model_set_loop_passes(m, orig_passes);
+            return -1;
+        }
+        bc->looped_stage_mode = 1u; /* CAPTURE_CORE0 */
+        int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 3);
+        bc->looped_stage_mode = 0u;
+        if (ran != 1) {
+            (void)kont_model_set_loop_passes(m, orig_passes);
+            return -1;
+        }
+        int32_t top1 = kont_batch_result_token(bc, 0u);
+        float p1 = 1.0f, margin = 64.0f, ent = 0.0f;
+        (void)kont_engine_row_confidence_f32(eng, 0u, NULL, &p1, &margin, &ent);
+        if (out_min_margin) *out_min_margin = margin;
+        if (!((margin_thresh > 0.0f && margin < margin_thresh) ||
+              (prob_thresh > 0.0f && p1 < prob_thresh))) {
+            (void)kont_model_set_loop_passes(m, orig_passes);
+            out_tokens[0] = top1;
+            if (out_used_passes) *out_used_passes = 1u;
+            if (out_escalated)   *out_escalated   = 0u;
+            return 1;
+        }
+        /* Escalate in-place: restore ONLY Coda SSM, run 56L RESUME_CORE1 (-41.7% compute)! */
+        if (!kont_hybrid_ssm_restore_coda_slots(m, seq, cur_pos, bc) ||
+            !kont_model_set_loop_passes(m, target_passes)) {
+            (void)kont_model_set_loop_passes(m, orig_passes);
+            return -1;
+        }
+        kont_batch_reset(bc);
+        if (kont_batch_push(bc, seq, cur_pos, cur_tok, mask) < 0) {
+            (void)kont_model_set_loop_passes(m, orig_passes);
+            return -1;
+        }
+        bc->looped_stage_mode = 2u; /* RESUME_CORE1 directly from bc->looped_{anchor,core0}_buf */
+        ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 1);
+        bc->looped_stage_mode = 0u;
+        (void)kont_model_set_loop_passes(m, orig_passes);
+        if (ran != 1) return -1;
+        out_tokens[0] = kont_batch_result_token(bc, 0u);
+        if (out_used_passes) *out_used_passes = target_passes;
+        if (out_escalated)   *out_escalated   = 1u;
+        return 1;
+    }
+
     kont_seq_t *fast_seq = kont_seq_fork(seq);
     if (!fast_seq) return -1;
 
+    float *saved_buf = NULL;
+    float *saved_anchor = NULL;
+    float *saved_core0 = NULL;
+    if (use_skip) {
+        if (!kont_batch_ensure_looped_stage_bufs(bc, m, w) ||
+            !kont_batch_ensure_spec_ssm_ring(bc, m, w)) {
+            kont_seq_release_all(fast_seq);
+            return -1;
+        }
+        saved_buf = (float *)malloc((size_t)2u * (size_t)w * (size_t)H * sizeof(float));
+        if (!saved_buf) {
+            kont_seq_release_all(fast_seq);
+            return -1;
+        }
+        saved_anchor = saved_buf;
+        saved_core0  = saved_buf + (size_t)w * (size_t)H;
+    }
+
     if (!kont_model_set_loop_passes(m, 1u)) {
+        free(saved_buf);
         kont_seq_release_all(fast_seq);
         return -1;
     }
@@ -264,14 +483,29 @@ int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
     for (uint32_t i = 0u; i < w; ++i) {
         kont_batch_reset(bc);
         if (kont_batch_push(bc, fast_seq, cur_pos + i, prev_tok, mask) < 0) {
+            free(saved_buf);
             kont_seq_release_all(fast_seq);
             (void)kont_model_set_loop_passes(m, orig_passes);
             return -1;
         }
-        if (kont_engine_batch_exec(eng, bc, deterministic_gemm, 3) != 1) {
+        bc->looped_stage_mode = use_skip ? 1u : 0u;
+        int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 3);
+        bc->looped_stage_mode = 0u;
+        if (ran != 1) {
+            free(saved_buf);
             kont_seq_release_all(fast_seq);
             (void)kont_model_set_loop_passes(m, orig_passes);
             return -1;
+        }
+        if (use_skip) {
+            memcpy(saved_anchor + (size_t)i * H, bc->looped_anchor_buf, (size_t)H * sizeof(float));
+            memcpy(saved_core0  + (size_t)i * H, bc->looped_core0_buf,  (size_t)H * sizeof(float));
+            if (!kont_hybrid_ssm_capture_prelude_core0_row(m, fast_seq, (cur_pos + i) / tpb, bc, i)) {
+                free(saved_buf);
+                kont_seq_release_all(fast_seq);
+                (void)kont_model_set_loop_passes(m, orig_passes);
+                return -1;
+            }
         }
         int32_t top1 = kont_batch_result_token(bc, 0u);
         float p1 = 1.0f, margin = 64.0f, ent = 0.0f;
@@ -289,6 +523,7 @@ int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
 
     if (!need_escalate && n_fast == w) {
         /* All `w` tokens exceeded confidence thresholds at T=1 -> fast commit! */
+        free(saved_buf);
         if (!kont_seq_adopt(seq, fast_seq)) {
             kont_seq_release_all(fast_seq);
             (void)kont_model_set_loop_passes(m, orig_passes);
@@ -301,16 +536,31 @@ int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
         return (int32_t)n_fast;
     }
 
-    /* SRFI-226 Escalation: discard `fast_seq` in O(1) and replay `cur_tok + fast_toks[0..n_fast-1]`
-     * in ONE batched T=target AMX wave so pass 1..T-1 KV/SSM slots stay 100% watermark-exact! */
-    kont_seq_release_all(fast_seq);
+    /* SRFI-226 Escalation with Wave B3-B 0-ULP Prelude+Core0 Skip:
+     * `fast_seq` already holds exact Prelude+Core0 KV/SSM + (anchor, core0) for ALL
+     * `n_fast + 1` rows (`cur_tok + fast_toks[0..n_fast-1]`), so we skip 40/96 layers
+     * (`-41.7%` compute, ZERO extra bonus pass!) and run ONLY Core1..T-1 + Coda! */
     if (!kont_model_set_loop_passes(m, target_passes)) {
+        free(saved_buf);
+        kont_seq_release_all(fast_seq);
         (void)kont_model_set_loop_passes(m, orig_passes);
         return -1;
     }
-    int32_t acc = kont_engine_spec_verify_step(
-        eng, bc, seq, cur_pos, cur_tok,
-        (n_fast > 0u) ? fast_toks : NULL, n_fast, mask, deterministic_gemm, out_tokens);
+    int32_t acc = -1;
+    if (use_skip) {
+        acc = looped_resume_core1_verify(
+            eng, bc, seq, fast_seq, cur_pos, cur_tok,
+            (n_fast > 0u) ? fast_toks : NULL, n_fast,
+            saved_anchor, saved_core0, mask, deterministic_gemm, out_tokens);
+        free(saved_buf);
+        kont_seq_release_all(fast_seq);
+    } else {
+        free(saved_buf);
+        kont_seq_release_all(fast_seq);
+        acc = kont_engine_spec_verify_step(
+            eng, bc, seq, cur_pos, cur_tok,
+            (n_fast > 0u) ? fast_toks : NULL, n_fast, mask, deterministic_gemm, out_tokens);
+    }
     (void)kont_model_set_loop_passes(m, orig_passes);
     if (out_used_passes) *out_used_passes = target_passes;
     if (out_escalated)   *out_escalated   = 1u;
@@ -321,8 +571,7 @@ int32_t kont_engine_dynamic_depth_step(kont_engine_t *eng, kont_batch_ctx_t *bc,
  * 5. Bit-Accurate Conformance Self-Test (Coupled + Decoupled + Self-Spec + MTP)
  * ========================================================================= */
 
-int32_t kont_verify_looped_self_spec_0ulp(const char *backend_name) {
-    const char *bk = (backend_name && backend_name[0]) ? backend_name : "cpu";
+static int32_t verify_looped_self_spec_mode(const char *bk, uint32_t decoupled) {
     const char *sched = "SSSA";
     kont_model_t *m_ref  = kont_model_create_hybrid_ssm(4u, 256u, 4u, 2u, 1u, 2u, 128u, 128u, 4u, sched, 0u, 0u, 0u, 0u, 128u, 4u, 7711ULL);
     kont_model_t *m_spec = kont_model_create_hybrid_ssm(4u, 256u, 4u, 2u, 1u, 2u, 128u, 128u, 4u, sched, 0u, 0u, 0u, 0u, 128u, 4u, 7711ULL);
@@ -331,21 +580,19 @@ int32_t kont_verify_looped_self_spec_0ulp(const char *backend_name) {
         return 0;
     }
     int ok = 1;
-    /* Attach perturbed looped adapter (core layers 1..3, max_passes=3, active=3) + decoupled SSM pool */
     if (!kont_model_attach_synthetic_looped_adapter(m_ref,  1u, 3u, 3u, 3u, 16u, 16u, 4u, 8.0f, 1u, 0.25f, 1, 9001ULL) ||
         !kont_model_attach_synthetic_looped_adapter(m_spec, 1u, 3u, 3u, 3u, 16u, 16u, 4u, 8.0f, 1u, 0.25f, 1, 9001ULL)) {
         ok = 0;
     }
-    if (ok && (kont_model_set_ssm_pool_config(m_ref,  0u, 1u) != 0 ||
-               kont_model_set_ssm_pool_config(m_spec, 0u, 1u) != 0)) {
+    if (ok && (kont_model_set_ssm_pool_config(m_ref,  0u, decoupled) != 0 ||
+               kont_model_set_ssm_pool_config(m_spec, 0u, decoupled) != 0)) {
         ok = 0;
     }
-    /* Verify generic optional MTP head attachment/detection */
-    if (ok && kont_model_has_mtp_head(m_spec) != 0u) ok = 0;
-    if (ok && (!kont_model_attach_synthetic_mtp_head(m_spec, 1337ULL) ||
-               kont_model_has_mtp_head(m_spec) != 1u)) ok = 0;
-
-    /* Verify O(1) zero-refold pass switching (T=3 -> T=1 -> T=3 does not bump fold_epoch!) */
+    if (ok && decoupled) {
+        if (kont_model_has_mtp_head(m_spec) != 0u) ok = 0;
+        if (ok && (!kont_model_attach_synthetic_mtp_head(m_spec, 1337ULL) ||
+                   kont_model_has_mtp_head(m_spec) != 1u)) ok = 0;
+    }
     if (ok) {
         uint64_t ep0 = atomic_load_explicit(&m_spec->loop_adapter->fold_epoch, memory_order_acquire);
         if (!kont_model_set_loop_passes(m_spec, 1u) ||
@@ -356,9 +603,10 @@ int32_t kont_verify_looped_self_spec_0ulp(const char *backend_name) {
 
     kont_arena_t *a_ref  = ok ? kont_arena_create(16u, kont_model_kv_block_bytes(m_ref))  : NULL;
     kont_arena_t *a_spec = ok ? kont_arena_create(16u, kont_model_kv_block_bytes(m_spec)) : NULL;
-    if (ok && (!a_ref || !a_spec ||
-               kont_arena_attach_ssm_pool(a_ref,  8u, kont_model_ssm_pool_slot_bytes(m_ref))  != 0 ||
-               kont_arena_attach_ssm_pool(a_spec, 8u, kont_model_ssm_pool_slot_bytes(m_spec)) != 0)) {
+    if (ok && (!a_ref || !a_spec)) ok = 0;
+    if (ok && decoupled &&
+        (kont_arena_attach_ssm_pool(a_ref,  8u, kont_model_ssm_pool_slot_bytes(m_ref))  != 0 ||
+         kont_arena_attach_ssm_pool(a_spec, 8u, kont_model_ssm_pool_slot_bytes(m_spec)) != 0)) {
         ok = 0;
     }
     kont_engine_t *e_ref  = ok ? kont_engine_create(bk, m_ref,  a_ref,  16u, 64u) : NULL;
@@ -370,7 +618,6 @@ int32_t kont_verify_looped_self_spec_0ulp(const char *backend_name) {
     if (ok) {
         kont_seq_t *s_ref  = kont_seq_create(a_ref,  16u);
         kont_seq_t *s_spec = kont_seq_create(a_spec, 16u);
-        /* Prefill 3 tokens (crosses tpb=4 boundary during decode!) */
         const int32_t prompt[3] = {7, 19, 31};
         kont_batch_reset(bc_ref); kont_batch_reset(bc_spec);
         for (uint32_t p = 0u; p < 3u; ++p) {
@@ -380,14 +627,14 @@ int32_t kont_verify_looped_self_spec_0ulp(const char *backend_name) {
         if (kont_engine_batch_exec(e_ref,  bc_ref,  1, 1) != 3 ||
             kont_engine_batch_exec(e_spec, bc_spec, 1, 1) != 3) ok = 0;
 
-        /* Decode 8 tokens serially at T=3 (`ref`) vs draft-free T=1 -> T=3 self-spec (`spec`) */
+        /* Decode 10 tokens serially at T=3 (`ref`) across tpb=4 block boundaries. */
         int32_t ref_out[12], spec_out[12];
         int32_t tok_r = kont_batch_result_token(bc_ref, 2u);
         int32_t tok_s = kont_batch_result_token(bc_spec, 2u);
         if (ok && tok_r != tok_s) ok = 0;
 
         uint32_t pos_r = 3u;
-        for (uint32_t k = 0u; ok && k < 8u; ++k) {
+        for (uint32_t k = 0u; ok && k < 10u; ++k) {
             kont_batch_reset(bc_ref);
             kont_batch_push(bc_ref, s_ref, pos_r, tok_r, NULL);
             if (kont_engine_batch_exec(e_ref, bc_ref, 1, 1) != 1) { ok = 0; break; }
@@ -396,6 +643,7 @@ int32_t kont_verify_looped_self_spec_0ulp(const char *backend_name) {
             pos_r++;
         }
 
+        /* First 8 tokens via Wave B3-B Prelude+Core0 Skip self-speculation (T=1 -> T=3)! */
         uint32_t pos_s = 3u, produced = 0u;
         while (ok && produced < 8u) {
             uint32_t rem = 8u - produced;
@@ -412,18 +660,30 @@ int32_t kont_verify_looped_self_spec_0ulp(const char *backend_name) {
                 pos_s++;
             }
         }
-        /* Exact 0-ULP bit-for-bit token sequence equality across KV block boundary! */
-        if (ok && memcmp(ref_out, spec_out, 8u * sizeof(int32_t)) != 0) ok = 0;
+        uint64_t skips_after_spec = kont_batch_looped_prelude_skips(bc_spec);
+        if (ok && (skips_after_spec == 0ULL || memcmp(ref_out, spec_out, 8u * sizeof(int32_t)) != 0)) ok = 0;
 
-        /* Verify SRFI-226 Dynamic Depth escalation path (very high margin_thresh forces escalation to T=3) */
-        if (ok) {
+        /* Token 8 via zero-fork w=1 Prelude+Core0 Skip, Token 9 via w=2 Prelude+Core0 Skip -> 0-ULP == ref! */
+        uint32_t dd_wins[2] = { 1u, 2u };
+        uint32_t ddi = 0u;
+        while (ok && produced < 10u) {
             int32_t dd_out[8];
             uint32_t used_p = 0u, esc = 0u;
             float min_m = 0.0f;
+            uint32_t win = dd_wins[ddi < 2u ? ddi++ : 1u];
             int32_t dn = kont_engine_dynamic_depth_step(
-                e_spec, bc_spec, s_spec, pos_s, tok_s, 3u, 2u, 1000.0f, 0.9999f,
+                e_spec, bc_spec, s_spec, pos_s, tok_s, 3u, win, 1000.0f, 0.9999f,
                 NULL, 1, dd_out, &used_p, &esc, &min_m);
-            if (dn < 1 || used_p != 3u || esc != 1u) ok = 0;
+            if (dn < 1 || used_p != 3u || esc != 1u) { ok = 0; break; }
+            for (int32_t j = 0; j < dn && produced < 10u; ++j) {
+                spec_out[produced++] = dd_out[j];
+                tok_s = dd_out[j];
+                pos_s++;
+            }
+        }
+        if (ok && (kont_batch_looped_prelude_skips(bc_spec) <= skips_after_spec ||
+                   memcmp(ref_out, spec_out, 10u * sizeof(int32_t)) != 0)) {
+            ok = 0;
         }
 
         kont_seq_release_all(s_ref);
@@ -441,4 +701,11 @@ int32_t kont_verify_looped_self_spec_0ulp(const char *backend_name) {
     kont_arena_destroy(a_ref); kont_arena_destroy(a_spec);
     kont_model_destroy(m_ref); kont_model_destroy(m_spec);
     return ok ? 1 : 0;
+}
+
+int32_t kont_verify_looped_self_spec_0ulp(const char *backend_name) {
+    const char *bk = (backend_name && backend_name[0]) ? backend_name : "cpu";
+    if (!verify_looped_self_spec_mode(bk, 1u)) return 0; /* decoupled O(1) SSM pool */
+    if (!verify_looped_self_spec_mode(bk, 0u)) return 0; /* coupled KV+SSM slabs */
+    return 1;
 }

@@ -21,7 +21,10 @@
   c-kont-model-has-mtp-head
   c-kont-engine-row-confidence-f32
   c-kont-engine-looped-self-spec-s32
-  c-kont-engine-dynamic-depth-s32)
+  c-kont-engine-dynamic-depth-s32
+  ;; Wave B3: Zero-Copy Q2T mmap Sidecar & Prelude+Core0 Skip Telemetry
+  c-kont-engine-q2t-mmap-bytes
+  c-kont-batch-looped-prelude-skips)
 
 (extern
   c-kont-model-set-weight-mem-mode
@@ -35,7 +38,9 @@
   c-kont-model-has-mtp-head
   c-kont-engine-row-confidence-f32
   c-kont-engine-looped-self-spec-s32
-  c-kont-engine-dynamic-depth-s32)
+  c-kont-engine-dynamic-depth-s32
+  c-kont-engine-q2t-mmap-bytes
+  c-kont-batch-looped-prelude-skips)
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
@@ -85,7 +90,9 @@
               c-kont-model-has-mtp-head
               c-kont-engine-row-confidence-f32
               c-kont-engine-looped-self-spec-s32
-              c-kont-engine-dynamic-depth-s32))
+              c-kont-engine-dynamic-depth-s32
+              c-kont-engine-q2t-mmap-bytes
+              c-kont-batch-looped-prelude-skips))
 
   (define c-kont-model-set-weight-mem-mode (c-lambda (kont_model_t* unsigned-int32) int32 "kont_model_set_weight_mem_mode"))
   (define c-kont-model-weight-mem-mode (c-lambda (kont_model_t*) unsigned-int32 "kont_model_weight_mem_mode"))
@@ -98,4 +105,6 @@
   (define c-kont-model-has-mtp-head (c-lambda (kont_model_t*) unsigned-int32 "kont_model_has_mtp_head"))
   (define c-kont-engine-row-confidence-f32 (c-lambda (kont_engine_t* unsigned-int32 scheme-object) int32 "kont_engine_row_confidence_f32_shim"))
   (define c-kont-engine-looped-self-spec-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int32 unsigned-int32 float32 scheme-object unsigned-int32 int32 scheme-object scheme-object) int32 "kont_engine_looped_self_spec_s32_shim"))
-  (define c-kont-engine-dynamic-depth-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int32 unsigned-int32 float32 float32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_dynamic_depth_s32_shim")))
+  (define c-kont-engine-dynamic-depth-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int32 unsigned-int32 float32 float32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_dynamic_depth_s32_shim"))
+  (define c-kont-engine-q2t-mmap-bytes (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_q2t_mmap_bytes"))
+  (define c-kont-batch-looped-prelude-skips (c-lambda (kont_batch_ctx_t*) unsigned-int64 "kont_batch_looped_prelude_skips")))

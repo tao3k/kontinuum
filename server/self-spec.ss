@@ -148,7 +148,7 @@
                (t0 (now-s))
                (acc (c-kont-engine-looped-self-spec-s32
                       s.engine s.bctx r.seq cur-pos r.last-tok
-                      1 (fxmin 3 max-w) %self-spec-margin
+                      1 (fxmin 7 max-w) %self-spec-margin
                       %ss-pf-buf pf-len det %ss-acc-buf %ss-dr-u32))
                (ms (* (- (now-s) t0) 1000.0)))
           (set! r.spec-verify-ms (+ r.spec-verify-ms ms))

@@ -133,18 +133,10 @@ int kont_metal_ssm_pool_sync(id<MTLDevice> dev, kont_metal_ctx_t *mc,
     uint32_t target = (need > high) ? need : high;
     if (target == 0u) target = 1u;
     if (target > sp->max_blocks) target = sp->max_blocks;
-    if (mc->ssm_slab_buf != nil && target == mc->ssm_slab_bound_slots) return 1;
-    if (mc->ssm_slab_buf != nil && target < mc->ssm_slab_bound_slots) {
-        /* Only shrink when no other Metal command buffer is in-flight referencing the old prefix. */
-        for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
-            if (mc->slots[s].in_flight) return 1;
-        }
-        size_t old_b = ssm_pool_prefix_bytes(sp, mc->ssm_slab_bound_slots);
-        size_t new_b = ssm_pool_prefix_bytes(sp, target);
-        mc->ssm_slab_buf = nil;
-        mc->ssm_slab_bound_slots = 0u;
-        ssm_pool_madvise_range(sp, new_b, old_b);
-    }
+    if (mc->ssm_slab_buf != nil && target <= mc->ssm_slab_bound_slots) return 1;
+    /* Keep the active high-water prefix bound during decode bursts to avoid per-token
+     * `newBufferWithBytesNoCopy` + `MADV_FREE_REUSABLE` page-fault thrashing; idle
+     * reclamation shrinks and returns unused slots in `kont_metal_reclaim_idle_gpu_mem`. */
     size_t bind_b = ssm_pool_prefix_bytes(sp, target);
     if (bind_b == 0u) return 0;
     id<MTLBuffer> buf = [dev newBufferWithBytesNoCopy:sp->slab_mem

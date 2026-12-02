@@ -116,8 +116,7 @@ static void encode_gemm(kont_metal_runtime_t *rt,
         w_dt == KONT_DTYPE_PTQ1_0) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
         if (w_dt == KONT_DTYPE_PTQ1_0) {
-            if (w_off == 0ULL &&
-                kont_metal_q2t_encode_gemm_f16a(rt, mc, enc, bufA, 0, bufW, bufC, B, N, K, deterministic_gemm)) {
+            if (kont_metal_q2t_encode_gemm_f16a_off(rt, mc, enc, bufA, 0, bufW, w_off, bufC, B, N, K, deterministic_gemm)) {
                 return;
             }
             if (w_off == 0ULL) bufW = kont_metal_q2t_resolve_raw_ptq1(mc, bufW, N, K);
@@ -350,7 +349,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
     const uint32_t V  = m->vocab_size;
     if (B > mc->max_batch) return invalid_ticket;
     mc->active_dag = plan->dag;
-    if (m->weight_mem_mode != 1u) kont_metal_q2t_ensure_repacked(rt, mc);
+    if (m->weight_mem_mode != 1u && m->weight_mem_mode != 3u) kont_metal_q2t_ensure_repacked(rt, mc);
 
     int32_t slot_id = -1;
     for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
@@ -360,7 +359,16 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
 
     kont_metal_cmd_slot_t *slot = &mc->slots[slot_id];
 
+    const uint8_t lstage = (m->loop_adapter && mc->looped_ext) ? bc->looped_stage_mode : 0u;
+    if (lstage != 0u) {
+        if (!bc->looped_anchor_buf || !bc->looped_core0_buf || bc->looped_buf_cap_rows < B) return invalid_ticket;
+        for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
+            if (mc->slots[s].in_flight) return invalid_ticket; /* require quiescent shared looped staging bufs */
+        }
+    }
+
     @autoreleasepool {
+        if (lstage == 3u) compute_logits = 0;
         uint32_t sel_k = (compute_logits == 2) ? kont_metal_prepare_selective_rows(bc, slot, B) : 0u;
         const int eff_logits = (compute_logits == 2) ? (sel_k > 0u ? 2 : 0) : (compute_logits ? 1 : 0);
         const uint32_t logits_rows = (eff_logits == 2) ? sel_k : B;
@@ -477,7 +485,22 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
 
         id<MTLComputeCommandEncoder> active_enc = nil;
 
-        {
+        if (lstage == 2u) {
+            id<MTLBuffer> buf_anchor = kont_metal_looped_buf(mc, 0);
+            id<MTLBuffer> buf_m_prev = kont_metal_looped_buf(mc, 1);
+            if (!buf_anchor || !buf_m_prev) {
+                for (uint32_t j = 0; j < slot->pinned_count; ++j) {
+                    kont_seq_release_all(slot->pinned_seqs[j]);
+                    slot->pinned_seqs[j] = NULL;
+                }
+                slot->pinned_count = 0u;
+                return invalid_ticket;
+            }
+            size_t x_bytes = (size_t)B * H * sizeof(float);
+            memcpy(buf_anchor.contents, bc->looped_anchor_buf, x_bytes);
+            memcpy(buf_m_prev.contents, bc->looped_core0_buf,  x_bytes);
+            memcpy(mc->buf_X.contents,  bc->looped_core0_buf,  x_bytes);
+        } else {
             id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
             kont_metal_encode_embed(rt, enc, mc, slot->buf_in_tokens, B, H, V);
             if (m->hadamard_inv_embed && m->hadamard_block > 0u && mc->looped_ext) {
@@ -531,14 +554,15 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     }
                     break;
                 case KONT_GRAPH_OP_QKV_PROJ: {
-                    const int qkv_q2t = (ml->wq_off == 0ULL && ml->wq_dt == KONT_DTYPE_PTQ1_0 &&
-                                         kont_metal_q2t_lookup(mc, ml->wq, H, H) != nil);
+                    const int qkv_q2t = (ml->wq_dt == KONT_DTYPE_PTQ1_0 &&
+                                         kont_metal_q2t_lookup_off(mc, ml->wq, ml->wq_off, H, H, NULL) != nil);
                     if (ml->wq_dt == KONT_DTYPE_PTQ1_0) {
                         id<MTLBuffer> ws[3] = { ml->wq, ml->wk, ml->wv };
+                        uint64_t      wo[3] = { ml->wq_off, ml->wk_off, ml->wv_off };
                         id<MTLBuffer> cs[3] = { mc->buf_Q, mc->buf_K, mc->buf_V };
                         uint32_t ns[3]      = { H, KV, KV };
-                        if (!qkv_q2t || !kont_metal_q2t_encode_fused_multi_b1(rt, mc, ensure_enc(cb, &active_enc),
-                                                                              mc->buf_XB, 3u, ws, cs, ns, B, H)) {
+                        if (!qkv_q2t || !kont_metal_q2t_encode_fused_multi_b1_off(rt, mc, ensure_enc(cb, &active_enc),
+                                                                                  mc->buf_XB, 3u, ws, wo, cs, ns, B, H)) {
                             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, ml->wq_off, mc->buf_Q, ml->wq_dt, ml->wq_scale_off, B, H,  H, deterministic_gemm);
                             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, ml->wk_off, mc->buf_K, ml->wk_dt, ml->wk_scale_off, B, KV, H, deterministic_gemm);
                             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, ml->wv_off, mc->buf_V, ml->wv_dt, ml->wv_scale_off, B, KV, H, deterministic_gemm);
@@ -688,13 +712,13 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     }
                     break;
                 case KONT_GRAPH_OP_DENSE_SWIGLU_FFN: {
-                    const int ffn_q2t = (ml->w_gate_off == 0ULL && ml->w_up_off == 0ULL &&
-                                         ml->w_gate_dt == KONT_DTYPE_PTQ1_0 && ml->w_up_dt == KONT_DTYPE_PTQ1_0 &&
-                                         kont_metal_q2t_lookup(mc, ml->w_gate, F, H) != nil);
+                    const int ffn_q2t = (ml->w_gate_dt == KONT_DTYPE_PTQ1_0 && ml->w_up_dt == KONT_DTYPE_PTQ1_0 &&
+                                         kont_metal_q2t_lookup_off(mc, ml->w_gate, ml->w_gate_off, F, H, NULL) != nil);
                     if (ffn_q2t &&
-                        kont_metal_q2t_encode_fused_swiglu(rt, mc, ensure_enc(cb, &active_enc),
-                                                           mc->buf_XB, ml->w_gate, ml->w_up, mc->buf_HB,
-                                                           B, F, H, deterministic_gemm)) {
+                        kont_metal_q2t_encode_fused_swiglu_off(rt, mc, ensure_enc(cb, &active_enc),
+                                                               mc->buf_XB, ml->w_gate, ml->w_gate_off,
+                                                               ml->w_up, ml->w_up_off, mc->buf_HB,
+                                                               B, F, H, deterministic_gemm)) {
                         /* 0-ULP Q2T Fused Gate+Up+SwiGLU */
                     } else if (!ffn_q2t && ml->w_gate_dt != KONT_DTYPE_PTQ1_0 && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) && B == 1u &&
                         kont_frontier_ext_dtype_slot(ml->w_gate_dt) >= 0 &&
@@ -823,6 +847,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         mc->submitted_epoch = ticket.submit_epoch;
         slot->batch_len = (int32_t)B;
         slot->compute_logits = eff_logits;
+        slot->looped_stage_mode = lstage;
         slot->in_flight = 1;
         [cb commit];
         return ticket;
@@ -912,6 +937,18 @@ int32_t kont_metal_plugin_await_ticket(void *ctx, kont_exec_ticket_t ticket, kon
             }
         }
         int32_t ran = had_err ? 0 : slot->batch_len;
+        if (!had_err && (slot->looped_stage_mode == 1u || slot->looped_stage_mode == 3u) &&
+            bc && bc->looped_anchor_buf && bc->looped_core0_buf &&
+            ran > 0 && bc->looped_buf_cap_rows >= (uint32_t)ran) {
+            id<MTLBuffer> buf_anchor = kont_metal_looped_buf(mc, 0);
+            id<MTLBuffer> buf_m_prev = kont_metal_looped_buf(mc, 1);
+            if (buf_anchor && buf_m_prev) {
+                size_t x_bytes = (size_t)ran * mc->model->hidden_dim * sizeof(float);
+                memcpy(bc->looped_anchor_buf, buf_anchor.contents, x_bytes);
+                memcpy(bc->looped_core0_buf,  buf_m_prev.contents, x_bytes);
+            }
+        }
+        slot->looped_stage_mode = 0u;
         kont_metal_unpack_selective_results(mc, slot, ticket.slot_id, bc, ran);
         /* Deferred COW KV slab & refcounted plan reclamation (Lean Thm 8 & 16). */
         for (uint32_t j = 0u; j < slot->pinned_count; ++j) {

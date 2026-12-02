@@ -64,6 +64,17 @@ inline float4 q2t_u8_to_f4(uint b) {
     return float4(q2t_u8_to_h4(b));
 }
 
+/* Overflow-safe 1-instruction fused FMA unpack for FP16 AMX tiles:
+ *   raw = as_type<half4>(u | 0x6400) in {1024, 1025, 1026}.
+ *   When |s| < 32.0h, nb_s = half(-1025.0f * float(s)) fits in FP16 without
+ *   overflow (|1025 * 32| = 32800 < 65504), enabling single-cycle fused FMA.
+ *   For synthetic |s| >= 32.0h, falls back to exact `(raw - 1025.0h) * s`. */
+inline half4 q2t_u8_to_h4_scaled(uint b, half s, half nb_s, bool use_fma) {
+    ushort4 u = ushort4(b & 3u, (b >> 2u) & 3u, (b >> 4u) & 3u, (b >> 6u) & 3u);
+    half4 raw = as_type<half4>(u | ushort4(0x6400u));
+    return use_fma ? fma(raw, half4(s), half4(nb_s)) : ((raw - half4(1025.0h)) * s);
+}
+
 /* Exact bijective mapping from canonical PTQ1_0 28-byte block (`kont_dequant_ptq1_0_row`):
  *   idx 0..79:   y[n*16 + m]     from bp[m]      with pow3[n] (n = idx>>4, m = idx&15)
  *   idx 80..119: y[80 + n*8 + m] from bp[16 + m] with pow3[n] (n = (idx-80)>>3, m = (idx-80)&7)
@@ -580,6 +591,163 @@ kernel void kont_msl_q2t_amx_64x64_dirA(
 
     for (uint idx = tid; idx < 64u * 64u; idx += 128u) {
         uint lm = idx >> 6u, ln = idx & 63u;
+        uint gm = bm + lm, gn = bn + ln;
+        if (gm < p.B && gn < p.N) C[ulong(gm) * ulong(p.N) + ulong(gn)] = smem.sOut[lm][ln];
+    }
+}
+
+/* 6C. FastCommodity 2.25 KB 1-Simdgroup Padded FMA Q2T AMX 8x16 (BK=64, 32t, zero cross-SG barrier!).
+ *     Covers B in [2..8] (speculative w=4..8, concurrent COW K=2..8).
+ *     Silicon-measured 2.21x--2.57x faster than PTQ1_0 and 1.62x--2.04x faster than 16 KB 8x64!
+ *     Requires `A_f16` padded to ceil(B/8)*8 rows via `kont_msl_f32_to_f16_pad`. */
+kernel void kont_msl_q2t_amx_8x16_bk64_1sg(
+    device const half*  A_f16 [[buffer(0)]],
+    device const uint2* W_q2t [[buffer(1)]],
+    device float*       C     [[buffer(2)]],
+    constant Q2tParams& p     [[buffer(3)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint  tid  [[thread_index_in_threadgroup]])
+{
+    threadgroup union {
+        half  sB[16][72]; /* 2.25 KB, stride-72 bank-conflict-free -> max TG occupancy! */
+        float sOut[8][16];
+    } smem;
+
+    const uint bm = tgid.y * 8u;
+    const uint bn = tgid.x * 16u;
+    const uint nb = p.nb;
+    const uint n_u2 = nb * 4u;
+    const uint n_hblks = nb * 2u;
+    device const half* scales = ((device const half*)W_q2t) + p.sc_off_h;
+
+    simdgroup_float8x8 acc0 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 acc1 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+
+    const uint lr = tid >> 1u;     /* 0..15 */
+    const uint w_half = tid & 1u;  /* 0 or 1 (each thread unpacks 32 weights = uint2) */
+    const uint gr = bn + lr;
+    const bool valid_r = (gr < p.N);
+
+    for (uint hblk = 0u; hblk < n_hblks; ++hblk) {
+        uint blk = hblk >> 1u;
+        uint2 w = valid_r ? W_q2t[ulong(gr) * ulong(n_u2) + ulong(hblk * 2u + w_half)] : uint2(0x55555555u);
+        half  s = valid_r ? scales[ulong(gr) * ulong(nb) + ulong(blk)] : half(0.0h);
+        bool use_fma = (abs(s) < half(32.0h));
+        half nb_s = use_fma ? half(-1025.0f * float(s)) : half(0.0h);
+        threadgroup half4* dst = (threadgroup half4*)(&smem.sB[lr][w_half * 32u]);
+        uint x = w.x;
+        dst[0] = q2t_u8_to_h4_scaled(x,        s, nb_s, use_fma);
+        dst[1] = q2t_u8_to_h4_scaled(x >> 8u,  s, nb_s, use_fma);
+        dst[2] = q2t_u8_to_h4_scaled(x >> 16u, s, nb_s, use_fma);
+        dst[3] = q2t_u8_to_h4_scaled(x >> 24u, s, nb_s, use_fma);
+        x = w.y;
+        dst[4] = q2t_u8_to_h4_scaled(x,        s, nb_s, use_fma);
+        dst[5] = q2t_u8_to_h4_scaled(x >> 8u,  s, nb_s, use_fma);
+        dst[6] = q2t_u8_to_h4_scaled(x >> 16u, s, nb_s, use_fma);
+        dst[7] = q2t_u8_to_h4_scaled(x >> 24u, s, nb_s, use_fma);
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+
+        const uint k_base = hblk * 64u;
+        #pragma unroll
+        for (uint kk = 0u; kk < 64u; kk += 8u) {
+            simdgroup_half8x8 ma, mb0, mb1;
+            simdgroup_load(ma,  A_f16 + ulong(bm) * ulong(p.K) + ulong(k_base + kk), p.K);
+            simdgroup_load(mb0, &smem.sB[0][kk], 72, ulong2(0, 0), true);
+            simdgroup_load(mb1, &smem.sB[8][kk], 72, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(acc0, ma, mb0, acc0);
+            simdgroup_multiply_accumulate(acc1, ma, mb1, acc1);
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    simdgroup_store(acc0, &smem.sOut[0][0], 16);
+    simdgroup_store(acc1, &smem.sOut[0][8], 16);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+
+    for (uint idx = tid; idx < 8u * 16u; idx += 32u) {
+        uint lm = idx >> 4u, ln = idx & 15u;
+        uint gm = bm + lm, gn = bn + ln;
+        if (gm < p.B && gn < p.N) C[ulong(gm) * ulong(p.N) + ulong(gn)] = smem.sOut[lm][ln];
+    }
+}
+
+/* 6D. FastCommodity 2.25 KB 1-Simdgroup Padded FMA Q2T AMX 16x16 (BK=64, 32t, zero cross-SG barrier!).
+ *     Covers B in [9..24] (medium prefill P=16, larger COW/spec batches).
+ *     Halves weight reads vs 8x16 while keeping identical 2.25 KB SRAM occupancy!
+ *     Requires `A_f16` padded to ceil(B/16)*16 rows via `kont_msl_f32_to_f16_pad`. */
+kernel void kont_msl_q2t_amx_16x16_bk64_1sg(
+    device const half*  A_f16 [[buffer(0)]],
+    device const uint2* W_q2t [[buffer(1)]],
+    device float*       C     [[buffer(2)]],
+    constant Q2tParams& p     [[buffer(3)]],
+    uint3 tgid [[threadgroup_position_in_grid]],
+    uint  tid  [[thread_index_in_threadgroup]])
+{
+    threadgroup union {
+        half  sB[16][72]; /* 2.25 KB exact */
+        float sOut[16][16];
+    } smem;
+
+    const uint bm = tgid.y * 16u;
+    const uint bn = tgid.x * 16u;
+    const uint nb = p.nb;
+    const uint n_u2 = nb * 4u;
+    const uint n_hblks = nb * 2u;
+    device const half* scales = ((device const half*)W_q2t) + p.sc_off_h;
+
+    simdgroup_float8x8 acc00 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 acc01 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 acc10 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 acc11 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+
+    const uint lr = tid >> 1u;
+    const uint w_half = tid & 1u;
+    const uint gr = bn + lr;
+    const bool valid_r = (gr < p.N);
+
+    for (uint hblk = 0u; hblk < n_hblks; ++hblk) {
+        uint blk = hblk >> 1u;
+        uint2 w = valid_r ? W_q2t[ulong(gr) * ulong(n_u2) + ulong(hblk * 2u + w_half)] : uint2(0x55555555u);
+        half  s = valid_r ? scales[ulong(gr) * ulong(nb) + ulong(blk)] : half(0.0h);
+        bool use_fma = (abs(s) < half(32.0h));
+        half nb_s = use_fma ? half(-1025.0f * float(s)) : half(0.0h);
+        threadgroup half4* dst = (threadgroup half4*)(&smem.sB[lr][w_half * 32u]);
+        uint x = w.x;
+        dst[0] = q2t_u8_to_h4_scaled(x,        s, nb_s, use_fma);
+        dst[1] = q2t_u8_to_h4_scaled(x >> 8u,  s, nb_s, use_fma);
+        dst[2] = q2t_u8_to_h4_scaled(x >> 16u, s, nb_s, use_fma);
+        dst[3] = q2t_u8_to_h4_scaled(x >> 24u, s, nb_s, use_fma);
+        x = w.y;
+        dst[4] = q2t_u8_to_h4_scaled(x,        s, nb_s, use_fma);
+        dst[5] = q2t_u8_to_h4_scaled(x >> 8u,  s, nb_s, use_fma);
+        dst[6] = q2t_u8_to_h4_scaled(x >> 16u, s, nb_s, use_fma);
+        dst[7] = q2t_u8_to_h4_scaled(x >> 24u, s, nb_s, use_fma);
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+
+        const uint k_base = hblk * 64u;
+        #pragma unroll
+        for (uint kk = 0u; kk < 64u; kk += 8u) {
+            simdgroup_half8x8 ma0, ma1, mb0, mb1;
+            simdgroup_load(ma0, A_f16 + ulong(bm + 0u) * ulong(p.K) + ulong(k_base + kk), p.K);
+            simdgroup_load(ma1, A_f16 + ulong(bm + 8u) * ulong(p.K) + ulong(k_base + kk), p.K);
+            simdgroup_load(mb0, &smem.sB[0][kk], 72, ulong2(0, 0), true);
+            simdgroup_load(mb1, &smem.sB[8][kk], 72, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(acc00, ma0, mb0, acc00);
+            simdgroup_multiply_accumulate(acc01, ma0, mb1, acc01);
+            simdgroup_multiply_accumulate(acc10, ma1, mb0, acc10);
+            simdgroup_multiply_accumulate(acc11, ma1, mb1, acc11);
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    simdgroup_store(acc00, &smem.sOut[0][0], 16);
+    simdgroup_store(acc01, &smem.sOut[0][8], 16);
+    simdgroup_store(acc10, &smem.sOut[8][0], 16);
+    simdgroup_store(acc11, &smem.sOut[8][8], 16);
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+
+    for (uint idx = tid; idx < 16u * 16u; idx += 32u) {
+        uint lm = idx >> 4u, ln = idx & 15u;
         uint gm = bm + lm, gn = bn + ln;
         if (gm < p.B && gn < p.N) C[ulong(gm) * ulong(p.N) + ulong(gn)] = smem.sOut[lm][ln];
     }

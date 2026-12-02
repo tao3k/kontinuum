@@ -1005,6 +1005,20 @@ under [[file:../../init.ss][init.ss]].
   - [[file:cbmc/cuda-lineage-cluster-c11/harness.c][cuda-lineage-cluster-c11]] (4 negative mutants: =MUTANT_MIX_DISTINCT_REPOS=, =MUTANT_DROP_LAST_ROW=, =MUTANT_OVERESTIMATE_SHARED_LCP=, =MUTANT_UNBOUNDED_SMEM=).
   - [[file:cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11]] (extended with symbolic CUDA Lineage-GQA bit-24 =Audit0ULP=-safe predicate & unknown-bit rejection moved to bit 25).
 
+** Zero-Copy =.q2t= =mmap= Sidecar, 2.25 KB 1-SG =Q2T= AMX & 0-ULP Prelude+Core0 Skip (Wave B3, =q2t-mmap-and-prelude-skip=)
+- Clean spec: [[file:quint/q2t-mmap-and-prelude-skip/q2t_mmap_and_prelude_skip.qnt][q2t_mmap_and_prelude_skip.qnt]]
+- Adversarial fault-injection suite: [[file:quint/q2t-mmap-and-prelude-skip/q2t_mmap_and_prelude_skip_adversarial.qnt][q2t_mmap_and_prelude_skip_adversarial.qnt]]
+- Interface-Mounted =PureCAS.= FunFlow proof unit: [[file:quint/q2t-mmap-and-prelude-skip/interface.ss][interface.ss]] (=just verify-formal-unit q2t-mmap-and-prelude-skip=).
+- Checked safety invariants (=invAll=, 6 core invariants, 6/6 adversarial & positive tests including 5 negative-control mutants, 2,000 traces x 40 steps 0 violations):
+  =invZeroAnonQ2tWeights=, =invSidecarFailClosedAndAligned=, =invAmxAuditCustodyAndFmaGuard=,
+  =invPreludeCore0SlotDisjointness=, =invCodaRestoreAndSplitRollbackExact=, =invZeroLeakAndBoundedStaging=.
+- Accompanying Lean 4 proofs: 6 theorems in [[file:lean/Q2tMmapAndPreludeCore0Skip.lean][Q2tMmapAndPreludeCore0Skip.lean]] (zero imports, =-DwarningAsError=true=, 0 warnings, 0 =sorry=):
+  =q2t_sidecar_layout_aligned_and_disjoint=, =q2t_fma_unpack_overflow_safe_guard=,
+  =q2t_1sg_amx_audit0ulp_fail_closed=, =prelude_core0_cache_slot_disjointness=,
+  =prelude_core0_skip_output_equivalence=, and =zero_fork_w1_dynamic_depth_latency_dominance=.
+- Accompanying CBMC bit-accurate C11 harness (#32, 4 negative mutants caught with =rc=10= in < 1 s; expanding repository total to 32 harnesses / 118 negative mutants):
+  [[file:cbmc/q2t-mmap-prelude-skip-c11/harness.c][q2t-mmap-prelude-skip-c11]] (=MUTANT_ACCEPT_CORRUPT_Q2T_HEADER=, =MUTANT_SKIP_FMA_SCALE_OVERFLOW_GUARD=, =MUTANT_SKIP_CODA_SSM_RESTORE_ON_RESUME=, =MUTANT_OVERWRITE_PRELUDE_RING_ON_RESUME=).
+
 * Model-to-Implementation Correspondence
 
 | Quint Model Action / State | Implementation Symbol & File | Known Modeling Gap |
