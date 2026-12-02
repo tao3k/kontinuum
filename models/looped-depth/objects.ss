@@ -20,9 +20,14 @@
         looped-hybrid-slab-bytes
         looped-pass-escalation-admissible?
         looped-27b-memory-budget-mb
+        qwen35-hybrid-cow-budget-mb
         ptq1-quantize-block-oracle
         ptq1-dequant-block-oracle
+        ptq1-lut-equivalence-oracle
         fwht-block-oracle
+        qwen35-gdn-v-perm-oracle
+        qwen35-attn-qg-split-gate-oracle
+        qwen35-partial-rope-oracle
         workspace-entry-oracle
         cross-pass-mixer-oracle
         loop-cd-hidden-oracle
@@ -48,18 +53,24 @@
   name: "Looped-Qwen3.8-27B"
   n-layers: 64
   hidden-dim: 5120
+  q-dim: 6144
   n-heads: 24
   n-kv-heads: 4
   head-dim: 256
+  rope-dim: 64
+  has-attn-q-gate?: #t
   ffn-dim: 17408
   vocab-size: 248320
   tie-word-embeddings?: #f
   rms-eps: 1e-6
   rope-theta: 10000000.0
   ssm-n-heads: 48
+  ssm-n-k-heads: 16
   ssm-head-k-dim: 128
   ssm-head-v-dim: 128
-  ssm-conv-kernel: 4)
+  ssm-conv-kernel: 4
+  hadamard-block: 1024
+  hadamard-sign-widths: '(5120 6144 17408))
 
 (def (align64 (n : :fixnum)) => :fixnum
   (if (<= n 0) 0 (* (quotient (+ n 63) 64) 64)))

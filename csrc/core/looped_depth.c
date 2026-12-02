@@ -11,6 +11,7 @@
  */
 
 #include "looped_depth.h"
+#include "qwen35_ops.h"
 
 #include <fcntl.h>
 #include <math.h>
@@ -391,7 +392,9 @@ int32_t kont_model_attach_synthetic_looped_adapter(kont_model_t *m,
     const uint32_t H = m->hidden_dim;
     const uint32_t KV = m->kv_dim;
     const uint32_t F = m->ffn_dim;
-    const uint32_t D_k = m->ssm_n_heads * m->ssm_head_k_dim;
+    const uint32_t q_dim = kont_model_q_dim(m);
+    const uint32_t q_rows = m->has_attn_q_gate ? (2u * q_dim) : q_dim;
+    const uint32_t D_k = kont_model_ssm_n_k_heads(m) * m->ssm_head_k_dim;
     const uint32_t D_v = m->ssm_n_heads * m->ssm_head_v_dim;
     const uint32_t D_qkv = 2u * D_k + D_v;
     const uint32_t n_core = core_end - core_start;
@@ -465,10 +468,10 @@ int32_t kont_model_attach_synthetic_looped_adapter(kont_model_t *m,
                  init_synth_lora(&ll->ssm_b,   H, m->ssm_n_heads, lora_rank, lora_alpha, pass_rows, zero_init, &rng) &&
                  init_synth_lora(&ll->ssm_o,   D_v, H, lora_rank, lora_alpha, pass_rows, zero_init, &rng);
         } else {
-            ok = init_synth_lora(&ll->q, H, H,  lora_rank, lora_alpha, pass_rows, zero_init, &rng) &&
-                 init_synth_lora(&ll->k, H, KV, lora_rank, lora_alpha, pass_rows, zero_init, &rng) &&
-                 init_synth_lora(&ll->v, H, KV, lora_rank, lora_alpha, pass_rows, zero_init, &rng) &&
-                 init_synth_lora(&ll->o, H, H,  lora_rank, lora_alpha, pass_rows, zero_init, &rng);
+            ok = init_synth_lora(&ll->q, H, q_rows, lora_rank, lora_alpha, pass_rows, zero_init, &rng) &&
+                 init_synth_lora(&ll->k, H, KV,     lora_rank, lora_alpha, pass_rows, zero_init, &rng) &&
+                 init_synth_lora(&ll->v, H, KV,     lora_rank, lora_alpha, pass_rows, zero_init, &rng) &&
+                 init_synth_lora(&ll->o, q_dim, H,  lora_rank, lora_alpha, pass_rows, zero_init, &rng);
         }
         if (ok && m->n_routed_experts == 0u) {
             ok = init_synth_lora(&ll->mlp_up,   H, F, lora_rank, lora_alpha, pass_rows, zero_init, &rng) &&
@@ -484,10 +487,10 @@ int32_t kont_model_attach_synthetic_looped_adapter(kont_model_t *m,
                  init_synth_lora(&ll->ssm_b,   H, m->ssm_n_heads, lora_rank, lora_alpha, 0u, zero_init, &rng) &&
                  init_synth_lora(&ll->ssm_o,   D_v, H, lora_rank, lora_alpha, 0u, zero_init, &rng);
         } else {
-            ok = init_synth_lora(&ll->q, H, H,  lora_rank, lora_alpha, 0u, zero_init, &rng) &&
-                 init_synth_lora(&ll->k, H, KV, lora_rank, lora_alpha, 0u, zero_init, &rng) &&
-                 init_synth_lora(&ll->v, H, KV, lora_rank, lora_alpha, 0u, zero_init, &rng) &&
-                 init_synth_lora(&ll->o, H, H,  lora_rank, lora_alpha, 0u, zero_init, &rng);
+            ok = init_synth_lora(&ll->q, H, q_rows, lora_rank, lora_alpha, 0u, zero_init, &rng) &&
+                 init_synth_lora(&ll->k, H, KV,     lora_rank, lora_alpha, 0u, zero_init, &rng) &&
+                 init_synth_lora(&ll->v, H, KV,     lora_rank, lora_alpha, 0u, zero_init, &rng) &&
+                 init_synth_lora(&ll->o, q_dim, H,  lora_rank, lora_alpha, 0u, zero_init, &rng);
         }
         if (ok && m->n_routed_experts == 0u) {
             ok = init_synth_lora(&ll->mlp_up,   H, F, lora_rank, lora_alpha, 0u, zero_init, &rng) &&
@@ -775,6 +778,26 @@ int32_t kont_model_load_looped_adapter(kont_model_t *m, const char *safetensors_
         snprintf(key, sizeof(key), "coda.%u.self_attn.o_proj",        k); ok = ok && st_load_lora_opt(&sf, key, ad->lora_alpha, 1, &ll->o);
         snprintf(key, sizeof(key), "coda.%u.mlp.up_proj",             k); ok = ok && st_load_lora_opt(&sf, key, ad->lora_alpha, 1, &ll->mlp_up);
         snprintf(key, sizeof(key), "coda.%u.mlp.down_proj",           k); ok = ok && st_load_lora_opt(&sf, key, ad->lora_alpha, 1, &ll->mlp_down);
+    }
+    const int align_gguf_gdn = (strcmp(m->arch_name, "qwen35") == 0 &&
+                                kont_model_ssm_n_k_heads(m) > 0u &&
+                                kont_model_ssm_n_k_heads(m) < m->ssm_n_heads);
+    const uint32_t gdn_nk = kont_model_ssm_n_k_heads(m);
+    const uint32_t gdn_nv = m->ssm_n_heads;
+    const uint32_t gdn_dk = gdn_nk * m->ssm_head_k_dim;
+    const uint32_t gdn_dv_h = m->ssm_head_v_dim;
+
+    for (uint32_t j = 0u; ok && align_gguf_gdn && j < n_core; ++j) {
+        kont_loop_layer_lora_t *ll = &ad->core_lora[j];
+        if (ll->ssm_qkv.present) ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_qkv.lora_b, 2u * gdn_dk, gdn_nk, gdn_nv, gdn_dv_h, ll->ssm_qkv.rank);
+        if (ll->ssm_a.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_a.lora_b,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_a.rank);
+        if (ll->ssm_b.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_b.lora_b,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_b.rank);
+    }
+    for (uint32_t k = 0u; ok && align_gguf_gdn && k < eff_coda; ++k) {
+        kont_loop_layer_lora_t *ll = &ad->coda_lora[k];
+        if (ll->ssm_qkv.present) ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_qkv.lora_b, 2u * gdn_dk, gdn_nk, gdn_nv, gdn_dv_h, ll->ssm_qkv.rank);
+        if (ll->ssm_a.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_a.lora_b,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_a.rank);
+        if (ll->ssm_b.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_b.lora_b,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_b.rank);
     }
     st_file_close(&sf);
 

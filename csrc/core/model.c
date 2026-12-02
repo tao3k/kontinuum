@@ -214,16 +214,21 @@ const char *kont_model_arch_name(const kont_model_t *model)     { return (model 
 const char *kont_model_name(const kont_model_t *model)          { return (model && model->model_name[0]) ? model->model_name : kont_model_arch_name(model); }
 uint32_t kont_model_has_qk_norm(const kont_model_t *model)      { return model ? model->has_qk_norm : 0u; }
 
-kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
-                                     uint32_t n_heads, uint32_t n_kv_heads,
-                                     uint32_t ffn_dim, uint32_t vocab_size,
-                                     uint32_t tokens_per_block) {
+kont_model_t *kont_alloc_empty_model_ex(uint32_t n_layers, uint32_t hidden_dim,
+                                        uint32_t n_heads, uint32_t n_kv_heads,
+                                        uint32_t explicit_head_dim,
+                                        uint32_t ffn_dim, uint32_t vocab_size,
+                                        uint32_t tokens_per_block) {
     if (n_layers == 0 || hidden_dim == 0 || n_heads == 0 || n_kv_heads == 0 ||
         ffn_dim == 0 || vocab_size == 0 || tokens_per_block == 0) {
         return NULL;
     }
-    if ((hidden_dim % n_heads) != 0 || (n_heads % n_kv_heads) != 0) return NULL;
-    uint32_t head_dim = hidden_dim / n_heads;
+    if ((n_heads % n_kv_heads) != 0) return NULL;
+    uint32_t head_dim = explicit_head_dim;
+    if (head_dim == 0u) {
+        if ((hidden_dim % n_heads) != 0) return NULL;
+        head_dim = hidden_dim / n_heads;
+    }
     if ((head_dim % 2) != 0) return NULL;
 
     kont_model_t *m = (kont_model_t *)calloc(1, sizeof(kont_model_t));
@@ -233,6 +238,7 @@ kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
     m->n_heads = n_heads;
     m->n_kv_heads = n_kv_heads;
     m->head_dim = head_dim;
+    m->q_dim = n_heads * head_dim;
     m->kv_dim = n_kv_heads * head_dim;
     m->ffn_dim = ffn_dim;
     m->vocab_size = vocab_size;
@@ -254,6 +260,14 @@ kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
         return NULL;
     }
     return m;
+}
+
+kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
+                                     uint32_t n_heads, uint32_t n_kv_heads,
+                                     uint32_t ffn_dim, uint32_t vocab_size,
+                                     uint32_t tokens_per_block) {
+    return kont_alloc_empty_model_ex(n_layers, hidden_dim, n_heads, n_kv_heads, 0u,
+                                     ffn_dim, vocab_size, tokens_per_block);
 }
 
 kont_model_t *kont_model_create(uint32_t n_layers, uint32_t hidden_dim,
@@ -356,6 +370,10 @@ void kont_model_destroy(kont_model_t *m) {
     m->loop_adapter = NULL;
     free(m->hadamard_signs);
     m->hadamard_signs = NULL;
+    free(m->hadamard_signs_qdim);
+    m->hadamard_signs_qdim = NULL;
+    free(m->hadamard_signs_ffn);
+    m->hadamard_signs_ffn = NULL;
     free(m->tok_embed);
     free(m->rms_final);
     free(m->lm_head);
@@ -431,10 +449,12 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
 int kont_batch_ctx_ensure_cpu_scratch(kont_batch_ctx_t *bc, const kont_model_t *m, int need_logits) {
     if (!bc || !m) return 0;
     if (!bc->X) {
+        uint32_t qd = kont_model_q_dim(m);
+        uint32_t xb_w = (qd > m->hidden_dim) ? qd : m->hidden_dim;
         bc->X   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
-        bc->XB  = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
+        bc->XB  = kont_alloc_aligned_f32((size_t)bc->max_batch * xb_w);
         bc->XB2 = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
-        bc->Q   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->hidden_dim);
+        bc->Q   = kont_alloc_aligned_f32((size_t)bc->max_batch * xb_w);
         bc->K   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->kv_dim);
         bc->V   = kont_alloc_aligned_f32((size_t)bc->max_batch * m->kv_dim);
         bc->HB  = kont_alloc_aligned_f32((size_t)bc->max_batch * m->ffn_dim);

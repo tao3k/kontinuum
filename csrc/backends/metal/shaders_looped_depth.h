@@ -60,7 +60,7 @@ kernel void kont_msl_looped_copy_f32(
     if (gid < count) dst[gid] = src[gid];
 }
 
-/* Exact sequential inner-product order matching CPU `lp_matvec_f32` (0-ULP). */
+/* Exact sequential inner-product order matching CPU `lp_matvec_f32` (used for small K < 256). */
 kernel void kont_msl_looped_matvec_f32_0ulp(
     device const float*        A   [[buffer(0)]],
     device const float*        W   [[buffer(1)]],
@@ -82,6 +82,54 @@ kernel void kont_msl_looped_matvec_f32_0ulp(
         C[idx] += acc;
     } else {
         C[idx] = acc;
+    }
+}
+
+/* Fixed-width 128-thread K-parallel coalesced 0-ULP matvec for tall-K low-rank
+ * adapters (`lora_a`, `entry_a`, `mix_a`: N=16..128, K=5120..17408).
+ * Reduction tree depends ONLY on static K -> literal memcmp == 0 across all B! */
+kernel void kont_msl_looped_matvec_kpar_f32_0ulp(
+    device const float*        A    [[buffer(0)]],
+    device const float*        W    [[buffer(1)]],
+    device float*              C    [[buffer(2)]],
+    constant LoopMatvecParams& p    [[buffer(3)]],
+    uint2                      tgid [[threadgroup_position_in_grid]],
+    uint                       tid  [[thread_index_in_threadgroup]],
+    uint                       sg   [[simdgroup_index_in_threadgroup]],
+    uint                       lane [[thread_index_in_simdgroup]])
+{
+    uint n = tgid.x;
+    uint b = tgid.y;
+    if (n >= p.N || b >= p.B) return;
+    device const float* arow = A + (ulong)b * (ulong)p.K;
+    device const float* wrow = W + (ulong)n * (ulong)p.K;
+    float acc = 0.0f;
+    if ((p.K & 3u) == 0u) {
+        uint k4 = p.K >> 2u;
+        device const float4* a4 = (device const float4*)arow;
+        device const float4* w4 = (device const float4*)wrow;
+        for (uint k = tid; k < k4; k += 128u) {
+            float4 pr = a4[k] * w4[k];
+            acc = acc + ((pr.x + pr.y) + (pr.z + pr.w));
+        }
+    } else {
+        for (uint k = tid; k < p.K; k += 128u) {
+            acc = acc + arow[k] * wrow[k];
+        }
+    }
+    acc = acc + simd_shuffle_xor(acc, 16u);
+    acc = acc + simd_shuffle_xor(acc,  8u);
+    acc = acc + simd_shuffle_xor(acc,  4u);
+    acc = acc + simd_shuffle_xor(acc,  2u);
+    acc = acc + simd_shuffle_xor(acc,  1u);
+    threadgroup float sh[4];
+    if (lane == 0u) sh[sg] = acc;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0u) {
+        float total = (sh[0] + sh[1]) + (sh[2] + sh[3]);
+        ulong idx = (ulong)b * (ulong)p.N + (ulong)n;
+        if (p.add_mode != 0u) C[idx] += total;
+        else                  C[idx]  = total;
     }
 }
 
@@ -239,36 +287,39 @@ kernel void kont_msl_looped_cd_hidden_0ulp(
     }
 }
 
-/* Exact blockwise signed FWHT (`block` power of 2, <= 256). 1 TG per (block_idx, row b). */
+/* Exact blockwise signed FWHT (`block` power of 2, <= 1024). 1 TG per (block_idx, row b). */
 kernel void kont_msl_looped_fwht_f32_0ulp(
     device const float*      src    [[buffer(0)]],
     device const float*      signs  [[buffer(1)]],
     device float*            dst    [[buffer(2)]],
     constant LoopFwhtParams& p      [[buffer(3)]],
     uint2                    tgp    [[threadgroup_position_in_grid]],
-    uint2                    tid2   [[thread_position_in_threadgroup]])
+    uint2                    tid2   [[thread_position_in_threadgroup]],
+    uint2                    tgd2   [[threads_per_threadgroup]])
 {
     uint blk_idx = tgp.x;
     uint b       = tgp.y;
     uint tid     = tid2.x;
+    uint tg_size = tgd2.x;
     uint n_blks  = p.width / p.block;
     if (blk_idx >= n_blks || b >= p.B) return;
 
-    threadgroup float buf[256];
+    threadgroup float buf[1024];
     uint base_col = blk_idx * p.block;
     ulong row_off = (ulong)b * (ulong)p.width + (ulong)base_col;
 
-    if (tid < p.block) {
-        float v = src[row_off + tid];
-        if (p.inverse == 0u) v *= signs[base_col + tid];
-        buf[tid] = v;
+    for (uint i = tid; i < p.block; i += tg_size) {
+        float v = src[row_off + i];
+        if (p.inverse == 0u) v *= signs[base_col + i];
+        buf[i] = v;
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
+    uint half_blk = p.block >> 1u;
     for (uint h = 1u; h < p.block; h <<= 1u) {
-        if (tid < (p.block >> 1u)) {
-            uint group = tid / h;
-            uint pos   = tid % h;
+        for (uint pair = tid; pair < half_blk; pair += tg_size) {
+            uint group = pair / h;
+            uint pos   = pair % h;
             uint i0    = group * (h << 1u) + pos;
             uint i1    = i0 + h;
             float u = buf[i0];
@@ -279,12 +330,65 @@ kernel void kont_msl_looped_fwht_f32_0ulp(
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 
-    if (tid < p.block) {
-        float inv_sqrt = 1.0f / sqrt((float)p.block);
-        float v = buf[tid] * inv_sqrt;
-        if (p.inverse != 0u) v *= signs[base_col + tid];
-        dst[row_off + tid] = v;
+    float inv_sqrt = 1.0f / sqrt((float)p.block);
+    for (uint i = tid; i < p.block; i += tg_size) {
+        float v = buf[i] * inv_sqrt;
+        if (p.inverse != 0u) v *= signs[base_col + i];
+        dst[row_off + i] = v;
     }
+}
+
+struct Qwen35SplitQgParams { uint B; uint n_heads; uint hd; uint _pad; };
+struct Qwen35GdnPermParams { uint B; uint n_k; uint n_v; uint d_v; };
+
+kernel void kont_msl_qwen35_split_qg(
+    device const float*         q_full   [[buffer(0)]],
+    device float*               q_out    [[buffer(1)]],
+    device float*               gate_out [[buffer(2)]],
+    constant Qwen35SplitQgParams& p      [[buffer(3)]],
+    uint2                       gid      [[thread_position_in_grid]])
+{
+    uint d  = gid.x;
+    uint bh = gid.y;
+    if (d >= p.hd || bh >= p.B * p.n_heads) return;
+    ulong s = (ulong)bh * (ulong)(2u * p.hd) + (ulong)d;
+    ulong o = (ulong)bh * (ulong)p.hd + (ulong)d;
+    q_out[o]    = q_full[s];
+    gate_out[o] = q_full[s + (ulong)p.hd];
+}
+
+kernel void kont_msl_qwen35_apply_sigmoid_gate(
+    device float*       x_inout [[buffer(0)]],
+    device const float* gate    [[buffer(1)]],
+    constant uint&      count   [[buffer(2)]],
+    uint                gid     [[thread_position_in_grid]])
+{
+    if (gid < count) {
+        x_inout[gid] = x_inout[gid] * (1.0f / (1.0f + exp(-gate[gid])));
+    }
+}
+
+kernel void kont_msl_qwen35_gdn_v_perm(
+    device const float*         src_tiled   [[buffer(0)]],
+    device float*               dst_grouped [[buffer(1)]],
+    constant Qwen35GdnPermParams& p         [[buffer(2)]],
+    uint2                       gid         [[thread_position_in_grid]])
+{
+    uint d  = gid.x;
+    uint bh = gid.y;
+    if (d >= p.d_v || bh >= p.B * p.n_v) return;
+    uint b     = bh / p.n_v;
+    uint dst_h = bh % p.n_v;
+    uint src_h = dst_h;
+    if (p.n_k > 0u && p.n_k < p.n_v && (p.n_v % p.n_k) == 0u) {
+        uint rep = p.n_v / p.n_k;
+        uint k   = dst_h / rep;
+        uint r   = dst_h % rep;
+        src_h    = r * p.n_k + k;
+    }
+    ulong dv_tot = (ulong)p.n_v * (ulong)p.d_v;
+    dst_grouped[(ulong)b * dv_tot + (ulong)dst_h * (ulong)p.d_v + (ulong)d] =
+        src_tiled[(ulong)b * dv_tot + (ulong)src_h * (ulong)p.d_v + (ulong)d];
 }
 
 )MSL";

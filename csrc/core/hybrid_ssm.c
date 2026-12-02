@@ -57,9 +57,10 @@ void kont_hybrid_ssm_free_layer_weights(kont_layer_weights_t *lw) {
     free(lw->ssm_w_z);    lw->ssm_w_z    = NULL;
     free(lw->ssm_w_a);    lw->ssm_w_a    = NULL;
     free(lw->ssm_w_b);    lw->ssm_w_b    = NULL;
-    free(lw->ssm_conv_w); lw->ssm_conv_w = NULL;
-    free(lw->ssm_a_bias); lw->ssm_a_bias = NULL;
-    free(lw->ssm_norm_w); lw->ssm_norm_w = NULL;
+    free(lw->ssm_conv_w);  lw->ssm_conv_w  = NULL;
+    free(lw->ssm_a_bias);  lw->ssm_a_bias  = NULL;
+    free(lw->ssm_a_scale); lw->ssm_a_scale = NULL;
+    free(lw->ssm_norm_w);  lw->ssm_norm_w  = NULL;
     free_wt_if_owned(&lw->wt_ssm_qkv);
     free_wt_if_owned(&lw->wt_ssm_z);
     free_wt_if_owned(&lw->wt_ssm_a);
@@ -86,7 +87,7 @@ uint32_t kont_model_layer_kind(const kont_model_t *m, uint32_t layer_idx) {
 
 uint32_t kont_model_ssm_snapshot_bytes(const kont_model_t *m) {
     if (!m || m->state_kind != (uint32_t)KONT_STATE_SSM_SNAPSHOT) return 0u;
-    size_t d_k = (size_t)m->ssm_n_heads * (size_t)m->ssm_head_k_dim;
+    size_t d_k = (size_t)kont_model_ssm_n_k_heads(m) * (size_t)m->ssm_head_k_dim;
     size_t d_v = (size_t)m->ssm_n_heads * (size_t)m->ssm_head_v_dim;
     size_t d_qkv = 2u * d_k + d_v;
     size_t conv_elems = ((m->ssm_conv_kernel > 1u) ? (size_t)(m->ssm_conv_kernel - 1u) : 0u) * d_qkv;

@@ -10,9 +10,14 @@
 ;;; into BOTH the Yuanxu `Models.looped-depth` mount AND AOT True-SMP binaries!
 
 (export looped-27b-memory-budget-mb
+        qwen35-hybrid-cow-budget-mb
         ptq1-quantize-block-oracle
         ptq1-dequant-block-oracle
+        ptq1-lut-equivalence-oracle
         fwht-block-oracle
+        qwen35-gdn-v-perm-oracle
+        qwen35-attn-qg-split-gate-oracle
+        qwen35-partial-rope-oracle
         workspace-entry-oracle
         cross-pass-mixer-oracle
         loop-cd-hidden-oracle
@@ -38,6 +43,33 @@
          (kv-mb (quotient (* kv-blocks gqa-layers 16 2 1024 2) (* 1024 1024)))
          (ssm-and-scratch-mb (+ 180 (* (- max-passes 1) 45))))
     (+ base-mb adapter-mb kv-mb ssm-and-scratch-mb)))
+
+;; Exact live `Qwen3.5` / `Looped-Qwen3.8-27B` Pass-Indexed Hybrid COW budget (MB):
+;; Models the real `Ternary-Bonsai-2.5-27B-PTQ1_0.gguf` (5,716 MiB / 5.99 GB) +
+;; `v3.1/ckpt_200.safetensors` (240 MiB / 251 MB) + `hybrid-blocks` COW slabs
+;; where each 64B-aligned block holds `48 + 12*(T-1)` DeltaNet recurrent snapshots
+;; (`48*128*128*4 + 4*10240*4 = 3,309,568 B` each) and `16 + 4*(T-1)` GQA KV slabs
+;; (`tpb * 2 * 1024 * 2 B` each): ~153.62 MB/block at T=1, ~230.44 MB/block at T=3 (`tpb=64`).
+(def (qwen35-hybrid-cow-budget-mb (weight-dtype : :symbol)
+                                  (max-passes : :fixnum)
+                                  (hybrid-blocks : :fixnum)
+                                  (tpb : :fixnum))
+  => :fixnum
+  (let* ((base-mb
+          (cond
+           ((eq? weight-dtype 'ptq1_0)  5716)
+           ((eq? weight-dtype 'mxfp4)  14600)
+           ((eq? weight-dtype 'q4_0)   15400)
+           ((eq? weight-dtype 'q8_0)   28900)
+           (else                       54000)))
+         (adapter-mb (if (> max-passes 1) 240 0))
+         (ssm-slots (+ 48 (* (- max-passes 1) 12)))
+         (gqa-slots (+ 16 (* (- max-passes 1) 4)))
+         (ssm-snap-bytes (+ (* 48 128 128 4) (* 4 (+ (* 2 16 128) (* 48 128)) 4)))
+         (gqa-slab-bytes (* tpb 2 (* 4 256) 2))
+         (block-bytes (+ (* ssm-slots ssm-snap-bytes) (* gqa-slots gqa-slab-bytes)))
+         (cow-mb (quotient (* hybrid-blocks block-bytes) (* 1024 1024))))
+    (+ base-mb adapter-mb cow-mb)))
 
 ;;; =========================================================================
 ;;; Pure Scheme Executable Reference Oracles (Bit-Exact Single Source of Truth)
@@ -298,8 +330,122 @@
             (lp (+ i 1))))
         out))))
 
+;; Exhaustive pure Scheme oracle for the 256-entry `PTQ1_0` Constant-LUT table
+;; (`shaders_ptq1_fast.h`): verifies all 256 packed bytes x 5 trit positions
+;; (1,280 entries) stay strictly in {-1, 0, +1}, AND all 243 base-3 states
+;; `0..242` round-trip bit-exactly through `pack(idx) = (idx * 256 + 242) / 243`.
+(def (ptq1-lut-equivalence-oracle) => :boolean
+  (let ((decode-trit (lambda (byte-q p)
+                       (let ((q (bitwise-and (* byte-q (vector-ref %pow3 p)) #xff)))
+                         (- (arithmetic-shift (* q 3) -8) 1)))))
+    (if (and
+         ;; 1. Every byte 0..255 x pass 0..4 decodes into {-1, 0, +1}
+         (let b-lp ((x 0))
+           (if (= x 256) #t
+             (if (let p-lp ((p 0))
+                   (if (= p 5) #t
+                     (let ((t (decode-trit x p)))
+                       (and (or (= t -1) (= t 0) (= t 1))
+                            (p-lp (+ p 1))))))
+               (b-lp (+ x 1))
+               #f)))
+         ;; 2. Every 5-trit base-3 tuple idx in 0..242 round-trips bit-identically
+         (let i-lp ((idx 0))
+           (if (= idx 243) #t
+             (let ((packed (quotient (+ (* idx 256) 242) 243)))
+               (and (< packed 256)
+                    (= (decode-trit packed 0) (- (quotient idx 81) 1))
+                    (= (decode-trit packed 1) (- (modulo (quotient idx 27) 3) 1))
+                    (= (decode-trit packed 2) (- (modulo (quotient idx 9) 3) 1))
+                    (= (decode-trit packed 3) (- (modulo (quotient idx 3) 3) 1))
+                    (= (decode-trit packed 4) (- (modulo idx 3) 1))
+                    (i-lp (+ idx 1)))))))
+      #t #f)))
+
+;; Pure Scheme oracle for `Qwen3.5` grouped DeltaNet V-head permutation:
+;;   to-grouped? = #t: GGML tiled [r, k_h, d_v] -> HuggingFace grouped [k_h, r, d_v]
+;;   to-grouped? = #f: HuggingFace grouped [k_h, r, d_v] -> GGML tiled [r, k_h, d_v]
+(def (qwen35-gdn-v-perm-oracle (v : :vector) (n-k : :fixnum) (n-v : :fixnum)
+                               (d-v : :fixnum) (to-grouped? : :boolean))
+  => :vector
+  (when (or (<= n-k 0) (<= n-v 0) (<= d-v 0)
+            (not (= (modulo n-v n-k) 0))
+            (not (= (vector-length v) (* n-v d-v))))
+    (error "invalid qwen35 gdn-v-perm geometry" (vector-length v) n-k n-v d-v))
+  (let* ((rep (quotient n-v n-k))
+         (out (make-vector (* n-v d-v) 0.0)))
+    (let k-lp ((k 0))
+      (when (< k n-k)
+        (let r-lp ((r 0))
+          (when (< r rep)
+            (let* ((tiled-h (+ (* r n-k) k))
+                   (grp-h   (+ (* k rep) r))
+                   (src-h   (if to-grouped? tiled-h grp-h))
+                   (dst-h   (if to-grouped? grp-h tiled-h)))
+              (let d-lp ((d 0))
+                (when (< d d-v)
+                  (vector-set! out (+ (* dst-h d-v) d)
+                               (exact->inexact (vector-ref v (+ (* src-h d-v) d))))
+                  (d-lp (+ d 1)))))
+            (r-lp (+ r 1))))
+        (k-lp (+ k 1))))
+    out))
+
+;; Pure Scheme oracle for `Qwen3.5` interleaved `[Q, Gate]` output-gated attention:
+;; Extracts `Gate` from `qg` (`2 * n_heads * head_dim`) and computes `attn_out * sigmoid(Gate)`.
+(def (qwen35-attn-qg-split-gate-oracle (qg : :vector) (attn-out : :vector)
+                                       (n-heads : :fixnum) (head-dim : :fixnum))
+  => :vector
+  (let ((q-dim (* n-heads head-dim)))
+    (when (or (<= n-heads 0) (<= head-dim 0)
+              (not (= (vector-length qg) (* 2 q-dim)))
+              (not (= (vector-length attn-out) q-dim)))
+      (error "invalid qwen35 qg split/gate geometry" (vector-length qg) (vector-length attn-out) q-dim))
+    (let ((out (make-vector q-dim 0.0)))
+      (let h-lp ((h 0))
+        (when (< h n-heads)
+          (let d-lp ((d 0))
+            (when (< d head-dim)
+              (let* ((dst (+ (* h head-dim) d))
+                     (g   (exact->inexact (vector-ref qg (+ (* (+ (* 2 h) 1) head-dim) d))))
+                     (sig (/ 1.0 (+ 1.0 (exp (- g)))))
+                     (ao  (exact->inexact (vector-ref attn-out dst))))
+                (vector-set! out dst (* ao sig)))
+              (d-lp (+ d 1))))
+          (h-lp (+ h 1))))
+      out)))
+
+;; Pure Scheme oracle for `Qwen3.5` NeoX partial RoPE:
+;; Rotates `[0 .. rope-dim - 1]` and preserves `[rope-dim .. head-dim - 1]` bit-identically.
+(def (qwen35-partial-rope-oracle (vec : :vector) (head-dim : :fixnum)
+                                 (rope-dim : :fixnum) (pos : :fixnum) (theta : :real))
+  => :vector
+  (when (or (<= head-dim 0) (< rope-dim 0) (> rope-dim head-dim)
+            (not (= (modulo rope-dim 2) 0))
+            (not (= (vector-length vec) head-dim)))
+    (error "invalid qwen35 partial-rope geometry" (vector-length vec) head-dim rope-dim))
+  (let* ((half (quotient rope-dim 2))
+         (out (make-vector head-dim 0.0))
+         (pf (exact->inexact pos))
+         (th (exact->inexact theta)))
+    (let i-lp ((i 0))
+      (when (< i half)
+        (let* ((ang (* pf (expt th (/ (- (* 2.0 (exact->inexact i))) (exact->inexact rope-dim)))))
+               (c (cos ang))
+               (s (sin ang))
+               (x0 (exact->inexact (vector-ref vec i)))
+               (x1 (exact->inexact (vector-ref vec (+ i half)))))
+          (vector-set! out i (- (* x0 c) (* x1 s)))
+          (vector-set! out (+ i half) (+ (* x0 s) (* x1 c))))
+        (i-lp (+ i 1))))
+    (let tail-lp ((d rope-dim))
+      (when (< d head-dim)
+        (vector-set! out d (exact->inexact (vector-ref vec d)))
+        (tail-lp (+ d 1))))
+    out))
+
 ;; Scheme-owned algebraic kernel lowering descriptor (Single Source of Truth
-;; describing the `PTQ1_0` superblock schedule across CPU SIMD, Metal AMX, CUDA).
+;; describing the `PTQ1_0` superblock schedule across CPU SIMD, Metal LUT/AMX, CUDA).
 (def (emit-ptq1-kernel-descriptor (backend : :symbol)) => :list
   `((dtype . ptq1_0)
     (ggml-type-id . 143)
@@ -309,11 +455,13 @@
     (stages . ((16 5 0) (8 5 80) (2 4 120)))
     (scale-offset-bytes . 26)
     (scale-dtype . f16)
+    (constant-lut-entries . 256)
     (zero-ulp-invariant . #t)
     (backend . ,backend)
     (tile-schedule
      . ,(cond
          ((eq? backend 'cpu)   '((1row 1 128) (4row 4 128) (4b4n 4 4 128)))
-         ((eq? backend 'metal) '((1sg-8x16 8 16 32) (16x64 16 64 32) (32x64 32 64 32) (64x64 64 64 32)))
+         ((eq? backend 'metal) '((fast-lut-b1 1 16 128) (fast-lut-b4 4 8 128)
+                                 (1sg-8x16 8 16 32) (16x64 16 64 32) (32x64 32 64 32) (64x64 64 64 32)))
          ((eq? backend 'cuda)  '((matvec-warp32 1 32 128) (tiled-smem 8 16 32)))
          (else                 '((scalar-ref 1 128)))))))

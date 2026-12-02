@@ -54,7 +54,7 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
                                    uint32_t max_batch, uint32_t max_seq_len) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!rt->ready || !m || !arena || max_batch == 0 || max_seq_len == 0) return NULL;
-    if (m->head_dim > 128u) return NULL;
+    if (m->head_dim > 256u) return NULL;
 
     @autoreleasepool {
         kont_metal_ctx_t *mc = (kont_metal_ctx_t *)calloc(1, sizeof(kont_metal_ctx_t));
@@ -96,10 +96,12 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
 
         const uint32_t B = max_batch;
         const uint32_t H = m->hidden_dim;
+        const uint32_t q_dim = kont_model_q_dim(m);
+        const uint32_t max_hq = (q_dim > H) ? q_dim : H;
         const uint32_t KV = m->kv_dim;
         const uint32_t F = m->ffn_dim;
         const uint32_t init_decode_cap = (B < 64u) ? B : 64u;
-        const uint32_t max_k = (F > H) ? F : H;
+        const uint32_t max_k = (F > max_hq) ? F : max_hq;
 
         for (uint32_t s = 0u; s < KONT_METAL_SLOTS; ++s) {
             kont_metal_cmd_slot_t *sl = &mc->slots[s];
@@ -128,16 +130,16 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
 
         const uint32_t B_cap = (B + 63u) & ~63u;
         mc->buf_batch_cap = B_cap;
-        mc->buf_X      = [rt->device newBufferWithLength:(size_t)B_cap * H     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_XB     = [rt->device newBufferWithLength:(size_t)B_cap * H     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_XB2    = [rt->device newBufferWithLength:(size_t)B_cap * H     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_Q      = [rt->device newBufferWithLength:(size_t)B_cap * H     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_K      = [rt->device newBufferWithLength:(size_t)B_cap * KV    * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_V      = [rt->device newBufferWithLength:(size_t)B_cap * KV    * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_HB     = [rt->device newBufferWithLength:(size_t)B_cap * F     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_HB2    = [rt->device newBufferWithLength:(size_t)B_cap * F     * sizeof(float) options:MTLResourceStorageModeShared];
-        mc->buf_A_f16  = [rt->device newBufferWithLength:(size_t)B_cap * max_k * sizeof(uint16_t) options:MTLResourceStorageModeShared];
-        mc->buf_attn_split_O  = [rt->device newBufferWithLength:(size_t)B * 8u * H * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_X      = [rt->device newBufferWithLength:(size_t)B_cap * H      * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_XB     = [rt->device newBufferWithLength:(size_t)B_cap * max_hq * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_XB2    = [rt->device newBufferWithLength:(size_t)B_cap * H      * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_Q      = [rt->device newBufferWithLength:(size_t)B_cap * max_hq * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_K      = [rt->device newBufferWithLength:(size_t)B_cap * KV     * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_V      = [rt->device newBufferWithLength:(size_t)B_cap * KV     * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_HB     = [rt->device newBufferWithLength:(size_t)B_cap * F      * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_HB2    = [rt->device newBufferWithLength:(size_t)B_cap * F      * sizeof(float) options:MTLResourceStorageModeShared];
+        mc->buf_A_f16  = [rt->device newBufferWithLength:(size_t)B_cap * max_k  * sizeof(uint16_t) options:MTLResourceStorageModeShared];
+        mc->buf_attn_split_O  = [rt->device newBufferWithLength:(size_t)B * 8u * max_hq * sizeof(float) options:MTLResourceStorageModeShared];
         mc->buf_attn_split_MS = [rt->device newBufferWithLength:(size_t)B * 8u * m->n_heads * 2u * sizeof(float) options:MTLResourceStorageModeShared];
         return mc;
     }

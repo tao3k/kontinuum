@@ -44,6 +44,23 @@ int kont_metal_encode_ext_fused_swiglu(kont_metal_runtime_t *rt, id<MTLComputeCo
     int ei = kont_frontier_ext_dtype_slot(gate_dt);
     kont_ext_tile_plan_t tp;
     if (ei < 0 || !kont_frontier_select_fused_swiglu_tile(gate_dt, up_dt, B, F, H, &tp)) return 0;
+    if (gate_dt == KONT_DTYPE_PTQ1_0) {
+        uint32_t pi = (B == 1u) ? 0u : 1u;
+        uint32_t bm = (pi == 0u) ? 1u : 4u;
+        uint32_t bn = (pi == 0u) ? 16u : 8u;
+        id<MTLComputePipelineState> pso = rt->pso_ptq1_fused_swiglu_fast[pi];
+        if (!pso) return 0;
+        host_ext_fused_swiglu_params_t p = { gate_scale_off, up_scale_off, B, F, H, 0u };
+        [enc setComputePipelineState:pso];
+        [enc setBuffer:bufA     offset:0 atIndex:0];
+        [enc setBuffer:bufWGate offset:0 atIndex:1];
+        [enc setBuffer:bufWUp   offset:0 atIndex:2];
+        [enc setBuffer:bufHB    offset:0 atIndex:3];
+        [enc setBytes:&p length:sizeof(p) atIndex:4];
+        [enc dispatchThreadgroups:MTLSizeMake((F + bn - 1u) / bn, (B + bm - 1u) / bm, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return 1;
+    }
     id<MTLComputePipelineState> pso = rt->pso_ext_fused_swiglu[ei][tp.tile_id];
     if (!pso) return 0;
 
@@ -69,12 +86,40 @@ int kont_metal_encode_ext_fused_multi_proj(kont_metal_runtime_t *rt, id<MTLCompu
     if (!kont_frontier_plan_multi_proj(n_projs, dts, Ns, B, K, &mp)) return 0;
     int ei = kont_frontier_ext_dtype_slot(dts[0]);
     if (ei < 0) return 0;
-    id<MTLComputePipelineState> pso = rt->pso_ext_fused_multi[ei][mp.tile_id];
-    if (!pso) return 0;
-
     for (uint32_t i = 0u; i < n_projs; ++i) {
         if (!bufWs[i] || !bufCs[i]) return 0;
     }
+    if (dts[0] == KONT_DTYPE_PTQ1_0) {
+        uint32_t pi = (B == 1u) ? 0u : 1u;
+        uint32_t bm = (pi == 0u) ? 1u : 4u;
+        uint32_t bn = (pi == 0u) ? 16u : 8u;
+        id<MTLComputePipelineState> pso = rt->pso_ptq1_fused_multi_fast[pi];
+        if (!pso) return 0;
+        host_ext_fused_multi_params_t p;
+        memset(&p, 0, sizeof(p));
+        uint32_t cum = 0u;
+        for (uint32_t i = 0u; i < 4u; ++i) {
+            p.scale_off[i] = (i < n_projs && scale_offs) ? scale_offs[i] : 0ULL;
+            p.N[i]         = (i < n_projs) ? Ns[i] : 0u;
+            if (i < n_projs) cum += (Ns[i] + bn - 1u) / bn;
+            p.tile_end[i]  = cum;
+        }
+        p.B = B; p.K = K; p.n_projs = n_projs;
+        [enc setComputePipelineState:pso];
+        [enc setBuffer:bufA offset:0 atIndex:0];
+        for (uint32_t i = 0u; i < 4u; ++i) {
+            id<MTLBuffer> wb = (i < n_projs) ? bufWs[i] : bufWs[0];
+            id<MTLBuffer> cb = (i < n_projs) ? bufCs[i] : bufCs[0];
+            [enc setBuffer:wb offset:0 atIndex:(1u + i)];
+            [enc setBuffer:cb offset:0 atIndex:(5u + i)];
+        }
+        [enc setBytes:&p length:sizeof(p) atIndex:9];
+        [enc dispatchThreadgroups:MTLSizeMake(cum, (B + bm - 1u) / bm, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return 1;
+    }
+    id<MTLComputePipelineState> pso = rt->pso_ext_fused_multi[ei][mp.tile_id];
+    if (!pso) return 0;
 
     host_ext_fused_multi_params_t p;
     memset(&p, 0, sizeof(p));
@@ -390,12 +435,20 @@ int32_t kont_metal_verify_frontier_fusion_0ulp(void) {
                     kont_metal_encode_ext_fast_swiglu(rt, enc, bufA64, bufWG, bufWU, bufFastS, dt, sg_off, dt, su_off, 1u, F, K, 1) != 0) {
                     [enc endEncoding]; free(b1_swiglu_ref); return 0;
                 }
-                /* 64x64_dirA (via `kont_metal_encode_gemm_ext_ex`) vs `8x32` directly */
-                if (!kont_metal_encode_gemm_ext_ex(rt, enc, bufA64, bufW64, bufC64A, dt, w64_off, B64, N64, K)) {
-                    [enc endEncoding]; free(b1_swiglu_ref); return 0;
-                }
+                /* 64x64_dirA vs `8x32` directly (0-ULP memcmp == 0 for ALL 8 dtypes incl. PTQ1_0!) */
                 int ei = kont_frontier_ext_dtype_slot(dt);
                 host_q4_gemm_params_t p8 = { w64_off, B64, N64, K, 0u };
+                if (dt == KONT_DTYPE_PTQ1_0) {
+                    if (!rt->pso_ext_64x64_dirA[ei]) {
+                        [enc endEncoding]; free(b1_swiglu_ref); return 0;
+                    }
+                    [enc setComputePipelineState:rt->pso_ext_64x64_dirA[ei]];
+                    [enc setBuffer:bufA64 offset:0 atIndex:0]; [enc setBuffer:bufW64 offset:0 atIndex:1];
+                    [enc setBuffer:bufC64A offset:0 atIndex:2]; [enc setBytes:&p8 length:sizeof(p8) atIndex:3];
+                    [enc dispatchThreadgroups:MTLSizeMake(N64 / 64u, B64 / 64u, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+                } else if (!kont_metal_encode_gemm_ext_ex(rt, enc, bufA64, bufW64, bufC64A, dt, w64_off, B64, N64, K)) {
+                    [enc endEncoding]; free(b1_swiglu_ref); return 0;
+                }
                 [enc setComputePipelineState:rt->pso_ext_tiled[ei][KONT_EXT_TILE_8X32]];
                 [enc setBuffer:bufA64 offset:0 atIndex:0]; [enc setBuffer:bufW64 offset:0 atIndex:1];
                 [enc setBuffer:bufC64B offset:0 atIndex:2]; [enc setBytes:&p8 length:sizeof(p8) atIndex:3];

@@ -78,14 +78,37 @@
          (cd-max-err
           (let lp ((i 0) (e 0.0))
             (if (= i 128) e
-              (lp (+ i 1) (max e (abs (- (vector-ref sch-cd i) (f32vector-ref c-cd i)))))))))
+              (lp (+ i 1) (max e (abs (- (vector-ref sch-cd i) (f32vector-ref c-cd i))))))))
+         ;; 4. Exhaustive 256x5 PTQ1_0 Constant-LUT equivalence + real 27B Qwen3.5 GDN V-perm
+         ;;    (n_k=16, n_v=48, d_v=128 -> 6144 elems) & partial RoPE (256/64)
+         (lut-ok (ptq1-lut-equivalence-oracle))
+         (v6144 (list->vector (map (lambda (i) (* 0.001 (+ i 1))) (iota-n 6144))))
+         (v6144-back (qwen35-gdn-v-perm-oracle
+                      (qwen35-gdn-v-perm-oracle v6144 16 48 128 #t)
+                      16 48 128 #f))
+         (perm-max-err
+          (let lp ((i 0) (e 0.0))
+            (if (= i 6144) e
+              (lp (+ i 1) (max e (abs (- (vector-ref v6144 i) (vector-ref v6144-back i))))))))
+         (hd256 (list->vector (map (lambda (i) (* 0.01 (+ i 1))) (iota-n 256))))
+         (rot256 (qwen35-partial-rope-oracle hd256 256 64 13 10000000.0))
+         (rope-tail-err
+          (let lp ((i 64) (e 0.0))
+            (if (= i 256) e
+              (lp (+ i 1) (max e (abs (- (vector-ref hd256 i) (vector-ref rot256 i)))))))))
     (displayln "[ORACLE] Scheme==C11 PTQ1_0: ok=" (= ok-q 1)
                " byte_mismatches=" byte-mismatches "/28 deq_max_err=" deq-max-err)
     (displayln "[ORACLE] Scheme==C11 FWHT64: ok=" (= ok-fw 1) " max_err=" fwht-max-err)
     (displayln "[ORACLE] Scheme==C11 LoopCD: ok=" (= ok-cd 1) " max_err=" cd-max-err)
+    (displayln "[ORACLE] Scheme Qwen3.5: ptq1_lut_256x5=" lut-ok
+               " gdn_v_perm_6144_err=" perm-max-err
+               " partial_rope_256_64_tail_err=" rope-tail-err
+               " qwen35_27B_T3_8blk_MB=" (qwen35-hybrid-cow-budget-mb 'ptq1_0 3 8 64))
     (unless (and (= ok-q 1) (= byte-mismatches 0) (< deq-max-err 1e-6)
                  (= ok-fw 1) (< fwht-max-err 1e-5)
-                 (= ok-cd 1) (< cd-max-err 1e-5))
+                 (= ok-cd 1) (< cd-max-err 1e-5)
+                 lut-ok (< perm-max-err 1e-7) (< rope-tail-err 1e-7)
+                 (< (qwen35-hybrid-cow-budget-mb 'ptq1_0 3 8 64) 9000))
       (error "Scheme Oracle vs C11 parity failed"))))
 
 (def (verify-smp-srfi226-adaptive-depth-escalation!)

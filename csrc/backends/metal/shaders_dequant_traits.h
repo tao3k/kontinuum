@@ -437,9 +437,10 @@ struct KontMxfp4Loader {
     }
 };
 
+constant uchar k_kont_ptq1_pow3[5] = { 1u, 3u, 9u, 27u, 81u };
+
 static inline float kont_ptq1_trit_decode(uchar byte_q, uint n, float d) {
-    const uchar pow3[5] = { 1u, 3u, 9u, 27u, 81u };
-    uchar q = uchar(byte_q * pow3[n]);
+    uchar q = uchar(byte_q * k_kont_ptq1_pow3[n]);
     int   t = int((uint(q) * 3u) >> 8u) - 1;
     return float(t) * d;
 }
@@ -458,12 +459,8 @@ static inline float kont_ptq1_read_in_block(device const uchar* bp, uint sub, fl
 
 struct KontPtq1Loader {
     static inline float4 decode_u4(uchar4 v, uchar p3, float d) {
-        uchar4 q = uchar4(uchar(v.x * p3), uchar(v.y * p3), uchar(v.z * p3), uchar(v.w * p3));
-        return float4(
-            float(int((uint(q.x) * 3u) >> 8u) - 1) * d,
-            float(int((uint(q.y) * 3u) >> 8u) - 1) * d,
-            float(int((uint(q.z) * 3u) >> 8u) - 1) * d,
-            float(int((uint(q.w) * 3u) >> 8u) - 1) * d);
+        ushort4 q = ushort4(v * uchar4(p3));
+        return float4(int4((q * 3u) >> 8u) - 1) * d;
     }
     static inline void load_16(device const uchar* W_raw, ulong q4_qs_off, uint ng, uint N,
                                uint k_base, uint K, uint h16, threadgroup float* dst16) {
@@ -474,9 +471,8 @@ struct KontPtq1Loader {
             device const uchar* bp = W_raw + (ulong(ng) * nb + blk) * 28ul;
             float d = kont_f16_le_to_f32(bp[26], bp[27]);
             uint sub0 = (k_base & 127u) + (h16 << 4u);
-            const uchar pow3[5] = { 1u, 3u, 9u, 27u, 81u };
             if (sub0 < 80u) {
-                uchar p3 = pow3[sub0 >> 4u];
+                uchar p3 = k_kont_ptq1_pow3[sub0 >> 4u];
                 device const uchar4* b4 = (device const uchar4*)bp;
                 *(threadgroup float4*)(dst16 +  0u) = decode_u4(b4[0], p3, d);
                 *(threadgroup float4*)(dst16 +  4u) = decode_u4(b4[1], p3, d);
@@ -484,23 +480,22 @@ struct KontPtq1Loader {
                 *(threadgroup float4*)(dst16 + 12u) = decode_u4(b4[3], p3, d);
             } else if (sub0 < 112u) {
                 uint n0 = (sub0 - 80u) >> 3u;
-                uchar p0 = pow3[n0], p1 = pow3[n0 + 1u];
+                uchar p0 = k_kont_ptq1_pow3[n0], p1 = k_kont_ptq1_pow3[n0 + 1u];
                 device const uchar4* b4 = (device const uchar4*)(bp + 16u);
-                *(threadgroup float4*)(dst16 +  0u) = decode_u4(b4[0], p0, d);
-                *(threadgroup float4*)(dst16 +  4u) = decode_u4(b4[1], p0, d);
-                *(threadgroup float4*)(dst16 +  8u) = decode_u4(b4[0], p1, d);
-                *(threadgroup float4*)(dst16 + 12u) = decode_u4(b4[1], p1, d);
+                uchar4 v0 = b4[0], v1 = b4[1];
+                *(threadgroup float4*)(dst16 +  0u) = decode_u4(v0, p0, d);
+                *(threadgroup float4*)(dst16 +  4u) = decode_u4(v1, p0, d);
+                *(threadgroup float4*)(dst16 +  8u) = decode_u4(v0, p1, d);
+                *(threadgroup float4*)(dst16 + 12u) = decode_u4(v1, p1, d);
             } else {
                 device const uchar4* b4 = (device const uchar4*)(bp + 16u);
                 *(threadgroup float4*)(dst16 +  0u) = decode_u4(b4[0], 81u, d);
                 *(threadgroup float4*)(dst16 +  4u) = decode_u4(b4[1], 81u, d);
                 uchar qh0 = bp[24], qh1 = bp[25];
-                *(threadgroup float4*)(dst16 +  8u) = float4(
-                    kont_ptq1_trit_decode(qh0, 0u, d), kont_ptq1_trit_decode(qh1, 0u, d),
-                    kont_ptq1_trit_decode(qh0, 1u, d), kont_ptq1_trit_decode(qh1, 1u, d));
-                *(threadgroup float4*)(dst16 + 12u) = float4(
-                    kont_ptq1_trit_decode(qh0, 2u, d), kont_ptq1_trit_decode(qh1, 2u, d),
-                    kont_ptq1_trit_decode(qh0, 3u, d), kont_ptq1_trit_decode(qh1, 3u, d));
+                uchar4 qh_a = uchar4(qh0, qh1, uchar(qh0 * 3u), uchar(qh1 * 3u));
+                uchar4 qh_b = uchar4(uchar(qh0 * 9u), uchar(qh1 * 9u), uchar(qh0 * 27u), uchar(qh1 * 27u));
+                *(threadgroup float4*)(dst16 +  8u) = float4(int4((ushort4(qh_a) * 3u) >> 8u) - 1) * d;
+                *(threadgroup float4*)(dst16 + 12u) = float4(int4((ushort4(qh_b) * 3u) >> 8u) - 1) * d;
             }
         } else {
             #pragma unroll

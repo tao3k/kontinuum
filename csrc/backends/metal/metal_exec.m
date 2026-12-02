@@ -464,6 +464,9 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         {
             id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
             kont_metal_encode_embed(rt, enc, mc, slot->buf_in_tokens, B, H, V);
+            if (m->hadamard_inv_embed && m->hadamard_block > 0u && mc->looped_ext) {
+                kont_metal_looped_encode_fwht(mc, enc, mc->buf_X, mc->buf_X, B, H, m->hadamard_block, 1u);
+            }
         }
 
         const uint32_t block_stride_elems = use_q8_kv
@@ -499,7 +502,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             host_rope_params_t rp = {
                 B, H, KV, spec->n_heads, spec->n_kv_heads, spec->head_dim,
                 l, spec->tokens_per_block, block_stride_elems, mc->max_blocks_per_seq,
-                spec->has_qkv_bias, (spec->rope_kind == KONT_ROPE_NEOX) ? 1u : 0u, m->rope_theta
+                spec->has_qkv_bias, (spec->rope_kind == KONT_ROPE_NEOX) ? 1u : 0u, m->rope_theta, m->rope_dim
             };
             int layer_done = 0;
             for (uint32_t oi = 0u; oi < spec->layer_op_count && !layer_done; ++oi) {

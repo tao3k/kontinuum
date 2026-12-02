@@ -228,7 +228,8 @@ typedef struct {
     float *ssm_w_a;      /* [ssm_n_heads, H] decay gate logit */
     float *ssm_w_b;      /* [ssm_n_heads, H] beta learning-rate logit */
     float *ssm_conv_w;   /* [D_qkv, ssm_conv_kernel] depthwise causal conv1d */
-    float *ssm_a_bias;   /* [ssm_n_heads] decay gate bias */
+    float *ssm_a_bias;   /* [ssm_n_heads] decay gate bias (dt_bias) */
+    float *ssm_a_scale;  /* Optional [ssm_n_heads] qwen35 ssm_a = -exp(A_log) */
     float *ssm_norm_w;   /* [ssm_head_v_dim] per-head output RMSNorm */
     kont_weight_tensor_t wt_ssm_qkv, wt_ssm_z, wt_ssm_a, wt_ssm_b;
 } kont_layer_weights_t;
@@ -268,6 +269,16 @@ struct kont_model {
     struct kont_looped_adapter *loop_adapter; /* Optional Looped-Qwen3.8 recurrent depth overlay */
     uint32_t hadamard_block;          /* Optional PrismML Bonsai blockwise FWHT block size (0 = off) */
     float   *hadamard_signs;          /* [hidden_dim] +-1.0f signs for FWHT or NULL */
+    float   *hadamard_signs_qdim;     /* Optional [max(q_dim, D_v)] +-1.0f signs for attn_output & ssm_out */
+    float   *hadamard_signs_ffn;      /* Optional [ffn_dim] +-1.0f signs for ffn_down */
+    uint32_t hadamard_inv_embed;      /* 1: inverse FWHT after token_embd gather */
+    uint32_t hadamard_gdn_v_grouped;  /* 1: permute tiled [r, k_h] -> grouped [k_h, r] before ssm_out FWHT */
+    uint32_t hadamard_skip_ssm_ab;    /* 1: ssm_alpha/ssm_beta read unrotated x */
+    uint32_t q_dim;                   /* n_heads * head_dim (6144 on Qwen3.8-27B; 0 -> hidden_dim) */
+    uint32_t rope_dim;                /* Partial RoPE dims (64 on Qwen3.8-27B; 0 -> head_dim) */
+    uint32_t has_attn_q_gate;         /* 1 when attn_q outputs interleaved [Q, gate] (2 * q_dim) */
+    uint32_t ssm_n_k_heads;           /* Grouped DeltaNet Q/K heads (16 on Qwen3.8-27B; 0 -> ssm_n_heads) */
+    uint32_t ssm_q_scale_inv_sqrt;    /* 1 on qwen35: scale q by 1/sqrt(d_k) & g=exp(ssm_a*softplus(a+b)) */
     /* Sparse MoE geometry (0 when dense SwiGLU FFN) */
     uint32_t n_routed_experts;
     uint32_t n_experts_per_tok;
@@ -434,10 +445,23 @@ int32_t       kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *l
 float        *kont_alloc_aligned_f32(size_t count);
 uint16_t     *kont_alloc_aligned_u16(size_t count);
 uint8_t      *kont_alloc_aligned_u8(size_t nbytes);
+static inline uint32_t kont_model_q_dim(const kont_model_t *m) {
+    return (m && m->q_dim > 0u) ? m->q_dim : (m ? m->hidden_dim : 0u);
+}
+
+static inline uint32_t kont_model_ssm_n_k_heads(const kont_model_t *m) {
+    return (m && m->ssm_n_k_heads > 0u) ? m->ssm_n_k_heads : (m ? m->ssm_n_heads : 0u);
+}
+
 kont_model_t *kont_alloc_empty_model(uint32_t n_layers, uint32_t hidden_dim,
                                      uint32_t n_heads, uint32_t n_kv_heads,
                                      uint32_t ffn_dim, uint32_t vocab_size,
                                      uint32_t tokens_per_block);
+kont_model_t *kont_alloc_empty_model_ex(uint32_t n_layers, uint32_t hidden_dim,
+                                        uint32_t n_heads, uint32_t n_kv_heads,
+                                        uint32_t explicit_head_dim,
+                                        uint32_t ffn_dim, uint32_t vocab_size,
+                                        uint32_t tokens_per_block);
 
 float    kont_f16_to_f32(uint16_t h);
 float    kont_bf16_to_f32(uint16_t b);

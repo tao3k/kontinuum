@@ -160,12 +160,15 @@ static int write_mini_looped_safetensors(const char *path, const kont_model_t *m
                                          uint32_t mixer_r, uint32_t lora_r,
                                          uint32_t coda_layers) {
     const uint32_t H = m->hidden_dim, KV = m->kv_dim, F = m->ffn_dim;
-    const uint32_t n_h = m->ssm_n_heads, D_v = n_h * m->ssm_head_v_dim;
-    const uint32_t D_qkv = 2u * n_h * m->ssm_head_k_dim + D_v;
+    const uint32_t q_dim = kont_model_q_dim(m);
+    const uint32_t wq_rows = m->has_attn_q_gate ? (2u * q_dim) : q_dim;
+    const uint32_t n_h = m->ssm_n_heads, n_k = kont_model_ssm_n_k_heads(m);
+    const uint32_t D_v = n_h * m->ssm_head_v_dim;
+    const uint32_t D_qkv = 2u * n_k * m->ssm_head_k_dim + D_v;
     const uint32_t n_core = core_end - core_start;
     const uint32_t pr = max_passes - 1u;
 
-    mini_st_entry_t *ents = (mini_st_entry_t *)calloc(512u, sizeof(mini_st_entry_t));
+    mini_st_entry_t *ents = (mini_st_entry_t *)calloc(768u, sizeof(mini_st_entry_t));
     if (!ents) return 0;
     uint32_t n = 0u;
     uint64_t rng = 0xc0ffee200ULL;
@@ -222,13 +225,19 @@ static int write_mini_looped_safetensors(const char *path, const kont_model_t *m
             snprintf(kb, sizeof(kb), "core_steps.%u.layer.linear_attn.in_proj_qkv.lora_b", j);     ADD_T2(kb, D_qkv, lora_r);
             snprintf(kb, sizeof(kb), "core_steps.%u.layer.linear_attn.in_proj_qkv.pass_delta", j); ADD_T2(kb, pr, lora_r);
             snprintf(kb, sizeof(kb), "core_steps.%u.layer.linear_attn.in_proj_qkv.rem_delta",  j); ADD_T2(kb, pr, lora_r);
+            snprintf(kb, sizeof(kb), "core_steps.%u.layer.linear_attn.in_proj_a.lora_a", j);       ADD_T2(kb, lora_r, H);
+            snprintf(kb, sizeof(kb), "core_steps.%u.layer.linear_attn.in_proj_a.lora_b", j);       ADD_T2(kb, n_h, lora_r);
+            snprintf(kb, sizeof(kb), "core_steps.%u.layer.linear_attn.in_proj_b.lora_a", j);       ADD_T2(kb, lora_r, H);
+            snprintf(kb, sizeof(kb), "core_steps.%u.layer.linear_attn.in_proj_b.lora_b", j);       ADD_T2(kb, n_h, lora_r);
             snprintf(kb, sizeof(kb), "core_steps.%u.layer.linear_attn.out_proj.lora_a", j);        ADD_T2(kb, lora_r, D_v);
             snprintf(kb, sizeof(kb), "core_steps.%u.layer.linear_attn.out_proj.lora_b", j);        ADD_T2(kb, H, lora_r);
         } else {
             snprintf(kb, sizeof(kb), "core_steps.%u.layer.self_attn.q_proj.lora_a", j);            ADD_T2(kb, lora_r, H);
-            snprintf(kb, sizeof(kb), "core_steps.%u.layer.self_attn.q_proj.lora_b", j);            ADD_T2(kb, H, lora_r);
+            snprintf(kb, sizeof(kb), "core_steps.%u.layer.self_attn.q_proj.lora_b", j);            ADD_T2(kb, wq_rows, lora_r);
             snprintf(kb, sizeof(kb), "core_steps.%u.layer.self_attn.k_proj.lora_a", j);            ADD_T2(kb, lora_r, H);
             snprintf(kb, sizeof(kb), "core_steps.%u.layer.self_attn.k_proj.lora_b", j);            ADD_T2(kb, KV, lora_r);
+            snprintf(kb, sizeof(kb), "core_steps.%u.layer.self_attn.o_proj.lora_a", j);            ADD_T2(kb, lora_r, q_dim);
+            snprintf(kb, sizeof(kb), "core_steps.%u.layer.self_attn.o_proj.lora_b", j);            ADD_T2(kb, H, lora_r);
         }
         snprintf(kb, sizeof(kb), "core_steps.%u.layer.mlp.up_proj.lora_a", j);                     ADD_T2(kb, lora_r, H);
         snprintf(kb, sizeof(kb), "core_steps.%u.layer.mlp.up_proj.lora_b", j);                     ADD_T2(kb, F, lora_r);
@@ -597,6 +606,174 @@ int32_t kont_verify_looped_ptq1_0ulp(const char *backend_name) {
         int32_t tok_st = -1;
         ok = ok && run_seq_and_collect_logits(backend_name, m_loop, prompt, 11u, l_st, &tok_st, 1);
         if (!ok) fprintf(stderr, "verify_looped_ptq1: fail S7c (%s)\n", backend_name);
+    }
+
+    /* 8. Synthetic `qwen35` (Ternary-Bonsai-2.5 / Looped-Qwen3.8-27B Architecture) Oracle:
+     *    Grouped DeltaNet (`n_v=8, n_k=2`), output-gated GQA (`q_dim=256 != H=128`,
+     *    `wq_rows=512`), partial RoPE (`32/64`), 3-width PrismML FWHT (`128/256/256`,
+     *    `inv_embed=1`, `gdn_v_grouped=1`, `skip_ssm_ab=1`), `ssm_a_scale` softplus decay,
+     *    mixed `PTQ1_0` + `F32` weights, and HF grouped -> GGML tiled LoRA-B permutation! */
+    if (ok) {
+        const uint32_t qL = 4u, qH = 128u, qNH = 4u, qNKV = 2u, qHD = 64u, qF = 256u, qV = 64u, qTPB = 4u;
+        const uint32_t qDim = qNH * qHD; /* 256 != H=128 */
+        const uint32_t qNV = 8u, qNK = 2u, qDK = 32u, qDV = 32u, qCK = 4u;
+        const uint32_t qD_v = qNV * qDV; /* 256 == qDim */
+        const uint32_t qD_qkv = 2u * qNK * qDK + qD_v; /* 384 */
+        kont_model_t *mq = kont_alloc_empty_model_ex(qL, qH, qNH, qNKV, qHD, qF, qV, qTPB);
+        if (!mq) { ok = 0; }
+        if (ok) {
+            snprintf(mq->arch_name, sizeof(mq->arch_name), "qwen35");
+            snprintf(mq->model_name, sizeof(mq->model_name), "qwen35-synthetic-ptq1");
+            mq->weight_dtype          = (uint32_t)KONT_DTYPE_PTQ1_0;
+            mq->kv_dtype              = (uint32_t)KONT_DTYPE_F16;
+            mq->state_kind            = (uint32_t)KONT_STATE_SSM_SNAPSHOT;
+            mq->has_qk_norm           = 1u;
+            mq->rope_neox             = 1u;
+            mq->rope_dim              = 32u;
+            mq->has_attn_q_gate       = 1u;
+            mq->ssm_n_heads           = qNV;
+            mq->ssm_n_k_heads         = qNK;
+            mq->ssm_head_k_dim        = qDK;
+            mq->ssm_head_v_dim        = qDV;
+            mq->ssm_conv_kernel       = qCK;
+            mq->ssm_q_scale_inv_sqrt  = 1u;
+            mq->hadamard_block        = 64u;
+            mq->hadamard_inv_embed    = 1u;
+            mq->hadamard_gdn_v_grouped = 1u;
+            mq->hadamard_skip_ssm_ab  = 1u;
+            mq->layer_kinds = (uint8_t *)calloc(qL, sizeof(uint8_t));
+            mq->hadamard_signs      = kont_alloc_aligned_f32(qH);
+            mq->hadamard_signs_qdim = kont_alloc_aligned_f32(qDim);
+            mq->hadamard_signs_ffn  = kont_alloc_aligned_f32(qF);
+            mq->rms_final           = kont_alloc_aligned_f32(qH);
+            if (!mq->layer_kinds || !mq->hadamard_signs || !mq->hadamard_signs_qdim ||
+                !mq->hadamard_signs_ffn || !mq->rms_final) {
+                ok = 0;
+            }
+        }
+        uint64_t rng = 0x3527b0a5ULL;
+        if (ok) {
+            for (uint32_t i = 0u; i < qH; ++i)   { mq->rms_final[i] = 1.0f; mq->hadamard_signs[i] = ((i * 5u + 1u) & 1u) ? 1.0f : -1.0f; }
+            for (uint32_t i = 0u; i < qDim; ++i) { mq->hadamard_signs_qdim[i] = ((i * 7u + 3u) & 1u) ? 1.0f : -1.0f; }
+            for (uint32_t i = 0u; i < qF; ++i)   { mq->hadamard_signs_ffn[i] = ((i * 11u + 2u) & 1u) ? 1.0f : -1.0f; }
+            const uint8_t kinds[4] = { 1u, 1u, 0u, 1u }; /* 3:1 SSAS */
+            memcpy(mq->layer_kinds, kinds, 4u);
+            mq->ssm_n_layers = 3u;
+            mq->attn_n_layers = 1u;
+        }
+#define Q35_FILL_WT(WT, ROWS, COLS, DT, SCALE) do { \
+    uint32_t _r = (ROWS), _c = (COLS); \
+    kont_dtype_t _dt = (DT); \
+    size_t _n = (size_t)_r * (size_t)_c; \
+    size_t _nb = kont_dtype_matrix_bytes(_dt, _r, _c); \
+    float *_tmp = (float *)malloc(_n * sizeof(float)); \
+    uint8_t *_raw = kont_alloc_aligned_u8(_nb); \
+    if (!_tmp || !_raw) { free(_tmp); free(_raw); ok = 0; } \
+    else { \
+        for (size_t _i = 0u; _i < _n; ++_i) { \
+            _tmp[_i] = ((float)(lp_v_splitmix(&rng) >> 40) / 16777216.0f - 0.5f) * (SCALE); \
+        } \
+        if (!kont_quantize_f32_to_dtype(_tmp, _r, _c, _dt, _raw)) { free(_raw); ok = 0; } \
+        else { \
+            (WT).dtype = _dt; (WT).rows = _r; (WT).cols = _c; \
+            (WT).byte_len = _nb; (WT).data = _raw; (WT).owned = 1u; \
+        } \
+        free(_tmp); \
+    } \
+} while (0)
+        if (ok) {
+            Q35_FILL_WT(mq->wt_tok_embed, qV, qH, KONT_DTYPE_PTQ1_0, 0.5f);
+            Q35_FILL_WT(mq->wt_lm_head,   qV, qH, KONT_DTYPE_PTQ1_0, 0.25f);
+        }
+        for (uint32_t l = 0u; ok && l < qL; ++l) {
+            kont_layer_weights_t *lw = &mq->layers[l];
+            lw->rms_att = kont_alloc_aligned_f32(qH);
+            lw->rms_ffn = kont_alloc_aligned_f32(qH);
+            if (!lw->rms_att || !lw->rms_ffn) { ok = 0; break; }
+            for (uint32_t i = 0u; i < qH; ++i) { lw->rms_att[i] = 1.0f; lw->rms_ffn[i] = 1.0f; }
+            if (mq->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
+                Q35_FILL_WT(lw->wt_ssm_qkv, qD_qkv, qH,   KONT_DTYPE_PTQ1_0, 0.25f);
+                Q35_FILL_WT(lw->wt_ssm_z,   qD_v,   qH,   KONT_DTYPE_PTQ1_0, 0.25f);
+                Q35_FILL_WT(lw->wt_ssm_a,   qNV,    qH,   KONT_DTYPE_F32,    0.20f);
+                Q35_FILL_WT(lw->wt_ssm_b,   qNV,    qH,   KONT_DTYPE_F32,    0.20f);
+                Q35_FILL_WT(lw->wt_o,       qH,     qD_v, KONT_DTYPE_PTQ1_0, 0.20f);
+                lw->ssm_conv_w  = kont_alloc_aligned_f32((size_t)qD_qkv * qCK);
+                lw->ssm_a_bias  = kont_alloc_aligned_f32(qNV);
+                lw->ssm_a_scale = kont_alloc_aligned_f32(qNV);
+                lw->ssm_norm_w  = kont_alloc_aligned_f32(qDV);
+                if (!lw->ssm_conv_w || !lw->ssm_a_bias || !lw->ssm_a_scale || !lw->ssm_norm_w) { ok = 0; break; }
+                for (size_t i = 0u; i < (size_t)qD_qkv * qCK; ++i)
+                    lw->ssm_conv_w[i] = ((float)(lp_v_splitmix(&rng) >> 40) / 16777216.0f - 0.5f) * 0.4f;
+                for (uint32_t h = 0u; h < qNV; ++h) {
+                    lw->ssm_a_bias[h]  = -0.5f + 0.1f * (float)h;
+                    lw->ssm_a_scale[h] = -0.35f - 0.05f * (float)(h % 4u);
+                }
+                for (uint32_t d = 0u; d < qDV; ++d) lw->ssm_norm_w[d] = 1.0f;
+            } else {
+                Q35_FILL_WT(lw->wt_q, 2u * qDim,  qH,   KONT_DTYPE_PTQ1_0, 0.25f);
+                Q35_FILL_WT(lw->wt_k, mq->kv_dim, qH,   KONT_DTYPE_PTQ1_0, 0.25f);
+                Q35_FILL_WT(lw->wt_v, mq->kv_dim, qH,   KONT_DTYPE_PTQ1_0, 0.25f);
+                Q35_FILL_WT(lw->wt_o, qH,         qDim, KONT_DTYPE_PTQ1_0, 0.20f);
+                lw->q_norm = kont_alloc_aligned_f32(qHD);
+                lw->k_norm = kont_alloc_aligned_f32(qHD);
+                if (!lw->q_norm || !lw->k_norm) { ok = 0; break; }
+                for (uint32_t d = 0u; d < qHD; ++d) { lw->q_norm[d] = 1.0f; lw->k_norm[d] = 1.0f; }
+            }
+            Q35_FILL_WT(lw->wt_gate, qF, qH, KONT_DTYPE_PTQ1_0, 0.22f);
+            Q35_FILL_WT(lw->wt_up,   qF, qH, KONT_DTYPE_PTQ1_0, 0.22f);
+            Q35_FILL_WT(lw->wt_down, qH, qF, KONT_DTYPE_PTQ1_0, 0.18f);
+        }
+#undef Q35_FILL_WT
+        ok = ok && kont_hybrid_ssm_recompute_slab_layout(mq);
+        float l_q35_base[64], l_q35_bcpu[64], l_q35_t3[64], l_q35_t3cpu[64], l_q35_sw1[64];
+        int32_t tok_qb = -1, tok_qbc = -1, tok_q3 = -1, tok_q3c = -1, tok_qsw = -1;
+        ok = ok && run_seq_and_collect_logits(backend_name, mq, prompt, 11u, l_q35_base, &tok_qb, 1);
+        if (ok && strcmp(backend_name, "cpu") != 0) {
+            ok = ok && run_seq_and_collect_logits("cpu", mq, prompt, 11u, l_q35_bcpu, &tok_qbc, 0);
+            if (ok) {
+                float max_err = 0.0f;
+                for (uint32_t v = 0u; v < qV; ++v) {
+                    float e = fabsf(l_q35_base[v] - l_q35_bcpu[v]);
+                    if (e > max_err) max_err = e;
+                }
+                if (tok_qb != tok_qbc || max_err > 1e-3f) {
+                    fprintf(stderr, "verify_looped_ptq1: S8 qwen35 base CPU vs %s mismatch: tok %d vs %d max_err=%.6g\n",
+                            backend_name, tok_qbc, tok_qb, (double)max_err);
+                    ok = 0;
+                }
+            }
+        }
+        /* Attach ckpt_200-schema adapter (triggers qwen35 grouped->tiled LoRA-B perm!) at T=3 + LoopCD */
+        if (ok) {
+            char st_q35[256];
+            snprintf(st_q35, sizeof(st_q35), "/tmp/kont_verify_q35_ckpt_%d.safetensors", (int)getpid());
+            ok = write_mini_looped_safetensors(st_q35, mq, 1u, 3u, 3u, 16u, 16u, 8u, 1u);
+            ok = ok && kont_model_load_looped_adapter(mq, st_q35, 1u, 3u, 3u, 3u, 16.0f, 1u, 0.25f);
+            unlink(st_q35);
+            ok = ok && (kont_model_logical_cache_slots(mq) == 8u);
+            ok = ok && run_seq_and_collect_logits(backend_name, mq, prompt, 11u, l_q35_t3, &tok_q3, 1);
+            if (ok && strcmp(backend_name, "cpu") != 0) {
+                ok = ok && run_seq_and_collect_logits("cpu", mq, prompt, 11u, l_q35_t3cpu, &tok_q3c, 0);
+                if (ok) {
+                    float max_err = 0.0f;
+                    for (uint32_t v = 0u; v < qV; ++v) {
+                        float e = fabsf(l_q35_t3[v] - l_q35_t3cpu[v]);
+                        if (e > max_err) max_err = e;
+                    }
+                    if (tok_q3 != tok_q3c || max_err > 1e-3f) {
+                        fprintf(stderr, "verify_looped_ptq1: S8 qwen35 T=3 CPU vs %s mismatch: tok %d vs %d max_err=%.6g\n",
+                                backend_name, tok_q3c, tok_q3, (double)max_err);
+                        ok = 0;
+                    }
+                }
+            }
+            /* Runtime switch T=3 -> T=1 MUST match Base T=1 bit-identically (memcmp == 0)! */
+            ok = ok && kont_model_set_loop_passes(mq, 1u);
+            ok = ok && run_seq_and_collect_logits(backend_name, mq, prompt, 11u, l_q35_sw1, &tok_qsw, 0);
+            ok = ok && (tok_qsw == tok_qb) && (memcmp(l_q35_sw1, l_q35_base, (size_t)qV * sizeof(float)) == 0);
+        }
+        if (mq) kont_model_destroy(mq);
+        if (!ok) fprintf(stderr, "verify_looped_ptq1: fail S8 qwen35 (%s)\n", backend_name);
     }
 
     kont_model_destroy(m_base);

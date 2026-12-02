@@ -72,12 +72,22 @@
                  [(.cc Function. inputs: [Integer Integer] outputs: [Bool])]
                looped-27b-memory-budget-mb:
                  [(.cc Function. inputs: [WeightDtypeSymbol Integer Integer] outputs: [Integer])]
+               qwen35-hybrid-cow-budget-mb:
+                 [(.cc Function. inputs: [WeightDtypeSymbol Integer Integer Integer] outputs: [Integer])]
                ptq1-quantize-block-oracle:
                  [(.cc Function. inputs: [SchemeVectorType] outputs: [SchemeVectorType])]
                ptq1-dequant-block-oracle:
                  [(.cc Function. inputs: [SchemeVectorType] outputs: [SchemeVectorType])]
+               ptq1-lut-equivalence-oracle:
+                 [(.cc Function. inputs: [] outputs: [Bool])]
                fwht-block-oracle:
                  [(.cc Function. inputs: [SchemeVectorType SchemeVectorType Integer Bool] outputs: [SchemeVectorType])]
+               qwen35-gdn-v-perm-oracle:
+                 [(.cc Function. inputs: [SchemeVectorType Integer Integer Integer Bool] outputs: [SchemeVectorType])]
+               qwen35-attn-qg-split-gate-oracle:
+                 [(.cc Function. inputs: [SchemeVectorType SchemeVectorType Integer Integer] outputs: [SchemeVectorType])]
+               qwen35-partial-rope-oracle:
+                 [(.cc Function. inputs: [SchemeVectorType Integer Integer Integer Real] outputs: [SchemeVectorType])]
                workspace-entry-oracle:
                  [(.cc Function.
                        inputs: [SchemeVectorType SchemeVectorType SchemeVectorType SchemeVectorType SchemeVectorType SchemeVectorType SchemeVectorType SchemeVectorType]

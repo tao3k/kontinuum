@@ -102,14 +102,16 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
         ml->rms_ffn = wrap_or_copy(dev, lw->rms_ffn, (size_t)m->hidden_dim * sizeof(float));
         ml->q_norm  = lw->q_norm ? wrap_or_copy(dev, lw->q_norm, (size_t)m->head_dim * sizeof(float)) : nil;
         ml->k_norm  = lw->k_norm ? wrap_or_copy(dev, lw->k_norm, (size_t)m->head_dim * sizeof(float)) : nil;
-        ml->bq = lw->bq ? wrap_or_copy(dev, lw->bq, (size_t)m->hidden_dim * sizeof(float)) : mc->dummy_bias;
+        const uint32_t q_dim = kont_model_q_dim(m);
+        const uint32_t wq_rows = m->has_attn_q_gate ? (2u * q_dim) : q_dim;
+        ml->bq = lw->bq ? wrap_or_copy(dev, lw->bq, (size_t)q_dim * sizeof(float)) : mc->dummy_bias;
         ml->bk = lw->bk ? wrap_or_copy(dev, lw->bk, (size_t)m->kv_dim     * sizeof(float)) : mc->dummy_bias;
         ml->bv = lw->bv ? wrap_or_copy(dev, lw->bv, (size_t)m->kv_dim     * sizeof(float)) : mc->dummy_bias;
 
         const int is_ssm_layer = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT &&
                                   m->layer_kinds &&
                                   m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
-        const uint32_t wo_cols = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : m->hidden_dim;
+        const uint32_t wo_cols = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : q_dim;
         ml->wo = upload_wt_or_legacy(dev, m, &lw->wt_o, lw->wo, lw->wo_f16, lw->wo_q4, m->hidden_dim, wo_cols, &ml->wo_dt, &ml->wo_scale_off);
         if (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT || is_ssm_layer) {
             if (m->n_routed_experts == 0u) {
@@ -121,7 +123,7 @@ int kont_metal_upload_model_weights(id<MTLDevice> dev, kont_metal_ctx_t *mc, con
             if (!ml->rms_att || !ml->rms_ffn || !ml->wo) return 0;
             continue;
         }
-        ml->wq = upload_wt_or_legacy(dev, m, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, m->hidden_dim, m->hidden_dim, &ml->wq_dt, &ml->wq_scale_off);
+        ml->wq = upload_wt_or_legacy(dev, m, &lw->wt_q, lw->wq, lw->wq_f16, lw->wq_q4, wq_rows,   m->hidden_dim, &ml->wq_dt, &ml->wq_scale_off);
         ml->wk = upload_wt_or_legacy(dev, m, &lw->wt_k, lw->wk, lw->wk_f16, lw->wk_q4, m->kv_dim,     m->hidden_dim, &ml->wk_dt, &ml->wk_scale_off);
         ml->wv = upload_wt_or_legacy(dev, m, &lw->wt_v, lw->wv, lw->wv_f16, lw->wv_q4, m->kv_dim,     m->hidden_dim, &ml->wv_dt, &ml->wv_scale_off);
         if (m->n_routed_experts == 0u) {
@@ -180,6 +182,23 @@ int kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommand
                                   id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
                                   kont_dtype_t w_dt, uint64_t scale_off,
                                   uint32_t B, uint32_t N, uint32_t K) {
+    if (w_dt == KONT_DTYPE_PTQ1_0) {
+        if (!rt || !enc || !bufA || !bufW || !bufC || B == 0u || N == 0u || K == 0u || (K % 128u) != 0u) return 0;
+        uint32_t pi = (B == 1u) ? 0u : 1u;
+        uint32_t bm = (pi == 0u) ? 1u : 4u;
+        uint32_t bn = (pi == 0u) ? 16u : 8u; /* 4 sg x RN (4 for b1, 2 for b4) */
+        id<MTLComputePipelineState> pso = rt->pso_ptq1_fast[pi];
+        if (!pso) return 0;
+        host_q4_gemm_params_t p = {scale_off, B, N, K, 0u};
+        [enc setComputePipelineState:pso];
+        [enc setBuffer:bufA offset:0 atIndex:0];
+        [enc setBuffer:bufW offset:0 atIndex:1];
+        [enc setBuffer:bufC offset:0 atIndex:2];
+        [enc setBytes:&p length:sizeof(p) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((N + bn - 1u) / bn, (B + bm - 1u) / bm, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return 1;
+    }
     int ei = kont_frontier_ext_dtype_slot(w_dt);
     kont_ext_tile_plan_t tp;
     if (ei < 0 || !rt || !enc || !kont_frontier_select_ext_tile(w_dt, B, N, K, &tp)) return 0;

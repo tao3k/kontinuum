@@ -19,6 +19,7 @@
 #include "shaders_quant_ext.h"
 #include "shaders_fused_ext.h"
 #include "shaders_decode_fast.h"
+#include "shaders_ptq1_fast.h"
 #include "shaders_fused_p3.h"
 #include "shaders_p3b_decode.h"
 #include "shaders_lineage_gqa.h"
@@ -96,6 +97,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 kKontinuumMslQuantExtPart,
                 kKontinuumMslFusedExtPart,
                 kKontinuumMslDecodeFastPart,
+                kKontinuumMslPtq1FastPart,
                 kKontinuumMslFusedP3Part,
                 kKontinuumMslP3bDecodePart,
                 kKontinuumMslLineageGqaPart,
@@ -149,6 +151,12 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                     g_metal_rt.pso_ext_fast_gemv[ei]   = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_fast_gemv_%@", ext_names[ei]]);
                     g_metal_rt.pso_ext_fast_swiglu[ei] = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_fast_fused_swiglu_%@", ext_names[ei]]);
                     g_metal_rt.pso_ext_fast_multi[ei]  = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_fast_fused_multi_%@", ext_names[ei]]);
+                }
+                static NSString *const ptq1_sfxs[3] = {@"b1", @"b4", @"b8"};
+                for (int pi = 0; pi < 3; ++pi) {
+                    g_metal_rt.pso_ptq1_fast[pi]              = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_gemm_ptq1_0_fast_%@", ptq1_sfxs[pi]]);
+                    g_metal_rt.pso_ptq1_fused_swiglu_fast[pi] = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_ext_fused_swiglu_ptq1_0_fast_%@", ptq1_sfxs[pi]]);
+                    g_metal_rt.pso_ptq1_fused_multi_fast[pi]  = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_ext_fused_multi_ptq1_0_fast_%@", ptq1_sfxs[pi]]);
                 }
             }
             g_metal_rt.pso_gemm_f16_8x32             = compile_pso(dev, lib, @"kont_msl_gemm_f16_0ulp_8x32");
@@ -222,6 +230,11 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                     !g_metal_rt.pso_ext_fast_swiglu[ei] || !g_metal_rt.pso_ext_fast_multi[ei]) {
                     ext_tiled_ok = 0;
                 }
+            }
+            for (int pi = 0; pi < 3; ++pi) {
+                if (!g_metal_rt.pso_ptq1_fast[pi] ||
+                    !g_metal_rt.pso_ptq1_fused_swiglu_fast[pi] ||
+                    !g_metal_rt.pso_ptq1_fused_multi_fast[pi]) ext_tiled_ok = 0;
             }
 
             if (!ext_tiled_ok ||

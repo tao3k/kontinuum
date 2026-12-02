@@ -18,11 +18,21 @@ package KontinuumLoopedRecurrentDepthPtq1 {
     attribute stage2Elems : Integer = 40;     //  8 bytes x 5 trits
     attribute tailElems : Integer = 8;        //  2 bytes x 4 trits
     attribute scaleBytes : Integer = 2;       // FP16 scale at byte offset 26
-    attribute hadamardBlock : Integer = 128;
+    attribute hadamardBlock : Integer = 1024; // Real PrismML 3-width FWHT: 5120 / 6144 / 17408
+    attribute constantLutEntries : Integer = 256;
+    attribute fastKernelTgSramBytes : Integer = 0;
+    attribute fastKernelBarriers : Integer = 0;
   }
 
   part def LoopedRecurrentDepthGeometry {
     attribute physicalLayers : Integer = 64;
+    attribute hiddenDim : Integer = 5120;
+    attribute qDim : Integer = 6144;          // 24 heads x 256 head_dim != hiddenDim
+    attribute ropeDim : Integer = 64;         // Partial RoPE (64 rotated / 192 identity)
+    attribute hasAttnQGate : Boolean = true;  // Interleaved [Q, Gate] = 12288 rows
+    attribute ssmNVHeads : Integer = 48;
+    attribute ssmNKHeads : Integer = 16;      // Grouped DeltaNet (rep = 3)
+    attribute loraKparThreads : Integer = 128;
     attribute coreStart : Integer = 24;
     attribute coreEnd : Integer = 40;
     attribute coreLen : Integer = 16;
@@ -75,9 +85,27 @@ package KontinuumLoopedRecurrentDepthPtq1 {
     attribute admitted : Boolean = true;
   }
 
+  requirement def ReqPtq1ConstantLutZeroSramBijection {
+    doc /* The 32-lane coalesced register-resident Constant-LUT PTQ1_0 Metal kernel
+         * covers every index 0..127 exactly once with 0 B TG SRAM, 0 barriers, and
+         * exact 256x5 trit equivalence, maintaining literal memcmp == 0 across B=1..2048. */
+    attribute admitted : Boolean = true;
+  }
+
+  requirement def ReqQwen35GroupedDeltaNetAndLoraAlignment {
+    doc /* Real Qwen3.5 / Ternary-Bonsai-2.5-27B applies inverse FWHT on token_embd,
+         * preserves unrotated primal input for ssm_alpha/ssm_beta, permutes grouped
+         * DeltaNet V-heads (tiled [r, k_h] <-> grouped [k_h, r]) before signs_6144
+         * ssm_out FWHT, and aligns PyTorch grouped ckpt_200 LoRA-B rows onto GGML
+         * tiled weights for tight CPU == Metal parity (< 1.5e-4 across 64 layers). */
+    attribute admitted : Boolean = true;
+  }
+
   part loopedEngine : SchemeFirstLoopedArchitecture;
   requirement reqPtq1 : ReqPtq1BlockPackingAndTritBounds;
   requirement reqSlotBijection : ReqPassIndexedSlotBijectionAndStableCodaOffset;
   requirement reqT1Identity : ReqT1IdentityAndZeroGateExactness;
   requirement reqWatermarkCow : ReqPassWatermarkSoundnessAndZeroLeakCow;
+  requirement reqPtq1FastLut : ReqPtq1ConstantLutZeroSramBijection;
+  requirement reqQwen35GdnAlign : ReqQwen35GroupedDeltaNetAndLoraAlignment;
 }

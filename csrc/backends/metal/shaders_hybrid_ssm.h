@@ -45,9 +45,9 @@ struct SsmLayerParams {
     float rms_eps;
     uint  ring_capture;
     uint  ring_row_stride_f32;
-    uint  _pad1;
-    uint  _pad2;
-    uint  _pad3;
+    uint  n_k_heads;
+    uint  q_scale_inv_sqrt;
+    uint  has_a_scale;
 };
 
 inline float ssm_silu(float x) {
@@ -56,6 +56,10 @@ inline float ssm_silu(float x) {
 
 inline float ssm_sigmoid(float x) {
     return 1.0f / (1.0f + exp(-x));
+}
+
+inline float ssm_softplus(float x) {
+    return (x > 20.0f) ? x : ((x < -20.0f) ? exp(x) : log(1.0f + exp(x)));
 }
 
 /* =========================================================================
@@ -196,6 +200,7 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
     device float*       raw_o_spill    [[buffer(13)]],
     constant SsmLayerParams& p         [[buffer(14)]],
     device float*       spec_ring      [[buffer(15)]],
+    device const float* a_scale        [[buffer(16)]],
     uint2 tgid                         [[threadgroup_position_in_grid]],
     uint  tid                          [[thread_index_in_threadgroup]],
     uint2 tg_dim                       [[threads_per_threadgroup]],
@@ -290,8 +295,9 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
 
         /* B. Deterministic fixed-width SIMD tree L2-norm of q_h, k_h + scalar gates (ADR-0030 Lean Thm 139)
          *    tg_size depends ONLY on static model d_v (zero dependence on B/chains -> 0-ULP batch invariant!). */
-        device const float* q_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(h) * ulong(d_k);
-        device const float* k_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(p.D_k) + ulong(h) * ulong(d_k);
+        uint k_h = (p.n_k_heads > 0u) ? (h % p.n_k_heads) : h;
+        device const float* q_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(k_h) * ulong(d_k);
+        device const float* k_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(p.D_k) + ulong(k_h) * ulong(d_k);
         device const float* v_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(2u * p.D_k) + ulong(h) * ulong(d_v);
 
         float lq = 0.0f;
@@ -305,12 +311,14 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
         lq = simd_sum(lq);
         lk = simd_sum(lk);
 
+        float q_sc = (p.q_scale_inv_sqrt != 0u) ? (1.0f / sqrt(float(d_k))) : 1.0f;
         float inv_q, inv_k, alpha, beta;
         if (tg_size == 32u) {
             /* Single-simdgroup fast path (d_v <= 32): zero threadgroup barriers! */
-            float iq0 = 1.0f / sqrt(lq + p.rms_eps);
+            float iq0 = q_sc / sqrt(lq + p.rms_eps);
             float ik0 = 1.0f / sqrt(lk + p.rms_eps);
-            float a0  = ssm_sigmoid(a_all[ulong(b) * ulong(p.n_heads) + ulong(h)] + a_bias[h]);
+            float a_in = a_all[ulong(b) * ulong(p.n_heads) + ulong(h)] + a_bias[h];
+            float a0  = (p.has_a_scale != 0u) ? exp(a_scale[h] * ssm_softplus(a_in)) : ssm_sigmoid(a_in);
             float b0  = ssm_sigmoid(b_all[ulong(b) * ulong(p.n_heads) + ulong(h)]);
             inv_q = simd_broadcast(iq0, 0u);
             inv_k = simd_broadcast(ik0, 0u);
@@ -330,9 +338,10 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
                     q_ss += s_red_q[s];
                     k_ss += s_red_k[s];
                 }
-                s_scalars[0] = 1.0f / sqrt(q_ss + p.rms_eps);
+                float a_in = a_all[ulong(b) * ulong(p.n_heads) + ulong(h)] + a_bias[h];
+                s_scalars[0] = q_sc / sqrt(q_ss + p.rms_eps);
                 s_scalars[1] = 1.0f / sqrt(k_ss + p.rms_eps);
-                s_scalars[2] = ssm_sigmoid(a_all[ulong(b) * ulong(p.n_heads) + ulong(h)] + a_bias[h]);
+                s_scalars[2] = (p.has_a_scale != 0u) ? exp(a_scale[h] * ssm_softplus(a_in)) : ssm_sigmoid(a_in);
                 s_scalars[3] = ssm_sigmoid(b_all[ulong(b) * ulong(p.n_heads) + ulong(h)]);
             }
             threadgroup_barrier(mem_flags::mem_threadgroup);

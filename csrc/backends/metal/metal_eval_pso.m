@@ -413,7 +413,7 @@ static int32_t eval_flash_gqa_internal(const char *msl_source,
 
         host_rope_params_t rp = {
             batch_size, H, KV, n_heads, n_kv_heads, head_dim, 0u, tpb,
-            block_stride_elems, max_blocks_per_seq, 0u, 1u, 10000.0f
+            block_stride_elems, max_blocks_per_seq, 0u, 1u, 10000.0f, 0u
         };
         host_rope_params_t rp1 = rp;
         rp1.B = 1u;
