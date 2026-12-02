@@ -381,6 +381,184 @@ static int verify_fused_moe_rmsnorm_all_archs(const char *backend_name) {
     return ok;
 }
 
+static int verify_cpu_zero_churn_and_parallel_mla_moe(const char *backend_name) {
+    kont_model_t *m = kont_model_create_mla_moe(
+        2u, 128u, 4u, 48u, 32u, 16u, 8u, 2u, 96u, 64u, 128u, 8u, 12301ULL);
+    if (!m) return 0;
+    if (kont_model_set_kv_dtype(m, (int32_t)KONT_DTYPE_Q8_0) != 0 ||
+        kont_model_set_moe_routing_kind(m, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS) != 0) {
+        kont_model_destroy(m);
+        return 0;
+    }
+
+    const uint32_t B = 8u;
+    const uint32_t V = m->vocab_size;
+    kont_arena_t *a = kont_arena_create(64u, kont_model_kv_block_bytes(m));
+    kont_engine_t *e = a ? kont_engine_create(backend_name, m, a, B, 32u) : NULL;
+    kont_batch_ctx_t *bc_opt = kont_batch_ctx_create(m, B, 32u);
+    kont_batch_ctx_t *bc_base = kont_batch_ctx_create(m, B, 32u);
+    float *l_base = (float *)malloc((size_t)B * V * sizeof(float));
+    float *l_opt  = (float *)malloc((size_t)B * V * sizeof(float));
+    int ok = (a && e && bc_opt && bc_base && l_base && l_opt);
+
+    if (ok && strcmp(backend_name, "cpu") != 0) {
+        kont_seq_t *seq = kont_seq_create(a, 8u);
+        if (!seq) {
+            ok = 0;
+        } else {
+            for (uint32_t p = 0u; ok && p < 2u; ++p) {
+                kont_batch_reset(bc_opt);
+                kont_batch_push(bc_opt, seq, p, (int32_t)((p * 5u + 1u) % V), NULL);
+                if (kont_engine_batch_exec(e, bc_opt, 1, p == 1u ? 1 : 0) != 1) ok = 0;
+            }
+            if (kont_batch_ctx_mla_moe_cpu_scratch_bytes(bc_opt) != 0u ||
+                kont_batch_ctx_mla_moe_cpu_scratch_reallocs(bc_opt) != 0u) {
+                ok = 0;
+            }
+            (void)kont_seq_release_all(seq);
+        }
+    } else if (ok) {
+        const char *prev_opt = getenv("KONTINUUM_CPU_MLA_MOE_OPT");
+        const char *prev_par = getenv("KONTINUUM_CPU_MLA_FORCE_PARALLEL");
+        char buf_opt[32] = {0}, buf_par[32] = {0};
+        int had_opt = 0, had_par = 0;
+        if (prev_opt) { snprintf(buf_opt, sizeof(buf_opt), "%s", prev_opt); had_opt = 1; }
+        if (prev_par) { snprintf(buf_par, sizeof(buf_par), "%s", prev_par); had_par = 1; }
+
+        for (int mode = 0; ok && mode <= 1; ++mode) {
+            setenv("KONTINUUM_CPU_MLA_MOE_OPT", mode ? "1" : "0", 1);
+            setenv("KONTINUUM_CPU_MLA_FORCE_PARALLEL", mode ? "1" : "0", 1);
+            kont_batch_ctx_t *bc = mode ? bc_opt : bc_base;
+            kont_seq_t *seqs[8] = {0};
+            for (uint32_t b = 0u; ok && b < B; ++b) {
+                seqs[b] = kont_seq_create(a, 8u);
+                if (!seqs[b]) ok = 0;
+            }
+            for (uint32_t p = 0u; ok && p < 4u; ++p) {
+                kont_batch_reset(bc);
+                for (uint32_t b = 0u; b < B; ++b) {
+                    int32_t tk = (int32_t)((p * 13u + b * 9u + 7u) % V);
+                    kont_batch_push(bc, seqs[b], p, tk, NULL);
+                }
+                if (kont_engine_batch_exec(e, bc, 1, (p == 3u) ? 1 : 0) != (int32_t)B) ok = 0;
+            }
+            if (ok) {
+                float *dst = mode ? l_opt : l_base;
+                for (uint32_t b = 0u; b < B; ++b) {
+                    const float *lp = kont_engine_batch_logits_ptr(e, b);
+                    if (!lp) { ok = 0; break; }
+                    memcpy(dst + (size_t)b * V, lp, (size_t)V * sizeof(float));
+                }
+            }
+            for (uint32_t b = 0u; b < B; ++b) if (seqs[b]) (void)kont_seq_release_all(seqs[b]);
+        }
+
+        if (ok && memcmp(l_base, l_opt, (size_t)B * V * sizeof(float)) != 0) ok = 0;
+        if (ok && (kont_batch_ctx_mla_moe_cpu_scratch_bytes(bc_opt) == 0u ||
+                   kont_batch_ctx_mla_moe_cpu_scratch_reallocs(bc_opt) != 1u ||
+                   kont_batch_ctx_mla_moe_cpu_scratch_bytes(bc_base) != 0u)) {
+            ok = 0;
+        }
+
+        if (had_opt) setenv("KONTINUUM_CPU_MLA_MOE_OPT", buf_opt, 1);
+        else unsetenv("KONTINUUM_CPU_MLA_MOE_OPT");
+        if (had_par) setenv("KONTINUUM_CPU_MLA_FORCE_PARALLEL", buf_par, 1);
+        else unsetenv("KONTINUUM_CPU_MLA_FORCE_PARALLEL");
+    }
+
+    free(l_base);
+    free(l_opt);
+    kont_batch_ctx_destroy(bc_opt);
+    kont_batch_ctx_destroy(bc_base);
+    kont_engine_destroy(e);
+    if (a && kont_arena_live_blocks(a) != 0u) ok = 0;
+    kont_arena_destroy(a);
+    kont_model_destroy(m);
+    return ok;
+}
+
+static int verify_metal_moe_4sg_arch(const char *backend_name, kont_model_t *m) {
+    if (!m) return 0;
+    const uint32_t B = 8u;
+    const uint32_t V = m->vocab_size;
+    kont_arena_t *a = kont_arena_create(64u, kont_model_kv_block_bytes(m));
+    kont_engine_t *e = a ? kont_engine_create(backend_name, m, a, B, 32u) : NULL;
+    kont_batch_ctx_t *bc = kont_batch_ctx_create(m, B, 32u);
+    float *l_1sg = (float *)malloc((size_t)B * V * sizeof(float));
+    float *l_4sg = (float *)malloc((size_t)B * V * sizeof(float));
+    int ok = (a && e && bc && l_1sg && l_4sg);
+
+    const char *prev_4sg = getenv("KONTINUUM_METAL_MOE_4SG");
+    const char *prev_ffn = getenv("KONTINUUM_METAL_FUSED_MOE_FFN");
+    char buf_4sg[32] = {0}, buf_ffn[32] = {0};
+    int had_4sg = 0, had_ffn = 0;
+    if (prev_4sg) { snprintf(buf_4sg, sizeof(buf_4sg), "%s", prev_4sg); had_4sg = 1; }
+    if (prev_ffn) { snprintf(buf_ffn, sizeof(buf_ffn), "%s", prev_ffn); had_ffn = 1; }
+
+    for (int fused = 0; ok && fused <= 1; ++fused) {
+        setenv("KONTINUUM_METAL_FUSED_MOE_FFN", fused ? "1" : "0", 1);
+        for (int use4 = 0; ok && use4 <= 1; ++use4) {
+            setenv("KONTINUUM_METAL_MOE_4SG", use4 ? "1" : "0", 1);
+            kont_seq_t *seqs[8] = {0};
+            for (uint32_t b = 0u; ok && b < B; ++b) {
+                seqs[b] = kont_seq_create(a, 8u);
+                if (!seqs[b]) ok = 0;
+            }
+            for (uint32_t p = 0u; ok && p < 3u; ++p) {
+                kont_batch_reset(bc);
+                for (uint32_t b = 0u; b < B; ++b) {
+                    int32_t tk = (int32_t)((p * 17u + b * 5u + 3u) % V);
+                    kont_batch_push(bc, seqs[b], p, tk, NULL);
+                }
+                if (kont_engine_batch_exec(e, bc, 1, (p == 2u) ? 1 : 0) != (int32_t)B) ok = 0;
+            }
+            if (ok) {
+                float *dst = use4 ? l_4sg : l_1sg;
+                for (uint32_t b = 0u; b < B; ++b) {
+                    const float *lp = kont_engine_batch_logits_ptr(e, b);
+                    if (!lp) { ok = 0; break; }
+                    memcpy(dst + (size_t)b * V, lp, (size_t)V * sizeof(float));
+                }
+            }
+            for (uint32_t b = 0u; b < B; ++b) if (seqs[b]) (void)kont_seq_release_all(seqs[b]);
+        }
+        if (ok && memcmp(l_1sg, l_4sg, (size_t)B * V * sizeof(float)) != 0) ok = 0;
+    }
+
+    if (had_4sg) setenv("KONTINUUM_METAL_MOE_4SG", buf_4sg, 1);
+    else unsetenv("KONTINUUM_METAL_MOE_4SG");
+    if (had_ffn) setenv("KONTINUUM_METAL_FUSED_MOE_FFN", buf_ffn, 1);
+    else unsetenv("KONTINUUM_METAL_FUSED_MOE_FFN");
+    free(l_1sg); free(l_4sg);
+    kont_batch_ctx_destroy(bc); kont_engine_destroy(e);
+    if (a && kont_arena_live_blocks(a) != 0u) ok = 0;
+    kont_arena_destroy(a);
+    return ok;
+}
+
+static int verify_metal_moe_4sg_all_archs(const char *backend_name) {
+    if (strcmp(backend_name, "metal") != 0) return 1;
+    kont_model_t *m_mla = kont_model_create_mla_moe(2u, 128u, 4u, 48u, 32u, 16u, 8u, 2u, 96u, 64u, 128u, 8u, 12401ULL);
+    kont_model_t *m_gqa = kont_model_create_gqa_moe(2u, 128u, 4u, 2u, 1u, 8u, 2u, 96u, 64u, 128u, 8u, 12402ULL);
+    kont_model_t *m_ssm = kont_model_create_hybrid_ssm(4u, 128u, 4u, 2u, 1u, 4u, 32u, 32u, 4u, "SSSA", 8u, 2u, 96u, 64u, 128u, 8u, 12403ULL);
+    int ok = (m_mla && m_gqa && m_ssm);
+    if (ok) {
+        (void)kont_model_set_kv_dtype(m_mla, (int32_t)KONT_DTYPE_Q8_0);
+        (void)kont_model_set_kv_dtype(m_gqa, (int32_t)KONT_DTYPE_Q8_0);
+        (void)kont_model_set_kv_dtype(m_ssm, (int32_t)KONT_DTYPE_Q8_0);
+        (void)kont_model_set_moe_routing_kind(m_mla, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS);
+        (void)kont_model_set_moe_routing_kind(m_gqa, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS);
+        (void)kont_model_set_moe_routing_kind(m_ssm, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS);
+        ok = verify_metal_moe_4sg_arch(backend_name, m_mla) &&
+             verify_metal_moe_4sg_arch(backend_name, m_gqa) &&
+             verify_metal_moe_4sg_arch(backend_name, m_ssm);
+    }
+    kont_model_destroy(m_mla);
+    kont_model_destroy(m_gqa);
+    kont_model_destroy(m_ssm);
+    return ok;
+}
+
 int32_t kont_verify_mla_moe_0ulp(const char *backend_name) {
     if (!backend_name) return 0;
 
@@ -416,6 +594,15 @@ int32_t kont_verify_mla_moe_0ulp(const char *backend_name) {
     /* 8. Cross-layer fused Sparse MoE canonical reduce + next RMSNorm 0-ULP memcmp==0
      *    across MLA+MoE, GQA+MoE, and Hybrid Gated DeltaNet SSM+MoE. */
     if (!verify_fused_moe_rmsnorm_all_archs(backend_name)) return 0;
+
+    /* 9. Zero-churn parallel SIMD CPU MLA/MoE 0-ULP parity (OPT=0 vs OPT=1+parallel,
+     *    realloc_count == 1) and zero CPU scratch bytes on GPU backends. */
+    if (!verify_cpu_zero_churn_and_parallel_mla_moe(backend_name)) return 0;
+
+    /* 10. Metal 4-simdgroup (128-thread, 8x64) vs 1-simdgroup (8x16) grouped AMX MoE
+     *     literal memcmp==0 parity (fused & unfused, full-64 & partial-64 tails)
+     *     across MLA+MoE, GQA+MoE, and Hybrid-SSM+MoE. */
+    if (!verify_metal_moe_4sg_all_archs(backend_name)) return 0;
 
     return 1;
 }

@@ -204,4 +204,77 @@
                         expected-state-kind: 'mla-latent
                         current-producer-digest: "mla-v1")))
           (check ok2 => #f)
-          (check r2 => 'checkpoint-released))))))
+          (check r2 => 'checkpoint-released))))
+
+    (test-case "portable cross-node descriptor enforces state-kind and fail-closed validation"
+      (check (expect-error
+               (lambda ()
+                 (make-portable-checkpoint-descriptor
+                   branch-id: "bad-sk"
+                   state-kind: 'bogus-kind
+                   materialized-kv-pos: 4
+                   pending-input-tok: 7
+                   all-materialized-tokens: '(1 2 3 4)
+                   prompt-len: 4
+                   prefix-gen-count: 0
+                   prefix-text: ""
+                   dfa-regex: ".*"
+                   dfa-state: 0
+                   producer-digest: "ssm-m1"
+                   kv-scope-key: "scope-0")))
+             => #t)
+      (let ((desc (make-portable-checkpoint-descriptor
+                    branch-id: "ssm-mig-1"
+                    generation: 2
+                    state-kind: 'ssm-snapshot
+                    materialized-kv-pos: 4
+                    pending-input-tok: 9
+                    all-materialized-tokens: '(10 11 12 13)
+                    prompt-len: 4
+                    prefix-gen-count: 1
+                    prefix-text: "ok"
+                    dfa-regex: ".*"
+                    dfa-state: 3
+                    custody-mode: 'audit-0ulp
+                    producer-digest: "ssm-m1"
+                    kv-scope-key: "scope-0"
+                    fact-revision: 5
+                    committed-output-pos: 2
+                    external-receipt-count: 1)))
+        ;; Cross-state-kind migration rejected fail-closed
+        (let-values (((ok1 r1)
+                      (portable-checkpoint-validate
+                        desc
+                        receiver-requires-0ulp?: #t
+                        expected-state-kind: 'paged-kv
+                        current-producer-digest: "ssm-m1"
+                        current-committed-pos: 2
+                        current-external-receipts: 1
+                        current-fact-revision: 5
+                        next-generation: 2)))
+          (check ok1 => #f)
+          (check r1 => 'state-kind-mismatch))
+        ;; Unknown state-kind on forged descriptor rejected fail-closed
+        (let ((forged (cons '(state-kind . bogus-kind)
+                            (filter (lambda (p) (not (eq? (car p) 'state-kind))) desc))))
+          (let-values (((ok2 r2)
+                        (portable-checkpoint-validate
+                          forged
+                          receiver-requires-0ulp?: #t
+                          expected-state-kind: 'ssm-snapshot
+                          current-producer-digest: "ssm-m1")))
+            (check ok2 => #f)
+            (check r2 => 'invalid-state-kind)))
+        ;; Matched state-kind and boundaries accepted
+        (let-values (((ok3 r3)
+                      (portable-checkpoint-validate
+                        desc
+                        receiver-requires-0ulp?: #t
+                        expected-state-kind: 'ssm-snapshot
+                        current-producer-digest: "ssm-m1"
+                        current-committed-pos: 3
+                        current-external-receipts: 2
+                        current-fact-revision: 6
+                        next-generation: 3)))
+          (check ok3 => #t)
+          (check r3 => 'ok))))))

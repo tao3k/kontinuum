@@ -86,83 +86,125 @@ __global__ void kont_cu_gqa_rope_scatter_0ulp(float *__restrict__ Q, float *__re
                                               uint32_t slot_bytes, uint32_t max_blks,
                                               uint32_t kv_dt, uint32_t has_bias, uint32_t has_qk_norm,
                                               uint32_t rope_neox, float rope_theta, float rms_eps) {
-    uint32_t b = blockIdx.x;
+    const uint32_t b = blockIdx.x;
     if (b >= B) return;
-    uint32_t pos = positions[b];
-    uint32_t half_d = hd >> 1u;
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    const uint32_t tid = 0u;
+    const uint32_t step = 1u;
+#else
+    const uint32_t tid = threadIdx.x;
+    const uint32_t step = KONT_CU_CORE_TG;
+#endif
+    const uint32_t pos = positions[b];
+    const uint32_t half_d = hd >> 1u;
     float *qb = Q + (size_t)b * H;
     float *kb = K + (size_t)b * KV;
     float *vb = V + (size_t)b * KV;
     if (has_bias && bq && bk && bv) {
-        for (uint32_t i = 0u; i < H;  ++i) qb[i] = __fadd_rn(qb[i], bq[i]);
-        for (uint32_t i = 0u; i < KV; ++i) { kb[i] = __fadd_rn(kb[i], bk[i]); vb[i] = __fadd_rn(vb[i], bv[i]); }
+        for (uint32_t i = tid; i < H; i += step) qb[i] = __fadd_rn(qb[i], bq[i]);
+        for (uint32_t i = tid; i < KV; i += step) {
+            kb[i] = __fadd_rn(kb[i], bk[i]);
+            vb[i] = __fadd_rn(vb[i], bv[i]);
+        }
+        __syncthreads();
     }
     if (has_qk_norm && q_norm && k_norm) {
-        for (uint32_t h = 0u; h < n_heads; ++h) {
+        for (uint32_t h = tid; h < n_heads; h += step) {
             float *v = qb + (size_t)h * hd;
             float ss = 0.0f;
             for (uint32_t d = 0u; d < hd; ++d) ss = __fadd_rn(ss, __fmul_rn(v[d], v[d]));
             float inv = 1.0f / sqrtf(ss / (float)hd + rms_eps);
             for (uint32_t d = 0u; d < hd; ++d) v[d] = __fmul_rn(__fmul_rn(v[d], inv), q_norm[d]);
         }
-        for (uint32_t kh = 0u; kh < n_kv_heads; ++kh) {
+        for (uint32_t kh = tid; kh < n_kv_heads; kh += step) {
             float *v = kb + (size_t)kh * hd;
             float ss = 0.0f;
             for (uint32_t d = 0u; d < hd; ++d) ss = __fadd_rn(ss, __fmul_rn(v[d], v[d]));
             float inv = 1.0f / sqrtf(ss / (float)hd + rms_eps);
             for (uint32_t d = 0u; d < hd; ++d) v[d] = __fmul_rn(__fmul_rn(v[d], inv), k_norm[d]);
         }
+        __syncthreads();
     }
-    for (uint32_t h = 0u; h < n_heads; ++h) {
+    const uint32_t q_pairs = n_heads * half_d;
+    for (uint32_t p = tid; p < q_pairs; p += step) {
+        uint32_t h = p / half_d;
+        uint32_t j = p % half_d;
         float *qh = qb + (size_t)h * hd;
-        for (uint32_t j = 0u; j < half_d; ++j) {
-            float ang = (float)pos / powf(rope_theta, (float)(j << 1u) / (float)hd);
-            float cs = cosf(ang), sn = sinf(ang);
-            uint32_t d0 = rope_neox ? j : (2u * j);
-            uint32_t d1 = rope_neox ? (j + half_d) : (d0 + 1u);
-            float x0 = qh[d0], x1 = qh[d1];
-            qh[d0] = x0 * cs - x1 * sn; qh[d1] = x0 * sn + x1 * cs;
-        }
+        float ang = (float)pos / powf(rope_theta, (float)(j << 1u) / (float)hd);
+        float cs = cosf(ang), sn = sinf(ang);
+        uint32_t d0 = rope_neox ? j : (2u * j);
+        uint32_t d1 = rope_neox ? (j + half_d) : (d0 + 1u);
+        float x0 = qh[d0], x1 = qh[d1];
+        qh[d0] = x0 * cs - x1 * sn;
+        qh[d1] = x0 * sn + x1 * cs;
     }
-    for (uint32_t kh = 0u; kh < n_kv_heads; ++kh) {
+    const uint32_t k_pairs = n_kv_heads * half_d;
+    for (uint32_t p = tid; p < k_pairs; p += step) {
+        uint32_t kh = p / half_d;
+        uint32_t j = p % half_d;
         float *kvec = kb + (size_t)kh * hd;
-        for (uint32_t j = 0u; j < half_d; ++j) {
-            float ang = (float)pos / powf(rope_theta, (float)(j << 1u) / (float)hd);
-            float cs = cosf(ang), sn = sinf(ang);
-            uint32_t d0 = rope_neox ? j : (2u * j);
-            uint32_t d1 = rope_neox ? (j + half_d) : (d0 + 1u);
-            float x0 = kvec[d0], x1 = kvec[d1];
-            kvec[d0] = x0 * cs - x1 * sn; kvec[d1] = x0 * sn + x1 * cs;
-        }
+        float ang = (float)pos / powf(rope_theta, (float)(j << 1u) / (float)hd);
+        float cs = cosf(ang), sn = sinf(ang);
+        uint32_t d0 = rope_neox ? j : (2u * j);
+        uint32_t d1 = rope_neox ? (j + half_d) : (d0 + 1u);
+        float x0 = kvec[d0], x1 = kvec[d1];
+        kvec[d0] = x0 * cs - x1 * sn;
+        kvec[d1] = x0 * sn + x1 * cs;
     }
+    __syncthreads();
     int32_t bid = page_table[(size_t)b * max_blks + (pos / tpb)];
     uint32_t sl = pos % tpb;
     size_t layer_stride = (size_t)tpb * slot_bytes;
     uint8_t *sp = slab + (size_t)bid * block_bytes + (size_t)layer * layer_stride + (size_t)sl * slot_bytes;
     if (kv_dt == 6u) {
         uint32_t ng = KV >> 5u;
-        cu_store_kv_q8_split((int8_t *)sp, (__half *)(sp + 2u * (size_t)KV), kb, KV);
-        cu_store_kv_q8_split((int8_t *)(sp + KV), (__half *)(sp + 2u * (size_t)KV + (size_t)ng * sizeof(__half)), vb, KV);
+        int8_t *kqs = (int8_t *)sp;
+        int8_t *vqs = (int8_t *)(sp + KV);
+        __half *ksc = (__half *)(sp + 2u * (size_t)KV);
+        __half *vsc = (__half *)(sp + 2u * (size_t)KV + (size_t)ng * sizeof(__half));
+        for (uint32_t g = tid; g < ng; g += step) {
+            cu_store_kv_q8_split(kqs + (size_t)g * 32u, ksc + g, kb + (size_t)g * 32u, 32u);
+            cu_store_kv_q8_split(vqs + (size_t)g * 32u, vsc + g, vb + (size_t)g * 32u, 32u);
+        }
     } else if (kv_dt == 1u) {
         __half *khp = (__half *)sp;
         __half *vhp = (__half *)sp + KV;
-        for (uint32_t i = 0u; i < KV; ++i) { khp[i] = __float2half(kb[i]); vhp[i] = __float2half(vb[i]); }
+        for (uint32_t i = tid; i < KV; i += step) {
+            khp[i] = __float2half(kb[i]);
+            vhp[i] = __float2half(vb[i]);
+        }
     } else {
         float *kfp = (float *)sp;
         float *vfp = (float *)sp + KV;
-        for (uint32_t i = 0u; i < KV; ++i) { kfp[i] = kb[i]; vfp[i] = vb[i]; }
+        for (uint32_t i = tid; i < KV; i += step) {
+            kfp[i] = kb[i];
+            vfp[i] = vb[i];
+        }
     }
 }
 
 __global__ void kont_cu_swiglu_row_0ulp(float *__restrict__ HB, const float *__restrict__ HB2, uint32_t n) {
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
     for (uint32_t i = 0u; i < n; ++i) {
         float g = HB[i];
         HB[i] = __fmul_rn(g / (1.0f + expf(-g)), HB2[i]);
     }
+#else
+    const uint32_t i = blockIdx.x * KONT_CU_CORE_TG + threadIdx.x;
+    if (i < n) {
+        float g = HB[i];
+        HB[i] = __fmul_rn(g / (1.0f + expf(-g)), HB2[i]);
+    }
+#endif
 }
 
 __global__ void kont_cu_residual_add_row_0ulp(float *__restrict__ X, const float *__restrict__ Y, uint32_t n) {
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
     for (uint32_t i = 0u; i < n; ++i) X[i] = __fadd_rn(X[i], Y[i]);
+#else
+    const uint32_t i = blockIdx.x * KONT_CU_CORE_TG + threadIdx.x;
+    if (i < n) X[i] = __fadd_rn(X[i], Y[i]);
+#endif
 }
 
 /* =========================================================================
@@ -604,6 +646,53 @@ static void cu_launch_flash_mla_dsa_0ulp(cudaStream_t stream,
     kont_cu_flash_mla_dsa_0ulp<<<dim3(p.n_heads, p.B, 1u), dim3(32u, 1u, 1u), 0, stream>>>(
         Q_buf, W_uk, W_uv, pos_buf, page_table, slab_bytes,
         out_buf, qabs_buf, olat_buf, blk_scores_buf, blk_sel_buf, p);
+#endif
+}
+
+static void cu_launch_gqa_rope_scatter_0ulp(
+    cudaStream_t stream, float *Q, float *K, float *V, uint8_t *slab,
+    const int32_t *page_table, const uint32_t *positions,
+    const float *bq, const float *bk, const float *bv,
+    const float *q_norm, const float *k_norm,
+    uint32_t B, uint32_t H, uint32_t KV, uint32_t n_heads, uint32_t n_kv_heads, uint32_t hd,
+    uint32_t layer, uint32_t tpb, uint32_t block_bytes, uint32_t slot_bytes, uint32_t max_blks,
+    uint32_t kv_dt, uint32_t has_bias, uint32_t has_qk_norm,
+    uint32_t rope_neox, float rope_theta, float rms_eps) {
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    for (uint32_t b = 0u; b < B; ++b) {
+        blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+        kont_cu_gqa_rope_scatter_0ulp(Q, K, V, slab, page_table, positions, bq, bk, bv, q_norm, k_norm,
+                                      B, H, KV, n_heads, n_kv_heads, hd, layer, tpb, block_bytes, slot_bytes,
+                                      max_blks, kv_dt, has_bias, has_qk_norm, rope_neox, rope_theta, rms_eps);
+    }
+#else
+    kont_cu_gqa_rope_scatter_0ulp<<<dim3(B, 1u, 1u), dim3(KONT_CU_CORE_TG, 1u, 1u), 0, stream>>>(
+        Q, K, V, slab, page_table, positions, bq, bk, bv, q_norm, k_norm,
+        B, H, KV, n_heads, n_kv_heads, hd, layer, tpb, block_bytes, slot_bytes,
+        max_blks, kv_dt, has_bias, has_qk_norm, rope_neox, rope_theta, rms_eps);
+#endif
+}
+
+static void cu_launch_swiglu_0ulp(cudaStream_t stream, float *HB, const float *HB2, uint32_t n) {
+    if (n == 0u) return;
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    kont_cu_swiglu_row_0ulp(HB, HB2, n);
+#else
+    uint32_t gx = (n + KONT_CU_CORE_TG - 1u) / KONT_CU_CORE_TG;
+    kont_cu_swiglu_row_0ulp<<<dim3(gx, 1u, 1u), dim3(KONT_CU_CORE_TG, 1u, 1u), 0, stream>>>(HB, HB2, n);
+#endif
+}
+
+static void cu_launch_residual_add_0ulp(cudaStream_t stream, float *X, const float *Y, uint32_t n) {
+    if (n == 0u) return;
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    kont_cu_residual_add_row_0ulp(X, Y, n);
+#else
+    uint32_t gx = (n + KONT_CU_CORE_TG - 1u) / KONT_CU_CORE_TG;
+    kont_cu_residual_add_row_0ulp<<<dim3(gx, 1u, 1u), dim3(KONT_CU_CORE_TG, 1u, 1u), 0, stream>>>(X, Y, n);
 #endif
 }
 

@@ -202,7 +202,7 @@
                   branch-id: req-id
                   generation: 1
                   origin-backend: (c-kont-engine-backend-name s.engine)
-                  state-kind: 'paged-kv
+                  state-kind: (model-state-kind->symbol (c-kont-model-state-kind s.model))
                   materialized-kv-pos: ckpt-pos
                   pending-input-tok: ckpt-tok
                   all-materialized-tokens: (vector->list all-mat-vec)
@@ -239,10 +239,12 @@
                                (next-gen : :fixnum))
   => :list
   (using (s st :- server-state)
+    (let ((state-kind (model-state-kind->symbol (c-kont-model-state-kind s.model))))
     (let-values (((ok? reason)
                   (portable-checkpoint-validate
                     desc
                     receiver-requires-0ulp?: s.linear-0ulp?
+                    expected-state-kind: state-kind
                     current-producer-digest: s.model-name
                     current-committed-pos: cur-committed-pos
                     current-external-receipts: cur-receipts
@@ -304,7 +306,7 @@
                                  prompt-tag-name: 'kont-portable-ckpt
                                  prompt-tag: %portable-ckpt-tag
                                  source-seq: work-seq
-                                 state-kind: 'paged-kv
+                                 state-kind: state-kind
                                  materialized-kv-pos: mat-pos
                                  pending-input-tok: pend-tok
                                  prefix-ids: '()
@@ -329,6 +331,7 @@
                                                (viol-list '() :- :list))
                               (let* ((rview (restore-unified-checkpoint!
                                               ckpt
+                                              expected-state-kind: state-kind
                                               current-producer-digest: s.model-name
                                               current-committed-pos: cur-committed-pos
                                               current-external-receipts: (fxmax cur-receipts ckpt-receipts)
@@ -431,6 +434,7 @@
                         (unless (fx= slabs-after slabs-before)
                           (error "Portable checkpoint resume leaked COW slabs" slabs-before slabs-after))
                         `((accepted . ,(list-ref res 0))
+                          (state-kind . ,state-kind)
                           (text . ,(list-ref res 1))
                           (repairs . ,(list-ref res 2))
                           (violations . ,(list-ref res 3))
@@ -450,7 +454,7 @@
               (when work-seq (c-kont-seq-release-all work-seq) (set! work-seq #f))
               (c-kont-bitset-destroy step-bs)
               (c-kont-bitset-destroy ban-bs)
-              (c-kont-dfa-destroy dfa))))))))
+              (c-kont-dfa-destroy dfa)))))))))
 
 (def (capture-portable-checkpoint-actor! (st : server-state)
                                          (req-id : :string)

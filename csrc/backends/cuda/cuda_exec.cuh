@@ -397,14 +397,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
 
     uint32_t dt_emb = 0u; uint64_t off_emb = 0ULL;
     const uint8_t *w_emb = cu_wt_ptr_and_meta(cc, &m->wt_tok_embed, m->tok_embed, m->vocab_size, H, &dt_emb, &off_emb);
-#if defined(KONT_CUDA_CI_HOST_HARNESS)
-    for (uint32_t b = 0u; b < B; ++b) {
-        blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
-        kont_cu_embed_8dt_0ulp(w_emb, cc->d_tokens, cc->d_X, B, H, dt_emb, off_emb);
-    }
-#else
-    kont_cu_embed_8dt_0ulp<<<dim3(B, 1u, 1u), dim3(1u, 1u, 1u), 0, stream>>>(w_emb, cc->d_tokens, cc->d_X, B, H, dt_emb, off_emb);
-#endif
+    cu_launch_embed_8dt_0ulp(stream, w_emb, cc->d_tokens, cc->d_X, B, H, dt_emb, off_emb);
 
     uint32_t ssm_layer_slot = 0u;
     for (uint32_t l = 0u; l < mspec->n_layers; ++l) {
@@ -414,14 +407,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         for (uint32_t oi = 0u; oi < mspec->layer_op_count; ++oi) {
             kont_graph_op_kind_t op = mspec->layer_ops[oi];
             if (op == KONT_GRAPH_OP_RMSNORM_ATT) {
-#if defined(KONT_CUDA_CI_HOST_HARNESS)
-                for (uint32_t b = 0u; b < B; ++b) {
-                    blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
-                    kont_cu_rmsnorm_row_0ulp(cc->d_X, lw->rms_att, cc->d_XB, B, H, m->rms_eps);
-                }
-#else
-                kont_cu_rmsnorm_row_0ulp<<<dim3(B, 1u, 1u), dim3(1u, 1u, 1u), 0, stream>>>(cc->d_X, lw->rms_att, cc->d_XB, B, H, m->rms_eps);
-#endif
+                cu_launch_rmsnorm_0ulp(stream, cc->d_X, lw->rms_att, cc->d_XB, B, H, m->rms_eps);
             } else if (!attn_ran && (op == KONT_GRAPH_OP_SSM_DELTANET ||
                                      op == KONT_GRAPH_OP_MLA_LATENT_PROJ ||
                                      op == KONT_GRAPH_OP_QKV_PROJ)) {
@@ -508,24 +494,13 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             const uint32_t qkv_ds[3] = { dt_q, dt_k, dt_v };
             const uint64_t qkv_os[3] = { off_q, off_k, off_v };
             cu_launch_multi_proj_9dt(stream, cc->d_XB, 3u, qkv_Ws, qkv_Cs, qkv_Ns, qkv_ds, qkv_os, B, H);
-#if defined(KONT_CUDA_CI_HOST_HARNESS)
-            for (uint32_t b = 0u; b < B; ++b) {
-                blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
-                kont_cu_gqa_rope_scatter_0ulp(cc->d_Q, cc->d_K, cc->d_V, gqa_slab,
-                                              cc->d_page_table, cc->d_positions, lw->bq, lw->bk, lw->bv,
-                                              lw->q_norm, lw->k_norm,
-                                              B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                                              gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
-                                              cc->max_blks, kv_dt, m->has_qkv_bias, m->has_qk_norm,
-                                              m->rope_neox, m->rope_theta, m->rms_eps);
-            }
-#else
-            kont_cu_gqa_rope_scatter_0ulp<<<dim3(B, 1u, 1u), dim3(1u, 1u, 1u), 0, stream>>>(
-                cc->d_Q, cc->d_K, cc->d_V, gqa_slab, cc->d_page_table, cc->d_positions,
-                lw->bq, lw->bk, lw->bv, lw->q_norm, lw->k_norm, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks,
-                kv_dt, m->has_qkv_bias, m->has_qk_norm, m->rope_neox, m->rope_theta, m->rms_eps);
-#endif
+            cu_launch_gqa_rope_scatter_0ulp(stream, cc->d_Q, cc->d_K, cc->d_V, gqa_slab,
+                                            cc->d_page_table, cc->d_positions,
+                                            lw->bq, lw->bk, lw->bv, lw->q_norm, lw->k_norm,
+                                            B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
+                                            gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
+                                            cc->max_blks, kv_dt, m->has_qkv_bias, m->has_qk_norm,
+                                            m->rope_neox, m->rope_theta, m->rms_eps);
             cu_launch_flash_gqa_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
                                      cc->d_XB, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
                                      gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
@@ -537,16 +512,8 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 const uint8_t *wo = cu_wt_ptr_and_meta(cc, &lw->wt_o, lw->wo, H, o_k, &dt_o, &off_o);
                 cu_launch_matvec(stream, o_in, wo, cc->d_XB2, B, H, o_k, dt_o, off_o);
             } else if (op == KONT_GRAPH_OP_RESIDUAL_RMS_FFN) {
-#if defined(KONT_CUDA_CI_HOST_HARNESS)
-                kont_cu_residual_add_row_0ulp(cc->d_X, cc->d_XB2, B * H);
-                for (uint32_t b = 0u; b < B; ++b) {
-                    blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
-                    kont_cu_rmsnorm_row_0ulp(cc->d_X, lw->rms_ffn, cc->d_XB, B, H, m->rms_eps);
-                }
-#else
-                kont_cu_residual_add_row_0ulp<<<1u, 1u, 0, stream>>>(cc->d_X, cc->d_XB2, B * H);
-                kont_cu_rmsnorm_row_0ulp<<<dim3(B, 1u, 1u), dim3(1u, 1u, 1u), 0, stream>>>(cc->d_X, lw->rms_ffn, cc->d_XB, B, H, m->rms_eps);
-#endif
+                cu_launch_residual_add_rmsnorm_0ulp(stream, cc->d_X, cc->d_XB2, lw->rms_ffn,
+                                                    cc->d_XB, B, H, m->rms_eps);
             } else if (op == KONT_GRAPH_OP_SPARSE_MOE_FFN) {
                 uint32_t dt_r, dt_g, dt_u, dt_d, dt_sg = 0u, dt_su = 0u, dt_sd = 0u;
                 uint64_t off_r, off_g, off_u, off_d, off_sg = 0ULL, off_su = 0ULL, off_sd = 0ULL;
@@ -585,7 +552,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 kont_cu_moe_router_topk_0ulp<<<dim3(B, 1u, 1u), dim3(32u, 1u, 1u), 0, stream>>>(
                     cc->d_XB, wr, lw->moe_router_bias, cc->d_moe_top_idx, cc->d_moe_top_w,
                     cc->d_moe_probs, cc->d_moe_sel, cc->d_moe_used, moep);
-                kont_cu_moe_build_group_plan<<<1u, 1u, 0, stream>>>(
+                kont_cu_moe_build_group_plan<<<dim3(1u, 1u, 1u), dim3(KONT_CU_CORE_TG, 1u, 1u), 0, stream>>>(
                     cc->d_moe_top_idx, cc->d_moe_counts, cc->d_moe_offsets,
                     cc->d_moe_cursors, cc->d_moe_sorted_b, cc->d_moe_sorted_k,
                     B, m->n_routed_experts, m->n_experts_per_tok);
@@ -604,11 +571,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 cu_launch_fused_gate_up_swiglu_9dt(stream, cc->d_XB, wg, wu, cc->d_HB,
                                                    B, F, H, dt_g, off_g, dt_u, off_u);
                 cu_launch_matvec(stream, cc->d_HB, wd, cc->d_XB2, B, H, F, dt_d, off_d);
-#if defined(KONT_CUDA_CI_HOST_HARNESS)
-                kont_cu_residual_add_row_0ulp(cc->d_X, cc->d_XB2, B * H);
-#else
-                kont_cu_residual_add_row_0ulp<<<1u, 1u, 0, stream>>>(cc->d_X, cc->d_XB2, B * H);
-#endif
+                cu_launch_residual_add_0ulp(stream, cc->d_X, cc->d_XB2, B * H);
             }
         }
     }
@@ -619,14 +582,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
     }
 
     if (compute_logits) {
-#if defined(KONT_CUDA_CI_HOST_HARNESS)
-        for (uint32_t b = 0u; b < B; ++b) {
-            blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
-            kont_cu_rmsnorm_row_0ulp(cc->d_X, m->rms_final, cc->d_XB, B, H, m->rms_eps);
-        }
-#else
-        kont_cu_rmsnorm_row_0ulp<<<dim3(B, 1u, 1u), dim3(1u, 1u, 1u), 0, stream>>>(cc->d_X, m->rms_final, cc->d_XB, B, H, m->rms_eps);
-#endif
+        cu_launch_rmsnorm_0ulp(stream, cc->d_X, m->rms_final, cc->d_XB, B, H, m->rms_eps);
         uint32_t dt_lm; uint64_t off_lm;
         const uint8_t *w_lm = cu_wt_ptr_and_meta(cc, &m->wt_lm_head, m->lm_head, m->vocab_size, H, &dt_lm, &off_lm);
         cu_launch_matvec(stream, cc->d_XB, w_lm, slot->slot_logits, B, m->vocab_size, H, dt_lm, off_lm);

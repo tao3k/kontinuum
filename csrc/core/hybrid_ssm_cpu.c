@@ -800,7 +800,7 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
                                      bc->XB + (size_t)b * H, H, m->rms_eps);
         }
         if (m->n_routed_experts > 0u && (lw->moe_router || lw->wt_moe_router.data)) {
-            if (!kont_cpu_moe_ffn_batch(m, lw, bc->XB, bc->XB2, B)) { ok = 0; break; }
+            if (!kont_cpu_moe_ffn_batch_ctx(bc, m, lw, bc->XB, bc->XB2, B)) { ok = 0; break; }
         } else {
             kont_cpu_gemm_nt_weight_slice(bc->HB,  bc->XB, lw->w_gate, &lw->wt_gate, 0u, B, F, H);
             kont_cpu_gemm_nt_weight_slice(bc->HB2, bc->XB, lw->w_up,   &lw->wt_up,   0u, B, F, H);

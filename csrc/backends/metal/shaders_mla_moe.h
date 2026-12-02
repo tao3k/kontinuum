@@ -750,6 +750,17 @@ kernel void kont_msl_moe_build_group_plan(
         ind_args[2].tg_y = n_tiles;
         ind_args[2].tg_z = 1u;
         ind_args[2]._pad = 0u;
+
+        /* 4-simdgroup 8x64 indirect grid dimensions (N_per_exp tiled by 64). */
+        ind_args[3].tg_x = (p.F_exp + 63u) >> 6u;
+        ind_args[3].tg_y = n_tiles;
+        ind_args[3].tg_z = 1u;
+        ind_args[3]._pad = 0u;
+
+        ind_args[4].tg_x = (p.H + 63u) >> 6u;
+        ind_args[4].tg_y = n_tiles;
+        ind_args[4].tg_z = 1u;
+        ind_args[4]._pad = 0u;
     }
 }
 

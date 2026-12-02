@@ -126,6 +126,8 @@ typedef struct {
     id<MTLComputePipelineState> pso_moe_build_group_plan;
     id<MTLComputePipelineState> pso_moe_grouped[9];
     id<MTLComputePipelineState> pso_moe_grouped_fused[9];
+    id<MTLComputePipelineState> pso_moe_grouped_4sg[9];
+    id<MTLComputePipelineState> pso_moe_grouped_fused_gu_4sg[9];
     id<MTLComputePipelineState> pso_moe_canonical_reduce;
     id<MTLComputePipelineState> pso_moe_canonical_reduce_rmsnorm;
     kont_metal_mla_layer_t     *layers;
@@ -229,9 +231,14 @@ static int compile_mla_moe_psos(id<MTLDevice> dev, kont_metal_mla_moe_ext_t *ext
     for (int i = 0; i < 9; ++i) {
         NSString *kname = [NSString stringWithFormat:@"kont_msl_moe_grouped_amx_8x16_%@", dt_names[i]];
         NSString *fname = [NSString stringWithFormat:@"kont_msl_moe_grouped_fused_swiglu_8x8_%@", dt_names[i]];
-        ext->pso_moe_grouped[i]       = kont_metal_compile_pso(dev, lib, kname);
-        ext->pso_moe_grouped_fused[i] = kont_metal_compile_pso(dev, lib, fname);
-        if (!ext->pso_moe_grouped[i] || !ext->pso_moe_grouped_fused[i]) grouped_ok = 0;
+        NSString *k4name = [NSString stringWithFormat:@"kont_msl_moe_grouped_amx_8x64_%@", dt_names[i]];
+        NSString *f4name = [NSString stringWithFormat:@"kont_msl_moe_grouped_gate_up_swiglu_amx_8x64_%@", dt_names[i]];
+        ext->pso_moe_grouped[i]              = kont_metal_compile_pso(dev, lib, kname);
+        ext->pso_moe_grouped_fused[i]        = kont_metal_compile_pso(dev, lib, fname);
+        ext->pso_moe_grouped_4sg[i]          = kont_metal_compile_pso(dev, lib, k4name);
+        ext->pso_moe_grouped_fused_gu_4sg[i] = kont_metal_compile_pso(dev, lib, f4name);
+        if (!ext->pso_moe_grouped[i] || !ext->pso_moe_grouped_fused[i] ||
+            !ext->pso_moe_grouped_4sg[i] || !ext->pso_moe_grouped_fused_gu_4sg[i]) grouped_ok = 0;
     }
     return (grouped_ok && ext->pso_dense_f32_1sg_8x16 && ext->pso_dense_f32_32x64 &&
             ext->pso_dense_q4_f32_1sg_8x16 && ext->pso_dense_q4_f32_32x64 &&
@@ -345,7 +352,7 @@ int kont_metal_mla_moe_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_
         ext->buf_moe_sorted_b   = [dev newBufferWithLength:max_slots * sizeof(uint32_t) options:MTLResourceStorageModeShared];
         ext->buf_moe_sorted_k   = [dev newBufferWithLength:max_slots * sizeof(uint32_t) options:MTLResourceStorageModeShared];
         ext->buf_moe_tile_descs = [dev newBufferWithLength:max_slots * 16u options:MTLResourceStorageModeShared];
-        ext->buf_moe_indirect   = [dev newBufferWithLength:64u options:MTLResourceStorageModeShared];
+        ext->buf_moe_indirect   = [dev newBufferWithLength:80u options:MTLResourceStorageModeShared];
         ext->buf_moe_hb_gate    = [dev newBufferWithLength:max_slots * F_exp * sizeof(float) options:MTLResourceStorageModeShared];
         ext->buf_moe_hb_up      = [dev newBufferWithLength:max_slots * F_exp * sizeof(float) options:MTLResourceStorageModeShared];
         ext->buf_moe_out_bk     = [dev newBufferWithLength:max_slots * H * sizeof(float) options:MTLResourceStorageModeShared];
@@ -393,6 +400,8 @@ void kont_metal_mla_moe_destroy(void *ext_ptr) {
     for (int i = 0; i < 9; ++i) {
         ext->pso_moe_grouped[i] = nil;
         ext->pso_moe_grouped_fused[i] = nil;
+        ext->pso_moe_grouped_4sg[i] = nil;
+        ext->pso_moe_grouped_fused_gu_4sg[i] = nil;
     }
     ext->pso_moe_canonical_reduce = nil;
     ext->pso_moe_canonical_reduce_rmsnorm = nil;
@@ -488,12 +497,23 @@ void kont_metal_encode_dense_amx_8dt(kont_metal_runtime_t *rt, kont_metal_ctx_t 
     kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, bufA, bufW, bufC, w_dt, 0ULL, B, N, K);
 }
 
+/* Calibrated on Apple M2 Pro (19-core GPU, 10-trial interleaved ABBA):
+ * 4-simdgroup 8x64 cuts activation loads & TG launches 4x and wins strictly once
+ * batch occupancy and N_per_exp saturate all GPU cores (B >= 16, N_per_exp >= 512);
+ * below that knee, 1-simdgroup 8x16 preserves higher GPU core occupancy. */
+static int moe_use_4sg_for_dim(uint32_t N_per_exp, uint32_t B) {
+    const char *env = getenv("KONTINUUM_METAL_MOE_4SG");
+    if (env && strcmp(env, "0") == 0) return 0;
+    if (env && strcmp(env, "1") == 0) return 1;
+    return (B >= 16u && N_per_exp >= 512u) ? 1 : 0;
+}
+
 static void encode_moe_grouped_indirect(kont_metal_mla_moe_ext_t *ext,
                                         id<MTLComputeCommandEncoder> enc,
                                         id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
                                         uint32_t w_dt, uint64_t q4_qs_off,
                                         uint32_t N_per_exp, uint32_t K_in, uint32_t E, uint32_t K_topk,
-                                        uint32_t mode, NSUInteger indirect_off) {
+                                        uint32_t mode, NSUInteger indirect_off, int use_4sg) {
     int slot = moe_dtype_slot(w_dt);
     if (slot < 0) return;
     const kont_dtype_traits_t *tr = kont_dtype_traits((kont_dtype_t)w_dt);
@@ -502,7 +522,8 @@ static void encode_moe_grouped_indirect(kont_metal_mla_moe_ext_t *ext,
     host_moe_grouped_gemm_params_t gp = {
         q4_qs_off, N_per_exp, K_in, E * N_per_exp, K_topk, mode, 0u
     };
-    [enc setComputePipelineState:ext->pso_moe_grouped[slot]];
+    const int do_4sg = (use_4sg && ext->pso_moe_grouped_4sg[slot] != nil);
+    [enc setComputePipelineState:(do_4sg ? ext->pso_moe_grouped_4sg[slot] : ext->pso_moe_grouped[slot])];
     [enc setBuffer:bufA                    offset:0 atIndex:0];
     [enc setBuffer:bufW                    offset:0 atIndex:1];
     [enc setBuffer:bufC                    offset:0 atIndex:2];
@@ -511,8 +532,8 @@ static void encode_moe_grouped_indirect(kont_metal_mla_moe_ext_t *ext,
     [enc setBuffer:ext->buf_moe_tile_descs offset:0 atIndex:5];
     [enc setBytes:&gp length:sizeof(gp) atIndex:6];
     [enc dispatchThreadgroupsWithIndirectBuffer:ext->buf_moe_indirect
-                           indirectBufferOffset:indirect_off
-                          threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                           indirectBufferOffset:(do_4sg ? (indirect_off + 48u) : indirect_off)
+                          threadsPerThreadgroup:MTLSizeMake(do_4sg ? 128 : 32, 1, 1)];
 }
 
 static int encode_moe_grouped_fused_indirect(kont_metal_mla_moe_ext_t *ext,
@@ -522,17 +543,19 @@ static int encode_moe_grouped_fused_indirect(kont_metal_mla_moe_ext_t *ext,
                                              uint32_t gate_dt, uint64_t q4_off_gate,
                                              uint32_t up_dt,   uint64_t q4_off_up,
                                              uint32_t N_per_exp, uint32_t K_in, uint32_t E, uint32_t K_topk,
-                                             NSUInteger indirect_off) {
+                                             NSUInteger indirect_off, int use_4sg) {
     if (gate_dt != up_dt) return 0;
     int slot = moe_dtype_slot(gate_dt);
-    if (slot < 0 || !ext->pso_moe_grouped_fused[slot]) return 0;
+    const int do_4sg = (use_4sg && slot >= 0 && ext->pso_moe_grouped_fused_gu_4sg[slot] != nil);
+    if (slot < 0 || (!do_4sg && !ext->pso_moe_grouped_fused[slot])) return 0;
     const kont_dtype_traits_t *tr = kont_dtype_traits((kont_dtype_t)gate_dt);
     if (!tr || tr->block_elems == 0u || (K_in % tr->block_elems) != 0u) return 0;
 
     host_moe_grouped_fused_swiglu_params_t fp = {
         q4_off_gate, q4_off_up, N_per_exp, K_in, E * N_per_exp, K_topk, 0u, 0u
     };
-    [enc setComputePipelineState:ext->pso_moe_grouped_fused[slot]];
+    [enc setComputePipelineState:(do_4sg ? ext->pso_moe_grouped_fused_gu_4sg[slot]
+                                         : ext->pso_moe_grouped_fused[slot])];
     [enc setBuffer:bufA                    offset:0 atIndex:0];
     [enc setBuffer:bufWGate                offset:0 atIndex:1];
     [enc setBuffer:bufWUp                  offset:0 atIndex:2];
@@ -541,8 +564,8 @@ static int encode_moe_grouped_fused_indirect(kont_metal_mla_moe_ext_t *ext,
     [enc setBuffer:ext->buf_moe_tile_descs offset:0 atIndex:5];
     [enc setBytes:&fp length:sizeof(fp) atIndex:6];
     [enc dispatchThreadgroupsWithIndirectBuffer:ext->buf_moe_indirect
-                           indirectBufferOffset:indirect_off
-                          threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+                           indirectBufferOffset:(do_4sg ? 48u : indirect_off)
+                          threadsPerThreadgroup:MTLSizeMake(do_4sg ? 128 : 32, 1, 1)];
     return 1;
 }
 
@@ -602,19 +625,22 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
     [enc setBytes:&rp length:sizeof(rp) atIndex:7];
     [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
 
-    /* 4. ADR-0035 Single-Pass Parallel-Load Zero-Spill Indirect Grouped AMX Fused Gate+Up+SwiGLU (all 9 dtypes) */
+    /* 4. Single-pass indirect grouped AMX Fused Gate+Up+SwiGLU + Indirect Down:
+     *    4-simdgroup 8x64 when calibrated/enabled (B>=16, N>=512), 1sg_8x8 parallel-load fallback. */
+    const int use_4sg_gu   = moe_use_4sg_for_dim(F_exp, B);
+    const int use_4sg_down = moe_use_4sg_for_dim(H, B);
     if (allow_fused_gu &&
         encode_moe_grouped_fused_indirect(ext, enc, mc->buf_XB, ml->moe_w_gate, ml->moe_w_up,
                                           ext->buf_moe_hb_gate,
                                           ml->dt_gate, ml->q4_off_gate,
                                           ml->dt_up,   ml->q4_off_up,
-                                          F_exp, H, E, K, 32u)) {
-        /* Single-pass 0-ULP branchless lockstep 1sg_8x8 fused Gate+Up+SwiGLU */
+                                          F_exp, H, E, K, 32u, use_4sg_gu)) {
+        /* Single-pass 0-ULP fused Gate+Up+SwiGLU (4sg_8x64 or lockstep 1sg_8x8) */
     } else {
         encode_moe_grouped_indirect(ext, enc, mc->buf_XB, ml->moe_w_gate, ext->buf_moe_hb_gate,
-                                    ml->dt_gate, ml->q4_off_gate, F_exp, H, E, K, 0u, 0u);
+                                    ml->dt_gate, ml->q4_off_gate, F_exp, H, E, K, 0u, 0u, use_4sg_gu);
         encode_moe_grouped_indirect(ext, enc, mc->buf_XB, ml->moe_w_up, ext->buf_moe_hb_up,
-                                    ml->dt_up, ml->q4_off_up, F_exp, H, E, K, 0u, 0u);
+                                    ml->dt_up, ml->q4_off_up, F_exp, H, E, K, 0u, 0u, use_4sg_gu);
         uint32_t bk_f = B * K * F_exp;
         [enc setComputePipelineState:rt->pso_swiglu];
         [enc setBuffer:ext->buf_moe_hb_gate offset:0 atIndex:0];
@@ -623,7 +649,7 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
         [enc dispatchThreads:MTLSizeMake(bk_f, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
     }
     encode_moe_grouped_indirect(ext, enc, ext->buf_moe_hb_gate, ml->moe_w_down, ext->buf_moe_out_bk,
-                                ml->dt_down, ml->q4_off_down, H, F_exp, E, K, 1u, 16u);
+                                ml->dt_down, ml->q4_off_down, H, F_exp, E, K, 1u, 16u, use_4sg_down);
 
     /* 5. Optional Shared Expert via ADR-0035 Fused Gate+Up+SwiGLU (all 6 frontier dtypes + F16/Q4_0) */
     if (F_sh > 0u && ml->moe_sh_gate && ml->moe_sh_up && ml->moe_sh_down) {
@@ -854,130 +880,6 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
     }
 }
 
-/* ADR-0035 Exhaustive 9-Dtype MoE Indirect Grouped AMX Fused Gate+Up+SwiGLU 0-ULP Verifier. */
-int32_t kont_metal_verify_moe_grouped_fused_0ulp(void) {
-    kont_metal_runtime_t *rt = kont_metal_rt_get();
-    if (!rt->ready) return 0;
-
-    static const kont_dtype_t dtypes[9] = {
-        KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q4_0,
-        KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0,
-        KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K, KONT_DTYPE_MXFP4
-    };
-    const uint32_t B = 13u, H = 256u, E = 4u, K = 2u, F_exp = 73u;
-    const uint32_t total_slots = B * K;
-
-    @autoreleasepool {
-        kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)calloc(1u, sizeof(*ext));
-        if (!ext || !compile_mla_moe_psos(rt->device, ext)) {
-            kont_metal_mla_moe_destroy(ext);
-            return 0;
-        }
-        id<MTLBuffer> bufA = [rt->device newBufferWithLength:(size_t)B * H * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_moe_top_idx    = [rt->device newBufferWithLength:(size_t)total_slots * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        ext->buf_moe_counts     = [rt->device newBufferWithLength:(size_t)E * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        ext->buf_moe_cursors    = [rt->device newBufferWithLength:(size_t)E * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        ext->buf_moe_sorted_b   = [rt->device newBufferWithLength:(size_t)total_slots * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        ext->buf_moe_sorted_k   = [rt->device newBufferWithLength:(size_t)total_slots * sizeof(uint32_t) options:MTLResourceStorageModeShared];
-        ext->buf_moe_tile_descs = [rt->device newBufferWithLength:(size_t)(total_slots + E) * 16u options:MTLResourceStorageModeShared];
-        ext->buf_moe_indirect   = [rt->device newBufferWithLength:64u options:MTLResourceStorageModeShared];
-        ext->buf_moe_hb_gate    = [rt->device newBufferWithLength:(size_t)total_slots * F_exp * sizeof(float) options:MTLResourceStorageModeShared];
-        ext->buf_moe_hb_up      = [rt->device newBufferWithLength:(size_t)total_slots * F_exp * sizeof(float) options:MTLResourceStorageModeShared];
-        id<MTLBuffer> bufFus    = [rt->device newBufferWithLength:(size_t)total_slots * F_exp * sizeof(float) options:MTLResourceStorageModeShared];
-        if (!bufA || !ext->buf_moe_top_idx || !ext->buf_moe_counts || !ext->buf_moe_cursors ||
-            !ext->buf_moe_sorted_b || !ext->buf_moe_sorted_k || !ext->buf_moe_tile_descs ||
-            !ext->buf_moe_indirect || !ext->buf_moe_hb_gate || !ext->buf_moe_hb_up || !bufFus) {
-            kont_metal_mla_moe_destroy(ext);
-            return 0;
-        }
-
-        float *a = (float *)bufA.contents;
-        for (size_t i = 0; i < (size_t)B * H; ++i) a[i] = sinf((float)(i + 1u) * 0.083f) * 1.1f;
-        uint32_t *tidx = (uint32_t *)ext->buf_moe_top_idx.contents;
-        for (uint32_t b = 0u; b < B; ++b) {
-            tidx[b * K + 0u] = b % E;
-            tidx[b * K + 1u] = (b + 1u) % E;
-        }
-
-        /* Build indirect plan once on GPU */
-        host_moe_router_params_t rp = { B, H, E, K, F_exp, 0u, 1u, 0u };
-        {
-            id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-            [enc setComputePipelineState:ext->pso_moe_build_group_plan];
-            [enc setBuffer:ext->buf_moe_top_idx    offset:0 atIndex:0];
-            [enc setBuffer:ext->buf_moe_counts     offset:0 atIndex:1];
-            [enc setBuffer:ext->buf_moe_cursors    offset:0 atIndex:2];
-            [enc setBuffer:ext->buf_moe_sorted_b   offset:0 atIndex:3];
-            [enc setBuffer:ext->buf_moe_sorted_k   offset:0 atIndex:4];
-            [enc setBuffer:ext->buf_moe_tile_descs offset:0 atIndex:5];
-            [enc setBuffer:ext->buf_moe_indirect   offset:0 atIndex:6];
-            [enc setBytes:&rp length:sizeof(rp) atIndex:7];
-            [enc dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-            [enc endEncoding];
-            [cb commit];
-            [cb waitUntilCompleted];
-        }
-
-        const uint32_t rows = E * F_exp;
-        float *wg_f = (float *)malloc((size_t)rows * H * sizeof(float));
-        float *wu_f = (float *)malloc((size_t)rows * H * sizeof(float));
-        if (!wg_f || !wu_f) { free(wg_f); free(wu_f); kont_metal_mla_moe_destroy(ext); return 0; }
-        for (size_t i = 0; i < (size_t)rows * H; ++i) {
-            wg_f[i] = sinf((float)(i + 3u) * 0.019f) * 0.37f;
-            wu_f[i] = cosf((float)(i + 9u) * 0.023f) * 0.37f;
-        }
-
-        int ok = 1;
-        for (int di = 0; di < 9 && ok; ++di) {
-            kont_dtype_t dt = dtypes[di];
-            size_t wb = (dt == KONT_DTYPE_Q4_0) ? kont_q4_matrix_bytes(rows, H) : kont_dtype_matrix_bytes(dt, rows, H);
-            uint64_t qoff = (dt == KONT_DTYPE_Q4_0) ? (uint64_t)kont_q4_qs_bytes(rows, H) : 0ULL;
-            id<MTLBuffer> bufWG = [rt->device newBufferWithLength:wb options:MTLResourceStorageModeShared];
-            id<MTLBuffer> bufWU = [rt->device newBufferWithLength:wb options:MTLResourceStorageModeShared];
-            if (!bufWG || !bufWU) { ok = 0; break; }
-            if (dt == KONT_DTYPE_Q4_0) {
-                uint32_t nb = H / 32u;
-                uint32_t *qsg = (uint32_t *)bufWG.contents, *qsu = (uint32_t *)bufWU.contents;
-                uint16_t *scg = (uint16_t *)((uint8_t *)bufWG.contents + qoff);
-                uint16_t *scu = (uint16_t *)((uint8_t *)bufWU.contents + qoff);
-                for (size_t i = 0; i < (size_t)rows * nb; ++i) {
-                    scg[i] = kont_pack_f16(0.03f + (float)(i % 9u) * 0.004f);
-                    scu[i] = kont_pack_f16(0.025f + (float)(i % 7u) * 0.005f);
-                    for (uint32_t w = 0; w < 4u; ++w) {
-                        qsg[i * 4u + w] = (uint32_t)(0x13579BDFu ^ (uint32_t)((i + 1u) * 2654435761u + w * 17u));
-                        qsu[i * 4u + w] = (uint32_t)(0x2468ACE0u ^ (uint32_t)((i + 5u) * 2246822519u + w * 29u));
-                    }
-                }
-            } else if (!kont_quantize_f32_to_dtype(wg_f, rows, H, dt, (uint8_t *)bufWG.contents) ||
-                       !kont_quantize_f32_to_dtype(wu_f, rows, H, dt, (uint8_t *)bufWU.contents)) {
-                ok = 0; break;
-            }
-            id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
-            id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
-            encode_moe_grouped_indirect(ext, enc, bufA, bufWG, ext->buf_moe_hb_gate, (uint32_t)dt, qoff, F_exp, H, E, K, 0u, 0u);
-            encode_moe_grouped_indirect(ext, enc, bufA, bufWU, ext->buf_moe_hb_up,   (uint32_t)dt, qoff, F_exp, H, E, K, 0u, 0u);
-            uint32_t bk_f = total_slots * F_exp;
-            [enc setComputePipelineState:rt->pso_swiglu];
-            [enc setBuffer:ext->buf_moe_hb_gate offset:0 atIndex:0];
-            [enc setBuffer:ext->buf_moe_hb_up   offset:0 atIndex:1];
-            [enc setBytes:&bk_f length:sizeof(bk_f) atIndex:2];
-            [enc dispatchThreads:MTLSizeMake(bk_f, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-            if (!encode_moe_grouped_fused_indirect(ext, enc, bufA, bufWG, bufWU, bufFus,
-                                                   (uint32_t)dt, qoff, (uint32_t)dt, qoff, F_exp, H, E, K, 32u)) {
-                [enc endEncoding]; ok = 0; break;
-            }
-            [enc endEncoding];
-            [cb commit];
-            [cb waitUntilCompleted];
-            if (memcmp(ext->buf_moe_hb_gate.contents, bufFus.contents, (size_t)total_slots * F_exp * sizeof(float)) != 0) {
-                ok = 0;
-            }
-        }
-        free(wg_f); free(wu_f);
-        kont_metal_mla_moe_destroy(ext);
-        return ok;
-    }
-}
+#include "metal_mla_moe_verify.h"
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */

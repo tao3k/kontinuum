@@ -22,30 +22,128 @@
 #define KONT_CU_TILE_BN 16u
 #define KONT_CU_TILE_BK 32u
 
+/* Warp-parallel core block geometry (`Kontinuum.Runtime.PortableStateMoeParallel`):
+ * 256 threads/CTA, fixed binary reduction tree (`stride = 128..1`), constant
+ * `1,024 B <= 49,152 B` SMEM (independent of H and B). */
+#define KONT_CU_CORE_TG            256u
+#define KONT_CU_RMSNORM_SMEM_BYTES (KONT_CU_CORE_TG * 4u)
+
 __global__ void kont_cu_embed_8dt_0ulp(const uint8_t *__restrict__ W_emb,
                                        const int32_t *__restrict__ tokens,
                                        float *__restrict__ X_out,
                                        uint32_t B, uint32_t H, uint32_t w_dt, uint64_t q4_off) {
-    uint32_t b = blockIdx.x;
+    const uint32_t b = blockIdx.x;
     if (b >= B) return;
     int32_t tok = tokens[b];
     if (tok < 0) tok = 0;
     float *dst = X_out + (size_t)b * H;
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
     for (uint32_t i = 0u; i < H; ++i) {
         dst[i] = cu_read_wt_elem_8dt(W_emb, (uint32_t)tok, i, H, w_dt, q4_off);
     }
+#else
+    for (uint32_t i = threadIdx.x; i < H; i += KONT_CU_CORE_TG) {
+        dst[i] = cu_read_wt_elem_8dt(W_emb, (uint32_t)tok, i, H, w_dt, q4_off);
+    }
+#endif
 }
 
 __global__ void kont_cu_rmsnorm_row_0ulp(const float *__restrict__ X, const float *__restrict__ W,
                                          float *__restrict__ Y, uint32_t B, uint32_t H, float eps) {
-    uint32_t b = blockIdx.x;
+    const uint32_t b = blockIdx.x;
     if (b >= B) return;
     const float *xr = X + (size_t)b * H;
     float *yr = Y + (size_t)b * H;
-    float ss = 0.0f;
-    for (uint32_t i = 0u; i < H; ++i) ss = __fadd_rn(ss, __fmul_rn(xr[i], xr[i]));
-    float inv = 1.0f / sqrtf(ss / (float)H + eps);
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    /* Exact 256-lane strided partial sums + fixed binary tree (stride = 128..1),
+     * bit-identical to GPU SMEM reduction and invariant to batch size B. */
+    float sdata[KONT_CU_CORE_TG];
+    for (uint32_t tid = 0u; tid < KONT_CU_CORE_TG; ++tid) {
+        float partial = 0.0f;
+        for (uint32_t i = tid; i < H; i += KONT_CU_CORE_TG) {
+            partial = __fadd_rn(partial, __fmul_rn(xr[i], xr[i]));
+        }
+        sdata[tid] = partial;
+    }
+    for (uint32_t stride = 128u; stride > 0u; stride >>= 1u) {
+        for (uint32_t tid = 0u; tid < stride; ++tid) {
+            sdata[tid] = __fadd_rn(sdata[tid], sdata[tid + stride]);
+        }
+    }
+    float inv = 1.0f / sqrtf(sdata[0] / (float)H + eps);
     for (uint32_t i = 0u; i < H; ++i) yr[i] = __fmul_rn(__fmul_rn(xr[i], inv), W[i]);
+#else
+    __shared__ float sdata[KONT_CU_CORE_TG];
+    const uint32_t tid = threadIdx.x;
+    float partial = 0.0f;
+    for (uint32_t i = tid; i < H; i += KONT_CU_CORE_TG) {
+        float v = xr[i];
+        partial = __fadd_rn(partial, __fmul_rn(v, v));
+    }
+    sdata[tid] = partial;
+    __syncthreads();
+    for (uint32_t stride = 128u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) sdata[tid] = __fadd_rn(sdata[tid], sdata[tid + stride]);
+        __syncthreads();
+    }
+    float inv = 1.0f / sqrtf(sdata[0] / (float)H + eps);
+    for (uint32_t i = tid; i < H; i += KONT_CU_CORE_TG) {
+        yr[i] = __fmul_rn(__fmul_rn(xr[i], inv), W[i]);
+    }
+#endif
+}
+
+/* Single-pass fused Residual Add + 256-thread Binary-Tree RMSNorm (`1,024 B` SMEM):
+ * halves DRAM traffic on `X` while preserving literal `memcmp == 0` parity with
+ * unfused `kont_cu_residual_add_row_0ulp` + `kont_cu_rmsnorm_row_0ulp`. */
+__global__ void kont_cu_residual_add_rmsnorm_0ulp(float *__restrict__ X,
+                                                  const float *__restrict__ Y,
+                                                  const float *__restrict__ W,
+                                                  float *__restrict__ Out,
+                                                  uint32_t B, uint32_t H, float eps) {
+    const uint32_t b = blockIdx.x;
+    if (b >= B) return;
+    float *xr = X + (size_t)b * H;
+    const float *yr = Y + (size_t)b * H;
+    float *outr = Out + (size_t)b * H;
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    float sdata[KONT_CU_CORE_TG];
+    for (uint32_t tid = 0u; tid < KONT_CU_CORE_TG; ++tid) {
+        float partial = 0.0f;
+        for (uint32_t i = tid; i < H; i += KONT_CU_CORE_TG) {
+            float v = __fadd_rn(xr[i], yr[i]);
+            xr[i] = v;
+            partial = __fadd_rn(partial, __fmul_rn(v, v));
+        }
+        sdata[tid] = partial;
+    }
+    for (uint32_t stride = 128u; stride > 0u; stride >>= 1u) {
+        for (uint32_t tid = 0u; tid < stride; ++tid) {
+            sdata[tid] = __fadd_rn(sdata[tid], sdata[tid + stride]);
+        }
+    }
+    float inv = 1.0f / sqrtf(sdata[0] / (float)H + eps);
+    for (uint32_t i = 0u; i < H; ++i) outr[i] = __fmul_rn(__fmul_rn(xr[i], inv), W[i]);
+#else
+    __shared__ float sdata[KONT_CU_CORE_TG];
+    const uint32_t tid = threadIdx.x;
+    float partial = 0.0f;
+    for (uint32_t i = tid; i < H; i += KONT_CU_CORE_TG) {
+        float v = __fadd_rn(xr[i], yr[i]);
+        xr[i] = v;
+        partial = __fadd_rn(partial, __fmul_rn(v, v));
+    }
+    sdata[tid] = partial;
+    __syncthreads();
+    for (uint32_t stride = 128u; stride > 0u; stride >>= 1u) {
+        if (tid < stride) sdata[tid] = __fadd_rn(sdata[tid], sdata[tid + stride]);
+        __syncthreads();
+    }
+    float inv = 1.0f / sqrtf(sdata[0] / (float)H + eps);
+    for (uint32_t i = tid; i < H; i += KONT_CU_CORE_TG) {
+        outr[i] = __fmul_rn(__fmul_rn(xr[i], inv), W[i]);
+    }
+#endif
 }
 
 __global__ void kont_cu_head_rmsnorm_row_0ulp(float *__restrict__ X, const float *__restrict__ W,
@@ -211,6 +309,50 @@ static void cu_launch_matvec(cudaStream_t stream, const float *A, const uint8_t 
     }
 #else
     kont_cu_matvec_8dt_0ulp<<<dim3(N, 1u, 1u), dim3(32u, 1u, 1u), 0, stream>>>(A, W, C, B, N, K, dt, q4_off);
+#endif
+}
+
+static void cu_launch_embed_8dt_0ulp(cudaStream_t stream, const uint8_t *W_emb,
+                                     const int32_t *tokens, float *X_out,
+                                     uint32_t B, uint32_t H, uint32_t w_dt, uint64_t q4_off) {
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    for (uint32_t b = 0u; b < B; ++b) {
+        blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+        kont_cu_embed_8dt_0ulp(W_emb, tokens, X_out, B, H, w_dt, q4_off);
+    }
+#else
+    kont_cu_embed_8dt_0ulp<<<dim3(B, 1u, 1u), dim3(KONT_CU_CORE_TG, 1u, 1u), 0, stream>>>(
+        W_emb, tokens, X_out, B, H, w_dt, q4_off);
+#endif
+}
+
+static void cu_launch_rmsnorm_0ulp(cudaStream_t stream, const float *X, const float *W,
+                                   float *Y, uint32_t B, uint32_t H, float eps) {
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    for (uint32_t b = 0u; b < B; ++b) {
+        blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+        kont_cu_rmsnorm_row_0ulp(X, W, Y, B, H, eps);
+    }
+#else
+    kont_cu_rmsnorm_row_0ulp<<<dim3(B, 1u, 1u), dim3(KONT_CU_CORE_TG, 1u, 1u), 0, stream>>>(
+        X, W, Y, B, H, eps);
+#endif
+}
+
+static void cu_launch_residual_add_rmsnorm_0ulp(cudaStream_t stream, float *X, const float *Y,
+                                                const float *W, float *Out,
+                                                uint32_t B, uint32_t H, float eps) {
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    for (uint32_t b = 0u; b < B; ++b) {
+        blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+        kont_cu_residual_add_rmsnorm_0ulp(X, Y, W, Out, B, H, eps);
+    }
+#else
+    kont_cu_residual_add_rmsnorm_0ulp<<<dim3(B, 1u, 1u), dim3(KONT_CU_CORE_TG, 1u, 1u), 0, stream>>>(
+        X, Y, W, Out, B, H, eps);
 #endif
 }
 

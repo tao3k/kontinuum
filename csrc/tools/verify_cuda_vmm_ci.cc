@@ -517,7 +517,10 @@ int main(void) {
     /* 13. Cross-Backend 9-Dtype Bounded-SMEM CUDA Frontier Fusion (Multi-Proj + SwiGLU + Grouped MoE, ADR-0036) */
     CHECK(verify_cuda_frontier_fusion_9dt_0ulp() == 0);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=70 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok)\n",
+    /* 14. Warp-Parallel Core Kernels + Fused 256-Thread Binary-Tree Residual-Add+RMSNorm */
+    CHECK(verify_cuda_parallel_core_and_fused_rmsnorm() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=70 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok)\n",
                 info.device_name);
     return 0;
 }

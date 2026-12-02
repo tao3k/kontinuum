@@ -101,7 +101,7 @@ verify-portable-c11: prepare-store
     echo "$OUT" | grep -q "PORTABLE_CPU_VERIFY_ALL_OK"; \
     if [ -n "{{ cpu_expected_isa }}" ]; then echo "$OUT" | grep -q "simd_isa={{ cpu_expected_isa }}"; fi; \
     if [ "{{ cpu_verify_scalar }}" = "1" ]; then \
-      for ssrc in backends/cpu/cpu_kernels core/hybrid_ssm_cpu; do \
+      for ssrc in backends/cpu/cpu_kernels core/hybrid_ssm_cpu core/mla_moe; do \
         {{ darwin_env }} cc {{ cpu_verify_cflags }} -DKONT_CPU_FORCE_SCALAR -fPIC -c \
           -I"{{ justfile_directory() }}/csrc/include" -I"{{ justfile_directory() }}/csrc/core" \
           "{{ justfile_directory() }}/csrc/${ssrc}.c" \

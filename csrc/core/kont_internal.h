@@ -336,6 +336,9 @@ struct kont_batch_ctx {
     /* Lazy zero-churn CPU Hybrid SSM scratch (0 bytes on Metal/CUDA or non-SSM;
      * freed in `kont_batch_ctx_destroy`; Kontinuum.HybridSsm.SimdLineageRollback). */
     struct kont_hybrid_ssm_cpu_scratch *ssm_cpu_scratch;
+    /* Lazy zero-churn CPU MLA/MoE scratch (0 bytes on Metal/CUDA;
+     * freed in `kont_batch_ctx_destroy`; Kontinuum.Runtime.PortableStateMoeParallel). */
+    struct kont_mla_moe_cpu_scratch    *mla_moe_cpu_scratch;
 };
 
 typedef struct {
@@ -381,6 +384,12 @@ int32_t       kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_
                                           int32_t deterministic_gemm, int32_t compute_logits);
 int32_t       kont_cpu_moe_ffn_batch(const kont_model_t *m, const kont_layer_weights_t *lw,
                                      const float *X_in, float *Y_out, uint32_t B);
+int32_t       kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
+                                         const kont_layer_weights_t *lw,
+                                         const float *X_in, float *Y_out, uint32_t B);
+void          kont_mla_moe_cpu_scratch_destroy(struct kont_mla_moe_cpu_scratch *sc);
+size_t        kont_batch_ctx_mla_moe_cpu_scratch_bytes(const kont_batch_ctx_t *bc);
+uint32_t      kont_batch_ctx_mla_moe_cpu_scratch_reallocs(const kont_batch_ctx_t *bc);
 int32_t       kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m);
 /* Hybrid Gated DeltaNet SSM internals (`hybrid_ssm.c` & `hybrid_ssm_cpu.c`) */
 typedef void (*kont_cpu_task_fn_t)(void *arg, uint32_t worker_id, uint32_t task_lo, uint32_t task_hi);

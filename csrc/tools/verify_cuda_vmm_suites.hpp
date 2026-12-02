@@ -458,4 +458,108 @@ static int verify_cuda_frontier_fusion_9dt_0ulp(void) {
     return 0;
 }
 
+static int verify_cuda_parallel_core_and_fused_rmsnorm(void) {
+    /* 1. Constant 256-thread CTA geometry and 1,024 B <= 48 KiB SMEM bound. */
+    CHECK(KONT_CU_CORE_TG == 256u);
+    CHECK(KONT_CU_RMSNORM_SMEM_BYTES == 1024u && KONT_CU_RMSNORM_SMEM_BYTES <= 49152u);
+
+    /* 2. Fused residual_add_rmsnorm == unfused residual_add + rmsnorm (memcmp == 0)
+     *    and strict batch invariance across B in {1, 4, 13} for non-power-of-two H=384. */
+    const uint32_t H = 384u, KV = 192u, n_heads = 6u, n_kv_heads = 3u, hd = 64u, V = 16u;
+    const float eps = 1e-6f;
+    std::vector<float> x0(H), y0(H), w_rms(H), hb0(H), hb2_0(H), emb_tbl((size_t)V * H);
+    std::vector<float> q0(H), k0(KV), v0(KV), bq(H), bk(KV), bv(KV), qn(hd), kn(hd);
+    for (uint32_t i = 0u; i < H; ++i) {
+        x0[i]    = 0.75f * std::sin((float)(i * 3u + 1u) * 0.031f);
+        y0[i]    = 0.45f * std::cos((float)(i * 5u + 2u) * 0.023f);
+        w_rms[i] = 0.85f + 0.15f * std::sin((float)i * 0.047f);
+        hb0[i]   = 1.25f * std::sin((float)(i * 7u + 3u) * 0.019f);
+        hb2_0[i] = 0.65f * std::cos((float)(i * 11u + 5u) * 0.017f);
+        q0[i]    = 0.35f * std::sin((float)(i * 13u + 1u) * 0.029f);
+        bq[i]    = 0.05f * std::cos((float)i * 0.011f);
+    }
+    for (uint32_t i = 0u; i < KV; ++i) {
+        k0[i] = 0.30f * std::cos((float)(i * 7u + 4u) * 0.037f);
+        v0[i] = 0.40f * std::sin((float)(i * 9u + 2u) * 0.041f);
+        bk[i] = 0.04f * std::sin((float)i * 0.013f);
+        bv[i] = -0.03f * std::cos((float)i * 0.017f);
+    }
+    for (uint32_t d = 0u; d < hd; ++d) {
+        qn[d] = 0.9f + 0.1f * std::cos((float)d * 0.05f);
+        kn[d] = 0.95f - 0.1f * std::sin((float)d * 0.05f);
+    }
+    for (size_t i = 0; i < emb_tbl.size(); ++i) {
+        emb_tbl[i] = 0.25f * std::sin((float)(i + 1u) * 0.007f);
+    }
+
+    const uint32_t Bs[3] = { 1u, 4u, 13u };
+    std::vector<float> ref_x(H), ref_out(H), ref_sw(H), ref_emb(H), ref_q(H);
+    const uint32_t slot_b = kont_kv_slot_bytes(KV, (uint32_t)KONT_DTYPE_Q8_0);
+    const uint32_t tpb = 8u, blk_bytes = tpb * slot_b;
+    std::vector<uint8_t> ref_slab(slot_b);
+
+    for (int bi = 0; bi < 3; ++bi) {
+        const uint32_t B = Bs[bi];
+        std::vector<float> xf((size_t)B * H), xu((size_t)B * H), yy((size_t)B * H);
+        std::vector<float> out_f((size_t)B * H), out_u((size_t)B * H);
+        std::vector<float> hb((size_t)B * H), hb2((size_t)B * H), emb_out((size_t)B * H);
+        std::vector<float> qq((size_t)B * H), kk((size_t)B * KV), vv((size_t)B * KV);
+        std::vector<int32_t> toks(B), pt((size_t)B * 2u, 0);
+        std::vector<uint32_t> pos(B, 0u);
+        std::vector<uint8_t> slab((size_t)B * blk_bytes, 0u);
+
+        for (uint32_t b = 0u; b < B; ++b) {
+            float sc = (b == 0u) ? 1.0f : (0.7f + 0.1f * (float)(b % 5u));
+            for (uint32_t i = 0u; i < H; ++i) {
+                xf[(size_t)b * H + i]  = x0[i] * sc;
+                xu[(size_t)b * H + i]  = x0[i] * sc;
+                yy[(size_t)b * H + i]  = y0[i] * sc;
+                hb[(size_t)b * H + i]  = hb0[i] * sc;
+                hb2[(size_t)b * H + i] = hb2_0[i] * sc;
+                qq[(size_t)b * H + i]  = q0[i] * sc;
+            }
+            for (uint32_t i = 0u; i < KV; ++i) {
+                kk[(size_t)b * KV + i] = k0[i] * sc;
+                vv[(size_t)b * KV + i] = v0[i] * sc;
+            }
+            toks[b] = (b == 0u) ? 5 : (int32_t)((b * 3u + 1u) % V);
+            pos[b]  = (b == 0u) ? 3u : (b % 7u);
+            pt[(size_t)b * 2u + 0u] = (int32_t)b;
+        }
+
+        cu_launch_residual_add_rmsnorm_0ulp(NULL, xf.data(), yy.data(), w_rms.data(), out_f.data(), B, H, eps);
+        cu_launch_residual_add_0ulp(NULL, xu.data(), yy.data(), B * H);
+        cu_launch_rmsnorm_0ulp(NULL, xu.data(), w_rms.data(), out_u.data(), B, H, eps);
+        CHECK(std::memcmp(xf.data(), xu.data(), (size_t)B * H * sizeof(float)) == 0);
+        CHECK(std::memcmp(out_f.data(), out_u.data(), (size_t)B * H * sizeof(float)) == 0);
+
+        cu_launch_swiglu_0ulp(NULL, hb.data(), hb2.data(), B * H);
+        cu_launch_embed_8dt_0ulp(NULL, (const uint8_t *)emb_tbl.data(), toks.data(), emb_out.data(),
+                                 B, H, (uint32_t)KONT_DTYPE_F32, 0ULL);
+        cu_launch_gqa_rope_scatter_0ulp(NULL, qq.data(), kk.data(), vv.data(), slab.data(),
+                                        pt.data(), pos.data(), bq.data(), bk.data(), bv.data(),
+                                        qn.data(), kn.data(), B, H, KV, n_heads, n_kv_heads, hd,
+                                        0u, tpb, blk_bytes, slot_b, 2u, (uint32_t)KONT_DTYPE_Q8_0,
+                                        1u, 1u, 1u, 10000.0f, eps);
+
+        const uint8_t *row0_slot = slab.data() + (size_t)3u * slot_b;
+        if (bi == 0) {
+            std::memcpy(ref_x.data(),   xf.data(),      (size_t)H * sizeof(float));
+            std::memcpy(ref_out.data(), out_f.data(),   (size_t)H * sizeof(float));
+            std::memcpy(ref_sw.data(),  hb.data(),      (size_t)H * sizeof(float));
+            std::memcpy(ref_emb.data(), emb_out.data(), (size_t)H * sizeof(float));
+            std::memcpy(ref_q.data(),   qq.data(),      (size_t)H * sizeof(float));
+            std::memcpy(ref_slab.data(), row0_slot, slot_b);
+        } else {
+            CHECK(std::memcmp(ref_x.data(),   xf.data(),      (size_t)H * sizeof(float)) == 0);
+            CHECK(std::memcmp(ref_out.data(), out_f.data(),   (size_t)H * sizeof(float)) == 0);
+            CHECK(std::memcmp(ref_sw.data(),  hb.data(),      (size_t)H * sizeof(float)) == 0);
+            CHECK(std::memcmp(ref_emb.data(), emb_out.data(), (size_t)H * sizeof(float)) == 0);
+            CHECK(std::memcmp(ref_q.data(),   qq.data(),      (size_t)H * sizeof(float)) == 0);
+            CHECK(std::memcmp(ref_slab.data(), row0_slot, slot_b) == 0);
+        }
+    }
+    return 0;
+}
+
 #endif /* KONT_VERIFY_CUDA_VMM_SUITES_HPP */

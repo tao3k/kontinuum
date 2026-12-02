@@ -596,8 +596,17 @@ __global__ void kont_cu_moe_build_group_plan(
     uint32_t *__restrict__ sorted_k,
     uint32_t B, uint32_t E, uint32_t K)
 {
-    if (blockIdx.x != 0u || threadIdx.x != 0u) return;
-    for (uint32_t e = 0u; e < E; ++e) counts[e] = 0u;
+    if (blockIdx.x != 0u) return;
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    const uint32_t tid = 0u;
+    const uint32_t step = 1u;
+#else
+    const uint32_t tid = threadIdx.x;
+    const uint32_t step = 256u;
+#endif
+    for (uint32_t e = tid; e < E; e += step) counts[e] = 0u;
+    __syncthreads();
+    if (tid != 0u) return;
     for (uint32_t b = 0u; b < B; ++b) {
         for (uint32_t k = 0u; k < K; ++k) {
             uint32_t e = top_idx[(size_t)b * K + k];

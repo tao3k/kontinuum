@@ -421,6 +421,8 @@
        disk-persisted-blocks: (disk-persisted-blocks : :fixnum := 0)
        capture-ms: (capture-ms : :flonum := 0.0))
   => :list
+  (unless (valid-state-kind? state-kind)
+    (error "Invalid portable checkpoint state-kind" state-kind))
   `((protocol . portable-unified-checkpoint-v1)
     (branch-id . ,branch-id)
     (generation . ,generation)
@@ -453,6 +455,7 @@
 (def (portable-checkpoint-validate
        (desc : :list)
        receiver-requires-0ulp?: (req-0ulp? : :boolean := #t)
+       expected-state-kind: (expected-state-kind :? :symbol := #f)
        current-producer-digest: (cur-digest : :string := "")
        current-committed-pos: (cur-committed-pos : :fixnum := 0)
        current-external-receipts: (cur-receipts : :fixnum := 0)
@@ -462,6 +465,7 @@
                    (let ((p (and (list? desc) (assq k desc))))
                      (if p (cdr p) defval))))
          (proto (pc-get 'protocol #f))
+         (d-sk (pc-get 'state-kind #f))
          (custody (pc-get 'custody-mode #f))
          (digest (pc-get 'producer-digest ""))
          (mat-pos (pc-get 'materialized-kv-pos -1))
@@ -475,6 +479,10 @@
     (cond
      ((not (eq? proto 'portable-unified-checkpoint-v1))
       (values #f 'unsupported-checkpoint-protocol))
+     ((or (not (symbol? d-sk)) (not (valid-state-kind? d-sk)))
+      (values #f 'invalid-state-kind))
+     ((and expected-state-kind (not (eq? d-sk expected-state-kind)))
+      (values #f 'state-kind-mismatch))
      ((and req-0ulp? (not (eq? custody 'audit-0ulp)))
       (values #f 'custody-mismatch))
      ((and (string? digest) (fx> (string-length digest) 0)

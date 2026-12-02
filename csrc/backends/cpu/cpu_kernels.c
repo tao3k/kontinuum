@@ -714,7 +714,7 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                 break;
             case KONT_GRAPH_OP_SPARSE_MOE_FFN:
                 if (lw->moe_router || lw->wt_moe_router.data) {
-                    if (!kont_cpu_moe_ffn_batch(m, lw, bc->XB, bc->XB2, B)) return 0;
+                    if (!kont_cpu_moe_ffn_batch_ctx(bc, m, lw, bc->XB, bc->XB2, B)) return 0;
                 }
                 break;
             case KONT_GRAPH_OP_DENSE_SWIGLU_FFN:
