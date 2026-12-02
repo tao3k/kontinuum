@@ -84,9 +84,11 @@
   c-kont-engine-gpu-last-active-ms c-kont-engine-gpu-last-gap-ms
   c-kont-engine-lineage-gqa-batches c-kont-engine-lineage-slabs-saved
   c-kont-engine-lineage-kv-bytes-saved
-  ;; Lock-Free Stateless Tokenizer
-  c-kont-tok-load c-kont-tok-destroy c-kont-tok-vocab-size c-kont-tok-eos-id
-  c-kont-tok-encode-into-s32 c-kont-tok-encode-vector c-kont-tok-decode-piece
+  ;; Lock-Free Stateless Tokenizer & Sliced Prefix Hashing
+  c-kont-tok-load c-kont-tok-create-synthetic-bpe c-kont-tok-destroy
+  c-kont-tok-vocab-size c-kont-tok-eos-id
+  c-kont-tok-encode-into-s32 c-kont-tok-encode-into-slice c-kont-tok-encode-vector
+  c-kont-tok-decode-piece c-kont-prefix-block-hashes-s32-slice
   c-kont-tok-filter-bitset-ban-substr c-kont-tok-filter-bitset-allow-ascii-sql
   ;; Speculative COW Tree/Wave, Lineage Pool & Deterministic Multi-Mode Sampler
   c-kont-spec-propose-ngram-s32 c-kont-spec-propose-tree-s32
@@ -249,11 +251,14 @@
   c-kont-engine-lineage-slabs-saved
   c-kont-engine-lineage-kv-bytes-saved
   c-kont-tok-load
+  c-kont-tok-create-synthetic-bpe
   c-kont-tok-destroy
   c-kont-tok-vocab-size
   c-kont-tok-eos-id
   c-kont-tok-encode-into-s32
+  c-kont-tok-encode-into-slice
   c-kont-tok-decode-piece
+  c-kont-prefix-block-hashes-s32-slice
   c-kont-tok-filter-bitset-ban-substr
   c-kont-tok-filter-bitset-allow-ascii-sql
   c-kont-spec-propose-ngram-s32
@@ -329,6 +334,16 @@
     if (!tok || !text || cap <= 0) return 0;
     int32_t *ptr = ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR));
     return kont_tok_encode_into(tok, text, strlen(text), ptr, cap);
+  }")
+  (c-declare "static int32_t kont_tok_encode_slice_shim(const kont_tokenizer_t *tok, const char *text, ___SCMOBJ s32vec, uint32_t out_off, int32_t cap) {
+    if (!tok || !text || cap <= 0) return 0;
+    int32_t *ptr = ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR)) + out_off;
+    return kont_tok_encode_into(tok, text, strlen(text), ptr, cap);
+  }")
+  (c-declare "static int32_t kont_prefix_block_hashes_s32_slice_shim(___SCMOBJ tok_v, uint32_t tok_off, uint32_t n_toks, uint32_t tpb, uint64_t salt, ___SCMOBJ out_v, uint32_t out_off) {
+    const int32_t *tp = ___CAST(const int32_t *, ___BODY_AS(tok_v, ___tS32VECTOR)) + tok_off;
+    uint64_t *op      = ___CAST(uint64_t *,      ___BODY_AS(out_v, ___tU64VECTOR)) + out_off;
+    return kont_prefix_block_hashes_s32(tp, n_toks, tpb, salt, op);
   }")
   (c-declare "static int32_t kont_spec_propose_s32_shim(___SCMOBJ hist_s32, uint32_t hist_len, uint32_t max_w, uint32_t min_n, ___SCMOBJ out_s32) {
     const int32_t *hp = ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR));
@@ -612,11 +627,14 @@
               c-kont-engine-lineage-slabs-saved
               c-kont-engine-lineage-kv-bytes-saved
               c-kont-tok-load
+              c-kont-tok-create-synthetic-bpe
               c-kont-tok-destroy
               c-kont-tok-vocab-size
               c-kont-tok-eos-id
               c-kont-tok-encode-into-s32
+              c-kont-tok-encode-into-slice
               c-kont-tok-decode-piece
+              c-kont-prefix-block-hashes-s32-slice
               c-kont-tok-filter-bitset-ban-substr
               c-kont-tok-filter-bitset-allow-ascii-sql
               c-kont-spec-propose-ngram-s32
@@ -867,11 +885,14 @@
   (define c-kont-engine-lineage-kv-bytes-saved (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_lineage_kv_bytes_saved"))
 
   (define c-kont-tok-load (c-lambda (nonnull-char-string) kont_tokenizer_t* "kont_tok_load"))
+  (define c-kont-tok-create-synthetic-bpe (c-lambda () kont_tokenizer_t* "kont_tok_create_synthetic_bpe"))
   (define c-kont-tok-destroy (c-lambda (kont_tokenizer_t*) void "kont_tok_destroy"))
   (define c-kont-tok-vocab-size (c-lambda (kont_tokenizer_t*) unsigned-int32 "kont_tok_vocab_size"))
   (define c-kont-tok-eos-id (c-lambda (kont_tokenizer_t*) int32 "kont_tok_eos_id"))
-  (define c-kont-tok-encode-into-s32 (c-lambda (kont_tokenizer_t* nonnull-char-string scheme-object int32) int32 "kont_tok_encode_s32vec_shim"))
+  (define c-kont-tok-encode-into-s32 (c-lambda (kont_tokenizer_t* UTF-8-string scheme-object int32) int32 "kont_tok_encode_s32vec_shim"))
+  (define c-kont-tok-encode-into-slice (c-lambda (kont_tokenizer_t* UTF-8-string scheme-object unsigned-int32 int32) int32 "kont_tok_encode_slice_shim"))
   (define c-kont-tok-decode-piece (c-lambda (kont_tokenizer_t* int32) nonnull-char-string "kont_tok_decode_piece_shim"))
+  (define c-kont-prefix-block-hashes-s32-slice (c-lambda (scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64 scheme-object unsigned-int32) int32 "kont_prefix_block_hashes_s32_slice_shim"))
   (define c-kont-tok-filter-bitset-ban-substr (c-lambda (kont_tokenizer_t* kont_bitset_t* nonnull-char-string) unsigned-int32 "kont_tok_filter_bitset_ban_substr"))
   (define c-kont-tok-filter-bitset-allow-ascii-sql (c-lambda (kont_tokenizer_t* kont_bitset_t*) unsigned-int32 "kont_tok_filter_bitset_allow_ascii_sql"))
 

@@ -242,7 +242,7 @@ static int verify_cuda_parallel_ssm_oversized_and_bounded_smem(void) {
 
         kont_cu_ssm_params_t p = {
             n_chains, n_h, d_k, d_v, d_c, d_qkv, tpb, max_blks, blk_bytes,
-            0u, 1u, (uint64_t)snap_f32, 1e-6f
+            0u, 1u, (uint64_t)snap_f32, 1e-6f, 0u
         };
         cu_launch_ssm_layer_0ulp(NULL, qkv_in.data(), conv_w.data(), qkv_act.data(), z_in.data(),
                                  a_in.data(), b_in.data(), a_bias.data(), norm_w.data(), o_out.data(),

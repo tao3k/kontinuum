@@ -33,8 +33,8 @@ static int is_qwen_space(uint32_t cp) {
 
 static int32_t bpe_encode_chunk(const kont_tokenizer_t *t, const char *chunk, size_t len,
                                 int32_t *out_ids, int32_t max_ids) {
-    if (len == 0u || max_ids <= 0 || len > (size_t)UINT32_MAX - 4u) return 0;
-    uint32_t cap = (uint32_t)len + 4u;
+    if (len == 0u || max_ids <= 0 || len > (size_t)INT32_MAX - 4u) return 0;
+    size_t cap = len + 4u;
     int32_t stack_ids[256];
     int32_t *ids = (cap <= 256u) ? stack_ids : (int32_t *)malloc((size_t)cap * sizeof(int32_t));
     if (!ids) return 0;
@@ -157,8 +157,7 @@ static int32_t encode_plain_span(const kont_tokenizer_t *t, const char *s, size_
             else chunk_len = j - i;
         }
 
-        if (chunk_len == 0u) chunk_len = adv;
-        if (chunk_len == 0u) break;
+        if (chunk_len == 0u) chunk_len = (adv > 0u) ? adv : 1u;
         total += bpe_encode_chunk(t, s + i, chunk_len, out_ids + total, max_ids - total);
         i += chunk_len;
     }

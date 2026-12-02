@@ -88,6 +88,9 @@ static int gguf_looks_like_control_token(const char *s, size_t len) {
     if (len >= 4u && s[0] == '<' && s[1] == '|' && s[len - 2u] == '|' && s[len - 1u] == '>') return 1;
     if ((len == 3u && memcmp(s, "<s>", 3u) == 0) ||
         (len == 4u && memcmp(s, "</s>", 4u) == 0)) return 1;
+    if ((len == 6u && memcmp(s, "[INST]", 6u) == 0) ||
+        (len == 7u && memcmp(s, "[/INST]", 7u) == 0) ||
+        (len == 5u && (memcmp(s, "[BOS]", 5u) == 0 || memcmp(s, "[EOS]", 5u) == 0))) return 1;
     return 0;
 }
 

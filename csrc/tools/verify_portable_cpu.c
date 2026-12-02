@@ -304,6 +304,43 @@ static int verify_persistent_prefix_segment_cow(void) {
     return 0;
 }
 
+static int verify_bpe_tokenizer_fixes(void) {
+    kont_tokenizer_t *tok = kont_tok_create_synthetic_bpe();
+    CHECK(tok != NULL);
+    CHECK(kont_tok_vocab_size(tok) >= 264u);
+    CHECK(kont_tok_eos_id(tok) >= 256);
+
+    /* Non-'<' special tokens ([INST], [/INST], [BOS], [EOS]) & 3-byte <s> MUST be atomic */
+    const char *p1 = "<s>[INST]hello[/INST]<|im_end|>";
+    int32_t ids[64];
+    int32_t n1 = kont_tok_encode_into(tok, p1, strlen(p1), ids, 64);
+    CHECK(n1 >= 5);
+    CHECK(strcmp(kont_tok_decode_piece(tok, ids[0]), "<s>") == 0);
+    CHECK(strcmp(kont_tok_decode_piece(tok, ids[1]), "[INST]") == 0);
+    CHECK(strcmp(kont_tok_decode_piece(tok, ids[n1 - 2]), "[/INST]") == 0);
+    CHECK(strcmp(kont_tok_decode_piece(tok, ids[n1 - 1]), "<|im_end|>") == 0);
+
+    /* Malformed UTF-8 (overlong 0xC0 0x80, orphan 0x80, truncated 0xE2 0x82) MUST NOT swallow [INST] */
+    const unsigned char bad_utf8[] = { 0xC0u, 0x80u, '[', 'I', 'N', 'S', 'T', ']', 0xE2u, 0x82u, '<', 's', '>', 0xF5u };
+    int32_t ids2[64];
+    int32_t n2 = kont_tok_encode_into(tok, (const char *)bad_utf8, sizeof(bad_utf8), ids2, 64);
+    CHECK(n2 >= 6);
+    int found_inst = 0, found_bos = 0;
+    for (int32_t i = 0; i < n2; ++i) {
+        const char *pc = kont_tok_decode_piece(tok, ids2[i]);
+        if (strcmp(pc, "[INST]") == 0) found_inst = 1;
+        if (strcmp(pc, "<s>") == 0)    found_bos = 1;
+    }
+    CHECK(found_inst == 1 && found_bos == 1);
+
+    /* Bounded output cap & empty input edge cases */
+    int32_t ids3[3] = { -1, -1, -1 };
+    CHECK(kont_tok_encode_into(tok, p1, strlen(p1), ids3, 3) == 3);
+    CHECK(kont_tok_encode_into(tok, "", 0u, ids3, 3) == 0);
+    kont_tok_destroy(tok);
+    return 0;
+}
+
 int main(void) {
     const char *os   = kont_host_os_name();
     const char *arch = kont_host_arch_name();
@@ -421,10 +458,11 @@ int main(void) {
         remove(tmp_path);
     }
 
-    /* 7. Deterministic multi-mode sampler, calibrated logprobs, & O(1) prefix-segment COW */
+    /* 7. Deterministic multi-mode sampler, calibrated logprobs, O(1) prefix-segment COW, & BPE fixes */
     CHECK(verify_deterministic_sampler() == 0);
     CHECK(verify_persistent_prefix_segment_cow() == 0);
+    CHECK(verify_bpe_tokenizer_fixes() == 0);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok)\n", isa, threads);
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok)\n", isa, threads);
     return 0;
 }

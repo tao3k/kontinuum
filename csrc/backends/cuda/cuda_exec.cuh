@@ -557,7 +557,8 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 n_ssm_chains, n_h, d_k, d_v, m->ssm_conv_kernel, D_qkv,
                 m->tokens_per_block, cc->max_blks, cc->arena->bytes_per_block,
                 (uint32_t)m->layer_slab_offsets[l], (uint32_t)ssm_ring_on,
-                (uint64_t)ssm_ring_row_stride_f32, m->rms_eps
+                (uint64_t)ssm_ring_row_stride_f32, m->rms_eps,
+                (uint32_t)kont_dag_cuda_gdn_state_f16_allowed(&cc->active_dag, deterministic_gemm)
             };
             cu_launch_ssm_layer_0ulp(stream, cc->d_ssm_qkv, lw->ssm_conv_w, cc->d_ssm_qkv_act,
                                      cc->d_ssm_z, cc->d_ssm_a, cc->d_ssm_b,

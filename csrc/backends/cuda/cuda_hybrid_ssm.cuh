@@ -44,7 +44,42 @@ typedef struct {
     uint32_t ring_capture;
     uint64_t ring_row_stride_f32;
     float    rms_eps;
+    uint32_t state_f16; /* FastCommodity only (0 = FP32 Audit0ULP, 1 = FP16 state DRAM 2x BW) */
 } kont_cu_ssm_params_t;
+
+__device__ __forceinline__ uint16_t cu_ssm_f32_to_f16_bits(float x) {
+    uint32_t bits = 0u;
+    memcpy(&bits, &x, sizeof(bits));
+    uint32_t sign = (bits >> 16u) & 0x8000u;
+    uint32_t exp  = (bits >> 23u) & 0xFFu;
+    uint32_t mant = bits & 0x7FFFFFu;
+    if (exp == 0xFFu) {
+        return (uint16_t)(sign | 0x7C00u | (mant ? 0x0200u : 0u));
+    }
+    int32_t e = (int32_t)exp - 127 + 15;
+    if (e >= 31) return (uint16_t)(sign | 0x7C00u);
+    if (e <= 0) {
+        if (e < -10) return (uint16_t)sign;
+        uint32_t m = (mant | 0x800000u) >> (uint32_t)(14 - e);
+        return (uint16_t)(sign | m);
+    }
+    uint32_t round_bit = (mant >> 12u) & 1u;
+    uint32_t sticky = ((mant & 0xFFFu) != 0u) ? 1u : 0u;
+    uint32_t m10 = mant >> 13u;
+    if (round_bit && (sticky || (m10 & 1u))) {
+        m10++;
+        if (m10 == 0x400u) {
+            m10 = 0u;
+            e++;
+            if (e >= 31) return (uint16_t)(sign | 0x7C00u);
+        }
+    }
+    return (uint16_t)(sign | ((uint32_t)e << 10u) | m10);
+}
+
+__device__ __forceinline__ float cu_ssm_f16_bits_to_f32(uint16_t h) {
+    return cu_f16_le_to_f32((uint8_t)(h & 0xFFu), (uint8_t)(h >> 8u));
+}
 
 static inline uint32_t cu_ssm_deltanet_tg(uint32_t d_v) {
     return (d_v <= 32u) ? 32u : ((d_v <= 64u) ? 64u : ((d_v <= 128u) ? 128u : 256u));
@@ -197,6 +232,7 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
     const size_t conv_elems = (p.d_c > 1u) ? (size_t)(p.d_c - 1u) * p.d_qkv : 0u;
     const size_t head_elems = (size_t)p.d_k * p.d_v;
     const size_t head_off   = conv_elems + (size_t)h * head_elems;
+    const size_t head_byte_off_f16 = conv_elems * sizeof(float) + (size_t)h * head_elems * sizeof(uint16_t);
     const size_t slot_id    = (size_t)g * p.n_heads + h;
 
     float *Sh  = S_work  + slot_id * head_elems;
@@ -219,16 +255,28 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
             if (idx > c_start) {
                 uint32_t prev_row = chain_rows[idx - 1u];
                 int32_t dst_bid = page_table[(size_t)prev_row * p.max_blks + (prev_pos / p.tpb)];
-                float *dst = (float *)(slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset) + head_off;
-                for (size_t e = 0u; e < head_elems; ++e) dst[e] = Sh[e];
+                uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
+                if (p.state_f16) {
+                    uint16_t *dst16 = (uint16_t *)(dst_base + head_byte_off_f16);
+                    for (size_t e = 0u; e < head_elems; ++e) dst16[e] = cu_ssm_f32_to_f16_bits(Sh[e]);
+                } else {
+                    float *dst = (float *)dst_base + head_off;
+                    for (size_t e = 0u; e < head_elems; ++e) dst[e] = Sh[e];
+                }
             }
             if (pos == 0u) {
                 for (size_t e = 0u; e < head_elems; ++e) Sh[e] = 0.0f;
             } else {
                 uint32_t src_blk = ((pos % p.tpb) == 0u) ? ((pos / p.tpb) - 1u) : (pos / p.tpb);
                 int32_t src_bid  = page_table[(size_t)row * p.max_blks + src_blk];
-                const float *src = (const float *)(slab_mem + (size_t)src_bid * p.block_bytes + p.layer_slab_offset) + head_off;
-                for (size_t e = 0u; e < head_elems; ++e) Sh[e] = src[e];
+                const uint8_t *src_base = slab_mem + (size_t)src_bid * p.block_bytes + p.layer_slab_offset;
+                if (p.state_f16) {
+                    const uint16_t *src16 = (const uint16_t *)(src_base + head_byte_off_f16);
+                    for (size_t e = 0u; e < head_elems; ++e) Sh[e] = cu_ssm_f16_bits_to_f32(src16[e]);
+                } else {
+                    const float *src = (const float *)src_base + head_off;
+                    for (size_t e = 0u; e < head_elems; ++e) Sh[e] = src[e];
+                }
             }
         }
 
@@ -295,8 +343,14 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         }
         if (((pos % p.tpb) == (p.tpb - 1u)) || (idx + 1u == c_end)) {
             int32_t dst_bid = page_table[(size_t)row * p.max_blks + (pos / p.tpb)];
-            float *dst = (float *)(slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset) + head_off;
-            for (size_t e = 0u; e < head_elems; ++e) dst[e] = Sh[e];
+            uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
+            if (p.state_f16) {
+                uint16_t *dst16 = (uint16_t *)(dst_base + head_byte_off_f16);
+                for (size_t e = 0u; e < head_elems; ++e) dst16[e] = cu_ssm_f32_to_f16_bits(Sh[e]);
+            } else {
+                float *dst = (float *)dst_base + head_off;
+                for (size_t e = 0u; e < head_elems; ++e) dst[e] = Sh[e];
+            }
         }
         prev_pos = pos;
     }
@@ -323,11 +377,22 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
             if (idx > c_start) {
                 uint32_t prev_row = chain_rows[idx - 1u];
                 int32_t dst_bid = page_table[(size_t)prev_row * p.max_blks + (prev_pos / p.tpb)];
-                float *dst = (float *)(slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset) + head_off;
-                for (uint32_t i = 0u; i < p.d_k; ++i) {
-                    for (uint32_t j = tid; j < p.d_v; j += tg_size) {
-                        size_t off = (size_t)i * p.d_v + j;
-                        dst[off] = Sh[off];
+                uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
+                if (p.state_f16) {
+                    uint16_t *dst16 = (uint16_t *)(dst_base + head_byte_off_f16);
+                    for (uint32_t i = 0u; i < p.d_k; ++i) {
+                        for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                            size_t off = (size_t)i * p.d_v + j;
+                            dst16[off] = cu_ssm_f32_to_f16_bits(Sh[off]);
+                        }
+                    }
+                } else {
+                    float *dst = (float *)dst_base + head_off;
+                    for (uint32_t i = 0u; i < p.d_k; ++i) {
+                        for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                            size_t off = (size_t)i * p.d_v + j;
+                            dst[off] = Sh[off];
+                        }
                     }
                 }
             }
@@ -338,11 +403,22 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
             } else {
                 uint32_t src_blk = ((pos % p.tpb) == 0u) ? ((pos / p.tpb) - 1u) : (pos / p.tpb);
                 int32_t src_bid  = page_table[(size_t)row * p.max_blks + src_blk];
-                const float *src = (const float *)(slab_mem + (size_t)src_bid * p.block_bytes + p.layer_slab_offset) + head_off;
-                for (uint32_t i = 0u; i < p.d_k; ++i) {
-                    for (uint32_t j = tid; j < p.d_v; j += tg_size) {
-                        size_t off = (size_t)i * p.d_v + j;
-                        Sh[off] = src[off];
+                const uint8_t *src_base = slab_mem + (size_t)src_bid * p.block_bytes + p.layer_slab_offset;
+                if (p.state_f16) {
+                    const uint16_t *src16 = (const uint16_t *)(src_base + head_byte_off_f16);
+                    for (uint32_t i = 0u; i < p.d_k; ++i) {
+                        for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                            size_t off = (size_t)i * p.d_v + j;
+                            Sh[off] = cu_ssm_f16_bits_to_f32(src16[off]);
+                        }
+                    }
+                } else {
+                    const float *src = (const float *)src_base + head_off;
+                    for (uint32_t i = 0u; i < p.d_k; ++i) {
+                        for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                            size_t off = (size_t)i * p.d_v + j;
+                            Sh[off] = src[off];
+                        }
                     }
                 }
             }
@@ -430,11 +506,22 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         }
         if (((pos % p.tpb) == (p.tpb - 1u)) || (idx + 1u == c_end)) {
             int32_t dst_bid = page_table[(size_t)row * p.max_blks + (pos / p.tpb)];
-            float *dst = (float *)(slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset) + head_off;
-            for (uint32_t i = 0u; i < p.d_k; ++i) {
-                for (uint32_t j = tid; j < p.d_v; j += tg_size) {
-                    size_t off = (size_t)i * p.d_v + j;
-                    dst[off] = Sh[off];
+            uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
+            if (p.state_f16) {
+                uint16_t *dst16 = (uint16_t *)(dst_base + head_byte_off_f16);
+                for (uint32_t i = 0u; i < p.d_k; ++i) {
+                    for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                        size_t off = (size_t)i * p.d_v + j;
+                        dst16[off] = cu_ssm_f32_to_f16_bits(Sh[off]);
+                    }
+                }
+            } else {
+                float *dst = (float *)dst_base + head_off;
+                for (uint32_t i = 0u; i < p.d_k; ++i) {
+                    for (uint32_t j = tid; j < p.d_v; j += tg_size) {
+                        size_t off = (size_t)i * p.d_v + j;
+                        dst[off] = Sh[off];
+                    }
                 }
             }
         }

@@ -42,6 +42,8 @@
         smp-parallel-prefix-hash-waves-count
         smp-parallel-tokenize-batch!
         smp-parallel-tokenize-waves-count
+        smp-parallel-tokenize-and-hash-batch!
+        smp-tokenize-waves-count
         smp-parallel-propose-and-plan
         smp-parallel-compile-bitsets
         smp-parallel-eval-oracles
@@ -62,6 +64,9 @@
   (fx-counter-ref *smp-parallel-prefix-hash-waves*))
 
 (def (smp-parallel-tokenize-waves-count) => :fixnum
+  (fx-counter-ref *smp-parallel-tokenize-waves*))
+
+(def (smp-tokenize-waves-count) => :fixnum
   (fx-counter-ref *smp-parallel-tokenize-waves*))
 
 ;; Pre-allocated per-lane zero-allocation sampler scratch slots
@@ -445,6 +450,69 @@
                  (lp (fx+ idx 1)))))))))
     (when (fx> w 1)
       (fx-counter-add! *smp-parallel-sample-waves* 1))
+    w))
+
+;; Persistent zero-allocation multi-request lock-free BPE tokenization +
+;; chained FNV-64 prefix-block Merkle hashing across real Gambit-SMP OS threads.
+;; Each request `idx` writes strictly to its disjoint flat slices:
+;;   - `out-toks[idx*tok-stride .. idx*tok-stride + nt - 1]`
+;;   - `out-tok-lens[idx] = nt`
+;;   - `out-hashes[idx*blk-stride .. idx*blk-stride + nb - 1]`
+;;   - `out-blk-cnts[idx] = nb`
+;; Guarantees 100% bit-exact parity (`workers=1 == workers=4 == workers=8`)
+;; with zero per-request scratch allocation and zero shared-state mutation.
+(def (smp-parallel-tokenize-and-hash-batch! tok
+                                            (prompts : :vector)
+                                            (salts : :u64vector)
+                                            (tpb : :fixnum)
+                                            (tok-stride : :fixnum)
+                                            (blk-stride : :fixnum)
+                                            (out-toks : :s32vector)
+                                            (out-tok-lens : :s32vector)
+                                            (out-hashes : :u64vector)
+                                            (out-blk-cnts : :s32vector)
+                                            (min-parallel : :fixnum)
+                                            (max-workers : :fixnum))
+  => :fixnum
+  (let* ((n (vector-length prompts))
+         (n-salts (u64vector-length salts))
+         (w (smp-adaptive-worker-count n min-parallel max-workers))
+         (run-one!
+          (lambda (idx)
+            (let ((text (vector-ref prompts idx)))
+              (if (not (string? text))
+                (begin
+                  (s32vector-set! out-tok-lens idx 0)
+                  (s32vector-set! out-blk-cnts idx 0))
+                (let* ((tok-off (fx* idx tok-stride))
+                       (nt-raw (c-kont-tok-encode-into-slice tok text out-toks tok-off tok-stride))
+                       (nt (cond ((fx< nt-raw 0) 0)
+                                 ((fx> nt-raw tok-stride) tok-stride)
+                                 (else nt-raw))))
+                  (s32vector-set! out-tok-lens idx nt)
+                  (if (and (fx> tpb 0) (fx> blk-stride 0) (fx> nt 0))
+                    (let* ((salt (if (fx< idx n-salts) (u64vector-ref salts idx) 0))
+                           (max-hash-toks (fx* blk-stride tpb))
+                           (eff-nt (if (fx> nt max-hash-toks) max-hash-toks nt))
+                           (nb (c-kont-prefix-block-hashes-s32-slice
+                                 out-toks tok-off eff-nt tpb salt out-hashes (fx* idx blk-stride))))
+                      (s32vector-set! out-blk-cnts idx (if (fx< nb 0) 0 nb)))
+                    (s32vector-set! out-blk-cnts idx 0))))))))
+    (if (fx= w 1)
+      (let lp ((idx 0))
+        (when (fx< idx n)
+          (run-one! idx)
+          (lp (fx+ idx 1))))
+      (let ((pool (ensure-default-smp-pool! w)))
+        (smp-pool-for-each-range!
+         pool n
+         (lambda (_tid _sbuf lo hi)
+           (let lp ((idx lo))
+             (when (fx< idx hi)
+               (run-one! idx)
+               (lp (fx+ idx 1))))))))
+    (when (fx> w 1)
+      (fx-counter-add! *smp-parallel-tokenize-waves* 1))
     w))
 
 ;; Concurrent speculative draft proposal + pure-Scheme Compute DAG lowering

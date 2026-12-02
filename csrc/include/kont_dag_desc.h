@@ -39,10 +39,13 @@ extern "C" {
 #define KONT_DAG_METAL_PTQ1_AMX_PREFILL (1u << 17) /* FastCommodity only: 16KB Direct-A 8x64/64x64 AMX prefill */
 #define KONT_DAG_CUDA_SELECTIVE_LOGITS  (1u << 18) /* Compact-gather selective final-token LM-head on CUDA */
 #define KONT_DAG_CUDA_LOOPED_DEPTH      (1u << 19) /* 0-ULP CUDA Looped Recurrent Depth & Signed FWHT */
+#define KONT_DAG_CUDA_PTQ1_Q2T          (1u << 20) /* Lossless bijective Split-SoA 2-bit Q2T on CUDA (0-ULP safe) */
+#define KONT_DAG_CUDA_GDN_STATE_F16     (1u << 21) /* FastCommodity only: FP16 GDN state DRAM on CUDA (2x BW) */
 #define KONT_DAG_SCHEME_OWNED           (1u << 31)
 
 #define KONT_DAG_FAST_ONLY_FLAGS_MASK \
-    (KONT_DAG_METAL_FAST_B1_DECODE | KONT_DAG_METAL_GDN_STATE_F16 | KONT_DAG_METAL_PTQ1_AMX_PREFILL)
+    (KONT_DAG_METAL_FAST_B1_DECODE | KONT_DAG_METAL_GDN_STATE_F16 | \
+     KONT_DAG_METAL_PTQ1_AMX_PREFILL | KONT_DAG_CUDA_GDN_STATE_F16)
 
 #define KONT_DAG_KNOWN_FLAGS_MASK \
     (KONT_DAG_CPU_GQA_PARALLEL | KONT_DAG_CPU_MLA_PARALLEL | KONT_DAG_CPU_SSM_PARALLEL | \
@@ -54,6 +57,7 @@ extern "C" {
      KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE | KONT_DAG_METAL_PTQ1_Q2T | \
      KONT_DAG_METAL_GDN_STATE_F16 | KONT_DAG_METAL_PTQ1_AMX_PREFILL | \
      KONT_DAG_CUDA_SELECTIVE_LOGITS | KONT_DAG_CUDA_LOOPED_DEPTH | \
+     KONT_DAG_CUDA_PTQ1_Q2T | KONT_DAG_CUDA_GDN_STATE_F16 | \
      KONT_DAG_SCHEME_OWNED)
 
 #define KONT_DAG_DEFAULT_FLAGS \
@@ -63,7 +67,8 @@ extern "C" {
      KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS | \
      KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA | \
      KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE | KONT_DAG_METAL_PTQ1_Q2T | \
-     KONT_DAG_CUDA_SELECTIVE_LOGITS | KONT_DAG_CUDA_LOOPED_DEPTH)
+     KONT_DAG_CUDA_SELECTIVE_LOGITS | KONT_DAG_CUDA_LOOPED_DEPTH | \
+     KONT_DAG_CUDA_PTQ1_Q2T)
 
 /* Hardware ceiling bounds enforced fail-closed by `kont_dag_desc_validate`. */
 #define KONT_DAG_MAX_CPU_MIN_OPS          67108864u /* 64M ops upper safety cap */
@@ -203,6 +208,20 @@ static inline int kont_dag_cuda_looped_depth(const kont_dag_desc_t *d,
                                              uint32_t hadamard_block) {
     if (!d || !(d->flags & KONT_DAG_CUDA_LOOPED_DEPTH)) return 0;
     return (active_passes > 1u || hadamard_block > 0u) ? 1 : 0;
+}
+
+/* 0-ULP Split-SoA 2-bit ternary Q2T on CUDA (lossless bijection with PTQ1_0). */
+static inline int kont_dag_cuda_ptq1_q2t_allowed(const kont_dag_desc_t *d,
+                                                 uint32_t w_dtype, uint32_t cols) {
+    if (!d || !(d->flags & KONT_DAG_CUDA_PTQ1_Q2T)) return 0;
+    return (w_dtype == 11u && cols >= 128u && (cols & 127u) == 0u) ? 1 : 0;
+}
+
+/* FastCommodity only: FP16 Gated DeltaNet state storage on CUDA (fail-closed under Audit0ULP). */
+static inline int kont_dag_cuda_gdn_state_f16_allowed(const kont_dag_desc_t *d, int deterministic_gemm) {
+    if (deterministic_gemm || !d) return 0;
+    if ((d->flags & KONT_DAG_REQUIRE_0ULP) != 0u) return 0;
+    return ((d->flags & KONT_DAG_CUDA_GDN_STATE_F16) != 0u) ? 1 : 0;
 }
 
 #ifdef __cplusplus

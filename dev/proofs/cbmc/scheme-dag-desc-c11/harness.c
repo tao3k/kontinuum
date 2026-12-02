@@ -46,9 +46,19 @@ int main(void) {
 
     /* 4. Unknown flag bits & out-of-bounds thresholds MUST fail closed even with valid digest. */
     kont_dag_desc_t bad_flags = def_audit;
-    bad_flags.flags |= (1u << 20);
+    bad_flags.flags |= (1u << 22);
     bad_flags.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&bad_flags);
     assert(kont_dag_desc_validate(&bad_flags, 1u) == 0);
+
+    /* Bit 21 (KONT_DAG_CUDA_GDN_STATE_F16) is strictly FastCommodity-only: MUST fail closed under Audit0ULP. */
+    kont_dag_desc_t audit_plus_cu_gdn16 = def_audit;
+    audit_plus_cu_gdn16.flags |= KONT_DAG_CUDA_GDN_STATE_F16;
+    audit_plus_cu_gdn16.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&audit_plus_cu_gdn16);
+    assert(kont_dag_desc_validate(&audit_plus_cu_gdn16, 1u) == 0);
+    assert(kont_dag_cuda_gdn_state_f16_allowed(&def_audit, 1) == 0);
+    assert(kont_dag_cuda_gdn_state_f16_allowed(&def_audit, 0) == 0);
+    assert(kont_dag_cuda_gdn_state_f16_allowed(&def_fast, 1) == 0);
+    assert(kont_dag_cuda_gdn_state_f16_allowed(&def_fast, 0) == 1);
 
     kont_dag_desc_t oob = def_audit;
     oob.cuda_graph_max_batch = (uint16_t)(KONT_DAG_MAX_CUDA_GRAPH_BATCH + 1u);
@@ -122,6 +132,14 @@ int main(void) {
     assert(kont_dag_desc_validate(&nosel, 1u) == 1);
     assert(kont_dag_cuda_selective_logits(&nosel, cl_any) == 0);
     assert(kont_dag_cuda_looped_depth(&nosel, passes_any, hblk_any) == 0);
+
+    assert(kont_dag_cuda_ptq1_q2t_allowed(&no4sg, dt_any, cols_any) ==
+           ((dt_any == 11u && cols_any >= 128u && (cols_any & 127u) == 0u) ? 1 : 0));
+    kont_dag_desc_t noq2t = no4sg;
+    noq2t.flags &= ~KONT_DAG_CUDA_PTQ1_Q2T;
+    noq2t.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&noq2t);
+    assert(kont_dag_desc_validate(&noq2t, 1u) == 1);
+    assert(kont_dag_cuda_ptq1_q2t_allowed(&noq2t, dt_any, cols_any) == 0);
 
     return 0;
 }

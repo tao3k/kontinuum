@@ -37,6 +37,7 @@
     "models/oracles/core-oracles"
     "models/oracles/spec-and-looped-oracles"
     "models/oracles/spec-batch-oracles"
+    "models/oracles/tokenizer-and-q2t-oracles"
     "server/smp-pool"
     "server/smp-prep"
     "server/route-contract"

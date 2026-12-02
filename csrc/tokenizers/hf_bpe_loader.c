@@ -561,7 +561,12 @@ kont_tokenizer_t *kont_tok_create_synthetic_bpe(void) {
     register_synthetic_special(t, 260u, "<|im_end|>");
     register_synthetic_special(t, 261u, "[INST]");
     register_synthetic_special(t, 262u, "[/INST]");
+    register_synthetic_special(t, 263u, "<s>");
+    register_synthetic_special(t, 264u, "</s>");
+    register_synthetic_special(t, 265u, "<|im_start|>");
+    register_synthetic_special(t, 266u, "[BOS]");
+    register_synthetic_special(t, 267u, "[EOS]");
     t->eos_id = 260;
-    t->num_tokens = 263u;
+    t->num_tokens = 268u;
     return t;
 }
