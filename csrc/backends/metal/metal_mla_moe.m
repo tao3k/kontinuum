@@ -510,15 +510,19 @@ void kont_metal_encode_dense_amx_8dt(kont_metal_runtime_t *rt, kont_metal_ctx_t 
     kont_metal_encode_dense_amx_8dt_ex(rt, mc, enc, bufA, bufW, bufC, w_dt, 0ULL, B, N, K);
 }
 
-/* Calibrated on Apple M2 Pro (19-core GPU, 10-trial interleaved ABBA):
- * 4-simdgroup 8x64 cuts activation loads & TG launches 4x and wins strictly once
- * batch occupancy and N_per_exp saturate all GPU cores (B >= 16, N_per_exp >= 512);
- * below that knee, 1-simdgroup 8x16 preserves higher GPU core occupancy. */
-static int moe_use_4sg_for_dim(uint32_t N_per_exp, uint32_t B) {
-    const char *env = getenv("KONTINUUM_METAL_MOE_4SG");
-    if (env && strcmp(env, "0") == 0) return 0;
-    if (env && strcmp(env, "1") == 0) return 1;
-    return (B >= 16u && N_per_exp >= 512u) ? 1 : 0;
+/* ADR-0039: Read Scheme-compiled policy (`kont_compiled_policy_t`) in O(1) —
+ * zero per-layer `getenv()` calls and zero C shadow heuristics. */
+static inline const kont_compiled_policy_t *moe_effective_policy(const kont_compiled_policy_t *pol,
+                                                                 kont_compiled_policy_t *fallback) {
+    if (pol) return pol;
+    kont_compiled_policy_default(fallback, 1u);
+    return fallback;
+}
+
+static int moe_use_4sg_for_dim(const kont_compiled_policy_t *pol, uint32_t N_per_exp, uint32_t B) {
+    if ((pol->fusion_flags & KONT_POL_METAL_MOE_4SG_FORCE) != 0u) return 1;
+    if ((pol->fusion_flags & KONT_POL_METAL_MOE_4SG_AUTO) == 0u) return 0;
+    return (B >= pol->moe_4sg_min_b && N_per_exp >= pol->moe_4sg_min_n) ? 1 : 0;
 }
 
 static void encode_moe_grouped_indirect(kont_metal_mla_moe_ext_t *ext,
@@ -595,7 +599,10 @@ typedef struct {
 void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                                id<MTLComputeCommandEncoder> enc,
                                                uint32_t layer_idx, uint32_t B,
-                                               id<MTLBuffer> next_rms_w) {
+                                               id<MTLBuffer> next_rms_w,
+                                               const kont_compiled_policy_t *pol_in) {
+    kont_compiled_policy_t def_pol;
+    const kont_compiled_policy_t *pol = moe_effective_policy(pol_in, &def_pol);
     kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)mc->mla_moe_ext;
     const kont_model_t *m = mc->model;
     const uint32_t H     = m->hidden_dim;
@@ -604,8 +611,7 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
     const uint32_t F_exp = m->moe_ffn_dim;
     const uint32_t F_sh  = m->shared_ffn_dim;
     kont_metal_mla_layer_t *ml = &ext->layers[layer_idx];
-    const char *gu_env = getenv("KONTINUUM_METAL_FUSED_MOE_FFN");
-    const int allow_fused_gu = (!gu_env || strcmp(gu_env, "0") != 0);
+    const int allow_fused_gu = ((pol->fusion_flags & KONT_POL_FUSED_MOE_FFN) != 0u);
 
     host_moe_router_params_t rp = {
         B, H, E, K, F_exp, F_sh, m->moe_norm_topk_prob, m->moe_routing_kind
@@ -640,8 +646,8 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
 
     /* 4. Single-pass indirect grouped AMX Fused Gate+Up+SwiGLU + Indirect Down:
      *    4-simdgroup 8x64 when calibrated/enabled (B>=16, N>=512), 1sg_8x8 parallel-load fallback. */
-    const int use_4sg_gu   = moe_use_4sg_for_dim(F_exp, B);
-    const int use_4sg_down = moe_use_4sg_for_dim(H, B);
+    const int use_4sg_gu   = moe_use_4sg_for_dim(pol, F_exp, B);
+    const int use_4sg_down = moe_use_4sg_for_dim(pol, H, B);
     if (allow_fused_gu &&
         encode_moe_grouped_fused_indirect(ext, enc, mc->buf_XB, ml->moe_w_gate, ml->moe_w_up,
                                           ext->buf_moe_hb_gate,
@@ -690,15 +696,11 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
     }
 
     /* 6. Canonical Ascending Rank-Order Reduction k=0..K-1 + Shared Expert Residual,
-     *    fused with next-layer rms_att / rms_final unless explicitly disabled via env.
-     *    Engage fused single-TG-per-row kernel when B >= 8 (saturates GPU cores and
-     *    avoids DRAM reload) or when explicitly forced via `=1`; below B=8 the unfused
-     *    `(H/64)*B` reduce grid keeps all GPU cores active while `[B,H]` stays L1-hot. */
-    const char *fenv = getenv("KONTINUUM_METAL_FUSED_MOE_RMSNORM");
-    const int force_fused = (fenv && strcmp(fenv, "1") == 0);
-    const int force_unfused = (fenv && strcmp(fenv, "0") == 0);
-    const int use_fused_rms = (next_rms_w != nil && !force_unfused &&
-                               (force_fused || B >= 8u) &&
+     *    fused with next-layer rms_att / rms_final per Scheme-compiled policy. */
+    const int allow_fused_rms = ((pol->fusion_flags & KONT_POL_FUSED_MOE_RMSNORM) != 0u);
+    const int force_fused     = ((pol->fusion_flags & KONT_POL_FORCE_MOE_RMSNORM) != 0u);
+    const int use_fused_rms = (next_rms_w != nil && allow_fused_rms &&
+                               (force_fused || B >= pol->moe_fused_rms_min_b) &&
                                ext->pso_moe_canonical_reduce_rmsnorm != nil);
     if (use_fused_rms) {
         host_moe_reduce_rms_params_t frp = { B, H, K, F_sh, m->rms_eps };
@@ -734,12 +736,11 @@ void kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kont_me
 void kont_metal_encode_moe_ffn_layer(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                      id<MTLComputeCommandEncoder> enc,
                                      uint32_t layer_idx, uint32_t B) {
-    kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, layer_idx, B, nil);
+    kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, layer_idx, B, nil, NULL);
 }
 
-static int mla_can_use_amx_proj(uint32_t dt, uint32_t r_kv) {
-    const char *env = getenv("KONTINUUM_METAL_MLA_AMX_PROJ");
-    if (env && strcmp(env, "0") == 0) return 0;
+static int mla_can_use_amx_proj(const kont_compiled_policy_t *pol, uint32_t dt, uint32_t r_kv) {
+    if ((pol->fusion_flags & KONT_POL_METAL_MLA_AMX) == 0u) return 0;
     if (moe_dtype_slot(dt) < 0 || r_kv == 0u) return 0;
     const kont_dtype_traits_t *tr = kont_dtype_traits((kont_dtype_t)dt);
     return (tr && tr->block_elems > 0u && (r_kv % tr->block_elems) == 0u) ? 1 : 0;
@@ -747,7 +748,10 @@ static int mla_can_use_amx_proj(uint32_t dt, uint32_t r_kv) {
 
 void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                       kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
-                                      uint32_t B, int32_t compute_logits) {
+                                      uint32_t B, int32_t compute_logits,
+                                      const kont_compiled_policy_t *pol_in) {
+    kont_compiled_policy_t def_pol;
+    const kont_compiled_policy_t *pol = moe_effective_policy(pol_in, &def_pol);
     kont_metal_mla_moe_ext_t *ext = (kont_metal_mla_moe_ext_t *)mc->mla_moe_ext;
     const kont_model_t *m = mc->model;
     const uint32_t H    = m->hidden_dim;
@@ -774,9 +778,9 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
 
         const int slot_uk = moe_dtype_slot(ml->dt_uk);
         const int slot_uv = moe_dtype_slot(ml->dt_uv);
-        const int use_amx_wuk = (mla_can_use_amx_proj(ml->dt_uk, m->mla_kv_lora_rank) &&
+        const int use_amx_wuk = (mla_can_use_amx_proj(pol, ml->dt_uk, m->mla_kv_lora_rank) &&
                                  slot_uk >= 0 && ext->pso_mla_wuk_amx[slot_uk] != nil);
-        const int use_amx_wuv = (mla_can_use_amx_proj(ml->dt_uv, m->mla_kv_lora_rank) &&
+        const int use_amx_wuv = (mla_can_use_amx_proj(pol, ml->dt_uv, m->mla_kv_lora_rank) &&
                                  slot_uv >= 0 && ext->pso_mla_wuv_amx[slot_uv] != nil);
         host_mla_params_t mp = {
             ml->q4_off_uk, ml->q4_off_uv,
@@ -878,9 +882,10 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
             ? mc->layers[l + 1u].rms_att
             : (compute_logits ? mc->rms_final : nil);
         if (m->n_routed_experts > 0u && ml->moe_router) {
-            kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, l, B, next_rms);
+            kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, l, B, next_rms, pol);
         } else {
-            if (!kont_metal_encode_ext_fused_swiglu(rt, enc, mc->buf_XB, bl->w_gate, bl->w_up, mc->buf_HB,
+            if (((pol->fusion_flags & KONT_POL_FUSED_SWIGLU) == 0u) ||
+                !kont_metal_encode_ext_fused_swiglu(rt, enc, mc->buf_XB, bl->w_gate, bl->w_up, mc->buf_HB,
                                                     bl->w_gate_dt, bl->w_gate_scale_off,
                                                     bl->w_up_dt,   bl->w_up_scale_off, B, F, H)) {
                 encode_dense_amx_0ulp(rt, ext, enc, mc->buf_XB, bl->w_gate, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);

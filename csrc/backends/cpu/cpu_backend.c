@@ -158,7 +158,7 @@ static kont_exec_ticket_t cpu_submit_ticket(void *ctx, kont_exec_plan_t *plan, k
         }
     }
 
-    int32_t ran = kont_cpu_batch_exec_ex(cc->model, bc, deterministic_gemm, compute_logits);
+    int32_t ran = kont_cpu_batch_exec_plan(cc->model, bc, &plan->policy, deterministic_gemm, compute_logits);
     if (ran <= 0) {
         cpu_release_slot_locked(slot);
         pthread_mutex_unlock(&cc->lock);

@@ -257,15 +257,11 @@ static void cpu_quantize_vec_q8_0_kv(const float *src, int8_t *dst_qs, uint16_t 
     }
 }
 
-static int cpu_gqa_opt_enabled(void) {
-    const char *v = getenv("KONTINUUM_CPU_GQA_OPT");
-    if (v && strcmp(v, "0") == 0) return 0;
-    return 1;
-}
-
-static int cpu_gqa_force_parallel_enabled(void) {
-    const char *v = getenv("KONTINUUM_CPU_GQA_FORCE_PARALLEL");
-    return (v && strcmp(v, "1") == 0) ? 1 : 0;
+static inline const kont_compiled_policy_t *cpu_effective_policy(const kont_compiled_policy_t *pol,
+                                                                 kont_compiled_policy_t *fallback) {
+    if (pol) return pol;
+    kont_compiled_policy_default(fallback, 1u);
+    return fallback;
 }
 
 size_t kont_batch_ctx_gqa_worker_att_bytes(const kont_batch_ctx_t *bc) {
@@ -602,9 +598,12 @@ static void cpu_dequant_embed_wt(const kont_weight_tensor_t *wt, int32_t tid, fl
     kont_cpu_dequant_wt_row(wt, (uint32_t)tid, xrow, H);
 }
 
-int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
+int32_t kont_cpu_batch_exec_plan(const kont_model_t *m, kont_batch_ctx_t *bc,
+                                 const kont_compiled_policy_t *pol_in,
                                  int32_t deterministic_gemm, int32_t compute_logits) {
     if (!m || !bc || bc->cur_batch == 0) return 0;
+    kont_compiled_policy_t def_pol;
+    const kont_compiled_policy_t *pol = cpu_effective_policy(pol_in, &def_pol);
     /* Unified Cross-Backend `ModelSpec` Graph IR execution driver.
      * Portable C11 SMP CPU executes the exact same canonical op schedule
      * derived from loaded tensor geometry as Metal GPU (`DistributedTreeRaceCancel.lean`). */
@@ -612,7 +611,7 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
     if (!kont_model_spec_derive(m, &spec)) return 0;
     if (spec.attn_kind == KONT_ATTN_MLA_LATENT ||
         spec.attn_kind == KONT_ATTN_MLA_SPARSE_DSA) {
-        return kont_cpu_mla_moe_batch_exec(m, bc, deterministic_gemm, compute_logits);
+        return kont_cpu_mla_moe_batch_exec_plan(m, bc, pol, deterministic_gemm, compute_logits);
     }
     if (spec.attn_kind == KONT_ATTN_HYBRID_DELTANET_SSM) {
         return kont_cpu_hybrid_ssm_batch_exec(m, bc, deterministic_gemm, compute_logits);
@@ -731,7 +730,7 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                 if (!compute_logits && l + 1u == spec.n_layers) layer_done = 1;
                 break;
             case KONT_GRAPH_OP_GQA_ATTN:
-                if (cpu_gqa_opt_enabled()) {
+                if ((pol->fusion_flags & KONT_POL_CPU_GQA_OPT) != 0u) {
                     uint32_t max_len = 1u;
                     uint64_t pos_sum = 0ULL;
                     for (uint32_t b = 0u; b < B; ++b) {
@@ -743,9 +742,11 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                     if (!ensure_cpu_gqa_worker_att(bc, max_len, n_workers)) return 0;
                     cpu_gqa_task_arg_t garg = { m, bc, l };
                     uint64_t gqa_ops = pos_sum * (uint64_t)spec.n_heads * (uint64_t)spec.head_dim * 2ULL;
-                    kont_cpu_pool_parallel_for_tasks(cpu_gqa_attend_parallel_worker, &garg,
-                                                     B * spec.n_heads, gqa_ops, n_workers,
-                                                     cpu_gqa_force_parallel_enabled());
+                    kont_cpu_pool_parallel_for_tasks_ex(cpu_gqa_attend_parallel_worker, &garg,
+                                                        B * spec.n_heads, gqa_ops,
+                                                        (uint64_t)pol->cpu_parallel_min_work,
+                                                        n_workers,
+                                                        (pol->fusion_flags & KONT_POL_CPU_GQA_FORCE_PAR) != 0u);
                 } else {
                     for (uint32_t b = 0u; b < B; ++b) {
                         gqa_cow_attention_row(m, bc->seqs[b], l, bc->positions[b],
@@ -765,7 +766,7 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                 break;
             case KONT_GRAPH_OP_SPARSE_MOE_FFN:
                 if (lw->moe_router || lw->wt_moe_router.data) {
-                    if (!kont_cpu_moe_ffn_batch_ctx(bc, m, lw, bc->XB, bc->XB2, B)) return 0;
+                    if (!kont_cpu_moe_ffn_batch_ctx_plan(bc, m, lw, bc->XB, bc->XB2, B, pol)) return 0;
                 }
                 break;
             case KONT_GRAPH_OP_DENSE_SWIGLU_FFN:
@@ -814,8 +815,13 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
     return (int32_t)B;
 }
 
+int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
+                                 int32_t deterministic_gemm, int32_t compute_logits) {
+    return kont_cpu_batch_exec_plan(m, bc, NULL, deterministic_gemm, compute_logits);
+}
+
 int32_t kont_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc, int32_t deterministic_gemm) {
-    return kont_cpu_batch_exec_ex(m, bc, deterministic_gemm, 1);
+    return kont_cpu_batch_exec_plan(m, bc, NULL, deterministic_gemm, 1);
 }
 
 

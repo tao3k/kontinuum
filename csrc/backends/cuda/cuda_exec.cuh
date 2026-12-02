@@ -384,11 +384,13 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
      * Invalidate stale plans fail-closed; on bucket hit replay entire layer graph
      * with ONE `cudaGraphLaunch` call (zero per-layer CPU launch overhead!). */
     const uint64_t active_plan_id = plan ? plan->plan_id : 0ULL;
+    const kont_compiled_policy_t *pol = plan ? &plan->policy : NULL;
     const uint64_t active_digest  = ((uint64_t)(uintptr_t)m) ^
                                     ((uint64_t)m->n_layers << 16u) ^
-                                    ((uint64_t)m->vocab_size << 32u);
+                                    ((uint64_t)m->vocab_size << 32u) ^
+                                    (pol ? (pol->graph_ir_digest ^ ((uint64_t)pol->fusion_flags << 1u)) : 0ULL);
     (void)kont_graph_cache_invalidate_stale(&slot->graph_cache, active_plan_id, active_digest);
-    const int can_graph = kont_cuda_graph_capture_eligible(B, is_ssm);
+    const int can_graph = kont_cuda_graph_capture_eligible_policy(B, is_ssm, pol);
     kont_graph_capture_key_t gkey = kont_cuda_make_graph_key(
         active_plan_id, active_digest, B, compute_logits, deterministic_gemm, kv_dt, (uint32_t)mspec->state_kind);
     kont_cuda_graph_handle_t *ghit = can_graph

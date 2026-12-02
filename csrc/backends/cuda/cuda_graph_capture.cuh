@@ -36,9 +36,31 @@ static void kont_cuda_graph_handle_destroy(void *raw) {
     free(h);
 }
 
+static inline int kont_cuda_graph_bucket_mask_allows(uint32_t B, uint32_t bucket_mask) {
+    uint32_t bit = 0u;
+    switch (B) {
+        case 1u:  bit = (1u << 0); break;
+        case 2u:  bit = (1u << 1); break;
+        case 4u:  bit = (1u << 2); break;
+        case 8u:  bit = (1u << 3); break;
+        case 16u: bit = (1u << 4); break;
+        case 32u: bit = (1u << 5); break;
+        default:  return 0;
+    }
+    return ((bucket_mask & bit) != 0u) ? 1 : 0;
+}
+
 static inline int kont_cuda_graph_capture_eligible(uint32_t B, int is_ssm) {
     if (is_ssm || B == 0u || B > KONT_GRAPH_CAPTURE_MAX_B) return 0;
     return (kont_graph_capture_bucket(B) == B) ? 1 : 0;
+}
+
+static inline int kont_cuda_graph_capture_eligible_policy(uint32_t B, int is_ssm,
+                                                          const kont_compiled_policy_t *pol) {
+    if (!kont_cuda_graph_capture_eligible(B, is_ssm)) return 0;
+    if (!pol) return 1;
+    if ((pol->fusion_flags & KONT_POL_CUDA_GRAPH_CAPTURE) == 0u) return 0;
+    return kont_cuda_graph_bucket_mask_allows(B, pol->graph_bucket_mask);
 }
 
 static inline kont_graph_capture_key_t kont_cuda_make_graph_key(

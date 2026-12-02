@@ -262,10 +262,13 @@ static void mla_attend_parallel_worker(void *varg, uint32_t worker_id,
  * 5. Zero-Churn 0-ULP Expert-Grouped Multi-Thread SIMD Sparse MoE FFN
  * ========================================================================= */
 
-int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
-                                   const kont_layer_weights_t *lw,
-                                   const float *X_in, float *Y_out, uint32_t B) {
+int32_t kont_cpu_moe_ffn_batch_ctx_plan(kont_batch_ctx_t *bc, const kont_model_t *m,
+                                        const kont_layer_weights_t *lw,
+                                        const float *X_in, float *Y_out, uint32_t B,
+                                        const kont_compiled_policy_t *pol_in) {
     if (!m || !lw || !X_in || !Y_out || B == 0u || m->n_routed_experts == 0u) return 0;
+    kont_compiled_policy_t def_pol;
+    const kont_compiled_policy_t *pol = mla_effective_policy(pol_in, &def_pol);
     const uint32_t H     = m->hidden_dim;
     const uint32_t E     = m->n_routed_experts;
     const uint32_t K     = m->n_experts_per_tok;
@@ -273,7 +276,7 @@ int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
     const uint32_t SF    = m->shared_ffn_dim;
     const uint32_t slots = B * K;
 
-    const int use_persistent = (bc != NULL && mla_moe_cpu_opt_enabled()) ? 1 : 0;
+    const int use_persistent = (bc != NULL && (pol->fusion_flags & KONT_POL_CPU_MLA_MOE_OPT) != 0u) ? 1 : 0;
     struct kont_mla_moe_cpu_scratch local_sc;
     memset(&local_sc, 0, sizeof(local_sc));
     struct kont_mla_moe_cpu_scratch *sc = NULL;
@@ -413,19 +416,28 @@ int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
     return 1;
 }
 
+int32_t kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
+                                   const kont_layer_weights_t *lw,
+                                   const float *X_in, float *Y_out, uint32_t B) {
+    return kont_cpu_moe_ffn_batch_ctx_plan(bc, m, lw, X_in, Y_out, B, NULL);
+}
+
 int32_t kont_cpu_moe_ffn_batch(const kont_model_t *m, const kont_layer_weights_t *lw,
                                const float *X_in, float *Y_out, uint32_t B) {
-    return kont_cpu_moe_ffn_batch_ctx(NULL, m, lw, X_in, Y_out, B);
+    return kont_cpu_moe_ffn_batch_ctx_plan(NULL, m, lw, X_in, Y_out, B, NULL);
 }
 
 /* =========================================================================
  * 6. Complete 0-ULP Zero-Churn Parallel SIMD CPU Batch Forward Pass for MLA
  * ========================================================================= */
 
-int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
-                                    int32_t deterministic_gemm, int32_t compute_logits) {
+int32_t kont_cpu_mla_moe_batch_exec_plan(const kont_model_t *m, kont_batch_ctx_t *bc,
+                                         const kont_compiled_policy_t *pol_in,
+                                         int32_t deterministic_gemm, int32_t compute_logits) {
     (void)deterministic_gemm;
     if (!m || !bc || bc->cur_batch == 0u || bc->cur_batch > bc->max_batch) return 0;
+    kont_compiled_policy_t def_pol;
+    const kont_compiled_policy_t *pol = mla_effective_policy(pol_in, &def_pol);
     if (!kont_batch_ctx_ensure_cpu_scratch(bc, m, compute_logits != 0)) return 0;
 
     const uint32_t B    = bc->cur_batch;
@@ -458,8 +470,8 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
         }
     }
 
-    const int opt_on = mla_moe_cpu_opt_enabled();
-    const int force_par = mla_force_parallel_enabled();
+    const int opt_on    = ((pol->fusion_flags & KONT_POL_CPU_MLA_MOE_OPT) != 0u) ? 1 : 0;
+    const int force_par = ((pol->fusion_flags & KONT_POL_CPU_MLA_FORCE_PAR) != 0u) ? 1 : 0;
     struct kont_mla_moe_cpu_scratch local_sc;
     memset(&local_sc, 0, sizeof(local_sc));
     struct kont_mla_moe_cpu_scratch *sc = NULL;
@@ -513,8 +525,10 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
             uint64_t per_task_ops = (uint64_t)d_np * r_kv +
                                     (uint64_t)(max_pos + 1u) * (2ULL * r_kv + d_rp);
             uint64_t work_ops = (uint64_t)B * n_h * per_task_ops;
-            kont_cpu_pool_parallel_for_tasks(mla_attend_parallel_worker, &arg,
-                                             B * n_h, work_ops, sc->cap_workers, force_par);
+            kont_cpu_pool_parallel_for_tasks_ex(mla_attend_parallel_worker, &arg,
+                                                B * n_h, work_ops,
+                                                (uint64_t)pol->cpu_parallel_min_work,
+                                                sc->cap_workers, force_par);
             /* Phase B: batched W_uv across all B rows per head (avoids B-way weight streaming). */
             for (uint32_t h = 0u; h < n_h; ++h) {
                 kont_cpu_gemm_nt_weight_slice(sc->out_h_all,
@@ -545,7 +559,7 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
                                      bc->XB + (size_t)b * H, H, m->rms_eps);
         }
         if (m->n_routed_experts > 0u && (lw->moe_router || lw->wt_moe_router.data)) {
-            if (!kont_cpu_moe_ffn_batch_ctx(bc, m, lw, bc->XB, bc->XB2, B)) { ok = 0; break; }
+            if (!kont_cpu_moe_ffn_batch_ctx_plan(bc, m, lw, bc->XB, bc->XB2, B, pol)) { ok = 0; break; }
         } else {
             kont_cpu_gemm_nt_weight_slice(bc->HB,  bc->XB, lw->w_gate, &lw->wt_gate, 0u, B, F, H);
             kont_cpu_gemm_nt_weight_slice(bc->HB2, bc->XB, lw->w_up,   &lw->wt_up,   0u, B, F, H);
@@ -583,4 +597,9 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
 
     if (!opt_on) free_mla_moe_scratch_arrays(&local_sc);
     return ok ? (int32_t)B : 0;
+}
+
+int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
+                                    int32_t deterministic_gemm, int32_t compute_logits) {
+    return kont_cpu_mla_moe_batch_exec_plan(m, bc, NULL, deterministic_gemm, compute_logits);
 }

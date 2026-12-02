@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0039 — Scheme Control-Plane Sovereignty, Live DAG Policy Lowering & True-SMP Concurrent Compute Constitution
+#+OPTIONS: toc:2
+
+* Status
+Accepted and implemented on =feat/inward-convergence-v2=.
+
+* Context
+An architectural audit of the Scheme/C boundary established a sharp division
+between the *irreplaceable native hardware substrate* (~36.5k LOC across Metal
+AMX MSL shaders, CUDA warp/SMEM =.cuh= kernels, ARM64 NEON / x86-64 AVX2+FMA
+SIMD microkernels, off-heap zero-GC physical KV/MLA/SSM Slab Arena, and
+zero-copy =mmap= / driver ABI handles) versus *shadow control-plane logic* that
+had crept into C:
+
+1. Scheme's Graph-IR & Tile-Schedule compiler modules were disconnected from
+   the live serving path (=bin/kontinuum-serve.ss= and =dev/build-smp-serve.ss=).
+2. =kont_exec_plan_t= and =kont_engine_hotswap_plan= were unexercised in
+   =server/=, causing CPU, Metal, and CUDA backends to repeat per-layer/per-batch
+   =getenv("KONTINUUM_...")= environment scans and duplicate hardcoded threshold
+   branches (=B>=16 && N>=512=, =B>=8=, =B<=48=, =786432=).
+3. Neither =project.sysml= nor the formal verification suites explicitly
+   constitutionalized Scheme control-plane sovereignty and Gambit-SMP true
+   concurrent compute (=:std/sync/nursery= + lock-free =:std/sync/channel= +
+   ~5--15 ns =gsc -O= =c-lambda= transitions + zero-POO dual-compiled Scheme
+   oracles/compilers) as non-negotiable architectural invariants.
+
+* Decision
+1. *Embed Scheme-Compiled Policy Directly in =kont_exec_plan_t=*:
+   Add a flat, zero-pointer, 40-byte POD struct =kont_compiled_policy_t=
+   (=fusion_flags=, =graph_bucket_mask=, =moe_4sg_min_b=, =moe_4sg_min_n=,
+   =moe_fused_rms_min_b=, =fused_qkv_max_b=, =cpu_parallel_min_work=,
+   =policy_epoch=, =graph_ir_digest=) directly inside refcounted
+   =kont_exec_plan_t= (=csrc/include/kont_backend.h=). Enforce fail-closed
+   normalization in =kont_compiled_policy_normalize= (=csrc/core/registry.c=):
+   whenever =require_0ulp != 0=, =KONT_POL_FAST_B1_DECODE= is unconditionally
+   cleared, =graph_bucket_mask= is masked to =0x3F=, and nonpositive thresholds
+   clamp to calibrated defaults. Expose =kont_engine_hotswap_policy=,
+   =kont_engine_hotswap_compiled_plan=, and policy inspection accessors via
+   =csrc/ffi-engine.ss=.
+2. *Eliminate All Per-Layer/Per-Batch C Hot-Path =getenv("KONTINUUM_...")=*:
+   Propagate =const kont_compiled_policy_t *pol = &plan->policy= in O(1) across
+   Metal (=metal_exec.m=, =metal_mla_moe.m=, =metal_hybrid_ssm.m=), CPU
+   (=cpu_backend.c=, =cpu_kernels.c=, =cpu_simd_q4.h=, =mla_moe_scratch.h=,
+   =mla_moe.c=), and CUDA (=cuda_graph_capture.cuh=, =cuda_exec.cuh=). Convert
+   C ABBA verifiers (=verify_mla_moe.c=, =verify_hybrid_ssm_spec.c=) from
+   =setenv=/=unsetenv= mutations to live =kont_engine_hotswap_policy= calls.
+   Only the one-time =pthread_once= POSIX threadpool initialization in
+   =cpu_simd_q4.h= reads =KONTINUUM_CPU_THREADS=.
+3. *Wire Single-Source Scheme DAG Lowering into Live =kontinuum-serve=*:
+   Create zero-=:clan/poo= =compiler/graph-ir/dag-lower.ss= (importing
+   =:tao3k/kontinuum/kernel/tile-schedule/funcs=) and live driver
+   =server/dag-compiler.ss=, compiled into BOTH Yuanxu and AOT True-SMP
+   =dev/build-smp-serve.ss=. At startup (immediately after
+   =calibrate-hardware-wave-curve!=), =bin/kontinuum-serve.ss= compiles the
+   model's Frontier Graph-IR DAG + hardware =hw-b-ridge= + custody mode +
+   single-point Scheme operator env overrides into a =compiled-dag-policy= and
+   atomically hot-swaps it onto the C11 engine via
+   =c-kont-engine-hotswap-compiled-plan=.
+4. *Constitutionalize in =project.sysml= & Four-Pillar Formal Assurance*:
+   - =project.sysml=: add =REQ-SCHEME-CONTROL-PLANE-SOVEREIGNTY= and
+     =REQ-TRUE-SMP-CONCURRENT-COMPUTE=.
+   - *CBMC Harness #6* (=dev/proofs/cbmc/exec-dag-hotswap-pso/harness.c=):
+     weak-memory =--mm pso= proof of concurrent policy normalization, refcounted
+     hot-swap zero-UAF, and publish visibility + 3 negative-control mutants
+     (total: 6 harnesses / 19 mutants caught).
+   - *Lean 4 Suite #60* (=dev/proofs/lean/SchemeDagLoweringAndSmpCompute.lean=,
+     Theorems 172--175, =-DwarningAsError=true=, 0 =sorry=/axioms): proves
+     =dag_policy_normalize_audit_non_downgrade=,
+     =dag_hotswap_zero_uaf_and_refcount_conservation=,
+     =dag_frontier_fusion_dispatch_reduction_soundness=, and
+     =smp_concurrent_overlap_latency_bound=.
+   - *Quint Spec #47* (=dev/proofs/quint/scheme-dag-lowering-hotswap/=, 5
+     adversarial mutants + sealed POO descriptor + Yuanxu test).
+   - *Official =:clan/poo/testing/property= PBT*
+     (=t/yanxu/Compiler/graph-ir/graph-ir-test.ss=): 120 randomized cases
+     verifying Scheme DAG lowering + live C11 =c-kont-engine-hotswap-compiled-plan=
+     round-trip parity, monotonic =plan_id=, exact =refcount == 1=, and
+     fail-closed =AuditNonDowngrade= under adversarial override injection.
+
+* Consequences
+- Zero per-layer/per-batch =getenv("KONTINUUM_...")= calls exist anywhere in
+  =csrc/backends/= or =csrc/core/= (grep-gated).
+- Policy compilation, fusion eligibility, hardware threshold calibration, and
+  custody normalization live once in Scheme and execute in O(1) bitmask reads on
+  native hot paths (~10 ns atomic swap via =c-lambda=).
+- Preserves the ADR-0015 Weaver--Kontinuum boundary (sealed 5-route inference
+  server, zero gateway routing or Cedar governance inside Kontinuum).
+- Sets the clean Phase-A foundation for Phase-B (ADR-0040): Gambit-SMP
+  multi-core concurrent host preparation (=p1 vs p4 vs p8= scaling), Scheme
+  executable oracles shrinking =csrc/verify/=, and CBMC coverage of =arena.c= /
+  =speculative.c=.

@@ -266,24 +266,28 @@ static void kont_cpu_pool_parallel_for_ex(kont_cpu_row_fn_t fn, void *arg,
 }
 
 /* Task-granular 1-unit balanced parallel_for on the persistent POSIX CPU pool
- * with explicit `worker_id` in [0 .. active - 1] (Kontinuum.HybridSsm.SimdLineageRollback). */
-void kont_cpu_pool_parallel_for_tasks(kont_cpu_task_fn_t fn, void *arg,
-                                      uint32_t total_tasks, uint64_t work_ops,
-                                      uint32_t max_threads, int force_parallel) {
+ * with explicit `worker_id` in [0 .. active - 1] and Scheme-compiled `min_work_ops`
+ * (ADR-0039; Kontinuum.HybridSsm.SimdLineageRollback). */
+void kont_cpu_pool_parallel_for_tasks_ex(kont_cpu_task_fn_t fn, void *arg,
+                                         uint32_t total_tasks, uint64_t work_ops,
+                                         uint64_t min_work_ops,
+                                         uint32_t max_threads, int force_parallel) {
     if (!fn || total_tasks == 0u) return;
     pthread_once(&g_kont_cpu_pool_once, kont_cpu_pool_init_once);
 
     uint32_t avail = g_kont_cpu_pool.num_threads;
     uint32_t active = (max_threads > 0u && max_threads < avail) ? max_threads : avail;
     if (active > total_tasks) active = total_tasks;
+    uint64_t thresh = (min_work_ops > 0ULL) ? min_work_ops : 786432ULL;
 
     if (!force_parallel) {
         /* Skip pthread condvar barrier when inline NEON/AVX2 beats wakeup latency (~50us). */
-        if (active <= 1u || total_tasks < 2u || work_ops < 786432ULL) {
+        if (active <= 1u || total_tasks < 2u || work_ops < thresh) {
             fn(arg, 0u, 0u, total_tasks);
             return;
         }
-        uint64_t ideal = work_ops / 393216ULL;
+        uint64_t half_thresh = (thresh >= 2ULL) ? (thresh / 2ULL) : 1ULL;
+        uint64_t ideal = work_ops / half_thresh;
         if (ideal < 2ULL) {
             fn(arg, 0u, 0u, total_tasks);
             return;
@@ -321,6 +325,13 @@ void kont_cpu_pool_parallel_for_tasks(kont_cpu_task_fn_t fn, void *arg,
     pthread_mutex_unlock(&g_kont_cpu_pool.mu);
 
     pthread_mutex_unlock(&g_kont_cpu_pool.submit_mu);
+}
+
+void kont_cpu_pool_parallel_for_tasks(kont_cpu_task_fn_t fn, void *arg,
+                                      uint32_t total_tasks, uint64_t work_ops,
+                                      uint32_t max_threads, int force_parallel) {
+    kont_cpu_pool_parallel_for_tasks_ex(fn, arg, total_tasks, work_ops,
+                                        786432ULL, max_threads, force_parallel);
 }
 
 /* =========================================================================

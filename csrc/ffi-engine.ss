@@ -59,7 +59,10 @@
   c-kont-engine-backend-name c-kont-engine-device-name
   c-kont-engine-has-unified-memory c-kont-engine-working-set-mb
   c-kont-engine-supports-async-pipeline c-kont-engine-zero-copy-arena
-  c-kont-engine-hotswap-plan c-kont-engine-active-plan-id c-kont-engine-active-plan-refcount
+  c-kont-engine-hotswap-plan c-kont-engine-hotswap-compiled-plan
+  c-kont-engine-active-plan-id c-kont-engine-active-plan-refcount
+  c-kont-engine-active-policy-flags c-kont-engine-active-policy-epoch
+  c-kont-engine-active-policy-digest
   c-kont-engine-ticket-backend c-kont-engine-ticket-slot c-kont-engine-ticket-queue
   c-kont-engine-ticket-epoch c-kont-engine-ticket-plan
   c-kont-engine-batch-submit-async c-kont-engine-batch-await c-kont-engine-batch-exec
@@ -194,8 +197,12 @@
   c-kont-engine-supports-async-pipeline
   c-kont-engine-zero-copy-arena
   c-kont-engine-hotswap-plan
+  c-kont-engine-hotswap-compiled-plan
   c-kont-engine-active-plan-id
   c-kont-engine-active-plan-refcount
+  c-kont-engine-active-policy-flags
+  c-kont-engine-active-policy-epoch
+  c-kont-engine-active-policy-digest
   c-kont-engine-ticket-backend
   c-kont-engine-ticket-slot
   c-kont-engine-ticket-queue
@@ -549,8 +556,12 @@
               c-kont-engine-supports-async-pipeline
               c-kont-engine-zero-copy-arena
               c-kont-engine-hotswap-plan
+              c-kont-engine-hotswap-compiled-plan
               c-kont-engine-active-plan-id
               c-kont-engine-active-plan-refcount
+              c-kont-engine-active-policy-flags
+              c-kont-engine-active-policy-epoch
+              c-kont-engine-active-policy-digest
               c-kont-engine-ticket-backend
               c-kont-engine-ticket-slot
               c-kont-engine-ticket-queue
@@ -765,8 +776,17 @@
   (define c-kont-engine-supports-async-pipeline (c-lambda (kont_engine_t*) int32 "kont_engine_supports_async_pipeline"))
   (define c-kont-engine-zero-copy-arena (c-lambda (kont_engine_t*) int32 "kont_engine_zero_copy_arena"))
   (define c-kont-engine-hotswap-plan (c-lambda (kont_engine_t* int32 int32) int32 "kont_engine_hotswap_plan"))
+  (define c-kont-engine-hotswap-compiled-plan
+    (c-lambda (kont_engine_t* int32 int32
+               unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
+               unsigned-int64)
+              int32 "kont_engine_hotswap_compiled_plan"))
   (define c-kont-engine-active-plan-id (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_active_plan_id"))
   (define c-kont-engine-active-plan-refcount (c-lambda (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_refcount"))
+  (define c-kont-engine-active-policy-flags (c-lambda (kont_engine_t*) unsigned-int32 "kont_engine_active_policy_flags"))
+  (define c-kont-engine-active-policy-epoch (c-lambda (kont_engine_t*) unsigned-int32 "kont_engine_active_policy_epoch"))
+  (define c-kont-engine-active-policy-digest (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_active_policy_digest"))
   (define c-kont-engine-ticket-backend (c-lambda (kont_exec_ticket) int32 "___return(___arg1.backend_id);"))
   (define c-kont-engine-ticket-slot (c-lambda (kont_exec_ticket) int32 "___return(___arg1.slot_id);"))
   (define c-kont-engine-ticket-queue (c-lambda (kont_exec_ticket) unsigned-int64 "___return(___arg1.queue_instance);"))

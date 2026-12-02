@@ -29,15 +29,11 @@ static inline size_t mla_pad64_u8(size_t bytes) {
     return (bytes + 63u) & ~(size_t)63u;
 }
 
-static int mla_moe_cpu_opt_enabled(void) {
-    const char *v = getenv("KONTINUUM_CPU_MLA_MOE_OPT");
-    if (v && strcmp(v, "0") == 0) return 0;
-    return 1;
-}
-
-static int mla_force_parallel_enabled(void) {
-    const char *v = getenv("KONTINUUM_CPU_MLA_FORCE_PARALLEL");
-    return (v && strcmp(v, "1") == 0) ? 1 : 0;
+static inline const kont_compiled_policy_t *mla_effective_policy(const kont_compiled_policy_t *pol,
+                                                                 kont_compiled_policy_t *fallback) {
+    if (pol) return pol;
+    kont_compiled_policy_default(fallback, 1u);
+    return fallback;
 }
 
 /* =========================================================================

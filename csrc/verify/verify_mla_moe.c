@@ -309,19 +309,18 @@ static int verify_fused_moe_rmsnorm_arch(const char *backend_name, kont_model_t 
         kont_batch_ctx_destroy(bc); kont_engine_destroy(e); kont_arena_destroy(a);
         return 0;
     }
-    const char *prev_r = getenv("KONTINUUM_METAL_FUSED_MOE_RMSNORM");
-    const char *prev_f = getenv("KONTINUUM_METAL_FUSED_MOE_FFN");
-    char prev_rbuf[32] = {0}, prev_fbuf[32] = {0};
-    int had_prev_r = 0, had_prev_f = 0;
-    if (prev_r) { snprintf(prev_rbuf, sizeof(prev_rbuf), "%s", prev_r); had_prev_r = 1; }
-    if (prev_f) { snprintf(prev_fbuf, sizeof(prev_fbuf), "%s", prev_f); had_prev_f = 1; }
-
     float *l_unfused = (float *)malloc((size_t)4u * V * sizeof(float));
     float *l_fused   = (float *)malloc((size_t)4u * V * sizeof(float));
     int ok = (l_unfused != NULL && l_fused != NULL);
     for (int mode = 0; ok && mode <= 1; ++mode) {
-        setenv("KONTINUUM_METAL_FUSED_MOE_RMSNORM", mode ? "1" : "0", 1);
-        setenv("KONTINUUM_METAL_FUSED_MOE_FFN",     mode ? "1" : "0", 1);
+        kont_compiled_policy_t pol;
+        kont_compiled_policy_default(&pol, 1u);
+        if (mode) {
+            pol.fusion_flags |= (KONT_POL_FUSED_MOE_RMSNORM | KONT_POL_FORCE_MOE_RMSNORM | KONT_POL_FUSED_MOE_FFN);
+        } else {
+            pol.fusion_flags &= ~(KONT_POL_FUSED_MOE_RMSNORM | KONT_POL_FORCE_MOE_RMSNORM | KONT_POL_FUSED_MOE_FFN);
+        }
+        if (!kont_engine_hotswap_policy(e, KONT_REGIME_MIXED, 1, &pol)) ok = 0;
         kont_seq_t *seqs[4] = {0};
         for (uint32_t b = 0u; ok && b < 4u; ++b) {
             seqs[b] = kont_seq_create(a, 8u);
@@ -348,10 +347,6 @@ static int verify_fused_moe_rmsnorm_arch(const char *backend_name, kont_model_t 
     }
     if (ok && memcmp(l_unfused, l_fused, (size_t)4u * V * sizeof(float)) != 0) ok = 0;
 
-    if (had_prev_r) setenv("KONTINUUM_METAL_FUSED_MOE_RMSNORM", prev_rbuf, 1);
-    else unsetenv("KONTINUUM_METAL_FUSED_MOE_RMSNORM");
-    if (had_prev_f) setenv("KONTINUUM_METAL_FUSED_MOE_FFN", prev_fbuf, 1);
-    else unsetenv("KONTINUUM_METAL_FUSED_MOE_FFN");
     free(l_unfused); free(l_fused);
     kont_batch_ctx_destroy(bc); kont_engine_destroy(e);
     if (kont_arena_live_blocks(a) != 0u) ok = 0;
@@ -418,16 +413,15 @@ static int verify_cpu_zero_churn_and_parallel_mla_moe(const char *backend_name) 
             (void)kont_seq_release_all(seq);
         }
     } else if (ok) {
-        const char *prev_opt = getenv("KONTINUUM_CPU_MLA_MOE_OPT");
-        const char *prev_par = getenv("KONTINUUM_CPU_MLA_FORCE_PARALLEL");
-        char buf_opt[32] = {0}, buf_par[32] = {0};
-        int had_opt = 0, had_par = 0;
-        if (prev_opt) { snprintf(buf_opt, sizeof(buf_opt), "%s", prev_opt); had_opt = 1; }
-        if (prev_par) { snprintf(buf_par, sizeof(buf_par), "%s", prev_par); had_par = 1; }
-
         for (int mode = 0; ok && mode <= 1; ++mode) {
-            setenv("KONTINUUM_CPU_MLA_MOE_OPT", mode ? "1" : "0", 1);
-            setenv("KONTINUUM_CPU_MLA_FORCE_PARALLEL", mode ? "1" : "0", 1);
+            kont_compiled_policy_t pol;
+            kont_compiled_policy_default(&pol, 1u);
+            if (mode) {
+                pol.fusion_flags |= (KONT_POL_CPU_MLA_MOE_OPT | KONT_POL_CPU_MLA_FORCE_PAR);
+            } else {
+                pol.fusion_flags &= ~(KONT_POL_CPU_MLA_MOE_OPT | KONT_POL_CPU_MLA_FORCE_PAR);
+            }
+            if (!kont_engine_hotswap_policy(e, KONT_REGIME_MIXED, 1, &pol)) ok = 0;
             kont_batch_ctx_t *bc = mode ? bc_opt : bc_base;
             kont_seq_t *seqs[8] = {0};
             for (uint32_t b = 0u; ok && b < B; ++b) {
@@ -459,11 +453,6 @@ static int verify_cpu_zero_churn_and_parallel_mla_moe(const char *backend_name) 
                    kont_batch_ctx_mla_moe_cpu_scratch_bytes(bc_base) != 0u)) {
             ok = 0;
         }
-
-        if (had_opt) setenv("KONTINUUM_CPU_MLA_MOE_OPT", buf_opt, 1);
-        else unsetenv("KONTINUUM_CPU_MLA_MOE_OPT");
-        if (had_par) setenv("KONTINUUM_CPU_MLA_FORCE_PARALLEL", buf_par, 1);
-        else unsetenv("KONTINUUM_CPU_MLA_FORCE_PARALLEL");
     }
 
     free(l_base);
@@ -488,17 +477,15 @@ static int verify_metal_moe_4sg_arch(const char *backend_name, kont_model_t *m) 
     float *l_4sg = (float *)malloc((size_t)B * V * sizeof(float));
     int ok = (a && e && bc && l_1sg && l_4sg);
 
-    const char *prev_4sg = getenv("KONTINUUM_METAL_MOE_4SG");
-    const char *prev_ffn = getenv("KONTINUUM_METAL_FUSED_MOE_FFN");
-    char buf_4sg[32] = {0}, buf_ffn[32] = {0};
-    int had_4sg = 0, had_ffn = 0;
-    if (prev_4sg) { snprintf(buf_4sg, sizeof(buf_4sg), "%s", prev_4sg); had_4sg = 1; }
-    if (prev_ffn) { snprintf(buf_ffn, sizeof(buf_ffn), "%s", prev_ffn); had_ffn = 1; }
-
     for (int fused = 0; ok && fused <= 1; ++fused) {
-        setenv("KONTINUUM_METAL_FUSED_MOE_FFN", fused ? "1" : "0", 1);
         for (int use4 = 0; ok && use4 <= 1; ++use4) {
-            setenv("KONTINUUM_METAL_MOE_4SG", use4 ? "1" : "0", 1);
+            kont_compiled_policy_t pol;
+            kont_compiled_policy_default(&pol, 1u);
+            if (fused) pol.fusion_flags |= KONT_POL_FUSED_MOE_FFN;
+            else       pol.fusion_flags &= ~KONT_POL_FUSED_MOE_FFN;
+            pol.fusion_flags &= ~(KONT_POL_METAL_MOE_4SG_AUTO | KONT_POL_METAL_MOE_4SG_FORCE);
+            if (use4) pol.fusion_flags |= KONT_POL_METAL_MOE_4SG_FORCE;
+            if (!kont_engine_hotswap_policy(e, KONT_REGIME_MIXED, 1, &pol)) ok = 0;
             kont_seq_t *seqs[8] = {0};
             for (uint32_t b = 0u; ok && b < B; ++b) {
                 seqs[b] = kont_seq_create(a, 8u);
@@ -525,10 +512,6 @@ static int verify_metal_moe_4sg_arch(const char *backend_name, kont_model_t *m) 
         if (ok && memcmp(l_1sg, l_4sg, (size_t)B * V * sizeof(float)) != 0) ok = 0;
     }
 
-    if (had_4sg) setenv("KONTINUUM_METAL_MOE_4SG", buf_4sg, 1);
-    else unsetenv("KONTINUUM_METAL_MOE_4SG");
-    if (had_ffn) setenv("KONTINUUM_METAL_FUSED_MOE_FFN", buf_ffn, 1);
-    else unsetenv("KONTINUUM_METAL_FUSED_MOE_FFN");
     free(l_1sg); free(l_4sg);
     kont_batch_ctx_destroy(bc); kont_engine_destroy(e);
     if (a && kont_arena_live_blocks(a) != 0u) ok = 0;
@@ -592,16 +575,15 @@ static int verify_cpu_gqa_parallel_0ulp(const char *backend_name) {
             if (ok && kont_batch_ctx_gqa_worker_att_bytes(bc_opt) != 0u) ok = 0;
             for (uint32_t b = 0u; b < B; ++b) if (seqs[b]) (void)kont_seq_release_all(seqs[b]);
         } else if (ok) {
-            const char *prev_opt = getenv("KONTINUUM_CPU_GQA_OPT");
-            const char *prev_par = getenv("KONTINUUM_CPU_GQA_FORCE_PARALLEL");
-            char buf_opt[32] = {0}, buf_par[32] = {0};
-            int had_opt = 0, had_par = 0;
-            if (prev_opt) { snprintf(buf_opt, sizeof(buf_opt), "%s", prev_opt); had_opt = 1; }
-            if (prev_par) { snprintf(buf_par, sizeof(buf_par), "%s", prev_par); had_par = 1; }
-
             for (int mode = 0; ok && mode <= 1; ++mode) {
-                setenv("KONTINUUM_CPU_GQA_OPT", mode ? "1" : "0", 1);
-                setenv("KONTINUUM_CPU_GQA_FORCE_PARALLEL", mode ? "1" : "0", 1);
+                kont_compiled_policy_t pol;
+                kont_compiled_policy_default(&pol, 1u);
+                if (mode) {
+                    pol.fusion_flags |= (KONT_POL_CPU_GQA_OPT | KONT_POL_CPU_GQA_FORCE_PAR);
+                } else {
+                    pol.fusion_flags &= ~(KONT_POL_CPU_GQA_OPT | KONT_POL_CPU_GQA_FORCE_PAR);
+                }
+                if (!kont_engine_hotswap_policy(e, KONT_REGIME_MIXED, 1, &pol)) ok = 0;
                 kont_batch_ctx_t *bc = mode ? bc_opt : bc_base;
                 kont_seq_t *seqs[8] = {0};
                 for (uint32_t b = 0u; ok && b < B; ++b) {
@@ -632,10 +614,6 @@ static int verify_cpu_gqa_parallel_0ulp(const char *backend_name) {
                        kont_batch_ctx_gqa_worker_att_bytes(bc_base) != 0u)) {
                 ok = 0;
             }
-            if (had_opt) setenv("KONTINUUM_CPU_GQA_OPT", buf_opt, 1);
-            else unsetenv("KONTINUUM_CPU_GQA_OPT");
-            if (had_par) setenv("KONTINUUM_CPU_GQA_FORCE_PARALLEL", buf_par, 1);
-            else unsetenv("KONTINUUM_CPU_GQA_FORCE_PARALLEL");
         }
 
         free(l_base); free(l_opt);

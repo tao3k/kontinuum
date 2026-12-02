@@ -27,7 +27,9 @@
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/mode-selector
+        :tao3k/kontinuum/compiler/graph-ir/dag-lower
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/causal-dispatch
@@ -353,6 +355,7 @@
                     (error "Failed to initialize KONTINUUM_KV_DISK_DIR" disk-dir)))))
            (_ (start-kv-prefetch-worker!))
            (_ (calibrate-hardware-wave-curve! st))
+           (compiled-dag (compile-and-install-server-dag! st))
            (_ (init-online-cut-solver! st))
            (ens-hdl (start-serve-ensemble-listener! st))
            (httpd (new-http-server
@@ -375,6 +378,9 @@
                  " | Dtype: " (c-kont-dtype-name (c-kont-model-weight-dtype model))
                  " | KV: " (c-kont-dtype-name (c-kont-model-kv-dtype model))
                  " | Plan: " (c-kont-engine-active-plan-id engine)
+                 " | DAG: " (compiled-dag-policy-hex-flags compiled-dag)
+                 " (epoch=" (c-kont-engine-active-policy-epoch engine)
+                 " saved_ops=" (compiled-dag-policy-saved-dispatches compiled-dag) ")"
                  " | RSS: " (quotient (c-kont-process-rss-kb) 1024) " MB"
                  " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms"
                  (if (serve-ensemble-handle? ens-hdl)
