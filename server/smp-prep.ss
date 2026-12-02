@@ -809,7 +809,6 @@
               (lp (fx+ idx 1)))))
         n))))
 
-<<<<<<< HEAD
 ;; Persistent-pool True-SMP batch C4 Graph-KV linearization, lossless Epoch
 ;; Rebase, canonical FNV-64 content hashing, and wire projection.
 ;; Each entry in `dags-vec` is `#(root-id node-specs wire-format)` where each
