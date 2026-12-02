@@ -32,7 +32,7 @@ zero =libtorch= glue; all local modules mounted declaratively via
    mixed-precision frontier Safetensors (=BF16= + =2D-FP8= + OCP =MXFP4=), and
    multi-core 0-ULP SIMD 2D block-scaled FP8 + =4B x 4N= batch-tiled CPU
    microkernels
-   ([[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]--[[file:dev/architecture/adr-0039-scheme-control-plane-sovereignty-and-true-smp-constitution.org][ADR-0039]]),
+   ([[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]--[[file:dev/architecture/adr-0040-gambit-smp-concurrent-prep-scheme-oracles-and-cbmc-arena-spec.org][ADR-0040]]),
    and fail-closed linear custody separating same-backend batch-invariant
    =Audit0ULP= (=deterministic_gemm=1=) from opt-in bare-device-pointer
    =FastCommodity= vendor GEMM (=MPSMatrixMultiplication= via

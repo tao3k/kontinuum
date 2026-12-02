@@ -8,6 +8,8 @@
         (prefix-in :clan/poo/testing/property/generator gen.)
         (only-in :clan/poo/testing/property/test require-passed)
         :tao3k/kontinuum/compiler/graph-ir/dag-lower
+        :tao3k/kontinuum/models/oracles/core-oracles
+        :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/init)
 (export graph-ir-test)
@@ -277,4 +279,212 @@
         (check (c-kont-arena-live-blocks arena) => 0)
         (c-kont-arena-destroy arena)
         (c-kont-model-destroy m)
-        (require-passed rep-dag)))))
+        (require-passed rep-dag)))
+
+    (test-case "ADR-0040 PBT: pure-Scheme spec-propose oracles match native C11 100% bit-exact (150 cases)"
+      (let* ((gen-spec
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 1 40)   ;; hist-len
+                      (gen.generator-integer-range 2 7)    ;; alphabet
+                      (gen.generator-integer-range 0 8)    ;; max-w
+                      (gen.generator-integer-range 1 6)    ;; min-ngram
+                      (gen.generator-integer-range 1 5)    ;; max-branches
+                      (gen.generator-integer-range 1 99999)))) ;; seed
+             (spec-prop
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 6)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-spec
+                (lambda (tup)
+                  (let* ((hlen (list-ref tup 0))
+                         (alph (list-ref tup 1))
+                         (max-w (list-ref tup 2))
+                         (min-n (list-ref tup 3))
+                         (max-br (list-ref tup 4))
+                         (sd (list-ref tup 5))
+                         (hv (make-vector hlen 0))
+                         (hs32 (make-s32vector hlen 0)))
+                    (let lp ((i 0) (st sd))
+                      (when (< i hlen)
+                        (let* ((nxt (modulo (+ (* st 1103515245) 12345) 2147483647))
+                               (tok (modulo nxt alph)))
+                          (vector-set! hv i tok)
+                          (s32vector-set! hs32 i tok)
+                          (lp (+ i 1) nxt))))
+                    ;; 1. N-gram single-draft exact parity (Scheme oracle vs C11)
+                    (let* ((sch (oracle-spec-propose-ngram hv max-w min-n))
+                           (cbuf (make-s32vector (max 1 max-w) 0))
+                           (cn (c-kont-spec-propose-ngram-s32 hs32 hlen max-w min-n cbuf))
+                           (ng-ok?
+                            (and (= cn (vector-length sch))
+                                 (let cmp ((k 0))
+                                   (cond
+                                    ((= k cn) #t)
+                                    ((not (= (vector-ref sch k) (s32vector-ref cbuf k))) #f)
+                                    (else (cmp (+ k 1)))))))
+                           ;; 2. Multi-branch tree proposer exact parity
+                           (sch-brs (oracle-spec-propose-tree-branches hv max-w min-n max-br))
+                           (cap (min 4 max-br))
+                           (tbuf (make-s32vector (max 1 (* cap (max 1 max-w))) 0))
+                           (tlens (make-u32vector (max 1 cap) 0))
+                           (cbr (c-kont-spec-propose-tree-s32 hs32 hlen max-w min-n max-br tbuf tlens))
+                           (tree-ok?
+                            (and (= cbr (length sch-brs))
+                                 (let bcmp ((b 0) (rem sch-brs) (seen '()))
+                                   (if (null? rem)
+                                     #t
+                                     (let* ((sv (car rem))
+                                            (clen (u32vector-ref tlens b))
+                                            (lead (vector-ref sv 0)))
+                                       (and (= clen (vector-length sv))
+                                            (not (memv lead seen))
+                                            (let ecmp ((k 0))
+                                              (cond
+                                               ((= k clen) #t)
+                                               ((not (= (vector-ref sv k)
+                                                        (s32vector-ref tbuf (+ (* b max-w) k)))) #f)
+                                               (else (ecmp (+ k 1)))))
+                                            (bcmp (+ b 1) (cdr rem) (cons lead seen)))))))))
+                      (and ng-ok? tree-ok?))))
+                spec-prop
+                name: 'scheme-oracle-vs-c11-spec-propose
+                cases: 150 seed: 20260440)))
+        (require-passed rep)))
+
+    (test-case "ADR-0040 PBT: pure-Scheme MXFP4, Softmax, RoPE, RMSNorm & spec-verify algebraic laws (100 cases)"
+      (let* ((gen-num
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 0 255)  ;; e8m0
+                      (gen.generator-integer-range 0 15)   ;; nib
+                      (gen.generator-integer-range 0 32)   ;; pos
+                      (gen.generator-integer-range 0 12)   ;; cur-pos
+                      (gen.generator-integer-range 1 6)    ;; draft-len
+                      (gen.generator-integer-range 1 99999))))
+             (spec-num
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 6)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-num
+                (lambda (tup)
+                  (let* ((e (list-ref tup 0))
+                         (nib (list-ref tup 1))
+                         (pos (list-ref tup 2))
+                         (cpos (list-ref tup 3))
+                         (dlen (list-ref tup 4))
+                         (sd (list-ref tup 5))
+                         ;; 1. MXFP4 fail-closed e=255 -> 0.0 & sign symmetry
+                         (b17 (make-vector 17 (modulo sd 256)))
+                         (_ (vector-set! b17 0 e))
+                         (dq (oracle-mxfp4-dequant-block b17))
+                         (mxfp4-ok?
+                          (and (= (vector-length dq) 32)
+                               (= (abs (oracle-mxfp4-e2m1-to-f32 nib))
+                                  (abs (oracle-mxfp4-e2m1-to-f32 (bitwise-xor nib 8))))
+                               (if (= e 255)
+                                 (let lp ((i 0))
+                                   (if (= i 32) #t (and (= (vector-ref dq i) 0.0) (lp (+ i 1)))))
+                                 (> (oracle-e8m0-to-f32 e) 0.0))))
+                         ;; 2. Softmax simplex & shift invariance
+                         (v (vector (* 0.1 (- (modulo sd 20) 10))
+                                    (* 0.1 (- (modulo (+ sd 7) 20) 10))
+                                    (* 0.1 (- (modulo (+ sd 13) 20) 10))
+                                    (* 0.1 (- (modulo (+ sd 19) 20) 10))))
+                         (shift 3.5)
+                         (vs (vector (+ (vector-ref v 0) shift) (+ (vector-ref v 1) shift)
+                                     (+ (vector-ref v 2) shift) (+ (vector-ref v 3) shift)))
+                         (p1 (oracle-softmax-f32 v))
+                         (p2 (oracle-softmax-f32 vs))
+                         (psum (+ (vector-ref p1 0) (vector-ref p1 1) (vector-ref p1 2) (vector-ref p1 3)))
+                         (sm-ok?
+                          (and (< (abs (- psum 1.0)) 1e-9)
+                               (< (abs (- (vector-ref p1 0) (vector-ref p2 0))) 1e-9)
+                               (>= (vector-ref p1 0) 0.0)))
+                         ;; 3. RoPE NeoX & Interleaved Euclidean norm preservation
+                         (norm2 (lambda (u)
+                                  (+ (* (vector-ref u 0) (vector-ref u 0))
+                                     (* (vector-ref u 1) (vector-ref u 1))
+                                     (* (vector-ref u 2) (vector-ref u 2))
+                                     (* (vector-ref u 3) (vector-ref u 3)))))
+                         (rn (oracle-rope-neox-f32 v 4 pos 10000.0))
+                         (ri (oracle-rope-interleaved-f32 v 4 pos 10000.0))
+                         (rope-ok?
+                          (and (< (abs (- (norm2 rn) (norm2 v))) 1e-9)
+                               (< (abs (- (norm2 ri) (norm2 v))) 1e-9)))
+                         ;; 4. Greedy verify + keep_blks conservation
+                         (dr (make-vector dlen (modulo sd 5)))
+                         (orac (make-vector (+ dlen 1) (modulo (+ sd 1) 5)))
+                         (acc (oracle-spec-verify-greedy dr orac))
+                         (alen (vector-length acc))
+                         (tpb 4)
+                         (kb (oracle-spec-keep-blocks cpos alen tpb))
+                         (tb (oracle-spec-keep-blocks cpos (+ dlen 1) tpb))
+                         (spec-ok?
+                          (and (<= 1 alen) (<= alen (+ dlen 1))
+                               (<= 1 kb) (<= kb tb)
+                               (< (quotient (+ cpos alen -1) tpb) kb))))
+                    (and mxfp4-ok? sm-ok? rope-ok? spec-ok?)))
+                spec-num
+                name: 'scheme-core-oracles-algebraic-laws
+                cases: 100 seed: 20260441)))
+        (require-passed rep)))
+
+    (test-case "ADR-0040 PBT: Gambit-SMP concurrent host prep is bit-exact across workers=1 vs workers=4 (40 cases)"
+      (let* ((gen-smp
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 1 16)    ;; batch-n
+                      (gen.generator-integer-range 1 99999))))
+             (spec-smp
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 2)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-smp
+                (lambda (tup)
+                  (let* ((bn (list-ref tup 0))
+                         (sd (list-ref tup 1))
+                         (hists (make-vector bn '#()))
+                         (s32s (make-vector bn (make-s32vector 1 0)))
+                         (bs-specs (make-vector bn '(() . ())))
+                         (ojobs (make-vector bn #f)))
+                    (let lp ((i 0))
+                      (when (< i bn)
+                        (let ((h (make-vector 16 0))
+                              (hs (make-s32vector 16 0)))
+                          (let jlp ((j 0))
+                            (when (< j 16)
+                              (let ((tok (modulo (+ sd (* i 7) (* j 3)) 4)))
+                                (vector-set! h j tok)
+                                (s32vector-set! hs j tok))
+                              (jlp (+ j 1))))
+                          (vector-set! hists i h)
+                          (vector-set! s32s i hs)
+                          (vector-set! bs-specs i
+                                       (cons (list (modulo (+ sd i) 1024) (modulo (+ sd i 17) 1024))
+                                             (list (modulo (+ sd i 17) 1024))))
+                          (vector-set! ojobs i
+                                       (vector (vector 0.2 -0.3 0.5 -0.1)
+                                               (vector 1.0 1.0 1.0 1.0)
+                                               (vector 0.4 -0.2 0.1 0.3)
+                                               (vector 0.5 0.5 0.5 0.5)
+                                               (make-vector 17 127)
+                                               (+ 1 i))))
+                        (lp (+ i 1))))
+                    (let ((p1 (smp-parallel-propose-drafts hists 4 2 1))
+                          (p4 (smp-parallel-propose-drafts hists 4 2 4))
+                          (c1 (smp-parallel-propose-drafts-c11 s32s 4 2 1))
+                          (c4 (smp-parallel-propose-drafts-c11 s32s 4 2 4))
+                          (b1 (smp-parallel-compile-bitsets 1024 bs-specs 1))
+                          (b4 (smp-parallel-compile-bitsets 1024 bs-specs 4))
+                          (o1 (smp-parallel-eval-oracles ojobs 1))
+                          (o4 (smp-parallel-eval-oracles ojobs 4)))
+                      (and (equal? p1 p4)
+                           (equal? p1 c1)
+                           (equal? c1 c4)
+                           (equal? b1 b4)
+                           (equal? o1 o4)))))
+                spec-smp
+                name: 'gambit-smp-host-prep-determinism
+                cases: 40 seed: 20260442)))
+        (require-passed rep)))))

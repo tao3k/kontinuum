@@ -17,7 +17,10 @@
     "csrc/ffi"))
 
 (def +server-lib-modules+
-  '("runtime/evolution/atomic"
+  '("runtime/concurrency/atomic"
+    "runtime/concurrency/control"
+    "runtime/concurrency/nursery"
+    "runtime/evolution/atomic"
     "runtime/temporal-causality/store"
     "runtime/evidence/store"
     "runtime/evolution/engine"
@@ -31,6 +34,8 @@
     "compiler/contract-decoder/tool-call-compiler"
     "compiler/ascent-scheduler/admission"
     "models/looped-depth/oracles"
+    "models/oracles/core-oracles"
+    "server/smp-prep"
     "server/route-contract"
     "server/http-json"
     "server/sampler-config"
