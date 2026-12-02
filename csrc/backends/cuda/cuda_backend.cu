@@ -332,6 +332,7 @@ __global__ void kont_cu_gemm_q4_0ulp_b4(const float *__restrict__ A, const uint8
 }
 
 #include "cuda_mla_moe.cuh"
+#include "cuda_tiled_gemm.cuh"
 #include "cuda_hybrid_ssm.cuh"
 #include "cuda_exec.cuh"
 
@@ -424,9 +425,9 @@ static const kont_backend_ops_t g_cuda_backend_ops = {
     .batch_logits_ptr    = cuda_logits_ptr,
     .verify_0ulp         = cuda_verify_0ulp,
     .bench_bitset_152k   = NULL,
-    .gpu_timeline_stats  = NULL,
-    .gpu_timeline_reset  = NULL,
-    .set_wake_fd         = NULL,
+    .gpu_timeline_stats  = cuda_gpu_timeline_stats,
+    .gpu_timeline_reset  = cuda_gpu_timeline_reset,
+    .set_wake_fd         = cuda_set_wake_fd,
     .ticket_status       = cuda_ticket_status
 };
 
@@ -447,7 +448,8 @@ extern "C" void kont_cuda_backend_register(void) {
     for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
         kont_registry_register_kernel(&entries[i]);
     }
-    /* Certified 0-ULP 8-dtype x {F32, F16, Q8_0} KV matrix for `kont_cu_matvec_8dt_0ulp` (ADR-0024). */
+    /* Certified 0-ULP 8-dtype x {F32, F16, Q8_0} KV matrix for `kont_cu_matvec_8dt_0ulp` (B=1, ADR-0024)
+     * and `kont_cu_gemm_tiled_8dt_0ulp` (B>=2 SMEM tiled, ADR-0028). */
     static const kont_dtype_t k_wdt[8] = {
         KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3,
         KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K
@@ -455,11 +457,16 @@ extern "C" void kont_cuda_backend_register(void) {
     static const kont_dtype_t k_kvdt[3] = { KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q8_0 };
     for (size_t w = 0u; w < 8u; ++w) {
         for (size_t k = 0u; k < 3u; ++k) {
-            kont_kernel_entry_t e = {
+            kont_kernel_entry_t e_mv = {
                 { KONT_BACKEND_CUDA, KONT_OP_GEMM, k_wdt[w], KONT_DTYPE_F32, k_kvdt[k], 1u },
                 "kont_cu_matvec_8dt_0ulp", 1u, 1u, 0u, 10u, NULL
             };
-            kont_registry_register_kernel(&e);
+            kont_registry_register_kernel(&e_mv);
+            kont_kernel_entry_t e_tl = {
+                { KONT_BACKEND_CUDA, KONT_OP_GEMM, k_wdt[w], KONT_DTYPE_F32, k_kvdt[k], 1u },
+                "kont_cu_gemm_tiled_8dt_0ulp", 1u, 2u, 0u, 15u, NULL
+            };
+            kont_registry_register_kernel(&e_tl);
         }
     }
 }

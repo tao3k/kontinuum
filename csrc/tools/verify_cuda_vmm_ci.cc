@@ -13,6 +13,8 @@
  *        `kont_cu_rope_kv_scatter` (both Qwen3 NeoX and Llama-3 interleaved RoPE).
  */
 
+#include <fcntl.h>
+
 #define KONT_ENABLE_CUDA 1
 #define KONT_CUDA_CI_HOST_HARNESS 1
 
@@ -588,6 +590,129 @@ static int verify_cuda_fp8_blockscale_and_async_grouped_moe(void) {
     return 0;
 }
 
+static int verify_cuda_tiled_gemm_wakefd_and_timeline(void) {
+    /* 1. Shared-memory tiled 8-dtype GEMM (`BM=8, BN=16, BK=32`) vs matvec memcmp==0
+     *    across all 8 dtypes + parametric `[64, 64]` block-scaled FP8 for B in {1, 4, 13}
+     *    and non-tile-multiple N=19, K=256 (ADR-0028). */
+    const uint32_t N = 19u, K = 256u;
+    const uint32_t batches[3] = { 1u, 4u, 13u };
+    std::vector<float> A(13u * K), W_f32(N * K);
+    for (uint32_t b = 0u; b < 13u; ++b)
+        for (uint32_t k = 0u; k < K; ++k)
+            A[(size_t)b * K + k] = 0.15f * std::sin((float)(b * 17u + k * 3u + 1u));
+    for (uint32_t n = 0u; n < N; ++n)
+        for (uint32_t k = 0u; k < K; ++k)
+            W_f32[(size_t)n * K + k] = 0.2f * std::cos((float)(n * 11u + k * 5u + 2u));
+
+    static const kont_dtype_t k_dts[8] = {
+        KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q4_0, KONT_DTYPE_BF16,
+        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K
+    };
+    for (int di = 0; di < 9; ++di) {
+        kont_dtype_t dt = (di < 8) ? k_dts[di] : KONT_DTYPE_FP8_E4M3;
+        std::vector<uint8_t> W_vec;
+        uint8_t *w_raw = NULL;
+        uint64_t q4_off = 0ULL;
+        const uint8_t *W_ptr = NULL;
+        if (di < 8) {
+            w_raw = alloc_quant_mat_ci(W_f32.data(), N, K, dt, &q4_off);
+            CHECK(w_raw != NULL);
+            W_ptr = w_raw;
+        } else {
+            /* Parametric [64, 64] 2D block-scaled FP8 with alternating scale factors */
+            size_t fp8_b = (size_t)N * K;
+            size_t afp8  = (fp8_b + 15u) & ~(size_t)15u;
+            uint32_t br = 64u, bc = 64u;
+            uint32_t srows = (N + br - 1u) / br;
+            uint32_t scols = (K + bc - 1u) / bc;
+            W_vec.assign(afp8 + 16u + (size_t)srows * scols * sizeof(float), 0u);
+            CHECK(kont_quantize_f32_to_dtype(W_f32.data(), N, K, KONT_DTYPE_FP8_E4M3, W_vec.data()) == 1);
+            uint32_t meta[4] = { br, bc, scols, 0u };
+            std::memcpy(W_vec.data() + afp8, meta, sizeof(meta));
+            float *sc = (float *)(W_vec.data() + afp8 + 16u);
+            for (uint32_t i = 0u; i < srows * scols; ++i) sc[i] = (i & 1u) ? 2.5f : 0.25f;
+            q4_off = (uint64_t)afp8;
+            W_ptr = W_vec.data();
+        }
+        std::vector<float> C_b1_row0(N, 0.0f);
+        for (int bi = 0; bi < 3; ++bi) {
+            uint32_t B = batches[bi];
+            std::vector<float> C_mv((size_t)B * N, 0.0f), C_tl((size_t)B * N, 0.0f);
+            for (uint32_t b = 0u; b < B; ++b) {
+                for (uint32_t n = 0u; n < N; ++n) {
+                    blockIdx = dim3(n, b, 0u); threadIdx = dim3(0u, 0u, 0u);
+                    kont_cu_matvec_8dt_0ulp(A.data(), W_ptr, C_mv.data(), B, N, K, (uint32_t)dt, q4_off);
+                }
+            }
+            cu_launch_gemm_tiled(NULL, A.data(), W_ptr, C_tl.data(), B, N, K, (uint32_t)dt, q4_off);
+            CHECK(std::memcmp(C_mv.data(), C_tl.data(), (size_t)B * N * sizeof(float)) == 0);
+            if (bi == 0) std::memcpy(C_b1_row0.data(), C_tl.data(), (size_t)N * sizeof(float));
+            else CHECK(std::memcmp(C_b1_row0.data(), C_tl.data(), (size_t)N * sizeof(float)) == 0);
+        }
+        std::free(w_raw);
+    }
+
+    /* 2. Real POSIX pipe `set_wake_fd` (`cudaLaunchHostFunc`) & `gpu_timeline_stats` / `reset` */
+    int pfd[2] = { -1, -1 };
+    CHECK(pipe(pfd) == 0);
+    CHECK(fcntl(pfd[0], F_SETFL, O_NONBLOCK) == 0);
+    CHECK(fcntl(pfd[1], F_SETFL, O_NONBLOCK) == 0);
+
+    kont_model_t *m = kont_model_create_mla_moe(
+        1u, 128u, 4u, 32u, 16u, 16u, 4u, 2u, 64u, 64u, 64u, 8u, 202628ULL);
+    CHECK(m != NULL);
+    kont_arena_t *a = kont_arena_create(32u, kont_model_kv_block_bytes(m));
+    kont_engine_t *eng = a ? kont_engine_create("cuda", m, a, 4u, 32u) : NULL;
+    kont_batch_ctx_t *bc = kont_batch_ctx_create(m, 4u, 32u);
+    CHECK(a && eng && bc);
+
+    const uint32_t cb_before = g_cuda_stream_mock.host_callbacks;
+    const uint32_t el_before = g_cuda_stream_mock.elapsed_queries;
+    kont_engine_set_wake_fd(eng, pfd[1]);
+    kont_seq_t *s0 = kont_seq_create(a, 4u);
+    kont_seq_t *s1 = kont_seq_create(a, 4u);
+    CHECK(s0 && s1);
+
+    kont_batch_reset(bc); kont_batch_push(bc, s0, 0u, 3, NULL);
+    kont_exec_ticket_t t0 = kont_engine_submit_ticket(eng, bc, 1, 1);
+    CHECK(t0.slot_id >= 0);
+    kont_batch_reset(bc); kont_batch_push(bc, s1, 0u, 5, NULL); kont_batch_push(bc, s1, 1u, 7, NULL);
+    kont_exec_ticket_t t1 = kont_engine_submit_ticket(eng, bc, 1, 1);
+    CHECK(t1.slot_id >= 0 && t1.slot_id != t0.slot_id);
+
+    uint8_t wake_bytes[4] = { 0, 0, 0, 0 };
+    ssize_t nread = read(pfd[0], wake_bytes, sizeof(wake_bytes));
+    CHECK(nread == 2);
+    CHECK(g_cuda_stream_mock.host_callbacks >= cb_before + 2u);
+    CHECK(kont_engine_await_ticket(eng, t0, bc) == 1);
+    CHECK(kont_engine_await_ticket(eng, t1, bc) == 2);
+
+    kont_gpu_timeline_stats_t ts;
+    std::memset(&ts, 0, sizeof(ts));
+    CHECK(kont_engine_gpu_timeline_stats(eng, &ts) == 1);
+    CHECK(ts.cmd_count == 2ULL);
+    CHECK(ts.gpu_active_ms_total > 0.0);
+    CHECK(ts.last_gpu_active_ms > 0.0);
+    CHECK(g_cuda_stream_mock.elapsed_queries >= el_before + 2u);
+
+    kont_engine_gpu_timeline_reset(eng);
+    CHECK(kont_engine_gpu_timeline_stats(eng, &ts) == 1);
+    CHECK(ts.cmd_count == 0ULL && ts.gpu_active_ms_total == 0.0);
+
+    kont_engine_set_wake_fd(eng, -1);
+    close(pfd[0]); close(pfd[1]);
+    (void)kont_seq_release_all(s0);
+    (void)kont_seq_release_all(s1);
+    kont_batch_ctx_destroy(bc);
+    kont_engine_destroy(eng);
+    CHECK(g_cuda_stream_mock.live_streams == 0u);
+    CHECK(g_cuda_stream_mock.live_events  == 0u);
+    CHECK(kont_arena_live_blocks(a) == 0u);
+    kont_arena_destroy(a);
+    kont_model_destroy(m);
+    return 0;
+}
+
 int main(void) {
     kont_cuda_backend_register();
 
@@ -598,7 +723,11 @@ int main(void) {
     CHECK(info.available == 1);
     CHECK(info.backend_id == KONT_BACKEND_CUDA);
     CHECK(info.supports_async_pipeline == 1);
-    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 34u);
+    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 58u);
+    const char *k_fp8_b1 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 1);
+    const char *k_fp8_b4 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 4);
+    CHECK(k_fp8_b1 && std::strcmp(k_fp8_b1, "kont_cu_matvec_8dt_0ulp") == 0);
+    CHECK(k_fp8_b4 && std::strcmp(k_fp8_b4, "kont_cu_gemm_tiled_8dt_0ulp") == 0);
 
     const char *k_rms  = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F16,  1, 1);
     const char *k_hrms = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F32,  1, 1);
@@ -639,7 +768,10 @@ int main(void) {
     /* 7. Parametric 2D Block-Scaled FP8 + Dual-Stream Async Events + Token-Grouped MoE (ADR-0027) */
     CHECK(verify_cuda_fp8_blockscale_and_async_grouped_moe() == 0);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=34 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_8dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok)\n",
+    /* 8. SMEM Tiled 8-Dtype GEMM + POSIX pipe wake_fd + GPU Timeline Stats (ADR-0028) */
+    CHECK(verify_cuda_tiled_gemm_wakefd_and_timeline() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=58 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_8dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok)\n",
                 info.device_name);
     return 0;
 }

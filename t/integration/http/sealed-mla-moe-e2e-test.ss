@@ -37,15 +37,18 @@
     (with-catch void (lambda () (close-port proc)))
     rc))
 
-(def (%launch-server serve-bin gguf-path backend disk-dir port)
+(def (%launch-server serve-bin model-path backend disk-dir port (dtype-req #f))
   (let ((env-args
           (append
             (list (string-append "KONTINUUM_PORT=" (number->string port))
-                  (string-append "KONTINUUM_MODEL_DIR=" gguf-path)
+                  (string-append "KONTINUUM_MODEL_DIR=" model-path)
                   (string-append "KONTINUUM_BACKEND=" backend)
                   "KONTINUUM_KV_DTYPE=q8_0"
                   "KONTINUUM_ARENA_BLOCKS=128"
                   "KONTINUUM_MAX_SEQ_LEN=256")
+            (if dtype-req
+              (list (string-append "KONTINUUM_DTYPE=" dtype-req))
+              '())
             (if disk-dir
               (list (string-append "KONTINUUM_KV_DISK_DIR=" disk-dir)
                     "KONTINUUM_KV_DISK_MAX_MB=32")
@@ -58,9 +61,9 @@
             stdout-redirection: #t
             stderr-redirection: #t))))
 
-(def (%run-live-gguf-suite! serve-bin gguf-path backend expected-arch expected-qkn? disk-dir)
+(def (%run-live-gguf-suite! serve-bin model-path backend expected-arch expected-qkn? disk-dir (dtype-req #f))
   (let* ((port (%pick-free-port))
-         (proc (%launch-server serve-bin gguf-path backend disk-dir port))
+         (proc (%launch-server serve-bin model-path backend disk-dir port dtype-req))
          (long-prompt
            (string-append
              "Kontinuum orthogonal frontier inference test: "
@@ -83,6 +86,11 @@
           (check (%hget h "has_qk_norm") => expected-qkn?)
           (check (%hget h "kv_dtype") => "q8_0")
           (check (%hget h "batch_invariant_0ulp") => #t))
+
+        ;; 1b. /v1/models advertises active model cleanly
+        (let-values (((sm0 m0) (%http-json port "GET" "/v1/models")))
+          (check sm0 => 200)
+          (check (pair? (%hget m0 "data")) => #t))
 
         ;; 2. Non-streaming greedy decode (with long prompt so DSA >= 4 blocks & Tier-3 Disk persist!)
         (let-values (((st1 r1)
@@ -174,4 +182,32 @@
           (finally
             (%rm-rf! dir-mla)
             (%rm-rf! dir-gqa)
-            (%rm-rf! disk-dir)))))))
+            (%rm-rf! disk-dir)))))
+
+    (test-case "ADR-0028 Live parametric [64,64] block-scaled FP8 safetensors DSA-MLA+MoE & GQA+MoE (Metal == CPU)"
+      (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
+             (tag (number->string (inexact->exact (floor (* (time->seconds (current-time)) 1000.0)))))
+             (dir-mla-fp8 (string-append "/tmp/kont-e2e-mla-fp8blk-" tag))
+             (dir-gqa-fp8 (string-append "/tmp/kont-e2e-gqa-fp8blk-" tag))
+             (has-metal (= (c-kont-backend-available "metal") 1)))
+        (check (file-exists? serve-bin) => #t)
+        (%rm-rf! dir-mla-fp8)
+        (%rm-rf! dir-gqa-fp8)
+        (try
+          ;; Emit [64, 64] parametric 2D block-scaled FP8 safetensors directories + tokenizer.json
+          (check (c-kont-emit-mla-moe-e2e-fixture "dsa-mla-moe-fp8blk" dir-mla-fp8 64) => 1)
+          (check (c-kont-emit-mla-moe-e2e-fixture "gqa-qknorm-moe-fp8blk" dir-gqa-fp8 64) => 1)
+
+          ;; Serve directly with ZERO edits to server/*.ss or bin/kontinuum-serve.ss
+          (let ((cpu-mla (%run-live-gguf-suite! serve-bin dir-mla-fp8 "cpu" "mla-moe" #f #f "fp8_e4m3")))
+            (when has-metal
+              (let ((metal-mla (%run-live-gguf-suite! serve-bin dir-mla-fp8 "metal" "mla-moe" #f #f "fp8_e4m3")))
+                (check metal-mla => cpu-mla))))
+
+          (let ((cpu-gqa (%run-live-gguf-suite! serve-bin dir-gqa-fp8 "cpu" "gqa-moe" #t #f "fp8_e4m3")))
+            (when has-metal
+              (let ((metal-gqa (%run-live-gguf-suite! serve-bin dir-gqa-fp8 "metal" "gqa-moe" #t #f "fp8_e4m3")))
+                (check metal-gqa => cpu-gqa))))
+          (finally
+            (%rm-rf! dir-mla-fp8)
+            (%rm-rf! dir-gqa-fp8)))))))

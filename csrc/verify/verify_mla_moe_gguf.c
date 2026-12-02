@@ -488,8 +488,11 @@ double kont_bench_mla_moe_ms(const char *backend_name, int32_t is_mla,
 int32_t kont_emit_mla_moe_e2e_fixture(const char *kind, const char *out_dir, int32_t target_dtype) {
     if (!kind || !out_dir) return 0;
     int is_mla = -1;
-    if (strcmp(kind, "dsa-mla-moe") == 0)         is_mla = 1;
-    else if (strcmp(kind, "gqa-qknorm-moe") == 0) is_mla = 0;
+    int is_fp8_blk = 0;
+    if (strcmp(kind, "dsa-mla-moe") == 0)               { is_mla = 1; }
+    else if (strcmp(kind, "gqa-qknorm-moe") == 0)       { is_mla = 0; }
+    else if (strcmp(kind, "dsa-mla-moe-fp8blk") == 0)   { is_mla = 1; is_fp8_blk = 1; }
+    else if (strcmp(kind, "gqa-qknorm-moe-fp8blk") == 0){ is_mla = 0; is_fp8_blk = 1; }
     else return 0;
 
     if (mkdir(out_dir, 0755) != 0 && errno != EEXIST) return 0;
@@ -510,12 +513,32 @@ int32_t kont_emit_mla_moe_e2e_fixture(const char *kind, const char *out_dir, int
     int32_t eos_id = -1;
     build_moe_fixture_vocab(tok_buf, tok_ptrs, tok_types, &eos_id);
 
-    char gpath[512], tpath[512];
-    snprintf(gpath, sizeof(gpath), "%s/model.gguf", out_dir);
+    char tpath[512];
     snprintf(tpath, sizeof(tpath), "%s/tokenizer.json", out_dir);
 
-    int ok = kont_model_save_gguf_ex(m, gpath, target_dtype, tok_ptrs, tok_types, KONT_MOE_FIXTURE_VOCAB, eos_id)
+    int ok = 0;
+    if (is_fp8_blk) {
+        uint32_t bs = (target_dtype > 0) ? (uint32_t)target_dtype : 64u;
+        /* Amplify alternating 2D blocks so block-wise *.weight_scale_inv is actively exercised. */
+        for (uint32_t l = 0u; l < m->n_layers; ++l) {
+            float *wo = m->layers[l].wo;
+            if (wo) {
+                for (uint32_t r = 0u; r < m->hidden_dim; ++r) {
+                    for (uint32_t c = 0u; c < m->hidden_dim; ++c) {
+                        uint32_t par = ((r / bs) + (c / bs)) & 1u;
+                        wo[(size_t)r * m->hidden_dim + c] *= par ? 4.0f : 0.25f;
+                    }
+                }
+            }
+        }
+        ok = kont_model_save_safetensors_fp8_block_dir(m, out_dir, bs, bs)
           && write_moe_tokenizer_json(tpath, tok_ptrs);
+    } else {
+        char gpath[512];
+        snprintf(gpath, sizeof(gpath), "%s/model.gguf", out_dir);
+        ok = kont_model_save_gguf_ex(m, gpath, target_dtype, tok_ptrs, tok_types, KONT_MOE_FIXTURE_VOCAB, eos_id)
+          && write_moe_tokenizer_json(tpath, tok_ptrs);
+    }
     kont_model_destroy(m);
     return ok ? 1 : 0;
 }

@@ -111,27 +111,45 @@ static int attach_moe_expert_scales(const kont_hf_shards_t *hs, uint32_t layer,
     if (kont_hf_shards_find(hs, tname, &sh, dstr, &s0, &s1)) {
         return attach_single_scale(hs, tname, wt, E * exp_rows, cols, br, bc);
     }
-    /* Per-expert `model.layers.{l}.mlp.experts.{e}.{proj}_proj.weight_scale_inv` */
+    /* Per-expert `model.layers.{l}.mlp.experts.{e}.{proj}_proj.weight_scale_inv`.
+     * When `exp_rows % br != 0`, use exact GCD refinement `g = gcd(exp_rows, br)`:
+     * since `g | exp_rows` and `g | br` (`br = k * g`), repeating each expert's
+     * scale row into `exp_rows / g` rows lets `(e * exp_rows + r) / g` index
+     * `expert_e[(r / g) / k] == expert_e[r / br]` bit-exact with zero kernel edits! */
     snprintf(tname, sizeof(tname), "model.layers.%u.mlp.experts.0.%s_proj.weight_scale_inv", layer, proj);
     if (!kont_hf_shards_find(hs, tname, &sh, dstr, &s0, &s1)) return 1;
-    if ((exp_rows % br) != 0u) return 0; /* Per-expert stacking requires block-aligned expert rows. */
-    uint32_t exp_sr = exp_rows / br;
-    uint32_t scols  = ceil_div_u32(cols, bc);
-    size_t per_exp  = (size_t)exp_sr * scols;
-    float *buf = (float *)malloc((size_t)E * per_exp * sizeof(float));
-    if (!buf) return 0;
+    uint32_t g = exp_rows, b_tmp = br;
+    while (b_tmp != 0u) { uint32_t t = g % b_tmp; g = b_tmp; b_tmp = t; }
+    if (g == 0u) return 0;
+    uint32_t k_sub    = br / g;
+    uint32_t src_sr   = ceil_div_u32(exp_rows, br);
+    uint32_t dst_sr   = exp_rows / g;
+    uint32_t scols    = ceil_div_u32(cols, bc);
+    size_t   src_per  = (size_t)src_sr * scols;
+    size_t   dst_per  = (size_t)dst_sr * scols;
+    float *buf = (float *)malloc((size_t)E * dst_per * sizeof(float));
+    float *tmp = (k_sub > 1u) ? (float *)malloc(src_per * sizeof(float)) : NULL;
+    if (!buf || (k_sub > 1u && !tmp)) { free(buf); free(tmp); return 0; }
     for (uint32_t e = 0u; e < E; ++e) {
         snprintf(tname, sizeof(tname), "model.layers.%u.mlp.experts.%u.%s_proj.weight_scale_inv", layer, e, proj);
+        float *dst_e = buf + (size_t)e * dst_per;
+        float *dec_target = (k_sub > 1u) ? tmp : dst_e;
         if (!kont_hf_shards_find(hs, tname, &sh, dstr, &s0, &s1) ||
             s1 < s0 || s1 > hs->shards[sh].data_size ||
-            !decode_scale_tensor_f32(hs->shards[sh].data_base + s0, s1 - s0, dstr,
-                                     buf + (size_t)e * per_exp, per_exp)) {
-            free(buf);
+            !decode_scale_tensor_f32(hs->shards[sh].data_base + s0, s1 - s0, dstr, dec_target, src_per)) {
+            free(buf); free(tmp);
             return 0;
         }
+        if (k_sub > 1u) {
+            for (uint32_t j = 0u; j < dst_sr; ++j) {
+                uint32_t sb = j / k_sub;
+                memcpy(dst_e + (size_t)j * scols, tmp + (size_t)sb * scols, (size_t)scols * sizeof(float));
+            }
+        }
     }
+    free(tmp);
     wt->scale_inv     = buf;
-    wt->scale_block_r = br;
+    wt->scale_block_r = g;
     wt->scale_block_c = bc;
     wt->scale_cols    = scols;
     wt->scale_owned   = 1u;

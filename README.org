@@ -67,7 +67,10 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   parity ([[file:dev/architecture/adr-0026-speculative-hybrid-ssm-safetensors-and-cuda-parity.org][ADR-0026]]), plus parametric 2D block-scaled =FP8_E4M3=
   (=*.weight_scale_inv=, zero hardcoded block dimensions across CPU, Metal AMX,
   and CUDA) and CUDA dual-stream async event + CSR token-grouped Sparse MoE
-  execution ([[file:dev/architecture/adr-0027-parametric-fp8-block-scale-and-cuda-async-grouped-moe.org][ADR-0027]]).
+  execution ([[file:dev/architecture/adr-0027-parametric-fp8-block-scale-and-cuda-async-grouped-moe.org][ADR-0027]]), CUDA shared-memory tiled 8-dtype 0-ULP GEMM
+  (=BM=8, BN=16, BK=32=, 58 certified CUDA 6-tuple entries) with non-blocking
+  =wake_fd= (=cudaLaunchHostFunc=) + =gpu_timeline_stats= and zero-edit live
+  =kontinuum-serve= block-scaled FP8 HTTP/SSE E2E ([[file:dev/architecture/adr-0028-cuda-tiled-gemm-wakefd-and-fp8-block-e2e.org][ADR-0028]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]], incrementally built via official
   Gerbil v0.19 =:std/make= in [[file:dev/build-smp-serve.ss][dev/build-smp-serve.ss]]) exposing strictly
@@ -84,7 +87,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 35 Quint protocol models (216 adversarial mutants), and 127
+  scheduling, 36 Quint protocol models (222 adversarial mutants), and 131
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Hardware Targets & Status

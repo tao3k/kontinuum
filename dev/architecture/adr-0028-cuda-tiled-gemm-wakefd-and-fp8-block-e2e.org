@@ -1,0 +1,41 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0028: CUDA Shared-Memory Tiled 8-Dtype 0-ULP GEMM, Non-Blocking `wake_fd` / GPU Timeline Telemetry & Live Block-Scaled FP8 HTTP/SSE E2E
+#+DATE: 2026-12-02
+#+STATUS: Accepted & Verified
+
+* Context
+
+Following ADR-0027 (parametric 2D block-scaled `FP8_E4M3` across CPU/Metal/CUDA and CUDA dual-stream async event + CSR token-grouped Sparse MoE), three high-leverage gaps remained inside Kontinuum's pure inference substrate:
+
+1. *NVIDIA CUDA Shared-Memory Tiled Multi-Row 8-Dtype GEMM*: Previously, `cu_launch_matvec` dispatched a single-row matvec grid even for `B > 1` batched prefill/decode waves, reloading weight matrices `B` times per wave.
+2. *NVIDIA CUDA Zero-Sleep Actor Wakeup & Hardware Timeline Telemetry*: `g_cuda_backend_ops` left `.set_wake_fd`, `.gpu_timeline_stats`, and `.gpu_timeline_reset` `NULL`, preventing zero-sleep Gerbil True-SMP pipe wakeups (used by `bin/kontinuum-serve.ss`) and hardware-timed `cudaEventElapsedTime` telemetry on NVIDIA GPUs.
+3. *Live Zero-Edit `kontinuum-serve` End-to-End Serving of Parametric Block-Scaled FP8 `safetensors`*: Block-scaled FP8 `safetensors` had passed C-level and FFI oracles, but not yet a full live HTTP/SSE process test booting `kontinuum-serve` on parametric `[64, 64]` block-scaled FP8 `safetensors` directories across both Metal and CPU with zero edits to `server/` or `bin/`.
+
+Per ADR-0015 (`REQ-GATEWAY-ENGINE-SEPARATION`), all changes stay strictly inside Kontinuum's pure inference substrate (`csrc/`, `t/integration/http/`, `dev/proofs/`, `t/yanxu/Proofs.Quint/`, `dev/just/`, docs), with zero edits to `server/` or `bin/` and zero hardcoded model presets or block dimensions.
+
+* Decision
+
+** 1. Modular `cuda_tiled_gemm.cuh` (`BM=8, BN=16, BK=32`) & `< 1,000`-Line Hygiene
+
+- Extract core projection kernels (`kont_cu_embed_8dt_0ulp`, `kont_cu_rmsnorm_row_0ulp`, `kont_cu_head_rmsnorm_row_0ulp`, `kont_cu_matvec_8dt_0ulp`, `kont_cu_mla_q_rope_0ulp`) and add `kont_cu_gemm_tiled_8dt_0ulp` in `csrc/backends/cuda/cuda_tiled_gemm.cuh` (keeping `cuda_exec.cuh` strictly `< 1,000` lines).
+- `kont_cu_gemm_tiled_8dt_0ulp` stages `sA[8][32]` and dequantized `sW[16][32]` (`3,072 B <= 48 KB` SMEM per CTA) across all 8 weight dtypes + parametric 2D block-scaled `FP8_E4M3` and accumulates in strictly sequential `k = 0..K-1` `__fadd_rn` / `__fmul_rn` order, guaranteeing literal `tiled == matvec memcmp == 0` and `B=1 == B=4 == B=13 memcmp == 0` including non-tile-multiple `N = 19`.
+- `cu_launch_matvec` dispatches `kont_cu_gemm_tiled_8dt_0ulp` automatically for `B > 1` and registers all 24 certified `(8 dtypes x 3 KV dtypes, min_batch=2, priority=15)` entries in the 6-tuple kernel registry (58 total certified CUDA entries).
+
+** 2. Non-Blocking `wake_fd` (`cudaLaunchHostFunc`) & `gpu_timeline_stats` (`cudaEventElapsedTime`)
+
+- Upgrade `kont_cuda_slot_t` with timing-enabled `start_event` + `done_event` and `kont_cuda_wake_ctx_t`; enqueue `cudaLaunchHostFunc(stream, cuda_wake_host_cb, &slot->wake_ctx)` after `cudaEventRecord(slot->done_event, stream)` whenever `wake_fd >= 0` for non-blocking POSIX pipe wakeup.
+- Query `cudaEventElapsedTime(&gpu_ms, slot->start_event, slot->done_event)` during FIFO `cuda_await_ticket` to populate `kont_gpu_timeline_stats_t`, and wire `.set_wake_fd`, `.gpu_timeline_stats`, and `.gpu_timeline_reset` into `g_cuda_backend_ops`.
+- Verify in `csrc/tools/verify_cuda_vmm_ci.cc` (`verify_cuda_tiled_gemm_wakefd_and_timeline`) with real `O_NONBLOCK` POSIX `pipe()`, timeline accumulation + reset, and zero leaked streams/events (`live_streams == 0`, `live_events == 0`).
+
+** 3. Live Zero-Edit `kontinuum-serve` Block-Scaled FP8 `safetensors` HTTP/SSE E2E & Exact GCD Expert-Scale Refinement
+
+- Generalize `attach_moe_expert_scales` (`csrc/formats/safetensors_fp8_block.c`) with exact GCD block-row refinement `g = gcd(exp_rows, br)` (`br = k * g`) so per-expert `*.weight_scale_inv` stacks losslessly into `[E * exp_rows, cols]` even when `exp_rows % br != 0` (e.g. `moe_ffn_dim = 96` with `weight_block_size = [64, 64]`), preserving `(e * exp_rows + r) / g -> expert_e[r / br]` bit-exact across CPU SIMD, Metal AMX, and CUDA with zero kernel changes.
+- Extend `kont_emit_mla_moe_e2e_fixture` (`csrc/verify/verify_mla_moe_gguf.c`) with `"dsa-mla-moe-fp8blk"` and `"gqa-qknorm-moe-fp8blk"` emitting parametric `[bs, bs]` block-scaled `FP8_E4M3` `model.safetensors` + `config.json` + `tokenizer.json` with 16x alternating block dynamic ranges.
+- Extend `t/integration/http/sealed-mla-moe-e2e-test.ss` to boot the real `kontinuum-serve` binary directly on both `[64, 64]` block-scaled FP8 `safetensors` directories (`KONTINUUM_DTYPE=fp8_e4m3`, `KONTINUUM_KV_DTYPE=q8_0`, ZERO edits to `server/` or `bin/`), verifying `/health`, `/v1/models`, non-streaming greedy `/v1/chat/completions`, bit-identical SSE streaming, Byte-DFA `json_object`, exact `Metal == CPU` parity, and `live_cow_slabs == 0`.
+
+** 4. Formal Verification Closure
+
+- *Lean 4 (`dev/proofs/lean/CudaTiledGemmAndWakeFdFp8E2e.lean`, `-DwarningAsError=true`)*: Theorems 128--131 (total 131 unbounded theorems).
+- *Quint Spec #36 (`dev/proofs/quint/cuda-tiled-wakefd-fp8-e2e/`)*: 6 safety invariants + 1 positive control + 6 negative-control adversarial mutants (total 36 Quint specs / 222 adversarial mutants), mounted in Yuanxu `Proofs.Quint` and `dev/just/proofs.just`.

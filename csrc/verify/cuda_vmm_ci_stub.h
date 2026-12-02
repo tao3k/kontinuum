@@ -89,7 +89,10 @@ typedef struct kont_mock_cuda_event {
     uint32_t alive;
     uint32_t recorded;
     uint32_t ready;
+    uint64_t stamp_us;
 } *cudaEvent_t;
+
+typedef void (*cudaHostFn_t)(void *userData);
 
 typedef enum {
     cudaMemcpyHostToDevice = 1,
@@ -297,15 +300,18 @@ static inline cudaError_t cudaMemcpy(void *dst, const void *src, size_t n, cudaM
 }
 static inline cudaError_t cudaDeviceSynchronize(void) { return cudaSuccess; }
 
-/* Mock CUDA async stream & event tracker for deterministic CI lifecycle assertions (ADR-0025). */
+/* Mock CUDA async stream, event & host callback tracker for CI lifecycle assertions (ADR-0027/0028). */
 struct kont_cuda_stream_mock_stats_t {
     uint64_t next_id;
     uint32_t live_streams;
     uint32_t live_events;
     uint32_t event_records;
     uint32_t event_syncs;
+    uint32_t host_callbacks;
+    uint32_t elapsed_queries;
+    uint64_t clock_us;
 };
-static kont_cuda_stream_mock_stats_t g_cuda_stream_mock = { 1ULL, 0u, 0u, 0u, 0u };
+static kont_cuda_stream_mock_stats_t g_cuda_stream_mock = { 1ULL, 0u, 0u, 0u, 0u, 0u, 0u, 1000ULL };
 
 static inline cudaError_t cudaStreamCreate(cudaStream_t *s) {
     if (!s) return cudaErrorMemoryAllocation;
@@ -342,8 +348,10 @@ static inline cudaError_t cudaEventDestroy(cudaEvent_t e) {
 }
 static inline cudaError_t cudaEventRecord(cudaEvent_t e, cudaStream_t) {
     if (!e || !e->alive) return cudaErrorMemoryAllocation;
+    g_cuda_stream_mock.clock_us += 250ULL;
     e->recorded = 1u;
     e->ready = 1u;
+    e->stamp_us = g_cuda_stream_mock.clock_us;
     g_cuda_stream_mock.event_records++;
     return cudaSuccess;
 }
@@ -355,6 +363,19 @@ static inline cudaError_t cudaEventSynchronize(cudaEvent_t e) {
     if (!e || !e->alive) return cudaErrorMemoryAllocation;
     e->ready = 1u;
     g_cuda_stream_mock.event_syncs++;
+    return cudaSuccess;
+}
+static inline cudaError_t cudaEventElapsedTime(float *ms, cudaEvent_t start, cudaEvent_t end) {
+    if (!ms || !start || !end || !start->alive || !end->alive) return cudaErrorMemoryAllocation;
+    uint64_t diff = (end->stamp_us >= start->stamp_us) ? (end->stamp_us - start->stamp_us) : 0ULL;
+    *ms = (float)((double)diff / 1000.0);
+    g_cuda_stream_mock.elapsed_queries++;
+    return cudaSuccess;
+}
+static inline cudaError_t cudaLaunchHostFunc(cudaStream_t stream, cudaHostFn_t fn, void *userData) {
+    if (!stream || !stream->alive || !fn) return cudaErrorMemoryAllocation;
+    g_cuda_stream_mock.host_callbacks++;
+    fn(userData);
     return cudaSuccess;
 }
 

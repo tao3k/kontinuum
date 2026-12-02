@@ -20,84 +20,8 @@
 
 /* =========================================================================
  * 1. Complete 0-ULP CUDA Layer & Logits Device Kernels (8-Dtype)
+ *    (Embed, RMSNorm, Matvec, MLA Q-RoPE & SMEM Tiled GEMM live in `cuda_tiled_gemm.cuh`.)
  * ========================================================================= */
-
-__global__ void kont_cu_embed_8dt_0ulp(const uint8_t *__restrict__ W_emb,
-                                       const int32_t *__restrict__ tokens,
-                                       float *__restrict__ X_out,
-                                       uint32_t B, uint32_t H, uint32_t w_dt, uint64_t q4_off) {
-    uint32_t b = blockIdx.x;
-    if (b >= B) return;
-    int32_t tok = tokens[b];
-    if (tok < 0) tok = 0;
-    float *dst = X_out + (size_t)b * H;
-    for (uint32_t i = 0u; i < H; ++i) {
-        dst[i] = cu_read_wt_elem_8dt(W_emb, (uint32_t)tok, i, H, w_dt, q4_off);
-    }
-}
-
-__global__ void kont_cu_rmsnorm_row_0ulp(const float *__restrict__ X, const float *__restrict__ W,
-                                         float *__restrict__ Y, uint32_t B, uint32_t H, float eps) {
-    uint32_t b = blockIdx.x;
-    if (b >= B) return;
-    const float *xr = X + (size_t)b * H;
-    float *yr = Y + (size_t)b * H;
-    float ss = 0.0f;
-    for (uint32_t i = 0u; i < H; ++i) ss = __fadd_rn(ss, __fmul_rn(xr[i], xr[i]));
-    float inv = 1.0f / sqrtf(ss / (float)H + eps);
-    for (uint32_t i = 0u; i < H; ++i) yr[i] = __fmul_rn(__fmul_rn(xr[i], inv), W[i]);
-}
-
-__global__ void kont_cu_head_rmsnorm_row_0ulp(float *__restrict__ X, const float *__restrict__ W,
-                                              uint32_t B, uint32_t n_heads, uint32_t hd, float eps) {
-    uint32_t h = blockIdx.x, b = blockIdx.y;
-    if (h >= n_heads || b >= B) return;
-    float *v = X + ((size_t)b * n_heads + h) * hd;
-    float ss = 0.0f;
-    for (uint32_t d = 0u; d < hd; ++d) ss = __fadd_rn(ss, __fmul_rn(v[d], v[d]));
-    float inv = 1.0f / sqrtf(ss / (float)hd + eps);
-    for (uint32_t d = 0u; d < hd; ++d) v[d] = __fmul_rn(__fmul_rn(v[d], inv), W[d]);
-}
-
-__global__ void kont_cu_matvec_8dt_0ulp(const float *__restrict__ A, const uint8_t *__restrict__ W,
-                                        float *__restrict__ C, uint32_t B, uint32_t N, uint32_t K,
-                                        uint32_t w_dt, uint64_t q4_off) {
-    uint32_t n = blockIdx.x, b = blockIdx.y, lane = threadIdx.x;
-    if (n >= N || b >= B) return;
-    float v = cu_mla_dot_wt_row_0ulp(A + (size_t)b * K, W, n, K, w_dt, q4_off, lane);
-    if (lane == 0u) C[(size_t)b * N + n] = v;
-}
-
-__global__ void kont_cu_mla_q_rope_0ulp(const float *__restrict__ XB, const uint8_t *__restrict__ W_q,
-                                        const uint32_t *__restrict__ pos_buf, float *__restrict__ Q_out,
-                                        uint32_t B, uint32_t H, uint32_t n_heads,
-                                        uint32_t d_nope, uint32_t d_rope, uint32_t rope_neox,
-                                        float rope_theta, uint32_t dt_q, uint64_t q4_off_q) {
-    uint32_t h = blockIdx.x, b = blockIdx.y, lane = threadIdx.x;
-    if (h >= n_heads || b >= B) return;
-    uint32_t q_hd = d_nope + d_rope;
-    const float *x = XB + (size_t)b * H;
-    float *qh = Q_out + ((size_t)b * n_heads + h) * q_hd;
-    for (uint32_t i = 0u; i < q_hd; ++i) {
-        float v = cu_mla_dot_wt_row_0ulp(x, W_q, h * q_hd + i, H, dt_q, q4_off_q, lane);
-        if (lane == 0u) qh[i] = v;
-    }
-    __syncwarp();
-    if (lane == 0u) {
-        uint32_t pos = pos_buf[b];
-        uint32_t half_d = d_rope >> 1u;
-        for (uint32_t j = 0u; j < half_d; ++j) {
-            float freq = 1.0f / powf(rope_theta, (2.0f * (float)j) / (float)d_rope);
-            float ang  = (float)pos * freq;
-            float cs = cosf(ang), sn = sinf(ang);
-            uint32_t i0 = d_nope + (rope_neox ? j : (2u * j));
-            uint32_t i1 = d_nope + (rope_neox ? (j + half_d) : (2u * j + 1u));
-            float x0 = qh[i0], x1 = qh[i1];
-            qh[i0] = x0 * cs - x1 * sn;
-            qh[i1] = x0 * sn + x1 * cs;
-        }
-    }
-}
 
 __device__ __forceinline__ void cu_store_kv_q8_split(int8_t *qs, __half *sc,
                                                      const float *src, uint32_t dim) {
@@ -295,8 +219,10 @@ typedef struct {
     int32_t            in_flight;
     int32_t           *out_tokens;
     float             *slot_logits;
-    cudaStream_t       stream;
-    cudaEvent_t        done_event;
+    cudaStream_t          stream;
+    cudaEvent_t           start_event;
+    cudaEvent_t           done_event;
+    kont_cuda_wake_ctx_t  wake_ctx;
 } kont_cuda_slot_t;
 
 typedef struct {
@@ -308,6 +234,8 @@ typedef struct {
     uint64_t            queue_instance;
     uint64_t            submitted_epoch;
     uint64_t            retired_epoch;
+    int32_t             wake_fd;
+    kont_gpu_timeline_stats_t timeline;
     pthread_mutex_t     lock;
     kont_cuda_slot_t    slots[KONT_CUDA_SLOTS];
     float              *last_logits;
@@ -438,8 +366,9 @@ static void cuda_ctx_destroy(void *ctx) {
             if (cc->slots[s].done_event) (void)cudaEventSynchronize(cc->slots[s].done_event);
             cuda_release_slot_locked(&cc->slots[s]);
         }
-        if (cc->slots[s].done_event) (void)cudaEventDestroy(cc->slots[s].done_event);
-        if (cc->slots[s].stream)     (void)cudaStreamDestroy(cc->slots[s].stream);
+        if (cc->slots[s].done_event)  (void)cudaEventDestroy(cc->slots[s].done_event);
+        if (cc->slots[s].start_event) (void)cudaEventDestroy(cc->slots[s].start_event);
+        if (cc->slots[s].stream)      (void)cudaStreamDestroy(cc->slots[s].stream);
         free(cc->slots[s].pinned_seqs);
         free(cc->slots[s].out_tokens);
         free(cc->slots[s].slot_logits);
@@ -482,6 +411,7 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
     cc->max_blks       = (max_seq_len + m->tokens_per_block - 1u) / m->tokens_per_block;
     if (cc->max_blks == 0u) cc->max_blks = 1u;
     cc->queue_instance = __sync_fetch_and_add(&g_cuda_queue_inst, 1ULL);
+    cc->wake_fd        = -1;
     pthread_mutex_init(&cc->lock, NULL);
 
     const uint32_t B = max_batch, H = m->hidden_dim, KV = m->kv_dim, F = m->ffn_dim;
@@ -492,12 +422,15 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
     cc->last_logits = (float *)calloc((size_t)B * m->vocab_size, sizeof(float));
     int ok = (cc->last_logits != NULL);
     for (uint32_t s = 0u; ok && s < KONT_CUDA_SLOTS; ++s) {
-        cc->slots[s].pinned_seqs = (kont_seq_t **)calloc(B, sizeof(kont_seq_t *));
-        cc->slots[s].out_tokens  = (int32_t *)calloc(B, sizeof(int32_t));
-        cc->slots[s].slot_logits = (float *)calloc((size_t)B * m->vocab_size, sizeof(float));
+        cc->slots[s].pinned_seqs        = (kont_seq_t **)calloc(B, sizeof(kont_seq_t *));
+        cc->slots[s].out_tokens         = (int32_t *)calloc(B, sizeof(int32_t));
+        cc->slots[s].slot_logits        = (float *)calloc((size_t)B * m->vocab_size, sizeof(float));
+        cc->slots[s].wake_ctx.wake_fd_ptr = &cc->wake_fd;
+        cc->slots[s].wake_ctx.slot_tag    = (uint8_t)s;
         if (!cc->slots[s].pinned_seqs || !cc->slots[s].out_tokens || !cc->slots[s].slot_logits ||
             cudaStreamCreate(&cc->slots[s].stream) != cudaSuccess ||
-            cudaEventCreateWithFlags(&cc->slots[s].done_event, cudaEventDisableTiming) != cudaSuccess) ok = 0;
+            cudaEventCreateWithFlags(&cc->slots[s].start_event, 0u) != cudaSuccess ||
+            cudaEventCreateWithFlags(&cc->slots[s].done_event, 0u) != cudaSuccess) ok = 0;
     }
 
     ok = ok && (cudaMalloc((void **)&cc->d_X,   (size_t)B * H * sizeof(float)) == cudaSuccess)
@@ -569,21 +502,6 @@ static int32_t cuda_zero_copy_arena(const void *ctx) { return ctx ? 1 : 0; }
 static void   *cuda_plan_compile(void *ctx, kont_exec_regime_t, uint8_t) { return ctx ? (void *)1 : NULL; }
 static void    cuda_plan_destroy(void *) {}
 
-static void cu_launch_matvec(cudaStream_t stream, const float *A, const uint8_t *W, float *C,
-                             uint32_t B, uint32_t N, uint32_t K, uint32_t dt, uint64_t q4_off) {
-#if defined(KONT_CUDA_CI_HOST_HARNESS)
-    (void)stream;
-    for (uint32_t b = 0u; b < B; ++b) {
-        for (uint32_t n = 0u; n < N; ++n) {
-            blockIdx = dim3(n, b, 0u); threadIdx = dim3(0u, 0u, 0u);
-            kont_cu_matvec_8dt_0ulp(A, W, C, B, N, K, dt, q4_off);
-        }
-    }
-#else
-    kont_cu_matvec_8dt_0ulp<<<dim3(N, B, 1u), dim3(32u, 1u, 1u), 0, stream>>>(A, W, C, B, N, K, dt, q4_off);
-#endif
-}
-
 static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slot,
                                       kont_batch_ctx_t *bc, int32_t compute_logits) {
     const kont_model_t *m = cc->model;
@@ -594,6 +512,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
     const uint32_t slot_b = is_mla ? kont_mla_slot_bytes(m->mla_latent_dim, kv_dt)
                                    : kont_kv_slot_bytes(KV, kv_dt);
     cudaStream_t stream = slot->stream;
+    (void)cudaEventRecord(slot->start_event, stream);
 
     /* Pass 1: COW-isolate every target block before populating page tables. */
     for (uint32_t b = 0u; b < B; ++b) {
@@ -880,6 +799,9 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         cu_launch_matvec(stream, cc->d_XB, w_lm, slot->slot_logits, B, m->vocab_size, H, dt_lm, off_lm);
     }
     (void)cudaEventRecord(slot->done_event, stream);
+    if (__atomic_load_n(&cc->wake_fd, __ATOMIC_ACQUIRE) >= 0) {
+        (void)cudaLaunchHostFunc(stream, cuda_wake_host_cb, &slot->wake_ctx);
+    }
     return (int32_t)B;
 }
 
@@ -950,6 +872,16 @@ static int32_t cuda_await_ticket(void *ctx, kont_exec_ticket_t ticket, kont_batc
         return 0;
     }
     (void)cudaEventSynchronize(slot->done_event);
+    float gpu_ms = 0.0f;
+    if (slot->start_event && slot->done_event &&
+        cudaEventElapsedTime(&gpu_ms, slot->start_event, slot->done_event) == cudaSuccess) {
+        if (gpu_ms < 0.0f) gpu_ms = 0.0f;
+        cc->timeline.cmd_count++;
+        cc->timeline.gpu_active_ms_total       += (double)gpu_ms;
+        cc->timeline.gpu_union_active_ms_total += (double)gpu_ms;
+        cc->timeline.gpu_window_ms_total       += (double)gpu_ms;
+        cc->timeline.last_gpu_active_ms         = (double)gpu_ms;
+    }
     int32_t ran = slot->batch_len;
     if (slot->compute_logits && cc->last_logits && slot->slot_logits && ran > 0) {
         const uint32_t V = cc->model->vocab_size;
@@ -1008,6 +940,29 @@ static const float *cuda_logits_ptr(const void *ctx, uint32_t batch_idx) {
     const kont_cuda_ctx_t *cc = (const kont_cuda_ctx_t *)ctx;
     if (!cc || !cc->model || !cc->last_logits || batch_idx >= cc->last_logits_batch) return NULL;
     return cc->last_logits + (size_t)batch_idx * cc->model->vocab_size;
+}
+
+static int32_t cuda_gpu_timeline_stats(const void *ctx, kont_gpu_timeline_stats_t *out) {
+    if (!ctx || !out) return 0;
+    kont_cuda_ctx_t *cc = (kont_cuda_ctx_t *)ctx;
+    pthread_mutex_lock(&cc->lock);
+    *out = cc->timeline;
+    pthread_mutex_unlock(&cc->lock);
+    return 1;
+}
+
+static void cuda_gpu_timeline_reset(void *ctx) {
+    kont_cuda_ctx_t *cc = (kont_cuda_ctx_t *)ctx;
+    if (!cc) return;
+    pthread_mutex_lock(&cc->lock);
+    memset(&cc->timeline, 0, sizeof(cc->timeline));
+    pthread_mutex_unlock(&cc->lock);
+}
+
+static void cuda_set_wake_fd(void *ctx, int32_t wake_fd) {
+    kont_cuda_ctx_t *cc = (kont_cuda_ctx_t *)ctx;
+    if (!cc) return;
+    __atomic_store_n(&cc->wake_fd, wake_fd, __ATOMIC_RELEASE);
 }
 
 static int32_t cuda_ticket_status(void *ctx, kont_exec_ticket_t ticket) {
