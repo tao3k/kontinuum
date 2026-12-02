@@ -26,7 +26,9 @@
   c-kont-model-n-routed-experts c-kont-model-n-experts-per-tok
   c-kont-model-tokens-per-block c-kont-model-n-layers
   c-kont-model-hidden-dim c-kont-model-vocab-size c-kont-model-weight-dtype
-  c-kont-model-state-kind c-kont-model-arch-name c-kont-model-name c-kont-model-has-qk-norm
+  c-kont-model-state-kind c-kont-model-prefix-align-pos
+  c-kont-model-prefix-keep-blocks c-kont-model-prefix-publish-tokens
+  c-kont-model-arch-name c-kont-model-name c-kont-model-has-qk-norm
   c-kont-model-save-safetensors c-kont-model-load-safetensors c-kont-verify-safetensors-roundtrip
   c-kont-model-save-gguf c-kont-verify-gguf-roundtrip c-kont-verify-qwen3-qk-norm-parity
   c-kont-verify-multiarch-qwen3-llama3-0ulp c-kont-verify-kv-quant-0ulp
@@ -150,6 +152,9 @@
   c-kont-model-vocab-size
   c-kont-model-weight-dtype
   c-kont-model-state-kind
+  c-kont-model-prefix-align-pos
+  c-kont-model-prefix-keep-blocks
+  c-kont-model-prefix-publish-tokens
   c-kont-model-arch-name
   c-kont-model-name
   c-kont-model-has-qk-norm
@@ -543,6 +548,9 @@
               c-kont-model-vocab-size
               c-kont-model-weight-dtype
               c-kont-model-state-kind
+              c-kont-model-prefix-align-pos
+              c-kont-model-prefix-keep-blocks
+              c-kont-model-prefix-publish-tokens
               c-kont-model-arch-name
               c-kont-model-name
               c-kont-model-has-qk-norm
@@ -760,6 +768,9 @@
   (define c-kont-model-vocab-size (c-lambda (kont_model_t*) unsigned-int32 "kont_model_vocab_size"))
   (define c-kont-model-weight-dtype (c-lambda (kont_model_t*) unsigned-int32 "kont_model_weight_dtype"))
   (define c-kont-model-state-kind (c-lambda (kont_model_t*) unsigned-int32 "kont_model_state_kind"))
+  (define c-kont-model-prefix-align-pos (c-lambda (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int32 "kont_model_prefix_align_pos"))
+  (define c-kont-model-prefix-keep-blocks (c-lambda (kont_model_t* unsigned-int32) unsigned-int32 "kont_model_prefix_keep_blocks"))
+  (define c-kont-model-prefix-publish-tokens (c-lambda (kont_model_t* unsigned-int32) unsigned-int32 "kont_model_prefix_publish_tokens"))
   (define c-kont-model-arch-name (c-lambda (kont_model_t*) nonnull-char-string "kont_model_arch_name_shim"))
   (define c-kont-model-name (c-lambda (kont_model_t*) nonnull-char-string "kont_model_name_shim"))
   (define c-kont-model-has-qk-norm (c-lambda (kont_model_t*) unsigned-int32 "kont_model_has_qk_norm"))

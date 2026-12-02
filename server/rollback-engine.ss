@@ -166,11 +166,14 @@
             (bid (c-kont-seq-block-at r.seq 0)))
         (when (fx>= bid 0)
           (let ((now (now-ms)))
-            (c-kont-radix-insert s.radix r.phash bid now)
-            (c-kont-radix-pin-ttl s.radix r.phash now r.tool-ttl-ms)
+            ;; ADR-0030: Release any previous session entry BEFORE inserting the new
+            ;; `(r.phash, bid)` so an exact-prompt repeat (`old.phash == r.phash`) never
+            ;; self-evicts its freshly inserted radix entry! (`r.seq` holds its own refcount.)
             (let ((old (hash-get s.session-seqs r.session-id)))
               (when old
                 (release-pinned-entry! s old #t)))
+            (c-kont-radix-insert s.radix r.phash bid now)
+            (c-kont-radix-pin-ttl s.radix r.phash now r.tool-ttl-ms)
             (let ((forked (c-kont-seq-fork r.seq)))
               (when forked
                 (hash-put! s.session-seqs r.session-id

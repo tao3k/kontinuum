@@ -198,7 +198,9 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
     device float*       spec_ring      [[buffer(15)]],
     uint2 tgid                         [[threadgroup_position_in_grid]],
     uint  tid                          [[thread_index_in_threadgroup]],
-    uint2 tg_dim                       [[threads_per_threadgroup]])
+    uint2 tg_dim                       [[threads_per_threadgroup]],
+    uint  simd_lane                    [[thread_index_in_simdgroup]],
+    uint  simd_id                      [[simdgroup_index_in_threadgroup]])
 {
     uint tg_size = tg_dim.x;
     uint h = tgid.x;
@@ -218,6 +220,8 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
     threadgroup float s_q[128];
     threadgroup float s_k[128];
     threadgroup float s_ro[256];
+    threadgroup float s_red_q[8];
+    threadgroup float s_red_k[8];
     threadgroup float s_scalars[4]; /* [0]=inv_q, [1]=inv_k, [2]=alpha, [3]=beta; reused [0]=inv_rms */
 
     float col_s[64];
@@ -284,40 +288,75 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
             }
         }
 
-        /* B. Canonical ascending L2-normalization of q_h, k_h + scalar gates (alpha, beta) */
+        /* B. Deterministic fixed-width SIMD tree L2-norm of q_h, k_h + scalar gates (ADR-0030 Lean Thm 139)
+         *    tg_size depends ONLY on static model d_v (zero dependence on B/chains -> 0-ULP batch invariant!). */
         device const float* q_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(h) * ulong(d_k);
         device const float* k_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(p.D_k) + ulong(h) * ulong(d_k);
         device const float* v_src = qkv_act + ulong(b) * ulong(p.D_qkv) + ulong(2u * p.D_k) + ulong(h) * ulong(d_v);
 
-        if (tid == 0u) {
-            float q_ss = 0.0f;
-            float k_ss = 0.0f;
-            for (uint i = 0u; i < d_k; ++i) {
-                float qv = q_src[i];
-                float kv = k_src[i];
-                q_ss += qv * qv;
-                k_ss += kv * kv;
-            }
-            s_scalars[0] = 1.0f / sqrt(q_ss + p.rms_eps);
-            s_scalars[1] = 1.0f / sqrt(k_ss + p.rms_eps);
-            s_scalars[2] = ssm_sigmoid(a_all[ulong(b) * ulong(p.n_heads) + ulong(h)] + a_bias[h]);
-            s_scalars[3] = ssm_sigmoid(b_all[ulong(b) * ulong(p.n_heads) + ulong(h)]);
+        float lq = 0.0f;
+        float lk = 0.0f;
+        for (uint i = tid; i < d_k; i += tg_size) {
+            float qv = q_src[i];
+            float kv = k_src[i];
+            lq += qv * qv;
+            lk += kv * kv;
         }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
+        lq = simd_sum(lq);
+        lk = simd_sum(lk);
 
-        float inv_q = s_scalars[0];
-        float inv_k = s_scalars[1];
-        float alpha = s_scalars[2];
-        float beta  = s_scalars[3];
+        float inv_q, inv_k, alpha, beta;
+        if (tg_size == 32u) {
+            /* Single-simdgroup fast path (d_v <= 32): zero threadgroup barriers! */
+            float iq0 = 1.0f / sqrt(lq + p.rms_eps);
+            float ik0 = 1.0f / sqrt(lk + p.rms_eps);
+            float a0  = ssm_sigmoid(a_all[ulong(b) * ulong(p.n_heads) + ulong(h)] + a_bias[h]);
+            float b0  = ssm_sigmoid(b_all[ulong(b) * ulong(p.n_heads) + ulong(h)]);
+            inv_q = simd_broadcast(iq0, 0u);
+            inv_k = simd_broadcast(ik0, 0u);
+            alpha = simd_broadcast(a0,  0u);
+            beta  = simd_broadcast(b0,  0u);
+        } else {
+            if (simd_lane == 0u) {
+                s_red_q[simd_id] = lq;
+                s_red_k[simd_id] = lk;
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            if (tid == 0u) {
+                uint n_sg = tg_size >> 5u;
+                float q_ss = 0.0f;
+                float k_ss = 0.0f;
+                for (uint s = 0u; s < n_sg; ++s) {
+                    q_ss += s_red_q[s];
+                    k_ss += s_red_k[s];
+                }
+                s_scalars[0] = 1.0f / sqrt(q_ss + p.rms_eps);
+                s_scalars[1] = 1.0f / sqrt(k_ss + p.rms_eps);
+                s_scalars[2] = ssm_sigmoid(a_all[ulong(b) * ulong(p.n_heads) + ulong(h)] + a_bias[h]);
+                s_scalars[3] = ssm_sigmoid(b_all[ulong(b) * ulong(p.n_heads) + ulong(h)]);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            inv_q = s_scalars[0];
+            inv_k = s_scalars[1];
+            alpha = s_scalars[2];
+            beta  = s_scalars[3];
+        }
+
         if (fast_qk) {
             for (uint i = tid; i < d_k; i += tg_size) {
                 s_q[i] = q_src[i] * inv_q;
                 s_k[i] = k_src[i] * inv_k;
             }
-            threadgroup_barrier(mem_flags::mem_threadgroup);
+            if (tg_size == 32u) {
+                simdgroup_barrier(mem_flags::mem_threadgroup);
+            } else {
+                threadgroup_barrier(mem_flags::mem_threadgroup);
+            }
         }
 
-        /* C. Column-parallel exact ascending i = 0..d_k-1 Gated Delta Rule */
+        /* C. Column-parallel exact ascending i = 0..d_k-1 Gated Delta Rule + parallel o_ss accumulation */
+        float my_ro = 0.0f;
+        float lo = 0.0f;
         if (fast_s) {
             if (tid < d_v) {
                 float pred = 0.0f;
@@ -333,7 +372,8 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
                     col_s[i] = s_new;
                     ro += s_new * s_q[i];
                 }
-                s_ro[tid] = ro;
+                my_ro = ro;
+                lo = ro * ro;
             }
         } else {
             for (uint j = tid; j < d_v; j += tg_size) {
@@ -355,29 +395,45 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
                     s_work_head[off] = s_new;
                     ro += s_new * qi;
                 }
+                lo += ro * ro;
                 if (fast_ro) s_ro[j] = ro;
                 else ro_work_head[j] = ro;
             }
         }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
 
-        /* D. Canonical ascending per-head gated output RMSNorm */
-        if (tid == 0u) {
-            float o_ss = 0.0f;
-            for (uint j = 0u; j < d_v; ++j) {
-                float v = fast_ro ? s_ro[j] : ro_work_head[j];
-                o_ss += v * v;
+        /* D. Deterministic fixed-width SIMD tree per-head gated output RMSNorm (zero s_ro traffic on fast_s!) */
+        lo = simd_sum(lo);
+        float inv_rms;
+        if (tg_size == 32u) {
+            inv_rms = simd_broadcast(1.0f / sqrt(lo / float(d_v) + p.rms_eps), 0u);
+        } else {
+            if (simd_lane == 0u) {
+                s_red_q[simd_id] = lo;
             }
-            s_scalars[0] = 1.0f / sqrt(o_ss / float(d_v) + p.rms_eps);
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            if (tid == 0u) {
+                uint n_sg = tg_size >> 5u;
+                float o_ss = 0.0f;
+                for (uint s = 0u; s < n_sg; ++s) {
+                    o_ss += s_red_q[s];
+                }
+                s_scalars[0] = 1.0f / sqrt(o_ss / float(d_v) + p.rms_eps);
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+            inv_rms = s_scalars[0];
         }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
 
-        float inv_rms = s_scalars[0];
         device const float* zh = z_all + ulong(b) * ulong(p.D_v) + ulong(h) * ulong(d_v);
         device float*       oh = o_all + ulong(b) * ulong(p.D_v) + ulong(h) * ulong(d_v);
-        for (uint j = tid; j < d_v; j += tg_size) {
-            float v = fast_ro ? s_ro[j] : ro_work_head[j];
-            oh[j] = v * inv_rms * norm_w[j] * ssm_silu(zh[j]);
+        if (fast_s) {
+            if (tid < d_v) {
+                oh[tid] = my_ro * inv_rms * norm_w[tid] * ssm_silu(zh[tid]);
+            }
+        } else {
+            for (uint j = tid; j < d_v; j += tg_size) {
+                float v = fast_ro ? s_ro[j] : ro_work_head[j];
+                oh[j] = v * inv_rms * norm_w[j] * ssm_silu(zh[j]);
+            }
         }
 
         /* E. Capture exact per-step S[h] in speculative ring (ADR-0026, Lean Thm 120) */

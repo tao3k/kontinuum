@@ -270,7 +270,7 @@ int32_t       kont_model_save_hybrid_ssm_safetensors_dir(const kont_model_t *mod
                                                          int32_t split_qkv,
                                                          int32_t per_expert_moe);
 int32_t       kont_verify_hybrid_ssm_safetensors_0ulp(const char *backend_name);
-/* ADR-0029 (Quint Spec #37 & Lean Thms 132--135): Hybrid SSM Parametric 2D Block-Scaled FP8 */
+/* ADR-0030 (Quint Spec #38 & Lean Thms 132--135): Hybrid SSM Parametric 2D Block-Scaled FP8 */
 int32_t       kont_model_save_hybrid_ssm_fp8_block_dir(const kont_model_t *model,
                                                        const char *out_dir,
                                                        uint32_t block_r, uint32_t block_c,
@@ -292,6 +292,10 @@ uint32_t      kont_model_hidden_dim(const kont_model_t *model);
 uint32_t      kont_model_vocab_size(const kont_model_t *model);
 uint32_t      kont_model_weight_dtype(const kont_model_t *model);
 uint32_t      kont_model_state_kind(const kont_model_t *model);
+/* ADR-0030 (Quint Spec #38 & Lean Thms 136--137): Canonical State-Aware Prefix-Boundary Contract */
+uint32_t      kont_model_prefix_align_pos(const kont_model_t *model, uint32_t best_lcp, uint32_t plen);
+uint32_t      kont_model_prefix_keep_blocks(const kont_model_t *model, uint32_t prefix_tokens);
+uint32_t      kont_model_prefix_publish_tokens(const kont_model_t *model, uint32_t raw_tok_len);
 const char   *kont_model_arch_name(const kont_model_t *model);
 const char   *kont_model_name(const kont_model_t *model);
 uint32_t      kont_model_has_qk_norm(const kont_model_t *model);

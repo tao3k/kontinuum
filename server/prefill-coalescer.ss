@@ -75,22 +75,27 @@
   (using (r req :- gen-req)
     (if (hash-get *sf-waiters* r.id) #t #f)))
 
-;; Collect all valid `(stratum-hash . tok-len)` entries for `req` in ascending `tok-len` order,
-;; strictly bounded to `1 <= tlen < r.plen` so every request computes at least its final token.
-(def (req-sorted-strata (req : gen-req))
+;; Collect all valid `(stratum-hash . aligned-tok-len)` entries for `req` in ascending
+;; `tok-len` order, aligned via `kont_model_prefix_publish_tokens` (ADR-0030 Lean Thm 137)
+;; and strictly bounded to `1 <= eff-tl < r.plen` so leader, publisher & waiters agree.
+(def (req-sorted-strata (st : server-state) (req : gen-req))
   => :list
-  (using (r req :- gen-req)
+  (using ((s st :- server-state)
+          (r req :- gen-req))
     (let ((raw '())
           (max-t (fx- r.plen 1)))
       (def (add-entry! ph tl)
-        (when (and (> ph 0) (fx> tl 0) (fx<= tl max-t))
-          (unless (let dup? ((xs raw :- :list))
-                    => :boolean
-                    (cond
-                     ((null? xs) #f)
-                     ((= (caar xs) ph) #t)
-                     (else (dup? (cdr xs)))))
-            (set! raw (cons (cons ph tl) raw)))))
+        (let ((eff-tl (if (fx> tl 0)
+                        (c-kont-model-prefix-publish-tokens s.model tl)
+                        0)))
+          (when (and (> ph 0) (fx> eff-tl 0) (fx<= eff-tl max-t))
+            (unless (let dup? ((xs raw :- :list))
+                      => :boolean
+                      (cond
+                       ((null? xs) #f)
+                       ((= (caar xs) ph) #t)
+                       (else (dup? (cdr xs)))))
+              (set! raw (cons (cons ph eff-tl) raw))))))
       (for-each
         (lambda (e)
           (when (pair? e) (add-entry! (car e) (cdr e))))
@@ -137,7 +142,10 @@
                               (let-values (((ok? _rsn) (kv-scope-admit-prefix gp.gov r.gov "" "" #f))) ok?))))
                 (using (gp g-spine :- pinned-session) (shared-prefix-len gp.pvec r.pvec))
                 0)))
-        (fxmax lcp-sess lcp-glob)))))
+        (let ((raw-lcp (fxmax lcp-sess lcp-glob)))
+          (if (fx> raw-lcp 0)
+            (c-kont-model-prefix-align-pos s.model raw-lcp r.plen)
+            0))))))
 
 ;; Find the DEEPEST uncached stratum `(ph . tlen)` (> `cached-lcp`) that already has an
 ;; active leader whose prompt tokens match `req.pvec` bit-for-bit on `[0 .. tlen-1]`
@@ -203,7 +211,7 @@
           (r req :- gen-req))
     (if (fanout-req-is-follower? r)
       (fanout-admit-follower! s r)
-      (let ((strata (if r.disable-sharing? '() (req-sorted-strata r))))
+      (let ((strata (if r.disable-sharing? '() (req-sorted-strata s r))))
         (if (null? strata)
           (admit-req! s r)
           (let* ((now (now-ms))
@@ -231,7 +239,7 @@
           (r req :- gen-req))
     (when (and (not r.disable-sharing?) r.seq (fx> r.prefill-pos 0))
       (let ((now (now-ms))
-            (strata (req-sorted-strata r)))
+            (strata (req-sorted-strata s r)))
         (for-each
           (lambda (entry)
             (let ((ph (car entry))
@@ -259,7 +267,7 @@
               (when wt
                 (let* ((w-ph (car wt))
                        (w-tl (:- (cdr wt) :fixnum))
-                       (strata (req-sorted-strata r))
+                       (strata (req-sorted-strata s r))
                        (lcp (current-cached-lcp s r now))
                        (has-leader? (and (hash-get *sf-leaders* w-ph) #t)))
                   (cond
@@ -372,7 +380,9 @@
                (pf-cnt 0)
                (_ (for-each
                     (lambda ((r :- gen-req))
-                      (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r)) (fx- r.plen 1) r.plen)))
+                      (let ((lim (if (or r.contract r.dfa (req-needs-host-sampler? r) (fanout-req-is-leader? r))
+                                   (fx- r.plen 1)
+                                   r.plen)))
                         (when (and r.seq (not (req-single-flight-waiting? r)))
                           (if (fx>= r.prefill-pos lim)
                             (begin
@@ -405,7 +415,9 @@
             (when (and (pair? xs) (fx< total-rows budget))
               (using (r (car xs) :- gen-req)
                 (let* ((ppos r.prefill-pos)
-                       (step-masked? (or r.contract r.dfa (req-needs-host-sampler? r)))
+                       ;; ADR-0030 (Quint #38): Multi-choice leader MUST stop strictly at `plen - 1`
+                       ;; before `fanout-maybe-snapshot-and-enqueue!` snapshots `[0..plen-2]`.
+                       (step-masked? (or r.contract r.dfa (req-needs-host-sampler? r) (fanout-req-is-leader? r)))
                        (lim (if step-masked? (fx- r.plen 1) r.plen))
                        (rem (fx- lim ppos))
                        (room (fx- budget total-rows))

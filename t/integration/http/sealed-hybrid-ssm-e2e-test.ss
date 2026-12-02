@@ -182,6 +182,7 @@
             (check (char=? (string-ref txt 0) #\{) => #t)))
 
         ;; 6. O(1) COW Multi-Choice Fan-out (n=4) on Hybrid DeltaNet SSM slabs!
+        ;;    6a: Stochastic temperature=0.7
         (let-values (((st4 r4)
                       (%http-json port "POST" "/v1/chat/completions"
                         (hash ("messages" (list (hash ("role" "user") ("content" long-prompt))))
@@ -197,10 +198,184 @@
                 (check (> (string-length (%hget (%hget ch "message") "content")) 0) => #t))
               cs)))
 
-        ;; 7. /metrics verifies zero leaked hybrid COW slabs
+        ;;    6b: ADR-0030 Adversarial Greedy n=4 COW Fan-out (WOULD HAVE FAILED pre-ADR-0030 line 408!):
+        ;;        Every follower choice MUST match `greedy-txt` bit-for-bit!
+        (let-values (((st4g r4g)
+                      (%http-json port "POST" "/v1/chat/completions"
+                        (hash ("messages" (list (hash ("role" "user") ("content" long-prompt))))
+                              ("max_completion_tokens" 12)
+                              ("temperature" 0.0)
+                              ("n" 4)))))
+          (check st4g => 200)
+          (let ((cs (%hget r4g "choices")))
+            (check (length cs) => 4)
+            (for-each
+              (lambda (ch)
+                (check (%hget (%hget ch "message") "content") => greedy-txt))
+              cs)))
+
+        ;; 7. /metrics verifies zero leaked hybrid COW slabs before TTL-pinned session & C4 swarm tests
         (let-values (((sm met) (%http-json port "GET" "/metrics")))
           (check sm => 200)
           (check (%hget met "live_cow_slabs") => 0))
+
+        ;; 8. ADR-0030 Adversarial Live Multi-Turn `session_id` Reuse on Hybrid SSM
+        ;;    (WOULD HAVE CORRUPTED pre-ADR-0030 on BOTH exact repeat AND mid-block divergence!)
+        ;;    8a: Turn 1 pins session in HBM (speculative_w=4)
+        (let-values (((st-t1 r-t1)
+                      (%http-json port "POST" "/v1/chat/completions"
+                        (hash ("messages" (list (hash ("role" "user") ("content" long-prompt))))
+                              ("max_completion_tokens" 12)
+                              ("temperature" 0.0)
+                              ("speculative_w" 4)
+                              ("verify_logits_hash" #t)
+                              ("session_id" "adr0027-ssm-sess")
+                              ("tool_ttl_ms" 60000)
+                              ("kv_scope" scope)))))
+          (check st-t1 => 200)
+          (let ((c0 (car (%hget r-t1 "choices")))
+                (km (%hget r-t1 "kontinuum")))
+            (check (%hget (%hget c0 "message") "content") => greedy-txt)
+            (check (%hget km "logits_chain_fnv64") => greedy-hash)))
+
+        ;;    8b: Turn 2 EXACT-PROMPT repeat (`best-lcp == plen`) MUST align to full block (multiple of 16)
+        ;;        and match `greedy-txt` + `greedy-hash` bit-for-bit!
+        (let-values (((st-t2 r-t2)
+                      (%http-json port "POST" "/v1/chat/completions"
+                        (hash ("messages" (list (hash ("role" "user") ("content" long-prompt))))
+                              ("max_completion_tokens" 12)
+                              ("temperature" 0.0)
+                              ("speculative_w" 4)
+                              ("verify_logits_hash" #t)
+                              ("session_id" "adr0027-ssm-sess")
+                              ("tool_ttl_ms" 60000)
+                              ("kv_scope" scope)))))
+          (check st-t2 => 200)
+          (let* ((c0 (car (%hget r-t2 "choices")))
+                 (km (%hget r-t2 "kontinuum"))
+                 (cached (%hget km "radix_ttl_cached_tokens")))
+            (check (%hget km "radix_ttl_hit") => #t)
+            (check (> cached 0) => #t)
+            (check (= (modulo cached 16) 0) => #t)
+            (check (%hget (%hget c0 "message") "content") => greedy-txt)
+            (check (%hget km "logits_chain_fnv64") => greedy-hash)))
+
+        ;;    8c: Turn 3 NON-BLOCK-ALIGNED mid-block prefix divergence (`best-lcp % 16 != 0`)!
+        ;;        Compare Warm `session_id` + `speculative_w=4` directly against Cold `disable_sharing=#t`!
+        (let* ((div-prompt
+                 (string-append
+                   (substring long-prompt 0 107)
+                   " DIVERGENT_TURN3_PAYLOAD_CHECK_0ULP_BOUNDARY!"))
+               (cold-div-txt "")
+               (cold-div-hash ""))
+          (let-values (((st-cd r-cd)
+                        (%http-json port "POST" "/v1/chat/completions"
+                          (hash ("messages" (list (hash ("role" "user") ("content" div-prompt))))
+                                ("max_completion_tokens" 12)
+                                ("temperature" 0.0)
+                                ("speculative_w" 0)
+                                ("disable_sharing" #t)
+                                ("verify_logits_hash" #t)
+                                ("kv_scope" scope)))))
+            (check st-cd => 200)
+            (set! cold-div-txt (%hget (%hget (car (%hget r-cd "choices")) "message") "content"))
+            (set! cold-div-hash (%hget (%hget r-cd "kontinuum") "logits_chain_fnv64")))
+          (let-values (((st-wd r-wd)
+                        (%http-json port "POST" "/v1/chat/completions"
+                          (hash ("messages" (list (hash ("role" "user") ("content" div-prompt))))
+                                ("max_completion_tokens" 12)
+                                ("temperature" 0.0)
+                                ("speculative_w" 4)
+                                ("verify_logits_hash" #t)
+                                ("session_id" "adr0027-ssm-sess")
+                                ("tool_ttl_ms" 60000)
+                                ("kv_scope" scope)))))
+            (check st-wd => 200)
+            (let* ((c0 (car (%hget r-wd "choices")))
+                   (km (%hget r-wd "kontinuum"))
+                   (cached (%hget km "radix_ttl_cached_tokens")))
+              (check (%hget km "radix_ttl_hit") => #t)
+              (check (> cached 0) => #t)
+              (check (= (modulo cached 16) 0) => #t)
+              (check (%hget (%hget c0 "message") "content") => cold-div-txt)
+              (check (%hget km "logits_chain_fnv64") => cold-div-hash))))
+
+        ;; 9. ADR-0030 Adversarial Live 4-Agent Concurrent C4 `context_graph` Single-Flight Swarm
+        ;;    with NON-BLOCK-ALIGNED C4 stratum length (WOULD HAVE CORRUPTED OR DEADLOCKED pre-ADR-0030!).
+        (let* ((c4-spine-text
+                 (string-append
+                   "C4_HYBRID_SSM_SWARM_SPINE_BLOCK0_CONV_RING_BLOCK1_DELTA_RULE_"
+                   "BLOCK2_BOUNDARY_NON_ALIGNED_TAIL_SEVEN"))
+               (suffixes (list " AgentAlpha inspect status."
+                               " AgentBeta verify state."
+                               " AgentGamma audit delta."
+                               " AgentDelta check logits."))
+               (mk-c4-body
+                 (lambda (sid sfx disable-share? spec-w)
+                   (hash ("context_graph"
+                          (hash ("session_id" sid)
+                                ("root_id" "spine-s2")
+                                ("nodes"
+                                 (list (hash ("id" "spine-root")
+                                             ("stratum" 1)
+                                             ("payload" c4-spine-text))
+                                       (hash ("id" "spine-s2")
+                                             ("stratum" 2)
+                                             ("parents" (list "spine-root"))
+                                             ("payload" "STRATUM2_NON_ALIGNED_DELTA_TAIL_5"))))
+                                ("task_suffix" sfx)))
+                         ("max_completion_tokens" 10)
+                         ("temperature" 0.0)
+                         ("speculative_w" spec-w)
+                         ("disable_sharing" disable-share?)
+                         ("verify_logits_hash" #t)
+                         ("tool_ttl_ms" 60000)
+                         ("kv_scope" scope))))
+               ;; Cold ground-truth oracle for each of the 4 agents
+               (cold-oracles
+                 (map (lambda (i sfx)
+                        (let-values (((stc rc)
+                                      (%http-json port "POST" "/v1/chat/completions"
+                                        (mk-c4-body (string-append "c4-cold-" (number->string i)) sfx #t 0))))
+                          (check stc => 200)
+                          (cons (%hget (%hget (car (%hget rc "choices")) "message") "content")
+                                (%hget (%hget rc "kontinuum") "logits_chain_fnv64"))))
+                      '(0 1 2 3) suffixes))
+               ;; Launch all 4 agents concurrently to trigger Single-Flight leader/follower handoff
+               (threads
+                 (map (lambda (i sfx)
+                        (spawn
+                          (lambda ()
+                            (let-values (((stw rw)
+                                          (%http-json port "POST" "/v1/chat/completions"
+                                            (mk-c4-body (string-append "c4-swarm-" (number->string i)) sfx #f 4))))
+                              (list stw rw)))))
+                      '(0 1 2 3) suffixes))
+               (results (map thread-join! threads))
+               (any-spine-hit? #f))
+          (for-each
+            (lambda (res oracle)
+              (let* ((stw (car res))
+                     (rw  (cadr res))
+                     (km  (%hget rw "kontinuum"))
+                     (txt (%hget (%hget (car (%hget rw "choices")) "message") "content"))
+                     (hsh (%hget km "logits_chain_fnv64"))
+                     (cached (%hget km "radix_ttl_cached_tokens")))
+                (check stw => 200)
+                (check (= (modulo cached 16) 0) => #t)
+                (when (or (eq? (%hget km "global_spine_hit") #t) (> cached 0))
+                  (set! any-spine-hit? #t))
+                ;; Literal bit-exact Single-Flight Swarm == Cold Oracle on Hybrid SSM!
+                (check txt => (car oracle))
+                (check hsh => (cdr oracle))))
+            results cold-oracles)
+          ;; Verify at least one follower actually reused the aligned C4 global spine (no bypass!)
+          (check any-spine-hit? => #t))
+
+        ;; 10. Final /metrics sanity: zero active requests remaining
+        (let-values (((sm2 met2) (%http-json port "GET" "/metrics")))
+          (check sm2 => 200)
+          (check (%hget met2 "active_requests") => 0))
 
         (cons greedy-txt greedy-hash))
       (finally

@@ -64,7 +64,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   (=w=4 == w=0 memcmp == 0=, *2.47x* M2 Pro Metal speedup), HuggingFace
   =safetensors= Hybrid SSM adaptation (=Safetensors == GGUF memcmp == 0= across
   all 8 dtypes), and complete NVIDIA CUDA 34-kernel Hybrid SSM full-engine
-  parity ([[file:dev/architecture/adr-0026-speculative-hybrid-ssm-safetensors-and-cuda-parity.org][ADR-0026]]), plus parametric 2D block-scaled =FP8_E4M3=
+  parity ([[file:dev/architecture/adr-0026-speculative-hybrid-ssm-safetensors-and-cuda-parity.org][ADR-0026]]), parametric 2D block-scaled =FP8_E4M3=
   (=*.weight_scale_inv=, zero hardcoded block dimensions across CPU, Metal AMX,
   and CUDA) and CUDA dual-stream async event + CSR token-grouped Sparse MoE
   execution ([[file:dev/architecture/adr-0027-parametric-fp8-block-scale-and-cuda-async-grouped-moe.org][ADR-0027]]), CUDA shared-memory tiled 8-dtype 0-ULP GEMM
@@ -74,7 +74,11 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   orthogonal Hybrid Gated DeltaNet SSM + parametric 2D block-scaled FP8
   (fused/split QKV & GCD expert-scale refinement across CPU/Metal AMX/CUDA +
   speculative =w=4 == w=0=), CUDA per-slot SSM stream binding, and exact
-  dual-stream interval-union GPU timeline telemetry ([[file:dev/architecture/adr-0029-hybrid-ssm-fp8-block-and-cuda-timeline-union.org][ADR-0029]]).
+  dual-stream interval-union GPU timeline telemetry ([[file:dev/architecture/adr-0029-hybrid-ssm-fp8-block-and-cuda-timeline-union.org][ADR-0029]]), plus
+  state-aware prefix-boundary alignment for live multi-turn =session_id=, C4
+  Single-Flight swarms & greedy =n > 1= fan-out, unified
+  =safetensors_common.{h,c}= 8-dtype substrate, and Metal Hybrid SSM =simd_sum=
+  tree reduction + cross-layer fusion ([[file:dev/architecture/adr-0030-state-aware-prefix-boundary-safetensors-unification-and-ssm-prefill-convergence.org][ADR-0030]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]], incrementally built via official
   Gerbil v0.19 =:std/make= in [[file:dev/build-smp-serve.ss][dev/build-smp-serve.ss]]) exposing strictly
@@ -91,7 +95,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 37+ Quint protocol models (228+ adversarial mutants), and 135+
+  scheduling, 38+ Quint protocol models (235+ adversarial mutants), and 139+
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Why Zero-Python Native & Distributed? (Beyond Pure C/C++ Rewrites)
@@ -190,7 +194,7 @@ just serve 8080 .cache/models/Qwen2.5-0.5B-Instruct q4_0 auto auto 8
 * Benchmarks & Documentation
 
 - [[file:benchmarks/README.org][Benchmarks, Architecture Claims & Measured Results]] — Full claim-to-evidence matrix, phase-by-phase evaluations, and reproducible benchmark commands.
-- [[file:docs/README.org][Documentation Index]] & [[file:dev/architecture/README.org][Living Architecture Index]] — RFCs, all ADRs (0002--0021), subsystem specifications, SysML v2 model, and empirical evidence reports.
+- [[file:docs/README.org][Documentation Index]] & [[file:dev/architecture/README.org][Living Architecture Index]] — RFCs, all ADRs (0002--0027), subsystem specifications, SysML v2 model, and empirical evidence reports.
 - [[file:dev/proofs/README.org][Formal Proofs (Quint & Lean 4)]] — Protocol specifications, adversarial mutant gates, and machine-checked theorem index.
 
 * Non-Goals

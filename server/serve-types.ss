@@ -652,37 +652,43 @@
   => :void
   (using ((s st :- server-state)
           (r req :- gen-req))
-    (when (and (> phash 0) (fx> tok-len 0) r.seq)
-      (let* ((tpb s.tokens-per-block)
-             (keep-blks (fxquotient (fx+ tok-len (fx- tpb 1)) tpb))
-             (ttl (or r.tool-ttl-ms 600000))
-             (existing (hash-get s.spine-seqs phash)))
-        (cond
-         ((or (not existing)
-              (using (ps existing :- pinned-session)
-                (or (>= now ps.expire-ms)
-                    (let-values (((ok? _rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #f)))
-                      (not ok?)))))
-          (when existing
-            (release-pinned-entry! s existing #f))
-          (let ((forked (c-kont-seq-fork-prefix r.seq keep-blks)))
-            (when forked
-              (hash-put! s.spine-seqs phash
-                         (make-hbm-pinned-session forked
-                                                  (subvector-prefix r.pvec tok-len)
-                                                  phash
-                                                  (+ now ttl)
-                                                  r.producer-key
-                                                  now
-                                                  (c-kont-seq-block-count forked)
-                                                  phash
-                                                  r.gov)))))
-         (else
-          ;; Refresh TTL & LRU access timestamp on matching live global spine so session
-          ;; and spine expiration stay aligned on follow-up turns.
-          (using (ps existing :- pinned-session)
-            (set! ps.expire-ms (+ now ttl))
-            (set! ps.last-access-ms now))))))))
+    ;; ADR-0030 (Quint #38 & Lean Thm 137): State-aware stratum publication length & blocks.
+    ;; On SSM_SNAPSHOT, only finalized full blocks (`floor(tok_len / tpb)`) are immutable.
+    (let* ((pub-toks (if (fx> tok-len 0)
+                       (c-kont-model-prefix-publish-tokens s.model tok-len)
+                       0))
+           (keep-blks (if (fx> pub-toks 0)
+                        (c-kont-model-prefix-keep-blocks s.model pub-toks)
+                        0)))
+      (when (and (> phash 0) (fx> pub-toks 0) (fx> keep-blks 0) r.seq)
+        (let* ((ttl (or r.tool-ttl-ms 600000))
+               (existing (hash-get s.spine-seqs phash)))
+          (cond
+           ((or (not existing)
+                (using (ps existing :- pinned-session)
+                  (or (>= now ps.expire-ms)
+                      (let-values (((ok? _rsn) (kv-scope-admit-prefix ps.gov r.gov "" "" #f)))
+                        (not ok?)))))
+            (when existing
+              (release-pinned-entry! s existing #f))
+            (let ((forked (c-kont-seq-fork-prefix r.seq keep-blks)))
+              (when forked
+                (hash-put! s.spine-seqs phash
+                           (make-hbm-pinned-session forked
+                                                    (subvector-prefix r.pvec pub-toks)
+                                                    phash
+                                                    (+ now ttl)
+                                                    r.producer-key
+                                                    now
+                                                    (c-kont-seq-block-count forked)
+                                                    phash
+                                                    r.gov)))))
+           (else
+            ;; Refresh TTL & LRU access timestamp on matching live global spine so session
+            ;; and spine expiration stay aligned on follow-up turns.
+            (using (ps existing :- pinned-session)
+              (set! ps.expire-ms (+ now ttl))
+              (set! ps.last-access-ms now)))))))))
 
 (def (pin-global-spine! (st : server-state) (req : gen-req) (now : :integer))
   => :void
