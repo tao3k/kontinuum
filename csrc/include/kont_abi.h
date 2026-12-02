@@ -99,6 +99,7 @@ uint32_t      kont_seq_shared_prefix_blocks(const kont_seq_t *seq);
 uint32_t      kont_seq_prefix_seg_refcount(const kont_seq_t *seq);
 uint64_t      kont_arena_prefix_seg_live(kont_arena_t *arena);
 int32_t       kont_seq_release_all(kont_seq_t *seq);
+int           kont_seq_adopt(kont_seq_t *dst_seq, kont_seq_t *committed);
 kont_offload_seq_t *kont_seq_offload_to_dram(kont_seq_t *seq);
 kont_seq_t   *kont_seq_reserve_for_restore(kont_arena_t *arena, const kont_offload_seq_t *off, uint32_t max_blocks);
 int32_t       kont_seq_copy_dram_into_reserved(kont_seq_t *dst_seq, const kont_offload_seq_t *off);
@@ -196,6 +197,8 @@ void           kont_bitset_allow(kont_bitset_t *bs, uint32_t token_id);
 void           kont_bitset_ban(kont_bitset_t *bs, uint32_t token_id);
 void           kont_bitset_intersect(kont_bitset_t *dst, const kont_bitset_t *a, const kont_bitset_t *b);
 uint32_t       kont_bitset_popcount(const kont_bitset_t *bs);
+int32_t        kont_bitset_allows(const kont_bitset_t *bs, int32_t token_id);
+int32_t        kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits, uint32_t vocab_size);
 uint64_t       kont_bitset_bench_152k(uint32_t iters);
 
 /* =========================================================================
@@ -397,6 +400,11 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *model,
                                         uint32_t max_batch, uint32_t max_seq_len);
 void              kont_batch_ctx_destroy(kont_batch_ctx_t *bctx);
 void              kont_batch_reset(kont_batch_ctx_t *bctx);
+int32_t           kont_batch_ensure_spec_ssm_ring(kont_batch_ctx_t *bctx, const kont_model_t *model, uint32_t rows);
+void              kont_batch_set_spec_ssm_capture(kont_batch_ctx_t *bctx, int32_t enable);
+int32_t           kont_hybrid_ssm_commit_spec_row(const kont_model_t *model, kont_seq_t *seq,
+                                                  uint32_t blk_idx, const kont_batch_ctx_t *bctx,
+                                                  uint32_t row_idx);
 int32_t           kont_batch_push(kont_batch_ctx_t *bctx, kont_seq_t *seq,
                                   uint32_t pos, int32_t token_id,
                                   const kont_bitset_t *mask);

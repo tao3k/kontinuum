@@ -510,6 +510,10 @@ int32_t kont_batch_ensure_spec_ssm_ring(kont_batch_ctx_t *bc, const kont_model_t
     return 1;
 }
 
+void kont_batch_set_spec_ssm_capture(kont_batch_ctx_t *bc, int32_t enable) {
+    if (bc) bc->spec_ssm_capture = enable ? 1 : 0;
+}
+
 void kont_batch_reset(kont_batch_ctx_t *bc) {
     if (bc) {
         bc->cur_batch = 0;

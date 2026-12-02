@@ -172,6 +172,7 @@
             ("speculative_throttled_steps" (atomic-fxbox-ref s.spec-throttled-t (memory-order acquire)))
             ("coalesced_spec_waves" (coalesced-spec-waves-count))
             ("coalesced_spec_reqs" (coalesced-spec-reqs-count))
+            ("smp_parallel_spec_verify_waves" (smp-parallel-spec-verify-waves-count))
             ("mode_selector" (mode-selector-metrics))
             ("lineage_draft_pool" (lineage-pool-metrics))
             ("prefill_coalescer" (prefill-coalescer-metrics))

@@ -21,6 +21,7 @@
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/smp-prep
+        :tao3k/kontinuum/server/smp-spec-verify
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/mode-selector)
 
@@ -28,7 +29,8 @@
         dispatch-decode-wave!
         coalesced-spec-waves-count
         coalesced-spec-reqs-count
-        smp-parallel-spec-waves-count)
+        smp-parallel-spec-waves-count
+        smp-parallel-spec-verify-waves-count)
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))
@@ -253,10 +255,14 @@
             (when (fx> used-w 1)
               (atomic-fxbox-fetch-add! *smp-parallel-spec-waves* 1 (memory-order relaxed))))))
       (c-kont-spec-wave-reset wave)
-      ;; Stage proposals and push each live request into `wave` with its assigned `w_r`.
+      ;; Stage proposals and push each live request into `wave` with its assigned `w_r`,
+      ;; while also recording disjoint per-request descriptors for Scheme True-SMP
+      ;; cooperative speculative verification (`server/smp-spec-verify.ss`).
       (let stage-lp ((xs req-w-items :- :list) (item-idx 0 :- :fixnum)
-                     (entries-rev '() :- :list) (cur-active active :- :list)
-                     (need-hash? #f :- :boolean) (wave-rows 0 :- :fixnum))
+                     (entries-rev '() :- :list) (smp-items-rev '() :- :list)
+                     (cur-active active :- :list)
+                     (need-hash? #f :- :boolean) (n-coexec 0 :- :fixnum)
+                     (wave-rows 0 :- :fixnum))
         => :list
         (if (pair? xs)
           (let* ((item (car xs))
@@ -268,13 +274,13 @@
                 (cond
                  ((req-cancelled-now? r)
                   (finish-fn s r 'cancelled)
-                  (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
+                  (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev smp-items-rev (remove-req-eq r cur-active) need-hash? n-coexec wave-rows))
                  ((and r.deadline-ms (>= (now-ms) r.deadline-ms))
                   (finish-fn s r 'timeout)
-                  (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
+                  (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev smp-items-rev (remove-req-eq r cur-active) need-hash? n-coexec wave-rows))
                  ((or (fx>= cur-pos s.max-seq-len) (not r.seq))
                   (finish-fn s r 'length)
-                  (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
+                  (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev smp-items-rev (remove-req-eq r cur-active) need-hash? n-coexec wave-rows))
                  (else
                   (let* ((rem-room (fx- s.max-seq-len cur-pos 1))
                          (rem-gen (fx- r.max-tokens r.decode-step 1))
@@ -331,6 +337,16 @@
                            (drafts-off (cond (use-pre? (fx* staged-idx 16))
                                              (use-smp? (fx* item-idx 16))
                                              (else 0)))
+                           ;; Copy non-pre-staged drafts into disjoint per-item slot in `*smp-wave-drafts*`
+                           ;; so Scheme-owned Pass 1..3 verification reads strictly disjoint slices.
+                           (smp-dbuf (if use-pre? staged-drafts *smp-wave-drafts*))
+                           (smp-doff (if use-pre? (fx* staged-idx 16) (fx* item-idx 16)))
+                           (_ (when (and (not use-pre?) (not use-smp?) (fx> dlen 0))
+                                (let cp ((k 0))
+                                  (when (fx< k dlen)
+                                    (s32vector-set! *smp-wave-drafts* (fx+ smp-doff k)
+                                                    (s32vector-ref *shared-draft-buf* k))
+                                    (cp (fx+ k 1))))))
                            (has-off? (or use-pre? use-smp?))
                            (need-coexec? (or r.dfa (req-needs-host-sampler? r)))
                            (rc (cond
@@ -352,24 +368,36 @@
                       (if (fx< rc 0)
                         (begin
                           (finish-fn s r 'oom)
-                          (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
+                          (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev smp-items-rev (remove-req-eq r cur-active) need-hash? n-coexec wave-rows))
                         (stage-lp (cdr xs) (fx+ item-idx 1)
                                   (cons (make-wave-entry r ctrl struct-trig? assigned-w dlen 0.0) entries-rev)
+                                  (cons (vector r cur-pos dlen smp-dbuf smp-doff) smp-items-rev)
                                   cur-active
                                   (or need-hash? r.verify-logits?)
+                                  (if need-coexec? (fx+ n-coexec 1) n-coexec)
                                   (fx+ wave-rows (fx+ 1 dlen)))))))))))
           ;; Execute ONE coalesced GPU/CPU batch for all staged entries!
+          ;; Route multi-request co-execution waves (`n-staged >= 2` with DFA or host
+          ;; sampling) through Scheme-owned persistent-pool True-SMP verification
+          ;; (`smp-exec-coalesced-spec-wave!`) with cooperative async GPU wait.
           (let* ((entries (reverse entries-rev))
+                 (smp-items (list->vector (reverse smp-items-rev)))
                  (n-staged (length entries)))
             (if (fx= n-staged 0)
               cur-active
               (let* ((t-gpu0 (now-s))
                      (cpu-pre-ms (* (- t-gpu0 t-cpu0) 1000.0))
-                     (ran (c-kont-spec-wave-exec-ex-s32
-                            wave s.engine s.bctx 1 (if need-hash? 1 0)
-                            *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
-                            *shared-out-hashes* *shared-out-chosen-lps*
-                            *shared-out-top-cnts* *shared-out-top-ids* *shared-out-top-lps*))
+                     (ran (if (and (fx>= n-staged 2) (fx> n-coexec 0))
+                            (smp-exec-coalesced-spec-wave!
+                              s smp-items eos 1 need-hash? out-stride
+                              *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
+                              *shared-out-hashes* *shared-out-chosen-lps*
+                              *shared-out-top-cnts* *shared-out-top-ids* *shared-out-top-lps* 4)
+                            (c-kont-spec-wave-exec-ex-s32
+                              wave s.engine s.bctx 1 (if need-hash? 1 0)
+                              *shared-out-toks* *shared-out-cnts* *shared-out-eff-w*
+                              *shared-out-hashes* *shared-out-chosen-lps*
+                              *shared-out-top-cnts* *shared-out-top-ids* *shared-out-top-lps*)))
                      (t-gpu1 (now-s))
                      (v-ms (* (- t-gpu1 t-gpu0) 1000.0)))
                 (when (fx>= n-staged 2)

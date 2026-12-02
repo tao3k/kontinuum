@@ -51,6 +51,8 @@
   c-kont-model-set-hadamard-f32
   c-kont-decode-ctx-create c-kont-decode-ctx-destroy c-kont-model-decode-step
   c-kont-batch-ctx-create c-kont-batch-ctx-destroy c-kont-batch-reset
+  c-kont-batch-ensure-spec-ssm-ring c-kont-batch-set-spec-ssm-capture
+  c-kont-hybrid-ssm-commit-spec-row
   c-kont-batch-push c-kont-batch-push-unmasked
   c-kont-batch-push-ex c-kont-batch-push-unmasked-ex
   c-kont-batch-exec c-kont-batch-result-token c-kont-batch-size
@@ -180,6 +182,9 @@
   c-kont-batch-ctx-create
   c-kont-batch-ctx-destroy
   c-kont-batch-reset
+  c-kont-batch-ensure-spec-ssm-ring
+  c-kont-batch-set-spec-ssm-capture
+  c-kont-hybrid-ssm-commit-spec-row
   c-kont-batch-push
   c-kont-batch-push-unmasked
   c-kont-batch-push-ex
@@ -540,6 +545,9 @@
               c-kont-batch-ctx-create
               c-kont-batch-ctx-destroy
               c-kont-batch-reset
+              c-kont-batch-ensure-spec-ssm-ring
+              c-kont-batch-set-spec-ssm-capture
+              c-kont-hybrid-ssm-commit-spec-row
               c-kont-batch-push
               c-kont-batch-push-unmasked
               c-kont-batch-push-ex
@@ -758,6 +766,9 @@
   (define c-kont-batch-ctx-create (c-lambda (kont_model_t* unsigned-int32 unsigned-int32) kont_batch_ctx_t* "kont_batch_ctx_create"))
   (define c-kont-batch-ctx-destroy (c-lambda (kont_batch_ctx_t*) void "kont_batch_ctx_destroy"))
   (define c-kont-batch-reset (c-lambda (kont_batch_ctx_t*) void "kont_batch_reset"))
+  (define c-kont-batch-ensure-spec-ssm-ring (c-lambda (kont_batch_ctx_t* kont_model_t* unsigned-int32) int32 "kont_batch_ensure_spec_ssm_ring"))
+  (define c-kont-batch-set-spec-ssm-capture (c-lambda (kont_batch_ctx_t* int32) void "kont_batch_set_spec_ssm_capture"))
+  (define c-kont-hybrid-ssm-commit-spec-row (c-lambda (kont_model_t* kont_seq_t* unsigned-int32 kont_batch_ctx_t* unsigned-int32) int32 "kont_hybrid_ssm_commit_spec_row"))
   (define c-kont-batch-push (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 kont_bitset_t*) int32 "kont_batch_push"))
   (define c-kont-batch-push-unmasked (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32) int32 "kont_batch_push_unmasked_shim"))
   (define c-kont-batch-push-ex (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 kont_bitset_t* int32) int32 "kont_batch_push_ex"))

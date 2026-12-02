@@ -32,6 +32,8 @@
         +dag-metal-ptq1-q2t+
         +dag-metal-gdn-state-f16+
         +dag-metal-ptq1-amx-prefill+
+        +dag-cuda-selective-logits+
+        +dag-cuda-looped-depth+
         +dag-fast-only-flags-mask+
         +dag-scheme-owned+
         +dag-known-flags-mask+
@@ -79,6 +81,8 @@
 (def +dag-metal-ptq1-q2t+          32768)      ;; (1 << 15) Lossless bijective Split-SoA Q2T (0-ULP safe)
 (def +dag-metal-gdn-state-f16+     65536)      ;; (1 << 16) FastCommodity only: FP16 GDN state DRAM
 (def +dag-metal-ptq1-amx-prefill+  131072)     ;; (1 << 17) FastCommodity only: 16KB Direct-A AMX prefill
+(def +dag-cuda-selective-logits+   262144)     ;; (1 << 18) Selective Final-Token LM-Head Gather
+(def +dag-cuda-looped-depth+       524288)     ;; (1 << 19) 0-ULP Looped Recurrent Depth & Signed FWHT
 (def +dag-scheme-owned+            #x80000000) ;; (1 << 31)
 
 (def +dag-fast-only-flags-mask+
@@ -100,7 +104,9 @@
                +dag-metal-fused-qkv+
                +dag-cuda-splitk-gqa+
                +dag-cuda-ptq1-alg-collapse+
-               +dag-metal-ptq1-q2t+))
+               +dag-metal-ptq1-q2t+
+               +dag-cuda-selective-logits+
+               +dag-cuda-looped-depth+))
 
 (def +dag-known-flags-mask+
   (bitwise-ior +dag-default-flags+
@@ -536,7 +542,11 @@
       (when (env-str-eq? "KONTINUUM_GDN_STATE_F16" "0")
         (set! flags (flag-clear flags +dag-metal-gdn-state-f16+)))
       (when (env-str-eq? "KONTINUUM_PTQ1_AMX_PREFILL" "0")
-        (set! flags (flag-clear flags +dag-metal-ptq1-amx-prefill+))))
+        (set! flags (flag-clear flags +dag-metal-ptq1-amx-prefill+)))
+      (when (env-str-eq? "KONTINUUM_CUDA_SELECTIVE_LOGITS" "0")
+        (set! flags (flag-clear flags +dag-cuda-selective-logits+)))
+      (when (env-str-eq? "KONTINUUM_CUDA_LOOPED_DEPTH" "0")
+        (set! flags (flag-clear flags +dag-cuda-looped-depth+))))
     ;; Explicit declarative alist overrides (Scheme caller control plane).
     (when (pair? overrides)
       (unless (alist-opt-bool overrides 'cpu-gqa-parallel? #t)
@@ -565,6 +575,10 @@
         (set! flags (flag-clear flags +dag-cuda-splitk-gqa+)))
       (unless (alist-opt-bool overrides 'cuda-ptq1-alg-collapse? #t)
         (set! flags (flag-clear flags +dag-cuda-ptq1-alg-collapse+)))
+      (unless (alist-opt-bool overrides 'cuda-selective-logits? #t)
+        (set! flags (flag-clear flags +dag-cuda-selective-logits+)))
+      (unless (alist-opt-bool overrides 'cuda-looped-depth? #t)
+        (set! flags (flag-clear flags +dag-cuda-looped-depth+)))
       (unless (alist-opt-bool overrides 'metal-fast-b1-decode? allow-fast-b1?)
         (set! flags (flag-clear flags +dag-metal-fast-b1-decode+)))
       (unless (alist-opt-bool overrides 'metal-ptq1-q2t? #t)
@@ -708,6 +722,9 @@
           (cons "metal_multi_proj_max_b" d.metal-multi-proj-max-b)
           (cons "cuda_graph_max_batch" d.cuda-graph-max-batch)
           (cons "cuda_splitk_gqa" (flag-on? d.flags +dag-cuda-splitk-gqa+))
+          (cons "cuda_ptq1_alg_collapse" (flag-on? d.flags +dag-cuda-ptq1-alg-collapse+))
           (cons "metal_ptq1_q2t" (flag-on? d.flags +dag-metal-ptq1-q2t+))
           (cons "metal_gdn_state_f16" (flag-on? d.flags +dag-metal-gdn-state-f16+))
-          (cons "metal_ptq1_amx_prefill" (flag-on? d.flags +dag-metal-ptq1-amx-prefill+)))))
+          (cons "metal_ptq1_amx_prefill" (flag-on? d.flags +dag-metal-ptq1-amx-prefill+))
+          (cons "cuda_selective_logits" (flag-on? d.flags +dag-cuda-selective-logits+))
+          (cons "cuda_looped_depth" (flag-on? d.flags +dag-cuda-looped-depth+)))))

@@ -25,6 +25,7 @@
   c-kont-seq-block-count c-kont-seq-block-at
   c-kont-seq-shared-prefix-blocks c-kont-seq-prefix-seg-refcount c-kont-arena-prefix-seg-live
   c-kont-seq-release-all
+  c-kont-seq-adopt
   c-kont-seq-offload-to-dram c-kont-seq-reserve-for-restore
   c-kont-seq-copy-dram-into-reserved c-kont-seq-restore-from-dram
   c-kont-offload-seq-destroy c-kont-offload-seq-block-count
@@ -57,7 +58,8 @@
   c-kont-verify-batch-invariance-f32 c-kont-verify-batch-gemm-invariance-f32
   c-kont-bitset-create c-kont-bitset-destroy c-kont-bitset-clear-all c-kont-bitset-set-all
   c-kont-bitset-allow c-kont-bitset-ban c-kont-bitset-intersect
-  c-kont-bitset-popcount c-kont-bitset-bench-152k
+  c-kont-bitset-popcount c-kont-bitset-allows c-kont-bitset-apply-and-argmax-f32
+  c-kont-bitset-bench-152k
   ;; RadixTree & PLAS Scheduler
   c-kont-radix-create c-kont-radix-destroy c-kont-radix-insert c-kont-radix-lookup
   c-kont-radix-pin-ttl c-kont-radix-release c-kont-radix-evict-lru c-kont-radix-live-entries
@@ -103,6 +105,7 @@
   c-kont-seq-prefix-seg-refcount
   c-kont-arena-prefix-seg-live
   c-kont-seq-release-all
+  c-kont-seq-adopt
   c-kont-seq-offload-to-dram
   c-kont-seq-reserve-for-restore
   c-kont-seq-copy-dram-into-reserved
@@ -176,6 +179,8 @@
   c-kont-bitset-ban
   c-kont-bitset-intersect
   c-kont-bitset-popcount
+  c-kont-bitset-allows
+  c-kont-bitset-apply-and-argmax-f32
   c-kont-bitset-bench-152k
   c-kont-radix-create
   c-kont-radix-destroy
@@ -207,6 +212,7 @@
   (c-define-type kont_disk_store_t* (pointer kont_disk_store_t))
   (c-declare "static int32_t kont_disk_put_u32_shim(kont_disk_store_t *ds, kont_seq_t *seq, ___SCMOBJ tok_u32, uint32_t n_tokens, const char *dom) { const uint32_t *tp = ___CAST(const uint32_t*, ___BODY_AS(tok_u32, ___tU32VECTOR)); return kont_disk_store_put_seq_prefix(ds, seq, tp, n_tokens, dom); }")
   (c-declare "static kont_seq_t* kont_disk_load_u32_shim(kont_disk_store_t *ds, kont_arena_t *a, uint32_t max_blks, ___SCMOBJ tok_u32, uint32_t n_tokens, const char *dom, ___SCMOBJ out_u32) { const uint32_t *tp = ___CAST(const uint32_t*, ___BODY_AS(tok_u32, ___tU32VECTOR)); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out_u32, ___tU32VECTOR)); uint32_t loaded = 0u; kont_seq_t *s = kont_disk_store_load_prefix(ds, a, max_blks, tp, n_tokens, dom, &loaded); op[0] = loaded; return s; }")
+  (c-declare "static int32_t kont_bitset_argmax_f32_shim(kont_bitset_t *bs, ___SCMOBJ lg_f32, uint32_t vocab_size) { float *lp = ___CAST(float*, ___BODY_AS(lg_f32, ___tF32VECTOR)); return kont_bitset_apply_and_argmax_f32(bs, lp, vocab_size); }")
   (c-define-type kont_dfa_t "kont_dfa_t")
   (c-define-type kont_dfa_t* (pointer kont_dfa_t))
   (c-define-type kont_ring_t "kont_ring_t")
@@ -259,6 +265,7 @@
               c-kont-seq-prefix-seg-refcount
               c-kont-arena-prefix-seg-live
               c-kont-seq-release-all
+  c-kont-seq-adopt
               c-kont-seq-offload-to-dram
               c-kont-seq-reserve-for-restore
               c-kont-seq-copy-dram-into-reserved
@@ -332,6 +339,8 @@
               c-kont-bitset-ban
               c-kont-bitset-intersect
               c-kont-bitset-popcount
+              c-kont-bitset-allows
+              c-kont-bitset-apply-and-argmax-f32
               c-kont-bitset-bench-152k
               c-kont-radix-create
               c-kont-radix-destroy
@@ -389,6 +398,7 @@
   (define c-kont-seq-prefix-seg-refcount (c-lambda (kont_seq_t*) unsigned-int32 "kont_seq_prefix_seg_refcount"))
   (define c-kont-arena-prefix-seg-live (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_prefix_seg_live"))
   (define c-kont-seq-release-all (c-lambda (kont_seq_t*) int32 "kont_seq_release_all"))
+  (define c-kont-seq-adopt (c-lambda (kont_seq_t* kont_seq_t*) int32 "kont_seq_adopt"))
   (define c-kont-seq-offload-to-dram (c-lambda (kont_seq_t*) kont_offload_seq_t* "kont_seq_offload_to_dram"))
   (define c-kont-seq-reserve-for-restore (c-lambda (kont_arena_t* kont_offload_seq_t* unsigned-int32) kont_seq_t* "kont_seq_reserve_for_restore"))
   (define c-kont-seq-copy-dram-into-reserved (c-lambda (kont_seq_t* kont_offload_seq_t*) int32 "kont_seq_copy_dram_into_reserved"))
@@ -466,6 +476,8 @@
   (define c-kont-bitset-ban (c-lambda (kont_bitset_t* unsigned-int32) void "kont_bitset_ban"))
   (define c-kont-bitset-intersect (c-lambda (kont_bitset_t* kont_bitset_t* kont_bitset_t*) void "kont_bitset_intersect"))
   (define c-kont-bitset-popcount (c-lambda (kont_bitset_t*) unsigned-int32 "kont_bitset_popcount"))
+  (define c-kont-bitset-allows (c-lambda (kont_bitset_t* int32) int32 "kont_bitset_allows"))
+  (define c-kont-bitset-apply-and-argmax-f32 (c-lambda (kont_bitset_t* scheme-object unsigned-int32) int32 "kont_bitset_argmax_f32_shim"))
   (define c-kont-bitset-bench-152k (c-lambda (unsigned-int32) unsigned-int64 "kont_bitset_bench_152k"))
 
   (define c-kont-radix-create (c-lambda (kont_arena_t* unsigned-int32) kont_radix_t* "kont_radix_create"))

@@ -767,13 +767,24 @@ uint32_t kont_bitset_popcount(const kont_bitset_t *bs) {
     return total;
 }
 
+int32_t kont_bitset_allows(const kont_bitset_t *bs, int32_t token_id) {
+    if (!bs) return 1;
+    if (token_id < 0 || (uint32_t)token_id >= bs->vocab_size) return 0;
+    uint32_t w = (uint32_t)token_id >> 6u;
+    if (w >= bs->n_words) return 0;
+    return (int32_t)((bs->words[w] >> ((uint32_t)token_id & 63u)) & 1ULL);
+}
+
 int32_t kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits, uint32_t vocab_size) {
+    if (!logits || vocab_size == 0u) return -1;
     int32_t best_tok = -1;
-    float best_val = -FLT_MAX;
+    float best_val = 0.0f;
     if (!bs) {
         for (uint32_t v = 0; v < vocab_size; ++v) {
-            if (logits[v] > best_val) {
-                best_val = logits[v];
+            float lv = logits[v];
+            if (!isfinite(lv)) continue;
+            if (best_tok < 0 || lv > best_val) {
+                best_val = lv;
                 best_tok = (int32_t)v;
             }
         }
@@ -787,9 +798,12 @@ int32_t kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits,
         while (mask != 0ULL) {
             uint32_t tz = (uint32_t)__builtin_ctzll(mask);
             uint32_t idx = base + tz;
-            if (idx < vocab_size && logits[idx] > best_val) {
-                best_val = logits[idx];
-                best_tok = (int32_t)idx;
+            if (idx < vocab_size) {
+                float lv = logits[idx];
+                if (isfinite(lv) && (best_tok < 0 || lv > best_val)) {
+                    best_val = lv;
+                    best_tok = (int32_t)idx;
+                }
             }
             mask &= (mask - 1ULL);
         }

@@ -110,5 +110,18 @@ int main(void) {
     assert(kont_dag_desc_validate(&noptq, 1u) == 1);
     assert(kont_dag_cuda_ptq1_alg_collapse(&noptq, dt_any, cols_any) == 0);
 
+    int32_t cl_any = (int32_t)(nondet_uint32() & 3u);
+    assert(kont_dag_cuda_selective_logits(&no4sg, cl_any) == ((cl_any == 2) ? 1 : 0));
+    uint32_t passes_any = nondet_uint32();
+    uint32_t hblk_any   = nondet_uint32();
+    assert(kont_dag_cuda_looped_depth(&no4sg, passes_any, hblk_any) ==
+           ((passes_any > 1u || hblk_any > 0u) ? 1 : 0));
+    kont_dag_desc_t nosel = no4sg;
+    nosel.flags &= ~(KONT_DAG_CUDA_SELECTIVE_LOGITS | KONT_DAG_CUDA_LOOPED_DEPTH);
+    nosel.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&nosel);
+    assert(kont_dag_desc_validate(&nosel, 1u) == 1);
+    assert(kont_dag_cuda_selective_logits(&nosel, cl_any) == 0);
+    assert(kont_dag_cuda_looped_depth(&nosel, passes_any, hblk_any) == 0);
+
     return 0;
 }

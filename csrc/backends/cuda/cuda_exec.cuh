@@ -40,8 +40,12 @@ typedef struct {
     uint32_t           pinned_count;
     int32_t            batch_len;
     int32_t            compute_logits;
+    int32_t            used_selective;
+    uint32_t           sel_k;
     int32_t            in_flight;
     int32_t           *out_tokens;
+    uint32_t          *sel_idx;
+    uint32_t          *d_sel_idx;
     float             *slot_logits;
     cudaStream_t          stream;
     cudaEvent_t           start_event;
@@ -221,6 +225,8 @@ static void cuda_ctx_destroy(void *ctx) {
         if (cc->slots[s].stream)      (void)cudaStreamDestroy(cc->slots[s].stream);
         free(cc->slots[s].pinned_seqs);
         free(cc->slots[s].out_tokens);
+        free(cc->slots[s].sel_idx);
+        cudaFree(cc->slots[s].d_sel_idx);
         free(cc->slots[s].slot_logits);
     }
     if (cc->timeline_origin) (void)cudaEventDestroy(cc->timeline_origin);
@@ -283,11 +289,14 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
     for (uint32_t s = 0u; ok && s < KONT_CUDA_SLOTS; ++s) {
         cc->slots[s].pinned_seqs        = (kont_seq_t **)calloc(B, sizeof(kont_seq_t *));
         cc->slots[s].out_tokens         = (int32_t *)calloc(B, sizeof(int32_t));
+        cc->slots[s].sel_idx            = (uint32_t *)calloc(B, sizeof(uint32_t));
         cc->slots[s].slot_logits        = (float *)calloc((size_t)B * m->vocab_size, sizeof(float));
         cc->slots[s].wake_ctx.wake_fd_ptr = &cc->wake_fd;
         cc->slots[s].wake_ctx.slot_tag    = (uint8_t)s;
         kont_graph_cache_init(&cc->slots[s].graph_cache, kont_cuda_graph_handle_destroy);
-        if (!cc->slots[s].pinned_seqs || !cc->slots[s].out_tokens || !cc->slots[s].slot_logits ||
+        if (!cc->slots[s].pinned_seqs || !cc->slots[s].out_tokens || !cc->slots[s].sel_idx ||
+            !cc->slots[s].slot_logits ||
+            cudaMalloc((void **)&cc->slots[s].d_sel_idx, (size_t)B * sizeof(uint32_t)) != cudaSuccess ||
             cudaStreamCreate(&cc->slots[s].stream) != cudaSuccess ||
             cudaEventCreateWithFlags(&cc->slots[s].start_event, 0u) != cudaSuccess ||
             cudaEventCreateWithFlags(&cc->slots[s].done_event, 0u) != cudaSuccess) ok = 0;
@@ -411,7 +420,8 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                                     ((uint64_t)m->vocab_size << 32u) ^
                                     cc->active_dag.dag_digest_fnv64;
     (void)kont_graph_cache_invalidate_stale(&slot->graph_cache, active_plan_id, active_digest);
-    const int can_graph = kont_cuda_graph_capture_eligible_dag(B, is_ssm, &cc->active_dag);
+    const int can_graph = (compute_logits != 2) &&
+                          kont_cuda_graph_capture_eligible_dag(B, is_ssm, &cc->active_dag);
     kont_graph_capture_key_t gkey = kont_cuda_make_graph_key(
         active_plan_id, active_digest, B, compute_logits, deterministic_gemm, kv_dt, (uint32_t)mspec->state_kind);
     kont_cuda_graph_handle_t *ghit = can_graph
@@ -700,13 +710,29 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         cudaMemcpy(bc->spec_ssm_ring, cc->d_ssm_spec_ring, copy_b, cudaMemcpyDeviceToHost);
     }
 
+    slot->used_selective = 0;
+    slot->sel_k = 0u;
     if (compute_logits) {
         if (mspec->n_layers == 0u) {
             cu_launch_rmsnorm_0ulp(stream, cc->d_X, m->rms_final, cc->d_XB, B, H, m->rms_eps);
         }
         uint32_t dt_lm; uint64_t off_lm;
         const uint8_t *w_lm = cu_wt_ptr_and_meta(cc, &m->wt_lm_head, m->lm_head, m->vocab_size, H, &dt_lm, &off_lm);
-        cu_launch_linear_dag(stream, &cc->active_dag, cc->d_XB, w_lm, slot->slot_logits, B, m->vocab_size, H, dt_lm, off_lm);
+        if (kont_dag_cuda_selective_logits(&cc->active_dag, compute_logits) && bc->want_logits) {
+            uint32_t sel_k = 0u;
+            for (uint32_t b = 0u; b < B; ++b) {
+                if (bc->want_logits[b]) slot->sel_idx[sel_k++] = b;
+            }
+            slot->used_selective = 1;
+            slot->sel_k = sel_k;
+            if (sel_k > 0u) {
+                cudaMemcpy(slot->d_sel_idx, slot->sel_idx, (size_t)sel_k * sizeof(uint32_t), cudaMemcpyHostToDevice);
+                cu_launch_gather_rows_f32(stream, cc->d_XB, cc->d_XB2, slot->d_sel_idx, sel_k, H);
+                cu_launch_linear_dag(stream, &cc->active_dag, cc->d_XB2, w_lm, slot->slot_logits, sel_k, m->vocab_size, H, dt_lm, off_lm);
+            }
+        } else {
+            cu_launch_linear_dag(stream, &cc->active_dag, cc->d_XB, w_lm, slot->slot_logits, B, m->vocab_size, H, dt_lm, off_lm);
+        }
     }
     if (capturing_now) {
         cudaGraph_t cap_graph = NULL;
@@ -811,17 +837,24 @@ static int32_t cuda_await_ticket(void *ctx, kont_exec_ticket_t ticket, kont_batc
     int32_t ran = slot->batch_len;
     if (slot->compute_logits && cc->last_logits && slot->slot_logits && ran > 0) {
         const uint32_t V = cc->model->vocab_size;
-        memcpy(cc->last_logits, slot->slot_logits, (size_t)ran * V * sizeof(float));
         cc->last_logits_batch = (uint32_t)ran;
-        for (int32_t b = 0; b < ran; ++b) {
-            const float *lg = slot->slot_logits + (size_t)b * V;
-            const kont_bitset_t *mask = (bc && (uint32_t)b < bc->max_batch) ? bc->masks[b] : NULL;
-            int32_t best = 0; float best_v = -FLT_MAX;
-            for (uint32_t v = 0u; v < V; ++v) {
-                if (mask && (v >= mask->vocab_size || (((mask->words[v >> 6] >> (v & 63u)) & 1ull) == 0ull))) continue;
-                if (lg[v] > best_v) { best_v = lg[v]; best = (int32_t)v; }
+        if (slot->used_selective) {
+            for (int32_t b = 0; b < ran; ++b) slot->out_tokens[b] = -1;
+            for (uint32_t k = 0u; k < slot->sel_k; ++k) {
+                uint32_t orig_b = slot->sel_idx[k];
+                if (orig_b >= (uint32_t)ran) continue;
+                const float *lg = slot->slot_logits + (size_t)k * V;
+                memcpy(cc->last_logits + (size_t)orig_b * V, lg, (size_t)V * sizeof(float));
+                const kont_bitset_t *mask = (bc && orig_b < bc->max_batch) ? bc->masks[orig_b] : NULL;
+                slot->out_tokens[orig_b] = kont_cu_masked_argmax_f32_row(lg, mask, V);
             }
-            slot->out_tokens[b] = best;
+        } else {
+            memcpy(cc->last_logits, slot->slot_logits, (size_t)ran * V * sizeof(float));
+            for (int32_t b = 0; b < ran; ++b) {
+                const float *lg = slot->slot_logits + (size_t)b * V;
+                const kont_bitset_t *mask = (bc && (uint32_t)b < bc->max_batch) ? bc->masks[b] : NULL;
+                slot->out_tokens[b] = kont_cu_masked_argmax_f32_row(lg, mask, V);
+            }
         }
     }
     if (bc && ran > 0) {

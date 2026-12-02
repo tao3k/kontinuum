@@ -338,6 +338,7 @@ __global__ void kont_cu_gemm_q4_0ulp_b4(const float *__restrict__ A, const uint8
 #include "cuda_graph_capture.cuh"
 #include "cuda_hybrid_ssm.cuh"
 #include "cuda_flash_attn.cuh"
+#include "cuda_looped_depth.cuh"
 #include "cuda_exec.cuh"
 
 /* =========================================================================
@@ -493,6 +494,15 @@ extern "C" void kont_cuda_backend_register(void) {
             "kont_cu_gemm_ptq1_alg_0ulp", 1u, 1u, 0u, 20u, NULL
         };
         kont_registry_register_kernel(&e_ptq1);
+    }
+    /* Certified 0-ULP Looped Recurrent Depth, Signed FWHT & Selective Final-Token Gather (3 entries -> 82 total). */
+    const kont_kernel_entry_t looped_entries[] = {
+        { { KONT_BACKEND_CUDA, KONT_OP_RMSNORM, KONT_DTYPE_F32, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_fwht_signed_0ulp",      1u, 1u, 0u, 15u, NULL },
+        { { KONT_BACKEND_CUDA, KONT_OP_SWIGLU,  KONT_DTYPE_F32, KONT_DTYPE_F32, KONT_DTYPE_F32,  1u }, "kont_cu_looped_cd_hidden_0ulp", 1u, 1u, 0u, 15u, NULL },
+        { { KONT_BACKEND_CUDA, KONT_OP_SWIGLU,  KONT_DTYPE_F32, KONT_DTYPE_F32, KONT_DTYPE_F16,  1u }, "kont_cu_gather_rows_f32",       1u, 1u, 0u, 15u, NULL }
+    };
+    for (size_t i = 0u; i < sizeof(looped_entries) / sizeof(looped_entries[0]); ++i) {
+        kont_registry_register_kernel(&looped_entries[i]);
     }
 }
 
