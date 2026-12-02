@@ -220,9 +220,22 @@ static int32_t spec_batch_verify_core(kont_engine_t *eng,
         }
     }
 
+    const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
+    int any_ssm_drafts = 0;
+    if (is_ssm) {
+        for (uint32_t r = 0u; r < num_reqs; ++r) {
+            if (!req_unsat[r] && eff_w[r] > 0u) { any_ssm_drafts = 1; break; }
+        }
+    }
     if (total_rows > 0u) {
+        if (any_ssm_drafts) {
+            if (!kont_batch_ensure_spec_ssm_ring(bc, m, total_rows)) goto fail;
+            bc->spec_ssm_capture = 1;
+        }
         const int32_t logits_mode = any_dense_logits ? 3 : 1;
-        if (kont_engine_batch_exec(eng, bc, deterministic_gemm, logits_mode) != (int32_t)total_rows) {
+        int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, logits_mode);
+        bc->spec_ssm_capture = 0;
+        if (ran != (int32_t)total_rows) {
             goto fail;
         }
     }
@@ -316,6 +329,13 @@ static int32_t spec_batch_verify_core(kont_engine_t *eng,
 
         uint32_t committed_kv_toks = cur_positions[r] + accepted;
         uint32_t keep_blks = (committed_kv_toks + tpb - 1u) / tpb;
+        if (any_ssm_drafts && eff_w[r] > 0u && accepted >= 1u && accepted < 1u + eff_w[r]) {
+            uint32_t win_blk = (cur_positions[r] + accepted - 1u) / tpb;
+            uint32_t win_row = row_off[r] + accepted - 1u;
+            if (!kont_hybrid_ssm_commit_spec_row(m, scratches[r], win_blk, bc, win_row)) {
+                goto fail;
+            }
+        }
         if (!adopt_committed_fork(seqs[r], scratches[r], keep_blks)) {
             goto fail;
         }

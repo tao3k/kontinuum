@@ -535,7 +535,8 @@ static void run_deltanet_layer_chains(const kont_model_t *m, const kont_layer_we
                                       const float *a_all, const float *b_all,
                                       float *o_all, float *conv_buf, float *S_buf,
                                       float *qkv_act, float *qh_norm, float *kh_norm,
-                                      float *raw_o) {
+                                      float *raw_o,
+                                      float *ring_layer_base, size_t ring_row_stride_f32) {
     const uint32_t n_h   = m->ssm_n_heads;
     const uint32_t d_k   = m->ssm_head_k_dim;
     const uint32_t d_v   = m->ssm_head_v_dim;
@@ -636,13 +637,54 @@ static void run_deltanet_layer_chains(const kont_model_t *m, const kont_layer_we
                 }
             }
 
-            /* 3. Flush checkpoint strictly at block boundary (pos % tpb == tpb - 1) OR chain end (Lean Thm 117) */
+            /* 3. Capture exact per-step snapshot in speculative ring (ADR-0026, Lean Thm 120) */
+            if (ring_layer_base) {
+                float *rdst = ring_layer_base + (size_t)b * ring_row_stride_f32;
+                if (conv_elems > 0u) memcpy(rdst, conv_buf, conv_elems * sizeof(float));
+                memcpy(rdst + conv_elems, S_buf, state_elems * sizeof(float));
+            }
+
+            /* 4. Flush checkpoint strictly at block boundary (pos % tpb == tpb - 1) OR chain end (Lean Thm 117) */
             if (((pos % tpb) == (tpb - 1u)) || (idx + 1u == c_end)) {
                 store_ssm_snapshot_to_block(m, seq, layer, pos, conv_buf, conv_elems, S_buf, state_elems);
             }
             prev_pos = pos;
         }
     }
+}
+
+/* ADR-0026 (Quint #34 & Lean Thms 120--121): Commit ONLY the SSM layer snapshots
+ * for winning speculative row `win_row` into `seq->block_ids[win_blk]`, enforcing
+ * defense-in-depth COW isolation and leaving all GQA KV layer slots untouched. */
+int32_t kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
+                                        uint32_t win_blk, const kont_batch_ctx_t *bc,
+                                        uint32_t win_row) {
+    if (!m || !seq || !seq->arena || !bc) return 0;
+    if (m->state_kind != (uint32_t)KONT_STATE_SSM_SNAPSHOT || m->ssm_n_layers == 0u) return 1;
+    if (!m->layer_kinds || !m->layer_slab_offsets || !bc->spec_ssm_ring) return 0;
+    if (win_row >= bc->cur_batch || win_blk >= seq->num_blocks) return 0;
+
+    size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
+    size_t row_b = (size_t)m->ssm_n_layers * ssm_layer_b;
+    if (ssm_layer_b == 0u || ((size_t)(win_row + 1u) * row_b) > bc->spec_ssm_ring_cap_bytes) return 0;
+
+    /* Defense-in-depth COW guard: NEVER mutate a shared slab (Quint #34 invSpecRingCowPreservesParent). */
+    if (kont_seq_ensure_writable_block(seq, win_blk) < 0) return 0;
+    int32_t dst_bid = seq->block_ids[win_blk];
+    if (dst_bid < 0 || (uint32_t)dst_bid >= seq->arena->max_blocks) return 0;
+
+    const uint8_t *src_row = bc->spec_ssm_ring + (size_t)win_row * row_b;
+    uint8_t *dst_slab = seq->arena->slab_mem + (size_t)dst_bid * (size_t)seq->arena->bytes_per_block;
+    uint32_t ssm_slot = 0u;
+    for (uint32_t l = 0u; l < m->n_layers; ++l) {
+        if (m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
+            memcpy(dst_slab + m->layer_slab_offsets[l],
+                   src_row + (size_t)ssm_slot * ssm_layer_b,
+                   ssm_layer_b);
+            ssm_slot++;
+        }
+    }
+    return 1;
 }
 
 /* =========================================================================
@@ -709,6 +751,11 @@ int32_t kont_cpu_hybrid_ssm_batch_exec(const kont_model_t *m, kont_batch_ctx_t *
 
     uint32_t n_chains = kont_hybrid_build_causal_chains(bc, chain_offsets, chain_rows);
     int ok = (n_chains > 0u) ? 1 : 0;
+    const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
+    const size_t ring_row_stride_f32 = ((size_t)m->ssm_n_layers * ssm_layer_b) / sizeof(float);
+    const int capture_ring = (bc->spec_ssm_capture && bc->spec_ssm_ring &&
+                              ((size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b <= bc->spec_ssm_ring_cap_bytes));
+    uint32_t ssm_slot = 0u;
 
     for (uint32_t l = 0u; ok && l < m->n_layers; ++l) {
         const kont_layer_weights_t *lw = &m->layers[l];
@@ -724,9 +771,14 @@ int32_t kont_cpu_hybrid_ssm_batch_exec(const kont_model_t *m, kont_batch_ctx_t *
             kont_cpu_gemm_nt_weight_slice(a_all,   bc->XB, lw->ssm_w_a,   &lw->wt_ssm_a,   0u, B, n_h,   H);
             kont_cpu_gemm_nt_weight_slice(b_all,   bc->XB, lw->ssm_w_b,   &lw->wt_ssm_b,   0u, B, n_h,   H);
 
+            float *ring_layer_base = capture_ring
+                ? (float *)(bc->spec_ssm_ring + (size_t)ssm_slot * ssm_layer_b)
+                : NULL;
             run_deltanet_layer_chains(m, lw, bc, l, n_chains, chain_offsets, chain_rows,
                                       qkv_all, z_all, a_all, b_all, o_all,
-                                      conv_buf, S_buf, qkv_act, qh_norm, kh_norm, raw_o);
+                                      conv_buf, S_buf, qkv_act, qh_norm, kh_norm, raw_o,
+                                      ring_layer_base, ring_row_stride_f32);
+            ssm_slot++;
             /* Persistent (conv, S) state is now committed; skip O-proj/FFN on final prefill layer */
             if (!compute_logits && l + 1u == m->n_layers) break;
 

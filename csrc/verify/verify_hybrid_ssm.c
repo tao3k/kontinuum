@@ -491,7 +491,13 @@ int32_t kont_emit_hybrid_ssm_e2e_fixture(const char *out_dir, int32_t target_dty
     snprintf(gguf_path, sizeof(gguf_path), "%s/model.gguf", out_dir);
     snprintf(tok_path, sizeof(tok_path), "%s/tokenizer.json", out_dir);
 
+    int32_t save_st_dt = (target_dtype == (int32_t)KONT_DTYPE_F32 ||
+                          target_dtype == (int32_t)KONT_DTYPE_F16 ||
+                          target_dtype == (int32_t)KONT_DTYPE_BF16 ||
+                          target_dtype == (int32_t)KONT_DTYPE_FP8_E4M3)
+                             ? target_dtype : (int32_t)KONT_DTYPE_F32;
     int ok = kont_model_save_gguf_ex(m, gguf_path, target_dtype, tok_ptrs, tok_types, KONT_SSM_FIXTURE_VOCAB, eos_id) &&
+             kont_model_save_hybrid_ssm_safetensors_dir(m, out_dir, save_st_dt, 1, 1) &&
              write_ssm_tokenizer_json(tok_path, tok_ptrs);
     kont_model_destroy(m);
     return ok ? 1 : 0;

@@ -296,6 +296,11 @@ struct kont_batch_ctx {
     float *HB2;
     float *att;
     float *logits;
+    /* ADR-0026: Lazy page-aligned in-wave speculative SSM step-snapshot ring
+     * (0 bytes on PAGED_KV / MLA_LATENT or non-speculative waves; Lean Thm 122). */
+    uint8_t *spec_ssm_ring;
+    size_t   spec_ssm_ring_cap_bytes;
+    int32_t  spec_ssm_capture;
 };
 
 typedef struct {
@@ -342,14 +347,21 @@ int32_t       kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_
 int32_t       kont_cpu_moe_ffn_batch(const kont_model_t *m, const kont_layer_weights_t *lw,
                                      const float *X_in, float *Y_out, uint32_t B);
 int32_t       kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m);
-/* Hybrid Gated DeltaNet SSM internals (ADR-0023) */
+/* Hybrid Gated DeltaNet SSM internals (ADR-0025 & ADR-0026) */
 void          kont_hybrid_ssm_free_layer_weights(kont_layer_weights_t *lw);
 int32_t       kont_hybrid_ssm_recompute_slab_layout(kont_model_t *m);
 uint32_t      kont_hybrid_build_causal_chains(const kont_batch_ctx_t *bc,
                                               uint32_t *chain_offsets,
                                               uint32_t *chain_rows);
+int32_t       kont_batch_ensure_spec_ssm_ring(kont_batch_ctx_t *bc, const kont_model_t *m, uint32_t rows);
+int32_t       kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
+                                              uint32_t win_blk, const kont_batch_ctx_t *bc,
+                                              uint32_t win_row);
 int32_t       kont_cpu_hybrid_ssm_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
                                              int32_t deterministic_gemm, int32_t compute_logits);
+int           kont_hf_dir_is_hybrid_ssm(const char *model_dir);
+kont_model_t *kont_load_hf_dir_hybrid_ssm(const char *model_dir, kont_dtype_t target_dtype,
+                                          uint32_t tokens_per_block);
 int32_t       kont_bitset_apply_and_argmax_f32(const kont_bitset_t *bs, float *logits, uint32_t vocab_size);
 float        *kont_alloc_aligned_f32(size_t count);
 uint16_t     *kont_alloc_aligned_u16(size_t count);

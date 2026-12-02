@@ -37,11 +37,13 @@
     (with-catch void (lambda () (close-port proc)))
     rc))
 
-(def (%launch-server serve-bin gguf-path backend disk-dir port)
+(def (%launch-server serve-bin model-path format-req dtype-req backend disk-dir port)
   (let ((env-args
           (append
             (list (string-append "KONTINUUM_PORT=" (number->string port))
-                  (string-append "KONTINUUM_MODEL_DIR=" gguf-path)
+                  (string-append "KONTINUUM_MODEL_DIR=" model-path)
+                  (string-append "KONTINUUM_FORMAT=" format-req)
+                  (string-append "KONTINUUM_DTYPE=" dtype-req)
                   (string-append "KONTINUUM_BACKEND=" backend)
                   "KONTINUUM_KV_DTYPE=q8_0"
                   "KONTINUUM_ARENA_BLOCKS=128"
@@ -58,17 +60,18 @@
             stdout-redirection: #t
             stderr-redirection: #t))))
 
-(def (%run-live-hybrid-ssm-suite! serve-bin gguf-path backend disk-dir)
+(def (%run-live-hybrid-ssm-suite! serve-bin model-path format-req dtype-req backend disk-dir)
   (let* ((port (%pick-free-port))
-         (proc (%launch-server serve-bin gguf-path backend disk-dir port))
+         (proc (%launch-server serve-bin model-path format-req dtype-req backend disk-dir port))
          (long-prompt
            (string-append
-             "Kontinuum ADR-0025 hybrid Gated DeltaNet linear-attention SSM test: "
+             "Kontinuum ADR-0026 hybrid Gated DeltaNet linear-attention SSM test: "
              "block zero conv1d ring, block one Householder delta contraction, "
              "block two O(1) COW snapshot boundary, block three GQA QK-Norm and MoE. "
              "Summarize status."))
-         (scope (hash ("domain" "prod") ("principal" "e2e") ("restriction_digest" "v23")))
+         (scope (hash ("domain" "prod") ("principal" "e2e") ("restriction_digest" "v26")))
          (greedy-txt "")
+         (greedy-hash "")
          (sse-txt ""))
     (try
       (begin
@@ -91,24 +94,64 @@
             (check (pair? items) => #t)
             (check (%hget (car items) "id") => "qwen3next-deltanet-moe-e2e")))
 
-        ;; 3. Non-streaming greedy decode (spans >= 3 blocks -> populates Tier-3 Disk!)
+        ;; 3. Non-streaming greedy decode (w=0 baseline, spans >= 3 blocks -> populates Tier-3 Disk!)
         (let-values (((st1 r1)
                       (%http-json port "POST" "/v1/chat/completions"
                         (hash ("messages" (list (hash ("role" "user") ("content" long-prompt))))
-                              ("max_completion_tokens" 8)
+                              ("max_completion_tokens" 12)
                               ("temperature" 0.0)
+                              ("speculative_w" 0)
+                              ("verify_logits_hash" #t)
                               ("kv_scope" scope)))))
           (check st1 => 200)
-          (let ((c0 (car (%hget r1 "choices"))))
+          (let ((c0 (car (%hget r1 "choices")))
+                (km (%hget r1 "kontinuum")))
             (set! greedy-txt (%hget (%hget c0 "message") "content"))
-            (check (> (string-length greedy-txt) 0) => #t)))
+            (set! greedy-hash (or (and (hash-table? km) (%hget km "logits_chain_fnv64")) ""))
+            (check (> (string-length greedy-txt) 0) => #t)
+            (check (> (string-length greedy-hash) 0) => #t)))
 
-        ;; 4. SSE streaming reproduces bit-identical greedy content
+        ;; 3b. ADR-0026 Live Speculative Co-Execution (w=4 & multi-branch w=4, b=2) == w=0 0-ULP!
+        (let-values (((st-s1 r-s1)
+                      (%http-json port "POST" "/v1/chat/completions"
+                        (hash ("messages" (list (hash ("role" "user") ("content" long-prompt))))
+                              ("max_completion_tokens" 12)
+                              ("temperature" 0.0)
+                              ("speculative_w" 4)
+                              ("verify_logits_hash" #t)
+                              ("kv_scope" scope)))))
+          (check st-s1 => 200)
+          (let* ((c0 (car (%hget r-s1 "choices")))
+                 (txt (%hget (%hget c0 "message") "content"))
+                 (km (%hget r-s1 "kontinuum"))
+                 (hsh (or (and (hash-table? km) (%hget km "logits_chain_fnv64")) "")))
+            (check txt => greedy-txt)
+            (check hsh => greedy-hash)))
+
+        (let-values (((st-s2 r-s2)
+                      (%http-json port "POST" "/v1/chat/completions"
+                        (hash ("messages" (list (hash ("role" "user") ("content" long-prompt))))
+                              ("max_completion_tokens" 12)
+                              ("temperature" 0.0)
+                              ("speculative_w" 4)
+                              ("speculative_branches" 2)
+                              ("verify_logits_hash" #t)
+                              ("kv_scope" scope)))))
+          (check st-s2 => 200)
+          (let* ((c0 (car (%hget r-s2 "choices")))
+                 (txt (%hget (%hget c0 "message") "content"))
+                 (km (%hget r-s2 "kontinuum"))
+                 (hsh (or (and (hash-table? km) (%hget km "logits_chain_fnv64")) "")))
+            (check txt => greedy-txt)
+            (check hsh => greedy-hash)))
+
+        ;; 4. SSE streaming reproduces bit-identical greedy content (with live speculative_w=4!)
         (let-values (((st2 chunks done?)
                       (%http-sse port "/v1/chat/completions"
                         (hash ("messages" (list (hash ("role" "user") ("content" long-prompt))))
-                              ("max_completion_tokens" 8)
+                              ("max_completion_tokens" 12)
                               ("temperature" 0.0)
+                              ("speculative_w" 4)
                               ("stream" #t)
                               ("kv_scope" scope)))))
           (check st2 => 200)
@@ -129,6 +172,7 @@
                         (hash ("messages" (list (hash ("role" "user") ("content" "Return JSON."))))
                               ("max_completion_tokens" 12)
                               ("temperature" 0.0)
+                              ("speculative_w" 4)
                               ("response_format" (hash ("type" "json_object")))))))
           (check st3 => 200)
           (let ((txt (%hget (%hget (car (%hget r3 "choices")) "message") "content")))
@@ -141,7 +185,7 @@
                         (hash ("messages" (list (hash ("role" "user") ("content" long-prompt))))
                               ("max_completion_tokens" 6)
                               ("temperature" 0.7)
-                              ("seed" 202623)
+                              ("seed" 202626)
                               ("n" 4)))))
           (check st4 => 200)
           (let ((cs (%hget r4 "choices")))
@@ -156,13 +200,13 @@
           (check sm => 200)
           (check (%hget met "live_cow_slabs") => 0))
 
-        greedy-txt)
+        (cons greedy-txt greedy-hash))
       (finally
         (check (%stop-clean! proc) => 0)))))
 
 (def sealed-hybrid-ssm-e2e-test
-  (test-suite "ADR-0025 Live True-SMP HTTP/SSE Serving of Hybrid Gated DeltaNet SSM + GQA + MoE (Metal == CPU)"
-    (test-case "Live Q8_0 GGUF 3:1 Hybrid DeltaNet+GQA+QK-Norm+MoE: SSE, DFA JSON, COW n=4, Metal==CPU & Tier-3 Disk warm-boot"
+  (test-suite "ADR-0025/0026 Live True-SMP HTTP/SSE Serving of Hybrid Gated DeltaNet SSM (GGUF == Safetensors, Speculative w=4 == w=0, Metal == CPU)"
+    (test-case "Live Q8_0 GGUF & Split-QKV Safetensors Hybrid DeltaNet+GQA+MoE: Speculative w=4==w=0, SSE, DFA JSON, COW n=4, Metal==CPU & Tier-3 Disk warm-boot"
       (let* ((serve-bin ".gerbil/bin/kontinuum-serve")
              (tag (number->string (inexact->exact (floor (* (time->seconds (current-time)) 1000.0)))))
              (dir-ssm (string-append "/tmp/kont-e2e-hybrid-ssm-" tag))
@@ -172,18 +216,26 @@
         (%rm-rf! dir-ssm)
         (%rm-rf! disk-dir)
         (try
-          ;; Emit Q8_0 (6) 3:1 Hybrid DeltaNet+GQA+QK-Norm+Sigmoid+Bias MoE GGUF v3 + BPE vocab
+          ;; Emit BOTH Q8_0 (6) GGUF v3 AND Split-QKV + Per-Expert Safetensors dir + BPE vocab
           (check (c-kont-emit-hybrid-ssm-e2e-fixture dir-ssm 6) => 1)
           (let* ((gguf-ssm (string-append dir-ssm "/model.gguf"))
-                 (cpu-txt (%run-live-hybrid-ssm-suite! serve-bin gguf-ssm "cpu" disk-dir)))
-            (check (> (string-length cpu-txt) 0) => #t)
+                 (cpu-gguf (%run-live-hybrid-ssm-suite! serve-bin gguf-ssm "auto" "auto" "cpu" disk-dir))
+                 (cpu-st   (%run-live-hybrid-ssm-suite! serve-bin dir-ssm "safetensors" "q8_0" "cpu" #f)))
+            (check (> (string-length (car cpu-gguf)) 0) => #t)
+            ;; Literal Safetensors == GGUF bit-exact text AND raw FP32 logits chain hash!
+            (check (car cpu-st) => (car cpu-gguf))
+            (check (cdr cpu-st) => (cdr cpu-gguf))
             (when has-metal
               ;; Cold Metal pass populates & cross-checks CPU == Metal exact text
-              (let ((metal-txt (%run-live-hybrid-ssm-suite! serve-bin gguf-ssm "metal" disk-dir)))
-                (check metal-txt => cpu-txt))
+              (let ((metal-gguf (%run-live-hybrid-ssm-suite! serve-bin gguf-ssm "auto" "auto" "metal" disk-dir))
+                    (metal-st   (%run-live-hybrid-ssm-suite! serve-bin dir-ssm "safetensors" "q8_0" "metal" #f)))
+                (check (car metal-gguf) => (car cpu-gguf))
+                ;; Literal Safetensors == GGUF raw FP32 logits hash on Metal GPU too!
+                (check (car metal-st) => (car metal-gguf))
+                (check (cdr metal-st) => (cdr metal-gguf)))
               ;; Second Metal process restart warm-boots from Tier-3 SHA-256 Merkle Disk!
-              (let ((warm-txt (%run-live-hybrid-ssm-suite! serve-bin gguf-ssm "metal" disk-dir)))
-                (check warm-txt => cpu-txt))))
+              (let ((warm-res (%run-live-hybrid-ssm-suite! serve-bin gguf-ssm "auto" "auto" "metal" disk-dir)))
+                (check (car warm-res) => (car cpu-gguf)))))
           (finally
             (%rm-rf! dir-ssm)
             (%rm-rf! disk-dir)))))))

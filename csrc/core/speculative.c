@@ -159,7 +159,16 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
     }
 
     uint32_t total_b = 1u + draft_len;
+    const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
+    if (is_ssm) {
+        if (!kont_batch_ensure_spec_ssm_ring(bc, m, total_b)) {
+            kont_seq_release_all(scratch);
+            return -1;
+        }
+        bc->spec_ssm_capture = 1;
+    }
     int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 1);
+    bc->spec_ssm_capture = 0;
     if (ran != (int32_t)total_b) {
         kont_seq_release_all(scratch);
         return -1;
@@ -177,16 +186,19 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
     }
 
     /* Retain ONLY blocks needed for positions `0 .. (cur_pos + accepted - 1)`!
-     * Wait: `accepted` tokens were produced for positions `cur_pos .. cur_pos + accepted - 1`:
-     *   - KV at `cur_pos` (for `cur_tok`) through `cur_pos + accepted - 1` (for `drafts[accepted - 2]`
-     *     when `accepted >= 2`) are 100% exact and committed.
-     *   - The final accepted token `out_accepted_tokens[accepted - 1]` will be fed as
-     *     input at `cur_pos + accepted` on the next step!
-     * Therefore committed KV covers `cur_pos + accepted` positions (`0 .. cur_pos + accepted - 1`),
-     * requiring `keep_blks = (cur_pos + accepted + tpb - 1) / tpb` blocks! */
+     * For Hybrid Gated DeltaNet SSM (ADR-0026, Lean Thm 120), restore exact
+     * step-ring SSM snapshot `ring[accepted - 1]` into `win_blk = keep_blks - 1`
+     * whenever any draft was rejected (`accepted < 1 + draft_len`). */
     uint32_t committed_kv_toks = cur_pos + accepted;
     uint32_t keep_blks = (committed_kv_toks + tpb - 1u) / tpb;
     if (keep_blks > scratch->num_blocks) keep_blks = scratch->num_blocks;
+    if (is_ssm && accepted >= 1u && accepted < total_b) {
+        uint32_t win_blk = (cur_pos + accepted - 1u) / tpb;
+        if (!kont_hybrid_ssm_commit_spec_row(m, scratch, win_blk, bc, accepted - 1u)) {
+            kont_seq_release_all(scratch);
+            return -1;
+        }
+    }
 
     /* Replace `seq`'s block list with retained prefix of `scratch` (atomic zero-leak transfer). */
     kont_seq_t *committed = kont_seq_fork_prefix(scratch, keep_blks);
@@ -344,7 +356,16 @@ int32_t kont_engine_spec_tree_verify_step(kont_engine_t *eng,
         }
     }
 
+    const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
+    if (is_ssm) {
+        if (!kont_batch_ensure_spec_ssm_ring(bc, m, total_rows)) {
+            for (uint32_t j = 0u; j < active_branches; ++j) kont_seq_release_all(forks[j]);
+            return -1;
+        }
+        bc->spec_ssm_capture = 1;
+    }
     int32_t ran = kont_engine_batch_exec(eng, bc, deterministic_gemm, 1);
+    bc->spec_ssm_capture = 0;
     if (ran != (int32_t)total_rows) {
         for (uint32_t j = 0u; j < active_branches; ++j) kont_seq_release_all(forks[j]);
         return -1;
@@ -384,11 +405,20 @@ int32_t kont_engine_spec_tree_verify_step(kont_engine_t *eng,
     }
 
     /* Commit ONLY the winning fork (or branch 0's root KV on 0-match) and prune ALL
-     * losing siblings in O(1) (Quint Spec #8 & Lean Theorem 30). */
-    kont_seq_t *commit_src = forks[(win >= 0) ? (uint32_t)win : 0u];
+     * losing siblings in O(1) (Quint Spec #8 & Lean Theorem 30; ADR-0026 Lean Thm 121). */
+    uint32_t commit_idx = (win >= 0) ? (uint32_t)win : 0u;
+    kont_seq_t *commit_src = forks[commit_idx];
     uint32_t committed_kv_toks = cur_pos + accepted;
     uint32_t keep_blks = (committed_kv_toks + tpb - 1u) / tpb;
-    int committed_ok = commit_winning_fork(seq, commit_src, keep_blks);
+    int committed_ok = 1;
+    if (is_ssm && accepted >= 1u && (win < 0 || accepted < 1u + eff_lens[commit_idx])) {
+        uint32_t win_blk = (cur_pos + accepted - 1u) / tpb;
+        uint32_t win_row = (win >= 0) ? (root_rows[commit_idx] + accepted - 1u) : root_rows[0];
+        committed_ok = kont_hybrid_ssm_commit_spec_row(m, commit_src, win_blk, bc, win_row);
+    }
+    if (committed_ok) {
+        committed_ok = commit_winning_fork(seq, commit_src, keep_blks);
+    }
     for (uint32_t j = 0u; j < active_branches; ++j) {
         kont_seq_release_all(forks[j]);
     }

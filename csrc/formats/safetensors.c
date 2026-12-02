@@ -828,6 +828,9 @@ static int32_t safetensors_probe(const char *path) {
 
 static kont_model_t *safetensors_load_model(const char *path, const kont_model_load_opts_t *opts) {
     if (!path || !opts) return NULL;
+    if (kont_hf_dir_is_hybrid_ssm(path)) {
+        return kont_load_hf_dir_hybrid_ssm(path, opts->target_dtype, opts->tokens_per_block);
+    }
     if (kont_hf_dir_is_mla_or_moe(path)) {
         return kont_load_hf_dir_mla_moe(path, opts->target_dtype, opts->tokens_per_block);
     }

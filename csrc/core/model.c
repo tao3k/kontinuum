@@ -417,11 +417,37 @@ void kont_batch_ctx_destroy(kont_batch_ctx_t *bc) {
     free(bc->Q); free(bc->K);  free(bc->V);
     free(bc->HB); free(bc->HB2);
     free(bc->att); free(bc->logits);
+    free(bc->spec_ssm_ring);
     free(bc);
 }
 
+int32_t kont_batch_ensure_spec_ssm_ring(kont_batch_ctx_t *bc, const kont_model_t *m, uint32_t rows) {
+    if (!bc || !m) return 0;
+    if (m->state_kind != (uint32_t)KONT_STATE_SSM_SNAPSHOT || m->ssm_n_layers == 0u || rows == 0u) {
+        return 1; /* Strictly 0 bytes on PAGED_KV / MLA_LATENT (Lean Thm 122). */
+    }
+    size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
+    if (ssm_layer_b == 0u) return 0;
+    size_t need = (size_t)rows * (size_t)m->ssm_n_layers * ssm_layer_b;
+    if (bc->spec_ssm_ring && bc->spec_ssm_ring_cap_bytes >= need) return 1;
+    long ps = sysconf(_SC_PAGESIZE);
+    size_t page_sz = (ps > 0) ? (size_t)ps : 4096u;
+    if (page_sz < 4096u) page_sz = 4096u;
+    size_t alloc_b = (need + page_sz - 1u) & ~(page_sz - 1u);
+    void *ptr = NULL;
+    if (posix_memalign(&ptr, page_sz, alloc_b) != 0 || !ptr) return 0;
+    memset(ptr, 0, alloc_b);
+    free(bc->spec_ssm_ring);
+    bc->spec_ssm_ring = (uint8_t *)ptr;
+    bc->spec_ssm_ring_cap_bytes = alloc_b;
+    return 1;
+}
+
 void kont_batch_reset(kont_batch_ctx_t *bc) {
-    if (bc) bc->cur_batch = 0;
+    if (bc) {
+        bc->cur_batch = 0;
+        bc->spec_ssm_capture = 0;
+    }
 }
 
 int32_t kont_batch_push_ex(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos,

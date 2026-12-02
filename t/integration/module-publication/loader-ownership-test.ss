@@ -102,7 +102,8 @@
           tao3k/kontinuum/dev/proofs/quint/multi-choice-cow-fanout/interface
           tao3k/kontinuum/dev/proofs/quint/parametric-quant-tile-dispatch/interface
           tao3k/kontinuum/dev/proofs/quint/grouped-amx-mla-moe/interface
-          tao3k/kontinuum/dev/proofs/quint/hybrid-ssm-cow-checkpoint/interface))
+          tao3k/kontinuum/dev/proofs/quint/hybrid-ssm-cow-checkpoint/interface
+          tao3k/kontinuum/dev/proofs/quint/speculative-hybrid-ssm-ring/interface))
       (def selected (.call qualification .select owners))
       (check (= (length (.get selected spec)) (length owners)) => #t)
       ((.get selected admit-current)))))

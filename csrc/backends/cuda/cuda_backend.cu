@@ -332,6 +332,7 @@ __global__ void kont_cu_gemm_q4_0ulp_b4(const float *__restrict__ A, const uint8
 }
 
 #include "cuda_mla_moe.cuh"
+#include "cuda_hybrid_ssm.cuh"
 #include "cuda_exec.cuh"
 
 /* =========================================================================
@@ -439,7 +440,9 @@ extern "C" void kont_cuda_backend_register(void) {
         { { KONT_BACKEND_CUDA, KONT_OP_ROPE_SCATTER, KONT_DTYPE_Q4_K_M, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_mla_compress_scatter_0ulp",      1u, 1u, 0u, 10u, NULL },
         { { KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_Q4_K_M, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_mla_absorbed_dsa_attn_0ulp",     1u, 1u, 0u, 10u, NULL },
         { { KONT_BACKEND_CUDA, KONT_OP_GEMM,         KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_moe_router_topk_0ulp",           1u, 1u, 0u, 20u, NULL },
-        { { KONT_BACKEND_CUDA, KONT_OP_SWIGLU,       KONT_DTYPE_Q6_K,   KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_moe_canonical_swiglu_down_0ulp", 1u, 1u, 0u, 10u, NULL }
+        { { KONT_BACKEND_CUDA, KONT_OP_SWIGLU,       KONT_DTYPE_Q6_K,   KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_moe_canonical_swiglu_down_0ulp", 1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CUDA, KONT_OP_ROPE_SCATTER, KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_ssm_conv1d_silu_0ulp",           1u, 1u, 0u, 10u, NULL },
+        { { KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_ssm_deltanet_0ulp",              1u, 1u, 0u, 10u, NULL }
     };
     for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
         kont_registry_register_kernel(&entries[i]);

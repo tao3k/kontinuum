@@ -39,7 +39,11 @@ typedef struct {
     uint32_t conv_elems;
     uint32_t state_elems;
     float    rms_eps;
-    uint32_t _pad;
+    uint32_t ring_capture;
+    uint32_t ring_row_stride_f32;
+    uint32_t _pad1;
+    uint32_t _pad2;
+    uint32_t _pad3;
 } host_ssm_layer_params_t;
 
 typedef struct {
@@ -68,6 +72,9 @@ typedef struct {
     id<MTLBuffer>               buf_ssm_conv_spill;
     id<MTLBuffer>               buf_ssm_S_spill;
     id<MTLBuffer>               buf_ssm_raw_o_spill;
+    id<MTLBuffer>               buf_spec_ring;
+    void                       *cached_spec_ring_ptr;
+    size_t                      cached_spec_ring_bytes;
 } kont_metal_hybrid_ssm_ext_t;
 
 static id<MTLBuffer> ssm_wrap_or_copy(id<MTLDevice> dev, const void *ptr, size_t nbytes) {
@@ -218,6 +225,9 @@ void kont_metal_hybrid_ssm_destroy(void *ext_ptr) {
     ext->buf_ssm_qkv = nil; ext->buf_ssm_qkv_act = nil;
     ext->buf_ssm_z   = nil; ext->buf_ssm_a = nil; ext->buf_ssm_b = nil; ext->buf_ssm_o = nil;
     ext->buf_ssm_conv_spill = nil; ext->buf_ssm_S_spill = nil; ext->buf_ssm_raw_o_spill = nil;
+    ext->buf_spec_ring = nil;
+    ext->cached_spec_ring_ptr = NULL;
+    ext->cached_spec_ring_bytes = 0u;
     free(ext);
 }
 
@@ -253,12 +263,36 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
         ? mc->arena->bytes_per_block
         : (mc->arena->bytes_per_block / (uint32_t)(use_f16_kv ? sizeof(uint16_t) : sizeof(float)));
     const uint32_t ssm_stride_f32 = mc->arena->bytes_per_block / (uint32_t)sizeof(float);
+    const size_t   ssm_layer_b    = (size_t)kont_model_ssm_snapshot_bytes(m);
+    const size_t   ring_row_b     = (size_t)m->ssm_n_layers * ssm_layer_b;
+    const uint32_t ring_row_f32   = (uint32_t)(ring_row_b / sizeof(float));
+    uint32_t       ring_capture   = 0u;
+    id<MTLBuffer>  spec_ring_buf  = mc->dummy_bias;
+
+    if (bc->spec_ssm_capture && bc->spec_ssm_ring && ring_row_b > 0u &&
+        ((size_t)B * ring_row_b <= bc->spec_ssm_ring_cap_bytes)) {
+        if (ext->cached_spec_ring_ptr != bc->spec_ssm_ring ||
+            ext->cached_spec_ring_bytes != bc->spec_ssm_ring_cap_bytes ||
+            !ext->buf_spec_ring) {
+            ext->buf_spec_ring = [rt->device newBufferWithBytesNoCopy:bc->spec_ssm_ring
+                                                              length:bc->spec_ssm_ring_cap_bytes
+                                                             options:MTLResourceStorageModeShared
+                                                         deallocator:nil];
+            if (!ext->buf_spec_ring) return 0; /* fail closed if unified-memory wrap fails */
+            ext->cached_spec_ring_ptr   = bc->spec_ssm_ring;
+            ext->cached_spec_ring_bytes = bc->spec_ssm_ring_cap_bytes;
+        }
+        spec_ring_buf = ext->buf_spec_ring;
+        ring_capture  = 1u;
+    }
 
     host_ssm_layer_params_t sp = {
         B, n_chains, n_h, d_k, d_v, d_c, D_k, D_v, D_qkv,
         m->tokens_per_block, mc->max_blocks_per_seq, ssm_stride_f32,
-        conv_elems, state_elems, m->rms_eps, 0u
+        conv_elems, state_elems, m->rms_eps,
+        ring_capture, ring_row_f32, 0u, 0u, 0u
     };
+    uint32_t ssm_slot = 0u;
 
     for (uint32_t l = 0u; l < m->n_layers; ++l) {
         kont_metal_layer_t *bl = &mc->layers[l];
@@ -284,6 +318,8 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
             kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, sl->w_a,   ext->buf_ssm_a,   sl->dt_a,   B, n_h,   H);
             kont_metal_encode_dense_amx_8dt(rt, mc, enc, mc->buf_XB, sl->w_b,   ext->buf_ssm_b,   sl->dt_b,   B, n_h,   H);
 
+            NSUInteger ring_layer_off = ring_capture ? ((NSUInteger)ssm_slot * (NSUInteger)ssm_layer_b) : 0u;
+
             /* 2b. Zero-race causal-chain depthwise conv1d + SiLU (bound at 64B-aligned layer_off) */
             [enc setComputePipelineState:ext->pso_ssm_conv1d_chain];
             [enc setBuffer:ext->buf_ssm_qkv            offset:0         atIndex:0];
@@ -296,6 +332,7 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
             [enc setBuffer:ext->buf_chain_rows[slot_id]    offset:0     atIndex:7];
             [enc setBuffer:ext->buf_ssm_conv_spill     offset:0         atIndex:8];
             [enc setBytes:&sp length:sizeof(sp) atIndex:9];
+            [enc setBuffer:spec_ring_buf               offset:ring_layer_off atIndex:10];
             [enc dispatchThreadgroups:MTLSizeMake((D_qkv + 63u) / 64u, n_chains, 1)
                 threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
 
@@ -316,10 +353,12 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
             [enc setBuffer:ext->buf_ssm_S_spill        offset:0         atIndex:12];
             [enc setBuffer:ext->buf_ssm_raw_o_spill    offset:0         atIndex:13];
             [enc setBytes:&sp length:sizeof(sp) atIndex:14];
+            [enc setBuffer:spec_ring_buf               offset:ring_layer_off atIndex:15];
             /* Exact simdgroup-aligned TG size matching d_v (avoids idle threads & register spill!) */
             uint32_t dn_tg = (d_v <= 32u) ? 32u : ((d_v <= 64u) ? 64u : ((d_v <= 128u) ? 128u : 256u));
             [enc dispatchThreadgroups:MTLSizeMake(n_h, n_chains, 1)
                 threadsPerThreadgroup:MTLSizeMake(dn_tg, 1, 1)];
+            ssm_slot++;
 
             if (!compute_logits && l + 1u == m->n_layers) break;
 

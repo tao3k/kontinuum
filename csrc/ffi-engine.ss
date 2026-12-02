@@ -39,6 +39,8 @@
   c-kont-model-ssm-conv-kernel c-kont-model-ssm-n-layers
   c-kont-model-layer-kind c-kont-model-ssm-snapshot-bytes
   c-kont-verify-hybrid-ssm-0ulp c-kont-verify-hybrid-ssm-gguf-0ulp
+  c-kont-verify-hybrid-ssm-spec-0ulp c-kont-verify-hybrid-ssm-safetensors-0ulp
+  c-kont-model-save-hybrid-ssm-safetensors-dir c-kont-bench-hybrid-ssm-spec-ms
   c-kont-emit-hybrid-ssm-e2e-fixture
   c-kont-decode-ctx-create c-kont-decode-ctx-destroy c-kont-model-decode-step
   c-kont-batch-ctx-create c-kont-batch-ctx-destroy c-kont-batch-reset
@@ -173,6 +175,10 @@
   c-kont-model-ssm-snapshot-bytes
   c-kont-verify-hybrid-ssm-0ulp
   c-kont-verify-hybrid-ssm-gguf-0ulp
+  c-kont-verify-hybrid-ssm-spec-0ulp
+  c-kont-verify-hybrid-ssm-safetensors-0ulp
+  c-kont-model-save-hybrid-ssm-safetensors-dir
+  c-kont-bench-hybrid-ssm-spec-ms
   c-kont-emit-hybrid-ssm-e2e-fixture
   c-kont-decode-ctx-create
   c-kont-decode-ctx-destroy
@@ -430,6 +436,13 @@
       ___CAST(int32_t*,___BODY_AS(tids,___tS32VECTOR)),
       ___CAST(double*,___BODY_AS(tlps,___tF64VECTOR)));
   }")
+  (c-declare "static double kont_bench_hybrid_ssm_spec_ms_shim(const char *b, int32_t dt, uint32_t w, uint32_t ctx, uint32_t steps, ___SCMOBJ meta_s32) {
+    int32_t *mp = ___CAST(int32_t *, ___BODY_AS(meta_s32, ___tS32VECTOR));
+    int32_t acc = 0, pok = 0;
+    double ms = kont_bench_hybrid_ssm_spec_ms(b, dt, w, ctx, steps, &acc, &pok);
+    mp[0] = acc; mp[1] = pok;
+    return ms;
+  }")
   (c-declare "static int32_t kont_batch_push_unmasked_ex_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok, int32_t wl) { return kont_batch_push_ex(bc, seq, pos, tok, NULL, wl); }")
   (c-declare "static int32_t kont_lineage_pool_propose_ex_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ hist_s32, uint32_t hlen, uint32_t max_w, uint32_t min_n, ___SCMOBJ out_s32, uint32_t out_off, ___SCMOBJ meta_s32) {
     const int32_t *hp = ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR));
@@ -551,6 +564,10 @@
               c-kont-model-ssm-snapshot-bytes
               c-kont-verify-hybrid-ssm-0ulp
               c-kont-verify-hybrid-ssm-gguf-0ulp
+              c-kont-verify-hybrid-ssm-spec-0ulp
+              c-kont-verify-hybrid-ssm-safetensors-0ulp
+              c-kont-model-save-hybrid-ssm-safetensors-dir
+              c-kont-bench-hybrid-ssm-spec-ms
               c-kont-emit-hybrid-ssm-e2e-fixture
               c-kont-decode-ctx-create
               c-kont-decode-ctx-destroy
@@ -769,6 +786,10 @@
   (define c-kont-model-ssm-snapshot-bytes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_snapshot_bytes"))
   (define c-kont-verify-hybrid-ssm-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_0ulp"))
   (define c-kont-verify-hybrid-ssm-gguf-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_gguf_0ulp"))
+  (define c-kont-verify-hybrid-ssm-spec-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_spec_0ulp"))
+  (define c-kont-verify-hybrid-ssm-safetensors-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_safetensors_0ulp"))
+  (define c-kont-model-save-hybrid-ssm-safetensors-dir (c-lambda (kont_model_t* nonnull-char-string int32 int32 int32) int32 "kont_model_save_hybrid_ssm_safetensors_dir"))
+  (define c-kont-bench-hybrid-ssm-spec-ms (c-lambda (nonnull-char-string int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) double "kont_bench_hybrid_ssm_spec_ms_shim"))
   (define c-kont-emit-hybrid-ssm-e2e-fixture (c-lambda (nonnull-char-string int32) int32 "kont_emit_hybrid_ssm_e2e_fixture"))
 
   (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))

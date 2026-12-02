@@ -43,7 +43,11 @@ struct SsmLayerParams {
     uint  conv_elems;
     uint  state_elems;
     float rms_eps;
-    uint  _pad;
+    uint  ring_capture;
+    uint  ring_row_stride_f32;
+    uint  _pad1;
+    uint  _pad2;
+    uint  _pad3;
 };
 
 inline float ssm_silu(float x) {
@@ -70,6 +74,7 @@ kernel void kont_msl_ssm_conv1d_chain_0ulp(
     device const uint*  chain_rows     [[buffer(7)]],
     device float*       conv_spill     [[buffer(8)]],
     constant SsmLayerParams& p         [[buffer(9)]],
+    device float*       spec_ring      [[buffer(10)]],
     uint2 tgid                         [[threadgroup_position_in_grid]],
     uint  tid                          [[thread_index_in_threadgroup]])
 {
@@ -145,6 +150,15 @@ kernel void kont_msl_ssm_conv1d_chain_0ulp(
 
         qkv_act[ulong(b) * ulong(p.D_qkv) + ulong(c)] = ssm_silu(acc);
 
+        /* Capture exact per-step conv state in speculative ring (ADR-0026, Lean Thm 120) */
+        if (p.ring_capture != 0u) {
+            device float* rdst = spec_ring + ulong(b) * ulong(p.ring_row_stride_f32)
+                               + ulong(c) * ulong(hist_taps);
+            for (uint t = 0u; t < hist_taps; ++t) {
+                rdst[t] = use_regs ? ring[t] : ring_spill[t];
+            }
+        }
+
         /* Flush strictly at block boundary (pos % tpb == tpb - 1) OR chain end */
         if (((pos % p.tokens_per_block) == (p.tokens_per_block - 1u)) || (idx + 1u == c_end)) {
             uint dst_blk = pos / p.tokens_per_block;
@@ -181,6 +195,7 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
     device float*       S_spill        [[buffer(12)]],
     device float*       raw_o_spill    [[buffer(13)]],
     constant SsmLayerParams& p         [[buffer(14)]],
+    device float*       spec_ring      [[buffer(15)]],
     uint2 tgid                         [[threadgroup_position_in_grid]],
     uint  tid                          [[thread_index_in_threadgroup]],
     uint2 tg_dim                       [[threads_per_threadgroup]])
@@ -365,7 +380,24 @@ kernel void kont_msl_ssm_deltanet_chain_0ulp(
             oh[j] = v * inv_rms * norm_w[j] * ssm_silu(zh[j]);
         }
 
-        /* E. Flush checkpoint strictly at block boundary (pos % tpb == tpb - 1) OR chain end */
+        /* E. Capture exact per-step S[h] in speculative ring (ADR-0026, Lean Thm 120) */
+        if (p.ring_capture != 0u) {
+            device float* rdst_h = spec_ring + ulong(b) * ulong(p.ring_row_stride_f32) + head_s_off;
+            if (fast_s) {
+                if (tid < d_v) {
+                    for (uint i = 0u; i < d_k; ++i) rdst_h[ulong(i) * ulong(d_v) + ulong(tid)] = col_s[i];
+                }
+            } else {
+                for (uint j = tid; j < d_v; j += tg_size) {
+                    for (uint i = 0u; i < d_k; ++i) {
+                        ulong off = ulong(i) * ulong(d_v) + ulong(j);
+                        rdst_h[off] = s_work_head[off];
+                    }
+                }
+            }
+        }
+
+        /* F. Flush checkpoint strictly at block boundary (pos % tpb == tpb - 1) OR chain end */
         if (((pos % p.tokens_per_block) == (p.tokens_per_block - 1u)) || (idx + 1u == c_end)) {
             uint dst_blk = pos / p.tokens_per_block;
             int  dst_bid = page_table[b * p.max_blocks_per_seq + dst_blk];

@@ -55,4 +55,14 @@
     (test-case "Zero-copy GGUF v3 All 8 Dtypes (F32..Q6_K) + Q8_0 KV + CPU==Metal parity"
       (check (c-kont-verify-hybrid-ssm-gguf-0ulp "cpu") => 1)
       (when (= (c-kont-backend-available "metal") 1)
-        (check (c-kont-verify-hybrid-ssm-gguf-0ulp "metal") => 1)))))
+        (check (c-kont-verify-hybrid-ssm-gguf-0ulp "metal") => 1)))
+
+    (test-case "ADR-0026 Speculative SSM Step-Snapshot Ring: Cross-Block Partial Reject, Multi-Branch COW Tree & Coalesced Sampling (CPU + Metal)"
+      (check (c-kont-verify-hybrid-ssm-spec-0ulp "cpu") => 1)
+      (when (= (c-kont-backend-available "metal") 1)
+        (check (c-kont-verify-hybrid-ssm-spec-0ulp "metal") => 1)))
+
+    (test-case "ADR-0026 HuggingFace Safetensors Hybrid SSM: All 8 Dtypes, Fused/Split QKV, 3D/Per-Expert MoE, Safetensors==GGUF 0-ULP (CPU + Metal)"
+      (check (c-kont-verify-hybrid-ssm-safetensors-0ulp "cpu") => 1)
+      (when (= (c-kont-backend-available "metal") 1)
+        (check (c-kont-verify-hybrid-ssm-safetensors-0ulp "metal") => 1)))))

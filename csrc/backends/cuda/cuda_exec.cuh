@@ -326,6 +326,24 @@ typedef struct {
     uint8_t            *d_moe_used;
     float              *d_moe_hb;
     float              *d_sh_hb;
+    /* Dynamically sized Hybrid Gated DeltaNet SSM device scratch (NULL for non-SSM) */
+    float              *d_ssm_qkv;
+    float              *d_ssm_qkv_act;
+    float              *d_ssm_z;
+    float              *d_ssm_a;
+    float              *d_ssm_b;
+    float              *d_ssm_o;
+    float              *d_ssm_conv_work;
+    float              *d_ssm_S_work;
+    float              *d_ssm_qn_work;
+    float              *d_ssm_kn_work;
+    float              *d_ssm_ro_work;
+    uint32_t           *d_ssm_chain_offsets;
+    uint32_t           *d_ssm_chain_rows;
+    uint32_t           *h_ssm_chain_offsets;
+    uint32_t           *h_ssm_chain_rows;
+    uint8_t            *d_ssm_spec_ring;
+    size_t              d_ssm_spec_ring_cap;
     int32_t            *d_page_table;
     uint32_t           *d_positions;
     int32_t            *d_tokens;
@@ -381,6 +399,13 @@ static void cuda_ctx_destroy(void *ctx) {
     cudaFree(cc->d_mla_olat); cudaFree(cc->d_mla_blk_scores); cudaFree(cc->d_mla_blk_sel);
     cudaFree(cc->d_moe_top_idx); cudaFree(cc->d_moe_top_w); cudaFree(cc->d_moe_probs);
     cudaFree(cc->d_moe_sel); cudaFree(cc->d_moe_used); cudaFree(cc->d_moe_hb); cudaFree(cc->d_sh_hb);
+    cudaFree(cc->d_ssm_qkv); cudaFree(cc->d_ssm_qkv_act); cudaFree(cc->d_ssm_z);
+    cudaFree(cc->d_ssm_a); cudaFree(cc->d_ssm_b); cudaFree(cc->d_ssm_o);
+    cudaFree(cc->d_ssm_conv_work); cudaFree(cc->d_ssm_S_work);
+    cudaFree(cc->d_ssm_qn_work); cudaFree(cc->d_ssm_kn_work); cudaFree(cc->d_ssm_ro_work);
+    cudaFree(cc->d_ssm_chain_offsets); cudaFree(cc->d_ssm_chain_rows);
+    cudaFree(cc->d_ssm_spec_ring);
+    free(cc->h_ssm_chain_offsets); free(cc->h_ssm_chain_rows);
     cudaFree(cc->d_page_table); cudaFree(cc->d_positions); cudaFree(cc->d_tokens);
     free(cc);
 }
@@ -401,6 +426,7 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
 
     const uint32_t B = max_batch, H = m->hidden_dim, KV = m->kv_dim, F = m->ffn_dim;
     const int is_mla = (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT);
+    const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
     const uint32_t E = m->n_routed_experts, K = m->n_experts_per_tok;
 
     cc->last_logits = (float *)calloc((size_t)B * m->vocab_size, sizeof(float));
@@ -432,6 +458,31 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
              (cudaMalloc((void **)&cc->d_mla_olat,       (size_t)B * m->n_heads * m->mla_kv_lora_rank * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_mla_blk_scores, (size_t)B * m->n_heads * cc->max_blks * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_mla_blk_sel,    (size_t)B * m->n_heads * cc->max_blks * sizeof(uint8_t)) == cudaSuccess);
+    }
+    if (ok && is_ssm) {
+        const uint32_t n_h   = m->ssm_n_heads;
+        const uint32_t d_k   = m->ssm_head_k_dim;
+        const uint32_t d_v   = m->ssm_head_v_dim;
+        const uint32_t D_k   = n_h * d_k;
+        const uint32_t D_v   = n_h * d_v;
+        const uint32_t D_qkv = 2u * D_k + D_v;
+        const uint32_t htaps = (m->ssm_conv_kernel > 1u) ? (m->ssm_conv_kernel - 1u) : 1u;
+        cc->h_ssm_chain_offsets = (uint32_t *)calloc((size_t)B + 1u, sizeof(uint32_t));
+        cc->h_ssm_chain_rows    = (uint32_t *)calloc((size_t)B, sizeof(uint32_t));
+        ok = (cc->h_ssm_chain_offsets != NULL && cc->h_ssm_chain_rows != NULL) &&
+             (cudaMalloc((void **)&cc->d_ssm_qkv,           (size_t)B * D_qkv * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_qkv_act,       (size_t)B * D_qkv * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_z,             (size_t)B * D_v * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_a,             (size_t)B * n_h * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_b,             (size_t)B * n_h * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_o,             (size_t)B * D_v * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_conv_work,     (size_t)B * D_qkv * htaps * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_S_work,        (size_t)B * n_h * d_k * d_v * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_qn_work,       (size_t)B * n_h * d_k * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_kn_work,       (size_t)B * n_h * d_k * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_ro_work,       (size_t)B * n_h * d_v * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_chain_offsets, ((size_t)B + 1u) * sizeof(uint32_t)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_ssm_chain_rows,    (size_t)B * sizeof(uint32_t)) == cudaSuccess);
     }
     if (ok && E > 0u) {
         ok = (cudaMalloc((void **)&cc->d_moe_top_idx, (size_t)B * K * sizeof(uint32_t)) == cudaSuccess) &&
@@ -468,19 +519,50 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_batch_ctx_t *bc,
     const kont_model_t *m = cc->model;
     const uint32_t B = bc->cur_batch, H = m->hidden_dim, KV = m->kv_dim, F = m->ffn_dim;
     const int is_mla = (m->state_kind == (uint32_t)KONT_STATE_MLA_LATENT);
+    const int is_ssm = (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT);
     const uint32_t kv_dt = kont_model_kv_dtype(m);
     const uint32_t slot_b = is_mla ? kont_mla_slot_bytes(m->mla_latent_dim, kv_dt)
                                    : kont_kv_slot_bytes(KV, kv_dt);
 
+    /* Pass 1: COW-isolate every target block before populating page tables. */
+    for (uint32_t b = 0u; b < B; ++b) {
+        uint32_t blk_idx = bc->positions[b] / m->tokens_per_block;
+        if (blk_idx >= cc->max_blks) return 0;
+        if (kont_seq_ensure_writable_block(bc->seqs[b], blk_idx) < 0) return 0;
+    }
     for (uint32_t b = 0u; b < B; ++b) {
         uint32_t pos = bc->positions[b];
         uint32_t blk_idx = pos / m->tokens_per_block;
-        if (blk_idx >= cc->max_blks) return 0;
-        if (kont_seq_ensure_writable_block(bc->seqs[b], blk_idx) < 0) return 0;
         cc->d_positions[b] = pos;
         cc->d_tokens[b]    = bc->in_tokens[b];
         for (uint32_t k = 0u; k <= blk_idx; ++k) {
             cc->d_page_table[(size_t)b * cc->max_blks + k] = bc->seqs[b]->block_ids[k];
+        }
+    }
+
+    uint32_t n_ssm_chains = 0u;
+    size_t ssm_layer_b = 0u, ssm_ring_row_stride_f32 = 0u;
+    int ssm_ring_on = 0;
+    if (is_ssm) {
+        n_ssm_chains = kont_hybrid_build_causal_chains(bc, cc->h_ssm_chain_offsets, cc->h_ssm_chain_rows);
+        cudaMemcpy(cc->d_ssm_chain_offsets, cc->h_ssm_chain_offsets,
+                   ((size_t)n_ssm_chains + 1u) * sizeof(uint32_t), cudaMemcpyHostToDevice);
+        cudaMemcpy(cc->d_ssm_chain_rows, cc->h_ssm_chain_rows,
+                   (size_t)B * sizeof(uint32_t), cudaMemcpyHostToDevice);
+        ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
+        if (bc->spec_ssm_capture && bc->spec_ssm_ring && m->ssm_n_layers > 0u && ssm_layer_b > 0u) {
+            size_t need_ring = (size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b;
+            if (need_ring <= bc->spec_ssm_ring_cap_bytes) {
+                if (cc->d_ssm_spec_ring_cap < need_ring) {
+                    cudaFree(cc->d_ssm_spec_ring);
+                    cc->d_ssm_spec_ring = NULL;
+                    cc->d_ssm_spec_ring_cap = 0u;
+                    if (cudaMalloc((void **)&cc->d_ssm_spec_ring, need_ring) != cudaSuccess) return 0;
+                    cc->d_ssm_spec_ring_cap = need_ring;
+                }
+                ssm_ring_row_stride_f32 = ((size_t)m->ssm_n_layers * ssm_layer_b) / sizeof(float);
+                ssm_ring_on = 1;
+            }
         }
     }
 
@@ -495,8 +577,10 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_batch_ctx_t *bc,
     kont_cu_embed_8dt_0ulp<<<dim3(B, 1u, 1u), dim3(1u, 1u, 1u)>>>(w_emb, cc->d_tokens, cc->d_X, B, H, dt_emb, off_emb);
 #endif
 
+    uint32_t ssm_layer_slot = 0u;
     for (uint32_t l = 0u; l < m->n_layers; ++l) {
         const kont_layer_weights_t *lw = &m->layers[l];
+        const int is_ssm_layer = (is_ssm && m->layer_kinds && m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
         for (uint32_t b = 0u; b < B; ++b) {
             blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
@@ -505,7 +589,36 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_batch_ctx_t *bc,
 #else
         kont_cu_rmsnorm_row_0ulp<<<dim3(B, 1u, 1u), dim3(1u, 1u, 1u)>>>(cc->d_X, lw->rms_att, cc->d_XB, B, H, m->rms_eps);
 #endif
-        if (is_mla) {
+        if (is_ssm_layer) {
+            const uint32_t n_h = m->ssm_n_heads, d_k = m->ssm_head_k_dim, d_v = m->ssm_head_v_dim;
+            const uint32_t D_k = n_h * d_k, D_v = n_h * d_v, D_qkv = 2u * D_k + D_v;
+            uint32_t dt_qkv, dt_z, dt_a, dt_b; uint64_t off_qkv, off_z, off_a, off_b;
+            const uint8_t *w_qkv = cu_wt_ptr_and_meta(&lw->wt_ssm_qkv, lw->ssm_w_qkv, D_qkv, H, &dt_qkv, &off_qkv);
+            const uint8_t *w_z   = cu_wt_ptr_and_meta(&lw->wt_ssm_z,   lw->ssm_w_z,   D_v,   H, &dt_z,   &off_z);
+            const uint8_t *w_a   = cu_wt_ptr_and_meta(&lw->wt_ssm_a,   lw->ssm_w_a,   n_h,   H, &dt_a,   &off_a);
+            const uint8_t *w_b   = cu_wt_ptr_and_meta(&lw->wt_ssm_b,   lw->ssm_w_b,   n_h,   H, &dt_b,   &off_b);
+            cu_launch_matvec(cc->d_XB, w_qkv, cc->d_ssm_qkv, B, D_qkv, H, dt_qkv, off_qkv);
+            cu_launch_matvec(cc->d_XB, w_z,   cc->d_ssm_z,   B, D_v,   H, dt_z,   off_z);
+            cu_launch_matvec(cc->d_XB, w_a,   cc->d_ssm_a,   B, n_h,   H, dt_a,   off_a);
+            cu_launch_matvec(cc->d_XB, w_b,   cc->d_ssm_b,   B, n_h,   H, dt_b,   off_b);
+            float *ring_layer = ssm_ring_on
+                ? (float *)(cc->d_ssm_spec_ring + (size_t)ssm_layer_slot * ssm_layer_b) : NULL;
+            kont_cu_ssm_params_t sp = {
+                n_ssm_chains, n_h, d_k, d_v, m->ssm_conv_kernel, D_qkv,
+                m->tokens_per_block, cc->max_blks, cc->arena->bytes_per_block,
+                (uint32_t)m->layer_slab_offsets[l], (uint32_t)ssm_ring_on,
+                (uint64_t)ssm_ring_row_stride_f32, m->rms_eps
+            };
+            cu_launch_ssm_layer_0ulp(cc->d_ssm_qkv, lw->ssm_conv_w, cc->d_ssm_qkv_act,
+                                     cc->d_ssm_z, cc->d_ssm_a, cc->d_ssm_b,
+                                     lw->ssm_a_bias, lw->ssm_norm_w, cc->d_ssm_o,
+                                     cc->arena->slab_mem, ring_layer,
+                                     cc->d_ssm_conv_work, cc->d_ssm_S_work,
+                                     cc->d_ssm_qn_work, cc->d_ssm_kn_work, cc->d_ssm_ro_work,
+                                     cc->d_page_table, cc->d_positions,
+                                     cc->d_ssm_chain_offsets, cc->d_ssm_chain_rows, sp);
+            ssm_layer_slot++;
+        } else if (is_mla) {
             uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
             uint32_t dt_q, dt_dkv, dt_kr, dt_uk, dt_uv;
             uint64_t off_q, off_dkv, off_kr, off_uk, off_uv;
@@ -551,6 +664,8 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_batch_ctx_t *bc,
                 cc->d_mla_blk_scores, cc->d_mla_blk_sel, mp);
 #endif
         } else {
+            uint8_t *gqa_slab = is_ssm ? (cc->arena->slab_mem + m->layer_slab_offsets[l]) : cc->arena->slab_mem;
+            uint32_t gqa_layer = is_ssm ? 0u : l;
             uint32_t dt_q, dt_k, dt_v; uint64_t off_q, off_k, off_v;
             const uint8_t *wq = cu_wt_ptr_and_meta(&lw->wt_q, lw->wq, H,  H, &dt_q, &off_q);
             const uint8_t *wk = cu_wt_ptr_and_meta(&lw->wt_k, lw->wk, KV, H, &dt_k, &off_k);
@@ -561,36 +676,38 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_batch_ctx_t *bc,
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
             for (uint32_t b = 0u; b < B; ++b) {
                 blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
-                kont_cu_gqa_rope_scatter_0ulp(cc->d_Q, cc->d_K, cc->d_V, cc->arena->slab_mem,
+                kont_cu_gqa_rope_scatter_0ulp(cc->d_Q, cc->d_K, cc->d_V, gqa_slab,
                                               cc->d_page_table, cc->d_positions, lw->bq, lw->bk, lw->bv,
                                               lw->q_norm, lw->k_norm,
                                               B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                                              l, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
+                                              gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
                                               cc->max_blks, kv_dt, m->has_qkv_bias, m->has_qk_norm,
                                               m->rope_neox, m->rope_theta, m->rms_eps);
                 for (uint32_t h = 0u; h < m->n_heads; ++h) {
                     blockIdx = dim3(h, b, 0u); threadIdx = dim3(0u, 0u, 0u);
-                    kont_cu_gqa_attn_0ulp(cc->d_Q, cc->arena->slab_mem, cc->d_page_table, cc->d_positions,
+                    kont_cu_gqa_attn_0ulp(cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
                                           cc->d_XB, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                                          l, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
+                                          gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
                 }
             }
 #else
             kont_cu_gqa_rope_scatter_0ulp<<<dim3(B, 1u, 1u), dim3(1u, 1u, 1u)>>>(
-                cc->d_Q, cc->d_K, cc->d_V, cc->arena->slab_mem, cc->d_page_table, cc->d_positions,
+                cc->d_Q, cc->d_K, cc->d_V, gqa_slab, cc->d_page_table, cc->d_positions,
                 lw->bq, lw->bk, lw->bv, lw->q_norm, lw->k_norm, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                l, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks,
+                gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks,
                 kv_dt, m->has_qkv_bias, m->has_qk_norm, m->rope_neox, m->rope_theta, m->rms_eps);
             kont_cu_gqa_attn_0ulp<<<dim3(m->n_heads, B, 1u), dim3(1u, 1u, 1u)>>>(
-                cc->d_Q, cc->arena->slab_mem, cc->d_page_table, cc->d_positions, cc->d_XB,
+                cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions, cc->d_XB,
                 B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                l, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
+                gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
 #endif
         }
 
+        uint32_t o_k = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : H;
+        const float *o_in = is_ssm_layer ? cc->d_ssm_o : cc->d_XB;
         uint32_t dt_o; uint64_t off_o;
-        const uint8_t *wo = cu_wt_ptr_and_meta(&lw->wt_o, lw->wo, H, H, &dt_o, &off_o);
-        cu_launch_matvec(cc->d_XB, wo, cc->d_XB2, B, H, H, dt_o, off_o);
+        const uint8_t *wo = cu_wt_ptr_and_meta(&lw->wt_o, lw->wo, H, o_k, &dt_o, &off_o);
+        cu_launch_matvec(o_in, wo, cc->d_XB2, B, H, o_k, dt_o, off_o);
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
         kont_cu_residual_add_row_0ulp(cc->d_X, cc->d_XB2, B * H);
         for (uint32_t b = 0u; b < B; ++b) {
@@ -652,6 +769,11 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_batch_ctx_t *bc,
             kont_cu_residual_add_row_0ulp<<<1u, 1u>>>(cc->d_X, cc->d_XB2, B * H);
 #endif
         }
+    }
+
+    if (ssm_ring_on && cc->d_ssm_spec_ring && bc->spec_ssm_ring) {
+        size_t copy_b = (size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b;
+        cudaMemcpy(bc->spec_ssm_ring, cc->d_ssm_spec_ring, copy_b, cudaMemcpyDeviceToHost);
     }
 
     if (compute_logits) {
