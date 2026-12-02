@@ -100,4 +100,4 @@
           bindir: bindir
           build-deps: deps-file
           optimize: #t
-          parallelize: #f)))
+          parallelize: (not (equal? (getenv "KONTINUUM_SMP_PARALLELIZE" "1") "0")))))

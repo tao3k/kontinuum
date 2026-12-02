@@ -20,20 +20,25 @@
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/mode-selector)
 
 (export run-coalesced-spec-wave!
         dispatch-decode-wave!
         coalesced-spec-waves-count
-        coalesced-spec-reqs-count)
+        coalesced-spec-reqs-count
+        smp-parallel-spec-waves-count)
 
 (def *coalesced-spec-waves* (make-atomic-fxbox 0))
 (def *coalesced-spec-reqs* (make-atomic-fxbox 0))
+(def *smp-parallel-spec-waves* (make-atomic-fxbox 0))
 (def *wave-max-reqs* 64)
 (def *wave-max-w* 15)
 (def *shared-spec-wave* #f)
 (def *shared-draft-buf* (make-s32vector 16 0))
+(def *smp-wave-drafts* (make-s32vector (* 64 16) 0))
+(def *smp-wave-draft-lens* (make-s32vector 64 0))
 (def *shared-out-toks* (make-s32vector (* 64 16) 0))
 (def *shared-out-cnts* (make-u32vector 64 0))
 (def *shared-out-eff-w* (make-u32vector 64 0))
@@ -55,6 +60,10 @@
 (def (coalesced-spec-reqs-count)
   => :fixnum
   (atomic-fxbox-ref *coalesced-spec-reqs* (memory-order acquire)))
+
+(def (smp-parallel-spec-waves-count)
+  => :fixnum
+  (atomic-fxbox-ref *smp-parallel-spec-waves* (memory-order acquire)))
 
 (def (ensure-spec-wave!)
   (unless *shared-spec-wave*
@@ -192,10 +201,55 @@
   (using (s st :- server-state)
     (let* ((wave (ensure-spec-wave!))
            (t-cpu0 (now-s))
-           (out-stride (fx+ *wave-max-w* 1)))
+           (out-stride (fx+ *wave-max-w* 1))
+           (n-items (length req-w-items))
+           ;; ADR-0041: For R >= 4 live requests without external staged drafts,
+           ;; pre-stage all N-gram / lineage-pool speculative proposals concurrently
+           ;; across Gambit-SMP OS threads (`server/smp-prep.ss`) into disjoint slices
+           ;; of `*smp-wave-drafts*` (100% bit-exact parity with serial staging).
+           (smp-pre?
+            (and (not staged-drafts)
+                 (fx>= n-items 4)
+                 (fx<= n-items *wave-max-reqs*))))
+      (when smp-pre?
+        (let ((jobs (make-vector n-items #f))
+              (lpool (ensure-lineage-pool!)))
+          (let build-lp ((xs req-w-items :- :list) (i 0 :- :fixnum))
+            (when (pair? xs)
+              (let* ((item (car xs))
+                     (req-obj (:- (vector-ref item 0) gen-req))
+                     (assigned-w (:- (vector-ref item 1) :fixnum))
+                     (staged-idx (:- (vector-ref item 2) :fixnum)))
+                (using (r req-obj :- gen-req)
+                  (let ((cur-pos (fx+ r.plen r.decode-step -1)))
+                    (when (and (fx< staged-idx 0)
+                               (not (req-cancelled-now? r))
+                               (not (and r.deadline-ms (>= (now-ms) r.deadline-ms)))
+                               (fx< cur-pos s.max-seq-len)
+                               r.seq)
+                      (let* ((rem-room (fx- s.max-seq-len cur-pos 1))
+                             (rem-gen (fx- r.max-tokens r.decode-step 1))
+                             (rem-cap (fxmin (fxmax 0 rem-room) (fxmax 0 rem-gen)))
+                             (adaptive-on? (and (fx> r.adaptive-cutoff 0) (fx>= r.speculative-w 0)))
+                             (ctrl (and adaptive-on? (get-or-init-spec-ctrl! r.id assigned-w)))
+                             (throttled? (and adaptive-on? (fx> r.spec-cooldown 0)))
+                             (target-w (if ctrl
+                                         (using (c ctrl :- spec-phase-ctrl) c.eff-w)
+                                         assigned-w))
+                             (max-w (fxmin (fxmin (fxmax 0 target-w) *wave-max-w*) rem-cap)))
+                        (when (and (fx> max-w 0) (not throttled?))
+                          (let-values (((hist hlen) (get-req-history-s32! r)))
+                            (vector-set! jobs i
+                                         (vector hist hlen max-w (req-lineage-key r) lpool)))))))))
+              (build-lp (cdr xs) (fx+ i 1))))
+          (let ((used-w (smp-parallel-stage-spec-drafts!
+                          jobs *smp-wave-drafts* *smp-wave-draft-lens* 16 4 4)))
+            (when (fx> used-w 1)
+              (atomic-fxbox-fetch-add! *smp-parallel-spec-waves* 1 (memory-order relaxed))))))
       (c-kont-spec-wave-reset wave)
       ;; Stage proposals and push each live request into `wave` with its assigned `w_r`.
-      (let stage-lp ((xs req-w-items :- :list) (entries-rev '() :- :list) (cur-active active :- :list)
+      (let stage-lp ((xs req-w-items :- :list) (item-idx 0 :- :fixnum)
+                     (entries-rev '() :- :list) (cur-active active :- :list)
                      (need-hash? #f :- :boolean) (wave-rows 0 :- :fixnum))
         => :list
         (if (pair? xs)
@@ -208,18 +262,19 @@
                 (cond
                  ((req-cancelled-now? r)
                   (finish-fn s r 'cancelled)
-                  (stage-lp (cdr xs) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
+                  (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
                  ((and r.deadline-ms (>= (now-ms) r.deadline-ms))
                   (finish-fn s r 'timeout)
-                  (stage-lp (cdr xs) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
+                  (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
                  ((or (fx>= cur-pos s.max-seq-len) (not r.seq))
                   (finish-fn s r 'length)
-                  (stage-lp (cdr xs) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
+                  (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
                  (else
                   (let* ((rem-room (fx- s.max-seq-len cur-pos 1))
                          (rem-gen (fx- r.max-tokens r.decode-step 1))
                          (rem-cap (fxmin (fxmax 0 rem-room) (fxmax 0 rem-gen)))
                          (use-pre? (and staged-drafts (fx>= staged-idx 0)))
+                         (use-smp? (and smp-pre? (not use-pre?)))
                          (adaptive-on? (and (not use-pre?) (fx> r.adaptive-cutoff 0) (fx>= r.speculative-w 0)))
                          (ctrl (and adaptive-on? (get-or-init-spec-ctrl! r.id assigned-w)))
                          (last-piece (if adaptive-on? (c-kont-tok-decode-piece s.tok r.last-tok) ""))
@@ -248,6 +303,9 @@
                                   (using (c ctrl :- spec-phase-ctrl)
                                     (set! c.had-throttle? #t))))
                               0)
+                             (use-smp?
+                              (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
+                              (s32vector-ref *smp-wave-draft-lens* item-idx))
                              (else
                               (let ((t-p0 (now-s))
                                     (lkey (req-lineage-key r)))
@@ -261,20 +319,24 @@
                                     (set! r.spec-propose-us (+ r.spec-propose-us prop-us))
                                     (set! r.spec-propose-calls (fx+ r.spec-propose-calls 1))
                                     nw))))))
+                           (drafts-buf (cond (use-pre? staged-drafts)
+                                             (use-smp? *smp-wave-drafts*)
+                                             (else *shared-draft-buf*)))
+                           (drafts-off (cond (use-pre? (fx* staged-idx 16))
+                                             (use-smp? (fx* item-idx 16))
+                                             (else 0)))
+                           (has-off? (or use-pre? use-smp?))
                            (need-coexec? (or r.dfa (req-needs-host-sampler? r)))
                            (rc (cond
                                 (need-coexec?
                                  (push-coexec-wave-entry!
-                                   wave s r cur-pos
-                                   (if use-pre? staged-drafts *shared-draft-buf*)
-                                   (if use-pre? (fx* staged-idx 16) 0)
-                                   dlen eos))
-                                ((and use-pre? r.bitset)
+                                   wave s r cur-pos drafts-buf drafts-off dlen eos))
+                                ((and has-off? r.bitset)
                                  (c-kont-spec-wave-push-off-masked-s32
-                                   wave r.seq cur-pos r.last-tok staged-drafts (fx* staged-idx 16) dlen r.bitset))
-                                (use-pre?
+                                   wave r.seq cur-pos r.last-tok drafts-buf drafts-off dlen r.bitset))
+                                (has-off?
                                  (c-kont-spec-wave-push-off-s32
-                                   wave r.seq cur-pos r.last-tok staged-drafts (fx* staged-idx 16) dlen))
+                                   wave r.seq cur-pos r.last-tok drafts-buf drafts-off dlen))
                                 (r.bitset
                                  (c-kont-spec-wave-push-masked-s32
                                    wave r.seq cur-pos r.last-tok *shared-draft-buf* dlen r.bitset))
@@ -284,8 +346,8 @@
                       (if (fx< rc 0)
                         (begin
                           (finish-fn s r 'oom)
-                          (stage-lp (cdr xs) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
-                        (stage-lp (cdr xs)
+                          (stage-lp (cdr xs) (fx+ item-idx 1) entries-rev (remove-req-eq r cur-active) need-hash? wave-rows))
+                        (stage-lp (cdr xs) (fx+ item-idx 1)
                                   (cons (make-wave-entry r ctrl struct-trig? assigned-w dlen 0.0) entries-rev)
                                   cur-active
                                   (or need-hash? r.verify-logits?)

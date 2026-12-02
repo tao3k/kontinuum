@@ -26,9 +26,11 @@
         :tao3k/kontinuum/csrc/ffi)
 
 (export smp-prep-runtime-kind
+        smp-adaptive-worker-count
         smp-parallel-map-vector
         smp-parallel-propose-drafts
         smp-parallel-propose-drafts-c11
+        smp-parallel-stage-spec-drafts!
         smp-parallel-propose-and-plan
         smp-parallel-compile-bitsets
         smp-parallel-eval-oracles
@@ -36,6 +38,20 @@
 
 (def (smp-prep-runtime-kind) => :symbol
   (thread-runtime-kind))
+
+;; Adaptive SMP worker selector: avoids nursery/thread wakeup overhead for
+;; small batches (`n-items < min-parallel-items`) while capping concurrency at
+;; `max-workers` (typically 4 P-cores on Apple Silicon) for L2 locality.
+(def (smp-adaptive-worker-count (n-items : :fixnum)
+                                (min-parallel-items : :fixnum)
+                                (max-workers : :fixnum))
+  => :fixnum
+  (cond
+   ((fx<= n-items 1) 1)
+   ((fx<= max-workers 1) 1)
+   ((fx< n-items min-parallel-items) 1)
+   ((fx> max-workers n-items) n-items)
+   (else max-workers)))
 
 ;; Deterministic, contention-free parallel map over a vector using static
 ;; disjoint index slices `[lo, hi)`. Guarantees exact index-order equivalence
@@ -108,6 +124,54 @@
        out))
    s32-histories-vec
    workers))
+
+;; Live serving multi-request speculative draft staging (`server/spec-batch.ss`).
+;; Each entry in `jobs` is `(vector hist-s32 hlen max-w lineage-key lineage-pool)`
+;; or `#f` for requests that skip proposal (`out-lens[i] = 0`).
+;; Writes each request's proposed tokens into its disjoint slice
+;; `out-drafts[i*stride .. i*stride + nw - 1]` and records `nw` in `out-lens[i]`.
+;; Returns the adaptive worker count `W` actually used (`1` when below threshold).
+(def (smp-parallel-stage-spec-drafts! (jobs : :vector)
+                                      (out-drafts : :s32vector)
+                                      (out-lens : :s32vector)
+                                      (stride : :fixnum)
+                                      (min-parallel : :fixnum)
+                                      (max-workers : :fixnum))
+  => :fixnum
+  (let* ((n (vector-length jobs))
+         (w (smp-adaptive-worker-count n min-parallel max-workers)))
+    (smp-parallel-map-vector
+     (lambda (idx job)
+       (if (not job)
+         (begin
+           (s32vector-set! out-lens idx 0)
+           0)
+         (let* ((hist (vector-ref job 0))
+                (hlen (vector-ref job 1))
+                (max-w (vector-ref job 2))
+                (lkey (vector-ref job 3))
+                (lpool (vector-ref job 4))
+                (cap (if (fx> stride 0) stride 16))
+                (mw (if (fx< max-w cap) max-w cap)))
+           (if (fx<= mw 0)
+             (begin
+               (s32vector-set! out-lens idx 0)
+               0)
+             (let* ((local-buf (make-s32vector cap 0))
+                    (nw (if (and lpool (> lkey 0))
+                          (c-kont-lineage-pool-propose-ngram-s32 lpool lkey hist hlen mw 2 local-buf)
+                          (c-kont-spec-propose-ngram-s32 hist hlen mw 2 local-buf)))
+                    (clamped (cond ((fx< nw 0) 0) ((fx> nw cap) cap) (else nw)))
+                    (base (fx* idx cap)))
+               (let cp ((k 0))
+                 (when (fx< k clamped)
+                   (s32vector-set! out-drafts (fx+ base k) (s32vector-ref local-buf k))
+                   (cp (fx+ k 1))))
+               (s32vector-set! out-lens idx clamped)
+               clamped)))))
+     jobs
+     w)
+    w))
 
 ;; Concurrent speculative draft proposal + pure-Scheme DAG policy lowering
 ;; (`compile-dag-policy` from `compiler/graph-ir/dag-lower.ss`).

@@ -186,4 +186,46 @@ theorem mxfp4_e8m0_fail_closed_and_sym
               | zero => simp
               | succ _ => simp
 
+/-! ### Theorem 180: Adaptive SMP Worker Bounds & Disjoint Flat Draft-Buffer Strides -/
+
+def adaptiveWorkers (n minPar maxW : Nat) : Nat :=
+  if n ≤ 1 then 1
+  else if maxW ≤ 1 then 1
+  else if n < minPar then 1
+  else Nat.min n maxW
+
+theorem smp_adaptive_workers_and_disjoint_stride
+    (n minPar maxW i j stride : Nat)
+    (hLt : i < j) :
+    1 ≤ adaptiveWorkers n minPar maxW ∧
+    (maxW ≥ 1 → adaptiveWorkers n minPar maxW ≤ maxW) ∧
+    (n < minPar → adaptiveWorkers n minPar maxW = 1) ∧
+    (i + 1) * stride ≤ j * stride := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  · unfold adaptiveWorkers
+    split
+    · omega
+    · split
+      · omega
+      · split
+        · omega
+        · exact Nat.le_min.2 ⟨by omega, by omega⟩
+  · intro hMax
+    unfold adaptiveWorkers
+    split
+    · omega
+    · split
+      · omega
+      · split
+        · omega
+        · exact Nat.min_le_right n maxW
+  · intro hSmall
+    unfold adaptiveWorkers
+    split
+    · rfl
+    · split
+      · rfl
+      · simp
+  · exact Nat.mul_le_mul_right stride hLt
+
 end Kontinuum.SmpConcurrentPrepAndArenaSpecSafety

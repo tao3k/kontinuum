@@ -133,10 +133,50 @@ verify-portable-c11: prepare-store
 build *args: build-substrate
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} build {{ args }}
 
+# Sync Kontinuum's dedicated Gerbil-SMP worktree (`smp_kontinuum_worktree`) to the latest
+# `smp` branch commit, reusing pre-built artifacts via APFS CoW clone when up-to-date or
+# running Gerbil's own Darwin-optimized incremental `./build.sh` when `smp` advances.
+[group('build')]
+sync-gerbil-smp branch="smp":
+    @set -euo pipefail; \
+    if [ ! -d "{{ smp_upstream_worktree }}" ]; then echo "ERROR: upstream gerbil-smp worktree not found at {{ smp_upstream_worktree }}"; exit 1; fi; \
+    target_rev=$(git -C "{{ smp_upstream_worktree }}" rev-parse "{{ branch }}"); \
+    upstream_head=$(git -C "{{ smp_upstream_worktree }}" rev-parse HEAD); \
+    if [ ! -d "{{ smp_kontinuum_worktree }}" ]; then \
+      echo "[sync-gerbil-smp] Creating dedicated worktree {{ smp_kontinuum_worktree }} @ ${target_rev:0:9} ..."; \
+      git -C "{{ smp_upstream_worktree }}" worktree add --detach "{{ smp_kontinuum_worktree }}" "$target_rev"; \
+    else \
+      cur_rev=$(git -C "{{ smp_kontinuum_worktree }}" rev-parse HEAD); \
+      if [ "$cur_rev" != "$target_rev" ]; then \
+        echo "[sync-gerbil-smp] Fast-forwarding {{ smp_kontinuum_worktree }} ${cur_rev:0:9} -> ${target_rev:0:9} ..."; \
+        git -C "{{ smp_kontinuum_worktree }}" checkout --detach "$target_rev"; \
+      fi; \
+    fi; \
+    stamp="{{ smp_kontinuum_worktree }}/build/.kontinuum-smp-rev"; \
+    if [ -x "{{ smp_kontinuum_worktree }}/build/bin/gxi" ] && [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$target_rev" ]; then \
+      echo "[sync-gerbil-smp] Already synced @ ${target_rev:0:9}: $({{ smp_kontinuum_worktree }}/build/bin/gxi -v)"; \
+      exit 0; \
+    fi; \
+    if [ "$upstream_head" = "$target_rev" ] && [ -x "{{ smp_upstream_worktree }}/build/bin/gxi" ]; then \
+      echo "[sync-gerbil-smp] Reusing built toolchain from {{ smp_upstream_worktree }}/build (CoW clone) ..."; \
+      rm -rf "{{ smp_kontinuum_worktree }}/build"; \
+      if [ "$(uname -s)" = "Darwin" ]; then /bin/cp -cR "{{ smp_upstream_worktree }}/build" "{{ smp_kontinuum_worktree }}/build"; else cp -a "{{ smp_upstream_worktree }}/build" "{{ smp_kontinuum_worktree }}/build"; fi; \
+    else \
+      echo "[sync-gerbil-smp] Building Gerbil-SMP incrementally in {{ smp_kontinuum_worktree }} ..."; \
+      (cd "{{ smp_kontinuum_worktree }}" && ./build.sh); \
+    fi; \
+    printf '%s\n' "$target_rev" > "$stamp"; \
+    echo "SYNC_GERBIL_SMP_OK rev=${target_rev:0:9} version=$({{ smp_kontinuum_worktree }}/build/bin/gxi -v)"
+
 # Compile only the True-SMP FFI modules incrementally via official `:std/make` into `smp_lib_dir`.
 [private]
 build-smp-ffi: build-native-lib
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    @if [ -f "{{ smp_lib_dir }}/tao3k/kontinuum/csrc/ffi.ssi" ] && [ "{{ smp_gsc_bin }}" -nt "{{ smp_lib_dir }}/tao3k/kontinuum/csrc/ffi.ssi" ]; then \
+      echo "[build-smp-ffi] Toolchain updated; refreshing {{ smp_lib_dir }} for ABI parity ..."; \
+      rm -rf "{{ smp_lib_dir }}" "{{ smp_gerbil_path }}/smp-ffi-build-deps" "{{ smp_lib_dir }}/smp-serve-build-deps"; \
+      mkdir -p "{{ smp_lib_dir }}"; \
+    fi
     KONTINUUM_SRCDIR="{{ justfile_directory() }}" KONTINUUM_SMP_LIBDIR="{{ smp_lib_dir }}" KONTINUUM_BINDIR="{{ gerbil_path }}/bin" KONTINUUM_SMP_BUILD_DEPS="{{ smp_gerbil_path }}/smp-ffi-build-deps" KONTINUUM_NATIVE_RUNTIME_DIR="{{ native_runtime_dir }}" KONTINUUM_SMP_RPATH="{{ smp_rpath }}" \
       GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxi" dev/build-smp-serve.ss --ffi-only
@@ -167,7 +207,7 @@ build-smp-upstream: prepare-store
       if ! GERBIL_HOME="{{ smp_gerbil_home }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" "{{ smp_gerbil_bin }}/gxi" -e '(import (only-in :std/hash/misc hash-ref/default))' >/dev/null 2>&1 && grep -q 'hash-ref/default' "$poo_src/object.ss" 2>/dev/null; then \
         poo_src="{{ smp_gerbil_path }}/src/gerbil-poo"; \
         rm -rf "$poo_src"; mkdir -p "$(dirname "$poo_src")"; \
-        cp -R "$pkg_root/gerbil-poo" "$poo_src"; \
+        cp -RL "$pkg_root/gerbil-poo" "$poo_src"; \
         rm -rf "$poo_src/.git" "$poo_src/.gerbil" "$poo_src/t"; \
         find "$poo_src" -name '*.ss' -exec perl -pi -e 's/\bhash-ref\/default\b/hash-ref\/else/g' {} +; \
       fi; \

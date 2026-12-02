@@ -487,4 +487,60 @@
                 spec-smp
                 name: 'gambit-smp-host-prep-determinism
                 cases: 40 seed: 20260442)))
+        (require-passed rep)))
+
+    (test-case "ADR-0041 PBT: live spec-batch smp-parallel-stage-spec-drafts! matches serial 100% bit-exact (80 cases)"
+      (let* ((gen-stage
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 1 16)     ;; wave-reqs R
+                      (gen.generator-integer-range 1 12)     ;; max-w
+                      (gen.generator-integer-range 1 99999)))) ;; seed
+             (spec-stage
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 3)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-stage
+                (lambda (tup)
+                  (let* ((r-cnt (list-ref tup 0))
+                         (mw (list-ref tup 1))
+                         (sd (list-ref tup 2))
+                         (jobs (make-vector r-cnt #f))
+                         (d1 (make-s32vector (* r-cnt 16) 0))
+                         (l1 (make-s32vector r-cnt 0))
+                         (d4 (make-s32vector (* r-cnt 16) 0))
+                         (l4 (make-s32vector r-cnt 0)))
+                    (let lp ((i 0))
+                      (when (< i r-cnt)
+                        (unless (= (modulo (+ sd i) 5) 0)
+                          (let ((hs (make-s32vector 24 0)))
+                            (let jlp ((j 0))
+                              (when (< j 24)
+                                (s32vector-set! hs j (modulo (+ sd (* i 11) (* j 5)) 4))
+                                (jlp (+ j 1))))
+                            (vector-set! jobs i (vector hs 24 mw 0 #f))))
+                        (lp (+ i 1))))
+                    (let* ((w1 (smp-parallel-stage-spec-drafts! jobs d1 l1 16 4 1))
+                           (w4 (smp-parallel-stage-spec-drafts! jobs d4 l4 16 4 4))
+                           (want-w4 (if (< r-cnt 4) 1 (min r-cnt 4)))
+                           (w-ok? (and (= w1 1) (= w4 want-w4)))
+                           (exact?
+                            (let cmp ((i 0))
+                              (if (= i r-cnt)
+                                #t
+                                (let ((n1 (s32vector-ref l1 i))
+                                      (n4 (s32vector-ref l4 i)))
+                                  (and (= n1 n4)
+                                       (<= 0 n1) (<= n1 mw)
+                                       (let kcmp ((k 0))
+                                         (cond
+                                          ((= k n1) #t)
+                                          ((not (= (s32vector-ref d1 (+ (* i 16) k))
+                                                   (s32vector-ref d4 (+ (* i 16) k)))) #f)
+                                          (else (kcmp (+ k 1)))))
+                                       (cmp (+ i 1))))))))
+                      (and w-ok? exact?))))
+                spec-stage
+                name: 'live-spec-batch-smp-stage-parity
+                cases: 80 seed: 20260443)))
         (require-passed rep)))))
