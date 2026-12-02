@@ -40,7 +40,9 @@
         ensemble-host-register-peer-addrs!
         ensemble-host-set-disconnect-hook!
         ensemble-host-stats
-        ensemble-host-close!)
+        ensemble-host-close!
+        peer-disconnected-reply?
+        peer-disconnected-did)
 
 (def proto:/kontinuum-actor-wire "/tao3k/kontinuum/actor-envelope/v1")
 (def max-wire-frame-bytes 16777216) ;; 16 MiB safety cap per binary Envelope
@@ -58,19 +60,29 @@
   ((did             : :string)
    (network         : Network)
    (mu              : :mutex)
-   (local-actors    :~ hash-table?) ;; actor-name -> thread
-   (reply-waiters   :~ hash-table?) ;; "__reply/<seq>" -> thread
-   (peer-channels   :~ hash-table?) ;; peer-did -> peer-channel
-   (peer-addrs      :~ hash-table?) ;; peer-did -> (list Address ...)
-   (reply-seq       : :t)         ;; atomic-fxbox
-   (frames-sent     : :t)         ;; atomic-fxbox
-   (frames-recv     : :t)         ;; atomic-fxbox
-   (bytes-sent      : :t)         ;; atomic-fxbox
-   (bytes-recv      : :t)         ;; atomic-fxbox
-   (disconnect-hook : :t)         ;; #f or (lambda (peer-did) ...)
-   (closed-b        : :t)         ;; atomic-fxbox
-   (host-iface      : :t))        ;; cached ActorHost interface instance
+   (local-actors       :~ hash-table?) ;; actor-name -> thread
+   (reply-waiters      :~ hash-table?) ;; "__reply/<seq>" -> #(thread peer-did seqno protocol dest-handle)
+   (peer-channels      :~ hash-table?) ;; peer-did -> peer-channel
+   (peer-addrs         :~ hash-table?) ;; peer-did -> (list Address ...)
+   (reply-seq          : :t)           ;; atomic-fxbox
+   (frames-sent        : :t)           ;; atomic-fxbox
+   (frames-recv        : :t)           ;; atomic-fxbox
+   (bytes-sent         : :t)           ;; atomic-fxbox
+   (bytes-recv         : :t)           ;; atomic-fxbox
+   (disconnect-wakeups : :t)           ;; atomic-fxbox: blocked RPC waiters woken on peer crash/EOF
+   (disconnect-hook    : :t)           ;; #f or (lambda (peer-did) ...)
+   (closed-b           : :t)           ;; atomic-fxbox
+   (host-iface         : :t))          ;; cached ActorHost interface instance
   final: #t)
+
+(def (peer-disconnected-reply? msg)
+  => :boolean
+  (and (pair? msg) (eq? (car msg) '__kont_peer_disconnected) (pair? (cdr msg))))
+
+(def (peer-disconnected-did msg)
+  => :string
+  (let ((d (and (pair? msg) (pair? (cdr msg)) (cadr msg))))
+    (if (string? d) (:- d :string) "")))
 
 ;; Lossless proper-list codec for dotted pairs (alists) over `:std/actor/serde`:
 ;; Gerbil `:std/serde/unmarshal` parses proper lists, vectors, symbols, strings,
@@ -170,14 +182,53 @@
           (let ((target-th
                  (do-with-lock h.mu
                    (or (hash-get h.local-actors dh.actor)
-                       (let ((rth (hash-get h.reply-waiters dh.actor)))
-                         (when rth
+                       (let ((entry (hash-get h.reply-waiters dh.actor)))
+                         (when entry
                            ;; Consume one-shot ephemeral reply route unless continuation continues
                            (unless (and env.options (Options-continue env.options))
                              (hash-remove! h.reply-waiters dh.actor)))
-                         rth)))))
+                         (and entry (vector-ref entry 0)))))))
             (when target-th
               (thread-send-fast! target-th env))))))))
+
+;; Phase 20B (`CrashResilientDistributedRace.lean::disconnect_wakes_all_blocked_peer_waiters`):
+;; Immediately wake every blocked `actor-call` waiter targeting `peer-did` (or all
+;; waiters when `peer-did` is `#f` on host shutdown) so a `SIGKILL`'d worker fails
+;; fast in sub-milliseconds rather than hanging until the 30s RPC timeout.
+(def (wake-peer-waiters-on-disconnect! (self : ensemble-actor-host) (peer-did :? :string))
+  => :void
+  (using (h self :- ensemble-actor-host)
+    (let ((woken
+           (do-with-lock h.mu
+             (let ((acc '()))
+               (hash-for-each
+                 (lambda (rname entry)
+                   (when (or (not peer-did) (equal? (vector-ref entry 1) peer-did))
+                     (set! acc (cons (cons rname entry) acc))))
+                 h.reply-waiters)
+               (for-each (lambda (p) (hash-remove! h.reply-waiters (car p))) acc)
+               acc))))
+      (for-each
+        (lambda (p)
+          (let* ((rname     (car p))
+                 (entry     (cdr p))
+                 (target-th (vector-ref entry 0))
+                 (dead-did  (vector-ref entry 1))
+                 (req-seqno (vector-ref entry 2))
+                 (proto     (vector-ref entry 3))
+                 (dest-h    (vector-ref entry 4)))
+            (when (and target-th req-seqno)
+              (atomic-fxbox-fetch-add! h.disconnect-wakeups 1 (memory-order relaxed))
+              (with-catch void
+                (lambda ()
+                  (thread-send-fast! target-th
+                    (Envelope source:   dest-h
+                              dest:     (Handle h.did rname)
+                              message:  (list '__kont_peer_disconnected dead-did)
+                              protocol: proto
+                              continue: req-seqno
+                              options:  #f)))))))
+        woken))))
 
 (def (remove-peer-channel! (self : ensemble-actor-host) (ch : peer-channel))
   => :void
@@ -191,6 +242,8 @@
           (set! removed? #t)
           (set! hook h.disconnect-hook)))
       (atomic-fxbox-set! c.closed-b 1 (memory-order release))
+      (when removed?
+        (wake-peer-waiters-on-disconnect! h c.peer-did))
       (when (and removed? hook (fx= (atomic-fxbox-ref h.closed-b (memory-order acquire)) 0))
         (spawn/name (list 'kont-peer-down c.peer-did)
           (lambda () (with-catch void (lambda () (hook c.peer-did)))))))))
@@ -324,14 +377,21 @@
           ;; Zero-copy local delivery (no network serialization)
           (dispatch-inbound-envelope! h env)
           ;; Remote delivery: rewrite LocalActor source to ephemeral reply Handle
-          (let* ((wire-source
+          ;; indexed by `(peer-did, req-seqno, protocol)` for instant crash wake-up.
+          (let* ((registered-rname #f)
+                 (wire-source
                   (cond
                    ((Handle? env.source) env.source)
                    ((LocalActor? env.source)
                     (let* ((seq (atomic-fxbox-fetch-add! h.reply-seq 1 (memory-order relaxed)))
-                           (rname (string-append "__reply/" (number->string seq))))
+                           (rname (string-append "__reply/" (number->string seq)))
+                           (rep-opt (and env.options (Options-continue env.options)))
+                           (req-seqno (and rep-opt (ReplyOption-seqno rep-opt)))
+                           (entry (vector (LocalActor-thread env.source)
+                                          dh.host req-seqno env.protocol dh)))
+                      (set! registered-rname rname)
                       (do-with-lock h.mu
-                        (hash-put! h.reply-waiters rname (LocalActor-thread env.source)))
+                        (hash-put! h.reply-waiters rname entry))
                       (Handle h.did rname)))
                    (else (Handle h.did "__anon"))))
                  (wire-env (Envelope source:   wire-source
@@ -339,9 +399,15 @@
                                      message:  env.message
                                      protocol: env.protocol
                                      continue: env.continue
-                                     options:  env.options))
-                 (ch (ensure-peer-channel! h dh.host)))
-            (write-envelope-to-channel! h ch wire-env)))))))
+                                     options:  env.options)))
+            (with-catch
+             (lambda (e)
+               (when registered-rname
+                 (do-with-lock h.mu (hash-remove! h.reply-waiters registered-rname)))
+               (raise e))
+             (lambda ()
+               (let ((ch (ensure-peer-channel! h dh.host)))
+                 (write-envelope-to-channel! h ch wire-env))))))))))
 
 (def (ensemble-host-send-reply! (self : ensemble-actor-host)
                                 (msg : :t)
@@ -409,6 +475,7 @@
               (make-atomic-fxbox 1)
               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+              (make-atomic-fxbox 0)
               #f (make-atomic-fxbox 0) #f)))
     (using (s h :- ensemble-actor-host)
       (set! s.host-iface (ActorHost h)))
@@ -465,12 +532,14 @@
       (frames-recv . ,(atomic-fxbox-ref s.frames-recv (memory-order acquire)))
       (bytes-sent . ,(atomic-fxbox-ref s.bytes-sent (memory-order acquire)))
       (bytes-recv . ,(atomic-fxbox-ref s.bytes-recv (memory-order acquire)))
+      (disconnect-wakeups . ,(atomic-fxbox-ref s.disconnect-wakeups (memory-order acquire)))
       (connected-peers . ,(do-with-lock s.mu (hash-length s.peer-channels))))))
 
 (def (ensemble-host-close! (h : ensemble-actor-host))
   => :void
   (using (s h :- ensemble-actor-host)
     (when (fx= (atomic-fxbox-swap! s.closed-b 1 (memory-order acquire-release)) 0)
+      (wake-peer-waiters-on-disconnect! s #f)
       (let ((chs (do-with-lock s.mu
                    (let ((vals (hash-values s.peer-channels)))
                      (hash-clear! s.peer-channels)

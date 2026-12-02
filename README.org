@@ -87,8 +87,34 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 36 Quint protocol models (222 adversarial mutants), and 131
+  scheduling, 36+ Quint protocol models (222+ adversarial mutants), and 131+
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
+
+* Why Zero-Python Native & Distributed? (Beyond Pure C/C++ Rewrites)
+
+Recent industry efforts to rewrite frontier LLM stacks in pure C/C++ (such as
+xAI's move to eliminate Python/PyTorch overhead in Grok) confirm a core systems
+premise: *Python GIL contention, framework dispatch overhead, and opaque
+=libtorch= graph layers do not belong on the token-level critical path.*
+
+Kontinuum fully embraces a *zero-Python, zero-=libtorch= native mainline*, and
+pushes one architectural layer further by separating *bare-metal tensor math*
+from *recoverable continuation & distributed actor control* inside one compiled
+runtime:
+
+| Dimension | Python/PyTorch Serving (vLLM / SGLang) | Pure C/C++ Rewrite (Grok-style) | Kontinuum (C11/GPU + Gambit SMP + Gerbil Actor) |
+|-----------+----------------------------------------+---------------------------------+-------------------------------------------------|
+| *Control-Plane Overhead* | Python GIL, dynamic dispatch, =libtorch= FFI hops | Eliminated (native C/C++ dispatch) | Eliminated (compiled Gambit True-SMP + direct C11 FFI; zero Python, zero =libtorch=) |
+| *Model / Kernel Decoupling* | Per-family Python model classes + framework ops | Hand-tuned C++/CUDA per-model pipelines | Declarative =ModelSpec= Graph IR ([[file:csrc/include/kont_model_spec.h][kont_model_spec.h]]) driving CPU, Metal, CUDA & Ascend identically; pluggable bare-pointer =FastCommodity= GEMM isolated from =Audit0ULP= |
+| *Semantic Repair & Branching* | Stateless HTTP retry + prefix reprefill | Manual state-machine rewind in C++ | First-class *SRFI-226 delimited continuations* + *Byte-DFA* + *O(1) COW KV rollback* (=0= reprefill tokens, =0= client resubmits, microsecond rewind) |
+| *Distributed Concurrency* | External Ray/gRPC/HTTP sidecars + JSON hops | Custom C++ RPC, thread pools, manual cancellation | Native Gerbil =:std/actor= + =:std/ensemble/network= (Mutual TLS + Ed25519 DID + UCAN + binary DAG frames): structured nurseries, SRFI-230 atomic CAS Tree-Race, live cross-node remote cancel, and sub-ms =SIGKILL= disconnect wake-up |
+| *Determinism & Correctness* | Best-effort non-deterministic batching | Ad-hoc regression tests | Dual-mode custody (=Audit0ULP= batch-invariant 0-ULP vs =FastCommodity= bare-pointer vendor GEMM) backed by machine-checked *SysML v2 + Lean 4 + Quint* formal triad |
+
+In short: rewriting inference in C/C++ solves the *Python tax*; co-designing a
+*C11/GPU bare-metal substrate* with *Gambit True-SMP continuations*, *O(1) COW
+KV slabs*, and *Gerbil authenticated distributed actors* eliminates the Python
+tax *while turning speculative branching, semantic repair, cross-node racing,
+and crash failover into native, formally verified runtime primitives*.
 
 * Hardware Targets & Status
 
@@ -107,20 +133,22 @@ target (see [[file:dev/architecture/hardware-backends.org][ADR-0009]]):
 * Architecture
 
 #+begin_src text
-  OpenAI HTTP/1.1 + SSE Clients (/health, /v1/models, /metrics, /v1/{chat/,}completions)
-                                       |
-                                       v
-  +----------------------------------------------------------------------+
-  |  bin/kontinuum-serve.ss + server/*  |  Runtime (SRFI-226, Nurseries) |
-  +----------------------------------------------------------------------+
-  |  Compiler: Byte-DFA & Tools | C4 Graph-KV | Ascent Scheduler | IR    |
-  |  Models: POO ModelSpec & Orthogonal MLA/DSA/MoE Mixins & Profiles    |
-  +----------------------------------------------------------------------+
-  |  Direct Gambit-C FFI (csrc/ffi.ss, lock-free SPSC ring)              |
-  +----------------------------------------------------------------------+
-  |  C11 Native Substrate: COW Slabs, BPE, GGUF/safetensors, Byte-DFA    |
-  |  Pluggable Targets: CPU SIMD | Metal | CUDA | ROCm | Vulkan | Ascend |
-  +----------------------------------------------------------------------+
+  OpenAI HTTP/1.1 + SSE Clients         Distributed Peer Nodes (:std/ensemble/network)
+  (/health, /metrics, /v1/*)            (Mutual TLS + Ed25519 DID + UCAN + Binary DAG)
+               |                                             |
+               v                                             v
+  +-----------------------------------------------------------------------------------+
+  |  bin/kontinuum-serve.ss + server/*  |  server/actor-protocol/* (Cluster Router,   |
+  |  Runtime (SRFI-226, True-SMP)       |  Engine Actor, Tree-Race, Remote Cancel)    |
+  +-----------------------------------------------------------------------------------+
+  |  Compiler: Byte-DFA & Tools | C4 Graph-KV | Ascent Scheduler | ModelSpec Graph IR |
+  |  Models: POO ModelSpec & Orthogonal GQA / MLA / DSA / Hybrid-SSM / MoE Mixins     |
+  +-----------------------------------------------------------------------------------+
+  |  Direct Gambit-C FFI (csrc/ffi.ss, lock-free SPSC ring, zero polling sleeps)      |
+  +-----------------------------------------------------------------------------------+
+  |  C11 Native Substrate: O(1) COW Slabs, BPE, GGUF/safetensors, Dual Linear Custody |
+  |  ModelSpec-Driven Targets: CPU SIMD | Metal (+MPS Fast) | CUDA | Ascend/ROCm/Vk   |
+  +-----------------------------------------------------------------------------------+
 #+end_src
 
 Core repository mounts ([[file:init.ss][init.ss]], single upstream dependency

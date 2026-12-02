@@ -28,6 +28,7 @@
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/spec-pipeline
+        :tao3k/kontinuum/server/actor-protocol/ensemble-host
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor
         :tao3k/kontinuum/server/actor-protocol/tree-repair-actor)
 
@@ -252,7 +253,10 @@
       peer)))
 
 (def (engine-actor-call (peer : Peer) msg timeout: (timeo : :real := 30.0))
-  (actor-call peer msg proto:/kontinuum-engine timeout: timeo))
+  (let ((res (actor-call peer msg proto:/kontinuum-engine timeout: timeo)))
+    (if (peer-disconnected-reply? res)
+      (error "remote engine peer disconnected" (peer-disconnected-did res))
+      res)))
 
 (def (engine-actor-call-async (peer : Peer) msg timeout: (timeo : :real := 30.0))
   => Completion

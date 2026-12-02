@@ -10,6 +10,7 @@
  */
 
 #include "kont_internal.h"
+#include "kont_model_spec.h"
 
 #include <pthread.h>
 #include <stdatomic.h>
@@ -37,6 +38,7 @@ typedef struct {
 
 typedef struct {
     const kont_model_t *model;
+    kont_model_spec_t   spec;
     kont_arena_t       *arena;
     uint32_t            max_batch;
     uint32_t            max_seq_len;
@@ -105,6 +107,11 @@ static void *ascend_ctx_create(const kont_model_t *model, kont_arena_t *arena,
         return NULL;
     }
     ac->model          = model;
+    if (!kont_model_spec_derive(model, &ac->spec)) {
+        aclrtDestroyStream(ac->stream);
+        free(ac);
+        return NULL;
+    }
     ac->arena          = arena;
     ac->max_batch      = max_batch;
     ac->max_seq_len    = max_seq_len;

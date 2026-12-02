@@ -570,7 +570,7 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
         spec.attn_kind == KONT_ATTN_MLA_SPARSE_DSA) {
         return kont_cpu_mla_moe_batch_exec(m, bc, deterministic_gemm, compute_logits);
     }
-    if (m->state_kind == (uint32_t)KONT_STATE_SSM_SNAPSHOT) {
+    if (spec.attn_kind == KONT_ATTN_HYBRID_DELTANET_SSM) {
         return kont_cpu_hybrid_ssm_batch_exec(m, bc, deterministic_gemm, compute_logits);
     }
     kont_cpu_f16_lut_ensure();
