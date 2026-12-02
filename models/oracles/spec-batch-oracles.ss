@@ -13,7 +13,11 @@
         oracle-prefix-block-lcp-blocks
         oracle-prefix-scope-salt-u64
         oracle-utf8-decode-cp
-        oracle-bpe-greedy-merge)
+        oracle-bpe-greedy-merge
+        oracle-st-hdr-bounds-valid?
+        oracle-st-shard-filename-safe?
+        oracle-gguf-align-up
+        oracle-format-fnv64-span-u8)
 
 ;; Exact 64-bit FNV-1a salt over an ASCII scope string (matches C11
 ;; `kont_prefix_block_hashes_s32` scope_salt & `server/http-json.ss` domain).
@@ -171,3 +175,67 @@
               (if (and hit (or (fx< best-pos 0) (fx< (car hit) best-rank)))
                 (find-best (cdr xs) (fx+ pos 1) pos (car hit) (cadr hit))
                 (find-best (cdr xs) (fx+ pos 1) best-pos best-rank best-m)))))))))
+
+;; Exact pure-Scheme Safetensors header bounds oracle (`kont_st_hdr_bounds_valid`,
+;; ADR-0048): enforces `file-size >= 16`, `1 <= hdr-len <= max-hdr`, and
+;; overflow-proof `hdr-len <= file-size - 8`.
+(def (oracle-st-hdr-bounds-valid? (file-size : :integer)
+                                  (hdr-len : :integer)
+                                  (max-hdr : :integer)) => :boolean
+  (and (>= file-size 16)
+       (> hdr-len 0)
+       (<= hdr-len max-hdr)
+       (<= hdr-len (- file-size 8))))
+
+;; Exact pure-Scheme Safetensors shard filename traversal guard
+;; (`kont_st_shard_filename_safe`, ADR-0048): rejects empty, leading `.`,
+;; `/`, `\`, `..`, or `len >= 250`.
+(def (oracle-st-shard-filename-safe? (fname : :string)) => :boolean
+  (let ((n (string-length fname)))
+    (if (or (fx<= n 0) (fx>= n 250) (char=? (string-ref fname 0) #\.))
+      #f
+      (let lp ((i 0))
+        (if (fx>= i n)
+          #t
+          (let ((ch (string-ref fname i)))
+            (cond
+             ((or (char=? ch #\/) (char=? ch #\\)) #f)
+             ((and (char=? ch #\.)
+                   (fx< (fx+ i 1) n)
+                   (char=? (string-ref fname (fx+ i 1)) #\.))
+              #f)
+             (else (lp (fx+ i 1))))))))))
+
+;; Exact pure-Scheme GGUF power-of-two `data_off` align-up oracle
+;; (`kont_gguf_align_up_checked`, ADR-0048): returns aligned offset or `-1`.
+(def (oracle-gguf-align-up (pos : :integer)
+                           (alignment : :integer)
+                           (file-size : :integer)) => :integer
+  (if (or (<= alignment 0)
+          (> alignment 4096)
+          (not (= (bitwise-and alignment (- alignment 1)) 0))
+          (< pos 0))
+    -1
+    (let* ((rem (- alignment 1))
+           (aligned (bitwise-and (+ pos rem) (bitwise-not rem))))
+      (if (or (> aligned file-size) (> aligned #x7fffffffffffffff))
+        -1
+        aligned))))
+
+;; Exact pure-Scheme 64-bit FNV-1a span integrity oracle
+;; (`kont_format_fnv64_span`, ADR-0048): returns `0` on OOB, nonzero FNV-64 on valid span.
+(def (oracle-format-fnv64-span-u8 (buf : :u8vector)
+                                  (off : :integer)
+                                  (len : :integer)) => :integer
+  (let ((blen (u8vector-length buf)))
+    (if (or (< off 0) (< len 0) (> off blen) (> len (- blen off)))
+      0
+      (let ((mask64 #xffffffffffffffff))
+        (let lp ((i 0) (h 14695981039346656037))
+          (if (>= i len)
+            (if (= h 0) 1 h)
+            (lp (+ i 1)
+                (bitwise-and
+                  (* (bitwise-xor h (u8vector-ref buf (+ off i)))
+                     1099511628211)
+                  mask64))))))))

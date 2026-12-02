@@ -129,19 +129,20 @@ float kont_st_fp8_e4m3_to_f32(uint8_t bits) {
 
 int kont_st_decode_slice_to_f32(float *dst, size_t count, const uint8_t *src,
                                 size_t nbytes, kont_dtype_t src_dt) {
+    if (!dst || !src) return 0;
     if (src_dt == KONT_DTYPE_F32) {
-        if (nbytes != count * 4u) return 0;
+        if (count > SIZE_MAX / 4u || nbytes != count * 4u) return 0;
         memcpy(dst, src, nbytes);
         return 1;
     }
     if (src_dt == KONT_DTYPE_F16) {
-        if (nbytes != count * 2u) return 0;
+        if (count > SIZE_MAX / 2u || nbytes != count * 2u) return 0;
         const uint16_t *h = (const uint16_t *)src;
         for (size_t i = 0u; i < count; ++i) dst[i] = kont_f16_to_f32(h[i]);
         return 1;
     }
     if (src_dt == KONT_DTYPE_BF16) {
-        if (nbytes != count * 2u) return 0;
+        if (count > SIZE_MAX / 2u || nbytes != count * 2u) return 0;
         const uint16_t *b = (const uint16_t *)src;
         for (size_t i = 0u; i < count; ++i) dst[i] = kont_bf16_to_f32(b[i]);
         return 1;
@@ -218,6 +219,10 @@ int kont_st_load_raw_slice_into_wt(kont_weight_tensor_t *wt,
         wt->data = buf; wt->byte_len = need; wt->rows = rows; wt->cols = cols;
         wt->dtype = target_dt; wt->owned = 1u;
         return 1;
+    }
+    if (rows == 0u || cols == 0u ||
+        (size_t)rows > (SIZE_MAX / sizeof(float)) / (size_t)cols) {
+        return 0;
     }
     size_t elems = (size_t)rows * cols;
     float *tmp = (float *)malloc(elems * sizeof(float));

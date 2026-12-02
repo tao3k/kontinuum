@@ -41,9 +41,12 @@
         smp-parallel-hash-prefix-batch!
         smp-parallel-prefix-hash-waves-count
         smp-parallel-tokenize-batch!
+        smp-parallel-tokenize-u8-batch!
         smp-parallel-tokenize-waves-count
         smp-parallel-tokenize-and-hash-batch!
         smp-tokenize-waves-count
+        smp-parallel-hash-tensor-spans!
+        smp-parallel-span-hash-waves-count
         smp-parallel-propose-and-plan
         smp-parallel-compile-bitsets
         smp-parallel-eval-oracles
@@ -53,6 +56,7 @@
 (def *smp-parallel-sample-waves* (make-fx-counter 0))
 (def *smp-parallel-prefix-hash-waves* (make-fx-counter 0))
 (def *smp-parallel-tokenize-waves* (make-fx-counter 0))
+(def *smp-parallel-span-hash-waves* (make-fx-counter 0))
 
 (def (smp-parallel-bitset-waves-count) => :fixnum
   (fx-counter-ref *smp-parallel-bitset-waves*))
@@ -68,6 +72,9 @@
 
 (def (smp-tokenize-waves-count) => :fixnum
   (fx-counter-ref *smp-parallel-tokenize-waves*))
+
+(def (smp-parallel-span-hash-waves-count) => :fixnum
+  (fx-counter-ref *smp-parallel-span-hash-waves*))
 
 ;; Pre-allocated per-lane zero-allocation sampler scratch slots
 ;; (`tid -> #(hist-s32-512 fp64-6 meta-f64-2 top-ids-20 top-lps-20)`).
@@ -702,6 +709,90 @@
           (let lp ((idx 0))
             (when (fx< idx n)
               (encode-one! idx)
+              (lp (fx+ idx 1)))))
+        n))))
+
+;; Zero-copy `u8vector` persistent-pool Gambit-SMP batch BPE tokenization (ADR-0048):
+;; Eliminates per-call Gambit `nonnull-char-string` UTF-8 marshaling copies on
+;; SMP workers by slicing `(off . len)` views directly out of a shared UTF-8
+;; `u8vector` into disjoint `[r * tok-stride, (r + 1) * tok-stride)` slices.
+(def (smp-parallel-tokenize-u8-batch! tok
+                                      (utf8-buf : :u8vector)
+                                      (spans-vec : :vector)
+                                      (out-ids-s32 : :s32vector)
+                                      (out-lens-s32 : :s32vector)
+                                      (tok-stride : :fixnum)
+                                      (workers : :fixnum := 4)) => :fixnum
+  (let ((n (vector-length spans-vec)))
+    (if (or (fx<= n 0) (fx<= tok-stride 0))
+      0
+      (let* ((total-bytes
+              (let lp ((i 0) (acc 0))
+                (if (fx>= i n) acc
+                  (let ((sp (vector-ref spans-vec i)))
+                    (lp (fx+ i 1) (if (pair? sp) (fx+ acc (cdr sp)) acc))))))
+             (encode-one!
+              (lambda (idx)
+                (let ((sp (vector-ref spans-vec idx)))
+                  (if (not (pair? sp))
+                    (s32vector-set! out-lens-s32 idx 0)
+                    (let ((cnt (c-kont-tok-encode-u8-into-s32-off
+                                 tok utf8-buf (car sp) (cdr sp)
+                                 out-ids-s32 (fx* idx tok-stride) tok-stride)))
+                      (s32vector-set! out-lens-s32 idx (if (fx< cnt 0) 0 cnt))))))))
+        (if (and (fx>= n 2) (fx>= total-bytes 1024) (fx> workers 1))
+          (begin
+            (fx-counter-add! *smp-parallel-tokenize-waves* 1)
+            (smp-pool-for-each-range!
+              (ensure-default-smp-pool! workers)
+              n
+              (lambda (_tid _sbuf lo hi)
+                (let lp ((idx lo))
+                  (when (fx< idx hi)
+                    (encode-one! idx)
+                    (lp (fx+ idx 1)))))))
+          (let lp ((idx 0))
+            (when (fx< idx n)
+              (encode-one! idx)
+              (lp (fx+ idx 1)))))
+        n))))
+
+;; Persistent-pool Gambit-SMP parallel bounds-checked FNV-64 tensor-span
+;; integrity hashing (ADR-0048): hashes `N` `(off . len)` byte spans over a
+;; shared `u8vector` weight slab into disjoint `out-hashes-u64[i]` slots.
+(def (smp-parallel-hash-tensor-spans! (buf-u8 : :u8vector)
+                                      (spans-vec : :vector)
+                                      (out-hashes-u64 : :u64vector)
+                                      (workers : :fixnum := 4)) => :fixnum
+  (let ((n (vector-length spans-vec)))
+    (if (fx<= n 0)
+      0
+      (let* ((total-bytes
+              (let lp ((i 0) (acc 0))
+                (if (fx>= i n) acc
+                  (let ((sp (vector-ref spans-vec i)))
+                    (lp (fx+ i 1) (if (pair? sp) (+ acc (cdr sp)) acc))))))
+             (hash-one!
+              (lambda (idx)
+                (let ((sp (vector-ref spans-vec idx)))
+                  (if (not (pair? sp))
+                    (u64vector-set! out-hashes-u64 idx 0)
+                    (u64vector-set! out-hashes-u64 idx
+                      (c-kont-format-fnv64-span-u8 buf-u8 (car sp) (cdr sp))))))))
+        (if (and (fx>= n 2) (>= total-bytes 65536) (fx> workers 1))
+          (begin
+            (fx-counter-add! *smp-parallel-span-hash-waves* 1)
+            (smp-pool-for-each-range!
+              (ensure-default-smp-pool! workers)
+              n
+              (lambda (_tid _sbuf lo hi)
+                (let lp ((idx lo))
+                  (when (fx< idx hi)
+                    (hash-one! idx)
+                    (lp (fx+ idx 1)))))))
+          (let lp ((idx 0))
+            (when (fx< idx n)
+              (hash-one! idx)
               (lp (fx+ idx 1)))))
         n))))
 

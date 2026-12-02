@@ -504,4 +504,141 @@
                 cases: 80 seed: 20260472)))
         (c-kont-tok-destroy tok)
         (shutdown-default-smp-pool!)
+        (require-passed rep)))
+
+    (test-case "ADR-0048 PBT: Bidirectional Scheme-vs-C11 Safetensors/GGUF parser bounds, align & traversal guards (80 cases)"
+      (let* ((gen-fmt
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 0 2048)  ;; file-size
+                      (gen.generator-integer-range 0 2048)  ;; hdr-len or pos
+                      (gen.generator-integer-range 0 4096)  ;; alignment
+                      (gen.generator-integer-range 0 7)     ;; shard-name case
+                      (gen.generator-integer-range 0 1))))  ;; inject UINT64_MAX-5 wrap?
+             (spec-fmt
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 5)))
+                (lambda (v) (car v))))
+             (names '#("model-00001-of-00002.safetensors"
+                       "../escape.safetensors"
+                       "sub/nested.safetensors"
+                       "win\\back.safetensors"
+                       ".hidden.safetensors"
+                       "a..b.safetensors"
+                       ""
+                       "weights_fp8.safetensors"))
+             (rep
+              (pbt.check-property gen-fmt
+                (lambda (tup)
+                  (let* ((fsz (list-ref tup 0))
+                         (raw-h (list-ref tup 1))
+                         (align (list-ref tup 2))
+                         (nidx (list-ref tup 3))
+                         (wrap? (= (list-ref tup 4) 1))
+                         (hlen (if wrap? (- #xffffffffffffffff 5) raw-h))
+                         (max-h 1048576)
+                         (o-hdr (oracle-st-hdr-bounds-valid? fsz hlen max-h))
+                         (c-hdr (= (c-kont-st-hdr-bounds-valid fsz hlen max-h) 1))
+                         (o-aln (oracle-gguf-align-up raw-h align fsz))
+                         (c-aln (c-kont-gguf-align-up-checked raw-h align fsz))
+                         (fname (vector-ref names nidx))
+                         (o-fn (oracle-st-shard-filename-safe? fname))
+                         (c-fn (= (c-kont-st-shard-filename-safe fname) 1)))
+                    (and (eq? o-hdr c-hdr)
+                         (if wrap? (not c-hdr) #t)
+                         (= o-aln c-aln)
+                         (if (>= c-aln 0)
+                           (and (>= c-aln raw-h)
+                                (<= c-aln fsz)
+                                (= (modulo c-aln align) 0))
+                           #t)
+                         (eq? o-fn c-fn))))
+                spec-fmt
+                name: 'scheme-vs-c11-format-mmap-parser-guards
+                cases: 80 seed: 20260481)))
+        (require-passed rep)))
+
+    (test-case "ADR-0048 PBT: Bidirectional FNV-64 span oracle, SMP W1==W4 span hashing & zero-copy u8 BPE parity (80 cases)"
+      (let* ((tok (c-kont-tok-create-synthetic-bpe))
+             (gen-sp
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 2 6)     ;; n-spans
+                      (gen.generator-integer-range 64 256)  ;; span-len
+                      (gen.generator-integer-range 1 500)   ;; seed
+                      (gen.generator-integer-range 32 96)))) ;; bpe stride
+             (spec-sp
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 4)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-sp
+                (lambda (tup)
+                  (let* ((ns (list-ref tup 0))
+                         (slen (list-ref tup 1))
+                         (sd (list-ref tup 2))
+                         (stride (list-ref tup 3))
+                         (tot (fx* ns slen))
+                         (buf (make-u8vector tot 0))
+                         (spans (make-vector ns #f))
+                         (h1 (make-u64vector ns 0))
+                         (h4 (make-u64vector ns 0)))
+                    (let lp ((i 0))
+                      (when (fx< i tot)
+                        (u8vector-set! buf i (fxand (fx+ (fx* sd 37) (fx* i 13)) 255))
+                        (lp (fx+ i 1))))
+                    (let lp ((k 0))
+                      (when (fx< k ns)
+                        (vector-set! spans k (cons (fx* k slen) slen))
+                        (lp (fx+ k 1))))
+                    (smp-parallel-hash-tensor-spans! buf spans h1 1)
+                    (smp-parallel-hash-tensor-spans! buf spans h4 4)
+                    ;; Also verify OOB span returns 0 fail-closed
+                    (let* ((oob-ok (and (= (c-kont-format-fnv64-span-u8 buf tot 1) 0)
+                                        (= (oracle-format-fnv64-span-u8 buf tot 1) 0)))
+                           (span-ok
+                            (let chk ((k 0))
+                              (if (fx>= k ns) #t
+                                (let* ((sp (vector-ref spans k))
+                                       (oh (oracle-format-fnv64-span-u8 buf (car sp) (cdr sp))))
+                                  (and (= (u64vector-ref h1 k) oh)
+                                       (= (u64vector-ref h4 k) oh)
+                                       (> oh 0)
+                                       (chk (fx+ k 1)))))))
+                           ;; Zero-copy u8vector BPE parity vs string BPE
+                           (texts (make-vector ns ""))
+                           (bspans (make-vector ns #f))
+                           (btot 0))
+                      (let lp ((k 0))
+                        (when (fx< k ns)
+                          (let ((s (string-append "[INST]the than in an "
+                                                  (number->string (fx+ sd k))
+                                                  "[/INST]<|im_end|>")))
+                            (vector-set! texts k s)
+                            (set! btot (fx+ btot (string-length s))))
+                          (lp (fx+ k 1))))
+                      (let ((u8p (make-u8vector btot 0)))
+                        (let lp ((k 0) (off 0))
+                          (when (fx< k ns)
+                            (let* ((s (vector-ref texts k))
+                                   (l (string-length s)))
+                              (let cp ((i 0))
+                                (when (fx< i l)
+                                  (u8vector-set! u8p (fx+ off i) (char->integer (string-ref s i)))
+                                  (cp (fx+ i 1))))
+                              (vector-set! bspans k (cons off l))
+                              (lp (fx+ k 1) (fx+ off l)))))
+                        (let ((ids-s (make-s32vector (fx* ns stride) -1))
+                              (len-s (make-s32vector ns -1))
+                              (ids-u (make-s32vector (fx* ns stride) -1))
+                              (len-u (make-s32vector ns -1)))
+                          (smp-parallel-tokenize-batch! tok texts ids-s len-s stride 1)
+                          (smp-parallel-tokenize-u8-batch! tok u8p bspans ids-u len-u stride 4)
+                          (and oob-ok
+                               span-ok
+                               (equal? len-s len-u)
+                               (equal? ids-s ids-u)))))))
+                spec-sp
+                name: 'span-fnv64-smp-and-zerocopy-u8-bpe-parity
+                cases: 80 seed: 20260482)))
+        (c-kont-tok-destroy tok)
+        (shutdown-default-smp-pool!)
         (require-passed rep)))))

@@ -74,6 +74,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0046-spec-batch-coexec-failclosed-and-smp-prefix-admission.org][ADR 0046 — Coalesced Spec-Batch Fail-Closed C11 Hardening, Persistent-Pool SMP Prefix Admission & CBMC #22]]
 - [[file:../dev/architecture/adr-0047-bpe-tokenizer-failclosed-and-smp-parallel-tokenization.org][ADR 0047 — Lock-Free Stateless Byte-Level BPE Fail-Closed C11 Hardening, Persistent-Pool SMP Batch Tokenization & CBMC #23]]
 - [[file:../dev/architecture/runtime/smp-tokenizer-and-cuda-q2t-gdn.org][Runtime — Lock-Free C11 BPE Hardening, Persistent-Pool True-SMP Batch Tokenize+Prefix-Hash, NVIDIA CUDA Split-SoA Q2T & FastCommodity FP16 GDN State]]
+- [[file:../dev/architecture/adr-0048-format-mmap-parser-failclosed-and-zerocopy-smp.org][ADR 0048 — Zero-Copy mmap GGUF/Safetensors Fail-Closed Parser Hardening, Zero-Copy u8vector SMP BPE (3.49x), Parallel Span Audit (3.94x) & CBMC #28]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

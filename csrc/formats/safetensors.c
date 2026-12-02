@@ -266,6 +266,45 @@ int kont_parse_hf_config(const char *model_dir,
     return ok;
 }
 
+int32_t kont_st_hdr_bounds_valid(uint64_t file_size, uint64_t hdr_len, uint64_t max_hdr) {
+    if (file_size < 16u || hdr_len == 0u || hdr_len > max_hdr) return 0;
+    if (hdr_len > file_size - 8u) return 0;
+    return 1;
+}
+
+int32_t kont_st_shard_filename_safe(const char *fname) {
+    if (!fname || fname[0] == '\0' || fname[0] == '.') return 0;
+    size_t len = 0u;
+    for (; fname[len] != '\0'; ++len) {
+        char ch = fname[len];
+        if (ch == '/' || ch == '\\') return 0;
+        if (ch == '.' && fname[len + 1u] == '.') return 0;
+        if (len >= 250u) return 0;
+    }
+    return (len > 0u) ? 1 : 0;
+}
+
+int64_t kont_gguf_align_up_checked(uint64_t pos, uint64_t alignment, uint64_t file_size) {
+    if (alignment == 0u || alignment > 4096u || (alignment & (alignment - 1u)) != 0u) return -1;
+    uint64_t rem = alignment - 1u;
+    if (pos > UINT64_MAX - rem) return -1;
+    uint64_t aligned = (pos + rem) & ~rem;
+    if (aligned > file_size || aligned > (uint64_t)INT64_MAX) return -1;
+    return (int64_t)aligned;
+}
+
+uint64_t kont_format_fnv64_span(const uint8_t *buf, uint64_t buf_len,
+                                uint64_t off, uint64_t len) {
+    if (!buf || off > buf_len || len > buf_len - off) return 0ULL;
+    uint64_t h = 14695981039346656037ULL;
+    const uint8_t *p = buf + (size_t)off;
+    for (uint64_t i = 0u; i < len; ++i) {
+        h ^= (uint64_t)p[i];
+        h *= 1099511628211ULL;
+    }
+    return h ? h : 1ULL;
+}
+
 static int parse_safetensors_tensor_meta(const char *json, size_t json_len,
                                          const char *tensor_name,
                                          char *dtype_out, size_t *off_start, size_t *off_end) {
@@ -293,8 +332,13 @@ static int parse_safetensors_tensor_meta(const char *json, size_t json_len,
     if (!offs || offs > obj_end) return 0;
     const char *lb = strchr(offs, '[');
     if (!lb || lb > obj_end) return 0;
+    const char *rb = strchr(lb + 1, ']');
+    if (!rb || rb > obj_end) return 0;
+    for (const char *scan = lb + 1; scan < rb; ++scan) {
+        if (*scan == '-') return 0;
+    }
     unsigned long long s0 = 0, s1 = 0;
-    if (sscanf(lb + 1, " %llu , %llu", &s0, &s1) != 2) return 0;
+    if (sscanf(lb + 1, " %llu , %llu", &s0, &s1) != 2 || s1 < s0) return 0;
     *off_start = (size_t)s0;
     *off_end   = (size_t)s1;
     return 1;
@@ -311,16 +355,16 @@ int kont_load_tensor_f32_from_mmap(float *dst, size_t count, const uint8_t *data
     size_t nbytes = off_end - off_start;
     const uint8_t *src = data_base + off_start;
     if (strcmp(dtype, "F32") == 0) {
-        if (nbytes != count * sizeof(float)) return 0;
+        if (count > SIZE_MAX / sizeof(float) || nbytes != count * sizeof(float)) return 0;
         memcpy(dst, src, nbytes);
         return 1;
     } else if (strcmp(dtype, "F16") == 0) {
-        if (nbytes != count * sizeof(uint16_t)) return 0;
+        if (count > SIZE_MAX / sizeof(uint16_t) || nbytes != count * sizeof(uint16_t)) return 0;
         const uint16_t *h = (const uint16_t *)src;
         for (size_t i = 0; i < count; ++i) dst[i] = kont_f16_to_f32(h[i]);
         return 1;
     } else if (strcmp(dtype, "BF16") == 0) {
-        if (nbytes != count * sizeof(uint16_t)) return 0;
+        if (count > SIZE_MAX / sizeof(uint16_t) || nbytes != count * sizeof(uint16_t)) return 0;
         const uint16_t *b = (const uint16_t *)src;
         for (size_t i = 0; i < count; ++i) dst[i] = kont_bf16_to_f32(b[i]);
         return 1;
@@ -380,7 +424,10 @@ static int hf_shards_add_file(kont_hf_shards_t *hs, const char *path) {
     const uint8_t *bytes = (const uint8_t *)mapped;
     uint64_t hdr_len = 0;
     memcpy(&hdr_len, bytes, sizeof(uint64_t));
-    if (hdr_len == 0 || 8u + hdr_len > file_size) { munmap(mapped, file_size); return 0; }
+    if (!kont_st_hdr_bounds_valid((uint64_t)file_size, hdr_len, 100ULL * 1024ULL * 1024ULL)) {
+        munmap(mapped, file_size);
+        return 0;
+    }
     char *json = (char *)malloc((size_t)hdr_len + 1u);
     if (!json) { munmap(mapped, file_size); return 0; }
     memcpy(json, bytes + 8u, (size_t)hdr_len);
@@ -435,6 +482,11 @@ int kont_hf_shards_open(kont_hf_shards_t *hs, const char *model_dir) {
                 char fname[256];
                 memcpy(fname, q + 1, len);
                 fname[len] = '\0';
+                if (!kont_st_shard_filename_safe(fname)) {
+                    free(idx_json);
+                    kont_hf_shards_close(hs);
+                    return 0;
+                }
                 int dup = 0;
                 for (uint32_t i = 0; i < n_seen; ++i) {
                     if (strcmp(seen[i], fname) == 0) { dup = 1; break; }

@@ -50,7 +50,12 @@
   c-kont-sample-logits-ex-f32
   c-kont-tok-create-synthetic-bpe
   c-kont-tok-encode-into-s32-off
+  c-kont-tok-encode-u8-into-s32-off
   c-kont-bpe-decode-utf8-cp
+  c-kont-st-hdr-bounds-valid
+  c-kont-st-shard-filename-safe
+  c-kont-gguf-align-up-checked
+  c-kont-format-fnv64-span-u8
   ;; Engine Pipeline, COW, Linear Provider & Speculative Conformance Oracles
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
@@ -117,7 +122,12 @@
   c-kont-sample-logits-ex-f32
   c-kont-tok-create-synthetic-bpe
   c-kont-tok-encode-into-s32-off
+  c-kont-tok-encode-u8-into-s32-off
   c-kont-bpe-decode-utf8-cp
+  c-kont-st-hdr-bounds-valid
+  c-kont-st-shard-filename-safe
+  c-kont-gguf-align-up-checked
+  c-kont-format-fnv64-span-u8
   c-kont-verify-selective-logits-0ulp
   c-kont-verify-dual-slot-logits-overlap-0ulp
   c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -255,6 +265,23 @@
     const uint8_t *ptr = ___CAST(const uint8_t *, ___BODY_AS(u8vec, ___tU8VECTOR));
     return kont_bpe_decode_utf8_cp_packed(ptr, eff_len);
   }")
+  (c-declare "static int32_t kont_tok_encode_u8_s32vec_off_shim(const kont_tokenizer_t *tok, ___SCMOBJ u8vec, uint32_t byte_off, uint32_t byte_len, ___SCMOBJ s32vec, uint32_t out_off, int32_t cap) {
+    if (!tok || cap <= 0) return 0;
+    size_t u8_len = (size_t)___U8VECTORSIZE(u8vec);
+    if ((size_t)byte_off > u8_len || (size_t)byte_len > u8_len - (size_t)byte_off) return 0;
+    size_t vec_len = (size_t)___S32VECTORSIZE(s32vec);
+    if ((size_t)out_off >= vec_len) return 0;
+    size_t avail = vec_len - (size_t)out_off;
+    int32_t eff_cap = ((size_t)cap > avail) ? (int32_t)avail : cap;
+    const char *src = ___CAST(const char *, ___BODY_AS(u8vec, ___tU8VECTOR)) + byte_off;
+    int32_t *ptr = ___CAST(int32_t *, ___BODY_AS(s32vec, ___tS32VECTOR));
+    return kont_tok_encode_into(tok, src, (size_t)byte_len, ptr + out_off, eff_cap);
+  }")
+  (c-declare "static uint64_t kont_format_fnv64_span_u8_shim(___SCMOBJ u8vec, uint64_t off, uint64_t len) {
+    uint64_t vec_len = (uint64_t)___U8VECTORSIZE(u8vec);
+    const uint8_t *ptr = ___CAST(const uint8_t *, ___BODY_AS(u8vec, ___tU8VECTOR));
+    return kont_format_fnv64_span(ptr, vec_len, off, len);
+  }")
 
   (c-define-type kont_model_t "kont_model_t")
   (c-define-type kont_model_t* (pointer kont_model_t))
@@ -306,7 +333,12 @@
               c-kont-sample-logits-ex-f32
               c-kont-tok-create-synthetic-bpe
               c-kont-tok-encode-into-s32-off
+              c-kont-tok-encode-u8-into-s32-off
               c-kont-bpe-decode-utf8-cp
+              c-kont-st-hdr-bounds-valid
+              c-kont-st-shard-filename-safe
+              c-kont-gguf-align-up-checked
+              c-kont-format-fnv64-span-u8
               c-kont-verify-selective-logits-0ulp
               c-kont-verify-dual-slot-logits-overlap-0ulp
               c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
@@ -371,7 +403,12 @@
   (define c-kont-sample-logits-ex-f32 (c-lambda (scheme-object unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 scheme-object int32 unsigned-int64 unsigned-int32 int32 scheme-object scheme-object unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_ex_f32_shim"))
   (define c-kont-tok-create-synthetic-bpe (c-lambda () kont_tokenizer_t* "kont_tok_create_synthetic_bpe"))
   (define c-kont-tok-encode-into-s32-off (c-lambda (kont_tokenizer_t* nonnull-char-string scheme-object unsigned-int32 int32) int32 "kont_tok_encode_s32vec_off_shim"))
+  (define c-kont-tok-encode-u8-into-s32-off (c-lambda (kont_tokenizer_t* scheme-object unsigned-int32 unsigned-int32 scheme-object unsigned-int32 int32) int32 "kont_tok_encode_u8_s32vec_off_shim"))
   (define c-kont-bpe-decode-utf8-cp (c-lambda (scheme-object unsigned-int32) unsigned-int32 "kont_bpe_decode_utf8_cp_u8_shim"))
+  (define c-kont-st-hdr-bounds-valid (c-lambda (unsigned-int64 unsigned-int64 unsigned-int64) int32 "kont_st_hdr_bounds_valid"))
+  (define c-kont-st-shard-filename-safe (c-lambda (nonnull-char-string) int32 "kont_st_shard_filename_safe"))
+  (define c-kont-gguf-align-up-checked (c-lambda (unsigned-int64 unsigned-int64 unsigned-int64) int64 "kont_gguf_align_up_checked"))
+  (define c-kont-format-fnv64-span-u8 (c-lambda (scheme-object unsigned-int64 unsigned-int64) unsigned-int64 "kont_format_fnv64_span_u8_shim"))
   (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))
   (define c-kont-verify-dual-slot-logits-overlap-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_dual_slot_logits_overlap_0ulp"))
   (define c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch (c-lambda (nonnull-char-string) int32 "kont_verify_adaptive_chunk_0ulp_and_lazy_scratch"))

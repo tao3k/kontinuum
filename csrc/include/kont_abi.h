@@ -501,6 +501,11 @@ typedef struct kont_tok_ops {
 kont_tokenizer_t *kont_tok_load(const char *tokenizer_path);
 kont_tokenizer_t *kont_tok_create_synthetic_bpe(void);
 uint32_t          kont_bpe_decode_utf8_cp_packed(const uint8_t *buf, uint32_t len);
+int32_t           kont_st_hdr_bounds_valid(uint64_t file_size, uint64_t hdr_len, uint64_t max_hdr);
+int32_t           kont_st_shard_filename_safe(const char *fname);
+int64_t           kont_gguf_align_up_checked(uint64_t pos, uint64_t alignment, uint64_t file_size);
+uint64_t          kont_format_fnv64_span(const uint8_t *buf, uint64_t buf_len,
+                                         uint64_t off, uint64_t len);
 void              kont_tok_destroy(kont_tokenizer_t *tok);
 uint32_t          kont_tok_vocab_size(const kont_tokenizer_t *tok);
 int32_t           kont_tok_eos_id(const kont_tokenizer_t *tok);
