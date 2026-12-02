@@ -3,7 +3,7 @@
 
 # Portable OS-agnostic C11 core + formats + tokenizers + CPU SIMD substrate sources.
 # Shared identically across Linux (CPU/CUDA/Ascend/ROCm) and macOS (CPU/Metal) builds.
-c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/arena_disk core/scheduler core/model core/model_spec core/mla_moe core/mla_moe_fixtures core/hybrid_ssm core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch verify/verify_kv_quant verify/verify_disk_kv verify/verify_mla_moe verify/verify_mla_moe_gguf verify/verify_hybrid_ssm verify/verify_hybrid_ssm_spec verify/verify_mxfp4 formats/safetensors formats/safetensors_common formats/safetensors_mla_moe formats/safetensors_hybrid_ssm formats/safetensors_fp8_block formats/safetensors_hybrid_fp8 formats/safetensors_mxfp4 formats/quant_pack formats/gguf formats/gguf_writer tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_kernels backends/cpu/cpu_backend backends/linear/kontinuum_linear_registry"
+c_portable_sources := "core/topology core/platform_catalog core/dtype_traits core/arena core/arena_dram core/arena_disk core/scheduler core/model core/model_spec core/mla_moe core/mla_moe_fixtures core/hybrid_ssm core/hybrid_ssm_cpu core/registry core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch verify/verify_kv_quant verify/verify_disk_kv verify/verify_mla_moe verify/verify_mla_moe_gguf verify/verify_hybrid_ssm verify/verify_hybrid_ssm_spec verify/verify_mxfp4 formats/safetensors formats/safetensors_common formats/safetensors_mla_moe formats/safetensors_hybrid_ssm formats/safetensors_fp8_block formats/safetensors_hybrid_fp8 formats/safetensors_mxfp4 formats/quant_pack formats/gguf formats/gguf_writer tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab backends/cpu/cpu_kernels backends/cpu/cpu_backend backends/linear/kontinuum_linear_registry"
 
 [private]
 prepare-store:
@@ -112,6 +112,11 @@ verify-portable-c11: prepare-store
       -I"{{ justfile_directory() }}/csrc/core" \
       "{{ justfile_directory() }}/csrc/backends/cpu/cpu_kernels.c" \
       -o "{{ native_runtime_dir }}/portable-check/backends_cpu_cpu_kernels.o"; \
+    {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -Werror -DKONT_CPU_FORCE_SCALAR -fPIC -c \
+      -I"{{ justfile_directory() }}/csrc/include" \
+      -I"{{ justfile_directory() }}/csrc/core" \
+      "{{ justfile_directory() }}/csrc/core/hybrid_ssm_cpu.c" \
+      -o "{{ native_runtime_dir }}/portable-check/core_hybrid_ssm_cpu.o"; \
     {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -Werror \
       -I"{{ justfile_directory() }}/csrc/include" \
       "{{ justfile_directory() }}/csrc/tools/verify_portable_cpu.c" ${objs} \

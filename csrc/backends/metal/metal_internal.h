@@ -374,6 +374,10 @@ int32_t            kont_metal_plugin_ticket_status(void *ctx, kont_exec_ticket_t
 int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc, uint32_t tpb, uint32_t head_dim,
                                       uint32_t *out_lineage_rows, uint32_t *out_row_shared_blks,
                                       kont_lineage_plan_t *plan);
+void    kont_metal_encode_lineage_gqa_at(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                         kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
+                                         const host_rope_params_t *rp, const kont_lineage_plan_t *plan,
+                                         NSUInteger slab_offset);
 void    kont_metal_encode_lineage_gqa(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                       kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
                                       const host_rope_params_t *rp, const kont_lineage_plan_t *plan);

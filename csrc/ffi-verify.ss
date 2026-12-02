@@ -1,0 +1,228 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+;;; Conformance Verifiers, Microbenchmarks, and E2E Fixture Emitters FFI.
+;;; Re-exported transparently by `:tao3k/kontinuum/csrc/ffi`.
+
+(export
+  ;; Backend & Format Conformance Verifiers
+  c-kont-backend-verify-0ulp
+  c-kont-backend-bench-bitset-152k
+  c-kont-verify-safetensors-roundtrip
+  c-kont-verify-gguf-roundtrip
+  c-kont-verify-qwen3-qk-norm-parity
+  c-kont-verify-multiarch-qwen3-llama3-0ulp
+  c-kont-verify-kv-quant-0ulp
+  c-kont-verify-mla-moe-0ulp
+  c-kont-verify-mla-moe-gguf-0ulp
+  c-kont-verify-mla-moe-safetensors-0ulp
+  c-kont-verify-fp8-block-scale-0ulp
+  c-kont-bench-mla-moe-ms
+  c-kont-emit-mla-moe-e2e-fixture
+  c-kont-emit-multiarch-e2e-fixture
+  ;; Hybrid SSM & Lineage-GQA Verifiers, Benchmarks & Fixture Emitters
+  c-kont-verify-hybrid-ssm-0ulp
+  c-kont-verify-hybrid-ssm-gguf-0ulp
+  c-kont-verify-hybrid-ssm-spec-0ulp
+  c-kont-verify-hybrid-ssm-safetensors-0ulp
+  c-kont-verify-hybrid-ssm-fp8-block-0ulp
+  c-kont-verify-hybrid-ssm-simd-lineage-0ulp
+  c-kont-bench-hybrid-ssm-spec-ms
+  c-kont-bench-hybrid-ssm-simd-lineage-ms
+  c-kont-emit-hybrid-ssm-e2e-fixture
+  c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture
+  c-kont-verify-mxfp4-e2e-0ulp
+  c-kont-emit-mxfp4-e2e-fixture
+  ;; Engine Pipeline, COW, Linear Provider & Speculative Conformance Oracles
+  c-kont-verify-selective-logits-0ulp
+  c-kont-verify-dual-slot-logits-overlap-0ulp
+  c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
+  c-kont-verify-two-tier-offload-0ulp
+  c-kont-verify-async-prefetch-0ulp
+  c-kont-verify-cow-tree-decode
+  c-kont-verify-partial-block-cow-isolation
+  c-kont-linear-backend-self-test
+  c-kont-linear-mps-verify-and-bench-f64
+  c-kont-linear-mps-bench-real-model-f64
+  c-kont-model-spec-self-test
+  c-kont-verify-lineage-gqa-0ulp
+  c-kont-verify-coalesced-spec-batch-parity
+  c-kont-verify-spec-coexec-dfa-sampling-0ulp
+  c-kont-verify-speculative-cow-parity
+  c-kont-verify-speculative-tree-cow-parity
+  c-kont-verify-fused-swiglu-0ulp
+  c-kont-verify-fused-qkv-0ulp
+  c-kont-verify-q4-lm-head-vec4-0ulp
+  c-kont-verify-ext-quant-tiled-0ulp
+  c-kont-verify-lineage-pool-isolation-and-0ulp)
+
+(extern
+  c-kont-backend-verify-0ulp
+  c-kont-backend-bench-bitset-152k
+  c-kont-verify-safetensors-roundtrip
+  c-kont-verify-gguf-roundtrip
+  c-kont-verify-qwen3-qk-norm-parity
+  c-kont-verify-multiarch-qwen3-llama3-0ulp
+  c-kont-verify-kv-quant-0ulp
+  c-kont-verify-mla-moe-0ulp
+  c-kont-verify-mla-moe-gguf-0ulp
+  c-kont-verify-mla-moe-safetensors-0ulp
+  c-kont-verify-fp8-block-scale-0ulp
+  c-kont-bench-mla-moe-ms
+  c-kont-emit-mla-moe-e2e-fixture
+  c-kont-emit-multiarch-e2e-fixture
+  c-kont-verify-hybrid-ssm-0ulp
+  c-kont-verify-hybrid-ssm-gguf-0ulp
+  c-kont-verify-hybrid-ssm-spec-0ulp
+  c-kont-verify-hybrid-ssm-safetensors-0ulp
+  c-kont-verify-hybrid-ssm-fp8-block-0ulp
+  c-kont-verify-hybrid-ssm-simd-lineage-0ulp
+  c-kont-bench-hybrid-ssm-spec-ms
+  c-kont-bench-hybrid-ssm-simd-lineage-ms
+  c-kont-emit-hybrid-ssm-e2e-fixture
+  c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture
+  c-kont-verify-mxfp4-e2e-0ulp
+  c-kont-emit-mxfp4-e2e-fixture
+  c-kont-verify-selective-logits-0ulp
+  c-kont-verify-dual-slot-logits-overlap-0ulp
+  c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
+  c-kont-verify-two-tier-offload-0ulp
+  c-kont-verify-async-prefetch-0ulp
+  c-kont-verify-cow-tree-decode
+  c-kont-verify-partial-block-cow-isolation
+  c-kont-linear-backend-self-test
+  c-kont-linear-mps-verify-and-bench-f64
+  c-kont-linear-mps-bench-real-model-f64
+  c-kont-model-spec-self-test
+  c-kont-verify-lineage-gqa-0ulp
+  c-kont-verify-coalesced-spec-batch-parity
+  c-kont-verify-spec-coexec-dfa-sampling-0ulp
+  c-kont-verify-speculative-cow-parity
+  c-kont-verify-speculative-tree-cow-parity
+  c-kont-verify-fused-swiglu-0ulp
+  c-kont-verify-fused-qkv-0ulp
+  c-kont-verify-q4-lm-head-vec4-0ulp
+  c-kont-verify-ext-quant-tiled-0ulp
+  c-kont-verify-lineage-pool-isolation-and-0ulp)
+
+(begin-foreign
+  (c-declare "#include \"kont_abi.h\"")
+  (c-declare "#include \"kont_linear_backend.h\"")
+  (c-declare "#include \"kont_model_spec.h\"")
+  (c-declare "static int32_t kont_linear_mps_verify_and_bench_f64_shim(uint32_t B, uint32_t H, uint32_t F, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; int32_t ok = kont_linear_mps_verify_and_bench(B, H, F, iters, &mps_ms, &audit_ms, &max_d); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; return ok; }")
+  (c-declare "static int32_t kont_linear_mps_bench_real_model_f64_shim(const kont_model_t *m, uint32_t B, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; uint64_t ext_n = 0ULL; int32_t ok = kont_linear_mps_bench_real_model(m, B, iters, &mps_ms, &audit_ms, &max_d, &ext_n); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; o[3] = (double)ext_n; return ok; }")
+  (c-declare "static double kont_bench_hybrid_ssm_spec_ms_shim(const char *b, int32_t dt, uint32_t w, uint32_t ctx, uint32_t steps, ___SCMOBJ meta_s32) {
+    int32_t *mp = ___CAST(int32_t *, ___BODY_AS(meta_s32, ___tS32VECTOR));
+    int32_t acc = 0, pok = 0;
+    double ms = kont_bench_hybrid_ssm_spec_ms(b, dt, w, ctx, steps, &acc, &pok);
+    mp[0] = acc; mp[1] = pok;
+    return ms;
+  }")
+  (c-declare "static double kont_bench_hybrid_ssm_simd_lineage_ms_shim(const char *b, int32_t mode, uint32_t B, uint32_t ctx, uint32_t iters, ___SCMOBJ out_u64) {
+    uint64_t saved = 0ULL;
+    double ms = kont_bench_hybrid_ssm_simd_lineage_ms(b, mode, B, ctx, iters, &saved);
+    uint64_t *op = ___CAST(uint64_t *, ___BODY_AS(out_u64, ___tU64VECTOR));
+    op[0] = saved;
+    return ms;
+  }")
+
+  (c-define-type kont_model_t "kont_model_t")
+  (c-define-type kont_model_t* (pointer kont_model_t))
+
+  (namespace ("tao3k/kontinuum/csrc/ffi-verify#"
+              c-kont-backend-verify-0ulp
+              c-kont-backend-bench-bitset-152k
+              c-kont-verify-safetensors-roundtrip
+              c-kont-verify-gguf-roundtrip
+              c-kont-verify-qwen3-qk-norm-parity
+              c-kont-verify-multiarch-qwen3-llama3-0ulp
+              c-kont-verify-kv-quant-0ulp
+              c-kont-verify-mla-moe-0ulp
+              c-kont-verify-mla-moe-gguf-0ulp
+              c-kont-verify-mla-moe-safetensors-0ulp
+              c-kont-verify-fp8-block-scale-0ulp
+              c-kont-bench-mla-moe-ms
+              c-kont-emit-mla-moe-e2e-fixture
+              c-kont-emit-multiarch-e2e-fixture
+              c-kont-verify-hybrid-ssm-0ulp
+              c-kont-verify-hybrid-ssm-gguf-0ulp
+              c-kont-verify-hybrid-ssm-spec-0ulp
+              c-kont-verify-hybrid-ssm-safetensors-0ulp
+              c-kont-verify-hybrid-ssm-fp8-block-0ulp
+              c-kont-verify-hybrid-ssm-simd-lineage-0ulp
+              c-kont-bench-hybrid-ssm-spec-ms
+              c-kont-bench-hybrid-ssm-simd-lineage-ms
+              c-kont-emit-hybrid-ssm-e2e-fixture
+              c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture
+              c-kont-verify-mxfp4-e2e-0ulp
+              c-kont-emit-mxfp4-e2e-fixture
+              c-kont-verify-selective-logits-0ulp
+              c-kont-verify-dual-slot-logits-overlap-0ulp
+              c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
+              c-kont-verify-two-tier-offload-0ulp
+              c-kont-verify-async-prefetch-0ulp
+              c-kont-verify-cow-tree-decode
+              c-kont-verify-partial-block-cow-isolation
+              c-kont-linear-backend-self-test
+              c-kont-linear-mps-verify-and-bench-f64
+              c-kont-linear-mps-bench-real-model-f64
+              c-kont-model-spec-self-test
+              c-kont-verify-lineage-gqa-0ulp
+              c-kont-verify-coalesced-spec-batch-parity
+              c-kont-verify-spec-coexec-dfa-sampling-0ulp
+              c-kont-verify-speculative-cow-parity
+              c-kont-verify-speculative-tree-cow-parity
+              c-kont-verify-fused-swiglu-0ulp
+              c-kont-verify-fused-qkv-0ulp
+              c-kont-verify-q4-lm-head-vec4-0ulp
+              c-kont-verify-ext-quant-tiled-0ulp
+              c-kont-verify-lineage-pool-isolation-and-0ulp))
+
+  (define c-kont-backend-verify-0ulp (c-lambda (nonnull-char-string int32 int32 unsigned-int32 unsigned-int32) int32 "kont_backend_verify_0ulp"))
+  (define c-kont-backend-bench-bitset-152k (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32) unsigned-int64 "kont_backend_bench_bitset_152k"))
+  (define c-kont-verify-safetensors-roundtrip (c-lambda (nonnull-char-string) int32 "kont_verify_safetensors_roundtrip"))
+  (define c-kont-verify-gguf-roundtrip (c-lambda (nonnull-char-string int32) int32 "kont_verify_gguf_roundtrip"))
+  (define c-kont-verify-qwen3-qk-norm-parity (c-lambda (nonnull-char-string) int32 "kont_verify_qwen3_qk_norm_parity"))
+  (define c-kont-verify-multiarch-qwen3-llama3-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_multiarch_qwen3_llama3_0ulp"))
+  (define c-kont-verify-kv-quant-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_kv_quant_0ulp"))
+  (define c-kont-verify-mla-moe-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mla_moe_0ulp"))
+  (define c-kont-verify-mla-moe-gguf-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mla_moe_gguf_0ulp"))
+  (define c-kont-verify-mla-moe-safetensors-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mla_moe_safetensors_0ulp"))
+  (define c-kont-verify-fp8-block-scale-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_fp8_block_scale_0ulp"))
+  (define c-kont-bench-mla-moe-ms (c-lambda (nonnull-char-string int32 int32 unsigned-int32) double "kont_bench_mla_moe_ms"))
+  (define c-kont-emit-mla-moe-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_mla_moe_e2e_fixture"))
+  (define c-kont-emit-multiarch-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_multiarch_e2e_fixture"))
+  (define c-kont-verify-hybrid-ssm-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_0ulp"))
+  (define c-kont-verify-hybrid-ssm-gguf-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_gguf_0ulp"))
+  (define c-kont-verify-hybrid-ssm-spec-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_spec_0ulp"))
+  (define c-kont-verify-hybrid-ssm-safetensors-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_safetensors_0ulp"))
+  (define c-kont-verify-hybrid-ssm-fp8-block-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_fp8_block_0ulp"))
+  (define c-kont-verify-hybrid-ssm-simd-lineage-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_simd_lineage_0ulp"))
+  (define c-kont-bench-hybrid-ssm-spec-ms (c-lambda (nonnull-char-string int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) double "kont_bench_hybrid_ssm_spec_ms_shim"))
+  (define c-kont-bench-hybrid-ssm-simd-lineage-ms (c-lambda (nonnull-char-string int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) double "kont_bench_hybrid_ssm_simd_lineage_ms_shim"))
+  (define c-kont-emit-hybrid-ssm-e2e-fixture (c-lambda (nonnull-char-string int32) int32 "kont_emit_hybrid_ssm_e2e_fixture"))
+  (define c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32 int32 int32) int32 "kont_emit_hybrid_ssm_fp8_block_e2e_fixture"))
+  (define c-kont-verify-mxfp4-e2e-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mxfp4_e2e_0ulp"))
+  (define c-kont-emit-mxfp4-e2e-fixture (c-lambda (nonnull-char-string int32) int32 "kont_emit_mxfp4_e2e_fixture"))
+  (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))
+  (define c-kont-verify-dual-slot-logits-overlap-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_dual_slot_logits_overlap_0ulp"))
+  (define c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch (c-lambda (nonnull-char-string) int32 "kont_verify_adaptive_chunk_0ulp_and_lazy_scratch"))
+  (define c-kont-verify-two-tier-offload-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_two_tier_offload_0ulp"))
+  (define c-kont-verify-async-prefetch-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_async_prefetch_0ulp"))
+  (define c-kont-verify-cow-tree-decode (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_cow_tree_decode"))
+  (define c-kont-verify-partial-block-cow-isolation (c-lambda () int32 "kont_verify_partial_block_cow_isolation"))
+  (define c-kont-linear-backend-self-test (c-lambda () int32 "kont_linear_backend_self_test"))
+  (define c-kont-linear-mps-verify-and-bench-f64 (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_linear_mps_verify_and_bench_f64_shim"))
+  (define c-kont-linear-mps-bench-real-model-f64 (c-lambda (kont_model_t* unsigned-int32 unsigned-int32 scheme-object) int32 "kont_linear_mps_bench_real_model_f64_shim"))
+  (define c-kont-model-spec-self-test (c-lambda () int32 "kont_model_spec_self_test"))
+  (define c-kont-verify-lineage-gqa-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_lineage_gqa_0ulp"))
+  (define c-kont-verify-coalesced-spec-batch-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_coalesced_spec_batch_parity"))
+  (define c-kont-verify-spec-coexec-dfa-sampling-0ulp (c-lambda (nonnull-char-string int32) int32 "kont_verify_spec_coexec_dfa_sampling_0ulp"))
+  (define c-kont-verify-speculative-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_cow_parity"))
+  (define c-kont-verify-speculative-tree-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_tree_cow_parity"))
+  (define c-kont-verify-fused-swiglu-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_swiglu_0ulp"))
+  (define c-kont-verify-fused-qkv-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_qkv_0ulp"))
+  (define c-kont-verify-q4-lm-head-vec4-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_q4_lm_head_vec4_0ulp"))
+  (define c-kont-verify-ext-quant-tiled-0ulp (c-lambda () int32 "kont_verify_ext_quant_tiled_0ulp"))
+  (define c-kont-verify-lineage-pool-isolation-and-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_lineage_pool_isolation_and_0ulp")))

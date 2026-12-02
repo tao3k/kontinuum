@@ -109,4 +109,9 @@
           (finally
             (when m-kv  (c-kont-model-destroy m-kv))
             (when m-mla (c-kont-model-destroy m-mla))
-            (when m-ssm (c-kont-model-destroy m-ssm))))))))
+            (when m-ssm (c-kont-model-destroy m-ssm)))))
+
+    (test-case "Hybrid SSM Column-Tiled SIMD CPU, Zero-Churn Scratch & Metal Lineage-GQA 0-ULP Conformance (CPU + Metal)"
+      (check (c-kont-verify-hybrid-ssm-simd-lineage-0ulp "cpu") => 1)
+      (when (= (c-kont-backend-available "metal") 1)
+        (check (c-kont-verify-hybrid-ssm-simd-lineage-0ulp "metal") => 1))))))

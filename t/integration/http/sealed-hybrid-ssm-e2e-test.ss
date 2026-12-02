@@ -372,7 +372,61 @@
           ;; Verify at least one follower actually reused the aligned C4 global spine (no bypass!)
           (check any-spine-hit? => #t))
 
-        ;; 10. Final /metrics sanity: zero active requests remaining
+        ;; 10. Live SRFI-226 Clause-1 Rollback (`ckpt_step == 0`) on Hybrid SSM:
+        ;;     `'keep` (COW fork of pre-tail `(conv, S)`) MUST match `'replay` bit-for-bit
+        ;;     on both repaired completion text and raw FP32 `logits_chain_fnv64`!
+        (let* ((forbid-tok
+                 (let ((n (string-length greedy-txt)))
+                   (let lp ((i 0))
+                     (cond
+                      ((>= i n) (substring greedy-txt 0 1))
+                      ((let ((c (string-ref greedy-txt i)))
+                         (or (char-alphabetic? c) (char-numeric? c)))
+                       (substring greedy-txt i (+ i 1)))
+                      (else (lp (+ i 1)))))))
+               (mk-rb-body
+                 (lambda (cp)
+                   (hash ("messages" (list (hash ("role" "user") ("content" long-prompt))))
+                         ("max_completion_tokens" 12)
+                         ("temperature" 0.0)
+                         ("speculative_w" 0)
+                         ("disable_sharing" #t)
+                         ("verify_logits_hash" #t)
+                         ("plan_contract"
+                          (hash ("forbidden_tokens" (list forbid-tok))
+                                ("use_live_facts" #f)
+                                ("max_repairs" 2)
+                                ("cut_policy" cp)))))))
+          (let-values (((stk rk) (%http-json port "POST" "/v1/chat/completions" (mk-rb-body "always-keep")))
+                       ((str rr) (%http-json port "POST" "/v1/chat/completions" (mk-rb-body "always-replay"))))
+            (check stk => 200)
+            (check str => 200)
+            (let* ((txt-k (%hget (%hget (car (%hget rk "choices")) "message") "content"))
+                   (txt-r (%hget (%hget (car (%hget rr "choices")) "message") "content"))
+                   (km-k  (%hget rk "kontinuum"))
+                   (km-r  (%hget rr "kontinuum"))
+                   (hsh-k (%hget km-k "logits_chain_fnv64"))
+                   (hsh-r (%hget km-r "logits_chain_fnv64"))
+                   (pv-k  (%hget km-k "plan_verification"))
+                   (pv-r  (%hget km-r "plan_verification")))
+              (check (hash-table? pv-k) => #t)
+              (check (hash-table? pv-r) => #t)
+              (check (%hget pv-k "cut_policy") => "keep")
+              (check (%hget pv-r "cut_policy") => "replay")
+              (check (%hget pv-k "accepted") => #t)
+              (check (%hget pv-r "accepted") => #t)
+              (check (>= (%hget pv-k "repairs_executed") 1) => #t)
+              (check (%hget pv-r "repairs_executed") => (%hget pv-k "repairs_executed"))
+              (check (%hget pv-k "checkpoint_step") => 0)
+              (check (%hget pv-r "checkpoint_step") => 0)
+              (check (> (%hget pv-k "tokens_saved_vs_resubmit") 0) => #t)
+              (check (%hget pv-r "tokens_saved_vs_resubmit") => 0)
+              ;; Repaired text differs from violating baseline and matches `'keep == 'replay` bit-for-bit!
+              (check (not (string=? txt-k greedy-txt)) => #t)
+              (check txt-k => txt-r)
+              (check hsh-k => hsh-r))))
+
+        ;; 11. Final /metrics sanity: zero active requests remaining
         (let-values (((sm2 met2) (%http-json port "GET" "/metrics")))
           (check sm2 => 200)
           (check (%hget met2 "active_requests") => 0))

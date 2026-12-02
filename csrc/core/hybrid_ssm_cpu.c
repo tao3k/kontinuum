@@ -1,0 +1,844 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Hybrid SSM CPU Execution Engine (`Kontinuum.HybridSsm.SimdLineageRollback`):
+ * 8-thread column-tiled SIMD FMA DeltaNet recurrence, parallel causal conv1d,
+ * parallel hybrid GQA attention, and zero-churn lazy per-context scratch.
+ *
+ * Verified invariants:
+ *   1. Lazy `kont_hybrid_ssm_cpu_scratch_t` on `kont_batch_ctx_t`: strictly
+ *      0 bytes on Metal/CUDA or non-SSM models; eliminates per-batch heap
+ *      allocations (`lazy_ssm_cpu_scratch_zero_gpu_footprint_and_bounds`).
+ *   2. Column-tiled `j` SIMD FMA DeltaNet recurrence (4-wide ARM64 NEON
+ *      `vfmaq_f32` / 8-wide x86-64 AVX2 `_mm256_fmadd_ps` / C11 scalar `fmaf`)
+ *      preserving exact sequential `i = 0..d_k-1` accumulation order per lane
+ *      -> literal `memcmp == 0` across NEON, AVX2, and Scalar
+ *      (`simd_column_tiled_deltanet_exact_scalar_equivalence`).
+ *   3. Disjoint task-parallel dispatch on the persistent POSIX CPU pool across:
+ *      - Causal depthwise Conv1d `(chain, channel_tile)`
+ *      - Gated DeltaNet recurrence `(chain, head)` with L1-resident `S_h`
+ *      - Hybrid GQA full attention `(batch_row, q_head)`
+ *      -> literal `memcmp == 0` across `1-thread == 8-thread`.
+ */
+
+#include "kont_internal.h"
+
+#include <float.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#if !defined(KONT_CPU_FORCE_SCALAR) && defined(__ARM_NEON)
+#include <arm_neon.h>
+#elif !defined(KONT_CPU_FORCE_SCALAR) && defined(__AVX2__) && defined(__FMA__)
+#include <immintrin.h>
+#endif
+
+static inline float ssm_det_sigmoid_f32(float x) {
+    return 1.0f / (1.0f + expf(-x));
+}
+
+static inline float ssm_det_silu_f32(float x) {
+    return x / (1.0f + expf(-x));
+}
+
+static inline uint8_t *hybrid_layer_slab_ptr(const kont_model_t *m, const kont_arena_t *arena,
+                                             int32_t block_id, uint32_t layer) {
+    return arena->slab_mem + (size_t)block_id * (size_t)arena->bytes_per_block +
+           m->layer_slab_offsets[layer];
+}
+
+static inline size_t pad16_f32(size_t elems) {
+    return (elems + 15u) & ~(size_t)15u;
+}
+
+/* =========================================================================
+ * 1. Lazy Zero-Churn CPU Hybrid SSM Scratch
+ * ========================================================================= */
+
+struct kont_hybrid_ssm_cpu_scratch {
+    uint32_t  cap_B;
+    uint32_t  cap_D_qkv;
+    uint32_t  cap_D_v;
+    uint32_t  cap_n_h;
+    uint32_t  cap_workers;
+    size_t    worker_conv_stride;  /* 64B-padded floats per worker (tile_w * hist_taps) */
+    size_t    worker_S_stride;     /* 64B-padded floats per worker (d_k * d_v) */
+    size_t    worker_qk_stride;    /* 64B-padded floats per worker (2*d_k + d_v) */
+    size_t    worker_att_stride;   /* 64B-padded floats per worker (max_seq_len) */
+    size_t    cap_bytes;
+    uint32_t  realloc_count;
+    uint32_t *chain_offsets;
+    uint32_t *chain_rows;
+    float    *qkv_all;
+    float    *qkv_act_all;
+    float    *z_all;
+    float    *a_all;
+    float    *b_all;
+    float    *o_all;
+    float    *worker_conv;
+    float    *worker_S;
+    float    *worker_qk;
+    float    *worker_att;
+};
+
+#define KONT_SSM_CONV_TILE_W 64u
+
+static void free_scratch_arrays(struct kont_hybrid_ssm_cpu_scratch *sc) {
+    free(sc->chain_offsets); sc->chain_offsets = NULL;
+    free(sc->chain_rows);    sc->chain_rows    = NULL;
+    free(sc->qkv_all);       sc->qkv_all       = NULL;
+    free(sc->qkv_act_all);   sc->qkv_act_all   = NULL;
+    free(sc->z_all);         sc->z_all         = NULL;
+    free(sc->a_all);         sc->a_all         = NULL;
+    free(sc->b_all);         sc->b_all         = NULL;
+    free(sc->o_all);         sc->o_all         = NULL;
+    free(sc->worker_conv);   sc->worker_conv   = NULL;
+    free(sc->worker_S);      sc->worker_S      = NULL;
+    free(sc->worker_qk);     sc->worker_qk     = NULL;
+    free(sc->worker_att);    sc->worker_att    = NULL;
+    sc->cap_bytes = 0u;
+}
+
+void kont_hybrid_ssm_cpu_scratch_destroy(struct kont_hybrid_ssm_cpu_scratch *sc) {
+    if (!sc) return;
+    free_scratch_arrays(sc);
+    free(sc);
+}
+
+size_t kont_batch_ctx_ssm_cpu_scratch_bytes(const kont_batch_ctx_t *bc) {
+    return (bc && bc->ssm_cpu_scratch) ? bc->ssm_cpu_scratch->cap_bytes : 0u;
+}
+
+uint32_t kont_batch_ctx_ssm_cpu_scratch_reallocs(const kont_batch_ctx_t *bc) {
+    return (bc && bc->ssm_cpu_scratch) ? bc->ssm_cpu_scratch->realloc_count : 0u;
+}
+
+static struct kont_hybrid_ssm_cpu_scratch *ensure_ssm_cpu_scratch(kont_batch_ctx_t *bc,
+                                                                  const kont_model_t *m,
+                                                                  uint32_t B) {
+    const uint32_t n_h   = m->ssm_n_heads;
+    const uint32_t d_k   = m->ssm_head_k_dim;
+    const uint32_t d_v   = m->ssm_head_v_dim;
+    const uint32_t d_c   = m->ssm_conv_kernel;
+    const uint32_t D_k   = n_h * d_k;
+    const uint32_t D_v   = n_h * d_v;
+    const uint32_t D_qkv = 2u * D_k + D_v;
+    const uint32_t hist_taps = (d_c > 0u) ? (d_c - 1u) : 0u;
+    uint32_t n_workers = kont_cpu_pool_thread_count();
+    if (n_workers < 1u) n_workers = 1u;
+    if (n_workers > 16u) n_workers = 16u;
+
+    const uint32_t want_B = (bc->max_batch > B) ? bc->max_batch : B;
+    const size_t want_conv_s = pad16_f32((size_t)KONT_SSM_CONV_TILE_W * (hist_taps > 0u ? hist_taps : 1u));
+    const size_t want_S_s    = pad16_f32((size_t)d_k * d_v);
+    const size_t want_qk_s   = pad16_f32((size_t)(2u * d_k + d_v));
+    const size_t want_att_s  = pad16_f32((size_t)(bc->max_seq_len > 0u ? bc->max_seq_len : 1u));
+
+    struct kont_hybrid_ssm_cpu_scratch *sc = bc->ssm_cpu_scratch;
+    if (sc &&
+        sc->cap_B >= want_B && sc->cap_D_qkv >= D_qkv &&
+        sc->cap_D_v >= D_v && sc->cap_n_h >= n_h &&
+        sc->cap_workers >= n_workers &&
+        sc->worker_conv_stride >= want_conv_s &&
+        sc->worker_S_stride >= want_S_s &&
+        sc->worker_qk_stride >= want_qk_s &&
+        sc->worker_att_stride >= want_att_s) {
+        return sc;
+    }
+
+    if (!sc) {
+        sc = (struct kont_hybrid_ssm_cpu_scratch *)calloc(1u, sizeof(*sc));
+        if (!sc) return NULL;
+        bc->ssm_cpu_scratch = sc;
+    } else {
+        free_scratch_arrays(sc);
+    }
+
+    sc->chain_offsets = (uint32_t *)calloc((size_t)want_B + 1u, sizeof(uint32_t));
+    sc->chain_rows    = (uint32_t *)calloc(want_B, sizeof(uint32_t));
+    sc->qkv_all       = kont_alloc_aligned_f32((size_t)want_B * D_qkv);
+    sc->qkv_act_all   = kont_alloc_aligned_f32((size_t)want_B * D_qkv);
+    sc->z_all         = kont_alloc_aligned_f32((size_t)want_B * D_v);
+    sc->a_all         = kont_alloc_aligned_f32((size_t)want_B * n_h);
+    sc->b_all         = kont_alloc_aligned_f32((size_t)want_B * n_h);
+    sc->o_all         = kont_alloc_aligned_f32((size_t)want_B * D_v);
+    sc->worker_conv   = kont_alloc_aligned_f32((size_t)n_workers * want_conv_s);
+    sc->worker_S      = kont_alloc_aligned_f32((size_t)n_workers * want_S_s);
+    sc->worker_qk     = kont_alloc_aligned_f32((size_t)n_workers * want_qk_s);
+    sc->worker_att    = kont_alloc_aligned_f32((size_t)n_workers * want_att_s);
+
+    if (!sc->chain_offsets || !sc->chain_rows || !sc->qkv_all || !sc->qkv_act_all ||
+        !sc->z_all || !sc->a_all || !sc->b_all || !sc->o_all ||
+        !sc->worker_conv || !sc->worker_S || !sc->worker_qk || !sc->worker_att) {
+        free_scratch_arrays(sc);
+        return NULL;
+    }
+
+    sc->cap_B              = want_B;
+    sc->cap_D_qkv          = D_qkv;
+    sc->cap_D_v            = D_v;
+    sc->cap_n_h            = n_h;
+    sc->cap_workers        = n_workers;
+    sc->worker_conv_stride = want_conv_s;
+    sc->worker_S_stride    = want_S_s;
+    sc->worker_qk_stride   = want_qk_s;
+    sc->worker_att_stride  = want_att_s;
+    sc->realloc_count     += 1u;
+    sc->cap_bytes =
+        ((size_t)want_B + 1u + (size_t)want_B) * sizeof(uint32_t) +
+        ((size_t)want_B * (2u * D_qkv + 2u * D_v + 2u * n_h) +
+         (size_t)n_workers * (want_conv_s + want_S_s + want_qk_s + want_att_s)) * sizeof(float);
+    return sc;
+}
+
+/* =========================================================================
+ * 2. Phase 1: Parallel Causal Depthwise Conv1d + SiLU (Disjoint Channel Tiles)
+ * ========================================================================= */
+
+typedef struct {
+    const kont_model_t                 *m;
+    const kont_layer_weights_t         *lw;
+    const kont_batch_ctx_t             *bc;
+    struct kont_hybrid_ssm_cpu_scratch *sc;
+    uint32_t                            layer;
+    uint32_t                            n_chains;
+    uint32_t                            n_ch_tiles;
+    float                              *ring_layer_base;
+    size_t                              ring_row_stride_f32;
+} ssm_conv_task_ctx_t;
+
+static void load_conv_slice(const kont_model_t *m, const kont_seq_t *seq, uint32_t layer,
+                            uint32_t pos, uint32_t c0, uint32_t len, uint32_t hist_taps,
+                            float *dst) {
+    const size_t n = (size_t)len * hist_taps;
+    if (n == 0u) return;
+    if (pos == 0u) {
+        memset(dst, 0, n * sizeof(float));
+        return;
+    }
+    const uint32_t tpb = m->tokens_per_block;
+    uint32_t src_blk_idx = ((pos % tpb) == 0u) ? ((pos / tpb) - 1u) : (pos / tpb);
+    int32_t src_bid = seq->block_ids[src_blk_idx];
+    const float *src = (const float *)hybrid_layer_slab_ptr(m, seq->arena, src_bid, layer);
+    memcpy(dst, src + (size_t)c0 * hist_taps, n * sizeof(float));
+}
+
+static void store_conv_slice(const kont_model_t *m, const kont_seq_t *seq, uint32_t layer,
+                             uint32_t pos, uint32_t c0, uint32_t len, uint32_t hist_taps,
+                             const float *src) {
+    const size_t n = (size_t)len * hist_taps;
+    if (n == 0u) return;
+    uint32_t dst_blk_idx = pos / m->tokens_per_block;
+    int32_t dst_bid = seq->block_ids[dst_blk_idx];
+    float *dst = (float *)hybrid_layer_slab_ptr(m, seq->arena, dst_bid, layer);
+    memcpy(dst + (size_t)c0 * hist_taps, src, n * sizeof(float));
+}
+
+static void ssm_conv_worker(void *raw, uint32_t worker_id, uint32_t t_lo, uint32_t t_hi) {
+    const ssm_conv_task_ctx_t *ctx = (const ssm_conv_task_ctx_t *)raw;
+    const kont_model_t *m = ctx->m;
+    const kont_layer_weights_t *lw = ctx->lw;
+    const kont_batch_ctx_t *bc = ctx->bc;
+    struct kont_hybrid_ssm_cpu_scratch *sc = ctx->sc;
+
+    const uint32_t d_c       = m->ssm_conv_kernel;
+    const uint32_t hist_taps = (d_c > 0u) ? (d_c - 1u) : 0u;
+    const uint32_t D_qkv     = 2u * m->ssm_n_heads * m->ssm_head_k_dim + m->ssm_n_heads * m->ssm_head_v_dim;
+    const uint32_t tpb       = m->tokens_per_block;
+    float *local_conv = sc->worker_conv + (size_t)worker_id * sc->worker_conv_stride;
+
+    for (uint32_t tid = t_lo; tid < t_hi; ++tid) {
+        uint32_t g    = tid / ctx->n_ch_tiles;
+        uint32_t tile = tid % ctx->n_ch_tiles;
+        uint32_t c0   = tile * KONT_SSM_CONV_TILE_W;
+        uint32_t c1   = c0 + KONT_SSM_CONV_TILE_W;
+        if (c1 > D_qkv) c1 = D_qkv;
+        uint32_t len  = c1 - c0;
+
+        uint32_t c_start = sc->chain_offsets[g];
+        uint32_t c_end   = sc->chain_offsets[g + 1u];
+        if (c_start >= c_end) continue;
+        const kont_seq_t *seq = bc->seqs[sc->chain_rows[c_start]];
+        uint32_t prev_pos = 0u;
+
+        for (uint32_t idx = c_start; idx < c_end; ++idx) {
+            uint32_t b   = sc->chain_rows[idx];
+            uint32_t pos = bc->positions[b];
+
+            if (idx == c_start) {
+                load_conv_slice(m, seq, ctx->layer, pos, c0, len, hist_taps, local_conv);
+            } else if (pos != prev_pos + 1u) {
+                store_conv_slice(m, seq, ctx->layer, prev_pos, c0, len, hist_taps, local_conv);
+                load_conv_slice(m, seq, ctx->layer, pos, c0, len, hist_taps, local_conv);
+            }
+
+            const float *qkv_in  = sc->qkv_all     + (size_t)b * D_qkv;
+            float       *qkv_act = sc->qkv_act_all + (size_t)b * D_qkv;
+            for (uint32_t c = c0; c < c1; ++c) {
+                const float *cw   = lw->ssm_conv_w + (size_t)c * d_c;
+                float       *ring = local_conv + (size_t)(c - c0) * hist_taps;
+                float acc = 0.0f;
+                for (uint32_t tap = 0u; tap < hist_taps; ++tap) {
+                    acc = fmaf(ring[tap], cw[tap], acc);
+                }
+                acc = fmaf(qkv_in[c], cw[hist_taps], acc);
+                for (uint32_t tap = 0u; tap + 1u < hist_taps; ++tap) {
+                    ring[tap] = ring[tap + 1u];
+                }
+                if (hist_taps > 0u) ring[hist_taps - 1u] = qkv_in[c];
+                qkv_act[c] = ssm_det_silu_f32(acc);
+            }
+
+            if (ctx->ring_layer_base && hist_taps > 0u) {
+                float *rdst = ctx->ring_layer_base + (size_t)b * ctx->ring_row_stride_f32 +
+                              (size_t)c0 * hist_taps;
+                memcpy(rdst, local_conv, (size_t)len * hist_taps * sizeof(float));
+            }
+            if (((pos % tpb) == (tpb - 1u)) || (idx + 1u == c_end)) {
+                store_conv_slice(m, seq, ctx->layer, pos, c0, len, hist_taps, local_conv);
+            }
+            prev_pos = pos;
+        }
+    }
+}
+
+/* =========================================================================
+ * 3. Phase 2: Column-Tiled SIMD FMA Gated DeltaNet `(chain, head)` Worker
+ *    Bit-exact invariant: NEON == AVX2 == Scalar (`memcmp == 0`)
+ * ========================================================================= */
+
+static inline void deltanet_head_step_col_tiled(float *Sh,
+                                                const float *qh_norm,
+                                                const float *kh_norm,
+                                                const float *v_src,
+                                                float *raw_o,
+                                                uint32_t d_k,
+                                                uint32_t d_v,
+                                                float alpha,
+                                                float beta,
+                                                int force_scalar) {
+    uint32_t j = 0u;
+#if !defined(KONT_CPU_FORCE_SCALAR) && defined(__AVX2__) && defined(__FMA__)
+    if (!force_scalar) {
+        const __m256 v_alpha = _mm256_set1_ps(alpha);
+        const __m256 v_beta  = _mm256_set1_ps(beta);
+        for (; j + 8u <= d_v; j += 8u) {
+            __m256 v_pred = _mm256_setzero_ps();
+            for (uint32_t i = 0u; i < d_k; ++i) {
+                float *srow = Sh + (size_t)i * d_v + j;
+                __m256 s_dec = _mm256_mul_ps(v_alpha, _mm256_loadu_ps(srow));
+                _mm256_storeu_ps(srow, s_dec);
+                v_pred = _mm256_fmadd_ps(s_dec, _mm256_set1_ps(kh_norm[i]), v_pred);
+            }
+            __m256 v_delta = _mm256_mul_ps(v_beta, _mm256_sub_ps(_mm256_loadu_ps(v_src + j), v_pred));
+            __m256 v_ro = _mm256_setzero_ps();
+            for (uint32_t i = 0u; i < d_k; ++i) {
+                float *srow = Sh + (size_t)i * d_v + j;
+                __m256 s_new = _mm256_fmadd_ps(_mm256_set1_ps(kh_norm[i]), v_delta, _mm256_loadu_ps(srow));
+                _mm256_storeu_ps(srow, s_new);
+                v_ro = _mm256_fmadd_ps(s_new, _mm256_set1_ps(qh_norm[i]), v_ro);
+            }
+            _mm256_storeu_ps(raw_o + j, v_ro);
+        }
+    }
+#elif !defined(KONT_CPU_FORCE_SCALAR) && defined(__ARM_NEON)
+    if (!force_scalar) {
+        const float32x4_t v_alpha = vdupq_n_f32(alpha);
+        const float32x4_t v_beta  = vdupq_n_f32(beta);
+        for (; j + 4u <= d_v; j += 4u) {
+            float32x4_t v_pred = vdupq_n_f32(0.0f);
+            for (uint32_t i = 0u; i < d_k; ++i) {
+                float *srow = Sh + (size_t)i * d_v + j;
+                float32x4_t s_dec = vmulq_f32(v_alpha, vld1q_f32(srow));
+                vst1q_f32(srow, s_dec);
+                v_pred = vfmaq_f32(v_pred, s_dec, vdupq_n_f32(kh_norm[i]));
+            }
+            float32x4_t v_delta = vmulq_f32(v_beta, vsubq_f32(vld1q_f32(v_src + j), v_pred));
+            float32x4_t v_ro = vdupq_n_f32(0.0f);
+            for (uint32_t i = 0u; i < d_k; ++i) {
+                float *srow = Sh + (size_t)i * d_v + j;
+                float32x4_t s_new = vfmaq_f32(vld1q_f32(srow), vdupq_n_f32(kh_norm[i]), v_delta);
+                vst1q_f32(srow, s_new);
+                v_ro = vfmaq_f32(v_ro, s_new, vdupq_n_f32(qh_norm[i]));
+            }
+            vst1q_f32(raw_o + j, v_ro);
+        }
+    }
+#else
+    (void)force_scalar;
+#endif
+    /* Exact IEEE-754 FMA scalar path / non-multiple-of-W remainder tail. */
+    for (; j < d_v; ++j) {
+        float pred = 0.0f;
+        for (uint32_t i = 0u; i < d_k; ++i) {
+            float s_dec = alpha * Sh[(size_t)i * d_v + j];
+            Sh[(size_t)i * d_v + j] = s_dec;
+            pred = fmaf(s_dec, kh_norm[i], pred);
+        }
+        float delta = beta * (v_src[j] - pred);
+        float ro = 0.0f;
+        for (uint32_t i = 0u; i < d_k; ++i) {
+            float s_new = fmaf(kh_norm[i], delta, Sh[(size_t)i * d_v + j]);
+            Sh[(size_t)i * d_v + j] = s_new;
+            ro = fmaf(s_new, qh_norm[i], ro);
+        }
+        raw_o[j] = ro;
+    }
+}
+
+typedef struct {
+    const kont_model_t                 *m;
+    const kont_layer_weights_t         *lw;
+    const kont_batch_ctx_t             *bc;
+    struct kont_hybrid_ssm_cpu_scratch *sc;
+    uint32_t                            layer;
+    uint32_t                            n_chains;
+    int                                 force_scalar;
+    float                              *ring_layer_base;
+    size_t                              ring_row_stride_f32;
+} ssm_deltanet_task_ctx_t;
+
+static void load_head_state(const kont_model_t *m, const kont_seq_t *seq, uint32_t layer,
+                            uint32_t pos, size_t head_off_f32, size_t head_elems, float *dst) {
+    if (pos == 0u) {
+        memset(dst, 0, head_elems * sizeof(float));
+        return;
+    }
+    const uint32_t tpb = m->tokens_per_block;
+    uint32_t src_blk_idx = ((pos % tpb) == 0u) ? ((pos / tpb) - 1u) : (pos / tpb);
+    int32_t src_bid = seq->block_ids[src_blk_idx];
+    const float *src = (const float *)hybrid_layer_slab_ptr(m, seq->arena, src_bid, layer);
+    memcpy(dst, src + head_off_f32, head_elems * sizeof(float));
+}
+
+static void store_head_state(const kont_model_t *m, const kont_seq_t *seq, uint32_t layer,
+                             uint32_t pos, size_t head_off_f32, size_t head_elems, const float *src) {
+    uint32_t dst_blk_idx = pos / m->tokens_per_block;
+    int32_t dst_bid = seq->block_ids[dst_blk_idx];
+    float *dst = (float *)hybrid_layer_slab_ptr(m, seq->arena, dst_bid, layer);
+    memcpy(dst + head_off_f32, src, head_elems * sizeof(float));
+}
+
+static void ssm_deltanet_worker(void *raw, uint32_t worker_id, uint32_t t_lo, uint32_t t_hi) {
+    const ssm_deltanet_task_ctx_t *ctx = (const ssm_deltanet_task_ctx_t *)raw;
+    const kont_model_t *m = ctx->m;
+    const kont_layer_weights_t *lw = ctx->lw;
+    const kont_batch_ctx_t *bc = ctx->bc;
+    struct kont_hybrid_ssm_cpu_scratch *sc = ctx->sc;
+
+    const uint32_t n_h   = m->ssm_n_heads;
+    const uint32_t d_k   = m->ssm_head_k_dim;
+    const uint32_t d_v   = m->ssm_head_v_dim;
+    const uint32_t d_c   = m->ssm_conv_kernel;
+    const uint32_t D_k   = n_h * d_k;
+    const uint32_t D_v   = n_h * d_v;
+    const uint32_t D_qkv = 2u * D_k + D_v;
+    const uint32_t tpb   = m->tokens_per_block;
+    const size_t conv_elems = (size_t)(d_c - 1u) * (size_t)D_qkv;
+    const size_t head_elems = (size_t)d_k * (size_t)d_v;
+
+    float *Sh      = sc->worker_S  + (size_t)worker_id * sc->worker_S_stride;
+    float *qk_base = sc->worker_qk + (size_t)worker_id * sc->worker_qk_stride;
+    float *qh_norm = qk_base;
+    float *kh_norm = qk_base + d_k;
+    float *raw_o   = qk_base + 2u * d_k;
+
+    for (uint32_t tid = t_lo; tid < t_hi; ++tid) {
+        uint32_t g = tid / n_h;
+        uint32_t h = tid % n_h;
+        uint32_t c_start = sc->chain_offsets[g];
+        uint32_t c_end   = sc->chain_offsets[g + 1u];
+        if (c_start >= c_end) continue;
+
+        const kont_seq_t *seq = bc->seqs[sc->chain_rows[c_start]];
+        const size_t head_off_f32 = conv_elems + (size_t)h * head_elems;
+        uint32_t prev_pos = 0u;
+
+        for (uint32_t idx = c_start; idx < c_end; ++idx) {
+            uint32_t b   = sc->chain_rows[idx];
+            uint32_t pos = bc->positions[b];
+
+            if (idx == c_start) {
+                load_head_state(m, seq, ctx->layer, pos, head_off_f32, head_elems, Sh);
+            } else if (pos != prev_pos + 1u) {
+                store_head_state(m, seq, ctx->layer, prev_pos, head_off_f32, head_elems, Sh);
+                load_head_state(m, seq, ctx->layer, pos, head_off_f32, head_elems, Sh);
+            }
+
+            const float *qkv_act = sc->qkv_act_all + (size_t)b * D_qkv;
+            const float *q_src   = qkv_act + (size_t)h * d_k;
+            const float *k_src   = qkv_act + (size_t)D_k + (size_t)h * d_k;
+            const float *v_src   = qkv_act + (size_t)(2u * D_k) + (size_t)h * d_v;
+            float q_ss = 0.0f, k_ss = 0.0f;
+            for (uint32_t i = 0u; i < d_k; ++i) {
+                q_ss = fmaf(q_src[i], q_src[i], q_ss);
+                k_ss = fmaf(k_src[i], k_src[i], k_ss);
+            }
+            float inv_q = 1.0f / sqrtf(q_ss + m->rms_eps);
+            float inv_k = 1.0f / sqrtf(k_ss + m->rms_eps);
+            for (uint32_t i = 0u; i < d_k; ++i) {
+                qh_norm[i] = q_src[i] * inv_q;
+                kh_norm[i] = k_src[i] * inv_k;
+            }
+
+            const float *a_row = sc->a_all + (size_t)b * n_h;
+            const float *b_row = sc->b_all + (size_t)b * n_h;
+            float alpha = ssm_det_sigmoid_f32(a_row[h] + (lw->ssm_a_bias ? lw->ssm_a_bias[h] : 0.0f));
+            float beta  = ssm_det_sigmoid_f32(b_row[h]);
+
+            deltanet_head_step_col_tiled(Sh, qh_norm, kh_norm, v_src, raw_o,
+                                         d_k, d_v, alpha, beta, ctx->force_scalar);
+
+            float o_ss = 0.0f;
+            for (uint32_t j = 0u; j < d_v; ++j) o_ss = fmaf(raw_o[j], raw_o[j], o_ss);
+            float inv_rms = 1.0f / sqrtf(o_ss / (float)d_v + m->rms_eps);
+            const float *zh = sc->z_all + (size_t)b * D_v + (size_t)h * d_v;
+            float       *oh = sc->o_all + (size_t)b * D_v + (size_t)h * d_v;
+            for (uint32_t j = 0u; j < d_v; ++j) {
+                oh[j] = raw_o[j] * inv_rms * lw->ssm_norm_w[j] * ssm_det_silu_f32(zh[j]);
+            }
+
+            if (ctx->ring_layer_base) {
+                float *rdst = ctx->ring_layer_base + (size_t)b * ctx->ring_row_stride_f32 + head_off_f32;
+                memcpy(rdst, Sh, head_elems * sizeof(float));
+            }
+            if (((pos % tpb) == (tpb - 1u)) || (idx + 1u == c_end)) {
+                store_head_state(m, seq, ctx->layer, pos, head_off_f32, head_elems, Sh);
+            }
+            prev_pos = pos;
+        }
+    }
+}
+
+/* =========================================================================
+ * 4. Phase 3: Parallel Hybrid GQA KV Store & Attention `(batch_row, q_head)`
+ * ========================================================================= */
+
+static void hybrid_gqa_store_kv_slot(const kont_model_t *m, const kont_arena_t *arena,
+                                     int32_t block_id, uint32_t layer, uint32_t slot,
+                                     const float *k_vec, const float *v_vec) {
+    const uint32_t KV = m->kv_dim;
+    const uint32_t kv_dt = kont_model_kv_dtype(m);
+    const size_t slot_b = (size_t)kont_kv_slot_bytes(KV, kv_dt);
+    uint8_t *sp = hybrid_layer_slab_ptr(m, arena, block_id, layer) + (size_t)slot * slot_b;
+    if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
+        uint32_t ng = KV >> 5u;
+        int8_t   *k_qs = (int8_t *)sp;
+        int8_t   *v_qs = (int8_t *)(sp + (size_t)KV);
+        uint16_t *k_sc = (uint16_t *)(sp + 2u * (size_t)KV);
+        uint16_t *v_sc = (uint16_t *)(sp + 2u * (size_t)KV + 2u * (size_t)ng);
+        const float *vecs[2] = { k_vec, v_vec };
+        int8_t      *qdst[2] = { k_qs, v_qs };
+        uint16_t    *sdst[2] = { k_sc, v_sc };
+        for (int which = 0; which < 2; ++which) {
+            for (uint32_t g = 0u; g < ng; ++g) {
+                const float *src = vecs[which] + (size_t)g * 32u;
+                float amax = 0.0f;
+                for (uint32_t i = 0u; i < 32u; ++i) {
+                    float a = fabsf(src[i]);
+                    if (a > amax) amax = a;
+                }
+                float d = amax / 127.0f;
+                uint16_t dh = kont_pack_f16(d);
+                sdst[which][g] = dh;
+                float df = kont_f16_to_f32(dh);
+                float inv = (df > 0.0f) ? (1.0f / df) : 0.0f;
+                for (uint32_t i = 0u; i < 32u; ++i) {
+                    int q = (int)lrintf(src[i] * inv);
+                    if (q > 127) q = 127;
+                    if (q < -127) q = -127;
+                    qdst[which][(size_t)g * 32u + i] = (int8_t)q;
+                }
+            }
+        }
+    } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
+        uint16_t *kdst = (uint16_t *)sp;
+        uint16_t *vdst = kdst + KV;
+        for (uint32_t i = 0u; i < KV; ++i) {
+            kdst[i] = kont_pack_f16(k_vec[i]);
+            vdst[i] = kont_pack_f16(v_vec[i]);
+        }
+    } else {
+        float *kdst = (float *)sp;
+        float *vdst = kdst + KV;
+        memcpy(kdst, k_vec, (size_t)KV * sizeof(float));
+        memcpy(vdst, v_vec, (size_t)KV * sizeof(float));
+    }
+}
+
+typedef struct {
+    const kont_model_t                 *m;
+    const kont_batch_ctx_t             *bc;
+    struct kont_hybrid_ssm_cpu_scratch *sc;
+    uint32_t                            layer;
+} ssm_gqa_task_ctx_t;
+
+static void ssm_gqa_attend_worker(void *raw, uint32_t worker_id, uint32_t t_lo, uint32_t t_hi) {
+    const ssm_gqa_task_ctx_t *ctx = (const ssm_gqa_task_ctx_t *)raw;
+    const kont_model_t *m = ctx->m;
+    const kont_batch_ctx_t *bc = ctx->bc;
+    struct kont_hybrid_ssm_cpu_scratch *sc = ctx->sc;
+
+    const uint32_t H      = m->hidden_dim;
+    const uint32_t n_h    = m->n_heads;
+    const uint32_t hd     = m->head_dim;
+    const uint32_t kv_mul = n_h / m->n_kv_heads;
+    const uint32_t KV     = m->kv_dim;
+    const uint32_t tpb    = m->tokens_per_block;
+    const uint32_t kv_dt  = kont_model_kv_dtype(m);
+    const size_t   slot_b = (size_t)kont_kv_slot_bytes(KV, kv_dt);
+    const uint32_t ng     = KV >> 5u;
+    const float    inv_sq = 1.0f / sqrtf((float)hd);
+    float *att_buf = sc->worker_att + (size_t)worker_id * sc->worker_att_stride;
+
+    for (uint32_t tid = t_lo; tid < t_hi; ++tid) {
+        uint32_t b = tid / n_h;
+        uint32_t h = tid % n_h;
+        const kont_seq_t *seq = bc->seqs[b];
+        uint32_t pos = bc->positions[b];
+        const float *qh = bc->Q + (size_t)b * H + (size_t)h * hd;
+        uint32_t kvh = h / kv_mul;
+
+        float max_s = -FLT_MAX;
+        for (uint32_t t = 0u; t <= pos; ++t) {
+            int32_t bid = seq->block_ids[t / tpb];
+            uint32_t sl = t % tpb;
+            const uint8_t *sp = hybrid_layer_slab_ptr(m, seq->arena, bid, ctx->layer) + (size_t)sl * slot_b;
+            float dot = 0.0f;
+            if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
+                const int8_t   *k_qs = (const int8_t *)sp + (size_t)kvh * hd;
+                const uint16_t *k_sc = (const uint16_t *)(sp + 2u * (size_t)KV) + (size_t)(kvh * (hd >> 5u));
+                uint32_t hg = hd >> 5u;
+                for (uint32_t g = 0u; g < hg; ++g) {
+                    float dsc = kont_f16_to_f32(k_sc[g]);
+                    for (uint32_t i = 0u; i < 32u; ++i) {
+                        dot += qh[(size_t)g * 32u + i] * ((float)k_qs[(size_t)g * 32u + i] * dsc);
+                    }
+                }
+            } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
+                const uint16_t *kh = (const uint16_t *)sp + (size_t)kvh * hd;
+                for (uint32_t i = 0u; i < hd; ++i) dot += qh[i] * kont_f16_to_f32(kh[i]);
+            } else {
+                const float *kh = (const float *)sp + (size_t)kvh * hd;
+                for (uint32_t i = 0u; i < hd; ++i) dot += qh[i] * kh[i];
+            }
+            float s = dot * inv_sq;
+            att_buf[t] = s;
+            if (s > max_s) max_s = s;
+        }
+
+        float sum = 0.0f;
+        for (uint32_t t = 0u; t <= pos; ++t) {
+            att_buf[t] = expf(att_buf[t] - max_s);
+            sum += att_buf[t];
+        }
+        float inv = 1.0f / sum;
+        float *oh = bc->XB + (size_t)b * H + (size_t)h * hd;
+        memset(oh, 0, (size_t)hd * sizeof(float));
+        for (uint32_t t = 0u; t <= pos; ++t) {
+            float w = att_buf[t] * inv;
+            int32_t bid = seq->block_ids[t / tpb];
+            uint32_t sl = t % tpb;
+            const uint8_t *sp = hybrid_layer_slab_ptr(m, seq->arena, bid, ctx->layer) + (size_t)sl * slot_b;
+            if (kv_dt == (uint32_t)KONT_DTYPE_Q8_0) {
+                const int8_t   *v_qs = (const int8_t *)(sp + (size_t)KV) + (size_t)kvh * hd;
+                const uint16_t *v_sc = (const uint16_t *)(sp + 2u * (size_t)KV + 2u * (size_t)ng) + (size_t)(kvh * (hd >> 5u));
+                uint32_t hg = hd >> 5u;
+                for (uint32_t g = 0u; g < hg; ++g) {
+                    float dsc = kont_f16_to_f32(v_sc[g]);
+                    for (uint32_t i = 0u; i < 32u; ++i) {
+                        oh[(size_t)g * 32u + i] += w * ((float)v_qs[(size_t)g * 32u + i] * dsc);
+                    }
+                }
+            } else if (kv_dt == (uint32_t)KONT_DTYPE_F16) {
+                const uint16_t *vh = (const uint16_t *)sp + KV + (size_t)kvh * hd;
+                for (uint32_t i = 0u; i < hd; ++i) oh[i] += w * kont_f16_to_f32(vh[i]);
+            } else {
+                const float *vh = (const float *)sp + KV + (size_t)kvh * hd;
+                for (uint32_t i = 0u; i < hd; ++i) oh[i] += w * vh[i];
+            }
+        }
+    }
+}
+
+/* =========================================================================
+ * 5. Complete 0-ULP Portable C11 SIMD Parallel Hybrid SSM Batch Forward Pass
+ * ========================================================================= */
+
+int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
+                                          int32_t deterministic_gemm, int32_t compute_logits,
+                                          uint32_t max_threads, int force_scalar) {
+    (void)deterministic_gemm;
+    if (!m || !bc || bc->cur_batch == 0u || bc->cur_batch > bc->max_batch) return 0;
+    if (!m->layer_kinds || !m->layer_slab_offsets || m->hybrid_slab_bytes == 0u) return 0;
+    if (!kont_batch_ctx_ensure_cpu_scratch(bc, m, compute_logits != 0)) return 0;
+
+    const uint32_t B     = bc->cur_batch;
+    const uint32_t H     = m->hidden_dim;
+    const uint32_t KV    = m->kv_dim;
+    const uint32_t F     = m->ffn_dim;
+    const uint32_t V     = m->vocab_size;
+    const uint32_t n_h   = m->ssm_n_heads;
+    const uint32_t d_k   = m->ssm_head_k_dim;
+    const uint32_t d_v   = m->ssm_head_v_dim;
+    const uint32_t D_k   = n_h * d_k;
+    const uint32_t D_v   = n_h * d_v;
+    const uint32_t D_qkv = 2u * D_k + D_v;
+
+    for (uint32_t b = 0u; b < B; ++b) {
+        kont_seq_t *seq = bc->seqs[b];
+        int32_t tid = bc->in_tokens[b];
+        if (!seq || !seq->arena || tid < 0 || (uint32_t)tid >= V) return 0;
+        uint32_t blk_idx = bc->positions[b] / m->tokens_per_block;
+        if (kont_seq_ensure_writable_block(seq, blk_idx) < 0) return 0;
+        float *xrow = bc->X + (size_t)b * H;
+        if (m->wt_tok_embed.data) {
+            kont_cpu_dequant_wt_row(&m->wt_tok_embed, (uint32_t)tid, xrow, H);
+        } else {
+            memcpy(xrow, m->tok_embed + (size_t)tid * H, (size_t)H * sizeof(float));
+        }
+    }
+
+    struct kont_hybrid_ssm_cpu_scratch *sc = ensure_ssm_cpu_scratch(bc, m, B);
+    if (!sc) return 0;
+
+    uint32_t n_chains = kont_hybrid_build_causal_chains(bc, sc->chain_offsets, sc->chain_rows);
+    int ok = (n_chains > 0u) ? 1 : 0;
+    const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m);
+    const size_t ring_row_stride_f32 = ((size_t)m->ssm_n_layers * ssm_layer_b) / sizeof(float);
+    const int capture_ring = (bc->spec_ssm_capture && bc->spec_ssm_ring &&
+                              ((size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b <= bc->spec_ssm_ring_cap_bytes));
+    const uint32_t n_ch_tiles = (D_qkv + KONT_SSM_CONV_TILE_W - 1u) / KONT_SSM_CONV_TILE_W;
+    const int force_par = (max_threads > 1u) ? 1 : 0;
+    uint32_t ssm_slot = 0u;
+
+    for (uint32_t l = 0u; ok && l < m->n_layers; ++l) {
+        const kont_layer_weights_t *lw = &m->layers[l];
+        for (uint32_t b = 0u; b < B; ++b) {
+            kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, lw->rms_att,
+                                     bc->XB + (size_t)b * H, H, m->rms_eps);
+        }
+
+        if (m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM) {
+            kont_cpu_gemm_nt_weight_slice(sc->qkv_all, bc->XB, lw->ssm_w_qkv, &lw->wt_ssm_qkv, 0u, B, D_qkv, H);
+            kont_cpu_gemm_nt_weight_slice(sc->z_all,   bc->XB, lw->ssm_w_z,   &lw->wt_ssm_z,   0u, B, D_v,   H);
+            kont_cpu_gemm_nt_weight_slice(sc->a_all,   bc->XB, lw->ssm_w_a,   &lw->wt_ssm_a,   0u, B, n_h,   H);
+            kont_cpu_gemm_nt_weight_slice(sc->b_all,   bc->XB, lw->ssm_w_b,   &lw->wt_ssm_b,   0u, B, n_h,   H);
+
+            float *ring_layer_base = capture_ring
+                ? (float *)(bc->spec_ssm_ring + (size_t)ssm_slot * ssm_layer_b)
+                : NULL;
+
+            ssm_conv_task_ctx_t cctx = {
+                m, lw, bc, sc, l, n_chains, n_ch_tiles, ring_layer_base, ring_row_stride_f32
+            };
+            uint64_t conv_ops = (uint64_t)B * (uint64_t)D_qkv * (uint64_t)m->ssm_conv_kernel * 4ULL;
+            kont_cpu_pool_parallel_for_tasks(ssm_conv_worker, &cctx, n_chains * n_ch_tiles,
+                                             conv_ops, max_threads, force_par);
+
+            ssm_deltanet_task_ctx_t dctx = {
+                m, lw, bc, sc, l, n_chains, force_scalar, ring_layer_base, ring_row_stride_f32
+            };
+            uint64_t dn_ops = (uint64_t)B * (uint64_t)n_h * (uint64_t)d_k * (uint64_t)d_v * 6ULL;
+            kont_cpu_pool_parallel_for_tasks(ssm_deltanet_worker, &dctx, n_chains * n_h,
+                                             dn_ops, max_threads, force_par);
+            ssm_slot++;
+            if (!compute_logits && l + 1u == m->n_layers) break;
+
+            kont_cpu_gemm_nt_weight_slice(bc->XB2, sc->o_all, lw->wo, &lw->wt_o, 0u, B, H, D_v);
+            for (size_t i = 0u; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
+        } else {
+            kont_cpu_gemm_nt_weight_slice(bc->Q, bc->XB, lw->wq, &lw->wt_q, 0u, B, H,  H);
+            kont_cpu_gemm_nt_weight_slice(bc->K, bc->XB, lw->wk, &lw->wt_k, 0u, B, KV, H);
+            kont_cpu_gemm_nt_weight_slice(bc->V, bc->XB, lw->wv, &lw->wt_v, 0u, B, KV, H);
+
+            uint64_t max_pos_sum = 0ULL;
+            for (uint32_t b = 0u; b < B; ++b) {
+                uint32_t pos = bc->positions[b];
+                max_pos_sum += (uint64_t)(pos + 1u);
+                kont_seq_t *seq = bc->seqs[b];
+                float *qb = bc->Q + (size_t)b * H;
+                float *kb = bc->K + (size_t)b * KV;
+                float *vb = bc->V + (size_t)b * KV;
+                if (m->has_qkv_bias && lw->bq && lw->bk && lw->bv) {
+                    for (uint32_t i = 0u; i < H;  ++i) qb[i] += lw->bq[i];
+                    for (uint32_t i = 0u; i < KV; ++i) { kb[i] += lw->bk[i]; vb[i] += lw->bv[i]; }
+                }
+                if (m->has_qk_norm && lw->q_norm && lw->k_norm) {
+                    for (uint32_t h = 0u; h < m->n_heads; ++h) {
+                        kont_mla_det_rmsnorm_f32(qb + (size_t)h * m->head_dim, lw->q_norm,
+                                                 qb + (size_t)h * m->head_dim, m->head_dim, m->rms_eps);
+                    }
+                    for (uint32_t h = 0u; h < m->n_kv_heads; ++h) {
+                        kont_mla_det_rmsnorm_f32(kb + (size_t)h * m->head_dim, lw->k_norm,
+                                                 kb + (size_t)h * m->head_dim, m->head_dim, m->rms_eps);
+                    }
+                }
+                for (uint32_t h = 0u; h < m->n_heads; ++h) {
+                    kont_mla_apply_rope_single_head(qb + (size_t)h * m->head_dim, m->head_dim, pos, m->rope_theta, m->rope_neox);
+                }
+                for (uint32_t h = 0u; h < m->n_kv_heads; ++h) {
+                    kont_mla_apply_rope_single_head(kb + (size_t)h * m->head_dim, m->head_dim, pos, m->rope_theta, m->rope_neox);
+                }
+                int32_t dst_bid = seq->block_ids[pos / m->tokens_per_block];
+                uint32_t sl     = pos % m->tokens_per_block;
+                hybrid_gqa_store_kv_slot(m, seq->arena, dst_bid, l, sl, kb, vb);
+            }
+            if (!compute_logits && l + 1u == m->n_layers) break;
+
+            ssm_gqa_task_ctx_t gctx = { m, bc, sc, l };
+            uint64_t gqa_ops = max_pos_sum * (uint64_t)m->n_heads * (uint64_t)m->head_dim * 4ULL;
+            kont_cpu_pool_parallel_for_tasks(ssm_gqa_attend_worker, &gctx, B * m->n_heads,
+                                             gqa_ops, max_threads, force_par);
+            kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->XB, lw->wo, &lw->wt_o, 0u, B, H, H);
+            for (size_t i = 0u; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
+        }
+
+        for (uint32_t b = 0u; b < B; ++b) {
+            kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, lw->rms_ffn,
+                                     bc->XB + (size_t)b * H, H, m->rms_eps);
+        }
+        if (m->n_routed_experts > 0u && (lw->moe_router || lw->wt_moe_router.data)) {
+            if (!kont_cpu_moe_ffn_batch(m, lw, bc->XB, bc->XB2, B)) { ok = 0; break; }
+        } else {
+            kont_cpu_gemm_nt_weight_slice(bc->HB,  bc->XB, lw->w_gate, &lw->wt_gate, 0u, B, F, H);
+            kont_cpu_gemm_nt_weight_slice(bc->HB2, bc->XB, lw->w_up,   &lw->wt_up,   0u, B, F, H);
+            for (size_t i = 0u; i < (size_t)B * F; ++i) {
+                bc->HB[i] = ssm_det_silu_f32(bc->HB[i]) * bc->HB2[i];
+            }
+            kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->HB, lw->w_down, &lw->wt_down, 0u, B, H, F);
+        }
+        for (size_t i = 0u; i < (size_t)B * H; ++i) bc->X[i] += bc->XB2[i];
+    }
+
+    if (ok && compute_logits == 2) {
+        for (uint32_t b = 0u; b < B; ++b) {
+            if (bc->want_logits && bc->want_logits[b]) {
+                kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, m->rms_final, bc->XB + (size_t)b * H, H, m->rms_eps);
+                kont_cpu_gemm_nt_weight_slice(bc->logits + (size_t)b * V, bc->XB + (size_t)b * H,
+                                              m->lm_head, &m->wt_lm_head, 0u, 1u, V, H);
+                bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
+            } else {
+                bc->out_tokens[b] = -1;
+            }
+        }
+    } else if (ok && compute_logits) {
+        for (uint32_t b = 0u; b < B; ++b) {
+            kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, m->rms_final, bc->XB + (size_t)b * H, H, m->rms_eps);
+        }
+        kont_cpu_gemm_nt_weight_slice(bc->logits, bc->XB, m->lm_head, &m->wt_lm_head, 0u, B, V, H);
+        for (uint32_t b = 0u; b < B; ++b) {
+            bc->out_tokens[b] = kont_bitset_apply_and_argmax_f32(bc->masks[b], bc->logits + (size_t)b * V, V);
+        }
+    } else if (ok) {
+        memset(bc->out_tokens, 0, (size_t)B * sizeof(int32_t));
+    }
+
+    return ok ? (int32_t)B : 0;
+}
+
+int32_t kont_cpu_hybrid_ssm_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
+                                       int32_t deterministic_gemm, int32_t compute_logits) {
+    return kont_cpu_hybrid_ssm_batch_exec_ex(m, bc, deterministic_gemm, compute_logits, 0u, 0);
+}

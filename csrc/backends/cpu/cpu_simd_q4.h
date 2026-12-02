@@ -84,10 +84,11 @@ static inline float kont_cpu_f16_lut_read(uint16_t h) {
 typedef void (*kont_cpu_row_fn_t)(void *arg, uint32_t row_lo, uint32_t row_hi);
 
 typedef struct {
-    kont_cpu_row_fn_t fn;
-    void             *arg;
-    uint32_t          total_rows;
-    uint32_t          active_threads;
+    kont_cpu_row_fn_t  fn;
+    kont_cpu_task_fn_t task_fn;
+    void              *arg;
+    uint32_t           total_rows;
+    uint32_t           active_threads;
 } kont_cpu_job_t;
 
 typedef struct {
@@ -140,9 +141,15 @@ static void *kont_cpu_pool_worker_main(void *raw_arg) {
         pthread_mutex_unlock(&pool->mu);
 
         if (tid < job.active_threads) {
-            uint32_t lo = 0u, hi = 0u;
-            kont_cpu_compute_slice(job.total_rows, job.active_threads, tid, &lo, &hi);
-            if (lo < hi) job.fn(job.arg, lo, hi);
+            if (job.task_fn) {
+                uint32_t lo = (uint32_t)(((uint64_t)tid * (uint64_t)job.total_rows) / (uint64_t)job.active_threads);
+                uint32_t hi = (uint32_t)(((uint64_t)(tid + 1u) * (uint64_t)job.total_rows) / (uint64_t)job.active_threads);
+                if (lo < hi) job.task_fn(job.arg, tid, lo, hi);
+            } else {
+                uint32_t lo = 0u, hi = 0u;
+                kont_cpu_compute_slice(job.total_rows, job.active_threads, tid, &lo, &hi);
+                if (lo < hi) job.fn(job.arg, lo, hi);
+            }
         }
 
         pthread_mutex_lock(&pool->mu);
@@ -236,6 +243,7 @@ static void kont_cpu_pool_parallel_for_ex(kont_cpu_row_fn_t fn, void *arg,
 
     pthread_mutex_lock(&g_kont_cpu_pool.mu);
     g_kont_cpu_pool.job.fn = fn;
+    g_kont_cpu_pool.job.task_fn = NULL;
     g_kont_cpu_pool.job.arg = arg;
     g_kont_cpu_pool.job.total_rows = total_rows;
     g_kont_cpu_pool.job.active_threads = active;
@@ -247,6 +255,64 @@ static void kont_cpu_pool_parallel_for_ex(kont_cpu_row_fn_t fn, void *arg,
     uint32_t lo0 = 0u, hi0 = 0u;
     kont_cpu_compute_slice(total_rows, active, 0u, &lo0, &hi0);
     if (lo0 < hi0) fn(arg, lo0, hi0);
+
+    pthread_mutex_lock(&g_kont_cpu_pool.mu);
+    while (g_kont_cpu_pool.pending_workers > 0u) {
+        pthread_cond_wait(&g_kont_cpu_pool.cv_done, &g_kont_cpu_pool.mu);
+    }
+    pthread_mutex_unlock(&g_kont_cpu_pool.mu);
+
+    pthread_mutex_unlock(&g_kont_cpu_pool.submit_mu);
+}
+
+/* Task-granular 1-unit balanced parallel_for on the persistent POSIX CPU pool
+ * with explicit `worker_id` in [0 .. active - 1] (Kontinuum.HybridSsm.SimdLineageRollback). */
+void kont_cpu_pool_parallel_for_tasks(kont_cpu_task_fn_t fn, void *arg,
+                                      uint32_t total_tasks, uint64_t work_ops,
+                                      uint32_t max_threads, int force_parallel) {
+    if (!fn || total_tasks == 0u) return;
+    pthread_once(&g_kont_cpu_pool_once, kont_cpu_pool_init_once);
+
+    uint32_t avail = g_kont_cpu_pool.num_threads;
+    uint32_t active = (max_threads > 0u && max_threads < avail) ? max_threads : avail;
+    if (active > total_tasks) active = total_tasks;
+
+    if (!force_parallel) {
+        /* Skip pthread condvar barrier when inline NEON/AVX2 beats wakeup latency (~50us). */
+        if (active <= 1u || total_tasks < 2u || work_ops < 786432ULL) {
+            fn(arg, 0u, 0u, total_tasks);
+            return;
+        }
+        uint64_t ideal = work_ops / 393216ULL;
+        if (ideal < 2ULL) {
+            fn(arg, 0u, 0u, total_tasks);
+            return;
+        }
+        if (ideal < (uint64_t)active) active = (uint32_t)ideal;
+    }
+    if (active <= 1u) {
+        fn(arg, 0u, 0u, total_tasks);
+        return;
+    }
+
+    if (pthread_mutex_trylock(&g_kont_cpu_pool.submit_mu) != 0) {
+        fn(arg, 0u, 0u, total_tasks);
+        return;
+    }
+
+    pthread_mutex_lock(&g_kont_cpu_pool.mu);
+    g_kont_cpu_pool.job.fn = NULL;
+    g_kont_cpu_pool.job.task_fn = fn;
+    g_kont_cpu_pool.job.arg = arg;
+    g_kont_cpu_pool.job.total_rows = total_tasks;
+    g_kont_cpu_pool.job.active_threads = active;
+    g_kont_cpu_pool.pending_workers = g_kont_cpu_pool.num_threads - 1u;
+    g_kont_cpu_pool.generation++;
+    pthread_cond_broadcast(&g_kont_cpu_pool.cv_work);
+    pthread_mutex_unlock(&g_kont_cpu_pool.mu);
+
+    uint32_t hi0 = (uint32_t)((uint64_t)total_tasks / (uint64_t)active);
+    if (hi0 > 0u) fn(arg, 0u, 0u, hi0);
 
     pthread_mutex_lock(&g_kont_cpu_pool.mu);
     while (g_kont_cpu_pool.pending_workers > 0u) {

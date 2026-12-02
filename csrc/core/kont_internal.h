@@ -309,6 +309,9 @@ struct kont_batch_ctx {
     uint8_t *spec_ssm_ring;
     size_t   spec_ssm_ring_cap_bytes;
     int32_t  spec_ssm_capture;
+    /* Lazy zero-churn CPU Hybrid SSM scratch (0 bytes on Metal/CUDA or non-SSM;
+     * freed in `kont_batch_ctx_destroy`; Kontinuum.HybridSsm.SimdLineageRollback). */
+    struct kont_hybrid_ssm_cpu_scratch *ssm_cpu_scratch;
 };
 
 typedef struct {
@@ -355,7 +358,12 @@ int32_t       kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_
 int32_t       kont_cpu_moe_ffn_batch(const kont_model_t *m, const kont_layer_weights_t *lw,
                                      const float *X_in, float *Y_out, uint32_t B);
 int32_t       kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m);
-/* Hybrid Gated DeltaNet SSM internals (ADR-0025 & ADR-0026) */
+/* Hybrid Gated DeltaNet SSM internals (`hybrid_ssm.c` & `hybrid_ssm_cpu.c`) */
+typedef void (*kont_cpu_task_fn_t)(void *arg, uint32_t worker_id, uint32_t task_lo, uint32_t task_hi);
+void          kont_cpu_pool_parallel_for_tasks(kont_cpu_task_fn_t fn, void *arg,
+                                               uint32_t total_tasks, uint64_t work_ops,
+                                               uint32_t max_threads, int force_parallel);
+uint32_t      kont_cpu_pool_thread_count(void);
 void          kont_hybrid_ssm_free_layer_weights(kont_layer_weights_t *lw);
 int32_t       kont_hybrid_ssm_recompute_slab_layout(kont_model_t *m);
 uint32_t      kont_hybrid_build_causal_chains(const kont_batch_ctx_t *bc,
@@ -365,6 +373,12 @@ int32_t       kont_batch_ensure_spec_ssm_ring(kont_batch_ctx_t *bc, const kont_m
 int32_t       kont_hybrid_ssm_commit_spec_row(const kont_model_t *m, kont_seq_t *seq,
                                               uint32_t win_blk, const kont_batch_ctx_t *bc,
                                               uint32_t win_row);
+void          kont_hybrid_ssm_cpu_scratch_destroy(struct kont_hybrid_ssm_cpu_scratch *sc);
+size_t        kont_batch_ctx_ssm_cpu_scratch_bytes(const kont_batch_ctx_t *bc);
+uint32_t      kont_batch_ctx_ssm_cpu_scratch_reallocs(const kont_batch_ctx_t *bc);
+int32_t       kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
+                                                int32_t deterministic_gemm, int32_t compute_logits,
+                                                uint32_t max_threads, int force_scalar);
 int32_t       kont_cpu_hybrid_ssm_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
                                              int32_t deterministic_gemm, int32_t compute_logits);
 int           kont_hf_dir_is_hybrid_ssm(const char *model_dir);

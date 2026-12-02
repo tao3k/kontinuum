@@ -313,6 +313,34 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
     };
     uint32_t ssm_slot = 0u;
 
+    /* Lineage-clustered shared-prefix Flash-GQA on Hybrid SSM full-attention GQA
+     * layers (`Kontinuum.HybridSsm.SimdLineageRollback`: zero extra shaders/PSOs;
+     * 64B-aligned per-layer `slab_offset = layer_slab_offsets[l]`, `rp.layer = 0`). */
+    const uint32_t n_gqa_layers = (m->n_layers > m->ssm_n_layers) ? (m->n_layers - m->ssm_n_layers) : 0u;
+    const uint32_t kv_mul_check = (m->n_kv_heads > 0u) ? (m->n_heads / m->n_kv_heads) : 0u;
+    const char *lin_env = getenv("KONTINUUM_HYBRID_LINEAGE_GQA");
+    const int allow_hybrid_lineage = (!lin_env || strcmp(lin_env, "0") != 0);
+    kont_lineage_plan_t lin_plan;
+    memset(&lin_plan, 0, sizeof(lin_plan));
+    const int use_lineage_gqa =
+        (allow_hybrid_lineage && n_gqa_layers > 0u &&
+         (use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u &&
+         kv_mul_check > 0u && kv_mul_check <= 8u &&
+         (m->head_dim == 128u || m->head_dim == 64u) &&
+         (B >= 4u || (m->head_dim == 128u && B >= 3u)) &&
+         slot->buf_lineage_rows && slot->buf_row_shared_blks &&
+         kont_metal_build_lineage_plan(bc, m->tokens_per_block, m->head_dim,
+                                       (uint32_t *)slot->buf_lineage_rows.contents,
+                                       (uint32_t *)slot->buf_row_shared_blks.contents,
+                                       &lin_plan) &&
+         ((m->head_dim == 128u && B >= 4u) || B >= 5u || lin_plan.total_slabs_saved >= 48u));
+    if (use_lineage_gqa) {
+        uint64_t per_layer_kv_bytes = (uint64_t)m->tokens_per_block * (uint64_t)kont_kv_slot_bytes(KV, kv_dt);
+        mc->lineage_gqa_batches += 1ULL;
+        mc->lineage_shared_slabs_saved += lin_plan.total_slabs_saved * (uint64_t)n_gqa_layers;
+        mc->lineage_kv_bytes_saved += lin_plan.total_slabs_saved * (uint64_t)n_gqa_layers * per_layer_kv_bytes;
+    }
+
     /* ADR-0030 (Lean Thm 139): Layer-0 pre-attention RMSNorm once; subsequent layers
      * fuse FFN residual_add + next rms_att / rms_final via `pso_residual_add_rmsnorm_0ulp`! */
     if (m->n_layers > 0u) {
@@ -431,9 +459,11 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
 
             if (!compute_logits && l + 1u == m->n_layers) break;
 
-            /* 3c. Native Split-8 Flash-GQA / Paged-GQA directly on 64B-aligned layer_off */
+            /* 3c. Native Lineage-Clustered Shared-Prefix / Split-8 Flash-GQA on 64B-aligned layer_off */
             const uint32_t kv_mul = m->n_heads / m->n_kv_heads;
-            if ((use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u && kv_mul <= 8u &&
+            if (use_lineage_gqa) {
+                kont_metal_encode_lineage_gqa_at(rt, mc, slot, enc, &rp, &lin_plan, layer_off);
+            } else if ((use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u && kv_mul <= 8u &&
                 (m->head_dim == 128u || m->head_dim == 64u)) {
                 if (B <= 2u) {
                     id<MTLComputePipelineState> pso_1r = use_q8_kv

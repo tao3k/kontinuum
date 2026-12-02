@@ -13,6 +13,7 @@
   '("csrc/ffi-platform"
     "csrc/ffi-arena"
     "csrc/ffi-engine"
+    "csrc/ffi-verify"
     "csrc/ffi"))
 
 (def +server-lib-modules+

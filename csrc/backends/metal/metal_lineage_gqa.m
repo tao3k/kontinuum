@@ -131,12 +131,13 @@ int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc,
     return plan->active;
 }
 
-void kont_metal_encode_lineage_gqa(kont_metal_runtime_t *rt,
-                                   kont_metal_ctx_t *mc,
-                                   kont_metal_cmd_slot_t *slot,
-                                   id<MTLComputeCommandEncoder> enc,
-                                   const host_rope_params_t *rp,
-                                   const kont_lineage_plan_t *plan) {
+void kont_metal_encode_lineage_gqa_at(kont_metal_runtime_t *rt,
+                                      kont_metal_ctx_t *mc,
+                                      kont_metal_cmd_slot_t *slot,
+                                      id<MTLComputeCommandEncoder> enc,
+                                      const host_rope_params_t *rp,
+                                      const kont_lineage_plan_t *plan,
+                                      NSUInteger slab_offset) {
     const kont_model_t *m = mc->model;
     const uint32_t D = m->head_dim;
     const uint32_t tg_rows = (plan->groups[0].row_offset == 4u) ? 4u : 8u;
@@ -152,14 +153,14 @@ void kont_metal_encode_lineage_gqa(kont_metal_runtime_t *rt,
             : (D == 128u ? rt->pso_flash_gqa_lineage_cow8_d128 : rt->pso_flash_gqa_lineage_cow8_d64));
 
     [enc setComputePipelineState:pso];
-    [enc setBuffer:mc->buf_Q                  offset:0 atIndex:0];
-    [enc setBuffer:mc->slab_buf               offset:0 atIndex:1];
-    [enc setBuffer:slot->buf_page_table       offset:0 atIndex:2];
-    [enc setBuffer:slot->buf_positions        offset:0 atIndex:3];
-    [enc setBuffer:slot->buf_lineage_rows     offset:0 atIndex:4];
-    [enc setBuffer:slot->buf_row_shared_blks  offset:0 atIndex:5];
-    [enc setBuffer:mc->buf_attn_split_O       offset:0 atIndex:6];
-    [enc setBuffer:mc->buf_attn_split_MS      offset:0 atIndex:7];
+    [enc setBuffer:mc->buf_Q                  offset:0           atIndex:0];
+    [enc setBuffer:mc->slab_buf               offset:slab_offset atIndex:1];
+    [enc setBuffer:slot->buf_page_table       offset:0           atIndex:2];
+    [enc setBuffer:slot->buf_positions        offset:0           atIndex:3];
+    [enc setBuffer:slot->buf_lineage_rows     offset:0           atIndex:4];
+    [enc setBuffer:slot->buf_row_shared_blks  offset:0           atIndex:5];
+    [enc setBuffer:mc->buf_attn_split_O       offset:0           atIndex:6];
+    [enc setBuffer:mc->buf_attn_split_MS      offset:0           atIndex:7];
     [enc setBytes:rp length:sizeof(*rp) atIndex:8];
     [enc dispatchThreadgroups:MTLSizeMake(m->n_kv_heads, n_tgs, 8)
         threadsPerThreadgroup:MTLSizeMake(tg_rows * 32u, 1, 1)];
@@ -171,6 +172,15 @@ void kont_metal_encode_lineage_gqa(kont_metal_runtime_t *rt,
     [enc setBytes:rp length:sizeof(*rp) atIndex:3];
     [enc dispatchThreadgroups:MTLSizeMake(m->n_heads, rp->B, 1)
         threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+}
+
+void kont_metal_encode_lineage_gqa(kont_metal_runtime_t *rt,
+                                   kont_metal_ctx_t *mc,
+                                   kont_metal_cmd_slot_t *slot,
+                                   id<MTLComputeCommandEncoder> enc,
+                                   const host_rope_params_t *rp,
+                                   const kont_lineage_plan_t *plan) {
+    kont_metal_encode_lineage_gqa_at(rt, mc, slot, enc, rp, plan, 0u);
 }
 
 /* Standalone 0-ULP conformance verifier: scrambled multi-repo batch vs B=1 1row_s8 (`memcmp==0`). */

@@ -290,6 +290,14 @@ double        kont_bench_hybrid_ssm_spec_ms(const char *backend_name,
                                             uint32_t decode_steps,
                                             int32_t *out_accepted_total,
                                             int32_t *out_parity_ok);
+/* Hybrid SSM column-tiled SIMD CPU, zero-churn scratch & Metal Lineage-GQA conformance/benchmark */
+int32_t       kont_verify_hybrid_ssm_simd_lineage_0ulp(const char *backend_name);
+double        kont_bench_hybrid_ssm_simd_lineage_ms(const char *backend_name,
+                                                    int32_t mode,
+                                                    uint32_t batch_size,
+                                                    uint32_t shared_ctx,
+                                                    uint32_t n_iters,
+                                                    uint64_t *slabs_saved_out);
 uint32_t      kont_model_tokens_per_block(const kont_model_t *model);
 uint32_t      kont_model_n_layers(const kont_model_t *model);
 uint32_t      kont_model_hidden_dim(const kont_model_t *model);

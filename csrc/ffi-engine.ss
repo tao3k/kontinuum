@@ -4,8 +4,10 @@
 
 ;;; Unified Inference Engine, Model/Format/Backend Registry, Stateless BPE
 ;;; Tokenizer, Speculative COW Tree/Wave, Lineage Pool, and Deterministic
-;;; Multi-Mode Sampler FFI bindings (ADR-0006, ADR-0008, ADR-0013 Stage 1B).
-;;; Re-exported transparently by `:tao3k/kontinuum/csrc/ffi`.
+;;; Multi-Mode Sampler FFI bindings.
+;;; Conformance verifiers, benchmarks, and fixture emitters live in
+;;; `:tao3k/kontinuum/csrc/ffi-verify`; both are re-exported transparently by
+;;; `:tao3k/kontinuum/csrc/ffi`.
 
 (export
   ;; Dtype, Format, Backend & 6-Tuple Kernel Registry
@@ -13,7 +15,6 @@
   c-kont-format-probe c-kont-format-parse c-kont-format-name
   c-kont-backend-parse c-kont-backend-name-of c-kont-backend-available
   c-kont-backend-device-name c-kont-backend-has-unified-memory c-kont-backend-working-set-mb
-  c-kont-backend-verify-0ulp c-kont-backend-bench-bitset-152k
   c-kont-registry-kernel-count c-kont-registry-lookup-name
   ;; Universal Model & Batch Staging
   c-kont-model-create c-kont-model-load c-kont-model-destroy
@@ -29,24 +30,22 @@
   c-kont-model-state-kind c-kont-model-prefix-align-pos
   c-kont-model-prefix-keep-blocks c-kont-model-prefix-publish-tokens
   c-kont-model-arch-name c-kont-model-name c-kont-model-has-qk-norm
-  c-kont-model-save-safetensors c-kont-model-load-safetensors c-kont-verify-safetensors-roundtrip
-  c-kont-model-save-gguf c-kont-verify-gguf-roundtrip c-kont-verify-qwen3-qk-norm-parity
-  c-kont-verify-multiarch-qwen3-llama3-0ulp c-kont-verify-kv-quant-0ulp
-  c-kont-verify-mla-moe-0ulp c-kont-verify-mla-moe-gguf-0ulp c-kont-model-save-safetensors-dir c-kont-verify-mla-moe-safetensors-0ulp
-  c-kont-model-save-safetensors-fp8-block-dir c-kont-verify-fp8-block-scale-0ulp c-kont-bench-mla-moe-ms c-kont-emit-mla-moe-e2e-fixture c-kont-emit-multiarch-e2e-fixture
-  c-kont-model-create-hybrid-ssm c-kont-model-ssm-n-heads c-kont-model-ssm-head-k-dim c-kont-model-ssm-head-v-dim c-kont-model-ssm-conv-kernel c-kont-model-ssm-n-layers
-  c-kont-model-layer-kind c-kont-model-ssm-snapshot-bytes c-kont-verify-hybrid-ssm-0ulp c-kont-verify-hybrid-ssm-gguf-0ulp c-kont-verify-hybrid-ssm-spec-0ulp c-kont-verify-hybrid-ssm-safetensors-0ulp
-  c-kont-model-save-hybrid-ssm-safetensors-dir c-kont-bench-hybrid-ssm-spec-ms c-kont-emit-hybrid-ssm-e2e-fixture c-kont-model-save-hybrid-ssm-fp8-block-dir c-kont-verify-hybrid-ssm-fp8-block-0ulp
-  c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture c-kont-model-save-mxfp4-safetensors-dir c-kont-verify-mxfp4-e2e-0ulp c-kont-emit-mxfp4-e2e-fixture
+  c-kont-model-save-safetensors c-kont-model-load-safetensors
+  c-kont-model-save-gguf
+  c-kont-model-save-safetensors-dir
+  c-kont-model-save-safetensors-fp8-block-dir
+  c-kont-model-create-hybrid-ssm c-kont-model-ssm-n-heads
+  c-kont-model-ssm-head-k-dim c-kont-model-ssm-head-v-dim
+  c-kont-model-ssm-conv-kernel c-kont-model-ssm-n-layers
+  c-kont-model-layer-kind c-kont-model-ssm-snapshot-bytes
+  c-kont-model-save-hybrid-ssm-safetensors-dir
+  c-kont-model-save-hybrid-ssm-fp8-block-dir
+  c-kont-model-save-mxfp4-safetensors-dir
   c-kont-decode-ctx-create c-kont-decode-ctx-destroy c-kont-model-decode-step
   c-kont-batch-ctx-create c-kont-batch-ctx-destroy c-kont-batch-reset
   c-kont-batch-push c-kont-batch-push-unmasked
   c-kont-batch-push-ex c-kont-batch-push-unmasked-ex
-  c-kont-verify-selective-logits-0ulp c-kont-verify-dual-slot-logits-overlap-0ulp
-  c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch c-kont-verify-two-tier-offload-0ulp
-  c-kont-verify-async-prefetch-0ulp
   c-kont-batch-exec c-kont-batch-result-token c-kont-batch-size
-  c-kont-verify-cow-tree-decode c-kont-verify-partial-block-cow-isolation
   ;; Unified Backend-Agnostic Inference Engine
   c-kont-engine-create c-kont-engine-destroy c-kont-engine-backend-id
   c-kont-engine-backend-name c-kont-engine-device-name
@@ -58,13 +57,12 @@
   c-kont-engine-batch-submit-async c-kont-engine-batch-await c-kont-engine-batch-exec
   c-kont-engine-set-wake-fd c-kont-engine-ticket-status
   c-kont-linear-resolve-det-flag c-kont-linear-active-provider-name
-  c-kont-linear-active-is-0ulp c-kont-linear-backend-self-test
+  c-kont-linear-active-is-0ulp
   c-kont-linear-mps-register-external c-kont-linear-mps-unregister-external
   c-kont-linear-mps-dispatch-count c-kont-linear-mps-fallback-count c-kont-linear-mps-reset-stats
-  c-kont-linear-mps-verify-and-bench-f64 c-kont-linear-mps-bench-real-model-f64
   c-kont-model-spec-attn-kind c-kont-model-spec-ffn-kind
   c-kont-model-spec-layer-op-count c-kont-model-spec-model-digest
-  c-kont-model-spec-model-summary c-kont-model-spec-self-test
+  c-kont-model-spec-model-summary
   c-kont-engine-inflight-slots c-kont-engine-batch-logits-fnv64 c-kont-engine-batch-logits-equal
   c-kont-engine-gpu-timeline-reset c-kont-engine-gpu-cmd-count
   c-kont-engine-gpu-active-ms-total c-kont-engine-gpu-union-active-ms-total
@@ -72,7 +70,7 @@
   c-kont-engine-gpu-gap-ms-total c-kont-engine-gpu-host-wait-ms-total
   c-kont-engine-gpu-last-active-ms c-kont-engine-gpu-last-gap-ms
   c-kont-engine-lineage-gqa-batches c-kont-engine-lineage-slabs-saved
-  c-kont-engine-lineage-kv-bytes-saved c-kont-verify-lineage-gqa-0ulp
+  c-kont-engine-lineage-kv-bytes-saved
   ;; Lock-Free Stateless Tokenizer
   c-kont-tok-load c-kont-tok-destroy c-kont-tok-vocab-size c-kont-tok-eos-id
   c-kont-tok-encode-into-s32 c-kont-tok-encode-vector c-kont-tok-decode-piece
@@ -87,17 +85,11 @@
   c-kont-spec-wave-push-coexec-s32
   c-kont-spec-wave-push-coexec-ex-s32
   c-kont-spec-wave-exec-s32 c-kont-spec-wave-exec-ex-s32
-  c-kont-verify-coalesced-spec-batch-parity c-kont-verify-spec-coexec-dfa-sampling-0ulp
-  c-kont-verify-speculative-cow-parity
-  c-kont-verify-speculative-tree-cow-parity c-kont-verify-fused-swiglu-0ulp
-  c-kont-verify-fused-qkv-0ulp c-kont-verify-q4-lm-head-vec4-0ulp
-  c-kont-verify-ext-quant-tiled-0ulp
   c-kont-lineage-pool-create c-kont-lineage-pool-destroy c-kont-lineage-pool-clear-all
   c-kont-lineage-pool-evict c-kont-lineage-pool-append-s32
   c-kont-lineage-pool-propose-ex-s32 c-kont-lineage-pool-propose-ngram-s32
   c-kont-lineage-pool-propose-tree-s32 c-kont-lineage-pool-hits
   c-kont-lineage-pool-appends c-kont-lineage-pool-active-lineages
-  c-kont-verify-lineage-pool-isolation-and-0ulp
   c-kont-sampler-uniform c-kont-sampler-choice-seed
   c-kont-sample-logits-f32 c-kont-engine-sample-row-s32 c-kont-engine-sample-row-ex-s32
   c-kont-metal-available)
@@ -116,8 +108,6 @@
   c-kont-backend-device-name
   c-kont-backend-has-unified-memory
   c-kont-backend-working-set-mb
-  c-kont-backend-verify-0ulp
-  c-kont-backend-bench-bitset-152k
   c-kont-registry-kernel-count
   c-kont-registry-lookup-name
   c-kont-model-create
@@ -151,21 +141,9 @@
   c-kont-model-has-qk-norm
   c-kont-model-save-safetensors
   c-kont-model-load-safetensors
-  c-kont-verify-safetensors-roundtrip
   c-kont-model-save-gguf
-  c-kont-verify-gguf-roundtrip
-  c-kont-verify-qwen3-qk-norm-parity
-  c-kont-verify-multiarch-qwen3-llama3-0ulp
-  c-kont-verify-kv-quant-0ulp
-  c-kont-verify-mla-moe-0ulp
-  c-kont-verify-mla-moe-gguf-0ulp
   c-kont-model-save-safetensors-dir
-  c-kont-verify-mla-moe-safetensors-0ulp
   c-kont-model-save-safetensors-fp8-block-dir
-  c-kont-verify-fp8-block-scale-0ulp
-  c-kont-bench-mla-moe-ms
-  c-kont-emit-mla-moe-e2e-fixture
-  c-kont-emit-multiarch-e2e-fixture
   c-kont-model-create-hybrid-ssm
   c-kont-model-ssm-n-heads
   c-kont-model-ssm-head-k-dim
@@ -174,16 +152,9 @@
   c-kont-model-ssm-n-layers
   c-kont-model-layer-kind
   c-kont-model-ssm-snapshot-bytes
-  c-kont-verify-hybrid-ssm-0ulp
-  c-kont-verify-hybrid-ssm-gguf-0ulp
-  c-kont-verify-hybrid-ssm-spec-0ulp
-  c-kont-verify-hybrid-ssm-safetensors-0ulp
   c-kont-model-save-hybrid-ssm-safetensors-dir
-  c-kont-bench-hybrid-ssm-spec-ms
-  c-kont-emit-hybrid-ssm-e2e-fixture
-  c-kont-model-save-hybrid-ssm-fp8-block-dir c-kont-verify-hybrid-ssm-fp8-block-0ulp
-  c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture
-  c-kont-model-save-mxfp4-safetensors-dir c-kont-verify-mxfp4-e2e-0ulp c-kont-emit-mxfp4-e2e-fixture
+  c-kont-model-save-hybrid-ssm-fp8-block-dir
+  c-kont-model-save-mxfp4-safetensors-dir
   c-kont-decode-ctx-create
   c-kont-decode-ctx-destroy
   c-kont-model-decode-step
@@ -194,16 +165,9 @@
   c-kont-batch-push-unmasked
   c-kont-batch-push-ex
   c-kont-batch-push-unmasked-ex
-  c-kont-verify-selective-logits-0ulp
-  c-kont-verify-dual-slot-logits-overlap-0ulp
-  c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
-  c-kont-verify-two-tier-offload-0ulp
-  c-kont-verify-async-prefetch-0ulp
   c-kont-batch-exec
   c-kont-batch-result-token
   c-kont-batch-size
-  c-kont-verify-cow-tree-decode
-  c-kont-verify-partial-block-cow-isolation
   c-kont-engine-create
   c-kont-engine-destroy
   c-kont-engine-backend-id
@@ -229,20 +193,16 @@
   c-kont-linear-resolve-det-flag
   c-kont-linear-active-provider-name
   c-kont-linear-active-is-0ulp
-  c-kont-linear-backend-self-test
   c-kont-linear-mps-register-external
   c-kont-linear-mps-unregister-external
   c-kont-linear-mps-dispatch-count
   c-kont-linear-mps-fallback-count
   c-kont-linear-mps-reset-stats
-  c-kont-linear-mps-verify-and-bench-f64
-  c-kont-linear-mps-bench-real-model-f64
   c-kont-model-spec-attn-kind
   c-kont-model-spec-ffn-kind
   c-kont-model-spec-layer-op-count
   c-kont-model-spec-model-digest
   c-kont-model-spec-model-summary
-  c-kont-model-spec-self-test
   c-kont-engine-inflight-slots
   c-kont-engine-batch-logits-fnv64
   c-kont-engine-batch-logits-equal
@@ -259,7 +219,6 @@
   c-kont-engine-lineage-gqa-batches
   c-kont-engine-lineage-slabs-saved
   c-kont-engine-lineage-kv-bytes-saved
-  c-kont-verify-lineage-gqa-0ulp
   c-kont-tok-load
   c-kont-tok-destroy
   c-kont-tok-vocab-size
@@ -284,14 +243,6 @@
   c-kont-spec-wave-push-coexec-ex-s32
   c-kont-spec-wave-exec-s32
   c-kont-spec-wave-exec-ex-s32
-  c-kont-verify-coalesced-spec-batch-parity
-  c-kont-verify-spec-coexec-dfa-sampling-0ulp
-  c-kont-verify-speculative-cow-parity
-  c-kont-verify-speculative-tree-cow-parity
-  c-kont-verify-fused-swiglu-0ulp
-  c-kont-verify-fused-qkv-0ulp
-  c-kont-verify-q4-lm-head-vec4-0ulp
-  c-kont-verify-ext-quant-tiled-0ulp
   c-kont-lineage-pool-create
   c-kont-lineage-pool-destroy
   c-kont-lineage-pool-clear-all
@@ -303,7 +254,6 @@
   c-kont-lineage-pool-hits
   c-kont-lineage-pool-appends
   c-kont-lineage-pool-active-lineages
-  c-kont-verify-lineage-pool-isolation-and-0ulp
   c-kont-sampler-uniform
   c-kont-sampler-choice-seed
   c-kont-sample-logits-f32
@@ -319,8 +269,6 @@
   (c-declare "#include <string.h>")
   (c-declare "static char *kont_linear_active_provider_name_shim(const char *b, const char *m, uint32_t dt) { return (char *)kont_linear_active_provider_name(b, m, dt); }")
   (c-declare "static char *kont_model_spec_model_summary_shim(const kont_model_t *m) { return (char *)kont_model_spec_model_summary(m); }")
-  (c-declare "static int32_t kont_linear_mps_verify_and_bench_f64_shim(uint32_t B, uint32_t H, uint32_t F, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; int32_t ok = kont_linear_mps_verify_and_bench(B, H, F, iters, &mps_ms, &audit_ms, &max_d); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; return ok; }")
-  (c-declare "static int32_t kont_linear_mps_bench_real_model_f64_shim(const kont_model_t *m, uint32_t B, uint32_t iters, ___SCMOBJ out_f64) { double mps_ms = 0.0, audit_ms = 0.0; float max_d = 0.0f; uint64_t ext_n = 0ULL; int32_t ok = kont_linear_mps_bench_real_model(m, B, iters, &mps_ms, &audit_ms, &max_d, &ext_n); double *o = ___CAST(double *, ___BODY_AS(out_f64, ___tF64VECTOR)); o[0] = mps_ms; o[1] = audit_ms; o[2] = (double)max_d; o[3] = (double)ext_n; return ok; }")
   (c-declare "static int32_t kont_batch_push_unmasked_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok) { return kont_batch_push(bc, seq, pos, tok, NULL); }")
   (c-declare "static char *kont_dtype_name_shim(int32_t dt) { return (char *)kont_dtype_name((kont_dtype_t)dt); }")
   (c-declare "static char *kont_format_name_shim(int32_t fk) { return (char *)kont_format_name((kont_format_kind_t)fk); }")
@@ -441,13 +389,6 @@
       ___CAST(int32_t*,___BODY_AS(tids,___tS32VECTOR)),
       ___CAST(double*,___BODY_AS(tlps,___tF64VECTOR)));
   }")
-  (c-declare "static double kont_bench_hybrid_ssm_spec_ms_shim(const char *b, int32_t dt, uint32_t w, uint32_t ctx, uint32_t steps, ___SCMOBJ meta_s32) {
-    int32_t *mp = ___CAST(int32_t *, ___BODY_AS(meta_s32, ___tS32VECTOR));
-    int32_t acc = 0, pok = 0;
-    double ms = kont_bench_hybrid_ssm_spec_ms(b, dt, w, ctx, steps, &acc, &pok);
-    mp[0] = acc; mp[1] = pok;
-    return ms;
-  }")
   (c-declare "static int32_t kont_batch_push_unmasked_ex_shim(kont_batch_ctx_t *bc, kont_seq_t *seq, uint32_t pos, int32_t tok, int32_t wl) { return kont_batch_push_ex(bc, seq, pos, tok, NULL, wl); }")
   (c-declare "static int32_t kont_lineage_pool_propose_ex_s32_shim(kont_lineage_pool_t *p, uint64_t key, ___SCMOBJ hist_s32, uint32_t hlen, uint32_t max_w, uint32_t min_n, ___SCMOBJ out_s32, uint32_t out_off, ___SCMOBJ meta_s32) {
     const int32_t *hp = ___CAST(const int32_t *, ___BODY_AS(hist_s32, ___tS32VECTOR));
@@ -514,8 +455,6 @@
               c-kont-backend-device-name
               c-kont-backend-has-unified-memory
               c-kont-backend-working-set-mb
-              c-kont-backend-verify-0ulp
-              c-kont-backend-bench-bitset-152k
               c-kont-registry-kernel-count
               c-kont-registry-lookup-name
               c-kont-model-create
@@ -549,21 +488,9 @@
               c-kont-model-has-qk-norm
               c-kont-model-save-safetensors
               c-kont-model-load-safetensors
-              c-kont-verify-safetensors-roundtrip
               c-kont-model-save-gguf
-              c-kont-verify-gguf-roundtrip
-              c-kont-verify-qwen3-qk-norm-parity
-              c-kont-verify-multiarch-qwen3-llama3-0ulp
-              c-kont-verify-kv-quant-0ulp
-              c-kont-verify-mla-moe-0ulp
-              c-kont-verify-mla-moe-gguf-0ulp
               c-kont-model-save-safetensors-dir
-              c-kont-verify-mla-moe-safetensors-0ulp
               c-kont-model-save-safetensors-fp8-block-dir
-              c-kont-verify-fp8-block-scale-0ulp
-              c-kont-bench-mla-moe-ms
-              c-kont-emit-mla-moe-e2e-fixture
-              c-kont-emit-multiarch-e2e-fixture
               c-kont-model-create-hybrid-ssm
               c-kont-model-ssm-n-heads
               c-kont-model-ssm-head-k-dim
@@ -572,16 +499,9 @@
               c-kont-model-ssm-n-layers
               c-kont-model-layer-kind
               c-kont-model-ssm-snapshot-bytes
-              c-kont-verify-hybrid-ssm-0ulp
-              c-kont-verify-hybrid-ssm-gguf-0ulp
-              c-kont-verify-hybrid-ssm-spec-0ulp
-              c-kont-verify-hybrid-ssm-safetensors-0ulp
               c-kont-model-save-hybrid-ssm-safetensors-dir
-              c-kont-bench-hybrid-ssm-spec-ms
-              c-kont-emit-hybrid-ssm-e2e-fixture
-  c-kont-model-save-hybrid-ssm-fp8-block-dir c-kont-verify-hybrid-ssm-fp8-block-0ulp
-  c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture
-  c-kont-model-save-mxfp4-safetensors-dir c-kont-verify-mxfp4-e2e-0ulp c-kont-emit-mxfp4-e2e-fixture
+              c-kont-model-save-hybrid-ssm-fp8-block-dir
+              c-kont-model-save-mxfp4-safetensors-dir
               c-kont-decode-ctx-create
               c-kont-decode-ctx-destroy
               c-kont-model-decode-step
@@ -592,16 +512,9 @@
               c-kont-batch-push-unmasked
               c-kont-batch-push-ex
               c-kont-batch-push-unmasked-ex
-              c-kont-verify-selective-logits-0ulp
-              c-kont-verify-dual-slot-logits-overlap-0ulp
-              c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch
-              c-kont-verify-two-tier-offload-0ulp
-              c-kont-verify-async-prefetch-0ulp
               c-kont-batch-exec
               c-kont-batch-result-token
               c-kont-batch-size
-              c-kont-verify-cow-tree-decode
-              c-kont-verify-partial-block-cow-isolation
               c-kont-engine-create
               c-kont-engine-destroy
               c-kont-engine-backend-id
@@ -627,20 +540,16 @@
               c-kont-linear-resolve-det-flag
               c-kont-linear-active-provider-name
               c-kont-linear-active-is-0ulp
-              c-kont-linear-backend-self-test
               c-kont-linear-mps-register-external
               c-kont-linear-mps-unregister-external
               c-kont-linear-mps-dispatch-count
               c-kont-linear-mps-fallback-count
               c-kont-linear-mps-reset-stats
-              c-kont-linear-mps-verify-and-bench-f64
-              c-kont-linear-mps-bench-real-model-f64
               c-kont-model-spec-attn-kind
               c-kont-model-spec-ffn-kind
               c-kont-model-spec-layer-op-count
               c-kont-model-spec-model-digest
               c-kont-model-spec-model-summary
-              c-kont-model-spec-self-test
               c-kont-engine-inflight-slots
               c-kont-engine-batch-logits-fnv64
               c-kont-engine-batch-logits-equal
@@ -657,7 +566,6 @@
               c-kont-engine-lineage-gqa-batches
               c-kont-engine-lineage-slabs-saved
               c-kont-engine-lineage-kv-bytes-saved
-              c-kont-verify-lineage-gqa-0ulp
               c-kont-tok-load
               c-kont-tok-destroy
               c-kont-tok-vocab-size
@@ -682,14 +590,6 @@
               c-kont-spec-wave-push-coexec-ex-s32
               c-kont-spec-wave-exec-s32
               c-kont-spec-wave-exec-ex-s32
-              c-kont-verify-coalesced-spec-batch-parity
-              c-kont-verify-spec-coexec-dfa-sampling-0ulp
-              c-kont-verify-speculative-cow-parity
-              c-kont-verify-speculative-tree-cow-parity
-              c-kont-verify-fused-swiglu-0ulp
-              c-kont-verify-fused-qkv-0ulp
-              c-kont-verify-q4-lm-head-vec4-0ulp
-              c-kont-verify-ext-quant-tiled-0ulp
               c-kont-lineage-pool-create
               c-kont-lineage-pool-destroy
               c-kont-lineage-pool-clear-all
@@ -701,7 +601,6 @@
               c-kont-lineage-pool-hits
               c-kont-lineage-pool-appends
               c-kont-lineage-pool-active-lineages
-              c-kont-verify-lineage-pool-isolation-and-0ulp
               c-kont-sampler-uniform
               c-kont-sampler-choice-seed
               c-kont-sample-logits-f32
@@ -722,8 +621,6 @@
   (define c-kont-backend-device-name (c-lambda (nonnull-char-string) nonnull-char-string "kont_backend_device_name_shim"))
   (define c-kont-backend-has-unified-memory (c-lambda (nonnull-char-string) int32 "kont_backend_has_unified_memory"))
   (define c-kont-backend-working-set-mb (c-lambda (nonnull-char-string) unsigned-int32 "kont_backend_working_set_mb"))
-  (define c-kont-backend-verify-0ulp (c-lambda (nonnull-char-string int32 int32 unsigned-int32 unsigned-int32) int32 "kont_backend_verify_0ulp"))
-  (define c-kont-backend-bench-bitset-152k (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32) unsigned-int64 "kont_backend_bench_bitset_152k"))
   (define c-kont-registry-kernel-count (c-lambda (int32) unsigned-int32 "kont_registry_kernel_count"))
   (define c-kont-registry-lookup-name (c-lambda (int32 int32 int32 int32 int32 int32 unsigned-int32) nonnull-char-string "kont_registry_lookup_name_shim"))
 
@@ -774,21 +671,9 @@
     (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32
                unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32)
               kont_model_t* "kont_model_load_safetensors"))
-  (define c-kont-verify-safetensors-roundtrip (c-lambda (nonnull-char-string) int32 "kont_verify_safetensors_roundtrip"))
   (define c-kont-model-save-gguf (c-lambda (kont_model_t* nonnull-char-string int32) int32 "kont_model_save_gguf"))
-  (define c-kont-verify-gguf-roundtrip (c-lambda (nonnull-char-string int32) int32 "kont_verify_gguf_roundtrip"))
-  (define c-kont-verify-qwen3-qk-norm-parity (c-lambda (nonnull-char-string) int32 "kont_verify_qwen3_qk_norm_parity"))
-  (define c-kont-verify-multiarch-qwen3-llama3-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_multiarch_qwen3_llama3_0ulp"))
-  (define c-kont-verify-kv-quant-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_kv_quant_0ulp"))
-  (define c-kont-verify-mla-moe-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mla_moe_0ulp"))
-  (define c-kont-verify-mla-moe-gguf-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mla_moe_gguf_0ulp"))
   (define c-kont-model-save-safetensors-dir (c-lambda (kont_model_t* nonnull-char-string int32) int32 "kont_model_save_safetensors_dir"))
-  (define c-kont-verify-mla-moe-safetensors-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mla_moe_safetensors_0ulp"))
   (define c-kont-model-save-safetensors-fp8-block-dir (c-lambda (kont_model_t* nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_model_save_safetensors_fp8_block_dir"))
-  (define c-kont-verify-fp8-block-scale-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_fp8_block_scale_0ulp"))
-  (define c-kont-bench-mla-moe-ms (c-lambda (nonnull-char-string int32 int32 unsigned-int32) double "kont_bench_mla_moe_ms"))
-  (define c-kont-emit-mla-moe-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_mla_moe_e2e_fixture"))
-  (define c-kont-emit-multiarch-e2e-fixture (c-lambda (nonnull-char-string nonnull-char-string int32) int32 "kont_emit_multiarch_e2e_fixture"))
   (define c-kont-model-create-hybrid-ssm
     (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
                unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
@@ -803,19 +688,9 @@
   (define c-kont-model-ssm-n-layers (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_n_layers"))
   (define c-kont-model-layer-kind (c-lambda (kont_model_t* unsigned-int32) unsigned-int32 "kont_model_layer_kind"))
   (define c-kont-model-ssm-snapshot-bytes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_snapshot_bytes"))
-  (define c-kont-verify-hybrid-ssm-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_0ulp"))
-  (define c-kont-verify-hybrid-ssm-gguf-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_gguf_0ulp"))
-  (define c-kont-verify-hybrid-ssm-spec-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_spec_0ulp"))
-  (define c-kont-verify-hybrid-ssm-safetensors-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_safetensors_0ulp"))
   (define c-kont-model-save-hybrid-ssm-safetensors-dir (c-lambda (kont_model_t* nonnull-char-string int32 int32 int32) int32 "kont_model_save_hybrid_ssm_safetensors_dir"))
-  (define c-kont-bench-hybrid-ssm-spec-ms (c-lambda (nonnull-char-string int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) double "kont_bench_hybrid_ssm_spec_ms_shim"))
-  (define c-kont-emit-hybrid-ssm-e2e-fixture (c-lambda (nonnull-char-string int32) int32 "kont_emit_hybrid_ssm_e2e_fixture"))
   (define c-kont-model-save-hybrid-ssm-fp8-block-dir (c-lambda (kont_model_t* nonnull-char-string unsigned-int32 unsigned-int32 int32 int32) int32 "kont_model_save_hybrid_ssm_fp8_block_dir"))
-  (define c-kont-verify-hybrid-ssm-fp8-block-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_fp8_block_0ulp"))
-  (define c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32 int32 int32) int32 "kont_emit_hybrid_ssm_fp8_block_e2e_fixture"))
   (define c-kont-model-save-mxfp4-safetensors-dir (c-lambda (kont_model_t* nonnull-char-string) int32 "kont_model_save_mxfp4_safetensors_dir"))
-  (define c-kont-verify-mxfp4-e2e-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mxfp4_e2e_0ulp"))
-  (define c-kont-emit-mxfp4-e2e-fixture (c-lambda (nonnull-char-string int32) int32 "kont_emit_mxfp4_e2e_fixture"))
 
   (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))
   (define c-kont-decode-ctx-destroy (c-lambda (kont_decode_ctx_t*) void "kont_decode_ctx_destroy"))
@@ -831,16 +706,9 @@
   (define c-kont-batch-push-unmasked (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32) int32 "kont_batch_push_unmasked_shim"))
   (define c-kont-batch-push-ex (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 kont_bitset_t* int32) int32 "kont_batch_push_ex"))
   (define c-kont-batch-push-unmasked-ex (c-lambda (kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 int32) int32 "kont_batch_push_unmasked_ex_shim"))
-  (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))
-  (define c-kont-verify-dual-slot-logits-overlap-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_dual_slot_logits_overlap_0ulp"))
-  (define c-kont-verify-adaptive-chunk-0ulp-and-lazy-scratch (c-lambda (nonnull-char-string) int32 "kont_verify_adaptive_chunk_0ulp_and_lazy_scratch"))
-  (define c-kont-verify-two-tier-offload-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_two_tier_offload_0ulp"))
-  (define c-kont-verify-async-prefetch-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_async_prefetch_0ulp"))
   (define c-kont-batch-exec (c-lambda (kont_model_t* kont_batch_ctx_t* int32) int32 "kont_batch_exec"))
   (define c-kont-batch-result-token (c-lambda (kont_batch_ctx_t* unsigned-int32) int32 "kont_batch_result_token"))
   (define c-kont-batch-size (c-lambda (kont_batch_ctx_t*) unsigned-int32 "kont_batch_size"))
-  (define c-kont-verify-cow-tree-decode (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_cow_tree_decode"))
-  (define c-kont-verify-partial-block-cow-isolation (c-lambda () int32 "kont_verify_partial_block_cow_isolation"))
 
   (define c-kont-engine-create
     (c-lambda (nonnull-char-string kont_model_t* kont_arena_t* unsigned-int32 unsigned-int32)
@@ -877,8 +745,6 @@
     (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32) nonnull-char-string "kont_linear_active_provider_name_shim"))
   (define c-kont-linear-active-is-0ulp
     (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32) int32 "kont_linear_active_is_0ulp"))
-  (define c-kont-linear-backend-self-test
-    (c-lambda () int32 "kont_linear_backend_self_test"))
   (define c-kont-linear-mps-register-external
     (c-lambda () int32 "kont_linear_mps_register_external"))
   (define c-kont-linear-mps-unregister-external
@@ -889,10 +755,6 @@
     (c-lambda () unsigned-int64 "kont_linear_mps_fallback_count"))
   (define c-kont-linear-mps-reset-stats
     (c-lambda () void "kont_linear_mps_reset_stats"))
-  (define c-kont-linear-mps-verify-and-bench-f64
-    (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 scheme-object) int32 "kont_linear_mps_verify_and_bench_f64_shim"))
-  (define c-kont-linear-mps-bench-real-model-f64
-    (c-lambda (kont_model_t* unsigned-int32 unsigned-int32 scheme-object) int32 "kont_linear_mps_bench_real_model_f64_shim"))
   (define c-kont-model-spec-attn-kind
     (c-lambda (kont_model_t*) int32 "kont_model_spec_attn_kind"))
   (define c-kont-model-spec-ffn-kind
@@ -903,8 +765,6 @@
     (c-lambda (kont_model_t*) unsigned-int64 "kont_model_spec_model_digest"))
   (define c-kont-model-spec-model-summary
     (c-lambda (kont_model_t*) nonnull-char-string "kont_model_spec_model_summary_shim"))
-  (define c-kont-model-spec-self-test
-    (c-lambda () int32 "kont_model_spec_self_test"))
   (define c-kont-engine-inflight-slots (c-lambda (kont_engine_t*) int32 "kont_engine_inflight_slots"))
   (define c-kont-engine-batch-logits-fnv64 (c-lambda (kont_engine_t* unsigned-int32) unsigned-int64 "kont_engine_batch_logits_fnv64"))
   (define c-kont-engine-batch-logits-equal (c-lambda (kont_engine_t* unsigned-int32 unsigned-int32) int32 "kont_engine_batch_logits_equal"))
@@ -921,7 +781,6 @@
   (define c-kont-engine-lineage-gqa-batches (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_lineage_gqa_batches"))
   (define c-kont-engine-lineage-slabs-saved (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_lineage_slabs_saved"))
   (define c-kont-engine-lineage-kv-bytes-saved (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_lineage_kv_bytes_saved"))
-  (define c-kont-verify-lineage-gqa-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_lineage_gqa_0ulp"))
 
   (define c-kont-tok-load (c-lambda (nonnull-char-string) kont_tokenizer_t* "kont_tok_load"))
   (define c-kont-tok-destroy (c-lambda (kont_tokenizer_t*) void "kont_tok_destroy"))
@@ -948,14 +807,6 @@
   (define c-kont-spec-wave-push-coexec-ex-s32 (c-lambda (kont_spec_wave_t* kont_seq_t* unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32 kont_bitset_t* kont_dfa_t* kont_tokenizer_t* scheme-object scheme-object unsigned-int64 scheme-object scheme-object scheme-object) int32 "kont_spec_wave_push_coexec_ex_s32_shim"))
   (define c-kont-spec-wave-exec-s32 (c-lambda (kont_spec_wave_t* kont_engine_t* kont_batch_ctx_t* int32 int32 scheme-object scheme-object scheme-object) int32 "kont_spec_wave_exec_s32_shim"))
   (define c-kont-spec-wave-exec-ex-s32 (c-lambda (kont_spec_wave_t* kont_engine_t* kont_batch_ctx_t* int32 int32 scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object scheme-object) int32 "kont_spec_wave_exec_ex_s32_shim"))
-  (define c-kont-verify-coalesced-spec-batch-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_coalesced_spec_batch_parity"))
-  (define c-kont-verify-spec-coexec-dfa-sampling-0ulp (c-lambda (nonnull-char-string int32) int32 "kont_verify_spec_coexec_dfa_sampling_0ulp"))
-  (define c-kont-verify-speculative-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_cow_parity"))
-  (define c-kont-verify-speculative-tree-cow-parity (c-lambda (nonnull-char-string int32) int32 "kont_verify_speculative_tree_cow_parity"))
-  (define c-kont-verify-fused-swiglu-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_swiglu_0ulp"))
-  (define c-kont-verify-fused-qkv-0ulp (c-lambda (int32 unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_fused_qkv_0ulp"))
-  (define c-kont-verify-q4-lm-head-vec4-0ulp (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_q4_lm_head_vec4_0ulp"))
-  (define c-kont-verify-ext-quant-tiled-0ulp (c-lambda () int32 "kont_verify_ext_quant_tiled_0ulp"))
   (define c-kont-lineage-pool-create (c-lambda (unsigned-int32 unsigned-int32) kont_lineage_pool_t* "kont_lineage_pool_create"))
   (define c-kont-lineage-pool-destroy (c-lambda (kont_lineage_pool_t*) void "kont_lineage_pool_destroy"))
   (define c-kont-lineage-pool-clear-all (c-lambda (kont_lineage_pool_t*) void "kont_lineage_pool_clear_all"))
@@ -967,7 +818,6 @@
   (define c-kont-lineage-pool-hits (c-lambda (kont_lineage_pool_t*) unsigned-int64 "kont_lineage_pool_hits"))
   (define c-kont-lineage-pool-appends (c-lambda (kont_lineage_pool_t*) unsigned-int64 "kont_lineage_pool_appends"))
   (define c-kont-lineage-pool-active-lineages (c-lambda (kont_lineage_pool_t*) unsigned-int32 "kont_lineage_pool_active_lineages"))
-  (define c-kont-verify-lineage-pool-isolation-and-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_lineage_pool_isolation_and_0ulp"))
   (define c-kont-sampler-uniform (c-lambda (unsigned-int64 unsigned-int32) double "kont_sampler_uniform"))
   (define c-kont-sampler-choice-seed (c-lambda (unsigned-int64 unsigned-int32) unsigned-int64 "kont_sampler_choice_seed"))
   (define c-kont-sample-logits-f32 (c-lambda (scheme-object unsigned-int32 kont_bitset_t* scheme-object unsigned-int32 double double int32 double unsigned-int64 unsigned-int32 int32 scheme-object scheme-object scheme-object) int32 "kont_sample_logits_f32_shim"))

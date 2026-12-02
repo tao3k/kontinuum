@@ -248,6 +248,12 @@
                                  (set! active (remove-eq r active))
                                  (finish-req! s r 'constraint_unsat))
                                 (else
+                                 ;; Capture initial `ckpt-step == 0` checkpoint BEFORE `first-step?` executes
+                                 ;; `pos = plen - 1` so `r.ckpt-seq` immutably holds pre-`plen-1` state
+                                 ;; (`(conv_{plen-2}, S_{plen-2})` on `KONT_STATE_SSM_SNAPSHOT`), preventing
+                                 ;; double-application on Clause-1 rollback (`Kontinuum.HybridSsm.SimdLineageRollback`).
+                                 (when (and first-step? r.contract (not r.ckpt-saved?))
+                                   (save-clause-checkpoint! s r (fx- r.plen 1) in-tok (length active)))
                                  (if bs
                                    (c-kont-batch-push s.bctx r.seq pos in-tok bs)
                                    (c-kont-batch-push-unmasked s.bctx r.seq pos in-tok))
@@ -358,11 +364,7 @@
                                   (set! r.spec-passes (fx+ r.spec-passes 1))
                                   (when first-step?
                                     (set! r.prefill-pos r.plen)
-                                    (maybe-pin-radix-ttl! s r)
-                                    (when (and contract (not r.ckpt-saved?))
-                                      (save-clause-checkpoint! s r (fx- r.plen 1)
-                                                               (vector-ref r.pvec (fx- r.plen 1))
-                                                               (length active))))
+                                    (maybe-pin-radix-ttl! s r))
                                   (when r.in-repair?
                                     (set! r.recompute-toks (fx+ r.recompute-toks 1)))
                                   (cond

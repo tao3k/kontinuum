@@ -9,11 +9,14 @@
 ;;;   - `:tao3k/kontinuum/csrc/ffi-platform` (OS/HW taxonomy, CPU SIMD, Metal PSO eval)
 ;;;   - `:tao3k/kontinuum/csrc/ffi-arena`    (COW slab arena, DRAM dedup pool, ring, bitset, DFA, radix, PLAS)
 ;;;   - `:tao3k/kontinuum/csrc/ffi-engine`   (registry, models, engine, tokenizer, spec, lineage, sampler)
+;;;   - `:tao3k/kontinuum/csrc/ffi-verify`   (conformance verifiers, microbenchmarks, E2E fixture emitters)
 
 (import :tao3k/kontinuum/csrc/ffi-platform
         :tao3k/kontinuum/csrc/ffi-arena
-        :tao3k/kontinuum/csrc/ffi-engine)
+        :tao3k/kontinuum/csrc/ffi-engine
+        :tao3k/kontinuum/csrc/ffi-verify)
 
 (export (import: :tao3k/kontinuum/csrc/ffi-platform)
         (import: :tao3k/kontinuum/csrc/ffi-arena)
-        (import: :tao3k/kontinuum/csrc/ffi-engine))
+        (import: :tao3k/kontinuum/csrc/ffi-engine)
+        (import: :tao3k/kontinuum/csrc/ffi-verify))
