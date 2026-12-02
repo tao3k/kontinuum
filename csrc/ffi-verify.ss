@@ -37,6 +37,8 @@
   c-kont-verify-looped-ptq1-0ulp
   c-kont-bench-ptq1-gemm-gbs
   c-kont-ptq1-quantize-dequant-f32
+  c-kont-mxfp4-quantize-dequant-f32
+  c-kont-core-ops-eval-f32
   c-kont-fwht-f32
   c-kont-looped-cd-hidden-eval-f32
   ;; Engine Pipeline, COW, Linear Provider & Speculative Conformance Oracles
@@ -92,6 +94,8 @@
   c-kont-verify-looped-ptq1-0ulp
   c-kont-bench-ptq1-gemm-gbs
   c-kont-ptq1-quantize-dequant-f32
+  c-kont-mxfp4-quantize-dequant-f32
+  c-kont-core-ops-eval-f32
   c-kont-fwht-f32
   c-kont-looped-cd-hidden-eval-f32
   c-kont-verify-selective-logits-0ulp
@@ -142,6 +146,18 @@
     float *dp       = ___CAST(float *,       ___BODY_AS(deq_v, ___tF32VECTOR));
     return kont_ptq1_quantize_dequant_f32(sp, pp, dp, n);
   }")
+  (c-declare "static int32_t kont_mxfp4_quantize_dequant_f32_shim(___SCMOBJ src_v, ___SCMOBJ pkt_v, ___SCMOBJ deq_v, uint32_t nb) {
+    const float *sp = ___CAST(const float *, ___BODY_AS(src_v, ___tF32VECTOR));
+    uint8_t *pp     = ___CAST(uint8_t *,     ___BODY_AS(pkt_v, ___tU8VECTOR));
+    float *dp       = ___CAST(float *,       ___BODY_AS(deq_v, ___tF32VECTOR));
+    return kont_mxfp4_quantize_dequant_f32(sp, pp, dp, nb);
+  }")
+  (c-declare "static int32_t kont_core_ops_eval_f32_shim(uint32_t op, ___SCMOBJ a_v, ___SCMOBJ b_v, ___SCMOBJ o_v, uint32_t n, uint32_t rdim, uint32_t pos, float param) {
+    const float *ap = ___CAST(const float *, ___BODY_AS(a_v, ___tF32VECTOR));
+    const float *bp = ___CAST(const float *, ___BODY_AS(b_v, ___tF32VECTOR));
+    float *op_buf   = ___CAST(float *,       ___BODY_AS(o_v, ___tF32VECTOR));
+    return kont_core_ops_eval_f32(op, ap, bp, op_buf, n, rdim, pos, param);
+  }")
   (c-declare "static int32_t kont_fwht_f32_shim(___SCMOBJ x_v, ___SCMOBJ s_v, ___SCMOBJ o_v, uint32_t B, uint32_t width, uint32_t block, int32_t inv) {
     const float *xp = ___CAST(const float *, ___BODY_AS(x_v, ___tF32VECTOR));
     const float *sp = ___CAST(const float *, ___BODY_AS(s_v, ___tF32VECTOR));
@@ -188,6 +204,8 @@
               c-kont-verify-looped-ptq1-0ulp
               c-kont-bench-ptq1-gemm-gbs
               c-kont-ptq1-quantize-dequant-f32
+              c-kont-mxfp4-quantize-dequant-f32
+              c-kont-core-ops-eval-f32
               c-kont-fwht-f32
               c-kont-looped-cd-hidden-eval-f32
               c-kont-verify-selective-logits-0ulp
@@ -241,6 +259,8 @@
   (define c-kont-verify-looped-ptq1-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_looped_ptq1_0ulp"))
   (define c-kont-bench-ptq1-gemm-gbs (c-lambda (nonnull-char-string int32 unsigned-int32 unsigned-int32 unsigned-int32) double "kont_bench_ptq1_gemm_gbs"))
   (define c-kont-ptq1-quantize-dequant-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32) int32 "kont_ptq1_quantize_dequant_f32_shim"))
+  (define c-kont-mxfp4-quantize-dequant-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32) int32 "kont_mxfp4_quantize_dequant_f32_shim"))
+  (define c-kont-core-ops-eval-f32 (c-lambda (unsigned-int32 scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 float32) int32 "kont_core_ops_eval_f32_shim"))
   (define c-kont-fwht-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 int32) int32 "kont_fwht_f32_shim"))
   (define c-kont-looped-cd-hidden-eval-f32 (c-lambda (scheme-object scheme-object scheme-object unsigned-int32 unsigned-int32 float32 unsigned-int32) int32 "kont_looped_cd_hidden_eval_f32_shim"))
   (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))

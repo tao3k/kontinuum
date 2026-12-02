@@ -64,6 +64,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/runtime/scheme-dag-sovereignty-and-zero-legacy-lowering.org][Scheme Compute DAG Sovereignty, Direct Gambit FFI Lowering & Zero-Legacy C-ABI Boundary]]
 - [[file:../dev/architecture/adr-0040-gambit-smp-concurrent-prep-scheme-oracles-and-cbmc-arena-spec.org][ADR 0040 — True Gambit-SMP Concurrent Host Preparation, Pure-Scheme Core Reference Oracles & CBMC Arena/Speculative Proofs]]
 - [[file:../dev/architecture/adr-0041-framework-smp-toolchain-sync-and-live-spec-batch-parallel-prep.org][ADR 0041 — Framework-Pure Portable SMP Toolchain Sync (`gerbil-smp-kontinuum`) & Live `spec-batch` Parallel Draft Staging]]
+- [[file:../dev/architecture/adr-0042-rwlock-lineage-pool-scheme-c11-oracle-parity-and-cbmc-9.org][ADR 0042 — Shared-Reader RWLock Lineage Pool, Direct Scheme-vs-C11 Bidirectional MXFP4 & Core-Ops Oracle Parity, and CBMC Harness #9]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

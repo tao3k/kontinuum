@@ -213,7 +213,8 @@
                  (fx<= n-items *wave-max-reqs*))))
       (when smp-pre?
         (let ((jobs (make-vector n-items #f))
-              (lpool (ensure-lineage-pool!)))
+              (lpool (ensure-lineage-pool!))
+              (total-hist-toks 0))
           (let build-lp ((xs req-w-items :- :list) (i 0 :- :fixnum))
             (when (pair? xs)
               (let* ((item (car xs))
@@ -239,11 +240,16 @@
                              (max-w (fxmin (fxmin (fxmax 0 target-w) *wave-max-w*) rem-cap)))
                         (when (and (fx> max-w 0) (not throttled?))
                           (let-values (((hist hlen) (get-req-history-s32! r)))
+                            (set! total-hist-toks (fx+ total-hist-toks hlen))
                             (vector-set! jobs i
                                          (vector hist hlen max-w (req-lineage-key r) lpool)))))))))
               (build-lp (cdr xs) (fx+ i 1))))
-          (let ((used-w (smp-parallel-stage-spec-drafts!
-                          jobs *smp-wave-drafts* *smp-wave-draft-lens* 16 4 4)))
+          ;; ADR-0042 nursery break-even calibration: only fan out across 4 P-cores
+          ;; when total wave scan work >= 8,192 tokens (avoids ~25 us nursery overhead
+          ;; on tiny O(1) bigram-hit waves that already finish in < 40 us inline).
+          (let* ((max-w-threads (if (fx>= total-hist-toks 8192) 4 1))
+                 (used-w (smp-parallel-stage-spec-drafts!
+                           jobs *smp-wave-drafts* *smp-wave-draft-lens* 16 4 max-w-threads)))
             (when (fx> used-w 1)
               (atomic-fxbox-fetch-add! *smp-parallel-spec-waves* 1 (memory-order relaxed))))))
       (c-kont-spec-wave-reset wave)

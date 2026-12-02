@@ -26,7 +26,7 @@ kontinuum_loadpath := gerbil_path + "/lib:" + upstream_lab_lib + lab_cohort_root
 # :std/control SRFI-226, :std/actor/nursery, :std/sync/atomic) synced via `just sync-gerbil-smp`.
 smp_upstream_worktree := env_var_or_default("KONTINUUM_SMP_UPSTREAM_WORKTREE", worktrees_root + "/gerbil-smp")
 smp_kontinuum_worktree := env_var_or_default("KONTINUUM_SMP_KONTINUUM_WORKTREE", worktrees_root + "/gerbil-smp-kontinuum")
-default_smp_bin := if path_exists(smp_kontinuum_worktree + "/build/lib/gerbil/tools/gxtest.ssi") == "true" { smp_kontinuum_worktree + "/build/bin" } else if path_exists(smp_upstream_worktree + "/build/lib/gerbil/tools/gxtest.ssi") == "true" { smp_upstream_worktree + "/build/bin" } else { "" }
+default_smp_bin := if path_exists(smp_kontinuum_worktree + "/build/bin/gxi") == "true" { smp_kontinuum_worktree + "/build/bin" } else if path_exists(smp_upstream_worktree + "/build/bin/gxi") == "true" { smp_upstream_worktree + "/build/bin" } else { "" }
 smp_gerbil_bin := env_var_or_default("KONTINUUM_SMP_GERBIL_BIN", default_smp_bin)
 smp_gerbil_home := if smp_gerbil_bin != "" { parent_directory(smp_gerbil_bin) } else { "" }
 smp_gsc_bin := if smp_gerbil_bin != "" { smp_gerbil_bin + "/gsc" } else { "" }

@@ -287,6 +287,11 @@ int32_t       kont_fwht_f32(const float *x, const float *signs, float *out,
                             uint32_t B, uint32_t width, uint32_t block, int32_t inverse);
 int32_t       kont_ptq1_quantize_dequant_f32(const float *src, uint8_t *out_packed,
                                              float *out_dequant, uint32_t n_elems);
+int32_t       kont_mxfp4_quantize_dequant_f32(const float *src, uint8_t *out_packed,
+                                              float *out_dequant, uint32_t n_blocks);
+int32_t       kont_core_ops_eval_f32(uint32_t op_kind, const float *a, const float *b,
+                                     float *out, uint32_t n, uint32_t rope_dim,
+                                     uint32_t pos, float param);
 int32_t       kont_looped_cd_hidden_eval_f32(const float *s_final, const float *s_ref,
                                              float *out, uint32_t B, uint32_t H,
                                              float omega, uint32_t rms_match);

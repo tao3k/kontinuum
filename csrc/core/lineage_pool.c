@@ -21,6 +21,7 @@
 #include "kont_internal.h"
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -30,21 +31,21 @@
 #define KONT_LP_MAX_PROBES 64u
 
 typedef struct {
-    uint64_t lineage_key;
-    uint64_t lru_clock;
-    uint32_t len;
-    int32_t *tokens;
-    int32_t *prev;
-    int32_t  head[KONT_LP_HASH_SIZE];
+    uint64_t         lineage_key;
+    _Atomic uint64_t lru_clock;
+    uint32_t         len;
+    int32_t         *tokens;
+    int32_t         *prev;
+    int32_t          head[KONT_LP_HASH_SIZE];
 } kont_lineage_slot_t;
 
 struct kont_lineage_pool {
-    pthread_mutex_t      mu;
+    pthread_rwlock_t     rw;
     uint32_t             max_lineages;
     uint32_t             ring_cap;
-    uint64_t             clock;
-    uint64_t             hits;
-    uint64_t             appends;
+    _Atomic uint64_t     clock;
+    _Atomic uint64_t     hits;
+    _Atomic uint64_t     appends;
     kont_lineage_slot_t *slots;
 };
 
@@ -85,7 +86,8 @@ static kont_lineage_slot_t *find_slot_locked(kont_lineage_pool_t *pool, uint64_t
     if (key == 0ULL) return NULL;
     for (uint32_t i = 0u; i < pool->max_lineages; ++i) {
         if (pool->slots[i].lineage_key == key) {
-            pool->slots[i].lru_clock = ++pool->clock;
+            uint64_t tick = atomic_fetch_add_explicit(&pool->clock, 1ULL, memory_order_relaxed) + 1ULL;
+            atomic_store_explicit(&pool->slots[i].lru_clock, tick, memory_order_relaxed);
             return &pool->slots[i];
         }
     }
@@ -103,14 +105,16 @@ static kont_lineage_slot_t *get_or_alloc_slot_locked(kont_lineage_pool_t *pool, 
             victim = i;
             break;
         }
-        if (pool->slots[i].lru_clock < best_lru) {
-            best_lru = pool->slots[i].lru_clock;
+        uint64_t lc = atomic_load_explicit(&pool->slots[i].lru_clock, memory_order_relaxed);
+        if (lc < best_lru) {
+            best_lru = lc;
             victim = i;
         }
     }
     kont_lineage_slot_t *sl = &pool->slots[victim];
     sl->lineage_key = key;
-    sl->lru_clock   = ++pool->clock;
+    uint64_t tick = atomic_fetch_add_explicit(&pool->clock, 1ULL, memory_order_relaxed) + 1ULL;
+    atomic_store_explicit(&sl->lru_clock, tick, memory_order_relaxed);
     sl->len         = 0u;
     slot_clear_index(sl, pool->ring_cap);
     return sl;
@@ -121,19 +125,23 @@ kont_lineage_pool_t *kont_lineage_pool_create(uint32_t max_lineages, uint32_t ri
     if (ring_cap < 32u) ring_cap = 32u;
     kont_lineage_pool_t *pool = (kont_lineage_pool_t *)calloc(1u, sizeof(kont_lineage_pool_t));
     if (!pool) return NULL;
-    if (pthread_mutex_init(&pool->mu, NULL) != 0) {
+    if (pthread_rwlock_init(&pool->rw, NULL) != 0) {
         free(pool);
         return NULL;
     }
+    atomic_init(&pool->clock, 0ULL);
+    atomic_init(&pool->hits, 0ULL);
+    atomic_init(&pool->appends, 0ULL);
     pool->max_lineages = max_lineages;
     pool->ring_cap     = ring_cap;
     pool->slots = (kont_lineage_slot_t *)calloc(max_lineages, sizeof(kont_lineage_slot_t));
     if (!pool->slots) {
-        pthread_mutex_destroy(&pool->mu);
+        pthread_rwlock_destroy(&pool->rw);
         free(pool);
         return NULL;
     }
     for (uint32_t i = 0u; i < max_lineages; ++i) {
+        atomic_init(&pool->slots[i].lru_clock, 0ULL);
         pool->slots[i].tokens = (int32_t *)malloc((size_t)ring_cap * sizeof(int32_t));
         pool->slots[i].prev   = (int32_t *)malloc((size_t)ring_cap * sizeof(int32_t));
         if (!pool->slots[i].tokens || !pool->slots[i].prev) {
@@ -154,38 +162,38 @@ void kont_lineage_pool_destroy(kont_lineage_pool_t *pool) {
         }
         free(pool->slots);
     }
-    pthread_mutex_destroy(&pool->mu);
+    pthread_rwlock_destroy(&pool->rw);
     free(pool);
 }
 
 void kont_lineage_pool_clear_all(kont_lineage_pool_t *pool) {
     if (!pool) return;
-    pthread_mutex_lock(&pool->mu);
+    pthread_rwlock_wrlock(&pool->rw);
     for (uint32_t i = 0u; i < pool->max_lineages; ++i) {
         pool->slots[i].lineage_key = 0ULL;
-        pool->slots[i].lru_clock   = 0ULL;
+        atomic_store_explicit(&pool->slots[i].lru_clock, 0ULL, memory_order_relaxed);
         pool->slots[i].len         = 0u;
         slot_clear_index(&pool->slots[i], pool->ring_cap);
     }
-    pool->clock   = 0ULL;
-    pool->hits    = 0ULL;
-    pool->appends = 0ULL;
-    pthread_mutex_unlock(&pool->mu);
+    atomic_store_explicit(&pool->clock, 0ULL, memory_order_relaxed);
+    atomic_store_explicit(&pool->hits, 0ULL, memory_order_release);
+    atomic_store_explicit(&pool->appends, 0ULL, memory_order_release);
+    pthread_rwlock_unlock(&pool->rw);
 }
 
 void kont_lineage_pool_evict(kont_lineage_pool_t *pool, uint64_t lineage_key) {
     if (!pool || lineage_key == 0ULL) return;
-    pthread_mutex_lock(&pool->mu);
+    pthread_rwlock_wrlock(&pool->rw);
     for (uint32_t i = 0u; i < pool->max_lineages; ++i) {
         if (pool->slots[i].lineage_key == lineage_key) {
             pool->slots[i].lineage_key = 0ULL;
-            pool->slots[i].lru_clock   = 0ULL;
+            atomic_store_explicit(&pool->slots[i].lru_clock, 0ULL, memory_order_relaxed);
             pool->slots[i].len         = 0u;
             slot_clear_index(&pool->slots[i], pool->ring_cap);
             break;
         }
     }
-    pthread_mutex_unlock(&pool->mu);
+    pthread_rwlock_unlock(&pool->rw);
 }
 
 int32_t kont_lineage_pool_append(kont_lineage_pool_t *pool,
@@ -194,7 +202,7 @@ int32_t kont_lineage_pool_append(kont_lineage_pool_t *pool,
                                  uint32_t n_tokens,
                                  int32_t insert_sep) {
     if (!pool || lineage_key == 0ULL || !tokens || n_tokens == 0u) return 0;
-    pthread_mutex_lock(&pool->mu);
+    pthread_rwlock_wrlock(&pool->rw);
     kont_lineage_slot_t *sl = get_or_alloc_slot_locked(pool, lineage_key);
 
     /* If incoming sequence alone exceeds ring_cap, retain its newest suffix. */
@@ -206,8 +214,8 @@ int32_t kont_lineage_pool_append(kont_lineage_pool_t *pool,
         }
         sl->len = written;
         slot_rebuild_index(sl, pool->ring_cap);
-        pool->appends += (uint64_t)written;
-        pthread_mutex_unlock(&pool->mu);
+        atomic_fetch_add_explicit(&pool->appends, (uint64_t)written, memory_order_release);
+        pthread_rwlock_unlock(&pool->rw);
         return (int32_t)written;
     }
 
@@ -246,8 +254,8 @@ int32_t kont_lineage_pool_append(kont_lineage_pool_t *pool,
             slot_index_pos(sl, idx - 1u);
         }
     }
-    pool->appends += (uint64_t)written;
-    pthread_mutex_unlock(&pool->mu);
+    atomic_fetch_add_explicit(&pool->appends, (uint64_t)written, memory_order_release);
+    pthread_rwlock_unlock(&pool->rw);
     return (int32_t)written;
 }
 
@@ -380,7 +388,9 @@ static int32_t propose_tree_core(kont_lineage_pool_t *pool,
         int32_t last1 = history[hist_len - 1u];
         uint32_t h = bigram_hash(last0, last1);
 
-        pthread_mutex_lock(&pool->mu);
+        /* ADR-0042: Shared rwlock rdlock enables concurrent Gambit-SMP readers
+         * (`server/spec-batch.ss`) with zero reader-reader serialization. */
+        pthread_rwlock_rdlock(&pool->rw);
         kont_lineage_slot_t *sl = find_slot_locked(pool, lineage_key);
         if (sl && sl->len >= 3u) {
             int32_t cur = sl->head[h];
@@ -411,7 +421,7 @@ static int32_t propose_tree_core(kont_lineage_pool_t *pool,
                 if (max_branches == 1u && mlen == max_n && take == max_w) break;
             }
         }
-        pthread_mutex_unlock(&pool->mu);
+        pthread_rwlock_unlock(&pool->rw);
     }
 
     /* 2. Merge with own prompt/output history (strictly longer own match wins!). */
@@ -428,9 +438,7 @@ static int32_t propose_tree_core(kont_lineage_pool_t *pool,
     if (out_top_match_len) *out_top_match_len = cands[0].match_len;
     if (out_from_pool) *out_from_pool = top_from_pool;
     if (top_from_pool && pool) {
-        pthread_mutex_lock(&pool->mu);
-        pool->hits += 1ULL;
-        pthread_mutex_unlock(&pool->mu);
+        atomic_fetch_add_explicit(&pool->hits, 1ULL, memory_order_relaxed);
     }
     return (int32_t)count;
 }
@@ -480,31 +488,23 @@ int32_t kont_lineage_pool_propose_ngram(kont_lineage_pool_t *pool,
 
 uint64_t kont_lineage_pool_hits(const kont_lineage_pool_t *pool) {
     if (!pool) return 0ULL;
-    kont_lineage_pool_t *mp = (kont_lineage_pool_t *)pool;
-    pthread_mutex_lock(&mp->mu);
-    uint64_t v = mp->hits;
-    pthread_mutex_unlock(&mp->mu);
-    return v;
+    return atomic_load_explicit(&((kont_lineage_pool_t *)pool)->hits, memory_order_acquire);
 }
 
 uint64_t kont_lineage_pool_appends(const kont_lineage_pool_t *pool) {
     if (!pool) return 0ULL;
-    kont_lineage_pool_t *mp = (kont_lineage_pool_t *)pool;
-    pthread_mutex_lock(&mp->mu);
-    uint64_t v = mp->appends;
-    pthread_mutex_unlock(&mp->mu);
-    return v;
+    return atomic_load_explicit(&((kont_lineage_pool_t *)pool)->appends, memory_order_acquire);
 }
 
 uint32_t kont_lineage_pool_active_lineages(const kont_lineage_pool_t *pool) {
     if (!pool) return 0u;
     kont_lineage_pool_t *mp = (kont_lineage_pool_t *)pool;
-    pthread_mutex_lock(&mp->mu);
+    pthread_rwlock_rdlock(&mp->rw);
     uint32_t n = 0u;
     for (uint32_t i = 0u; i < mp->max_lineages; ++i) {
         if (mp->slots[i].lineage_key != 0ULL && mp->slots[i].len > 0u) n++;
     }
-    pthread_mutex_unlock(&mp->mu);
+    pthread_rwlock_unlock(&mp->rw);
     return n;
 }
 

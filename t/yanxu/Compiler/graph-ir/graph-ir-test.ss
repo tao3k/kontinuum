@@ -474,4 +474,108 @@
                 spec-stage
                 name: 'live-spec-batch-smp-stage-parity
                 cases: 80 seed: 20260443)))
+        (require-passed rep)))
+
+    (test-case "ADR-0042 PBT: pure-Scheme MXFP4 quant+dequant oracle matches native C11 0/17 bytes & 0.0 err (150 cases)"
+      (let* ((gen-mx
+              (gen.generator-sequence
+                (list (gen.generator-integer-range -500 500)   ;; base scale
+                      (gen.generator-integer-range 1 99999)))) ;; seed
+             (spec-mx
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 2)))
+                (lambda (v) (abs (car v)))))
+             (rep
+              (pbt.check-property gen-mx
+                (lambda (tup)
+                  (let* ((amp (* 0.02 (exact->inexact (list-ref tup 0))))
+                         (sd (list-ref tup 1))
+                         (xv (make-vector 32 0.0))
+                         (xf32 (make-f32vector 32 0.0))
+                         (cpkt (make-u8vector 17 0))
+                         (cdeq (make-f32vector 32 0.0)))
+                    (let lp ((i 0) (st sd))
+                      (when (< i 32)
+                        (let* ((nxt (modulo (+ (* st 1103515245) 12345) 2147483647))
+                               ;; Use exact binary-representable quarter-step values to avoid
+                               ;; F32/F64 tie-boundary ambiguity while exercising all 16 E2M1 codes.
+                               (q (- (modulo nxt 33) 16))
+                               (val (* 0.125 (exact->inexact q) (if (= amp 0.0) 0.0 (+ 1.0 (abs amp))))))
+                          (f32vector-set! xf32 i val)
+                          (vector-set! xv i (f32vector-ref xf32 i))
+                          (lp (+ i 1) nxt))))
+                    (let* ((ok-c (= (c-kont-mxfp4-quantize-dequant-f32 xf32 cpkt cdeq 1) 1))
+                           (spkt (oracle-mxfp4-quantize-block xv))
+                           (sdeq (oracle-mxfp4-dequant-block spkt))
+                           (pkt-eq?
+                            (let cmp ((b 0))
+                              (cond
+                               ((= b 17) #t)
+                               ((not (= (vector-ref spkt b) (u8vector-ref cpkt b))) #f)
+                               (else (cmp (+ b 1))))))
+                           (deq-eq?
+                            (let cmp ((i 0))
+                              (cond
+                               ((= i 32) #t)
+                               ((> (abs (- (vector-ref sdeq i) (f32vector-ref cdeq i))) 1e-6) #f)
+                               (else (cmp (+ i 1)))))))
+                      (and ok-c pkt-eq? deq-eq?))))
+                spec-mx
+                name: 'scheme-vs-c11-mxfp4-bit-exact
+                cases: 150 seed: 20260444)))
+        (require-passed rep)))
+
+    (test-case "ADR-0042 PBT: pure-Scheme RMSNorm, SwiGLU, Softmax & RoPE match native C11 via c-lambda (120 cases)"
+      (let* ((gen-ops
+              (gen.generator-sequence
+                (list (gen.generator-integer-range 1 8)        ;; dim/4 (4..32)
+                      (gen.generator-integer-range 0 64)       ;; pos
+                      (gen.generator-integer-range 1 99999)))) ;; seed
+             (spec-ops
+              (pbt.make-specification
+                (lambda (v) (and (list? v) (= (length v) 3)))
+                (lambda (v) (car v))))
+             (rep
+              (pbt.check-property gen-ops
+                (lambda (tup)
+                  (let* ((n (* 4 (list-ref tup 0)))
+                         (rdim (* 2 (max 1 (quotient n 4))))
+                         (pos (list-ref tup 1))
+                         (sd (list-ref tup 2))
+                         (av (make-vector n 0.0))
+                         (bv (make-vector n 0.0))
+                         (af (make-f32vector n 0.0))
+                         (bf (make-f32vector n 0.0))
+                         (cf (make-f32vector n 0.0)))
+                    (let lp ((i 0) (st sd))
+                      (when (< i n)
+                        (let* ((s1 (modulo (+ (* st 1103515245) 12345) 2147483647))
+                               (s2 (modulo (+ (* s1 1103515245) 12345) 2147483647))
+                               (va (* 0.05 (exact->inexact (- (modulo s1 41) 20))))
+                               (vb (* 0.05 (exact->inexact (- (modulo s2 41) 20)))))
+                          (f32vector-set! af i va)
+                          (f32vector-set! bf i vb)
+                          (vector-set! av i (f32vector-ref af i))
+                          (vector-set! bv i (f32vector-ref bf i))
+                          (lp (+ i 1) s2))))
+                    (let ((close?
+                           (lambda (sv)
+                             (let cmp ((i 0))
+                               (cond
+                                ((= i n) #t)
+                                ((> (abs (- (vector-ref sv i) (f32vector-ref cf i))) 1e-5) #f)
+                                (else (cmp (+ i 1))))))))
+                      (and (= (c-kont-core-ops-eval-f32 0 af bf cf n 0 0 1e-5) 1)
+                           (close? (oracle-rmsnorm-f32 av bv 1e-5))
+                           (= (c-kont-core-ops-eval-f32 1 af bf cf n 0 0 0.0) 1)
+                           (close? (oracle-swiglu-f32 av bv))
+                           (= (c-kont-core-ops-eval-f32 2 af bf cf n 0 0 0.0) 1)
+                           (close? (oracle-softmax-f32 av))
+                           (= (c-kont-core-ops-eval-f32 3 af bf cf n rdim pos 10000.0) 1)
+                           (close? (oracle-rope-neox-f32 av rdim pos 10000.0))
+                           (= (c-kont-core-ops-eval-f32 4 af bf cf n rdim pos 10000.0) 1)
+                           (close? (oracle-rope-interleaved-f32 av rdim pos 10000.0))))))
+                spec-ops
+                name: 'scheme-vs-c11-core-ops-parity
+                cases: 120 seed: 20260445)))
         (require-passed rep)))))

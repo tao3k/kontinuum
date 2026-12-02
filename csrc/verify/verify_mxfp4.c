@@ -595,3 +595,81 @@ int32_t kont_bench_mixed_precision_frontier(const char *backend_name) {
     kont_model_destroy(m_mix);
     return 1;
 }
+
+/* ADR-0042 thin C-ABI bridges for pure-Scheme reference oracle cross-validation
+ * (`models/oracles/core-oracles.ss` + official `:clan/poo/testing/property` PBT). */
+int32_t kont_mxfp4_quantize_dequant_f32(const float *src, uint8_t *out_packed,
+                                        float *out_dequant, uint32_t n_blocks) {
+    if (!src || !out_packed || !out_dequant || n_blocks == 0u) return 0;
+    for (uint32_t b = 0u; b < n_blocks; ++b) {
+        kont_quantize_f32_to_mxfp4_block(src + (size_t)b * 32u,
+                                         out_packed + (size_t)b * 17u);
+    }
+    kont_dequant_mxfp4_row(out_packed, out_dequant, (size_t)n_blocks * 32u);
+    return 1;
+}
+
+int32_t kont_core_ops_eval_f32(uint32_t op_kind, const float *a, const float *b,
+                               float *out, uint32_t n, uint32_t rope_dim,
+                               uint32_t pos, float param) {
+    if (!a || !out || n == 0u) return 0;
+    switch (op_kind) {
+    case 0u: { /* Canonical RMSNorm (`b` = weight, `param` = eps) */
+        if (!b) return 0;
+        double ssq = 0.0;
+        for (uint32_t i = 0u; i < n; ++i) ssq += (double)a[i] * (double)a[i];
+        float inv = (float)(1.0 / sqrt(ssq / (double)n + (double)param));
+        for (uint32_t i = 0u; i < n; ++i) out[i] = a[i] * inv * b[i];
+        return 1;
+    }
+    case 1u: { /* Exact SwiGLU (`a` = gate, `b` = up) */
+        if (!b) return 0;
+        for (uint32_t i = 0u; i < n; ++i) {
+            float g = a[i];
+            float sig = 1.0f / (1.0f + expf(-g));
+            out[i] = (g * sig) * b[i];
+        }
+        return 1;
+    }
+    case 2u: { /* Max-shifted Softmax */
+        float m = a[0];
+        for (uint32_t i = 1u; i < n; ++i) if (a[i] > m) m = a[i];
+        double sum = 0.0;
+        for (uint32_t i = 0u; i < n; ++i) {
+            float e = expf(a[i] - m);
+            out[i] = e;
+            sum += (double)e;
+        }
+        float inv = (sum > 0.0) ? (float)(1.0 / sum) : 0.0f;
+        for (uint32_t i = 0u; i < n; ++i) out[i] *= inv;
+        return 1;
+    }
+    case 3u: { /* NeoX split-half RoPE (`param` = theta) */
+        if (rope_dim > n || (rope_dim & 1u) != 0u) return 0;
+        uint32_t half = rope_dim / 2u;
+        for (uint32_t i = 0u; i < half; ++i) {
+            double ang = (double)pos * pow((double)param, -2.0 * (double)i / (double)rope_dim);
+            float c = (float)cos(ang), s = (float)sin(ang);
+            float x0 = a[i], x1 = a[i + half];
+            out[i]        = x0 * c - x1 * s;
+            out[i + half] = x0 * s + x1 * c;
+        }
+        for (uint32_t d = rope_dim; d < n; ++d) out[d] = a[d];
+        return 1;
+    }
+    case 4u: { /* Interleaved adjacent-pair RoPE (`param` = theta) */
+        if (rope_dim > n || (rope_dim & 1u) != 0u) return 0;
+        for (uint32_t i = 0u; i < rope_dim; i += 2u) {
+            double ang = (double)pos * pow((double)param, -(double)i / (double)rope_dim);
+            float c = (float)cos(ang), s = (float)sin(ang);
+            float x0 = a[i], x1 = a[i + 1u];
+            out[i]      = x0 * c - x1 * s;
+            out[i + 1u] = x0 * s + x1 * c;
+        }
+        for (uint32_t d = rope_dim; d < n; ++d) out[d] = a[d];
+        return 1;
+    }
+    default:
+        return 0;
+    }
+}

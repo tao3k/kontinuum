@@ -228,4 +228,36 @@ theorem smp_adaptive_workers_and_disjoint_stride
       · simp
   · exact Nat.mul_le_mul_right stride hLt
 
+/-! ### Theorem 181: RWLock Shared-Reader / Exclusive-Writer Safety (`lineage_pool.c`) -/
+
+structure RWLockState where
+  readers : Nat
+  writer  : Nat
+  deriving Repr, DecidableEq
+
+def rwInv (s : RWLockState) : Prop :=
+  (s.writer = 0 ∨ s.readers = 0) ∧ s.writer ≤ 1
+
+def rwRdLock (s : RWLockState) : RWLockState :=
+  { s with readers := s.readers + 1 }
+
+def rwRdUnlock (s : RWLockState) : RWLockState :=
+  { s with readers := s.readers - 1 }
+
+def rwWrLock (s : RWLockState) : RWLockState :=
+  { s with writer := 1 }
+
+def rwWrUnlock (s : RWLockState) : RWLockState :=
+  { s with writer := 0 }
+
+theorem rwlock_shared_reader_writer_exclusivity
+    (s : RWLockState)
+    (hInv : rwInv s) :
+    (s.writer = 0 → rwInv (rwRdLock s) ∧ (rwRdLock (rwRdLock s)).readers = s.readers + 2) ∧
+    (s.readers > 0 → rwInv (rwRdUnlock s)) ∧
+    (s.writer = 0 ∧ s.readers = 0 → rwInv (rwWrLock s) ∧ (rwWrLock s).readers = 0) ∧
+    (s.writer = 1 → rwInv (rwWrUnlock s) ∧ (rwWrUnlock s).writer = 0) := by
+  dsimp only [rwInv, rwRdLock, rwRdUnlock, rwWrLock, rwWrUnlock] at *
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> omega
+
 end Kontinuum.SmpConcurrentPrepAndArenaSpecSafety

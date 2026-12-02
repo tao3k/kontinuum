@@ -18,6 +18,7 @@
         oracle-e8m0-to-f32
         oracle-mxfp4-e2m1-to-f32
         oracle-mxfp4-pack-e2m1
+        oracle-mxfp4-quantize-block
         oracle-mxfp4-dequant-block
         oracle-spec-propose-ngram
         oracle-spec-propose-tree-branches
@@ -184,6 +185,38 @@
                     ((<= a 5.00) 6)
                     (else        7))))
         (if (fx= code 0) 0 (fxior sign code))))))
+
+;; Encode 32 real elements into one 17-byte `block_mxfp4` matching
+;; `kont_quantize_f32_to_mxfp4_block` (`csrc/core/dtype_traits.c:240-265`) bit-for-bit.
+(def (oracle-mxfp4-quantize-block (x32 : :vector)) => :vector
+  (when (not (fx= (vector-length x32) 32))
+    (error "oracle-mxfp4-quantize-block requires 32-element vector" (vector-length x32)))
+  (let* ((amax (let lp ((i 0) (m 0.0))
+                 (if (fx= i 32)
+                   m
+                   (let ((xi (exact->inexact (vector-ref x32 i))))
+                     (lp (fx+ i 1)
+                         (if (and (finite? xi) (> (abs xi) m)) (abs xi) m))))))
+         (out (make-vector 17 0)))
+    (if (= amax 0.0)
+      (begin
+        (vector-set! out 0 127)
+        out)
+      (let* ((raw-exp (inexact->exact (ceiling (/ (log (/ amax 6.0)) (log 2.0)))))
+             (sh-exp (cond ((fx< raw-exp -127) -127)
+                           ((fx> raw-exp 125) 125)
+                           (else raw-exp)))
+             (e (fx+ sh-exp 127))
+             (scale (oracle-e8m0-to-f32 e))
+             (inv-s (if (> scale 0.0) (/ 1.0 scale) 0.0)))
+        (vector-set! out 0 e)
+        (let lp ((j 0))
+          (when (fx< j 16)
+            (let ((q0 (oracle-mxfp4-pack-e2m1 (* (exact->inexact (vector-ref x32 j)) inv-s)))
+                  (q1 (oracle-mxfp4-pack-e2m1 (* (exact->inexact (vector-ref x32 (fx+ j 16))) inv-s))))
+              (vector-set! out (fx+ 1 j) (fxior (fxand q0 #xf) (fxarithmetic-shift-left (fxand q1 #xf) 4))))
+            (lp (fx+ j 1))))
+        out))))
 
 ;; Decode one 17-byte `block_mxfp4` (`byte 0 = E8M0`, `bytes 1..16 = qs`)
 ;; into 32 exact FP32-equivalent flonums (`lo = [0..15]`, `hi = [16..31]`).
