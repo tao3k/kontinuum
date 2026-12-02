@@ -93,11 +93,15 @@ inline void kont_msl_ext_fused_swiglu_8x32_body(
             simdgroup_load(w_m, &sW[sg_n][ks], 68, ulong2(0, 0), true);
             simdgroup_multiply_accumulate(acc_g, a_m, w_m, acc_g);
         }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
+        /* ADR-0038 (Lean Thm 169): Each simdgroup `sg` exclusively writes & reads
+         * `sW[sg*8 .. sg*8+7]` while `sA` is read-only across Pass 1 -> Pass 2.
+         * Replacing Pass-2 `threadgroup_barrier` with `simdgroup_barrier` halves
+         * cross-simdgroup stalls while keeping literal 0-ULP (`memcmp == 0`). */
+        simdgroup_barrier(mem_flags::mem_threadgroup);
 
-        /* Pass 2: Up weights (reuses resident sA & sW!) */
+        /* Pass 2: Up weights (reuses resident sA & disjoint per-sg sW slice!) */
         Loader::load_16(W_up, p.scale_off_up, ng, p.F, kb32, p.H, hw, &sW[r_w][sw_c]);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
+        simdgroup_barrier(mem_flags::mem_threadgroup);
 
         #pragma unroll
         for (uint ks = 0u; ks < 64u; ks += 8u) {

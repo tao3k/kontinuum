@@ -60,6 +60,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/runtime/portable-state-moe-4sg-and-cuda-core-parallel.org][Runtime — State-Aware Portable Cross-Node Checkpoints, Zero-Churn Parallel CPU MLA/MoE, Metal 4-Simdgroup 8x64 AMX MoE & Parallel CUDA Core Kernels]]
 - [[file:../dev/architecture/adr-0037-piecewise-graph-capture-cbmc-and-pbt-assurance.org][ADR 0037 — Piecewise Graph Capture, 128-Bit Vectorized Metal Loads, CBMC Bit-Accurate C11/PSO Verification & Official :clan/poo/testing PBT]]
 - [[file:../dev/architecture/runtime/parallel-cpu-gqa-metal-amx-mla-and-cuda-parity.org][Compute — Parallel SIMD CPU GQA Attention, Metal Batched AMX MLA Projections & CUDA Cross-Layer Frontier Fusion]]
+- [[file:../dev/architecture/adr-0038-direct-a-amx-prefill-fast-commodity-decode-and-cbmc-ring-ledger.org][ADR 0038 — Direct-A 64x64 (BK=64) AMX Prefill, Barrier-Halved 8x32 Fusion, FastCommodity Zero-SRAM B=1 Decode & CBMC/PBT Ring+Ledger]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

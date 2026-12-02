@@ -114,6 +114,10 @@ static void encode_gemm(kont_metal_runtime_t *rt,
         w_dt == KONT_DTYPE_Q6_K || w_dt == KONT_DTYPE_MXFP4 ||
         w_dt == KONT_DTYPE_PTQ1_0) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
+        if (!deterministic_gemm && B == 1u &&
+            kont_metal_encode_ext_fast_gemv(rt, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K, deterministic_gemm)) {
+            return;
+        }
         kont_metal_encode_gemm_ext_ex(rt, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K);
         return;
     }
@@ -508,6 +512,20 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     }
                     break;
                 case KONT_GRAPH_OP_QKV_PROJ:
+                    if (!deterministic_gemm && B == 1u &&
+                        kont_frontier_ext_dtype_slot(ml->wq_dt) >= 0 &&
+                        ml->wq_dt == ml->wk_dt && ml->wk_dt == ml->wv_dt) {
+                        id<MTLBuffer> ws[3] = { ml->wq, ml->wk, ml->wv };
+                        id<MTLBuffer> cs[3] = { mc->buf_Q, mc->buf_K, mc->buf_V };
+                        kont_dtype_t dts[3] = { ml->wq_dt, ml->wk_dt, ml->wv_dt };
+                        uint64_t so[3]      = { ml->wq_scale_off, ml->wk_scale_off, ml->wv_scale_off };
+                        uint32_t ns[3]      = { H, KV, KV };
+                        if (kont_metal_encode_ext_fast_multi_proj(rt, ensure_enc(cb, &active_enc),
+                                                                  mc->buf_XB, 3u, ws, cs, dts, so, ns,
+                                                                  B, H, deterministic_gemm)) {
+                            break;
+                        }
+                    }
                     if ((deterministic_gemm || kont_frontier_ext_dtype_slot(ml->wq_dt) >= 0) &&
                         B <= 48u && ml->wq_dt == ml->wk_dt && ml->wk_dt == ml->wv_dt &&
                         kont_metal_encode_fused_qkv_ex(rt, ensure_enc(cb, &active_enc),
@@ -630,7 +648,16 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     }
                     break;
                 case KONT_GRAPH_OP_DENSE_SWIGLU_FFN:
-                    if ((deterministic_gemm || kont_frontier_ext_dtype_slot(ml->w_gate_dt) >= 0) &&
+                    if (!deterministic_gemm && B == 1u &&
+                        kont_frontier_ext_dtype_slot(ml->w_gate_dt) >= 0 &&
+                        ml->w_gate_dt == ml->w_up_dt &&
+                        kont_metal_encode_ext_fast_swiglu(rt, ensure_enc(cb, &active_enc),
+                                                          mc->buf_XB, ml->w_gate, ml->w_up, mc->buf_HB,
+                                                          ml->w_gate_dt, ml->w_gate_scale_off,
+                                                          ml->w_up_dt,   ml->w_up_scale_off,
+                                                          B, F, H, deterministic_gemm)) {
+                        /* ADR-0038 FastCommodity 0-SRAM Fused Gate+Up+SwiGLU (B == 1). */
+                    } else if ((deterministic_gemm || kont_frontier_ext_dtype_slot(ml->w_gate_dt) >= 0) &&
                         ml->w_gate_dt == ml->w_up_dt &&
                         kont_metal_encode_fused_gate_up_swiglu_ex(rt, ensure_enc(cb, &active_enc),
                                                                   mc->buf_XB, ml->w_gate, ml->w_up, mc->buf_HB,

@@ -18,6 +18,7 @@
 #include "shaders_dequant_traits.h"
 #include "shaders_quant_ext.h"
 #include "shaders_fused_ext.h"
+#include "shaders_decode_fast.h"
 #include "shaders_fused_p3.h"
 #include "shaders_p3b_decode.h"
 #include "shaders_lineage_gqa.h"
@@ -94,6 +95,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 kKontinuumMslDequantTraitsPart,
                 kKontinuumMslQuantExtPart,
                 kKontinuumMslFusedExtPart,
+                kKontinuumMslDecodeFastPart,
                 kKontinuumMslFusedP3Part,
                 kKontinuumMslP3bDecodePart,
                 kKontinuumMslLineageGqaPart,
@@ -143,6 +145,10 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                         NSString *m_name = [NSString stringWithFormat:@"kont_msl_ext_fused_multi_%@_%@", ext_names[ei], multi_names[fi]];
                         g_metal_rt.pso_ext_fused_multi[ei][fi] = compile_pso(dev, lib, m_name);
                     }
+                    g_metal_rt.pso_ext_64x64_dirA[ei]  = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_gemm_%@_tiled_64x64_dirA", ext_names[ei]]);
+                    g_metal_rt.pso_ext_fast_gemv[ei]   = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_fast_gemv_%@", ext_names[ei]]);
+                    g_metal_rt.pso_ext_fast_swiglu[ei] = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_fast_fused_swiglu_%@", ext_names[ei]]);
+                    g_metal_rt.pso_ext_fast_multi[ei]  = compile_pso(dev, lib, [NSString stringWithFormat:@"kont_msl_fast_fused_multi_%@", ext_names[ei]]);
                 }
             }
             g_metal_rt.pso_gemm_f16_8x32             = compile_pso(dev, lib, @"kont_msl_gemm_f16_0ulp_8x32");
@@ -211,6 +217,10 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 }
                 for (int fi = 0; fi < 3; ++fi) {
                     if (!g_metal_rt.pso_ext_fused_multi[ei][fi]) ext_tiled_ok = 0;
+                }
+                if (!g_metal_rt.pso_ext_64x64_dirA[ei] || !g_metal_rt.pso_ext_fast_gemv[ei] ||
+                    !g_metal_rt.pso_ext_fast_swiglu[ei] || !g_metal_rt.pso_ext_fast_multi[ei]) {
+                    ext_tiled_ok = 0;
                 }
             }
 

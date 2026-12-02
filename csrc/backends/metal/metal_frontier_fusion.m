@@ -101,6 +101,90 @@ int kont_metal_encode_ext_fused_multi_proj(kont_metal_runtime_t *rt, id<MTLCompu
     return 1;
 }
 
+static int fast_decode_k_ok(kont_dtype_t w_dt, uint32_t K) {
+    if (K == 0u || (K & 15u) != 0u) return 0;
+    kont_ext_tile_plan_t tp;
+    return kont_frontier_select_ext_tile(w_dt, 1u, 16u, K, &tp);
+}
+
+/* ADR-0038 FastCommodity (`deterministic_gemm == 0 && B == 1` ONLY; fail-closed 0 under `Audit0ULP`). */
+int kont_metal_encode_ext_fast_gemv(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                    id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                    kont_dtype_t w_dt, uint64_t scale_off,
+                                    uint32_t B, uint32_t N, uint32_t K, int32_t deterministic_gemm) {
+    if (deterministic_gemm || !rt || !enc || !bufA || !bufW || !bufC ||
+        B != 1u || N == 0u || !fast_decode_k_ok(w_dt, K)) return 0;
+    int ei = kont_frontier_ext_dtype_slot(w_dt);
+    if (ei < 0 || !rt->pso_ext_fast_gemv[ei]) return 0;
+    host_q4_gemm_params_t p = { scale_off, 1u, N, K, 0u };
+    [enc setComputePipelineState:rt->pso_ext_fast_gemv[ei]];
+    [enc setBuffer:bufA offset:0 atIndex:0];
+    [enc setBuffer:bufW offset:0 atIndex:1];
+    [enc setBuffer:bufC offset:0 atIndex:2];
+    [enc setBytes:&p length:sizeof(p) atIndex:3];
+    [enc dispatchThreadgroups:MTLSizeMake((N + 3u) / 4u, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+    return 1;
+}
+
+int kont_metal_encode_ext_fast_swiglu(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                      id<MTLBuffer> bufA, id<MTLBuffer> bufWGate,
+                                      id<MTLBuffer> bufWUp, id<MTLBuffer> bufHB,
+                                      kont_dtype_t gate_dt, uint64_t gate_scale_off,
+                                      kont_dtype_t up_dt,   uint64_t up_scale_off,
+                                      uint32_t B, uint32_t F, uint32_t H, int32_t deterministic_gemm) {
+    if (deterministic_gemm || !rt || !enc || !bufA || !bufWGate || !bufWUp || !bufHB ||
+        gate_dt != up_dt || B != 1u || F == 0u || !fast_decode_k_ok(gate_dt, H)) return 0;
+    int ei = kont_frontier_ext_dtype_slot(gate_dt);
+    if (ei < 0 || !rt->pso_ext_fast_swiglu[ei]) return 0;
+    host_ext_fused_swiglu_params_t p = { gate_scale_off, up_scale_off, 1u, F, H, 0u };
+    [enc setComputePipelineState:rt->pso_ext_fast_swiglu[ei]];
+    [enc setBuffer:bufA     offset:0 atIndex:0];
+    [enc setBuffer:bufWGate offset:0 atIndex:1];
+    [enc setBuffer:bufWUp   offset:0 atIndex:2];
+    [enc setBuffer:bufHB    offset:0 atIndex:3];
+    [enc setBytes:&p length:sizeof(p) atIndex:4];
+    [enc dispatchThreadgroups:MTLSizeMake((F + 3u) / 4u, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+    return 1;
+}
+
+int kont_metal_encode_ext_fast_multi_proj(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                          id<MTLBuffer> bufA, uint32_t n_projs,
+                                          id<MTLBuffer> const *bufWs, id<MTLBuffer> const *bufCs,
+                                          const kont_dtype_t *dts, const uint64_t *scale_offs,
+                                          const uint32_t *Ns, uint32_t B, uint32_t K,
+                                          int32_t deterministic_gemm) {
+    if (deterministic_gemm || !rt || !enc || !bufA || !bufWs || !bufCs || !dts || !Ns ||
+        n_projs < 2u || n_projs > 4u || B != 1u || !fast_decode_k_ok(dts[0], K)) return 0;
+    int ei = kont_frontier_ext_dtype_slot(dts[0]);
+    if (ei < 0 || !rt->pso_ext_fast_multi[ei]) return 0;
+    host_ext_fused_multi_params_t p;
+    memset(&p, 0, sizeof(p));
+    uint32_t cum = 0u;
+    for (uint32_t i = 0u; i < n_projs; ++i) {
+        if (dts[i] != dts[0] || Ns[i] == 0u || !bufWs[i] || !bufCs[i]) return 0;
+        uint32_t ti = (Ns[i] + 3u) / 4u;
+        if (ti == 0u || cum > UINT32_MAX - ti) return 0;
+        cum += ti;
+        p.scale_off[i] = scale_offs ? scale_offs[i] : 0ULL;
+        p.N[i]         = Ns[i];
+        p.tile_end[i]  = cum;
+    }
+    for (uint32_t i = n_projs; i < 4u; ++i) p.tile_end[i] = cum;
+    p.B = B; p.K = K; p.n_projs = n_projs;
+    [enc setComputePipelineState:rt->pso_ext_fast_multi[ei]];
+    [enc setBuffer:bufA offset:0 atIndex:0];
+    for (uint32_t i = 0u; i < 4u; ++i) {
+        [enc setBuffer:(i < n_projs ? bufWs[i] : bufWs[0]) offset:0 atIndex:(1u + i)];
+        [enc setBuffer:(i < n_projs ? bufCs[i] : bufCs[0]) offset:0 atIndex:(5u + i)];
+    }
+    [enc setBytes:&p length:sizeof(p) atIndex:9];
+    [enc dispatchThreadgroups:MTLSizeMake(cum, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+    return 1;
+}
+
 static id<MTLBuffer> make_test_weight_buf(id<MTLDevice> dev, kont_dtype_t dt,
                                           uint32_t rows, uint32_t cols, uint32_t seed,
                                           int use_fp8_block_scale, uint64_t *scale_off_out) {
@@ -272,6 +356,69 @@ int32_t kont_metal_verify_frontier_fusion_0ulp(void) {
                 }
                 for (uint32_t p = 0u; p < 4u; ++p) {
                     if (memcmp(bufCsR[p].contents, bufCsF[p].contents, (size_t)B * Ns[p] * sizeof(float)) != 0) {
+                        free(b1_swiglu_ref); return 0;
+                    }
+                }
+            }
+
+            /* D. ADR-0038: Verify Direct-A `64x64_dirA_bk64` == `8x32` (0-ULP memcmp == 0)
+             *    AND `FastCommodity` 0-SRAM GEMV/SwiGLU/Multi-Proj parity (< 1e-4) +
+             *    fail-closed `Audit0ULP` (`deterministic_gemm == 1`) rejection! */
+            {
+                const uint32_t B64 = 64u, N64 = 256u;
+                uint64_t w64_off = 0ULL;
+                id<MTLBuffer> bufA64 = [rt->device newBufferWithLength:(size_t)B64 * K * sizeof(float) options:MTLResourceStorageModeShared];
+                id<MTLBuffer> bufW64 = make_test_weight_buf(rt->device, dt, N64, K, 400u + (uint32_t)di * 13u, sc, &w64_off);
+                id<MTLBuffer> bufC64A = [rt->device newBufferWithLength:(size_t)B64 * N64 * sizeof(float) options:MTLResourceStorageModeShared];
+                id<MTLBuffer> bufC64B = [rt->device newBufferWithLength:(size_t)B64 * N64 * sizeof(float) options:MTLResourceStorageModeShared];
+                id<MTLBuffer> bufFastG = [rt->device newBufferWithLength:(size_t)N64 * sizeof(float) options:MTLResourceStorageModeShared];
+                id<MTLBuffer> bufFastS = [rt->device newBufferWithLength:(size_t)F   * sizeof(float) options:MTLResourceStorageModeShared];
+                id<MTLBuffer> bufRef1S = [rt->device newBufferWithLength:(size_t)F   * sizeof(float) options:MTLResourceStorageModeShared];
+                if (!bufA64 || !bufW64 || !bufC64A || !bufC64B || !bufFastG || !bufFastS || !bufRef1S) {
+                    free(b1_swiglu_ref); return 0;
+                }
+                float *a64 = (float *)bufA64.contents;
+                for (uint32_t b = 0u; b < B64; ++b)
+                    for (uint32_t k = 0u; k < K; ++k)
+                        a64[(size_t)b * K + k] = sinf((float)(b * 17u + k + 3u) * 0.031f);
+
+                id<MTLCommandBuffer> cb = [rt->queue commandBuffer];
+                id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+                /* Fail-closed: `deterministic_gemm == 1` OR `B > 1` MUST reject FastCommodity kernels! */
+                if (kont_metal_encode_ext_fast_gemv(rt, enc, bufA64, bufW64, bufFastG, dt, w64_off, 1u, N64, K, 1) != 0 ||
+                    kont_metal_encode_ext_fast_gemv(rt, enc, bufA64, bufW64, bufFastG, dt, w64_off, 2u, N64, K, 0) != 0 ||
+                    kont_metal_encode_ext_fast_swiglu(rt, enc, bufA64, bufWG, bufWU, bufFastS, dt, sg_off, dt, su_off, 1u, F, K, 1) != 0) {
+                    [enc endEncoding]; free(b1_swiglu_ref); return 0;
+                }
+                /* 64x64_dirA (via `kont_metal_encode_gemm_ext_ex`) vs `8x32` directly */
+                if (!kont_metal_encode_gemm_ext_ex(rt, enc, bufA64, bufW64, bufC64A, dt, w64_off, B64, N64, K)) {
+                    [enc endEncoding]; free(b1_swiglu_ref); return 0;
+                }
+                int ei = kont_frontier_ext_dtype_slot(dt);
+                host_q4_gemm_params_t p8 = { w64_off, B64, N64, K, 0u };
+                [enc setComputePipelineState:rt->pso_ext_tiled[ei][KONT_EXT_TILE_8X32]];
+                [enc setBuffer:bufA64 offset:0 atIndex:0]; [enc setBuffer:bufW64 offset:0 atIndex:1];
+                [enc setBuffer:bufC64B offset:0 atIndex:2]; [enc setBytes:&p8 length:sizeof(p8) atIndex:3];
+                [enc dispatchThreadgroups:MTLSizeMake(N64 / 32u, B64 / 8u, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+                /* FastCommodity B=1 GEMV & Fused SwiGLU parity vs Audit0ULP */
+                if (!kont_metal_encode_ext_fast_gemv(rt, enc, bufA64, bufW64, bufFastG, dt, w64_off, 1u, N64, K, 0) ||
+                    !kont_metal_encode_ext_fast_swiglu(rt, enc, bufA64, bufWG, bufWU, bufFastS, dt, sg_off, dt, su_off, 1u, F, K, 0) ||
+                    !kont_metal_encode_ext_fused_swiglu(rt, enc, bufA64, bufWG, bufWU, bufRef1S, dt, sg_off, dt, su_off, 1u, F, K)) {
+                    [enc endEncoding]; free(b1_swiglu_ref); return 0;
+                }
+                [enc endEncoding]; [cb commit]; [cb waitUntilCompleted];
+                if (memcmp(bufC64A.contents, bufC64B.contents, (size_t)B64 * N64 * sizeof(float)) != 0) {
+                    free(b1_swiglu_ref); return 0;
+                }
+                const float *fg = (const float *)bufFastG.contents, *rg = (const float *)bufC64A.contents;
+                for (size_t i = 0; i < (size_t)N64; ++i) {
+                    if (fabsf(fg[i] - rg[i]) > 1e-4f + 1e-5f * fabsf(rg[i])) {
+                        free(b1_swiglu_ref); return 0;
+                    }
+                }
+                const float *fs = (const float *)bufFastS.contents, *rs = (const float *)bufRef1S.contents;
+                for (size_t i = 0; i < (size_t)F; ++i) {
+                    if (fabsf(fs[i] - rs[i]) > 1e-4f + 1e-5f * fabsf(rs[i])) {
                         free(b1_swiglu_ref); return 0;
                     }
                 }

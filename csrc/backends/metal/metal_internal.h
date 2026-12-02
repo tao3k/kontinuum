@@ -46,6 +46,11 @@ typedef struct {
     /* ADR-0035 Zero-Spill BK=64 Fused `Gate+Up+SwiGLU` ([0:8x32, 1:16x64]) & `Multi-Proj` ([0:8x32, 1:16x64, 2:32x64]). */
     id<MTLComputePipelineState> pso_ext_fused_swiglu[7][2];
     id<MTLComputePipelineState> pso_ext_fused_multi[7][3];
+    /* ADR-0038 Direct-A Zero-Copy `64x64` (`BK=64`, `16.0 KB`, 0-ULP) & `FastCommodity` 0-SRAM decode (`B == 1`). */
+    id<MTLComputePipelineState> pso_ext_64x64_dirA[7];
+    id<MTLComputePipelineState> pso_ext_fast_gemv[7];
+    id<MTLComputePipelineState> pso_ext_fast_swiglu[7];
+    id<MTLComputePipelineState> pso_ext_fast_multi[7];
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
     id<MTLComputePipelineState> pso_gemm_f16_8x64;
     id<MTLComputePipelineState> pso_gemm_f16_16x64;
@@ -379,6 +384,23 @@ int                   kont_metal_encode_ext_fused_multi_proj(kont_metal_runtime_
                                                              id<MTLBuffer> const *bufWs, id<MTLBuffer> const *bufCs,
                                                              const kont_dtype_t *dts, const uint64_t *scale_offs,
                                                              const uint32_t *Ns, uint32_t B, uint32_t K);
+/* ADR-0038 FastCommodity (`deterministic_gemm == 0` ONLY; fail-closed 0 under `Audit0ULP`). */
+int                   kont_metal_encode_ext_fast_gemv(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                      id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
+                                                      kont_dtype_t w_dt, uint64_t scale_off,
+                                                      uint32_t B, uint32_t N, uint32_t K, int32_t deterministic_gemm);
+int                   kont_metal_encode_ext_fast_swiglu(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                        id<MTLBuffer> bufA, id<MTLBuffer> bufWGate,
+                                                        id<MTLBuffer> bufWUp, id<MTLBuffer> bufHB,
+                                                        kont_dtype_t gate_dt, uint64_t gate_scale_off,
+                                                        kont_dtype_t up_dt,   uint64_t up_scale_off,
+                                                        uint32_t B, uint32_t F, uint32_t H, int32_t deterministic_gemm);
+int                   kont_metal_encode_ext_fast_multi_proj(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                            id<MTLBuffer> bufA, uint32_t n_projs,
+                                                            id<MTLBuffer> const *bufWs, id<MTLBuffer> const *bufCs,
+                                                            const kont_dtype_t *dts, const uint64_t *scale_offs,
+                                                            const uint32_t *Ns, uint32_t B, uint32_t K,
+                                                            int32_t deterministic_gemm);
 int32_t               kont_metal_verify_frontier_fusion_0ulp(void);
 int32_t               kont_metal_verify_moe_grouped_fused_0ulp(void);
 int32_t               kont_metal_verify_0ulp_ext(kont_dtype_t w_dtype, uint32_t dim, uint32_t batch_size);

@@ -184,11 +184,16 @@ int kont_metal_encode_gemm_ext_ex(kont_metal_runtime_t *rt, id<MTLComputeCommand
     kont_ext_tile_plan_t tp;
     if (ei < 0 || !rt || !enc || !kont_frontier_select_ext_tile(w_dt, B, N, K, &tp)) return 0;
 
-    /* ADR-0021 & ADR-0035 (Quint #29 & #43; Lean Thms 100--102, 156):
-     * Geometry-driven 5-tile AMX dispatch (`1sg_8x16` tiny, `8x64` high-occupancy
-     * decode/speculative, `16x64`/`32x64`/`64x64` prefill). Every tile executes
-     * identical K=0..K-1 step-8 simdgroup_float8x8 MMA -> literal 0-ULP! */
+    /* ADR-0021, ADR-0035 & ADR-0038 (Quint #29, #43, #46; Lean Thms 100--102, 156, 168):
+     * Geometry-driven 5-tile AMX dispatch + interior Direct-A `64x64` (`BK=64`, `16.0 KB`
+     * TG SRAM, zero `sA` copy, 2x fewer barriers). Every tile executes identical K=0..K-1
+     * step-8 `simdgroup_float8x8` MMA -> literal 0-ULP (`memcmp == 0`)! */
     id<MTLComputePipelineState> pso = rt->pso_ext_tiled[ei][tp.tile_id];
+    if (tp.tile_id == (uint32_t)KONT_EXT_TILE_64X64 &&
+        (B & 63u) == 0u && (N & 63u) == 0u && (K & 63u) == 0u &&
+        rt->pso_ext_64x64_dirA[ei]) {
+        pso = rt->pso_ext_64x64_dirA[ei];
+    }
     if (!pso) return 0;
 
     host_q4_gemm_params_t p = {scale_off, B, N, K, 0u};

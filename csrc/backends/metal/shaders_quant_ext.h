@@ -320,8 +320,13 @@ inline void kont_msl_ext_gemm_8x32_body(
 
     if (va) {
         uint co = (tid & 15u) << 1u;
-        if (n0 + co      < p.N) C[ulong(bg) * ulong(p.N) + ulong(n0 + co)]      = sOut[r_a * 32u + co];
-        if (n0 + co + 1u < p.N) C[ulong(bg) * ulong(p.N) + ulong(n0 + co + 1u)] = sOut[r_a * 32u + co + 1u];
+        if ((p.N & 1u) == 0u && n0 + co + 1u < p.N) {
+            *(device float2*)(C + ulong(bg) * ulong(p.N) + ulong(n0 + co)) =
+                *(threadgroup float2*)(&sOut[r_a * 32u + co]);
+        } else {
+            if (n0 + co      < p.N) C[ulong(bg) * ulong(p.N) + ulong(n0 + co)]      = sOut[r_a * 32u + co];
+            if (n0 + co + 1u < p.N) C[ulong(bg) * ulong(p.N) + ulong(n0 + co + 1u)] = sOut[r_a * 32u + co + 1u];
+        }
     }
 }
 
@@ -604,6 +609,72 @@ inline void kont_msl_ext_gemm_64x64_body(
     }
 }
 
+/* ADR-0038: Direct-A Zero-Copy `64x64` (`BK=64`, `sW[64][64] = 16,384 B <= 16 KB`):
+ *   - Eliminates `sA[64][36]` completely (doubles TG occupancy to 2 TGs/core).
+ *   - All 256 threads load 64x64 full 128B BF16 cache lines with 2x fewer barriers.
+ *   - Exact step-8 `simdgroup_float8x8` MMA order -> literal 0-ULP (`memcmp == 0`)!
+ *   - Caller guarantees interior alignment: `B % 64 == 0 && N % 64 == 0 && K % 64 == 0`. */
+template <typename Loader>
+inline void kont_msl_ext_gemm_64x64_dirA_body(
+    device const float* A, device const uchar* W, device float* C,
+    constant Q4GemmParams& p, uint2 tgid, uint tid, uint sg,
+    threadgroup float (&sW)[64][64])
+{
+    uint b0 = tgid.y * 64u;
+    uint n0 = tgid.x * 64u;
+    if (b0 >= p.B || n0 >= p.N) return;
+
+    simdgroup_float8x8 c00 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c01 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c02 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c03 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c10 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c11 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c12 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 c13 = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+
+    uint sg_m = (sg >> 1u) * 16u;
+    uint sg_n = (sg & 1u) * 32u;
+    uint r_w  = tid >> 2u;
+    uint bi   = (tid >> 1u) & 1u;
+    uint hw   = tid & 1u;
+
+    for (uint k_base = 0u; k_base < p.K; k_base += 64u) {
+        Loader::load_16(W, p.qs_offset_bytes, n0 + r_w, p.N,
+                        k_base + (bi << 5u), p.K, hw, &sW[r_w][(bi << 5u) + (hw << 4u)]);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+
+        #pragma unroll
+        for (uint ks = 0u; ks < 64u; ks += 8u) {
+            simdgroup_float8x8 a0, a1, w0, w1, w2, w3;
+            simdgroup_load(a0, A + ulong(b0 + sg_m + 0u) * ulong(p.K) + ulong(k_base + ks), ulong(p.K));
+            simdgroup_load(a1, A + ulong(b0 + sg_m + 8u) * ulong(p.K) + ulong(k_base + ks), ulong(p.K));
+            simdgroup_load(w0, &sW[sg_n +  0u][ks], 64, ulong2(0, 0), true);
+            simdgroup_load(w1, &sW[sg_n +  8u][ks], 64, ulong2(0, 0), true);
+            simdgroup_load(w2, &sW[sg_n + 16u][ks], 64, ulong2(0, 0), true);
+            simdgroup_load(w3, &sW[sg_n + 24u][ks], 64, ulong2(0, 0), true);
+            simdgroup_multiply_accumulate(c00, a0, w0, c00);
+            simdgroup_multiply_accumulate(c01, a0, w1, c01);
+            simdgroup_multiply_accumulate(c02, a0, w2, c02);
+            simdgroup_multiply_accumulate(c03, a0, w3, c03);
+            simdgroup_multiply_accumulate(c10, a1, w0, c10);
+            simdgroup_multiply_accumulate(c11, a1, w1, c11);
+            simdgroup_multiply_accumulate(c12, a1, w2, c12);
+            simdgroup_multiply_accumulate(c13, a1, w3, c13);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+
+    simdgroup_store(c00, C + ulong(b0 + sg_m + 0u) * ulong(p.N) + ulong(n0 + sg_n +  0u), ulong(p.N));
+    simdgroup_store(c01, C + ulong(b0 + sg_m + 0u) * ulong(p.N) + ulong(n0 + sg_n +  8u), ulong(p.N));
+    simdgroup_store(c02, C + ulong(b0 + sg_m + 0u) * ulong(p.N) + ulong(n0 + sg_n + 16u), ulong(p.N));
+    simdgroup_store(c03, C + ulong(b0 + sg_m + 0u) * ulong(p.N) + ulong(n0 + sg_n + 24u), ulong(p.N));
+    simdgroup_store(c10, C + ulong(b0 + sg_m + 8u) * ulong(p.N) + ulong(n0 + sg_n +  0u), ulong(p.N));
+    simdgroup_store(c11, C + ulong(b0 + sg_m + 8u) * ulong(p.N) + ulong(n0 + sg_n +  8u), ulong(p.N));
+    simdgroup_store(c12, C + ulong(b0 + sg_m + 8u) * ulong(p.N) + ulong(n0 + sg_n + 16u), ulong(p.N));
+    simdgroup_store(c13, C + ulong(b0 + sg_m + 8u) * ulong(p.N) + ulong(n0 + sg_n + 24u), ulong(p.N));
+}
+
 #define KONT_DEFINE_EXT_TILED_KERNELS(NAME, LOADER) \
 kernel void kont_msl_gemm_##NAME##_tiled_1sg_8x16( \
     device const float* A [[buffer(0)]], device const uchar* W [[buffer(1)]], \
@@ -643,6 +714,14 @@ kernel void kont_msl_gemm_##NAME##_tiled_64x64( \
     uint sg [[simdgroup_index_in_threadgroup]]) { \
     threadgroup float sA[64][36]; threadgroup float sW[64][36]; \
     kont_msl_ext_gemm_64x64_body<LOADER>(A, W, C, p, tgid, tid, sg, sA, sW); \
+} \
+kernel void kont_msl_gemm_##NAME##_tiled_64x64_dirA( \
+    device const float* A [[buffer(0)]], device const uchar* W [[buffer(1)]], \
+    device float* C [[buffer(2)]], constant Q4GemmParams& p [[buffer(3)]], \
+    uint2 tgid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]], \
+    uint sg [[simdgroup_index_in_threadgroup]]) { \
+    threadgroup float sW[64][64]; \
+    kont_msl_ext_gemm_64x64_dirA_body<LOADER>(A, W, C, p, tgid, tid, sg, sW); \
 }
 
 KONT_DEFINE_EXT_TILED_KERNELS(bf16,     KontBf16Loader)
