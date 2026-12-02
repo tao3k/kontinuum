@@ -78,6 +78,17 @@ int kont_frontier_plan_multi_proj(uint32_t n_projs, const kont_dtype_t *dts,
                                   const uint32_t *Ns, uint32_t B, uint32_t K,
                                   kont_multi_proj_plan_t *out);
 
+/* Cross-backend 9-dtype heterogeneous multi-projection planner (ADR-0036):
+ * Supports ALL 9 weight dtypes (`F32`, `F16`, `Q4_0`, `BF16`, `FP8_E4M3`,
+ * `Q8_0`, `Q4_K_M`, `Q6_K`, `MXFP4`), arbitrary unaligned `Ns[i] > 0`, and
+ * heterogeneous per-projection dtypes (`dts[i]` may differ across projections)
+ * under any fixed CTA tile `(bm, bn)` (e.g. CUDA `BM=8, BN=16`). Fail-closed
+ * whenever any projection violates `K % block_elems(dts[i]) == 0`. */
+int kont_frontier_plan_multi_proj_9dt(uint32_t n_projs, const kont_dtype_t *dts,
+                                      const uint32_t *Ns, uint32_t B, uint32_t K,
+                                      uint32_t bm, uint32_t bn,
+                                      kont_multi_proj_plan_t *out);
+
 /* Portable C11 plan-invariant self-verifier (runs on all POSIX/Linux/macOS CI). */
 int32_t kont_verify_frontier_fusion_plan_c11(void);
 

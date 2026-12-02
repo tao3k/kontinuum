@@ -266,4 +266,196 @@ static int verify_cuda_parallel_ssm_oversized_and_bounded_smem(void) {
     return 0;
 }
 
+static uint8_t *alloc_fp8_2d_packed_ci(const float *src, uint32_t rows, uint32_t cols,
+                                       uint32_t br, uint32_t bc, float scale_bias,
+                                       uint64_t *scale_off_out) {
+    uint32_t srows = (rows + br - 1u) / br;
+    uint32_t scols = (cols + bc - 1u) / bc;
+    size_t fp8_bytes = (size_t)rows * cols;
+    size_t afp8 = (fp8_bytes + 15u) & ~(size_t)15u;
+    size_t sbytes = (size_t)srows * scols * sizeof(float);
+    uint8_t *buf = (uint8_t *)std::calloc(1u, afp8 + 16u + sbytes);
+    if (!buf) return NULL;
+    if (!kont_quantize_f32_to_dtype(src, rows, cols, KONT_DTYPE_FP8_E4M3, buf)) {
+        std::free(buf);
+        return NULL;
+    }
+    uint32_t meta[4] = { br, bc, scols, 0u };
+    std::memcpy(buf + afp8, meta, sizeof(meta));
+    float *sc = (float *)(buf + afp8 + 16u);
+    for (uint32_t i = 0u; i < srows * scols; ++i) {
+        sc[i] = scale_bias + 0.03f * (float)((i % 7u) + 1u);
+    }
+    *scale_off_out = (uint64_t)afp8;
+    return buf;
+}
+
+static int verify_cuda_frontier_fusion_9dt_0ulp(void) {
+    /* 1. Bounded CTA shared memory ceilings (strictly <= 48 KiB) */
+    CHECK(KONT_CU_MULTI_PROJ_SMEM_BYTES   == 3072u && KONT_CU_MULTI_PROJ_SMEM_BYTES   <= 49152u);
+    CHECK(KONT_CU_FUSED_SWIGLU_SMEM_BYTES == 5120u && KONT_CU_FUSED_SWIGLU_SMEM_BYTES <= 49152u);
+
+    const uint32_t B_list[3] = { 1u, 4u, 13u };
+    const uint32_t Bmax = 13u, K = 256u, F = 273u; /* Unaligned F=273 */
+    const uint32_t Ns[4] = { 273u, 137u, 19u, 65u }; /* Arbitrary unaligned widths */
+    const uint32_t E = 8u, Ktop = 2u;
+
+    std::vector<float> A((size_t)Bmax * K);
+    for (size_t i = 0; i < A.size(); ++i) A[i] = 0.28f * std::sin((float)(i + 1u) * 0.071f);
+
+    std::vector<float> Wg_f((size_t)F * K), Wu_f((size_t)F * K);
+    for (size_t i = 0; i < Wg_f.size(); ++i) Wg_f[i] = 0.09f * std::sin((float)(i + 3u) * 0.037f);
+    for (size_t i = 0; i < Wu_f.size(); ++i) Wu_f[i] = 0.08f * std::cos((float)(i + 5u) * 0.041f);
+
+    std::vector<float> Wp_f[4];
+    for (int pi = 0; pi < 4; ++pi) {
+        Wp_f[pi].resize((size_t)Ns[pi] * K);
+        for (size_t i = 0; i < Wp_f[pi].size(); ++i)
+            Wp_f[pi][i] = 0.07f * std::sin((float)(i + (size_t)(pi + 1) * 19u) * (0.029f + 0.004f * (float)pi));
+    }
+
+    static const kont_dtype_t dtypes[9] = {
+        KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q4_0, KONT_DTYPE_BF16,
+        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K,
+        KONT_DTYPE_MXFP4
+    };
+
+    /* 2. Exhaustive 9-dtype Fused Gate+Up+SwiGLU (including 2D FP8 independent scales):
+     *    memcmp==0 vs unfused AND B=1 == B=4 == B=13! */
+    for (int di = 0; di < 9; ++di) {
+        kont_dtype_t dt = dtypes[di];
+        uint64_t off_g = 0ULL, off_u = 0ULL;
+        uint8_t *wg = (dt == KONT_DTYPE_FP8_E4M3)
+            ? alloc_fp8_2d_packed_ci(Wg_f.data(), F, K, 64u, 64u, 0.75f, &off_g)
+            : alloc_quant_mat_ci(Wg_f.data(), F, K, dt, &off_g);
+        uint8_t *wu = (dt == KONT_DTYPE_FP8_E4M3)
+            ? alloc_fp8_2d_packed_ci(Wu_f.data(), F, K, 64u, 64u, 1.15f, &off_u)
+            : alloc_quant_mat_ci(Wu_f.data(), F, K, dt, &off_u);
+        CHECK(wg && wu);
+
+        std::vector<float> b1_fused(F, 0.0f);
+        for (int bi = 0; bi < 3; ++bi) {
+            uint32_t B = B_list[bi];
+            std::vector<float> hb_fused((size_t)B * F, 0.0f);
+            std::vector<float> hb_ref((size_t)B * F, 0.0f), hb2_ref((size_t)B * F, 0.0f);
+            cu_launch_fused_gate_up_swiglu_9dt(NULL, A.data(), wg, wu, hb_fused.data(),
+                                               B, F, K, (uint32_t)dt, off_g, (uint32_t)dt, off_u);
+            cu_launch_gemm_tiled(NULL, A.data(), wg, hb_ref.data(),  B, F, K, (uint32_t)dt, off_g);
+            cu_launch_gemm_tiled(NULL, A.data(), wu, hb2_ref.data(), B, F, K, (uint32_t)dt, off_u);
+            kont_cu_swiglu_row_0ulp(hb_ref.data(), hb2_ref.data(), B * F);
+            CHECK(std::memcmp(hb_fused.data(), hb_ref.data(), (size_t)B * F * sizeof(float)) == 0);
+            if (bi == 0) std::memcpy(b1_fused.data(), hb_fused.data(), (size_t)F * sizeof(float));
+            else CHECK(std::memcmp(b1_fused.data(), hb_fused.data(), (size_t)F * sizeof(float)) == 0);
+        }
+        std::free(wg); std::free(wu);
+    }
+
+    /* 3. Heterogeneous 4-way Multi-Proj (`MXFP4 + 2D-FP8 + Q8_0 + BF16`) on arbitrary
+     *    unaligned widths `Ns={273, 137, 19, 65}`: memcmp==0 vs unfused & B=1==4==13! */
+    {
+        const kont_dtype_t het_dts[4] = {
+            KONT_DTYPE_MXFP4, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_BF16
+        };
+        uint8_t *Ws_alloc[4] = { NULL, NULL, NULL, NULL };
+        uint64_t offs[4] = { 0, 0, 0, 0 };
+        uint32_t dts_u32[4] = { 0, 0, 0, 0 };
+        for (int pi = 0; pi < 4; ++pi) {
+            dts_u32[pi] = (uint32_t)het_dts[pi];
+            Ws_alloc[pi] = (het_dts[pi] == KONT_DTYPE_FP8_E4M3)
+                ? alloc_fp8_2d_packed_ci(Wp_f[pi].data(), Ns[pi], K, 64u, 64u, 0.90f, &offs[pi])
+                : alloc_quant_mat_ci(Wp_f[pi].data(), Ns[pi], K, het_dts[pi], &offs[pi]);
+            CHECK(Ws_alloc[pi] != NULL);
+        }
+        const uint8_t *Ws[4] = { Ws_alloc[0], Ws_alloc[1], Ws_alloc[2], Ws_alloc[3] };
+        std::vector<float> b1_mp[4];
+        for (int bi = 0; bi < 3; ++bi) {
+            uint32_t B = B_list[bi];
+            std::vector<float> C_fused[4], C_ref[4];
+            float *Cs[4];
+            for (int pi = 0; pi < 4; ++pi) {
+                C_fused[pi].assign((size_t)B * Ns[pi], 0.0f);
+                C_ref[pi].assign((size_t)B * Ns[pi], 0.0f);
+                Cs[pi] = C_fused[pi].data();
+            }
+            cu_launch_multi_proj_9dt(NULL, A.data(), 4u, Ws, Cs, Ns, dts_u32, offs, B, K);
+            for (int pi = 0; pi < 4; ++pi) {
+                cu_launch_gemm_tiled(NULL, A.data(), Ws[pi], C_ref[pi].data(), B, Ns[pi], K, dts_u32[pi], offs[pi]);
+                CHECK(std::memcmp(C_fused[pi].data(), C_ref[pi].data(), (size_t)B * Ns[pi] * sizeof(float)) == 0);
+                if (bi == 0) b1_mp[pi].assign(C_fused[pi].begin(), C_fused[pi].begin() + Ns[pi]);
+                else CHECK(std::memcmp(b1_mp[pi].data(), C_fused[pi].data(), (size_t)Ns[pi] * sizeof(float)) == 0);
+            }
+        }
+        for (int pi = 0; pi < 4; ++pi) std::free(Ws_alloc[pi]);
+    }
+
+    /* 4. CSR Token-Grouped Active-Expert SMEM Tiled MoE Fused Gate+Up+SwiGLU + Down
+     *    across all 9 weight dtypes with sparse active subset (inactive experts skipped):
+     *    memcmp==0 vs scalar `kont_cu_moe_grouped_expert_exec_0ulp` & B=1 == B=13! */
+    {
+        const uint32_t F_exp = 256u, H = 256u;
+        std::vector<float> mWg_f((size_t)E * F_exp * H), mWu_f((size_t)E * F_exp * H), mWd_f((size_t)E * H * F_exp);
+        for (size_t i = 0; i < mWg_f.size(); ++i) mWg_f[i] = 0.06f * std::sin((float)(i + 1u) * 0.023f);
+        for (size_t i = 0; i < mWu_f.size(); ++i) mWu_f[i] = 0.06f * std::cos((float)(i + 7u) * 0.031f);
+        for (size_t i = 0; i < mWd_f.size(); ++i) mWd_f[i] = 0.05f * std::sin((float)(i + 11u) * 0.019f);
+
+        /* Sparse routing: only experts {1, 3, 6} receive tokens (5/8 experts idle & skipped) */
+        std::vector<uint32_t> top_idx((size_t)Bmax * Ktop);
+        for (uint32_t b = 0u; b < Bmax; ++b) {
+            top_idx[(size_t)b * Ktop + 0u] = (b % 2u == 0u) ? 1u : 3u;
+            top_idx[(size_t)b * Ktop + 1u] = (b % 3u == 0u) ? 6u : 3u;
+            if (top_idx[(size_t)b * Ktop + 1u] == top_idx[(size_t)b * Ktop + 0u]) top_idx[(size_t)b * Ktop + 1u] = 6u;
+        }
+
+        for (int di = 0; di < 9; ++di) {
+            kont_dtype_t dt = dtypes[di];
+            uint64_t off_g = 0ULL, off_u = 0ULL, off_d = 0ULL;
+            uint8_t *wg = (dt == KONT_DTYPE_FP8_E4M3)
+                ? alloc_fp8_2d_packed_ci(mWg_f.data(), E * F_exp, H, 64u, 64u, 0.80f, &off_g)
+                : alloc_quant_mat_ci(mWg_f.data(), E * F_exp, H, dt, &off_g);
+            uint8_t *wu = (dt == KONT_DTYPE_FP8_E4M3)
+                ? alloc_fp8_2d_packed_ci(mWu_f.data(), E * F_exp, H, 64u, 64u, 1.10f, &off_u)
+                : alloc_quant_mat_ci(mWu_f.data(), E * F_exp, H, dt, &off_u);
+            uint8_t *wd = (dt == KONT_DTYPE_FP8_E4M3)
+                ? alloc_fp8_2d_packed_ci(mWd_f.data(), E * H, F_exp, 64u, 64u, 0.95f, &off_d)
+                : alloc_quant_mat_ci(mWd_f.data(), E * H, F_exp, dt, &off_d);
+            CHECK(wg && wu && wd);
+
+            std::vector<float> b1_out((size_t)Ktop * H, 0.0f);
+            for (int bi = 0; bi < 2; ++bi) {
+                uint32_t B = (bi == 0) ? 1u : Bmax;
+                std::vector<uint32_t> counts(E, 0u), offsets(E, 0u), cursors(E, 0u);
+                std::vector<uint32_t> sb((size_t)B * Ktop, 0u), sk((size_t)B * Ktop, 0u);
+                blockIdx = dim3(0u, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+                kont_cu_moe_build_group_plan(top_idx.data(), counts.data(), offsets.data(), cursors.data(),
+                                             sb.data(), sk.data(), B, E, Ktop);
+                CHECK(counts[0] == 0u && counts[2] == 0u && counts[4] == 0u && counts[5] == 0u && counts[7] == 0u);
+
+                kont_cu_moe_params_t mp;
+                std::memset(&mp, 0, sizeof(mp));
+                mp.q4_off_gate = off_g; mp.q4_off_up = off_u; mp.q4_off_down = off_d;
+                mp.B = B; mp.H = H; mp.E = E; mp.K = Ktop; mp.F_exp = F_exp;
+                mp.dt_gate = (uint32_t)dt; mp.dt_up = (uint32_t)dt; mp.dt_down = (uint32_t)dt;
+
+                std::vector<float> hb_fused((size_t)B * Ktop * F_exp, 0.0f), out_fused((size_t)B * Ktop * H, 0.0f);
+                std::vector<float> hb_ref((size_t)B * Ktop * F_exp, 0.0f),   out_ref((size_t)B * Ktop * H, 0.0f);
+                cu_launch_moe_grouped_fused_9dt(NULL, A.data(), wg, wu, wd,
+                                                counts.data(), offsets.data(), sb.data(), sk.data(),
+                                                hb_fused.data(), out_fused.data(), mp);
+                for (uint32_t e = 0u; e < E; ++e) {
+                    blockIdx = dim3(e, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+                    kont_cu_moe_grouped_expert_exec_0ulp(A.data(), wg, wu, wd,
+                                                         counts.data(), offsets.data(), sb.data(), sk.data(),
+                                                         hb_ref.data(), out_ref.data(), mp);
+                }
+                CHECK(std::memcmp(hb_fused.data(),  hb_ref.data(),  hb_fused.size()  * sizeof(float)) == 0);
+                CHECK(std::memcmp(out_fused.data(), out_ref.data(), out_fused.size() * sizeof(float)) == 0);
+                if (bi == 0) std::memcpy(b1_out.data(), out_fused.data(), b1_out.size() * sizeof(float));
+                else CHECK(std::memcmp(b1_out.data(), out_fused.data(), b1_out.size() * sizeof(float)) == 0);
+            }
+            std::free(wg); std::free(wu); std::free(wd);
+        }
+    }
+    return 0;
+}
+
 #endif /* KONT_VERIFY_CUDA_VMM_SUITES_HPP */

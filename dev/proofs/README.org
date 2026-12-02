@@ -51,8 +51,9 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/HybridSsmSimdLineageAndSrfi226.lean][HybridSsmSimdLineageAndSrfi226.lean]] (=Kontinuum.HybridSsm.SimdLineageRollback=, 4 theorems),
   [[file:lean/MixedPrecisionFrontierSafetensors.lean][MixedPrecisionFrontierSafetensors.lean]] (Theorems 148--151),
   [[file:lean/CpuSimdFrontierQuantMicrokernels.lean][CpuSimdFrontierQuantMicrokernels.lean]] (Theorems 152--155),
-  [[file:lean/StateAwareCheckpointMoeAndCudaSsm.lean][StateAwareCheckpointMoeAndCudaSsm.lean]] (=Kontinuum.Runtime.CheckpointMoeCudaSsm=, 5 theorems), and
-  [[file:lean/MetalFrontierFusionZeroSpill.lean][MetalFrontierFusionZeroSpill.lean]] (Theorems 156--159) prove 168+ unbounded algebraic,
+  [[file:lean/StateAwareCheckpointMoeAndCudaSsm.lean][StateAwareCheckpointMoeAndCudaSsm.lean]] (=Kontinuum.Runtime.CheckpointMoeCudaSsm=, 5 theorems),
+  [[file:lean/MetalFrontierFusionZeroSpill.lean][MetalFrontierFusionZeroSpill.lean]] (Theorems 156--159), and
+  [[file:lean/DeclarativeFusionAndCudaParity.lean][DeclarativeFusionAndCudaParity.lean]] (Theorems 160--163) prove 172+ unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -836,6 +837,19 @@ under [[file:../../init.ss][init.ss]].
   =fused_swiglu_exact_dram_and_dispatch_reduction=,
   =multi_proj_tile_boundary_bijection=, and
   =moe_parallel_load_8x8_lockstep_and_zero_spill=.
+
+** 44. Declarative Scheme Graph-IR Frontier Fusion, Offline MLIR C-ABI Gate & 9-Dtype CUDA Parity (ADR-0036)
+- File: [[file:quint/declarative-fusion-cuda-parity/declarative_fusion_cuda_parity.qnt][declarative_fusion_cuda_parity.qnt]]
+- Adversarial suite: [[file:quint/declarative-fusion-cuda-parity/declarative_fusion_cuda_parity_adversarial.qnt][declarative_fusion_cuda_parity_adversarial.qnt]]
+- Checked safety invariants (=invAll=, 6 invariants, 7/7 adversarial & positive tests including 6 negative-control mutants, 2,000 traces x 20 steps 0 violations):
+  =invZeroUlpExact=, =invDeclarativeFusionStrictReduction=,
+  =invIncrementalRepairEquivCold=, =invOfflineMlirAdmissionSound=,
+  =invCudaBoundedSmem=, =invCudaCtaZeroWarpDivergence=.
+- Accompanying Lean 4 proofs: Theorems 160--163 in [[file:lean/DeclarativeFusionAndCudaParity.lean][DeclarativeFusionAndCudaParity.lean]] (=-DwarningAsError=true=, 0 warnings, 0 unproven placeholders):
+  =declarative_fusion_dispatch_and_custody_invariant=,
+  =offline_mlir_cabi_admission_soundness=,
+  =cuda_heterogeneous_multi_proj_tile_partition_bijection=, and
+  =cuda_fused_frontier_smem_and_moe_group_bound=.
 
 * Model-to-Implementation Correspondence
 

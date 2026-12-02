@@ -514,7 +514,10 @@ int main(void) {
     /* 12. Column-Parallel Bounded-SMEM CUDA Hybrid SSM (d_k=160 >128 spill, d_v=192, B=1==4==13) */
     CHECK(verify_cuda_parallel_ssm_oversized_and_bounded_smem() == 0);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=70 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok)\n",
+    /* 13. Cross-Backend 9-Dtype Bounded-SMEM CUDA Frontier Fusion (Multi-Proj + SwiGLU + Grouped MoE, ADR-0036) */
+    CHECK(verify_cuda_frontier_fusion_9dt_0ulp() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=70 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok)\n",
                 info.device_name);
     return 0;
 }

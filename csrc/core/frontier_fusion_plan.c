@@ -124,6 +124,58 @@ int kont_frontier_plan_multi_proj(uint32_t n_projs, const kont_dtype_t *dts,
     return 1;
 }
 
+static int any_9dt_k_aligned(kont_dtype_t w_dt, uint32_t K) {
+    if (K == 0u) return 0;
+    switch (w_dt) {
+        case KONT_DTYPE_F32:
+        case KONT_DTYPE_F16:
+        case KONT_DTYPE_Q4_0:
+        case KONT_DTYPE_BF16:
+        case KONT_DTYPE_FP8_E4M3:
+        case KONT_DTYPE_Q8_0:
+        case KONT_DTYPE_Q4_K_M:
+        case KONT_DTYPE_Q6_K:
+        case KONT_DTYPE_MXFP4:
+            break;
+        default:
+            return 0;
+    }
+    const kont_dtype_traits_t *tr = kont_dtype_traits(w_dt);
+    return (tr && tr->block_elems > 0u && (K % tr->block_elems) == 0u) ? 1 : 0;
+}
+
+int kont_frontier_plan_multi_proj_9dt(uint32_t n_projs, const kont_dtype_t *dts,
+                                      const uint32_t *Ns, uint32_t B, uint32_t K,
+                                      uint32_t bm, uint32_t bn,
+                                      kont_multi_proj_plan_t *out) {
+    if (!dts || !Ns || !out || n_projs < 2u || n_projs > 4u ||
+        B == 0u || K == 0u || bm == 0u || bn == 0u) return 0;
+    for (uint32_t i = 0u; i < n_projs; ++i) {
+        if (Ns[i] == 0u || !any_9dt_k_aligned(dts[i], K)) return 0;
+    }
+    memset(out, 0, sizeof(*out));
+    out->tile_id = 0u;
+    out->bm      = bm;
+    out->bn      = bn;
+    out->tgx     = bm * bn;
+    out->n_projs = n_projs;
+    uint32_t cum = 0u;
+    for (uint32_t i = 0u; i < n_projs; ++i) {
+        uint32_t ti = (Ns[i] + bn - 1u) / bn;
+        if (ti == 0u || cum > UINT32_MAX - ti) return 0;
+        cum += ti;
+        out->N[i]        = Ns[i];
+        out->tile_end[i] = cum;
+    }
+    for (uint32_t i = n_projs; i < 4u; ++i) {
+        out->N[i]        = 0u;
+        out->tile_end[i] = cum;
+    }
+    out->total_grid_x = cum;
+    out->grid_y       = (B + bm - 1u) / bm;
+    return 1;
+}
+
 int32_t kont_verify_frontier_fusion_plan_c11(void) {
     static const kont_dtype_t ext_dts[6] = {
         KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0,
@@ -181,6 +233,24 @@ int32_t kont_verify_frontier_fusion_plan_c11(void) {
         if (kont_frontier_plan_multi_proj(4u, dts4, Ns4, 8u, 512u, &mp)) return 0;
         if (kont_frontier_plan_multi_proj(1u, dts4, Ns4, 8u, 512u, &mp)) return 0;
         if (kont_frontier_plan_multi_proj(5u, dts4, Ns4, 8u, 512u, &mp)) return 0;
+    }
+
+    /* 4. Cross-backend 9-dtype heterogeneous Multi-Proj planner (ADR-0036) */
+    {
+        kont_dtype_t het4[4] = {
+            KONT_DTYPE_MXFP4, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_BF16
+        };
+        uint32_t Ns_het[4] = { 273u, 137u, 19u, 65u };
+        if (!kont_frontier_plan_multi_proj_9dt(4u, het4, Ns_het, 13u, 256u, 8u, 16u, &mp)) return 0;
+        /* bn=16: ceil(273/16)=18, ceil(137/16)=9, ceil(19/16)=2, ceil(65/16)=5 -> total=34, grid_y=2 */
+        if (mp.tile_end[0] != 18u || mp.tile_end[1] != 27u || mp.tile_end[2] != 29u ||
+            mp.tile_end[3] != 34u || mp.total_grid_x != 34u || mp.grid_y != 2u) return 0;
+        /* Fail-closed: K=272 violates MXFP4 block alignment (32) */
+        if (kont_frontier_plan_multi_proj_9dt(4u, het4, Ns_het, 13u, 272u, 8u, 16u, &mp)) return 0;
+        /* Fail-closed: K=128 violates Q4_K_M super-block alignment (256) */
+        het4[1] = KONT_DTYPE_Q4_K_M;
+        if (kont_frontier_plan_multi_proj_9dt(4u, het4, Ns_het, 13u, 128u, 8u, 16u, &mp)) return 0;
+        if (kont_frontier_plan_multi_proj_9dt(4u, het4, Ns_het, 13u, 256u, 0u, 16u, &mp)) return 0;
     }
 
     return 1;

@@ -5,9 +5,9 @@
  * (`ctx_create`, `ctx_destroy`, `plan_compile`, `submit_ticket`, `await_ticket`,
  * `inflight_slots`, `batch_logits_*`, `ticket_status`, ADR-0024).
  *
- * Supports all orthogonal capability axes (`GQA+QK-Norm | MLA | DSA Sparse-MLA`
- * x `Dense SwiGLU | Sparse MoE Softmax & Sigmoid+Aux-Free Bias`) across all 8
- * weight dtypes (`F32`/`F16`/`Q4_0`/`BF16`/`FP8_E4M3`/`Q8_0`/`Q4_K_M`/`Q6_K`)
+ * Supports all orthogonal capability axes (`GQA+QK-Norm | MLA | DSA Sparse-MLA |
+ * Hybrid-SSM`) x `Dense SwiGLU | Sparse MoE Softmax & Sigmoid+Aux-Free Bias` across
+ * all 9 weight dtypes (`F32`/`F16`/`Q4_0`/`BF16`/`FP8_E4M3`/`Q8_0`/`Q4_K_M`/`Q6_K`/`MXFP4`)
  * and `F32`/`F16`/`Q8_0` paged COW KV slabs with zero hardcoded stack limits.
  */
 
@@ -434,10 +434,12 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             const uint8_t *w_z   = cu_wt_ptr_and_meta(cc, &lw->wt_ssm_z,   lw->ssm_w_z,   D_v,   H, &dt_z,   &off_z);
             const uint8_t *w_a   = cu_wt_ptr_and_meta(cc, &lw->wt_ssm_a,   lw->ssm_w_a,   n_h,   H, &dt_a,   &off_a);
             const uint8_t *w_b   = cu_wt_ptr_and_meta(cc, &lw->wt_ssm_b,   lw->ssm_w_b,   n_h,   H, &dt_b,   &off_b);
-            cu_launch_matvec(stream, cc->d_XB, w_qkv, cc->d_ssm_qkv, B, D_qkv, H, dt_qkv, off_qkv);
-            cu_launch_matvec(stream, cc->d_XB, w_z,   cc->d_ssm_z,   B, D_v,   H, dt_z,   off_z);
-            cu_launch_matvec(stream, cc->d_XB, w_a,   cc->d_ssm_a,   B, n_h,   H, dt_a,   off_a);
-            cu_launch_matvec(stream, cc->d_XB, w_b,   cc->d_ssm_b,   B, n_h,   H, dt_b,   off_b);
+            const uint8_t *ssm_Ws[4] = { w_qkv, w_z, w_a, w_b };
+            float         *ssm_Cs[4] = { cc->d_ssm_qkv, cc->d_ssm_z, cc->d_ssm_a, cc->d_ssm_b };
+            const uint32_t ssm_Ns[4] = { D_qkv, D_v, n_h, n_h };
+            const uint32_t ssm_ds[4] = { dt_qkv, dt_z, dt_a, dt_b };
+            const uint64_t ssm_os[4] = { off_qkv, off_z, off_a, off_b };
+            cu_launch_multi_proj_9dt(stream, cc->d_XB, 4u, ssm_Ws, ssm_Cs, ssm_Ns, ssm_ds, ssm_os, B, H);
             float *ring_layer = ssm_ring_on
                 ? (float *)(cc->d_ssm_spec_ring + (size_t)ssm_layer_slot * ssm_layer_b) : NULL;
             kont_cu_ssm_params_t sp = {
@@ -500,9 +502,12 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             const uint8_t *wq = cu_wt_ptr_and_meta(cc, &lw->wt_q, lw->wq, H,  H, &dt_q, &off_q);
             const uint8_t *wk = cu_wt_ptr_and_meta(cc, &lw->wt_k, lw->wk, KV, H, &dt_k, &off_k);
             const uint8_t *wv = cu_wt_ptr_and_meta(cc, &lw->wt_v, lw->wv, KV, H, &dt_v, &off_v);
-            cu_launch_matvec(stream, cc->d_XB, wq, cc->d_Q, B, H,  H, dt_q, off_q);
-            cu_launch_matvec(stream, cc->d_XB, wk, cc->d_K, B, KV, H, dt_k, off_k);
-            cu_launch_matvec(stream, cc->d_XB, wv, cc->d_V, B, KV, H, dt_v, off_v);
+            const uint8_t *qkv_Ws[3] = { wq, wk, wv };
+            float         *qkv_Cs[3] = { cc->d_Q, cc->d_K, cc->d_V };
+            const uint32_t qkv_Ns[3] = { H, KV, KV };
+            const uint32_t qkv_ds[3] = { dt_q, dt_k, dt_v };
+            const uint64_t qkv_os[3] = { off_q, off_k, off_v };
+            cu_launch_multi_proj_9dt(stream, cc->d_XB, 3u, qkv_Ws, qkv_Cs, qkv_Ns, qkv_ds, qkv_os, B, H);
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
             for (uint32_t b = 0u; b < B; ++b) {
                 blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
@@ -567,12 +572,10 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 kont_cu_moe_build_group_plan(cc->d_moe_top_idx, cc->d_moe_counts, cc->d_moe_offsets,
                                              cc->d_moe_cursors, cc->d_moe_sorted_b, cc->d_moe_sorted_k,
                                              B, m->n_routed_experts, m->n_experts_per_tok);
-                for (uint32_t e = 0u; e < m->n_routed_experts; ++e) {
-                    blockIdx = dim3(e, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
-                    kont_cu_moe_grouped_expert_exec_0ulp(cc->d_XB, wg, wu, wd, cc->d_moe_counts, cc->d_moe_offsets,
-                                                         cc->d_moe_sorted_b, cc->d_moe_sorted_k,
-                                                         cc->d_moe_hb, cc->d_moe_out_bk, moep);
-                }
+                cu_launch_moe_grouped_fused_9dt(stream, cc->d_XB, wg, wu, wd,
+                                                cc->d_moe_counts, cc->d_moe_offsets,
+                                                cc->d_moe_sorted_b, cc->d_moe_sorted_k,
+                                                cc->d_moe_hb, cc->d_moe_out_bk, moep);
                 for (uint32_t b = 0u; b < B; ++b) {
                     blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
                     kont_cu_moe_canonical_reduce_0ulp(cc->d_XB, cc->d_moe_out_bk, cc->d_moe_top_w,
@@ -586,9 +589,10 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                     cc->d_moe_top_idx, cc->d_moe_counts, cc->d_moe_offsets,
                     cc->d_moe_cursors, cc->d_moe_sorted_b, cc->d_moe_sorted_k,
                     B, m->n_routed_experts, m->n_experts_per_tok);
-                kont_cu_moe_grouped_expert_exec_0ulp<<<dim3(m->n_routed_experts, 1u, 1u), dim3(32u, 1u, 1u), 0, stream>>>(
-                    cc->d_XB, wg, wu, wd, cc->d_moe_counts, cc->d_moe_offsets,
-                    cc->d_moe_sorted_b, cc->d_moe_sorted_k, cc->d_moe_hb, cc->d_moe_out_bk, moep);
+                cu_launch_moe_grouped_fused_9dt(stream, cc->d_XB, wg, wu, wd,
+                                                cc->d_moe_counts, cc->d_moe_offsets,
+                                                cc->d_moe_sorted_b, cc->d_moe_sorted_k,
+                                                cc->d_moe_hb, cc->d_moe_out_bk, moep);
                 kont_cu_moe_canonical_reduce_0ulp<<<dim3(B, 1u, 1u), dim3(32u, 1u, 1u), 0, stream>>>(
                     cc->d_XB, cc->d_moe_out_bk, cc->d_moe_top_w, wsg, wsu, wsd, cc->d_sh_hb, cc->d_X, moep);
 #endif
@@ -597,13 +601,8 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 const uint8_t *wg = cu_wt_ptr_and_meta(cc, &lw->wt_gate, lw->w_gate, F, H, &dt_g, &off_g);
                 const uint8_t *wu = cu_wt_ptr_and_meta(cc, &lw->wt_up,   lw->w_up,   F, H, &dt_u, &off_u);
                 const uint8_t *wd = cu_wt_ptr_and_meta(cc, &lw->wt_down, lw->w_down, H, F, &dt_d, &off_d);
-                cu_launch_matvec(stream, cc->d_XB, wg, cc->d_HB,  B, F, H, dt_g, off_g);
-                cu_launch_matvec(stream, cc->d_XB, wu, cc->d_HB2, B, F, H, dt_u, off_u);
-#if defined(KONT_CUDA_CI_HOST_HARNESS)
-                kont_cu_swiglu_row_0ulp(cc->d_HB, cc->d_HB2, B * F);
-#else
-                kont_cu_swiglu_row_0ulp<<<1u, 1u, 0, stream>>>(cc->d_HB, cc->d_HB2, B * F);
-#endif
+                cu_launch_fused_gate_up_swiglu_9dt(stream, cc->d_XB, wg, wu, cc->d_HB,
+                                                   B, F, H, dt_g, off_g, dt_u, off_u);
                 cu_launch_matvec(stream, cc->d_HB, wd, cc->d_XB2, B, H, F, dt_d, off_d);
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
                 kont_cu_residual_add_row_0ulp(cc->d_X, cc->d_XB2, B * H);
