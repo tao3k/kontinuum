@@ -33,7 +33,8 @@ static const uint32_t k_all_0ulp_dtypes =
     KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_FP8_E4M3) |
     KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q8_0)     |
     KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q4_K_M)   |
-    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q6_K);
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q6_K)     |
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_MXFP4);
 
 static const kont_linear_ops_t k_prov_metal_mps = {
     .id                  = KONT_LINEAR_PROV_METAL_MPS,

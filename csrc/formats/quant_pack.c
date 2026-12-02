@@ -621,6 +621,18 @@ int kont_quantize_f32_to_dtype(const float *src, uint32_t rows, uint32_t cols,
         }
         return 1;
     }
+    if (dtype == KONT_DTYPE_MXFP4) {
+        if ((cols & 31u) != 0u) return 0;
+        uint32_t nb = cols / 32u;
+        uint8_t *p = dst_buf;
+        for (uint32_t r = 0u; r < rows; ++r) {
+            for (uint32_t b = 0u; b < nb; ++b) {
+                kont_quantize_f32_to_mxfp4_block(src + (size_t)r * cols + (size_t)b * 32u, p);
+                p += 17u;
+            }
+        }
+        return 1;
+    }
     return 0;
 }
 

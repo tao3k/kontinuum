@@ -401,6 +401,174 @@ static void kont_dot_q6k_4rows(const float *a, const uint8_t *w0, uint32_t K,
 }
 
 /* =========================================================================
+ * 6B. OCP MXFP4 Fused Microkernel (17B / 32 weights = E8M0 + split-half E2M1)
+ *     NEON `vqtbl1q_s8` / AVX2 `_mm_shuffle_epi8` hardware 16-entry LUT!
+ * ========================================================================= */
+
+static const int8_t k_kont_mxfp4_2x_s8[16] = {
+    0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12
+};
+
+#if defined(KONT_CPU_SIMD_NEON)
+
+#define KONT_NEON_MXFP4_BLOCK_ACC(vacc, blk_ptr, lut, mask0f, a0, a1, a2, a3, a4, a5, a6, a7) \
+    do {                                                                                       \
+        float ds_ = kont_e8m0_to_f32((blk_ptr)[0]) * 0.5f;                                     \
+        uint8x16_t qb_ = vld1q_u8((blk_ptr) + 1u);                                             \
+        int8x16_t q0_ = vqtbl1q_s8((lut), vandq_u8(qb_, (mask0f)));                            \
+        int8x16_t q1_ = vqtbl1q_s8((lut), vshrq_n_u8(qb_, 4));                                 \
+        int16x8_t q0l_ = vmovl_s8(vget_low_s8(q0_));                                           \
+        int16x8_t q0h_ = vmovl_high_s8(q0_);                                                   \
+        int16x8_t q1l_ = vmovl_s8(vget_low_s8(q1_));                                           \
+        int16x8_t q1h_ = vmovl_high_s8(q1_);                                                   \
+        float32x4_t s0_ = vmulq_f32((a0), vcvtq_f32_s32(vmovl_s16(vget_low_s16(q0l_))));       \
+        s0_ = vfmaq_f32(s0_, (a1), vcvtq_f32_s32(vmovl_high_s16(q0l_)));                       \
+        float32x4_t s1_ = vmulq_f32((a2), vcvtq_f32_s32(vmovl_s16(vget_low_s16(q0h_))));       \
+        s1_ = vfmaq_f32(s1_, (a3), vcvtq_f32_s32(vmovl_high_s16(q0h_)));                       \
+        float32x4_t s2_ = vmulq_f32((a4), vcvtq_f32_s32(vmovl_s16(vget_low_s16(q1l_))));       \
+        s2_ = vfmaq_f32(s2_, (a5), vcvtq_f32_s32(vmovl_high_s16(q1l_)));                       \
+        float32x4_t s3_ = vmulq_f32((a6), vcvtq_f32_s32(vmovl_s16(vget_low_s16(q1h_))));       \
+        s3_ = vfmaq_f32(s3_, (a7), vcvtq_f32_s32(vmovl_high_s16(q1h_)));                       \
+        float32x4_t bs_ = vaddq_f32(vaddq_f32(s0_, s1_), vaddq_f32(s2_, s3_));                 \
+        (vacc) = vfmaq_f32((vacc), bs_, vdupq_n_f32(ds_));                                     \
+    } while (0)
+
+static float kont_dot_mxfp4_1row(const float *a, const uint8_t *w, uint32_t K) {
+    const uint32_t nb = K >> 5u;
+    const int8x16_t lut = vld1q_s8(k_kont_mxfp4_2x_s8);
+    const uint8x16_t mask0f = vdupq_n_u8(0x0Fu);
+    float32x4_t vacc = vdupq_n_f32(0.0f);
+    for (uint32_t b = 0u; b < nb; ++b) {
+        const float *ap = a + (size_t)b * 32u;
+        float32x4_t a0 = vld1q_f32(ap + 0u),  a1 = vld1q_f32(ap + 4u);
+        float32x4_t a2 = vld1q_f32(ap + 8u),  a3 = vld1q_f32(ap + 12u);
+        float32x4_t a4 = vld1q_f32(ap + 16u), a5 = vld1q_f32(ap + 20u);
+        float32x4_t a6 = vld1q_f32(ap + 24u), a7 = vld1q_f32(ap + 28u);
+        KONT_NEON_MXFP4_BLOCK_ACC(vacc, w + (size_t)b * 17u, lut, mask0f, a0, a1, a2, a3, a4, a5, a6, a7);
+    }
+    return kont_neon_hsum_f32x4(vacc);
+}
+
+static void kont_dot_mxfp4_4rows(const float *a, const uint8_t *w0, uint32_t K,
+                                 float *o0, float *o1, float *o2, float *o3) {
+    const uint32_t nb = K >> 5u;
+    const size_t stride = (size_t)nb * 17u;
+    const uint8_t *w1 = w0 + stride, *w2 = w1 + stride, *w3 = w2 + stride;
+    const int8x16_t lut = vld1q_s8(k_kont_mxfp4_2x_s8);
+    const uint8x16_t mask0f = vdupq_n_u8(0x0Fu);
+    float32x4_t c0 = vdupq_n_f32(0.0f), c1 = vdupq_n_f32(0.0f), c2 = vdupq_n_f32(0.0f), c3 = vdupq_n_f32(0.0f);
+    for (uint32_t b = 0u; b < nb; ++b) {
+        const float *ap = a + (size_t)b * 32u;
+        float32x4_t a0 = vld1q_f32(ap + 0u),  a1 = vld1q_f32(ap + 4u);
+        float32x4_t a2 = vld1q_f32(ap + 8u),  a3 = vld1q_f32(ap + 12u);
+        float32x4_t a4 = vld1q_f32(ap + 16u), a5 = vld1q_f32(ap + 20u);
+        float32x4_t a6 = vld1q_f32(ap + 24u), a7 = vld1q_f32(ap + 28u);
+        const size_t off = (size_t)b * 17u;
+        KONT_NEON_MXFP4_BLOCK_ACC(c0, w0 + off, lut, mask0f, a0, a1, a2, a3, a4, a5, a6, a7);
+        KONT_NEON_MXFP4_BLOCK_ACC(c1, w1 + off, lut, mask0f, a0, a1, a2, a3, a4, a5, a6, a7);
+        KONT_NEON_MXFP4_BLOCK_ACC(c2, w2 + off, lut, mask0f, a0, a1, a2, a3, a4, a5, a6, a7);
+        KONT_NEON_MXFP4_BLOCK_ACC(c3, w3 + off, lut, mask0f, a0, a1, a2, a3, a4, a5, a6, a7);
+    }
+    *o0 = kont_neon_hsum_f32x4(c0); *o1 = kont_neon_hsum_f32x4(c1);
+    *o2 = kont_neon_hsum_f32x4(c2); *o3 = kont_neon_hsum_f32x4(c3);
+}
+
+#elif defined(KONT_CPU_SIMD_AVX2)
+
+#define KONT_AVX2_MXFP4_BLOCK_ACC(vacc, blk_ptr, lut, mask0f, a0, a1, a2, a3)               \
+    do {                                                                                     \
+        float ds_ = kont_e8m0_to_f32((blk_ptr)[0]) * 0.5f;                                   \
+        __m128i qb_ = _mm_loadu_si128((const __m128i *)((blk_ptr) + 1u));                    \
+        __m128i q0_ = _mm_shuffle_epi8((lut), _mm_and_si128(qb_, (mask0f)));                 \
+        __m128i q1_ = _mm_shuffle_epi8((lut), _mm_and_si128(_mm_srli_epi16(qb_, 4), (mask0f))); \
+        __m256 w0_ = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(q0_));                          \
+        __m256 w1_ = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(q0_, 8)));       \
+        __m256 w2_ = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(q1_));                          \
+        __m256 w3_ = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_srli_si128(q1_, 8)));       \
+        __m256 s01_ = _mm256_add_ps(_mm256_mul_ps((a0), w0_), _mm256_mul_ps((a1), w1_));     \
+        __m256 s23_ = _mm256_add_ps(_mm256_mul_ps((a2), w2_), _mm256_mul_ps((a3), w3_));     \
+        (vacc) = _mm256_fmadd_ps(_mm256_add_ps(s01_, s23_), _mm256_set1_ps(ds_), (vacc));    \
+    } while (0)
+
+static float kont_dot_mxfp4_1row(const float *a, const uint8_t *w, uint32_t K) {
+    const uint32_t nb = K >> 5u;
+    const __m128i lut = _mm_loadu_si128((const __m128i *)k_kont_mxfp4_2x_s8);
+    const __m128i mask0f = _mm_set1_epi8(0x0F);
+    __m256 vacc = _mm256_setzero_ps();
+    for (uint32_t b = 0u; b < nb; ++b) {
+        const float *ap = a + (size_t)b * 32u;
+        __m256 a0 = _mm256_loadu_ps(ap + 0u),  a1 = _mm256_loadu_ps(ap + 8u);
+        __m256 a2 = _mm256_loadu_ps(ap + 16u), a3 = _mm256_loadu_ps(ap + 24u);
+        KONT_AVX2_MXFP4_BLOCK_ACC(vacc, w + (size_t)b * 17u, lut, mask0f, a0, a1, a2, a3);
+    }
+    return kont_avx2_hsum_f32x8(vacc);
+}
+
+static void kont_dot_mxfp4_4rows(const float *a, const uint8_t *w0, uint32_t K,
+                                 float *o0, float *o1, float *o2, float *o3) {
+    const uint32_t nb = K >> 5u;
+    const size_t stride = (size_t)nb * 17u;
+    const uint8_t *w1 = w0 + stride, *w2 = w1 + stride, *w3 = w2 + stride;
+    const __m128i lut = _mm_loadu_si128((const __m128i *)k_kont_mxfp4_2x_s8);
+    const __m128i mask0f = _mm_set1_epi8(0x0F);
+    __m256 c0 = _mm256_setzero_ps(), c1 = _mm256_setzero_ps(), c2 = _mm256_setzero_ps(), c3 = _mm256_setzero_ps();
+    for (uint32_t b = 0u; b < nb; ++b) {
+        const float *ap = a + (size_t)b * 32u;
+        __m256 a0 = _mm256_loadu_ps(ap + 0u),  a1 = _mm256_loadu_ps(ap + 8u);
+        __m256 a2 = _mm256_loadu_ps(ap + 16u), a3 = _mm256_loadu_ps(ap + 24u);
+        const size_t off = (size_t)b * 17u;
+        KONT_AVX2_MXFP4_BLOCK_ACC(c0, w0 + off, lut, mask0f, a0, a1, a2, a3);
+        KONT_AVX2_MXFP4_BLOCK_ACC(c1, w1 + off, lut, mask0f, a0, a1, a2, a3);
+        KONT_AVX2_MXFP4_BLOCK_ACC(c2, w2 + off, lut, mask0f, a0, a1, a2, a3);
+        KONT_AVX2_MXFP4_BLOCK_ACC(c3, w3 + off, lut, mask0f, a0, a1, a2, a3);
+    }
+    *o0 = kont_avx2_hsum_f32x8(c0); *o1 = kont_avx2_hsum_f32x8(c1);
+    *o2 = kont_avx2_hsum_f32x8(c2); *o3 = kont_avx2_hsum_f32x8(c3);
+}
+
+#else
+
+static float kont_dot_mxfp4_block_scalar(const float *ap, const uint8_t *bp) {
+    float ds = kont_e8m0_to_f32(bp[0]) * 0.5f;
+    const uint8_t *qs = bp + 1u;
+    float bs = 0.0f;
+    for (uint32_t j = 0u; j < 16u; ++j) {
+        uint8_t qb = qs[j];
+        bs += ap[j]       * (float)k_kont_mxfp4_2x_s8[qb & 0xFu];
+        bs += ap[j + 16u] * (float)k_kont_mxfp4_2x_s8[qb >> 4u];
+    }
+    return bs * ds;
+}
+
+static float kont_dot_mxfp4_1row(const float *a, const uint8_t *w, uint32_t K) {
+    const uint32_t nb = K >> 5u;
+    float acc = 0.0f;
+    for (uint32_t b = 0u; b < nb; ++b) {
+        acc += kont_dot_mxfp4_block_scalar(a + (size_t)b * 32u, w + (size_t)b * 17u);
+    }
+    return acc;
+}
+
+static void kont_dot_mxfp4_4rows(const float *a, const uint8_t *w0, uint32_t K,
+                                 float *o0, float *o1, float *o2, float *o3) {
+    const uint32_t nb = K >> 5u;
+    const size_t stride = (size_t)nb * 17u;
+    const uint8_t *w1 = w0 + stride, *w2 = w1 + stride, *w3 = w2 + stride;
+    float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+    for (uint32_t b = 0u; b < nb; ++b) {
+        const float *ap = a + (size_t)b * 32u;
+        const size_t off = (size_t)b * 17u;
+        s0 += kont_dot_mxfp4_block_scalar(ap, w0 + off);
+        s1 += kont_dot_mxfp4_block_scalar(ap, w1 + off);
+        s2 += kont_dot_mxfp4_block_scalar(ap, w2 + off);
+        s3 += kont_dot_mxfp4_block_scalar(ap, w3 + off);
+    }
+    *o0 = s0; *o1 = s1; *o2 = s2; *o3 = s3;
+}
+
+#endif
+
+/* =========================================================================
  * 7. Unified Pthread Row-Tiled Multi-Quant GEMM Dispatcher & 0-ULP Verifier
  * ========================================================================= */
 
@@ -434,6 +602,7 @@ static void kont_quant_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
                 case KONT_DTYPE_Q8_0:     kont_dot_q8_4rows(xb, wr, K, &o0, &o1, &o2, &o3); break;
                 case KONT_DTYPE_Q4_K_M:   kont_dot_q4k_4rows(xb, wr, K, &o0, &o1, &o2, &o3); break;
                 case KONT_DTYPE_Q6_K:     kont_dot_q6k_4rows(xb, wr, K, &o0, &o1, &o2, &o3); break;
+                case KONT_DTYPE_MXFP4:    kont_dot_mxfp4_4rows(xb, wr, K, &o0, &o1, &o2, &o3); break;
                 default: break;
             }
             float *yb = t->y + (size_t)b * N + r;
@@ -453,6 +622,7 @@ static void kont_quant_gemm_row_slice(void *raw, uint32_t r_lo, uint32_t r_hi) {
                 case KONT_DTYPE_Q8_0:     v = kont_dot_q8_1row(xb, wr, K); break;
                 case KONT_DTYPE_Q4_K_M:   v = kont_dot_q4k_1row(xb, wr, K); break;
                 case KONT_DTYPE_Q6_K:     v = kont_dot_q6k_1row(xb, wr, K); break;
+                case KONT_DTYPE_MXFP4:    v = kont_dot_mxfp4_1row(xb, wr, K); break;
                 default: break;
             }
             t->y[(size_t)b * N + r] = v;
@@ -473,6 +643,7 @@ static int kont_gemm_nt_quant_simd_ex(kont_dtype_t dtype, float *y, const float 
         case KONT_DTYPE_Q8_0:     if ((K & 31u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 5u) * 34u; break;
         case KONT_DTYPE_Q4_K_M:   if ((K & 255u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 8u) * 144u; break;
         case KONT_DTYPE_Q6_K:     if ((K & 255u) != 0u) return 0; kont_cpu_f16_lut_ensure(); row_bytes = (size_t)(K >> 8u) * 210u; break;
+        case KONT_DTYPE_MXFP4:    if ((K & 31u) != 0u) return 0; row_bytes = (size_t)(K >> 5u) * 17u; break;
         default: return 0;
     }
     kont_quant_gemm_task_t task = { y, x, (const uint8_t *)w, row_bytes, B, N, K, dtype };
@@ -543,6 +714,7 @@ static int32_t kont_verify_cpu_simd_quant_parity(kont_dtype_t w_dtype, uint32_t 
                 case KONT_DTYPE_Q8_0:     got = kont_dot_q8_1row(x1, wr, K); break;
                 case KONT_DTYPE_Q4_K_M:   got = kont_dot_q4k_1row(x1, wr, K); break;
                 case KONT_DTYPE_Q6_K:     got = kont_dot_q6k_1row(x1, wr, K); break;
+                case KONT_DTYPE_MXFP4:    got = kont_dot_mxfp4_1row(x1, wr, K); break;
                 default: ok = 0; break;
             }
             y_1r[r] = got;

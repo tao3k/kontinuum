@@ -195,12 +195,13 @@ static int verify_cuda_mla_dsa_moe_8dtype_0ulp(void) {
     for (size_t i = 0; i < W_su_f.size(); ++i)  W_su_f[i]  = 0.05f * std::sin((float)(i + 37u) * 0.07f);
     for (size_t i = 0; i < W_sd_f.size(); ++i)  W_sd_f[i]  = 0.04f * std::cos((float)(i + 41u) * 0.08f);
 
-    static const kont_dtype_t dtypes[8] = {
+    static const kont_dtype_t dtypes[9] = {
         KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q4_0, KONT_DTYPE_BF16,
-        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K
+        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K,
+        KONT_DTYPE_MXFP4
     };
 
-    for (size_t di = 0u; di < 8u; ++di) {
+    for (size_t di = 0u; di < 9u; ++di) {
         kont_dtype_t dt = dtypes[di];
         uint64_t off_dkv = 0, off_kr = 0, off_uk = 0, off_uv = 0;
         uint64_t off_r = 0, off_g = 0, off_u = 0, off_d = 0, off_sg = 0, off_su = 0, off_sd = 0;
@@ -604,17 +605,18 @@ static int verify_cuda_tiled_gemm_wakefd_and_timeline(void) {
         for (uint32_t k = 0u; k < K; ++k)
             W_f32[(size_t)n * K + k] = 0.2f * std::cos((float)(n * 11u + k * 5u + 2u));
 
-    static const kont_dtype_t k_dts[8] = {
+    static const kont_dtype_t k_dts[9] = {
         KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q4_0, KONT_DTYPE_BF16,
-        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K
+        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K,
+        KONT_DTYPE_MXFP4
     };
-    for (int di = 0; di < 9; ++di) {
-        kont_dtype_t dt = (di < 8) ? k_dts[di] : KONT_DTYPE_FP8_E4M3;
+    for (int di = 0; di < 10; ++di) {
+        kont_dtype_t dt = (di < 9) ? k_dts[di] : KONT_DTYPE_FP8_E4M3;
         std::vector<uint8_t> W_vec;
         uint8_t *w_raw = NULL;
         uint64_t q4_off = 0ULL;
         const uint8_t *W_ptr = NULL;
-        if (di < 8) {
+        if (di < 9) {
             w_raw = alloc_quant_mat_ci(W_f32.data(), N, K, dt, &q4_off);
             CHECK(w_raw != NULL);
             W_ptr = w_raw;
@@ -747,7 +749,11 @@ int main(void) {
     CHECK(info.available == 1);
     CHECK(info.backend_id == KONT_BACKEND_CUDA);
     CHECK(info.supports_async_pipeline == 1);
-    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 58u);
+    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 64u);
+    const char *k_mx_b1 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM, KONT_DTYPE_MXFP4, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 1);
+    const char *k_mx_b4 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM, KONT_DTYPE_MXFP4, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 4);
+    CHECK(k_mx_b1 && std::strcmp(k_mx_b1, "kont_cu_matvec_8dt_0ulp") == 0);
+    CHECK(k_mx_b4 && std::strcmp(k_mx_b4, "kont_cu_gemm_tiled_8dt_0ulp") == 0);
     const char *k_fp8_b1 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 1);
     const char *k_fp8_b4 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 4);
     CHECK(k_fp8_b1 && std::strcmp(k_fp8_b1, "kont_cu_matvec_8dt_0ulp") == 0);
@@ -792,10 +798,14 @@ int main(void) {
     /* 7. Parametric 2D Block-Scaled FP8 + Dual-Stream Async Events + Token-Grouped MoE (ADR-0027) */
     CHECK(verify_cuda_fp8_blockscale_and_async_grouped_moe() == 0);
 
-    /* 8. SMEM Tiled 8-Dtype GEMM + POSIX pipe wake_fd + GPU Timeline Stats (ADR-0028) */
+    /* 8. SMEM Tiled 9-Dtype GEMM + POSIX pipe wake_fd + GPU Timeline Stats (ADR-0028 & ADR-0031) */
     CHECK(verify_cuda_tiled_gemm_wakefd_and_timeline() == 0);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=58 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_8dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok)\n",
+    /* 9. OCP Microscaling MXFP4 Safetensors (*.blocks+*.scales) == GGUF (39) E2E Parity (ADR-0031) */
+    CHECK(kont_verify_mxfp4_e2e_0ulp("cuda") == 1);
+    CHECK(kont_verify_mxfp4_e2e_0ulp("cpu") == 1);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=64 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok)\n",
                 info.device_name);
     return 0;
 }

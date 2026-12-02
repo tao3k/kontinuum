@@ -95,7 +95,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 38+ Quint protocol models (235+ adversarial mutants), and 139+
+  scheduling, 39+ Quint protocol models (241+ adversarial mutants), and 143+
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Why Zero-Python Native & Distributed? (Beyond Pure C/C++ Rewrites)

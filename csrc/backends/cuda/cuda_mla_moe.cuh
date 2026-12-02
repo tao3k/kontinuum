@@ -96,6 +96,21 @@ __device__ __forceinline__ float cu_fp8_e4m3_to_f32(uint8_t bits) {
     return __uint_as_float(sign | f_exp | f_mant);
 }
 
+/* Exact OCP E8M0 shared exponent + FP4 E2M1 decoders (ADR-0031, matches Metal/CPU). */
+__device__ __forceinline__ float cu_e8m0_to_f32(uint8_t e) {
+    if (e == 255u) return 0.0f;
+    uint32_t bits = (e == 0u) ? 0x00400000u : ((uint32_t)e << 23u);
+    return __uint_as_float(bits);
+}
+
+__device__ __forceinline__ float cu_mxfp4_e2m1_to_f32(uint32_t nib) {
+    static const float k_lut[16] = {
+         0.0f,  0.5f,  1.0f,  1.5f,  2.0f,  3.0f,  4.0f,  6.0f,
+         0.0f, -0.5f, -1.0f, -1.5f, -2.0f, -3.0f, -4.0f, -6.0f
+    };
+    return k_lut[nib & 0xFu];
+}
+
 /* Parametric 2D block-wise FP8 inverse scale lookup (ADR-0025, Lean Thm 116):
  * Mirrors Metal `kont_fp8_block_scale`; zero overhead when `scale_off == 0`. */
 __device__ __forceinline__ float cu_fp8_block_scale(const uint8_t *W, uint64_t scale_off,
@@ -167,6 +182,12 @@ __device__ __forceinline__ float cu_read_wt_elem_8dt(const uint8_t *W, uint32_t 
         uint32_t hi2 = (uint32_t)((qhi >> (quad * 2u)) & 3u);
         int q = (int)(lo4 | (hi2 << 4u)) - 32;
         return d * (float)sc[is + quad * 2u] * (float)q;
+    } else if (w_dtype == 10u) {
+        uint32_t nb = cols >> 5u, blk = col >> 5u, sub = col & 31u;
+        const uint8_t *bp = W + ((size_t)row * nb + blk) * 17u;
+        uint8_t qb = bp[1u + (sub & 15u)];
+        uint32_t nib = (sub < 16u) ? (uint32_t)(qb & 0xFu) : (uint32_t)(qb >> 4u);
+        return __fmul_rn(cu_mxfp4_e2m1_to_f32(nib), cu_e8m0_to_f32(bp[0]));
     }
     return 0.0f;
 }

@@ -160,6 +160,10 @@ verify-quint:
     quint typecheck dev/proofs/quint/state-aware-prefix-boundary/state_aware_prefix_boundary_adversarial.qnt
     quint test dev/proofs/quint/state-aware-prefix-boundary/state_aware_prefix_boundary_adversarial.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/state-aware-prefix-boundary/state_aware_prefix_boundary.qnt
+    quint typecheck dev/proofs/quint/ocp-mxfp4-microscaling/ocp_mxfp4_microscaling.qnt
+    quint typecheck dev/proofs/quint/ocp-mxfp4-microscaling/ocp_mxfp4_microscaling_adversarial.qnt
+    quint test dev/proofs/quint/ocp-mxfp4-microscaling/ocp_mxfp4_microscaling_adversarial.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/ocp-mxfp4-microscaling/ocp_mxfp4_microscaling.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/zombie_kv_hbm_reclaim.qnt
     quint typecheck dev/proofs/quint/transactional-plan-rollback/linear_backend_mode_custody.qnt
@@ -220,6 +224,7 @@ verify-lean:
     lean -DwarningAsError=true dev/proofs/lean/CudaTiledGemmAndWakeFdFp8E2e.lean
     lean -DwarningAsError=true dev/proofs/lean/HybridSsmFp8AndCudaTimelineUnion.lean
     lean -DwarningAsError=true dev/proofs/lean/StateAwarePrefixBoundary.lean
+    lean -DwarningAsError=true dev/proofs/lean/OcpMxfp4Microscaling.lean
     lean -DwarningAsError=true dev/proofs/lean/MetalSeqFmaAndFence.lean
     lean -DwarningAsError=true dev/proofs/lean/GraphKvLeveragePhaseDiagram.lean
     lean -DwarningAsError=true dev/proofs/lean/LeverageGatedSubstrate.lean

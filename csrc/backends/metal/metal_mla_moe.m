@@ -85,7 +85,7 @@ typedef struct {
     id<MTLBuffer> moe_sh_down;    uint32_t dt_sh_down; uint64_t q4_off_sh_down;
 } kont_metal_mla_layer_t;
 
-/* Canonical 8-dtype slot index for grouped AMX MoE PSO table (Lean Theorem 106). */
+/* Canonical 9-dtype slot index for grouped AMX MoE PSO table (Lean Thms 106 & 139). */
 static int moe_dtype_slot(uint32_t dt) {
     switch ((kont_dtype_t)dt) {
         case KONT_DTYPE_F32:      return 0;
@@ -96,6 +96,7 @@ static int moe_dtype_slot(uint32_t dt) {
         case KONT_DTYPE_Q8_0:     return 5;
         case KONT_DTYPE_Q4_K_M:   return 6;
         case KONT_DTYPE_Q6_K:     return 7;
+        case KONT_DTYPE_MXFP4:    return 8;
         default:                  return -1;
     }
 }
@@ -111,7 +112,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_mla_absorbed_attn_split8;
     id<MTLComputePipelineState> pso_moe_router_select_topk;
     id<MTLComputePipelineState> pso_moe_build_group_plan;
-    id<MTLComputePipelineState> pso_moe_grouped[8];
+    id<MTLComputePipelineState> pso_moe_grouped[9];
     id<MTLComputePipelineState> pso_moe_canonical_reduce;
     kont_metal_mla_layer_t     *layers;
     id<MTLBuffer>               buf_mla_q;
@@ -205,11 +206,11 @@ static int compile_mla_moe_psos(id<MTLDevice> dev, kont_metal_mla_moe_ext_t *ext
     ext->pso_moe_build_group_plan     = kont_metal_compile_pso(dev, lib, @"kont_msl_moe_build_group_plan");
     ext->pso_moe_canonical_reduce     = kont_metal_compile_pso(dev, lib, @"kont_msl_moe_canonical_reduce_0ulp");
 
-    static NSString *const dt_names[8] = {
-        @"f32", @"f16", @"q4_0", @"bf16", @"fp8_e4m3", @"q8_0", @"q4_k", @"q6_k"
+    static NSString *const dt_names[9] = {
+        @"f32", @"f16", @"q4_0", @"bf16", @"fp8_e4m3", @"q8_0", @"q4_k", @"q6_k", @"mxfp4"
     };
     int grouped_ok = 1;
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 9; ++i) {
         NSString *kname = [NSString stringWithFormat:@"kont_msl_moe_grouped_amx_8x16_%@", dt_names[i]];
         ext->pso_moe_grouped[i] = kont_metal_compile_pso(dev, lib, kname);
         if (!ext->pso_moe_grouped[i]) grouped_ok = 0;
@@ -370,7 +371,7 @@ void kont_metal_mla_moe_destroy(void *ext_ptr) {
     ext->pso_mla_absorbed_attn_split8 = nil;
     ext->pso_moe_router_select_topk = nil;
     ext->pso_moe_build_group_plan = nil;
-    for (int i = 0; i < 8; ++i) ext->pso_moe_grouped[i] = nil;
+    for (int i = 0; i < 9; ++i) ext->pso_moe_grouped[i] = nil;
     ext->pso_moe_canonical_reduce = nil;
     ext->buf_mla_q = nil; ext->buf_mla_ckv = nil; ext->buf_mla_kpe = nil;
     ext->buf_mla_lat = nil; ext->buf_mla_qabs = nil; ext->buf_mla_olat = nil;
@@ -391,7 +392,8 @@ static void encode_dense_amx_0ulp(kont_metal_runtime_t *rt, kont_metal_mla_moe_e
                                   id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
                                   kont_dtype_t w_dt, uint64_t scale_off, uint32_t B, uint32_t N, uint32_t K) {
     if (w_dt == KONT_DTYPE_BF16 || w_dt == KONT_DTYPE_FP8_E4M3 ||
-        w_dt == KONT_DTYPE_Q8_0 || w_dt == KONT_DTYPE_Q4_K_M || w_dt == KONT_DTYPE_Q6_K) {
+        w_dt == KONT_DTYPE_Q8_0 || w_dt == KONT_DTYPE_Q4_K_M ||
+        w_dt == KONT_DTYPE_Q6_K || w_dt == KONT_DTYPE_MXFP4) {
         (void)kont_metal_encode_gemm_ext_ex(rt, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K);
         return;
     }

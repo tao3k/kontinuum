@@ -359,7 +359,7 @@ static int32_t cuda_probe(kont_backend_info_t *info) {
     info->native_dtype_mask       = (1u << KONT_DTYPE_F32) | (1u << KONT_DTYPE_F16) |
                                     (1u << KONT_DTYPE_BF16) | (1u << KONT_DTYPE_Q4_0) |
                                     (1u << KONT_DTYPE_Q8_0) | (1u << KONT_DTYPE_Q4_K_M) |
-                                    (1u << KONT_DTYPE_Q6_K) |
+                                    (1u << KONT_DTYPE_Q6_K) | (1u << KONT_DTYPE_MXFP4) |
                                     ((prop.major > 8 || (prop.major == 8 && prop.minor >= 9)) ? (1u << KONT_DTYPE_FP8_E4M3) : 0u);
     return 1;
 }
@@ -448,14 +448,15 @@ extern "C" void kont_cuda_backend_register(void) {
     for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
         kont_registry_register_kernel(&entries[i]);
     }
-    /* Certified 0-ULP 8-dtype x {F32, F16, Q8_0} KV matrix for `kont_cu_matvec_8dt_0ulp` (B=1, ADR-0024)
-     * and `kont_cu_gemm_tiled_8dt_0ulp` (B>=2 SMEM tiled, ADR-0028). */
-    static const kont_dtype_t k_wdt[8] = {
+    /* Certified 0-ULP 9-dtype x {F32, F16, Q8_0} KV matrix for `kont_cu_matvec_8dt_0ulp` (B=1, ADR-0024)
+     * and `kont_cu_gemm_tiled_8dt_0ulp` (B>=2 SMEM tiled, ADR-0028 & ADR-0031 MXFP4). */
+    static const kont_dtype_t k_wdt[9] = {
         KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_BF16, KONT_DTYPE_FP8_E4M3,
-        KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K
+        KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K,
+        KONT_DTYPE_MXFP4
     };
     static const kont_dtype_t k_kvdt[3] = { KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q8_0 };
-    for (size_t w = 0u; w < 8u; ++w) {
+    for (size_t w = 0u; w < 9u; ++w) {
         for (size_t k = 0u; k < 3u; ++k) {
             kont_kernel_entry_t e_mv = {
                 { KONT_BACKEND_CUDA, KONT_OP_GEMM, k_wdt[w], KONT_DTYPE_F32, k_kvdt[k], 1u },

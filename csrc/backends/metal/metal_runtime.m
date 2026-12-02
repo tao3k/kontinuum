@@ -115,6 +115,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             g_metal_rt.pso_embed_q8_0                = compile_pso(dev, lib, @"kont_msl_embed_gather_q8_0");
             g_metal_rt.pso_embed_q4_k                = compile_pso(dev, lib, @"kont_msl_embed_gather_q4_k");
             g_metal_rt.pso_embed_q6_k                = compile_pso(dev, lib, @"kont_msl_embed_gather_q6_k");
+            g_metal_rt.pso_embed_mxfp4               = compile_pso(dev, lib, @"kont_msl_embed_gather_mxfp4");
             g_metal_rt.pso_f32_to_f16                = compile_pso(dev, lib, @"kont_msl_f32_to_f16");
             g_metal_rt.pso_rmsnorm_0ulp              = compile_pso(dev, lib, @"kont_msl_rmsnorm_0ulp");
             g_metal_rt.pso_residual_add_rmsnorm_0ulp = compile_pso(dev, lib, @"kont_msl_residual_add_rmsnorm_0ulp");
@@ -122,9 +123,9 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             g_metal_rt.pso_gemm_0ulp                 = compile_pso(dev, lib, @"kont_msl_gemm_0ulp");
             g_metal_rt.pso_gemv_f16_0ulp             = compile_pso(dev, lib, @"kont_msl_gemv_f16_0ulp");
             {
-                static NSString *const ext_names[5]  = {@"bf16", @"fp8_e4m3", @"q8_0", @"q4_k", @"q6_k"};
+                static NSString *const ext_names[6]  = {@"bf16", @"fp8_e4m3", @"q8_0", @"q4_k", @"q6_k", @"mxfp4"};
                 static NSString *const tile_names[4] = {@"1sg_8x16", @"16x64", @"32x64", @"64x64"};
-                for (int ei = 0; ei < 5; ++ei) {
+                for (int ei = 0; ei < 6; ++ei) {
                     for (int ti = 0; ti < 4; ++ti) {
                         NSString *kname = [NSString stringWithFormat:@"kont_msl_gemm_%@_tiled_%@", ext_names[ei], tile_names[ti]];
                         g_metal_rt.pso_ext_tiled[ei][ti] = compile_pso(dev, lib, kname);
@@ -188,7 +189,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             g_metal_rt.pso_gather_rows_f32                  = compile_pso(dev, lib, @"kont_msl_gather_rows_f32");
 
             int ext_tiled_ok = 1;
-            for (int ei = 0; ei < 5; ++ei) {
+            for (int ei = 0; ei < 6; ++ei) {
                 for (int ti = 0; ti < 4; ++ti) {
                     if (!g_metal_rt.pso_ext_tiled[ei][ti]) ext_tiled_ok = 0;
                 }
@@ -197,7 +198,7 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
             if (!ext_tiled_ok ||
                 !g_metal_rt.pso_embed || !g_metal_rt.pso_embed_f16 || !g_metal_rt.pso_embed_q4 ||
                 !g_metal_rt.pso_embed_bf16 || !g_metal_rt.pso_embed_fp8_e4m3 || !g_metal_rt.pso_embed_q8_0 ||
-                !g_metal_rt.pso_embed_q4_k || !g_metal_rt.pso_embed_q6_k ||
+                !g_metal_rt.pso_embed_q4_k || !g_metal_rt.pso_embed_q6_k || !g_metal_rt.pso_embed_mxfp4 ||
                 !g_metal_rt.pso_f32_to_f16 || !g_metal_rt.pso_rmsnorm_0ulp || !g_metal_rt.pso_residual_add_rmsnorm_0ulp ||
                 !g_metal_rt.pso_head_rmsnorm_0ulp ||
                 !g_metal_rt.pso_gemm_0ulp || !g_metal_rt.pso_gemv_f16_0ulp ||
@@ -454,7 +455,8 @@ static int32_t metal_verify_0ulp(kont_op_kind_t op_kind, kont_dtype_t w_dtype,
         if (w_dtype == KONT_DTYPE_F16)  return metal_verify_0ulp_gemm_f16(dim, batch_size);
         if (w_dtype == KONT_DTYPE_Q4_0) return metal_verify_0ulp_gemm_q4(dim, batch_size);
         if (w_dtype == KONT_DTYPE_BF16 || w_dtype == KONT_DTYPE_FP8_E4M3 ||
-            w_dtype == KONT_DTYPE_Q8_0 || w_dtype == KONT_DTYPE_Q4_K_M || w_dtype == KONT_DTYPE_Q6_K) {
+            w_dtype == KONT_DTYPE_Q8_0 || w_dtype == KONT_DTYPE_Q4_K_M ||
+            w_dtype == KONT_DTYPE_Q6_K || w_dtype == KONT_DTYPE_MXFP4) {
             return kont_metal_verify_0ulp_ext(w_dtype, dim, batch_size);
         }
     }
@@ -519,7 +521,8 @@ static int32_t metal_probe(kont_backend_info_t *info) {
     info->supports_async_pipeline = rt->ready ? 1 : 0;
     info->native_dtype_mask       = (1u << KONT_DTYPE_F32) | (1u << KONT_DTYPE_F16) | (1u << KONT_DTYPE_Q4_0) |
                                     (1u << KONT_DTYPE_BF16) | (1u << KONT_DTYPE_FP8_E4M3) |
-                                    (1u << KONT_DTYPE_Q8_0) | (1u << KONT_DTYPE_Q4_K_M) | (1u << KONT_DTYPE_Q6_K);
+                                    (1u << KONT_DTYPE_Q8_0) | (1u << KONT_DTYPE_Q4_K_M) | (1u << KONT_DTYPE_Q6_K) |
+                                    (1u << KONT_DTYPE_MXFP4);
     return rt->ready;
 }
 
@@ -581,6 +584,7 @@ void kont_metal_backend_register(void) {
         { { KONT_BACKEND_METAL, KONT_OP_GEMM,          KONT_DTYPE_Q8_0,     KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "kont_msl_gemm_q8_0_tiled",           1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_GEMM,          KONT_DTYPE_Q4_K_M,   KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "kont_msl_gemm_q4_k_tiled",           1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_GEMM,          KONT_DTYPE_Q6_K,     KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "kont_msl_gemm_q6_k_tiled",           1u,  1u,  0u, 10u, NULL },
+        { { KONT_BACKEND_METAL, KONT_OP_GEMM,          KONT_DTYPE_MXFP4,    KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "kont_msl_gemm_mxfp4_tiled",          1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_ATTN,          KONT_DTYPE_F16,      KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "kont_msl_flash_gqa_f16_s8",              1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_SWIGLU,        KONT_DTYPE_F16,      KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "kont_msl_fused_gate_up_swiglu_f16_0ulp", 1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_SWIGLU,        KONT_DTYPE_Q4_0,     KONT_DTYPE_F32, KONT_DTYPE_F16, 1u }, "kont_msl_fused_gate_up_swiglu_q4_0ulp",  1u,  1u,  0u, 10u, NULL },
@@ -595,6 +599,7 @@ void kont_metal_backend_register(void) {
         { { KONT_BACKEND_METAL, KONT_OP_GEMM,          KONT_DTYPE_Q8_0,     KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_msl_gemm_q8_0_tiled_kvq8",          1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_GEMM,          KONT_DTYPE_Q4_K_M,   KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_msl_gemm_q4_k_tiled_kvq8",          1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_GEMM,          KONT_DTYPE_Q6_K,     KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_msl_gemm_q6_k_tiled_kvq8",          1u,  1u,  0u, 10u, NULL },
+        { { KONT_BACKEND_METAL, KONT_OP_GEMM,          KONT_DTYPE_MXFP4,    KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_msl_gemm_mxfp4_tiled_kvq8",         1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_GEMM,          KONT_DTYPE_F32,      KONT_DTYPE_F32, KONT_DTYPE_F16,  1u }, "kont_msl_gemm_0ulp_kvf16",               1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_GEMM,          KONT_DTYPE_F16,      KONT_DTYPE_F32, KONT_DTYPE_F32,  1u }, "kont_msl_gemm_f16_0ulp_kvf32",           1u,  1u,  0u, 10u, NULL },
         { { KONT_BACKEND_METAL, KONT_OP_GEMM,          KONT_DTYPE_Q4_0,     KONT_DTYPE_F32, KONT_DTYPE_F32,  1u }, "kont_msl_gemm_q4_0ulp_kvf32",            1u,  1u,  0u, 10u, NULL },

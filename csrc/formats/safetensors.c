@@ -828,6 +828,9 @@ static int32_t safetensors_probe(const char *path) {
 
 static kont_model_t *safetensors_load_model(const char *path, const kont_model_load_opts_t *opts) {
     if (!path || !opts) return NULL;
+    if (kont_hf_dir_is_mxfp4(path)) {
+        return kont_load_hf_dir_mxfp4(path, opts->tokens_per_block);
+    }
     if (kont_hf_dir_is_hybrid_ssm(path)) {
         return kont_load_hf_dir_hybrid_ssm(path, opts->target_dtype, opts->tokens_per_block);
     }
@@ -845,7 +848,8 @@ static kont_model_t *safetensors_load_model(const char *path, const kont_model_l
         opts->target_dtype == KONT_DTYPE_Q8_0 ||
         opts->target_dtype == KONT_DTYPE_FP8_E4M3 ||
         opts->target_dtype == KONT_DTYPE_Q4_K_M ||
-        opts->target_dtype == KONT_DTYPE_Q6_K) {
+        opts->target_dtype == KONT_DTYPE_Q6_K ||
+        opts->target_dtype == KONT_DTYPE_MXFP4) {
         return kont_load_hf_dir_typed(path, opts->target_dtype, opts->tokens_per_block);
     }
     return NULL;

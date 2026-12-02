@@ -32,21 +32,12 @@
   c-kont-model-save-safetensors c-kont-model-load-safetensors c-kont-verify-safetensors-roundtrip
   c-kont-model-save-gguf c-kont-verify-gguf-roundtrip c-kont-verify-qwen3-qk-norm-parity
   c-kont-verify-multiarch-qwen3-llama3-0ulp c-kont-verify-kv-quant-0ulp
-  c-kont-verify-mla-moe-0ulp c-kont-verify-mla-moe-gguf-0ulp
-  c-kont-model-save-safetensors-dir c-kont-verify-mla-moe-safetensors-0ulp
-  c-kont-model-save-safetensors-fp8-block-dir c-kont-verify-fp8-block-scale-0ulp
-  c-kont-bench-mla-moe-ms
-  c-kont-emit-mla-moe-e2e-fixture c-kont-emit-multiarch-e2e-fixture
-  c-kont-model-create-hybrid-ssm c-kont-model-ssm-n-heads
-  c-kont-model-ssm-head-k-dim c-kont-model-ssm-head-v-dim
-  c-kont-model-ssm-conv-kernel c-kont-model-ssm-n-layers
-  c-kont-model-layer-kind c-kont-model-ssm-snapshot-bytes
-  c-kont-verify-hybrid-ssm-0ulp c-kont-verify-hybrid-ssm-gguf-0ulp
-  c-kont-verify-hybrid-ssm-spec-0ulp c-kont-verify-hybrid-ssm-safetensors-0ulp
-  c-kont-model-save-hybrid-ssm-safetensors-dir c-kont-bench-hybrid-ssm-spec-ms
-  c-kont-emit-hybrid-ssm-e2e-fixture
-  c-kont-model-save-hybrid-ssm-fp8-block-dir c-kont-verify-hybrid-ssm-fp8-block-0ulp
-  c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture
+  c-kont-verify-mla-moe-0ulp c-kont-verify-mla-moe-gguf-0ulp c-kont-model-save-safetensors-dir c-kont-verify-mla-moe-safetensors-0ulp
+  c-kont-model-save-safetensors-fp8-block-dir c-kont-verify-fp8-block-scale-0ulp c-kont-bench-mla-moe-ms c-kont-emit-mla-moe-e2e-fixture c-kont-emit-multiarch-e2e-fixture
+  c-kont-model-create-hybrid-ssm c-kont-model-ssm-n-heads c-kont-model-ssm-head-k-dim c-kont-model-ssm-head-v-dim c-kont-model-ssm-conv-kernel c-kont-model-ssm-n-layers
+  c-kont-model-layer-kind c-kont-model-ssm-snapshot-bytes c-kont-verify-hybrid-ssm-0ulp c-kont-verify-hybrid-ssm-gguf-0ulp c-kont-verify-hybrid-ssm-spec-0ulp c-kont-verify-hybrid-ssm-safetensors-0ulp
+  c-kont-model-save-hybrid-ssm-safetensors-dir c-kont-bench-hybrid-ssm-spec-ms c-kont-emit-hybrid-ssm-e2e-fixture c-kont-model-save-hybrid-ssm-fp8-block-dir c-kont-verify-hybrid-ssm-fp8-block-0ulp
+  c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture c-kont-model-save-mxfp4-safetensors-dir c-kont-verify-mxfp4-e2e-0ulp c-kont-emit-mxfp4-e2e-fixture
   c-kont-decode-ctx-create c-kont-decode-ctx-destroy c-kont-model-decode-step
   c-kont-batch-ctx-create c-kont-batch-ctx-destroy c-kont-batch-reset
   c-kont-batch-push c-kont-batch-push-unmasked
@@ -192,6 +183,7 @@
   c-kont-emit-hybrid-ssm-e2e-fixture
   c-kont-model-save-hybrid-ssm-fp8-block-dir c-kont-verify-hybrid-ssm-fp8-block-0ulp
   c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture
+  c-kont-model-save-mxfp4-safetensors-dir c-kont-verify-mxfp4-e2e-0ulp c-kont-emit-mxfp4-e2e-fixture
   c-kont-decode-ctx-create
   c-kont-decode-ctx-destroy
   c-kont-model-decode-step
@@ -588,6 +580,7 @@
               c-kont-emit-hybrid-ssm-e2e-fixture
   c-kont-model-save-hybrid-ssm-fp8-block-dir c-kont-verify-hybrid-ssm-fp8-block-0ulp
   c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture
+  c-kont-model-save-mxfp4-safetensors-dir c-kont-verify-mxfp4-e2e-0ulp c-kont-emit-mxfp4-e2e-fixture
               c-kont-decode-ctx-create
               c-kont-decode-ctx-destroy
               c-kont-model-decode-step
@@ -818,6 +811,9 @@
   (define c-kont-model-save-hybrid-ssm-fp8-block-dir (c-lambda (kont_model_t* nonnull-char-string unsigned-int32 unsigned-int32 int32 int32) int32 "kont_model_save_hybrid_ssm_fp8_block_dir"))
   (define c-kont-verify-hybrid-ssm-fp8-block-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_hybrid_ssm_fp8_block_0ulp"))
   (define c-kont-emit-hybrid-ssm-fp8-block-e2e-fixture (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32 int32 int32) int32 "kont_emit_hybrid_ssm_fp8_block_e2e_fixture"))
+  (define c-kont-model-save-mxfp4-safetensors-dir (c-lambda (kont_model_t* nonnull-char-string) int32 "kont_model_save_mxfp4_safetensors_dir"))
+  (define c-kont-verify-mxfp4-e2e-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_mxfp4_e2e_0ulp"))
+  (define c-kont-emit-mxfp4-e2e-fixture (c-lambda (nonnull-char-string int32) int32 "kont_emit_mxfp4_e2e_fixture"))
 
   (define c-kont-decode-ctx-create (c-lambda (kont_model_t* unsigned-int32) kont_decode_ctx_t* "kont_decode_ctx_create"))
   (define c-kont-decode-ctx-destroy (c-lambda (kont_decode_ctx_t*) void "kont_decode_ctx_destroy"))

@@ -498,10 +498,12 @@ int32_t kont_verify_ext_quant_tiled_0ulp(void) {
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
     return kont_metal_verify_ext_quant_tiled_0ulp();
 #else
-    /* Portable C11 fallback: verify block-alignment fail-closed & 5-dtype traits. */
+    /* Portable C11 fallback: verify block-alignment fail-closed & 6-dtype extended traits. */
     if (kont_dtype_matrix_bytes(KONT_DTYPE_Q8_0,   64u,  48u) != 0u) return 0;
     if (kont_dtype_matrix_bytes(KONT_DTYPE_Q4_K_M, 64u, 128u) != 0u) return 0;
     if (kont_dtype_matrix_bytes(KONT_DTYPE_Q6_K,   64u, 128u) != 0u) return 0;
+    if (kont_dtype_matrix_bytes(KONT_DTYPE_MXFP4,  64u,  16u) != 0u) return 0;
+    if (kont_dtype_matrix_bytes(KONT_DTYPE_MXFP4,  64u,  32u) != 64u * 17u) return 0;
     return 1;
 #endif
 }

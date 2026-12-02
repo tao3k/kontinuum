@@ -31,15 +31,16 @@ typedef struct {
     id<MTLComputePipelineState> pso_embed_q8_0;
     id<MTLComputePipelineState> pso_embed_q4_k;
     id<MTLComputePipelineState> pso_embed_q6_k;
+    id<MTLComputePipelineState> pso_embed_mxfp4;
     id<MTLComputePipelineState> pso_f32_to_f16;
     id<MTLComputePipelineState> pso_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_residual_add_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_head_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
-    /* ADR-0021 Parametric 0-ULP Multi-Quant AMX Tiled GEMM table:
-     * [0:bf16, 1:fp8_e4m3, 2:q8_0, 3:q4_k, 4:q6_k] x [0:1sg_8x16, 1:16x64, 2:32x64, 3:64x64]. */
-    id<MTLComputePipelineState> pso_ext_tiled[5][4];
+    /* ADR-0021 & ADR-0030 Parametric 0-ULP Multi-Quant AMX Tiled GEMM table:
+     * [0:bf16, 1:fp8_e4m3, 2:q8_0, 3:q4_k, 4:q6_k, 5:mxfp4] x [0:1sg_8x16, 1:16x64, 2:32x64, 3:64x64]. */
+    id<MTLComputePipelineState> pso_ext_tiled[6][4];
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
     id<MTLComputePipelineState> pso_gemm_f16_8x64;
     id<MTLComputePipelineState> pso_gemm_f16_16x64;

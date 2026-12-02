@@ -198,6 +198,88 @@ void kont_dequant_q6_k_row(const void *src, float *dst, size_t n_elems) {
     }
 }
 
+/* Exact OCP Microscaling MXFP4 (`E8M0` shared exponent + `FP4 E2M1`, ADR-0030):
+ *   - `e == 0`:   2^-127 (IEEE-754 subnormal 0x00400000u)
+ *   - `1..254`:   2^(e - 127) (exact normal power of two, `(uint32_t)e << 23u`)
+ *   - `e == 255`: OCP NaN sentinel -> fail-closed deterministic 0.0f
+ *   - `block_mxfp4` (17 bytes / 32 elements = 4.25 bpw, GGML_TYPE_MXFP4 = 39):
+ *     byte 0 = `e`, bytes 1..16 = `qs[0..15]` (`lo = elem[0..15]`, `hi = elem[16..31]`). */
+static const float k_kont_mxfp4_e2m1_lut[16] = {
+     0.0f,  0.5f,  1.0f,  1.5f,  2.0f,  3.0f,  4.0f,  6.0f,
+     0.0f, -0.5f, -1.0f, -1.5f, -2.0f, -3.0f, -4.0f, -6.0f
+};
+
+float kont_e8m0_to_f32(uint8_t e) {
+    if (e == 255u) return 0.0f;
+    uint32_t bits = (e == 0u) ? 0x00400000u : ((uint32_t)e << 23u);
+    float f = 0.0f;
+    memcpy(&f, &bits, sizeof(float));
+    return f;
+}
+
+float kont_mxfp4_e2m1_to_f32(uint8_t nib) {
+    return k_kont_mxfp4_e2m1_lut[nib & 0xFu];
+}
+
+uint8_t kont_pack_fp4_e2m1(float v) {
+    if (!isfinite(v)) return 0u;
+    uint8_t sign = (v < 0.0f) ? 8u : 0u;
+    float a = fabsf(v);
+    uint8_t code;
+    if      (a <= 0.25f) code = 0u;
+    else if (a <  0.75f) code = 1u;
+    else if (a <= 1.25f) code = 2u;
+    else if (a <  1.75f) code = 3u;
+    else if (a <= 2.50f) code = 4u;
+    else if (a <  3.50f) code = 5u;
+    else if (a <= 5.00f) code = 6u;
+    else                 code = 7u;
+    return (code == 0u) ? 0u : (uint8_t)(sign | code);
+}
+
+void kont_quantize_f32_to_mxfp4_block(const float *xb, uint8_t *dst17) {
+    float amax = 0.0f;
+    for (uint32_t i = 0u; i < 32u; ++i) {
+        if (isfinite(xb[i])) {
+            float a = fabsf(xb[i]);
+            if (a > amax) amax = a;
+        }
+    }
+    if (amax == 0.0f) {
+        memset(dst17, 0, 17u);
+        dst17[0] = 127u;
+        return;
+    }
+    int sh_exp = (int)ceilf(log2f(amax / 6.0f));
+    if (sh_exp < -127) sh_exp = -127;
+    if (sh_exp >  125) sh_exp =  125;
+    uint8_t e = (uint8_t)(sh_exp + 127);
+    float scale = kont_e8m0_to_f32(e);
+    float inv_s = (scale > 0.0f) ? (1.0f / scale) : 0.0f;
+    dst17[0] = e;
+    for (uint32_t j = 0u; j < 16u; ++j) {
+        uint8_t q0 = kont_pack_fp4_e2m1(xb[j]       * inv_s);
+        uint8_t q1 = kont_pack_fp4_e2m1(xb[j + 16u] * inv_s);
+        dst17[1u + j] = (uint8_t)((q0 & 0xFu) | ((q1 & 0xFu) << 4u));
+    }
+}
+
+void kont_dequant_mxfp4_row(const void *src, float *dst, size_t n_elems) {
+    const uint8_t *p = (const uint8_t *)src;
+    size_t nb = n_elems / 32u;
+    for (size_t b = 0u; b < nb; ++b) {
+        float s = kont_e8m0_to_f32(p[0]);
+        const uint8_t *qs = p + 1u;
+        float *y = dst + b * 32u;
+        for (uint32_t j = 0u; j < 16u; ++j) {
+            uint8_t qb = qs[j];
+            y[j]       = k_kont_mxfp4_e2m1_lut[qb & 0xFu] * s;
+            y[j + 16u] = k_kont_mxfp4_e2m1_lut[qb >> 4u]  * s;
+        }
+        p += 17u;
+    }
+}
+
 static void dequant_unimplemented_row(const void *src, float *dst, size_t n_elems) {
     (void)src;
     memset(dst, 0, n_elems * sizeof(float));
@@ -214,7 +296,7 @@ static const kont_dtype_traits_t g_dtype_traits[KONT_DTYPE_COUNT] = {
     [KONT_DTYPE_Q4_K_M]   = { KONT_DTYPE_Q4_K_M,   "q4_k_m", 256u, 144u,  16u, 1u, 1u, kont_dequant_q4_k_row },
     [KONT_DTYPE_Q6_K]     = { KONT_DTYPE_Q6_K,     "q6_k",   256u, 210u,  16u, 1u, 1u, kont_dequant_q6_k_row },
     [KONT_DTYPE_AWQ_INT4] = { KONT_DTYPE_AWQ_INT4, "awq_int4", 128u, 72u, 16u, 1u, 1u, dequant_unimplemented_row },
-    [KONT_DTYPE_MXFP4]    = { KONT_DTYPE_MXFP4,    "mxfp4",   32u,  17u,  16u, 1u, 1u, dequant_unimplemented_row }
+    [KONT_DTYPE_MXFP4]    = { KONT_DTYPE_MXFP4,    "mxfp4",   32u,  17u,  16u, 1u, 1u, kont_dequant_mxfp4_row }
 };
 
 size_t kont_dtype_matrix_bytes(kont_dtype_t dtype, uint32_t rows, uint32_t cols) {

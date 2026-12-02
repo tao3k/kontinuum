@@ -385,11 +385,22 @@ uint16_t kont_pack_f16(float f);
 uint16_t kont_pack_bf16(float f);
 uint8_t  kont_pack_fp8_e4m3(float f);
 float    kont_fp8_e4m3_to_f32(uint8_t bits);
+float    kont_e8m0_to_f32(uint8_t e);
+float    kont_mxfp4_e2m1_to_f32(uint8_t nib);
+uint8_t  kont_pack_fp4_e2m1(float v);
+void     kont_quantize_f32_to_mxfp4_block(const float *xb, uint8_t *dst17);
 size_t   kont_dtype_matrix_bytes(kont_dtype_t dtype, uint32_t rows, uint32_t cols);
 int      kont_quantize_f32_to_dtype(const float *src, uint32_t rows, uint32_t cols,
                                     kont_dtype_t dtype, uint8_t *dst_buf);
 void     kont_dequant_q4_k_row(const void *src, float *dst, size_t n_elems);
 void     kont_dequant_q6_k_row(const void *src, float *dst, size_t n_elems);
+void     kont_dequant_mxfp4_row(const void *src, float *dst, size_t n_elems);
+int           kont_hf_dir_is_mxfp4(const char *model_dir);
+kont_model_t *kont_load_hf_dir_mxfp4(const char *model_dir, uint32_t tokens_per_block);
+int           kont_mxfp4_repack_hf_to_canonical(const uint8_t *blocks, const uint8_t *scales,
+                                                uint32_t rows, uint32_t cols, uint8_t *dst);
+int           kont_mxfp4_unpack_canonical_to_hf(const uint8_t *src, uint32_t rows, uint32_t cols,
+                                                uint8_t *blocks_out, uint8_t *scales_out);
 
 void kont_parse_hf_arch_name(const char *model_dir, char *arch_out, size_t arch_cap);
 void kont_parse_hf_model_name(const char *model_dir, const char *arch_name,

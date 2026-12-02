@@ -46,8 +46,8 @@ jobs:
             core/topology core/platform_catalog core/dtype_traits
             core/arena core/arena_dram core/arena_disk core/scheduler core/model core/model_spec core/mla_moe core/mla_moe_fixtures core/hybrid_ssm core/registry
             core/speculative core/spec_batch core/lineage_pool core/dfa core/sampler
-            verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch verify/verify_kv_quant verify/verify_disk_kv verify/verify_mla_moe verify/verify_mla_moe_gguf verify/verify_hybrid_ssm verify/verify_hybrid_ssm_spec
-            formats/safetensors formats/safetensors_common formats/safetensors_mla_moe formats/safetensors_hybrid_ssm formats/safetensors_fp8_block formats/safetensors_hybrid_fp8 formats/quant_pack formats/gguf formats/gguf_writer
+            verify/verify_dram verify/verify_spec_tiering verify/verify_spec_coexec verify/verify_multiarch verify/verify_kv_quant verify/verify_disk_kv verify/verify_mla_moe verify/verify_mla_moe_gguf verify/verify_hybrid_ssm verify/verify_hybrid_ssm_spec verify/verify_mxfp4
+            formats/safetensors formats/safetensors_common formats/safetensors_mla_moe formats/safetensors_hybrid_ssm formats/safetensors_fp8_block formats/safetensors_hybrid_fp8 formats/safetensors_mxfp4 formats/quant_pack formats/gguf formats/gguf_writer
             tokenizers/hf_bpe_loader tokenizers/hf_bpe_encode tokenizers/gguf_vocab
             backends/cpu/cpu_kernels backends/cpu/cpu_backend
             backends/linear/kontinuum_linear_registry
@@ -69,7 +69,7 @@ jobs:
           OUT=$(./build-ci/verify_portable_cpu)
           echo "$OUT"
           echo "$OUT" | grep -q "simd_isa=${{ matrix.expected_isa }}"
-          echo "$OUT" | grep -q "gguf=7/7 sampler=ok"
+          echo "$OUT" | grep -q "gguf=8/8 mxfp4=ok sampler=ok"
           echo "$OUT" | grep -q "PORTABLE_CPU_VERIFY_ALL_OK"
           c++ -O3 -std=c++17 -Wall -Wextra -Werror \
             -Icsrc/include -Icsrc/core -Icsrc/verify \
@@ -87,7 +87,7 @@ jobs:
           echo "$ACCEL_OUT" | grep -q "ACCEL_BACKENDS_CI_VERIFY_ALL_OK"
 
   lean4-formal-proofs:
-    name: "Lean 4 Formal Proofs (30 suites, 0 sorry)"
+    name: "Lean 4 Formal Proofs (31 suites, 0 sorry)"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -100,7 +100,7 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain stable
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Verify all 30 registered Lean 4 suites and zero sorry
+      - name: Verify all 31 registered Lean 4 suites and zero sorry
         shell: bash
         run: |
           set -euo pipefail
@@ -130,6 +130,7 @@ jobs:
             dev/proofs/lean/CudaTiledGemmAndWakeFdFp8E2e.lean
             dev/proofs/lean/HybridSsmFp8AndCudaTimelineUnion.lean
             dev/proofs/lean/StateAwarePrefixBoundary.lean
+            dev/proofs/lean/OcpMxfp4Microscaling.lean
             dev/proofs/lean/ContinuationTreeContract.lean
             dev/proofs/lean/TreeCancelRadixRefinement.lean
             dev/proofs/lean/MultiLevelTreeRefinement.lean
@@ -141,10 +142,10 @@ jobs:
             ! grep -En '\b(sorry|admit)\b' "$f"
             lean "$f"
           done
-          echo "LEAN_30_SUITES_OK"
+          echo "LEAN_31_SUITES_OK"
 
   quint-formal-specs:
-    name: "Quint Formal Specs (38 models + 36 adversarial suites)"
+    name: "Quint Formal Specs (39 models + 37 adversarial suites)"
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -202,6 +203,7 @@ jobs:
             dev/proofs/quint/cuda-tiled-wakefd-fp8-e2e/cuda_tiled_wakefd_fp8_e2e.qnt
             dev/proofs/quint/hybrid-ssm-fp8-cuda-timeline/hybrid_ssm_fp8_cuda_timeline.qnt
             dev/proofs/quint/state-aware-prefix-boundary/state_aware_prefix_boundary.qnt
+            dev/proofs/quint/ocp-mxfp4-microscaling/ocp_mxfp4_microscaling.qnt
           )
           ADV_SPECS=(
             dev/proofs/quint/transactional-plan-rollback/transactional_plan_rollback_adversarial.qnt
@@ -240,6 +242,7 @@ jobs:
             dev/proofs/quint/cuda-tiled-wakefd-fp8-e2e/cuda_tiled_wakefd_fp8_e2e_adversarial.qnt
             dev/proofs/quint/hybrid-ssm-fp8-cuda-timeline/hybrid_ssm_fp8_cuda_timeline_adversarial.qnt
             dev/proofs/quint/state-aware-prefix-boundary/state_aware_prefix_boundary_adversarial.qnt
+            dev/proofs/quint/ocp-mxfp4-microscaling/ocp_mxfp4_microscaling_adversarial.qnt
           )
           for f in "${SPECS[@]}"; do
             echo "Typechecking $f ..."
@@ -249,4 +252,4 @@ jobs:
             echo "Adversarial testing $f ..."
             quint test "$f"
           done
-          echo "QUINT_38_SPECS_36_ADV_OK"
+          echo "QUINT_39_SPECS_37_ADV_OK"

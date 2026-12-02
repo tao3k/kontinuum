@@ -18,7 +18,7 @@ empirical evaluation reports for Kontinuum.
 
 * Architecture Decision Records ([[file:../dev/architecture/README.org][Living Architecture Index]])
 
-- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 47 ADRs, subsystem designs & audits)]]
+- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 48 ADRs, subsystem designs & audits)]]
 - [[file:../dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]]
 - [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate (Zero Rust Sidecar)]]
 - [[file:../dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]]
@@ -49,6 +49,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0028-cuda-tiled-gemm-wakefd-and-fp8-block-e2e.org][ADR 0028 — CUDA Shared-Memory Tiled 8-Dtype 0-ULP GEMM, Non-Blocking wake_fd / GPU Timeline Telemetry & Live Block-Scaled FP8 HTTP/SSE E2E]]
 - [[file:../dev/architecture/adr-0029-hybrid-ssm-fp8-block-and-cuda-timeline-union.org][ADR 0029 — Orthogonal Hybrid Gated DeltaNet SSM + Parametric 2D Block-Scaled FP8, CUDA Per-Slot SSM Stream & Exact Dual-Stream Interval-Union GPU Timeline]]
 - [[file:../dev/architecture/adr-0030-state-aware-prefix-boundary-safetensors-unification-and-ssm-prefill-convergence.org][ADR 0030 — State-Aware Prefix-Boundary Contract, Unified Safetensors 8-Dtype Substrate & Metal Hybrid SSM Prefill/Decode Convergence]]
+- [[file:../dev/architecture/adr-0031-ocp-mxfp4-microscaling-nine-dtype-parity.org][ADR 0031 — Full-Stack 9-Dtype OCP Microscaling MXFP4 (E2M1 + UE8M0) Across CPU SIMD, Apple Metal AMX, NVIDIA CUDA, GGUF (39), and Safetensors]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

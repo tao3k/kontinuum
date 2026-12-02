@@ -110,7 +110,8 @@ static void encode_gemm(kont_metal_runtime_t *rt,
         }
     }
     if (w_dt == KONT_DTYPE_BF16 || w_dt == KONT_DTYPE_FP8_E4M3 ||
-        w_dt == KONT_DTYPE_Q8_0 || w_dt == KONT_DTYPE_Q4_K_M || w_dt == KONT_DTYPE_Q6_K) {
+        w_dt == KONT_DTYPE_Q8_0 || w_dt == KONT_DTYPE_Q4_K_M ||
+        w_dt == KONT_DTYPE_Q6_K || w_dt == KONT_DTYPE_MXFP4) {
         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
         kont_metal_encode_gemm_ext_ex(rt, enc, bufA, bufW, bufC, w_dt, scale_off, B, N, K);
         return;

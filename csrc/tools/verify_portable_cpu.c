@@ -207,10 +207,11 @@ int main(void) {
     CHECK(kont_backend_available("rocm") == 0);
     CHECK(kont_backend_available("vulkan") == 0);
 
-    /* 2. All 8 active CPU 0-ULP GEMM weight dtypes (incl. Q4_K_M / Q6_K block=256) */
+    /* 2. All 9 active CPU 0-ULP GEMM weight dtypes (incl. Q4_K_M / Q6_K block=256 & OCP MXFP4) */
     const int32_t all_dts[] = {
         KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q4_0, KONT_DTYPE_BF16,
-        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K
+        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K,
+        KONT_DTYPE_MXFP4
     };
     const uint32_t batches[] = { 1u, 4u, 8u };
     for (size_t di = 0u; di < sizeof(all_dts) / sizeof(all_dts[0]); ++di) {
@@ -259,6 +260,7 @@ int main(void) {
     CHECK(kont_verify_hybrid_ssm_gguf_0ulp("cpu") == 1);
     CHECK(kont_verify_hybrid_ssm_spec_0ulp("cpu") == 1);
     CHECK(kont_verify_hybrid_ssm_safetensors_0ulp("cpu") == 1);
+    CHECK(kont_verify_mxfp4_e2e_0ulp("cpu") == 1);
     char tmp_path[128];
     snprintf(tmp_path, sizeof(tmp_path), "/tmp/kont-portable-st-%ld.safetensors", (long)getpid());
     CHECK(kont_verify_safetensors_roundtrip(tmp_path) == 1);
@@ -266,7 +268,8 @@ int main(void) {
 
     const int32_t gguf_dts[] = {
         KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_BF16,
-        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K
+        KONT_DTYPE_FP8_E4M3, KONT_DTYPE_Q8_0, KONT_DTYPE_Q4_K_M, KONT_DTYPE_Q6_K,
+        KONT_DTYPE_MXFP4
     };
     for (size_t gi = 0u; gi < sizeof(gguf_dts) / sizeof(gguf_dts[0]); ++gi) {
         snprintf(tmp_path, sizeof(tmp_path), "/tmp/kont-portable-gguf-%ld-%zu.gguf", (long)getpid(), gi);
@@ -277,6 +280,6 @@ int main(void) {
     /* 7. Deterministic multi-mode sampler & calibrated logprobs */
     CHECK(verify_deterministic_sampler() == 0);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=8/8 gguf=7/7 sampler=ok)\n", isa, threads);
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=9/9 gguf=8/8 mxfp4=ok sampler=ok)\n", isa, threads);
     return 0;
 }

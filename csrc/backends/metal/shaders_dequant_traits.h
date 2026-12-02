@@ -40,6 +40,25 @@ static inline float kont_fp8_e4m3_unpack(uchar bits) {
     return select(as_type<float>(raw), 0.0f, em == 0x7Fu);
 }
 
+/* Branchless OCP E8M0 shared exponent + FP4 E2M1 decoders (ADR-0030):
+ *   e == 0   -> 2^-127 (0x00400000u)
+ *   1..254   -> 2^(e - 127)
+ *   e == 255 -> 0.0f (fail-closed deterministic zero, zero NaN propagation) */
+static inline float kont_e8m0_to_f32(uchar e) {
+    uint u = uint(e);
+    uint bits = select(u << 23u, 0x00400000u, u == 0u);
+    return select(as_type<float>(bits), 0.0f, u == 255u);
+}
+
+constant float k_kont_mxfp4_e2m1_lut[16] = {
+     0.0f,  0.5f,  1.0f,  1.5f,  2.0f,  3.0f,  4.0f,  6.0f,
+     0.0f, -0.5f, -1.0f, -1.5f, -2.0f, -3.0f, -4.0f, -6.0f
+};
+
+static inline float kont_mxfp4_e2m1_to_f32(uint nib) {
+    return k_kont_mxfp4_e2m1_lut[nib & 0xFu];
+}
+
 /* Parametric 2D block-wise FP8 inverse scale lookup (ADR-0025, Lean Thm 116):
  * When `scale_off == 0ul`, returns 1.0f with zero extra memory reads. */
 static inline float kont_fp8_block_scale(device const uchar* W_raw, ulong scale_off, uint row, uint col) {
@@ -332,8 +351,36 @@ struct KontQ6KLoader {
     }
 };
 
-/* Total 8-dtype element reader: F32(0), F16(1), Q4_0(2), BF16(3), FP8_E4M3(4),
- * Q8_0(6), Q4_K_M(7), Q6_K(8). Zero silent-zero across all 8 formats (Lean Thm 106). */
+struct KontMxfp4Loader {
+    static inline void load_16(device const uchar* W_raw, ulong q4_qs_off, uint ng, uint N,
+                               uint k_base, uint K, uint h16, threadgroup float* dst16) {
+        (void)q4_qs_off;
+        if (ng < N && k_base < K) {
+            ulong nb  = ulong(K >> 5u);
+            ulong blk = ulong(k_base >> 5u);
+            device const uchar* bp = W_raw + (ulong(ng) * nb + blk) * 17ul;
+            float s = kont_e8m0_to_f32(bp[0]);
+            device const uchar* qs = bp + 1u;
+            uint sh = (h16 == 0u) ? 0u : 4u;
+            /* block_mxfp4 is 17 bytes (17 % 4 == 1), so use byte-safe scalar loads. */
+            #pragma unroll
+            for (uint j = 0u; j < 16u; j += 4u) {
+                uchar b0 = qs[j + 0u], b1 = qs[j + 1u], b2 = qs[j + 2u], b3 = qs[j + 3u];
+                *(threadgroup float4*)(dst16 + j) = float4(
+                    kont_mxfp4_e2m1_to_f32((uint(b0) >> sh) & 0xFu) * s,
+                    kont_mxfp4_e2m1_to_f32((uint(b1) >> sh) & 0xFu) * s,
+                    kont_mxfp4_e2m1_to_f32((uint(b2) >> sh) & 0xFu) * s,
+                    kont_mxfp4_e2m1_to_f32((uint(b3) >> sh) & 0xFu) * s);
+            }
+        } else {
+            #pragma unroll
+            for (uint j = 0u; j < 16u; j += 4u) *(threadgroup float4*)(dst16 + j) = float4(0.0f);
+        }
+    }
+};
+
+/* Total 9-dtype element reader: F32(0), F16(1), Q4_0(2), BF16(3), FP8_E4M3(4),
+ * Q8_0(6), Q4_K_M(7), Q6_K(8), MXFP4(10). Zero silent-zero across all 9 formats (Lean Thms 106 & 139). */
 static inline float kont_read_wt_elem_8dt(device const uchar* W, ulong q4_qs_off,
                                           uint row, uint col, uint cols, uint w_dtype) {
     if (w_dtype == 0u) {
@@ -397,6 +444,14 @@ static inline float kont_read_wt_elem_8dt(device const uchar* W, ulong q4_qs_off
         uint qh_v = (uint(qh[l]) >> (quad * 2u)) & 3u;
         int  q    = int(ql_v | (qh_v << 4u)) - 32;
         return d * float(sc[is + quad * 2u]) * float(q);
+    } else if (w_dtype == 10u) {
+        ulong nb  = ulong(cols >> 5u);
+        ulong blk = ulong(col >> 5u);
+        uint  sub = col & 31u;
+        device const uchar* bp = W + (ulong(row) * nb + blk) * 17ul;
+        uchar qb = bp[1u + (sub & 15u)];
+        uint nib = (sub < 16u) ? uint(qb & 0xFu) : uint(qb >> 4u);
+        return kont_mxfp4_e2m1_to_f32(nib) * kont_e8m0_to_f32(bp[0]);
     }
     return 0.0f;
 }
