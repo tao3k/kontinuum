@@ -739,6 +739,161 @@ static int verify_cuda_tiled_gemm_wakefd_and_timeline(void) {
     return 0;
 }
 
+static int verify_cuda_flash_gqa_and_mla_bounded_smem(void) {
+    /* 1. Constant SMEM budget <= 48 KiB independent of head_dim / r_kv / kv_len (ADR-0032). */
+    CHECK(KONT_CU_FLASH_GQA_SMEM_BYTES == 4368u && KONT_CU_FLASH_GQA_SMEM_BYTES <= 49152u);
+    CHECK(KONT_CU_FLASH_MLA_SMEM_BYTES == 2320u && KONT_CU_FLASH_MLA_SMEM_BYTES <= 49152u);
+
+    /* 2. Oversized head_dim=320 (>256, non-power-of-two), non-BC-multiple kv_len=37 (16+16+5),
+     *    paged COW blocks (tpb=8), across F32/F16/Q8_0 KV slabs + B=1==B=4==B=13 memcmp==0. */
+    const uint32_t hd = 320u, nh = 4u, nkvh = 2u, H = nh * hd, KV = nkvh * hd;
+    const uint32_t kv_len = 37u, tpb = 8u, max_blks = 6u;
+    const uint32_t batches[3] = { 1u, 4u, 13u };
+    const kont_dtype_t kv_dts[3] = { KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q8_0 };
+    std::vector<float> Q_all(13u * H), K_seq(kv_len * KV), V_seq(kv_len * KV);
+    for (size_t i = 0; i < Q_all.size(); ++i) Q_all[i] = 0.25f * std::sin((float)(i * 7u + 1u) * 0.031f);
+    for (size_t i = 0; i < K_seq.size(); ++i) K_seq[i] = 0.22f * std::cos((float)(i * 5u + 3u) * 0.023f);
+    for (size_t i = 0; i < V_seq.size(); ++i) V_seq[i] = 0.30f * std::sin((float)(i * 3u + 11u) * 0.017f);
+
+    for (int ki = 0; ki < 3; ++ki) {
+        const uint32_t kv_dt = (uint32_t)kv_dts[ki];
+        const uint32_t slot_b = kont_kv_slot_bytes(KV, kv_dt);
+        const uint32_t blk_b  = tpb * slot_b;
+        std::vector<uint8_t> slab((size_t)max_blks * blk_b, 0u);
+        for (uint32_t t = 0u; t < kv_len; ++t) {
+            uint8_t *sp = slab.data() + (size_t)(t / tpb) * blk_b + (size_t)(t % tpb) * slot_b;
+            const float *kt = K_seq.data() + (size_t)t * KV;
+            const float *vt = V_seq.data() + (size_t)t * KV;
+            if (kv_dt == 6u) {
+                uint32_t ng = KV >> 5u;
+                cu_store_kv_q8_split((int8_t *)sp, (__half *)(sp + 2u * (size_t)KV), kt, KV);
+                cu_store_kv_q8_split((int8_t *)(sp + KV), (__half *)(sp + 2u * (size_t)KV + (size_t)ng * sizeof(__half)), vt, KV);
+            } else if (kv_dt == 1u) {
+                __half *khp = (__half *)sp, *vhp = (__half *)sp + KV;
+                for (uint32_t i = 0u; i < KV; ++i) { khp[i] = __float2half(kt[i]); vhp[i] = __float2half(vt[i]); }
+            } else {
+                std::memcpy(sp, kt, (size_t)KV * sizeof(float));
+                std::memcpy(sp + (size_t)KV * sizeof(float), vt, (size_t)KV * sizeof(float));
+            }
+        }
+        /* Exact 2-pass FP64 reference on row 0 using identical slab reads */
+        std::vector<float> ref_row0(H, 0.0f);
+        const double inv_sq = 1.0 / std::sqrt((double)hd);
+        for (uint32_t h = 0u; h < nh; ++h) {
+            uint32_t kvh = h / (nh / nkvh);
+            std::vector<double> sc(kv_len, 0.0);
+            double mx = -1e300;
+            for (uint32_t t = 0u; t < kv_len; ++t) {
+                const uint8_t *sp = slab.data() + (size_t)(t / tpb) * blk_b + (size_t)(t % tpb) * slot_b;
+                double s = 0.0;
+                for (uint32_t d = 0u; d < hd; ++d)
+                    s += (double)Q_all[(size_t)h * hd + d] * (double)cu_read_gqa_kv_elem(sp, KV, kv_dt, 0u, kvh * hd + d);
+                sc[t] = s * inv_sq;
+                if (sc[t] > mx) mx = sc[t];
+            }
+            double ls = 0.0;
+            for (uint32_t t = 0u; t < kv_len; ++t) { sc[t] = std::exp(sc[t] - mx); ls += sc[t]; }
+            for (uint32_t d = 0u; d < hd; ++d) {
+                double acc = 0.0;
+                for (uint32_t t = 0u; t < kv_len; ++t) {
+                    const uint8_t *sp = slab.data() + (size_t)(t / tpb) * blk_b + (size_t)(t % tpb) * slot_b;
+                    acc += sc[t] * (double)cu_read_gqa_kv_elem(sp, KV, kv_dt, 1u, kvh * hd + d);
+                }
+                ref_row0[(size_t)h * hd + d] = (float)(acc / ls);
+            }
+        }
+        std::vector<float> b1_row0(H, 0.0f);
+        for (int bi = 0; bi < 3; ++bi) {
+            uint32_t B = batches[bi];
+            std::vector<int32_t> pt((size_t)B * max_blks, 0);
+            std::vector<uint32_t> pos(B, kv_len - 1u);
+            for (uint32_t b = 0u; b < B; ++b) {
+                pos[b] = (b == 0u) ? (kv_len - 1u) : (uint32_t)(5u + (b * 7u) % (kv_len - 5u));
+                for (uint32_t k = 0u; k < max_blks; ++k) pt[(size_t)b * max_blks + k] = (int32_t)k;
+            }
+            std::vector<float> out((size_t)B * H, 0.0f);
+            cu_launch_flash_gqa_0ulp(NULL, Q_all.data(), slab.data(), pt.data(), pos.data(), out.data(),
+                                     B, H, KV, nh, nkvh, hd, 0u, tpb, blk_b, slot_b, max_blks, kv_dt);
+            float max_diff = 0.0f;
+            for (uint32_t i = 0u; i < H; ++i) {
+                float d = std::fabs(out[i] - ref_row0[i]);
+                if (d > max_diff) max_diff = d;
+            }
+            CHECK(max_diff < 1e-5f);
+            if (bi == 0) std::memcpy(b1_row0.data(), out.data(), (size_t)H * sizeof(float));
+            else CHECK(std::memcmp(b1_row0.data(), out.data(), (size_t)H * sizeof(float)) == 0);
+        }
+    }
+
+    /* 3. Oversized r_kv=640 (>512 DeepSeek-V3!), d_nope=32, d_rope=64, Dense + DSA Top-K=3,
+     *    F32/F16/Q8_0 latent slabs vs reference `kont_cu_mla_absorbed_dsa_attn_0ulp` + B=1==B=4 memcmp==0. */
+    const uint32_t m_nh = 2u, r_kv = 640u, d_nope = 32u, d_rope = 64u, d_v = 64u, L = r_kv + d_rope;
+    const uint32_t m_H = m_nh * d_v, q_hd = d_nope + d_rope;
+    std::vector<float> Qm(4u * m_nh * q_hd), Wuk(m_nh * d_nope * r_kv), Wuv(m_nh * d_v * r_kv), Lat(kv_len * L);
+    for (size_t i = 0; i < Qm.size(); ++i)  Qm[i]  = 0.18f * std::sin((float)(i * 5u + 2u) * 0.029f);
+    for (size_t i = 0; i < Wuk.size(); ++i) Wuk[i] = 0.05f * std::cos((float)(i * 3u + 1u) * 0.013f);
+    for (size_t i = 0; i < Wuv.size(); ++i) Wuv[i] = 0.04f * std::sin((float)(i * 7u + 3u) * 0.011f);
+    for (size_t i = 0; i < Lat.size(); ++i) Lat[i] = 0.20f * std::cos((float)(i * 11u + 5u) * 0.019f);
+
+    for (int ki = 0; ki < 3; ++ki) {
+        const uint32_t kv_dt = (uint32_t)kv_dts[ki];
+        const uint32_t slot_b = kont_mla_slot_bytes(L, kv_dt);
+        const uint32_t blk_b  = tpb * slot_b;
+        std::vector<uint8_t> slab((size_t)max_blks * blk_b, 0u);
+        for (uint32_t t = 0u; t < kv_len; ++t) {
+            uint8_t *sp = slab.data() + (size_t)(t / tpb) * blk_b + (size_t)(t % tpb) * slot_b;
+            const float *lt = Lat.data() + (size_t)t * L;
+            if (kv_dt == 6u) {
+                cu_store_kv_q8_split((int8_t *)sp, (__half *)(sp + L), lt, L);
+            } else if (kv_dt == 1u) {
+                __half *hp = (__half *)sp;
+                for (uint32_t i = 0u; i < L; ++i) hp[i] = __float2half(lt[i]);
+            } else {
+                std::memcpy(sp, lt, (size_t)L * sizeof(float));
+            }
+        }
+        for (uint32_t topk_i = 0u; topk_i < 2u; ++topk_i) {
+            const uint32_t topk = (topk_i == 0u) ? 0u : 3u;
+            std::vector<float> b1_out(m_H, 0.0f);
+            for (uint32_t B : { 1u, 4u }) {
+                std::vector<int32_t> pt((size_t)B * max_blks, 0);
+                std::vector<uint32_t> pos(B, kv_len - 1u);
+                for (uint32_t b = 0u; b < B; ++b) {
+                    pos[b] = (b == 0u) ? (kv_len - 1u) : (uint32_t)(10u + b * 5u);
+                    for (uint32_t k = 0u; k < max_blks; ++k) pt[(size_t)b * max_blks + k] = (int32_t)k;
+                }
+                std::vector<float> out_f((size_t)B * m_H, 0.0f), out_ref((size_t)B * m_H, 0.0f);
+                std::vector<float> qabs((size_t)B * m_nh * r_kv), olat((size_t)B * m_nh * r_kv), bsc((size_t)B * m_nh * max_blks);
+                std::vector<uint8_t> bsel((size_t)B * m_nh * max_blks);
+                kont_cu_mla_params_t mp = { 0,0,0,0, B, m_H, m_nh, r_kv, d_nope, d_rope, d_v, L,
+                                            0u, tpb, max_blks, blk_b, slot_b, kv_dt, 1u, topk,
+                                            0u, 0u, 0u, 0u, 10000.0f, 1e-6f };
+                cu_launch_flash_mla_dsa_0ulp(NULL, Qm.data(), (const uint8_t *)Wuk.data(), (const uint8_t *)Wuv.data(),
+                                             pos.data(), pt.data(), slab.data(), out_f.data(),
+                                             qabs.data(), olat.data(), bsc.data(), bsel.data(), mp);
+                if (B == 1u) {
+                    for (uint32_t h = 0u; h < m_nh; ++h) {
+                        blockIdx = dim3(h, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+                        kont_cu_mla_absorbed_dsa_attn_0ulp(Qm.data(), (const uint8_t *)Wuk.data(), (const uint8_t *)Wuv.data(),
+                                                           pos.data(), pt.data(), slab.data(), out_ref.data(),
+                                                           qabs.data(), olat.data(), bsc.data(), bsel.data(), mp);
+                    }
+                    float max_diff = 0.0f;
+                    for (uint32_t i = 0u; i < m_H; ++i) {
+                        float d = std::fabs(out_f[i] - out_ref[i]);
+                        if (d > max_diff) max_diff = d;
+                    }
+                    CHECK(max_diff < 1e-5f);
+                    std::memcpy(b1_out.data(), out_f.data(), (size_t)m_H * sizeof(float));
+                } else {
+                    CHECK(std::memcmp(b1_out.data(), out_f.data(), (size_t)m_H * sizeof(float)) == 0);
+                }
+            }
+        }
+    }
+    return 0;
+}
+
 int main(void) {
     kont_cuda_backend_register();
 
@@ -749,7 +904,14 @@ int main(void) {
     CHECK(info.available == 1);
     CHECK(info.backend_id == KONT_BACKEND_CUDA);
     CHECK(info.supports_async_pipeline == 1);
-    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 64u);
+    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 70u);
+    static const kont_dtype_t k_fa_kv[3] = { KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q8_0 };
+    for (int k = 0; k < 3; ++k) {
+        const char *k_fg = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_F16,  KONT_DTYPE_F32, k_fa_kv[k], 1, 1);
+        const char *k_fm = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_BF16, KONT_DTYPE_F32, k_fa_kv[k], 1, 1);
+        CHECK(k_fg && std::strcmp(k_fg, "kont_cu_flash_gqa_0ulp") == 0);
+        CHECK(k_fm && std::strcmp(k_fm, "kont_cu_flash_mla_dsa_0ulp") == 0);
+    }
     const char *k_mx_b1 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM, KONT_DTYPE_MXFP4, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 1);
     const char *k_mx_b4 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_GEMM, KONT_DTYPE_MXFP4, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 4);
     CHECK(k_mx_b1 && std::strcmp(k_mx_b1, "kont_cu_matvec_8dt_0ulp") == 0);
@@ -805,7 +967,10 @@ int main(void) {
     CHECK(kont_verify_mxfp4_e2e_0ulp("cuda") == 1);
     CHECK(kont_verify_mxfp4_e2e_0ulp("cpu") == 1);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=64 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok)\n",
+    /* 10. Bounded-SMEM Online-Softmax Flash-GQA (hd=320) & Flash-MLA/DSA (r_kv=640) (ADR-0032) */
+    CHECK(verify_cuda_flash_gqa_and_mla_bounded_smem() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=70 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok)\n",
                 info.device_name);
     return 0;
 }

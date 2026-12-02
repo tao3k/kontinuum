@@ -78,7 +78,12 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   state-aware prefix-boundary alignment for live multi-turn =session_id=, C4
   Single-Flight swarms & greedy =n > 1= fan-out, unified
   =safetensors_common.{h,c}= 8-dtype substrate, and Metal Hybrid SSM =simd_sum=
-  tree reduction + cross-layer fusion ([[file:dev/architecture/adr-0030-state-aware-prefix-boundary-safetensors-unification-and-ssm-prefill-convergence.org][ADR-0030]]).
+  tree reduction + cross-layer fusion ([[file:dev/architecture/adr-0030-state-aware-prefix-boundary-safetensors-unification-and-ssm-prefill-convergence.org][ADR-0030]]), full-stack 9-dtype OCP
+  Microscaling =MXFP4= (=E2M1= + =UE8M0=, 32 elems / 17 B = 4.25 bpw,
+  =GGML_TYPE_MXFP4 = 39= + Safetensors =*.blocks=/=*.scales=,
+  [[file:dev/architecture/adr-0031-ocp-mxfp4-microscaling-nine-dtype-parity.org][ADR-0031]]), and NVIDIA CUDA bounded-SMEM online-softmax Flash-GQA (=4,368 B=
+  SMEM) & Flash-MLA/DSA (=2,320 B= SMEM, 70 certified CUDA 6-tuple entries,
+  =cuda_exec.cuh= < 850L, [[file:dev/architecture/adr-0032-cuda-bounded-smem-flash-gqa-mla.org][ADR-0032]]).
 - *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
   ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]], incrementally built via official
   Gerbil v0.19 =:std/make= in [[file:dev/build-smp-serve.ss][dev/build-smp-serve.ss]]) exposing strictly
@@ -95,7 +100,7 @@ Copy-on-Write (COW) KV cache blocks inside one runtime:
   see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 - *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
   Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 39+ Quint protocol models (241+ adversarial mutants), and 143+
+  scheduling, 40+ Quint protocol models (247+ adversarial mutants), and 147+
   machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
 
 * Why Zero-Python Native & Distributed? (Beyond Pure C/C++ Rewrites)

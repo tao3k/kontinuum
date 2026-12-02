@@ -21,188 +21,10 @@
 #define KONT_CUDA_SLOTS 2u
 
 /* =========================================================================
- * 1. Complete 0-ULP CUDA Layer & Logits Device Kernels (8-Dtype)
- *    (Embed, RMSNorm, Matvec, MLA Q-RoPE & SMEM Tiled GEMM live in `cuda_tiled_gemm.cuh`.)
- * ========================================================================= */
-
-__device__ __forceinline__ void cu_store_kv_q8_split(int8_t *qs, __half *sc,
-                                                     const float *src, uint32_t dim) {
-    uint32_t ng = dim >> 5u;
-    for (uint32_t g = 0u; g < ng; ++g) {
-        float amax = 0.0f;
-        for (uint32_t i = 0u; i < 32u; ++i) {
-            float a = fabsf(src[g * 32u + i]);
-            if (a > amax) amax = a;
-        }
-        float sc_f32 = (amax > 0.0f) ? (amax / 127.0f) : 0.0f;
-        if (sc_f32 > 65504.0f) sc_f32 = 65504.0f;
-        __half dh = __float2half(sc_f32);
-        sc[g] = dh;
-        float df = __half2float(dh);
-        float inv = (df > 0.0f) ? (1.0f / df) : 0.0f;
-        for (uint32_t i = 0u; i < 32u; ++i) {
-            int q = (int)lrintf(src[g * 32u + i] * inv);
-            if (q > 127) q = 127;
-            if (q < -127) q = -127;
-            qs[g * 32u + i] = (int8_t)q;
-        }
-    }
-}
-
-__device__ __forceinline__ float cu_read_gqa_kv_elem(const uint8_t *sp, uint32_t KV,
-                                                     uint32_t kv_dt, uint32_t is_v, uint32_t idx) {
-    if (kv_dt == 6u) {
-        uint32_t ng = KV >> 5u;
-        const int8_t *qs = (const int8_t *)(sp + (size_t)is_v * KV);
-        const __half *sc = (const __half *)(sp + 2u * (size_t)KV + (size_t)is_v * ng * sizeof(__half));
-        return (float)qs[idx] * __half2float(sc[idx >> 5u]);
-    }
-    if (kv_dt == 1u) {
-        const __half *hp = (const __half *)sp + (size_t)is_v * KV;
-        return __half2float(hp[idx]);
-    }
-    const float *fp = (const float *)sp + (size_t)is_v * KV;
-    return fp[idx];
-}
-
-__global__ void kont_cu_gqa_rope_scatter_0ulp(float *__restrict__ Q, float *__restrict__ K,
-                                              float *__restrict__ V, uint8_t *__restrict__ slab,
-                                              const int32_t *__restrict__ page_table,
-                                              const uint32_t *__restrict__ positions,
-                                              const float *__restrict__ bq, const float *__restrict__ bk,
-                                              const float *__restrict__ bv,
-                                              const float *__restrict__ q_norm, const float *__restrict__ k_norm,
-                                              uint32_t B, uint32_t H, uint32_t KV,
-                                              uint32_t n_heads, uint32_t n_kv_heads, uint32_t hd,
-                                              uint32_t layer, uint32_t tpb, uint32_t block_bytes,
-                                              uint32_t slot_bytes, uint32_t max_blks,
-                                              uint32_t kv_dt, uint32_t has_bias, uint32_t has_qk_norm,
-                                              uint32_t rope_neox, float rope_theta, float rms_eps) {
-    uint32_t b = blockIdx.x;
-    if (b >= B) return;
-    uint32_t pos = positions[b];
-    uint32_t half_d = hd >> 1u;
-    float *qb = Q + (size_t)b * H;
-    float *kb = K + (size_t)b * KV;
-    float *vb = V + (size_t)b * KV;
-    if (has_bias && bq && bk && bv) {
-        for (uint32_t i = 0u; i < H;  ++i) qb[i] = __fadd_rn(qb[i], bq[i]);
-        for (uint32_t i = 0u; i < KV; ++i) { kb[i] = __fadd_rn(kb[i], bk[i]); vb[i] = __fadd_rn(vb[i], bv[i]); }
-    }
-    if (has_qk_norm && q_norm && k_norm) {
-        for (uint32_t h = 0u; h < n_heads; ++h) {
-            float *v = qb + (size_t)h * hd;
-            float ss = 0.0f;
-            for (uint32_t d = 0u; d < hd; ++d) ss = __fadd_rn(ss, __fmul_rn(v[d], v[d]));
-            float inv = 1.0f / sqrtf(ss / (float)hd + rms_eps);
-            for (uint32_t d = 0u; d < hd; ++d) v[d] = __fmul_rn(__fmul_rn(v[d], inv), q_norm[d]);
-        }
-        for (uint32_t kh = 0u; kh < n_kv_heads; ++kh) {
-            float *v = kb + (size_t)kh * hd;
-            float ss = 0.0f;
-            for (uint32_t d = 0u; d < hd; ++d) ss = __fadd_rn(ss, __fmul_rn(v[d], v[d]));
-            float inv = 1.0f / sqrtf(ss / (float)hd + rms_eps);
-            for (uint32_t d = 0u; d < hd; ++d) v[d] = __fmul_rn(__fmul_rn(v[d], inv), k_norm[d]);
-        }
-    }
-    for (uint32_t h = 0u; h < n_heads; ++h) {
-        float *qh = qb + (size_t)h * hd;
-        for (uint32_t j = 0u; j < half_d; ++j) {
-            float ang = (float)pos / powf(rope_theta, (float)(j << 1u) / (float)hd);
-            float cs = cosf(ang), sn = sinf(ang);
-            uint32_t d0 = rope_neox ? j : (2u * j);
-            uint32_t d1 = rope_neox ? (j + half_d) : (d0 + 1u);
-            float x0 = qh[d0], x1 = qh[d1];
-            qh[d0] = x0 * cs - x1 * sn; qh[d1] = x0 * sn + x1 * cs;
-        }
-    }
-    for (uint32_t kh = 0u; kh < n_kv_heads; ++kh) {
-        float *kvec = kb + (size_t)kh * hd;
-        for (uint32_t j = 0u; j < half_d; ++j) {
-            float ang = (float)pos / powf(rope_theta, (float)(j << 1u) / (float)hd);
-            float cs = cosf(ang), sn = sinf(ang);
-            uint32_t d0 = rope_neox ? j : (2u * j);
-            uint32_t d1 = rope_neox ? (j + half_d) : (d0 + 1u);
-            float x0 = kvec[d0], x1 = kvec[d1];
-            kvec[d0] = x0 * cs - x1 * sn; kvec[d1] = x0 * sn + x1 * cs;
-        }
-    }
-    int32_t bid = page_table[(size_t)b * max_blks + (pos / tpb)];
-    uint32_t sl = pos % tpb;
-    size_t layer_stride = (size_t)tpb * slot_bytes;
-    uint8_t *sp = slab + (size_t)bid * block_bytes + (size_t)layer * layer_stride + (size_t)sl * slot_bytes;
-    if (kv_dt == 6u) {
-        uint32_t ng = KV >> 5u;
-        cu_store_kv_q8_split((int8_t *)sp, (__half *)(sp + 2u * (size_t)KV), kb, KV);
-        cu_store_kv_q8_split((int8_t *)(sp + KV), (__half *)(sp + 2u * (size_t)KV + (size_t)ng * sizeof(__half)), vb, KV);
-    } else if (kv_dt == 1u) {
-        __half *khp = (__half *)sp;
-        __half *vhp = (__half *)sp + KV;
-        for (uint32_t i = 0u; i < KV; ++i) { khp[i] = __float2half(kb[i]); vhp[i] = __float2half(vb[i]); }
-    } else {
-        float *kfp = (float *)sp;
-        float *vfp = (float *)sp + KV;
-        for (uint32_t i = 0u; i < KV; ++i) { kfp[i] = kb[i]; vfp[i] = vb[i]; }
-    }
-}
-
-__global__ void kont_cu_gqa_attn_0ulp(const float *__restrict__ Q, const uint8_t *__restrict__ slab,
-                                      const int32_t *__restrict__ page_table,
-                                      const uint32_t *__restrict__ positions,
-                                      float *__restrict__ out_buf,
-                                      uint32_t B, uint32_t H, uint32_t KV,
-                                      uint32_t n_heads, uint32_t n_kv_heads, uint32_t hd,
-                                      uint32_t layer, uint32_t tpb, uint32_t block_bytes,
-                                      uint32_t slot_bytes, uint32_t max_blks, uint32_t kv_dt) {
-    uint32_t h = blockIdx.x, b = blockIdx.y;
-    if (h >= n_heads || b >= B) return;
-    uint32_t kvh = h / (n_heads / n_kv_heads);
-    uint32_t pos = positions[b];
-    const float *qh = Q + (size_t)b * H + (size_t)h * hd;
-    float *oh = out_buf + (size_t)b * H + (size_t)h * hd;
-    for (uint32_t d = 0u; d < hd; ++d) oh[d] = 0.0f;
-    float inv_sq = 1.0f / sqrtf((float)hd);
-    size_t layer_stride = (size_t)tpb * slot_bytes;
-    const int32_t *pt = page_table + (size_t)b * max_blks;
-
-    float m_max = -FLT_MAX, l_sum = 0.0f;
-    for (uint32_t t = 0u; t <= pos; ++t) {
-        int32_t bid = pt[t / tpb];
-        uint32_t sl = t % tpb;
-        const uint8_t *sp = slab + (size_t)bid * block_bytes + (size_t)layer * layer_stride + (size_t)sl * slot_bytes;
-        float sc = 0.0f;
-        for (uint32_t d = 0u; d < hd; ++d) {
-            float kv = cu_read_gqa_kv_elem(sp, KV, kv_dt, 0u, kvh * hd + d);
-            sc = __fadd_rn(sc, __fmul_rn(qh[d], kv));
-        }
-        sc = __fmul_rn(sc, inv_sq);
-        float new_m = (t == 0u) ? sc : fmaxf(m_max, sc);
-        float alpha = (t == 0u) ? 0.0f : expf(m_max - new_m);
-        float beta  = expf(sc - new_m);
-        l_sum = __fadd_rn(__fmul_rn(l_sum, alpha), beta);
-        for (uint32_t d = 0u; d < hd; ++d) {
-            float vv = cu_read_gqa_kv_elem(sp, KV, kv_dt, 1u, kvh * hd + d);
-            oh[d] = __fadd_rn(__fmul_rn(oh[d], alpha), __fmul_rn(beta, vv));
-        }
-        m_max = new_m;
-    }
-    float inv_l = (l_sum > 0.0f) ? (1.0f / l_sum) : 0.0f;
-    for (uint32_t d = 0u; d < hd; ++d) oh[d] = __fmul_rn(oh[d], inv_l);
-}
-
-__global__ void kont_cu_swiglu_row_0ulp(float *__restrict__ HB, const float *__restrict__ HB2, uint32_t n) {
-    for (uint32_t i = 0u; i < n; ++i) {
-        float g = HB[i];
-        HB[i] = __fmul_rn(g / (1.0f + expf(-g)), HB2[i]);
-    }
-}
-
-__global__ void kont_cu_residual_add_row_0ulp(float *__restrict__ X, const float *__restrict__ Y, uint32_t n) {
-    for (uint32_t i = 0u; i < n; ++i) X[i] = __fadd_rn(X[i], Y[i]);
-}
-
-/* =========================================================================
- * 2. CUDA Dual-Slot Context, Host/Device Launcher & Full Backend Vtable
+ * 1. CUDA Dual-Slot Context, Host/Device Launcher & Full Backend Vtable
+ *    (Embed, RMSNorm, Matvec, SMEM Tiled GEMM live in `cuda_tiled_gemm.cuh`;
+ *     GQA RoPE/Scatter, Bounded-SMEM Flash-GQA, Flash-MLA/DSA & SwiGLU live
+ *     in `cuda_flash_attn.cuh` per ADR-0032.)
  * ========================================================================= */
 
 typedef struct {
@@ -659,12 +481,6 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
                 kont_cu_mla_compress_scatter_0ulp(cc->d_XB, w_dkv, lw->mla_kv_norm, w_kr, cc->d_positions,
                                                   cc->d_page_table, cc->arena->slab_mem, cc->d_mla_lat, mp);
-                for (uint32_t h = 0u; h < m->n_heads; ++h) {
-                    blockIdx = dim3(h, b, 0u); threadIdx = dim3(0u, 0u, 0u);
-                    kont_cu_mla_absorbed_dsa_attn_0ulp(cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
-                                                       cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
-                                                       cc->d_mla_blk_scores, cc->d_mla_blk_sel, mp);
-                }
             }
 #else
             kont_cu_mla_q_rope_0ulp<<<dim3(m->n_heads, B, 1u), dim3(32u, 1u, 1u), 0, stream>>>(
@@ -673,11 +489,10 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             kont_cu_mla_compress_scatter_0ulp<<<dim3(B, 1u, 1u), dim3(32u, 1u, 1u), 0, stream>>>(
                 cc->d_XB, w_dkv, lw->mla_kv_norm, w_kr, cc->d_positions,
                 cc->d_page_table, cc->arena->slab_mem, cc->d_mla_lat, mp);
-            kont_cu_mla_absorbed_dsa_attn_0ulp<<<dim3(m->n_heads, B, 1u), dim3(32u, 1u, 1u), 0, stream>>>(
-                cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
-                cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
-                cc->d_mla_blk_scores, cc->d_mla_blk_sel, mp);
 #endif
+            cu_launch_flash_mla_dsa_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
+                                         cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
+                                         cc->d_mla_blk_scores, cc->d_mla_blk_sel, mp);
         } else {
             uint8_t *gqa_slab = is_ssm ? (cc->arena->slab_mem + m->layer_slab_offsets[l]) : cc->arena->slab_mem;
             uint32_t gqa_layer = is_ssm ? 0u : l;
@@ -698,12 +513,6 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                                               gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
                                               cc->max_blks, kv_dt, m->has_qkv_bias, m->has_qk_norm,
                                               m->rope_neox, m->rope_theta, m->rms_eps);
-                for (uint32_t h = 0u; h < m->n_heads; ++h) {
-                    blockIdx = dim3(h, b, 0u); threadIdx = dim3(0u, 0u, 0u);
-                    kont_cu_gqa_attn_0ulp(cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
-                                          cc->d_XB, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                                          gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
-                }
             }
 #else
             kont_cu_gqa_rope_scatter_0ulp<<<dim3(B, 1u, 1u), dim3(1u, 1u, 1u), 0, stream>>>(
@@ -711,11 +520,10 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 lw->bq, lw->bk, lw->bv, lw->q_norm, lw->k_norm, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
                 gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks,
                 kv_dt, m->has_qkv_bias, m->has_qk_norm, m->rope_neox, m->rope_theta, m->rms_eps);
-            kont_cu_gqa_attn_0ulp<<<dim3(m->n_heads, B, 1u), dim3(1u, 1u, 1u), 0, stream>>>(
-                cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions, cc->d_XB,
-                B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
 #endif
+            cu_launch_flash_gqa_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
+                                     cc->d_XB, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
+                                     gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
                 }
             } else if (op == KONT_GRAPH_OP_O_PROJ) {
                 uint32_t o_k = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : H;

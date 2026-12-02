@@ -334,6 +334,7 @@ __global__ void kont_cu_gemm_q4_0ulp_b4(const float *__restrict__ A, const uint8
 #include "cuda_mla_moe.cuh"
 #include "cuda_tiled_gemm.cuh"
 #include "cuda_hybrid_ssm.cuh"
+#include "cuda_flash_attn.cuh"
 #include "cuda_exec.cuh"
 
 /* =========================================================================
@@ -469,6 +470,20 @@ extern "C" void kont_cuda_backend_register(void) {
             };
             kont_registry_register_kernel(&e_tl);
         }
+    }
+    /* Certified 0-ULP Bounded-SMEM Online-Softmax Flash-GQA & Flash-MLA/DSA (ADR-0032):
+     * 6 entries ({Flash-GQA, Flash-MLA} x {F32, F16, Q8_0} KV slabs) -> 70 total CUDA kernels. */
+    for (size_t k = 0u; k < 3u; ++k) {
+        kont_kernel_entry_t e_fgqa = {
+            { KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_F16, KONT_DTYPE_F32, k_kvdt[k], 1u },
+            "kont_cu_flash_gqa_0ulp", 1u, 0u, 0u, 20u, NULL
+        };
+        kont_registry_register_kernel(&e_fgqa);
+        kont_kernel_entry_t e_fmla = {
+            { KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_BF16, KONT_DTYPE_F32, k_kvdt[k], 1u },
+            "kont_cu_flash_mla_dsa_0ulp", 1u, 0u, 0u, 20u, NULL
+        };
+        kont_registry_register_kernel(&e_fmla);
     }
 }
 
