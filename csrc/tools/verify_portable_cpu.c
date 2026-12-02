@@ -410,6 +410,109 @@ static int verify_container_format_security(void) {
     return 0;
 }
 
+static int verify_frontier_loaders_and_tier3_security(void) {
+    /* 1. Frontier MXFP4 paired span bounds (rejects inverted, truncated, OOB, non-mult-32) */
+    CHECK(kont_container_check_mxfp4_pair(0ULL, 128ULL, 128ULL, 0ULL, 8ULL, 8ULL, 4u, 64u) == 1);
+    CHECK(kont_container_check_mxfp4_pair(128ULL, 0ULL, 256ULL, 0ULL, 8ULL, 8ULL, 4u, 64u) == 0);
+    CHECK(kont_container_check_mxfp4_pair(64ULL, 192ULL, 128ULL, 0ULL, 8ULL, 8ULL, 4u, 64u) == 0);
+    CHECK(kont_container_check_mxfp4_pair(0ULL, 128ULL, 128ULL, 4ULL, 12ULL, 8ULL, 4u, 64u) == 0);
+    CHECK(kont_container_check_mxfp4_pair(0ULL, 60ULL, 128ULL, 0ULL, 4ULL, 8ULL, 4u, 30u) == 0);
+
+    /* 2. Frontier 2D FP8 weight_block_size parser (rejects negative, zero, huge, garbage) */
+    uint32_t br = 0u, bc = 0u;
+    CHECK(kont_container_check_fp8_block_size("{\"quantization_config\":{\"weight_block_size\":[128, 128]}}", &br, &bc) == 1 && br == 128u && bc == 128u);
+    CHECK(kont_container_check_fp8_block_size("{\"weight_block_size\":[-1, 64]}", &br, &bc) == 0 && br == 0u && bc == 0u);
+    CHECK(kont_container_check_fp8_block_size("{\"weight_block_size\":[0, 64]}", &br, &bc) == 0);
+    CHECK(kont_container_check_fp8_block_size("{\"weight_block_size\":[100000, 64]}", &br, &bc) == 0);
+    CHECK(kont_container_check_fp8_block_size("{\"weight_block_size\":[64x, 64]}", &br, &bc) == 0);
+    CHECK(kont_ceil_div_u32(UINT32_MAX, 64u) == 67108864u);
+
+    /* 3. FIPS 180-4 SHA-256 fast block-aligned path exact NIST vectors ("" & "abc") */
+    static const uint8_t nist_empty[32] = {
+        0xe3,0xb0,0xc4,0x42,0x98,0xfc,0x1c,0x14,0x9a,0xfb,0xf4,0xc8,0x99,0x6f,0xb9,0x24,
+        0x27,0xae,0x41,0xe4,0x64,0x9b,0x93,0x4c,0xa4,0x95,0x99,0x1b,0x78,0x52,0xb8,0x55
+    };
+    static const uint8_t nist_abc[32] = {
+        0xba,0x78,0x16,0xbf,0x8f,0x01,0xcf,0xea,0x41,0x41,0x40,0xde,0x5d,0xae,0x22,0x23,
+        0xb0,0x03,0x61,0xa3,0x96,0x17,0x7a,0x9c,0xb4,0x10,0xff,0x61,0xf2,0x00,0x15,0xad
+    };
+    uint8_t d0[32], d1[32];
+    kont_sha256_hash_bytes((const uint8_t *)"", 0u, d0);
+    kont_sha256_hash_bytes((const uint8_t *)"abc", 3u, d1);
+    CHECK(memcmp(d0, nist_empty, 32u) == 0);
+    CHECK(memcmp(d1, nist_abc, 32u) == 0);
+
+    /* 4. Tier-3 keyed parallel persist/hydrate + symlink O_NOFOLLOW & reserved header rejection */
+    char dir[160];
+    snprintf(dir, sizeof(dir), "/tmp/kont-tier3-sec-%ld", (long)getpid());
+    const uint32_t bpb = 4096u, tpb = 16u, n_blks = 6u;
+    kont_arena_t *a = kont_arena_create(32u, bpb);
+    CHECK(a != NULL);
+    kont_disk_store_t *ds = kont_disk_store_create(dir, 1024ULL * 1024ULL, bpb, tpb,
+                                                   (uint32_t)KONT_DTYPE_Q8_0, (uint32_t)KONT_STATE_PAGED_KV, 0);
+    CHECK(ds != NULL);
+    kont_seq_t *seq = kont_seq_create(a, 16u);
+    CHECK(seq != NULL);
+    uint32_t toks[96];
+    for (uint32_t i = 0u; i < 96u; ++i) toks[i] = 100u + i;
+    for (uint32_t b = 0u; b < n_blks; ++b) {
+        CHECK(kont_seq_append_new_block(seq) >= 0);
+    }
+    uint8_t keys[6u * 32u];
+    CHECK(kont_disk_store_derive_chain_keys(ds, toks, 96u, "sec-dom|audit", keys, 6u) == 6);
+    for (uint32_t b = 0u; b < n_blks; ++b) {
+        CHECK(kont_disk_store_put_block_keyed(ds, seq, b, keys + (size_t)b * 32u) == 1);
+    }
+    /* Corrupt reserved header word [28..31] on block 3 -> load must reject & zero-leak trailing [4..5] */
+    static const char HEX[17] = "0123456789abcdef";
+    char hex3[65], path3[256], hex4[65], path4[256], dummy[256];
+    for (uint32_t i = 0u; i < 32u; ++i) {
+        hex3[i * 2u] = HEX[(keys[3u * 32u + i] >> 4) & 0xfu];
+        hex3[i * 2u + 1u] = HEX[keys[3u * 32u + i] & 0xfu];
+        hex4[i * 2u] = HEX[(keys[4u * 32u + i] >> 4) & 0xfu];
+        hex4[i * 2u + 1u] = HEX[keys[4u * 32u + i] & 0xfu];
+    }
+    hex3[64] = '\0'; hex4[64] = '\0';
+    snprintf(path3, sizeof(path3), "%s/%c%c/%s.kslab", dir, hex3[0], hex3[1], hex3);
+    snprintf(path4, sizeof(path4), "%s/%c%c/%s.kslab", dir, hex4[0], hex4[1], hex4);
+    snprintf(dummy, sizeof(dummy), "%s/symlink_target.bin", dir);
+    FILE *fp3 = fopen(path3, "r+b");
+    CHECK(fp3 != NULL);
+    uint8_t one = 1u;
+    CHECK(fseek(fp3, 28L, SEEK_SET) == 0 && fwrite(&one, 1u, 1u, fp3) == 1u);
+    fclose(fp3);
+
+    /* Load all 6 blocks speculatively: [0..2] succeed, [3] rejects (-2), [4..5] succeed -> assemble keeps 3 & frees 4..5! */
+    int32_t bids[6];
+    for (uint32_t b = 0u; b < n_blks; ++b) {
+        bids[b] = kont_disk_store_load_block_keyed(ds, a, keys + (size_t)b * 32u);
+    }
+    CHECK(bids[0] >= 0 && bids[1] >= 0 && bids[2] >= 0 && bids[3] == -2 && bids[4] >= 0 && bids[5] >= 0);
+    kont_seq_t *assembled = kont_seq_assemble_from_blocks(a, 16u, bids, 6u);
+    CHECK(assembled != NULL && kont_seq_block_count(assembled) == 3u);
+    (void)kont_seq_release_all(assembled);
+    (void)kont_seq_release_all(seq);
+    CHECK(kont_arena_live_blocks(a) == 0u);
+
+    /* Symlink O_NOFOLLOW rejection test on block 4 */
+    FILE *dfp = fopen(dummy, "wb");
+    CHECK(dfp != NULL);
+    fclose(dfp);
+    CHECK(unlink(path4) == 0);
+    CHECK(symlink(dummy, path4) == 0);
+    uint64_t cr_before = kont_disk_store_corrupt_rejects(ds);
+    CHECK(kont_disk_store_load_block_keyed(ds, a, keys + 4u * 32u) == -2);
+    CHECK(kont_disk_store_corrupt_rejects(ds) == cr_before + 1ULL);
+    CHECK(kont_arena_live_blocks(a) == 0u);
+
+    kont_disk_store_destroy(ds);
+    kont_arena_destroy(a);
+    char rm_cmd[256];
+    snprintf(rm_cmd, sizeof(rm_cmd), "rm -rf '%s'", dir);
+    (void)system(rm_cmd);
+    return 0;
+}
+
 int main(void) {
     const char *os   = kont_host_os_name();
     const char *arch = kont_host_arch_name();
@@ -532,7 +635,8 @@ int main(void) {
     CHECK(verify_persistent_prefix_segment_cow() == 0);
     CHECK(verify_bpe_tokenizer_fixes() == 0);
     CHECK(verify_container_format_security() == 0);
+    CHECK(verify_frontier_loaders_and_tier3_security() == 0);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok)\n", isa, threads);
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok tier3_frontier=ok)\n", isa, threads);
     return 0;
 }

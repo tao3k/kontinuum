@@ -43,6 +43,11 @@
   ;; Tier-3 Content-Addressed Persistent NVMe/Disk KV Prefix Store (ADR-0017)
   c-kont-disk-store-create c-kont-disk-store-destroy
   c-kont-disk-store-put-seq-prefix c-kont-disk-store-load-prefix
+  c-kont-sha256-hash-u8
+  c-kont-disk-store-derive-chain-keys
+  c-kont-disk-store-put-block-keyed
+  c-kont-disk-store-load-block-keyed
+  c-kont-seq-assemble-from-blocks
   c-kont-disk-store-used-bytes c-kont-disk-store-max-bytes
   c-kont-disk-store-entry-count c-kont-disk-store-put-blocks
   c-kont-disk-store-hit-blocks c-kont-disk-store-miss-lookups
@@ -142,6 +147,11 @@
   c-kont-disk-store-destroy
   c-kont-disk-store-put-seq-prefix
   c-kont-disk-store-load-prefix
+  c-kont-sha256-hash-u8
+  c-kont-disk-store-derive-chain-keys
+  c-kont-disk-store-put-block-keyed
+  c-kont-disk-store-load-block-keyed
+  c-kont-seq-assemble-from-blocks
   c-kont-disk-store-used-bytes
   c-kont-disk-store-max-bytes
   c-kont-disk-store-entry-count
@@ -216,6 +226,11 @@
   (c-define-type kont_disk_store_t* (pointer kont_disk_store_t))
   (c-declare "static int32_t kont_disk_put_u32_shim(kont_disk_store_t *ds, kont_seq_t *seq, ___SCMOBJ tok_u32, uint32_t n_tokens, const char *dom) { const uint32_t *tp = ___CAST(const uint32_t*, ___BODY_AS(tok_u32, ___tU32VECTOR)); return kont_disk_store_put_seq_prefix(ds, seq, tp, n_tokens, dom); }")
   (c-declare "static kont_seq_t* kont_disk_load_u32_shim(kont_disk_store_t *ds, kont_arena_t *a, uint32_t max_blks, ___SCMOBJ tok_u32, uint32_t n_tokens, const char *dom, ___SCMOBJ out_u32) { const uint32_t *tp = ___CAST(const uint32_t*, ___BODY_AS(tok_u32, ___tU32VECTOR)); uint32_t *op = ___CAST(uint32_t*, ___BODY_AS(out_u32, ___tU32VECTOR)); uint32_t loaded = 0u; kont_seq_t *s = kont_disk_store_load_prefix(ds, a, max_blks, tp, n_tokens, dom, &loaded); op[0] = loaded; return s; }")
+  (c-declare "static int32_t kont_sha256_hash_u8_shim(___SCMOBJ in_u8, uint32_t len, ___SCMOBJ out_u8) { if ((size_t)len > (size_t)___U8VECTORSIZE(in_u8) || (size_t)___U8VECTORSIZE(out_u8) < 32u) return 0; const uint8_t *ip = ___CAST(const uint8_t*, ___BODY_AS(in_u8, ___tU8VECTOR)); uint8_t *op = ___CAST(uint8_t*, ___BODY_AS(out_u8, ___tU8VECTOR)); kont_sha256_hash_bytes(ip, (size_t)len, op); return 1; }")
+  (c-declare "static int32_t kont_disk_derive_keys_u8_shim(kont_disk_store_t *ds, ___SCMOBJ tok_u32, uint32_t n_tokens, const char *dom, ___SCMOBJ out_keys_u8, uint32_t max_blks) { if ((size_t)n_tokens > (size_t)___U32VECTORSIZE(tok_u32) || (size_t)max_blks * 32u > (size_t)___U8VECTORSIZE(out_keys_u8)) return 0; const uint32_t *tp = ___CAST(const uint32_t*, ___BODY_AS(tok_u32, ___tU32VECTOR)); uint8_t *kp = ___CAST(uint8_t*, ___BODY_AS(out_keys_u8, ___tU8VECTOR)); return kont_disk_store_derive_chain_keys(ds, tp, n_tokens, dom, kp, max_blks); }")
+  (c-declare "static int32_t kont_disk_put_block_keyed_u8_shim(kont_disk_store_t *ds, kont_seq_t *seq, uint32_t blk_idx, ___SCMOBJ keys_u8, uint32_t key_off) { size_t sz = (size_t)___U8VECTORSIZE(keys_u8); if ((size_t)key_off > sz || sz - (size_t)key_off < 32u) return -1; const uint8_t *kp = ___CAST(const uint8_t*, ___BODY_AS(keys_u8, ___tU8VECTOR)) + key_off; return kont_disk_store_put_block_keyed(ds, seq, blk_idx, kp); }")
+  (c-declare "static int32_t kont_disk_load_block_keyed_u8_shim(kont_disk_store_t *ds, kont_arena_t *a, ___SCMOBJ keys_u8, uint32_t key_off) { size_t sz = (size_t)___U8VECTORSIZE(keys_u8); if ((size_t)key_off > sz || sz - (size_t)key_off < 32u) return -1; const uint8_t *kp = ___CAST(const uint8_t*, ___BODY_AS(keys_u8, ___tU8VECTOR)) + key_off; return kont_disk_store_load_block_keyed(ds, a, kp); }")
+  (c-declare "static kont_seq_t* kont_seq_assemble_s32_shim(kont_arena_t *a, uint32_t max_blks, ___SCMOBJ bids_s32, uint32_t n_blocks) { if ((size_t)n_blocks > (size_t)___S32VECTORSIZE(bids_s32)) return NULL; const int32_t *bp = ___CAST(const int32_t*, ___BODY_AS(bids_s32, ___tS32VECTOR)); return kont_seq_assemble_from_blocks(a, max_blks, bp, n_blocks); }")
   (c-declare "static int32_t kont_bitset_argmax_f32_shim(kont_bitset_t *bs, ___SCMOBJ lg_f32, uint32_t vocab_size) { float *lp = ___CAST(float*, ___BODY_AS(lg_f32, ___tF32VECTOR)); return kont_bitset_apply_and_argmax_f32(bs, lp, vocab_size); }")
   (c-define-type kont_dfa_t "kont_dfa_t")
   (c-define-type kont_dfa_t* (pointer kont_dfa_t))
@@ -305,6 +320,11 @@
               c-kont-disk-store-destroy
               c-kont-disk-store-put-seq-prefix
               c-kont-disk-store-load-prefix
+              c-kont-sha256-hash-u8
+              c-kont-disk-store-derive-chain-keys
+              c-kont-disk-store-put-block-keyed
+              c-kont-disk-store-load-block-keyed
+              c-kont-seq-assemble-from-blocks
               c-kont-disk-store-used-bytes
               c-kont-disk-store-max-bytes
               c-kont-disk-store-entry-count
@@ -441,6 +461,11 @@
   (define c-kont-disk-store-destroy (c-lambda (kont_disk_store_t*) void "kont_disk_store_destroy"))
   (define c-kont-disk-store-put-seq-prefix (c-lambda (kont_disk_store_t* kont_seq_t* scheme-object unsigned-int32 nonnull-char-string) int32 "kont_disk_put_u32_shim"))
   (define c-kont-disk-store-load-prefix (c-lambda (kont_disk_store_t* kont_arena_t* unsigned-int32 scheme-object unsigned-int32 nonnull-char-string scheme-object) kont_seq_t* "kont_disk_load_u32_shim"))
+  (define c-kont-sha256-hash-u8 (c-lambda (scheme-object unsigned-int32 scheme-object) int32 "kont_sha256_hash_u8_shim"))
+  (define c-kont-disk-store-derive-chain-keys (c-lambda (kont_disk_store_t* scheme-object unsigned-int32 nonnull-char-string scheme-object unsigned-int32) int32 "kont_disk_derive_keys_u8_shim"))
+  (define c-kont-disk-store-put-block-keyed (c-lambda (kont_disk_store_t* kont_seq_t* unsigned-int32 scheme-object unsigned-int32) int32 "kont_disk_put_block_keyed_u8_shim"))
+  (define c-kont-disk-store-load-block-keyed (c-lambda (kont_disk_store_t* kont_arena_t* scheme-object unsigned-int32) int32 "kont_disk_load_block_keyed_u8_shim"))
+  (define c-kont-seq-assemble-from-blocks (c-lambda (kont_arena_t* unsigned-int32 scheme-object unsigned-int32) kont_seq_t* "kont_seq_assemble_s32_shim"))
   (define c-kont-disk-store-used-bytes (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_used_bytes"))
   (define c-kont-disk-store-max-bytes (c-lambda (kont_disk_store_t*) unsigned-int64 "kont_disk_store_max_bytes"))
   (define c-kont-disk-store-entry-count (c-lambda (kont_disk_store_t*) unsigned-int32 "kont_disk_store_entry_count"))

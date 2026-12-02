@@ -46,9 +46,23 @@ int main(void) {
 
     /* 4. Unknown flag bits & out-of-bounds thresholds MUST fail closed even with valid digest. */
     kont_dag_desc_t bad_flags = def_audit;
-    bad_flags.flags |= (1u << 25);
+    bad_flags.flags |= (1u << 27);
     bad_flags.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&bad_flags);
     assert(kont_dag_desc_validate(&bad_flags, 1u) == 0);
+
+    /* Bit 26 (KONT_DAG_CUDA_GDN_STATE_Q8) is strictly FastCommodity-only: MUST fail closed under Audit0ULP. */
+    kont_dag_desc_t audit_plus_cu_gdn8 = def_audit;
+    audit_plus_cu_gdn8.flags |= KONT_DAG_CUDA_GDN_STATE_Q8;
+    audit_plus_cu_gdn8.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&audit_plus_cu_gdn8);
+    assert(kont_dag_desc_validate(&audit_plus_cu_gdn8, 1u) == 0);
+    assert(kont_dag_cuda_gdn_state_q8_allowed(&def_audit, 1) == 0);
+    assert(kont_dag_cuda_gdn_state_q8_allowed(&def_audit, 0) == 0);
+    assert(kont_dag_cuda_gdn_state_q8_allowed(&def_fast, 1) == 0);
+    kont_dag_desc_t fast_with_gdn8 = def_fast;
+    fast_with_gdn8.flags |= KONT_DAG_CUDA_GDN_STATE_Q8;
+    fast_with_gdn8.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&fast_with_gdn8);
+    assert(kont_dag_desc_validate(&fast_with_gdn8, 0u) == 1);
+    assert(kont_dag_cuda_gdn_state_q8_allowed(&fast_with_gdn8, 0) == 1);
 
     /* Bit 21 (KONT_DAG_CUDA_GDN_STATE_F16) is strictly FastCommodity-only: MUST fail closed under Audit0ULP. */
     kont_dag_desc_t audit_plus_cu_gdn16 = def_audit;
@@ -148,6 +162,15 @@ int main(void) {
     nolin.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&nolin);
     assert(kont_dag_desc_validate(&nolin, 1u) == 1);
     assert(kont_dag_cuda_lineage_gqa(&nolin, B_any) == 0);
+
+    uint32_t topk_any = nondet_uint32() & 7u;
+    assert(kont_dag_cuda_splitk_mla(&no4sg, pos_any, topk_any) ==
+           ((topk_any < 2u && pos_any >= 63u) ? 1 : 0));
+    kont_dag_desc_t nomla = no4sg;
+    nomla.flags &= ~KONT_DAG_CUDA_SPLITK_MLA;
+    nomla.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&nomla);
+    assert(kont_dag_desc_validate(&nomla, 1u) == 1);
+    assert(kont_dag_cuda_splitk_mla(&nomla, pos_any, topk_any) == 0);
 
     return 0;
 }

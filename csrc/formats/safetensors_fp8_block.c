@@ -11,6 +11,7 @@
  * `*.weight_scale_inv` (`F32` / `BF16` / `F16`) tensor.
  */
 
+#include "kont_container_bounds.h"
 #include "kont_internal.h"
 
 #include <ctype.h>
@@ -26,49 +27,47 @@
  * ========================================================================= */
 
 static inline uint32_t ceil_div_u32(uint32_t n, uint32_t d) {
-    return (d > 0u) ? ((n + d - 1u) / d) : 0u;
+    return kont_ceil_div_u32(n, d);
 }
 
 void kont_st_parse_fp8_block_size(const char *cfg_json, uint32_t *br_out, uint32_t *bc_out) {
-    if (br_out) *br_out = 0u;
-    if (bc_out) *bc_out = 0u;
-    if (!cfg_json) return;
-    const char *p = strstr(cfg_json, "\"weight_block_size\"");
-    if (!p) return;
-    p = strchr(p, '[');
-    if (!p) return;
-    ++p;
-    while (*p && isspace((unsigned char)*p)) ++p;
-    char *end1 = NULL;
-    unsigned long br = strtoul(p, &end1, 10);
-    if (!end1 || end1 == p || br == 0ul) return;
-    p = strchr(end1, ',');
-    if (!p) return;
-    ++p;
-    while (*p && isspace((unsigned char)*p)) ++p;
-    char *end2 = NULL;
-    unsigned long bc = strtoul(p, &end2, 10);
-    if (!end2 || end2 == p || bc == 0ul) return;
-    if (br_out) *br_out = (uint32_t)br;
-    if (bc_out) *bc_out = (uint32_t)bc;
+    (void)kont_st_parse_fp8_block_size_checked(cfg_json, br_out, bc_out);
+}
+
+int32_t kont_container_check_fp8_block_size(const char *cfg_json,
+                                            uint32_t *br_out,
+                                            uint32_t *bc_out) {
+    return kont_st_parse_fp8_block_size_checked(cfg_json, br_out, bc_out) ? 1 : 0;
+}
+
+int32_t kont_container_check_mxfp4_pair(uint64_t b0, uint64_t b1, uint64_t b_size,
+                                        uint64_t s0, uint64_t s1, uint64_t s_size,
+                                        uint32_t rows, uint32_t cols) {
+    if (b0 > (uint64_t)SIZE_MAX || b1 > (uint64_t)SIZE_MAX || b_size > (uint64_t)SIZE_MAX ||
+        s0 > (uint64_t)SIZE_MAX || s1 > (uint64_t)SIZE_MAX || s_size > (uint64_t)SIZE_MAX) {
+        return 0;
+    }
+    return kont_st_validate_mxfp4_pair((size_t)b0, (size_t)b1, (size_t)b_size,
+                                       (size_t)s0, (size_t)s1, (size_t)s_size,
+                                       rows, cols) ? 1 : 0;
 }
 
 int kont_st_decode_fp8_scale_f32(const uint8_t *raw, size_t nbytes, const char *dstr,
                                  float *dst, size_t count) {
     if (!raw || !dstr || !dst || count == 0u) return 0;
     if (strcmp(dstr, "F32") == 0) {
-        if (nbytes != count * sizeof(float)) return 0;
+        if (!kont_st_validate_tensor_span(0u, nbytes, nbytes, count, sizeof(float))) return 0;
         memcpy(dst, raw, nbytes);
         return 1;
     }
     if (strcmp(dstr, "BF16") == 0) {
-        if (nbytes != count * sizeof(uint16_t)) return 0;
+        if (!kont_st_validate_tensor_span(0u, nbytes, nbytes, count, sizeof(uint16_t))) return 0;
         const uint16_t *u = (const uint16_t *)raw;
         for (size_t i = 0u; i < count; ++i) dst[i] = kont_bf16_to_f32(u[i]);
         return 1;
     }
     if (strcmp(dstr, "F16") == 0) {
-        if (nbytes != count * sizeof(uint16_t)) return 0;
+        if (!kont_st_validate_tensor_span(0u, nbytes, nbytes, count, sizeof(uint16_t))) return 0;
         const uint16_t *u = (const uint16_t *)raw;
         for (size_t i = 0u; i < count; ++i) dst[i] = kont_f16_to_f32(u[i]);
         return 1;
@@ -88,10 +87,12 @@ int kont_st_attach_single_fp8_scale(const kont_hf_shards_t *hs, const char *scal
     uint32_t sh = 0u; char dstr[16]; size_t s0 = 0u, s1 = 0u;
     if (!kont_hf_shards_find(hs, scale_tname, &sh, dstr, &s0, &s1)) return 1;
     if (s1 < s0 || s1 > hs->shards[sh].data_size) return 0;
-    uint32_t srows = ceil_div_u32(rows, br);
-    uint32_t scols = ceil_div_u32(cols, bc);
-    size_t count = (size_t)srows * scols;
-    float *buf = (float *)malloc(count * sizeof(float));
+    uint32_t srows = 0u, scols = 0u;
+    size_t count = 0u, f32_bytes = 0u;
+    if (!kont_st_validate_fp8_scale_dims(rows, cols, br, bc, &srows, &scols, &count, &f32_bytes)) {
+        return 0;
+    }
+    float *buf = (float *)malloc(f32_bytes);
     if (!buf) return 0;
     if (!decode_scale_tensor_f32(hs->shards[sh].data_base + s0, s1 - s0, dstr, buf, count)) {
         free(buf);
@@ -116,11 +117,17 @@ int kont_st_attach_moe_fp8_scales(const kont_hf_shards_t *hs, uint32_t layer,
                                   uint32_t E, uint32_t exp_rows, uint32_t cols,
                                   uint32_t br, uint32_t bc) {
     if (!wt || !wt->data || wt->dtype != KONT_DTYPE_FP8_E4M3) return 1;
+    if (E == 0u || exp_rows == 0u || cols == 0u ||
+        br == 0u || bc == 0u || br > KONT_FP8_MAX_BLOCK_DIM || bc > KONT_FP8_MAX_BLOCK_DIM) {
+        return 0;
+    }
+    uint32_t total_rows = 0u;
+    if (!kont_mul_u32_checked(E, exp_rows, &total_rows)) return 0;
     char tname[160];
     snprintf(tname, sizeof(tname), "model.layers.%u.mlp.experts.%s_proj.weight_scale_inv", layer, proj);
     uint32_t sh = 0u; char dstr[16]; size_t s0 = 0u, s1 = 0u;
     if (kont_hf_shards_find(hs, tname, &sh, dstr, &s0, &s1)) {
-        return attach_single_scale(hs, tname, wt, E * exp_rows, cols, br, bc);
+        return attach_single_scale(hs, tname, wt, total_rows, cols, br, bc);
     }
     /* Per-expert `model.layers.{l}.mlp.experts.{e}.{proj}_proj.weight_scale_inv`.
      * When `exp_rows % br != 0`, use exact GCD refinement `g = gcd(exp_rows, br)`:
@@ -136,10 +143,19 @@ int kont_st_attach_moe_fp8_scales(const kont_hf_shards_t *hs, uint32_t layer,
     uint32_t src_sr   = ceil_div_u32(exp_rows, br);
     uint32_t dst_sr   = exp_rows / g;
     uint32_t scols    = ceil_div_u32(cols, bc);
-    size_t   src_per  = (size_t)src_sr * scols;
-    size_t   dst_per  = (size_t)dst_sr * scols;
-    float *buf = (float *)malloc((size_t)E * dst_per * sizeof(float));
-    float *tmp = (k_sub > 1u) ? (float *)malloc(src_per * sizeof(float)) : NULL;
+    uint64_t src_per64 = 0u, dst_per64 = 0u, tot_dst64 = 0u, tot_bytes64 = 0u, tmp_bytes64 = 0u;
+    if (!kont_mul_u64_checked((uint64_t)src_sr, (uint64_t)scols, &src_per64) ||
+        !kont_mul_u64_checked((uint64_t)dst_sr, (uint64_t)scols, &dst_per64) ||
+        !kont_mul_u64_checked((uint64_t)E, dst_per64, &tot_dst64) ||
+        !kont_mul_u64_checked(tot_dst64, (uint64_t)sizeof(float), &tot_bytes64) ||
+        !kont_mul_u64_checked(src_per64, (uint64_t)sizeof(float), &tmp_bytes64) ||
+        tot_bytes64 > (uint64_t)SIZE_MAX || tmp_bytes64 > (uint64_t)SIZE_MAX) {
+        return 0;
+    }
+    size_t src_per = (size_t)src_per64;
+    size_t dst_per = (size_t)dst_per64;
+    float *buf = (float *)malloc((size_t)tot_bytes64);
+    float *tmp = (k_sub > 1u) ? (float *)malloc((size_t)tmp_bytes64) : NULL;
     if (!buf || (k_sub > 1u && !tmp)) { free(buf); free(tmp); return 0; }
     for (uint32_t e = 0u; e < E; ++e) {
         snprintf(tname, sizeof(tname), "model.layers.%u.mlp.experts.%u.%s_proj.weight_scale_inv", layer, e, proj);
@@ -192,23 +208,28 @@ int kont_st_attach_model_fp8_scales(const kont_hf_shards_t *hs, kont_model_t *m,
         if (!attach_single_scale(hs, tname, &lw->wt_o, H, H, br, bc)) return 0;
 
         if (is_mla) {
-            uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
+            uint32_t q_hd = 0u, q_rows = 0u;
+            if (!kont_add_u32_checked(m->mla_qk_nope_dim, m->mla_qk_rope_dim, &q_hd) ||
+                !kont_mul_u32_checked(m->n_heads, q_hd, &q_rows)) return 0;
             snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.q_proj.weight_scale_inv", l);
-            if (!attach_single_scale(hs, tname, &lw->wt_mla_q, m->n_heads * q_hd, H, br, bc)) return 0;
+            if (!attach_single_scale(hs, tname, &lw->wt_mla_q, q_rows, H, br, bc)) return 0;
 
             uint32_t sh = 0u; char dstr[16]; size_t s0 = 0u, s1 = 0u;
             snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.kv_a_proj_with_mqa.weight_scale_inv", l);
             if (kont_hf_shards_find(hs, tname, &sh, dstr, &s0, &s1)) {
-                uint32_t sr_tot = ceil_div_u32(m->mla_kv_lora_rank + m->mla_qk_rope_dim, br);
+                uint32_t kv_tot_r = 0u;
+                uint32_t sr_tot = 0u, scols = 0u;
+                size_t tot_cnt = 0u, tot_b = 0u;
+                if (!kont_add_u32_checked(m->mla_kv_lora_rank, m->mla_qk_rope_dim, &kv_tot_r) ||
+                    !kont_st_validate_fp8_scale_dims(kv_tot_r, H, br, bc, &sr_tot, &scols, &tot_cnt, &tot_b)) return 0;
                 uint32_t sr_dkv = ceil_div_u32(m->mla_kv_lora_rank, br);
                 uint32_t sr_kr  = ceil_div_u32(m->mla_qk_rope_dim, br);
-                uint32_t scols  = ceil_div_u32(H, bc);
                 if ((m->mla_kv_lora_rank % br) != 0u || sr_dkv + sr_kr != sr_tot || s1 < s0 || s1 > hs->shards[sh].data_size) return 0;
-                float *all = (float *)malloc((size_t)sr_tot * scols * sizeof(float));
+                float *all = (float *)malloc(tot_b);
                 float *s_dkv = (float *)malloc((size_t)sr_dkv * scols * sizeof(float));
                 float *s_kr  = (float *)malloc((size_t)sr_kr  * scols * sizeof(float));
                 if (!all || !s_dkv || !s_kr ||
-                    !decode_scale_tensor_f32(hs->shards[sh].data_base + s0, s1 - s0, dstr, all, (size_t)sr_tot * scols)) {
+                    !decode_scale_tensor_f32(hs->shards[sh].data_base + s0, s1 - s0, dstr, all, tot_cnt)) {
                     free(all); free(s_dkv); free(s_kr); return 0;
                 }
                 memcpy(s_dkv, all, (size_t)sr_dkv * scols * sizeof(float));
@@ -225,16 +246,18 @@ int kont_st_attach_model_fp8_scales(const kont_hf_shards_t *hs, kont_model_t *m,
 
             snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.kv_b_proj.weight_scale_inv", l);
             if (kont_hf_shards_find(hs, tname, &sh, dstr, &s0, &s1)) {
-                uint32_t hd_tot = m->mla_qk_nope_dim + m->mla_v_head_dim;
-                uint32_t sr_tot = ceil_div_u32(m->n_heads * hd_tot, br);
-                uint32_t scols  = ceil_div_u32(m->mla_kv_lora_rank, bc);
+                uint32_t hd_tot = 0u, kvb_rows = 0u, sr_tot = 0u, scols = 0u;
+                size_t tot_cnt = 0u, tot_b = 0u;
+                if (!kont_add_u32_checked(m->mla_qk_nope_dim, m->mla_v_head_dim, &hd_tot) ||
+                    !kont_mul_u32_checked(m->n_heads, hd_tot, &kvb_rows) ||
+                    !kont_st_validate_fp8_scale_dims(kvb_rows, m->mla_kv_lora_rank, br, bc, &sr_tot, &scols, &tot_cnt, &tot_b)) return 0;
                 if ((m->mla_qk_nope_dim % br) != 0u || (m->mla_v_head_dim % br) != 0u || s1 < s0 || s1 > hs->shards[sh].data_size) return 0;
                 uint32_t sr_np = m->mla_qk_nope_dim / br, sr_dv = m->mla_v_head_dim / br;
-                float *all  = (float *)malloc((size_t)sr_tot * scols * sizeof(float));
+                float *all  = (float *)malloc(tot_b);
                 float *s_uk = (float *)malloc((size_t)m->n_heads * sr_np * scols * sizeof(float));
                 float *s_uv = (float *)malloc((size_t)m->n_heads * sr_dv * scols * sizeof(float));
                 if (!all || !s_uk || !s_uv ||
-                    !decode_scale_tensor_f32(hs->shards[sh].data_base + s0, s1 - s0, dstr, all, (size_t)sr_tot * scols)) {
+                    !decode_scale_tensor_f32(hs->shards[sh].data_base + s0, s1 - s0, dstr, all, tot_cnt)) {
                     free(all); free(s_uk); free(s_uv); return 0;
                 }
                 for (uint32_t h = 0u; h < m->n_heads; ++h) {

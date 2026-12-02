@@ -117,7 +117,8 @@
           tao3k/kontinuum/dev/proofs/quint/mmap-decoupled-ssm-pool/interface
           tao3k/kontinuum/dev/proofs/quint/looped-self-spec-dynamic-depth/interface
           tao3k/kontinuum/dev/proofs/quint/container-safety-cuda-lineage-and-smp-c4/interface
-          tao3k/kontinuum/dev/proofs/quint/q2t-mmap-and-prelude-skip/interface))
+          tao3k/kontinuum/dev/proofs/quint/q2t-mmap-and-prelude-skip/interface
+          tao3k/kontinuum/dev/proofs/quint/frontier-loaders-tier3-smp-and-cuda-split-mla-q8/interface))
       (def selected (.call qualification .select owners))
       ;; Owners may publish multiple modular *-test.ss suites (e.g. Compiler/graph-ir
       ;; splits graph-ir-test.ss and sampler-and-ptq1-oracle-test.ss to stay compact);

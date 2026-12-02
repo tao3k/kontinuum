@@ -228,7 +228,7 @@
                 spec-lin name: 'cross-backend-lineage-planner-parity cases: 50 seed: 20260803)))
         (require-passed rep)))
 
-    (test-case "PBT: Scheme DAG bit 24 Audit0ULP custody, FNV-64 digest & unknown bit 25 rejection (50 cases)"
+    (test-case "PBT: Scheme DAG bit 24 Audit0ULP custody, FNV-64 digest & unknown bit 27 rejection (50 cases)"
       (let* ((gen-dag
               (gen.generator-sequence
                 (list (gen.generator-integer-range 0 1)        ;; audit-0ulp?
@@ -260,8 +260,8 @@
                                     (lowered-dag-metal-fused-swiglu-max-b dag)
                                     (lowered-dag-metal-multi-proj-max-b dag)
                                     (lowered-dag-cuda-graph-max-batch dag)))
-                         ;; Forge unknown bit 25 and verify fail-closed rejection
-                         (unk-flags (bitwise-ior flags (arithmetic-shift 1 25)))
+                         ;; Forge unknown bit 27 and verify fail-closed rejection
+                         (unk-flags (bitwise-ior flags (arithmetic-shift 1 27)))
                          (unk-dig   (scheme-dag-digest-fnv64
                                       unk-flags
                                       (lowered-dag-cpu-gqa-min-ops dag)

@@ -13,6 +13,7 @@
  */
 
 #include "kont_abi.h"
+#include "kont_container_bounds.h"
 #include "kont_internal.h"
 #include "safetensors_common.h"
 
@@ -134,10 +135,12 @@ static int mxfp4_load_mat_wt(const kont_hf_shards_t *hs, const char *prefix,
         kont_hf_shards_find(hs, nb, &shb, dtb, &b0, &b1) &&
         kont_hf_shards_find(hs, ns, &shs, dts, &s0, &s1) &&
         strcmp(dtb, "U8") == 0 && strcmp(dts, "U8") == 0) {
-        size_t exp_b = (size_t)rows * (size_t)(cols >> 1u);
-        size_t exp_s = (size_t)rows * (size_t)(cols >> 5u);
-        if ((b1 - b0) != exp_b || (s1 - s0) != exp_s) return 0;
+        if (!kont_st_validate_mxfp4_pair(b0, b1, hs->shards[shb].data_size,
+                                         s0, s1, hs->shards[shs].data_size, rows, cols)) {
+            return 0;
+        }
         size_t out_bytes = kont_dtype_matrix_bytes(KONT_DTYPE_MXFP4, rows, cols);
+        if (out_bytes == 0u) return 0;
         uint8_t *dst = kont_alloc_aligned_u8(out_bytes);
         if (!dst) return 0;
         if (!kont_mxfp4_repack_hf_to_canonical(hs->shards[shb].data_base + b0,
@@ -161,8 +164,13 @@ static int mxfp4_load_mat_wt(const kont_hf_shards_t *hs, const char *prefix,
     kont_dtype_t src_dt = KONT_DTYPE_F32;
     if (!kont_st_dtype_str_to_kont(dtw, &src_dt)) return 0;
     size_t eb = st_native_elem_bytes(src_dt);
-    size_t expect = (size_t)rows * (size_t)cols * eb;
-    if (eb == 0u || w1 < w0 || (w1 - w0) != expect || w1 > hs->shards[shw].data_size) return 0;
+    uint64_t nelems64 = 0u;
+    if (eb == 0u || !kont_mul_u64_checked((uint64_t)rows, (uint64_t)cols, &nelems64) ||
+        nelems64 == 0u || nelems64 > (uint64_t)SIZE_MAX ||
+        !kont_st_validate_tensor_span(w0, w1, hs->shards[shw].data_size, (size_t)nelems64, eb)) {
+        return 0;
+    }
+    size_t expect = w1 - w0;
 
     uint8_t *dst = kont_alloc_aligned_u8(expect);
     if (!dst) return 0;
@@ -189,9 +197,12 @@ static int mxfp4_load_mat_wt(const kont_hf_shards_t *hs, const char *prefix,
 static int mxfp4_load_moe_mat_wt(const kont_hf_shards_t *hs, uint32_t layer, const char *proj_stem,
                                  kont_weight_tensor_t *wt, uint32_t E, uint32_t exp_rows, uint32_t cols,
                                  uint32_t fp8_br, uint32_t fp8_bc) {
+    uint32_t total_rows = 0u;
+    if (E == 0u || exp_rows == 0u || cols == 0u ||
+        !kont_mul_u32_checked(E, exp_rows, &total_rows)) return 0;
     char pfx[256];
     snprintf(pfx, sizeof(pfx), "model.layers.%u.mlp.experts.%s_proj", layer, proj_stem);
-    if (mxfp4_load_mat_wt(hs, pfx, wt, E * exp_rows, cols, fp8_br, fp8_bc)) return 1;
+    if (mxfp4_load_mat_wt(hs, pfx, wt, total_rows, cols, fp8_br, fp8_bc)) return 1;
 
     /* Per-expert `model.layers.{l}.mlp.experts.{e}.{proj_stem}_proj.{blocks+scales | weight}` */
     char nb0[256], ns0[256], nw0[256];
@@ -205,7 +216,11 @@ static int mxfp4_load_moe_mat_wt(const kont_hf_shards_t *hs, uint32_t layer, con
         kont_hf_shards_find(hs, nb0, &shb, dtb, &b0, &b1) &&
         kont_hf_shards_find(hs, ns0, &shs, dts, &s0, &s1)) {
         size_t per_exp_bytes = kont_dtype_matrix_bytes(KONT_DTYPE_MXFP4, exp_rows, cols);
-        size_t total_bytes   = (size_t)E * per_exp_bytes;
+        uint64_t total_u64 = 0u;
+        if (per_exp_bytes == 0u ||
+            !kont_mul_u64_checked((uint64_t)E, (uint64_t)per_exp_bytes, &total_u64) ||
+            total_u64 > (uint64_t)SIZE_MAX) return 0;
+        size_t total_bytes = (size_t)total_u64;
         uint8_t *dst = kont_alloc_aligned_u8(total_bytes);
         if (!dst) return 0;
         for (uint32_t e = 0u; e < E; ++e) {
@@ -215,8 +230,8 @@ static int mxfp4_load_moe_mat_wt(const kont_hf_shards_t *hs, uint32_t layer, con
             if (!kont_hf_shards_find(hs, nb, &shb, dtb, &b0, &b1) ||
                 !kont_hf_shards_find(hs, ns, &shs, dts, &s0, &s1) ||
                 strcmp(dtb, "U8") != 0 || strcmp(dts, "U8") != 0 ||
-                (b1 - b0) != (size_t)exp_rows * (size_t)(cols >> 1u) ||
-                (s1 - s0) != (size_t)exp_rows * (size_t)(cols >> 5u) ||
+                !kont_st_validate_mxfp4_pair(b0, b1, hs->shards[shb].data_size,
+                                             s0, s1, hs->shards[shs].data_size, exp_rows, cols) ||
                 !kont_mxfp4_repack_hf_to_canonical(hs->shards[shb].data_base + b0,
                                                    hs->shards[shs].data_base + s0,
                                                    exp_rows, cols, dst + (size_t)e * per_exp_bytes)) {
@@ -225,7 +240,7 @@ static int mxfp4_load_moe_mat_wt(const kont_hf_shards_t *hs, uint32_t layer, con
             }
         }
         wt->data = dst; wt->byte_len = total_bytes;
-        wt->rows = E * exp_rows; wt->cols = cols;
+        wt->rows = total_rows; wt->cols = cols;
         wt->dtype = KONT_DTYPE_MXFP4; wt->owned = 1u;
         return 1;
     }
@@ -236,22 +251,28 @@ static int mxfp4_load_moe_mat_wt(const kont_hf_shards_t *hs, uint32_t layer, con
     kont_dtype_t src_dt = KONT_DTYPE_F32;
     if (!kont_st_dtype_str_to_kont(dtb, &src_dt)) return 0;
     size_t eb = st_native_elem_bytes(src_dt);
-    size_t per_exp = (size_t)exp_rows * (size_t)cols * eb;
-    if (eb == 0u || per_exp == 0u) return 0;
-    uint8_t *dst = kont_alloc_aligned_u8((size_t)E * per_exp);
+    uint64_t exp_elems = 0u, per_exp64 = 0u, tot_bytes64 = 0u;
+    if (eb == 0u ||
+        !kont_mul_u64_checked((uint64_t)exp_rows, (uint64_t)cols, &exp_elems) ||
+        !kont_mul_u64_checked(exp_elems, (uint64_t)eb, &per_exp64) || per_exp64 == 0u ||
+        !kont_mul_u64_checked((uint64_t)E, per_exp64, &tot_bytes64) ||
+        tot_bytes64 > (uint64_t)SIZE_MAX) return 0;
+    size_t per_exp = (size_t)per_exp64;
+    uint8_t *dst = kont_alloc_aligned_u8((size_t)tot_bytes64);
     if (!dst) return 0;
     for (uint32_t e = 0u; e < E; ++e) {
         char nw[256];
         snprintf(nw, sizeof(nw), "model.layers.%u.mlp.experts.%u.%s_proj.weight", layer, e, proj_stem);
         if (!kont_hf_shards_find(hs, nw, &shb, dts, &b0, &b1) ||
-            strcmp(dts, dtb) != 0 || b1 < b0 || (b1 - b0) != per_exp || b1 > hs->shards[shb].data_size) {
+            strcmp(dts, dtb) != 0 ||
+            !kont_st_validate_tensor_span(b0, b1, hs->shards[shb].data_size, (size_t)exp_elems, eb)) {
             free(dst);
             return 0;
         }
         memcpy(dst + (size_t)e * per_exp, hs->shards[shb].data_base + b0, per_exp);
     }
-    wt->data = dst; wt->byte_len = (size_t)E * per_exp;
-    wt->rows = E * exp_rows; wt->cols = cols;
+    wt->data = dst; wt->byte_len = (size_t)tot_bytes64;
+    wt->rows = total_rows; wt->cols = cols;
     wt->dtype = src_dt; wt->owned = 1u;
 
     if (src_dt == KONT_DTYPE_FP8_E4M3) {

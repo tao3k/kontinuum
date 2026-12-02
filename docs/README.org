@@ -18,7 +18,7 @@ empirical evaluation reports for Kontinuum.
 
 * Architecture Decision Records ([[file:../dev/architecture/README.org][Living Architecture Index]])
 
-- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 74 architecture specs, ADRs & audits)]]
+- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 76 architecture specs, ADRs & audits)]]
 - [[file:../dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]]
 - [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate (Zero Rust Sidecar)]]
 - [[file:../dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]]
@@ -77,6 +77,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0048-format-mmap-parser-failclosed-and-zerocopy-smp.org][ADR 0048 — Zero-Copy mmap GGUF/Safetensors Fail-Closed Parser Hardening, Zero-Copy u8vector SMP BPE (3.49x), Parallel Span Audit (3.94x) & CBMC #28]]
 - [[file:../dev/architecture/runtime/container-safety-cuda-lineage-and-smp-c4.org][Runtime — Zero-Copy Container Memory-Safety Hardening, Cross-Backend COW Lineage-Batched CUDA Flash-GQA & Persistent-Pool True-SMP Batch C4 DAG Linearization]]
 - [[file:../dev/architecture/adr-0049-plas-scheduler-failclosed-and-smp-multishard.org][ADR 0049 — Autellix PLAS Scheduler & Radix LRU Fail-Closed C11 Hardening, Zero-Alloc Multi-Shard True-SMP Scheduling (3.62x) & CBMC #31]]
+- [[file:../dev/architecture/runtime/frontier-loaders-tier3-smp-and-cuda-split-mla-q8.org][Runtime — Frontier Mixed-Precision Safetensors Security, Persistent-Pool True-SMP Tier-3 SHA-256 Disk KV, CUDA Split-8 Flash-MLA & Split-SoA Q8_0 GDN State]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence

@@ -59,6 +59,8 @@
   c-kont-container-check-st-header
   c-kont-container-check-st-shard-name
   c-kont-container-check-gguf-align
+  c-kont-container-check-fp8-block-size
+  c-kont-container-check-mxfp4-pair
   c-kont-lineage-build-plan-flat
   c-kont-plas-step-arrays
   ;; Engine Pipeline, COW, Linear Provider & Speculative Conformance Oracles
@@ -136,6 +138,8 @@
   c-kont-container-check-st-header
   c-kont-container-check-st-shard-name
   c-kont-container-check-gguf-align
+  c-kont-container-check-fp8-block-size
+  c-kont-container-check-mxfp4-pair
   c-kont-lineage-build-plan-flat
   c-kont-plas-step-arrays
   c-kont-verify-selective-logits-0ulp
@@ -300,6 +304,16 @@
     }
     return ok;
   }")
+  (c-declare "static int32_t kont_container_check_fp8_block_size_u32_shim(const char *cfg_json, ___SCMOBJ out_u32) {
+    uint32_t br = 0u, bc = 0u;
+    int32_t ok = kont_container_check_fp8_block_size(cfg_json, &br, &bc);
+    if (___U32VECTORSIZE(out_u32) >= 2) {
+      uint32_t *op = ___CAST(uint32_t *, ___BODY_AS(out_u32, ___tU32VECTOR));
+      op[0] = br;
+      op[1] = bc;
+    }
+    return ok;
+  }")
   (c-declare "static int32_t kont_lineage_build_plan_flat_shim(___SCMOBJ pt_s32, ___SCMOBJ pos_u32, uint32_t B, uint32_t max_blks, uint32_t tpb, ___SCMOBJ out_rows_u32, ___SCMOBJ out_sh_u32, ___SCMOBJ meta_u64) {
     if (___S32VECTORSIZE(pt_s32) < (___SIZE_TS)B * max_blks ||
         ___U32VECTORSIZE(pos_u32) < (___SIZE_TS)B ||
@@ -401,6 +415,8 @@
               c-kont-container-check-st-header
               c-kont-container-check-st-shard-name
               c-kont-container-check-gguf-align
+              c-kont-container-check-fp8-block-size
+              c-kont-container-check-mxfp4-pair
               c-kont-lineage-build-plan-flat
               c-kont-plas-step-arrays
               c-kont-verify-selective-logits-0ulp
@@ -476,6 +492,8 @@
   (define c-kont-container-check-st-header (c-lambda (unsigned-int64 unsigned-int64) int32 "kont_container_check_st_header"))
   (define c-kont-container-check-st-shard-name (c-lambda (UTF-8-string) int32 "kont_container_check_st_shard_name"))
   (define c-kont-container-check-gguf-align (c-lambda (unsigned-int64 unsigned-int64 unsigned-int64 scheme-object) int32 "kont_container_check_gguf_align_u64_shim"))
+  (define c-kont-container-check-fp8-block-size (c-lambda (UTF-8-string scheme-object) int32 "kont_container_check_fp8_block_size_u32_shim"))
+  (define c-kont-container-check-mxfp4-pair (c-lambda (unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int64 unsigned-int32 unsigned-int32) int32 "kont_container_check_mxfp4_pair"))
   (define c-kont-lineage-build-plan-flat (c-lambda (scheme-object scheme-object unsigned-int32 unsigned-int32 unsigned-int32 scheme-object scheme-object scheme-object) int32 "kont_lineage_build_plan_flat_shim"))
   (define c-kont-plas-step-arrays (c-lambda (unsigned-int32 scheme-object scheme-object scheme-object scheme-object scheme-object unsigned-int32 int32 scheme-object unsigned-int32 unsigned-int32) int32 "kont_plas_step_arrays_shim"))
   (define c-kont-verify-selective-logits-0ulp (c-lambda (nonnull-char-string) int32 "kont_verify_selective_logits_0ulp"))

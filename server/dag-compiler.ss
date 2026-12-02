@@ -103,7 +103,8 @@
       (set! ov (cons (cons 'metal-mmap-weights? #t)
                      (cons (cons 'metal-ptq1-q2t? #t) ov))))
     (when (and (not audit?) (fx= smode 2))
-      (set! ov (cons (cons 'metal-gdn-state-q8? #t) ov)))
+      (set! ov (cons (cons 'metal-gdn-state-q8? #t)
+                     (cons (cons 'cuda-gdn-state-q8? #t) ov))))
     ov))
 
 ;;; Startup installation called right after `calibrate-hardware-wave-curve!` in
@@ -250,6 +251,8 @@
          (cu-q2t?    (not (= (bitwise-and eng-flags +dag-cuda-ptq1-q2t+) 0)))
          (cu-gdn16?  (not (= (bitwise-and eng-flags +dag-cuda-gdn-state-f16+) 0)))
          (cu-lin?    (not (= (bitwise-and eng-flags +dag-cuda-lineage-gqa+) 0)))
+         (cu-smla?   (not (= (bitwise-and eng-flags +dag-cuda-splitk-mla+) 0)))
+         (cu-gdnq8?  (not (= (bitwise-and eng-flags +dag-cuda-gdn-state-q8+) 0)))
          (hotswaps   (fx-counter-ref *dag-hotswap-count*))
          (o1-repairs (fx-counter-ref *dag-o1-repair-count*)))
     (if (lowered-dag? cur)
@@ -268,6 +271,8 @@
               ("cuda_ptq1_q2t" cu-q2t?)
               ("cuda_gdn_state_f16" cu-gdn16?)
               ("cuda_lineage_gqa" cu-lin?)
+              ("cuda_splitk_mla" cu-smla?)
+              ("cuda_gdn_state_q8" cu-gdnq8?)
               ("backend" (symbol->string d.backend))
               ("arch_kind" (symbol->string d.arch-kind))
               ("regime" (symbol->string d.regime))

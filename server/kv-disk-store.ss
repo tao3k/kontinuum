@@ -8,7 +8,9 @@
 ;;; strictly typed u32 token marshalling, and atomic metrics counters.
 
 (import :std/sync/atomic
+        :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/serve-types)
 
@@ -17,6 +19,10 @@
         kv-disk-store-enabled?
         kv-disk-persist-prefix!
         kv-disk-restore-prefix!
+        smp-parallel-disk-persist-prefix!
+        smp-parallel-disk-hydrate-prefix!
+        smp-disk-persist-waves-count
+        smp-disk-hydrate-waves-count
         kv-disk-store-metrics
         reset-kv-disk-store-stats!)
 
@@ -25,12 +31,22 @@
 (def *disk-engine-prefix* "")
 (def *disk-restore-hits*  (make-atomic-fxbox 0))
 (def *disk-persist-calls* (make-atomic-fxbox 0))
+(def *disk-smp-persist-waves* (make-fx-counter 0))
+(def *disk-smp-hydrate-waves* (make-fx-counter 0))
 (def *disk-restore-ms*    0.0)
+
+(def (smp-disk-persist-waves-count) => :fixnum
+  (fx-counter-ref *disk-smp-persist-waves*))
+
+(def (smp-disk-hydrate-waves-count) => :fixnum
+  (fx-counter-ref *disk-smp-hydrate-waves*))
 
 (def (reset-kv-disk-store-stats!)
   => :void
   (atomic-fxbox-set! *disk-restore-hits* 0 (memory-order release))
   (atomic-fxbox-set! *disk-persist-calls* 0 (memory-order release))
+  (fx-counter-set! *disk-smp-persist-waves* 0)
+  (fx-counter-set! *disk-smp-hydrate-waves* 0)
   (set! *disk-restore-ms* 0.0)
   (void))
 
@@ -90,6 +106,92 @@
   => :string
   (string-append *disk-engine-prefix* scope-key))
 
+;; Persistent-pool True-SMP parallel Tier-3 block persist: derives the `n_full`
+;; 32-byte Merkle chain keys once, then executes FIPS 180-4 SHA-256 + atomic
+;; temp-file write + POSIX rename across disjoint `[lo, hi)` block ranges.
+(def (smp-parallel-disk-persist-prefix! ds
+                                        (seq : :foreign)
+                                        (tok-u32 : :u32vector)
+                                        (n-tokens : :fixnum)
+                                        (dom-key : :string)
+                                        (min-parallel : :fixnum := 4)
+                                        (workers : :fixnum := 4))
+  => :fixnum
+  (let ((seq-blks (c-kont-seq-block-count seq)))
+    (if (or (not ds) (fx<= n-tokens 0) (fx<= seq-blks 0))
+      0
+      (let* ((keys-u8 (make-u8vector (fx* seq-blks 32) 0))
+             (n-full  (c-kont-disk-store-derive-chain-keys ds tok-u32 n-tokens dom-key keys-u8 seq-blks)))
+        (if (fx<= n-full 0)
+          0
+          (let ((rc-s32 (make-s32vector n-full 0)))
+            (if (and (fx>= n-full min-parallel) (fx> workers 1))
+              (begin
+                (fx-counter-add! *disk-smp-persist-waves* 1)
+                (smp-pool-for-each-range!
+                  (ensure-default-smp-pool! workers)
+                  n-full
+                  (lambda (_tid _sbuf lo hi)
+                    (let lp ((b lo))
+                      (when (fx< b hi)
+                        (s32vector-set! rc-s32 b
+                          (c-kont-disk-store-put-block-keyed ds seq b keys-u8 (fx* b 32)))
+                        (lp (fx+ b 1)))))))
+              (let lp ((b 0))
+                (when (fx< b n-full)
+                  (s32vector-set! rc-s32 b
+                    (c-kont-disk-store-put-block-keyed ds seq b keys-u8 (fx* b 32)))
+                  (lp (fx+ b 1)))))
+            (let lp ((b 0) (written 0) (err? #f))
+              (if (fx>= b n-full)
+                (if err? -1 written)
+                (let ((rc (s32vector-ref rc-s32 b)))
+                  (lp (fx+ b 1)
+                      (if (fx> rc 0) (fx+ written 1) written)
+                      (or err? (fx< rc 0))))))))))))
+
+;; Persistent-pool True-SMP parallel Tier-3 block hydrate: derives the `n_full`
+;; 32-byte Merkle chain keys once, concurrently verifies `O_NOFOLLOW` + header +
+;; FIPS 180-4 SHA-256 into disjoint `bids-s32[b]` slabs across `W` workers, then
+;; assembles ONLY the contiguous verified prefix `[0..k-1]` and releases all
+;; trailing speculative blocks `[k..n_full-1]` fail-closed with zero HBM leaks.
+(def (smp-parallel-disk-hydrate-prefix! ds
+                                        (arena : :foreign)
+                                        (max-blocks : :fixnum)
+                                        (tok-u32 : :u32vector)
+                                        (n-tokens : :fixnum)
+                                        (dom-key : :string)
+                                        (min-parallel : :fixnum := 4)
+                                        (workers : :fixnum := 4))
+  (if (or (not ds) (fx<= n-tokens 0) (fx<= max-blocks 0))
+    (values #f 0)
+    (let* ((keys-u8 (make-u8vector (fx* max-blocks 32) 0))
+           (n-full  (c-kont-disk-store-derive-chain-keys ds tok-u32 n-tokens dom-key keys-u8 max-blocks)))
+      (if (fx<= n-full 0)
+        (values #f 0)
+        (let ((bids-s32 (make-s32vector n-full -1)))
+          (if (and (fx>= n-full min-parallel) (fx> workers 1))
+            (begin
+              (fx-counter-add! *disk-smp-hydrate-waves* 1)
+              (smp-pool-for-each-range!
+                (ensure-default-smp-pool! workers)
+                n-full
+                (lambda (_tid _sbuf lo hi)
+                  (let lp ((b lo))
+                    (when (fx< b hi)
+                      (s32vector-set! bids-s32 b
+                        (c-kont-disk-store-load-block-keyed ds arena keys-u8 (fx* b 32)))
+                      (lp (fx+ b 1)))))))
+            (let lp ((b 0))
+              (when (fx< b n-full)
+                (s32vector-set! bids-s32 b
+                  (c-kont-disk-store-load-block-keyed ds arena keys-u8 (fx* b 32)))
+                (lp (fx+ b 1)))))
+          (let ((seq (c-kont-seq-assemble-from-blocks arena max-blocks bids-s32 n-full)))
+            (if seq
+              (values seq (c-kont-seq-block-count seq))
+              (values #f 0))))))))
+
 (def (kv-disk-persist-prefix! (seq : :foreign)
                               (pvec : :vector)
                               (n-tokens : :fixnum)
@@ -100,7 +202,7 @@
     (let* ((lim (fxmin n-tokens (vector-length pvec)))
            (u32 (%pvec->u32vector pvec lim))
            (dom (%full-domain-key scope-key))
-           (n   (c-kont-disk-store-put-seq-prefix *disk-store* seq u32 lim dom)))
+           (n   (smp-parallel-disk-persist-prefix! *disk-store* seq u32 lim dom 4 4)))
       (when (fx>= n 0)
         (atomic-fxbox-fetch-add! *disk-persist-calls* 1 (memory-order relaxed)))
       (if (fx> n 0) n 0))))
@@ -116,17 +218,16 @@
       (values #f 0 0.0)
       (let* ((t0 (now-s))
              (u32 (%pvec->u32vector pvec eff-n))
-             (out (make-u32vector 1 0))
-             (dom (%full-domain-key scope-key))
-             (seq (c-kont-disk-store-load-prefix *disk-store* arena max-blocks u32 eff-n dom out))
-             (loaded (u32vector-ref out 0))
-             (ms (* (- (now-s) t0) 1000.0)))
-        (if (and seq (fx> loaded 0))
-          (begin
-            (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
-            (set! *disk-restore-ms* (+ *disk-restore-ms* ms))
-            (values seq loaded ms))
-          (values #f 0 ms))))))
+             (dom (%full-domain-key scope-key)))
+        (let-values (((seq loaded)
+                      (smp-parallel-disk-hydrate-prefix! *disk-store* arena max-blocks u32 eff-n dom 4 4)))
+          (let ((ms (* (- (now-s) t0) 1000.0)))
+            (if (and seq (fx> loaded 0))
+              (begin
+                (atomic-fxbox-fetch-add! *disk-restore-hits* 1 (memory-order relaxed))
+                (set! *disk-restore-ms* (+ *disk-restore-ms* ms))
+                (values seq loaded ms))
+              (values #f 0 ms))))))))
 
 (def (kv-disk-store-metrics)
   (let ((ds *disk-store*))
@@ -143,6 +244,8 @@
             ("corrupt_rejects" 0)
             ("restore_hits" 0)
             ("persist_calls" 0)
+            ("smp_persist_waves" 0)
+            ("smp_hydrate_waves" 0)
             ("restore_ms_total" 0.0))
       (hash ("enabled" #t)
             ("used_bytes" (c-kont-disk-store-used-bytes ds))
@@ -156,4 +259,6 @@
             ("corrupt_rejects" (c-kont-disk-store-corrupt-rejects ds))
             ("restore_hits" (atomic-fxbox-ref *disk-restore-hits* (memory-order acquire)))
             ("persist_calls" (atomic-fxbox-ref *disk-persist-calls* (memory-order acquire)))
+            ("smp_persist_waves" (smp-disk-persist-waves-count))
+            ("smp_hydrate_waves" (smp-disk-hydrate-waves-count))
             ("restore_ms_total" *disk-restore-ms*)))))

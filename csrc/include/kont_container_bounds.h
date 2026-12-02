@@ -23,8 +23,20 @@ extern "C" {
 #define KONT_GGUF_MAX_KV_COUNT     65536u
 #define KONT_GGUF_MAX_TENSOR_COUNT 65536u
 #define KONT_GGUF_MAX_ARRAY_DEPTH  8u
+#define KONT_FP8_MAX_BLOCK_DIM     65536u
 
-/* Overflow-proof checked unsigned multiplications. */
+/* Overflow-proof checked unsigned arithmetic helpers. */
+static inline int kont_add_u32_checked(uint32_t a, uint32_t b, uint32_t *out) {
+    if (!out) return 0;
+    if (a > UINT32_MAX - b) return 0;
+    *out = a + b;
+    return 1;
+}
+
+static inline uint32_t kont_ceil_div_u32(uint32_t n, uint32_t d) {
+    if (d == 0u || n == 0u) return 0u;
+    return 1u + ((n - 1u) / d);
+}
 static inline int kont_mul_u64_checked(uint64_t a, uint64_t b, uint64_t *out) {
     if (!out) return 0;
     if (a != 0u && b > UINT64_MAX / a) return 0;
@@ -99,6 +111,99 @@ static inline int kont_st_is_safe_shard_filename(const char *fname) {
         if (len >= 250u) return 0;
     }
     return (len > 0u) ? 1 : 0;
+}
+
+/* Overflow-proof OCP MXFP4 paired (`*.blocks` + `*.scales`) span validator:
+ * verifies `cols % 32 == 0`, checked byte sizes, `b0 <= b1 <= b_data_size`,
+ * and `s0 <= s1 <= s_data_size` with exact byte lengths before any mmap read. */
+static inline int kont_st_validate_mxfp4_pair(size_t b0, size_t b1, size_t b_data_size,
+                                              size_t s0, size_t s1, size_t s_data_size,
+                                              uint32_t rows, uint32_t cols) {
+    if (rows == 0u || cols == 0u || (cols & 31u) != 0u) return 0;
+    if (!kont_st_validate_tensor_span(b0, b1, b_data_size, (size_t)rows, (size_t)(cols >> 1u))) return 0;
+    if (!kont_st_validate_tensor_span(s0, s1, s_data_size, (size_t)rows, (size_t)(cols >> 5u))) return 0;
+    return 1;
+}
+
+/* Overflow-proof 2D block-scaled FP8 scale-grid dimension validator:
+ * enforces `1 <= br, bc <= KONT_FP8_MAX_BLOCK_DIM`, wrap-free `ceil_div_u32`,
+ * and checked `srows * scols * sizeof(float)` byte capacity. */
+static inline int kont_st_validate_fp8_scale_dims(uint32_t rows, uint32_t cols,
+                                                  uint32_t br, uint32_t bc,
+                                                  uint32_t *out_srows, uint32_t *out_scols,
+                                                  size_t *out_count, size_t *out_f32_bytes) {
+    if (rows == 0u || cols == 0u) return 0;
+    if (br == 0u || bc == 0u || br > KONT_FP8_MAX_BLOCK_DIM || bc > KONT_FP8_MAX_BLOCK_DIM) return 0;
+    uint32_t sr = kont_ceil_div_u32(rows, br);
+    uint32_t sc = kont_ceil_div_u32(cols, bc);
+    uint64_t cnt64 = 0u, bytes64 = 0u;
+    if (!kont_mul_u64_checked((uint64_t)sr, (uint64_t)sc, &cnt64) || cnt64 == 0u) return 0;
+    if (!kont_mul_u64_checked(cnt64, (uint64_t)sizeof(float), &bytes64)) return 0;
+    if (bytes64 > (uint64_t)SIZE_MAX) return 0;
+    if (out_srows) *out_srows = sr;
+    if (out_scols) *out_scols = sc;
+    if (out_count) *out_count = (size_t)cnt64;
+    if (out_f32_bytes) *out_f32_bytes = (size_t)bytes64;
+    return 1;
+}
+
+static inline int kont_parse_pos_u32_bounded(const char *p, const char **end_out,
+                                             uint32_t max_val, uint32_t *val_out) {
+    if (!p || !val_out) return 0;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+    if (*p < '0' || *p > '9') return 0;
+    uint64_t acc = 0u;
+    while (*p >= '0' && *p <= '9') {
+        acc = acc * 10u + (uint64_t)(*p - '0');
+        if (acc > (uint64_t)max_val) return 0;
+        ++p;
+    }
+    if (acc == 0u) return 0;
+    *val_out = (uint32_t)acc;
+    if (end_out) *end_out = p;
+    return 1;
+}
+
+/* Fail-closed parser for `config.json` `"weight_block_size": [br, bc]`.
+ * Rejects negative values, zeros, values > KONT_FP8_MAX_BLOCK_DIM, and
+ * malformed trailing tokens (eliminating `strtoul` negative wraparound). */
+static inline int kont_st_parse_fp8_block_size_checked(const char *cfg_json,
+                                                       uint32_t *br_out,
+                                                       uint32_t *bc_out) {
+    if (br_out) *br_out = 0u;
+    if (bc_out) *bc_out = 0u;
+    if (!cfg_json) return 0;
+    const char *key = "\"weight_block_size\"";
+    const char *p = cfg_json;
+    const char *found = NULL;
+    while (*p != '\0') {
+        size_t k = 0u;
+        while (key[k] != '\0' && p[k] == key[k]) ++k;
+        if (key[k] == '\0') { found = p + k; break; }
+        ++p;
+    }
+    if (!found) return 0;
+    p = found;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+    if (*p != ':') return 0;
+    ++p;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+    if (*p != '[') return 0;
+    ++p;
+    uint32_t br = 0u, bc = 0u;
+    const char *end1 = NULL, *end2 = NULL;
+    if (!kont_parse_pos_u32_bounded(p, &end1, KONT_FP8_MAX_BLOCK_DIM, &br)) return 0;
+    p = end1;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+    if (*p != ',') return 0;
+    ++p;
+    if (!kont_parse_pos_u32_bounded(p, &end2, KONT_FP8_MAX_BLOCK_DIM, &bc)) return 0;
+    p = end2;
+    while (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r') ++p;
+    if (*p != ']') return 0;
+    if (br_out) *br_out = br;
+    if (bc_out) *bc_out = bc;
+    return 1;
 }
 
 #ifdef __cplusplus

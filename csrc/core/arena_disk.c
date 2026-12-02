@@ -16,6 +16,7 @@
  */
 
 #include "kont_internal.h"
+#include "kont_sha256.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -26,138 +27,18 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifndef O_NOFOLLOW
+#define O_NOFOLLOW 0
+#endif
+
 #define KONT_DISK_HDR_BYTES   64u
 #define KONT_DISK_VERSION     1u
 #define KONT_DISK_BUCKETS     4096u
 #define KONT_DISK_PATH_MAX    1024u
 
-/* =========================================================================
- * 1. Pure C11 FIPS 180-4 SHA-256 (Zero External Library Dependency)
- * ========================================================================= */
-
-typedef struct {
-    uint32_t state[8];
-    uint64_t bitlen;
-    uint8_t  data[64];
-    size_t   datalen;
-} kont_sha256_ctx_t;
-
-static const uint32_t KONT_SHA256_K[64] = {
-    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
-    0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
-    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
-    0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
-    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
-    0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
-    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
-    0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
-    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
-    0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
-    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
-    0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
-    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
-    0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
-    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
-    0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
-};
-
-static inline uint32_t sha_rotr(uint32_t x, uint32_t n) {
-    return (x >> n) | (x << (32u - n));
-}
-
-static void kont_sha256_transform(kont_sha256_ctx_t *ctx, const uint8_t data[64]) {
-    uint32_t m[64];
-    for (uint32_t i = 0u, j = 0u; i < 16u; ++i, j += 4u) {
-        m[i] = ((uint32_t)data[j] << 24) |
-               ((uint32_t)data[j + 1u] << 16) |
-               ((uint32_t)data[j + 2u] << 8) |
-               ((uint32_t)data[j + 3u]);
-    }
-    for (uint32_t i = 16u; i < 64u; ++i) {
-        uint32_t s0 = sha_rotr(m[i - 15u], 7u) ^ sha_rotr(m[i - 15u], 18u) ^ (m[i - 15u] >> 3);
-        uint32_t s1 = sha_rotr(m[i - 2u], 17u) ^ sha_rotr(m[i - 2u], 19u) ^ (m[i - 2u] >> 10);
-        m[i] = m[i - 16u] + s0 + m[i - 7u] + s1;
-    }
-    uint32_t a = ctx->state[0], b = ctx->state[1], c = ctx->state[2], d = ctx->state[3];
-    uint32_t e = ctx->state[4], f = ctx->state[5], g = ctx->state[6], h = ctx->state[7];
-    for (uint32_t i = 0u; i < 64u; ++i) {
-        uint32_t S1 = sha_rotr(e, 6u) ^ sha_rotr(e, 11u) ^ sha_rotr(e, 25u);
-        uint32_t ch = (e & f) ^ ((~e) & g);
-        uint32_t t1 = h + S1 + ch + KONT_SHA256_K[i] + m[i];
-        uint32_t S0 = sha_rotr(a, 2u) ^ sha_rotr(a, 13u) ^ sha_rotr(a, 22u);
-        uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
-        uint32_t t2 = S0 + maj;
-        h = g; g = f; f = e; e = d + t1;
-        d = c; c = b; b = a; a = t1 + t2;
-    }
-    ctx->state[0] += a; ctx->state[1] += b; ctx->state[2] += c; ctx->state[3] += d;
-    ctx->state[4] += e; ctx->state[5] += f; ctx->state[6] += g; ctx->state[7] += h;
-}
-
-static void kont_sha256_init(kont_sha256_ctx_t *ctx) {
-    ctx->datalen = 0u;
-    ctx->bitlen = 0u;
-    ctx->state[0] = 0x6a09e667u; ctx->state[1] = 0xbb67ae85u;
-    ctx->state[2] = 0x3c6ef372u; ctx->state[3] = 0xa54ff53au;
-    ctx->state[4] = 0x510e527fu; ctx->state[5] = 0x9b05688cu;
-    ctx->state[6] = 0x1f83d9abu; ctx->state[7] = 0x5be0cd19u;
-}
-
-static void kont_sha256_update(kont_sha256_ctx_t *ctx, const uint8_t *data, size_t len) {
-    for (size_t i = 0u; i < len; ++i) {
-        ctx->data[ctx->datalen++] = data[i];
-        if (ctx->datalen == 64u) {
-            kont_sha256_transform(ctx, ctx->data);
-            ctx->bitlen += 512ULL;
-            ctx->datalen = 0u;
-        }
-    }
-}
-
-static void kont_sha256_update_le32(kont_sha256_ctx_t *ctx, uint32_t v) {
-    uint8_t b[4];
-    b[0] = (uint8_t)(v & 0xffu);
-    b[1] = (uint8_t)((v >> 8) & 0xffu);
-    b[2] = (uint8_t)((v >> 16) & 0xffu);
-    b[3] = (uint8_t)((v >> 24) & 0xffu);
-    kont_sha256_update(ctx, b, 4u);
-}
-
-static void kont_sha256_final(kont_sha256_ctx_t *ctx, uint8_t hash[32]) {
-    size_t i = ctx->datalen;
-    if (ctx->datalen < 56u) {
-        ctx->data[i++] = 0x80u;
-        while (i < 56u) ctx->data[i++] = 0x00u;
-    } else {
-        ctx->data[i++] = 0x80u;
-        while (i < 64u) ctx->data[i++] = 0x00u;
-        kont_sha256_transform(ctx, ctx->data);
-        memset(ctx->data, 0, 56u);
-    }
-    ctx->bitlen += (uint64_t)ctx->datalen * 8ULL;
-    for (int k = 7; k >= 0; --k) {
-        ctx->data[56 + (7 - k)] = (uint8_t)((ctx->bitlen >> (k * 8)) & 0xffu);
-    }
-    kont_sha256_transform(ctx, ctx->data);
-    for (uint32_t w = 0u; w < 8u; ++w) {
-        hash[w * 4u + 0u] = (uint8_t)((ctx->state[w] >> 24) & 0xffu);
-        hash[w * 4u + 1u] = (uint8_t)((ctx->state[w] >> 16) & 0xffu);
-        hash[w * 4u + 2u] = (uint8_t)((ctx->state[w] >> 8) & 0xffu);
-        hash[w * 4u + 3u] = (uint8_t)(ctx->state[w] & 0xffu);
-    }
-}
-
-static void kont_sha256_bytes(const uint8_t *buf, size_t len, uint8_t out[32]) {
-    kont_sha256_ctx_t ctx;
-    kont_sha256_init(&ctx);
-    kont_sha256_update(&ctx, buf, len);
-    kont_sha256_final(&ctx, out);
-}
-
-static int kont_consttime_eq32(const uint8_t a[32], const uint8_t b[32]) {
-    uint8_t diff = 0u;
-    for (uint32_t i = 0u; i < 32u; ++i) diff |= (uint8_t)(a[i] ^ b[i]);
-    return diff == 0u;
+void kont_sha256_hash_bytes(const uint8_t *buf, size_t len, uint8_t out_32[32]) {
+    if (!out_32) return;
+    kont_sha256_bytes(buf, len, out_32);
 }
 
 static inline void put_le32(uint8_t *p, uint32_t v) {
@@ -370,7 +251,7 @@ static void scan_existing_locked(kont_disk_store_t *ds) {
             char fpath[KONT_DISK_PATH_MAX];
             snprintf(fpath, sizeof(fpath), "%s/%s", sdir_path, fn);
             struct stat st;
-            if (stat(fpath, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+            if (lstat(fpath, &st) != 0 || !S_ISREG(st.st_mode)) continue;
             if (!found) continue;
             if (count == cap) {
                 size_t ncap = cap * 2u;
@@ -532,6 +413,260 @@ void kont_disk_store_destroy(kont_disk_store_t *ds) {
     free(ds);
 }
 
+/* Single-block lock-minimized persist: returns 1 if written, 0 on dedup skip, -1 on error. */
+static int32_t disk_put_one_block_keyed(kont_disk_store_t *ds, const uint8_t *slab_ptr,
+                                        const uint8_t key[32]) {
+    uint64_t file_bytes = (uint64_t)KONT_DISK_HDR_BYTES + (uint64_t)ds->bytes_per_block;
+    if (file_bytes > ds->max_bytes) return 0;
+
+    pthread_mutex_lock(&ds->mu);
+    kont_disk_entry_t *existing = index_find_locked(ds, key);
+    if (existing) {
+        lru_unlink(ds, existing);
+        lru_push_front(ds, existing);
+        pthread_mutex_unlock(&ds->mu);
+        atomic_fetch_add_explicit(&ds->dedup_skips, 1ULL, memory_order_relaxed);
+        return 0;
+    }
+    pthread_mutex_unlock(&ds->mu);
+
+    uint8_t hdr[KONT_DISK_HDR_BYTES];
+    memcpy(hdr, "KONTSLB1", 8u);
+    put_le32(hdr + 8u,  KONT_DISK_VERSION);
+    put_le32(hdr + 12u, ds->kv_dtype);
+    put_le32(hdr + 16u, ds->state_kind);
+    put_le32(hdr + 20u, ds->bytes_per_block);
+    put_le32(hdr + 24u, ds->tokens_per_block);
+    put_le32(hdr + 28u, 0u);
+    kont_sha256_bytes(slab_ptr, (size_t)ds->bytes_per_block, hdr + 32u);
+
+    char shard_dir[KONT_DISK_PATH_MAX];
+    char final_path[KONT_DISK_PATH_MAX];
+    char tmp_path[KONT_DISK_PATH_MAX];
+    build_slab_path(ds, key, shard_dir, final_path);
+    if (!make_dir_if_needed(shard_dir)) return -1;
+
+    uint64_t tseq = atomic_fetch_add_explicit(&ds->tmp_seq, 1ULL, memory_order_relaxed);
+    snprintf(tmp_path, sizeof(tmp_path), "%s/.tmp.%ld.%llu",
+             ds->root_dir, (long)getpid(), (unsigned long long)tseq);
+
+    int fd = open(tmp_path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644);
+    if (fd < 0) return -1;
+    int ok = write_all_fd(fd, hdr, KONT_DISK_HDR_BYTES) &&
+             write_all_fd(fd, slab_ptr, (size_t)ds->bytes_per_block);
+    if (ok && ds->do_fsync) {
+        if (fsync(fd) != 0) ok = 0;
+    }
+    if (close(fd) != 0) ok = 0;
+    if (!ok) {
+        (void)unlink(tmp_path);
+        return -1;
+    }
+    if (rename(tmp_path, final_path) != 0) {
+        (void)unlink(tmp_path);
+        return -1;
+    }
+
+    pthread_mutex_lock(&ds->mu);
+    kont_disk_entry_t *race = index_find_locked(ds, key);
+    if (race) {
+        lru_unlink(ds, race);
+        lru_push_front(ds, race);
+        pthread_mutex_unlock(&ds->mu);
+        atomic_fetch_add_explicit(&ds->dedup_skips, 1ULL, memory_order_relaxed);
+        return 0;
+    }
+    evict_until_budget_locked(ds, file_bytes);
+    kont_disk_entry_t *ne = (kont_disk_entry_t *)calloc(1u, sizeof(*ne));
+    if (ne) {
+        memcpy(ne->key, key, 32u);
+        ne->file_bytes = file_bytes;
+        uint32_t hbk = key_bucket(key);
+        ne->hash_next = ds->buckets[hbk];
+        ds->buckets[hbk] = ne;
+        lru_push_front(ds, ne);
+        ds->used_bytes += file_bytes;
+        ds->entry_count++;
+    } else {
+        (void)unlink(final_path);
+    }
+    pthread_mutex_unlock(&ds->mu);
+    atomic_fetch_add_explicit(&ds->put_blocks, 1ULL, memory_order_relaxed);
+    return 1;
+}
+
+/* Single-block lock-minimized verified load: returns HBM `bid >= 0` on hit,
+ * `-1` on miss/OOM, `-2` on symlink/header/SHA-256 rejection (zero slab leak). */
+static int32_t disk_load_one_block_keyed(kont_disk_store_t *ds, kont_arena_t *arena,
+                                         const uint8_t key[32], int count_miss) {
+    uint64_t expected_fsize = (uint64_t)KONT_DISK_HDR_BYTES + (uint64_t)ds->bytes_per_block;
+
+    pthread_mutex_lock(&ds->mu);
+    kont_disk_entry_t *ent = index_find_locked(ds, key);
+    int in_index = (ent != NULL);
+    pthread_mutex_unlock(&ds->mu);
+
+    char fpath[KONT_DISK_PATH_MAX];
+    build_slab_path(ds, key, NULL, fpath);
+    int fd = open(fpath, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) {
+        int open_err = errno;
+        if (in_index) {
+            pthread_mutex_lock(&ds->mu);
+            kont_disk_entry_t *stale = index_find_locked(ds, key);
+            if (stale) index_remove_locked(ds, stale);
+            pthread_mutex_unlock(&ds->mu);
+        }
+        if (open_err == ELOOP) {
+            atomic_fetch_add_explicit(&ds->corrupt_rejects, 1ULL, memory_order_relaxed);
+            return -2;
+        }
+        if (count_miss) atomic_fetch_add_explicit(&ds->miss_lookups, 1ULL, memory_order_relaxed);
+        return -1;
+    }
+
+    struct stat st;
+    uint8_t hdr[KONT_DISK_HDR_BYTES];
+    int hdr_ok = (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+                  (uint64_t)st.st_size == expected_fsize &&
+                  read_all_fd(fd, hdr, KONT_DISK_HDR_BYTES) &&
+                  memcmp(hdr, "KONTSLB1", 8u) == 0 &&
+                  get_le32(hdr + 8u)  == KONT_DISK_VERSION &&
+                  get_le32(hdr + 12u) == ds->kv_dtype &&
+                  get_le32(hdr + 16u) == ds->state_kind &&
+                  get_le32(hdr + 20u) == ds->bytes_per_block &&
+                  get_le32(hdr + 24u) == ds->tokens_per_block &&
+                  get_le32(hdr + 28u) == 0u);
+
+    if (!hdr_ok) {
+        close(fd);
+        pthread_mutex_lock(&ds->mu);
+        kont_disk_entry_t *bad = index_find_locked(ds, key);
+        if (bad) index_remove_locked(ds, bad);
+        pthread_mutex_unlock(&ds->mu);
+        atomic_fetch_add_explicit(&ds->corrupt_rejects, 1ULL, memory_order_relaxed);
+        return -2;
+    }
+
+    int32_t bid = kont_slab_alloc(arena);
+    if (bid < 0) {
+        close(fd);
+        return -1;
+    }
+    uint8_t *dst = arena->slab_mem + (size_t)bid * (size_t)ds->bytes_per_block;
+    int body_ok = read_all_fd(fd, dst, (size_t)ds->bytes_per_block);
+    close(fd);
+
+    uint8_t digest[32];
+    if (body_ok) {
+        kont_sha256_bytes(dst, (size_t)ds->bytes_per_block, digest);
+        body_ok = kont_consttime_eq32(digest, hdr + 32u);
+    }
+
+    if (!body_ok) {
+        /* Fail-closed: immediately release HBM slab so corrupt reads never leak. */
+        (void)kont_slab_release(arena, bid);
+        pthread_mutex_lock(&ds->mu);
+        kont_disk_entry_t *bad = index_find_locked(ds, key);
+        if (bad) index_remove_locked(ds, bad);
+        pthread_mutex_unlock(&ds->mu);
+        atomic_fetch_add_explicit(&ds->corrupt_rejects, 1ULL, memory_order_relaxed);
+        return -2;
+    }
+
+    pthread_mutex_lock(&ds->mu);
+    kont_disk_entry_t *hit = index_find_locked(ds, key);
+    if (hit) {
+        lru_unlink(ds, hit);
+        lru_push_front(ds, hit);
+    } else if (expected_fsize <= ds->max_bytes) {
+        /* Admit peer-written verified slab into local LRU index without unlinking it. */
+        evict_until_budget_locked(ds, expected_fsize);
+        kont_disk_entry_t *ne = (kont_disk_entry_t *)calloc(1u, sizeof(*ne));
+        if (ne) {
+            memcpy(ne->key, key, 32u);
+            ne->file_bytes = expected_fsize;
+            uint32_t hbk = key_bucket(key);
+            ne->hash_next = ds->buckets[hbk];
+            ds->buckets[hbk] = ne;
+            lru_push_front(ds, ne);
+            ds->used_bytes += expected_fsize;
+            ds->entry_count++;
+        }
+    }
+    pthread_mutex_unlock(&ds->mu);
+    atomic_fetch_add_explicit(&ds->hit_blocks, 1ULL, memory_order_relaxed);
+    return bid;
+}
+
+int32_t kont_disk_store_derive_chain_keys(const kont_disk_store_t *ds,
+                                          const uint32_t *tokens,
+                                          uint32_t n_tokens,
+                                          const char *domain_key,
+                                          uint8_t *out_keys_32,
+                                          uint32_t max_blocks) {
+    if (!ds || !tokens || !out_keys_32 || max_blocks == 0u) return 0;
+    uint32_t n_full = n_tokens / ds->tokens_per_block;
+    if (n_full > max_blocks) n_full = max_blocks;
+    if (n_full == 0u) return 0;
+    uint8_t chain_h[32];
+    compute_domain_root(ds, domain_key, chain_h);
+    for (uint32_t b = 0u; b < n_full; ++b) {
+        uint8_t next_h[32];
+        advance_merkle_block_key(chain_h, b, tokens + (size_t)b * ds->tokens_per_block,
+                                 ds->tokens_per_block, next_h);
+        memcpy(chain_h, next_h, 32u);
+        memcpy(out_keys_32 + (size_t)b * 32u, chain_h, 32u);
+    }
+    return (int32_t)n_full;
+}
+
+int32_t kont_disk_store_put_block_keyed(kont_disk_store_t *ds,
+                                        const kont_seq_t *seq,
+                                        uint32_t blk_idx,
+                                        const uint8_t key[32]) {
+    if (!ds || !seq || !seq->arena || !key) return -1;
+    kont_arena_t *arena = seq->arena;
+    if (arena->bytes_per_block != ds->bytes_per_block || blk_idx >= seq->num_blocks) return -1;
+    int32_t bid = seq->block_ids[blk_idx];
+    if (bid < 0 || (uint32_t)bid >= arena->max_blocks) return -1;
+    const uint8_t *slab_ptr = arena->slab_mem + (size_t)bid * (size_t)ds->bytes_per_block;
+    return disk_put_one_block_keyed(ds, slab_ptr, key);
+}
+
+int32_t kont_disk_store_load_block_keyed(kont_disk_store_t *ds,
+                                         kont_arena_t *arena,
+                                         const uint8_t key[32]) {
+    if (!ds || !arena || !key) return -1;
+    if (arena->bytes_per_block != ds->bytes_per_block) return -1;
+    return disk_load_one_block_keyed(ds, arena, key, 0);
+}
+
+kont_seq_t *kont_seq_assemble_from_blocks(kont_arena_t *arena,
+                                          uint32_t max_blocks,
+                                          const int32_t *bids,
+                                          uint32_t n_blocks) {
+    if (!arena || !bids || max_blocks == 0u || n_blocks == 0u) return NULL;
+    uint32_t prefix_len = 0u;
+    while (prefix_len < n_blocks && prefix_len < max_blocks && bids[prefix_len] >= 0) {
+        prefix_len++;
+    }
+    /* Release all speculative trailing blocks past the first miss/corrupt gap (zero leak). */
+    for (uint32_t j = prefix_len; j < n_blocks; ++j) {
+        if (bids[j] >= 0) (void)kont_slab_release(arena, bids[j]);
+    }
+    if (prefix_len == 0u) return NULL;
+    kont_seq_t *seq = kont_seq_create(arena, max_blocks);
+    if (!seq) {
+        for (uint32_t i = 0u; i < prefix_len; ++i) (void)kont_slab_release(arena, bids[i]);
+        return NULL;
+    }
+    for (uint32_t i = 0u; i < prefix_len; ++i) {
+        seq->block_ids[seq->num_blocks++] = bids[i];
+    }
+    return seq;
+}
+
 int32_t kont_disk_store_put_seq_prefix(kont_disk_store_t *ds,
                                        const kont_seq_t *seq,
                                        const uint32_t *tokens,
@@ -561,81 +696,10 @@ int32_t kont_disk_store_put_seq_prefix(kont_disk_store_t *ds,
         int32_t bid = seq->block_ids[b];
         if (bid < 0 || (uint32_t)bid >= arena->max_blocks) break;
 
-        pthread_mutex_lock(&ds->mu);
-        kont_disk_entry_t *existing = index_find_locked(ds, chain_h);
-        if (existing) {
-            lru_unlink(ds, existing);
-            lru_push_front(ds, existing);
-            pthread_mutex_unlock(&ds->mu);
-            atomic_fetch_add_explicit(&ds->dedup_skips, 1ULL, memory_order_relaxed);
-            continue;
-        }
-        pthread_mutex_unlock(&ds->mu);
-
         const uint8_t *slab_ptr = arena->slab_mem + (size_t)bid * (size_t)ds->bytes_per_block;
-        uint8_t hdr[KONT_DISK_HDR_BYTES];
-        memcpy(hdr, "KONTSLB1", 8u);
-        put_le32(hdr + 8u,  KONT_DISK_VERSION);
-        put_le32(hdr + 12u, ds->kv_dtype);
-        put_le32(hdr + 16u, ds->state_kind);
-        put_le32(hdr + 20u, ds->bytes_per_block);
-        put_le32(hdr + 24u, ds->tokens_per_block);
-        put_le32(hdr + 28u, 0u);
-        kont_sha256_bytes(slab_ptr, (size_t)ds->bytes_per_block, hdr + 32u);
-
-        char shard_dir[KONT_DISK_PATH_MAX];
-        char final_path[KONT_DISK_PATH_MAX];
-        char tmp_path[KONT_DISK_PATH_MAX];
-        build_slab_path(ds, chain_h, shard_dir, final_path);
-        if (!make_dir_if_needed(shard_dir)) return -1;
-
-        uint64_t tseq = atomic_fetch_add_explicit(&ds->tmp_seq, 1ULL, memory_order_relaxed);
-        snprintf(tmp_path, sizeof(tmp_path), "%s/.tmp.%ld.%llu",
-                 ds->root_dir, (long)getpid(), (unsigned long long)tseq);
-
-        int fd = open(tmp_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
-        if (fd < 0) return -1;
-        int ok = write_all_fd(fd, hdr, KONT_DISK_HDR_BYTES) &&
-                 write_all_fd(fd, slab_ptr, (size_t)ds->bytes_per_block);
-        if (ok && ds->do_fsync) {
-            if (fsync(fd) != 0) ok = 0;
-        }
-        if (close(fd) != 0) ok = 0;
-        if (!ok) {
-            (void)unlink(tmp_path);
-            return -1;
-        }
-        if (rename(tmp_path, final_path) != 0) {
-            (void)unlink(tmp_path);
-            return -1;
-        }
-
-        pthread_mutex_lock(&ds->mu);
-        kont_disk_entry_t *race = index_find_locked(ds, chain_h);
-        if (race) {
-            lru_unlink(ds, race);
-            lru_push_front(ds, race);
-            pthread_mutex_unlock(&ds->mu);
-            atomic_fetch_add_explicit(&ds->dedup_skips, 1ULL, memory_order_relaxed);
-            continue;
-        }
-        evict_until_budget_locked(ds, file_bytes);
-        kont_disk_entry_t *ne = (kont_disk_entry_t *)calloc(1u, sizeof(*ne));
-        if (ne) {
-            memcpy(ne->key, chain_h, 32u);
-            ne->file_bytes = file_bytes;
-            uint32_t hbk = key_bucket(chain_h);
-            ne->hash_next = ds->buckets[hbk];
-            ds->buckets[hbk] = ne;
-            lru_push_front(ds, ne);
-            ds->used_bytes += file_bytes;
-            ds->entry_count++;
-        } else {
-            (void)unlink(final_path);
-        }
-        pthread_mutex_unlock(&ds->mu);
-        atomic_fetch_add_explicit(&ds->put_blocks, 1ULL, memory_order_relaxed);
-        newly_written++;
+        int32_t rc = disk_put_one_block_keyed(ds, slab_ptr, chain_h);
+        if (rc < 0) return -1;
+        if (rc > 0) newly_written++;
     }
     return newly_written;
 }
@@ -659,84 +723,14 @@ kont_seq_t *kont_disk_store_load_prefix(kont_disk_store_t *ds,
     compute_domain_root(ds, domain_key, chain_h);
 
     kont_seq_t *seq = NULL;
-    uint64_t expected_fsize = (uint64_t)KONT_DISK_HDR_BYTES + (uint64_t)ds->bytes_per_block;
-
     for (uint32_t b = 0u; b < n_full; ++b) {
         uint8_t next_h[32];
         advance_merkle_block_key(chain_h, b, tokens + (size_t)b * ds->tokens_per_block,
                                  ds->tokens_per_block, next_h);
         memcpy(chain_h, next_h, 32u);
 
-        pthread_mutex_lock(&ds->mu);
-        kont_disk_entry_t *ent = index_find_locked(ds, chain_h);
-        int in_index = (ent != NULL);
-        pthread_mutex_unlock(&ds->mu);
-
-        /* Cross-process peer discovery: even if `chain_h` is absent from our
-         * in-memory index (written via atomic `rename()` by a peer shard after
-         * boot), probe the content-addressed path and enforce full `"KONTSLB1"`
-         * header + constant-time SHA-256 verification before admitting to HBM. */
-        char fpath[KONT_DISK_PATH_MAX];
-        build_slab_path(ds, chain_h, NULL, fpath);
-        int fd = open(fpath, O_RDONLY);
-        if (fd < 0) {
-            if (in_index) {
-                pthread_mutex_lock(&ds->mu);
-                kont_disk_entry_t *stale = index_find_locked(ds, chain_h);
-                if (stale) index_remove_locked(ds, stale);
-                pthread_mutex_unlock(&ds->mu);
-            }
-            if (b == 0u) atomic_fetch_add_explicit(&ds->miss_lookups, 1ULL, memory_order_relaxed);
-            break;
-        }
-
-        struct stat st;
-        uint8_t hdr[KONT_DISK_HDR_BYTES];
-        int hdr_ok = (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-                      (uint64_t)st.st_size == expected_fsize &&
-                      read_all_fd(fd, hdr, KONT_DISK_HDR_BYTES) &&
-                      memcmp(hdr, "KONTSLB1", 8u) == 0 &&
-                      get_le32(hdr + 8u)  == KONT_DISK_VERSION &&
-                      get_le32(hdr + 12u) == ds->kv_dtype &&
-                      get_le32(hdr + 16u) == ds->state_kind &&
-                      get_le32(hdr + 20u) == ds->bytes_per_block &&
-                      get_le32(hdr + 24u) == ds->tokens_per_block);
-
-        if (!hdr_ok) {
-            close(fd);
-            pthread_mutex_lock(&ds->mu);
-            kont_disk_entry_t *bad = index_find_locked(ds, chain_h);
-            if (bad) index_remove_locked(ds, bad);
-            pthread_mutex_unlock(&ds->mu);
-            atomic_fetch_add_explicit(&ds->corrupt_rejects, 1ULL, memory_order_relaxed);
-            break;
-        }
-
-        int32_t bid = kont_slab_alloc(arena);
-        if (bid < 0) {
-            close(fd);
-            break;
-        }
-        uint8_t *dst = arena->slab_mem + (size_t)bid * (size_t)ds->bytes_per_block;
-        int body_ok = read_all_fd(fd, dst, (size_t)ds->bytes_per_block);
-        close(fd);
-
-        uint8_t digest[32];
-        if (body_ok) {
-            kont_sha256_bytes(dst, (size_t)ds->bytes_per_block, digest);
-            body_ok = kont_consttime_eq32(digest, hdr + 32u);
-        }
-
-        if (!body_ok) {
-            /* Fail-closed: immediately release HBM slab so corrupt reads never leak. */
-            (void)kont_slab_release(arena, bid);
-            pthread_mutex_lock(&ds->mu);
-            kont_disk_entry_t *bad = index_find_locked(ds, chain_h);
-            if (bad) index_remove_locked(ds, bad);
-            pthread_mutex_unlock(&ds->mu);
-            atomic_fetch_add_explicit(&ds->corrupt_rejects, 1ULL, memory_order_relaxed);
-            break;
-        }
+        int32_t bid = disk_load_one_block_keyed(ds, arena, chain_h, (b == 0u) ? 1 : 0);
+        if (bid < 0) break;
 
         if (!seq) {
             seq = kont_seq_create(arena, max_blocks);
@@ -746,29 +740,6 @@ kont_seq_t *kont_disk_store_load_prefix(kont_disk_store_t *ds,
             }
         }
         seq->block_ids[seq->num_blocks++] = bid;
-
-        pthread_mutex_lock(&ds->mu);
-        kont_disk_entry_t *hit = index_find_locked(ds, chain_h);
-        if (hit) {
-            lru_unlink(ds, hit);
-            lru_push_front(ds, hit);
-        } else if (expected_fsize <= ds->max_bytes) {
-            /* Admit peer-written verified slab into local LRU index without unlinking it. */
-            evict_until_budget_locked(ds, expected_fsize);
-            kont_disk_entry_t *ne = (kont_disk_entry_t *)calloc(1u, sizeof(*ne));
-            if (ne) {
-                memcpy(ne->key, chain_h, 32u);
-                ne->file_bytes = expected_fsize;
-                uint32_t hbk = key_bucket(chain_h);
-                ne->hash_next = ds->buckets[hbk];
-                ds->buckets[hbk] = ne;
-                lru_push_front(ds, ne);
-                ds->used_bytes += expected_fsize;
-                ds->entry_count++;
-            }
-        }
-        pthread_mutex_unlock(&ds->mu);
-        atomic_fetch_add_explicit(&ds->hit_blocks, 1ULL, memory_order_relaxed);
     }
 
     if (!seq || seq->num_blocks == 0u) {

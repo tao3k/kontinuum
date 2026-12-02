@@ -157,6 +157,24 @@ kont_seq_t   *kont_disk_store_load_prefix(kont_disk_store_t *ds,
                                           uint32_t n_tokens,
                                           const char *domain_key,
                                           uint32_t *out_loaded_blocks);
+void          kont_sha256_hash_bytes(const uint8_t *buf, size_t len, uint8_t out_32[32]);
+int32_t       kont_disk_store_derive_chain_keys(const kont_disk_store_t *ds,
+                                                const uint32_t *tokens,
+                                                uint32_t n_tokens,
+                                                const char *domain_key,
+                                                uint8_t *out_keys_32,
+                                                uint32_t max_blocks);
+int32_t       kont_disk_store_put_block_keyed(kont_disk_store_t *ds,
+                                              const kont_seq_t *seq,
+                                              uint32_t blk_idx,
+                                              const uint8_t key[32]);
+int32_t       kont_disk_store_load_block_keyed(kont_disk_store_t *ds,
+                                               kont_arena_t *arena,
+                                               const uint8_t key[32]);
+kont_seq_t   *kont_seq_assemble_from_blocks(kont_arena_t *arena,
+                                            uint32_t max_blocks,
+                                            const int32_t *bids,
+                                            uint32_t n_blocks);
 uint64_t      kont_disk_store_used_bytes(const kont_disk_store_t *ds);
 uint64_t      kont_disk_store_max_bytes(const kont_disk_store_t *ds);
 uint32_t      kont_disk_store_entry_count(const kont_disk_store_t *ds);
@@ -728,6 +746,12 @@ int32_t              kont_container_check_st_header(uint64_t hdr_len, uint64_t f
 int32_t              kont_container_check_st_shard_name(const char *fname);
 int32_t              kont_container_check_gguf_align(uint64_t pos, uint64_t alignment,
                                                      uint64_t file_size, uint64_t *out_off);
+int32_t              kont_container_check_fp8_block_size(const char *cfg_json,
+                                                         uint32_t *br_out,
+                                                         uint32_t *bc_out);
+int32_t              kont_container_check_mxfp4_pair(uint64_t b0, uint64_t b1, uint64_t b_size,
+                                                     uint64_t s0, uint64_t s1, uint64_t s_size,
+                                                     uint32_t rows, uint32_t cols);
 int32_t              kont_lineage_build_plan_flat(const int32_t *page_table,
                                                   const uint32_t *positions,
                                                   uint32_t B,

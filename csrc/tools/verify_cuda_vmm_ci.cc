@@ -434,6 +434,7 @@ static int verify_cuda_full_engine_e2e_vs_cpu(void) {
 #include "verify_cuda_vmm_looped.hpp"
 #include "verify_cuda_vmm_q2t_gdn.hpp"
 #include "verify_cuda_vmm_lineage.hpp"
+#include "verify_cuda_vmm_split_mla_q8.hpp"
 
 int main(void) {
     kont_cuda_backend_register();
@@ -445,7 +446,7 @@ int main(void) {
     CHECK(info.available == 1);
     CHECK(info.backend_id == KONT_BACKEND_CUDA);
     CHECK(info.supports_async_pipeline == 1);
-    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 88u);
+    CHECK(kont_registry_kernel_count((int32_t)KONT_BACKEND_CUDA) == 91u);
     const char *k_fwht = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 1);
     const char *k_cdh  = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_SWIGLU,       KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F32,  1, 1);
     const char *k_sel  = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_SWIGLU,       KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F16,  1, 1);
@@ -466,6 +467,14 @@ int main(void) {
     CHECK(k_lc4  && std::strcmp(k_lc4,  "kont_cu_flash_gqa_lineage_cow4_0ulp") == 0);
     CHECK(k_lc8  && std::strcmp(k_lc8,  "kont_cu_flash_gqa_lineage_cow8_0ulp") == 0);
     CHECK(k_lcq  && std::strcmp(k_lcq,  "kont_cu_flash_gqa_lineage_q8kv_0ulp") == 0);
+    const char *k_smla = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_F32, KONT_DTYPE_F32,  1, 1);
+    const char *k_mmla = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_FP8_E4M3, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1, 1);
+    const char *k_gq80 = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_Q8_0,     KONT_DTYPE_F16, KONT_DTYPE_Q8_0, 1, 1);
+    const char *k_gq8f = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_Q8_0,     KONT_DTYPE_F16, KONT_DTYPE_Q8_0, 0, 1);
+    CHECK(k_smla && std::strcmp(k_smla, "kont_cu_flash_mla_split8_0ulp") == 0);
+    CHECK(k_mmla && std::strcmp(k_mmla, "kont_cu_flash_mla_merge_uv_0ulp") == 0);
+    CHECK(k_gq80 && k_gq80[0] == '\0'); /* FastCommodity Q8_0 GDN kernel strictly excluded under Audit0ULP */
+    CHECK(k_gq8f && std::strcmp(k_gq8f, "kont_cu_ssm_deltanet_q8_fast") == 0);
     static const kont_dtype_t k_fa_kv[3] = { KONT_DTYPE_F32, KONT_DTYPE_F16, KONT_DTYPE_Q8_0 };
     for (int k = 0; k < 3; ++k) {
         const char *k_fg = kont_registry_lookup_name(KONT_BACKEND_CUDA, KONT_OP_ATTN, KONT_DTYPE_F16,  KONT_DTYPE_F32, k_fa_kv[k], 1, 1);
@@ -565,10 +574,13 @@ int main(void) {
     /* Split-SoA 2-Bit Ternary Q2T (0-ULP) + FastCommodity FP16 GDN State (2x BW) & DAG Bits 20-21 */
     CHECK(verify_cuda_q2t_and_gdn_state_f16_0ulp() == 0);
 
-    /* Cross-Backend Lineage Cluster Planner & Bounded-SMEM CUDA Lineage-Batched Flash-GQA (DAG Bit 22) */
+    /* Cross-Backend Lineage Cluster Planner & Bounded-SMEM CUDA Lineage-Batched Flash-GQA (DAG Bit 24) */
     CHECK(verify_cuda_lineage_gqa_0ulp() == 0);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=88 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok)\n",
+    /* Split-8 Bounded-SMEM Flash-MLA (DAG Bit 25) & FastCommodity Split-SoA Q8_0 GDN State (DAG Bit 26) */
+    CHECK(verify_cuda_splitk_mla_and_q8_gdn_0ulp() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=91 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok cuda_splitk_mla_q8=ok)\n",
                 info.device_name);
     return 0;
 }

@@ -27,6 +27,9 @@
 #define KONT_CU_SSM_CONV_TG          64u
 #define KONT_CU_SSM_QK_SMEM_CAP     128u
 #define KONT_CU_SSM_MAX_WARPS         8u
+#define KONT_CU_SSM_STATE_F32         0u
+#define KONT_CU_SSM_STATE_F16         1u
+#define KONT_CU_SSM_STATE_Q8          2u
 #define KONT_CU_SSM_DELTANET_SMEM_BYTES \
     ((2u * KONT_CU_SSM_QK_SMEM_CAP + 2u * KONT_CU_SSM_MAX_WARPS + 4u) * 4u)
 
@@ -44,7 +47,7 @@ typedef struct {
     uint32_t ring_capture;
     uint64_t ring_row_stride_f32;
     float    rms_eps;
-    uint32_t state_f16; /* FastCommodity only (0 = FP32 Audit0ULP, 1 = FP16 state DRAM 2x BW) */
+    uint32_t state_f16; /* 0 = FP32 Audit0ULP, 1 = FP16 FastCommodity (2x BW), 2 = Split-SoA Q8_0 FastCommodity (3.76x BW) */
 } kont_cu_ssm_params_t;
 
 __device__ __forceinline__ uint16_t cu_ssm_f32_to_f16_bits(float x) {
@@ -79,6 +82,45 @@ __device__ __forceinline__ uint16_t cu_ssm_f32_to_f16_bits(float x) {
 
 __device__ __forceinline__ float cu_ssm_f16_bits_to_f32(uint16_t h) {
     return cu_f16_le_to_f32((uint8_t)(h & 0xFFu), (uint8_t)(h >> 8u));
+}
+
+/* Split-SoA Q8_0 GDN state block helpers (32 int8 qs + 1 fp16 scale = 34 B / 32 floats = 17/64 of FP32). */
+__device__ __forceinline__ size_t cu_ssm_q8_head_bytes(size_t head_elems) {
+    return (head_elems >> 5u) * 34u;
+}
+
+__device__ __forceinline__ void cu_ssm_store_state_q8_block(const float *Sh, uint8_t *head_dst,
+                                                            size_t n_q8_blks, size_t blk) {
+    const float *src = Sh + blk * 32u;
+    float amax = 0.0f;
+    for (uint32_t k = 0u; k < 32u; ++k) {
+        float a = fabsf(src[k]);
+        if (a > amax) amax = a;
+    }
+    uint16_t d16 = cu_ssm_f32_to_f16_bits(amax / 127.0f);
+    float d = cu_ssm_f16_bits_to_f32(d16);
+    float inv_d = (d > 0.0f) ? (1.0f / d) : 0.0f;
+    int8_t *qs = (int8_t *)(head_dst + blk * 32u);
+    uint16_t *sc = (uint16_t *)(head_dst + n_q8_blks * 32u);
+    sc[blk] = d16;
+    for (uint32_t k = 0u; k < 32u; ++k) {
+        float scaled = __fmul_rn(src[k], inv_d);
+        int32_t q = (int32_t)(scaled >= 0.0f ? (scaled + 0.5f) : (scaled - 0.5f));
+        if (q < -127) q = -127;
+        if (q > 127)  q = 127;
+        qs[k] = (int8_t)q;
+    }
+}
+
+__device__ __forceinline__ void cu_ssm_load_state_q8_block(const uint8_t *head_src, float *Sh,
+                                                           size_t n_q8_blks, size_t blk) {
+    const int8_t *qs = (const int8_t *)(head_src + blk * 32u);
+    const uint16_t *sc = (const uint16_t *)(head_src + n_q8_blks * 32u);
+    float d = cu_ssm_f16_bits_to_f32(sc[blk]);
+    float *dst = Sh + blk * 32u;
+    for (uint32_t k = 0u; k < 32u; ++k) {
+        dst[k] = __fmul_rn((float)qs[k], d);
+    }
 }
 
 static inline uint32_t cu_ssm_deltanet_tg(uint32_t d_v) {
@@ -233,6 +275,9 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
     const size_t head_elems = (size_t)p.d_k * p.d_v;
     const size_t head_off   = conv_elems + (size_t)h * head_elems;
     const size_t head_byte_off_f16 = conv_elems * sizeof(float) + (size_t)h * head_elems * sizeof(uint16_t);
+    const size_t n_q8_blks  = head_elems >> 5u;
+    const int use_q8_state  = (p.state_f16 == KONT_CU_SSM_STATE_Q8 && (head_elems & 31u) == 0u && n_q8_blks > 0u) ? 1 : 0;
+    const size_t head_byte_off_q8  = conv_elems * sizeof(float) + (size_t)h * cu_ssm_q8_head_bytes(head_elems);
     const size_t slot_id    = (size_t)g * p.n_heads + h;
 
     float *Sh  = S_work  + slot_id * head_elems;
@@ -256,7 +301,10 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
                 uint32_t prev_row = chain_rows[idx - 1u];
                 int32_t dst_bid = page_table[(size_t)prev_row * p.max_blks + (prev_pos / p.tpb)];
                 uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
-                if (p.state_f16) {
+                if (use_q8_state) {
+                    uint8_t *dst_q8 = dst_base + head_byte_off_q8;
+                    for (size_t blk = 0u; blk < n_q8_blks; ++blk) cu_ssm_store_state_q8_block(Sh, dst_q8, n_q8_blks, blk);
+                } else if (p.state_f16 == KONT_CU_SSM_STATE_F16) {
                     uint16_t *dst16 = (uint16_t *)(dst_base + head_byte_off_f16);
                     for (size_t e = 0u; e < head_elems; ++e) dst16[e] = cu_ssm_f32_to_f16_bits(Sh[e]);
                 } else {
@@ -270,7 +318,10 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
                 uint32_t src_blk = ((pos % p.tpb) == 0u) ? ((pos / p.tpb) - 1u) : (pos / p.tpb);
                 int32_t src_bid  = page_table[(size_t)row * p.max_blks + src_blk];
                 const uint8_t *src_base = slab_mem + (size_t)src_bid * p.block_bytes + p.layer_slab_offset;
-                if (p.state_f16) {
+                if (use_q8_state) {
+                    const uint8_t *src_q8 = src_base + head_byte_off_q8;
+                    for (size_t blk = 0u; blk < n_q8_blks; ++blk) cu_ssm_load_state_q8_block(src_q8, Sh, n_q8_blks, blk);
+                } else if (p.state_f16 == KONT_CU_SSM_STATE_F16) {
                     const uint16_t *src16 = (const uint16_t *)(src_base + head_byte_off_f16);
                     for (size_t e = 0u; e < head_elems; ++e) Sh[e] = cu_ssm_f16_bits_to_f32(src16[e]);
                 } else {
@@ -344,7 +395,10 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         if (((pos % p.tpb) == (p.tpb - 1u)) || (idx + 1u == c_end)) {
             int32_t dst_bid = page_table[(size_t)row * p.max_blks + (pos / p.tpb)];
             uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
-            if (p.state_f16) {
+            if (use_q8_state) {
+                uint8_t *dst_q8 = dst_base + head_byte_off_q8;
+                for (size_t blk = 0u; blk < n_q8_blks; ++blk) cu_ssm_store_state_q8_block(Sh, dst_q8, n_q8_blks, blk);
+            } else if (p.state_f16 == KONT_CU_SSM_STATE_F16) {
                 uint16_t *dst16 = (uint16_t *)(dst_base + head_byte_off_f16);
                 for (size_t e = 0u; e < head_elems; ++e) dst16[e] = cu_ssm_f32_to_f16_bits(Sh[e]);
             } else {
@@ -378,7 +432,10 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
                 uint32_t prev_row = chain_rows[idx - 1u];
                 int32_t dst_bid = page_table[(size_t)prev_row * p.max_blks + (prev_pos / p.tpb)];
                 uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
-                if (p.state_f16) {
+                if (use_q8_state) {
+                    uint8_t *dst_q8 = dst_base + head_byte_off_q8;
+                    for (size_t blk = tid; blk < n_q8_blks; blk += tg_size) cu_ssm_store_state_q8_block(Sh, dst_q8, n_q8_blks, blk);
+                } else if (p.state_f16 == KONT_CU_SSM_STATE_F16) {
                     uint16_t *dst16 = (uint16_t *)(dst_base + head_byte_off_f16);
                     for (uint32_t i = 0u; i < p.d_k; ++i) {
                         for (uint32_t j = tid; j < p.d_v; j += tg_size) {
@@ -404,7 +461,10 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
                 uint32_t src_blk = ((pos % p.tpb) == 0u) ? ((pos / p.tpb) - 1u) : (pos / p.tpb);
                 int32_t src_bid  = page_table[(size_t)row * p.max_blks + src_blk];
                 const uint8_t *src_base = slab_mem + (size_t)src_bid * p.block_bytes + p.layer_slab_offset;
-                if (p.state_f16) {
+                if (use_q8_state) {
+                    const uint8_t *src_q8 = src_base + head_byte_off_q8;
+                    for (size_t blk = tid; blk < n_q8_blks; blk += tg_size) cu_ssm_load_state_q8_block(src_q8, Sh, n_q8_blks, blk);
+                } else if (p.state_f16 == KONT_CU_SSM_STATE_F16) {
                     const uint16_t *src16 = (const uint16_t *)(src_base + head_byte_off_f16);
                     for (uint32_t i = 0u; i < p.d_k; ++i) {
                         for (uint32_t j = tid; j < p.d_v; j += tg_size) {
@@ -507,7 +567,10 @@ __global__ void kont_cu_ssm_deltanet_0ulp(const float *__restrict__ qkv_act,
         if (((pos % p.tpb) == (p.tpb - 1u)) || (idx + 1u == c_end)) {
             int32_t dst_bid = page_table[(size_t)row * p.max_blks + (pos / p.tpb)];
             uint8_t *dst_base = slab_mem + (size_t)dst_bid * p.block_bytes + p.layer_slab_offset;
-            if (p.state_f16) {
+            if (use_q8_state) {
+                uint8_t *dst_q8 = dst_base + head_byte_off_q8;
+                for (size_t blk = tid; blk < n_q8_blks; blk += tg_size) cu_ssm_store_state_q8_block(Sh, dst_q8, n_q8_blks, blk);
+            } else if (p.state_f16 == KONT_CU_SSM_STATE_F16) {
                 uint16_t *dst16 = (uint16_t *)(dst_base + head_byte_off_f16);
                 for (uint32_t i = 0u; i < p.d_k; ++i) {
                     for (uint32_t j = tid; j < p.d_v; j += tg_size) {

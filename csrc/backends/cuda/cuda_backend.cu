@@ -340,6 +340,7 @@ __global__ void kont_cu_gemm_q4_0ulp_b4(const float *__restrict__ A, const uint8
 #include "cuda_hybrid_ssm.cuh"
 #include "cuda_flash_attn.cuh"
 #include "cuda_lineage_gqa.cuh"
+#include "cuda_splitk_mla.cuh"
 #include "cuda_looped_depth.cuh"
 #include "cuda_exec.cuh"
 
@@ -498,7 +499,7 @@ extern "C" void kont_cuda_backend_register(void) {
         kont_registry_register_kernel(&e_ptq1);
     }
     /* Certified 0-ULP Looped Recurrent Depth, Signed FWHT, Selective Gather, Split-SoA Q2T,
-     * FastCommodity FP16 GDN State & Lineage-Batched Shared-Prefix Flash-GQA (9 entries -> 88 total CUDA kernels). */
+     * FastCommodity FP16/Q8_0 GDN State, Lineage-Batched Flash-GQA & Split-8 Flash-MLA (12 entries -> 91 total CUDA kernels). */
     const kont_kernel_entry_t looped_entries[] = {
         { { KONT_BACKEND_CUDA, KONT_OP_RMSNORM,      KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_fwht_signed_0ulp",            1u, 1u, 0u, 15u, NULL },
         { { KONT_BACKEND_CUDA, KONT_OP_SWIGLU,       KONT_DTYPE_F32,    KONT_DTYPE_F32, KONT_DTYPE_F32,  1u }, "kont_cu_looped_cd_hidden_0ulp",       1u, 1u, 0u, 15u, NULL },
@@ -508,7 +509,10 @@ extern "C" void kont_cuda_backend_register(void) {
         { { KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_PTQ1_0, KONT_DTYPE_F16, KONT_DTYPE_Q8_0, 0u }, "kont_cu_ssm_deltanet_f16_fast",       0u, 1u, 0u, 25u, NULL },
         { { KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_Q8_0,   KONT_DTYPE_F32, KONT_DTYPE_F32,  1u }, "kont_cu_flash_gqa_lineage_cow4_0ulp", 1u, 2u, 0u, 25u, NULL },
         { { KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_Q8_0,   KONT_DTYPE_F32, KONT_DTYPE_F16,  1u }, "kont_cu_flash_gqa_lineage_cow8_0ulp", 1u, 2u, 0u, 25u, NULL },
-        { { KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_Q8_0,   KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_flash_gqa_lineage_q8kv_0ulp", 1u, 2u, 0u, 25u, NULL }
+        { { KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_Q8_0,   KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_flash_gqa_lineage_q8kv_0ulp", 1u, 2u, 0u, 25u, NULL },
+        { { KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_FP8_E4M3, KONT_DTYPE_F32, KONT_DTYPE_F32,  1u }, "kont_cu_flash_mla_split8_0ulp",       1u, 1u, 0u, 25u, NULL },
+        { { KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_FP8_E4M3, KONT_DTYPE_F32, KONT_DTYPE_Q8_0, 1u }, "kont_cu_flash_mla_merge_uv_0ulp",     1u, 1u, 0u, 25u, NULL },
+        { { KONT_BACKEND_CUDA, KONT_OP_ATTN,         KONT_DTYPE_Q8_0,   KONT_DTYPE_F16, KONT_DTYPE_Q8_0, 0u }, "kont_cu_ssm_deltanet_q8_fast",        0u, 1u, 0u, 25u, NULL }
     };
     for (size_t i = 0u; i < sizeof(looped_entries) / sizeof(looped_entries[0]); ++i) {
         kont_registry_register_kernel(&looped_entries[i]);

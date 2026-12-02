@@ -39,6 +39,8 @@
         +dag-metal-mmap-weights+
         +dag-metal-gdn-state-q8+
         +dag-cuda-lineage-gqa+
+        +dag-cuda-splitk-mla+
+        +dag-cuda-gdn-state-q8+
         +dag-fast-only-flags-mask+
         +dag-scheme-owned+
         +dag-known-flags-mask+
@@ -93,6 +95,8 @@
 (def +dag-metal-mmap-weights+      4194304)    ;; (1 << 22) Zero-copy single-buffer mmap Metal weights (0-ULP safe)
 (def +dag-metal-gdn-state-q8+      8388608)    ;; (1 << 23) FastCommodity only: Split-SoA Q8_0 GDN state DRAM
 (def +dag-cuda-lineage-gqa+        16777216)   ;; (1 << 24) 0-ULP CUDA Lineage-Batched Shared-Prefix Flash-GQA
+(def +dag-cuda-splitk-mla+         33554432)   ;; (1 << 25) 0-ULP CUDA 2-Pass Split-8 Bounded-SMEM Flash-MLA
+(def +dag-cuda-gdn-state-q8+       67108864)   ;; (1 << 26) FastCommodity only: CUDA Split-SoA Q8_0 GDN state DRAM
 (def +dag-scheme-owned+            #x80000000) ;; (1 << 31)
 
 (def +dag-fast-only-flags-mask+
@@ -100,7 +104,8 @@
                +dag-metal-gdn-state-f16+
                +dag-metal-ptq1-amx-prefill+
                +dag-cuda-gdn-state-f16+
-               +dag-metal-gdn-state-q8+))
+               +dag-metal-gdn-state-q8+
+               +dag-cuda-gdn-state-q8+))
 
 (def +dag-default-flags+
   (bitwise-ior +dag-cpu-gqa-parallel+
@@ -121,7 +126,8 @@
                +dag-cuda-looped-depth+
                +dag-cuda-ptq1-q2t+
                +dag-metal-mmap-weights+
-               +dag-cuda-lineage-gqa+))
+               +dag-cuda-lineage-gqa+
+               +dag-cuda-splitk-mla+))
 
 (def +dag-known-flags-mask+
   (bitwise-ior +dag-default-flags+
@@ -497,10 +503,11 @@
                                        +dag-metal-gdn-state-f16+
                                        +dag-metal-ptq1-amx-prefill+
                                        +dag-cuda-gdn-state-f16+))))
-         ;; Prefill waves already saturate SMs via high `B * n_heads`; reserve Split-8 GQA
+         ;; Prefill waves already saturate SMs via high `B * n_heads`; reserve Split-8 GQA/MLA
          ;; for decode and mixed long-context waves unless explicitly overridden.
          (base-flags (if is-prefill?
-                       (flag-clear base-flags0 +dag-cuda-splitk-gqa+)
+                       (flag-clear (flag-clear base-flags0 +dag-cuda-splitk-gqa+)
+                                   +dag-cuda-splitk-mla+)
                        base-flags0))
          ;; Calibrate Metal 4sg threshold from measured silicon ridge batch size
          ;; while remaining bounded in [8, 32] (16 on Apple M2 Pro ridge=16).
@@ -583,7 +590,15 @@
       (when (env-str-eq? "KONTINUUM_CUDA_GDN_STATE_F16" "0")
         (set! flags (flag-clear flags +dag-cuda-gdn-state-f16+)))
       (when (env-str-eq? "KONTINUUM_CUDA_LINEAGE_GQA" "0")
-        (set! flags (flag-clear flags +dag-cuda-lineage-gqa+))))
+        (set! flags (flag-clear flags +dag-cuda-lineage-gqa+)))
+      (when (env-str-eq? "KONTINUUM_CUDA_SPLITK_MLA" "0")
+        (set! flags (flag-clear flags +dag-cuda-splitk-mla+)))
+      (when (and (not audit-0ulp?)
+                 (or (env-str-eq? "KONTINUUM_CUDA_GDN_STATE_Q8" "1")
+                     (env-str-eq? "KONTINUUM_SSM_STATE" "q8")))
+        (set! flags (flag-set flags +dag-cuda-gdn-state-q8+)))
+      (when (env-str-eq? "KONTINUUM_CUDA_GDN_STATE_Q8" "0")
+        (set! flags (flag-clear flags +dag-cuda-gdn-state-q8+))))
     ;; Explicit declarative alist overrides (Scheme caller control plane).
     (when (pair? overrides)
       (unless (alist-opt-bool overrides 'cpu-gqa-parallel? #t)
@@ -620,6 +635,10 @@
         (set! flags (flag-clear flags +dag-cuda-ptq1-q2t+)))
       (unless (alist-opt-bool overrides 'cuda-lineage-gqa? #t)
         (set! flags (flag-clear flags +dag-cuda-lineage-gqa+)))
+      (unless (alist-opt-bool overrides 'cuda-splitk-mla? (not is-prefill?))
+        (set! flags (flag-clear flags +dag-cuda-splitk-mla+)))
+      (when (alist-opt-bool overrides 'cuda-gdn-state-q8? #f)
+        (set! flags (flag-set flags +dag-cuda-gdn-state-q8+)))
       (unless (alist-opt-bool overrides 'cuda-gdn-state-f16? (not audit-0ulp?))
         (set! flags (flag-clear flags +dag-cuda-gdn-state-f16+)))
       (unless (alist-opt-bool overrides 'metal-fast-b1-decode? allow-fast-b1?)
@@ -779,4 +798,6 @@
           (cons "cuda_gdn_state_f16" (flag-on? d.flags +dag-cuda-gdn-state-f16+))
           (cons "metal_mmap_weights" (flag-on? d.flags +dag-metal-mmap-weights+))
           (cons "metal_gdn_state_q8" (flag-on? d.flags +dag-metal-gdn-state-q8+))
-          (cons "cuda_lineage_gqa" (flag-on? d.flags +dag-cuda-lineage-gqa+)))))
+          (cons "cuda_lineage_gqa" (flag-on? d.flags +dag-cuda-lineage-gqa+))
+          (cons "cuda_splitk_mla" (flag-on? d.flags +dag-cuda-splitk-mla+))
+          (cons "cuda_gdn_state_q8" (flag-on? d.flags +dag-cuda-gdn-state-q8+)))))

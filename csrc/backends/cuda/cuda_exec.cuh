@@ -340,7 +340,9 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
              (cudaMalloc((void **)&cc->d_mla_qabs,       (size_t)B * m->n_heads * m->mla_kv_lora_rank * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_mla_olat,       (size_t)B * m->n_heads * m->mla_kv_lora_rank * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_mla_blk_scores, (size_t)B * m->n_heads * cc->max_blks * sizeof(float)) == cudaSuccess) &&
-             (cudaMalloc((void **)&cc->d_mla_blk_sel,    (size_t)B * m->n_heads * cc->max_blks * sizeof(uint8_t)) == cudaSuccess);
+             (cudaMalloc((void **)&cc->d_mla_blk_sel,    (size_t)B * m->n_heads * cc->max_blks * sizeof(uint8_t)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_gqa_split_O,    (size_t)B * m->n_heads * KONT_CU_MLA_SPLITS * m->mla_kv_lora_rank * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_gqa_split_MS,   (size_t)B * m->n_heads * KONT_CU_MLA_SPLITS * 2u * sizeof(float)) == cudaSuccess);
     }
     if (ok && is_ssm) {
         const uint32_t n_h   = m->ssm_n_heads;
@@ -582,12 +584,16 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             cu_launch_multi_proj_9dt(stream, cc->d_XB, 4u, ssm_Ws, ssm_Cs, ssm_Ns, ssm_ds, ssm_os, B, H);
             float *ring_layer = ssm_ring_on
                 ? (float *)(cc->d_ssm_spec_ring + (size_t)ssm_layer_slot * ssm_layer_b) : NULL;
+            const uint32_t ssm_state_mode =
+                (kont_dag_cuda_gdn_state_q8_allowed(&cc->active_dag, deterministic_gemm) && (((size_t)d_k * d_v) & 31u) == 0u)
+                    ? KONT_CU_SSM_STATE_Q8
+                    : (kont_dag_cuda_gdn_state_f16_allowed(&cc->active_dag, deterministic_gemm)
+                           ? KONT_CU_SSM_STATE_F16 : KONT_CU_SSM_STATE_F32);
             kont_cu_ssm_params_t sp = {
                 n_ssm_chains, n_h, d_k, d_v, m->ssm_conv_kernel, D_qkv,
                 m->tokens_per_block, cc->max_blks, cc->arena->bytes_per_block,
                 (uint32_t)m->layer_slab_offsets[l], (uint32_t)ssm_ring_on,
-                (uint64_t)ssm_ring_row_stride_f32, m->rms_eps,
-                (uint32_t)kont_dag_cuda_gdn_state_f16_allowed(&cc->active_dag, deterministic_gemm)
+                (uint64_t)ssm_ring_row_stride_f32, m->rms_eps, ssm_state_mode
             };
             cu_launch_ssm_layer_0ulp(stream, cc->d_ssm_qkv, lw->ssm_conv_w, cc->d_ssm_qkv_act,
                                      cc->d_ssm_z, cc->d_ssm_a, cc->d_ssm_b,
@@ -625,9 +631,16 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             cu_launch_mla_norm_rope_scatter_0ulp(stream, cc->d_mla_ckv, lw->mla_kv_norm, cc->d_mla_kpe,
                                                  cc->d_positions, cc->d_page_table, cc->arena->slab_mem,
                                                  cc->d_mla_lat, mp);
-            cu_launch_flash_mla_dsa_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
-                                         cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
-                                         cc->d_mla_blk_scores, cc->d_mla_blk_sel, mp);
+            if (cc->d_gqa_split_O && cc->d_gqa_split_MS &&
+                kont_dag_cuda_splitk_mla(&cc->active_dag, max_pos, m->mla_sparse_topk_blocks)) {
+                cu_launch_flash_mla_split8_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
+                                                cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
+                                                cc->d_gqa_split_O, cc->d_gqa_split_MS, mp);
+            } else {
+                cu_launch_flash_mla_dsa_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
+                                             cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
+                                             cc->d_mla_blk_scores, cc->d_mla_blk_sel, mp);
+            }
         } else {
             uint8_t *gqa_slab = is_ssm ? (cc->arena->slab_mem + m->layer_slab_offsets[l]) : cc->arena->slab_mem;
             uint32_t gqa_layer = is_ssm ? 0u : l;

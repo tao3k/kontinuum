@@ -40,6 +40,7 @@
     "models/oracles/spec-batch-oracles"
     "models/oracles/tokenizer-and-q2t-oracles"
     "models/oracles/container-and-lineage-oracles"
+    "models/oracles/frontier-tier3-and-cuda-oracles"
     "server/smp-pool"
     "server/smp-prep"
     "server/route-contract"
