@@ -22,7 +22,9 @@
   c-kont-arena-reset-stats c-kont-arena-bench-cow-ops
   c-kont-seq-create c-kont-seq-fork c-kont-seq-fork-prefix c-kont-seq-clone-eager
   c-kont-seq-append-new-block c-kont-seq-ensure-writable-block
-  c-kont-seq-block-count c-kont-seq-block-at c-kont-seq-release-all
+  c-kont-seq-block-count c-kont-seq-block-at
+  c-kont-seq-shared-prefix-blocks c-kont-seq-prefix-seg-refcount c-kont-arena-prefix-seg-live
+  c-kont-seq-release-all
   c-kont-seq-offload-to-dram c-kont-seq-reserve-for-restore
   c-kont-seq-copy-dram-into-reserved c-kont-seq-restore-from-dram
   c-kont-offload-seq-destroy c-kont-offload-seq-block-count
@@ -96,6 +98,9 @@
   c-kont-seq-ensure-writable-block
   c-kont-seq-block-count
   c-kont-seq-block-at
+  c-kont-seq-shared-prefix-blocks
+  c-kont-seq-prefix-seg-refcount
+  c-kont-arena-prefix-seg-live
   c-kont-seq-release-all
   c-kont-seq-offload-to-dram
   c-kont-seq-reserve-for-restore
@@ -247,6 +252,9 @@
               c-kont-seq-ensure-writable-block
               c-kont-seq-block-count
               c-kont-seq-block-at
+              c-kont-seq-shared-prefix-blocks
+              c-kont-seq-prefix-seg-refcount
+              c-kont-arena-prefix-seg-live
               c-kont-seq-release-all
               c-kont-seq-offload-to-dram
               c-kont-seq-reserve-for-restore
@@ -372,6 +380,9 @@
   (define c-kont-seq-ensure-writable-block (c-lambda (kont_seq_t* unsigned-int32) int32 "kont_seq_ensure_writable_block"))
   (define c-kont-seq-block-count (c-lambda (kont_seq_t*) unsigned-int32 "kont_seq_block_count"))
   (define c-kont-seq-block-at (c-lambda (kont_seq_t* unsigned-int32) int32 "kont_seq_block_at"))
+  (define c-kont-seq-shared-prefix-blocks (c-lambda (kont_seq_t*) unsigned-int32 "kont_seq_shared_prefix_blocks"))
+  (define c-kont-seq-prefix-seg-refcount (c-lambda (kont_seq_t*) unsigned-int32 "kont_seq_prefix_seg_refcount"))
+  (define c-kont-arena-prefix-seg-live (c-lambda (kont_arena_t*) unsigned-int64 "kont_arena_prefix_seg_live"))
   (define c-kont-seq-release-all (c-lambda (kont_seq_t*) int32 "kont_seq_release_all"))
   (define c-kont-seq-offload-to-dram (c-lambda (kont_seq_t*) kont_offload_seq_t* "kont_seq_offload_to_dram"))
   (define c-kont-seq-reserve-for-restore (c-lambda (kont_arena_t* kont_offload_seq_t* unsigned-int32) kont_seq_t* "kont_seq_reserve_for_restore"))

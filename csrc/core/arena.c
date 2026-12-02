@@ -32,6 +32,7 @@ kont_arena_t *kont_arena_create(uint32_t max_blocks, uint32_t bytes_per_block) {
     atomic_init(&a->dram_live_blocks, 0);
     atomic_init(&a->offloaded_blocks, 0);
     atomic_init(&a->restored_blocks, 0);
+    atomic_init(&a->live_prefix_segs, 0);
     a->meta = (kont_slab_meta_t *)calloc(max_blocks, sizeof(kont_slab_meta_t));
     if (!a->meta) {
         free(a);
@@ -216,6 +217,122 @@ uint64_t kont_arena_bench_cow_ops(uint32_t ops) {
     return (live == 0) ? acc : 0;
 }
 
+/* =========================================================================
+ * 1b. Immutable Shared Prefix Page-Table Segments (`O(1)` Logical COW Fork)
+ * ========================================================================= */
+
+static void kont_pt_seg_retain(kont_pt_seg_t *seg) {
+    if (seg) {
+        atomic_fetch_add_explicit(&seg->refcount, 1u, memory_order_acq_rel);
+    }
+}
+
+static int32_t kont_pt_seg_release(kont_pt_seg_t *seg) {
+    int32_t released = 0;
+    while (seg != NULL) {
+        uint32_t prev = atomic_fetch_sub_explicit(&seg->refcount, 1u, memory_order_acq_rel);
+        if (prev > 1u) {
+            /* Non-final sibling discard: strict O(1)! */
+            return released;
+        }
+        kont_pt_seg_t *parent = seg->parent_seg;
+        kont_arena_t *arena = seg->arena;
+        for (uint32_t i = seg->parent_blocks; i < seg->owned_blocks; ++i) {
+            int32_t bid = seg->block_ids[i];
+            if (bid >= 0 && kont_slab_release(arena, bid) >= 0) {
+                released++;
+            }
+        }
+        atomic_fetch_sub_explicit(&arena->live_prefix_segs, 1ULL, memory_order_acq_rel);
+        free(seg->block_ids);
+        free(seg);
+        seg = parent;
+    }
+    return released;
+}
+
+static int kont_seq_materialize_pt(kont_seq_t *seq) {
+    if (!seq) return 0;
+    if (seq->block_ids_owned) return 1;
+    uint32_t cap = seq->max_blocks;
+    if (cap < seq->num_blocks) cap = seq->num_blocks;
+    if (cap == 0u) cap = 1u;
+    int32_t *nb = (int32_t *)calloc(cap, sizeof(int32_t));
+    if (!nb) return 0;
+    if (seq->num_blocks > 0u && seq->block_ids) {
+        memcpy(nb, seq->block_ids, (size_t)seq->num_blocks * sizeof(int32_t));
+    }
+    seq->block_ids = nb;
+    seq->max_blocks = cap;
+    seq->block_ids_owned = 1u;
+    return 1;
+}
+
+/* Detach `seq` from its shared prefix segment before mutating a historical
+ * block `blk_idx < seq->prefix_blocks`. Retains slabs BEFORE releasing the
+ * segment so no live slab ever transiently drops to refcount 0. */
+static int kont_seq_detach_prefix_for_write(kont_seq_t *seq) {
+    if (!seq || !seq->prefix_seg) return 1;
+    if (!kont_seq_materialize_pt(seq)) return 0;
+    for (uint32_t i = 0u; i < seq->prefix_blocks; ++i) {
+        int32_t bid = seq->block_ids[i];
+        if (bid >= 0) {
+            kont_slab_retain(seq->arena, bid);
+        }
+    }
+    kont_pt_seg_release(seq->prefix_seg);
+    seq->prefix_seg = NULL;
+    seq->prefix_blocks = 0u;
+    return 1;
+}
+
+/* Freeze `seq->block_ids` into a new immutable `kont_pt_seg_t` in strict O(1)
+ * by moving the `block_ids` pointer. The segment owns `[0 .. num_blocks - 2]`
+ * (with `[0 .. old_prefix_blocks - 1]` delegated to `parent_seg`), leaving
+ * `[num_blocks - 1]` as a single direct tail block so mid-block COW writes on
+ * the partial last block never detach the immutable prefix body. */
+static kont_pt_seg_t *kont_seq_freeze_prefix_seg(kont_seq_t *seq) {
+    if (!seq || !seq->block_ids_owned || seq->num_blocks < 2u) return NULL;
+    uint32_t new_owned = seq->num_blocks - 1u;
+    kont_pt_seg_t *seg = (kont_pt_seg_t *)calloc(1, sizeof(kont_pt_seg_t));
+    if (!seg) return NULL;
+    atomic_init(&seg->refcount, 1u);
+    seg->arena = seq->arena;
+    seg->parent_seg = seq->prefix_seg;
+    seg->parent_blocks = seq->prefix_blocks;
+    seg->owned_blocks = new_owned;
+    seg->snap_blocks = seq->num_blocks;
+    seg->capacity = seq->max_blocks;
+    seg->block_ids = seq->block_ids;
+    atomic_fetch_add_explicit(&seq->arena->live_prefix_segs, 1ULL, memory_order_acq_rel);
+    seq->prefix_seg = seg;
+    seq->prefix_blocks = new_owned;
+    seq->block_ids_owned = 0u;
+    return seg;
+}
+
+int kont_seq_block_is_shared(const kont_seq_t *seq, uint32_t idx) {
+    if (!seq || !seq->arena || idx >= seq->num_blocks) return 0;
+    int32_t bid = seq->block_ids[idx];
+    if (bid < 0 || (uint32_t)bid >= seq->arena->max_blocks) return 0;
+    if (atomic_load_explicit(&seq->arena->meta[bid].refcount, memory_order_acquire) > 1u) {
+        return 1;
+    }
+    if (idx < seq->prefix_blocks && seq->prefix_seg != NULL) {
+        const kont_pt_seg_t *seg = seq->prefix_seg;
+        while (seg != NULL) {
+            if (atomic_load_explicit(&seg->refcount, memory_order_acquire) > 1u) {
+                return 1;
+            }
+            if (idx >= seg->parent_blocks) {
+                break;
+            }
+            seg = seg->parent_seg;
+        }
+    }
+    return 0;
+}
+
 kont_seq_t *kont_seq_create(kont_arena_t *arena, uint32_t max_blocks) {
     if (!arena || max_blocks == 0) return NULL;
     kont_seq_t *seq = (kont_seq_t *)calloc(1, sizeof(kont_seq_t));
@@ -227,7 +344,10 @@ kont_seq_t *kont_seq_create(kont_arena_t *arena, uint32_t max_blocks) {
     }
     seq->arena = arena;
     seq->max_blocks = max_blocks;
-    seq->num_blocks = 0;
+    seq->num_blocks = 0u;
+    seq->prefix_seg = NULL;
+    seq->prefix_blocks = 0u;
+    seq->block_ids_owned = 1u;
     return seq;
 }
 
@@ -237,14 +357,104 @@ kont_seq_t *kont_seq_fork(kont_seq_t *parent) {
 }
 
 kont_seq_t *kont_seq_fork_prefix(kont_seq_t *parent, uint32_t keep_blocks) {
-    if (!parent) return NULL;
+    if (!parent || !parent->arena) return NULL;
+    uint32_t n = (keep_blocks < parent->num_blocks) ? keep_blocks : parent->num_blocks;
+    if (n == 0u) {
+        return kont_seq_create(parent->arena, parent->max_blocks);
+    }
+    if (n == 1u) {
+        kont_seq_t *child = kont_seq_create(parent->arena, parent->max_blocks);
+        if (!child) return NULL;
+        int32_t bid = parent->block_ids[0];
+        if (bid >= 0) kont_slab_retain(parent->arena, bid);
+        child->block_ids[0] = bid;
+        child->num_blocks = 1u;
+        return child;
+    }
+
+    /* Full-prefix fork (`n == parent->num_blocks >= 2`): strict O(1)!
+     * Freeze parent's page-table array once (moving pointer in O(1)), then
+     * share the immutable segment via 1 atomic refcount increment + retain at
+     * most 1 direct tail slab (`block_ids[n - 1]`). */
+    if (n == parent->num_blocks) {
+        if (parent->block_ids_owned) {
+            if (!kont_seq_freeze_prefix_seg(parent)) return NULL;
+        }
+        kont_seq_t *child = (kont_seq_t *)calloc(1, sizeof(kont_seq_t));
+        if (!child) return NULL;
+        kont_pt_seg_retain(parent->prefix_seg);
+        for (uint32_t i = parent->prefix_blocks; i < n; ++i) {
+            int32_t bid = parent->block_ids[i];
+            if (bid >= 0) kont_slab_retain(parent->arena, bid);
+        }
+        child->arena = parent->arena;
+        child->max_blocks = parent->max_blocks;
+        child->num_blocks = n;
+        child->block_ids = parent->prefix_seg->block_ids;
+        child->prefix_seg = parent->prefix_seg;
+        child->prefix_blocks = parent->prefix_blocks;
+        child->block_ids_owned = 0u;
+        return child;
+    }
+
+    /* Partial-prefix fork (`1 < n < parent->num_blocks`):
+     * Walk down to the deepest immutable ancestor segment whose `owned_blocks <= n`
+     * so ZERO zombie tail slabs `>= n` can ever be pinned by `child`. */
+    kont_pt_seg_t *seg = parent->prefix_seg;
+    while (seg != NULL && seg->owned_blocks > n) {
+        seg = seg->parent_seg;
+    }
+    uint32_t shared_n = seg ? seg->owned_blocks : 0u;
+
+    /* Strict O(1) exact-segment boundary hit (`n == seg->owned_blocks`). */
+    if (seg != NULL && n == shared_n) {
+        kont_seq_t *child = (kont_seq_t *)calloc(1, sizeof(kont_seq_t));
+        if (!child) return NULL;
+        kont_pt_seg_retain(seg);
+        child->arena = parent->arena;
+        child->max_blocks = parent->max_blocks;
+        child->num_blocks = n;
+        child->block_ids = seg->block_ids;
+        child->prefix_seg = seg;
+        child->prefix_blocks = shared_n;
+        child->block_ids_owned = 0u;
+        return child;
+    }
+
+    /* Strict O(1) snapshot-boundary rewind (`n == seg->snap_blocks == shared_n + 1`
+     * with unchanged tail block ID): zero `block_ids` allocation, 1 segment
+     * retain + 1 tail slab retain. */
+    if (seg != NULL && n == seg->snap_blocks && n == shared_n + 1u &&
+        parent->block_ids[shared_n] == seg->block_ids[shared_n]) {
+        kont_seq_t *child = (kont_seq_t *)calloc(1, sizeof(kont_seq_t));
+        if (!child) return NULL;
+        kont_pt_seg_retain(seg);
+        if (seg->block_ids[shared_n] >= 0) {
+            kont_slab_retain(parent->arena, seg->block_ids[shared_n]);
+        }
+        child->arena = parent->arena;
+        child->max_blocks = parent->max_blocks;
+        child->num_blocks = n;
+        child->block_ids = seg->block_ids;
+        child->prefix_seg = seg;
+        child->prefix_blocks = shared_n;
+        child->block_ids_owned = 0u;
+        return child;
+    }
+
+    /* General partial-prefix fork: share `seg` (`[0 .. shared_n - 1]`) in O(1)
+     * and retain only the unshared tail `[shared_n .. n - 1]`. */
     kont_seq_t *child = kont_seq_create(parent->arena, parent->max_blocks);
     if (!child) return NULL;
-    uint32_t n = (keep_blocks < parent->num_blocks) ? keep_blocks : parent->num_blocks;
-    for (uint32_t i = 0; i < n; ++i) {
-        int32_t bid = parent->block_ids[i];
-        kont_slab_retain(parent->arena, bid);
-        child->block_ids[i] = bid;
+    memcpy(child->block_ids, parent->block_ids, (size_t)n * sizeof(int32_t));
+    if (seg != NULL) {
+        kont_pt_seg_retain(seg);
+        child->prefix_seg = seg;
+        child->prefix_blocks = shared_n;
+    }
+    for (uint32_t i = shared_n; i < n; ++i) {
+        int32_t bid = child->block_ids[i];
+        if (bid >= 0) kont_slab_retain(parent->arena, bid);
     }
     child->num_blocks = n;
     return child;
@@ -273,6 +483,7 @@ kont_seq_t *kont_seq_clone_eager(kont_seq_t *parent) {
 
 int32_t kont_seq_append_new_block(kont_seq_t *seq) {
     if (!seq || seq->num_blocks >= seq->max_blocks) return -1;
+    if (!seq->block_ids_owned && !kont_seq_materialize_pt(seq)) return -1;
     int32_t bid = kont_slab_alloc(seq->arena);
     if (bid < 0) return -1;
     seq->block_ids[seq->num_blocks++] = bid;
@@ -283,6 +494,16 @@ int32_t kont_seq_ensure_writable_block(kont_seq_t *seq, uint32_t blk_idx) {
     if (!seq || !seq->arena || blk_idx >= seq->max_blocks) return -1;
     while (seq->num_blocks <= blk_idx) {
         if (kont_seq_append_new_block(seq) < 0) return -1;
+    }
+    /* Writing into a historical block covered by an immutable prefix segment
+     * detaches the segment first (retain-before-release) so slab refcounts are
+     * exact for the sole-owner vs COW write-split decision below. Normal
+     * autoregressive decode writes only to `blk_idx >= seq->prefix_blocks`
+     * (tail block or freshly appended block) and never triggers detach. */
+    if (blk_idx < seq->prefix_blocks) {
+        if (!kont_seq_detach_prefix_for_write(seq)) return -1;
+    } else if (!seq->block_ids_owned) {
+        if (!kont_seq_materialize_pt(seq)) return -1;
     }
     kont_arena_t *a = seq->arena;
     int32_t bid = seq->block_ids[blk_idx];
@@ -326,16 +547,62 @@ int32_t kont_seq_block_at(const kont_seq_t *seq, uint32_t idx) {
     return seq->block_ids[idx];
 }
 
+uint32_t kont_seq_shared_prefix_blocks(const kont_seq_t *seq) {
+    return seq ? seq->prefix_blocks : 0u;
+}
+
+uint32_t kont_seq_prefix_seg_refcount(const kont_seq_t *seq) {
+    if (!seq || !seq->prefix_seg) return 0u;
+    return atomic_load_explicit(&seq->prefix_seg->refcount, memory_order_acquire);
+}
+
+uint64_t kont_arena_prefix_seg_live(kont_arena_t *arena) {
+    if (!arena) return 0ULL;
+    return atomic_load_explicit(&arena->live_prefix_segs, memory_order_acquire);
+}
+
+int kont_seq_adopt(kont_seq_t *dst_seq, kont_seq_t *committed) {
+    if (!dst_seq || !committed || dst_seq->arena != committed->arena) return 0;
+    for (uint32_t i = dst_seq->prefix_blocks; i < dst_seq->num_blocks; ++i) {
+        if (dst_seq->block_ids[i] >= 0) {
+            kont_slab_release(dst_seq->arena, dst_seq->block_ids[i]);
+        }
+    }
+    if (dst_seq->block_ids_owned) {
+        free(dst_seq->block_ids);
+    }
+    if (dst_seq->prefix_seg) {
+        (void)kont_pt_seg_release(dst_seq->prefix_seg);
+    }
+    free(dst_seq->restore_reconverged);
+
+    dst_seq->max_blocks          = committed->max_blocks;
+    dst_seq->num_blocks          = committed->num_blocks;
+    dst_seq->block_ids           = committed->block_ids;
+    dst_seq->prefix_seg          = committed->prefix_seg;
+    dst_seq->prefix_blocks       = committed->prefix_blocks;
+    dst_seq->block_ids_owned     = committed->block_ids_owned;
+    dst_seq->restore_reconverged = committed->restore_reconverged;
+
+    free(committed);
+    return 1;
+}
+
 int32_t kont_seq_release_all(kont_seq_t *seq) {
     if (!seq) return 0;
     int32_t released = 0;
-    for (uint32_t i = 0; i < seq->num_blocks; ++i) {
-        if (kont_slab_release(seq->arena, seq->block_ids[i]) >= 0) {
+    for (uint32_t i = seq->prefix_blocks; i < seq->num_blocks; ++i) {
+        if (seq->block_ids[i] >= 0 && kont_slab_release(seq->arena, seq->block_ids[i]) >= 0) {
             released++;
         }
     }
+    if (seq->block_ids_owned) {
+        free(seq->block_ids);
+    }
+    if (seq->prefix_seg) {
+        released += kont_pt_seg_release(seq->prefix_seg);
+    }
     free(seq->restore_reconverged);
-    free(seq->block_ids);
     free(seq);
     return released;
 }

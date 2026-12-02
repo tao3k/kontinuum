@@ -63,6 +63,7 @@
    (cost-spills-b       : AtomicFxBox)  ;; cost-aware spills off congested KV-pinned nodes
    (audit-rejects-b     : AtomicFxBox)
    (failover-events-b   : AtomicFxBox)
+   (lost-kv-recoveries-b : AtomicFxBox)
    (stale-rejects-b     : AtomicFxBox)
    (reclaims-b          : AtomicFxBox)
    (nursery-fanouts-b   : AtomicFxBox)
@@ -211,7 +212,8 @@
                                 (branch-count : :fixnum)
                                 (per-slot-queue-ms : :flonum)
                                 (prefill-ms-per-tok : :flonum)
-                                (require-0ulp? : :boolean))
+                                (require-0ulp? : :boolean)
+                                reserve-inflight?: (reserve? : :boolean := #f))
   (using (s cs :- cluster-state)
     (do-with-lock s.mu
       (let* ((ce (atomic-fxbox-ref s.epoch-b (memory-order acquire)))
@@ -234,6 +236,8 @@
                   (atomic-fxbox-fetch-add! s.affinity-hits-b 1 (memory-order relaxed)))
                 (when spilled?
                   (atomic-fxbox-fetch-add! s.cost-spills-b 1 (memory-order relaxed)))
+                (when reserve?
+                  (atomic-fxbox-fetch-add! (cluster-worker-inflight-b best) 1 (memory-order acquire-release)))
                 (values best best-hit? spilled? (if best-hit? parent-sid #f)
                         ce best-tot best-q best-pf))
               (let* ((w (car ws))
@@ -255,53 +259,74 @@
                                 per-slot-queue-ms prefill-ms-per-tok require-0ulp?)
   (using (s cs :- cluster-state)
     (let* ((ctx-audit? (equal? (actor-context-ref 'linear-mode) "audit"))
-           (eff-require-0ulp? (or require-0ulp? ctx-audit?)))
-      (let-values (((worker aff-hit? spilled? eff-parent _ep est-tot est-q est-pf)
-                    (select-worker-cost-aware!
-                      s session-id parent-sid prefix-tokens branch-count
-                      (exact->inexact per-slot-queue-ms)
-                      (exact->inexact prefill-ms-per-tok)
-                      eff-require-0ulp?)))
-        (if (not worker)
-          `((error . ,(if eff-require-0ulp? 'audit-0ulp-fail-closed 'cluster-unavailable))
-            (require-0ulp . ,eff-require-0ulp?)
-            (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire))))
-          (let ((run-call
-                 (lambda ()
-                   (atomic-fxbox-fetch-add! (cluster-worker-inflight-b worker) 1 (memory-order relaxed))
-                   (unwind-protect
-                     (with-catch
-                      (lambda (e)
-                        (mark-worker-down! s (cluster-worker-node-id worker))
-                        `((error . worker-rpc-failed)
-                          (node-id . ,(cluster-worker-node-id worker))
-                          (detail . ,(error-message e))))
-                      (lambda ()
-                        (let ((res (engine-actor-call
-                                     (cluster-worker-peer worker)
-                                     ['generate req-id prompt-str max-toks ban-substr
-                                                session-id tool-ttl-ms timeout-ms contract
-                                                eff-parent scfg]
-                                     timeout: (max 5.0 (/ (exact->inexact timeout-ms) 1000.0)))))
-                          (atomic-fxbox-fetch-add! (cluster-worker-served-b worker) 1 (memory-order relaxed))
-                          (when session-id
-                            (do-with-lock s.mu
-                              (when (worker-healthy? worker)
-                                (let ((ep-now (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
-                                  (hash-put! s.affinity session-id
-                                             (cons (cluster-worker-node-id worker) ep-now))))))
-                          (append `((node-id . ,(cluster-worker-node-id worker))
-                                    (affinity-hit . ,aff-hit?)
-                                    (spilled-from-affinity . ,spilled?)
-                                    (est-total-ms . ,est-tot)
-                                    (est-queue-ms . ,est-q)
-                                    (est-prefill-ms . ,est-pf)
-                                    (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire))))
-                                  res))))
-                     (atomic-fxbox-fetch-add! (cluster-worker-inflight-b worker) -1 (memory-order relaxed))))))
-            (if s.actor-host
-              (parameterize ((current-actor-host s.actor-host)) (run-call))
-              (run-call))))))))
+           (eff-require-0ulp? (or require-0ulp? ctx-audit?))
+           (max-attempts 2))
+      (let attempt ((try-idx 0) (cur-parent parent-sid) (failed-from #f))
+        (let-values (((worker aff-hit? spilled? eff-parent _ep est-tot est-q est-pf)
+                      (select-worker-cost-aware!
+                        s session-id cur-parent prefix-tokens branch-count
+                        (exact->inexact per-slot-queue-ms)
+                        (exact->inexact prefill-ms-per-tok)
+                        eff-require-0ulp?
+                        reserve-inflight?: #t)))
+          (if (not worker)
+            (append
+              `((error . ,(if eff-require-0ulp? 'audit-0ulp-fail-closed 'cluster-unavailable))
+                (require-0ulp . ,eff-require-0ulp?)
+                (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire))))
+              (if failed-from `((failed-over-from . ,failed-from)) '()))
+            (let* ((wnode (cluster-worker-node-id worker))
+                   (run-call
+                    (lambda ()
+                      (unwind-protect
+                        (with-catch
+                         (lambda (e)
+                           (mark-worker-down! s wnode)
+                           (cons 'rpc-failed (error-message e)))
+                         (lambda ()
+                           (let ((res (engine-actor-call
+                                        (cluster-worker-peer worker)
+                                        ['generate req-id prompt-str max-toks ban-substr
+                                                   session-id tool-ttl-ms timeout-ms contract
+                                                   eff-parent scfg]
+                                        timeout: (max 5.0 (/ (exact->inexact timeout-ms) 1000.0)))))
+                             (atomic-fxbox-fetch-add! (cluster-worker-served-b worker) 1 (memory-order relaxed))
+                             (when session-id
+                               (do-with-lock s.mu
+                                 (when (worker-healthy? worker)
+                                   (let ((ep-now (atomic-fxbox-ref s.epoch-b (memory-order acquire))))
+                                     (hash-put! s.affinity session-id
+                                                (cons wnode ep-now))))))
+                             (when failed-from
+                               (atomic-fxbox-fetch-add! s.lost-kv-recoveries-b 1 (memory-order relaxed)))
+                             (cons 'ok
+                                   (append
+                                     `((node-id . ,wnode)
+                                       (affinity-hit . ,aff-hit?)
+                                       (spilled-from-affinity . ,spilled?)
+                                       (recovered-from-crash . ,(and failed-from #t))
+                                       (failed-over-from . ,failed-from)
+                                       (kv-rebuilt-on-failover . ,(and failed-from #t))
+                                       (est-total-ms . ,est-tot)
+                                       (est-queue-ms . ,est-q)
+                                       (est-prefill-ms . ,est-pf)
+                                       (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire))))
+                                     res)))))
+                        (atomic-fxbox-fetch-add! (cluster-worker-inflight-b worker) -1 (memory-order acquire-release)))))
+                   (outcome (if s.actor-host
+                              (parameterize ((current-actor-host s.actor-host)) (run-call))
+                              (run-call))))
+              (if (eq? (car outcome) 'ok)
+                (cdr outcome)
+                ;; Automatic failed-branch lost-KV recovery on crash: drop lost in-memory
+                ;; `parent-sid` and retry on a surviving admitted shard (`Audit0ULP` fail-closed).
+                (if (fx< (fx+ try-idx 1) max-attempts)
+                  (attempt (fx+ try-idx 1) #f wnode)
+                  `((error . worker-rpc-failed)
+                    (node-id . ,wnode)
+                    (failed-over-from . ,failed-from)
+                    (detail . ,(cdr outcome))
+                    (cluster-epoch . ,(atomic-fxbox-ref s.epoch-b (memory-order acquire)))))))))))))
 
 (def (dispatch-generate-to-cluster! (cs : cluster-state)
                                     req-id prompt-str max-toks ban-substr
@@ -576,7 +601,8 @@
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                (make-atomic-fxbox 0) (make-atomic-fxbox 0)
-               (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+               (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+               (make-atomic-fxbox 0))))
     (when ehost
       (ensemble-host-set-disconnect-hook! ehost
         (lambda (peer-did) (mark-worker-down! cs peer-did))))
@@ -766,6 +792,7 @@
                                            (cost-spills . ,(atomic-fxbox-ref (cluster-state-cost-spills-b cs) (memory-order acquire)))
                                            (audit-rejects . ,(atomic-fxbox-ref (cluster-state-audit-rejects-b cs) (memory-order acquire)))
                                            (failover-events . ,(atomic-fxbox-ref (cluster-state-failover-events-b cs) (memory-order acquire)))
+                                           (lost-kv-recoveries . ,(atomic-fxbox-ref (cluster-state-lost-kv-recoveries-b cs) (memory-order acquire)))
                                            (stale-route-rejects . ,(atomic-fxbox-ref (cluster-state-stale-rejects-b cs) (memory-order acquire)))
                                            (cross-node-reclaims . ,(atomic-fxbox-ref (cluster-state-reclaims-b cs) (memory-order acquire)))
                                            (rpc-calls . ,(atomic-fxbox-ref (cluster-state-rpc-calls-b cs) (memory-order acquire)))

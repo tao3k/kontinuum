@@ -43,28 +43,10 @@ static int adopt_committed_fork(kont_seq_t *dst_seq, kont_seq_t *scratch, uint32
     if (keep_blks > scratch->num_blocks) keep_blks = scratch->num_blocks;
     kont_seq_t *committed = kont_seq_fork_prefix(scratch, keep_blks);
     if (!committed) return 0;
-
-    for (uint32_t b = 0u; b < dst_seq->num_blocks; ++b) {
-        if (dst_seq->block_ids[b] >= 0) {
-            kont_slab_release(dst_seq->arena, dst_seq->block_ids[b]);
-        }
+    if (!kont_seq_adopt(dst_seq, committed)) {
+        kont_seq_release_all(committed);
+        return 0;
     }
-    if (committed->num_blocks > dst_seq->max_blocks) {
-        int32_t *nb = (int32_t *)realloc(dst_seq->block_ids,
-                                         (size_t)committed->num_blocks * sizeof(int32_t));
-        if (!nb) {
-            dst_seq->num_blocks = 0u;
-            kont_seq_release_all(committed);
-            return 0;
-        }
-        dst_seq->block_ids = nb;
-        dst_seq->max_blocks = committed->num_blocks;
-    }
-    memcpy(dst_seq->block_ids, committed->block_ids,
-           (size_t)committed->num_blocks * sizeof(int32_t));
-    dst_seq->num_blocks = committed->num_blocks;
-    committed->num_blocks = 0u;
-    kont_seq_release_all(committed);
     return 1;
 }
 

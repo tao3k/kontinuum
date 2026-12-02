@@ -207,6 +207,12 @@ verify-quint:
     quint typecheck dev/proofs/quint/transactional-plan-rollback/state_placement_routing.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/state_placement_routing.qnt
     quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/state_placement_routing.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/persistent_prefix_segment_cow.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/persistent_prefix_segment_cow.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/persistent_prefix_segment_cow.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/lost_kv_crash_failover.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/lost_kv_crash_failover.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/lost_kv_crash_failover.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -257,6 +263,8 @@ verify-lean:
     lean -DwarningAsError=true dev/proofs/lean/ProductionServeEnsembleDualPlane.lean
     lean -DwarningAsError=true dev/proofs/lean/UnifiedCheckpointProtocol.lean
     lean -DwarningAsError=true dev/proofs/lean/StatePlacementRouting.lean
+    lean -DwarningAsError=true dev/proofs/lean/PersistentPrefixSegmentCow.lean
+    lean -DwarningAsError=true dev/proofs/lean/LostKvCrashFailover.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

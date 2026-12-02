@@ -134,3 +134,13 @@ verify-oneshot-and-placement model_dir=".cache/models/Qwen2.5-0.5B-Instruct": bu
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" \
       KONTINUUM_SERVE_BIN="{{ gerbil_path }}/bin/kontinuum-serve" KONTINUUM_MODEL_DIR="{{ model_dir }}" \
       "{{ smp_gerbil_bin }}/gxi" -:p4,max-heap=1G -e '(import :tao3k/kontinuum/benchmarks/oneshot-and-placement-inference-bench)' -e '(main)' < /dev/null
+
+# Run the GC-isolated concurrent SMP one-shot wave, organic queue-saturation placement, and live SIGKILL lost-KV failed-branch failover E2E.
+[group('verification')]
+verify-concurrent-placement-and-crash-recovery model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" benchmarks/concurrent-placement-and-crash-recovery-bench.ss
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" \
+      KONTINUUM_SERVE_BIN="{{ gerbil_path }}/bin/kontinuum-serve" KONTINUUM_MODEL_DIR="{{ model_dir }}" \
+      "{{ smp_gerbil_bin }}/gxi" -:p4,max-heap=1G -e '(import :tao3k/kontinuum/benchmarks/concurrent-placement-and-crash-recovery-bench)' -e '(main)' < /dev/null

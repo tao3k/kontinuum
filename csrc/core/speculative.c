@@ -200,32 +200,14 @@ int32_t kont_engine_spec_verify_step(kont_engine_t *eng,
         }
     }
 
-    /* Replace `seq`'s block list with retained prefix of `scratch` (atomic zero-leak transfer). */
+    /* Replace `seq`'s block list with retained prefix of `scratch` (O(1) segment transfer). */
     kont_seq_t *committed = kont_seq_fork_prefix(scratch, keep_blks);
     kont_seq_release_all(scratch);
     if (!committed) return -1;
-
-    /* Release old slabs held by `seq` and adopt `committed`'s block_ids directly. */
-    for (uint32_t b = 0u; b < seq->num_blocks; ++b) {
-        if (seq->block_ids[b] >= 0) {
-            kont_slab_release(seq->arena, seq->block_ids[b]);
-        }
+    if (!kont_seq_adopt(seq, committed)) {
+        kont_seq_release_all(committed);
+        return -1;
     }
-    if (committed->num_blocks > seq->max_blocks) {
-        int32_t *nb = (int32_t *)realloc(seq->block_ids, (size_t)committed->num_blocks * sizeof(int32_t));
-        if (!nb) {
-            seq->num_blocks = 0u;
-            kont_seq_release_all(committed);
-            return -1;
-        }
-        seq->block_ids = nb;
-        seq->max_blocks = committed->num_blocks;
-    }
-    memcpy(seq->block_ids, committed->block_ids, (size_t)committed->num_blocks * sizeof(int32_t));
-    seq->num_blocks = committed->num_blocks;
-    /* Transfer ownership of refcounts directly from `committed` to `seq` without double-release. */
-    committed->num_blocks = 0u;
-    kont_seq_release_all(committed);
 
     return (int32_t)accepted;
 }
@@ -234,25 +216,10 @@ static int commit_winning_fork(kont_seq_t *dst_seq, kont_seq_t *winner, uint32_t
     if (keep_blks > winner->num_blocks) keep_blks = winner->num_blocks;
     kont_seq_t *committed = kont_seq_fork_prefix(winner, keep_blks);
     if (!committed) return 0;
-    for (uint32_t b = 0u; b < dst_seq->num_blocks; ++b) {
-        if (dst_seq->block_ids[b] >= 0) {
-            kont_slab_release(dst_seq->arena, dst_seq->block_ids[b]);
-        }
+    if (!kont_seq_adopt(dst_seq, committed)) {
+        kont_seq_release_all(committed);
+        return 0;
     }
-    if (committed->num_blocks > dst_seq->max_blocks) {
-        int32_t *nb = (int32_t *)realloc(dst_seq->block_ids, (size_t)committed->num_blocks * sizeof(int32_t));
-        if (!nb) {
-            dst_seq->num_blocks = 0u;
-            kont_seq_release_all(committed);
-            return 0;
-        }
-        dst_seq->block_ids = nb;
-        dst_seq->max_blocks = committed->num_blocks;
-    }
-    memcpy(dst_seq->block_ids, committed->block_ids, (size_t)committed->num_blocks * sizeof(int32_t));
-    dst_seq->num_blocks = committed->num_blocks;
-    committed->num_blocks = 0u;
-    kont_seq_release_all(committed);
     return 1;
 }
 

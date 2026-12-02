@@ -270,61 +270,99 @@
     (displayln "UNIFIED_CHECKPOINT_CONTRACTS_OK guards=9 live_cow_slabs=0")))
 
 ;;; =========================================================================
-;;; Part 2: Honest O(prefix_blocks) COW Metadata vs Eager Copy Scaling Probe
+;;; Part 2: Persistent Prefix-Segment O(1) COW vs Eager Copy Scaling Probe
+;;;   Explicitly separates all four distinct costs:
+;;;     1. `cow_fork_us`: O(1) immutable prefix-segment fork (0 KV bytes copied)
+;;;     2. `cow_nonfinal_rel_us`: O(1) non-final sibling discard (0 prefix slab loop)
+;;;     3. `cow_tail_write_us`: 1-slab COW write-split on partial tail block P-1
+;;;        (0 prefix detach; `shared_prefix_blocks` remains P-1)
+;;;     4. `cow_final_rel_us`: final last-owner O(prefix_blocks) reclamation ONCE
+;;;     5. `eager_clone_release_us`: eager full-KV memcpy baseline
 ;;; =========================================================================
 (def (bench-cow-vs-eager-scaling! (bytes-per-block : :fixnum))
-  (let* ((a (c-kont-arena-create 1024 bytes-per-block))
-         (sizes '(4 16 64 256)))
+  (let* ((a (c-kont-arena-create 2200 bytes-per-block))
+         (sizes '(4 16 64 256 1024)))
     (unwind-protect
       (begin
-        (displayln "COW_METADATA_SCALING_HEADER bytes_per_block=" bytes-per-block " tokens_per_block=16")
+        (displayln "COW_PERSISTENT_SEGMENT_SCALING_HEADER bytes_per_block=" bytes-per-block " tokens_per_block=16")
         (for-each
           (lambda ((nb :- :fixnum))
-            (let* ((seq (c-kont-seq-create a 512))
+            (let* ((seq (c-kont-seq-create a 1280))
                    (iters-cow 400)
-                   (iters-eager (if (fx>= nb 64) 8 24)))
+                   (iters-write 16)
+                   (iters-eager (cond ((fx>= nb 1024) 2)
+                                      ((fx>= nb 256) 4)
+                                      ((fx>= nb 64) 8)
+                                      (else 24))))
               (let fill ((i 0 :- :fixnum))
                 (when (fx< i nb)
                   (c-kont-seq-append-new-block seq)
                   (fill (fx+ i 1))))
               (c-kont-arena-reset-stats a)
-              (let* ((t0 (now-s))
-                     (fork-us-sum 0.0)
-                     (rel-us-sum 0.0))
+              (let* ((fork-us-sum 0.0)
+                     (nonfinal-rel-us-sum 0.0)
+                     (tail-write-us-sum 0.0))
                 (let lp ((k 0 :- :fixnum))
                   (when (fx< k iters-cow)
                     (let* ((tf0 (now-s))
                            (ch (c-kont-seq-fork seq))
                            (tf1 (now-s)))
                       (set! fork-us-sum (+ fork-us-sum (* (- tf1 tf0) 1000000.0)))
+                      (unless (fx= (c-kont-seq-shared-prefix-blocks ch) (fx- nb 1))
+                        (error "Expected O(1) shared prefix segment of nb-1 blocks"
+                               nb (c-kont-seq-shared-prefix-blocks ch)))
                       (let ((tr0 (now-s)))
                         (c-kont-seq-release-all ch)
-                        (set! rel-us-sum (+ rel-us-sum (* (- (now-s) tr0) 1000000.0)))))
+                        (set! nonfinal-rel-us-sum (+ nonfinal-rel-us-sum (* (- (now-s) tr0) 1000000.0)))))
                     (lp (fx+ k 1))))
-                (let* ((cow-bytes (c-kont-arena-cow-copy-bytes a))
-                       (avg-fork-us (/ fork-us-sum iters-cow))
-                       (avg-rel-us (/ rel-us-sum iters-cow))
-                       (te0 (now-s)))
-                  (let elp ((k 0 :- :fixnum))
-                    (when (fx< k iters-eager)
-                      (let ((ec (c-kont-seq-clone-eager seq)))
-                        (c-kont-seq-release-all ec))
-                      (elp (fx+ k 1))))
-                  (let* ((avg-eager-us (/ (* (- (now-s) te0) 1000000.0) iters-eager))
-                         (eager-mb (/ (* nb bytes-per-block) 1048576.0)))
-                    (c-kont-seq-release-all seq)
-                    (unless (and (fx= cow-bytes 0) (fx= (c-kont-arena-live-blocks a) 0))
-                      (error "COW scaling probe violated zero-data-copy or zero-leak"
-                             nb cow-bytes (c-kont-arena-live-blocks a)))
-                    (displayln
-                      "COW_SCALING blocks=" nb
-                      " tokens=" (fx* nb 16)
-                      " cow_fork_us=" (/ (round (* avg-fork-us 100.0)) 100.0)
-                      " cow_release_us=" (/ (round (* avg-rel-us 100.0)) 100.0)
-                      " cow_data_bytes=0"
-                      " eager_clone_release_us=" (/ (round (* avg-eager-us 100.0)) 100.0)
-                      " eager_copy_mb=" (/ (round (* eager-mb 100.0)) 100.0)
-                      " speedup_x=" (/ (round (* (/ avg-eager-us (max 0.01 (+ avg-fork-us avg-rel-us))) 10.0)) 10.0)))))))
+                (let ((cow-bytes-after-fork (c-kont-arena-cow-copy-bytes a)))
+                  ;; Measure 1-slab COW write-split on partial last block (P - 1) with 0 prefix detach!
+                  (let wlp ((k 0 :- :fixnum))
+                    (when (fx< k iters-write)
+                      (let* ((ch (c-kont-seq-fork seq))
+                             (tw0 (now-s))
+                             (_bid (c-kont-seq-ensure-writable-block ch (fx- nb 1)))
+                             (tw1 (now-s)))
+                        (set! tail-write-us-sum (+ tail-write-us-sum (* (- tw1 tw0) 1000000.0)))
+                        (unless (fx= (c-kont-seq-shared-prefix-blocks ch) (fx- nb 1))
+                          (error "Tail COW write unexpectedly detached shared prefix segment!"
+                                 nb (c-kont-seq-shared-prefix-blocks ch)))
+                        (c-kont-seq-release-all ch))
+                      (wlp (fx+ k 1))))
+                  (let* ((avg-fork-us (/ fork-us-sum iters-cow))
+                         (avg-nonfinal-rel-us (/ nonfinal-rel-us-sum iters-cow))
+                         (avg-tail-write-us (/ tail-write-us-sum iters-write))
+                         (te0 (now-s)))
+                    (let elp ((k 0 :- :fixnum))
+                      (when (fx< k iters-eager)
+                        (let ((ec (c-kont-seq-clone-eager seq)))
+                          (c-kont-seq-release-all ec))
+                        (elp (fx+ k 1))))
+                    (let* ((avg-eager-us (/ (* (- (now-s) te0) 1000000.0) iters-eager))
+                           (eager-mb (/ (* nb bytes-per-block) 1048576.0))
+                           ;; Measure final last-owner reclamation ONCE!
+                           (tfin0 (now-s))
+                           (_rel (c-kont-seq-release-all seq))
+                           (final-rel-us (* (- (now-s) tfin0) 1000000.0)))
+                      (unless (and (fx= cow-bytes-after-fork 0)
+                                   (fx= (c-kont-arena-live-blocks a) 0)
+                                   (fx= (c-kont-arena-prefix-seg-live a) 0))
+                        (error "COW scaling probe violated zero-data-copy or zero-leak"
+                               nb cow-bytes-after-fork
+                               (c-kont-arena-live-blocks a)
+                               (c-kont-arena-prefix-seg-live a)))
+                      (displayln
+                        "COW_SCALING blocks=" nb
+                        " tokens=" (fx* nb 16)
+                        " shared_prefix_blks=" (fx- nb 1)
+                        " cow_fork_us=" (/ (round (* avg-fork-us 100.0)) 100.0)
+                        " cow_nonfinal_rel_us=" (/ (round (* avg-nonfinal-rel-us 100.0)) 100.0)
+                        " cow_tail_write_us=" (/ (round (* avg-tail-write-us 100.0)) 100.0)
+                        " cow_final_rel_us=" (/ (round (* final-rel-us 100.0)) 100.0)
+                        " cow_data_bytes=0"
+                        " eager_clone_release_us=" (/ (round (* avg-eager-us 100.0)) 100.0)
+                        " eager_copy_mb=" (/ (round (* eager-mb 100.0)) 100.0)
+                        " fork_discard_vs_eager_x=" (/ (round (* (/ avg-eager-us (max 0.01 (+ avg-fork-us avg-nonfinal-rel-us))) 10.0)) 10.0))))))))
           sizes))
       (c-kont-arena-destroy a))))
 

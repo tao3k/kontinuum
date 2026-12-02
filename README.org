@@ -53,18 +53,26 @@ zero =libtorch= glue; all local modules mounted declaratively via
 | *Fact Version & Generation* (fact revision, branch generation, =producer-digest=) | Prevent stale or invalidated branch outputs from committing after fact mutation or weight/PSO changes |
 | *Committed Output & External Receipts* (=committed-output-pos=, =external-receipt-count=) | Monotonic publication (=committed-output-pos <= materialized-kv-pos=); never retract already-sent output or assume rollback undoes external tool writes |
 
-   - *Zero-KV-Copy COW Slabs & Three-Tier Memory*: Off-heap C11 atomic-refcounted
-     arena ([[file:csrc/core/arena.c][arena.c]] +
+   - *True =O(1)= Persistent Prefix-Segment COW & Three-Tier Memory*: Off-heap
+     C11 atomic-refcounted arena ([[file:csrc/core/arena.c][arena.c]] +
      [[file:csrc/core/arena_dram.c][arena_dram.c]] +
-     [[file:csrc/core/arena_disk.c][arena_disk.c]]) copies *0 bytes of KV tensor
-     data* on prefix fork while performing *O(prefix\_blocks)* block-ID and
-     atomic refcount metadata retain/release (=kont_seq_fork_prefix= /
-     =kont_seq_release_all=; true =O(1)= logical fork via immutable shared
-     page-table roots remains open work with separate write/reclamation costs).
-     Includes mid-block write isolation, C4 Graph-KV global spine sharing,
-     COW-deduplicated HBM<->DRAM offload with a reusable Host-DRAM slab pool,
-     cost-gated async prefetch, and Tier-3 SHA-256 NVMe/Disk prefix persistence
-     ([[file:dev/architecture/adr-0017-tier3-disk-kv-store.org][ADR-0017]]).
+     [[file:csrc/core/arena_disk.c][arena_disk.c]]) uses immutable shared
+     page-table prefix segments (=kont_pt_seg_t=) covering full body blocks
+     =[0 .. P-2]= plus a direct tail block =P-1=, explicitly separating four
+     costs:
+     1. *Full prefix fork (=kont_seq_fork=)*: *0 bytes* KV data copied and
+        strict *=O(1)=* metadata (1 segment refcount++ + at most 1 tail retain).
+     2. *Non-final sibling discard (=kont_seq_release_all=)*: strict
+        *=O(1 + tail_blocks)=* (1 segment refcount--; 0 prefix slab loop).
+     3. *Partial tail COW write (block =P-1=)*: 1-slab COW copy with *0 prefix
+        detach* (=shared_prefix_blocks= stays =P-1=); historical writes
+        (=blk_idx < prefix_blocks=) retain-before-release cleanly.
+     4. *Final last-owner reclamation*: *=O(prefix_blocks)=* physical slab
+        release *once* across all =K= siblings when the last owner drops
+        =seg->refcount= to =0= (plus partial-prefix rewind with zero zombie tail
+        slabs, C4 Graph-KV global spine sharing, COW-deduplicated HBM<->DRAM
+        offload pool, cost-gated async prefetch, and Tier-3 SHA-256 NVMe/Disk
+        prefix persistence, [[file:dev/architecture/adr-0017-tier3-disk-kv-store.org][ADR-0017]]).
    - *Explicit Effect & Acceptance Boundaries*: Restoring control flow does not
      undo external side effects (in-flight GPU submissions hold independent
      device leases through fence retirement; external tool writes live outside
@@ -138,37 +146,43 @@ merely "removing Python":
 | Dimension | Strong Serving Baselines (SGLang / vLLM V2) | Pure C/C++ Rewrite (Grok-style) | Kontinuum (C11/GPU + Gambit SMP + Gerbil Actor) |
 |-----------+---------------------------------------------+---------------------------------+-------------------------------------------------|
 | *Control & Boundary Handoffs* | Python front-end mitigated via async schedulers, GPU input prep & CUDA Graphs (vLLM V2) | Native C/C++ dispatch in one process | Compiled Gambit True-SMP + direct C11/GPU handles in one process; native one-shot default + on-demand multi-shot promotion |
-| *Prefix Reuse & Recovery* | SGLang: =fork=/=join=, RadixAttention & cross-call prefix cache; vLLM: paged Automatic Prefix Caching | Custom C++ page tables & manual rewind state machines | [[file:server/checkpoint-protocol.ss][Unified Checkpoint Protocol]]: =SRFI-226= continuation + zero-KV-copy COW (=O(prefix_blocks)= metadata) + Byte-DFA + RNG + fact generation + monotonic commit cursor |
+| *Prefix Reuse & Recovery* | SGLang: =fork=/=join=, RadixAttention & cross-call prefix cache; vLLM: paged Automatic Prefix Caching | Custom C++ page tables & manual rewind state machines | [[file:server/checkpoint-protocol.ss][Unified Checkpoint Protocol]]: =SRFI-226= continuation + persistent prefix-segment COW (=O(1)= logical fork / non-final discard, =O(P)= final reclaim once) + Byte-DFA + RNG + fact generation + monotonic commit cursor |
 | *Model / Kernel Decoupling* | Per-family model classes + framework/custom kernels | Hand-tuned C++/CUDA per-model pipelines | Declarative =ModelSpec= Graph IR ([[file:csrc/include/kont_model_spec.h][kont_model_spec.h]]) driving CPU, Metal, CUDA & Ascend; fail-closed =Audit0ULP= vs bare-pointer =FastCommodity= GEMM |
-| *Distributed Lifecycle* | Ray / gRPC / HTTP orchestration layered around workers | Custom C++ RPC, thread pools, manual cancellation | Native Gerbil =:std/actor= + =:std/ensemble/network= (Mutual TLS + DID + UCAN): Cost-Aware State-Placement, nurseries, cross-node tree-race/cancel, epoch & disconnect wake-up |
+| *Distributed Lifecycle* | Ray / gRPC / HTTP orchestration layered around workers | Custom C++ RPC, thread pools, manual cancellation | Native Gerbil =:std/actor= + =:std/ensemble/network= (Mutual TLS + DID + UCAN): organic Cost-Aware State-Placement, nurseries, cross-node tree-race/cancel, monotonic epoch, disconnect wake-up & lost-KV failed-branch failover |
 
 ** Controlled Benchmarks (Apple M2 Pro, =Qwen2.5-0.5B-Instruct= FP16, =Audit0ULP=)
 
-1. *COW =O(prefix_blocks)= metadata scaling & 3-Arm Warm-Prefix-Cache Attribution*
+1. *Persistent Prefix-Segment =O(1)= COW Scaling & 3-Arm Warm-Prefix-Cache Attribution*
    (=just verify-checkpoint-attribution=,
    [[file:benchmarks/checkpoint-repair-baseline-bench.ss][checkpoint-repair-baseline-bench.ss]]):
-   - *COW metadata scaling* (=196 KB= / 16-tok slabs, =0 B= KV data copied vs eager clone):
-     =4= blocks (64 tok): =0.43 us= fork / =0.34 us= release (vs =34.3 us=, =0.75 MB= eager);
-     =64= blocks (1K tok): =0.50 us= / =0.50 us= (vs =562.5 us=, =12 MB= eager);
-     =256= blocks (4K tok): =0.74 us= / =0.66 us= (vs =1,314.1 us=, =48 MB= eager).
+   - *Persistent prefix-segment COW scaling* (=196 KB= / 16-tok slabs, =0 B= KV data copied, =live_cow_slabs=0=, =live_prefix_segs=0=):
+     | Prefix Blocks (Tokens) | =O(1)= Fork | =O(1)= Non-Final Discard | 1-Slab Tail COW Write (0 detach) | Final Last-Owner Reclaim (=O(P)= once) | Eager Clone+Release (Copy MB) | Fork+Discard vs Eager |
+     |------------------------+-------------+--------------------------+----------------------------------+----------------------------------------+-------------------------------+-----------------------|
+     | =4= (64 tok) | =0.34 us= | =0.30 us= | =9.52 us= | =0.95 us= | =28.08 us= (=0.75 MB=) | *44.0x* |
+     | =16= (256 tok) | =0.31 us= | =0.24 us= | =8.55 us= | =0.95 us= | =115.05 us= (=3.0 MB=) | *208.9x* |
+     | =64= (1,024 tok) | =0.26 us= | =0.26 us= | =8.05 us= | =2.15 us= | =519.99 us= (=12.0 MB=) | *989.1x* |
+     | =256= (4,096 tok) | =0.27 us= | =0.26 us= | =5.75 us= | =4.05 us= | =1,883.98 us= (=48.0 MB=) | *3,512.0x* |
+     | =1,024= (16,384 tok) | =0.30 us= | =0.29 us= | =4.56 us= | =10.97 us= | =5,511.52 us= (=192.0 MB=) | *9,378.1x* |
    - *3-Arm repair attribution* (=prompt_toks=286=, =verified_prefix_toks=18=, identical valid JSON across all 3 arms, =live_cow_slabs=0=):
-     - *Unified In-Engine Checkpoint* (=7= recomputed tokens): restore =3.1 us=, ban-mask =4.72 ms=, GPU recompute =86.36 ms=, validation =0.54 ms=, reclaim =4.1 us= -> *=91.75 ms= E2E*.
-     - *Warm-Prompt-Prefix-Cache Baseline* (=0= prompt reprefill, =25= recomputed tokens): restore =3.1 us=, ban-mask =5.45 ms=, GPU recompute =285.95 ms=, validation =0.59 ms=, reclaim =5.0 us= -> *=292.01 ms= E2E* (*3.18x* slower; *3.45x* at 102 prompt tokens: =80.78 ms= vs =279.03 ms=). Note: client-side assistant-prefill resubmission to a Radix/APC cache can recover full pages of the verified prefix while still paying partial-page recompute, DFA replay, and HTTP/scheduler round-trip.
-     - *Cold Resubmit Reference* (=310= recomputed tokens): *=413.51 ms= E2E* (*4.51x* slower).
+     - *Unified In-Engine Checkpoint* (=7= recomputed tokens): restore =2.9 us=, ban-mask =5.85 ms=, GPU recompute =74.43 ms=, validation =0.24 ms=, reclaim =2.9 us= -> *=80.56 ms= E2E*.
+     - *Warm-Prompt-Prefix-Cache Baseline* (=0= prompt reprefill, =25= recomputed tokens): restore =1.9 us=, ban-mask =5.25 ms=, GPU recompute =257.47 ms=, validation =0.27 ms=, reclaim =5.0 us= -> *=263.00 ms= E2E* (*3.26x* slower; *3.34x* at 102 prompt tokens: =74.26 ms= vs =247.99 ms=). Note: client-side assistant-prefill resubmission to a Radix/APC cache can recover full pages of the verified prefix while still paying partial-page recompute, DFA replay, and HTTP/scheduler round-trip.
+     - *Cold Resubmit Reference* (=310= recomputed tokens): *=391.06 ms= E2E* (*4.85x* slower).
 
-2. *Native One-Shot Bridge & Live Cost-Aware State-Placement*
+2. *One-Shot Continuation Bridge, Concurrent SMP Waves & Live Organic Placement / =SIGKILL= Lost-KV Recovery*
    (=just verify-oneshot-and-placement=,
-   [[file:benchmarks/oneshot-and-placement-inference-bench.ss][oneshot-and-placement-inference-bench.ss]], compiled =-O=):
-   - *Compiled native one-shot micro-benchmark* (20,000 suspend/resume cycles):
-     =4.44 us/op= (one-shot) vs =7.99 us/op= (multi-shot, *1.80x* faster; =8.27 us/op= with explicit =promote-one-shot-continuation!=; consumed replay blocked).
+   [[file:benchmarks/oneshot-and-placement-inference-bench.ss][oneshot-and-placement-inference-bench.ss]];
+   =just verify-concurrent-placement-and-crash-recovery=,
+   [[file:benchmarks/concurrent-placement-and-crash-recovery-bench.ss][concurrent-placement-and-crash-recovery-bench.ss]]; compiled =-O=):
+   - *Single-thread compiled one-shot micro-benchmark* (20,000 cycles): =4.44 us/op= (one-shot) vs =7.99 us/op= (multi-shot, *1.80x*; =8.27 us/op= with explicit =promote-one-shot-continuation!=; consumed replay blocked).
+   - *GC-isolated ABBA concurrent SMP waves* (=100= rounds/fiber on =-:p4=): at low live-heap concurrency (=W=16, 64=), the current =install-baseline= Scheme wrapper (=%wrap-one-shot= + 64-shard mutex weak table) carries modest CAS/wrapper overhead (=0.93x= / =0.85x=: =2.07 vs 1.93 ms=, =9.90 vs 8.44 ms=), motivating native C-runtime one-shot lowering (=srfi-oneshot-continuations=). Once live-heap retention crosses GC pressure at =W=256= (=25,600= ops), immediate post-consumption cleanup flips one-shot to *1.30x faster* (=88.49 ms= vs =115.15 ms=; =289.3k= vs =222.3k ops/s=).
    - *16-episode live Metal inference bridge* (75% single-resume one-shot, 25% repair with on-demand promote + Unified Checkpoint, =0= leaked slabs):
-     - *One-Shot+Promote + Unified Checkpoint*: =4,604.9 ms= wall (=92.9 tok/s=, p50 =268.1 ms=, *p95 =345.5 ms=*, max =354.6 ms=; GPU =4,564.7 ms= [=99.1%=], host control =1.00 ms= [=0.022%=], COW reclaim =0.12 ms= [=0.003%=]).
-     - *Always-Multi-Shot + Unified Checkpoint*: =4,511.8 ms= wall (p95 =338.1 ms=, GPU =99.2%=, host control =0.72 ms=). On low-frequency sequential decode, GPU time dominates (>99%), so one-shot vs multi-shot host overhead is submerged within ~2% GPU variance; one-shot's host advantage compounds in high-concurrency fiber/actor suspend-wake loops while enforcing linear single-consumption safety.
-     - *Warm-Prompt-Prefix-Cache (no mid-gen checkpoint)*: =5,806.0 ms= wall (+72 wasted prefix decode tokens, *p95 =614.0 ms=*, max =661.0 ms=) -> Unified Checkpoint cuts *p95 tail latency 1.78x* and *total wall 1.26x* at 25% repair rate.
-   - *3-production-=kontinuum-serve= Cost-Aware State-Placement* (2 =Audit0ULP= + 1 =FastCommodity= over Mutual TLS + UCAN):
-     - Initial 286-token cold pin on =serve-audit-1=: =295.94 ms=.
-     - *Regime A (light queue on KV-resident node)*: routes to =serve-audit-1= (=affinity-hit=#t=) in *=92.25 ms=* (*3.21x* faster than cold pin, *2.48x* faster than cold spill).
-     - *Regime B (heavy congestion =240 ms > 114 ms= prefill)*: spills cleanly to idle admitted =serve-audit-2= in *=228.34 ms=* (=cost-spills=1=), strictly excluding =serve-fast-3= (=fast_audit_excluded_served=0=); clean =SIGTERM= drain (=live_cow_slabs=0=).
+     - *One-Shot+Promote + Unified Checkpoint*: =4,604.9 ms= wall (=92.9 tok/s=, p50 =268.1 ms=, *p95 =345.5 ms=*; GPU =99.1%=, host control =1.00 ms= [=0.022%=], COW reclaim =0.12 ms= [=0.003%=]).
+     - *Always-Multi-Shot + Unified Checkpoint*: =4,511.8 ms= wall (p95 =338.1 ms=, GPU =99.2%=, host control =0.72 ms=) — on sequential GPU-bound decode, host overhead is submerged within GPU variance.
+     - *Warm-Prompt-Prefix-Cache (no mid-gen checkpoint)*: =5,806.0 ms= wall (+72 wasted prefix decode tokens, *p95 =614.0 ms=*, max =661.0 ms=) -> Unified Checkpoint cuts *p95 tail latency 1.78x* and *total wall 1.26x*.
+   - *3-production-=kontinuum-serve= Cost-Aware State-Placement & Live =SIGKILL= Lost-KV Recovery* (2 =Audit0ULP= + 1 =FastCommodity= over Mutual TLS + UCAN):
+     - *Calibrated placement*: cold pin =295.94 ms= on =serve-audit-1=; light queue hits warm KV in *=92.25 ms=* (*3.21x*); heavy congestion (=240 ms > 114 ms=) spills to =serve-audit-2= in *=228.34 ms=* (=fast_audit_excluded_served=0=).
+     - *Organic in-flight saturation* (=manual_queue_hint=0=): 3 concurrent =generate-placed= RPCs atomically reserve =inflight= under lock, producing =warm_hits=2= on =serve-audit-1= and =organic_spills=1= onto idle =serve-audit-2= (=wave_ms=373.74=, =fast_excluded=#t=).
+     - *Live =SIGKILL= lost-KV failed-branch recovery*: hard-killing KV-owner =serve-audit-1= mid-flight immediately wakes the blocked RPC, advances =cluster-epoch= (=1 -> 2=), clears lost =parent-sid=, deterministically rebuilds KV on surviving =serve-audit-2= in *=288.55 ms=* with *bit-identical output* (=recovered_output_exact=#t=, =lost_kv_recoveries=1=); subsequently killing =serve-audit-2= fails closed with =audit-0ulp-fail-closed= (=fast_cluster_served=0=), and =SIGTERM= drains survivor (=live_cow_slabs=0=).
 
 * Verification Scope & Implementation-to-Guarantee Mapping
 
@@ -177,10 +191,10 @@ measurements, every guarantee is classified by its exact verification boundary:
 
 | Verification Layer | What Is Verified | Explicit Scope Boundary (What Is NOT Claimed) |
 |--------------------+------------------+-----------------------------------------------|
-| *Abstract Formal Models* (SysML v2, Quint =0.33.0=, Lean =4.36.0=; [[file:dev/proofs/README.org][dev/proofs/README.org]]) | Protocol-level consistency of state-machine & algebraic rules: refcount conservation, monotonic output/receipt guards, stale-generation exclusion, custody non-downgrade, disconnect wake-up, and cost-aware placement dominance (46+ Quint specs with adversarial mutants; 175+ Lean 4 theorems, =0 sorry=, =-DwarningAsError=true=) | *Not* a mechanized refinement proof to C11 memory safety or GPU kernels. Quint =run= uses bounded randomized simulation (not exhaustive TLC/Apalache); abstract Lean transitions verify rule consistency, not low-level kernel equivalence. |
-| *Source-Level & CI Gates* (=just test=, =verify-portable-c11=, =verify_cuda_vmm_ci.cc=, =verify_accel_backends_ci.c=) | Portable C11/C++17 compilation (=0= warnings under =-Werror=), CUDA/Ascend/ROCm/Vulkan ABI & VMM/ACL OOM rollback stubs, 9 Unified Checkpoint negative-control guards ([[file:benchmarks/checkpoint-repair-baseline-bench.ss][checkpoint-repair-baseline-bench.ss]]) | CUDA/ROCm/Vulkan/Ascend CI stubs verify host/ABI compilation and rollback logic, not live non-Apple silicon throughput. |
+| *Abstract Formal Models* (SysML v2, Quint =0.33.0=, Lean =4.36.0=; [[file:dev/proofs/README.org][dev/proofs/README.org]]) | Protocol-level consistency of state-machine & algebraic rules: persistent prefix-segment =O(1)= fork / non-final discard / zero-zombie rewind / retain-before-release detach, monotonic output/receipt guards, stale-generation exclusion, custody non-downgrade, disconnect wake-up, organic placement & lost-KV failover (50+ Quint specs with adversarial mutants; 195+ Lean 4 theorems, =0 sorry=, =-DwarningAsError=true=) | *Not* a mechanized refinement proof to C11 memory safety or GPU kernels. Quint =run= uses bounded randomized simulation (not exhaustive TLC/Apalache); abstract Lean transitions verify rule consistency, not low-level kernel equivalence. |
+| *Source-Level & CI Gates* (=just test=, =verify-portable-c11=, =verify_cuda_vmm_ci.cc=, =verify_accel_backends_ci.c=) | Portable C11/C++17 compilation (=0= warnings under =-Werror=), 4-thread =pthread= persistent prefix-segment COW storm (=live_blocks=0=, =live_prefix_segs=0=), CUDA/Ascend/ROCm/Vulkan ABI & VMM/ACL OOM rollback stubs, 9 Unified Checkpoint negative-control guards | CUDA/ROCm/Vulkan/Ascend CI stubs verify host/ABI compilation and rollback logic, not live non-Apple silicon throughput. |
 | *Determinism (=Audit0ULP= vs =FastCommodity=)* | *Same-backend batch-invariant =memcmp == 0=* (=kont_engine_batch_logits_fnv64=) across =B=1..2048= under =deterministic_gemm=1= on CPU or Metal; live HTTP custody isolation (=fast= hits =168= bare-=MTLBuffer= MPS dispatches, =audit= hits =0=) | Does *not* claim cross-backend CPU-vs-Metal bitwise =memcmp == 0= (cross-backend checks verify greedy token parity and numeric tolerance) and does *not* hold when opting into =FastCommodity= (=deterministic_gemm=0=). |
-| *Live Multi-Process Distributed Tests* ([[file:benchmarks/crash-resilient-distributed-race-verify.ss][crash-resilient-distributed-race-verify.ss]], [[file:benchmarks/production-serve-ensemble-cluster-verify.ss][production-serve-ensemble-cluster-verify.ss]], [[file:benchmarks/oneshot-and-placement-inference-bench.ss][oneshot-and-placement-inference-bench.ss]]) | 3--4 independent OS processes on loopback (including 3 real dual-plane =kontinuum-serve= instances): Mutual TLS/UCAN RPC, cost-aware state-placement & congestion spill, fail-closed =Audit0ULP= admission, cross-process remote cancel, sub-ms =SIGKILL= waiter wake-up & surviving-shard completion, clean =SIGTERM= shutdown (=live_cow_slabs=0=) | Loopback single-host process crashes only. Proves *surviving-branch completion*, *waiter wake-up*, and *placement routing*; does *not* yet verify cross-host network partitions, coordinator crash recovery, or reconstructing lost KV state from a crashed shard. |
+| *Live Multi-Process Distributed Tests* ([[file:benchmarks/production-serve-ensemble-cluster-verify.ss][production-serve-ensemble-cluster-verify.ss]], [[file:benchmarks/oneshot-and-placement-inference-bench.ss][oneshot-and-placement-inference-bench.ss]], [[file:benchmarks/concurrent-placement-and-crash-recovery-bench.ss][concurrent-placement-and-crash-recovery-bench.ss]]) | 3--4 independent OS processes on loopback (3 real dual-plane =kontinuum-serve= instances): Mutual TLS/UCAN RPC, organic in-flight saturation spilling, fail-closed =Audit0ULP= admission & exhaustion, remote cancel, sub-ms =SIGKILL= wake-up, *both* surviving-branch completion *and* lost-KV failed-branch deterministic rebuild (=recovered_output_exact=#t=), clean =SIGTERM= shutdown (=live_cow_slabs=0=) | Loopback single-host process crashes only. Proves worker =SIGKILL= survival & deterministic KV rebuild on surviving =Audit0ULP= shards; does *not* yet verify cross-host network partitions, split-brain consensus, or coordinator-process HA crash recovery. |
 
 * Hardware Targets & Status
 
@@ -214,7 +228,7 @@ target (see [[file:dev/architecture/hardware-backends.org][ADR-0009]]):
   +-----------------------------------------------------------------------------------+
   |  Direct Gambit-C FFI (csrc/ffi.ss, lock-free SPSC ring, zero polling sleeps)      |
   +-----------------------------------------------------------------------------------+
-  |  C11 Native Substrate: Zero-KV-Copy COW Slabs (O(prefix_blocks) metadata),        |
+  |  C11 Native Substrate: Persistent Prefix-Segment O(1) COW Slabs (O(P) final free),  |
   |  BPE, GGUF/safetensors, Dual Linear Custody (Audit0ULP vs Bare-Ptr FastCommodity) |
   |  ModelSpec-Driven Targets: CPU SIMD | Metal (+MPS Fast) | CUDA | Ascend/ROCm/Vk   |
   +-----------------------------------------------------------------------------------+
@@ -239,11 +253,14 @@ just build
 # Run Yuanxu layout ownership gate + full pure-Scheme unit/property suite
 just test
 
-# Run Unified Checkpoint guards, O(prefix_blocks) COW scaling, & 3-arm warm-prefix-cache benchmark
+# Run Unified Checkpoint guards, O(1) persistent prefix-segment COW scaling, & 3-arm benchmark
 just verify-checkpoint-attribution
 
 # Run compiled One-Shot inference bridge & 3-serve Cost-Aware State-Placement benchmark
 just verify-oneshot-and-placement
+
+# Run concurrent SMP one-shot waves, organic saturation spill & live SIGKILL lost-KV failover E2E
+just verify-concurrent-placement-and-crash-recovery
 
 # Run live pure-Scheme OpenAI HTTP/SSE & Dual-Plane Cluster E2E suites
 just test-e2e

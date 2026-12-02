@@ -91,7 +91,25 @@ struct kont_arena {
     KONT_ATOMIC(uint64_t) dram_pool_misses;
     KONT_ATOMIC(uint64_t) dram_dedup_offload_hits;
     KONT_ATOMIC(uint64_t) dram_reconverge_restore_hits;
+    KONT_ATOMIC(uint64_t) live_prefix_segs;
 };
+
+/* Immutable persistent page-table prefix segment (`O(1)` logical COW fork &
+ * `O(1)` non-final sibling discard). Once created, `block_ids[0..snap_blocks-1]`
+ * is read-only forever until `refcount` reaches 0. Slabs `[0..parent_blocks-1]`
+ * are owned by `parent_seg`; slabs `[parent_blocks..owned_blocks-1]` are owned
+ * directly by this segment (1 slab refcount unit each) and released once when
+ * the last owner's segment refcount drops to 0. */
+typedef struct kont_pt_seg {
+    KONT_ATOMIC(uint32_t) refcount;
+    kont_arena_t         *arena;
+    struct kont_pt_seg   *parent_seg;
+    uint32_t              parent_blocks;
+    uint32_t              owned_blocks;
+    uint32_t              snap_blocks;
+    uint32_t              capacity;
+    int32_t              *block_ids;
+} kont_pt_seg_t;
 
 struct kont_offload_seq {
     kont_arena_t *arena;
@@ -110,12 +128,18 @@ struct kont_offload_seq {
 };
 
 struct kont_seq {
-    kont_arena_t *arena;
-    uint32_t      max_blocks;
-    uint32_t      num_blocks;
-    int32_t      *block_ids;
-    uint8_t      *restore_reconverged;
+    kont_arena_t  *arena;
+    uint32_t       max_blocks;
+    uint32_t       num_blocks;
+    int32_t       *block_ids;
+    kont_pt_seg_t *prefix_seg;
+    uint32_t       prefix_blocks;
+    uint8_t        block_ids_owned;
+    uint8_t       *restore_reconverged;
 };
+
+int kont_seq_block_is_shared(const kont_seq_t *seq, uint32_t idx);
+int kont_seq_adopt(kont_seq_t *dst_seq, kont_seq_t *committed);
 
 struct kont_bitset {
     uint32_t  vocab_size;

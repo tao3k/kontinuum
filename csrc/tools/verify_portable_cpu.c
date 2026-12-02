@@ -20,6 +20,7 @@
 #include "kont_sampler.h"
 
 #include <math.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -166,6 +167,142 @@ static int verify_deterministic_sampler(void) {
     return 0;
 }
 
+typedef struct {
+    kont_seq_t *root;
+    uint32_t    iters;
+    int         ok;
+} pt_seg_storm_args_t;
+
+static void *pt_seg_storm_worker(void *arg) {
+    pt_seg_storm_args_t *st = (pt_seg_storm_args_t *)arg;
+    st->ok = 1;
+    uint32_t n = kont_seq_block_count(st->root);
+    for (uint32_t it = 0u; it < st->iters; ++it) {
+        kont_seq_t *c = kont_seq_fork(st->root);
+        if (!c || kont_seq_block_count(c) != n || kont_seq_shared_prefix_blocks(c) != n - 1u) {
+            st->ok = 0;
+            if (c) (void)kont_seq_release_all(c);
+            break;
+        }
+        /* Occasionally COW-split the tail block & append one private block before discarding. */
+        if ((it & 7u) == 0u) {
+            if (kont_seq_ensure_writable_block(c, n - 1u) < 0 ||
+                kont_seq_append_new_block(c) < 0) {
+                st->ok = 0;
+                (void)kont_seq_release_all(c);
+                break;
+            }
+            /* Tail COW write MUST NOT detach the immutable prefix body! */
+            if (kont_seq_shared_prefix_blocks(c) != n - 1u) {
+                st->ok = 0;
+                (void)kont_seq_release_all(c);
+                break;
+            }
+        }
+        (void)kont_seq_release_all(c);
+    }
+    return NULL;
+}
+
+static int verify_persistent_prefix_segment_cow(void) {
+    kont_arena_t *a = kont_arena_create(512u, 256u);
+    CHECK(a != NULL);
+    CHECK(kont_arena_prefix_seg_live(a) == 0ULL);
+
+    /* 1. Multi-level fork chain: root (64 blocks) -> child -> grandchild + mid-block tail COW */
+    kont_seq_t *root = kont_seq_create(a, 128u);
+    CHECK(root != NULL);
+    for (uint32_t i = 0u; i < 64u; ++i) {
+        CHECK(kont_seq_append_new_block(root) >= 0);
+    }
+    CHECK(kont_arena_live_blocks(a) == 64u);
+    CHECK(kont_seq_shared_prefix_blocks(root) == 0u);
+
+    kont_seq_t *c1 = kont_seq_fork(root);
+    CHECK(c1 != NULL);
+    CHECK(kont_seq_shared_prefix_blocks(root) == 63u);
+    CHECK(kont_seq_shared_prefix_blocks(c1) == 63u);
+    CHECK(kont_seq_prefix_seg_refcount(root) == 2u);
+    CHECK(kont_arena_prefix_seg_live(a) == 1ULL);
+    CHECK(kont_arena_live_blocks(a) == 64u);
+    CHECK(kont_arena_cow_copy_blocks(a) == 0ULL);
+
+    /* Writing tail block 63 COW-splits ONLY 1 slab without detaching [0..62]! */
+    int32_t root_tail = kont_seq_block_at(root, 63u);
+    int32_t c1_tail = kont_seq_ensure_writable_block(c1, 63u);
+    CHECK(c1_tail >= 0 && c1_tail != root_tail);
+    CHECK(kont_seq_shared_prefix_blocks(c1) == 63u);
+    CHECK(kont_arena_cow_copy_blocks(a) == 1ULL);
+    CHECK(kont_seq_append_new_block(c1) >= 0);
+    CHECK(kont_seq_append_new_block(c1) >= 0);
+    CHECK(kont_seq_block_count(c1) == 66u);
+
+    /* Nested grandchild fork creates seg1 -> parent_seg=seg0 (O(1) chain) */
+    kont_seq_t *gc = kont_seq_fork(c1);
+    CHECK(gc != NULL);
+    CHECK(kont_seq_shared_prefix_blocks(gc) == 65u);
+    CHECK(kont_arena_prefix_seg_live(a) == 2ULL);
+
+    /* 2. Partial-prefix rewind with ZERO zombie tail slabs */
+    kont_seq_t *rw_exact = kont_seq_fork_prefix(gc, 63u);
+    CHECK(rw_exact != NULL && kont_seq_block_count(rw_exact) == 63u);
+    CHECK(kont_seq_shared_prefix_blocks(rw_exact) == 63u);
+
+    kont_seq_t *rw_mid = kont_seq_fork_prefix(gc, 40u);
+    CHECK(rw_mid != NULL && kont_seq_block_count(rw_mid) == 40u);
+    CHECK(kont_seq_shared_prefix_blocks(rw_mid) == 0u);
+
+    /* 3. Historical-block COW write (`blk_idx < prefix_blocks`) cleanly detaches & isolates */
+    int32_t orig_b5 = kont_seq_block_at(root, 5u);
+    int32_t rw_b5 = kont_seq_ensure_writable_block(rw_exact, 5u);
+    CHECK(rw_b5 >= 0 && rw_b5 != orig_b5);
+    CHECK(kont_seq_block_at(root, 5u) == orig_b5);
+    CHECK(kont_seq_shared_prefix_blocks(rw_exact) == 0u);
+
+    /* Release gc, c1, root -> ONLY rw_mid (40 unique) + rw_exact (63, sharing 39 w/ rw_mid) remain! */
+    (void)kont_seq_release_all(gc);
+    (void)kont_seq_release_all(c1);
+    (void)kont_seq_release_all(root);
+    /* Zero zombie slabs from blocks 63..65 (all 3 + root_tail freed immediately)! */
+    CHECK(kont_arena_prefix_seg_live(a) == 0ULL);
+    CHECK(kont_arena_live_blocks(a) == 64u); /* 63 in rw_exact (1 split at b5) + original b5 held by rw_mid */
+    (void)kont_seq_release_all(rw_exact);
+    CHECK(kont_arena_live_blocks(a) == 40u); /* ONLY rw_mid's 40 blocks live — ZERO zombie blocks 40..62! */
+    (void)kont_seq_release_all(rw_mid);
+    CHECK(kont_arena_live_blocks(a) == 0u);
+    CHECK(kont_arena_prefix_seg_live(a) == 0ULL);
+
+    /* 4. Multi-thread pthread concurrent O(1) fork/tail-COW/discard storm */
+    kont_seq_t *storm_root = kont_seq_create(a, 128u);
+    CHECK(storm_root != NULL);
+    for (uint32_t i = 0u; i < 64u; ++i) {
+        CHECK(kont_seq_append_new_block(storm_root) >= 0);
+    }
+    /* Freeze once on owner thread before parallel read-only forks from worker threads */
+    kont_seq_t *warmup = kont_seq_fork(storm_root);
+    CHECK(warmup != NULL);
+    (void)kont_seq_release_all(warmup);
+
+    pthread_t ths[4];
+    pt_seg_storm_args_t targs[4];
+    for (int t = 0; t < 4; ++t) {
+        targs[t].root = storm_root;
+        targs[t].iters = 250u;
+        targs[t].ok = 0;
+        CHECK(pthread_create(&ths[t], NULL, pt_seg_storm_worker, &targs[t]) == 0);
+    }
+    for (int t = 0; t < 4; ++t) {
+        pthread_join(ths[t], NULL);
+        CHECK(targs[t].ok == 1);
+    }
+    (void)kont_seq_release_all(storm_root);
+    CHECK(kont_arena_live_blocks(a) == 0u);
+    CHECK(kont_arena_prefix_seg_live(a) == 0ULL);
+
+    kont_arena_destroy(a);
+    return 0;
+}
+
 int main(void) {
     const char *os   = kont_host_os_name();
     const char *arch = kont_host_arch_name();
@@ -278,9 +415,10 @@ int main(void) {
         remove(tmp_path);
     }
 
-    /* 7. Deterministic multi-mode sampler & calibrated logprobs */
+    /* 7. Deterministic multi-mode sampler, calibrated logprobs, & O(1) prefix-segment COW */
     CHECK(verify_deterministic_sampler() == 0);
+    CHECK(verify_persistent_prefix_segment_cow() == 0);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=9/9 gguf=8/8 mxfp4=ok sampler=ok)\n", isa, threads);
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=9/9 gguf=8/8 mxfp4=ok sampler=ok pt_seg_cow=ok)\n", isa, threads);
     return 0;
 }

@@ -302,7 +302,7 @@ int32_t kont_seq_offload_commit(kont_offload_seq_t *off, kont_seq_t *seq) {
             int32_t sid = off->pool_slot_ids[i];
             if (bid >= 0 && (uint32_t)bid < a->max_blocks &&
                 sid >= 0 && (uint32_t)sid < a->dram_pool_cap &&
-                atomic_load_explicit(&a->meta[bid].refcount, memory_order_acquire) > 1u &&
+                kont_seq_block_is_shared(seq, i) &&
                 atomic_load_explicit(&a->meta[bid].gen, memory_order_acquire) == off->saved_gen[i] &&
                 atomic_load_explicit(&a->meta[bid].dram_slot, memory_order_acquire) < 0) {
                 a->dram_to_hbm_bid[sid] = bid;
