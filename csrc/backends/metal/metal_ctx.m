@@ -127,6 +127,7 @@ void *kont_metal_plugin_ctx_create(const kont_model_t *m, kont_arena_t *arena,
             }
         }
         mc->last_logits_slot = -1;
+        kont_dag_desc_init_default(&mc->active_dag, 1u);
 
         const uint32_t B_cap = (B + 63u) & ~63u;
         mc->buf_batch_cap = B_cap;

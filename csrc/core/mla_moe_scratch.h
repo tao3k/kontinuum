@@ -29,13 +29,6 @@ static inline size_t mla_pad64_u8(size_t bytes) {
     return (bytes + 63u) & ~(size_t)63u;
 }
 
-static inline const kont_compiled_policy_t *mla_effective_policy(const kont_compiled_policy_t *pol,
-                                                                 kont_compiled_policy_t *fallback) {
-    if (pol) return pol;
-    kont_compiled_policy_default(fallback, 1u);
-    return fallback;
-}
-
 /* =========================================================================
  * 1. Bit-Exact SIMD Helpers (NEON / AVX2+FMA / C11 Scalar `fmaf`)
  * ========================================================================= */

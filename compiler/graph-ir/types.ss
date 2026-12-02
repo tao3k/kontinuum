@@ -4,13 +4,16 @@
 
 (import (only-in :clan/poo/object .cc)
         (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol List)
-        (only-in :clan/poo/number Integer))
+        (only-in :clan/poo/number Integer)
+        "dag-lowerer.ss")
 (export (struct-out ir-node)
         (struct-out compute-graph)
         (struct-out graph-repair-report)
         (struct-out frontier-fusion-report)
         (struct-out external-compiler-artifact)
         (struct-out external-admission-result)
+        (struct-out dag-node)
+        (struct-out lowered-dag)
         IrDialectSymbol
         DeviceCapSymbol
         SensitiveDimSymbol
@@ -22,6 +25,8 @@
         FrontierFusionReportType
         ExternalCompilerArtifactType
         ExternalAdmissionResultType
+        LoweredDagType
+        DagOverrideListType
         GraphIrScopeType)
 
 (defstruct ir-node
@@ -147,6 +152,12 @@
 (define-type (ExternalAdmissionResultType @ Type.)
   .element?: external-admission-result?)
 
+(define-type (LoweredDagType @ Type.)
+  .element?: lowered-dag?)
+
+(define-type (DagOverrideListType @ Type.)
+  .element?: list?)
+
 (define-type GraphIrScopeType
   (.cc (Record make-transformer-decode-graph: [(.cc Function. inputs: [] optional: [Integer] outputs: [ComputeGraphType])]
                make-frontier-unfused-graph: [(.cc Function. inputs: [] optional: [FrontierArchSymbol Integer] outputs: [ComputeGraphType])]
@@ -157,6 +168,14 @@
                graph-fuse-frontier-ops: [(.cc Function. inputs: [ComputeGraphType] optional: [DeviceCapSymbol Integer Bool] outputs: [FrontierFusionReportType])]
                make-external-compiler-artifact: [(.cc Function. inputs: [Symbol CompilerKindSymbol DeviceCapSymbol Symbol Bool Bool Bool Bool] outputs: [ExternalCompilerArtifactType])]
                admit-external-compiler-artifact: [(.cc Function. inputs: [ExternalCompilerArtifactType DeviceCapSymbol Bool] outputs: [ExternalAdmissionResultType])]
+               compile-scheme-dag: [(.cc Function. inputs: [DeviceCapSymbol] optional: [Bool Integer Integer Symbol Symbol Integer Bool DagOverrideListType] outputs: [LoweredDagType])]
+               repair-scheme-dag: [(.cc Function. inputs: [LoweredDagType] optional: [Symbol Integer Bool Integer Bool DagOverrideListType] outputs: [LoweredDagType])]
+               validate-lowered-dag: [(.cc Function. inputs: [LoweredDagType Bool] outputs: [Symbol])]
+               lowered-dag-equivalent?: [(.cc Function. inputs: [LoweredDagType LoweredDagType] outputs: [Bool])]
+               lowered-dag-digest: [(.cc Function. inputs: [LoweredDagType] outputs: [Integer])]
+               lowered-dag-flags: [(.cc Function. inputs: [LoweredDagType] outputs: [Integer])]
+               lowered-dag-generation: [(.cc Function. inputs: [LoweredDagType] outputs: [Integer])]
+               lowered-dag->alist: [(.cc Function. inputs: [LoweredDagType] outputs: [DagOverrideListType])]
                graph-repair-report-total-nodes: [(.cc Function. inputs: [GraphRepairReportType] outputs: [Integer])]
                graph-repair-report-dirty-nodes: [(.cc Function. inputs: [GraphRepairReportType] outputs: [Integer])]
                graph-repair-report-preserved-nodes: [(.cc Function. inputs: [GraphRepairReportType] outputs: [Integer])]

@@ -61,7 +61,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0037-piecewise-graph-capture-cbmc-and-pbt-assurance.org][ADR 0037 — Piecewise Graph Capture, 128-Bit Vectorized Metal Loads, CBMC Bit-Accurate C11/PSO Verification & Official :clan/poo/testing PBT]]
 - [[file:../dev/architecture/runtime/parallel-cpu-gqa-metal-amx-mla-and-cuda-parity.org][Compute — Parallel SIMD CPU GQA Attention, Metal Batched AMX MLA Projections & CUDA Cross-Layer Frontier Fusion]]
 - [[file:../dev/architecture/adr-0038-direct-a-amx-prefill-fast-commodity-decode-and-cbmc-ring-ledger.org][ADR 0038 — Direct-A 64x64 (BK=64) AMX Prefill, Barrier-Halved 8x32 Fusion, FastCommodity Zero-SRAM B=1 Decode & CBMC/PBT Ring+Ledger]]
-- [[file:../dev/architecture/adr-0039-scheme-control-plane-sovereignty-and-true-smp-constitution.org][ADR 0039 — Scheme Control-Plane Sovereignty, Live DAG Policy Lowering & True-SMP Concurrent Compute Constitution]]
+- [[file:../dev/architecture/runtime/scheme-dag-sovereignty-and-zero-legacy-lowering.org][Scheme Compute DAG Sovereignty, Direct Gambit FFI Lowering & Zero-Legacy C-ABI Boundary]]
 - [[file:../dev/architecture/adr-0040-gambit-smp-concurrent-prep-scheme-oracles-and-cbmc-arena-spec.org][ADR 0040 — True Gambit-SMP Concurrent Host Preparation, Pure-Scheme Core Reference Oracles & CBMC Arena/Speculative Proofs]]
 - [[file:../dev/architecture/adr-0041-framework-smp-toolchain-sync-and-live-spec-batch-parallel-prep.org][ADR 0041 — Framework-Pure Portable SMP Toolchain Sync (`gerbil-smp-kontinuum`) & Live `spec-batch` Parallel Draft Staging]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]

@@ -526,7 +526,10 @@ int main(void) {
     /* Heterogeneous 3-Way MLA Multi-Proj + Cross-Layer Fused MoE Reduce+RMSNorm */
     CHECK(verify_cuda_mla_moe_cross_layer_fusion_0ulp() == 0);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=76 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok)\n",
+    /* Scheme-Lowered Compute DAG Installation, Fail-Closed Custody & 0-ULP Hot-Swap */
+    CHECK(verify_cuda_scheme_dag_hotswap_0ulp() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=76 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok)\n",
                 info.device_name);
     return 0;
 }

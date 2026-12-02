@@ -6,7 +6,8 @@
 ;;; Declarative Frontier Fusion Lowering, and Layer-4 Offline MLIR/C-ABI
 ;;; Admission Gate (ADR-0005, ADR-0035, ADR-0036).
 
-(import "types.ss")
+(import "types.ss"
+        "dag-lowerer.ss")
 
 (export (struct-out ir-node)
         (struct-out compute-graph)
@@ -14,6 +15,14 @@
         (struct-out frontier-fusion-report)
         (struct-out external-compiler-artifact)
         (struct-out external-admission-result)
+        (struct-out dag-node)
+        (struct-out lowered-dag)
+        compile-scheme-dag
+        repair-scheme-dag
+        validate-lowered-dag
+        lowered-dag-equivalent?
+        lowered-dag->alist
+        scheme-dag-digest-fnv64
         make-transformer-decode-graph
         make-frontier-unfused-graph
         graph-node-count

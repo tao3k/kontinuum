@@ -20,6 +20,7 @@
 #endif
 
 #include "kont_abi.h"
+#include "kont_dag_desc.h"
 
 #include <pthread.h>
 #ifdef __cplusplus
@@ -361,6 +362,8 @@ struct kont_batch_ctx {
     size_t                              gqa_worker_att_stride;
     uint32_t                            gqa_worker_att_workers;
     uint32_t                            gqa_worker_att_reallocs;
+    /* Lowered 64-byte Scheme Compute DAG descriptor stamped on submit (zero getenv()). */
+    kont_dag_desc_t                     active_dag;
 };
 
 typedef struct {
@@ -404,18 +407,11 @@ void          kont_mla_attend_row_absorbed(const kont_model_t *m, const kont_lay
                                            float *row_buf, float *blk_scores, uint8_t *blk_sel);
 int32_t       kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
                                           int32_t deterministic_gemm, int32_t compute_logits);
-int32_t       kont_cpu_mla_moe_batch_exec_plan(const kont_model_t *m, kont_batch_ctx_t *bc,
-                                               const kont_compiled_policy_t *pol,
-                                               int32_t deterministic_gemm, int32_t compute_logits);
 int32_t       kont_cpu_moe_ffn_batch(const kont_model_t *m, const kont_layer_weights_t *lw,
                                      const float *X_in, float *Y_out, uint32_t B);
 int32_t       kont_cpu_moe_ffn_batch_ctx(kont_batch_ctx_t *bc, const kont_model_t *m,
                                          const kont_layer_weights_t *lw,
                                          const float *X_in, float *Y_out, uint32_t B);
-int32_t       kont_cpu_moe_ffn_batch_ctx_plan(kont_batch_ctx_t *bc, const kont_model_t *m,
-                                              const kont_layer_weights_t *lw,
-                                              const float *X_in, float *Y_out, uint32_t B,
-                                              const kont_compiled_policy_t *pol);
 void          kont_mla_moe_cpu_scratch_destroy(struct kont_mla_moe_cpu_scratch *sc);
 size_t        kont_batch_ctx_mla_moe_cpu_scratch_bytes(const kont_batch_ctx_t *bc);
 uint32_t      kont_batch_ctx_mla_moe_cpu_scratch_reallocs(const kont_batch_ctx_t *bc);
@@ -424,13 +420,13 @@ uint32_t      kont_batch_ctx_gqa_worker_att_reallocs(const kont_batch_ctx_t *bc)
 int32_t       kont_mla_verify_absorbed_vs_decompressed(const kont_model_t *m);
 /* Hybrid Gated DeltaNet SSM internals (`hybrid_ssm.c` & `hybrid_ssm_cpu.c`) */
 typedef void (*kont_cpu_task_fn_t)(void *arg, uint32_t worker_id, uint32_t task_lo, uint32_t task_hi);
-void          kont_cpu_pool_parallel_for_tasks(kont_cpu_task_fn_t fn, void *arg,
-                                               uint32_t total_tasks, uint64_t work_ops,
-                                               uint32_t max_threads, int force_parallel);
 void          kont_cpu_pool_parallel_for_tasks_ex(kont_cpu_task_fn_t fn, void *arg,
                                                   uint32_t total_tasks, uint64_t work_ops,
                                                   uint64_t min_work_ops,
                                                   uint32_t max_threads, int force_parallel);
+void          kont_cpu_pool_parallel_for_tasks(kont_cpu_task_fn_t fn, void *arg,
+                                               uint32_t total_tasks, uint64_t work_ops,
+                                               uint32_t max_threads, int force_parallel);
 uint32_t      kont_cpu_pool_thread_count(void);
 void          kont_hybrid_ssm_free_layer_weights(kont_layer_weights_t *lw);
 int32_t       kont_hybrid_ssm_recompute_slab_layout(kont_model_t *m);

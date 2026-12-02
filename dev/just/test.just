@@ -10,9 +10,9 @@ test pattern="t/yanxu/...": build
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} \
       gerbil {{ gerbil_runtime_opts }} test -v 3 t/integration/module-publication/loader-ownership-test.ss "{{ pattern }}"
 
-# Run pure-Scheme True-SMP server unit suites via `gerbil test` (no model weights required).
+# Run pure-Scheme True-SMP server unit suites via `gerbil test` (no model weights or serve binary relink required).
 [group('test')]
-test-server-unit pattern="t/integration/server/*-test.ss": build-serve
+test-server-unit pattern="t/integration/server/*-test.ss": build-serve-libs
     @test -n "{{ smp_gerbil_bin }}" || { echo "ERR: True-SMP Gerbil toolchain not found (set KONTINUUM_SMP_GERBIL_BIN)"; exit 1; }
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" \
       DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" \

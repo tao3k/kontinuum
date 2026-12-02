@@ -2,79 +2,147 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; ADR-0039: Live Server Scheme Execution-DAG Compiler & Atomic Hot-Swap Driver.
-;;;
-;;; Connects `:tao3k/kontinuum/compiler/graph-ir/dag-lower` and calibrated
-;;; hardware wave curves (`:tao3k/kontinuum/server/hw-calibration`) directly to
-;;; the C11 refcounted execution-plan registry (`c-kont-engine-hotswap-compiled-plan`).
-;;; Strictly ZERO `Any` / `:t` types.
+;;; Live Compute DAG Compiler & Atomic Engine Installer (`server/dag-compiler.ss`):
+;;;   Bridges `compiler/graph-ir/dag-lowerer.ss` with `kontinuum-serve` startup
+;;;   and online regime repair. Derives the model's Compute DAG from loaded
+;;;   metadata, fuses it in compiled Gerbil Scheme, installs the 64-byte lowered
+;;;   `kont_dag_desc_t` atomically onto the active engine via direct `c-lambda`,
+;;;   and publishes live DAG telemetry for `/health` and `/metrics`.
 
-(import :std/sync/atomic
-        :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/compiler/graph-ir/dag-lower
+(import :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/hw-calibration)
 
-(export install-compiled-dag-policy!
-        compile-and-install-server-dag!
-        current-installed-dag-policy
-        dag-compiler-epoch)
+(export model->dag-arch-kind
+        install-lowered-dag-on-engine!
+        install-server-dag!
+        hotswap-server-dag!
+        current-server-lowered-dag
+        scheme-dag-health-payload)
 
-(def *dag-compiler-epoch* (make-atomic-fxbox 0))
-(def *last-installed-dag-policy* #f)
+(def *active-server-dag* #f)
 
-(def (dag-compiler-epoch)
-  => :fixnum
-  (atomic-fxbox-ref *dag-compiler-epoch* (memory-order acquire)))
+(def (current-server-lowered-dag)
+  *active-server-dag*)
 
-(def (current-installed-dag-policy)
-  *last-installed-dag-policy*)
+;;; Derive canonical Compute DAG architecture kind from loaded native model metadata.
+(def (model->dag-arch-kind model)
+  => :symbol
+  (let ((sk (c-kont-model-state-kind model))
+        (ne (c-kont-model-n-routed-experts model)))
+    (cond
+      ((fx= sk 2) 'hybrid-ssm-moe)
+      ((fx= sk 1) 'mla-moe)
+      ((fx> ne 0) 'gqa-moe)
+      (else 'gqa-dense))))
 
-;;; Atomically hot-swap a Scheme-compiled `compiled-dag-policy` onto `engine`
-;;; via refcounted `kont_engine_hotswap_compiled_plan` (~10 ns `c-lambda`).
-(def (install-compiled-dag-policy! engine (pol : compiled-dag-policy))
+;;; Atomically install a validated Scheme `lowered-dag` onto a native `kont_engine_t*`.
+;;; Fails closed if either Scheme validation or the C11 FNV-64/custody gate rejects.
+(def (install-lowered-dag-on-engine! engine (dag : lowered-dag))
   => :boolean
-  (let ((norm (normalize-compiled-dag-policy pol)))
-    (using (p norm :- compiled-dag-policy)
-      (let ((rc (c-kont-engine-hotswap-compiled-plan
-                  engine
-                  p.regime
-                  (if p.require-0ulp? 1 0)
-                  p.fusion-flags
-                  p.graph-bucket-mask
-                  p.moe-4sg-min-b
-                  p.moe-4sg-min-n
-                  p.moe-fused-rms-min-b
-                  p.fused-qkv-max-b
-                  p.cpu-parallel-min-work
-                  p.policy-epoch
-                  p.dag-ir-digest)))
-        (if (fx= rc 1)
-          (begin
-            (set! *last-installed-dag-policy* norm)
-            #t)
-          #f)))))
+  (using (d dag :- lowered-dag)
+    (let ((req0? d.audit-0ulp?))
+      (if (not (eq? (validate-lowered-dag d req0?) 'ok))
+        #f
+        (let ((rc (c-kont-engine-install-scheme-dag
+                    engine
+                    (dag-regime->code d.regime)
+                    (if req0? 1 0)
+                    d.digest
+                    d.flags
+                    d.cpu-gqa-min-ops
+                    d.cpu-mla-min-ops
+                    d.cpu-ssm-min-ops
+                    d.metal-moe-4sg-min-batch
+                    d.metal-moe-4sg-min-dim
+                    d.metal-moe-rms-min-batch
+                    d.metal-fused-swiglu-max-b
+                    d.metal-multi-proj-max-b
+                    d.cuda-graph-max-batch
+                    d.generation)))
+          (and (fx= rc 1)
+               (= (c-kont-engine-active-dag-digest engine) d.digest)))))))
 
-;;; Compile the active model's Frontier Graph-IR DAG + Tile Schedule + calibrated
-;;; hardware `b-ridge` + custody mode into a `compiled-dag-policy` and install
-;;; it atomically onto `st.engine`.
-(def (compile-and-install-server-dag! (st : server-state)
-                                      (regime : :fixnum := +regime-mixed+))
-  => compiled-dag-policy
+;;; Startup installation called right after `calibrate-hardware-wave-curve!` in
+;;; `kontinuum-serve`. Reads operator env overrides ONCE inside Scheme.
+(def (install-server-dag! (st : server-state) (regime : :symbol := 'mixed))
+  => lowered-dag
   (using (s st :- server-state)
-    (let* ((epoch       (fx+ (atomic-fxbox-fetch-add! *dag-compiler-epoch* 1 (memory-order acquire-release)) 1))
-           (attn-kind   (c-kont-model-spec-attn-kind s.model))
-           (ffn-kind    (c-kont-model-spec-ffn-kind s.model))
-           (n-layers    (c-kont-model-n-layers s.model))
-           (hidden-dim  (c-kont-model-hidden-dim s.model))
-           (w-dtype     (c-kont-model-weight-dtype s.model))
-           (backend     (c-kont-engine-backend-name s.engine))
-           (require-0?  (fx= s.deterministic-gemm 1))
-           (ridge       (hw-b-ridge))
-           (pol         (compile-dag-policy-from-env
-                          attn-kind ffn-kind n-layers hidden-dim w-dtype
-                          backend require-0? ridge regime epoch)))
-      (unless (install-compiled-dag-policy! s.engine pol)
-        (error "Failed to hot-swap Scheme-compiled execution DAG onto engine"
-               backend regime require-0?))
-      pol)))
+    (let* ((backend    (c-kont-engine-backend-name s.engine))
+           (audit?     (fx= s.deterministic-gemm 1))
+           (b-ridge    (hw-b-ridge))
+           (arch-kind  (model->dag-arch-kind s.model))
+           (n-layers   (c-kont-model-n-layers s.model))
+           (prev       *active-server-dag*)
+           (gen        (if (lowered-dag? prev)
+                         (fx+ (lowered-dag-generation prev) 1)
+                         1))
+           (dag        (compile-scheme-dag backend audit? b-ridge gen regime
+                                           arch-kind n-layers #t '())))
+      (unless (install-lowered-dag-on-engine! s.engine dag)
+        (error "Fail-closed rejection installing Scheme Compute DAG onto engine"
+               backend arch-kind audit?))
+      (set! *active-server-dag* dag)
+      dag)))
+
+;;; Incremental online DAG hot-swap under regime or calibration change.
+(def (hotswap-server-dag! (st : server-state)
+                          (new-regime : :symbol := 'mixed)
+                          (new-b-ridge : :fixnum := 0)
+                          (overrides : :list := '()))
+  => lowered-dag
+  (using (s st :- server-state)
+    (let* ((prev    *active-server-dag*)
+           (b-ridge (if (fx> new-b-ridge 0) new-b-ridge (hw-b-ridge)))
+           (audit?  (fx= s.deterministic-gemm 1))
+           (nlayers (c-kont-model-n-layers s.model))
+           (next    (if (lowered-dag? prev)
+                      (repair-scheme-dag prev new-regime b-ridge audit? nlayers #f overrides)
+                      (compile-scheme-dag (c-kont-engine-backend-name s.engine)
+                                          audit? b-ridge 1 new-regime
+                                          (model->dag-arch-kind s.model)
+                                          nlayers #f overrides))))
+      (unless (install-lowered-dag-on-engine! s.engine next)
+        (error "Fail-closed rejection during incremental Scheme DAG hot-swap"
+               new-regime b-ridge))
+      (set! *active-server-dag* next)
+      next)))
+
+;;; JSON-ready telemetry object for `/health` and `/metrics`.
+(def (scheme-dag-health-payload engine)
+  (let* ((cur        *active-server-dag*)
+         (eng-digest (c-kont-engine-active-dag-digest engine))
+         (eng-flags  (c-kont-engine-active-dag-flags engine))
+         (eng-gen    (c-kont-engine-active-dag-generation engine))
+         (owned?     (not (= (bitwise-and eng-flags +dag-scheme-owned+) 0))))
+    (if (lowered-dag? cur)
+      (using (d cur :- lowered-dag)
+        (hash ("owner" "gerbil-scheme")
+              ("scheme_owned" owned?)
+              ("dag_digest_fnv64" (number->string eng-digest 16))
+              ("flags" eng-flags)
+              ("generation" eng-gen)
+              ("backend" (symbol->string d.backend))
+              ("arch_kind" (symbol->string d.arch-kind))
+              ("regime" (symbol->string d.regime))
+              ("require_0ulp" d.audit-0ulp?)
+              ("unfused_nodes" d.unfused-nodes)
+              ("fused_nodes" d.fused-nodes)
+              ("saved_dispatches" d.saved-dispatches)
+              ("hot_loop_env_scans" 0)
+              ("cpu_gqa_min_ops" d.cpu-gqa-min-ops)
+              ("cpu_mla_min_ops" d.cpu-mla-min-ops)
+              ("cpu_ssm_min_ops" d.cpu-ssm-min-ops)
+              ("metal_moe_4sg_min_batch" d.metal-moe-4sg-min-batch)
+              ("metal_moe_4sg_min_dim" d.metal-moe-4sg-min-dim)
+              ("metal_moe_rms_min_batch" d.metal-moe-rms-min-batch)
+              ("metal_fused_swiglu_max_b" d.metal-fused-swiglu-max-b)
+              ("metal_multi_proj_max_b" d.metal-multi-proj-max-b)
+              ("cuda_graph_max_batch" d.cuda-graph-max-batch)))
+      (hash ("owner" (if owned? "gerbil-scheme" "default-c11-fallback"))
+            ("scheme_owned" owned?)
+            ("dag_digest_fnv64" (number->string eng-digest 16))
+            ("flags" eng-flags)
+            ("generation" eng-gen)
+            ("hot_loop_env_scans" 0)))))

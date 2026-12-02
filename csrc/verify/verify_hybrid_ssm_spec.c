@@ -653,6 +653,16 @@ static int verify_cpu_ssm_simd_and_scratch_once(uint32_t ssm_dv, uint64_t seed) 
     return ok;
 }
 
+static int set_hybrid_lineage_dag(kont_engine_t *eng, int enable) {
+    kont_dag_desc_t d;
+    kont_dag_desc_init_default(&d, 1u);
+    d.flags = KONT_DAG_DEFAULT_FLAGS | KONT_DAG_REQUIRE_0ULP | KONT_DAG_SCHEME_OWNED;
+    if (!enable) d.flags &= ~KONT_DAG_METAL_HYBRID_LINEAGE;
+    d.generation = 1u;
+    d.dag_digest_fnv64 = kont_dag_desc_digest_fnv64(&d);
+    return kont_engine_install_dag(eng, KONT_REGIME_MIXED, 1, &d);
+}
+
 static int verify_metal_hybrid_lineage_gqa_once(uint32_t B, uint32_t n_repos, uint32_t shared_toks) {
     kont_model_t *m = kont_model_create_hybrid_ssm(
         4u, 1024u, 16u, 4u, 1u,
@@ -709,12 +719,9 @@ static int verify_metal_hybrid_lineage_gqa_once(uint32_t B, uint32_t n_repos, ui
         child_tok[b] = (int32_t)((b * 41u + 9u) % m->vocab_size);
     }
 
-    /* Run Split-8 baseline vs Lineage-GQA via compiled execution policy hot-swap */
+    /* Run Split-8 baseline (lineage DAG flag OFF) vs Lineage-GQA (DAG flag ON) */
     if (ok) {
-        kont_compiled_policy_t pol_s8, pol_lin;
-        kont_compiled_policy_default(&pol_s8, 1u);
-        pol_s8.fusion_flags &= ~KONT_POL_HYBRID_LINEAGE_GQA;
-        if (!kont_engine_hotswap_policy(eng_s8, KONT_REGIME_MIXED, 1, &pol_s8)) ok = 0;
+        if (!set_hybrid_lineage_dag(eng_s8, 0)) ok = 0;
         kont_batch_reset(bc);
         for (uint32_t b = 0u; b < B; ++b) kont_batch_push(bc, seqs_s8[b], child_pos[b], child_tok[b], NULL);
         if (ok && kont_engine_batch_exec(eng_s8, bc, 1, 1) != (int32_t)B) {
@@ -727,9 +734,7 @@ static int verify_metal_hybrid_lineage_gqa_once(uint32_t B, uint32_t n_repos, ui
             }
         }
 
-        kont_compiled_policy_default(&pol_lin, 1u);
-        pol_lin.fusion_flags |= KONT_POL_HYBRID_LINEAGE_GQA;
-        if (ok && !kont_engine_hotswap_policy(eng_lin, KONT_REGIME_MIXED, 1, &pol_lin)) ok = 0;
+        if (ok && !set_hybrid_lineage_dag(eng_lin, 1)) ok = 0;
         kont_batch_reset(bc);
         for (uint32_t b = 0u; b < B; ++b) kont_batch_push(bc, seqs_lin[b], child_pos[b], child_tok[b], NULL);
         if (ok && kont_engine_batch_exec(eng_lin, bc, 1, 1) != (int32_t)B) ok = 0;
@@ -843,22 +848,15 @@ double kont_bench_hybrid_ssm_simd_lineage_ms(const char *backend_name,
 
     double elapsed_ms = -1.0;
     if (ok) {
-        if (!is_cpu) {
-            kont_compiled_policy_t pol;
-            kont_compiled_policy_default(&pol, 1u);
-            if (mode == 0) pol.fusion_flags &= ~KONT_POL_HYBRID_LINEAGE_GQA;
-            else           pol.fusion_flags |= KONT_POL_HYBRID_LINEAGE_GQA;
-            if (!kont_engine_hotswap_policy(eng, KONT_REGIME_MIXED, 1, &pol)) ok = 0;
-        }
+        if (!is_cpu && !set_hybrid_lineage_dag(eng, (mode != 0))) ok = 0;
         /* 1 warmup step */
         kont_batch_reset(bc);
         for (uint32_t b = 0u; b < batch_size; ++b) {
             kont_batch_push(bc, seqs[b], aligned_ctx, (int32_t)((b * 7u + 1u) % m->vocab_size), NULL);
         }
-        int32_t wr = !ok ? 0
-            : (is_cpu
-               ? kont_cpu_hybrid_ssm_batch_exec_ex(m, bc, 1, 1, (mode == 0) ? 1u : 0u, (mode == 0) ? 1 : 0)
-               : kont_engine_batch_exec(eng, bc, 1, 1));
+        int32_t wr = !ok ? 0 : (is_cpu
+            ? kont_cpu_hybrid_ssm_batch_exec_ex(m, bc, 1, 1, (mode == 0) ? 1u : 0u, (mode == 0) ? 1 : 0)
+            : kont_engine_batch_exec(eng, bc, 1, 1));
         if (wr == (int32_t)batch_size) {
             uint64_t saved0 = kont_engine_lineage_slabs_saved(eng);
             struct timespec ts0, ts1;

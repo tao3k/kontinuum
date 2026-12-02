@@ -734,11 +734,17 @@ static int exec_hybrid_layer_cpu(const hybrid_layer_exec_env_t *e,
             ? (float *)(bc->spec_ssm_ring + (size_t)ssm_slot * e->ssm_layer_b) : NULL;
 
         ssm_conv_task_ctx_t cctx = { m, lw, bc, sc, cache_slot, e->n_chains, e->n_ch_tiles, ring_layer_base, e->ring_row_stride_f32 };
-        kont_cpu_pool_parallel_for_tasks(ssm_conv_worker, &cctx, e->n_chains * e->n_ch_tiles,
-                                         (uint64_t)B * D_qkv * m->ssm_conv_kernel * 4ULL, e->max_threads, e->force_par);
+        uint64_t conv_ops = (uint64_t)B * D_qkv * m->ssm_conv_kernel * 4ULL;
+        int conv_par = (e->max_threads != 1u) && (e->force_par || kont_dag_cpu_ssm_parallel(&bc->active_dag, conv_ops));
+        kont_cpu_pool_parallel_for_tasks_ex(ssm_conv_worker, &cctx, e->n_chains * e->n_ch_tiles,
+                                            conv_ops, (uint64_t)bc->active_dag.cpu_ssm_min_ops,
+                                            conv_par ? e->max_threads : 1u, conv_par);
         ssm_deltanet_task_ctx_t dctx = { m, lw, bc, sc, cache_slot, e->n_chains, e->force_scalar, ring_layer_base, e->ring_row_stride_f32 };
-        kont_cpu_pool_parallel_for_tasks(ssm_deltanet_worker, &dctx, e->n_chains * n_h,
-                                         (uint64_t)B * n_h * d_k * d_v * 6ULL, e->max_threads, e->force_par);
+        uint64_t dn_ops = (uint64_t)B * n_h * d_k * d_v * 6ULL;
+        int dn_par = (e->max_threads != 1u) && (e->force_par || kont_dag_cpu_ssm_parallel(&bc->active_dag, dn_ops));
+        kont_cpu_pool_parallel_for_tasks_ex(ssm_deltanet_worker, &dctx, e->n_chains * n_h,
+                                            dn_ops, (uint64_t)bc->active_dag.cpu_ssm_min_ops,
+                                            dn_par ? e->max_threads : 1u, dn_par);
         if (!e->compute_logits && is_final_exec) return 1;
 
         const float *o_primal = sc->o_all, *o_wo = sc->o_all;
@@ -799,8 +805,11 @@ static int exec_hybrid_layer_cpu(const hybrid_layer_exec_env_t *e,
         if (!e->compute_logits && is_final_exec) return 1;
 
         ssm_gqa_task_ctx_t gctx = { m, bc, sc, cache_slot };
-        kont_cpu_pool_parallel_for_tasks(ssm_gqa_attend_worker, &gctx, B * m->n_heads,
-                                         max_pos_sum * (uint64_t)m->n_heads * m->head_dim * 4ULL, e->max_threads, e->force_par);
+        uint64_t gqa_ops = max_pos_sum * (uint64_t)m->n_heads * m->head_dim * 4ULL;
+        int gqa_par = (e->max_threads != 1u) && (e->force_par || kont_dag_cpu_gqa_parallel(&bc->active_dag, gqa_ops));
+        kont_cpu_pool_parallel_for_tasks_ex(ssm_gqa_attend_worker, &gctx, B * m->n_heads,
+                                            gqa_ops, (uint64_t)bc->active_dag.cpu_gqa_min_ops,
+                                            gqa_par ? e->max_threads : 1u, gqa_par);
         if (m->has_attn_q_gate) qwen35_apply_sigmoid_gate_f32(bc->XB, sc->q_gate, (size_t)B * qdim);
         const float *o_in = bc->XB;
         if (use_fwht && m->hadamard_signs_qdim) {

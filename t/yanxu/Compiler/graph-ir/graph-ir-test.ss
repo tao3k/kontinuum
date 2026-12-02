@@ -7,7 +7,6 @@
         (prefix-in :clan/poo/testing/property pbt.)
         (prefix-in :clan/poo/testing/property/generator gen.)
         (only-in :clan/poo/testing/property/test require-passed)
-        :tao3k/kontinuum/compiler/graph-ir/dag-lower
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/csrc/ffi
@@ -184,102 +183,25 @@
         (require-passed rep-fusion)
         (require-passed rep-mlir)))
 
-    (test-case "Official :clan/poo/testing/property PBT (120 cases): ADR-0039 Scheme DAG lowering + live C11 hotswap round-trip"
-      (let* ((m     (c-kont-model-create 2 64 4 2 128 64 16 39001))
-             (arena (c-kont-arena-create 32 (c-kont-model-kv-block-bytes m)))
-             (eng   (c-kont-engine-create "cpu" m arena 8 64))
-             (prev-pid (c-kont-engine-active-plan-id eng))
-             (epoch-box (box 1))
-             (gen-bool  (gen.generator-elements '(#f #t)))
-             (gen-ov    (gen.generator-elements '(#f 0 1)))
-             (gen-dag
-              (gen.generator-sequence
-                (list (gen.generator-integer-range 0 4)              ;; attn-kind
-                      (gen.generator-integer-range 0 1)              ;; ffn-kind
-                      (gen.generator-integer-range 1 8)              ;; n-layers
-                      (gen.generator-elements '("cpu" "metal" "cuda"))
-                      gen-bool                                       ;; require-0ulp?
-                      (gen.generator-integer-range 4 32)             ;; hw-b-ridge
-                      (gen.generator-integer-range 0 2)              ;; regime
-                      gen-ov                                         ;; fast-b1-decode override (adversarial!)
-                      gen-ov                                         ;; fused-qkv override
-                      gen-ov                                         ;; metal-moe-4sg override
-                      (gen.generator-integer-range 0 255))))         ;; raw bucket mask (tests 0x3F clamp)
-             (spec-dag
-              (pbt.make-specification
-                (lambda (v) (and (list? v) (= (length v) 11)))
-                (lambda (v) (+ (list-ref v 2) (list-ref v 5)))))
-             (rep-dag
-              (pbt.check-property gen-dag
-                (lambda (tup)
-                  (let* ((attn  (list-ref tup 0))
-                         (ffn   (list-ref tup 1))
-                         (nl    (list-ref tup 2))
-                         (bk    (list-ref tup 3))
-                         (req0? (list-ref tup 4))
-                         (ridge (list-ref tup 5))
-                         (reg   (list-ref tup 6))
-                         (ov-f  (list-ref tup 7))
-                         (ov-q  (list-ref tup 8))
-                         (ov-4  (list-ref tup 9))
-                         (bmask (list-ref tup 10))
-                         (ep    (unbox epoch-box))
-                         (_     (set-box! epoch-box (+ ep 1)))
-                         (ovs   (filter cdr
-                                        (list (cons 'fast-b1-decode ov-f)
-                                              (cons 'fused-qkv ov-q)
-                                              (cons 'metal-moe-4sg ov-4)
-                                              (cons 'graph-bucket-mask bmask))))
-                         (pol   (compile-dag-policy attn ffn nl 64 0 bk req0? ridge reg ep ovs))
-                         (flags (compiled-dag-policy-fusion-flags pol))
-                         (dg    (compiled-dag-policy-dag-ir-digest pol))
-                         (orig  (compiled-dag-policy-original-dispatches pol))
-                         (fused (compiled-dag-policy-fused-dispatches pol))
-                         (saved (compiled-dag-policy-saved-dispatches pol))
-                         (rc    (c-kont-engine-hotswap-compiled-plan
-                                  eng
-                                  (compiled-dag-policy-regime pol)
-                                  (if req0? 1 0)
-                                  flags
-                                  (compiled-dag-policy-graph-bucket-mask pol)
-                                  (compiled-dag-policy-moe-4sg-min-b pol)
-                                  (compiled-dag-policy-moe-4sg-min-n pol)
-                                  (compiled-dag-policy-moe-fused-rms-min-b pol)
-                                  (compiled-dag-policy-fused-qkv-max-b pol)
-                                  (compiled-dag-policy-cpu-parallel-min-work pol)
-                                  ep
-                                  dg))
-                         (new-pid (c-kont-engine-active-plan-id eng))
-                         (c-flags (c-kont-engine-active-policy-flags eng))
-                         (c-epoch (c-kont-engine-active-policy-epoch eng))
-                         (c-dg    (c-kont-engine-active-policy-digest eng))
-                         (c-rc    (c-kont-engine-active-plan-refcount eng))
-                         (ok?
-                          (and (= rc 1)
-                               (> new-pid prev-pid)
-                               (= c-rc 1)
-                               (= c-flags flags)
-                               (= c-epoch ep)
-                               (= c-dg dg)
-                               (> dg 0)
-                               ;; Fail-closed AuditNonDowngrade: require-0ulp? ALWAYS clears FAST_B1_DECODE
-                               (or (not req0?)
-                                   (= (bitwise-and c-flags +pol-fast-b1-decode+) 0))
-                               (<= (compiled-dag-policy-graph-bucket-mask pol) +pol-default-graph-buckets+)
-                               (> (compiled-dag-policy-moe-4sg-min-b pol) 0)
-                               (> (compiled-dag-policy-cpu-parallel-min-work pol) 0)
-                               (= saved (- orig fused))
-                               (> fused 0))))
-                    (set! prev-pid new-pid)
-                    ok?))
-                spec-dag
-                name: 'scheme-dag-policy-lowering-and-c11-hotswap
-                cases: 120 seed: 20260439)))
-        (c-kont-engine-destroy eng)
-        (check (c-kont-arena-live-blocks arena) => 0)
-        (c-kont-arena-destroy arena)
-        (c-kont-model-destroy m)
-        (require-passed rep-dag)))
+    (test-case "Scheme Compute DAG lowerer preserves custody, non-zero FNV-64 digest, and repair == cold parity"
+      (let* ((mod (.get Compiler graph-ir))
+             (compile-dag (.get mod compile-scheme-dag))
+             (repair-dag  (.get mod repair-scheme-dag))
+             (val-dag     (.get mod validate-lowered-dag))
+             (eq-dag?     (.get mod lowered-dag-equivalent?))
+             (dag-dig     (.get mod lowered-dag-digest))
+             (dag-gen     (.get mod lowered-dag-generation))
+             (d-audit     (compile-dag 'apple-metal #t 16 1 'mixed 'mla-moe 4 #f '()))
+             (d-fast      (compile-dag 'apple-metal #f 16 1 'mixed 'mla-moe 4 #f '()))
+             (d-rep       (repair-dag d-audit 'decode 8 #t 4 #f '()))
+             (d-cold      (compile-dag 'apple-metal #t 8 9 'decode 'mla-moe 4 #f '())))
+        (check (val-dag d-audit #t) => 'ok)
+        (check (val-dag d-fast  #f) => 'ok)
+        (check (val-dag d-fast  #t) => 'audit-custody-downgrade)
+        (check (> (dag-dig d-audit) 0) => #t)
+        (check (not (= (dag-dig d-audit) (dag-dig d-fast))) => #t)
+        (check (dag-gen d-rep) => 2)
+        (check (eq-dag? d-rep d-cold) => #t)))
 
     (test-case "ADR-0040 PBT: pure-Scheme spec-propose oracles match native C11 100% bit-exact (150 cases)"
       (let* ((gen-spec
@@ -447,7 +369,8 @@
                          (hists (make-vector bn '#()))
                          (s32s (make-vector bn (make-s32vector 1 0)))
                          (bs-specs (make-vector bn '(() . ())))
-                         (ojobs (make-vector bn #f)))
+                         (ojobs (make-vector bn #f))
+                         (pjobs (make-vector bn #f)))
                     (let lp ((i 0))
                       (when (< i bn)
                         (let ((h (make-vector 16 0))
@@ -469,7 +392,12 @@
                                                (vector 0.4 -0.2 0.1 0.3)
                                                (vector 0.5 0.5 0.5 0.5)
                                                (make-vector 17 127)
-                                               (+ 1 i))))
+                                               (+ 1 i)))
+                          (vector-set! pjobs i
+                                       (vector h (modulo i 3) (modulo i 2) 4 1024 2
+                                               (if (= (modulo i 2) 0) "metal" "cpu")
+                                               (= (modulo i 3) 0) (+ 8 (modulo i 16))
+                                               (modulo i 3) (+ 1 i))))
                         (lp (+ i 1))))
                     (let ((p1 (smp-parallel-propose-drafts hists 4 2 1))
                           (p4 (smp-parallel-propose-drafts hists 4 2 4))
@@ -478,12 +406,15 @@
                           (b1 (smp-parallel-compile-bitsets 1024 bs-specs 1))
                           (b4 (smp-parallel-compile-bitsets 1024 bs-specs 4))
                           (o1 (smp-parallel-eval-oracles ojobs 1))
-                          (o4 (smp-parallel-eval-oracles ojobs 4)))
+                          (o4 (smp-parallel-eval-oracles ojobs 4))
+                          (d1 (smp-parallel-propose-and-plan pjobs 4 2 1))
+                          (d4 (smp-parallel-propose-and-plan pjobs 4 2 4)))
                       (and (equal? p1 p4)
                            (equal? p1 c1)
                            (equal? c1 c4)
                            (equal? b1 b4)
-                           (equal? o1 o4)))))
+                           (equal? o1 o4)
+                           (equal? d1 d4)))))
                 spec-smp
                 name: 'gambit-smp-host-prep-determinism
                 cases: 40 seed: 20260442)))

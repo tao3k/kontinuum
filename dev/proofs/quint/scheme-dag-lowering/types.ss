@@ -4,18 +4,18 @@
 
 (import (only-in :clan/poo/object .cc .get)
         (only-in :clan/poo/type define-type Type. Record))
-(export SchemeDagLoweringHotswapDescriptorType
-        SchemeDagLoweringHotswapProofScopeType)
+(export SchemeDagLoweringDescriptorType
+        SchemeDagLoweringProofScopeType)
 
-(define-type (SchemeDagLoweringHotswapDescriptorType @ Type.)
+(define-type (SchemeDagLoweringDescriptorType @ Type.)
   .element?: (lambda (v)
                (and (not (not v))
-                    (eq? (.get v model-id) 'scheme-dag-lowering-hotswap)
+                    (eq? (.get v model-id) 'scheme-dag-lowering)
                     (string? (.get v spec-file))
                     (string? (.get v adversarial-file))
                     (list? (.get v invariants)))))
 
-(define-type SchemeDagLoweringHotswapProofScopeType
-  (.cc (Record descriptor: [SchemeDagLoweringHotswapDescriptorType])
-       identity: 'scheme-dag-lowering-hotswap/scope
+(define-type SchemeDagLoweringProofScopeType
+  (.cc (Record descriptor: [SchemeDagLoweringDescriptorType])
+       identity: 'scheme-dag-lowering/scope
        sealed: #t))

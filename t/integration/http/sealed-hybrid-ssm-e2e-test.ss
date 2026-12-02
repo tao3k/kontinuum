@@ -87,7 +87,14 @@
           (check (%hget h "arch") => expected-arch)
           (check (%hget h "has_qk_norm") => #t)
           (check (%hget h "kv_dtype") => "q8_0")
-          (check (%hget h "batch_invariant_0ulp") => #t))
+          (check (%hget h "batch_invariant_0ulp") => #t)
+          (let ((dag (%hget h "scheme_dag")))
+            (check (hash-table? dag) => #t)
+            (check (%hget dag "owner") => "gerbil-scheme")
+            (check (%hget dag "scheme_owned") => #t)
+            (check (%hget dag "hot_loop_env_scans") => 0)
+            (check (%hget dag "require_0ulp") => #t)
+            (check (%hget dag "arch_kind") => "hybrid-ssm-moe")))
 
         ;; 2. /v1/models advertises the path-rename-invariant model ID
         (let-values (((stm rm) (%http-json port "GET" "/v1/models")))

@@ -346,41 +346,20 @@ typedef struct {
     _Atomic uint32_t refcount;
 } kont_exec_plan_impl_t;
 
-void kont_compiled_policy_default(kont_compiled_policy_t *out, uint8_t require_0ulp) {
-    if (!out) return;
-    memset(out, 0, sizeof(*out));
-    out->fusion_flags          = require_0ulp ? KONT_POL_DEFAULT_AUDIT_FLAGS : KONT_POL_DEFAULT_FAST_FLAGS;
-    out->graph_bucket_mask     = KONT_POL_DEFAULT_GRAPH_BUCKETS;
-    out->moe_4sg_min_b         = 16u;
-    out->moe_4sg_min_n         = 512u;
-    out->moe_fused_rms_min_b   = 8u;
-    out->fused_qkv_max_b       = 48u;
-    out->cpu_parallel_min_work = 786432u;
-    out->policy_epoch          = 0u;
-    out->graph_ir_digest       = 0ULL;
-}
-
-void kont_compiled_policy_normalize(kont_compiled_policy_t *pol, uint8_t require_0ulp) {
-    if (!pol) return;
-    /* Fail-closed custody (`AuditNonDowngrade`): Audit0ULP forbids FastCommodity B=1 decode. */
-    if (require_0ulp) {
-        pol->fusion_flags &= ~KONT_POL_FAST_B1_DECODE;
-    }
-    pol->graph_bucket_mask &= KONT_POL_DEFAULT_GRAPH_BUCKETS;
-    if (pol->moe_4sg_min_b == 0u)         pol->moe_4sg_min_b         = 16u;
-    if (pol->moe_4sg_min_n == 0u)         pol->moe_4sg_min_n         = 512u;
-    if (pol->moe_fused_rms_min_b == 0u)   pol->moe_fused_rms_min_b   = 8u;
-    if (pol->fused_qkv_max_b == 0u)       pol->fused_qkv_max_b       = 48u;
-    if (pol->cpu_parallel_min_work == 0u) pol->cpu_parallel_min_work = 786432u;
-}
-
 static kont_exec_plan_t *exec_plan_create(const kont_backend_ops_t *ops,
                                           void *backend_ctx,
                                           const kont_model_t *model,
                                           kont_exec_regime_t regime,
                                           uint8_t require_0ulp,
-                                          const kont_compiled_policy_t *policy) {
+                                          const kont_dag_desc_t *dag) {
     if (!ops || !model) return NULL;
+    kont_dag_desc_t resolved;
+    if (dag) {
+        if (!kont_dag_desc_validate(dag, require_0ulp)) return NULL;
+        resolved = *dag;
+    } else {
+        kont_dag_desc_init_default(&resolved, require_0ulp);
+    }
     kont_dtype_t wdt = (kont_dtype_t)model->weight_dtype;
     kont_dtype_t kvdt = (kont_dtype_t)kont_model_kv_dtype(model);
     if (require_0ulp) {
@@ -397,12 +376,7 @@ static kont_exec_plan_t *exec_plan_create(const kont_backend_ops_t *ops,
     impl->pub.weight_dtype         = wdt;
     impl->pub.regime               = regime;
     impl->pub.require_0ulp         = require_0ulp;
-    if (policy) {
-        impl->pub.policy = *policy;
-    } else {
-        kont_compiled_policy_default(&impl->pub.policy, require_0ulp);
-    }
-    kont_compiled_policy_normalize(&impl->pub.policy, require_0ulp);
+    impl->pub.dag                  = resolved;
     impl->pub.backend_data         = ops->plan_compile ? ops->plan_compile(backend_ctx, regime, require_0ulp) : NULL;
     impl->pub.destroy_backend_data = ops->plan_destroy;
     impl->pub._refcount_storage    = &impl->refcount;
@@ -572,14 +546,15 @@ int32_t kont_engine_zero_copy_arena(const kont_engine_t *eng) {
     return eng->ops->ctx_zero_copy_arena(eng->backend_ctx);
 }
 
-int32_t kont_engine_hotswap_policy(kont_engine_t *eng, int32_t regime, int32_t require_0ulp,
-                                   const kont_compiled_policy_t *policy) {
-    if (!eng || !eng->ops || !eng->model) return 0;
+int32_t kont_engine_install_dag(kont_engine_t *eng, int32_t regime,
+                                int32_t require_0ulp,
+                                const kont_dag_desc_t *dag) {
+    if (!eng || !eng->ops || !eng->model || !dag) return 0;
     if (regime < KONT_REGIME_DECODE || regime > KONT_REGIME_MIXED) return 0;
     kont_exec_plan_t *next = exec_plan_create(eng->ops, eng->backend_ctx, eng->model,
                                               (kont_exec_regime_t)regime,
                                               require_0ulp ? 1u : 0u,
-                                              policy);
+                                              dag);
     if (!next) return 0;
     pthread_mutex_lock(&eng->plan_lock);
     kont_exec_plan_t *old = eng->active_plan;
@@ -589,27 +564,90 @@ int32_t kont_engine_hotswap_policy(kont_engine_t *eng, int32_t regime, int32_t r
     return 1;
 }
 
-int32_t kont_engine_hotswap_plan(kont_engine_t *eng, int32_t regime, int32_t require_0ulp) {
-    return kont_engine_hotswap_policy(eng, regime, require_0ulp, NULL);
+int32_t kont_engine_install_scheme_dag(kont_engine_t *eng,
+                                       int32_t regime,
+                                       int32_t require_0ulp,
+                                       uint64_t dag_digest_fnv64,
+                                       uint32_t flags,
+                                       uint32_t cpu_gqa_min_ops,
+                                       uint32_t cpu_mla_min_ops,
+                                       uint32_t cpu_ssm_min_ops,
+                                       uint32_t metal_moe_4sg_min_batch,
+                                       uint32_t metal_moe_4sg_min_dim,
+                                       uint32_t metal_moe_rms_min_batch,
+                                       uint32_t metal_fused_swiglu_max_b,
+                                       uint32_t metal_multi_proj_max_b,
+                                       uint32_t cuda_graph_max_batch,
+                                       uint32_t generation) {
+    if ((flags & KONT_DAG_SCHEME_OWNED) == 0u) return 0;
+    if (metal_moe_4sg_min_batch > 0xFFFFu || metal_moe_4sg_min_dim > 0xFFFFu ||
+        metal_moe_rms_min_batch > 0xFFFFu || metal_fused_swiglu_max_b > 0xFFFFu ||
+        metal_multi_proj_max_b > 0xFFFFu || cuda_graph_max_batch > 0xFFFFu) {
+        return 0;
+    }
+    kont_dag_desc_t dag;
+    memset(&dag, 0, sizeof(dag));
+    dag.dag_digest_fnv64         = dag_digest_fnv64;
+    dag.flags                    = flags;
+    dag.cpu_gqa_min_ops          = cpu_gqa_min_ops;
+    dag.cpu_mla_min_ops          = cpu_mla_min_ops;
+    dag.cpu_ssm_min_ops          = cpu_ssm_min_ops;
+    dag.metal_moe_4sg_min_batch  = (uint16_t)metal_moe_4sg_min_batch;
+    dag.metal_moe_4sg_min_dim    = (uint16_t)metal_moe_4sg_min_dim;
+    dag.metal_moe_rms_min_batch  = (uint16_t)metal_moe_rms_min_batch;
+    dag.metal_fused_swiglu_max_b = (uint16_t)metal_fused_swiglu_max_b;
+    dag.metal_multi_proj_max_b   = (uint16_t)metal_multi_proj_max_b;
+    dag.cuda_graph_max_batch     = (uint16_t)cuda_graph_max_batch;
+    dag.generation               = generation;
+    return kont_engine_install_dag(eng, regime, require_0ulp, &dag);
 }
 
-int32_t kont_engine_hotswap_compiled_plan(kont_engine_t *eng, int32_t regime, int32_t require_0ulp,
-                                          uint32_t fusion_flags, uint32_t graph_bucket_mask,
-                                          uint32_t moe_4sg_min_b, uint32_t moe_4sg_min_n,
-                                          uint32_t moe_fused_rms_min_b, uint32_t fused_qkv_max_b,
-                                          uint32_t cpu_parallel_min_work, uint32_t policy_epoch,
-                                          uint64_t graph_ir_digest) {
-    kont_compiled_policy_t pol;
-    pol.fusion_flags          = fusion_flags;
-    pol.graph_bucket_mask     = graph_bucket_mask;
-    pol.moe_4sg_min_b         = moe_4sg_min_b;
-    pol.moe_4sg_min_n         = moe_4sg_min_n;
-    pol.moe_fused_rms_min_b   = moe_fused_rms_min_b;
-    pol.fused_qkv_max_b       = fused_qkv_max_b;
-    pol.cpu_parallel_min_work = cpu_parallel_min_work;
-    pol.policy_epoch          = policy_epoch;
-    pol.graph_ir_digest       = graph_ir_digest;
-    return kont_engine_hotswap_policy(eng, regime, require_0ulp, &pol);
+int32_t kont_engine_hotswap_plan(kont_engine_t *eng, int32_t regime, int32_t require_0ulp) {
+    if (!eng || !eng->ops || !eng->model) return 0;
+    if (regime < KONT_REGIME_DECODE || regime > KONT_REGIME_MIXED) return 0;
+    kont_dag_desc_t dag;
+    kont_dag_desc_init_default(&dag, require_0ulp ? 1u : 0u);
+    return kont_engine_install_dag(eng, regime, require_0ulp, &dag);
+}
+
+uint64_t kont_engine_active_dag_digest(const kont_engine_t *eng) {
+    if (!eng) return 0ULL;
+    kont_engine_t *m_eng = (kont_engine_t *)eng;
+    pthread_mutex_lock(&m_eng->plan_lock);
+    uint64_t dig = m_eng->active_plan ? m_eng->active_plan->dag.dag_digest_fnv64 : 0ULL;
+    pthread_mutex_unlock(&m_eng->plan_lock);
+    return dig;
+}
+
+uint32_t kont_engine_active_dag_flags(const kont_engine_t *eng) {
+    if (!eng) return 0u;
+    kont_engine_t *m_eng = (kont_engine_t *)eng;
+    pthread_mutex_lock(&m_eng->plan_lock);
+    uint32_t fl = m_eng->active_plan ? m_eng->active_plan->dag.flags : 0u;
+    pthread_mutex_unlock(&m_eng->plan_lock);
+    return fl;
+}
+
+uint32_t kont_engine_active_dag_generation(const kont_engine_t *eng) {
+    if (!eng) return 0u;
+    kont_engine_t *m_eng = (kont_engine_t *)eng;
+    pthread_mutex_lock(&m_eng->plan_lock);
+    uint32_t gen = m_eng->active_plan ? m_eng->active_plan->dag.generation : 0u;
+    pthread_mutex_unlock(&m_eng->plan_lock);
+    return gen;
+}
+
+int32_t kont_engine_active_dag_copy(const kont_engine_t *eng, kont_dag_desc_t *out) {
+    if (!eng || !out) return 0;
+    kont_engine_t *m_eng = (kont_engine_t *)eng;
+    pthread_mutex_lock(&m_eng->plan_lock);
+    int32_t ok = 0;
+    if (m_eng->active_plan) {
+        *out = m_eng->active_plan->dag;
+        ok = 1;
+    }
+    pthread_mutex_unlock(&m_eng->plan_lock);
+    return ok;
 }
 
 uint64_t kont_engine_active_plan_id(const kont_engine_t *eng) {
@@ -628,33 +666,6 @@ uint32_t kont_engine_active_plan_refcount(const kont_engine_t *eng) {
     uint32_t rc = kont_exec_plan_refcount(m_eng->active_plan);
     pthread_mutex_unlock(&m_eng->plan_lock);
     return rc;
-}
-
-uint32_t kont_engine_active_policy_flags(const kont_engine_t *eng) {
-    if (!eng) return 0u;
-    kont_engine_t *m_eng = (kont_engine_t *)eng;
-    pthread_mutex_lock(&m_eng->plan_lock);
-    uint32_t flags = m_eng->active_plan ? m_eng->active_plan->policy.fusion_flags : 0u;
-    pthread_mutex_unlock(&m_eng->plan_lock);
-    return flags;
-}
-
-uint32_t kont_engine_active_policy_epoch(const kont_engine_t *eng) {
-    if (!eng) return 0u;
-    kont_engine_t *m_eng = (kont_engine_t *)eng;
-    pthread_mutex_lock(&m_eng->plan_lock);
-    uint32_t ep = m_eng->active_plan ? m_eng->active_plan->policy.policy_epoch : 0u;
-    pthread_mutex_unlock(&m_eng->plan_lock);
-    return ep;
-}
-
-uint64_t kont_engine_active_policy_digest(const kont_engine_t *eng) {
-    if (!eng) return 0ULL;
-    kont_engine_t *m_eng = (kont_engine_t *)eng;
-    pthread_mutex_lock(&m_eng->plan_lock);
-    uint64_t dg = m_eng->active_plan ? m_eng->active_plan->policy.graph_ir_digest : 0ULL;
-    pthread_mutex_unlock(&m_eng->plan_lock);
-    return dg;
 }
 
 kont_exec_ticket_t kont_engine_submit_ticket(kont_engine_t *eng, kont_batch_ctx_t *bctx,

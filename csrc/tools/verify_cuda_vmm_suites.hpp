@@ -755,4 +755,106 @@ static int verify_cuda_mla_moe_cross_layer_fusion_0ulp(void) {
     return 0;
 }
 
+static int verify_cuda_scheme_dag_hotswap_0ulp(void) {
+    kont_model_t *m = kont_model_create_mla_moe(
+        2u, 128u, 4u, 48u, 32u, 16u, 8u, 2u, 96u, 64u, 64u, 8u, 24681ULL);
+    CHECK(m != NULL);
+    CHECK(kont_model_set_kv_dtype(m, (int32_t)KONT_DTYPE_Q8_0) == 0);
+    CHECK(kont_model_set_moe_routing_kind(m, (uint32_t)KONT_MOE_ROUTE_SIGMOID_BIAS) == 0);
+
+    const uint32_t B = 4u, V = m->vocab_size;
+    kont_arena_t *a = kont_arena_create(32u, kont_model_kv_block_bytes(m));
+    kont_engine_t *e = kont_engine_create("cuda", m, a, B, 32u);
+    kont_batch_ctx_t *bc = kont_batch_ctx_create(m, B, 32u);
+    CHECK(a && e && bc);
+
+    /* 1. Fail-closed custody non-downgrade, OOB ceiling, and forged digest rejections. */
+    uint32_t fl_fused = KONT_DAG_DEFAULT_FLAGS | KONT_DAG_REQUIRE_0ULP | KONT_DAG_SCHEME_OWNED;
+    uint64_t dig_fused = kont_dag_desc_compute_digest_fields(
+        fl_fused, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+        KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_MOE_4SG_MIN_B,
+        KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM, KONT_DAG_DEFAULT_MOE_RMS_MIN_B,
+        KONT_DAG_DEFAULT_SWIGLU_MAX_B, KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B, 32u);
+    CHECK(kont_engine_install_scheme_dag(
+        e, KONT_REGIME_MIXED, 1, dig_fused, fl_fused,
+        KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+        KONT_DAG_DEFAULT_MOE_4SG_MIN_B, KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM, KONT_DAG_DEFAULT_MOE_RMS_MIN_B,
+        KONT_DAG_DEFAULT_SWIGLU_MAX_B, KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B, 32u, 7u) == 1);
+    CHECK(kont_engine_active_dag_digest(e) == dig_fused);
+    CHECK(kont_engine_active_dag_flags(e) == fl_fused);
+    CHECK(kont_engine_active_dag_generation(e) == 7u);
+
+    /* Custody downgrade (missing KONT_DAG_REQUIRE_0ULP under require_0ulp=1) MUST fail closed. */
+    uint32_t fl_fast = KONT_DAG_DEFAULT_FLAGS | KONT_DAG_SCHEME_OWNED;
+    uint64_t dig_fast = kont_dag_desc_compute_digest_fields(
+        fl_fast, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+        KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_MOE_4SG_MIN_B,
+        KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM, KONT_DAG_DEFAULT_MOE_RMS_MIN_B,
+        KONT_DAG_DEFAULT_SWIGLU_MAX_B, KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B, 32u);
+    CHECK(kont_engine_install_scheme_dag(
+        e, KONT_REGIME_MIXED, 1, dig_fast, fl_fast,
+        KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+        KONT_DAG_DEFAULT_MOE_4SG_MIN_B, KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM, KONT_DAG_DEFAULT_MOE_RMS_MIN_B,
+        KONT_DAG_DEFAULT_SWIGLU_MAX_B, KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B, 32u, 8u) == 0);
+    /* OOB cuda_graph_max_batch > 32 and forged zero digest MUST fail closed. */
+    uint64_t dig_oob = kont_dag_desc_compute_digest_fields(
+        fl_fused, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+        KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_MOE_4SG_MIN_B,
+        KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM, KONT_DAG_DEFAULT_MOE_RMS_MIN_B,
+        KONT_DAG_DEFAULT_SWIGLU_MAX_B, KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B, 99u);
+    CHECK(kont_engine_install_scheme_dag(
+        e, KONT_REGIME_MIXED, 1, dig_oob, fl_fused,
+        KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+        KONT_DAG_DEFAULT_MOE_4SG_MIN_B, KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM, KONT_DAG_DEFAULT_MOE_RMS_MIN_B,
+        KONT_DAG_DEFAULT_SWIGLU_MAX_B, KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B, 99u, 8u) == 0);
+    CHECK(kont_engine_install_scheme_dag(
+        e, KONT_REGIME_MIXED, 1, 0ULL, fl_fused,
+        KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+        KONT_DAG_DEFAULT_MOE_4SG_MIN_B, KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM, KONT_DAG_DEFAULT_MOE_RMS_MIN_B,
+        KONT_DAG_DEFAULT_SWIGLU_MAX_B, KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B, 32u, 8u) == 0);
+    CHECK(kont_engine_active_dag_digest(e) == dig_fused);
+    CHECK(kont_engine_active_dag_generation(e) == 7u);
+
+    /* 2. Live hot-swap toggle of CUDA Graph Capture & Cross-Layer MoE RMSNorm -> memcmp == 0. */
+    std::vector<float> lg_fused((size_t)B * V), lg_unfused((size_t)B * V);
+    for (int mode = 0; mode <= 1; ++mode) {
+        uint32_t fl = fl_fused;
+        if (mode == 1) fl &= ~(KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS);
+        uint64_t dig = kont_dag_desc_compute_digest_fields(
+            fl, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+            KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_MOE_4SG_MIN_B,
+            KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM, KONT_DAG_DEFAULT_MOE_RMS_MIN_B,
+            KONT_DAG_DEFAULT_SWIGLU_MAX_B, KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B, mode ? 0u : 32u);
+        CHECK(kont_engine_install_scheme_dag(
+            e, KONT_REGIME_MIXED, 1, dig, fl,
+            KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+            KONT_DAG_DEFAULT_MOE_4SG_MIN_B, KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM, KONT_DAG_DEFAULT_MOE_RMS_MIN_B,
+            KONT_DAG_DEFAULT_SWIGLU_MAX_B, KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B,
+            mode ? 0u : 32u, (uint32_t)(10 + mode)) == 1);
+        kont_seq_t *seqs[4] = { NULL, NULL, NULL, NULL };
+        for (uint32_t b = 0u; b < B; ++b) { seqs[b] = kont_seq_create(a, 8u); CHECK(seqs[b] != NULL); }
+        for (uint32_t p = 0u; p < 3u; ++p) {
+            kont_batch_reset(bc);
+            for (uint32_t b = 0u; b < B; ++b) {
+                kont_batch_push(bc, seqs[b], p, (int32_t)((p * 11u + b * 5u + 1u) % V), NULL);
+            }
+            CHECK(kont_engine_batch_exec(e, bc, 1, (p == 2u) ? 1 : 0) == (int32_t)B);
+        }
+        float *dst = mode ? lg_unfused.data() : lg_fused.data();
+        for (uint32_t b = 0u; b < B; ++b) {
+            const float *lp = kont_engine_batch_logits_ptr(e, b);
+            CHECK(lp != NULL);
+            std::memcpy(dst + (size_t)b * V, lp, (size_t)V * sizeof(float));
+        }
+        for (uint32_t b = 0u; b < B; ++b) kont_seq_release_all(seqs[b]);
+    }
+    CHECK(std::memcmp(lg_fused.data(), lg_unfused.data(), (size_t)B * V * sizeof(float)) == 0);
+    kont_batch_ctx_destroy(bc);
+    kont_engine_destroy(e);
+    CHECK(kont_arena_live_blocks(a) == 0u);
+    kont_arena_destroy(a);
+    kont_model_destroy(m);
+    return 0;
+}
+
 #endif /* KONT_VERIFY_CUDA_VMM_SUITES_HPP */

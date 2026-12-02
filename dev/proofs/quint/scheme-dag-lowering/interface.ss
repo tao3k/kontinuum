@@ -5,17 +5,17 @@
 (import (only-in :clan/poo/object .def .o)
         "types.ss"
         (prefix-in "objects.ss" impl.))
-(export SchemeDagLoweringHotswapProof)
+(export SchemeDagLoweringProof)
 
-(.def SchemeDagLoweringHotswapProof
-  identity: 'scheme-dag-lowering-hotswap
+(.def SchemeDagLoweringProof
+  identity: 'scheme-dag-lowering
   tags: '(kontinuum
           kontinuum.layer.proof
           kontinuum.assurance.formal-quint
-          kontinuum.cap.scheme-dag-lowering-hotswap)
+          kontinuum.cap.scheme-dag-lowering)
   core:
   (.o admissions: (.o)
-      scope-contract: SchemeDagLoweringHotswapProofScopeType
+      scope-contract: SchemeDagLoweringProofScopeType
       exports:
-      (.o descriptor: impl.SchemeDagLoweringHotswapDescriptor))
+      (.o descriptor: impl.SchemeDagLoweringDescriptor))
   features: (.o))

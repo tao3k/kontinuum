@@ -21,7 +21,8 @@
         :tao3k/kontinuum/server/prefill-coalescer
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/multi-choice
-        :tao3k/kontinuum/server/online-cut-policy)
+        :tao3k/kontinuum/server/online-cut-policy
+        :tao3k/kontinuum/server/dag-compiler)
 
 (export build-health-payload
         build-models-payload
@@ -114,6 +115,7 @@
           ("online_cut_solver" #t)
           ("ascent_plas_admission" #t)
           ("online_exec_plan" (online-solver-health-plan))
+          ("scheme_dag" (scheme-dag-health-payload s.engine))
           ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
           ("c4_graph_kv" #t)
           ("kv_scope_isolation" #t)
@@ -176,6 +178,7 @@
             ("dfa" (dfa-cache-metrics))
             ("multi_choice" (multi-choice-metrics))
             ("online_solver" (online-solver-metrics))
+            ("scheme_dag" (scheme-dag-health-payload s.engine))
             ("ascent_scheduler" (ascent-scheduler-metrics))
             ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
             ("gpu_active_ms_total" gpu-act)

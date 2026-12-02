@@ -21,7 +21,7 @@
 ;;; Yuanxu test suites AND AOT True-SMP `gsc -O` binaries.
 
 (import :tao3k/kontinuum/runtime/concurrency/nursery
-        :tao3k/kontinuum/compiler/graph-ir/dag-lower
+        :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles
         :tao3k/kontinuum/csrc/ffi)
 
@@ -173,11 +173,11 @@
      w)
     w))
 
-;; Concurrent speculative draft proposal + pure-Scheme DAG policy lowering
-;; (`compile-dag-policy` from `compiler/graph-ir/dag-lower.ss`).
+;; Concurrent speculative draft proposal + pure-Scheme Compute DAG lowering
+;; (`compile-scheme-dag` from `compiler/graph-ir/dag-lowerer.ss`).
 ;; Each item in `req-vec` is
 ;; `(vector history-vec attn-kind ffn-kind n-layers hidden-dim weight-dtype backend-name require-0ulp? hw-b-ridge regime epoch)`.
-;; Returns vector of `(cons draft-vec compiled-dag-policy)`.
+;; Returns vector of `(cons draft-vec lowered-dag)`.
 (def (smp-parallel-propose-and-plan (req-vec : :vector)
                                     (max-w : :fixnum)
                                     (min-ngram : :fixnum)
@@ -189,18 +189,26 @@
             (attn-kind (vector-ref req 1))
             (ffn-kind (vector-ref req 2))
             (n-layers (vector-ref req 3))
-            (hidden-dim (vector-ref req 4))
-            (weight-dtype (vector-ref req 5))
+            (_hidden-dim (vector-ref req 4))
+            (_weight-dtype (vector-ref req 5))
             (backend-name (vector-ref req 6))
             (require-0ulp? (vector-ref req 7))
             (hw-b-ridge (vector-ref req 8))
-            (regime (vector-ref req 9))
+            (regime-code (vector-ref req 9))
             (epoch (vector-ref req 10))
+            (arch-kind (cond
+                         ((fx= attn-kind 1) 'mla-moe)
+                         ((fx= attn-kind 2) 'hybrid-ssm-moe)
+                         ((fx= ffn-kind 1)  'gqa-moe)
+                         (else              'gqa-dense)))
+            (regime-sym (cond
+                          ((fx= regime-code 0) 'decode)
+                          ((fx= regime-code 2) 'prefill)
+                          (else                'mixed)))
             (draft (oracle-spec-propose-ngram hist max-w min-ngram))
-            (pol (compile-dag-policy attn-kind ffn-kind n-layers hidden-dim
-                                     weight-dtype backend-name require-0ulp?
-                                     hw-b-ridge regime epoch '())))
-       (cons draft pol)))
+            (dag (compile-scheme-dag backend-name require-0ulp? hw-b-ridge
+                                     epoch regime-sym arch-kind n-layers #f '())))
+       (cons draft dag)))
    req-vec
    workers))
 

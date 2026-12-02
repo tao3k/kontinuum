@@ -1,0 +1,149 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Scheme-Lowered Compute DAG Execution Descriptor ABI (`csrc/include/kont_dag_desc.h`):
+ *   Single source of truth for per-graph compute-fusion, tiling, parallelism,
+ *   and graph-capture configuration lowered by compiled Gerbil Scheme
+ *   (`compiler/graph-ir/dag-lowerer.ss`) into the refcounted engine execution
+ *   graph. C/Metal/CUDA hot loops read ONLY this 64-byte cacheline-aligned
+ *   descriptor with ZERO per-layer `getenv()` scans.
+ */
+
+#ifndef KONT_DAG_DESC_H
+#define KONT_DAG_DESC_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Lowered Compute DAG execution feature flags (synthesized by Gerbil Scheme). */
+#define KONT_DAG_CPU_GQA_PARALLEL     (1u << 0)
+#define KONT_DAG_CPU_MLA_PARALLEL     (1u << 1)
+#define KONT_DAG_CPU_SSM_PARALLEL     (1u << 2)
+#define KONT_DAG_METAL_MLA_AMX        (1u << 3)
+#define KONT_DAG_METAL_MOE_FUSED_GU   (1u << 4)
+#define KONT_DAG_METAL_MOE_4SG        (1u << 5)
+#define KONT_DAG_METAL_MOE_FUSED_RMS  (1u << 6)
+#define KONT_DAG_METAL_HYBRID_LINEAGE (1u << 7)
+#define KONT_DAG_CUDA_GRAPH_CAPTURE   (1u << 8)
+#define KONT_DAG_CUDA_CROSS_LAYER_RMS (1u << 9)
+#define KONT_DAG_REQUIRE_0ULP         (1u << 10)
+#define KONT_DAG_METAL_FAST_B1_DECODE (1u << 11) /* FastCommodity only; fail-closed rejected under Audit0ULP */
+#define KONT_DAG_METAL_FUSED_QKV      (1u << 12)
+#define KONT_DAG_SCHEME_OWNED         (1u << 31)
+
+#define KONT_DAG_KNOWN_FLAGS_MASK \
+    (KONT_DAG_CPU_GQA_PARALLEL | KONT_DAG_CPU_MLA_PARALLEL | KONT_DAG_CPU_SSM_PARALLEL | \
+     KONT_DAG_METAL_MLA_AMX | KONT_DAG_METAL_MOE_FUSED_GU | KONT_DAG_METAL_MOE_4SG | \
+     KONT_DAG_METAL_MOE_FUSED_RMS | KONT_DAG_METAL_HYBRID_LINEAGE | \
+     KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS | \
+     KONT_DAG_REQUIRE_0ULP | KONT_DAG_METAL_FAST_B1_DECODE | \
+     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_SCHEME_OWNED)
+
+#define KONT_DAG_DEFAULT_FLAGS \
+    (KONT_DAG_CPU_GQA_PARALLEL | KONT_DAG_CPU_MLA_PARALLEL | KONT_DAG_CPU_SSM_PARALLEL | \
+     KONT_DAG_METAL_MLA_AMX | KONT_DAG_METAL_MOE_FUSED_GU | KONT_DAG_METAL_MOE_4SG | \
+     KONT_DAG_METAL_MOE_FUSED_RMS | KONT_DAG_METAL_HYBRID_LINEAGE | \
+     KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS | \
+     KONT_DAG_METAL_FUSED_QKV)
+
+/* Hardware ceiling bounds enforced fail-closed by `kont_dag_desc_validate`. */
+#define KONT_DAG_MAX_CPU_MIN_OPS          67108864u /* 64M ops upper safety cap */
+#define KONT_DAG_MAX_METAL_SWIGLU_BATCH   64u
+#define KONT_DAG_MAX_METAL_MULTI_BATCH    64u
+#define KONT_DAG_MAX_CUDA_GRAPH_BATCH     32u
+#define KONT_DAG_MAX_METAL_MOE_BATCH      256u
+#define KONT_DAG_MAX_METAL_MOE_DIM        16384u
+
+/* Default silicon-calibrated thresholds (Apple Silicon / Portable SMP / CUDA SM90). */
+#define KONT_DAG_DEFAULT_CPU_MIN_OPS      786432u
+#define KONT_DAG_DEFAULT_MOE_4SG_MIN_B    16u
+#define KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM  512u
+#define KONT_DAG_DEFAULT_MOE_RMS_MIN_B    8u
+#define KONT_DAG_DEFAULT_SWIGLU_MAX_B     16u
+#define KONT_DAG_DEFAULT_MULTI_PROJ_MAX_B 48u
+#define KONT_DAG_DEFAULT_CUDA_GRAPH_MAX_B 32u
+
+typedef struct kont_dag_desc {
+    uint64_t dag_digest_fnv64;          /* Canonical FNV-64 over flags + thresholds */
+    uint32_t flags;                     /* KONT_DAG_* bitmask */
+    uint32_t cpu_gqa_min_ops;           /* Min ops before CPU GQA pool wakeup (0 = always) */
+    uint32_t cpu_mla_min_ops;           /* Min ops before CPU MLA pool wakeup (0 = always) */
+    uint32_t cpu_ssm_min_ops;           /* Min ops before CPU SSM pool wakeup (0 = always) */
+    uint16_t metal_moe_4sg_min_batch;   /* Min batch B for Metal 4sg 8x64 MoE (>= 1) */
+    uint16_t metal_moe_4sg_min_dim;     /* Min N_per_exp for Metal 4sg 8x64 MoE */
+    uint16_t metal_moe_rms_min_batch;   /* Min batch B for Metal fused MoE Reduce+RMSNorm (>= 1) */
+    uint16_t metal_fused_swiglu_max_b;  /* Max batch B for Metal fused Gate+Up+SwiGLU */
+    uint16_t metal_multi_proj_max_b;    /* Max batch B for Metal fused Multi-Proj */
+    uint16_t cuda_graph_max_batch;      /* Max bucketed batch B for CUDA Graph capture */
+    uint32_t generation;                /* Monotonic Scheme DAG compiler generation */
+    uint32_t _reserved;
+} kont_dag_desc_t;
+
+/* Pure C11 canonical FNV-64 DAG digest (exact match with Scheme `scheme-dag-digest-fnv64`). */
+uint64_t kont_dag_desc_digest_fnv64(const kont_dag_desc_t *dag);
+
+/* Populate canonical default DAG descriptor with computed digest (`KONT_DAG_SCHEME_OWNED` clear). */
+void     kont_dag_desc_init_default(kont_dag_desc_t *out, uint8_t require_0ulp);
+
+/* Fail-closed DAG descriptor validator: rejects unknown flags, custody downgrade, out-of-range
+ * thresholds, zero digest, or mismatched canonical digest. Returns 1 if valid, 0 otherwise. */
+int32_t  kont_dag_desc_validate(const kont_dag_desc_t *dag, uint8_t require_0ulp);
+
+/* Flat-argument canonical digest helper for cross-language Scheme <-> C11 FFI verification. */
+uint64_t kont_dag_desc_compute_digest_fields(uint32_t flags,
+                                             uint32_t cpu_gqa_min_ops,
+                                             uint32_t cpu_mla_min_ops,
+                                             uint32_t cpu_ssm_min_ops,
+                                             uint32_t metal_moe_4sg_min_batch,
+                                             uint32_t metal_moe_4sg_min_dim,
+                                             uint32_t metal_moe_rms_min_batch,
+                                             uint32_t metal_fused_swiglu_max_b,
+                                             uint32_t metal_multi_proj_max_b,
+                                             uint32_t cuda_graph_max_batch);
+
+/* O(1) L1-cached hot-loop DAG predicates (ZERO `getenv()` scans). */
+static inline int kont_dag_cpu_gqa_parallel(const kont_dag_desc_t *d, uint64_t ops) {
+    if (!d || !(d->flags & KONT_DAG_CPU_GQA_PARALLEL)) return 0;
+    return (ops >= (uint64_t)d->cpu_gqa_min_ops) ? 1 : 0;
+}
+
+static inline int kont_dag_cpu_mla_parallel(const kont_dag_desc_t *d, uint64_t ops) {
+    if (!d || !(d->flags & KONT_DAG_CPU_MLA_PARALLEL)) return 0;
+    return (ops >= (uint64_t)d->cpu_mla_min_ops) ? 1 : 0;
+}
+
+static inline int kont_dag_cpu_ssm_parallel(const kont_dag_desc_t *d, uint64_t ops) {
+    if (!d || !(d->flags & KONT_DAG_CPU_SSM_PARALLEL)) return 0;
+    return (ops >= (uint64_t)d->cpu_ssm_min_ops) ? 1 : 0;
+}
+
+static inline int kont_dag_metal_moe_4sg(const kont_dag_desc_t *d, uint32_t N_per_exp, uint32_t B) {
+    if (!d || !(d->flags & KONT_DAG_METAL_MOE_4SG)) return 0;
+    return (B >= (uint32_t)d->metal_moe_4sg_min_batch &&
+            N_per_exp >= (uint32_t)d->metal_moe_4sg_min_dim) ? 1 : 0;
+}
+
+static inline int kont_dag_metal_moe_fused_rms(const kont_dag_desc_t *d, uint32_t B) {
+    if (!d || !(d->flags & KONT_DAG_METAL_MOE_FUSED_RMS)) return 0;
+    return (B >= (uint32_t)d->metal_moe_rms_min_batch) ? 1 : 0;
+}
+
+static inline int kont_dag_metal_fast_b1_allowed(const kont_dag_desc_t *d, int deterministic_gemm) {
+    if (deterministic_gemm || !d) return 0;
+    if ((d->flags & KONT_DAG_REQUIRE_0ULP) != 0u) return 0;
+    return ((d->flags & KONT_DAG_METAL_FAST_B1_DECODE) != 0u) ? 1 : 0;
+}
+
+static inline int kont_dag_metal_fused_qkv_allowed(const kont_dag_desc_t *d, uint32_t B) {
+    if (!d || !(d->flags & KONT_DAG_METAL_FUSED_QKV)) return 0;
+    return (B <= (uint32_t)d->metal_multi_proj_max_b) ? 1 : 0;
+}
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KONT_DAG_DESC_H */

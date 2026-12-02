@@ -4,13 +4,13 @@
  * CBMC_FLAGS: --mm pso --bounds-check --signed-overflow-check --unsigned-overflow-check --unwind 8 --unwinding-assertions
  * CBMC_MUTANTS: MUTANT_ALLOW_FAST_UNDER_AUDIT MUTANT_FREE_PLAN_WHILE_PINNED MUTANT_RELAXED_PLAN_PUBLISH
  *
- * ADR-0039 Weak-Memory PSO CBMC Proof of Scheme-Compiled Execution-DAG Policy
- * Normalization & Refcounted Atomic Plan Hot-Swap (`kont_compiled_policy_normalize`
- * + `kont_engine_hotswap_compiled_plan` in `csrc/core/registry.c`):
- *   - Models concurrent Scheme Control-Plane Writer (normalizing & publishing
- *     compiled DAG policy into slot 1, swapping `g_active_slot`, releasing slot 0)
+ * Weak-Memory PSO CBMC Proof of Scheme-Lowered Compute DAG Custody
+ * Normalization & Refcounted Atomic Engine Hot-Swap (`kont_dag_desc_validate`
+ * + `kont_engine_install_scheme_dag` in `csrc/core/registry.c`):
+ *   - Models concurrent Scheme Control-Plane Writer (validating & publishing
+ *     lowered Compute DAG into slot 1, swapping `g_active_slot`, releasing slot 0)
  *     and Execution-Plane Reader (pinning active slot refcount, executing under
- *     pinned policy, verifying PSO visibility + fail-closed `AuditNonDowngrade`,
+ *     pinned DAG, verifying PSO visibility + fail-closed `AuditNonDowngrade`,
  *     then releasing refcount and reclaiming only when `refcount == 0`).
  *   - Uses explicit scalar slot symbols `g_p0_*` / `g_p1_*` so CBMC `--mm pso`
  *     explores all write-write store-buffer reorderings.
@@ -18,25 +18,24 @@
  *     1. Zero use-after-free: reader NEVER observes `freed != 0` while pinned.
  *     2. Exact refcount conservation: old slot is freed iff its refcount hits 0
  *        after BOTH swap and reader release; active slot stays live (`ref >= 1`).
- *     3. Fail-closed `AuditNonDowngrade`: `require_0ulp == 1` ALWAYS masks off
- *        `KONT_POL_FAST_B1_DECODE` even under arbitrary nondeterministic input flags.
+ *     3. Fail-closed `AuditNonDowngrade`: `require_0ulp == 1` ALWAYS excludes
+ *        `KONT_DAG_METAL_FAST_B1_DECODE` even under arbitrary nondeterministic input flags.
  *     4. PSO publish visibility: once reader observes `g_active_slot == 1`, all
- *        compiled policy fields (`plan_id`, `flags`, `digest`) are fully visible.
+ *        lowered DAG fields (`plan_id`, `flags`, `digest`) are fully visible.
  *   - All 3 negative-control mutants are caught by CBMC (`rc=10`).
  */
 
 #include <assert.h>
 #include <stdint.h>
 
-#define KONT_POL_FAST_B1_DECODE        (1u << 9)
-#define KONT_POL_DEFAULT_GRAPH_BUCKETS 0x3Fu
+#define KONT_DAG_METAL_FAST_B1_DECODE  (1u << 11)
 
 extern uint32_t nondet_uint(void);
 extern uint8_t  nondet_uchar(void);
 
 /* Slot 0 (initial active plan) and Slot 1 (hot-swapped Scheme-compiled DAG plan). */
 static uint64_t g_p0_id     = 1u;
-static uint32_t g_p0_flags  = 0x8DFFu; /* Audit0ULP default (FAST bit clear) */
+static uint32_t g_p0_flags  = 0x17FFu; /* Audit0ULP default (FAST_B1_DECODE bit 11 clear) */
 static uint8_t  g_p0_req0   = 1u;
 static uint64_t g_p0_digest = 0x1111u;
 static uint32_t g_p0_ref    = 1u;
@@ -80,7 +79,7 @@ static uint32_t normalize_flags(uint32_t raw_flags, uint8_t req0) {
     uint32_t flags = raw_flags & 0xFFFFu;
 #ifndef MUTANT_ALLOW_FAST_UNDER_AUDIT
     if (req0) {
-        flags &= ~KONT_POL_FAST_B1_DECODE;
+        flags &= ~KONT_DAG_METAL_FAST_B1_DECODE;
     }
 #endif
     return flags;
@@ -172,7 +171,7 @@ static void execution_plane_reader(void) {
         assert(g_p1_id == 2u);
         assert(g_p1_digest == 0x2222u);
         if (g_p1_req0) {
-            assert((g_p1_flags & KONT_POL_FAST_B1_DECODE) == 0u);
+            assert((g_p1_flags & KONT_DAG_METAL_FAST_B1_DECODE) == 0u);
         }
     }
     return;
@@ -188,14 +187,14 @@ static void execution_plane_reader(void) {
         assert(g_p0_id == 1u);
         assert(g_p0_digest == 0x1111u);
         if (g_p0_req0) {
-            assert((g_p0_flags & KONT_POL_FAST_B1_DECODE) == 0u);
+            assert((g_p0_flags & KONT_DAG_METAL_FAST_B1_DECODE) == 0u);
         }
     } else {
         assert(g_p1_freed == 0u);
         assert(g_p1_id == 2u);
         assert(g_p1_digest == 0x2222u);
         if (g_p1_req0) {
-            assert((g_p1_flags & KONT_POL_FAST_B1_DECODE) == 0u);
+            assert((g_p1_flags & KONT_DAG_METAL_FAST_B1_DECODE) == 0u);
         }
     }
 

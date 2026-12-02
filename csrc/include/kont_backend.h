@@ -11,6 +11,7 @@
 #ifndef KONT_BACKEND_H
 #define KONT_BACKEND_H
 
+#include "kont_dag_desc.h"
 #include "kont_tensor.h"
 
 #include <stddef.h>
@@ -98,67 +99,20 @@ typedef struct kont_kernel_entry {
     void             *impl_handle;
 } kont_kernel_entry_t;
 
-/* ADR-0039: Scheme-Compiled Execution Policy (`kont_compiled_policy_t`).
- * Compiled once in Scheme (`compiler/graph-ir/plan-lower.ss` + `kernel/tile-schedule/funcs.ss`),
- * embedded immutably inside refcounted `kont_exec_plan_t`, and read in O(1) on C/Metal/CUDA
- * hot loops with ZERO per-layer `getenv()` calls and ZERO shadow heuristics.
- * Fail-closed custody (`AuditNonDowngrade`): `require_0ulp != 0` unconditionally clears
- * `KONT_POL_FAST_B1_DECODE` inside `kont_compiled_policy_normalize`. */
-#define KONT_POL_FUSED_QKV             (1u << 0)
-#define KONT_POL_FUSED_SWIGLU          (1u << 1)
-#define KONT_POL_FUSED_MOE_FFN         (1u << 2)
-#define KONT_POL_FUSED_MOE_RMSNORM     (1u << 3)
-#define KONT_POL_FORCE_MOE_RMSNORM     (1u << 4)
-#define KONT_POL_METAL_MOE_4SG_AUTO    (1u << 5)
-#define KONT_POL_METAL_MOE_4SG_FORCE   (1u << 6)
-#define KONT_POL_METAL_MLA_AMX         (1u << 7)
-#define KONT_POL_METAL_DIRECT_A_64     (1u << 8)
-#define KONT_POL_FAST_B1_DECODE        (1u << 9)
-#define KONT_POL_HYBRID_LINEAGE_GQA    (1u << 10)
-#define KONT_POL_CPU_GQA_OPT           (1u << 11)
-#define KONT_POL_CPU_GQA_FORCE_PAR     (1u << 12)
-#define KONT_POL_CPU_MLA_MOE_OPT       (1u << 13)
-#define KONT_POL_CPU_MLA_FORCE_PAR     (1u << 14)
-#define KONT_POL_CUDA_GRAPH_CAPTURE    (1u << 15)
-
-#define KONT_POL_DEFAULT_AUDIT_FLAGS \
-    (KONT_POL_FUSED_QKV | KONT_POL_FUSED_SWIGLU | KONT_POL_FUSED_MOE_FFN | \
-     KONT_POL_FUSED_MOE_RMSNORM | KONT_POL_METAL_MOE_4SG_AUTO | \
-     KONT_POL_METAL_MLA_AMX | KONT_POL_METAL_DIRECT_A_64 | \
-     KONT_POL_HYBRID_LINEAGE_GQA | KONT_POL_CPU_GQA_OPT | \
-     KONT_POL_CPU_MLA_MOE_OPT | KONT_POL_CUDA_GRAPH_CAPTURE)
-
-#define KONT_POL_DEFAULT_FAST_FLAGS \
-    (KONT_POL_DEFAULT_AUDIT_FLAGS | KONT_POL_FAST_B1_DECODE)
-
-#define KONT_POL_DEFAULT_GRAPH_BUCKETS 0x3Fu
-
-typedef struct kont_compiled_policy {
-    uint32_t fusion_flags;          /* KONT_POL_* bitmask */
-    uint32_t graph_bucket_mask;     /* Bit i enables canonical bucket {1,2,4,8,16,32}[i] */
-    uint32_t moe_4sg_min_b;         /* Default 16: minimum batch for Metal 4sg 8x64 MoE */
-    uint32_t moe_4sg_min_n;         /* Default 512: minimum N_per_exp for Metal 4sg 8x64 */
-    uint32_t moe_fused_rms_min_b;   /* Default 8: minimum batch for fused MoE reduce+RMSNorm */
-    uint32_t fused_qkv_max_b;       /* Default 48: maximum batch for 0-ULP fused QKV */
-    uint32_t cpu_parallel_min_work; /* Default 786432: minimum ops for CPU threadpool dispatch */
-    uint32_t policy_epoch;          /* Scheme compiler epoch (0 = C default, >=1 = Scheme-compiled) */
-    uint64_t graph_ir_digest;       /* FNV-1a 64-bit digest of lowered Scheme Graph IR + Schedule */
-} kont_compiled_policy_t;
-
 /* Refcounted compiled execution plan (hot-swappable under in-flight tickets,
  * Lean Theorem 16 & Quint `invNoPlanUseAfterDestroy`). */
 typedef struct kont_exec_plan {
-    uint64_t               plan_id;
-    kont_backend_id_t      backend_id;
-    uint32_t               state_kind;
-    kont_dtype_t           weight_dtype;
-    kont_exec_regime_t     regime;
-    uint8_t                require_0ulp;
-    uint32_t               _reserved;
-    kont_compiled_policy_t policy;
-    void                  *backend_data;
-    void                 (*destroy_backend_data)(void *data);
-    void                  *_refcount_storage; /* opaque internal atomic refcount */
+    uint64_t           plan_id;
+    kont_backend_id_t  backend_id;
+    uint32_t           state_kind;
+    kont_dtype_t       weight_dtype;
+    kont_exec_regime_t regime;
+    uint8_t            require_0ulp;
+    uint32_t           _reserved;
+    kont_dag_desc_t    dag;               /* Scheme-lowered immutable Compute DAG descriptor */
+    void              *backend_data;
+    void             (*destroy_backend_data)(void *data);
+    void              *_refcount_storage; /* opaque internal atomic refcount */
 } kont_exec_plan_t;
 
 /* Value ticket for one physical backend submission (`slot_id < 0` on failure).
@@ -266,22 +220,31 @@ int32_t             kont_engine_has_unified_memory(const kont_engine_t *eng);
 uint32_t            kont_engine_working_set_mb(const kont_engine_t *eng);
 int32_t             kont_engine_supports_async_pipeline(const kont_engine_t *eng);
 int32_t             kont_engine_zero_copy_arena(const kont_engine_t *eng);
-void                kont_compiled_policy_default(kont_compiled_policy_t *out, uint8_t require_0ulp);
-void                kont_compiled_policy_normalize(kont_compiled_policy_t *pol, uint8_t require_0ulp);
 int32_t             kont_engine_hotswap_plan(kont_engine_t *eng, int32_t regime, int32_t require_0ulp);
-int32_t             kont_engine_hotswap_policy(kont_engine_t *eng, int32_t regime, int32_t require_0ulp,
-                                               const kont_compiled_policy_t *policy);
-int32_t             kont_engine_hotswap_compiled_plan(kont_engine_t *eng, int32_t regime, int32_t require_0ulp,
-                                                      uint32_t fusion_flags, uint32_t graph_bucket_mask,
-                                                      uint32_t moe_4sg_min_b, uint32_t moe_4sg_min_n,
-                                                      uint32_t moe_fused_rms_min_b, uint32_t fused_qkv_max_b,
-                                                      uint32_t cpu_parallel_min_work, uint32_t policy_epoch,
-                                                      uint64_t graph_ir_digest);
+int32_t             kont_engine_install_dag(kont_engine_t *eng, int32_t regime,
+                                            int32_t require_0ulp,
+                                            const kont_dag_desc_t *dag);
+int32_t             kont_engine_install_scheme_dag(kont_engine_t *eng,
+                                                   int32_t regime,
+                                                   int32_t require_0ulp,
+                                                   uint64_t dag_digest_fnv64,
+                                                   uint32_t flags,
+                                                   uint32_t cpu_gqa_min_ops,
+                                                   uint32_t cpu_mla_min_ops,
+                                                   uint32_t cpu_ssm_min_ops,
+                                                   uint32_t metal_moe_4sg_min_batch,
+                                                   uint32_t metal_moe_4sg_min_dim,
+                                                   uint32_t metal_moe_rms_min_batch,
+                                                   uint32_t metal_fused_swiglu_max_b,
+                                                   uint32_t metal_multi_proj_max_b,
+                                                   uint32_t cuda_graph_max_batch,
+                                                   uint32_t generation);
+uint64_t            kont_engine_active_dag_digest(const kont_engine_t *eng);
+uint32_t            kont_engine_active_dag_flags(const kont_engine_t *eng);
+uint32_t            kont_engine_active_dag_generation(const kont_engine_t *eng);
+int32_t             kont_engine_active_dag_copy(const kont_engine_t *eng, kont_dag_desc_t *out);
 uint64_t            kont_engine_active_plan_id(const kont_engine_t *eng);
 uint32_t            kont_engine_active_plan_refcount(const kont_engine_t *eng);
-uint32_t            kont_engine_active_policy_flags(const kont_engine_t *eng);
-uint32_t            kont_engine_active_policy_epoch(const kont_engine_t *eng);
-uint64_t            kont_engine_active_policy_digest(const kont_engine_t *eng);
 kont_exec_ticket_t  kont_engine_submit_ticket(kont_engine_t *eng, kont_batch_ctx_t *bctx,
                                               int32_t deterministic_gemm, int32_t compute_logits);
 int32_t             kont_engine_await_ticket(kont_engine_t *eng, kont_exec_ticket_t ticket,

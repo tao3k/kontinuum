@@ -9,7 +9,7 @@
 Accepted and implemented on =feat/inward-convergence-v2=.
 
 * Context
-ADR-0039 established Scheme control-plane sovereignty (=compiler/graph-ir/dag-lower.ss=,
+[[file:runtime/scheme-dag-sovereignty-and-zero-legacy-lowering.org][Scheme Compute DAG Sovereignty]] established Scheme control-plane sovereignty (=compiler/graph-ir/dag-lowerer.ss=,
 =server/dag-compiler.ss=, zero C hot-path =getenv= calls) and constitutionalized
 =REQ-TRUE-SMP-CONCURRENT-COMPUTE= in =project.sysml=. Three concrete Phase-B
 gaps remained to turn that constitution into measured multi-core compute,

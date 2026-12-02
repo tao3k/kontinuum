@@ -27,6 +27,14 @@
           graph-fuse-frontier-ops: impl.graph-fuse-frontier-ops
           make-external-compiler-artifact: impl.make-external-compiler-artifact
           admit-external-compiler-artifact: impl.admit-external-compiler-artifact
+          compile-scheme-dag: impl.compile-scheme-dag
+          repair-scheme-dag: impl.repair-scheme-dag
+          validate-lowered-dag: impl.validate-lowered-dag
+          lowered-dag-equivalent?: impl.lowered-dag-equivalent?
+          lowered-dag-digest: impl.lowered-dag-digest
+          lowered-dag-flags: impl.lowered-dag-flags
+          lowered-dag-generation: impl.lowered-dag-generation
+          lowered-dag->alist: impl.lowered-dag->alist
           graph-repair-report-total-nodes: impl.graph-repair-report-total-nodes
           graph-repair-report-dirty-nodes: impl.graph-repair-report-dirty-nodes
           graph-repair-report-preserved-nodes: impl.graph-repair-report-preserved-nodes

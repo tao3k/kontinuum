@@ -26,8 +26,8 @@
     "runtime/evolution/engine"
     "kernel/tile-schedule/funcs"
     "kernel/tile-schedule/online-solver"
-    "compiler/graph-ir/dag-lower"
     "compiler/c4-graph-kv/core"
+    "compiler/graph-ir/dag-lowerer"
     "compiler/contract-decoder/plan-validator"
     "compiler/contract-decoder/regex-ast"
     "compiler/contract-decoder/dfa-compiler"
@@ -73,7 +73,10 @@
     "server/actor-protocol/serve-ensemble"))
 
 (def (main . args)
-  (let* ((mode        (if (and (pair? args) (string=? (car args) "--ffi-only")) 'ffi 'serve))
+  (let* ((mode        (cond
+                        ((and (pair? args) (string=? (car args) "--ffi-only"))  'ffi)
+                        ((and (pair? args) (string=? (car args) "--libs-only")) 'libs)
+                        (else 'serve)))
          (srcdir      (or (getenv "KONTINUUM_SRCDIR" #f) "."))
          (libdir      (or (getenv "KONTINUUM_SMP_LIBDIR" #f) ".gerbil/smp-lib"))
          (bindir      (or (getenv "KONTINUUM_BINDIR" #f) ".gerbil/bin"))
@@ -86,18 +89,23 @@
          (exe-ld-opts (string-append "-L" runtime-dir " -lkontinuum_substrate -Wl,-rpath," runtime-dir))
          (mk-ffi      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts "-ld-options" ,ld-opts)))
          (mk-mod      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts)))
-         (spec        (if (eq? mode 'ffi)
-                        (map mk-ffi +ffi-modules+)
-                        (append (map mk-ffi +ffi-modules+)
-                                (map mk-mod +server-lib-modules+)
-                                `((exe: "bin/kontinuum-serve"
-                                        bin: "kontinuum-serve"
-                                        "-cc-options" ,cc-opts
-                                        "-ld-options" ,exe-ld-opts))))))
+         (spec        (case mode
+                        ((ffi)
+                         (map mk-ffi +ffi-modules+))
+                        ((libs)
+                         (append (map mk-ffi +ffi-modules+)
+                                 (map mk-mod +server-lib-modules+)))
+                        (else
+                         (append (map mk-ffi +ffi-modules+)
+                                 (map mk-mod +server-lib-modules+)
+                                 `((exe: "bin/kontinuum-serve"
+                                         bin: "kontinuum-serve"
+                                         "-cc-options" ,cc-opts
+                                         "-ld-options" ,exe-ld-opts)))))))
     (make spec
           srcdir: srcdir
           libdir: libdir
           bindir: bindir
           build-deps: deps-file
           optimize: #t
-          parallelize: (not (equal? (getenv "KONTINUUM_SMP_PARALLELIZE" "1") "0")))))
+          parallelize: (not (equal? (getenv "KONTINUUM_BUILD_PARALLEL" "1") "0")))))

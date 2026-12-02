@@ -266,8 +266,8 @@ static void kont_cpu_pool_parallel_for_ex(kont_cpu_row_fn_t fn, void *arg,
 }
 
 /* Task-granular 1-unit balanced parallel_for on the persistent POSIX CPU pool
- * with explicit `worker_id` in [0 .. active - 1] and Scheme-compiled `min_work_ops`
- * (ADR-0039; Kontinuum.HybridSsm.SimdLineageRollback). */
+ * with explicit `worker_id` in [0 .. active - 1] and Scheme-lowered `min_work_ops`
+ * (`Kontinuum.Compiler.SchemeDagLowering`, `Kontinuum.HybridSsm.SimdLineageRollback`). */
 void kont_cpu_pool_parallel_for_tasks_ex(kont_cpu_task_fn_t fn, void *arg,
                                          uint32_t total_tasks, uint64_t work_ops,
                                          uint64_t min_work_ops,

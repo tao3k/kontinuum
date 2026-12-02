@@ -299,6 +299,23 @@ static int verify_high_rank_split8_spill(const char *backend_name, uint32_t salt
     return ok;
 }
 
+static int install_verify_dag(kont_engine_t *e, uint32_t flags,
+                              uint32_t cpu_gqa_min_ops, uint32_t cpu_mla_min_ops,
+                              uint16_t moe_4sg_min_b, uint16_t moe_4sg_min_dim,
+                              uint16_t moe_rms_min_b) {
+    kont_dag_desc_t d;
+    kont_dag_desc_init_default(&d, 1u);
+    d.flags                   = flags | KONT_DAG_REQUIRE_0ULP | KONT_DAG_SCHEME_OWNED;
+    d.cpu_gqa_min_ops         = cpu_gqa_min_ops;
+    d.cpu_mla_min_ops         = cpu_mla_min_ops;
+    d.metal_moe_4sg_min_batch = moe_4sg_min_b;
+    d.metal_moe_4sg_min_dim   = moe_4sg_min_dim;
+    d.metal_moe_rms_min_batch = moe_rms_min_b;
+    d.generation              = 1u;
+    d.dag_digest_fnv64        = kont_dag_desc_digest_fnv64(&d);
+    return kont_engine_install_dag(e, KONT_REGIME_MIXED, 1, &d);
+}
+
 static int verify_fused_moe_rmsnorm_arch(const char *backend_name, kont_model_t *m) {
     if (!m) return 0;
     const uint32_t V = m->vocab_size;
@@ -309,18 +326,19 @@ static int verify_fused_moe_rmsnorm_arch(const char *backend_name, kont_model_t 
         kont_batch_ctx_destroy(bc); kont_engine_destroy(e); kont_arena_destroy(a);
         return 0;
     }
+
     float *l_unfused = (float *)malloc((size_t)4u * V * sizeof(float));
     float *l_fused   = (float *)malloc((size_t)4u * V * sizeof(float));
     int ok = (l_unfused != NULL && l_fused != NULL);
     for (int mode = 0; ok && mode <= 1; ++mode) {
-        kont_compiled_policy_t pol;
-        kont_compiled_policy_default(&pol, 1u);
-        if (mode) {
-            pol.fusion_flags |= (KONT_POL_FUSED_MOE_RMSNORM | KONT_POL_FORCE_MOE_RMSNORM | KONT_POL_FUSED_MOE_FFN);
-        } else {
-            pol.fusion_flags &= ~(KONT_POL_FUSED_MOE_RMSNORM | KONT_POL_FORCE_MOE_RMSNORM | KONT_POL_FUSED_MOE_FFN);
+        uint32_t fl = KONT_DAG_DEFAULT_FLAGS;
+        if (!mode) fl &= ~(KONT_DAG_METAL_MOE_FUSED_RMS | KONT_DAG_METAL_MOE_FUSED_GU);
+        if (!install_verify_dag(e, fl, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+                                KONT_DAG_DEFAULT_MOE_4SG_MIN_B, KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM,
+                                mode ? 1u : KONT_DAG_DEFAULT_MOE_RMS_MIN_B)) {
+            ok = 0;
+            break;
         }
-        if (!kont_engine_hotswap_policy(e, KONT_REGIME_MIXED, 1, &pol)) ok = 0;
         kont_seq_t *seqs[4] = {0};
         for (uint32_t b = 0u; ok && b < 4u; ++b) {
             seqs[b] = kont_seq_create(a, 8u);
@@ -414,14 +432,15 @@ static int verify_cpu_zero_churn_and_parallel_mla_moe(const char *backend_name) 
         }
     } else if (ok) {
         for (int mode = 0; ok && mode <= 1; ++mode) {
-            kont_compiled_policy_t pol;
-            kont_compiled_policy_default(&pol, 1u);
-            if (mode) {
-                pol.fusion_flags |= (KONT_POL_CPU_MLA_MOE_OPT | KONT_POL_CPU_MLA_FORCE_PAR);
-            } else {
-                pol.fusion_flags &= ~(KONT_POL_CPU_MLA_MOE_OPT | KONT_POL_CPU_MLA_FORCE_PAR);
+            uint32_t fl = KONT_DAG_DEFAULT_FLAGS;
+            if (!mode) fl &= ~KONT_DAG_CPU_MLA_PARALLEL;
+            if (!install_verify_dag(e, fl, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+                                    mode ? 0u : KONT_DAG_DEFAULT_CPU_MIN_OPS,
+                                    KONT_DAG_DEFAULT_MOE_4SG_MIN_B, KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM,
+                                    KONT_DAG_DEFAULT_MOE_RMS_MIN_B)) {
+                ok = 0;
+                break;
             }
-            if (!kont_engine_hotswap_policy(e, KONT_REGIME_MIXED, 1, &pol)) ok = 0;
             kont_batch_ctx_t *bc = mode ? bc_opt : bc_base;
             kont_seq_t *seqs[8] = {0};
             for (uint32_t b = 0u; ok && b < B; ++b) {
@@ -479,13 +498,16 @@ static int verify_metal_moe_4sg_arch(const char *backend_name, kont_model_t *m) 
 
     for (int fused = 0; ok && fused <= 1; ++fused) {
         for (int use4 = 0; ok && use4 <= 1; ++use4) {
-            kont_compiled_policy_t pol;
-            kont_compiled_policy_default(&pol, 1u);
-            if (fused) pol.fusion_flags |= KONT_POL_FUSED_MOE_FFN;
-            else       pol.fusion_flags &= ~KONT_POL_FUSED_MOE_FFN;
-            pol.fusion_flags &= ~(KONT_POL_METAL_MOE_4SG_AUTO | KONT_POL_METAL_MOE_4SG_FORCE);
-            if (use4) pol.fusion_flags |= KONT_POL_METAL_MOE_4SG_FORCE;
-            if (!kont_engine_hotswap_policy(e, KONT_REGIME_MIXED, 1, &pol)) ok = 0;
+            uint32_t fl = KONT_DAG_DEFAULT_FLAGS;
+            if (!fused) fl &= ~KONT_DAG_METAL_MOE_FUSED_GU;
+            if (!use4)  fl &= ~KONT_DAG_METAL_MOE_4SG;
+            if (!install_verify_dag(e, fl, KONT_DAG_DEFAULT_CPU_MIN_OPS, KONT_DAG_DEFAULT_CPU_MIN_OPS,
+                                    use4 ? 1u : KONT_DAG_DEFAULT_MOE_4SG_MIN_B,
+                                    use4 ? 0u : KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM,
+                                    KONT_DAG_DEFAULT_MOE_RMS_MIN_B)) {
+                ok = 0;
+                break;
+            }
             kont_seq_t *seqs[8] = {0};
             for (uint32_t b = 0u; ok && b < B; ++b) {
                 seqs[b] = kont_seq_create(a, 8u);
@@ -576,14 +598,15 @@ static int verify_cpu_gqa_parallel_0ulp(const char *backend_name) {
             for (uint32_t b = 0u; b < B; ++b) if (seqs[b]) (void)kont_seq_release_all(seqs[b]);
         } else if (ok) {
             for (int mode = 0; ok && mode <= 1; ++mode) {
-                kont_compiled_policy_t pol;
-                kont_compiled_policy_default(&pol, 1u);
-                if (mode) {
-                    pol.fusion_flags |= (KONT_POL_CPU_GQA_OPT | KONT_POL_CPU_GQA_FORCE_PAR);
-                } else {
-                    pol.fusion_flags &= ~(KONT_POL_CPU_GQA_OPT | KONT_POL_CPU_GQA_FORCE_PAR);
+                uint32_t fl = KONT_DAG_DEFAULT_FLAGS;
+                if (!mode) fl &= ~KONT_DAG_CPU_GQA_PARALLEL;
+                if (!install_verify_dag(e, fl, mode ? 0u : KONT_DAG_DEFAULT_CPU_MIN_OPS,
+                                        KONT_DAG_DEFAULT_CPU_MIN_OPS,
+                                        KONT_DAG_DEFAULT_MOE_4SG_MIN_B, KONT_DAG_DEFAULT_MOE_4SG_MIN_DIM,
+                                        KONT_DAG_DEFAULT_MOE_RMS_MIN_B)) {
+                    ok = 0;
+                    break;
                 }
-                if (!kont_engine_hotswap_policy(e, KONT_REGIME_MIXED, 1, &pol)) ok = 0;
                 kont_batch_ctx_t *bc = mode ? bc_opt : bc_base;
                 kont_seq_t *seqs[8] = {0};
                 for (uint32_t b = 0u; ok && b < B; ++b) {

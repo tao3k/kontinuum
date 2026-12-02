@@ -18,7 +18,7 @@
 ;;; single-worker (`W=1`) and multi-worker (`W=P`) execution!
 
 (import :tao3k/kontinuum/server/smp-prep
-        :tao3k/kontinuum/compiler/graph-ir/dag-lower
+        :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
         :tao3k/kontinuum/models/oracles/core-oracles)
 
 (export main)
@@ -110,8 +110,8 @@
                (d0 (if (fx> (vector-length dr) 0) (vector-ref dr 0) 0))
                (mix (fx+ (fx* (vector-length dr) 1009)
                          (fx+ (fx* d0 37)
-                              (fx+ (compiled-dag-policy-fusion-flags pol)
-                                   (fx* (compiled-dag-policy-saved-dispatches pol) 17)))))
+                              (fx+ (lowered-dag-flags pol)
+                                   (fx* (lowered-dag-saved-dispatches pol) 17)))))
                (h2 (fxand (fx* (fxxor h (fxand mix #x3fffffff)) 16777619) #x3fffffff)))
           (lp (fx+ i 1) h2))))))
 

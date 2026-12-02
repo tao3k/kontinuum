@@ -53,6 +53,7 @@ typedef struct {
 typedef struct {
     const kont_model_t *model;
     kont_model_spec_t   spec;
+    kont_dag_desc_t     active_dag;
     kont_arena_t       *arena;
     uint32_t            max_batch;
     uint32_t            max_seq_len;
@@ -245,6 +246,7 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
         free(cc);
         return NULL;
     }
+    kont_dag_desc_init_default(&cc->active_dag, 1u);
     cc->arena          = arena;
     cc->max_batch      = max_batch;
     cc->max_seq_len    = max_seq_len;
@@ -384,13 +386,12 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
      * Invalidate stale plans fail-closed; on bucket hit replay entire layer graph
      * with ONE `cudaGraphLaunch` call (zero per-layer CPU launch overhead!). */
     const uint64_t active_plan_id = plan ? plan->plan_id : 0ULL;
-    const kont_compiled_policy_t *pol = plan ? &plan->policy : NULL;
     const uint64_t active_digest  = ((uint64_t)(uintptr_t)m) ^
                                     ((uint64_t)m->n_layers << 16u) ^
                                     ((uint64_t)m->vocab_size << 32u) ^
-                                    (pol ? (pol->graph_ir_digest ^ ((uint64_t)pol->fusion_flags << 1u)) : 0ULL);
+                                    cc->active_dag.dag_digest_fnv64;
     (void)kont_graph_cache_invalidate_stale(&slot->graph_cache, active_plan_id, active_digest);
-    const int can_graph = kont_cuda_graph_capture_eligible_policy(B, is_ssm, pol);
+    const int can_graph = kont_cuda_graph_capture_eligible_dag(B, is_ssm, &cc->active_dag);
     kont_graph_capture_key_t gkey = kont_cuda_make_graph_key(
         active_plan_id, active_digest, B, compute_logits, deterministic_gemm, kv_dt, (uint32_t)mspec->state_kind);
     kont_cuda_graph_handle_t *ghit = can_graph
@@ -632,10 +633,17 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                                                        B, m->shared_ffn_dim, H, dt_sg, off_sg, dt_su, off_su);
                     cu_launch_matvec(stream, cc->d_sh_hb, wsd, cc->d_sh_out, B, H, m->shared_ffn_dim, dt_sd, off_sd);
                 }
+                const int fuse_cross_rms = (next_rms != NULL &&
+                                            (cc->active_dag.flags & KONT_DAG_CUDA_CROSS_LAYER_RMS) != 0u);
                 cu_launch_moe_canonical_reduce_rmsnorm_0ulp(stream, cc->d_moe_out_bk, cc->d_moe_top_w,
                                                             (m->shared_ffn_dim > 0u && wsd) ? cc->d_sh_out : NULL,
-                                                            cc->d_X, next_rms, next_rms ? cc->d_XB : NULL,
+                                                            cc->d_X,
+                                                            fuse_cross_rms ? next_rms : NULL,
+                                                            fuse_cross_rms ? cc->d_XB : NULL,
                                                             B, H, m->n_experts_per_tok, m->shared_ffn_dim, m->rms_eps);
+                if (next_rms && !fuse_cross_rms) {
+                    cu_launch_rmsnorm_0ulp(stream, cc->d_X, next_rms, cc->d_XB, B, H, m->rms_eps);
+                }
             } else if (op == KONT_GRAPH_OP_DENSE_SWIGLU_FFN) {
                 uint32_t dt_g, dt_u, dt_d; uint64_t off_g, off_u, off_d;
                 const uint8_t *wg = cu_wt_ptr_and_meta(cc, &lw->wt_gate, lw->w_gate, F, H, &dt_g, &off_g);
@@ -721,6 +729,7 @@ static kont_exec_ticket_t cuda_submit_ticket(void *ctx, kont_exec_plan_t *plan, 
         }
     }
 
+    cc->active_dag = plan->dag;
     int32_t ran = cuda_exec_forward_0ulp(cc, slot, plan, bc, deterministic_gemm, compute_logits);
     if (ran <= 0) {
         cuda_release_slot_locked(slot);

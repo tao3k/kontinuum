@@ -429,6 +429,7 @@ kont_batch_ctx_t *kont_batch_ctx_create(const kont_model_t *m, uint32_t max_batc
     if (!bc) return NULL;
     bc->max_batch   = max_batch;
     bc->max_seq_len = max_seq_len;
+    kont_dag_desc_init_default(&bc->active_dag, 1u);
     bc->seqs        = (kont_seq_t **)calloc(max_batch, sizeof(kont_seq_t *));
     bc->positions   = (uint32_t *)calloc(max_batch, sizeof(uint32_t));
     bc->in_tokens   = (int32_t *)calloc(max_batch, sizeof(int32_t));

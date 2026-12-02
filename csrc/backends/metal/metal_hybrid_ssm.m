@@ -289,7 +289,6 @@ typedef struct {
     size_t                       ssm_layer_b;
     int                          use_fwht;
     id<MTLBuffer>                buf_x_rot;
-    const kont_compiled_policy_t *policy;
 } metal_hybrid_layer_env_t;
 
 static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
@@ -575,11 +574,10 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
         if (e->use_fwht && e->buf_x_rot) {
             kont_metal_looped_encode_copy(mc, enc, e->buf_x_rot, mc->buf_XB, B * H);
         }
-        kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, phys_l, B, next_rms_or_nil, e->policy);
+        kont_metal_encode_moe_ffn_layer_fused_rms(rt, mc, enc, phys_l, B, next_rms_or_nil);
     } else {
         int has_up_lora = (lora_mode >= 0) ? kont_metal_looped_has_mlp_up_lora(mc, lora_mode, lora_idx) : 0;
-        const int allow_fused_swiglu = (!e->policy || (e->policy->fusion_flags & KONT_POL_FUSED_SWIGLU) != 0u);
-        if (!has_up_lora && allow_fused_swiglu && bl->w_gate_dt == bl->w_up_dt &&
+        if (!has_up_lora && bl->w_gate_dt == bl->w_up_dt &&
             kont_metal_encode_fused_gate_up_swiglu_ex(rt, enc, x_ffn, bl->w_gate, bl->w_up,
                                                       mc->buf_HB,
                                                       bl->w_gate_dt, bl->w_gate_scale_off,
@@ -632,11 +630,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
 int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                         const kont_batch_ctx_t *bc, kont_metal_cmd_slot_t *slot,
                                         uint32_t slot_id, id<MTLComputeCommandEncoder> enc,
-                                        uint32_t B, int32_t compute_logits,
-                                        const kont_compiled_policy_t *pol_in) {
-    kont_compiled_policy_t def_pol;
-    const kont_compiled_policy_t *pol = pol_in;
-    if (!pol) { kont_compiled_policy_default(&def_pol, 1u); pol = &def_pol; }
+                                        uint32_t B, int32_t compute_logits) {
     kont_metal_hybrid_ssm_ext_t *ext = (kont_metal_hybrid_ssm_ext_t *)mc->hybrid_ssm_ext;
     const kont_model_t *m = mc->model;
     if (!ext || !m || !m->layer_kinds || !m->layer_slab_offsets) return 0;
@@ -699,7 +693,7 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
 
     const uint32_t n_gqa_layers = m->attn_n_layers;
     const uint32_t kv_mul_check = (m->n_kv_heads > 0u) ? (m->n_heads / m->n_kv_heads) : 0u;
-    const int allow_hybrid_lineage = ((pol->fusion_flags & KONT_POL_HYBRID_LINEAGE_GQA) != 0u);
+    const int allow_hybrid_lineage = ((mc->active_dag.flags & KONT_DAG_METAL_HYBRID_LINEAGE) != 0u);
     kont_lineage_plan_t lin_plan;
     memset(&lin_plan, 0, sizeof(lin_plan));
     const int use_lineage_gqa =
@@ -726,7 +720,7 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
     const metal_hybrid_layer_env_t env = {
         rt, mc, ext, slot, enc, slot_id, B, compute_logits, n_chains,
         kv_stride_elems, use_q8_kv, use_f16_kv, use_lineage_gqa, &lin_plan,
-        &sp, spec_ring_buf, ring_capture, ssm_layer_b, use_fwht, buf_x_rot, pol
+        &sp, spec_ring_buf, ring_capture, ssm_layer_b, use_fwht, buf_x_rot
     };
 
     if (!m->loop_adapter || !mc->looped_ext) {
