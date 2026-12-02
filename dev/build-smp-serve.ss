@@ -51,13 +51,15 @@
     "server/causal-dispatch"
     "server/online-cut-policy"
     "server/metrics-routes"
+    "server/checkpoint-protocol"
     "server/rollback-engine"
     "server/actor-protocol/semantic-repair-actor"
     "server/actor-protocol/tree-repair-actor"
     "server/scheduler-core"
     "server/actor-protocol/ensemble-host"
     "server/actor-protocol/engine-actor"
-    "server/actor-protocol/cluster-router"))
+    "server/actor-protocol/cluster-router"
+    "server/actor-protocol/serve-ensemble"))
 
 (def (main . args)
   (let* ((mode        (if (and (pair? args) (string=? (car args) "--ffi-only")) 'ffi 'serve))
@@ -87,4 +89,4 @@
           bindir: bindir
           build-deps: deps-file
           optimize: #t
-          parallelize: #t)))
+          parallelize: #f)))

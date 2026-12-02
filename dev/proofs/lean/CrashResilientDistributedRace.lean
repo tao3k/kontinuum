@@ -1,7 +1,7 @@
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-   Phase 20 Formal Proof Suite (`dev/proofs/lean/CrashResilientDistributedRace.lean`):
+   Formal Proof Suite (`dev/proofs/lean/CrashResilientDistributedRace.lean`):
    Unbounded algebraic & protocol safety proofs for:
      1. `EnsembleActorHost` event-driven peer-disconnect waiter wake-up
         (zero hung `actor-call` threads after OS worker `SIGKILL`/EOF).
@@ -13,7 +13,7 @@
 
    Zero `sorry`, zero axioms; checked with `lean -DwarningAsError=true`. -/
 
-namespace KontinuumPhase20
+namespace KontinuumCrashResilientRace
 
 /-- Pending remote `actor-call` waiter registered in `ensemble-actor-host`. -/
 structure PendingWaiter where
@@ -249,4 +249,4 @@ theorem all_backends_model_spec_schedule_identical
     backendSchedule b1 attn ffn = backendSchedule b2 attn ffn := by
   rfl
 
-end KontinuumPhase20
+end KontinuumCrashResilientRace

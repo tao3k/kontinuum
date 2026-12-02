@@ -1,7 +1,7 @@
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-   Phase 17B — Unbounded Lean 4 Formal Proof for Live SRFI-226 Delimited
+   Unbounded Lean 4 Formal Proof for Live SRFI-226 Delimited
    Continuation + Byte-DFA + O(1) COW KV Branch Semantic Repair.
 
    Zero `sorry`, zero axioms, checked with `lean -DwarningAsError=true`. -/

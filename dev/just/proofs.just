@@ -194,6 +194,15 @@ verify-quint:
     quint typecheck dev/proofs/quint/transactional-plan-rollback/crash_resilient_distributed_race.qnt
     quint test dev/proofs/quint/transactional-plan-rollback/crash_resilient_distributed_race.qnt
     quint run --invariant=crashResilientSafetyInv --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/crash_resilient_distributed_race.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/production_serve_ensemble_dual_plane.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/production_serve_ensemble_dual_plane.qnt
+    quint run --invariant=dualPlaneSafetyInv --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/production_serve_ensemble_dual_plane.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/unified_checkpoint_protocol.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/unified_checkpoint_protocol.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/unified_checkpoint_protocol.qnt
+    quint typecheck dev/proofs/quint/transactional-plan-rollback/state_placement_routing.qnt
+    quint test dev/proofs/quint/transactional-plan-rollback/state_placement_routing.qnt
+    quint run --invariant=invAll --max-steps=25 --max-samples=2000 dev/proofs/quint/transactional-plan-rollback/state_placement_routing.qnt
 
 # Typecheck all unbounded Lean 4 algebraic & transactional safety theorems.
 [group('proofs')]
@@ -240,6 +249,9 @@ verify-lean:
     lean -DwarningAsError=true dev/proofs/lean/BatchedTreeSrfi226Repair.lean
     lean -DwarningAsError=true dev/proofs/lean/DistributedTreeRaceCancel.lean
     lean -DwarningAsError=true dev/proofs/lean/CrashResilientDistributedRace.lean
+    lean -DwarningAsError=true dev/proofs/lean/ProductionServeEnsembleDualPlane.lean
+    lean -DwarningAsError=true dev/proofs/lean/UnifiedCheckpointProtocol.lean
+    lean -DwarningAsError=true dev/proofs/lean/StatePlacementRouting.lean
 
 # Run the complete formal verification gate (Quint bounded + adversarial mutants + Lean 4).
 [group('proofs')]

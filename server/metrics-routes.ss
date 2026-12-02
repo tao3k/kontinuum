@@ -29,11 +29,24 @@
         apply-server-fact-updates!
         epoch->producer-key
         record-ascent-admission-stats!
-        ascent-scheduler-metrics)
+        ascent-scheduler-metrics
+        register-ensemble-health-provider!)
 
 (def %ascent-plas-reorders (make-atomic-fxbox 0))
 (def %ascent-sla-urgent-admits (make-atomic-fxbox 0))
 (def %ascent-admission-passes (make-atomic-fxbox 0))
+(def %ensemble-health-provider (box #f))
+
+(def (register-ensemble-health-provider! fn)
+  => :void
+  (set-box! %ensemble-health-provider fn)
+  (void))
+
+(def (current-ensemble-health-payload)
+  (let ((fn (unbox %ensemble-health-provider)))
+    (if (procedure? fn)
+      (fn)
+      (hash ("enabled" #f)))))
 
 (def (record-ascent-admission-stats! (reordered : :fixnum) (urgent : :fixnum))
   => :void
@@ -91,6 +104,8 @@
           ("linear_provider" s.linear-provider)
           ("batch_invariant_0ulp" s.linear-0ulp?)
           ("external_linear_dispatches" (c-kont-linear-mps-dispatch-count))
+          ("external_linear_fallbacks" (c-kont-linear-mps-fallback-count))
+          ("ensemble_actor" (current-ensemble-health-payload))
           ("structured_outputs_dfa" #t)
           ("openai_tool_calling_dfa" #t)
           ("streaming_tool_calls_sse" #t)
@@ -178,6 +193,7 @@
             ("linear_mode" s.linear-mode)
             ("linear_provider" s.linear-provider)
             ("external_linear_dispatches" (c-kont-linear-mps-dispatch-count))
+            ("external_linear_fallbacks" (c-kont-linear-mps-fallback-count))
             ("io_wake_events" (atomic-fxbox-ref s.io-wake-events (memory-order acquire)))
             ("completion_fastpath_hits" (atomic-fxbox-ref s.completion-fastpath-hits (memory-order acquire)))
             ("zero_sleep_reclaims" (atomic-fxbox-ref s.zero-sleep-reclaims (memory-order acquire)))

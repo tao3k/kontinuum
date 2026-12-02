@@ -60,7 +60,7 @@
   c-kont-linear-resolve-det-flag c-kont-linear-active-provider-name
   c-kont-linear-active-is-0ulp c-kont-linear-backend-self-test
   c-kont-linear-mps-register-external c-kont-linear-mps-unregister-external
-  c-kont-linear-mps-dispatch-count c-kont-linear-mps-reset-stats
+  c-kont-linear-mps-dispatch-count c-kont-linear-mps-fallback-count c-kont-linear-mps-reset-stats
   c-kont-linear-mps-verify-and-bench-f64 c-kont-linear-mps-bench-real-model-f64
   c-kont-model-spec-attn-kind c-kont-model-spec-ffn-kind
   c-kont-model-spec-layer-op-count c-kont-model-spec-model-digest
@@ -233,6 +233,7 @@
   c-kont-linear-mps-register-external
   c-kont-linear-mps-unregister-external
   c-kont-linear-mps-dispatch-count
+  c-kont-linear-mps-fallback-count
   c-kont-linear-mps-reset-stats
   c-kont-linear-mps-verify-and-bench-f64
   c-kont-linear-mps-bench-real-model-f64
@@ -630,6 +631,7 @@
               c-kont-linear-mps-register-external
               c-kont-linear-mps-unregister-external
               c-kont-linear-mps-dispatch-count
+              c-kont-linear-mps-fallback-count
               c-kont-linear-mps-reset-stats
               c-kont-linear-mps-verify-and-bench-f64
               c-kont-linear-mps-bench-real-model-f64
@@ -883,6 +885,8 @@
     (c-lambda () int32 "kont_linear_mps_unregister_external"))
   (define c-kont-linear-mps-dispatch-count
     (c-lambda () unsigned-int64 "kont_linear_mps_dispatch_count"))
+  (define c-kont-linear-mps-fallback-count
+    (c-lambda () unsigned-int64 "kont_linear_mps_fallback_count"))
   (define c-kont-linear-mps-reset-stats
     (c-lambda () void "kont_linear_mps_reset_stats"))
   (define c-kont-linear-mps-verify-and-bench-f64

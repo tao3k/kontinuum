@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Phase 17A Quint Protocol Spec: Declarative ModelSpec Graph IR &
+// Quint Protocol Spec: Declarative ModelSpec Graph IR &
 // External Bare-Pointer Commodity Linear Provider Custody (`kappa -> 1.0`).
 
 module model_spec_and_provider {

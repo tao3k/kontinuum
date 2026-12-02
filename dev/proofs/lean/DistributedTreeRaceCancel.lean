@@ -1,7 +1,7 @@
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-   Phase 19A + 19B — Unbounded Lean 4 Formal Proof for:
+   Unbounded Lean 4 Formal Proof for:
      1. Cross-Backend `ModelSpec` Graph IR Equivalence (Metal GPU & Portable C11 CPU
         derive the exact same canonical layer op schedule from tensor geometry).
      2. Cross-Node Distributed Parallel SRFI-226/230 Tree-Race with Coordinator

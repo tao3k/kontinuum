@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Quint Protocol Model: Phase 15 Gerbil Actor + Gambit SMP Zero-Sleep Wakeup
+// Quint Protocol Model: Gerbil Actor + Gambit SMP Zero-Sleep Wakeup
 // Verifies the 3-way concurrent interaction between:
 //   1. Metal QOS_CLASS_USER_INTERACTIVE hardware fence (`signaled=true` -> `write(wake_fd, 1)`),
 //   2. Gambit SMP Scheduler (`drain -> recheck -> wait-for-io -> retireTicket` +

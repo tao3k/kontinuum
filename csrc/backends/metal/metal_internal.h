@@ -166,7 +166,7 @@ typedef struct {
 } kont_lineage_plan_t;
 
 /* Retained independently by the slot and completion/MTLSharedEvent block so
- * delayed delivery never dereferences reusable slot storage (Phase 15). */
+ * delayed delivery never dereferences reusable slot storage. */
 @interface KontMetalFence : NSObject {
     _Atomic int32_t _signaled;
 }

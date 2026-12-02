@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-package KontinuumPhase19DistributedRaceAndCpuSpec {
+package KontinuumDistributedTreeRaceAndCpuSpec {
     private import ScalarValues::*;
 
-    /* Phase 19A + 19B — Unified Cross-Backend ModelSpec Graph IR (Metal + CPU)
+    /* Unified Cross-Backend ModelSpec Graph IR (Metal + CPU)
      * & Cross-Node Distributed Parallel SRFI-226/230 Tree-Race with Mid-Flight
      * Remote Cancellation and O(1) Zombie COW Slab Reclamation over
      * `:std/ensemble/network`. */
@@ -28,7 +28,7 @@ package KontinuumPhase19DistributedRaceAndCpuSpec {
         attribute zeroThreadSleep : Boolean;
     }
 
-    calc def Phase19Admitted {
+    calc def DistributedRaceAndCpuSpecAdmitted {
         in metalSpec : Boolean;
         in cpuSpec : Boolean;
         in sameDigest : Boolean;
@@ -58,7 +58,7 @@ package KontinuumPhase19DistributedRaceAndCpuSpec {
             and zeroSleep;
     }
 
-    part def Phase19Boundary {
+    part def DistributedRaceAndCpuSpecBoundary {
         part crossBackend : CrossBackendSpecContract {
             attribute redefines metalDrivenByModelSpec = true;
             attribute redefines cpuDrivenByModelSpec = true;
@@ -76,7 +76,7 @@ package KontinuumPhase19DistributedRaceAndCpuSpec {
             attribute redefines totalRemoteLiveSlabsAfterFinish = 0;
             attribute redefines zeroThreadSleep = true;
         }
-        attribute admitted : Boolean = Phase19Admitted(
+        attribute admitted : Boolean = DistributedRaceAndCpuSpecAdmitted(
             crossBackend.metalDrivenByModelSpec,
             crossBackend.cpuDrivenByModelSpec,
             crossBackend.sameTopologyDigest,

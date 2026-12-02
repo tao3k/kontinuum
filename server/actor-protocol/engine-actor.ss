@@ -3,8 +3,8 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Native Gerbil Actor Distributed & Concurrent Protocol Core
-;;; (`server/actor-protocol/engine-actor.ss`, `REQ-PHASE15-GERBIL-ACTOR-GAMBIT-SMP`,
-;;; `REQ-PHASE16-DISTRIBUTED-ACTOR-CLUSTER`):
+;;; (`server/actor-protocol/engine-actor.ss`, `KontinuumActorSmpEngine`,
+;;; `KontinuumDistributedActorCluster`):
 ;;;   - Exposes `proto:/tao3k/kontinuum/engine/v1` via `:std/actor` (`LocalActor`
 ;;;     zero-hop `DirectReplyPeer` AND remote `:std/ensemble` `Handle`).
 ;;;   - Propagates active `current-actor-host` across spawned generation/reclaim

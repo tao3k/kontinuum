@@ -2,8 +2,8 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Phase 16 Formal Proof: Native Gerbil `:std/ensemble/network` + `:std/actor`
-  Distributed Inference Cluster (`REQ-PHASE16-DISTRIBUTED-ACTOR-CLUSTER`).
+  Formal Proof: Native Gerbil `:std/ensemble/network` + `:std/actor`
+  Distributed Inference Cluster (`REQ-DISTRIBUTED-ACTOR-CLUSTER`).
 
   Proves (zero `sorry`, `-DwarningAsError=true`):
     1. `cluster_audit0ulp_fail_closed`: Cluster admission admits a worker for an

@@ -146,7 +146,7 @@
    (plen                :  :fixnum)
    (leader-id           :  :string)
    (siblings            :- :list)      ;; follower gen-reqs (indices 1..n-1)
-   (prefix-seq          :? :foreign)   ;; O(1) COW kont_seq_t* snapshot of [0..plen-2]
+   (prefix-seq          :? :foreign)   ;; Zero-KV-copy COW `kont_seq_t*` snapshot (`O(prefix_blocks)` metadata)
    (shared-prompt-slabs :- :fixnum)
    (unforked-count      :- :fixnum)
    (fanned-out?         :- :boolean)
@@ -272,7 +272,7 @@
    (choice-index     :- :fixnum)
    (fanout           :? fanout-group)
    (fanout-forked?   :- :boolean)
-   ;; Phase 15/16 Distributed Tree COW Parent Session Lineage:
+   ;; Distributed Tree COW Parent Session Lineage:
    (parent-session-id :? :string))
   final: #t)
 
@@ -325,12 +325,12 @@
    (bitset-guards    :  AtomicFxBox)
    (plan-repairs     :  AtomicFxBox)
    (sse-discarded-t  :  AtomicFxBox)
-   ;; Phase 14 Bare-Pointer Linear Mode Custody (`KONTINUUM_LINEAR_MODE`):
+   ;; Bare-Pointer Linear Mode Custody (`KONTINUUM_LINEAR_MODE`):
    (linear-mode      :  :string)
    (linear-provider  :  :string)
    (linear-0ulp?     :  :boolean)
    (deterministic-gemm : :fixnum)
-   ;; Phase 15/16 Hardware-Fence `wake_fd` -> Gambit `##wait-for-io!`,
+   ;; Hardware-Fence `wake_fd` -> Gambit `##wait-for-io!`,
    ;; Zero-Sleep Proactive COW Reclaim, & Native Gerbil Actor Telemetry:
    (pending-session-releases :- :list)
    (pending-release-waiters  :- :list)
@@ -746,7 +746,7 @@
         to-del))))
 
 ;; ============================================================================
-;; Phase 15 Event-Driven Hardware-Fence Wakeup (`##wait-for-io!`) & Zero-Sleep
+;; Event-Driven Hardware-Fence Wakeup (`##wait-for-io!`) & Zero-Sleep
 ;; Proactive COW Session Reclamation (`ActorSmpZeroSleepWakeup.lean`).
 ;; ============================================================================
 

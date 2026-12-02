@@ -77,7 +77,7 @@ static void encode_gemm(kont_metal_runtime_t *rt,
                         uint64_t scale_off,
                         uint32_t B, uint32_t N, uint32_t K,
                         int32_t deterministic_gemm) {
-    /* Phase 14/17 Bare-Device-Pointer Commodity Linear Dispatch Hook:
+    /* Bare-Device-Pointer Commodity Linear Dispatch Hook:
      * Under `deterministic_gemm == 1` (Audit0ULP), non-0-ULP external providers
      * are unconditionally skipped (fail-closed custody, Lean `AuditNonDowngrade`). */
     {
@@ -438,7 +438,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         kont_lineage_plan_t lineage_plan;
         memset(&lineage_plan, 0, sizeof(lineage_plan));
         const int use_lineage_gqa =
-            (m->state_kind == (uint32_t)KONT_STATE_PAGED_KV &&
+            (mc->spec.state_kind == (uint32_t)KONT_STATE_PAGED_KV &&
              (use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u &&
              kv_mul_check <= 8u && (m->head_dim == 128u || m->head_dim == 64u) &&
              (B >= 4u || (m->head_dim == 128u && B >= 3u)) &&
@@ -467,7 +467,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         const uint32_t bh_len = B * H;
         const uint32_t bf_len = B * F;
 
-        /* Phase 18A: Declarative `ModelSpec` Graph IR execution driver.
+        /* Declarative `ModelSpec` Graph IR execution driver.
          * Layer dispatch walks `mc->spec.layer_ops[0 .. layer_op_count - 1]`
          * derived strictly from loaded tensor geometry (`ModelSpecDecoupling.lean`). */
         const kont_model_spec_t *spec = &mc->spec;

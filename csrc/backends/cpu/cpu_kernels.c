@@ -561,7 +561,7 @@ static void cpu_dequant_embed_wt(const kont_weight_tensor_t *wt, int32_t tid, fl
 int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                                  int32_t deterministic_gemm, int32_t compute_logits) {
     if (!m || !bc || bc->cur_batch == 0) return 0;
-    /* Phase 19A: Unified Cross-Backend `ModelSpec` Graph IR execution driver.
+    /* Unified Cross-Backend `ModelSpec` Graph IR execution driver.
      * Portable C11 SMP CPU executes the exact same canonical op schedule
      * derived from loaded tensor geometry as Metal GPU (`DistributedTreeRaceCancel.lean`). */
     kont_model_spec_t spec;

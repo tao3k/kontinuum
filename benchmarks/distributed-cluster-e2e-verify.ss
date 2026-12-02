@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Live Multi-Process Distributed Gerbil Ensemble Cluster E2E Verification
-;;; (`benchmarks/distributed-cluster-e2e-verify.ss`, `REQ-PHASE16-DISTRIBUTED-ACTOR-CLUSTER`):
+;;; (`benchmarks/distributed-cluster-e2e-verify.ss`, `KontinuumDistributedActorCluster`):
 ;;;   Spawns TWO completely separate OS worker processes (`worker-a`: `audit` 0-ULP;
 ;;;   `worker-b`: `fast` commodity) + a Coordinator process connected exclusively
 ;;;   over native `:std/ensemble/network` (Ed25519 DID + UCAN capability chains +
@@ -42,7 +42,7 @@
 
 (export main)
 
-(def %cluster-passphrase (string->utf8 "kontinuum-phase16-e2e-pass"))
+(def %cluster-passphrase (string->utf8 "kontinuum-dist-cluster-e2e-pass"))
 
 (def (make-worker-server-state mdir linear-mode linear-0ulp?)
   (let* ((tok (c-kont-tok-load (string-append mdir "/tokenizer.json")))

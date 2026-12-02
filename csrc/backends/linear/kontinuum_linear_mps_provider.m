@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Phase 17A — First Real Bare-Device-Pointer External Commodity Linear Provider
+ * Bare-Device-Pointer External Commodity Linear Provider
  * (`csrc/backends/linear/kontinuum_linear_mps_provider.m`).
  *
  * Zero Python, zero `libtorch`, zero intermediate tensor copies:
@@ -173,6 +173,10 @@ uint64_t kont_linear_mps_dispatch_count(void) {
     return atomic_load_explicit(&g_mps_ext_dispatches, memory_order_acquire);
 }
 
+uint64_t kont_linear_mps_fallback_count(void) {
+    return atomic_load_explicit(&g_mps_ext_fallbacks, memory_order_acquire);
+}
+
 void kont_linear_mps_reset_stats(void) {
     atomic_store_explicit(&g_mps_ext_dispatches, 0ULL, memory_order_release);
     atomic_store_explicit(&g_mps_ext_fallbacks, 0ULL, memory_order_release);
@@ -301,7 +305,7 @@ int32_t kont_linear_mps_verify_and_bench(uint32_t B, uint32_t hidden_dim,
     return ok ? 1 : 0;
 }
 
-/* Phase 18A: Benchmark a REAL loaded FP16/FP32 model (e.g. Qwen2.5-0.5B-Instruct)
+/* Benchmark a loaded FP16/FP32 model (e.g. Qwen2.5-0.5B-Instruct)
  * prefill wave (`B` tokens) comparing `Audit0ULP` (`det=1`, external dispatches==0)
  * against `FastCommodity` (`det=0`, bare-`MTLBuffer` `metal-mps-ext-v1`).
  * Verifies exact Audit non-downgrade, real external MPS dispatches > 0, and

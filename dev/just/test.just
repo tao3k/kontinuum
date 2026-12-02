@@ -63,46 +63,74 @@ verify-distributed-cluster model_dir=".cache/models/Qwen2.5-0.5B-Instruct": buil
       benchmarks/distributed-cluster-e2e-verify.ss
     KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-distributed-cluster-verify" -:p4,max-heap=1G
 
-# Run the Phase 17A (ModelSpec Graph IR + Bare-Pointer MPS) & 17B (Live SRFI-226 + Byte-DFA COW Repair) E2E verifier.
+# Run the ModelSpec Graph IR + Bare-Pointer MPS + SRFI-226 Byte-DFA COW Repair E2E verifier.
 [group('verification')]
-verify-phase17 model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
+verify-model-spec-repair model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe -o "{{ gerbil_path }}/bin/kontinuum-phase17-verify" \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe -o "{{ gerbil_path }}/bin/kontinuum-model-spec-repair-verify" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      benchmarks/phase17-directions-ab-verify.ss
-    KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-phase17-verify" -:p4,max-heap=1G
+      benchmarks/model-spec-and-srfi226-repair-verify.ss
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-model-spec-repair-verify" -:p4,max-heap=1G
 
-# Run the Phase 18A (Executing ModelSpec Graph IR + Real FP16 MPS) & 18B (Batched 4-Branch SRFI-226 COW Tree-Race) E2E verifier.
+# Run the Executing ModelSpec Graph IR + Batched 4-Branch SRFI-226 Tree-Race E2E verifier.
 [group('verification')]
-verify-phase18 model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
+verify-spec-tree-race model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe -o "{{ gerbil_path }}/bin/kontinuum-phase18-verify" \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe -o "{{ gerbil_path }}/bin/kontinuum-spec-tree-race-verify" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      benchmarks/phase18-spec-tree-verify.ss
-    KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-phase18-verify" -:p4,max-heap=1G
+      benchmarks/spec-exec-and-tree-race-verify.ss
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-spec-tree-race-verify" -:p4,max-heap=1G
 
-# Run the Phase 19A (Cross-Backend ModelSpec CPU==Metal) & 19B (3-Process Distributed Parallel Tree-Race + Remote Cancel) E2E verifier.
+# Run the Cross-Backend ModelSpec (CPU==Metal) + 3-Process Distributed Parallel Tree-Race & Remote Cancel E2E verifier.
 [group('verification')]
-verify-phase19 model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
+verify-distributed-tree-race model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe -o "{{ gerbil_path }}/bin/kontinuum-phase19-verify" \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe -o "{{ gerbil_path }}/bin/kontinuum-dist-tree-race-verify" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      benchmarks/phase19-distributed-race-verify.ss
-    KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-phase19-verify" -:p4,max-heap=1G
+      benchmarks/distributed-tree-race-cancel-verify.ss
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-dist-tree-race-verify" -:p4,max-heap=1G
 
-# Run the Phase 20A (CPU/Metal/CUDA/Ascend ModelSpec + Fast MPS HTTP) & 20B (4-Process SIGKILL-Resilient Distributed Tree-Race) E2E verifier.
+# Run the Multi-Backend ModelSpec + 4-Process SIGKILL-Resilient Distributed Tree-Race E2E verifier.
 [group('verification')]
-verify-phase20 model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
+verify-crash-resilient-race model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
     @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -exe -o "{{ gerbil_path }}/bin/kontinuum-phase20-verify" \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe -o "{{ gerbil_path }}/bin/kontinuum-crash-resilient-verify" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
       -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
-      benchmarks/phase20-crash-resilient-and-spec-verify.ss
-    KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-phase20-verify" -:p4,max-heap=1G
+      benchmarks/crash-resilient-distributed-race-verify.ss
+    KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-crash-resilient-verify" -:p4,max-heap=1G
+
+# Run the Dual-Plane Production `kontinuum-serve` (HTTP + Native `:std/ensemble/network` Actor) 3-Process Cluster E2E verifier.
+[group('verification')]
+verify-serve-ensemble-cluster model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -exe -o "{{ gerbil_path }}/bin/kontinuum-serve-ensemble-cluster-verify" \
+      -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
+      benchmarks/production-serve-ensemble-cluster-verify.ss
+    KONTINUUM_SERVE_BIN="{{ gerbil_path }}/bin/kontinuum-serve" KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ gerbil_path }}/bin/kontinuum-serve-ensemble-cluster-verify" -:p4,max-heap=1G
+
+# Run the Unified Checkpoint Protocol contract tests, O(prefix_blocks) COW scaling micro-probe, and 3-arm warm-prefix-cache attribution benchmark.
+[group('verification')]
+verify-checkpoint-attribution model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxi" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" \
+      KONTINUUM_MODEL_DIR="{{ model_dir }}" "{{ smp_gerbil_bin }}/gxi" -:p4,max-heap=1G benchmarks/checkpoint-repair-baseline-bench.ss
+
+# Run the compiled One-Shot vs Multi-Shot live inference bridge & 3-serve Cost-Aware State-Placement Routing verifier.
+[group('verification')]
+verify-oneshot-and-placement model_dir=".cache/models/Qwen2.5-0.5B-Instruct": build-serve
+    @if [ -z "{{ smp_gerbil_bin }}" ] || [ ! -x "{{ smp_gerbil_bin }}/gxc" ]; then echo "ERROR: KONTINUUM_SMP_GERBIL_BIN not found"; exit 1; fi
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" {{ darwin_env }} \
+      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" benchmarks/oneshot-and-placement-inference-bench.ss
+    GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib:{{ native_runtime_dir }}" GERBIL_LOADPATH="{{ smp_lib_dir }}:{{ smp_gerbil_path }}/lib:{{ smp_gerbil_home }}/lib" \
+      KONTINUUM_SERVE_BIN="{{ gerbil_path }}/bin/kontinuum-serve" KONTINUUM_MODEL_DIR="{{ model_dir }}" \
+      "{{ smp_gerbil_bin }}/gxi" -:p4,max-heap=1G -e '(import :tao3k/kontinuum/benchmarks/oneshot-and-placement-inference-bench)' -e '(main)' < /dev/null

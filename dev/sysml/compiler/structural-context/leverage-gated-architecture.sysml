@@ -5,8 +5,8 @@ package KontinuumLeverageGatedArchitecture {
     private import ScalarValues::*;
     private import Kontinuum::KontinuumInvariant;
 
-    requirement <'REQ-PHASE14-LEVERAGE-GATED-ARCHITECTURE'> leverageGatedArchitectureContract : 'KontinuumInvariant' {
-        doc /* Phase 14 Leverage-Gated Inference Engine Architecture:
+    requirement <'REQ-LEVERAGE-GATED-ARCHITECTURE'> leverageGatedArchitectureContract : 'KontinuumInvariant' {
+        doc /* Leverage-Gated Inference Engine Architecture:
            (1) Kontinuum replaces vLLM/SGLang directly — NEVER wrapping vLLM/SGLang or introducing Python / heavy libtorch glue on the inference hot path;
            (2) Core architectural moat (100% owned): Gerbil Actor distributed & concurrent protocol (`:std/actor`, `:std/ensemble`, typed proto, supervision, nursery) over Gambit SMP performance foundation (SRFI-226 delimited continuations/marks, SRFI-230 lock-free atomics, full Fiber protocol, multi-core SMP saturation);
            (3) Owned GPU/memory semantic levers: single-writer C11 COW KV slab arena, GPU-fenced proactive zombie-KV reclamation (Lever B), Byte-DFA / sparse LM-head, model-conditional DAG-Attention (Lever A), and non-blocking hardware completion fences;

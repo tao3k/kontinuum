@@ -22,16 +22,16 @@ independent layers:
 
 Kontinuum directly replaces vLLM/SGLang with a Gerbil Actor + Gambit SMP native
 engine. Every self-built layer MUST hold a formally verified architectural lever
-(=REQ-PHASE14-LEVERAGE-GATED-ARCHITECTURE=, =LeverageGatedSubstrate.lean=);
+(=REQ-LEVERAGE-GATED-ARCHITECTURE=, =LeverageGatedSubstrate.lean=);
 commodity linear math is decoupled behind bare device pointers (=MTLBuffer= /
 =CUdeviceptr=) so raw kernel ratio =\kappa = \text{kappa10} / 10 \to 1.0=.
 
-* Phase 16 native Gerbil =:std/ensemble/network= distributed Actor cluster
+* Native Gerbil =:std/ensemble/network= distributed Actor cluster
 :PROPERTIES:
-:CUSTOM_ID: phase16-distributed-actor-cluster
+:CUSTOM_ID: distributed-actor-cluster
 :END:
 
-Phase 16 extends Kontinuum's native =:std/actor= engine protocol across
+The distributed Actor layer extends Kontinuum's native =:std/actor= engine protocol across
 independent OS processes and cluster nodes over Gerbil v0.19's native
 =:std/ensemble/network= (Ed25519 DID + UCAN capability delegation + Mutual TLS
 + persistent full-duplex framed streams) and binary DAG =:std/actor/serde=
@@ -39,8 +39,8 @@ independent OS processes and cluster nodes over Gerbil v0.19's native
 =thread-sleep!=):
 
 - *Formal verification triad*:
-  - *SysML v2* ([[file:../sysml/compiler/structural-context/distributed-actor-cluster-phase16.sysml][distributed-actor-cluster-phase16.sysml]]): locks
-    =REQ-PHASE16-DISTRIBUTED-ACTOR-CLUSTER= across =EnsembleActorHost=,
+  - *SysML v2* ([[file:../sysml/compiler/structural-context/distributed-actor-cluster.sysml][distributed-actor-cluster.sysml]]): locks
+    =REQ-DISTRIBUTED-ACTOR-CLUSTER= across =EnsembleActorHost=,
     KV-affinity pinned routing, fail-closed =Audit0ULP= node custody,
     monotonic =clusterEpoch= failover fencing, and zero-orphan cross-node
     =with-actor-nursery= fan-out (=70/70 -validate -strict=,
@@ -81,19 +81,19 @@ independent OS processes and cluster nodes over Gerbil v0.19's native
     downgrading to =FastCommodity= =worker-b=), =failover=OK=, and
     =stale_epoch_rejected=OK=.
 
-* Phase 15 native Gerbil Actor protocol & Gambit SMP zero-sleep engine
+* Native Gerbil Actor protocol & Gambit SMP zero-sleep engine
 :PROPERTIES:
-:CUSTOM_ID: phase15-gerbil-actor-smp-engine
+:CUSTOM_ID: gerbil-actor-smp-engine
 :END:
 
-Phase 15 eliminates every legacy =thread-sleep!= polling loop and raw
+The native Actor/SMP engine eliminates every legacy =thread-sleep!= polling loop and raw
 =mutex=/=condvar= wait path in =server/=, fully embracing native Gerbil
 =:std/actor= + Gambit SMP (=##wait-for-io!=, =:std/sync/completion=, SRFI-226
 continuation marks, SRFI-230 lock-free atomics, and =with-actor-nursery=):
 
 - *Formal verification triad*:
-  - *SysML v2* ([[file:../sysml/compiler/structural-context/gerbil-actor-smp-phase15.sysml][gerbil-actor-smp-phase15.sysml]]): locks
-    =REQ-PHASE15-GERBIL-ACTOR-GAMBIT-SMP= across =server/actor-protocol/engine-actor.ss=,
+  - *SysML v2* ([[file:../sysml/compiler/structural-context/gerbil-actor-smp-engine.sysml][gerbil-actor-smp-engine.sysml]]): locks
+    =REQ-GERBIL-ACTOR-GAMBIT-SMP= across =server/actor-protocol/engine-actor.ss=,
     hardware-fence =wake_fd= -> Gambit =##wait-for-io!=, lock-free =Completion=
     delivery, zero-sleep COW reclaim, and P-core QoS pinning (=69/69 -validate -strict=,
     =UnifiedSystemBoundary() = true=).
@@ -137,9 +137,9 @@ continuation marks, SRFI-230 lock-free atomics, and =with-actor-nursery=):
     (=CONCURRENCY_RUNTIME_VERIFY_OK=), and =just test-metal-ticket= (=OK=), all
     with =live_cow_slabs=0=.
 
-* Phase 14 leverage-gated architecture & bare-pointer linear backend
+* Leverage-gated architecture & bare-pointer linear backend
 :PROPERTIES:
-:CUSTOM_ID: phase14-leverage-gated-substrate
+:CUSTOM_ID: leverage-gated-substrate
 :END:
 
 - *Formal build-vs-reuse law*:
@@ -296,7 +296,7 @@ missing-edge fallback):
 
 Verification uses a strict non-overlapping triad:
 
-- *SysML v2* ([[file:../sysml/compiler/structural-context/distributed-actor-cluster-phase16.sysml][distributed-actor-cluster-phase16.sysml]], [[file:../sysml/compiler/structural-context/gerbil-actor-smp-phase15.sysml][gerbil-actor-smp-phase15.sysml]], [[file:../sysml/compiler/structural-context/leverage-gated-architecture.sysml][leverage-gated-architecture.sysml]], [[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../sysml/compiler/structural-context/metal-engine-phase13.sysml][metal-engine-phase13.sysml]], [[file:../sysml/clause/c4-context.sysml][c4-context.sysml]]):
+- *SysML v2* ([[file:../sysml/compiler/structural-context/distributed-actor-cluster.sysml][distributed-actor-cluster.sysml]], [[file:../sysml/compiler/structural-context/gerbil-actor-smp-engine.sysml][gerbil-actor-smp-engine.sysml]], [[file:../sysml/compiler/structural-context/leverage-gated-architecture.sysml][leverage-gated-architecture.sysml]], [[file:../sysml/compiler/structural-context/epoch-routing-phase.sysml][epoch-routing-phase.sysml]], [[file:../sysml/compiler/structural-context/metal-engine-phase13.sysml][metal-engine-phase13.sysml]], [[file:../sysml/clause/c4-context.sysml][c4-context.sysml]]):
   module ownership, leverage-gated build-vs-reuse boundaries, native Gerbil
   Actor + Gambit SMP wakeup laws, distributed =:std/ensemble= cluster custody,
   and cross-plane admission predicates (=sysml -validate -strict=,
@@ -325,8 +325,8 @@ Verification uses a strict non-overlapping triad:
 
 ** Engine-first next priorities (strict leverage order)
 
-1. *Declarative =ModelSpec= graph IR & pluggable bare-pointer linear providers (=\kappa \to 1.0=)*
-   (Phase 17): decouple model-family topology (Qwen/Llama/DeepSeek-MLA/MoE) into
+1. *Declarative =ModelSpec= graph IR & pluggable bare-pointer linear providers (=\kappa \to 1.0=)*:
+   decouple model-family topology (Qwen/Llama/DeepSeek-MLA/MoE) into
    a declarative =ModelSpec= descriptor independent of C/Metal kernels, and wire
    external zero-Python C/C++ bare-pointer linear providers (=cuBLASLt=/=CUTLASS=,
    =ggml=/=mlx-c=) via =kont_linear_register_external=.

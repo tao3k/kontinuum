@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Phase 16 Formal Model: Native Gerbil `:std/ensemble/network` + `:std/actor`
-// Distributed Inference Cluster (`REQ-PHASE16-DISTRIBUTED-ACTOR-CLUSTER`).
+// Formal Model: Native Gerbil `:std/ensemble/network` + `:std/actor`
+// Distributed Inference Cluster (`REQ-DISTRIBUTED-ACTOR-CLUSTER`).
 //
 // Verifies:
 //   - Deterministic KV-affinity routing for pinned sessions (zero off-owner miss)

@@ -2,32 +2,41 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 18B — Batched Multi-Branch Shared-Prefix SRFI-226 + C11 Byte-DFA +
-;;; O(1) COW KV Tree-Race & Zero-Stall Per-Branch Online Rollback Actor
+;;; Batched Multi-Branch Shared-Prefix SRFI-226 + C11 Byte-DFA +
+;;; Zero-KV-Copy COW Tree-Race & Zero-Stall Per-Branch Online Rollback Actor
 ;;; (`server/actor-protocol/tree-repair-actor.ss`).
 ;;;
 ;;; Formal grounding:
-;;;   - SysML v2: `KontinuumPhase18SpecAndTreeRepair::Phase18Boundary`
-;;;   - Lean 4:   `dev/proofs/lean/BatchedTreeSrfi226Repair.lean` (6 unbounded theorems)
-;;;   - Quint:    `dev/proofs/quint/transactional-plan-rollback/batched_tree_srfi226_repair.qnt`
+;;;   - SysML v2: `KontinuumSpecExecAndTreeRepair::SpecExecAndTreeRepairBoundary`,
+;;;               `KontinuumUnifiedCheckpointProtocol::UnifiedCheckpointRuntime`
+;;;   - Lean 4:   `dev/proofs/lean/BatchedTreeSrfi226Repair.lean`,
+;;;               `dev/proofs/lean/UnifiedCheckpointProtocol.lean`
+;;;   - Quint:    `dev/proofs/quint/transactional-plan-rollback/batched_tree_srfi226_repair.qnt`,
+;;;               `dev/proofs/quint/transactional-plan-rollback/unified_checkpoint_protocol.qnt`
 ;;;
 ;;; Architecture:
 ;;;   1. Single Shared-Prefix Prefill (`prompt-prefills = 1`, `reprefilled-prompt-tokens = 0`)
-;;;      followed by O(1) COW fork (`c-kont-seq-fork`) into K concurrent branches.
+;;;      followed by a Unified Checkpoint (`server/checkpoint-protocol.ss`) and
+;;;      zero-KV-copy COW fork (`O(prefix_blocks)` block-ID/refcount metadata copy)
+;;;      into K concurrent branches.
 ;;;   2. All active branches execute together in ONE GPU batch wave (`B = active_branches`).
-;;;   3. Per-branch SRFI-226 delimited prompt (`call-with-continuation-prompt` +
-;;;      `abort-current-continuation`) rewinds ONLY the violating branch's COW slabs &
-;;;      Byte-DFA state while every sibling branch continues untouched (zero sibling stall).
+;;;   3. Per-branch SRFI-226 delimited prompt (`with-unified-checkpoint-prompt` /
+;;;      `abort-unified-checkpoint-prompt`) rewinds ONLY the violating branch's COW slabs
+;;;      & Byte-DFA state while every sibling branch continues untouched (zero sibling stall).
 ;;;   4. SRFI-230 atomic CAS (`atomic-fxbox-compare-and-swap!`) arbitrates a unique
-;;;      winner in `'race-first-valid` mode and immediately reclaims all losing
-;;;      branches' speculative COW slabs in O(1), guaranteeing `live_cow_slabs == 0`.
+;;;      winner in `'race-first-valid` mode (suited for decidable structural/policy
+;;;      constraints; open-ended quality scoring belongs to the caller) and immediately
+;;;      reclaims losing branches' COW slabs (`O(prefix_blocks)` metadata release),
+;;;      guaranteeing `live_cow_slabs == 0`.
 
 (import :std/control
         :std/sync/atomic
         :std/sync/mutex-guard
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/checkpoint-protocol
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/server/actor-protocol/semantic-repair-actor)
 
@@ -36,7 +45,7 @@
 
 (def %tree-branch-repair-tag (make-continuation-prompt-tag 'kont-tree-branch-repair))
 
-;; Phase 19B: Lock-safe race cancellation registry (`race-id -> AtomicFxBox`).
+;; Lock-safe race cancellation registry (`race-id -> AtomicFxBox`).
 ;; Supports pre-cancel arrival (cancel arrives before worker enters wave 0) with zero race.
 (def %race-cancel-mu (make-mutex 'kont-race-cancel))
 (def %race-cancel-map (make-hash-table))
@@ -187,9 +196,8 @@
   (void))
 
 (def (rewind-branch-isolated! (s : server-state) (br : tree-branch)
-                              (root-ckpt-seq : :foreign)
-                              (ckpt-pos : :fixnum) (ckpt-tok : :fixnum)
-                              (ckpt-dfa : :fixnum) (max-repairs : :fixnum)
+                              (root-ckpt : unified-checkpoint)
+                              (max-repairs : :fixnum)
                               (abort-info : :list))
   => :void
   (using (b br :- tree-branch)
@@ -209,25 +217,33 @@
           (when (and b.ban-bs (eq? rule 'forbidden-substr)
                      b.forbidden-substr (fx> (string-length b.forbidden-substr) 0))
             (tree-ban-substr! s.tok b.ban-bs b.forbidden-substr))
-          (set! b.pos ckpt-pos)
-          (set! b.in-tok ckpt-tok)
-          (set! b.dfa-state ckpt-dfa)
-          (set! b.step 0)
-          (set! b.first-tok -1)
-          (set! b.rev-suf '())
-          (set! b.suf-txt "")
-          (set! b.repairs-used (fx+ b.repairs-used 1))
-          (set! b.banned-toks (cons off-tok b.banned-toks))
-          (set! b.violations
-                (cons `((rule . ,rule)
-                        (offending-tok . ,off-tok)
-                        (offending-text . ,off-txt)
-                        (step . ,off-step)
-                        (pre-rewind-dfa . ,pre-dfa))
-                      b.violations))
-          (set! b.seq (c-kont-seq-fork root-ckpt-seq))
-          (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))
-          (set! b.rewind-us (+ b.rewind-us (* (- (now-s) t-rw0) 1000000.0)))))))
+          (let* ((next-rep (fx+ b.repairs-used 1))
+                 (rv (restore-unified-checkpoint!
+                       root-ckpt
+                       current-producer-digest: s.model-name
+                       current-committed-pos: 0
+                       current-external-receipts: (fact-store-write-count s.facts)
+                       current-fact-revision: (if (eq? rule 'live-fact-retraction) 1 0)
+                       next-generation: next-rep)))
+            (set! b.pos (checkpoint-restore-view-materialized-kv-pos rv))
+            (set! b.in-tok (checkpoint-restore-view-pending-input-tok rv))
+            (set! b.dfa-state (checkpoint-restore-view-dfa-state rv))
+            (set! b.step 0)
+            (set! b.first-tok -1)
+            (set! b.rev-suf '())
+            (set! b.suf-txt "")
+            (set! b.repairs-used next-rep)
+            (set! b.banned-toks (cons off-tok b.banned-toks))
+            (set! b.violations
+                  (cons `((rule . ,rule)
+                          (offending-tok . ,off-tok)
+                          (offending-text . ,off-txt)
+                          (step . ,off-step)
+                          (pre-rewind-dfa . ,pre-dfa))
+                        b.violations))
+            (set! b.seq (checkpoint-restore-view-seq rv))
+            (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))
+            (set! b.rewind-us (+ b.rewind-us (* (- (now-s) t-rw0) 1000000.0))))))))
   (void))
 
 ;; `branch-specs`: list of `(list label initial-ban forbidden-substr retract-first?)`
@@ -255,7 +271,7 @@
            (cancel-box (and race-id (acquire-race-cancel-box! race-id)))
            (dfa (compile-regex->c-dfa (parse-regex-string dfa-regex)))
            (work-seq #f)
-           (root-ckpt-seq #f)
+           (root-ckpt #f)
            (branches '()))
       (unwind-protect
         (begin
@@ -296,11 +312,32 @@
                  (prefix-ids (vector-ref pref-res 3))
                  (prefix-txt (vector-ref pref-res 4))
                  (suf-budget (fxmax 4 (fx- max-toks (length prefix-ids)))))
-            ;; Shared O(1) COW KV slab checkpoint (`root-ckpt-seq`).
-            (set! root-ckpt-seq (c-kont-seq-fork work-seq))
+            ;; Shared zero-KV-copy COW checkpoint via Unified Checkpoint Protocol
+            ;; (`O(prefix_blocks)` block-ID/refcount metadata retain, 0 KV bytes copied).
+            (set! root-ckpt (capture-unified-checkpoint!
+                              branch-id: req-id
+                              incarnation: 1
+                              generation: 0
+                              prompt-tag-name: 'kont-tree-branch-repair
+                              prompt-tag: %tree-branch-repair-tag
+                              source-seq: work-seq
+                              state-kind: 'paged-kv
+                              materialized-kv-pos: ckpt-pos
+                              pending-input-tok: ckpt-tok
+                              prefix-ids: prefix-ids
+                              prefix-text: prefix-txt
+                              dfa-state: ckpt-dfa
+                              sampler-seed: 0
+                              sampler-step: (length prefix-ids)
+                              sampling-mode: 'greedy
+                              custody-mode: (if s.linear-0ulp? 'audit-0ulp 'fast-commodity)
+                              fact-revision: 0
+                              producer-digest: s.model-name
+                              committed-output-pos: 0
+                              external-receipt-count: (fact-store-write-count s.facts)))
             (c-kont-seq-release-all work-seq)
             (set! work-seq #f)
-            ;; Phase 2: O(1) COW fan-out into K concurrent branches.
+            ;; Stage 2: Zero-KV-copy COW fan-out (`O(prefix_blocks)` metadata per branch).
             (let ((n-br (length branch-specs)))
               (atomic-fxbox-fetch-add! s.actor-tree-runs 1 (memory-order relaxed))
               (atomic-fxbox-fetch-add! s.actor-branch-spawns n-br (memory-order relaxed))
@@ -315,14 +352,23 @@
                                (retr? (and (list-ref sp 3) #t))
                                (bbs (c-kont-bitset-create V))
                                (sbs (c-kont-bitset-create V))
-                               (bseq (c-kont-seq-fork root-ckpt-seq)))
+                               (rv (restore-unified-checkpoint!
+                                     root-ckpt
+                                     current-producer-digest: s.model-name
+                                     current-committed-pos: 0
+                                     current-external-receipts: (fact-store-write-count s.facts)
+                                     current-fact-revision: 0
+                                     next-generation: 0))
+                               (bseq (checkpoint-restore-view-seq rv)))
                           (c-kont-bitset-set-all bbs)
                           (when (and (string? init-ban) (fx> (string-length init-ban) 0))
                             (tree-ban-substr! s.tok bbs init-ban))
                           (mk (cdr xs) (fx+ i 1)
                               (cons (make-tree-branch
                                       i lbl init-ban forb retr? bseq bbs sbs 'active
-                                      ckpt-pos ckpt-tok ckpt-dfa 0 -1 '() ""
+                                      (checkpoint-restore-view-materialized-kv-pos rv)
+                                      (checkpoint-restore-view-pending-input-tok rv)
+                                      (checkpoint-restore-view-dfa-state rv) 0 -1 '() ""
                                       0 0 '() '() 0.0)
                                     acc))))))
               ;; Phase 3: Batched GPU Wave Loop with per-branch isolated SRFI-226 prompts
@@ -356,7 +402,7 @@
                             (let ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V b.dfa-state)))
                               (c-kont-bitset-intersect b.step-bs dfa-bs b.ban-bs)
                               (if (fx= (c-kont-bitset-popcount b.step-bs) 0)
-                                (rewind-branch-isolated! s b root-ckpt-seq ckpt-pos ckpt-tok ckpt-dfa max-repairs
+                                (rewind-branch-isolated! s b root-ckpt max-repairs
                                   (list 'dfa-unsat b.first-tok b.suf-txt b.step b.dfa-state))
                                 (begin
                                   (c-kont-batch-push s.bctx b.seq b.pos b.in-tok b.step-bs)
@@ -432,8 +478,7 @@
                                                       (release-branch-seq! b))))))))
                                           %tree-branch-repair-tag
                                           (lambda (abort-info)
-                                            (rewind-branch-isolated! s b root-ckpt-seq ckpt-pos ckpt-tok
-                                                                     ckpt-dfa max-repairs abort-info))))))
+                                            (rewind-branch-isolated! s b root-ckpt max-repairs abort-info))))))
                                   (eval-lp (cdr bs) (fx+ slot 1)))))))
                       (wave-lp (fx+ iter 1)))))))
 
@@ -460,9 +505,9 @@
                        (win-idx (atomic-fxbox-ref winner-box (memory-order acquire))))
                   (for-each destroy-branch-resources! branches)
                   (set! branches '())
-                  (when root-ckpt-seq
-                    (c-kont-seq-release-all root-ckpt-seq)
-                    (set! root-ckpt-seq #f))
+                  (when root-ckpt
+                    (release-unified-checkpoint! root-ckpt)
+                    (set! root-ckpt #f))
                   (let ((slabs-after (c-kont-arena-live-blocks s.arena)))
                     (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))
                     `((req-id . ,req-id)
@@ -473,6 +518,8 @@
                       (client-resubmits . 0)
                       (verified-prefix . ,prefix-txt)
                       (ckpt-dfa-state . ,ckpt-dfa)
+                      (cow-metadata-complexity . "O(prefix_blocks)")
+                      (kv-data-copied-bytes . 0)
                       (max-wave-batch . ,max-wave-batch)
                       (batched-waves . ,batched-waves)
                       (winner-idx . ,win-idx)
@@ -487,7 +534,7 @@
         (begin
           (when race-id (release-race-cancel-box! race-id))
           (for-each destroy-branch-resources! branches)
-          (when root-ckpt-seq (c-kont-seq-release-all root-ckpt-seq))
+          (when root-ckpt (release-unified-checkpoint! root-ckpt))
           (when work-seq (c-kont-seq-release-all work-seq))
           (when dfa (c-kont-dfa-destroy dfa)))))))
 

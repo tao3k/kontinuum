@@ -1,7 +1,7 @@
 /- SPDX-FileCopyrightText: 2026 tao3k team and Contributors
    SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-   Phase 18A + 18B — Unbounded Lean 4 Formal Proof for Batched Multi-Branch
+   Unbounded Lean 4 Formal Proof for Batched Multi-Branch
    Shared-Prefix SRFI-226 + Byte-DFA + O(1) COW Tree-Race & Zero-Stall
    Per-Branch Online Rollback, plus Spec-Driven Layer Execution.
 

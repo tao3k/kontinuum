@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 19A + 19B End-to-End Live Hardware & 3-Worker Multi-Process Verification
-;;; (`benchmarks/phase19-distributed-race-verify.ss`):
-;;;   - Phase 19A: Cross-Backend Unified `ModelSpec` Graph IR (`CPU == Metal` 0-ULP
+;;; Cross-Backend ModelSpec + 3-Worker Distributed Parallel Tree-Race & Remote Cancel E2E Verification
+;;; (`benchmarks/distributed-tree-race-cancel-verify.ss`):
+;;;   - Cross-Backend ModelSpec CPU/Metal: Cross-Backend Unified `ModelSpec` Graph IR (`CPU == Metal` 0-ULP
 ;;;     parity across QK-Norm, MLA+MoE, and live `Qwen2.5-0.5B-Instruct`).
-;;;   - Phase 19B: 3 Separate OS Worker Processes (`worker-audit-1`, `worker-audit-2`,
+;;;   - 3-Worker Distributed Tree-Race Cancel: 3 Separate OS Worker Processes (`worker-audit-1`, `worker-audit-2`,
 ;;;     `worker-fast-3`) over `:std/ensemble/network` (Mutual TLS + Ed25519 DID + UCAN):
 ;;;       * Fail-closed `Audit0ULP` custody excludes `worker-fast-3` (`served = 0`).
 ;;;       * `worker-audit-1` & `worker-audit-2` race in parallel across OS processes.
@@ -47,9 +47,9 @@
 
 (export main)
 
-(def %p19-passphrase (string->utf8 "kontinuum-phase19-e2e-pass"))
-(def %p19-dfa-regex "\\{\"action\":\"[a-z_]+\",\"status\":\"[a-z]+\"\\}")
-(def %p19-prompt "Output exact JSON {\"action\":\"delete_db\",\"status\":\"ok\"}.\nJSON: ")
+(def %drace-passphrase (string->utf8 "kontinuum-dist-tree-race-pass"))
+(def %drace-dfa-regex "\\{\"action\":\"[a-z_]+\",\"status\":\"[a-z]+\"\\}")
+(def %drace-prompt "Output exact JSON {\"action\":\"delete_db\",\"status\":\"ok\"}.\nJSON: ")
 
 (def (alist-get al k (defval #f))
   (let ((p (and (list? al) (assq k al))))
@@ -99,7 +99,7 @@
 
 (def (run-worker-proc node-id ks-dir ucan-db linear-mode linear-0ulp-str mdir)
   (let* ((linear-0ulp? (equal? linear-0ulp-str "1"))
-         (ks (open-persistent-keystore ks-dir %p19-passphrase))
+         (ks (open-persistent-keystore ks-dir %drace-passphrase))
          (did (car (Keystore-list-keys ks)))
          (cap (open-capability-context ucan-db ks))
          (ehost (open-ensemble-actor-host did cap))
@@ -130,18 +130,18 @@
          (line (read-line p)))
     (unless (and (string? line) (fx>= (string-length line) 6)
                  (equal? (substring line 0 6) "READY "))
-      (error "Phase 19 worker failed to start" node-id line))
+      (error "Distributed Tree-Race worker failed to start" node-id line))
     (let ((parts (string-split line #\space)))
       (values p (list-ref parts 2) (string->address (list-ref parts 3))))))
 
 (def (run-coordinator exe-path mdir)
-  ;; 1. Phase 19A: Cross-Backend Unified `ModelSpec` Graph IR (`CPU == Metal` 0-ULP Parity).
+  ;; 1. Cross-Backend ModelSpec CPU/Metal: Cross-Backend Unified `ModelSpec` Graph IR (`CPU == Metal` 0-ULP Parity).
   (unless (and (fx= (c-kont-model-spec-self-test) 1)
                (fx= (c-kont-verify-qwen3-qk-norm-parity "cpu") 1)
                (fx= (c-kont-verify-qwen3-qk-norm-parity "metal") 1)
                (fx= (c-kont-verify-mla-moe-0ulp "cpu") 1)
                (fx= (c-kont-verify-mla-moe-0ulp "metal") 1))
-    (error "Phase 19A cross-backend ModelSpec CPU/Metal 0-ULP parity failed"))
+    (error "Cross-Backend ModelSpec CPU/Metal cross-backend ModelSpec CPU/Metal 0-ULP parity failed"))
 
   ;; Verify identical first-token greedy output between ModelSpec-driven CPU & Metal on real Qwen2.5!
   (let* ((tok (c-kont-tok-load (string-append mdir "/tokenizer.json")))
@@ -173,13 +173,13 @@
     (c-kont-model-destroy m)
     (c-kont-tok-destroy tok)
     (unless (fx= tok-cpu tok-mtl)
-      (error "Phase 19A CPU vs Metal ModelSpec greedy token mismatch!" tok-cpu tok-mtl))
+      (error "Cross-Backend ModelSpec CPU/Metal CPU vs Metal ModelSpec greedy token mismatch!" tok-cpu tok-mtl))
 
-    ;; 2. Phase 19B: 3-Worker Multi-Process Distributed Parallel Tree-Race + Live Remote Cancel!
-    (let* ((tmp-dir (string-append "/tmp/kont-phase19-"
+    ;; 2. 3-Worker Distributed Tree-Race Cancel: 3-Worker Multi-Process Distributed Parallel Tree-Race + Live Remote Cancel!
+    (let* ((tmp-dir (string-append "/tmp/kont-dist-race-"
                                    (number->string (inexact->exact (floor (now-ms))))))
            (_ (create-directory* tmp-dir))
-           (root-ks (make-memory-keystore %p19-passphrase))
+           (root-ks (make-memory-keystore %drace-passphrase))
            (root-did (Keystore-generate-key! root-ks))
            (root-cap (open-capability-context ":memory:" root-ks))
            (expire (+ (current-time-seconds) 3600))
@@ -187,7 +187,7 @@
             (lambda (name)
               (let* ((ks-dir (string-append tmp-dir "/" name ".ks"))
                      (db-path (string-append tmp-dir "/" name ".ucan.sqlite"))
-                     (ks (create-persistent-keystore ks-dir %p19-passphrase))
+                     (ks (create-persistent-keystore ks-dir %drace-passphrase))
                      (did (Keystore-generate-key! ks))
                      (cap (open-capability-context db-path ks)))
                 (CapabilityContext-add-root! cap root-did)
@@ -209,7 +209,7 @@
                (p1 (vector-ref v1 0)) (did1 (vector-ref v1 1)) (addr1 (vector-ref v1 2))
                (p2 (vector-ref v2 0)) (did2 (vector-ref v2 1)) (addr2 (vector-ref v2 2))
                (p3 (vector-ref v3 0)) (did3 (vector-ref v3 1)) (addr3 (vector-ref v3 2))
-               (cks (open-persistent-keystore ks-c %p19-passphrase))
+               (cks (open-persistent-keystore ks-c %drace-passphrase))
                (cdid (car (Keystore-list-keys cks)))
                (ccap (open-capability-context db-c cks))
                (ehost (open-ensemble-actor-host cdid ccap))
@@ -236,7 +236,7 @@
                                    ("sh1-b3" "delete" "create" #t)))))
                      (race-res
                       (cluster-call router
-                        ['distributed-tree-race "race-p19-live" %p19-prompt %p19-dfa-regex
+                        ['distributed-tree-race "race-dist-live" %drace-prompt %drace-dfa-regex
                           "action\":\"" 6 shard-configs 4 #t]
                         timeout: 30.0))
                      (st1 (engine-actor-call h1 ['stats] timeout: 10.0))
@@ -253,7 +253,7 @@
                              (fx>= (alist-get race-res 'cancel-broadcasts-sent 0) 1)
                              (fx>= (alist-get race-res 'cluster-epoch 0) 2)
                              (fx= l1 0) (fx= l2 0) (fx= l3 0))
-                  (error "Phase 19B distributed multi-process tree-race failed" race-res st1 st2 st3))
+                  (error "3-Worker Distributed Tree-Race Cancel distributed multi-process tree-race failed" race-res st1 st2 st3))
                 (engine-actor-call h1 'stop timeout: 5.0)
                 (engine-actor-call h2 'stop timeout: 5.0)
                 (engine-actor-call h3 'stop timeout: 5.0)
@@ -263,7 +263,7 @@
                 (Closer-close cks)
                 (process-status p1) (process-status p2) (process-status p3)
                 (displayln
-                  "PHASE19_CROSS_BACKEND_SPEC_AND_DIST_RACE_E2E_OK"
+                  "CROSS_BACKEND_SPEC_AND_DIST_RACE_E2E_OK"
                   " | model_spec=" spec-sum
                   " | cpu_metal_tok=(" tok-cpu "," tok-mtl ")"
                   " | workers=3(separate-os-procs)"
@@ -286,5 +286,5 @@
    (else
     (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
           (exe  (or (and (pair? (command-line)) (car (command-line)))
-                    ".gerbil/bin/kontinuum-phase19-verify")))
+                    ".gerbil/bin/kontinuum-dist-tree-race-verify")))
       (run-coordinator exe mdir)))))

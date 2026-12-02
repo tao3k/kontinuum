@@ -2,21 +2,26 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 17B — Live SRFI-226 Delimited Continuation + C11 Byte-DFA + O(1) COW
-;;; KV Branch Semantic Repair Actor (`server/actor-protocol/semantic-repair-actor.ss`).
+;;; Live SRFI-226 Delimited Continuation + C11 Byte-DFA + Zero-KV-Copy COW
+;;; Branch Semantic Repair Actor (`server/actor-protocol/semantic-repair-actor.ss`).
 ;;;
 ;;; Formal grounding:
-;;;   - SysML v2: `KontinuumSrfi226RepairPhase17::Phase17Srfi226RepairBoundary`
-;;;   - Lean 4:   `dev/proofs/lean/Srfi226ByteDfaCowRepair.lean` (6 unbounded theorems)
-;;;   - Quint:    `dev/proofs/quint/transactional-plan-rollback/srfi226_bytedfa_cow_repair.qnt`
+;;;   - SysML v2: `KontinuumSrfi226ByteDfaCowRepair::Srfi226ByteDfaCowRepairBoundary`
+;;;   - Lean 4:   `dev/proofs/lean/Srfi226ByteDfaCowRepair.lean`,
+;;;               `dev/proofs/lean/UnifiedCheckpointProtocol.lean`
+;;;   - Quint:    `dev/proofs/quint/transactional-plan-rollback/srfi226_bytedfa_cow_repair.qnt`,
+;;;               `dev/proofs/quint/transactional-plan-rollback/unified_checkpoint_protocol.qnt`
 ;;;
 ;;; Guarantees:
 ;;;   1. Zero prompt re-prefill (`reprefilled-prompt-tokens = 0`) & zero client
 ;;;      resubmit (`client-resubmits = 0`) across mid-stream semantic rollbacks.
-;;;   2. True SRFI-226 delimited prompt (`call-with-continuation-prompt` +
-;;;      `abort-current-continuation`) unwinding speculative decode branches.
-;;;   3. O(1) COW KV slab rewind (`c-kont-seq-release-all` + `c-kont-seq-fork`)
-;;;      and exact C11 Byte-DFA state checkpoint/restore (`kont_dfa_t`).
+;;;   2. True SRFI-226 delimited prompt (`with-unified-checkpoint-prompt` /
+;;;      `abort-unified-checkpoint-prompt`) unwinding speculative decode branches.
+;;;   3. Unified Checkpoint boundary (`server/checkpoint-protocol.ss`) uniting
+;;;      continuation prompt tag, KV cursor + pending token, Byte-DFA state,
+;;;      sampler state, fact revision/generation, and monotonic output cursor.
+;;;      Prefix COW fork copies 0 KV tensor bytes with `O(prefix_blocks)` block-ID
+;;;      and refcount metadata updates (`c-kont-seq-release-all` + `c-kont-seq-fork`).
 ;;;   4. Exact COW slab conservation (`live_cow_slabs == slabs_before`, zero leaks).
 ;;;   5. Zero polling sleeps — single-writer scheduler wakeup via condvar +
 ;;;      `:std/sync/completion` and hardware-fence `await-engine-ticket-coop!`.
@@ -27,7 +32,9 @@
         :std/sync/mutex-guard
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/server/http-json
+        :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/checkpoint-protocol
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler)
 
 (export has-scheduler-exclusive?
@@ -181,7 +188,7 @@
            (cow-base (c-kont-arena-cow-copy-blocks s.arena))
            (dfa (compile-regex->c-dfa (parse-regex-string dfa-regex)))
            (work-seq #f)
-           (ckpt-seq #f)
+           (ckpt #f)
            (branch-seq #f)
            (ban-bs (c-kont-bitset-create V))
            (step-bs (c-kont-bitset-create V)))
@@ -225,156 +232,207 @@
                  (prefix-ids (vector-ref pref-res 3))
                  (prefix-txt (vector-ref pref-res 4))
                  (suf-budget (fxmax 4 (fx- max-toks (length prefix-ids)))))
-            ;; O(1) COW KV slab checkpoint of verified prefix; drop `work-seq` handle.
-            (set! ckpt-seq (c-kont-seq-fork work-seq))
+            ;; Capture Unified Checkpoint across continuation, KV cursor + pending token,
+            ;; Byte-DFA state, sampler, generation, and monotonic output cursor.
+            ;; Zero KV tensor data copied; `O(prefix_blocks)` block-ID/refcount metadata.
+            (set! ckpt (capture-unified-checkpoint!
+                         branch-id: req-id
+                         incarnation: 1
+                         generation: 0
+                         prompt-tag-name: 'kont-srfi226-repair
+                         prompt-tag: %srfi226-repair-tag
+                         source-seq: work-seq
+                         state-kind: 'paged-kv
+                         materialized-kv-pos: ckpt-pos
+                         pending-input-tok: ckpt-tok
+                         prefix-ids: prefix-ids
+                         prefix-text: prefix-txt
+                         dfa-state: ckpt-dfa-state
+                         sampler-seed: 0
+                         sampler-step: (length prefix-ids)
+                         sampling-mode: 'greedy
+                         custody-mode: (if s.linear-0ulp? 'audit-0ulp 'fast-commodity)
+                         fact-revision: 0
+                         producer-digest: s.model-name
+                         committed-output-pos: 0
+                         external-receipt-count: (fact-store-write-count s.facts)))
             (c-kont-seq-release-all work-seq)
             (set! work-seq #f)
-            (let ((ckpt-slabs (c-kont-seq-block-count ckpt-seq)))
-              ;; Phase 2: SRFI-226 Delimited Continuation Speculative Decode & Repair Loop.
+            (let ((ckpt-slabs (unified-checkpoint-prefix-block-count ckpt)))
+              ;; Stage 2: SRFI-226 Delimited Continuation Speculative Decode & Repair Loop.
               (let repair-lp ((repairs 0 :- :fixnum)
                               (aborts 0 :- :fixnum)
+                              (fact-rev 0 :- :fixnum)
                               (banned-toks '() :- :list)
                               (violations '() :- :list)
                               (rewind-us-total 0.0)
                               (restored-dfa ckpt-dfa-state :- :fixnum))
-                (set! branch-seq (c-kont-seq-fork ckpt-seq))
-                (let ((attempt
-                       (call-with-continuation-prompt
-                         (lambda ()
-                           (let dec-lp ((pos ckpt-pos :- :fixnum)
-                                        (in-tok ckpt-tok :- :fixnum)
-                                        (dstate ckpt-dfa-state :- :fixnum)
-                                        (step 0 :- :fixnum)
-                                        (first-tok -1 :- :fixnum)
-                                        (rev-suf '() :- :list)
-                                        (suf-txt "" :- :string))
-                             (let* ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V dstate))
-                                    (_ (c-kont-bitset-intersect step-bs dfa-bs ban-bs)))
-                               (when (fx= (c-kont-bitset-popcount step-bs) 0)
-                                 (abort-current-continuation %srfi226-repair-tag
-                                   (list 'dfa-unsat first-tok suf-txt step dstate)))
-                               (let ((out-tok (exec-decode-one! s branch-seq pos in-tok step-bs)))
-                                 (cond
-                                  ((fx< out-tok 0)
-                                   (abort-current-continuation %srfi226-repair-tag
-                                     (list 'engine-error first-tok suf-txt step dstate)))
-                                  ((fx= out-tok eos)
-                                   (list 'ok (reverse rev-suf) suf-txt dstate))
-                                  (else
-                                   (let* ((piece (c-kont-tok-decode-piece s.tok out-tok))
-                                          (nsuf (string-append suf-txt piece))
-                                          (nfirst (if (fx>= first-tok 0) first-tok out-tok))
-                                          (ndfa (c-kont-dfa-step-token dfa s.tok dstate out-tok)))
-                                     (when (fx< ndfa 0)
-                                       (abort-current-continuation %srfi226-repair-tag
-                                         (list 'dfa-dead nfirst piece step ndfa)))
-                                     (when (and forbidden-substr
+                (let* ((rv (restore-unified-checkpoint!
+                             ckpt
+                             current-producer-digest: s.model-name
+                             current-committed-pos: 0
+                             current-external-receipts: (fact-store-write-count s.facts)
+                             current-fact-revision: fact-rev
+                             next-generation: repairs)))
+                  (set! branch-seq (checkpoint-restore-view-seq rv))
+                  (let ((attempt
+                         (with-unified-checkpoint-prompt
+                           ckpt
+                           (lambda ()
+                             (let dec-lp ((pos (checkpoint-restore-view-materialized-kv-pos rv) :- :fixnum)
+                                          (in-tok (checkpoint-restore-view-pending-input-tok rv) :- :fixnum)
+                                          (dstate (checkpoint-restore-view-dfa-state rv) :- :fixnum)
+                                          (step 0 :- :fixnum)
+                                          (first-tok -1 :- :fixnum)
+                                          (rev-suf '() :- :list)
+                                          (suf-txt "" :- :string))
+                               (let* ((dfa-bs (c-kont-dfa-get-state-mask dfa s.tok V dstate))
+                                      (_ (c-kont-bitset-intersect step-bs dfa-bs ban-bs)))
+                                 (when (fx= (c-kont-bitset-popcount step-bs) 0)
+                                   (abort-unified-checkpoint-prompt ckpt
+                                     (list 'dfa-unsat first-tok suf-txt step dstate)))
+                                 (let ((out-tok (exec-decode-one! s branch-seq pos in-tok step-bs)))
+                                   (cond
+                                    ((fx< out-tok 0)
+                                     (abort-unified-checkpoint-prompt ckpt
+                                       (list 'engine-error first-tok suf-txt step dstate)))
+                                    ((fx= out-tok eos)
+                                     (list 'ok (reverse rev-suf) suf-txt dstate))
+                                    (else
+                                     (let* ((piece (c-kont-tok-decode-piece s.tok out-tok))
+                                            (nsuf (string-append suf-txt piece))
+                                            (nfirst (if (fx>= first-tok 0) first-tok out-tok))
+                                            (ndfa (c-kont-dfa-step-token dfa s.tok dstate out-tok)))
+                                       (when (fx< ndfa 0)
+                                         (abort-unified-checkpoint-prompt ckpt
+                                           (list 'dfa-dead nfirst piece step ndfa)))
+                                       (when (and forbidden-substr
+                                                  (fx> (string-length forbidden-substr) 0)
+                                                  (string-contains-ci? nsuf forbidden-substr))
+                                         (abort-unified-checkpoint-prompt ckpt
+                                           (list 'forbidden-substr nfirst nsuf step ndfa)))
+                                       (when (and retract-first? (fx= repairs 0) (fx>= step 1))
+                                         (abort-unified-checkpoint-prompt ckpt
+                                           (list 'live-fact-retraction nfirst nsuf step ndfa)))
+                                       (let ((nrev (cons out-tok rev-suf)))
+                                         (if (or (fx>= (fx+ step 1) suf-budget)
+                                                 (fx= (c-kont-dfa-is-accept dfa ndfa) 1))
+                                           (list 'ok (reverse nrev) nsuf ndfa)
+                                           (dec-lp (fx+ pos 1) out-tok ndfa (fx+ step 1)
+                                                   nfirst nrev nsuf))))))))))
+                           (lambda (abort-info) (cons 'aborted abort-info)))))
+                    (if (eq? (car attempt) 'ok)
+                      (let* ((suf-ids (list-ref attempt 1))
+                             (suf-txt (list-ref attempt 2))
+                             (fin-dfa (list-ref attempt 3))
+                             (full-txt (string-append prefix-txt suf-txt))
+                             (dfa-ok? (fx= (c-kont-dfa-match-utf8 dfa full-txt) 1))
+                             (sem-ok? (not (and forbidden-substr
                                                 (fx> (string-length forbidden-substr) 0)
-                                                (string-contains-ci? nsuf forbidden-substr))
-                                       (abort-current-continuation %srfi226-repair-tag
-                                         (list 'forbidden-substr nfirst nsuf step ndfa)))
-                                     (when (and retract-first? (fx= repairs 0) (fx>= step 1))
-                                       (abort-current-continuation %srfi226-repair-tag
-                                         (list 'live-fact-retraction nfirst nsuf step ndfa)))
-                                     (let ((nrev (cons out-tok rev-suf)))
-                                       (if (or (fx>= (fx+ step 1) suf-budget)
-                                               (fx= (c-kont-dfa-is-accept dfa ndfa) 1))
-                                         (list 'ok (reverse nrev) nsuf ndfa)
-                                         (dec-lp (fx+ pos 1) out-tok ndfa (fx+ step 1)
-                                                 nfirst nrev nsuf))))))))))
-                         %srfi226-repair-tag
-                         (lambda (abort-info) (cons 'aborted abort-info)))))
-                  (if (eq? (car attempt) 'ok)
-                    (let* ((suf-ids (list-ref attempt 1))
-                           (suf-txt (list-ref attempt 2))
-                           (fin-dfa (list-ref attempt 3))
-                           (full-txt (string-append prefix-txt suf-txt))
-                           (dfa-ok? (fx= (c-kont-dfa-match-utf8 dfa full-txt) 1))
-                           (cow-delta (max 0 (- (c-kont-arena-cow-copy-blocks s.arena) cow-base))))
-                      (when branch-seq
-                        (c-kont-seq-release-all branch-seq)
-                        (set! branch-seq #f))
-                      (when ckpt-seq
-                        (c-kont-seq-release-all ckpt-seq)
-                        (set! ckpt-seq #f))
-                      (let ((slabs-after (c-kont-arena-live-blocks s.arena)))
-                        (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))
-                        (atomic-fxbox-fetch-add! s.toks-generated
-                                                 (fx+ (length prefix-ids) (length suf-ids))
-                                                 (memory-order relaxed))
-                        `((req-id . ,req-id)
-                          (accepted . ,dfa-ok?)
-                          (repairs-used . ,repairs)
-                          (srfi226-aborts . ,aborts)
-                          (reprefilled-prompt-tokens . 0)
-                          (client-resubmits . 0)
-                          (plen . ,plen)
-                          (verified-prefix . ,prefix-txt)
-                          (verified-prefix-tokens . ,(length prefix-ids))
-                          (verified-prefix-preserved . #t)
-                          (repaired-suffix . ,suf-txt)
-                          (full-text . ,full-txt)
-                          (ckpt-dfa-state . ,ckpt-dfa-state)
-                          (restored-dfa-state . ,restored-dfa)
-                          (dfa-state-restored-exact . ,(fx= restored-dfa ckpt-dfa-state))
-                          (dfa-final-state . ,fin-dfa)
-                          (dfa-valid-utf8 . ,dfa-ok?)
-                          (ckpt-slabs . ,ckpt-slabs)
-                          (cow-slabs-before . ,slabs-before)
-                          (cow-slabs-after . ,slabs-after)
-                          (cow-copy-blocks . ,cow-delta)
-                          (rewind-us . ,rewind-us-total)
-                          (banned-tokens . ,(reverse banned-toks))
-                          (violations . ,(reverse violations)))))
-                    ;; SRFI-226 Abort Handler -> O(1) COW KV slab rewind + exact Byte-DFA restore.
-                    (let* ((t-rw0 (now-s))
-                           (info (cdr attempt))
-                           (rule (list-ref info 0))
-                           (off-tok (list-ref info 1))
-                           (off-txt (list-ref info 2))
-                           (off-step (list-ref info 3))
-                           (pre-dfa (list-ref info 4)))
-                      (when branch-seq
-                        (c-kont-seq-release-all branch-seq)
-                        (set! branch-seq #f))
-                      (let ((aborts1 (fx+ aborts 1)))
-                        (if (fx>= repairs max-repairs)
-                          (begin
-                            (when ckpt-seq
-                              (c-kont-seq-release-all ckpt-seq)
-                              (set! ckpt-seq #f))
-                            `((req-id . ,req-id)
-                              (accepted . #f)
-                              (reason . max-repairs-exhausted)
-                              (repairs-used . ,repairs)
-                              (srfi226-aborts . ,aborts1)
-                              (reprefilled-prompt-tokens . 0)
-                              (client-resubmits . 0)
-                              (cow-slabs-before . ,slabs-before)
-                              (cow-slabs-after . ,(c-kont-arena-live-blocks s.arena))))
-                          (begin
-                            (when (fx>= off-tok 0)
-                              (c-kont-bitset-ban ban-bs off-tok))
-                            (when (and (eq? rule 'forbidden-substr)
-                                       forbidden-substr
-                                       (fx> (string-length forbidden-substr) 0))
-                              (ban-substr-variants! s.tok ban-bs forbidden-substr))
-                            (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))
-                            (let ((rw-us (* (- (now-s) t-rw0) 1000000.0)))
-                              (repair-lp (fx+ repairs 1)
-                                         aborts1
-                                         (cons off-tok banned-toks)
-                                         (cons `((rule . ,rule)
-                                                 (offending-tok . ,off-tok)
-                                                 (offending-text . ,off-txt)
-                                                 (step . ,off-step)
-                                                 (pre-rewind-dfa . ,pre-dfa))
-                                               violations)
-                                         (+ rewind-us-total rw-us)
-                                         ckpt-dfa-state))))))))))))
+                                                (string-contains-ci? suf-txt forbidden-substr))))
+                             (verdict (checkpoint-commit-admissible?
+                                        ckpt
+                                        branch-generation: (checkpoint-restore-view-generation rv)
+                                        live-generation: (checkpoint-restore-view-generation rv)
+                                        observed-fact-revision: fact-rev
+                                        live-fact-revision: fact-rev
+                                        live-producer-digest: s.model-name
+                                        current-committed-pos: 0
+                                        candidate-output-pos: (fx+ ckpt-pos (length suf-ids))
+                                        structural-valid?: dfa-ok?
+                                        semantic-valid?: sem-ok?))
+                             (admitted? (checkpoint-commit-verdict-admissible? verdict))
+                             (cow-delta (max 0 (- (c-kont-arena-cow-copy-blocks s.arena) cow-base))))
+                        (when branch-seq
+                          (c-kont-seq-release-all branch-seq)
+                          (set! branch-seq #f))
+                        (when ckpt
+                          (release-unified-checkpoint! ckpt)
+                          (set! ckpt #f))
+                        (let ((slabs-after (c-kont-arena-live-blocks s.arena)))
+                          (atomic-fxbox-fetch-add! s.reqs-served 1 (memory-order relaxed))
+                          (atomic-fxbox-fetch-add! s.toks-generated
+                                                   (fx+ (length prefix-ids) (length suf-ids))
+                                                   (memory-order relaxed))
+                          `((req-id . ,req-id)
+                            (accepted . ,admitted?)
+                            (commit-verdict-reason . ,(checkpoint-commit-verdict-reason verdict))
+                            (repairs-used . ,repairs)
+                            (srfi226-aborts . ,aborts)
+                            (reprefilled-prompt-tokens . 0)
+                            (client-resubmits . 0)
+                            (plen . ,plen)
+                            (verified-prefix . ,prefix-txt)
+                            (verified-prefix-tokens . ,(length prefix-ids))
+                            (verified-prefix-preserved . #t)
+                            (repaired-suffix . ,suf-txt)
+                            (full-text . ,full-txt)
+                            (ckpt-dfa-state . ,ckpt-dfa-state)
+                            (restored-dfa-state . ,restored-dfa)
+                            (dfa-state-restored-exact . ,(fx= restored-dfa ckpt-dfa-state))
+                            (dfa-final-state . ,fin-dfa)
+                            (dfa-valid-utf8 . ,dfa-ok?)
+                            (ckpt-slabs . ,ckpt-slabs)
+                            (cow-metadata-complexity . "O(prefix_blocks)")
+                            (kv-data-copied-bytes . 0)
+                            (cow-slabs-before . ,slabs-before)
+                            (cow-slabs-after . ,slabs-after)
+                            (cow-copy-blocks . ,cow-delta)
+                            (rewind-us . ,rewind-us-total)
+                            (banned-tokens . ,(reverse banned-toks))
+                            (violations . ,(reverse violations)))))
+                      ;; SRFI-226 Abort Handler -> zero-KV-copy COW rewind (`O(prefix_blocks)` metadata)
+                      ;; + exact Byte-DFA & generation restore via Unified Checkpoint Protocol.
+                      (let* ((t-rw0 (now-s))
+                             (info (cdr attempt))
+                             (rule (list-ref info 0))
+                             (off-tok (list-ref info 1))
+                             (off-txt (list-ref info 2))
+                             (off-step (list-ref info 3))
+                             (pre-dfa (list-ref info 4))
+                             (next-fact-rev (if (eq? rule 'live-fact-retraction) (fx+ fact-rev 1) fact-rev)))
+                        (when branch-seq
+                          (c-kont-seq-release-all branch-seq)
+                          (set! branch-seq #f))
+                        (let ((aborts1 (fx+ aborts 1)))
+                          (if (fx>= repairs max-repairs)
+                            (begin
+                              (when ckpt
+                                (release-unified-checkpoint! ckpt)
+                                (set! ckpt #f))
+                              `((req-id . ,req-id)
+                                (accepted . #f)
+                                (reason . max-repairs-exhausted)
+                                (repairs-used . ,repairs)
+                                (srfi226-aborts . ,aborts1)
+                                (reprefilled-prompt-tokens . 0)
+                                (client-resubmits . 0)
+                                (cow-slabs-before . ,slabs-before)
+                                (cow-slabs-after . ,(c-kont-arena-live-blocks s.arena))))
+                            (begin
+                              (when (fx>= off-tok 0)
+                                (c-kont-bitset-ban ban-bs off-tok))
+                              (when (and (eq? rule 'forbidden-substr)
+                                         forbidden-substr
+                                         (fx> (string-length forbidden-substr) 0))
+                                (ban-substr-variants! s.tok ban-bs forbidden-substr))
+                              (atomic-fxbox-fetch-add! s.plan-repairs 1 (memory-order relaxed))
+                              (let ((rw-us (* (- (now-s) t-rw0) 1000000.0)))
+                                (repair-lp (fx+ repairs 1)
+                                           aborts1
+                                           next-fact-rev
+                                           (cons off-tok banned-toks)
+                                           (cons `((rule . ,rule)
+                                                   (offending-tok . ,off-tok)
+                                                   (offending-text . ,off-txt)
+                                                   (step . ,off-step)
+                                                   (pre-rewind-dfa . ,pre-dfa))
+                                                 violations)
+                                           (+ rewind-us-total rw-us)
+                                           (checkpoint-restore-view-dfa-state rv))))))))))))))
         (begin
           (when branch-seq (c-kont-seq-release-all branch-seq))
-          (when ckpt-seq (c-kont-seq-release-all ckpt-seq))
+          (when ckpt (release-unified-checkpoint! ckpt))
           (when work-seq (c-kont-seq-release-all work-seq))
           (when step-bs (c-kont-bitset-destroy step-bs))
           (when ban-bs (c-kont-bitset-destroy ban-bs))

@@ -1,18 +1,18 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-package KontinuumGerbilActorSmpPhase15 {
+package KontinuumGerbilActorSmpEngine {
     private import ScalarValues::*;
     private import Kontinuum::KontinuumInvariant;
 
-    requirement <'REQ-PHASE15-GERBIL-ACTOR-GAMBIT-SMP'> gerbilActorAndGambitSmpCore : 'KontinuumInvariant' {
-        doc /* Phase 15 Gerbil Actor Protocol Core & Gambit SMP Performance Foundation:
+    requirement <'REQ-GERBIL-ACTOR-GAMBIT-SMP'> gerbilActorAndGambitSmpCore : 'KontinuumInvariant' {
+        doc /* Gerbil Actor Protocol Core & Gambit SMP Performance Foundation:
            (1) `kontinuum-serve` exposes a typed distributed/concurrent Gerbil Actor service (`proto:/tao3k/kontinuum/engine/v1`) using `:std/actor` (`LocalActor` zero-hop `DirectReplyPeer` / remote `:std/ensemble` `Handle`), `with-actor-nursery` structured branch supervision (zero orphan actors), and SRFI-226 `with-actor-context` continuation-mark propagation;
            (2) Non-streaming request completion and single-writer COW session reclamation use lock-free `:std/sync/completion` (`completion-try-post!` / `completion-wait!`), eliminating `thread-sleep! 0.005` polling and cross-thread `session-seqs` hash-table data races;
            (3) Hardware `MTLSharedEvent` (`QOS_CLASS_USER_INTERACTIVE`) signals a non-blocking pipe `wake_fd` AFTER release-storing `signaled = 1`, and Gambit SMP parks natively on `##wait-for-io!` (`device-wait-input!`) using drain-then-recheck ordering (zero lost wakeups, zero `thread-sleep!` GPU polling, zero GC safepoint stall, `<50 ms` 503 backpressure SLO). */
     }
 
-    part def Phase15ActorSmpContract {
+    part def ActorSmpContract {
         attribute typedGerbilActorProtocol : Boolean;
         attribute directReplyCompletionFastPath : Boolean;
         attribute srfi226ActorContextMarks : Boolean;
@@ -25,8 +25,8 @@ package KontinuumGerbilActorSmpPhase15 {
         attribute median503BackpressureMs : Integer;
     }
 
-    calc def Phase15ActorSmpAdmitted {
-        in c : Phase15ActorSmpContract;
+    calc def ActorSmpAdmitted {
+        in c : ActorSmpContract;
         return : Boolean =
             c.typedGerbilActorProtocol and
             c.directReplyCompletionFastPath and
@@ -40,7 +40,7 @@ package KontinuumGerbilActorSmpPhase15 {
             c.median503BackpressureMs < 50;
     }
 
-    part admittedPhase15ActorSmpEngine : Phase15ActorSmpContract {
+    part admittedActorSmpEngine : ActorSmpContract {
         attribute :>> typedGerbilActorProtocol = true;
         attribute :>> directReplyCompletionFastPath = true;
         attribute :>> srfi226ActorContextMarks = true;
@@ -53,7 +53,7 @@ package KontinuumGerbilActorSmpPhase15 {
         attribute :>> median503BackpressureMs = 8;
     }
 
-    part rejectedCrossThreadHashPoll : Phase15ActorSmpContract {
+    part rejectedCrossThreadHashPoll : ActorSmpContract {
         attribute :>> typedGerbilActorProtocol = true;
         attribute :>> directReplyCompletionFastPath = true;
         attribute :>> srfi226ActorContextMarks = true;
@@ -66,7 +66,7 @@ package KontinuumGerbilActorSmpPhase15 {
         attribute :>> median503BackpressureMs = 8;
     }
 
-    part rejectedLostWakeupOrdering : Phase15ActorSmpContract {
+    part rejectedLostWakeupOrdering : ActorSmpContract {
         attribute :>> typedGerbilActorProtocol = true;
         attribute :>> directReplyCompletionFastPath = true;
         attribute :>> srfi226ActorContextMarks = true;
@@ -79,7 +79,7 @@ package KontinuumGerbilActorSmpPhase15 {
         attribute :>> median503BackpressureMs = 8;
     }
 
-    part rejectedLegacyGpuSleepPoll : Phase15ActorSmpContract {
+    part rejectedLegacyGpuSleepPoll : ActorSmpContract {
         attribute :>> typedGerbilActorProtocol = false;
         attribute :>> directReplyCompletionFastPath = false;
         attribute :>> srfi226ActorContextMarks = false;
@@ -92,11 +92,11 @@ package KontinuumGerbilActorSmpPhase15 {
         attribute :>> median503BackpressureMs = 17;
     }
 
-    calc def Phase15ActorSmpBoundary {
+    calc def ActorSmpBoundary {
         return : Boolean =
-            Phase15ActorSmpAdmitted(admittedPhase15ActorSmpEngine) and
-            not Phase15ActorSmpAdmitted(rejectedCrossThreadHashPoll) and
-            not Phase15ActorSmpAdmitted(rejectedLostWakeupOrdering) and
-            not Phase15ActorSmpAdmitted(rejectedLegacyGpuSleepPoll);
+            ActorSmpAdmitted(admittedActorSmpEngine) and
+            not ActorSmpAdmitted(rejectedCrossThreadHashPoll) and
+            not ActorSmpAdmitted(rejectedLostWakeupOrdering) and
+            not ActorSmpAdmitted(rejectedLegacyGpuSleepPoll);
     }
 }

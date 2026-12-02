@@ -3,7 +3,7 @@
 namespace Kontinuum.LeverageGatedSubstrate
 
 /-!
-  Formal Leverage-Gated Build-vs-Reuse Calculus (Phase 14):
+  Formal Leverage-Gated Build-vs-Reuse Calculus:
   Establishes the exact mathematical separation between:
     1. Core architectural moat (100% owned):
        - Gerbil Actor distributed & concurrent protocol (`:std/actor`, `:std/ensemble`),

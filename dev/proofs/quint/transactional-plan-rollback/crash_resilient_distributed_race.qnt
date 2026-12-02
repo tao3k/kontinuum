@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Phase 20B — Crash-Resilient Distributed Multi-Process Tree-Race &
+// Crash-Resilient Distributed Multi-Process Tree-Race &
 // Event-Driven Peer-Disconnect Waiter Wake-up (`crash_resilient_distributed_race.qnt`):
 //   Models 4 separate OS worker processes:
 //     - Worker 0 (`audit-1`): Audit0ULP

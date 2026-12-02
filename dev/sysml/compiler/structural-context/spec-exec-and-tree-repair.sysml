@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-package KontinuumPhase18SpecAndTreeRepair {
+package KontinuumSpecExecAndTreeRepair {
     private import ScalarValues::*;
 
-    /* Phase 18A + 18B — Executing ModelSpec Graph IR, Live FastCommodity MPS
+    /* Executing ModelSpec Graph IR, Live FastCommodity MPS
      * Activation, and Batched Multi-Branch Shared-Prefix SRFI-226 + Byte-DFA +
      * O(1) COW Tree-Race & Zero-Stall Per-Branch Rollback. */
 
@@ -28,7 +28,7 @@ package KontinuumPhase18SpecAndTreeRepair {
         attribute zeroThreadSleep : Boolean;
     }
 
-    calc def Phase18Admitted {
+    calc def SpecTreeRepairAdmitted {
         in specAtCreate : Boolean;
         in walksOpSched : Boolean;
         in zeroFamDispatch : Boolean;
@@ -60,7 +60,7 @@ package KontinuumPhase18SpecAndTreeRepair {
             and zeroSleep;
     }
 
-    part def Phase18Boundary {
+    part def SpecTreeRepairBoundary {
         part specExec : SpecDrivenBackendContract {
             attribute redefines specDerivedAtCtxCreate = true;
             attribute redefines layerLoopWalksOpSchedule = true;
@@ -79,7 +79,7 @@ package KontinuumPhase18SpecAndTreeRepair {
             attribute redefines liveSlabsAfterFinish = 0;
             attribute redefines zeroThreadSleep = true;
         }
-        attribute admitted : Boolean = Phase18Admitted(
+        attribute admitted : Boolean = SpecTreeRepairAdmitted(
             specExec.specDerivedAtCtxCreate,
             specExec.layerLoopWalksOpSchedule,
             specExec.zeroFamilyNameDispatch,

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Phase 19B — Quint Protocol Spec & Adversarial Mutants for Cross-Node
+// Quint Protocol Spec & Adversarial Mutants for Cross-Node
 // Distributed Parallel SRFI-226/230 Tree-Race with Mid-Flight Remote Cancel
 // Broadcast and Exact Remote COW Slab Reclamation over `:std/ensemble/network`.
 

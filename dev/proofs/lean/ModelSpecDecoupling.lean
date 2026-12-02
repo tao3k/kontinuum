@@ -2,7 +2,7 @@
   SPDX-FileCopyrightText: 2026 tao3k team and Contributors
   SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-  Phase 17A — Declarative ModelSpec Graph IR & External Bare-Pointer
+  Declarative ModelSpec Graph IR & External Bare-Pointer
   Commodity Linear Provider Decoupling Proofs (`ModelSpecDecoupling.lean`).
 
   Proves:
@@ -17,7 +17,7 @@
     4. Compiled per-layer graph schedule bounds (`5 <= ops.length <= 10`).
 -/
 
-namespace KontinuumModelSpecPhase17
+namespace KontinuumModelSpecGraphIr
 
 inductive AttnTopology where
   | gqa
@@ -187,4 +187,4 @@ theorem model_spec_kv_geometry_sound
   · exact Nat.le_mul_of_pos_right spec.tokensPerBlock hSlot
   · exact Nat.mul_pos hTpb hSlot
 
-end KontinuumModelSpecPhase17
+end KontinuumModelSpecGraphIr

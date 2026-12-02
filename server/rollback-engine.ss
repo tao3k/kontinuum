@@ -291,7 +291,7 @@
           (set! r.seq #f))
         (set! r.release-ms (+ r.release-ms (* (- (now-s) t-rel0) 1000.0))))
       ;; 3. Resume validated clause checkpoint via SRFI-226 handler:
-      ;;    'keep -> O(1) COW fork restore; 'replay -> exact 0-ULP KV prefix rebuild.
+      ;;    'keep -> zero-KV-copy COW fork (`O(prefix_blocks)` metadata); 'replay -> exact 0-ULP KV prefix rebuild.
       (let* ((t-rst0 (now-s))
              (had-ckpt-seq? (and r.ckpt-seq #t))
              (resumed

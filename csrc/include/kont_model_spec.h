@@ -1,7 +1,7 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Phase 17A — Declarative `ModelSpec` Graph IR (`csrc/include/kont_model_spec.h`).
+ * Declarative `ModelSpec` Graph IR (`csrc/include/kont_model_spec.h`).
  *
  * Derives a canonical per-layer execution graph (`kont_layer_graph_t`) strictly
  * from loaded weight/tensor geometry (`kont_model_t`), with ZERO hardcoded

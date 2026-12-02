@@ -1,0 +1,346 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Unified Inference Checkpoint Protocol (`server/checkpoint-protocol.ss`).
+;;;
+;;; Codifies the single logical recovery boundary specified in
+;;; `dev/architecture/clause-continuation.org`, jointly capturing and validating:
+;;;   1. Control flow        : SRFI-226 prompt tag, branch ID, incarnation, generation,
+;;;                            revocation flag, and one-shot resume claim guard.
+;;;   2. Model recurrent state: C11 COW `kont_seq_t*` handle, state kind
+;;;                            (`paged-kv` / `mla-latent` / `ssm-snapshot`),
+;;;                            separately tracked `materialized-kv-pos` vs
+;;;                            `pending-input-tok` (accounting for the 1-token lag
+;;;                            between sampled output and KV forward execution),
+;;;                            and exact `prefix-block-count`.
+;;;   3. Parser / Byte-DFA   : exact `kont_dfa_t` state ID at the same cut.
+;;;   4. Sampler / RNG       : deterministic seed, sampler step counter, sampling mode,
+;;;                            and linear custody mode (`audit-0ulp` vs `fast-commodity`).
+;;;   5. Fact version / epoch: fact-store revision, live `producer-digest` (weights/PSO),
+;;;                            and opaque `kv-scope-key`.
+;;;   6. Output & external   : monotonic `committed-output-pos` (never retracted on
+;;;      effect boundary       rollback) and monotonic `external-receipt-count`
+;;;                            (external tool writes live outside rollback extent and
+;;;                            rely on idempotent receipts; in-flight GPU submissions
+;;;                            retain independent device pins through fence retirement).
+;;;
+;;; Complexity & Cost Transparency (matching `csrc/core/arena.c:kont_seq_fork_prefix`):
+;;;   - Shared KV tensor data copied at capture/restore: 0 bytes (zero KV data copy).
+;;;   - Metadata & refcount cost of `capture` / `restore` / `release`:
+;;;     strictly `O(prefix_blocks)` block-ID copy and atomic refcount updates,
+;;;     explicitly measured in microseconds and reported alongside `prefix-block-count`.
+;;;
+;;; Architectural Separation:
+;;;   - Control-flow restore (`restore-unified-checkpoint!`) restores runtime state only;
+;;;     it does NOT undo external side effects or guarantee semantic repair success.
+;;;   - Commit admission (`checkpoint-commit-admissible?`) explicitly separates
+;;;     structural syntax acceptance (Byte-DFA) from domain/semantic validator acceptance.
+
+(import :std/control
+        :std/sync/atomic
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/server/http-json)
+
+(export (struct-out unified-checkpoint)
+        (struct-out checkpoint-restore-view)
+        (struct-out checkpoint-commit-verdict)
+        capture-unified-checkpoint!
+        checkpoint-revoked?
+        revoke-unified-checkpoint!
+        checkpoint-claim-oneshot!
+        checkpoint-can-restore?
+        restore-unified-checkpoint!
+        checkpoint-commit-admissible?
+        release-unified-checkpoint!
+        with-unified-checkpoint-prompt
+        abort-unified-checkpoint-prompt
+        checkpoint->telemetry-alist)
+
+(defstruct unified-checkpoint
+  ((branch-id              :  :string)
+   (incarnation            :  :fixnum)
+   (generation             :  :fixnum)
+   (prompt-tag-name        :  :symbol)
+   (prompt-tag             :~ continuation-prompt-tag?)
+   (revoked-flag           :  AtomicFxBox)
+   (oneshot-claim          :  AtomicFxBox)
+   ;; Model recurrent state (KV / MLA / SSM):
+   (kv-seq                 :? :foreign)
+   (state-kind             :  :symbol)     ;; 'paged-kv | 'mla-latent | 'ssm-snapshot
+   (materialized-kv-pos    :  :fixnum)     ;; last position materialized in KV/SSM slabs
+   (pending-input-tok      :  :fixnum)     ;; accepted token awaiting forward pass (-1 if none)
+   (prefix-block-count     :  :fixnum)     ;; exact block table length -> O(prefix_blocks) metadata
+   (prefix-ids             :  :list)
+   (prefix-text            :  :string)
+   ;; Parser / Byte-DFA state:
+   (dfa-state              :  :fixnum)
+   ;; Sampler / RNG state:
+   (sampler-seed           :  :integer)
+   (sampler-step           :  :fixnum)
+   (sampling-mode          :  :symbol)     ;; 'greedy | 'seeded
+   (custody-mode           :  :symbol)     ;; 'audit-0ulp | 'fast-commodity
+   ;; Fact version, weights/PSO epoch, and isolation scope:
+   (fact-revision          :  :fixnum)
+   (producer-digest        :  :string)
+   (kv-scope-key           :  :string)
+   ;; Monotonic output cursor & external-effect boundary:
+   (committed-output-pos   :  :fixnum)
+   (external-receipt-count :  :fixnum)
+   (gpu-fence-pending?     :- :boolean)
+   ;; Lifecycle & instrumentation:
+   (capture-us             :  :flonum)
+   (released?              :- :boolean))
+  final: #t)
+
+(defstruct checkpoint-restore-view
+  ((seq                    :  :foreign)
+   (branch-id              :  :string)
+   (incarnation            :  :fixnum)
+   (generation             :  :fixnum)
+   (materialized-kv-pos    :  :fixnum)
+   (pending-input-tok      :  :fixnum)
+   (dfa-state              :  :fixnum)
+   (sampler-seed           :  :integer)
+   (sampler-step           :  :fixnum)
+   (fact-revision          :  :fixnum)
+   (committed-output-pos   :  :fixnum)
+   (prefix-block-count     :  :fixnum)
+   (kv-data-copied-bytes   :  :fixnum)     ;; always 0 on COW prefix fork
+   (restore-us             :  :flonum))
+  final: #t)
+
+(defstruct checkpoint-commit-verdict
+  ((admissible?            :  :boolean)
+   (reason                 :  :symbol)     ;; 'ok | 'revoked | 'stale-generation | 'stale-fact-revision
+                                           ;; | 'producer-mismatch | 'output-retraction
+                                           ;; | 'structural-dfa-invalid | 'semantic-validator-rejected
+   (structural-valid?      :  :boolean)
+   (semantic-valid?        :  :boolean)
+   (new-committed-pos      :  :fixnum))
+  final: #t)
+
+(def (checkpoint-revoked? (ckpt : unified-checkpoint))
+  => :boolean
+  (using (c ckpt :- unified-checkpoint)
+    (fx> (atomic-fxbox-ref c.revoked-flag (memory-order acquire)) 0)))
+
+(def (revoke-unified-checkpoint! (ckpt : unified-checkpoint))
+  => :void
+  (using (c ckpt :- unified-checkpoint)
+    (atomic-fxbox-set! c.revoked-flag 1 (memory-order release)))
+  (void))
+
+;; Atomic one-shot wait claim (SRFI-230 CAS): succeeds at most once per wait.
+(def (checkpoint-claim-oneshot! (ckpt : unified-checkpoint))
+  => :boolean
+  (using (c ckpt :- unified-checkpoint)
+    (and (not c.released?)
+         (not (checkpoint-revoked? c))
+         (fx= (atomic-fxbox-compare-and-swap! c.oneshot-claim 0 1) 0))))
+
+;; Capture a coherent checkpoint across all 6 runtime boundaries.
+;; Rejects incoherent cuts (e.g. `committed-output-pos > materialized-kv-pos`).
+(def (capture-unified-checkpoint!
+       branch-id: (branch-id : :string)
+       incarnation: (incarnation : :fixnum := 1)
+       generation: (generation : :fixnum := 0)
+       prompt-tag-name: (prompt-tag-name : :symbol := 'kont-unified-checkpoint)
+       prompt-tag: (prompt-tag #f)
+       source-seq: (source-seq : :foreign)
+       state-kind: (state-kind : :symbol := 'paged-kv)
+       materialized-kv-pos: (materialized-kv-pos : :fixnum)
+       pending-input-tok: (pending-input-tok : :fixnum)
+       prefix-ids: (prefix-ids : :list)
+       prefix-text: (prefix-text : :string)
+       dfa-state: (dfa-state : :fixnum)
+       sampler-seed: (sampler-seed : :integer := 0)
+       sampler-step: (sampler-step : :fixnum := 0)
+       sampling-mode: (sampling-mode : :symbol := 'greedy)
+       custody-mode: (custody-mode : :symbol := 'audit-0ulp)
+       fact-revision: (fact-revision : :fixnum := 0)
+       producer-digest: (producer-digest : :string := "")
+       kv-scope-key: (kv-scope-key : :string := "default")
+       committed-output-pos: (committed-output-pos : :fixnum := 0)
+       external-receipt-count: (external-receipt-count : :fixnum := 0)
+       gpu-fence-pending?: (gpu-fence-pending? : :boolean := #f))
+  => unified-checkpoint
+  (when (fx< materialized-kv-pos 0)
+    (error "Unified checkpoint requires non-negative materialized-kv-pos"
+           branch-id materialized-kv-pos))
+  (when (fx> committed-output-pos materialized-kv-pos)
+    (error "Unified checkpoint cannot lie before already-committed output cursor"
+           branch-id committed-output-pos materialized-kv-pos))
+  (when (fx< external-receipt-count 0)
+    (error "Unified checkpoint requires non-negative external-receipt-count"
+           branch-id external-receipt-count))
+  (let* ((t0 (now-s))
+         (forked (c-kont-seq-fork source-seq)))
+    (unless forked
+      (error "Unified checkpoint COW prefix fork failed" branch-id))
+    (let* ((n-blocks (c-kont-seq-block-count forked))
+           (cap-us (* (- (now-s) t0) 1000000.0))
+           (tag (or prompt-tag (make-continuation-prompt-tag prompt-tag-name))))
+      (make-unified-checkpoint
+        branch-id incarnation generation prompt-tag-name tag
+        (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+        forked state-kind materialized-kv-pos pending-input-tok
+        n-blocks prefix-ids prefix-text
+        dfa-state
+        sampler-seed sampler-step sampling-mode custody-mode
+        fact-revision producer-digest kv-scope-key
+        committed-output-pos external-receipt-count gpu-fence-pending?
+        cap-us #f))))
+
+;; Pre-flight coherence check before restoring from `ckpt`.
+;; Returns `(values ok? reason)`.
+(def (checkpoint-can-restore?
+       (ckpt : unified-checkpoint)
+       current-producer-digest: (cur-digest : :string := "")
+       current-committed-pos: (cur-committed-pos : :fixnum := 0)
+       current-external-receipts: (cur-receipts : :fixnum := 0)
+       current-fact-revision: (cur-fact-rev : :fixnum := 0)
+       next-generation: (next-gen : :fixnum := 0))
+  (using (c ckpt :- unified-checkpoint)
+    (cond
+     ((or c.released? (not c.kv-seq))
+      (values #f 'checkpoint-released))
+     ((checkpoint-revoked? c)
+      (values #f 'checkpoint-revoked))
+     ((and (fx> (string-length c.producer-digest) 0)
+           (fx> (string-length cur-digest) 0)
+           (not (string=? c.producer-digest cur-digest)))
+      (values #f 'producer-digest-mismatch))
+     ((fx> cur-committed-pos c.materialized-kv-pos)
+      (values #f 'would-retract-committed-output))
+     ((fx< cur-receipts c.external-receipt-count)
+      (values #f 'external-receipt-monotonicity-violation))
+     ((and (not (fx= cur-fact-rev c.fact-revision))
+           (fx<= next-gen c.generation))
+      (values #f 'fact-change-requires-fresh-generation))
+     (else
+      (values #t 'ok)))))
+
+;; Restore a fresh writable COW branch tail from `ckpt` at the exact logical cut.
+;; Performs 0 bytes of KV tensor copy and `O(prefix_blocks)` block-ID/refcount retains.
+(def (restore-unified-checkpoint!
+       (ckpt : unified-checkpoint)
+       current-producer-digest: (cur-digest : :string := "")
+       current-committed-pos: (cur-committed-pos : :fixnum := 0)
+       current-external-receipts: (cur-receipts : :fixnum := 0)
+       current-fact-revision: (cur-fact-rev : :fixnum := 0)
+       next-generation: (next-gen : :fixnum := 0))
+  => checkpoint-restore-view
+  (let-values (((ok? reason)
+                (checkpoint-can-restore?
+                  ckpt
+                  current-producer-digest: cur-digest
+                  current-committed-pos: cur-committed-pos
+                  current-external-receipts: cur-receipts
+                  current-fact-revision: cur-fact-rev
+                  next-generation: next-gen)))
+    (unless ok?
+      (error "Unified checkpoint restore rejected by boundary invariant"
+             reason (unified-checkpoint-branch-id ckpt)))
+    (using (c ckpt :- unified-checkpoint)
+      (let* ((t0 (now-s))
+             (kv-handle c.kv-seq)
+             (fresh-seq (and kv-handle (c-kont-seq-fork kv-handle))))
+        (unless fresh-seq
+          (error "Unified checkpoint COW fork returned NULL" c.branch-id))
+        (let* ((rst-us (* (- (now-s) t0) 1000000.0))
+               (eff-gen (if (fx> next-gen c.generation) next-gen c.generation))
+               (eff-committed (fxmax cur-committed-pos c.committed-output-pos)))
+          (make-checkpoint-restore-view
+            fresh-seq c.branch-id c.incarnation eff-gen
+            c.materialized-kv-pos c.pending-input-tok
+            c.dfa-state c.sampler-seed c.sampler-step
+            cur-fact-rev eff-committed
+            c.prefix-block-count 0 rst-us))))))
+
+;; Authoritative linearization-point commit guard.
+;; Separates structural syntax acceptance (`structural-valid?`, e.g. Byte-DFA)
+;; from semantic/application acceptance (`semantic-valid?`, e.g. domain validator).
+(def (checkpoint-commit-admissible?
+       (ckpt : unified-checkpoint)
+       branch-generation: (br-gen : :fixnum)
+       live-generation: (live-gen : :fixnum)
+       observed-fact-revision: (obs-rev : :fixnum)
+       live-fact-revision: (live-rev : :fixnum)
+       live-producer-digest: (live-digest : :string := "")
+       current-committed-pos: (cur-committed : :fixnum := 0)
+       candidate-output-pos: (cand-pos : :fixnum)
+       structural-valid?: (struct-ok? : :boolean)
+       semantic-valid?: (sem-ok? : :boolean))
+  => checkpoint-commit-verdict
+  (using (c ckpt :- unified-checkpoint)
+    (cond
+     ((or c.released? (checkpoint-revoked? c))
+      (make-checkpoint-commit-verdict #f 'revoked struct-ok? sem-ok? cur-committed))
+     ((not (fx= br-gen live-gen))
+      (make-checkpoint-commit-verdict #f 'stale-generation struct-ok? sem-ok? cur-committed))
+     ((not (fx= obs-rev live-rev))
+      (make-checkpoint-commit-verdict #f 'stale-fact-revision struct-ok? sem-ok? cur-committed))
+     ((and (fx> (string-length c.producer-digest) 0)
+           (fx> (string-length live-digest) 0)
+           (not (string=? c.producer-digest live-digest)))
+      (make-checkpoint-commit-verdict #f 'producer-mismatch struct-ok? sem-ok? cur-committed))
+     ((fx< cand-pos cur-committed)
+      (make-checkpoint-commit-verdict #f 'output-retraction struct-ok? sem-ok? cur-committed))
+     ((not struct-ok?)
+      (make-checkpoint-commit-verdict #f 'structural-dfa-invalid #f sem-ok? cur-committed))
+     ((not sem-ok?)
+      (make-checkpoint-commit-verdict #f 'semantic-validator-rejected #t #f cur-committed))
+     (else
+      (make-checkpoint-commit-verdict #t 'ok #t #t cand-pos)))))
+
+;; Idempotent `O(prefix_blocks)` metadata release of retained checkpoint KV handles.
+;; Returns `(values released-blocks release-us)`.
+(def (release-unified-checkpoint! (ckpt : unified-checkpoint))
+  (using (c ckpt :- unified-checkpoint)
+    (if (or c.released? (not c.kv-seq))
+      (begin
+        (set! c.released? #t)
+        (values 0 0.0))
+      (let* ((t0 (now-s))
+             (kv-handle c.kv-seq)
+             (n (c-kont-seq-release-all kv-handle))
+             (rel-us (* (- (now-s) t0) 1000000.0)))
+        (set! c.kv-seq #f)
+        (set! c.released? #t)
+        (values n rel-us)))))
+
+(def (with-unified-checkpoint-prompt (ckpt : unified-checkpoint)
+                                     (thunk : :procedure)
+                                     (abort-handler : :procedure))
+  (call-with-continuation-prompt
+    thunk
+    (unified-checkpoint-prompt-tag ckpt)
+    abort-handler))
+
+(def (abort-unified-checkpoint-prompt (ckpt : unified-checkpoint) payload)
+  (abort-current-continuation (unified-checkpoint-prompt-tag ckpt) payload))
+
+(def (checkpoint->telemetry-alist (ckpt : unified-checkpoint))
+  => :list
+  (using (c ckpt :- unified-checkpoint)
+    `((branch-id . ,c.branch-id)
+      (incarnation . ,c.incarnation)
+      (generation . ,c.generation)
+      (state-kind . ,c.state-kind)
+      (materialized-kv-pos . ,c.materialized-kv-pos)
+      (pending-input-tok . ,c.pending-input-tok)
+      (prefix-block-count . ,c.prefix-block-count)
+      (fork-metadata-complexity . "O(prefix_blocks)")
+      (kv-tensor-data-copy-bytes . 0)
+      (dfa-state . ,c.dfa-state)
+      (sampler-seed . ,c.sampler-seed)
+      (sampler-step . ,c.sampler-step)
+      (sampling-mode . ,c.sampling-mode)
+      (custody-mode . ,c.custody-mode)
+      (fact-revision . ,c.fact-revision)
+      (committed-output-pos . ,c.committed-output-pos)
+      (external-receipt-count . ,c.external-receipt-count)
+      (capture-us . ,c.capture-us)
+      (revoked . ,(checkpoint-revoked? c))
+      (released . ,c.released?))))

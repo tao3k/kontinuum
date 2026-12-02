@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-package KontinuumSrfi226RepairPhase17 {
+package KontinuumSrfi226ByteDfaCowRepair {
     private import ScalarValues::*;
 
-    /* Phase 17B — Live SRFI-226 Delimited Continuation + C11 Byte-DFA + O(1) COW
+    /* Live SRFI-226 Delimited Continuation + C11 Byte-DFA + O(1) COW
      * KV Branch Semantic Repair (Zero-Resubmit Online Rollback).
      *
      * Proves that mid-generation semantic/policy violations abort cleanly to a
@@ -27,7 +27,7 @@ package KontinuumSrfi226RepairPhase17 {
         attribute ensembleRemoteTransparent : Boolean;
     }
 
-    calc def Phase17Srfi226RepairAdmitted {
+    calc def Srfi226RepairAdmitted {
         in reprefilledPromptTokens : Integer;
         in clientResubmits : Integer;
         in verifiedPrefixPreserved : Boolean;
@@ -51,7 +51,7 @@ package KontinuumSrfi226RepairPhase17 {
             and ensembleRemoteTransparent;
     }
 
-    part def Phase17Srfi226RepairBoundary {
+    part def Srfi226RepairBoundary {
         part localRepair : Srfi226RepairContract {
             attribute redefines reprefilledPromptTokens = 0;
             attribute redefines clientResubmits = 0;
@@ -76,7 +76,7 @@ package KontinuumSrfi226RepairPhase17 {
             attribute redefines zeroThreadSleep = true;
             attribute redefines ensembleRemoteTransparent = true;
         }
-        attribute localAdmitted : Boolean = Phase17Srfi226RepairAdmitted(
+        attribute localAdmitted : Boolean = Srfi226RepairAdmitted(
             localRepair.reprefilledPromptTokens,
             localRepair.clientResubmits,
             localRepair.verifiedPrefixPreserved,
@@ -88,7 +88,7 @@ package KontinuumSrfi226RepairPhase17 {
             localRepair.zeroThreadSleep,
             localRepair.ensembleRemoteTransparent
         );
-        attribute remoteAdmitted : Boolean = Phase17Srfi226RepairAdmitted(
+        attribute remoteAdmitted : Boolean = Srfi226RepairAdmitted(
             remoteEnsembleRepair.reprefilledPromptTokens,
             remoteEnsembleRepair.clientResubmits,
             remoteEnsembleRepair.verifiedPrefixPreserved,

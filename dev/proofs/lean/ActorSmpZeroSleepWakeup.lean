@@ -3,7 +3,7 @@
 namespace Kontinuum.ActorSmpZeroSleepWakeup
 
 /-!
-  Phase 15 Formal Proofs: Event-Driven Hardware-Fence -> Gambit SMP Native
+  Formal Proofs: Event-Driven Hardware-Fence -> Gambit SMP Native
   `##wait-for-io!` Wakeup & Zero-Sleep Lock-Free Completion Latency Bounds.
 
   Proves (zero `sorry`, `-DwarningAsError=true`):
@@ -101,7 +101,7 @@ theorem zero_sleep_strictly_reduces_host_wait
 /-- Measured Apple M2 Pro silicon witness:
     64 decode waves + 1 tree session reclaim:
     - Legacy polling: `64 * 1000 µs + 1 * 5000 µs = 69,000 µs` (`69.0 ms`)
-    - Phase 15 `##wait-for-io!` (`47 µs`) + `Completion` (`20 µs`):
+    - `##wait-for-io!` (`47 µs`) + `Completion` (`20 µs`):
       `64 * 47 µs + 1 * 20 µs = 3,028 µs` (`3.03 ms`, > 22× lower host wait!). -/
 theorem measured_m2_pro_host_wait_witness :
     22 * hostWaitOverheadUs 64 1 47 20 ≤ hostWaitOverheadUs 64 1 1000 5000 := by

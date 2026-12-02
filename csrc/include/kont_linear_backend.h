@@ -4,7 +4,7 @@
  * Bare-Device-Pointer Zero-Python Commodity Linear Backend ABI
  * (`csrc/backends/linear/`).
  *
- * Enforces the Phase 14 Leverage-Gated Architecture (`REQ-PHASE14-LEVERAGE-GATED-ARCHITECTURE`):
+ * Enforces the Leverage-Gated Architecture (`KontinuumLeverageArchitecture`):
  *   - Kontinuum owns its Gerbil Actor distributed/concurrent protocol, Gambit SMP
  *     runtime (SRFI-226/230 + Fiber saturation), C11 COW KV slab arena, proactive
  *     zombie-KV reclaim (Lever B), Byte-DFA/sparse LM-head, and DAG-Attention (Lever A).
@@ -120,10 +120,11 @@ int32_t     kont_linear_active_is_0ulp(const char *backend_name,
  * integrity, and bare-pointer external C provider registration/dispatch. */
 int32_t     kont_linear_backend_self_test(void);
 
-/* Phase 17A: Real bare-MTLBuffer external MPSMatrixMultiplication provider. */
+/* Real bare-MTLBuffer external MPSMatrixMultiplication provider. */
 int32_t     kont_linear_mps_register_external(void);
 int32_t     kont_linear_mps_unregister_external(void);
 uint64_t    kont_linear_mps_dispatch_count(void);
+uint64_t    kont_linear_mps_fallback_count(void);
 void        kont_linear_mps_reset_stats(void);
 int32_t     kont_linear_mps_verify_and_bench(uint32_t B, uint32_t hidden_dim,
                                              uint32_t ffn_dim, uint32_t iters,

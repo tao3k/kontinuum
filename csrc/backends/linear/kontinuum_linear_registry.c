@@ -321,6 +321,7 @@ int32_t kont_linear_backend_self_test(void) {
 int32_t kont_linear_mps_register_external(void) { return 0; }
 int32_t kont_linear_mps_unregister_external(void) { return kont_linear_register_external(NULL); }
 uint64_t kont_linear_mps_dispatch_count(void) { return 0ULL; }
+uint64_t kont_linear_mps_fallback_count(void) { return 0ULL; }
 void kont_linear_mps_reset_stats(void) {}
 int32_t kont_linear_mps_verify_and_bench(uint32_t B, uint32_t hidden_dim,
                                          uint32_t ffn_dim, uint32_t iters,

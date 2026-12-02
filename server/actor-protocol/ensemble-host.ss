@@ -3,7 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
 ;;; Native Gerbil `ActorHost` over `:std/ensemble/network` + `:std/actor/serde`
-;;; (`server/actor-protocol/ensemble-host.ss`, `REQ-PHASE16-DISTRIBUTED-ACTOR-CLUSTER`):
+;;; (`server/actor-protocol/ensemble-host.ss`, `KontinuumDistributedActorCluster`):
 ;;;   - Implements Gerbil's official `interface ActorHost` (`name`, `register!`,
 ;;;     `lookup`, `send!`, `send-reply!`, `broadcast!`) directly over
 ;;;     `:std/ensemble/network` (Ed25519 DID + UCAN capability chains + Mutual TLS
@@ -191,7 +191,7 @@
             (when target-th
               (thread-send-fast! target-th env))))))))
 
-;; Phase 20B (`CrashResilientDistributedRace.lean::disconnect_wakes_all_blocked_peer_waiters`):
+;; Event-driven peer disconnect wakeup (`CrashResilientDistributedRace.lean::disconnect_wakes_all_blocked_peer_waiters`):
 ;; Immediately wake every blocked `actor-call` waiter targeting `peer-did` (or all
 ;; waiters when `peer-did` is `#f` on host shutdown) so a `SIGKILL`'d worker fails
 ;; fast in sub-milliseconds rather than hanging until the 30s RPC timeout.

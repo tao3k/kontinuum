@@ -34,6 +34,7 @@
         :tao3k/kontinuum/server/online-cut-policy
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/scheduler-core
+        :tao3k/kontinuum/server/actor-protocol/serve-ensemble
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler
         :tao3k/kontinuum/runtime/evidence/store
         :tao3k/kontinuum/runtime/evolution/engine)
@@ -353,6 +354,7 @@
            (_ (start-kv-prefetch-worker!))
            (_ (calibrate-hardware-wave-curve! st))
            (_ (init-online-cut-solver! st))
+           (ens-hdl (start-serve-ensemble-listener! st))
            (httpd (new-http-server
                     (ServerConfig
                       mux: (make-http-router st)
@@ -374,12 +376,18 @@
                  " | KV: " (c-kont-dtype-name (c-kont-model-kv-dtype model))
                  " | Plan: " (c-kont-engine-active-plan-id engine)
                  " | RSS: " (quotient (c-kont-process-rss-kb) 1024) " MB"
-                 " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms")
+                 " | Loaded in " (inexact->exact (round (* (- (now-s) t0) 1000.0))) " ms"
+                 (if (serve-ensemble-handle? ens-hdl)
+                   (string-append " | Ensemble: " (serve-ensemble-handle-did ens-hdl)
+                                  " @ " (serve-ensemble-handle-listen-addr ens-hdl))
+                   ""))
       (force-output)
       (scheduler-loop! st)
-      ;; Graceful SIGINT/SIGTERM drain completed: stop HTTP listener, flush all
-      ;; pinned HBM/DRAM sessions & spines, verify live_cow_slabs == 0, destroy C11.
+      ;; Graceful SIGINT/SIGTERM drain completed: stop HTTP listener, close Ensemble
+      ;; actor host BEFORE arena teardown (`ProductionServeEnsembleDualPlane.lean`),
+      ;; flush all pinned HBM/DRAM sessions & spines, verify live_cow_slabs == 0.
       (with-catch void (lambda () (Server-stop! httpd)))
+      (stop-serve-ensemble-listener! ens-hdl)
       (sweep-expired-sessions! st #t)
       (c-kont-arena-trim-dram-pool arena)
       (shutdown-kv-disk-store!)

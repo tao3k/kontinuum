@@ -1,18 +1,18 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Phase 20 Formal System Architecture Boundary
- * (`dev/sysml/compiler/structural-context/phase20-crash-resilient-actor-and-multi-backend-spec.sysml`):
- *   - Phase 20A: Unified `ModelSpec` Graph IR across CPU, Metal, CUDA, and Ascend
+ * Crash-Resilient Actor & Multi-Backend ModelSpec Architecture Boundary
+ * (`dev/sysml/compiler/structural-context/crash-resilient-actor-and-multi-backend-spec.sysml`):
+ *   - Multi-Backend ModelSpec: Unified `ModelSpec` Graph IR across CPU, Metal, CUDA, and Ascend
  *     plus live HTTP telemetry separating `fast` bare-pointer MPS dispatches
  *     from strict 0-ULP `audit` isolation (`audit_external_dispatches == 0`).
- *   - Phase 20B: Event-driven peer-disconnect waiter wake-up inside
+ *   - Crash-Resilient Actor Wire: Event-driven peer-disconnect waiter wake-up inside
  *     `EnsembleActorHost` (`< 5 ms`, zero 30s timeout hang, zero `thread-sleep!`)
  *     and `SIGKILL`-resilient multi-process distributed tree-race with fail-closed
  *     `Audit0ULP` custody and zero leaked COW slabs across surviving workers.
  */
 
-package KontinuumPhase20CrashResilientAndMultiBackendSpec {
+package KontinuumCrashResilientActorAndMultiBackendSpec {
   private import ScalarValues::*;
 
   part def MultiBackendModelSpecContract {
@@ -58,7 +58,7 @@ package KontinuumPhase20CrashResilientAndMultiBackendSpec {
       allAuditCrashFailsClosed;
   }
 
-  part def Phase20Boundary {
+  part def CrashResilientAndMultiBackendBoundary {
     part specContract : MultiBackendModelSpecContract;
     part wakeupContract : EnsembleDisconnectWakeupContract;
     part raceContract : CrashResilientDistributedRaceContract;

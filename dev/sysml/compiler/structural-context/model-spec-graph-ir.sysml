@@ -1,10 +1,10 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
-package KontinuumModelSpecPhase17 {
+package KontinuumModelSpecGraphIr {
     private import ScalarValues::*;
 
-    /* Phase 17A — Declarative ModelSpec Graph IR & External Bare-Pointer
+    /* Declarative ModelSpec Graph IR & External Bare-Pointer
      * Commodity Linear Provider (`kappa -> 1.0`, Zero Python, Zero libtorch).
      *
      * Decouples model topology description (Dense GQA, QK-Norm, GQA+MoE,
@@ -31,7 +31,7 @@ package KontinuumModelSpecPhase17 {
         attribute fastDispatches : Integer;
     }
 
-    calc def Phase17ModelSpecAdmitted {
+    calc def ModelSpecAdmitted {
         in specDerivedFromWeights : Boolean;
         in dispatchNameIndependent : Boolean;
         in layerOpCount : Integer;
@@ -81,7 +81,7 @@ package KontinuumModelSpecPhase17 {
             attribute redefines auditDispatches = 0;
             attribute redefines fastDispatches = 128;
         }
-        attribute gqaAdmitted : Boolean = Phase17ModelSpecAdmitted(
+        attribute gqaAdmitted : Boolean = ModelSpecAdmitted(
             gqaSpec.derivedFromWeights,
             gqaSpec.nameIndependentDispatch,
             gqaSpec.layerOpCount,
@@ -93,7 +93,7 @@ package KontinuumModelSpecPhase17 {
             mpsBarePtrExt.auditDispatches,
             mpsBarePtrExt.fastDispatches
         );
-        attribute mlaMoeAdmitted : Boolean = Phase17ModelSpecAdmitted(
+        attribute mlaMoeAdmitted : Boolean = ModelSpecAdmitted(
             mlaMoeSpec.derivedFromWeights,
             mlaMoeSpec.nameIndependentDispatch,
             mlaMoeSpec.layerOpCount,
@@ -107,11 +107,11 @@ package KontinuumModelSpecPhase17 {
         );
     }
 
-    part phase17ModelSpecSubstrate : ModelSpecAndCommoditySubstrate;
+    part modelSpecSubstrate : ModelSpecAndCommoditySubstrate;
 
-    calc def Phase17ModelSpecBoundary {
+    calc def ModelSpecBoundary {
         return ok : Boolean =
-            phase17ModelSpecSubstrate.gqaAdmitted
-            and phase17ModelSpecSubstrate.mlaMoeAdmitted;
+            modelSpecSubstrate.gqaAdmitted
+            and modelSpecSubstrate.mlaMoeAdmitted;
     }
 }

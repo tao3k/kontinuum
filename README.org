@@ -5,143 +5,196 @@
 #+TITLE: Kontinuum
 #+OPTIONS: toc:2
 
-Kontinuum is an LLM inference engine built on delimited continuations
-(SRFI-226) for branching and recoverable execution, with COW KV sharing,
-POO contracts, Ascent scheduling, and deterministic 0-ULP execution across
-CPUs and accelerators.
+Kontinuum is a native LLM inference runtime built on native one-shot control
+primitives inside a unified Gambit/Scheme runtime that co-manages *inference
+control flow*, *C/GPU model state*, and *distributed branch lifecycles*—carrying
+low-overhead recovery and ownership protocols across the full inference
+pipeline.
 
-* Overview
+* Overview: Three Cooperating Runtime Layers
 
-Kontinuum is written in true-SMP Gambit/Gerbil Scheme backed by a modular
-C11 native substrate with pluggable hardware execution targets across POSIX
-hosts (=cpu=, =metal=, =cuda=, =rocm=, =vulkan=, =ascend=; zero Python control
-plane, zero Rust sidecar). All local modules are mounted declaratively through
-[[file:init.ss][init.ss]] (=yuanxu!=).
+Kontinuum co-designs three layers inside one compiled native runtime (true-SMP
+Gambit/Gerbil Scheme directly over a portable C11/GPU substrate across =cpu=,
+=metal=, =cuda=, =rocm=, =vulkan=, and =ascend= — zero Python control plane,
+zero =libtorch= glue; all local modules mounted declaratively via
+[[file:init.ss][init.ss]]):
 
-Instead of treating branching search, semantic validation retry, and tool-call
-suspension as stateless HTTP resubmission loops around a black-box engine,
-Kontinuum co-manages execution state (delimited continuations $k$) and paged
-Copy-on-Write (COW) KV cache blocks inside one runtime:
+1. *Native Compute Substrate & Dual Linear Custody*: Declarative =ModelSpec=
+   Graph IR ([[file:csrc/include/kont_model_spec.h][kont_model_spec.h]])
+   driving CPU, Metal, CUDA, and Ascend dispatch across 9 dtypes (=f32=, =f16=,
+   =bf16=, =fp8_e4m3= with parametric 2D block scaling, OCP microscaling
+   =mxfp4= [=E2M1=+=UE8M0=], =q8_0=, =q4_0=, =q4_k_m=, =q6_k=), zero-copy =mmap=
+   =GGUF v2/v3= & unified =safetensors= loaders, Split-SoA =Q8_0= KV compression
+   ([[file:dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]]),
+   frontier MLA/DSA/Sparse-MoE, Hybrid Gated DeltaNet SSM checkpoints with
+   state-aware prefix-boundary alignment, and NVIDIA CUDA bounded-SMEM
+   online-softmax Flash-GQA & Flash-MLA/DSA
+   ([[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]--[[file:dev/architecture/adr-0032-cuda-bounded-smem-flash-gqa-mla.org][ADR-0032]]),
+   and fail-closed linear custody separating same-backend batch-invariant
+   =Audit0ULP= (=deterministic_gemm=1=) from opt-in bare-device-pointer
+   =FastCommodity= vendor GEMM (=MPSMatrixMultiplication= via
+   [[file:csrc/backends/linear/kontinuum_linear_mps_provider.m][kontinuum_linear_mps_provider.m]]).
+2. *Recoverable Execution & Unified Checkpoint Protocol*: Co-redesigns memory
+   reclamation and control-flow execution for multi-core, effect, and Actor
+   workloads. Common single-resume GPU/tool-wait paths use native *one-shot
+   continuations* by default (single-consumption atomic state, =invoke=/=promote=
+   ordering, post-consumption cleanup, and guarded C-runtime rewind when
+   eligible), promoting explicitly to multi-shot (=promote-one-shot-continuation!=)
+   only when branching or replaying. Six recovery states are bound at one
+   logical cut ([[file:server/checkpoint-protocol.ss][checkpoint-protocol.ss]],
+   [[file:dev/architecture/clause-continuation.org][clause-continuation.org]]):
 
-- *Branching & Recoverable Execution (SRFI-226)*: Composable inference
-  checkpoints (=reset=/=shift=, multi-prompt tags, continuation marks, linear
-  one-shot guards) with in-engine semantic rollback and online cut-policy
-  selection.
-- *COW KV Sharing & Three-Tier Memory*: Off-heap C11 atomic-refcounted
-  KV/MLA/SSM slab arena ([[file:csrc/core/arena.c][csrc/core/arena.c]] + [[file:csrc/core/arena_dram.c][csrc/core/arena_dram.c]] +
-  [[file:csrc/core/arena_disk.c][csrc/core/arena_disk.c]]) with O(1) prefix forking, mid-block write
-  isolation, C4 Graph-KV global spine sharing, COW-preserving deduplicated
-  HBM<->DRAM offload & reconvergent restore with a zero-page-fault reusable
-  Host-DRAM slab pool, cost-gated async prefetch, and Tier-3 SHA-256
-  content-addressed persistent NVMe/Disk warm-boot prefix storage
-  (=KONTINUUM_KV_DISK_DIR=, [[file:dev/architecture/adr-0017-tier3-disk-kv-store.org][ADR-0017]]).
-- *Deterministic 0-ULP Multi-Hardware Execution*: Pluggable C11 compute
-  targets ([[file:csrc/include/kont_backend.h][kont_backend.h]]), zero-copy =mmap= =GGUF v2/v3= & =safetensors=
-  loaders with metadata-driven model identity, lock-free BPE tokenizers,
-  parametric AMX =simdgroup_float8x8= 0-ULP tiled weight kernels across =f32=,
-  =f16=, =bf16=, =fp8_e4m3=, =q8_0=, =q4_0=, =q4_k_m=, and =q6_k=
-  ([[file:dev/architecture/adr-0021-parametric-quant-tiled-compute-and-zero-hardcoding.org][ADR-0021]]), orthogonal Split-SoA =Q8_0= KV cache compression
-  (=KONTINUUM_KV_DTYPE=auto|f16|q8_0|f32=, exact =17/32= slab size / =-46.9%=
-  HBM & DRAM footprint, [[file:dev/architecture/adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]]), and model-version-agnostic orthogonal
-  frontier primitives (Weight-Absorbed MLA, DSA Top-K Sparse-MLA, GQA+QK-Norm,
-  and 0-ULP Sparse MoE with Softmax & Sigmoid+Aux-Free Bias routing,
-  [[file:dev/architecture/adr-0019-mla-latent-sparse-moe.org][ADR-0019]]), including zero-copy quantized GGUF v3 loading & native quantized
-  CPU/Metal execution across all 8 dtypes (=f32=, =f16=, =bf16=, =fp8_e4m3=,
-  =q8_0=, =q4_0=, =q4_k_m=, =q6_k=, [[file:dev/architecture/adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]]) accelerated by zero-sync
-  GPU-indirect token-grouped AMX Sparse MoE, 256-thread Split-8 Flash-MLA,
-  and 8-thread Portable C11 NEON/AVX2 SIMD CPU MLA/MoE ([[file:dev/architecture/adr-0022-grouped-amx-moe-split8-mla-and-8dtype-convergence.org][ADR-0022]]),
-  frontier 3D stacked =[K, N, E]= expert tensors, lossless merged
-  =attn_kv_b.weight= GGUF adaptation, and NVIDIA CUDA 8-dtype MLA/DSA/MoE
-  kernel parity ([[file:dev/architecture/adr-0023-frontier-3d-gguf-merged-kvb-and-cuda-mla-moe-parity.org][ADR-0023]]), frontier HuggingFace =safetensors=
-  MLA/DSA/MoE adaptation (=Safetensors == GGUF memcmp == 0= across all 8 dtypes
-  on CPU & Metal) and complete NVIDIA CUDA dual-slot full-engine execution
-  (=ctx_create= / =submit_ticket= / =await_ticket=, 32 certified 6-tuple
-  entries, [[file:dev/architecture/adr-0024-safetensors-mla-moe-and-cuda-full-engine-pipeline.org][ADR-0024]]), Hybrid Gated DeltaNet Linear-Attention
-  SSM + GQA + Sparse MoE (=KONT_STATE_SSM_SNAPSHOT = 2=) with arbitrary
-  per-layer schedules, O(1) block-boundary COW checkpoints inside
-  =kont_arena_t=, and zero-race causal-chain execution across all 8 GGUF dtypes
-  ([[file:dev/architecture/adr-0025-hybrid-gated-deltanet-ssm-cow-checkpoints.org][ADR-0025]]), zero-recompute speculative Hybrid SSM step-snapshot ring
-  (=w=4 == w=0 memcmp == 0=, *2.47x* M2 Pro Metal speedup), HuggingFace
-  =safetensors= Hybrid SSM adaptation (=Safetensors == GGUF memcmp == 0= across
-  all 8 dtypes), and complete NVIDIA CUDA 34-kernel Hybrid SSM full-engine
-  parity ([[file:dev/architecture/adr-0026-speculative-hybrid-ssm-safetensors-and-cuda-parity.org][ADR-0026]]), parametric 2D block-scaled =FP8_E4M3=
-  (=*.weight_scale_inv=, zero hardcoded block dimensions across CPU, Metal AMX,
-  and CUDA) and CUDA dual-stream async event + CSR token-grouped Sparse MoE
-  execution ([[file:dev/architecture/adr-0027-parametric-fp8-block-scale-and-cuda-async-grouped-moe.org][ADR-0027]]), CUDA shared-memory tiled 8-dtype 0-ULP GEMM
-  (=BM=8, BN=16, BK=32=, 58 certified CUDA 6-tuple entries) with non-blocking
-  =wake_fd= (=cudaLaunchHostFunc=) + =gpu_timeline_stats= and zero-edit live
-  =kontinuum-serve= block-scaled FP8 HTTP/SSE E2E ([[file:dev/architecture/adr-0028-cuda-tiled-gemm-wakefd-and-fp8-block-e2e.org][ADR-0028]]), plus
-  orthogonal Hybrid Gated DeltaNet SSM + parametric 2D block-scaled FP8
-  (fused/split QKV & GCD expert-scale refinement across CPU/Metal AMX/CUDA +
-  speculative =w=4 == w=0=), CUDA per-slot SSM stream binding, and exact
-  dual-stream interval-union GPU timeline telemetry ([[file:dev/architecture/adr-0029-hybrid-ssm-fp8-block-and-cuda-timeline-union.org][ADR-0029]]), plus
-  state-aware prefix-boundary alignment for live multi-turn =session_id=, C4
-  Single-Flight swarms & greedy =n > 1= fan-out, unified
-  =safetensors_common.{h,c}= 8-dtype substrate, and Metal Hybrid SSM =simd_sum=
-  tree reduction + cross-layer fusion ([[file:dev/architecture/adr-0030-state-aware-prefix-boundary-safetensors-unification-and-ssm-prefill-convergence.org][ADR-0030]]), full-stack 9-dtype OCP
-  Microscaling =MXFP4= (=E2M1= + =UE8M0=, 32 elems / 17 B = 4.25 bpw,
-  =GGML_TYPE_MXFP4 = 39= + Safetensors =*.blocks=/=*.scales=,
-  [[file:dev/architecture/adr-0031-ocp-mxfp4-microscaling-nine-dtype-parity.org][ADR-0031]]), and NVIDIA CUDA bounded-SMEM online-softmax Flash-GQA (=4,368 B=
-  SMEM) & Flash-MLA/DSA (=2,320 B= SMEM, 70 certified CUDA 6-tuple entries,
-  =cuda_exec.cuh= < 850L, [[file:dev/architecture/adr-0032-cuda-bounded-smem-flash-gqa-mla.org][ADR-0032]]).
-- *Sealed 5-Route OpenAI HTTP/1.1 + SSE Server*: Single compiled native binary
-  ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] + [[file:server/][server/]], incrementally built via official
-  Gerbil v0.19 =:std/make= in [[file:dev/build-smp-serve.ss][dev/build-smp-serve.ss]]) exposing strictly
-  =/health=, =/v1/models=, =/metrics=, =/v1/chat/completions=, and
-  =/v1/completions=, with typed declarative =chat-dialect= formatting,
-  zero-copy COW multi-choice fan-out (=n > 1=, multiplexed SSE), full OpenAI
-  sampling (=presence_penalty=, =frequency_penalty=, =min_p=, =logit_bias=,
-  =logprobs=, [[file:dev/architecture/adr-0018-cow-multi-choice-and-full-openai-sampling.org][ADR-0018]]), Byte-DFA structured outputs (=json_schema=,
-  =json_object=, =json_lines=, =regex=), OpenAI =tools= /
-  =parallel_tool_calls= (zero-leak SSE =delta.tool_calls=), opaque 4-tuple
-  =kv_scope= physical KV prefix isolation, and causal Tier-0 deterministic
-  cache. Gateway routing, Cedar policy evaluation, Zero-Trust admission, and
-  agent orchestration belong strictly to *Weaver* (=github.com/tao3k/weaver=;
-  see [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
-- *Typed Contracts, Datalog Scheduling & Formal Verification*: Gerbil v0.19
-  Typed MOP + Gerbil-POO (=:clan/poo/*=), incremental =:gerbil-ascent= Datalog
-  scheduling, 40+ Quint protocol models (247+ adversarial mutants), and 147+
-  machine-checked Lean 4 theorems ([[file:dev/proofs/README.org][dev/proofs/README.org]]).
+| Boundary State | What Restore & Commit Must Guarantee |
+|----------------+--------------------------------------|
+| *Continuation* (one-shot default / explicit multi-shot promote, =SRFI-226= prompt tag, incarnation) | Resume from the exact program position inside the delimited suffix extent |
+| *KV / MLA / SSM State* (=kont_seq_t*=, =materialized-kv-pos=, =pending-input-tok=) | Match the exact accepted token prefix, distinguishing materialized KV from a sampled token awaiting forward pass |
+| *Parser / Byte-DFA* (=kont_dfa_t= state, vocab exclusion bitset) | Resume at the exact syntactic grammar state without re-scanning the prefix |
+| *Sampler / RNG* (seed, step counter, greedy vs seeded mode) | Define exact post-restore sampling behavior |
+| *Fact Version & Generation* (fact revision, branch generation, =producer-digest=) | Prevent stale or invalidated branch outputs from committing after fact mutation or weight/PSO changes |
+| *Committed Output & External Receipts* (=committed-output-pos=, =external-receipt-count=) | Monotonic publication (=committed-output-pos <= materialized-kv-pos=); never retract already-sent output or assume rollback undoes external tool writes |
 
-* Why Zero-Python Native & Distributed? (Beyond Pure C/C++ Rewrites)
+   - *Zero-KV-Copy COW Slabs & Three-Tier Memory*: Off-heap C11 atomic-refcounted
+     arena ([[file:csrc/core/arena.c][arena.c]] +
+     [[file:csrc/core/arena_dram.c][arena_dram.c]] +
+     [[file:csrc/core/arena_disk.c][arena_disk.c]]) copies *0 bytes of KV tensor
+     data* on prefix fork while performing *O(prefix\_blocks)* block-ID and
+     atomic refcount metadata retain/release (=kont_seq_fork_prefix= /
+     =kont_seq_release_all=; true =O(1)= logical fork via immutable shared
+     page-table roots remains open work with separate write/reclamation costs).
+     Includes mid-block write isolation, C4 Graph-KV global spine sharing,
+     COW-deduplicated HBM<->DRAM offload with a reusable Host-DRAM slab pool,
+     cost-gated async prefetch, and Tier-3 SHA-256 NVMe/Disk prefix persistence
+     ([[file:dev/architecture/adr-0017-tier3-disk-kv-store.org][ADR-0017]]).
+   - *Explicit Effect & Acceptance Boundaries*: Restoring control flow does not
+     undo external side effects (in-flight GPU submissions hold independent
+     device leases through fence retirement; external tool writes live outside
+     rollback extent and rely on idempotent receipts). =Byte-DFA= enforces
+     structural grammar only while domain validators authorize semantic commit
+     (=checkpoint-commit-admissible?= checks both independently).
+     =race-first-valid= targets decidable syntactic/policy constraints;
+     open-ended quality scoring and budget policies remain caller-owned
+     ([[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 
-Recent industry efforts to rewrite frontier LLM stacks in pure C/C++ (such as
-xAI's move to eliminate Python/PyTorch overhead in Grok) confirm a core systems
-premise: *Python GIL contention, framework dispatch overhead, and opaque
-=libtorch= graph layers do not belong on the token-level critical path.*
+3. *Inference-State-Aware Distributed Actor Runtime*: Continuations express
+   intra-node *"what runs next"*, while native Gerbil =:std/actor= +
+   =:std/ensemble/network= ([[file:server/actor-protocol/ensemble-host.ss][ensemble-host.ss]],
+   [[file:server/actor-protocol/cluster-router.ss][cluster-router.ss]],
+   [[file:server/actor-protocol/serve-ensemble.ss][serve-ensemble.ss]]) express
+   inter-node *"who owns the task and how nodes coordinate"*, unifying *where
+   work executes, who owns KV state, who may commit, and who reclaims*:
 
-Kontinuum fully embraces a *zero-Python, zero-=libtorch= native mainline*, and
-pushes one architectural layer further by separating *bare-metal tensor math*
-from *recoverable continuation & distributed actor control* inside one compiled
-runtime:
+| Distributed Capability | Value for Inference Workloads | Implementation |
+|------------------------+-------------------------------+----------------|
+| *Native Actor + Authenticated Transport* | Local and remote requests share one actor/envelope protocol over Mutual TLS + Ed25519 DID + UCAN binary DAG frames (same single-writer scheduler & COW arena as HTTP/SSE) | [[file:server/actor-protocol/serve-ensemble.ss][serve-ensemble.ss]], [[file:server/actor-protocol/engine-actor.ss][engine-actor.ss]] |
+| *Cost-Aware State-Placement Routing* | Moves beyond idle-node dispatch by jointly weighing KV prefix reuse savings, node queue wait, and branch fan-out budget — keeping warm KV hits under light load and spilling cleanly under congestion | [[file:server/actor-protocol/cluster-router.ss][cluster-router.ss]] (=select-worker-cost-aware!=) |
+| *Structured Actor Nurseries* | Binds branch lifetime, waits, and cleanup to explicit lexical owners (zero orphan branch tasks) | =with-actor-nursery= in [[file:server/actor-protocol/cluster-router.ss][cluster-router.ss]] |
+| *Cross-Node Tree-Race & Remote Cancel* | Explores branches across shards and broadcasts live =['cancel-tree-race ...]= immediately after SRFI-230 atomic CAS elects a winner | [[file:server/actor-protocol/cluster-router.ss][cluster-router.ss]], [[file:server/actor-protocol/tree-repair-actor.ss][tree-repair-actor.ss]] |
+| *Monotonic Epoch & Disconnect Wake-Up* | Advances =cluster-epoch= on worker crash/reclaim, rejects stale tickets, and wakes blocked =actor-call= waiters immediately on peer disconnect | [[file:server/actor-protocol/ensemble-host.ss][ensemble-host.ss]] (=wake-peer-waiters-on-disconnect!=) |
+| *Fail-Closed =Audit0ULP= Admission* | Keeps requested numerical custody mode across failover: never silently downgrades =Audit0ULP= requests onto =FastCommodity= shards | [[file:server/actor-protocol/cluster-router.ss][cluster-router.ss]] (=worker-admitted?=) |
 
-| Dimension | Python/PyTorch Serving (vLLM / SGLang) | Pure C/C++ Rewrite (Grok-style) | Kontinuum (C11/GPU + Gambit SMP + Gerbil Actor) |
-|-----------+----------------------------------------+---------------------------------+-------------------------------------------------|
-| *Control-Plane Overhead* | Python GIL, dynamic dispatch, =libtorch= FFI hops | Eliminated (native C/C++ dispatch) | Eliminated (compiled Gambit True-SMP + direct C11 FFI; zero Python, zero =libtorch=) |
-| *Model / Kernel Decoupling* | Per-family Python model classes + framework ops | Hand-tuned C++/CUDA per-model pipelines | Declarative =ModelSpec= Graph IR ([[file:csrc/include/kont_model_spec.h][kont_model_spec.h]]) driving CPU, Metal, CUDA & Ascend identically; pluggable bare-pointer =FastCommodity= GEMM isolated from =Audit0ULP= |
-| *Semantic Repair & Branching* | Stateless HTTP retry + prefix reprefill | Manual state-machine rewind in C++ | First-class *SRFI-226 delimited continuations* + *Byte-DFA* + *O(1) COW KV rollback* (=0= reprefill tokens, =0= client resubmits, microsecond rewind) |
-| *Distributed Concurrency* | External Ray/gRPC/HTTP sidecars + JSON hops | Custom C++ RPC, thread pools, manual cancellation | Native Gerbil =:std/actor= + =:std/ensemble/network= (Mutual TLS + Ed25519 DID + UCAN + binary DAG frames): structured nurseries, SRFI-230 atomic CAS Tree-Race, live cross-node remote cancel, and sub-ms =SIGKILL= disconnect wake-up |
-| *Determinism & Correctness* | Best-effort non-deterministic batching | Ad-hoc regression tests | Dual-mode custody (=Audit0ULP= batch-invariant 0-ULP vs =FastCommodity= bare-pointer vendor GEMM) backed by machine-checked *SysML v2 + Lean 4 + Quint* formal triad |
+- *Dual-Plane Production Server*: Single compiled native binary
+  ([[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]], built via
+  =:std/make= in [[file:dev/build-smp-serve.ss][dev/build-smp-serve.ss]])
+  exposing strictly the sealed 5-route OpenAI HTTP/1.1 + SSE surface
+  (=/health=, =/v1/models=, =/metrics=, =/v1/chat/completions=,
+  =/v1/completions=) with multi-choice COW fan-out
+  ([[file:dev/architecture/adr-0018-cow-multi-choice-and-full-openai-sampling.org][ADR-0018]]),
+  Byte-DFA structured outputs, OpenAI =tools=, opaque 4-tuple =kv_scope=
+  isolation, plus the optional =:std/ensemble/network= peer listener. Gateway
+  routing, Cedar policy, Zero-Trust admission, and agent orchestration belong
+  strictly to *Weaver* (=github.com/tao3k/weaver=; see
+  [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]).
 
-In short: rewriting inference in C/C++ solves the *Python tax*; co-designing a
-*C11/GPU bare-metal substrate* with *Gambit True-SMP continuations*, *O(1) COW
-KV slabs*, and *Gerbil authenticated distributed actors* eliminates the Python
-tax *while turning speculative branching, semantic repair, cross-node racing,
-and crash failover into native, formally verified runtime primitives*.
+* Runtime Co-Design & Tradeoffs vs Strong Baselines
+
+Kontinuum's runtime leverage comes from *co-redesigning memory reclamation and
+control-flow execution for multi-core, effect, and Actor workloads* rather than
+merely "removing Python":
+
+- *Fewer runtime boundaries & handoffs*: Operating directly on C11/GPU handles
+  in-process lets continuations, actors, GPU tickets, and KV lifecycles share
+  identity and ownership protocols without cross-process serialization or
+  scheduler-to-scheduler handoffs. Note that *Python and Rust are distinct*:
+  Rust is also a native compiled C-ABI language and does not inherently impose
+  an interpreter or extra runtime — the meaningful systems comparison is how
+  many runtime boundaries, allocations, serialization hops, and scheduler
+  handoffs a concrete architecture introduces.
+- *One-shot by default, multi-shot on demand*: Single-consumption continuations
+  avoid paying multi-shot copy/sharing costs on the common GPU/tool-wait path
+  and promote explicitly on branch/replay. One-shot semantics create concrete
+  optimization headroom (as in Chez Scheme as well), though actual runtime cost
+  still depends on stack representation, dynamic context, cross-thread
+  resumption, atomics, and GC; Kontinuum does *not* claim universal theoretical
+  optimality across all implementations — concrete gains are measured per
+  workload.
+- *Against strong serving baselines*: Modern serving engines already mitigate
+  many overheads — *vLLM Model Runner V2* reduces Python/sync overhead via GPU
+  input preparation, async execution, and CUDA Graphs; *SGLang* provides
+  =fork=/=join=, RadixAttention, and cross-call prefix caching. Kontinuum's
+  differentiation is unifying mid-generation recovery boundaries (continuation +
+  mid-block KV + Byte-DFA + RNG + generation + monotonic commit cursor) with
+  inference-state-aware distributed actor custody inside one runtime.
+
+| Dimension | Strong Serving Baselines (SGLang / vLLM V2) | Pure C/C++ Rewrite (Grok-style) | Kontinuum (C11/GPU + Gambit SMP + Gerbil Actor) |
+|-----------+---------------------------------------------+---------------------------------+-------------------------------------------------|
+| *Control & Boundary Handoffs* | Python front-end mitigated via async schedulers, GPU input prep & CUDA Graphs (vLLM V2) | Native C/C++ dispatch in one process | Compiled Gambit True-SMP + direct C11/GPU handles in one process; native one-shot default + on-demand multi-shot promotion |
+| *Prefix Reuse & Recovery* | SGLang: =fork=/=join=, RadixAttention & cross-call prefix cache; vLLM: paged Automatic Prefix Caching | Custom C++ page tables & manual rewind state machines | [[file:server/checkpoint-protocol.ss][Unified Checkpoint Protocol]]: =SRFI-226= continuation + zero-KV-copy COW (=O(prefix_blocks)= metadata) + Byte-DFA + RNG + fact generation + monotonic commit cursor |
+| *Model / Kernel Decoupling* | Per-family model classes + framework/custom kernels | Hand-tuned C++/CUDA per-model pipelines | Declarative =ModelSpec= Graph IR ([[file:csrc/include/kont_model_spec.h][kont_model_spec.h]]) driving CPU, Metal, CUDA & Ascend; fail-closed =Audit0ULP= vs bare-pointer =FastCommodity= GEMM |
+| *Distributed Lifecycle* | Ray / gRPC / HTTP orchestration layered around workers | Custom C++ RPC, thread pools, manual cancellation | Native Gerbil =:std/actor= + =:std/ensemble/network= (Mutual TLS + DID + UCAN): Cost-Aware State-Placement, nurseries, cross-node tree-race/cancel, epoch & disconnect wake-up |
+
+** Controlled Benchmarks (Apple M2 Pro, =Qwen2.5-0.5B-Instruct= FP16, =Audit0ULP=)
+
+1. *COW =O(prefix_blocks)= metadata scaling & 3-Arm Warm-Prefix-Cache Attribution*
+   (=just verify-checkpoint-attribution=,
+   [[file:benchmarks/checkpoint-repair-baseline-bench.ss][checkpoint-repair-baseline-bench.ss]]):
+   - *COW metadata scaling* (=196 KB= / 16-tok slabs, =0 B= KV data copied vs eager clone):
+     =4= blocks (64 tok): =0.43 us= fork / =0.34 us= release (vs =34.3 us=, =0.75 MB= eager);
+     =64= blocks (1K tok): =0.50 us= / =0.50 us= (vs =562.5 us=, =12 MB= eager);
+     =256= blocks (4K tok): =0.74 us= / =0.66 us= (vs =1,314.1 us=, =48 MB= eager).
+   - *3-Arm repair attribution* (=prompt_toks=286=, =verified_prefix_toks=18=, identical valid JSON across all 3 arms, =live_cow_slabs=0=):
+     - *Unified In-Engine Checkpoint* (=7= recomputed tokens): restore =3.1 us=, ban-mask =4.72 ms=, GPU recompute =86.36 ms=, validation =0.54 ms=, reclaim =4.1 us= -> *=91.75 ms= E2E*.
+     - *Warm-Prompt-Prefix-Cache Baseline* (=0= prompt reprefill, =25= recomputed tokens): restore =3.1 us=, ban-mask =5.45 ms=, GPU recompute =285.95 ms=, validation =0.59 ms=, reclaim =5.0 us= -> *=292.01 ms= E2E* (*3.18x* slower; *3.45x* at 102 prompt tokens: =80.78 ms= vs =279.03 ms=). Note: client-side assistant-prefill resubmission to a Radix/APC cache can recover full pages of the verified prefix while still paying partial-page recompute, DFA replay, and HTTP/scheduler round-trip.
+     - *Cold Resubmit Reference* (=310= recomputed tokens): *=413.51 ms= E2E* (*4.51x* slower).
+
+2. *Native One-Shot Bridge & Live Cost-Aware State-Placement*
+   (=just verify-oneshot-and-placement=,
+   [[file:benchmarks/oneshot-and-placement-inference-bench.ss][oneshot-and-placement-inference-bench.ss]], compiled =-O=):
+   - *Compiled native one-shot micro-benchmark* (20,000 suspend/resume cycles):
+     =4.44 us/op= (one-shot) vs =7.99 us/op= (multi-shot, *1.80x* faster; =8.27 us/op= with explicit =promote-one-shot-continuation!=; consumed replay blocked).
+   - *16-episode live Metal inference bridge* (75% single-resume one-shot, 25% repair with on-demand promote + Unified Checkpoint, =0= leaked slabs):
+     - *One-Shot+Promote + Unified Checkpoint*: =4,604.9 ms= wall (=92.9 tok/s=, p50 =268.1 ms=, *p95 =345.5 ms=*, max =354.6 ms=; GPU =4,564.7 ms= [=99.1%=], host control =1.00 ms= [=0.022%=], COW reclaim =0.12 ms= [=0.003%=]).
+     - *Always-Multi-Shot + Unified Checkpoint*: =4,511.8 ms= wall (p95 =338.1 ms=, GPU =99.2%=, host control =0.72 ms=). On low-frequency sequential decode, GPU time dominates (>99%), so one-shot vs multi-shot host overhead is submerged within ~2% GPU variance; one-shot's host advantage compounds in high-concurrency fiber/actor suspend-wake loops while enforcing linear single-consumption safety.
+     - *Warm-Prompt-Prefix-Cache (no mid-gen checkpoint)*: =5,806.0 ms= wall (+72 wasted prefix decode tokens, *p95 =614.0 ms=*, max =661.0 ms=) -> Unified Checkpoint cuts *p95 tail latency 1.78x* and *total wall 1.26x* at 25% repair rate.
+   - *3-production-=kontinuum-serve= Cost-Aware State-Placement* (2 =Audit0ULP= + 1 =FastCommodity= over Mutual TLS + UCAN):
+     - Initial 286-token cold pin on =serve-audit-1=: =295.94 ms=.
+     - *Regime A (light queue on KV-resident node)*: routes to =serve-audit-1= (=affinity-hit=#t=) in *=92.25 ms=* (*3.21x* faster than cold pin, *2.48x* faster than cold spill).
+     - *Regime B (heavy congestion =240 ms > 114 ms= prefill)*: spills cleanly to idle admitted =serve-audit-2= in *=228.34 ms=* (=cost-spills=1=), strictly excluding =serve-fast-3= (=fast_audit_excluded_served=0=); clean =SIGTERM= drain (=live_cow_slabs=0=).
+
+* Verification Scope & Implementation-to-Guarantee Mapping
+
+To avoid conflating abstract models, source-level checks, and live hardware
+measurements, every guarantee is classified by its exact verification boundary:
+
+| Verification Layer | What Is Verified | Explicit Scope Boundary (What Is NOT Claimed) |
+|--------------------+------------------+-----------------------------------------------|
+| *Abstract Formal Models* (SysML v2, Quint =0.33.0=, Lean =4.36.0=; [[file:dev/proofs/README.org][dev/proofs/README.org]]) | Protocol-level consistency of state-machine & algebraic rules: refcount conservation, monotonic output/receipt guards, stale-generation exclusion, custody non-downgrade, disconnect wake-up, and cost-aware placement dominance (46+ Quint specs with adversarial mutants; 175+ Lean 4 theorems, =0 sorry=, =-DwarningAsError=true=) | *Not* a mechanized refinement proof to C11 memory safety or GPU kernels. Quint =run= uses bounded randomized simulation (not exhaustive TLC/Apalache); abstract Lean transitions verify rule consistency, not low-level kernel equivalence. |
+| *Source-Level & CI Gates* (=just test=, =verify-portable-c11=, =verify_cuda_vmm_ci.cc=, =verify_accel_backends_ci.c=) | Portable C11/C++17 compilation (=0= warnings under =-Werror=), CUDA/Ascend/ROCm/Vulkan ABI & VMM/ACL OOM rollback stubs, 9 Unified Checkpoint negative-control guards ([[file:benchmarks/checkpoint-repair-baseline-bench.ss][checkpoint-repair-baseline-bench.ss]]) | CUDA/ROCm/Vulkan/Ascend CI stubs verify host/ABI compilation and rollback logic, not live non-Apple silicon throughput. |
+| *Determinism (=Audit0ULP= vs =FastCommodity=)* | *Same-backend batch-invariant =memcmp == 0=* (=kont_engine_batch_logits_fnv64=) across =B=1..2048= under =deterministic_gemm=1= on CPU or Metal; live HTTP custody isolation (=fast= hits =168= bare-=MTLBuffer= MPS dispatches, =audit= hits =0=) | Does *not* claim cross-backend CPU-vs-Metal bitwise =memcmp == 0= (cross-backend checks verify greedy token parity and numeric tolerance) and does *not* hold when opting into =FastCommodity= (=deterministic_gemm=0=). |
+| *Live Multi-Process Distributed Tests* ([[file:benchmarks/crash-resilient-distributed-race-verify.ss][crash-resilient-distributed-race-verify.ss]], [[file:benchmarks/production-serve-ensemble-cluster-verify.ss][production-serve-ensemble-cluster-verify.ss]], [[file:benchmarks/oneshot-and-placement-inference-bench.ss][oneshot-and-placement-inference-bench.ss]]) | 3--4 independent OS processes on loopback (including 3 real dual-plane =kontinuum-serve= instances): Mutual TLS/UCAN RPC, cost-aware state-placement & congestion spill, fail-closed =Audit0ULP= admission, cross-process remote cancel, sub-ms =SIGKILL= waiter wake-up & surviving-shard completion, clean =SIGTERM= shutdown (=live_cow_slabs=0=) | Loopback single-host process crashes only. Proves *surviving-branch completion*, *waiter wake-up*, and *placement routing*; does *not* yet verify cross-host network partitions, coordinator crash recovery, or reconstructing lost KV state from a crashed shard. |
 
 * Hardware Targets & Status
 
-Kontinuum's core runtime, COW KV arena, Byte-DFA decoder, and HTTP/SSE server
+Kontinuum's core runtime, COW KV arena, Byte-DFA decoder, and dual-plane server
 are hardware-portable across POSIX CPUs and accelerators. Apple Silicon is
 currently our primary live GPU verification workstation, not a single-vendor
 target (see [[file:dev/architecture/hardware-backends.org][ADR-0009]]):
 
 | Target | Status | Entrypoint / Code |
 |--------+--------+-------------------|
-| *CPU SIMD (NEON / AVX2 / AMX + C11)* | Live verified (0-ULP =Q4_0= + 8 dtypes + Qwen2.5/Qwen3/Llama-3 live HTTP/SSE E2E) | [[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]] |
-| *Apple Silicon Metal* | Live verified on M2 Pro (=Qwen2.5-0.5B/3B=, Qwen3 QK-RMSNorm & Llama-3 CPU==Metal E2E) | [[file:csrc/backends/metal/metal_exec.m][metal_exec.m]] |
-| *NVIDIA CUDA (VMM + 0-ULP)* | Implemented & CI-verified (=verify_cuda_vmm_ci.cc= 34 registered kernels, VMM OOM rollback, Qwen3/Llama-3, 8-dtype MLA/DSA/MoE & Hybrid DeltaNet SSM + speculative =w=4 == w=0= full-engine E2E; =just build-cuda sm_90=) | [[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] |
-| *AMD ROCm / Vulkan / Huawei Ascend NPU* | ADR-0009 18-field vtables, ACL stream OOM rollback & Lean Thm 15 fail-closed CI-verified (=verify_accel_backends_ci.c=); awaiting silicon | [[file:csrc/backends/][csrc/backends/]] |
+| *CPU SIMD (NEON / AVX2 / AMX + C11)* | Live verified (same-backend 0-ULP across 8 dtypes + =ModelSpec= CPU/Metal token parity + live HTTP/SSE E2E) | [[file:csrc/backends/cpu/cpu_backend.c][cpu_backend.c]] |
+| *Apple Silicon Metal* | Live verified on M2 Pro (=Qwen2.5-0.5B/3B=, Qwen3 QK-Norm, Llama-3, checkpoint attribution, one-shot inference bridge, dual-plane 3-serve cluster & placement) | [[file:csrc/backends/metal/metal_exec.m][metal_exec.m]] |
+| *NVIDIA CUDA (VMM + 0-ULP)* | Implemented & CI-verified (=verify_cuda_vmm_ci.cc= 34 registered kernels, =ModelSpec= loop, VMM OOM rollback, 8-dtype MLA/DSA/MoE & Hybrid DeltaNet SSM, dual-stream async grouped MoE, tiled GEMM + =wake_fd=; =just build-cuda sm_90=) | [[file:csrc/backends/cuda/cuda_backend.cu][cuda_backend.cu]] |
+| *AMD ROCm / Vulkan / Huawei Ascend NPU* | ADR-0009 18-field vtables, ACL stream OOM rollback & fail-closed CI-verified (=verify_accel_backends_ci.c=); awaiting silicon | [[file:csrc/backends/][csrc/backends/]] |
 
 * Architecture
 
@@ -151,15 +204,18 @@ target (see [[file:dev/architecture/hardware-backends.org][ADR-0009]]):
                |                                             |
                v                                             v
   +-----------------------------------------------------------------------------------+
-  |  bin/kontinuum-serve.ss + server/*  |  server/actor-protocol/* (Cluster Router,   |
-  |  Runtime (SRFI-226, True-SMP)       |  Engine Actor, Tree-Race, Remote Cancel)    |
+  |  bin/kontinuum-serve.ss + server/*  |  server/actor-protocol/* (Cost-Aware State  |
+  |  Unified Checkpoint Protocol        |  Placement Router, Engine Actor, Nurseries, |
+  |  (One-Shot Default / Multi-Shot,    |  Tree-Race, Remote Cancel, Epoch/Disconnect)|
+  |   SRFI-226, True-SMP, Commit Guard) |  (Shared Scheduler & COW Arena via Listen)  |
   +-----------------------------------------------------------------------------------+
   |  Compiler: Byte-DFA & Tools | C4 Graph-KV | Ascent Scheduler | ModelSpec Graph IR |
   |  Models: POO ModelSpec & Orthogonal GQA / MLA / DSA / Hybrid-SSM / MoE Mixins     |
   +-----------------------------------------------------------------------------------+
   |  Direct Gambit-C FFI (csrc/ffi.ss, lock-free SPSC ring, zero polling sleeps)      |
   +-----------------------------------------------------------------------------------+
-  |  C11 Native Substrate: O(1) COW Slabs, BPE, GGUF/safetensors, Dual Linear Custody |
+  |  C11 Native Substrate: Zero-KV-Copy COW Slabs (O(prefix_blocks) metadata),        |
+  |  BPE, GGUF/safetensors, Dual Linear Custody (Audit0ULP vs Bare-Ptr FastCommodity) |
   |  ModelSpec-Driven Targets: CPU SIMD | Metal (+MPS Fast) | CUDA | Ascend/ROCm/Vk   |
   +-----------------------------------------------------------------------------------+
 #+end_src
@@ -169,10 +225,10 @@ Core repository mounts ([[file:init.ss][init.ss]], single upstream dependency
 
 - [[file:profiles/][profiles/]] — 3-axis orthogonal profile registry and monotonic governance floor.
 - [[file:models/][models/]] — Declarative POO =ModelSpec.= prototypes & orthogonal frontier capability mixins (=Qwen2=, =Qwen3=, =Llama=, =MLA/DSA/Sparse-MoE=) with KV/latent slab sizing.
-- [[file:runtime/][runtime/]] — SRFI-226 continuations, True-SMP nurseries, COW KV state, causal evidence store, and live evolution.
+- [[file:runtime/][runtime/]] — SRFI-226 & one-shot continuations, True-SMP nurseries, COW KV state, causal evidence store, and live evolution.
 - [[file:compiler/][compiler/]] — Byte-DFA & tool-call compiler, 4-domain semantic rollback, C4 Graph-KV, and Ascent scheduler.
 - [[file:kernel/][kernel/]] — Scheme tile pipeline DSL, online cut-policy solver, ring buffer, and C11/accelerator substrate ([[file:csrc/][csrc/]]).
-- [[file:server/][server/]] & [[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] — Sealed 5-route OpenAI continuous-batching server.
+- [[file:server/][server/]] & [[file:bin/kontinuum-serve.ss][bin/kontinuum-serve.ss]] — Sealed 5-route OpenAI continuous-batching server, Unified Checkpoint Protocol, and optional native =:std/ensemble/network= cluster listener.
 
 * Quick Start
 
@@ -183,11 +239,16 @@ just build
 # Run Yuanxu layout ownership gate + full pure-Scheme unit/property suite
 just test
 
-# Run live pure-Scheme OpenAI HTTP/SSE E2E suites (Metal + CPU SIMD + Multi-Arch + Multi-Choice COW)
+# Run Unified Checkpoint guards, O(prefix_blocks) COW scaling, & 3-arm warm-prefix-cache benchmark
+just verify-checkpoint-attribution
+
+# Run compiled One-Shot inference bridge & 3-serve Cost-Aware State-Placement benchmark
+just verify-oneshot-and-placement
+
+# Run live pure-Scheme OpenAI HTTP/SSE & Dual-Plane Cluster E2E suites
 just test-e2e
 just test-e2e-cpu
-just test-e2e-multiarch
-just test-e2e-multi-choice
+just verify-serve-ensemble-cluster
 
 # Run formal verification (Quint models + adversarial mutants + Lean 4 proofs)
 just verify-formal
@@ -198,9 +259,9 @@ just serve 8080 .cache/models/Qwen2.5-0.5B-Instruct q4_0 auto auto 8
 
 * Benchmarks & Documentation
 
-- [[file:benchmarks/README.org][Benchmarks, Architecture Claims & Measured Results]] — Full claim-to-evidence matrix, phase-by-phase evaluations, and reproducible benchmark commands.
-- [[file:docs/README.org][Documentation Index]] & [[file:dev/architecture/README.org][Living Architecture Index]] — RFCs, all ADRs (0002--0027), subsystem specifications, SysML v2 model, and empirical evidence reports.
-- [[file:dev/proofs/README.org][Formal Proofs (Quint & Lean 4)]] — Protocol specifications, adversarial mutant gates, and machine-checked theorem index.
+- [[file:benchmarks/README.org][Benchmarks, Architecture Claims & Measured Results]] — Full claim-to-evidence matrix and reproducible benchmark commands.
+- [[file:docs/README.org][Documentation Index]] & [[file:dev/architecture/README.org][Living Architecture Index]] — RFCs, ADRs (0002--0032), [[file:dev/architecture/clause-continuation.org][clause-continuation design]], SysML v2 models, and empirical evidence reports.
+- [[file:dev/proofs/README.org][Formal Proofs (Quint & Lean 4)]] — Protocol specifications, adversarial mutant gates, and machine-checked theorem index with explicit scope boundaries.
 
 * Non-Goals
 
@@ -214,9 +275,12 @@ Kontinuum is intentionally *not*:
   [[file:dev/architecture/adr-0015-weaver-kontinuum-boundary.org][ADR-0015]]
   and =REQ-GATEWAY-ENGINE-SEPARATION= in [[file:project.sysml][project.sysml]]);
 - a Python wrapper or HTTP proxy layered on top of vLLM or SGLang;
-- a Rust/Tokio sidecar introducing cross-runtime FFI serialization hops;
-- a CFG-only constrained-decoding library that discards prefix KV caches on semantic validation failures;
-- an unverified concurrency runtime where KV refcounts or cancellation reclamation lack formal models.
+- a multi-runtime sidecar architecture that splits control flow, KV custody,
+  and cancellation across extra serialization and scheduler boundaries;
+- a CFG-only constrained-decoding library that decouples grammar state from KV
+  custody on semantic validation failures;
+- an unverified concurrency runtime whose protocol invariants lack formal models
+  (while keeping abstract protocol proofs distinct from C11/GPU refinement).
 
 * License & REUSE Compliance
 

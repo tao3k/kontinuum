@@ -1,0 +1,122 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Production `kontinuum-serve` Native `:std/ensemble/network` Actor Listener
+;;; (`server/actor-protocol/serve-ensemble.ss`):
+;;;   - Optional dual-plane listener configured via environment variables:
+;;;       * `KONTINUUM_ENSEMBLE_LISTEN`        (e.g., `127.0.0.1:0` or `0.0.0.0:9443`)
+;;;       * `KONTINUUM_ENSEMBLE_KEYSTORE_DIR`  (persistent Ed25519 keystore path)
+;;;       * `KONTINUUM_ENSEMBLE_UCAN_DB`       (UCAN SQLite capability store path)
+;;;       * `KONTINUUM_ENSEMBLE_PASSPHRASE`    (optional keystore passphrase)
+;;;       * `KONTINUUM_ENSEMBLE_ACTOR_NAME`    (optional, default `"kontinuum-engine"`)
+;;;   - Shares the EXACT same single-writer `scheduler-loop!`, C11 COW KV Arena,
+;;;     `ModelSpec` GPU/CPU engine, and `Audit0ULP`/`FastCommodity` custody as
+;;;     the sealed 5-route OpenAI HTTP/1.1 + SSE server (`ProductionServeEnsembleDualPlane.lean`).
+;;;   - Closes cleanly BEFORE `c-kont-arena-destroy` on `SIGTERM`/`SIGINT` with
+;;;     zero polling sleeps and zero leaked COW slabs.
+
+(import :std/actor
+        :std/io
+        :std/net/address
+        :std/string/utf8
+        :std/sync/threads
+        :std/ensemble/keystore/interface
+        :std/ensemble/keystore/persistent
+        :std/ensemble/ucan/interface
+        :std/ensemble/ucan/context
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/metrics-routes
+        :tao3k/kontinuum/server/actor-protocol/ensemble-host
+        :tao3k/kontinuum/server/actor-protocol/engine-actor)
+
+(export serve-ensemble-handle
+        serve-ensemble-handle?
+        serve-ensemble-handle-did
+        serve-ensemble-handle-listen-addr
+        start-serve-ensemble-listener!
+        stop-serve-ensemble-listener!)
+
+(defstruct serve-ensemble-handle
+  ((did         : :string)
+   (listen-addr : :string)
+   (actor-name  : :string)
+   (keystore    : :object)
+   (cap-ctx     : :object)
+   (ehost       : ensemble-actor-host)
+   (engine-peer : Peer))
+  final: #t)
+
+(def (alist-get/se al k (defval 0))
+  (let ((p (and (list? al) (assq k al))))
+    (if p (cdr p) defval)))
+
+(def (parse-ensemble-listen-addr (s : :string))
+  => Address
+  (let ((has-scheme?
+         (or (and (fx>= (string-length s) 6) (equal? (substring s 0 6) "inet4:"))
+             (and (fx>= (string-length s) 6) (equal? (substring s 0 6) "inet6:"))
+             (and (fx>= (string-length s) 5) (equal? (substring s 0 5) "unix:")))))
+    (string->address (if has-scheme? s (string-append "inet4:" s)))))
+
+;; Start the native `:std/ensemble/network` `EngineActor` listener if
+;; `KONTINUUM_ENSEMBLE_LISTEN` is configured. Returns `#f` when disabled.
+(def (start-serve-ensemble-listener! (st : server-state))
+  (let ((listen-str (getenv "KONTINUUM_ENSEMBLE_LISTEN" #f)))
+    (if (not (and (string? listen-str) (fx> (string-length listen-str) 0)))
+      #f
+      (let* ((ks-dir (getenv "KONTINUUM_ENSEMBLE_KEYSTORE_DIR" #f))
+             (ucan-db (getenv "KONTINUUM_ENSEMBLE_UCAN_DB" #f))
+             (pass-str (or (getenv "KONTINUUM_ENSEMBLE_PASSPHRASE" #f)
+                           "kontinuum-ensemble-default-pass"))
+             (actor-name (or (getenv "KONTINUUM_ENSEMBLE_ACTOR_NAME" #f)
+                             "kontinuum-engine")))
+        (unless (and (string? ks-dir) (fx> (string-length ks-dir) 0)
+                     (string? ucan-db) (fx> (string-length ucan-db) 0))
+          (error "KONTINUUM_ENSEMBLE_LISTEN requires KONTINUUM_ENSEMBLE_KEYSTORE_DIR and KONTINUUM_ENSEMBLE_UCAN_DB"))
+        (let* ((pass-u8 (string->utf8 pass-str))
+               (ks (open-persistent-keystore ks-dir pass-u8))
+               (keys (Keystore-list-keys ks))
+               (_ (unless (pair? keys)
+                    (Closer-close ks)
+                    (error "Ensemble keystore has no Ed25519 identity key" ks-dir)))
+               (did (car keys))
+               (cap (open-capability-context ucan-db ks))
+               (ehost (open-ensemble-actor-host did cap))
+               (ahost (ensemble-host-actor-host ehost))
+               (bound-addr (ensemble-host-listen! ehost (parse-ensemble-listen-addr listen-str)))
+               (bound-str (address->string bound-addr))
+               (peer (start-engine-actor! st actor-host: ahost actor-name: actor-name))
+               (hdl (make-serve-ensemble-handle did bound-str actor-name ks cap ehost peer)))
+          (register-ensemble-health-provider!
+            (lambda ()
+              (let ((est (ensemble-host-stats ehost)))
+                (hash ("enabled" #t)
+                      ("protocol" proto:/kontinuum-engine)
+                      ("did" did)
+                      ("listen_addr" bound-str)
+                      ("actor_name" actor-name)
+                      ("connected_peers" (alist-get/se est 'connected-peers 0))
+                      ("frames_sent" (alist-get/se est 'frames-sent 0))
+                      ("frames_recv" (alist-get/se est 'frames-recv 0))
+                      ("disconnect_wakeups" (alist-get/se est 'disconnect-wakeups 0))))))
+          hdl)))))
+
+;; Strict `SIGTERM` teardown ordering (`ProductionServeEnsembleDualPlane.lean` Thm 4):
+;; stop EngineActor and close EnsembleActorHost/UCAN/Keystore BEFORE destroying C11 arena.
+(def (stop-serve-ensemble-listener! hdl)
+  => :void
+  (register-ensemble-health-provider! #f)
+  (when (serve-ensemble-handle? hdl)
+    (using (h hdl :- serve-ensemble-handle)
+      (with-catch void
+        (lambda ()
+          (engine-actor-call h.engine-peer 'stop timeout: 2.0)))
+      (when (LocalActor? h.engine-peer)
+        (with-catch void
+          (lambda ()
+            (thread-join! (LocalActor-thread h.engine-peer) 2.0))))
+      (with-catch void (lambda () (ensemble-host-close! h.ehost)))
+      (with-catch void (lambda () (CapabilityContext-close h.cap-ctx)))
+      (with-catch void (lambda () (Closer-close h.keystore)))))
+  (void))

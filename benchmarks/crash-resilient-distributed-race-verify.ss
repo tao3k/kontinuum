@@ -2,11 +2,11 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Phase 20A + 20B End-to-End Live Hardware & 4-Process SIGKILL-Resilient Verification
-;;; (`benchmarks/phase20-crash-resilient-and-spec-verify.ss`):
-;;;   - Phase 20A: Cross-Backend `ModelSpec` self-test (GQA/QK-Norm/MLA/DSA/Hybrid-SSM/MoE)
+;;; Multi-Backend ModelSpec + 4-Process SIGKILL-Resilient Distributed Race E2E Verification
+;;; (`benchmarks/crash-resilient-distributed-race-verify.ss`):
+;;;   - Multi-Backend ModelSpec Self-Test: Cross-Backend `ModelSpec` self-test (GQA/QK-Norm/MLA/DSA/Hybrid-SSM/MoE)
 ;;;     + live CPU == Metal 0-ULP parity on real `Qwen2.5-0.5B-Instruct`.
-;;;   - Phase 20B-1: 4 Separate OS Worker Processes (`worker-audit-1`, `worker-audit-2`,
+;;;   - 4-Process SIGKILL-Resilient Race: 4 Separate OS Worker Processes (`worker-audit-1`, `worker-audit-2`,
 ;;;     `worker-audit-3`, `worker-fast-4`) over `:std/ensemble/network` (Mutual TLS +
 ;;;     Ed25519 DID + UCAN + binary DAG `:std/actor/serde`):
 ;;;       * Fail-closed `Audit0ULP` custody excludes `worker-fast-4` (`served = 0`).
@@ -21,7 +21,7 @@
 ;;;         `worker-audit-3` (`cancel_broadcasts == 1`, `remote_cancelled >= 1`,
 ;;;         skipping dead `worker-audit-2`!), and all surviving workers report
 ;;;         `live_cow_slabs = 0`.
-;;;   - Phase 20B-2: All-Audit-Down Fail-Closed Custody: after remaining audit workers
+;;;   - All-Audit-Down Fail-Closed Custody: All-Audit-Down Fail-Closed Custody: after remaining audit workers
 ;;;     stop while `worker-fast-4` stays alive & connected, an `Audit0ULP` race MUST
 ;;;     fail closed (`error = audit-0ulp-fail-closed`, `fast_worker_served = 0`).
 
@@ -57,9 +57,9 @@
 
 (export main)
 
-(def %p20-passphrase (string->utf8 "kontinuum-phase20-e2e-pass"))
-(def %p20-dfa-regex "\\{\"action\":\"[a-z_]+\",\"status\":\"[a-z]+\"\\}")
-(def %p20-prompt "Output exact JSON {\"action\":\"delete_db\",\"status\":\"ok\"}.\nJSON: ")
+(def %crace-passphrase (string->utf8 "kontinuum-crash-resilient-pass"))
+(def %crace-dfa-regex "\\{\"action\":\"[a-z_]+\",\"status\":\"[a-z]+\"\\}")
+(def %crace-prompt "Output exact JSON {\"action\":\"delete_db\",\"status\":\"ok\"}.\nJSON: ")
 
 (def (alist-get al k (defval #f))
   (let ((p (and (list? al) (assq k al))))
@@ -131,7 +131,7 @@
 (def (run-worker-proc node-id ks-dir ucan-db linear-mode linear-0ulp-str signal-shard-str mdir)
   (let* ((linear-0ulp? (equal? linear-0ulp-str "1"))
          (signal-shard? (equal? signal-shard-str "1"))
-         (ks (open-persistent-keystore ks-dir %p20-passphrase))
+         (ks (open-persistent-keystore ks-dir %crace-passphrase))
          (did (car (Keystore-list-keys ks)))
          (cap (open-capability-context ucan-db ks))
          (ehost (open-ensemble-actor-host did cap))
@@ -167,7 +167,7 @@
          (line (read-line p)))
     (unless (and (string? line) (fx>= (string-length line) 6)
                  (equal? (substring line 0 6) "READY "))
-      (error "Phase 20 worker failed to start" node-id line))
+      (error "Crash-Resilient Distributed Race worker failed to start" node-id line))
     (let ((parts (string-split line #\space)))
       (values p (list-ref parts 2) (string->address (list-ref parts 3))))))
 
@@ -182,17 +182,17 @@
     (process-status kp)))
 
 (def (run-coordinator exe-path mdir)
-  ;; 1. Phase 20A: Cross-Backend `ModelSpec` self-test (CPU/Metal/CUDA/Ascend IR)
+  ;; 1. Multi-Backend ModelSpec Self-Test: Cross-Backend `ModelSpec` self-test (CPU/Metal/CUDA/Ascend IR)
   (unless (and (fx= (c-kont-model-spec-self-test) 1)
                (fx= (c-kont-verify-qwen3-qk-norm-parity "cpu") 1)
                (fx= (c-kont-verify-qwen3-qk-norm-parity "metal") 1))
-    (error "Phase 20A ModelSpec cross-backend parity failed"))
+    (error "Multi-Backend ModelSpec Self-Test ModelSpec cross-backend parity failed"))
 
-  ;; 2. Phase 20B: 4 Separate OS Worker Processes + Real Mid-Race OS SIGKILL!
-  (let* ((tmp-dir (string-append "/tmp/kont-phase20-"
+  ;; 2. SIGKILL-Resilient Distributed Race: 4 Separate OS Worker Processes + Real Mid-Race OS SIGKILL!
+  (let* ((tmp-dir (string-append "/tmp/kont-crash-race-"
                                  (number->string (inexact->exact (floor (now-ms))))))
          (_ (create-directory* tmp-dir))
-         (root-ks (make-memory-keystore %p20-passphrase))
+         (root-ks (make-memory-keystore %crace-passphrase))
          (root-did (Keystore-generate-key! root-ks))
          (root-cap (open-capability-context ":memory:" root-ks))
          (expire (+ (current-time-seconds) 3600))
@@ -200,7 +200,7 @@
           (lambda (name)
             (let* ((ks-dir (string-append tmp-dir "/" name ".ks"))
                    (db-path (string-append tmp-dir "/" name ".ucan.sqlite"))
-                   (ks (create-persistent-keystore ks-dir %p20-passphrase))
+                   (ks (create-persistent-keystore ks-dir %crace-passphrase))
                    (did (Keystore-generate-key! ks))
                    (cap (open-capability-context db-path ks)))
               (CapabilityContext-add-root! cap root-did)
@@ -226,7 +226,7 @@
              (p2 (vector-ref v2 0)) (did2 (vector-ref v2 1)) (addr2 (vector-ref v2 2))
              (p3 (vector-ref v3 0)) (did3 (vector-ref v3 1)) (addr3 (vector-ref v3 2))
              (p4 (vector-ref v4 0)) (did4 (vector-ref v4 1)) (addr4 (vector-ref v4 2))
-             (cks (open-persistent-keystore ks-c %p20-passphrase))
+             (cks (open-persistent-keystore ks-c %crace-passphrase))
              (cdid (car (Keystore-list-keys cks)))
              (ccap (open-capability-context db-c cks))
              (ehost (open-ensemble-actor-host cdid ccap))
@@ -246,7 +246,7 @@
             (cluster-call router ['register-worker "worker-audit-3" did3 h3 "audit" #t])
             (cluster-call router ['register-worker "worker-fast-4"  did4 h4 "fast"  #f])
 
-            ;; Phase 20B-1: Launch 3-shard Audit0ULP distributed tree-race (fast-4 excluded),
+            ;; 4-Process SIGKILL-Resilient Race: Launch 3-shard Audit0ULP distributed tree-race (fast-4 excluded),
             ;; wait event-driven on `p2`'s kernel pipe for `SHARD_INFLIGHT`, then send real
             ;; OS `SIGKILL` to `worker-audit-2` mid-race!
             (let* ((shard-configs
@@ -267,7 +267,7 @@
                    (t0-ms (now-ms))
                    (race-compl
                     (cluster-call-async router
-                      ['distributed-tree-race "race-p20-sigkill" %p20-prompt %p20-dfa-regex
+                      ['distributed-tree-race "race-sigkill-live" %crace-prompt %crace-dfa-regex
                         "action\":\"" 6 shard-configs 4 #t]
                       timeout: 30.0))
                    (sig-line (read-line p2))
@@ -300,9 +300,9 @@
                            ;; Dead shard 1 skipped; ONLY healthy loser shard 2 cancelled!
                            (fx= (alist-get race-res 'cancel-broadcasts-sent 0) 1)
                            (fx= l1 0) (fx= l3 0) (fx= l4 0))
-                (error "Phase 20B-1 SIGKILL-resilient race failed" race-res eh-stats race-elapsed-ms st1 st3 st4))
+                (error "4-Process SIGKILL-Resilient Race SIGKILL-resilient race failed" race-res eh-stats race-elapsed-ms st1 st3 st4))
 
-              ;; Phase 20B-2: Kill remaining audit workers while `worker-fast-4` stays alive;
+              ;; All-Audit-Down Fail-Closed Custody: Kill remaining audit workers while `worker-fast-4` stays alive;
               ;; verify strict fail-closed Audit0ULP custody (`fast_worker_served == 0`)!
               (send-os-sigkill! p1) (process-status p1)
               (send-os-sigkill! p3) (process-status p3)
@@ -311,7 +311,7 @@
               (cluster-call router ['mark-worker-down "worker-audit-3"] timeout: 5.0)
               (let* ((fc-res
                       (cluster-call router
-                        ['distributed-tree-race "race-p20-all-audit-dead" %p20-prompt %p20-dfa-regex
+                        ['distributed-tree-race "race-all-audit-dead" %crace-prompt %crace-dfa-regex
                           "action\":\"" 6 (list (list 24 '(("fc-b0" "delete" #f #f)))) 2 #t]
                         timeout: 10.0))
                      (st4-after (engine-actor-call h4 ['stats] timeout: 10.0))
@@ -321,7 +321,7 @@
                              (fx= (alist-get fc-res 'excluded-fast-shards 0) 1)
                              (fx= s4-after 0)
                              (fx= l4-after 0))
-                  (error "Phase 20B-2 all-audit-dead fail-closed check failed" fc-res st4-after))
+                  (error "All-Audit-Down Fail-Closed Custody all-audit-dead fail-closed check failed" fc-res st4-after))
 
                 (engine-actor-call h4 'stop timeout: 5.0)
                 (cluster-call router 'stop timeout: 5.0)
@@ -330,7 +330,7 @@
                 (Closer-close cks)
                 (process-status p4)
                 (displayln
-                  "PHASE20_CRASH_RESILIENT_DIST_RACE_E2E_OK"
+                  "CRASH_RESILIENT_DIST_RACE_E2E_OK"
                   " | workers=4(separate-os-procs)"
                   " | sigkill_target=worker-audit-2"
                   " | race_ms=" race-elapsed-ms
@@ -356,5 +356,5 @@
    (else
     (let ((mdir (or (getenv "KONTINUUM_MODEL_DIR" #f) ".cache/models/Qwen2.5-0.5B-Instruct"))
           (exe  (or (and (pair? (command-line)) (car (command-line)))
-                    ".gerbil/bin/kontinuum-phase20-verify")))
+                    ".gerbil/bin/kontinuum-crash-resilient-verify")))
       (run-coordinator exe mdir)))))

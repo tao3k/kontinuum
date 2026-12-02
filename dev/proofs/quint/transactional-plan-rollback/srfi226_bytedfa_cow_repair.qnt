@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 // SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 //
-// Phase 17B — Quint Protocol Spec & Adversarial Mutants for Live SRFI-226
+// Quint Protocol Spec & Adversarial Mutants for Live SRFI-226
 // Delimited Continuation + Byte-DFA + O(1) COW KV Branch Semantic Repair.
 
 module srfi226_bytedfa_cow_repair {
