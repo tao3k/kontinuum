@@ -121,7 +121,58 @@
             (c-kont-model-destroy mq)))
         (reset-memory-governor!)))
 
-    (test-case "3. Stage XIII-A strict Audit0ULP Raw PTQ1_0 (B=1,4,8) & Looped 0-ULP Metal parity"
+    (test-case "3. Stage XIV-C warm page-cache startup idle eviction breaks 503 Catch-22 deadlock"
+      (when (c-kont-backend-available "metal")
+        (reset-memory-governor!)
+        (let* ((path (string-append "/tmp/kont_stage14_64l_" (number->string (random-integer 1000000)) ".gguf"))
+               (m0   (c-kont-model-create 64 128 4 2 256 64 4 7714)))
+          (check (c-kont-model-save-gguf m0 path 0) => 1)
+          (c-kont-model-destroy m0)
+          (let* ((mq    (c-kont-model-load path "auto" "auto" 4))
+                 (bpb   (c-kont-model-kv-block-bytes mq))
+                 (arena (c-kont-arena-create 64 bpb))
+                 (eng   (c-kont-engine-create "metal" mq arena 2 64))
+                 (bctx  (c-kont-batch-ctx-create mq 2 64))
+                 (radix (c-kont-radix-create arena 16))
+                 (st    (make-server-state
+                          "warm-startup-64l" mq mq '#() arena eng bctx bctx radix
+                          4 64 64 bpb 16 64
+                          (make-hash-table) (make-hash-table)
+                          (make-live-fact-store) (create-graph-kv-store) #f
+                          (make-mutex 's14-q) (make-condition-variable 's14-q) '()
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 1)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          "audit" "metal-native" #t 1
+                          '() '() (make-atomic-fxbox 0) #f -1 #f
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+                          (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
+            (with-catch (lambda (_e) (void)) (lambda () (delete-file path)))
+            ;; Simulate warm OS page cache at startup on this 64L mmap GGUF (~36 MiB file;
+            ;; 18 cold layers [46..64) ~= 10 MiB): phys=10, mmap=36, budget=40, rolling=18.
+            ;; Pre-eviction: 10 + 36 = 46 MiB >= 98% of 40 MiB (critical/503).
+            ;; ONE idle `memory-governor-tick!` MUST invoke `c-kont-engine-evict-layer-range`
+            ;; on [46..64), record >= 8 MiB reclaimable cold bytes, drop `true_uni` below 98%,
+            ;; and restore `(memory-governor-admit-allowed?) => #t` without any active request!
+            (apply-memory-envelope-policy! (memory-envelope-desc '27b-warm-catch22 40 80 92 98 10 #t 18))
+            (memory-governor-set-test-probe! (lambda () (values 10 36)))
+            (check (memory-governor-reclaimable-cold-mb) => 0)
+            (let ((lvl-after (memory-governor-tick! st '() 1000 (lambda (_s _h) (void)) #t)))
+              (check (>= (memory-governor-reclaimable-cold-mb) 8) => #t)
+              (check (< lvl-after 3) => #t)
+              (check (memory-governor-admit-allowed?) => #t))
+            (c-kont-radix-destroy radix)
+            (c-kont-batch-ctx-destroy bctx)
+            (c-kont-engine-destroy eng)
+            (c-kont-arena-destroy arena)
+            (c-kont-model-destroy mq)))
+        (reset-memory-governor!)))
+
+    (test-case "4. Stage XIV-A strict Audit0ULP Raw PTQ1_0 (B=1,4,8) & Looped 0-ULP Metal parity"
       (when (c-kont-backend-available "metal")
         (check (c-kont-backend-verify-0ulp "metal" 1 11 256 1) => 1)
         (check (c-kont-backend-verify-0ulp "metal" 1 11 256 4) => 1)

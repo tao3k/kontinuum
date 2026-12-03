@@ -18,7 +18,26 @@ module layer_slice_continuation_yield {
   var evictGlobalTensorFault: bool
   var hotFiberPreemptedFault: bool
   var sliceCoverageGapFault: bool
+  // Stage XIV-B: Warm page-cache startup 503 Catch-22 liveness & XNU reclaimable cap
+  var physMb: int
+  var mmapPeakMb: int
+  var mmapResMb: int
+  var rollingColdLayers: int
+  var coldTailMb: int
+  var reclaimableColdMb: int
+  var budgetMb: int
+  var startup503DeadlockFault: bool
+  var doubleSubtractFault: bool
   var stepCount: int
+
+  pure def xnuEffMmap(r: int, mPeak: int, c: int, rolling: int): int =
+    if (rolling <= 0 or c <= 0) r
+    else
+      val cap = if (mPeak > c) mPeak - c else 0
+      if (r < cap) r else cap
+
+  pure def isCriticalPct(uni: int, budget: int): bool =
+    budget > 0 and (uni * 100) / budget >= 98
 
   action init = all {
     fiberState' = 0,
@@ -30,6 +49,18 @@ module layer_slice_continuation_yield {
     evictGlobalTensorFault' = false,
     hotFiberPreemptedFault' = false,
     sliceCoverageGapFault' = false,
+    // Real 27B warm page-cache startup state: 5716 MiB already in OS page cache,
+    // 383 MiB phys_footprint, 4608 MiB (4.5 GiB) budget, 20 rolling cold layers (~1617 MiB)
+    // -> hot working set 383 + 4099 = 4482 MiB (97% < 98% crit), while raw 6099 MiB = 132% crit!
+    physMb' = 383,
+    mmapPeakMb' = 5716,
+    mmapResMb' = 5716,
+    rollingColdLayers' = 20,
+    coldTailMb' = 1617,
+    reclaimableColdMb' = 0,
+    budgetMb' = 4608,
+    startup503DeadlockFault' = false,
+    doubleSubtractFault' = false,
     stepCount' = 0,
   }
 
@@ -47,6 +78,15 @@ module layer_slice_continuation_yield {
     evictGlobalTensorFault' = evictGlobalTensorFault,
     hotFiberPreemptedFault' = hotFiberPreemptedFault,
     sliceCoverageGapFault' = sliceCoverageGapFault,
+    physMb' = physMb,
+    mmapPeakMb' = mmapPeakMb,
+    mmapResMb' = mmapResMb,
+    rollingColdLayers' = rollingColdLayers,
+    coldTailMb' = coldTailMb,
+    reclaimableColdMb' = reclaimableColdMb,
+    budgetMb' = budgetMb,
+    startup503DeadlockFault' = startup503DeadlockFault,
+    doubleSubtractFault' = doubleSubtractFault,
     stepCount' = stepCount + 1,
   }
 
@@ -63,6 +103,15 @@ module layer_slice_continuation_yield {
       evictGlobalTensorFault' = evictGlobalTensorFault,
       hotFiberPreemptedFault' = (hotFiberPreemptedFault or preemptHot),
       sliceCoverageGapFault' = sliceCoverageGapFault,
+      physMb' = physMb,
+      mmapPeakMb' = mmapPeakMb,
+      mmapResMb' = mmapResMb,
+      rollingColdLayers' = rollingColdLayers,
+      coldTailMb' = coldTailMb,
+      reclaimableColdMb' = reclaimableColdMb,
+      budgetMb' = budgetMb,
+      startup503DeadlockFault' = startup503DeadlockFault,
+      doubleSubtractFault' = doubleSubtractFault,
       stepCount' = stepCount + 1,
     }
   }
@@ -86,6 +135,15 @@ module layer_slice_continuation_yield {
       evictGlobalTensorFault' = (evictGlobalTensorFault or evictGlobal),
       hotFiberPreemptedFault' = hotFiberPreemptedFault,
       sliceCoverageGapFault' = (sliceCoverageGapFault or gap),
+      physMb' = physMb,
+      mmapPeakMb' = mmapPeakMb,
+      mmapResMb' = mmapResMb,
+      rollingColdLayers' = rollingColdLayers,
+      coldTailMb' = coldTailMb,
+      reclaimableColdMb' = if (rollingColdLayers > 0) coldTailMb else 0,
+      budgetMb' = budgetMb,
+      startup503DeadlockFault' = startup503DeadlockFault,
+      doubleSubtractFault' = doubleSubtractFault,
       stepCount' = stepCount + 1,
     }
   }
@@ -103,6 +161,15 @@ module layer_slice_continuation_yield {
       evictGlobalTensorFault' = evictGlobalTensorFault,
       hotFiberPreemptedFault' = hotFiberPreemptedFault,
       sliceCoverageGapFault' = sliceCoverageGapFault,
+      physMb' = physMb,
+      mmapPeakMb' = mmapPeakMb,
+      mmapResMb' = mmapResMb,
+      rollingColdLayers' = rollingColdLayers,
+      coldTailMb' = coldTailMb,
+      reclaimableColdMb' = reclaimableColdMb,
+      budgetMb' = budgetMb,
+      startup503DeadlockFault' = startup503DeadlockFault,
+      doubleSubtractFault' = doubleSubtractFault,
       stepCount' = stepCount + 1,
     }
   }
@@ -121,12 +188,59 @@ module layer_slice_continuation_yield {
       evictGlobalTensorFault' = evictGlobalTensorFault,
       hotFiberPreemptedFault' = hotFiberPreemptedFault,
       sliceCoverageGapFault' = sliceCoverageGapFault,
+      physMb' = physMb,
+      mmapPeakMb' = mmapPeakMb,
+      mmapResMb' = mmapResMb,
+      rollingColdLayers' = rollingColdLayers,
+      coldTailMb' = coldTailMb,
+      reclaimableColdMb' = reclaimableColdMb,
+      budgetMb' = budgetMb,
+      startup503DeadlockFault' = startup503DeadlockFault,
+      doubleSubtractFault' = doubleSubtractFault,
+      stepCount' = stepCount + 1,
+    }
+  }
+
+  // Step 6 (Stage XIV-B): Idle governor tick on warm page-cache startup or pressured XNU host.
+  // Proactively evicts cold tail `[nl - rc, nl)` when idle & over hard/critical watermark,
+  // breaking the warm-startup 503 Catch-22 deadlock while never double-subtracting when XNU
+  // genuinely reclaims pages (`nextRes = mmapPeakMb - coldTailMb`).
+  action stepIdleGovernorTick(xnuReclaimed: bool): bool = all {
+    fiberState == 0,
+    inflightGpuSlices == 0,
+    val curEff = xnuEffMmap(mmapResMb, mmapPeakMb, reclaimableColdMb, rollingColdLayers)
+    val overHard = budgetMb > 0 and ((physMb + curEff) * 100) / budgetMb >= 92
+    val nextReclaim = if (overHard and rollingColdLayers > 0) coldTailMb else reclaimableColdMb
+    val nextRes = if (xnuReclaimed and nextReclaim > 0) mmapPeakMb - nextReclaim else mmapResMb
+    val nextEff = xnuEffMmap(nextRes, mmapPeakMb, nextReclaim, rollingColdLayers)
+    val hotTarget = mmapPeakMb - coldTailMb
+    val deadlock = isCriticalPct(physMb + nextEff, budgetMb) and not(isCriticalPct(physMb + hotTarget, budgetMb)) and rollingColdLayers > 0
+    val dblSub = xnuReclaimed and (nextEff < hotTarget)
+    all {
+      fiberState' = fiberState,
+      inflightGpuSlices' = inflightGpuSlices,
+      sliceLayersDone' = sliceLayersDone,
+      totalLayers' = totalLayers,
+      doubleResumeFault' = doubleResumeFault,
+      evictWhileInflightFault' = evictWhileInflightFault,
+      evictGlobalTensorFault' = evictGlobalTensorFault,
+      hotFiberPreemptedFault' = hotFiberPreemptedFault,
+      sliceCoverageGapFault' = sliceCoverageGapFault,
+      physMb' = physMb,
+      mmapPeakMb' = mmapPeakMb,
+      mmapResMb' = nextRes,
+      rollingColdLayers' = rollingColdLayers,
+      coldTailMb' = coldTailMb,
+      reclaimableColdMb' = nextReclaim,
+      budgetMb' = budgetMb,
+      startup503DeadlockFault' = (startup503DeadlockFault or deadlock),
+      doubleSubtractFault' = (doubleSubtractFault or dblSub),
       stepCount' = stepCount + 1,
     }
   }
 
   action step = any {
-    nondet k = Set(16, 32, 52).oneOf()
+    nondet k = Set(16, 32, 48, 52).oneOf()
     stepSubmitSliceAndYield(k),
 
     nondet pr = Set(0, 1, 2, 3).oneOf()
@@ -135,6 +249,9 @@ module layer_slice_continuation_yield {
     stepResumeAndEvictCold,
     stepLateDuplicateResume,
     stepAbortOrReset,
+
+    nondet xnuRec = Set(false, true).oneOf()
+    stepIdleGovernorTick(xnuRec),
   }
 
   val invOneShotAbsorbing: bool = not(doubleResumeFault)
@@ -142,6 +259,8 @@ module layer_slice_continuation_yield {
   val invGlobalTensorsImmune: bool = not(evictGlobalTensorFault)
   val invHotPriorityNeverPreempted: bool = not(hotFiberPreemptedFault)
   val invSlicePartitionExact: bool = not(sliceCoverageGapFault)
+  val invNoWarmStartup503Deadlock: bool = not(startup503DeadlockFault)
+  val invXnuNoDoubleSubtract: bool = not(doubleSubtractFault)
 
   val invAll: bool = all {
     invOneShotAbsorbing,
@@ -149,5 +268,7 @@ module layer_slice_continuation_yield {
     invGlobalTensorsImmune,
     invHotPriorityNeverPreempted,
     invSlicePartitionExact,
+    invNoWarmStartup503Deadlock,
+    invXnuNoDoubleSubtract,
   }
 }

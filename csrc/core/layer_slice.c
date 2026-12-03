@@ -137,6 +137,11 @@ uint64_t kont_engine_prefetch_layer_range(kont_engine_t *eng, uint32_t layer_sta
     size_t len = (size_t)(p_hi - p_lo);
 
 #if defined(__APPLE__)
+    /* On macOS XNU, calling `madvise(MADV_WILLNEED)` on a Metal `NoCopy` `MAP_PRIVATE`
+     * mmap after `MADV_DONTNEED` causes XNU to charge the entire prefetched range into
+     * the process's `ri_phys_footprint` ledger (+1.6--2.0 GiB bloat on 27B!). Using
+     * `fcntl(fd, F_RDADVISE)` alone warms the clean UBC file cache with 0 MiB
+     * `phys_footprint` overhead. */
     if (m->source_path && m->source_path[0] != '\0') {
         int fd = open(m->source_path, O_RDONLY);
         if (fd >= 0) {
@@ -152,13 +157,16 @@ uint64_t kont_engine_prefetch_layer_range(kont_engine_t *eng, uint32_t layer_sta
                 rem -= chunk;
             }
             close(fd);
+            return (uint64_t)len;
         }
     }
-#endif
+    return 0ULL;
+#else
     if (madvise((void *)p_lo, len, MADV_WILLNEED) == 0) {
         return (uint64_t)len;
     }
     return 0ULL;
+#endif
 }
 
 uint64_t kont_engine_evict_layer_range(kont_engine_t *eng, uint32_t layer_start, uint32_t layer_end) {

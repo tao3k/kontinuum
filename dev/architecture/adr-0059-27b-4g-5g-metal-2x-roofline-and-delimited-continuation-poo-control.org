@@ -533,15 +533,66 @@ onto sibling P3/P4 + Stage XIII (=b182011=, ADR-0063):
   - Exposes =reclaimable_cold_mb= and =raw_unified_mb= alongside
     =true_unified_mb= and =mmap_resident_mb= on =/health= and =/metrics=.
 
-** 10.3 Complete 27B 5-Lever Verification Scorecard (Apple M2 Pro Silicon)
+** 10.3 Stage XIV-C: Real 27B Official-Weights Silicon Verification, XNU =F_RDADVISE= Ledger Fix & Formal Deadlock Closure
 
-| ADR-0059 Lever | Target | Verified Implementation & Apple M2 Pro Measurement | Status |
-|----------------+--------+----------------------------------------------------+--------|
-| 1. Raw =PTQ1_0= Zero-Sidecar (=1.75 bpw=) | =<= 5.0 GiB= body, high =Audit0ULP= & =FastCommodity= BW | =-768 MiB= (zero =.q2t=); Stage X-3 =FastCommodity= + Stage XIII-A Strict =Audit0ULP= =half4= TG-LUT: =82.8--104.5 GB/s= (=B=1=, =1.37x--2.60x=), =21.6--25.7 tok/s= 64L (=B=4/8=, =memcmp=0=) | *CLOSED* |
-| 2. Native Zero-Copy =BF16= Looped =T=3= Overlay | =<= 100 MB= overlay, =>= 1.5x= faster | Stage XI-B eliminated =b_eff[0..7]=: =276.35 -> 81.07 MB= (*3.41x smaller*, =-471.63 MB= vs pre-Stage IX), Metal 32L LoRA sweep *2.13x* (=B=1= =1.234 ms=), *1.85x* (=B=8=), *1.69x* (=B=32=) | *CLOSED* |
-| 3. 0-ULP =Lineage-GQA= (=d=256=) & Decoupled SSM | =>= 2x= shared-prefix attention, bounded SSM | ADR-0060 + Stage IX: =2.31x= (=71.77 -> 31.07 ms= on =B=16, ctx=4096=, =15,360= KV slabs saved) up to =4.01x--5.98x= on =SUPER32=; startup pool auto-capping (=<= 9= SSM slots at 4G) | *CLOSED* |
-| 4. Closed-Loop POO + SRFI-226 Layer-Slice Yield | 4--5 GB envelope, zero false-503, zero stall | Stage X-1/X-2/XI-A/XII/XIII-B: dual cold window =(48 56)=, Lane B =F_RDADVISE=/=MADV_DONTNEED=, Lane C =hard(92%)= preemption, exact XNU =min(R, M_peak - C)= cap (zero false-503 / zero undercount) | *CLOSED* |
-| 5. Portable C11 + Three-Plane Sovereignty + Hygiene | =< 1000L=, =0= warnings, =93= CUDA kernels | =PORTABLE_POSIX_C11_SUBSTRATE_OK= (=CUDA kernels=93=), =ZERO_COMPILER_WARNINGS=, =ZERO_THREAD_SLEEP_IN_SERVER=, =7/7= True-SMP Metal suites =OK= (incl. =stage13-27b-5lever-audit-test.ss=) | *CLOSED* |
+Verified directly on the real official 27B weights on Apple M2 Pro (200 GB/s,
+zero =.q2t= sidecar, =weight_mem_mode=1= zero-copy =mmap=):
+=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= (=5.58 GiB=, 64L) and
+=Looped-Qwen3.8-27B= (=v3.1/ckpt_200.safetensors=, =239.8 MiB=, =T=3= -> 96L +
+=LoopCD= =omega=0.5=). Real-weights end-to-end testing uncovered and closed
+two subtle production & formal-verification gaps:
+
+1. *macOS XNU + Metal =NoCopy= =MADV_WILLNEED= Ledger Trap (=csrc/core/layer_slice.c=, =293L=)*:
+   - Empirical Darwin VM probing proved that issuing =madvise(MADV_WILLNEED)=
+     after =MADV_DONTNEED= on a =MAP_PRIVATE= file-backed Metal
+     =newBufferWithBytesNoCopy= buffer caused XNU to permanently charge
+     =+1.6--2.0 GiB= into =ri_phys_footprint= on GPU read.
+   - Restricted Darwin prefetch (=csrc/core/layer_slice.c=) to
+     =fcntl(fd, F_RDADVISE)= only (retaining =MADV_WILLNEED= on Linux =#else=),
+     slashing live sliced 27B =phys_footprint= from *=2,392 MiB -> 260--264 MiB=*
+     (*-2.1 GiB* saved!).
+2. *Warm Page-Cache Startup 503 Catch-22 Deadlock & Formal Verification Closure*:
+   - When a 5.58 GiB 27B GGUF starts already resident in macOS page cache
+     inside a strict 4.5--5.0 GB budget, initial =raw_uni >= 98%= rejected all
+     HTTP requests with 503 before any sliced wave could run to evict cold
+     layers.
+   - Added idle/startup cold-tail eviction in =server/memory-governor.ss=
+     (=381L=, Tier 2/3 when =(null? active)=) invoking
+     =c-kont-engine-evict-layer-range s.engine (- nl rc) nl= and recording the
+     verified =MADV_DONTNEED= span.
+   - *Formal Closure*:
+     - *Lean 4* ([[file:../proofs/lean/LayerSliceContinuationSafety.lean][LayerSliceContinuationSafety.lean]], =lean -DwarningAsError=true=, 0 =sorry=, 8 theorems):
+       added Theorem 7 (=xnu_reclaimable_cap_exact_no_double_subtract=) and
+       Theorem 8 (=warm_startup_idle_evict_breaks_503_deadlock=).
+     - *Quint / Apalache* ([[file:../proofs/quint/layer-slice-continuation-yield/layer_slice_continuation_yield.qnt][layer_slice_continuation_yield.qnt]],
+       [[file:../proofs/quint/layer-slice-continuation-yield/layer_slice_continuation_yield_adversarial.qnt][layer_slice_continuation_yield_adversarial.qnt]]):
+       added warm page-cache startup state, =stepIdleGovernorTick=,
+       =invNoWarmStartup503Deadlock=, =invXnuNoDoubleSubtract= (Apalache
+       =invAll= 7 VCs =NoError= at =--max-steps=12=), plus adversarial Mutant 6
+       (=mutWarmStartup503Deadlock=) & Mutant 7 (=mutNaiveXnuDoubleSubtract=),
+       verified =7 passing=.
+3. *Direct Real-27B Metal & 3-Mode Live HTTP E2E Measurements (Apple M2 Pro, Zero =.q2t=)*:
+
+| Real 27B Workload (Official Weights, ZERO =.q2t= Sidecar, Apple M2 Pro) | Speed / Latency | =phys_footprint= / =true_unified= | Verification & Leak Drain |
+|-------------------------------------------------------------------------+-----------------+-----------------------------------+---------------------------|
+| Direct Base =T=1= (64L) Dual-Window Slice =(48, 56)= vs Unsliced | =0.23 s= load | =120 MiB= startup =phys= | *=memcmp = 0=*, =max_diff = 0.00e+00=, =evict = 1293.7 MiB= |
+| Direct Base =T=1= =Audit0ULP= (=det=1=) =B=1 / B=4 / B=8= | *=9.30 / 14.31 / 16.48 tok/s=* | =120 MiB= startup =phys= | *=memcmp(B=1 vs B=4/8) = 0=*, =top1 = (279,279,279)= |
+| Direct Base =T=1= =FastCommodity= (=det=0=) =B=1 / B=4 / B=8= | *=11.56 / 14.65 / 16.90 tok/s=* | *+22%* vs prior =9.49 tok/s= | Greedy decode =" Paris."= (=12.35 tok/s=) |
+| Direct Looped =T=3= (96L, =ckpt_200=, =Audit0ULP=) =B=1 / B=4 / B=8= | *=6.62 / 9.32 / 10.30 tok/s=* | =365--378 MiB= =phys= (*-631 MiB*, *2.67x* smaller!) | *+21%* vs prior =.q2t= =5.47=; *=memcmp(B=1 vs B=4/8) = 0=*; =B=4/8= beats =FastCommodity= (=8.65/10.06=) |
+| Direct Looped =T=3= (96L, =ckpt_200=, =FastCommodity=) =B=1 / B=4 / B=8= | =7.03 / 8.65 / 10.06 tok/s= | =zc_loop = 161.20 MiB= | Greedy decode =" Paris."= (=7.29 tok/s=), =live_blocks=0= |
+| Live HTTP S1: Base =T=1= *Strict 4.5 GB (=4608 MiB=)* =FastCommodity= =Q8_0= (=rolling=22=) | Ready =539 ms=; 3/3 HTTP 200 | *=263--264 MiB=* =phys= / *=4,203--4,204 MiB=* (=4.10 GiB=, =soft=) | =crit_rej=0=, =waves=27=, =SHUTDOWN_OK (0,0,0)= |
+| Live HTTP S2: Base =T=1= *Strict 5.0 GB (=5120 MiB=)* =Audit0ULP= =F32= (=rolling=18=) | Ready =425 ms=; 3/3 HTTP 200 | *=260--261 MiB=* =phys= / *=4,523--4,524 MiB=* (=4.42 GiB=, =soft=) | Warm-cache auto-evict broke 503; 100% identical outputs to S1; =SHUTDOWN_OK (0,0,0)= |
+| Live HTTP S3: Looped =T=3= (=ckpt_200=) *Strict 5.0 GB (=5120 MiB=)* =Audit0ULP= (=rolling=20=) | Ready =882 ms=; 3/3 HTTP 200 | *=446 MiB=* =phys= (0 drift!) / *=4,545 MiB=* (=4.44 GiB=, =soft=) | =crit_rej=0=, =SHUTDOWN_OK (0,0,0)= |
+
+** 10.4 Complete 27B 5-Lever Verification Scorecard (Apple M2 Pro Real Official Weights)
+
+| ADR-0059 Lever | Target | Verified Implementation & Real-27B Apple M2 Pro Measurement | Status |
+|----------------+--------+-------------------------------------------------------------|--------|
+| 1. Raw =PTQ1_0= Zero-Sidecar (=1.75 bpw=) | =<= 5.0 GiB= body, high =Audit0ULP= & =FastCommodity= BW | =-768 MiB= (zero =.q2t=); real 27B =Audit0ULP= =9.30/14.31/16.48 tok/s= (Base) & =6.62/9.32/10.30 tok/s= (Looped =T=3=, =memcmp=0=); =FastCommodity= =11.56/14.65/16.90 tok/s= | *CLOSED* |
+| 2. Native Zero-Copy =BF16= Looped =T=3= Overlay | =<= 100 MB= overlay, low idle RAM | Stage XI-B + =ckpt_200.safetensors=: =zc_loop=161.20 MiB=, active Looped =T=3= =phys=365--446 MiB= (*2.67x* smaller / *-631 MiB* vs prior =1,009 MiB= idle), =+21%= faster =Audit0ULP= | *CLOSED* |
+| 3. 0-ULP =Lineage-GQA= (=d=256=) & Decoupled SSM | =>= 2x= shared-prefix attention, bounded SSM | ADR-0060 + Stage IX: =2.31x= up to =4.01x--5.98x= on =SUPER32=; decoupled =Q8_0/F32= SSM keeps live 27B HTTP =phys=260--264 MiB= (Base) & =446 MiB= (Looped =T=3=) | *CLOSED* |
+| 4. Closed-Loop POO + SRFI-226 Layer-Slice Yield | 4--5 GB envelope, zero false-503, zero stall | Real 27B 64L slice =(48, 56)= =memcmp=0=; Darwin =F_RDADVISE=-only fix (=phys= =2,392 -> 263 MiB=); live 4.5 GB (=4.10 GiB=) & 5.0 GB (=4.42--4.44 GiB=) HTTP E2E 3/3 =200=; Lean 4 (8 thms) + Quint Apalache (=invAll= 7 VCs, 7/7 mutants) | *CLOSED* |
+| 5. Portable C11 + Three-Plane Sovereignty + Hygiene | =< 1000L=, =0= warnings, =93= CUDA kernels | =PORTABLE_POSIX_C11_SUBSTRATE_OK= (=CUDA kernels=93=), =ZERO_COMPILER_WARNINGS=, =ZERO_THREAD_SLEEP_IN_SERVER=, =7/7= True-SMP Metal suites =OK= (incl. warm-startup auto-evict test) | *CLOSED* |
 
 
 

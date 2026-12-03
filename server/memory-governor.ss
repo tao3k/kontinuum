@@ -331,7 +331,15 @@
                   (atomic-fxbox-fetch-add! %gov-hard-triggers 1 (memory-order relaxed)))
                 (sweep-sessions-fn s #t)
                 (when (null? active)
-                  (sweep-global-spines! s now #t))
+                  (sweep-global-spines! s now #t)
+                  ;; Stage XIV-B startup/idle cold-tail eviction: prevents Catch-22 false 503
+                  ;; when a warm 27B mmap file starts already resident in macOS page cache.
+                  (let* ((rc (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
+                         (nl (c-kont-model-n-layers s.model)))
+                    (when (and (fx> rc 0) (fx< rc nl))
+                      (let ((ev-bytes (c-kont-engine-evict-layer-range s.engine (fx- nl rc) nl)))
+                        (when (and (fixnum? ev-bytes) (fx> ev-bytes 0))
+                          (memory-governor-record-reclaimable-cold-bytes! ev-bytes))))))
                 (let ((adv-kb (c-kont-engine-advise-cold-weights s.engine 2)))
                   (when (> adv-kb 0)
                     (set-box! %gov-advised-kb (+ (unbox %gov-advised-kb) adv-kb))))

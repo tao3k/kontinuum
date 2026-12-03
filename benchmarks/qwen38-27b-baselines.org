@@ -239,6 +239,28 @@ weight RAM* while physically isolating =Audit0ULP= ([[file:../csrc/backends/meta
 | Looped =T=3= Open Reasoning: Pure =T=1 -> T=3= Self-Spec | =6.84 tok/s= (=0.84x=, 6 skips; 1 tie diff under =FastCommodity=) | =5.56 tok/s= (=0.78x=, 6 skips, =exact=1=) | *+55.5%* vs B3 (=4.40 tok/s=); honest Amdahl bound (=T=1= is 64/96L) |
 | Live HTTP/SSE =kontinuum-serve= Base / Looped (=cap=2048MB=) | Base: startup *=190 MB=* / post =275 MB= (=est=6,759 MB=, =" Paris."=); Looped =looped=/=dynamic=: startup =814 MB=, SSE ="The capital of France is Paris."=, 14/16 acc (=87.5%=), 4 skips | — | =SHUTDOWN_OK (0,0,0)= + both fail-closed =rc=70= negative controls |
 
+** Stage XIV (ADR-0059): Zero-Sidecar Strict =Audit0ULP= =half4= TG-LUT, 4.10--4.44 GiB Live 27B HTTP Envelope & Formal Deadlock Closure
+
+Stage XIV eliminates the =.q2t= sidecar entirely (=-768 MiB=), brings strict
+=Audit0ULP= (=fastMathEnabled = NO=) raw =PTQ1_0= =half4= TG-LUT (=BM=1/4/8=)
+to full real-27B parity, fixes the macOS XNU =MADV_WILLNEED= Metal =NoCopy=
+ledger trap (=csrc/core/layer_slice.c=, =F_RDADVISE=-only on Darwin -> drops
+sliced live =phys_footprint= from =2,392 -> 260--264 MiB=), and closes the warm
+page-cache startup 503 Catch-22 deadlock both in =server/memory-governor.ss=
+and formally in Lean 4 (=LayerSliceContinuationSafety.lean=, 8 theorems) +
+Quint/Apalache (=layer_slice_continuation_yield.qnt=, =invAll= 7 VCs =NoError=,
+7/7 adversarial mutants caught).
+
+| Stage XIV Real 27B Workload (Apple M2 Pro, 200 GB/s, ZERO =.q2t= Sidecar) | Measured Throughput / Latency | True =phys_footprint= / =true_unified= | Parity & Drain |
+|---------------------------------------------------------------------------+-------------------------------+----------------------------------------+----------------|
+| Base =T=1= (64L) Dual-Window Slice =(48, 56)= vs Unsliced (=mmap=) | =0.23 s= cold load | =120 MiB= startup =phys= | *=memcmp = 0=*, =max_diff = 0.00e+00=, =evict = 1,293.7 MiB= |
+| Base =T=1= (64L) Strict =Audit0ULP= (=det=1=, =half4= TG-LUT) =B=1 / B=4 / B=8= | *=9.30 / 14.31 / 16.48 tok/s=* | =120 MiB= startup =phys= | *=memcmp(B=1 vs B=4/8) = 0=*, =top1 = (279,279,279)= |
+| Base =T=1= (64L) =FastCommodity= (=det=0=) =B=1 / B=4 / B=8= | *=11.56 / 14.65 / 16.90 tok/s=* | *+22%* vs prior =9.49 tok/s= | Greedy decode =" Paris."= (=12.35 tok/s=) |
+| Looped =T=3= (96L + =LoopCD=, =ckpt_200=, =Audit0ULP=) =B=1 / B=4 / B=8= | *=6.62 / 9.32 / 10.30 tok/s=* | =365--378 MiB= active (*-631 MiB*, *2.67x* smaller!) | *+21%* vs prior =.q2t= =5.47=; *=memcmp(B=1 vs B=4/8) = 0=*; beats =FastCommodity= at =B=4/8= |
+| Live =kontinuum-serve= Base =T=1= *Strict 4.5 GB (=4608 MiB=)* =FastCommodity= =Q8_0= | Ready =539 ms=; 3/3 HTTP 200 | *=263--264 MiB=* =phys= / *=4,203--4,204 MiB=* (*=4.10 GiB=*, =soft=) | =rolling=22=, =waves=27=, =crit_rej=0=, =SHUTDOWN_OK (0,0,0)= |
+| Live =kontinuum-serve= Base =T=1= *Strict 5.0 GB (=5120 MiB=)* =Audit0ULP= =F32= | Ready =425 ms=; 3/3 HTTP 200 | *=260--261 MiB=* =phys= / *=4,523--4,524 MiB=* (*=4.42 GiB=*, =soft=) | =rolling=18=, warm-cache idle auto-evict, 100% identical outputs to S1, =SHUTDOWN_OK (0,0,0)= |
+| Live =kontinuum-serve= Looped =T=3= (=ckpt_200=) *Strict 5.0 GB (=5120 MiB=)* =Audit0ULP= | Ready =882 ms=; 3/3 HTTP 200 | *=446 MiB=* =phys= (0 drift!) / *=4,545 MiB=* (*=4.44 GiB=*, =soft=) | =rolling=20=, =zc_loop=161 MiB=, =crit_rej=0=, =SHUTDOWN_OK (0,0,0)= |
+
 * Root-Cause Attribution & Remaining Roofline Gap
 
 ** Eliminated Bottlenecks (100% Inside Leaf Metal Kernels — 0% Scheme Overhead)

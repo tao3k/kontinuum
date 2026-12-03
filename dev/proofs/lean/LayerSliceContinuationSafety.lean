@@ -135,4 +135,42 @@ theorem priority_preemption_liveness (preemptOnHard : Bool) (pressure priority :
     have h2 : ¬ (pressure >= 2) := by omega
     simp [h2]
 
+def xnuEffMmap (r mPeak c rolling : Nat) : Nat :=
+  if rolling == 0 || c == 0 then r else min r (mPeak - c)
+
+/-- Theorem 7 (Stage XIV-B): XNU active-vs-reclaimable cap `min(R, M_peak - C)`
+    never exceeds `R`, eliminates false-503 inflation on unpressured macOS hosts
+    (`R = M_peak -> eff = M_peak - C`), never double-subtracts on pressured Macs
+    where XNU already reclaimed `C` (`R = M_peak - C -> eff = R`), and resets
+    fail-closed to `R` whenever `rolling == 0`. -/
+theorem xnu_reclaimable_cap_exact_no_double_subtract
+    (r mPeak c rolling : Nat) (hr : rolling > 0) (hc : c > 0) :
+    xnuEffMmap r mPeak c rolling <= r ∧
+    xnuEffMmap mPeak mPeak c rolling = mPeak - c ∧
+    xnuEffMmap (mPeak - c) mPeak c rolling = mPeak - c ∧
+    xnuEffMmap r mPeak c 0 = r := by
+  have h1 : (rolling == 0) = false := by simp; omega
+  have h2 : (c == 0) = false := by simp; omega
+  unfold xnuEffMmap
+  simp [h1, h2]
+  omega
+
+/-- Theorem 8 (Stage XIV-B): Warm page-cache startup 503 Catch-22 deadlock freedom.
+    Whenever a warm mmap file starts with `phys + M_peak >= critLimit` (would block
+    Request #1 with HTTP 503 when `reclaimable = 0`), if `rolling > 0` and the hot
+    working set fits (`phys + (M_peak - coldTail) < critLimit`), a single idle
+    governor cold-tail eviction (`reclaimable := coldTail`) strictly restores
+    `phys + xnuEffMmap < critLimit`, breaking the Catch-22 deadlock unconditionally. -/
+theorem warm_startup_idle_evict_breaks_503_deadlock
+    (phys mPeak coldTail critLimit rolling : Nat)
+    (hr : rolling > 0)
+    (hc : coldTail > 0)
+    (hHotFits : phys + (mPeak - coldTail) < critLimit) :
+    phys + xnuEffMmap mPeak mPeak coldTail rolling < critLimit := by
+  have h1 : (rolling == 0) = false := by simp; omega
+  have h2 : (coldTail == 0) = false := by simp; omega
+  unfold xnuEffMmap
+  simp [h1, h2]
+  omega
+
 end Kontinuum.LayerSliceContinuationSafety
