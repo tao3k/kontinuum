@@ -123,17 +123,17 @@
               (check (c-kont-engine-active-plan-scheme-owned eng) => 1)
               (check (= (c-kont-engine-active-plan-digest eng) (compiled-plan-digest mplan)) => #t))
             ;; 3. Stage specialized MSL kernels (rmsnorm_f32, residual_rmsnorm_f32, rmsnorm_fwht_f32,
-            ;;    residual_rmsnorm_fwht_f32, flash_gqa_s8_merge + ADR-0053 algebraic Q4_0 8x64 AMX)
+            ;;    residual_rmsnorm_fwht_f32, gdn_v_perm_fwht_f32, flash_gqa_s8_merge + ADR-0053 Q4_0 8x64 AMX)
             ;;    -> isolated worker 0-ULP -> live PSO promotion!
             (let ((s1 (stage-and-promote-model-kernels! eng m evo #t cdir)))
               (check (hash-get s1 "enabled") => #t)
-              (check (hash-get s1 "synthesized") => 6)
-              (check (hash-get s1 "promoted") => 6)
+              (check (hash-get s1 "synthesized") => 7)
+              (check (hash-get s1 "promoted") => 7)
               (check (hash-get s1 "rejected") => 0)
-              (check (c-kont-metal-pso-generation) => 6))
-            ;; 4. Second staging call hits CAS cache for all 6 synthesized artifacts
+              (check (c-kont-metal-pso-generation) => 7))
+            ;; 4. Second staging call hits CAS cache for all 7 synthesized artifacts
             (let ((s2 (stage-and-promote-model-kernels! eng m evo #f cdir)))
-              (check (hash-get s2 "cache_hits") => 6))
+              (check (hash-get s2 "cache_hits") => 7))
             ;; 5. Live Metal forward pass executing BOTH Scheme Plan Bytecode AND promoted staged PSOs
             ;;    matches genesis baseline BIT-FOR-BIT (`fnv64` exact equality)!
             (let ((staged-h (run-single-step-fnv64 eng arena bctx 19)))
@@ -157,7 +157,7 @@
                                 ("msl_fn_name" (staged-msl-kernel-fn-name mut))))))
               (check (hash-get res "status") => "declined")
               (check (hash-get res "metal_pso_promoted") => #f)
-              (check (c-kont-metal-pso-generation) => 6)
+              (check (c-kont-metal-pso-generation) => 7)
               (check (hash-get (hash-get res "metal_qualification") "status") => "diff-mismatch"))
             ;; 7. Stage III Layer-4 Dynamic Provider Plugin ABI fail-closed FFI check
             (check (c-kont-provider-plugin-self-test "") => 1)

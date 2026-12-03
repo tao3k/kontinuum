@@ -97,6 +97,8 @@ int main(int argc, char **argv) {
         rc = kont_metal_eval_rmsnorm_fwht_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "residual_rmsnorm_fwht_f32") == 0) {
         rc = kont_metal_eval_residual_rmsnorm_fwht_candidate_0ulp(src, fn_name, dim, batch);
+    } else if (strcmp(op, "gdn_v_perm_fwht_f32") == 0) {
+        rc = kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "gemm_q4_0") == 0) {
         rc = kont_metal_eval_q4_gemm_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "flash_gqa_s8_merge") == 0) {

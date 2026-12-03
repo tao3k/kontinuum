@@ -300,6 +300,8 @@
                         (c-kont-metal-eval-rmsnorm-fwht-candidate-0ulp msl-src msl-fn dim batch))
                        ((string=? op "residual_rmsnorm_fwht_f32")
                         (c-kont-metal-eval-residual-rmsnorm-fwht-candidate-0ulp msl-src msl-fn dim batch))
+                       ((string=? op "gdn_v_perm_fwht_f32")
+                        (c-kont-metal-eval-gdn-v-perm-fwht-candidate-0ulp msl-src msl-fn dim batch))
                        ((string=? op "gemm_q4_0")
                         (c-kont-metal-eval-q4-gemm-candidate-0ulp msl-src msl-fn dim batch))
                        ((string=? op "flash_gqa_s8_merge")

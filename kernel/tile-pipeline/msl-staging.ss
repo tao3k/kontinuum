@@ -23,6 +23,10 @@
 ;;;        `RMSNorm` + unrolled shift/mask FWHT with radix-4 `Y_rot` fusion (`45 -> 28`
 ;;;        barriers, `-37.8%`, zero GPU `/` or `%`, zero `mem_device` fence on aligned
 ;;;        same-thread-owned rows).
+;;;     6. `gdn_v_perm_fwht_f32`: 27B Hybrid-SSM per-layer GDN v-head tiled->grouped
+;;;        permute + compile-time unrolled shift/mask FWHT with radix-4 `dst_rot`
+;;;        fusion (`6 -> 4` barriers per block, `-33.3%`, zero GPU `/` or `%` on
+;;;        `d_v=128, rep=2` + all butterfly stages).
 ;;;
 ;;;   Strictly zero `:clan/poo/*` imports so this module compiles directly into
 ;;;   AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss`.
@@ -38,6 +42,7 @@
         stage-msl-flash-gqa-s8-merge
         stage-msl-rmsnorm-fwht-fused
         stage-msl-residual-rmsnorm-fwht-fused
+        stage-msl-gdn-v-perm-fwht-fused
         stage-msl-negative-mutant-rmsnorm
         stage-msl-suite-for-model)
 
@@ -551,6 +556,177 @@
 (def (stage-msl-residual-rmsnorm-fwht-fused (dim : :fixnum) (hadamard-block : :fixnum := 0)) => staged-msl-kernel
   (%stage-msl-fwht-common dim hadamard-block #t))
 
+;;; =========================================================================
+;;; 6. Specialized 0-ULP Fused `gdn_v_perm_fwht_f32`
+;;;    GDN v-head tiled->grouped permute + Unrolled Shift/Mask + Radix-4 FWHT
+;;; =========================================================================
+
+(def (%gdn-load-signed-stmts i-expr)
+  `((decl uint col (+ base_col ,i-expr))
+    (decl float v)
+    (if fast_d128_r2
+      ((decl uint dst_h (shr col 7))
+       (decl uint d (bit-and col 127))
+       (decl uint src_h (+ (* (bit-and dst_h 1) (field p n_k)) (shr dst_h 1)))
+       (set! v (ref src_tiled (+ row_base (* (call ulong src_h) (ul 128)) (call ulong d)))))
+      ((decl uint dst_h (/ col (field p d_v)))
+       (decl uint d (% col (field p d_v)))
+       (decl uint src_h (?: do_perm (+ (* (% dst_h rep) (field p n_k)) (/ dst_h rep)) dst_h))
+       (set! v (ref src_tiled (+ row_base (* (call ulong src_h) (call ulong (field p d_v))) (call ulong d))))))
+    (if (!= (field p write_grouped) 0)
+      ((set! (ref dst_grouped (+ row_off ,i-expr)) v)))
+    (decl float sv (* v (ref signs col)))))
+
+(def (%gdn-specialized-body (eff-blk : :fixnum))
+  (cond
+    ((fx= eff-blk 1024)
+     `((if (and (== (field p block) 1024) (== tg_size 256))
+         ((decl float inv_sqrt (/ 1.0 (call sqrt (call float 1024))))
+          (unroll-for k 4
+            (decl uint i (+ tid (shl k 8)))
+            ,@(%gdn-load-signed-stmts 'i)
+            (set! (ref fbuf i) (call kont_staged_fwht_simd32 sv lane)))
+          (tg-barrier)
+          ,@(map (lambda (s) (%fwht-tg-stage-large s 2)) '(5 6 7))
+          (scope
+            (decl float a0 (ref fbuf tid))
+            (decl float a1 (ref fbuf (+ tid 256)))
+            (decl float a2 (ref fbuf (+ tid 512)))
+            (decl float a3 (ref fbuf (+ tid 768)))
+            (decl float b0 (+ a0 a1))
+            (decl float b1 (- a0 a1))
+            (decl float b2 (+ a2 a3))
+            (decl float b3 (- a2 a3))
+            (decl float c0 (+ b0 b2))
+            (decl float c1 (+ b1 b3))
+            (decl float c2 (- b0 b2))
+            (decl float c3 (- b1 b3))
+            (set! (ref dst_rot (+ row_off tid)) (* c0 inv_sqrt))
+            (set! (ref dst_rot (+ row_off (+ tid 256))) (* c1 inv_sqrt))
+            (set! (ref dst_rot (+ row_off (+ tid 512))) (* c2 inv_sqrt))
+            (set! (ref dst_rot (+ row_off (+ tid 768))) (* c3 inv_sqrt)))
+          (return)))))
+    ((fx= eff-blk 512)
+     `((if (and (== (field p block) 512) (== tg_size 256))
+         ((decl float inv_sqrt (/ 1.0 (call sqrt (call float 512))))
+          (unroll-for k 2
+            (decl uint i (+ tid (shl k 8)))
+            ,@(%gdn-load-signed-stmts 'i)
+            (set! (ref fbuf i) (call kont_staged_fwht_simd32 sv lane)))
+          (tg-barrier)
+          ,@(map (lambda (s) (%fwht-tg-stage-large s 1)) '(5 6 7))
+          (scope
+            (decl float u (ref fbuf tid))
+            (decl float v (ref fbuf (+ tid 256)))
+            (decl float s0 (+ u v))
+            (decl float d0 (- u v))
+            (set! (ref dst_rot (+ row_off tid)) (* s0 inv_sqrt))
+            (set! (ref dst_rot (+ row_off (+ tid 256))) (* d0 inv_sqrt)))
+          (return)))))
+    ((fx= eff-blk 32)
+     `((if (and (== (field p block) 32) (== tg_size 32))
+         ((decl float inv_sqrt (/ 1.0 (call sqrt (call float 32))))
+          ,@(%gdn-load-signed-stmts 'tid)
+          (decl float w (call kont_staged_fwht_simd32 sv lane))
+          (set! (ref dst_rot (+ row_off tid)) (* w inv_sqrt))
+          (return)))))
+    ((memv eff-blk '(64 128 256))
+     (let* ((log-b  (%log2-pow2 eff-blk))
+            (half-b (fxarithmetic-shift-right eff-blk 1))
+            (mid-sh (let lp ((s 5) (acc '()))
+                      (if (fx>= s (fx- log-b 1)) (reverse acc) (lp (fx+ s 1) (cons s acc))))))
+       `((if (and (== (field p block) ,eff-blk) (== tg_size ,eff-blk))
+           ((decl float inv_sqrt (/ 1.0 (call sqrt (call float ,eff-blk))))
+            ,@(%gdn-load-signed-stmts 'tid)
+            (set! (ref fbuf tid) (call kont_staged_fwht_simd32 sv lane))
+            (tg-barrier)
+            ,@(map (lambda (s)
+                     (let ((h    (fxarithmetic-shift-left 1 s))
+                           (mask (fx- (fxarithmetic-shift-left 1 s) 1))
+                           (s1   (fx+ s 1)))
+                       `(scope
+                          (if (< tid ,half-b)
+                            ((decl uint grp (shr tid ,s))
+                             (decl uint pos (bit-and tid ,mask))
+                             (decl uint i0 (+ (shl grp ,s1) pos))
+                             (decl uint i1 (+ i0 ,h))
+                             (decl float u (ref fbuf i0))
+                             (decl float v (ref fbuf i1))
+                             (set! (ref fbuf i0) (+ u v))
+                             (set! (ref fbuf i1) (- u v))))
+                          (tg-barrier))))
+                   mid-sh)
+            (if (< tid ,half-b)
+              ((decl float u (ref fbuf tid))
+               (decl float v (ref fbuf (+ tid ,half-b)))
+               (decl float s0 (+ u v))
+               (decl float d0 (- u v))
+               (set! (ref dst_rot (+ row_off tid)) (* s0 inv_sqrt))
+               (set! (ref dst_rot (+ row_off (+ tid ,half-b))) (* d0 inv_sqrt))))
+            (return))))))
+    (else '())))
+
+(def (stage-msl-gdn-v-perm-fwht-fused (width : :fixnum) (hadamard-block : :fixnum := 0))
+  => staged-msl-kernel
+  (let* ((eff-w   (if (and (fx>= width 32) (fx= (fxmodulo width 32) 0)) width 4096))
+         (eff-blk (choose-fwht-block eff-w hadamard-block))
+         (fn-name (string-append "kont_staged_gdn_v_perm_fwht_w"
+                                 (number->string eff-w) "_b" (number->string eff-blk)))
+         (ir
+           `(msl-unit
+              (include <metal_stdlib>)
+              (using metal)
+              (struct Qwen35GdnPermFwhtParams
+                (uint B) (uint n_k) (uint n_v) (uint d_v) (uint block) (uint write_grouped))
+              ,(%fwht-simd32-helper)
+              (kernel ,fn-name
+                (((device const float*) src_tiled (buffer 0))
+                 ((device const float*) signs (buffer 1))
+                 ((device float*) dst_grouped (buffer 2))
+                 ((device float*) dst_rot (buffer 3))
+                 ((constant Qwen35GdnPermFwhtParams&) p (buffer 4))
+                 (uint2 tgp threadgroup_position_in_grid)
+                 (uint2 tid2 thread_position_in_threadgroup)
+                 (uint2 tgd2 threads_per_threadgroup))
+                (decl uint blk_idx (field tgp x))
+                (decl uint b (field tgp y))
+                (decl uint tid (field tid2 x))
+                (decl uint tg_size (field tgd2 x))
+                (decl uint width (* (field p n_v) (field p d_v)))
+                (decl uint n_blks (/ width (field p block)))
+                (if (or (>= blk_idx n_blks) (>= b (field p B))) ((return)))
+                (tg-array float fbuf 1024)
+                (decl uint base_col (* blk_idx (field p block)))
+                (decl ulong row_base (* (call ulong b) (call ulong width)))
+                (decl ulong row_off (+ row_base (call ulong base_col)))
+                (decl bool do_perm (and (> (field p n_k) 0) (< (field p n_k) (field p n_v))
+                                        (== (% (field p n_v) (field p n_k)) 0)))
+                (decl uint rep (?: do_perm (/ (field p n_v) (field p n_k)) 1))
+                (decl bool fast_d128_r2 (and (== (field p d_v) 128) do_perm (== rep 2)))
+                (decl uint lane (bit-and tid 31))
+                ,@(%gdn-specialized-body eff-blk)
+                (for (decl uint i tid) (< i (field p block)) (+= i tg_size)
+                  ,@(%gdn-load-signed-stmts 'i)
+                  (set! (ref fbuf i) (?: (>= (field p block) 32) (call kont_staged_fwht_simd32 sv lane) sv)))
+                (tg-barrier)
+                (decl uint half_blk (shr (field p block) 1))
+                (decl uint h_start (?: (>= (field p block) 32) 32 1))
+                (for (decl uint h h_start) (< h (field p block)) (<<= h 1)
+                  (for (decl uint pair tid) (< pair half_blk) (+= pair tg_size)
+                    (decl uint grp (/ pair h))
+                    (decl uint pos (% pair h))
+                    (decl uint i0 (+ (* grp (shl h 1)) pos))
+                    (decl uint i1 (+ i0 h))
+                    (decl float u (ref fbuf i0))
+                    (decl float v (ref fbuf i1))
+                    (set! (ref fbuf i0) (+ u v))
+                    (set! (ref fbuf i1) (- u v)))
+                  (tg-barrier))
+                (decl float inv_sqrt (/ 1.0 (call sqrt (call float (field p block)))))
+                (for (decl uint i tid) (< i (field p block)) (+= i tg_size)
+                  (set! (ref dst_rot (+ row_off i)) (* (ref fbuf i) inv_sqrt)))))))
+    (finalize-staged-kernel "gdn_v_perm_fwht_f32" fn-name eff-w eff-blk ir #t)))
+
 ;;; Deliberate non-0-ULP negative-control mutant to prove fail-closed
 ;;; rejection in isolated OS subprocess evaluation.
 (def (stage-msl-negative-mutant-rmsnorm (dim : :fixnum)) => staged-msl-kernel
@@ -582,7 +758,8 @@
   (let ((core (list (stage-msl-rmsnorm-f32 hidden-dim)
                     (stage-msl-residual-rmsnorm-f32 hidden-dim)
                     (stage-msl-rmsnorm-fwht-fused hidden-dim 0)
-                    (stage-msl-residual-rmsnorm-fwht-fused hidden-dim 0))))
+                    (stage-msl-residual-rmsnorm-fwht-fused hidden-dim 0)
+                    (stage-msl-gdn-v-perm-fwht-fused hidden-dim 0))))
     (if (and (fx= state-kind 0) (fx> n-heads 0) (fx= (fxmodulo n-heads 2) 0))
       (append core (list (stage-msl-flash-gqa-s8-merge n-heads 64)))
       core)))

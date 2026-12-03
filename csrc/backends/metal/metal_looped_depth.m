@@ -583,7 +583,7 @@ int kont_metal_looped_encode_gdn_v_perm_fwht(kont_metal_ctx_t *mc, id<MTLCompute
         B == 0u || width == 0u || block == 0u || block > 1024u ||
         (block & (block - 1u)) != 0u || (width % block) != 0u) return 0;
     host_qwen35_gdn_perm_fwht_params_t gp = { B, n_k, n_v, d_v, block, (dst_grouped != nil) ? 1u : 0u };
-    [enc setComputePipelineState:ext->pso_gdn_v_perm_fwht];
+    [enc setComputePipelineState:kont_metal_active_pso_gdn_v_perm_fwht(kont_metal_rt_get(), ext->pso_gdn_v_perm_fwht)];
     [enc setBuffer:src_tiled                         offset:0 atIndex:0];
     [enc setBuffer:ext->buf_hadamard_signs_qdim      offset:0 atIndex:1];
     [enc setBuffer:(dst_grouped ? dst_grouped : dst_rot) offset:0 atIndex:2];

@@ -441,10 +441,11 @@ int32_t kont_metal_eval_flash_gqa_candidate_0ulp(const char *s, const char *fn, 
     return eval_flash_gqa_internal(s, fn, nh, b, NULL);
 }
 
-static id<MTLComputePipelineState> ensure_base_fwht_pso(kont_metal_runtime_t *rt, int is_res) {
+static id<MTLComputePipelineState> ensure_base_fwht_pso(kont_metal_runtime_t *rt, int kind) {
     os_unfair_lock_lock(&rt->pso_swap_lock);
-    id<MTLComputePipelineState> base = is_res ? rt->base_pso_residual_rmsnorm_fwht_0ulp
-                                              : rt->base_pso_rmsnorm_fwht_0ulp;
+    id<MTLComputePipelineState> base = (kind == 2) ? rt->base_pso_gdn_v_perm_fwht_0ulp
+                                     : (kind == 1) ? rt->base_pso_residual_rmsnorm_fwht_0ulp
+                                                   : rt->base_pso_rmsnorm_fwht_0ulp;
     os_unfair_lock_unlock(&rt->pso_swap_lock);
     if (base) return base;
 
@@ -460,11 +461,15 @@ static id<MTLComputePipelineState> ensure_base_fwht_pso(kont_metal_runtime_t *rt
     if (!lib) return nil;
     id<MTLComputePipelineState> p0 = kont_metal_compile_pso(rt->device, lib, @"kont_msl_qwen35_rmsnorm_fwht_f32_0ulp");
     id<MTLComputePipelineState> p1 = kont_metal_compile_pso(rt->device, lib, @"kont_msl_qwen35_residual_rmsnorm_fwht_f32_0ulp");
-    if (!p0 || !p1) return nil;
+    id<MTLComputePipelineState> p2 = kont_metal_compile_pso(rt->device, lib, @"kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp");
+    if (!p0 || !p1 || !p2) return nil;
     os_unfair_lock_lock(&rt->pso_swap_lock);
     if (!rt->base_pso_rmsnorm_fwht_0ulp)          rt->base_pso_rmsnorm_fwht_0ulp = p0;
     if (!rt->base_pso_residual_rmsnorm_fwht_0ulp) rt->base_pso_residual_rmsnorm_fwht_0ulp = p1;
-    base = is_res ? rt->base_pso_residual_rmsnorm_fwht_0ulp : rt->base_pso_rmsnorm_fwht_0ulp;
+    if (!rt->base_pso_gdn_v_perm_fwht_0ulp)       rt->base_pso_gdn_v_perm_fwht_0ulp = p2;
+    base = (kind == 2) ? rt->base_pso_gdn_v_perm_fwht_0ulp
+         : (kind == 1) ? rt->base_pso_residual_rmsnorm_fwht_0ulp
+                       : rt->base_pso_rmsnorm_fwht_0ulp;
     os_unfair_lock_unlock(&rt->pso_swap_lock);
     return base;
 }
@@ -601,6 +606,107 @@ int32_t kont_metal_eval_residual_rmsnorm_fwht_candidate_0ulp(const char *s, cons
     return eval_fwht_common(s, fn, d, b, 1, NULL);
 }
 
+static int32_t eval_gdn_v_perm_fwht_internal(const char *msl_source,
+                                             const char *fn_name,
+                                             uint32_t dim,
+                                             uint32_t batch_size,
+                                             id<MTLComputePipelineState> __strong *out_pso) {
+    if (out_pso) *out_pso = nil;
+    if (!kont_metal_eval_is_healthy()) return -2;
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || !msl_source || !fn_name || dim < 32u || (dim % 32u) != 0u || batch_size == 0u) return -1;
+
+    @autoreleasepool {
+        id<MTLComputePipelineState> base_pso = ensure_base_fwht_pso(rt, 2);
+        if (!base_pso) return -2;
+        id<MTLComputePipelineState> cand_pso = compile_candidate_pso(rt, msl_source, fn_name);
+        if (!cand_pso) return -1;
+
+        uint32_t d_v = (dim >= 256u && (dim % 256u) == 0u) ? 128u
+                     : ((dim >= 128u && (dim % 128u) == 0u) ? 64u : 32u);
+        uint32_t n_v = dim / d_v;
+        uint32_t n_k = (n_v >= 2u && (n_v % 2u) == 0u) ? (n_v / 2u) : n_v;
+        uint32_t blk = choose_fwht_eval_block(dim);
+        uint32_t tg  = (blk < 32u) ? 32u : ((blk > 256u) ? 256u : blk);
+        size_t row_bytes = (size_t)dim * sizeof(float);
+        size_t x_bytes   = (size_t)batch_size * row_bytes;
+
+        id<MTLBuffer> bufSrc      = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufSigns    = eval_alloc_buf(rt, row_bytes);
+        id<MTLBuffer> bufGrpBase  = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufRotBase  = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufGrpCand  = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufRotCand  = eval_alloc_buf(rt, x_bytes);
+        id<MTLBuffer> bufGrpCand1 = eval_alloc_buf(rt, row_bytes);
+        id<MTLBuffer> bufRotCand1 = eval_alloc_buf(rt, row_bytes);
+        if (!bufSrc || !bufSigns || !bufGrpBase || !bufRotBase ||
+            !bufGrpCand || !bufRotCand || !bufGrpCand1 || !bufRotCand1) return -4;
+
+        float *src = (float *)bufSrc.contents;
+        float *s   = (float *)bufSigns.contents;
+        for (uint32_t i = 0u; i < dim; ++i) {
+            s[i] = ((i * 2654435761u) & 1u) ? -1.0f : 1.0f;
+        }
+        for (uint32_t b = 0u; b < batch_size; ++b) {
+            for (uint32_t i = 0u; i < dim; ++i) {
+                src[(size_t)b * dim + i] = sinf(0.13f * (float)(i + 1u) + 0.31f * (float)(b + 1u));
+            }
+        }
+        uint64_t fp_src = kont_fnv1a64_bytes(bufSrc.contents, x_bytes);
+        uint64_t fp_s   = kont_fnv1a64_bytes(bufSigns.contents, row_bytes);
+
+        typedef struct { uint32_t B, n_k, n_v, d_v, block, write_grouped; } kont_eval_gdn_perm_fwht_params_t;
+        kont_eval_gdn_perm_fwht_params_t pN = { batch_size, n_k, n_v, d_v, blk, 1u };
+        kont_eval_gdn_perm_fwht_params_t p1 = { 1u, n_k, n_v, d_v, blk, 1u };
+
+        void (^encode_gdn)(id<MTLCommandBuffer>, id<MTLComputePipelineState>,
+                           id<MTLBuffer>, id<MTLBuffer>, const kont_eval_gdn_perm_fwht_params_t *) =
+            ^(id<MTLCommandBuffer> cb, id<MTLComputePipelineState> pso,
+              id<MTLBuffer> bgrp, id<MTLBuffer> brot, const kont_eval_gdn_perm_fwht_params_t *p) {
+            id<MTLComputeCommandEncoder> enc = [cb computeCommandEncoder];
+            [enc setComputePipelineState:pso];
+            [enc setBuffer:bufSrc   offset:0 atIndex:0];
+            [enc setBuffer:bufSigns offset:0 atIndex:1];
+            [enc setBuffer:bgrp     offset:0 atIndex:2];
+            [enc setBuffer:brot     offset:0 atIndex:3];
+            [enc setBytes:p length:sizeof(*p) atIndex:4];
+            [enc dispatchThreadgroups:MTLSizeMake(dim / blk, p->B, 1) threadsPerThreadgroup:MTLSizeMake(tg, 1, 1)];
+            [enc endEncoding];
+        };
+
+        id<MTLCommandBuffer> cbBase = [rt->queue commandBuffer];
+        encode_gdn(cbBase, base_pso, bufGrpBase, bufRotBase, &pN);
+        if (!eval_commit_cb(cbBase, &g_metal_eval_baseline_us)) return -4;
+
+        id<MTLCommandBuffer> cbCand = [rt->queue commandBuffer];
+        encode_gdn(cbCand, cand_pso, bufGrpCand, bufRotCand, &pN);
+        if (!eval_commit_cb(cbCand, &g_metal_eval_candidate_us)) return -4;
+
+        id<MTLCommandBuffer> cbC1 = [rt->queue commandBuffer];
+        encode_gdn(cbC1, cand_pso, bufGrpCand1, bufRotCand1, &p1);
+        if (!eval_commit_cb(cbC1, NULL)) return -4;
+
+        if (kont_fnv1a64_bytes(bufSrc.contents, x_bytes) != fp_src ||
+            kont_fnv1a64_bytes(bufSigns.contents, row_bytes) != fp_s) {
+            kont_metal_eval_trip_fault();
+            return -3;
+        }
+        int ok = (memcmp(bufGrpBase.contents, bufGrpCand.contents, x_bytes) == 0) &&
+                 (memcmp(bufRotBase.contents, bufRotCand.contents, x_bytes) == 0) &&
+                 (memcmp(bufGrpCand1.contents, bufGrpCand.contents, row_bytes) == 0) &&
+                 (memcmp(bufRotCand1.contents, bufRotCand.contents, row_bytes) == 0);
+        if (ok) {
+            if (out_pso) *out_pso = cand_pso;
+            return 1;
+        }
+        return 0;
+    }
+}
+
+int32_t kont_metal_eval_gdn_v_perm_fwht_candidate_0ulp(const char *s, const char *fn, uint32_t d, uint32_t b) {
+    return eval_gdn_v_perm_fwht_internal(s, fn, d, b, NULL);
+}
+
 static void swap_pso_slot(kont_metal_runtime_t *rt,
                           id<MTLComputePipelineState> __strong *slot,
                           id<MTLComputePipelineState> promoted) {
@@ -641,6 +747,9 @@ int32_t kont_metal_promote_certified_pso(const char *op,
         } else if (strcmp(op, "residual_rmsnorm_fwht_f32") == 0) {
             rc = eval_fwht_common(msl_source, fn_name, dim, batch_size, 1, &promoted);
             slot = &rt->pso_residual_rmsnorm_fwht_0ulp;
+        } else if (strcmp(op, "gdn_v_perm_fwht_f32") == 0) {
+            rc = eval_gdn_v_perm_fwht_internal(msl_source, fn_name, dim, batch_size, &promoted);
+            slot = &rt->pso_gdn_v_perm_fwht_0ulp;
         }
         if (rc == 1 && promoted != nil && slot != NULL) {
             swap_pso_slot(rt, slot, promoted);
@@ -657,6 +766,7 @@ void kont_metal_rollback_psos(void) {
     rt->pso_residual_add_rmsnorm_0ulp  = rt->base_pso_residual_add_rmsnorm_0ulp;
     rt->pso_rmsnorm_fwht_0ulp          = nil;
     rt->pso_residual_rmsnorm_fwht_0ulp = nil;
+    rt->pso_gdn_v_perm_fwht_0ulp       = nil;
     rt->pso_gemm_q4_8x64               = rt->base_pso_gemm_q4_8x64;
     rt->pso_flash_gqa_f16_s8_merge     = rt->base_pso_flash_gqa_f16_s8_merge;
     os_unfair_lock_unlock(&rt->pso_swap_lock);

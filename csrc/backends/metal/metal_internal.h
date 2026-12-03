@@ -39,6 +39,7 @@ typedef struct {
     id<MTLComputePipelineState> pso_residual_add_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_rmsnorm_fwht_0ulp;
     id<MTLComputePipelineState> pso_residual_rmsnorm_fwht_0ulp;
+    id<MTLComputePipelineState> pso_gdn_v_perm_fwht_0ulp;
     id<MTLComputePipelineState> pso_head_rmsnorm_0ulp;
     id<MTLComputePipelineState> pso_gemm_0ulp;
     id<MTLComputePipelineState> pso_gemv_f16_0ulp;
@@ -146,6 +147,7 @@ typedef struct {
     id<MTLComputePipelineState> base_pso_residual_add_rmsnorm_0ulp;
     id<MTLComputePipelineState> base_pso_rmsnorm_fwht_0ulp;
     id<MTLComputePipelineState> base_pso_residual_rmsnorm_fwht_0ulp;
+    id<MTLComputePipelineState> base_pso_gdn_v_perm_fwht_0ulp;
     id<MTLComputePipelineState> base_pso_gemm_q4_8x64;
     id<MTLComputePipelineState> base_pso_flash_gqa_f16_s8_merge;
     os_unfair_lock              pso_swap_lock;
@@ -184,6 +186,15 @@ static inline id<MTLComputePipelineState> kont_metal_active_pso_residual_rmsnorm
     if (!rt) return fallback;
     os_unfair_lock_lock(&rt->pso_swap_lock);
     id<MTLComputePipelineState> p = rt->pso_residual_rmsnorm_fwht_0ulp;
+    os_unfair_lock_unlock(&rt->pso_swap_lock);
+    return p ? p : fallback;
+}
+
+static inline id<MTLComputePipelineState> kont_metal_active_pso_gdn_v_perm_fwht(kont_metal_runtime_t *rt,
+                                                                                 id<MTLComputePipelineState> fallback) {
+    if (!rt) return fallback;
+    os_unfair_lock_lock(&rt->pso_swap_lock);
+    id<MTLComputePipelineState> p = rt->pso_gdn_v_perm_fwht_0ulp;
     os_unfair_lock_unlock(&rt->pso_swap_lock);
     return p ? p : fallback;
 }
@@ -761,6 +772,28 @@ int           kont_metal_looped_encode_residual_rmsnorm_fwht_off(kont_metal_ctx_
                                                                  uint32_t B, uint32_t H, float eps, uint32_t block);
 
 void          kont_metal_hybrid_ssm_detach_spec_ring(void *ext_ptr, void **ptr_out, size_t *cap_out);
+
+/* Shared Metal compute encoder helpers (`metal_exec.m`, reused by `metal_hybrid_ssm.m`). */
+void          kont_metal_encode_elemwise_buf2(id<MTLComputeCommandEncoder> enc,
+                                              id<MTLComputePipelineState> pso,
+                                              id<MTLBuffer> buf0, id<MTLBuffer> buf1, uint32_t len);
+void          kont_metal_encode_rmsnorm_enc(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                            id<MTLBuffer> bufX, id<MTLBuffer> bufW, uint64_t w_off,
+                                            id<MTLBuffer> bufY, uint32_t B, uint32_t H, float eps);
+void          kont_metal_encode_residual_rmsnorm_enc(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                     id<MTLBuffer> bufX, id<MTLBuffer> bufAdd,
+                                                     id<MTLBuffer> bufW, uint64_t w_off,
+                                                     id<MTLBuffer> bufY, uint32_t B, uint32_t H, float eps);
+void          kont_metal_encode_rope_scatter_at(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
+                                                const kont_metal_layer_t *ml, const host_rope_params_t *rp,
+                                                NSUInteger layer_off, uint32_t q_dim,
+                                                int use_f16_kv, int use_q8_kv);
+void          kont_metal_encode_gqa_attention_at(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                 kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
+                                                 const host_rope_params_t *rp, NSUInteger layer_off,
+                                                 int use_f16_kv, int use_q8_kv,
+                                                 int use_lineage_gqa, const kont_lineage_plan_t *lin_plan);
 
 #endif /* KONT_ENABLE_METAL && __APPLE__ */
 #endif /* KONT_METAL_INTERNAL_H */
