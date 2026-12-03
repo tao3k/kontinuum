@@ -196,7 +196,7 @@
                          (ov (if audit? '() '((cuda-gdn-state-q8? . #t))))
                          (dag (compile-scheme-dag 'cuda-sm90 audit? 16 1 regime 'mla-moe 4 #f ov))
                          (flags (lowered-dag-flags dag))
-                         (unk-flags (bitwise-ior flags (arithmetic-shift 1 27)))
+                         (unk-flags (bitwise-ior flags (arithmetic-shift 1 28)))
                          (unk-dig (scheme-dag-digest-fnv64
                                     unk-flags
                                     (lowered-dag-cpu-gqa-min-ops dag)

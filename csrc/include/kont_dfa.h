@@ -19,10 +19,13 @@
 extern "C" {
 #endif
 
+#define KONT_DFA_MAX_STATES 65536u
+
 typedef struct kont_dfa kont_dfa_t;
 
-/* Allocate a Byte-Level DFA with `num_states` states (all transitions initialized
- * to -1 = dead, all accept flags initialized to 0). Returns NULL on error. */
+/* Allocate a Byte-Level DFA with `num_states` states (bounded by `KONT_DFA_MAX_STATES`,
+ * all transitions initialized to -1 = dead, all accept flags initialized to 0).
+ * Returns NULL on invalid arguments, state-cap exceedance, or allocation failure. */
 kont_dfa_t *kont_dfa_create(uint32_t num_states, int32_t start_state);
 
 /* Free a DFA and every lazily-cached per-state vocabulary bitset. */
@@ -31,6 +34,8 @@ void        kont_dfa_destroy(kont_dfa_t *dfa);
 uint32_t    kont_dfa_num_states(const kont_dfa_t *dfa);
 int32_t     kont_dfa_start_state(const kont_dfa_t *dfa);
 uint32_t    kont_dfa_cached_masks(const kont_dfa_t *dfa);
+uint32_t    kont_dfa_vocab_size(const kont_dfa_t *dfa);
+uint32_t    kont_dfa_cas_race_losses(const kont_dfa_t *dfa);
 
 void        kont_dfa_set_accept(kont_dfa_t *dfa, int32_t state, int32_t is_accept);
 void        kont_dfa_set_trans(kont_dfa_t *dfa, int32_t from_state,

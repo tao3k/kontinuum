@@ -10,6 +10,7 @@
  * unified `safetensors_common` substrate (ADR-0030 Lean Theorem 138).
  */
 
+#include "kont_container_bounds.h"
 #include "safetensors_common.h"
 
 #include <errno.h>
@@ -174,12 +175,20 @@ kont_model_t *kont_load_hf_dir_mla_moe(const char *model_dir, kont_dtype_t targe
             snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.kv_a_proj_with_mqa.weight", l);
             if (kont_hf_shards_find(&hs, tname, &sh, dstr, &s0, &s1)) {
                 kont_dtype_t sdt = KONT_DTYPE_F32;
-                if (!kont_st_dtype_str_to_kont(dstr, &sdt) || s1 < s0 || s1 > hs.shards[sh].data_size) { ok = 0; break; }
-                size_t row_b = kont_dtype_matrix_bytes(sdt, 1u, H);
-                if (row_b == 0u || (s1 - s0) != (size_t)(r_kv + d_rope) * row_b) { ok = 0; break; }
+                uint32_t kva_rows = 0u;
+                uint64_t rkv_bytes = 0ULL, rope_bytes = 0ULL;
+                size_t row_b = 0u;
+                if (!kont_st_dtype_str_to_kont(dstr, &sdt) ||
+                    !kont_add_u32_checked(r_kv, d_rope, &kva_rows)) { ok = 0; break; }
+                row_b = kont_dtype_matrix_bytes(sdt, 1u, H);
+                if (!kont_st_validate_tensor_span(s0, s1, hs.shards[sh].data_size, (size_t)kva_rows, row_b) ||
+                    !kont_mul_u64_checked((uint64_t)r_kv, (uint64_t)row_b, &rkv_bytes) ||
+                    !kont_mul_u64_checked((uint64_t)d_rope, (uint64_t)row_b, &rope_bytes)) {
+                    ok = 0; break;
+                }
                 const uint8_t *base = hs.shards[sh].data_base + s0;
-                if (!kont_st_load_raw_slice_into_wt(&lw->wt_mla_dkv, base, (size_t)r_kv * row_b, sdt, r_kv, H, dt) ||
-                    !kont_st_load_raw_slice_into_wt(&lw->wt_mla_kr, base + (size_t)r_kv * row_b, (size_t)d_rope * row_b, sdt, d_rope, H, dt)) {
+                if (!kont_st_load_raw_slice_into_wt(&lw->wt_mla_dkv, base, (size_t)rkv_bytes, sdt, r_kv, H, dt) ||
+                    !kont_st_load_raw_slice_into_wt(&lw->wt_mla_kr, base + (size_t)rkv_bytes, (size_t)rope_bytes, sdt, d_rope, H, dt)) {
                     ok = 0; break;
                 }
             } else {
@@ -193,21 +202,31 @@ kont_model_t *kont_load_hf_dir_mla_moe(const char *model_dir, kont_dtype_t targe
             snprintf(tname, sizeof(tname), "model.layers.%u.self_attn.kv_b_proj.weight", l);
             if (kont_hf_shards_find(&hs, tname, &sh, dstr, &s0, &s1)) {
                 kont_dtype_t sdt = KONT_DTYPE_F32;
-                if (!kont_st_dtype_str_to_kont(dstr, &sdt) || s1 < s0 || s1 > hs.shards[sh].data_size) { ok = 0; break; }
-                uint32_t hd_tot = d_nope + d_v;
+                uint32_t hd_tot = 0u, tot_rows = 0u, uk_rows = 0u, uv_rows = 0u;
+                uint64_t uk_bytes = 0ULL, uv_bytes = 0ULL;
+                if (!kont_st_dtype_str_to_kont(dstr, &sdt) ||
+                    !kont_add_u32_checked(d_nope, d_v, &hd_tot) ||
+                    !kont_mul_u32_checked(n_heads, hd_tot, &tot_rows) ||
+                    !kont_mul_u32_checked(n_heads, d_nope, &uk_rows) ||
+                    !kont_mul_u32_checked(n_heads, d_v, &uv_rows)) { ok = 0; break; }
                 size_t row_b = kont_dtype_matrix_bytes(sdt, 1u, r_kv);
-                if (row_b == 0u || (s1 - s0) != (size_t)n_heads * hd_tot * row_b) { ok = 0; break; }
+                if (!kont_st_validate_tensor_span(s0, s1, hs.shards[sh].data_size, (size_t)tot_rows, row_b) ||
+                    !kont_mul_u64_checked((uint64_t)uk_rows, (uint64_t)row_b, &uk_bytes) ||
+                    !kont_mul_u64_checked((uint64_t)uv_rows, (uint64_t)row_b, &uv_bytes) ||
+                    uk_bytes > (uint64_t)SIZE_MAX || uv_bytes > (uint64_t)SIZE_MAX) {
+                    ok = 0; break;
+                }
                 const uint8_t *base = hs.shards[sh].data_base + s0;
-                uint8_t *raw_uk = (uint8_t *)malloc((size_t)n_heads * d_nope * row_b);
-                uint8_t *raw_uv = (uint8_t *)malloc((size_t)n_heads * d_v    * row_b);
+                uint8_t *raw_uk = (uint8_t *)malloc((size_t)uk_bytes);
+                uint8_t *raw_uv = (uint8_t *)malloc((size_t)uv_bytes);
                 if (!raw_uk || !raw_uv) { free(raw_uk); free(raw_uv); ok = 0; break; }
                 for (uint32_t h = 0u; h < n_heads; ++h) {
                     const uint8_t *hsrc = base + (size_t)h * hd_tot * row_b;
                     memcpy(raw_uk + (size_t)h * d_nope * row_b, hsrc, (size_t)d_nope * row_b);
                     memcpy(raw_uv + (size_t)h * d_v    * row_b, hsrc + (size_t)d_nope * row_b, (size_t)d_v * row_b);
                 }
-                int sp_ok = kont_st_load_raw_slice_into_wt(&lw->wt_mla_uk, raw_uk, (size_t)n_heads * d_nope * row_b, sdt, n_heads * d_nope, r_kv, dt) &&
-                            kont_st_load_raw_slice_into_wt(&lw->wt_mla_uv, raw_uv, (size_t)n_heads * d_v    * row_b, sdt, n_heads * d_v,    r_kv, dt);
+                int sp_ok = kont_st_load_raw_slice_into_wt(&lw->wt_mla_uk, raw_uk, (size_t)uk_bytes, sdt, uk_rows, r_kv, dt) &&
+                            kont_st_load_raw_slice_into_wt(&lw->wt_mla_uv, raw_uv, (size_t)uv_bytes, sdt, uv_rows, r_kv, dt);
                 free(raw_uk);
                 free(raw_uv);
                 if (!sp_ok) { ok = 0; break; }

@@ -11,6 +11,7 @@
  * Step-Snapshot Ring `w=4 == w=0 memcmp == 0` across CPU SIMD, Metal AMX & CUDA.
  */
 
+#include "kont_container_bounds.h"
 #include "kont_internal.h"
 
 #include <math.h>
@@ -19,10 +20,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-static inline uint32_t hfp8_ceil_div(uint32_t n, uint32_t d) {
-    return (d > 0u) ? ((n + d - 1u) / d) : 0u;
-}
 
 static uint32_t hfp8_gcd(uint32_t a, uint32_t b) {
     while (b != 0u) { uint32_t t = a % b; a = b; b = t; }
@@ -51,23 +48,33 @@ static int attach_ssm_qkv_fp8_scales(const kont_hf_shards_t *hs, uint32_t layer,
     snprintf(nv, sizeof(nv), "model.layers.%u.linear_attn.in_proj_v.weight_scale_inv", layer);
     if (!kont_hf_shards_find(hs, nq, &sh, dstr, &s0, &s1)) return 1;
 
+    uint32_t two_dk = 0u, tot_rows = 0u;
+    if (!kont_mul_u32_checked(2u, D_k, &two_dk) ||
+        !kont_add_u32_checked(two_dk, D_v, &tot_rows)) return 0;
     uint32_t g = hfp8_gcd(hfp8_gcd(D_k, D_v), br);
-    if (g == 0u) return 0;
+    if (g == 0u || br > KONT_FP8_MAX_BLOCK_DIM || bc == 0u || bc > KONT_FP8_MAX_BLOCK_DIM) return 0;
     uint32_t k_sub = br / g;
-    uint32_t scols = hfp8_ceil_div(H, bc);
+    uint32_t tot_dst_sr = 0u, scols = 0u;
+    size_t dst_cnt = 0u, dst_bytes = 0u;
+    if (!kont_st_validate_fp8_scale_dims(tot_rows, H, g, bc, &tot_dst_sr, &scols, &dst_cnt, &dst_bytes)) {
+        return 0;
+    }
     uint32_t parts_r[3] = { D_k, D_k, D_v };
     const char *pnames[3] = { nq, nk, nv };
-    uint32_t tot_dst_sr = (2u * D_k + D_v) / g;
-    float *buf = (float *)malloc((size_t)tot_dst_sr * scols * sizeof(float));
+    float *buf = (float *)malloc(dst_bytes);
     if (!buf) return 0;
 
     uint32_t dst_off = 0u;
     for (int pi = 0; pi < 3; ++pi) {
         uint32_t pr = parts_r[pi];
-        uint32_t src_sr = hfp8_ceil_div(pr, br);
+        uint32_t src_sr = 0u, src_sc = 0u;
+        size_t   src_cnt = 0u, src_bytes = 0u;
+        if (!kont_st_validate_fp8_scale_dims(pr, H, br, bc, &src_sr, &src_sc, &src_cnt, &src_bytes)) {
+            free(buf);
+            return 0;
+        }
         uint32_t dst_sr = pr / g;
-        size_t   src_cnt = (size_t)src_sr * scols;
-        float *tmp = (float *)malloc(src_cnt * sizeof(float));
+        float *tmp = (float *)malloc(src_bytes);
         if (!tmp ||
             !kont_hf_shards_find(hs, pnames[pi], &sh, dstr, &s0, &s1) ||
             s1 < s0 || s1 > hs->shards[sh].data_size ||
@@ -189,11 +196,17 @@ static int hfp8_push_block_mat(hfp8_entry_t *arr, size_t *ne,
                                const float *src, uint32_t rows, uint32_t cols,
                                uint32_t br, uint32_t bc,
                                uint32_t is_3d, uint32_t d0_e, uint32_t d1_r) {
-    if (!src || rows == 0u || cols == 0u || br == 0u || bc == 0u) return 0;
-    uint32_t srows = hfp8_ceil_div(rows, br);
-    uint32_t scols = hfp8_ceil_div(cols, bc);
-    uint8_t *qbuf = (uint8_t *)malloc((size_t)rows * cols);
-    float   *sbuf = (float *)malloc((size_t)srows * scols * sizeof(float));
+    if (!src) return 0;
+    uint32_t srows = 0u, scols = 0u;
+    size_t scnt = 0u, sbytes = 0u;
+    uint64_t qbytes = 0ULL;
+    if (!kont_st_validate_fp8_scale_dims(rows, cols, br, bc, &srows, &scols, &scnt, &sbytes) ||
+        !kont_mul_u64_checked((uint64_t)rows, (uint64_t)cols, &qbytes) ||
+        qbytes > (uint64_t)SIZE_MAX) {
+        return 0;
+    }
+    uint8_t *qbuf = (uint8_t *)malloc((size_t)qbytes);
+    float   *sbuf = (float *)malloc(sbytes);
     if (!qbuf || !sbuf) { free(qbuf); free(sbuf); return 0; }
     for (uint32_t bi = 0u; bi < srows; ++bi) {
         uint32_t r0 = bi * br, r1 = (r0 + br < rows) ? (r0 + br) : rows;

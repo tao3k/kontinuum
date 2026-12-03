@@ -1,0 +1,105 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * NVIDIA CUDA Modular Attention Layer Dispatch Helpers (`cuda_mla_dispatch.cuh`):
+ *   Isolates MLA (Lineage-Batched COW4/COW8, Split-8 Flash-MLA, Dense/DSA
+ *   Flash-MLA) and GQA (Lineage-Batched COW4/COW8, Split-8 Flash-GQA, Dense
+ *   Flash-GQA) per-layer projection + scatter + attention launches so
+ *   `cuda_exec.cuh` remains compact and cleanly structured.
+ */
+
+#ifndef KONT_CUDA_MLA_DISPATCH_CUH
+#define KONT_CUDA_MLA_DISPATCH_CUH
+
+static inline void cu_exec_mla_attention_layer(
+    kont_cuda_ctx_t *cc, cudaStream_t stream,
+    const kont_model_t *m, const kont_layer_weights_t *lw,
+    uint32_t l, uint32_t B, uint32_t H, uint32_t slot_b, uint32_t kv_dt,
+    uint32_t max_pos, int use_lineage_mla, uint32_t lin_tg_rows, uint32_t lin_n_groups) {
+    uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
+    uint32_t dt_q, dt_dkv, dt_kr, dt_uk, dt_uv;
+    uint64_t off_q, off_dkv, off_kr, off_uk, off_uv;
+    const uint8_t *w_q   = cu_wt_ptr_and_meta(cc, &lw->wt_mla_q,   lw->mla_w_q,   m->n_heads * q_hd, H, &dt_q, &off_q);
+    const uint8_t *w_dkv = cu_wt_ptr_and_meta(cc, &lw->wt_mla_dkv, lw->mla_w_dkv, m->mla_kv_lora_rank, H, &dt_dkv, &off_dkv);
+    const uint8_t *w_kr  = cu_wt_ptr_and_meta(cc, &lw->wt_mla_kr,  lw->mla_w_kr,  m->mla_qk_rope_dim, H, &dt_kr, &off_kr);
+    const uint8_t *w_uk  = cu_wt_ptr_and_meta(cc, &lw->wt_mla_uk,  lw->mla_w_uk,  m->n_heads * m->mla_qk_nope_dim, m->mla_kv_lora_rank, &dt_uk, &off_uk);
+    const uint8_t *w_uv  = cu_wt_ptr_and_meta(cc, &lw->wt_mla_uv,  lw->mla_w_uv,  m->n_heads * m->mla_v_head_dim,  m->mla_kv_lora_rank, &dt_uv, &off_uv);
+    kont_cu_mla_params_t mp = {
+        off_dkv, off_kr, off_uk, off_uv,
+        B, H, m->n_heads, m->mla_kv_lora_rank, m->mla_qk_nope_dim, m->mla_qk_rope_dim,
+        m->mla_v_head_dim, m->mla_latent_dim, l, m->tokens_per_block, cc->max_blks,
+        cc->arena->bytes_per_block, slot_b, kv_dt, m->rope_neox, m->mla_sparse_topk_blocks,
+        dt_dkv, dt_kr, dt_uk, dt_uv, m->rope_theta, m->rms_eps
+    };
+    const uint8_t *mla_Ws[3] = { w_q, w_dkv, w_kr };
+    float         *mla_Cs[3] = { cc->d_mla_q, cc->d_mla_ckv, cc->d_mla_kpe };
+    const uint32_t mla_Ns[3] = { m->n_heads * q_hd, m->mla_kv_lora_rank, m->mla_qk_rope_dim };
+    const uint32_t mla_ds[3] = { dt_q, dt_dkv, dt_kr };
+    const uint64_t mla_os[3] = { off_q, off_dkv, off_kr };
+    cu_launch_multi_proj_9dt(stream, cc->d_XB, 3u, mla_Ws, mla_Cs, mla_Ns, mla_ds, mla_os, B, H);
+    cu_launch_mla_q_rope_inplace_0ulp(stream, cc->d_mla_q, cc->d_positions, B, m->n_heads,
+                                      m->mla_qk_nope_dim, m->mla_qk_rope_dim, m->rope_neox, m->rope_theta);
+    cu_launch_mla_norm_rope_scatter_0ulp(stream, cc->d_mla_ckv, lw->mla_kv_norm, cc->d_mla_kpe,
+                                         cc->d_positions, cc->d_page_table, cc->arena->slab_mem,
+                                         cc->d_mla_lat, mp);
+    if (use_lineage_mla) {
+        cu_launch_flash_mla_lineage_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
+                                         cc->arena->slab_mem, cc->d_lin_rows, cc->d_lin_sh_blks,
+                                         cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
+                                         lin_tg_rows, lin_n_groups, mp);
+    } else if (cc->d_gqa_split_O && cc->d_gqa_split_MS &&
+               kont_dag_cuda_splitk_mla(&cc->active_dag, max_pos, m->mla_sparse_topk_blocks)) {
+        cu_launch_flash_mla_split8_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
+                                        cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
+                                        cc->d_gqa_split_O, cc->d_gqa_split_MS, mp);
+    } else {
+        cu_launch_flash_mla_dsa_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
+                                     cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
+                                     cc->d_mla_blk_scores, cc->d_mla_blk_sel, mp);
+    }
+}
+
+static inline void cu_exec_gqa_attention_layer(
+    kont_cuda_ctx_t *cc, cudaStream_t stream,
+    const kont_model_t *m, const kont_layer_weights_t *lw,
+    uint32_t l, uint32_t B, uint32_t H, uint32_t KV, uint32_t slot_b, uint32_t kv_dt,
+    int is_ssm, int use_lineage_gqa, int use_splitk_gqa, uint32_t lin_tg_rows, uint32_t lin_n_groups) {
+    uint8_t *gqa_slab = is_ssm ? (cc->arena->slab_mem + m->layer_slab_offsets[l]) : cc->arena->slab_mem;
+    uint32_t gqa_layer = is_ssm ? 0u : l;
+    uint32_t dt_q, dt_k, dt_v; uint64_t off_q, off_k, off_v;
+    const uint8_t *wq = cu_wt_ptr_and_meta(cc, &lw->wt_q, lw->wq, H,  H, &dt_q, &off_q);
+    const uint8_t *wk = cu_wt_ptr_and_meta(cc, &lw->wt_k, lw->wk, KV, H, &dt_k, &off_k);
+    const uint8_t *wv = cu_wt_ptr_and_meta(cc, &lw->wt_v, lw->wv, KV, H, &dt_v, &off_v);
+    const uint8_t *qkv_Ws[3] = { wq, wk, wv };
+    float         *qkv_Cs[3] = { cc->d_Q, cc->d_K, cc->d_V };
+    const uint32_t qkv_Ns[3] = { H, KV, KV };
+    const uint32_t qkv_ds[3] = { dt_q, dt_k, dt_v };
+    const uint64_t qkv_os[3] = { off_q, off_k, off_v };
+    cu_launch_multi_proj_9dt(stream, cc->d_XB, 3u, qkv_Ws, qkv_Cs, qkv_Ns, qkv_ds, qkv_os, B, H);
+    cu_launch_gqa_rope_scatter_0ulp(stream, cc->d_Q, cc->d_K, cc->d_V, gqa_slab,
+                                    cc->d_page_table, cc->d_positions,
+                                    lw->bq, lw->bk, lw->bv, lw->q_norm, lw->k_norm,
+                                    B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
+                                    gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
+                                    cc->max_blks, kv_dt, m->has_qkv_bias, m->has_qk_norm,
+                                    m->rope_neox, m->rope_theta, m->rms_eps);
+    if (use_lineage_gqa) {
+        cu_launch_flash_gqa_lineage_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
+                                         cc->d_lin_rows, cc->d_lin_sh_blks, cc->d_XB,
+                                         B, lin_tg_rows, lin_n_groups, H, KV,
+                                         m->n_heads, m->n_kv_heads, m->head_dim,
+                                         gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block,
+                                         slot_b, cc->max_blks, kv_dt);
+    } else if (use_splitk_gqa) {
+        cu_launch_flash_gqa_split8_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
+                                        cc->d_gqa_split_O, cc->d_gqa_split_MS, cc->d_XB,
+                                        B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
+                                        gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
+    } else {
+        cu_launch_flash_gqa_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
+                                 cc->d_XB, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
+                                 gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
+    }
+}
+
+#endif /* KONT_CUDA_MLA_DISPATCH_CUH */

@@ -46,6 +46,7 @@ extern "C" {
 #define KONT_DAG_CUDA_LINEAGE_GQA       (1u << 24) /* 0-ULP Lineage-Batched Shared-Prefix Flash-GQA (cow4/cow8) on CUDA */
 #define KONT_DAG_CUDA_SPLITK_MLA        (1u << 25) /* 0-ULP 2-pass Split-8 Flash-MLA (bounded SMEM) on CUDA */
 #define KONT_DAG_CUDA_GDN_STATE_Q8      (1u << 26) /* FastCommodity only: Split-SoA Q8_0 GDN state DRAM on CUDA (3.76x/4x BW) */
+#define KONT_DAG_CUDA_LINEAGE_MLA       (1u << 27) /* 0-ULP Lineage-Batched Shared-Prefix Flash-MLA (cow4/cow8) on CUDA */
 #define KONT_DAG_SCHEME_OWNED           (1u << 31)
 
 #define KONT_DAG_FAST_ONLY_FLAGS_MASK \
@@ -66,7 +67,8 @@ extern "C" {
      KONT_DAG_CUDA_PTQ1_Q2T | KONT_DAG_CUDA_GDN_STATE_F16 | \
      KONT_DAG_METAL_MMAP_WEIGHTS | KONT_DAG_METAL_GDN_STATE_Q8 | \
      KONT_DAG_CUDA_LINEAGE_GQA | KONT_DAG_CUDA_SPLITK_MLA | \
-     KONT_DAG_CUDA_GDN_STATE_Q8 | KONT_DAG_SCHEME_OWNED)
+     KONT_DAG_CUDA_GDN_STATE_Q8 | KONT_DAG_CUDA_LINEAGE_MLA | \
+     KONT_DAG_SCHEME_OWNED)
 
 #define KONT_DAG_DEFAULT_FLAGS \
     (KONT_DAG_CPU_GQA_PARALLEL | KONT_DAG_CPU_MLA_PARALLEL | KONT_DAG_CPU_SSM_PARALLEL | \
@@ -77,7 +79,8 @@ extern "C" {
      KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE | KONT_DAG_METAL_PTQ1_Q2T | \
      KONT_DAG_CUDA_SELECTIVE_LOGITS | KONT_DAG_CUDA_LOOPED_DEPTH | \
      KONT_DAG_CUDA_PTQ1_Q2T | KONT_DAG_METAL_MMAP_WEIGHTS | \
-     KONT_DAG_CUDA_LINEAGE_GQA | KONT_DAG_CUDA_SPLITK_MLA)
+     KONT_DAG_CUDA_LINEAGE_GQA | KONT_DAG_CUDA_SPLITK_MLA | \
+     KONT_DAG_CUDA_LINEAGE_MLA)
 
 /* Hardware ceiling bounds enforced fail-closed by `kont_dag_desc_validate`. */
 #define KONT_DAG_MAX_CPU_MIN_OPS          67108864u /* 64M ops upper safety cap */
@@ -263,6 +266,14 @@ static inline int kont_dag_cuda_gdn_state_q8_allowed(const kont_dag_desc_t *d, i
     if (deterministic_gemm || !d) return 0;
     if ((d->flags & KONT_DAG_REQUIRE_0ULP) != 0u) return 0;
     return ((d->flags & KONT_DAG_CUDA_GDN_STATE_Q8) != 0u) ? 1 : 0;
+}
+
+/* 0-ULP Lineage-Batched Shared-Prefix Flash-MLA (cow4/cow8) on CUDA for dense MLA. */
+static inline int kont_dag_cuda_lineage_mla(const kont_dag_desc_t *d, uint32_t batch_size,
+                                            uint32_t sparse_topk_blocks) {
+    if (!d || !(d->flags & KONT_DAG_CUDA_LINEAGE_MLA)) return 0;
+    if (sparse_topk_blocks >= 2u) return 0;
+    return (batch_size >= 2u && batch_size <= 256u) ? 1 : 0;
 }
 
 #ifdef __cplusplus

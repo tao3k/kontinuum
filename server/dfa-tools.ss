@@ -13,6 +13,7 @@
         :tao3k/kontinuum/server/sampler-config
         :tao3k/kontinuum/server/plan-repair
         :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/compiler/contract-decoder/dfa-compiler
         :tao3k/kontinuum/compiler/contract-decoder/tool-call-compiler)
@@ -21,6 +22,9 @@
         destroy-owned-dfa!
         canonical-contract-digest
         dfa-cache-metrics
+        smp-dfa-precompile-waves-count
+        smp-parallel-precompile-dfa-states!
+        smp-parallel-precompile-dfa-all-states!
         record-dfa-empty-intersection!
         apply-dfa-to-step-bitset!
         advance-req-dfa!
@@ -37,12 +41,77 @@
 (def %dfa-cache-hits-cnt (make-atomic-fxbox 0))
 (def %dfa-masked-steps-cnt (make-atomic-fxbox 0))
 (def %dfa-empty-intersections-cnt (make-atomic-fxbox 0))
+(def %dfa-smp-precompile-waves-cnt (make-atomic-fxbox 0))
+
+(def (smp-dfa-precompile-waves-count)
+  => :fixnum
+  (atomic-fxbox-ref %dfa-smp-precompile-waves-cnt (memory-order acquire)))
 
 (def (dfa-cache-metrics)
   (hash ("dfa_schemas_compiled" (atomic-fxbox-ref %dfa-compiled-cnt (memory-order acquire)))
         ("dfa_cache_hits" (atomic-fxbox-ref %dfa-cache-hits-cnt (memory-order acquire)))
         ("dfa_masked_steps" (atomic-fxbox-ref %dfa-masked-steps-cnt (memory-order acquire)))
-        ("dfa_empty_intersections" (atomic-fxbox-ref %dfa-empty-intersections-cnt (memory-order acquire)))))
+        ("dfa_empty_intersections" (atomic-fxbox-ref %dfa-empty-intersections-cnt (memory-order acquire)))
+        ("smp_dfa_precompile_waves" (atomic-fxbox-ref %dfa-smp-precompile-waves-cnt (memory-order acquire)))))
+
+;;; Persistent-pool True-SMP lock-free shared-DFA multi-state pre-compilation.
+;;; Compiles all cold states listed in `states-vec` on ONE shared `kont_dfa_t*`
+;;; concurrently across persistent OS worker threads with ZERO mutex
+;;; serialization during the 152k/248k-token vocab scan (using C11 CAS
+;;; publication in `kont_dfa_get_state_mask`). Writes each state's allowed
+;;; popcount (or -1 on fail-closed rejection) into disjoint `out-popcounts-s32[i]`.
+(def (smp-parallel-precompile-dfa-states! dfa
+                                          tok
+                                          (vocab-size : :fixnum)
+                                          (states-vec : :vector)
+                                          (out-popcounts-s32 : :s32vector)
+                                          (min-parallel : :fixnum := 2)
+                                          (workers : :fixnum := 4))
+  => :fixnum
+  (let ((n (vector-length states-vec)))
+    (if (or (not dfa) (not tok) (fx<= vocab-size 0) (fx<= n 0))
+      0
+      (let ((compile-one!
+             (lambda (idx)
+               (let* ((st (:- (vector-ref states-vec idx) :fixnum))
+                      (bs (c-kont-dfa-get-state-mask dfa tok vocab-size st)))
+                 (s32vector-set! out-popcounts-s32 idx
+                   (if bs (c-kont-bitset-popcount bs) -1))))))
+        (if (and (fx>= n min-parallel) (fx> workers 1))
+          (begin
+            (atomic-fxbox-fetch-add! %dfa-smp-precompile-waves-cnt 1 (memory-order relaxed))
+            (smp-pool-for-each-range!
+              (ensure-default-smp-pool! workers)
+              n
+              (lambda (_tid _sbuf lo hi)
+                (let lp ((idx lo))
+                  (when (fx< idx hi)
+                    (compile-one! idx)
+                    (lp (fx+ idx 1)))))))
+          (let lp ((idx 0))
+            (when (fx< idx n)
+              (compile-one! idx)
+              (lp (fx+ idx 1)))))
+        n))))
+
+;;; Pre-compile states `0 .. min(num_states, max-states) - 1` of a shared Byte-DFA
+;;; in parallel across persistent True-SMP P-core workers.
+(def (smp-parallel-precompile-dfa-all-states! dfa
+                                              tok
+                                              (vocab-size : :fixnum)
+                                              (max-states : :fixnum := 64)
+                                              (workers : :fixnum := 4))
+  => :s32vector
+  (let* ((nst (if dfa (c-kont-dfa-num-states dfa) 0))
+         (lim (if (and (fx> max-states 0) (fx< max-states nst)) max-states nst))
+         (states (make-vector lim 0))
+         (pops   (make-s32vector lim 0)))
+    (let lp ((i 0))
+      (when (fx< i lim)
+        (vector-set! states i i)
+        (lp (fx+ i 1))))
+    (smp-parallel-precompile-dfa-states! dfa tok vocab-size states pops 2 workers)
+    pops))
 
 (def (record-dfa-empty-intersection!)
   => :void

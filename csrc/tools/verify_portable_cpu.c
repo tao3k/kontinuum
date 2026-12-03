@@ -18,6 +18,7 @@
 
 #include "kont_abi.h"
 #include "kont_container_bounds.h"
+#include "kont_dfa.h"
 #include "kont_graph_capture.h"
 #include "kont_sampler.h"
 
@@ -513,6 +514,106 @@ static int verify_frontier_loaders_and_tier3_security(void) {
     return 0;
 }
 
+typedef struct {
+    kont_dfa_t             *dfa;
+    const kont_tokenizer_t *tok;
+    uint32_t                vocab_size;
+    uint32_t                n_states;
+    uint32_t                tid;
+    kont_bitset_t         **out_ptrs;
+} dfa_cas_worker_arg_t;
+
+static void *dfa_cas_race_worker(void *arg) {
+    dfa_cas_worker_arg_t *w = (dfa_cas_worker_arg_t *)arg;
+    for (uint32_t s = 0u; s < w->n_states; ++s) {
+        uint32_t st = (s + w->tid * 3u) % w->n_states;
+        w->out_ptrs[st] = kont_dfa_get_state_mask(w->dfa, w->tok, w->vocab_size, (int32_t)st);
+    }
+    return NULL;
+}
+
+static int verify_dfa_lockfree_cas_and_security(void) {
+    /* 1. Fail-closed state count cap (`KONT_DFA_MAX_STATES = 65536`). */
+    CHECK(kont_dfa_create(0u, 0) == NULL);
+    CHECK(kont_dfa_create(KONT_DFA_MAX_STATES + 1u, 0) == NULL);
+    CHECK(kont_dfa_create(4u, 4) == NULL);
+
+    /* 2. Build a real BPE tokenizer with EOS=2 and non-EOS special token=3 ("<|sys|>"). */
+    char tpath[256];
+    snprintf(tpath, sizeof(tpath), "/tmp/kont-dfa-cas-tok-%ld.json", (long)getpid());
+    FILE *tf = fopen(tpath, "wb");
+    CHECK(tf != NULL);
+    fprintf(tf,
+        "{\"added_tokens\":["
+        "{\"id\":2,\"content\":\"<|im_end|>\",\"special\":true},"
+        "{\"id\":3,\"content\":\"<|sys|>\",\"special\":true}],"
+        "\"model\":{\"type\":\"BPE\",\"vocab\":{"
+        "\"a\":0,\"b\":1,\"<|im_end|>\":2,\"<|sys|>\":3,\"ab\":4,\"<\":5,\"c\":6,\"d\":7"
+        "},\"merges\":[]}}");
+    fclose(tf);
+    kont_tokenizer_t *tok = kont_tok_load(tpath);
+    remove(tpath);
+    CHECK(tok != NULL);
+    CHECK(kont_tok_eos_id(tok) == 2);
+
+    /* 3. Verify non-EOS special token (id=3, starts with '<') is rejected by BOTH
+     *    `kont_dfa_step_token` and `kont_dfa_get_state_mask`, whereas normal token '<' (id=5) is allowed! */
+    const uint32_t NST = 16u;
+    const uint32_t V   = 8u;
+    kont_dfa_t *dfa = kont_dfa_create(NST, 0);
+    CHECK(dfa != NULL);
+    for (uint32_t s = 0u; s < NST; ++s) {
+        kont_dfa_set_trans(dfa, (int32_t)s, (uint32_t)'<', (int32_t)((s + 1u) % NST));
+        kont_dfa_set_trans_range(dfa, (int32_t)s, (uint32_t)'a', (uint32_t)'z', (int32_t)((s + 1u) % NST));
+        kont_dfa_set_trans(dfa, (int32_t)s, (uint32_t)'|', (int32_t)((s + 1u) % NST));
+        kont_dfa_set_trans(dfa, (int32_t)s, (uint32_t)'>', (int32_t)((s + 1u) % NST));
+        if ((s & 1u) == 0u) kont_dfa_set_accept(dfa, (int32_t)s, 1);
+    }
+    CHECK(kont_dfa_step_token(dfa, tok, 0, 5) == 1);  /* normal '<' allowed */
+    CHECK(kont_dfa_step_token(dfa, tok, 0, 3) == -1); /* non-EOS special '<|sys|>' rejected! */
+    CHECK(kont_dfa_step_token(dfa, tok, 0, 2) == 0);  /* EOS allowed on accepting state 0 */
+    CHECK(kont_dfa_step_token(dfa, tok, 1, 2) == -1); /* EOS rejected on non-accepting state 1 */
+
+    /* 4. Multi-threaded 4-thread lock-free CAS compilation across all 16 cold states:
+     *    every thread MUST observe the exact same canonical pointer per state, exact
+     *    cached_masks == NST, and exact step_token <-> get_state_mask equivalence! */
+    pthread_t ths[4];
+    dfa_cas_worker_arg_t args[4];
+    kont_bitset_t *ptrs[4][16];
+    memset(ptrs, 0, sizeof(ptrs));
+    for (uint32_t t = 0u; t < 4u; ++t) {
+        args[t].dfa = dfa;
+        args[t].tok = tok;
+        args[t].vocab_size = V;
+        args[t].n_states = NST;
+        args[t].tid = t;
+        args[t].out_ptrs = ptrs[t];
+        CHECK(pthread_create(&ths[t], NULL, dfa_cas_race_worker, &args[t]) == 0);
+    }
+    for (uint32_t t = 0u; t < 4u; ++t) CHECK(pthread_join(ths[t], NULL) == 0);
+    CHECK(kont_dfa_cached_masks(dfa) == NST);
+    CHECK(kont_dfa_vocab_size(dfa) == V);
+    for (uint32_t s = 0u; s < NST; ++s) {
+        CHECK(ptrs[0][s] != NULL);
+        for (uint32_t t = 1u; t < 4u; ++t) {
+            CHECK(ptrs[t][s] == ptrs[0][s]);
+        }
+        for (uint32_t id = 0u; id < V; ++id) {
+            int allowed = kont_bitset_allows(ptrs[0][s], (int32_t)id);
+            int stepped = (kont_dfa_step_token(dfa, tok, (int32_t)s, (int32_t)id) >= 0) ? 1 : 0;
+            CHECK(allowed == stepped);
+        }
+    }
+
+    /* 5. Fail-closed vocab_size mismatch rejection (both cache hit and cold path). */
+    CHECK(kont_dfa_get_state_mask(dfa, tok, V + 8u, 0) == NULL);
+    CHECK(kont_dfa_get_state_mask(dfa, tok, V - 1u, 0) == NULL);
+
+    kont_dfa_destroy(dfa);
+    kont_tok_destroy(tok);
+    return 0;
+}
+
 int main(void) {
     const char *os   = kont_host_os_name();
     const char *arch = kont_host_arch_name();
@@ -636,7 +737,8 @@ int main(void) {
     CHECK(verify_bpe_tokenizer_fixes() == 0);
     CHECK(verify_container_format_security() == 0);
     CHECK(verify_frontier_loaders_and_tier3_security() == 0);
+    CHECK(verify_dfa_lockfree_cas_and_security() == 0);
 
-    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok tier3_frontier=ok)\n", isa, threads);
+    printf("PORTABLE_CPU_VERIFY_ALL_OK (isa=%s threads=%u dtypes=10/10 gguf=9/9 mxfp4=ok looped_ptq1=ok sampler=ok pt_seg_cow=ok bpe_tok=ok containers=ok tier3_frontier=ok dfa_cas_frontier=ok)\n", isa, threads);
     return 0;
 }

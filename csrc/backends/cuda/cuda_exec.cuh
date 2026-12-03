@@ -322,14 +322,16 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
             && (cudaMalloc((void **)&cc->d_positions,  (size_t)B * sizeof(uint32_t)) == cudaSuccess)
             && (cudaMalloc((void **)&cc->d_tokens,     (size_t)B * sizeof(int32_t)) == cudaSuccess);
 
-    if (ok && !is_mla) {
+    if (ok) {
         cc->h_lin_rows    = (uint32_t *)calloc(512u, sizeof(uint32_t));
         cc->h_lin_sh_blks = (uint32_t *)calloc(64u, sizeof(uint32_t));
         ok = (cc->h_lin_rows != NULL && cc->h_lin_sh_blks != NULL) &&
-             (cudaMalloc((void **)&cc->d_gqa_split_O,  (size_t)B * KONT_CU_GQA_SPLITS * H * sizeof(float)) == cudaSuccess) &&
-             (cudaMalloc((void **)&cc->d_gqa_split_MS, (size_t)B * m->n_heads * KONT_CU_GQA_SPLITS * 2u * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_lin_rows,     512u * sizeof(uint32_t)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_lin_sh_blks,  64u * sizeof(uint32_t)) == cudaSuccess);
+    }
+    if (ok && !is_mla) {
+        ok = (cudaMalloc((void **)&cc->d_gqa_split_O,  (size_t)B * KONT_CU_GQA_SPLITS * H * sizeof(float)) == cudaSuccess) &&
+             (cudaMalloc((void **)&cc->d_gqa_split_MS, (size_t)B * m->n_heads * KONT_CU_GQA_SPLITS * 2u * sizeof(float)) == cudaSuccess);
     }
     if (ok && is_mla) {
         uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
@@ -393,6 +395,8 @@ static int32_t cuda_zero_copy_arena(const void *ctx) { return ctx ? 1 : 0; }
 static void   *cuda_plan_compile(void *ctx, kont_exec_regime_t, uint8_t) { return ctx ? (void *)1 : NULL; }
 static void    cuda_plan_destroy(void *) {}
 
+#include "cuda_mla_dispatch.cuh"
+
 static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slot,
                                       kont_exec_plan_t *plan, kont_batch_ctx_t *bc,
                                       int32_t deterministic_gemm, int32_t compute_logits) {
@@ -427,18 +431,22 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
     uint32_t lin_tg_rows = 0u, lin_n_groups = 0u;
     uint64_t lin_slabs_saved = 0ULL;
     int use_lineage_gqa = 0;
-    if (!is_mla && m->tokens_per_block == 16u && cc->d_lin_rows && cc->d_lin_sh_blks &&
-        kont_dag_cuda_lineage_gqa(&cc->active_dag, B)) {
-        use_lineage_gqa = kont_lineage_build_plan_flat(
+    int use_lineage_mla = 0;
+    const int want_lineage = (m->tokens_per_block == 16u && cc->d_lin_rows && cc->d_lin_sh_blks) &&
+                             (is_mla
+                                  ? kont_dag_cuda_lineage_mla(&cc->active_dag, B, m->mla_sparse_topk_blocks)
+                                  : kont_dag_cuda_lineage_gqa(&cc->active_dag, B));
+    if (want_lineage) {
+        int lin_ok = kont_lineage_build_plan_flat(
             cc->d_page_table, cc->d_positions, B, cc->max_blks, 16u,
             cc->h_lin_rows, cc->h_lin_sh_blks, &lin_tg_rows, &lin_n_groups, &lin_slabs_saved);
-        if (use_lineage_gqa && lin_n_groups > 0u) {
+        if (lin_ok && lin_n_groups > 0u) {
             (void)cudaMemcpy(cc->d_lin_rows, cc->h_lin_rows,
                              (size_t)lin_n_groups * lin_tg_rows * sizeof(uint32_t), cudaMemcpyHostToDevice);
             (void)cudaMemcpy(cc->d_lin_sh_blks, cc->h_lin_sh_blks,
                              (size_t)lin_n_groups * sizeof(uint32_t), cudaMemcpyHostToDevice);
-        } else {
-            use_lineage_gqa = 0;
+            if (is_mla) use_lineage_mla = 1;
+            else        use_lineage_gqa = 1;
         }
     }
 
@@ -451,7 +459,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                                     ((uint64_t)m->vocab_size << 32u) ^
                                     cc->active_dag.dag_digest_fnv64;
     (void)kont_graph_cache_invalidate_stale(&slot->graph_cache, active_plan_id, active_digest);
-    const int can_graph = (compute_logits != 2) && !use_lineage_gqa &&
+    const int can_graph = (compute_logits != 2) && !use_lineage_gqa && !use_lineage_mla &&
                           kont_cuda_graph_capture_eligible_dag(B, is_ssm, &cc->active_dag);
     kont_graph_capture_key_t gkey = kont_cuda_make_graph_key(
         active_plan_id, active_digest, B, compute_logits, deterministic_gemm, kv_dt, (uint32_t)mspec->state_kind);
@@ -605,80 +613,12 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                                      cc->d_ssm_chain_offsets, cc->d_ssm_chain_rows, sp);
             ssm_layer_slot++;
         } else if (is_mla) {
-            uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
-            uint32_t dt_q, dt_dkv, dt_kr, dt_uk, dt_uv;
-            uint64_t off_q, off_dkv, off_kr, off_uk, off_uv;
-            const uint8_t *w_q   = cu_wt_ptr_and_meta(cc, &lw->wt_mla_q,   lw->mla_w_q,   m->n_heads * q_hd, H, &dt_q, &off_q);
-            const uint8_t *w_dkv = cu_wt_ptr_and_meta(cc, &lw->wt_mla_dkv, lw->mla_w_dkv, m->mla_kv_lora_rank, H, &dt_dkv, &off_dkv);
-            const uint8_t *w_kr  = cu_wt_ptr_and_meta(cc, &lw->wt_mla_kr,  lw->mla_w_kr,  m->mla_qk_rope_dim, H, &dt_kr, &off_kr);
-            const uint8_t *w_uk  = cu_wt_ptr_and_meta(cc, &lw->wt_mla_uk,  lw->mla_w_uk,  m->n_heads * m->mla_qk_nope_dim, m->mla_kv_lora_rank, &dt_uk, &off_uk);
-            const uint8_t *w_uv  = cu_wt_ptr_and_meta(cc, &lw->wt_mla_uv,  lw->mla_w_uv,  m->n_heads * m->mla_v_head_dim,  m->mla_kv_lora_rank, &dt_uv, &off_uv);
-            kont_cu_mla_params_t mp = {
-                off_dkv, off_kr, off_uk, off_uv,
-                B, H, m->n_heads, m->mla_kv_lora_rank, m->mla_qk_nope_dim, m->mla_qk_rope_dim,
-                m->mla_v_head_dim, m->mla_latent_dim, l, m->tokens_per_block, cc->max_blks,
-                cc->arena->bytes_per_block, slot_b, kv_dt, m->rope_neox, m->mla_sparse_topk_blocks,
-                dt_dkv, dt_kr, dt_uk, dt_uv, m->rope_theta, m->rms_eps
-            };
-            const uint8_t *mla_Ws[3] = { w_q, w_dkv, w_kr };
-            float         *mla_Cs[3] = { cc->d_mla_q, cc->d_mla_ckv, cc->d_mla_kpe };
-            const uint32_t mla_Ns[3] = { m->n_heads * q_hd, m->mla_kv_lora_rank, m->mla_qk_rope_dim };
-            const uint32_t mla_ds[3] = { dt_q, dt_dkv, dt_kr };
-            const uint64_t mla_os[3] = { off_q, off_dkv, off_kr };
-            cu_launch_multi_proj_9dt(stream, cc->d_XB, 3u, mla_Ws, mla_Cs, mla_Ns, mla_ds, mla_os, B, H);
-            cu_launch_mla_q_rope_inplace_0ulp(stream, cc->d_mla_q, cc->d_positions, B, m->n_heads,
-                                              m->mla_qk_nope_dim, m->mla_qk_rope_dim, m->rope_neox, m->rope_theta);
-            cu_launch_mla_norm_rope_scatter_0ulp(stream, cc->d_mla_ckv, lw->mla_kv_norm, cc->d_mla_kpe,
-                                                 cc->d_positions, cc->d_page_table, cc->arena->slab_mem,
-                                                 cc->d_mla_lat, mp);
-            if (cc->d_gqa_split_O && cc->d_gqa_split_MS &&
-                kont_dag_cuda_splitk_mla(&cc->active_dag, max_pos, m->mla_sparse_topk_blocks)) {
-                cu_launch_flash_mla_split8_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
-                                                cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
-                                                cc->d_gqa_split_O, cc->d_gqa_split_MS, mp);
-            } else {
-                cu_launch_flash_mla_dsa_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
-                                             cc->arena->slab_mem, cc->d_XB, cc->d_mla_qabs, cc->d_mla_olat,
-                                             cc->d_mla_blk_scores, cc->d_mla_blk_sel, mp);
-            }
+            cu_exec_mla_attention_layer(cc, stream, m, lw, l, B, H, slot_b, kv_dt,
+                                        max_pos, use_lineage_mla, lin_tg_rows, lin_n_groups);
         } else {
-            uint8_t *gqa_slab = is_ssm ? (cc->arena->slab_mem + m->layer_slab_offsets[l]) : cc->arena->slab_mem;
-            uint32_t gqa_layer = is_ssm ? 0u : l;
-            uint32_t dt_q, dt_k, dt_v; uint64_t off_q, off_k, off_v;
-            const uint8_t *wq = cu_wt_ptr_and_meta(cc, &lw->wt_q, lw->wq, H,  H, &dt_q, &off_q);
-            const uint8_t *wk = cu_wt_ptr_and_meta(cc, &lw->wt_k, lw->wk, KV, H, &dt_k, &off_k);
-            const uint8_t *wv = cu_wt_ptr_and_meta(cc, &lw->wt_v, lw->wv, KV, H, &dt_v, &off_v);
-            const uint8_t *qkv_Ws[3] = { wq, wk, wv };
-            float         *qkv_Cs[3] = { cc->d_Q, cc->d_K, cc->d_V };
-            const uint32_t qkv_Ns[3] = { H, KV, KV };
-            const uint32_t qkv_ds[3] = { dt_q, dt_k, dt_v };
-            const uint64_t qkv_os[3] = { off_q, off_k, off_v };
-            cu_launch_multi_proj_9dt(stream, cc->d_XB, 3u, qkv_Ws, qkv_Cs, qkv_Ns, qkv_ds, qkv_os, B, H);
-            cu_launch_gqa_rope_scatter_0ulp(stream, cc->d_Q, cc->d_K, cc->d_V, gqa_slab,
-                                            cc->d_page_table, cc->d_positions,
-                                            lw->bq, lw->bk, lw->bv, lw->q_norm, lw->k_norm,
-                                            B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                                            gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
-                                            cc->max_blks, kv_dt, m->has_qkv_bias, m->has_qk_norm,
-                                            m->rope_neox, m->rope_theta, m->rms_eps);
-            if (use_lineage_gqa) {
-                cu_launch_flash_gqa_lineage_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
-                                                 cc->d_lin_rows, cc->d_lin_sh_blks, cc->d_XB,
-                                                 B, lin_tg_rows, lin_n_groups, H, KV,
-                                                 m->n_heads, m->n_kv_heads, m->head_dim,
-                                                 gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block,
-                                                 slot_b, cc->max_blks, kv_dt);
-            } else if (use_splitk_gqa) {
-                cu_launch_flash_gqa_split8_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
-                                                cc->d_gqa_split_O, cc->d_gqa_split_MS, cc->d_XB,
-                                                B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                                                gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
-            } else {
-                cu_launch_flash_gqa_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
-                                         cc->d_XB, B, H, KV, m->n_heads, m->n_kv_heads, m->head_dim,
-                                         gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b, cc->max_blks, kv_dt);
-            }
-                }
+            cu_exec_gqa_attention_layer(cc, stream, m, lw, l, B, H, KV, slot_b, kv_dt,
+                                        is_ssm, use_lineage_gqa, use_splitk_gqa, lin_tg_rows, lin_n_groups);
+        }
             } else if (op == KONT_GRAPH_OP_O_PROJ) {
                 uint32_t o_k = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : H;
                 const float *o_in = is_ssm_layer ? cc->d_ssm_o : cc->d_XB;

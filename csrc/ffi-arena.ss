@@ -56,7 +56,8 @@
   c-kont-epoch-ledger-read c-kont-epoch-ledger-persist
   ;; Lock-Free SPSC Ring, Bitset & Byte-Level DFA
   c-kont-dfa-create c-kont-dfa-destroy c-kont-dfa-num-states c-kont-dfa-start-state
-  c-kont-dfa-cached-masks c-kont-dfa-set-accept c-kont-dfa-set-trans
+  c-kont-dfa-cached-masks c-kont-dfa-vocab-size c-kont-dfa-cas-race-losses
+  c-kont-dfa-set-accept c-kont-dfa-set-trans
   c-kont-dfa-set-trans-range c-kont-dfa-is-accept c-kont-dfa-match-utf8
   c-kont-dfa-step-token c-kont-dfa-get-state-mask
   c-kont-ring-create c-kont-ring-destroy c-kont-ring-enqueue c-kont-ring-dequeue-checksum
@@ -169,6 +170,8 @@
   c-kont-dfa-num-states
   c-kont-dfa-start-state
   c-kont-dfa-cached-masks
+  c-kont-dfa-vocab-size
+  c-kont-dfa-cas-race-losses
   c-kont-dfa-set-accept
   c-kont-dfa-set-trans
   c-kont-dfa-set-trans-range
@@ -342,6 +345,8 @@
               c-kont-dfa-num-states
               c-kont-dfa-start-state
               c-kont-dfa-cached-masks
+              c-kont-dfa-vocab-size
+              c-kont-dfa-cas-race-losses
               c-kont-dfa-set-accept
               c-kont-dfa-set-trans
               c-kont-dfa-set-trans-range
@@ -484,6 +489,8 @@
   (define c-kont-dfa-num-states (c-lambda (kont_dfa_t*) unsigned-int32 "kont_dfa_num_states"))
   (define c-kont-dfa-start-state (c-lambda (kont_dfa_t*) int32 "kont_dfa_start_state"))
   (define c-kont-dfa-cached-masks (c-lambda (kont_dfa_t*) unsigned-int32 "kont_dfa_cached_masks"))
+  (define c-kont-dfa-vocab-size (c-lambda (kont_dfa_t*) unsigned-int32 "kont_dfa_vocab_size"))
+  (define c-kont-dfa-cas-race-losses (c-lambda (kont_dfa_t*) unsigned-int32 "kont_dfa_cas_race_losses"))
   (define c-kont-dfa-set-accept (c-lambda (kont_dfa_t* int32 int32) void "kont_dfa_set_accept"))
   (define c-kont-dfa-set-trans (c-lambda (kont_dfa_t* int32 unsigned-int32 int32) void "kont_dfa_set_trans"))
   (define c-kont-dfa-set-trans-range (c-lambda (kont_dfa_t* int32 unsigned-int32 unsigned-int32 int32) void "kont_dfa_set_trans_range"))

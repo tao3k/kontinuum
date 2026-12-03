@@ -41,6 +41,7 @@
         +dag-cuda-lineage-gqa+
         +dag-cuda-splitk-mla+
         +dag-cuda-gdn-state-q8+
+        +dag-cuda-lineage-mla+
         +dag-fast-only-flags-mask+
         +dag-scheme-owned+
         +dag-known-flags-mask+
@@ -97,6 +98,7 @@
 (def +dag-cuda-lineage-gqa+        16777216)   ;; (1 << 24) 0-ULP CUDA Lineage-Batched Shared-Prefix Flash-GQA
 (def +dag-cuda-splitk-mla+         33554432)   ;; (1 << 25) 0-ULP CUDA 2-Pass Split-8 Bounded-SMEM Flash-MLA
 (def +dag-cuda-gdn-state-q8+       67108864)   ;; (1 << 26) FastCommodity only: CUDA Split-SoA Q8_0 GDN state DRAM
+(def +dag-cuda-lineage-mla+        134217728)  ;; (1 << 27) 0-ULP CUDA Lineage-Batched Shared-Prefix Flash-MLA
 (def +dag-scheme-owned+            #x80000000) ;; (1 << 31)
 
 (def +dag-fast-only-flags-mask+
@@ -127,7 +129,8 @@
                +dag-cuda-ptq1-q2t+
                +dag-metal-mmap-weights+
                +dag-cuda-lineage-gqa+
-               +dag-cuda-splitk-mla+))
+               +dag-cuda-splitk-mla+
+               +dag-cuda-lineage-mla+))
 
 (def +dag-known-flags-mask+
   (bitwise-ior +dag-default-flags+
@@ -598,7 +601,9 @@
                      (env-str-eq? "KONTINUUM_SSM_STATE" "q8")))
         (set! flags (flag-set flags +dag-cuda-gdn-state-q8+)))
       (when (env-str-eq? "KONTINUUM_CUDA_GDN_STATE_Q8" "0")
-        (set! flags (flag-clear flags +dag-cuda-gdn-state-q8+))))
+        (set! flags (flag-clear flags +dag-cuda-gdn-state-q8+)))
+      (when (env-str-eq? "KONTINUUM_CUDA_LINEAGE_MLA" "0")
+        (set! flags (flag-clear flags +dag-cuda-lineage-mla+))))
     ;; Explicit declarative alist overrides (Scheme caller control plane).
     (when (pair? overrides)
       (unless (alist-opt-bool overrides 'cpu-gqa-parallel? #t)
@@ -637,6 +642,8 @@
         (set! flags (flag-clear flags +dag-cuda-lineage-gqa+)))
       (unless (alist-opt-bool overrides 'cuda-splitk-mla? (not is-prefill?))
         (set! flags (flag-clear flags +dag-cuda-splitk-mla+)))
+      (unless (alist-opt-bool overrides 'cuda-lineage-mla? #t)
+        (set! flags (flag-clear flags +dag-cuda-lineage-mla+)))
       (when (alist-opt-bool overrides 'cuda-gdn-state-q8? #f)
         (set! flags (flag-set flags +dag-cuda-gdn-state-q8+)))
       (unless (alist-opt-bool overrides 'cuda-gdn-state-f16? (not audit-0ulp?))
@@ -800,4 +807,5 @@
           (cons "metal_gdn_state_q8" (flag-on? d.flags +dag-metal-gdn-state-q8+))
           (cons "cuda_lineage_gqa" (flag-on? d.flags +dag-cuda-lineage-gqa+))
           (cons "cuda_splitk_mla" (flag-on? d.flags +dag-cuda-splitk-mla+))
-          (cons "cuda_gdn_state_q8" (flag-on? d.flags +dag-cuda-gdn-state-q8+)))))
+          (cons "cuda_gdn_state_q8" (flag-on? d.flags +dag-cuda-gdn-state-q8+))
+          (cons "cuda_lineage_mla" (flag-on? d.flags +dag-cuda-lineage-mla+)))))

@@ -10,6 +10,7 @@
  * unified `safetensors_common` substrate (zero duplicated plumbing).
  */
 
+#include "kont_container_bounds.h"
 #include "safetensors_common.h"
 
 #include <errno.h>
@@ -71,7 +72,11 @@ int kont_hf_dir_is_hybrid_ssm(const char *model_dir) {
 static int ssm_load_qkv_wt(const kont_hf_shards_t *hs, uint32_t layer,
                            kont_weight_tensor_t *wt, uint32_t d_k, uint32_t d_v,
                            uint32_t H, kont_dtype_t target_dt) {
-    const uint32_t d_qkv = 2u * d_k + d_v;
+    uint32_t two_dk = 0u, d_qkv = 0u;
+    if (!kont_mul_u32_checked(2u, d_k, &two_dk) ||
+        !kont_add_u32_checked(two_dk, d_v, &d_qkv) || d_qkv == 0u || H == 0u) {
+        return 0;
+    }
     char tname[160];
     snprintf(tname, sizeof(tname), "model.layers.%u.linear_attn.in_proj_qkv.weight", layer);
     uint32_t sh = 0u;
@@ -79,7 +84,9 @@ static int ssm_load_qkv_wt(const kont_hf_shards_t *hs, uint32_t layer,
     size_t s0 = 0u, s1 = 0u;
     if (kont_hf_shards_find(hs, tname, &sh, dstr, &s0, &s1)) {
         kont_dtype_t src_dt = KONT_DTYPE_F32;
-        if (!kont_st_dtype_str_to_kont(dstr, &src_dt) || s1 < s0 || s1 > hs->shards[sh].data_size) return 0;
+        if (!kont_st_dtype_str_to_kont(dstr, &src_dt)) return 0;
+        size_t need_b = kont_dtype_matrix_bytes(src_dt, d_qkv, H);
+        if (!kont_st_validate_tensor_span(s0, s1, hs->shards[sh].data_size, 1u, need_b)) return 0;
         return kont_st_load_raw_slice_into_wt(wt, hs->shards[sh].data_base + s0, s1 - s0, src_dt,
                                               d_qkv, H, target_dt);
     }
@@ -92,8 +99,11 @@ static int ssm_load_qkv_wt(const kont_hf_shards_t *hs, uint32_t layer,
     for (int p = 0; p < 3; ++p) {
         snprintf(tname, sizeof(tname), "model.layers.%u.linear_attn.in_proj_%s.weight", layer, k_parts[p]);
         if (!kont_hf_shards_find(hs, tname, &shs[p], dstr, &offs0[p], &offs1[p]) ||
-            !kont_st_dtype_str_to_kont(dstr, &dts[p]) ||
-            offs1[p] < offs0[p] || offs1[p] > hs->shards[shs[p]].data_size) {
+            !kont_st_dtype_str_to_kont(dstr, &dts[p])) {
+            return 0;
+        }
+        size_t pneed = kont_dtype_matrix_bytes(dts[p], part_rows[p], H);
+        if (!kont_st_validate_tensor_span(offs0[p], offs1[p], hs->shards[shs[p]].data_size, 1u, pneed)) {
             return 0;
         }
     }
@@ -101,12 +111,13 @@ static int ssm_load_qkv_wt(const kont_hf_shards_t *hs, uint32_t layer,
     if (dts[0] == target_dt && dts[1] == target_dt && dts[2] == target_dt) {
         size_t need_q = kont_dtype_matrix_bytes(target_dt, d_k, H);
         size_t need_v = kont_dtype_matrix_bytes(target_dt, d_v, H);
-        size_t tot    = 2u * need_q + need_v;
+        uint64_t two_q = 0ULL;
         if (need_q == 0u || need_v == 0u ||
-            (offs1[0] - offs0[0]) != need_q || (offs1[1] - offs0[1]) != need_q ||
-            (offs1[2] - offs0[2]) != need_v) {
+            !kont_mul_u64_checked(2ULL, (uint64_t)need_q, &two_q) ||
+            two_q > (uint64_t)SIZE_MAX - (uint64_t)need_v) {
             return 0;
         }
+        size_t tot = (size_t)two_q + need_v;
         uint8_t *buf = kont_alloc_aligned_u8(tot);
         if (!buf) return 0;
         memcpy(buf,               hs->shards[shs[0]].data_base + offs0[0], need_q);
@@ -117,7 +128,13 @@ static int ssm_load_qkv_wt(const kont_hf_shards_t *hs, uint32_t layer,
         return 1;
     }
 
-    float *tmp = (float *)malloc((size_t)d_qkv * H * sizeof(float));
+    uint64_t tot_elems = 0ULL, tot_f32_b = 0ULL;
+    if (!kont_mul_u64_checked((uint64_t)d_qkv, (uint64_t)H, &tot_elems) ||
+        !kont_mul_u64_checked(tot_elems, (uint64_t)sizeof(float), &tot_f32_b) ||
+        tot_f32_b > (uint64_t)SIZE_MAX) {
+        return 0;
+    }
+    float *tmp = (float *)malloc((size_t)tot_f32_b);
     if (!tmp) return 0;
     size_t row_off = 0u;
     int ok = 1;

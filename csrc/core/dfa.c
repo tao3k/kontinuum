@@ -1,8 +1,22 @@
 /* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
  * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
  *
- * Portable C11 Byte-Level DFA Constrained Decoding Engine & Lazy Per-State
- * 152k-Token Bitset Cache.
+ * Portable C11 Byte-Level DFA Constrained Decoding Engine & Lock-Free CAS
+ * Per-State Vocabulary Bitset Cache.
+ *
+ * Concurrency & Fail-Closed Security Invariants:
+ *   1. `num_states` is strictly bounded by `KONT_DFA_MAX_STATES` (65,536) with
+ *      checked allocation sizes so malformed grammars cannot trigger wraparound.
+ *   2. The non-EOS special-token bitmap `is_special` and `vocab_size` are pinned
+ *      immortal and read-only on first mask compilation under `mu`; OOM fails
+ *      closed (returning NULL rather than permitting non-EOS special tokens) and
+ *      subsequent mismatched `vocab_size` calls fail closed (returning NULL).
+ *   3. Cold per-state 152k/248k-token vocabulary scans execute completely lock-free
+ *      into a thread-local `kont_bitset_t` and publish via C11 Release-Acquire
+ *      `atomic_compare_exchange_strong_explicit`; losing threads deterministically
+ *      destroy their local candidate (zero leak, zero UAF) and return the winner.
+ *   4. `kont_dfa_step_token` explicitly bans non-EOS special tokens to maintain
+ *      exact 1-to-1 semantic parity with `kont_dfa_get_state_mask`.
  */
 
 #include "bpe_internal.h"
@@ -18,19 +32,20 @@ struct kont_dfa {
     int32_t                         start_state;
     int32_t                        *trans;             /* num_states * 256, -1 = dead */
     uint8_t                        *accept;            /* num_states */
-    uint8_t                        *is_special;        /* vocab_size bitmap of non-EOS specials */
-    uint32_t                        special_vocab_cap;
-    _Atomic(kont_bitset_t *)       *state_masks;       /* num_states lazy bitsets (SMP-safe) */
+    _Atomic(const uint8_t *)        is_special;        /* immutable pinned vocab_size bitmap */
+    _Atomic uint32_t                vocab_size;        /* 0 until pinned; immutable thereafter */
+    _Atomic(kont_bitset_t *)       *state_masks;       /* num_states lazy bitsets (lock-free CAS) */
     _Atomic uint32_t                cached_masks;
-    uint32_t                        vocab_size;
-    pthread_mutex_t                 mu;
+    _Atomic uint32_t                cas_race_losses;
+    pthread_mutex_t                 mu;                /* guards one-time specials pinning ONLY */
 };
 
 kont_dfa_t *kont_dfa_create(uint32_t num_states, int32_t start_state) {
-    if (num_states == 0 || start_state < 0 || (uint32_t)start_state >= num_states) {
+    if (num_states == 0u || num_states > KONT_DFA_MAX_STATES ||
+        start_state < 0 || (uint32_t)start_state >= num_states) {
         return NULL;
     }
-    kont_dfa_t *dfa = (kont_dfa_t *)calloc(1, sizeof(kont_dfa_t));
+    kont_dfa_t *dfa = (kont_dfa_t *)calloc(1u, sizeof(kont_dfa_t));
     if (!dfa) return NULL;
     size_t tcount = (size_t)num_states * 256u;
     dfa->trans = (int32_t *)malloc(tcount * sizeof(int32_t));
@@ -43,9 +58,12 @@ kont_dfa_t *kont_dfa_create(uint32_t num_states, int32_t start_state) {
         free(dfa);
         return NULL;
     }
-    for (size_t i = 0; i < tcount; ++i) dfa->trans[i] = -1;
-    for (uint32_t i = 0; i < num_states; ++i) atomic_init(&dfa->state_masks[i], NULL);
+    for (size_t i = 0u; i < tcount; ++i) dfa->trans[i] = -1;
+    for (uint32_t i = 0u; i < num_states; ++i) atomic_init(&dfa->state_masks[i], NULL);
+    atomic_init(&dfa->is_special, NULL);
+    atomic_init(&dfa->vocab_size, 0u);
     atomic_init(&dfa->cached_masks, 0u);
+    atomic_init(&dfa->cas_race_losses, 0u);
     pthread_mutex_init(&dfa->mu, NULL);
     dfa->num_states = num_states;
     dfa->start_state = start_state;
@@ -55,14 +73,14 @@ kont_dfa_t *kont_dfa_create(uint32_t num_states, int32_t start_state) {
 void kont_dfa_destroy(kont_dfa_t *dfa) {
     if (!dfa) return;
     if (dfa->state_masks) {
-        for (uint32_t i = 0; i < dfa->num_states; ++i) {
+        for (uint32_t i = 0u; i < dfa->num_states; ++i) {
             kont_bitset_t *m = atomic_load_explicit(&dfa->state_masks[i], memory_order_relaxed);
             if (m) kont_bitset_destroy(m);
         }
         free(dfa->state_masks);
     }
     pthread_mutex_destroy(&dfa->mu);
-    free(dfa->is_special);
+    free((void *)atomic_load_explicit(&dfa->is_special, memory_order_relaxed));
     free(dfa->accept);
     free(dfa->trans);
     free(dfa);
@@ -78,6 +96,14 @@ int32_t kont_dfa_start_state(const kont_dfa_t *dfa) {
 
 uint32_t kont_dfa_cached_masks(const kont_dfa_t *dfa) {
     return dfa ? atomic_load_explicit(&dfa->cached_masks, memory_order_acquire) : 0u;
+}
+
+uint32_t kont_dfa_vocab_size(const kont_dfa_t *dfa) {
+    return dfa ? atomic_load_explicit(&dfa->vocab_size, memory_order_acquire) : 0u;
+}
+
+uint32_t kont_dfa_cas_race_losses(const kont_dfa_t *dfa) {
+    return dfa ? atomic_load_explicit(&dfa->cas_race_losses, memory_order_acquire) : 0u;
 }
 
 void kont_dfa_set_accept(kont_dfa_t *dfa, int32_t state, int32_t is_accept) {
@@ -121,23 +147,47 @@ int32_t kont_dfa_match_utf8(const kont_dfa_t *dfa, const char *utf8) {
     return (int32_t)dfa->accept[s];
 }
 
-static void dfa_ensure_specials(kont_dfa_t *dfa, const kont_tokenizer_t *tok, uint32_t vocab_size) {
-    if (dfa->is_special && dfa->special_vocab_cap >= vocab_size) return;
-    free(dfa->is_special);
-    dfa->is_special = (uint8_t *)calloc(vocab_size, sizeof(uint8_t));
-    if (!dfa->is_special) {
-        dfa->special_vocab_cap = 0;
-        return;
+/* Pin the immutable non-EOS special-token bitmap & `vocab_size` once for the
+ * lifetime of `dfa`. Fails closed (returns NULL) on OOM or any subsequent
+ * call with a mismatched `vocab_size`, preventing silent special-token bypass
+ * and use-after-free during lock-free concurrent vocab scans. */
+static const uint8_t *dfa_pin_specials(kont_dfa_t *dfa,
+                                       const kont_tokenizer_t *tok,
+                                       uint32_t vocab_size) {
+    uint32_t pinned_v = atomic_load_explicit(&dfa->vocab_size, memory_order_acquire);
+    if (pinned_v != 0u) {
+        if (pinned_v != vocab_size) return NULL;
+        return atomic_load_explicit(&dfa->is_special, memory_order_relaxed);
     }
-    dfa->special_vocab_cap = vocab_size;
+
+    pthread_mutex_lock(&dfa->mu);
+    pinned_v = atomic_load_explicit(&dfa->vocab_size, memory_order_relaxed);
+    if (pinned_v != 0u) {
+        const uint8_t *sp = (pinned_v == vocab_size)
+            ? atomic_load_explicit(&dfa->is_special, memory_order_relaxed)
+            : NULL;
+        pthread_mutex_unlock(&dfa->mu);
+        return sp;
+    }
+
+    uint8_t *sp = (uint8_t *)calloc((size_t)vocab_size, sizeof(uint8_t));
+    if (!sp) {
+        pthread_mutex_unlock(&dfa->mu);
+        return NULL;
+    }
     if (tok && tok->specials) {
-        for (uint32_t i = 0; i < tok->num_specials; ++i) {
+        for (uint32_t i = 0u; i < tok->num_specials; ++i) {
             int32_t sid = tok->specials[i].id;
             if (sid >= 0 && (uint32_t)sid < vocab_size && sid != tok->eos_id) {
-                dfa->is_special[sid] = 1u;
+                sp[sid] = 1u;
             }
         }
     }
+    atomic_store_explicit(&dfa->is_special, sp, memory_order_relaxed);
+    /* Release store publishes `sp` contents + pointer before `vocab_size != 0`. */
+    atomic_store_explicit(&dfa->vocab_size, vocab_size, memory_order_release);
+    pthread_mutex_unlock(&dfa->mu);
+    return sp;
 }
 
 int32_t kont_dfa_step_token(const kont_dfa_t *dfa,
@@ -149,12 +199,18 @@ int32_t kont_dfa_step_token(const kont_dfa_t *dfa,
         return dfa->accept[state] ? state : -1;
     }
     if (token_id < 0 || (uint32_t)token_id >= tok->num_tokens) return -1;
+    /* Reject non-EOS special tokens to maintain 1-to-1 parity with `kont_dfa_get_state_mask`. */
+    if (tok->specials && tok->num_specials > 0u) {
+        for (uint32_t i = 0u; i < tok->num_specials; ++i) {
+            if (tok->specials[i].id == token_id) return -1;
+        }
+    }
     const char *piece = tok->id_to_utf8[token_id];
     uint32_t plen = tok->id_to_utf8_len[token_id];
     if (!piece || plen == 0u) return -1;
     int32_t s = state;
     const int32_t *trans = dfa->trans;
-    for (uint32_t j = 0; j < plen; ++j) {
+    for (uint32_t j = 0u; j < plen; ++j) {
         uint8_t b = (uint8_t)piece[j];
         s = trans[(size_t)s * 256u + b];
         if (s < 0) return -1;
@@ -169,28 +225,30 @@ kont_bitset_t *kont_dfa_get_state_mask(kont_dfa_t *dfa,
     if (!dfa || !tok || vocab_size == 0u) return NULL;
     if (state < 0 || (uint32_t)state >= dfa->num_states) return NULL;
 
-    /* Lock-free fast path on cache hit (acquire pairs with release store below). */
+    /* Lock-free fast path on cache hit: validate pinned `vocab_size` fail-closed. */
     kont_bitset_t *cached = atomic_load_explicit(&dfa->state_masks[state], memory_order_acquire);
     if (cached != NULL) {
+        uint32_t pinned_v = atomic_load_explicit(&dfa->vocab_size, memory_order_acquire);
+        if (pinned_v != vocab_size || cached->vocab_size != vocab_size) return NULL;
         return cached;
     }
 
-    pthread_mutex_lock(&dfa->mu);
-    cached = atomic_load_explicit(&dfa->state_masks[state], memory_order_relaxed);
+    /* One-time immutable specials pinning (lock-free after the first call on `dfa`). */
+    const uint8_t *specials = dfa_pin_specials(dfa, tok, vocab_size);
+    if (!specials) return NULL;
+
+    /* Re-check after specials pin in case another worker already published `state`. */
+    cached = atomic_load_explicit(&dfa->state_masks[state], memory_order_acquire);
     if (cached != NULL) {
-        pthread_mutex_unlock(&dfa->mu);
-        return cached;
+        return (cached->vocab_size == vocab_size) ? cached : NULL;
     }
 
+    /* Completely lock-free vocab scan into thread-local `kont_bitset_t`:
+     * multiple True-SMP cores compile distinct cold states simultaneously! */
     kont_bitset_t *bs = kont_bitset_create(vocab_size);
-    if (!bs) {
-        pthread_mutex_unlock(&dfa->mu);
-        return NULL;
-    }
+    if (!bs) return NULL;
     kont_bitset_clear_all(bs);
 
-    dfa_ensure_specials(dfa, tok, vocab_size);
-    const uint8_t *specials = dfa->is_special;
     const int32_t *trans = dfa->trans;
     const int32_t *row0 = trans + (size_t)state * 256u;
     const uint32_t lim = (tok->num_tokens < vocab_size) ? tok->num_tokens : vocab_size;
@@ -200,14 +258,14 @@ kont_bitset_t *kont_dfa_get_state_mask(kont_dfa_t *dfa,
         kont_bitset_allow(bs, (uint32_t)eos);
     }
 
-    for (uint32_t id = 0; id < lim; ++id) {
+    for (uint32_t id = 0u; id < lim; ++id) {
         if ((int32_t)id == eos) continue;
-        if (specials && specials[id]) continue;
+        if (specials[id]) continue;
         const char *piece = tok->id_to_utf8[id];
         uint32_t plen = tok->id_to_utf8_len[id];
         if (!piece || plen == 0u) continue;
 
-        /* Fast reject on byte 0 (eliminates >90% of 152k vocab in 1 load). */
+        /* Fast reject on byte 0 (eliminates >90% of 152k/248k vocab in 1 load). */
         int32_t s = row0[(uint8_t)piece[0]];
         if (s < 0) continue;
 
@@ -220,12 +278,18 @@ kont_bitset_t *kont_dfa_get_state_mask(kont_dfa_t *dfa,
         }
     }
 
-    /* Fail-closed: if no token transitions cleanly and `state` is non-accepting,
-     * return the honestly empty bitset (`popcount == 0`) so callers terminate
-     * with `constraint_unsat` rather than falsely accepting EOS. */
-    dfa->vocab_size = vocab_size;
-    atomic_store_explicit(&dfa->state_masks[state], bs, memory_order_release);
-    atomic_fetch_add_explicit(&dfa->cached_masks, 1u, memory_order_release);
-    pthread_mutex_unlock(&dfa->mu);
-    return bs;
+    /* Lock-free Release-Acquire CAS publication: exactly one winner installs its
+     * bitset into `state_masks[state]`; any concurrent loser destroys its local
+     * candidate deterministically (zero leak, zero UAF) and returns the winner. */
+    kont_bitset_t *expected = NULL;
+    if (atomic_compare_exchange_strong_explicit(
+            &dfa->state_masks[state], &expected, bs,
+            memory_order_release, memory_order_acquire)) {
+        atomic_fetch_add_explicit(&dfa->cached_masks, 1u, memory_order_release);
+        return bs;
+    }
+
+    kont_bitset_destroy(bs);
+    atomic_fetch_add_explicit(&dfa->cas_race_losses, 1u, memory_order_relaxed);
+    return (expected && expected->vocab_size == vocab_size) ? expected : NULL;
 }

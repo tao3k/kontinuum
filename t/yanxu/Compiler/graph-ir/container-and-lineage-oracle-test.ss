@@ -260,8 +260,8 @@
                                     (lowered-dag-metal-fused-swiglu-max-b dag)
                                     (lowered-dag-metal-multi-proj-max-b dag)
                                     (lowered-dag-cuda-graph-max-batch dag)))
-                         ;; Forge unknown bit 27 and verify fail-closed rejection
-                         (unk-flags (bitwise-ior flags (arithmetic-shift 1 27)))
+                         ;; Forge unknown bit 28 and verify fail-closed rejection
+                         (unk-flags (bitwise-ior flags (arithmetic-shift 1 28)))
                          (unk-dig   (scheme-dag-digest-fnv64
                                       unk-flags
                                       (lowered-dag-cpu-gqa-min-ops dag)

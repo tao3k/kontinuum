@@ -18,7 +18,7 @@ empirical evaluation reports for Kontinuum.
 
 * Architecture Decision Records ([[file:../dev/architecture/README.org][Living Architecture Index]])
 
-- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 76 architecture specs, ADRs & audits)]]
+- [[file:../dev/architecture/README.org][Living Architecture Specification Index (all 78 architecture specs, ADRs & audits)]]
 - [[file:../dev/architecture/six-layer-decoupled-foundation.org][Six-Layer Decoupled Foundation]]
 - [[file:../dev/architecture/adr-0002-native-c-cuda-vs-rust-sidecar.org][ADR 0002 — Direct Native C11 / Accelerator Substrate (Zero Rust Sidecar)]]
 - [[file:../dev/architecture/adr-0003-scheme-unified-tile-ir-vs-tilelang.org][ADR 0003 — Unified Scheme Tile Programming System]]
@@ -79,6 +79,7 @@ empirical evaluation reports for Kontinuum.
 - [[file:../dev/architecture/adr-0049-plas-scheduler-failclosed-and-smp-multishard.org][ADR 0049 — Autellix PLAS Scheduler & Radix LRU Fail-Closed C11 Hardening, Zero-Alloc Multi-Shard True-SMP Scheduling (3.62x) & CBMC #31]]
 - [[file:../dev/architecture/runtime/frontier-loaders-tier3-smp-and-cuda-split-mla-q8.org][Runtime — Frontier Mixed-Precision Safetensors Security, Persistent-Pool True-SMP Tier-3 SHA-256 Disk KV, CUDA Split-8 Flash-MLA & Split-SoA Q8_0 GDN State]]
 - [[file:../dev/architecture/adr-0050-dtype-traits-failclosed-and-smp-quantization.org][ADR 0050 — Universal 12-Dtype Traits Fail-Closed C11 Hardening, Bit-Exact IEEE-754 MXFP4 SMP Quantization (3.98x) & CBMC #35]]
+- [[file:../dev/architecture/runtime/dfa-lockfree-cas-lineage-mla-and-format-bounds.org][Runtime — Lock-Free CAS Byte-DFA, Persistent-Pool True-SMP Shared-DFA Pre-Compilation, CUDA Lineage-Batched Flash-MLA & Frontier Safetensors Bounds]]
 - [[file:../dev/architecture/kontinuum-architecture-audit.org][Frontier Literature & Architecture Audit]]
 
 * Formal Verification & Empirical Evidence
