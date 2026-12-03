@@ -514,10 +514,12 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         const uint32_t bh_len = B * H;
         const uint32_t bf_len = B * F;
 
-        /* Declarative `ModelSpec` Graph IR execution driver.
-         * Layer dispatch walks `mc->spec.layer_ops[0 .. layer_op_count - 1]`
-         * derived strictly from loaded tensor geometry (`ModelSpecDecoupling.lean`). */
-        const kont_model_spec_t *spec = &mc->spec;
+        /* Declarative `ModelSpec` Graph IR execution driver (ADR-0051 Scheme-driven QKV). */
+        kont_model_spec_t eff_spec_buf = mc->spec;
+        kont_model_spec_apply_dag(&eff_spec_buf, &mc->active_dag);
+        const kont_model_spec_t *spec = &eff_spec_buf;
+        bc->last_layer_op_count = spec->layer_op_count;
+        bc->last_spec_topology_digest = spec->topology_digest_fnv64;
         if ((spec->attn_kind == KONT_ATTN_MLA_LATENT ||
              spec->attn_kind == KONT_ATTN_MLA_SPARSE_DSA) && mc->mla_moe_ext) {
             id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);
@@ -546,6 +548,7 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
             int layer_done = 0;
             for (uint32_t oi = 0u; oi < spec->layer_op_count && !layer_done; ++oi) {
                 mc->spec_op_dispatches += 1ULL;
+                bc->spec_op_dispatches += 1ULL;
                 switch (spec->layer_ops[oi]) {
                 case KONT_GRAPH_OP_RMSNORM_ATT:
                     /* Layer 0 pre-attention norm; layers > 0 already fused into prev RESIDUAL_ADD. */
@@ -605,6 +608,15 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     }
                     break;
                 }
+                case KONT_GRAPH_OP_Q_PROJ:
+                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, ml->wq_off, mc->buf_Q, ml->wq_dt, ml->wq_scale_off, B, H, H, deterministic_gemm);
+                    break;
+                case KONT_GRAPH_OP_K_PROJ:
+                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, ml->wk_off, mc->buf_K, ml->wk_dt, ml->wk_scale_off, B, KV, H, deterministic_gemm);
+                    break;
+                case KONT_GRAPH_OP_V_PROJ:
+                    encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, ml->wv_off, mc->buf_V, ml->wv_dt, ml->wv_scale_off, B, KV, H, deterministic_gemm);
+                    break;
                 case KONT_GRAPH_OP_QK_NORM:
                     if (ml->q_norm && ml->k_norm) {
                         id<MTLComputeCommandEncoder> enc = ensure_enc(cb, &active_enc);

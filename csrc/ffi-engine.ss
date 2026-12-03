@@ -9,41 +9,35 @@
 ;;; `:tao3k/kontinuum/csrc/ffi-verify`; both are re-exported transparently by
 ;;; `:tao3k/kontinuum/csrc/ffi`.
 
+(import :tao3k/kontinuum/csrc/ffi-model-props-gen)
+
 (export
+  (import: :tao3k/kontinuum/csrc/ffi-model-props-gen)
   ;; Dtype, Format, Backend & 6-Tuple Kernel Registry
   c-kont-dtype-name c-kont-dtype-parse c-kont-dtype-is-quantized c-kont-dtype-supports-0ulp
   c-kont-format-probe c-kont-format-parse c-kont-format-name
   c-kont-backend-parse c-kont-backend-name-of c-kont-backend-available
   c-kont-backend-device-name c-kont-backend-has-unified-memory c-kont-backend-working-set-mb
   c-kont-registry-kernel-count c-kont-registry-lookup-name
-  ;; Universal Model & Batch Staging
+  ;; Universal Model & Batch Staging (23 read-only getters generated in ffi-model-props-gen.ss)
   c-kont-model-create c-kont-model-load c-kont-model-destroy
-  c-kont-model-kv-block-bytes c-kont-kv-slot-bytes c-kont-mla-slot-bytes
-  c-kont-model-kv-dtype c-kont-model-set-kv-dtype
+  c-kont-kv-slot-bytes c-kont-mla-slot-bytes
+  c-kont-model-set-kv-dtype
   c-kont-model-create-mla-moe c-kont-model-create-gqa-moe
-  c-kont-model-mla-latent-dim c-kont-model-mla-sparse-topk-blocks
-  c-kont-model-set-mla-sparse-topk-blocks c-kont-model-moe-routing-kind
+  c-kont-model-set-mla-sparse-topk-blocks
   c-kont-model-set-moe-routing-kind
-  c-kont-model-n-routed-experts c-kont-model-n-experts-per-tok
-  c-kont-model-tokens-per-block c-kont-model-n-layers
-  c-kont-model-hidden-dim c-kont-model-vocab-size c-kont-model-weight-dtype
-  c-kont-model-state-kind c-kont-model-prefix-align-pos
+  c-kont-model-prefix-align-pos
   c-kont-model-prefix-keep-blocks c-kont-model-prefix-publish-tokens
-  c-kont-model-arch-name c-kont-model-name c-kont-model-has-qk-norm
+  c-kont-model-arch-name c-kont-model-name
   c-kont-model-save-safetensors c-kont-model-load-safetensors
   c-kont-model-save-gguf
   c-kont-model-save-safetensors-dir
   c-kont-model-save-safetensors-fp8-block-dir
-  c-kont-model-create-hybrid-ssm c-kont-model-ssm-n-heads
-  c-kont-model-ssm-head-k-dim c-kont-model-ssm-head-v-dim
-  c-kont-model-ssm-conv-kernel c-kont-model-ssm-n-layers
-  c-kont-model-layer-kind c-kont-model-ssm-snapshot-bytes
+  c-kont-model-create-hybrid-ssm
+  c-kont-model-layer-kind
   c-kont-model-save-hybrid-ssm-safetensors-dir
   c-kont-model-save-hybrid-ssm-fp8-block-dir
   c-kont-model-save-mxfp4-safetensors-dir
-  c-kont-model-logical-cache-slots
-  c-kont-model-loop-passes
-  c-kont-model-loop-max-passes
   c-kont-model-attach-synthetic-looped-adapter
   c-kont-model-load-looped-adapter
   c-kont-model-set-loop-passes
@@ -56,6 +50,7 @@
   c-kont-batch-push c-kont-batch-push-unmasked
   c-kont-batch-push-ex c-kont-batch-push-unmasked-ex
   c-kont-batch-exec c-kont-batch-result-token c-kont-batch-size
+  c-kont-batch-last-layer-op-count c-kont-batch-spec-op-dispatches c-kont-batch-last-spec-topology-digest
   ;; Unified Backend-Agnostic Inference Engine
   c-kont-engine-create c-kont-engine-destroy c-kont-engine-backend-id
   c-kont-engine-backend-name c-kont-engine-device-name
@@ -128,51 +123,28 @@
   c-kont-model-create
   c-kont-model-load
   c-kont-model-destroy
-  c-kont-model-kv-block-bytes
   c-kont-kv-slot-bytes
   c-kont-mla-slot-bytes
-  c-kont-model-kv-dtype
   c-kont-model-set-kv-dtype
   c-kont-model-create-mla-moe
   c-kont-model-create-gqa-moe
-  c-kont-model-mla-latent-dim
-  c-kont-model-mla-sparse-topk-blocks
   c-kont-model-set-mla-sparse-topk-blocks
-  c-kont-model-moe-routing-kind
   c-kont-model-set-moe-routing-kind
-  c-kont-model-n-routed-experts
-  c-kont-model-n-experts-per-tok
-  c-kont-model-tokens-per-block
-  c-kont-model-n-layers
-  c-kont-model-hidden-dim
-  c-kont-model-vocab-size
-  c-kont-model-weight-dtype
-  c-kont-model-state-kind
   c-kont-model-prefix-align-pos
   c-kont-model-prefix-keep-blocks
   c-kont-model-prefix-publish-tokens
   c-kont-model-arch-name
   c-kont-model-name
-  c-kont-model-has-qk-norm
   c-kont-model-save-safetensors
   c-kont-model-load-safetensors
   c-kont-model-save-gguf
   c-kont-model-save-safetensors-dir
   c-kont-model-save-safetensors-fp8-block-dir
   c-kont-model-create-hybrid-ssm
-  c-kont-model-ssm-n-heads
-  c-kont-model-ssm-head-k-dim
-  c-kont-model-ssm-head-v-dim
-  c-kont-model-ssm-conv-kernel
-  c-kont-model-ssm-n-layers
   c-kont-model-layer-kind
-  c-kont-model-ssm-snapshot-bytes
   c-kont-model-save-hybrid-ssm-safetensors-dir
   c-kont-model-save-hybrid-ssm-fp8-block-dir
   c-kont-model-save-mxfp4-safetensors-dir
-  c-kont-model-logical-cache-slots
-  c-kont-model-loop-passes
-  c-kont-model-loop-max-passes
   c-kont-model-attach-synthetic-looped-adapter
   c-kont-model-load-looped-adapter
   c-kont-model-set-loop-passes
@@ -194,6 +166,9 @@
   c-kont-batch-exec
   c-kont-batch-result-token
   c-kont-batch-size
+  c-kont-batch-last-layer-op-count
+  c-kont-batch-spec-op-dispatches
+  c-kont-batch-last-spec-topology-digest
   c-kont-engine-create
   c-kont-engine-destroy
   c-kont-engine-backend-id
@@ -504,51 +479,28 @@
               c-kont-model-create
               c-kont-model-load
               c-kont-model-destroy
-              c-kont-model-kv-block-bytes
               c-kont-kv-slot-bytes
               c-kont-mla-slot-bytes
-              c-kont-model-kv-dtype
               c-kont-model-set-kv-dtype
               c-kont-model-create-mla-moe
               c-kont-model-create-gqa-moe
-              c-kont-model-mla-latent-dim
-              c-kont-model-mla-sparse-topk-blocks
               c-kont-model-set-mla-sparse-topk-blocks
-              c-kont-model-moe-routing-kind
               c-kont-model-set-moe-routing-kind
-              c-kont-model-n-routed-experts
-              c-kont-model-n-experts-per-tok
-              c-kont-model-tokens-per-block
-              c-kont-model-n-layers
-              c-kont-model-hidden-dim
-              c-kont-model-vocab-size
-              c-kont-model-weight-dtype
-              c-kont-model-state-kind
               c-kont-model-prefix-align-pos
               c-kont-model-prefix-keep-blocks
               c-kont-model-prefix-publish-tokens
               c-kont-model-arch-name
               c-kont-model-name
-              c-kont-model-has-qk-norm
               c-kont-model-save-safetensors
               c-kont-model-load-safetensors
               c-kont-model-save-gguf
               c-kont-model-save-safetensors-dir
               c-kont-model-save-safetensors-fp8-block-dir
               c-kont-model-create-hybrid-ssm
-              c-kont-model-ssm-n-heads
-              c-kont-model-ssm-head-k-dim
-              c-kont-model-ssm-head-v-dim
-              c-kont-model-ssm-conv-kernel
-              c-kont-model-ssm-n-layers
               c-kont-model-layer-kind
-              c-kont-model-ssm-snapshot-bytes
               c-kont-model-save-hybrid-ssm-safetensors-dir
               c-kont-model-save-hybrid-ssm-fp8-block-dir
               c-kont-model-save-mxfp4-safetensors-dir
-              c-kont-model-logical-cache-slots
-              c-kont-model-loop-passes
-              c-kont-model-loop-max-passes
               c-kont-model-attach-synthetic-looped-adapter
               c-kont-model-load-looped-adapter
               c-kont-model-set-loop-passes
@@ -570,6 +522,9 @@
               c-kont-batch-exec
               c-kont-batch-result-token
               c-kont-batch-size
+              c-kont-batch-last-layer-op-count
+              c-kont-batch-spec-op-dispatches
+              c-kont-batch-last-spec-topology-digest
               c-kont-engine-create
               c-kont-engine-destroy
               c-kont-engine-backend-id
@@ -695,10 +650,8 @@
     (c-lambda (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32)
               kont_model_t* "kont_model_load"))
   (define c-kont-model-destroy (c-lambda (kont_model_t*) void "kont_model_destroy"))
-  (define c-kont-model-kv-block-bytes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_kv_block_bytes"))
   (define c-kont-kv-slot-bytes (c-lambda (unsigned-int32 unsigned-int32) unsigned-int32 "kont_kv_slot_bytes"))
   (define c-kont-mla-slot-bytes (c-lambda (unsigned-int32 unsigned-int32) unsigned-int32 "kont_mla_slot_bytes"))
-  (define c-kont-model-kv-dtype (c-lambda (kont_model_t*) unsigned-int32 "kont_model_kv_dtype"))
   (define c-kont-model-set-kv-dtype (c-lambda (kont_model_t* int32) int32 "kont_model_set_kv_dtype"))
   (define c-kont-model-create-mla-moe
     (c-lambda (unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
@@ -710,25 +663,13 @@
                unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
                unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64)
               kont_model_t* "kont_model_create_gqa_moe"))
-  (define c-kont-model-mla-latent-dim (c-lambda (kont_model_t*) unsigned-int32 "kont_model_mla_latent_dim"))
-  (define c-kont-model-mla-sparse-topk-blocks (c-lambda (kont_model_t*) unsigned-int32 "kont_model_mla_sparse_topk_blocks"))
   (define c-kont-model-set-mla-sparse-topk-blocks (c-lambda (kont_model_t* unsigned-int32) int32 "kont_model_set_mla_sparse_topk_blocks"))
-  (define c-kont-model-moe-routing-kind (c-lambda (kont_model_t*) unsigned-int32 "kont_model_moe_routing_kind"))
   (define c-kont-model-set-moe-routing-kind (c-lambda (kont_model_t* unsigned-int32) int32 "kont_model_set_moe_routing_kind"))
-  (define c-kont-model-n-routed-experts (c-lambda (kont_model_t*) unsigned-int32 "kont_model_n_routed_experts"))
-  (define c-kont-model-n-experts-per-tok (c-lambda (kont_model_t*) unsigned-int32 "kont_model_n_experts_per_tok"))
-  (define c-kont-model-tokens-per-block (c-lambda (kont_model_t*) unsigned-int32 "kont_model_tokens_per_block"))
-  (define c-kont-model-n-layers (c-lambda (kont_model_t*) unsigned-int32 "kont_model_n_layers"))
-  (define c-kont-model-hidden-dim (c-lambda (kont_model_t*) unsigned-int32 "kont_model_hidden_dim"))
-  (define c-kont-model-vocab-size (c-lambda (kont_model_t*) unsigned-int32 "kont_model_vocab_size"))
-  (define c-kont-model-weight-dtype (c-lambda (kont_model_t*) unsigned-int32 "kont_model_weight_dtype"))
-  (define c-kont-model-state-kind (c-lambda (kont_model_t*) unsigned-int32 "kont_model_state_kind"))
   (define c-kont-model-prefix-align-pos (c-lambda (kont_model_t* unsigned-int32 unsigned-int32) unsigned-int32 "kont_model_prefix_align_pos"))
   (define c-kont-model-prefix-keep-blocks (c-lambda (kont_model_t* unsigned-int32) unsigned-int32 "kont_model_prefix_keep_blocks"))
   (define c-kont-model-prefix-publish-tokens (c-lambda (kont_model_t* unsigned-int32) unsigned-int32 "kont_model_prefix_publish_tokens"))
   (define c-kont-model-arch-name (c-lambda (kont_model_t*) nonnull-char-string "kont_model_arch_name_shim"))
   (define c-kont-model-name (c-lambda (kont_model_t*) nonnull-char-string "kont_model_name_shim"))
-  (define c-kont-model-has-qk-norm (c-lambda (kont_model_t*) unsigned-int32 "kont_model_has_qk_norm"))
   (define c-kont-model-save-safetensors (c-lambda (kont_model_t* nonnull-char-string) int32 "kont_model_save_safetensors"))
   (define c-kont-model-load-safetensors
     (c-lambda (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32
@@ -744,13 +685,7 @@
                unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
                unsigned-int32 unsigned-int32 unsigned-int64)
               kont_model_t* "kont_model_create_hybrid_ssm"))
-  (define c-kont-model-ssm-n-heads (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_n_heads"))
-  (define c-kont-model-ssm-head-k-dim (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_head_k_dim"))
-  (define c-kont-model-ssm-head-v-dim (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_head_v_dim"))
-  (define c-kont-model-ssm-conv-kernel (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_conv_kernel"))
-  (define c-kont-model-ssm-n-layers (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_n_layers"))
   (define c-kont-model-layer-kind (c-lambda (kont_model_t* unsigned-int32) unsigned-int32 "kont_model_layer_kind"))
-  (define c-kont-model-ssm-snapshot-bytes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_ssm_snapshot_bytes"))
   (define c-kont-model-save-hybrid-ssm-safetensors-dir (c-lambda (kont_model_t* nonnull-char-string int32 int32 int32) int32 "kont_model_save_hybrid_ssm_safetensors_dir"))
   (define c-kont-model-save-hybrid-ssm-fp8-block-dir (c-lambda (kont_model_t* nonnull-char-string unsigned-int32 unsigned-int32 int32 int32) int32 "kont_model_save_hybrid_ssm_fp8_block_dir"))
   (define c-kont-model-save-mxfp4-safetensors-dir (c-lambda (kont_model_t* nonnull-char-string) int32 "kont_model_save_mxfp4_safetensors_dir"))
@@ -758,9 +693,6 @@
     const float *sp = (signs_obj == ___FAL) ? NULL : ___CAST(const float *, ___BODY_AS(signs_obj, ___tF32VECTOR));
     return kont_model_set_hadamard(m, block_size, sp);
   }")
-  (define c-kont-model-logical-cache-slots (c-lambda (kont_model_t*) unsigned-int32 "kont_model_logical_cache_slots"))
-  (define c-kont-model-loop-passes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_loop_passes"))
-  (define c-kont-model-loop-max-passes (c-lambda (kont_model_t*) unsigned-int32 "kont_model_loop_max_passes"))
   (define c-kont-model-attach-synthetic-looped-adapter
     (c-lambda (kont_model_t* unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32
                unsigned-int32 unsigned-int32 unsigned-int32 float32 unsigned-int32
@@ -794,6 +726,9 @@
   (define c-kont-batch-exec (c-lambda (kont_model_t* kont_batch_ctx_t* int32) int32 "kont_batch_exec"))
   (define c-kont-batch-result-token (c-lambda (kont_batch_ctx_t* unsigned-int32) int32 "kont_batch_result_token"))
   (define c-kont-batch-size (c-lambda (kont_batch_ctx_t*) unsigned-int32 "kont_batch_size"))
+  (define c-kont-batch-last-layer-op-count (c-lambda (kont_batch_ctx_t*) unsigned-int32 "kont_batch_last_layer_op_count"))
+  (define c-kont-batch-spec-op-dispatches (c-lambda (kont_batch_ctx_t*) unsigned-int64 "kont_batch_spec_op_dispatches"))
+  (define c-kont-batch-last-spec-topology-digest (c-lambda (kont_batch_ctx_t*) unsigned-int64 "kont_batch_last_spec_topology_digest"))
 
   (define c-kont-engine-create
     (c-lambda (nonnull-char-string kont_model_t* kont_arena_t* unsigned-int32 unsigned-int32)

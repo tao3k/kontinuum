@@ -23,6 +23,8 @@
 
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/csrc/ffi
+        (only-in :tao3k/kontinuum/models/oracles/spec-batch-oracles
+                 oracle-spec-mask-resolve)
         :tao3k/kontinuum/server/smp-pool
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/sampler-config
@@ -31,8 +33,18 @@
 (export smp-exec-spec-wave-core!
         smp-exec-coalesced-spec-wave!
         smp-verify-spec-logits-f32!
+        smp-spec-resolve-mask-outcome
         smp-parallel-spec-verify-waves-count
         smp-spec-verify-reset-metrics!)
+
+;; Unified 4-state speculative mask resolution rule (ADR-0051) sharing the
+;; single canonical decision function `oracle-spec-mask-resolve` with C11
+;; `csrc/core/spec_batch.c` Pass 1:
+;;   - `'unconstrained`: no DFA and no base mask
+;;   - `'mask-failed`:   active DFA enabled yet lookup/state/tok/OOM failed (fail-closed!)
+;;   - `'unsat`:         effective mask allows 0 tokens (`popcount == 0`)
+;;   - `'ready`:         effective mask allows >= 1 token
+(def smp-spec-resolve-mask-outcome oracle-spec-mask-resolve)
 
 (def *smp-spec-verify-waves* (make-fx-counter 0))
 (def *smp-spec-lanes-mu* (make-mutex 'kont-smp-spec-lanes))
@@ -123,73 +135,104 @@
                          (row-masks-vec : :vector)
                          (raw-eff-w : :s32vector)
                          (req-unsat : :vector)
-                         (tmp-masks-vec : :vector))
+                         (tmp-masks-vec : :vector)
+                         pass1-failed)
   => :void
   (let* ((cur-pos    (:- (vector-ref desc 1) :fixnum))
-         (drafts     (:- (vector-ref desc 3) :s32vector))
+         (drafts     (vector-ref desc 3))
          (drafts-off (:- (vector-ref desc 4) :fixnum))
-         (req-dlen   (:- (vector-ref desc 5) :fixnum))
+         (req-dlen   (if drafts (:- (vector-ref desc 5) :fixnum) 0))
          (base-m     (vector-ref desc 6))
          (dfa        (vector-ref desc 7))
          (cur-s      (if dfa (:- (vector-ref desc 8) :fixnum) -1))
-         (w0         (fxmin req-dlen max-w-cap))
+         (w0         (fxmin (fxmax 0 req-dlen) max-w-cap))
          (max-seq-w  (fxmax 0 (fx- max-seq-len 1 cur-pos)))
          (w          (fxmin w0 max-seq-w))
          (rmasks     (make-vector (fx+ w 1) #f))
-         (tmps       '())
-         (m0         (if (and dfa tok (fx>= cur-s 0))
-                       (let ((dfa-bs (c-kont-dfa-get-state-mask dfa tok V cur-s)))
-                         (cond
-                          ((and dfa-bs base-m)
-                           (let ((inter (c-kont-bitset-create V)))
-                             (c-kont-bitset-intersect inter dfa-bs base-m)
-                             (set! tmps (cons inter tmps))
-                             inter))
-                          (dfa-bs dfa-bs)
-                          (else base-m)))
-                       base-m)))
-    (vector-set! rmasks 0 m0)
-    (if (and m0 (fx= (c-kont-bitset-popcount m0) 0))
-      (begin
+         (tmps       '()))
+    ;; Unified 4-state root mask resolution (ADR-0051, matches `spec_batch.c:128-150`):
+    ;; active DFA MUST NEVER silently fall back to unconstrained `base-m`!
+    (let* ((dfa-bs   (if (and dfa tok (fx>= cur-s 0))
+                       (c-kont-dfa-get-state-mask dfa tok V cur-s)
+                       #f))
+           (inter    (if (and dfa dfa-bs base-m)
+                       (let ((bs (c-kont-bitset-create V)))
+                         (when bs
+                           (c-kont-bitset-intersect bs dfa-bs base-m)
+                           (set! tmps (cons bs tmps)))
+                         bs)
+                       #f))
+           (m0       (cond
+                      ((and dfa base-m) inter)
+                      (dfa dfa-bs)
+                      (else base-m)))
+           (pop0     (if m0 (c-kont-bitset-popcount m0) 0))
+           (outcome0 (smp-spec-resolve-mask-outcome
+                       (not (not dfa)) (not (not dfa-bs))
+                       (not (not base-m)) (not (not inter))
+                       pop0)))
+      (vector-set! rmasks 0 m0)
+      (cond
+       ((eq? outcome0 'mask-failed)
+        (fx-counter-set! pass1-failed 1)
+        (vector-set! req-unsat r-idx #f)
+        (s32vector-set! raw-eff-w r-idx 0)
+        (vector-set! row-masks-vec r-idx rmasks)
+        (vector-set! tmp-masks-vec r-idx tmps))
+       ((eq? outcome0 'unsat)
         (vector-set! req-unsat r-idx #t)
         (s32vector-set! raw-eff-w r-idx 0)
         (vector-set! row-masks-vec r-idx rmasks)
         (vector-set! tmp-masks-vec r-idx tmps))
-      (let ((pruned-w
-             (let lp ((j 0) (st cur-s))
-               (if (fx>= j w)
-                 j
-                 (let ((dj (s32vector-ref drafts (fx+ drafts-off j)))
-                       (mj (vector-ref rmasks j)))
-                   (cond
-                    ((or (fx< dj 0) (fx>= dj V)) j)
-                    ((and (fx>= eos 0) (fx= dj eos)) j)
-                    ((and mj (fx= (c-kont-bitset-allows mj dj) 0)) j)
-                    ((and dfa tok (fx>= st 0))
-                     (let ((ns (c-kont-dfa-step-token dfa tok st dj)))
-                       (if (fx< ns 0)
-                         j
-                         (let* ((dbs (c-kont-dfa-get-state-mask dfa tok V ns))
-                                (mj1 (cond
-                                      ((and dbs base-m)
-                                       (let ((inter (c-kont-bitset-create V)))
-                                         (c-kont-bitset-intersect inter dbs base-m)
-                                         (set! tmps (cons inter tmps))
-                                         inter))
-                                      (dbs dbs)
-                                      (else base-m))))
-                           (if (and mj1 (fx= (c-kont-bitset-popcount mj1) 0))
-                             j
-                             (begin
+       (else
+        (let ((pruned-w
+               (let lp ((j 0) (st cur-s))
+                 (if (fx>= j w)
+                   j
+                   (let ((dj (s32vector-ref (:- drafts :s32vector) (fx+ drafts-off j)))
+                         (mj (vector-ref rmasks j)))
+                     (cond
+                      ((or (fx< dj 0) (fx>= dj V)) j)
+                      ((and (fx>= eos 0) (fx= dj eos)) j)
+                      ((and mj (fx= (c-kont-bitset-allows mj dj) 0)) j)
+                      (dfa
+                       (let ((ns (if (and tok (fx>= st 0))
+                                   (c-kont-dfa-step-token dfa tok st dj)
+                                   -1)))
+                         (if (fx< ns 0)
+                           j
+                           (let* ((dbs   (c-kont-dfa-get-state-mask dfa tok V ns))
+                                  (inter1 (if (and dbs base-m)
+                                            (let ((bs (c-kont-bitset-create V)))
+                                              (when bs
+                                                (c-kont-bitset-intersect bs dbs base-m)
+                                                (set! tmps (cons bs tmps)))
+                                              bs)
+                                            #f))
+                                  (mj1    (if base-m inter1 dbs))
+                                  (pop1   (if mj1 (c-kont-bitset-popcount mj1) 0))
+                                  (out1   (smp-spec-resolve-mask-outcome
+                                            #t (not (not dbs))
+                                            (not (not base-m)) (not (not inter1))
+                                            pop1)))
+                             (cond
+                              ;; Fail closed on OOM bitset_create (matches `if (!inter) goto fail;`)
+                              ((and dbs base-m (not inter1))
+                               (fx-counter-set! pass1-failed 1)
+                               j)
+                              ;; Fail closed: prune speculative step on mask lookup failure or unsat
+                              ((or (eq? out1 'mask-failed) (eq? out1 'unsat))
+                               j)
+                              (else
                                (vector-set! rmasks (fx+ j 1) mj1)
                                (lp (fx+ j 1) ns)))))))
-                    (else
-                     (vector-set! rmasks (fx+ j 1) base-m)
-                     (lp (fx+ j 1) st))))))))
-        (vector-set! req-unsat r-idx #f)
-        (s32vector-set! raw-eff-w r-idx pruned-w)
-        (vector-set! row-masks-vec r-idx rmasks)
-        (vector-set! tmp-masks-vec r-idx tmps)))))
+                      (else
+                       (vector-set! rmasks (fx+ j 1) base-m)
+                       (lp (fx+ j 1) st))))))))
+          (vector-set! req-unsat r-idx #f)
+          (s32vector-set! raw-eff-w r-idx pruned-w)
+          (vector-set! row-masks-vec r-idx rmasks)
+          (vector-set! tmp-masks-vec r-idx tmps)))))))
 
 (def (%pass3-verify-desc! eng bctx
                           (lane-scratch : :vector)
@@ -325,12 +368,13 @@
           void
           (lambda ()
             ;; ── Pass 1: Byte-DFA masking + draft prefix pruning ──
-          (let ((w1 (if any-dfa? (smp-adaptive-worker-count num-reqs 2 max-workers) 1)))
+          (let ((pass1-failed (make-fx-counter 0))
+                (w1 (if any-dfa? (smp-adaptive-worker-count num-reqs 2 max-workers) 1)))
             (if (fx= w1 1)
               (let lp1 ((r 0))
                 (when (fx< r num-reqs)
                   (%pass1-prune-desc! r (vector-ref descs-vec r) tok V max-seq-len
-                                      max-w-cap eos row-masks-vec raw-eff-w req-unsat tmp-masks-vec)
+                                      max-w-cap eos row-masks-vec raw-eff-w req-unsat tmp-masks-vec pass1-failed)
                   (lp1 (fx+ r 1))))
               (let ((pool (ensure-default-smp-pool! w1)))
                 (smp-pool-for-each-range!
@@ -339,11 +383,11 @@
                    (let lp1 ((r lo))
                      (when (fx< r hi)
                        (%pass1-prune-desc! r (vector-ref descs-vec r) tok V max-seq-len
-                                           max-w-cap eos row-masks-vec raw-eff-w req-unsat tmp-masks-vec)
-                       (lp1 (fx+ r 1)))))))))
-          (let ((total-rows 0)
-                (any-dense-logits? (or collect-hash? (fx> n-host-smp 0)))
-                (pack-ok? #t))
+                                           max-w-cap eos row-masks-vec raw-eff-w req-unsat tmp-masks-vec pass1-failed)
+                       (lp1 (fx+ r 1))))))))
+            (let ((total-rows 0)
+                  (any-dense-logits? (or collect-hash? (fx> n-host-smp 0)))
+                  (pack-ok? (fx= (fx-counter-ref pass1-failed) 0)))
             (let pk ((r 0))
               (when (and pack-ok? (fx< r num-reqs))
                 (if (vector-ref req-unsat r)
@@ -489,7 +533,7 @@
                                         (vector-set! scratches r #f))
                                       (set! commit-ok? #f)))))
                               (cm (fx+ r 1))))
-                          (if commit-ok? num-reqs -1))))))))))
+                          (if commit-ok? num-reqs -1)))))))))))
           (lambda ()
             (let cl ((r 0))
               (when (fx< r num-reqs)

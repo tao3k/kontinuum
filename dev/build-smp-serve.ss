@@ -12,6 +12,7 @@
 (def +ffi-modules+
   '("csrc/ffi-platform"
     "csrc/ffi-arena"
+    "csrc/ffi-model-props-gen"
     "csrc/ffi-engine"
     "csrc/ffi-looped"
     "csrc/ffi-verify"
@@ -28,6 +29,7 @@
     "kernel/tile-schedule/funcs"
     "kernel/tile-schedule/online-solver"
     "compiler/c4-graph-kv/core"
+    "compiler/graph-ir/dag-flags-gen"
     "compiler/graph-ir/dag-lowerer"
     "compiler/contract-decoder/plan-validator"
     "compiler/contract-decoder/regex-ast"

@@ -407,6 +407,10 @@ struct kont_batch_ctx {
     uint32_t                            gqa_worker_att_reallocs;
     /* Lowered 64-byte Scheme Compute DAG descriptor stamped on submit (zero getenv()). */
     kont_dag_desc_t                     active_dag;
+    /* Scheme-driven per-batch executed layer op telemetry (ADR-0051). */
+    uint32_t                            last_layer_op_count;
+    uint64_t                            spec_op_dispatches;
+    uint64_t                            last_spec_topology_digest;
 };
 
 typedef struct {

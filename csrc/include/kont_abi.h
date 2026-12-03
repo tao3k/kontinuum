@@ -768,6 +768,10 @@ int32_t              kont_lineage_build_plan_flat(const int32_t *page_table,
                                                   uint32_t *out_n_groups,
                                                   uint64_t *out_slabs_saved);
 
+uint32_t      kont_batch_last_layer_op_count(const kont_batch_ctx_t *bc);
+uint64_t      kont_batch_spec_op_dispatches(const kont_batch_ctx_t *bc);
+uint64_t      kont_batch_last_spec_topology_digest(const kont_batch_ctx_t *bc);
+
 #ifdef __cplusplus
 }
 #endif

@@ -21,7 +21,8 @@
         oracle-plas-step
         oracle-dtype-matrix-bytes
         oracle-mxfp4-shared-exp-safe
-        oracle-fwht-block-valid?)
+        oracle-fwht-block-valid?
+        oracle-spec-mask-resolve)
 
 ;; Exact 64-bit FNV-1a salt over an ASCII scope string (matches C11
 ;; `kont_prefix_block_hashes_s32` scope_salt & `server/http-json.ss` domain).
@@ -365,3 +366,22 @@
        (<= block (arithmetic-shift 1 20))
        (= (bitwise-and block (- block 1)) 0)
        (= (remainder width block) 0)))
+
+;; Unified 4-state speculative mask resolution contract (ADR-0051) shared by
+;; BOTH `csrc/core/spec_batch.c` AND `server/smp-spec-verify.ss`:
+;;   - `'unconstrained`: no DFA and no `base-mask`
+;;   - `'mask-failed`:   active DFA enabled (`has-dfa?`), yet `tok`/state/lookup
+;;                       or `bitset_create` intersection failed (fail-closed!)
+;;   - `'unsat`:         effective mask materialized with `popcount == 0`
+;;   - `'ready`:         effective mask materialized with `popcount > 0`
+(def (oracle-spec-mask-resolve (has-dfa? : :boolean)
+                               (dfa-ok? : :boolean)
+                               (has-base? : :boolean)
+                               (inter-ok? : :boolean)
+                               (popcount : :fixnum)) => :symbol
+  (cond
+   ((and has-dfa? (not dfa-ok?)) 'mask-failed)
+   ((and has-dfa? has-base? (not inter-ok?)) 'mask-failed)
+   ((and (not has-dfa?) (not has-base?)) 'unconstrained)
+   ((fx<= popcount 0) 'unsat)
+   (else 'ready)))

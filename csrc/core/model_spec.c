@@ -153,6 +153,47 @@ int32_t kont_model_spec_derive(const kont_model_t *m, kont_model_spec_t *out) {
     return 1;
 }
 
+int32_t kont_model_spec_apply_dag(kont_model_spec_t *spec, const kont_dag_desc_t *dag) {
+    if (!spec) return 0;
+    if (!dag) return 1;
+    /* ADR-0051: Scheme controls whether GQA QKV runs as 1 fused op (`QKV_PROJ`)
+     * or 3 explicit split ops (`Q_PROJ`, `K_PROJ`, `V_PROJ`) on BOTH CPU & Metal. */
+    if ((dag->flags & KONT_DAG_METAL_FUSED_QKV) != 0u) return 1;
+    kont_graph_op_kind_t next_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
+    uint32_t out_n = 0u;
+    int changed = 0;
+    for (uint32_t i = 0u; i < spec->layer_op_count; ++i) {
+        if (spec->layer_ops[i] == KONT_GRAPH_OP_QKV_PROJ) {
+            if (out_n + 3u > KONT_MODEL_SPEC_MAX_LAYER_OPS) return 0;
+            next_ops[out_n++] = KONT_GRAPH_OP_Q_PROJ;
+            next_ops[out_n++] = KONT_GRAPH_OP_K_PROJ;
+            next_ops[out_n++] = KONT_GRAPH_OP_V_PROJ;
+            changed = 1;
+        } else {
+            if (out_n + 1u > KONT_MODEL_SPEC_MAX_LAYER_OPS) return 0;
+            next_ops[out_n++] = spec->layer_ops[i];
+        }
+    }
+    if (changed) {
+        for (uint32_t i = 0u; i < out_n; ++i) spec->layer_ops[i] = next_ops[i];
+        spec->layer_op_count = out_n;
+        spec->topology_digest_fnv64 = kont_model_spec_digest_fnv64(spec);
+    }
+    return 1;
+}
+
+uint32_t kont_batch_last_layer_op_count(const kont_batch_ctx_t *bc) {
+    return bc ? bc->last_layer_op_count : 0u;
+}
+
+uint64_t kont_batch_spec_op_dispatches(const kont_batch_ctx_t *bc) {
+    return bc ? bc->spec_op_dispatches : 0ULL;
+}
+
+uint64_t kont_batch_last_spec_topology_digest(const kont_batch_ctx_t *bc) {
+    return bc ? bc->last_spec_topology_digest : 0ULL;
+}
+
 int32_t kont_model_spec_attn_kind(const kont_model_t *m) {
     kont_model_spec_t sp;
     if (!kont_model_spec_derive(m, &sp)) return -1;

@@ -56,10 +56,13 @@ typedef enum {
     KONT_GRAPH_OP_DENSE_SWIGLU_FFN  = 10,
     KONT_GRAPH_OP_SPARSE_MOE_FFN    = 11,
     KONT_GRAPH_OP_RESIDUAL_ADD      = 12,
-    KONT_GRAPH_OP_SSM_DELTANET      = 13
+    KONT_GRAPH_OP_SSM_DELTANET      = 13,
+    KONT_GRAPH_OP_Q_PROJ            = 14,
+    KONT_GRAPH_OP_K_PROJ            = 15,
+    KONT_GRAPH_OP_V_PROJ            = 16
 } kont_graph_op_kind_t;
 
-#define KONT_MODEL_SPEC_MAX_LAYER_OPS 12u
+#define KONT_MODEL_SPEC_MAX_LAYER_OPS 16u
 
 typedef struct {
     kont_attn_topology_t attn_kind;
@@ -96,7 +99,12 @@ typedef struct {
 
 /* Derive declarative ModelSpec + canonical layer op schedule from loaded model.
  * Returns 1 on success, 0 on invalid model/out pointer. */
+struct kont_dag_desc;
 int32_t     kont_model_spec_derive(const kont_model_t *m, kont_model_spec_t *out);
+/* Apply Scheme-lowered Compute DAG fusion decisions to `spec->layer_ops[]`
+ * (ADR-0051: splits `KONT_GRAPH_OP_QKV_PROJ` -> `[Q_PROJ, K_PROJ, V_PROJ]`
+ * when `KONT_DAG_METAL_FUSED_QKV` is cleared by Scheme). */
+int32_t     kont_model_spec_apply_dag(kont_model_spec_t *spec, const struct kont_dag_desc *dag);
 const char *kont_model_spec_attn_name(kont_attn_topology_t kind);
 const char *kont_model_spec_ffn_name(kont_ffn_topology_t kind);
 uint64_t    kont_model_spec_digest_fnv64(const kont_model_spec_t *spec);

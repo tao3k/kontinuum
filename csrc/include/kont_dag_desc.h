@@ -18,69 +18,9 @@
 extern "C" {
 #endif
 
-/* Lowered Compute DAG execution feature flags (synthesized by Gerbil Scheme). */
-#define KONT_DAG_CPU_GQA_PARALLEL     (1u << 0)
-#define KONT_DAG_CPU_MLA_PARALLEL     (1u << 1)
-#define KONT_DAG_CPU_SSM_PARALLEL     (1u << 2)
-#define KONT_DAG_METAL_MLA_AMX        (1u << 3)
-#define KONT_DAG_METAL_MOE_FUSED_GU   (1u << 4)
-#define KONT_DAG_METAL_MOE_4SG        (1u << 5)
-#define KONT_DAG_METAL_MOE_FUSED_RMS  (1u << 6)
-#define KONT_DAG_METAL_HYBRID_LINEAGE (1u << 7)
-#define KONT_DAG_CUDA_GRAPH_CAPTURE   (1u << 8)
-#define KONT_DAG_CUDA_CROSS_LAYER_RMS (1u << 9)
-#define KONT_DAG_REQUIRE_0ULP         (1u << 10)
-#define KONT_DAG_METAL_FAST_B1_DECODE   (1u << 11) /* FastCommodity only; fail-closed rejected under Audit0ULP */
-#define KONT_DAG_METAL_FUSED_QKV        (1u << 12)
-#define KONT_DAG_CUDA_SPLITK_GQA        (1u << 13) /* 2-pass Split-8 Flash-Decoding GQA on CUDA */
-#define KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE (1u << 14) /* Pure float-pipe algebraic-collapse PTQ1_0 on CUDA */
-#define KONT_DAG_METAL_PTQ1_Q2T         (1u << 15) /* Lossless bijective Split-SoA 2-bit Q2T view (0-ULP safe) */
-#define KONT_DAG_METAL_GDN_STATE_F16    (1u << 16) /* FastCommodity only: FP16 GDN 128x128 state DRAM (2x BW) */
-#define KONT_DAG_METAL_PTQ1_AMX_PREFILL (1u << 17) /* FastCommodity only: 16KB Direct-A 8x64/64x64 AMX prefill */
-#define KONT_DAG_CUDA_SELECTIVE_LOGITS  (1u << 18) /* Compact-gather selective final-token LM-head on CUDA */
-#define KONT_DAG_CUDA_LOOPED_DEPTH      (1u << 19) /* 0-ULP CUDA Looped Recurrent Depth & Signed FWHT */
-#define KONT_DAG_CUDA_PTQ1_Q2T          (1u << 20) /* Lossless bijective Split-SoA 2-bit Q2T on CUDA (0-ULP safe) */
-#define KONT_DAG_CUDA_GDN_STATE_F16     (1u << 21) /* FastCommodity only: FP16 GDN state DRAM on CUDA (2x BW) */
-#define KONT_DAG_METAL_MMAP_WEIGHTS     (1u << 22) /* Zero-copy file-backed mmap Metal weights (0-ULP safe) */
-#define KONT_DAG_METAL_GDN_STATE_Q8     (1u << 23) /* FastCommodity only: Q8_0 GDN 128x128 state DRAM (4x BW/RAM) */
-#define KONT_DAG_CUDA_LINEAGE_GQA       (1u << 24) /* 0-ULP Lineage-Batched Shared-Prefix Flash-GQA (cow4/cow8) on CUDA */
-#define KONT_DAG_CUDA_SPLITK_MLA        (1u << 25) /* 0-ULP 2-pass Split-8 Flash-MLA (bounded SMEM) on CUDA */
-#define KONT_DAG_CUDA_GDN_STATE_Q8      (1u << 26) /* FastCommodity only: Split-SoA Q8_0 GDN state DRAM on CUDA (3.76x/4x BW) */
-#define KONT_DAG_CUDA_LINEAGE_MLA       (1u << 27) /* 0-ULP Lineage-Batched Shared-Prefix Flash-MLA (cow4/cow8) on CUDA */
-#define KONT_DAG_SCHEME_OWNED           (1u << 31)
-
-#define KONT_DAG_FAST_ONLY_FLAGS_MASK \
-    (KONT_DAG_METAL_FAST_B1_DECODE | KONT_DAG_METAL_GDN_STATE_F16 | \
-     KONT_DAG_METAL_PTQ1_AMX_PREFILL | KONT_DAG_CUDA_GDN_STATE_F16 | \
-     KONT_DAG_METAL_GDN_STATE_Q8 | KONT_DAG_CUDA_GDN_STATE_Q8)
-
-#define KONT_DAG_KNOWN_FLAGS_MASK \
-    (KONT_DAG_CPU_GQA_PARALLEL | KONT_DAG_CPU_MLA_PARALLEL | KONT_DAG_CPU_SSM_PARALLEL | \
-     KONT_DAG_METAL_MLA_AMX | KONT_DAG_METAL_MOE_FUSED_GU | KONT_DAG_METAL_MOE_4SG | \
-     KONT_DAG_METAL_MOE_FUSED_RMS | KONT_DAG_METAL_HYBRID_LINEAGE | \
-     KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS | \
-     KONT_DAG_REQUIRE_0ULP | KONT_DAG_METAL_FAST_B1_DECODE | \
-     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA | \
-     KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE | KONT_DAG_METAL_PTQ1_Q2T | \
-     KONT_DAG_METAL_GDN_STATE_F16 | KONT_DAG_METAL_PTQ1_AMX_PREFILL | \
-     KONT_DAG_CUDA_SELECTIVE_LOGITS | KONT_DAG_CUDA_LOOPED_DEPTH | \
-     KONT_DAG_CUDA_PTQ1_Q2T | KONT_DAG_CUDA_GDN_STATE_F16 | \
-     KONT_DAG_METAL_MMAP_WEIGHTS | KONT_DAG_METAL_GDN_STATE_Q8 | \
-     KONT_DAG_CUDA_LINEAGE_GQA | KONT_DAG_CUDA_SPLITK_MLA | \
-     KONT_DAG_CUDA_GDN_STATE_Q8 | KONT_DAG_CUDA_LINEAGE_MLA | \
-     KONT_DAG_SCHEME_OWNED)
-
-#define KONT_DAG_DEFAULT_FLAGS \
-    (KONT_DAG_CPU_GQA_PARALLEL | KONT_DAG_CPU_MLA_PARALLEL | KONT_DAG_CPU_SSM_PARALLEL | \
-     KONT_DAG_METAL_MLA_AMX | KONT_DAG_METAL_MOE_FUSED_GU | KONT_DAG_METAL_MOE_4SG | \
-     KONT_DAG_METAL_MOE_FUSED_RMS | KONT_DAG_METAL_HYBRID_LINEAGE | \
-     KONT_DAG_CUDA_GRAPH_CAPTURE | KONT_DAG_CUDA_CROSS_LAYER_RMS | \
-     KONT_DAG_METAL_FUSED_QKV | KONT_DAG_CUDA_SPLITK_GQA | \
-     KONT_DAG_CUDA_PTQ1_ALG_COLLAPSE | KONT_DAG_METAL_PTQ1_Q2T | \
-     KONT_DAG_CUDA_SELECTIVE_LOGITS | KONT_DAG_CUDA_LOOPED_DEPTH | \
-     KONT_DAG_CUDA_PTQ1_Q2T | KONT_DAG_METAL_MMAP_WEIGHTS | \
-     KONT_DAG_CUDA_LINEAGE_GQA | KONT_DAG_CUDA_SPLITK_MLA | \
-     KONT_DAG_CUDA_LINEAGE_MLA)
+/* Single-source auto-generated Compute DAG flags, composite masks & C11
+ * `_Static_assert` custody invariants (`dev/codegen/spec-gen.ss`, ADR-0051). */
+#include "kont_dag_flags_gen.h"
 
 /* Hardware ceiling bounds enforced fail-closed by `kont_dag_desc_validate`. */
 #define KONT_DAG_MAX_CPU_MIN_OPS          67108864u /* 64M ops upper safety cap */

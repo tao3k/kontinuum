@@ -599,6 +599,9 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
      * derived from loaded tensor geometry as Metal GPU (`DistributedTreeRaceCancel.lean`). */
     kont_model_spec_t spec;
     if (!kont_model_spec_derive(m, &spec)) return 0;
+    if (!kont_model_spec_apply_dag(&spec, &bc->active_dag)) return 0;
+    bc->last_layer_op_count = spec.layer_op_count;
+    bc->last_spec_topology_digest = spec.topology_digest_fnv64;
     if (spec.attn_kind == KONT_ATTN_MLA_LATENT ||
         spec.attn_kind == KONT_ATTN_MLA_SPARSE_DSA) {
         return kont_cpu_mla_moe_batch_exec(m, bc, deterministic_gemm, compute_logits);
@@ -652,6 +655,7 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
         const kont_layer_weights_t *lw = &m->layers[l];
         int layer_done = 0;
         for (uint32_t oi = 0u; oi < spec.layer_op_count && !layer_done; ++oi) {
+            bc->spec_op_dispatches += 1ULL;
             switch (spec.layer_ops[oi]) {
             case KONT_GRAPH_OP_RMSNORM_ATT:
                 for (uint32_t b = 0; b < B; ++b) {
@@ -670,6 +674,33 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                         float *vb = bc->V + (size_t)b * KV;
                         for (uint32_t i = 0; i < H;  ++i) qb[i] += lw->bq[i];
                         for (uint32_t i = 0; i < KV; ++i) { kb[i] += lw->bk[i]; vb[i] += lw->bv[i]; }
+                    }
+                }
+                break;
+            case KONT_GRAPH_OP_Q_PROJ:
+                cpu_linear_dispatch(m, bc->Q, bc->XB, lw->wq, lw->wq_f16, lw->wq_q4, &lw->wt_q, B, H, H, deterministic_gemm);
+                if (spec.has_qkv_bias && lw->bq) {
+                    for (uint32_t b = 0; b < B; ++b) {
+                        float *qb = bc->Q + (size_t)b * H;
+                        for (uint32_t i = 0; i < H; ++i) qb[i] += lw->bq[i];
+                    }
+                }
+                break;
+            case KONT_GRAPH_OP_K_PROJ:
+                cpu_linear_dispatch(m, bc->K, bc->XB, lw->wk, lw->wk_f16, lw->wk_q4, &lw->wt_k, B, KV, H, deterministic_gemm);
+                if (spec.has_qkv_bias && lw->bk) {
+                    for (uint32_t b = 0; b < B; ++b) {
+                        float *kb = bc->K + (size_t)b * KV;
+                        for (uint32_t i = 0; i < KV; ++i) kb[i] += lw->bk[i];
+                    }
+                }
+                break;
+            case KONT_GRAPH_OP_V_PROJ:
+                cpu_linear_dispatch(m, bc->V, bc->XB, lw->wv, lw->wv_f16, lw->wv_q4, &lw->wt_v, B, KV, H, deterministic_gemm);
+                if (spec.has_qkv_bias && lw->bv) {
+                    for (uint32_t b = 0; b < B; ++b) {
+                        float *vb = bc->V + (size_t)b * KV;
+                        for (uint32_t i = 0; i < KV; ++i) vb[i] += lw->bv[i];
                     }
                 }
                 break;

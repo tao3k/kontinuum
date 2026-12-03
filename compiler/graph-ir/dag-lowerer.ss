@@ -12,40 +12,11 @@
 ;;;   Strictly zero `:clan/poo/*` imports so this module compiles both under
 ;;;   Yuanxu typed-module mounts and directly into AOT True-SMP `kontinuum-serve`.
 
-(export (struct-out dag-node)
+(import "./dag-flags-gen.ss")
+
+(export (import: "./dag-flags-gen.ss")
+        (struct-out dag-node)
         (struct-out lowered-dag)
-        +dag-cpu-gqa-parallel+
-        +dag-cpu-mla-parallel+
-        +dag-cpu-ssm-parallel+
-        +dag-metal-mla-amx+
-        +dag-metal-moe-fused-gu+
-        +dag-metal-moe-4sg+
-        +dag-metal-moe-fused-rms+
-        +dag-metal-hybrid-lineage+
-        +dag-cuda-graph-capture+
-        +dag-cuda-cross-layer-rms+
-        +dag-require-0ulp+
-        +dag-metal-fast-b1-decode+
-        +dag-metal-fused-qkv+
-        +dag-cuda-splitk-gqa+
-        +dag-cuda-ptq1-alg-collapse+
-        +dag-metal-ptq1-q2t+
-        +dag-metal-gdn-state-f16+
-        +dag-metal-ptq1-amx-prefill+
-        +dag-cuda-selective-logits+
-        +dag-cuda-looped-depth+
-        +dag-cuda-ptq1-q2t+
-        +dag-cuda-gdn-state-f16+
-        +dag-metal-mmap-weights+
-        +dag-metal-gdn-state-q8+
-        +dag-cuda-lineage-gqa+
-        +dag-cuda-splitk-mla+
-        +dag-cuda-gdn-state-q8+
-        +dag-cuda-lineage-mla+
-        +dag-fast-only-flags-mask+
-        +dag-scheme-owned+
-        +dag-known-flags-mask+
-        +dag-default-flags+
         +dag-max-cpu-min-ops+
         +dag-max-metal-swiglu-batch+
         +dag-max-metal-multi-batch+
@@ -64,79 +35,12 @@
         scheme-dag-digest-fnv64
         build-arch-compute-dag
         fuse-compute-dag
+        validate-dag-closedness
         validate-lowered-dag
         compile-scheme-dag
         repair-scheme-dag
         lowered-dag-equivalent?
         lowered-dag->alist)
-
-;;; Bit-exact flag constants matching `csrc/include/kont_dag_desc.h`.
-(def +dag-cpu-gqa-parallel+     1)          ;; (1 << 0)
-(def +dag-cpu-mla-parallel+     2)          ;; (1 << 1)
-(def +dag-cpu-ssm-parallel+     4)          ;; (1 << 2)
-(def +dag-metal-mla-amx+        8)          ;; (1 << 3)
-(def +dag-metal-moe-fused-gu+   16)         ;; (1 << 4)
-(def +dag-metal-moe-4sg+        32)         ;; (1 << 5)
-(def +dag-metal-moe-fused-rms+  64)         ;; (1 << 6)
-(def +dag-metal-hybrid-lineage+ 128)        ;; (1 << 7)
-(def +dag-cuda-graph-capture+   256)        ;; (1 << 8)
-(def +dag-cuda-cross-layer-rms+ 512)        ;; (1 << 9)
-(def +dag-require-0ulp+            1024)       ;; (1 << 10)
-(def +dag-metal-fast-b1-decode+    2048)       ;; (1 << 11) FastCommodity only
-(def +dag-metal-fused-qkv+         4096)       ;; (1 << 12)
-(def +dag-cuda-splitk-gqa+         8192)       ;; (1 << 13) Split-8 Flash-Decoding GQA
-(def +dag-cuda-ptq1-alg-collapse+  16384)      ;; (1 << 14) Algebraic-Collapse PTQ1_0 GEMM/Matvec
-(def +dag-metal-ptq1-q2t+          32768)      ;; (1 << 15) Lossless bijective Split-SoA Q2T (0-ULP safe)
-(def +dag-metal-gdn-state-f16+     65536)      ;; (1 << 16) FastCommodity only: FP16 GDN state DRAM
-(def +dag-metal-ptq1-amx-prefill+  131072)     ;; (1 << 17) FastCommodity only: 16KB Direct-A AMX prefill
-(def +dag-cuda-selective-logits+   262144)     ;; (1 << 18) Selective Final-Token LM-Head Gather
-(def +dag-cuda-looped-depth+       524288)     ;; (1 << 19) 0-ULP Looped Recurrent Depth & Signed FWHT
-(def +dag-cuda-ptq1-q2t+           1048576)    ;; (1 << 20) Lossless bijective CUDA Split-SoA Q2T (0-ULP safe)
-(def +dag-cuda-gdn-state-f16+      2097152)    ;; (1 << 21) FastCommodity only: CUDA FP16 GDN state DRAM
-(def +dag-metal-mmap-weights+      4194304)    ;; (1 << 22) Zero-copy single-buffer mmap Metal weights (0-ULP safe)
-(def +dag-metal-gdn-state-q8+      8388608)    ;; (1 << 23) FastCommodity only: Split-SoA Q8_0 GDN state DRAM
-(def +dag-cuda-lineage-gqa+        16777216)   ;; (1 << 24) 0-ULP CUDA Lineage-Batched Shared-Prefix Flash-GQA
-(def +dag-cuda-splitk-mla+         33554432)   ;; (1 << 25) 0-ULP CUDA 2-Pass Split-8 Bounded-SMEM Flash-MLA
-(def +dag-cuda-gdn-state-q8+       67108864)   ;; (1 << 26) FastCommodity only: CUDA Split-SoA Q8_0 GDN state DRAM
-(def +dag-cuda-lineage-mla+        134217728)  ;; (1 << 27) 0-ULP CUDA Lineage-Batched Shared-Prefix Flash-MLA
-(def +dag-scheme-owned+            #x80000000) ;; (1 << 31)
-
-(def +dag-fast-only-flags-mask+
-  (bitwise-ior +dag-metal-fast-b1-decode+
-               +dag-metal-gdn-state-f16+
-               +dag-metal-ptq1-amx-prefill+
-               +dag-cuda-gdn-state-f16+
-               +dag-metal-gdn-state-q8+
-               +dag-cuda-gdn-state-q8+))
-
-(def +dag-default-flags+
-  (bitwise-ior +dag-cpu-gqa-parallel+
-               +dag-cpu-mla-parallel+
-               +dag-cpu-ssm-parallel+
-               +dag-metal-mla-amx+
-               +dag-metal-moe-fused-gu+
-               +dag-metal-moe-4sg+
-               +dag-metal-moe-fused-rms+
-               +dag-metal-hybrid-lineage+
-               +dag-cuda-graph-capture+
-               +dag-cuda-cross-layer-rms+
-               +dag-metal-fused-qkv+
-               +dag-cuda-splitk-gqa+
-               +dag-cuda-ptq1-alg-collapse+
-               +dag-metal-ptq1-q2t+
-               +dag-cuda-selective-logits+
-               +dag-cuda-looped-depth+
-               +dag-cuda-ptq1-q2t+
-               +dag-metal-mmap-weights+
-               +dag-cuda-lineage-gqa+
-               +dag-cuda-splitk-mla+
-               +dag-cuda-lineage-mla+))
-
-(def +dag-known-flags-mask+
-  (bitwise-ior +dag-default-flags+
-               +dag-require-0ulp+
-               +dag-fast-only-flags-mask+
-               +dag-scheme-owned+))
 
 ;;; Hardware ceiling bounds enforced fail-closed by both Scheme and C11 validator.
 (def +dag-max-cpu-min-ops+          67108864)
@@ -343,82 +247,153 @@
             (emit! 'vocab-mask (list lm))
             (reverse nodes)))))))
 
-;;; Declarative Scheme DAG Fusion Pass:
+;;; Deduplicate a small list of fixnum node IDs in stable encounter order.
+(def (%dedup-node-ids (xs : :list)) => :list
+  (let lp ((rest xs) (acc '()))
+    (if (null? rest)
+      (reverse acc)
+      (let ((x (car rest)))
+        (if (memv x acc)
+          (lp (cdr rest) acc)
+          (lp (cdr rest) (cons x acc)))))))
+
+;;; Collect all upstream dependency IDs of a fused group `grp` that lie outside
+;;; `grp` itself, preserving encounter order (ADR-0051 sound DAG fusion).
+(def (%fused-group-external-deps (grp : :list)) => :list
+  (let ((internal-ids (map dag-node-id grp)))
+    (%dedup-node-ids
+      (let glp ((ns grp) (acc '()))
+        (if (null? ns)
+          (reverse acc)
+          (let dlp ((ds (dag-node-deps (car ns))) (a acc))
+            (if (null? ds)
+              (glp (cdr ns) a)
+              (let ((d (car ds)))
+                (dlp (cdr ds) (if (memv d internal-ids) a (cons d a)))))))))))
+
+;;; Declarative Scheme DAG Fusion Pass (ADR-0051 sound edge rewriting):
 ;;; Rewrites unfused multi-proj fan-outs, Gate+Up+SwiGLU, MoE Gate+Up+SwiGLU,
-;;; and cross-layer MoE Reduce+RMSNorm into fused DAG nodes according to `backend`
-;;; and `flags`. Returns the fused `dag-node` list in topological order.
+;;; and cross-layer MoE/Dense Residual+RMSNorm into fused DAG nodes according
+;;; to `backend` and `flags`, remapping EVERY downstream dependency that pointed
+;;; to an absorbed node onto the surviving fused node ID (0 dangling edges!).
 (def (fuse-compute-dag (nodes : :list) (backend : :symbol) (flags : :integer))
   => :list
   (let* ((gpu? (or (eq? backend 'apple-metal) (eq? backend 'cuda-sm90)))
+         (fuse-qkv? (and gpu? (flag-on? flags +dag-metal-fused-qkv+)))
          (fuse-moe-gu? (and gpu? (flag-on? flags +dag-metal-moe-fused-gu+)))
          (fuse-cross-rms?
           (or (and (eq? backend 'apple-metal) (flag-on? flags +dag-metal-moe-fused-rms+))
               (and (eq? backend 'cuda-sm90)   (flag-on? flags +dag-cuda-cross-layer-rms+))))
-         (out '()))
-    (let loop ((xs nodes :- :list))
-      (cond
-        ((null? xs) (reverse out))
-        ;; 4-way Hybrid-SSM Multi-Proj fusion
-        ((and gpu?
-              (pair? (cdr xs)) (pair? (cddr xs)) (pair? (cdddr xs))
-              (eq? (dag-node-op (car xs)) 'ssm-qkv-proj)
-              (eq? (dag-node-op (cadr xs)) 'ssm-z-proj)
-              (eq? (dag-node-op (caddr xs)) 'ssm-a-proj)
-              (eq? (dag-node-op (cadddr xs)) 'ssm-b-proj))
-         (let ((n0 (car xs)))
-           (set! out (cons (make-dag-node (dag-node-id n0) 'fused-multi-proj-4 (dag-node-deps n0) #t) out))
-           (loop (cddddr xs))))
-        ;; 3-way GQA (q+k+v) or MLA (q+dkv+kr) Multi-Proj fusion
-        ((and gpu?
-              (pair? (cdr xs)) (pair? (cddr xs))
-              (or (and (eq? (dag-node-op (car xs)) 'q-proj)
-                       (eq? (dag-node-op (cadr xs)) 'k-proj)
-                       (eq? (dag-node-op (caddr xs)) 'v-proj))
-                  (and (eq? (dag-node-op (car xs)) 'mla-q-proj)
-                       (eq? (dag-node-op (cadr xs)) 'mla-dkv-proj)
-                       (eq? (dag-node-op (caddr xs)) 'mla-kr-proj))))
-         (let ((n0 (car xs)))
-           (set! out (cons (make-dag-node (dag-node-id n0) 'fused-multi-proj-3 (dag-node-deps n0) #t) out))
-           (loop (cdddr xs))))
-        ;; Dense Gate+Up+SwiGLU fusion
-        ((and gpu?
-              (pair? (cdr xs)) (pair? (cddr xs))
-              (eq? (dag-node-op (car xs)) 'gate-proj)
-              (eq? (dag-node-op (cadr xs)) 'up-proj)
-              (eq? (dag-node-op (caddr xs)) 'swiglu-act))
-         (let ((n0 (car xs)))
-           (set! out (cons (make-dag-node (dag-node-id n0) 'fused-gate-up-swiglu (dag-node-deps n0) #t) out))
-           (loop (cdddr xs))))
-        ;; Sparse MoE Gate+Up+SwiGLU fusion
-        ((and fuse-moe-gu?
-              (pair? (cdr xs)) (pair? (cddr xs))
-              (eq? (dag-node-op (car xs)) 'moe-gate-proj)
-              (eq? (dag-node-op (cadr xs)) 'moe-up-proj)
-              (eq? (dag-node-op (caddr xs)) 'moe-swiglu-act))
-         (let ((n0 (car xs)))
-           (set! out (cons (make-dag-node (dag-node-id n0) 'fused-moe-gate-up-swiglu (dag-node-deps n0) #t) out))
-           (loop (cdddr xs))))
-        ;; Cross-layer MoE Reduce + next RMSNorm fusion
-        ((and fuse-cross-rms?
-              (pair? (cdr xs))
-              (eq? (dag-node-op (car xs)) 'moe-reduce)
-              (or (eq? (dag-node-op (cadr xs)) 'rms-att)
-                  (eq? (dag-node-op (cadr xs)) 'rms-final)))
-         (let ((n0 (car xs)))
-           (set! out (cons (make-dag-node (dag-node-id n0) 'fused-moe-reduce-rmsnorm (dag-node-deps n0) #t) out))
-           (loop (cddr xs))))
-        ;; Cross-layer Dense Residual + next RMSNorm fusion
-        ((and gpu?
-              (pair? (cdr xs))
-              (eq? (dag-node-op (car xs)) 'residual-add)
-              (or (eq? (dag-node-op (cadr xs)) 'rms-att)
-                  (eq? (dag-node-op (cadr xs)) 'rms-final)))
-         (let ((n0 (car xs)))
-           (set! out (cons (make-dag-node (dag-node-id n0) 'fused-residual-rmsnorm (dag-node-deps n0) #t) out))
-           (loop (cddr xs))))
-        (else
-         (set! out (cons (car xs) out))
-         (loop (cdr xs)))))))
+         (remap (make-hash-table-eq))
+         (emit-fused!
+          (lambda (grp op out)
+            (let* ((n0 (car grp))
+                   (id0 (dag-node-id n0))
+                   (ext-deps (%fused-group-external-deps grp)))
+              (for-each (lambda (m) (hash-put! remap (dag-node-id m) id0)) grp)
+              (cons (make-dag-node id0 op ext-deps #t) out))))
+         (raw-fused
+          (let loop ((xs nodes :- :list) (out '()))
+            (cond
+              ((null? xs) (reverse out))
+              ;; 4-way Hybrid-SSM Multi-Proj fusion
+              ((and gpu?
+                    (pair? (cdr xs)) (pair? (cddr xs)) (pair? (cdddr xs))
+                    (eq? (dag-node-op (car xs)) 'ssm-qkv-proj)
+                    (eq? (dag-node-op (cadr xs)) 'ssm-z-proj)
+                    (eq? (dag-node-op (caddr xs)) 'ssm-a-proj)
+                    (eq? (dag-node-op (cadddr xs)) 'ssm-b-proj))
+               (loop (cddddr xs)
+                     (emit-fused! (list (car xs) (cadr xs) (caddr xs) (cadddr xs))
+                                  'fused-multi-proj-4 out)))
+              ;; 3-way GQA (q+k+v, gated by +dag-metal-fused-qkv+) or MLA (q+dkv+kr) Multi-Proj fusion
+              ((and gpu?
+                    (pair? (cdr xs)) (pair? (cddr xs))
+                    (or (and fuse-qkv?
+                             (eq? (dag-node-op (car xs)) 'q-proj)
+                             (eq? (dag-node-op (cadr xs)) 'k-proj)
+                             (eq? (dag-node-op (caddr xs)) 'v-proj))
+                        (and (eq? (dag-node-op (car xs)) 'mla-q-proj)
+                             (eq? (dag-node-op (cadr xs)) 'mla-dkv-proj)
+                             (eq? (dag-node-op (caddr xs)) 'mla-kr-proj))))
+               (loop (cdddr xs)
+                     (emit-fused! (list (car xs) (cadr xs) (caddr xs))
+                                  'fused-multi-proj-3 out)))
+              ;; Dense Gate+Up+SwiGLU fusion
+              ((and gpu?
+                    (pair? (cdr xs)) (pair? (cddr xs))
+                    (eq? (dag-node-op (car xs)) 'gate-proj)
+                    (eq? (dag-node-op (cadr xs)) 'up-proj)
+                    (eq? (dag-node-op (caddr xs)) 'swiglu-act))
+               (loop (cdddr xs)
+                     (emit-fused! (list (car xs) (cadr xs) (caddr xs))
+                                  'fused-gate-up-swiglu out)))
+              ;; Sparse MoE Gate+Up+SwiGLU fusion
+              ((and fuse-moe-gu?
+                    (pair? (cdr xs)) (pair? (cddr xs))
+                    (eq? (dag-node-op (car xs)) 'moe-gate-proj)
+                    (eq? (dag-node-op (cadr xs)) 'moe-up-proj)
+                    (eq? (dag-node-op (caddr xs)) 'moe-swiglu-act))
+               (loop (cdddr xs)
+                     (emit-fused! (list (car xs) (cadr xs) (caddr xs))
+                                  'fused-moe-gate-up-swiglu out)))
+              ;; Cross-layer MoE Reduce + next RMSNorm fusion
+              ((and fuse-cross-rms?
+                    (pair? (cdr xs))
+                    (eq? (dag-node-op (car xs)) 'moe-reduce)
+                    (or (eq? (dag-node-op (cadr xs)) 'rms-att)
+                        (eq? (dag-node-op (cadr xs)) 'rms-final)))
+               (loop (cddr xs)
+                     (emit-fused! (list (car xs) (cadr xs))
+                                  'fused-moe-reduce-rmsnorm out)))
+              ;; Cross-layer Dense Residual + next RMSNorm fusion
+              ((and gpu?
+                    (pair? (cdr xs))
+                    (eq? (dag-node-op (car xs)) 'residual-add)
+                    (or (eq? (dag-node-op (cadr xs)) 'rms-att)
+                        (eq? (dag-node-op (cadr xs)) 'rms-final)))
+               (loop (cddr xs)
+                     (emit-fused! (list (car xs) (cadr xs))
+                                  'fused-residual-rmsnorm out)))
+              (else
+               (loop (cdr xs) (cons (car xs) out)))))))
+    ;; Rewrite every surviving node's dependencies through `remap`, dropping
+    ;; self-edges and deduplicating in stable topological order.
+    (map (lambda (n)
+           (let* ((nid (dag-node-id n))
+                  (new-deps
+                   (%dedup-node-ids
+                     (let dlp ((ds (dag-node-deps n)) (acc '()))
+                       (if (null? ds)
+                         (reverse acc)
+                         (let* ((d0 (car ds))
+                                (d1 (hash-ref remap d0 d0)))
+                           (dlp (cdr ds)
+                                (if (fx= d1 nid) acc (cons d1 acc)))))))))
+             (make-dag-node nid (dag-node-op n) new-deps (dag-node-fused? n))))
+         raw-fused)))
+
+;;; Fail-closed structural DAG closedness & topological acyclicity validator (ADR-0051):
+;;; Verifies every node ID is strictly increasing and EVERY dependency ID refers
+;;; to a strictly earlier surviving node (0 dangling edges, 0 cycles).
+(def (validate-dag-closedness (nodes : :list)) => :symbol
+  (let ((seen (make-hash-table-eq)))
+    (let lp ((xs nodes) (prev-id -1))
+      (if (null? xs)
+        'ok
+        (let* ((n (car xs))
+               (nid (dag-node-id n)))
+          (if (fx<= nid prev-id)
+            'non-topological-id
+            (let dlp ((ds (dag-node-deps n)))
+              (cond
+               ((null? ds)
+                (hash-put! seen nid #t)
+                (lp (cdr xs) nid))
+               ((not (hash-get seen (car ds)))
+                'dangling-dep)
+               (else
+                (dlp (cdr ds)))))))))))
 
 ;;; Fail-closed Scheme-side validator mirroring `kont_dag_desc_validate` in C11.
 ;;; Returns `'ok` on success or a concrete rejection reason symbol.
@@ -463,6 +438,8 @@
          'threshold-out-of-bounds)
         ((or (= d.digest 0) (not (= d.digest expected)))
          'digest-mismatch)
+        ((and (pair? d.nodes) (not (eq? (validate-dag-closedness d.nodes) 'ok)))
+         (validate-dag-closedness d.nodes))
         (else 'ok)))))
 
 ;;; Exact unfused node count for `(arch-kind n-layers)`, used by `repair-scheme-dag`
@@ -478,7 +455,8 @@
       (fx+ 4 (fx* per-layer layers))))
 
 (def +dag-topology-flags-mask+
-  (bitwise-ior +dag-metal-moe-fused-gu+
+  (bitwise-ior +dag-metal-fused-qkv+
+               +dag-metal-moe-fused-gu+
                +dag-metal-moe-fused-rms+
                +dag-cuda-cross-layer-rms+))
 

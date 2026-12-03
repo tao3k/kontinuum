@@ -122,12 +122,14 @@ static int32_t spec_batch_verify_core(kont_engine_t *eng,
         uint32_t max_seq_w = bc->max_seq_len - 1u - cur_positions[r];
         if (w > max_seq_w) w = max_seq_w;
 
-        /* Resolve root mask M_0 = dfa_mask(s_0) ∩ base_mask. */
+        /* Resolve root mask M_0 = dfa_mask(s_0) ∩ base_mask under the unified
+         * 4-state contract (ADR-0051: unconstrained | ready | unsat | mask-failed). */
         int32_t cur_s = (cx && cx->dfa) ? cx->dfa_state : -1;
         const kont_bitset_t *m0 = base_m;
-        if (cx && cx->dfa && cx->tok && cur_s >= 0) {
+        if (cx && cx->dfa) {
+            /* Fail closed if active Byte-DFA lacks tokenizer, valid state, or mask lookup. */
+            if (!cx->tok || cur_s < 0) goto fail;
             kont_bitset_t *dfa_bs = kont_dfa_get_state_mask(cx->dfa, cx->tok, V, cur_s);
-            /* Fail closed if active Byte-DFA mask lookup fails; never fall back to unconstrained. */
             if (!dfa_bs) goto fail;
             if (base_m) {
                 kont_bitset_t *inter = kont_bitset_create(V);
