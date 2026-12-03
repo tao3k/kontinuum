@@ -158,7 +158,7 @@ static int write_mini_looped_safetensors(const char *path, const kont_model_t *m
                                          uint32_t core_start, uint32_t core_end,
                                          uint32_t max_passes, uint32_t entry_r,
                                          uint32_t mixer_r, uint32_t lora_r,
-                                         uint32_t coda_layers) {
+                                         uint32_t coda_layers, int use_bf16_lora) {
     const uint32_t H = m->hidden_dim, KV = m->kv_dim, F = m->ffn_dim;
     const uint32_t q_dim = kont_model_q_dim(m);
     const uint32_t wq_rows = m->has_attn_q_gate ? (2u * q_dim) : q_dim;
@@ -260,16 +260,18 @@ static int write_mini_looped_safetensors(const char *path, const kont_model_t *m
     size_t pos = 0u, data_off = 0u;
     pos += (size_t)snprintf(hdr + pos, hdr_cap - pos, "{");
     for (uint32_t i = 0u; i < n; ++i) {
-        size_t nb = ents[i].count * sizeof(float);
+        int is_bf16 = (use_bf16_lora && (strstr(ents[i].name, ".lora_a") != NULL || strstr(ents[i].name, ".lora_b") != NULL));
+        const char *dt_str = is_bf16 ? "BF16" : "F32";
+        size_t nb = ents[i].count * (is_bf16 ? sizeof(uint16_t) : sizeof(float));
         if (i > 0u) pos += (size_t)snprintf(hdr + pos, hdr_cap - pos, ",");
         if (ents[i].ndim == 1u) {
             pos += (size_t)snprintf(hdr + pos, hdr_cap - pos,
-                                    "\"%s\":{\"dtype\":\"F32\",\"shape\":[%u],\"data_offsets\":[%zu,%zu]}",
-                                    ents[i].name, ents[i].shape[0], data_off, data_off + nb);
+                                    "\"%s\":{\"dtype\":\"%s\",\"shape\":[%u],\"data_offsets\":[%zu,%zu]}",
+                                    ents[i].name, dt_str, ents[i].shape[0], data_off, data_off + nb);
         } else {
             pos += (size_t)snprintf(hdr + pos, hdr_cap - pos,
-                                    "\"%s\":{\"dtype\":\"F32\",\"shape\":[%u,%u],\"data_offsets\":[%zu,%zu]}",
-                                    ents[i].name, ents[i].shape[0], ents[i].shape[1], data_off, data_off + nb);
+                                    "\"%s\":{\"dtype\":\"%s\",\"shape\":[%u,%u],\"data_offsets\":[%zu,%zu]}",
+                                    ents[i].name, dt_str, ents[i].shape[0], ents[i].shape[1], data_off, data_off + nb);
         }
         data_off += nb;
     }
@@ -281,7 +283,15 @@ static int write_mini_looped_safetensors(const char *path, const kont_model_t *m
     int ok = (fwrite(&hlen, sizeof(uint64_t), 1u, fp) == 1u &&
               fwrite(hdr, 1u, pos, fp) == pos);
     for (uint32_t i = 0u; ok && i < n; ++i) {
-        if (fwrite(ents[i].data, sizeof(float), ents[i].count, fp) != ents[i].count) ok = 0;
+        int is_bf16 = (use_bf16_lora && (strstr(ents[i].name, ".lora_a") != NULL || strstr(ents[i].name, ".lora_b") != NULL));
+        if (is_bf16) {
+            for (size_t e = 0u; ok && e < ents[i].count; ++e) {
+                uint16_t h = kont_pack_bf16(ents[i].data[e]);
+                if (fwrite(&h, sizeof(uint16_t), 1u, fp) != 1u) ok = 0;
+            }
+        } else {
+            if (fwrite(ents[i].data, sizeof(float), ents[i].count, fp) != ents[i].count) ok = 0;
+        }
     }
     fclose(fp);
     free(hdr);
@@ -597,7 +607,7 @@ int32_t kont_verify_looped_ptq1_0ulp(const char *backend_name) {
     if (ok) {
         char st_path[256];
         snprintf(st_path, sizeof(st_path), "/tmp/kont_verify_ckpt200_%d.safetensors", (int)getpid());
-        ok = write_mini_looped_safetensors(st_path, m_loop, 1u, 4u, 3u, 16u, 16u, 8u, 2u);
+        ok = write_mini_looped_safetensors(st_path, m_loop, 1u, 4u, 3u, 16u, 16u, 8u, 2u, 0);
         if (!ok) fprintf(stderr, "verify_looped_ptq1: fail S7a\n");
         ok = ok && kont_model_load_looped_adapter(m_loop, st_path, 1u, 4u, 3u, 3u, 16.0f, 2u, 0.15f);
         if (!ok) fprintf(stderr, "verify_looped_ptq1: fail S7b\n");
@@ -747,7 +757,7 @@ int32_t kont_verify_looped_ptq1_0ulp(const char *backend_name) {
         if (ok) {
             char st_q35[256];
             snprintf(st_q35, sizeof(st_q35), "/tmp/kont_verify_q35_ckpt_%d.safetensors", (int)getpid());
-            ok = write_mini_looped_safetensors(st_q35, mq, 1u, 3u, 3u, 16u, 16u, 8u, 1u);
+            ok = write_mini_looped_safetensors(st_q35, mq, 1u, 3u, 3u, 16u, 16u, 8u, 1u, 1);
             ok = ok && kont_model_load_looped_adapter(mq, st_q35, 1u, 3u, 3u, 3u, 16.0f, 1u, 0.25f);
             unlink(st_q35);
             ok = ok && (kont_model_logical_cache_slots(mq) == 8u);

@@ -74,13 +74,48 @@ static float *lp_alloc_seeded(size_t n, float scale, uint64_t *rng) {
     return p;
 }
 
+static uint16_t *lp_alloc_shared_u16(size_t n) {
+    if (n == 0u) return NULL;
+    size_t bytes = n * sizeof(uint16_t);
+    long psz_l = sysconf(_SC_PAGESIZE);
+    size_t psz = (psz_l >= 4096L) ? (size_t)psz_l : 4096u;
+    if (bytes >= psz) {
+        size_t aligned = (bytes + psz - 1u) & ~(psz - 1u);
+        void *p = NULL;
+        if (posix_memalign(&p, psz, aligned) == 0 && p != NULL) {
+            if (aligned > bytes) memset((uint8_t *)p + bytes, 0, aligned - bytes);
+            return (uint16_t *)p;
+        }
+    }
+    return (uint16_t *)kont_alloc_aligned_u8(bytes);
+}
+
+static uint16_t *lp_alloc_zero_bf16(size_t n) {
+    if (n == 0u) return NULL;
+    uint16_t *p = lp_alloc_shared_u16(n);
+    if (p) memset(p, 0, n * sizeof(uint16_t));
+    return p;
+}
+
+static uint16_t *lp_alloc_seeded_bf16(size_t n, float scale, uint64_t *rng) {
+    if (n == 0u) return NULL;
+    uint16_t *p = lp_alloc_shared_u16(n);
+    if (!p) return NULL;
+    for (size_t i = 0u; i < n; ++i) {
+        uint32_t r = (uint32_t)(lp_splitmix64(rng) >> 40);
+        float u = ((float)r / 16777216.0f) * 2.0f - 1.0f;
+        p[i] = kont_pack_bf16(u * scale);
+    }
+    return p;
+}
+
 static void lora_pair_free(kont_lora_pair_t *lp) {
     if (!lp) return;
-    free(lp->lora_a);
-    free(lp->lora_b);
+    free(lp->lora_a_bf16);
+    free(lp->lora_b_bf16);
     free(lp->pass_delta);
     free(lp->rem_delta);
-    for (uint32_t i = 0u; i < KONT_LOOP_MAX_PASSES; ++i) free(lp->b_eff[i]);
+    for (uint32_t i = 0u; i < KONT_LOOP_MAX_PASSES; ++i) free(lp->gate_scale[i]);
     memset(lp, 0, sizeof(*lp));
 }
 
@@ -149,35 +184,30 @@ void kont_looped_adapter_destroy(struct kont_looped_adapter *ad) {
  * ========================================================================= */
 
 static int32_t lora_pair_refold(kont_lora_pair_t *lp, uint32_t n_extra, int is_coda) {
-    if (!lp || !lp->present || lp->rank == 0u || !lp->lora_b) return 1;
+    if (!lp || !lp->present || lp->rank == 0u || !lp->lora_b_bf16) return 1;
     const float scale = (lp->alpha > 0.0f) ? (lp->alpha / (float)lp->rank) : 1.0f;
-    const size_t n_el = (size_t)lp->out_dim * (size_t)lp->rank;
     if (is_coda) {
-        if (!lp->b_eff[0]) {
-            lp->b_eff[0] = lp_alloc_shared_f32(n_el);
-            if (!lp->b_eff[0]) return 0;
+        if (!lp->gate_scale[0]) {
+            lp->gate_scale[0] = (float *)calloc(lp->rank, sizeof(float));
+            if (!lp->gate_scale[0]) return 0;
         }
-        for (size_t i = 0u; i < n_el; ++i) lp->b_eff[0][i] = lp->lora_b[i] * scale;
+        for (uint32_t r = 0u; r < lp->rank; ++r) lp->gate_scale[0][r] = scale;
         return 1;
     }
     for (uint32_t p_idx = 0u; p_idx < n_extra; ++p_idx) {
         const uint32_t rem_idx = (n_extra - 1u) - p_idx;
-        if (!lp->b_eff[p_idx]) {
-            lp->b_eff[p_idx] = lp_alloc_shared_f32(n_el);
-            if (!lp->b_eff[p_idx]) return 0;
+        if (!lp->gate_scale[p_idx]) {
+            lp->gate_scale[p_idx] = (float *)calloc(lp->rank, sizeof(float));
+            if (!lp->gate_scale[p_idx]) return 0;
         }
         const int has_gate = (lp->pass_delta && lp->rem_delta &&
                               p_idx < lp->pass_rows && rem_idx < lp->pass_rows);
-        for (uint32_t o = 0u; o < lp->out_dim; ++o) {
-            const float *src = lp->lora_b + (size_t)o * lp->rank;
-            float       *dst = lp->b_eff[p_idx] + (size_t)o * lp->rank;
-            for (uint32_t r = 0u; r < lp->rank; ++r) {
-                float g = has_gate
-                    ? (1.0f + lp->pass_delta[(size_t)p_idx * lp->rank + r]
-                            + lp->rem_delta[(size_t)rem_idx * lp->rank + r])
-                    : 1.0f;
-                dst[r] = src[r] * scale * g;
-            }
+        for (uint32_t r = 0u; r < lp->rank; ++r) {
+            float g = has_gate
+                ? (1.0f + lp->pass_delta[(size_t)p_idx * lp->rank + r]
+                        + lp->rem_delta[(size_t)rem_idx * lp->rank + r])
+                : 1.0f;
+            lp->gate_scale[p_idx][r] = scale * g;
         }
     }
     return 1;
@@ -349,19 +379,24 @@ void kont_looped_cd_hidden_f32(const float *s_final, const float *s_ref, float *
 
 void kont_looped_lora_add_f32(const kont_lora_pair_t *lp, int32_t p_idx,
                               const float *x, float *y_inout, uint32_t B, float *tmp_r) {
-    if (!lp || !lp->present || lp->rank == 0u || !lp->lora_a) return;
+    if (!lp || !lp->present || lp->rank == 0u || !lp->lora_a_bf16 || !lp->lora_b_bf16) return;
     const uint32_t slot = (p_idx >= 0) ? (uint32_t)p_idx : 0u;
-    if (slot >= KONT_LOOP_MAX_PASSES || !lp->b_eff[slot]) return;
-    const float *be = lp->b_eff[slot];
+    if (slot >= KONT_LOOP_MAX_PASSES || !lp->gate_scale[slot]) return;
+    const float *gs = lp->gate_scale[slot];
     const uint32_t R = lp->rank, in_d = lp->in_dim, out_d = lp->out_dim;
     for (uint32_t b = 0u; b < B; ++b) {
         const float *xb = x + (size_t)b * in_d;
         float       *yb = y_inout + (size_t)b * out_d;
-        lp_matvec_f32(xb, lp->lora_a, tmp_r, R, in_d);
+        for (uint32_t r = 0u; r < R; ++r) {
+            const uint16_t *ar = lp->lora_a_bf16 + (size_t)r * in_d;
+            float acc = 0.0f;
+            for (uint32_t c = 0u; c < in_d; ++c) acc += xb[c] * kont_bf16_to_f32(ar[c]);
+            tmp_r[r] = acc * gs[r];
+        }
         for (uint32_t o = 0u; o < out_d; ++o) {
-            const float *bo = be + (size_t)o * R;
+            const uint16_t *bo = lp->lora_b_bf16 + (size_t)o * R;
             float delta = 0.0f;
-            for (uint32_t r = 0u; r < R; ++r) delta += tmp_r[r] * bo[r];
+            for (uint32_t r = 0u; r < R; ++r) delta += tmp_r[r] * kont_bf16_to_f32(bo[r]);
             yb[o] += delta;
         }
     }
@@ -375,16 +410,16 @@ static int32_t init_synth_lora(kont_lora_pair_t *lp, uint32_t in_d, uint32_t out
                                uint32_t rank, float alpha, uint32_t pass_rows,
                                int32_t zero_init, uint64_t *rng) {
     if (rank == 0u || in_d == 0u || out_d == 0u) return 1;
-    lp->in_dim    = in_d;
-    lp->out_dim   = out_d;
-    lp->rank      = rank;
-    lp->pass_rows = pass_rows;
-    lp->alpha     = alpha;
-    lp->present   = 1;
-    lp->lora_a    = lp_alloc_seeded((size_t)rank * in_d, 0.05f, rng);
-    lp->lora_b    = zero_init ? lp_alloc_zero((size_t)out_d * rank)
-                              : lp_alloc_seeded((size_t)out_d * rank, 0.04f, rng);
-    if (!lp->lora_a || !lp->lora_b) return 0;
+    lp->in_dim      = in_d;
+    lp->out_dim     = out_d;
+    lp->rank        = rank;
+    lp->pass_rows   = pass_rows;
+    lp->alpha       = alpha;
+    lp->present     = 1;
+    lp->lora_a_bf16 = lp_alloc_seeded_bf16((size_t)rank * in_d, 0.05f, rng);
+    lp->lora_b_bf16 = zero_init ? lp_alloc_zero_bf16((size_t)out_d * rank)
+                                : lp_alloc_seeded_bf16((size_t)out_d * rank, 0.04f, rng);
+    if (!lp->lora_a_bf16 || !lp->lora_b_bf16) return 0;
     if (pass_rows > 0u) {
         lp->pass_delta = zero_init ? lp_alloc_zero((size_t)pass_rows * rank)
                                    : lp_alloc_seeded((size_t)pass_rows * rank, 0.15f, rng);
@@ -653,25 +688,62 @@ static float *st_file_load_f32(const st_single_file_t *sf, const char *tname,
     return buf;
 }
 
+static uint16_t *st_file_load_bf16(const st_single_file_t *sf, const char *tname,
+                                   size_t expected_elems, uint32_t *dims_out, uint32_t *ndims_out) {
+    char dt[16];
+    uint32_t dims[4] = {0, 0, 0, 0};
+    uint32_t nd = 0u;
+    size_t s0 = 0u, s1 = 0u;
+    if (!st_file_find_tensor(sf, tname, dt, dims, &nd, &s0, &s1)) return NULL;
+    size_t elems = 1u;
+    for (uint32_t i = 0u; i < nd; ++i) elems *= (size_t)dims[i];
+    if (expected_elems > 0u && elems != expected_elems) return NULL;
+    if (dims_out) memcpy(dims_out, dims, sizeof(dims));
+    if (ndims_out) *ndims_out = nd;
+    uint16_t *buf = lp_alloc_shared_u16(elems);
+    if (!buf) return NULL;
+    const size_t nbytes = s1 - s0;
+    const uint8_t *src = sf->data_base + s0;
+    if (strcmp(dt, "BF16") == 0) {
+        if (nbytes != elems * sizeof(uint16_t)) { free(buf); return NULL; }
+        memcpy(buf, src, nbytes);
+        return buf;
+    }
+    if (strcmp(dt, "F32") == 0) {
+        if (nbytes != elems * sizeof(float)) { free(buf); return NULL; }
+        const float *f = (const float *)src;
+        for (size_t i = 0u; i < elems; ++i) buf[i] = kont_pack_bf16(f[i]);
+        return buf;
+    }
+    if (strcmp(dt, "F16") == 0) {
+        if (nbytes != elems * sizeof(uint16_t)) { free(buf); return NULL; }
+        const uint16_t *h = (const uint16_t *)src;
+        for (size_t i = 0u; i < elems; ++i) buf[i] = kont_pack_bf16(kont_f16_to_f32(h[i]));
+        return buf;
+    }
+    free(buf);
+    return NULL;
+}
+
 static int st_load_lora_opt(const st_single_file_t *sf, const char *prefix,
                             float alpha, int is_coda, kont_lora_pair_t *lp) {
     char ka[256], kb[256], kp[256], kr[256];
     snprintf(ka, sizeof(ka), "%s.lora_a", prefix);
     uint32_t da[4] = {0}, db[4] = {0}, dp[4] = {0}, nda = 0u, ndb = 0u, ndp = 0u;
-    float *a = st_file_load_f32(sf, ka, 0u, da, &nda);
+    uint16_t *a = st_file_load_bf16(sf, ka, 0u, da, &nda);
     if (!a) return 1; /* Optional target absent */
     if (nda != 2u || da[0] == 0u || da[1] == 0u) { free(a); return 0; }
     snprintf(kb, sizeof(kb), "%s.lora_b", prefix);
-    float *b = st_file_load_f32(sf, kb, 0u, db, &ndb);
+    uint16_t *b = st_file_load_bf16(sf, kb, 0u, db, &ndb);
     if (!b || ndb != 2u || db[1] != da[0]) { free(a); free(b); return 0; }
 
-    lp->rank    = da[0];
-    lp->in_dim  = da[1];
-    lp->out_dim = db[0];
-    lp->alpha   = alpha;
-    lp->lora_a  = a;
-    lp->lora_b  = b;
-    lp->present = 1;
+    lp->rank        = da[0];
+    lp->in_dim      = da[1];
+    lp->out_dim     = db[0];
+    lp->alpha       = alpha;
+    lp->lora_a_bf16 = a;
+    lp->lora_b_bf16 = b;
+    lp->present     = 1;
     if (!is_coda) {
         snprintf(kp, sizeof(kp), "%s.pass_delta", prefix);
         snprintf(kr, sizeof(kr), "%s.rem_delta", prefix);
@@ -811,15 +883,15 @@ int32_t kont_model_load_looped_adapter(kont_model_t *m, const char *safetensors_
 
     for (uint32_t j = 0u; ok && align_gguf_gdn && j < n_core; ++j) {
         kont_loop_layer_lora_t *ll = &ad->core_lora[j];
-        if (ll->ssm_qkv.present) ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_qkv.lora_b, 2u * gdn_dk, gdn_nk, gdn_nv, gdn_dv_h, ll->ssm_qkv.rank);
-        if (ll->ssm_a.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_a.lora_b,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_a.rank);
-        if (ll->ssm_b.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_b.lora_b,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_b.rank);
+        if (ll->ssm_qkv.present) ok = ok && qwen35_permute_lora_b_grouped_to_tiled_u16(ll->ssm_qkv.lora_b_bf16, 2u * gdn_dk, gdn_nk, gdn_nv, gdn_dv_h, ll->ssm_qkv.rank);
+        if (ll->ssm_a.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_u16(ll->ssm_a.lora_b_bf16,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_a.rank);
+        if (ll->ssm_b.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_u16(ll->ssm_b.lora_b_bf16,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_b.rank);
     }
     for (uint32_t k = 0u; ok && align_gguf_gdn && k < eff_coda; ++k) {
         kont_loop_layer_lora_t *ll = &ad->coda_lora[k];
-        if (ll->ssm_qkv.present) ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_qkv.lora_b, 2u * gdn_dk, gdn_nk, gdn_nv, gdn_dv_h, ll->ssm_qkv.rank);
-        if (ll->ssm_a.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_a.lora_b,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_a.rank);
-        if (ll->ssm_b.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_f32(ll->ssm_b.lora_b,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_b.rank);
+        if (ll->ssm_qkv.present) ok = ok && qwen35_permute_lora_b_grouped_to_tiled_u16(ll->ssm_qkv.lora_b_bf16, 2u * gdn_dk, gdn_nk, gdn_nv, gdn_dv_h, ll->ssm_qkv.rank);
+        if (ll->ssm_a.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_u16(ll->ssm_a.lora_b_bf16,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_a.rank);
+        if (ll->ssm_b.present)   ok = ok && qwen35_permute_lora_b_grouped_to_tiled_u16(ll->ssm_b.lora_b_bf16,   0u,          gdn_nk, gdn_nv, 1u,       ll->ssm_b.rank);
     }
     st_file_close(&sf);
 

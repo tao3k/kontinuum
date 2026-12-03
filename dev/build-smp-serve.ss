@@ -83,6 +83,7 @@
     "server/multi-choice"
     "server/hw-calibration"
     "server/runtime-profile"
+    "server/online-profile-tuner"
     "server/dag-compiler"
     "server/kernel-staging"
     "server/mode-selector"
@@ -112,6 +113,19 @@
                         ((and (pair? args) (string=? (car args) "--ffi-only"))  'ffi)
                         ((and (pair? args) (string=? (car args) "--libs-only")) 'libs)
                         (else 'serve)))
+         ;; BUILD CONTRACT: Full `exe:` builds (`mode == 'serve`) MUST keep
+         ;; `parallelize: #t` (separate parallel `.c -> .o` compilation via
+         ;; `compile-executable-module/separate`). Setting
+         ;; `KONTINUUM_BUILD_PARALLEL=0` on `exe:` falls back to a monolithic
+         ;; single-file `gsc -exe` C compile that stalls for 5+ minutes.
+         ;; To diagnose link/compile failures, use `KONTINUUM_BUILD_DEBUG=1` or
+         ;; `KONTINUUM_BUILD_VERBOSE=1` (or `just build-serve-debug`), which
+         ;; keeps parallel compilation enabled while surfacing full diagnostics.
+         (parallel?   (not (equal? (getenv "KONTINUUM_BUILD_PARALLEL" "1") "0")))
+         (debug?      (equal? (getenv "KONTINUUM_BUILD_DEBUG" "0") "1"))
+         (verbose?    (or debug? (equal? (getenv "KONTINUUM_BUILD_VERBOSE" "0") "1")))
+         (_           (when (and (eq? mode 'serve) (not parallel?))
+                        (error "BUILD CONTRACT VIOLATION: KONTINUUM_BUILD_PARALLEL=0 is forbidden for exe builds (`kontinuum-serve`) because serial monolithic `gsc -exe` stalls for 5+ minutes. Use `KONTINUUM_BUILD_DEBUG=1` or `just build-serve-debug` to inspect linker/compiler steps while keeping parallel separate-object compilation enabled.")))
          (srcdir      (or (getenv "KONTINUUM_SRCDIR" #f) "."))
          (libdir      (or (getenv "KONTINUUM_SMP_LIBDIR" #f) ".gerbil/smp-lib"))
          (bindir      (or (getenv "KONTINUUM_BINDIR" #f) ".gerbil/bin"))
@@ -144,5 +158,7 @@
           libdir: libdir
           bindir: bindir
           build-deps: deps-file
-          optimize: #t
-          parallelize: (not (equal? (getenv "KONTINUUM_BUILD_PARALLEL" "1") "0")))))
+          optimize: (not debug?)
+          debug: (if debug? 'src #f)
+          verbose: verbose?
+          parallelize: parallel?)))

@@ -359,3 +359,70 @@ To prevent merge churn across the three active work sessions on
      MSL + CUDA C++ S-expr emitter*, proving *4--5 GB* and *>= 2.0x SGLang/vLLM*
      end-to-end on Apple Silicon Metal.
 
+* 8. Stage XI Empirical Deliverables (Zero-Conflict with P3/P4 & Stage X-2)
+
+** 8.1 Stage XI-A: Closed-Loop POO Online Self-Tuning & SRFI-226 =hard(92%)= Preemption
+
+- Implemented zero-POO AOT =server/online-profile-tuner.ss= (=408L=, zero
+  =:clan/poo/*=, zero =Any=/:=t=, zero =(thread-sleep!=) wired into
+  =server/scheduler-core.ss= (=632L=) and =server/metrics-routes.ss= (=348L=):
+  - *Closed-loop POO regime controller* (=online-profile-tuner-tick!=): tracks
+    EWMA speculative acceptance =tau=, active wave depth, and Memory Governor
+    pressure level across 5 regimes (=pressure-hard=, =pressure-soft=,
+    =high-spec-throughput=, =burst-concurrency=, =balanced-normal=), emitting
+    minimal diff-only patches through =hotswap-server-runtime-profile!= under
+    Band-5 monotonic governance floor with hysteresis (=2= ticks), cooldown
+    (=500 ms=), and immediate =0 ms= escalation on =hard(92%)=.
+  - *Live SRFI-226 =hard(92%)= request preemption*: backed by Lane C
+    =create-kont-fiber-scheduler= (=:std/control= =shift/reset=), preserves
+    =>= 1= highest-priority anchor request for forward progress, suspends
+    low-priority requests at token boundaries under =hard(92%)= pressure,
+    resumes highest-priority-first when pressure drops =< 2=, and drains cleanly
+    on shutdown (=drain-preempted-reqs-on-shutdown!=).
+  - Exposed live ="online_profile_tuner"= telemetry on both =/health= and
+    =/metrics=.
+- Locked fail-closed build contract in =dev/build-smp-serve.ss= and
+  =dev/just/serve.just=: forbids =KONTINUUM_BUILD_PARALLEL=0= on =exe:= builds
+  (preventing accidental 5+ min monolithic serial =gsc -exe= stalls) and adds
+  parallel diagnostic recipe =just build-serve-debug=.
+
+** 8.2 Stage XI-B: Native Zero-Copy =BF16= Looped =T=3= Overlay & =b_eff= Elimination
+
+- Eliminated all =b_eff[0..7]= FP32 pre-folded LoRA-B matrix copies across
+  =csrc/core/looped_depth.{h,c}= (=135L= / =967L=), =csrc/core/qwen35_ops.h=
+  (=174L=, added native =qwen35_permute_lora_b_grouped_to_tiled_u16=),
+  =csrc/backends/metal/shaders_looped_depth.h= (=796L=), and
+  =csrc/backends/metal/metal_looped_depth.m= (=851L=):
+  - Stores =lora_a_bf16= and =lora_b_bf16= directly in page-aligned native
+    =BF16= (zero-conversion =memcpy= for ="BF16"= safetensors such as
+    =v3.1/ckpt_200.safetensors=; canonical RNE conversion for ="F32"= / ="F16"=)
+    wrapped zero-copy via Apple Silicon Metal =newBufferWithBytesNoCopy=.
+  - Replaces =b_eff[0..7]= with compact =gate_scale[p][0..rank-1]= (=64 B= per
+    pass for =rank=16=), fused directly into =kont_msl_looped_matvec_kpar_bf16_gated_0ulp=
+    (128-thread K-parallel coalesced =ushort4= loads) and paired with
+    =kont_msl_looped_matvec_bf16_0ulp= (=sA[256]= + coalesced =ushort4= sequential
+    FP32 accumulation -> literal 0-ULP CPU/Metal parity, zero extra dispatch).
+
+** 8.3 Silicon-Verified Apple M2 Pro Benchmarks & Verification Gates
+
+| Metric (Apple M2 Pro, 27B =H=5120, F=17408, R=16, 16 Core + 16 Coda, T=3=) | Pre-Stage XI-B (=FP32 + b_eff[0..1]=) | Stage XI-B (=BF16 + 64B gate_scale= ZC) | Improvement |
+|----------------------------------------------------------------------------+---------------------------------------+-----------------------------------------+-------------|
+| Core LoRA Overlay Unified RAM (16 layers) | =157.21 MB= | =40.54 MB= | *3.88x smaller* (=-116.67 MB=) |
+| Coda LoRA Overlay Unified RAM (16 layers) | =119.14 MB= | =40.54 MB= | *2.94x smaller* (=-78.60 MB=) |
+| Total 27B =T=3= LoRA Overlay Unified RAM | =276.35 MB= (=552.70 MB= pre-Stage IX) | *81.07 MB* | *3.41x smaller* (*-195.28 MB* vs XI-A; *-471.63 MB* vs pre-Stage IX) |
+| Metal 32-Layer MLP LoRA Sweep (=B=1= decode) | =2.628 ms= | *1.234 ms* | *2.13x faster* (=max_diff=1.86e-9=) |
+| Metal 32-Layer MLP LoRA Sweep (=B=4=) | =2.442 ms= | *1.767 ms* | *1.38x faster* (=max_diff=3.73e-9=) |
+| Metal 32-Layer MLP LoRA Sweep (=B=8=) | =4.614 ms= | *2.492 ms* | *1.85x faster* (=max_diff=3.73e-9=) |
+| Metal 32-Layer MLP LoRA Sweep (=B=32=) | =9.355 ms= | *5.552 ms* | *1.69x faster* (=max_diff=5.59e-9=) |
+
+- *Verified Gates*: =ZERO_FILES_GE_1000L=, =ZERO_COMPILER_WARNINGS=
+  (=-Wall -Wextra -Werror=), =ZERO_THREAD_SLEEP_IN_SERVER=,
+  =BUILD_CONTRACT_REJECTED_OK=, =just verify-portable-c11= (=CUDA kernels=93=,
+  =PORTABLE_CPU_VERIFY_ALL_OK= with =looped_ptq1=ok= on both =arm64-neon= &
+  =c11-scalar=), =9/9= Yuanxu POO & True-SMP integration suites (=OK= including
+  live Metal =c-kont-verify-looped-ptq1-0ulp= with native ="BF16"= safetensors
+  + =qwen35= grouped->tiled permute), and live =Qwen2.5-3B-Instruct= Metal
+  HTTP E2E (=LIVE_STAGE11_E2E_OK out='42' regime=balanced-normal ticks=4
+  SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0 rc=0=).
+
+

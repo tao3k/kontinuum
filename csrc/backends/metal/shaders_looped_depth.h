@@ -30,6 +30,21 @@ struct LoopMatvecParams {
     uint add_mode; /* 0: overwrite dst, 1: dst += A @ W^T */
 };
 
+struct LoopMatvecBf16Params {
+    uint B;
+    uint N;
+    uint K;
+    uint add_mode; /* 0: overwrite dst, 1: dst += A @ W^T */
+    uint has_gate; /* 0: raw acc, 1: acc *= gate_scale[n] */
+    uint _pad0;
+    uint _pad1;
+    uint _pad2;
+};
+
+static inline float kont_msl_bf16_to_f32(ushort h) {
+    return as_type<float>(uint(h) << 16u);
+}
+
 struct LoopWsParams {
     uint B;
     uint H;
@@ -147,6 +162,102 @@ kernel void kont_msl_looped_matvec_kpar_f32_0ulp(
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (tid == 0u) {
         float total = (sh[0] + sh[1]) + (sh[2] + sh[3]);
+        ulong idx = (ulong)b * (ulong)p.N + (ulong)n;
+        if (p.add_mode != 0u) C[idx] += total;
+        else                  C[idx]  = total;
+    }
+}
+
+/* Native BF16 0-ULP matvec for LoRA-B (`K = rank <= 256`) and small-K LoRA-A (`K < 256`):
+ * Coalesced `ushort4` BF16 weight loads (2x lower DRAM BW than FP32) + exact sequential
+ * FP32 accumulation + optional fused diagonal `gate_scale[n]` -> literal 0-ULP CPU parity. */
+kernel void kont_msl_looped_matvec_bf16_0ulp(
+    device const float*           A          [[buffer(0)]],
+    device const ushort*          W          [[buffer(1)]],
+    device float*                 C          [[buffer(2)]],
+    constant LoopMatvecBf16Params& p         [[buffer(3)]],
+    constant float*               gate_scale [[buffer(4)]],
+    uint2                         gid        [[thread_position_in_grid]],
+    uint                          tid        [[thread_index_in_threadgroup]],
+    uint2                         tgdim      [[threads_per_threadgroup]])
+{
+    uint b = gid.y;
+    uint n = gid.x;
+    if (b >= p.B || n >= p.N) return;
+    device const float* arow = A + (ulong)b * (ulong)p.K;
+    threadgroup float sA[256];
+    uint k_cache = (p.K < 256u) ? p.K : 256u;
+    for (uint k = tid; k < k_cache; k += tgdim.x) sA[k] = arow[k];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    device const ushort* wrow = W + (ulong)n * (ulong)p.K;
+    float acc = 0.0f;
+    if ((p.K & 3u) == 0u && p.K <= 256u) {
+        uint k4 = p.K >> 2u;
+        device const ushort4* w4 = (device const ushort4*)wrow;
+        threadgroup const float4* a4 = (threadgroup const float4*)sA;
+        for (uint i = 0u; i < k4; ++i) {
+            float4 av = a4[i];
+            float4 wv = as_type<float4>(uint4(w4[i]) << 16u);
+            acc = acc + av.x * wv.x;
+            acc = acc + av.y * wv.y;
+            acc = acc + av.z * wv.z;
+            acc = acc + av.w * wv.w;
+        }
+    } else {
+        for (uint k = 0u; k < p.K; ++k) {
+            acc = acc + ((k < 256u) ? sA[k] : arow[k]) * kont_msl_bf16_to_f32(wrow[k]);
+        }
+    }
+    if (p.has_gate != 0u) acc = acc * gate_scale[n];
+    ulong idx = (ulong)b * (ulong)p.N + (ulong)n;
+    if (p.add_mode != 0u) C[idx] += acc;
+    else                  C[idx]  = acc;
+}
+
+/* Native BF16 128-thread K-parallel 0-ULP matvec for tall-K LoRA-A (`K >= 256`) with
+ * fused per-pass diagonal `gate_scale[n]` (eliminates all `b_eff[0..7]` FP32 copies!). */
+kernel void kont_msl_looped_matvec_kpar_bf16_gated_0ulp(
+    device const float*           A          [[buffer(0)]],
+    device const ushort*          W          [[buffer(1)]],
+    device float*                 C          [[buffer(2)]],
+    constant LoopMatvecBf16Params& p         [[buffer(3)]],
+    constant float*               gate_scale [[buffer(4)]],
+    uint2                         tgid       [[threadgroup_position_in_grid]],
+    uint                          tid        [[thread_index_in_threadgroup]],
+    uint                          sg         [[simdgroup_index_in_threadgroup]],
+    uint                          lane       [[thread_index_in_simdgroup]])
+{
+    uint n = tgid.x;
+    uint b = tgid.y;
+    if (n >= p.N || b >= p.B) return;
+    device const float*  arow = A + (ulong)b * (ulong)p.K;
+    device const ushort* wrow = W + (ulong)n * (ulong)p.K;
+    float acc = 0.0f;
+    if ((p.K & 3u) == 0u) {
+        uint k4 = p.K >> 2u;
+        device const float4*  a4 = (device const float4*)arow;
+        device const ushort4* w4 = (device const ushort4*)wrow;
+        for (uint k = tid; k < k4; k += 128u) {
+            float4 wf = as_type<float4>(uint4(w4[k]) << 16u);
+            float4 pr = a4[k] * wf;
+            acc = acc + ((pr.x + pr.y) + (pr.z + pr.w));
+        }
+    } else {
+        for (uint k = tid; k < p.K; k += 128u) {
+            acc = acc + arow[k] * kont_msl_bf16_to_f32(wrow[k]);
+        }
+    }
+    acc = acc + simd_shuffle_xor(acc, 16u);
+    acc = acc + simd_shuffle_xor(acc,  8u);
+    acc = acc + simd_shuffle_xor(acc,  4u);
+    acc = acc + simd_shuffle_xor(acc,  2u);
+    acc = acc + simd_shuffle_xor(acc,  1u);
+    threadgroup float sh[4];
+    if (lane == 0u) sh[sg] = acc;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0u) {
+        float total = (sh[0] + sh[1]) + (sh[2] + sh[3]);
+        if (p.has_gate != 0u) total = total * gate_scale[n];
         ulong idx = (ulong)b * (ulong)p.N + (ulong)n;
         if (p.add_mode != 0u) C[idx] += total;
         else                  C[idx]  = total;

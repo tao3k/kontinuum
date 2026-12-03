@@ -26,6 +26,7 @@
         :tao3k/kontinuum/server/dfa-tools
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/dag-compiler
+        :tao3k/kontinuum/server/online-profile-tuner
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/metrics-routes
@@ -49,6 +50,14 @@
           (c-kont-engine-reclaim-idle-gpu-mem s.engine))
         (when (fx> (memory-governor-budget-mb) 0)
           (memory-governor-tick! s active (now-ms) sweep-expired-sessions!))
+        ;; Stage XI-A: Closed-loop POO Online Self-Tuning + Live SRFI-226 Hard-Watermark Preemption.
+        (let ((plvl (memory-governor-pressure-code)))
+          (online-profile-tuner-tick! s active (now-ms) (has-active-vm-programs? s))
+          (cond
+           ((and (fx>= plvl 2) (pair? active) (not (server-shutting-down?)))
+            (set! active (preempt-low-priority-reqs-on-pressure! active plvl)))
+           ((and (fx< plvl 2) (fx> (online-tuner-preempted-count) 0))
+            (set! active (resume-preempted-reqs-if-headroom! active plvl)))))
         ;; 1. Admit pending requests (wait on condvar if completely idle)
         (mutex-lock! s.q-mutex)
         (when (and (null? active)
@@ -59,7 +68,7 @@
                    (fx= (atomic-fxbox-ref s.sweep-needed? (memory-order acquire)) 0)
                    (or (not (server-shutting-down?))
                        (has-active-vm-programs? s)))
-          (if (server-shutting-down?)
+          (if (or (server-shutting-down?) (fx> (online-tuner-preempted-count) 0))
             (mutex-unlock! s.q-mutex s.q-cv 0.05)
             (mutex-unlock! s.q-mutex s.q-cv))
           (mutex-lock! s.q-mutex))
@@ -102,6 +111,7 @@
           (mutex-lock! s.q-mutex))
         (if (server-shutting-down?)
           (begin
+            (drain-preempted-reqs-on-shutdown! s finish-req!)
             (for-each
               (lambda ((r :- gen-req))
                 (atomic-fxbox-fetch-add! s.queued-reqs -1 (memory-order relaxed))

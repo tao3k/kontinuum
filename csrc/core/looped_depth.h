@@ -31,17 +31,17 @@
 #define KONT_LOOP_MAX_PASSES 8u
 
 typedef struct {
-    uint32_t in_dim;
-    uint32_t out_dim;
-    uint32_t rank;
-    uint32_t pass_rows;  /* >= max_passes - 1 for pass-gated core LoRA, 0 for coda LoRA */
-    float    alpha;
-    int32_t  present;
-    float   *lora_a;     /* [rank, in_dim] */
-    float   *lora_b;     /* [out_dim, rank] */
-    float   *pass_delta; /* [pass_rows, rank] or NULL */
-    float   *rem_delta;  /* [pass_rows, rank] or NULL */
-    float   *b_eff[KONT_LOOP_MAX_PASSES]; /* Pre-folded [out_dim, rank] per active pass */
+    uint32_t  in_dim;
+    uint32_t  out_dim;
+    uint32_t  rank;
+    uint32_t  pass_rows;  /* >= max_passes - 1 for pass-gated core LoRA, 0 for coda LoRA */
+    float     alpha;
+    int32_t   present;
+    uint16_t *lora_a_bf16; /* Page-aligned native BF16 [rank, in_dim] */
+    uint16_t *lora_b_bf16; /* Page-aligned native BF16 [out_dim, rank] */
+    float    *pass_delta;  /* [pass_rows, rank] or NULL */
+    float    *rem_delta;   /* [pass_rows, rank] or NULL */
+    float    *gate_scale[KONT_LOOP_MAX_PASSES]; /* Compact [rank] folded diagonal scale * g[p, r] */
 } kont_lora_pair_t;
 
 typedef struct {

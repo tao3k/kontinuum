@@ -96,6 +96,32 @@ static inline int qwen35_permute_lora_b_grouped_to_tiled_f32(float *lora_b, uint
     return 1;
 }
 
+/* Native 16-bit (BF16/F16) row-block permutation matching `qwen35_permute_lora_b_grouped_to_tiled_f32`
+ * without temporary FP32 expansion. */
+static inline int qwen35_permute_lora_b_grouped_to_tiled_u16(uint16_t *lora_b, uint32_t row_off,
+                                                             uint32_t n_k, uint32_t n_v,
+                                                             uint32_t block_rows, uint32_t rank) {
+    if (!lora_b || n_k == 0u || n_k >= n_v || (n_v % n_k) != 0u || block_rows == 0u || rank == 0u) return 1;
+    const uint32_t rep = n_v / n_k;
+    const size_t blk_elems = (size_t)block_rows * (size_t)rank;
+    const size_t tot_elems = (size_t)n_v * blk_elems;
+    uint16_t *tmp = (uint16_t *)malloc(tot_elems * sizeof(uint16_t));
+    if (!tmp) return 0;
+    uint16_t *base = lora_b + (size_t)row_off * (size_t)rank;
+    for (uint32_t k = 0u; k < n_k; ++k) {
+        for (uint32_t r = 0u; r < rep; ++r) {
+            uint32_t src_h = k * rep + r; /* HF grouped */
+            uint32_t dst_h = r * n_k + k; /* GGML tiled */
+            memcpy(tmp + (size_t)dst_h * blk_elems,
+                   base + (size_t)src_h * blk_elems,
+                   blk_elems * sizeof(uint16_t));
+        }
+    }
+    memcpy(base, tmp, tot_elems * sizeof(uint16_t));
+    free(tmp);
+    return 1;
+}
+
 static inline uint8_t *qwen35_hybrid_layer_slab_ptr(const kont_model_t *m, const kont_arena_t *arena,
                                                     int32_t block_id, uint32_t layer) {
     return arena->slab_mem + (size_t)block_id * (size_t)arena->bytes_per_block +

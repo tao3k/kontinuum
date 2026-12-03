@@ -22,6 +22,7 @@
 #include <unistd.h>
 
 typedef struct { uint32_t B, N, K, add_mode; } host_loop_matvec_params_t;
+typedef struct { uint32_t B, N, K, add_mode, has_gate, _pad0, _pad1, _pad2; } host_loop_matvec_bf16_params_t;
 typedef struct { uint32_t B, H, has_delta, _pad; } host_loop_ws_params_t;
 typedef struct { uint32_t B, H; float omega; uint32_t rms_match; } host_loop_cd_params_t;
 typedef struct { uint32_t B, width, block, inverse; } host_loop_fwht_params_t;
@@ -36,8 +37,9 @@ typedef struct {
     uint32_t      out_dim;
     uint32_t      rank;
     int32_t       present;
-    id<MTLBuffer> lora_a;
-    id<MTLBuffer> b_eff[KONT_LOOP_MAX_PASSES];
+    id<MTLBuffer> lora_a_bf16;
+    id<MTLBuffer> lora_b_bf16;
+    float        *gate_scale[KONT_LOOP_MAX_PASSES]; /* Tiny [rank] folded diagonal scale * g[p, r] */
 } kont_metal_lora_pair_t;
 
 typedef struct {
@@ -59,6 +61,8 @@ typedef struct {
     id<MTLComputePipelineState> pso_copy;
     id<MTLComputePipelineState> pso_matvec;
     id<MTLComputePipelineState> pso_matvec_kpar;
+    id<MTLComputePipelineState> pso_matvec_bf16;
+    id<MTLComputePipelineState> pso_matvec_kpar_bf16_gated;
     id<MTLComputePipelineState> pso_ws_prep;
     id<MTLComputePipelineState> pso_ws_combine;
     id<MTLComputePipelineState> pso_mixer_prep;
@@ -143,32 +147,58 @@ static int lp_sync_vec_f32(id<MTLDevice> dev, const float *src, size_t count,
     return (*slot != nil) ? 1 : 0;
 }
 
+static id<MTLBuffer> lp_upload_bf16(id<MTLDevice> dev, const uint16_t *src, size_t count,
+                                    uint64_t *zc_bytes_acc) {
+    if (!dev || !src || count == 0u) return nil;
+    size_t nbytes = count * sizeof(uint16_t);
+    long psz_l = sysconf(_SC_PAGESIZE);
+    size_t psz = (psz_l >= 4096L) ? (size_t)psz_l : 4096u;
+    if (nbytes >= psz && ((((uintptr_t)src) & (psz - 1u)) == 0u)) {
+        size_t aligned_len = (nbytes + psz - 1u) & ~(psz - 1u);
+        id<MTLBuffer> zc = [dev newBufferWithBytesNoCopy:(void *)src
+                                                  length:aligned_len
+                                                 options:MTLResourceStorageModeShared
+                                             deallocator:nil];
+        if (zc) {
+            if (zc_bytes_acc) *zc_bytes_acc += (uint64_t)aligned_len;
+            return zc;
+        }
+    }
+    return [dev newBufferWithBytes:src length:nbytes
+                           options:MTLResourceStorageModeShared];
+}
+
 static void lp_free_lora_pair(kont_metal_lora_pair_t *lp) {
-    lp->in_dim  = 0u;
-    lp->out_dim = 0u;
-    lp->rank    = 0u;
-    lp->present = 0;
-    lp->lora_a  = nil;
-    for (uint32_t s = 0u; s < KONT_LOOP_MAX_PASSES; ++s) lp->b_eff[s] = nil;
+    lp->in_dim      = 0u;
+    lp->out_dim     = 0u;
+    lp->rank        = 0u;
+    lp->present     = 0;
+    lp->lora_a_bf16 = nil;
+    lp->lora_b_bf16 = nil;
+    for (uint32_t s = 0u; s < KONT_LOOP_MAX_PASSES; ++s) {
+        free(lp->gate_scale[s]);
+        lp->gate_scale[s] = NULL;
+    }
 }
 
 static int lp_upload_lora_pair(id<MTLDevice> dev, const kont_lora_pair_t *src,
                                uint32_t max_slots, kont_metal_lora_pair_t *dst,
                                uint64_t *zc_bytes_acc) {
     lp_free_lora_pair(dst);
-    if (!src || !src->present || src->rank == 0u || !src->lora_a) return 1;
-    dst->in_dim  = src->in_dim;
-    dst->out_dim = src->out_dim;
-    dst->rank    = src->rank;
-    dst->present = 1;
-    dst->lora_a  = lp_upload_f32(dev, src->lora_a, (size_t)src->rank * src->in_dim, zc_bytes_acc);
-    if (!dst->lora_a) return 0;
-    size_t b_el = (size_t)src->out_dim * src->rank;
-    /* Lazily wrap/allocate `b_eff[s]` only for already-folded slots (0 MB wasted at T=1). */
+    if (!src || !src->present || src->rank == 0u || !src->lora_a_bf16 || !src->lora_b_bf16) return 1;
+    if (src->rank > 1024u) return 0; /* Metal setBytes limit (4096 B) */
+    dst->in_dim      = src->in_dim;
+    dst->out_dim     = src->out_dim;
+    dst->rank        = src->rank;
+    dst->present     = 1;
+    dst->lora_a_bf16 = lp_upload_bf16(dev, src->lora_a_bf16, (size_t)src->rank * src->in_dim, zc_bytes_acc);
+    dst->lora_b_bf16 = lp_upload_bf16(dev, src->lora_b_bf16, (size_t)src->out_dim * src->rank, zc_bytes_acc);
+    if (!dst->lora_a_bf16 || !dst->lora_b_bf16) return 0;
     for (uint32_t s = 0u; s < max_slots && s < KONT_LOOP_MAX_PASSES; ++s) {
-        if (src->b_eff[s]) {
-            dst->b_eff[s] = lp_upload_f32(dev, src->b_eff[s], b_el, zc_bytes_acc);
-            if (!dst->b_eff[s]) return 0;
+        if (src->gate_scale[s]) {
+            dst->gate_scale[s] = (float *)calloc(src->rank, sizeof(float));
+            if (!dst->gate_scale[s]) return 0;
+            memcpy(dst->gate_scale[s], src->gate_scale[s], (size_t)src->rank * sizeof(float));
         }
     }
     return 1;
@@ -176,11 +206,15 @@ static int lp_upload_lora_pair(id<MTLDevice> dev, const kont_lora_pair_t *src,
 
 static void lp_sync_lora_pair(id<MTLDevice> dev, const kont_lora_pair_t *src, uint32_t n_slots,
                               kont_metal_lora_pair_t *dst, uint64_t *zc_bytes_acc) {
+    (void)dev;
+    (void)zc_bytes_acc;
     if (!src || !src->present || !dst || !dst->present) return;
-    size_t b_el = (size_t)src->out_dim * src->rank;
     for (uint32_t s = 0u; s < n_slots && s < KONT_LOOP_MAX_PASSES; ++s) {
-        if (src->b_eff[s]) {
-            (void)lp_sync_vec_f32(dev, src->b_eff[s], b_el, &dst->b_eff[s], zc_bytes_acc);
+        if (src->gate_scale[s]) {
+            if (!dst->gate_scale[s]) dst->gate_scale[s] = (float *)calloc(src->rank, sizeof(float));
+            if (dst->gate_scale[s]) {
+                memcpy(dst->gate_scale[s], src->gate_scale[s], (size_t)src->rank * sizeof(float));
+            }
         }
     }
 }
@@ -226,6 +260,7 @@ void kont_metal_looped_destroy(void *ext_ptr) {
     kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)ext_ptr;
     if (!ext) return;
     ext->pso_copy = nil; ext->pso_matvec = nil; ext->pso_matvec_kpar = nil;
+    ext->pso_matvec_bf16 = nil; ext->pso_matvec_kpar_bf16_gated = nil;
     ext->pso_ws_prep = nil; ext->pso_ws_combine = nil;
     ext->pso_mixer_prep = nil; ext->pso_mixer_combine = nil;
     ext->pso_cd_hidden = nil; ext->pso_fwht = nil;
@@ -293,23 +328,27 @@ int kont_metal_looped_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_m
         return 0;
     }
 
-    ext->pso_copy          = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_copy_f32");
-    ext->pso_matvec        = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_matvec_f32_0ulp");
-    ext->pso_matvec_kpar   = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_matvec_kpar_f32_0ulp");
-    ext->pso_ws_prep       = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_ws_prep_0ulp");
-    ext->pso_ws_combine    = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_ws_combine_0ulp");
-    ext->pso_mixer_prep    = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_mixer_prep_0ulp");
-    ext->pso_mixer_combine = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_mixer_combine_0ulp");
-    ext->pso_cd_hidden     = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_cd_hidden_0ulp");
-    ext->pso_fwht          = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_fwht_f32_0ulp");
-    ext->pso_split_qg             = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_split_qg");
-    ext->pso_sigmoid_gate         = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_apply_sigmoid_gate");
-    ext->pso_gdn_v_perm           = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_gdn_v_perm");
-    ext->pso_rmsnorm_fwht         = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_rmsnorm_fwht_f32_0ulp");
+    ext->pso_copy                  = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_copy_f32");
+    ext->pso_matvec                = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_matvec_f32_0ulp");
+    ext->pso_matvec_kpar           = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_matvec_kpar_f32_0ulp");
+    ext->pso_matvec_bf16           = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_matvec_bf16_0ulp");
+    ext->pso_matvec_kpar_bf16_gated = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_matvec_kpar_bf16_gated_0ulp");
+    ext->pso_ws_prep               = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_ws_prep_0ulp");
+    ext->pso_ws_combine            = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_ws_combine_0ulp");
+    ext->pso_mixer_prep            = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_mixer_prep_0ulp");
+    ext->pso_mixer_combine         = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_mixer_combine_0ulp");
+    ext->pso_cd_hidden             = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_cd_hidden_0ulp");
+    ext->pso_fwht                  = kont_metal_compile_pso(dev, lib, @"kont_msl_looped_fwht_f32_0ulp");
+    ext->pso_split_qg              = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_split_qg");
+    ext->pso_sigmoid_gate          = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_apply_sigmoid_gate");
+    ext->pso_gdn_v_perm            = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_gdn_v_perm");
+    ext->pso_rmsnorm_fwht          = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_rmsnorm_fwht_f32_0ulp");
     ext->pso_residual_rmsnorm_fwht = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_residual_rmsnorm_fwht_f32_0ulp");
-    ext->pso_gdn_v_perm_fwht      = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp");
-    ext->pso_sigmoid_gate_fwht    = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_sigmoid_gate_fwht_f32_0ulp");
-    if (!ext->pso_copy || !ext->pso_matvec || !ext->pso_matvec_kpar || !ext->pso_ws_prep || !ext->pso_ws_combine ||
+    ext->pso_gdn_v_perm_fwht       = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp");
+    ext->pso_sigmoid_gate_fwht     = kont_metal_compile_pso(dev, lib, @"kont_msl_qwen35_sigmoid_gate_fwht_f32_0ulp");
+    if (!ext->pso_copy || !ext->pso_matvec || !ext->pso_matvec_kpar ||
+        !ext->pso_matvec_bf16 || !ext->pso_matvec_kpar_bf16_gated ||
+        !ext->pso_ws_prep || !ext->pso_ws_combine ||
         !ext->pso_mixer_prep || !ext->pso_mixer_combine || !ext->pso_cd_hidden || !ext->pso_fwht ||
         !ext->pso_split_qg || !ext->pso_sigmoid_gate || !ext->pso_gdn_v_perm ||
         !ext->pso_rmsnorm_fwht || !ext->pso_residual_rmsnorm_fwht || !ext->pso_gdn_v_perm_fwht ||
@@ -466,6 +505,35 @@ static void encode_matvec_0ulp(kont_metal_looped_ext_t *ext, id<MTLComputeComman
     [enc setBuffer:bufW offset:0 atIndex:1];
     [enc setBuffer:bufC offset:0 atIndex:2];
     [enc setBytes:&mp length:sizeof(mp) atIndex:3];
+    uint32_t tg_x = (N < 64u) ? N : 64u;
+    if (tg_x == 0u) tg_x = 1u;
+    [enc dispatchThreads:MTLSizeMake(N, B, 1) threadsPerThreadgroup:MTLSizeMake(tg_x, 1, 1)];
+}
+
+static void encode_matvec_bf16_0ulp(kont_metal_looped_ext_t *ext, id<MTLComputeCommandEncoder> enc,
+                                    id<MTLBuffer> bufA, id<MTLBuffer> bufW_bf16, id<MTLBuffer> bufC,
+                                    const float *gate_scale, uint32_t B, uint32_t N, uint32_t K,
+                                    uint32_t add_mode) {
+    float dummy_gate = 1.0f;
+    const void *gs_ptr = gate_scale ? (const void *)gate_scale : (const void *)&dummy_gate;
+    NSUInteger  gs_len = gate_scale ? ((NSUInteger)N * sizeof(float)) : sizeof(float);
+    host_loop_matvec_bf16_params_t mp = { B, N, K, add_mode, gate_scale ? 1u : 0u, 0u, 0u, 0u };
+    if (K >= 256u && ext->pso_matvec_kpar_bf16_gated) {
+        [enc setComputePipelineState:ext->pso_matvec_kpar_bf16_gated];
+        [enc setBuffer:bufA      offset:0 atIndex:0];
+        [enc setBuffer:bufW_bf16 offset:0 atIndex:1];
+        [enc setBuffer:bufC      offset:0 atIndex:2];
+        [enc setBytes:&mp    length:sizeof(mp) atIndex:3];
+        [enc setBytes:gs_ptr length:gs_len     atIndex:4];
+        [enc dispatchThreadgroups:MTLSizeMake(N, B, 1) threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return;
+    }
+    [enc setComputePipelineState:ext->pso_matvec_bf16];
+    [enc setBuffer:bufA      offset:0 atIndex:0];
+    [enc setBuffer:bufW_bf16 offset:0 atIndex:1];
+    [enc setBuffer:bufC      offset:0 atIndex:2];
+    [enc setBytes:&mp    length:sizeof(mp) atIndex:3];
+    [enc setBytes:gs_ptr length:gs_len     atIndex:4];
     uint32_t tg_x = (N < 64u) ? N : 64u;
     if (tg_x == 0u) tg_x = 1u;
     [enc dispatchThreads:MTLSizeMake(N, B, 1) threadsPerThreadgroup:MTLSizeMake(tg_x, 1, 1)];
@@ -763,9 +831,13 @@ int kont_metal_looped_encode_lora_add(kont_metal_ctx_t *mc, id<MTLComputeCommand
         default: return 0;
     }
     uint32_t slot = (p_idx >= 0) ? (uint32_t)p_idx : 0u;
-    if (!lp->present || lp->rank == 0u || !lp->lora_a || slot >= KONT_LOOP_MAX_PASSES || !lp->b_eff[slot]) return 0;
-    encode_matvec_0ulp(ext, enc, bufX, lp->lora_a, ext->buf_tmp_r, B, lp->rank, lp->in_dim, 0u);
-    encode_matvec_0ulp(ext, enc, ext->buf_tmp_r, lp->b_eff[slot], bufY, B, lp->out_dim, lp->rank, 1u);
+    if (!lp->present || lp->rank == 0u || lp->rank > 1024u ||
+        !lp->lora_a_bf16 || !lp->lora_b_bf16 ||
+        slot >= KONT_LOOP_MAX_PASSES || !lp->gate_scale[slot]) return 0;
+    encode_matvec_bf16_0ulp(ext, enc, bufX, lp->lora_a_bf16, ext->buf_tmp_r,
+                            lp->gate_scale[slot], B, lp->rank, lp->in_dim, 0u);
+    encode_matvec_bf16_0ulp(ext, enc, ext->buf_tmp_r, lp->lora_b_bf16, bufY,
+                            NULL, B, lp->out_dim, lp->rank, 1u);
     return 1;
 }
 
