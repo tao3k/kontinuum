@@ -8,6 +8,7 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_internal.h"
+#include "shaders_lineage_gqa_d256.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,18 +51,23 @@ int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc,
                                       uint32_t *out_lineage_rows,
                                       uint32_t *out_tg_shared_blks,
                                       kont_lineage_plan_t *plan) {
-    (void)head_dim;
     if (!bc || !plan || !out_lineage_rows || !out_tg_shared_blks) return 0;
     const uint32_t B = bc->cur_batch;
     plan->n_groups = 0u;
     plan->total_slabs_saved = 0ULL;
     plan->active = 0;
-    if (B < 2u || tpb != 16u || B > KONT_LINEAGE_MAX_BATCH) return 0;
+    if (B < 2u || B > KONT_LINEAGE_MAX_BATCH) return 0;
+    if (head_dim == 256u) {
+        if (tpb < 16u || (tpb & 15u) != 0u) return 0;
+    } else if (tpb != 16u) {
+        return 0;
+    }
+    const uint32_t min_sh_blks = (64u + tpb - 1u) / tpb;
 
     uint32_t sorted[KONT_LINEAGE_MAX_BATCH];
     for (uint32_t i = 0u; i < B; ++i) sorted[i] = i;
 
-    /* Insertion sort (B <= 64): O(B^2) < 0.5 us, placing same-lineage rows contiguously! */
+    /* Insertion sort (B <= 256): places same-lineage rows contiguously! */
     for (uint32_t i = 1u; i < B; ++i) {
         uint32_t key = sorted[i];
         uint32_t j = i;
@@ -71,7 +77,7 @@ int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc,
         }
         sorted[j] = key;
     }
-    /* Partition sorted rows into maximal pure-lineage clusters (adjacent LCP >= 4 blocks)
+    /* Partition sorted rows into maximal pure-lineage clusters (adjacent LCP >= min_sh_blks)
      * so NO threadgroup ever mixes two distinct repositories/spines! */
     uint32_t cl_start[KONT_LINEAGE_MAX_BATCH];
     uint32_t cl_len[KONT_LINEAGE_MAX_BATCH];
@@ -80,7 +86,7 @@ int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc,
     uint32_t i = 0u;
     while (i < B) {
         uint32_t j = i + 1u;
-        while (j < B && lcp_phys_blocks(bc, sorted[i], sorted[j], tpb) >= 4u) ++j;
+        while (j < B && lcp_phys_blocks(bc, sorted[i], sorted[j], tpb) >= min_sh_blks) ++j;
         uint32_t len = j - i;
         cl_start[n_cl] = i;
         cl_len[n_cl] = len;
@@ -89,9 +95,8 @@ int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc,
         i = j;
     }
 
-    /* Choose 4-row TGs when max cluster size <= 4 (e.g. 3 repos x 4 agents = 12,
-     * or B=2..4: zero wasted simdgroups), else 8-row TGs. */
-    const uint32_t tg_rows = (max_cl <= 4u) ? 4u : 8u;
+    /* Choose 4-row TGs for head_dim == 256 (2-SG cooperative) or when max cluster size <= 4. */
+    const uint32_t tg_rows = (head_dim == 256u || max_cl <= 4u) ? 4u : 8u;
     uint32_t n_tgs = 0u;
     uint64_t saved = 0ULL;
 
@@ -116,7 +121,7 @@ int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc,
                 }
             }
             out_tg_shared_blks[n_tgs] = sh;
-            if (cnt >= 2u && sh >= 4u) {
+            if (cnt >= 2u && sh >= min_sh_blks) {
                 saved += (uint64_t)(cnt - 1u) * (uint64_t)sh;
                 plan->active = 1;
             }
@@ -131,6 +136,19 @@ int32_t kont_metal_build_lineage_plan(const kont_batch_ctx_t *bc,
     return plan->active;
 }
 
+int kont_metal_try_encode_d256_lineage_or_cascade(kont_metal_runtime_t *rt,
+                                                  kont_metal_ctx_t *mc,
+                                                  kont_metal_cmd_slot_t *slot,
+                                                  id<MTLComputeCommandEncoder> enc,
+                                                  const host_rope_params_t *rp,
+                                                  NSUInteger slab_offset,
+                                                  int use_f16_kv,
+                                                  int use_q8_kv,
+                                                  int already_counted) {
+    return kont_metal_try_encode_lineage_or_cascade_d256(
+        rt, mc, slot, enc, rp, slab_offset, use_f16_kv, use_q8_kv, already_counted);
+}
+
 void kont_metal_encode_lineage_gqa_at(kont_metal_runtime_t *rt,
                                       kont_metal_ctx_t *mc,
                                       kont_metal_cmd_slot_t *slot,
@@ -140,9 +158,37 @@ void kont_metal_encode_lineage_gqa_at(kont_metal_runtime_t *rt,
                                       NSUInteger slab_offset) {
     const kont_model_t *m = mc->model;
     const uint32_t D = m->head_dim;
-    const uint32_t tg_rows = (plan->groups[0].row_offset == 4u) ? 4u : 8u;
+    const uint32_t tg_rows = (D == 256u || plan->groups[0].row_offset == 4u) ? 4u : 8u;
     const uint32_t n_tgs   = plan->n_groups;
-    const int use_q8_kv    = (kont_model_kv_dtype(m) == (uint32_t)KONT_DTYPE_Q8_0);
+    const uint32_t kv_dt   = kont_model_kv_dtype(m);
+    const int use_q8_kv    = (kv_dt == (uint32_t)KONT_DTYPE_Q8_0);
+    const int use_f16_kv   = (kv_dt == (uint32_t)KONT_DTYPE_F16);
+
+    if (D == 256u) {
+        const kont_d256_lineage_psos_t *lp = kont_get_d256_lineage_psos(rt->device);
+        const int km = use_q8_kv ? 2 : (use_f16_kv ? 1 : 0);
+        [enc setComputePipelineState:lp->lin4[km]];
+        [enc setBuffer:mc->buf_Q                  offset:0           atIndex:0];
+        [enc setBuffer:mc->slab_buf               offset:slab_offset atIndex:1];
+        [enc setBuffer:slot->buf_page_table       offset:0           atIndex:2];
+        [enc setBuffer:slot->buf_positions        offset:0           atIndex:3];
+        [enc setBuffer:slot->buf_lineage_rows     offset:0           atIndex:4];
+        [enc setBuffer:slot->buf_row_shared_blks  offset:0           atIndex:5];
+        [enc setBuffer:mc->buf_attn_split_O       offset:0           atIndex:6];
+        [enc setBuffer:mc->buf_attn_split_MS      offset:0           atIndex:7];
+        [enc setBytes:rp length:sizeof(*rp) atIndex:8];
+        [enc dispatchThreadgroups:MTLSizeMake(m->n_kv_heads, n_tgs, 8)
+            threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+
+        [enc setComputePipelineState:lp->merge];
+        [enc setBuffer:mc->buf_attn_split_O  offset:0 atIndex:0];
+        [enc setBuffer:mc->buf_attn_split_MS offset:0 atIndex:1];
+        [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
+        [enc setBytes:rp length:sizeof(*rp) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake(m->n_heads, rp->B, 1)
+            threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+        return;
+    }
 
     id<MTLComputePipelineState> pso = use_q8_kv
         ? ((tg_rows == 4u)
@@ -189,14 +235,17 @@ int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim,
                                      uint32_t shared_tokens,
                                      uint32_t private_tokens) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
-    if (!rt->ready || (head_dim != 64u && head_dim != 128u) || batch_size < 2u || batch_size > 256u) return 0;
-    const uint32_t tpb = 16u;
+    if (!rt->ready || (head_dim != 64u && head_dim != 128u && head_dim != 256u) ||
+        batch_size < 2u || batch_size > 256u) return 0;
+    const uint32_t tpb = (head_dim == 256u && shared_tokens >= 256u &&
+                          shared_tokens <= 4096u && (shared_tokens % 64u) == 0u) ? 64u : 16u;
     const uint32_t n_kv_heads = 2u;
-    const uint32_t n_heads = (head_dim == 64u) ? 14u : 16u;
+    const uint32_t n_heads = (head_dim == 64u) ? 14u : ((head_dim == 256u) ? 12u : 16u);
     const uint32_t H = n_heads * head_dim;
     const uint32_t KV = n_kv_heads * head_dim;
+    const uint32_t min_sh_blks = (64u + tpb - 1u) / tpb;
     const uint32_t shared_blks = (shared_tokens + tpb - 1u) / tpb;
-    if (shared_blks < 4u) return 0;
+    if (shared_blks < min_sh_blks) return 0;
     const uint32_t priv_blks = (private_tokens + tpb - 1u) / tpb;
     const uint32_t max_blks = shared_blks + priv_blks + 2u;
     const uint32_t n_repos = (batch_size >= 6u) ? 2u : 1u;
@@ -285,15 +334,25 @@ int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim,
         };
 
         /* 1. Reference: single-row `1row_s8` + `merge`. */
+        const kont_d256_flash_psos_t   *d256 = (head_dim == 256u) ? kont_get_d256_flash_psos(rt->device) : NULL;
+        const kont_d256_lineage_psos_t *lp256 = (head_dim == 256u) ? kont_get_d256_lineage_psos(rt->device) : NULL;
+        id<MTLComputePipelineState> pso_ref = (head_dim == 256u)
+            ? d256->r1[1]
+            : (head_dim == 128u ? rt->pso_flash_gqa_f16_s8_1row_d128 : rt->pso_flash_gqa_f16_s8_1row_d64);
+        id<MTLComputePipelineState> pso_mrg = (head_dim == 256u)
+            ? d256->merge
+            : kont_metal_active_pso_flash_gqa_merge(rt);
+
         id<MTLCommandBuffer> cb1 = [rt->queue commandBuffer];
         id<MTLComputeCommandEncoder> e1 = [cb1 computeCommandEncoder];
-        [e1 setComputePipelineState:(head_dim == 128u ? rt->pso_flash_gqa_f16_s8_1row_d128 : rt->pso_flash_gqa_f16_s8_1row_d64)];
+        [e1 setComputePipelineState:pso_ref];
         [e1 setBuffer:bufQ offset:0 atIndex:0]; [e1 setBuffer:slab_buf offset:0 atIndex:1];
         [e1 setBuffer:bufPT offset:0 atIndex:2]; [e1 setBuffer:bufPos offset:0 atIndex:3];
         [e1 setBuffer:bufSO offset:0 atIndex:4]; [e1 setBuffer:bufSMS offset:0 atIndex:5];
         [e1 setBytes:&rp length:sizeof(rp) atIndex:6];
-        [e1 dispatchThreadgroups:MTLSizeMake(n_kv_heads, batch_size, 8) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
-        [e1 setComputePipelineState:kont_metal_active_pso_flash_gqa_merge(rt)];
+        [e1 dispatchThreadgroups:MTLSizeMake(n_kv_heads, batch_size, 8)
+            threadsPerThreadgroup:MTLSizeMake(head_dim == 256u ? 64u : 32u, 1, 1)];
+        [e1 setComputePipelineState:pso_mrg];
         [e1 setBuffer:bufSO offset:0 atIndex:0]; [e1 setBuffer:bufSMS offset:0 atIndex:1];
         [e1 setBuffer:bufO_ref offset:0 atIndex:2]; [e1 setBytes:&rp length:sizeof(rp) atIndex:3];
         [e1 dispatchThreadgroups:MTLSizeMake(n_heads, batch_size, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
@@ -302,11 +361,13 @@ int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim,
         /* 2. Zero-Spill Single-Pass Lineage-Clustered `cow4`/`cow8` + `merge`. */
         memset(bufSO.contents, 0x5A, bufSO.length);
         memset(bufSMS.contents, 0x5A, bufSMS.length);
-        const uint32_t tg_rows = (plan.groups[0].row_offset == 4u) ? 4u : 8u;
+        const uint32_t tg_rows = (head_dim == 256u || plan.groups[0].row_offset == 4u) ? 4u : 8u;
         const uint32_t n_tgs   = plan.n_groups;
-        id<MTLComputePipelineState> pso = (tg_rows == 4u)
-            ? (head_dim == 128u ? rt->pso_flash_gqa_lineage_cow4_d128 : rt->pso_flash_gqa_lineage_cow4_d64)
-            : (head_dim == 128u ? rt->pso_flash_gqa_lineage_cow8_d128 : rt->pso_flash_gqa_lineage_cow8_d64);
+        id<MTLComputePipelineState> pso = (head_dim == 256u)
+            ? lp256->lin4[1]
+            : ((tg_rows == 4u)
+                ? (head_dim == 128u ? rt->pso_flash_gqa_lineage_cow4_d128 : rt->pso_flash_gqa_lineage_cow4_d64)
+                : (head_dim == 128u ? rt->pso_flash_gqa_lineage_cow8_d128 : rt->pso_flash_gqa_lineage_cow8_d64));
 
         id<MTLCommandBuffer> cb2 = [rt->queue commandBuffer];
         id<MTLComputeCommandEncoder> e2 = [cb2 computeCommandEncoder];
@@ -316,8 +377,9 @@ int32_t kont_verify_lineage_gqa_0ulp(uint32_t head_dim,
         [e2 setBuffer:bufLR offset:0 atIndex:4]; [e2 setBuffer:bufSB offset:0 atIndex:5];
         [e2 setBuffer:bufSO offset:0 atIndex:6]; [e2 setBuffer:bufSMS offset:0 atIndex:7];
         [e2 setBytes:&rp length:sizeof(rp) atIndex:8];
-        [e2 dispatchThreadgroups:MTLSizeMake(n_kv_heads, n_tgs, 8) threadsPerThreadgroup:MTLSizeMake(tg_rows * 32u, 1, 1)];
-        [e2 setComputePipelineState:kont_metal_active_pso_flash_gqa_merge(rt)];
+        [e2 dispatchThreadgroups:MTLSizeMake(n_kv_heads, n_tgs, 8)
+            threadsPerThreadgroup:MTLSizeMake(head_dim == 256u ? 256u : (tg_rows * 32u), 1, 1)];
+        [e2 setComputePipelineState:pso_mrg];
         [e2 setBuffer:bufSO offset:0 atIndex:0]; [e2 setBuffer:bufSMS offset:0 atIndex:1];
         [e2 setBuffer:bufO_lin offset:0 atIndex:2]; [e2 setBytes:&rp length:sizeof(rp) atIndex:3];
         [e2 dispatchThreadgroups:MTLSizeMake(n_heads, batch_size, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];

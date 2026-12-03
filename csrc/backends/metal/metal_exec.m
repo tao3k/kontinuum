@@ -14,6 +14,11 @@
 #include "kont_linear_backend.h"
 #include "shaders_flash_gqa_d256.h"
 
+extern int kont_metal_try_encode_d256_lineage_or_cascade(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                                         kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
+                                                         const host_rope_params_t *rp, NSUInteger slab_offset,
+                                                         int use_f16_kv, int use_q8_kv, int already_counted);
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -161,11 +166,16 @@ void kont_metal_encode_gqa_attention_at(kont_metal_runtime_t *rt, kont_metal_ctx
                                         int use_f16_kv, int use_q8_kv,
                                         int use_lineage_gqa, const kont_lineage_plan_t *lin_plan) {
     const uint32_t kv_mul = rp->n_heads / rp->n_kv_heads;
+    if (rp->head_dim == 256u) {
+        if (kont_metal_try_encode_d256_lineage_or_cascade(rt, mc, slot, enc, rp, layer_off, use_f16_kv, use_q8_kv, use_lineage_gqa)) {
+            return;
+        }
+        if (kont_metal_try_encode_flash_gqa_d256(rt, mc, slot, enc, rp, layer_off, use_f16_kv, use_q8_kv)) {
+            return;
+        }
+    }
     if (use_lineage_gqa) {
         kont_metal_encode_lineage_gqa_at(rt, mc, slot, enc, rp, lin_plan, layer_off);
-        return;
-    }
-    if (kont_metal_try_encode_flash_gqa_d256(rt, mc, slot, enc, rp, layer_off, use_f16_kv, use_q8_kv)) {
         return;
     }
     if ((use_f16_kv || use_q8_kv) && rp->tokens_per_block == 16u && kv_mul <= 8u &&
@@ -517,14 +527,16 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
         const int use_lineage_gqa =
             ((mc->active_dag.flags & KONT_DAG_METAL_HYBRID_LINEAGE) != 0u &&
              mc->spec.state_kind == (uint32_t)KONT_STATE_PAGED_KV &&
-             (use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u &&
-             kv_mul_check <= 8u && (m->head_dim == 128u || m->head_dim == 64u) &&
+             (use_f16_kv || use_q8_kv || m->head_dim == 256u) &&
+             (m->head_dim == 256u ? (m->tokens_per_block >= 16u && (m->tokens_per_block & 15u) == 0u)
+                                  : m->tokens_per_block == 16u) &&
+             kv_mul_check <= 8u && (m->head_dim == 256u || m->head_dim == 128u || m->head_dim == 64u) &&
              (B >= 4u || (m->head_dim == 128u && B >= 3u)) &&
              kont_metal_build_lineage_plan(bc, m->tokens_per_block, m->head_dim,
                                            (uint32_t *)slot->buf_lineage_rows.contents,
                                            (uint32_t *)slot->buf_row_shared_blks.contents,
                                            &lineage_plan) &&
-             ((m->head_dim == 128u && B >= 4u) || B >= 5u || lineage_plan.total_slabs_saved >= 128u));
+             (m->head_dim == 256u || (m->head_dim == 128u && B >= 4u) || B >= 5u || lineage_plan.total_slabs_saved >= 128u));
         if (use_lineage_gqa) {
             uint64_t per_layer_kv_bytes = (uint64_t)m->tokens_per_block * (uint64_t)kont_kv_slot_bytes(KV, kv_dt);
             mc->lineage_gqa_batches += 1ULL;

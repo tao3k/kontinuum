@@ -34,6 +34,7 @@
         stage-msl-flash-gqa-s8-merge-d256
         stage-msl-gqa-split-qg-d256
         stage-msl-gqa-sigmoid-gate-f4
+        stage-msl-cascade-super32-pack-q-d256
         stage-msl-27b-ssm-suite)
 
 (def (%sym prefix n)
@@ -550,7 +551,60 @@
     (finalize-staged-kernel "gqa_sigmoid_gate_f4" fn-name q-dim 0 ir #t)))
 
 ;;; =========================================================================
-;;; 6. Complete Stage VII + VIII 27B Main-Battlefield Pure-AST Kernel Suite
+;;; 6. Stage IX (ADR-0060) 27B SUPER32 Shared-Prefix Cascade Q-Pack AST Kernel
+;;;    Packs 32 linear `(branch, h_sub)` query rows per tile (100% 8/8 AMX
+;;;    utilization even for `kv_mul=6`) with bit-exact float4 zero-padding.
+;;; =========================================================================
+
+(def (stage-msl-cascade-super32-pack-q-d256 (kv-mul : :fixnum := 6) (head-dim : :fixnum := 256))
+  => staged-msl-kernel
+  (unless (and (fx= head-dim 256) (fx> kv-mul 0) (fx<= kv-mul 8))
+    (error "stage-msl-cascade-super32-pack-q-d256 requires head-dim=256 and kv-mul in [1..8]" kv-mul head-dim))
+  (let* ((fn-name (string-append "kont_ast_cascade_super32_pack_q_m" (number->string kv-mul) "_d256"))
+         (ir
+           `(msl-unit
+              (include <metal_stdlib>)
+              (using metal)
+              (struct KontCascadeSuperTile
+                (uint row_start) (uint row_cnt) (uint q_offset) (uint sh_blks))
+              (struct RopeScatterParams
+                (uint B) (uint H) (uint KV) (uint n_heads) (uint n_kv_heads) (uint head_dim)
+                (uint layer) (uint tokens_per_block) (uint block_stride_elems) (uint max_blocks_per_seq)
+                (uint has_bias) (uint rope_neox) (float rope_theta) (uint rope_dim))
+              (kernel ,fn-name
+                (((device const float4*) Q (buffer 0))
+                 ((device const uint*) sorted_rows (buffer 1))
+                 ((device const KontCascadeSuperTile*) tiles (buffer 2))
+                 ((device float4*) Q_packed (buffer 3))
+                 ((constant RopeScatterParams&) p (buffer 4))
+                 (uint2 tgid threadgroup_position_in_grid)
+                 (uint tid thread_index_in_threadgroup))
+                (decl uint kvh (field tgid x))
+                (decl uint t_idx (field tgid y))
+                (if (>= kvh (field p n_kv_heads)) ((return)))
+                (decl KontCascadeSuperTile st (ref tiles t_idx))
+                (decl uint h0 (* kvh ,kv-mul))
+                (decl uint total_q (* (field st row_cnt) ,kv-mul))
+                (decl uint H4 (shr (field p H) 2))
+                (for (decl uint idx tid) (< idx 2048) (+= idx 256)
+                  (decl uint r (shr idx 6))
+                  (decl uint c4 (bit-and idx 63))
+                  (decl uint qr (+ (field st q_offset) r))
+                  (decl ulong dst (+ (* (+ (* (call ulong kvh) (ul 64)) (call ulong t_idx)) (ul 2048))
+                                     (call ulong idx)))
+                  (if (< qr total_q)
+                    ((decl uint br (ref sorted_rows (+ (field st row_start) (/ qr ,kv-mul))))
+                     (decl uint hr (+ h0 (% qr ,kv-mul)))
+                     (decl ulong src (+ (* (call ulong br) (call ulong H4))
+                                        (* (call ulong hr) (ul 64)) (call ulong c4)))
+                     (set! (ref Q_packed dst) (ref Q src)))
+                    ((set! (ref Q_packed dst) (call float4 0.0)))))))))
+    (unless (msl-sexpr-audit-0ulp-clean? ir)
+      (error "stage-msl-cascade-super32-pack-q-d256 failed Audit0ULP AST lint" fn-name))
+    (finalize-staged-kernel "cascade_super32_pack_q_d256" fn-name head-dim 0 ir #t)))
+
+;;; =========================================================================
+;;; 7. Complete Stage VII + VIII + IX 27B Main-Battlefield Pure-AST Suite
 ;;; =========================================================================
 
 (def (stage-msl-27b-ssm-suite)
@@ -564,4 +618,5 @@
     (stage-msl-q2t-amx-27b 16 5120)
     (stage-msl-flash-gqa-s8-merge-d256 256)
     (stage-msl-gqa-split-qg-d256 24 256)
-    (stage-msl-gqa-sigmoid-gate-f4 6144)))
+    (stage-msl-gqa-sigmoid-gate-f4 6144)
+    (stage-msl-cascade-super32-pack-q-d256 6 256)))
