@@ -27,6 +27,7 @@
         :tao3k/kontinuum/server/online-cut-policy
         :tao3k/kontinuum/server/runtime-profile
         :tao3k/kontinuum/server/online-profile-tuner
+        :tao3k/kontinuum/server/layer-slice-continuation
         :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/kernel-staging
         :tao3k/kontinuum/server/continuation-vm
@@ -177,6 +178,7 @@
             ("online_exec_plan" (online-solver-health-plan))
             ("runtime_profile" (runtime-profile-health-payload))
             ("online_profile_tuner" (online-profile-tuner-metrics))
+            ("layer_slice_continuation" (layer-slice-continuation-metrics))
             ("smp_executor" (smp-exec-metrics))
             ("scheme_dag" (scheme-dag-health-payload s.engine))
             ("staged_kernels" (staged-kernels-health-payload))
@@ -244,6 +246,7 @@
             ("smp_c4_compile_waves" (smp-c4-compile-waves-count))
             ("smp_executor" (smp-exec-metrics))
             ("online_profile_tuner" (online-profile-tuner-metrics))
+            ("layer_slice_continuation" (layer-slice-continuation-metrics))
             ("mode_selector" (mode-selector-metrics))
             ("self_spec" (self-spec-metrics))
             ("lineage_draft_pool" (lineage-pool-metrics))

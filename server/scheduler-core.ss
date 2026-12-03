@@ -27,6 +27,7 @@
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/dag-compiler
         :tao3k/kontinuum/server/online-profile-tuner
+        :tao3k/kontinuum/server/layer-slice-continuation
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/smp-prep
         :tao3k/kontinuum/server/metrics-routes
@@ -243,8 +244,10 @@
         (let-values (((pf-entries pf-rows pf-fin-logits? pf-ticket act-pf)
                       (stage-coalesced-prefill-wave! s active finish-req!)))
           (set! active act-pf)
-          (when (and pf-ticket pf-fin-logits?
-                     (fx= (c-kont-engine-supports-async-pipeline s.engine) 0))
+          (when (and pf-ticket
+                     (or (fixnum? pf-ticket)
+                         (and pf-fin-logits?
+                              (fx= (c-kont-engine-supports-async-pipeline s.engine) 0))))
             (set! active
                   (retire-coalesced-prefill-wave! s pf-entries pf-rows pf-ticket active eos
                                                   finish-req! maybe-pin-radix-ttl!))
@@ -257,6 +260,7 @@
           (let ((ordered-wave '())
                 (wlen 0)
                 (dec-ticket #f)
+                (dec-sliced-ran -1)
                 (dec-submit-s 0.0)
                 (dec-submit-failed? #f))
             ;; Helper to stage and async-submit a decode wave on `s.bctx` (Slot 1 when overlapped).
@@ -362,11 +366,21 @@
                                              (or (req-needs-host-sampler? rr) rr.verify-logits?))
                                            #t)
                                           (else (lp (cdr ws))))))
-                                      (ticket (c-kont-engine-batch-submit-async
-                                                s.engine s.bctx s.deterministic-gemm (if need-dense? 3 1))))
-                                 (if ticket
-                                   (set! dec-ticket ticket)
-                                   (set! dec-submit-failed? #t)))))))))))
+                                      (want-l (if need-dense? 3 1))
+                                      (slice-cuts (and (not pf-ticket)
+                                                       (active-layer-slice-cuts s.model s.engine))))
+                                 (if (and (list? slice-cuts) (pair? slice-cuts))
+                                   (let ((sran (execute-live-sliced-wave!
+                                                 s.engine s.bctx (c-kont-model-n-layers s.model)
+                                                 slice-cuts s.deterministic-gemm want-l 'decode)))
+                                     (if (fx>= sran 0)
+                                       (set! dec-sliced-ran sran)
+                                       (set! dec-submit-failed? #t)))
+                                   (let ((ticket (c-kont-engine-batch-submit-async
+                                                   s.engine s.bctx s.deterministic-gemm want-l)))
+                                     (if ticket
+                                       (set! dec-ticket ticket)
+                                       (set! dec-submit-failed? #t)))))))))))))
 
               ;; Step 4a: Unified Phase G/I Cost-Driven Execution-Mode Wave Dispatch (M0..M3).
               (let ((in-pf?
@@ -413,7 +427,7 @@
                   (when (pair? nf) (set! just-fanned (append nf just-fanned)))))
 
               ;; Contract/DFA/Sampler fast-path: if prefill just reached final prompt token with no decode wave.
-              (when (and (pair? pf-entries) (not dec-ticket) (not dec-submit-failed?))
+              (when (and (pair? pf-entries) (not dec-ticket) (fx< dec-sliced-ran 0) (not dec-submit-failed?))
                 (let ((c-ready '()))
                   (for-each
                     (lambda (e)
@@ -429,11 +443,12 @@
                   (when (pair? c-ready) (stage-decode! (reverse c-ready)))))
 
               ;; Step 4b: Retire Decode Slot 1 SECOND and commit/validate output tokens
-              (when (or dec-ticket dec-submit-failed?)
+              (when (or dec-ticket (fx>= dec-sliced-ran 0) dec-submit-failed?)
                 (let* ((t-dc0 (if pf-ticket (now-s) dec-submit-s))
-                       (ran (if dec-ticket
-                              (await-engine-ticket-coop! s dec-ticket s.bctx)
-                              0))
+                       (ran (cond
+                              ((fx>= dec-sliced-ran 0) dec-sliced-ran)
+                              (dec-ticket (await-engine-ticket-coop! s dec-ticket s.bctx))
+                              (else 0)))
                        (dc-ms (* (- (now-s) t-dc0) 1000.0)))
                   (if (not (fx= ran wlen))
                     (for-each

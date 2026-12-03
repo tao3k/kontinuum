@@ -26,7 +26,8 @@
         :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/spec-pipeline
         :tao3k/kontinuum/server/multi-choice
-        :tao3k/kontinuum/server/mode-selector)
+        :tao3k/kontinuum/server/mode-selector
+        :tao3k/kontinuum/server/layer-slice-continuation)
 
 (export reset-prefill-coalescer-state!
         admit-req-single-flight!
@@ -501,8 +502,15 @@
               (values '() 0 #f #f active)
               (let* ((any-logits? (fx> logits-k 0))
                      (c-flag (if any-logits? 2 0))
+                     (slice-cuts (active-layer-slice-cuts s.model s.engine))
                      (_ (set! *pf-wave-submit-s* (now-s)))
-                     (ticket (c-kont-engine-batch-submit-async s.engine s.bctx-pf s.deterministic-gemm c-flag)))
+                     (ticket
+                      (if (pair? slice-cuts)
+                        (let ((sran (execute-live-sliced-wave!
+                                      s.engine s.bctx-pf (c-kont-model-n-layers s.model)
+                                      slice-cuts s.deterministic-gemm c-flag 'prefill)))
+                          (if (fx>= sran 0) sran #f))
+                        (c-kont-engine-batch-submit-async s.engine s.bctx-pf s.deterministic-gemm c-flag))))
                 (atomic-fxbox-fetch-add! *pf-adp-tokens-sum* total-rows (memory-order relaxed))
                 (when (fx>= (length entries) 2)
                   (atomic-fxbox-fetch-add! *pf-coalesced-waves* 1 (memory-order relaxed)))
@@ -518,16 +526,19 @@
                       entries)
                     (values '() 0 #f #f act-next)))))))))))))
 
-;; Retire an in-flight coalesced prefill wave, advance `prefill-pos`, immediately publish
-;; crossed C4 strata mid-prefill, and commit any fused final-token outputs (`want_logits = 1`).
+;; Retire an in-flight coalesced prefill wave (async foreign ticket OR already-executed
+;; sliced fixnum row count), advance `prefill-pos`, immediately publish crossed C4 strata
+;; mid-prefill, and commit any fused final-token outputs (`want_logits = 1`).
 (def (retire-coalesced-prefill-wave! (st : server-state) (entries : :list)
-                                     (total-rows : :fixnum) (pf-ticket : :foreign)
+                                     (total-rows : :fixnum) pf-ticket
                                      (active : :list) (eos : :fixnum)
                                      (finish-fn : :procedure) (pin-ttl-fn : :procedure))
   => :list
   (using (s st :- server-state)
     (let* ((t-pf0 (if (> *pf-wave-submit-s* 0.0) *pf-wave-submit-s* (now-s)))
-           (ran-pf (await-engine-ticket-coop! s pf-ticket s.bctx-pf))
+           (ran-pf (if (fixnum? pf-ticket)
+                     pf-ticket
+                     (await-engine-ticket-coop! s pf-ticket s.bctx-pf)))
            (pf-ms (* (- (now-s) t-pf0) 1000.0)))
       (set! *pf-wave-submit-s* 0.0)
       (if (not (fx= ran-pf total-rows))

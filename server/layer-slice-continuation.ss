@@ -33,10 +33,14 @@
         compile-layer-slice-plan
         compile-multi-layer-slice-plan
         compute-rolling-cold-cuts
+        compute-adaptive-rolling-cuts
+        engine-supports-layer-slice?
+        active-layer-slice-cuts
         submit-cold-layer-prefetch!
         submit-cold-layer-evict!
         make-sliced-step-fiber-thunk
         run-sliced-fiber-step!
+        execute-live-sliced-wave!
         run-cooperative-hot-cold-wave!
         reset-layer-slice-continuation-metrics!
         layer-slice-continuation-metrics)
@@ -58,6 +62,13 @@
 (def %slice-evict-submitted     (make-fx-counter 0))
 (def %slice-evict-bytes         (make-fx-counter 0))
 (def %slice-preempt-resumes     (make-fx-counter 0))
+(def %slice-live-waves          (make-fx-counter 0))
+(def %slice-live-prefill-waves  (make-fx-counter 0))
+(def %slice-live-decode-waves   (make-fx-counter 0))
+
+;; Dedicated Lane C SRFI-226 scheduler for live server wave slicing (isolated from
+;; request-level hard-pressure preemption in `online-profile-tuner.ss`).
+(def %live-slice-fiber-sched    (create-kont-fiber-scheduler 'kont-live-layer-slice-prompt))
 
 (def (reset-layer-slice-continuation-metrics!) => :void
   (fx-counter-set! %slice-segments-executed 0)
@@ -67,16 +78,24 @@
   (fx-counter-set! %slice-evict-submitted 0)
   (fx-counter-set! %slice-evict-bytes 0)
   (fx-counter-set! %slice-preempt-resumes 0)
+  (fx-counter-set! %slice-live-waves 0)
+  (fx-counter-set! %slice-live-prefill-waves 0)
+  (fx-counter-set! %slice-live-decode-waves 0)
+  (set! %live-slice-fiber-sched (create-kont-fiber-scheduler 'kont-live-layer-slice-prompt))
   (void))
 
 (def (layer-slice-continuation-metrics)
-  (hash ("slice_segments_executed"  (fx-counter-ref %slice-segments-executed))
-        ("slice_yields_total"       (fx-counter-ref %slice-yields-total))
-        ("slice_prefetch_submitted" (fx-counter-ref %slice-prefetch-submitted))
-        ("slice_prefetch_bytes"     (fx-counter-ref %slice-prefetch-bytes))
-        ("slice_evict_submitted"    (fx-counter-ref %slice-evict-submitted))
-        ("slice_evict_bytes"        (fx-counter-ref %slice-evict-bytes))
-        ("slice_preempt_resumes"    (fx-counter-ref %slice-preempt-resumes))))
+  (hash ("slice_segments_executed"   (fx-counter-ref %slice-segments-executed))
+        ("slice_yields_total"        (fx-counter-ref %slice-yields-total))
+        ("slice_prefetch_submitted"  (fx-counter-ref %slice-prefetch-submitted))
+        ("slice_prefetch_bytes"      (fx-counter-ref %slice-prefetch-bytes))
+        ("slice_evict_submitted"     (fx-counter-ref %slice-evict-submitted))
+        ("slice_evict_bytes"         (fx-counter-ref %slice-evict-bytes))
+        ("slice_preempt_resumes"     (fx-counter-ref %slice-preempt-resumes))
+        ("live_sliced_waves"         (fx-counter-ref %slice-live-waves))
+        ("live_sliced_prefill_waves" (fx-counter-ref %slice-live-prefill-waves))
+        ("live_sliced_decode_waves"  (fx-counter-ref %slice-live-decode-waves))
+        ("rolling_cold_layers_live"  (memory-governor-rolling-cold-layers))))
 
 ;;; =========================================================================
 ;;; 2. Pure Declarative Multi-Segment Slice Plan Compiler
@@ -176,6 +195,47 @@
     (if (and (fx> rc 0) (fx< rc n-layers))
       (list (fx- n-layers rc))
       '())))
+
+;;; Stage XII adaptive rolling cold cuts:
+;;;   - Under `hard >= 92%` with wide cold tail (`rc >= 12`, `n-layers >= 32`),
+;;;     splits the cold tail into 2 rolling sub-windows (e.g. 64L `rc=16` ->
+;;;     `'(48 56)`) so `[48..56)` is evicted via `MADV_DONTNEED` immediately
+;;;     before `[56..64)` runs, halving peak cold resident RAM (~625 MB vs ~1.25 GB).
+;;;   - Otherwise falls back to a single hot/cold boundary `(n-layers - rc)`.
+(def (compute-adaptive-rolling-cuts (n-layers : :fixnum)
+                                    (rolling-cold-layers : :fixnum := -1)
+                                    (pressure-level : :fixnum := -1))
+  => :list
+  (let* ((rc (if (fx>= rolling-cold-layers 0)
+               rolling-cold-layers
+               (memory-governor-rolling-cold-layers)))
+         (pl (if (fx>= pressure-level 0)
+               pressure-level
+               (memory-governor-pressure-code))))
+    (cond
+      ((or (fx<= rc 0) (fx>= rc n-layers)) '())
+      ((and (fx>= pl 2) (fx>= rc 12) (fx>= n-layers 32))
+       (let* ((c1 (fx- n-layers rc))
+              (c2 (fx- n-layers (fxquotient rc 2))))
+         (if (and (fx> c1 0) (fx> c2 c1) (fx< c2 n-layers))
+           (list c1 c2)
+           (list c1))))
+      (else
+       (list (fx- n-layers rc))))))
+
+;;; Fail-closed hardware/topology eligibility gate for live declarative layer-slice
+;;; execution (Apple Silicon Metal GQA & non-Looped Hybrid DeltaNet SSM).
+(def (engine-supports-layer-slice? model eng) => :boolean
+  (and (string=? (c-kont-engine-backend-name eng) "metal")
+       (not (fx= (c-kont-model-state-kind model) 1))
+       (fx<= (c-kont-model-loop-passes model) 1)
+       (fx>= (c-kont-model-n-layers model) 2)))
+
+;;; Active live server layer-slice cut list (`'()` => zero-overhead unsliced fast path).
+(def (active-layer-slice-cuts model eng) => :list
+  (if (not (engine-supports-layer-slice? model eng))
+    '()
+    (compute-adaptive-rolling-cuts (c-kont-model-n-layers model))))
 
 ;;; =========================================================================
 ;;; 3. Lane B Non-Blocking POSIX Prefetch (`F_RDADVISE`) & Evict (`MADV_DONTNEED`)
@@ -310,6 +370,36 @@
                   (lp st2 val2))))))
           (else
            (error "Unexpected delimited fiber status" st)))))))
+
+;;; Execute one live server prefill or decode wave via declarative SRFI-226
+;;; layer-slice continuation (`priority = 1` so the already-admitted wave
+;;; completes deterministically without self-preempting; request-level 92%
+;;; preemption runs in `scheduler-core.ss` before wave dispatch). Always resets
+;;; `bctx` slice plan back to `(0, 0, 0)` on exit.
+(def (execute-live-sliced-wave! eng
+                                bctx
+                                (n-layers : :fixnum)
+                                (cuts : :list)
+                                (det-gemm : :fixnum)
+                                (want-logits : :fixnum)
+                                (wave-kind : :symbol := 'decode))
+  => :fixnum
+  (fx-counter-add! %slice-live-waves 1)
+  (if (eq? wave-kind 'prefill)
+    (fx-counter-add! %slice-live-prefill-waves 1)
+    (fx-counter-add! %slice-live-decode-waves 1))
+  (let ((ran
+         (with-catch
+           (lambda (_e)
+             (c-kont-batch-set-layer-slice-plan bctx 0 0 0)
+             -1)
+           (lambda ()
+             (:- (run-sliced-fiber-step!
+                   %live-slice-fiber-sched eng bctx n-layers cuts
+                   1 det-gemm want-logits (lambda () 0))
+                 :fixnum)))))
+    (c-kont-batch-set-layer-slice-plan bctx 0 0 0)
+    ran))
 
 ;;; Cooperative Hot+Cold multi-fiber wave driver:
 ;;;   1. Starts cold sliced fiber (`priority=0`) on `sched`.

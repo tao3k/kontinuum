@@ -159,7 +159,8 @@
              (base-chunk (fx-counter-ref %tuner-base-chunk))
              (base-slice (fx-counter-ref %tuner-base-kv-slice))
              (base-cold  (fx-counter-ref %tuner-base-cold-l))
-             (tight-4g?  (and (fx> me.max-unified-mb 0) (fx<= me.max-unified-mb 4608)))
+             (bounded-5g? (and (fx> me.max-unified-mb 0) (fx<= me.max-unified-mb 5632)))
+             (tight-4g?   (and (fx> me.max-unified-mb 0) (fx<= me.max-unified-mb 4608)))
              (regime
               (cond
                ((fx>= pressure-level 2) 'pressure-hard)
@@ -199,8 +200,15 @@
                 (else (if has-vm-programs? 2 1))))
              (want-cold-l
               (cond
-               ((and (eq? regime 'pressure-hard) tight-4g? (fx> c.n-layers 16))
-                (fxmax base-cold (fxmin 12 (fxquotient c.n-layers 4))))
+               ((and (eq? regime 'pressure-hard) bounded-5g? (fx>= c.n-layers 8))
+                (if tight-4g?
+                  ;; 4.0--4.5 GB tight envelope: stream top 25% (capped at 16L on 64L 27B)
+                  (fxmax base-cold (fxmax 2 (fxmin 16 (fxquotient c.n-layers 4))))
+                  ;; 4.5--5.5 GB envelope: stream top 20% (capped at 12L on 64L 27B)
+                  (fxmax base-cold (fxmax 2 (fxmin 12 (fxquotient c.n-layers 5))))))
+               ((and (eq? regime 'pressure-soft) bounded-5g? (fx>= c.n-layers 8))
+                ;; Proactive soft(80%) streaming window before reaching hard(92%) watermark
+                (fxmax base-cold (fxmax 1 (fxmin 8 (fxquotient c.n-layers 6)))))
                (else base-cold)))
              ;; Emit ONLY slots whose desired value actually differs from live `cp`!
              (patch '()))

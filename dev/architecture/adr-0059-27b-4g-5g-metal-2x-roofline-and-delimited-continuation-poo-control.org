@@ -425,4 +425,51 @@ To prevent merge churn across the three active work sessions on
   HTTP E2E (=LIVE_STAGE11_E2E_OK out='42' regime=balanced-normal ticks=4
   SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0 rc=0=).
 
+* 9. Stage XII: Closed-Loop 4--5 GB POO + Live Layer-Slice Continuation Integration
+
+Unifies Stage X-1 (Unified 3-Lane Scheme Executor), Stage X-2 (ADR-0062 Pure
+Declarative Layer-Slice + SRFI-226 Yield), Stage X-4A (CBMC layer-slice bounds
+proof), and Stage XI-A (Closed-Loop POO Online Self-Tuning) into the live
+=kontinuum-serve= HTTP/SSE scheduler with zero C/Metal forward-loop overlap:
+
+- *Proactive 4G/5G POO Rolling-Cold-Layers Escalation*
+  (=server/online-profile-tuner.ss=):
+  - Under bounded 4--5 GB envelopes (=0 < max-unified-mb <= 5632=):
+    - =pressure-soft (80%)=: proactively enables a moderate cold window
+      (=min(8, n_layers / 6)=, e.g. =8L= on 64L 27B).
+    - =pressure-hard (92%)=: widens to =min(16, n_layers / 4)= (=16L= on 64L 27B
+      at =<= 4.5 GB=) or =min(12, n_layers / 5)= (=12L= at =4.5--5.5 GB=).
+    - =balanced-normal=: restores baseline (=0= unless pinned by operator env)
+      with hysteresis + cooldown for zero idle overhead.
+- *Dual-Window Adaptive Cold Cuts & Live Wave Driver*
+  (=server/layer-slice-continuation.ss=):
+  - =compute-adaptive-rolling-cuts=: under =hard(92%)= with wide cold tails
+    (=rc >= 12=, =n_layers >= 32=), splits the cold tail into 2 rolling
+    sub-windows (e.g. 64L =rc=16 -> (48 56)=) so =[48..56)= is evicted via
+    =MADV_DONTNEED= immediately before =[56..64)= executes, halving peak cold
+    resident RAM (=~625 MB= vs =~1.25 GB=).
+  - =engine-supports-layer-slice?= fail-closed hardware/topology gate (Metal
+    GQA & non-Looped Hybrid DeltaNet SSM) + =execute-live-sliced-wave!= on
+    isolated Lane C scheduler ='kont-live-layer-slice-prompt=.
+- *Live Prefill & Decode Scheduler Integration* (=server/prefill-coalescer.ss=,
+  =server/scheduler-core.ss=, =server/metrics-routes.ss=):
+  - When =active-layer-slice-cuts= is non-empty, both coalesced prefill
+    (=compute_logits = 0 | 2=) and decode (=compute_logits = 1 | 3=) run via
+    =execute-live-sliced-wave!= with quiescent Metal command slots (preserving
+    =metal_exec.m='s quiescent =buf_X= invariant) while keeping zero overhead on
+    the unsliced fast path when =rolling-cold-layers == 0=.
+  - Exposes live ="layer_slice_continuation"= metrics on both =/health= and
+    =/metrics=.
+- *Verified Gates & Live Metal A/B 0-ULP HTTP E2E*:
+  - New suite =t/integration/server/stage12-closed-loop-slice-tuner-test.ss=
+    (=OK=) verifies 64L 4G/5G POO derivation, dual-window =(48 56)= cuts, and
+    live Metal POO hot-swap (=0 -> 4 -> 0=) with literal FNV-64 0-ULP parity
+    across =compute_logits = 2= prefill and =compute_logits = 3= decode.
+  - Live Apple M2 Pro Metal HTTP A/B E2E (=Qwen2.5-3B-Instruct=, =36L=, =q4_0=,
+    =KONTINUUM_ROLLING_COLD_LAYERS=0= vs =12=): *100% bit-identical 16-token
+    output* (=waves=16 [pf=1, dec=15] segs=32 yields=16 pf_io=16 ev_io=16
+    rolling_live=12 SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0
+    dram_live_slabs=0 rc=0=).
+
+
 
