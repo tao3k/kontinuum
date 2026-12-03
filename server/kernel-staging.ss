@@ -98,7 +98,10 @@
       (gpu-kernel->staged-msl (stage-gpu-ptq1-gemm-bm-0ulp tgt bm dim) prom?)))
   (register-kernel-spec-synthesizer! 'ptq1-fused-swiglu-bm-0ulp
     (lambda (tgt dim bm prom?)
-      (gpu-kernel->staged-msl (stage-gpu-ptq1-fused-swiglu-bm-0ulp tgt bm dim) prom?))))
+      (gpu-kernel->staged-msl (stage-gpu-ptq1-fused-swiglu-bm-0ulp tgt bm dim) prom?)))
+  (register-kernel-spec-synthesizer! 'ptq1-fused-multi-bm-0ulp
+    (lambda (tgt dim bm prom?)
+      (gpu-kernel->staged-msl (stage-gpu-ptq1-fused-multi-bm-0ulp tgt bm dim) prom?))))
 
 (def (%resolve-spec-dim (role : :symbol) (geom : :list)) => :fixnum
   (let ((p (assq role geom)))

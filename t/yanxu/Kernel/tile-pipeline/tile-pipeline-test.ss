@@ -7,6 +7,7 @@
         (only-in :clan/poo/type element?)
         (only-in :gerbil-parser/execution/artifact parse-artifact-success?)
         :tao3k/kontinuum/init
+        :tao3k/kontinuum/compiler/abi/c/parser-test
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
         :tao3k/kontinuum/kernel/tile-pipeline/gpu-ast-parser
@@ -121,14 +122,23 @@
             "csrc/backends/cuda/cuda_hybrid_ssm.cuh"))))
 
     (test-case "Contract-First Silicon Targets emit bidirectionally gerbil-parser-verified 27B MSL + CUDA C++ suites"
-      (check +c-gpu-language-version+ => "c11-msl-cuda-v1")
-      (check +c-gpu-syntax-contract+ => "c11-msl-cuda-kernel.v1")
+      (check +c-language-version+ => "c11-msl-cuda-v1")
+      (check +c-syntax-contract+ => "c11-msl-cuda.v1")
+      ;; Official `gerbil-parser` DevelopmentLoader + `defsyntax-corpus` conformance (accepted + rejected)
+      (run-c-corpus-conformance!)
+      ;; Single C grammar also parses Kontinuum's real generated C11 header (`kont_dag_flags_gen.h`)!
+      (let* ((hdr-src (call-with-input-file "csrc/include/kont_dag_flags_gen.h" (lambda (p) (read-line p #f))))
+             (hdr-cst (parse-c->tree hdr-src #t))
+             (hdr-sum (c-tree-summary hdr-cst)))
+        (check (cdr (assq 'backend hdr-sum)) => 'c11)
+        (check (cdr (assq 'static-asserts hdr-sum)) => 5)
+        (check (cdr (assq 'audit-0ulp-ok? hdr-sum)) => #t))
       (let* ((msl-ks  (stage-target-27b-suite AppleM2ProTargetProto. hidden-dim: 5120 head-dim: 256 bm: 8))
              (cu89-ks (stage-target-27b-suite CudaSm89TargetProto. hidden-dim: 5120 head-dim: 256 bm: 8))
              (cu90-ks (stage-target-27b-suite CudaSm90TargetProto. hidden-dim: 5120 head-dim: 256 bm: 8)))
-        (check (length msl-ks) => 7)
-        (check (length cu89-ks) => 7)
-        (check (length cu90-ks) => 7)
+        (check (length msl-ks) => 8)
+        (check (length cu89-ks) => 8)
+        (check (length cu90-ks) => 8)
         (for-each
           (lambda (k)
             (using (gk k :- staged-gpu-kernel)

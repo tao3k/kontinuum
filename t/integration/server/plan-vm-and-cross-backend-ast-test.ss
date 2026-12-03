@@ -7,21 +7,25 @@
 ;;;     for Dense GQA, DeepSeek MLA-MoE, AND Hybrid DeltaNet SSM (Qwen 3.5 `SSSA`),
 ;;;     verifying 0-ULP bit-exact logits FNV-64 parity, fused cross-layer op tracking,
 ;;;     and fail-closed rejection of forged digests, non-0ULP ops, and mismatched schedules.
-;;;   - Cross-Backend Typed Structural GPU Kernel AST (`compiler/abi/gpu-ast.ss` +
-;;;     `compiler/abi/c-ast.ss` + `kernel/tile-pipeline/cross-backend-ast.ss`):
-;;;     ONE shared closed `defstruct` AST emits BOTH Apple Silicon Metal MSL
-;;;     (live-compiled on `MTLDevice`) AND NVIDIA CUDA C++ (live syntax-verified
-;;;     with `c++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror`).
+;;;   - Cross-Backend Single-Grammar C11/MSL/CUDA CST (`compiler/abi/c/` +
+;;;     `compiler/abi/gpu-dsl.ss` + `compiler/abi/c-ast.ss` +
+;;;     `kernel/tile-pipeline/cross-backend-ast.ss`):
+;;;     ONE unified `gerbil-parser` `compiler/abi/c/grammar.ss` CST emits BOTH Apple Silicon
+;;;     Metal MSL (live-compiled on `MTLDevice`) AND NVIDIA CUDA C++ (live
+;;;     syntax-verified with `c++ -std=c++17 -fsyntax-only -Wall -Wextra -Werror`).
 
 (import :std/test
         :std/os/pid
         :std/misc/ports
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
-        :tao3k/kontinuum/compiler/abi/gpu-ast
+        :tao3k/kontinuum/compiler/abi/c/tree
+        :tao3k/kontinuum/compiler/abi/c/audit
+        :tao3k/kontinuum/compiler/abi/c-ast
         :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
         :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/runtime/evolution/engine
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/graph-kv-serve
@@ -92,8 +96,11 @@
                 "#define __forceinline__ inline\n"
                 "#define __shared__ static\n"
                 "struct dim3 { uint32_t x, y, z; };\n"
+                "struct float2 { float x, y; };\n"
                 "struct float4 { float x, y, z, w; };\n"
+                "struct short4 { short x, y, z, w; };\n"
                 "inline float4 make_float4(float x, float y, float z, float w) { return float4{x, y, z, w}; }\n"
+                "inline short4 make_short4(short x, short y, short z, short w) { return short4{x, y, z, w}; }\n"
                 "extern dim3 blockIdx, threadIdx;\n"
                 "inline void __syncthreads(void) {}\n"
                 "inline void __threadfence(void) {}\n"
@@ -227,8 +234,8 @@
     (test-case "3. Typed Structural Cross-Backend GPU AST emits live-compiled Metal MSL & zero-warning CUDA C++"
       (let* ((msl-suite  (stage-gpu-27b-suite 'apple-metal 5120 256 8))
              (cuda-suite (stage-gpu-27b-suite 'cuda-sm89 5120 256 8)))
-        (check (length msl-suite) => 7)
-        (check (length cuda-suite) => 7)
+        (check (length msl-suite) => 8)
+        (check (length cuda-suite) => 8)
         ;; Negative fast-math & FP16-accumulator mutants MUST fail structural Audit0ULP audit!
         (check (gpu-ast-audit-0ulp-clean? (stage-gpu-negative-mutant-fastmath 'cuda-sm89)) => #f)
         (check (gpu-ast-audit-0ulp-clean? (stage-gpu-negative-mutant-fp16-accum 'apple-metal)) => #f)
@@ -240,39 +247,49 @@
           (finalize-staged-gpu-kernel 'apple-metal "bad_fp16" "kont_bad_fp16_accum" 256
                                       (stage-gpu-negative-mutant-fp16-accum 'apple-metal) #t)
           error?)
-        ;; Construction-time invariants reject raw syntax strings and duplicate buffer slots!
-        (check-exception (gpu-ident "x; system(0)") error?)
-        (check-exception (gpu-array-decl (gpu-type 'float) 'a 0) error?)
+        ;; Construction-time CST invariants reject raw syntax strings, 0-size arrays, and duplicate buffer slots!
+        (check-exception (c-tok-ident "x; system(0)") error?)
+        (check-exception (c-lower-array-decl 'float 'a 0 #f) error?)
         (check-exception
-          (gpu-unit 'portable
-            (list (gpu-kernel 'dup_buf
-                    (list (gpu-param (gpu-type 'float space: 'device ptr?: #t) 'a '(buffer 0))
-                          (gpu-param (gpu-type 'float space: 'device ptr?: #t) 'b '(buffer 0)))
-                    '())))
+          (c-translation-unit
+            (list (c-lower-kernel 'dup_buf
+                    '(((device float*) a (buffer 0))
+                      ((device float*) b (buffer 0)))
+                    '() #f)))
           error?)
-        ;; Every Apple Metal MSL kernel: typed `gpu-unit-form`, exact AST-derived SRAM, live MTLDevice compile!
+        ;; Every Apple Metal MSL kernel: unified `compiler/abi/c/` CST (`TranslationUnit`), exact SRAM, live MTLDevice compile!
         (for-each
           (lambda (k)
             (using (gk k :- staged-gpu-kernel)
-              (check (gpu-unit-form? gk.ast) => #t)
-              (check gk.sram-bytes => (gpu-ast-static-sram-bytes gk.ast))
+              (check (c-node-of? gk.ast 'TranslationUnit) => #t)
+              (check gk.sram-bytes => (c-tree-static-sram-bytes gk.ast))
               (check gk.audit-0ulp? => #t)
-              (check (gpu-ast-audit-0ulp-clean? gk.ast) => #t)
+              (check (c-tree-audit-0ulp-clean? gk.ast) => #t)
               (check (%has-sub? gk.source "kernel void ") => #t)
               (check (%has-sub? gk.source "#include <metal_stdlib>") => #t)
+              (when (%has-sub? gk.op "ptq1_")
+                (check gk.sram-bytes => 2560)
+                (check (%has-sub? gk.source "threadgroup half4 lut4[256];") => #t)
+                (check (%has-sub? gk.source "threadgroup half lut1[256];") => #t)
+                (check (%has-sub? gk.source "simd_shuffle_xor(") => #t))
               (when (= (c-kont-backend-available "metal") 1)
                 (check (c-kont-metal-verify-msl-compiles gk.source gk.fn-name) => 1))))
           msl-suite)
-        ;; Every NVIDIA CUDA C++ kernel: emitted from the EXACT SAME typed AST, passes strict C++17 -Werror!
+        ;; Every NVIDIA CUDA C++ kernel: unified `compiler/abi/c/grammar.ss` CST, passes strict C++17 -Werror!
         (for-each
           (lambda (k)
             (using (gk k :- staged-gpu-kernel)
-              (check (gpu-unit-form? gk.ast) => #t)
-              (check gk.sram-bytes => (gpu-ast-static-sram-bytes gk.ast))
+              (check (c-node-of? gk.ast 'TranslationUnit) => #t)
+              (check gk.sram-bytes => (c-tree-static-sram-bytes gk.ast))
               (check gk.audit-0ulp? => #t)
-              (check (gpu-ast-audit-0ulp-clean? gk.ast) => #t)
+              (check (c-tree-audit-0ulp-clean? gk.ast) => #t)
               (check (%has-sub? gk.source "__global__ void ") => #t)
-              (check (%has-sub? gk.source "__shfl_down_sync(0xFFFFFFFFu, ") => #t)
+              (if (%has-sub? gk.op "ptq1_")
+                (begin
+                  (check gk.sram-bytes => 2560)
+                  (check (%has-sub? gk.source "__shared__ short4 lut4[256];") => #t)
+                  (check (%has-sub? gk.source "__shfl_xor_sync(0xFFFFFFFFu, ") => #t))
+                (check (%has-sub? gk.source "__shfl_down_sync(0xFFFFFFFFu, ") => #t))
               (check (%has-sub? gk.source "__fadd_rn(") => #t)
               (check (%has-sub? gk.source "__fmul_rn(") => #t)
               (when (or (%has-sub? gk.op "q2t_") (%has-sub? gk.op "ptq1_"))
@@ -385,5 +402,22 @@
               (check (hash-get res "promoted") => 2)
               (check (hash-get res "rejected") => 0)
               (check (>= (hash-get res "metal_pso_generation") 2) => #t))
+            (lambda ()
+              (c-kont-metal-rollback-psos))))))
+
+    (test-case "6. Live Apple Metal 0-ULP Qualification (memcmp == 0) & Atomic Promotion of Raw PTQ1_0 2.5KiB TG-LUT Kernels"
+      (when (= (c-kont-backend-available "metal") 1)
+        (c-kont-metal-rollback-psos)
+        (let* ((evo  (make-live-evolution-engine 16 4))
+               (cdir ".cache/msl-staging-test-ptq1")
+               (res  (stage-and-promote-kernel-profile!
+                       +kernel-profile-apple8-ptq1-raw+ evo '((hidden . 512)) #t cdir 8 "metal")))
+          (dynamic-wind
+            void
+            (lambda ()
+              (check (hash-get res "synthesized") => 3)
+              (check (hash-get res "promoted") => 3)
+              (check (hash-get res "rejected") => 0)
+              (check (>= (hash-get res "metal_pso_generation") 3) => #t))
             (lambda ()
               (c-kont-metal-rollback-psos))))))))

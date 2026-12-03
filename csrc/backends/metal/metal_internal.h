@@ -79,8 +79,10 @@ typedef struct {
     uint32_t                    staged_q2t_swiglu_bm;
     id<MTLComputePipelineState> pso_ptq1_gemm_staged_0ulp;
     id<MTLComputePipelineState> pso_ptq1_swiglu_staged_0ulp;
+    id<MTLComputePipelineState> pso_ptq1_multi_staged_0ulp;
     uint32_t                    staged_ptq1_gemm_bm;
     uint32_t                    staged_ptq1_swiglu_bm;
+    uint32_t                    staged_ptq1_multi_bm;
     id<MTLComputePipelineState> pso_q2t_fused_multi_b1;
     id<MTLComputePipelineState> pso_q2t_amx_8x64_dirA;
     id<MTLComputePipelineState> pso_q2t_amx_64x64_dirA;

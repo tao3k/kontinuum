@@ -264,6 +264,9 @@ int32_t kont_metal_eval_ptq1_gemm_candidate_0ulp(const char *s, const char *f, u
 int32_t kont_metal_eval_ptq1_swiglu_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
     (void)s; (void)f; (void)d; (void)b; return -2;
 }
+int32_t kont_metal_eval_ptq1_multi_candidate_0ulp(const char *s, const char *f, uint32_t d, uint32_t b) {
+    (void)s; (void)f; (void)d; (void)b; return -2;
+}
 int32_t kont_metal_promote_certified_pso(const char *op, const char *s, const char *f, uint32_t d, uint32_t b) {
     (void)op; (void)s; (void)f; (void)d; (void)b; return -2;
 }

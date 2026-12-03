@@ -845,6 +845,10 @@ int32_t  kont_metal_eval_ptq1_swiglu_candidate_0ulp(const char *msl_source,
                                                     const char *fn_name,
                                                     uint32_t dim,
                                                     uint32_t batch_size);
+int32_t  kont_metal_eval_ptq1_multi_candidate_0ulp(const char *msl_source,
+                                                   const char *fn_name,
+                                                   uint32_t dim,
+                                                   uint32_t batch_size);
 int32_t  kont_metal_promote_certified_pso(const char *op,
                                           const char *msl_source,
                                           const char *fn_name,

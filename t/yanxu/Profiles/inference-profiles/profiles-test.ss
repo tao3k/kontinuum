@@ -197,10 +197,10 @@
           (check (>= (length (kernel-profile-desc-staged-specs d-hyb)) 12) => #t)
           (check (kernel-profile-desc-id d-ptq1) => 'apple8-ptq1-raw)
           (check (kernel-profile-desc-require-audit-0ulp? d-ptq1) => #t)
-          (check (length (kernel-profile-desc-staged-specs d-ptq1)) => 2)
+          (check (length (kernel-profile-desc-staged-specs d-ptq1)) => 3)
           (check (kernel-profile-desc-id d-sm90) => 'cuda-sm90)
           (check (kernel-profile-desc-backend d-sm90) => 'cuda)
-          (check (>= (length (kernel-profile-desc-staged-specs d-sm90)) 7) => #t)
+          (check (>= (length (kernel-profile-desc-staged-specs d-sm90)) 8) => #t)
           ;; Direct POO `.mix` delta override lowers deterministically
           (let* ((mac-custom (.mix (.o profile-id: 'apple8-m2pro-custom-ptq1) mac-ptq1))
                  (d-custom   (lower-kp mac-custom)))

@@ -2,19 +2,18 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Reverse Parser & Bidirectional Structural Verifier for C11 / Metal MSL / CUDA
+;;; Single-Tree `compiler/abi/c/` CST Verifier & Contract Projection
 ;;; (`kernel/tile-pipeline/gpu-ast-parser.ss`):
-;;;   Consumes our standalone `gerbil-parser` language library
-;;;   (`:tao3k/kontinuum/compiler/abi/c-gpu-grammar`) and public ParseArtifact
-;;;   facade (`:gerbil-parser/execution/artifact`) — strictly zero internal
-;;;   `:gerbil-parser/src/*` imports — closing the bidirectional loop:
+;;;   Consumes the ONE canonical `compiler/abi/c/` language pack (C11 / Metal MSL /
+;;;   CUDA C++, strictly zero `:gerbil-parser/src/*` imports) to prove LITERAL CST
+;;;   ISOMORPHISM (`equal?` between forward-synthesized `c-node` CST and
+;;;   reverse-parsed `parse-c->tree` CST!):
 ;;;     Compile-Time Hygienic GPU DSL (`compiler/abi/gpu-dsl.ss`)
-;;;       -> Closed Typed Structural AST (`compiler/abi/gpu-ast.ss`)
-;;;       -> Declarative `defrules` Renderer (`compiler/abi/c-ast.ss`)
-;;;       -> Standalone C11/MSL/CUDA `LanguageLoader.` (`c-gpu-language`)
-;;;       -> Lossless `ParseArtifact v1` CST (`parse-artifact-roundtrip`)
-;;;       -> Contract-Checked `ParsedGpuUnit` (`ParsedGpuUnitContract`)
-;;;       -> Bidirectional Equivalence Proof (`verify-gpu-ast-bidirectional`).
+;;;       -> Unified `compiler/abi/c/tree.ss` CST
+;;;       -> Generic CST Unparser (`c-tree->string`)
+;;;       -> Official `gerbil-parser` `LanguageLoader.` (`compiler/abi/c/parser.ss`)
+;;;       -> Lossless `ParseArtifact v1` -> `parse-artifact->c-tree`
+;;;       -> Literal `(equal? forward-tree reverse-tree)` Proof + `ParsedGpuUnitContract`.
 ;;;
 ;;;   Host / Verification plane module: keeps `:gerbil-parser` and `:clan/poo/*`
 ;;;   completely out of the AOT True-SMP `kontinuum-serve` closure.
@@ -23,25 +22,25 @@
         (only-in :clan/poo/type define-type Type. Bool Symbol String List element?)
         (only-in :clan/poo/number Integer)
         :clan/poo/types/object-contract
-        :tao3k/kontinuum/compiler/abi/c-gpu-grammar
+        :tao3k/kontinuum/compiler/abi/c/tree
+        :tao3k/kontinuum/compiler/abi/c/audit
+        :tao3k/kontinuum/compiler/abi/c/parser
         (only-in :gerbil-parser/execution/artifact
                  parse-artifact-success?
                  parse-artifact-valid-for-source?
-                 parse-artifact-roundtrip
-                 parse-artifact-events
-                 event-kind
-                 token-event?
-                 token-event-token-kind
-                 token-event-lexeme)
-        :tao3k/kontinuum/compiler/abi/gpu-ast
+                 parse-artifact-roundtrip)
         "./msl-staging.ss"
         "./cross-backend-ast.ss")
 
-(export c-gpu-language
-        c-gpu-language-grammar
-        +c-gpu-language-version+
-        +c-gpu-syntax-contract+
-        parse-c-gpu
+(export c-language
+        c-language-grammar
+        +c-language-version+
+        +c-syntax-contract+
+        parse-c
+        parse-c-phase2
+        parse-c->tree
+        verify-c-tree-roundtrip!
+        c-tree-summary
         gpu-kernel-syntax
         gpu-kernel-grammar
         gpu-kernel-parser-ir
@@ -53,10 +52,10 @@
         verify-msl-staged-kernel-parsed
         audit-shader-file)
 
-(def gpu-kernel-syntax    c-gpu-syntax)
-(def gpu-kernel-grammar   c-gpu-grammar)
-(def gpu-kernel-parser-ir c-gpu-parser-ir)
-(def gpu-kernel-parser    c-gpu-parser)
+(def gpu-kernel-syntax    c-syntax)
+(def gpu-kernel-grammar   c-grammar)
+(def gpu-kernel-parser-ir c-parser-ir)
+(def gpu-kernel-parser    c-parser)
 
 ;;; =========================================================================
 ;;; 1. Strict Object Contract for Reverse-Parsed C / GPU Kernel Units
@@ -66,7 +65,7 @@
   .element?: (lambda (v) (and (exact-integer? v) (>= v 0))))
 
 (define-type (ParsedBackendId @ Symbol)
-  .element?: (lambda (v) (and (memq v '(apple-metal cuda unknown)) #t)))
+  .element?: (lambda (v) (and (memq v '(c11 apple-metal cuda unknown)) #t)))
 
 (def SymbolList (List Symbol))
 
@@ -89,136 +88,45 @@
            audit-0ulp-ok?:    Bool)))
 
 ;;; =========================================================================
-;;; 2. Lossless CST Event Projection -> Object Contract & Bidirectional Proof
+;;; 2. Unified CST Projection & Literal Forward==Reverse CST Proof
 ;;; =========================================================================
 
-(def +cst-forbidden-fastmath+
-  '(__expf __fdividef __frsqrt_rn __fsqrt_rn __fadd_rz __fmul_rz __fmaf_rz __logf __sinf __cosf __powf))
-
-(def (%parse-positive-int-lexeme (lex : :string)) => :fixnum
-  (let ((n (string-length lex)))
-    (let lp ((i 0) (acc 0))
-      (if (fx>= i n)
-        acc
-        (let ((c (string-ref lex i)))
-          (if (and (char>=? c #\0) (char<=? c #\9))
-            (lp (fx+ i 1) (fx+ (fx* acc 10) (fx- (char->integer c) (char->integer #\0))))
-            acc))))))
-
 (def (parse-gpu-kernel-source (source : :string))
-  (parse-c-gpu source))
+  (parse-c source))
 
 (def (project-parsed-gpu-unit artifact (source : :string))
   (unless (and (parse-artifact-success? artifact)
                (parse-artifact-valid-for-source? artifact source))
-    (error "gerbil-parser c-gpu-language rejected GPU kernel source" (assq 'diagnostics artifact)))
+    (error "gerbil-parser c-language rejected C/GPU source" (assq 'diagnostics artifact)))
   (let* ((rt-ok? (string=? (parse-artifact-roundtrip artifact) source))
-         (events (parse-artifact-events artifact))
-         (node-stack '())
-         (field-stack '())
-         (backend 'unknown)
-         (structs '())
-         (inlines '())
-         (kernels '())
-         (forbidden '())
-         (sram-bytes 0)
-         (sh-type #f) (sh-dim0 0) (sh-dim1 #f)
-         (id-ns #f) (id-mem #f))
-    (for-each
-      (lambda (ev)
-        (case (event-kind ev)
-          ((start-node)
-           (let ((nk (vector-ref ev 2)))
-             (set! node-stack (cons nk node-stack))
-             (when (eq? nk 'SharedDecl)
-               (set! sh-type #f) (set! sh-dim0 0) (set! sh-dim1 #f))
-             (when (eq? nk 'IdentExpr)
-               (set! id-ns #f) (set! id-mem #f))))
-          ((finish-node)
-           (let ((nk (vector-ref ev 2)))
-             (when (and (eq? nk 'SharedArrayTail) sh-type (> sh-dim0 0))
-               (let ((elem-b (gpu-type-scalar-bytes (gpu-type sh-type))))
-                 (set! sram-bytes (fx+ sram-bytes (fx* sh-dim0 (or sh-dim1 1) elem-b)))))
-             (when (eq? nk 'IdentExpr)
-               (when (and id-ns (string=? id-ns "fast") id-mem)
-                 (set! forbidden (cons (string->symbol (string-append "fast::" id-mem)) forbidden))))
-             (when (pair? node-stack) (set! node-stack (cdr node-stack)))))
-          ((start-field)
-           (set! field-stack (cons (vector-ref ev 1) field-stack)))
-          ((finish-field)
-           (when (pair? field-stack) (set! field-stack (cdr field-stack))))
-          ((token)
-           (let ((cur-node  (and (pair? node-stack) (car node-stack)))
-                 (cur-field (and (pair? field-stack) (car field-stack)))
-                 (tk        (token-event-token-kind ev))
-                 (lex       (token-event-lexeme ev)))
-             (cond
-               ((and (memq cur-node '(StructDecl TypedefStructDecl))
-                     (eq? cur-field 'name) (eq? tk 'identifier))
-                (set! structs (cons (string->symbol lex) structs)))
-               ((and (eq? cur-node 'InlineFnDecl) (eq? cur-field 'name) (eq? tk 'identifier))
-                (set! inlines (cons (string->symbol lex) inlines)))
-               ((and (eq? cur-node 'KernelDecl) (eq? cur-field 'qualifier))
-                (cond ((string=? lex "kernel")     (set! backend 'apple-metal))
-                      ((string=? lex "__global__") (set! backend 'cuda))))
-               ((and (eq? cur-node 'KernelDecl) (eq? cur-field 'name) (eq? tk 'identifier))
-                (set! kernels (cons (string->symbol lex) kernels)))
-               ((and (eq? cur-node 'SharedDecl) (eq? cur-field 'elem-type) (eq? tk 'identifier))
-                (set! sh-type (string->symbol lex)))
-               ((and (eq? cur-node 'SharedArrayTail) (eq? cur-field 'dim0) (eq? tk 'number))
-                (set! sh-dim0 (%parse-positive-int-lexeme lex)))
-               ((and (eq? cur-node 'SharedArrayTail) (eq? cur-field 'dim1) (eq? tk 'number))
-                (set! sh-dim1 (%parse-positive-int-lexeme lex)))
-               ((and (eq? cur-node 'IdentExpr) (eq? cur-field 'name) (eq? tk 'identifier))
-                (let ((sym (string->symbol lex)))
-                  (set! id-ns lex)
-                  (when (memq sym +cst-forbidden-fastmath+)
-                    (set! forbidden (cons sym forbidden)))))
-               ((and (eq? cur-node 'IdentExpr) (eq? cur-field 'member) (eq? tk 'identifier))
-                (set! id-mem lex)))))))
-      events)
-    (let* ((p-backend   backend)
-           (p-structs   (reverse structs))
-           (p-inlines   (reverse inlines))
-           (p-kernels   (reverse kernels))
-           (p-sram      sram-bytes)
-           (p-forbidden (reverse forbidden))
-           (p-rt?       rt-ok?)
-           (p-audit?    (null? forbidden))
-           (obj (.o backend:           p-backend
-                    struct-names:      p-structs
-                    inline-fn-names:   p-inlines
-                    kernel-names:      p-kernels
-                    shared-sram-bytes: p-sram
-                    forbidden-calls:   p-forbidden
-                    roundtrip-ok?:     p-rt?
-                    audit-0ulp-ok?:    p-audit?)))
-      (unless (element? ParsedGpuUnitContract obj)
-        (error "Projected GPU CST violated ParsedGpuUnitContract"
-               (diagnose ParsedGpuUnitContract obj)))
-      obj)))
+         (cst    (parse-artifact->c-tree artifact))
+         (sum    (c-tree-summary cst))
+         (obj    (.o backend:           (cdr (assq 'backend sum))
+                     struct-names:      (cdr (assq 'struct-names sum))
+                     inline-fn-names:   (cdr (assq 'inline-fn-names sum))
+                     kernel-names:      (cdr (assq 'kernel-names sum))
+                     shared-sram-bytes: (cdr (assq 'shared-sram-bytes sum))
+                     forbidden-calls:   (cdr (assq 'forbidden-calls sum))
+                     roundtrip-ok?:     rt-ok?
+                     audit-0ulp-ok?:    (cdr (assq 'audit-0ulp-ok? sum)))))
+    (unless (element? ParsedGpuUnitContract obj)
+      (error "Projected GPU CST violated ParsedGpuUnitContract"
+             (diagnose ParsedGpuUnitContract obj)))
+    obj))
 
-;;; Bidirectional structural proof: Forward Typed AST == Reverse Parsed CST!
+;;; Exact CST Isomorphism Proof: Forward `c-node` CST == Reverse `parse-c-gpu` CST!
 (def (verify-gpu-ast-bidirectional (gk : staged-gpu-kernel))
-  (let* ((ast     (staged-gpu-kernel-ast gk))
+  (let* ((fwd-cst (staged-gpu-kernel-ast gk))
          (src     (staged-gpu-kernel-source gk))
          (art     (parse-gpu-kernel-source src))
+         (rev-cst (parse-artifact->c-tree art))
          (parsed  (project-parsed-gpu-unit art src))
-         (exp-b   (if (gpu-target-is-cuda? (staged-gpu-kernel-target gk)) 'cuda 'apple-metal))
-         (items   (gpu-unit-form-items ast))
-         (ast-structs (map gpu-struct-form-name (filter gpu-struct-form? items)))
-         (ast-inlines (map gpu-fn-form-name
-                           (filter (lambda (x) (and (gpu-fn-form? x) (gpu-fn-form-inline? x))) items)))
-         (ast-kernels (map gpu-fn-form-name
-                           (filter (lambda (x) (and (gpu-fn-form? x) (not (gpu-fn-form-inline? x)))) items))))
+         (exp-b   (if (gpu-target-is-cuda? (staged-gpu-kernel-target gk)) 'cuda 'apple-metal)))
+    (unless (equal? fwd-cst rev-cst)
+      (error "Bidirectional CST isomorphism failed (forward c-node != reverse parse-c-gpu c-node)"
+             (staged-gpu-kernel-fn-name gk) (staged-gpu-kernel-target gk)))
     (unless (eq? (.@ parsed backend) exp-b)
       (error "Bidirectional backend mismatch" exp-b (.@ parsed backend)))
-    (unless (equal? (.@ parsed struct-names) ast-structs)
-      (error "Bidirectional struct-names mismatch" ast-structs (.@ parsed struct-names)))
-    (unless (equal? (.@ parsed inline-fn-names) ast-inlines)
-      (error "Bidirectional inline-fn-names mismatch" ast-inlines (.@ parsed inline-fn-names)))
-    (unless (equal? (.@ parsed kernel-names) ast-kernels)
-      (error "Bidirectional kernel-names mismatch" ast-kernels (.@ parsed kernel-names)))
     (unless (= (.@ parsed shared-sram-bytes) (staged-gpu-kernel-sram-bytes gk))
       (error "Bidirectional SRAM accounting mismatch"
              (staged-gpu-kernel-sram-bytes gk) (.@ parsed shared-sram-bytes)))
@@ -314,7 +222,6 @@
           cnt
           (lp (fx+ i mlen) (fx+ cnt 1)))))))
 
-;;; Static custody audit over any hand-written Metal `.h` or CUDA `.cuh` shader file.
 (def (audit-shader-file (path : :string)) => :list
   (let* ((raw       (%read-file-text path))
          (blocks    (%extract-msl-raw-blocks raw))

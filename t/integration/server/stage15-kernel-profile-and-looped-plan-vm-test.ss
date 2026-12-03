@@ -71,8 +71,11 @@
                 "#define __global__\n#define __device__\n#define __forceinline__ inline\n"
                 "#define __shared__ static\n"
                 "struct dim3 { uint32_t x, y, z; };\n"
+                "struct float2 { float x, y; };\n"
                 "struct float4 { float x, y, z, w; };\n"
+                "struct short4 { int16_t x, y, z, w; };\n"
                 "inline float4 make_float4(float x, float y, float z, float w) { return float4{x, y, z, w}; }\n"
+                "inline short4 make_short4(int16_t x, int16_t y, int16_t z, int16_t w) { return short4{x, y, z, w}; }\n"
                 "extern dim3 blockIdx, threadIdx;\n"
                 "inline void __syncthreads(void) {}\n"
                 "inline void __threadfence(void) {}\n"
@@ -158,13 +161,13 @@
         (let* ((geom '((hidden . 5120) (head . 256) (n-heads . 24)))
                (cu89 (synthesize-kernel-profile +kernel-profile-cuda-sm89+ geom))
                (cu90 (synthesize-kernel-profile +kernel-profile-cuda-sm90+ geom)))
-          (check (>= (length cu89) 7) => #t)
-          (check (>= (length cu90) 7) => #t)
+          (check (>= (length cu89) 8) => #t)
+          (check (>= (length cu90) 8) => #t)
           (for-each
             (lambda (entry)
               (let ((sk (car entry)))
                 (when (member (staged-msl-kernel-op sk)
-                              '("ptq1_gemm_bm_0ulp" "ptq1_fused_swiglu_bm_0ulp"))
+                              '("ptq1_gemm_bm_0ulp" "ptq1_fused_swiglu_bm_0ulp" "ptq1_fused_multi_bm_0ulp"))
                   (check (%cuda-syntax-check! (staged-msl-kernel-msl-source sk)
                                               (staged-msl-kernel-fn-name sk))
                          => #t))))
@@ -185,8 +188,8 @@
                                 "metal"))
                      (gen-after (c-kont-metal-pso-generation)))
                 (check (hash-get summary "kernel_profile_id") => "apple8-ptq1-raw")
-                (check (hash-get summary "synthesized") => 2)
-                (check (hash-get summary "promoted") => 2)
+                (check (hash-get summary "synthesized") => 3)
+                (check (hash-get summary "promoted") => 3)
                 (check (hash-get summary "rejected") => 0)
                 (check (> gen-after gen-before) => #t)))
             (lambda ()

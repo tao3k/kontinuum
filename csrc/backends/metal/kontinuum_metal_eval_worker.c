@@ -117,6 +117,8 @@ int main(int argc, char **argv) {
         rc = kont_metal_eval_ptq1_gemm_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "ptq1_fused_swiglu_bm_0ulp") == 0) {
         rc = kont_metal_eval_ptq1_swiglu_candidate_0ulp(src, fn_name, dim, batch);
+    } else if (strcmp(op, "ptq1_fused_multi_bm_0ulp") == 0) {
+        rc = kont_metal_eval_ptq1_multi_candidate_0ulp(src, fn_name, dim, batch);
     } else {
         rc = -1;
     }

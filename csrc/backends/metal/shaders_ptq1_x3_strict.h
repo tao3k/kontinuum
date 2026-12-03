@@ -85,11 +85,12 @@ inline void x3_strict_decode_blk(device const uchar* bp, uint it, uint trit_k,
 
 inline float x3_strict_dot16(half4 p0, half4 p1, half4 p2, half4 p3, float d,
                              float4 y0a, float4 y1a, float4 y2a, float4 yrem) {
-    float4 acc = float4(p0) * y0a;
-    acc = fma(float4(p1), y1a, acc);
-    acc = fma(float4(p2), y2a, acc);
-    acc = fma(float4(p3), yrem, acc);
-    return d * ((acc.x + acc.y) + (acc.z + acc.w));
+    float4 w0 = float4(p0), w1 = float4(p1), w2 = float4(p2), w3 = float4(p3);
+    float s0 = w0.x * y0a.x, s1 = w0.y * y0a.y, s2 = w0.z * y0a.z, s3 = w0.w * y0a.w;
+    s0 = fma(w1.x, y1a.x, s0); s1 = fma(w1.y, y1a.y, s1); s2 = fma(w1.z, y1a.z, s2); s3 = fma(w1.w, y1a.w, s3);
+    s0 = fma(w2.x, y2a.x, s0); s1 = fma(w2.y, y2a.y, s1); s2 = fma(w2.z, y2a.z, s2); s3 = fma(w2.w, y2a.w, s3);
+    s0 = fma(w3.x, yrem.x, s0); s1 = fma(w3.y, yrem.y, s1); s2 = fma(w3.z, yrem.z, s2); s3 = fma(w3.w, yrem.w, s3);
+    return d * ((s0 + s1) + (s2 + s3));
 }
 
 inline void x3_strict_gemv_b1_core(
@@ -174,47 +175,6 @@ inline void x3_strict_gemm_core(
     }
 }
 
-kernel void kont_msl_ptq1_strict_swiglu_b1_tglut(
-    device const float* A [[buffer(0)]], device const uchar* Wg [[buffer(1)]],
-    device const uchar* Wu [[buffer(2)]], device float* C [[buffer(3)]],
-    constant Ptq1StrictParams& p [[buffer(4)]],
-    uint3 tgid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
-    uint sgid [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-    threadgroup half4 lut4[256]; threadgroup half lut1[256];
-    x3_strict_init_lut(tid, 128u, lut4, lut1);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    const uint r0 = tgid.x * 8u + sgid * 2u;
-    if (r0 >= p.N) return;
-    const bool has1 = (r0 + 1u < p.N);
-    const ulong rb = ulong(p.nb) * 28ul;
-    const uint ix = lane >> 3u, it = lane & 7u, trit_k = it >> 1u;
-    device const uchar* wg0 = Wg + ulong(r0) * rb;
-    device const uchar* wu0 = Wu + ulong(r0) * rb;
-    device const uchar* wg1 = has1 ? (wg0 + rb) : wg0;
-    device const uchar* wu1 = has1 ? (wu0 + rb) : wu0;
-    float ag0 = 0.0f, au0 = 0.0f, ag1 = 0.0f, au1 = 0.0f;
-    for (uint ib = ix; ib < p.nb; ib += 4u) {
-        ulong bo = ulong(ib) * 28ul;
-        float4 y0a, y1a, y2a, yrem;
-        x3_strict_load_yb(A + ulong(ib) * 128ul, it, y0a, y1a, y2a, yrem);
-        half4 p0, p1, p2, p3; float d;
-        x3_strict_decode_blk(wg0 + bo, it, trit_k, lut4, lut1, p0, p1, p2, p3, d);
-        ag0 = ag0 + x3_strict_dot16(p0, p1, p2, p3, d, y0a, y1a, y2a, yrem);
-        x3_strict_decode_blk(wu0 + bo, it, trit_k, lut4, lut1, p0, p1, p2, p3, d);
-        au0 = au0 + x3_strict_dot16(p0, p1, p2, p3, d, y0a, y1a, y2a, yrem);
-        x3_strict_decode_blk(wg1 + bo, it, trit_k, lut4, lut1, p0, p1, p2, p3, d);
-        ag1 = ag1 + x3_strict_dot16(p0, p1, p2, p3, d, y0a, y1a, y2a, yrem);
-        x3_strict_decode_blk(wu1 + bo, it, trit_k, lut4, lut1, p0, p1, p2, p3, d);
-        au1 = au1 + x3_strict_dot16(p0, p1, p2, p3, d, y0a, y1a, y2a, yrem);
-    }
-    float tg0 = x3_strict_simd_sum_0ulp(ag0), tu0 = x3_strict_simd_sum_0ulp(au0);
-    float tg1 = x3_strict_simd_sum_0ulp(ag1), tu1 = x3_strict_simd_sum_0ulp(au1);
-    if (lane == 0u) {
-        C[r0] = (tg0 / (1.0f + exp(-tg0))) * tu0;
-        if (has1) C[r0 + 1u] = (tg1 / (1.0f + exp(-tg1))) * tu1;
-    }
-}
-
 template <uint BM>
 inline void x3_strict_swiglu_core(
     device const float* A, device const uchar* Wg, device const uchar* Wu, device float* C,
@@ -268,29 +228,6 @@ kernel void kont_msl_ptq1_strict_gemv_b1_tglut(
     x3_strict_init_lut(tid, 128u, lut4, lut1);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     x3_strict_gemv_b1_core(A, W, C, tgid.x * 16u + sgid * 4u, p.N, p.nb, lut4, lut1, lane);
-}
-
-kernel void kont_msl_ptq1_strict_multi_b1_tglut(
-    device const float* A [[buffer(0)]],
-    device const uchar* W0 [[buffer(1)]], device const uchar* W1 [[buffer(2)]],
-    device const uchar* W2 [[buffer(3)]], device const uchar* W3 [[buffer(4)]],
-    device float* C0 [[buffer(5)]], device float* C1 [[buffer(6)]],
-    device float* C2 [[buffer(7)]], device float* C3 [[buffer(8)]],
-    constant Ptq1StrictMultiParams& p [[buffer(9)]],
-    uint3 tgid [[threadgroup_position_in_grid]], uint tid [[thread_index_in_threadgroup]],
-    uint sgid [[simdgroup_index_in_threadgroup]], uint lane [[thread_index_in_simdgroup]]) {
-    threadgroup half4 lut4[256]; threadgroup half lut1[256];
-    x3_strict_init_lut(tid, 128u, lut4, lut1);
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    uint pi = 0u, t0 = 0u;
-    if (tgid.x < p.tile_end[0])      { pi = 0u; t0 = 0u; }
-    else if (tgid.x < p.tile_end[1]) { pi = 1u; t0 = p.tile_end[0]; }
-    else if (tgid.x < p.tile_end[2]) { pi = 2u; t0 = p.tile_end[1]; }
-    else                             { pi = 3u; t0 = p.tile_end[2]; }
-    if (pi >= p.n_projs) return;
-    device const uchar* W = (pi == 0u) ? W0 : ((pi == 1u) ? W1 : ((pi == 2u) ? W2 : W3));
-    device float*       C = (pi == 0u) ? C0 : ((pi == 1u) ? C1 : ((pi == 2u) ? C2 : C3));
-    x3_strict_gemv_b1_core(A, W, C, (tgid.x - t0) * 16u + sgid * 4u, p.N[pi], p.nb, lut4, lut1, lane);
 }
 
 template <uint BM>
@@ -355,8 +292,10 @@ kernel void NM( \
 
 KONT_STRICT_PTQ1_GEMM_KERNEL(kont_msl_ptq1_strict_gemm_bm4_tglut, 4u)
 KONT_STRICT_PTQ1_GEMM_KERNEL(kont_msl_ptq1_strict_gemm_bm8_tglut, 8u)
+KONT_STRICT_PTQ1_SWIGLU_KERNEL(kont_msl_ptq1_strict_swiglu_b1_tglut, 1u)
 KONT_STRICT_PTQ1_SWIGLU_KERNEL(kont_msl_ptq1_strict_swiglu_bm4_tglut, 4u)
 KONT_STRICT_PTQ1_SWIGLU_KERNEL(kont_msl_ptq1_strict_swiglu_bm8_tglut, 8u)
+KONT_STRICT_PTQ1_MULTI_KERNEL(kont_msl_ptq1_strict_multi_b1_tglut, 1u)
 KONT_STRICT_PTQ1_MULTI_KERNEL(kont_msl_ptq1_strict_multi_bm4_tglut, 4u)
 KONT_STRICT_PTQ1_MULTI_KERNEL(kont_msl_ptq1_strict_multi_bm8_tglut, 8u)
 )";
@@ -409,14 +348,14 @@ int kont_metal_ptq1_x3_encode_strict_gemm_raw(kont_metal_runtime_t *rt, id<MTLCo
                                               id<MTLBuffer> bufA, id<MTLBuffer> rawW, uint64_t w_off,
                                               id<MTLBuffer> bufC, uint32_t B, uint32_t N, uint32_t K) {
     if (!rt || !enc || !bufA || !rawW || !bufC || B == 0u || N == 0u || K == 0u || (K & 127u) != 0u) return 0;
+    kont_ptq1_strict_params_t p = { B, N, K, K >> 7u, 0ULL };
     if (B > 1u && rt->pso_ptq1_gemm_staged_0ulp) {
         const uint32_t sbm = rt->staged_ptq1_gemm_bm ? rt->staged_ptq1_gemm_bm : 8u;
-        const uint32_t sp_dsl[4] = { B, N, K, K >> 7u };
         [enc setComputePipelineState:rt->pso_ptq1_gemm_staged_0ulp];
         [enc setBuffer:bufA offset:0                 atIndex:0];
         [enc setBuffer:rawW offset:(NSUInteger)w_off atIndex:1];
         [enc setBuffer:bufC offset:0                 atIndex:2];
-        [enc setBytes:sp_dsl length:sizeof(sp_dsl)   atIndex:3];
+        [enc setBytes:&p    length:sizeof(p)         atIndex:3];
         [enc dispatchThreadgroups:MTLSizeMake((N + 7u) / 8u, (B + sbm - 1u) / sbm, 1)
             threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         return 1;
@@ -434,7 +373,6 @@ int kont_metal_ptq1_x3_encode_strict_gemm_raw(kont_metal_runtime_t *rt, id<MTLCo
     if (!pso) return 0;
     const uint32_t bm = is_b1 ? 1u : (is_bm4 ? 4u : 8u);
     const uint32_t rn = is_b1 ? 16u : 8u;
-    kont_ptq1_strict_params_t p = { B, N, K, K >> 7u, 0ULL };
     [enc setComputePipelineState:pso];
     [enc setBuffer:bufA offset:0                 atIndex:0];
     [enc setBuffer:rawW offset:(NSUInteger)w_off atIndex:1];
@@ -451,15 +389,15 @@ int kont_metal_ptq1_x3_encode_strict_swiglu_raw(kont_metal_runtime_t *rt, id<MTL
                                                 id<MTLBuffer> ru, uint64_t wu_off,
                                                 id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H) {
     if (!rt || !enc || !bufA || !rg || !ru || !bufC || B == 0u || F == 0u || H == 0u || (H & 127u) != 0u) return 0;
+    kont_ptq1_strict_params_t p = { B, F, H, H >> 7u, 0ULL };
     if (B > 1u && rt->pso_ptq1_swiglu_staged_0ulp) {
         const uint32_t sbm = rt->staged_ptq1_swiglu_bm ? rt->staged_ptq1_swiglu_bm : 8u;
-        const uint32_t sp_dsl[4] = { B, F, H, H >> 7u };
         [enc setComputePipelineState:rt->pso_ptq1_swiglu_staged_0ulp];
         [enc setBuffer:bufA offset:0                  atIndex:0];
         [enc setBuffer:rg   offset:(NSUInteger)wg_off atIndex:1];
         [enc setBuffer:ru   offset:(NSUInteger)wu_off atIndex:2];
         [enc setBuffer:bufC offset:0                  atIndex:3];
-        [enc setBytes:sp_dsl length:sizeof(sp_dsl)    atIndex:4];
+        [enc setBytes:&p    length:sizeof(p)          atIndex:4];
         [enc dispatchThreadgroups:MTLSizeMake((F + 3u) / 4u, (B + sbm - 1u) / sbm, 1)
             threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
         return 1;
@@ -476,8 +414,7 @@ int kont_metal_ptq1_x3_encode_strict_swiglu_raw(kont_metal_runtime_t *rt, id<MTL
     id<MTLComputePipelineState> pso = is_b1 ? sp->swiglu_b1 : (is_bm4 ? sp->swiglu_bm4 : sp->swiglu_bm8);
     if (!pso) return 0;
     const uint32_t bm = is_b1 ? 1u : (is_bm4 ? 4u : 8u);
-    const uint32_t rn = is_b1 ? 8u : 4u;
-    kont_ptq1_strict_params_t p = { B, F, H, H >> 7u, 0ULL };
+    const uint32_t rn = 4u;
     [enc setComputePipelineState:pso];
     [enc setBuffer:bufA offset:0                  atIndex:0];
     [enc setBuffer:rg   offset:(NSUInteger)wg_off atIndex:1];
@@ -496,19 +433,26 @@ int kont_metal_ptq1_x3_encode_strict_multi_raw(kont_metal_runtime_t *rt, id<MTLC
                                                uint32_t B, uint32_t K) {
     if (!rt || !enc || !bufA || !bufWs || !bufCs || !Ns ||
         n_projs < 2u || n_projs > 4u || B == 0u || K == 0u || (K & 127u) != 0u) return 0;
-    const kont_ptq1_strict_psos_t *sp = kont_get_ptq1_strict_psos(rt->device);
-    const uint32_t def_slot = (B == 1u) ? (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B1
-                            : ((B <= 4u) ? (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B4
-                                         : (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B8);
-    const uint32_t sel = kont_kernel_dispatch_active_select(
-        (uint16_t)KONT_KOP_FUSED_MULTI, (uint16_t)KONT_KDTYPE_PTQ1,
-        (uint8_t)KONT_KREGIME_AUDIT, B, Ns[0], 1u, def_slot);
-    const int is_b1  = (B == 1u) || (sel == (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B1);
-    const int is_bm4 = (!is_b1) && (sel == (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B4);
-    id<MTLComputePipelineState> pso = is_b1 ? sp->multi_b1 : (is_bm4 ? sp->multi_bm4 : sp->multi_bm8);
+    id<MTLComputePipelineState> pso = nil;
+    uint32_t bm = 8u;
+    const uint32_t rn = 8u;
+    if (B > 1u && rt->pso_ptq1_multi_staged_0ulp) {
+        pso = rt->pso_ptq1_multi_staged_0ulp;
+        bm  = rt->staged_ptq1_multi_bm ? rt->staged_ptq1_multi_bm : 8u;
+    } else {
+        const kont_ptq1_strict_psos_t *sp = kont_get_ptq1_strict_psos(rt->device);
+        const uint32_t def_slot = (B == 1u) ? (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B1
+                                : ((B <= 4u) ? (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B4
+                                             : (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B8);
+        const uint32_t sel = kont_kernel_dispatch_active_select(
+            (uint16_t)KONT_KOP_FUSED_MULTI, (uint16_t)KONT_KDTYPE_PTQ1,
+            (uint8_t)KONT_KREGIME_AUDIT, B, Ns[0], 1u, def_slot);
+        const int is_b1  = (B == 1u) || (sel == (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B1);
+        const int is_bm4 = (!is_b1) && (sel == (uint32_t)KONT_KSLOT_M_PTQ1_MULTI_0ULP_B4);
+        pso = is_b1 ? sp->multi_b1 : (is_bm4 ? sp->multi_bm4 : sp->multi_bm8);
+        bm  = is_b1 ? 1u : (is_bm4 ? 4u : 8u);
+    }
     if (!pso) return 0;
-    const uint32_t bm = is_b1 ? 1u : (is_bm4 ? 4u : 8u);
-    const uint32_t rn = is_b1 ? 16u : 8u;
     kont_ptq1_strict_multi_params_t p;
     memset(&p, 0, sizeof(p));
     p.B = B; p.K = K; p.nb = K >> 7u; p.n_projs = n_projs;

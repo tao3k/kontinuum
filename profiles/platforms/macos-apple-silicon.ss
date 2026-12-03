@@ -40,7 +40,8 @@
 (def +macos-apple-silicon-ptq1-raw-specs+
   (list
     (make-staged-kernel-spec 'ptq1-gemm-bm-0ulp         'hidden 128 128 8 #t #t)
-    (make-staged-kernel-spec 'ptq1-fused-swiglu-bm-0ulp 'hidden 128 128 8 #t #t)))
+    (make-staged-kernel-spec 'ptq1-fused-swiglu-bm-0ulp 'hidden 128 128 8 #t #t)
+    (make-staged-kernel-spec 'ptq1-fused-multi-bm-0ulp  'hidden 128 128 8 #t #t)))
 
 (def +macos-apple-silicon-q2t-specs+
   (list
