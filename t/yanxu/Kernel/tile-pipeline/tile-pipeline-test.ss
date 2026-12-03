@@ -4,7 +4,10 @@
 
 (import :std/test
         :clan/poo/object
-        :tao3k/kontinuum/init)
+        :tao3k/kontinuum/init
+        :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
+        :tao3k/kontinuum/kernel/tile-pipeline/poo-tile-prototypes)
 (export tile-pipeline-test)
 
 (def tile-pipeline-test
@@ -43,4 +46,36 @@
           (check ((.get mod metal-tile-execution-report-metal-0ulp-gemm?) mrep) => #t)
           (check ((.get mod metal-tile-execution-report-tokens-executed) mrep) => 128)
           (check ((.get mod metal-tile-execution-report-mask-compliant?) mrep) => #t)
-          (check ((.get mod metal-tile-execution-report-zero-leak?) mrep) => #t))))))
+          (check ((.get mod metal-tile-execution-report-zero-leak?) mrep) => #t))))
+
+    (test-case "Open POO C4 prototype algebra composes 60 Apple Silicon MSL tile kernels & rejects non-0ULP extension fail-closed"
+      (let* ((d-protos (list Q4_0DequantProto. Q8_0DequantProto. F16DequantProto. BF16DequantProto. MXFP4DequantProto.))
+             (a-protos (list Amx8x64AccumProto. Amx8x32AccumProto. Amx16x64AccumProto.))
+             (e-protos (list IdentityEpilogueProto. SiLUEpilogueProto. ResidualAddEpilogueProto. ScaleBiasEpilogueProto.))
+             (digs (make-hash-table))
+             (cnt 0))
+        (for-each
+          (lambda (dp)
+            (for-each
+              (lambda (ap)
+                (for-each
+                  (lambda (ep)
+                    (let ((k (poo-compose-msl-tile dp ap ep AppleM2ProTargetProto. dim: 512)))
+                      (check (staged-msl-kernel? k) => #t)
+                      (check (<= (staged-msl-kernel-param1 k) +apple-max-tg-sram-bytes+) => #t)
+                      (hash-put! digs (staged-msl-kernel-digest-hex k) #t)
+                      (set! cnt (+ cnt 1))))
+                  e-protos))
+              a-protos))
+          d-protos)
+        (check cnt => 60)
+        (check (hash-length digs) => 60)
+        ;; Open POO extension: a custom non-0ULP epilogue prototype is rejected fail-closed!
+        (.def (UnsafeFastEpilogueProto. @ EpilogueProto.)
+          epilogue-id: 'silu
+          audit-0ulp?: #f)
+        (let ((v (poo-validate-msl-tile Q4_0DequantProto. Amx8x64AccumProto.
+                                        UnsafeFastEpilogueProto. AppleM2ProTargetProto.
+                                        dim: 512 require-0ulp?: #t)))
+          (check (tile-validation-ok? v) => #f)
+          (check (tile-validation-reason v) => 'poo-audit-0ulp-custody-violation))))))

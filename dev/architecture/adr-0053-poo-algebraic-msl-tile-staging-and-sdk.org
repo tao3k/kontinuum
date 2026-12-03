@@ -1,0 +1,148 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0053 — Stage III: POO-Composed Algebraic 4-Axis MSL Tile Staging (60 Kernels from 12 Descriptors) & Zero-Scheme Python/TypeScript Thin SDKs
+#+OPTIONS: toc:2
+
+* Status
+Accepted, implemented, and verified live on Apple M2 Pro Metal, host Gerbil
+v0.19 POO, Python 3 stdlib, and Node 24 native TypeScript (Charter Priority 4 /
+Stage III on branch =feat/inward-convergence-v2=).
+
+* Context
+Following the Architecture Leap Charter
+([[file:runtime/composable-continuation-program-and-plan-ir.org][Composable Continuation Program & Plan IR Charter]]),
+Stage I-A/I-B ([[file:adr-0052-stage1a-wedge-a-c4-compaction-cartridge-and-hybrid-4in1.org][ADR-0052]],
+live C4 Coding Agent Shield, Route 1 Continuation VM, and 0-ULP RLVR/GRPO
+rollouts) and Stage II (Scheme Plan Bytecode, homoiconic Apple Silicon MSL
+Staging, Layer-4 CUDA Provider ABI, Lisp-native Gerbil compile-time =defsyntax=
+FFI/DAG macros, and CBMC #41 =program-ir-budget-and-rollout-c11=) established
+the executable substrate.
+
+Two high-leverage gaps remained for Stage III (Priority 4):
+1. *Combinatorial Kernel Explosion vs. Open POO Algebraic Reuse*:
+   Hand-authoring separate MSL kernels per =(Dequant x Accumulator Tile x Epilogue x Silicon Target)=
+   scales multiplicatively ($|D| \times |A| \times |E| \times |T|$). Because
+   Kontinuum's MSL Staging already emits homoiconic S-expression ASTs
+   ([[file:../../kernel/tile-pipeline/msl-staging.ss][msl-staging.ss]]), combining
+   Gerbil-POO C4 prototype composition with an algebraic 4-axis S-expr AST
+   synthesizer turns $O(D \cdot A \cdot E \cdot T)$ kernel authoring into
+   $O(D + A + E + T)$ orthogonal descriptors --- while still respecting
+   Kontinuum's strict AOT True-SMP zero-POO server build boundary and
+   fail-closed =Audit0ULP= / 32 KiB threadgroup SRAM gates.
+2. *Zero-Scheme External Developer Ingress (Charter Priority 4)*:
+   External coding agents (Claude Code / OpenCode) and RLVR/GRPO post-training
+   loops should consume Kontinuum's sealed 5-route HTTP JSON contract
+   (=c4_shield=, =agent_shield=, =kv_cartridge=, =inference_program=,
+   =rlvr_rollout=) from Python and TypeScript with *zero* Scheme knowledge and
+   *zero* third-party package dependencies.
+
+* Decision
+
+** 1. Dual-Layer Algebraic 4-Axis MSL Tile Staging (=D x A x E x T=)
+1. *Zero-POO AOT Core Algebra*
+   ([[file:../../kernel/tile-pipeline/tile-algebra.ss][kernel/tile-pipeline/tile-algebra.ss]]):
+   Compiles into BOTH AOT True-SMP =kontinuum-serve= (zero =:clan/poo/*=
+   imports) and host Gerbil v0.19. Defines 4 orthogonal axes from 12 core
+   descriptors:
+   - *5 Dequant Axes*: =q4_0=, =q8_0=, =f16=, =bf16=, =mxfp4=
+   - *3 Accumulator Tile Axes*: =amx-8x64=, =amx-8x32=, =amx-16x64=
+   - *4 Epilogue Axes*: =identity=, =silu=, =residual-add=, =scale-bias=
+   - *2 Silicon Target Axes*: =apple8-m2pro=, =apple9-m3m4=
+   yielding *$5 \times 3 \times 4 = 60$* valid specialized Apple Silicon MSL
+   kernels per target.
+2. *Static Pre-Compile Fail-Closed Gates*:
+   - =tile-compute-sram-bytes= enforces Apple Silicon's 32,768 B threadgroup
+     SRAM roof (=Q4_0 8x64= uses =10,368 B <= 32,768 B=).
+   - =validate-tile-composition= rejects unaligned =dim=, oversized tiles
+     (=> 32 KiB=), and any non-=Audit0ULP= descriptor before Metal compilation.
+   - =msl-sexpr-audit-0ulp-clean?= statically traverses the homoiconic S-expr
+     MSL AST to forbid =fast::= / =-ffast-math= / half-accumulation drift.
+3. *Open Gerbil-POO C4 Prototype Algebra*
+   ([[file:../../kernel/tile-pipeline/poo-tile-prototypes.ss][kernel/tile-pipeline/poo-tile-prototypes.ss]]):
+   Lifts all 4 axes into open =:clan/poo/object= C4 prototypes
+   (=DequantProto.=, =AccumProto.=, =EpilogueProto.=, =SiliconTargetProto.=)
+   with =poo-validate-msl-tile= and =poo-compose-msl-tile=. Third-party or
+   experimental extensions (e.g., =UnsafeFastEpilogueProto.=) inherit via C4
+   prototype linearization and are automatically checked by the same static
+   SRAM and =Audit0ULP= custody gates.
+4. *Live =kontinuum-serve= Linkage & Atomic PSO Promotion (Stop-Loss #3)*:
+   - [[file:../../server/kernel-staging.ss][server/kernel-staging.ss]] and
+     [[file:../../dev/build-smp-serve.ss][dev/build-smp-serve.ss]] wire
+     =tile-algebra.ss= directly into live =kontinuum-serve=.
+   - When =hidden-dim >= 64= and =hidden-dim % 64 == 0=,
+     =stage-and-promote-model-kernels!= synthesizes the algebraic
+     =(q4_0, amx-8x64, identity, apple8-m2pro)= kernel with canonical evaluator
+     op ="gemm_q4_0"=, qualifies it through the isolated OS subprocess / Metal
+     evaluator (=c-kont-metal-eval-q4-gemm-candidate-0ulp=: =memcmp == 0= vs
+     genesis =kont_msl_gemm_q4_0ulp_8x64=, =B=1 == B=N= invariance, FNV-64
+     read-only weight integrity), atomically swaps =rt->pso_gemm_q4_8x64= via
+     =kont_metal_promote_certified_pso=, and publishes
+     ="algebraic_tile_combinations": 60= in =/metrics=.
+
+** 2. Zero-Dependency Thin Client SDKs (Charter Priority 4)
+- *Python 3 SDK* ([[file:../../sdk/python/kontinuum_client.py][sdk/python/kontinuum_client.py]]):
+  Uses only Python stdlib (=urllib.request=, =json=, =dataclasses=). Provides
+  =KontinuumClient=, =ProgramBudget=, =AgentShieldOptions=,
+  =KvCartridgeOptions=, =health()=, =metrics()=, =models()=,
+  =chat_with_c4_shield()=, =run_inference_program()=, and
+  =run_rlvr_rollout()=.
+- *TypeScript / Node 18+ SDK*
+  ([[file:../../sdk/typescript/kontinuum_client.ts][sdk/typescript/kontinuum_client.ts]]):
+  Zero npm dependencies, native =fetch=, strictly erasable TypeScript syntax
+  (runs directly on Node 24 native TS strip-types without a build step, as well
+  as Bun/Deno/=tsc=), matching the exact sealed 5-route HTTP JSON contract.
+- *SDK Quickstart* ([[file:../../sdk/README.org][sdk/README.org]]).
+
+* Live Verification & Measured Evidence (Apple M2 Pro Metal)
+
+All numbers below were measured live on *Apple M2 Pro (12 CPU cores, 19-core
+Metal GPU, 32 GB Unified Memory)* via
+[[file:../../benchmarks/bench-poo-msl-tile-staging.ss][benchmarks/bench-poo-msl-tile-staging.ss]]:
+
+| Check / Shape | Measured Result | Custody / Invariant |
+|---------------+-----------------+---------------------|
+| *60-Kernel Algebraic Synthesis* (=5D x 3A x 4E=, =dim=512=) | *56.19 ms* total (*936.5 us/kernel*), =60/60= unique FNV-64 digests | =sram_8x64=10,368 B <= 32,768 B=, =audit0ulp_lint=60/60= |
+| *Live Metal =Q4_0 8x64 AMX= (=dim=512, B=1=)* | =compile=0.31 ms=, =base=57 us=, =staged=90 us= | =memcmp_0ulp=ok=, =b1_eq_bN=ok= |
+| *Live Metal =Q4_0 8x64 AMX= (=dim=512, B=8=)* | =compile=0.15 ms=, =base=60 us=, =staged=95 us= | =memcmp_0ulp=ok=, =b1_eq_bN=ok= |
+| *Live Metal =Q4_0 8x64 AMX= (=dim=1024, B=8=)* | =compile=104.17 ms=, =base=104 us=, =staged=171 us= | =memcmp_0ulp=ok=, =b1_eq_bN=ok= |
+| *Live Metal =Q4_0 8x64 AMX= (=dim=2048, B=16=)* | =compile=45.99 ms=, =base=349 us=, =staged=472 us= | =memcmp_0ulp=ok=, =b1_eq_bN=ok= |
+| *Live Metal Negative Mutant (=q4_0_perturbed=)* | =rc=0= | =fail_closed_rejected=#t= |
+| *Live =stage-and-promote-model-kernels!=* | =synthesized=5=, =promoted=4=, =rejected=0=, =warm_cas_hits=5/5= | =metal_pso_generation=4=, =algebraic_combos=60= |
+
+*Honest Performance Boundary*:
+The single-shot evaluator timings above compare the freshly-JIT-compiled
+candidate PSO (=staged_us=90..472 us=) immediately after =newLibraryWithSource:=
+against the already-warmed genesis PSO (=base_us=57..349 us=). The objective of
+Stage III is proving end-to-end algebraic composition, static 32 KiB SRAM /
+=Audit0ULP= AST custody, live Apple Silicon =memcmp == 0= qualification, and
+atomic PSO promotion for =gemm_q4_0= --- *not* claiming single-dispatch GEMM
+speedup over the identical genesis =8x64= AMX schedule. Future fused epilogue
+schedules (e.g., =q4_0 x amx-8x64 x silu/residual-add=) will be benchmarked
+steady-state against unfused 2-pass baselines before promotion.
+
+* Verification Matrix
+- *True-SMP Server & Live Metal Integration*:
+  - [[file:../../t/integration/server/poo-msl-tile-staging-test.ss][poo-msl-tile-staging-test.ss]]
+    (60-kernel algebraic synthesis, static SRAM/alignment/AST fail-closed gates,
+    live Metal =Q4_0 8x64 AMX= =rc == 1=, negative mutant =rc == 0=, live
+    =stage-and-promote-model-kernels!= =promoted=4, pso_gen=4=).
+  - [[file:../../t/integration/server/plan-bytecode-and-msl-staging-test.ss][plan-bytecode-and-msl-staging-test.ss]]
+    (verified live Metal forward pass bit-exact =fnv64= parity with all 4
+    promoted staged PSOs active including =gemm_q4_0=, =cache_hits=5=).
+- *Host Gerbil v0.19 Yuanxu / POO C4 Prototypes*:
+  - [[file:../../t/yanxu/Kernel/tile-pipeline/tile-pipeline-test.ss][tile-pipeline-test.ss]]
+    + =loader-ownership-test.ss= (open POO C4 prototype algebra across all 60
+    =(D x A x E)= protos + fail-closed rejection of =UnsafeFastEpilogueProto.=).
+- *Zero-Scheme Thin SDK HTTP Roundtrip*:
+  - Python 3 stdlib (=sdk/python/kontinuum_client.py=): live loopback HTTP
+    payload verification across =/health=, =c4_shield= + =kv_cartridge=,
+    =inference_program=, and =rlvr_rollout=.
+  - Node 24 native TypeScript (=sdk/typescript/kontinuum_client.ts=): live
+    loopback HTTP payload verification across the same 4 routes.
+- *Formal & Codegen Gates*:
+  - =gxi dev/codegen/spec-gen.ss --check=
+  - =just verify-formal-changed= (Charter =PureCAS.= FunFlow now tracks
+    =kernel/tile-pipeline/tile-algebra.ss= and
+    =kernel/tile-pipeline/poo-tile-prototypes.ss= in =scope-paths=).

@@ -30,6 +30,7 @@
     "kernel/tile-schedule/funcs"
     "kernel/tile-schedule/online-solver"
     "kernel/tile-pipeline/msl-staging"
+    "kernel/tile-pipeline/tile-algebra"
     "compiler/c4-graph-kv/core"
     "compiler/c4-graph-kv/agent-shield"
     "compiler/graph-ir/dag-flags"

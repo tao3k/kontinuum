@@ -27,6 +27,7 @@
 (export (struct-out staged-msl-kernel)
         msl-string-fnv64
         emit-msl-sexpr
+        finalize-staged-kernel
         stage-msl-rmsnorm-f32
         stage-msl-residual-rmsnorm-f32
         stage-msl-flash-gqa-s8-merge
@@ -103,6 +104,21 @@
                       (display (cadr fld) out) (display ";" out) (newline out))
                     (cddr form))
           (display pad out) (display "};" out) (newline out))
+         ((inline-fn)
+          (let ((ret-ty (cadr form))
+                (name   (caddr form))
+                (params (cadddr form))
+                (body   (cddddr form)))
+            (display "inline " out) (display ret-ty out) (display " " out)
+            (display name out) (display "(" out)
+            (let lp ((ps params))
+              (unless (null? ps)
+                (display (car ps) out)
+                (when (pair? (cdr ps)) (display ", " out))
+                (lp (cdr ps))))
+            (display ") {" out) (newline out)
+            (for-each (lambda (st) (emit-msl-stmt st (fx+ depth 1) out)) body)
+            (display "}" out) (newline out)))
          ((kernel)
           (let ((name (cadr form))
                 (params (caddr form))

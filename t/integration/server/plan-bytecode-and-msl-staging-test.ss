@@ -122,16 +122,17 @@
             (let ((mplan (compile-and-install-model-plan! eng m 'mixed #t 1)))
               (check (c-kont-engine-active-plan-scheme-owned eng) => 1)
               (check (= (c-kont-engine-active-plan-digest eng) (compiled-plan-digest mplan)) => #t))
-            ;; 3. Stage specialized MSL kernels -> isolated worker 0-ULP -> live PSO promotion!
+            ;; 3. Stage specialized MSL kernels (incl. ADR-0053 algebraic Q4_0 8x64 AMX)
+            ;;    -> isolated worker 0-ULP -> live PSO promotion!
             (let ((s1 (stage-and-promote-model-kernels! eng m evo #t cdir)))
               (check (hash-get s1 "enabled") => #t)
-              (check (hash-get s1 "synthesized") => 4)
-              (check (hash-get s1 "promoted") => 3)
+              (check (hash-get s1 "synthesized") => 5)
+              (check (hash-get s1 "promoted") => 4)
               (check (hash-get s1 "rejected") => 0)
-              (check (c-kont-metal-pso-generation) => 3))
-            ;; 4. Second staging call hits CAS cache for all 4 synthesized artifacts
+              (check (c-kont-metal-pso-generation) => 4))
+            ;; 4. Second staging call hits CAS cache for all 5 synthesized artifacts
             (let ((s2 (stage-and-promote-model-kernels! eng m evo #f cdir)))
-              (check (hash-get s2 "cache_hits") => 4))
+              (check (hash-get s2 "cache_hits") => 5))
             ;; 5. Live Metal forward pass executing BOTH Scheme Plan Bytecode AND promoted staged PSOs
             ;;    matches genesis baseline BIT-FOR-BIT (`fnv64` exact equality)!
             (let ((staged-h (run-single-step-fnv64 eng arena bctx 19)))
@@ -155,7 +156,7 @@
                                 ("msl_fn_name" (staged-msl-kernel-fn-name mut))))))
               (check (hash-get res "status") => "declined")
               (check (hash-get res "metal_pso_promoted") => #f)
-              (check (c-kont-metal-pso-generation) => 3)
+              (check (c-kont-metal-pso-generation) => 4)
               (check (hash-get (hash-get res "metal_qualification") "status") => "diff-mismatch"))
             ;; 7. Genesis rollback cleanly restores PSO generation == 0
             (evolution-engine-reset-worker! evo)

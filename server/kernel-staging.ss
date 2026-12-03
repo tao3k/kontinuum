@@ -15,6 +15,7 @@
 
 (import :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/runtime/evolution/engine
         :tao3k/kontinuum/server/serve-types)
 
@@ -82,7 +83,12 @@
          (hidden-dim (c-kont-model-hidden-dim model))
          (state-kind (c-kont-model-state-kind model))
          (n-heads    (if (fx= state-kind 0) 8 0))
-         (suite      (stage-msl-suite-for-model hidden-dim n-heads state-kind))
+         (suite      (let ((base (stage-msl-suite-for-model hidden-dim n-heads state-kind)))
+                       (if (and (fx>= hidden-dim 64) (fx= (fxmodulo hidden-dim 64) 0))
+                         (append base
+                                 (list (compose-msl-tile-kernel
+                                         'q4_0 'amx-8x64 'identity 'apple8-m2pro hidden-dim #t)))
+                         base)))
          (p1         (hash ("weights_id" 1) ("prefix_layer" 0) ("numeric_mode" 1) ("kv_layout" 16)))
          (promoted   0)
          (rejected   0)
@@ -153,6 +159,10 @@
                          ("promoted" promoted)
                          ("rejected" rejected)
                          ("cache_hits" cache-hits)
+                         ("algebraic_tile_combinations"
+                          (fx* (length +tile-dequant-axes+)
+                               (fx* (length +tile-accum-axes+)
+                                    (length +tile-epilogue-axes+))))
                          ("metal_pso_generation" (c-kont-metal-pso-generation))
                          ("kernels" (reverse receipts)))))
       (set! *staged-kernels-state* summary)

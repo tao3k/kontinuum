@@ -1,0 +1,45 @@
+#+TITLE: Kontinuum Zero-Scheme Client SDKs (Python & TypeScript)
+#+OPTIONS: toc:2 num:t
+#+SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+* Overview
+
+Zero-dependency thin client SDKs targeting Kontinuum's sealed 5-route HTTP API
+(=/health=, =/v1/models=, =/metrics=, =/v1/chat/completions=, =/v1/completions=)
+so application developers, coding agents, and RLVR trainers can consume all
+Kontinuum wedges without writing Scheme:
+
+- *Python 3 (stdlib only)*: [[file:python/kontinuum_client.py][sdk/python/kontinuum_client.py]]
+- *TypeScript / Node 18+ (native =fetch=)*: [[file:typescript/kontinuum_client.ts][sdk/typescript/kontinuum_client.ts]]
+
+* Quickstart (Python)
+
+#+begin_src python
+from sdk.python.kontinuum_client import KontinuumClient, KvCartridgeOptions
+
+client = KontinuumClient("http://127.0.0.1:8080")
+print(client.health()["continuation_vm"])
+
+# 1. Wedge A: Coding Agent C4 Compaction Shield + Tier-3 KV-Cartridge
+resp = client.chat_with_c4_shield(
+    [{"role": "system", "content": "Repo spine..."}, {"role": "user", "content": "Fix bug"}],
+    cartridge=KvCartridgeOptions(id="repo-main-v1", pin=True),
+)
+
+# 2. Route 1: Verifier-in-the-Loop Continuation Tree Search
+tree = client.run_inference_program(
+    [{"role": "user", "content": "Write SELECT 42;"}],
+    strategy="race_verified",
+    branches=4,
+    verifier={"kind": "sql_readonly", "sql_setup": "SELECT 1;", "sql_expect_substr": "42"},
+)
+
+# 3. Wedge B: 0-ULP RLVR / GRPO Group Rollout (G=16)
+rollout = client.run_rlvr_rollout(
+    [{"role": "user", "content": "Compute 17 * 23"}],
+    group_size=16,
+    base_seed=20260401,
+    verify_0ulp=True,
+    verifier={"kind": "contains_all", "contains_all": ["391"]},
+)
+#+end_src
