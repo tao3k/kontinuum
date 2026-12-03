@@ -12,6 +12,7 @@
 
 #include "metal_internal.h"
 #include "kont_linear_backend.h"
+#include "shaders_flash_gqa_d256.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,6 +163,9 @@ void kont_metal_encode_gqa_attention_at(kont_metal_runtime_t *rt, kont_metal_ctx
     const uint32_t kv_mul = rp->n_heads / rp->n_kv_heads;
     if (use_lineage_gqa) {
         kont_metal_encode_lineage_gqa_at(rt, mc, slot, enc, rp, lin_plan, layer_off);
+        return;
+    }
+    if (kont_metal_try_encode_flash_gqa_d256(rt, mc, slot, enc, rp, layer_off, use_f16_kv, use_q8_kv)) {
         return;
     }
     if ((use_f16_kv || use_q8_kv) && rp->tokens_per_block == 16u && kv_mul <= 8u &&

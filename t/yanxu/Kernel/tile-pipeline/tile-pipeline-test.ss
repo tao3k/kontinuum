@@ -82,10 +82,10 @@
           (check (tile-validation-ok? v) => #f)
           (check (tile-validation-reason v) => 'poo-audit-0ulp-custody-violation))))
 
-    (test-case "Stage VII pure-AST 27B Hybrid-SSM & Q2T ternary kernels pass static AST custody, 32 KiB SRAM bounds, and live Apple Metal JIT compile"
+    (test-case "Stage VII+VIII pure-AST 27B Hybrid-SSM, Q2T ternary & d=256 GQA kernels pass static AST custody, 32 KiB SRAM bounds, and live Apple Metal JIT compile"
       (let* ((suite (stage-msl-27b-ssm-suite))
              (digs  (make-hash-table)))
-        (check (length suite) => 6)
+        (check (length suite) => 9)
         (for-each
           (lambda (k)
             (using (sk k :- staged-msl-kernel)
@@ -97,4 +97,4 @@
               (when (= (c-kont-backend-available "metal") 1)
                 (check (c-kont-metal-verify-msl-compiles sk.msl-source sk.fn-name) => 1))))
           suite)
-        (check (hash-length digs) => 6)))))
+        (check (hash-length digs) => 9)))))

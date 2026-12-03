@@ -31,6 +31,9 @@
         stage-msl-ssm-f32-ab-amx32
         stage-msl-ssm-conv1d-d4-par-0ulp
         stage-msl-q2t-amx-27b
+        stage-msl-flash-gqa-s8-merge-d256
+        stage-msl-gqa-split-qg-d256
+        stage-msl-gqa-sigmoid-gate-f4
         stage-msl-27b-ssm-suite)
 
 (def (%sym prefix n)
@@ -434,7 +437,120 @@
     (finalize-staged-kernel "q2t_amx_27b" fn-name k-dim sram-b ir #f)))
 
 ;;; =========================================================================
-;;; 5. Complete Stage VII 27B Main-Battlefield Pure-AST Kernel Suite
+;;; 5. Pure-AST 27B Output-Gated GQA `head_dim=256` Kernels (ADR-0058)
+;;; =========================================================================
+
+(def (stage-msl-flash-gqa-s8-merge-d256 (head-dim : :fixnum := 256))
+  => staged-msl-kernel
+  (unless (memv head-dim '(64 128 256))
+    (error "stage-msl-flash-gqa-s8-merge-d256 requires head-dim in {64, 128, 256}" head-dim))
+  (let* ((fn-name (string-append "kont_ast_flash_gqa_s8_merge_d" (number->string head-dim)))
+         (ir
+           `(msl-unit
+              (include <metal_stdlib>)
+              (using metal)
+              (struct RopeScatterParams
+                (uint B) (uint H) (uint KV) (uint n_heads) (uint n_kv_heads) (uint head_dim)
+                (uint layer) (uint tokens_per_block) (uint block_stride_elems) (uint max_blocks_per_seq)
+                (uint has_bias) (uint rope_neox) (float rope_theta) (uint rope_dim))
+              (kernel ,fn-name
+                (((device const float*) split_O (buffer 0))
+                 ((device const float2*) split_MS (buffer 1))
+                 ((device float*) OUT (buffer 2))
+                 ((constant RopeScatterParams&) p (buffer 3))
+                 (uint2 tgid threadgroup_position_in_grid)
+                 (uint lane thread_index_in_simdgroup))
+                (decl uint h (field tgid x))
+                (decl uint b (field tgid y))
+                (if (or (>= b (field p B)) (>= h (field p n_heads))) ((return)))
+                (decl float g_max (neg FLT_MAX))
+                (array-decl float2 ms 8)
+                (unroll-for s 8
+                  (set! (ref ms s) (ref split_MS (+ (* (+ (* (call ulong b) (ul 8)) (call ulong s))
+                                                       (call ulong (field p n_heads))) (call ulong h))))
+                  (if (and (> (field (ref ms s) y) 0.0) (> (field (ref ms s) x) g_max))
+                    ((set! g_max (field (ref ms s) x)))))
+                (decl float g_sum 0.0)
+                (array-decl float scs 8)
+                (unroll-for s 8
+                  (set! (ref scs s) (?: (> (field (ref ms s) y) 0.0)
+                                        (call exp2 (- (field (ref ms s) x) g_max)) 0.0))
+                  (+= g_sum (* (field (ref ms s) y) (ref scs s))))
+                (for (decl uint d0 (shl lane 2)) (< d0 ,head-dim) (+= d0 128)
+                  (decl float4 g_out (call float4 0.0))
+                  (unroll-for s 8
+                    (if (> (field (ref ms s) y) 0.0)
+                      ((decl ulong off (+ (* (+ (* (call ulong b) (ul 8)) (call ulong s))
+                                             (call ulong (field p H)))
+                                          (* (call ulong h) (ul ,head-dim)) (call ulong d0)))
+                       (set! g_out (+ g_out (* (deref-cast (device const float4*) (+ split_O off))
+                                               (ref scs s)))))))
+                  (set! (deref-cast (device float4*)
+                          (+ OUT (* (call ulong b) (call ulong (field p H)))
+                             (* (call ulong h) (ul ,head-dim)) (call ulong d0)))
+                        (/ g_out g_sum)))))))
+    (unless (msl-sexpr-audit-0ulp-clean? ir)
+      (error "stage-msl-flash-gqa-s8-merge-d256 failed Audit0ULP AST lint" fn-name))
+    (finalize-staged-kernel "flash_gqa_s8_merge_d256" fn-name head-dim 0 ir #t)))
+
+(def (stage-msl-gqa-split-qg-d256 (n-heads : :fixnum := 24) (head-dim : :fixnum := 256))
+  => staged-msl-kernel
+  (unless (and (fx= head-dim 256) (fx> n-heads 0))
+    (error "stage-msl-gqa-split-qg-d256 requires head-dim=256" n-heads head-dim))
+  (let* ((q-dim   (fx* n-heads head-dim))
+         (fn-name (string-append "kont_ast_gqa_split_qg_h" (number->string n-heads) "_d256"))
+         (ir
+           `(msl-unit
+              (include <metal_stdlib>)
+              (using metal)
+              (struct SplitQgParams (uint B) (uint n_heads) (uint head_dim) (uint _pad))
+              (kernel ,fn-name
+                (((device const float4*) qg_in (buffer 0))
+                 ((device float4*) q_out (buffer 1))
+                 ((device float4*) g_out (buffer 2))
+                 ((constant SplitQgParams&) p (buffer 3))
+                 (uint2 gid thread_position_in_grid))
+                ;; Zero-division bitmask indexing for head_dim=256 (64 float4s/head).
+                (decl uint idx4 (field gid x))
+                (decl uint b (field gid y))
+                (const-decl uint q4 (* (field p n_heads) 64))
+                (if (or (>= b (field p B)) (>= idx4 q4)) ((return)))
+                (decl uint h (shr idx4 6))
+                (decl uint d4 (bit-and idx4 63))
+                (decl ulong src_base (+ (* (call ulong b) (call ulong (* q4 2)))
+                                        (* (call ulong h) (ul 128)) (call ulong d4)))
+                (decl ulong dst_idx (+ (* (call ulong b) (call ulong q4)) (call ulong idx4)))
+                (set! (ref q_out dst_idx) (ref qg_in src_base))
+                (set! (ref g_out dst_idx) (ref qg_in (+ src_base (ul 64))))))))
+    (unless (msl-sexpr-audit-0ulp-clean? ir)
+      (error "stage-msl-gqa-split-qg-d256 failed Audit0ULP AST lint" fn-name))
+    (finalize-staged-kernel "gqa_split_qg_d256" fn-name q-dim 0 ir #t)))
+
+(def (stage-msl-gqa-sigmoid-gate-f4 (q-dim : :fixnum := 6144))
+  => staged-msl-kernel
+  (unless (and (fx> q-dim 0) (fx= (fxmodulo q-dim 4) 0))
+    (error "stage-msl-gqa-sigmoid-gate-f4 requires q-dim multiple of 4" q-dim))
+  (let* ((fn-name (string-append "kont_ast_gqa_sigmoid_gate_f4_q" (number->string q-dim)))
+         (ir
+           `(msl-unit
+              (include <metal_stdlib>)
+              (using metal)
+              (kernel ,fn-name
+                (((device float4*) out_buf (buffer 0))
+                 ((device const float4*) gate_buf (buffer 1))
+                 ((constant uint&) len4 (buffer 2))
+                 (uint gid thread_position_in_grid))
+                (if (>= gid len4) ((return)))
+                (decl float4 o (ref out_buf gid))
+                (decl float4 g (ref gate_buf gid))
+                (decl float4 sig (/ (call float4 1.0) (+ (call float4 1.0) (call exp (neg g)))))
+                (set! (ref out_buf gid) (* o sig))))))
+    (unless (msl-sexpr-audit-0ulp-clean? ir)
+      (error "stage-msl-gqa-sigmoid-gate-f4 failed Audit0ULP AST lint" fn-name))
+    (finalize-staged-kernel "gqa_sigmoid_gate_f4" fn-name q-dim 0 ir #t)))
+
+;;; =========================================================================
+;;; 6. Complete Stage VII + VIII 27B Main-Battlefield Pure-AST Kernel Suite
 ;;; =========================================================================
 
 (def (stage-msl-27b-ssm-suite)
@@ -445,4 +561,7 @@
     (stage-msl-ssm-f32-ab-amx32 48 5120)
     (stage-msl-ssm-conv1d-d4-par-0ulp 10240)
     (stage-msl-q2t-amx-27b 8 5120)
-    (stage-msl-q2t-amx-27b 16 5120)))
+    (stage-msl-q2t-amx-27b 16 5120)
+    (stage-msl-flash-gqa-s8-merge-d256 256)
+    (stage-msl-gqa-split-qg-d256 24 256)
+    (stage-msl-gqa-sigmoid-gate-f4 6144)))
