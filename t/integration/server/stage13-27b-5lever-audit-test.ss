@@ -1,0 +1,153 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Stage XIII: 27B 5-Lever Closure & macOS XNU Active-vs-Reclaimable Cold-Layer
+;;; Accounting Integration Test (`stage13-27b-5lever-audit-test.ss`):
+;;;   1. Unpressured macOS XNU 27B 4.5 GB budget: proves verified `MADV_DONTNEED`
+;;;      cold-layer eviction (`1300 MiB` on `[48..64)`) prevents false HTTP 503
+;;;      even when XNU keeps clean file-backed pages in `mincore()`.
+;;;   2. Pressured macOS XNU host: proves `min(R, max(0, M_peak - C))` NEVER
+;;;      double-subtracts when XNU actually drops those cold pages from `mincore()`.
+;;;   3. Fail-closed reset: when `rolling-cold-layers -> 0`, `reclaimable_cold_mb`
+;;;      immediately drops to `0` and `true_unified_mb == raw_unified_mb`.
+;;;   4. Live 64L mmap GGUF Metal sliced wave -> automatic `memory-governor`
+;;;      reclaimable cold MB update with 0-ULP parity and 0 live slab leaks.
+;;;   5. Stage XIII-A strict `Audit0ULP` Raw `PTQ1_0` (`B=1,4,8`) & Looped 0-ULP
+;;;      hardware conformance on Apple Silicon Metal.
+
+(import :std/test
+        :std/sync/atomic
+        :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/profiles/inference-profiles/concurrency-core
+        :tao3k/kontinuum/server/serve-types
+        :tao3k/kontinuum/server/fact-store
+        :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/memory-governor
+        :tao3k/kontinuum/server/layer-slice-continuation)
+
+(export stage13-27b-5lever-audit-test)
+
+(def (make-mock-27b-envelope (rolling : :fixnum))
+  (memory-envelope-desc
+    '27b-4.5gb-stage13
+    4608
+    80 92 98
+    10
+    #t
+    rolling))
+
+(def stage13-27b-5lever-audit-test
+  (test-suite "Stage XIII: 27B 5-Lever Closure & XNU Cold-Layer Accounting"
+    (test-case "1. XNU unpressured host prevents false 503 & pressured host never double-subtracts"
+      (reset-memory-governor!)
+      (apply-memory-envelope-policy! (make-mock-27b-envelope 16))
+      (let* ((probe-phys (box 220))
+             (probe-mmap (box 5070))
+             (st (make-server-state-for-test 128 4096)))
+        (memory-governor-set-test-probe!
+          (lambda () (values (unbox probe-phys) (unbox probe-mmap))))
+        ;; Before any cold-layer eviction: fail-closed sees full 5290 MiB -> critical (3)
+        (let ((lvl0 (memory-governor-tick! st '() 1000 (lambda (_s _h) (void)) #t)))
+          (check lvl0 => 3)
+          (check (memory-governor-admit-allowed?) => #f)
+          (check (memory-governor-reclaimable-cold-mb) => 0))
+        ;; Now Lane B evicts [48..64) = 1300 MiB via MADV_DONTNEED.
+        ;; Case A: Unpressured 32 GB Mac — mincore() still reports 5070 MiB!
+        (memory-governor-record-reclaimable-cold-bytes! (* 1300 1024 1024))
+        (check (memory-governor-reclaimable-cold-mb) => 1300)
+        (let* ((lvl1 (memory-governor-tick! st '() 2000 (lambda (_s _h) (void)) #t))
+               (m1   (memory-governor-metrics st)))
+          ;; 220 + (5070 - 1300) = 3990 MiB -> 86% of 4608 MiB = soft (1), admit allowed!
+          (check lvl1 => 1)
+          (check (memory-governor-admit-allowed?) => #t)
+          (check (hash-ref m1 "true_unified_mb") => 3990)
+          (check (hash-ref m1 "raw_unified_mb") => 5290)
+          (check (hash-ref m1 "reclaimable_cold_mb") => 1300))
+        ;; Case B: Pressured 8--16 GB Mac — XNU actually dropped 1300 MiB so mincore()=3770!
+        ;; Exact cap `min(3770, max(0, 5070 - 1300)) = 3770` => ZERO double-subtraction!
+        (set-box! probe-mmap 3770)
+        (let* ((lvl2 (memory-governor-tick! st '() 3000 (lambda (_s _h) (void)) #t))
+               (m2   (memory-governor-metrics st)))
+          (check lvl2 => 1)
+          (check (hash-ref m2 "true_unified_mb") => 3990)
+          (check (hash-ref m2 "raw_unified_mb") => 3990)
+          (check (hash-ref m2 "reclaimable_cold_mb") => 1300))
+        ;; Case C: Fail-closed recovery when rolling-cold-layers drops back to 0!
+        (set-box! probe-mmap 5070)
+        (apply-memory-envelope-policy! (make-mock-27b-envelope 0))
+        (check (memory-governor-reclaimable-cold-mb) => 0)
+        (let* ((lvl3 (memory-governor-tick! st '() 4000 (lambda (_s _h) (void)) #t))
+               (m3   (memory-governor-metrics st)))
+          (check lvl3 => 3)
+          (check (hash-ref m3 "true_unified_mb") => 5290)
+          (check (hash-ref m3 "reclaimable_cold_mb") => 0))
+        (reset-memory-governor!)))
+
+    (test-case "2. Live 64L mmap Metal sliced wave feeds verified MADV_DONTNEED cold MB to governor"
+      (when (c-kont-backend-available "metal")
+        (reset-memory-governor!)
+        (reset-layer-slice-continuation-metrics!)
+        (apply-memory-envelope-policy! (make-mock-27b-envelope 12))
+        (let* ((path (string-append "/tmp/kont_stage13_64l_" (number->string (random-integer 1000000)) ".gguf"))
+               (m0   (c-kont-model-create 64 128 4 2 256 64 4 7713)))
+          (check (c-kont-model-save-gguf m0 path 0) => 1)
+          (c-kont-model-destroy m0)
+          (let* ((mq    (c-kont-model-load path "auto" "auto" 4))
+                 (bpb   (c-kont-model-kv-block-bytes mq))
+                 (arena (c-kont-arena-create 64 bpb))
+                 (eng   (c-kont-engine-create "metal" mq arena 2 64))
+                 (bctx  (c-kont-batch-ctx-create mq 2 64))
+                 (seq   (c-kont-seq-create arena 16)))
+            (with-catch (lambda (_e) (void)) (lambda () (delete-file path)))
+            (check (engine-supports-layer-slice? mq eng) => #t)
+            (let ((cuts (active-layer-slice-cuts mq eng)))
+              (check cuts => '(52))
+              (c-kont-batch-reset bctx)
+              (c-kont-batch-push bctx seq 0 5 #f)
+              (let ((ran (execute-live-sliced-wave! eng bctx 64 cuts 1 1 'decode)))
+                (check ran => 1)
+                ;; Verified MADV_DONTNEED byte span was automatically recorded in governor!
+                (let ((m (layer-slice-continuation-metrics)))
+                  (check (> (hash-ref m "slice_evict_bytes") 0) => #t)
+                  (check (>= (memory-governor-reclaimable-cold-mb)
+                             (quotient (hash-ref m "slice_evict_bytes") (* 1024 1024)))
+                         => #t))))
+            (c-kont-seq-release-all seq)
+            (check (c-kont-arena-live-blocks arena) => 0)
+            (c-kont-batch-ctx-destroy bctx)
+            (c-kont-engine-destroy eng)
+            (c-kont-arena-destroy arena)
+            (c-kont-model-destroy mq)))
+        (reset-memory-governor!)))
+
+    (test-case "3. Stage XIII-A strict Audit0ULP Raw PTQ1_0 (B=1,4,8) & Looped 0-ULP Metal parity"
+      (when (c-kont-backend-available "metal")
+        (check (c-kont-backend-verify-0ulp "metal" 1 11 256 1) => 1)
+        (check (c-kont-backend-verify-0ulp "metal" 1 11 256 4) => 1)
+        (check (c-kont-backend-verify-0ulp "metal" 1 11 256 8) => 1)
+        (check (c-kont-verify-looped-ptq1-0ulp "metal") => 1)))))
+
+(def (make-server-state-for-test arena-blks bpb)
+  (let* ((m     (c-kont-model-create 2 64 2 1 128 32 4 1313))
+         (arena (c-kont-arena-create arena-blks bpb))
+         (eng   (c-kont-engine-create "cpu" m arena 4 64))
+         (bctx  (c-kont-batch-ctx-create m 4 64))
+         (radix (c-kont-radix-create arena 16)))
+    (make-server-state
+      "mock-27b" m m '#() arena eng bctx bctx radix
+      8 256 arena-blks bpb 16 64
+      (make-hash-table) (make-hash-table)
+      (make-live-fact-store) (create-graph-kv-store) #f
+      (make-mutex 's13-q) (make-condition-variable 's13-q) '()
+      (make-atomic-fxbox 0) (make-atomic-fxbox 1)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      "audit" "metal-native" #t 1
+      '() '() (make-atomic-fxbox 0) #f -1 #f
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
+      (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))

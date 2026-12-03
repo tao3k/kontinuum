@@ -47,6 +47,9 @@ int kont_metal_encode_ext_fused_swiglu_off(kont_metal_runtime_t *rt, id<MTLCompu
     kont_ext_tile_plan_t tp;
     if (ei < 0 || !kont_frontier_select_fused_swiglu_tile(gate_dt, up_dt, B, F, H, &tp)) return 0;
     if (gate_dt == KONT_DTYPE_PTQ1_0) {
+        if (kont_metal_ptq1_x3_encode_strict_swiglu_raw(rt, enc, bufA, bufWGate, gate_off, bufWUp, up_off, bufHB, B, F, H)) {
+            return 1;
+        }
         uint32_t pi = (B == 1u) ? 0u : 1u;
         uint32_t bm = (pi == 0u) ? 1u : 4u;
         uint32_t bn = (pi == 0u) ? 8u : 2u; /* 2 sg x NR0 (4 for b1, 1 for b4) */
@@ -103,6 +106,9 @@ int kont_metal_encode_ext_fused_multi_proj_off(kont_metal_runtime_t *rt, id<MTLC
         if (!bufWs[i] || !bufCs[i]) return 0;
     }
     if (dts[0] == KONT_DTYPE_PTQ1_0) {
+        if (kont_metal_ptq1_x3_encode_strict_multi_raw(rt, enc, bufA, n_projs, bufWs, w_offs, bufCs, Ns, B, K)) {
+            return 1;
+        }
         uint32_t pi = (B == 1u) ? 0u : 1u;
         uint32_t bm = (pi == 0u) ? 1u : 4u;
         uint32_t bn = (pi == 0u) ? 16u : 4u; /* 2 sg x NR0 (8 for b1, 2 for b4) */

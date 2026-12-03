@@ -757,7 +757,7 @@ int kont_metal_q2t_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_metal_
             return 1;
         }
     }
-    if (!qg || !qu) return 0;
+    if (!qg || !qu) return (!qg && !qu) ? kont_metal_ptq1_x3_encode_fused_swiglu_off(rt, mc, enc, bufA, bufWg, wg_off, bufWu, wu_off, bufC, B, F, H, deterministic_gemm) : 0;
     if (B == 1u && rt->pso_q2t_fused_swiglu_b1) {
         q2t_dispatch_swiglu(enc, rt->pso_q2t_fused_swiglu_b1, bufA, qg, qg_off, qu, qu_off, bufC, &p, (F + 7u) / 8u, 1u, 64u);
         return 1;

@@ -778,6 +778,21 @@ uint64_t      kont_metal_mmap_resident_bytes(const void *bctx);
 uint64_t      kont_metal_advise_cold_weights(void *bctx, int32_t level);
 uint64_t      kont_metal_looped_zero_copy_bytes(const void *bctx);
 
+/* Stage XIII-A: Strict Audit0ULP (`fastMathEnabled = NO`) Raw PTQ1_0 TG-LUT BM=1/4/8 encoders (`metal_q2t.m`). */
+int           kont_metal_ptq1_x3_encode_strict_gemm_raw(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                        id<MTLBuffer> bufA, id<MTLBuffer> rawW, uint64_t w_off,
+                                                        id<MTLBuffer> bufC, uint32_t B, uint32_t N, uint32_t K);
+int           kont_metal_ptq1_x3_encode_strict_swiglu_raw(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                          id<MTLBuffer> bufA,
+                                                          id<MTLBuffer> rg, uint64_t wg_off,
+                                                          id<MTLBuffer> ru, uint64_t wu_off,
+                                                          id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H);
+int           kont_metal_ptq1_x3_encode_strict_multi_raw(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                         id<MTLBuffer> bufA, uint32_t n_projs,
+                                                         id<MTLBuffer> const *bufWs, const uint64_t *w_offs,
+                                                         id<MTLBuffer> const *bufCs, const uint32_t *Ns,
+                                                         uint32_t B, uint32_t K);
+
 /* Shared Metal compute encoder helpers (`metal_exec.m`, reused by `metal_hybrid_ssm.m`). */
 void          kont_metal_encode_elemwise_buf2(id<MTLComputeCommandEncoder> enc,
                                               id<MTLComputePipelineState> pso,

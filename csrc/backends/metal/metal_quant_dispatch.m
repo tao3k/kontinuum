@@ -201,6 +201,7 @@ int kont_metal_encode_gemm_ext_off(kont_metal_runtime_t *rt, id<MTLComputeComman
                                    uint32_t B, uint32_t N, uint32_t K) {
     if (w_dt == KONT_DTYPE_PTQ1_0) {
         if (!rt || !enc || !bufA || !bufW || !bufC || B == 0u || N == 0u || K == 0u || (K % 128u) != 0u) return 0;
+        if (kont_metal_ptq1_x3_encode_strict_gemm_raw(rt, enc, bufA, bufW, w_off, bufC, B, N, K)) return 1;
         uint32_t pi = (B == 1u) ? 0u : 1u;
         uint32_t bm = (pi == 0u) ? 1u : 4u;
         uint32_t bn = (pi == 0u) ? 16u : 4u; /* 2 sg x NR0 (8 for b1, 2 for b4) */

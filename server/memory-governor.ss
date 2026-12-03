@@ -43,6 +43,8 @@
         memory-governor-pressure-level
         memory-governor-preempt-on-hard?
         memory-governor-rolling-cold-layers
+        memory-governor-reclaimable-cold-mb
+        memory-governor-record-reclaimable-cold-bytes!
         memory-governor-admit-allowed?
         memory-governor-set-test-probe!
         memory-governor-tick!
@@ -61,6 +63,9 @@
 (def %gov-level          (make-atomic-fxbox 0))
 (def %gov-phys-mb        (make-atomic-fxbox 0))
 (def %gov-mmap-res-mb    (make-atomic-fxbox 0))
+(def %gov-mmap-peak-mb   (make-atomic-fxbox 0))
+(def %gov-reclaim-cold   (make-atomic-fxbox 0))
+(def %gov-raw-unified-mb (make-atomic-fxbox 0))
 (def %gov-unified-mb     (make-atomic-fxbox 0))
 (def %gov-last-probe-ms  (box 0))
 (def %gov-soft-triggers  (make-atomic-fxbox 0))
@@ -90,6 +95,9 @@
   (atomic-fxbox-set! %gov-level 0 (memory-order release))
   (atomic-fxbox-set! %gov-phys-mb 0 (memory-order release))
   (atomic-fxbox-set! %gov-mmap-res-mb 0 (memory-order release))
+  (atomic-fxbox-set! %gov-mmap-peak-mb 0 (memory-order release))
+  (atomic-fxbox-set! %gov-reclaim-cold 0 (memory-order release))
+  (atomic-fxbox-set! %gov-raw-unified-mb 0 (memory-order release))
   (atomic-fxbox-set! %gov-unified-mb 0 (memory-order release))
   (set-box! %gov-last-probe-ms 0)
   (atomic-fxbox-set! %gov-soft-triggers 0 (memory-order release))
@@ -134,7 +142,10 @@
     (atomic-fxbox-set! %gov-crit-pct e.crit-pct (memory-order release))
     (atomic-fxbox-set! %gov-probe-ms e.probe-interval-ms (memory-order release))
     (atomic-fxbox-set! %gov-preempt-hard (if e.preempt-on-hard? 1 0) (memory-order release))
-    (atomic-fxbox-set! %gov-rolling-layers (fxmax 0 e.rolling-cold-layers) (memory-order release))
+    (let ((rc (fxmax 0 e.rolling-cold-layers)))
+      (atomic-fxbox-set! %gov-rolling-layers rc (memory-order release))
+      (when (fx<= rc 0)
+        (atomic-fxbox-set! %gov-reclaim-cold 0 (memory-order release))))
     (set-box! %gov-last-probe-ms 0))
   (void))
 
@@ -162,6 +173,24 @@
 (def (memory-governor-rolling-cold-layers)
   => :fixnum
   (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
+
+(def (memory-governor-reclaimable-cold-mb)
+  => :fixnum
+  (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire)))
+
+;;; Stage XIII-B: Record the verified `MADV_DONTNEED`-evicted cold-layer byte span
+;;; from `layer-slice-continuation.ss`. On macOS XNU, clean file-backed mmap pages
+;;; read by Metal remain reported in `mincore()` on unpressured hosts even after
+;;; `MADV_DONTNEED`, which would otherwise trigger false HTTP 503 under 4--5 GB
+;;; 27B budgets. Fail-closed: resets to 0 whenever `rolling-cold-layers <= 0`.
+(def (memory-governor-record-reclaimable-cold-bytes! (bytes : :fixnum))
+  => :void
+  (let* ((rc (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
+         (mb (if (and (fx> rc 0) (fx> bytes 0))
+               (fxquotient bytes (* 1024 1024))
+               0)))
+    (atomic-fxbox-set! %gov-reclaim-cold mb (memory-order release)))
+  (void))
 
 (def (memory-governor-admit-allowed?)
   => :boolean
@@ -226,9 +255,26 @@
                     (override)
                     (values (quotient (c-kont-process-rss-kb) 1024)
                             (quotient (c-kont-engine-mmap-resident-kb engine) 1024)))))
-      (let ((unified-mb (+ phys-mb mmap-mb)))
+      (let* ((prev-peak  (atomic-fxbox-ref %gov-mmap-peak-mb (memory-order acquire)))
+             (mmap-peak  (fxmax prev-peak mmap-mb))
+             (rc         (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
+             (reclaim-mb (if (fx> rc 0)
+                           (fxmin mmap-peak (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire)))
+                           0))
+             ;; Exact XNU active-vs-reclaimable cap: `min(R, max(0, M_peak - C))`.
+             ;; Prevents false HTTP 503 on unpressured macOS hosts where `mincore()`
+             ;; retains `MADV_DONTNEED` clean pages, while NEVER double-subtracting
+             ;; on memory-pressured hosts where XNU has already reclaimed them!
+             (eff-mmap   (if (fx> reclaim-mb 0)
+                           (fxmin mmap-mb (fxmax 0 (fx- mmap-peak reclaim-mb)))
+                           mmap-mb))
+             (raw-uni    (+ phys-mb mmap-mb))
+             (unified-mb (+ phys-mb eff-mmap)))
+        (when (fx> mmap-peak prev-peak)
+          (atomic-fxbox-set! %gov-mmap-peak-mb mmap-peak (memory-order release)))
         (atomic-fxbox-set! %gov-phys-mb phys-mb (memory-order release))
         (atomic-fxbox-set! %gov-mmap-res-mb mmap-mb (memory-order release))
+        (atomic-fxbox-set! %gov-raw-unified-mb raw-uni (memory-order release))
         (atomic-fxbox-set! %gov-unified-mb unified-mb (memory-order release))
         (values phys-mb mmap-mb unified-mb)))))
 
@@ -311,6 +357,8 @@
               ("critical_pct" crit-p)
               ("phys_footprint_mb" phys-mb)
               ("mmap_resident_mb" mmap-res-mb)
+              ("reclaimable_cold_mb" (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire)))
+              ("raw_unified_mb" (atomic-fxbox-ref %gov-raw-unified-mb (memory-order acquire)))
               ("true_unified_mb" unified-mb)
               ("looped_zero_copy_mb" zc-mb)
               ("pressure_level" (pressure-code->string lvl))

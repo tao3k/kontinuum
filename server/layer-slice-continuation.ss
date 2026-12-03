@@ -235,10 +235,25 @@
          (fx>= (c-kont-model-n-layers model) 2))))
 
 ;;; Active live server layer-slice cut list (`'()` => zero-overhead unsliced fast path).
+(def (drain-cold-evict-completions! (ev-comps : :list))
+  => :fixnum
+  (let lp ((cs ev-comps) (tot 0))
+    (if (null? cs)
+      (begin
+        (when (fx> tot 0)
+          (memory-governor-record-reclaimable-cold-bytes! tot))
+        tot)
+      (let* ((raw (completion-wait! (car cs)))
+             (b   (if (and (pair? raw) (eq? (car raw) 'ok)) (cdr raw) raw)))
+        (lp (cdr cs) (if (and (fixnum? b) (fx> b 0)) (fx+ tot b) tot))))))
+
 (def (active-layer-slice-cuts model eng) => :list
-  (if (not (engine-supports-layer-slice? model eng))
-    '()
-    (compute-adaptive-rolling-cuts (c-kont-model-n-layers model))))
+  (let ((cuts (if (not (engine-supports-layer-slice? model eng))
+                '()
+                (compute-adaptive-rolling-cuts (c-kont-model-n-layers model)))))
+    (when (null? cuts)
+      (memory-governor-record-reclaimable-cold-bytes! 0))
+    cuts))
 
 ;;; =========================================================================
 ;;; 3. Lane B Non-Blocking POSIX Prefetch (`F_RDADVISE`) & Evict (`MADV_DONTNEED`)
@@ -353,7 +368,7 @@
         (cond
           ((eq? st 'done)
            (let ((ev-comps (cadr val)))
-             (for-each completion-wait! ev-comps)
+             (drain-cold-evict-completions! ev-comps)
              (car val)))
           ((eq? st 'suspended)
            (using (fb val :- suspended-fiber)
@@ -446,7 +461,7 @@
              (when (pair? pending-hot)
                (run-one-hot!)
                (hlp)))
-           (for-each completion-wait! (cadr val))
+           (drain-cold-evict-completions! (cadr val))
            (values (:- (car val) :fixnum) (reverse hot-results) interleaves preempts))
           ((eq? st 'suspended)
            (using (fb val :- suspended-fiber)

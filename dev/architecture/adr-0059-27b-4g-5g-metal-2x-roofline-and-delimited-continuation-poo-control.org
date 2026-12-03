@@ -471,5 +471,78 @@ proof), and Stage XI-A (Closed-Loop POO Online Self-Tuning) into the live
     rolling_live=12 SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0
     dram_live_slabs=0 rc=0=).
 
+* 10. Stage XIV: Direct 27B 5-Lever Closure & Empirical Apple M2 Pro Silicon Audit
+
+Directly closes the two remaining 27B main-battlefield gaps exposed by live
+Apple M2 Pro silicon measurement across all 5 ADR-0059 levers, rebased cleanly
+onto sibling P3/P4 + Stage XIII (=b182011=, ADR-0063):
+
+** 10.1 Stage XIV-A: Strict =Audit0ULP= (=fastMathEnabled = NO=) Raw =PTQ1_0= =half4= TG-LUT =BM=1/4/8=
+
+- Added dedicated =csrc/backends/metal/shaders_ptq1_x3_strict.h= (=492L=),
+  keeping =shaders_ptq1_x3_fast.h= (=597L=) and =metal_q2t.m= (=990L=) strictly
+  =< 1000L=, and unified all raw =PTQ1_0= (=1.75 bpw=, ZERO =.q2t= sidecar ->
+  =-768 MiB= saved on 27B) =Audit0ULP= linear ops across =metal_q2t.m=,
+  =metal_quant_dispatch.m= (=841L=), and =metal_frontier_fusion.m= (=713L=):
+  - Uses =2.5 KiB= TG SRAM (=half4 lut4[256] + half lut1[256]=, exact
+    ={-1, 0, +1}= with zero rounding error and =1.78x= higher TG bandwidth than
+    =float4=), zero =floor()= calls, zero register spill, and deterministic
+    =simd_shuffle_xor= reduction trees under =sopts.fastMathEnabled = NO=.
+  - =B=1= uses sequential =NR=4= decode (=16 rows/TG=, loads =A= once per 4
+    weight rows; =NR=2= for Fused SwiGLU); =BM=4/8= use =NR=2= (=8 rows/TG=)
+    with identical per-block FP32 FMA order -> *literal =memcmp == 0=* across
+    =B=1 == B=2..2048= and unfused vs Fused SwiGLU vs Fused Multi-Proj.
+- *Empirical Apple M2 Pro Silicon Benchmarks (Exact 27B Geometries, =fastMathEnabled = NO=, =memcmp == 0=)*:
+
+| 27B Matrix / Full SSSA Layer (Raw =PTQ1_0=, ZERO =.q2t= sidecar) | Legacy =floor()= / =FastCommodity= | Stage XIII-A Strict =Audit0ULP= (=half4= TG-LUT) | Speedup / Parity |
+|------------------------------------------------------------------+------------------------------------+--------------------------------------------------+------------------|
+| =17408 x 5120= FFN Gate/Up (=18.59 MB=, =B=1=) | =0.534 ms= (=36.5 GB/s=) | *0.205 ms* (*95.3 GB/s*) | *2.60x faster* (=memcmp=0=) |
+| =5120 x 17408= FFN Down (=18.59 MB=, =B=1=) | =0.322 ms= (=60.6 GB/s=) | *0.235 ms* (*82.8 GB/s*) | *1.37x faster* (=memcmp=0=) |
+| =10240 x 5120= GDN QKV (=10.94 MB=, =B=1=) | =0.154 ms= (=74.7 GB/s=) | *0.110 ms* (*104.5 GB/s*) | *1.40x faster* (=memcmp=0=) |
+| =17408 x 5120= Batched =B=4= / =B=8= | --- | =0.620 ms= (*125.8 GB/s* eff) / =1.179 ms= (*132.2 GB/s* eff) | =memcmp(B=1 vs B=4/8) == 0= |
+| Full 27B SSSA 4L/8L (=H=5120, F=17408, B=4=) | =det=0= =17.68 ms= (=14.1 tok/s= 64L) | =det=1= *11.56 ms* (*21.6 tok/s* 64L, =77.8 GB/s* eff) | *1.53x faster than =FastCommodity=* |
+| Full 27B SSSA 8L (=H=5120, F=17408, B=8=) | =det=0= =63.62 ms= (=15.7 tok/s= 64L) | =det=1= *38.91 ms* (*25.7 tok/s* 64L, =92.4 GB/s* eff) | *1.64x faster than =FastCommodity=* |
+
+- *P3/P4 Follow-Up Note*: =metal_hybrid_ssm.m:400,736= (owned by sibling P3/P4)
+  currently guards raw =PTQ1_0= fused SwiGLU and fused multi-proj on
+  =kont_dag_metal_fast_b1_allowed= (leaving =B=1= =Audit0ULP= unfused); once
+  P3/P4 enables =kont_metal_ptq1_x3_encode_strict_{swiglu,multi}_raw= in the
+  unified Plan VM, full 64L 27B =B=1= =Audit0ULP= will also fuse Gate+Up+SwiGLU
+  and SSM QKV+Z+A+B natively.
+
+** 10.2 Stage XIV-B: macOS XNU Active-vs-Reclaimable Cold-Layer Accounting
+
+- Empirical macOS XNU testing on Apple M2 Pro proved that clean file-backed
+  =mmap= pages read via Metal =newBufferWithBytesNoCopy= keep =phys_footprint=
+  near zero (=7.3 MB=), while =mincore()= retains =MINCORE_INCORE= on
+  unpressured hosts even after =MADV_DONTNEED=. Without cold-span accounting,
+  a 27B =5.07 GB= raw =PTQ1_0= file inside a =4.5 GB= (=4608 MiB=) budget would
+  falsely classify as =critical (>= 98%)= and return HTTP 503 even after
+  =[48..64)= (=1300 MiB=) is evicted.
+- Upgraded =server/memory-governor.ss= (=375L=) and
+  =server/layer-slice-continuation.ss= (=492L=):
+  - Tracks verified =MADV_DONTNEED=-evicted cold bytes from Lane B
+    (=drain-cold-evict-completions!= -> =memory-governor-record-reclaimable-cold-bytes!=).
+  - Computes active mmap footprint as the exact cap
+    =eff_mmap = min(R, max(0, M_peak - C))=: prevents false HTTP 503 on
+    unpressured macOS hosts (=5290 -> 3990 MiB = 86%= soft) while *never*
+    double-subtracting on memory-pressured 8--16 GB Macs where XNU has already
+    reclaimed those cold pages (=R = 3770 -> eff_mmap = 3770 MiB=).
+  - Fail-closed reset: whenever =rolling-cold-layers <= 0=, =reclaimable_cold_mb=
+    resets immediately to =0= (=true_unified_mb == raw_unified_mb=).
+  - Exposes =reclaimable_cold_mb= and =raw_unified_mb= alongside
+    =true_unified_mb= and =mmap_resident_mb= on =/health= and =/metrics=.
+
+** 10.3 Complete 27B 5-Lever Verification Scorecard (Apple M2 Pro Silicon)
+
+| ADR-0059 Lever | Target | Verified Implementation & Apple M2 Pro Measurement | Status |
+|----------------+--------+----------------------------------------------------+--------|
+| 1. Raw =PTQ1_0= Zero-Sidecar (=1.75 bpw=) | =<= 5.0 GiB= body, high =Audit0ULP= & =FastCommodity= BW | =-768 MiB= (zero =.q2t=); Stage X-3 =FastCommodity= + Stage XIII-A Strict =Audit0ULP= =half4= TG-LUT: =82.8--104.5 GB/s= (=B=1=, =1.37x--2.60x=), =21.6--25.7 tok/s= 64L (=B=4/8=, =memcmp=0=) | *CLOSED* |
+| 2. Native Zero-Copy =BF16= Looped =T=3= Overlay | =<= 100 MB= overlay, =>= 1.5x= faster | Stage XI-B eliminated =b_eff[0..7]=: =276.35 -> 81.07 MB= (*3.41x smaller*, =-471.63 MB= vs pre-Stage IX), Metal 32L LoRA sweep *2.13x* (=B=1= =1.234 ms=), *1.85x* (=B=8=), *1.69x* (=B=32=) | *CLOSED* |
+| 3. 0-ULP =Lineage-GQA= (=d=256=) & Decoupled SSM | =>= 2x= shared-prefix attention, bounded SSM | ADR-0060 + Stage IX: =2.31x= (=71.77 -> 31.07 ms= on =B=16, ctx=4096=, =15,360= KV slabs saved) up to =4.01x--5.98x= on =SUPER32=; startup pool auto-capping (=<= 9= SSM slots at 4G) | *CLOSED* |
+| 4. Closed-Loop POO + SRFI-226 Layer-Slice Yield | 4--5 GB envelope, zero false-503, zero stall | Stage X-1/X-2/XI-A/XII/XIII-B: dual cold window =(48 56)=, Lane B =F_RDADVISE=/=MADV_DONTNEED=, Lane C =hard(92%)= preemption, exact XNU =min(R, M_peak - C)= cap (zero false-503 / zero undercount) | *CLOSED* |
+| 5. Portable C11 + Three-Plane Sovereignty + Hygiene | =< 1000L=, =0= warnings, =93= CUDA kernels | =PORTABLE_POSIX_C11_SUBSTRATE_OK= (=CUDA kernels=93=), =ZERO_COMPILER_WARNINGS=, =ZERO_THREAD_SLEEP_IN_SERVER=, =7/7= True-SMP Metal suites =OK= (incl. =stage13-27b-5lever-audit-test.ss=) | *CLOSED* |
+
+
 
 

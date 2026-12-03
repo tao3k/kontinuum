@@ -426,6 +426,8 @@ kernel void kont_msl_ptq1_amx_64x64_tglut_dirA(
 }
 )";
 
+#include "shaders_ptq1_x3_strict.h"
+
 #if defined(__OBJC__) && defined(KONT_METAL_INTERNAL_H)
 #include <dispatch/dispatch.h>
 #include "kont_profile_dispatch.h"
@@ -478,17 +480,21 @@ static inline int kont_metal_ptq1_x3_encode_gemm_off(kont_metal_runtime_t *rt, k
                                                      id<MTLBuffer> bufW, uint64_t w_off,
                                                      id<MTLBuffer> bufC, uint32_t B, uint32_t N, uint32_t K,
                                                      int32_t deterministic_gemm) {
-    if (deterministic_gemm || B < 2u || N == 0u || (K & 127u) != 0u) return 0;
+    if (B == 0u || N == 0u || (K & 127u) != 0u) return 0;
     const kont_ptq1_x3_psos_t *x3 = kont_get_ptq1_x3_psos(rt->device);
     const uint32_t nb = K >> 7u;
     kont_ptq1_x3_params_t p = { B, N, K, nb, 0ULL };
+    id<MTLBuffer> rawW = (w_off == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufW, N, K) : bufW;
+    if (deterministic_gemm) {
+        return kont_metal_ptq1_x3_encode_strict_gemm_raw(rt, enc, bufA, rawW, w_off, bufC, B, N, K);
+    }
+    if (B < 2u) return 0;
     const uint32_t def_slot = (B <= 4u) ? (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM4
                             : ((B <= 8u) ? (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM8
                             : ((B >= 25u) ? (uint32_t)KONT_KSLOT_M_PTQ1_AMX_GEMM_64X64 : 0u));
     const uint32_t sel = kont_kernel_dispatch_active_select(
         (uint16_t)KONT_KOP_LINEAR, (uint16_t)KONT_KDTYPE_PTQ1,
         (uint8_t)KONT_KREGIME_FAST, B, N, 0u, def_slot);
-    id<MTLBuffer> rawW = (w_off == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufW, N, K) : bufW;
 
     if ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM4 || sel == (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_BM8) &&
         kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
@@ -533,18 +539,22 @@ static inline int kont_metal_ptq1_x3_encode_fused_swiglu_off(kont_metal_runtime_
                                                              id<MTLBuffer> bufWu, uint64_t wu_off,
                                                              id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H,
                                                              int32_t deterministic_gemm) {
-    if (deterministic_gemm || B < 2u || F == 0u || (H & 127u) != 0u) return 0;
+    if (B == 0u || F == 0u || (H & 127u) != 0u) return 0;
     const kont_ptq1_x3_psos_t *x3 = kont_get_ptq1_x3_psos(rt->device);
     const uint32_t nb = H >> 7u;
     kont_ptq1_x3_params_t p = { B, F, H, nb, 0ULL };
+    id<MTLBuffer> rg = (wg_off == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufWg, F, H) : bufWg;
+    id<MTLBuffer> ru = (wu_off == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufWu, F, H) : bufWu;
+    if (deterministic_gemm) {
+        return kont_metal_ptq1_x3_encode_strict_swiglu_raw(rt, enc, bufA, rg, wg_off, ru, wu_off, bufC, B, F, H);
+    }
+    if (B < 2u) return 0;
     const uint32_t def_slot = (B <= 4u) ? (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM4
                             : ((B <= 8u) ? (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM8
                             : ((B >= 25u && B <= 96u) ? (uint32_t)KONT_KSLOT_M_PTQ1_AMX_SWIGLU_64X32 : 0u));
     const uint32_t sel = kont_kernel_dispatch_active_select(
         (uint16_t)KONT_KOP_FUSED_SWIGLU, (uint16_t)KONT_KDTYPE_PTQ1,
         (uint8_t)KONT_KREGIME_FAST, B, F, 0u, def_slot);
-    id<MTLBuffer> rg = (wg_off == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufWg, F, H) : bufWg;
-    id<MTLBuffer> ru = (wu_off == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufWu, F, H) : bufWu;
 
     if ((sel == (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM4 || sel == (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_BM8) &&
         kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
