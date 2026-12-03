@@ -24,6 +24,10 @@
     scope-paths: '("dev/architecture/runtime/composable-continuation-program-and-plan-ir.org"
                    "project.sysml"
                    "compiler/c4-graph-kv/core.ss"
+                   "compiler/program-ir/core.ss"
+                   "server/continuation-vm.ss"
+                   "csrc/include/kont_program_budget.h"
+                   "csrc/core/program_budget.c"
                    "server/graph-kv-serve.ss"
                    "server/kv-disk-store.ss"
                    "server/checkpoint-protocol.ss"
@@ -40,4 +44,5 @@
     quint-adversarial: "dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir_adversarial.qnt"
     quint-invariant: "invAll"
     lean-suites: '("dev/proofs/lean/ComposableContinuationProgramAndPlanIr.lean")
-    cbmc-harnesses: '("dev/proofs/cbmc/plan-bytecode-provider-c11/harness.c")))
+    cbmc-harnesses: '("dev/proofs/cbmc/plan-bytecode-provider-c11/harness.c"
+                      "dev/proofs/cbmc/program-ir-budget-and-rollout-c11/harness.c")))

@@ -1071,7 +1071,7 @@ under [[file:../../init.ss][init.ss]].
 - Architecture charter: [[file:../architecture/runtime/composable-continuation-program-and-plan-ir.org][composable-continuation-program-and-plan-ir.org]]
 - Clean spec: [[file:quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir.qnt][composable_continuation_program_and_plan_ir.qnt]]
 - Adversarial fault-injection suite: [[file:quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir_adversarial.qnt][composable_continuation_program_and_plan_ir_adversarial.qnt]]
-- Interface-Mounted =PureCAS.= FunFlow proof unit: [[file:quint/composable-continuation-program-and-plan-ir/interface.ss][interface.ss]] (=just verify-formal-unit composable-continuation-program-and-plan-ir=, 8 FunFlow nodes across Quint simulation, Quint adversarial mutants, Lean 4, and CBMC #40 baseline + 4 negative mutants).
+- Interface-Mounted =PureCAS.= FunFlow proof unit: [[file:quint/composable-continuation-program-and-plan-ir/interface.ss][interface.ss]] (=just verify-formal-unit composable-continuation-program-and-plan-ir=, 13 FunFlow nodes across Quint simulation, Quint adversarial mutants, Lean 4, CBMC #40, and CBMC #41).
 - Checked safety invariants (=invAll=, 4 core global invariants, 7/7 adversarial negative mutants caught, 2,000 traces x 25 steps 0 violations):
   =invAtomicBranchStateCoherence=, =invProgramBudgetAndLinearEffectSafety=,
   =invPlanBytecodeCustodyAndScratchSafety=, and =invC4SpineAndZeroUlpRollout=.
@@ -1081,8 +1081,9 @@ under [[file:../../init.ss][init.ss]].
   =plan_bytecode_static_scratch_coloring_disjoint=,
   =c4_stratified_spine_immune_to_tail_compaction=, and
   =rollout_group_0ulp_and_cow_prefix_conservation=.
-- Accompanying CBMC bit-accurate C11 harness (#40, 4 negative mutants caught with =rc=10=; expanding repository total to 40 harnesses / 150 negative mutants):
-  [[file:cbmc/plan-bytecode-provider-c11/harness.c][plan-bytecode-provider-c11]] (directly =#include='s= production =csrc/core/plan_bytecode.c=; =MUTANT_ALLOW_NON_0ULP_PLAN_OP=, =MUTANT_SKIP_SCRATCH_ALIAS_CHECK=, =MUTANT_ACCEPT_FORGED_PLAN_DIGEST=, =MUTANT_ALLOW_NON_0ULP_ATTN_PROVIDER=).
+- Accompanying CBMC bit-accurate C11 harnesses (#40 & #41, 8 negative mutants caught; expanding repository total to 41 harnesses / 154 negative mutants):
+  - #40 [[file:cbmc/plan-bytecode-provider-c11/harness.c][plan-bytecode-provider-c11]] (directly =#include='s= production =csrc/core/plan_bytecode.c=; =MUTANT_ALLOW_NON_0ULP_PLAN_OP=, =MUTANT_SKIP_SCRATCH_ALIAS_CHECK=, =MUTANT_ACCEPT_FORGED_PLAN_DIGEST=, =MUTANT_ALLOW_NON_0ULP_ATTN_PROVIDER=).
+  - #41 [[file:cbmc/program-ir-budget-and-rollout-c11/harness.c][program-ir-budget-and-rollout-c11]] (directly =#include='s= production =csrc/core/program_budget.c=; =MUTANT_SKIP_SSM_SYNC_ON_ROLLBACK=, =MUTANT_ALLOW_OUTPUT_RETRACTION=, =MUTANT_SKIP_PROGRAM_BUDGET_CAP=, =MUTANT_ALLOW_ROLLOUT_DRIFT_UNDER_AUDIT=).
 
 * Model-to-Implementation Correspondence
 
