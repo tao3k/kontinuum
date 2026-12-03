@@ -152,9 +152,9 @@ static void cuda_ctx_destroy(void *ctx) {
     cudaFree(cc->d_ssm_chain_offsets); cudaFree(cc->d_ssm_chain_rows);
     cudaFree(cc->d_ssm_spec_ring);
     free(cc->h_ssm_chain_offsets); free(cc->h_ssm_chain_rows);
+    cuda_looped_ext_destroy(cc->looped_ext);
+    cc->looped_ext = NULL;
     cudaFree(cc->d_page_table); cudaFree(cc->d_positions); cudaFree(cc->d_tokens);
-    cudaFree(cc->d_loop_anchor); cudaFree(cc->d_loop_m_prev); cudaFree(cc->d_loop_s_ref);
-    cudaFree(cc->d_loop_cat2h); cudaFree(cc->d_loop_scales);
     free(cc);
 }
 
@@ -280,6 +280,9 @@ static void *cuda_ctx_create(const kont_model_t *m, kont_arena_t *arena,
              (cudaMalloc((void **)&cc->d_moe_out_bk,   (size_t)B * K * H * sizeof(float)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_sh_hb,        (m->shared_ffn_dim > 0u ? (size_t)B * m->shared_ffn_dim * sizeof(float) : 16u)) == cudaSuccess) &&
              (cudaMalloc((void **)&cc->d_sh_out,       (m->shared_ffn_dim > 0u ? (size_t)B * H * sizeof(float) : 16u)) == cudaSuccess);
+    }
+    if (ok && (m->loop_adapter || (m->hadamard_block > 0u && m->hadamard_signs))) {
+        ok = cuda_looped_sync_state(cc, m);
     }
     if (!ok) { cuda_ctx_destroy(cc); return NULL; }
     return cc;

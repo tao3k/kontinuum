@@ -627,7 +627,10 @@ int  kont_st_attach_model_fp8_scales(const kont_hf_shards_t *hs, kont_model_t *m
 int  kont_st_attach_hybrid_ssm_fp8_scales(const kont_hf_shards_t *hs, kont_model_t *m,
                                           uint32_t br, uint32_t bc);
 
-/* Built-in plugin initializers invoked once by `csrc/core/registry.c`. */
+/* Built-in plugin initializers & internal registry helpers (`registry.c` <-> `engine_facade.c`). */
+void kont_registry_ensure_init(void);
+const kont_backend_ops_t *kont_registry_resolve_backend_ops(const char *backend_name,
+                                                            kont_backend_info_t *info_out);
 void kont_safetensors_format_register(void);
 void kont_gguf_format_register(void);
 void kont_cpu_backend_register(void);

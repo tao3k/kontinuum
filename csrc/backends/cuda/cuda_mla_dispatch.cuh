@@ -112,11 +112,13 @@ static inline void cu_exec_mla_attention_layer(
 static inline void cu_exec_gqa_attention_layer(
     kont_cuda_ctx_t *cc, cudaStream_t stream,
     const kont_model_t *m, const kont_layer_weights_t *lw,
-    uint32_t l, uint32_t B, uint32_t H, uint32_t KV, uint32_t slot_b, uint32_t kv_dt,
+    uint32_t l, uint32_t cache_slot, uint32_t B, uint32_t H, uint32_t KV, uint32_t slot_b, uint32_t kv_dt,
     int is_ssm, int use_lineage_gqa, int use_splitk_gqa, uint32_t lin_tg_rows, uint32_t lin_n_groups,
-    int32_t deterministic_gemm) {
-    uint8_t *gqa_slab = is_ssm ? (cc->arena->slab_mem + m->layer_slab_offsets[l]) : cc->arena->slab_mem;
-    uint32_t gqa_layer = is_ssm ? 0u : l;
+    int32_t deterministic_gemm, const float *x_in,
+    kont_cuda_looped_ext_t *lp_ext, const kont_cuda_layer_lora_t *ll, int32_t lora_p_idx) {
+    uint8_t *gqa_slab = is_ssm ? (cc->arena->slab_mem + m->layer_slab_offsets[cache_slot]) : cc->arena->slab_mem;
+    uint32_t gqa_layer = is_ssm ? 0u : cache_slot;
+    (void)l;
     uint32_t dt_q, dt_k, dt_v; uint64_t off_q, off_k, off_v;
     const uint8_t *wq = cu_wt_ptr_and_meta(cc, &lw->wt_q, lw->wq, H,  H, &dt_q, &off_q);
     const uint8_t *wk = cu_wt_ptr_and_meta(cc, &lw->wt_k, lw->wk, KV, H, &dt_k, &off_k);
@@ -126,7 +128,12 @@ static inline void cu_exec_gqa_attention_layer(
     const uint32_t qkv_Ns[3] = { H, KV, KV };
     const uint32_t qkv_ds[3] = { dt_q, dt_k, dt_v };
     const uint64_t qkv_os[3] = { off_q, off_k, off_v };
-    cu_launch_multi_proj_9dt(stream, cc->d_XB, 3u, qkv_Ws, qkv_Cs, qkv_Ns, qkv_ds, qkv_os, B, H);
+    cu_launch_multi_proj_9dt(stream, x_in ? x_in : cc->d_XB, 3u, qkv_Ws, qkv_Cs, qkv_Ns, qkv_ds, qkv_os, B, H);
+    if (ll && lp_ext) {
+        cuda_looped_encode_lora_add(lp_ext, stream, &ll->q, lora_p_idx, cc->d_XB, cc->d_Q, B);
+        cuda_looped_encode_lora_add(lp_ext, stream, &ll->k, lora_p_idx, cc->d_XB, cc->d_K, B);
+        cuda_looped_encode_lora_add(lp_ext, stream, &ll->v, lora_p_idx, cc->d_XB, cc->d_V, B);
+    }
     cu_launch_gqa_rope_scatter_0ulp(stream, cc->d_Q, cc->d_K, cc->d_V, gqa_slab,
                                     cc->d_page_table, cc->d_positions,
                                     lw->bq, lw->bk, lw->bv, lw->q_norm, lw->k_norm,

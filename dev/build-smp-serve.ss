@@ -59,6 +59,7 @@
     "profiles/inference-profiles/runtime-core"
     "models/profile/binding-core"
     "models/looped-depth/oracles"
+    "models/oracles/core-spec-sampler-oracles"
     "models/oracles/core-oracles"
     "models/oracles/spec-and-looped-oracles"
     "models/oracles/spec-batch-oracles"

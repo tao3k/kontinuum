@@ -24,11 +24,18 @@
 
 #include "kont_internal.h"
 
-#ifndef __cplusplus
+#if defined(__cplusplus)
+#define KONT_LOOP_ATOMIC_U64 uint64_t
+#else
 #include <stdatomic.h>
+#define KONT_LOOP_ATOMIC_U64 _Atomic uint64_t
 #endif
 #include <stddef.h>
 #include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 #define KONT_LOOP_MAX_PASSES 8u
 
@@ -112,7 +119,7 @@ struct kont_looped_adapter {
     float                    loop_cd_omega;
     uint32_t                 loop_cd_ref_first;
     uint32_t                 loop_cd_rms_match;
-    _Atomic uint64_t         fold_epoch;
+    KONT_LOOP_ATOMIC_U64     fold_epoch;
     kont_workspace_entry_t   ws;
     kont_cross_pass_mixer_t *mixers;    /* [n_core] */
     kont_loop_layer_lora_t  *core_lora; /* [n_core] */
@@ -135,5 +142,9 @@ void kont_looped_cd_hidden_f32(const float *s_final, const float *s_ref, float *
                                uint32_t B, uint32_t H, float omega, uint32_t rms_match);
 void kont_looped_lora_add_f32(const kont_lora_pair_t *lp, int32_t p_idx,
                               const float *x, float *y_inout, uint32_t B, float *tmp_r);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif /* KONT_LOOPED_DEPTH_H */

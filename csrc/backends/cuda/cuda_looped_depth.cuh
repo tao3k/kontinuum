@@ -309,17 +309,32 @@ __global__ void kont_cu_looped_cd_hidden_0ulp(const float *__restrict__ s_final,
 #endif
 }
 
-static void cu_launch_looped_ws_0ulp(cudaStream_t stream,
-                                     const float *anchor, const float *s_prev,
-                                     const float *norm_s, const float *norm_a,
-                                     float *cat_2h, float *scales,
-                                     const float *delta, const float *gs_eff, const float *gm_eff,
-                                     float *out_x, uint32_t B, uint32_t H, uint32_t has_delta) {
+static void cu_launch_looped_ws_prep_0ulp(cudaStream_t stream,
+                                          const float *anchor, const float *s_prev,
+                                          const float *norm_s, const float *norm_a,
+                                          float *cat_2h, float *scales,
+                                          uint32_t B, uint32_t H) {
 #if defined(KONT_CUDA_CI_HOST_HARNESS)
     (void)stream;
     for (uint32_t b = 0u; b < B; ++b) {
         blockIdx = dim3(b, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
         kont_cu_looped_ws_prep_0ulp(anchor, s_prev, norm_s, norm_a, cat_2h, scales, B, H);
+    }
+#else
+    kont_cu_looped_ws_prep_0ulp<<<dim3(B, 1u, 1u), dim3(256u, 1u, 1u), 0, stream>>>(
+        anchor, s_prev, norm_s, norm_a, cat_2h, scales, B, H);
+#endif
+}
+
+static void cu_launch_looped_ws_combine_0ulp(cudaStream_t stream,
+                                             const float *anchor, const float *cat_2h,
+                                             const float *scales, const float *delta,
+                                             const float *gs_eff, const float *gm_eff,
+                                             float *out_x, uint32_t B, uint32_t H,
+                                             uint32_t has_delta) {
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    for (uint32_t b = 0u; b < B; ++b) {
         for (uint32_t i = 0u; i < H; ++i) {
             blockIdx = dim3(i / 256u, b, 0u); threadIdx = dim3(i % 256u, 0u, 0u);
             kont_cu_looped_ws_combine_0ulp(anchor, cat_2h, scales, delta, gs_eff, gm_eff,
@@ -327,11 +342,48 @@ static void cu_launch_looped_ws_0ulp(cudaStream_t stream,
         }
     }
 #else
-    kont_cu_looped_ws_prep_0ulp<<<dim3(B, 1u, 1u), dim3(256u, 1u, 1u), 0, stream>>>(
-        anchor, s_prev, norm_s, norm_a, cat_2h, scales, B, H);
     uint32_t gx = (H + 255u) / 256u;
     kont_cu_looped_ws_combine_0ulp<<<dim3(gx, B, 1u), dim3(256u, 1u, 1u), 0, stream>>>(
         anchor, cat_2h, scales, delta, gs_eff, gm_eff, out_x, B, H, has_delta);
+#endif
+}
+
+static void cu_launch_looped_ws_0ulp(cudaStream_t stream,
+                                     const float *anchor, const float *s_prev,
+                                     const float *norm_s, const float *norm_a,
+                                     float *cat_2h, float *scales,
+                                     const float *delta, const float *gs_eff, const float *gm_eff,
+                                     float *out_x, uint32_t B, uint32_t H, uint32_t has_delta) {
+    cu_launch_looped_ws_prep_0ulp(stream, anchor, s_prev, norm_s, norm_a, cat_2h, scales, B, H);
+    cu_launch_looped_ws_combine_0ulp(stream, anchor, cat_2h, scales, delta, gs_eff, gm_eff,
+                                     out_x, B, H, has_delta);
+}
+
+__global__ void kont_cu_scale_rows_0ulp(float *__restrict__ x_inout,
+                                        const float *__restrict__ scale,
+                                        uint32_t B, uint32_t R) {
+    uint32_t r = blockIdx.x * 256u + threadIdx.x;
+    uint32_t b = blockIdx.y;
+    if (b >= B || r >= R) return;
+    size_t idx = (size_t)b * R + r;
+    x_inout[idx] = __fmul_rn(x_inout[idx], scale[r]);
+}
+
+static void cu_launch_scale_rows_0ulp(cudaStream_t stream, float *x_inout,
+                                      const float *scale, uint32_t B, uint32_t R) {
+    if (!x_inout || !scale || B == 0u || R == 0u) return;
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+    (void)stream;
+    for (uint32_t b = 0u; b < B; ++b) {
+        for (uint32_t r = 0u; r < R; ++r) {
+            blockIdx = dim3(r / 256u, b, 0u); threadIdx = dim3(r % 256u, 0u, 0u);
+            kont_cu_scale_rows_0ulp(x_inout, scale, B, R);
+        }
+    }
+#else
+    uint32_t gx = (R + 255u) / 256u;
+    kont_cu_scale_rows_0ulp<<<dim3(gx, B, 1u), dim3(256u, 1u, 1u), 0, stream>>>(
+        x_inout, scale, B, R);
 #endif
 }
 
