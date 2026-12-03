@@ -108,5 +108,33 @@ int main(void) {
         }
     }
 
+    /* 5. Multi-span global-exclusion eviction (ActiveWeightProbe.lean / nativeSpanTest):
+     *    (a) Symbolic soundness across all returned runs (disjoint, page-aligned, inside [lo,hi),
+     *        strictly non-overlapping with every global tensor).
+     *    (b) Concrete 3-page interior-global counterexample MUST yield BOTH eligible flanking runs! */
+    uintptr_t sp_lo[4], sp_hi[4];
+    size_t n_sp = kont_slice_split_evict_spans(ev_lo_in, ev_hi_in, globals, glens, 2u, psz, sp_lo, sp_hi, 4u);
+    assert(n_sp <= 4u);
+    for (size_t s = 0u; s < 4u; ++s) {
+        if (s >= n_sp) break;
+        assert(sp_lo[s] >= ev_lo_in && sp_hi[s] <= ev_hi_in);
+        assert(sp_lo[s] < sp_hi[s]);
+        assert((sp_lo[s] & (psz - 1u)) == 0u);
+        assert((sp_hi[s] & (psz - 1u)) == 0u);
+        if (s > 0u) assert(sp_hi[s - 1u] <= sp_lo[s]);
+        for (size_t g = 0u; g < 2u; ++g) {
+            uintptr_t glo = globals[g];
+            uintptr_t ghi = glo + glens[g];
+            assert(sp_hi[s] <= glo || sp_lo[s] >= ghi);
+        }
+    }
+    uintptr_t mid_g[1] = { mmap_lo + psz };
+    size_t    mid_l[1] = { psz };
+    uintptr_t c_lo[4], c_hi[4];
+    size_t n_c = kont_slice_split_evict_spans(mmap_lo, mmap_lo + 3u * psz, mid_g, mid_l, 1u, psz, c_lo, c_hi, 4u);
+    assert(n_c == 2u);
+    assert(c_lo[0] == mmap_lo && c_hi[0] == mmap_lo + psz);
+    assert(c_lo[1] == mmap_lo + 2u * psz && c_hi[1] == mmap_lo + 3u * psz);
+
     return 0;
 }

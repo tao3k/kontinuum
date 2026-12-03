@@ -210,6 +210,14 @@
                           (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0)
                           (make-atomic-fxbox 0) (make-atomic-fxbox 0) (make-atomic-fxbox 0))))
             (with-catch (lambda (_e) (void)) (lambda () (delete-file path)))
+            ;; Stage XVI: Exact distinct-page cold-tail index (`ActiveWeightProbe.lean`) monotonicity & minimality!
+            (let* ((ct8  (c-kont-model-cold-tail-bytes mq 8))
+                   (ct16 (c-kont-model-cold-tail-bytes mq 16))
+                   (min-d (c-kont-model-min-cold-tail-layers mq ct8 28)))
+              (check (> ct8 0) => #t)
+              (check (> ct16 ct8) => #t)
+              (check (and (>= min-d 1) (<= min-d 8)) => #t)
+              (check (>= (c-kont-model-cold-tail-bytes mq min-d) ct8) => #t))
             ;; Start with rolling=0 (NO operator env var!) inside tight 68 MiB budget on ~66 MiB 64L GGUF
             ;; (~1.03 MiB/layer >= 1 MiB conservative bound -> Lean 4 Theorem 9 holds!).
             ;; Governor MUST analytically derive rc* > 0, evict >= 10 MiB cold tail, and break 503 automatically!

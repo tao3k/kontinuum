@@ -804,9 +804,9 @@ void kont_metal_looped_encode_cd_hidden(kont_metal_ctx_t *mc, id<MTLComputeComma
 }
 
 /* target_id: 0=ssm_qkv, 1=ssm_a, 2=ssm_b, 3=ssm_o, 4=q, 5=k, 6=v, 7=o, 8=mlp_up, 9=mlp_down */
-int kont_metal_looped_encode_lora_add(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
-                                      int is_coda, uint32_t idx, int32_t p_idx, int target_id,
-                                      id<MTLBuffer> bufX, id<MTLBuffer> bufY, uint32_t B) {
+static int looped_encode_lora_common(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                     int is_coda, uint32_t idx, int32_t p_idx, int target_id,
+                                     id<MTLBuffer> bufX, id<MTLBuffer> bufY, uint32_t B, uint32_t add_mode) {
     kont_metal_looped_ext_t *ext = (kont_metal_looped_ext_t *)mc->looped_ext;
     if (!ext) return 0;
     kont_metal_layer_lora_t *ll = NULL;
@@ -837,8 +837,20 @@ int kont_metal_looped_encode_lora_add(kont_metal_ctx_t *mc, id<MTLComputeCommand
     encode_matvec_bf16_0ulp(ext, enc, bufX, lp->lora_a_bf16, ext->buf_tmp_r,
                             lp->gate_scale[slot], B, lp->rank, lp->in_dim, 0u);
     encode_matvec_bf16_0ulp(ext, enc, ext->buf_tmp_r, lp->lora_b_bf16, bufY,
-                            NULL, B, lp->out_dim, lp->rank, 1u);
+                            NULL, B, lp->out_dim, lp->rank, add_mode);
     return 1;
+}
+
+int kont_metal_looped_encode_lora_add(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                      int is_coda, uint32_t idx, int32_t p_idx, int target_id,
+                                      id<MTLBuffer> bufX, id<MTLBuffer> bufY, uint32_t B) {
+    return looped_encode_lora_common(mc, enc, is_coda, idx, p_idx, target_id, bufX, bufY, B, 1u);
+}
+
+int kont_metal_looped_encode_lora_write(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                        int is_coda, uint32_t idx, int32_t p_idx, int target_id,
+                                        id<MTLBuffer> bufX, id<MTLBuffer> bufY, uint32_t B) {
+    return looped_encode_lora_common(mc, enc, is_coda, idx, p_idx, target_id, bufX, bufY, B, 0u);
 }
 
 int kont_metal_looped_has_mlp_up_lora(kont_metal_ctx_t *mc, int is_coda, uint32_t idx) {

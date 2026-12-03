@@ -51,6 +51,7 @@
       (def qualification (.get tao3k/kontinuum.init.exports tests qualification))
       (def owners
         '(tao3k/kontinuum/profiles/inference-profiles/interface
+          tao3k/kontinuum/profiles/platforms/interface
           tao3k/kontinuum/runtime/continuation/interface
           tao3k/kontinuum/runtime/fiber-scheduler/interface
           tao3k/kontinuum/runtime/batch-coalescer/interface

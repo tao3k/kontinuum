@@ -59,19 +59,13 @@
 (begin
   (register-kernel-spec-synthesizer! 'rmsnorm-f32
     (lambda (tgt dim _bm prom?)
-      (if (gpu-target-is-cuda? tgt)
-        (gpu-kernel->staged-msl (stage-gpu-rmsnorm-f32 tgt dim) prom?)
-        (stage-msl-rmsnorm-f32 dim))))
+      (gpu-kernel->staged-msl (stage-gpu-rmsnorm-f32 tgt dim) prom?)))
   (register-kernel-spec-synthesizer! 'residual-rmsnorm-f32
     (lambda (tgt dim _bm prom?)
-      (if (gpu-target-is-cuda? tgt)
-        (gpu-kernel->staged-msl (stage-gpu-residual-rmsnorm-f32 tgt dim) prom?)
-        (stage-msl-residual-rmsnorm-f32 dim))))
+      (gpu-kernel->staged-msl (stage-gpu-residual-rmsnorm-f32 tgt dim) prom?)))
   (register-kernel-spec-synthesizer! 'head-rmsnorm-f32
     (lambda (tgt dim _bm prom?)
-      (if (gpu-target-is-cuda? tgt)
-        (gpu-kernel->staged-msl (stage-gpu-head-rmsnorm-f32 tgt dim) prom?)
-        (stage-msl-head-rmsnorm-f32 dim))))
+      (gpu-kernel->staged-msl (stage-gpu-head-rmsnorm-f32 tgt dim) prom?)))
   (register-kernel-spec-synthesizer! 'flash-gqa-s8-merge
     (lambda (_tgt dim _bm _prom?) (stage-msl-flash-gqa-s8-merge dim 64)))
   (register-kernel-spec-synthesizer! 'rmsnorm-fwht-f32

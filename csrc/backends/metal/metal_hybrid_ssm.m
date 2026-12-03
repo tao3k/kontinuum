@@ -503,7 +503,22 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
         if (!has_up_lora && (swiglu_sel != 0u) && ffn_q2t &&
             kont_metal_q2t_encode_fused_swiglu_off(rt, mc, enc, x_ffn, bl->w_gate, bl->w_gate_off,
                                                    bl->w_up, bl->w_up_off, mc->buf_HB, B, F, H, e->deterministic_gemm)) {
-            /* 0-ULP Q2T Fused Gate+Up+SwiGLU */
+            /* 0-ULP Q2T / Raw PTQ1_0 Fused Gate+Up+SwiGLU */
+        } else if (has_up_lora && !ffn_ptq1_pf && (swiglu_sel != 0u) &&
+                   bl->w_gate_dt == KONT_DTYPE_PTQ1_0 && bl->w_up_dt == KONT_DTYPE_PTQ1_0 && (H & 127u) == 0u &&
+                   kont_metal_q2t_lookup_off(mc, bl->w_gate, bl->w_gate_off, F, H, NULL) == nil &&
+                   kont_metal_q2t_lookup_off(mc, bl->w_up,   bl->w_up_off,   F, H, NULL) == nil &&
+                   kont_metal_looped_encode_lora_write(mc, enc, lora_mode, lora_idx, lora_p_idx, 8, mc->buf_XB, mc->buf_HB2, B)) {
+            /* Stage XVI: 0-ULP Fused Raw PTQ1_0 Gate+Up+SwiGLU with exact up-LoRA cut (closes 60/96 Looped T=3 layers!) */
+            id<MTLBuffer> rg = (bl->w_gate_off == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bl->w_gate, F, H) : bl->w_gate;
+            id<MTLBuffer> ru = (bl->w_up_off   == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bl->w_up,   F, H) : bl->w_up;
+            if (!kont_metal_ptq1_x3_encode_strict_swiglu_upbias_raw(rt, enc, x_ffn, rg, bl->w_gate_off,
+                                                                     ru, bl->w_up_off, mc->buf_HB, mc->buf_HB2, B, F, H)) {
+                encode_hybrid_gemm(e, x_ffn, bl->w_gate, bl->w_gate_off, mc->buf_HB,  bl->w_gate_dt, bl->w_gate_scale_off, B, F, H);
+                encode_hybrid_gemm(e, x_ffn, bl->w_up,   bl->w_up_off,   mc->buf_HB2, bl->w_up_dt,   bl->w_up_scale_off,   B, F, H);
+                kont_metal_looped_encode_lora_add(mc, enc, lora_mode, lora_idx, lora_p_idx, 8, mc->buf_XB, mc->buf_HB2, B);
+                kont_metal_encode_elemwise_buf2(enc, rt->pso_swiglu, mc->buf_HB, mc->buf_HB2, B * F);
+            }
         } else if (!has_up_lora && !ffn_ptq1_pf && !ffn_q2t && bl->w_gate_off == 0ULL && bl->w_up_off == 0ULL &&
             bl->w_gate_dt != KONT_DTYPE_PTQ1_0 && bl->w_gate_dt == bl->w_up_dt &&
             kont_metal_encode_fused_gate_up_swiglu_ex(rt, enc, x_ffn, bl->w_gate, bl->w_up,
@@ -696,13 +711,18 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
     const int allow_hybrid_lineage = ((mc->active_dag.flags & KONT_DAG_METAL_HYBRID_LINEAGE) != 0u);
     kont_lineage_plan_t lin_plan; memset(&lin_plan, 0, sizeof(lin_plan));
     const int use_lineage_gqa =
-        (allow_hybrid_lineage && n_gqa_layers > 0u && (use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u &&
-         kv_mul_check > 0u && kv_mul_check <= 8u && (m->head_dim == 128u || m->head_dim == 64u) &&
-         (B >= 4u || (m->head_dim == 128u && B >= 3u)) && slot->buf_lineage_rows && slot->buf_row_shared_blks &&
+        (allow_hybrid_lineage && n_gqa_layers > 0u &&
+         (use_f16_kv || use_q8_kv || m->head_dim == 256u) &&
+         (m->head_dim == 256u ? (m->tokens_per_block >= 16u && (m->tokens_per_block & 15u) == 0u)
+                              : (m->tokens_per_block == 16u)) &&
+         kv_mul_check > 0u && kv_mul_check <= 8u &&
+         (m->head_dim == 256u || m->head_dim == 128u || m->head_dim == 64u) &&
+         (B >= 4u || (m->head_dim == 128u && B >= 3u)) &&
+         slot->buf_lineage_rows && slot->buf_row_shared_blks &&
          kont_metal_build_lineage_plan(bc, m->tokens_per_block, m->head_dim,
                                        (uint32_t *)slot->buf_lineage_rows.contents,
                                        (uint32_t *)slot->buf_row_shared_blks.contents, &lin_plan) &&
-         ((m->head_dim == 128u && B >= 4u) || B >= 5u || lin_plan.total_slabs_saved >= 48u));
+         (m->head_dim == 256u || (m->head_dim == 128u && B >= 4u) || B >= 5u || lin_plan.total_slabs_saved >= 48u));
     if (use_lineage_gqa) {
         uint64_t per_layer_kv_bytes = (uint64_t)m->tokens_per_block * (uint64_t)kont_kv_slot_bytes(KV, kv_dt);
         mc->lineage_gqa_batches += 1ULL;

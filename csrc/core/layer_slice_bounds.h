@@ -133,4 +133,65 @@ static inline int kont_slice_clamp_evict_span(uintptr_t lo, uintptr_t hi,
     return 1;
 }
 
+/* Multi-span global-tensor exclusion + strict inward full-page shrink (ActiveWeightProbe.lean
+ * + weight_window_decisions.qnt `nativeSpanTest`): splits `[lo, hi)` around any global tensor
+ * sitting strictly inside `[lo, hi)` into up to `max_spans` disjoint full-page runs, never
+ * overlapping any `[globals[g], globals[g] + glens[g])` and never crossing `[lo, hi)`. */
+static inline size_t kont_slice_split_evict_spans(uintptr_t lo, uintptr_t hi,
+                                                  const uintptr_t *globals,
+                                                  const size_t *glens,
+                                                  size_t n_globals,
+                                                  size_t psz,
+                                                  uintptr_t *out_lo,
+                                                  uintptr_t *out_hi,
+                                                  size_t max_spans) {
+    if (psz < 4096u || (psz & (psz - 1u)) != 0u || hi <= lo ||
+        !out_lo || !out_hi || max_spans == 0u) {
+        return 0u;
+    }
+    size_t cap = (max_spans < 8u) ? max_spans : 8u;
+    uintptr_t seg_lo[8], seg_hi[8];
+    size_t n_seg = 1u;
+    seg_lo[0] = lo;
+    seg_hi[0] = hi;
+    for (size_t g = 0u; g < n_globals; ++g) {
+        if (!globals || !glens || globals[g] == 0u || glens[g] == 0u) continue;
+        uintptr_t glo = globals[g];
+        if (glo > UINTPTR_MAX - glens[g]) return 0u;
+        uintptr_t ghi = glo + glens[g];
+        uintptr_t nxt_lo[8], nxt_hi[8];
+        size_t n_nxt = 0u;
+        for (size_t s = 0u; s < cap; ++s) {
+            if (s >= n_seg) break;
+            uintptr_t a = seg_lo[s], b = seg_hi[s];
+            if (ghi <= a || glo >= b) {
+                if (n_nxt < cap) { nxt_lo[n_nxt] = a; nxt_hi[n_nxt] = b; n_nxt++; }
+            } else {
+                if (glo > a && n_nxt < cap) { nxt_lo[n_nxt] = a;   nxt_hi[n_nxt] = glo; n_nxt++; }
+                if (ghi < b && n_nxt < cap) { nxt_lo[n_nxt] = ghi; nxt_hi[n_nxt] = b;   n_nxt++; }
+            }
+        }
+        n_seg = n_nxt;
+        for (size_t s = 0u; s < cap; ++s) {
+            if (s >= n_seg) break;
+            seg_lo[s] = nxt_lo[s];
+            seg_hi[s] = nxt_hi[s];
+        }
+    }
+    uintptr_t mask = (uintptr_t)(psz - 1u);
+    size_t out_n = 0u;
+    for (size_t s = 0u; s < cap; ++s) {
+        if (s >= n_seg) break;
+        if (seg_lo[s] > UINTPTR_MAX - mask) continue;
+        uintptr_t p_lo = (seg_lo[s] + mask) & ~mask;
+        uintptr_t p_hi = seg_hi[s] & ~mask;
+        if (p_hi > p_lo) {
+            out_lo[out_n] = p_lo;
+            out_hi[out_n] = p_hi;
+            out_n++;
+        }
+    }
+    return out_n;
+}
+
 #endif /* KONT_LAYER_SLICE_BOUNDS_H */

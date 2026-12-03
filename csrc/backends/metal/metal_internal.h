@@ -640,6 +640,9 @@ void     kont_metal_looped_encode_cd_hidden(kont_metal_ctx_t *mc, id<MTLComputeC
 int      kont_metal_looped_encode_lora_add(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
                                            int is_coda, uint32_t idx, int32_t p_idx, int target_id,
                                            id<MTLBuffer> bufX, id<MTLBuffer> bufY, uint32_t B);
+int      kont_metal_looped_encode_lora_write(kont_metal_ctx_t *mc, id<MTLComputeCommandEncoder> enc,
+                                             int is_coda, uint32_t idx, int32_t p_idx, int target_id,
+                                             id<MTLBuffer> bufX, id<MTLBuffer> bufY, uint32_t B);
 int      kont_metal_looped_has_mlp_up_lora(kont_metal_ctx_t *mc, int is_coda, uint32_t idx);
 
 /* Split-SoA 2-bit Ternary (`Q2T`) bijective PTQ1_0 runtime (`metal_q2t.m` & `metal_q2t_mmap.m`). */
@@ -795,6 +798,12 @@ uint64_t      kont_metal_looped_zero_copy_bytes(const void *bctx);
 int           kont_metal_ptq1_x3_encode_strict_gemm_raw(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                                         id<MTLBuffer> bufA, id<MTLBuffer> rawW, uint64_t w_off,
                                                         id<MTLBuffer> bufC, uint32_t B, uint32_t N, uint32_t K);
+int           kont_metal_ptq1_x3_encode_strict_swiglu_upbias_raw(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
+                                                                 id<MTLBuffer> bufA,
+                                                                 id<MTLBuffer> rg, uint64_t wg_off,
+                                                                 id<MTLBuffer> ru, uint64_t wu_off,
+                                                                 id<MTLBuffer> bufC, id<MTLBuffer> up_bias,
+                                                                 uint32_t B, uint32_t F, uint32_t H);
 int           kont_metal_ptq1_x3_encode_strict_swiglu_raw(kont_metal_runtime_t *rt, id<MTLComputeCommandEncoder> enc,
                                                           id<MTLBuffer> bufA,
                                                           id<MTLBuffer> rg, uint64_t wg_off,

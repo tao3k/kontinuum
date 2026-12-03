@@ -35,7 +35,8 @@ static uint32_t eval_q2t_parse_bm(const char *fn_name) {
 }
 
 static void eval_q2t_fill_matrix(uint32_t *w_u32, uint32_t N, uint32_t nb, uint32_t seed) {
-    static const uint16_t k_scales_f16[4] = { 0x3800u, 0x3400u, 0x3C00u, 0xB800u };
+    /* Non-power-of-2 realistic FP16 scales so FMA-contraction / 1-ULP regressions cannot hide. */
+    static const uint16_t k_scales_f16[4] = { 0x25A3u, 0x29F7u, 0xAD1Bu, 0x31C5u };
     const uint32_t n_words = nb * 8u;
     uint16_t *scales = (uint16_t *)(w_u32 + (size_t)N * n_words);
     uint32_t x = seed ? seed : 0x13579BDFu;
@@ -56,11 +57,7 @@ static void eval_q2t_fill_matrix(uint32_t *w_u32, uint32_t N, uint32_t nb, uint3
 }
 
 static float eval_q2t_scale_f16_to_f32(uint16_t h) {
-    if (h == 0x3800u) return  0.5f;
-    if (h == 0x3400u) return  0.25f;
-    if (h == 0x3C00u) return  1.0f;
-    if (h == 0xB800u) return -0.5f;
-    return 0.0f;
+    return kont_f16_to_f32(h);
 }
 
 static float eval_q2t_cpu_dot_row(const float *a_row, const uint32_t *w_u32,

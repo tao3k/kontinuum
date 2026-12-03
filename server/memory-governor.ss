@@ -38,6 +38,7 @@
         apply-memory-envelope-policy!
         compute-budgeted-pool-caps
         compute-analytic-rolling-cold-layers
+        compute-exact-rolling-cold-layers
         evaluate-memory-pressure-level
         memory-governor-budget-mb
         memory-governor-pressure-code
@@ -139,22 +140,33 @@
 (def (apply-memory-envelope-policy! (env : memory-envelope-desc))
   => :void
   (using (e env :- memory-envelope-desc)
-    (atomic-fxbox-set! %gov-budget-mb (fxmax 0 e.max-unified-mb) (memory-order release))
-    (atomic-fxbox-set! %gov-soft-pct e.soft-pct (memory-order release))
-    (atomic-fxbox-set! %gov-hard-pct e.hard-pct (memory-order release))
-    (atomic-fxbox-set! %gov-crit-pct e.crit-pct (memory-order release))
-    (atomic-fxbox-set! %gov-probe-ms e.probe-interval-ms (memory-order release))
-    (atomic-fxbox-set! %gov-preempt-hard (if e.preempt-on-hard? 1 0) (memory-order release))
-    (when (fx<= e.max-unified-mb 0)
-      (atomic-fxbox-set! %gov-analytic-floor 0 (memory-order release)))
-    (let* ((afloor (if (fx> e.max-unified-mb 0)
-                     (atomic-fxbox-ref %gov-analytic-floor (memory-order acquire))
-                     0))
-           (rc     (fxmax afloor (fxmax 0 e.rolling-cold-layers))))
-      (atomic-fxbox-set! %gov-rolling-layers rc (memory-order release))
-      (when (fx<= rc 0)
-        (atomic-fxbox-set! %gov-reclaim-cold 0 (memory-order release))))
-    (set-box! %gov-last-probe-ms 0))
+    (let* ((old-b  (atomic-fxbox-ref %gov-budget-mb (memory-order acquire)))
+           (old-s  (atomic-fxbox-ref %gov-soft-pct (memory-order acquire)))
+           (old-h  (atomic-fxbox-ref %gov-hard-pct (memory-order acquire)))
+           (old-c  (atomic-fxbox-ref %gov-crit-pct (memory-order acquire)))
+           (old-rc (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
+           (new-b  (fxmax 0 e.max-unified-mb)))
+      (atomic-fxbox-set! %gov-budget-mb new-b (memory-order release))
+      (atomic-fxbox-set! %gov-soft-pct e.soft-pct (memory-order release))
+      (atomic-fxbox-set! %gov-hard-pct e.hard-pct (memory-order release))
+      (atomic-fxbox-set! %gov-crit-pct e.crit-pct (memory-order release))
+      (atomic-fxbox-set! %gov-probe-ms e.probe-interval-ms (memory-order release))
+      (atomic-fxbox-set! %gov-preempt-hard (if e.preempt-on-hard? 1 0) (memory-order release))
+      (when (fx<= e.max-unified-mb 0)
+        (atomic-fxbox-set! %gov-analytic-floor 0 (memory-order release)))
+      (let* ((afloor (if (fx> e.max-unified-mb 0)
+                       (atomic-fxbox-ref %gov-analytic-floor (memory-order acquire))
+                       0))
+             (rc     (fxmax afloor (fxmax 0 e.rolling-cold-layers))))
+        (atomic-fxbox-set! %gov-rolling-layers rc (memory-order release))
+        (when (fx<= rc 0)
+          (atomic-fxbox-set! %gov-reclaim-cold 0 (memory-order release)))
+        (when (or (not (fx= new-b old-b))
+                  (not (fx= e.soft-pct old-s))
+                  (not (fx= e.hard-pct old-h))
+                  (not (fx= e.crit-pct old-c))
+                  (not (fx= rc old-rc)))
+          (set-box! %gov-last-probe-ms 0)))))
   (void))
 
 (def (memory-governor-set-test-probe! fn)
@@ -279,6 +291,38 @@
                (max-rc      (fxmax 1 (quotient (* n-layers 45) 100))))
           (fxmin max-rc (fxmax 1 need-layers)))))))
 
+;;; Stage XVI Exact Distinct-Page Tail-Depth Solver (`ActiveWeightProbe.lean::indexed_credit`
+;;; + `chosen_tail_minimum`): queries the loaded mmap's exact distinct page-bucket prefix sum
+;;; (`kont_model_min_cold_tail_layers`) so heterogeneous layer sizes choose the exact minimal
+;;; sufficient cold tail (falling back to analytic estimator when non-mmap or capped).
+(def (compute-exact-rolling-cold-layers model
+                                        (phys-mb : :fixnum)
+                                        (mmap-total-mb : :fixnum)
+                                        (n-layers : :fixnum)
+                                        (budget-mb : :fixnum)
+                                        (target-pct : :fixnum := 90))
+  => :fixnum
+  (if (or (fx<= budget-mb 0) (fx<= mmap-total-mb 0) (fx< n-layers 4))
+    0
+    (let* ((target-mb (quotient (* budget-mb (fxmax 50 (fxmin 98 target-pct))) 100))
+           (raw-mb    (+ phys-mb mmap-total-mb)))
+      (if (<= raw-mb target-mb)
+        0
+        (let* ((excess-mb (- raw-mb target-mb))
+               (max-rc    (fxmax 1 (quotient (* n-layers 45) 100)))
+               (ce        (if (and model (fx> (c-kont-model-loop-passes model) 1))
+                            (c-kont-model-loop-core-end model)
+                            0))
+               (eff-max   (if (and (fx> ce 0) (fx< ce n-layers))
+                            (fxmin max-rc (fx- n-layers ce))
+                            max-rc))
+               (exact-rc  (if (and model (> (c-kont-model-mmap-bytes model) 0) (fx> eff-max 0))
+                            (c-kont-model-min-cold-tail-layers model (* excess-mb 1024 1024) eff-max)
+                            0)))
+          (if (fx> exact-rc 0)
+            exact-rc
+            (compute-analytic-rolling-cold-layers phys-mb mmap-total-mb n-layers budget-mb target-pct)))))))
+
 (def (probe-unified-memory-mb! engine)
   (let ((override (unbox %gov-test-probe-fn)))
     (let-values (((phys-mb mmap-mb)
@@ -378,8 +422,8 @@
                   (let* ((nl0     (c-kont-model-n-layers s.model))
                          (rc0     (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
                          (tot-mb0 (fxmax mmap-mb (quotient mmap-b0 (* 1024 1024))))
-                         (auto0   (compute-analytic-rolling-cold-layers
-                                    phys-mb tot-mb0 nl0 budget (fxmax 70 (fx- hard-p 2))))
+                         (auto0   (compute-exact-rolling-cold-layers
+                                    s.model phys-mb tot-mb0 nl0 budget (fxmax 70 (fx- hard-p 2))))
                          (rc-eff  (if (fx> auto0 rc0)
                                     (begin
                                       (atomic-fxbox-set! %gov-analytic-floor auto0 (memory-order release))
@@ -429,8 +473,9 @@
                 (sweep-sessions-fn s #t)
                 (when (null? active)
                   (sweep-global-spines! s now #t))
-                ;; Stage XIV-C / XV-1 / XVI-3 cold-layer eviction + analytic auto-derivation:
-                ;; On real mmap models, derive minimal `rc*` analytically and evict Coda
+                ;; Stage XIV-C / XV-1 / XVI-3 cold-layer eviction + exact page-indexed derivation:
+                ;; On real mmap models, derive minimal `rc*` via distinct backing-page index
+                ;; (`ActiveWeightProbe.lean::indexed_credit` + `chosen_tail_minimum`) and evict Coda
                 ;; (plus Prelude spillover on Looped T=3 if needed, preserving Looped Core)
                 ;; so concurrent 27B bursts NEVER deadlock in HTTP 503 (Lean 4 Theorems 8 & 9).
                 (let* ((rc0    (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
@@ -438,8 +483,8 @@
                        (mmap-b (c-kont-model-mmap-bytes s.model))
                        (rc     (if (and (fx> budget 0) (> mmap-b 0) (fx>= nl 4))
                                  (let* ((tot-mb (fxmax mmap-mb (quotient mmap-b (* 1024 1024))))
-                                        (auto-rc (compute-analytic-rolling-cold-layers
-                                                   phys-mb tot-mb nl budget (fxmax 70 (fx- hard-p 2)))))
+                                        (auto-rc (compute-exact-rolling-cold-layers
+                                                   s.model phys-mb tot-mb nl budget (fxmax 70 (fx- hard-p 2)))))
                                    (if (fx> auto-rc rc0)
                                      (begin
                                        (atomic-fxbox-set! %gov-analytic-floor auto-rc (memory-order release))

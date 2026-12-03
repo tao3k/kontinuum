@@ -123,5 +123,7 @@
     (c-kont-batch-set-layer-slice            (kont_batch_ctx_t* unsigned-int32 unsigned-int32) void "kont_batch_set_layer_slice")
     (c-kont-engine-prefetch-layer-range      (kont_engine_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_engine_prefetch_layer_range")
     (c-kont-engine-evict-layer-range         (kont_engine_t* unsigned-int32 unsigned-int32) unsigned-int64 "kont_engine_evict_layer_range")
+    (c-kont-model-cold-tail-bytes            (kont_model_t* unsigned-int32) unsigned-int64 "kont_model_cold_tail_bytes")
+    (c-kont-model-min-cold-tail-layers       (kont_model_t* unsigned-int64 unsigned-int32) unsigned-int32 "kont_model_min_cold_tail_layers")
     (c-kont-verify-layer-slice-0ulp          (unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_layer_slice_0ulp")
     (c-kont-verify-layer-slice-backend-0ulp  (nonnull-char-string unsigned-int32 unsigned-int32 unsigned-int32) int32 "kont_verify_layer_slice_backend_0ulp")))

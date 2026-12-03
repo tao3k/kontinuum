@@ -871,6 +871,9 @@ void     kont_batch_set_layer_slice_plan(kont_batch_ctx_t *bc, uint32_t layer_st
 void     kont_batch_set_layer_slice(kont_batch_ctx_t *bc, uint32_t layer_start, uint32_t layer_end);
 uint64_t kont_engine_prefetch_layer_range(kont_engine_t *eng, uint32_t layer_start, uint32_t layer_end);
 uint64_t kont_engine_evict_layer_range(kont_engine_t *eng, uint32_t layer_start, uint32_t layer_end);
+uint64_t kont_model_cold_tail_bytes(const kont_model_t *model, uint32_t tail_layers);
+uint32_t kont_model_min_cold_tail_layers(const kont_model_t *model, uint64_t deficit_bytes,
+                                         uint32_t max_tail_layers);
 int32_t  kont_verify_layer_slice_0ulp(uint32_t n_layers, uint32_t split_k, uint32_t hybrid_ssm);
 int32_t  kont_verify_layer_slice_backend_0ulp(const char *backend_name, uint32_t n_layers,
                                               uint32_t split_k, uint32_t model_kind);

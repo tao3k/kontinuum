@@ -35,7 +35,8 @@ typedef struct {
 } kont_eval_ptq1_multi_params_t;
 
 static void eval_ptq1_fill_matrix(uint8_t *w, uint32_t N, uint32_t nb, uint32_t seed) {
-    static const uint16_t k_scales_f16[4] = { 0x3800u, 0x3400u, 0x3C00u, 0xB800u };
+    /* Non-power-of-2 realistic FP16 scales so FMA-contraction / 1-ULP regressions NEVER hide! */
+    static const uint16_t k_scales_f16[4] = { 0x25A3u, 0x29F7u, 0xAD1Bu, 0x31C5u };
     uint32_t x = seed ? seed : 0x2468ACE1u;
     for (uint32_t n = 0u; n < N; ++n) {
         for (uint32_t b = 0u; b < nb; ++b) {
@@ -114,6 +115,7 @@ static int32_t eval_ptq1_gemm_bm_internal(const char *msl_source, const char *fn
         os_unfair_lock_unlock(&rt->pso_swap_lock);
         if (!base_ok) return -4;
 
+        const uint32_t cand_rn = (bm == 4u) ? 16u : 8u;
         int (^dispatch_cand)(id<MTLBuffer>, const kont_eval_ptq1_params_t *, _Atomic uint64_t *) =
             ^int(id<MTLBuffer> bC, const kont_eval_ptq1_params_t *p, _Atomic uint64_t *metric) {
             return eval_run_cb(rt, metric, ^(id<MTLComputeCommandEncoder> enc) {
@@ -122,7 +124,7 @@ static int32_t eval_ptq1_gemm_bm_internal(const char *msl_source, const char *fn
                 [enc setBuffer:bufW offset:0 atIndex:1];
                 [enc setBuffer:bC   offset:0 atIndex:2];
                 [enc setBytes:p length:sizeof(*p) atIndex:3];
-                [enc dispatchThreadgroups:MTLSizeMake((N + 7u) / 8u, (p->B + bm - 1u) / bm, 1)
+                [enc dispatchThreadgroups:MTLSizeMake((N + cand_rn - 1u) / cand_rn, (p->B + bm - 1u) / bm, 1)
                     threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             });
         };
@@ -210,8 +212,14 @@ static int32_t eval_ptq1_swiglu_bm_internal(const char *msl_source, const char *
         os_unfair_lock_unlock(&rt->pso_swap_lock);
         if (!base_ok) return -4;
 
-        int (^dispatch_cand)(id<MTLBuffer>, const kont_eval_ptq1_params_t *, _Atomic uint64_t *) =
-            ^int(id<MTLBuffer> bC, const kont_eval_ptq1_params_t *p, _Atomic uint64_t *metric) {
+        id<MTLBuffer> bufUpBias = eval_alloc_buf(rt, c_bytes);
+        if (!bufUpBias) return -4;
+        float *ubp = (float *)bufUpBias.contents;
+        for (size_t i = 0; i < (size_t)batch_size * F; ++i) ubp[i] = sinf(0.113f * (float)(i + 1u)) * 0.15f;
+
+        const uint32_t cand_rn = (bm == 4u) ? 8u : 4u;
+        int (^dispatch_cand)(id<MTLBuffer>, id<MTLBuffer>, const kont_eval_ptq1_params_t *, _Atomic uint64_t *) =
+            ^int(id<MTLBuffer> bC, id<MTLBuffer> bUb, const kont_eval_ptq1_params_t *p, _Atomic uint64_t *metric) {
             return eval_run_cb(rt, metric, ^(id<MTLComputeCommandEncoder> enc) {
                 [enc setComputePipelineState:cand_pso];
                 [enc setBuffer:bufA  offset:0 atIndex:0];
@@ -219,12 +227,13 @@ static int32_t eval_ptq1_swiglu_bm_internal(const char *msl_source, const char *
                 [enc setBuffer:bufWu offset:0 atIndex:2];
                 [enc setBuffer:bC    offset:0 atIndex:3];
                 [enc setBytes:p length:sizeof(*p) atIndex:4];
-                [enc dispatchThreadgroups:MTLSizeMake((F + 3u) / 4u, (p->B + bm - 1u) / bm, 1)
+                [enc setBuffer:(bUb ? bUb : bC) offset:0 atIndex:5];
+                [enc dispatchThreadgroups:MTLSizeMake((F + cand_rn - 1u) / cand_rn, (p->B + bm - 1u) / bm, 1)
                     threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
             });
         };
-        if (!dispatch_cand(bufCN, &pN, &g_metal_eval_candidate_us) ||
-            !dispatch_cand(bufC1, &p1, NULL)) return -4;
+        if (!dispatch_cand(bufCN, nil, &pN, &g_metal_eval_candidate_us) ||
+            !dispatch_cand(bufC1, nil, &p1, NULL)) return -4;
 
         if (kont_fnv1a64_bytes(bufA.contents, a_bytes) != fp_a ||
             kont_fnv1a64_bytes(bufWg.contents, w_bytes) != fp_wg ||
@@ -234,6 +243,24 @@ static int32_t eval_ptq1_swiglu_bm_internal(const char *msl_source, const char *
         }
         if (memcmp(bufC1.contents, bufCN.contents, c_row_bytes) != 0) return 0;
         if (memcmp(bufCBase.contents, bufCN.contents, c_bytes) != 0) return 0;
+
+        /* Also certify fused up-LoRA UpBias mode (`sc_off_h = 1`) bit-for-bit against built-in strict Metal! */
+        kont_eval_ptq1_params_t pUb = { batch_size, F, K, nb, 1ULL };
+        os_unfair_lock_lock(&rt->pso_swap_lock);
+        saved_pso = rt->pso_ptq1_swiglu_staged_0ulp;
+        rt->pso_ptq1_swiglu_staged_0ulp = nil;
+        os_unfair_lock_unlock(&rt->pso_swap_lock);
+        int ub_base_ok = eval_run_cb(rt, NULL, ^(id<MTLComputeCommandEncoder> enc) {
+            (void)kont_metal_ptq1_x3_encode_strict_swiglu_upbias_raw(
+                rt, enc, bufA, bufWg, 0ULL, bufWu, 0ULL, bufCBase, bufUpBias, batch_size, F, K);
+        });
+        os_unfair_lock_lock(&rt->pso_swap_lock);
+        rt->pso_ptq1_swiglu_staged_0ulp = saved_pso;
+        os_unfair_lock_unlock(&rt->pso_swap_lock);
+        if (!ub_base_ok || !dispatch_cand(bufCN, bufUpBias, &pUb, NULL)) return -4;
+        if (memcmp(bufCBase.contents, bufCN.contents, c_bytes) != 0) return 0;
+        /* Restore sc_off_h=0 result into bufCN for CPU oracle check below. */
+        if (!dispatch_cand(bufCN, nil, &pN, NULL)) return -4;
 
         float *scratch = (float *)malloc((size_t)K * sizeof(float));
         if (!scratch) return -4;
@@ -324,13 +351,14 @@ static int32_t eval_ptq1_multi_bm_internal(const char *msl_source, const char *f
         os_unfair_lock_unlock(&rt->pso_swap_lock);
         if (!base_ok) return -4;
 
+        const uint32_t cand_rn = (bm == 4u) ? 16u : 8u;
         kont_eval_ptq1_multi_params_t pN, p1;
         memset(&pN, 0, sizeof(pN));
         pN.B = batch_size; pN.K = K; pN.nb = nb; pN.n_projs = 3u;
         uint32_t cum = 0u;
         for (uint32_t i = 0u; i < 4u; ++i) {
             pN.N[i] = (i < 3u) ? Ns[i] : 0u;
-            if (i < 3u) cum += (Ns[i] + 7u) / 8u;
+            if (i < 3u) cum += (Ns[i] + cand_rn - 1u) / cand_rn;
             pN.tile_end[i] = cum;
         }
         p1 = pN; p1.B = 1u;
