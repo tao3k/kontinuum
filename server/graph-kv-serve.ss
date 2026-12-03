@@ -500,7 +500,8 @@
             ("ascent_pic_admitted_total" (atomic-fxbox-ref st.ascent-pic-admitted (memory-order acquire)))
             ("ascent_invalidated_total" (atomic-fxbox-ref st.ascent-invalidated (memory-order acquire)))
             ("ascent_shared_spine_hits" (atomic-fxbox-ref st.ascent-shared-spines (memory-order acquire)))
-            ("ascent_cycles_rejected" (atomic-fxbox-ref st.ascent-cycles-rej (memory-order acquire)))))))
+            ("ascent_cycles_rejected" (atomic-fxbox-ref st.ascent-cycles-rej (memory-order acquire)))
+            ("ascent_memo" (c4-ascent-memo-stats))))))
 
 (def (graph-kv-store-clear! (store : graph-kv-store))
   => :void

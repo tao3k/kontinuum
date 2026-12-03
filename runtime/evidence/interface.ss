@@ -4,6 +4,7 @@
 
 ;;; Top-level Yuanxu module interface for `Modules.evidence`.
 (import (only-in :clan/poo/object .def .o)
+        :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.))
 (export Evidence)
@@ -18,11 +19,12 @@
   (.o admissions: (.o)
       scope-contract: EvidenceScopeType
       exports:
-      (.o make-producer-digest: impl.make-producer-digest
-          producer-digest-equal?: impl.producer-digest-equal?
-          make-live-evidence-store: impl.make-live-evidence-store
-          evidence-store-count: impl.evidence-store-count
-          evidence-store-seal!: impl.evidence-store-seal!
-          admissible-causal-tiers: impl.admissible-causal-tiers
-          evidence-store-execute-or-bypass!: impl.evidence-store-execute-or-bypass!))
+      (export-impl-slots impl.
+        make-producer-digest
+        producer-digest-equal?
+        make-live-evidence-store
+        evidence-store-count
+        evidence-store-seal!
+        admissible-causal-tiers
+        evidence-store-execute-or-bypass!))
   features: (.o))

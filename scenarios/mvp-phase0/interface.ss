@@ -3,6 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .def .o)
+        :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.))
 (export MvpPhase0)
@@ -16,5 +17,6 @@
   (.o admissions: (.o)
       scope-contract: MvpPhase0ScopeType
       exports:
-      (.o run-phase0-verification: impl.run-phase0-verification))
+      (export-impl-slots impl.
+        run-phase0-verification))
   features: (.o))

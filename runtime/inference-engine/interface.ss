@@ -3,6 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .def .o)
+        :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.))
 (export InferenceEngine)
@@ -17,7 +18,8 @@
   (.o admissions: (.o)
       scope-contract: InferenceEngineScopeType
       exports:
-      (.o run-continuation-tree-search: impl.run-continuation-tree-search
-          run-deep-continuation-tree: impl.run-deep-continuation-tree
-          run-agent-suspend-lifecycle: impl.run-agent-suspend-lifecycle))
+      (export-impl-slots impl.
+        run-continuation-tree-search
+        run-deep-continuation-tree
+        run-agent-suspend-lifecycle))
   features: (.o))

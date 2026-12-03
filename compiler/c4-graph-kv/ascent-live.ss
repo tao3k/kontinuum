@@ -14,11 +14,14 @@
 ;;;     5. Cross-session content-addressed Spine COW peer discovery (`shared_spine_peer`)
 ;;;   Strictly zero `:clan/poo`, zero untyped wildcards.
 
-(import :gerbil-ascent/program/api
+(import :std/sync/atomic
+        :gerbil-ascent/program/api
         :tao3k/kontinuum/compiler/c4-graph-kv/core)
 
 (export (struct-out c4-ascent-analysis)
-        c4-ascent-analyze-table)
+        c4-ascent-analyze-table
+        c4-ascent-memo-stats
+        c4-ascent-memo-reset!)
 
 (defstruct c4-ascent-analysis
   ((cycle-nodes        : :list)
@@ -114,6 +117,84 @@
             %live-c4-datalog-prog)
           (lambda () (mutex-unlock! %live-c4-datalog-mu))))))
 
+;; Bounded (64-entry) exact canonical-EDB memoization table (ADR-0055 Stage V):
+;; Keyed on the exact sorted serialization of ALL 7 EDB relations (zero hash
+;; collisions, strictly bounded memory, 100% bit-exact with cold semi-naive run).
+(def +live-c4-memo-cap+ 64)
+(def %live-c4-memo-mu (make-mutex 'c4-ascent-live-memo))
+(def %live-c4-memo-tbl (make-hash-table))
+(def %live-c4-memo-hits (make-atomic-fxbox 0))
+(def %live-c4-memo-misses (make-atomic-fxbox 0))
+
+(def (c4-ascent-memo-reset!)
+  => :void
+  (mutex-lock! %live-c4-memo-mu)
+  (set! %live-c4-memo-tbl (make-hash-table))
+  (mutex-unlock! %live-c4-memo-mu)
+  (atomic-fxbox-set! %live-c4-memo-hits 0 (memory-order release))
+  (atomic-fxbox-set! %live-c4-memo-misses 0 (memory-order release))
+  (void))
+
+(def (c4-ascent-memo-stats)
+  (hash ("memo_hits" (atomic-fxbox-ref %live-c4-memo-hits (memory-order acquire)))
+        ("memo_misses" (atomic-fxbox-ref %live-c4-memo-misses (memory-order acquire)))))
+
+(def (%join-strs (xs : :list) (sep : :string))
+  => :string
+  (if (null? xs)
+    ""
+    (call-with-output-string
+      (lambda (p)
+        (display (car xs) p)
+        (for-each (lambda (s) (display sep p) (display s p)) (cdr xs))))))
+
+(def (%build-ascent-canonical-edb-key (nodes-tbl :~ hash-table?)
+                                      (emit-ids : :list)
+                                      (mutated-ids : :list)
+                                      (current-spine-hash : :integer)
+                                      (active-session-spines : :list)
+                                      (get-stratum : :procedure)
+                                      (get-suffix? : :procedure)
+                                      (get-parents : :procedure)
+                                      (get-deps : :procedure)
+                                      (get-supersedes : :procedure))
+  => :string
+  (let* ((node-keys
+          (let ((acc '()))
+            (hash-for-each
+              (lambda (nid nd)
+                (let* ((ns  (c4-id->canonical-str nid))
+                       (st  (:- (get-stratum nd) :fixnum))
+                       (sf  (if (get-suffix? nd) "1" "0"))
+                       (ps  (c4-stable-sort (map c4-id->canonical-str (:- (get-parents nd) :list)) string<?))
+                       (ds  (c4-stable-sort (map c4-id->canonical-str (:- (get-deps nd) :list)) string<?))
+                       (sup (let ((v (get-supersedes nd))) (if (string? v) v ""))))
+                  (set! acc (cons (string-append ns ":" (number->string st) ":" sf
+                                                 ":p[" (%join-strs ps ",") "]"
+                                                 ":d[" (%join-strs ds ",") "]"
+                                                 ":s[" sup "]")
+                                  acc))))
+              nodes-tbl)
+            (c4-stable-sort acc string<?)))
+         (emits (c4-stable-sort (map c4-id->canonical-str emit-ids) string<?))
+         (muts  (c4-stable-sort (map c4-id->canonical-str mutated-ids) string<?))
+         (peers
+          (let ((acc '()))
+            (for-each
+              (lambda (sp)
+                (when (pair? sp)
+                  (let ((psid (c4-id->canonical-str (car sp)))
+                        (psh  (cdr sp)))
+                    (when (and (fx> (string-length psid) 0) (integer? psh) (> psh 0))
+                      (set! acc (cons (string-append psid "=" (number->string psh)) acc))))))
+              active-session-spines)
+            (c4-stable-sort acc string<?))))
+    (string-append "N{" (%join-strs node-keys ";") "}"
+                   "|E{" (%join-strs emits ",") "}"
+                   "|M{" (%join-strs muts ",") "}"
+                   "|H{" (number->string current-spine-hash) "}"
+                   "|P{" (%join-strs peers ",") "}")))
+
 ;; Run embedded semi-naive `:gerbil-ascent` Datalog over a live C4 node table.
 ;; `active-session-spines` is an alist of `(peer-session-id . spine-hash)`.
 (def (c4-ascent-analyze-table (nodes-tbl :~ hash-table?)
@@ -127,7 +208,22 @@
                               (get-deps : :procedure)
                               (get-supersedes : :procedure))
   => c4-ascent-analysis
-  (let* ((id->num (make-hash-table))
+  (let* ((memo-key (%build-ascent-canonical-edb-key
+                     nodes-tbl emit-ids mutated-ids current-spine-hash active-session-spines
+                     get-stratum get-suffix? get-parents get-deps get-supersedes))
+         (cached
+          (begin
+            (mutex-lock! %live-c4-memo-mu)
+            (let ((hit (hash-get %live-c4-memo-tbl memo-key)))
+              (mutex-unlock! %live-c4-memo-mu)
+              hit))))
+    (if (c4-ascent-analysis? cached)
+      (begin
+        (atomic-fxbox-fetch-add! %live-c4-memo-hits 1 (memory-order relaxed))
+        cached)
+      (begin
+        (atomic-fxbox-fetch-add! %live-c4-memo-misses 1 (memory-order relaxed))
+        (let* ((id->num (make-hash-table))
          (num->id (make-hash-table))
          (next-num 1)
          (intern-id!
@@ -205,5 +301,11 @@
              (invs   (decode-sorted 'invalidated num->id))
              (pics   (decode-sorted 'pic_eligible num->id))
              (deads  (decode-sorted 'dead_override num->id))
-             (peers  (decode-sorted 'shared_spine_peer num->peer)))
-        (make-c4-ascent-analysis cycles invs pics deads peers edb-count)))))
+             (peers  (decode-sorted 'shared_spine_peer num->peer))
+             (ans    (make-c4-ascent-analysis cycles invs pics deads peers edb-count)))
+        (mutex-lock! %live-c4-memo-mu)
+        (when (fx>= (hash-length %live-c4-memo-tbl) +live-c4-memo-cap+)
+          (set! %live-c4-memo-tbl (make-hash-table)))
+        (hash-put! %live-c4-memo-tbl memo-key ans)
+        (mutex-unlock! %live-c4-memo-mu)
+        ans)))))))

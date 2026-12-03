@@ -3,6 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .def .o)
+        :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.))
 (export HybridSsmModel)
@@ -14,11 +15,12 @@
   (.o admissions: (.o)
       scope-contract: HybridSsmScopeType
       exports:
-      (.o GatedDeltaNetSpec.: impl.GatedDeltaNetSpec.
-          HybridDeltaNetGQASpec.: impl.HybridDeltaNetGQASpec.
-          HybridDeltaNetMoESpec.: impl.HybridDeltaNetMoESpec.
-          valid-layer-schedule?: impl.valid-layer-schedule?
-          build-deltanet-ssm-config: impl.build-deltanet-ssm-config
-          ssm-snapshot-bytes: impl.ssm-snapshot-bytes
-          hybrid-slab-bytes: impl.hybrid-slab-bytes))
+      (export-impl-slots impl.
+        GatedDeltaNetSpec.
+        HybridDeltaNetGQASpec.
+        HybridDeltaNetMoESpec.
+        valid-layer-schedule?
+        build-deltanet-ssm-config
+        ssm-snapshot-bytes
+        hybrid-slab-bytes))
   features: (.o))

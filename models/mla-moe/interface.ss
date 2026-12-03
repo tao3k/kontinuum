@@ -3,6 +3,7 @@
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 
 (import (only-in :clan/poo/object .def .o)
+        :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.))
 (export MlaMoeModel)
@@ -14,15 +15,16 @@
   (.o admissions: (.o)
       scope-contract: MlaMoeScopeType
       exports:
-      (.o MLASpec.: impl.MLASpec.
-          SparseMLASpec.: impl.SparseMLASpec.
-          SparseMoESpec.: impl.SparseMoESpec.
-          MLAMoESpec.: impl.MLAMoESpec.
-          SparseMLAMoESpec.: impl.SparseMLAMoESpec.
-          GQASparseMoESpec.: impl.GQASparseMoESpec.
-          build-mla-attention-config: impl.build-mla-attention-config
-          build-sparse-moe-config: impl.build-sparse-moe-config
-          mla-latent-dim: impl.mla-latent-dim
-          mla-latent-slot-bytes: impl.mla-latent-slot-bytes
-          mla-compression-ratio-x100: impl.mla-compression-ratio-x100))
+      (export-impl-slots impl.
+        MLASpec.
+        SparseMLASpec.
+        SparseMoESpec.
+        MLAMoESpec.
+        SparseMLAMoESpec.
+        GQASparseMoESpec.
+        build-mla-attention-config
+        build-sparse-moe-config
+        mla-latent-dim
+        mla-latent-slot-bytes
+        mla-compression-ratio-x100))
   features: (.o))

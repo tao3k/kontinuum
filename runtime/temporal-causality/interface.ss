@@ -4,6 +4,7 @@
 
 ;;; Top-level Yuanxu module interface for `Modules.temporal-causality`.
 (import (only-in :clan/poo/object .def .o)
+        :tao3k/kontinuum/compiler/abi/interface-macro
         "types.ss"
         (prefix-in "objects.ss" impl.))
 (export TemporalCausality)
@@ -19,12 +20,13 @@
   (.o admissions: (.o)
       scope-contract: TemporalCausalityScopeType
       exports:
-      (.o make-live-fact-store: impl.make-live-fact-store
-          fact-store-upsert!: impl.fact-store-upsert!
-          fact-store-get: impl.fact-store-get
-          fact-store-cone-dirty?: impl.fact-store-cone-dirty?
-          temporal-cone-dirty?: impl.temporal-cone-dirty?
-          event-invalidates-since?: impl.event-invalidates-since?
-          fact-store-commit-write!: impl.fact-store-commit-write!
-          fact-store-reset!: impl.fact-store-reset!))
+      (export-impl-slots impl.
+        make-live-fact-store
+        fact-store-upsert!
+        fact-store-get
+        fact-store-cone-dirty?
+        temporal-cone-dirty?
+        event-invalidates-since?
+        fact-store-commit-write!
+        fact-store-reset!))
   features: (.o))

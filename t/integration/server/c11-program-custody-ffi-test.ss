@@ -12,6 +12,7 @@
 
 (import :std/test
         :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/compiler/c4-graph-kv/ascent-live
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/graph-kv-serve
         :tao3k/kontinuum/server/continuation-vm)
@@ -42,6 +43,7 @@
         (check (hash-get m "c11_custody_verified") => #t)))
 
     (test-case "Cached Gerbil-Ascent Datalog program in ascent-live.ss stays deterministic across repeated evaluations"
+      (c4-ascent-memo-reset!)
       (let* ((store (create-graph-kv-store))
              (scope (default-kv-scope))
              (nodes (list
@@ -56,10 +58,22 @@
                       (hash ("id" "root") ("version" 1) ("stratum" 3) ("suffix" #f)
                             ("parents" '("b" "indep")) ("deps" '()) ("payload" "Root"))))
              (req (hash ("session_id" "cache-s1") ("root_id" "root")
-                        ("wire_format" "compact-canonical") ("nodes" nodes) ("mutated_ids" '("a")))))
+                        ("wire_format" "compact-canonical") ("nodes" nodes) ("mutated_ids" '("a"))))
+             (req-clean (hash ("session_id" "cache-s1") ("root_id" "root")
+                              ("wire_format" "compact-canonical") ("nodes" '()) ("mutated_ids" '()))))
         (let-values (((_p1 r1) (graph-kv-compile-request! store req 1 "1:0:1:16" #t '() scope)))
           (let-values (((_p2 r2) (graph-kv-compile-request! store req 1 "1:0:1:16" #t '() scope)))
             (check (hash-get r1 "invalidated_nodes") => (hash-get r2 "invalidated_nodes"))
             (check (hash-get r1 "pic_eligible_nodes") => (hash-get r2 "pic_eligible_nodes"))
             (check (and (member "b" (hash-get r1 "invalidated_nodes")) #t) => #t)
-            (check (and (member "indep" (hash-get r1 "pic_eligible_nodes")) #t) => #t)))))))
+            (check (and (member "indep" (hash-get r1 "pic_eligible_nodes")) #t) => #t)
+            ;; Exact CAS memo: 1st call missed, 2nd identical EDB call hit!
+            (let ((ms1 (c4-ascent-memo-stats)))
+              (check (hash-get ms1 "memo_misses") => 1)
+              (check (hash-get ms1 "memo_hits") => 1))
+            ;; Changing `mutated_ids` MUST miss cache and return empty invalidation set
+            (let-values (((_p3 r3) (graph-kv-compile-request! store req-clean 1 "1:0:1:16" #t '() scope)))
+              (check (hash-get r3 "invalidated_nodes") => '())
+              (let ((ms2 (c4-ascent-memo-stats)))
+                (check (hash-get ms2 "memo_misses") => 2)
+                (check (hash-get ms2 "memo_hits") => 1)))))))))
