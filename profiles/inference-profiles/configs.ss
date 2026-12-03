@@ -15,11 +15,13 @@
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/types/object-contract diagnose)
         "runtime-core.ss"
+        "kernel-profile.ss"
         "types.ss")
 
 (export ModelConfig.
         HardwareConfig.
         KernelDispatchConfig.
+        KernelProfile.
         ServingConfig.
         ConcurrencyConfig.
         MemoryEnvelopeConfig.
@@ -29,6 +31,7 @@
         compose-bundle
         validate-bundle
         explain-bundle
+        lower-kernel-profile
         lower-bundle
         patch-bundle)
 
@@ -65,6 +68,17 @@
   profile-id: 'portable-cpu-dispatch
   silicon-target: 'cpu-simd
   dispatch-rules: +portable-cpu-rules+)
+
+(.def KernelProfile.
+  profile-id: 'default-kernel-profile
+  backend: 'portable-cpu
+  silicon-target: 'cpu-simd
+  state-kind: 'any
+  weight-dtype: 'any
+  dispatch-rules: +portable-cpu-rules+
+  staged-specs: '()
+  require-audit-0ulp?: #t
+  max-sram-bytes: 32768)
 
 (.def ServingConfig.
   profile-id: 'serving-audit-0ulp
@@ -172,6 +186,23 @@
       (unless (element? ProfileBundleContract derived)
         (error "Derived ProfileBundle violated contract" (diagnose ProfileBundleContract derived)))))
     derived))
+
+;; Lower any `KernelProfile.` / `KernelDispatchConfig.` POO object to zero-POO AOT `kernel-profile-desc`.
+(def (lower-kernel-profile kp) => kernel-profile-desc
+  (unless (or (element? KernelProfileContract kp)
+              (element? KernelDispatchProfileContract kp))
+    (error "Invalid KernelProfile config" (diagnose KernelProfileContract kp)))
+  (let* ((pid    (.@ kp profile-id))
+         (stgt   (.@ kp silicon-target))
+         (rules  (.@ kp dispatch-rules))
+         (bk     (with-catch (lambda (_e) 'portable-cpu) (lambda () (.@ kp backend))))
+         (sk-sym (with-catch (lambda (_e) 'any) (lambda () (.@ kp state-kind))))
+         (sk     (if (eq? sk-sym 'any) -1 (state-kind-sym->code sk-sym)))
+         (wd     (with-catch (lambda (_e) 'any) (lambda () (.@ kp weight-dtype))))
+         (specs  (with-catch (lambda (_e) '())  (lambda () (.@ kp staged-specs))))
+         (req0?  (with-catch (lambda (_e) #f)   (lambda () (.@ kp require-audit-0ulp?))))
+         (sram   (with-catch (lambda (_e) 32768) (lambda () (.@ kp max-sram-bytes)))))
+    (make-kernel-profile-desc pid bk stgt sk wd rules specs req0? sram)))
 
 ;; Lower any `ProfileBundleContract`-conforming config to zero-POO AOT `compiled-runtime-profile`.
 (def (lower-bundle bundle) => compiled-runtime-profile

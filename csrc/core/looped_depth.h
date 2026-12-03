@@ -117,8 +117,10 @@ struct kont_looped_adapter {
     kont_loop_layer_lora_t  *coda_lora; /* [coda_lora_layers] */
 };
 
-void    kont_looped_adapter_destroy(struct kont_looped_adapter *ad);
-int32_t kont_looped_adapter_refold(struct kont_looped_adapter *ad);
+void      kont_looped_adapter_destroy(struct kont_looped_adapter *ad);
+int32_t   kont_looped_adapter_refold(struct kont_looped_adapter *ad);
+float    *kont_looped_alloc_shared_f32(size_t n);
+uint16_t *kont_looped_alloc_shared_u16(size_t n);
 
 /* Exact CPU 0-ULP forward operators matching Scheme Reference Oracles bit-for-bit. */
 void kont_looped_workspace_entry_f32(const kont_workspace_entry_t *ws, uint32_t p_idx,

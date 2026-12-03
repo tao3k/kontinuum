@@ -530,6 +530,13 @@ int kont_metal_q2t_encode_fused_multi_b1_off(kont_metal_runtime_t *rt, kont_meta
         scs[i] = (uint64_t)Ns[i] * (uint64_t)nb * 16ULL;
         total_n += Ns[i];
     }
+    if (!all_q2t && all_ptq1 && deterministic_gemm) {
+        for (uint32_t i = 0u; i < n_outs; ++i) {
+            rws[i] = (roffs[i] == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufWs[i], Ns[i], K) : bufWs[i];
+        }
+        return kont_metal_ptq1_x3_encode_strict_multi_raw(rt, enc, bufA, n_outs, rws, roffs, bufCs, ns, B, K);
+    }
+    if (B != 1u) return 0;
     host_q2t_multi_params_t p = {
         B, K, nb, n_outs, ns[0], ns[1], ns[2], ns[3], scs[0], scs[1], scs[2], scs[3]
     };

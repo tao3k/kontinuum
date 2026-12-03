@@ -5,7 +5,8 @@
 (import :std/test
         :clan/poo/object
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core)
+        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile)
 (export inference-profiles-test)
 
 (def inference-profiles-test
@@ -167,4 +168,55 @@
                         0 0
                         (cdr (assq 'kdt-digest digests))
                         (cdr (assq 'policy-digest digests))
-                        #t)) => #t)))))))
+                        #t)) => #t)))))
+
+    (test-case "Objectified KernelProfile. & Platform POO Delta Extensions (macOS Apple Silicon + CUDA)"
+      (let* ((mod        (.get Profiles inference-profiles))
+             (plat       (.get Profiles platforms))
+             (q35-mod    (.get Models qwen35))
+             (m27b       (.get q35-mod Qwen35Profile.))
+             (kp-base    (.get mod KernelProfile.))
+             (lower-kp   (.get mod lower-kernel-profile))
+             (lower-b    (.get mod lower-bundle))
+             (hw-base    (.get mod HardwareConfig.))
+             (srv-base   (.get mod ServingConfig.))
+             (bundle-0   (.get mod ProfileBundle.))
+             (mac-hyb    (.get plat MacOSAppleSiliconHybridSsmKernelProfile.))
+             (mac-ptq1   (.get plat MacOSAppleSiliconPtq1RawKernelProfile.))
+             (cuda-sm90  (.get plat CudaSm90KernelProfile.)))
+        ;; Neutral base KernelProfile. stays 100% hardware-agnostic (zero apple8 hardcoding)
+        (check (.@ kp-base backend) => 'portable-cpu)
+        (check (.@ kp-base silicon-target) => 'cpu-simd)
+        (check (.@ kp-base staged-specs) => '())
+        ;; Platform POO delta inheritance extends KernelProfile. cleanly
+        (let ((d-hyb  (lower-kp mac-hyb))
+              (d-ptq1 (lower-kp mac-ptq1))
+              (d-sm90 (lower-kp cuda-sm90)))
+          (check (kernel-profile-desc-id d-hyb) => 'apple8-hybrid-ssm)
+          (check (kernel-profile-desc-backend d-hyb) => 'apple-metal)
+          (check (>= (length (kernel-profile-desc-staged-specs d-hyb)) 12) => #t)
+          (check (kernel-profile-desc-id d-ptq1) => 'apple8-ptq1-raw)
+          (check (kernel-profile-desc-require-audit-0ulp? d-ptq1) => #t)
+          (check (length (kernel-profile-desc-staged-specs d-ptq1)) => 2)
+          (check (kernel-profile-desc-id d-sm90) => 'cuda-sm90)
+          (check (kernel-profile-desc-backend d-sm90) => 'cuda)
+          (check (>= (length (kernel-profile-desc-staged-specs d-sm90)) 7) => #t)
+          ;; Direct POO `.mix` delta override lowers deterministically
+          (let* ((mac-custom (.mix (.o profile-id: 'apple8-m2pro-custom-ptq1) mac-ptq1))
+                 (d-custom   (lower-kp mac-custom)))
+            (check (kernel-profile-desc-id d-custom) => 'apple8-m2pro-custom-ptq1)
+            (check (not (= (kernel-profile-digest-fnv64 d-custom)
+                           (kernel-profile-digest-fnv64 d-ptq1))) => #t))
+          ;; Platform KernelProfile. plugs straight into ProfileBundle. (`extra-fields: 'delegate`)
+          (let* ((hw-m2pro (.mix (.o profile-id: 'apple8-m2pro-32gb
+                                     backend: 'apple-metal
+                                     silicon-target: 'apple8-m2pro)
+                                 hw-base))
+                 (bundle   (.mix (.o model-profile: m27b
+                                     hardware-profile: hw-m2pro
+                                     kernel-profile: mac-hyb
+                                     serving-profile: srv-base)
+                                 bundle-0))
+                 (cp       (lower-b bundle)))
+            (check (compiled-runtime-profile-require-audit-0ulp? cp) => #t)
+            (check (> (compiled-runtime-profile-bundle-digest cp) 0) => #t)))))))

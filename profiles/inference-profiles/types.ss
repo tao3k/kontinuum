@@ -10,17 +10,22 @@
         (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol Object List element?)
         (only-in :clan/poo/number Integer)
         :clan/poo/types/object-contract
-        "runtime-core.ss")
+        "runtime-core.ss"
+        "kernel-profile.ss")
 
 (export SlotSpecList
         ProfileCatalogObject
         CompiledRuntimeProfileType
+        StagedKernelSpecType
+        KernelProfileDescType
         ModelRuntimeConfigContract
         ModelRuntimeConfigType
         HardwareProfileContract
         HardwareProfileConfigType
         KernelDispatchProfileContract
         KernelDispatchProfileConfigType
+        KernelProfileContract
+        KernelProfileConfigType
         ServingProfileContract
         ServingProfileConfigType
         ConcurrencyProfileContract
@@ -44,6 +49,12 @@
 
 (define-type (KernelDispatchRuleType @ Type.)
   .element?: kernel-dispatch-rule?)
+
+(define-type (StagedKernelSpecType @ Type.)
+  .element?: staged-kernel-spec?)
+
+(define-type (KernelProfileDescType @ Type.)
+  .element?: kernel-profile-desc?)
 
 (define-type StateKindSym
   (Or (Exactly 'paged-kv) (Exactly 'mla-latent) (Exactly 'ssm-snapshot)))
@@ -107,6 +118,20 @@
        (.o profile-id: Symbol
            silicon-target: Symbol
            dispatch-rules: (List KernelDispatchRuleType))))
+
+(def KernelProfileContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.kernel-profile-config
+       responsibilities:
+       (.o profile-id: Symbol
+           backend: BackendSym
+           silicon-target: Symbol
+           state-kind: Symbol
+           weight-dtype: Symbol
+           dispatch-rules: (List KernelDispatchRuleType)
+           staged-specs: (List StagedKernelSpecType)
+           require-audit-0ulp?: Bool
+           max-sram-bytes: Integer)))
 
 (def ServingProfileContract
   (.cc ObjectContract.
@@ -194,6 +219,8 @@
   .element?: (lambda (x) (element? HardwareProfileContract x)))
 (define-type (KernelDispatchProfileConfigType @ Type.)
   .element?: (lambda (x) (element? KernelDispatchProfileContract x)))
+(define-type (KernelProfileConfigType @ Type.)
+  .element?: (lambda (x) (element? KernelProfileContract x)))
 (define-type (ServingProfileConfigType @ Type.)
   .element?: (lambda (x) (element? ServingProfileContract x)))
 (define-type (ConcurrencyProfileConfigType @ Type.)
@@ -203,13 +230,16 @@
 (define-type (GovernanceFloorConfigType @ Type.)
   .element?: (lambda (x) (element? GovernanceFloorContract x)))
 
+(define-type KernelProfileOrDispatchType
+  (Or KernelDispatchProfileConfigType KernelProfileConfigType))
+
 (def ProfileBundleContract
   (.cc ObjectContract.
        identity: 'kontinuum.profile-bundle-config
        responsibilities:
        (.o model-profile: ModelRuntimeConfigType
            hardware-profile: HardwareProfileConfigType
-           kernel-profile: KernelDispatchProfileConfigType
+           kernel-profile: KernelProfileOrDispatchType
            serving-profile: ServingProfileConfigType
            concurrency-profile: ConcurrencyProfileConfigType
            memory-envelope: MemoryEnvelopeConfigType
@@ -234,6 +264,7 @@
                ModelConfig.: [ModelRuntimeConfigType]
                HardwareConfig.: [HardwareProfileConfigType]
                KernelDispatchConfig.: [KernelDispatchProfileConfigType]
+               KernelProfile.: [KernelProfileConfigType]
                ServingConfig.: [ServingProfileConfigType]
                ConcurrencyConfig.: [ConcurrencyProfileConfigType]
                MemoryEnvelopeConfig.: [MemoryEnvelopeConfigType]
@@ -243,12 +274,14 @@
                derive-config:
                  [(.cc Function. inputs: [Object SlotSpecList] outputs: [Object])]
                compose-bundle:
-                 [(.cc Function. inputs: [ModelRuntimeConfigType HardwareProfileConfigType KernelDispatchProfileConfigType ServingProfileConfigType GovernanceFloorConfigType]
+                 [(.cc Function. inputs: [ModelRuntimeConfigType HardwareProfileConfigType KernelProfileOrDispatchType ServingProfileConfigType GovernanceFloorConfigType]
                        outputs: [ProfileBundleConfigType])]
                validate-bundle:
                  [(.cc Function. inputs: [ProfileBundleConfigType] outputs: [BundleValidationResult])]
                explain-bundle:
                  [(.cc Function. inputs: [ProfileBundleConfigType] outputs: [SlotSpecList])]
+               lower-kernel-profile:
+                 [(.cc Function. inputs: [KernelProfileConfigType] outputs: [KernelProfileDescType])]
                lower-bundle:
                  [(.cc Function. inputs: [ProfileBundleConfigType] outputs: [CompiledRuntimeProfileType])]
                patch-bundle:

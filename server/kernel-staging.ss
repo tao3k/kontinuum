@@ -2,25 +2,30 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Live Scheme MSL Staging Cache, Isolated 0-ULP Qualification & PSO Promotion
+;;; Profile-Driven Live GPU-DSL / MSL Staging, Isolated 0-ULP Qualification & PSO Promotion
 ;;; (`server/kernel-staging.ss`):
-;;;   Bridges `kernel/tile-pipeline/msl-staging.ss` with `runtime/evolution/engine.ss`
-;;;   and `kontinuum-serve` startup / `/health` / `/metrics`.
-;;;
-;;;   Pipeline:
-;;;     Scheme S-expr IR -> specialized MSL source -> `.cache/msl-staging/` CAS disk
-;;;     cache (atomic write) -> `evolution-engine-admit!` (isolated OS subprocess
-;;;     `kontinuum-metal-eval-worker` 0-ULP qualification + read-only integrity guard)
-;;;     -> atomic live Metal PSO swap (`c-kont-metal-promote-certified-pso`).
+;;;   Zero hardcoded model-size functions and zero `if/else` architecture branching.
+;;;   Consumes any objectified `kernel-profile-desc` (`profiles/inference-profiles/kernel-profile.ss`,
+;;;   lowered from POO `KernelProfile.` or resolved via `resolve-kernel-profile-for-model`),
+;;;   synthesizes its declared `staged-kernel-spec` list through an extensible O(1)
+;;;   `op-key -> synthesizer` table, CAS-caches artifacts under `.cache/msl-staging/`,
+;;;   qualifies promotable kernels in isolated OS subprocess `kontinuum-metal-eval-worker`,
+;;;   and atomically promotes certified 0-ULP PSOs.
 
 (import :tao3k/kontinuum/csrc/ffi
+        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile
+        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
+        :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/runtime/evolution/engine
         :tao3k/kontinuum/server/serve-types)
 
-(export stage-and-promote-model-kernels!
+(export register-kernel-spec-synthesizer!
+        synthesize-kernel-profile
+        stage-and-promote-kernel-profile!
+        stage-and-promote-model-kernels!
         stage-and-promote-27b-q2t-kernels!
         stage-server-kernels!
         staged-kernels-health-payload
@@ -41,38 +46,114 @@
   (set! *staged-kernels-state* #f)
   (void))
 
+;;; =========================================================================
+;;; 1. Extensible O(1) `staged-kernel-spec` Synthesizer Table (Zero `if/else`)
+;;; =========================================================================
+
+(def %kernel-spec-synthesizers (make-hash-table-eq))
+
+(def (register-kernel-spec-synthesizer! (op-key : :symbol) (fn : :procedure)) => :void
+  (hash-put! %kernel-spec-synthesizers op-key fn)
+  (void))
+
+(begin
+  (register-kernel-spec-synthesizer! 'rmsnorm-f32
+    (lambda (tgt dim _bm prom?)
+      (if (gpu-target-is-cuda? tgt)
+        (gpu-kernel->staged-msl (stage-gpu-rmsnorm-f32 tgt dim) prom?)
+        (stage-msl-rmsnorm-f32 dim))))
+  (register-kernel-spec-synthesizer! 'residual-rmsnorm-f32
+    (lambda (tgt dim _bm prom?)
+      (if (gpu-target-is-cuda? tgt)
+        (gpu-kernel->staged-msl (stage-gpu-residual-rmsnorm-f32 tgt dim) prom?)
+        (stage-msl-residual-rmsnorm-f32 dim))))
+  (register-kernel-spec-synthesizer! 'head-rmsnorm-f32
+    (lambda (tgt dim _bm prom?)
+      (if (gpu-target-is-cuda? tgt)
+        (gpu-kernel->staged-msl (stage-gpu-head-rmsnorm-f32 tgt dim) prom?)
+        (stage-msl-head-rmsnorm-f32 dim))))
+  (register-kernel-spec-synthesizer! 'flash-gqa-s8-merge
+    (lambda (_tgt dim _bm _prom?) (stage-msl-flash-gqa-s8-merge dim 64)))
+  (register-kernel-spec-synthesizer! 'rmsnorm-fwht-f32
+    (lambda (_tgt dim _bm _prom?) (stage-msl-rmsnorm-fwht-fused dim 0)))
+  (register-kernel-spec-synthesizer! 'residual-rmsnorm-fwht-f32
+    (lambda (_tgt dim _bm _prom?) (stage-msl-residual-rmsnorm-fwht-fused dim 0)))
+  (register-kernel-spec-synthesizer! 'gdn-v-perm-fwht-f32
+    (lambda (_tgt dim _bm _prom?) (stage-msl-gdn-v-perm-fwht-fused dim 0)))
+  (register-kernel-spec-synthesizer! 'sigmoid-gate-fwht-f32
+    (lambda (_tgt dim _bm _prom?) (stage-msl-sigmoid-gate-fwht-fused dim 0)))
+  (register-kernel-spec-synthesizer! 'fwht-f32
+    (lambda (_tgt dim _bm _prom?) (stage-msl-fwht-f32 dim 0)))
+  (register-kernel-spec-synthesizer! 'q4-amx-8x64
+    (lambda (tgt dim _bm prom?)
+      (compose-msl-tile-kernel 'q4_0 'amx-8x64 'identity tgt dim prom?)))
+  (register-kernel-spec-synthesizer! 'q2t-gemm-bm-0ulp
+    (lambda (tgt dim bm prom?)
+      (gpu-kernel->staged-msl (stage-gpu-q2t-gemm-bm-0ulp tgt bm dim) prom?)))
+  (register-kernel-spec-synthesizer! 'q2t-fused-swiglu-bm-0ulp
+    (lambda (tgt dim bm prom?)
+      (gpu-kernel->staged-msl (stage-gpu-q2t-fused-swiglu-bm-0ulp tgt bm dim) prom?)))
+  (register-kernel-spec-synthesizer! 'ptq1-gemm-bm-0ulp
+    (lambda (tgt dim bm prom?)
+      (gpu-kernel->staged-msl (stage-gpu-ptq1-gemm-bm-0ulp tgt bm dim) prom?)))
+  (register-kernel-spec-synthesizer! 'ptq1-fused-swiglu-bm-0ulp
+    (lambda (tgt dim bm prom?)
+      (gpu-kernel->staged-msl (stage-gpu-ptq1-fused-swiglu-bm-0ulp tgt bm dim) prom?))))
+
+(def (%resolve-spec-dim (role : :symbol) (geom : :list)) => :fixnum
+  (let ((p (assq role geom)))
+    (if (and p (fixnum? (cdr p))) (cdr p) 0)))
+
+(def (synthesize-kernel-profile (kp : kernel-profile-desc) (geom : :list) (bm-override : :fixnum := 0))
+  => :list
+  (using (k kp :- kernel-profile-desc)
+    (let lp ((specs k.staged-specs) (acc '()))
+      (if (null? specs)
+        (reverse acc)
+        (using (s (car specs) :- staged-kernel-spec)
+          (let* ((synth (hash-get %kernel-spec-synthesizers s.op-key))
+                 (dim   (%resolve-spec-dim s.dim-role geom))
+                 (bm    (if (fx> bm-override 0) bm-override s.bm))
+                 (ok?   (and synth
+                             (fx>= dim s.min-dim)
+                             (fx> s.dim-align 0)
+                             (fx= (fxmodulo dim s.dim-align) 0))))
+            (lp (cdr specs)
+                (if ok?
+                  (cons (cons (synth k.silicon-target dim bm s.promotable?) bm) acc)
+                  acc))))))))
+
+;;; =========================================================================
+;;; 2. Atomic CAS Artifact & Receipt Persistence
+;;; =========================================================================
+
 (def (ensure-staging-cache-dir! (dir : :string)) => :boolean
   (with-catch
     (lambda (_e) #f)
     (lambda ()
-      (unless (file-exists? dir)
-        (create-directory* dir))
+      (unless (file-exists? dir) (create-directory* dir))
       #t)))
 
-(def (write-cas-msl-artifact! (cache-dir : :string) (k : staged-msl-kernel))
-  => :boolean
+(def (write-cas-msl-artifact! (cache-dir : :string) (k : staged-msl-kernel)) => :boolean
   (using (sk k :- staged-msl-kernel)
     (let* ((msl-path (string-append cache-dir "/" sk.cache-key ".msl"))
            (hit?     (file-exists? msl-path)))
       (unless hit?
         (when (ensure-staging-cache-dir! cache-dir)
           (let ((tmp (string-append msl-path ".tmp")))
-            (with-catch
-              (lambda (_e) (void))
+            (with-catch (lambda (_e) (void))
               (lambda ()
                 (call-with-output-file tmp (lambda (p) (display sk.msl-source p)))
                 (rename-file tmp msl-path))))))
       hit?)))
 
 (def (write-cas-receipt! (cache-dir : :string) (k : staged-msl-kernel)
-                         (status : :string) (base-us : :integer) (cand-us : :integer))
-  => :void
+                         (status : :string) (base-us : :integer) (cand-us : :integer)) => :void
   (using (sk k :- staged-msl-kernel)
     (when (ensure-staging-cache-dir! cache-dir)
       (let* ((rcpt-path (string-append cache-dir "/" sk.cache-key ".receipt"))
              (tmp       (string-append rcpt-path ".tmp")))
-        (with-catch
-          (lambda (_e) (void))
+        (with-catch (lambda (_e) (void))
           (lambda ()
             (call-with-output-file tmp
               (lambda (p)
@@ -84,176 +165,140 @@
                 (display "candidate_us=" p) (display cand-us p) (newline p)))
             (rename-file tmp rcpt-path)))))))
 
+;;; =========================================================================
+;;; 3. Universal Profile-Driven Staging & Subprocess 0-ULP Promotion Engine
+;;; =========================================================================
+
+(def (stage-and-promote-kernel-profile! (kp : kernel-profile-desc)
+                                        (evo-engine : evolution-engine)
+                                        (geom : :list)
+                                        (enable-promote? : :boolean := #t)
+                                        (cache-dir : :string := ".cache/msl-staging")
+                                        (bm-override : :fixnum := 0)
+                                        (backend-str : :string := ""))
+  (using (k kp :- kernel-profile-desc)
+    (let* ((bk         (if (fx> (string-length backend-str) 0)
+                         backend-str
+                         (if (eq? k.backend 'apple-metal) "metal" (symbol->string k.backend))))
+           (is-metal?  (and (string=? bk "metal") (fx= (c-kont-backend-available "metal") 1)))
+           (suite      (synthesize-kernel-profile kp geom bm-override))
+           (p1         (hash ("weights_id" 1) ("prefix_layer" 0) ("numeric_mode" 1) ("kv_layout" 16)))
+           (promoted   0)
+           (rejected   0)
+           (cache-hits 0)
+           (receipts   '()))
+      (for-each
+        (lambda (entry)
+          (let ((sk (car entry))
+                (bm (cdr entry)))
+            (using (s sk :- staged-msl-kernel)
+              (let ((hit? (write-cas-msl-artifact! cache-dir s)))
+                (when hit? (set! cache-hits (fx+ cache-hits 1)))
+                (if (and enable-promote? is-metal? s.promotable?)
+                  (let* ((ep-snap (evolution-engine-epoch-snapshot evo-engine))
+                         (cur-ep  (or (hash-get ep-snap "epoch_id") 1))
+                         (req     (hash ("artifact_sha256" (string-append "staged-" s.cache-key))
+                                        ("expected_epoch" cur-ep)
+                                        ("trust_domain" "native-prod")
+                                        ("certified" #t)
+                                        ("producer_digest" p1)
+                                        ("kv_root" (hash ("producer_digest" p1)
+                                                         ("token_count" 4096)
+                                                         ("readable" #t)))
+                                        ("eval_op" s.op)
+                                        ("eval_dim" s.dim)
+                                        ("eval_batch" bm)
+                                        ("eval_timeout_s" 20)
+                                        ("msl_source" s.msl-source)
+                                        ("msl_fn_name" s.fn-name)))
+                         (res     (evolution-engine-admit! evo-engine req))
+                         (prom?   (eq? (hash-get res "metal_pso_promoted") #t))
+                         (mq      (hash-get res "metal_qualification"))
+                         (comp-us (if (hash-table? mq) (or (hash-get mq "compile_us") 0) 0))
+                         (base-us (if (hash-table? mq) (or (hash-get mq "baseline_us") 0) 0))
+                         (cand-us (if (hash-table? mq) (or (hash-get mq "candidate_us") 0) 0))
+                         (st-str  (or (hash-get res "status") "unknown")))
+                    (if prom?
+                      (set! promoted (fx+ promoted 1))
+                      (set! rejected (fx+ rejected 1)))
+                    (write-cas-receipt! cache-dir s st-str base-us cand-us)
+                    (set! receipts
+                      (cons (hash ("op" s.op) ("fn" s.fn-name) ("dim" s.dim)
+                                  ("digest" s.digest-hex) ("cache_hit" hit?)
+                                  ("promoted" prom?) ("status" st-str)
+                                  ("compile_us" comp-us) ("baseline_us" base-us)
+                                  ("candidate_us" cand-us))
+                            receipts)))
+                  (set! receipts
+                    (cons (hash ("op" s.op) ("fn" s.fn-name) ("dim" s.dim)
+                                ("digest" s.digest-hex) ("cache_hit" hit?)
+                                ("promoted" #f)
+                                ("status" (if s.promotable? "synthesized-standby" "synthesized-artifact"))
+                                ("compile_us" 0) ("baseline_us" 0) ("candidate_us" 0))
+                          receipts)))))))
+        suite)
+      (hash ("enabled" (and enable-promote? is-metal?))
+            ("kernel_profile_id" (symbol->string k.id))
+            ("kernel_profile_digest" (number->string (kernel-profile-digest-fnv64 kp) 16))
+            ("backend" bk)
+            ("cache_dir" cache-dir)
+            ("synthesized" (length suite))
+            ("promoted" promoted)
+            ("rejected" rejected)
+            ("cache_hits" cache-hits)
+            ("algebraic_tile_combinations"
+             (fx* (length +tile-dequant-axes+)
+                  (fx* (length +tile-accum-axes+)
+                       (length +tile-epilogue-axes+))))
+            ("metal_pso_generation" (c-kont-metal-pso-generation))
+            ("kernels" (reverse receipts))))))
+
+;;; Pure immutable selection over platform KernelProfile values (zero mutable registries).
+(def %platform-kernel-profile-table
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "metal:0"  +kernel-profile-apple8-gqa+)
+    (hash-put! ht "metal:2"  +kernel-profile-apple8-hybrid-ssm+)
+    (hash-put! ht "metal:-1" +kernel-profile-apple8-base+)
+    (hash-put! ht "cuda:-1"  +kernel-profile-cuda-sm89+)
+    (hash-put! ht "cpu:-1"   +kernel-profile-portable-cpu+)
+    ht))
+
+(def (select-platform-kernel-profile (backend : :string) (state-kind : :fixnum))
+  => kernel-profile-desc
+  (or (hash-get %platform-kernel-profile-table (string-append backend ":" (number->string state-kind)))
+      (hash-get %platform-kernel-profile-table (string-append backend ":-1"))
+      +kernel-profile-portable-cpu+))
+
+;;; Resolve the platform `kernel-profile-desc` for `(engine, model)` and stage/promote it.
 (def (stage-and-promote-model-kernels! engine
                                        model
                                        (evo-engine : evolution-engine)
                                        (enable-promote? : :boolean := #t)
                                        (cache-dir : :string := ".cache/msl-staging"))
   (let* ((backend    (c-kont-engine-backend-name engine))
-         (is-metal?  (string=? backend "metal"))
          (hidden-dim (c-kont-model-hidden-dim model))
-         (head-dim   (c-kont-model-head-dim model))
+         (raw-hd     (c-kont-model-head-dim model))
          (state-kind (c-kont-model-state-kind model))
+         (head-dim   (if (fx> raw-hd 0) raw-hd (if (fx= state-kind 2) 256 128)))
          (n-heads    (if (fx= state-kind 0) 8 0))
-         (suite      (let* ((base (stage-msl-suite-for-model hidden-dim n-heads state-kind head-dim))
-                            (with-q4 (if (and (fx>= hidden-dim 64) (fx= (fxmodulo hidden-dim 64) 0))
-                                       (append base
-                                               (list (compose-msl-tile-kernel
-                                                       'q4_0 'amx-8x64 'identity 'apple8-m2pro hidden-dim #t)))
-                                       base)))
-                       (if (and (fx= state-kind 2)
-                                (fx>= hidden-dim 128)
-                                (fx= (fxmodulo hidden-dim 128) 0))
-                         (append with-q4
-                                 (list (gpu-kernel->staged-msl
-                                         (stage-gpu-q2t-gemm-bm-0ulp 'apple8-m2pro 8 hidden-dim) #t)
-                                       (gpu-kernel->staged-msl
-                                         (stage-gpu-q2t-fused-swiglu-bm-0ulp 'apple8-m2pro 8 hidden-dim) #t)
-                                       (gpu-kernel->staged-msl
-                                         (stage-gpu-ptq1-gemm-bm-0ulp 'apple8-m2pro 8 hidden-dim) #f)
-                                       (gpu-kernel->staged-msl
-                                         (stage-gpu-ptq1-fused-swiglu-bm-0ulp 'apple8-m2pro 8 hidden-dim) #f)))
-                         with-q4)))
-         (p1         (hash ("weights_id" 1) ("prefix_layer" 0) ("numeric_mode" 1) ("kv_layout" 16)))
-         (promoted   0)
-         (rejected   0)
-         (cache-hits 0)
-         (receipts   '()))
-    (for-each
-      (lambda (k)
-        (using (sk k :- staged-msl-kernel)
-          (let ((hit? (write-cas-msl-artifact! cache-dir sk)))
-            (when hit? (set! cache-hits (fx+ cache-hits 1)))
-            (if (and enable-promote? is-metal? sk.promotable?)
-              (let* ((ep-snap (evolution-engine-epoch-snapshot evo-engine))
-                     (cur-ep  (or (hash-get ep-snap "epoch_id") 1))
-                     (req     (hash ("artifact_sha256" (string-append "staged-" sk.cache-key))
-                                    ("expected_epoch" cur-ep)
-                                    ("trust_domain" "native-prod")
-                                    ("certified" #t)
-                                    ("producer_digest" p1)
-                                    ("kv_root" (hash ("producer_digest" p1)
-                                                     ("token_count" 4096)
-                                                     ("readable" #t)))
-                                    ("eval_op" sk.op)
-                                    ("eval_dim" sk.dim)
-                                    ("eval_batch" 8)
-                                    ("eval_timeout_s" 20)
-                                    ("msl_source" sk.msl-source)
-                                    ("msl_fn_name" sk.fn-name)))
-                     (res     (evolution-engine-admit! evo-engine req))
-                     (prom?   (eq? (hash-get res "metal_pso_promoted") #t))
-                     (mq      (hash-get res "metal_qualification"))
-                     (comp-us (if (hash-table? mq) (or (hash-get mq "compile_us") 0) 0))
-                     (base-us (if (hash-table? mq) (or (hash-get mq "baseline_us") 0) 0))
-                     (cand-us (if (hash-table? mq) (or (hash-get mq "candidate_us") 0) 0))
-                     (st-str  (or (hash-get res "status") "unknown")))
-                (if prom?
-                  (set! promoted (fx+ promoted 1))
-                  (set! rejected (fx+ rejected 1)))
-                (write-cas-receipt! cache-dir sk st-str base-us cand-us)
-                (set! receipts
-                  (cons (hash ("op" sk.op)
-                              ("fn" sk.fn-name)
-                              ("dim" sk.dim)
-                              ("digest" sk.digest-hex)
-                              ("cache_hit" hit?)
-                              ("promoted" prom?)
-                              ("status" st-str)
-                              ("compile_us" comp-us)
-                              ("baseline_us" base-us)
-                              ("candidate_us" cand-us))
-                        receipts)))
-              (set! receipts
-                (cons (hash ("op" sk.op)
-                            ("fn" sk.fn-name)
-                            ("dim" sk.dim)
-                            ("digest" sk.digest-hex)
-                            ("cache_hit" hit?)
-                            ("promoted" #f)
-                            ("status" (if sk.promotable? "synthesized-standby" "synthesized-artifact"))
-                            ("compile_us" 0)
-                            ("baseline_us" 0)
-                            ("candidate_us" 0))
-                      receipts))))))
-      suite)
-    (let ((summary (hash ("enabled" (and enable-promote? is-metal?))
-                         ("backend" backend)
-                         ("cache_dir" cache-dir)
-                         ("synthesized" (length suite))
-                         ("promoted" promoted)
-                         ("rejected" rejected)
-                         ("cache_hits" cache-hits)
-                         ("algebraic_tile_combinations"
-                          (fx* (length +tile-dequant-axes+)
-                               (fx* (length +tile-accum-axes+)
-                                    (length +tile-epilogue-axes+))))
-                         ("metal_pso_generation" (c-kont-metal-pso-generation))
-                         ("kernels" (reverse receipts)))))
-      (set! *staged-kernels-state* summary)
-      summary)))
+         (kp         (select-platform-kernel-profile backend state-kind))
+         (geom       (list (cons 'hidden hidden-dim)
+                           (cons 'head head-dim)
+                           (cons 'n-heads n-heads)))
+         (summary    (stage-and-promote-kernel-profile!
+                       kp evo-engine geom enable-promote? cache-dir 0 backend)))
+    (set! *staged-kernels-state* summary)
+    summary))
 
-;;; Stage, CAS-cache, subprocess-qualify, and atomically promote Typed-AST 27B
-;;; Split-SoA Q2T kernels (`q2t_gemm_bm_0ulp` + `q2t_fused_swiglu_bm_0ulp`).
+;;; Delegating convenience wrapper onto immutable `+kernel-profile-apple8-q2t+` overlay.
 (def (stage-and-promote-27b-q2t-kernels! (evo-engine : evolution-engine)
                                          (k-dim : :fixnum := 5120)
                                          (bm : :fixnum := 8)
                                          (cache-dir : :string := ".cache/msl-staging"))
-  (let* ((is-metal?  (fx= (c-kont-backend-available "metal") 1))
-         (suite      (list (gpu-kernel->staged-msl
-                             (stage-gpu-q2t-gemm-bm-0ulp 'apple8-m2pro bm k-dim) #t)
-                           (gpu-kernel->staged-msl
-                             (stage-gpu-q2t-fused-swiglu-bm-0ulp 'apple8-m2pro bm k-dim) #t)))
-         (p1         (hash ("weights_id" 1) ("prefix_layer" 0) ("numeric_mode" 1) ("kv_layout" 16)))
-         (promoted   0)
-         (rejected   0)
-         (receipts   '()))
-    (for-each
-      (lambda (k)
-        (using (sk k :- staged-msl-kernel)
-          (let ((hit? (write-cas-msl-artifact! cache-dir sk)))
-            (if is-metal?
-              (let* ((ep-snap (evolution-engine-epoch-snapshot evo-engine))
-                     (cur-ep  (or (hash-get ep-snap "epoch_id") 1))
-                     (req     (hash ("artifact_sha256" (string-append "staged-" sk.cache-key))
-                                    ("expected_epoch" cur-ep)
-                                    ("trust_domain" "native-prod")
-                                    ("certified" #t)
-                                    ("producer_digest" p1)
-                                    ("kv_root" (hash ("producer_digest" p1)
-                                                     ("token_count" 4096)
-                                                     ("readable" #t)))
-                                    ("eval_op" sk.op)
-                                    ("eval_dim" sk.dim)
-                                    ("eval_batch" bm)
-                                    ("eval_timeout_s" 20)
-                                    ("msl_source" sk.msl-source)
-                                    ("msl_fn_name" sk.fn-name)))
-                     (res     (evolution-engine-admit! evo-engine req))
-                     (prom?   (eq? (hash-get res "metal_pso_promoted") #t))
-                     (st-str  (or (hash-get res "status") "unknown")))
-                (if prom?
-                  (set! promoted (fx+ promoted 1))
-                  (set! rejected (fx+ rejected 1)))
-                (set! receipts
-                  (cons (hash ("op" sk.op) ("fn" sk.fn-name) ("dim" sk.dim)
-                              ("cache_hit" hit?) ("promoted" prom?) ("status" st-str))
-                        receipts)))
-              (set! receipts
-                (cons (hash ("op" sk.op) ("fn" sk.fn-name) ("dim" sk.dim)
-                            ("cache_hit" hit?) ("promoted" #f) ("status" "synthesized-standby"))
-                      receipts))))))
-      suite)
-    (hash ("enabled" is-metal?)
-          ("synthesized" (length suite))
-          ("promoted" promoted)
-          ("rejected" rejected)
-          ("metal_pso_generation" (c-kont-metal-pso-generation))
-          ("kernels" (reverse receipts)))))
+  (stage-and-promote-kernel-profile!
+    +kernel-profile-apple8-q2t+ evo-engine (list (cons 'hidden k-dim)) #t cache-dir bm "metal"))
 
-;;; Server startup hook controlled by `KONTINUUM_STAGE_MSL` ("1" activates live
-;;; isolated subprocess 0-ULP qualification + atomic PSO promotion; "0" synthesizes
-;;; standby metadata only so genesis `metal_pso_generation == 0` stays preserved).
+;;; Server startup hook controlled by `KONTINUUM_STAGE_MSL`.
 (def (stage-server-kernels! (st : server-state) (evo-engine : evolution-engine))
   (using (s st :- server-state)
     (let* ((env-on  (getenv "KONTINUUM_STAGE_MSL" "0"))

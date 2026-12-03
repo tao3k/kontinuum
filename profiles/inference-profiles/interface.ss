@@ -28,6 +28,7 @@
           ModelConfig.: impl.ModelConfig.
           HardwareConfig.: impl.HardwareConfig.
           KernelDispatchConfig.: impl.KernelDispatchConfig.
+          KernelProfile.: impl.KernelProfile.
           ServingConfig.: impl.ServingConfig.
           ConcurrencyConfig.: impl.ConcurrencyConfig.
           MemoryEnvelopeConfig.: impl.MemoryEnvelopeConfig.
@@ -37,6 +38,7 @@
           compose-bundle: impl.compose-bundle
           validate-bundle: impl.validate-bundle
           explain-bundle: impl.explain-bundle
+          lower-kernel-profile: impl.lower-kernel-profile
           lower-bundle: impl.lower-bundle
           patch-bundle: impl.patch-bundle))
   features: (.o))

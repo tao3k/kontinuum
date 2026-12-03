@@ -20,6 +20,7 @@
         ModelConfig.
         HardwareConfig.
         KernelDispatchConfig.
+        KernelProfile.
         ServingConfig.
         ConcurrencyConfig.
         MemoryEnvelopeConfig.
@@ -29,6 +30,7 @@
         compose-bundle
         validate-bundle
         explain-bundle
+        lower-kernel-profile
         lower-bundle
         patch-bundle)
 

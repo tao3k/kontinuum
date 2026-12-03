@@ -409,6 +409,18 @@ int kont_metal_ptq1_x3_encode_strict_gemm_raw(kont_metal_runtime_t *rt, id<MTLCo
                                               id<MTLBuffer> bufA, id<MTLBuffer> rawW, uint64_t w_off,
                                               id<MTLBuffer> bufC, uint32_t B, uint32_t N, uint32_t K) {
     if (!rt || !enc || !bufA || !rawW || !bufC || B == 0u || N == 0u || K == 0u || (K & 127u) != 0u) return 0;
+    if (B > 1u && rt->pso_ptq1_gemm_staged_0ulp) {
+        const uint32_t sbm = rt->staged_ptq1_gemm_bm ? rt->staged_ptq1_gemm_bm : 8u;
+        const uint32_t sp_dsl[4] = { B, N, K, K >> 7u };
+        [enc setComputePipelineState:rt->pso_ptq1_gemm_staged_0ulp];
+        [enc setBuffer:bufA offset:0                 atIndex:0];
+        [enc setBuffer:rawW offset:(NSUInteger)w_off atIndex:1];
+        [enc setBuffer:bufC offset:0                 atIndex:2];
+        [enc setBytes:sp_dsl length:sizeof(sp_dsl)   atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((N + 7u) / 8u, (B + sbm - 1u) / sbm, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return 1;
+    }
     const kont_ptq1_strict_psos_t *sp = kont_get_ptq1_strict_psos(rt->device);
     const uint32_t def_slot = (B == 1u) ? (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_0ULP_B1
                             : ((B <= 4u) ? (uint32_t)KONT_KSLOT_M_PTQ1_GEMM_0ULP_B4
@@ -439,6 +451,19 @@ int kont_metal_ptq1_x3_encode_strict_swiglu_raw(kont_metal_runtime_t *rt, id<MTL
                                                 id<MTLBuffer> ru, uint64_t wu_off,
                                                 id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H) {
     if (!rt || !enc || !bufA || !rg || !ru || !bufC || B == 0u || F == 0u || H == 0u || (H & 127u) != 0u) return 0;
+    if (B > 1u && rt->pso_ptq1_swiglu_staged_0ulp) {
+        const uint32_t sbm = rt->staged_ptq1_swiglu_bm ? rt->staged_ptq1_swiglu_bm : 8u;
+        const uint32_t sp_dsl[4] = { B, F, H, H >> 7u };
+        [enc setComputePipelineState:rt->pso_ptq1_swiglu_staged_0ulp];
+        [enc setBuffer:bufA offset:0                  atIndex:0];
+        [enc setBuffer:rg   offset:(NSUInteger)wg_off atIndex:1];
+        [enc setBuffer:ru   offset:(NSUInteger)wu_off atIndex:2];
+        [enc setBuffer:bufC offset:0                  atIndex:3];
+        [enc setBytes:sp_dsl length:sizeof(sp_dsl)    atIndex:4];
+        [enc dispatchThreadgroups:MTLSizeMake((F + 3u) / 4u, (B + sbm - 1u) / sbm, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return 1;
+    }
     const kont_ptq1_strict_psos_t *sp = kont_get_ptq1_strict_psos(rt->device);
     const uint32_t def_slot = (B == 1u) ? (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_0ULP_B1
                             : ((B <= 4u) ? (uint32_t)KONT_KSLOT_M_PTQ1_SWIGLU_0ULP_B4
