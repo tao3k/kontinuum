@@ -1,0 +1,134 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR 0065: Stage XV — Real 27B Roofline Extreme Convergence, Full-Framework Lever Unification & Multi-Session Parallel Execution Roadmap
+#+STATUS: Accepted — Active Parallel Execution (Stage XV-1 Claimed; XV-2 & XV-3 Ready for Concurrent Sessions)
+#+DATE: 2026-12-03
+
+* 1. Context: Real Official 27B Silicon Baseline (=5aa67f0=)
+
+With Stage XIV-C (=5aa67f0=), Kontinuum achieved verified end-to-end serving on
+real official 27B weights on *Apple M2 Pro (32 GB Unified Memory, 200 GB/s peak
+DRAM bandwidth)* with *zero =.q2t= sidecar* (=weight_mem=mmap=, =-768 MiB=):
+- *Base =T=1= (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=, 5.58 GiB, 64L)*:
+  - Direct C11 Metal: =Audit0ULP= *=9.30 / 14.31 / 16.48 tok/s=* (=B=1/4/8=,
+    literal =memcmp == 0=); =FastCommodity= *=11.56 / 14.65 / 16.90 tok/s=*;
+    64L dual-window slice =(48, 56)= =memcmp == 0=.
+  - Live HTTP =kontinuum-serve=:
+    - Strict *4.5 GB (=4608 MiB=)* =FastCommodity= =Q8_0= (=rolling=22=): 3/3
+      HTTP 200, =phys = 263--264 MiB=, =true_uni = 4,203--4,204 MiB= (*4.10 GiB*,
+      =soft=), =crit_rej = 0=, =SHUTDOWN_OK (0, 0, 0)=.
+    - Strict *5.0 GB (=5120 MiB=)* =Audit0ULP= =F32= (=rolling=18=): 3/3 HTTP
+      200 (100% identical outputs), =phys = 260--261 MiB=, =true_uni = 4,523--4,524 MiB=
+      (*4.42 GiB*, =soft=), warm-cache idle auto-evict broke 503 deadlock.
+- *Primary Target =Looped-Qwen3.8-27B= (=v3.1/ckpt_200.safetensors=, 239.8 MiB, =T=3= -> 96L + =LoopCD=)*:
+  - Direct C11 Metal: =Audit0ULP= *=6.62 / 9.32 / 10.30 tok/s=* (=B=1/4/8=,
+    =memcmp == 0=, =B=4/8= beats =FastCommodity= =8.65 / 10.06=), active
+    =phys = 365--378 MiB= (*2.67x* smaller / *-631 MiB* vs prior =1,009 MiB=).
+  - Live HTTP =kontinuum-serve=: 3/3 HTTP 200, =phys = 446 MiB= (*0 MiB drift*),
+    =true_uni = 4,545 / 5,120 MiB= (*4.44 GiB*, =soft=), =SHUTDOWN_OK (0, 0, 0)=.
+
+* 2. Forensic Audit: Six Structural Gaps Between Real Baseline and Hardware Roofline
+
+Comparing live HTTP latencies against direct C11 and Apple M2 Pro's 200 GB/s
+hardware roofline (~160 GB/s cold DRAM ceiling) exposed *six concrete,
+line-verified architectural gaps*:
+
+** Gap 1 (P0 — 3.0--3.8x Hidden Live HTTP Tax): Unthrottled =soft= Governor + Per-Token GPU Drain & Double =5.58 GiB= =mincore()=
+- *Source*: =server/memory-governor.ss:295-325= & =csrc/backends/metal/metal_mmap_pool.m:222-240=.
+- *Root Cause*: =memory-governor-tick!= only applies =interval= throttling when
+  =(fx= cur-lvl 0)= (=normal=). Because a 5.58 GiB 27B model inside a 4.5--5.0 GB
+  envelope operates in *steady-state =lvl = 1 (soft)=* (=4.10--4.44 GiB=), every
+  single scheduler iteration (every decoded token!) executes:
+  1. Two full =5.58 GiB= =mincore()= scans (~365,000 16 KB pages each), AND
+  2. =c-kont-engine-advise-cold-weights(s.engine, 1)= -> =kont_metal_reclaim_idle_gpu_mem()=
+     + =os_unfair_lock= + full-slot =[mc->slots[s].cb waitUntilCompleted]=,
+     stalling the entire Metal command pipeline on every token!
+- *Observed Impact*: Live HTTP ran at =~2.7--3.0 tok/s= (Base) and =~2.4 tok/s=
+  (Looped =T=3=) vs =9.30--11.56 tok/s= and =6.62--7.03 tok/s= direct C11 (*3x--3.8x* tax).
+
+** Gap 2 (P0 — Serialized Slice I/O): SRFI-226 Slice Prefetch Runs *After* Hot Slice Finishes
+- *Source*: =server/layer-slice-continuation.ss:331-390=.
+- *Root Cause*: =make-sliced-step-fiber-thunk= executes =c-kont-engine-batch-exec=
+  synchronously for =seg[i]=, and only *after* GPU completion submits Lane B
+  =F_RDADVISE= for =seg[i+1]= and blocks on =completion-wait!=. Thus NVMe/page-cache
+  prefetch never overlaps with =seg[i]='s ~60 ms GPU execution, and every slice
+  segment incurs a synchronous GPU barrier.
+
+** Gap 3 (P0 — Unclaimed Raw =PTQ1_0= =Audit0ULP= Fusion & AST Emission): Fused SwiGLU/Multi-Proj Gated Off for =det=1= + AST Still Promotes =Q2T=
+- *Source*: =csrc/backends/metal/metal_hybrid_ssm.m:150-160,370-410,488-505=,
+  =server/kernel-staging.ss:87-115=, =kernel/tile-pipeline/cross-backend-ast.ss=.
+- *Root Cause*:
+  1. Stage XIV-A landed bit-exact strict =Audit0ULP= raw =PTQ1_0= =half4= TG-LUT
+     fused encoders (=kont_metal_ptq1_x3_encode_strict_{swiglu,multi}_raw= in
+     =metal_q2t.m=), yet =metal_hybrid_ssm.m= still gates fused SwiGLU and fused
+     Multi-Proj on =kont_dag_metal_fast_b1_allowed= (=det=0=), forcing =Audit0ULP=
+     =B=1= to issue 192 extra unfused dispatches + DRAM round-trips per token
+     (=9.30= vs =11.56 tok/s=).
+  2. =server/kernel-staging.ss= promotes AST-generated =Q2T= kernels (requiring a
+     =.q2t= sidecar), whereas zero-sidecar raw =PTQ1_0= (=1.75 bpw=) =half4=
+     TG-LUT (=BM=1/4/8= GEMM, Fused SwiGLU, Fused Multi-Proj) is not yet emitted
+     from =cross-backend-ast.ss= (one S-expr prototype -> Metal MSL + CUDA C++).
+
+** Gap 4 (P1 — Primary Target A27B Looped =T=3= Outside Plan VM): Hardcoded C Loop Blocks Semantic 3-Stage Slicing & 4-Lever Compounding
+- *Source*: =csrc/backends/metal/metal_hybrid_ssm.m:662-740= &
+  =server/layer-slice-continuation.ss= (=engine-supports-layer-slice?=).
+- *Root Cause*: =metal_hybrid_ssm.m:662= branches around =kont_plan_vm_exec_range=
+  into an 80-line hardcoded C loop whenever =m->loop_adapter != NULL=. This
+  prevents =Looped-Qwen3.8-27B= (=T=3=) from:
+  1. Using Plan-VM declarative slicing (locking the 3x-reused =Core [24..40)=
+     =~1.25 GiB= hot in RAM while rolling =Coda [40..64)= inside a strict 4.5 GB
+     envelope), and
+  2. Composing all four A27B multiplicative levers inside one unified Plan VM:
+     =Raw PTQ1_0 TG-LUT (zero .q2t) x BF16 ZC LoRA x 0-ULP Prelude+Core0 Skip (-41.7% layers) x (Dynamic Depth / w=4 Spec-Slice 5x Amortization)=.
+
+** Gap 5 (P1 — Residual C Batch Heuristics & Manual =rolling_cold_layers= Tuning): Incomplete Convergence Onto =kont_profile_bundle_t=
+- *Source*: =csrc/include/kont_profile_bundle.h=, =csrc/backends/metal/{metal_hybrid_ssm.m,metal_q2t.m}=,
+  =server/online-profile-tuner.ss=, =server/memory-governor.ss=.
+- *Root Cause*:
+  1. Operators currently must pass explicit =KONTINUUM_ROLLING_COLD_LAYERS=22=
+     (4.5 GB) or =18= (5.0 GB) instead of deriving =rc*= analytically from live
+     =(phys, mmap_total, n_layers, budget, crit_pct)= so startup admission is
+     guaranteed by construction for *any* budget.
+  2. =metal_hybrid_ssm.m= and =metal_q2t.m= retain residual hardcoded batch
+     thresholds (=B >= 5u=, =B <= 8u=, =B >= 25u && B <= 256u=, =B <= 48u=)
+     rather than 100% lookup through =kont_kdt_select= inside =kont_profile_bundle_t=.
+
+** Gap 6 (P2 — Formal Verification Must Cover All New Async & Looped Protocols)
+- *Source*: =dev/proofs/lean/LayerSliceContinuationSafety.lean=,
+  =dev/proofs/quint/layer-slice-continuation-yield/*.qnt=.
+- *Requirement*: Every new concurrency/scheduling/budget invariant MUST be
+  machine-checked before claiming closure:
+  1. Analytic =rolling_cold_layers= construction theorem (Lean 4);
+  2. Lookahead Prefetch vs Post-Retirement Evict race-freedom & async ticket
+     liveness (Lean 4 + Quint Apalache + adversarial mutant);
+  3. Looped =T=3= semantic 3-stage slicing (=Prelude / Hot Core x 3 / Rolling Coda=)
+     + Prelude+Core0 Skip state isolation (Lean 4 + Quint + adversarial mutants).
+
+* 3. Multi-Session Parallel Execution Matrix (Zero-Conflict Ownership)
+
+To allow multiple concurrent sessions on =feat/inward-convergence-v2= to execute
+in parallel without merge conflicts, Stage XV is partitioned into *three strictly
+disjoint tracks*:
+
+| Track | Status / Owner | Scope & Concrete Deliverables | Exclusive File Ownership (Zero Overlap) | Target M2 Pro 27B Roofline |
+|-------+----------------+-------------------------------+-----------------------------------------+----------------------------|
+| *Stage XV-1* | *CLAIMED (Active Session)* | 1. Fix =memory-governor.ss= =soft= throttling + eliminate hot-path =waitUntilCompleted= drain + single-probe fast path;<br>2. Analytic auto-derivation of =rolling_cold_layers= from =(phys, mmap, n_layers, budget)= (zero manual =KONTINUUM_ROLLING_COLD_LAYERS= tuning);<br>3. Lookahead =F_RDADVISE= Prefetch overlapped with GPU slice execution in =layer-slice-continuation.ss=;<br>4. Lean 4 Theorems 9--10 + Quint Mutant 8 (=invLookaheadNoEvictRace=);<br>5. Real 27B 3-mode Live HTTP E2E proving 3x HTTP speedup. | =server/memory-governor.ss=, =server/layer-slice-continuation.ss=, =server/online-profile-tuner.ss=, =csrc/backends/metal/metal_mmap_pool.m=, =t/integration/server/stage13-27b-5lever-audit-test.ss=, =dev/proofs/lean/LayerSliceContinuationSafety.lean=, =dev/proofs/quint/layer-slice-continuation-yield/*= | Live HTTP 4.1--4.4 GiB 27B jumps *=~2.7--3.0 -> 8.5--11+ tok/s=* (Base) & *=~2.4 -> 6.5--7.0 tok/s=* (Looped =T=3=); slicing tax *=< 3%=*; zero manual =rolling= flag. |
+| *Stage XV-2* | *OPEN (Available for Parallel Session)* | 1. Enable =Audit0ULP= raw =PTQ1_0= =half4= TG-LUT Fused SwiGLU & Fused Multi-Proj in =metal_hybrid_ssm.m= (=B=1/4/8=, =memcmp == 0=);<br>2. Emit Raw =PTQ1_0= =half4= TG-LUT (=BM=1/4/8= GEMM/SwiGLU/Multi-Proj) from =kernel/tile-pipeline/cross-backend-ast.ss= (unified MSL + CUDA C++) and promote live via =server/kernel-staging.ss=;<br>3. Migrate remaining hardcoded C batch thresholds in =metal_hybrid_ssm.m= / =metal_q2t.m= into =kont_kdt_select= (=kont_profile_bundle_t=). | =csrc/backends/metal/metal_hybrid_ssm.m= (fusion & KDT calls only; coordinate with XV-3 on lines 662--740), =csrc/backends/metal/metal_q2t.m=, =csrc/backends/metal/shaders_ptq1_x3_{strict,fast}.h=, =kernel/tile-pipeline/{cross-backend-ast,tile-prototypes,msl-staging}.ss=, =server/kernel-staging.ss=, =profiles/inference-profiles/{configs,runtime-core}.ss= | Real 27B =Audit0ULP= zero-=.q2t= *=9.30 -> 11.5--12.5 tok/s=* (=B=1=, =memcmp == 0=), *=18--26 tok/s=* (=B=4/8=); unified MSL+CUDA AST emission with zero C batch magic numbers. |
+| *Stage XV-3* | *OPEN (Available for Parallel Session)* | 1. Promote =Looped-Qwen3.8-27B= (=T=3=) into unified Plan Bytecode VM via 4 stateless opcodes (=LOOP_ANCHOR_SAVE=, =LOOP_WORKSPACE_ENTRY=, =LOOP_CROSS_MIXER=, =LOOP_CD_HIDDEN=), retiring the hardcoded C loop in =metal_hybrid_ssm.m:662-740=;<br>2. Unlock semantic 3-stage slicing (=Prelude / Hot Core [24..40) x 3 / Rolling Coda [40..64)=) for Looped =T=3= across Metal/CPU/CUDA;<br>3. Compose 4-lever A27B stack (=Raw PTQ1_0 + BF16 ZC LoRA + Prelude+Core0 Skip + Dynamic Depth / w=4 Spec-Slice=) + Lean 4 / Quint Looped slicing proofs. | =csrc/include/kont_plan_bytecode.h=, =csrc/core/{plan_bytecode.c,plan_vm.c,looped_self_spec.c}=, =compiler/graph-ir/plan-bytecode.ss=, =csrc/backends/metal/metal_hybrid_ssm.m= (lines 662--740 Plan-VM loop only), =csrc/backends/cuda/cuda_exec.cuh=, =dev/proofs/lean/LoopedPlanVmSlicingSafety.lean=, =dev/proofs/quint/looped-plan-vm-slicing/*= | Real =Looped-Qwen3.8-27B= (=T=3=, =ckpt_200=, zero =.q2t=) hits *=10--14+ tok/s=* inside strict *4.5 GB* envelope (exceeding 400 GB/s M2 Max =mlx-serve= =11.21 tok/s= at 1/3 RAM). |
+
+* 4. Shared Non-Negotiable Verification Gates (All Tracks)
+
+Every track MUST pass before pushing to =feat/inward-convergence-v2=:
+1. =just --quiet verify-portable-c11= (=PORTABLE_POSIX_C11_SUBSTRATE_OK=,
+   =CUDA kernels=93= unless explicitly expanded with CUDA CI proof,
+   =-Wall -Wextra -Werror= zero warnings).
+2. Parallel =just build-serve= (NEVER =KONTINUUM_BUILD_PARALLEL=0=).
+3. All modified source files strictly =< 1,000L=, zero =(thread-sleep!= in
+   =server/=, zero =getenv()= in =csrc/backends/= or =csrc/core/=.
+4. Formal gates: =lean -DwarningAsError=true= (0 =sorry=), Apalache =quint verify=
+   (=NoError=) + =quint test= adversarial mutants (100% caught; delete
+   =_apalache-out= afterward).
+5. Real official 27B weights (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf= +
+   =v3.1/ckpt_200.safetensors=) silicon verification with =SHUTDOWN_OK (0, 0, 0)=.
