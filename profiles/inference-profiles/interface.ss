@@ -25,18 +25,13 @@
           tiering: impl.KontinuumTieringProfiles
           assurance: impl.KontinuumAssuranceProfiles
           registry: impl.KontinuumProfileRegistry
-          models: impl.KontinuumModelProfiles
-          hardware: impl.KontinuumHardwareProfiles
-          kernels: impl.KontinuumKernelDispatchProfiles
-          serving: impl.KontinuumServingProfiles
-          bundle-base: impl.ProfileBundle.
-          profile-schema: impl.poo-profile-schema
-          derive-profile: impl.poo-derive-profile
-          diff-profiles: impl.poo-diff-profiles
-          compose-bundle: impl.poo-compose-profile-bundle
-          lower-bundle: impl.poo-lower-profile-bundle
-          validate-bundle: impl.poo-validate-profile-bundle
-          explain-bundle: impl.poo-explain-profile
-          select-kernel-rule: impl.poo-select-kernel-rule
-          apply-tuning-patch: impl.poo-apply-tuning-patch))
+          ModelConfig.: impl.ModelConfig.
+          HardwareConfig.: impl.HardwareConfig.
+          KernelDispatchConfig.: impl.KernelDispatchConfig.
+          ServingConfig.: impl.ServingConfig.
+          ProfileBundle.: impl.ProfileBundle.
+          slot-schema: impl.slot-schema
+          derive-config: impl.derive-config
+          lower-bundle: impl.lower-bundle
+          patch-bundle: impl.patch-bundle))
   features: (.o))

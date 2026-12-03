@@ -94,6 +94,8 @@
               (check (hash-get hp "installed") => #t)
               (check (hash-get hp "generation") => 1)
               (check (hash-get hp "require_audit_0ulp") => #t)
+              (check (> (hash-get hp "c11_weight_binding_entries") 0) => #t)
+              (check (string? (hash-get hp "c11_weight_binding_digest")) => #t)
               (check (pair? (hash-get hp "hot_swappable_slots")) => #t)
               ;; 27B 42.75 MiB slot (44826624 B) under default 512 MiB ring -> 11 rows!
               (check (active-ssm-ring-max-rows 44826624) => 11)))

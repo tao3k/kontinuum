@@ -67,4 +67,12 @@ int kont_st_wr_push_raw(kont_st_wr_entry_t *arr, size_t *ne, const char *name,
                         uint8_t *owned_buf, size_t nbytes);
 int kont_st_wr_flush_and_free(const char *out_dir, kont_st_wr_entry_t *entries, size_t ne, int ok);
 
+/* 4. Unified Model-Blind Table-Driven HF Safetensors Loader (P2) */
+#define KONT_ST_PROFILE_REQ_SSM (1u << 0)
+struct kont_weight_binding_table_fwd;
+kont_model_t *kont_load_hf_dir_profile(const char *model_dir,
+                                       kont_dtype_t target_dtype,
+                                       uint32_t tokens_per_block,
+                                       uint32_t require_flags);
+
 #endif /* KONT_SAFETENSORS_COMMON_H */

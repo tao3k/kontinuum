@@ -278,6 +278,8 @@
               ("kernel_rules_count" (length c.dispatch-rules))
               ("c11_dispatch_rules" (c-kont-kernel-dispatch-active-rule-count))
               ("c11_dispatch_digest" (number->string (c-kont-kernel-dispatch-active-digest) 16))
+              ("c11_weight_binding_entries" (c-kont-weight-binding-active-entry-count))
+              ("c11_weight_binding_digest" (number->string (c-kont-weight-binding-active-digest) 16))
               ("hot_swappable_slots" (tunable-slot-names)))))))
 
 (def (runtime-profile-metrics-payload)

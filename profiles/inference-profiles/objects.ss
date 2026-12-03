@@ -17,20 +17,15 @@
         KontinuumTieringProfiles
         KontinuumAssuranceProfiles
         KontinuumProfileRegistry
-        KontinuumModelProfiles
-        KontinuumHardwareProfiles
-        KontinuumKernelDispatchProfiles
-        KontinuumServingProfiles
+        ModelConfig.
+        HardwareConfig.
+        KernelDispatchConfig.
+        ServingConfig.
         ProfileBundle.
-        poo-profile-schema
-        poo-derive-profile
-        poo-diff-profiles
-        poo-compose-profile-bundle
-        poo-lower-profile-bundle
-        poo-validate-profile-bundle
-        poo-explain-profile
-        poo-select-kernel-rule
-        poo-apply-tuning-patch)
+        slot-schema
+        derive-config
+        lower-bundle
+        patch-bundle)
 
 (def (monotonic-require-meet (a : :boolean) (b : :boolean))
   => :boolean
@@ -132,29 +127,3 @@
       (cons 'assurance.contract-verified (.get KontinuumAssuranceProfiles contract-verified))
       (cons 'assurance.batch-invariant (.get KontinuumAssuranceProfiles batch-invariant))
       (cons 'assurance.formal-bounded (.get KontinuumAssuranceProfiles formal-bounded)))))
-
-(def KontinuumModelProfiles
-  (.o base: ModelProfile.
-      qwen35-27b-ptq1: Qwen35Hybrid27BProfile.
-      qwen25-3b-gqa: Qwen25Dense3BProfile.
-      deepseek-mla-moe: DeepSeekMlaMoeProfile.
-      llama-gqa: LlamaDenseGqaProfile.))
-
-(def KontinuumHardwareProfiles
-  (.o base: HardwareProfile.
-      apple8-m2pro-32gb: AppleM2Pro32GProfile.
-      apple9-m4max-128gb: AppleM4Max128GProfile.
-      cuda-sm89-rtx4090-24gb: CudaRtx4090Profile.
-      cuda-sm90-h100-80gb: CudaH100Profile.
-      portable-cpu-32gb: PortableCpu32GProfile.))
-
-(def KontinuumKernelDispatchProfiles
-  (.o base: KernelDispatchProfile.
-      apple8-m2pro-q2t: AppleM2ProQ2tDispatchProfile.
-      cuda-sm89-q2t: CudaSm89Q2tDispatchProfile.
-      portable-cpu: PortableCpuDispatchProfile.))
-
-(def KontinuumServingProfiles
-  (.o base: ServingProfile.
-      audit-0ulp: Audit0UlpServingProfile.
-      fast-commodity: FastCommodityServingProfile.))

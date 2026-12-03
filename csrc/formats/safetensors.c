@@ -7,6 +7,7 @@
 
 #include "kont_internal.h"
 #include "kont_container_bounds.h"
+#include "kont_weight_binding.h"
 #include "safetensors_common.h"
 
 #include <fcntl.h>
@@ -845,6 +846,11 @@ static kont_model_t *safetensors_load_model(const char *path, const kont_model_l
     if (!path || !opts) return NULL;
     if (kont_hf_dir_is_mxfp4(path)) {
         return kont_load_hf_dir_mxfp4(path, opts->tokens_per_block);
+    }
+    /* When a custom Scheme POO ModelProfile weight-binding table is installed,
+     * route ALL standard dtypes directly through the unified table-driven loader. */
+    if (kont_weight_binding_active_generation() > 0u) {
+        return kont_load_hf_dir_profile(path, opts->target_dtype, opts->tokens_per_block, 0u);
     }
     if (kont_hf_dir_is_hybrid_ssm(path)) {
         return kont_load_hf_dir_hybrid_ssm(path, opts->target_dtype, opts->tokens_per_block);

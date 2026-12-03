@@ -46,6 +46,7 @@
     "compiler/program-ir/core"
     "compiler/ascent-scheduler/admission"
     "profiles/inference-profiles/runtime-core"
+    "models/profile/binding-core"
     "models/looped-depth/oracles"
     "models/oracles/core-oracles"
     "models/oracles/spec-and-looped-oracles"

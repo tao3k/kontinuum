@@ -1,12 +1,32 @@
 ;;; -*- Gerbil -*-
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+;;;
+;;; Strictly Typed Gerbil-POO Contracts for `Profiles.inference-profiles`
+;;; (ZERO `Any` / `:t` types). Every profile axis is a declarative POO Config
+;;; constrained by an explicit `ObjectContract.` and lowered to zero-POO AOT.
 
-(import (only-in :clan/poo/object .cc)
-        (only-in :clan/poo/type define-type Type. Object Record))
+(import (only-in :clan/poo/object .cc .o .@ object?)
+        (only-in :clan/poo/type define-type Type. Function. Record Bool Or Exactly Symbol Object List element?)
+        (only-in :clan/poo/number Integer)
+        :clan/poo/types/object-contract
+        "runtime-core.ss")
+
 (export SlotSpecList
         ProfileCatalogObject
-        ProfileProtocolProcedure
+        CompiledRuntimeProfileType
+        ModelRuntimeConfigContract
+        ModelRuntimeConfigType
+        HardwareProfileContract
+        HardwareProfileConfigType
+        KernelDispatchProfileContract
+        KernelDispatchProfileConfigType
+        ServingProfileContract
+        ServingProfileConfigType
+        GovernanceFloorContract
+        GovernanceFloorConfigType
+        ProfileBundleContract
+        ProfileBundleConfigType
         InferenceProfilesScopeType)
 
 (define-type (SlotSpecList @ Type.)
@@ -15,8 +35,125 @@
 (define-type (ProfileCatalogObject @ Type.)
   .element?: (lambda (v) (not (not v))))
 
-(define-type (ProfileProtocolProcedure @ Type.)
-  .element?: procedure?)
+(define-type (CompiledRuntimeProfileType @ Type.)
+  .element?: compiled-runtime-profile?)
+
+(define-type (KernelDispatchRuleType @ Type.)
+  .element?: kernel-dispatch-rule?)
+
+(define-type StateKindSym
+  (Or (Exactly 'paged-kv) (Exactly 'mla-latent) (Exactly 'ssm-snapshot)))
+(define-type BackendSym
+  (Or (Exactly 'apple-metal) (Exactly 'cuda) (Exactly 'portable-cpu)))
+(define-type WeightMemModeSym
+  (Or (Exactly 'mmap-q2t) (Exactly 'mmap-raw) (Exactly 'resident)))
+(define-type KvDtypeSym
+  (Or (Exactly 'q8_0) (Exactly 'f16) (Exactly 'f32)))
+(define-type PrefixPublishSym
+  (Or (Exactly 'block-aligned) (Exactly 'exact-boundary)))
+(define-type Tier3ModeSym
+  (Or (Exactly 'kslab-only) (Exactly 'kslab-plus-kssm)))
+
+(define-type (ModelRuntimeGeometryConstraint @ Type.)
+  .element?: (lambda (v)
+               (and (object? v)
+                    (> (.@ v n-layers) 0)
+                    (> (.@ v kv-block-bytes) 0)
+                    (>= (.@ v ssm-slot-bytes) 0)
+                    (>= (.@ v default-spec-window) 0)
+                    (>= (.@ v default-prefill-chunk) 32))))
+
+(def ModelRuntimeConfigContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.model-runtime-config
+       extra-fields: 'delegate
+       constraints: (list ModelRuntimeGeometryConstraint)
+       responsibilities:
+       (.o profile-id: Symbol
+           family: Symbol
+           state-kind: StateKindSym
+           decoupled-ssm?: Bool
+           ssm-slot-bytes: Integer
+           kv-block-bytes: Integer
+           n-layers: Integer
+           weight-dtype: Symbol
+           prefix-publish-policy: PrefixPublishSym
+           tier3-cartridge-mode: Tier3ModeSym
+           default-spec-window: Integer
+           default-prefill-chunk: Integer)))
+
+(def HardwareProfileContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.hardware-profile-config
+       responsibilities:
+       (.o profile-id: Symbol
+           backend: BackendSym
+           silicon-target: Symbol
+           max-sram-bytes: Integer
+           ram-mib: Integer
+           ssm-pool-mib: Integer
+           ssm-ring-max-mib: Integer
+           tier3-disk-mib: Integer
+           smp-workers: Integer)))
+
+(def KernelDispatchProfileContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.kernel-dispatch-profile-config
+       responsibilities:
+       (.o profile-id: Symbol
+           silicon-target: Symbol
+           dispatch-rules: (List KernelDispatchRuleType))))
+
+(def ServingProfileContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.serving-profile-config
+       responsibilities:
+       (.o profile-id: Symbol
+           weight-mem-mode: WeightMemModeSym
+           kv-dtype: KvDtypeSym
+           ssm-state-dtype: KvDtypeSym
+           spec-window: Integer
+           prefill-chunk-tokens: Integer
+           tier3-enabled?: Bool
+           ssm-ring-max-mib: Integer
+           reserved-active-ssm-slots: Integer
+           require-poo-contract?: Bool
+           require-audit-0ulp?: Bool
+           require-formal-proof?: Bool)))
+
+(def GovernanceFloorContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.governance-floor-config
+       responsibilities:
+       (.o require-poo-contract?: Bool
+           require-audit-0ulp?: Bool
+           require-formal-proof?: Bool)))
+
+(define-type (ModelRuntimeConfigType @ Type.)
+  .element?: (lambda (x) (element? ModelRuntimeConfigContract x)))
+(define-type (HardwareProfileConfigType @ Type.)
+  .element?: (lambda (x) (element? HardwareProfileContract x)))
+(define-type (KernelDispatchProfileConfigType @ Type.)
+  .element?: (lambda (x) (element? KernelDispatchProfileContract x)))
+(define-type (ServingProfileConfigType @ Type.)
+  .element?: (lambda (x) (element? ServingProfileContract x)))
+(define-type (GovernanceFloorConfigType @ Type.)
+  .element?: (lambda (x) (element? GovernanceFloorContract x)))
+
+(def ProfileBundleContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.profile-bundle-config
+       responsibilities:
+       (.o model-profile: ModelRuntimeConfigType
+           hardware-profile: HardwareProfileConfigType
+           kernel-profile: KernelDispatchProfileConfigType
+           serving-profile: ServingProfileConfigType
+           governance-floor: GovernanceFloorConfigType
+           actual-ssm-pool-slots: Integer
+           generation: Integer)))
+
+(define-type (ProfileBundleConfigType @ Type.)
+  .element?: (lambda (x) (element? ProfileBundleContract x)))
 
 (define-type InferenceProfilesScopeType
   (.cc (Record slot-specs: [SlotSpecList]
@@ -26,19 +163,18 @@
                tiering: [Object]
                assurance: [Object]
                registry: [ProfileCatalogObject]
-               models: [Object]
-               hardware: [Object]
-               kernels: [Object]
-               serving: [Object]
-               bundle-base: [Object]
-               profile-schema: [ProfileProtocolProcedure]
-               derive-profile: [ProfileProtocolProcedure]
-               diff-profiles: [ProfileProtocolProcedure]
-               compose-bundle: [ProfileProtocolProcedure]
-               lower-bundle: [ProfileProtocolProcedure]
-               validate-bundle: [ProfileProtocolProcedure]
-               explain-bundle: [ProfileProtocolProcedure]
-               select-kernel-rule: [ProfileProtocolProcedure]
-               apply-tuning-patch: [ProfileProtocolProcedure])
+               ModelConfig.: [ModelRuntimeConfigType]
+               HardwareConfig.: [HardwareProfileConfigType]
+               KernelDispatchConfig.: [KernelDispatchProfileConfigType]
+               ServingConfig.: [ServingProfileConfigType]
+               ProfileBundle.: [ProfileBundleConfigType]
+               slot-schema:
+                 [(.cc Function. inputs: [Symbol] outputs: [SlotSpecList])]
+               derive-config:
+                 [(.cc Function. inputs: [Object SlotSpecList] outputs: [Object])]
+               lower-bundle:
+                 [(.cc Function. inputs: [ProfileBundleConfigType] outputs: [CompiledRuntimeProfileType])]
+               patch-bundle:
+                 [(.cc Function. inputs: [ProfileBundleConfigType SlotSpecList] outputs: [ProfileBundleConfigType])])
        identity: 'inference-profiles/scope
        sealed: #t))
