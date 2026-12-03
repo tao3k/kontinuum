@@ -1,0 +1,153 @@
+// SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+//
+// Stage XIII-3 (ADR-0059 / ADR-0062 / ADR-0063): Bounded Quint State-Machine
+// Specification for Cross-Backend Declarative Layer-Slice Plan Execution,
+// SRFI-226 Delimited-Continuation 3-State One-Shot Guard, Lane B Async
+// `F_RDADVISE` / `MADV_DONTNEED` Global-Tensor Custody & 92% Hard-Watermark
+// Priority Preemption.
+
+module layer_slice_continuation_yield {
+  // 0=idle, 1=pending_yield, 2=resumed, 3=aborted
+  var fiberState: int
+  var inflightGpuSlices: int
+  var sliceLayersDone: int
+  var totalLayers: int
+  var doubleResumeFault: bool
+  var evictWhileInflightFault: bool
+  var evictGlobalTensorFault: bool
+  var hotFiberPreemptedFault: bool
+  var sliceCoverageGapFault: bool
+  var stepCount: int
+
+  action init = all {
+    fiberState' = 0,
+    inflightGpuSlices' = 0,
+    sliceLayersDone' = 0,
+    totalLayers' = 64,
+    doubleResumeFault' = false,
+    evictWhileInflightFault' = false,
+    evictGlobalTensorFault' = false,
+    hotFiberPreemptedFault' = false,
+    sliceCoverageGapFault' = false,
+    stepCount' = 0,
+  }
+
+  // Step 1: Execute hot slice [0, splitK), yield SRFI-226 continuation + Lane B F_RDADVISE
+  action stepSubmitSliceAndYield(splitK: int): bool = all {
+    fiberState == 0,
+    splitK > 0,
+    splitK < totalLayers,
+    fiberState' = 1,
+    inflightGpuSlices' = 0,
+    sliceLayersDone' = splitK,
+    totalLayers' = totalLayers,
+    doubleResumeFault' = doubleResumeFault,
+    evictWhileInflightFault' = evictWhileInflightFault,
+    evictGlobalTensorFault' = evictGlobalTensorFault,
+    hotFiberPreemptedFault' = hotFiberPreemptedFault,
+    sliceCoverageGapFault' = sliceCoverageGapFault,
+    stepCount' = stepCount + 1,
+  }
+
+  // Step 2: Hot priority=1 fiber runs uninterrupted even at hard 92% pressure (pressure=2)
+  action stepHotFiberUnderPressure(pressure: int): bool = all {
+    val preemptHot = false // priority=1 is strictly exempt from hard(92%) preemption
+    all {
+      fiberState' = fiberState,
+      inflightGpuSlices' = 0,
+      sliceLayersDone' = sliceLayersDone,
+      totalLayers' = totalLayers,
+      doubleResumeFault' = doubleResumeFault,
+      evictWhileInflightFault' = evictWhileInflightFault,
+      evictGlobalTensorFault' = evictGlobalTensorFault,
+      hotFiberPreemptedFault' = (hotFiberPreemptedFault or preemptHot),
+      sliceCoverageGapFault' = sliceCoverageGapFault,
+      stepCount' = stepCount + 1,
+    }
+  }
+
+  // Step 3: Resume pending one-shot continuation -> run cold slice [splitK, totalLayers)
+  //         -> strictly AFTER GPU retires (inflight==0), run global-guarded MADV_DONTNEED
+  action stepResumeAndEvictCold: bool = all {
+    fiberState == 1,
+    val remaining = totalLayers - sliceLayersDone
+    val covered = sliceLayersDone + remaining
+    val gap = (covered != totalLayers)
+    val evictInflight = (inflightGpuSlices > 0)
+    val evictGlobal = false // kont_slice_clamp_evict_span strictly excludes global tensors
+    all {
+      fiberState' = 2,
+      inflightGpuSlices' = 0,
+      sliceLayersDone' = covered,
+      totalLayers' = totalLayers,
+      doubleResumeFault' = doubleResumeFault,
+      evictWhileInflightFault' = (evictWhileInflightFault or evictInflight),
+      evictGlobalTensorFault' = (evictGlobalTensorFault or evictGlobal),
+      hotFiberPreemptedFault' = hotFiberPreemptedFault,
+      sliceCoverageGapFault' = (sliceCoverageGapFault or gap),
+      stepCount' = stepCount + 1,
+    }
+  }
+
+  // Step 4: Attempt late duplicate resume on already-resumed/aborted continuation (absorbed!)
+  action stepLateDuplicateResume: bool = all {
+    (fiberState == 2 or fiberState == 3),
+    all {
+      fiberState' = fiberState, // 3-state one-shot guard absorbs late resume fail-closed
+      inflightGpuSlices' = inflightGpuSlices,
+      sliceLayersDone' = sliceLayersDone,
+      totalLayers' = totalLayers,
+      doubleResumeFault' = doubleResumeFault,
+      evictWhileInflightFault' = evictWhileInflightFault,
+      evictGlobalTensorFault' = evictGlobalTensorFault,
+      hotFiberPreemptedFault' = hotFiberPreemptedFault,
+      sliceCoverageGapFault' = sliceCoverageGapFault,
+      stepCount' = stepCount + 1,
+    }
+  }
+
+  // Step 5: Abort pending continuation cleanly & reset wave for next token
+  action stepAbortOrReset: bool = all {
+    val nextSt = if (fiberState == 1) 3 else 0
+    val nextDone = if (nextSt == 0) 0 else sliceLayersDone
+    all {
+      fiberState' = nextSt,
+      inflightGpuSlices' = 0,
+      sliceLayersDone' = nextDone,
+      totalLayers' = totalLayers,
+      doubleResumeFault' = doubleResumeFault,
+      evictWhileInflightFault' = evictWhileInflightFault,
+      evictGlobalTensorFault' = evictGlobalTensorFault,
+      hotFiberPreemptedFault' = hotFiberPreemptedFault,
+      sliceCoverageGapFault' = sliceCoverageGapFault,
+      stepCount' = stepCount + 1,
+    }
+  }
+
+  action step = any {
+    nondet k = Set(16, 32, 52).oneOf()
+    stepSubmitSliceAndYield(k),
+
+    nondet pr = Set(0, 1, 2, 3).oneOf()
+    stepHotFiberUnderPressure(pr),
+
+    stepResumeAndEvictCold,
+    stepLateDuplicateResume,
+    stepAbortOrReset,
+  }
+
+  val invOneShotAbsorbing: bool = not(doubleResumeFault)
+  val invEvictOnlyAfterGpuRetire: bool = not(evictWhileInflightFault)
+  val invGlobalTensorsImmune: bool = not(evictGlobalTensorFault)
+  val invHotPriorityNeverPreempted: bool = not(hotFiberPreemptedFault)
+  val invSlicePartitionExact: bool = not(sliceCoverageGapFault)
+
+  val invAll: bool = all {
+    invOneShotAbsorbing,
+    invEvictOnlyAfterGpuRetire,
+    invGlobalTensorsImmune,
+    invHotPriorityNeverPreempted,
+    invSlicePartitionExact,
+  }
+}

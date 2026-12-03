@@ -802,7 +802,9 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
         return kont_cpu_hybrid_ssm_batch_exec(m, bc, deterministic_gemm, compute_logits);
     }
     kont_cpu_f16_lut_ensure();
-    if (!kont_batch_ctx_ensure_cpu_scratch(bc, m, compute_logits != 0)) return 0;
+    const kont_slice_plan_t sp = kont_resolve_slice_plan(bc, spec.n_layers);
+    const int32_t eff_logits = sp.exit_logits ? compute_logits : 0;
+    if (!kont_batch_ctx_ensure_cpu_scratch(bc, m, eff_logits != 0)) return 0;
     const uint32_t B  = bc->cur_batch;
     const uint32_t H  = spec.hidden_dim;
     const uint32_t KV = m->kv_dim;
@@ -818,6 +820,7 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
         if (!seq || !seq->arena || tid < 0 || (uint32_t)tid >= V) return 0;
         uint32_t blk_idx = bc->positions[b] / m->tokens_per_block;
         if (kont_seq_ensure_writable_block(seq, blk_idx) < 0) return 0;
+        if (sp.entry_load_x) continue;
         float *xrow = bc->X + (size_t)b * H;
         if (m->wt_tok_embed.data) {
             cpu_dequant_embed_wt(&m->wt_tok_embed, tid, xrow, H);
@@ -845,21 +848,21 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
 
     cpu_gqa_vm_ctx_t vm_ctx = {
         m, bc, &spec, B, H, KV, F, kv_dt, kv_groups, rope_neox,
-        deterministic_gemm, compute_logits, 0
+        deterministic_gemm, (eff_logits != 0 || sp.exit_save_x != 0) ? 1 : 0, 0
     };
     int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
     for (uint32_t i = 0u; i < spec.layer_op_count && i < KONT_MODEL_SPEC_MAX_LAYER_OPS; ++i) {
         fb_ops[i] = (int32_t)spec.layer_ops[i];
     }
     kont_plan_vm_stats_t vm_stats;
-    if (!kont_plan_vm_exec(bc->active_plan_bytecode, fb_ops, spec.layer_op_count,
-                           spec.n_layers, deterministic_gemm ? 1u : 0u,
-                           cpu_gqa_vm_exec_op, &vm_ctx, &vm_stats)) {
+    if (!kont_plan_vm_exec_range(bc->active_plan_bytecode, fb_ops, spec.layer_op_count,
+                                 sp.ls, sp.le, spec.n_layers, deterministic_gemm ? 1u : 0u,
+                                 cpu_gqa_vm_exec_op, &vm_ctx, &vm_stats)) {
         return 0;
     }
     bc->spec_op_dispatches += vm_stats.ops_dispatched;
 
-    if (compute_logits == 2) {
+    if (eff_logits == 2) {
         for (uint32_t b = 0; b < B; ++b) {
             if (bc->want_logits && bc->want_logits[b]) {
                 deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, m->rms_final,
@@ -872,7 +875,7 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                 bc->out_tokens[b] = -1;
             }
         }
-    } else if (compute_logits) {
+    } else if (eff_logits) {
         for (uint32_t b = 0; b < B; ++b) {
             deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, m->rms_final,
                                           bc->XB + (size_t)b * H, H, m->rms_eps);

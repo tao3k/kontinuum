@@ -574,6 +574,8 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
     const uint32_t q_hd = d_np + d_rp;
     const uint32_t F    = m->ffn_dim;
 
+    const kont_slice_plan_t sp = kont_resolve_slice_plan(bc, m->n_layers);
+    const int32_t eff_logits = sp.exit_logits ? compute_logits : 0;
     uint32_t max_blocks = 1u;
     uint32_t max_pos = 0u;
     for (uint32_t b = 0u; b < B; ++b) {
@@ -585,6 +587,7 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
         uint32_t blk_idx = pos / m->tokens_per_block;
         if (blk_idx + 1u > max_blocks) max_blocks = blk_idx + 1u;
         if (kont_seq_ensure_writable_block(seq, blk_idx) < 0) return 0;
+        if (sp.entry_load_x) continue;
         float *xrow = bc->X + (size_t)b * H;
         if (m->wt_tok_embed.data) {
             kont_cpu_dequant_wt_row(&m->wt_tok_embed, (uint32_t)tid, xrow, H);
@@ -611,19 +614,19 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
     }
     cpu_mla_vm_ctx_t vm_ctx = {
         m, bc, sc, B, H, n_h, r_kv, d_np, d_rp, d_v, q_hd, F,
-        max_pos, opt_on, compute_logits, 0
+        max_pos, opt_on, (eff_logits != 0 || sp.exit_save_x != 0) ? 1 : 0, 0
     };
     int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
     for (uint32_t i = 0u; i < mspec.layer_op_count && i < KONT_MODEL_SPEC_MAX_LAYER_OPS; ++i) {
         fb_ops[i] = (int32_t)mspec.layer_ops[i];
     }
     kont_plan_vm_stats_t vm_stats;
-    int ok = kont_plan_vm_exec(bc->active_plan_bytecode, fb_ops, mspec.layer_op_count,
-                               m->n_layers, deterministic_gemm ? 1u : 0u,
-                               cpu_mla_vm_exec_op, &vm_ctx, &vm_stats);
+    int ok = kont_plan_vm_exec_range(bc->active_plan_bytecode, fb_ops, mspec.layer_op_count,
+                                     sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
+                                     cpu_mla_vm_exec_op, &vm_ctx, &vm_stats);
     bc->spec_op_dispatches += vm_stats.ops_dispatched;
 
-    if (ok && compute_logits == 2) {
+    if (ok && eff_logits == 2) {
         for (uint32_t b = 0u; b < B; ++b) {
             if (bc->want_logits && bc->want_logits[b]) {
                 kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, m->rms_final, bc->XB + (size_t)b * H, H, m->rms_eps);
@@ -634,7 +637,7 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
                 bc->out_tokens[b] = -1;
             }
         }
-    } else if (ok && compute_logits) {
+    } else if (ok && eff_logits) {
         for (uint32_t b = 0u; b < B; ++b) {
             kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, m->rms_final, bc->XB + (size_t)b * H, H, m->rms_eps);
         }

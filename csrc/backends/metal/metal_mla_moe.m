@@ -746,6 +746,7 @@ typedef struct {
     id<MTLComputeCommandEncoder> __unsafe_unretained enc;
     uint32_t B, H, F, q_hd, kv_dt, slot_b;
     int32_t  compute_logits;
+    uint8_t  exit_save_x;
     uint32_t cur_layer;
     int      layer_init_done;
     int      use_amx_wuk, use_amx_wuv;
@@ -829,7 +830,7 @@ static int32_t metal_mla_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t
         [enc setBuffer:ext->buf_mla_lat         offset:0 atIndex:6];
         [enc setBytes:&vc->mp length:sizeof(vc->mp) atIndex:7];
         [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
-        if (!vc->compute_logits && is_last_layer) return KONT_PLAN_VM_LAYER_DONE;
+        if (!vc->compute_logits && !vc->exit_save_x && is_last_layer) return KONT_PLAN_VM_LAYER_DONE;
         break;
     }
     case KONT_GRAPH_OP_MLA_DENSE_ATTN:
@@ -943,26 +944,28 @@ int kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t 
     const uint32_t kv_dt  = kont_model_kv_dtype(m);
     const uint32_t slot_b = kont_mla_slot_bytes(m->mla_latent_dim, kv_dt);
 
-    if (m->n_layers > 0u) {
+    const kont_slice_plan_t sp = kont_resolve_slice_plan(bc, m->n_layers);
+    const int32_t eff_logits = sp.exit_logits ? compute_logits : 0;
+    if (sp.le > sp.ls) {
         host_rms_params_t rp = { B, H, m->rms_eps };
         [enc setComputePipelineState:kont_metal_active_pso_rmsnorm(rt)];
-        [enc setBuffer:mc->buf_X             offset:0 atIndex:0];
-        [enc setBuffer:mc->layers[0].rms_att offset:(NSUInteger)mc->layers[0].rms_att_off atIndex:1];
-        [enc setBuffer:mc->buf_XB            offset:0 atIndex:2];
+        [enc setBuffer:mc->buf_X                offset:0 atIndex:0];
+        [enc setBuffer:mc->layers[sp.ls].rms_att offset:(NSUInteger)mc->layers[sp.ls].rms_att_off atIndex:1];
+        [enc setBuffer:mc->buf_XB               offset:0 atIndex:2];
         [enc setBytes:&rp length:sizeof(rp) atIndex:3];
         [enc dispatchThreadgroups:MTLSizeMake(B, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
     }
 
     metal_mla_vm_ctx_t vm_ctx = {
         rt, mc, ext, slot, enc, B, H, F, q_hd, kv_dt, slot_b,
-        compute_logits, 0u, 0, 0, 0, -1, -1, {0}
+        eff_logits, sp.exit_save_x, 0u, 0, 0, 0, -1, -1, {0}
     };
     kont_plan_vm_stats_t vm_stats;
     int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
     for (uint32_t oi = 0u; oi < mc->spec.layer_op_count; ++oi) fb_ops[oi] = (int32_t)mc->spec.layer_ops[oi];
-    if (!kont_plan_vm_exec(plan_bc, fb_ops, mc->spec.layer_op_count,
-                           m->n_layers, deterministic_gemm ? 1u : 0u,
-                           metal_mla_vm_exec_op, &vm_ctx, &vm_stats)) {
+    if (!kont_plan_vm_exec_range(plan_bc, fb_ops, mc->spec.layer_op_count,
+                                 sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
+                                 metal_mla_vm_exec_op, &vm_ctx, &vm_stats)) {
         return 0;
     }
     mc->spec_op_dispatches += vm_stats.ops_dispatched;

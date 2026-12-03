@@ -742,8 +742,11 @@ int main(void) {
     CHECK(verify_frontier_loaders_and_tier3_security() == 0);
     CHECK(verify_dfa_lockfree_cas_and_security() == 0);
 
-    /* 8. Route 2 & Stage III: Unbounded Scheme Plan Bytecode & Layer-4 Provider Plugin ABI */
+    /* 8. Route 2 & Stage III/XIII-1: Unbounded Scheme Plan Bytecode, Cross-Backend Slicing & Provider ABI */
     CHECK(kont_plan_bytecode_self_test() == 1);
+    CHECK(kont_verify_layer_slice_backend_0ulp("cpu", 4u, 2u, 0u) == 1);
+    CHECK(kont_verify_layer_slice_backend_0ulp("cpu", 4u, 2u, 1u) == 1);
+    CHECK(kont_verify_layer_slice_backend_0ulp("cpu", 4u, 2u, 2u) == 1);
     CHECK(kont_linear_backend_self_test() == 1);
     CHECK(kont_attn_provider_self_test() == 1);
     CHECK(kont_provider_plugin_self_test(getenv("KONTINUUM_REF_PROVIDER_PLUGIN_SO")) == 1);

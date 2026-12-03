@@ -224,12 +224,15 @@
        (list (fx- n-layers rc))))))
 
 ;;; Fail-closed hardware/topology eligibility gate for live declarative layer-slice
-;;; execution (Apple Silicon Metal GQA & non-Looped Hybrid DeltaNet SSM).
+;;; execution across all Plan-VM unified backends (Metal, CPU, CUDA) and
+;;; non-looped architectures (GQA, Hybrid DeltaNet SSM, MLA-MoE).
 (def (engine-supports-layer-slice? model eng) => :boolean
-  (and (string=? (c-kont-engine-backend-name eng) "metal")
-       (not (fx= (c-kont-model-state-kind model) 1))
-       (fx<= (c-kont-model-loop-passes model) 1)
-       (fx>= (c-kont-model-n-layers model) 2)))
+  (let ((bn (c-kont-engine-backend-name eng)))
+    (and (or (string=? bn "metal")
+             (string=? bn "cpu")
+             (string=? bn "cuda"))
+         (fx<= (c-kont-model-loop-passes model) 1)
+         (fx>= (c-kont-model-n-layers model) 2))))
 
 ;;; Active live server layer-slice cut list (`'()` => zero-overhead unsliced fast path).
 (def (active-layer-slice-cuts model eng) => :list

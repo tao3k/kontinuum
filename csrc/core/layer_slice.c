@@ -187,27 +187,30 @@ uint64_t kont_engine_evict_layer_range(kont_engine_t *eng, uint32_t layer_start,
     return kont_madvise_dontneed_range((const void *)p_lo, (size_t)(p_hi - p_lo));
 }
 
-int32_t kont_verify_layer_slice_0ulp(uint32_t n_layers, uint32_t split_k, uint32_t hybrid_ssm) {
-    if (n_layers < 2u || split_k == 0u || split_k >= n_layers) return 0;
+int32_t kont_verify_layer_slice_backend_0ulp(const char *backend_name, uint32_t n_layers,
+                                             uint32_t split_k, uint32_t model_kind) {
+    if (!backend_name || n_layers < 2u || split_k == 0u || split_k >= n_layers) return 0;
     kont_backend_info_t binfo;
-    if (!kont_backend_probe("metal", &binfo) || !binfo.available) return -2;
+    if (!kont_backend_probe(backend_name, &binfo) || !binfo.available) return -2;
 
     const uint32_t H = 128u, V = 256u, tpb = 16u;
     kont_model_t *m = NULL;
-    if (hybrid_ssm) {
+    if (model_kind == 1u) {
         char sched[65];
         uint32_t lim = (n_layers <= 64u) ? n_layers : 64u;
         for (uint32_t i = 0u; i < lim; ++i) sched[i] = ((i % 2u) == 0u) ? 'S' : 'A';
         sched[lim] = '\0';
         m = kont_model_create_hybrid_ssm(lim, H, 4u, 2u, 1u, 4u, 32u, 32u, 4u,
                                          sched, 0u, 0u, 0u, H * 2u, V, tpb, 0x51C3ULL);
+    } else if (model_kind == 2u) {
+        m = kont_model_create_mla_moe(n_layers, H, 4u, 32u, 16u, 16u, 4u, 2u, 128u, 64u, V, tpb, 0x51C3ULL);
     } else {
         m = kont_model_create(n_layers, H, 4u, 2u, H * 2u, V, tpb, 0x51C3ULL);
     }
     if (!m) return 0;
 
     kont_arena_t *arena = kont_arena_create(64u, kont_model_kv_block_bytes(m));
-    kont_engine_t *eng  = arena ? kont_engine_create("metal", m, arena, 4u, 64u) : NULL;
+    kont_engine_t *eng  = arena ? kont_engine_create(backend_name, m, arena, 4u, 64u) : NULL;
     kont_batch_ctx_t *bc_ref = kont_batch_ctx_create(m, 4u, 64u);
     kont_batch_ctx_t *bc_slc = kont_batch_ctx_create(m, 4u, 64u);
     kont_batch_ctx_t *bc_hot = kont_batch_ctx_create(m, 4u, 64u);
@@ -275,4 +278,8 @@ int32_t kont_verify_layer_slice_0ulp(uint32_t n_layers, uint32_t split_k, uint32
     kont_arena_destroy(arena);
     kont_model_destroy(m);
     return ok;
+}
+
+int32_t kont_verify_layer_slice_0ulp(uint32_t n_layers, uint32_t split_k, uint32_t hybrid_ssm) {
+    return kont_verify_layer_slice_backend_0ulp("metal", n_layers, split_k, hybrid_ssm ? 1u : 0u);
 }

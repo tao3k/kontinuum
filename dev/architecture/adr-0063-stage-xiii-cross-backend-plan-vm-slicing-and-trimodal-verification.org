@@ -1,0 +1,135 @@
+#+TITLE: ADR 0063: Stage XIII — Cross-Backend Plan-VM Layer Slicing, Metal Slimming, and Tri-Modal Verification Triangle
+#+STATUS: Implemented & Verified
+#+DATE: 2026-12-03
+
+* 1. Context
+
+ADR-0062 (Stage X-2) introduced the pure declarative layer-slice plan
+(=kont_batch_set_layer_slice_plan= with =KONT_SLICE_ENTRY_{EMBED,LOAD_X}= and
+=KONT_SLICE_EXIT_{SAVE_X,LOGITS}=), table-driven POSIX =F_RDADVISE=/=MADV_DONTNEED=
+rolling eviction (=csrc/core/layer_slice.c=), and SRFI-226 Delimited-Continuation
+slice scheduling (=server/layer-slice-continuation.ss=), initially wired on Apple
+Metal GQA (=metal_exec.m=) and Hybrid DeltaNet SSM (=metal_hybrid_ssm.m=).
+Subsequent P3 Unified Plan Bytecode VM (=28d4f6b=) converged per-layer execution
+onto =kont_plan_vm_exec_range=, while Stage XII (=834a017=) wired live rolling
+layer slicing and the POO online kernel tuner into =server/scheduler-core.ss=.
+
+Five gaps remained before closing the cross-backend layer-slice & formal-assurance
+milestone (Stage XIII-1 and Stage XIII-3; Stage XIII-2 GPU-AST/SSM-AST lowering is
+tracked independently in a parallel session):
+
+1. *Backend fragmentation*: CPU (=cpu_kernels.c=, =hybrid_ssm_cpu.c=, =mla_moe.c=),
+   Apple Metal MLA-MoE (=metal_mla_moe.m=), and NVIDIA CUDA (=cuda_exec.cuh=) did
+   not yet execute declarative layer-slice plans through =kont_resolve_slice_plan=
+   + =kont_plan_vm_exec_range=.
+2. *Live server gating*: =engine-supports-layer-slice?= in
+   =server/layer-slice-continuation.ss= remained restricted to Metal non-MLA models.
+3. *Metal file bloat & residual hardcoding*: =metal_exec.m= (=988L=) and
+   =metal_hybrid_ssm.m= (=993L=) approached the 1,000-line hygiene ceiling, and
+   =metal_hybrid_ssm.m= retained one hardcoded batch threshold (=B >= 25u && B <= 256u=).
+4. *Incomplete formal triangle*: Stage X-2 had C11 CBMC verification
+   (=layer-slice-bounds-c11=, 4 mutants), but lacked matching Lean 4 machine-checked
+   theorems and Quint adversarial protocol verification.
+5. *Cross-backend live HTTP/SSE E2E proof*: No sealed E2E test verified both live
+   Apple Metal and CPU =kontinuum-serve= instances under the 4.5 GB rolling cold-layer
+   envelope (=KONTINUUM_MAX_MEM_MB=4608=, =KONTINUUM_ROLLING_COLD_LAYERS=2=) with
+   exact =Metal == CPU= parity and live =slice_segments_executed > 0=.
+
+* 2. Decision
+
+** 2.1 Stage XIII-1: Cross-Backend Plan-VM Slicing, Metal Slimming & KDT Convergence
+
+1. *Single-source Plan-VM slice execution across all 5 remaining backends*:
+   - Wired =kont_resolve_slice_plan= + =kont_plan_vm_exec_range= into:
+     - =csrc/backends/cpu/cpu_kernels.c= (=904L=)
+     - =csrc/core/hybrid_ssm_cpu.c= (=642L=)
+     - =csrc/core/mla_moe.c= (=654L=)
+     - =csrc/backends/metal/metal_mla_moe.m= (=988L=)
+     - =csrc/backends/cuda/cuda_exec.cuh= (=993L=)
+   - *Critical intermediate-slice early-exit invariant*: Under
+     =kont_plan_vm_exec_range=, =is_last_layer= is =1= on the last layer of each
+     slice (=l + 1 == sp.le=). Prefill early-exit shortcuts that skip attention/FFN
+     after KV scatter when =!compute_logits && is_last_layer= must be disabled
+     whenever =sp.exit_save_x == 1=, so intermediate slices materialize hidden states
+     into =buf_X= / =bc->X= cleanly. Fixed across CPU GQA, CPU Hybrid-SSM, CPU
+     MLA-MoE, and Metal MLA-MoE (=vc->exit_save_x=).
+   - *CUDA graph capture guard*: =cuda_exec.cuh= allocates =bc->X= lazily on slice
+     entry/exit, transfers =X= via =cudaMemcpy= H2D/D2H on =entry_load_x=/=exit_save_x=,
+     and disables CUDA Graph capture/replay when =sp.is_sliced != 0= so slice
+     boundaries never collide with unsliced graph buckets.
+2. *Metal hot-file slimming & final KDT de-hardcoding*:
+   - Extracted =csrc/backends/metal/metal_exec_ops.m= (=136L=), slimming
+     =csrc/backends/metal/metal_exec.m= from =988L= to =865L=.
+   - Extracted =csrc/backends/metal/metal_hybrid_ssm_internal.h= (=46L=) and
+     =csrc/backends/metal/metal_hybrid_ssm_lifecycle.m= (=230L=), slimming
+     =csrc/backends/metal/metal_hybrid_ssm.m= from =993L= to =749L=.
+   - Replaced the final hardcoded batch threshold (=B >= 25u && B <= 256u=) in
+     =metal_hybrid_ssm.m= with POO =kont_kernel_dispatch_active_select=
+     (=KONT_KOP_FUSED_SWIGLU=, =KONT_DTYPE_PTQ1_0=).
+3. *Cross-backend 0-ULP slice verifier & live server unlock*:
+   - Added =kont_verify_layer_slice_backend_0ulp(backend_name, n_layers, split_k, model_kind)=
+     in =csrc/include/kont_abi.h= (inside =extern "C"=), =csrc/core/layer_slice.c=
+     (=285L=), and =csrc/ffi-looped.ss= (=110L=), testing =model_kind in {0=GQA, 1=Hybrid-SSM, 2=MLA-MoE}=.
+   - Wired cross-backend 0-ULP slice checks into =csrc/tools/verify_portable_cpu.c=
+     (ARM64-NEON + C11 Scalar) and =csrc/tools/verify_cuda_vmm_ci.cc= (CUDA CI).
+   - Unlocked =engine-supports-layer-slice?= in =server/layer-slice-continuation.ss=
+     across ="metal"=, ="cpu"=, and ="cuda"= for all non-looped architectures
+     (=GQA=, =Hybrid-SSM=, =MLA-MoE=).
+
+** 2.2 Stage XIII-3: Tri-Modal Formal Verification Triangle & Live Dual-Backend E2E
+
+1. *Lean 4 Machine-Checked Theorems (=dev/proofs/lean/LayerSliceContinuationSafety.lean=, 138L)*:
+   - Proves 6 theorems with 0 =sorry= under =warning_as_error=true=:
+     1. =slice_bounds_sound=: Fail-closed bounds resolution preserves =0 <= ls < le <= n=.
+     2. =slice_flags_exact=: Declarative entry/exit flags match =[0, splitK)= and =[splitK, n)= partitions.
+     3. =two_slice_composition_exact=: Composing =[0, splitK)= and =[splitK, n)= reproduces full =[0, n)= execution without skipping or duplicating layers.
+     4. =one_shot_continuation_strict=: SRFI-226 one-shot continuation guard rejects duplicate resumption.
+     5. =hard_watermark_preemption_safe=: 92% hard-watermark preemption always yields before OOM admission.
+     6. =global_tensor_evict_protected=: Page-aligned =MADV_DONTNEED= eviction never overlaps global embedding or =lm_head= spans.
+2. *Quint Protocol & Adversarial Mutants (=dev/proofs/quint/layer-slice-continuation-yield/)*:
+   - Models multi-segment layer-slice continuation yield, hard-watermark preemption,
+     one-shot resumption, Lane B prefetch/evict custody, and active COW slab reclamation
+     (=layer_slice_continuation_yield.qnt=, =153L=).
+   - Catches 5/5 adversarial mutants in =layer_slice_continuation_yield_adversarial.qnt=
+     (=89L=): double-resume, skipped-slice, global-tensor-evict, watermark-bypass,
+     and slab-leak-on-abort.
+3. *CBMC Bit-Accurate C11 Verification (=dev/proofs/cbmc/layer-slice-bounds-c11/harness.c=)*:
+   - Retains 4/4 C11 negative mutants caught against single-source
+     =csrc/core/layer_slice_bounds.h= (overflow, invalid range, out-of-bounds span,
+     unaligned eviction).
+4. *Live Dual-Backend Sealed HTTP/SSE E2E (=t/integration/http/sealed-stage13-slice-tuner-e2e-test.ss=, 195L)*:
+   - Part 1: Verifies 6/6 native =kont_verify_layer_slice_backend_0ulp= =memcmp == 0=
+     across ={"cpu", "metal"} x {GQA, Hybrid-SSM, MLA-MoE}=.
+   - Part 2: Boots real =.gerbil/bin/kontinuum-serve= sequentially on BOTH Apple Metal
+     (=KONTINUUM_BACKEND=metal=) and CPU (=KONTINUUM_BACKEND=cpu=) with
+     =KONTINUUM_MAX_MEM_MB=4608= and =KONTINUUM_ROLLING_COLD_LAYERS=2=, asserting:
+     - =/health= reports =memory_envelope.budget_mb == 4608= and =rolling_cold_layers == 2=
+     - Greedy completion, SSE =stream == non-stream=, =n=4= COW multi-choice, and
+       Byte-DFA =json_object=
+     - Exact cross-backend parity (=Metal == CPU=)
+     - =/metrics= confirms live =layer_slice_continuation.slice_segments_executed > 0=,
+       =slice_yields_total > 0=, =live_cow_slabs == 0=
+     - Clean graceful shutdown (=SIGTERM rc == 0=).
+
+* 3. Verification Evidence
+
+| Gate | Command / Suite | Observed Result |
+|------+-----------------+-----------------|
+| Portable C11 + CUDA + Accel CI | =just verify-portable-c11= | =PORTABLE_CPU_VERIFY_ALL_OK= (NEON + Scalar), =CUDA_VMM_CI_VERIFY_ALL_OK=, =ACCEL_BACKENDS_CI_VERIFY_ALL_OK=, =PORTABLE_POSIX_C11_SUBSTRATE_OK= |
+| Cross-Backend 0-ULP Matrix | =kont_verify_layer_slice_backend_0ulp= (=cpu/metal x GQA/SSM/MLA=) | 6/6 literal =memcmp == 0= (plus CUDA CI 3/3 =0-ULP= in =verify_cuda_vmm_ci.cc=) |
+| Lean 4 Machine-Checked Proofs | =LayerSliceContinuationSafety.lean= (6 theorems, 0 =sorry=) | =LEAN_SUITE_OK (warning_as_error=true)= |
+| Quint Protocol + 5 Mutants | =layer-slice-continuation-yield= | =QUINT_SPEC_OK= (simulation + 5/5 mutants caught) |
+| CBMC C11 Bounds + 4 Mutants | =layer-slice-bounds-c11= | =CBMC_HARNESS_OK= (4/4 mutants caught) |
+| True-SMP Server Regressions | =layer-slice-continuation-test.ss=, =stage12-closed-loop-slice-tuner-test.ss=, =plan-vm-and-cross-backend-ast-test.ss= | 3/3 =HARNESS-OK= |
+| Live Dual-Backend HTTP/SSE E2E | =t/integration/http/sealed-stage13-slice-tuner-e2e-test.ss= | =HARNESS-OK= (Apple Metal + CPU live =slice_segments_executed > 0=, =Metal == CPU=, =live_cow_slabs == 0=, =SIGTERM rc == 0=) |
+
+* 4. Consequences
+
+- All production Kontinuum compute backends (CPU SIMD, Apple Metal AMX, NVIDIA CUDA)
+  and all non-looped architectures (GQA, Hybrid DeltaNet SSM, MLA-MoE) now share one
+  declarative Plan-VM layer-slice contract with 0-ULP equivalence and zero legacy
+  state-machine flags.
+- Every modified and newly added file remains strictly below the 1,000-line ceiling,
+  with =metal_exec.m= at =865L= and =metal_hybrid_ssm.m= at =749L=.
+- Stage XIII-2 (=kernel/tile-pipeline/ssm-ast.ss= / =compiler/abi/gpu-ast.ss=) was
+  intentionally untouched to preserve clean parallel integration on =feat/inward-convergence-v2=.

@@ -483,6 +483,10 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
     const uint32_t D_qkv = 2u * kont_model_ssm_n_k_heads(m) * m->ssm_head_k_dim + m->ssm_n_heads * m->ssm_head_v_dim;
 
     const uint8_t lstage = m->loop_adapter ? bc->looped_stage_mode : 0u;
+    const kont_slice_plan_t sp = (!m->loop_adapter)
+        ? kont_resolve_slice_plan(bc, m->n_layers)
+        : (kont_slice_plan_t){ 0u, m->n_layers, 0u, 0u, 0u, 1u };
+    const int32_t eff_logits = sp.exit_logits ? compute_logits : 0;
     if (lstage != 0u && (!bc->looped_anchor_buf || !bc->looped_core0_buf || bc->looped_buf_cap_rows < B)) {
         return 0;
     }
@@ -493,7 +497,7 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
         if (!seq || !seq->arena || tid < 0 || (uint32_t)tid >= V) return 0;
         if (kont_seq_ensure_writable_block(seq, bc->positions[b] / m->tokens_per_block) < 0) return 0;
         if (m->ssm_decoupled_pool && kont_seq_ensure_writable_ssm_slot(seq) < 0) return 0;
-        if (lstage != 2u) {
+        if (lstage != 2u && !sp.entry_load_x) {
             float *xrow = bc->X + (size_t)b * H;
             if (m->wt_tok_embed.data) {
                 kont_cpu_dequant_wt_row(&m->wt_tok_embed, (uint32_t)tid, xrow, H);
@@ -502,7 +506,7 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
             }
         }
     }
-    if (lstage != 2u && m->hadamard_inv_embed && m->hadamard_block > 0u && m->hadamard_signs) {
+    if (lstage != 2u && !sp.entry_load_x && m->hadamard_inv_embed && m->hadamard_block > 0u && m->hadamard_signs) {
         kont_fwht_f32(bc->X, m->hadamard_signs, bc->X, B, H, m->hadamard_block, 1);
     }
 
@@ -517,7 +521,8 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
                               ((size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b <= bc->spec_ssm_ring_cap_bytes));
     const hybrid_layer_exec_env_t env = {
         m, bc, sc, n_chains, (D_qkv + KONT_SSM_CONV_TILE_W - 1u) / KONT_SSM_CONV_TILE_W,
-        ssm_layer_b, ring_row_stride_f32, capture_ring, compute_logits,
+        ssm_layer_b, ring_row_stride_f32, capture_ring,
+        (eff_logits != 0 || sp.exit_save_x != 0) ? 1 : 0,
         max_threads, (max_threads > 1u) ? 1 : 0, force_scalar
     };
 
@@ -533,9 +538,9 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
                 }
                 cpu_hybrid_vm_ctx_t hvm = { &env, bc->active_plan_bytecode, 0u, 0 };
                 kont_plan_vm_stats_t vm_stats;
-                ok = kont_plan_vm_exec(bc->active_plan_bytecode, fb_ops, mspec.layer_op_count,
-                                       m->n_layers, deterministic_gemm ? 1u : 0u,
-                                       cpu_hybrid_vm_exec_op, &hvm, &vm_stats);
+                ok = kont_plan_vm_exec_range(bc->active_plan_bytecode, fb_ops, mspec.layer_op_count,
+                                             sp.ls, sp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
+                                             cpu_hybrid_vm_exec_op, &hvm, &vm_stats);
                 bc->spec_op_dispatches += vm_stats.ops_dispatched;
             }
         }
@@ -598,7 +603,7 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
     }
 
     const int use_fwht = (m->hadamard_block > 0u && m->hadamard_signs != NULL);
-    if (ok && compute_logits == 2) {
+    if (ok && eff_logits == 2) {
         for (uint32_t b = 0u; b < B; ++b) {
             if (bc->want_logits && bc->want_logits[b]) {
                 kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, m->rms_final, bc->XB + (size_t)b * H, H, m->rms_eps);
@@ -614,7 +619,7 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
                 bc->out_tokens[b] = -1;
             }
         }
-    } else if (ok && compute_logits) {
+    } else if (ok && eff_logits) {
         for (uint32_t b = 0u; b < B; ++b) {
             kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, m->rms_final, bc->XB + (size_t)b * H, H, m->rms_eps);
         }
