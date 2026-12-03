@@ -11,22 +11,35 @@
         (only-in :clan/poo/number Integer)
         :clan/poo/types/object-contract
         "../spec/types.ss"
+        "../../compiler/graph-ir/plan-bytecode.ss"
         "binding-core.ss")
 
 (export FfnKindSymbol
+        PlanBackendSymbol
+        PlanRegimeSymbol
         WeightBindingEntryType
         CompiledWeightBindingTableType
+        CompiledPlanType
         ModelProfileContract
         ModelProfileConfigType
         ModelProfileScopeType)
 
 (define-type FfnKindSymbol (Or (Exactly 'dense-swiglu) (Exactly 'sparse-moe)))
 
+(define-type PlanBackendSymbol
+  (Or (Exactly 'cpu-portable) (Exactly 'apple-metal) (Exactly 'cuda-sm90)))
+
+(define-type PlanRegimeSymbol
+  (Or (Exactly 'decode) (Exactly 'prefill) (Exactly 'mixed)))
+
 (define-type (WeightBindingEntryType @ Type.)
   .element?: weight-binding-entry?)
 
 (define-type (CompiledWeightBindingTableType @ Type.)
   .element?: compiled-weight-binding-table?)
+
+(define-type (CompiledPlanType @ Type.)
+  .element?: compiled-plan?)
 
 (define-type (NonEmptyWeightBindingsConstraint @ Type.)
   .element?: (lambda (v) (and (object? v) (pair? (.@ v weight-bindings)))))
@@ -60,6 +73,10 @@
                derive-model-profile:
                  [(.cc Function. inputs: [ModelProfileConfigType PatchAlistType] outputs: [ModelProfileConfigType])]
                lower-model-profile:
-                 [(.cc Function. inputs: [ModelProfileConfigType Integer] outputs: [CompiledWeightBindingTableType])])
+                 [(.cc Function. inputs: [ModelProfileConfigType Integer] outputs: [CompiledWeightBindingTableType])]
+               lower-model-plan:
+                 [(.cc Function.
+                       inputs: [ModelProfileConfigType Integer PlanBackendSymbol Bool PlanRegimeSymbol Integer]
+                       outputs: [CompiledPlanType])])
        identity: 'models-profile/scope
        sealed: #t))

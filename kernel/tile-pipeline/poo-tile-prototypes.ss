@@ -13,12 +13,17 @@
 ;;;     quantized matmul kernels — turning `O(D * A * E)` shader maintenance into
 ;;;     `O(D + A + E)` with static 32 KiB TG SRAM & Audit0ULP AST proofs.
 
-(import (only-in :clan/poo/object .def .@)
+(import (only-in :clan/poo/object .def .@ .cc .o object?)
+        (only-in :clan/poo/type define-type Type. Symbol List element?)
+        (only-in :clan/poo/number Integer)
+        :clan/poo/types/object-contract
         "./msl-staging.ss"
+        "./cross-backend-ast.ss"
         "./tile-algebra.ss"
         :tao3k/kontinuum/profiles/inference-profiles/runtime-core)
 
-(export DequantProto.
+(export SiliconTargetContract
+        DequantProto.
         Q4_0DequantProto.
         Q8_0DequantProto.
         F16DequantProto.
@@ -32,6 +37,7 @@
         Amx16x64AccumProto.
         TgLutBm4AccumProto.
         TgLutBm8AccumProto.
+        CudaSmemBm8AccumProto.
         EpilogueProto.
         IdentityEpilogueProto.
         SiLUEpilogueProto.
@@ -45,7 +51,26 @@
         CudaSm90TargetProto.
         poo-validate-msl-tile
         poo-compose-msl-tile
-        poo-select-target-dispatch-rule)
+        poo-select-target-dispatch-rule
+        poo-stage-target-27b-suite)
+
+(define-type (KernelRuleListType @ Type.)
+  .element?: (lambda (xs) (and (list? xs) (andmap kernel-dispatch-rule? xs))))
+
+(define-type (PositiveSramConstraint @ Type.)
+  .element?: (lambda (v) (and (object? v) (> (.@ v max-tg-sram-bytes) 0))))
+
+;; Strict Contract-First POO contract shared across Apple Silicon & NVIDIA CUDA targets.
+(def SiliconTargetContract
+  (.cc ObjectContract.
+       identity: 'kontinuum.silicon-target
+       extra-fields: 'delegate
+       constraints: (list PositiveSramConstraint)
+       responsibilities:
+       (.o axis: Symbol
+           target-id: Symbol
+           max-tg-sram-bytes: Integer
+           dispatch-rules: KernelRuleListType)))
 
 ;;; =========================================================================
 ;;; Open 4-Axis POO Prototype Hierarchies (C4 Linearization)
@@ -72,8 +97,9 @@
 (.def (Amx8x64AccumProto.  @ AccumProto.) accum-id: 'amx-8x64)
 (.def (Amx8x32AccumProto.  @ AccumProto.) accum-id: 'amx-8x32)
 (.def (Amx16x64AccumProto. @ AccumProto.) accum-id: 'amx-16x64)
-(.def (TgLutBm4AccumProto. @ AccumProto.) accum-id: 'tglut-bm4)
-(.def (TgLutBm8AccumProto. @ AccumProto.) accum-id: 'tglut-bm8)
+(.def (TgLutBm4AccumProto.    @ AccumProto.) accum-id: 'tglut-bm4)
+(.def (TgLutBm8AccumProto.    @ AccumProto.) accum-id: 'tglut-bm8)
+(.def (CudaSmemBm8AccumProto. @ AccumProto.) accum-id: 'cuda-smem-bm8)
 
 (.def EpilogueProto.
   axis: 'epilogue
@@ -157,8 +183,31 @@
                                       (regime : :symbol) (b : :fixnum) (n : :fixnum)
                                       require-0ulp?: (req0 : :boolean := #t))
   => kernel-dispatch-rule
+  (unless (element? SiliconTargetContract tgt-proto)
+    (error "Target prototype violated SiliconTargetContract" (diagnose SiliconTargetContract tgt-proto)))
   (select-kernel-dispatch-rule
     (.@ tgt-proto dispatch-rules)
     op dtype regime b n
     (.@ tgt-proto max-tg-sram-bytes)
     req0))
+
+;;; Synthesize the 5-kernel 27B cross-backend suite (Apple Metal MSL or NVIDIA CUDA C++)
+;;; directly from any `SiliconTargetContract`-conforming POO target config, verifying
+;;; each typed AST's derived SRAM bytes against the target's `max-tg-sram-bytes` ceiling.
+(def (poo-stage-target-27b-suite tgt-proto
+                                 hidden-dim: (h : :fixnum := 5120)
+                                 head-dim: (d : :fixnum := 256)
+                                 bm: (bm : :fixnum := 8))
+  => :list
+  (unless (element? SiliconTargetContract tgt-proto)
+    (error "Target prototype violated SiliconTargetContract" (diagnose SiliconTargetContract tgt-proto)))
+  (let ((budget (.@ tgt-proto max-tg-sram-bytes))
+        (suite  (stage-gpu-27b-suite (.@ tgt-proto target-id) h d bm)))
+    (for-each
+      (lambda (k)
+        (when (fx> (staged-gpu-kernel-sram-bytes k) budget)
+          (error "Staged typed AST exceeded SiliconTargetContract SRAM ceiling"
+                 (.@ tgt-proto target-id) (staged-gpu-kernel-fn-name k)
+                 (staged-gpu-kernel-sram-bytes k) budget)))
+      suite)
+    suite))

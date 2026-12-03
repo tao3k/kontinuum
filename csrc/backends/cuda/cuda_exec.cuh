@@ -414,6 +414,169 @@ static void    cuda_plan_destroy(void *) {}
 
 #include "cuda_mla_dispatch.cuh"
 
+typedef struct {
+    kont_cuda_ctx_t         *cc;
+    cudaStream_t             stream;
+    const kont_model_t      *m;
+    const kont_model_spec_t *mspec;
+    uint32_t B, H, KV, F, slot_b, kv_dt, max_pos;
+    int is_mla, is_ssm, use_lineage_mla, use_lineage_gqa, use_splitk_gqa;
+    uint32_t lin_tg_rows, lin_n_groups;
+    uint32_t n_ssm_chains;
+    int ssm_ring_on;
+    size_t ssm_layer_b, ssm_ring_row_stride_f32;
+    int32_t deterministic_gemm, compute_logits;
+    uint32_t ssm_layer_slot;
+    uint32_t attn_ran_layer;
+    int attn_ran_any;
+    int unrolled_plan;
+} cuda_vm_ctx_t;
+
+static int32_t cuda_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *plan_op,
+                               int32_t gop, int32_t is_last_layer) {
+    cuda_vm_ctx_t *vc = (cuda_vm_ctx_t *)vptr;
+    kont_cuda_ctx_t *cc = vc->cc;
+    cudaStream_t stream = vc->stream;
+    const kont_model_t *m = vc->m;
+    const kont_layer_weights_t *lw = &m->layers[l];
+    const uint32_t B = vc->B, H = vc->H, KV = vc->KV, F = vc->F;
+    const int is_ssm_layer = (vc->is_ssm && m->layer_kinds && m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
+    const float *next_rms = (!is_last_layer)
+        ? m->layers[l + 1u].rms_att
+        : (vc->compute_logits ? m->rms_final : NULL);
+
+    if (plan_op && vc->unrolled_plan && vc->is_ssm) {
+        if (plan_op->opcode == (uint16_t)KONT_PLAN_OP_SSM_DELTANET && !is_ssm_layer) return KONT_PLAN_VM_ERR;
+        if ((plan_op->opcode == (uint16_t)KONT_PLAN_OP_QKV_PROJ || plan_op->opcode == (uint16_t)KONT_PLAN_OP_GQA_ATTN) && is_ssm_layer) return KONT_PLAN_VM_ERR;
+    }
+    if (gop < 0) return KONT_PLAN_VM_CONT;
+    kont_graph_op_kind_t op = (kont_graph_op_kind_t)gop;
+
+    if (op == KONT_GRAPH_OP_RMSNORM_ATT) {
+        /* Layer-0 hoisted; subsequent layers fused into prev post-FFN kernel. */
+    } else if ((!vc->attn_ran_any || vc->attn_ran_layer != l) &&
+               (op == KONT_GRAPH_OP_SSM_DELTANET ||
+                op == KONT_GRAPH_OP_MLA_LATENT_PROJ ||
+                op == KONT_GRAPH_OP_QKV_PROJ)) {
+        vc->attn_ran_any = 1;
+        vc->attn_ran_layer = l;
+        if (is_ssm_layer) {
+            const uint32_t n_h = m->ssm_n_heads, d_k = m->ssm_head_k_dim, d_v = m->ssm_head_v_dim;
+            const uint32_t D_k = n_h * d_k, D_v = n_h * d_v, D_qkv = 2u * D_k + D_v;
+            uint32_t dt_qkv, dt_z, dt_a, dt_b; uint64_t off_qkv, off_z, off_a, off_b;
+            const uint8_t *w_qkv = cu_wt_ptr_and_meta(cc, &lw->wt_ssm_qkv, lw->ssm_w_qkv, D_qkv, H, &dt_qkv, &off_qkv);
+            const uint8_t *w_z   = cu_wt_ptr_and_meta(cc, &lw->wt_ssm_z,   lw->ssm_w_z,   D_v,   H, &dt_z,   &off_z);
+            const uint8_t *w_a   = cu_wt_ptr_and_meta(cc, &lw->wt_ssm_a,   lw->ssm_w_a,   n_h,   H, &dt_a,   &off_a);
+            const uint8_t *w_b   = cu_wt_ptr_and_meta(cc, &lw->wt_ssm_b,   lw->ssm_w_b,   n_h,   H, &dt_b,   &off_b);
+            const uint8_t *ssm_Ws[4] = { w_qkv, w_z, w_a, w_b };
+            float         *ssm_Cs[4] = { cc->d_ssm_qkv, cc->d_ssm_z, cc->d_ssm_a, cc->d_ssm_b };
+            const uint32_t ssm_Ns[4] = { D_qkv, D_v, n_h, n_h };
+            const uint32_t ssm_ds[4] = { dt_qkv, dt_z, dt_a, dt_b };
+            const uint64_t ssm_os[4] = { off_qkv, off_z, off_a, off_b };
+            cu_launch_multi_proj_9dt(stream, cc->d_XB, 4u, ssm_Ws, ssm_Cs, ssm_Ns, ssm_ds, ssm_os, B, H);
+            float *ring_layer = vc->ssm_ring_on
+                ? (float *)(cc->d_ssm_spec_ring + (size_t)vc->ssm_layer_slot * vc->ssm_layer_b) : NULL;
+            const uint32_t ssm_state_mode =
+                (kont_dag_cuda_gdn_state_q8_allowed(&cc->active_dag, vc->deterministic_gemm) && (((size_t)d_k * d_v) & 31u) == 0u)
+                    ? KONT_CU_SSM_STATE_Q8
+                    : (kont_dag_cuda_gdn_state_f16_allowed(&cc->active_dag, vc->deterministic_gemm)
+                           ? KONT_CU_SSM_STATE_F16 : KONT_CU_SSM_STATE_F32);
+            kont_cu_ssm_params_t sp = {
+                vc->n_ssm_chains, n_h, d_k, d_v, m->ssm_conv_kernel, D_qkv,
+                m->tokens_per_block, cc->max_blks, cc->arena->bytes_per_block,
+                (uint32_t)m->layer_slab_offsets[l], (uint32_t)vc->ssm_ring_on,
+                (uint64_t)vc->ssm_ring_row_stride_f32, m->rms_eps, ssm_state_mode
+            };
+            cu_launch_ssm_layer_0ulp(stream, cc->d_ssm_qkv, lw->ssm_conv_w, cc->d_ssm_qkv_act,
+                                     cc->d_ssm_z, cc->d_ssm_a, cc->d_ssm_b,
+                                     lw->ssm_a_bias, lw->ssm_norm_w, cc->d_ssm_o,
+                                     cc->arena->slab_mem, ring_layer,
+                                     cc->d_ssm_conv_work, cc->d_ssm_S_work,
+                                     cc->d_ssm_qn_work, cc->d_ssm_kn_work, cc->d_ssm_ro_work,
+                                     cc->d_page_table, cc->d_positions,
+                                     cc->d_ssm_chain_offsets, cc->d_ssm_chain_rows, sp);
+            vc->ssm_layer_slot++;
+        } else if (vc->is_mla) {
+            cu_exec_mla_attention_layer(cc, stream, m, lw, l, B, H, vc->slot_b, vc->kv_dt,
+                                        vc->max_pos, vc->use_lineage_mla, vc->lin_tg_rows, vc->lin_n_groups, vc->deterministic_gemm);
+        } else {
+            cu_exec_gqa_attention_layer(cc, stream, m, lw, l, B, H, KV, vc->slot_b, vc->kv_dt,
+                                        vc->is_ssm, vc->use_lineage_gqa, vc->use_splitk_gqa, vc->lin_tg_rows, vc->lin_n_groups, vc->deterministic_gemm);
+        }
+    } else if (op == KONT_GRAPH_OP_O_PROJ) {
+        uint32_t o_k = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : H;
+        const float *o_in = is_ssm_layer ? cc->d_ssm_o : cc->d_XB;
+        uint32_t dt_o; uint64_t off_o;
+        const uint8_t *wo = cu_wt_ptr_and_meta(cc, &lw->wt_o, lw->wo, H, o_k, &dt_o, &off_o);
+        cu_launch_linear_dag(stream, &cc->active_dag, o_in, wo, cc->d_XB2, B, H, o_k, dt_o, off_o, vc->deterministic_gemm);
+    } else if (op == KONT_GRAPH_OP_RESIDUAL_RMS_FFN) {
+        cu_launch_residual_add_rmsnorm_0ulp(stream, cc->d_X, cc->d_XB2, lw->rms_ffn, cc->d_XB, B, H, m->rms_eps);
+    } else if (op == KONT_GRAPH_OP_SPARSE_MOE_FFN) {
+        uint32_t dt_r, dt_g, dt_u, dt_d, dt_sg = 0u, dt_su = 0u, dt_sd = 0u;
+        uint64_t off_r, off_g, off_u, off_d, off_sg = 0ULL, off_su = 0ULL, off_sd = 0ULL;
+        const uint8_t *wr = cu_wt_ptr_and_meta(cc, &lw->wt_moe_router, lw->moe_router, m->n_routed_experts, H, &dt_r, &off_r);
+        const uint8_t *wg = cu_wt_ptr_and_meta(cc, &lw->wt_moe_gate, lw->moe_w_gate, m->n_routed_experts * m->moe_ffn_dim, H, &dt_g, &off_g);
+        const uint8_t *wu = cu_wt_ptr_and_meta(cc, &lw->wt_moe_up,   lw->moe_w_up,   m->n_routed_experts * m->moe_ffn_dim, H, &dt_u, &off_u);
+        const uint8_t *wd = cu_wt_ptr_and_meta(cc, &lw->wt_moe_down, lw->moe_w_down, m->n_routed_experts * H, m->moe_ffn_dim, &dt_d, &off_d);
+        const uint8_t *wsg = (m->shared_ffn_dim > 0u) ? cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_gate, lw->moe_sh_gate, m->shared_ffn_dim, H, &dt_sg, &off_sg) : NULL;
+        const uint8_t *wsu = (m->shared_ffn_dim > 0u) ? cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_up,   lw->moe_sh_up,   m->shared_ffn_dim, H, &dt_su, &off_su) : NULL;
+        const uint8_t *wsd = (m->shared_ffn_dim > 0u) ? cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_down, lw->moe_sh_down, m->shared_ffn_dim, H, &dt_sd, &off_sd) : NULL;
+        kont_cu_moe_params_t moep = {
+            off_r, off_g, off_u, off_d, off_sg, off_su, off_sd,
+            B, H, m->n_routed_experts, m->n_experts_per_tok, m->moe_ffn_dim, m->shared_ffn_dim,
+            m->moe_norm_topk_prob, m->moe_routing_kind, dt_r, dt_g, dt_u, dt_d, dt_sg, dt_su, dt_sd
+        };
+        cu_launch_matvec(stream, cc->d_XB, wr, cc->d_moe_probs, B, m->n_routed_experts, H, dt_r, off_r);
+        cu_launch_moe_router_select_topk_0ulp(stream, cc->d_moe_probs, lw->moe_router_bias,
+                                              cc->d_moe_top_idx, cc->d_moe_top_w,
+                                              cc->d_moe_sel, cc->d_moe_used, moep);
+#if defined(KONT_CUDA_CI_HOST_HARNESS)
+        blockIdx = dim3(0u, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
+        kont_cu_moe_build_group_plan(cc->d_moe_top_idx, cc->d_moe_counts, cc->d_moe_offsets,
+                                     cc->d_moe_cursors, cc->d_moe_sorted_b, cc->d_moe_sorted_k,
+                                     B, m->n_routed_experts, m->n_experts_per_tok);
+#else
+        kont_cu_moe_build_group_plan<<<dim3(1u, 1u, 1u), dim3(KONT_CU_CORE_TG, 1u, 1u), 0, stream>>>(
+            cc->d_moe_top_idx, cc->d_moe_counts, cc->d_moe_offsets,
+            cc->d_moe_cursors, cc->d_moe_sorted_b, cc->d_moe_sorted_k,
+            B, m->n_routed_experts, m->n_experts_per_tok);
+#endif
+        cu_launch_moe_grouped_fused_9dt(stream, cc->d_XB, wg, wu, wd,
+                                        cc->d_moe_counts, cc->d_moe_offsets,
+                                        cc->d_moe_sorted_b, cc->d_moe_sorted_k,
+                                        cc->d_moe_hb, cc->d_moe_out_bk, moep);
+        if (m->shared_ffn_dim > 0u && wsg && wsu && wsd) {
+            cu_launch_fused_gate_up_swiglu_9dt(stream, cc->d_XB, wsg, wsu, cc->d_sh_hb,
+                                               B, m->shared_ffn_dim, H, dt_sg, off_sg, dt_su, off_su);
+            cu_launch_matvec(stream, cc->d_sh_hb, wsd, cc->d_sh_out, B, H, m->shared_ffn_dim, dt_sd, off_sd);
+        }
+        const int fuse_cross_rms = (next_rms != NULL &&
+                                    (cc->active_dag.flags & KONT_DAG_CUDA_CROSS_LAYER_RMS) != 0u);
+        cu_launch_moe_canonical_reduce_rmsnorm_0ulp(stream, cc->d_moe_out_bk, cc->d_moe_top_w,
+                                                    (m->shared_ffn_dim > 0u && wsd) ? cc->d_sh_out : NULL,
+                                                    cc->d_X,
+                                                    fuse_cross_rms ? next_rms : NULL,
+                                                    fuse_cross_rms ? cc->d_XB : NULL,
+                                                    B, H, m->n_experts_per_tok, m->shared_ffn_dim, m->rms_eps);
+        if (next_rms && !fuse_cross_rms) {
+            cu_launch_rmsnorm_0ulp(stream, cc->d_X, next_rms, cc->d_XB, B, H, m->rms_eps);
+        }
+    } else if (op == KONT_GRAPH_OP_DENSE_SWIGLU_FFN) {
+        uint32_t dt_g, dt_u, dt_d; uint64_t off_g, off_u, off_d;
+        const uint8_t *wg = cu_wt_ptr_and_meta(cc, &lw->wt_gate, lw->w_gate, F, H, &dt_g, &off_g);
+        const uint8_t *wu = cu_wt_ptr_and_meta(cc, &lw->wt_up,   lw->w_up,   F, H, &dt_u, &off_u);
+        const uint8_t *wd = cu_wt_ptr_and_meta(cc, &lw->wt_down, lw->w_down, H, F, &dt_d, &off_d);
+        cu_launch_fused_gate_up_swiglu_9dt(stream, cc->d_XB, wg, wu, cc->d_HB, B, F, H, dt_g, off_g, dt_u, off_u);
+        cu_launch_linear_dag(stream, &cc->active_dag, cc->d_HB, wd, cc->d_XB2, B, H, F, dt_d, off_d, vc->deterministic_gemm);
+        if (next_rms) {
+            cu_launch_residual_add_rmsnorm_0ulp(stream, cc->d_X, cc->d_XB2, next_rms, cc->d_XB, B, H, m->rms_eps);
+        } else {
+            cu_launch_residual_add_0ulp(stream, cc->d_X, cc->d_XB2, B * H);
+        }
+    }
+    return KONT_PLAN_VM_CONT;
+}
+
 static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slot,
                                       kont_exec_plan_t *plan, kont_batch_ctx_t *bc,
                                       int32_t deterministic_gemm, int32_t compute_logits) {
@@ -580,147 +743,23 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         cu_launch_rmsnorm_0ulp(stream, cc->d_X, m->layers[0].rms_att, cc->d_XB, B, H, m->rms_eps);
     }
 
-    uint32_t ssm_layer_slot = 0u;
-    for (uint32_t l = 0u; l < mspec->n_layers; ++l) {
-        const kont_layer_weights_t *lw = &m->layers[l];
-        const int is_ssm_layer = (is_ssm && m->layer_kinds && m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
-        const float *next_rms = (l + 1u < mspec->n_layers)
-            ? m->layers[l + 1u].rms_att
-            : (compute_logits ? m->rms_final : NULL);
-        int attn_ran = 0;
-        const kont_plan_op_t *pops = NULL;
-        uint32_t op_cnt = (plan && plan->plan_bytecode)
-                          ? kont_plan_program_layer_ops(plan->plan_bytecode, l, &pops)
-                          : mspec->layer_op_count;
-        for (uint32_t oi = 0u; oi < op_cnt; ++oi) {
-            int32_t gop = pops ? kont_plan_opcode_to_graph_op(pops[oi].opcode)
-                               : (int32_t)mspec->layer_ops[oi];
-            if (gop < 0) continue;
-            kont_graph_op_kind_t op = (kont_graph_op_kind_t)gop;
-            if (op == KONT_GRAPH_OP_RMSNORM_ATT) {
-                /* Already computed by Layer-0 hoist or fused into previous layer's post-FFN kernel. */
-            } else if (!attn_ran && (op == KONT_GRAPH_OP_SSM_DELTANET ||
-                                     op == KONT_GRAPH_OP_MLA_LATENT_PROJ ||
-                                     op == KONT_GRAPH_OP_QKV_PROJ)) {
-                attn_ran = 1;
-                if (is_ssm_layer) {
-            const uint32_t n_h = m->ssm_n_heads, d_k = m->ssm_head_k_dim, d_v = m->ssm_head_v_dim;
-            const uint32_t D_k = n_h * d_k, D_v = n_h * d_v, D_qkv = 2u * D_k + D_v;
-            uint32_t dt_qkv, dt_z, dt_a, dt_b; uint64_t off_qkv, off_z, off_a, off_b;
-            const uint8_t *w_qkv = cu_wt_ptr_and_meta(cc, &lw->wt_ssm_qkv, lw->ssm_w_qkv, D_qkv, H, &dt_qkv, &off_qkv);
-            const uint8_t *w_z   = cu_wt_ptr_and_meta(cc, &lw->wt_ssm_z,   lw->ssm_w_z,   D_v,   H, &dt_z,   &off_z);
-            const uint8_t *w_a   = cu_wt_ptr_and_meta(cc, &lw->wt_ssm_a,   lw->ssm_w_a,   n_h,   H, &dt_a,   &off_a);
-            const uint8_t *w_b   = cu_wt_ptr_and_meta(cc, &lw->wt_ssm_b,   lw->ssm_w_b,   n_h,   H, &dt_b,   &off_b);
-            const uint8_t *ssm_Ws[4] = { w_qkv, w_z, w_a, w_b };
-            float         *ssm_Cs[4] = { cc->d_ssm_qkv, cc->d_ssm_z, cc->d_ssm_a, cc->d_ssm_b };
-            const uint32_t ssm_Ns[4] = { D_qkv, D_v, n_h, n_h };
-            const uint32_t ssm_ds[4] = { dt_qkv, dt_z, dt_a, dt_b };
-            const uint64_t ssm_os[4] = { off_qkv, off_z, off_a, off_b };
-            cu_launch_multi_proj_9dt(stream, cc->d_XB, 4u, ssm_Ws, ssm_Cs, ssm_Ns, ssm_ds, ssm_os, B, H);
-            float *ring_layer = ssm_ring_on
-                ? (float *)(cc->d_ssm_spec_ring + (size_t)ssm_layer_slot * ssm_layer_b) : NULL;
-            const uint32_t ssm_state_mode =
-                (kont_dag_cuda_gdn_state_q8_allowed(&cc->active_dag, deterministic_gemm) && (((size_t)d_k * d_v) & 31u) == 0u)
-                    ? KONT_CU_SSM_STATE_Q8
-                    : (kont_dag_cuda_gdn_state_f16_allowed(&cc->active_dag, deterministic_gemm)
-                           ? KONT_CU_SSM_STATE_F16 : KONT_CU_SSM_STATE_F32);
-            kont_cu_ssm_params_t sp = {
-                n_ssm_chains, n_h, d_k, d_v, m->ssm_conv_kernel, D_qkv,
-                m->tokens_per_block, cc->max_blks, cc->arena->bytes_per_block,
-                (uint32_t)m->layer_slab_offsets[l], (uint32_t)ssm_ring_on,
-                (uint64_t)ssm_ring_row_stride_f32, m->rms_eps, ssm_state_mode
-            };
-            cu_launch_ssm_layer_0ulp(stream, cc->d_ssm_qkv, lw->ssm_conv_w, cc->d_ssm_qkv_act,
-                                     cc->d_ssm_z, cc->d_ssm_a, cc->d_ssm_b,
-                                     lw->ssm_a_bias, lw->ssm_norm_w, cc->d_ssm_o,
-                                     cc->arena->slab_mem, ring_layer,
-                                     cc->d_ssm_conv_work, cc->d_ssm_S_work,
-                                     cc->d_ssm_qn_work, cc->d_ssm_kn_work, cc->d_ssm_ro_work,
-                                     cc->d_page_table, cc->d_positions,
-                                     cc->d_ssm_chain_offsets, cc->d_ssm_chain_rows, sp);
-            ssm_layer_slot++;
-        } else if (is_mla) {
-            cu_exec_mla_attention_layer(cc, stream, m, lw, l, B, H, slot_b, kv_dt,
-                                        max_pos, use_lineage_mla, lin_tg_rows, lin_n_groups, deterministic_gemm);
-        } else {
-            cu_exec_gqa_attention_layer(cc, stream, m, lw, l, B, H, KV, slot_b, kv_dt,
-                                        is_ssm, use_lineage_gqa, use_splitk_gqa, lin_tg_rows, lin_n_groups, deterministic_gemm);
-        }
-            } else if (op == KONT_GRAPH_OP_O_PROJ) {
-                uint32_t o_k = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : H;
-                const float *o_in = is_ssm_layer ? cc->d_ssm_o : cc->d_XB;
-                uint32_t dt_o; uint64_t off_o;
-                const uint8_t *wo = cu_wt_ptr_and_meta(cc, &lw->wt_o, lw->wo, H, o_k, &dt_o, &off_o);
-                cu_launch_linear_dag(stream, &cc->active_dag, o_in, wo, cc->d_XB2, B, H, o_k, dt_o, off_o, deterministic_gemm);
-            } else if (op == KONT_GRAPH_OP_RESIDUAL_RMS_FFN) {
-                cu_launch_residual_add_rmsnorm_0ulp(stream, cc->d_X, cc->d_XB2, lw->rms_ffn,
-                                                    cc->d_XB, B, H, m->rms_eps);
-            } else if (op == KONT_GRAPH_OP_SPARSE_MOE_FFN) {
-                uint32_t dt_r, dt_g, dt_u, dt_d, dt_sg = 0u, dt_su = 0u, dt_sd = 0u;
-                uint64_t off_r, off_g, off_u, off_d, off_sg = 0ULL, off_su = 0ULL, off_sd = 0ULL;
-                const uint8_t *wr = cu_wt_ptr_and_meta(cc, &lw->wt_moe_router, lw->moe_router, m->n_routed_experts, H, &dt_r, &off_r);
-                const uint8_t *wg = cu_wt_ptr_and_meta(cc, &lw->wt_moe_gate, lw->moe_w_gate, m->n_routed_experts * m->moe_ffn_dim, H, &dt_g, &off_g);
-                const uint8_t *wu = cu_wt_ptr_and_meta(cc, &lw->wt_moe_up,   lw->moe_w_up,   m->n_routed_experts * m->moe_ffn_dim, H, &dt_u, &off_u);
-                const uint8_t *wd = cu_wt_ptr_and_meta(cc, &lw->wt_moe_down, lw->moe_w_down, m->n_routed_experts * H, m->moe_ffn_dim, &dt_d, &off_d);
-                const uint8_t *wsg = (m->shared_ffn_dim > 0u) ? cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_gate, lw->moe_sh_gate, m->shared_ffn_dim, H, &dt_sg, &off_sg) : NULL;
-                const uint8_t *wsu = (m->shared_ffn_dim > 0u) ? cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_up,   lw->moe_sh_up,   m->shared_ffn_dim, H, &dt_su, &off_su) : NULL;
-                const uint8_t *wsd = (m->shared_ffn_dim > 0u) ? cu_wt_ptr_and_meta(cc, &lw->wt_moe_sh_down, lw->moe_sh_down, H, m->shared_ffn_dim, &dt_sd, &off_sd) : NULL;
-                kont_cu_moe_params_t moep = {
-                    off_r, off_g, off_u, off_d, off_sg, off_su, off_sd,
-                    B, H, m->n_routed_experts, m->n_experts_per_tok, m->moe_ffn_dim, m->shared_ffn_dim,
-                    m->moe_norm_topk_prob, m->moe_routing_kind, dt_r, dt_g, dt_u, dt_d, dt_sg, dt_su, dt_sd
-                };
-                cu_launch_matvec(stream, cc->d_XB, wr, cc->d_moe_probs, B, m->n_routed_experts, H, dt_r, off_r);
-                cu_launch_moe_router_select_topk_0ulp(stream, cc->d_moe_probs, lw->moe_router_bias,
-                                                      cc->d_moe_top_idx, cc->d_moe_top_w,
-                                                      cc->d_moe_sel, cc->d_moe_used, moep);
-#if defined(KONT_CUDA_CI_HOST_HARNESS)
-                blockIdx = dim3(0u, 0u, 0u); threadIdx = dim3(0u, 0u, 0u);
-                kont_cu_moe_build_group_plan(cc->d_moe_top_idx, cc->d_moe_counts, cc->d_moe_offsets,
-                                             cc->d_moe_cursors, cc->d_moe_sorted_b, cc->d_moe_sorted_k,
-                                             B, m->n_routed_experts, m->n_experts_per_tok);
-#else
-                kont_cu_moe_build_group_plan<<<dim3(1u, 1u, 1u), dim3(KONT_CU_CORE_TG, 1u, 1u), 0, stream>>>(
-                    cc->d_moe_top_idx, cc->d_moe_counts, cc->d_moe_offsets,
-                    cc->d_moe_cursors, cc->d_moe_sorted_b, cc->d_moe_sorted_k,
-                    B, m->n_routed_experts, m->n_experts_per_tok);
-#endif
-                cu_launch_moe_grouped_fused_9dt(stream, cc->d_XB, wg, wu, wd,
-                                                cc->d_moe_counts, cc->d_moe_offsets,
-                                                cc->d_moe_sorted_b, cc->d_moe_sorted_k,
-                                                cc->d_moe_hb, cc->d_moe_out_bk, moep);
-                if (m->shared_ffn_dim > 0u && wsg && wsu && wsd) {
-                    cu_launch_fused_gate_up_swiglu_9dt(stream, cc->d_XB, wsg, wsu, cc->d_sh_hb,
-                                                       B, m->shared_ffn_dim, H, dt_sg, off_sg, dt_su, off_su);
-                    cu_launch_matvec(stream, cc->d_sh_hb, wsd, cc->d_sh_out, B, H, m->shared_ffn_dim, dt_sd, off_sd);
-                }
-                const int fuse_cross_rms = (next_rms != NULL &&
-                                            (cc->active_dag.flags & KONT_DAG_CUDA_CROSS_LAYER_RMS) != 0u);
-                cu_launch_moe_canonical_reduce_rmsnorm_0ulp(stream, cc->d_moe_out_bk, cc->d_moe_top_w,
-                                                            (m->shared_ffn_dim > 0u && wsd) ? cc->d_sh_out : NULL,
-                                                            cc->d_X,
-                                                            fuse_cross_rms ? next_rms : NULL,
-                                                            fuse_cross_rms ? cc->d_XB : NULL,
-                                                            B, H, m->n_experts_per_tok, m->shared_ffn_dim, m->rms_eps);
-                if (next_rms && !fuse_cross_rms) {
-                    cu_launch_rmsnorm_0ulp(stream, cc->d_X, next_rms, cc->d_XB, B, H, m->rms_eps);
-                }
-            } else if (op == KONT_GRAPH_OP_DENSE_SWIGLU_FFN) {
-                uint32_t dt_g, dt_u, dt_d; uint64_t off_g, off_u, off_d;
-                const uint8_t *wg = cu_wt_ptr_and_meta(cc, &lw->wt_gate, lw->w_gate, F, H, &dt_g, &off_g);
-                const uint8_t *wu = cu_wt_ptr_and_meta(cc, &lw->wt_up,   lw->w_up,   F, H, &dt_u, &off_u);
-                const uint8_t *wd = cu_wt_ptr_and_meta(cc, &lw->wt_down, lw->w_down, H, F, &dt_d, &off_d);
-                cu_launch_fused_gate_up_swiglu_9dt(stream, cc->d_XB, wg, wu, cc->d_HB,
-                                                   B, F, H, dt_g, off_g, dt_u, off_u);
-                cu_launch_linear_dag(stream, &cc->active_dag, cc->d_HB, wd, cc->d_XB2, B, H, F, dt_d, off_d, deterministic_gemm);
-                if (next_rms) {
-                    cu_launch_residual_add_rmsnorm_0ulp(stream, cc->d_X, cc->d_XB2, next_rms, cc->d_XB, B, H, m->rms_eps);
-                } else {
-                    cu_launch_residual_add_0ulp(stream, cc->d_X, cc->d_XB2, B * H);
-                }
-            }
-        }
+    const kont_plan_program_t *plan_bc = plan ? plan->plan_bytecode : NULL;
+    cuda_vm_ctx_t vm_ctx = {
+        cc, stream, m, mspec, B, H, KV, F, slot_b, kv_dt, max_pos,
+        is_mla, is_ssm, use_lineage_mla, use_lineage_gqa, use_splitk_gqa,
+        lin_tg_rows, lin_n_groups, n_ssm_chains, ssm_ring_on,
+        ssm_layer_b, ssm_ring_row_stride_f32, deterministic_gemm, compute_logits,
+        0u, 0u, 0, (plan_bc && plan_bc->unrolled_layers) ? 1 : 0
+    };
+    kont_plan_vm_stats_t vm_stats;
+    int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
+    for (uint32_t oi = 0u; oi < mspec->layer_op_count; ++oi) fb_ops[oi] = (int32_t)mspec->layer_ops[oi];
+    if (!kont_plan_vm_exec(plan_bc, fb_ops, mspec->layer_op_count,
+                           mspec->n_layers, deterministic_gemm ? 1u : 0u,
+                           cuda_vm_exec_op, &vm_ctx, &vm_stats)) {
+        return 0;
     }
+    bc->spec_op_dispatches += vm_stats.ops_dispatched;
 
     if (ssm_ring_on && cc->d_ssm_spec_ring && bc->spec_ssm_ring) {
         size_t copy_b = (size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b;

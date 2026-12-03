@@ -18,5 +18,6 @@
       (export-impl-slots impl.
         ModelProfile.
         derive-model-profile
-        lower-model-profile))
+        lower-model-profile
+        lower-model-plan))
   features: (.o))

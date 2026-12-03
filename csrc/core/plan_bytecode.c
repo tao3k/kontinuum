@@ -226,6 +226,119 @@ uint32_t kont_plan_program_layer_ops(const kont_plan_program_t *prog,
     return lo - start;
 }
 
+int32_t kont_plan_vm_exec_range(const kont_plan_program_t *prog,
+                                const int32_t *fallback_graph_ops,
+                                uint32_t fallback_op_count,
+                                uint32_t layer_start,
+                                uint32_t layer_end,
+                                uint32_t total_layers,
+                                uint8_t require_0ulp,
+                                kont_plan_vm_op_fn exec_op,
+                                void *ctx,
+                                kont_plan_vm_stats_t *stats_out) {
+    if (stats_out) memset(stats_out, 0, sizeof(*stats_out));
+    if (!exec_op) return 0;
+    if (layer_start > layer_end || layer_end > total_layers) return 0;
+    if (layer_start == layer_end) return 1;
+
+    if (prog) {
+        if (!prog->ops || prog->op_count == 0u || prog->op_count > KONT_PLAN_MAX_OPS) return 0;
+        if (prog->unrolled_layers && prog->n_layers < total_layers) return 0;
+#ifndef MUTANT_VM_SKIP_AUDIT_CUSTODY
+        if (require_0ulp && !prog->require_0ulp) return 0;
+#endif
+    } else if (!fallback_graph_ops || fallback_op_count == 0u) {
+        return 0;
+    }
+
+    uint64_t dispatches = 0ULL;
+    uint64_t fused_cnt  = 0ULL;
+    uint32_t ran_layers = 0u;
+
+    for (uint32_t l = layer_start; l < layer_end; ++l) {
+        const kont_plan_op_t *pops = NULL;
+        uint32_t op_cnt = prog
+            ? kont_plan_program_layer_ops(prog, l, &pops)
+            : fallback_op_count;
+        if (op_cnt == 0u) return 0;
+
+        ran_layers++;
+        const int32_t is_last = (l + 1u == layer_end) ? 1 : 0;
+        int stop_all = 0;
+
+        for (uint32_t oi = 0u; oi < op_cnt; ++oi) {
+            const kont_plan_op_t *op = pops ? &pops[oi] : NULL;
+            int32_t gop = -1;
+            if (op) {
+#ifndef MUTANT_VM_SKIP_OPCODE_BOUNDS
+                if (op->opcode >= (uint16_t)KONT_PLAN_OP_COUNT) return 0;
+#endif
+#ifndef MUTANT_VM_SKIP_AUDIT_CUSTODY
+                if (require_0ulp && ((op->flags & (uint8_t)KONT_PLAN_OP_FLAG_AUDIT_0ULP_OK) == 0u)) {
+                    return 0;
+                }
+#endif
+                if ((op->flags & (uint8_t)KONT_PLAN_OP_FLAG_FUSED_NEXT_RMS) != 0u ||
+                    op->opcode == (uint16_t)KONT_PLAN_OP_RESIDUAL_RMS_NEXT ||
+                    op->opcode == (uint16_t)KONT_PLAN_OP_RMSNORM_FWHT_FUSED ||
+                    op->opcode == (uint16_t)KONT_PLAN_OP_RESIDUAL_RMS_FWHT_NEXT) {
+                    fused_cnt += 1ULL;
+                }
+                gop = kont_plan_opcode_to_graph_op(op->opcode);
+            } else {
+                gop = fallback_graph_ops[oi];
+                if (gop < 0) continue;
+            }
+            dispatches += 1ULL;
+
+            int32_t rc = exec_op(ctx, l, op, gop, is_last);
+            if (rc == KONT_PLAN_VM_ERR) return 0;
+            if (rc == KONT_PLAN_VM_LAYER_DONE) break;
+            if (rc == KONT_PLAN_VM_STOP) { stop_all = 1; break; }
+        }
+        if (stop_all) break;
+    }
+
+    if (stats_out) {
+        stats_out->ops_dispatched       = dispatches;
+        stats_out->fused_ops_dispatched = fused_cnt;
+        stats_out->layers_executed      = ran_layers;
+    }
+    return 1;
+}
+
+int32_t kont_plan_vm_exec(const kont_plan_program_t *prog,
+                          const int32_t *fallback_graph_ops,
+                          uint32_t fallback_op_count,
+                          uint32_t n_layers,
+                          uint8_t require_0ulp,
+                          kont_plan_vm_op_fn exec_op,
+                          void *ctx,
+                          kont_plan_vm_stats_t *stats_out) {
+    return kont_plan_vm_exec_range(prog, fallback_graph_ops, fallback_op_count,
+                                   0u, n_layers, n_layers, require_0ulp,
+                                   exec_op, ctx, stats_out);
+}
+
+typedef struct {
+    uint32_t count;
+    uint32_t last_layer;
+    uint16_t last_opcode;
+    int32_t  stop_on_last_gqa;
+} plan_vm_selftest_ctx_t;
+
+static int32_t plan_vm_selftest_cb(void *vctx, uint32_t layer_idx,
+                                   const kont_plan_op_t *op, int32_t gop, int32_t is_last_layer) {
+    plan_vm_selftest_ctx_t *st = (plan_vm_selftest_ctx_t *)vctx;
+    st->count++;
+    st->last_layer  = layer_idx;
+    st->last_opcode = op ? op->opcode : (uint16_t)gop;
+    if (st->stop_on_last_gqa && is_last_layer && op && op->opcode == (uint16_t)KONT_PLAN_OP_GQA_ATTN) {
+        return KONT_PLAN_VM_LAYER_DONE;
+    }
+    return KONT_PLAN_VM_CONT;
+}
+
 int32_t kont_plan_bytecode_self_test(void) {
     /* 1. Unbounded 64-layer x 6-op = 384-op unrolled plan (> 32 bits!). */
     const uint32_t n_layers = 64u, ops_per = 6u, total = n_layers * ops_per;
@@ -268,6 +381,28 @@ int32_t kont_plan_bytecode_self_test(void) {
     /* Negative control 3: forged digest MUST fail closed! */
     prog.plan_digest_fnv64 = kont_plan_program_digest_fnv64(&prog) ^ 1ULL;
     if (ok && kont_plan_program_validate(&prog, 1u) != 0) ok = 0;
+
+    /* 2. Unified Plan Bytecode VM (`kont_plan_vm_exec`) full run + early-stop + fail-closed custody. */
+    prog.plan_digest_fnv64 = kont_plan_program_digest_fnv64(&prog);
+    plan_vm_selftest_ctx_t vctx = { 0u, 0u, 0u, 0 };
+    kont_plan_vm_stats_t vstats;
+    if (ok && (!kont_plan_vm_exec(&prog, NULL, 0u, n_layers, 1u, plan_vm_selftest_cb, &vctx, &vstats) ||
+               vctx.count != total || vstats.ops_dispatched != (uint64_t)total ||
+               vstats.fused_ops_dispatched != (uint64_t)n_layers || vstats.layers_executed != n_layers)) {
+        ok = 0;
+    }
+    /* Early LAYER_DONE on final layer stops remaining ops cleanly. */
+    vctx.count = 0u; vctx.stop_on_last_gqa = 1;
+    if (ok && (!kont_plan_vm_exec(&prog, NULL, 0u, n_layers, 1u, plan_vm_selftest_cb, &vctx, &vstats) ||
+               vctx.count != (total - 4u))) {
+        ok = 0;
+    }
+    /* Non-0ULP op MUST fail closed inside `kont_plan_vm_exec` under `require_0ulp=1`! */
+    ops[total - 1u].flags &= (uint8_t)~KONT_PLAN_OP_FLAG_AUDIT_0ULP_OK;
+    vctx.count = 0u; vctx.stop_on_last_gqa = 0;
+    if (ok && kont_plan_vm_exec(&prog, NULL, 0u, n_layers, 1u, plan_vm_selftest_cb, &vctx, &vstats) != 0) {
+        ok = 0;
+    }
 
     free(ops);
     return ok ? 1 : 0;

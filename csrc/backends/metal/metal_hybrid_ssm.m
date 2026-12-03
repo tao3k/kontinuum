@@ -782,15 +782,43 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
     }
 }
 
+typedef struct {
+    const metal_hybrid_layer_env_t *env;
+    const kont_plan_program_t      *plan_bc;
+    kont_slice_plan_t               sp;
+    uint32_t last_ran_layer;
+    int      ran_any;
+} metal_hybrid_vm_ctx_t;
+
+static int32_t metal_hybrid_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *op, int32_t gop, int32_t is_last_layer) {
+    (void)is_last_layer;
+    metal_hybrid_vm_ctx_t *hc = (metal_hybrid_vm_ctx_t *)vptr;
+    const kont_metal_ctx_t *mc = hc->env->mc;
+    const kont_model_t *m = mc->model;
+    const int is_ssm = (m->layer_kinds && m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
+    if (op && hc->plan_bc && hc->plan_bc->unrolled_layers) {
+        if (op->opcode == (uint16_t)KONT_PLAN_OP_SSM_DELTANET && !is_ssm) return KONT_PLAN_VM_ERR;
+        if ((op->opcode == (uint16_t)KONT_PLAN_OP_QKV_PROJ || op->opcode == (uint16_t)KONT_PLAN_OP_GQA_ATTN) && is_ssm) return KONT_PLAN_VM_ERR;
+    }
+    if ((gop == KONT_GRAPH_OP_SSM_DELTANET || gop == KONT_GRAPH_OP_QKV_PROJ ||
+         gop == KONT_GRAPH_OP_GQA_ATTN) && (!hc->ran_any || hc->last_ran_layer != l)) {
+        hc->ran_any = 1; hc->last_ran_layer = l;
+        id<MTLBuffer> next_rms = (l + 1u < hc->sp.le) ? mc->layers[l + 1u].rms_att : ((hc->sp.exit_logits && hc->env->compute_logits) ? mc->rms_final : nil);
+        uint64_t next_off = (l + 1u < hc->sp.le) ? mc->layers[l + 1u].rms_att_off : ((hc->sp.exit_logits && hc->env->compute_logits) ? mc->rms_final_off : 0ULL);
+        encode_hybrid_layer_metal(hc->env, l, l, -1, 0u, -1, (l > hc->sp.ls), next_rms, next_off, (l + 1u == m->n_layers));
+    }
+    return KONT_PLAN_VM_CONT;
+}
+
 int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
-                                        kont_batch_ctx_t *bc, kont_metal_cmd_slot_t *slot,
-                                        uint32_t slot_id, id<MTLComputeCommandEncoder> enc,
-                                        uint32_t B, int32_t deterministic_gemm, int32_t compute_logits) {
+                                        kont_batch_ctx_t *bc, const kont_plan_program_t *plan_bc,
+                                        kont_metal_cmd_slot_t *slot, uint32_t slot_id,
+                                        id<MTLComputeCommandEncoder> enc, uint32_t B,
+                                        int32_t deterministic_gemm, int32_t compute_logits) {
     kont_metal_hybrid_ssm_ext_t *ext = (kont_metal_hybrid_ssm_ext_t *)mc->hybrid_ssm_ext;
     const kont_model_t *m = mc->model;
     if (!ext || !m || !m->layer_kinds || !m->layer_slab_offsets) return 0;
-    /* Fail-closed custody guard: shrunk F16/Q8_0 SSM slabs CANNOT run under Audit0ULP. */
-    if (m->ssm_state_mode > 0u && deterministic_gemm != 0) return 0;
+    if (m->ssm_state_mode > 0u && deterministic_gemm != 0) return 0; /* Audit0ULP custody guard */
     if (m->ssm_decoupled_pool) {
         if (!mc->arena->ssm_pool || !m->ssm_slot_offsets || !slot->buf_ssm_slots) return 0;
         int32_t *ssm_slots = (int32_t *)slot->buf_ssm_slots.contents;
@@ -801,93 +829,59 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
         }
         if (!kont_metal_ssm_pool_sync(rt->device, mc, ssm_slots, B)) return 0;
     }
-
     if (m->loop_adapter && mc->looped_ext) kont_metal_looped_sync_epoch(mc, m);
     if (m->weight_mem_mode != 1u && m->weight_mem_mode != 3u) kont_metal_q2t_ensure_repacked(rt, mc);
-
     uint32_t *chain_offsets = (uint32_t *)ext->buf_chain_offsets[slot_id].contents;
     uint32_t *chain_rows    = (uint32_t *)ext->buf_chain_rows[slot_id].contents;
     uint32_t  n_chains      = kont_hybrid_build_causal_chains(bc, chain_offsets, chain_rows);
     if (n_chains == 0u) return 0;
     const uint32_t *pos_host = (const uint32_t *)slot->buf_positions.contents;
-    uint32_t max_chain_len = 0u;
-    int all_chains_contiguous = 1;
+    uint32_t max_chain_len = 0u; int all_chains_contiguous = 1;
     for (uint32_t g = 0u; g < n_chains; ++g) {
         uint32_t cs = chain_offsets[g], ce = chain_offsets[g + 1u];
         if (ce - cs > max_chain_len) max_chain_len = ce - cs;
-        for (uint32_t k = cs + 1u; k < ce; ++k) {
+        for (uint32_t k = cs + 1u; k < ce; ++k)
             if (pos_host[chain_rows[k]] != pos_host[chain_rows[k - 1u]] + 1u) { all_chains_contiguous = 0; break; }
-        }
     }
-
-    const uint32_t H     = m->hidden_dim;
-    const uint32_t KV    = m->kv_dim;
-    const uint32_t n_h   = m->ssm_n_heads;
-    const uint32_t n_k   = kont_model_ssm_n_k_heads(m);
-    const uint32_t d_k   = m->ssm_head_k_dim;
-    const uint32_t d_v   = m->ssm_head_v_dim;
-    const uint32_t d_c   = m->ssm_conv_kernel;
-    const uint32_t D_k   = n_k * d_k;
-    const uint32_t D_v   = n_h * d_v;
-    const uint32_t D_qkv = 2u * D_k + D_v;
-    const uint32_t conv_elems  = (d_c - 1u) * D_qkv;
-    const uint32_t state_elems = n_h * d_k * d_v;
-    const uint32_t kv_dt       = kont_model_kv_dtype(m);
-    const int      use_q8_kv   = (kv_dt == (uint32_t)KONT_DTYPE_Q8_0);
-    const int      use_f16_kv  = (kv_dt == (uint32_t)KONT_DTYPE_F16);
-    const uint32_t kv_stride_elems = use_q8_kv
-        ? mc->arena->bytes_per_block
+    const uint32_t H = m->hidden_dim, KV = m->kv_dim, n_h = m->ssm_n_heads, n_k = kont_model_ssm_n_k_heads(m);
+    const uint32_t d_k = m->ssm_head_k_dim, d_v = m->ssm_head_v_dim, d_c = m->ssm_conv_kernel;
+    const uint32_t D_k = n_k * d_k, D_v = n_h * d_v, D_qkv = 2u * D_k + D_v;
+    const uint32_t conv_elems = (d_c - 1u) * D_qkv, state_elems = n_h * d_k * d_v, kv_dt = kont_model_kv_dtype(m);
+    const int use_q8_kv = (kv_dt == (uint32_t)KONT_DTYPE_Q8_0), use_f16_kv = (kv_dt == (uint32_t)KONT_DTYPE_F16);
+    const uint32_t kv_stride_elems = use_q8_kv ? mc->arena->bytes_per_block
         : (mc->arena->bytes_per_block / (uint32_t)(use_f16_kv ? sizeof(uint16_t) : sizeof(float)));
-    const uint32_t ssm_stride_bytes = m->ssm_decoupled_pool
-        ? mc->arena->ssm_pool->bytes_per_block : mc->arena->bytes_per_block;
+    const uint32_t ssm_stride_bytes = m->ssm_decoupled_pool ? mc->arena->ssm_pool->bytes_per_block : mc->arena->bytes_per_block;
     const uint32_t ssm_stride_f32 = ssm_stride_bytes / (uint32_t)sizeof(float);
-    const size_t   ssm_layer_b    = (size_t)kont_model_ssm_snapshot_bytes(m);
-    const size_t   ring_row_b     = (size_t)m->ssm_n_layers * ssm_layer_b;
-    const uint32_t ring_row_f32   = (uint32_t)(ring_row_b / sizeof(float));
-    uint32_t       ring_capture   = 0u;
-    id<MTLBuffer>  spec_ring_buf  = mc->dummy_bias;
-
+    const size_t ssm_layer_b = (size_t)kont_model_ssm_snapshot_bytes(m), ring_row_b = (size_t)m->ssm_n_layers * ssm_layer_b;
+    const uint32_t ring_row_f32 = (uint32_t)(ring_row_b / sizeof(float));
+    uint32_t ring_capture = 0u; id<MTLBuffer> spec_ring_buf = mc->dummy_bias;
     if (bc->spec_ssm_capture && bc->spec_ssm_ring && ring_row_b > 0u &&
         ((size_t)B * ring_row_b <= bc->spec_ssm_ring_cap_bytes)) {
         if (ext->cached_spec_ring_ptr != bc->spec_ssm_ring ||
-            ext->cached_spec_ring_bytes != bc->spec_ssm_ring_cap_bytes ||
-            !ext->buf_spec_ring) {
-            ext->buf_spec_ring = [rt->device newBufferWithBytesNoCopy:bc->spec_ssm_ring
-                                                              length:bc->spec_ssm_ring_cap_bytes
-                                                             options:MTLResourceStorageModeShared
-                                                         deallocator:nil];
+            ext->cached_spec_ring_bytes != bc->spec_ssm_ring_cap_bytes || !ext->buf_spec_ring) {
+            ext->buf_spec_ring = [rt->device newBufferWithBytesNoCopy:bc->spec_ssm_ring length:bc->spec_ssm_ring_cap_bytes
+                                                             options:MTLResourceStorageModeShared deallocator:nil];
             if (!ext->buf_spec_ring) return 0;
-            ext->cached_spec_ring_ptr   = bc->spec_ssm_ring;
-            ext->cached_spec_ring_bytes = bc->spec_ssm_ring_cap_bytes;
+            ext->cached_spec_ring_ptr = bc->spec_ssm_ring; ext->cached_spec_ring_bytes = bc->spec_ssm_ring_cap_bytes;
         }
-        spec_ring_buf = ext->buf_spec_ring;
-        ring_capture  = 1u;
+        spec_ring_buf = ext->buf_spec_ring; ring_capture = 1u;
     }
 
     host_ssm_layer_params_t sp = {
-        B, n_chains, n_h, d_k, d_v, d_c, D_k, D_v, D_qkv,
-        m->tokens_per_block, mc->max_blocks_per_seq, ssm_stride_f32,
-        conv_elems, state_elems, m->rms_eps,
-        ring_capture, ring_row_f32, n_k, m->ssm_q_scale_inv_sqrt, 0u, 0u,
-        (uint32_t)m->ssm_decoupled_pool
+        B, n_chains, n_h, d_k, d_v, d_c, D_k, D_v, D_qkv, m->tokens_per_block, mc->max_blocks_per_seq,
+        ssm_stride_f32, conv_elems, state_elems, m->rms_eps, ring_capture, ring_row_f32, n_k,
+        m->ssm_q_scale_inv_sqrt, 0u, 0u, (uint32_t)m->ssm_decoupled_pool
     };
-
-    const uint32_t n_gqa_layers = m->attn_n_layers;
-    const uint32_t kv_mul_check = (m->n_kv_heads > 0u) ? (m->n_heads / m->n_kv_heads) : 0u;
+    const uint32_t n_gqa_layers = m->attn_n_layers, kv_mul_check = (m->n_kv_heads > 0u) ? (m->n_heads / m->n_kv_heads) : 0u;
     const int allow_hybrid_lineage = ((mc->active_dag.flags & KONT_DAG_METAL_HYBRID_LINEAGE) != 0u);
-    kont_lineage_plan_t lin_plan;
-    memset(&lin_plan, 0, sizeof(lin_plan));
+    kont_lineage_plan_t lin_plan; memset(&lin_plan, 0, sizeof(lin_plan));
     const int use_lineage_gqa =
-        (allow_hybrid_lineage && n_gqa_layers > 0u &&
-         (use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u &&
-         kv_mul_check > 0u && kv_mul_check <= 8u &&
-         (m->head_dim == 128u || m->head_dim == 64u) &&
-         (B >= 4u || (m->head_dim == 128u && B >= 3u)) &&
-         slot->buf_lineage_rows && slot->buf_row_shared_blks &&
+        (allow_hybrid_lineage && n_gqa_layers > 0u && (use_f16_kv || use_q8_kv) && m->tokens_per_block == 16u &&
+         kv_mul_check > 0u && kv_mul_check <= 8u && (m->head_dim == 128u || m->head_dim == 64u) &&
+         (B >= 4u || (m->head_dim == 128u && B >= 3u)) && slot->buf_lineage_rows && slot->buf_row_shared_blks &&
          kont_metal_build_lineage_plan(bc, m->tokens_per_block, m->head_dim,
                                        (uint32_t *)slot->buf_lineage_rows.contents,
-                                       (uint32_t *)slot->buf_row_shared_blks.contents,
-                                       &lin_plan) &&
+                                       (uint32_t *)slot->buf_row_shared_blks.contents, &lin_plan) &&
          ((m->head_dim == 128u && B >= 4u) || B >= 5u || lin_plan.total_slabs_saved >= 48u));
     if (use_lineage_gqa) {
         uint64_t per_layer_kv_bytes = (uint64_t)m->tokens_per_block * (uint64_t)kont_kv_slot_bytes(KV, kv_dt);
@@ -910,12 +904,16 @@ int kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx
     };
 
     if (!m->loop_adapter || !mc->looped_ext) {
-        const kont_slice_plan_t sp = kont_resolve_slice_plan(bc, m->n_layers);
-        for (uint32_t l = sp.ls; l < sp.le; ++l) {
-            id<MTLBuffer> next_rms = (l + 1u < sp.le) ? mc->layers[l + 1u].rms_att : ((sp.exit_logits && compute_logits) ? mc->rms_final : nil);
-            uint64_t next_off = (l + 1u < sp.le) ? mc->layers[l + 1u].rms_att_off : ((sp.exit_logits && compute_logits) ? mc->rms_final_off : 0ULL);
-            encode_hybrid_layer_metal(&env, l, l, -1, 0u, -1, (l > sp.ls), next_rms, next_off, (l + 1u == m->n_layers));
-        }
+        const kont_slice_plan_t slp = kont_resolve_slice_plan(bc, m->n_layers);
+        metal_hybrid_vm_ctx_t hvm = { &env, plan_bc, slp, 0u, 0 };
+        kont_plan_vm_stats_t vm_stats;
+        int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
+        for (uint32_t oi = 0u; oi < mc->spec.layer_op_count; ++oi) fb_ops[oi] = (int32_t)mc->spec.layer_ops[oi];
+        if (!kont_plan_vm_exec_range(plan_bc, fb_ops, mc->spec.layer_op_count,
+                                     slp.ls, slp.le, m->n_layers, deterministic_gemm ? 1u : 0u,
+                                     metal_hybrid_vm_exec_op, &hvm, &vm_stats)) return 0;
+        mc->spec_op_dispatches += vm_stats.ops_dispatched;
+        if (bc) bc->spec_op_dispatches += vm_stats.ops_dispatched;
     } else {
         const struct kont_looped_adapter *ad = m->loop_adapter;
         const uint32_t T = ad->active_passes;

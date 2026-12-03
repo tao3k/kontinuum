@@ -14,12 +14,14 @@
         (only-in :clan/poo/type element?)
         (only-in :clan/poo/types/object-contract diagnose)
         "../spec/objects.ss"
+        "../../compiler/graph-ir/plan-bytecode.ss"
         "binding-core.ss"
         "types.ss")
 
 (export ModelProfile.
         derive-model-profile
-        lower-model-profile)
+        lower-model-profile
+        lower-model-plan)
 
 ;; Base declarative POO config prototype: mixes cleanly with any `ModelSpec.`
 ;; (`LlamaSpec.`, `Qwen2Spec.`, `Qwen3Spec.`, `HybridDeltaNetGQASpec.`, `SparseMLAMoESpec.`),
@@ -72,3 +74,41 @@
     (.@ cfg weight-bindings)
     (model-profile-meta-flags cfg)
     generation))
+
+;; Lower any `ModelProfileContract`-conforming POO config straight into a
+;; validated zero-POO Execution Plan Bytecode (`compiled-plan`) for P3 VM.
+(def (lower-model-plan cfg
+                       (n-layers : :fixnum)
+                       (backend : :symbol)
+                       (audit-0ulp? : :boolean)
+                       (regime : :symbol)
+                       (generation : :fixnum))
+  => compiled-plan
+  (unless (element? ModelProfileContract cfg)
+    (error "Invalid ModelProfile config" (diagnose ModelProfileContract cfg)))
+  (let* ((eff-layers (if (fx> n-layers 0) n-layers 1))
+         (akind      (.@ cfg attention-kind))
+         (fkind      (.@ cfg ffn-kind))
+         (skind      (.@ cfg state-kind))
+         (is-hyb?    (or (eq? akind 'hybrid-deltanet) (eq? skind 'ssm-snapshot)))
+         (sched
+           (let lp ((l 0) (acc '()))
+             (if (fx>= l eff-layers)
+               (reverse acc)
+               (let ((lk (cond
+                           (is-hyb? (if (fx= (fxmodulo l 4) 3) 'gqa 'ssm))
+                           ((eq? akind 'sparse-mla) 'mla-dsa)
+                           ((or (eq? akind 'mla) (eq? skind 'mla-latent)) 'mla)
+                           (else 'gqa))))
+                 (lp (fx+ l 1) (cons lk acc))))))
+         (unroll?    (and is-hyb? (fx<= (fx* eff-layers 10) +plan-max-ops+)))
+         (spec       `(model-plan
+                        (arch ,(.@ cfg profile-id))
+                        (n-layers ,eff-layers)
+                        (unroll? ,unroll?)
+                        (layer-schedule ,sched)
+                        (qk-norm? ,(.@ cfg has-qk-norm?))
+                        (ffn ,fkind)
+                        (hadamard? #f)
+                        (looped? #f))))
+    (compile-sexpr-model-plan spec backend audit-0ulp? regime generation)))

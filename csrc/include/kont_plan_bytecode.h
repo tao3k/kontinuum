@@ -151,8 +151,51 @@ uint32_t kont_plan_program_layer_ops(const kont_plan_program_t *prog,
                                      uint32_t layer_idx,
                                      const kont_plan_op_t **out_ops);
 
+/* Unified Backend-Agnostic Plan Bytecode VM (`kont_plan_vm_exec`, P3):
+ *   Single shared interpreter loop driving CPU, Apple Metal (GQA, MLA-MoE, Hybrid-SSM),
+ *   and NVIDIA CUDA forward execution over validated Scheme-compiled `kont_plan_program_t`
+ *   programs (or default `fallback_ops` when no custom plan is installed).
+ *   Enforces fail-closed per-op `Audit0ULP` custody & opcode bounds right before dispatch. */
+#define KONT_PLAN_VM_ERR        0
+#define KONT_PLAN_VM_CONT       1
+#define KONT_PLAN_VM_LAYER_DONE 2
+#define KONT_PLAN_VM_STOP       3
+
+typedef struct {
+    uint64_t ops_dispatched;
+    uint64_t fused_ops_dispatched;
+    uint32_t layers_executed;
+    uint32_t _pad;
+} kont_plan_vm_stats_t;
+
+typedef int32_t (*kont_plan_vm_op_fn)(void *ctx,
+                                      uint32_t layer_idx,
+                                      const kont_plan_op_t *plan_op,
+                                      int32_t graph_op,
+                                      int32_t is_last_layer);
+
+int32_t kont_plan_vm_exec_range(const kont_plan_program_t *prog,
+                                const int32_t *fallback_graph_ops,
+                                uint32_t fallback_op_count,
+                                uint32_t layer_start,
+                                uint32_t layer_end,
+                                uint32_t total_layers,
+                                uint8_t require_0ulp,
+                                kont_plan_vm_op_fn exec_op,
+                                void *ctx,
+                                kont_plan_vm_stats_t *stats_out);
+
+int32_t kont_plan_vm_exec(const kont_plan_program_t *prog,
+                          const int32_t *fallback_graph_ops,
+                          uint32_t fallback_op_count,
+                          uint32_t n_layers,
+                          uint8_t require_0ulp,
+                          kont_plan_vm_op_fn exec_op,
+                          void *ctx,
+                          kont_plan_vm_stats_t *stats_out);
+
 /* Native C11 self-test verifying unbounded >32-op plans, fail-closed Audit0ULP custody,
- * static scratch non-aliasing, digest tamper rejection, and unrolled layer slicing. */
+ * static scratch non-aliasing, digest tamper rejection, unrolled layer slicing, and VM exec. */
 int32_t kont_plan_bytecode_self_test(void);
 
 #ifdef __cplusplus

@@ -49,5 +49,6 @@
     quint-invariant: "invAll"
     lean-suites: '("dev/proofs/lean/ProfileDrivenModelKernelFramework.lean")
     cbmc-harnesses: '("dev/proofs/cbmc/plan-bytecode-provider-c11/harness.c"
+                      "dev/proofs/cbmc/plan-vm-c11/harness.c"
                       "dev/proofs/cbmc/profile-bundle-dispatch-c11/harness.c"
                       "dev/proofs/cbmc/weight-binding-table-c11/harness.c")))

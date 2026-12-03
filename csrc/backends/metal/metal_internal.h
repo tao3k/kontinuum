@@ -562,9 +562,10 @@ void     kont_metal_encode_moe_ffn_layer_fused_rms(kont_metal_runtime_t *rt, kon
                                                    id<MTLComputeCommandEncoder> enc,
                                                    uint32_t layer_idx, uint32_t B,
                                                    id<MTLBuffer> next_rms_w, uint64_t next_rms_off);
-void     kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+int      kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                          kont_batch_ctx_t *bc, const kont_plan_program_t *plan_bc,
                                           kont_metal_cmd_slot_t *slot, id<MTLComputeCommandEncoder> enc,
-                                          uint32_t B, int32_t compute_logits);
+                                          uint32_t B, int32_t deterministic_gemm, int32_t compute_logits);
 void     kont_metal_encode_dense_amx_8dt_ex(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                             id<MTLComputeCommandEncoder> enc,
                                             id<MTLBuffer> bufA, id<MTLBuffer> bufW, id<MTLBuffer> bufC,
@@ -578,7 +579,8 @@ void     kont_metal_encode_dense_amx_8dt(kont_metal_runtime_t *rt, kont_metal_ct
 int      kont_metal_hybrid_ssm_init(id<MTLDevice> dev, kont_metal_ctx_t *mc, const kont_model_t *m);
 void     kont_metal_hybrid_ssm_destroy(void *ext_ptr);
 int      kont_metal_encode_hybrid_ssm_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
-                                             kont_batch_ctx_t *bc, kont_metal_cmd_slot_t *slot,
+                                             kont_batch_ctx_t *bc, const kont_plan_program_t *plan_bc,
+                                             kont_metal_cmd_slot_t *slot,
                                              uint32_t slot_id, id<MTLComputeCommandEncoder> enc,
                                              uint32_t B, int32_t deterministic_gemm, int32_t compute_logits);
 

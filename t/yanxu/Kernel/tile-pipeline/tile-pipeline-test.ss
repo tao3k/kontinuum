@@ -4,8 +4,12 @@
 
 (import :std/test
         :clan/poo/object
+        (only-in :clan/poo/type element?)
+        (only-in :gerbil-parser/src/runtime/artifact parse-artifact-success?)
         :tao3k/kontinuum/init
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
+        :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/gpu-ast-parser
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
         :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast
         :tao3k/kontinuum/kernel/tile-pipeline/poo-tile-prototypes
@@ -97,4 +101,53 @@
               (when (= (c-kont-backend-available "metal") 1)
                 (check (c-kont-metal-verify-msl-compiles sk.msl-source sk.fn-name) => 1))))
           suite)
-        (check (hash-length digs) => 12)))))
+        (check (hash-length digs) => 12)))
+
+    (test-case "Contract-First POO Silicon Targets emit bidirectionally gerbil-parser-verified 27B MSL + CUDA C++ suites"
+      (let* ((msl-ks  (poo-stage-target-27b-suite AppleM2ProTargetProto. hidden-dim: 5120 head-dim: 256 bm: 8))
+             (cu89-ks (poo-stage-target-27b-suite CudaSm89TargetProto. hidden-dim: 5120 head-dim: 256 bm: 8))
+             (cu90-ks (poo-stage-target-27b-suite CudaSm90TargetProto. hidden-dim: 5120 head-dim: 256 bm: 8)))
+        (check (length msl-ks) => 5)
+        (check (length cu89-ks) => 5)
+        (check (length cu90-ks) => 5)
+        (for-each
+          (lambda (k)
+            (using (gk k :- staged-gpu-kernel)
+              (check gk.audit-0ulp? => #t)
+              (check (gpu-ast-audit-0ulp-clean? gk.ast) => #t)
+              (check gk.sram-bytes => (gpu-ast-static-sram-bytes gk.ast))
+              (let ((parsed (verify-gpu-ast-bidirectional gk)))
+                (check (element? ParsedGpuUnitContract parsed) => #t)
+                (check (.@ parsed backend) => 'apple-metal)
+                (check (.@ parsed roundtrip-ok?) => #t)
+                (check (.@ parsed audit-0ulp-ok?) => #t))
+              (when (= (c-kont-backend-available "metal") 1)
+                (check (c-kont-metal-verify-msl-compiles gk.source gk.fn-name) => 1))))
+          msl-ks)
+        (for-each
+          (lambda (k)
+            (using (gk k :- staged-gpu-kernel)
+              (check gk.audit-0ulp? => #t)
+              (check (gpu-ast-audit-0ulp-clean? gk.ast) => #t)
+              (check gk.sram-bytes => (gpu-ast-static-sram-bytes gk.ast))
+              (check (> (string-length gk.source) 250) => #t)
+              (let ((parsed (verify-gpu-ast-bidirectional gk)))
+                (check (element? ParsedGpuUnitContract parsed) => #t)
+                (check (.@ parsed backend) => 'cuda)
+                (check (.@ parsed roundtrip-ok?) => #t)
+                (check (.@ parsed audit-0ulp-ok?) => #t))))
+          cu89-ks)
+        ;; Reverse gerbil-parser CST catches tampered fast-math text (`fast::exp`, `__expf`) & broken syntax!
+        (let* ((bad-msl  "kernel void bad_m(device float* X [[buffer(0)]]) { X[0] = fast::exp(X[0]); }\n")
+               (bad-cuda "__global__ void bad_c(float* __restrict__ X) { X[0] = __expf(X[0]); }\n")
+               (p-msl    (project-parsed-gpu-unit (parse-gpu-kernel-source bad-msl) bad-msl))
+               (p-cuda   (project-parsed-gpu-unit (parse-gpu-kernel-source bad-cuda) bad-cuda))
+               (broken   (parse-gpu-kernel-source "kernel void broken(device float* X {")))
+          (check (.@ p-msl audit-0ulp-ok?) => #f)
+          (check (.@ p-msl forbidden-calls) => '(fast::exp))
+          (check (.@ p-cuda audit-0ulp-ok?) => #f)
+          (check (.@ p-cuda forbidden-calls) => '(__expf))
+          (check (parse-artifact-success? broken) => #f))
+        ;; Negative fast-math & FP16-accumulator mutants fail structural Audit0ULP audit!
+        (check (gpu-ast-audit-0ulp-clean? (stage-gpu-negative-mutant-fastmath 'cuda-sm90)) => #f)
+        (check (gpu-ast-audit-0ulp-clean? (stage-gpu-negative-mutant-fp16-accum 'apple-metal)) => #f)))))

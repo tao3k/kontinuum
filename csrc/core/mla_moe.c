@@ -22,6 +22,7 @@
  */
 
 #include "kont_internal.h"
+#include "kont_model_spec.h"
 #include "mla_moe_scratch.h"
 
 #include <float.h>
@@ -423,6 +424,139 @@ int32_t kont_cpu_moe_ffn_batch(const kont_model_t *m, const kont_layer_weights_t
  * 6. Complete 0-ULP Zero-Churn Parallel SIMD CPU Batch Forward Pass for MLA
  * ========================================================================= */
 
+typedef struct {
+    const kont_model_t               *m;
+    kont_batch_ctx_t                 *bc;
+    struct kont_mla_moe_cpu_scratch  *sc;
+    uint32_t                          B, H, n_h, r_kv, d_np, d_rp, d_v, q_hd, F;
+    uint32_t                          max_pos;
+    int                               opt_on;
+    int32_t                           compute_logits;
+    int                               next_rms_prefused;
+} cpu_mla_vm_ctx_t;
+
+static int32_t cpu_mla_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *op, int32_t gop, int32_t is_last_layer) {
+    cpu_mla_vm_ctx_t *vc = (cpu_mla_vm_ctx_t *)vptr;
+    const kont_model_t *m = vc->m;
+    kont_batch_ctx_t *bc = vc->bc;
+    struct kont_mla_moe_cpu_scratch *sc = vc->sc;
+    const kont_layer_weights_t *lw = &m->layers[l];
+    const uint32_t B = vc->B, H = vc->H, n_h = vc->n_h, r_kv = vc->r_kv;
+    const uint32_t d_np = vc->d_np, d_rp = vc->d_rp, d_v = vc->d_v, q_hd = vc->q_hd, F = vc->F;
+
+    if (op && op->opcode == (uint16_t)KONT_PLAN_OP_RESIDUAL_RMS_NEXT) {
+        mla_add_inplace_f32(bc->X, bc->XB2, (size_t)B * H);
+        if (!is_last_layer) {
+            const float *next_rms = m->layers[l + 1u].rms_att;
+            for (uint32_t b = 0u; b < B; ++b) {
+                kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, next_rms,
+                                         bc->XB + (size_t)b * H, H, m->rms_eps);
+            }
+            vc->next_rms_prefused = 1;
+        }
+        return KONT_PLAN_VM_CONT;
+    }
+
+    if (gop < 0) return KONT_PLAN_VM_CONT;
+
+    switch (gop) {
+    case KONT_GRAPH_OP_RMSNORM_ATT:
+        if (vc->next_rms_prefused) {
+            vc->next_rms_prefused = 0;
+        } else {
+            for (uint32_t b = 0u; b < B; ++b) {
+                kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, lw->rms_att,
+                                         bc->XB + (size_t)b * H, H, m->rms_eps);
+            }
+        }
+        break;
+    case KONT_GRAPH_OP_MLA_LATENT_PROJ:
+        vc->next_rms_prefused = 0;
+        kont_cpu_gemm_nt_weight_slice(sc->q_all,   bc->XB, lw->mla_w_q,   &lw->wt_mla_q,   0u, B, n_h * q_hd, H);
+        kont_cpu_gemm_nt_weight_slice(sc->ckv_all, bc->XB, lw->mla_w_dkv, &lw->wt_mla_dkv, 0u, B, r_kv,       H);
+        kont_cpu_gemm_nt_weight_slice(sc->kpe_all, bc->XB, lw->mla_w_kr,  &lw->wt_mla_kr,  0u, B, d_rp,       H);
+        for (uint32_t b = 0u; b < B; ++b) {
+            uint32_t pos = bc->positions[b];
+            kont_seq_t *seq = bc->seqs[b];
+            float *qb = sc->q_all + (size_t)b * n_h * q_hd;
+            for (uint32_t h = 0u; h < n_h; ++h) {
+                kont_mla_apply_rope_single_head(qb + (size_t)h * q_hd + d_np, d_rp, pos, m->rope_theta, m->rope_neox);
+            }
+            kont_mla_det_rmsnorm_f32(sc->ckv_all + (size_t)b * r_kv, lw->mla_kv_norm, sc->worker_lat, r_kv, m->rms_eps);
+            memcpy(sc->worker_lat + r_kv, sc->kpe_all + (size_t)b * d_rp, (size_t)d_rp * sizeof(float));
+            kont_mla_apply_rope_single_head(sc->worker_lat + r_kv, d_rp, pos, m->rope_theta, m->rope_neox);
+            int32_t dst_blk = seq->block_ids[pos / m->tokens_per_block];
+            uint32_t blk_sl = pos % m->tokens_per_block;
+            kont_mla_store_latent_slot(m, seq->arena, dst_blk, l, blk_sl, sc->worker_lat);
+        }
+        if (!vc->compute_logits && is_last_layer) return KONT_PLAN_VM_LAYER_DONE;
+        break;
+    case KONT_GRAPH_OP_MLA_DENSE_ATTN:
+    case KONT_GRAPH_OP_MLA_SPARSE_DSA:
+        if (vc->opt_on) {
+            mla_attend_task_arg_t arg = { m, lw, bc, sc, l, B };
+            uint64_t per_task_ops = (uint64_t)d_np * r_kv +
+                                    (uint64_t)(vc->max_pos + 1u) * (2ULL * r_kv + d_rp);
+            uint64_t work_ops = (uint64_t)B * n_h * per_task_ops;
+            int use_par = kont_dag_cpu_mla_parallel(&bc->active_dag, work_ops);
+            kont_cpu_pool_parallel_for_tasks_ex(mla_attend_parallel_worker, &arg,
+                                                B * n_h, work_ops,
+                                                (uint64_t)bc->active_dag.cpu_mla_min_ops,
+                                                use_par ? sc->cap_workers : 1u, use_par);
+            for (uint32_t h = 0u; h < n_h; ++h) {
+                kont_cpu_gemm_nt_weight_slice(sc->out_h_all,
+                                              sc->olat_all + (size_t)h * B * r_kv,
+                                              lw->mla_w_uv, &lw->wt_mla_uv,
+                                              h * d_v, B, d_v, r_kv);
+                for (uint32_t b = 0u; b < B; ++b) {
+                    memcpy(bc->XB + (size_t)b * H + (size_t)h * d_v,
+                           sc->out_h_all + (size_t)b * d_v,
+                           (size_t)d_v * sizeof(float));
+                }
+            }
+        } else {
+            for (uint32_t b = 0u; b < B; ++b) {
+                kont_mla_attend_row_absorbed(m, lw, bc->seqs[b], l, bc->positions[b],
+                                             sc->q_all + (size_t)b * n_h * q_hd,
+                                             bc->XB + (size_t)b * H,
+                                             sc->worker_qabs, sc->worker_lat, sc->olat_all,
+                                             sc->worker_row, sc->worker_blk_sc, sc->worker_blk_sel);
+            }
+        }
+        break;
+    case KONT_GRAPH_OP_O_PROJ:
+        kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->XB, lw->wo, &lw->wt_o, 0u, B, H, H);
+        break;
+    case KONT_GRAPH_OP_RESIDUAL_RMS_FFN:
+        mla_add_inplace_f32(bc->X, bc->XB2, (size_t)B * H);
+        for (uint32_t b = 0u; b < B; ++b) {
+            kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, lw->rms_ffn,
+                                     bc->XB + (size_t)b * H, H, m->rms_eps);
+        }
+        break;
+    case KONT_GRAPH_OP_SPARSE_MOE_FFN:
+        if (m->n_routed_experts > 0u && (lw->moe_router || lw->wt_moe_router.data)) {
+            if (!kont_cpu_moe_ffn_batch_ctx(bc, m, lw, bc->XB, bc->XB2, B)) return KONT_PLAN_VM_ERR;
+        }
+        break;
+    case KONT_GRAPH_OP_DENSE_SWIGLU_FFN:
+        kont_cpu_gemm_nt_weight_slice(bc->HB,  bc->XB, lw->w_gate, &lw->wt_gate, 0u, B, F, H);
+        kont_cpu_gemm_nt_weight_slice(bc->HB2, bc->XB, lw->w_up,   &lw->wt_up,   0u, B, F, H);
+        for (size_t i = 0u; i < (size_t)B * F; ++i) {
+            float g = bc->HB[i];
+            bc->HB[i] = (g / (1.0f + expf(-g))) * bc->HB2[i];
+        }
+        kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->HB, lw->w_down, &lw->wt_down, 0u, B, H, F);
+        break;
+    case KONT_GRAPH_OP_RESIDUAL_ADD:
+        mla_add_inplace_f32(bc->X, bc->XB2, (size_t)B * H);
+        break;
+    default:
+        break;
+    }
+    return KONT_PLAN_VM_CONT;
+}
+
 int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
                                     int32_t deterministic_gemm, int32_t compute_logits) {
     (void)deterministic_gemm;
@@ -470,96 +604,24 @@ int32_t kont_cpu_mla_moe_batch_exec(const kont_model_t *m, kont_batch_ctx_t *bc,
     }
     if (!sc) return 0;
 
-    float *q_all    = sc->q_all;
-    float *ckv_all  = sc->ckv_all;
-    float *kpe_all  = sc->kpe_all;
-    float *tmp_lat0 = sc->worker_lat;
-
-    int ok = 1;
-    for (uint32_t l = 0u; ok && l < m->n_layers; ++l) {
-        const kont_layer_weights_t *lw = &m->layers[l];
-
-        /* 1. Attention RMSNorm + Batched SIMD W_q, W_dkv, W_kr */
-        for (uint32_t b = 0u; b < B; ++b) {
-            kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, lw->rms_att,
-                                     bc->XB + (size_t)b * H, H, m->rms_eps);
-        }
-        kont_cpu_gemm_nt_weight_slice(q_all,   bc->XB, lw->mla_w_q,   &lw->wt_mla_q,   0u, B, n_h * q_hd, H);
-        kont_cpu_gemm_nt_weight_slice(ckv_all, bc->XB, lw->mla_w_dkv, &lw->wt_mla_dkv, 0u, B, r_kv,       H);
-        kont_cpu_gemm_nt_weight_slice(kpe_all, bc->XB, lw->mla_w_kr,  &lw->wt_mla_kr,  0u, B, d_rp,       H);
-
-        for (uint32_t b = 0u; b < B; ++b) {
-            uint32_t pos = bc->positions[b];
-            kont_seq_t *seq = bc->seqs[b];
-            float *qb = q_all + (size_t)b * n_h * q_hd;
-            for (uint32_t h = 0u; h < n_h; ++h) {
-                kont_mla_apply_rope_single_head(qb + (size_t)h * q_hd + d_np, d_rp, pos, m->rope_theta, m->rope_neox);
-            }
-            kont_mla_det_rmsnorm_f32(ckv_all + (size_t)b * r_kv, lw->mla_kv_norm, tmp_lat0, r_kv, m->rms_eps);
-            memcpy(tmp_lat0 + r_kv, kpe_all + (size_t)b * d_rp, (size_t)d_rp * sizeof(float));
-            kont_mla_apply_rope_single_head(tmp_lat0 + r_kv, d_rp, pos, m->rope_theta, m->rope_neox);
-
-            int32_t dst_blk = seq->block_ids[pos / m->tokens_per_block];
-            uint32_t blk_sl = pos % m->tokens_per_block;
-            kont_mla_store_latent_slot(m, seq->arena, dst_blk, l, blk_sl, tmp_lat0);
-        }
-        if (!compute_logits && l + 1u == m->n_layers) break;
-
-        /* 2. Weight-Absorbed MLA / DSA Sparse-MLA Attention + Batched SIMD O-Proj + Residual */
-        if (opt_on) {
-            /* Phase A: disjoint (b, h) task-parallel attention on CPU pool (zero nested GEMM).
-             * Calibrated op count prevents pthread wakeup overhead on tiny B=1 short-ctx steps. */
-            mla_attend_task_arg_t arg = { m, lw, bc, sc, l, B };
-            uint64_t per_task_ops = (uint64_t)d_np * r_kv +
-                                    (uint64_t)(max_pos + 1u) * (2ULL * r_kv + d_rp);
-            uint64_t work_ops = (uint64_t)B * n_h * per_task_ops;
-            int use_par = kont_dag_cpu_mla_parallel(&bc->active_dag, work_ops);
-            kont_cpu_pool_parallel_for_tasks_ex(mla_attend_parallel_worker, &arg,
-                                                B * n_h, work_ops,
-                                                (uint64_t)bc->active_dag.cpu_mla_min_ops,
-                                                use_par ? sc->cap_workers : 1u, use_par);
-            /* Phase B: batched W_uv across all B rows per head (avoids B-way weight streaming). */
-            for (uint32_t h = 0u; h < n_h; ++h) {
-                kont_cpu_gemm_nt_weight_slice(sc->out_h_all,
-                                              sc->olat_all + (size_t)h * B * r_kv,
-                                              lw->mla_w_uv, &lw->wt_mla_uv,
-                                              h * d_v, B, d_v, r_kv);
-                for (uint32_t b = 0u; b < B; ++b) {
-                    memcpy(bc->XB + (size_t)b * H + (size_t)h * d_v,
-                           sc->out_h_all + (size_t)b * d_v,
-                           (size_t)d_v * sizeof(float));
-                }
-            }
-        } else {
-            for (uint32_t b = 0u; b < B; ++b) {
-                kont_mla_attend_row_absorbed(m, lw, bc->seqs[b], l, bc->positions[b],
-                                             q_all + (size_t)b * n_h * q_hd,
-                                             bc->XB + (size_t)b * H,
-                                             sc->worker_qabs, sc->worker_lat, sc->olat_all,
-                                             sc->worker_row, sc->worker_blk_sc, sc->worker_blk_sel);
-            }
-        }
-        kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->XB, lw->wo, &lw->wt_o, 0u, B, H, H);
-        mla_add_inplace_f32(bc->X, bc->XB2, (size_t)B * H);
-
-        /* 3. FFN RMSNorm + Zero-Churn Expert-Grouped SIMD Sparse MoE (or Dense SwiGLU) + Residual */
-        for (uint32_t b = 0u; b < B; ++b) {
-            kont_mla_det_rmsnorm_f32(bc->X + (size_t)b * H, lw->rms_ffn,
-                                     bc->XB + (size_t)b * H, H, m->rms_eps);
-        }
-        if (m->n_routed_experts > 0u && (lw->moe_router || lw->wt_moe_router.data)) {
-            if (!kont_cpu_moe_ffn_batch_ctx(bc, m, lw, bc->XB, bc->XB2, B)) { ok = 0; break; }
-        } else {
-            kont_cpu_gemm_nt_weight_slice(bc->HB,  bc->XB, lw->w_gate, &lw->wt_gate, 0u, B, F, H);
-            kont_cpu_gemm_nt_weight_slice(bc->HB2, bc->XB, lw->w_up,   &lw->wt_up,   0u, B, F, H);
-            for (size_t i = 0u; i < (size_t)B * F; ++i) {
-                float g = bc->HB[i];
-                bc->HB[i] = (g / (1.0f + expf(-g))) * bc->HB2[i];
-            }
-            kont_cpu_gemm_nt_weight_slice(bc->XB2, bc->HB, lw->w_down, &lw->wt_down, 0u, B, H, F);
-        }
-        mla_add_inplace_f32(bc->X, bc->XB2, (size_t)B * H);
+    kont_model_spec_t mspec;
+    if (!kont_model_spec_derive(m, &mspec)) {
+        if (!opt_on) free_mla_moe_scratch_arrays(&local_sc);
+        return 0;
     }
+    cpu_mla_vm_ctx_t vm_ctx = {
+        m, bc, sc, B, H, n_h, r_kv, d_np, d_rp, d_v, q_hd, F,
+        max_pos, opt_on, compute_logits, 0
+    };
+    int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
+    for (uint32_t i = 0u; i < mspec.layer_op_count && i < KONT_MODEL_SPEC_MAX_LAYER_OPS; ++i) {
+        fb_ops[i] = (int32_t)mspec.layer_ops[i];
+    }
+    kont_plan_vm_stats_t vm_stats;
+    int ok = kont_plan_vm_exec(bc->active_plan_bytecode, fb_ops, mspec.layer_op_count,
+                               m->n_layers, deterministic_gemm ? 1u : 0u,
+                               cpu_mla_vm_exec_op, &vm_ctx, &vm_stats);
+    bc->spec_op_dispatches += vm_stats.ops_dispatched;
 
     if (ok && compute_logits == 2) {
         for (uint32_t b = 0u; b < B; ++b) {

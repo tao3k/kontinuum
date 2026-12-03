@@ -22,6 +22,7 @@
  */
 
 #include "kont_internal.h"
+#include "kont_model_spec.h"
 #include "looped_depth.h"
 #include "cpu_gqa_simd.h"
 #include "qwen35_ops.h"
@@ -435,6 +436,40 @@ static int exec_hybrid_layer_cpu(const hybrid_layer_exec_env_t *e,
     return 1;
 }
 
+typedef struct {
+    const hybrid_layer_exec_env_t *env;
+    const kont_plan_program_t     *plan_bc;
+    uint32_t                       last_ran_layer;
+    int                            ran_any;
+} cpu_hybrid_vm_ctx_t;
+
+static int32_t cpu_hybrid_vm_exec_op(void *vptr, uint32_t l, const kont_plan_op_t *op, int32_t gop, int32_t is_last_layer) {
+    cpu_hybrid_vm_ctx_t *hc = (cpu_hybrid_vm_ctx_t *)vptr;
+    const kont_model_t *m = hc->env->m;
+    const int is_ssm = (m->layer_kinds && m->layer_kinds[l] == (uint8_t)KONT_LAYER_DELTANET_SSM);
+    const uint16_t opc = op ? op->opcode : (uint16_t)gop;
+
+    /* Fail-closed layer-schedule custody when an unrolled Scheme Plan Bytecode is installed. */
+    if (op && hc->plan_bc && hc->plan_bc->unrolled_layers) {
+        if (opc == (uint16_t)KONT_PLAN_OP_SSM_DELTANET && !is_ssm) return KONT_PLAN_VM_ERR;
+        if ((opc == (uint16_t)KONT_PLAN_OP_QKV_PROJ || opc == (uint16_t)KONT_PLAN_OP_GQA_ATTN) && is_ssm) {
+            return KONT_PLAN_VM_ERR;
+        }
+    }
+
+    if ((gop == (int32_t)KONT_GRAPH_OP_SSM_DELTANET ||
+         gop == (int32_t)KONT_GRAPH_OP_QKV_PROJ ||
+         gop == (int32_t)KONT_GRAPH_OP_GQA_ATTN) &&
+        (!hc->ran_any || hc->last_ran_layer != l)) {
+        hc->ran_any = 1;
+        hc->last_ran_layer = l;
+        if (!exec_hybrid_layer_cpu(hc->env, l, l, NULL, -1, is_last_layer)) {
+            return KONT_PLAN_VM_ERR;
+        }
+    }
+    return KONT_PLAN_VM_CONT;
+}
+
 int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
                                           int32_t deterministic_gemm, int32_t compute_logits,
                                           uint32_t max_threads, int force_scalar) {
@@ -487,8 +522,22 @@ int32_t kont_cpu_hybrid_ssm_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_
     };
 
     if (!m->loop_adapter) {
-        for (uint32_t l = 0u; ok && l < m->n_layers; ++l) {
-            ok = exec_hybrid_layer_cpu(&env, l, l, NULL, -1, (l + 1u == m->n_layers));
+        if (ok) {
+            kont_model_spec_t mspec;
+            if (!kont_model_spec_derive(m, &mspec)) {
+                ok = 0;
+            } else {
+                int32_t fb_ops[KONT_MODEL_SPEC_MAX_LAYER_OPS];
+                for (uint32_t i = 0u; i < mspec.layer_op_count && i < KONT_MODEL_SPEC_MAX_LAYER_OPS; ++i) {
+                    fb_ops[i] = (int32_t)mspec.layer_ops[i];
+                }
+                cpu_hybrid_vm_ctx_t hvm = { &env, bc->active_plan_bytecode, 0u, 0 };
+                kont_plan_vm_stats_t vm_stats;
+                ok = kont_plan_vm_exec(bc->active_plan_bytecode, fb_ops, mspec.layer_op_count,
+                                       m->n_layers, deterministic_gemm ? 1u : 0u,
+                                       cpu_hybrid_vm_exec_op, &hvm, &vm_stats);
+                bc->spec_op_dispatches += vm_stats.ops_dispatched;
+            }
         }
     } else {
         const struct kont_looped_adapter *ad = m->loop_adapter;
