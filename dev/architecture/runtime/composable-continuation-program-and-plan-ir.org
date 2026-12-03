@@ -1,0 +1,234 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: Architectural Leap Charter: Composable Continuation-Native Inference VM, Scheme Plan Bytecode & Issue-Anchored Competitive Wedges
+#+OPTIONS: toc:2
+
+* Status
+Accepted architectural charter and formal specification contract under feature
+namespace =Kontinuum.Architecture.ComposableContinuationProgramAndPlanIr= /
+=composable_continuation_program_and_plan_ir=.
+
+Implementation of the Scheme runtime and compiler milestones defined below is
+gated behind explicit user authorization per priority tier.
+
+* 1. Honest Structural Audit: Why Incremental Optimization Alone Cannot Separate Kontinuum from vLLM and SGLang
+A static structure and live-import audit of Kontinuum reveals three structural
+inversions that prevent current strengths from translating into an order-of-magnitude
+user-visible advantage over vLLM and SGLang:
+
+| Layer | Files | LOC | Observed Live Involvement |
+|-------+-------+-----+---------------------------|
+| =csrc/= (handwritten C / Obj-C / CUDA) | 150 | 71,850 | Owns almost all model execution loops, architecture switches, and 93 handwritten CUDA kernels |
+| =dev/proofs/= (CBMC + Lean + Quint) | 625 | 95,803 | Larger than the engine itself; heavy concentration on local helper models |
+| =server/= + =bin/= (live service) | 41 | 17,269 | Exposes primarily OpenAI =/v1/chat/completions= HTTP/SSE |
+| =compiler/= + =runtime/= + =models/= + =kernel/= | 112 | 20,409 | Fewer than 15% of files are imported by =kontinuum-serve= |
+
+Three concrete architectural warning signs confirm this inversion:
+1. *32-bit Flag Exhaustion in =kont_dag_desc_t=*:
+   [[file:../../../compiler/graph-ir/dag-lowerer.ss][dag-lowerer.ss]] has reached
+   bit 27 (=+dag-cuda-lineage-mla+=), leaving only 3 unused bits before the
+   64-byte bitflag descriptor saturates. Meanwhile,
+   [[file:../../../csrc/include/kont_model_spec.h][kont_model_spec.h]] derives its
+   layer op list in C from weight names while =models/*.ss= and
+   [[file:../../../kernel/tile-pipeline/objects.ss][tile-pipeline/objects.ss]] do
+   not drive live forward execution or emit executable GPU/CPU code.
+2. *Under-Leveraging Scheme's Unique Capabilities*:
+   Using Gambit-SMP primarily to parallelize individual C helper loops and write
+   PBT reference oracles delivers capabilities that Rust + Rayon or C++ thread
+   pools can replicate, while leaving Scheme's defining advantages ---
+   *first-class delimited continuations (SRFI-226)*, *homoiconic staging /
+   code generation*, and *embedded relational reasoning (Gerbil-Ascent)* ---
+   largely unused on the user-facing hot path.
+3. *Narrow-Pipe Compression of Differentiators*:
+   Compressing O(1) persistent prefix-segment COW, unified KV/MLA/SSM
+   checkpoints, 0-ULP batch invariance, C4 Graph-KV, Looped dynamic depth, and
+   distributed Actor trees behind optional JSON fields on =/v1/chat/completions=
+   forces users to judge Kontinuum solely on single-prompt tok/s and Day-0
+   model ecosystem breadth against 500-contributor vLLM/SGLang communities.
+
+* 2. Real-World GitHub Issue Evidence: Five Bleeding Production Failure Clusters
+Rather than guessing user pain points, an audit of live GitHub Issues and
+Discussions across =vllm-project/vllm=, =sgl-project/sglang=, =volcengine/verl=,
+=ml-explore/mlx-lm=, and =ggml-org/llama.cpp= exposes five recurring production
+failure clusters:
+
+| Cluster | Real GitHub Issues / Discussions | Documented User Failure Mode | Structural Root Cause in Incumbent Engines | Kontinuum Structural Resolution |
+|---------+----------------------------------+------------------------------+--------------------------------------------+---------------------------------|
+| *1. Hybrid SSM/GDN + Prefix Cache + Speculative Decoding* | vLLM =#53912=, =#54360=, =#53670=, =#53504=, =#47194=, =#43559=, =#45238=, =#51250= | Output corruption on Qwen3.5/3.6/3.8 hybrid GDN models, ~20% accuracy drop, tool-call cross-request leakage, prefix cache hit rate silently dropping to 0%, or last-block drop forcing 1,648-token recompute per hit (-30--40% throughput) | Paged KV blocks, in-place mutable Mamba/GDN recurrent state slots, and speculative draft slots are three decoupled mutable imperative state machines | Unified block-boundary immutable COW snapshots (=KONT_STATE_SSM_SNAPSHOT=) + zero-replay Speculative Step-Ring + cross-block rollback, bit-exact 0-ULP |
+| *2. Structured Outputs (XGrammar) + Speculative + Reasoning Boundaries* | vLLM =#49210=, =#42619=, =#44006=; SGLang =#9187=, =#432= | 100% CPU core-thread livelock (no crash, refuses all requests) or infinite stall at =</think>= / =\n= when MTP/EAGLE rejects drafts under XGrammar | External mutable C++ FSM rollback is non-atomic with Python scheduler and GPU draft verification | Atomic immutable transaction tuple =(Continuation, COW_KV_MLA_SSM, ByteDFA, RNG)= with lock-free CAS Byte-DFA and 1-to-1 =step_token=/=mask= bijection |
+| *3. Coding Agent Compaction & Dynamic Prefix Cache Collapse* | SGLang Discussion =#46591=, Issues =#49550=, =#53151=; =llama.cpp= / =mlx-lm= Claude Code reports | Context Compaction collapses RadixAttention hit rate from *99.6% to 10.1%*; dynamic =git status= / late system messages force full 20K+ token re-prefill every tool turn (+10--13 s stall); community requests AOT pinned KV-Cartridges (=#53151=) | Radix trees index only flat linear token prefixes; any early/mid-prompt edit invalidates the entire suffix | *C4 Stratified Causal Graph-KV* + embedded Ascent Datalog minimal causal invalidation + Lossless Epoch Rebase + existing *Tier-3 SHA-256 KV-Cartridges* |
+| *4. Local / Edge High-Concurrency Cross-Contamination & OOM* | =mlx-lm #965=, =#1097=; =llama.cpp #28286= & Paged-KV / slot-isolation threads | 16+ concurrent tool-calling requests or =--spec-type draft-mtp --parallel > 1= bleed responses/tool calls across requests; in-place array mutations corrupt RoPE offsets; static =[n_ctx x n_seq_max]= OOMs or serializes to FIFO | Missing paged O(1) COW isolation, immutable shared prefixes, and continuous-batching concurrency control | Formally verified Paged O(1) COW Arena + 4-tuple physical =kv_scope= isolation + true continuous batching + single-binary 32 GB (< 6 GB RAM) 27B =PTQ1_0=/=Q2T= + Looped execution |
+| *5. RLVR / GRPO Deterministic Tax, Multi-Turn Hangs & Long-Tail Drag* | vLLM =#27433=; SGLang =#15481=, =#25823=; VeRL =#3619= & multi-turn rollout drift/hang issues | Deterministic flags incur 30--60% throughput loss while still drifting at prefill/decode, FP8, or MoE boundaries; multi-turn tool loops hang from trajectory-length ambiguity and leaked worker memory; long tails stall synchronous batches | 0-ULP is bolted on by disabling optimizations; multi-turn trajectory control lives outside the engine and fights memory reclamation | Native default 0-ULP (=B=1 == B=N=) + in-engine first-class Trajectory Program (unified budget, structured Nursery cancellation, O(1) COW group sharing + verifier pruning) |
+
+**Unified Root-Cause Diagnosis**:
+Every one of these five failure clusters stems from the same architectural flaw:
+incumbent engines stitch together five independent mutable imperative state
+machines (Paged KV, mutable SSM state, external FSM grammar, draft trees, and
+out-of-process agent control flow). Combining any two or three modern agentic
+features triggers combinatorial state corruption.
+
+Kontinuum resolves all five structurally by modeling an executing inference
+branch as a single *composable immutable algebraic state tuple*:
+
+#+begin_example
+BranchState = (Continuation_k, COW_KV_MLA_SSM, ByteDFA_State, Sampler_RNG, CausalGraph_C4, ProducerDigest)
+#+end_example
+
+Fork, pause, rewind, compaction, pruning, and cross-node migration operate
+atomically on this single tuple rather than coordinating ad-hoc mutable patches.
+
+* 3. Three-Route Compound Leverage Architecture
+The three architectural routes multiply one another rather than competing:
+
+** Route 1: Continuation-Native Programmable Inference-Time Compute VM
+Analogous to a database engine executing SQL query plans without becoming an
+application server, Kontinuum strictly preserves the Weaver <-> Kontinuum
+separation ([[file:../adr-0015-weaver-kontinuum-boundary.org][Weaver-Kontinuum Separation Charter]]: zero
+gateway routing, Cedar policy, authority ledgers, or durable multi-tenant
+workflow orchestration) while elevating *single-task inference computation*
+from a stateless prompt-to-string call to a first-class bounded program executing
+at zero distance from the COW KV/SSM arena:
+
+1. =fork-k=: O(1) atomic fork of SRFI-226 continuation + COW KV/MLA/SSM +
+   Byte-DFA + RNG, automatically eligible for same-wave Lineage Attention.
+2. =gen-until=: sub-millisecond algebraic-effect suspension (=shift/perform=)
+   triggered by *token entropy spike*, *top-2 margin*, *syntactic AST clause
+   boundary*, or *fact invalidation*, resuming in-place without re-prefill.
+3. =rewind-with-constraint=: microsecond atomic rollback of =BranchState= with
+   counterfactual logit mask / tightened Byte-DFA / minimal diagnostic delta.
+4. =race-verified=: concurrent shared-prefix branches in one GPU batch overlapped
+   with SMP-parallel external verifiers (=pytest=, compiler, SQLite, Lean 4,
+   semantic contracts); upon first valid winner, atomic CAS cancels all losing
+   siblings and reclaims their private COW slabs immediately.
+5. =set-loop-depth!=: zero-refold dynamic Looped-Depth escalation (=T=1 <-> T=3=)
+   at high-entropy reasoning tokens.
+6. =with-linear-effect=: strict one-shot external effect isolation and
+   transactional output buffering (backtracking never replays committed external
+   tool writes and never leaks unvalidated tentative clauses).
+7. =dispatch-tree-cluster!=: seamless distribution of continuation search trees
+   over =:std/ensemble/network= Actors with cluster-wide loser cancellation.
+
+*Zero-Scheme-Friction Ingress & Safety Sandbox*:
+- External developers do NOT need to write Scheme. Kontinuum exposes a bounded,
+  non-Turing-complete *Kontinuum Program IR* (JSON / S-expr with mandatory hard
+  budgets: =max_tokens=, =max_branches=, =max_rewinds=, =max_wall_ms=) plus thin
+  Python/TS SDK wrappers and built-in AOT-compiled signed Scheme strategies.
+- Untrusted client requests NEVER execute arbitrary =eval=.
+
+** Route 2: Scheme True Compiler, Plan Bytecode & Staging Metaprogramming
+Reverses the 71.8k LOC handwritten C inversion across three staged levels:
+
+1. *Level 1 — Scheme Plan Bytecode (=kont_plan_op_t[]=) Replacing 64B Bitmask*:
+   [[file:../../../models/spec/objects.ss][models/]] and
+   [[file:../../../compiler/graph-ir/dag-lowerer.ss][compiler/graph-ir/]] compile
+   declarative orthogonal model graphs (Attention x FFN x State x Looped x Dtype)
+   via homoiconic S-expr rewriting (cross-layer fusion, static scratch-slot
+   liveness coloring, per-op =Audit0ULP= custody verification) into a flat,
+   unbounded =kont_plan_op_t[]= bytecode stream. C execution loops shrink to a
+   thin (< 500L) backend dispatcher; onboarding new frontier architectures takes
+   ~100 lines of declarative Scheme with zero C dispatch rewrites.
+2. *Level 2 — Scheme Tile Staging for Apple Silicon MSL*:
+   Activate [[file:../../../kernel/tile-pipeline/objects.ss][kernel/tile-pipeline/]]
+   and [[file:../../../runtime/evolution/engine.ss][runtime/evolution/]] as a
+   zero-LLVM multi-stage MSL fused-kernel generator (combining dequantizer
+   traits, tile shapes, RMSNorm/FWHT, and activations), gated by isolated OS
+   subprocess 0-ULP qualification and SHA-256 CAS PSO caching.
+3. *Level 3 — NVIDIA CUDA Provider Pivot (Stop-Loss on Unprofiled Kernels)*:
+   Freeze naive handwritten CUDA kernel expansion. Consume high-throughput
+   NVIDIA vendor libraries (FlashInfer / cuBLASLt / CUTLASS / DeepGEMM) through
+   the Layer-4 Pure-C Provider ABI
+   ([[file:../adr-0036-declarative-graph-fusion-mlir-boundary-and-cuda-parity.org][Declarative Graph Fusion & Layer-4 Provider ABI]]),
+   focusing custom native work exclusively on Kontinuum's differentiated cores
+   (0-ULP deterministic reductions, O(1) COW prefix segments, Lineage Attention,
+   Hybrid GDN & Looped state).
+4. *Live Ascent Datalog Integration*:
+   Wire =compiler/ascent-scheduler/= and =compiler/c4-graph-kv/= into live
+   program and graph compilation for minimal causal invalidation cuts and
+   Tier-2 PIC independence admission.
+
+** Route 3: Two Issue-Anchored Killer Wedges & Four End-to-End Benchmarks
+1. *Wedge A (Primary Local/Private Entrypoint) — Unbreakable Coding Agent & Hybrid-SSM Workstation*:
+   Single native zero-Python binary targeting Apple Silicon / Linux unified
+   memory (32 GB--512 GB) for Claude Code / OpenCode / multi-subagent coding
+   swarms: Compaction-resistant C4 Graph-KV + AOT Tier-3 KV-Cartridges,
+   4-in-1 Hybrid-GDN + Prefix Cache + Speculative + Byte-DFA with zero
+   corruption/livelock, and in-engine Verifier-in-the-Loop patch search.
+2. *Wedge B (High-Value Post-Training Entrypoint) — 0-ULP RLVR / GRPO Multi-Turn Rollout Engine*:
+   Zero train-inference batch drift (=max |lp(B=1) - lp(B=N)| == 0 ULP= without
+   a 30--60% afterthought penalty), unified trajectory-level budgets with
+   structured Nursery zero-hang cleanup, and O(1) COW group sharing + verifier
+   pruning.
+
+*Four Binding End-to-End Benchmarks*:
+- *Bench 1 (Hybrid-SSM 4-in-1 Stress Matrix — vLLM =#53912/#54360/#49210=, =llama.cpp #28286=)*:
+  16-way concurrent Hybrid GDN + Prefix Cache + Speculative + Byte-DFA/Tool-Call
+  with 0 cross-talk, 0 livelock, 0 cache drop, 0-ULP exactness.
+- *Bench 2 (Coding Agent Compaction & Dynamic Header Resistance — SGLang =#46591/#49550/#53151=)*:
+  20K static repo spine + per-turn dynamic =git status= / single-file edits +
+  Context Compaction maintaining >85--95% physical KV reuse vs ~10% linear Radix.
+- *Bench 3 (Verifier-in-the-Loop Continuation Tree Search)*:
+  Real external verifiers (=pytest= / SQLite / Lean 4 tactic) targeting
+  *3x--10x* faster Time-to-Verified-Solution and >= 60% wasted-branch token
+  reduction vs external HTTP loops over MLX-LM / SGLang.
+- *Bench 4 (0-ULP GRPO/RLVR Multi-Turn Group Rollout — vLLM =#27433=, VeRL =#3619=)*:
+  =G=16= multi-turn tool rollouts proving =0 ULP= batch invariance, 0 hangs,
+  0 leaks, and superior verified rollouts/sec.
+
+* 4. Prioritized Execution Roadmap & Mandatory Stop-Loss Discipline
+
+** Priority Order (Pending Explicit Implementation Authorization)
+- *Priority 0 (Completed in this Charter)*:
+  Commit living architecture charter, SysML v2 invariants, and formal
+  architecture contract (Lean 4 + Quint + =PureCAS.= FunFlow).
+- *Priority 1 (Stage I-A — Wedge A Foundation & Bench 1/2)*:
+  Wire existing C4 Graph-KV + Tier-3 KV-Cartridge + 4-in-1 Hybrid-SSM
+  (Prefix + Speculative + Lock-Free Byte-DFA + 16-way concurrency) into a
+  reproducible user-facing Coding Agent benchmark harness proving zero
+  cross-talk, zero livelock, and Compaction-proof cache retention.
+- *Priority 2 (Stage I-B — Route 1 Programmable Inference VM & Bench 3/4)*:
+  Unify =checkpoint-protocol.ss=, =tree-repair-actor.ss=, =rollback-engine.ss=,
+  and =self-spec.ss= into the 6-primitive Continuation Program Runtime +
+  bounded Program IR validator + async SMP verifier pipeline + 0-ULP RLVR
+  rollout receipt mode.
+- *Priority 3 (Stage II — Route 2 Scheme Plan Bytecode & MSL Staging)*:
+  Replace 64B =kont_dag_desc_t= bitflags with unbounded Scheme-compiled
+  =kont_plan_op_t[]= bytecode driven by =models/*.ss=, activate Scheme Staging
+  MSL kernel generation through =runtime/evolution/engine.ss=, and achieve net
+  LOC reduction across =csrc/=.
+- *Priority 4 (Stage III — Provider Ecosystem & Zero-Scheme SDK)*:
+  Connect NVIDIA Layer-4 Provider ABI (FlashInfer / cuBLASLt), ship thin
+  Python/TS SDK for Program IR & RLVR Rollout, and package single-binary
+  multi-agent workstation distribution.
+
+** Four Binding Stop-Loss Rules
+1. *No more isolated single-function C -> =smp-pool= micro-loop sprints* that
+   do not move end-to-end Bench 1--4 outcomes.
+2. *Freeze naive handwritten CUDA kernel expansion* (no further unprofiled CUDA
+   GEMM/attention kernels without real hardware roofline justification or
+   Layer-4 provider integration).
+3. *Zero unlinked Scheme layers*: every new module under =compiler/=, =models/=,
+   =runtime/=, or =kernel/= must be wired into live =kontinuum-serve= execution.
+4. *Focused formal verification*: concentrate formal proofs on the four global
+   architectural invariants (atomic =BranchState= rollback, bounded Program IR
+   and linear effects, Plan Bytecode custody and scratch disjointness, and
+   C4 Spine / 0-ULP rollout invariance) rather than per-helper companion models.
+
+* 5. Formal Architecture Contract
+- *Lean 4 Unbounded Proofs (=0 imports=, =0 sorry=, =-DwarningAsError=true=)*:
+  [[file:../../proofs/lean/ComposableContinuationProgramAndPlanIr.lean][ComposableContinuationProgramAndPlanIr.lean]]
+  (6 theorems: =atomic_branch_tuple_rollback_sync=,
+  =bounded_program_ir_termination_and_zero_leak=,
+  =plan_bytecode_unbounded_capacity_and_audit_custody=,
+  =plan_bytecode_static_scratch_coloring_disjoint=,
+  =c4_stratified_spine_immune_to_tail_compaction=, and
+  =rollout_group_0ulp_and_cow_prefix_conservation=).
+- *Quint + Interface-Mounted =PureCAS.= FunFlow*:
+  [[file:../../proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir.qnt][composable_continuation_program_and_plan_ir.qnt]]
+  & [[file:../../proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir_adversarial.qnt][composable_continuation_program_and_plan_ir_adversarial.qnt]]
+  (=2,000 x 25= simulation + 7/7 adversarial negative-control mutants caught)
+  mounted on
+  [[file:../../proofs/quint/composable-continuation-program-and-plan-ir/interface.ss][interface.ss]]
+  and verified by
+  [[file:../../../t/yanxu/Proofs.Quint/composable-continuation-program-and-plan-ir/composable-continuation-program-and-plan-ir-test.ss][composable-continuation-program-and-plan-ir-test.ss]].

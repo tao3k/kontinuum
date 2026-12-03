@@ -1,0 +1,33 @@
+;;; -*- Gerbil -*-
+;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+(import :clan/poo/object
+        (only-in "../../funflow/formal-contract/objects.ss"
+                 make-formal-proof-funflow))
+(export ComposableContinuationProgramAndPlanIrDescriptor
+        ComposableContinuationProgramAndPlanIrFunflow)
+
+(.def ComposableContinuationProgramAndPlanIrDescriptor
+  model-id: 'composable-continuation-program-and-plan-ir
+  spec-file: "dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir.qnt"
+  adversarial-file: "dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir_adversarial.qnt"
+  invariants: '(invAtomicBranchStateCoherence
+                invProgramBudgetAndLinearEffectSafety
+                invPlanBytecodeCustodyAndScratchSafety
+                invC4SpineAndZeroUlpRollout
+                invAll))
+
+(def ComposableContinuationProgramAndPlanIrFunflow
+  (make-formal-proof-funflow
+    identity: 'composable-continuation-program-and-plan-ir
+    scope-paths: '("dev/architecture/runtime/composable-continuation-program-and-plan-ir.org"
+                   "project.sysml"
+                   "server/checkpoint-protocol.ss"
+                   "server/route-contract.ss"
+                   "compiler/graph-ir/dag-lowerer.ss")
+    quint-spec: "dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir.qnt"
+    quint-adversarial: "dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir_adversarial.qnt"
+    quint-invariant: "invAll"
+    lean-suites: '("dev/proofs/lean/ComposableContinuationProgramAndPlanIr.lean")
+    cbmc-harnesses: '()))
