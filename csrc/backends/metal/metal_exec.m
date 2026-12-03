@@ -717,7 +717,8 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 case KONT_GRAPH_OP_DENSE_SWIGLU_FFN: {
                     const int ffn_q2t = (ml->w_gate_dt == KONT_DTYPE_PTQ1_0 && ml->w_up_dt == KONT_DTYPE_PTQ1_0 &&
                                          (kont_metal_q2t_lookup_off(mc, ml->w_gate, ml->w_gate_off, F, H, NULL) != nil ||
-                                          (B == 1u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm))));
+                                          kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) ||
+                                          kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)));
                     if (ffn_q2t &&
                         kont_metal_q2t_encode_fused_swiglu_off(rt, mc, ensure_enc(cb, &active_enc),
                                                                mc->buf_XB, ml->w_gate, ml->w_gate_off,

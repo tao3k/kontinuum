@@ -14,6 +14,7 @@
 #include "shaders_q2t_bm8.h"
 #include "kont_dag_desc.h"
 #include "shaders_q2t.h"
+#include "shaders_ptq1_x3_fast.h"
 
 #include <dispatch/dispatch.h>
 #include <math.h>
@@ -608,11 +609,15 @@ int kont_metal_q2t_encode_gemm_f16a_off(kont_metal_runtime_t *rt, kont_metal_ctx
             return 1;
         }
     }
-    if (!q2t) return 0;
+    if (!q2t) {
+        return kont_metal_ptq1_x3_encode_gemm_off(rt, mc, enc, bufA, b_pad_f16, bufW, w_off, bufC, B, N, K, deterministic_gemm);
+    }
 
-    /* Coalesced BM=4 NR=2 TG-LUT for B in [2..8]: amortizes Ah across 2 rows with
-     * zero Apple8 register spill AND preserves literal B=1 == B=2..8 memcmp == 0. */
-    if (B >= 2u && B <= 8u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
+    /* POO-driven BM=4 NR=2 TG-LUT vs Direct-A AMX for B >= 2. */
+    const uint32_t g_def = (B <= 8u) ? (uint32_t)KONT_KSLOT_M_Q2T_GEMM_BM4 : (uint32_t)KONT_KSLOT_M_Q2T_AMX_DIRA;
+    const uint32_t g_sel = kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_LINEAR, (uint16_t)KONT_KDTYPE_Q2T,
+                                                              (uint8_t)KONT_KREGIME_FAST, B, N, 0u, g_def);
+    if (g_sel == (uint32_t)KONT_KSLOT_M_Q2T_GEMM_BM4 && B >= 2u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
         rt->pso_q2t_gemm_bm4_tglut_4sg_nr2 &&
         (b_pad_f16 >= (int)B || q2t_encode_f32_to_f16_rows(rt, mc, enc, bufA, B, K))) {
         q2t_dispatch_gemm(enc, rt->pso_q2t_gemm_bm4_tglut_4sg_nr2,
@@ -715,19 +720,24 @@ int kont_metal_q2t_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_metal_
             return 1;
         }
     }
-    /* ADR-0056: 64x32 Direct-A_f16 BK=64 AMX Fused SwiGLU wins Pareto for B in [25..256]
-     * (11.0 KB TG SRAM, zero intermediate buf_gate/buf_up DRAM). Above B=256, 2x 64x64 GEMM
-     * wins via 2x A_f16 reuse, so fall through to return 0. */
-    if (B >= 25u && B <= 256u && qg && qu &&
-        kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) {
-        id<MTLComputePipelineState> pso_sw = q2t_get_amx_fused_swiglu_pso(rt);
-        const uint32_t need_pad = (B + 63u) & ~63u;
-        int pad_ready = pso_sw ? kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, H, deterministic_gemm) : 0;
-        if (pso_sw && pad_ready >= (int)need_pad) {
-            q2t_dispatch_swiglu(enc, pso_sw, mc->buf_A_f16, qg, qg_off, qu, qu_off, bufC, &p,
-                                (F + 31u) / 32u, (B + 63u) / 64u, 128u);
-            return 1;
+    /* ADR-0056/0061: POO-driven 64x32 Direct-A_f16 AMX Fused SwiGLU for Q2T. */
+    if (qg && qu && kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) {
+        const uint32_t sw_def = (B >= 25u && B <= 256u) ? (uint32_t)KONT_KSLOT_M_Q2T_AMX_SWIGLU_64X32 : 0u;
+        if (kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_FUSED_SWIGLU, (uint16_t)KONT_KDTYPE_Q2T,
+                                               (uint8_t)KONT_KREGIME_FAST, B, F, 0u, sw_def)
+            == (uint32_t)KONT_KSLOT_M_Q2T_AMX_SWIGLU_64X32) {
+            id<MTLComputePipelineState> pso_sw = q2t_get_amx_fused_swiglu_pso(rt);
+            const uint32_t need_pad = (B + 63u) & ~63u;
+            int pad_ready = pso_sw ? kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, H, deterministic_gemm) : 0;
+            if (pso_sw && pad_ready >= (int)need_pad) {
+                q2t_dispatch_swiglu(enc, pso_sw, mc->buf_A_f16, qg, qg_off, qu, qu_off, bufC, &p,
+                                    (F + 31u) / 32u, (B + 63u) / 64u, 128u);
+                return 1;
+            }
         }
+    }
+    if (!qg && !qu && B >= 2u) {
+        return kont_metal_ptq1_x3_encode_fused_swiglu_off(rt, mc, enc, bufA, bufWg, wg_off, bufWu, wu_off, bufC, B, F, H, deterministic_gemm);
     }
     if (B >= 2u && kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) return 0;
 

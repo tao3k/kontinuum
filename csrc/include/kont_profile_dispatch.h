@@ -31,7 +31,12 @@ extern "C" {
 typedef enum {
     KONT_KOP_ANY          = 0u,
     KONT_KOP_LINEAR       = 1u,
-    KONT_KOP_FUSED_SWIGLU = 2u
+    KONT_KOP_FUSED_SWIGLU = 2u,
+    KONT_KOP_DELTANET_SSM = 3u,
+    KONT_KOP_CONV1D_SSM   = 4u,
+    KONT_KOP_SSM_AB_PROJ  = 5u,
+    KONT_KOP_FLASH_GQA    = 6u,
+    KONT_KOP_LINEAGE_GQA  = 7u
 } kont_kernel_op_kind_t;
 
 /* Canonical weight dtype codes in flat Kernel Dispatch Policy Tables. */
@@ -62,6 +67,22 @@ typedef enum {
     KONT_KSLOT_M_Q2T_GEMM_BM4       = 106u,
     KONT_KSLOT_M_Q2T_AMX_DIRA       = 107u,
     KONT_KSLOT_M_Q2T_GEMM_0ULP_B4   = 108u,
+    /* Stage X-3 (ADR-0061) Raw PTQ1_0 (1.75 bpw) + Full 27B POO Dispatch Slots: */
+    KONT_KSLOT_M_PTQ1_GEMM_BM4        = 109u,
+    KONT_KSLOT_M_PTQ1_GEMM_BM8        = 110u,
+    KONT_KSLOT_M_PTQ1_SWIGLU_BM4      = 111u,
+    KONT_KSLOT_M_PTQ1_SWIGLU_BM8      = 112u,
+    KONT_KSLOT_M_PTQ1_AMX_SWIGLU_64X32 = 113u,
+    KONT_KSLOT_M_PTQ1_AMX_GEMM_64X64  = 114u,
+    KONT_KSLOT_M_Q2T_AMX_SWIGLU_64X32 = 115u,
+    KONT_KSLOT_M_DELTANET_CHUNK16_AMX = 116u,
+    KONT_KSLOT_M_CONV1D_PAR_0ULP      = 117u,
+    KONT_KSLOT_M_SSM_AB_AMX32         = 118u,
+    KONT_KSLOT_M_SSM_AB_BM8_0ULP      = 119u,
+    KONT_KSLOT_M_FLASH_GQA_FA2_D256   = 120u,
+    KONT_KSLOT_M_FLASH_GQA_COW4_D256  = 121u,
+    KONT_KSLOT_M_LINEAGE_SUPER32_D256 = 122u,
+    KONT_KSLOT_M_LINEAGE_LIN4_D256    = 123u,
     KONT_KSLOT_CU_Q2T_GEMM_BM8      = 201u,
     KONT_KSLOT_CU_Q2T_GEMM_BM8_0ULP = 202u,
     KONT_KSLOT_CU_Q2T_SWIGLU_BM8    = 203u,

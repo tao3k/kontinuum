@@ -558,14 +558,30 @@
 ;;   - Single-matrix GEMM: BM=4 NR=2 preserves 2x Ah reuse without Apple8 spill.
 (def +apple8-m2pro-q2t-rules+
   (list
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t 'fast  5     8     1 1048576 2048 #f 101 "q2t_fused_swiglu_bm8_tglut_4sg_nr1")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t 'fast  2     4     1 1048576 2048 #f 102 "q2t_fused_swiglu_bm4_tglut_4sg_nr1")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t 'fast  1     1     1 1048576 2048 #f 103 "q2t_fused_swiglu_b1_tglut_4sg_nr4")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t 'audit 5 65536     1 1048576 2048 #t 104 "q2t_fused_swiglu_0ulp_b8")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t 'audit 2     4     1 1048576 2048 #t 105 "q2t_fused_swiglu_0ulp_b4")
-    (make-kernel-dispatch-rule 'linear       'q2t 'fast  2     8     1 1048576 2048 #f 106 "q2t_gemm_bm4_tglut_4sg_nr2")
-    (make-kernel-dispatch-rule 'linear       'q2t 'fast  9 65536     1 1048576 16384 #f 107 "q2t_amx_dirA_tiled")
-    (make-kernel-dispatch-rule 'linear       'q2t 'audit 2 65536     1 1048576 2048 #t 108 "q2t_gemm_0ulp_b4")
+    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast  5     8     1 1048576  2048 #f 101 "q2t_fused_swiglu_bm8_tglut_4sg_nr1")
+    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast  2     4     1 1048576  2048 #f 102 "q2t_fused_swiglu_bm4_tglut_4sg_nr1")
+    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast  1     1     1 1048576  2048 #f 103 "q2t_fused_swiglu_b1_tglut_4sg_nr4")
+    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast 25   256     1 1048576 11264 #f 115 "q2t_amx_fused_swiglu_64x32_dirA")
+    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'audit 5 65536     1 1048576  2048 #t 104 "q2t_fused_swiglu_0ulp_b8")
+    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'audit 2     4     1 1048576  2048 #t 105 "q2t_fused_swiglu_0ulp_b4")
+    (make-kernel-dispatch-rule 'linear       'q2t    'fast  2     8     1 1048576  2048 #f 106 "q2t_gemm_bm4_tglut_4sg_nr2")
+    (make-kernel-dispatch-rule 'linear       'q2t    'fast  9 65536     1 1048576 16384 #f 107 "q2t_amx_dirA_tiled")
+    (make-kernel-dispatch-rule 'linear       'q2t    'audit 2 65536     1 1048576  2048 #t 108 "q2t_gemm_0ulp_b4")
+    ;; Stage X-3 (ADR-0061): Raw PTQ1_0 (1.75 bpw, zero .q2t sidecar) + Full 27B SSM/GQA/Lineage POO rules:
+    (make-kernel-dispatch-rule 'linear       'ptq1_0 'fast  2     4     1 1048576  2560 #f 109 "ptq1_gemm_bm4_tglut_4sg_nr2")
+    (make-kernel-dispatch-rule 'linear       'ptq1_0 'fast  5     8     1 1048576  2560 #f 110 "ptq1_gemm_bm8_tglut_4sg_nr2")
+    (make-kernel-dispatch-rule 'linear       'ptq1_0 'fast 25 65536     1 1048576 19968 #f 114 "ptq1_amx_64x64_tglut_dirA")
+    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'fast  2     4     1 1048576  2560 #f 111 "ptq1_fused_swiglu_bm4_tglut_4sg_nr1")
+    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'fast  5     8     1 1048576  2560 #f 112 "ptq1_fused_swiglu_bm8_tglut_4sg_nr1")
+    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'fast 25    96     1 1048576 19968 #f 113 "ptq1_amx_fused_swiglu_64x32_tglut_dirA")
+    (make-kernel-dispatch-rule 'deltanet-ssm 'any    'fast 16 65536     1 1048576 16384 #f 116 "ssm_deltanet_chunk16_d128_amx")
+    (make-kernel-dispatch-rule 'conv1d-ssm   'any    'any   4 65536     1 1048576  2048 #t 117 "ssm_conv1d_d4_par_0ulp")
+    (make-kernel-dispatch-rule 'ssm-ab-proj  'any    'fast 96 65536     1 1048576  9216 #f 118 "ssm_f32_ab_amx32")
+    (make-kernel-dispatch-rule 'ssm-ab-proj  'any    'any   2 65536     1 1048576  2048 #t 119 "ssm_f32_ab_bm8_0ulp")
+    (make-kernel-dispatch-rule 'flash-gqa    'any    'fast 32 65536     1 1048576 20480 #f 120 "flash_gqa_fa2_d256")
+    (make-kernel-dispatch-rule 'flash-gqa    'any    'any   3 65536     1 1048576 20480 #t 121 "flash_gqa_cow4_d256")
+    (make-kernel-dispatch-rule 'lineage-gqa  'any    'fast 12 65536   512 1048576 20480 #f 122 "lineage_gqa_cascade_super32_d256")
+    (make-kernel-dispatch-rule 'lineage-gqa  'any    'any   2 65536    64 1048576 20480 #t 123 "lineage_gqa_lin4_d256")
     +genesis-0ulp-kernel-rule+))
 
 ;; NVIDIA Ada / Hopper (SM89/SM90): 256 regs/thread supports BM=8 across all Q2T projections.
@@ -637,6 +653,11 @@
   (case op
     ((linear)       1)
     ((fused-swiglu) 2)
+    ((deltanet-ssm) 3)
+    ((conv1d-ssm)   4)
+    ((ssm-ab-proj)  5)
+    ((flash-gqa)    6)
+    ((lineage-gqa)  7)
     (else           0)))
 
 (def (kernel-dtype->code (dt : :symbol)) => :fixnum

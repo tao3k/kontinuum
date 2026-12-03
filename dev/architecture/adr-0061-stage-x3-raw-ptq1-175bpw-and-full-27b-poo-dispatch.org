@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+#
+# SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+
+#+TITLE: ADR-0061: Stage X-3 — Raw `PTQ1_0` (`1.75 bpw`) `BM=4/8` TG-LUT & Direct-A AMX Kernels, Pure-AST Synthesis (12/12), and Full 7-Op 27B POO Kernel Dispatch Table
+#+DATE: 2026-12-03
+#+STATUS: Accepted
+
+* Context
+
+Per ADR-0059 (Lever 2 & Section 7 Stage X-3), sustaining 27B
+(=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=, 64L = 48 GDN SSM + 16 GQA, =H=5120=,
+=F=17408=) inside a *4.0--5.0 GB* unified memory envelope at *>= 2.0x*
+SGLang/vLLM macOS Metal throughput requires two structural upgrades:
+
+1. *Eliminating the =+768 MiB= =.q2t= Sidecar Tax (=6.14 GiB -> 4.95 GiB=)*:
+   Previously, fast =BM=4/8= speculative verification TG-LUT GEMM/SwiGLU and
+   Direct-A =64x32= AMX Fused SwiGLU operated only on repacked =.q2t=
+   (=2.125 bpw=, 34 B/128-wt). Raw =PTQ1_0= (=1.75 bpw=, 28 B/128-wt, zero
+   sidecar) only had a =B=1= TG-LUT path and fell back to slow =8x16= AMX or
+   unfused =floor()= kernels for =B >= 2= (costing =168.9--179.3 ms= across
+   64L FFN at =B=4/8=).
+2. *Closing ADR-0059 Gap #3 (Full POO Kernel Dispatch Sovereignty)*:
+   =kont_kernel_dispatch_table_t= (=csrc/include/kont_profile_dispatch.h=)
+   covered only 2 ops (=LINEAR=, =FUSED_SWIGLU=), leaving 27B Metal dispatch
+   cutovers in =metal_hybrid_ssm.m=, =metal_q2t.m=, =shaders_flash_gqa_d256.h=,
+   and =shaders_lineage_gqa_d256.h= hardcoded outside Scheme POO governance.
+
+* Decision
+
+Ship a strictly zero-conflict Stage X-3 implementation across Metal, C11, and
+Scheme POO/AST:
+
+1. *Raw =PTQ1_0= (=1.75 bpw=) High-Throughput Metal Family (=csrc/backends/metal/shaders_ptq1_x3_fast.h=)*:
+   - =kont_msl_ptq1_gemm_bm{4,8}_tglut_4sg_nr2= &
+     =kont_msl_ptq1_fused_swiglu_bm{4,8}_tglut_4sg_nr1=: 2.5 KiB TG-LUT
+     (=lut4[256] + lut1[256]=), zero =floor()= calls, hoisted weight decodes
+     outside the batch loop, =half2=-vectorized loads for =BM=4= and
+     zero-spill scalar loads for =BM=8= (empirically avoiding Apple8 register
+     spills), preserving *literal =B=1 == B=2..8 memcmp == 0=*.
+   - =kont_msl_ptq1_amx_fused_swiglu_64x32_tglut_dirA= (=19.5 KiB= SRAM,
+     =B in [25..96]=) & =kont_msl_ptq1_amx_64x64_tglut_dirA= (=19.5 KiB= SRAM,
+     =B >= 25=): zero =floor()= TG-LUT unpack into bank-conflict-free
+     stride-136 =sW=, achieving *literal =0.00e+00= bit-exactness* against =Q2T=
+     AMX across arbitrary unaligned =(B, N)= and non-pow2 scales.
+   - Wired directly into =metal_q2t.m=, =metal_exec.m=, and =metal_hybrid_ssm.m=
+     whenever raw =PTQ1_0= weights have no =.q2t= sidecar.
+2. *Full 7-Op 27B POO Kernel Dispatch Table (=kont_profile_dispatch.h=, =profile_dispatch.c=, =profiles/inference-profiles/runtime-core.ss=)*:
+   - Expanded =kont_kernel_op_kind_t= to 7 canonical ops: =LINEAR (1)=,
+     =FUSED_SWIGLU (2)=, =DELTANET_SSM (3)=, =CONV1D_SSM (4)=,
+     =SSM_AB_PROJ (5)=, =FLASH_GQA (6)=, =LINEAGE_GQA (7)=, with certified slot
+     IDs =109..123= mirrored bit-for-bit in =+apple8-m2pro-q2t-rules+= and
+     =kernel-op->code= (FNV-64 tamper-evident digest + fail-closed =Audit0ULP=
+     custody preserved).
+   - Replaced hardcoded Metal dispatch cutovers in =metal_q2t.m=,
+     =metal_hybrid_ssm.m=, =shaders_flash_gqa_d256.h=, and
+     =shaders_lineage_gqa_d256.h= with lock-free
+     =kont_kernel_dispatch_active_select(...)= queries.
+3. *Pure-AST Raw =PTQ1_0= (=1.75 bpw=) Synthesis (=kernel/tile-pipeline/ssm-ast.ss=)*:
+   - Added =stage-msl-raw-ptq1-gemm-bm4-tglut= and
+     =stage-msl-raw-ptq1-fused-swiglu-bm4-tglut= (100% pure Scheme S-expr AST,
+     zero =(raw ...)=, 2.5 KiB SRAM), bringing the live Apple Metal JIT 27B
+     Pure-AST suite to *12/12 kernels*.
+
+* Empirical Verification (Apple M2 Pro, Uncontended ABBA =A->B->C->C->B->A=)
+
+27B FFN (=17408 x 5120=, 64 layers = =3,743 MB= Raw =1.75 bpw= vs =4,545 MB=
+=.q2t=, saving *=+802 MB= FFN / =+768 MiB= total body RAM*):
+
+| Workload (=27B FFN=) | Legacy Raw =PTQ1_0= | Stage X-3 Raw =1.75 bpw= | Speedup vs Legacy | Parity vs =.q2t= | 64L Total (ms) |
+|----------------------+---------------------+--------------------------+-------------------+------------------+----------------|
+| =B=4= GEMM           | 1.757 ms            | *0.662 ms*               | *2.65x*           | 0.87x (0.579 ms) | 112.5 -> 42.4  |
+| =B=4= Fused SwiGLU   | 2.638 ms            | *1.051 ms*               | *2.51x*           | 0.76x (0.803 ms) | 168.9 -> 67.2  |
+| =B=8= GEMM           | 1.430 ms            | *0.745 ms*               | *1.92x*           | *0.92x* (0.684)  | 91.5 -> 47.7   |
+| =B=8= Fused SwiGLU   | 2.801 ms            | *1.548 ms*               | *1.81x*           | *0.95x* (1.467)  | 179.3 -> 99.1  |
+| =B=64= AMX =64x64=   | 3.258 ms            | *3.093 ms*               | *1.05x*           | *0.96x* (2.978)  | 208.5 -> 198.0 |
+| =B=64= AMX SwiGLU    | 7.035 ms (2x64x64)  | *6.865 ms* (fused 64x32) | *1.02x* + 0 DRAM  | *0.90x* (6.212)  | 450.3 -> 439.4 |
+
+- *Correctness*:
+  - 7-op POO KDT C11 verifier: forged digest rejected fail-closed, 15/15
+    cross-op and =require_0ulp= custody queries PASS.
+  - Non-aligned (=B=7, 65; N=5131=) non-pow2 scale torture: literal
+    =B=1 == BM4 == BM8 memcmp == 0= on both GEMM & SwiGLU; =0.00e+00= max abs
+    error on both =64x64= & =64x32= Direct-A AMX vs =Q2T=.
+  - Pure-AST 27B suite: *12/12* live Apple Metal JIT PASS + static 0-ULP lint.
+  - Zero files >= 1,000 lines across the entire repository.
+
+* Consequences
+
+- 27B speculative verification (=B=4/8=) and prefill now run directly on raw
+  =1.75 bpw= mmap weights at *90--96% of =.q2t= speed* with *zero =.q2t=
+  sidecar* (*-768 MiB* unified RAM), making ADR-0059's *4.95 GiB* 27B active
+  body directly production-ready for =BM=4/8= speculation inside 5 GB RAM.
+- All 7 27B Metal kernel families are now governed by the FNV-64-signed Scheme
+  POO =kont_kernel_dispatch_table_t=, ready for Band-5 online self-tuning.

@@ -462,6 +462,7 @@ KONT_DEF_D256_LIN_KERNELS(q8,  2u)
 
 #if defined(__OBJC__) && defined(KONT_METAL_INTERNAL_H)
 #include <dispatch/dispatch.h>
+#include "kont_profile_dispatch.h"
 
 typedef struct { uint32_t row_start, row_cnt, q_offset, sh_blks; } kont_d256_cascade_tile_t;
 
@@ -555,8 +556,14 @@ static inline int kont_metal_try_encode_lineage_or_cascade_d256(kont_metal_runti
         mc->buf_attn_split_O.length < (size_t)B * 8u * rp->H * sizeof(float)) return 0;
 
     const int req_0ulp = ((mc->active_dag.flags & KONT_DAG_REQUIRE_0ULP) != 0u);
-    /* Preserve FastCommodity FA2 causal tiling for contiguous single-sequence prefill (B >= 32). */
-    if (!req_0ulp && B >= 32u && kont_d256_is_contiguous_single_seq(slot, rp)) return 0;
+    /* Preserve FastCommodity FA2 causal tiling for contiguous single-sequence prefill (POO-governed). */
+    if (!req_0ulp && kont_d256_is_contiguous_single_seq(slot, rp)) {
+        const uint32_t fa2_def = (B >= 32u) ? (uint32_t)KONT_KSLOT_M_FLASH_GQA_FA2_D256
+                                            : (uint32_t)KONT_KSLOT_M_FLASH_GQA_COW4_D256;
+        if (kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_FLASH_GQA, (uint16_t)KONT_KDTYPE_ANY,
+                                               (uint8_t)KONT_KREGIME_FAST, B, rp->head_dim, 0u, fa2_def)
+            == (uint32_t)KONT_KSLOT_M_FLASH_GQA_FA2_D256) return 0;
+    }
 
     const kont_d256_lineage_psos_t *lp = kont_get_d256_lineage_psos(rt->device);
     const int km = use_q8_kv ? 2 : (use_f16_kv ? 1 : 0);
@@ -598,8 +605,15 @@ static inline int kont_metal_try_encode_lineage_or_cascade_d256(kont_metal_runti
     }
     if (max_sh_tokens < 64u || max_cl < 2u) return 0;
 
-    /* Check FastCommodity SUPER32 Cascade Pareto conditions (large clusters, short private suffix). */
-    if (!req_0ulp && lp->super32[km] && lp->priv[km] && max_cl >= 12u && max_sh_tokens >= 512u) {
+    /* Check FastCommodity SUPER32 Cascade Pareto conditions via POO Kernel Dispatch Table. */
+    const uint32_t lin_def = (!req_0ulp && max_cl >= 12u && max_sh_tokens >= 512u)
+        ? (uint32_t)KONT_KSLOT_M_LINEAGE_SUPER32_D256 : (uint32_t)KONT_KSLOT_M_LINEAGE_LIN4_D256;
+    const uint32_t lin_sel = kont_kernel_dispatch_active_select(
+        (uint16_t)KONT_KOP_LINEAGE_GQA, (uint16_t)KONT_KDTYPE_ANY,
+        req_0ulp ? (uint8_t)KONT_KREGIME_AUDIT : (uint8_t)KONT_KREGIME_FAST,
+        max_cl, max_sh_tokens, req_0ulp ? 1u : 0u, lin_def);
+    if (!req_0ulp && lp->super32[km] && lp->priv[km] &&
+        lin_sel == (uint32_t)KONT_KSLOT_M_LINEAGE_SUPER32_D256) {
         kont_d256_cascade_tile_t tiles[KONT_LINEAGE_MAX_BATCH];
         uint32_t row_sh[KONT_LINEAGE_MAX_BATCH];
         uint32_t n_tiles = 0u, max_priv_tiles = 0u;

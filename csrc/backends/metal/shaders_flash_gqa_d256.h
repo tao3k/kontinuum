@@ -608,6 +608,7 @@ kernel void kont_msl_flash_gqa_s8_merge_d256(
 
 #if defined(__OBJC__) && defined(KONT_METAL_INTERNAL_H)
 #include <dispatch/dispatch.h>
+#include "kont_profile_dispatch.h"
 
 typedef struct {
     id<MTLComputePipelineState> r1[3], cow4[3], fa2[3], merge;
@@ -668,7 +669,11 @@ static inline int kont_metal_try_encode_flash_gqa_d256(kont_metal_runtime_t *rt,
     const kont_d256_flash_psos_t *d256 = kont_get_d256_flash_psos(rt->device);
     const int km = use_q8_kv ? 2 : (use_f16_kv ? 1 : 0);
     const int req_0ulp = ((mc->active_dag.flags & KONT_DAG_REQUIRE_0ULP) != 0u);
-    if (!req_0ulp && rp->B >= 32u && d256->fa2[km] && kont_d256_is_contiguous_single_seq(slot, rp)) {
+    const uint32_t fa2_def = (!req_0ulp && rp->B >= 32u) ? (uint32_t)KONT_KSLOT_M_FLASH_GQA_FA2_D256
+                                                         : (uint32_t)KONT_KSLOT_M_FLASH_GQA_COW4_D256;
+    if (!req_0ulp && d256->fa2[km] && kont_d256_is_contiguous_single_seq(slot, rp) &&
+        kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_FLASH_GQA, (uint16_t)KONT_KDTYPE_ANY,
+            (uint8_t)KONT_KREGIME_FAST, rp->B, rp->head_dim, 0u, fa2_def) == (uint32_t)KONT_KSLOT_M_FLASH_GQA_FA2_D256) {
         [enc setComputePipelineState:d256->fa2[km]];
         [enc setBuffer:mc->buf_Q            offset:0         atIndex:0];
         [enc setBuffer:mc->slab_buf         offset:layer_off atIndex:1];

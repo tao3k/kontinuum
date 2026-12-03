@@ -16,6 +16,7 @@
 #if defined(KONT_ENABLE_METAL) && defined(__APPLE__)
 
 #include "metal_internal.h"
+#include "kont_profile_dispatch.h"
 #include "looped_depth.h"
 #include "shaders_hybrid_ssm.h"
 #include "shaders_hybrid_ssm_27b.h"
@@ -431,8 +432,12 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                     (H & 3u) == 0u && (sl->off_a & 15ULL) == 0ULL && (sl->off_b & 15ULL) == 0ULL &&
                     n_h <= 256u && ext->pso_ssm_f32_ab_kpar) {
                     uint32_t abp[4] = { B, n_h, H >> 2u, 0u };
-                    const int use_ab_amx = (!e->deterministic_gemm && B >= 96u && ext->pso_ssm_f32_ab_amx32 != nil);
-                    const int use_ab_bm8 = (!use_ab_amx && B >= 2u && ext->pso_ssm_f32_ab_bm8 != nil);
+                    const uint32_t ab_def = (!e->deterministic_gemm && B >= 96u) ? (uint32_t)KONT_KSLOT_M_SSM_AB_AMX32
+                                          : ((B >= 2u) ? (uint32_t)KONT_KSLOT_M_SSM_AB_BM8_0ULP : 0u);
+                    const uint32_t ab_sel = kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_SSM_AB_PROJ, (uint16_t)KONT_KDTYPE_ANY,
+                        e->deterministic_gemm ? (uint8_t)KONT_KREGIME_AUDIT : (uint8_t)KONT_KREGIME_FAST, B, n_h, e->deterministic_gemm ? 1u : 0u, ab_def);
+                    const int use_ab_amx = (!e->deterministic_gemm && ab_sel == (uint32_t)KONT_KSLOT_M_SSM_AB_AMX32 && ext->pso_ssm_f32_ab_amx32 != nil);
+                    const int use_ab_bm8 = (!use_ab_amx && ab_sel == (uint32_t)KONT_KSLOT_M_SSM_AB_BM8_0ULP && ext->pso_ssm_f32_ab_bm8 != nil);
                     [enc setComputePipelineState:(use_ab_amx ? ext->pso_ssm_f32_ab_amx32
                                                             : (use_ab_bm8 ? ext->pso_ssm_f32_ab_bm8 : ext->pso_ssm_f32_ab_kpar))];
                     [enc setBuffer:x_ab           offset:0 atIndex:0];
@@ -466,9 +471,12 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
         host_ssm_layer_params_t spl = *e->sp;
         spl.has_a_scale = (sl->a_scale != nil) ? 1u : 0u;
 
-        if (m->ssm_conv_kernel == 4u && (D_qkv & 3u) == 0u && e->ring_capture == 0u &&
-            e->all_chains_contiguous && e->max_chain_len >= 4u &&
-            ext->pso_ssm_conv1d_d4_par != nil && ext->pso_ssm_conv1d_d4_flush != nil) {
+        if (m->ssm_conv_kernel == 4u && (D_qkv & 3u) == 0u && e->ring_capture == 0u && e->all_chains_contiguous &&
+            ext->pso_ssm_conv1d_d4_par != nil && ext->pso_ssm_conv1d_d4_flush != nil &&
+            kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_CONV1D_SSM, (uint16_t)KONT_KDTYPE_ANY,
+                e->deterministic_gemm ? (uint8_t)KONT_KREGIME_AUDIT : (uint8_t)KONT_KREGIME_FAST,
+                e->max_chain_len, D_qkv, e->deterministic_gemm ? 1u : 0u,
+                (e->max_chain_len >= 4u) ? (uint32_t)KONT_KSLOT_M_CONV1D_PAR_0ULP : 0u) == (uint32_t)KONT_KSLOT_M_CONV1D_PAR_0ULP) {
             [enc setComputePipelineState:ext->pso_ssm_conv1d_d4_par];
             [enc setBuffer:ext->buf_ssm_qkv                   offset:0                    atIndex:0];
             [enc setBuffer:sl->conv_w                         offset:(NSUInteger)sl->off_conv_w atIndex:1];
@@ -526,10 +534,12 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
             spl.state_mode = 0u;
         }
         const int use_d128_chunk_amx =
-            (use_d128_reg && !e->deterministic_gemm && e->ring_capture == 0u &&
-             e->all_chains_contiguous && e->max_chain_len >= 16u &&
+            (use_d128_reg && !e->deterministic_gemm && e->ring_capture == 0u && e->all_chains_contiguous &&
              ext->pso_ssm_deltanet_chunk16_d128_amx != nil &&
-             ext->pso_ssm_deltanet_chunk16_d128_amx.maxTotalThreadsPerThreadgroup >= 256u);
+             ext->pso_ssm_deltanet_chunk16_d128_amx.maxTotalThreadsPerThreadgroup >= 256u &&
+             kont_kernel_dispatch_active_select((uint16_t)KONT_KOP_DELTANET_SSM, (uint16_t)KONT_KDTYPE_ANY,
+                 (uint8_t)KONT_KREGIME_FAST, e->max_chain_len, d_k, 0u,
+                 (e->max_chain_len >= 16u) ? (uint32_t)KONT_KSLOT_M_DELTANET_CHUNK16_AMX : 0u) == (uint32_t)KONT_KSLOT_M_DELTANET_CHUNK16_AMX);
         if (use_d128_chunk_amx) {
             [enc setComputePipelineState:ext->pso_ssm_deltanet_chunk16_d128_amx];
             [enc setBuffer:ext->buf_ssm_qkv_act               offset:0                    atIndex:0];
@@ -725,7 +735,8 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
         const int ffn_ptq1_pf = (kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, e->deterministic_gemm) && B >= 2u && bl->w_gate_dt == KONT_DTYPE_PTQ1_0);
         const int ffn_q2t = (bl->w_gate_dt == KONT_DTYPE_PTQ1_0 && bl->w_up_dt == KONT_DTYPE_PTQ1_0 &&
                              (kont_metal_q2t_lookup_off(mc, bl->w_gate, bl->w_gate_off, F, H, NULL) != nil ||
-                              (B == 1u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, e->deterministic_gemm))));
+                              kont_dag_metal_fast_b1_allowed(&mc->active_dag, e->deterministic_gemm) ||
+                              kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, e->deterministic_gemm)));
         if (!has_up_lora && (!ffn_ptq1_pf || (B <= 8u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, e->deterministic_gemm)) || (B >= 25u && B <= 256u)) && ffn_q2t &&
             kont_metal_q2t_encode_fused_swiglu_off(rt, mc, enc, x_ffn, bl->w_gate, bl->w_gate_off,
                                                    bl->w_up, bl->w_up_off, mc->buf_HB, B, F, H, e->deterministic_gemm)) {
