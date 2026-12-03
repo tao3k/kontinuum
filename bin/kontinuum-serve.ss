@@ -648,6 +648,7 @@
       ;; flush all pinned HBM/DRAM sessions & spines, verify live_cow_slabs == 0.
       (with-catch void (lambda () (Server-stop! httpd)))
       (stop-serve-ensemble-listener! ens-hdl)
+      (shutdown-spec-actor-pool!)
       (smp-exec-shutdown!)
       (sweep-expired-sessions! st #t)
       (c-kont-engine-reclaim-idle-gpu-mem engine)

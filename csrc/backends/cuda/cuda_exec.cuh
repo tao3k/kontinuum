@@ -81,6 +81,9 @@ typedef struct {
     uint32_t            fp8_pack_cap;
     /* Dynamically sized activation / MLA / DSA / Token-Grouped MoE device scratch buffers */
     float              *d_X;
+    const void         *d_x_owner_bc;
+    uint32_t            d_x_owner_b;
+    uint8_t             d_x_resident;
     float              *d_XB;
     float              *d_XB2;
     float              *d_Q;
@@ -470,8 +473,13 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                                 kont_dag_cuda_splitk_gqa(&cc->active_dag, max_pos)) ? 1 : 0;
 
     if (sp.entry_load_x) {
-        cudaMemcpy(cc->d_X, bc->X, (size_t)B * H * sizeof(float), cudaMemcpyHostToDevice);
+        if (!(sp.keep_gpu_x && cc->d_x_resident &&
+              cc->d_x_owner_bc == (const void *)bc && cc->d_x_owner_b == B)) {
+            cudaMemcpy(cc->d_X, bc->X, (size_t)B * H * sizeof(float), cudaMemcpyHostToDevice);
+        }
+        cc->d_x_resident = 0u;
     } else {
+        cc->d_x_resident = 0u;
         uint32_t dt_emb = 0u; uint64_t off_emb = 0ULL;
         const uint8_t *w_emb = cu_wt_ptr_and_meta(cc, &m->wt_tok_embed, m->tok_embed, m->vocab_size, H, &dt_emb, &off_emb);
         cu_launch_embed_8dt_0ulp(stream, w_emb, cc->d_tokens, cc->d_X, B, H, dt_emb, off_emb);
@@ -497,7 +505,16 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
         return 0;
     }
     bc->spec_op_dispatches += vm_stats.ops_dispatched;
-    if (sp.exit_save_x) cudaMemcpy(bc->X, cc->d_X, (size_t)B * H * sizeof(float), cudaMemcpyDeviceToHost);
+    if (sp.exit_save_x) {
+        if (sp.keep_gpu_x) {
+            cc->d_x_owner_bc = (const void *)bc;
+            cc->d_x_owner_b  = B;
+            cc->d_x_resident = 1u;
+        } else {
+            cudaMemcpy(bc->X, cc->d_X, (size_t)B * H * sizeof(float), cudaMemcpyDeviceToHost);
+            cc->d_x_resident = 0u;
+        }
+    }
 
     if (ssm_ring_on && cc->d_ssm_spec_ring && bc->spec_ssm_ring) {
         size_t copy_b = (size_t)B * (size_t)m->ssm_n_layers * ssm_layer_b;

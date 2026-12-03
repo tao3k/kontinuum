@@ -312,6 +312,35 @@
 ;;; Closed-loop scheduler tick: probes unified RAM (throttled when normal),
 ;;; runs progressive 3-tier reclamation when over soft/hard/critical watermarks,
 ;;; and returns the resulting pressure code (0..3).
+;;; Evict up to `rc` cold weight layers while strictly keeping any Looped Core
+;;; `[core_start .. core_end)` 100% resident:
+;;;   1. Evict single-pass Coda `[max(core_end, nl - rc) .. nl)` first.
+;;;   2. On Looped models (`loop_passes > 1`), if `rc > (nl - core_end)` (e.g.
+;;;      concurrent 27B requests under strict 4.5 GB where `phys_footprint` grows),
+;;;      evict the surplus `min(core_start, rc - (nl - core_end))` from the
+;;;      single-pass Prelude `[0 .. extra)` without ever touching `[core_start..core_end)`.
+(def (evict-rolling-cold-layers! engine model (rc : :fixnum))
+  => :integer
+  (let ((nl (c-kont-model-n-layers model)))
+    (if (or (fx<= rc 0) (fx>= rc nl))
+      0
+      (let* ((looped?    (fx> (c-kont-model-loop-passes model) 1))
+             (core-start (if looped? (c-kont-model-loop-core-start model) 0))
+             (core-end   (if looped? (c-kont-model-loop-core-end model) 0))
+             (ev-ls      (fxmax core-end (fx- nl rc)))
+             (ev-coda    (if (fx< ev-ls nl)
+                           (c-kont-engine-evict-layer-range engine ev-ls nl)
+                           0))
+             (coda-cnt   (if (fx< ev-ls nl) (fx- nl ev-ls) 0))
+             (extra      (if (and looped? (fx> rc coda-cnt) (fx> core-start 0))
+                           (fxmin core-start (fx- rc coda-cnt))
+                           0))
+             (ev-pre     (if (fx> extra 0)
+                           (c-kont-engine-evict-layer-range engine 0 extra)
+                           0)))
+        (+ (if (and (integer? ev-coda) (> ev-coda 0)) ev-coda 0)
+           (if (and (integer? ev-pre) (> ev-pre 0)) ev-pre 0))))))
+
 (def (memory-governor-tick! (st : server-state)
                             (active : :list)
                             (now : :integer)
@@ -361,14 +390,8 @@
                                (fx> rc-eff 0)
                                (fx< rc-eff nl0)
                                (fx= (atomic-fxbox-ref %gov-reclaim-cold (memory-order acquire)) 0))
-                      (let* ((ce0   (if (fx> (c-kont-model-loop-passes s.model) 1)
-                                      (c-kont-model-loop-core-end s.model)
-                                      0))
-                             (ev-ls (fxmax ce0 (fx- nl0 rc-eff)))
-                             (ev0   (if (fx< ev-ls nl0)
-                                      (c-kont-engine-evict-layer-range s.engine ev-ls nl0)
-                                      0)))
-                        (when (and (fixnum? ev0) (fx> ev0 0))
+                      (let ((ev0 (evict-rolling-cold-layers! s.engine s.model rc-eff)))
+                        (when (> ev0 0)
                           (memory-governor-record-reclaimable-cold-bytes! ev0)
                           (set! unified-mb
                             (let-values (((_p0 _m0 u0) (probe-unified-memory-mb! s.engine))) u0))
@@ -405,35 +428,29 @@
                   (atomic-fxbox-fetch-add! %gov-hard-triggers 1 (memory-order relaxed)))
                 (sweep-sessions-fn s #t)
                 (when (null? active)
-                  (sweep-global-spines! s now #t)
-                  ;; Stage XIV-C / XV-1 startup/idle cold-tail eviction + analytic auto-derivation:
-                  ;; On real mmap models, if `rolling-cold-layers == 0` (no explicit operator pin)
-                  ;; or insufficient under strict budget, derive minimal `rc*` analytically so
-                  ;; warm page-cache startup NEVER deadlocks in HTTP 503 (Lean 4 Theorems 8 & 9).
-                  (let* ((rc0    (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
-                         (nl     (c-kont-model-n-layers s.model))
-                         (mmap-b (c-kont-model-mmap-bytes s.model))
-                         (rc     (if (and (fx> budget 0) (> mmap-b 0) (fx>= nl 4))
-                                   (let* ((tot-mb (fxmax mmap-mb (quotient mmap-b (* 1024 1024))))
-                                          (auto-rc (compute-analytic-rolling-cold-layers
-                                                     phys-mb tot-mb nl budget (fxmax 70 (fx- hard-p 2)))))
-                                     (if (fx> auto-rc rc0)
-                                       (begin
-                                         (atomic-fxbox-set! %gov-analytic-floor auto-rc (memory-order release))
-                                         (atomic-fxbox-set! %gov-rolling-layers auto-rc (memory-order release))
-                                         auto-rc)
-                                       rc0))
-                                   rc0)))
-                    (when (and (fx> rc 0) (fx< rc nl))
-                      (let* ((ce       (if (fx> (c-kont-model-loop-passes s.model) 1)
-                                         (c-kont-model-loop-core-end s.model)
-                                         0))
-                             (ev-ls    (fxmax ce (fx- nl rc)))
-                             (ev-bytes (if (fx< ev-ls nl)
-                                         (c-kont-engine-evict-layer-range s.engine ev-ls nl)
-                                         0)))
-                        (when (and (fixnum? ev-bytes) (fx> ev-bytes 0))
-                          (memory-governor-record-reclaimable-cold-bytes! ev-bytes))))))
+                  (sweep-global-spines! s now #t))
+                ;; Stage XIV-C / XV-1 / XVI-3 cold-layer eviction + analytic auto-derivation:
+                ;; On real mmap models, derive minimal `rc*` analytically and evict Coda
+                ;; (plus Prelude spillover on Looped T=3 if needed, preserving Looped Core)
+                ;; so concurrent 27B bursts NEVER deadlock in HTTP 503 (Lean 4 Theorems 8 & 9).
+                (let* ((rc0    (atomic-fxbox-ref %gov-rolling-layers (memory-order acquire)))
+                       (nl     (c-kont-model-n-layers s.model))
+                       (mmap-b (c-kont-model-mmap-bytes s.model))
+                       (rc     (if (and (fx> budget 0) (> mmap-b 0) (fx>= nl 4))
+                                 (let* ((tot-mb (fxmax mmap-mb (quotient mmap-b (* 1024 1024))))
+                                        (auto-rc (compute-analytic-rolling-cold-layers
+                                                   phys-mb tot-mb nl budget (fxmax 70 (fx- hard-p 2)))))
+                                   (if (fx> auto-rc rc0)
+                                     (begin
+                                       (atomic-fxbox-set! %gov-analytic-floor auto-rc (memory-order release))
+                                       (atomic-fxbox-set! %gov-rolling-layers auto-rc (memory-order release))
+                                       auto-rc)
+                                     rc0))
+                                 rc0)))
+                  (when (and (fx> rc 0) (fx< rc nl))
+                    (let ((ev-bytes (evict-rolling-cold-layers! s.engine s.model rc)))
+                      (when (> ev-bytes 0)
+                        (memory-governor-record-reclaimable-cold-bytes! ev-bytes)))))
                 (let ((adv-kb (c-kont-engine-advise-cold-weights s.engine 2)))
                   (when (> adv-kb 0)
                     (set-box! %gov-advised-kb (+ (unbox %gov-advised-kb) adv-kb))))

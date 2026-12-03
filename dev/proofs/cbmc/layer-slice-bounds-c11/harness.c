@@ -18,7 +18,7 @@
  *        NEVER overlaps any global tensor (`tok_embed`, `rms_final`, `lm_head`).
  *
  * CBMC_FLAGS: --bounds-check --pointer-check --signed-overflow-check --div-by-zero-check
- * CBMC_MUTANTS: MUTANT_SKIP_LE_CLAMP MUTANT_IGNORE_SCHEME_FLAGS MUTANT_SKIP_GLOBAL_GUARD MUTANT_OUTWARD_EVICT_ALIGN
+ * CBMC_MUTANTS: MUTANT_SKIP_LE_CLAMP MUTANT_IGNORE_SCHEME_FLAGS MUTANT_SKIP_GLOBAL_GUARD MUTANT_OUTWARD_EVICT_ALIGN MUTANT_DROP_KEEP_GPU_X
  */
 
 #include <assert.h>
@@ -47,14 +47,18 @@ int main(void) {
     assert(full.is_sliced == 0u && full.entry_load_x == 0u &&
            full.exit_save_x == 0u && full.exit_logits == 1u);
 
-    /* 2. Scheme declarative flag sovereignty (catches MUTANT_IGNORE_SCHEME_FLAGS). */
+    /* 2. Scheme declarative flag sovereignty (catches MUTANT_IGNORE_SCHEME_FLAGS & MUTANT_DROP_KEEP_GPU_X). */
     if (n_layers >= 4u) {
         kont_slice_plan_t custom = kont_resolve_slice_plan_fields(
-            0u, 2u, KONT_SLICE_ENTRY_LOAD_X | KONT_SLICE_EXIT_LOGITS, n_layers);
+            0u, 2u, KONT_SLICE_ENTRY_LOAD_X | KONT_SLICE_EXIT_LOGITS | KONT_SLICE_KEEP_GPU_X, n_layers);
         assert(custom.ls == 0u && custom.le == 2u);
         assert(custom.entry_load_x == 1u);
         assert(custom.exit_save_x == 0u);
         assert(custom.exit_logits == 1u);
+        assert(custom.keep_gpu_x == 1u);
+        kont_slice_plan_t no_keep = kont_resolve_slice_plan_fields(
+            0u, 2u, KONT_SLICE_ENTRY_EMBED | KONT_SLICE_EXIT_SAVE_X, n_layers);
+        assert(no_keep.keep_gpu_x == 0u);
     }
 
     /* 3. Prefetch outward page alignment strictly bounded inside [mmap_lo, mmap_hi]. */

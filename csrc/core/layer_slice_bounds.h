@@ -61,7 +61,11 @@ static inline kont_slice_plan_t kont_resolve_slice_plan_fields(uint32_t ls_in,
             sp.entry_load_x = (fl & KONT_SLICE_ENTRY_LOAD_X) ? 1u : 0u;
             sp.exit_save_x  = (fl & KONT_SLICE_EXIT_SAVE_X)  ? 1u : 0u;
             sp.exit_logits  = (fl & KONT_SLICE_EXIT_LOGITS)  ? 1u : 0u;
+#ifdef MUTANT_DROP_KEEP_GPU_X
+            sp.keep_gpu_x   = 0u;
+#else
             sp.keep_gpu_x   = (fl & KONT_SLICE_KEEP_GPU_X)   ? 1u : 0u;
+#endif
         }
     }
     return sp;

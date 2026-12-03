@@ -654,21 +654,30 @@
           (begin
             (when (pair? direct-norm) (stage-decode-fn direct-norm))
             act1)
-          (if (and (fx= (length elig) 1)
-                   (self-spec-active-for-req? st (car elig)))
-            ;; Wave B2: Zero-extra-RAM Looped Self-Speculation (`looped`) or
-            ;; SRFI-226 Entropy/Margin Dynamic Depth (`dynamic`) on solo ready request.
-            (let* ((first-r (car elig))
-                   (st-sym (run-self-spec-step! st first-r eos))
-                   (act2 (if (eq? st-sym 'continue)
+          (let ((all-self-spec?
+                 (let chk ((xs elig :- :list))
+                   => :boolean
+                   (cond
+                    ((null? xs) #t)
+                    ((self-spec-active-for-req? st (car xs)) (chk (cdr xs)))
+                    (else #f)))))
+            (if all-self-spec?
+              ;; Stage XVI-3: Solo OR Multi-Request True-SMP `:std/actor` Looped Self-Spec /
+              ;; Dynamic Depth (parallel actor Lineage fan-out + cooperative SRFI-226 yields).
+              (let ((act2
+                     (if (fx= (length elig) 1)
+                       (let* ((first-r (car elig))
+                              (st-sym (run-self-spec-step! st first-r eos)))
+                         (if (eq? st-sym 'continue)
                            act1
                            (begin
                              (finish-fn st first-r st-sym)
-                             (remove-req-eq first-r act1)))))
-              (when (pair? direct-norm)
-                (stage-decode-fn direct-norm))
-              act2)
-            (let ((plan (select-wave-plan! st elig)))
+                             (remove-req-eq first-r act1))))
+                       (run-multi-actor-spec-batch! st elig act1 eos finish-fn))))
+                (when (pair? direct-norm)
+                  (stage-decode-fn direct-norm))
+                act2)
+              (let ((plan (select-wave-plan! st elig)))
             (using (p plan :- wave-plan)
               (if (not p.use-spec?)
                 ;; M0/M1: Zero scratch-fork overhead via async `stage-decode-fn`.
@@ -705,4 +714,4 @@
                             (exec-packed-wave-pairs! st items act1 eos finish-fn p.staged-drafts)))))
                   (when (pair? direct-norm)
                     (stage-decode-fn direct-norm))
-                  act2)))))))))))
+                  act2))))))))))))
