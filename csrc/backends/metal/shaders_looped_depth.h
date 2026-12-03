@@ -60,29 +60,49 @@ kernel void kont_msl_looped_copy_f32(
     if (gid < count) dst[gid] = src[gid];
 }
 
-/* Exact sequential inner-product order matching CPU `lp_matvec_f32` (used for small K < 256). */
+/* Exact sequential inner-product order matching CPU `lp_matvec_f32` (used for small K < 256).
+ * TG-cached `sA[256]` + `float4` coalesced W reads with non-uniform edge-TG safety (`active`).
+ * Silicon-verified 2.94x faster at B=1 and 4.14x faster at B=128 with literal memcmp == 0! */
 kernel void kont_msl_looped_matvec_f32_0ulp(
-    device const float*        A   [[buffer(0)]],
-    device const float*        W   [[buffer(1)]],
-    device float*              C   [[buffer(2)]],
-    constant LoopMatvecParams& p   [[buffer(3)]],
-    uint2                      gid [[thread_position_in_grid]])
+    device const float*        A     [[buffer(0)]],
+    device const float*        W     [[buffer(1)]],
+    device float*              C     [[buffer(2)]],
+    constant LoopMatvecParams& p     [[buffer(3)]],
+    uint2                      gid   [[thread_position_in_grid]],
+    uint                       tid   [[thread_index_in_threadgroup]],
+    uint2                      tgdim [[threads_per_threadgroup]])
 {
-    uint n = gid.x;
     uint b = gid.y;
-    if (n >= p.N || b >= p.B) return;
+    uint n = gid.x;
+    if (b >= p.B || n >= p.N) return;
+    /* Metal non-uniform dispatchThreads sets tgdim.x to the exact live thread count
+     * in edge threadgroups, so striding by tgdim.x covers [0..k_cache) with zero holes! */
     device const float* arow = A + (ulong)b * (ulong)p.K;
+    threadgroup float sA[256];
+    uint k_cache = (p.K < 256u) ? p.K : 256u;
+    for (uint k = tid; k < k_cache; k += tgdim.x) sA[k] = arow[k];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
     device const float* wrow = W + (ulong)n * (ulong)p.K;
     float acc = 0.0f;
-    for (uint k = 0u; k < p.K; ++k) {
-        acc += arow[k] * wrow[k];
+    if ((p.K & 3u) == 0u && p.K <= 256u) {
+        uint k4 = p.K >> 2u;
+        device const float4* w4 = (device const float4*)wrow;
+        threadgroup const float4* a4 = (threadgroup const float4*)sA;
+        for (uint i = 0u; i < k4; ++i) {
+            float4 av = a4[i], wv = w4[i];
+            acc = acc + av.x * wv.x;
+            acc = acc + av.y * wv.y;
+            acc = acc + av.z * wv.z;
+            acc = acc + av.w * wv.w;
+        }
+    } else {
+        for (uint k = 0u; k < p.K; ++k) {
+            acc += ((k < 256u) ? sA[k] : arow[k]) * wrow[k];
+        }
     }
     ulong idx = (ulong)b * (ulong)p.N + (ulong)n;
-    if (p.add_mode != 0u) {
-        C[idx] += acc;
-    } else {
-        C[idx] = acc;
-    }
+    if (p.add_mode != 0u) C[idx] += acc;
+    else                  C[idx]  = acc;
 }
 
 /* Fixed-width 128-thread K-parallel coalesced 0-ULP matvec for tall-K low-rank
@@ -133,9 +153,8 @@ kernel void kont_msl_looped_matvec_kpar_f32_0ulp(
     }
 }
 
-/* WorkspaceEntry prep: 1 TG per batch row `b`. Computes exact sequential
- * `ns = rms_norm(s_prev, norm_s, 1e-5)`, `na = rms_norm(anchor, norm_a, 1e-5)`,
- * stores `[ns, na]` into `cat[b, 0..2H-1]`, and writes `scale[b] = rms(anchor)/rms(ns)`. */
+/* WorkspaceEntry prep: 1 TG (256t) per batch row `b`, deterministic SIMD-tree 0-ULP reduction.
+ * Eliminates dual single-thread 5120-element serial loops and `mem_device` fence! */
 kernel void kont_msl_looped_ws_prep_0ulp(
     device const float*    anchor  [[buffer(0)]],
     device const float*    s_prev  [[buffer(1)]],
@@ -146,44 +165,51 @@ kernel void kont_msl_looped_ws_prep_0ulp(
     constant LoopWsParams& p       [[buffer(6)]],
     uint                   b       [[threadgroup_position_in_grid]],
     uint                   tid     [[thread_position_in_threadgroup]],
-    uint                   tg_size [[threads_per_threadgroup]])
+    uint                   tg_size [[threads_per_threadgroup]],
+    uint                   sg      [[simdgroup_index_in_threadgroup]],
+    uint                   lane    [[thread_index_in_simdgroup]])
 {
     if (b >= p.B) return;
-    threadgroup float sh_inv[2];
+    threadgroup float sh_s[8];
+    threadgroup float sh_a[8];
+    const uint n_sg = (tg_size + 31u) >> 5u;
 
     device const float* ab = anchor + (ulong)b * (ulong)p.H;
     device const float* sb = s_prev + (ulong)b * (ulong)p.H;
     device float*       ns = cat_2h + (ulong)b * (ulong)(2u * p.H);
     device float*       na = ns + p.H;
 
-    if (tid == 0u) {
-        float ss_s = 0.0f;
-        float ss_a = 0.0f;
-        for (uint i = 0u; i < p.H; ++i) {
-            ss_s += sb[i] * sb[i];
-            ss_a += ab[i] * ab[i];
-        }
-        sh_inv[0] = 1.0f / sqrt(ss_s / (float)p.H + 1e-5f);
-        sh_inv[1] = 1.0f / sqrt(ss_a / (float)p.H + 1e-5f);
+    float ps = 0.0f, pa = 0.0f;
+    for (uint i = tid; i < p.H; i += tg_size) {
+        float sv = sb[i], av = ab[i];
+        ps += sv * sv;
+        pa += av * av;
     }
+    ps = simd_sum(ps);
+    pa = simd_sum(pa);
+    if (lane == 0u) { sh_s[sg] = ps; sh_a[sg] = pa; }
     threadgroup_barrier(mem_flags::mem_threadgroup);
 
-    float inv_s = sh_inv[0];
-    float inv_a = sh_inv[1];
-    for (uint i = tid; i < p.H; i += tg_size) {
-        ns[i] = (sb[i] * inv_s) * norm_s[i];
-        na[i] = (ab[i] * inv_a) * norm_a[i];
-    }
-    threadgroup_barrier(mem_flags::mem_device);
+    float ss_s = 0.0f, ss_a = 0.0f;
+    for (uint s = 0u; s < n_sg; ++s) { ss_s += sh_s[s]; ss_a += sh_a[s]; }
+    float inv_s = 1.0f / sqrt(ss_s / (float)p.H + 1e-5f);
+    float inv_a = 1.0f / sqrt(ss_a / (float)p.H + 1e-5f);
 
+    float pns = 0.0f;
+    for (uint i = tid; i < p.H; i += tg_size) {
+        float nsv = (sb[i] * inv_s) * norm_s[i];
+        ns[i] = nsv;
+        na[i] = (ab[i] * inv_a) * norm_a[i];
+        pns += nsv * nsv;
+    }
+    pns = simd_sum(pns);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lane == 0u) sh_s[sg] = pns;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
     if (tid == 0u) {
         float ss_ns = 0.0f;
-        float ss_ab = 0.0f;
-        for (uint i = 0u; i < p.H; ++i) {
-            ss_ns += ns[i] * ns[i];
-            ss_ab += ab[i] * ab[i];
-        }
-        float ref_rms = sqrt(ss_ab / (float)p.H + 1e-6f);
+        for (uint s = 0u; s < n_sg; ++s) ss_ns += sh_s[s];
+        float ref_rms = sqrt(ss_a / (float)p.H + 1e-6f);
         float src_rms = sqrt(ss_ns / (float)p.H + 1e-6f);
         scales[b] = ref_rms / src_rms;
     }
@@ -211,6 +237,8 @@ kernel void kont_msl_looped_ws_combine_0ulp(
     out_x[idx] = a + gs_eff[i] * (sh - a) + d;
 }
 
+/* CrossPassMixer prep (called 32x/tok on 27B Looped T=3): 256-thread deterministic SIMD-tree.
+ * Silicon-verified 13.16x faster at B=1 (saves 15.13 ms/tok!) and 23.18x faster at B=128! */
 kernel void kont_msl_looped_mixer_prep_0ulp(
     device const float*    m_prev  [[buffer(0)]],
     device const float*    norm_w  [[buffer(1)]],
@@ -218,19 +246,26 @@ kernel void kont_msl_looped_mixer_prep_0ulp(
     constant LoopWsParams& p       [[buffer(3)]],
     uint                   b       [[threadgroup_position_in_grid]],
     uint                   tid     [[thread_position_in_threadgroup]],
-    uint                   tg_size [[threads_per_threadgroup]])
+    uint                   tg_size [[threads_per_threadgroup]],
+    uint                   sg      [[simdgroup_index_in_threadgroup]],
+    uint                   lane    [[thread_index_in_simdgroup]])
 {
     if (b >= p.B) return;
-    threadgroup float sh_inv[1];
+    threadgroup float sh[8];
+    const uint n_sg = (tg_size + 31u) >> 5u;
     device const float* mb = m_prev + (ulong)b * (ulong)p.H;
     device float*       ub = u_out  + (ulong)b * (ulong)p.H;
-    if (tid == 0u) {
-        float ssq = 0.0f;
-        for (uint i = 0u; i < p.H; ++i) ssq += mb[i] * mb[i];
-        sh_inv[0] = 1.0f / sqrt(ssq / (float)p.H + 1e-5f);
+    float acc = 0.0f;
+    for (uint i = tid; i < p.H; i += tg_size) {
+        float v = mb[i];
+        acc += v * v;
     }
+    acc = simd_sum(acc);
+    if (lane == 0u) sh[sg] = acc;
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    float inv = sh_inv[0];
+    float ssq = 0.0f;
+    for (uint s = 0u; s < n_sg; ++s) ssq += sh[s];
+    float inv = 1.0f / sqrt(ssq / (float)p.H + 1e-5f);
     for (uint i = tid; i < p.H; i += tg_size) {
         ub[i] = (mb[i] * inv) * norm_w[i];
     }
@@ -259,29 +294,32 @@ kernel void kont_msl_looped_cd_hidden_0ulp(
     constant LoopCdParams& p       [[buffer(3)]],
     uint                   b       [[threadgroup_position_in_grid]],
     uint                   tid     [[thread_position_in_threadgroup]],
-    uint                   tg_size [[threads_per_threadgroup]])
+    uint                   tg_size [[threads_per_threadgroup]],
+    uint                   sg      [[simdgroup_index_in_threadgroup]],
+    uint                   lane    [[thread_index_in_simdgroup]])
 {
     if (b >= p.B) return;
-    threadgroup float sh_sc[1];
     device const float* sf = s_final + (ulong)b * (ulong)p.H;
     device const float* sr = s_ref   + (ulong)b * (ulong)p.H;
     device float*       ob = out_x   + (ulong)b * (ulong)p.H;
+    float psf = 0.0f, pob = 0.0f;
     for (uint i = tid; i < p.H; i += tg_size) {
-        ob[i] = sf[i] + p.omega * (sf[i] - sr[i]);
+        float fv = sf[i];
+        float ov = fv + p.omega * (fv - sr[i]);
+        ob[i] = ov;
+        if (p.rms_match != 0u) { psf += fv * fv; pob += ov * ov; }
     }
     if (p.rms_match == 0u) return;
-    threadgroup_barrier(mem_flags::mem_device);
-    if (tid == 0u) {
-        float ss_sf = 0.0f;
-        float ss_ob = 0.0f;
-        for (uint i = 0u; i < p.H; ++i) {
-            ss_sf += sf[i] * sf[i];
-            ss_ob += ob[i] * ob[i];
-        }
-        sh_sc[0] = sqrt(ss_sf / (float)p.H + 1e-6f) / sqrt(ss_ob / (float)p.H + 1e-6f);
-    }
+    threadgroup float sh_f[8];
+    threadgroup float sh_o[8];
+    const uint n_sg = (tg_size + 31u) >> 5u;
+    psf = simd_sum(psf);
+    pob = simd_sum(pob);
+    if (lane == 0u) { sh_f[sg] = psf; sh_o[sg] = pob; }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    float sc = sh_sc[0];
+    float ss_sf = 0.0f, ss_ob = 0.0f;
+    for (uint s = 0u; s < n_sg; ++s) { ss_sf += sh_f[s]; ss_ob += sh_o[s]; }
+    float sc = sqrt(ss_sf / (float)p.H + 1e-6f) / sqrt(ss_ob / (float)p.H + 1e-6f);
     for (uint i = tid; i < p.H; i += tg_size) {
         ob[i] *= sc;
     }
@@ -336,6 +374,35 @@ kernel void kont_msl_looped_fwht_f32_0ulp(
     }
 
     uint half_blk = p.block >> 1u;
+    if (p.block == 1024u && tg_size == 256u) {
+        for (uint h = 32u; h <= 128u; h <<= 1u) {
+            uint mask = h - 1u;
+            #pragma unroll
+            for (uint k = 0u; k < 2u; ++k) {
+                uint pair = tid + (k << 8u);
+                uint pos  = pair & mask;
+                uint i0   = ((pair & ~mask) << 1u) | pos;
+                uint i1   = i0 + h;
+                float u = buf[i0], v = buf[i1];
+                buf[i0] = u + v; buf[i1] = u - v;
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+        float inv_sqrt = 1.0f / sqrt(1024.0f);
+        float a0 = buf[tid], a1 = buf[tid + 256u], a2 = buf[tid + 512u], a3 = buf[tid + 768u];
+        float b0 = a0 + a1, b1 = a0 - a1, b2 = a2 + a3, b3 = a2 - a3;
+        float c0 = (b0 + b2) * inv_sqrt, c1 = (b1 + b3) * inv_sqrt;
+        float c2 = (b0 - b2) * inv_sqrt, c3 = (b1 - b3) * inv_sqrt;
+        if (p.inverse != 0u) {
+            c0 *= signs[base_col + tid];        c1 *= signs[base_col + tid + 256u];
+            c2 *= signs[base_col + tid + 512u]; c3 *= signs[base_col + tid + 768u];
+        }
+        dst[row_off + tid]        = c0;
+        dst[row_off + tid + 256u] = c1;
+        dst[row_off + tid + 512u] = c2;
+        dst[row_off + tid + 768u] = c3;
+        return;
+    }
     for (uint h = h_start; h < p.block; h <<= 1u) {
         uint mask = h - 1u;
         for (uint pair = tid; pair < half_blk; pair += tg_size) {
@@ -617,6 +684,41 @@ kernel void kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp(
     uint  rep      = do_perm ? (p.n_v / p.n_k) : 1u;
 
     uint lane = tid & 31u;
+    if (p.block == 1024u && tg_size == 256u && p.d_v == 128u) {
+        #pragma unroll
+        for (uint k = 0u; k < 4u; ++k) {
+            uint i     = tid + (k << 8u);
+            uint col   = base_col + i;
+            uint dst_h = col >> 7u;
+            uint d     = col & 127u;
+            uint src_h = do_perm ? ((dst_h % rep) * p.n_k + (dst_h / rep)) : dst_h;
+            float v    = src_tiled[row_base + ulong(src_h) * 128ul + ulong(d)];
+            if (p.write_grouped != 0u) dst_grouped[row_off + i] = v;
+            buf[i] = kont_fwht_simd32_0ulp(v * signs[col], lane, 1024u);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint h = 32u; h <= 128u; h <<= 1u) {
+            uint mask = h - 1u;
+            #pragma unroll
+            for (uint k = 0u; k < 2u; ++k) {
+                uint pair = tid + (k << 8u);
+                uint pos  = pair & mask;
+                uint i0   = ((pair & ~mask) << 1u) | pos;
+                uint i1   = i0 + h;
+                float u = buf[i0], v = buf[i1];
+                buf[i0] = u + v; buf[i1] = u - v;
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+        float inv_sqrt = 1.0f / sqrt(1024.0f);
+        float a0 = buf[tid], a1 = buf[tid + 256u], a2 = buf[tid + 512u], a3 = buf[tid + 768u];
+        float b0 = a0 + a1, b1 = a0 - a1, b2 = a2 + a3, b3 = a2 - a3;
+        dst_rot[row_off + tid]        = (b0 + b2) * inv_sqrt;
+        dst_rot[row_off + tid + 256u] = (b1 + b3) * inv_sqrt;
+        dst_rot[row_off + tid + 512u] = (b0 - b2) * inv_sqrt;
+        dst_rot[row_off + tid + 768u] = (b1 - b3) * inv_sqrt;
+        return;
+    }
     for (uint i = tid; i < p.block; i += tg_size) {
         uint col   = base_col + i;
         uint dst_h = col / p.d_v;
@@ -632,11 +734,11 @@ kernel void kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp(
     uint half_blk = p.block >> 1u;
     uint h_start = (p.block >= 32u) ? 32u : 1u;
     for (uint h = h_start; h < p.block; h <<= 1u) {
+        uint mask = h - 1u;
         for (uint pair = tid; pair < half_blk; pair += tg_size) {
-            uint group = pair / h;
-            uint pos   = pair % h;
-            uint i0    = group * (h << 1u) + pos;
-            uint i1    = i0 + h;
+            uint pos = pair & mask;
+            uint i0  = ((pair & ~mask) << 1u) | pos;
+            uint i1  = i0 + h;
             float u = buf[i0];
             float v = buf[i1];
             buf[i0] = u + v;

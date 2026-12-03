@@ -11,7 +11,9 @@
 
 #include "metal_internal.h"
 #include "kont_dag_desc.h"
+#include "shaders_q2t.h"
 
+#include <dispatch/dispatch.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -644,6 +646,26 @@ int kont_metal_q2t_encode_gemm_f16a(kont_metal_runtime_t *rt, kont_metal_ctx_t *
                                                B, N, K, deterministic_gemm);
 }
 
+static id<MTLComputePipelineState> q2t_get_amx_fused_swiglu_pso(kont_metal_runtime_t *rt) {
+    static dispatch_once_t once;
+    static id<MTLComputePipelineState> s_pso = nil;
+    dispatch_once(&once, ^{
+        @autoreleasepool {
+            if (!rt || !rt->device) return;
+            MTLCompileOptions *opts = [MTLCompileOptions new];
+            opts.fastMathEnabled = YES;
+            NSError *err = nil;
+            NSString *src = [@"#include <metal_stdlib>\nusing namespace metal;\n"
+                             stringByAppendingString:kKontinuumMslQ2tPart];
+            id<MTLLibrary> lib = [rt->device newLibraryWithSource:src options:opts error:&err];
+            if (!lib) return;
+            id<MTLFunction> fn = [lib newFunctionWithName:@"kont_msl_q2t_amx_fused_swiglu_64x32_dirA"];
+            if (fn) s_pso = [rt->device newComputePipelineStateWithFunction:fn error:&err];
+        }
+    });
+    return s_pso;
+}
+
 int kont_metal_q2t_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                            id<MTLComputeCommandEncoder> enc,
                                            id<MTLBuffer> bufA,
@@ -665,6 +687,20 @@ int kont_metal_q2t_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_metal_
         q2t_dispatch_swiglu(enc, rt->pso_q2t_fused_swiglu_bm4_tglut_4sg_nr1,
                             mc->buf_A_f16, qg, qg_off, qu, qu_off, bufC, &p, (F + 3u) / 4u, (B + 3u) / 4u, 128u);
         return 1;
+    }
+    /* ADR-0056: 64x32 Direct-A_f16 BK=64 AMX Fused SwiGLU wins Pareto for B in [25..256]
+     * (11.0 KB TG SRAM, zero intermediate buf_gate/buf_up DRAM). Above B=256, 2x 64x64 GEMM
+     * wins via 2x A_f16 reuse, so fall through to return 0. */
+    if (B >= 25u && B <= 256u && qg && qu &&
+        kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) {
+        id<MTLComputePipelineState> pso_sw = q2t_get_amx_fused_swiglu_pso(rt);
+        const uint32_t need_pad = (B + 63u) & ~63u;
+        int pad_ready = pso_sw ? kont_metal_q2t_f32_to_f16_pad(rt, mc, enc, bufA, B, H, deterministic_gemm) : 0;
+        if (pso_sw && pad_ready >= (int)need_pad) {
+            q2t_dispatch_swiglu(enc, pso_sw, mc->buf_A_f16, qg, qg_off, qu, qu_off, bufC, &p,
+                                (F + 31u) / 32u, (B + 63u) / 64u, 128u);
+            return 1;
+        }
     }
     if (B >= 2u && kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) return 0;
 
@@ -801,9 +837,14 @@ int32_t kont_metal_verify_q2t_0ulp(void) {
                 w1[blk * 28u + j] = (uint8_t)((blk * 29u + j * 11u) & 0xFFu);
                 w2[blk * 28u + j] = (uint8_t)((blk * 41u + j * 7u + 3u) & 0xFFu);
             }
-            /* FP16 0.25 = 0x3400, 0.5 = 0x3800 */
-            w1[blk * 28u + 26u] = 0x00u; w1[blk * 28u + 27u] = 0x34u;
-            w2[blk * 28u + 26u] = 0x00u; w2[blk * 28u + 27u] = 0x38u;
+            /* Non-power-of-2 realistic PTQ1_0 FP16 scales so FP16 cancellation regressions cannot hide. */
+            __fp16 s1 = (__fp16)(0.023f + 0.007f * (float)(blk % 9u));
+            __fp16 s2 = (__fp16)(0.031f + 0.009f * (float)(blk % 7u));
+            uint16_t u1 = 0u, u2 = 0u;
+            memcpy(&u1, &s1, sizeof(u1));
+            memcpy(&u2, &s2, sizeof(u2));
+            w1[blk * 28u + 26u] = (uint8_t)(u1 & 0xFFu); w1[blk * 28u + 27u] = (uint8_t)(u1 >> 8u);
+            w2[blk * 28u + 26u] = (uint8_t)(u2 & 0xFFu); w2[blk * 28u + 27u] = (uint8_t)(u2 >> 8u);
         }
 
         /* 1. GPU repack + exact CPU bijection check on every single trit & scale! */
@@ -874,23 +915,34 @@ int32_t kont_metal_verify_q2t_0ulp(void) {
             if (ok && memcmp(bufC1.contents, bufC2.contents, N * sizeof(float)) != 0) ok = 0;
         }
 
-        /* 3. FastCommodity 8x16_bk64_1sg (B=5), 16x16_bk64_1sg (B=13), & 64x64 (B=65) + 0xDEADBEEF OOB sentinels! */
-        const uint32_t bs[3] = { 5u, 13u, 65u };
-        for (int bi = 0; ok && bi < 3; ++bi) {
+        /* 3. FastCommodity 8x16_bk64_1sg (B=5), 16x16_bk64_1sg (B=13), 64x64 GEMM (B=65), & 64x32 Fused SwiGLU (B=65) + OOB sentinels! */
+        const uint32_t bs[4] = { 5u, 13u, 65u, 65u };
+        for (int bi = 0; ok && bi < 4; ++bi) {
             uint32_t B = bs[bi];
+            const int is_sw = (bi == 3);
             uint32_t *c2u = (uint32_t *)bufC2.contents;
             for (uint32_t s = 0u; s < sent_elems; ++s) c2u[B * N + s] = 0xDEADBEEFu;
 
             kont_dag_desc_init_default(&mc->active_dag, 1u);
             id<MTLCommandBuffer> cb_r = [rt->queue commandBuffer];
             id<MTLComputeCommandEncoder> er = [cb_r computeCommandEncoder];
-            if (!kont_metal_q2t_encode_gemm_f16a(rt, mc, er, bufA, 0, bufPtq, bufC1, B, N, K, 1)) ok = 0;
+            if (is_sw) {
+                if (!kont_metal_q2t_encode_fused_swiglu(rt, mc, er, bufA, bufPtq, bufPtq2, bufC1, B, N, K, 1)) ok = 0;
+            } else {
+                if (!kont_metal_q2t_encode_gemm_f16a(rt, mc, er, bufA, 0, bufPtq, bufC1, B, N, K, 1)) ok = 0;
+            }
             [er endEncoding]; [cb_r commit]; [cb_r waitUntilCompleted];
 
             kont_dag_desc_init_default(&mc->active_dag, 0u);
             id<MTLCommandBuffer> cb_f = [rt->queue commandBuffer];
             id<MTLComputeCommandEncoder> ef = [cb_f computeCommandEncoder];
-            if (ok && !kont_metal_q2t_encode_gemm_f16a(rt, mc, ef, bufA, 0, bufPtq, bufC2, B, N, K, 0)) ok = 0;
+            if (ok) {
+                if (is_sw) {
+                    if (!kont_metal_q2t_encode_fused_swiglu(rt, mc, ef, bufA, bufPtq, bufPtq2, bufC2, B, N, K, 0)) ok = 0;
+                } else {
+                    if (!kont_metal_q2t_encode_gemm_f16a(rt, mc, ef, bufA, 0, bufPtq, bufC2, B, N, K, 0)) ok = 0;
+                }
+            }
             [ef endEncoding]; [cb_f commit]; [cb_f waitUntilCompleted];
             if (!ok || cb_f.status == MTLCommandBufferStatusError) { ok = 0; break; }
 
