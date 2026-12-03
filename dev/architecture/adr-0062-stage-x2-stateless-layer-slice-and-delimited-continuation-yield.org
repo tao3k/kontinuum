@@ -113,4 +113,51 @@ All gates passed with zero compiler warnings and zero slab leaks:
 | =t/integration/server/unified-smp-executor-and-continuation-test.ss= (Stage X-1) | *PASS* |
 | =t/integration/server/hybrid-ssm-test.ss= | *PASS* |
 | =t/integration/server/runtime-profile-framework-test.ss= | *PASS* |
-| Repository hygiene (=CI_DIFF=, =PY_UNDER_T=, =ABS_PATHS_JUST=, =COMPAT_WORD=, all touched/new files =< 1000L=) | *0 violations* (=metal_exec.m= 962L, =metal_hybrid_ssm.m= 995L, =layer_slice.c= 284L, =layer-slice-continuation.ss= 387L) |
+| Repository hygiene (=CI_DIFF=, =PY_UNDER_T=, =ABS_PATHS_JUST=, =COMPAT_WORD=, all touched/new files =< 1000L=) | *0 violations* (=metal_exec.m= 962L, =metal_hybrid_ssm.m= 995L, =layer_slice.c= 278L, =layer_slice_bounds.h= 114L, =layer-slice-continuation.ss= 387L) |
+
+* 5. Stage X-4A: CBMC Bit-Accurate C11 Proof (=dev/proofs/cbmc/layer-slice-bounds-c11/=)
+
+The pure C11 slice-plan resolver and OS page-span guards were factored into the
+single-source header =csrc/core/layer_slice_bounds.h= (included directly by both
+production =kont_internal.h= / =layer_slice.c= and the CBMC harness) and verified
+by =just verify-cbmc-harness layer-slice-bounds-c11=:
+
+- *Symbolic Properties Proved*:
+  1. =SliceBoundsSound=: for all symbolic =(ls_in, le_in, flags_in, n_layers)=
+     with =n_layers in [1..256]=, =0 <= sp.ls < sp.le <= n_layers= holds with zero
+     overflow; default =(0, 0, 0)= resolves to unsliced =is_sliced == 0=.
+  2. =DeclarativeFlagsSovereignty=: non-zero Scheme action bitmask governs
+     =entry_load_x=, =exit_save_x=, and =exit_logits= verbatim.
+  3. =PrefetchSpanBounded=: outward page-aligned =F_RDADVISE=/=MADV_WILLNEED=
+     span stays strictly inside =[mmap_lo, mmap_hi]= with zero pointer wraparound.
+  4. =GlobalTensorEvictionImmunity=: =MADV_DONTNEED= span is strictly inward
+     full-page aligned (=16 KiB= Apple Silicon pages) and provably disjoint from
+     all global shared tensors (=tok_embed=, =wt_lm_head=, =rms_final=, =lm_head=).
+- *Adversarial Mutant Coverage*: *4/4 negative mutants caught*
+  (=MUTANT_SKIP_LE_CLAMP=, =MUTANT_IGNORE_SCHEME_FLAGS=,
+  =MUTANT_SKIP_GLOBAL_GUARD=, =MUTANT_OUTWARD_EVICT_ALIGN=) in *1.0 s* wall time
+  (=CBMC_VERIFY_ALL_OK=, =dag_digest=sha256:47cf00e33e0a8d5af7b245d61fad54310902bf78c4d54c4f0864d650f6096215=).
+
+* 6. Stage X-4A: Live 64-Layer =mmap= GGUF Rolling Cold-Layer & 27B Metal Roofline (=benchmarks/bench-27b-4g-slice-and-prefix-roofline.ss=)
+
+Measured live on Apple M2 Pro Metal (=64L, H=512, FFN=1024, 548.29 MiB= real
+file-backed =mmap= GGUF with POO =+ref-mem-envelope-27b-4g+= =rolling-cold-layers=12=
+-> =cuts='(52)=):
+
+- *0-ULP Parity & Zero Leaks*: =exact_0ulp=#t= (FNV-64 bit-exact vs unsliced
+  =[0..64)=), =arena_live_blocks_after_teardown=0=.
+- *Exact Cold-Layer Span Accuracy*: per-step =F_RDADVISE = 102.05 MiB= and
+  =MADV_DONTNEED = 102.03 MiB= (*18.61%* of the =548.29 MiB= file, matching
+  theoretical =12/64 = 18.75%= minus global shared tensors). Note on macOS XNU:
+  =MADV_DONTNEED= moves clean file-backed pages to the inactive/reclaimable LRU
+  tail so XNU evicts them first under 4--5 GB memory pressure with zero swap or
+  Jetsam, while =mincore()= remains warm when the host has ample free RAM.
+- *SRFI-226 Latency & Cooperative Preemption*: unsliced =[0..64)= =14.81 ms/step=,
+  serialized 2-slice =[0..52)+[52..64)= =19.63 ms/step= (=+4.82 ms/step= including
+  full synchronous =completion-wait!= on =102 MiB= =F_RDADVISE= + =MADV_DONTNEED=),
+  and cooperative hot-wave interleave + 92% hard-watermark preemption roundtrip
+  =36.56 ms= (=cold_ran=1, hot_ran=1, interleaves=1, preempts=1=).
+- *27B 4.0--5.0 GB Envelope Projection*: =4.95 GiB= raw =PTQ1_0= (=1.75 bpw=, zero
+  =.q2t= sidecar) -> =52/64= hot resident =4.02 GiB= + =12/64= rolling cold
+  =0.93 GiB= -> steady unified footprint =~4.24 GiB <= 4.50 GiB=.
+

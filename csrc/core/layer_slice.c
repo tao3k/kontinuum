@@ -132,11 +132,8 @@ uint64_t kont_engine_prefetch_layer_range(kont_engine_t *eng, uint32_t layer_sta
     size_t psz = (psz_l >= 4096L) ? (size_t)psz_l : 4096u;
     const uintptr_t mmap_lo = (uintptr_t)m->mmap_base;
     const uintptr_t mmap_hi = mmap_lo + m->mmap_size;
-    uintptr_t p_lo = lo & ~(psz - 1u);
-    if (p_lo < mmap_lo) p_lo = mmap_lo;
-    uintptr_t p_hi = (hi + psz - 1u) & ~(psz - 1u);
-    if (p_hi > mmap_hi) p_hi = mmap_hi;
-    if (p_hi <= p_lo) return 0ULL;
+    uintptr_t p_lo = 0u, p_hi = 0u;
+    if (!kont_slice_align_prefetch_span(lo, hi, mmap_lo, mmap_hi, psz, &p_lo, &p_hi)) return 0ULL;
     size_t len = (size_t)(p_hi - p_lo);
 
 #if defined(__APPLE__)
@@ -171,26 +168,23 @@ uint64_t kont_engine_evict_layer_range(kont_engine_t *eng, uint32_t layer_start,
     if (!compute_layer_range_mmap_span(m, layer_start, layer_end, &lo, &hi)) return 0ULL;
 
     /* Guard: never evict pages overlapping global shared tensors (embed, rms_final, lm_head). */
-    const void *globals[4] = { m->wt_tok_embed.data, m->wt_lm_head.data, m->rms_final, m->lm_head };
+    const uintptr_t globals[4] = {
+        (uintptr_t)m->wt_tok_embed.data,
+        (uintptr_t)m->wt_lm_head.data,
+        (uintptr_t)m->rms_final,
+        (uintptr_t)m->lm_head
+    };
     const size_t glens[4]  = {
         m->wt_tok_embed.byte_len,
         m->wt_lm_head.byte_len,
         m->rms_final ? ((size_t)m->hidden_dim * sizeof(float)) : 0u,
         m->lm_head   ? ((size_t)m->vocab_size * (size_t)m->hidden_dim * sizeof(float)) : 0u
     };
-    for (int g = 0; g < 4; ++g) {
-        if (!globals[g] || glens[g] == 0u) continue;
-        uintptr_t glo = (uintptr_t)globals[g];
-        uintptr_t ghi = glo + glens[g];
-        if (glo < hi && ghi > lo) {
-            if (glo <= lo && ghi < hi) lo = ghi;
-            else if (glo > lo && ghi >= hi) hi = glo;
-            else return 0ULL;
-        }
-    }
-    if (hi <= lo) return 0ULL;
-    /* `kont_madvise_dontneed_range` shrinks inward to full pages -> adjacent hot layers untouched. */
-    return kont_madvise_dontneed_range((const void *)lo, (size_t)(hi - lo));
+    long psz_l = sysconf(_SC_PAGESIZE);
+    size_t psz = (psz_l >= 4096L) ? (size_t)psz_l : 4096u;
+    uintptr_t p_lo = 0u, p_hi = 0u;
+    if (!kont_slice_clamp_evict_span(lo, hi, globals, glens, 4u, psz, &p_lo, &p_hi)) return 0ULL;
+    return kont_madvise_dontneed_range((const void *)p_lo, (size_t)(p_hi - p_lo));
 }
 
 int32_t kont_verify_layer_slice_0ulp(uint32_t n_layers, uint32_t split_k, uint32_t hybrid_ssm) {

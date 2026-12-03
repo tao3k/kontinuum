@@ -424,35 +424,12 @@ struct kont_batch_ctx {
     uint32_t                            layer_slice_flags;
 };
 
-typedef struct {
-    uint32_t ls;
-    uint32_t le;
-    uint8_t  is_sliced;
-    uint8_t  entry_load_x;
-    uint8_t  exit_save_x;
-    uint8_t  exit_logits;
-} kont_slice_plan_t;
+#include "layer_slice_bounds.h"
 
 static inline kont_slice_plan_t kont_resolve_slice_plan(const kont_batch_ctx_t *bc, uint32_t n_layers) {
-    kont_slice_plan_t sp = { 0u, n_layers, 0u, 0u, 0u, 1u };
-    if (bc && bc->layer_slice_end > bc->layer_slice_start && n_layers > 0u) {
-        uint32_t ls = (bc->layer_slice_start < n_layers) ? bc->layer_slice_start : 0u;
-        uint32_t le = (bc->layer_slice_end <= n_layers) ? bc->layer_slice_end : n_layers;
-        if (le > ls) {
-            uint32_t fl = bc->layer_slice_flags;
-            if (fl == 0u) {
-                fl = ((ls > 0u) ? KONT_SLICE_ENTRY_LOAD_X : KONT_SLICE_ENTRY_EMBED) |
-                     ((le < n_layers) ? KONT_SLICE_EXIT_SAVE_X : KONT_SLICE_EXIT_LOGITS);
-            }
-            sp.ls           = ls;
-            sp.le           = le;
-            sp.is_sliced    = (ls > 0u || le < n_layers || (fl & (KONT_SLICE_ENTRY_LOAD_X | KONT_SLICE_EXIT_SAVE_X))) ? 1u : 0u;
-            sp.entry_load_x = (fl & KONT_SLICE_ENTRY_LOAD_X) ? 1u : 0u;
-            sp.exit_save_x  = (fl & KONT_SLICE_EXIT_SAVE_X)  ? 1u : 0u;
-            sp.exit_logits  = (fl & KONT_SLICE_EXIT_LOGITS)  ? 1u : 0u;
-        }
-    }
-    return sp;
+    if (!bc) return kont_resolve_slice_plan_fields(0u, 0u, 0u, n_layers);
+    return kont_resolve_slice_plan_fields(bc->layer_slice_start, bc->layer_slice_end,
+                                          bc->layer_slice_flags, n_layers);
 }
 
 typedef struct {
