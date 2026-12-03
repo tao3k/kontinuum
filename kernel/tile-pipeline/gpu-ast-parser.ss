@@ -2,26 +2,29 @@
 ;;; SPDX-FileCopyrightText: 2026 tao3k team and Contributors
 ;;; SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
 ;;;
-;;; Reverse Parser & Bidirectional Structural Verifier for Metal MSL / CUDA C++
+;;; Reverse Parser & Bidirectional Structural Verifier for C11 / Metal MSL / CUDA
 ;;; (`kernel/tile-pipeline/gpu-ast-parser.ss`):
-;;;   Closes the bidirectional loop:
-;;;     Typed Structural AST (`compiler/abi/gpu-ast.ss`)
-;;;       -> Sole Textual Boundary (`compiler/abi/c-ast.ss`)
-;;;       -> Declarative LALR(1) `gerbil-parser` Grammar (`gpu-kernel`)
+;;;   Consumes our standalone `gerbil-parser` language library
+;;;   (`:tao3k/kontinuum/compiler/abi/c-gpu-grammar`) and public ParseArtifact
+;;;   facade (`:gerbil-parser/execution/artifact`) — strictly zero internal
+;;;   `:gerbil-parser/src/*` imports — closing the bidirectional loop:
+;;;     Compile-Time Hygienic GPU DSL (`compiler/abi/gpu-dsl.ss`)
+;;;       -> Closed Typed Structural AST (`compiler/abi/gpu-ast.ss`)
+;;;       -> Declarative `defrules` Renderer (`compiler/abi/c-ast.ss`)
+;;;       -> Standalone C11/MSL/CUDA `LanguageLoader.` (`c-gpu-language`)
 ;;;       -> Lossless `ParseArtifact v1` CST (`parse-artifact-roundtrip`)
-;;;       -> Contract-Checked POO `ParsedGpuUnit` (`ParsedGpuUnitContract`)
+;;;       -> Contract-Checked `ParsedGpuUnit` (`ParsedGpuUnitContract`)
 ;;;       -> Bidirectional Equivalence Proof (`verify-gpu-ast-bidirectional`).
 ;;;
-;;;   Host / POO / Verification plane module: keeps `:gerbil-parser` and
-;;;   `:clan/poo/*` completely out of the AOT True-SMP `kontinuum-serve` closure.
+;;;   Host / Verification plane module: keeps `:gerbil-parser` and `:clan/poo/*`
+;;;   completely out of the AOT True-SMP `kontinuum-serve` closure.
 
 (import :clan/poo/object
         (only-in :clan/poo/type define-type Type. Bool Symbol String List element?)
         (only-in :clan/poo/number Integer)
         :clan/poo/types/object-contract
-        :gerbil-parser/language-support/grammar
-        (only-in :gerbil-parser/src/runtime/parser parse-source)
-        (only-in :gerbil-parser/src/runtime/artifact
+        :tao3k/kontinuum/compiler/abi/c-gpu-grammar
+        (only-in :gerbil-parser/execution/artifact
                  parse-artifact-success?
                  parse-artifact-valid-for-source?
                  parse-artifact-roundtrip
@@ -34,7 +37,12 @@
         "./msl-staging.ss"
         "./cross-backend-ast.ss")
 
-(export gpu-kernel-syntax
+(export c-gpu-language
+        c-gpu-language-grammar
+        +c-gpu-language-version+
+        +c-gpu-syntax-contract+
+        parse-c-gpu
+        gpu-kernel-syntax
         gpu-kernel-grammar
         gpu-kernel-parser-ir
         gpu-kernel-parser
@@ -45,182 +53,13 @@
         verify-msl-staged-kernel-parsed
         audit-shader-file)
 
-;;; =========================================================================
-;;; 1. Declarative LALR(1) Grammar for Apple Metal MSL & NVIDIA CUDA C++
-;;; =========================================================================
-
-(deflanguage gpu-kernel
-  (syntax
-    (lexical
-     (root translation-unit)
-     (lex
-      (whitespace Whitespace (whitespace+))
-      (line-cmt Comment (line-comment "//"))
-      (block-cmt Comment (block-comment "/*" "*/"))
-      (directive Directive (line-comment "#"))
-      (string String (quoted-string "\""))
-      (number Number
-              (choice
-                (text-profile
-                  (seq (literal "0x")
-                       (run (union (numeric) (characters "abcdefABCDEF")) 1 #f)
-                       (optional (run (characters "uUlL") 1 3))))
-                (number-literal ("0x" "0X") "_" ("ULL" "ul" "u" "U" "f" "F" "h" "H") #f #f)))
-      (identifier Identifier (identifier))
-      (punctuation Punctuation
-                   (literals "::" "<<" ">>" "<<=" "+=" "==" "!=" "<=" ">=" "&&" "||" "++"
-                             "{" "}" "[" "]" "(" ")" ";" "," "." "?" ":"
-                             "+" "-" "*" "/" "%" "&" "|" "=" "<" ">"))
-      (unknown Unknown (fallback)))
-     (extras whitespace line-cmt block-cmt)
-     (keywords "using" "namespace" "struct" "static" "inline"
-               "__device__" "__forceinline__" "kernel" "__global__" "void"
-               "device" "constant" "threadgroup" "thread" "__shared__"
-               "const" "volatile" "constexpr" "__restrict__"
-               "if" "else" "for" "return" "continue")
-     (recoveries)
-     (conflicts reject)
-     (case-insensitive #f)))
-  (rules
-    (translation-unit
-     (node TranslationUnit (repeat1 top-item)))
-    (top-item
-     (choice directive-item using-decl struct-decl kernel-decl inline-fn-decl))
-    (directive-item
-     (node DirectiveItem (field raw (token directive))))
-    (using-decl
-     (node UsingDecl
-           (seq (literal "using") (literal "namespace") (field ns identifier) (literal ";"))))
-    (type-qual
-     (choice (literal "device") (literal "constant") (literal "threadgroup")
-             (literal "thread") (literal "const") (literal "volatile")))
-    (type-spec
-     (node TypeSpec
-           (seq (repeat type-qual)
-                (field base identifier)
-                (optional (choice (literal "*") (literal "&")))
-                (optional (literal "__restrict__")))))
-    (struct-field
-     (node StructField (seq (field type type-spec) (field name identifier) (literal ";"))))
-    (struct-decl
-     (node StructDecl
-           (seq (literal "struct") (field name identifier)
-                (literal "{") (repeat struct-field) (literal "}") (literal ";"))))
-    (metal-attr
-     (node MetalAttr
-           (seq (literal "[") (literal "[")
-                (field attr-name identifier)
-                (optional (seq (literal "(") (field attr-arg number) (literal ")")))
-                (literal "]") (literal "]"))))
-    (param-decl
-     (node ParamDecl
-           (seq (field type type-spec) (field name identifier) (optional metal-attr))))
-    (param-list
-     (seq param-decl (repeat (seq (literal ",") param-decl))))
-    (kernel-decl
-     (node KernelDecl
-           (seq (field qualifier (choice (literal "kernel") (literal "__global__")))
-                (literal "void")
-                (field name identifier)
-                (literal "(") (optional param-list) (literal ")")
-                (field body block))))
-    (inline-fn-decl
-     (node InlineFnDecl
-           (seq (field qualifier
-                       (choice (seq (literal "static") (literal "inline"))
-                               (seq (literal "__device__") (literal "__forceinline__"))))
-                (field ret-type type-spec)
-                (field name identifier)
-                (literal "(") (optional param-list) (literal ")")
-                (field body block))))
-    (block
-     (node Block (seq (literal "{") (repeat stmt) (literal "}"))))
-    (stmt
-     (choice directive-item
-             shared-decl
-             if-stmt
-             for-stmt
-             return-stmt
-             continue-stmt
-             block
-             simple-stmt))
-    (shared-decl
-     (node SharedDecl
-           (seq (field space (choice (literal "threadgroup") (literal "__shared__")))
-                (field elem-type identifier)
-                (choice
-                  (node SharedArrayTail
-                        (seq (field name identifier)
-                             (literal "[") (field dim0 number) (literal "]")
-                             (optional (seq (literal "[") (field dim1 number) (literal "]")))
-                             (literal ";")))
-                  (node SharedPtrTail
-                        (seq (literal "*") (field rest expr-seq) (literal ";")))))))
-    (if-stmt
-     (node IfStmt
-           (seq (literal "if") (literal "(") (field cond expr-seq) (literal ")")
-                (field then-body block)
-                (optional (seq (literal "else") (field else-body block))))))
-    (for-stmt
-     (node ForStmt
-           (seq (literal "for") (literal "(")
-                (optional expr-seq) (literal ";")
-                (optional expr-seq) (literal ";")
-                (optional expr-seq) (literal ")")
-                (field body block))))
-    (return-stmt
-     (node ReturnStmt (seq (literal "return") (optional expr-seq) (literal ";"))))
-    (continue-stmt
-     (node ContinueStmt (seq (literal "continue") (literal ";"))))
-    (simple-stmt
-     (node SimpleStmt (seq (field items stmt-expr-seq) (literal ";"))))
-    (stmt-expr-seq
-     (seq stmt-head-item (repeat expr-item)))
-    (expr-seq
-     (repeat1 expr-item))
-    (stmt-head-item
-     (choice ident-expr
-             (token number)
-             (token string)
-             paren-group
-             bracket-group
-             stmt-head-kw
-             expr-op))
-    (expr-item
-     (choice ident-expr
-             (token number)
-             (token string)
-             paren-group
-             bracket-group
-             brace-group
-             expr-kw
-             expr-op))
-    (ident-expr
-     (node IdentExpr
-           (seq (field name identifier)
-                (optional (seq (literal "::") (field member identifier))))))
-    (paren-group
-     (node ParenGroup (seq (literal "(") (optional expr-seq) (literal ")"))))
-    (bracket-group
-     (node BracketGroup (seq (literal "[") (optional expr-seq) (literal "]"))))
-    (brace-group
-     (node BraceGroup (seq (literal "{") (optional expr-seq) (literal "}"))))
-    (stmt-head-kw
-     (choice (literal "const") (literal "constexpr") (literal "static")
-             (literal "device") (literal "constant") (literal "thread")
-             (literal "volatile") (literal "__restrict__")))
-    (expr-kw
-     (choice stmt-head-kw (literal "threadgroup") (literal "__shared__")))
-    (expr-op
-     (choice (literal "+") (literal "-") (literal "*") (literal "/") (literal "%")
-             (literal "&") (literal "|") (literal "=") (literal "+=") (literal "<<=")
-             (literal "<<") (literal ">>") (literal "++")
-             (literal "==") (literal "!=") (literal "<") (literal "<=")
-             (literal ">") (literal ">=") (literal "&&") (literal "||")
-             (literal "?") (literal ":") (literal ",") (literal ".")))))
+(def gpu-kernel-syntax    c-gpu-syntax)
+(def gpu-kernel-grammar   c-gpu-grammar)
+(def gpu-kernel-parser-ir c-gpu-parser-ir)
+(def gpu-kernel-parser    c-gpu-parser)
 
 ;;; =========================================================================
-;;; 2. Strict Gerbil-POO Contract for Reverse-Parsed GPU Kernel Units
+;;; 1. Strict Object Contract for Reverse-Parsed C / GPU Kernel Units
 ;;; =========================================================================
 
 (define-type (NonNegInt @ Integer)
@@ -250,7 +89,7 @@
            audit-0ulp-ok?:    Bool)))
 
 ;;; =========================================================================
-;;; 3. Lossless CST Event Projection -> POO Object & Bidirectional Equivalence
+;;; 2. Lossless CST Event Projection -> Object Contract & Bidirectional Proof
 ;;; =========================================================================
 
 (def +cst-forbidden-fastmath+
@@ -267,12 +106,12 @@
             acc))))))
 
 (def (parse-gpu-kernel-source (source : :string))
-  (parse-source gpu-kernel-parser source))
+  (parse-c-gpu source))
 
 (def (project-parsed-gpu-unit artifact (source : :string))
   (unless (and (parse-artifact-success? artifact)
                (parse-artifact-valid-for-source? artifact source))
-    (error "gerbil-parser rejected GPU kernel source" (assq 'diagnostics artifact)))
+    (error "gerbil-parser c-gpu-language rejected GPU kernel source" (assq 'diagnostics artifact)))
   (let* ((rt-ok? (string=? (parse-artifact-roundtrip artifact) source))
          (events (parse-artifact-events artifact))
          (node-stack '())
@@ -283,9 +122,7 @@
          (kernels '())
          (forbidden '())
          (sram-bytes 0)
-         ;; Transient per-SharedArrayDecl state
          (sh-type #f) (sh-dim0 0) (sh-dim1 #f)
-         ;; Transient per-IdentExpr state (detects `fast::*` and forbidden calls)
          (id-ns #f) (id-mem #f))
     (for-each
       (lambda (ev)
@@ -316,7 +153,8 @@
                  (tk        (token-event-token-kind ev))
                  (lex       (token-event-lexeme ev)))
              (cond
-               ((and (eq? cur-node 'StructDecl) (eq? cur-field 'name) (eq? tk 'identifier))
+               ((and (memq cur-node '(StructDecl TypedefStructDecl))
+                     (eq? cur-field 'name) (eq? tk 'identifier))
                 (set! structs (cons (string->symbol lex) structs)))
                ((and (eq? cur-node 'InlineFnDecl) (eq? cur-field 'name) (eq? tk 'identifier))
                 (set! inlines (cons (string->symbol lex) inlines)))
@@ -410,7 +248,7 @@
       parsed)))
 
 ;;; =========================================================================
-;;; 4. Repo-Wide Static Shader File Audit (`.h` Metal `@R"(...)"` & `.cuh` CUDA)
+;;; 3. Repo-Wide Static Shader File Audit (`.h` Metal `@R"(...)"` & `.cuh` CUDA)
 ;;; =========================================================================
 
 (def (%string-find-sub (hay : :string) (needle : :string) (start : :fixnum))
@@ -477,8 +315,6 @@
           (lp (fx+ i mlen) (fx+ cnt 1)))))))
 
 ;;; Static custody audit over any hand-written Metal `.h` or CUDA `.cuh` shader file.
-;;; Extracts embedded MSL `@R"(...)"` blocks (or full CUDA `.cuh` source), counts kernel
-;;; entries, scans forbidden fast-math primitives, and returns a structured audit report.
 (def (audit-shader-file (path : :string)) => :list
   (let* ((raw       (%read-file-text path))
          (blocks    (%extract-msl-raw-blocks raw))

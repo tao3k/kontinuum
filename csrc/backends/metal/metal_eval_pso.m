@@ -891,7 +891,11 @@ int32_t kont_metal_promote_certified_pso(const char *op, const char *msl_source,
         else if (strcmp(op, "fwht_f32") == 0)                  { rc = eval_fwht_standalone_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_fwht_0ulp; }
         else if (strcmp(op, "q2t_gemm_bm_0ulp") == 0)          { rc = eval_q2t_gemm_bm_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_q2t_gemm_staged_0ulp; }
         else if (strcmp(op, "q2t_fused_swiglu_bm_0ulp") == 0)  { rc = eval_q2t_swiglu_bm_internal(msl_source, fn_name, dim, batch_size, &promoted); slot = &rt->pso_q2t_swiglu_staged_0ulp; }
-        if (rc == 1 && promoted != nil && slot != NULL) swap_pso_slot(rt, slot, promoted);
+        if (rc == 1 && promoted != nil && slot != NULL) {
+            if (strcmp(op, "q2t_gemm_bm_0ulp") == 0)         rt->staged_q2t_gemm_bm   = eval_q2t_parse_bm(fn_name);
+            else if (strcmp(op, "q2t_fused_swiglu_bm_0ulp") == 0) rt->staged_q2t_swiglu_bm = eval_q2t_parse_bm(fn_name);
+            swap_pso_slot(rt, slot, promoted);
+        }
         return rc;
     }
 }
@@ -912,6 +916,8 @@ void kont_metal_rollback_psos(void) {
     rt->pso_flash_gqa_f16_s8_merge     = rt->base_pso_flash_gqa_f16_s8_merge;
     rt->pso_q2t_gemm_staged_0ulp       = nil;
     rt->pso_q2t_swiglu_staged_0ulp     = nil;
+    rt->staged_q2t_gemm_bm             = 0u;
+    rt->staged_q2t_swiglu_bm           = 0u;
     os_unfair_lock_unlock(&rt->pso_swap_lock);
     atomic_store_explicit(&g_metal_pso_generation, 0ULL, memory_order_release);
 }

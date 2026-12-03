@@ -31,6 +31,7 @@
     "kernel/tile-schedule/funcs"
     "kernel/tile-schedule/online-solver"
     "compiler/abi/gpu-ast"
+    "compiler/abi/gpu-dsl"
     "compiler/abi/c-ast"
     "kernel/tile-pipeline/msl-staging"
     "kernel/tile-pipeline/cross-backend-ast"

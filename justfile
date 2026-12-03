@@ -6,6 +6,8 @@ set dotenv-load
 
 # Auto-detect optimal build parallelism for the host (P-cores on Apple Silicon, nproc on Linux).
 export GERBIL_BUILD_CORES := env_var_or_default("GERBIL_BUILD_CORES", `sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4`)
+test_workers := env_var_or_default("KONTINUUM_TEST_WORKERS", GERBIL_BUILD_CORES)
+e2e_workers := env_var_or_default("KONTINUUM_E2E_WORKERS", "4")
 gerbil_max_heap := env_var_or_default("KONTINUUM_MAX_HEAP", "2G")
 gerbil_runtime_opts := "-:max-heap=" + gerbil_max_heap + ",debug=q"
 export GAMBOPT := env_var_or_default("GAMBOPT", "max-heap=" + gerbil_max_heap + ",debug=q")

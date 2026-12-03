@@ -92,11 +92,14 @@
                 "#define __forceinline__ inline\n"
                 "#define __shared__ static\n"
                 "struct dim3 { uint32_t x, y, z; };\n"
+                "struct float4 { float x, y, z, w; };\n"
+                "inline float4 make_float4(float x, float y, float z, float w) { return float4{x, y, z, w}; }\n"
                 "extern dim3 blockIdx, threadIdx;\n"
                 "inline void __syncthreads(void) {}\n"
                 "inline void __threadfence(void) {}\n"
                 "inline float __shfl_down_sync(uint32_t, float v, uint32_t) { return v; }\n"
                 "inline float __shfl_xor_sync(uint32_t, float v, uint32_t) { return v; }\n"
+                "inline float __shfl_sync(uint32_t, float v, uint32_t) { return v; }\n"
                 "inline float __fmaf_rn(float a, float b, float c) { return a * b + c; }\n"
                 "inline float __fadd_rn(float a, float b) { return a + b; }\n"
                 "inline float __fmul_rn(float a, float b) { return a * b; }\n"
@@ -224,8 +227,8 @@
     (test-case "3. Typed Structural Cross-Backend GPU AST emits live-compiled Metal MSL & zero-warning CUDA C++"
       (let* ((msl-suite  (stage-gpu-27b-suite 'apple-metal 5120 256 8))
              (cuda-suite (stage-gpu-27b-suite 'cuda-sm89 5120 256 8)))
-        (check (length msl-suite) => 5)
-        (check (length cuda-suite) => 5)
+        (check (length msl-suite) => 7)
+        (check (length cuda-suite) => 7)
         ;; Negative fast-math & FP16-accumulator mutants MUST fail structural Audit0ULP audit!
         (check (gpu-ast-audit-0ulp-clean? (stage-gpu-negative-mutant-fastmath 'cuda-sm89)) => #f)
         (check (gpu-ast-audit-0ulp-clean? (stage-gpu-negative-mutant-fp16-accum 'apple-metal)) => #f)
@@ -270,7 +273,10 @@
               (check (gpu-ast-audit-0ulp-clean? gk.ast) => #t)
               (check (%has-sub? gk.source "__global__ void ") => #t)
               (check (%has-sub? gk.source "__shfl_down_sync(0xFFFFFFFFu, ") => #t)
-              (check (%has-sub? gk.source "__fmaf_rn(") => #t)
+              (check (%has-sub? gk.source "__fadd_rn(") => #t)
+              (check (%has-sub? gk.source "__fmul_rn(") => #t)
+              (when (or (%has-sub? gk.op "q2t_") (%has-sub? gk.op "ptq1_"))
+                (check (%has-sub? gk.source "__fmaf_rn(") => #t))
               (check (%cuda-syntax-check-source! gk.source gk.op) => #t)))
           cuda-suite)))
 

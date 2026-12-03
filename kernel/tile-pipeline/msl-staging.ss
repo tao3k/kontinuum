@@ -607,6 +607,17 @@
 ;;; 7. Specialized 0-ULP Fused `gdn_v_perm_fwht_f32`
 ;;; =========================================================================
 
+(def (%gdn-load-fast-d128-r2-stmts i-expr write-grouped?)
+  `((decl uint col (+ base_col ,i-expr))
+    (decl uint dst_h (shr col 7))
+    (decl uint d (bit-and col 127))
+    (decl uint src_h (+ (* (bit-and dst_h 1) (field p n_k)) (shr dst_h 1)))
+    (decl float v (ref src_tiled (+ row_base (* (call ulong src_h) (ul 128)) (call ulong d))))
+    ,@(if write-grouped?
+        `((set! (ref dst_grouped (+ row_off ,i-expr)) v))
+        '())
+    (decl float sv (* v (ref signs col)))))
+
 (def (%gdn-load-signed-stmts i-expr)
   `((decl uint col (+ base_col ,i-expr))
     (decl float v)
@@ -629,10 +640,20 @@
       ((fx= eff-blk 1024)
        `((if (and (== (field p block) 1024) (== tg_size 256))
            ((decl float inv_sqrt (/ 1.0 (call sqrt (call float 1024))))
-            (unroll-for k 4
-              (decl uint i (+ tid (shl k 8)))
-              ,@(%gdn-load-signed-stmts 'i)
-              (set! (ref fbuf i) (call kont_staged_fwht_simd32 sv lane)))
+            (if fast_d128_r2
+              ((if (!= (field p write_grouped) 0)
+                 ((unroll-for k 4
+                    (decl uint i (+ tid (shl k 8)))
+                    ,@(%gdn-load-fast-d128-r2-stmts 'i #t)
+                    (set! (ref fbuf i) (call kont_staged_fwht_simd32 sv lane))))
+                 ((unroll-for k 4
+                    (decl uint i (+ tid (shl k 8)))
+                    ,@(%gdn-load-fast-d128-r2-stmts 'i #f)
+                    (set! (ref fbuf i) (call kont_staged_fwht_simd32 sv lane))))))
+              ((unroll-for k 4
+                 (decl uint i (+ tid (shl k 8)))
+                 ,@(%gdn-load-signed-stmts 'i)
+                 (set! (ref fbuf i) (call kont_staged_fwht_simd32 sv lane)))))
             (tg-barrier)
             ,@(map (lambda (s) (%emit-fwht-tg-stage-large s 2)) '(5 6 7))
             ,(%emit-fwht-radix4-1024 store-rot)

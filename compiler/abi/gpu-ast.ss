@@ -25,7 +25,7 @@
   (struct-out gpu-ident-form) (struct-out gpu-uint-form) (struct-out gpu-int-form)
   (struct-out gpu-ulong-form) (struct-out gpu-float-form) (struct-out gpu-half-form)
   (struct-out gpu-unary-form) (struct-out gpu-binary-form) (struct-out gpu-ternary-form)
-  (struct-out gpu-fma-form) (struct-out gpu-index-form) (struct-out gpu-index2-form)
+  (struct-out gpu-fma-form) (struct-out gpu-vec4-form) (struct-out gpu-index-form) (struct-out gpu-index2-form)
   (struct-out gpu-member-form) (struct-out gpu-cast-form) (struct-out gpu-call-form)
   (struct-out gpu-unit-form) (struct-out gpu-include-form) (struct-out gpu-using-form)
   (struct-out gpu-struct-form) (struct-out gpu-fn-form) (struct-out gpu-decl-form)
@@ -33,15 +33,15 @@
   (struct-out gpu-call-stmt-form) (struct-out gpu-return-form) (struct-out gpu-continue-form)
   (struct-out gpu-barrier-form) (struct-out gpu-block-form) (struct-out gpu-if-form)
   (struct-out gpu-for-form) (struct-out gpu-unroll-for-form) (struct-out gpu-pragma-unroll-form)
-  (struct-out gpu-warp-reduce-form) (struct-out gpu-simd-tree-reduce-form)
+  (struct-out gpu-warp-reduce-form) (struct-out gpu-simd-sum-form) (struct-out gpu-simd-tree-reduce-form)
   gpu-expr? gpu-stmt? gpu-type-is-fp16? gpu-type-scalar-bytes
   gpu-type gpu-field gpu-param gpu-ident gpu-uint gpu-int gpu-ulong gpu-float gpu-half
-  gpu-unary gpu-binary gpu-ternary gpu-fma gpu-index gpu-index2 gpu-member gpu-cast gpu-call
+  gpu-unary gpu-binary gpu-ternary gpu-fma gpu-vec4 gpu-index gpu-index2 gpu-member gpu-cast gpu-call
   gpu-unit gpu-include gpu-using gpu-struct gpu-inline-fn gpu-kernel gpu-decl gpu-const-decl
   gpu-array-decl gpu-tg-array gpu-tg-array2 gpu-const-static-array
   gpu-set! gpu-add-assign! gpu-shl-assign! gpu-inc! gpu-call-stmt gpu-return gpu-continue
   gpu-tg-barrier gpu-dev-barrier gpu-block gpu-scope gpu-if gpu-for gpu-unroll-for
-  gpu-pragma-unroll gpu-warp-reduce-sum-32 gpu-simd-tree-reduce-256
+  gpu-pragma-unroll gpu-warp-reduce-sum-32 gpu-simd-sum-32 gpu-simd-tree-reduce-256
   sexpr->gpu-type sexpr->gpu-expr sexpr->gpu-stmt sexpr->gpu-ast
   gpu-ast-validate! gpu-ast-static-sram-bytes gpu-ast-audit-0ulp-report gpu-ast-audit-0ulp-clean?)
 
@@ -64,6 +64,7 @@
 (defstruct gpu-binary-form  (op args)                       transparent: #t final: #t id: tao3k/kontinuum#gpu-binary-form)
 (defstruct gpu-ternary-form (cond-expr then-expr else-expr) transparent: #t final: #t id: tao3k/kontinuum#gpu-ternary-form)
 (defstruct gpu-fma-form     (a b c)                         transparent: #t final: #t id: tao3k/kontinuum#gpu-fma-form)
+(defstruct gpu-vec4-form    (x y z w)                       transparent: #t final: #t id: tao3k/kontinuum#gpu-vec4-form)
 (defstruct gpu-index-form   (base idx)                      transparent: #t final: #t id: tao3k/kontinuum#gpu-index-form)
 (defstruct gpu-index2-form  (base idx0 idx1)                transparent: #t final: #t id: tao3k/kontinuum#gpu-index2-form)
 (defstruct gpu-member-form  (base field)                    transparent: #t final: #t id: tao3k/kontinuum#gpu-member-form)
@@ -90,6 +91,7 @@
 (defstruct gpu-unroll-for-form      (var count body)                    transparent: #t final: #t id: tao3k/kontinuum#gpu-unroll-for-form)
 (defstruct gpu-pragma-unroll-form   (factor)                            transparent: #t final: #t id: tao3k/kontinuum#gpu-pragma-unroll-form)
 (defstruct gpu-warp-reduce-form     (var)                               transparent: #t final: #t id: tao3k/kontinuum#gpu-warp-reduce-form)
+(defstruct gpu-simd-sum-form        (var)                               transparent: #t final: #t id: tao3k/kontinuum#gpu-simd-sum-form)
 (defstruct gpu-simd-tree-reduce-form (arr tid)                          transparent: #t final: #t id: tao3k/kontinuum#gpu-simd-tree-reduce-form)
 
 ;;; =========================================================================
@@ -158,8 +160,8 @@
 (def (gpu-expr? x) => :boolean
   (or (gpu-ident-form? x) (gpu-uint-form? x) (gpu-int-form? x) (gpu-ulong-form? x)
       (gpu-float-form? x) (gpu-half-form? x) (gpu-unary-form? x) (gpu-binary-form? x)
-      (gpu-ternary-form? x) (gpu-fma-form? x) (gpu-index-form? x) (gpu-index2-form? x)
-      (gpu-member-form? x) (gpu-cast-form? x) (gpu-call-form? x)))
+      (gpu-ternary-form? x) (gpu-fma-form? x) (gpu-vec4-form? x) (gpu-index-form? x)
+      (gpu-index2-form? x) (gpu-member-form? x) (gpu-cast-form? x) (gpu-call-form? x)))
 
 (def (gpu-stmt? x) => :boolean
   (or (gpu-unit-form? x) (gpu-include-form? x) (gpu-using-form? x) (gpu-struct-form? x)
@@ -167,7 +169,7 @@
       (gpu-inc-form? x) (gpu-call-stmt-form? x) (gpu-return-form? x) (gpu-continue-form? x)
       (gpu-barrier-form? x) (gpu-block-form? x) (gpu-if-form? x) (gpu-for-form? x)
       (gpu-unroll-for-form? x) (gpu-pragma-unroll-form? x) (gpu-warp-reduce-form? x)
-      (gpu-simd-tree-reduce-form? x)))
+      (gpu-simd-sum-form? x) (gpu-simd-tree-reduce-form? x)))
 
 (def +gpu-valid-spaces+ '(#f device constant threadgroup thread))
 (def +gpu-builtin-attrs+
@@ -175,10 +177,10 @@
     thread_index_in_threadgroup thread_position_in_threadgroup
     simdgroup_index_in_threadgroup thread_index_in_simdgroup
     threads_per_threadgroup threadgroups_per_grid))
-(def +gpu-unary-ops+ '(neg addr sizeof rsqrt expf f16-bits-to-f32))
+(def +gpu-unary-ops+ '(neg addr sizeof sqrtf rsqrt expf f16-bits-to-f32 q2t-u8-to-f4))
 (def +gpu-binary-ops+
   '(+ - * / % == != > >= < <= bit-and bit-or shl shr and or
-    fadd-rn fmul-rn min2 warp-shfl-down warp-shfl-xor))
+    fadd-rn fmul-rn min2 warp-shfl-down warp-shfl-xor warp-bcast))
 
 (def (gpu-type-is-fp16? (ty : gpu-type-form)) => :boolean
   (and (memq (gpu-type-form-base ty) '(half __half half2 half4 half8 simdgroup_half8x8)) #t))
@@ -254,6 +256,10 @@
 (def (gpu-fma a b c) => gpu-fma-form
   (unless (and (gpu-expr? a) (gpu-expr? b) (gpu-expr? c)) (error "gpu-fma requires 3 GPU expressions"))
   (make-gpu-fma-form a b c))
+(def (gpu-vec4 x y z w) => gpu-vec4-form
+  (unless (and (gpu-expr? x) (gpu-expr? y) (gpu-expr? z) (gpu-expr? w))
+    (error "gpu-vec4 requires 4 GPU expressions"))
+  (make-gpu-vec4-form x y z w))
 (def (gpu-index base idx) => gpu-index-form
   (unless (and (gpu-expr? base) (gpu-expr? idx)) (error "gpu-index requires GPU expressions" base idx))
   (make-gpu-index-form base idx))
@@ -375,6 +381,8 @@
   (make-gpu-pragma-unroll-form factor))
 (def (gpu-warp-reduce-sum-32 var) => gpu-warp-reduce-form
   (make-gpu-warp-reduce-form (if (gpu-ident-form? var) var (gpu-ident var))))
+(def (gpu-simd-sum-32 var) => gpu-simd-sum-form
+  (make-gpu-simd-sum-form (if (gpu-ident-form? var) var (gpu-ident var))))
 (def (gpu-simd-tree-reduce-256 arr tid) => gpu-simd-tree-reduce-form
   (make-gpu-simd-tree-reduce-form (if (gpu-ident-form? arr) arr (gpu-ident arr))
                                   (if (gpu-ident-form? tid) tid (gpu-ident tid))))
@@ -427,10 +435,12 @@
          ((ul)     (gpu-ulong (cadr expr)))
          ((int)    (gpu-int (cadr expr)))
          ((half)   (gpu-half (cadr expr)))
-         ((neg addr rsqrt expf f16-bits-to-f32) (gpu-unary op (sexpr->gpu-expr (cadr expr))))
+         ((neg addr sqrtf rsqrt expf f16-bits-to-f32 q2t-u8-to-f4) (gpu-unary op (sexpr->gpu-expr (cadr expr))))
          ((fma)    (gpu-fma (sexpr->gpu-expr (cadr expr)) (sexpr->gpu-expr (caddr expr)) (sexpr->gpu-expr (cadddr expr))))
+         ((vec4)   (gpu-vec4 (sexpr->gpu-expr (list-ref expr 1)) (sexpr->gpu-expr (list-ref expr 2))
+                             (sexpr->gpu-expr (list-ref expr 3)) (sexpr->gpu-expr (list-ref expr 4))))
          ((+ - * / % == != > >= < <= bit-and bit-or shl shr and or
-           fadd-rn fmul-rn min2 warp-shfl-down warp-shfl-xor)
+           fadd-rn fmul-rn min2 warp-shfl-down warp-shfl-xor warp-bcast)
           (apply gpu-binary op (map sexpr->gpu-expr (cdr expr))))
          ((?:)     (gpu-ternary (sexpr->gpu-expr (cadr expr)) (sexpr->gpu-expr (caddr expr)) (sexpr->gpu-expr (cadddr expr))))
          ((ref)    (gpu-index (sexpr->gpu-expr (cadr expr)) (sexpr->gpu-expr (caddr expr))))
@@ -505,6 +515,7 @@
        ((for)   (gpu-for (%sexpr->for-clause (cadr form)) (sexpr->gpu-expr (caddr form))
                          (%sexpr->for-clause (cadddr form)) (map sexpr->gpu-stmt (cddddr form))))
        ((warp-reduce-sum-32)   (gpu-warp-reduce-sum-32 (cadr form)))
+       ((simd-sum-32)          (gpu-simd-sum-32 (cadr form)))
        ((simd-tree-reduce-256) (gpu-simd-tree-reduce-256 (cadr form) (caddr form)))
        (else (error "Unknown GPU AST statement form" form))))
     (else (error "GPU AST requires typed struct or structural S-expr (no raw text)" form))))
@@ -602,6 +613,9 @@
          (audit-expr (gpu-fma-form-a e) fp16) (audit-expr (gpu-fma-form-b e) fp16) (audit-expr (gpu-fma-form-c e) fp16)
          (let ((r (%expr-root-ident (gpu-fma-form-c e))))
            (when (and r (memq r fp16)) (violate! 'fp16-fma-accumulator r))))
+        ((gpu-vec4-form? e)
+         (audit-expr (gpu-vec4-form-x e) fp16) (audit-expr (gpu-vec4-form-y e) fp16)
+         (audit-expr (gpu-vec4-form-z e) fp16) (audit-expr (gpu-vec4-form-w e) fp16))
         ((gpu-index-form? e)   (audit-expr (gpu-index-form-base e) fp16) (audit-expr (gpu-index-form-idx e) fp16))
         ((gpu-index2-form? e)  (audit-expr (gpu-index2-form-base e) fp16)
                                (audit-expr (gpu-index2-form-idx0 e) fp16) (audit-expr (gpu-index2-form-idx1 e) fp16))

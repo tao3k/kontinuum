@@ -5,7 +5,7 @@
 (import :std/test
         :clan/poo/object
         (only-in :clan/poo/type element?)
-        (only-in :gerbil-parser/src/runtime/artifact parse-artifact-success?)
+        (only-in :gerbil-parser/execution/artifact parse-artifact-success?)
         :tao3k/kontinuum/init
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/cross-backend-ast
@@ -114,18 +114,21 @@
               (check (> (cdr (assq 'kernel-entries rep)) 0) => #t)
               (check (cdr (assq 'audit-0ulp-clean? rep)) => #t)))
           '("csrc/backends/metal/shaders_q2t.h"
+            "csrc/backends/metal/shaders_ptq1_x3_strict.h"
             "csrc/backends/metal/shaders_hybrid_ssm.h"
             "csrc/backends/metal/shaders_looped_depth.h"
             "csrc/backends/cuda/cuda_q2t_fast.cuh"
             "csrc/backends/cuda/cuda_hybrid_ssm.cuh"))))
 
     (test-case "Contract-First Silicon Targets emit bidirectionally gerbil-parser-verified 27B MSL + CUDA C++ suites"
+      (check +c-gpu-language-version+ => "c11-msl-cuda-v1")
+      (check +c-gpu-syntax-contract+ => "c11-msl-cuda-kernel.v1")
       (let* ((msl-ks  (stage-target-27b-suite AppleM2ProTargetProto. hidden-dim: 5120 head-dim: 256 bm: 8))
              (cu89-ks (stage-target-27b-suite CudaSm89TargetProto. hidden-dim: 5120 head-dim: 256 bm: 8))
              (cu90-ks (stage-target-27b-suite CudaSm90TargetProto. hidden-dim: 5120 head-dim: 256 bm: 8)))
-        (check (length msl-ks) => 5)
-        (check (length cu89-ks) => 5)
-        (check (length cu90-ks) => 5)
+        (check (length msl-ks) => 7)
+        (check (length cu89-ks) => 7)
+        (check (length cu90-ks) => 7)
         (for-each
           (lambda (k)
             (using (gk k :- staged-gpu-kernel)

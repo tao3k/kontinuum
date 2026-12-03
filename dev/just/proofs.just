@@ -75,37 +75,43 @@ verify-formal-unit unit *args:
     just --justfile "{{ justfile() }}" run-formal-funflow all --unit "{{ unit }}" {{ args }}; \
     echo "FORMAL_UNIT_OK (unit={{ unit }})"
 
-# Scoped: verify an explicit list of Quint specs, Lean 4 suites, and/or CBMC harnesses.
+# Scoped: verify an explicit list of Quint specs, Lean 4 suites, and/or CBMC harnesses in parallel.
 [group('proofs')]
 verify-formal-scope +targets:
     @set -euo pipefail; \
-    q_count=0; l_count=0; c_count=0; \
+    q_count=0; l_count=0; c_count=0; jobs_list=""; \
     for raw in {{ targets }}; do \
       t="${raw%/}"; matched=0; \
       if [ -f "$t" ]; then \
         case "$t" in \
-          *.qnt) just --justfile "{{ justfile() }}" verify-quint-spec "$t"; q_count=$((q_count + 1)); matched=1 ;; \
-          *.lean) just --justfile "{{ justfile() }}" verify-lean-suite "$t"; l_count=$((l_count + 1)); matched=1 ;; \
-          */harness.c) just --justfile "{{ justfile() }}" verify-cbmc-harness "$t"; c_count=$((c_count + 1)); matched=1 ;; \
+          *.qnt) jobs_list="${jobs_list}verify-quint-spec:${t}"$'\n'; q_count=$((q_count + 1)); matched=1 ;; \
+          *.lean) jobs_list="${jobs_list}verify-lean-suite:${t}"$'\n'; l_count=$((l_count + 1)); matched=1 ;; \
+          */harness.c) jobs_list="${jobs_list}verify-cbmc-harness:${t}"$'\n'; c_count=$((c_count + 1)); matched=1 ;; \
         esac; \
       else \
         if [ -d "dev/proofs/quint/${t}" ] || ( [ -d "$t" ] && [[ "$t" == dev/proofs/quint/* ]] ); then \
-          just --justfile "{{ justfile() }}" verify-quint-spec "$t"; q_count=$((q_count + 1)); matched=1; \
+          jobs_list="${jobs_list}verify-quint-spec:${t}"$'\n'; q_count=$((q_count + 1)); matched=1; \
         fi; \
         if [ -f "dev/proofs/lean/${t}.lean" ] || [ -f "dev/proofs/lean/${t}" ]; then \
-          just --justfile "{{ justfile() }}" verify-lean-suite "$t"; l_count=$((l_count + 1)); matched=1; \
+          jobs_list="${jobs_list}verify-lean-suite:${t}"$'\n'; l_count=$((l_count + 1)); matched=1; \
         fi; \
         if [ -f "dev/proofs/cbmc/${t}/harness.c" ] || [ -f "${t}/harness.c" ]; then \
-          just --justfile "{{ justfile() }}" verify-cbmc-harness "$t"; c_count=$((c_count + 1)); matched=1; \
+          jobs_list="${jobs_list}verify-cbmc-harness:${t}"$'\n'; c_count=$((c_count + 1)); matched=1; \
         fi; \
       fi; \
       if [ "$matched" -eq 0 ]; then \
         echo "ERROR: Formal target not found across Quint/Lean/CBMC: ${raw} (run 'just list-formal')" >&2; exit 1; \
       fi; \
     done; \
+    tmpd=$(mktemp -d /tmp/kont-formal-scope-XXXXXX); trap 'rm -rf "$tmpd"' EXIT; \
+    printf '%s' "$jobs_list" | sed '/^$/d' | xargs -P "{{ formal_workers }}" -n 1 bash -c ' \
+      set -uo pipefail; item="$1"; recipe="${item%%:*}"; target="${item#*:}"; \
+      safe=$(echo "${recipe}_${target}" | tr "/ ." "___"); out="'"$tmpd"'/${safe}.log"; \
+      just --justfile "{{ justfile() }}" "$recipe" "$target" >"$out" 2>&1; rc=$?; \
+      cat "$out"; exit "$rc"' _; \
     echo "FORMAL_SCOPE_OK (quint=${q_count} lean=${l_count} cbmc=${c_count})"
 
-# Scoped (local dev): auto-detect and verify ONLY formal specs/proofs touched since `base`.
+# Scoped (local dev): auto-detect and verify ONLY formal specs/proofs touched since `base` (parallel).
 [group('proofs')]
 verify-formal-changed base="HEAD":
     @set -euo pipefail; \
@@ -142,10 +148,16 @@ verify-formal-changed base="HEAD":
     if [ -z "$q_uniq" ] && [ -z "$l_uniq" ] && [ -z "$c_uniq" ]; then \
       echo "FORMAL_CHANGED_NONE (base={{ base }}; no touched Quint/Lean/CBMC targets)"; exit 0; \
     fi; \
-    q_count=0; l_count=0; c_count=0; \
-    while IFS= read -r q; do [ -n "$q" ] || continue; just --justfile "{{ justfile() }}" verify-quint-spec "$q"; q_count=$((q_count + 1)); done <<< "$q_uniq"; \
-    while IFS= read -r l; do [ -n "$l" ] || continue; just --justfile "{{ justfile() }}" verify-lean-suite "$l"; l_count=$((l_count + 1)); done <<< "$l_uniq"; \
-    while IFS= read -r c; do [ -n "$c" ] || continue; just --justfile "{{ justfile() }}" verify-cbmc-harness "$c"; c_count=$((c_count + 1)); done <<< "$c_uniq"; \
+    jobs_list=""; q_count=0; l_count=0; c_count=0; \
+    while IFS= read -r q; do [ -n "$q" ] || continue; jobs_list="${jobs_list}verify-quint-spec:${q}"$'\n'; q_count=$((q_count + 1)); done <<< "$q_uniq"; \
+    while IFS= read -r l; do [ -n "$l" ] || continue; jobs_list="${jobs_list}verify-lean-suite:${l}"$'\n'; l_count=$((l_count + 1)); done <<< "$l_uniq"; \
+    while IFS= read -r c; do [ -n "$c" ] || continue; jobs_list="${jobs_list}verify-cbmc-harness:${c}"$'\n'; c_count=$((c_count + 1)); done <<< "$c_uniq"; \
+    tmpd=$(mktemp -d /tmp/kont-formal-changed-XXXXXX); trap 'rm -rf "$tmpd"' EXIT; \
+    printf '%s' "$jobs_list" | sed '/^$/d' | xargs -P "{{ formal_workers }}" -n 1 bash -c ' \
+      set -uo pipefail; item="$1"; recipe="${item%%:*}"; target="${item#*:}"; \
+      safe=$(echo "${recipe}_${target}" | tr "/ ." "___"); out="'"$tmpd"'/${safe}.log"; \
+      just --justfile "{{ justfile() }}" "$recipe" "$target" >"$out" 2>&1; rc=$?; \
+      cat "$out"; exit "$rc"' _; \
     echo "FORMAL_CHANGED_OK (base={{ base }} quint=${q_count} lean=${l_count} cbmc=${c_count})"
 
 # Full CI gate: verify ALL Quint models + adversarial mutant suites via FunFlow + SMP.

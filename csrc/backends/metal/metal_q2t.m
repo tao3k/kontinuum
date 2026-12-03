@@ -346,7 +346,12 @@ int kont_metal_q2t_encode_gemm_f16a_off(kont_metal_runtime_t *rt, kont_metal_ctx
         }
     }
 
-    /* Audit0ULP (and FastCommodity B=1 fallback): FP32-exact 0-ULP Q2T GEMV / BM=4 GEMM. */
+    /* Audit0ULP (and FastCommodity B=1 fallback): dedicated B=1 GEMV or promoted GPU-DSL BM=8. */
+    if (B > 1u && rt->pso_q2t_gemm_staged_0ulp) {
+        const uint32_t sbm = rt->staged_q2t_gemm_bm ? rt->staged_q2t_gemm_bm : 8u;
+        q2t_dispatch_gemm(enc, rt->pso_q2t_gemm_staged_0ulp, bufA, q2t, q2t_off, bufC, &p, (N + 7u) / 8u, (B + sbm - 1u) / sbm, 128u);
+        return 1;
+    }
     if (B == 1u) {
         const int use_nr2 = (N >= 16384u && K <= 8192u);
         uint32_t rtg = use_nr2 ? 4u : 8u;
@@ -360,13 +365,9 @@ int kont_metal_q2t_encode_gemm_f16a_off(kont_metal_runtime_t *rt, kont_metal_ctx
 }
 
 int kont_metal_q2t_encode_gemm_f16a(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
-                                    id<MTLComputeCommandEncoder> enc,
-                                    id<MTLBuffer> bufA, int b_pad_f16,
-                                    id<MTLBuffer> bufW, id<MTLBuffer> bufC,
-                                    uint32_t B, uint32_t N, uint32_t K,
-                                    int32_t deterministic_gemm) {
-    return kont_metal_q2t_encode_gemm_f16a_off(rt, mc, enc, bufA, b_pad_f16, bufW, 0ULL, bufC,
-                                               B, N, K, deterministic_gemm);
+    id<MTLComputeCommandEncoder> enc, id<MTLBuffer> bufA, int b_pad_f16,
+    id<MTLBuffer> bufW, id<MTLBuffer> bufC, uint32_t B, uint32_t N, uint32_t K, int32_t det) {
+    return kont_metal_q2t_encode_gemm_f16a_off(rt, mc, enc, bufA, b_pad_f16, bufW, 0ULL, bufC, B, N, K, det);
 }
 
 static id<MTLComputePipelineState> q2t_get_amx_fused_swiglu_pso(kont_metal_runtime_t *rt) {
@@ -461,6 +462,11 @@ int kont_metal_q2t_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_metal_
         }
     }
     if (!qg || !qu) return (!qg && !qu) ? kont_metal_ptq1_x3_encode_fused_swiglu_off(rt, mc, enc, bufA, bufWg, wg_off, bufWu, wu_off, bufC, B, F, H, deterministic_gemm) : 0;
+    if (B > 1u && rt->pso_q2t_swiglu_staged_0ulp) {
+        const uint32_t sbm = rt->staged_q2t_swiglu_bm ? rt->staged_q2t_swiglu_bm : 8u;
+        q2t_dispatch_swiglu(enc, rt->pso_q2t_swiglu_staged_0ulp, bufA, qg, qg_off, qu, qu_off, bufC, &p, (F + 3u) / 4u, (B + sbm - 1u) / sbm, 128u);
+        return 1;
+    }
     if (B == 1u && rt->pso_q2t_fused_swiglu_b1) {
         q2t_dispatch_swiglu(enc, rt->pso_q2t_fused_swiglu_b1, bufA, qg, qg_off, qu, qu_off, bufC, &p, (F + 7u) / 8u, 1u, 64u);
         return 1;
@@ -487,12 +493,9 @@ int kont_metal_q2t_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_metal_
 }
 
 int kont_metal_q2t_encode_fused_swiglu(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
-                                       id<MTLComputeCommandEncoder> enc,
-                                       id<MTLBuffer> bufA, id<MTLBuffer> bufWg, id<MTLBuffer> bufWu,
-                                       id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H,
-                                       int32_t deterministic_gemm) {
-    return kont_metal_q2t_encode_fused_swiglu_off(rt, mc, enc, bufA, bufWg, 0ULL, bufWu, 0ULL,
-                                                  bufC, B, F, H, deterministic_gemm);
+    id<MTLComputeCommandEncoder> enc, id<MTLBuffer> bufA, id<MTLBuffer> bufWg,
+    id<MTLBuffer> bufWu, id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H, int32_t det) {
+    return kont_metal_q2t_encode_fused_swiglu_off(rt, mc, enc, bufA, bufWg, 0ULL, bufWu, 0ULL, bufC, B, F, H, det);
 }
 
 int kont_metal_q2t_encode_fused_multi_b1_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,

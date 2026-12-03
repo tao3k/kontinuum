@@ -20,53 +20,67 @@ deps:
     if [ -L "{{ gerbil_path }}/pkg" ]; then rm "{{ gerbil_path }}/pkg"; fi
     GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" {{ darwin_env }} gerbil {{ gerbil_runtime_opts }} deps --install
 
-# Build the modular audited C11 + pluggable backend native shared library (freshness-checked).
+# Build the modular audited C11 + pluggable backend native shared library
+# (per-file incremental + parallel across GERBIL_BUILD_CORES).
 [private]
 build-native-lib: prepare-store
-    if [ ! -f "{{ native_lib_path }}" ] || [ -n "$(find "{{ justfile_directory() }}/csrc" -type f \( -name '*.c' -o -name '*.m' -o -name '*.h' \) -newer "{{ native_lib_path }}" 2>/dev/null)" ]; then \
-      srcs=$(find {{ c_portable_dirs }} -name '*.c' | sort); \
-      if [ "$(uname -s)" = "Darwin" ]; then \
-        objs=""; \
-        for src in $srcs; do \
-          rel="${src#csrc/}"; obj="{{ native_runtime_dir }}/$(echo "${rel%.c}" | tr '/' '_').o"; \
-          {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
-            -I"{{ justfile_directory() }}/csrc/include" \
-            -I"{{ justfile_directory() }}/csrc/core" \
-            -I"{{ justfile_directory() }}/csrc/tokenizers" \
-            -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL \
-            "{{ justfile_directory() }}/${src}" -o "${obj}"; \
-          objs="${objs} ${obj}"; \
-        done; \
-        for msrc in $(find csrc/backends/metal csrc/backends/linear -name '*.m' | sort); do \
-          rel="${msrc#csrc/}"; mobj="{{ native_runtime_dir }}/$(echo "${rel%.m}" | tr '/' '_').o"; \
-          {{ darwin_env }} cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
-            -I"{{ justfile_directory() }}/csrc/include" \
-            -I"{{ justfile_directory() }}/csrc/core" \
-            -I"{{ justfile_directory() }}/csrc/backends/metal" \
-            -DKONT_ENABLE_METAL \
-            "{{ justfile_directory() }}/${msrc}" -o "${mobj}"; \
-          objs="${objs} ${mobj}"; \
-        done; \
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; rt="{{ native_runtime_dir }}"; lib="{{ native_lib_path }}"; jobs="{{ GERBIL_BUILD_CORES }}"; \
+    newest_hdr=""; \
+    for h in $(find "$root/csrc" -type f -name '*.h'); do \
+      if [ -z "$newest_hdr" ] || [ "$h" -nt "$newest_hdr" ]; then newest_hdr="$h"; fi; \
+    done; \
+    c_srcs=$(find {{ c_portable_dirs }} -name '*.c' | sort); \
+    m_srcs=""; \
+    if [ "$(uname -s)" = "Darwin" ]; then m_srcs=$(find csrc/backends/metal csrc/backends/linear -name '*.m' | sort); fi; \
+    need_c=""; need_m=""; objs=""; need_link=0; \
+    for src in $c_srcs; do \
+      rel="${src#csrc/}"; obj="$rt/$(echo "${rel%.c}" | tr '/' '_').o"; objs="${objs} ${obj}"; \
+      if [ ! -f "$obj" ] || [ "$root/$src" -nt "$obj" ] || { [ -n "$newest_hdr" ] && [ "$newest_hdr" -nt "$obj" ]; }; then \
+        need_c="${need_c}${src}"$'\n'; need_link=1; \
+      elif [ ! -f "$lib" ] || [ "$obj" -nt "$lib" ]; then need_link=1; fi; \
+    done; \
+    for msrc in $m_srcs; do \
+      rel="${msrc#csrc/}"; mobj="$rt/$(echo "${rel%.m}" | tr '/' '_').o"; objs="${objs} ${mobj}"; \
+      if [ ! -f "$mobj" ] || [ "$root/$msrc" -nt "$mobj" ] || { [ -n "$newest_hdr" ] && [ "$newest_hdr" -nt "$mobj" ]; }; then \
+        need_m="${need_m}${msrc}"$'\n'; need_link=1; \
+      elif [ ! -f "$lib" ] || [ "$mobj" -nt "$lib" ]; then need_link=1; fi; \
+    done; \
+    if [ "$(uname -s)" = "Darwin" ]; then \
+      if [ -n "$(printf '%s' "$need_c" | sed '/^$/d')" ]; then \
+        printf '%s' "$need_c" | sed '/^$/d' | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \
+          set -euo pipefail; src="$1"; rel="${src#csrc/}"; obj="'"$rt"'/$(echo "${rel%.c}" | tr "/" "_").o"; \
+          cc -O3 -std=c11 -Wall -Wextra -fPIC -c \
+            -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" \
+            -DKONT_ENABLE_ACCELERATE -DKONT_ENABLE_METAL "'"$root"'/${src}" -o "${obj}"' _; \
+      fi; \
+      if [ -n "$(printf '%s' "$need_m" | sed '/^$/d')" ]; then \
+        printf '%s' "$need_m" | sed '/^$/d' | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \
+          set -euo pipefail; msrc="$1"; rel="${msrc#csrc/}"; mobj="'"$rt"'/$(echo "${rel%.m}" | tr "/" "_").o"; \
+          cc -O3 -fobjc-arc -Wall -Wextra -fPIC -c \
+            -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/backends/metal" \
+            -DKONT_ENABLE_METAL "'"$root"'/${msrc}" -o "${mobj}"' _; \
+      fi; \
+      if [ "$need_link" -eq 1 ] || [ ! -f "$lib" ]; then \
         {{ darwin_env }} cc -shared ${objs} \
           -framework Accelerate -framework Metal -framework MetalPerformanceShaders -framework Foundation -lpthread -lm \
-          -install_name "{{ native_lib_path }}" -o "{{ native_lib_path }}"; \
-        {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra \
-          -I"{{ justfile_directory() }}/csrc/include" \
-          "{{ justfile_directory() }}/csrc/backends/metal/kontinuum_metal_eval_worker.c" \
-          -L"{{ native_runtime_dir }}" -lkontinuum_substrate -Wl,-rpath,"{{ native_runtime_dir }}" \
-          -o "{{ native_runtime_dir }}/kontinuum-metal-eval-worker"; \
-      else \
-        objs=""; \
-        for src in $srcs; do \
-          rel="${src#csrc/}"; obj="{{ native_runtime_dir }}/$(echo "${rel%.c}" | tr '/' '_').o"; \
-          {{ darwin_env }} cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -fPIC -c \
-            -I"{{ justfile_directory() }}/csrc/include" \
-            -I"{{ justfile_directory() }}/csrc/core" \
-            -I"{{ justfile_directory() }}/csrc/tokenizers" \
-            "{{ justfile_directory() }}/${src}" -o "${obj}"; \
-          objs="${objs} ${obj}"; \
-        done; \
-        {{ darwin_env }} cc -shared ${objs} -lpthread -lm -o "{{ native_lib_path }}"; \
+          -install_name "$lib" -o "$lib"; \
+      fi; \
+      wbin="$rt/kontinuum-metal-eval-worker"; wsrc="$root/csrc/backends/metal/kontinuum_metal_eval_worker.c"; \
+      if [ ! -f "$wbin" ] || [ "$wsrc" -nt "$wbin" ] || [ "$lib" -nt "$wbin" ]; then \
+        {{ darwin_env }} cc -O3 -std=c11 -Wall -Wextra -I"$root/csrc/include" "$wsrc" \
+          -L"$rt" -lkontinuum_substrate -Wl,-rpath,"$rt" -o "$wbin"; \
+      fi; \
+    else \
+      if [ -n "$(printf '%s' "$need_c" | sed '/^$/d')" ]; then \
+        printf '%s' "$need_c" | sed '/^$/d' | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \
+          set -euo pipefail; src="$1"; rel="${src#csrc/}"; obj="'"$rt"'/$(echo "${rel%.c}" | tr "/" "_").o"; \
+          cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -fPIC -c \
+            -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" \
+            "'"$root"'/${src}" -o "${obj}"' _; \
+      fi; \
+      if [ "$need_link" -eq 1 ] || [ ! -f "$lib" ]; then \
+        {{ darwin_env }} cc -shared ${objs} -lpthread -lm -o "$lib"; \
       fi; \
     fi
 
@@ -78,60 +92,79 @@ build-substrate: build-native-lib
       gxi dev/build-smp-serve.ss --ffi-only
 
 # Verify strictly portable POSIX C11 substrate (ZERO Metal/Accelerate) + native SIMD, scalar, CUDA CI & accelerator backends.
-# Single unified gate invoked identically locally and from GitHub Actions CI.
+# Single unified gate invoked identically locally and from GitHub Actions CI (parallel compile + parallel verifier wave).
 [group('build')]
 verify-portable-c11: prepare-store
-    mkdir -p "{{ native_runtime_dir }}/portable-check"
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; pdir="{{ native_runtime_dir }}/portable-check"; jobs="{{ GERBIL_BUILD_CORES }}"; \
+    rm -rf "$pdir"; mkdir -p "$pdir/objs" "$pdir/scalar" "$pdir/logs"; \
+    trap 'rm -rf "$pdir"' EXIT; \
     srcs=$(find {{ c_portable_dirs }} csrc/backends/ascend csrc/backends/rocm csrc/backends/vulkan -name '*.c' | sort); \
     objs=""; \
-    for src in $srcs; do \
-      rel="${src#csrc/}"; obj="{{ native_runtime_dir }}/portable-check/$(echo "${rel%.c}" | tr '/' '_').o"; \
-      {{ darwin_env }} cc {{ cpu_verify_cflags }} -fPIC -c \
-        -I"{{ justfile_directory() }}/csrc/include" \
-        -I"{{ justfile_directory() }}/csrc/core" \
-        -I"{{ justfile_directory() }}/csrc/tokenizers" \
-        "{{ justfile_directory() }}/${src}" -o "${obj}"; \
-      objs="${objs} ${obj}"; \
-    done; \
-    {{ darwin_env }} cc -shared ${objs} -lpthread -lm -o "{{ native_runtime_dir }}/portable-check/libkontinuum_portable.{{ native_lib_ext }}"; \
-    {{ darwin_env }} cc {{ cpu_verify_cflags }} -fPIC -shared \
-      -I"{{ justfile_directory() }}/csrc/include" \
-      "{{ justfile_directory() }}/csrc/tools/kontinuum_provider_plugin_ref.c" \
-      -o "{{ native_runtime_dir }}/portable-check/libkont_ref_provider_plugin.{{ native_lib_ext }}"; \
-    REF_PLUG="{{ native_runtime_dir }}/portable-check/libkont_ref_provider_plugin.{{ native_lib_ext }}"; \
-    {{ darwin_env }} cc {{ cpu_verify_cflags }} -I"{{ justfile_directory() }}/csrc/include" \
-      "{{ justfile_directory() }}/csrc/tools/verify_portable_cpu.c" ${objs} -lpthread -lm \
-      -o "{{ native_runtime_dir }}/portable-check/verify_portable_native"; \
-    OUT=$(KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "{{ native_runtime_dir }}/portable-check/verify_portable_native"); echo "$OUT"; \
-    echo "$OUT" | grep -q "PORTABLE_CPU_VERIFY_ALL_OK"; \
-    if [ -n "{{ cpu_expected_isa }}" ]; then echo "$OUT" | grep -q "simd_isa={{ cpu_expected_isa }}"; fi; \
+    for src in $srcs; do rel="${src#csrc/}"; objs="${objs} $pdir/objs/$(echo "${rel%.c}" | tr '/' '_').o"; done; \
+    printf '%s\n' $srcs | {{ darwin_env }} xargs -P "$jobs" -n 1 bash -c ' \
+      set -euo pipefail; src="$1"; rel="${src#csrc/}"; obj="'"$pdir"'/objs/$(echo "${rel%.c}" | tr "/" "_").o"; \
+      cc {{ cpu_verify_cflags }} -fPIC -c \
+        -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" \
+        "'"$root"'/${src}" -o "${obj}"' _; \
+    REF_PLUG="$pdir/libkont_ref_provider_plugin.{{ native_lib_ext }}"; \
+    {{ darwin_env }} cc {{ cpu_verify_cflags }} -fPIC -shared -I"$root/csrc/include" \
+      "$root/csrc/tools/kontinuum_provider_plugin_ref.c" -o "$REF_PLUG" & p_plug=$!; \
+    {{ darwin_env }} cc -shared ${objs} -lpthread -lm -o "$pdir/libkontinuum_portable.{{ native_lib_ext }}" & p_lib=$!; \
+    p_sc_objs=""; \
     if [ "{{ cpu_verify_scalar }}" = "1" ]; then \
-      for ssrc in backends/cpu/cpu_kernels core/hybrid_ssm_cpu core/mla_moe; do \
-        {{ darwin_env }} cc {{ cpu_verify_cflags }} -DKONT_CPU_FORCE_SCALAR -fPIC -c \
-          -I"{{ justfile_directory() }}/csrc/include" -I"{{ justfile_directory() }}/csrc/core" \
-          "{{ justfile_directory() }}/csrc/${ssrc}.c" \
-          -o "{{ native_runtime_dir }}/portable-check/$(echo "$ssrc" | tr '/' '_').o"; \
-      done; \
-      {{ darwin_env }} cc {{ cpu_verify_cflags }} -I"{{ justfile_directory() }}/csrc/include" \
-        "{{ justfile_directory() }}/csrc/tools/verify_portable_cpu.c" ${objs} -lpthread -lm \
-        -o "{{ native_runtime_dir }}/portable-check/verify_portable_scalar"; \
-      SCALAR_OUT=$(KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "{{ native_runtime_dir }}/portable-check/verify_portable_scalar"); echo "$SCALAR_OUT"; \
-      echo "$SCALAR_OUT" | grep -q "PORTABLE_CPU_VERIFY_ALL_OK"; \
+      printf '%s\n' backends/cpu/cpu_kernels core/hybrid_ssm_cpu core/mla_moe | {{ darwin_env }} xargs -P 3 -n 1 bash -c ' \
+        set -euo pipefail; ssrc="$1"; \
+        cc {{ cpu_verify_cflags }} -DKONT_CPU_FORCE_SCALAR -fPIC -c \
+          -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" \
+          "'"$root"'/csrc/${ssrc}.c" -o "'"$pdir"'/scalar/$(echo "$ssrc" | tr "/" "_").o"' _ & p_sc_objs=$!; \
     fi; \
-    {{ darwin_env }} c++ -O3 -std=c++17 -Wall -Wextra -Werror \
-      -I"{{ justfile_directory() }}/csrc/include" -I"{{ justfile_directory() }}/csrc/core" -I"{{ justfile_directory() }}/csrc/verify" \
-      "{{ justfile_directory() }}/csrc/tools/verify_cuda_vmm_ci.cc" ${objs} -lpthread -lm \
-      -o "{{ native_runtime_dir }}/portable-check/verify_cuda_vmm_ci"; \
-    CUDA_OUT=$(KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "{{ native_runtime_dir }}/portable-check/verify_cuda_vmm_ci"); echo "$CUDA_OUT"; \
-    echo "$CUDA_OUT" | grep -q "CUDA_VMM_CI_VERIFY_ALL_OK"; \
-    {{ darwin_env }} cc {{ cpu_verify_cflags }} \
-      -I"{{ justfile_directory() }}/csrc/include" -I"{{ justfile_directory() }}/csrc/core" -I"{{ justfile_directory() }}/csrc/verify" \
-      "{{ justfile_directory() }}/csrc/tools/verify_accel_backends_ci.c" ${objs} -lpthread -lm \
-      -o "{{ native_runtime_dir }}/portable-check/verify_accel_backends_ci"; \
-    ACCEL_OUT=$("{{ native_runtime_dir }}/portable-check/verify_accel_backends_ci"); echo "$ACCEL_OUT"; \
-    echo "$ACCEL_OUT" | grep -q "ACCEL_BACKENDS_CI_VERIFY_ALL_OK"
-    rm -rf "{{ native_runtime_dir }}/portable-check"
-    @echo "PORTABLE_POSIX_C11_SUBSTRATE_OK (zero Metal/Accelerate, native SIMD + scalar + CUDA/Ascend/ROCm/Vulkan CI executed & verified)"
+    wait "$p_plug"; wait "$p_lib"; \
+    if [ -n "$p_sc_objs" ]; then wait "$p_sc_objs"; fi; \
+    scalar_objs=""; \
+    if [ "{{ cpu_verify_scalar }}" = "1" ]; then \
+      for o in $objs; do \
+        bn=$(basename "$o"); \
+        if [ -f "$pdir/scalar/$bn" ]; then scalar_objs="${scalar_objs} $pdir/scalar/$bn"; else scalar_objs="${scalar_objs} $o"; fi; \
+      done; \
+    fi; \
+    ( {{ darwin_env }} cc {{ cpu_verify_cflags }} -I"$root/csrc/include" \
+        "$root/csrc/tools/verify_portable_cpu.c" ${objs} -lpthread -lm -o "$pdir/verify_portable_native" && \
+      KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "$pdir/verify_portable_native" \
+    ) >"$pdir/logs/native.log" 2>&1 & p_nat=$!; \
+    p_sca=""; \
+    if [ "{{ cpu_verify_scalar }}" = "1" ]; then \
+      ( {{ darwin_env }} cc {{ cpu_verify_cflags }} -I"$root/csrc/include" \
+          "$root/csrc/tools/verify_portable_cpu.c" ${scalar_objs} -lpthread -lm -o "$pdir/verify_portable_scalar" && \
+        KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "$pdir/verify_portable_scalar" \
+      ) >"$pdir/logs/scalar.log" 2>&1 & p_sca=$!; \
+    fi; \
+    ( {{ darwin_env }} c++ -O3 -std=c++17 -Wall -Wextra -Werror \
+        -I"$root/csrc/include" -I"$root/csrc/core" -I"$root/csrc/verify" \
+        "$root/csrc/tools/verify_cuda_vmm_ci.cc" ${objs} -lpthread -lm -o "$pdir/verify_cuda_vmm_ci" && \
+      KONTINUUM_REF_PROVIDER_PLUGIN_SO="$REF_PLUG" "$pdir/verify_cuda_vmm_ci" \
+    ) >"$pdir/logs/cuda.log" 2>&1 & p_cuda=$!; \
+    ( {{ darwin_env }} cc {{ cpu_verify_cflags }} \
+        -I"$root/csrc/include" -I"$root/csrc/core" -I"$root/csrc/verify" \
+        "$root/csrc/tools/verify_accel_backends_ci.c" ${objs} -lpthread -lm -o "$pdir/verify_accel_backends_ci" && \
+      "$pdir/verify_accel_backends_ci" \
+    ) >"$pdir/logs/accel.log" 2>&1 & p_acc=$!; \
+    fail=0; \
+    wait "$p_nat" || fail=1; \
+    if [ -n "$p_sca" ]; then wait "$p_sca" || fail=1; fi; \
+    wait "$p_cuda" || fail=1; \
+    wait "$p_acc" || fail=1; \
+    cat "$pdir/logs/native.log"; \
+    if [ -f "$pdir/logs/scalar.log" ]; then cat "$pdir/logs/scalar.log"; fi; \
+    cat "$pdir/logs/cuda.log"; \
+    cat "$pdir/logs/accel.log"; \
+    if [ "$fail" -ne 0 ]; then exit 1; fi; \
+    grep -q "PORTABLE_CPU_VERIFY_ALL_OK" "$pdir/logs/native.log"; \
+    if [ -n "{{ cpu_expected_isa }}" ]; then grep -q "simd_isa={{ cpu_expected_isa }}" "$pdir/logs/native.log"; fi; \
+    if [ "{{ cpu_verify_scalar }}" = "1" ]; then grep -q "PORTABLE_CPU_VERIFY_ALL_OK" "$pdir/logs/scalar.log"; fi; \
+    grep -q "CUDA_VMM_CI_VERIFY_ALL_OK" "$pdir/logs/cuda.log"; \
+    grep -q "ACCEL_BACKENDS_CI_VERIFY_ALL_OK" "$pdir/logs/accel.log"; \
+    echo "PORTABLE_POSIX_C11_SUBSTRATE_OK (zero Metal/Accelerate, native SIMD + scalar + CUDA/Ascend/ROCm/Vulkan CI executed & verified)"
 
 # Compile all Yuanxu domain mounts declared in init.ss via `gerbil build` (parallel GERBIL_BUILD_CORES).
 [group('build')]
@@ -222,14 +255,11 @@ build-smp-upstream: prepare-store
     if [ ! -f "$out/gerbil-ascent/rules/interface.ssi" ]; then (cd "$pkg_root/gerbil-ascent" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e '(import :std/make) (def (collect-ss d) (let lp ((fs (directory-files d)) (acc (quote ()))) (if (null? fs) acc (let ((f (car fs))) (if (and (> (string-length f) 3) (string=? (substring f (- (string-length f) 3) (string-length f)) ".ss")) (lp (cdr fs) (cons (string-append d "/" (substring f 0 (- (string-length f) 3))) acc)) (lp (cdr fs) acc)))))) (def spec (map (lambda (m) (list (quote gxc:) m "-cc-options" "-O0 -D___SINGLE_HOST_LIMIT=512")) (append (collect-ss "core") (collect-ss "table") (collect-ss "rules") (collect-ss "program")))) (make spec srcdir: "." libdir: "'"$out"'" optimize: #f)'); fi; \
     (cd "$lab_src" && GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="$out:{{ smp_lib_dir }}" {{ darwin_env }} "{{ smp_gerbil_bin }}/gxi" -e '(import :std/make) (def spec (map (lambda (m) (list (quote gxc:) m "-cc-options" "-O0 -D___SINGLE_HOST_LIMIT=512")) (quote ("modules/temporal-causality/time/types" "modules/temporal-causality/time/funs" "modules/temporal-causality/time/objects" "modules/temporal-causality/time/bitemporal-cone" "modules/temporal-causality/revisions/types" "modules/temporal-causality/revisions/objects" "modules/temporal-causality/revisions/funs" "modules/temporal-causality/truth-maintenance/types" "modules/temporal-causality/truth-maintenance/objects" "modules/temporal-causality/truth-maintenance/funs" "modules/temporal-causality/evidence/types" "modules/temporal-causality/evidence/objects" "modules/temporal-causality/evidence/funs" "modules/temporal-causality/evidence/calibration" "modules/ai-agentic-context/types" "modules/ai-agentic-context/funs-features" "modules/ai-agentic-context/objects" "modules/ai-agentic-context/funs-scope" "modules/ai-agentic-context/funs-trust-lattice" "modules/ai-agentic-context/funs-epistemic-consolidation" "modules/funflow/durable-dag")))) (make spec srcdir: "." libdir: "'"$out"'" optimize: #f)')
 
-# Compile the shared True-SMP modular benchmark libraries into `smp_lib_dir`.
+# Compile the shared True-SMP modular benchmark libraries into `smp_lib_dir` (parallel incremental :std/make).
 [private]
 build-smp-libs: build-smp-ffi
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
-      "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
-      -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate" \
-      benchmarks/lib/common.ss benchmarks/lib/adaptive-scheduler.ss benchmarks/lib/compare-tree-workloads.ss benchmarks/lib/compare-agent-workloads.ss benchmarks/lib/metal-mvp0-workloads.ss benchmarks/lib/smp-fork-baselines.ss
+      "{{ smp_gerbil_bin }}/gxi" "-:p{{ GERBIL_BUILD_CORES }},max-heap={{ gerbil_max_heap }}" -e '(import :std/make) (def cc "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512") (def ld "-L{{ native_runtime_dir }} -lkontinuum_substrate") (def mods (quote ("benchmarks/lib/common" "benchmarks/lib/adaptive-scheduler" "benchmarks/lib/compare-tree-workloads" "benchmarks/lib/compare-agent-workloads" "benchmarks/lib/metal-mvp0-workloads" "benchmarks/lib/smp-fork-baselines"))) (make (map (lambda (m) (list (quote gxc:) m "-cc-options" cc "-ld-options" ld)) mods) srcdir: "{{ justfile_directory() }}" libdir: "{{ smp_lib_dir }}" build-deps: "{{ smp_gerbil_path }}/smp-bench-libs-deps" optimize: #t parallelize: #t)'
 
 # Gate G1 (Linux): Build audited NVIDIA CUDA VMM + 0-ULP FP16/Q4_0 backend on Linux+NVCC hosts (H100/B200).
 [group('build')]
@@ -252,22 +282,18 @@ build-cuda arch="sm_90": prepare-store
 build-ascend cann_root="/usr/local/Ascend/ascend-toolkit/latest": prepare-store
     @if [ "$(uname -s)" != "Linux" ]; then echo "ERROR: Ascend NPU backend targets Linux"; exit 1; fi
     @if [ ! -f "{{ cann_root }}/include/acl/acl.h" ]; then echo "ERROR: Ascend CANN SDK not found at {{ cann_root }}"; exit 1; fi
-    objs=""; \
-    for src in $(find {{ c_portable_dirs }} csrc/backends/ascend -name '*.c' | sort); do \
-      rel="${src#csrc/}"; obj="{{ native_runtime_dir }}/$(echo "${rel%.c}" | tr '/' '_').o"; \
+    @set -euo pipefail; \
+    root="{{ justfile_directory() }}"; rt="{{ native_runtime_dir }}"; \
+    srcs=$(find {{ c_portable_dirs }} csrc/backends/ascend -name '*.c' | sort); \
+    objs=""; for src in $srcs; do rel="${src#csrc/}"; objs="${objs} $rt/$(echo "${rel%.c}" | tr '/' '_').o"; done; \
+    printf '%s\n' $srcs | xargs -P "{{ GERBIL_BUILD_CORES }}" -n 1 bash -c ' \
+      set -euo pipefail; src="$1"; rel="${src#csrc/}"; obj="'"$rt"'/$(echo "${rel%.c}" | tr "/" "_").o"; \
       cc -O3 -std=c11 -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE -Wall -Wextra -fPIC -c \
-        -I"{{ justfile_directory() }}/csrc/include" \
-        -I"{{ justfile_directory() }}/csrc/core" \
-        -I"{{ justfile_directory() }}/csrc/tokenizers" \
-        -I"{{ cann_root }}/include" \
-        -DKONT_ENABLE_ASCEND \
-        "{{ justfile_directory() }}/${src}" \
-        -o "${obj}"; \
-      objs="${objs} ${obj}"; \
-    done; \
+        -I"'"$root"'/csrc/include" -I"'"$root"'/csrc/core" -I"'"$root"'/csrc/tokenizers" -I"{{ cann_root }}/include" \
+        -DKONT_ENABLE_ASCEND "'"$root"'/${src}" -o "${obj}"' _; \
     cc -shared ${objs} -L"{{ cann_root }}/lib64" -lascendcl -lpthread -lm \
       -Wl,-rpath,"{{ cann_root }}/lib64" \
-      -o "{{ native_runtime_dir }}/libkontinuum_substrate.so"
+      -o "$rt/libkontinuum_substrate.so"
 
 # Gate G3 (Linux): Build AMD ROCm/HIP backend on Linux+ROCm hosts (Instinct MI250/MI300X).
 [group('build')]
