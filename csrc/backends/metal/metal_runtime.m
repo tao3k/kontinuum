@@ -21,6 +21,7 @@
 #include "shaders_decode_fast.h"
 #include "shaders_ptq1_fast.h"
 #include "shaders_q2t.h"
+#include "shaders_ptq1_b1_fast.h"
 #include "shaders_fused_p3.h"
 #include "shaders_p3b_decode.h"
 #include "shaders_lineage_gqa.h"
@@ -176,6 +177,30 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 g_metal_rt.pso_q2t_amx_64x64_dirA       = compile_pso(dev, lib, @"kont_msl_q2t_amx_64x64_dirA");
                 g_metal_rt.pso_q2t_amx_8x16_bk64_1sg    = compile_pso(dev, lib, @"kont_msl_q2t_amx_8x16_bk64_1sg");
                 g_metal_rt.pso_q2t_amx_16x16_bk64_1sg   = compile_pso(dev, lib, @"kont_msl_q2t_amx_16x16_bk64_1sg");
+
+                /* Dedicated FastCommodity-only library (`fastMathEnabled = YES`) for Wave B4
+                 * B=1 TG-LUT roofline kernels; Audit0ULP never dispatches PSOs from `fastLib`. */
+                MTLCompileOptions *fastOpts = [[MTLCompileOptions alloc] init];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+                fastOpts.fastMathEnabled = YES;
+#pragma clang diagnostic pop
+                NSError *fastErr = nil;
+                id<MTLLibrary> fastLib = [dev newLibraryWithSource:kKontinuumMslPtq1B1FastPart options:fastOpts error:&fastErr];
+                if (fastLib) {
+                    g_metal_rt.pso_q2t_gemv_b1_tglut_4sg_nr2          = compile_pso(dev, fastLib, @"kont_msl_q2t_gemv_b1_tglut_4sg_nr2");
+                    g_metal_rt.pso_q2t_gemv_b1_tglut_2sg_nr4          = compile_pso(dev, fastLib, @"kont_msl_q2t_gemv_b1_tglut_2sg_nr4");
+                    g_metal_rt.pso_q2t_fused_swiglu_b1_tglut_4sg_nr4  = compile_pso(dev, fastLib, @"kont_msl_q2t_fused_swiglu_b1_tglut_4sg_nr4");
+                    g_metal_rt.pso_q2t_fused_multi_b1_tglut_4sg_nr2   = compile_pso(dev, fastLib, @"kont_msl_q2t_fused_multi_b1_tglut_4sg_nr2");
+                    g_metal_rt.pso_ptq1_gemv_b1_tglut_4sg_nr2         = compile_pso(dev, fastLib, @"kont_msl_ptq1_gemv_b1_tglut_4sg_nr2");
+                    g_metal_rt.pso_ptq1_fused_swiglu_b1_tglut_4sg_nr2 = compile_pso(dev, fastLib, @"kont_msl_ptq1_fused_swiglu_b1_tglut_4sg_nr2");
+                    g_metal_rt.pso_ptq1_fused_multi_b1_tglut_4sg_nr2  = compile_pso(dev, fastLib, @"kont_msl_ptq1_fused_multi_b1_tglut_4sg_nr2");
+                    g_metal_rt.pso_q2t_gemm_bm4_tglut_4sg_nr2         = compile_pso(dev, fastLib, @"kont_msl_q2t_gemm_bm4_tglut_4sg_nr2");
+                    g_metal_rt.pso_q2t_fused_swiglu_bm4_tglut_4sg_nr1 = compile_pso(dev, fastLib, @"kont_msl_q2t_fused_swiglu_bm4_tglut_4sg_nr1");
+                } else {
+                    fprintf(stderr, "kontinuum_metal: Wave B4 FastCommodity MSL compile error: %s\n",
+                            fastErr ? [[fastErr localizedDescription] UTF8String] : "unknown");
+                }
             }
             g_metal_rt.pso_gemm_f16_8x32             = compile_pso(dev, lib, @"kont_msl_gemm_f16_0ulp_8x32");
             g_metal_rt.pso_gemm_f16_8x64             = compile_pso(dev, lib, @"kont_msl_gemm_f16_0ulp_8x64");
@@ -261,7 +286,13 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 !g_metal_rt.pso_q2t_gemm_0ulp_b4 || !g_metal_rt.pso_q2t_fused_swiglu_b1 ||
                 !g_metal_rt.pso_q2t_fused_swiglu_0ulp_b4 || !g_metal_rt.pso_q2t_fused_multi_b1 ||
                 !g_metal_rt.pso_q2t_amx_8x64_dirA || !g_metal_rt.pso_q2t_amx_64x64_dirA ||
-                !g_metal_rt.pso_q2t_amx_8x16_bk64_1sg || !g_metal_rt.pso_q2t_amx_16x16_bk64_1sg) ext_tiled_ok = 0;
+                !g_metal_rt.pso_q2t_amx_8x16_bk64_1sg || !g_metal_rt.pso_q2t_amx_16x16_bk64_1sg ||
+                !g_metal_rt.pso_q2t_gemv_b1_tglut_4sg_nr2 || !g_metal_rt.pso_q2t_gemv_b1_tglut_2sg_nr4 ||
+                !g_metal_rt.pso_q2t_fused_swiglu_b1_tglut_4sg_nr4 || !g_metal_rt.pso_q2t_fused_multi_b1_tglut_4sg_nr2 ||
+                !g_metal_rt.pso_ptq1_gemv_b1_tglut_4sg_nr2 || !g_metal_rt.pso_ptq1_fused_swiglu_b1_tglut_4sg_nr2 ||
+                !g_metal_rt.pso_ptq1_fused_multi_b1_tglut_4sg_nr2 ||
+                !g_metal_rt.pso_q2t_gemm_bm4_tglut_4sg_nr2 ||
+                !g_metal_rt.pso_q2t_fused_swiglu_bm4_tglut_4sg_nr1) ext_tiled_ok = 0;
 
             if (!ext_tiled_ok ||
                 !g_metal_rt.pso_embed || !g_metal_rt.pso_embed_f16 || !g_metal_rt.pso_embed_q4 ||

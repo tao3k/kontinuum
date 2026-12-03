@@ -560,9 +560,11 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                         id<MTLBuffer> ws[3] = { ml->wq, ml->wk, ml->wv };
                         uint64_t      wo[3] = { ml->wq_off, ml->wk_off, ml->wv_off };
                         id<MTLBuffer> cs[3] = { mc->buf_Q, mc->buf_K, mc->buf_V };
+                        kont_dtype_t dts[3] = { ml->wq_dt, ml->wk_dt, ml->wv_dt };
                         uint32_t ns[3]      = { H, KV, KV };
-                        if (!qkv_q2t || !kont_metal_q2t_encode_fused_multi_b1_off(rt, mc, ensure_enc(cb, &active_enc),
-                                                                                  mc->buf_XB, 3u, ws, wo, cs, ns, B, H)) {
+                        if ((!qkv_q2t && !(B == 1u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm))) ||
+                            !kont_metal_q2t_encode_fused_multi_b1_off(rt, mc, ensure_enc(cb, &active_enc),
+                                                                      mc->buf_XB, 3u, ws, wo, cs, dts, ns, B, H, deterministic_gemm)) {
                             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wq, ml->wq_off, mc->buf_Q, ml->wq_dt, ml->wq_scale_off, B, H,  H, deterministic_gemm);
                             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wk, ml->wk_off, mc->buf_K, ml->wk_dt, ml->wk_scale_off, B, KV, H, deterministic_gemm);
                             encode_gemm(rt, mc, cb, &active_enc, mc->buf_XB, ml->wv, ml->wv_off, mc->buf_V, ml->wv_dt, ml->wv_scale_off, B, KV, H, deterministic_gemm);
@@ -713,7 +715,8 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                     break;
                 case KONT_GRAPH_OP_DENSE_SWIGLU_FFN: {
                     const int ffn_q2t = (ml->w_gate_dt == KONT_DTYPE_PTQ1_0 && ml->w_up_dt == KONT_DTYPE_PTQ1_0 &&
-                                         kont_metal_q2t_lookup_off(mc, ml->w_gate, ml->w_gate_off, F, H, NULL) != nil);
+                                         (kont_metal_q2t_lookup_off(mc, ml->w_gate, ml->w_gate_off, F, H, NULL) != nil ||
+                                          (B == 1u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm))));
                     if (ffn_q2t &&
                         kont_metal_q2t_encode_fused_swiglu_off(rt, mc, ensure_enc(cb, &active_enc),
                                                                mc->buf_XB, ml->w_gate, ml->w_gate_off,

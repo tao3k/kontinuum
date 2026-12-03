@@ -25,7 +25,7 @@ bench-smp script workers="8" model_dir=".cache/models/Qwen2.5-3B-Instruct" dtype
       DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -exe \
       -cc-options "-I{{ justfile_directory() }}/csrc/include" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}" \
       -o "$out_bin" "{{ script }}"; \
     KONTINUUM_WORKERS="{{ workers }}" KONTINUUM_MODEL_DIR="{{ model_dir }}" \
       KONTINUUM_DTYPE="{{ dtype }}" KONTINUUM_BACKEND="{{ backend }}" \

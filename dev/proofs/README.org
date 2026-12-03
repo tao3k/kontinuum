@@ -73,7 +73,9 @@ under [[file:../../init.ss][init.ss]].
   [[file:lean/Ptq1AlgebraicCollapseAndRoofline.lean][Ptq1AlgebraicCollapseAndRoofline.lean]] (8 theorems: =ptq1_algebraic_floor_trit_identity_all_256=, =ptq1_algebraic_telescoping_dot_exact=, =ptq1_fp32_exactness_and_zero_lut_bound=, =ptq1_8lane_uniform_work_and_bijection=, =ptq1_dual_regime_custody_and_sram_bounds=, =deltanet_d128_register_resident_dram_dominance=, =qwen35_gdn_v_perm_involution_and_bijection=, =qwen38_27b_concurrent_cow_stress_ceiling_and_drain=),
   [[file:lean/Ptq1Q2tBijectionAndServeDag.lean][Ptq1Q2tBijectionAndServeDag.lean]] (7 theorems),
   [[file:lean/MmapZeroCopyAndDecoupledSsmPool.lean][MmapZeroCopyAndDecoupledSsmPool.lean]] (7 theorems: =mmap_zero_copy_offset_bounds_and_alignment=, =decoupled_ssm_pool_kv_block_reduction_27b=, =q8_0_split_soa_ssm_exact_layout_and_reduction=, =prefix_bound_ssm_gpu_residency_and_reclaim_exact=, =race_free_gen_bump_madvise_before_cas_zero=, =wave_b1_dag_flags_and_shrunk_ssm_audit_custody=, =total_27b_4k_unified_ram_below_6gb_ceiling=), and
-  [[file:lean/LoopedSelfSpecAndDynamicDepth.lean][LoopedSelfSpecAndDynamicDepth.lean]] (6 theorems: =zero_refold_pass_switch_preserves_fold_epoch=, =looped_self_spec_exact_serial_equivalence=, =decoupled_ssm_cross_block_spec_rewind_preservation=, =srfi226_dynamic_depth_escalation_and_watermark=, =zero_extra_weight_ram_and_optional_mtp=, =dynamic_depth_and_lineage_speedup_dominance=) prove 295+ unbounded algebraic,
+  [[file:lean/LoopedSelfSpecAndDynamicDepth.lean][LoopedSelfSpecAndDynamicDepth.lean]] (6 theorems: =zero_refold_pass_switch_preserves_fold_epoch=, =looped_self_spec_exact_serial_equivalence=, =decoupled_ssm_cross_block_spec_rewind_preservation=, =srfi226_dynamic_depth_escalation_and_watermark=, =zero_extra_weight_ram_and_optional_mtp=, =dynamic_depth_and_lineage_speedup_dominance=),
+  [[file:lean/Q2tMmapAndPreludeCore0Skip.lean][Q2tMmapAndPreludeCore0Skip.lean]] (6 theorems), and
+  [[file:lean/Ptq1Q2tB1TgLutRoofline.lean][Ptq1Q2tB1TgLutRoofline.lean]] (6 theorems: =b1_tglut_audit0ulp_and_dag_bit11_fail_closed=, =q2t_256_lut_decode_exact_and_2kb_sram_bound=, =ptq1_256_5trit_lut_bijection_and_2560b_sram_bound=, =ssm_f32_ab_96tg_kpar_batch_invariance_and_occupancy=, =fwht_bitmask_index_bijection_exact=, =wave_b4_zero_extra_weight_ram_and_bandwidth_dominance=) prove 341+ unbounded algebraic,
   transactional, GPU-pipeline, fused-kernel, pluggable-engine ABI,
   C4 graph-native KV, hierarchical prefix-tree, multi-branch speculative COW
   tree, adaptive break-even cutoff, 2×2 Amdahl composition, lineage-clustered
@@ -1050,6 +1052,20 @@ under [[file:../../init.ss][init.ss]].
   - [[file:cbmc/dfa-state-mask-cas-pso/harness.c][dfa-state-mask-cas-pso]] (=--mm pso=, 4 negative mutants: =MUTANT_DROP_CAS_LOSER_FREE=, =MUTANT_SKIP_VOCAB_MISMATCH_CHECK=, =MUTANT_ALLOW_SPECIAL_ON_OOM=, =MUTANT_UNBOUNDED_DFA_STATES=).
   - [[file:cbmc/cuda-lineage-mla-c11/harness.c][cuda-lineage-mla-c11]] (4 negative mutants: =MUTANT_MLA_UNBOUNDED_SMEM=, =MUTANT_MLA_MIX_LINEAGE=, =MUTANT_MLA_ALLOW_SPARSE_TOPK=, =MUTANT_MLA_UNDERCOUNT_SAVED_SLABS=).
   - [[file:cbmc/scheme-dag-desc-c11/harness.c][scheme-dag-desc-c11]] (extended with symbolic CUDA Lineage-Batched Flash-MLA bit-27 =Audit0ULP=-safe predicate & unknown-bit rejection advanced to bit 28).
+
+** Apple Silicon 27B Roofline TG-LUT (=B=1= & Coalesced =BM=4= =B=2..8=), 0-ULP 96-TG Fused =F32= =ssm_a+b= & SIMD-Shuffle FWHT (Wave B4, =ptq1-q2t-b1-tglut-custody=)
+- Clean spec: [[file:quint/ptq1-q2t-b1-tglut-custody/ptq1_q2t_b1_tglut_custody.qnt][ptq1_q2t_b1_tglut_custody.qnt]]
+- Adversarial fault-injection suite: [[file:quint/ptq1-q2t-b1-tglut-custody/ptq1_q2t_b1_tglut_custody_adversarial.qnt][ptq1_q2t_b1_tglut_custody_adversarial.qnt]]
+- Interface-Mounted =PureCAS.= FunFlow proof unit: [[file:quint/ptq1-q2t-b1-tglut-custody/interface.ss][interface.ss]] (=just verify-formal-unit ptq1-q2t-b1-tglut-custody=).
+- Checked safety invariants (=invAll=, 6 core invariants, 6/6 adversarial & positive tests including 5 negative-control mutants, 2,000 traces x 25 steps 0 violations):
+  =invFastMathLibStrictlyIsolated=, =invTgLutSramAndZeroExtraWeightRam=, =invLutBijectionExact=,
+  =invSsmF32Ab0UlpAndAligned=, =invFwhtSimdBitmask0Ulp=, =invAudit0UlpNeverTouchedFastMath=.
+- Accompanying Lean 4 proofs: 6 theorems in [[file:lean/Ptq1Q2tB1TgLutRoofline.lean][Ptq1Q2tB1TgLutRoofline.lean]] (zero imports, =-DwarningAsError=true=, 0 warnings, 0 =sorry=):
+  =b1_tglut_audit0ulp_and_dag_bit11_fail_closed=, =q2t_256_lut_decode_exact_and_2kb_sram_bound=,
+  =ptq1_256_5trit_lut_bijection_and_2560b_sram_bound=, =ssm_f32_ab_96tg_kpar_batch_invariance_and_occupancy=,
+  =fwht_bitmask_index_bijection_exact=, and =wave_b4_zero_extra_weight_ram_and_bandwidth_dominance=.
+- Accompanying CBMC bit-accurate C11 harness (#38, 4 negative mutants caught with =rc=10= in < 1 s; expanding repository total to 38 harnesses / 142 negative mutants):
+  [[file:cbmc/ptq1-q2t-b1-tglut-c11/harness.c][ptq1-q2t-b1-tglut-c11]] (=MUTANT_ALLOW_TGLUT_IN_AUDIT0ULP=, =MUTANT_ALLOW_TGLUT_WITHOUT_DAG_BIT11=, =MUTANT_WRONG_PTQ1_LUT_5TH_TRIT=, =MUTANT_FWHT_BITMASK_INDEX_BUG=).
 
 * Model-to-Implementation Correspondence
 

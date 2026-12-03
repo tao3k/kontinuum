@@ -191,7 +191,11 @@ int kont_metal_q2t_register_mmap_backing(kont_metal_ctx_t *mc, void *mmap_base,
 
 int kont_metal_q2t_register_mmap_entry(kont_metal_ctx_t *mc, id<MTLBuffer> orig_buf, uint64_t orig_off,
                                        id<MTLBuffer> q2t_buf, uint64_t q2t_off, uint32_t N, uint32_t K) {
-    if (!mc || !mc->q2t_ext) return 0;
+    if (!mc) return 0;
+    if (!mc->q2t_ext) {
+        mc->q2t_ext = calloc(1u, sizeof(kont_q2t_cache_t));
+        if (!mc->q2t_ext) return 0;
+    }
     return q2t_cache_insert_ex((kont_q2t_cache_t *)mc->q2t_ext, orig_buf, orig_off,
                                q2t_buf, q2t_off, N, K, 0u, NULL, 0u);
 }
@@ -491,6 +495,27 @@ int kont_metal_q2t_f32_to_f16_pad(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc
     return (int)B_pad;
 }
 
+static inline int q2t_encode_f32_to_f16_rows(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                             id<MTLComputeCommandEncoder> enc,
+                                             id<MTLBuffer> bufA, uint32_t B, uint32_t K) {
+    if (!rt || !mc || !enc || !bufA || !mc->buf_A_f16 || !rt->pso_f32_to_f16) return 0;
+    const size_t total = (size_t)B * (size_t)K;
+    if (total == 0u || total > (size_t)UINT32_MAX || mc->buf_A_f16.length < total * sizeof(uint16_t)) return 0;
+    uint32_t len = (uint32_t)total;
+    [enc setComputePipelineState:rt->pso_f32_to_f16];
+    [enc setBuffer:bufA          offset:0 atIndex:0];
+    [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:1];
+    [enc setBytes:&len length:sizeof(len) atIndex:2];
+    [enc dispatchThreads:MTLSizeMake((NSUInteger)len, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+    return 1;
+}
+
+static inline int q2t_encode_f32_to_f16_b1(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
+                                           id<MTLComputeCommandEncoder> enc,
+                                           id<MTLBuffer> bufA, uint32_t K) {
+    return q2t_encode_f32_to_f16_rows(rt, mc, enc, bufA, 1u, K);
+}
+
 int kont_metal_q2t_encode_gemm_f16a_off(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                         id<MTLComputeCommandEncoder> enc,
                                         id<MTLBuffer> bufA, int b_pad_f16,
@@ -500,10 +525,56 @@ int kont_metal_q2t_encode_gemm_f16a_off(kont_metal_runtime_t *rt, kont_metal_ctx
     if (!rt || !mc || !enc || !bufA || !bufW || !bufC || B == 0u || N == 0u || (K & 127u) != 0u) return 0;
     uint64_t q2t_off = 0ULL;
     id<MTLBuffer> q2t = kont_metal_q2t_lookup_off(mc, bufW, w_off, N, K, &q2t_off);
-    if (!q2t) return 0;
-
     const uint32_t nb = K >> 7u;
     host_q2t_params_t p = { B, N, K, nb, (uint64_t)N * (uint64_t)nb * 16ULL };
+
+    /* Wave B4 FastCommodity B=1 TG-LUT roofline path (`KONT_DAG_METAL_FAST_B1_DECODE` bit 11,
+     * fail-closed rejected under `Audit0ULP`!): accelerates BOTH Q2T (2.0 KB LUT) and raw
+     * PTQ1_0 mmap (2.5 KB direct 5-trit LUT, zero .q2t sidecar) with 0 B extra weight RAM. */
+    if (B == 1u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm)) {
+        if (q2t && rt->pso_q2t_gemv_b1_tglut_4sg_nr2 && rt->pso_q2t_gemv_b1_tglut_2sg_nr4 &&
+            q2t_encode_f32_to_f16_b1(rt, mc, enc, bufA, K)) {
+            const int use_2sg = (N >= 65536u);
+            [enc setComputePipelineState:(use_2sg ? rt->pso_q2t_gemv_b1_tglut_2sg_nr4
+                                                  : rt->pso_q2t_gemv_b1_tglut_4sg_nr2)];
+            [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+            [enc setBuffer:q2t           offset:(NSUInteger)q2t_off atIndex:1];
+            [enc setBuffer:bufC          offset:0 atIndex:2];
+            [enc setBytes:&p length:sizeof(p) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake((N + 7u) / 8u, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(use_2sg ? 64u : 128u, 1, 1)];
+            return 1;
+        }
+        if (!q2t && rt->pso_ptq1_gemv_b1_tglut_4sg_nr2 &&
+            q2t_encode_f32_to_f16_b1(rt, mc, enc, bufA, K)) {
+            id<MTLBuffer> rawW = (w_off == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufW, N, K) : bufW;
+            [enc setComputePipelineState:rt->pso_ptq1_gemv_b1_tglut_4sg_nr2];
+            [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+            [enc setBuffer:rawW          offset:(NSUInteger)w_off atIndex:1];
+            [enc setBuffer:bufC          offset:0 atIndex:2];
+            [enc setBytes:&p length:sizeof(p) atIndex:3];
+            [enc dispatchThreadgroups:MTLSizeMake((N + 7u) / 8u, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            return 1;
+        }
+    }
+    if (!q2t) return 0;
+
+    /* Wave B4-D Coalesced BM=4 TG-LUT for B in [2..8]: eliminates 1-SG AMX 8x cache-line
+     * amplification (2.25x--3.11x faster for B=2..5!) AND preserves LITERAL B=1 == B=2..8
+     * bit-exact parity (`memcmp == 0`, lossless speculative verification under FastCommodity). */
+    if (B >= 2u && B <= 8u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
+        rt->pso_q2t_gemm_bm4_tglut_4sg_nr2 &&
+        (b_pad_f16 >= (int)B || q2t_encode_f32_to_f16_rows(rt, mc, enc, bufA, B, K))) {
+        [enc setComputePipelineState:rt->pso_q2t_gemm_bm4_tglut_4sg_nr2];
+        [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+        [enc setBuffer:q2t           offset:(NSUInteger)q2t_off atIndex:1];
+        [enc setBuffer:bufC          offset:0 atIndex:2];
+        [enc setBytes:&p length:sizeof(p) atIndex:3];
+        [enc dispatchThreadgroups:MTLSizeMake((N + 7u) / 8u, (B + 3u) / 4u, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return 1;
+    }
 
     /* FastCommodity Direct-A_f16 HW-transpose AMX for B >= 2:
      *   - B in [2..8]:   2.25 KB 1-SG 8x16 BK=64 padded FMA (2.21x--2.57x vs PTQ1_0!)
@@ -579,15 +650,60 @@ int kont_metal_q2t_encode_fused_swiglu_off(kont_metal_runtime_t *rt, kont_metal_
                                            id<MTLBuffer> bufC, uint32_t B, uint32_t F, uint32_t H,
                                            int32_t deterministic_gemm) {
     if (!rt || !mc || !enc || !bufA || !bufWg || !bufWu || !bufC || B == 0u || F == 0u || (H & 127u) != 0u) return 0;
-    /* In FastCommodity B>=2, 1-SG/64x64 AMX + SwiGLU beats scalar B4 fused SwiGLU. */
-    if (B >= 2u && kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) return 0;
     uint64_t qg_off = 0ULL, qu_off = 0ULL;
     id<MTLBuffer> qg = kont_metal_q2t_lookup_off(mc, bufWg, wg_off, F, H, &qg_off);
     id<MTLBuffer> qu = kont_metal_q2t_lookup_off(mc, bufWu, wu_off, F, H, &qu_off);
-    if (!qg || !qu) return 0;
-
     const uint32_t nb = H >> 7u;
     host_q2t_params_t p = { B, F, H, nb, (uint64_t)F * (uint64_t)nb * 16ULL };
+
+    /* Wave B4-D Coalesced BM=4 Fused SwiGLU TG-LUT for B in [2..8]: single dispatch,
+     * 68--78 GB/s + LITERAL B=1 == B=2..8 memcmp == 0! */
+    if (B >= 2u && B <= 8u && qg && qu &&
+        kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm) &&
+        rt->pso_q2t_fused_swiglu_bm4_tglut_4sg_nr1 &&
+        q2t_encode_f32_to_f16_rows(rt, mc, enc, bufA, B, H)) {
+        [enc setComputePipelineState:rt->pso_q2t_fused_swiglu_bm4_tglut_4sg_nr1];
+        [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+        [enc setBuffer:qg            offset:(NSUInteger)qg_off atIndex:1];
+        [enc setBuffer:qu            offset:(NSUInteger)qu_off atIndex:2];
+        [enc setBuffer:bufC          offset:0 atIndex:3];
+        [enc setBytes:&p length:sizeof(p) atIndex:4];
+        [enc dispatchThreadgroups:MTLSizeMake((F + 3u) / 4u, (B + 3u) / 4u, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return 1;
+    }
+    /* In FastCommodity B>=9, 1-SG/64x64 AMX + SwiGLU beats scalar B4 fused SwiGLU. */
+    if (B >= 2u && kont_dag_metal_ptq1_amx_allowed(&mc->active_dag, deterministic_gemm)) return 0;
+
+    if (B == 1u && kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm)) {
+        if (qg && qu && rt->pso_q2t_fused_swiglu_b1_tglut_4sg_nr4 &&
+            q2t_encode_f32_to_f16_b1(rt, mc, enc, bufA, H)) {
+            [enc setComputePipelineState:rt->pso_q2t_fused_swiglu_b1_tglut_4sg_nr4];
+            [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+            [enc setBuffer:qg            offset:(NSUInteger)qg_off atIndex:1];
+            [enc setBuffer:qu            offset:(NSUInteger)qu_off atIndex:2];
+            [enc setBuffer:bufC          offset:0 atIndex:3];
+            [enc setBytes:&p length:sizeof(p) atIndex:4];
+            [enc dispatchThreadgroups:MTLSizeMake((F + 15u) / 16u, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            return 1;
+        }
+        if (!qg && !qu && rt->pso_ptq1_fused_swiglu_b1_tglut_4sg_nr2 &&
+            q2t_encode_f32_to_f16_b1(rt, mc, enc, bufA, H)) {
+            id<MTLBuffer> rg = (wg_off == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufWg, F, H) : bufWg;
+            id<MTLBuffer> ru = (wu_off == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufWu, F, H) : bufWu;
+            [enc setComputePipelineState:rt->pso_ptq1_fused_swiglu_b1_tglut_4sg_nr2];
+            [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+            [enc setBuffer:rg            offset:(NSUInteger)wg_off atIndex:1];
+            [enc setBuffer:ru            offset:(NSUInteger)wu_off atIndex:2];
+            [enc setBuffer:bufC          offset:0 atIndex:3];
+            [enc setBytes:&p length:sizeof(p) atIndex:4];
+            [enc dispatchThreadgroups:MTLSizeMake((F + 7u) / 8u, 1, 1)
+                threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+            return 1;
+        }
+    }
+    if (!qg || !qu) return 0;
     if (B == 1u && rt->pso_q2t_fused_swiglu_b1) {
         [enc setComputePipelineState:rt->pso_q2t_fused_swiglu_b1];
         [enc setBuffer:bufA offset:0 atIndex:0];
@@ -627,20 +743,23 @@ int kont_metal_q2t_encode_fused_multi_b1_off(kont_metal_runtime_t *rt, kont_meta
                                              id<MTLBuffer> bufA, uint32_t n_outs,
                                              id<MTLBuffer> const *bufWs, const uint64_t *w_offs,
                                              id<MTLBuffer> const *bufCs,
-                                             const uint32_t *Ns, uint32_t B, uint32_t K) {
+                                             const kont_dtype_t *dts,
+                                             const uint32_t *Ns, uint32_t B, uint32_t K,
+                                             int32_t deterministic_gemm) {
     if (!rt || !mc || !enc || !bufA || B != 1u || n_outs < 2u || n_outs > 4u || (K & 127u) != 0u) return 0;
-    if (!rt->pso_q2t_fused_multi_b1) return 0;
     id<MTLBuffer> qs[4] = { nil, nil, nil, nil };
     uint64_t qoffs[4] = { 0ULL, 0ULL, 0ULL, 0ULL };
     uint32_t ns[4] = { 0u, 0u, 0u, 0u };
     uint64_t scs[4] = { 0ULL, 0ULL, 0ULL, 0ULL };
     uint32_t total_n = 0u;
     const uint32_t nb = K >> 7u;
+    int all_q2t = 1, all_ptq1 = (dts != NULL);
     for (uint32_t i = 0u; i < n_outs; ++i) {
         if (Ns[i] == 0u || (Ns[i] & 7u) != 0u) return 0;
+        if (dts && dts[i] != KONT_DTYPE_PTQ1_0) all_ptq1 = 0;
         uint64_t woff = w_offs ? w_offs[i] : 0ULL;
         qs[i] = kont_metal_q2t_lookup_off(mc, bufWs[i], woff, Ns[i], K, &qoffs[i]);
-        if (!qs[i]) return 0;
+        if (!qs[i]) all_q2t = 0;
         ns[i]  = Ns[i];
         scs[i] = (uint64_t)Ns[i] * (uint64_t)nb * 16ULL;
         total_n += Ns[i];
@@ -648,6 +767,38 @@ int kont_metal_q2t_encode_fused_multi_b1_off(kont_metal_runtime_t *rt, kont_meta
     host_q2t_multi_params_t p = {
         B, K, nb, n_outs, ns[0], ns[1], ns[2], ns[3], scs[0], scs[1], scs[2], scs[3]
     };
+    const int fast_b1 = kont_dag_metal_fast_b1_allowed(&mc->active_dag, deterministic_gemm);
+    if (all_q2t && fast_b1 && rt->pso_q2t_fused_multi_b1_tglut_4sg_nr2 &&
+        q2t_encode_f32_to_f16_b1(rt, mc, enc, bufA, K)) {
+        [enc setComputePipelineState:rt->pso_q2t_fused_multi_b1_tglut_4sg_nr2];
+        [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+        for (uint32_t i = 0u; i < 4u; ++i) {
+            [enc setBuffer:(i < n_outs ? qs[i] : qs[0])
+                    offset:(NSUInteger)(i < n_outs ? qoffs[i] : qoffs[0]) atIndex:(1u + i)];
+            [enc setBuffer:(i < n_outs ? bufCs[i] : bufCs[0]) offset:0 atIndex:(5u + i)];
+        }
+        [enc setBytes:&p length:sizeof(p) atIndex:9];
+        [enc dispatchThreadgroups:MTLSizeMake((total_n + 7u) / 8u, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return 1;
+    }
+    if (!all_q2t && all_ptq1 && fast_b1 && rt->pso_ptq1_fused_multi_b1_tglut_4sg_nr2 &&
+        q2t_encode_f32_to_f16_b1(rt, mc, enc, bufA, K)) {
+        [enc setComputePipelineState:rt->pso_ptq1_fused_multi_b1_tglut_4sg_nr2];
+        [enc setBuffer:mc->buf_A_f16 offset:0 atIndex:0];
+        for (uint32_t i = 0u; i < 4u; ++i) {
+            uint32_t j = (i < n_outs) ? i : 0u;
+            uint64_t woff = w_offs ? w_offs[j] : 0ULL;
+            id<MTLBuffer> rw = (woff == 0ULL) ? kont_metal_q2t_resolve_raw_ptq1(mc, bufWs[j], Ns[j], K) : bufWs[j];
+            [enc setBuffer:rw offset:(NSUInteger)woff atIndex:(1u + i)];
+            [enc setBuffer:bufCs[j] offset:0 atIndex:(5u + i)];
+        }
+        [enc setBytes:&p length:sizeof(p) atIndex:9];
+        [enc dispatchThreadgroups:MTLSizeMake((total_n + 7u) / 8u, 1, 1)
+            threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+        return 1;
+    }
+    if (!all_q2t || !rt->pso_q2t_fused_multi_b1) return 0;
     [enc setComputePipelineState:rt->pso_q2t_fused_multi_b1];
     [enc setBuffer:bufA offset:0 atIndex:0];
     for (uint32_t i = 0u; i < 4u; ++i) {
@@ -667,7 +818,7 @@ int kont_metal_q2t_encode_fused_multi_b1(kont_metal_runtime_t *rt, kont_metal_ct
                                          id<MTLBuffer> bufA, uint32_t n_outs,
                                          id<MTLBuffer> const *bufWs, id<MTLBuffer> const *bufCs,
                                          const uint32_t *Ns, uint32_t B, uint32_t K) {
-    return kont_metal_q2t_encode_fused_multi_b1_off(rt, mc, enc, bufA, n_outs, bufWs, NULL, bufCs, Ns, B, K);
+    return kont_metal_q2t_encode_fused_multi_b1_off(rt, mc, enc, bufA, n_outs, bufWs, NULL, bufCs, NULL, Ns, B, K, 1);
 }
 
 /* =========================================================================

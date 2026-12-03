@@ -223,7 +223,7 @@ build-smp-libs: build-smp-ffi
     GERBIL_PATH="{{ smp_gerbil_path }}" GERBIL_HOME="{{ smp_gerbil_home }}" GERBIL_GSC="{{ smp_gsc_bin }}" DYLD_FALLBACK_LIBRARY_PATH="{{ smp_gerbil_home }}/lib" GERBIL_LOADPATH="{{ smp_lib_dir }}" {{ darwin_env }} \
       "{{ smp_gerbil_bin }}/gxc" -O -d "{{ smp_lib_dir }}" \
       -cc-options "-I{{ justfile_directory() }}/csrc/include -D___SINGLE_HOST_LIMIT=512" \
-      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate -Wl,-rpath,{{ native_runtime_dir }}{{ smp_rpath }}" \
+      -ld-options "-L{{ native_runtime_dir }} -lkontinuum_substrate" \
       benchmarks/lib/common.ss benchmarks/lib/adaptive-scheduler.ss benchmarks/lib/compare-tree-workloads.ss benchmarks/lib/compare-agent-workloads.ss benchmarks/lib/metal-mvp0-workloads.ss benchmarks/lib/smp-fork-baselines.ss
 
 # Gate G1 (Linux): Build audited NVIDIA CUDA VMM + 0-ULP FP16/Q4_0 backend on Linux+NVCC hosts (H100/B200).

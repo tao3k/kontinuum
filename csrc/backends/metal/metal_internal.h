@@ -73,6 +73,17 @@ typedef struct {
     id<MTLComputePipelineState> pso_q2t_amx_64x64_dirA;
     id<MTLComputePipelineState> pso_q2t_amx_8x16_bk64_1sg;
     id<MTLComputePipelineState> pso_q2t_amx_16x16_bk64_1sg;
+    /* Wave B4 FastCommodity-only (`fastMathEnabled = YES`, KONT_DAG_METAL_FAST_B1_DECODE)
+     * B=1 TG-LUT roofline kernels (`shaders_ptq1_b1_fast.h`, strictly forbidden under Audit0ULP). */
+    id<MTLComputePipelineState> pso_q2t_gemv_b1_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_q2t_gemv_b1_tglut_2sg_nr4;
+    id<MTLComputePipelineState> pso_q2t_fused_swiglu_b1_tglut_4sg_nr4;
+    id<MTLComputePipelineState> pso_q2t_fused_multi_b1_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_ptq1_gemv_b1_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_ptq1_fused_swiglu_b1_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_ptq1_fused_multi_b1_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_q2t_gemm_bm4_tglut_4sg_nr2;
+    id<MTLComputePipelineState> pso_q2t_fused_swiglu_bm4_tglut_4sg_nr1;
     id<MTLComputePipelineState> pso_gemm_f16_8x32;
     id<MTLComputePipelineState> pso_gemm_f16_8x64;
     id<MTLComputePipelineState> pso_gemm_f16_16x64;
@@ -636,7 +647,9 @@ int           kont_metal_q2t_encode_fused_multi_b1_off(kont_metal_runtime_t *rt,
                                                        id<MTLBuffer> bufA, uint32_t n_outs,
                                                        id<MTLBuffer> const *bufWs, const uint64_t *w_offs,
                                                        id<MTLBuffer> const *bufCs,
-                                                       const uint32_t *Ns, uint32_t B, uint32_t K);
+                                                       const kont_dtype_t *dts,
+                                                       const uint32_t *Ns, uint32_t B, uint32_t K,
+                                                       int32_t deterministic_gemm);
 int           kont_metal_q2t_encode_fused_multi_b1(kont_metal_runtime_t *rt, kont_metal_ctx_t *mc,
                                                    id<MTLComputeCommandEncoder> enc,
                                                    id<MTLBuffer> bufA, uint32_t n_outs,

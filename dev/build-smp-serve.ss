@@ -94,9 +94,11 @@
          (deps-file   (or (getenv "KONTINUUM_SMP_BUILD_DEPS" #f)
                           (string-append libdir "/smp-serve-build-deps")))
          (runtime-dir (or (getenv "KONTINUUM_NATIVE_RUNTIME_DIR" #f) ".gerbil/runtime"))
-         (smp-rpath   (or (getenv "KONTINUUM_SMP_RPATH" #f) ""))
          (cc-opts     (string-append "-I" srcdir "/csrc/include -D___SINGLE_HOST_LIMIT=512"))
          (ld-opts     (string-append "-L" runtime-dir " -lkontinuum_substrate"))
+         ;; Emit -rpath once on the final executable only (never on library .ldd files,
+         ;; and omit GERBIL_HOME/lib since gxc#gerbil-rpath already injects it — avoids
+         ;; Apple ld64 `duplicate -rpath` warnings).
          (exe-ld-opts (string-append "-L" runtime-dir " -lkontinuum_substrate -Wl,-rpath," runtime-dir))
          (mk-ffi      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts "-ld-options" ,ld-opts)))
          (mk-mod      (lambda (m) `(gxc: ,m "-cc-options" ,cc-opts)))

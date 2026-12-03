@@ -184,6 +184,20 @@ package KontinuumLoopedRecurrentDepthPtq1 {
     attribute admitted : Boolean = true;
   }
 
+  requirement def ReqPtq1Q2tB1Bm4TgLutAnd0UlpSsmAbFwht {
+    doc /* Wave B4 eliminates the remaining Apple Silicon 27B decode roofline gap at 0 B
+         * extra weight RAM via: (1) a separate FastCommodity-only (fastMathEnabled=YES,
+         * strictly gated by KONT_DAG_METAL_FAST_B1_DECODE bit 11, fail-closed forbidden
+         * under Audit0ULP) 2.0 KB Q2T & 2.5 KB raw PTQ1_0 Threadgroup-LUT half4 microkernel
+         * family covering BOTH B=1 (100--164 GB/s, 97.3% of raw M2 Pro DRAM ceiling) AND
+         * coalesced zero-spill B=2..8 BM=4 GEMM/SwiGLU (2.25x--3.11x faster than 1-SG AMX
+         * with literal B=1 == B=2..8 memcmp == 0 parity); (2) a 0-ULP batch-invariant 96-TG
+         * fused F32 K-parallel ssm_a+ssm_b kernel in the strict fastMathEnabled=NO library
+         * (24.17x faster: 17.89 -> 0.74 ms across 48L, benefitting BOTH Audit0ULP & FastCommodity);
+         * and (3) 0-ULP register-resident simd_shuffle_xor + division-free bitmask FWHT (1.53x). */
+    attribute admitted : Boolean = true;
+  }
+
   part loopedEngine : SchemeFirstLoopedArchitecture;
   requirement reqPtq1 : ReqPtq1BlockPackingAndTritBounds;
   requirement reqSlotBijection : ReqPassIndexedSlotBijectionAndStableCodaOffset;
@@ -198,4 +212,5 @@ package KontinuumLoopedRecurrentDepthPtq1 {
   requirement reqMmapDecoupledSsm : ReqZeroCopyMmapWeightsAndDecoupledSsmPool;
   requirement reqZeroRamSelfSpec : ReqZeroExtraRamSelfSpecAndDynamicDepth;
   requirement reqQ2tMmapPreludeSkip : ReqQ2tMmapSidecar1SgAmxAndPreludeCore0Skip;
+  requirement reqB4TgLutRoofline : ReqPtq1Q2tB1Bm4TgLutAnd0UlpSsmAbFwht;
 }

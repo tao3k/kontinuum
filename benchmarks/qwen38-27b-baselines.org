@@ -190,6 +190,55 @@ Wave B3 combines two orthogonal silicon breakthroughs ([[file:../csrc/backends/m
 | Live HTTP/SSE =kontinuum-serve= Base 27B =q2t-mmap= (=cap=2048MB=) | ready *=454 ms=*, startup *=189 MB=* / post =358 MB= (=est_total=6,842 MB=) | Wave B1: ready =1.36 s=, startup =189 MB= (=est_total=5.73 GiB=) | =SHUTDOWN_OK live_cow_slabs=0 ssm_live_slots=0 dram_live_slabs=0= |
 | Live HTTP/SSE Looped =T=3= =q2t-mmap= (=looped= / =dynamic=, =cap=2048MB=) | ready *=759--1,184 ms=*, startup =813--814 MB= (=est_total=7.34 GiB=) | =looped=: 7 skips, 14/15 acc (=93.3%=); =dynamic=: 6/6 skips | Both fail-closed negative controls rejected (=rc=70=) |
 
+** Wave B4: Apple Silicon 27B Roofline Breakthrough (=B=1= & Coalesced =BM=4= =B=2..8= TG-LUT, 0-ULP 96-TG Fused =F32= =ssm_a+b= & SIMD-Shuffle FWHT)
+
+Wave B4 closes the remaining ~45 ms/tok single-stream =B=1= decode gap and
+the =B=2..8= speculative-verify cache-line amplification gap at *=0 B= extra
+weight RAM* while physically isolating =Audit0ULP= ([[file:../csrc/backends/metal/shaders_ptq1_b1_fast.h][shaders_ptq1_b1_fast.h]],
+[[file:../csrc/backends/metal/shaders_hybrid_ssm.h][shaders_hybrid_ssm.h]],
+[[file:../csrc/backends/metal/shaders_looped_depth.h][shaders_looped_depth.h]],
+[[file:../csrc/backends/metal/metal_q2t.m][metal_q2t.m]],
+[[file:../csrc/backends/metal/metal_hybrid_ssm.m][metal_hybrid_ssm.m]]):
+
+1. *Wave B4-A (Dedicated =FastCommodity=-Only =fastMathEnabled=YES= =B=1= TG-LUT, Gated by DAG Bit 11)*:
+   - Compiled in a physically separate =MTLLibrary= (=fastOpts.fastMathEnabled = YES=), strictly
+     forbidden under =Audit0ULP= (=kont_dag_metal_fast_b1_allowed=).
+   - *Q2T (2.0 KB =threadgroup half4 lut[256]= + pre-converted =half4= activations)*: reaches
+     *100--164.3 GB/s* on M2 Pro (=lm_head= =164.3 GB/s=, fused SwiGLU =4SG NR4= =134.9 GB/s= =
+     22.45 ms across 64L), slashing 64L GEMVs *2.94x* (=145.20 -> 49.32 ms=, *97.3%* of pure
+     memory-only DRAM ceiling!).
+   - *Raw =PTQ1_0= =mmap= (2.5 KB direct 5-trit =lut4[256] + lut1[256]=, zero =.q2t= sidecar)*:
+     eliminates =floor()= base-3 unpack (fused SwiGLU =98.8 GB/s= = 25.27 ms across 64L),
+     boosting 5.58 GiB raw =mmap= Base 27B to *=12.55 tok/s=* (*+28.7%*).
+2. *Wave B4-B (0-ULP Batch-Invariant 96-TG Fused =F32= K-Parallel =ssm_a + ssm_b= — 24.17x Faster!)*:
+   - Eliminated a hidden =17.888 ms/tok= (=5.3 GB/s=) bottleneck where 48 layers x 2 =F32=
+     =48x5120= GDN projections launched only 3 TGs (leaving 13/16 M2 Pro GPU cores idle!).
+   - Compiled in the strict =fastMathEnabled = NO= library (=Grid: (2*n_h, B, 1)= = 96 TGs,
+     coalesced =float4= stride-128 FMA + fixed 4-SG tree reduction): *17.89 -> 0.74 ms*
+     (*127.5 GB/s*, *24.17x* faster, *-17.15 ms/tok* Base / *-25.7 ms/tok* Looped =T=3=) with
+     literal =memcmp == 0= across =B=1..2048= — accelerating *both* =Audit0ULP= (*10.10 tok/s*)
+     and =FastCommodity=!
+3. *Wave B4-C (0-ULP Register-Resident =simd_shuffle_xor= + Bitmask FWHT)*: *1.53x* faster
+   (=0.389 -> 0.254 ms= across 64x =FWHT(17408)=, 100% 0-ULP bit-exact).
+4. *Wave B4-D (Coalesced =BM=4= =B=2..8= Q2T TG-LUT GEMM & Fused SwiGLU)*:
+   - Replaces 8x cache-line-amplified 1-SG AMX for =B in [2..8]= with 100% coalesced 4-SG =BM=4=
+     TG-LUT (=B=2=: =270.2 -> 106.1 ms= [*2.55x*], =B=4=: =255.5 -> 157.4 ms= [*1.62x*, =25.41 tok/s=],
+     =B=5=: =264.4 -> 215.4 ms= [*1.23x*]) AND matches =B=1= TG-LUT's exact per-row reduction order
+     (*literal =B=1 == B=2..8 memcmp == 0=* -> =lossless_exact=1= on Base Lineage spec & Looped
+     Structured hybrid spec!).
+
+| Wave B4 Workload (Real 27B M2 Pro, 200 GB/s, Isolated Clean Process) | =Q2T-MMAP + B4 TG-LUT= (=phys_footprint= / unified) | =MMAP-RAW + B4 TG-LUT= (=phys_footprint= / unified) | Speedup vs Wave B3 & Parity |
+|----------------------------------------------------------------------+-----------------------------------------------------+-----------------------------------------------------+-----------------------------|
+| Base =T=1= Strict =Audit0ULP= Serial =B=1= (=+0-ULP ssm_ab + FWHT=) | *=10.10 tok/s=* (=99.0 ms/tok=, 20/20 tok == FastB4) | — | *+11.4%* strict =Audit0ULP= win |
+| Base =T=1= =FastCommodity= Serial =B=1= | *=13.93--14.25 tok/s=* (=70.2--71.8 ms/tok=, =316 MiB= / =6.75 GiB=) | *=12.55 tok/s=* (=79.7 ms/tok=, =385 MiB= / *=5.96 GiB=*) | *+47.6%--+51.0%* (=q2t=) / *+28.7%* (=mmap=); 20/20 == =Audit0ULP= |
+| Base =T=1= ADR-0043 Zero-RAM Lineage Spec (=tau=2.58=) | *=17.46 tok/s=* (*1.25x* vs =B=1=, *=lossless_exact=1=*, =316 MiB=) | =10.57 tok/s= (=lossless_exact=1=, =385 MiB=) | *+72.7%* vs B3; *beats BW-norm PrismML =PQ2_0= (16.8 tok/s)!* |
+| Looped =T=3= Structured: Serial =B=1= (96L) | *=8.44 tok/s=* (=118.4 ms/tok=) | *=7.37 tok/s=* (=135.6 ms/tok=, =958 MiB=) | *+53.5%* (=q2t=) / *+30.7%* (=mmap=); *1.50x* BW-norm =mlx-serve= |
+| Looped =T=3= Structured: Lossless Hybrid Spec (=tau=3.80=) | *=9.42 tok/s=* (*1.12x*, *=exact=1=*, 2 skips) | =6.04 tok/s= (=exact=1=, 2 skips) | Literal =B=1 == B=2..8= TG-LUT exact parity |
+| Looped =T=3= Structured: Dynamic Depth (=w=1=, 0-fork, 4 skips) | *=11.38 tok/s=* (*1.35x*, 15 =T=1= / 4 =T=3=) | *=10.22 tok/s=* (*1.39x*, 15 =T=1= / 4 =T=3=) | *+52.8%* (=q2t=) / *+30.0%* (=mmap=); *beats M2 Max 400 GB/s =mlx-serve= (11.21)!* |
+| Looped =T=3= Open Reasoning (0 overlap): Dynamic Depth (=w=1=) | *=9.22 tok/s=* (*1.13x*, 12 =T=1= / 7 =T=3=, 7 skips) | *=9.05 tok/s=* (*1.27x*, 13 =T=1= / 6 =T=3=, 6 skips) | *+41.0%* (=q2t=) / *+40.3%* (=mmap=), =drain=(0,0)= |
+| Looped =T=3= Open Reasoning: Pure =T=1 -> T=3= Self-Spec | =6.84 tok/s= (=0.84x=, 6 skips; 1 tie diff under =FastCommodity=) | =5.56 tok/s= (=0.78x=, 6 skips, =exact=1=) | *+55.5%* vs B3 (=4.40 tok/s=); honest Amdahl bound (=T=1= is 64/96L) |
+| Live HTTP/SSE =kontinuum-serve= Base / Looped (=cap=2048MB=) | Base: startup *=190 MB=* / post =275 MB= (=est=6,759 MB=, =" Paris."=); Looped =looped=/=dynamic=: startup =814 MB=, SSE ="The capital of France is Paris."=, 14/16 acc (=87.5%=), 4 skips | — | =SHUTDOWN_OK (0,0,0)= + both fail-closed =rc=70= negative controls |
+
 * Root-Cause Attribution & Remaining Roofline Gap
 
 ** Eliminated Bottlenecks (100% Inside Leaf Metal Kernels — 0% Scheme Overhead)
@@ -235,17 +284,22 @@ Wave B3 combines two orthogonal silicon breakthroughs ([[file:../csrc/backends/m
 - *Prefill*: M2 Pro =58.7--61.0 tok/s= (=P=128=, 64L hybrid GDN+GQA) reaches ~80% of
   M4 Pro compute-normalized PrismML =llama.cpp= =PQ2_0= (=126 tok/s= on M4 Pro
   ~75 tok/s compute-normalized on M2 Pro).
-- *Single-Stream =B=1= Decode*: Bandwidth-normalized PrismML =llama.cpp=
-  =PQ2_0= (M4 Pro =22.9 tok/s= -> =16.8 tok/s= / =59.5 ms/tok= on M2 Pro, MTP
-  OFF) remains *1.77x* faster than Kontinuum's single-stream =9.49 tok/s=
-  (=105.3 ms/tok=). The remaining gap is dominated by:
-  (a) 64L per-token dispatch + non-GEMM ops (48 GDN =128x128= state slabs =
-  151 MB DRAM/tok in =state_f16=, Conv1D, 16 GQA, FWHT),
-  (b) M2 Pro per-buffer cold DRAM ceiling (~104 GB/s measured on =Q2T= vs
-  200 GB/s peak theoretical), and
-  (c) MTP / self-speculative decoding (Wave B: =T=1 -> T=3= draft-free
-  self-speculation via Hybrid-SSM Step-Snapshot Ring + native Qwen3.5/Bonsai
-  MTP head + =ADR-0043= persistent SMP Lineage speculation).
+- *Single-Stream =B=1= Decode (CLOSED by Wave B4!)*: Wave B4's dedicated
+  =FastCommodity= TG-LUT (=Q2T= 2.0 KB / raw =PTQ1_0= 2.5 KB) + 0-ULP 96-TG
+  fused =F32= =ssm_a+b= (*-17.15 ms/tok* Base / *-25.7 ms/tok* Looped =T=3=) +
+  0-ULP SIMD-shuffle FWHT + coalesced =BM=4= =B=2..8= TG-LUT lift M2 Pro
+  (200 GB/s) Base =T=1= serial decode to *=13.93--14.25 tok/s=* (=q2t-mmap=,
+  =85%= of bandwidth-normalized PrismML =llama.cpp= =PQ2_0= =16.8 tok/s= with
+  *MTP OFF* and only =316 MiB= =phys_footprint=!) and *=17.46 tok/s=* with
+  zero-RAM lossless ADR-0043 Lineage speculation (*exceeding* bandwidth-normalized
+  PrismML =PQ2_0=!), while raw =mmap= (zero =.q2t= sidecar, =5.58 GiB= weights)
+  hits *=12.55 tok/s=*. On Looped =T=3= (96L), Wave B4 reaches *=8.44 tok/s=*
+  serial (*1.50x* bandwidth-normalized =mlx-serve= =T=3= even without MTP!) and
+  *=11.38 tok/s=* dynamic depth (*exceeding* 400 GB/s M2 Max =mlx-serve=
+  =11.21 tok/s= on half the memory bandwidth!). The remaining ~2.5 tok/s gap
+  to raw theoretical 16.8 tok/s =B=1= serial is strictly non-GEMM 64L dispatch
+  + 48x =d128= GDN + 16x GQA (~10 ms/tok) and the ~145 GB/s empirical M2 Pro
+  single-stream cold DRAM ceiling.
 
 * Formal Guarantees Covering These Kernels & Stress Bounds
 

@@ -287,7 +287,9 @@ kernel void kont_msl_looped_cd_hidden_0ulp(
     }
 }
 
-/* Exact blockwise signed FWHT (`block` power of 2, <= 1024). 1 TG per (block_idx, row b). */
+/* Exact blockwise signed FWHT (`block` power of 2, <= 1024). 1 TG per (block_idx, row b).
+ * Wave B4: register-resident SIMD-shuffle butterfly for h = 1..16 (zero barriers) +
+ * division-free bitmask indexing for h >= 32 (bit-exact 0-ULP!). */
 kernel void kont_msl_looped_fwht_f32_0ulp(
     device const float*      src    [[buffer(0)]],
     device const float*      signs  [[buffer(1)]],
@@ -295,7 +297,8 @@ kernel void kont_msl_looped_fwht_f32_0ulp(
     constant LoopFwhtParams& p      [[buffer(3)]],
     uint2                    tgp    [[threadgroup_position_in_grid]],
     uint2                    tid2   [[thread_position_in_threadgroup]],
-    uint2                    tgd2   [[threads_per_threadgroup]])
+    uint2                    tgd2   [[threads_per_threadgroup]],
+    uint                     lane   [[thread_index_in_simdgroup]])
 {
     uint blk_idx = tgp.x;
     uint b       = tgp.y;
@@ -308,20 +311,37 @@ kernel void kont_msl_looped_fwht_f32_0ulp(
     uint base_col = blk_idx * p.block;
     ulong row_off = (ulong)b * (ulong)p.width + (ulong)base_col;
 
-    for (uint i = tid; i < p.block; i += tg_size) {
-        float v = src[row_off + i];
-        if (p.inverse == 0u) v *= signs[base_col + i];
-        buf[i] = v;
+    uint h_start = 1u;
+    if (p.block >= 32u && (tg_size & 31u) == 0u) {
+        /* 32-element SIMD butterfly in registers: exact identical add/sub order for h=1..16! */
+        for (uint i = tid; i < p.block; i += tg_size) {
+            float v = src[row_off + i];
+            if (p.inverse == 0u) v *= signs[base_col + i];
+            #pragma unroll
+            for (uint s = 1u; s <= 16u; s <<= 1u) {
+                float o = simd_shuffle_xor(v, s);
+                v = ((lane & s) == 0u) ? (v + o) : (o - v);
+            }
+            buf[i] = v;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        h_start = 32u;
+    } else {
+        for (uint i = tid; i < p.block; i += tg_size) {
+            float v = src[row_off + i];
+            if (p.inverse == 0u) v *= signs[base_col + i];
+            buf[i] = v;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
     }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
 
     uint half_blk = p.block >> 1u;
-    for (uint h = 1u; h < p.block; h <<= 1u) {
+    for (uint h = h_start; h < p.block; h <<= 1u) {
+        uint mask = h - 1u;
         for (uint pair = tid; pair < half_blk; pair += tg_size) {
-            uint group = pair / h;
-            uint pos   = pair % h;
-            uint i0    = group * (h << 1u) + pos;
-            uint i1    = i0 + h;
+            uint pos = pair & mask;
+            uint i0  = ((pair & ~mask) << 1u) | pos;
+            uint i1  = i0 + h;
             float u = buf[i0];
             float v = buf[i1];
             buf[i0] = u + v;
