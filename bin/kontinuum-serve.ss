@@ -24,6 +24,7 @@
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/agent-context-shield
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/spec-pipeline
@@ -190,66 +191,79 @@
                          (req-id (if (and (string? custom-rid) (fx> (string-length custom-rid) 0))
                                    custom-rid
                                    (string-append "kont-" (number->string (now-ms)) "-" (number->string seq-n)))))
-                    (let-values (((dfa-err-tag dfa-err-msg tool-spec rf-spec cdfa dfa-owned?)
-                                  (parse-dfa-and-tools-for-request obj is-chat? contract)))
-                      (if dfa-err-tag
-                        (write-openai-error! resp Bad-Request
-                          dfa-err-msg
-                          "invalid_request_error"
-                          dfa-err-tag)
-                        (let* ((tools-block (and tool-spec (tool-call-spec-tools-prompt-text tool-spec)))
-                               (contract-dig (canonical-contract-digest tool-spec rf-spec))
-                               (base-prompt (cond ((list? msgs)
-                                                   (format-chat-prompt msgs tools-block (c-kont-model-arch-name s.model)))
-                                                  ((string? raw-prompt) raw-prompt)
-                                                  (else "")))
-                               (dfa-handed-off? #f))
-                          (with-catch
-                            (lambda (e)
-                              (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
-                              (write-openai-error! resp Bad-Request
-                                (call-with-output-string (lambda (p) (display-exception e p)))
-                                "invalid_request_error"
-                                "canonical_entrypoint_compile_error"))
-                            (lambda ()
-                              (let-values (((prompt-str c4-receipt eff-sid eff-ttl contaminated?)
-                                            (if (hash-table? ctx-graph)
-                                              (let-values (((g-prompt g-rcpt) (compile-context-graph! ctx-graph ep scope)))
-                                                (values
-                                                  (if (fx> (string-length base-prompt) 0) (string-append g-prompt base-prompt) g-prompt)
-                                                  g-rcpt
-                                                  (or session-id (json-get g-rcpt "session_id"))
-                                                  (or tool-ttl-ms 600000)
-                                                  (eq? (json-get g-rcpt "producer_contaminated") #t)))
-                                              (values base-prompt #f session-id tool-ttl-ms #f)))
-                                           ((spec-w spec-b ad-cut verify-logits? disable-sharing?)
-                                            (parse-spec-options obj req-id)))
-                                (let ((eff-disable-sharing? (or disable-sharing? contaminated?)))
-                                  (if (hash-table? causal-ctx)
-                                    (begin
-                                      (set! dfa-handed-off? #t)
-                                      (serve-causal-req!
-                                        s resp ev-store causal-bypass-hits ep causal-ctx
-                                        is-chat? stream? req-id prompt-str max-toks
-                                        ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                        live-prod-key contaminated? applied-facts
-                                        spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
-                                        tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost scope))
-                                    (begin
-                                      (set! dfa-handed-off? #t)
-                                      (if (fx> n-choices 1)
-                                        (submit-and-serve-multi!
-                                          s resp is-chat? req-id prompt-str max-toks stream? n-choices
-                                          ban-substr eff-sid eff-ttl timeout-ms c4-receipt
-                                          live-prod-key spec-w spec-b ad-cut verify-logits?
-                                          eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                          stop-seqs include-usage? sampling prio-boost scope)
-                                        (submit-and-serve!
-                                          s resp is-chat? req-id prompt-str max-toks stream?
+                    (let-values (((eff-obj reordered-tools?)
+                                  (prepare-agent-shield-tools-obj obj is-chat?)))
+                      (let-values (((dfa-err-tag dfa-err-msg tool-spec rf-spec cdfa dfa-owned?)
+                                    (parse-dfa-and-tools-for-request eff-obj is-chat? contract)))
+                        (if dfa-err-tag
+                          (write-openai-error! resp Bad-Request
+                            dfa-err-msg
+                            "invalid_request_error"
+                            dfa-err-tag)
+                          (let* ((tools-block (and tool-spec (tool-call-spec-tools-prompt-text tool-spec)))
+                                 (contract-dig (canonical-contract-digest tool-spec rf-spec))
+                                 (shield-on? (agent-shield-enabled-for-request? eff-obj is-chat?))
+                                 (arch-name (c-kont-model-arch-name s.model))
+                                 (base-prompt (cond (shield-on? "")
+                                                    ((list? msgs)
+                                                     (format-chat-prompt msgs tools-block arch-name))
+                                                    ((string? raw-prompt) raw-prompt)
+                                                    (else "")))
+                                 (dfa-handed-off? #f))
+                            (with-catch
+                              (lambda (e)
+                                (unless dfa-handed-off? (destroy-owned-dfa! cdfa dfa-owned?))
+                                (write-openai-error! resp Bad-Request
+                                  (call-with-output-string (lambda (p) (display-exception e p)))
+                                  "invalid_request_error"
+                                  "canonical_entrypoint_compile_error"))
+                              (lambda ()
+                                (let-values (((prompt-str c4-receipt eff-sid eff-ttl contaminated?)
+                                              (cond
+                                               ((hash-table? ctx-graph)
+                                                (let-values (((g-prompt g-rcpt) (compile-context-graph! ctx-graph ep scope)))
+                                                  (values
+                                                    (if (fx> (string-length base-prompt) 0) (string-append g-prompt base-prompt) g-prompt)
+                                                    g-rcpt
+                                                    (or session-id (json-get g-rcpt "session_id"))
+                                                    (or tool-ttl-ms 600000)
+                                                    (eq? (json-get g-rcpt "producer_contaminated") #t))))
+                                               (shield-on?
+                                                (let-values (((s-prompt s-rcpt s-ttl)
+                                                              (compile-agent-shield-request!
+                                                                eff-obj msgs tools-block arch-name scope
+                                                                reordered-tools? tool-ttl-ms)))
+                                                  (values s-prompt s-rcpt session-id s-ttl #f)))
+                                               (else
+                                                (values base-prompt #f session-id tool-ttl-ms #f))))
+                                             ((spec-w spec-b ad-cut verify-logits? disable-sharing?)
+                                              (parse-spec-options eff-obj req-id)))
+                                  (let ((eff-disable-sharing? (or disable-sharing? contaminated?)))
+                                    (if (hash-table? causal-ctx)
+                                      (begin
+                                        (set! dfa-handed-off? #t)
+                                        (serve-causal-req!
+                                          s resp ev-store causal-bypass-hits ep causal-ctx
+                                          is-chat? stream? req-id prompt-str max-toks
                                           ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
-                                          live-prod-key spec-w spec-b ad-cut verify-logits?
-                                          eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
-                                          stop-seqs include-usage? sampling prio-boost scope)))))))))))))))))))
+                                          live-prod-key contaminated? applied-facts
+                                          spec-w spec-b ad-cut verify-logits? eff-disable-sharing?
+                                          tool-spec rf-spec cdfa dfa-owned? contract-dig stop-seqs include-usage? sampling prio-boost scope))
+                                      (begin
+                                        (set! dfa-handed-off? #t)
+                                        (if (fx> n-choices 1)
+                                          (submit-and-serve-multi!
+                                            s resp is-chat? req-id prompt-str max-toks stream? n-choices
+                                            ban-substr eff-sid eff-ttl timeout-ms c4-receipt
+                                            live-prod-key spec-w spec-b ad-cut verify-logits?
+                                            eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                            stop-seqs include-usage? sampling prio-boost scope)
+                                          (submit-and-serve!
+                                            s resp is-chat? req-id prompt-str max-toks stream?
+                                            ban-substr eff-sid eff-ttl timeout-ms contract c4-receipt
+                                            live-prod-key spec-w spec-b ad-cut verify-logits?
+                                            eff-disable-sharing? tool-spec rf-spec cdfa dfa-owned?
+                                            stop-seqs include-usage? sampling prio-boost scope))))))))))))))))))))
 
     (new-static-mux
       path: (assert-admitted-server-route! "/health") (new-closure-handler handle-health)

@@ -25,6 +25,8 @@
         smp-parallel-disk-hydrate-prefix!
         smp-disk-persist-waves-count
         smp-disk-hydrate-waves-count
+        record-disk-cartridge-hit!
+        record-disk-cartridge-persist!
         kv-disk-store-metrics
         reset-kv-disk-store-stats!)
 
@@ -33,9 +35,24 @@
 (def *disk-engine-prefix* "")
 (def *disk-restore-hits*  (make-atomic-fxbox 0))
 (def *disk-persist-calls* (make-atomic-fxbox 0))
+(def *disk-cartridge-hits* (make-atomic-fxbox 0))
+(def *disk-cartridge-tokens* (make-atomic-fxbox 0))
+(def *disk-cartridge-persists* (make-atomic-fxbox 0))
 (def *disk-smp-persist-waves* (make-fx-counter 0))
 (def *disk-smp-hydrate-waves* (make-fx-counter 0))
 (def *disk-restore-ms*    0.0)
+
+(def (record-disk-cartridge-hit! (tokens : :fixnum))
+  => :void
+  (atomic-fxbox-fetch-add! *disk-cartridge-hits* 1 (memory-order relaxed))
+  (when (fx> tokens 0)
+    (atomic-fxbox-fetch-add! *disk-cartridge-tokens* tokens (memory-order relaxed)))
+  (void))
+
+(def (record-disk-cartridge-persist!)
+  => :void
+  (atomic-fxbox-fetch-add! *disk-cartridge-persists* 1 (memory-order relaxed))
+  (void))
 
 (def (smp-disk-persist-waves-count) => :fixnum
   (fx-counter-ref *disk-smp-persist-waves*))
@@ -47,6 +64,9 @@
   => :void
   (atomic-fxbox-set! *disk-restore-hits* 0 (memory-order release))
   (atomic-fxbox-set! *disk-persist-calls* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-cartridge-hits* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-cartridge-tokens* 0 (memory-order release))
+  (atomic-fxbox-set! *disk-cartridge-persists* 0 (memory-order release))
   (fx-counter-set! *disk-smp-persist-waves* 0)
   (fx-counter-set! *disk-smp-hydrate-waves* 0)
   (set! *disk-restore-ms* 0.0)
@@ -291,6 +311,9 @@
             ("corrupt_rejects" 0)
             ("restore_hits" 0)
             ("persist_calls" 0)
+            ("cartridge_hits" 0)
+            ("cartridge_tokens" 0)
+            ("cartridge_persists" 0)
             ("smp_persist_waves" 0)
             ("smp_hydrate_waves" 0)
             ("restore_ms_total" 0.0))
@@ -306,6 +329,9 @@
             ("corrupt_rejects" (c-kont-disk-store-corrupt-rejects ds))
             ("restore_hits" (atomic-fxbox-ref *disk-restore-hits* (memory-order acquire)))
             ("persist_calls" (atomic-fxbox-ref *disk-persist-calls* (memory-order acquire)))
+            ("cartridge_hits" (atomic-fxbox-ref *disk-cartridge-hits* (memory-order acquire)))
+            ("cartridge_tokens" (atomic-fxbox-ref *disk-cartridge-tokens* (memory-order acquire)))
+            ("cartridge_persists" (atomic-fxbox-ref *disk-cartridge-persists* (memory-order acquire)))
             ("smp_persist_waves" (smp-disk-persist-waves-count))
             ("smp_hydrate_waves" (smp-disk-hydrate-waves-count))
             ("restore_ms_total" *disk-restore-ms*)))))

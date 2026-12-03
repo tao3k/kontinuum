@@ -71,6 +71,8 @@
          (ttl-cached (cdr (assq 'ttl-cached info)))
          (dram-rest-pair (assq 'dram-restored? info))
          (dram-rest? (and dram-rest-pair (eq? (cdr dram-rest-pair) #t)))
+         (disk-rest-pair (assq 'disk-restored? info))
+         (disk-rest? (and disk-rest-pair (eq? (cdr disk-rest-pair) #t)))
          (dram-ms-pair (assq 'dram-restore-ms info))
          (dram-ms (if (and dram-ms-pair (real? (cdr dram-ms-pair))) (cdr dram-ms-pair) 0.0))
          (global-spine-hit? (cdr (assq 'global-spine-hit? info)))
@@ -94,6 +96,7 @@
                    ("radix_ttl_hit" ttl-hit?)
                    ("radix_ttl_cached_tokens" ttl-cached)
                    ("dram_restored" dram-rest?)
+                   ("disk_restored" disk-rest?)
                    ("dram_restore_ms" dram-ms)
                    ("global_spine_hit" global-spine-hit?)
                    ("batch_invariant_0ulp" #t)
@@ -156,7 +159,10 @@
       (hash-put! c4-receipt "global_spine_hit" global-spine-hit?)
       (hash-put! c4-receipt "prefill_tokens_computed" (fxmax 1 (fx- plen ttl-cached)))
       (hash-put! c4-receipt "prefill_tokens_saved" ttl-cached)
-      (hash-put! ht "c4_graph_kv" c4-receipt))
+      (hash-put! ht "c4_graph_kv" c4-receipt)
+      (let ((as-meta (json-get c4-receipt "agent_shield")))
+        (when (hash-table? as-meta)
+          (hash-put! ht "agent_shield" as-meta))))
     ht))
 
 ;; ============================================================================
@@ -303,42 +309,90 @@
                             (using (ps best-ps :- pinned-session) (c-kont-seq-block-count ps.seq))
                             0))
                          ((fx> start-pos 0) (c-kont-model-prefix-keep-blocks s.model start-pos))
-                         (else 0))))
-        (if (and (fx> start-pos 0) (fx> keep-blks 0))
-          (using (ps best-ps :- pinned-session)
-            (let-values (((ready? from-dram? rest-ms)
-                          (restore-pinned-entry-to-hbm! s ps (not use-glob?) max-blks now)))
-              (if (and ready? ps.seq)
+                         (else 0)))
+             ;; Compute deepest aligned C4 spine/stratum target so Tier-3 Disk
+             ;; KV-Cartridges can hydrate deeper persisted prefixes even when
+             ;; HBM holds only a shorter partial prefix (and immediately pin
+             ;; covered strata in HBM for O(1) COW forks across concurrent agents).
+             (target-spine-toks
+              (let ((lim (fx- r.plen 1))
+                    (mx (if (and (> r.spine-hash 0) (fx> r.spine-tok-len 0))
+                          (fxmin (fx- r.plen 1)
+                                 (c-kont-model-prefix-publish-tokens s.model r.spine-tok-len))
+                          0)))
+                (let lp ((xs r.prefix-entries :- :list) (cur mx :- :fixnum))
+                  => :fixnum
+                  (if (null? xs)
+                    cur
+                    (let ((e (car xs)))
+                      (if (pair? e)
+                        (let ((tl (fxmin lim (c-kont-model-prefix-publish-tokens s.model (:- (cdr e) :fixnum)))))
+                          (lp (cdr xs) (fxmax cur tl)))
+                        (lp (cdr xs) cur)))))))
+             (probe-disk?
+              (and sharing?
+                   (not decoupled-ssm?)
+                   (kv-disk-store-enabled?)
+                   (fx> r.plen s.tokens-per-block)
+                   (or (fx= start-pos 0)
+                       (and (fx> target-spine-toks start-pos)
+                            (fx>= (fx- target-spine-toks start-pos) s.tokens-per-block)))))
+             (disk-hydrated? #f))
+        (when probe-disk?
+          (let-values (((dseq dblocks dms)
+                        (kv-disk-restore-prefix!
+                          s.arena max-blks r.pvec r.plen
+                          (kv-scope-composite-scope-key r.gov))))
+            (let ((cached-toks (if (and dseq (fx> dblocks 0))
+                                 (fx* dblocks s.tokens-per-block)
+                                 0)))
+              (if (and dseq (fx> cached-toks start-pos))
                 (begin
-                  (set! r.ttl-hit? #t)
-                  (set! r.ttl-cached start-pos)
-                  (set! r.dram-restored? from-dram?)
-                  (set! r.dram-restore-ms rest-ms)
-                  (set! r.global-spine-hit? use-glob?)
-                  (set! r.seq (c-kont-seq-fork-prefix ps.seq keep-blks))
-                  (set! r.prefill-pos start-pos)
-                  (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
-                  (when use-glob?
-                    (atomic-fxbox-fetch-add! s.global-spine-hits 1 (memory-order relaxed))))
-                (begin
-                  (set! r.seq (c-kont-seq-create s.arena max-blks))
-                  (set! r.prefill-pos 0)))))
-          (if (and sharing? (kv-disk-store-enabled?) (fx> r.plen s.tokens-per-block))
-            (let-values (((dseq dblocks dms)
-                          (kv-disk-restore-prefix!
-                            s.arena max-blks r.pvec r.plen
-                            (kv-scope-composite-scope-key r.gov))))
-              (if (and dseq (fx> dblocks 0))
-                (let ((cached-toks (fx* dblocks s.tokens-per-block)))
                   (set! r.seq dseq)
                   (set! r.prefill-pos cached-toks)
                   (set! r.ttl-hit? #t)
                   (set! r.ttl-cached cached-toks)
+                  (set! r.disk-restored? #t)
                   (set! r.dram-restore-ms dms)
-                  (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed)))
-                (begin
-                  (set! r.seq (c-kont-seq-create s.arena max-blks))
-                  (set! r.prefill-pos 0))))
+                  (set! disk-hydrated? #t)
+                  (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+                  (record-disk-cartridge-hit! cached-toks)
+                  ;; Immediately pin every C4 stratum covered by the hydrated Tier-3
+                  ;; cartridge into `s.spine-seqs` so concurrent agents fork O(1) from HBM.
+                  (when (and (> r.spine-hash 0) (fx> r.spine-tok-len 0)
+                             (fx<= (c-kont-model-prefix-publish-tokens s.model r.spine-tok-len) cached-toks))
+                    (pin-one-prefix-hash! s r r.spine-hash r.spine-tok-len now))
+                  (for-each
+                    (lambda (entry)
+                      (when (pair? entry)
+                        (let ((ph (car entry))
+                              (tl (:- (cdr entry) :fixnum)))
+                          (when (and (> ph 0) (fx> tl 0)
+                                     (fx<= (c-kont-model-prefix-publish-tokens s.model tl) cached-toks))
+                            (pin-one-prefix-hash! s r ph tl now)))))
+                    r.prefix-entries))
+                (when dseq
+                  (c-kont-seq-release-all dseq))))))
+        (unless disk-hydrated?
+          (if (and (fx> start-pos 0) (fx> keep-blks 0))
+            (using (ps best-ps :- pinned-session)
+              (let-values (((ready? from-dram? rest-ms)
+                            (restore-pinned-entry-to-hbm! s ps (not use-glob?) max-blks now)))
+                (if (and ready? ps.seq)
+                  (begin
+                    (set! r.ttl-hit? #t)
+                    (set! r.ttl-cached start-pos)
+                    (set! r.dram-restored? from-dram?)
+                    (set! r.dram-restore-ms rest-ms)
+                    (set! r.global-spine-hit? use-glob?)
+                    (set! r.seq (c-kont-seq-fork-prefix ps.seq keep-blks))
+                    (set! r.prefill-pos start-pos)
+                    (atomic-fxbox-fetch-add! s.ttl-hits 1 (memory-order relaxed))
+                    (when use-glob?
+                      (atomic-fxbox-fetch-add! s.global-spine-hits 1 (memory-order relaxed))))
+                  (begin
+                    (set! r.seq (c-kont-seq-create s.arena max-blks))
+                    (set! r.prefill-pos 0)))))
             (begin
               (set! r.seq (c-kont-seq-create s.arena max-blks))
               (set! r.prefill-pos 0))))
@@ -629,7 +683,7 @@
                   req-id pvec-safe plen (hash-bytes-fnv1a-salted pvec-safe scope-key) producer-key
                   (fxmax 1 max-toks) ban-substr stop-seqs sampling '() session-id tool-ttl-ms dl eseq pboost stream? contract
                   (make-atomic-fxbox 0)
-                  #f #f #f cdfa (and cdfa dfa-owned? #t) dfa-start dfa-start '() 0 0 0 '() #f 0 #f 0.0 s-hash s-tlen p-entries #f
+                  #f #f #f cdfa (and cdfa dfa-owned? #t) dfa-start dfa-start '() 0 0 0 '() #f 0 #f #f 0.0 s-hash s-tlen p-entries #f
                   (if contract 0 (fxmax -2 spec-w)) (fxmax 1 spec-b) (fxmax 0 ad-cut)
                   verify-logits? disable-sharing?
                   0 0 0 0 0 2000 0 0 0.0 0 14695981039346656037

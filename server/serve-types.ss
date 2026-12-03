@@ -195,6 +195,7 @@
    (ttl-hit?         :- :boolean)
    (ttl-cached       :- :fixnum)
    (dram-restored?   :- :boolean)
+   (disk-restored?   :- :boolean)
    (dram-restore-ms  :- :flonum)
    ;; Cross-session hierarchical content-addressed C4 Prefix-Tree COW sharing (ADR-0008 Model 1):
    (spine-hash       :  :integer)

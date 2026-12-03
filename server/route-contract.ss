@@ -127,6 +127,25 @@
        (%opt-str? s "principal")
        (%opt-str? s "restriction_digest")))
 
+(def (%agent-shield-obj? a)
+  => :boolean
+  (and (hash-table? a)
+       (%opt-bool? a "enabled")
+       (%opt-bool? a "relocate_volatile")
+       (%opt-bool? a "sort_tools")
+       (%opt-bool? a "preserve_compaction")))
+
+(def (%kv-cartridge-obj? c)
+  => :boolean
+  (and (hash-table? c)
+       (let ((cid (%rc-get c "id")))
+         (and (string? cid) (fx> (string-length cid) 0)))
+       (%opt-bool? c "pin")
+       (if (hash-key? c "ttl_ms")
+         (let ((t (hash-get c "ttl_ms")))
+           (and (integer? t) (exact? t) (> t 0)))
+         #t)))
+
 (def (%context-graph-obj? g)
   => :boolean
   (if (and (hash-table? g)
@@ -253,4 +272,13 @@
    ((and (hash-key? obj "kv_scope")
          (not (%kv-scope-obj? (hash-get obj "kv_scope"))))
     "invalid kv_scope: expected object with optional non-empty string domain/principal/restriction_digest")
+   ((and (hash-key? obj "c4_shield")
+         (not (boolean? (hash-get obj "c4_shield"))))
+    "invalid c4_shield: expected boolean")
+   ((and (hash-key? obj "agent_shield")
+         (not (%agent-shield-obj? (hash-get obj "agent_shield"))))
+    "invalid agent_shield: expected object with optional boolean enabled/relocate_volatile/sort_tools/preserve_compaction")
+   ((and (hash-key? obj "kv_cartridge")
+         (not (%kv-cartridge-obj? (hash-get obj "kv_cartridge"))))
+    "invalid kv_cartridge: expected object with non-empty string id and optional pin/ttl_ms")
    (else #f)))

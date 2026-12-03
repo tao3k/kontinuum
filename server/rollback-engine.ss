@@ -125,6 +125,7 @@
                 (ttl-hit? . ,r.ttl-hit?)
                 (ttl-cached . ,r.ttl-cached)
                 (dram-restored? . ,r.dram-restored?)
+                (disk-restored? . ,r.disk-restored?)
                 (dram-restore-ms . ,r.dram-restore-ms)
                 (global-spine-hit? . ,r.global-spine-hit?)
                 (producer-key . ,r.producer-key)
@@ -162,35 +163,44 @@
   (using ((s st :- server-state)
           (r req :- gen-req))
     (when (and (not r.disable-sharing?) r.seq (kv-disk-store-enabled?) (fx>= r.plen s.tokens-per-block))
-      (kv-disk-persist-prefix! r.seq r.pvec r.plen (kv-scope-composite-scope-key r.gov)))
-    (when (and (not r.disable-sharing?) r.session-id r.tool-ttl-ms (fx> r.tool-ttl-ms 0) r.seq)
-      (let ((t-pin0 (now-s))
-            (bid (c-kont-seq-block-at r.seq 0)))
-        (when (fx>= bid 0)
-          (let ((now (now-ms)))
-            ;; ADR-0030: Release any previous session entry BEFORE inserting the new
-            ;; `(r.phash, bid)` so an exact-prompt repeat (`old.phash == r.phash`) never
-            ;; self-evicts its freshly inserted radix entry! (`r.seq` holds its own refcount.)
-            (let ((old (hash-get s.session-seqs r.session-id)))
-              (when old
-                (release-pinned-entry! s old #t)))
-            (c-kont-radix-insert s.radix r.phash bid now)
-            (c-kont-radix-pin-ttl s.radix r.phash now r.tool-ttl-ms)
-            (let ((forked (c-kont-seq-fork r.seq)))
-              (when forked
-                (hash-put! s.session-seqs r.session-id
-                           (make-hbm-pinned-session forked
-                                                    r.pvec
-                                                    r.phash
-                                                    (+ now r.tool-ttl-ms)
-                                                    r.producer-key
-                                                    now
-                                                    (c-kont-seq-block-count forked)
-                                                    r.spine-hash
-                                                    r.gov))))
-            (pin-global-spine! s r now)
-            (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed))))
-        (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0)))))))
+      (let ((written (kv-disk-persist-prefix! r.seq r.pvec r.plen (kv-scope-composite-scope-key r.gov))))
+        (when (and (fx> written 0) (or (> r.spine-hash 0) (pair? r.prefix-entries)))
+          (record-disk-cartridge-persist!))))
+    (let ((has-spine? (and (not r.disable-sharing?) r.seq
+                           (or (and (> r.spine-hash 0) (fx> r.spine-tok-len 0))
+                               (pair? r.prefix-entries))))
+          (has-session? (and (not r.disable-sharing?) r.session-id r.tool-ttl-ms
+                             (fx> r.tool-ttl-ms 0) r.seq)))
+      (when (or has-session? has-spine?)
+        (let ((t-pin0 (now-s))
+              (now (now-ms)))
+          (when has-session?
+            (let ((bid (c-kont-seq-block-at r.seq 0)))
+              (when (fx>= bid 0)
+                ;; Release any previous session entry BEFORE inserting the new
+                ;; `(r.phash, bid)` so an exact-prompt repeat (`old.phash == r.phash`) never
+                ;; self-evicts its freshly inserted radix entry! (`r.seq` holds its own refcount.)
+                (let ((old (hash-get s.session-seqs r.session-id)))
+                  (when old
+                    (release-pinned-entry! s old #t)))
+                (c-kont-radix-insert s.radix r.phash bid now)
+                (c-kont-radix-pin-ttl s.radix r.phash now r.tool-ttl-ms)
+                (let ((forked (c-kont-seq-fork r.seq)))
+                  (when forked
+                    (hash-put! s.session-seqs r.session-id
+                               (make-hbm-pinned-session forked
+                                                        r.pvec
+                                                        r.phash
+                                                        (+ now r.tool-ttl-ms)
+                                                        r.producer-key
+                                                        now
+                                                        (c-kont-seq-block-count forked)
+                                                        r.spine-hash
+                                                        r.gov))))
+                (atomic-fxbox-fetch-add! s.ttl-pins 1 (memory-order relaxed)))))
+          (when has-spine?
+            (pin-global-spine! s r now))
+          (set! r.pin-ms (+ r.pin-ms (* (- (now-s) t-pin0) 1000.0))))))))
 
 (def (save-clause-checkpoint! (st : server-state) (req : gen-req)
                               (pos : :fixnum) (tok-id : :fixnum)

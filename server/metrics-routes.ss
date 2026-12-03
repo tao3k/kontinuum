@@ -13,6 +13,7 @@
         :tao3k/kontinuum/server/kv-scope
         :tao3k/kontinuum/server/kv-disk-store
         :tao3k/kontinuum/server/graph-kv-serve
+        :tao3k/kontinuum/server/agent-context-shield
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/kv-tiering
         :tao3k/kontinuum/server/spec-pipeline
@@ -154,6 +155,7 @@
             ("scheme_dag" (scheme-dag-health-payload s.engine))
             ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
             ("c4_graph_kv" #t)
+            ("agent_c4_shield" #t)
             ("kv_scope_isolation" #t)
             ("kv_disk_enabled" (kv-disk-store-enabled?))
             ("plan_id" (c-kont-engine-active-plan-id s.engine))
@@ -251,6 +253,7 @@
             ("external_writes_committed" (fact-store-write-count s.facts))
             ("inflight_engine_slots" (c-kont-engine-inflight-slots s.engine))
             ("c4_graph_kv" (graph-kv-store-stats s.graph-kv))
+            ("agent_shield" (agent-shield-metrics))
             ("kv_scope" (kv-scope-metrics))
             ("weight_mem_mode" (weight-mem-mode->string (c-kont-model-weight-mem-mode s.model)))
             ("ssm_decoupled" (= (c-kont-model-ssm-decoupled s.model) 1))

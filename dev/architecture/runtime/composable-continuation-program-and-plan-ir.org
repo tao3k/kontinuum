@@ -178,26 +178,50 @@ Reverses the 71.8k LOC handwritten C inversion across three staged levels:
 
 * 4. Prioritized Execution Roadmap & Mandatory Stop-Loss Discipline
 
-** Priority Order (Pending Explicit Implementation Authorization)
-- *Priority 0 (Completed in this Charter)*:
-  Commit living architecture charter, SysML v2 invariants, and formal
-  architecture contract (Lean 4 + Quint + =PureCAS.= FunFlow).
-- *Priority 1 (Stage I-A — Wedge A Foundation & Bench 1/2)*:
-  Wire existing C4 Graph-KV + Tier-3 KV-Cartridge + 4-in-1 Hybrid-SSM
-  (Prefix + Speculative + Lock-Free Byte-DFA + 16-way concurrency) into a
-  reproducible user-facing Coding Agent benchmark harness proving zero
-  cross-talk, zero livelock, and Compaction-proof cache retention.
-- *Priority 2 (Stage I-B — Route 1 Programmable Inference VM & Bench 3/4)*:
+** Priority Order & Implementation Status
+- *Priority 0 (Completed)*:
+  Living architecture charter, SysML v2 invariants, and formal architecture
+  contract (Lean 4 + Quint + =PureCAS.= FunFlow).
+- *Priority 1 (Completed — Stage I-A: Wedge A Foundation, Bench 1 & Bench 2)*:
+  Landed pure single-source Coding Agent C4 Compaction & Dynamic-Header Shield
+  (=compiler/c4-graph-kv/agent-shield.ss= + =server/agent-context-shield.ss=),
+  fail-closed route contract validation (=c4_shield=, =agent_shield=,
+  =kv_cartridge= in =server/route-contract.ss=), stateless Global Spine
+  pinning (=server/rollback-engine.ss=), deeper Tier-3 Disk KV-Cartridge
+  hydration with immediate HBM spine re-pinning (=server/spec-pipeline.ss=,
+  =server/kv-disk-store.ss=), 19/19 True-SMP server unit suites
+  (=agent-context-shield-test.ss=), 200/200 official PBT cases
+  (=agent-shield-pbt-test.ss=), live HTTP/SSE E2E suite
+  (=sealed-wedge-a-agent-hybrid-e2e-test.ss=), and verified Apple M2 Pro
+  Bench 1 & Bench 2 harness
+  ([[file:../../../benchmarks/bench-wedge-a-coding-agent-and-hybrid-ssm.ss][bench-wedge-a-coding-agent-and-hybrid-ssm.ss]]):
+  - *Bench 1 (16-way Concurrent Hybrid-SSM 4-in-1 Stress Matrix)*:
+    Metal =16/16= valid JSON, =16/16= 0-ULP =logits_chain_fnv64= parity vs
+    serial =B=1 w=0=, =14/16= Global Spine hits across 2 isolated =kv_scope=
+    tenants, *1.69x* wall speedup (=1,194.4 -> 707.0 ms=, =SIGTERM rc=0=);
+    CPU =16/16= valid JSON, =16/16= 0-ULP parity, *1.28x* speedup
+    (=3,267.6 -> 2,559.4 ms=).
+  - *Bench 2 (Coding Agent Compaction + Dynamic Header + AOT KV-Cartridge on
+    =Qwen2.5-3B-Instruct= Q4_0 Metal, ~3,748 tokens, ABBA)*:
+    Turns 2..6 cache hit rises from *0.4%* (=shield=OFF=) to *96.3%*
+    (=shield=ON=), post-compaction Turn 4 stays *95.5%* vs *0.4%*, yielding
+    *25.44x* prefill speedup (=12,146.6 -> 477.4 ms=) and *11.66x* end-to-end
+    turn wall speedup (=12,996.5 -> 1,115.1 ms=); cold process restart
+    hydrates *3,632/3,784 (96.0%)* tokens from Tier-3 SHA-256 Disk Cartridge
+    (=disk_restored=#t=, *5.95x* cold-restart speedup =13,074.0 -> 2,196.4 ms=)
+    and immediately pins HBM Global Spine for the next stateless turn
+    (=global_spine_hit=#t=, =1,094.8 ms=).
+- *Priority 2 (Next — Stage I-B: Route 1 Programmable Inference VM & Bench 3/4)*:
   Unify =checkpoint-protocol.ss=, =tree-repair-actor.ss=, =rollback-engine.ss=,
   and =self-spec.ss= into the 6-primitive Continuation Program Runtime +
   bounded Program IR validator + async SMP verifier pipeline + 0-ULP RLVR
   rollout receipt mode.
-- *Priority 3 (Stage II — Route 2 Scheme Plan Bytecode & MSL Staging)*:
+- *Priority 3 (Planned — Stage II: Route 2 Scheme Plan Bytecode & MSL Staging)*:
   Replace 64B =kont_dag_desc_t= bitflags with unbounded Scheme-compiled
   =kont_plan_op_t[]= bytecode driven by =models/*.ss=, activate Scheme Staging
   MSL kernel generation through =runtime/evolution/engine.ss=, and achieve net
   LOC reduction across =csrc/=.
-- *Priority 4 (Stage III — Provider Ecosystem & Zero-Scheme SDK)*:
+- *Priority 4 (Planned — Stage III: Provider Ecosystem & Zero-Scheme SDK)*:
   Connect NVIDIA Layer-4 Provider ABI (FlashInfer / cuBLASLt), ship thin
   Python/TS SDK for Program IR & RLVR Rollout, and package single-binary
   multi-agent workstation distribution.
