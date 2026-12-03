@@ -12,6 +12,7 @@
 #define KONT_BACKEND_H
 
 #include "kont_dag_desc.h"
+#include "kont_plan_bytecode.h"
 #include "kont_tensor.h"
 
 #include <stddef.h>
@@ -109,8 +110,9 @@ typedef struct kont_exec_plan {
     kont_exec_regime_t regime;
     uint8_t            require_0ulp;
     uint32_t           _reserved;
-    kont_dag_desc_t    dag;               /* Scheme-lowered immutable Compute DAG descriptor */
-    void              *backend_data;
+    kont_dag_desc_t      dag;               /* Scheme-lowered immutable Compute DAG descriptor */
+    kont_plan_program_t *plan_bytecode;     /* Optional Scheme-compiled unbounded Plan Bytecode */
+    void                *backend_data;
     void             (*destroy_backend_data)(void *data);
     void              *_refcount_storage; /* opaque internal atomic refcount */
 } kont_exec_plan_t;
@@ -243,6 +245,21 @@ uint64_t            kont_engine_active_dag_digest(const kont_engine_t *eng);
 uint32_t            kont_engine_active_dag_flags(const kont_engine_t *eng);
 uint32_t            kont_engine_active_dag_generation(const kont_engine_t *eng);
 int32_t             kont_engine_active_dag_copy(const kont_engine_t *eng, kont_dag_desc_t *out);
+int32_t             kont_engine_install_plan_bytecode(kont_engine_t *eng,
+                                                      int32_t regime,
+                                                      int32_t require_0ulp,
+                                                      const uint32_t *words,
+                                                      uint32_t op_count,
+                                                      uint32_t n_layers,
+                                                      uint32_t generation,
+                                                      uint32_t fused_saved_ops,
+                                                      uint64_t expected_digest);
+uint64_t            kont_engine_active_plan_digest(const kont_engine_t *eng);
+uint32_t            kont_engine_active_plan_op_count(const kont_engine_t *eng);
+uint32_t            kont_engine_active_plan_scheme_owned(const kont_engine_t *eng);
+uint32_t            kont_engine_active_plan_ext_provider_ops(const kont_engine_t *eng);
+uint32_t            kont_engine_active_plan_unrolled_layers(const kont_engine_t *eng);
+uint32_t            kont_engine_active_plan_fused_saved_ops(const kont_engine_t *eng);
 uint64_t            kont_engine_active_plan_id(const kont_engine_t *eng);
 uint32_t            kont_engine_active_plan_refcount(const kont_engine_t *eng);
 kont_exec_ticket_t  kont_engine_submit_ticket(kont_engine_t *eng, kont_batch_ctx_t *bctx,

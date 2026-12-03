@@ -26,6 +26,7 @@
   c-kont-metal-eval-last-baseline-us
   c-kont-metal-eval-last-candidate-us
   c-kont-metal-eval-rmsnorm-candidate-0ulp
+  c-kont-metal-eval-residual-rmsnorm-candidate-0ulp
   c-kont-metal-eval-q4-gemm-candidate-0ulp
   c-kont-metal-eval-flash-gqa-candidate-0ulp
   c-kont-metal-promote-certified-pso
@@ -49,6 +50,7 @@
   c-kont-metal-eval-last-baseline-us
   c-kont-metal-eval-last-candidate-us
   c-kont-metal-eval-rmsnorm-candidate-0ulp
+  c-kont-metal-eval-residual-rmsnorm-candidate-0ulp
   c-kont-metal-eval-q4-gemm-candidate-0ulp
   c-kont-metal-eval-flash-gqa-candidate-0ulp
   c-kont-metal-promote-certified-pso
@@ -80,6 +82,7 @@
               c-kont-metal-eval-last-baseline-us
               c-kont-metal-eval-last-candidate-us
               c-kont-metal-eval-rmsnorm-candidate-0ulp
+              c-kont-metal-eval-residual-rmsnorm-candidate-0ulp
               c-kont-metal-eval-q4-gemm-candidate-0ulp
               c-kont-metal-eval-flash-gqa-candidate-0ulp
               c-kont-metal-promote-certified-pso
@@ -102,6 +105,7 @@
   (define c-kont-metal-eval-last-baseline-us (c-lambda () unsigned-int64 "kont_metal_eval_last_baseline_us"))
   (define c-kont-metal-eval-last-candidate-us (c-lambda () unsigned-int64 "kont_metal_eval_last_candidate_us"))
   (define c-kont-metal-eval-rmsnorm-candidate-0ulp (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_rmsnorm_candidate_0ulp"))
+  (define c-kont-metal-eval-residual-rmsnorm-candidate-0ulp (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_residual_rmsnorm_candidate_0ulp"))
   (define c-kont-metal-eval-q4-gemm-candidate-0ulp (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_q4_gemm_candidate_0ulp"))
   (define c-kont-metal-eval-flash-gqa-candidate-0ulp (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_eval_flash_gqa_candidate_0ulp"))
   (define c-kont-metal-promote-certified-pso (c-lambda (nonnull-char-string nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) int32 "kont_metal_promote_certified_pso"))

@@ -294,6 +294,8 @@
                      ("isolated_subprocess" #t)))))))
       ;; In-process FFI fallback only when subprocess binary is absent
       (let* ((rc     (cond
+                       ((string=? op "residual_rmsnorm_f32")
+                        (c-kont-metal-eval-residual-rmsnorm-candidate-0ulp msl-src msl-fn dim batch))
                        ((string=? op "gemm_q4_0")
                         (c-kont-metal-eval-q4-gemm-candidate-0ulp msl-src msl-fn dim batch))
                        ((string=? op "flash_gqa_s8_merge")

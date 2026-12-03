@@ -14,6 +14,7 @@
 #ifndef KONT_CUDA_EXEC_CUH
 #define KONT_CUDA_EXEC_CUH
 
+#include "kont_linear_backend.h"
 #include "kont_model_spec.h"
 
 #include <pthread.h>
@@ -191,7 +192,23 @@ static inline void cu_launch_linear_dag(cudaStream_t stream,
                                         const kont_dag_desc_t *dag,
                                         const float *A, const uint8_t *W, float *C,
                                         uint32_t B, uint32_t N, uint32_t K,
-                                        uint32_t dt, uint64_t q4_off) {
+                                        uint32_t dt, uint64_t q4_off,
+                                        int32_t deterministic_gemm) {
+    /* Layer-4 Bare-Device-Pointer External Linear Provider hook (cuBLASLt / CUTLASS),
+     * strictly fail-closed under Audit0ULP when provider lacks 0-ULP certification. */
+    const kont_linear_ops_t *ext = kont_linear_get_external();
+    if (ext && ext->encode_gemm && ext->device_backend == KONT_BACKEND_CUDA &&
+        ext->available && ext->available() == 1 &&
+        (ext->dtype_mask & KONT_LINEAR_DTYPE_BIT(dt)) != 0u &&
+        (!deterministic_gemm || ext->supports_audit_0ulp)) {
+        kont_linear_gemm_desc_t desc = {
+            (void *)stream, NULL, (void *)A, (void *)W, (void *)C,
+            B, N, K, dt,
+            deterministic_gemm ? KONT_LINEAR_MODE_AUDIT_0ULP : KONT_LINEAR_MODE_FAST_COMMODITY,
+            (B > 1u) ? 1 : 0
+        };
+        if (ext->encode_gemm(&desc) == 1) return;
+    }
     if (kont_dag_cuda_ptq1_alg_collapse(dag, dt, K)) {
         cu_launch_gemm_ptq1_alg_0ulp(stream, A, W, C, B, N, K);
     } else {
@@ -457,7 +474,10 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
     const uint64_t active_digest  = ((uint64_t)(uintptr_t)m) ^
                                     ((uint64_t)m->n_layers << 16u) ^
                                     ((uint64_t)m->vocab_size << 32u) ^
-                                    cc->active_dag.dag_digest_fnv64;
+                                    cc->active_dag.dag_digest_fnv64 ^
+                                    ((plan && plan->plan_bytecode) ? plan->plan_bytecode->plan_digest_fnv64 : 0ULL) ^
+                                    ((uint64_t)(uintptr_t)kont_linear_get_external() << 3u) ^
+                                    ((uint64_t)(uintptr_t)kont_attn_get_external() << 7u);
     (void)kont_graph_cache_invalidate_stale(&slot->graph_cache, active_plan_id, active_digest);
     const int can_graph = (compute_logits != 2) && !use_lineage_gqa && !use_lineage_mla &&
                           kont_cuda_graph_capture_eligible_dag(B, is_ssm, &cc->active_dag);
@@ -568,8 +588,15 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             ? m->layers[l + 1u].rms_att
             : (compute_logits ? m->rms_final : NULL);
         int attn_ran = 0;
-        for (uint32_t oi = 0u; oi < mspec->layer_op_count; ++oi) {
-            kont_graph_op_kind_t op = mspec->layer_ops[oi];
+        const kont_plan_op_t *pops = NULL;
+        uint32_t op_cnt = (plan && plan->plan_bytecode)
+                          ? kont_plan_program_layer_ops(plan->plan_bytecode, l, &pops)
+                          : mspec->layer_op_count;
+        for (uint32_t oi = 0u; oi < op_cnt; ++oi) {
+            int32_t gop = pops ? kont_plan_opcode_to_graph_op(pops[oi].opcode)
+                               : (int32_t)mspec->layer_ops[oi];
+            if (gop < 0) continue;
+            kont_graph_op_kind_t op = (kont_graph_op_kind_t)gop;
             if (op == KONT_GRAPH_OP_RMSNORM_ATT) {
                 /* Already computed by Layer-0 hoist or fused into previous layer's post-FFN kernel. */
             } else if (!attn_ran && (op == KONT_GRAPH_OP_SSM_DELTANET ||
@@ -614,17 +641,17 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             ssm_layer_slot++;
         } else if (is_mla) {
             cu_exec_mla_attention_layer(cc, stream, m, lw, l, B, H, slot_b, kv_dt,
-                                        max_pos, use_lineage_mla, lin_tg_rows, lin_n_groups);
+                                        max_pos, use_lineage_mla, lin_tg_rows, lin_n_groups, deterministic_gemm);
         } else {
             cu_exec_gqa_attention_layer(cc, stream, m, lw, l, B, H, KV, slot_b, kv_dt,
-                                        is_ssm, use_lineage_gqa, use_splitk_gqa, lin_tg_rows, lin_n_groups);
+                                        is_ssm, use_lineage_gqa, use_splitk_gqa, lin_tg_rows, lin_n_groups, deterministic_gemm);
         }
             } else if (op == KONT_GRAPH_OP_O_PROJ) {
                 uint32_t o_k = is_ssm_layer ? (m->ssm_n_heads * m->ssm_head_v_dim) : H;
                 const float *o_in = is_ssm_layer ? cc->d_ssm_o : cc->d_XB;
                 uint32_t dt_o; uint64_t off_o;
                 const uint8_t *wo = cu_wt_ptr_and_meta(cc, &lw->wt_o, lw->wo, H, o_k, &dt_o, &off_o);
-                cu_launch_linear_dag(stream, &cc->active_dag, o_in, wo, cc->d_XB2, B, H, o_k, dt_o, off_o);
+                cu_launch_linear_dag(stream, &cc->active_dag, o_in, wo, cc->d_XB2, B, H, o_k, dt_o, off_o, deterministic_gemm);
             } else if (op == KONT_GRAPH_OP_RESIDUAL_RMS_FFN) {
                 cu_launch_residual_add_rmsnorm_0ulp(stream, cc->d_X, cc->d_XB2, lw->rms_ffn,
                                                     cc->d_XB, B, H, m->rms_eps);
@@ -685,7 +712,7 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
                 const uint8_t *wd = cu_wt_ptr_and_meta(cc, &lw->wt_down, lw->w_down, H, F, &dt_d, &off_d);
                 cu_launch_fused_gate_up_swiglu_9dt(stream, cc->d_XB, wg, wu, cc->d_HB,
                                                    B, F, H, dt_g, off_g, dt_u, off_u);
-                cu_launch_linear_dag(stream, &cc->active_dag, cc->d_HB, wd, cc->d_XB2, B, H, F, dt_d, off_d);
+                cu_launch_linear_dag(stream, &cc->active_dag, cc->d_HB, wd, cc->d_XB2, B, H, F, dt_d, off_d, deterministic_gemm);
                 if (next_rms) {
                     cu_launch_residual_add_rmsnorm_0ulp(stream, cc->d_X, cc->d_XB2, next_rms, cc->d_XB, B, H, m->rms_eps);
                 } else {
@@ -718,10 +745,10 @@ static int32_t cuda_exec_forward_0ulp(kont_cuda_ctx_t *cc, kont_cuda_slot_t *slo
             if (sel_k > 0u) {
                 cudaMemcpy(slot->d_sel_idx, slot->sel_idx, (size_t)sel_k * sizeof(uint32_t), cudaMemcpyHostToDevice);
                 cu_launch_gather_rows_f32(stream, cc->d_XB, cc->d_XB2, slot->d_sel_idx, sel_k, H);
-                cu_launch_linear_dag(stream, &cc->active_dag, cc->d_XB2, w_lm, slot->slot_logits, sel_k, m->vocab_size, H, dt_lm, off_lm);
+                cu_launch_linear_dag(stream, &cc->active_dag, cc->d_XB2, w_lm, slot->slot_logits, sel_k, m->vocab_size, H, dt_lm, off_lm, deterministic_gemm);
             }
         } else {
-            cu_launch_linear_dag(stream, &cc->active_dag, cc->d_XB, w_lm, slot->slot_logits, B, m->vocab_size, H, dt_lm, off_lm);
+            cu_launch_linear_dag(stream, &cc->active_dag, cc->d_XB, w_lm, slot->slot_logits, B, m->vocab_size, H, dt_lm, off_lm, deterministic_gemm);
         }
     }
     if (capturing_now) {

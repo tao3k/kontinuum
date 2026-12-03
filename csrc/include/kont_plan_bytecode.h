@@ -1,0 +1,162 @@
+/* SPDX-FileCopyrightText: 2026 tao3k team and Contributors
+ * SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+ *
+ * Unbounded Scheme-Compiled Execution Plan Bytecode ABI (`kont_plan_bytecode.h`).
+ *
+ * Implements Route 2 Level 1 of `composable-continuation-program-and-plan-ir.org`
+ * and mirrors `dev/proofs/lean/ComposableContinuationProgramAndPlanIr.lean`
+ * (`PlanOp`, `planAudit0UlpAdmissible`, `opScratchNonAliasing`) bit-for-bit:
+ *   - Replaces fixed 32-bit flag exhaustion with an unbounded flat instruction
+ *     stream (`kont_plan_op_t[]`, up to `KONT_PLAN_MAX_OPS = 4096`).
+ *   - Supports both compact per-layer programs (`layer_idx == KONT_PLAN_LAYER_PER_ITER`)
+ *     and full heterogeneous unrolled multi-layer programs (e.g. 64-layer Qwen3.5
+ *     3:1 Hybrid-SSM + GQA with explicit per-layer op sequences).
+ *   - Enforces fail-closed per-op `Audit0ULP` custody (including Layer-4 external
+ *     linear/attention providers), static scratch-slot non-aliasing coloring, and
+ *     canonical FNV-64 digest integrity in pure C11 (verified by CBMC #40).
+ */
+
+#ifndef KONT_PLAN_BYTECODE_H
+#define KONT_PLAN_BYTECODE_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define KONT_PLAN_MAGIC            0x4B504C4Eu /* "KPLN" */
+#define KONT_PLAN_VERSION          1u
+#define KONT_PLAN_MAX_OPS          4096u
+#define KONT_PLAN_LAYER_PER_ITER   0xFFFFu
+#define KONT_PLAN_WORDS_PER_OP     4u
+
+/* Logical scratch buffer slots colored statically by Scheme (`compiler/graph-ir/plan-bytecode.ss`). */
+typedef enum {
+    KONT_SCRATCH_X        = 0,
+    KONT_SCRATCH_XB       = 1,
+    KONT_SCRATCH_XB2      = 2,
+    KONT_SCRATCH_Q        = 3,
+    KONT_SCRATCH_K        = 4,
+    KONT_SCRATCH_V        = 5,
+    KONT_SCRATCH_HB       = 6,
+    KONT_SCRATCH_HB2      = 7,
+    KONT_SCRATCH_X_ROT    = 8,
+    KONT_SCRATCH_SSM_O    = 9,
+    KONT_SCRATCH_KV_CACHE = 10,
+    KONT_SCRATCH_COUNT    = 11,
+    KONT_SCRATCH_NONE     = 255
+} kont_plan_scratch_slot_t;
+
+/* Flat execution plan opcodes (primitive dispatch table across CPU, Metal, CUDA). */
+typedef enum {
+    KONT_PLAN_OP_RMSNORM_ATT            = 0,
+    KONT_PLAN_OP_QKV_PROJ               = 1,
+    KONT_PLAN_OP_QK_NORM                = 2,
+    KONT_PLAN_OP_ROPE_SCATTER           = 3,
+    KONT_PLAN_OP_GQA_ATTN               = 4,
+    KONT_PLAN_OP_MLA_LATENT_PROJ        = 5,
+    KONT_PLAN_OP_MLA_DENSE_ATTN         = 6,
+    KONT_PLAN_OP_MLA_SPARSE_DSA         = 7,
+    KONT_PLAN_OP_O_PROJ                 = 8,
+    KONT_PLAN_OP_RESIDUAL_RMS_FFN       = 9,
+    KONT_PLAN_OP_DENSE_SWIGLU_FFN       = 10,
+    KONT_PLAN_OP_SPARSE_MOE_FFN         = 11,
+    KONT_PLAN_OP_RESIDUAL_ADD           = 12,
+    KONT_PLAN_OP_SSM_DELTANET           = 13,
+    KONT_PLAN_OP_RESIDUAL_RMS_NEXT      = 14,
+    KONT_PLAN_OP_FWHT_ROTATE            = 15,
+    KONT_PLAN_OP_RMSNORM_FWHT_FUSED     = 16,
+    KONT_PLAN_OP_RESIDUAL_RMS_FWHT_NEXT = 17,
+    KONT_PLAN_OP_EXT_PROVIDER_LINEAR    = 18,
+    KONT_PLAN_OP_EXT_PROVIDER_ATTN      = 19,
+    KONT_PLAN_OP_LOOP_WORKSPACE_ENTER   = 20,
+    KONT_PLAN_OP_LOOP_CROSS_PASS_MIX    = 21,
+    KONT_PLAN_OP_COUNT                  = 22
+} kont_plan_opcode_t;
+
+/* Per-instruction custody & fusion flags (bitmask in `kont_plan_op_t.flags`). */
+#define KONT_PLAN_OP_FLAG_AUDIT_0ULP_OK   (1u << 0) /* Certified 0-ULP batch-invariant op */
+#define KONT_PLAN_OP_FLAG_ALLOW_INPLACE   (1u << 1) /* Explicit in-place accumulation (e.g. QK-Norm, X+=XB2) */
+#define KONT_PLAN_OP_FLAG_FUSED_NEXT_RMS  (1u << 2) /* Fused post-FFN residual + next-layer RMSNorm */
+#define KONT_PLAN_OP_FLAG_USE_EXT_PROV    (1u << 3) /* Dispatches through Layer-4 External Provider ABI */
+#define KONT_PLAN_OP_FLAG_KNOWN_MASK      0x0Fu
+
+/* Single 16-byte instruction in flat Scheme-compiled `Plan Bytecode`.
+ * Exact wire encoding (4 x uint32_t little-endian words for zero-copy FFI):
+ *   word0 = (uint32_t)opcode | ((uint32_t)src_slot_a << 16) | ((uint32_t)src_slot_b << 24)
+ *   word1 = (uint32_t)dst_slot | ((uint32_t)flags << 8) | ((uint32_t)layer_idx << 16)
+ *   word2 = param0
+ *   word3 = param1 */
+typedef struct {
+    uint16_t opcode;
+    uint8_t  src_slot_a;
+    uint8_t  src_slot_b;
+    uint8_t  dst_slot;
+    uint8_t  flags;
+    uint16_t layer_idx;
+    uint32_t param0;
+    uint32_t param1;
+} kont_plan_op_t;
+
+typedef struct {
+    uint32_t        magic;
+    uint32_t        version;
+    uint32_t        op_count;
+    uint32_t        n_layers;
+    uint32_t        regime;           /* 0=decode, 1=prefill, 2=mixed */
+    uint32_t        generation;
+    uint8_t         require_0ulp;
+    uint8_t         scheme_owned;
+    uint8_t         unrolled_layers;  /* 1 iff ops carry explicit per-layer `layer_idx < n_layers` */
+    uint8_t         _pad;
+    uint32_t        ext_provider_ops; /* Count of ops targeting Layer-4 External Providers */
+    uint32_t        fused_saved_ops;  /* Telemetry: ops eliminated by Scheme fusion passes */
+    uint64_t        plan_digest_fnv64;
+    kont_plan_op_t *ops;
+} kont_plan_program_t;
+
+/* Canonical FNV-64 digest over program header + full flat op stream. */
+uint64_t kont_plan_program_digest_fnv64(const kont_plan_program_t *prog);
+
+/* Fail-closed C11 validator mirroring Lean `planAudit0UlpAdmissible` & `opScratchNonAliasing`.
+ * Returns 1 iff valid, 0 on any violation (bad magic/version, unknown opcode/flag,
+ * out-of-range scratch slot or layer_idx, Audit0ULP downgrade, scratch aliasing, or digest mismatch). */
+int32_t kont_plan_program_validate(const kont_plan_program_t *prog, uint8_t require_0ulp);
+
+/* Unpack a flat Scheme `u32vector` (`4 * op_count` words) into an owned validated program.
+ * Returns NULL fail-closed on any validation error. */
+kont_plan_program_t *kont_plan_program_create_from_u32(
+    const uint32_t *words,
+    uint32_t op_count,
+    uint32_t n_layers,
+    uint32_t regime,
+    uint32_t generation,
+    uint8_t  require_0ulp,
+    uint8_t  scheme_owned,
+    uint32_t fused_saved_ops,
+    uint64_t expected_digest);
+
+/* Deep-copy an owned program (used during atomic plan hot-swap / preservation). */
+kont_plan_program_t *kont_plan_program_clone(const kont_plan_program_t *src);
+
+void kont_plan_program_destroy(kont_plan_program_t *prog);
+
+/* Map `kont_plan_opcode_t` onto canonical `kont_graph_op_kind_t` (or -1 if extended/meta op). */
+int32_t kont_plan_opcode_to_graph_op(uint16_t opcode);
+
+/* Extract the contiguous slice of ops for physical layer `layer_idx` (works uniformly for
+ * both compact per-layer plans and full unrolled multi-layer plans). Returns op count. */
+uint32_t kont_plan_program_layer_ops(const kont_plan_program_t *prog,
+                                     uint32_t layer_idx,
+                                     const kont_plan_op_t **out_ops);
+
+/* Native C11 self-test verifying unbounded >32-op plans, fail-closed Audit0ULP custody,
+ * static scratch non-aliasing, digest tamper rejection, and unrolled layer slicing. */
+int32_t kont_plan_bytecode_self_test(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* KONT_PLAN_BYTECODE_H */

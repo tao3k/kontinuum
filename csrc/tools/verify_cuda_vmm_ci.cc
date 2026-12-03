@@ -436,6 +436,7 @@ static int verify_cuda_full_engine_e2e_vs_cpu(void) {
 #include "verify_cuda_vmm_lineage.hpp"
 #include "verify_cuda_vmm_split_mla_q8.hpp"
 #include "verify_cuda_vmm_lineage_mla.hpp"
+#include "verify_cuda_plan_provider.hpp"
 
 int main(void) {
     kont_cuda_backend_register();
@@ -588,7 +589,10 @@ int main(void) {
     /* Bounded-SMEM Lineage-Batched Shared-Prefix Flash-MLA (cow4/cow8, DAG Bit 27) */
     CHECK(verify_cuda_lineage_mla_0ulp() == 0);
 
-    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=93 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok cuda_splitk_mla_q8=ok cuda_lineage_mla=ok)\n",
+    /* Route 2: Scheme Plan Bytecode Execution + Layer-4 CUTLASS/FlashInfer Custody (0 new CUDA kernels) */
+    CHECK(verify_cuda_plan_bytecode_and_layer4_providers() == 0);
+
+    std::printf("CUDA_VMM_CI_VERIFY_ALL_OK (device=\"%s\" kernels=93 vmm_oom_rollback=ok multiarch=qwen3+llama3 mla_dsa_moe_9dt=ok full_engine_e2e=ok hybrid_ssm_spec_e2e=ok fp8_blockscale_async_grouped_moe=ok tiled_gemm_wakefd_timeline=ok mxfp4_e2e=ok flash_gqa_mla_smem=ok mixed_frontier_e2e=ok parallel_ssm_smem=ok frontier_fusion_9dt=ok parallel_core_rms=ok cuda_graph_capture=ok mla_moe_cross_layer_fusion=ok scheme_dag_hotswap=ok cuda_splitk_gqa=ok cuda_ptq1_alg=ok cuda_looped_selective=ok cuda_q2t_gdn=ok cuda_lineage_gqa=ok cuda_splitk_mla_q8=ok cuda_lineage_mla=ok plan_bytecode_layer4_prov=ok)\n",
                 info.device_name);
     return 0;
 }

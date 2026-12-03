@@ -24,7 +24,18 @@
   c-kont-engine-dynamic-depth-s32
   ;; Wave B3: Zero-Copy Q2T mmap Sidecar & Prelude+Core0 Skip Telemetry
   c-kont-engine-q2t-mmap-bytes
-  c-kont-batch-looped-prelude-skips)
+  c-kont-batch-looped-prelude-skips
+  ;; Leverage 2: Unbounded Scheme Plan Bytecode & Layer-4 External Attention Provider ABI
+  c-kont-engine-install-plan-bytecode-u32
+  c-kont-engine-active-plan-digest
+  c-kont-engine-active-plan-op-count
+  c-kont-engine-active-plan-scheme-owned
+  c-kont-engine-active-plan-ext-provider-ops
+  c-kont-engine-active-plan-unrolled-layers
+  c-kont-engine-active-plan-fused-saved-ops
+  c-kont-plan-bytecode-self-test
+  c-kont-attn-active-provider-name
+  c-kont-attn-provider-self-test)
 
 (extern
   c-kont-model-set-weight-mem-mode
@@ -40,10 +51,22 @@
   c-kont-engine-looped-self-spec-s32
   c-kont-engine-dynamic-depth-s32
   c-kont-engine-q2t-mmap-bytes
-  c-kont-batch-looped-prelude-skips)
+  c-kont-batch-looped-prelude-skips
+  c-kont-engine-install-plan-bytecode-u32
+  c-kont-engine-active-plan-digest
+  c-kont-engine-active-plan-op-count
+  c-kont-engine-active-plan-scheme-owned
+  c-kont-engine-active-plan-ext-provider-ops
+  c-kont-engine-active-plan-unrolled-layers
+  c-kont-engine-active-plan-fused-saved-ops
+  c-kont-plan-bytecode-self-test
+  c-kont-attn-active-provider-name
+  c-kont-attn-provider-self-test)
 
 (begin-foreign
   (c-declare "#include \"kont_abi.h\"")
+  (c-declare "#include \"kont_linear_backend.h\"")
+  (c-declare "#include \"kont_plan_bytecode.h\"")
   (c-declare "#include <stdint.h>")
 
   (c-define-type kont_seq_t "kont_seq_t")
@@ -77,6 +100,13 @@
     ___CAST(float *, ___BODY_AS(mg_f32, ___tF32VECTOR))[0] = min_m;
     return n;
   }")
+  (c-declare "static int32_t kont_engine_install_plan_bytecode_u32_shim(kont_engine_t *eng, int32_t regime, int32_t req0, ___SCMOBJ words_u32, uint32_t op_count, uint32_t n_layers, uint32_t gen, uint32_t saved_ops, uint64_t expected_digest) {
+    const uint32_t *w = ___CAST(const uint32_t *, ___BODY_AS(words_u32, ___tU32VECTOR));
+    return kont_engine_install_plan_bytecode(eng, regime, req0, w, op_count, n_layers, gen, saved_ops, expected_digest);
+  }")
+  (c-declare "static char *kont_attn_active_provider_name_shim(const char *b, const char *m, uint32_t ak, uint32_t kvdt) {
+    return (char *)kont_attn_active_provider_name(b, m, ak, kvdt);
+  }")
 
   (namespace ("tao3k/kontinuum/csrc/ffi-looped#"
               c-kont-model-set-weight-mem-mode
@@ -92,7 +122,17 @@
               c-kont-engine-looped-self-spec-s32
               c-kont-engine-dynamic-depth-s32
               c-kont-engine-q2t-mmap-bytes
-              c-kont-batch-looped-prelude-skips))
+              c-kont-batch-looped-prelude-skips
+              c-kont-engine-install-plan-bytecode-u32
+              c-kont-engine-active-plan-digest
+              c-kont-engine-active-plan-op-count
+              c-kont-engine-active-plan-scheme-owned
+              c-kont-engine-active-plan-ext-provider-ops
+              c-kont-engine-active-plan-unrolled-layers
+              c-kont-engine-active-plan-fused-saved-ops
+              c-kont-plan-bytecode-self-test
+              c-kont-attn-active-provider-name
+              c-kont-attn-provider-self-test))
 
   (define c-kont-model-set-weight-mem-mode (c-lambda (kont_model_t* unsigned-int32) int32 "kont_model_set_weight_mem_mode"))
   (define c-kont-model-weight-mem-mode (c-lambda (kont_model_t*) unsigned-int32 "kont_model_weight_mem_mode"))
@@ -107,4 +147,14 @@
   (define c-kont-engine-looped-self-spec-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int32 unsigned-int32 float32 scheme-object unsigned-int32 int32 scheme-object scheme-object) int32 "kont_engine_looped_self_spec_s32_shim"))
   (define c-kont-engine-dynamic-depth-s32 (c-lambda (kont_engine_t* kont_batch_ctx_t* kont_seq_t* unsigned-int32 int32 unsigned-int32 unsigned-int32 float32 float32 int32 scheme-object scheme-object scheme-object) int32 "kont_engine_dynamic_depth_s32_shim"))
   (define c-kont-engine-q2t-mmap-bytes (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_q2t_mmap_bytes"))
-  (define c-kont-batch-looped-prelude-skips (c-lambda (kont_batch_ctx_t*) unsigned-int64 "kont_batch_looped_prelude_skips")))
+  (define c-kont-batch-looped-prelude-skips (c-lambda (kont_batch_ctx_t*) unsigned-int64 "kont_batch_looped_prelude_skips"))
+  (define c-kont-engine-install-plan-bytecode-u32 (c-lambda (kont_engine_t* int32 int32 scheme-object unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int32 unsigned-int64) int32 "kont_engine_install_plan_bytecode_u32_shim"))
+  (define c-kont-engine-active-plan-digest (c-lambda (kont_engine_t*) unsigned-int64 "kont_engine_active_plan_digest"))
+  (define c-kont-engine-active-plan-op-count (c-lambda (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_op_count"))
+  (define c-kont-engine-active-plan-scheme-owned (c-lambda (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_scheme_owned"))
+  (define c-kont-engine-active-plan-ext-provider-ops (c-lambda (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_ext_provider_ops"))
+  (define c-kont-engine-active-plan-unrolled-layers (c-lambda (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_unrolled_layers"))
+  (define c-kont-engine-active-plan-fused-saved-ops (c-lambda (kont_engine_t*) unsigned-int32 "kont_engine_active_plan_fused_saved_ops"))
+  (define c-kont-plan-bytecode-self-test (c-lambda () int32 "kont_plan_bytecode_self_test"))
+  (define c-kont-attn-active-provider-name (c-lambda (nonnull-char-string nonnull-char-string unsigned-int32 unsigned-int32) nonnull-char-string "kont_attn_active_provider_name_shim"))
+  (define c-kont-attn-provider-self-test (c-lambda () int32 "kont_attn_provider_self_test")))

@@ -12,11 +12,14 @@
 (import :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/compiler/graph-ir/dag-lowerer
+        :tao3k/kontinuum/compiler/graph-ir/plan-bytecode
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/hw-calibration)
 
 (export model->dag-arch-kind
         install-lowered-dag-on-engine!
+        install-compiled-plan-on-engine!
+        compile-and-install-model-plan!
         install-server-dag!
         hotswap-server-dag!
         sync-engine-dag-regime!
@@ -24,9 +27,11 @@
         reset-server-dag-controller!
         server-dag-hotswap-count
         current-server-lowered-dag
+        current-server-compiled-plan
         scheme-dag-health-payload)
 
 (def *active-server-dag* #f)
+(def *active-server-plan* #f)
 (def *dag-pending-regime* #f)
 (def *dag-pending-streak* 0)
 (def *dag-last-b-ridge* 0)
@@ -36,10 +41,14 @@
 (def (current-server-lowered-dag)
   *active-server-dag*)
 
+(def (current-server-compiled-plan)
+  *active-server-plan*)
+
 (def (server-dag-hotswap-count) => :fixnum
   (fx-counter-ref *dag-hotswap-count*))
 
 (def (reset-server-dag-controller!) => :void
+  (set! *active-server-plan* #f)
   (set! *dag-pending-regime* #f)
   (set! *dag-pending-streak* 0)
   (set! *dag-last-b-ridge* 0)
@@ -87,6 +96,55 @@
           (and (fx= rc 1)
                (= (c-kont-engine-active-dag-digest engine) d.digest)))))))
 
+;;; Atomically install a validated Scheme-compiled unbounded Plan Bytecode program
+;;; (`compiled-plan`) onto a native `kont_engine_t*` via zero-copy `u32vector` FFI.
+(def (install-compiled-plan-on-engine! engine (plan : compiled-plan))
+  => :boolean
+  (using (p plan :- compiled-plan)
+    (let ((rc (c-kont-engine-install-plan-bytecode-u32
+                engine
+                (dag-regime->code p.regime)
+                (if p.audit-0ulp? 1 0)
+                p.u32-words
+                p.op-count
+                p.n-layers
+                p.generation
+                p.fused-saved-ops
+                p.digest)))
+      (and (fx= rc 1)
+           (= (c-kont-engine-active-plan-digest engine) p.digest)))))
+
+;;; Extract heterogeneous per-layer kind list (`'ssm` / `'gqa`) for Hybrid-SSM models.
+(def (model->plan-layer-kinds model (n-layers : :fixnum)) => :list
+  (if (not (fx= (c-kont-model-state-kind model) 2))
+    '()
+    (let lp ((l 0) (acc '()))
+      (if (fx>= l n-layers)
+        (reverse acc)
+        (let ((lk (if (fx= (c-kont-model-layer-kind model l) 1) 'ssm 'gqa)))
+          (lp (fx+ l 1) (cons lk acc)))))))
+
+;;; Compile and install the declarative Scheme Plan Bytecode for `model` onto `engine`.
+(def (compile-and-install-model-plan! engine model (regime : :symbol) (audit? : :boolean) (gen : :fixnum))
+  => compiled-plan
+  (let* ((nlayers (c-kont-model-n-layers model))
+         (sk      (c-kont-model-state-kind model))
+         (qk?     (not (fx= (c-kont-model-has-qk-norm model) 0)))
+         (dsa?    (and (fx= sk 1) (fx>= (c-kont-model-mla-sparse-topk-blocks model) 2)))
+         (base-ak (model->dag-arch-kind model))
+         (plan-ak (cond
+                    (dsa? 'mla-dsa-moe)
+                    ((and (eq? base-ak 'gqa-dense) qk?) 'gqa-qknorm)
+                    (else base-ak)))
+         (backend (normalize-dag-backend (c-kont-engine-backend-name engine)))
+         (lkinds  (model->plan-layer-kinds model nlayers))
+         (plan    (compile-plan-bytecode plan-ak nlayers backend audit? regime gen qk? lkinds)))
+    (unless (install-compiled-plan-on-engine! engine plan)
+      (error "Fail-closed rejection installing Scheme Plan Bytecode onto engine"
+             backend plan-ak audit? nlayers))
+    (set! *active-server-plan* plan)
+    plan))
+
 ;;; Derive model-driven memory/state DAG overrides so `/health` and Metal hot loops
 ;;; stay synchronized with `weight_mem_mode` and `ssm_state_mode` across repairs.
 (def (model-memory-dag-overrides model (audit? : :boolean))
@@ -127,6 +185,7 @@
       (unless (install-lowered-dag-on-engine! s.engine dag)
         (error "Fail-closed rejection installing Scheme Compute DAG onto engine"
                backend arch-kind audit?))
+      (compile-and-install-model-plan! s.engine s.model regime audit? gen)
       (set! *active-server-dag* dag)
       (set! *dag-last-b-ridge* b-ridge)
       (set! *dag-pending-regime* #f)
@@ -155,6 +214,7 @@
       (unless (install-lowered-dag-on-engine! s.engine next)
         (error "Fail-closed rejection during incremental Scheme DAG hot-swap"
                new-regime b-ridge))
+      (compile-and-install-model-plan! s.engine s.model new-regime audit? (lowered-dag-generation next))
       (set! *active-server-dag* next)
       (set! *dag-last-b-ridge* b-ridge)
       (set! *dag-pending-regime* #f)
@@ -195,6 +255,7 @@
               (unless (install-lowered-dag-on-engine! engine next)
                 (error "Fail-closed rejection during closed-loop Scheme DAG hot-swap"
                        observed-regime eff-ridge))
+              (compile-and-install-model-plan! engine model observed-regime audit? (lowered-dag-generation next))
               (set! *active-server-dag* next)
               (set! *dag-last-b-ridge* eff-ridge)
               (set! *dag-pending-regime* #f)
@@ -255,12 +316,30 @@
          (cu-gdnq8?  (not (= (bitwise-and eng-flags +dag-cuda-gdn-state-q8+) 0)))
          (cu-lmla?   (not (= (bitwise-and eng-flags +dag-cuda-lineage-mla+) 0)))
          (hotswaps   (fx-counter-ref *dag-hotswap-count*))
-         (o1-repairs (fx-counter-ref *dag-o1-repair-count*)))
+         (o1-repairs (fx-counter-ref *dag-o1-repair-count*))
+         (p-dig      (c-kont-engine-active-plan-digest engine))
+         (p-ops      (c-kont-engine-active-plan-op-count engine))
+         (p-owned?   (fx= (c-kont-engine-active-plan-scheme-owned engine) 1))
+         (p-unroll?  (fx= (c-kont-engine-active-plan-unrolled-layers engine) 1))
+         (p-ext-ops  (c-kont-engine-active-plan-ext-provider-ops engine))
+         (p-saved    (c-kont-engine-active-plan-fused-saved-ops engine))
+         (bname      (c-kont-engine-backend-name engine))
+         (attn-prov  (c-kont-attn-active-provider-name
+                       bname
+                       (if (and (lowered-dag? cur) (lowered-dag-audit-0ulp? cur)) "audit" "fast")
+                       1 1)))
     (if (lowered-dag? cur)
       (using (d cur :- lowered-dag)
         (hash ("owner" "gerbil-scheme")
               ("scheme_owned" owned?)
               ("dag_digest_fnv64" (number->string eng-digest 16))
+              ("plan_bytecode_scheme_owned" p-owned?)
+              ("plan_bytecode_digest_fnv64" (number->string p-dig 16))
+              ("plan_bytecode_op_count" p-ops)
+              ("plan_bytecode_unrolled_layers" p-unroll?)
+              ("plan_bytecode_ext_provider_ops" p-ext-ops)
+              ("plan_bytecode_fused_saved_ops" p-saved)
+              ("attn_provider" attn-prov)
               ("flags" eng-flags)
               ("generation" eng-gen)
               ("hotswaps" hotswaps)

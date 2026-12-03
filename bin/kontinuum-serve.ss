@@ -36,6 +36,7 @@
         :tao3k/kontinuum/server/causal-dispatch
         :tao3k/kontinuum/server/online-cut-policy
         :tao3k/kontinuum/server/dag-compiler
+        :tao3k/kontinuum/server/kernel-staging
         :tao3k/kontinuum/server/metrics-routes
         :tao3k/kontinuum/server/scheduler-core
         :tao3k/kontinuum/server/smp-pool
@@ -96,10 +97,9 @@
           (serve-sse-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec include-usage? stop-seqs)
           (serve-sync-req! s resp is-chat? req-id req plen c4-receipt tool-spec rf-spec))))))
 
-(def (make-http-router (st : server-state))
+(def (make-http-router (st : server-state) (evo-engine : evolution-engine))
   => ServerMux
   (using (s st :- server-state)
-    (def evo-engine (make-live-evolution-engine 16 4))
     (def ev-store (make-live-evidence-store))
     (def causal-bypass-hits (make-atomic-fxbox 0))
     (def (handle-health (_req : Request) (resp : ResponseHandler))
@@ -523,6 +523,8 @@
                     (error "Failed to initialize KONTINUUM_KV_DISK_DIR" disk-dir)))))
            (_ (start-kv-prefetch-worker!))
            (_ (install-server-dag! st))
+           (evo-engine (make-live-evolution-engine 16 4))
+           (staged-info (stage-server-kernels! st evo-engine))
            (_ (calibrate-hardware-wave-curve! st))
            (_ (unless (fx= (hw-b-ridge) 16)
                 (hotswap-server-dag! st 'mixed (hw-b-ridge))))
@@ -530,7 +532,7 @@
            (ens-hdl (start-serve-ensemble-listener! st))
            (httpd (new-http-server
                     (ServerConfig
-                      mux: (make-http-router st)
+                      mux: (make-http-router st evo-engine)
                       log: (make-quiet-http-log-sink)
                       listen: (list (string-append "inet4:127.0.0.1:" (number->string port-num)))
                       max-connections: 512
@@ -548,7 +550,12 @@
                  " | Dtype: " (c-kont-dtype-name (c-kont-model-weight-dtype model))
                  " | KV: " (c-kont-dtype-name (c-kont-model-kv-dtype model))
                  " | Plan: " (c-kont-engine-active-plan-id engine)
+                 " (" (c-kont-engine-active-plan-op-count engine) " ops)"
                  " | DAG: " (number->string (c-kont-engine-active-dag-digest engine) 16)
+                 (if (fx> (or (hash-get staged-info "promoted") 0) 0)
+                   (string-append " | StagedMSL: " (number->string (hash-get staged-info "promoted"))
+                                  " (pso_gen=" (number->string (c-kont-metal-pso-generation)) ")")
+                   "")
                  " | Footprint: " (quotient (c-kont-process-rss-kb) 1024) " MB"
                  " | MmapFile: " (quotient (c-kont-model-mmap-bytes model) (* 1024 1024)) " MB"
                  (if (fx= (c-kont-model-ssm-decoupled model) 1)

@@ -11,7 +11,8 @@
 #include <stddef.h>
 #include <string.h>
 
-static _Atomic(const kont_linear_ops_t *) g_external_linear_ops = NULL;
+static _Atomic(const kont_linear_ops_t *)        g_external_linear_ops = NULL;
+static _Atomic(const kont_attn_provider_ops_t *) g_external_attn_ops   = NULL;
 
 static int32_t avail_metal(void) {
     return kont_backend_available("metal");
@@ -68,6 +69,84 @@ static const kont_linear_ops_t k_prov_cuda_cublaslt = {
                            KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q4_0),
     .available           = avail_cuda,
     .encode_gemm         = NULL
+};
+
+static const kont_linear_ops_t k_prov_cuda_cutlass = {
+    .id                  = KONT_LINEAR_PROV_CUDA_CUTLASS,
+    .name                = "cuda-cutlass-bareptr",
+    .device_backend      = KONT_BACKEND_CUDA,
+    .supports_audit_0ulp = 0,
+    .dtype_mask          = KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F32)      |
+                           KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F16)      |
+                           KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_BF16)     |
+                           KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_FP8_E4M3) |
+                           KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_MXFP4)    |
+                           KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q4_0)     |
+                           KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q8_0),
+    .available           = avail_cuda,
+    .encode_gemm         = NULL
+};
+
+static const uint32_t k_all_attn_kinds =
+    KONT_ATTN_KIND_BIT_GQA | KONT_ATTN_KIND_BIT_MLA | KONT_ATTN_KIND_BIT_DSA_MLA;
+static const uint32_t k_all_kv_dtypes =
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F32) |
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F16) |
+    KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q8_0);
+
+static const kont_attn_provider_ops_t k_attn_cuda_flashinfer = {
+    .id                  = KONT_ATTN_PROV_FLASHINFER,
+    .name                = "cuda-flashinfer-bareptr",
+    .device_backend      = KONT_BACKEND_CUDA,
+    .supports_audit_0ulp = 0,
+    .attn_kind_mask      = k_all_attn_kinds,
+    .kv_dtype_mask       = k_all_kv_dtypes,
+    .available           = avail_cuda,
+    .encode_attn         = NULL
+};
+
+static const kont_attn_provider_ops_t k_attn_cuda_cudnn = {
+    .id                  = KONT_ATTN_PROV_CUDNN_SDPA,
+    .name                = "cuda-cudnn-sdpa-bareptr",
+    .device_backend      = KONT_BACKEND_CUDA,
+    .supports_audit_0ulp = 0,
+    .attn_kind_mask      = KONT_ATTN_KIND_BIT_GQA,
+    .kv_dtype_mask       = KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F16),
+    .available           = avail_cuda,
+    .encode_attn         = NULL
+};
+
+static const kont_attn_provider_ops_t k_attn_cuda_0ulp = {
+    .id                  = KONT_ATTN_PROV_NATIVE_0ULP,
+    .name                = "cuda-0ulp-native",
+    .device_backend      = KONT_BACKEND_CUDA,
+    .supports_audit_0ulp = 1,
+    .attn_kind_mask      = k_all_attn_kinds,
+    .kv_dtype_mask       = k_all_kv_dtypes,
+    .available           = avail_cuda,
+    .encode_attn         = NULL
+};
+
+static const kont_attn_provider_ops_t k_attn_metal_0ulp = {
+    .id                  = KONT_ATTN_PROV_NATIVE_0ULP,
+    .name                = "metal-0ulp-native",
+    .device_backend      = KONT_BACKEND_METAL,
+    .supports_audit_0ulp = 1,
+    .attn_kind_mask      = k_all_attn_kinds,
+    .kv_dtype_mask       = k_all_kv_dtypes,
+    .available           = avail_metal,
+    .encode_attn         = NULL
+};
+
+static const kont_attn_provider_ops_t k_attn_cpu_0ulp = {
+    .id                  = KONT_ATTN_PROV_NATIVE_0ULP,
+    .name                = "cpu-0ulp-native",
+    .device_backend      = KONT_BACKEND_CPU,
+    .supports_audit_0ulp = 1,
+    .attn_kind_mask      = k_all_attn_kinds,
+    .kv_dtype_mask       = k_all_kv_dtypes,
+    .available           = avail_cpu,
+    .encode_attn         = NULL
 };
 
 static const kont_linear_ops_t k_prov_cpu_accel = {
@@ -135,7 +214,9 @@ int32_t kont_linear_register_external(const kont_linear_ops_t *ops) {
         atomic_store_explicit(&g_external_linear_ops, NULL, memory_order_release);
         return 1;
     }
-    if (ops->id != KONT_LINEAR_PROV_EXTERNAL_C ||
+    if ((ops->id != KONT_LINEAR_PROV_EXTERNAL_C &&
+         ops->id != KONT_LINEAR_PROV_CUDA_CUBLASLT &&
+         ops->id != KONT_LINEAR_PROV_CUDA_CUTLASS) ||
         !ops->name || ops->name[0] == '\0' ||
         !ops->available || !ops->encode_gemm ||
         ops->dtype_mask == 0u) {
@@ -154,9 +235,10 @@ const kont_linear_ops_t *kont_linear_select(kont_backend_id_t dev,
                                             uint32_t weight_dtype,
                                             const char *provider_override) {
     const kont_linear_ops_t *ext = kont_linear_get_external();
-    const kont_linear_ops_t *builtins[4] = {
+    const kont_linear_ops_t *builtins[5] = {
         &k_prov_metal_mps,
         &k_prov_cuda_cublaslt,
+        &k_prov_cuda_cutlass,
         &k_prov_metal_0ulp,
         &k_prov_cpu_accel
     };
@@ -166,7 +248,7 @@ const kont_linear_ops_t *kont_linear_select(kont_backend_id_t dev,
         if (ext && strcmp(ext->name, provider_override) == 0) {
             return provider_matches(ext, dev, mode, weight_dtype) ? ext : NULL;
         }
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 5; ++i) {
             if (strcmp(builtins[i]->name, provider_override) == 0) {
                 return provider_matches(builtins[i], dev, mode, weight_dtype) ? builtins[i] : NULL;
             }
@@ -184,7 +266,7 @@ const kont_linear_ops_t *kont_linear_select(kont_backend_id_t dev,
         return NULL;
     }
     /* FastCommodity: prefer vendor commodity bare-pointer provider first, then built-in fallback. */
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         if (provider_matches(builtins[i], dev, mode, weight_dtype)) {
             return builtins[i];
         }
@@ -315,6 +397,155 @@ int32_t kont_linear_backend_self_test(void) {
     }
 
     kont_linear_register_external(NULL);
+    return ok ? 1 : 0;
+}
+
+/* --- Layer-4 Bare-Device-Pointer External Attention Provider Registry --- */
+
+static int attn_provider_matches(const kont_attn_provider_ops_t *ops,
+                                 kont_backend_id_t dev,
+                                 kont_linear_exec_mode_t mode,
+                                 uint32_t attn_kind_bit,
+                                 uint32_t kv_dtype) {
+    if (!ops || !ops->name || !ops->available) return 0;
+    if (ops->device_backend != dev) return 0;
+    if (attn_kind_bit == 0u || (ops->attn_kind_mask & attn_kind_bit) == 0u) return 0;
+    if (kv_dtype >= (uint32_t)KONT_DTYPE_COUNT) return 0;
+    if ((ops->kv_dtype_mask & KONT_LINEAR_DTYPE_BIT(kv_dtype)) == 0u) return 0;
+    if (mode == KONT_LINEAR_MODE_AUDIT_0ULP && !ops->supports_audit_0ulp) return 0;
+    return ops->available() == 1;
+}
+
+int32_t kont_attn_register_external(const kont_attn_provider_ops_t *ops) {
+    if (!ops) {
+        atomic_store_explicit(&g_external_attn_ops, NULL, memory_order_release);
+        return 1;
+    }
+    if ((ops->id != KONT_ATTN_PROV_EXTERNAL_C &&
+         ops->id != KONT_ATTN_PROV_FLASHINFER &&
+         ops->id != KONT_ATTN_PROV_CUDNN_SDPA) ||
+        !ops->name || ops->name[0] == '\0' ||
+        !ops->available || !ops->encode_attn ||
+        ops->attn_kind_mask == 0u || ops->kv_dtype_mask == 0u) {
+        return 0;
+    }
+    atomic_store_explicit(&g_external_attn_ops, ops, memory_order_release);
+    return 1;
+}
+
+const kont_attn_provider_ops_t *kont_attn_get_external(void) {
+    return atomic_load_explicit(&g_external_attn_ops, memory_order_acquire);
+}
+
+const kont_attn_provider_ops_t *kont_attn_select(kont_backend_id_t dev,
+                                                 kont_linear_exec_mode_t mode,
+                                                 uint32_t attn_kind_bit,
+                                                 uint32_t kv_dtype,
+                                                 const char *provider_override) {
+    const kont_attn_provider_ops_t *ext = kont_attn_get_external();
+    const kont_attn_provider_ops_t *builtins[5] = {
+        &k_attn_cuda_flashinfer,
+        &k_attn_cuda_cudnn,
+        &k_attn_cuda_0ulp,
+        &k_attn_metal_0ulp,
+        &k_attn_cpu_0ulp
+    };
+    if (provider_override && provider_override[0] != '\0' &&
+        strcmp(provider_override, "auto") != 0) {
+        if (ext && strcmp(ext->name, provider_override) == 0) {
+            return attn_provider_matches(ext, dev, mode, attn_kind_bit, kv_dtype) ? ext : NULL;
+        }
+        for (int i = 0; i < 5; ++i) {
+            if (strcmp(builtins[i]->name, provider_override) == 0) {
+                return attn_provider_matches(builtins[i], dev, mode, attn_kind_bit, kv_dtype) ? builtins[i] : NULL;
+            }
+        }
+        return NULL;
+    }
+    if (ext && attn_provider_matches(ext, dev, mode, attn_kind_bit, kv_dtype)) return ext;
+    if (mode == KONT_LINEAR_MODE_AUDIT_0ULP) {
+        if (attn_provider_matches(&k_attn_cuda_0ulp,  dev, mode, attn_kind_bit, kv_dtype)) return &k_attn_cuda_0ulp;
+        if (attn_provider_matches(&k_attn_metal_0ulp, dev, mode, attn_kind_bit, kv_dtype)) return &k_attn_metal_0ulp;
+        if (attn_provider_matches(&k_attn_cpu_0ulp,   dev, mode, attn_kind_bit, kv_dtype)) return &k_attn_cpu_0ulp;
+        return NULL;
+    }
+    for (int i = 0; i < 5; ++i) {
+        if (attn_provider_matches(builtins[i], dev, mode, attn_kind_bit, kv_dtype)) return builtins[i];
+    }
+    return NULL;
+}
+
+const char *kont_attn_active_provider_name(const char *backend_name,
+                                           const char *mode_str,
+                                           uint32_t attn_kind_bit,
+                                           uint32_t kv_dtype) {
+    kont_linear_exec_mode_t mode = KONT_LINEAR_MODE_FAST_COMMODITY;
+    if (!kont_linear_parse_mode(mode_str, &mode)) return "invalid-mode";
+    kont_backend_id_t dev = resolve_backend_id(backend_name);
+    if (dev == KONT_BACKEND_AUTO) return "invalid-backend";
+    const kont_attn_provider_ops_t *ops = kont_attn_select(dev, mode, attn_kind_bit, kv_dtype, NULL);
+    return ops ? ops->name : "unavailable";
+}
+
+static int32_t g_selftest_attn_calls = 0;
+static int32_t selftest_attn_encode(const kont_attn_provider_desc_t *desc) {
+    if (!desc || !desc->q_buf || !desc->kv_slab_buf || !desc->out_buf) return -1;
+    g_selftest_attn_calls++;
+    return 1;
+}
+
+int32_t kont_attn_provider_self_test(void) {
+    kont_attn_provider_ops_t bad_ops = {
+        .id = KONT_ATTN_PROV_FLASHINFER,
+        .name = "bad-flashinfer",
+        .device_backend = KONT_BACKEND_CPU,
+        .supports_audit_0ulp = 0,
+        .attn_kind_mask = KONT_ATTN_KIND_BIT_GQA,
+        .kv_dtype_mask = KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F16),
+        .available = selftest_ext_avail,
+        .encode_attn = NULL
+    };
+    if (kont_attn_register_external(&bad_ops) != 0) return 0;
+
+    kont_attn_provider_ops_t fast_fi = {
+        .id = KONT_ATTN_PROV_FLASHINFER,
+        .name = "ext-flashinfer-test",
+        .device_backend = KONT_BACKEND_CPU,
+        .supports_audit_0ulp = 0,
+        .attn_kind_mask = KONT_ATTN_KIND_BIT_GQA | KONT_ATTN_KIND_BIT_MLA,
+        .kv_dtype_mask = KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_F16) | KONT_LINEAR_DTYPE_BIT(KONT_DTYPE_Q8_0),
+        .available = selftest_ext_avail,
+        .encode_attn = selftest_attn_encode
+    };
+    if (kont_attn_register_external(&fast_fi) != 1) return 0;
+
+    const kont_attn_provider_ops_t *p_fast =
+        kont_attn_select(KONT_BACKEND_CPU, KONT_LINEAR_MODE_FAST_COMMODITY,
+                         KONT_ATTN_KIND_BIT_GQA, KONT_DTYPE_Q8_0, NULL);
+    const kont_attn_provider_ops_t *p_audit =
+        kont_attn_select(KONT_BACKEND_CPU, KONT_LINEAR_MODE_AUDIT_0ULP,
+                         KONT_ATTN_KIND_BIT_GQA, KONT_DTYPE_Q8_0, NULL);
+    const kont_attn_provider_ops_t *p_audit_bad =
+        kont_attn_select(KONT_BACKEND_CPU, KONT_LINEAR_MODE_AUDIT_0ULP,
+                         KONT_ATTN_KIND_BIT_GQA, KONT_DTYPE_Q8_0, "ext-flashinfer-test");
+
+    int ok = (p_fast != NULL && strcmp(p_fast->name, "ext-flashinfer-test") == 0) &&
+             (p_audit != NULL && p_audit->supports_audit_0ulp == 1 &&
+              strcmp(p_audit->name, "cpu-0ulp-native") == 0) &&
+             (p_audit_bad == NULL);
+
+    float dq = 1.0f, dkv = 2.0f, dout = 0.0f;
+    g_selftest_attn_calls = 0;
+    kont_attn_provider_desc_t desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.q_buf = &dq; desc.kv_slab_buf = &dkv; desc.out_buf = &dout;
+    desc.B = 1u; desc.n_heads = 4u; desc.n_kv_heads = 2u; desc.head_dim = 64u;
+    desc.attn_kind_bit = KONT_ATTN_KIND_BIT_GQA; desc.kv_dtype = KONT_DTYPE_Q8_0;
+    desc.mode = KONT_LINEAR_MODE_FAST_COMMODITY;
+    if (ok && p_fast->encode_attn(&desc) != 1) ok = 0;
+    if (ok && g_selftest_attn_calls != 1) ok = 0;
+
+    kont_attn_register_external(NULL);
     return ok ? 1 : 0;
 }
 

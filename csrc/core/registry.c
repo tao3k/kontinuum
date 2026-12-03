@@ -351,25 +351,42 @@ static kont_exec_plan_t *exec_plan_create(const kont_backend_ops_t *ops,
                                           const kont_model_t *model,
                                           kont_exec_regime_t regime,
                                           uint8_t require_0ulp,
-                                          const kont_dag_desc_t *dag) {
-    if (!ops || !model) return NULL;
+                                          const kont_dag_desc_t *dag,
+                                          kont_plan_program_t *owned_bytecode) {
+    if (!ops || !model) {
+        kont_plan_program_destroy(owned_bytecode);
+        return NULL;
+    }
     kont_dag_desc_t resolved;
     if (dag) {
-        if (!kont_dag_desc_validate(dag, require_0ulp)) return NULL;
+        if (!kont_dag_desc_validate(dag, require_0ulp)) {
+            kont_plan_program_destroy(owned_bytecode);
+            return NULL;
+        }
         resolved = *dag;
     } else {
         kont_dag_desc_init_default(&resolved, require_0ulp);
+    }
+    if (owned_bytecode && !kont_plan_program_validate(owned_bytecode, require_0ulp)) {
+        kont_plan_program_destroy(owned_bytecode);
+        return NULL;
     }
     kont_dtype_t wdt = (kont_dtype_t)model->weight_dtype;
     kont_dtype_t kvdt = (kont_dtype_t)kont_model_kv_dtype(model);
     if (require_0ulp) {
         kont_kernel_key_t key = { ops->backend_id, KONT_OP_GEMM, wdt, KONT_DTYPE_F32, kvdt, 1u };
         const kont_kernel_entry_t *ke = kont_registry_select_kernel(&key, 1u);
-        if (!ke || !ke->det_0ulp_certified) return NULL;
+        if (!ke || !ke->det_0ulp_certified) {
+            kont_plan_program_destroy(owned_bytecode);
+            return NULL;
+        }
     }
 
     kont_exec_plan_impl_t *impl = (kont_exec_plan_impl_t *)calloc(1, sizeof(kont_exec_plan_impl_t));
-    if (!impl) return NULL;
+    if (!impl) {
+        kont_plan_program_destroy(owned_bytecode);
+        return NULL;
+    }
     impl->pub.plan_id              = atomic_fetch_add_explicit(&g_next_plan_id, 1u, memory_order_relaxed);
     impl->pub.backend_id           = ops->backend_id;
     impl->pub.state_kind           = model->state_kind;
@@ -377,6 +394,7 @@ static kont_exec_plan_t *exec_plan_create(const kont_backend_ops_t *ops,
     impl->pub.regime               = regime;
     impl->pub.require_0ulp         = require_0ulp;
     impl->pub.dag                  = resolved;
+    impl->pub.plan_bytecode        = owned_bytecode;
     impl->pub.backend_data         = ops->plan_compile ? ops->plan_compile(backend_ctx, regime, require_0ulp) : NULL;
     impl->pub.destroy_backend_data = ops->plan_destroy;
     impl->pub._refcount_storage    = &impl->refcount;
@@ -398,6 +416,7 @@ void kont_exec_plan_release(kont_exec_plan_t *plan) {
         if (plan->destroy_backend_data && plan->backend_data) {
             plan->destroy_backend_data(plan->backend_data);
         }
+        kont_plan_program_destroy(plan->plan_bytecode);
         free(plan);
     }
 }
@@ -427,7 +446,7 @@ kont_engine_t *kont_engine_create(const char *backend_name, const kont_model_t *
     void *bctx = ops->ctx_create(model, arena, max_batch, max_seq_len);
     if (!bctx) return NULL;
 
-    kont_exec_plan_t *plan = exec_plan_create(ops, bctx, model, KONT_REGIME_MIXED, 1u, NULL);
+    kont_exec_plan_t *plan = exec_plan_create(ops, bctx, model, KONT_REGIME_MIXED, 1u, NULL, NULL);
     if (!plan) {
         if (ops->ctx_destroy) ops->ctx_destroy(bctx);
         return NULL;
@@ -570,10 +589,54 @@ int32_t kont_engine_install_dag(kont_engine_t *eng, int32_t regime,
                                 const kont_dag_desc_t *dag) {
     if (!eng || !eng->ops || !eng->model || !dag) return 0;
     if (regime < KONT_REGIME_DECODE || regime > KONT_REGIME_MIXED) return 0;
+    const uint8_t req0 = require_0ulp ? 1u : 0u;
+    kont_plan_program_t *carried = NULL;
+    pthread_mutex_lock(&eng->plan_lock);
+    if (eng->active_plan && eng->active_plan->plan_bytecode &&
+        kont_plan_program_validate(eng->active_plan->plan_bytecode, req0)) {
+        carried = kont_plan_program_clone(eng->active_plan->plan_bytecode);
+    }
+    pthread_mutex_unlock(&eng->plan_lock);
     kont_exec_plan_t *next = exec_plan_create(eng->ops, eng->backend_ctx, eng->model,
-                                              (kont_exec_regime_t)regime,
-                                              require_0ulp ? 1u : 0u,
-                                              dag);
+                                              (kont_exec_regime_t)regime, req0, dag, carried);
+    if (!next) return 0;
+    pthread_mutex_lock(&eng->plan_lock);
+    kont_exec_plan_t *old = eng->active_plan;
+    eng->active_plan = next;
+    pthread_mutex_unlock(&eng->plan_lock);
+    kont_exec_plan_release(old);
+    return 1;
+}
+
+int32_t kont_engine_install_plan_bytecode(kont_engine_t *eng,
+                                          int32_t regime,
+                                          int32_t require_0ulp,
+                                          const uint32_t *words,
+                                          uint32_t op_count,
+                                          uint32_t n_layers,
+                                          uint32_t generation,
+                                          uint32_t fused_saved_ops,
+                                          uint64_t expected_digest) {
+    if (!eng || !eng->ops || !eng->model || !words) return 0;
+    if (regime < KONT_REGIME_DECODE || regime > KONT_REGIME_MIXED) return 0;
+    if (n_layers != eng->model->n_layers) return 0;
+    const uint8_t req0 = require_0ulp ? 1u : 0u;
+    kont_plan_program_t *prog = kont_plan_program_create_from_u32(
+        words, op_count, n_layers, (uint32_t)regime, generation,
+        req0, 1u, fused_saved_ops, expected_digest);
+    if (!prog) return 0;
+
+    kont_dag_desc_t dag;
+    pthread_mutex_lock(&eng->plan_lock);
+    if (eng->active_plan && kont_dag_desc_validate(&eng->active_plan->dag, req0)) {
+        dag = eng->active_plan->dag;
+    } else {
+        kont_dag_desc_init_default(&dag, req0);
+    }
+    pthread_mutex_unlock(&eng->plan_lock);
+
+    kont_exec_plan_t *next = exec_plan_create(eng->ops, eng->backend_ctx, eng->model,
+                                              (kont_exec_regime_t)regime, req0, &dag, prog);
     if (!next) return 0;
     pthread_mutex_lock(&eng->plan_lock);
     kont_exec_plan_t *old = eng->active_plan;
@@ -667,6 +730,66 @@ int32_t kont_engine_active_dag_copy(const kont_engine_t *eng, kont_dag_desc_t *o
     }
     pthread_mutex_unlock(&m_eng->plan_lock);
     return ok;
+}
+
+uint64_t kont_engine_active_plan_digest(const kont_engine_t *eng) {
+    if (!eng) return 0ULL;
+    kont_engine_t *m_eng = (kont_engine_t *)eng;
+    pthread_mutex_lock(&m_eng->plan_lock);
+    uint64_t d = (m_eng->active_plan && m_eng->active_plan->plan_bytecode)
+                 ? m_eng->active_plan->plan_bytecode->plan_digest_fnv64 : 0ULL;
+    pthread_mutex_unlock(&m_eng->plan_lock);
+    return d;
+}
+
+uint32_t kont_engine_active_plan_op_count(const kont_engine_t *eng) {
+    if (!eng) return 0u;
+    kont_engine_t *m_eng = (kont_engine_t *)eng;
+    pthread_mutex_lock(&m_eng->plan_lock);
+    uint32_t n = (m_eng->active_plan && m_eng->active_plan->plan_bytecode)
+                 ? m_eng->active_plan->plan_bytecode->op_count : 0u;
+    pthread_mutex_unlock(&m_eng->plan_lock);
+    return n;
+}
+
+uint32_t kont_engine_active_plan_scheme_owned(const kont_engine_t *eng) {
+    if (!eng) return 0u;
+    kont_engine_t *m_eng = (kont_engine_t *)eng;
+    pthread_mutex_lock(&m_eng->plan_lock);
+    uint32_t s = (m_eng->active_plan && m_eng->active_plan->plan_bytecode)
+                 ? (uint32_t)m_eng->active_plan->plan_bytecode->scheme_owned : 0u;
+    pthread_mutex_unlock(&m_eng->plan_lock);
+    return s;
+}
+
+uint32_t kont_engine_active_plan_ext_provider_ops(const kont_engine_t *eng) {
+    if (!eng) return 0u;
+    kont_engine_t *m_eng = (kont_engine_t *)eng;
+    pthread_mutex_lock(&m_eng->plan_lock);
+    uint32_t e = (m_eng->active_plan && m_eng->active_plan->plan_bytecode)
+                 ? m_eng->active_plan->plan_bytecode->ext_provider_ops : 0u;
+    pthread_mutex_unlock(&m_eng->plan_lock);
+    return e;
+}
+
+uint32_t kont_engine_active_plan_unrolled_layers(const kont_engine_t *eng) {
+    if (!eng) return 0u;
+    kont_engine_t *m_eng = (kont_engine_t *)eng;
+    pthread_mutex_lock(&m_eng->plan_lock);
+    uint32_t u = (m_eng->active_plan && m_eng->active_plan->plan_bytecode)
+                 ? (uint32_t)m_eng->active_plan->plan_bytecode->unrolled_layers : 0u;
+    pthread_mutex_unlock(&m_eng->plan_lock);
+    return u;
+}
+
+uint32_t kont_engine_active_plan_fused_saved_ops(const kont_engine_t *eng) {
+    if (!eng) return 0u;
+    kont_engine_t *m_eng = (kont_engine_t *)eng;
+    pthread_mutex_lock(&m_eng->plan_lock);
+    uint32_t f = (m_eng->active_plan && m_eng->active_plan->plan_bytecode)
+                 ? m_eng->active_plan->plan_bytecode->fused_saved_ops : 0u;
+    pthread_mutex_unlock(&m_eng->plan_lock);
+    return f;
 }
 
 uint64_t kont_engine_active_plan_id(const kont_engine_t *eng) {

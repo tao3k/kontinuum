@@ -36,7 +36,8 @@ typedef enum {
     KONT_LINEAR_PROV_METAL_MPS      = 2,
     KONT_LINEAR_PROV_CUDA_CUBLASLT  = 3,
     KONT_LINEAR_PROV_CPU_ACCELERATE = 4,
-    KONT_LINEAR_PROV_EXTERNAL_C     = 5
+    KONT_LINEAR_PROV_EXTERNAL_C     = 5,
+    KONT_LINEAR_PROV_CUDA_CUTLASS   = 6
 } kont_linear_provider_id_t;
 
 typedef enum {
@@ -133,6 +134,74 @@ int32_t     kont_linear_mps_verify_and_bench(uint32_t B, uint32_t hidden_dim,
 int32_t     kont_linear_mps_bench_real_model(const kont_model_t *m, uint32_t B, uint32_t iters,
                                              double *out_mps_ms, double *out_audit_ms,
                                              float *out_max_abs_diff, uint64_t *out_ext_dispatches);
+
+/* =========================================================================
+ * Layer-4 Bare-Device-Pointer External Attention Provider ABI
+ * (FlashInfer / cuDNN SDPA / External C — Route 2 Stop-Loss #2:
+ *  freeze naive handwritten CUDA attention kernel expansion and route
+ *  commodity high-throughput CUDA attention directly on bare device pointers,
+ *  fail-closed under Audit0ULP).
+ * ========================================================================= */
+
+typedef enum {
+    KONT_ATTN_PROV_AUTO        = 0,
+    KONT_ATTN_PROV_NATIVE_0ULP = 1,
+    KONT_ATTN_PROV_FLASHINFER  = 2,
+    KONT_ATTN_PROV_CUDNN_SDPA  = 3,
+    KONT_ATTN_PROV_EXTERNAL_C  = 4
+} kont_attn_provider_id_t;
+
+#define KONT_ATTN_KIND_BIT_GQA     (1u << 0)
+#define KONT_ATTN_KIND_BIT_MLA     (1u << 1)
+#define KONT_ATTN_KIND_BIT_DSA_MLA (1u << 2)
+
+typedef struct {
+    void                   *stream_or_cb;    /* CUstream / id<MTLCommandBuffer> / NULL */
+    void                   *q_buf;           /* Bare device Q buffer */
+    void                   *kv_slab_buf;     /* Bare device paged COW KV slab arena */
+    void                   *page_table_buf;  /* Bare device page table [B, max_blks] */
+    void                   *positions_buf;   /* Bare device positions [B] */
+    void                   *out_buf;         /* Bare device attention output buffer */
+    void                   *aux_w_uk;        /* Optional MLA U_K weight buffer */
+    void                   *aux_w_uv;        /* Optional MLA U_V weight buffer */
+    uint32_t                B;
+    uint32_t                n_heads;
+    uint32_t                n_kv_heads;
+    uint32_t                head_dim;
+    uint32_t                layer_idx;
+    uint32_t                tokens_per_block;
+    uint32_t                max_blks;
+    uint32_t                block_bytes;
+    uint32_t                slot_bytes;
+    uint32_t                attn_kind_bit;   /* KONT_ATTN_KIND_BIT_* */
+    uint32_t                kv_dtype;        /* kont_dtype_t */
+    kont_linear_exec_mode_t mode;
+} kont_attn_provider_desc_t;
+
+typedef struct {
+    kont_attn_provider_id_t id;
+    const char             *name;
+    kont_backend_id_t       device_backend;
+    int32_t                 supports_audit_0ulp;
+    uint32_t                attn_kind_mask;  /* Bitmask of KONT_ATTN_KIND_BIT_* */
+    uint32_t                kv_dtype_mask;   /* Bitmask of KONT_LINEAR_DTYPE_BIT(*) */
+    int32_t               (*available)(void);
+    /* Returns 1 if encoded/executed directly, 0 to fall back (FastCommodity only), -1 on error. */
+    int32_t               (*encode_attn)(const kont_attn_provider_desc_t *desc);
+} kont_attn_provider_ops_t;
+
+int32_t                         kont_attn_register_external(const kont_attn_provider_ops_t *ops);
+const kont_attn_provider_ops_t *kont_attn_get_external(void);
+const kont_attn_provider_ops_t *kont_attn_select(kont_backend_id_t dev,
+                                                 kont_linear_exec_mode_t mode,
+                                                 uint32_t attn_kind_bit,
+                                                 uint32_t kv_dtype,
+                                                 const char *provider_override);
+const char                     *kont_attn_active_provider_name(const char *backend_name,
+                                                               const char *mode_str,
+                                                               uint32_t attn_kind_bit,
+                                                               uint32_t kv_dtype);
+int32_t                         kont_attn_provider_self_test(void);
 
 #ifdef __cplusplus
 }

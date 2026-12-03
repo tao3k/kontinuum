@@ -863,7 +863,7 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
         encode_dense_amx_0ulp_off(rt, ext, enc, mc->buf_XB, bl->wo, bl->wo_off, mc->buf_XB2, bl->wo_dt, bl->wo_scale_off, B, H, H);
         {
             host_rms_params_t rp = { B, H, m->rms_eps };
-            [enc setComputePipelineState:rt->pso_residual_add_rmsnorm_0ulp];
+            [enc setComputePipelineState:kont_metal_active_pso_residual_rmsnorm(rt)];
             [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
             [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
             [enc setBuffer:bl->rms_ffn offset:(NSUInteger)bl->rms_ffn_off atIndex:2];
@@ -901,7 +901,7 @@ void kont_metal_encode_mla_moe_layers(kont_metal_runtime_t *rt, kont_metal_ctx_t
             encode_dense_amx_0ulp_off(rt, ext, enc, mc->buf_HB, bl->w_down, bl->w_down_off, mc->buf_XB2, bl->w_down_dt, bl->w_down_scale_off, B, H, F);
             if (next_rms != nil) {
                 host_rms_params_t rp = { B, H, m->rms_eps };
-                [enc setComputePipelineState:rt->pso_residual_add_rmsnorm_0ulp];
+                [enc setComputePipelineState:kont_metal_active_pso_residual_rmsnorm(rt)];
                 [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
                 [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
                 [enc setBuffer:next_rms    offset:(NSUInteger)next_rms_off atIndex:2];

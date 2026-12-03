@@ -654,9 +654,16 @@ int32_t kont_cpu_batch_exec_ex(const kont_model_t *m, kont_batch_ctx_t *bc,
     for (uint32_t l = 0; l < spec.n_layers; ++l) {
         const kont_layer_weights_t *lw = &m->layers[l];
         int layer_done = 0;
-        for (uint32_t oi = 0u; oi < spec.layer_op_count && !layer_done; ++oi) {
+        const kont_plan_op_t *pops = NULL;
+        uint32_t op_cnt = bc->active_plan_bytecode
+                          ? kont_plan_program_layer_ops(bc->active_plan_bytecode, l, &pops)
+                          : spec.layer_op_count;
+        for (uint32_t oi = 0u; oi < op_cnt && !layer_done; ++oi) {
+            int32_t gop = pops ? kont_plan_opcode_to_graph_op(pops[oi].opcode)
+                               : (int32_t)spec.layer_ops[oi];
+            if (gop < 0) continue;
             bc->spec_op_dispatches += 1ULL;
-            switch (spec.layer_ops[oi]) {
+            switch (gop) {
             case KONT_GRAPH_OP_RMSNORM_ATT:
                 for (uint32_t b = 0; b < B; ++b) {
                     deterministic_rmsnorm_row_f32(bc->X + (size_t)b * H, lw->rms_att,

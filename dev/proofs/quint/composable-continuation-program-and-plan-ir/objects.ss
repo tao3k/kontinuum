@@ -29,9 +29,15 @@
                    "server/checkpoint-protocol.ss"
                    "server/route-contract.ss"
                    "server/smp-spec-verify.ss"
-                   "compiler/graph-ir/dag-lowerer.ss")
+                   "compiler/graph-ir/dag-lowerer.ss"
+                   "compiler/graph-ir/plan-bytecode.ss"
+                   "kernel/tile-pipeline/msl-staging.ss"
+                   "server/kernel-staging.ss"
+                   "csrc/include/kont_plan_bytecode.h"
+                   "csrc/core/plan_bytecode.c"
+                   "csrc/backends/linear/kontinuum_linear_registry.c")
     quint-spec: "dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir.qnt"
     quint-adversarial: "dev/proofs/quint/composable-continuation-program-and-plan-ir/composable_continuation_program_and_plan_ir_adversarial.qnt"
     quint-invariant: "invAll"
     lean-suites: '("dev/proofs/lean/ComposableContinuationProgramAndPlanIr.lean")
-    cbmc-harnesses: '()))
+    cbmc-harnesses: '("dev/proofs/cbmc/plan-bytecode-provider-c11/harness.c")))

@@ -15,7 +15,8 @@ static inline void cu_exec_mla_attention_layer(
     kont_cuda_ctx_t *cc, cudaStream_t stream,
     const kont_model_t *m, const kont_layer_weights_t *lw,
     uint32_t l, uint32_t B, uint32_t H, uint32_t slot_b, uint32_t kv_dt,
-    uint32_t max_pos, int use_lineage_mla, uint32_t lin_tg_rows, uint32_t lin_n_groups) {
+    uint32_t max_pos, int use_lineage_mla, uint32_t lin_tg_rows, uint32_t lin_n_groups,
+    int32_t deterministic_gemm) {
     uint32_t q_hd = m->mla_qk_nope_dim + m->mla_qk_rope_dim;
     uint32_t dt_q, dt_dkv, dt_kr, dt_uk, dt_uv;
     uint64_t off_q, off_dkv, off_kr, off_uk, off_uv;
@@ -42,6 +43,25 @@ static inline void cu_exec_mla_attention_layer(
     cu_launch_mla_norm_rope_scatter_0ulp(stream, cc->d_mla_ckv, lw->mla_kv_norm, cc->d_mla_kpe,
                                          cc->d_positions, cc->d_page_table, cc->arena->slab_mem,
                                          cc->d_mla_lat, mp);
+    /* Layer-4 Bare-Device-Pointer External Attention Provider hook (FlashInfer / cuDNN SDPA),
+     * strictly fail-closed under Audit0ULP when provider lacks 0-ULP certification. */
+    const uint32_t ak_bit = (m->mla_sparse_topk_blocks >= 2u) ? KONT_ATTN_KIND_BIT_DSA_MLA : KONT_ATTN_KIND_BIT_MLA;
+    const kont_attn_provider_ops_t *ext_attn = kont_attn_get_external();
+    if (ext_attn && ext_attn->encode_attn && ext_attn->device_backend == KONT_BACKEND_CUDA &&
+        ext_attn->available && ext_attn->available() == 1 &&
+        (ext_attn->attn_kind_mask & ak_bit) != 0u &&
+        (ext_attn->kv_dtype_mask & KONT_LINEAR_DTYPE_BIT(kv_dt)) != 0u &&
+        (!deterministic_gemm || ext_attn->supports_audit_0ulp)) {
+        kont_attn_provider_desc_t adesc = {
+            (void *)stream, (void *)cc->d_mla_q, (void *)cc->arena->slab_mem,
+            (void *)cc->d_page_table, (void *)cc->d_positions, (void *)cc->d_XB,
+            (void *)w_uk, (void *)w_uv, B, m->n_heads, m->n_heads, m->mla_latent_dim,
+            l, m->tokens_per_block, cc->max_blks, cc->arena->bytes_per_block, slot_b,
+            ak_bit, kv_dt,
+            deterministic_gemm ? KONT_LINEAR_MODE_AUDIT_0ULP : KONT_LINEAR_MODE_FAST_COMMODITY
+        };
+        if (ext_attn->encode_attn(&adesc) == 1) return;
+    }
     if (use_lineage_mla) {
         cu_launch_flash_mla_lineage_0ulp(stream, cc->d_mla_q, w_uk, w_uv, cc->d_positions, cc->d_page_table,
                                          cc->arena->slab_mem, cc->d_lin_rows, cc->d_lin_sh_blks,
@@ -63,7 +83,8 @@ static inline void cu_exec_gqa_attention_layer(
     kont_cuda_ctx_t *cc, cudaStream_t stream,
     const kont_model_t *m, const kont_layer_weights_t *lw,
     uint32_t l, uint32_t B, uint32_t H, uint32_t KV, uint32_t slot_b, uint32_t kv_dt,
-    int is_ssm, int use_lineage_gqa, int use_splitk_gqa, uint32_t lin_tg_rows, uint32_t lin_n_groups) {
+    int is_ssm, int use_lineage_gqa, int use_splitk_gqa, uint32_t lin_tg_rows, uint32_t lin_n_groups,
+    int32_t deterministic_gemm) {
     uint8_t *gqa_slab = is_ssm ? (cc->arena->slab_mem + m->layer_slab_offsets[l]) : cc->arena->slab_mem;
     uint32_t gqa_layer = is_ssm ? 0u : l;
     uint32_t dt_q, dt_k, dt_v; uint64_t off_q, off_k, off_v;
@@ -83,6 +104,23 @@ static inline void cu_exec_gqa_attention_layer(
                                     gqa_layer, m->tokens_per_block, cc->arena->bytes_per_block, slot_b,
                                     cc->max_blks, kv_dt, m->has_qkv_bias, m->has_qk_norm,
                                     m->rope_neox, m->rope_theta, m->rms_eps);
+    /* Layer-4 Bare-Device-Pointer External Attention Provider hook (FlashInfer / cuDNN SDPA). */
+    const kont_attn_provider_ops_t *ext_attn = kont_attn_get_external();
+    if (ext_attn && ext_attn->encode_attn && ext_attn->device_backend == KONT_BACKEND_CUDA &&
+        ext_attn->available && ext_attn->available() == 1 &&
+        (ext_attn->attn_kind_mask & KONT_ATTN_KIND_BIT_GQA) != 0u &&
+        (ext_attn->kv_dtype_mask & KONT_LINEAR_DTYPE_BIT(kv_dt)) != 0u &&
+        (!deterministic_gemm || ext_attn->supports_audit_0ulp)) {
+        kont_attn_provider_desc_t adesc = {
+            (void *)stream, (void *)cc->d_Q, (void *)gqa_slab,
+            (void *)cc->d_page_table, (void *)cc->d_positions, (void *)cc->d_XB,
+            NULL, NULL, B, m->n_heads, m->n_kv_heads, m->head_dim,
+            gqa_layer, m->tokens_per_block, cc->max_blks, cc->arena->bytes_per_block, slot_b,
+            KONT_ATTN_KIND_BIT_GQA, kv_dt,
+            deterministic_gemm ? KONT_LINEAR_MODE_AUDIT_0ULP : KONT_LINEAR_MODE_FAST_COMMODITY
+        };
+        if (ext_attn->encode_attn(&adesc) == 1) return;
+    }
     if (use_lineage_gqa) {
         cu_launch_flash_gqa_lineage_0ulp(stream, cc->d_Q, gqa_slab, cc->d_page_table, cc->d_positions,
                                          cc->d_lin_rows, cc->d_lin_sh_blks, cc->d_XB,

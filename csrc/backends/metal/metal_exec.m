@@ -327,7 +327,7 @@ static void encode_residual_rmsnorm(kont_metal_runtime_t *rt, id<MTLCommandBuffe
                                     id<MTLBuffer> bufW, uint64_t w_off, id<MTLBuffer> bufY,
                                     uint32_t B, uint32_t H, float eps) {
     id<MTLComputeCommandEncoder> enc = ensure_enc(cb, enc_ptr);
-    [enc setComputePipelineState:rt->pso_residual_add_rmsnorm_0ulp];
+    [enc setComputePipelineState:kont_metal_active_pso_residual_rmsnorm(rt)];
     host_rms_params_t p = {B, H, eps};
     [enc setBuffer:bufX offset:0 atIndex:0];
     [enc setBuffer:bufAdd offset:0 atIndex:1];
@@ -546,10 +546,17 @@ static kont_exec_ticket_t submit_locked(kont_metal_ctx_t *mc, kont_exec_plan_t *
                 spec->has_qkv_bias, (spec->rope_kind == KONT_ROPE_NEOX) ? 1u : 0u, m->rope_theta, m->rope_dim
             };
             int layer_done = 0;
-            for (uint32_t oi = 0u; oi < spec->layer_op_count && !layer_done; ++oi) {
+            const kont_plan_op_t *pops = NULL;
+            uint32_t op_cnt = plan->plan_bytecode
+                              ? kont_plan_program_layer_ops(plan->plan_bytecode, l, &pops)
+                              : spec->layer_op_count;
+            for (uint32_t oi = 0u; oi < op_cnt && !layer_done; ++oi) {
+                int32_t gop = pops ? kont_plan_opcode_to_graph_op(pops[oi].opcode)
+                                   : (int32_t)spec->layer_ops[oi];
+                if (gop < 0) continue;
                 mc->spec_op_dispatches += 1ULL;
                 bc->spec_op_dispatches += 1ULL;
-                switch (spec->layer_ops[oi]) {
+                switch (gop) {
                 case KONT_GRAPH_OP_RMSNORM_ATT:
                     /* Layer 0 pre-attention norm; layers > 0 already fused into prev RESIDUAL_ADD. */
                     if (l == 0u) {

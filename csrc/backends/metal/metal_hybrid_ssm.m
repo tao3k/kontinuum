@@ -693,7 +693,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
         x_ffn = e->buf_x_rot;
     } else {
         host_rms_params_t rp = { B, H, m->rms_eps };
-        [enc setComputePipelineState:rt->pso_residual_add_rmsnorm_0ulp];
+        [enc setComputePipelineState:kont_metal_active_pso_residual_rmsnorm(rt)];
         [enc setBuffer:mc->buf_X   offset:0 atIndex:0];
         [enc setBuffer:mc->buf_XB2 offset:0 atIndex:1];
         [enc setBuffer:bl->rms_ffn offset:(NSUInteger)bl->rms_ffn_off atIndex:2];
@@ -760,7 +760,7 @@ static void encode_hybrid_layer_metal(const metal_hybrid_layer_env_t *e,
                 !kont_metal_looped_encode_residual_rmsnorm_fwht_off(mc, enc, mc->buf_X, mc->buf_XB2, next_rms_or_nil, next_rms_off,
                                                                     out_unrot, out_rot, B, H, m->rms_eps, m->hadamard_block)) {
                 host_rms_params_t rp = { B, H, m->rms_eps };
-                [enc setComputePipelineState:rt->pso_residual_add_rmsnorm_0ulp];
+                [enc setComputePipelineState:kont_metal_active_pso_residual_rmsnorm(rt)];
                 [enc setBuffer:mc->buf_X       offset:0 atIndex:0];
                 [enc setBuffer:mc->buf_XB2     offset:0 atIndex:1];
                 [enc setBuffer:next_rms_or_nil offset:(NSUInteger)next_rms_off atIndex:2];

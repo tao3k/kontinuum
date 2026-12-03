@@ -25,6 +25,7 @@
         :tao3k/kontinuum/server/multi-choice
         :tao3k/kontinuum/server/online-cut-policy
         :tao3k/kontinuum/server/dag-compiler
+        :tao3k/kontinuum/server/kernel-staging
         (only-in :tao3k/kontinuum/server/smp-prep
                  smp-tokenize-waves-count
                  smp-c4-compile-waves-count))
@@ -153,6 +154,7 @@
             ("ascent_plas_admission" #t)
             ("online_exec_plan" (online-solver-health-plan))
             ("scheme_dag" (scheme-dag-health-payload s.engine))
+            ("staged_kernels" (staged-kernels-health-payload))
             ("async_pipeline" (= (c-kont-engine-supports-async-pipeline s.engine) 1))
             ("c4_graph_kv" #t)
             ("agent_c4_shield" #t)
@@ -221,6 +223,7 @@
             ("multi_choice" (multi-choice-metrics))
             ("online_solver" (online-solver-metrics))
             ("scheme_dag" (scheme-dag-health-payload s.engine))
+            ("staged_kernels" (staged-kernels-health-payload))
             ("ascent_scheduler" (ascent-scheduler-metrics))
             ("gpu_cmd_count" (c-kont-engine-gpu-cmd-count s.engine))
             ("gpu_active_ms_total" gpu-act)

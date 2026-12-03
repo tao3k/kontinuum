@@ -213,6 +213,121 @@ int32_t kont_metal_eval_rmsnorm_candidate_0ulp(const char *msl_source,
     return eval_rmsnorm_internal(msl_source, fn_name, dim, batch_size, NULL);
 }
 
+static int32_t eval_residual_rmsnorm_internal(const char *msl_source,
+                                              const char *fn_name,
+                                              uint32_t dim,
+                                              uint32_t batch_size,
+                                              id<MTLComputePipelineState> __strong *out_pso) {
+    if (out_pso) *out_pso = nil;
+    if (!kont_metal_eval_is_healthy()) return -2;
+    kont_metal_runtime_t *rt = kont_metal_rt_get();
+    if (!rt->ready || !msl_source || !fn_name || dim == 0 || batch_size == 0) return -1;
+
+    @autoreleasepool {
+        id<MTLComputePipelineState> cand_pso = compile_candidate_pso(rt, msl_source, fn_name);
+        if (!cand_pso) return -1;
+
+        size_t row_bytes = (size_t)dim * sizeof(float);
+        size_t x_bytes   = (size_t)batch_size * row_bytes;
+        id<MTLBuffer> bufXBase  = [rt->device newBufferWithLength:x_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufXCand  = [rt->device newBufferWithLength:x_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufXCand1 = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufAdd    = [rt->device newBufferWithLength:x_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufW      = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufYBase  = [rt->device newBufferWithLength:x_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufYCand  = [rt->device newBufferWithLength:x_bytes   options:MTLResourceStorageModeShared];
+        id<MTLBuffer> bufYCand1 = [rt->device newBufferWithLength:row_bytes options:MTLResourceStorageModeShared];
+        if (!bufXBase || !bufXCand || !bufXCand1 || !bufAdd || !bufW || !bufYBase || !bufYCand || !bufYCand1) return -4;
+
+        float *xb = (float *)bufXBase.contents;
+        float *ad = (float *)bufAdd.contents;
+        float *w  = (float *)bufW.contents;
+        for (uint32_t i = 0; i < dim; ++i) w[i] = 0.75f + 0.001f * (float)(i % 31u);
+        for (uint32_t b = 0; b < batch_size; ++b) {
+            for (uint32_t i = 0; i < dim; ++i) {
+                size_t idx = (size_t)b * dim + i;
+                xb[idx] = ((float)((b * 37u + i * 17u) % 97u) - 48.0f) * 0.05f;
+                ad[idx] = ((float)((b * 23u + i * 29u) % 89u) - 44.0f) * 0.03f;
+            }
+        }
+        memcpy(bufXCand.contents,  bufXBase.contents, x_bytes);
+        memcpy(bufXCand1.contents, bufXBase.contents, row_bytes);
+        memset(bufYBase.contents,  0, x_bytes);
+        memset(bufYCand.contents,  0, x_bytes);
+        memset(bufYCand1.contents, 0, row_bytes);
+
+        uint64_t add_fp_before = kont_fnv1a64_bytes(bufAdd.contents, x_bytes);
+        uint64_t w_fp_before   = kont_fnv1a64_bytes(bufW.contents, row_bytes);
+        host_rms_params_t pN = {batch_size, dim, 1e-6f};
+        host_rms_params_t p1 = {1u, dim, 1e-6f};
+
+        id<MTLCommandBuffer> cbBase = [rt->queue commandBuffer];
+        id<MTLComputeCommandEncoder> encBase = [cbBase computeCommandEncoder];
+        [encBase setComputePipelineState:rt->base_pso_residual_add_rmsnorm_0ulp];
+        [encBase setBuffer:bufXBase offset:0 atIndex:0];
+        [encBase setBuffer:bufAdd   offset:0 atIndex:1];
+        [encBase setBuffer:bufW     offset:0 atIndex:2];
+        [encBase setBuffer:bufYBase offset:0 atIndex:3];
+        [encBase setBytes:&pN length:sizeof(pN) atIndex:4];
+        [encBase dispatchThreadgroups:MTLSizeMake(batch_size, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        [encBase endEncoding];
+        uint64_t tb0 = kont_now_us();
+        [cbBase commit];
+        [cbBase waitUntilCompleted];
+        uint64_t base_us = kont_now_us() - tb0;
+        if (cbBase.GPUEndTime > cbBase.GPUStartTime) base_us = (uint64_t)((cbBase.GPUEndTime - cbBase.GPUStartTime) * 1e6);
+        atomic_store_explicit(&g_metal_eval_baseline_us, base_us, memory_order_release);
+        if (cbBase.status != MTLCommandBufferStatusCompleted) { kont_metal_eval_trip_fault(); return -4; }
+
+        id<MTLCommandBuffer> cbCand = [rt->queue commandBuffer];
+        id<MTLComputeCommandEncoder> encCand = [cbCand computeCommandEncoder];
+        [encCand setComputePipelineState:cand_pso];
+        [encCand setBuffer:bufXCand offset:0 atIndex:0];
+        [encCand setBuffer:bufAdd   offset:0 atIndex:1];
+        [encCand setBuffer:bufW     offset:0 atIndex:2];
+        [encCand setBuffer:bufYCand offset:0 atIndex:3];
+        [encCand setBytes:&pN length:sizeof(pN) atIndex:4];
+        [encCand dispatchThreadgroups:MTLSizeMake(batch_size, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+
+        [encCand setBuffer:bufXCand1 offset:0 atIndex:0];
+        [encCand setBuffer:bufAdd    offset:0 atIndex:1];
+        [encCand setBuffer:bufW      offset:0 atIndex:2];
+        [encCand setBuffer:bufYCand1 offset:0 atIndex:3];
+        [encCand setBytes:&p1 length:sizeof(p1) atIndex:4];
+        [encCand dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+        [encCand endEncoding];
+        uint64_t tc0 = kont_now_us();
+        [cbCand commit];
+        [cbCand waitUntilCompleted];
+        uint64_t cand_us = kont_now_us() - tc0;
+        if (cbCand.GPUEndTime > cbCand.GPUStartTime) cand_us = (uint64_t)((cbCand.GPUEndTime - cbCand.GPUStartTime) * 1e6);
+        atomic_store_explicit(&g_metal_eval_candidate_us, cand_us, memory_order_release);
+        if (cbCand.status != MTLCommandBufferStatusCompleted) { kont_metal_eval_trip_fault(); return -4; }
+
+        if (kont_fnv1a64_bytes(bufAdd.contents, x_bytes) != add_fp_before ||
+            kont_fnv1a64_bytes(bufW.contents, row_bytes) != w_fp_before) {
+            kont_metal_eval_trip_fault();
+            return -3;
+        }
+        int match_x  = (memcmp(bufXBase.contents, bufXCand.contents, x_bytes) == 0);
+        int match_y  = (memcmp(bufYBase.contents, bufYCand.contents, x_bytes) == 0);
+        int match_b1 = (memcmp(bufXCand1.contents, bufXCand.contents, row_bytes) == 0) &&
+                       (memcmp(bufYCand1.contents, bufYCand.contents, row_bytes) == 0);
+        if (match_x && match_y && match_b1) {
+            if (out_pso) *out_pso = cand_pso;
+            return 1;
+        }
+        return 0;
+    }
+}
+
+int32_t kont_metal_eval_residual_rmsnorm_candidate_0ulp(const char *msl_source,
+                                                        const char *fn_name,
+                                                        uint32_t dim,
+                                                        uint32_t batch_size) {
+    return eval_residual_rmsnorm_internal(msl_source, fn_name, dim, batch_size, NULL);
+}
+
 static int32_t eval_q4_gemm_internal(const char *msl_source,
                                      const char *fn_name,
                                      uint32_t dim,
@@ -541,6 +656,14 @@ int32_t kont_metal_promote_certified_pso(const char *op,
                 os_unfair_lock_unlock(&rt->pso_swap_lock);
                 atomic_fetch_add_explicit(&g_metal_pso_generation, 1ULL, memory_order_release);
             }
+        } else if (strcmp(op, "residual_rmsnorm_f32") == 0) {
+            rc = eval_residual_rmsnorm_internal(msl_source, fn_name, dim, batch_size, &promoted);
+            if (rc == 1 && promoted != nil) {
+                os_unfair_lock_lock(&rt->pso_swap_lock);
+                rt->pso_residual_add_rmsnorm_0ulp = promoted;
+                os_unfair_lock_unlock(&rt->pso_swap_lock);
+                atomic_fetch_add_explicit(&g_metal_pso_generation, 1ULL, memory_order_release);
+            }
         } else if (strcmp(op, "gemm_q4_0") == 0) {
             rc = eval_q4_gemm_internal(msl_source, fn_name, dim, batch_size, &promoted);
             if (rc == 1 && promoted != nil) {
@@ -570,8 +693,9 @@ void kont_metal_rollback_psos(void) {
     kont_metal_runtime_t *rt = kont_metal_rt_get();
     if (!rt->ready) return;
     os_unfair_lock_lock(&rt->pso_swap_lock);
-    rt->pso_rmsnorm_0ulp           = rt->base_pso_rmsnorm_0ulp;
-    rt->pso_gemm_q4_8x64           = rt->base_pso_gemm_q4_8x64;
+    rt->pso_rmsnorm_0ulp              = rt->base_pso_rmsnorm_0ulp;
+    rt->pso_residual_add_rmsnorm_0ulp = rt->base_pso_residual_add_rmsnorm_0ulp;
+    rt->pso_gemm_q4_8x64              = rt->base_pso_gemm_q4_8x64;
     rt->pso_flash_gqa_f16_s8_merge = rt->base_pso_flash_gqa_f16_s8_merge;
     os_unfair_lock_unlock(&rt->pso_swap_lock);
     atomic_store_explicit(&g_metal_pso_generation, 0ULL, memory_order_release);

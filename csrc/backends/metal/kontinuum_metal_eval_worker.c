@@ -91,6 +91,8 @@ int main(int argc, char **argv) {
     int32_t rc = -1;
     if (strcmp(op, "rmsnorm_f32") == 0) {
         rc = kont_metal_eval_rmsnorm_candidate_0ulp(src, fn_name, dim, batch);
+    } else if (strcmp(op, "residual_rmsnorm_f32") == 0) {
+        rc = kont_metal_eval_residual_rmsnorm_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "gemm_q4_0") == 0) {
         rc = kont_metal_eval_q4_gemm_candidate_0ulp(src, fn_name, dim, batch);
     } else if (strcmp(op, "flash_gqa_s8_merge") == 0) {

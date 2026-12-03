@@ -411,6 +411,8 @@ struct kont_batch_ctx {
     uint32_t                            last_layer_op_count;
     uint64_t                            spec_op_dispatches;
     uint64_t                            last_spec_topology_digest;
+    /* Active Scheme-compiled Plan Bytecode borrowed across synchronous CPU exec (NULL after return). */
+    const kont_plan_program_t          *active_plan_bytecode;
 };
 
 typedef struct {

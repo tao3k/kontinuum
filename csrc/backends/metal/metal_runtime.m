@@ -333,8 +333,9 @@ kont_metal_runtime_t *kont_metal_rt_get(void) {
                 return;
             }
 
-            g_metal_rt.base_pso_rmsnorm_0ulp         = g_metal_rt.pso_rmsnorm_0ulp;
-            g_metal_rt.base_pso_gemm_q4_8x64         = g_metal_rt.pso_gemm_q4_8x64;
+            g_metal_rt.base_pso_rmsnorm_0ulp              = g_metal_rt.pso_rmsnorm_0ulp;
+            g_metal_rt.base_pso_residual_add_rmsnorm_0ulp = g_metal_rt.pso_residual_add_rmsnorm_0ulp;
+            g_metal_rt.base_pso_gemm_q4_8x64              = g_metal_rt.pso_gemm_q4_8x64;
             g_metal_rt.base_pso_flash_gqa_f16_s8_merge = g_metal_rt.pso_flash_gqa_f16_s8_merge;
             g_metal_rt.pso_swap_lock                 = OS_UNFAIR_LOCK_INIT;
 
