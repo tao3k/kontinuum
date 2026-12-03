@@ -7,7 +7,9 @@
         :tao3k/kontinuum/init
         :tao3k/kontinuum/kernel/tile-pipeline/msl-staging
         :tao3k/kontinuum/kernel/tile-pipeline/tile-algebra
-        :tao3k/kontinuum/kernel/tile-pipeline/poo-tile-prototypes)
+        :tao3k/kontinuum/kernel/tile-pipeline/ssm-ast
+        :tao3k/kontinuum/kernel/tile-pipeline/poo-tile-prototypes
+        :tao3k/kontinuum/csrc/ffi)
 (export tile-pipeline-test)
 
 (def tile-pipeline-test
@@ -78,4 +80,21 @@
                                         UnsafeFastEpilogueProto. AppleM2ProTargetProto.
                                         dim: 512 require-0ulp?: #t)))
           (check (tile-validation-ok? v) => #f)
-          (check (tile-validation-reason v) => 'poo-audit-0ulp-custody-violation))))))
+          (check (tile-validation-reason v) => 'poo-audit-0ulp-custody-violation))))
+
+    (test-case "Stage VII pure-AST 27B Hybrid-SSM & Q2T ternary kernels pass static AST custody, 32 KiB SRAM bounds, and live Apple Metal JIT compile"
+      (let* ((suite (stage-msl-27b-ssm-suite))
+             (digs  (make-hash-table)))
+        (check (length suite) => 6)
+        (for-each
+          (lambda (k)
+            (using (sk k :- staged-msl-kernel)
+              (check (staged-msl-kernel? sk) => #t)
+              (check (<= sk.param1 +apple-max-tg-sram-bytes+) => #t)
+              (check (msl-sexpr-audit-0ulp-clean? sk.sexpr-ir) => #t)
+              (check (> (string-length sk.msl-source) 200) => #t)
+              (hash-put! digs sk.digest-hex #t)
+              (when (= (c-kont-backend-available "metal") 1)
+                (check (c-kont-metal-verify-msl-compiles sk.msl-source sk.fn-name) => 1))))
+          suite)
+        (check (hash-length digs) => 6)))))
