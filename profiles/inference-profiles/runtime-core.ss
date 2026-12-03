@@ -14,30 +14,14 @@
 ;;;   AOT True-SMP `kontinuum-serve` via `dev/build-smp-serve.ss` AND is wrapped
 ;;;   by the open C4 self-tuning config system in `configs.ss`.
 
-(import "concurrency-core.ss")
+(import "profile-records.ss")
 
-(export (import: "concurrency-core.ss")
-        (struct-out profile-slot-meta)
-        (struct-out model-profile-desc)
-        (struct-out hardware-profile-desc)
-        (struct-out kernel-dispatch-rule)
-        (struct-out serving-profile-desc)
-        (struct-out compiled-runtime-profile)
+(export (import: "profile-records.ss")
         +runtime-profile-slot-schema+
-        +genesis-0ulp-kernel-rule+
-        +apple8-m2pro-q2t-rules+
-        +cuda-sm89-q2t-rules+
-        +cuda-sm90-h100-rules+
-        +portable-cpu-rules+
         +ref-model-qwen35-27b-ptq1+
         +ref-model-qwen25-3b-gqa+
         +ref-model-deepseek-mla-moe+
         +ref-model-llama-gqa+
-        +ref-hw-apple8-m2pro-32gb+
-        +ref-hw-apple9-m4max-128gb+
-        +ref-hw-cuda-sm89-24gb+
-        +ref-hw-cuda-sm90-80gb+
-        +ref-hw-portable-cpu-32gb+
         +ref-serving-audit-0ulp+
         +ref-serving-fast-commodity+
         profile-slot-schema-lookup
@@ -51,11 +35,6 @@
         compose-runtime-profile
         validate-compiled-runtime-profile
         compiled-runtime-profile->sexpr
-        kernel-op->code
-        kernel-dtype->code
-        kernel-regime->code
-        pack-kernel-dispatch-rules-u32
-        kernel-dispatch-table-digest-fnv64
         pack-runtime-policy-u32
         runtime-policy-digest-fnv64
         unified-profile-bundle-digest-fnv64
@@ -63,131 +42,6 @@
         lookup-reference-model-profile
         lookup-reference-hardware-profile
         lookup-reference-kernel-rules)
-
-(def +prof-fnv64-offset+ 14695981039346656037)
-(def +prof-fnv64-prime+  1099511628211)
-(def +prof-u64-mask+     #xffffffffffffffff)
-(def +prof-u32-mask+     #xffffffff)
-
-(defstruct profile-slot-meta
-  ((name           : :symbol)
-   (axis           : :symbol)
-   (value-type     : :symbol)
-   (domain         : :list)
-   (unit           : :string)
-   (combiner       : :symbol)
-   (hot-swappable? : :boolean)
-   (doc            : :string))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#profile-slot-meta)
-
-(defstruct model-profile-desc
-  ((id                    : :symbol)
-   (family                : :symbol)
-   (state-kind            : :fixnum)
-   (decoupled-ssm?        : :boolean)
-   (ssm-slot-bytes        : :fixnum)
-   (kv-block-bytes        : :fixnum)
-   (n-layers              : :fixnum)
-   (weight-dtype          : :symbol)
-   (prefix-publish-policy : :symbol)
-   (tier3-cartridge-mode  : :symbol)
-   (default-spec-window   : :fixnum)
-   (default-prefill-chunk : :fixnum)
-   (weight-roles          : :list))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#model-profile-desc)
-
-(defstruct hardware-profile-desc
-  ((id               : :symbol)
-   (backend          : :symbol)
-   (silicon-target   : :symbol)
-   (max-sram-bytes   : :fixnum)
-   (ram-mib          : :fixnum)
-   (ssm-pool-mib     : :fixnum)
-   (ssm-ring-max-mib : :fixnum)
-   (tier3-disk-mib   : :fixnum)
-   (smp-workers      : :fixnum))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#hardware-profile-desc)
-
-(defstruct kernel-dispatch-rule
-  ((op             : :symbol)
-   (dtype          : :symbol)
-   (regime         : :symbol)
-   (min-b          : :fixnum)
-   (max-b          : :fixnum)
-   (min-n          : :fixnum)
-   (max-n          : :fixnum)
-   (sram-bytes     : :fixnum)
-   (audit-0ulp-ok? : :boolean)
-   (kernel-slot-id : :fixnum)
-   (kernel-name    : :string))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#kernel-dispatch-rule)
-
-(defstruct serving-profile-desc
-  ((id                        : :symbol)
-   (weight-mem-mode           : :symbol)
-   (kv-dtype                  : :symbol)
-   (ssm-state-dtype           : :symbol)
-   (spec-window               : :fixnum)
-   (prefill-chunk-tokens      : :fixnum)
-   (tier3-enabled?            : :boolean)
-   (ssm-ring-max-mib          : :fixnum)
-   (reserved-active-ssm-slots : :fixnum)
-   (require-poo-contract?     : :boolean)
-   (require-audit-0ulp?       : :boolean)
-   (require-formal-proof?     : :boolean))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#serving-profile-desc)
-
-(defstruct compiled-runtime-profile
-  ((model-id                  : :symbol)
-   (hardware-id               : :symbol)
-   (serving-id                : :symbol)
-   (backend                   : :symbol)
-   (silicon-target            : :symbol)
-   (max-sram-bytes            : :fixnum)
-   (state-kind                : :fixnum)
-   (decoupled-ssm?            : :boolean)
-   (ssm-slot-bytes            : :fixnum)
-   (kv-block-bytes            : :fixnum)
-   (n-layers                  : :fixnum)
-   (weight-dtype              : :symbol)
-   (weight-mem-mode           : :symbol)
-   (kv-dtype                  : :symbol)
-   (ssm-state-dtype           : :symbol)
-   (prefix-publish-policy     : :symbol)
-   (tier3-cartridge-mode      : :symbol)
-   (tier3-enabled?            : :boolean)
-   (tier3-disk-mib            : :fixnum)
-   (spec-window               : :fixnum)
-   (prefill-chunk-tokens      : :fixnum)
-   (smp-workers               : :fixnum)
-   (ssm-pool-slots            : :fixnum)
-   (ssm-ring-max-mib          : :fixnum)
-   (ssm-ring-max-rows         : :fixnum)
-   (reserved-active-ssm-slots : :fixnum)
-   (spine-ssm-slot-cap        : :fixnum)
-   (require-poo-contract?     : :boolean)
-   (require-audit-0ulp?       : :boolean)
-   (require-formal-proof?     : :boolean)
-   (dispatch-rules            : :list)
-   (weight-roles              : :list)
-   (provenance                : :list)
-   (bundle-digest             : :integer)
-   (generation                : :fixnum)
-   (concurrency-policy        : concurrency-profile-desc)
-   (memory-envelope           : memory-envelope-desc))
-  transparent: #t
-  final: #t
-  id: tao3k/kontinuum#compiled-runtime-profile)
 
 ;;; =========================================================================
 ;;; 1. Machine-Introspectable Tunable Slot Schema (Self-Tuning Contract)
@@ -292,18 +146,6 @@
 ;;; 2. Canonical FNV-64 Digest, Budget Derivation & Kernel Dispatch Selection
 ;;; =========================================================================
 
-(def (prof-fnv64-mix-u32 (h : :integer) (v : :integer)) => :integer
-  (bitwise-and (* (bitwise-xor h (bitwise-and v +prof-u32-mask+)) +prof-fnv64-prime+)
-               +prof-u64-mask+))
-
-(def (prof-fnv64-mix-sym (h : :integer) (s : :symbol)) => :integer
-  (let* ((str (symbol->string s))
-         (n   (string-length str)))
-    (let lp ((i 0) (acc (prof-fnv64-mix-u32 h n)))
-      (if (fx>= i n)
-        acc
-        (lp (fx+ i 1) (prof-fnv64-mix-u32 acc (char->integer (string-ref str i))))))))
-
 ;;; Exact mirror of Lean `deriveSsmRingMaxRows`: overflow-free byte floor division.
 (def (derive-ssm-ring-max-rows (ring-budget-mib : :fixnum) (ssm-slot-bytes : :fixnum)) => :fixnum
   (if (or (fx<= ring-budget-mib 0) (fx<= ssm-slot-bytes 0))
@@ -317,10 +159,6 @@
     0
     (let ((res (max 0 reserved-active)))
       (if (fx>= res pool-slots) 0 (fx- pool-slots res)))))
-
-(def +genesis-0ulp-kernel-rule+
-  (make-kernel-dispatch-rule
-    'any 'any 'any 1 65536 1 1048576 2048 #t 0 "genesis_certified_0ulp"))
 
 (def (rule-matches-request? (r : kernel-dispatch-rule)
                             (op : :symbol) (dtype : :symbol) (regime : :symbol)
@@ -580,89 +418,9 @@
        (generation ,cp.generation))))
 
 ;;; =========================================================================
-;;; 4. Built-in Canonical Reference Profiles (27B, 3B, MLA-MoE, Llama x HW)
+;;; 4. Built-in Canonical Reference Model & Serving Profiles
+;;;    (Hardware & Kernel Dispatch Rules live exclusively in `profiles/platforms/`.)
 ;;; =========================================================================
-
-;; Empirically verified Apple M2 Pro (Apple8) Q2T dispatch rules:
-;;   - Fused Gate+Up+SwiGLU (2.89 GiB across 64L): NR=1 BM=8 wins in BOTH regimes!
-;;   - Single-matrix GEMM: BM=4 NR=2 preserves 2x Ah reuse without Apple8 spill.
-(def +apple8-m2pro-q2t-rules+
-  (list
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast  5     8     1 1048576  2048 #f 101 "q2t_fused_swiglu_bm8_tglut_4sg_nr1")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast  2     4     1 1048576  2048 #f 102 "q2t_fused_swiglu_bm4_tglut_4sg_nr1")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast  1     1     1 1048576  2048 #f 103 "q2t_fused_swiglu_b1_tglut_4sg_nr4")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast 25   256     1 1048576 11264 #f 115 "q2t_amx_fused_swiglu_64x32_dirA")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'audit 5 65536     1 1048576  2048 #t 104 "q2t_fused_swiglu_0ulp_b8")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'audit 2     4     1 1048576  2048 #t 105 "q2t_fused_swiglu_0ulp_b4")
-    (make-kernel-dispatch-rule 'linear       'q2t    'fast  2     8     1 1048576  2048 #f 106 "q2t_gemm_bm4_tglut_4sg_nr2")
-    (make-kernel-dispatch-rule 'linear       'q2t    'fast  9    24     1 1048576 16384 #f 133 "q2t_amx_16x16_bk64_1sg")
-    (make-kernel-dispatch-rule 'linear       'q2t    'fast 25 65536     1 1048576 16384 #f 134 "q2t_amx_64x64_dirA")
-    (make-kernel-dispatch-rule 'linear       'q2t    'audit 2 65536     1 1048576  2048 #t 108 "q2t_gemm_0ulp_b4")
-    ;; Stage XV-2 (ADR-0065): Zero-.q2t Raw PTQ1_0 Audit0ULP TG-LUT (GEMM / SwiGLU / Fused Multi) + QKV Ext:
-    (make-kernel-dispatch-rule 'linear       'ptq1_0 'audit 1     1     1 1048576  2560 #t 124 "ptq1_strict_gemv_b1_tglut")
-    (make-kernel-dispatch-rule 'linear       'ptq1_0 'audit 2     4     1 1048576  2560 #t 125 "ptq1_strict_gemm_bm4_tglut")
-    (make-kernel-dispatch-rule 'linear       'ptq1_0 'audit 5 65536     1 1048576  2560 #t 126 "ptq1_strict_gemm_bm8_tglut")
-    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'audit 1     1     1 1048576  2560 #t 127 "ptq1_strict_swiglu_b1_tglut")
-    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'audit 2     4     1 1048576  2560 #t 128 "ptq1_strict_swiglu_bm4_tglut")
-    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'audit 5 65536     1 1048576  2560 #t 129 "ptq1_strict_swiglu_bm8_tglut")
-    (make-kernel-dispatch-rule 'fused-multi  'ptq1_0 'audit 1     1     1 1048576  2560 #t 130 "ptq1_strict_multi_b1_tglut")
-    (make-kernel-dispatch-rule 'fused-multi  'ptq1_0 'audit 2     4     1 1048576  2560 #t 131 "ptq1_strict_multi_bm4_tglut")
-    (make-kernel-dispatch-rule 'fused-multi  'ptq1_0 'audit 5 65536     1 1048576  2560 #t 132 "ptq1_strict_multi_bm8_tglut")
-    (make-kernel-dispatch-rule 'fused-multi  'any    'any   1    48     1 1048576  2048 #t 135 "metal_fused_qkv_ex")
-    ;; Stage X-3 (ADR-0061): Raw PTQ1_0 (1.75 bpw, zero .q2t sidecar) + Full 27B SSM/GQA/Lineage POO rules:
-    (make-kernel-dispatch-rule 'linear       'ptq1_0 'fast  2     4     1 1048576  2560 #f 109 "ptq1_gemm_bm4_tglut_4sg_nr2")
-    (make-kernel-dispatch-rule 'linear       'ptq1_0 'fast  5     8     1 1048576  2560 #f 110 "ptq1_gemm_bm8_tglut_4sg_nr2")
-    (make-kernel-dispatch-rule 'linear       'ptq1_0 'fast 25 65536     1 1048576 19968 #f 114 "ptq1_amx_64x64_tglut_dirA")
-    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'fast  2     4     1 1048576  2560 #f 111 "ptq1_fused_swiglu_bm4_tglut_4sg_nr1")
-    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'fast  5     8     1 1048576  2560 #f 112 "ptq1_fused_swiglu_bm8_tglut_4sg_nr1")
-    (make-kernel-dispatch-rule 'fused-swiglu 'ptq1_0 'fast 25    96     1 1048576 19968 #f 113 "ptq1_amx_fused_swiglu_64x32_tglut_dirA")
-    (make-kernel-dispatch-rule 'deltanet-ssm 'any    'fast 16 65536     1 1048576 16384 #f 116 "ssm_deltanet_chunk16_d128_amx")
-    (make-kernel-dispatch-rule 'conv1d-ssm   'any    'any   4 65536     1 1048576  2048 #t 117 "ssm_conv1d_d4_par_0ulp")
-    (make-kernel-dispatch-rule 'ssm-ab-proj  'any    'fast 96 65536     1 1048576  9216 #f 118 "ssm_f32_ab_amx32")
-    (make-kernel-dispatch-rule 'ssm-ab-proj  'any    'any   2 65536     1 1048576  2048 #t 119 "ssm_f32_ab_bm8_0ulp")
-    (make-kernel-dispatch-rule 'flash-gqa    'any    'fast 32 65536     1 1048576 20480 #f 120 "flash_gqa_fa2_d256")
-    (make-kernel-dispatch-rule 'flash-gqa    'any    'any   3 65536     1 1048576 20480 #t 121 "flash_gqa_cow4_d256")
-    (make-kernel-dispatch-rule 'lineage-gqa  'any    'fast 12 65536   512 1048576 20480 #f 122 "lineage_gqa_cascade_super32_d256")
-    (make-kernel-dispatch-rule 'lineage-gqa  'any    'any   2 65536    64 1048576 20480 #t 123 "lineage_gqa_lin4_d256")
-    +genesis-0ulp-kernel-rule+))
-
-;; NVIDIA Ada (SM89) & Hopper (SM90): 256 regs/thread supports BM=8 Q2T, algebraic PTQ1_0,
-;; Layer-4 external providers (`cuBLASLt` / `FlashInfer` under FastCommodity), Split-8/Lineage GQA,
-;; and decoupled GDN state quantization (`Audit0ULP` always latches to F32 / certified 0-ULP slots).
-(def +cuda-sm89-q2t-rules+
-  (list
-    (make-kernel-dispatch-rule 'linear       'q2t    'fast  2 65536     1 1048576  4096 #f 201 "cuda_q2t_gemm_bm8_float4")
-    (make-kernel-dispatch-rule 'linear       'q2t    'audit 2 65536     1 1048576  4096 #t 202 "cuda_q2t_gemm_bm8_0ulp")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast  2 65536     1 1048576  4096 #f 203 "cuda_q2t_swiglu_bm8")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'audit 2 65536     1 1048576  4096 #t 204 "cuda_q2t_swiglu_bm8_0ulp")
-    (make-kernel-dispatch-rule 'linear       'ptq1_0 'any   1 65536     1 1048576  4096 #t 206 "cuda_ptq1_alg_collapse_0ulp")
-    (make-kernel-dispatch-rule 'linear       'any    'fast  8 65536   256 1048576  8192 #f 205 "cuda_ext_cublaslt_linear")
-    (make-kernel-dispatch-rule 'flash-gqa    'any    'fast  8 65536     1 1048576 16384 #f 207 "cuda_ext_flashinfer_attn")
-    (make-kernel-dispatch-rule 'flash-gqa    'any    'any   1 65536     1 1048576 16384 #t 208 "cuda_flash_gqa_split8_0ulp")
-    (make-kernel-dispatch-rule 'lineage-gqa  'any    'any   2 65536     1 1048576 16384 #t 209 "cuda_lineage_gqa_cow_0ulp")
-    (make-kernel-dispatch-rule 'deltanet-ssm 'any    'fast  1 65536     1 1048576 16384 #f 210 "cuda_ssm_gdn_q8_fast")
-    (make-kernel-dispatch-rule 'deltanet-ssm 'any    'audit 1 65536     1 1048576 16384 #t 212 "cuda_ssm_gdn_f32_0ulp")
-    +genesis-0ulp-kernel-rule+))
-
-(def +cuda-sm90-h100-rules+
-  (list
-    (make-kernel-dispatch-rule 'linear       'q2t    'fast  1 65536     1 1048576  8192 #f 201 "cuda_sm90_q2t_gemm_bm8")
-    (make-kernel-dispatch-rule 'linear       'q2t    'audit 1 65536     1 1048576  8192 #t 202 "cuda_sm90_q2t_gemm_bm8_0ulp")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'fast  1 65536     1 1048576  8192 #f 203 "cuda_sm90_q2t_swiglu_bm8")
-    (make-kernel-dispatch-rule 'fused-swiglu 'q2t    'audit 1 65536     1 1048576  8192 #t 204 "cuda_sm90_q2t_swiglu_bm8_0ulp")
-    (make-kernel-dispatch-rule 'linear       'ptq1_0 'any   1 65536     1 1048576  4096 #t 206 "cuda_sm90_ptq1_alg_0ulp")
-    (make-kernel-dispatch-rule 'linear       'any    'fast  4 65536   256 1048576 16384 #f 205 "cuda_sm90_ext_cublaslt_fp8")
-    (make-kernel-dispatch-rule 'flash-gqa    'any    'fast  4 65536     1 1048576 24576 #f 207 "cuda_sm90_ext_flashinfer_fa3")
-    (make-kernel-dispatch-rule 'flash-gqa    'any    'any   1 65536     1 1048576 24576 #t 208 "cuda_sm90_flash_gqa_split8_0ulp")
-    (make-kernel-dispatch-rule 'lineage-gqa  'any    'any   2 65536     1 1048576 24576 #t 209 "cuda_sm90_lineage_gqa_cow_0ulp")
-    (make-kernel-dispatch-rule 'deltanet-ssm 'any    'fast  1 65536     1 1048576 24576 #f 211 "cuda_sm90_ssm_gdn_f16_fast")
-    (make-kernel-dispatch-rule 'deltanet-ssm 'any    'audit 1 65536     1 1048576 24576 #t 212 "cuda_sm90_ssm_gdn_f32_0ulp")
-    +genesis-0ulp-kernel-rule+))
-
-(def +portable-cpu-rules+
-  (list
-    (make-kernel-dispatch-rule 'linear 'any 'any 1 65536 1 1048576 1024 #t 301 "cpu_simd_4bx4n_0ulp")
-    +genesis-0ulp-kernel-rule+))
 
 (def +ref-model-qwen35-27b-ptq1+
   (make-model-profile-desc
@@ -691,110 +449,11 @@
     0 524288 32 'q4_0 'block-aligned 'kslab-only 4 512
     '(embed lm-head norm-att attn-q attn-k attn-v attn-o ffn-gate ffn-up ffn-down)))
 
-(def +ref-hw-apple8-m2pro-32gb+
-  (make-hardware-profile-desc 'apple8-m2pro-32gb 'apple-metal 'apple8-m2pro 32768 32768 4096 512 8192 8))
-
-(def +ref-hw-apple9-m4max-128gb+
-  (make-hardware-profile-desc 'apple9-m4max-128gb 'apple-metal 'apple9-m3m4 32768 131072 16384 2048 32768 12))
-
-(def +ref-hw-cuda-sm89-24gb+
-  (make-hardware-profile-desc 'cuda-sm89-rtx4090-24gb 'cuda 'cuda-sm89 49152 24576 3072 512 16384 8))
-
-(def +ref-hw-cuda-sm90-80gb+
-  (make-hardware-profile-desc 'cuda-sm90-h100-80gb 'cuda 'cuda-sm90 49152 81920 16384 2048 65536 16))
-
-(def +ref-hw-portable-cpu-32gb+
-  (make-hardware-profile-desc 'portable-cpu-32gb 'portable-cpu 'cpu-simd 32768 32768 4096 512 8192 8))
-
 (def +ref-serving-audit-0ulp+
   (make-serving-profile-desc 'serving-audit-0ulp 'mmap-q2t 'q8_0 'f32 4 512 #t 512 4 #t #t #f))
 
 (def +ref-serving-fast-commodity+
   (make-serving-profile-desc 'serving-fast-commodity 'mmap-q2t 'q8_0 'q8_0 4 512 #t 512 4 #t #f #f))
-
-(def +kdt-magic+   #x4B4B4454) ;; "KKDT" matching `csrc/include/kont_profile_dispatch.h`
-(def +kdt-version+ 1)
-
-(def (kernel-op->code (op : :symbol)) => :fixnum
-  (case op
-    ((linear)       1)
-    ((fused-swiglu) 2)
-    ((deltanet-ssm) 3)
-    ((conv1d-ssm)   4)
-    ((ssm-ab-proj)  5)
-    ((flash-gqa)    6)
-    ((lineage-gqa)  7)
-    ((fused-multi)  8)
-    (else           0)))
-
-(def (kernel-dtype->code (dt : :symbol)) => :fixnum
-  (case dt
-    ((q2t)      1)
-    ((ptq1_0)   2)
-    ((q4_0)     3)
-    ((fp8_e4m3) 4)
-    ((mxfp4)    5)
-    (else       0)))
-
-(def (kernel-regime->code (reg : :symbol)) => :fixnum
-  (case reg
-    ((fast)  1)
-    ((audit) 2)
-    (else    0)))
-
-;;; Pack a list of `kernel-dispatch-rule` into a flat `u32vector` (8 words/rule)
-;;; matching `kont_kernel_dispatch_install_u32` in `csrc/core/profile_dispatch.c`.
-(def (pack-kernel-dispatch-rules-u32 (rules : :list))
-  (let* ((n   (length rules))
-         (vec (make-u32vector (fx* n 8) 0)))
-    (let lp ((rs rules) (i 0))
-      (unless (null? rs)
-        (using (kr (car rs) :- kernel-dispatch-rule)
-          (let* ((off (fx* i 8))
-                 (w0  (bitwise-ior (bitwise-and (kernel-op->code kr.op) #xFFFF)
-                                   (arithmetic-shift (bitwise-and (kernel-dtype->code kr.dtype) #xFFFF) 16)))
-                 (w1  (bitwise-ior (bitwise-and (kernel-regime->code kr.regime) #xFF)
-                                   (arithmetic-shift (if kr.audit-0ulp-ok? 1 0) 8))))
-            (u32vector-set! vec (fx+ off 0) w0)
-            (u32vector-set! vec (fx+ off 1) w1)
-            (u32vector-set! vec (fx+ off 2) kr.min-b)
-            (u32vector-set! vec (fx+ off 3) kr.max-b)
-            (u32vector-set! vec (fx+ off 4) kr.min-n)
-            (u32vector-set! vec (fx+ off 5) kr.max-n)
-            (u32vector-set! vec (fx+ off 6) kr.sram-bytes)
-            (u32vector-set! vec (fx+ off 7) kr.kernel-slot-id)
-            (lp (cdr rs) (fx+ i 1))))))
-    vec))
-
-;;; Exact FNV-64 digest matching `kont_kernel_dispatch_digest_fnv64` in C11 bit-for-bit.
-(def (kernel-dispatch-table-digest-fnv64 (rules : :list)
-                                         (max-sram-bytes : :fixnum)
-                                         (require-0ulp? : :boolean))
-  => :integer
-  (let* ((n  (length rules))
-         (h0 +prof-fnv64-offset+)
-         (h1 (prof-fnv64-mix-u32 h0 +kdt-magic+))
-         (h2 (prof-fnv64-mix-u32 h1 +kdt-version+))
-         (h3 (prof-fnv64-mix-u32 h2 n))
-         (h4 (prof-fnv64-mix-u32 h3 max-sram-bytes))
-         (h5 (prof-fnv64-mix-u32 h4 (if require-0ulp? 1 0))))
-    (let lp ((rs rules) (h h5))
-      (if (null? rs)
-        (if (= h 0) 1 h)
-        (using (kr (car rs) :- kernel-dispatch-rule)
-          (let* ((w0 (bitwise-ior (bitwise-and (kernel-op->code kr.op) #xFFFF)
-                                  (arithmetic-shift (bitwise-and (kernel-dtype->code kr.dtype) #xFFFF) 16)))
-                 (w1 (bitwise-ior (bitwise-and (kernel-regime->code kr.regime) #xFF)
-                                  (arithmetic-shift (if kr.audit-0ulp-ok? 1 0) 8)))
-                 (a0 (prof-fnv64-mix-u32 h  w0))
-                 (a1 (prof-fnv64-mix-u32 a0 w1))
-                 (a2 (prof-fnv64-mix-u32 a1 kr.min-b))
-                 (a3 (prof-fnv64-mix-u32 a2 kr.max-b))
-                 (a4 (prof-fnv64-mix-u32 a3 kr.min-n))
-                 (a5 (prof-fnv64-mix-u32 a4 kr.max-n))
-                 (a6 (prof-fnv64-mix-u32 a5 kr.sram-bytes))
-                 (a7 (prof-fnv64-mix-u32 a6 kr.kernel-slot-id)))
-            (lp (cdr rs) a7)))))))
 
 (def (lookup-reference-model-profile (id : :symbol))
   (case id
@@ -806,19 +465,11 @@
 
 (def (lookup-reference-hardware-profile (id : :symbol))
   (case id
-    ((apple8-m2pro-32gb)      +ref-hw-apple8-m2pro-32gb+)
-    ((apple9-m4max-128gb)     +ref-hw-apple9-m4max-128gb+)
-    ((cuda-sm89-rtx4090-24gb) +ref-hw-cuda-sm89-24gb+)
-    ((cuda-sm90-h100-80gb)    +ref-hw-cuda-sm90-80gb+)
-    ((portable-cpu-32gb)      +ref-hw-portable-cpu-32gb+)
+    ((portable-cpu-32gb) +ref-hw-portable-cpu-32gb+)
     (else #f)))
 
-(def (lookup-reference-kernel-rules (target-id : :symbol)) => :list
-  (case target-id
-    ((apple8-m2pro apple9-m3m4) +apple8-m2pro-q2t-rules+)
-    ((cuda-sm89)                +cuda-sm89-q2t-rules+)
-    ((cuda-sm90)                +cuda-sm90-h100-rules+)
-    (else                       +portable-cpu-rules+)))
+(def (lookup-reference-kernel-rules (_target-id : :symbol)) => :list
+  +portable-cpu-rules+)
 
 ;;; =========================================================================
 ;;; 5. Unified Atomic Profile Bundle Wire Packing, FNV-64 Digests & Provenance
@@ -828,11 +479,6 @@
 (def +rpolicy-version+ 1)
 (def +pbundle-magic+   #x4B50424E) ;; "KPBN" matching `kont_profile_bundle.h`
 (def +pbundle-version+ 1)
-
-(def (prof-fnv64-mix-u64 (h : :integer) (v : :integer)) => :integer
-  (let* ((lo (bitwise-and v +prof-u32-mask+))
-         (hi (bitwise-and (arithmetic-shift v -32) +prof-u32-mask+)))
-    (prof-fnv64-mix-u32 (prof-fnv64-mix-u32 h lo) hi)))
 
 (def (policy-dtype-sym->code (sym : :symbol)) => :fixnum
   (case sym

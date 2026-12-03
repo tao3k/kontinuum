@@ -6,7 +6,8 @@
         :clan/poo/object
         :tao3k/kontinuum/init
         :tao3k/kontinuum/profiles/inference-profiles/runtime-core
-        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile)
+        :tao3k/kontinuum/profiles/inference-profiles/kernel-profile
+        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon)
 (export inference-profiles-test)
 
 (def inference-profiles-test
@@ -207,16 +208,20 @@
             (check (kernel-profile-desc-id d-custom) => 'apple8-m2pro-custom-ptq1)
             (check (not (= (kernel-profile-digest-fnv64 d-custom)
                            (kernel-profile-digest-fnv64 d-ptq1))) => #t))
-          ;; Platform KernelProfile. plugs straight into ProfileBundle. (`extra-fields: 'delegate`)
-          (let* ((hw-m2pro (.mix (.o profile-id: 'apple8-m2pro-32gb
-                                     backend: 'apple-metal
-                                     silicon-target: 'apple8-m2pro)
-                                 hw-base))
+          ;; Platform HardwareProfile. + KernelProfile. plug straight into ProfileBundle.
+          (let* ((mac-hw   (.get plat MacOSAppleSiliconHardwareProfile.))
+                 (mac-m4   (.get plat MacOSAppleSiliconM4MaxHardwareProfile.))
+                 (cu89-hw  (.get plat CudaSm89HardwareProfile.))
+                 (cu90-hw  (.get plat CudaSm90HardwareProfile.))
                  (bundle   (.mix (.o model-profile: m27b
-                                     hardware-profile: hw-m2pro
+                                     hardware-profile: mac-hw
                                      kernel-profile: mac-hyb
                                      serving-profile: srv-base)
                                  bundle-0))
                  (cp       (lower-b bundle)))
+            (check (.@ mac-hw silicon-target) => 'apple8-m2pro)
+            (check (.@ mac-m4 ram-mib) => 131072)
+            (check (.@ cu89-hw max-sram-bytes) => 49152)
+            (check (.@ cu90-hw smp-workers) => 16)
             (check (compiled-runtime-profile-require-audit-0ulp? cp) => #t)
             (check (> (compiled-runtime-profile-bundle-digest cp) 0) => #t)))))))

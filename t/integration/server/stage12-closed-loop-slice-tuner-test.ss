@@ -21,6 +21,7 @@
         :std/sync/atomic
         :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
         :tao3k/kontinuum/server/http-json
         :tao3k/kontinuum/server/fact-store
         :tao3k/kontinuum/server/graph-kv-serve
@@ -100,7 +101,7 @@
                      'exact-boundary 'kslab-plus-kssm 4 512 '(embed lm-head)))
              (hp   (make-hardware-profile-desc
                      'apple-metal-live 'apple-metal 'apple8-m2pro 32768 32768 512 512 1024 8))
-             (rules (lookup-reference-kernel-rules 'apple8-m2pro))
+             (rules +apple8-m2pro-q2t-rules+)
              (sp   (make-serving-profile-desc
                      'serving-audit-0ulp 'mmap-raw 'q8_0 'q8_0 4 512 #f 512 4 #t #t #f))
              (conc (make-concurrency-profile-desc

@@ -13,7 +13,11 @@
 (export PlatformKernelProfilesScopeType)
 
 (define-type PlatformKernelProfilesScopeType
-  (.cc (Record MacOSAppleSiliconKernelProfile.: [KernelProfileConfigType]
+  (.cc (Record MacOSAppleSiliconHardwareProfile.: [HardwareProfileConfigType]
+               MacOSAppleSiliconM4MaxHardwareProfile.: [HardwareProfileConfigType]
+               CudaSm89HardwareProfile.: [HardwareProfileConfigType]
+               CudaSm90HardwareProfile.: [HardwareProfileConfigType]
+               MacOSAppleSiliconKernelProfile.: [KernelProfileConfigType]
                MacOSAppleSiliconGqaKernelProfile.: [KernelProfileConfigType]
                MacOSAppleSiliconHybridSsmKernelProfile.: [KernelProfileConfigType]
                MacOSAppleSiliconPtq1RawKernelProfile.: [KernelProfileConfigType]

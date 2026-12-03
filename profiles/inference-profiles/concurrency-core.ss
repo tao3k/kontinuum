@@ -23,7 +23,6 @@
 (export (struct-out concurrency-profile-desc)
         (struct-out memory-envelope-desc)
         +ref-concurrency-default+
-        +ref-concurrency-27b-m2pro+
         +ref-mem-envelope-unbounded+
         +ref-mem-envelope-27b-4g+
         +ref-mem-envelope-27b-5g+
@@ -82,7 +81,8 @@
   final: #t
   id: tao3k/kontinuum#memory-envelope-desc)
 
-;;; Canonical defaults preserving silicon-calibrated M2 Pro cutoffs (ADR-0043..0059).
+;;; Canonical hardware-agnostic baseline concurrency defaults (ADR-0043..0059).
+;;; Platform-specific concurrency presets live in `profiles/platforms/`.
 (def +ref-concurrency-default+
   (make-concurrency-profile-desc
     'default-smp-4
@@ -97,11 +97,6 @@
     192  ;; kv-slice-slabs (0 disables slicing)
     1    ;; io-prefetch-lanes (0..4)
     1))  ;; cont-vm-quanta-per-tick (1..16)
-
-(def +ref-concurrency-27b-m2pro+
-  (make-concurrency-profile-desc
-    'm2pro-27b-smp-8
-    8 128 4 4 4 64 2 2 128 2 2))
 
 (def +ref-mem-envelope-unbounded+
   (make-memory-envelope-desc

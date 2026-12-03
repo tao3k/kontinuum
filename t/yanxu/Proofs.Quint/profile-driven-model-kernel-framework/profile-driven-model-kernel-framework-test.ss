@@ -9,7 +9,8 @@
         (only-in :clan/poo/testing/property/test require-passed)
         (only-in :tao3k/agentic-ai-lab/modules/funflow/durable-dag PureCAS.)
         :tao3k/kontinuum/init
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core)
+        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon)
 (export profile-driven-model-kernel-framework-test)
 
 (def profile-driven-model-kernel-framework-test

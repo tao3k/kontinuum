@@ -9,7 +9,7 @@
 ;;;   composition (`overlay-kernel-profile`), mirroring POO `(.def (... @ [KernelProfile.]))`
 ;;;   inheritance for AOT True-SMP `kontinuum-serve`.
 
-(import "./runtime-core.ss")
+(import "./profile-records.ss")
 
 (export (struct-out staged-kernel-spec)
         (struct-out kernel-profile-desc)

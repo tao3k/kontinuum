@@ -9,18 +9,61 @@
 ;;;   zero-POO AOT `kernel-profile-desc` via `lower-kernel-profile`.
 
 (import (only-in :clan/poo/object .def)
-        :tao3k/kontinuum/profiles/inference-profiles/runtime-core
         :tao3k/kontinuum/profiles/inference-profiles/configs
         "./macos-apple-silicon.ss"
         "./cuda-nvidia.ss")
 
-(export MacOSAppleSiliconKernelProfile.
+(export MacOSAppleSiliconHardwareProfile.
+        MacOSAppleSiliconM4MaxHardwareProfile.
+        CudaSm89HardwareProfile.
+        CudaSm90HardwareProfile.
+        MacOSAppleSiliconKernelProfile.
         MacOSAppleSiliconGqaKernelProfile.
         MacOSAppleSiliconHybridSsmKernelProfile.
         MacOSAppleSiliconPtq1RawKernelProfile.
         MacOSAppleSiliconQ2tKernelProfile.
         CudaSm89KernelProfile.
         CudaSm90KernelProfile.)
+
+(.def (MacOSAppleSiliconHardwareProfile. @ [HardwareConfig.])
+  profile-id: 'apple8-m2pro-32gb
+  backend: 'apple-metal
+  silicon-target: 'apple8-m2pro
+  max-sram-bytes: 32768
+  ram-mib: 32768
+  ssm-pool-mib: 4096
+  ssm-ring-max-mib: 512
+  tier3-disk-mib: 8192
+  smp-workers: 8)
+
+(.def (MacOSAppleSiliconM4MaxHardwareProfile. @ [MacOSAppleSiliconHardwareProfile.])
+  profile-id: 'apple9-m4max-128gb
+  silicon-target: 'apple9-m3m4
+  ram-mib: 131072
+  ssm-pool-mib: 16384
+  ssm-ring-max-mib: 2048
+  tier3-disk-mib: 32768
+  smp-workers: 12)
+
+(.def (CudaSm89HardwareProfile. @ [HardwareConfig.])
+  profile-id: 'cuda-sm89-rtx4090-24gb
+  backend: 'cuda
+  silicon-target: 'cuda-sm89
+  max-sram-bytes: 49152
+  ram-mib: 24576
+  ssm-pool-mib: 3072
+  ssm-ring-max-mib: 512
+  tier3-disk-mib: 16384
+  smp-workers: 8)
+
+(.def (CudaSm90HardwareProfile. @ [CudaSm89HardwareProfile.])
+  profile-id: 'cuda-sm90-h100-80gb
+  silicon-target: 'cuda-sm90
+  ram-mib: 81920
+  ssm-pool-mib: 16384
+  ssm-ring-max-mib: 2048
+  tier3-disk-mib: 65536
+  smp-workers: 16)
 
 (.def (MacOSAppleSiliconKernelProfile. @ [KernelProfile.])
   profile-id: 'apple8-base

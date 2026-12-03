@@ -15,6 +15,8 @@
 (import :tao3k/kontinuum/csrc/ffi
         :tao3k/kontinuum/runtime/concurrency/atomic
         :tao3k/kontinuum/profiles/inference-profiles/runtime-core
+        :tao3k/kontinuum/profiles/platforms/macos-apple-silicon
+        :tao3k/kontinuum/profiles/platforms/cuda-nvidia
         :tao3k/kontinuum/server/serve-types
         :tao3k/kontinuum/server/smp-executor
         :tao3k/kontinuum/server/memory-governor)
@@ -89,31 +91,53 @@
   (smp-exec-reset!)
   (void))
 
+(def %dtype-name->sym-table
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "PTQ1_0"   'ptq1_0)
+    (hash-put! ht "Q2T"      'q2t)
+    (hash-put! ht "Q4_0"     'q4_0)
+    (hash-put! ht "Q8_0"     'q8_0)
+    (hash-put! ht "FP8_E4M3" 'fp8_e4m3)
+    (hash-put! ht "MXFP4"    'mxfp4)
+    (hash-put! ht "BF16"     'bf16)
+    (hash-put! ht "F16"      'f16)
+    ht))
+
 (def (dtype-code->symbol (code : :fixnum)) => :symbol
-  (let ((s (c-kont-dtype-name code)))
-    (cond
-      ((string=? s "PTQ1_0") 'ptq1_0)
-      ((string=? s "Q2T")    'q2t)
-      ((string=? s "Q4_0")   'q4_0)
-      ((string=? s "Q8_0")   'q8_0)
-      ((string=? s "FP8_E4M3") 'fp8_e4m3)
-      ((string=? s "MXFP4")  'mxfp4)
-      ((string=? s "BF16")   'bf16)
-      ((string=? s "F16")    'f16)
-      (else                  'f32))))
+  (or (hash-get %dtype-name->sym-table (c-kont-dtype-name code)) 'f32))
+
+(def %weight-mem-code->sym-vec '#(auto mmap-raw anonymous-q2t mmap-q2t))
 
 (def (weight-mem-code->symbol (m : :fixnum)) => :symbol
-  (cond
-    ((fx= m 1) 'mmap-raw)
-    ((fx= m 2) 'anonymous-q2t)
-    ((fx= m 3) 'mmap-q2t)
-    (else      'auto)))
+  (if (and (fx>= m 0) (fx< m (vector-length %weight-mem-code->sym-vec)))
+    (vector-ref %weight-mem-code->sym-vec m)
+    'auto))
+
+(def %ssm-state-code->sym-vec '#(f32 f16 q8_0))
 
 (def (ssm-state-code->symbol (m : :fixnum)) => :symbol
-  (cond
-    ((fx= m 1) 'f16)
-    ((fx= m 2) 'q8_0)
-    (else      'f32)))
+  (if (and (fx>= m 0) (fx< m (vector-length %ssm-state-code->sym-vec)))
+    (vector-ref %ssm-state-code->sym-vec m)
+    'f32))
+
+;;; Declarative O(1) platform hardware template table backed by `profiles/platforms/`.
+(def %backend-hw-template-table
+  (let ((ht (make-hash-table)))
+    (hash-put! ht "metal" (cons 'apple-metal-live +ref-hw-apple8-m2pro-32gb+))
+    (hash-put! ht "cuda"  (cons 'cuda-live        +ref-hw-cuda-sm89-24gb+))
+    ht))
+
+(def %platform-kernel-rules-table
+  (let ((ht (make-hash-table-eq)))
+    (hash-put! ht 'apple8-m2pro +apple8-m2pro-q2t-rules+)
+    (hash-put! ht 'apple9-m3m4  +apple8-m2pro-q2t-rules+)
+    (hash-put! ht 'cuda-sm89    +cuda-sm89-q2t-rules+)
+    (hash-put! ht 'cuda-sm90    +cuda-sm90-h100-rules+)
+    ht))
+
+(def (resolve-platform-kernel-rules (target-id : :symbol)) => :list
+  (or (hash-get %platform-kernel-rules-table target-id)
+      +portable-cpu-rules+))
 
 (def (backend-name->hw-desc (bname : :string) (ssm-cap : :fixnum) (ssm-sb : :fixnum))
   => hardware-profile-desc
@@ -121,42 +145,40 @@
                          (max 64 (quotient (* ssm-cap ssm-sb) (* 1024 1024)))
                          4096))
          (disk-mib     (fxmax 0 (env-int "KONTINUUM_KV_DISK_MAX_MB" 1024)))
-         (ring-mib     (fxmax 64 (env-int "KONTINUUM_SSM_RING_MAX_MB" 512))))
-    (cond
-      ((string=? bname "metal")
-       (make-hardware-profile-desc
-         'apple-metal-live 'apple-metal 'apple8-m2pro 32768 32768 ssm-pool-mib ring-mib disk-mib 8))
-      ((string=? bname "cuda")
-       (make-hardware-profile-desc
-         'cuda-live 'cuda 'cuda-sm89 49152 24576 ssm-pool-mib ring-mib disk-mib 8))
-      (else
-       (make-hardware-profile-desc
-         'portable-cpu-live 'portable-cpu 'cpu-simd 32768 32768 ssm-pool-mib ring-mib disk-mib 8)))))
+         (ring-mib     (fxmax 64 (env-int "KONTINUUM_SSM_RING_MAX_MB" 512)))
+         (entry        (or (hash-get %backend-hw-template-table bname)
+                           (cons 'portable-cpu-live +ref-hw-portable-cpu-32gb+)))
+         (live-id      (car entry))
+         (base         (cdr entry)))
+    (using (h base :- hardware-profile-desc)
+      (make-hardware-profile-desc
+        live-id h.backend h.silicon-target h.max-sram-bytes h.ram-mib
+        ssm-pool-mib ring-mib disk-mib h.smp-workers))))
+
+(def %state-kind-weight-roles
+  (vector
+    '(embed lm-head norm-att attn-q attn-k attn-v attn-o ffn-gate ffn-up ffn-down)
+    '(embed lm-head norm-att mla-kv-a mla-kv-b mla-q-a mla-q-b attn-o moe-router moe-experts)
+    '(embed lm-head norm-att ssm-qkv ssm-z ssm-conv1d ssm-a-log ssm-dt-bias ssm-out
+      attn-q attn-k attn-v attn-o ffn-gate ffn-up ffn-down)))
+
+(def %state-kind-family-vec '#(gqa-dense mla-moe hybrid-ssm))
 
 ;;; Derive structural Model Profile strictly from loaded native geometry (zero arch_name switch).
 (def (model->structural-profile-desc model) => model-profile-desc
   (let* ((sk        (c-kont-model-state-kind model))
+         (sk-idx    (if (and (fx>= sk 0) (fx< sk 3)) sk 0))
          (dec?      (fx= (c-kont-model-ssm-decoupled model) 1))
          (ssm-sb    (if dec? (c-kont-model-ssm-pool-slot-bytes model) 0))
          (kv-bb     (c-kont-model-kv-block-bytes model))
          (nlayers   (fxmax 1 (c-kont-model-n-layers model)))
          (wdt       (dtype-code->symbol (c-kont-model-weight-dtype model)))
          (ne        (c-kont-model-n-routed-experts model))
-         (fam       (cond
-                      ((fx= sk 2) 'hybrid-ssm)
-                      ((fx= sk 1) 'mla-moe)
-                      ((fx> ne 0) 'gqa-moe)
-                      (else       'gqa-dense)))
+         (base-fam  (vector-ref %state-kind-family-vec sk-idx))
+         (fam       (if (and (eq? base-fam 'gqa-dense) (fx> ne 0)) 'gqa-moe base-fam))
          (pub-pol   (if dec? 'exact-boundary 'block-aligned))
          (cart-mode (if dec? 'kslab-plus-kssm 'kslab-only))
-         (roles     (cond
-                      ((fx= sk 2)
-                       '(embed lm-head norm-att ssm-qkv ssm-z ssm-conv1d ssm-a-log ssm-dt-bias ssm-out
-                         attn-q attn-k attn-v attn-o ffn-gate ffn-up ffn-down))
-                      ((fx= sk 1)
-                       '(embed lm-head norm-att mla-kv-a mla-kv-b mla-q-a mla-q-b attn-o moe-router moe-experts))
-                      (else
-                       '(embed lm-head norm-att attn-q attn-k attn-v attn-o ffn-gate ffn-up ffn-down)))))
+         (roles     (vector-ref %state-kind-weight-roles sk-idx)))
     (make-model-profile-desc
       fam fam sk dec? ssm-sb kv-bb nlayers wdt pub-pol cart-mode 4 512 roles)))
 
@@ -195,7 +217,7 @@
            (ssm-cap   (c-kont-arena-ssm-capacity s.arena))
            (ssm-sb    (model-profile-desc-ssm-slot-bytes mp))
            (hp        (backend-name->hw-desc bname ssm-cap ssm-sb))
-           (rules     (lookup-reference-kernel-rules (hardware-profile-desc-silicon-target hp)))
+           (rules     (resolve-platform-kernel-rules (hardware-profile-desc-silicon-target hp)))
            (audit?    (or (fx= s.deterministic-gemm 1)
                           (fx> (env-int "KONTINUUM_REQUIRE_0ULP" 0) 0)))
            (ring-mib  (fxmax 64 (env-int "KONTINUUM_SSM_RING_MAX_MB" 512)))

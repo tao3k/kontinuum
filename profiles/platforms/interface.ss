@@ -20,6 +20,10 @@
       scope-contract: PlatformKernelProfilesScopeType
       exports:
       (export-impl-slots impl.
+        MacOSAppleSiliconHardwareProfile.
+        MacOSAppleSiliconM4MaxHardwareProfile.
+        CudaSm89HardwareProfile.
+        CudaSm90HardwareProfile.
         MacOSAppleSiliconKernelProfile.
         MacOSAppleSiliconGqaKernelProfile.
         MacOSAppleSiliconHybridSsmKernelProfile.
