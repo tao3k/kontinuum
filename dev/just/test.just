@@ -131,3 +131,11 @@ verify-script script model_dir=".cache/models/Qwen2.5-3B-Instruct" workers="4": 
       "{{ script }}"; \
     KONTINUUM_SERVE_BIN="{{ gerbil_path }}/bin/kontinuum-serve" KONTINUUM_MODEL_DIR="{{ model_dir }}" \
       "$out_bin" "-:p{{ workers }},max-heap={{ gerbil_max_heap }}"
+
+
+# Keep the v1 actor and cluster verification entry points on the packaged SMP runtime.
+[group('verification')]
+verify-actor-protocol model_dir=".cache/models/Qwen2.5-0.5B-Instruct" workers="8": (verify-script "benchmarks/concurrency-runtime-verify.ss" model_dir workers) (verify-script "benchmarks/model-spec-and-srfi226-repair-verify.ss" model_dir workers)
+
+[group('verification')]
+verify-distributed-cluster model_dir=".cache/models/Qwen2.5-0.5B-Instruct" workers="4": (verify-script "benchmarks/distributed-cluster-e2e-verify.ss" model_dir workers)

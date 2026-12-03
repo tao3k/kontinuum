@@ -298,8 +298,7 @@ require a corresponding proof file or another copy of this calculation.
 The [[file:../proofs/qwen-checkpoint/compile.ss][bounded compiler]] and [[file:../evidence/qwen-checkpoint-architecture.json][recorded plan]] cover Qwen2.5-0.5B-Instruct
 on Apple M2 Pro. The witness uses 24 layers, width 896, 14 query heads,
 2 KV heads, group-32 Q4 weights, F16 KV, F32 accumulation, batch one, max
-step position two and greedy tokens. Its logical ID starts =29e7c48d=,
-its Metal plan ID =cfd5bcf4= and its normalized weight ID =78fe24c8=.
+step position two and greedy tokens. The compiler receipt records the logical, Metal plan and normalized weight identities.
 Rerunning the existing compiler with the matching local config and the
 receipt's weight/tokenizer identities reproduced the logical graph, both
 target recipes and the rejected candidates. This check used plan metadata.

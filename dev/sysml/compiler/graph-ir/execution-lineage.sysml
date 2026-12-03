@@ -117,4 +117,13 @@ package ExecutionLineage {
         a.sliceVersion == b.sliceVersion and a.firstBlock == b.firstBlock and a.fullBlocks > 0 and
         a.fullBlocks == b.fullBlocks and a.layerId == b.layerId and a.kvHead == b.kvHead
     }
+
+    enum def CowInstruction { enum forkCopy; enum continuePath; enum joinSubmit; }
+    calc def TailHandleInstruction {
+        doc /* At a reached tail operand the existing page authority classifies the write.
+           The continuation interpreter issues a producer only on the executed detach path.
+           A direct write retains its separate data-readiness contract. */
+        in writesTail : Boolean; in mustDetach : Boolean; return : CowInstruction;
+        if writesTail and mustDetach ? CowInstruction::forkCopy else CowInstruction::continuePath
+    }
 }

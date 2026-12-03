@@ -9,7 +9,7 @@
 
 * 1. Context & Fundamental Codebase Audit
 
-A fundamental source-level audit of Kontinuum at =760d0aa= (following strict
+A fundamental source-level audit of Kontinuum (following strict
 Weaver/Kontinuum separation in [[file:adr-0015-weaver-kontinuum-boundary.org][ADR-0015]], Split-SoA =Q8_0= KV in [[file:adr-0016-orthogonal-q8-kv-cache.org][ADR-0016]],
 Tier-3 Merkle Disk KV in [[file:adr-0017-tier3-disk-kv-store.org][ADR-0017]], and Zero-Copy COW Multi-Choice in
 [[file:adr-0018-cow-multi-choice-and-full-openai-sampling.org][ADR-0018]]) identified three root structural asymmetries that cannot be cured

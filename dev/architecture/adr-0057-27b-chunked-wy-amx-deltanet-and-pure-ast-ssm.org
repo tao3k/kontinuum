@@ -106,7 +106,7 @@ Ship a strictly zero-conflict Stage VII upgrade scoped to
 
 ** 2. Uncontended ABBA (=A -> B -> B -> A=) 27B Hybrid-SSM Silicon Table (Apple M2 Pro)
 
-| 27B Hybrid-SSM Workload (Exact 27B Geometry) | Baseline (=33bf556=) | Stage VII (ADR-0057) | Speedup / Delta | Exactness / Parity |
+| 27B Hybrid-SSM Workload (Exact 27B Geometry) | Baseline | Stage VII (ADR-0057) | Speedup / Delta | Exactness / Parity |
 |----------------------------------------------+----------------------+----------------------+-----------------+--------------------|
 | =B=16=: =w_a+w_b= / =conv1d= / =GDN_d128= (48L) | =27.5 ms= (=41.2 ms= 72L) | =14.2 ms= (=21.3 ms= 72L) | *1.93x* (=-13.3= / =-19.9 ms=) | =ab/conv memcmp==0=; =GDN 4.6e-7= |
 | =B=64=: =w_a+w_b= / =conv1d= / =GDN_d128= (48L) | =92.7 ms= (=139.0 ms= 72L) | =34.8 ms= (=52.2 ms= 72L) | *2.66x* (=-57.9= / =-86.8 ms=) | =ab=1.68x=, =conv=3.20x=, =GDN=2.87x= |

@@ -9,7 +9,7 @@
 
 * 1. Context & Fundamental Codebase Audit
 
-A fundamental architectural audit of Kontinuum at =58b5ed6= (following
+A fundamental architectural audit of Kontinuum (following
 [[file:adr-0019-mla-latent-sparse-moe.org][ADR-0019]],
 [[file:adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]],
 [[file:adr-0021-parametric-quant-tiled-compute-and-zero-hardcoding.org][ADR-0021]],

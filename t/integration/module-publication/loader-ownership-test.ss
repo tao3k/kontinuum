@@ -76,6 +76,8 @@
           tao3k/kontinuum/models/mla-moe/interface
           tao3k/kontinuum/models/hybrid-ssm/interface
           tao3k/kontinuum/scenarios/mvp-phase0/interface
+          tao3k/kontinuum/scenarios/concurrency-verification/interface
+          tao3k/kontinuum/dev/paper/interface
           tao3k/kontinuum/dev/proofs/quint/continuation-kv-lifecycle/interface
           tao3k/kontinuum/dev/proofs/quint/tile-task-effect-safety/interface
           tao3k/kontinuum/dev/proofs/quint/transactional-plan-rollback/interface

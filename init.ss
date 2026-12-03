@@ -62,6 +62,14 @@
     :profiles (assurance.formal-bounded)
     :test-dir "./t"
 
+  ;; Research ideas and their evidence are owned by Dev.paper.
+  :load-modules "./dev"
+    mode: explicit
+    mount: Dev
+    export: DevSource
+    :test-dir "./t"
+    (paper)
+
   ;; ── Co-located Formal Verification Models (Quint / Lean) ──
   :load-modules "./dev/proofs/quint"
     mode: auto

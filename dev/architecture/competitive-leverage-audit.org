@@ -336,3 +336,325 @@ Verification uses a strict non-overlapping triad:
 3. *Cross-node KV slab prefix migration & speculative draft/verify ensemble*:
    pair small draft shards and larger verifier shards over
    =proto:/tao3k/kontinuum/engine/v1= with zero-JSON binary =Envelope= streaming.
+
+* Stage IV through ADR-0062 source audit, 2026-12-03
+:PROPERTIES:
+:CUSTOM_ID: stage-iv-source-audit
+:END:
+
+The Stage IV designation in ADR-0054 names =feat/inward-convergence-v2=.
+The formal checkout at the time of the audit was 154 commits behind that development branch. This audit
+reads the named Git objects and aligns the models in the formal checkout.
+ADR-0062 introduced resumable layer slices during the audit. Its changes
+affect the lifetime of host planning data across submissions.
+[[https://github.com/tao3k/kontinuum/tree/feat/inward-convergence-v2][Audited branch snapshot]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/architecture/adr-0062-stage-x2-stateless-layer-slice-and-delimited-continuation-yield.org][ADR-0062 layer slices]]
+
+The formal checkout's =verify-graph-kv-slot-edit= gate compiled both
+new Lean modules and ran all five new Quint checks using the existing
+LeanPOO and ASCENT dependencies. Both SysML calculations returned true
+in the formal checkout and in focused validation of the two added module
+files over the pinned snapshot. For the separate full-tree command
+=sysml -strict -no-record-cache -validate project.sysml dev/sysml=, the
+pinned snapshot has 13 unresolved references, including
+=kontinuumEngine::runtimePlane::threadScheduler=. Adding the two modules
+leaves the same 13 diagnostics. The local formal checkout passed this
+full-tree command. The upstream command and local gate have distinct
+evidence scopes.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/sysml/clause/allocation.sysml][Upstream allocation references]]
+
+| Existing lever | What the source and published evidence cover | Work still exposed |
+|----------------+---------------------------------------------+--------------------|
+| C4 tail compaction and cartridge reuse, ADR-0052 | The coding-agent control reports 929/975 reused blocks and 79/79 output checks. It includes rebuilding or hydrating a prefix. | More prefix-hit accounting alone would repeat that control. |
+| Compiled ASCENT rules and whole-input memo, ADR-0054/55 | The live request builds a key from all seven EDB relations. The 64-entry memo returns stored answers on a hit. The published 77.30–151.96× cold/warm ratios time graph compilation on repeated inputs. The benchmark compares invalidated and PIC lists and checks hit/miss counts. | A change to peer membership or mutation seeds can provoke a full run with the same parent graph. Even a hit pays for key construction. |
+| Shared-prefix attention, ADR-0060 | D256 LIN4 and FastCommodity SUPER32 are dispatched in the Metal path. The published K=32, two-repo Q8 control reports 3.174 and 2.551 ms per layer respectively. LIN4 has bitwise checks; the SUPER32 torture suite reports a small nonzero error. | The D256 encoder still sorts row IDs and scans physical page tables for common prefixes on each qualifying GQA layer. |
+| Three-lane control and sliced execution, ADR-0059/62 | The hybrid layer loop passes each GQA layer to the common encoder within the submitted slice. The 4–5 GB envelope and 2× comparison in ADR-0059 are engine targets. | A release, resume or re-batch can change the mapping. Per-command savings must be charged separately for each slice. |
+
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/architecture/adr-0052-stage1a-wedge-a-c4-compaction-cartridge-and-hybrid-4in1.org][Compaction evidence]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/benchmarks/bench-ascent-cas-memo.ss][Exact benchmark timer and parity fields]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/architecture/adr-0055-backend-defaults-interface-macro-and-ascent-cas-memo.org][Published ASCENT control]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/architecture/adr-0060-27b-lineage-and-super32-cascade-gqa-d256.org][Published GQA controls]]
+
+** Compile cycle detection against a checked parent rank
+
+On a certified whole-input miss, the first three ASCENT rules normally
+materialize all nonempty ancestor paths as distinct endpoint pairs and
+select the diagonal for =cycle_node=. The five decoded relations contain
+no other consumer of =ancestor=. With a strict rank on every normalized
+parent edge, every nonempty path strictly decreases rank. The diagonal is
+therefore empty. The compiler can omit precisely these ancestor/cycle rules
+and run ordinary invalidation, coupling/PIC, override and peer discovery.
+Gerbil keeps the ordinary result decoding, ordering and EDB occurrence
+count. It also keeps C4 precedence, suffix and rendering checks.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/compiler/c4-graph-kv/ascent-live.ss][Live ASCENT dependencies and limits]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/graph-kv-serve.ss][Post-rebase and post-compaction call site]]
+
+POO supplies a checked rank for the entire immutable parent relation,
+including detached nodes. The model imports =LeanPoo.C4.Ranked= and its
+=parentLower= evidence. The bridge must establish that the normalized
+names and flattened parent edges are exactly those inserted by the live
+adapter. Reuse the rank for an identical parent root. At an authoritative
+old-to-new publication, deletions preserve strict descent and each inserted
+edge must descend. Check node-domain coverage and current budgets anew.
+An unverified delta, stale snapshot, backwards insertion (even on an
+acyclic graph), unknown reference or an additional consumer of =ancestor=
+selects the ordinary evaluator. A bad rank alone cannot reject a request.
+Rank generation is charged separately: LeanPOO's reference =inferRanked=
+searches a list of remaining nodes and uses =idxOf=. Only per-edge checking
+with indexed rank lookup has the proposed linear inspection cost.
+The native memo key sorts and joins text fields. A content hash or an
+unqualified delimiter encoding cannot serve as independent proof of the
+typed parent relation. The proposal needs an authoritative version or
+exact typed equality.
+[[file:../proofs/lean/AscentParentRank.lean::theorem from_leanpoo][Actual LeanPOO certificate]] ·
+[[file:../proofs/lean/AscentParentRank.lean::theorem repair][Deletion and checked insertion]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/compiler/c4-graph-kv/ascent-live.ss][Input serialization and lookup]]
+
+For a universe of U distinct parent endpoints the original positive closure
+has at most U² distinct pairs. Let I count submitted EDB occurrences and R
+bound all remaining derived tuples, including the internal =coupled= relation.
+R can be a validated bound or a count obtained by finishing the residual
+program privately. Admission requires I ≤ 2048, R + U² ≤ 16384 and
+I + R + U² ≤ 65536, with ordinary input validation preserved. If that
+sufficient bound or private evaluation fails, run the ordinary evaluator
+to preserve its original result or error. Charge any discarded evaluation.
+On a 256-node chain, 32,640 reachable pairs already exceed the original
+derived limit. Silently returning an empty cycle list would change the API.
+[[file:../proofs/lean/AscentParentRank.lean::theorem ordinary_limits][Reference-budget implication]] ·
+[[file:../sysml/compiler/ascent-scheduler/parent-rank.sysml::calc def StageIVParentAudit][Admission contract]]
+
+A 64-node chain with 63 parent edges produces exactly 2,016 ancestor pairs.
+An accepted rank eliminates those 2,016 materializations on a qualifying
+whole-input miss. A cold check inspects the nodes and edges and pays rank
+construction if no rank exists yet. An exact whole-input hit already runs
+zero ancestor rules. For Rm qualifying misses, charge one-time construction,
+per-version upkeep, guard checks and fallback work against Rm times the
+avoided relation work. A small graph or mostly identical requests can lose.
+The checked units are distinct relation rows and rank inspections; the ratio
+between these different units cannot be read as a speedup.
+[[file:../proofs/lean/AscentParentRank.lean::theorem chain_exact][Characterization of the chain rows]] ·
+[[file:../proofs/quint/transactional-plan-rollback/ascent_parent_rank.qnt::run allGraphsTest][512 parent graphs with two residual inputs, plus edit and budget controls]]
+
+** Reuse D256 prefix geometry within one command
+
+The D256 encoder sorts the physical rows, builds maximal clusters, scans
+each cluster against its first row and, on LIN4, rescans each four-row group.
+Only full blocks below the row cursor participate. A negative page ID ends
+the common prefix even when both rows contain the same sentinel. After the
+native permutation is fixed, compute each adjacent pair's longest common
+prefix (LCP) once. The minimum on a consecutive interval of at least two
+rows equals the common length of that whole group. Preserve the source's
+zero convention for singleton groups. A linear pass can accumulate minima
+for clusters and their disjoint LIN4 groups. Keep exactly the native
+permutation, including the longer-first tie and original row-ID tie-break.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/shaders_lineage_gqa_d256.h][Native ordering, valid page prefixes and cluster construction]] ·
+[[file:../proofs/lean/LineagePrefixGeometry.lean::theorem adjacent_exact][Adjacent-prefix equivalence at every length]]
+
+Freeze this geometry for the original command while row order, physical page
+mappings, visible block counts and geometry parameters stay fixed. Every
+layer still uses its own offset, Q, kernel policy, numerical mode, output
+and counters. A new ticket, COW or changed visible bounds needs fresh
+qualification. In one unsliced command with 16 eligible GQA layers and
+one 32-row homogeneous LIN4 cluster, the source makes 31 cluster membership
+LCP calls, 31 cluster-minimum calls and 24 LIN4-minimum calls per layer.
+That is 1,376 host LCP calls over the command. The candidate needs 31
+adjacent LCP calls and one sort, plus interval minima, storage, binding
+and all per-layer dispatch. With four separately qualified commands the
+same scenario needs 124 adjacent LCP calls. No target pass, attention
+output or kernel dispatch is removed. Qualification still needs equality
+of native launch metadata, ordinary fallback, on-device output and
+per-layer accounting on the pinned revision. Kernel time, bandwidth
+and end-to-end throughput have not been measured for either proposal.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/shaders_lineage_gqa_d256.h][Native LIN4 subgroup calls]] ·
+[[file:../proofs/lean/LineagePrefixGeometry.lean::theorem encode_each_layer][Layer-local evaluation under frozen geometry]] ·
+[[file:../proofs/quint/async-metal-pipeline/lineage_prefix_geometry.qnt::run allIntervalsTest][All intervals of 343 row triples, with COW, partial-page and sentinel controls]] ·
+[[file:../sysml/kernel/tile-pipeline/lineage-prefix-geometry.sysml::calc def SharedGeometryAudit][Command qualification]]
+
+* Formal optimization acceptance on the Stage XI source, 2026-12-03
+:PROPERTIES:
+:CUSTOM_ID: formal-leverage-acceptance
+:END:
+
+The goal for this slice is observational equivalence to the existing bounded
+C4 evaluator and D256 host planner, with less work on explicitly admitted
+inputs. The comparator gets the same immutable input, cache hit status,
+resource limits and layer policy. An ordinary error turning into success, a
+different kernel choice or a different physical row binding falsifies the
+corresponding specialization.
+
+The Stage IV development branch advanced through ADR-0062 to Stage XI. The live C4 rules
+and D256 helper are byte-identical to the earlier Stage IV audit. The two
+intervening commits add slice evidence and pressure-driven suspend/resume.
+Their input to this proof is the command lifetime. A resumed request can
+receive a fresh submission even with the same Scheme continuation. The audit read the upstream Git
+objects without merging into the shared worktree.
+[[https://github.com/tao3k/kontinuum/commits/feat/inward-convergence-v2/][Development branch history]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/online-profile-tuner.ss][Stage XI pressure and resume boundary]]
+
+** ASCENT can price the eliminated closure without constructing it
+
+Let E count distinct normalized parent edges. Let C and P count distinct
+IDs in the child and parent columns and U count their union. POO must bind
+the rank and ID mapping to the complete parent publication, including
+detached components. ASCENT must establish that =cycle_node= is the sole
+consumer of =ancestor=. Strict descent excludes diagonal pairs.
+
+| Condition on the same parent root | Safe number H of original ancestor rows | Reason |
+|-----------------------------------+-----------------------------------------+--------|
+| C + P = U | E, exactly | The columns are disjoint. A second edge on any path would require a middle vertex in both columns. |
+| Otherwise, every edge descends | min(U(U−1)/2, C·P) | Each path uses one ordered orientation of two distinct endpoints, starts in the child column and ends in the parent column. |
+| Unqualified rank, publication or rule consumer | Run the original bounded evaluator | A bad rank can occur even on an acyclic graph. A stale rank can hide a real cycle. |
+
+Apply the guard to an exact-EDB memo miss. With I submitted occurrences
+and R a sound upper bound on all other derived rows (including =coupled=),
+require I ≤ 2,048, H+R ≤ 16,384 and I+H+R ≤ 65,536. Obtain R from a checked
+bound or complete the unchanged residual evaluator privately. Pass through
+the ordinary decoder, four remaining answer lists and raw occurrence count.
+On any qualification, validation or private evaluation failure, delegate to
+the original evaluator on the *same* input. Lean proves equality of the
+budgeted observation for arbitrary sound, duplicate-free ancestor rows.
+Quint independently constructs the least closure and all five public
+relations on its finite universe. Native error payloads are delegated;
+resource checks in these models cover relation rows.
+[[file:../proofs/lean/AscentParentRank.lean::theorem no_middle_exact][One-level closure]] ·
+[[file:../proofs/lean/AscentParentRank.lean::theorem disjoint_from_counts][Column cardinality certificate]] ·
+[[file:../proofs/lean/AscentParentRank.lean::theorem same_observation][Guarded observation equivalence]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/compiler/c4-graph-kv/ascent-live.ss][Live occurrence count and sorted answer decoder]]
+
+| Parent input | Previous U² guard | New H | Decision at the derived limit |
+|--------------+-------------------+-------+-------------------------------|
+| 511 leaves pointing to one root | 262,144 | 511 | Fits with up to 15,873 residual rows. |
+| 256 independent edges over 512 IDs | 262,144 | 256 | The product bound alone gives 65,536 and would decline this input. |
+| Chain of 181 nodes | 32,761 | 16,290 | Fits at R=94. At R=95 delegate. |
+| Chain of 182 nodes | 33,124 | 16,471 | Delegate even at R=0. The ordinary closure itself exceeds 16,384. |
+
+The rank and ID namespace belongs to the publisher. Each distinct edge
+insertion/deletion updates its endpoints' in/out degrees, the three column
+counts, E and the number of non-descending edges on one new root. Duplicate
+occurrences still contribute to I. A drop removes the edge only when its last
+source occurrence disappears. The model takes authoritative set-membership
+deltas as input. An unqualified edit stream needs a rebuild. A consumer pins
+the root, presents an expected scope/epoch and reads the owner's counters.
+Colliding bounds, caller-supplied statistics and delayed publications have
+no authority. A stale writer must re-read the owner before a further update.
+Quint compares each of the 512 three-ID graphs under each of nine edge
+toggles with a full reconstruction, including self-loops. The stale-root
+control keeps the same pair bound while introducing a two-node cycle.
+On a two-edge chain the shortcut “always charge E” undercounts three
+ancestor rows as two.
+[[file:../proofs/quint/transactional-plan-rollback/ascent_parent_rank.qnt::run publicationTest][Incremental versus rebuilt publication]] ·
+[[file:../sysml/compiler/ascent-scheduler/parent-rank.sysml::calc def IndexedParentAudit][Compiler acceptance cases]]
+
+Cold construction pays for EDB normalization, rank construction or checking,
+and distinct-column inventories. The Lean list specification uses duplicate
+elimination. An indexed publisher retains O(U) degree entries plus its
+parent relation and rank. Each distinct delta touches at most two vertices,
+with dictionary and root-publication costs. The warm guard reads fixed-size
+counters. No ancestor pair inventory is materialized by the guard. Charge
+discarded private evaluations, ineligible misses and index maintenance.
+The adoption criterion is that the cost of eliminated closure work across
+qualifying misses exceeds all these incremental costs. On an exact memo hit
+there is already zero closure work to eliminate.
+
+** D256 can share physical descriptors and recompute the choice per layer
+
+Kernel.TilePipeline owns the source's signed-page ordering, longer-first
+and original-row-ID ties, full-block crop, first-negative LCP cut and
+singleton convention. The reference scans from cluster/subgroup anchors.
+The candidate makes one adjacent-LCP vector on the same permutation.
+Lean proves every cluster boundary and every interval minimum agree for
+arbitrary row lists. Quint materializes both descriptor families and compares
+cluster spans, LIN4 lane order/padding and subgroup minima, SUPER32 query
+tiles, the row-indexed shared lengths and both saved-slab counts. A LIN4
+subgroup can share more pages than its parent cluster.
+[[file:../proofs/lean/LineagePrefixGeometry.lean::theorem boundaries_exact][Cluster boundary proof]] ·
+[[file:../proofs/quint/async-metal-pipeline/lineage_prefix_geometry.qnt::run mixedGroupsTest][Physical descriptor controls]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/shaders_lineage_gqa_d256.h][D256 comparator, clusters and native launch arrays]]
+
+For each original row with shared extent sh, page size tpb (a positive
+multiple of 16) and zero-based cursor p, the private tile count is
+max(0, floor(p/16) − sh·(tpb/16) + 1). Lean proves the exact SUPER32 row
+test p < sh·tpb + 512. The maximum private count over the pinned positions
+can be computed once for the command. Every launch still applies its
+current selection table, numerical policy, pipeline and buffer gates.
+Quint uses the caller's resolved FA2 override and buffer/pipeline
+availability. Its descriptor fixtures lie within the native bounds
+(D=256, 4 ≤ B ≤ 256, 1 ≤ kv_mul ≤ 8 and admitted cursor arithmetic).
+
+| Witness on 12 rows, 8 shared 64-token pages, 6 queries per KV head | Observable decision |
+|-------------------------------------------------------------------+---------------------|
+| All cursors 1023, Fast default, required pipelines present | Three SUPER32 tiles with query offsets 0, 32, 64. Largest private tail 32. |
+| One cursor moves to 1024 on a fresh ticket | Same 16 full blocks for that row and same cluster geometry. Tail 33 selects LIN4. Freezing the earlier mode incorrectly selects SUPER32. |
+| Same image, Audit or LIN4 table override | LIN4. The reference counts 72 saved slabs, versus 88 for SUPER32 on the Fast fixture. |
+| Rebound slot and first-page COW on original row 0 | Rebuild in native order. Row 0 has shared length zero, its singleton has three inactive lanes. |
+| Earlier generic planner already counted the batch | This helper adds zero to the counters. Active layer offset and buffers are still bound. |
+
+The owner seals the page table and positions after COW/pinning and before
+planning. Predicate =SameCommandImage= includes backend, queue, slot,
+submit epoch, plan ID and the held geometry image. The immutable image
+includes row identities/order, page and cursor projections, page width and
+query multiplier. A validated handle avoids rescanning all page IDs to
+prove the cache hit. Its construction, lifetime and non-reuse are runtime
+obligations. Until those hold, use the ordinary planner. Check all five
+fields for this candidate cache; the pinned Metal await routine checks
+backend, queue, slot and FIFO epoch. A resumed Scheme request qualifies
+the new ticket again. The generic command-level lineage plan and fallback
+chain still run under their existing guards.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/include/kont_backend.h][Native five-field ticket]] ·
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/metal_exec.m][Page pinning, positions and the generic planner]] ·
+[[file:../proofs/lean/LineagePrefixGeometry.lean::theorem select_with_max][One maximum for all rows]] ·
+[[file:../sysml/kernel/tile-pipeline/lineage-prefix-geometry.sysml::calc def CommandDispatchAudit][Kernel acceptance cases]]
+
+For one 32-row homogeneous LIN4 cluster over 16 eligible layers in one
+command, the source calls its LCP helper 16·(31+31+24) = 1,376 times.
+The candidate calls it 31 times and does one native-order sort. Charge
+the 31 adjacent integers, interval-minimum comparisons, retained descriptors,
+the maximum-tail pass if SUPER32 is considered, and all per-layer bindings,
+uploads and counter updates. Descriptor memory is O(B) on the admitted
+query multiplier. A lazy builder can materialize each selected descriptor
+family on first use. The executable oracle constructs both for comparison.
+Four independently qualified slices in the same fixture cost 124 adjacent
+LCP calls. A single layer with disjoint rows can cost as many calls as the
+original and require extra storage. These counts exclude sort comparisons,
+page-table filling, GPU reads and attention arithmetic. Separate measurements
+would be needed for wall time, bandwidth and capacity.
+
+** Reproducing the formal acceptance
+
+Run from the formal checkout with the LeanPOO, ASCENT and Gambit-SMP trees
+supplied to the existing gate. The local check used Lean 4.34.0, Quint
+0.33.0 and sysml v0.10.1.
+
+#+begin_src sh
+just verify-graph-kv-slot-edit "$LEAN_POO_DIR" "$ASCENT_DIR" "$GAMBIT_SMP_DIR"
+sysml -strict -no-record-cache -validate \
+  -calc 'AscentParentRank::StageIVParentAudit()' \
+  -calc 'AscentParentRank::IndexedParentAudit()' \
+  -calc 'LineagePrefixGeometry::SharedGeometryAudit()' \
+  -calc 'LineagePrefixGeometry::CommandDispatchAudit()' project.sysml dev/sysml
+#+end_src
+
+The two Lean modules check the parametric results. The two Quint modules
+expose seven parent checks and six geometry/dispatch checks. The enumerations
+inside these tests are deterministic, including all intervals of 343 physical
+row triples. The formal worktree's strict whole-tree SysML validation passes
+and all four calculations return true. In a clean extraction of the Stage XI source, the two added modules also validate and both new calculations
+return true. Whole-tree validation of that upstream extraction reports 13
+pre-existing unresolved references. Its diagnostic output is byte-identical
+before and after overlaying the two modules. This closes the formal slice;
+native index publication, launch-record conformance and hardware output
+qualification remain obligations of the whole-engine goal.
+
+The combined Just gate exited successfully with 13 checks in the two
+models and 69 existing SMP/receipt checks. Three isolated Quint mutations
+also typechecked. Each made its designated test exit 1 with =QNT508=
+(assertion failure). To reproduce, apply a single row's change in a
+temporary copy of the named model, then run =quint typecheck= and
+=quint test --backend=typescript --max-samples=1 --match '^TEST$'= on
+that copy, substituting its test name.
+
+| Model and change | Failing test | First violated condition |
+|------------------+--------------+--------------------------|
+| Parent =boundFor= returns the edge count on every graph | =noMiddleTest= | Two edges joined at a middle vertex produce a third ancestor pair. |
+| D256 =choose= allows 33 private tiles | =scopeTest= | The rebound 1024 cursor takes SUPER32, whose cap is 32. |
+| D256 =admits= compares a ticket with its plan ID overwritten by the cached plan ID | =scopeTest= | A foreign plan qualifies under an otherwise identical handle. |

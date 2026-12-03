@@ -1,0 +1,345 @@
+#+title: 27B decode under a small memory envelope
+#+language: en
+#+date: 2026-12-03
+#+options: toc:2
+
+* Which work can disappear on the 27B path?
+
+This study follows the 64-layer dense FFN in the hybrid 27B engine, with H =
+5,120, F = 17,408 and raw PTQ1 blocks of 28 bytes per 128 weights. The
+operator study uses the Stage XIV profile-bundle sources. The two-turn
+scheduler study below uses the Stage XV roadmap snapshot. Stage XIV added the
+strict Metal kernels and reclaimable-weight accounting. The following commit
+added profile publication and Q2T candidate qualification. The proofs apply to
+the operator, row binding and memory contract. All numbers calculated below
+are structural counts. [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/architecture/adr-0059-27b-4g-5g-metal-2x-roofline-and-delimited-continuation-poo-control.org][Stage XIV measurements and scope]]
+
+| Decision | Matched reference | Result at this cut |
+|----------+-------------------+--------------------|
+| Coalesce two ready four-row waves | Same strict fused primitive, same eight rows, two commands | One batch tile instead of two. The gate and up projections avoid a second sweep of 38,993,920 encoded weight bytes per eligible layer. An existing eight-row command already realizes the saving. |
+| Enable the strict fused body on a split path | Two strict projections followed by elementwise SwiGLU, one ready row | Two fewer dispatches and 278,528 fewer logical intermediate bytes per eligible layer. All required weight blocks and dot products remain. |
+| Decide critical admission | Full scan of the raw mapping at a scheduled pressure probe | With certified current cold coverage, a 3,990 MiB upper bound settles the 4,516 MiB critical threshold without probing a single weight page. Full pressure classification has three thresholds. |
+
+** Weight tiles across ready continuations
+
+The strict BM4/BM8 SwiGLU body decodes the gate and up weights outside its
+loop over batch rows. The host uses one tile for B=1 through 8 and then BM8.
+For positive B the number of tile sweeps is ceil(B/8). Zero rows issue no work.
+The 27B matrix contains F(H/128) physical encoded blocks per projection.
+Both B=4 and B=8 have the same output tiling. Counting the footprint of each
+encoded block once per batch tile gives 2 × 17,408 × 40 × 28 = 38,993,920
+bytes (37.1875 MiB) for the pair of matrices. Lane-level accesses to scales and
+codes can repeat. Hardware caches, compiler loads and spills determine actual
+device traffic. [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/shaders_ptq1_x3_strict.h][Strict fused inner loop]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/shaders_ptq1_x3_strict.h][Strict encoder geometry]]
+
+For any row counts a and b, joining two commands saves either zero or one tile
+sweep. Four plus four saves one; four plus five saves zero. If all 64 layer
+visits qualify, four plus four avoids 2,380 MiB of repeated encoded-block
+footprints per eight-row step. The eight queries still perform eight rows of
+arithmetic. Bandwidth, waiting time and complete-task latency require their own
+observations. The single-row fusion saving above is 1/140 of one such pair of
+weight matrices. Thus a search for larger gains should first count *partially
+filled compatible commands that actually reach the same layer*, alongside the
+incumbent's full tiles. [[file:../proofs/lean/StrictGateUpFusion.lean::theorem coalesce_passes][Tile count for arbitrary row counts]]
+
+Gerbil's batch owner may combine two ready continuations when their original
+row handles, KV/SSM generations, adapters, weights, positions and output rights
+admit one plan. Input prefixes may differ. Gather/scatter, pins and any
+additional wait must fit the shared memory budget and the earliest row's
+remaining deadline, including publication. A row needing a token still being
+sampled by the other command cannot enter that batch. For mixed physical rows,
+the per-row binding must supply any differing position or state. A binding
+that the ABI cannot represent declines. The proof preserves ordered private
+results. Cross-row effects or shared writable state require a separate proof.
+The existing prefill coalescer already packs ready chunks with an ITL budget.
+Only otherwise separate waves qualify for incremental credit.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/prefill-coalescer.ss][Existing wave packing]] · [[file:../proofs/lean/StrictGateUpFusion.lean::theorem coalesce_rows][Row result contract]] · [[file:../sysml/runtime/batch-coalescer/mixed-admission.sysml::calc def CanSaveWeightPass][Actor admission and service bound]]
+
+** Single-row fallback and candidate qualification
+
+For a dense strict B=1 with raw PTQ1 gate/up, no Q2T sidecar and both fast
+selection predicates disabled, the hybrid FFN's =ffn_q2t= guard is false.
+Its other fused branch excludes PTQ1. The fallback writes gate to HB and up
+to HB2. The elementwise pass reads both and overwrites HB. A strict fused raw
+PSO is already present. The candidate is to admit it on this path after
+qualification. The final HB still feeds the down projection. Four FP32 buffer
+accesses per (row, feature) disappear. For 64 eligible visits this is 17 MiB
+and 128 dispatches per B=1 step. Neither number establishes that a 17 MiB
+allocation can be removed or that DRAM sees every eliminated access.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/metal_hybrid_ssm.m][Hybrid eligibility and split fallback]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/shaders_ptq1_x3_fast.h][Strict raw encoder]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/shaders_attn.h][Reference elementwise operation]]
+
+The paired-fold proof retains the exact order of both projections for each lane.
+Arbitrary word operations can model rounded multiply, FMA and reduction. The
+provider must bind the actual operands and byte offsets, reduction tree, exp
+implementation, FP mode and alias-free output for the device binary. An up-LoRA
+write between projection and activation is observable. The fused path must apply
+it at the same cut or decline. Intermediate readers, routed experts or an
+already-fused baseline also change eligibility. When comparing split B4+B4 to
+fused B8, debit the logical intermediate savings and avoided weight sweeps on
+their separate axes. [[file:../proofs/lean/StrictGateUpFusion.lean::theorem fused_result][Preservation of the two ordered reductions]] · [[file:../sysml/kernel/tile-pipeline/capture-replay.sysml::calc def GateUpPrivateBytesSaved][Provider work contract]]
+
+The new Q2T SwiGLU qualifier runs the candidate at batch N and at batch 1.
+It compares the first result row byte-for-byte across these runs and checks all
+outputs against a CPU reference with absolute tolerance 0.001. At binary32
+value 1 a one-ULP difference is 2^-23, inside this tolerance. A repeatable
+one-ULP error can therefore satisfy both tests. Also, =baseline_us= on this
+path times the candidate at B=1. For the same observed pair of (12,40) time
+units, an incumbent at B=N could take 30 or 50; these give opposite rankings.
+A strict incumbent-at-N comparison requires identical bound arithmetic, batch,
+device, precision, residency, row outputs and state effects. Q2T qualification
+and raw PTQ1 qualification have different weight layouts.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/metal_eval_q2t.h][Candidate invocations and numerical checks]] · [[file:../proofs/lean/StrictGateUpFusion.lean::theorem ranking_unidentified][Unobserved incumbent timing]]
+
+* Ask the memory question that admission needs
+
+The governor samples process footprint and mmap residency and remembers a
+sampled peak M. It currently uses min(R, M-C), with saturating subtraction,
+for resident count R and reclaimable bytes C. The Metal probe counts the raw
+mapping and an optional Q2T mapping. The native scanner checks residency in
+chunks of 4,096 pages and ignores unsuccessful chunks. The slice completion
+aggregates positive advised byte lengths. A successful advice return establishes
+the advised span. Current cold ownership and current physical residency are
+different facts. The HTTP admission reader already uses a cached pressure level;
+the proposed saving occurs at a due governor probe.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/memory-governor.ss][Admission and watermarks]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/memory-governor.ss][Sampled peak and probe]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/layer-slice-continuation.ss][Advice byte accounting]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/core/topology.c][Native probe and advice]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/metal_mmap_pool.m][Raw and sidecar mappings]] · [[https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/mincore.2.html][Apple mincore contract]]
+
+Let U count distinct backing pages in scope, C count pages certified cold for
+the decision epoch, and A count resident pages outside C. When R is known,
+the tight interval for A is [max(0,R-C), min(R,U-C)]. Lean constructs every
+possible value in this interval. A scalar is safe for all admissible page
+arrangements exactly when it covers that upper endpoint. With R unknown,
+U-C still bounds A. Without current cold evidence use C=0. This concerns
+active weight residency. For a policy requiring *physical* RAM, resident cold
+pages still count. Track physical usage separately and reserve any future
+fault-in, KV growth and scratch over the life of the command.
+[[file:../proofs/lean/ActiveWeightProbe.lean::theorem attainable][Attainable interval]] · [[file:../proofs/lean/ActiveWeightProbe.lean::theorem safe_charge_iff][Exact condition for a scalar charge]]
+
+The counterexample uses MiB-sized accounting units. Take U=5,070, C=300,
+R=4,350 and sampled M=4,400, with all 300 cold units already absent. Add
+220 MiB of disjoint non-mmap charge. The existing cap returns 4,320 MiB;
+the active total is 4,570 MiB. These lie on opposite sides of the 98% critical
+threshold at 4,516 MiB. This is an admissible model state, not an observed
+failure on a host. The existing integration fixture supplies 5,070 MiB as
+its first synthetic residency sample. If that also equals the full mapped
+extent, that initial condition removes this failure mode.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/t/integration/server/stage13-27b-5lever-audit-test.ss][Existing fixture and initial peak]]
+
+In the 4,608 MiB example, suppose 5,070 MiB really is the page-rounded extent,
+1,300 MiB remains verifiably cold and 220 MiB covers all other charges for
+this cut. Even with no residency sample the upper bound is 3,990 MiB. The
+critical-only decision can accommodate up to another 525 MiB in whole units.
+An extra 526 MiB can reach critical and requires better evidence. The full
+governor distinguishes four levels. Given only [220,3990] it must distinguish
+normal from soft. Once at least 3,467 MiB of eligible mapping has been observed
+resident, the interval lies entirely in soft. In the all-active-resident
+case, a contiguous eligible range, 16 KiB pages and aligned 4,096-page chunks
+give 55 chunk queries for the full level, versus 80 for a scan of one 5,070 MiB
+raw mapping. The critical-only shortcut consumes zero. Fragmented spans,
+index construction, system calls and fresh telemetry have separate costs.
+Production thresholds need conservative rounding at page and MiB boundaries.
+[[file:../proofs/lean/ActiveWeightProbe.lean::theorem probe_exact][Early exit for any residency vector]] · [[file:../proofs/lean/ActiveWeightProbe.lean::theorem settled_band_iff][Necessary and sufficient condition for a settled level]] · [[file:../sysml/runtime/recurrent-state/service-reserve.sysml::calc def WeightProbeDecisions][Watermark examples]]
+
+POO supplies the mapping inventory and policy generation. The batch/weight
+owner retains the page-range union and overlapping command holds. On reuse it
+revokes cold credit before granting the first new read. A retirement receipt
+can certify pages only for that same use epoch, with all holds released.
+Duplicate spans count once. Missing extent, sidecar identity, incomplete
+ownership, a failed probe or a changed epoch widens the interval; the owner
+rechecks the generation before admitting the wave. A slow path may resample
+or defer. Per-page observations require a stable view or bounds that remain
+valid through admission. An OS probe has no lease on future residency.
+Independent metrics and reclaim actions that need the exact four-way level
+continue through their own decision boundary.
+[[file:../proofs/quint/async-metal-pipeline/weight_window_decisions.qnt::run coldReceiptTest][Late and duplicate receipt control]]
+
+* Which two decode commands could the batch owner combine?
+
+At the Stage XV roadmap snapshot, ordinary M0/M1 already stages all direct and eligible ready
+rows together. With an outstanding prefill ticket, the dispatcher also sends
+the current ready list to ordinary decode. The scheduler excludes requests in
+that prefill and single-flight waiters. A same-turn eight-row command therefore
+earns zero incremental credit. A submitted command already has a ticket and
+its row map is sealed. The speculative M2/M3 verifier, solo self-speculation,
+multi-branch trees and prefill's separate output ABI have other work and
+state contracts. [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/spec-batch.ss][Mode dispatch and existing packing]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/scheduler-core.ss][Ticket creation, ready filter and FIFO retirement]]
+
+Consider eight admitted sequences in two groups of four. A has one ordinary
+decode step left per request by its output cap. B is finishing an independent
+prefill up to its masked final prompt position. The incumbent submits A on
+the decode slot while B is in prefill. After successful prefill retirement,
+B can supply its own sequence generation, position, mask and commit right.
+With A finished and no other ready rows, B gets a second four-row decode.
+The proposed owner may keep A unsubmitted while B's prefill makes progress,
+then stage the eight decode rows together. This preserves every prefill row.
+The current fast path for just-retired masked rows only runs if no decode
+already ran or is outstanding. Both cohorts must still qualify for ordinary
+decode with the same plan, precision and output contract. Cancellation, an
+empty mask, an incompatible adapter, insufficient capacity or changed state
+invalidates the pair. [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/prefill-coalescer.ss][Masked prefill boundary]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/scheduler-core.ss][Retirement and special dispatch]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/scheduler-core.ss][Remaining output cap and stream publication]]
+
+** Charge both turns
+
+Let q be the other decode rows that share B's incumbent command. Over the
+same required row steps the schedules are =[4,4+q]= and =[8,q]=. With an
+unchanged strict kernel, a zero-size command omitted, and no further
+redistribution, Lean proves one fewer tile sweep exactly when q modulo eight
+is 0, 5, 6 or 7. All other residues save zero.
+
+| Other rows q | Incumbent commands | Commands after moving B | Tile sweeps before / after |
+|--------------+--------------------+-------------------------+----------------------------|
+| 0 | 4, 4 | 8 | 2 / 1 |
+| 1 | 4, 5 | 8, 1 | 2 / 2 |
+| 4 | 4, 8 | 8, 4 | 2 / 2 |
+| 5 | 4, 9 | 8, 5 | 3 / 2 |
+
+An owner knowing only that q lies in [0,U] can promise one sweep exactly
+when U is zero. Output caps can rule out another step from A. The owner
+also needs the active and admission sets for the reference turn to rule out
+other occupants. Concurrent arrivals in an open queue leave that bound
+unknown. A retrospective trace can still attribute an observed opportunity.
+Reserving capacity at the expense of other requests adds a scheduling cost.
+For q>0 the table prices weight tiles only. A time comparison then needs a
+quote for the residual command and its dependencies. The online time rule
+below covers q=0. [[file:../proofs/lean/StrictGateUpFusion.lean::theorem two_turn_credit][Exact two-turn credit]] · [[file:../proofs/lean/StrictGateUpFusion.lean::theorem guaranteed_move_with_unknown_tail][Unknown-occupancy counterexample]]
+
+** Latest safe dispatch with a missing partner
+
+Use integer ticks from A's ready time. The owner has a service reservation
+from tick s through the frozen cutoff, including a timely fallback dispatch.
+Let t be the time B's usable ready receipt becomes visible. Quote A's solo
+duration in [L,H], B's solo duration at least K, and the joined duration at
+most J. D and E are the earliest publication deadlines in A and B respectively.
+The quote covers the selected plan, governor, staging, device, retire order
+and any publication work relevant to the promise. For a client-visible
+deadline include the stream writer and backpressure. A pending B must advance
+independently while A is held.
+
+The split comparator assumes one serial decode handoff, the same earliest
+decode opportunity s and the same B readiness in both schedules. Its earliest
+last completion is =max(s+L,t)+K=. The joined upper finish is =max(s,t)+J=.
+A partner no-show must still allow =max(s,t)+H <= D=. Together these give
+the following latest tick C.
+
+1. Take the smaller of =D-H= and =min(D,E)-J=.
+2. When =J>K= also take the smaller of that value and =s+L+K-J=.
+3. A signed result below s rejects the hold. Otherwise service A alone by C
+   if B has no compatible current receipt. At the boundary either a timely
+   qualified pair or the solo fallback can win once. Later messages cannot
+   extend C or enlarge the winner's command.
+
+Lean proves necessity and sufficiency for these bounds and that C+1 fails
+at least one obligation. If A's deadline equals s+H, every extra idle tick
+can violate the no-show guarantee. Even with B ready before s, a longer
+joined service delays A by J minus A's solo duration when those durations
+are exact. To preserve A's incumbent latency as well, cap D at its earliest
+incumbent completion. First-token latency and pair completion can rank the
+same decision differently. [[file:../proofs/lean/StrictGateUpFusion.lean::theorem exact_pair_window][Exact admissible window]] · [[file:../proofs/lean/StrictGateUpFusion.lean::theorem pair_preserves_contract][Robust finish bound]] · [[file:../sysml/runtime/batch-coalescer/mixed-admission.sysml::calc def AdmitLaterFourRows][Batch owner decision]]
+
+For s=2, L=H=K=4, J=6, D=11 and E=14, C is 4. If B is visible at tick 2,
+the pair finishes at 8. The split schedule publishes A at 6 and B at 10.
+At tick 4, the pair just ties the split finish at 10. At tick 5 it would
+finish at 11, still within both deadlines but later than the incumbent.
+If A is due at 7, even a receipt available before the slot opens cannot
+justify a joined finish at 8. These are exact model ticks. The owner holds
+A's original generation, arms the fixed cutoff and revalidates B at submit.
+A reliable timer, a carrier that runs the owner by the cutoff, and reserved
+service for A are explicit progress requirements. A renewed timeout under
+unrelated arrivals loses the no-show guarantee. Before holding A, the owner
+needs a quote for the independent prefill cohort and a solo reservation that
+survives a failed partner check. If either is unavailable it keeps the
+incumbent dispatch. Losing solo service after starting the hold voids the
+deadline guarantee. [[file:../proofs/quint/async-metal-pipeline/weight_window_decisions.qnt::run ownerOrderTest][Boundary orders and generation changes]] · [[file:../proofs/quint/async-metal-pipeline/weight_window_decisions.qnt::run noShowTest][Hot-arrival counterexample]]
+
+The real dual-slot path can overlap A's decode with B's prefill. If moving
+A changes B's ready time, or the incumbent can start B before A publishes,
+the serial lower bound needs independent evidence. A busy device or a spare
+command buffer alone establishes neither the reservation nor that lower
+bound. At the Stage XV roadmap snapshot, soft-pressure advice could wait on
+an in-flight Metal buffer even without a sidecar. The Stage XV-1 raw-only
+soft path now checks slot activity and returns before the drain loop. A
+steady soft governor is interval-throttled. Use the new route in service
+quotes. The historical strict direct throughput at B=4/8 is
+14.31/16.48 tok/s for Base and 9.32/10.30 for Looped T=3. Those rates supply
+neither per-row deadline bounds nor a count of eligible pairs on live HTTP.
+The hybrid FFN also has explicit dtype, LoRA and dispatch guards. Credit the
+37.1875 MiB per layer only for a qualified body with the stated tiling.
+The formal result establishes no fleet-wide speed ratio. [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/benchmarks/qwen38-27b-baselines.org][Direct and live HTTP evidence]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/metal_mmap_pool.m][Conditional slot drain]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/backends/metal/metal_hybrid_ssm.m][Hybrid FFN eligibility]]
+
+Bounded waiting itself has precedent in Triton's configurable dynamic batcher.
+Here the structural comparison charges the incumbent's next wave and the time
+comparison protects the first group's solo fallback. Comparing another engine
+requires its actual ready sets, batch geometry and publication schedule on the
+same trace. [[https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/user_guide/batcher.html#delayed-batching][Triton delayed batching]]
+
+* Can the selected cold tail meet the memory target?
+
+Stage XV-1 already reports 3.2 to 4.1 times the earlier live HTTP throughput
+across its three 27B configurations. Its governor estimates a cold layer as
+85 percent of the mapping divided by the layer count, rounds down in MiB,
+and caps the number of cold layers at 45 percent. Upstream Lean theorem 9
+proves admission given enough actual cold bytes from the uncapped selection.
+It does not derive those bytes from a mapping layout. The startup owner
+checks a positive native eviction return before crediting it.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/server/memory-governor.ss][Sizing and startup caller]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/proofs/lean/LayerSliceContinuationSafety.lean][Upstream coverage premise]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/architecture/adr-0065-stage-xv-27b-roofline-extreme-convergence-and-parallel-session-roadmap.org][Reported Stage XV-1 measurements]]
+
+Consider the upstream sizing fixture with 192 MiB of other charge, 5,716 MiB
+mapped, 64 layers and a 4,608 MiB budget. The 90 percent target is 4,147 MiB.
+The required active-charge reduction is 1,761 MiB. The estimator chooses 24
+layers at 75 MiB each, with a cap of 28. Two synthetic layouts each have
+4,800 MiB in unique layer pages and 916 MiB outside those layers.
+
+| Eligible MiB per layer, starting from the end | Credit at 24 | First sufficient tail within 28 |
+|----------------------------------------------+--------------+--------------------------------|
+| 24 layers of 90, then 40 of 66 | 2,160 MiB | 20 layers. Nineteen cover only 1,710 MiB. |
+| 24 layers of 60, four of 75, then 36 of 85 | 1,440 MiB | None. Even 28 cover only 1,740 MiB, leaving 21 MiB outstanding. |
+
+At model load, the layout owner can index each distinct backing page by the
+largest distance of any of its layer users from the end. A page shared by
+the last and third-last layers becomes eligible at depth three. Global,
+incomplete and currently held pages contribute zero. Prefix sums of these
+buckets give the available credit at every tail depth. The batch owner
+chooses the first depth meeting the deficit or declines that target at the
+cap. Lean proves equivalence with testing every page's users, minimality of
+the selected depth, and the exact failure condition. An index of certified
+lower bounds gives the minimum *certified* depth. Preparing a static index
+costs one visit per page/user incidence plus one per distinct page and layer.
+A changed command hold or lookahead reservation requires an updated bucket
+or a conservative exclusion before admission.
+[[file:../proofs/lean/ActiveWeightProbe.lean::theorem indexed_credit][Distinct page accounting]] · [[file:../proofs/lean/ActiveWeightProbe.lean::theorem chosen_tail_minimum][Minimum sufficient depth]] · [[file:../sysml/runtime/recurrent-state/service-reserve.sysml::calc def FirstCertifiedTail][Owner acceptance]]
+
+The current native provider takes a single enclosing byte span, excludes
+global tensors and rounds inward to full pages for eviction. A global tensor
+strictly inside the span can make the whole call return zero. In a three-page
+layout with eligible pages on either side of one global page, the two pages
+can be credited only by a provider able to issue the two separate runs.
+The provider must certify representable extents and the batch owner must
+exclude other live readers. Advice completion, eligibility for an active-set
+charge and physical OS reclamation are separate observations. For a physical
+memory promise, include other live allocations and establish physical release.
+The two layouts above demonstrate a limitation of scalar inputs. Their page
+distributions and savings have not been measured on the real checkpoint.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/core/layer_slice.c][Native range advice]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/csrc/core/layer_slice_bounds.h][Global overlap and page clamp]] · [[file:../proofs/quint/async-metal-pipeline/weight_window_decisions.qnt::run nativeSpanTest][Provider counterexample]]
+
+* Verification and performance boundary
+
+Run =ELAN_TOOLCHAIN=leanprover/lean4:v4.34.0 just verify-27b-weight-paths=.
+The target checks both Lean modules with warnings as errors, executes sixteen
+named Quint tests with finite quantifiers (including all four-page cold/live
+subsets and all pairs of wave sizes 0 through 16), then strictly validates
+the SysML packages and evaluates four cross-checks. The gate rejects fifteen
+single-edit Quint controls with =QNT508=. Six target the two-turn study.
+They count B twice, admit a late merge, drop A's joined deadline, reuse a
+cancelled generation, reopen a committed command, or suppress solo fallback.
+[[file:../proofs/quint/async-metal-pipeline/weight_window_decisions.qnt][Finite models and adversarial fixtures]] · [[file:../just/proofs.just::verify-27b-weight-paths:][Verification entry point]]
+
+The Stage XIV M2 Pro table gives 0.534 to 0.205 ms for a single
+17,408-by-5,120 gate/up-shaped projection. Its 2.60× is an operator result.
+The table also gives times for partial-layer runs and rates projected to 64
+layers. Its external
+comparison matrix includes different machines, formats, MTP and loop depths.
+For a whole-task comparison fix the checkpoint, T, precision, accepted tokens,
+memory budget, ready arrivals, latency objective and device. Compare with an
+incumbent that can already fill the same tiles and fuse the same epilogue.
+The incremental structural advantage survives only on the remaining split
+commands, passes and probes. This study exercised formal models exclusively.
+[[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/dev/architecture/adr-0059-27b-4g-5g-metal-2x-roofline-and-delimited-continuation-poo-control.org][Stage XIV timing scopes]] · [[https://github.com/tao3k/kontinuum/blob/feat/inward-convergence-v2/benchmarks/qwen38-27b-baselines.org][External comparison matrix]]

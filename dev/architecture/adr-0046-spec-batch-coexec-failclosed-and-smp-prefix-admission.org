@@ -77,7 +77,7 @@ host-admission performance gap:
      (=dev/proofs/quint/spec-batch-coexec-packing/=, 5 adversarial mutants +
      sealed =Proofs.Funflow= scope contract; =just verify-formal-unit
      spec-batch-coexec-packing= and =--changed-files csrc/core/spec_batch.c=
-     resolve to identical 8-node DAG digest =sha256:93bf1fea...= in 4.0--5.1s).
+     resolve to identical 8-node DAG digest in 4.0--5.1s).
    - *Official =:clan/poo/testing/property= PBT* (=t/yanxu/Models/spec/spec-test.ss=):
      +160 PBT cases (80 spec-batch packing/NULL-draft/keep_blks + 80 prefix-block
      Merkle LCP & cross-scope isolation & SMP =W1==W4= parity -> *1,840 total

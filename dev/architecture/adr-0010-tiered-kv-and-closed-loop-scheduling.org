@@ -16,7 +16,7 @@ pure-Gerbil Scheme verification (=benchmarks/phase-m-eval.ss=,
 
 * Context & Problem Statement
 
-Phase L (=c4f52f4=) established hardware-calibrated ITL-bounded adaptive prefill
+Phase L established hardware-calibrated ITL-bounded adaptive prefill
 chunking (=C_max=256= on pure prefill, ITL clamping on mixed waves) and zero-byte
 lazy CPU scratch. Two architectural gaps remained under tight-memory and
 real-world contention regimes:

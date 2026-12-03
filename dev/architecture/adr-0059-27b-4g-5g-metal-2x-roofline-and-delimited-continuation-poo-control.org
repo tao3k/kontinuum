@@ -4,7 +4,7 @@
 
 #+TITLE: ADR-0059: 27B 4--5 GB Unified Memory Envelope, >= 2x SGLang/vLLM macOS Metal Throughput & Delimited-Continuation + POO Control-Flow Sovereignty
 #+DATE: 2026-12-03
-#+STATUS: Stage X-1 Implemented & Verified on a1e3b15 (Stage IX d91aabf + P2 0a4099a + ADR-0060 a1e3b15; Co-Designed with Parallel P3+P4)
+#+STATUS: Stage X-1 Implemented & Verified on the Stage IX, P2 and ADR-0060 foundation (co-designed with Parallel P3+P4)
 
 * 1. Executive Summary & Architectural Mandate
 
@@ -72,7 +72,7 @@ production mandates on Apple Silicon macOS Metal for the 27B main battlefield
 - SGLang and vLLM require a separate 1.5B--3B draft model (blowing past 4--5 GB)
   and suffer Hybrid-SSM rollback/memory bugs (=vLLM #53912=, =SGLang #46591=).
 - Kontinuum already owns *zero-extra-RAM* speculation primitives:
-  - O(1) Decoupled-SSM Cross-Block Speculative Rewind (=b5e5343=),
+  - O(1) Decoupled-SSM Cross-Block Speculative Rewind,
   - C4 Lineage N-Gram / Suffix Draft Pool (=server/lineage-pool.ss=),
   - Zero-extra-RAM =T=1 -> T=3= Looped Self-Speculation (=server/self-spec.ss=).
 - Verifying =4--8= draft tokens in a single memory-bound =BM=4/8= forward pass
@@ -107,7 +107,7 @@ production mandates on Apple Silicon macOS Metal for the 27B main battlefield
     any unmasked NVMe tail latency is amortized across 3--4 emitted tokens,
     sustaining *=22--30 tok/s=* (*>= 2x* =vllm-metal=/=mlx-serve=) strictly inside
     *=4.0--4.5 GB=* total unified RAM.
-- *Stage IX Foundation Already Landed (=d91aabf=)*:
+- *Stage IX Foundation Already Landed*:
   - Zero-copy page-aligned Looped =T=3= (=looped_depth.c= + =metal_looped_depth.m=),
   - Exact POSIX =mincore()= resident probe + =madvise(MADV_DONTNEED)= 0-ULP cold-weight
     eviction (=topology.c= + =metal_mmap_pool.m=),
@@ -115,12 +115,12 @@ production mandates on Apple Silicon macOS Metal for the 27B main battlefield
     =98% critical= fail-closed HTTP =503= + startup 27B KV/SSM budget capping).
 
 ** Lever 4: End-to-End Non-GEMM Fusion & Multi-Branch Shared-Prefix Attention on Apple Silicon Metal
-- Combined landed gains across =172103b= (Chunk16 WY AMX DeltaNet *3.24x*,
-  parallel Conv1d *3.55x*, AMX32 =w_a+w_b= *6.28x*), =2657943= (2-SG all-FP32
-  =d=256= Flash-GQA *5.82x*), =d91aabf= (10th pure-AST promoted PSO
+- Combined landed gains across the AMX kernels (Chunk16 WY AMX DeltaNet *3.24x*,
+  parallel Conv1d *3.55x*, AMX32 =w_a+w_b= *6.28x*), the GQA shader (2-SG all-FP32
+  =d=256= Flash-GQA *5.82x*), Stage IX (10th pure-AST promoted PSO
   =sigmoid_gate_fwht_f32= + =head_rmsnorm_f32= + Radix-4 FWHT: 27B =289x/433x=
   cut *2.06x* from =22.86 -> 11.10 ms/tok= at =B=1=, =34.27 -> 16.64 ms/tok= at =T=3=),
-  and =a1e3b15= (ADR-0060 27B 0-ULP Lineage-GQA =d=256= + =SUPER32= Cascade:
+  and the cascade kernel (ADR-0060 27B 0-ULP Lineage-GQA =d=256= + =SUPER32= Cascade:
   *4.01x--5.98x* attention speedup, eliminating 80--83% of GQA latency at
   =K=32, 8K+64= from =475.2 -> 79.5 ms= 16L Base / =712.8 -> 119.3 ms= 24L
   Looped =T=3=).
@@ -169,9 +169,9 @@ into unmaintainable C =if/else= spaghetti:
      =continuation-vm.ss=) plus async =F_RDADVISE= cold-weight prefetch into one
      POO-governed Delimited-Continuation Fiber + Persistent True-SMP Executor.
 
-* 4. Audit of =0a4099a= (Contract-First POO Profiles & Unified Table-Driven Loader)
+* 4. Audit of P2 (Contract-First POO Profiles & Unified Table-Driven Loader)
 
-Commit =0a4099a= landed P2 directly on top of Stage IX (=d91aabf=), establishing
+P2 landed directly on top of Stage IX, establishing
 the canonical contract-first POO pattern that Stage X extends:
 
 - *Contract-First POO Configs (=profiles/inference-profiles/{types,poo-profiles}.ss=)*:
@@ -208,7 +208,7 @@ the canonical contract-first POO pattern that Stage X extends:
 ** 5.1 Contract-First POO Axis (=ConcurrencyProfileContract= / =ConcurrencyConfig.=)
 
 Extends =profiles/inference-profiles/{types,poo-profiles,runtime-core}.ss= using
-the exact =ObjectContract.= + zero-POO AOT lowering pattern of =0a4099a=:
+the exact =ObjectContract.= + zero-POO AOT lowering pattern of P2:
 
 | Slot | Domain / Default | Hot-Swappable? | Governs |
 |------+------------------+----------------+---------|
@@ -316,23 +316,23 @@ Building directly on the proven =mc->buf_X= persistence already used by
 
 * 7. Phased Stage X Execution Plan & 3-Session Zero-Conflict Ownership Matrix
 
-** 7.1 Parallel Session Ownership Boundaries (Synced to =a1e3b15=)
+** 7.1 Parallel Session Ownership Boundaries (Aligned with ADR-0060)
 
 To prevent merge churn across the three active work sessions on
 =feat/inward-convergence-v2=:
 
 | Active Worktree / Session | Primary Domain & Files Owned | Strictly Avoided by Stage X-1 |
 |---------------------------+------------------------------+-------------------------------|
-| =kontinuum-pr1= (Session A, landed =a1e3b15= ADR-0060) | 27B Metal silicon kernels (=csrc/backends/metal/shaders_*=, =metal_lineage_gqa.m=, =metal_q2t.m=, =metal_exec.m=) | Stage X-1 touches *zero* Metal kernel/shader files |
-| =kontinuum-p1-p2= (Session B, landed =0a4099a= P2, now implementing *P3 + P4*) | *P3*: Unified Plan Bytecode VM (=csrc/core/plan_vm.*= + CPU/Metal/CUDA forward loop convergence); *P4*: Cross-Backend S-expr Kernel Emission (=kernel/tile-pipeline/*=, MSL + CUDA C++) | Stage X-1 touches *zero* C/Metal/CUDA forward loops and *zero* =kernel/tile-pipeline/*= emitters |
+| =kontinuum-pr1= (Session A, landed ADR-0060) | 27B Metal silicon kernels (=csrc/backends/metal/shaders_*=, =metal_lineage_gqa.m=, =metal_q2t.m=, =metal_exec.m=) | Stage X-1 touches *zero* Metal kernel/shader files |
+| =kontinuum-p1-p2= (Session B, landed P2, now implementing *P3 + P4*) | *P3*: Unified Plan Bytecode VM (=csrc/core/plan_vm.*= + CPU/Metal/CUDA forward loop convergence); *P4*: Cross-Backend S-expr Kernel Emission (=kernel/tile-pipeline/*=, MSL + CUDA C++) | Stage X-1 touches *zero* C/Metal/CUDA forward loops and *zero* =kernel/tile-pipeline/*= emitters |
 | =kontinuum-stage4-route2= (This Session, ADR-0059) | *Stage X-1*: POO =ConcurrencyProfileContract= + =MemoryEnvelopeContract= (=profiles/inference-profiles/*=), unified Scheme 3-lane executor (=server/smp-executor.ss=), and migrating =server/{smp-*,kv-slice-worker,kv-disk-store,dfa-tools,scheduler-core,continuation-vm,memory-governor,runtime-profile}.ss= | Exclusive ownership of Scheme Concurrency, Delimited Continuation control plane, and 4--5 GB Memory Governor |
 
 ** 7.2 Phased Delivery Sequence
 
-- *Completed Foundation*: Stage IX (=d91aabf=: 4G--5G governor, zero-copy Looped
-  =T=3=, =mincore=/=MADV_DONTNEED=, 10th AST PSO) + P2 (=0a4099a=: contract-first
+- *Completed Foundation*: Stage IX (4G--5G governor, zero-copy Looped
+  =T=3=, =mincore=/=MADV_DONTNEED=, 10th AST PSO) + P2 (contract-first
   POO model profiles & unified table-driven GGUF/Safetensors loader) + ADR-0060
-  (=a1e3b15=: 27B 0-ULP Lineage-GQA =d=256= & =SUPER32= Cascade *4.01x--5.98x*).
+  (27B 0-ULP Lineage-GQA =d=256= & =SUPER32= Cascade *4.01x--5.98x*).
 - *Stage X-1 (Priority #1 -- Unified Scheme Concurrency Substrate & POO Contracts, 100% Zero-Conflict with P3/P4)*:
   1. Add =ConcurrencyProfileContract= (=ConcurrencyConfig.=) and
      =MemoryEnvelopeContract= (=MemoryEnvelopeConfig.=) to
@@ -475,7 +475,7 @@ proof), and Stage XI-A (Closed-Loop POO Online Self-Tuning) into the live
 
 Directly closes the two remaining 27B main-battlefield gaps exposed by live
 Apple M2 Pro silicon measurement across all 5 ADR-0059 levers, rebased cleanly
-onto sibling P3/P4 + Stage XIII (=b182011=, ADR-0063):
+onto sibling P3/P4 + Stage XIII (ADR-0063):
 
 ** 10.1 Stage XIV-A: Strict =Audit0ULP= (=fastMathEnabled = NO=) Raw =PTQ1_0= =half4= TG-LUT =BM=1/4/8=
 

@@ -61,7 +61,7 @@ layer/KV head. For the 16-row example the implied staged payload for one
 decode wave is 560 MiB at width eight and 336 MiB under ideal full-width
 reuse. The 224 MiB difference is a candidate upper saving at that memory
 level. No 7B device traffic has been sampled.
-[[https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/a306ca65c69cb09b9ce8ae8396fd529d509d872e/config.json][Qwen2.5-7B-Instruct config]]
+[[https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/main/config.json][Qwen2.5-7B-Instruct config]]
 
 The first comparison against the ideal gives 11×. Starting at Stage 2 the
 single-family opportunity is 1.67× in this traffic model, and changing row
@@ -83,7 +83,7 @@ same per-row step and state. =lineage_shared_prefix_dram_and_inflight_pin=
 prices a specified number of threadgroups and requires an already-live ticket
 pin. The compiler still chooses which ready rows enter each group. The
 backend must qualify actual addresses, per-query arithmetic and last-use
-fences. The inspected supplier proof has blob =de838cf3b050=.
+fences.
 [[file:../proofs/lean/ContinuationKV.lean::theorem lineage_two_phase_split8_0ulp_equivalence][Supplier's split and group-count laws]] ·
 [[file:../../csrc/backends/metal/shaders_flash_gqa.h::int my_bid = active_blk][Shader's active-block and distinct-ID lookup]]
 
@@ -109,7 +109,7 @@ six-row family costs one extra slab and attains 60. Splitting the first
 family costs 32 extra and reaches 91. In a homogeneous 16-row family both
 groups already reuse each slab internally and reordering saves zero.
 
-The stronger baseline is the companion E1 planner at blob =6425a8f015be=.
+The stronger baseline is the companion E1 planner.
 It sorts by physical prefix, begins a new cluster below four common full
 blocks, and selects width eight here. With one common root block it keeps
 four pure groups. That gives *76* staged slabs. Only two of those loads
@@ -192,8 +192,7 @@ zero-based block 256 their physical IDs are =700,704,704,700=. The final
 IDs are all distinct. The capped sort preserves input order and the group
 advertises 257. The all-member oracle gives 256. Split zero's 33rd tile for
 B consequently comes from 700 in the source model and 704 in the serial
-read. All pages in this witness are valid and remain pinned. The inspected
-planner and shader blobs are =6425a8f015be= and =d7e773dbfb0a=.
+read. All pages in this witness are valid and remain pinned.
 
 The four-block-root packing experiment above exercises a different boundary.
 E1 seeds the first physical suffix ID in the final Q-load pass when the
@@ -365,7 +364,7 @@ through a host cut is eligible only if the same observable restore boundary
 can be reproduced. No capture of registers inside a GPU kernel is assumed.
 [[file:../proofs/lean/LineageAttention.lean::theorem choose_minimum][Conditional two-plan choice]] ·
 [[https://www.usenix.org/conference/osdi23/presentation/shi][Welder tile traffic]] ·
-[[https://proceedings.mlsys.org/paper_files/paper/2020/hash/0b816ae8f06f8dd3543dc3d9ef196cab-Abstract.html][Checkmate training rematerialization]]
+[[https://arxiv.org/abs/1910.02653][Checkmate training rematerialization]]
 
 * Who wakes, who resumes, who submits
 
@@ -415,10 +414,9 @@ in a temporary directory with the same Lean executable as the bridge.
 | =Absorbing one-shot state= and =effect replay across dynamic-wind= | An authentic live wait can enter once. Caller barriers survive successful landing. An after-thunk that raises leaves no permission to adopt or retry that cell. Replacing the binding or revoking it during winding also excludes adoption. A multishot search child needs its own wait. |
 | =Gambit effect resume/promotion CAS= | The provider's returned CAS state distinguishes a first one-shot claim from a replayable multishot. The bridge checks the mapping for all three states. A promoted continuation can replay control while failing the branch adoption guard. |
 | =Fiber nursery suspend and unwind= | Suspension preserves the nursery. Permanent unwind joins its children under the supplier model. The engine keeps device pins across either host transition. Original-ticket retirement owns their release. |
-| =C57 generator winding, Gambit-SMP fad925fb= | The [[file:../proofs/lean/GambitActorHandoff.lean::theorem generator_producer_exit][generator-backed producer]] retains its running scope on suspension and pairs a terminal caller abort with original nursery cleanup. Each subscriber still needs its independent owner receipt. |
+| =C57 generator winding, Gambit-SMP= | The [[file:../proofs/lean/GambitActorHandoff.lean::theorem generator_producer_exit][generator-backed producer]] retains its running scope on suspension and pairs a terminal caller abort with original nursery cleanup. Each subscriber still needs its independent owner receipt. |
 
-Inspected source was Gambit-SMP =68400b6e370c=, vendor Gambit =0c6f38f4e0a9=
-and Gerbil SMP =eff01ce600aa=. The Gambit fiber library imports both
+The source comparison includes Gambit-SMP, vendor Gambit and Gerbil SMP. The Gambit fiber library imports both
 =(gambit effect)= and SRFI 226/230. Its wake function reads the scheduler from
 the parked fiber. Gerbil's local =actor-call-async= uses =thread-send-fast!=
 and a fresh =DirectReplyPeer= and Completion. This local call path checks
@@ -426,8 +424,7 @@ expiry on entry. A coalescer that promises a later deadline needs to arm and
 service its own timer. Direct posting can win before revoke and finish
 publishing afterwards. A ready cell still needs an owner turn.
 The inspected Gerbil worktree had local changes in =actor/nursery.ss=
-(SHA-256 =030b51c2b5813b0adc6d90eea2f5e555ee888d2ba4446c08d27822495f445fd7=)
-and =sync/completion.ss= (=5ff84828222855d104d2e6b9535bebb81795c85491c9387505b8605939b527c6=).
+and =sync/completion.ss=.
 Gerbil's checked resume path handles captured marks and handlers. The
 single-value rewind shortcut also requires the same logical thread and
 eligible frame state. CPU affinity supplies neither condition.
@@ -649,7 +646,7 @@ singleton available, subject to its own admission.
 
 ** Can the first actor turn justify waiting for a peer?
 
-At =c126327efbe6= the Metal submit path chooses a free context-local slot,
+The inspected Metal submit path chooses a free context-local slot,
 installs the original fence, commits and returns the ticket. Status distinguishes
 unknown, pending, completed and failed. The completion handler signals a semaphore.
 Neither the status value nor the signal carries a remaining-time bound. Two
@@ -716,7 +713,7 @@ POO binds the frozen row histories. Ascent qualifies the ordered attention
 reads, per-row outputs and state effects. The substrate supplies the timing
 evidence above. A Gerbil nursery worker may compute and publish the cutoff.
 Spending B's reserved turn also requires the live branch receipt and its
-owner's modal capability. The bridge imports Gambit-SMP C62 at =e7863547=.
+owner's modal capability. The bridge imports Gambit-SMP C62.
 Its supplier theorem deactivates the capability on suspension and transfers
 exclusive access on an authorized affine restore. Even after transfer the
 engine checks the branch binding, revocation and one-shot state. A worker

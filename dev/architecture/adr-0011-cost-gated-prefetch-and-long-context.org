@@ -17,7 +17,7 @@ honest unified-memory boundary finding in
 
 * Context & Problem Statement
 
-Phase N (=e963a16=) reduced critical-path DRAM->HBM scheduler stalls by *373x--709x*
+Phase N reduced critical-path DRAM->HBM scheduler stalls by *373x--709x*
 (=48.30->0.13 ms= on 0.5B; =210.67->0.30 ms= on 3B) via True-SMP disjoint-slab async
 prefetch, but its honest adversarial audit identified a unified-memory tradeoff:
 

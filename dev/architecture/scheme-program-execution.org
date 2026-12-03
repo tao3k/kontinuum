@@ -84,14 +84,14 @@ composition. Its truth on a device is a property of that backend's implementatio
 | [[https://www.usenix.org/conference/nsdi26/presentation/luo][Agentix, NSDI 2026]] | The scheduler uses each program's service history across LLM calls. Its scheduling study identifies cumulative queueing and starvation. | Carry program identity across waits and forks. Charge work across siblings. Give newly ready programs an admission opportunity at each bounded batch. Evaluate program completion time alongside token throughput. |
 | [[https://arxiv.org/html/2501.01005v1][FlashInfer, MLSys 2025, §3.3–3.4]] | A compiled attention kernel uses persistent workspace. A CPU plan assigns work using current sequence lengths. Layers with the same geometry reuse that step's plan. | Cache the executable by model and target. Give the request a stable table backing. At each batch validate row order, lengths and page bindings, and rebuild the affected execution metadata. |
 | [[https://www.usenix.org/conference/osdi26/presentation/cheng][MPK, OSDI 2026]] | A compiler lowers tensor operations into a dependency graph scheduled inside a persistent CUDA kernel. | Give the tile backend the numerical region for a forward pass. Let each target choose conventional kernels or fusion. A Metal command may contain multiple kernels. Its value here is one host handoff for the region. |
-| [[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/sequence.hpp#L291-L298][DeepInfer block demand]] and [[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/scheduler.hpp#L815-L829][decode admission]] | The demand includes live, in-flight and speculative positions. The scheduler grows or shrinks the sequence table against demand. | Reserve the writable extent before offering a row. Charge retained spare pages to the branch, and let the same actor carry its table handle through a wait. This applies to Qwen dense KV independently of DeepSeek's model-specific attention. |
+| [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/sequence.hpp][DeepInfer block demand]] and [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/scheduler.hpp][decode admission]] | The demand includes live, in-flight and speculative positions. The scheduler grows or shrinks the sequence table against demand. | Reserve the writable extent before offering a row. Charge retained spare pages to the branch, and let the same actor carry its table handle through a wait. This applies to Qwen dense KV independently of DeepSeek's model-specific attention. |
 
 SGLang already represents structured generation, parallel branches and prefix sharing. Both
 SGLang and vLLM have integrated FlashInfer. Program visibility, continuous batching and reusable
 attention kernels are therefore part of the comparison baseline. The research question is
 whether carrying a typed wait, execution plan and resident state through the same Scheme program
 reduces work at the *next* admission. [[https://arxiv.org/abs/2312.07104][SGLang]] ·
-[[https://proceedings.mlsys.org/paper_files/paper/2025/hash/dbf02b21d77409a2db30e56866a8ab3a-Abstract-Conference.html][FlashInfer proceedings]]
+[[https://arxiv.org/abs/2501.01005][FlashInfer paper]]
 
 * Module handoffs
 
@@ -425,9 +425,7 @@ per-tile compiled arithmetic, the compact gathers and the remaining row
 operators are qualification premises. The finite witness crosses the split
 wrap at block 8, distinguishes stale empty scratch from observed output and
 rejects gathering A's Q or its result from the wrong ordinal. Source
-correspondence is to the inspected working files at base =b50c322=. The
-SHA-256 prefixes of the Flash shader, Metal executor and PSO builder were
-=4821cca5e449=, =c24b1f4287a2= and =8adbbcb5a399= respectively.
+correspondence is to the inspected working Flash shader, Metal executor and PSO builder.
 [[file:../proofs/lean/FlashRowPacking.lean][Row projection, merge, composition and staging count]] ·
 [[file:../proofs/quint/async-metal-pipeline/flash_row_packing.qnt][Mixed row and scratch witnesses]]
 
@@ -525,7 +523,7 @@ A separate witness removes the opportunity guarantee. The prior single-command m
 callback orders abstracted by each accepted edge. Neither scheduler model establishes GPU cost
 bounds on hardware. [[file:../proofs/quint/async-metal-pipeline/continuous_decode.qnt][Quint cycles and bounded service]]
 
-The proofs use LeanPoo revision =fdf5d860= and its Lean 4.34.0 toolchain.
+The proofs use LeanPoo and its Lean 4.34.0 toolchain.
 
 #+begin_src sh
 just verify-lean-poo-service "$LEAN_POO_DIR"

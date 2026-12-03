@@ -72,7 +72,7 @@ blocks restored into a brand-new arena).
   expanded =scope-paths= to bind =compiler/c4-graph-kv/core.ss=,
   =server/graph-kv-serve.ss=, =server/kv-disk-store.ss=, and
   =server/smp-spec-verify.ss= directly to the existing Lean 4 + Quint global
-  contract (=dag_digest=sha256:ac72c6d69af8ad72c53c1221701f706c770f37a4e3a79d982bb50c57b173767e=).
+  contract.
 - *Official =:clan/poo/testing/property= PBT (=t/yanxu/Proofs.Quint/composable-continuation-program-and-plan-ir/composable-continuation-program-and-plan-ir-test.ss=)*:
   +160 cases proving Lean Theorem 5 (=c4-compact-tail-node-table= 100% Spine
   immunity, exact dropped-node accounting, and fail-closed Spine-drop rejection)

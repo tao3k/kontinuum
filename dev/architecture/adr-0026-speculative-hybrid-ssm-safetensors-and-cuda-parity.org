@@ -9,7 +9,7 @@
 
 * 1. Context & Fundamental Codebase Audit
 
-A fundamental architectural audit of Kontinuum at =e334096= (immediately following
+A fundamental architectural audit of Kontinuum (immediately following
 [[file:adr-0024-safetensors-mla-moe-and-cuda-full-engine-pipeline.org][ADR-0024]]
 and
 [[file:adr-0025-hybrid-gated-deltanet-ssm-cow-checkpoints.org][ADR-0025]])

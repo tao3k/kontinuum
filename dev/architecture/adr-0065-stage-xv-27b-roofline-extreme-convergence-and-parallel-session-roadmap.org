@@ -6,9 +6,9 @@
 #+STATUS: Implemented & Verified (All 3 Tracks: Stage XV-1, XV-2, XV-3 Complete)
 #+DATE: 2026-12-03
 
-* 1. Context: Real Official 27B Silicon Baseline (=5aa67f0=)
+* 1. Context: Real Official 27B Silicon Baseline
 
-With Stage XIV-C (=5aa67f0=), Kontinuum achieved verified end-to-end serving on
+With Stage XIV-C, Kontinuum achieved verified end-to-end serving on
 real official 27B weights on *Apple M2 Pro (32 GB Unified Memory, 200 GB/s peak
 DRAM bandwidth)* with *zero =.q2t= sidecar* (=weight_mem=mmap=, =-768 MiB=):
 - *Base =T=1= (=Ternary-Bonsai-2.5-27B-PTQ1_0.gguf=, 5.58 GiB, 64L)*:

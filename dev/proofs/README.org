@@ -99,6 +99,2797 @@ under [[file:../../init.ss][init.ss]].
   =CertifiedInvalidation= proofs; it is *not* a mechanized refinement proof of
   the C11 slab arena or Metal GPU command buffers.
 
+The [[file:../architecture/engine-optimization-results.org][whole-engine optimization report]]
+maps each numbered upstream ADR and both architecture trees to a reference,
+result and qualification boundary. Run =just verify-engine-optimization-coverage=
+to check the pinned source links and proof input fingerprints. The report records
+the Lean, Quint, CBMC, litmus and SysML executions separately.
+
+The source-bound ASCENT parent and Metal D256 models run in
+=just verify-graph-kv-slot-edit "$LEAN_POO_DIR" "$ASCENT_DIR" "$GAMBIT_SMP_DIR"=.
+The compiler and kernel SysML packages expose =IndexedParentAudit()= and
+=CommandDispatchAudit()=. The [[file:../architecture/competitive-leverage-audit.org::#formal-leverage-acceptance][acceptance record]]
+gives the audited source revision, exact commands, guarded work units and counterexamples.
+
+
+* Governor admission at a high-entropy continuation cut
+
+Run =just paper entropy-gated-branching= to check the [[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml][SysML v2 contract]],
+[[file:lean/EntropyBranchGovernor.lean][Lean theorems]] and [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt][Quint finite model]]. The [[https://aclanthology.org/2026.eacl-long.235/][entropy-gated branching paper]]
+nominates a split when next-token Shannon entropy strictly exceeds a tuned
+threshold, then deduplicates and scores candidates. The Governor study adds a
+resource and verified-outcome decision to this nomination. For integer token
+masses, both models compare exact integer powers at a rational threshold in
+bits. Equality stays on the single path. Agreement with production floating
+point logits at the threshold is open.
+
+The objective is the probability of at least one verifier-accepted answer by
+one horizon. Condition all alternatives on the same evidence at the cut and
+charge their own work. Let P and C be success of the shortened parent and
+the new child under the split. Let M be the best success probability among
+feasible alternatives, including continued decoding and deferred search.
+Lean's =overlap_threshold= gives the exact break-even condition
+
+#+begin_example
+Pr(P) + Pr(C) > M + Pr(P and C)
+#+end_example
+
+Equivalently, against *each* feasible alternative, the mass of cases rescued
+by the fork must exceed the mass lost by splitting its budget. When only
+bounds are available, the Governor can grant if the lower bound on rescue
+exceeds the upper bound on loss for every comparator. Use a distinct legal
+child, a positive common mass, a live grant, and a funded fallback. Work
+includes observation, setup, candidate scoring, all decoding, validation and
+retirement. Peak pages include outstanding tickets from cancelled branches.
+The resource proof assumes quotes upper-bound actual charges and peak pages.
+
+The Quint instance uses eight equiprobable futures. Of 12 work units, two
+have already been spent at this observed cut (entropy and evidence lookup)
+and two are protected. Keep buys seven decode units and one check. Defer
+buys a transition, six decode units and one check. Fork buys setup, two
+checks and retirement, leaving two decode units for each branch. Two of four
+pages are held and the fork needs both remaining pages. The terminal oracle
+runs each allocation against required depths independently of the certificate.
+
+| Conditional cohort               | Keep | Defer | Fork (accepted futures / 8) | Grant |
+|----------------------------------+------+-------+-----------------------------+-------|
+| Complementary child              |    4 |     3 |                           6 | yes   |
+| Redundant child                  |    4 |     3 |                           2 | no    |
+| Tied with the parent allocation  |    4 |     3 |                           4 | no    |
+| Better later opportunity         |    4 |     8 |                           6 | no    |
+
+All four rows can have the same next-token distribution, (1/2, 1/2).
+Holding even the child's own success mass fixed at 3/8, exhaustive
+enumeration of its 56 possible success sets gives fork success of 5/8,
+4/8 or 3/8 as overlap with the shortened parent's 2/8 grows from zero to two.
+Charging one additional fork-only lookup or refresh in the complementary
+case reduces its result from 6/8 to 4/8. Charging two gives 0/8. These
+prices are abstract work units. If the policy is selected *before* measuring
+entropy, also compare with a baseline that can spend the observation cost
+on decoding.
+
+POO would need to identify the cut, policy and verifier versions, budget
+and horizon, the certificate's cohort and bounds, and current work/page
+ownership. ASCENT can compare bounds for feasible policies against this
+same scope. With cached bounds the comparisons take linear work in the
+number of feasible alternatives. Computing entropy from V materialized
+probabilities requires a pass over V entries unless a valid aggregate is
+already available. Constructing or refreshing joint-outcome bounds is a
+separate cost. The eight-future example takes its certificate from an oracle.
+The following study constructs a prospective certificate from selected
+outcomes. Both studies use abstract work units.
+
+** Learning from the selected policy only
+
+Each encounter emits one bit from the terminal verifier for its assigned
+policy. In a three-row counterexample all three different policies were
+tried, and all three selected outcomes were successes. Two completions of
+the missing outcomes have opposite best actions. An additional example
+holds both marginal success rates at 1/2. Pairing the successes gives zero
+rescue and loss, while disjoint successes give 1/2 of each. These witnesses
+explain why an ordinary historical action histogram cannot issue the old
+oracle certificate. [[file:lean/EntropyBranchGovernor.lean::theorem selected_history_ambiguous][Selection counterexample]] · [[file:lean/EntropyBranchGovernor.lean::theorem unpaired_overlap_unidentified][Pairing counterexample]]
+
+For a prospective study, precommit one balanced assignment of 25 distinct
+encounters to each of fork, keep and defer, independent of request difficulty
+and potential outcomes. Each encounter runs exactly one priced policy.
+The conditional target population consists of eligible cuts above the entropy
+threshold with a distinct legal child. Assignment must sample independent
+representative encounters from that population. Freeze the three allocations,
+verifier, horizon, tariff, eligibility rule, quotas and single inspection
+before collecting results. The same conditional success probabilities must
+apply at the next cut. A protocol ID records this design; exchangeability and
+transport to the next cut require justification outside the log. Unequal
+adaptive propensities, repeated looks and shifts of population are outside
+this design. An incomplete panel stays open, including on timeout unless
+the prespecified terminal verifier itself defines timeout as a failure.
+[[https://arxiv.org/abs/1003.5956][Li et al. on evaluation from randomized logged feedback]]
+
+At the sealed inspection each arm gets one of three probability bands.
+24 or 25 successes give [3/4,1], zero or one give [0,1/4], and all other
+counts give [0,1]. These thresholds select two tests with exact binomial
+tail arithmetic. For a true rate at or below 3/4 the probability of a false
+high declaration is at most (3/4)^25 + 25(1/4)(3/4)^24 = 0.007023739.
+The low tail is symmetric. Lean constructs the tail from the selected
+Bernoulli receipts and proves its monotonicity for arbitrary rational rates.
+A union bound over six predeclared sides gives at least 95% simultaneous
+coverage, including when the action is picked after seeing all bands. This is
+a repeated-sampling coverage statement for one panel. A particular next
+response may fail even under the best action. Quint independently builds the
+entire binomial count histogram, including the 24-trial negative control
+for this same one-miss test and its 1/120 per-side budget.
+[[file:lean/EntropyBranchGovernor.lean::theorem chosen_history_coverage][Sampling law and coverage theorem]] · [[https://doi.org/10.1093/biomet/26.4.404][Exact binomial confidence limits]]
+
+Given marginal bounds L for candidate A and U for competitor B on the
+same cut, the mass rescued by A is at least max(0,L-U). The mass lost
+is at most min(U,1-L). For a high candidate against a low competitor this
+gives rescue at least 1/2, loss at most 1/4, and net success advantage at
+least 1/2 by the marginal difference. The joint rescue and loss can vary
+with the unknown overlap. Apply the comparison to every feasible competitor.
+Both keep and defer can win under exactly the same evidence rule as fork.
+On ambiguity the declared fallback gives priority to a funded parent, then
+defer. This fallback has no claim of statistical superiority.
+[[file:lean/EntropyBranchGovernor.lean::theorem chosen_discordance][Unpaired bounds]] · [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run chosenBudgetTest][Three-way decisions]]
+
+| POO lifetime | Minimum information for this query |
+|--------------+------------------------------------|
+| Study boundary | Key the eligible population/cut and its revision, all three priced policies, verifier, horizon, tariff, assignment design and unique panel. Freeze these before outcomes. |
+| Collection | Record the slot and its assigned arm before dispatch, the terminal verifier bit once, and expense/reserved settlement. A preassigned slot can encode the arm. For arbitrary redelivery the owner must answer exact pending membership. Equal counts with different pending slots require different updates. |
+| Online aggregation | Keep successes and failures saturated at two per arm, plus quota completion. Exact slot membership can supply completion. Settling out of order produces the same sealed answer. |
+| Sealed decision | Three labels, one per arm, plus the qualified scope/seal and current work and page ledger suffice. The labels are the coarsest partition for reproducing this band query. Auditing assignment or choosing new thresholds requires separate retained provenance. |
+
+With direct addressing this design uses one of three lifecycle states for
+each of 75 named slots and six saturated counters while collecting.
+Maintenance touches one slot and one arm per receipt. A sealed lookup reads
+one scope key and at most three labels. These are controller storage and
+operation counts. Device page headroom is checked separately.
+
+The fixed campaign ledger charges fork 8, keep 5 and defer 4 for a
+terminal execution including eligibility observation and verification.
+Assignment and capture cost
+one per dispatch; exact-once settlement and aggregation cost one per
+receipt. The planned panel spends 25(8+5+4)+75+75 = 575. Pending results
+retain their settlement unit. A processed duplicate or rejected receipt
+costs an extra unit without changing the tally. Reserve two units of work;
+fork additionally needs two free pages. A lookup costs one whether it
+finds decisive evidence or discovers stale/ambiguous data. Bypass it when
+it would displace the funded fallback or leave fewer than two candidates.
+All three actions have fixed quotes for this comparison. Spending saved work
+on a different decoding length creates a different policy that needs its
+own qualification. Acquisition is charged once per panel; subsequent reads
+of that panel charge only their own lookup and action.
+
+| Total cap | Success counts (fork, keep, defer) | Lookup | Next action | Total spent, excluding protected 2 |
+|-----------+----------------------------------+--------+-------------+----------------------------------|
+| 586 | 24, 1, 1 | 1 | certified fork | 584 |
+| 586 | 1, 24, 1 | 1 | certified keep | 581 |
+| 586 | 1, 1, 24 | 1 | certified defer | 580 |
+| 585 | 24, 1, 1 | 1 | fallback keep; fork cannot fit with lookup | 581 |
+| 582 | 24, 1, 1 | 0 | fallback keep | 580 |
+| 581 | 24, 1, 1 | 0 | only defer fits | 579 |
+| 580 | 24, 1, 1 | 0 | no funded next action | 575 |
+
+** Commissioning the panel before its first receipt
+
+The objective is expected total verifier-accepted requests among the same
+75 initial arrivals and R subsequent eligible arrivals, under one hard cap
+B with two work units protected. Each arrival contributes at most one
+success. An unserved arrival contributes zero. The study commits to the
+previous 25/25/25 design and needs two spare device pages. Its initial
+work is 425 execution + 75 capture + 75 settlement = 575. All keep costs
+375; all defer costs 300. Every strategy can spend its remaining budget on
+the common future arrivals. Work limits what can be executed; differences
+in expected successes determine which feasible campaign wins.
+
+Before dispatch, record the source and scope of a predictive law (or a
+justified range), matching demand, eligibility, tariff, reserve and
+policy versions. Require a forecast established independently of this
+panel. With an uncertainty set, require a strict win against each direct
+alternative throughout that set. The preceding 95% coverage result tells
+us how often a claimed band can be wrong. It supplies neither the frequency
+of decisive panels nor the prevalence of useful forks. With an empty log,
+two admissible forecasts can recommend opposite purchases.
+[[file:lean/EntropyBranchGovernor.lean::theorem no_unconditional_purchase][Lean counterexample]] ·
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run acquisitionProvenanceTest][Forecast qualification]]
+
+On a fully funded horizon, write L for expected successes forgone during
+the original 75 encounters, and G for expected additional successes on one
+matching future encounter. Compute G by averaging the deployed decision
+over the joint law of the persistent cohort and the entire sealed panel.
+This prices inconclusive panels, wrong decisions and the existing fallback.
+If L is nonnegative and G is positive, the first strictly profitable reuse
+count against that comparator is floor(L/G)+1. A tie stays direct. When
+L is nonnegative and G is nonpositive, reuse cannot recover the loss.
+When exploration already improves the initial encounters, compare total
+values directly; a positive reuse threshold need not exist. The formula
+requires both campaigns to serve all priced opportunities. When the cap
+binds, replay each possible panel to exhaustion and compare whole-campaign
+scores. Uncertain demand would require its joint distribution with the
+cohort and evidence lifetime. [[file:lean/EntropyBranchGovernor.lean::theorem strict_reuse_cutoff][Strict cutoff]] ·
+[[https://pmc.ncbi.nlm.nih.gov/articles/PMC9005835/][Expected net benefit of sampling in study design]]
+
+*** Exact numerical witness
+
+This illustrative prior is specified before the first assignment. With
+probability π a cohort permits successful forks on every eligible request;
+otherwise forks always fail. The cohort type persists. In both types keep
+succeeds independently with probability 1/20 and defer has zero success.
+All three arms are legal. Direct keep and defer receipts give no information
+about the latent type; the direct comparator can therefore optimize over all
+funded mixes, including spending all saved work on keep. Each post-panel
+arrival uses the existing Governor and pays one per actual lookup. The same
+panel is reused across arrivals. Retiring the study early, using raw receipts
+as a different policy, or serving a new population would change the problem.
+
+Under this law a fork grant occurs only in the useful type, when at most one
+of the 25 historical keep attempts succeeds. Its conditional probability q
+is (19/20)^25 + 25(1/20)(19/20)^24 = 0.642375854. At π=5%, the chance
+of changing the next action to fork is πq = 0.032118793. Direct keep earns
+3.75 expected successes on the original requests. The study earns 2.50 and
+spends 200 more units, so L=1.25. Each fully funded reuse adds
+G=πq(1-1/20)=0.030512853 expected successes. A fork visit costs 9 with its
+lookup and a queried keep costs 6. The cap B≥577+9R funds either path for
+every realization. The Lean specialization uses exact integer probability
+masses; Quint independently integrates all 27 low/wide/high combinations
+from the count histograms and replays the public model's decision at each
+arrival. [[file:lean/EntropyBranchGovernor.lean::theorem first_paid_reuse][Unbounded threshold proof]] ·
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run acquisitionThresholdTest][Ex ante comparison]]
+
+| Prior π | Exploration loss L | Gain per fully funded reuse G | First strict win | Cap funding all forks at that reuse count |
+|---------+--------------------+-------------------------------+------------------+------------------------------------------|
+|      4% |               1.50 |                   0.024410282 |               62 |                                     1135 |
+|      5% |               1.25 |                   0.030512853 |               41 |                                      946 |
+|      6% |               1.00 |                   0.036615424 |               28 |                                      829 |
+
+For a prequalified π in [4%,6%], the 4% endpoint controls strict admission
+while all visits fit. With B=950 and R=41, the nominal 5% win is only
+0.001027 expected successes. It would require π above approximately
+4.99795%. The same evidence at R=42 has a different work constraint.
+
+| Same cap B | Future arrivals R | Study expected successes | Direct keep expected successes | Strict winner |
+|------------+-------------------+--------------------------+--------------------------------+---------------|
+|        950 |                40 |                 5.720514 |                        5.750000 | keep          |
+|        950 |                41 |                 5.801027 |                        5.800000 | study         |
+|        950 |                42 |                 5.849421 |                        5.850000 | keep          |
+|        950 |               114 |                 6.817302 |                        9.450000 | keep          |
+|        955 |                42 |                 5.881540 |                        5.850000 | study         |
+
+At cap 950 the fork-grant path spends 575+41×9=944. After the reserve,
+four units remain; the 42nd request can only defer. The direct plan still
+buys another keep. At 114 future arrivals, direct keep can use its savings
+to serve all 189 requests. On the study route even an inconclusive panel
+can fund at most 62 later keep visits. At cap 955 all 42 fork visits fit. Budgeting the mean
+path or multiplying a single-decision success probability by itself for
+R independent panels would give a different result.
+
+For direct execution, enumerate integer counts k,d with k+d≤75+R and
+5k+4d≤B-2 and maximize k·pKeep+d·pDefer. If defer is at least as
+successful as keep, its lower price lets it attain the best direct value.
+Even when keep has the better rate, a mix can win: at B=342, R=0, rates
+0.6 and 0.5 respectively, 40 keep and 35 defer yield 41.5 expected
+successes. A direct policy can also condition on the terminal receipt of
+its selected action. The following extension values that option.
+
+** Pricing an external forecast before the first live receipt
+
+Compare the same 75 acquisition encounters and the next 41 offered eligible
+encounters in each campaign. Let G denote a persistent cohort where the fork
+succeeds, R the number of those 41 offers before evidence expiry, and L the
+event R=41. The matched direct policy serves offers after expiry too. This
+finite workload and the rare-specialist law above define the witness. Use a
+different horizon or outcome law when the deployment contract changes.
+
+*** What POO retains
+
+| Owner relation | Facts used by the decision |
+|----------------+----------------------------|
+| External enrollment | Frozen representative sampling frame, independent cluster/root IDs, source, weights (equal here), policy/diagnostic/validator and cutoff versions. Exclude the target and related runs. Freeze the look and tests before outcomes. |
+| Factual diagnostic | Cluster ID, chosen arm, diagnostic version, time, terminal verified result or qualified tag. Here one designated historical fork identifies G exactly. A validated tag on keep or defer can also identify G. An ordinary bit from those actions has the same distribution in both rare types. |
+| Offered arrivals and expiry | Same cluster ID, end-of-acquisition anchor, first invalidation or TTL end, independently observed eligible request IDs and times, closed-through watermark. Count distinct offers in [anchor, expiry), including unserved ones. Preserve complete zero windows and detect unresolved windows. |
+| Sealed forecast and tariff | Design/scope, enrollment membership, completeness, aggregate counts, diagnostic/read/index charges. A matching seal can be queried at the warm tariff. A different root, cutoff or version must be checked against the actual custody record. |
+
+Independence here concerns historical clusters and their relation to the
+target. Diagnosis and demand within a row may be correlated. Distinct IDs
+cannot establish representative enrollment, a complete ingress source,
+stable transfer to the target, or an exact diagnostic. The registered
+fixed-look guarantee assumes those properties. In particular, conditional
+on the type, the 25 live keep outcomes used by the panel have their stated
+binomial law even conditional on the window length. Dropping censored or
+unclassified clusters after seeing outcomes changes the sampling law.
+
+After closure, (N, #G, #L, #G∩L) reconstructs every cell of the 2×2 table;
+any representation that answers all four exact counts distinguishes the
+same tables. A single fixed buy/decline query can use fewer bits. Source
+and enrollment provenance still guard reuse. For example, consider masses
+(G-long, G-short, other-long, other-short) of (1,0,18,1) and (0,1,19,0).
+Both have 5% useful types and 95% long windows. With zero reuses in short
+windows the first buys and the second loses 1.25 expected successes.
+[[file:lean/EntropyBranchGovernor.lean::theorem joined_counts_exact][Sufficient statistics]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem marginals_hide_purchase][Opposite decisions at equal margins]]
+
+*** A simultaneous distributional bound
+
+Prespecify 100 independent completed historical clusters and one look. For
+each of three factual bits, s is its count. Issue a one-sided bound only
+when u^s v^(100-s) ≥ 120 b^100. At any rate in its null the mean multiplier
+is at most b. The product test controls false issuance at 1/120 per side.
+The union bound over three tests controls any false bound at 1/40, even
+though all three use the same rows. Lean proves the rational-weight law for
+arbitrary sample size and denominator; Quint checks all 101 possible counts
+and exact binomial tail mass at each null boundary. This is a fixed-look
+application of [[https://academic.oup.com/jrsssa/article/184/2/407/7056412][Shafer's testing by betting]].
+
+| Factual bit | Null upper rate | (u,v,b) | Count required at N=100 | Synthetic count |
+|-------------+-----------------+---------+-------------------------+-----------------|
+| G and L     | 0.05            | 30,10,11 | at least 14             |              16 |
+| outside G   | 0.70            | 20,10,17 | at least 84             |              84 |
+| L           | 0.95            | 20,0,19  | all 100                 |             100 |
+
+The synthetic batch certifies P(G∩L) ≥ 5%, 5% ≤ P(G) ≤ 30%, and
+P(R=41) ≥ 95%, at simultaneous coverage of at least 97.5% over repeated
+calibration batches. Even one short historical window makes this particular
+long-window test inconclusive. Five useful clusters out of 100 cannot
+justify the 5% floor with this test. No assertion guarantees 41 matches in
+the next realized window. This is a sufficient design, not a minimum sample
+size. [[file:lean/EntropyBranchGovernor.lean::theorem factual_forecast_side][Factual projection law]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run independentWindowTest][Custody and expiry controls]]
+
+*** When spending 575 survives the comparison
+
+With full funding and the ordinary rare-law receipts, the expected study
+advantage in successful requests is at least
+
+  25 (P(G) − 0.10) + 41 × (19/20) × q × P(G∩L).
+
+The exact future term replaces 41 P(G∩L) by E[R · 1_G]. Intermediate
+windows contribute a nonnegative gain; all remaining offers get keep.
+At the two 5% floors the gain is +0.001026975 successes per campaign.
+The joint floor alone suffices for this conservative payoff certificate
+because P(G) ≥ P(G∩L). The other tests answer separate questions about
+prevalence and demand. For example, 30 useful, 70 long and 20 joint rows
+issue a purchase certificate even when the separate 95% demand bound fails.
+A failure of the joint certificate leaves the baseline
+available. A stronger joint model may support other choices.
+[[file:lean/EntropyBranchGovernor.lean::theorem qualified_window_purchase][Purchase bound]]
+
+Let F be the incremental cost to this decision of getting a qualified
+forecast. Cap ≥ F+946 covers the 575 study, the protected 2 and the 41
+worst-case uses at 9 each. It also preserves the full 116-keep fallback
+at F+582 on a failed query. Direct execution can skip the forecast fee.
+Costs below are illustrative budget units; no successes on archived work
+enter the numerator. The warm fee assumes a previously paid valid seal.
+
+| Historical material for the same example | F calculation | Minimum cap under this grant | At cap 950 |
+|------------------------------------------+---------------+------------------------------+------------|
+| Previously built and qualified seal | 1 lookup | 947 | buy if the joint bound issues |
+| 100 existing qualified diagnostics, raw ingress | 4,100 ingress records + 100 window updates + 1 lookup | 5,147 | skip lookup |
+| Immutable records also need historical diagnostic recovery | preceding 4,201 + 100 × 8 for the designated fork artifacts | 5,947 | skip lookup |
+
+The manifest supplies an acquisition quote before outcomes are read. A
+rejected seal still costs its lookup. The direct path can spend saved funds
+on the same offered requests. At cap 946 a one-unit fee leaves 945, and
+even a compatible 5% population with 41 matches loses to direct keep. If a
+historical action was never observed or a watermark is missing, a higher
+budget alone cannot create the missing evidence. Where a genuinely new
+external sample is required, its recruitment, diagnostics and completed
+windows must be separately funded. The spending threshold applies to a
+qualified historical forecast and the fixed live horizon.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run paidForecastFallbackTest][Paid reads and no-read fallback]]
+
+Before buying the forecast itself, distinguish the confidence procedure
+from expected return. For a true population with 4% useful cohorts and
+every window long, an external batch with 16 useful cohorts has positive
+probability and passes. Each such purchase loses 0.499178 expected live
+successes at cap 950, even with a one-unit lookup. Every declined archive
+gets the full keep outcome. Integrating over all possible external batches
+gives a strict expected loss in this population. The 97.5% coverage alone
+therefore gives no uniform profit guarantee before reading the archive.
+Valuing a prospective forecast requires an independently justified law
+over its possible outcomes and a comparison with the best direct policy
+at the remaining cap, or an explicitly accepted false-issuance risk.
+Precisely, value each possible archive S at cap B−F using only receipts
+available on that path (including the direct fallback on a miss), then
+average those scores over S. Compare that average with the best direct
+policy at the original cap B. With only a set of plausible laws, a strict
+distribution-robust grant requires the difference to be positive for each
+law. Any set containing the 4% all-long example fails that test.
+[[file:lean/EntropyBranchGovernor.lean::theorem forecast_can_lose_before_read][Pre-read counterexample]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run forecastBeforeReadTest][Exact average across possible archives]]
+
+*** Information from continuing or deferring
+
+Both direct arms receive their factual terminal bit at their normal quote
+(5 or 4). Reading it to update the next decision costs one additional unit.
+In the ordinary rare-law example, repeated direct outcomes have identical
+laws across types, and keep dominates defer at full funding. A different
+receipt law can change the decision even at identical resource prices.
+
+| Two equally likely types, fork succeeds in both, opposite deterministic keep/defer results | Expected successes on 116 |
+|-------------------------------------------------------------------------------------------+---------------------------|
+| Best fixed direct mix | 58 |
+| 75-request study with the existing Governor, including a warm forecast | 70.5 |
+| First keep or defer, read its actual result, then take the winning direct action | 115.5 |
+
+The study earns 50 on its first 75 and can earn at most 41 more even with
+perfect information. Either direct action identifies the type after one
+receipt; both branches of this contingent policy fit 950. In the rare law
+itself, an independently qualified *fork-authorizing* tag on the first keep
+or defer also beats the panel in each type: in a useful cohort take 25 forks
+and 49 keeps next, otherwise take 74 keeps. Future valid offers take the
+better action. The worst route costs at most 847 including reserve. If a
+single diagnostic fork may authorize subsequent forks, one initial fork,
+24 more only in G and 50 keeps in G (74 keeps otherwise) costs at most
+846 with future uses and reserve; this too dominates the fixed panel. The
+positive 575 decision requires the actual policy family to demand a sealed
+panel for fork authorization. Transport, noisy diagnostics, adaptive
+general receipt laws and real tariffs remain open research items.
+[[file:lean/EntropyBranchGovernor.lean::theorem direct_receipt_reverses][Direct comparison]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run ordinaryReceiptValueTest][Factual posterior replay]]
+
+** Sequential decisions from noisy, chosen-arm receipts
+
+The objective is the expected number of verifier-accepted requests by a
+common horizon. A cohort has a persistent latent type G or B. A chosen
+action emits a receipt drawn from its type-specific channel. Trials are
+conditionally independent given type and chosen action; the policy can
+adapt to previously read receipts. The likelihood of the decision to
+choose an action cancels between types when it uses only public history
+and independent randomness. If routing also sees the hidden type or a
+correlated private signal, its selection likelihood belongs in the model.
+
+*** POO custody and the exact decision state
+
+| At the boundary | Information needed |
+|-----------------+--------------------|
+| External calibration | Prior and versioned per-type, per-selected-arm receipt likelihoods and verified rewards. To estimate them retain independently labeled cluster IDs, scope, assignment design, chosen arm, counts of each distinct outcome and exposure denominators. Both types need coverage on the actions used. A missing cell leaves the likelihood unidentified by this design. Calibration counts do not by themselves establish population error rates. |
+| Open live decisions | Scope/root, sequential slot ID, selected action and prepaid read/bypass choice, pending/settled status, prior anchor, available work net of fees and reserve, remaining eligible horizon, expiry and fork authority. Bind a terminal receipt to its issued slot, arm and version before counting it once. |
+| Settled live evidence | Multiply the prior weight of each type by its likelihood of every distinct, actually read (arm, outcome). Under the fixed binary law, a reduced ratio of the two weights suffices. Per-arm uncapped positive/negative counts plus prior reproduce it. Keep source rows or another sufficient statistic for requalification if channel, type or scope changes. In this serial protocol the next slot and pending record suffice to reject retries. |
+
+Lean shows permutation invariance and that common scaling leaves every
+policy and its optimal normalized value unchanged. Any exact encoding that
+answers the posterior query must distinguish different posterior odds. A
+single fixed yes/no decision can take less space. Four-valued outcomes such
+as a separately visible noisy tag and verifier result need their *joint*
+selected-arm likelihood; the binary model allows a separate expected reward
+if the verifier result is not another decision-time observation. No
+unselected-arm outcomes enter the update. Two or more correlated copies of
+one underlying report would require a shared-source likelihood, not repeated
+independent multiplication. This is the belief-state construction in
+[[https://cs.brown.edu/research/pubs/techreports/reports/CS-96-08.html][Kaelbling, Littman and Cassandra]].
+[[file:lean/EntropyBranchGovernor.lean::theorem chosen_factorization][Chosen history]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem noisy_value_scale][Scale invariance]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run noisyCalibrationTest][Calibration coverage]]
+
+*** When another paid read changes the action
+
+At a legal cut, try each feasible arm with a prepaid read or with bypass.
+Both choices earn its expected current reward. A read takes expectations
+over its actual possible outcomes, with an optimal continuation for each
+posterior. Bypass keeps the original posterior and one common continuation.
+Each successor deducts its action quote and the optional fee. A panel can
+start on the next 75 disjoint encounters when authorized and affordable.
+Its value includes the 75 rewards, every possible seal and the priced
+remaining deployment. No past direct receipt fills a panel quota. Bypassing
+discards this observation for decision purposes in this contract. A policy
+with deferred access to unopened receipts would also need their pending
+IDs, channels and prices in its state.
+
+Lean proves both that the finite recursion upper-bounds all observable
+policy trees and that some such tree attains it, for each supplied valid
+panel value. Quint independently builds reachable states and optimizes
+backward. When actions tie we report a bypass if it saves a read. A model
+set with uncertain channel rates needs the *same* observation-based policy
+evaluated across all candidate laws; optimizing separately under an unknown
+true law would give the Governor unavailable information.
+
+The five-offer example starts with odds G:B = 1:4, total cap 34, reserve 2.
+The verified success bit is the noisy receipt. Each read costs one unit.
+The three actions are legal on this cut and 75 offers cannot fit.
+
+| Action | Quote | Success in G | Success in B |
+|--------+-------+--------------+--------------|
+| Keep   |     5 |          0.4 |          0.7 |
+| Defer  |     4 |          0.6 |          0.3 |
+| Fork   |     8 |          0.9 |          0.1 |
+
+| Paid history | G:B | Offers left | Free work | Optimal next action |
+|--------------+-----+-------------+-----------+---------------------|
+| None | 1:4 | 5 | 32 | Keep and read |
+| First keep fails | 1:2 | 4 | 26 | Keep and read |
+| First two keeps fail | 1:1 | 3 | 20 | Keep and read |
+| First three keeps fail | 2:1 | 2 | 14 | Fork and read |
+| Two keeps fail, third succeeds | 4:7 | 2 | 14 | Keep and bypass |
+| Three keeps fail, fork succeeds | 18:1 | 1 | 5 | Defer and bypass |
+| Three keeps fail, fork fails | 2:9 | 1 | 5 | Keep and bypass |
+
+The optimal root value is 1,607,776 / 500,000 = 3.215552 successes.
+The first three reads cost 3 on top of 15 for serving the three requests.
+At odds 2:1 and two offers, reducing free work from 14 to 13 changes the
+winner to defer-and-read. Raising the next read fee from 1 to 2 at the
+same free 14 does the same. The table gives the first fork on a specific
+observable path; after an initial keep success, the optimum can keep
+without any further reading. Two histories of six paid keeps with two
+versus four successes have identical capped (2,2) tallies and remaining
+cash, yet the last fully funded choice changes from fork to keep.
+An alternative calibration can also flip the decision on the same bit.
+[[file:lean/EntropyBranchGovernor.lean::theorem receipt_policy_attains][Attainable optimum]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run noisyStoppingTest][Exact policy enumeration]]
+
+*** Pricing the 75-slot panel against adaptive delay
+
+This second synthetic witness keeps the earlier 116 offers, cap 950, warm
+historical lookup 1, reserve 2, and 25 assignments per arm. The G prior is
+5%. Keep succeeds with probabilities (0.05, 0.0500001) in (G,B); defer
+has the reverse rates. Both direct receipts are noisy and weakly
+informative. Fork succeeds with probability 0.90 in G and 0.01 in B.
+Even a fork hit leaves both types possible. We check two explicit
+authorization contracts on exactly these same rates and offers.
+
+On a certificate-qualified cut, exploratory forks belong to the registered
+panel. An ordinary fork before sealing is also allowed if a qualified
+posterior reaches 75% in this example. Every direct hit or miss multiplies
+the odds by at most 500001/500000. Across all 0 through 116 reads the
+posterior is below 5.01%, including at a data-dependent decision to
+purchase. The panel costs 575; its fully funded path costs at most
+1+2+575+41×9=947. Waiting k offers before buying (k≤41) can spend up to
+6k on those offers and leaves at most 41−k later uses. Both direct options
+can condition their next choice on every paid bit.
+
+Write p=.05, u=.0500001, h=.0501 and q(x)=P[at most one success among
+25 independent trials at rate x]. Conditional on G the old Governor grants
+fork when its fork band is high and both direct bands are low, with
+Q=q(0.10)q(p)q(u)=0.111912072. Write f(t)=0.01+0.89t for the success rate
+of an exploratory fork at posterior t. A lower bound on immediate purchase
+is 116p + 25(f(p)−p) + 41(0.90−p)pQ − 41(1−p)p q(0.99). The last term
+conservatively charges every high fork band in B as a false grant. Any
+policy starting with a direct request earns at most
+116u + 25(f(h)−p) + 40(0.90−p)hQ. The 25 term covers exploratory forks
+at a possibly selected stopping history. The 40 term caps later grants.
+A false grant in B earns 0.01, below the u upper allowance for a direct
+action. The upper bound also covers never purchasing.
+Lean propagates this bound across arbitrary binary stopping trees. Quint
+enumerates the old panel bands and checks its exact value against the
+integer-scaled bounds.
+
+| Authorization and first action | Expected verified successes on 116 |
+|--------------------------------+------------------------------------|
+| Qualified cut, immediate full panel | 6.107513 (lower bound 6.107506) |
+| Qualified cut, any direct first action, then adaptive delay or no panel | at most 6.105368 |
+| Open cut, one fork, read its result, then fork on a hit or keep on a miss | at least 10.119875 |
+
+At the open cut the third policy fits even on the all-fork path
+(1+2+116×8+1=932). Its lower bound includes the first noisy result and
+credits future successes only on correctly classified continuations.
+More generally, if ordinary actions can exercise the
+same 75 assignments, see the same receipts and use the same decision rule
+with identical authority, 425 action units plus 75 reads at one unit
+reproduce the panel decisions for 500. The saving assumes the archived
+classification can be computed within the quoted reads; any separate
+attestation or custody obligation must be priced. Weak direct signals
+alone do not justify commissioning. These rates and the 75% authorization
+example are illustrative contracts, not qualified deployment estimates.
+[[file:lean/EntropyBranchGovernor.lean::theorem weak_first_action_bound][Adaptive delay bound]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run noisyPanelTest][Same-budget panel and open-cut comparison]]
+
+** Reference labels on only part of the chosen-arm history
+
+This extends the preceding five- and 116-offer examples. Keep their target
+priors (1:4 and 1:19), persistent types, conditional independence, service
+quotes, receipt query of 1 and protected reserve of 2. The verified service
+bit is also the observed bit. External type labels are accurate when
+returned, cost 3 each in these examples and earn no live service reward.
+A warm lookup costs 1. Without a qualified prior, independent reference
+or a transportable chosen-arm law, these numerical decisions do not apply.
+
+*** What the archive identifies
+
+For each scope, sampling stratum and chosen arm, retain the complete
+enrollment/assignment frame; eligible actions and selection design (or
+logged propensities and their conditioning variables); cluster, request and
+policy/verifier IDs; the factual bit and terminal time; reference sampling
+design, source/version, requested/returned/missing status and as-of time.
+Retain spent and pending charges and the live horizon. An external label
+attaches to its cluster. Reusing a root across several observations requires
+the same type in all those joins. The examples below use one receipt per
+independent historical root. Only the requested, matching independent
+reference can settle its slot. A late or unsuccessful lookup cannot tighten
+an earlier decision. The model prepays the quoted label work exactly once.
+
+Write (g+,g−,b+,b−,u+,u−) for known G, known B and unlabeled receipts, split
+by observed bit. These six counts per arm (or equivalent labeled cells and
+full factual margins) suffice after a sealed frame for the binary count
+queries. Audit IDs and the unresolved membership are still needed to buy a
+specific further label. For any x in [0,u+] and y in [0,u−], allocate x
+positive and y negative unresolved records to G and their complements to B.
+This generates the entire joint finite completion set. For either type
+with h labeled hits and m labeled misses, its possible hit rate has sharp
+endpoints h/(h+m+u−) and (h+u+)/(h+m+u+). Handle a missing type denominator
+as unidentified. Both rates in an arm derive from the same x,y. Six
+independently chosen interval endpoints may describe an impossible history.
+A positive bit is coded as G for reporting FPR and FNR. The likelihood
+itself can favor B on a positive bit, as keep does in the short example.
+
+The labeled-only table can be biased when labels follow difficulties or
+outcomes. Retaining the unlabeled factual bits makes arbitrary nonresponse
+compatible with the completion calculation. Action effects for a new target
+also require support and valid selection within the relevant type/stratum,
+plus transfer of its conditional law. An absent action or a hidden routing
+signal leaves that claim open. Missing service bits need their own missing
+status. [[file:lean/EntropyBranchGovernor.lean::theorem partial_factual_bounds][Sharp bounds]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run partialCustodyTest][Label custody]]
+· [[https://pubmed.ncbi.nlm.nih.gov/21109454/][Partial verification bias study]]
+
+*** Finite reference law and statistical coverage for new cohorts
+
+The finite-reference sensitivity calculation draws future bits with
+replacement within the selected arm and true type of the completed
+reference frame. Real independent future cohorts add sampling error.
+For a fixed look and representative independent Bernoulli receipts within
+a cell conditional on its exposure count n, retain each candidate rate r
+satisfying (k−nr)² ≤ 120 n r(1−r), where k is the hit count. Lean derives
+the binomial centered second moment and bounds the weighted false-exclusion
+mass by 1/120. Six arm/type cells give simultaneous coverage of at least
+95%. A law is admitted when *one common completion* passes all six cell
+tests. The true missing labels supply such a completion whenever their six
+tests pass, regardless of how labels went missing. This argument uses the
+representative full factual frame. A randomly labeled subsample can itself
+supply binomial cells if sampling/response leaves the factual bit law
+unchanged within type and arm. Do not pool outcome-dependent labeling
+strata as if they were such a sample. An empty cell leaves all rates
+possible. Freeze the audit look; repeated re-issuance on successive live
+bits would require separate error control. Decisions may reuse a fixed
+simultaneous set across live queries. Confidence refers to repeated
+calibration samples, not a posterior over completions.
+[[file:lean/EntropyBranchGovernor.lean::theorem partial_joint_coverage][Simultaneous coverage]]
+
+*** Three keep failures, same total budget of 34
+
+| Chosen arm | (g+,g−,b+,b−,u+,u−) | Finite FNR | Finite FPR |
+|------------+----------------------+------------+------------|
+| Keep       | 4,5,6,3,1,1          | 50–60%     | 60–70%     |
+| Defer      | 5,4,3,6,1,1          | 40–50%     | 30–40%     |
+| Fork       | 8,1,1,8,1,1          | 10–20%     | 10–20%     |
+
+There are 60 factual roots, 54 previously labeled and 6 unresolved. The
+unlabeled bits give four completions per arm, or 64 joint laws. After
+three chosen keep failures the G probability ranges from 125/381 to 2/3.
+Normalize each law *after* these failures before comparing conditional
+scores; the likelihood of this observed history differs across laws. The
+Governor selects one observable policy before taking the infimum over
+laws. Nature keeps the same law across the two remaining offers.
+
+The warm ledger leaves 34−2−3×(5+1)−1=13. With no further external label,
+the exact best worst-case values over deterministic policies by first arm
+are below. They include the first action's paid read or bypass and its
+feasible conditional final service. Additional labels purchased after a
+first fork or defer cannot exceed the respective oracle upper bounds in
+the adverse worlds (even supplying their entire law for free gives those
+bounds).
+
+| First choice | Expected successes on the last two offers |
+|--------------+------------------------------------------|
+| Keep, read; then keep on hit, defer on miss | at least 1.010000 |
+| Best fork-first | 343349/377190 = 0.910281… |
+| Best defer-first | 3679/3810 = 0.965616… |
+| First buy an extra reference at 3 | at most 1.000000 in a compatible world, even with full subsequent law disclosure |
+
+This isolates information and price. With a fully known nominal law,
+14 free units select fork-and-read, while 13 select defer-and-read. With
+the 64-law ambiguity and **no incremental lookup cost**, the keep-first
+guarantee is 1.055181 at 14 and the fork-first oracle bound is still
+0.910281. Rebuilding 54 reference labels at 3 each already costs 162
+before the lookup. The warm archive comparison charges earlier labeling
+only if that work must be acquired for this decision.
+
+For the wider population confidence set, the 60 rows do not justify
+exporting the 1.01 guarantee. For example, all six success rates equal to
+1/2 also pass, giving one expected success for any policy serving both
+offers. At 13, a read after a fork leaves 4, enough only for defer. An
+unread fork can precede keep or defer. Swapping two unread actions preserves
+their expected reward in every fixed law under these open, stable cuts.
+A read followed only by defer cannot gain by dropping it on an unfavorable
+bit. Thus no fork-first policy has a strict robust advantage over all direct
+first actions here, even with a wider set of rates. The exact deterministic
+maximin ranking in the table concerns the finite reference set.
+[[file:lean/EntropyBranchGovernor.lean::theorem partial_first_reversal][Oracle bounds]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run threeMissRobustTest][Common-policy enumeration]]
+
+*** The 575-unit study against leaving the work to later offers
+
+Use the previous certificate-qualified cut and 116 offered requests. In
+the fork archive the six counts are (70,10,100,9880,20,20). Assign the
+unknown positives to G and the unknown negatives to B to recover the
+nominal fork rates (0.90,0.01). Reverse these two assignments to obtain
+(0.70,0.012). Both assignments explain every factual bit and every returned
+independent reference. Each has 100 G roots and 10,000 B roots. In each
+direct arm the example has ten million exposures per
+type in the nominal completion and one unresolved hit and miss per arm.
+The nominal keep/defer tables are those above. Remove one G hit and one B
+miss from each labeled table to obtain its six known/unknown counts.
+The archived type proportions may differ by arm; the independent target
+prior stays at 5%. Type-conditional transport is an explicit premise.
+
+| Same cap 950 and same offers | Immediate 575 | Direct comparator |
+|-----------------------------+---------------+-------------------|
+| Nominal completion | 6.107513 | at most 6.105368 for any direct-first policy, from the earlier delay proof |
+| Adverse completion, replay all possible sealed bands | 5.710870 | 5.80000058 for the feasible policy that always defers and bypasses |
+
+At the adverse law the panel loses 0.08913039 expected successes. This is
+a witnessed upper bound on its worst paired margin. The worst-case value
+of immediate purchase is at most 5.710871, whereas always deferring
+guarantees at least 5.8 under *every* finite completion. The population
+calculation also decides the comparison. In every completion each defer
+cell has at least 500,000 hits and at most 10,000,001 exposures. Inversion
+of the squared-deviation bound forces each admitted defer rate to be
+at least 0.04925. Thus always deferring guarantees at least 5.713 across
+the simultaneous confidence set, which still contains the adverse panel
+law. Always deferring takes 116×4 in service and needs no live reads.
+
+The original fully funded path costs 947 including warm lookup, protected
+work and 41 paid fork visits. Exactly one further reference at 3 fits the
+950 cap. The adverse replay has the same value after that charge. Even if
+the Governor picks which one unresolved row to label and sees a favorable
+answer, every such single answer admits a finite completion with fork
+rates at most 0.71 and 0.0121. The two direct rates never exceed 0.0500003
+in those completions. Dropping the direct-band requirements and bounding
+the chance of a high fork band alone gives panel value below 5.728023;
+in each such completion always deferring still earns at least 5.8. A second
+label takes the all-path funding requirement to 953. A policy that shortens
+deployment must be valued separately. These margins concern fixed synthetic
+histories and tariffs; no production prevalence, tariff or error rate was
+measured.
+[[file:lean/EntropyBranchGovernor.lean::theorem population_defer_floor][Population lower bound]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run partialPanelReversalTest][Same-cap study replay]]
+
+** Paired reviewers with correlated errors and a fallible arbiter
+
+The entropy study now treats both readers and the arbiter as observations.
+The latent type is G or B. A chosen action yields one factual success or
+failure. Its false-positive rate (FPR) is P(success | B, action) and its
+false-negative rate (FNR) is P(failure | G, action). Accuracy of the
+readers is a separate quantity. No assumption constrains the correlation
+between their errors. All numbers below are synthetic study quantities.
+Vacek studied the effect of assuming conditional independence when tests
+share errors. The following bounds and decisions use the Kontinuum frame.
+[[https://pubmed.ncbi.nlm.nih.gov/3830260/][Vacek, Biometrics (1985)]]
+
+*** Which records can distinguish the histories
+
+| POO observation | What the Governor can recover |
+|-----------------+-------------------------------|
+| Study scope, cohort/root, eligible frame, chosen action, factual bit, selection and cutoff | The denominators and the actually observed arm. Log enrollment/propensity or strata when used to justify transport. |
+| On the same root, ordered reader/source versions and both vote slots (G, B, missing) | The joint table by action and factual bit, including GG, GB, BG, BB, singles and neither. Separate marginals lose the pairing. |
+| Issued, terminal or outstanding ticket per root/source, tariff, issue/settlement times, missing disposition | A nonresponse stays in the denominator. A late reply, retry or duplicate cannot create a new labeled root. |
+| Separate arbitral report, reference provenance, audited population, selection rule, expiry and externally supported error budget | Which cells can constrain truth and whether one error budget is shared across cells. An adjudication preserves both original votes. |
+
+On sealed, disjoint roots with fixed versions and tariffs, counts by
+(action, bit, first vote, second vote, reference G/B/unresolved), together
+with the scope and error-budget constraints, suffice for the count query.
+A binary chosen-arm audit has at most 2 × 9 × 3 counters per action for
+one such stratum. A new settled vote moves one root between counters.
+Building the table takes O(N) root visits. A cached query scans O(S)
+occupied cells before any policy optimization. Open tickets need their
+root index for deduplication. With repeated roots or shared reference
+budgets, retain the joins and solve for a common truth assignment. These
+counts describe storage and work. The paid query unit below is a tariff
+assumption. With no truth constraint at all, arm/bit totals already
+suffice for the widest action-rate set. Paired votes become necessary
+when pricing re-review, auditing disagreement or applying joint bounds.
+
+For the roots with two binary votes, let D count disagreements, J count
+agreement errors and E1,E2 count the two readers' errors. Then
+E1+E2=D+2J, with 0 ≤ J ≤ N−D. Even perfect observed agreement permits
+both readers to be wrong on every root. A third vote with the same
+unrestricted error mechanism adds no orientation.
+
+| Six roots of one chosen arm | Count | Factual receipt | Votes | Qualified truth in the example |
+|----------------------------+-------+-----------------+-------+--------------------------------|
+| Agreement | 2 | hit | GG | open |
+| Disagreement | 1 | hit | GB | G |
+| Disagreement | 1 | miss | BG | B |
+| Agreement | 2 | miss | BB | open |
+
+Even given the true 3:3 type margin and exact arbitration of *every*
+disagreement, flipping the four agreement truths changes the arm's
+(FPR,FNR) from (0,0) to (2/3,2/3). Both worlds have exactly the same
+observable history. A reference on agreements, or a certified bound on
+their shared error, can distinguish them. For example, suppose arbitral
+votes copy the first reader on all six roots. If an external contract
+bounds the *total* arbitral errors by one, the 3:3 margin forces zero
+errors: false positives and negatives come in pairs. Raising that
+allowance to two admits (1/3,1/3). This counts an externally warranted
+allowance once across its covered cells.
+
+More generally a cell contains g returned G and b returned B references
+and u unresolved roots. If at most e returned references are wrong in
+that cell, the exact possible counts of true G are all integers in
+[max(0,g−e), min(g+b+u,g+u+e)]. For (g,b,u)=(2,1,1), an allowance of
+one gives [1,4], exact adjudication gives [2,3], and no quality evidence
+gives [0,4]. A missing or unqualified reference can always be treated as
+unresolved. A probabilistic reference certificate is valid on its stated
+coverage event. If its failure probability is δ and the sampling band
+uses 0.05, their joint guarantee is at least 0.95−δ without independence.
+An aggregate rater accuracy quote does not certify the same error rate
+in each action, bit and vote cell.
+
+ASCENT projects one feasible assignment onto true G hits h and misses m
+per action. For H total hits and M total misses, FNR=m/(h+m) and
+FPR=(H−h)/(H−h+M−m). An empty denominator leaves the conditional rate
+unidentified. A pooled error allowance constrains the sum of the flips
+across its cells. Independent cell endpoints can describe infeasible
+policies if used as a joint law. No untouched action acquires a factual
+outcome through adjudication.
+[[file:lean/EntropyBranchGovernor.lean::theorem bounded_ref_projection][Sharp reference projection]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem paired_receipt_rates][Receipt rate bounds]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run pairedReferenceTest][Paired worlds]]
+
+*** Three failures and 34 units
+
+Keep the prior G:B odds 1:4, two remaining offers, open stable cuts, and
+the old 20 factual roots per arm. Hits/misses are 11/9 for keep, 9/11
+for defer, and 10/10 for fork. Previously reported types are now votes.
+Both readers may copy the same systematic error. With no warranted link
+to truth, a compatible completion makes every hit G and every miss B in
+each arm. The three observed keep failures have probability 4/5 in that
+world. The conditional probability of G is zero. Even an oracle of the
+law gets zero successes from the remaining two offers. Nonnegative
+rewards give a matching lower bound for every feasible first action.
+The old 1.01 keep-first guarantee required exact historical labels.
+
+| Incremental evidence bought | Cash left for the two offers |
+|----------------------------+------------------------------|
+| Warm lookup only | 34−2 reserve−3×(5 service+1 read)−1 lookup = 13 |
+| One second review at 1 | 12 |
+| One arbitration at 3 | 10 |
+| Both | 9 |
+
+Each additional online receipt used costs one. With 13 left, a fork
+and read costs 9 and permits only defer at 4 afterwards. With 9 left,
+two deferrals without reads still fit. The unanchored maximin is a tie
+at zero. Minimizing spend at equal guaranteed reward while serving both
+offers picks two deferrals for 8. An ordinary keep is admissible as a
+different tie choice. Bypassing the archive lookup leaves 14 units and
+the same zero guarantee. A decision to buy another review before its return
+also faces this zero world. If an already returned qualified reference
+excludes that world, recompute the feasible set and the paid action menu
+at the remaining budget. Extending the same receipt streak alone can
+never establish a universal fork threshold in this family.
+
+*** The 575 study and 116 offers under the 950 cap
+
+Keep the independent 1:19 target odds, archive sizes, factual successes,
+conditional transport assumption and 25 offers assigned to each of
+three actions during acquisition. Each direct arm has 1,000,001 hits in
+20,000,000 roots. Fork has 190 in 10,100. Type counts within each
+archived arm are now unknown. They need not equal the live proportions.
+In one compatible completion all hits belong to G and exactly one miss
+per arm belongs to B. Success rates for G are then 1,000,001/19,999,999
+in both direct arms and 190/10,099 for fork. For B all three are zero.
+Any observed pair of reader votes can be retained unchanged.
+
+For a 575 commitment, the first 75 successes in expectation count in
+full. Giving each of the next 41 offers its best arm for free yields an
+upper bound of [91×(1,000,001/19,999,999)+25×(190/10,099)]/20 =
+0.251017419 (rounded). This covers a shortened deployment too.
+Conversely the pooled factual defer rate cannot exceed the larger of
+its two type rates. Since both target types have weight at least 1/20,
+the policy serving all 116 with defer earns at least
+116×(1,000,001/20,000,000)/20 = 0.29000029 across *every* finite
+completion. These are bounds on worst-case expected successes, not
+estimates of production yield. Even comparing those conservative
+bounds favors defer by at least 0.03898287 expected successes.
+
+There is also a population result under the preceding fixed-look,
+representative within-arm/type sampling and transport premises. Each
+possible defer cell with at most 20 million roots satisfying the
+registered second-moment band has k ≤ n p + 49,000. If both type rates
+were below 0.045, the two cells could explain at most 998,000 hits.
+Their observed total is 1,000,001. The target-weighted all-defer floor
+over the simultaneous confidence set is therefore 116×0.045/20 =
+0.261. The adverse panel law is inside that set with zero fitting
+residuals, giving strict separation here too. The earlier 5.8/5.713
+floors relied on verified historical types. If external data also fix
+the old archived type margins, the earlier interior-rate paired reversal
+(5.710870 versus 5.80000058) still witnesses failure of uniform dominance.
+
+Acquisition pays 425 for the 75 services, 75 for receipt capture and
+75 for settlement. On the most expensive deployment path, 2 reserve + 1 warm lookup + 575
+acquisition + 41×(8 fork + 1 lookup) = 947. One repeat review makes 948,
+one arbitration alone makes 950, and buying both makes 951. After both
+charges the Governor must shorten or change at least one expensive visit.
+Quint replays every sealed-band outcome for fees 0, 1, 3 and 4 on the
+same 116 offers with the actual fallback. Always deferring costs 464
+for service, or 466 including reserve, and consumes no live queries.
+These comparisons treat the first reader's archived votes as already paid.
+Re-acquiring 54 second reads alone would cost another 54 units.
+Re-arbitrating agreements is valuable only if its warranted outcomes
+change the affordable decision enough to cover that work. Value a
+contingent buy/wait policy over its possible replies before paying.
+The result here rules out an immediate 575 commitment on this record.
+[[file:lean/EntropyBranchGovernor.lean::theorem paired_population_floor][Population floor]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem paired_panel_separation][Budget and payoff separation]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run pairedPanelBudgetTest][Paid panel replay]]
+
+** Paying for a reference audit of agreement errors
+
+This study follows the paired-review model above. G/B denote task types.
+GG/BB are the two readers' votes. The action and its factual hit/miss are
+part of every stratum. A common error is an agreement opposite the true
+type. The arbiter can disagree with the readers. These are two distinct
+error counts on the same sampled roots.
+
+*** Deriving a warrant from a small reference sample
+
+First freeze the complete eligible frame. Draw uniformly without
+replacement within a preselected cell. Match each sampled root to an
+independent, blinded reference for the *type being predicted*. Examples
+could include a separately adjudicated benchmark with an auditable truth
+contract, or an authorized, reproducible experiment that measures that
+type. A replay of the chosen outcome alone cannot identify a label defined
+by unobserved alternative actions. An arbiter's own past agreement with
+the two readers supplies no external error allowance.
+
+For N roots, E actual discrepancies, m draws and x sampled discrepancies,
+the exact lower-tail probability under E is
+
+  P(X ≤ x | E) = Σ(i=0..x) C(E,i) C(N−E,m−i) / C(N,m).
+
+An invalid binomial coefficient contributes zero. At a precommitted look
+retain each E with tail probability greater than α. The largest retained
+E gives an upper bound with coverage at least 1−α over the draw, for a
+fixed frame of arbitrary correlated mistakes. The bound concerns all N
+roots. Deterministically the range is [x,x+N−m] for exact, complete
+references. At zero observed errors the tail simplifies to
+C(N−E,m)/C(N,m). To certify E ≤ K, the smallest clean sample is the first
+m for which this ratio at E=K+1 is ≤ α. A higher observed count requires
+recomputing the bound. Exhaustive verification of a small finite frame
+needs no randomization.
+
+Compare the original consensus and the arbiter's frozen answer separately
+to the same source. If that source can make at most t errors on the drawn
+roots under an independent warrant, invert at x+t, capped at m. Include
+missing draws as possible mismatches. The triangle inequality gives this
+correction without assuming independent rater errors. If the warrant can
+fail with probability δ, the combined assurance is at least 1−α−δ.
+With no external link to truth, sparse additional votes supply no such
+warrant. An audit of agreements also leaves the other vote strata
+unconstrained when pricing the overall arbiter error.
+
+| Desired bound in one 20-root cell | Minimum clean samples at a fixed 95% look |
+|-----------------------------------+-------------------------------------------|
+| At most 12 shared errors | 3 (the realized upper bound is 11) |
+| At most 2 | 12 |
+| At most 1 | 16 |
+| None | 19 (20 for certainty) |
+
+After one or two clean checks the 95% upper bounds are 18 and 15. Scanning
+two unrelated cells and reporting whichever looks best changes coverage.
+An equal split of a 5% family allowance raises the first row's minimum to
+four per tested cell if either one can issue a warrant. A decision to
+preselect one cell using already frozen, independent evidence can spend
+the full allowance there. Adaptive looks need the joint stopping law.
+[[file:lean/EntropyBranchGovernor.lean::theorem audit_exact_coverage][Exact coverage]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run spotRiskTest][Subset enumeration]]
+· [[https://arxiv.org/abs/2006.04347][Waudby-Smith and Ramdas on sequential sampling without replacement]]
+
+*** POO records and choice of which cell to audit
+
+| Frozen or retained item | Decision it supports |
+|-------------------------+----------------------|
+| Cohort, versions, expiry, selected action and factual bit, both reader IDs/votes, original arbiter answer, full eligible root inventory and size | Reconstructs GG or BB without dropping difficult or unanswered roots. Preserves the denominator and any independently known type margin. |
+| Design chosen before labels, randomization provenance and ordered draws or reproducible permutation, inclusion mechanism, per-look/family risk allocation and stopping rule | Detects substitutions, post-selection, repeated looks and cherry-picked clean prefixes. The uniform draw is a design premise. A seed alone cannot establish it. |
+| Root-bound paid issue slot, issue/return time, reference identity and version, returned truth or nonresponse, adjudicator's error contract | POO can reproduce both discrepancy counts using the same roots. Replays, stale or duplicate replies add no observations. |
+| Outstanding charges, audit/read fees, warm evidence provenance, independent constraints, remaining offers and cash | ASCENT compares affordable policies using one common completion, and can tell whether a new sample can change the comparison. |
+
+A committed permutation can be represented by a frame commitment, a
+reproducible draw and the issued prefix. For incremental tallying the
+fixed-look query needs N,m,x per target and the error/selection contract.
+Sequential checks also need counts at the registered earlier looks. Counts
+alone cannot re-establish that the right roots were drawn. Building the
+frame takes O(N) root visits. Indexed tickets update the counts in O(1)
+expected work per return. The tariff in this study is **3 per external
+check including issue/settlement, plus 1 to read it**, charged even on
+nonresponse. Pre-existing reader and arbitral votes are already funded.
+Obtaining a new second reader or arbiter costs a further 1 or 3 under the
+preceding tariff. Actual reference acquisition costs have not been measured.
+
+Rank strata by what their possible answers can change in the two policy
+scores after paying for the draw. A policy chooses the stratum and its
+reply-contingent next move before seeing the reference. Compare its worst
+expected reward over compatible laws against keeping or deferring on the
+same offers. There is no universal ordering of fork-GG, fork-BB, keep and
+defer from agreement counts alone. The following cases specify the prior
+evidence that makes a particular cell informative.
+
+*** Short horizon with the same 34 units
+
+After the reserve, three paid keep failures and the warm lookup, 13 remain.
+Only one four-unit check can precede an eight-unit fork. For *any* first
+choice of action, bit, GG/BB and either true answer, orient all the archive
+hits to one type and all misses to the other so that the answer matches.
+In that world the three failures identify the always-failing type. The
+oracle value at cash 9 is zero for all live actions. Thus one cold check
+never establishes a strict case for forking, even after its reply. Before
+the reply no cold cell has a positive guaranteed decision benefit. With
+a cheap-service tie break, serve the two remaining offers with two
+deferrals for 8. A second audit leaves 5, below the fork price.
+
+One returned reference *can* reverse the decision under independently
+funded prior evidence. As an explicit boundary case, suppose the two
+direct arms' true G rates are known to be zero, and all keep misses are
+known G (all keep hits B). These laws fit the unchanged 11/9 keep and
+9/11 defer factual counts. Three failures then determine G. Put the ten
+fork hits in GG and the ten misses in BB, leaving their types uncertified.
+**Audit a fork hit in GG first.** A trusted G result gives at least one
+G hit against at most ten misses, so fork success is at least 1/11.
+Keeping or deferring has zero expected success in G. A B result still
+admits zero fork success. Auditing any one miss, including a confirmed
+BB miss, also admits zero. The qualified result costs 4 and an unread
+fork costs 8, both within the remaining 13. This conditional example
+has a deterministic rate floor and presupposes an exact source on that
+root. A single unchecked label with a one-error allowance cannot supply it.
+[[file:lean/EntropyBranchGovernor.lean::theorem audit_short_cold][Cold worlds]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem audit_short_pivot][Funded reversal]]
+
+*** Long horizon with the same 950 units
+
+The shared charge is 2 reserve + 1 warm lookup. A fully forked suffix
+costs 575 + 41×9, so even one four-unit audit takes that path to 951.
+Replay the ordinary fallback at each visit after every audit charge.
+Always deferring serves all 116 for 464 and needs no receipt reads.
+
+With just the raw archive from the paired-review study, *every possible
+single reference* still admits the following finite completion. In each
+direct arm allocate 1,000,000 of 19,900,000 G roots and 1 of 100,000 B
+roots as hits. For fork allocate 189 of 7,100 G and 1 of 3,000 B. Every
+type/bit combination is present, so permuting latent types within each
+arm and receipt bit can honor any individual reference. At target G:B
+odds 1:19, an oracle giving all 41 later offers their best arm caps
+panel reward at 0.283292864. All-defer still guarantees at least
+0.29000029 across finite completions. This is a worst-case statement
+with certain coverage. A statistical exclusion depends on the actual
+preselected frame, reference and outcome.
+
+For a concrete change of decision, reuse the earlier interior-rate
+example with explicit, independently funded constraints. Fix the two
+direct laws at (0.05,0.0500001) for keep and (0.0500001,0.05) for
+defer. Retain the previous verified fork counts (G hits/misses 70/10,
+B hits/misses 100/9880), the certified fork margin of 100 G and 10,000 B,
+and the same 5% target prevalence. The remaining 20 fork hits have GG
+votes and the remaining 20 fork misses have BB votes. The archived
+arbiter agrees on these 40. A single common integer E in 0..20 is the
+number of wrong votes in *each* group, because the type margin forces
+the two numbers to agree. Fork success rates are then (90−E)/100 and
+(100+E)/10,000. Root identities of the E errors are unrestricted.
+
+**Sample fork/hit/GG or fork/miss/BB.** Under exactly these constraints
+either one measures E. Additional direct labels cannot distinguish the
+21 laws. Splitting a clean sample between the two independent random
+permutations weakens or preserves the exclusion relative to concentrating
+it in one. Lean checks all splits through nine draws. With no certified
+margin, either group can be entirely wrong regardless of the other
+group's results. Keep the two error budgets separate in that case.
+
+| Evidence when making the purchase | Audit work | Worst remaining panel score or an adverse witness | Decision vs all-defer 5.80000058 |
+|-----------------------------------+------------+-------------------------------------------------+---------------------------------|
+| Fixed 95% look, 2 clean | 8 | E=15 remains, 5.76468904 | Defer |
+| Fixed 95% look, 3 clean | 12 | E≤11, minimum 5.81398996 | Buy on this result |
+| Fixed 95% look, 5 draws, 1 error | 20 | E≤12, minimum 5.80046087 | Buy on this result |
+| Certain finite bound, 8 clean | 32 | E=12 remains, 5.79995765 | Defer |
+| Certain finite bound, 9 clean | 36 | E≤11, minimum 5.81295866 | Buy on this result |
+
+Three clean draws are the earliest fixed 95% clean look that can justify
+buying against all-defer under this design. With zero discrepancies and
+a reference allowance of one sampled error, three draws no longer suffice.
+Five clean draws suffice at a single look using x+1. Nine clean draws
+are the earliest *certain* clean threshold for this funded panel policy.
+For each n from 0 to 8 the remaining E=20−n is a losing completion.
+On a granted fork band at n=8, 37 forks and one keep fit. At n=9 only
+37 forks fit. The narrower error bound at nine pays for that lost visit.
+All 75 acquisition successes in expectation are included. These bounds
+compare to the feasible always-defer policy. They do not rank every
+policy that can start with a direct action and purchase later.
+
+A registered two-look alternative stops and buys after three clean
+draws. With exactly one error at three, pay for two more and buy only if
+both are clean. Otherwise defer. The funded purchase boundary at both
+looks is E≤12. Among all E≥13, the highest probability of a false buy
+is 749/15504 (about 4.8310%), at E=13. The stopping events use the same
+permutation. This joint bound certifies the decision at E≤12. Reporting
+the sharper single-look upper bound at every look requires its own
+simultaneous calculation.
+
+Before funding an audit, even this valid 95% rule can lose in expectation.
+At E=13 its full read/stop/buy/defer policy earns 5.79942606, below
+5.80000058. A risk-free alternative in the finite warm family buys only
+after nine clean checks and otherwise serves all 116 by deferral. The
+fallback costs at most 466+1+36=503. It matches or beats all-defer in
+every completion, and strictly improves at E=0 where all nine are clean.
+Without a distribution over E there is no strict uniform gain. The
+earlier 95% population sampling law and this archive audit have separate
+premises. The payoff table uses empirical conditional transport. Combining
+two uncertain warrants requires an explicit joint error budget.
+[[file:lean/EntropyBranchGovernor.lean::theorem audit_purchase_frontier][Financed purchase thresholds]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run spotCampaignTest][Paid paths and ex ante comparison]]
+
+** Choosing the first paid reference with unknown direct rewards and type counts
+
+The Governor sees the selected action, factual receipt and any previously
+paid observations on the same root. Every arm now has separate unknown true
+G counts among its hits and misses. In particular the fork counts on its GG
+hits and BB misses can vary independently. The target odds remain 1:4 in
+the short study and 1:19 in the long study. The finite-frame examples use
+the earlier type-conditional transport and conditionally independent live
+trials. Under arbitrary routing without that transport, historical type
+labels alone cannot establish future action rewards.
+
+*** What justifies buying a first check
+
+For a guarantee in every compatible world, compare the paid panel and
+all-defer *in the same world*. The criterion is the smallest paired
+difference, including prefix successes and the actual affordable suffix.
+Before the draw, value one policy whose choices depend on the visible
+transcript. Within a world average over the random root draws and future
+service. Then take the infimum over worlds. Choosing a different policy
+after being told the hidden world would give an unattainable value.
+
+With just the raw frame there is no first GG or BB with a guaranteed
+positive purchase benefit. To serve the two short offers at least cost
+under a worst-case tie, stop and defer. On the long horizon, skipping the
+audit and deferring has paired margin zero. Any policy that purchases on a
+reachable audit path admits a world in which that path has positive
+probability, the purchase loses, and the other direct services earn at
+most the all-defer comparator. In this setting further switching cannot
+make purchase a certain improvement. This conclusion concerns paired
+gains over all-defer. Separate infima of the two absolute rewards need
+not be attained in the same world.
+
+For a statistical decision the intended gain and allowed false approval
+must be registered. A change of group has value when its possible replies
+can change the financed decision. Even for two screens that must both
+pass, the expected cost of checking A first is cA + P(A passes)cB.
+Check A first when its probability of failure per unit cost is at least
+that of B. This ordering assumes comparable quotes and a common terminal
+decision. With unknown pass probabilities it gives no universal priority
+to a named arm. The four-group design below uses an explicit tie break.
+
+*** Budget 34 after three keep failures
+
+The ledger leaves 34−2 reserve−18 for the three keep services and their
+reads−1 archive lookup = 13. A trusted check costs 3 for verification and
+1 to read it. If only factual receipts are present, the worked cold tariff
+also charges one unit per initial and second ballot. All six are charged
+on issue even on a failed screen. If a ballot already exists, charge only
+the new work. These quotes include the per-ticket write/settlement.
+
+| Existing ballots on the drawn root | Cost of one check | Remaining service budget | Consequence |
+|------------------------------------+-------------------+--------------------------+-------------|
+| Both | 4 | 9 | One fork is affordable. Another checked root would leave 5. |
+| One | 5 | 8 | A fork without reading its receipt just fits. |
+| Neither | 6 | 7 | A fork costs 8 and no longer fits. |
+
+Even at cash 9, a confirmed G on a fork-hit/GG root cannot force the
+decision. One completion puts all keep/defer hits in B and fork hits in G.
+The three failures identify G. Fork succeeds with certainty and both
+direct services fail. A second completion has keep G/B hit rates 6/10 and
+5/10, defer 4/10 and 5/10, fork 6/10 and 4/10. The same trusted root fits.
+In that completion two deferrals beat the best fork-first policy at 8, 9
+and 13. All three arms still have exactly the old hit/miss totals, 11/9,
+9/11 and 10/10. Each of the second world's arm/bit cells contains at least
+four of each true type. Up to four consistent, distinct trusted labels,
+including any already paid historical ones, can be placed in that world
+regardless of the order of queries. With just one total trusted label the
+older orientation witness also gives an absolute worst-case reward of zero.
+Additional pre-existing anchors must enter the completion problem explicitly.
+[[file:lean/EntropyBranchGovernor.lean::theorem routed_short_loss][Paid short comparison]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run routedShortTest][Same visible hit]]
+
+*** Budget 950 and the loss of the nine-clean threshold
+
+Each direct archive has 1,000,001 hits and 18,999,999 misses. Fork has
+190 hits and 9,910 misses. Consider the following hidden placement of
+types. The rows are constraints on a *counterexample*, not premises
+available to the Governor.
+
+| Chosen arm | G hits | G misses | B hits | B misses |
+|------------+--------+----------+--------+----------|
+| Keep or defer, each | 500001 | 9499999 | 500000 | 9500000 |
+| Fork | 95 | 4955 | 95 | 4955 |
+
+Every arm/bit cell can accommodate 95 labels of either type. Hence every
+transcript of at most 95 distinct audited roots can be extended to these
+tables, including favorable receipts from adaptively chosen GG and BB
+groups. Complete each cell by distributing its remaining labels over its
+unchecked named roots. The observable votes can stay exactly as recorded.
+
+Reserving 2, reading the archive for 1 and keeping 575 available leaves
+372 for evidence and deployment combined. Thus at most 93 checks at 4,
+or 62 at 6, can precede purchase even if deployment gets nothing.
+Any setup charge tightens this limit. The counterexample therefore
+covers every funded transcript starting from factual receipts alone.
+It also covers paid historical anchors whenever the combined transcript
+still fits the displayed cell capacities. Keep and defer are equal
+within each type in this world. Fork earns 95/5050 in either type and
+loses to defer in both. Even allowing all 41 later offers their best
+service for free, the panel earns at most 5.02029749 expected successes
+against 5.80000058 for all-defer. The 25 mandatory fork offers alone
+lose more than 0.779703. A nine-clean result, a switch to another group
+or prepaying more ballots cannot supply a certain certificate.
+[[file:lean/EntropyBranchGovernor.lean::theorem routed_adverse_completion][Completion construction]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem routed_campaign_loss][Same-world loss]]
+
+Two more comparisons isolate the missing evidence. In both the fork
+can return nine confirmed GG hits on the same IDs.
+
+| Hidden law | Panel after 36 in checks with archived ballots | Panel after 54 with both ballots newly purchased | All 116 deferred |
+|------------+-----------------------------------------------+--------------------------------------------------+------------------|
+| Old nominal fork. One B defer root, a miss | 4.89986907 | 4.88979697 | 0.29000030 |
+| Same entire fork and keep truths. The single B defer root is a hit | 51.80706459 | 51.79699249 | 110.49000001 |
+| Earlier direct laws fixed. All 20 pending GG hits are G, all 20 pending BB misses are also G | 5.72920669 | 5.72898931 | 5.80000058 |
+
+The first two rows differ at just two defer roots. The observed chosen
+receipts and all votes can coincide. Complete the 20,000,000 defer rows
+with the single B on either a miss or a hit. Keep and fork retain the
+earlier nominal rates. In the third row the fork now has 120 G and
+9,980 B. All 20 GG hits can be certified and the panel still loses.
+Treating BB misses as the complement of GG hits would silently restore
+the discarded type margin. Quint replays the bought panel with its usual
+paid reads and fallback, including all 75 prefix offers. The cold column
+prices the path where the first nine screened receipts all match.
+Additional rejected screens would also consume budget.
+
+For a probability check, hide the two exceptional defer positions
+uniformly in the full 1,000,001-hit and 18,999,999-miss frames. Use the
+same visible votes and frozen permutations in both worlds, with no
+metadata revealing these positions. For example all defer hits can have
+GG and all defer misses GG. Along the common path on which no special
+root is seen, let h,m count the inspected defer hits and misses. Of H×M
+possible pairs of hidden positions, at most hM+mH can break the coupling.
+This holds when the next group depends on the previous answer. Nine
+draws can distinguish these experiments with probability at most
+9/1,000,001. Thus a procedure controlling false purchases at 5% in the
+losing world buys with probability at most 5% + 9/1,000,001 in the
+winning world, averaged over the indicated hiding design. This is a
+power bound for these worlds. It does not assign them prior probabilities.
+[[file:lean/EntropyBranchGovernor.lean::theorem routed_rare_positions][Coupling bound]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run routedNineTest][Paid replays]]
+
+*** One affordable rule that really switches groups
+
+A positive statistical comparison is possible without known rewards or
+type margins. The following design illustrates what evidence it takes.
+It certifies one comparison against always-defer with at most 5% false
+approval on the finite calibration frame. It uses disjoint uniform
+permutations of *all receipts with a particular chosen action and bit*.
+Issue a root before buying its ballots. Never discard a disagreement to
+redraw from a more favorable subset.
+
+| Order in a round | Choose a factual receipt | Required ballots and trusted result | Total matches required |
+|------------------+--------------------------+-------------------------------------+------------------------|
+| 1 | Defer hit | GG and G | 7 |
+| 2 | Keep miss | GG and G | 25 |
+| 3 | Keep hit | BB and B | 10 |
+| 4 | Defer miss | BB and B | 6 |
+
+Start with a defer hit. A match switches to a keep miss. Cycle through
+the registered groups, skipping filled quotas. A discrepancy, abstention,
+expired evidence or insufficient funding ends this comparison with no
+approval. A pending reference blocks further issue from the shared budget.
+A partially matched prefix never authorizes purchase. The order is a
+worked choice with no claim of optimality before the first observation.
+
+When every quota passes, the screened conditions are as follows. B makes
+up at most 35% of defer hits and at least 60% of defer misses. It makes
+up at least 73% of keep hits and at most 12% of keep misses. If any one
+of these conditions fails, the chance of all matches in that frame is at
+most the corresponding value among 0.65^7, 0.60^6, 0.73^10 and 0.88^25.
+Each is below 1/20. Drawing without replacement can only lower this
+all-match bound. A false approval of the conjunction entails passing
+a false component, so its probability is at most 5%. This decision-level
+intersection-union test does not issue four freely reusable 95% intervals.
+Early rejection cannot inflate the grant probability. The one plan is
+committed before labels. Trying different routes or claims until one
+succeeds needs separate joint error control.
+[[file:lean/EntropyBranchGovernor.lean::theorem routed_joint_risk][Whole-route risk]]
+· [[https://www.tandfonline.com/doi/abs/10.1080/01621459.1984.10477079][Berger on intersection-union tests]]
+
+From the factual hit/miss totals these conditions give keep success in
+B at least 0.24 and defer success in B at most 0.03. Direct type counts
+and G success rates remain unknown. At target weights 1:19, defer success
+per offer is at most (1+19×0.03)/20 = 0.0785. Of the 950 units, 2 reserve,
+1 lookup, 48×6 for two ballots plus the reference and read, and 575 for
+acquisition leave 84. Under B the probability of at most one keep success
+in its 25 acquisition trials is below 0.02. On the other bands the paid
+policy defaults to or selects keep for at least 13 later visits. The 25
+defer acquisition offers cancel on both sides of the paired comparison.
+Even ignoring all fork successes, the panel's paired advantage is at least
+
+  (25+13×0.98)×0.95×0.24 − 91×0.0785 = 1.46122 expected successes.
+
+This illustrative route can also tolerate an extra frame/setup cost of
+three units while preserving its 13-visit bound. The availability of
+uniform indexed access to frozen chosen receipts at the quoted cost is
+a premise. If building that inventory costs more, this route refuses its
+first draw at that quote. The same evidence makes keeping all 116 offers
+affordable for 871 inclusive of the 48 checks, lookup and reserve.
+Keep then beats defer by at least 116×(0.95×0.24−0.0785) = 17.342
+expected successes. The certificate gives no purchase margin over keep,
+nor a distribution that would justify commissioning the 48 checks in
+advance. The 48 are sufficient on the specified replies. No claim of a
+minimum sample size or of production tariff calibration is made.
+[[file:lean/EntropyBranchGovernor.lean::theorem routed_screen_rates][Rates from chosen bits]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run routedBoundTest][Funded service paths]]
+
+*** Minimum POO evidence for ASCENT
+
+For a sealed, disjoint chosen arm/bit frame of N roots with g trusted G
+and b trusted B, the exact possible true G counts are g through N−b.
+Every integer in the range has a completion. Keep hits and misses
+separate, and use their complements for B in the same assignment.
+Multiple vote strata add their true counts within the arm. A reused root
+must have one truth across every join. In particular, agreement counts
+and a global clean-read counter lose information needed by the decision.
+
+| Evidence to retain | Decision enabled |
+|--------------------+------------------|
+| Frozen eligible roots, scope, action and bit counts, paired reader versions, ballots and missing states, previously paid evidence and its provenance | Distinguish archived membership from ballots that still need to be acquired. Recover arm/type rates without inventing outcomes for unchosen actions. |
+| Registered comparator, service horizon, target prior, transport contract, risk and route including funding, switches and stops | Choose a single observable policy and state which alternative a grant actually covers. |
+| Per-frame randomization provenance and ordered distinct root IDs, globally joined issued/settled tickets, ballot and independent reference identities/versions, issue/return times and dispositions | Reproduce the path before each next choice. Block pending, duplicate, wrong-group, stale and cross-scope replies. Retain failed screens. |
+| One ledger recording setup, ballots, verification, every charged read, reserve, remaining service and expiry | Prevent resetting the budget on a group change or treating re-indexing as already purchased. |
+
+When sealed, per-frame counts suffice for deterministic rate projection
+if roots are disjoint. A live multi-look audit also needs the draw order,
+already inspected roots, remaining populations and quota/stop state.
+With an existing index, each update needs one root lookup and a bounded
+number of tally updates. For this fixed four-group design a quota/funding
+query reads four counters. Constructing an index requires visiting the
+source roots. An unavailable or unpriced frame cannot be substituted
+with a sample of convenient respondents.
+[[file:lean/EntropyBranchGovernor.lean::theorem routed_exact_cell][Exact count projection]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run routedCustodyTest][Cross-group custody]]
+
+*** A 575-unit purchase against both direct actions
+
+The 48-check result leaves a real choice unresolved. Consider a compatible
+archive in which every keep hit is B, every keep miss is G, every defer hit
+is G, and every defer miss is B. Truthful ballots make the entire earlier
+screen pass with certainty. Keep then scores 110.2 expected successes in
+116 offers. The acquisition prefix can score at most 50. Its remaining
+84 units buy at most 21 more successes even at the cheapest tariff and
+with perfect choices. Further information about fork cannot repair that
+margin. The following design is an alternative registered for a fresh
+campaign. Running both screens sequentially would require 1,226 units
+before suffix service. Choosing between them after seeing labels would
+also change the risk calculation.
+
+**** Sampling plan and ledger
+
+Freeze six complete factual frames before drawing any ballots. Each direct
+arm has 1,000,001 hits and 18,999,999 misses. Fork has 190 hits and 9,910
+misses. The archive consists exclusively of chosen actions. Keep the truth
+allocation in each frame unknown. A campaign has a shared regime drawn
+at G:B weights 1:19. Within each regime the empirical arm success rates
+transfer to future offers, and fresh outcomes are conditionally independent.
+An exact blinded reference recognizes the regime. Shared errors of the
+two ordinary readers are allowed. Draw uniformly without replacement
+within each frame and independently across frames.
+
+| Ordered checks | Factual receipt | Ballots and exact reference required |
+|----------------+-----------------+--------------------------------------|
+| 1–48           | Fork miss       | GG and G                             |
+| 49–52          | Fork hit        | BB and B                             |
+| 53–56 and 57–60 | Defer hit, keep miss, keep hit, defer miss in that order | GG/G, BB/B, GG/G, BB/B |
+
+This order rejects early in the adverse world below. Its priority is
+conditional on the registered design. A discrepancy or missing reference
+denies purchase. An outstanding ticket blocks another draw until settlement
+or expiry. Only a complete match authorizes the comparison. The units in
+this ledger include the same per-ticket writes and reads as the preceding
+worked route. Fallback starts with the full 116 offers since the audit
+samples historical roots. It assumes those offers survive the audit window.
+
+| Disposition after all 60 draws | Reserve | Index lookup | Ballots, references and reads | Service, capture and settlement | Uncommitted from 950 |
+|--------------------------------+---------+--------------+-------------------------------+---------------------------------+----------------------|
+| Buy and start the 75-offer panel | 2 | 1 | 360 | 575 | 12 for suffix service and queries |
+| Keep all 116 offers | 2 | 1 | 360 | 580 | 7 |
+| Defer all 116 offers | 2 | 1 | 360 | 464 | 123 |
+
+Both panel and fully funded fallback survive an *additional* setup fee of
+at most 7. The twelve-unit suffix and numerical replays below use setup
+zero. A full unindexed scan visits 40,010,100 roots. Its cost would need
+a separate quote. Maintaining the existing index requires a membership
+update per new receipt and version invalidation on change. The decision
+needs six frame counts and their source/version, registered order and
+quotas, provenance for independent draws, issued root IDs, matching
+ballots/references and one expiry-aware ledger. Preserve up to 60 distinct
+ticket dispositions per campaign. An indexed tally and its terminal query
+each touch a bounded number of rows. A global clean count cannot establish
+the per-frame evidence or the independence of the design.
+
+For the short budget the same cold price leaves 34−2−18−1−6 = 7 after
+three keep misses and one check. A fork costs 8. If the ballots were
+already paid, the existing same-transcript counterexample still applies
+at 9. Nine clean long checks cannot reach any grant in this route.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run jointRouteTest][Paid route, stop and grant]]
+
+**** What one statistical grant covers
+
+Score all 116 offers, counting the successes actually obtained during
+the 75 acquisition offers. Give the comparator free knowledge of the
+regime and permission to choose keep or defer from every past history.
+At each history its next expected reward is at most max(K,L) for that
+regime. Induction gives the cap 116 E[max(K,L)]. The panel's 25 trials
+of each direct arm cover at least 25 E[max(K,L)]. Drop all suffix successes
+and lower bound the paired margin by 25 E[F] − 91 E[max(K,L)]. Write f
+for B's fork rate and d for B's best direct rate. Using only G rates in
+[0,1], a margin of at most half a success implies 475 f ≤ 101 + 1729 d.
+The bound includes direct policies that read every affordable receipt
+and switch arms. Policies that later buy the panel or use an ordinary fork
+have a different action set.
+
+Lean covers f from 0 through 1 with seven overlapping-endpoint intervals
+at thousandths 0, 240, 259, 278, 303, 353, 533, 1000. For each fixed
+hidden assignment, select the arm attaining d in that assignment. The
+event of six matched frames requires the two fork frames and that arm's
+two frames to match. If B has x fork hits, y fork misses, z hits and m
+misses on that direct arm, the four-factor probability bound is
+
+#+begin_example
+(x/190)^4 × (1−y/9910)^48 × (1−z/1000001)^2 × (m/18999999)^2.
+#+end_example
+
+Exact falling factorials apply to sampling without replacement. Passing
+the ballot checks entails passing the truth checks, regardless of reader
+correlation. For each interval Lean bounds x over 0..190, then z in
+100 bins, using the null inequality to bound m. The largest verified row
+upper bound is 0.049998186 (rounded up). A missing B population in either
+tested arm makes a required B match impossible. The table uses integer
+inequalities throughout. Quint independently rounds the feasible fork
+miss counts upward and checks all seven rows. This is one level-5% test
+of a paired margin exceeding 0.5 expected successes over the whole
+campaign. The probability is over the registered random draws for each
+fixed null world. It supplies neither a posterior on a particular pass
+nor a promise of a realized success on a particular run.
+[[file:lean/EntropyBranchGovernor.lean::theorem joint_oracle_null][Direct oracle comparison]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem joint_false_grant][Finite-population risk]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run jointRiskTest][Independent row check]]
+
+**** What warrants paying for the first reference?
+
+Two explicit archives have identical factual counts. Both direct arms
+succeed only in G. All 190 fork hits belong to B. Take honest ballots and
+zero additional setup in both. In the first archive all fork misses are G.
+In the second, 1,710 of the 9,910 fork misses belong to B. Both give
+the best direct service 5.8 expected successes. The actual paid Governor
+replays its existing band and suffix decisions at cash 12 on passing.
+On any failure the audit policy uses all-keep.
+
+| Hidden archive | Chance all 60 pass | Expected successes after buying | Expected checks before stopping |
+|----------------+--------------------+---------------------------------+---------------------------------|
+| Fork succeeds on all B offers | 1 | 27.3 | 60 |
+| Fork succeeds on 1/10 of B offers | (8200)₄₈/(9910)₄₈ ≈ 0.000109947 | ≈ 4.975 | ≈ 5.793205 |
+
+Here (N)ⱼ denotes the falling factorial. For the second archive let
+qⱼ=(8200)ⱼ/(9910)ⱼ. Expected draws equal the sum of qⱼ for j=0..47
+plus 12 q₄₈. In this pair only a fork miss can reject. Moving the other
+twelve draws to the front buys the same decision and costs an additional
+72(1−q₄₈) ≈ 71.992 units on average in the second world. Fork misses
+first are therefore weakly cheaper for any mixture of this pair, strictly
+cheaper when the second world has positive weight. Other archives can
+have their discrepancies in another frame. Evidence work averages about
+35.759 units including lookup
+in that world and 361 in the favorable world. Costs enter the service
+ledger on each actual path. They are not subtracted a second time from
+successes. With checked failure reverting to fully funded keep, expected
+gain from starting is +21.5 in the first world and approximately
+−0.825 q₄₈ in the second. In this *two-world mixture only*, if π is the
+independently known frequency of the favorable world, strict improvement
+requires π > q₄₈(5.8−Vbad)/(21.5+q₄₈(5.8−Vbad)) ≈ 0.00000421889.
+The 1:19 regime prior within a campaign supplies no such frequency over
+campaign laws. With only the available history, starting the audit has
+no guaranteed strict advantage. Sixty is a sufficient design; optimizing
+quotas, identifying the qualification rate in an independent campaign
+archive and pricing delayed acquisition remain open. These are synthetic
+proof witnesses. They provide no observed engine success or timing rates.
+[[file:lean/EntropyBranchGovernor.lean::theorem joint_commission][Commission break-even]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run jointCampaignTest][Paid two-world replay]]
+
+*** Commissioning the first check from chosen campaign outcomes
+
+A startup decision concerns an entire policy. Register S as starting the
+six-frame screen, buying the 75-offer panel on a pass and serving all 116
+with keep after rejection, expiry or abandonment. Register K as always
+keep and L as always defer. Count verified successes over the original
+116 offers for each policy, including acquisition, fallback and zero for
+unserved offers. This comparison allows all three policies their factual
+receipts. It covers the two named direct policies. A policy that adapts
+between direct actions or delays purchase needs its own comparison.
+The inner 60-draw warrant still governs a purchase following startup.
+
+**** Which history identifies the startup comparison?
+
+Three previous campaigns chosen by a dispatcher yielded 25 under S, 5
+under K and 6 under L. Two possible sets of whole-campaign scores follow.
+The diagonal is all the dispatcher observed.
+
+| Archive completion | (S,K,L) on first root | On second root | On third root |
+|--------------------+-----------------------+----------------+---------------|
+| Favorable | (25,5,6) | (25,5,6) | (25,5,6) |
+| Adverse   | (25,100,100) | (0,5,100) | (0,100,6) |
+
+Across equally weighted roots the best choice reverses. Retaining costs,
+failure dispositions and every selected score repairs survivor bias but
+leaves this assignment ambiguity. In particular, a 5% error rate for the
+inner test does not identify the frequency or value of commissioning.
+
+One sufficient design enrolls triples from the target campaign population
+before outcomes, assigns S, K and L by a fresh uniform permutation, and
+keeps only each assigned policy's outcome. An independently authorized
+trial can assign S before a startup certificate exists. This requires
+funded experimental campaigns. The live decision uses a disjoint root.
+Assume no cross-campaign interference, stable policy/fee/verifier and a
+representative campaign law. It suffices that conditional on every past
+block the difference of the two policy means targets the same deployment
+contrast. A deterministic routing table with an advertised propensity,
+a convenient cohort or a repeated reference root does not establish this
+premise. All successful, failed, skipped and expired draws remain linked
+to their assigned campaign. A failed screen can still earn 116 direct
+successes. An unavailable terminal score is a separate event.
+
+**** A sequential bound on the value of starting
+
+For one registered comparator C, let A be the assigned S score or its
+verified lower endpoint, and D the assigned C score or its verified upper
+endpoint. All scores lie in [0,116]. For a proposed improvement g ≥ 0
+expected successes per campaign, multiply the following factor at each
+sealed triple, starting from capital one.
+
+#+begin_example
+(116 + A − D) / (116 + g)
+#+end_example
+
+Within a latent triple each ordered pair of different roots for S and C
+occurs once among six permutations. Thus the average assigned difference
+equals the difference of the two column means, even when the three
+individual campaigns differ. Under the conditional null that commissioning
+improves by at most g, the conditional expected factor is at most one.
+Censoring S downward and C upward preserves this inequality even with
+outcome-dependent missingness. Lean sums over latent triples under the
+mean null, then bounds crossing at any look by induction on finite event
+trees. Both capital values must reach 20 at the same closed prefix. For a
+fixed population where S fails to beat the better comparator by g, this
+event entails a crossing by that comparator, with probability at most
+1/20 over every finite sequence of authorized looks. This gives one
+confidence lower bound on the minimum of the two gains. Separate
+simultaneous intervals on both means would need their own coverage proof.
+The inner purchase and outer launch are distinct statistical claims with
+separate error events. No combined lifetime 5% claim is made.
+
+Exact products use integers for rational g. At g=0 the two numerators and
+116 raised to the number of sealed blocks suffice for the live gate. At
+any other g the same numerators and block count give the new denominator.
+The stopping proof permits a prespecified stream to be read repeatedly.
+Starting another design after peeking, or selecting a subgroup on its
+scores, requires separate selection control. Quint reuses one fair triple
+five times as a negative control. When all policies have identical
+potential scores [116,0,0] across the three roots, the false grant rate
+becomes 2/6 because the same winning root is counted five times.
+[[file:lean/EntropyBranchGovernor.lean::theorem commission_transport][Conditional mean from chosen assignments]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem commission_stopping][Bound at every look]]
+· [[https://academic.oup.com/jrsssb/article/86/1/1/7043257][Waudby-Smith and Ramdas on sequential inference for bounded means]]
+
+| Synthetic registered path | First joint decision |
+|---------------------------+----------------------|
+| Every triple has observed (S,K,L) = (25,5,6) | K crosses at 19. L crosses at 20. Start at 20 triples, or 60 distinct historical campaigns. The lower gain bound at that look exceeds 0.220 and falls below 0.221 per 116 offers. |
+| Same first 19 triples, L's twentieth receipt unresolved | Use 116 for L. The twentieth L factor falls from 135/116 to 25/116. Ten further clean triples still fall short. The eleventh gives the first joint crossing at block 31. |
+| First scores unavailable and no separate archive | The first draw has no startup warrant. The registered fallback remains available. |
+
+These are path-specific first crossings. Even with the best possible
+score differences a factor is bounded by two, so four blocks can never
+cross 20 from one. Repeated tests against one campaign root violate the
+sampling premise. These examples do not assert a production sample size.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run commissionArchiveTest][Closure, missing receipts and paid looks]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run commissionStoppingTest][Optional stopping and repeated-root control]]
+
+**** Pay for history and service on the same terms
+
+Use a worked three-unit metadata quote per campaign: one assignment
+write, one terminal write including the index update, and one prefix read.
+Reserve the same three units in the externally randomized historical
+campaigns, even when the draw determines the assigned arm. A fresh
+campaign pays for its own read, including a stale or negative result.
+A second read costs another unit and no longer matches the registered
+three-unit tariff. The additional cost changes the bought policy's
+suffix. The inner proof that drops all suffix rewards remains valid.
+
+| 950-unit live campaign with an existing index | Work and reserve | Left |
+|-----------------------------------------------+------------------+------|
+| Full screen passes, buy panel | 2 + 3 + 1 + 60×6 + 575 = 941 | 9 |
+| Full screen fails, serve all with keep | 2 + 3 + 1 + 60×6 + 580 = 946 | 4 |
+| Raw replay instead of a sealed aggregate | Add one read for each of 3n historical roots | At most one triple can be replayed while protecting both dispositions |
+
+Even that one triple cannot cross. Moving the training charges to the
+live budget also fails. One cannot bootstrap this design from a single
+950-unit campaign. At budget 34 the earlier three misses leave 13 before
+the new metadata and cold check, then 4 after both. A fork costs 8.
+
+With the priced suffix the previous two-world favorable purchase now
+scores 27.25 (previously 27.3) and the adverse one approximately 4.925
+(previously 4.975), against direct 5.8 in both. The comparison replays
+the existing Governor, including its paid queries. An old price version
+therefore cannot silently supply the new policy's chosen outcome.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run commissionServiceTest][Actual service replay at nine units]]
+
+In the 20-triple fixture each bought audit consumes the nine remaining
+units. Per triple the actual three policies charge or reserve 950, 585 and
+469. The 60 history campaigns total 40,080 units, including 180 metadata
+units and 120 reserved units. These are 60 separately funded ledgers.
+Expected verified successes and resource units have distinct scales.
+
+There is also an opportunity cost. With only the three terminal scores
+25, 5 and 6, the trial earns 36 per triple. Had all three kept, the two
+unseen keep scores could each reach 116, bounding the loss by 201.
+All-defer gives 202. Over 20 triples the worst loss against either fixed
+baseline is at most 4,040 successes. Endpoints are sharp in the bounded
+whole-score abstraction. Coupled offer-level evidence can narrow them.
+Using only the conservative 0.220 expected gain per future campaign,
+18,364 comparable uses strictly repay that worst-case bound in expectation
+(18,363 do not). This is a sufficient amortization calculation at the
+quoted bound. It supplies neither a forecast of future uses before expiry
+nor a reason to commission the original learning campaigns in advance.
+[[file:lean/EntropyBranchGovernor.lean::theorem commission_archive_reuse][Acquisition and reuse arithmetic]]
+
+**** POO records and ASCENT inputs
+
+| Persistent evidence | Why the next decision needs it |
+|---------------------+--------------------------------|
+| Eligible disjoint campaign roots, enrollment and block order, committed uniform allocation and source of randomization, scope and expiry, live root exclusion | Establish assignment before seeing any score, detect repeated roots and bind the transfer claim. |
+| Chosen policy and fee version, 116-offer horizon, terminal verifier, total successes, nested route disposition and paid tickets, pending/missing state and cutoff | Replay a whole outcome, keep failure/fallback service in the score, and choose conservative endpoints on expiry. |
+| Versioned append-only prefix, both products and common block count, index custody, enrollment/settlement charges, live read ledger | ASCENT checks the same prefix for both controls, its validity and remaining cash, then authorizes at most the registered policy at its quoted price. |
+
+A sealed prefix lookup reads a bounded number of fields. Maintaining it
+uses one root membership check per receipt and two multiplications per
+closed triple. Exact product length grows linearly in block count in the
+worst case; update and read prices require a qualified index and bounded
+representation or a certified comparison summary. A digest alone cannot
+prove sampling, transport or paid outcomes. This validation is independent
+of model weights. Real campaign coverage, tariffs, expiry and prospective
+learning costs still require source evidence.
+
+*** How much of the 4,040 acquisition loss can a checkpoint rule out?
+
+Keep the preceding 20 randomized triples, the three funded policies, the
+25/5/6 chosen scores and the 0.220 expected gain per future campaign.
+Only the retrospective upper bound on acquisition loss changes. All
+figures below are conditional proof examples. No production archive was
+sampled. The two direct policies each serve the original 116 offers.
+
+**** From a checkpoint to a claim about one offer
+
+A checkpoint locates a computation. To constrain the outcome of the
+unchosen policy C, establish which boundary C would reach on the *same
+campaign and offer*, using C's own routing, cash and time to the deadline.
+Carry the verifier, policy/plan version, commit projection and the
+exogenous inputs used by that contract. A chosen execution reaching a
+cut does not establish this fact for C. A cheaper route, an earlier
+answer or an unresolved external input can change C's terminal score.
+
+| Evidence on that offer | Constraint on C's success bit |
+|------------------------+-------------------------------|
+| Checkpoint identity, equal visible text, partial prefix, provisional failure or an unqualified final receipt | Either outcome is possible. |
+| C reaches an irreversible verifier refusal before the deadline, valid for all remaining legal suffixes | Zero, regardless of later model or tool work. |
+| The terminal verifier for C can succeed only if the chosen one succeeds | C's bit is at most the chosen bit. Equal terminal verdicts give one such implication. |
+
+For an equal-verdict witness, the suffix proof reuses the existing
+=splice= theorem with a terminal Boolean verifier. The comparator must
+reach the same suffix contract. The frozen lookup covers every relevant
+read through the *terminal* verification horizon, and both cuts agree on
+the committed projection used by the verifier. Versioned
+KV, RNG/tape position, constraint state and qualified tool receipts
+matter when read. Matching one intermediate suffix with more unobserved
+work ahead gives no terminal warrant. An absorbing verifier can instead
+rule out success immediately at a common unavoidable committed prefix.
+The proof consumes immutable evidence; it neither executes an external
+tool again nor republishes old output. Quint changes KV, tool receipt,
+funding, dispatch choice and deadline independently, then compares the
+licensed implication with a separate cold execution used only as a test
+oracle. Unavailable reach/commit facts block the projection.
+[[file:lean/ClauseSuffixRejoin.lean::theorem offer_terminal_splice][Terminal consequence of suffix reuse]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run offerTerminalTest][Same-text and unreachable-cut controls]]
+
+**** Exact bound with coarse or individual receipts
+
+For a single unseen policy/campaign score, partition the N offer IDs.
+Let a be the number of distinct forced zeros. Let m be the number of
+distinct implication-backed offers *outside* those zeros. Among the
+remaining N−a−m offers give the comparator every success. With only
+the factual total s, at most min(m,s) of the m offers can succeed.
+The resulting upper bound is
+
+#+begin_example
+U = N − a − max(0, m−s).
+#+end_example
+
+One completion attains the bound. Place min(m,s) factual
+successes in the implication class, distribute remaining factual hits
+outside it, and let every unconstrained comparator bit succeed. With
+individual factual receipts, replace max(0,m−s) by the actual number
+of distinct factual failures in that class. A verifier hit confirms
+the chosen outcome and earns zero failure credit. If an
+offer has both kinds of evidence it earns at most one credit. Unknown
+or late reads earn no credit. For further background on bounding
+unchosen outcomes with a bounded support see Manski. The compiler
+witnesses and priced campaign calculations here are project-specific.
+[[file:lean/EntropyBranchGovernor.lean::theorem offer_counts_attained][Sharp count endpoints]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run offerEnvelopeTest][Exhaustive three-offer completions]]
+· [[https://ipcid.org/evaluation/outros_temas/Manski%20-%20Nonparametric%20Bounds.pdf][Manski, Nonparametric Bounds on Treatment Effects]]
+
+Sum eliminated successes over the two missing roots of each *fixed*
+comparator across all blocks. If the sums are Zk and Zl, the upper bound
+on loss against either direct policy is max(0,4020−Zk,4040−Zl).
+Selecting whichever comparator looks better separately in each block
+would change the comparator in the original study.
+
+**** An archive that fits the original per-campaign budgets
+
+Keep the saturated bought S campaign at 950. Each all-keep root K originally
+consumes or reserves 585 and each all-defer root L uses 469. On a K root,
+certify whether the *other* policy L would succeed. On an L root certify K.
+The worked fixture obtains mK and mL implication-backed offers respectively.
+It uses no forced zeros as an additional source of evidence, no cross-root
+receipt and no newly charged S-row capture. Post-service work uses only
+the originating direct root's slack. The input checkpoint and its immutable
+dependencies must still be available. Retention, inspection and retirement
+must preserve the original scores, horizon and three-unit live tariff on
+every arm. An extra live lookup would price a different policy.
+
+For mK,mL between 6 and 116 the per-archive debt reduces to
+20 × (207 − min(mK,mL)). For example, 100 qualified offers on a
+keep root with five successes rule out at least 95 defer successes.
+On a defer root with six successes they rule out at least 94 keep
+successes. The unobserved score on each S root still has upper bound
+116. Both fixed policies can now score at most 143 per triple (versus
+36 actually earned), giving 2,140 across 20 triples. The Quint fixture
+recovers the original chosen totals, feeds only qualified data into the
+index, and constructs cold alternate scores attaining both direct-root
+ceilings. The 0.220 lower gain continues to come solely from the original
+randomized chosen scores. Alignment supplies no additional trial samples.
+
+| Qualified offers on each K/L root | Upper acquisition loss | Future uses for strict repayment at 0.220 | Additional units per K/L root | Total archive units |
+|-----------------------------------+------------------------+-------------------------------------------+-------------------------------+---------------------|
+| No added evidence                  | 4,040                  | 18,364                                    | 0 / 0                         | 40,080              |
+| 98 / 98                            | 2,180                  | 9,910                                     | 307 / 307                     | 52,360              |
+| 100 / 100                          | 2,140                  | 9,728                                     | 313 / 313                     | 52,600              |
+| 116 / 116                          | 1,820                  | 8,273                                     | 361 / 361                     | 54,520              |
+| 58 / 58 with a private edge per offer | 2,980               | 13,546                                    | 361 / 361                     | 54,520              |
+
+The illustrative price is 1 sealed-index read, plus 3 units per
+attempted offer and per distinct additional dependency record (capture,
+maintenance through retirement, validation). Four shared dependencies are
+charged once per direct root, giving 13 + 3×(attempts + extra edges).
+A compact manifest reuses four already qualified, immutable projections
+for scope/verifier, reach, commit/effect and suffix-input identity. Each offer
+still needs an offer-specific binding and a proof of the implication.
+Those four are a tariff example; a raw state graph can have many more
+dependencies. Repeated use of one retained edge is charged once for its
+lifetime. Failed attempts still cost work. Distinct dependencies,
+scans, qualification, pinning or delayed retirement beyond the quoted
+contract need their actual price. No new digest or inexpensive hash
+by itself establishes semantic equivalence.
+
+With one extra private edge per attempted offer K can afford 58 and L
+78. Buying all 78 on L improves the keep-only upper bound to 2,580.
+It leaves the joint bound at 2,980 and costs 120 extra units per L root
+relative to stopping at 58. A miss on any paid row can similarly make a
+funded quota insufficient. These are attainable example costs and ceilings, conditional on the stated coverage.
+[[file:lean/EntropyBranchGovernor.lean::theorem offer_direct_binding][Which root determines repayment]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run offerCampaignReplayTest][Chosen totals and alternate oracle]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run offerAccountingTest][Paid source receipts and dependency sharing]]
+
+**** Is there enough time before expiry?
+
+With 10,000 comparable funded future uses, strict repayment needs at least
+98 qualified offers on *each* direct root under the equal-per-root fixture.
+At 97 on the limiting side, 10,000 merely ties the bound. With 100 per
+side, losing at most 272 of 10,000 distinct bookings leaves 9,728 uses.
+Losing 273 leaves 9,727 and the same certificate no longer warrants payback.
+Duplicates, stale scopes, ineligible budgets and unguaranteed arrivals
+must be removed before counting surviving uses. This is an expected
+success comparison with the stated statistical coverage on per-use gain.
+The demand guarantee and transfer of that gain to the actually admitted
+uses are separate premises. Selection based on future success would
+invalidate the comparison.
+
+The table excludes sourcing any demand forecast. A pre-existing qualified
+reservation index could be read and billed once on the last L ledger for
+one extra unit at the worked quote (52,601 total in the 100/100 case).
+With fresh enrollment and maintenance at two per booking, even just 10,000
+bookings plus the read cost 20,001 and cannot be funded on that ledger.
+No live booking population, cancellation cap or before-expiry payback
+has been verified. At budget 34, after the three misses, archive lookup,
+three metadata units and a six-unit cold check, only four units remain;
+offer alignment grants no additional fork budget.
+
+Even perfect cross-coverage of all direct roots leaves 1,820. If at most
+8,000 future uses can be funded, repayment at 0.220 requires the loss
+bound to fall below 1,760. Within this calculation at least 61 more
+distinct failures must be certified in *each* comparator's S column across
+the archive. A bought S root already used its full 950, exhausting its budget
+for new capture. A previously paid, scoped action/receipt summary could
+help only with a justified implication for the corresponding offers under
+the full direct schedule, and funding for its validation. Identifying
+such a summary is open.
+[[file:lean/EntropyBranchGovernor.lean::theorem offer_study_residual][Residual study evidence]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run offerExpiryTest][Expiry and budget cutoffs]]
+
+POO therefore needs an immutable join keyed by campaign, offer and
+ordered policy pair. Each join includes its versioned scope, closed chosen receipt and cost,
+the target reach/terminal proof, the dependency manifest with ownership
+and lifetime, and distinct dispositions for paid attempts. A sealed root
+can expose the disjoint veto and implication counts or their known
+per-offer failures. ASCENT checks scope, disjointness and budget, sums by
+fixed comparator, then compares the larger remaining debt with funded uses
+before expiry. Maintaining this graph visits attempted offers and newly
+retained dependencies. The worked single-read query assumes a validated
+aggregate was materialized before the receipts or pins expired.
+
+**** Can the prepaid study checkpoint and tool receipt supply the missing 61?
+
+Use the same 20 enrolled triples, 116 offers per root, chosen scores 25/5/6,
+full direct-root alignment, and the previously quoted 0.220 expected verified
+successes per comparable future campaign. Each bought study (S) has already
+charged or reserved all 950 resource units. Under the audited records the
+additional certified counts on S are *zero for keep and zero for defer*.
+This is a lower bound on what those records warrant. The actual missing
+outcomes are unknown.
+
+| Source available for inspection | What its consumer can establish |
+|---------------------------------+---------------------------------|
+| [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::type History][Paid study settlement]] | 575 pays 425 for 25 executions of each action, 75 to assign/log and 75 to settle. Each receipt checks the study key, slot, chosen action and result. The history keeps issued and terminal slot sets and capped hit/miss counts per action. Settlement buys no proof of a whole unchosen schedule. |
+| [[file:../../server/http-gateway/plan-semantics.ss::(def (capture-prefix budget)][Clause parser]] and [[file:../../server/http-gateway/plan-owner.ss][plan owner]] | The grammar checkpoint covers the budget prefix. The owner records one authorization at clause start, along with the clause, budget, selected quote, revision, resumption and write receipt in the result. A ceiling constrains the selected supplier. An alternative policy could still complete through a different route. |
+| [[file:../../runtime/temporal-causality/store.ss::(def (fact-store-commit-write!][Write ledger]] and [[file:../evidence/plan-revision-http.json][HTTP evidence]] | Two revisions expose six A/B/C rows with three distinct write IDs. B's quote changes while its budget, session, clause and write receipt agree. The store deduplicates by write ID. The file supplies neither membership in these 20 studies nor their two original terminal-verifier contracts. |
+
+Even giving the observer all 75 factual bits, the original chosen scores,
+and the immutable authorizations for every offer leaves an ambiguity.
+Consider two legal executions of the same direct policy. Its verifier
+can accept an alternative route or accept a guarded route with a sufficient
+input cap. Its choice of route under the full direct schedule is unobserved
+on S. In one world both direct policies use the alternative route on every
+S offer. In the other they take the guarded route on the same 61 low-cap
+offers. Each comparator scores 2,320 or 2,259 across S respectively.
+The selected trajectories, receipts and the 25/5/6 totals on each triple
+are identical. The 50 chosen keep/defer failures in an S panel are real
+selected encounters. Transferring any one of them to a whole-policy failure
+needs an implication for that particular offer. Repeating the same write
+across revisions provides no such implication.
+[[file:lean/EntropyBranchGovernor.lean::theorem prepaid_no_credit][Indistinguishability for any sound reader]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run prepaidArchiveWorldsTest][Twenty-root counterexample]]
+
+For a credit on (study root, offer, comparator), POO must expose enough
+already-retained data to bind the original enrollment and offer to its
+clause checkpoint, revision, committed authorization, session, tool,
+arguments and cutoff. ASCENT must be able to derive that every legally
+accepting path of that original complete comparator is blocked by facts
+which remain true through its deadline. A receipt-equivalence proof to a
+known terminal failure is another way to derive the same conclusion. The
+two comparator programs can have different paths. An unguarded accepted
+path, a possible top-up, a mismatched input, or an unresolved dependency
+leaves that column open. Deduplicate by enrolled root and offer *within
+each fixed comparator*. A valid pair of proofs can reuse the same physical
+write in the two columns. A new revision of it cannot create another offer.
+
+The minimum semantic information is the ability to exclude every compatible
+success for that particular policy and offer. A particular storage layout
+or a full KV trace is unnecessary for the cap witness. POO may share the
+enrollment, original policy and verifier across offers, retaining only their
+bindings and the distinct qualifying offer identities until the summary seals.
+
+The positive fixture fixes the policies before settlement. Every accepting
+keep path requires a cap of at least 6, or sequential checks of 4 and 7.
+Defer requires 5. The input cap in the receipt is immutable. A cap of 3
+eliminates both successes, even if their eventual execution paths diverge.
+Nineteen study roots have three such inspected offers and the last has four.
+All candidates lie among the original 75 panel slots. Changing only the
+last paired cap to 5 preserves the keep exclusion and removes the defer
+exclusion. The HTTP example has no evidence that these were its registered
+programs. Installing these guards retrospectively would change the policy
+whose gain was estimated.
+[[file:lean/EntropyBranchGovernor.lean::theorem prepaid_forced_failure][All legal completions criterion for the guard language]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run prepaidCustodyTest][Stale rows, duplicate delivery and open paths]]
+
+***** Who can pay to read it?
+
+With origin-billed reads, S cannot afford even a one-unit lookup. The
+following *conditional* reader quote assumes S incurred all original
+capture, indexing and retention charges, and that its immutable records
+are already independently addressable by a reader with existing rights.
+The enrolled offer addresses must be known without a search, and the complete
+policy covers already available at the quoted cost. L uses its own open
+ledger strictly after the relevant services finish, before archive expiry.
+The last L also has to remain open through the final block. No capture,
+pin extension, source-side lookup, fresh path analysis, or unselected
+execution can be billed to S. Without that storage and lifetime contract,
+the source-only result applies.
+
+The original S ledger is 2 reserved + 3 metadata + 1 index read +
+60×6 for the screen + 575 for the panel + 9 for subsequent service = 950.
+Full direct-root alignment costs each direct ledger 1 + 3×(4+116) = 361.
+K consequently starts this review at 585+361 = 946 and L at 469+361 = 830.
+
+| Charged on the reader | Units in the worked tariff |
+|-----------------------+----------------------------|
+| Open and close one local review | 1 enrollment/scope read, 2 original policy reads, 2 cover checks and 1 local summary seal = 6 |
+| Inspect one candidate for both comparators | 1 checkpoint read, 1 committed receipt read, 2 membership checks/updates and 2 policy validations = 6. Charge misses, duplicates and wrong revisions too. |
+| Final reader | Per root, 1 summary read, 1 source membership check, 1 scope/seal validation. Add 1 decision = 61 across 20 roots. |
+
+| Concrete ledger | Previous total | Attempted offers | Additional charge | Final total |
+|-----------------+----------------+------------------+-------------------+-------------|
+| Every S | 950 | 0 source reads | 0 | 950 |
+| Every all-keep K | 946 | 0 | 0 | 946 |
+| First 19 all-defer L | 830 each | 3 each | 6 + 3×6 each | 854 each |
+| Last L, including reduction | 830 | 4 | 6 + 4×6 + 61 | 921 |
+| All 60 ledgers | 54,520 | 61 paired inspections | 20×6 + 61×6 + 61 = 547 | 55,067 |
+
+Reading an already qualified demand certificate once would take the last L
+to 922 and the total to 55,068. The quote is in formal resource units.
+Without a candidate index the ordinary L ledgers can fund at most 19 attempts
+each, and the last at most 8 after reserving reduction. This covers at most
+369 of 2,320 offers. Even knowing that 61 qualifying rows exist somewhere
+would not guarantee finding them. The aggregate counts and a local O(1)
+tariff require deduplication state, valid scope and retention through the
+last read. Additional lookups, scans or lifetime costs must be priced before
+using the positive example. If the guard cannot be established at opening,
+the Governor can stop there.
+[[file:lean/EntropyBranchGovernor.lean::theorem prepaid_reader_capacity][Per-reader capacity]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run prepaidRepaymentTest][Priced 60-ledger witness and negative controls]]
+
+***** Does 8,000 repay the acquisition?
+
+Let k and l be additional distinct forced failures on S for keep and defer.
+The remaining loss is at most max(0,1820−k,1820−l). Strict repayment needs
+0.220 times the number of qualified, funded uses to exceed this upper bound.
+The audit fee is a resource charge. It affects which evidence fits on each
+ledger. It does not convert one resource unit into one verified success.
+
+| Additional keep / defer exclusions | Loss upper bound | Expected margin at 8,000 | First strict use at 0.220 |
+|------------------------------------+------------------+--------------------------+---------------------------|
+| 0 / 0 warranted on the audited records | 1,820 | −60 | 8,273 |
+| 61 / 60 in the one-cap variation | 1,760 | 0 | 8,001 |
+| 61 / 61 in the two-guard fixture | 1,759 | +1 | 7,996 |
+
+The same arithmetic holds upon exchanging keep and defer. It freezes the
+prior conservative gain and assumes qualified direct-root coverage, its
+statistical transport and enough distinct funded uses before expiry.
+Neither the 61/61 production archive nor the bookings are established here.
+[[file:lean/EntropyBranchGovernor.lean::theorem prepaid_payback][Exact 8,000-use threshold]]
+· [[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml::requirement def PrepaidStudyReview][SysML contract]]
+
+**** Can the 575 settlement index unknown candidate locations?
+
+Freeze the same 20 study roots (S), the original all-keep (K) and all-defer
+(L) programs, 25/5/6 chosen successes per triple, and full direct-root
+alignment. Each S campaign serves a 75-slot panel within its 116 offers.
+An index built at panel settlement can cover at most those 75 slots.
+Across the 20 campaigns this gives 1,500 indexable slots and 820 later
+offers outside its coverage. The current source-supported additional counts
+are still 0/0. The calculation below tests whether a different representation
+of the same paid settlement could discover both sets of failures.
+
+***** What would POO have to materialize?
+
+The existing =receive= admits a chosen receipt keyed by study, slot and arm.
+It updates terminal membership and capped per-arm hit/miss counters. Moving
+the immutable caps among the slots can change every useful address while
+leaving that entire chosen history unchanged. The tool store records
+authorizations under =write_id= and preserves write order. Fetching a known
+write by ID and finding *all* settled offers below a cap are different
+queries. The inspected settlement has no binding between those tool writes,
+panel slots and an addressable cap index.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def receive][Chosen settlement fields]]
+· [[file:../../runtime/temporal-causality/store.ss::(def (fact-store-commit-write!][Write insertion and deduplication]]
+
+The worked index has a single bucket for immutable authorization caps below
+6. On each admitted settlement, join the enrolled (root, slot) to its exact
+clause/checkpoint revision and committed tool receipt, including the tool,
+session, arguments and time. Append the slot to the bucket once when it
+qualifies. Retain the slot-to-source binding, the frozen index predicate,
+scope, completeness of the 75 distinct settlements, vector length, and an
+independently readable immutable snapshot through the agreed expiry. These
+can share the existing enrollment and terminal membership. The reader needs
+no list of locations supplied by the experimenter. The formal snapshot
+supplies the current slot's input at settlement. The producer makes no reads
+of other slots at that step.
+
+ASCENT binds both original complete terminal contracts and rechecks the actual
+cap for every returned slot. In this witness all accepting K paths need 6 or
+both 4 and 7, and all accepting L paths need 5. A cap below 5 excludes both
+outcomes. A cap of 5 excludes K alone. An accepting bypass or a mutable cap
+breaks the inference unless its own evidence rules it out. Lean proves the
+online membership update for an arbitrary predicate and the complete-coverage
+criterion for these two particular guards. A new policy pair needs its own
+coverage proof for the chosen bucket. A subset can still yield sound individual
+credits if the original verifier rejects all legal completions for those offers.
+[[file:lean/EntropyBranchGovernor.lean::theorem settlement_post_update][Streaming membership]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem settlement_guard_index][Qualification against the original policies]]
+
+***** Can the source afford to build and maintain the index?
+
+S has 375 other charged/reserved units and pays 425 for the chosen services,
+75 for assignment and 75 for settlement. Thus 875 is already committed
+outside settlement. At most 75 units remain for the *entire* settlement,
+including any index. Even one extra unit on the original contract exceeds
+950. For an illustrative add-on costing 1 to create, 1 to bind/classify
+and 1 to update per row, 1 to seal and 1 for retention/release, the surcharge
+is 153. The panel would cost 728 and the source would need 1,103. No other
+root can pay a source-side charge in this comparison.
+
+To exhibit the price boundary, consider a *prospective, hypothetical*
+replacement quote denominated in hundredths of the original unit.
+
+| Work charged to one S source | Hundredths |
+|------------------------------+------------|
+| Create the scoped posting and directory | 100 |
+| Per attempted settlement | 60 chosen-state update + 12 membership/deduplication + 12 validate and classify the bound immutable input + 12 maintain the posting = 96 |
+| Seal the original scope and count | 100 |
+| Retain the posting and referenced data through the last reader, including release | 100 |
+| Total on a clean stream of 75 | 100 + 75×96 + 100 + 100 = 7,500 |
+
+At every prefix of n attempts, accrued work plus the remaining reserved
+settlements and close costs equals 7,500 hundredths. Even one extra hundredth
+exceeds the source ceiling. A repeated delivery among the 75 paid attempts
+uses its fee and leaves at least one distinct slot missing. Such a root
+cannot seal a complete index. A 76th validation would need new funding.
+Under this quote the panel still charges 575 and S still closes at 950.
+The fractions exhibit the required savings in the original operation. No
+current tariff establishes those savings or includes retention and local
+reader rights. If the billing system requires integer charges, the supplier
+would have to qualify the same 75-unit bundle. The prefix test compares
+chosen receipts and history on the synthetic stream. Transfer of the existing
+gain also requires the real enrollment, observations, decisions, reservations,
+service deadlines and policy law to hold under the replacement.
+[[file:lean/EntropyBranchGovernor.lean::theorem settlement_source_frontier][General source price ceiling]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run settlementIndexCustodyTest][Reverse delivery, moved caps, missing and duplicate receipts]]
+
+***** Same offers and policies, different discovery costs
+
+The blind reader keeps the original 6-unit open/close cost and pays 6 per
+probe, including an empty result. The indexed reader pays the same 6, plus
+1 for the bucket lookup and 1 for the end/cutoff check even on an empty
+bucket. Each visited posting costs 1 to enumerate and 6 for two raw reads,
+two per-comparator membership checks and two verdict validations. The
+directory exposes its funded length so a reader can stop before visiting
+unaffordable entries. A duplicate or invalid locator still costs 7. Both
+methods reserve the same 61 on the final L to read, deduplicate and validate
+all 20 summaries and record the decision. K remains at 946 in both.
+
+| Reader or archive | Blind scan | Settlement index at the replacement quote |
+|-------------------+------------+-------------------------------------------|
+| First 19 L ledgers | 19 probes each, 950 each | One empty at 838, three with 4 entries at 866, fifteen with 3 at 859 |
+| Final L, including reduction | 8 probes, 945 | 4 entries, 927 |
+| All 60 ledgers, including S and K | 54,520 + 20×6 + 369×6 + 61 = 56,915 | 54,520 + 20×8 + 61×7 + 61 = 55,168 |
+| Additional certified K/L failures in this fixture | 0/0 | 61/61 |
+
+Quint runs the two readers on the same settled caps, original policy programs
+and chosen history. The maximal blind prefix probe misses all 61. More generally
+any adaptive search has an all-miss execution. Placing the 61 in unvisited
+slots gives the same observations and later probe decisions (fix the random
+seed for a randomized search). Even if all 369 distinct probes land inside
+the panel, 1,131 panel slots remain unseen. With only a total-count lower
+bound H on panel failures for a comparator, the worst-case guaranteed number
+of sightings is max(0,H−1,131). To force
+61 sightings from that bound alone requires H of at least 1,192. Over all
+2,320 offers the corresponding threshold is 2,012. This is a worst-case
+guarantee, with no sampling or arrival distribution assumed.
+
+The index finds moved candidates without changing its query, including
+candidates at slots 0 and 74. At these prices an ordinary L can validate at
+most 16 postings and the last L at most 7. If all 61 are on one ordinary
+root, the same traversal certifies only 16 there. If all candidates are in
+the 41 post-panel offers of each root, the panel index can return empty
+despite genuine failures. The 61/61 example requires enough covered, valid
+entries on individually funded readers. Relative to the previous known-address
+reader the unknown-location index costs 101 extra units (40 directory/end
+checks and 61 enumerations).
+[[file:lean/EntropyBranchGovernor.lean::theorem settlement_blind_transcript][Adaptive indistinguishability]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run settlementBlindSearchTest][Blind and indexed readers on identical offers]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run settlementIndexedRepaymentTest][Empty, mixed and overloaded readers]]
+
+At the previously quoted 0.220 per comparable funded use, 8,000 uses yield
+1,760 expected successes. With the existing evidence, residual loss is at
+most 1,820 and the margin against that bound is −60. With the affordable
+61/61 indexed witness it is at most 1,759 and the margin is +1. Changing
+one cap from 3 to 5 gives 61/60 and exactly breaks even. The resource
+prices and the success margin have different units. The result is conditional
+on the original gain transferring and on enough bookings before expiry.
+[[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml::requirement def IndexedStudySettlement][SysML settlement and reader contracts]]
+
+**** Can the original settlement certify 61 failures concentrated on one root?
+
+Keep the original one-unit price for each of the 75 chosen settlements.
+The other 875 units on a bought root S are already charged or reserved.
+The former 0.96 replacement quote plays no role here. Under the inspected
+contract the additional certified failures on S are 0 for all-keep (K)
+and 0 for all-defer (L). A compact summary changes this conclusion only
+if its inputs, authority and lifetime have already been paid for, or if
+an independently funded reader can derive it from those inputs.
+
+***** Which original operations can be reused?
+
+| Operation | What the original receipt actually covers | Additional work for a verifiable summary |
+|-----------+-------------------------------------------+------------------------------------------|
+| Admit and deduplicate | =receive= checks the study key, assigned action and issued-but-unsettled slot, then inserts the slot in the terminal set. | The same atomic first admission can gate *both* comparator increments on that slot. An asynchronous second delivery needs its own replay protection or a qualified common transaction. |
+| Update chosen counts | The chosen action's hits and misses saturate at two. The full panel in the favorable fixture still costs 575. | Bind original authority to the slot, classify it under each original full policy, and accumulate unsaturated counts or equivalent evidence. Old chosen counters have a different meaning. |
+| Build an index | The terminal set identifies which chosen slots settled. The write store indexes committed tools by write ID. | A new cap index, posting list, packed conversion or per-slot join has a positive marginal charge unless that exact data and binding already exist in the original paid plan. A pair of aggregate counters needs no posting list if first admission and the complete verifier inputs are available together. |
+| Seal | A full terminal set establishes panel completion in its original scope. Commission sealing folds chosen campaign scores into the prefix and clears the mutable return map. | Publishing an independently verifiable root containing both comparator counts and their provenance is a new effect. An original, externally readable closure can supply completion; its existence and scope must be demonstrated. |
+| Retain and read | A committed clause authorization can be reused for the same original effect. | A later reader needs access through reduction to the enrolled input, its independent authority and closure. A live handle, write ID or earlier pin supplies only its own guaranteed lifetime. Reader lookups and checks debit L. |
+
+Match receipts by owner, revision, slot, effect and sufficient paid lifetime.
+Mark the same obligation once, retaining all 75 original charges. If E is
+the sum of positive prices on distinct uncovered source operations, S costs
+875 + 75 + E. It fits exactly when E = 0. For example, even after reusing
+the first-admission check, pricing setup, seal and pin at one apiece plus
+one join and one new update on each of the 75 slots gives E = 153 and
+S = 1,103. These unit add-on prices are illustrative; the zero-headroom
+result applies at any strictly positive marginal price.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def receive][Original settlement]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def sealCommission][Chosen prefix sealing]]
+· [[file:../../server/http-gateway/plan-owner.ss::(def (start-clause!][Per-clause tool authority]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem summary_shared_freshness][One admission suffices for both counters]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem summary_original_budget][Original price boundary]]
+
+***** What would let ASCENT verify a compact summary?
+
+For any visible summary, granting 61/61 is sound exactly when *every*
+execution consistent with that summary has at least 61 distinct failures
+for each fixed comparator. In the concentrated fixture, altering only the
+authorization at slot 56 from 3 to 5 preserves the chosen history, complete
+terminal set and the first 16 inspected caps. It changes the correct pair
+from 61/61 to 61/60. Counting twice, returning a naked pair, or hashing
+a pair supplied by the same producer leaves that ambiguity. With even an
+available paid posting, the previous row-by-row reader could afford at most
+16 validations on an ordinary L or 7 on the L responsible for reduction.
+[[file:lean/EntropyBranchGovernor.lean::theorem summary_joint_warrant][Exact criterion over compatible executions]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run summarySubstitutionTest][One-slot change, replay, expired rights and forged claims]]
+
+One conditional witness avoids creating any new object on S. Suppose the
+*original authoritative plan input* already stores each immutable cap as
+four bits, in four 64-bit words per group of slots. The enrolled schema
+maps the first group to slots 0–63 and the second to slots 64–74. Independent
+original authorizations commit the four literal words for each group under
+the enrolled root, policy scope, revision, layout and deadline. The original
+terminal coverage and reader rights survive to the archive read. In this
+witness all of these are outputs of the original paid service. Turning
+ordinary per-clause receipts into this representation on S would invalidate
+that premise and incur a charge. The retained HTTP sample has six clause
+rows across two revisions and three distinct committed writes. Each write
+authorizes one clause and budget. It supplies no group authority for the
+study. [[file:../evidence/plan-revision-http.json][HTTP revision evidence]]
+
+POO can expose a view of those existing objects. L constructs the two counts
+and pays to seal them. ASCENT reads the authority independently of the view,
+checks the group addresses and compares each of the four words. Let b0 be
+the low bit plane and m the word of valid, settled slots. For the two original
+guards, keep requires a cap of at least 6 and defer at least 5. The following
+word operations therefore compute the two sets of forced failures.
+
+#+begin_example
+K = m & ~(b3 | (b2 & b1))
+L = K & ~(b2 & b0)
+#+end_example
+
+Population-count the two masks and add across the two disjoint groups.
+Lean verifies the bitwise verdict for every bit pattern in an admitted word
+and relates the population count to the original guard semantics. The slot
+mapping counts each valid offer once, including offers scattered across both
+words. The second mask excludes 53 padding lanes. Another original encoding,
+a mutable cap, an override or a different accepting policy path needs its
+own qualification. The proof requires neither new model weights nor a claim
+that a producer signature, by itself, certifies the aggregation.
+[[file:lean/EntropyBranchGovernor.lean::theorem summary_word_verdict][Word comparison against both programs]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem summary_count_exact][Word count refinement]]
+
+***** Concentrated evidence on the final reader's ledger
+
+The worked integer reader tariff charges 9 fixed units. Six cover enrollment,
+two policy reads, two original path-cover checks and sealing the local result.
+One covers the authoritative directory, scope, expiry and access check. Two
+read and check the original terminal membership words. Per group, charge
+4 candidate word reads, 1 receipt header read, 4 authorized word reads,
+1 address/scope check, 4 word comparisons and 11 arithmetic operations
+(4 operations for K, 3 more for L, 2 population counts and 2 additions).
+This totals 25 per group and 59 per L, including a valid root yielding zero
+failures. A failed header check charges 9. A mismatch discovered during the
+two-group comparison charges the full 59 and grants no credit. These are
+formal resource quotes for fixed-size operations. A source lookup, new pin
+or proof construction cannot be hidden in them.
+
+| Ledger | Work and ending balance |
+|--------+-------------------------|
+| Each of 20 bought S roots | 875 + original 75 = 950; no fresh index, seal or pin |
+| Each of 20 K roots | 946 |
+| First 19 L roots | 830 + 9 + 2×25 = 889 each |
+| Final L, with all 61 on its own S counterpart | 830 + 9 + 2×25 + 61 for the archive reduction = 950 |
+| All 60 ledgers | 54,520 + 20×59 + 61 = 55,761 |
+
+The final reader can pay at most 25 per group at this fixed overhead. A
+one-unit increase *per group* would require 952. The quote includes the
+existing archive reduction and assumes the stated 8,000 comparable funded
+uses; there is no headroom on the final reader for a new demand lookup.
+Quint compares the counts with an independent scalar oracle, moves the
+dense root between an ordinary block and the final block, and checks duplicate
+roots, missing terminals, swapped words, changed verifier, out-of-range caps
+and expired retention. No chosen outcome or new training observation is
+added by this review.
+
+| Evidence on the concentrated root | Excluded K/L | Remaining loss upper bound | Expected margin at 8,000 × 0.220 |
+|-----------------------------------+--------------+----------------------------+----------------------------------|
+| Present source evidence | 0/0 | 1,820 | −60 |
+| Original compact authority, one changed cap | 61/60 | 1,760 | 0 |
+| Original compact authority, both guards reject all 61 | 61/61 | 1,759 | +1 |
+
+The numerical witness separates the cost of checking a summary from the
+evidence that it was available at the original price. The latter, the real
+reader tariff and funded bookings before expiry remain open in Dev.paper.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run summaryConcentratedTest][Concentrated archive and all 60 ledgers]]
+· [[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml::requirement def ConcentratedSettlementSummary][SysML settlement summary contract]]
+
+**** Which individual clause authorizations survive until the final review?
+
+Remove the packed-input and prepaid-retention premises. Keep the 61
+potentially decisive offers on the last bought study root S, its original
+75-slot panel, and the 950-unit cap on each of the 60 ledgers. In the study
+fixture the last source commits at logical time 39 and the review is at 40.
+HTTP plan revisions and Unix commit times belong to a different clock.
+
+***** Source evidence and the ends of its lifetime
+
+The offline Lean check reads the existing HTTP artifact. It compares both
+three-row publications with the before/after write journals, verifies plan
+and clause identities, budgets, tool, commit time and arguments, and counts
+distinct write IDs. Both revision replies report three tool calls in total.
+
+| Authorized clause | Revision 1 to revision 2 | What the same write establishes |
+|-------------------+--------------------------+---------------------------------|
+| A, budget 300 | Q to Q, checkpoint revision stays 1 | One authorization for A under this plan |
+| B, budget 200 | Q to S, resumed from revision 1 | The same budget authorization survives supplier substitution |
+| C, budget 200 | R to R, checkpoint revision stays 1 | One authorization for C under this plan |
+
+The six published rows and both copies of the journal describe three
+distinct external writes. The stored receipt fields are write ID, request
+(clause) ID, session (plan) ID, tool, commit time and arguments. No field
+buys custody through the final study round, maps this plan to the enrolled
+panel or declares the terminal rules of both direct policies. The captured
+JSON remains readable as evidence about this API run. Its coverage is A/B/C.
+[[file:../evidence/plan-revision-http.json][Captured publications and tool journals]]
+· [[file:../../server/http-gateway/plan-owner.ss::(def (start-clause!][Authorization issuance]]
+· [[file:lean/EntropyBranchGovernor.lean::private def scalarHttpEvidence][Offline artifact check]]
+
+| Event before the final read | Availability in the audited gateway |
+|-----------------------------+--------------------------------------|
+| Client disconnects or a quote changes | The semantic owner keeps the plan/revisions and embedded receipt rows. The native owner retains each current resumption handle. The separate write journal still contains the original writes. |
+| Plan is closed, or its owner becomes unavailable | Close removes the plan and native cuts. After an owner failure the plan API returns 503. The gateway's live write journal can still return the budget write. A scoped slot-to-clause binding and both verifier implications would have to come from a separately available source. |
+| Facts are reset | The default reset preserves writes. With =clear_writes=1 the journal is cleared. That reset does not delete the embedded receipt in an independently live plan revision. |
+| Gateway restarts, or close and write clearing both occur | A new server initializes an empty fact store. Neither live access path guarantees recovery of the old pair. A copy captured before loss may still qualify for its own bound scope and lifetime. |
+
+An authorized read that succeeds at time 40 can use what it actually sees.
+An advance guarantee needs an enforceable lifetime and reader rights. The
+HTTP exercise opens a new connection per request, checks further updates
+through revision 4 in its code, closes both plans in cleanup and expects a
+404 on the closed plan. The archived JSON publishes revisions 1 and 2.
+The write-list endpoint enumerates the journal across sessions. Its test
+filters by plan on the client. The different paths have different costs
+and lifetimes even when they contain the same write. The POO graph indexes
+which clauses read a changed quote; that lookup does not certify which of
+the enrolled study offers would fail.
+[[file:../../server/http-gateway/plan-semantics.ss::(def (dispatch req)][Revision lookup and plan close]]
+· [[file:../../runtime/temporal-causality/store.ss::(def (fact-store-reset!][Fact and write clearing]]
+· [[file:../../server/http-gateway/main.ss][Server initialization]]
+· [[file:../../t/integration/http/revise_plan.py][Client lifecycle and historical assertions]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run scalarReceiptCustodyTest][Live, cleared, expired and retained paths]]
+
+***** Minimum charge and its owner
+
+*Source.* Buying the 575 panel leaves S at 950 after its other obligations.
+Reading an available, already authorized local copy need not cause a new
+source debit. Any new source-side capture, export, pin, scope binding or
+extension must be bought before loss. There is no quoted source price for
+such a lease in the audited API. If the missing work costs P, the required
+balance is exactly 950+P. Even one additional integer unit needs 951.
+One lease on a complete plan could cover many rows if it actually guaranteed
+the required objects and access. If separately priced at one unit per missing
+row, 61 missing extensions need 61 on S (1,011 total), or 75 for the full
+panel (1,025 total). These conditional invoices cover retention only.
+Keeping bytes cannot create a missing enrollment or retroactively change
+the original verifier. Paying later cannot recover the only lost copy.
+If L already lawfully received the original response and keeps its own
+copy, reader-local storage and verification debit L. No source-side lease
+is required for those bytes. The source must still pay any new work it
+performs to export or preserve additional bindings.
+
+*Reader.* Give the last L every advantage: zero new source charges, a
+qualified slot map and original guards, live authority and no extra HTTP
+search/transfer fee. Keep the prior scalar tariff, where opening and sealing
+cost 6, each attempted slot costs 6 (two evidence reads, two comparator
+membership updates and two verdict checks), and combining 20 root summaries
+costs 61 on the final L. The six-unit inspection checks both policies on
+one slot. A duplicate, stale row or miss consumes the same fee. Where the
+published receipt is inline, the two items can travel in one HTTP response.
+Actual list traversal and serialization have no documented price here.
+
+| Last L, starting at 830 | Review charge | With the 61-unit reduction | Excess over its cap |
+|-------------------------+---------------+-----------------------------+---------------------|
+| 8 inspections | 6 + 8×6 = 54 | 945 | 0, with 5 unused |
+| First 61 inspections all certify both exclusions | 6 + 61×6 = 372 | 1,263 | 313 |
+| All 75 needed for 61 paired exclusions | 6 + 75×6 = 456 | 1,347 | 397 |
+
+Thus the favorable scalar path requires another 372 on the reader above
+its balance and reduction reserve; it has only 59 available for that work.
+If its local storage, transport and other new reader work cost R units,
+the final reader can admit n attempts exactly when 6n + R ≤ 53 under this
+tariff. Five units remain after eight attempts.
+Even removing the entire reduction leaves 1,202 on the dense reader for
+61 favorable attempts. A nonfinal L can afford 19. Other roots' slack
+does not pay the dense root's charges under the registered protocol.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def openPaid][Source and reader identities fixed at enrollment]]
+
+For the 8-inspection example each S uses 950, each K uses 946, each of
+the first 19 Ls seals a zero-credit review at 836, and the last L uses 945.
+The total is 54,749. Replacing 8 by 61 favorable inspections gives 55,067
+across all 60 ledgers, exactly the total of the earlier known-location,
+distributed example. Concentrating the same work makes the final L exceed
+its limit by 313. The archive reducer rejects this budget violation.
+
+There is a price-independent *observation* lower bound. With independent
+per-offer caps, assign every unread slot a permissive cap while preserving
+the observed transcript. A sound lower bound on exclusions cannot exceed
+the number of individually observed, distinct qualifying slots. Even if
+we price a scalar observation at one unit and make every other local check
+free, 830 + 61 observations + 61 reduction = 952. This sensitivity bound
+uses the registered reduction and the stated unit floor. Batching HTTP
+requests does not establish a new tariff. If positions are unknown, fourteen
+permissive observations can arrive first, then sixty exclusions. The last
+slot can independently change 61/61 to 61/60. One has to inspect slot 75
+in that placement. The adverse trace does not use privileged knowledge of
+candidate locations in the reader.
+[[file:lean/EntropyBranchGovernor.lean::theorem scalar_receipt_query_floor][Information floor]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem scalar_last_pivot][Unseen final offer]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem scalar_separate_ledgers][Per-owner budget condition]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run scalarReceiptInvoiceTest][Tight invoices and rejected over-budget books]]
+
+***** 8,000 funded uses
+
+At the frozen lower gain of 0.220, these uses cover 1,760 expected
+successes against the previous 1,820 acquisition-loss ceiling. On the
+audited records there are *zero* qualifying last-round exclusions in
+either column, giving a margin of −60 against the bound. In a more
+favorable scalar world with both verifier contracts and live enrolled rows,
+spending 945 on the final L can confirm at most 8/8; the margin is still
+−52. The 61/61 case would give +1 but its minimum scalar invoice breaches
+950. These margins express what the evidence certifies about expected
+success, not a measurement of actual deployment outcomes. No production
+engine execution or new demand forecast enters the comparison.
+[[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml::requirement def ScalarReceiptHorizon][SysML custody and budget contract]]
+
+**** Can early books verify a last-round source after their own block closes?
+
+The original enrollment pairs the L reader of block b with the bought S
+source of that same block. The study watermark seals chosen scores and
+clears the block's return map. No cross-block read grant or spendable
+late-job reservation appears in either that transition or the archived
+HTTP records. A remaining balance by itself supplies neither right. On
+that evidence ASCENT can credit 0 additional exclusions on each
+comparator. Even granting the last local reader every assumption in the
+preceding scalar quote only permits eight inspections.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def openPaid][Original reader/source binding]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::pure def sealCommission][Block closure]]
+· [[file:../evidence/plan-revision-http.json][Observed individual receipts]]
+
+***** A prospective schedule with independent account and evidence lifetimes
+
+Use zero-based block numbers. For a prospective study the owner must
+authorize L8 to receive the ordinary final S publication and to delegate
+bounded access. This requires an already emitted, addressable panel and
+its enrolled slot-to-clause map. A new export, lookup or retention debit
+on S immediately exceeds 950. A new authorized subscriber that changes
+service costs, scheduling, chosen outcomes or future policy behavior
+requires requalification of those quantities. The archived A/B/C
+responses establish none of these study-specific permissions.
+
+At time 17 L8 accepts the subscriber mandate. At 19 L9 registers as
+dispatcher and freezes the partition. At times 21, 23, …, 35 each L10–L17
+registers on its own still-open account. The source key at registration
+is (study, block 19, bought role, revision). Its concrete root comes
+from the original assignment at publication. No receipt or future score
+enters the allocation. Slot i in 0–74 belongs to L(10 + i mod 8), even
+when the slot is empty or favors neither exclusion.
+
+At 39 L8 receives the original scalar pairs and L9 delivers each stripe
+to its enrolled reader. At 40 the workers check the pairs and return
+authenticated results. The earlier original score books can seal on their
+own schedule. Their named job reservations remain redeemable through 40
+inclusive. Access to the data and availability of its payer are separate
+checks. A verifier that finishes at 39 can close its own account then if
+its authenticated return is still readable by the final L at 40. The
+reducer needs its own open account and return access at that time.
+Quint exercises expiry of each right independently, early completion,
+late registration, premature consumption and a delivery to the wrong reader.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run shardLeaseTest][Registration and authority]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run shardScalarReplayTest][Transfer and deadline checks]]
+
+POO would need to preserve the following relationships to support this decision.
+
+| Record | What ASCENT can establish from it |
+|--------+-----------------------------------|
+| Frozen study, source role, assignment-to-root binding, revision, original policy pair and its two path covers | Each verified cap excludes success on all accepting paths of the corresponding original policy for this offer. |
+| Subscriber and delegation authority, reader identity, slot assignment, verifier version, recipient role and access horizon | A worker can inspect precisely its assigned scalar pairs and seal its result for the intended reducer. |
+| Registration time, local closing event, payer, reserved amount, debits and spending deadline | Each operation has a live payer at execution time. A prior score seal or an unused balance cannot serve as a late debit authorization. |
+| Addressed checkpoint and tool receipt, request/plan/write identity, arguments, custody at handoff | A missing or mismatched row consumes an attempted inspection and produces zero credit for that slot. |
+| Authenticated verifier result bound to source, revision, worker and stripe, exact visited slots and separate K/L verdicts, paid return lifetime and consumed return IDs | The reducer checks distinct stripes, inserts each slot at most once per policy and contributes exactly one summary for S19 to the 20-root archive. |
+
+The formal return mailbox authenticates the enrolled verifier as writer.
+The verifier mints its result from individually validated rows. A naked
+pair of counts, or authentication of an arbitrary untrusted counter,
+provides no proof of this derivation. The two 75-slot membership sets
+are bounded results created by the paid readers. The input remains
+individual clause and tool receipts throughout.
+[[file:lean/EntropyBranchGovernor.lean::theorem shard_delivery_count][Coverage for arbitrary verdicts]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem shard_replay_flag][Replay invariance]]
+
+***** A separate invoice for every job
+
+All prices below are explicit study units. The schedule assumes the work
+finishes by the stated logical deadlines. The elapsed-time quote buys
+one unit per tick for reserving the job and its bounded custody. The
+source performs only its ordinary publication. If the receiver must scan
+116 rows at one unit each to extract 75, its L8 bill rises from 937 to
+978. An indexed or naturally panel-addressed ordinary reply matters.
+
+| Account | Charged operations | End |
+|---------+--------------------+-----|
+| Every S and every K | Original purchase and scoring on S, original direct K comparison on K | 950 and 946 |
+| L0–L7 and L18 | Original 830 plus 6 for their own local zero-credit review/seal | 836 each |
+| L8, subscriber | 836 + 3 (accept scoped mandate, open inbox, seal custody) + 23 ticks + 75 scalar captures | 937 |
+| L9, dispatcher | 836 + 3 (bind delegation, freeze route and return address, close) + 21 ticks + 8 grants + 75 addressed sends | 943 |
+| L10–L17, verifiers | 836 + 9 fixed + (19,17,15,13,11,9,7,5) ticks + 8 per assigned slot, with widths (10,10,10,9,9,9,9,9) | 944, 942, 940, 930, 928, 926, 924, 922 |
+| L19, reducer | 836 + 2 (open roster, seal last source contribution) + 8 × 6 per return + 61 for the 20-root reduction | 947 |
+| All 60 accounts | Original 54,520 plus 1,207 in local and delegated review charges | 55,727 |
+
+The worker's 9 fixed units cover registration and escrow booking (2),
+source enrollment, two original policies and their two path covers (5),
+and sealing and returning its result (2). Its 8 per slot cover delivery
+receipt and duplicate detection (2), the checkpoint and tool receipt
+reads (2), two verdicts (2), and two membership updates (2).
+The last L charges six per admitted return for receipt, verifier
+authentication, checking bound scope/stripe, deduplication, and combining
+the two columns. The tariff treats those as fixed-size operations on this
+75-slot domain. The final 61 is the original three checks per source plus
+one decision. Workers receive no credit on their own historical sources.
+A fee paid from a reservation consumes it once. The outstanding remainder
+and amount already consumed must together stay within that book's limit.
+[[file:lean/EntropyBranchGovernor.lean::theorem shard_spend][Reservation conservation]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem shard_per_book][All reader invoices]]
+
+***** When the 575 purchase repays
+
+The three complete fixtures use identical registrations, addresses, fees
+and chosen scores. Only the immutable input caps differ. Incoming worker
+results may be reordered. A duplicate raw delivery consumes one of the
+shard's attempts. An incomplete stripe is refused by this reducer. A
+duplicate return also pays the six-unit check and contributes zero new
+credit. This quote funds eight return attempts. In the tested sequence
+L10 arrives twice and L17 arrives ninth. The ninth attempt is refused
+before spending, and seven genuine exclusions per column remain uncounted.
+A ninth paid attempt would put L19 at 953. The successful schedule requires
+a complete first delivery per stripe, or an independently funded way to
+eliminate duplicate deliveries before they consume this allowance.
+
+| Evidence available to the reducer | Excluded K/L | Loss upper bound | Certified expected margin at 8,000 |
+|-----------------------------------+--------------+------------------+------------------------------------|
+| Current source and enrollment | 0/0 | 1,820 | −60 |
+| All new rights, all 75 read, no rejecting caps | 0/0 | 1,820 | −60 |
+| Dense fixture, one duplicated return delays L17 | 54/54 | 1,766 | −6 |
+| Dense fixture, one cap accepts the later policy | 61/60 | 1,760 | 0 |
+| Dense fixture, all eight verifiers return in budget | 61/61 | 1,759 | +1 |
+
+The accounting units enforce feasibility on each owner. The repayment
+calculation uses expected successes. It retains the historical acquisition
+loss ceiling, comparable per-use lower gain of 0.220 and 8,000 distinct
+funded uses before expiry. At 61/61 the first strictly positive integer
+reuse count is 7,996. Rights, prices, live bookings and comparable gain
+under a new enrollment still require evidence before spending 575.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run shardConcentratedRepaymentTest][Whole campaign with actual scalar checks and original reduction]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem shard_repayment][Strict payback threshold]]
+· [[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml::requirement def RegisteredScalarReaders][SysML contract]]
+
+**** What if a verifier's return is duplicated, reordered or late?
+
+Give each of the eight enrolled verifiers one addressed POO return cell.
+Keep the previous study, the original 75 scalar inputs, the stripe map,
+the per-owner 950 cap and the time-40 cut. These are prospective contract
+and price assumptions. The gateway's recorded three writes and its
+write-ID lookup supply no evidence of eight campaign-scoped cells,
+post-block escrow, or a paid deadline for their contents.
+[[file:../evidence/plan-revision-http.json][Published receipts]]
+· [[file:../../runtime/temporal-causality/store.ss::(let ((existing (hash-get s.writes write-id))][Current write-ID lookup]]
+
+***** When ASCENT can say that all eight results have arrived
+
+Each verifier books its address on its own open L10–L17 ledger, before
+any of the final receipts exist. The address binds the study, generation,
+original policy/verifier version, source block and role, revision, writer
+and L19 destination role. The frozen roster determines the eight keys.
+The existing role-to-root join supplies the final assignment when it is
+published. Each grant also records the custody deadline, payer, outstanding
+reservation and allowed attempts. At time 39 the witness can seal the
+same original scalar checks and begin transmission. Multiple events at
+time 40 are ordered relative to the read and the closing decision.
+
+The writer retains one immutable authenticated verifier result. A retry
+sends that object again, even if the writer's live mailbox has disappeared.
+A paid arrival atomically installs the object in an empty cell. The payload
+and its publication become visible together. A lost packet can leave the
+cell empty, and a lost acknowledgement can cause an identical second send.
+Whichever admissible attempt installs first fixes the value. Other writers,
+stale generations and writes after the cut cannot fill this address.
+The authenticated-verifier and retention premises cover the entire read
+interval. Eviction or untrusted writer equivocation would require additional
+evidence. A repeated physical ingress needs a prepaid attempt or a separate
+paid transport guarantee.
+
+L19 opens the frozen roster. On a paid nonempty read it authenticates the
+producer, source, revision, destination, exact stripe and bounded K/L
+verdict sets. It marks a reader consumed only after acceptance and folds
+each verdict set into its original policy column once. The final comparison
+checks equality between the accepted reader set and the eight enrolled
+identities. An empty verdict from a valid fully checked stripe sets its
+bit. An empty cell, a raw arrival count of eight or an incomplete stripe
+does not. Seven accepted stripes still provide their verified lower bound.
+A ready bit in POO would also need a publication and access contract before
+ASCENT could use it as a substitute for these reads.
+[[file:lean/EntropyBranchGovernor.lean::theorem return_schedule][Arbitrary duplicate and reordered installs]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem return_observed_sound][Interleaved reads at the cut]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run returnSlotAuthorityTest][Rights, packet loss, replay and expiry]]
+
+***** Who pays for a slot and the next lookup?
+
+The old worker quote already paid for sealing and the first transmission.
+Keep those fees. Add one unit on that worker to create its scoped slot,
+one fixed-term unit to retain the bounded slot and sealed handle through
+40, and one for the first attempted conditional install. A physical retry
+costs three on that same worker for the retry decision, transmission and
+conditional install/duplicate check. The attempt is prepaid on send,
+including loss or late delivery. A carrier redelivery of the same packet ID costs two on the writer for
+transport and the slot check. It may arrive before or after the original.
+On L10 a single carrier copy uses 949. A sender retry and a carrier copy
+together would require 952. An ingress service must enforce the reservation
+before admitting extra physical work. Extra receiver work or a separately
+billed acknowledgement also needs an identified payer.
+
+| L book (block numbers start at 0) | With its own slot and one attempted write | With one physical retry |
+|-----------------------------------+------------------------------------------+-------------------------|
+| L10, L11, L12 | 947, 945, 943 | 950, 948, 946 |
+| L13, L14, L15 | 933, 931, 929 | 936, 934, 932 |
+| L16, L17 | 927, 925 | 930, 928 |
+
+The witness reserves one retry per writer before its local book closes.
+Its unused reservation is released. Separately, the maximum affordable
+retry counts with this tariff are 1, 1, 2, 5, 6, 7, 7 and 8 if booked in
+advance. Two retries on L10 require 953. The eight cells use deterministic
+addresses from the original dispatcher roster. If L9 must also purchase
+eight new directory writes at one each, 943 becomes 951. S remains at 950,
+K at 946, L8 at 937, L9 at 943, and the nine uninvolved L books at 836.
+[[file:lean/EntropyBranchGovernor.lean::theorem return_writer_budget][Worker budgets]]
+
+L19 increases its own reduction reservation from 50 to 53 before the read.
+Its existing 947 already covers eight successful addressed reads at six
+units each, including authentication, deduplication and merge. Charge one
+extra for the new accepted-roster comparison. Each empty probe costs one,
+scheduling a repeat pull costs one, and checking a redundant request for
+an already consumed key locally costs one. The successful read after a
+miss is one of the eight normal reads. There is no global readiness scan.
+Before consulting an unresolved key, L19 must be able to pay for a
+nonempty response and preserve the final comparison reserve.
+
+For eight valid results, the invoice is *948 + E + R + D*, where E counts
+empty reads, R scheduled repeat pulls and D redundant consumed-key checks.
+When all misses are eventually resolved, R = E in the absence of invalid
+nonempty returns. One empty then fits exactly. Two empties and their two
+rereads would require 952. If a trusted empty response costs six instead
+of one, even one miss and reread would require 955. A delayed single
+pass can avoid polling costs when all writes become visible before their
+addressed reads and the reads finish by the cut. Any extra barrier,
+notification or longer lease requires its own charge.
+[[file:lean/EntropyBranchGovernor.lean::theorem return_pull_budget][Collection price frontier]]
+
+***** Results at 8,000 funded uses
+
+| Observed schedule | Final L | Exclusions K/L | Expected margin lower bound |
+|-------------------+---------+----------------+-----------------------------|
+| Eight valid dense results visible at their first reads, in any delivery order | 948 | 61/61 | +1 |
+| L10's second send arrives first. L17's first read is empty and its one reread succeeds by 40 | 950 | 61/61 | +1 |
+| Same successful collection, one original cap admits the later policy | 950 | 61/60 | 0 |
+| Seven dense stripes read, L17 still empty on the reread, then it commits before close | 945 | 54/54 | −6 |
+| Same seven stripes, L17 first arrives after close | 943 | 54/54 | −6 |
+| All eight valid results have zero exclusions | 950 in the one-miss trace | 0/0 | −60 |
+
+The clean full invoice across all 60 ledgers is 55,752. The one-miss
+trace with L10's duplicate costs 55,757, including three more on L10 and
+two more on L19. In the two-miss trace all eight cells eventually contain
+valid results. L19 has 5 units free after paying its comparison, while a
+further addressed reread would require 7. In the tested dense fixture L17
+accounts for seven exclusions in each column. A second world changes only
+the unseen stripe's caps and has identical seven-stripe observations but
+only 54/54 even when fully read. No decision on that prefix can promise
+61/61. There is no finite retry budget that forces delivery before an
+unbounded delay. Two empty cells at cutoff could cost still more credit.
+
+Resource units govern the per-owner caps. Repayment uses expected successes.
+At the inherited 0.220 lower gain, 8,000 distinct comparable funded uses
+yield 1,760 against loss ceilings of 1,759 (61/61), 1,760 (61/60), 1,766
+(54/54) or 1,820 (0/0). The archived project evidence still warrants 0/0
+under the original enrollment. The contract, prices and timely visibility
+in the funded slot examples need independent evidence for a deployment.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run returnSlotDeliveryTest][Reordered return, budgets and original archive reducer]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run returnSlotDeadlineTest][Late publication and indistinguishable prefix]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem return_late_transcript][Timed empty-read law]]
+· [[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml::requirement def AddressedVerifierReturns][SysML return contract]]
+
+**** Compile for the Governor's decision, then resize the work
+
+The frozen Governor query has loss ceiling =max(1820-K,1820-L)=. Its
+consumer therefore needs =min(K,L)=. K and L count distinct offers
+whose comparator cannot succeed, from the same qualified evidence.
+The baseline for this comparison is the previous clean addressed return
+schedule at 55,752 units, of which 54,520 are already committed. The
+metrics below are modeled resource charges per study.
+
+***** One exclusion column is sufficient under a proved implication
+
+For a policy cover over the same immutable scalar cap, every accepting
+path requires the maximum of its lower-bound guards. The program can
+possibly accept at the minimum of those path maxima. An empty path has
+floor zero. An absent or unqualified cover fails admission. Lean proves
+the compiler identity for arbitrary natural guards on nonempty covers.
+For the original keep program the floor is min(6,max(4,7)) = 6. For
+later it is 5. Thus every certified later exclusion also certifies a
+keep exclusion. This inclusion holds on arbitrary subsets of readable
+slots, including a partially delivered archive. Both debt ceilings and
+the scope of the input credits must agree with the enrolled query.
+[[file:lean/EntropyBranchGovernor.lean::theorem decision_compile_cover][Guard compiler]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem decision_project_loss][Worst-loss projection]]
+
+Compute the later membership set once and publish its size as a lower
+bound for both columns. In the boundary fixture the exact pair is 61/60,
+the projected pair is 60/60, and both yield loss 1,760. An exact-pair
+report still needs both columns. The compiler rejects changed versions,
+unstable inputs, opaque coverage, reversed inclusion and unequal initial
+debt for this rewrite. A deduction from the observed numerical counts
+alone would fail on equal-sized but disjoint sets. The underlying guard
+proof and original comparator identities belong in the frozen POO plan.
+Conceptually this follows work on separating a functional aggregate query
+from its semantically equivalent evaluation plans. The inclusion proof and
+the ledger calculations here specialize that idea to the Governor.
+[[https://arxiv.org/abs/1504.04044][Abo Khamis, Ngo and Rudra, FAQ: Questions Asked Frequently]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run decisionDominanceTest][Eligibility and rejection examples]]
+
+The projected worker still consumes a scalar checkpoint and a matching tool
+receipt for each addressed offer. It pays two units for delivery and
+deduplication, two for the evidence reads, one for the guard and one for the
+membership update. This reduces 75 × 8 to 75 × 6. L8 separately pays 10
+to qualify the two original headers, read the four guard literals, perform
+one path maximum and one cover minimum, compare floors and publish the
+plan binding. These figures assume its authority extends to both original
+covers. They price the compiled function for this small cover. More guards,
+new pins, fresh source exports and changed policies need a fresh invoice.
+The table compares independently enrolled plans. If a planner tries and
+rejects a specialization, its performed compilation work must stay on the
+payer before admitting another plan.
+
+***** Full coverage and separate reservations determine the shard count
+
+The distributor binds an exhaustive disjoint set of ranges before outcomes.
+For a ranged plan L9 pays =935 + 2r + 1=, where 935 includes 75 addressed
+sends, the old setup and wait. Each of the r workers needs a grant and a
+range descriptor. One final check binds their common endpoint to 75.
+Consecutive endpoints can be verified as a list at plan preparation. The
+per-send quote assumes sequential traversal of the current range, with
+no additional per-offer directory query. Each worker verifies only its
+addressed rows and checks the program generation. L19 still pays the full
+six-unit check for each authenticated return and the original 61 for all
+20 roots. The addresses and deadlines retain the previous return semantics.
+
+| Plan for the same clean 75 raw inputs | Campaign units | Increment above 54,520 | Final L19 | Paid empty/reread pairs while collecting all results |
+|-------------------------------------+----------------+-------------------------+-----------+-----------------------------------------------------|
+| Original two columns and eight modulo stripes | 55,752 | 1,232 | 948 | 1 |
+| Single-column computation with the old modulo layout (arithmetic ablation) | 55,612 | 1,092 | 948 | 1 |
+| Single column and six contiguous ranges, L12–L17 | 55,545 | 1,025 | 936 | 7 |
+| Single column and five contiguous ranges, with prospective L18 grant | 55,500 | 980 | 930 | 10 |
+
+The first rewrite saves 150 units gross and 140 after compilation. Changing
+to five ranges saves another 112. The total 252 amounts to 20.45% of the
+incremental review and 0.45% of the whole campaign. K remains at 946 and S
+at 950. In the five-range plan L8 uses 947, L9 uses 946, and the five
+workers use 943, 947, 945, 943 and 947. A prepaid physical retry adds 3
+only on the worker that uses it. All other L ledgers use 836, except L19.
+
+A worker booked in block b can cover at most
+=floor((950 - 836 - 9 - (39-2b) - 3 - 3)/6)= offers. The last two
+charges are the slot and first write, and one reserved retry. For the
+original L10–L17 pool the capacities are 13, 13, 14, 14, 14, 15, 15, 15.
+Five can cover at most 73. Six suffice with widths 12,12,12,13,13,13.
+If L18 can enroll before final publication at 39, it adds capacity 16.
+L14–L18 can then take 14,15,15,15,16. Five equal ranges would put L14
+at 952 including its retry. Even the four largest possible workers cannot
+cover 75 under this tariff. The five-worker witness uses every unit on
+two worker accounts when their retry is exercised. A changed tariff
+requires rechecking each account.
+[[file:lean/EntropyBranchGovernor.lean::theorem decision_capacity_limits][Capacity table]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run decisionPartitionTest][All subsets of original readers and overlap controls]]
+
+The five-range L19 bill is =930 + 2e= for e empty probes each followed
+by a paid reread. Quint exercises ten empties before the last successful
+pull, and the eleventh-empty case in which L19 cannot fund another read.
+The dense fixture still gives 61/61 and +1 expected success at 8,000 funded
+uses when all five are received. If the last range is unavailable at the
+cut, it contains twelve decisive offers in this fixture. The visible result
+is 49/49, loss 1,771 and margin −11. Waiting for fewer workers gives more
+polling headroom and concentrates the evidence lost to a permanent straggler.
+No arrival distribution, realized throughput or new funded demand is assumed.
+[[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run decisionArchiveTest][Actual raw inputs, invalid row, stale generation, late reads and 60 ledgers]]
+
+**** The larger cost is alignment on forty direct roots
+
+Each direct root already spends 361 = 13 + 3 × 116 to qualify the original
+whole-policy comparison. Across 20 keep and 20 later roots, the
+offer-specific part alone is 13,920. The one-column rewrite applies on the
+bought root after those comparisons. Eliminating a second predicate there
+does not validate any of these 4,640 direct-root bindings.
+
+A separate prospective POO representation binds all 116 slots of a direct
+root to a common certified implication, with a complete immutable map of
+exceptions. Both programs read the same slot-specific input on the default
+path and share the original reach, effect and suffix constraints. The
+chosen outcomes can vary by slot. Validate the program constructor once,
+count the default region with its multiplicity, and reclassify every
+exception under the original comparator. For j exceptions the post-admission
+work visits j rows. Establishing the complete map from dense rows can still
+require visiting all 116. The owner must bind the root, two policy identities,
+version, horizon, verifier, generation and override domain. An untrusted cache
+that drops one key cannot authorize this calculation.
+[[file:lean/EntropyBranchGovernor.lean::theorem decision_shared_suffix][Shared computation on per-slot inputs]]
+· [[file:lean/EntropyBranchGovernor.lean::theorem decision_class_histogram][Default and exception multiplicities]]
+· [[file:../sysml/compiler/ascent-scheduler/entropy-governor.sysml::requirement def DirectFamilyAlignment][Original plan and custody contract]]
+
+Quint runs both direct arms with their original 5 and 6 chosen successes.
+Its independent dense oracle invokes the existing classifier on all 116
+offers. The qualified sparse calculation agrees for a four-override
+family, including a variant with a comparator bypass at slot 115. Changing
+only this last entry preserves the other 115 observations and the chosen
+total. It can raise that comparator's success ceiling by one. Ignoring it
+can turn the nominal +1 study margin into a tie. Stale roots, expired
+custody, omitted exception keys and independently materialized dense rows
+are rejected. The missing original default-family contract and its price
+remain open for the archived study. The gateway plan constructor enumerates
+clause specs and builds a distinct branch and dependency index for each.
+Its published budget-clause receipt is scoped to that clause. Those
+artifacts do not establish an original shared program over 116 direct offers.
+[[file:../../server/http-gateway/plan-semantics.ss::(def (make-policy-plan][Current plan constructor]]
+· [[file:../../server/http-gateway/plan-owner.ss::(def (start-clause!][Current clause receipt issuer]]
+
+Let C include all fresh construction, certification, storage through the
+read, access, verification and any private dependency overhead beyond the
+three units per exception. Keep the original 13 on each ledger. On root i
+the proposed invoice is =13 + C_i + 3 j_i=. It beats 361 on that root
+exactly when =C_i + 3 j_i < 348=. Heterogeneous savings sum across the
+40 roots only after checking each payer's cap. At a common j and C the
+gain exceeds the five-range saving of 252 when =C+3j ≤ 341=. Four
+exceptions and C ≤ 86 on *every* direct root would save at least 10,000
+units. At C = 86 the whole five-range campaign would cost 45,500, including
+111 per direct alignment. That is a price threshold. No original plan
+authority, construction receipt or measured price establishes it today.
+[[file:lean/EntropyBranchGovernor.lean::theorem decision_family_price][Strict and 10,000-unit price thresholds]]
+· [[file:quint/transactional-plan-rollback/entropy_branch_governor.qnt::run decisionDirectFamilyTest][Dense oracle and missing-exception counterexample]]
+
 * Specifications, Bounds & Checked Properties
 
 ** 1. Continuation-KV Lifecycle Protocol

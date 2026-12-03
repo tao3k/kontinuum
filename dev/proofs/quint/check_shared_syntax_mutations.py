@@ -213,6 +213,25 @@ FIFO_HEAD_FAULTS = [
 ]
 
 
+WEIGHT_WINDOW_FAULTS = [
+    ("physicalTailTest", "users.fold(0,(acc,d)=>high(acc,d))", "users.fold(4,(acc,d)=>low(acc,d))"),
+    ("physicalTailTest", "blocked or users.size()==0", "users.size()==0"),
+    ("rollingCapTest", "    s.first\n", "    if (s.first<0) s.depth else s.first\n"),
+    ("nativeSpanTest", "if (interiorGlobal) 0 else", "if (interiorGlobal) selected.size() else"),
+    ("inventoryTest", "s.seen+s.pending < limit", "s.seen+s.pending <= limit"),
+    ("coldReceiptTest", "ticket == s.epoch and not(s.borrowed)", "not(s.borrowed)"),
+    ("fullPressureTest", "band(state._1)==band(state._1+state._2)", "band(state._1)<=band(state._1+state._2)"),
+    ("fusionTest", "accum(a._2,p._2)", "accum(a._2,p._1)"),
+    ("coalescingTest", "map(r=>r/bm)", "map(r=>0)"),
+    ("nextWaveTest", "actualTiles(4)+actualTiles(4+q)", "actualTiles(4)+actualTiles(4)+actualTiles(q)"),
+    ("deadlineWindowTest", "p.slot+p.firstLo+p.secondLo-p.joinedHi", "p.slot+p.firstLo+p.secondLo-p.joinedHi+1"),
+    ("deadlineWindowTest", "low(p.firstDue,p.secondDue)-p.joinedHi", "p.secondDue-p.joinedHi"),
+    ("ownerOrderTest", "o.partnerGen==o.currentGen", "o.partnerGen>0"),
+    ("ownerOrderTest", 'o.outcome!="open" or t<p.slot', 't<p.slot'),
+    ("noShowTest", "if (join or t>=cutoff(p))", "if (join)"),
+]
+
+
 def check_mutations(model_name=MODEL, pattern="^syntax.*Test$", faults=FAULTS):
     source = (MODELS / model_name).read_text()
     command = ["quint", "test", "--backend=typescript", "--match"]
@@ -233,6 +252,7 @@ if __name__ == "__main__":
     args = ArgumentParser(description=__doc__)
     suite = args.add_mutually_exclusive_group()
     suite.add_argument("--selected-decode", action="store_true")
+    suite.add_argument("--weight-window", action="store_true")
     suite.add_argument("--peer-prefix", action="store_true")
     suite.add_argument("--actor-calendar", action="store_true")
     suite.add_argument("--ranked-prompt", action="store_true")
@@ -273,6 +293,8 @@ if __name__ == "__main__":
         check_mutations("actor_permit_calendar.qnt", "^calendar.*Test$", CALENDAR_FAULTS)
     elif options.peer_prefix:
         check_mutations("peer_prefix_retirement.qnt", "^prefix.*Test$", PEER_FAULTS)
+    elif options.weight_window:
+        check_mutations("weight_window_decisions.qnt", ".*Test$", WEIGHT_WINDOW_FAULTS)
     elif options.selected_decode:
         check_mutations("selected_decode.qnt", "^selected.*Test$", SELECTED_FAULTS)
     else:

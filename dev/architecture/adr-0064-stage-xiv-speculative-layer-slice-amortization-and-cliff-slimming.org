@@ -4,12 +4,12 @@
 
 * 1. Context
 
-ADR-0063 (Stage XIII-1 + XIII-3, =b182011=) unified all compute backends (CPU SIMD,
+ADR-0063 (Stage XIII-1 + XIII-3) unified all compute backends (CPU SIMD,
 Apple Metal AMX, NVIDIA CUDA) and all non-looped architectures (=GQA=, =Hybrid-SSM=,
 =MLA-MoE=) onto declarative Plan-VM layer slicing and completed the Lean 4 + Quint +
 CBMC formal verification triangle.
 
-A full-repository baseline audit atop =b182011= identified two high-ROI engineering
+A full-repository baseline audit of Stage XIII identified two high-ROI engineering
 gaps that were 100% zero-conflict with parallel Stage XIII-2 (=ssm-ast.ss= / =gpu-ast.ss=):
 
 1. *ADR-0059 Lever 1 x Lever 3 gap*: Speculative verification waves

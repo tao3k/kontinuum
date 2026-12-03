@@ -83,7 +83,7 @@ differences and token ID sequences reproduced exactly.
 | Implementation | Device | Weights | Request latency |
 |----------------+--------+---------+-----------------|
 | Kontinuum standard serve binary, strict default | Apple M2 Pro | Unquantized, loaded as FP16 | 5.174 s |
-| SGLang main =6103a8c=, reported by PR author | Apple M2 | BF16 | 1.40 s |
+| SGLang main, reported by PR author | Apple M2 | BF16 | 1.40 s |
 | SGLang open PR #41264, reported by PR author | Apple M2 | BF16 | 1.14 s |
 
 The Kontinuum HTTP client issued one request at a time with a prefill chunk
@@ -97,10 +97,7 @@ does not specify prompt IDs, repetitions, aggregation or exact timer
 boundaries. [[https://github.com/sgl-project/sglang/pull/41264][Upstream speed table]]
 
 The reported local binary was copied directly from =.gerbil/bin/kontinuum-serve=
-and linked to the uninstrumented substrate. This is a working build on base
-=a20bf4b= with concurrent local serving changes. The executable SHA-256 is
-=d8885a313b5b5e92853c837e5c2ae231a1454383f2417ca6b45552663c85a025= and
-the dylib SHA-256 is =5d568fb9b7069aea65bf93980eb802404a0e90b0b29bb49df3ef7173bdd34538=.
+and linked to the uninstrumented substrate. This build includes concurrent local serving changes.
 An earlier, independently compiled uninstrumented snapshot in this session
 measured 5.050 seconds. Both receipts include exact binary and model
 digests. [[file:../../.cache/mps-prefill-qualification/default-http/requests.jsonl][Standard binary HTTP receipts]] · [[file:../../.cache/mps-prefill-qualification/formal-http/requests.jsonl][Independent build receipts]]

@@ -1,7 +1,7 @@
 #+TITLE: ADR-0062: Stage X-2 — Pure Declarative Layer-Slice Plan, Table-Driven OS Prefetch/Eviction & SRFI-226 Delimited-Continuation Yield
 #+AUTHOR: Kontinuum Engineering
 #+DATE: 2026-12-03
-#+STATUS: Implemented & Verified (on feat/inward-convergence-v2 atop Stage X-1 890ff89)
+#+STATUS: Implemented & Verified (on feat/inward-convergence-v2 atop Stage X-1)
 
 * 1. Context & Architectural Sovereignty
 
@@ -18,7 +18,7 @@ a 4.0--5.0 GB unified memory envelope on Apple Silicon Metal:
 3. *C11 / Metal Substrate* (=csrc/=) owns *zero* business control-flow state
    machines, *zero* magic mode numbers, and *zero* dtype heuristics.
 
-Stage X-1 (=890ff89=) landed the Unified 3-Lane Scheme Executor (=server/smp-executor.ss=)
+Stage X-1 landed the Unified 3-Lane Scheme Executor (=server/smp-executor.ss=)
 and POO =ConcurrencyProfileContract= / =MemoryEnvelopeContract=. Stage X-2 delivers
 the pure declarative C11/Metal layer-slice actuator and plugs live sliced Metal
 execution directly into Stage X-1's Lanes B & C with zero transitional shims.
@@ -136,7 +136,7 @@ by =just verify-cbmc-harness layer-slice-bounds-c11=:
 - *Adversarial Mutant Coverage*: *4/4 negative mutants caught*
   (=MUTANT_SKIP_LE_CLAMP=, =MUTANT_IGNORE_SCHEME_FLAGS=,
   =MUTANT_SKIP_GLOBAL_GUARD=, =MUTANT_OUTWARD_EVICT_ALIGN=) in *1.0 s* wall time
-  (=CBMC_VERIFY_ALL_OK=, =dag_digest=sha256:47cf00e33e0a8d5af7b245d61fad54310902bf78c4d54c4f0864d650f6096215=).
+  (=CBMC_VERIFY_ALL_OK=).
 
 * 6. Stage X-4A: Live 64-Layer =mmap= GGUF Rolling Cold-Layer & 27B Metal Roofline (=benchmarks/bench-27b-4g-slice-and-prefix-roofline.ss=)
 

@@ -24,7 +24,7 @@ The first local declaration in =cost_model.cpp= is =double total= in
 complete file. The following walk assumes the output copies the source up to
 the rename. The fixture specifies an instruction and input bytes. The first
 diverging token, its position and the alignment below are illustrative.
-[[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/tools/bench/codeedit/00.file#L49-L55][Source near the declaration]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/tools/bench/codeedit/00.instruction][Instruction]]
+[[https://github.com/hardenedlinux/SonicBoom/blob/master/tools/bench/codeedit/00.file][Source near the declaration]] · [[https://github.com/hardenedlinux/SonicBoom/blob/master/tools/bench/codeedit/00.instruction][Instruction]]
 
 1. Give all three engines the same exact prompt-prefix hit, including
    positions, mask and model profile. Full hit pages can stay shared within
@@ -45,7 +45,7 @@ diverging token, its position and the alignment below are illustrative.
    Other pieces of =outcome= and the unchanged expression can again be
    proposed together. Rejected slots cost nothing further if their tokens
    are never requested on that path.
-   [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/src/model/gemma4_plan.cpp#L3327-L3349][SonicBoom's KV advancement]]
+   [[https://github.com/hardenedlinux/SonicBoom/blob/master/core/src/model/gemma4_plan.cpp][SonicBoom's KV advancement]]
 
 Here offsets are relative to an aligned point near the declaration. Take
 four slots per page, six already fed tokens and an immutable sibling sharing
@@ -94,7 +94,7 @@ the window plus the allowed rollback. Its block pool returns a slab after
 the last reference drops. Both are relevant conditions for a valid cut.
 The full-context attention contract requires the complete attended prefix to remain
 recoverable. Page width is a backend parameter.
-[[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/input_metadata/prepare_tensor_input_v4.cpp#L348-L359][DeepInfer retention bound]] · [[https://github.com/deepseek-ai/DeepInfer/blob/a679bb86ce36e883a98a97733492b686e5b9a08e/csrc/engine/block_manager.hpp#L89-L104][DeepInfer page references]]
+[[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/input_metadata/prepare_tensor_input_v4.cpp][DeepInfer retention bound]] · [[https://github.com/deepseek-ai/DeepInfer/blob/main/csrc/engine/block_manager.hpp][DeepInfer page references]]
 
 PagedAttention describes block sharing and COW. SGLang's RadixAttention
 reuses matching KV prefixes. Credit both mechanisms to the baseline.
@@ -128,15 +128,15 @@ SonicBoom's published code-edit comparison measures its own speculative and
 plain decoding paths and two llama.cpp configurations. It establishes the value
 of proposing text on this workload. Its timings do not isolate a continuation
 or measure a B/C difference against vLLM or SGLang.
-[[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/docs/benchmark.md#code-editing][Upstream experiment]]
+[[https://github.com/hardenedlinux/SonicBoom/blob/master/docs/benchmark.md#code-editing][Upstream experiment]]
 
 * What the ten requests contain
 
-SonicBoom revision =1d562cc643ac2277d77c1034a1350123d352692f= freezes ten
+The SonicBoom fixture contains ten
 independent instruction/file pairs. The requests ask for the complete file.
 Each starts at position zero on a reusable session. They contain neither a
 previously verified output nor a trace of a dropped or replayed wait.
-[[https://github.com/hardenedlinux/SonicBoom/tree/1d562cc643ac2277d77c1034a1350123d352692f/tools/bench/codeedit][Frozen inputs]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/tools/bench/codeedit_bench.c#L219-L275][Input construction]]
+[[https://github.com/hardenedlinux/SonicBoom/tree/master/tools/bench/codeedit][Frozen inputs]] · [[https://github.com/hardenedlinux/SonicBoom/blob/master/tools/bench/codeedit_bench.c][Input construction]]
 
 | ID | Source file | Requested edit |
 |----+-------------+----------------|
@@ -151,12 +151,10 @@ previously verified output nor a trace of a dropped or replayed wait.
 | 08 | plan_record.cpp | Rename the first struct field to =value=. |
 | 09 | memory_planner.cpp | Convert the first counted loop to a range-for. |
 
-Use the committed =NN.instruction= and =NN.file= bytes. The SHA-256 of the
-committed =03.file= starts with =5052b5a4= and that of =05.file= starts with
-=9df9642c=. These two differ from the manifest's third column. The driver
+Use the committed =NN.instruction= and =NN.file= bytes. The digests of the committed =03.file= and =05.file= differ from the manifest's third column. The driver
 reads the bytes directly and uses the fourth column for =add_special=, set
 only for 00. The upstream Qwen artifact is Qwen2.5-7B-Instruct-1M Q4_K_M.
-[[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/tools/bench/codeedit/manifest.tsv][Manifest]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/docs/benchmark.md#conditions][Model and artifact digest]]
+[[https://github.com/hardenedlinux/SonicBoom/blob/master/tools/bench/codeedit/manifest.tsv][Manifest]] · [[https://github.com/hardenedlinux/SonicBoom/blob/master/docs/benchmark.md#conditions][Model and artifact digest]]
 
 The raw driver concatenates the instruction and file bytes into prompt =P=.
 It prefills =P=, emits the carried first token =t1=, prefills =P || t1=
@@ -166,7 +164,7 @@ still needs the effect of feeding =t1= to predict the next token. A warm
 cache can avoid reprocessing common prompt tokens. Count that work
 in the prefill counter. The upstream per-turn timer starts just before the
 second prefill. Whole-request latency starts before the first.
-[[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/tools/bench/codeedit_bench.c#L405-L460][Timed calls]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/capi/src/capi.cpp#L3284-L3316][Greedy carry]]
+[[https://github.com/hardenedlinux/SonicBoom/blob/master/tools/bench/codeedit_bench.c][Timed calls]] · [[https://github.com/hardenedlinux/SonicBoom/blob/master/capi/src/capi.cpp][Greedy carry]]
 
 * A target round, from draft to continuation
 
@@ -175,21 +173,21 @@ second prefill. Whole-request latency starts before the first.
    a byte-identical suffix now follows a different output prefix. Its text
    is a draft. The prompt's copy also occupies a different causal position.
    Only an exact compatible input prefix can supply KV. An empty proposal
-   takes an ordinary target decode step. [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/src/planner/drafter.cpp#L143-L174][Long-match proposal]]
+   takes an ordinary target decode step. [[https://github.com/hardenedlinux/SonicBoom/blob/master/core/src/planner/drafter.cpp][Long-match proposal]]
 2. =Runtime.inference-engine= freezes the branch incarnation, generation,
    cut, wait, exact input cursor, ordered draft and policy. =Runtime.recurrent-state=
    retains the prefix and provides a private writable tail. With =L= fed
    tokens and one pending accepted token =u=, =Kernel.substrate= feeds
    =[u,d1,...,dk]= at positions =L..L+k=. One target pass returns =k+1=
    greedy row predictions with the original submission key.
-   [[file:../sysml/runtime/recurrent-state/edit-cursor.sysml][KV cursor]] · [[file:../sysml/kernel/substrate/edit-verifier.sysml][Target contract]] · [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/src/model/gemma4_plan.cpp#L3267-L3281][Upstream verifier call]]
+   [[file:../sysml/runtime/recurrent-state/edit-cursor.sysml][KV cursor]] · [[file:../sysml/kernel/substrate/edit-verifier.sysml][Target contract]] · [[https://github.com/hardenedlinux/SonicBoom/blob/master/core/src/model/gemma4_plan.cpp][Upstream verifier call]]
 3. Suppose the draft is =[11,22,33]= and the target rows are =[11,27,33,44]=.
    Emit =[11,27]= if the budget permits. KV through =u,11= is usable.
    Token =27= is pending at the next cut. The later =33= was evaluated after
    the rejected =22= and supplies no evidence on the corrected path.
    When all three match, the same pass supplies the bonus token =44=.
    Both B and C get the correction or bonus for free from this pass.
-   [[https://github.com/hardenedlinux/SonicBoom/blob/1d562cc643ac2277d77c1034a1350123d352692f/core/src/model/gemma4_plan.cpp#L739-L759][Upstream accept rule]] · [[file:../sysml/runtime/inference-engine/edit-round.sysml][Owner and accept rule]]
+   [[https://github.com/hardenedlinux/SonicBoom/blob/master/core/src/model/gemma4_plan.cpp][Upstream accept rule]] · [[file:../sysml/runtime/inference-engine/edit-round.sysml][Owner and accept rule]]
 4. While that pass runs, =Runtime.continuation= holds the suffix after
    submission, with the wait captured outside any replay of the submit.
    =Runtime.fiber-scheduler= routes the completion wake. On delivery the

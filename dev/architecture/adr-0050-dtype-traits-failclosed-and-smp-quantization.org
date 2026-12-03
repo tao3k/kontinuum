@@ -9,7 +9,7 @@
 
 *Accepted & Implemented* (verified end-to-end on Apple M2 Pro with portable
 C11 =-Wall -Wextra -Werror=, 4-pillar Interface-Mounted =PureCAS.= FunFlow
-DAG =sha256:6e83c7637d531622199326cc283e67a6ea77c734b870d92ddc9d6cc8270f6e41=,
+DAG,
 CBMC #32 + 4 negative mutants, Lean 4 =-DwarningAsError=true=, Quint + 5
 adversarial mutants, +160 official =:clan/poo/testing/property= PBT cases, and
 solo M2 Pro AOT True-SMP ABBA benchmark).
@@ -109,8 +109,8 @@ subnormal sentinel elements):
   5 safety invariants + 5 adversarial mutants, mounted under =Proofs.Quint=
   with =scope-paths= covering =csrc/core/dtype_traits.c=,
   =csrc/core/kont_internal.h=, =models/oracles/spec-batch-oracles.ss=, and
-  =server/smp-quant.ss= (=dag_digest=sha256:6e83c7637d531622199326cc283e67a6ea77c734b870d92ddc9d6cc8270f6e41=,
-  identical under =--changed-files csrc/core/dtype_traits.c=).
+  =server/smp-quant.ss= (the same DAG digest
+  under =--changed-files csrc/core/dtype_traits.c=).
 - *Official =:clan/poo/testing/property= PBT (=t/yanxu/Models/spec/spec-test.ss=)*:
   +160 bidirectional Scheme-vs-C11 12-dtype sizing, AWQ custody, subnormal
   MXFP4, FWHT cap, and persistent-pool =W=1 == W=4= SMP quant/dequant parity cases.

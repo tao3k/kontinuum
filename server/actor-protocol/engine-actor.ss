@@ -60,13 +60,22 @@
   (using (s st :- server-state)
     (let* ((prod-key "1:0:1:16")
            (scope (default-kv-scope prod-key))
-           (eff-sampling (if (sampling-params? sampling) sampling #f))
+           ;; The v1 actor message also accepts (temperature top-p top-k seed stops logprobs?).
+           (wire? (and (list? sampling) (>= (length sampling) 6)))
+           (stops (if wire? (list-ref sampling 4) '()))
+           (eff-sampling
+            (cond ((sampling-params? sampling) sampling)
+                  (wire? (parse-sampling-params
+                            (hash ("temperature" (list-ref sampling 0)) ("top_p" (list-ref sampling 1))
+                                  ("top_k" (list-ref sampling 2)) ("seed" (list-ref sampling 3))
+                                  ("logprobs" (and (list-ref sampling 5) #t)))))
+                  (else #f)))
            (disk-hits-before (hash-ref (kv-disk-store-metrics) "hit_blocks" 0))
            (disk-puts-before (hash-ref (kv-disk-store-metrics) "put_blocks" 0)))
       (let-values (((req plen)
                     (build-gen-req s req-id prompt-str max-toks #f ban-substr session-id
                                    tool-ttl-ms timeout-ms contract #f prod-key
-                                   0 1 0 #f #f #f #f '() eff-sampling 0 scope parent-sid)))
+                                   0 1 0 #f #f #f #f stops eff-sampling 0 scope parent-sid)))
         (enqueue-request! s req)
         (let lp ()
           (let ((ev (req-pop-event! req)))

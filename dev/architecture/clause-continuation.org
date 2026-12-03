@@ -166,10 +166,10 @@ index, incomplete footprint, rule change, or untracked provider read requires
 full evaluation of the uncertain scope. Release retained graph versions when
 their last reader finishes. GPU leases have their own lifetime.
 
-Existing measurements support this design choice. POO at =49f9c308= admitted
+Existing measurements support this design choice. POO admitted
 10 million owners on each of three packed graph shapes. On the chain its
 100,000 group-size lookups took 28.93 ms wall in one native run. With the
-local Ascent build at =4a6a0e35= the restored 10,240,000-row logical closure
+local Ascent build the restored 10,240,000-row logical closure
 returned all 3,200 rows for one target in 83.79 microseconds p95 over 32
 cycles. Restoring and publishing the version took 3.754 ms p95 separately.
 Cold construction, high fan-out traversals and materializing a complete
@@ -485,13 +485,13 @@ that do not depend on the number of events or branch/ticket identities.
   held with zero debits. Duplicate deliveries and other owners' events can
   occur anywhere. Safe CPU drain and completed device retirement are premises
   of those event constructors.
-- The publication guard instantiates the actual [[https://github.com/tao3k/lean-poo/blob/fdf5d860a9d75b0ba68ab48ef2cafe15b88a169a/LeanPoo/Functional/ComponentPublication.lean][LeanPoo component publication]].
+- The publication guard instantiates the actual [[https://github.com/tao3k/lean-poo/blob/feat/generalized-prototype-protocol/LeanPoo/Functional/ComponentPublication.lean][LeanPoo component publication]].
   =revoked_refuses= and =stale_refuses= preserve the existing published value.
   =accepted_requires_live_head= requires matching head, live branch and valid
   ticket/clause approval. These theorems assume the inputs were read inside
   one conditional publication.
 
-Run the bridge against a built LeanPoo checkout at =fdf5d860= using its Lean
+Run the bridge against a built LeanPoo checkout using its Lean
 4.34.0 toolchain. Kontinuum's existing conservation proof uses Lean 4.36.0.
 The bridge has a separate entry point to use the library's compiled environment.
 

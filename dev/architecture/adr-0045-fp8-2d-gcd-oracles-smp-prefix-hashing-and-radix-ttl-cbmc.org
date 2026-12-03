@@ -91,7 +91,7 @@ Following ADR-0044's multi-caller hardened Gambit-SMP worker pool and pure-Schem
    - Exclude the entire =Proofs.*= mount plane (=Proofs.Funflow=, =Proofs.Quint=)
      from =build.ss= via Yuanxu's native dotted mount-scope functor
      =(.call tao3k/kontinuum.init.exports .make-spec-without mounts: '(Proofs))=
-     (=gebril-yuanxu@8c0253f1= / =agentic-ai-lab@77b60ff4=), keeping excluded
+     (=gebril-yuanxu= / =agentic-ai-lab=), keeping excluded
      =dev/= proof mounts 100% cold during production builds while remaining
      declaratively mounted in =init.ss= for Yuanxu test and FunFlow discovery.
 

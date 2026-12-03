@@ -9,7 +9,7 @@
 
 * 1. Context & Fundamental Codebase Audit
 
-A fundamental end-to-end codebase audit of Kontinuum at =78c0c5c= (following
+A fundamental end-to-end codebase audit of Kontinuum (following
 [[file:adr-0019-mla-latent-sparse-moe.org][ADR-0019]] MLA/MoE,
 [[file:adr-0020-quantized-mla-moe-gguf-serving.org][ADR-0020]] quantized GGUF MLA/MoE & DSA,
 and [[file:adr-0021-parametric-quant-tiled-compute-and-zero-hardcoding.org][ADR-0021]] parametric 0-ULP multi-quant AMX GEMM) revealed four structural
@@ -86,7 +86,7 @@ defects that cannot be addressed with band-aid patches:
    - =kont_cpu_gemm_nt_weight_slice= accelerates CPU MLA/MoE via NEON/AVX2 8-thread SIMD; duplicated scalar =Q4_0= loop deleted.
    - =csrc/core/mla_moe.c= split cleanly into =mla_moe.c= (< 600L) + =mla_moe_fixtures.c= (< 450L); =just verify-portable-c11= passes 100%.
 4. *Gate 4 (Apple M2 Pro Silicon ABBA Benchmark)*:
-   - Measure BEFORE (=78c0c5c=) vs AFTER (ADR-0022) on identical frontier-proportional =2L, H=1024, 8h, r_kv=256, E=32, K=4, F_exp=512, F_sh=512, ctx=128= MLA+MoE across =Q8_0, Q4_0, Q4_K_M, Q6_K, FP8_E4M3, BF16= at =B=1, 8, 32, 64=.
+   - Measure BEFORE vs AFTER (ADR-0022) on identical frontier-proportional =2L, H=1024, 8h, r_kv=256, E=32, K=4, F_exp=512, F_sh=512, ctx=128= MLA+MoE across =Q8_0, Q4_0, Q4_K_M, Q6_K, FP8_E4M3, BF16= at =B=1, 8, 32, 64=.
 5. *Gate 5 (Repository Hygiene)*:
    - 0 files >= 1,000 lines; 0 broken =.org= links; 100% ADR index coverage; 100% REUSE SPDX headers on new files; 0 =Any= / =:t= in modified =.ss=.
 6. *Gate 6 (Full Suite Regression)*:
@@ -96,7 +96,7 @@ defects that cannot be addressed with band-aid patches:
 
 * 5. Apple M2 Pro Silicon ABBA Verification Results
 
-** 5.1 Pre-ADR-0022 Baseline (=78c0c5c=, =2L, H=1024, 8h, r_kv=256, E=32, K=4, F_exp=512, F_sh=512, ctx=128, Q8_0= latent KV)
+** 5.1 Pre-ADR-0022 Baseline (=2L, H=1024, 8h, r_kv=256, E=32, K=4, F_exp=512, F_sh=512, ctx=128, Q8_0= latent KV)
 
 Recorded on M2 Pro (host load =106.60=):
 

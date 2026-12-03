@@ -175,3 +175,261 @@ verify-cbmc *args: (run-formal-funflow "cbmc" args)
 # Full CI gate: complete declarative FunFlow + True-SMP formal verification gate (Quint + Lean 4 + CBMC).
 [group('proofs')]
 verify-formal *args: (run-formal-funflow "all" args)
+
+# List research ideas, or resolve the current stage by running one idea's evidence.
+[group('proofs')]
+paper id="":
+    @GERBIL_PATH="{{ gerbil_path }}" GERBIL_LOADPATH="{{ kontinuum_loadpath }}" KONTINUUM_PAPER={{quote(id)}} gxi {{ gerbil_runtime_opts }} -e '(import :clan/poo/object "./init.ss") (display ((.get (.get Dev paper) report) (getenv "KONTINUUM_PAPER")))'
+
+[group('proofs')]
+verify-lean-poo-cancel lean_poo_dir:
+    cd "{{lean_poo_dir}}" && lake env lean "{{justfile_directory()}}/dev/proofs/lean/GraphCancelCustody.lean"
+
+[group('proofs')]
+verify-lean-poo-service lean_poo_dir:
+    cd "{{lean_poo_dir}}" && lake env lean "{{justfile_directory()}}/dev/proofs/lean/PrefillService.lean"
+
+[group('proofs')]
+verify-graph-kv-slot-edit lean_poo_dir ascent_dir gambit_smp_dir="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sources="{{justfile_directory()}}/dev/proofs/lean"
+    choice_lib="$(cd "{{ascent_dir}}/packages/proofs/lean/.lake/build/lib/lean" && pwd)"
+    smp_models=""
+    if [[ -n "{{gambit_smp_dir}}" ]]; then
+      smp_root="$(cd "{{gambit_smp_dir}}" && pwd)"
+      smp_models="$smp_root/dev/refactoring/modern-c/models"
+    fi
+    artifacts="$(mktemp -d)"
+    trap 'rm -rf "$artifacts"' EXIT
+    cd "{{lean_poo_dir}}"
+    export LEAN_PATH="$artifacts:$choice_lib${LEAN_PATH:+:$LEAN_PATH}"
+    for module in C4ContextPrefix InheritedGraphQuery GraphKvSlotEdit GraphKvDonorChoice GraphKvLayerRepair ClauseSuffixRejoin; do
+      lake env lean --root="$sources" -o "$artifacts/$module.olean" "$sources/$module.lean"
+    done
+    lake env lean "$sources/AscentParentRank.lean"
+    lake env lean "$sources/LineagePrefixGeometry.lean"
+    quint typecheck "$sources/../quint/transactional-plan-rollback/ascent_parent_rank.qnt"
+    quint test --backend=typescript --max-samples=1 "$sources/../quint/transactional-plan-rollback/ascent_parent_rank.qnt"
+    quint typecheck "$sources/../quint/async-metal-pipeline/lineage_prefix_geometry.qnt"
+    quint test --backend=typescript --max-samples=1 "$sources/../quint/async-metal-pipeline/lineage_prefix_geometry.qnt"
+    lake env lean --root="$sources" -o "$artifacts/StructuralContextReads.olean" "$sources/StructuralContextReads.lean"
+    lake env lean --root="$sources" -o "$artifacts/SharedOrgSubtreeMove.olean" "$sources/SharedOrgSubtreeMove.lean"
+    lake env lean --root="$sources" -o "$artifacts/SharedOrgDocumentOrder.olean" "$sources/SharedOrgDocumentOrder.lean"
+    lake env lean --root="$sources" -o "$artifacts/AgentTopologyRetention.olean" "$sources/AgentTopologyRetention.lean"
+    lake env lean --root="$sources" -o "$artifacts/ContinuationRetentionChoice.olean" "$sources/ContinuationRetentionChoice.lean"
+    lake env lean --root="$sources" -o "$artifacts/OrgEditRetentionFrontier.olean" "$sources/OrgEditRetentionFrontier.lean"
+    lake env lean --root="$sources" -o "$artifacts/OrgFrontierRegistration.olean" "$sources/OrgFrontierRegistration.lean"
+    if [[ -n "$smp_models" ]]; then
+      for module in FiberUnifiedWaiterKernelRefinement GerbilFiberBridgeRefinement; do
+        lake env lean --root="$smp_models/lean4" -o "$artifacts/$module.olean" "$smp_models/lean4/$module.lean"
+      done
+      lake env lean "$sources/TimerKvFirstRead.lean"
+      quint_src="{{justfile_directory()}}/dev/proofs/quint/transactional-plan-rollback"
+      cp "$quint_src"/{timer_park_transfer,timer_kv_first_read,org_frontier_registration}.qnt "$artifacts/"
+      cp "$quint_src"/{taken_one_shot,home_entry_read}.qnt "$artifacts/"
+      cp "$quint_src/home_read_receipt.qnt" "$artifacts/"
+      cp "$quint_src"/../async-metal-pipeline/{metal_receipt_custody,pool_issuer_restart}.qnt "$artifacts/"
+      cp "$smp_models/quint"/{fiber_unified_waiter_kernel_smp,gerbil_fiber_bridge_smp}.qnt "$artifacts/"
+      cp "$smp_root/verification/srfi226-formal/quint/srfi226_lockfree_oneshot_smp.qnt" "$artifacts/"
+      quint typecheck "$artifacts/home_entry_read.qnt"
+      quint test --backend=typescript --max-samples=1 "$artifacts/timer_kv_first_read.qnt"
+      quint test --backend=typescript --max-samples=1 "$artifacts/timer_park_transfer.qnt"
+      quint test --backend=typescript --max-samples=1 "$artifacts/taken_one_shot.qnt"
+      quint test --backend=typescript --max-samples=1 "$artifacts/home_entry_read.qnt"
+      quint typecheck "$artifacts/home_read_receipt.qnt"
+      quint test --backend=typescript --max-samples=1 --match 'EscrowTest' "$artifacts/home_read_receipt.qnt"
+    fi
+    lake env lean "$sources/AgentTopologyBatchRetention.lean"
+    lake env lean "$sources/GraphKvChoiceRelations.lean"
+    lake env lean "$sources/GraphKvRegionReuse.lean"
+
+[group('proofs')]
+verify-lean-poo-engine lean_poo_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    sources="{{justfile_directory()}}/dev/proofs/lean"
+    artifacts="$(mktemp -d)"
+    trap 'rm -rf "$artifacts"' EXIT
+    cd "{{lean_poo_dir}}"
+    lake env lean "$sources/HostDeviceOverlap.lean"
+    for module in PlanStartup RopeScatter StructuredBatchService LineageAttention MetalRowOrder; do
+      lake env lean --root="$sources" -o "$artifacts/$module.olean" "$sources/$module.lean"
+    done
+    export LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}"
+    lake env lean --root="$sources" -o "$artifacts/ActorServiceClock.olean" "$sources/ActorServiceClock.lean"
+    lake env lean --root="$sources" -o "$artifacts/TokenPieceMask.olean" "$sources/TokenPieceMask.lean"
+    lake env lean --root="$sources" -o "$artifacts/SharedSyntaxMask.olean" "$sources/SharedSyntaxMask.lean"
+    lake env lean "$sources/SelectedDecode.lean"
+    lake env lean "$sources/PeerPrefixRetirement.lean"
+    lake env lean "$sources/ActorPermitCalendar.lean"
+    lake env lean --root="$sources" -o "$artifacts/TokenizerByteView.olean" "$sources/TokenizerByteView.lean"
+    lake env lean --root="$sources" -o "$artifacts/MaskShardPublication.olean" "$sources/MaskShardPublication.lean"
+    lake env lean --root="$sources" -o "$artifacts/DenseMaskHandoff.olean" "$sources/DenseMaskHandoff.lean"
+    lake env lean --root="$sources" -o "$artifacts/DirectMaskReservation.olean" "$sources/DirectMaskReservation.lean"
+    lake env lean --root="$sources" -o "$artifacts/MaskWorkerCrew.olean" "$sources/MaskWorkerCrew.lean"
+    lake env lean --root="$sources" -o "$artifacts/TreeMaskPlan.olean" "$sources/TreeMaskPlan.lean"
+    lake env lean --root="$sources" -o "$artifacts/TreeMaskService.olean" "$sources/TreeMaskService.lean"
+    lake env lean "$sources/SparseSlotRepair.lean"
+    lake env lean --root="$sources" -o "$artifacts/StructuredStreamRenewal.olean" "$sources/StructuredStreamRenewal.lean"
+    lake env lean "$sources/FifoHeadObservation.lean"
+    lake env lean --root="$sources" -o "$artifacts/EngineRefinement.olean" "$sources/EngineRefinement.lean"
+    lake env lean "$sources/NativePlanHandoff.lean"
+    for module in C4ContextPrefix InheritedGraphQuery; do
+      lake env lean --root="$sources" -o "$artifacts/$module.olean" "$sources/$module.lean"
+    done
+    lake env lean "$sources/GraphKvSlotEdit.lean"
+    lake env lean --root="$sources" -o "$artifacts/HybridCheckpoint.olean" "$sources/HybridCheckpoint.lean"
+    lake env lean "$sources/PackedRecovery.lean"
+    lake env lean --root="$sources" -o "$artifacts/RankedPrompt.olean" "$sources/RankedPrompt.lean"
+    lake env lean --root="$sources" -o "$artifacts/PromptAdmission.olean" "$sources/PromptAdmission.lean"
+    lake env lean --root="$sources" -o "$artifacts/DecodeFeedback.olean" "$sources/DecodeFeedback.lean"
+    lake env lean --root="$sources" -o "$artifacts/CutRecovery.olean" "$sources/CutRecovery.lean"
+    lake env lean --root="$sources" -o "$artifacts/ReplayAdmission.olean" "$sources/ReplayAdmission.lean"
+    lake env lean "$sources/ReservedHead.lean"
+    lake env lean --root="$sources" -o "$artifacts/CausalChunk.olean" "$sources/CausalChunk.lean"
+    lake env lean "$sources/FlashRowPacking.lean"
+    lake env lean "$sources/MixedResult.lean"
+    for module in BranchSampling MaskedHeadLowering SampledHeadLowering ContinuationTreeContract; do
+      lake env lean --root="$sources" -o "$artifacts/$module.olean" "$sources/$module.lean"
+    done
+    lake env lean "$sources/SampledFamilyDraw.lean"
+    lake env lean "$sources/QuantizedWeightView.lean"
+    lake env lean --root="$sources" -o "$artifacts/GreedyScoreReturn.olean" "$sources/GreedyScoreReturn.lean"
+    lake env lean "$sources/TerminalFamily.lean"
+    lake env lean --root="$sources" -o "$artifacts/RankedHeadReceipt.olean" "$sources/RankedHeadReceipt.lean"
+    lake env lean "$sources/GuardedHeadCells.lean"
+    lake env lean --root="$sources" -o "$artifacts/ProducerSlice.olean" "$sources/ProducerSlice.lean"
+    lake env lean --root="$sources" -o "$artifacts/HiddenScratch.olean" "$sources/HiddenScratch.lean"
+    lake env lean "$sources/EncodedProjection.lean"
+    lake env lean "$sources/ForcedDecodeSpan.lean"
+
+# Check the observation verdict, since herd7 can return zero after a skipped test.
+[group('proofs')]
+verify-mask-publication herd="herd7":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for name in MaskShardRelease MaskShardRelaxedProducer MaskShardRelaxedScan MaskSubmitHandoff MaskSubmitRelaxedHandoff; do
+      expected=Sometimes
+      if [[ "$name" == MaskShardRelease || "$name" == MaskSubmitHandoff ]]; then expected=Never; fi
+      {{quote(herd)}} -model c11_orig.cat "dev/proofs/litmus/mask-publication/$name.litmus" | awk -v name="$name" -v expected="$expected" '
+        $1 == "Observation" {
+          print
+          seen++
+          if ($2 != name || $3 != expected || $5+0 <= 0 || (expected == "Never" ? $4 != 0 : $4+0 <= 0)) exit 1
+        }
+        END { if (seen != 1) exit 1 }'
+    done
+
+# Check the native row convention against Theorem 18 from the supplied Step C checkout.
+[group('proofs')]
+verify-speculative-return step_c_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    source_dir="$(cd {{quote(step_c_dir)}}/dev/proofs/lean && pwd)"
+    artifacts="$(mktemp -d)"
+    trap 'rm -rf "$artifacts"' EXIT
+    lean --root="$source_dir" -o "$artifacts/ContinuationKV.olean" "$source_dir/ContinuationKV.lean"
+    LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}" lean "{{justfile_directory()}}/dev/proofs/lean/SpeculativeReturn.lean"
+    sources="{{justfile_directory()}}/dev/proofs/lean"
+    export LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}"
+    lean --root="$sources" -o "$artifacts/TreeMaskPlan.olean" "$sources/TreeMaskPlan.lean"
+    lean --root="$sources" -o "$artifacts/SpeculativeTreeBudget.olean" "$sources/SpeculativeTreeBudget.lean"
+    lean --root="$sources" -o "$artifacts/SpeculativeTreePages.olean" "$sources/SpeculativeTreePages.lean"
+    lean --root="$sources" -o "$artifacts/SpeculativeWinnerPage.olean" "$sources/SpeculativeWinnerPage.lean"
+    lean "$sources/FlashTileVersions.lean"
+
+# Compile the supplying Gambit models and the engine bridge with one Lean toolchain.
+[group('proofs')]
+verify-gambit-actor-handoff gambit_smp_dir:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    models="$(cd "{{gambit_smp_dir}}/dev/refactoring/modern-c/models" && pwd)"
+    artifacts="$(mktemp -d)"
+    trap 'rm -rf "$artifacts"' EXIT
+    sources=(
+      lean/FiberChannelCloseAndCrossSchedWakeRefinement
+      lean/QuiescenceRootGuardFusedSwitchRefinement
+      lean/ParallelWorkStealingForkJoinRefinement
+      lean/VMResizeTransaction
+      lean/Srfi230AtomicPairCasAndOrderRefinement
+      lean/Slice3B2AtomicsChaseLevRefinement
+      lean/TicketCapabilityAst
+      lean/TicketIdentityAlgebra
+      lean/FiberChannelDekkerCrossSchedNurseryRefinement
+      lean/ComposableAndEffectResumeDynwindBarrierRefinement
+      lean/EffectUnwindAndMultishotFreezeRefinement
+      lean/Srfi226LockFreeOneShotRefinement
+      lean4/FiberNurseryFinallyUnwindAndCloseAbaRefinement
+      lean4/TwoPhaseWindingGuardAndGenFaultRefinement
+      lean4/NurseryCasCloseContinuableFinallyAndParkerSeqRefinement
+      lean4/FiberTimerCompactOneshotTimeoutRefinement
+      lean4/FiberUnifiedWaiterKernelRefinement
+      lean4/ModalCapabilityRegionAndLifoResumeRefinement
+      lean4/ParallelEffectsAndDynamicThreadsRefinement
+      lean4/ScopeMatchedTailElisionAndFiberCtxRefinement
+    )
+    export LEAN_PATH="$artifacts${LEAN_PATH:+:$LEAN_PATH}"
+    srfi_models="$models/lean4"
+    if [[ -d "{{gambit_smp_dir}}/verification/srfi226-formal" ]]; then
+      srfi_models="{{gambit_smp_dir}}/verification/srfi226-formal/lean4"
+    fi
+    barrier=Srfi226BarrierFullExtentAndOneshotPrecheckRefinement
+    lean --root="$srfi_models" -o "$artifacts/$barrier.olean" "$srfi_models/$barrier.lean"
+    for source in "${sources[@]}"; do
+      lean --root="$models/${source%/*}" -o "$artifacts/${source##*/}.olean" "$models/$source.lean"
+    done
+    engine="{{justfile_directory()}}/dev/proofs/lean"
+    lean --root="$engine" -o "$artifacts/GambitActorHandoff.olean" "$engine/GambitActorHandoff.lean"
+    lean --root="$engine" -o "$artifacts/ContinuationRegionDemand.olean" "$engine/ContinuationRegionDemand.lean"
+    lean --root="$engine" -o "$artifacts/PhaseShardAdmission.olean" "$engine/PhaseShardAdmission.lean"
+    lean --root="$engine" -o "$artifacts/ShardTicketPublication.olean" "$engine/ShardTicketPublication.lean"
+    lean --root="$engine" -o "$artifacts/PoolIssuerRestart.olean" "$engine/PoolIssuerRestart.lean"
+    lean --root="$engine" -o "$artifacts/MetalReceiptCustody.olean" "$engine/MetalReceiptCustody.lean"
+    lean --root="$engine" -o "$artifacts/PoolRetirementProgress.olean" "$engine/PoolRetirementProgress.lean"
+    lean --root="$engine" -o "$artifacts/OrderedPoolRetirement.olean" "$engine/OrderedPoolRetirement.lean"
+    lean --root="$engine" -o "$artifacts/TwoQueueReceiptMerge.olean" "$engine/TwoQueueReceiptMerge.lean"
+    lean --root="$engine" -o "$artifacts/PoolAdmissionWake.olean" "$engine/PoolAdmissionWake.lean"
+    lean "$engine/PoolRetirementBatch.lean"
+    lean --root="$engine" -o "$artifacts/SharedPrefixLifetime.olean" "$engine/SharedPrefixLifetime.lean"
+    lean --root="$engine" -o "$artifacts/SegmentedDevicePageTable.olean" "$engine/SegmentedDevicePageTable.lean"
+    lean --root="$engine" -o "$artifacts/PackedRowPublication.olean" "$engine/PackedRowPublication.lean"
+    lean --root="$engine" -o "$artifacts/CowDispatchJoin.olean" "$engine/CowDispatchJoin.lean"
+    lean --root="$engine" -o "$artifacts/DescendantCowJoin.olean" "$engine/DescendantCowJoin.lean"
+    lean --root="$engine" -o "$artifacts/SealedCowOutbox.olean" "$engine/SealedCowOutbox.lean"
+    lean --root="$engine" -o "$artifacts/CowSealDiscovery.olean" "$engine/CowSealDiscovery.lean"
+    lean --root="$engine" -o "$artifacts/CowJoinPark.olean" "$engine/CowJoinPark.lean"
+    lean --root="$engine" -o "$artifacts/CowWakeHelp.olean" "$engine/CowWakeHelp.lean"
+    lean --root="$engine" -o "$artifacts/CowTimerInbox.olean" "$engine/CowTimerInbox.lean"
+    lean --root="$engine" -o "$artifacts/CowTimerCasInbox.olean" "$engine/CowTimerCasInbox.lean"
+    lean --root="$engine" -o "$artifacts/CowTimerWatch.olean" "$engine/CowTimerWatch.lean"
+    lean --root="$engine" -o "$artifacts/TimeoutHomeTakeover.olean" "$engine/TimeoutHomeTakeover.lean"
+    lean --root="$engine" -o "$artifacts/TimerParkTransfer.olean" "$engine/TimerParkTransfer.lean"
+    lean --root="$engine" -o "$artifacts/TakenOneShot.olean" "$engine/TakenOneShot.lean"
+    lean --root="$engine" -o "$artifacts/HomeEntryRead.olean" "$engine/HomeEntryRead.lean"
+    lean "$engine/HomeReadReceipt.lean"
+    lean --root="$engine" -o "$artifacts/CowWatchAdmission.olean" "$engine/CowWatchAdmission.lean"
+    lean "$engine/CowWatchCancellation.lean"
+
+
+[group('proofs')]
+verify-weight-window-lean:
+    lean -DwarningAsError=true dev/proofs/lean/ActiveWeightProbe.lean
+    lean -DwarningAsError=true dev/proofs/lean/StrictGateUpFusion.lean
+
+[group('proofs')]
+verify-weight-window-quint:
+    quint typecheck dev/proofs/quint/async-metal-pipeline/weight_window_decisions.qnt
+    python3 dev/proofs/quint/check_shared_syntax_mutations.py --weight-window
+
+[group('proofs')]
+verify-27b-weight-paths: verify-weight-window-lean verify-weight-window-quint
+    sysml -strict -no-record-cache -validate -calc 'ServicePageReserve::WeightProbeDecisions()' project.sysml dev/sysml
+    sysml -strict -no-record-cache -validate -calc 'CaptureReplay::GateUpFusionDecisions()' project.sysml dev/sysml
+    sysml -strict -no-record-cache -validate -calc 'MixedAdmission::ColdWeightBatchDecisions()' project.sysml dev/sysml
+    sysml -strict -no-record-cache -validate -calc 'MixedAdmission::LaterDecodeDecisions()' project.sysml dev/sysml
+
+# Validate the revision-bound whole-engine research inventory.
+[group('proofs')]
+verify-engine-optimization-coverage:
+    python3 dev/proofs/check_engine_optimization_coverage.py

@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: Apache-2.0 AND LGPL-2.1-or-later
+package SharedOrgContext {
+    private import ScalarValues::*;
+    private import SequenceFunctions::includes;
+
+    item def ContextCut {
+        doc /* One immutable project corpus shared by peer agents. */
+        attribute contextId : Integer;
+        attribute revision : Integer;
+    }
+    item def PeerView {
+        ref item cut : ContextCut;
+        attribute peer : Integer;
+        attribute incarnation : Integer;
+        attribute grantEpoch : Integer;
+        attribute projection : Integer;
+        attribute rights : Integer[0..*];
+    }
+    item def SubtreeCut {
+        doc /* POO identifies the same moved ownership subtree at both cuts.
+           Org supplies external ancestors from root through immediate parent.
+           The bound view evaluates inherited hard denies on this path. */
+        attribute ancestors : Integer[0..*];
+        attribute pathPermitted : Boolean;
+    }
+    calc def MoveTouchesScope {
+        doc /* For an inner anchor any changed gate nominates its live queries.
+           An external scope observes the XOR of its governed membership. */
+        in item oldCut : SubtreeCut; in item newCut : SubtreeCut;
+        in scope : Integer; in insideSubtree : Boolean; return : Boolean;
+        if insideSubtree ? (oldCut.pathPermitted != newCut.pathPermitted)
+        else ((oldCut.pathPermitted and oldCut.ancestors->includes(scope)) !=
+            (newCut.pathPermitted and newCut.ancestors->includes(scope)))
+    }
+    calc def ChangedPeerCount {
+        doc /* Each peer is counted once per exact binding. The two bits
+           describe requested AND authorized membership before/after its edit. */
+        in count : Integer; in previous : Boolean; in fresh : Boolean; return : Integer;
+        if count < 0 or (previous and count == 0) ? -1
+        else if previous == fresh ? count else if fresh ? count+1 else count-1
+    }
+    calc def DocumentSpliceThreshold {
+        doc /* Marlin supplies the certified ownership splice at the parent
+           and child cuts. Counts refer to the same locally governed query.
+           The before and after gate may differ at the moving edge.
+           -2 needs projection refresh, -1 carries every subscribed limit.
+           Other values count identical leading occurrences. */
+        in certified : Boolean; in leading : Integer; in moved : Integer; in crossed : Integer;
+        in wasVisible : Boolean; in nowVisible : Boolean; return : Integer;
+        if not certified or leading<0 or moved<0 or crossed<0 ? -2
+        else if moved==0 or not (wasVisible or nowVisible) ? -1
+        else if wasVisible and nowVisible and crossed==0 ? -1
+        else if wasVisible ? leading else leading+crossed
+    }
+    calc def DocumentScopeCandidate {
+        doc /* Seek the union of permitted external ancestor postings for
+           document order. Membership-only subscriptions use MoveTouchesScope.
+           The internal preorder survives the move when the gate stays fixed. */
+        in item oldCut : SubtreeCut; in item newCut : SubtreeCut;
+        in scope : Integer; in insideSubtree : Boolean; return : Boolean;
+        if insideSubtree ? (oldCut.pathPermitted != newCut.pathPermitted)
+        else ((oldCut.pathPermitted and oldCut.ancestors->includes(scope)) or
+            (newCut.pathPermitted and newCut.ancestors->includes(scope)))
+    }
+    calc def MayDeliver {
+        doc /* The payload owner may serve several peers. The receiving actor
+           rechecks its own grant and cut on adoption. The membership test uses
+           governed projection IDs, including redaction bindings if needed. */
+        in item issued : PeerView; in item current : PeerView;
+        in projectionId : Integer; in selectedForThisRead : Boolean; return : Boolean;
+        selectedForThisRead and issued.cut.contextId == current.cut.contextId and
+            issued.cut.revision == current.cut.revision and issued.peer == current.peer and
+            issued.incarnation == current.incarnation and issued.grantEpoch == current.grantEpoch and
+            issued.projection == current.projection and
+            issued.rights->includes(projectionId) and current.rights->includes(projectionId)
+    }
+}

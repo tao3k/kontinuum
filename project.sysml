@@ -132,6 +132,18 @@ package 'Kontinuum' {
             part 'leanBlockScaledFp8AndCudaAsyncGroupedMoe' : 'FormalArtifact';
             part 'leanCudaTiledGemmAndWakeFdFp8E2e' : 'FormalArtifact';
             part 'leanHybridSsmFp8AndCudaTimelineUnion' : 'FormalArtifact';
+
+            part 'gambitActorHandoffProof' : 'FormalArtifact';
+            part 'treeCancelRadixProof' : 'FormalArtifact';
+            part graphHandoffModel : 'FormalArtifact';
+            part graphCancelCustodyProof : 'FormalArtifact';
+            part paper : 'YuanxuModule';
+            part clauseSuffixRejoinProof : 'FormalArtifact';
+            part entropyBranchGovernorProof : 'FormalArtifact';
+            part structuralContextReadsProof : 'FormalArtifact';
+            part sharedOrgEpochAmortizationProof : 'FormalArtifact';
+            part structuralSemanticRouterProof : 'FormalArtifact';
+            part graphKvLeveragePhaseDiagramProof : 'FormalArtifact';
         }
     }
 

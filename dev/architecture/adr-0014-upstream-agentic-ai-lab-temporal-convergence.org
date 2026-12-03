@@ -9,7 +9,7 @@
 
 * Context & Architectural Breakthrough
 
-Kontinuum pins upstream =tao3k/agentic-ai-lab= (=@abda16b7=) in =gerbil.pkg=,
+Kontinuum pins upstream =tao3k/agentic-ai-lab= in =gerbil.pkg=,
 which transitively provides =gerbil-poo=, =gebril-yuanxu=, and =gerbil-ascent=
 (high-speed hash indexes, SCC graph stratification, transitive reachability, and
 ASCENT Dusa relational choice with provenance).

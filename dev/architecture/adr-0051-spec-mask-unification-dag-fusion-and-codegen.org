@@ -10,15 +10,14 @@
 *Accepted & Implemented* (verified end-to-end on Apple M2 Pro with portable
 C11 =-Wall -Wextra -Werror= including C11 =_Static_assert= checks, single-source
 codegen drift check =SPEC_GEN_CHECK_OK= across 29 DAG flags & 23 model props,
-4-pillar Interface-Mounted =PureCAS.= FunFlow DAG
-=sha256:d499472c90dc798fa3b78e3e36a9fe3fd8be3fa291fab7866e45686ceb1f8a33=,
+4-pillar Interface-Mounted =PureCAS.= FunFlow DAG,
 CBMC #39 + 4 negative mutants, Lean 4 =-DwarningAsError=true=, Quint + 5
 adversarial mutants, +160 official =:clan/poo/testing/property= PBT cases, and
 live CPU & Apple Metal Scheme-driven GQA QKV E2E verification).
 
 * Context & Forensic Audit Findings Closed
 
-A line-by-line architectural audit of commit =23a9c9f= identified four concrete
+A line-by-line architectural audit identified four concrete
 engineering gaps that we forensically confirmed in HEAD and closed directly:
 
 1. *Production Dual-Path Speculative Byte-DFA Mask Divergence (=csrc/core/spec_batch.c= vs =server/smp-spec-verify.ss=)*:
@@ -103,7 +102,7 @@ unboxed =u64= loop compilation as a standalone runtime optimization track.
 - *Quint + Interface-Mounted =PureCAS.= FunFlow (=dev/proofs/quint/spec-mask-and-dag-fusion/*=)*:
   5 invariants + 5 adversarial mutants, =scope-paths= covering =spec_batch.c=,
   =smp-spec-verify.ss=, =dag-lowerer.ss=, =model_spec.c=, and =dev/codegen/spec-gen.ss=
-  (=dag_digest=sha256:d499472c90dc798fa3b78e3e36a9fe3fd8be3fa291fab7866e45686ceb1f8a33=).
+ .
 - *Official =:clan/poo/testing/property= PBT (=t/yanxu/Proofs.Quint/spec-mask-and-dag-fusion/spec-mask-and-dag-fusion-test.ss=)*:
   +160 cases verifying 4-state mask parity and 0-dangling-edge DAG fusion +
   incremental =repair-scheme-dag= equivalence across all 5 model architectures

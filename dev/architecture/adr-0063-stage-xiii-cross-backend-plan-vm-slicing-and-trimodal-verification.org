@@ -10,8 +10,8 @@ ADR-0062 (Stage X-2) introduced the pure declarative layer-slice plan
 rolling eviction (=csrc/core/layer_slice.c=), and SRFI-226 Delimited-Continuation
 slice scheduling (=server/layer-slice-continuation.ss=), initially wired on Apple
 Metal GQA (=metal_exec.m=) and Hybrid DeltaNet SSM (=metal_hybrid_ssm.m=).
-Subsequent P3 Unified Plan Bytecode VM (=28d4f6b=) converged per-layer execution
-onto =kont_plan_vm_exec_range=, while Stage XII (=834a017=) wired live rolling
+Subsequent P3 Unified Plan Bytecode VM converged per-layer execution
+onto =kont_plan_vm_exec_range=, while Stage XII wired live rolling
 layer slicing and the POO online kernel tuner into =server/scheduler-core.ss=.
 
 Five gaps remained before closing the cross-backend layer-slice & formal-assurance

@@ -638,7 +638,7 @@ next append. [[file:../proofs/quint/async-metal-pipeline/flash_tile_versions.qnt
 
 ** A full Step C post queue at stream completion
 
-At Step C commit =67b950af9446= the ordinary token path and all =done=
+In Step C the ordinary token path and all =done=
 messages use blocking =channel-put= on a shared 4,096-entry post queue.
 One worker takes each item and appends an event to the destination's list.
 The connection handler pops from that list before writing to its socket.
@@ -716,7 +716,6 @@ retries after the inner 64-attempt CAS budget and can signal a waiting receiver
 under a mutex. Charge the notification worker until it returns.
 =Gerbil push and pop= ·
 =Gerbil try-put wrapper=.
-Inspected Gerbil revision =eff01ce600aa=, channel blob =2dea0ce74dff=.
 
 The service uses its existing reserved control turn =2 mod 8= to acquire-read
 the admitted row cells directly. A consumed hint can trigger an earlier scan.
@@ -761,7 +760,7 @@ bits and candidate set stay fixed. This gives the scheduler a choice when a
 peer retains worker credits after publishing its mask. The decision covers
 the time to B's sealed cut, including the worker that reviews its GPU result.
 
-At Gerbil revision =eff01ce600aa01e0b5de71f099a2c4e5f6988aa8=,
+In the inspected Gerbil source,
 =parallel-for= runs the caller as worker zero, takes a serial path at width
 one, and spawns at most =min(width,length)−1= helpers. At length three the
 parallel path uses a fetch-add cursor with chunk size one. The caller joins
@@ -955,7 +954,6 @@ payload reads. A numeric flag copied into another cell carries no such evidence.
 =Native bridge= ·
 =Gambit builtin order= ·
 [[https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf#page=36][WG14 N1570 §5.1.2.4 ¶10–11]].
-Source revisions were Gerbil =eff01ce600aa= and vendor Gambit =7b88fb938e3f=.
 
 The herd7 7.58 =c11_orig.cat= checks filter for an actor observing both bits
 set. Each writer stores a distinct payload before its OR. Relaxed atomic
@@ -1073,9 +1071,6 @@ replay or another host read. The device holds the slot copy. A design that
 writes final words into the slot directly needs the early reservation described
 below. Native FFI lease enforcement, the actual binary/resource bindings and
 elapsed pack, queue and callback times remain open.
-For source comparison, the inspected SHA-256 prefixes are =044adf6cf0d1=
-for the batch pointer table, =c24b1f4287a2= for the Metal submitter and
-=2e3d42467a65= for the dense shader header.
 
 ** Reserving a slot for direct mask writes
 
@@ -1251,7 +1246,7 @@ for their respective adapters. These obligations apply once per transport
 profile across all models that serve it.
 =Gerbil response negotiation= ·
 =Gerbil buffered drain= ·
-=Gerbil chunk write at eff01ce600aa=
+=Gerbil chunk write in the channel implementation=
 
 * Checked properties and scope
 
@@ -1280,8 +1275,8 @@ the optional base, then clears banned IDs. A compiler substituting an
 intersection for the former can remove a legal token. Preserve the observed
 operator order and price the existing route including its required buffer
 work. A candidate list needs complete support for the specific contract.
-[[file:../../bin/kontinuum-serve.ss::(def (effective-step-bitset!][Gateway, blob c1fbac3ce1ac]] ·
-[[file:../../server/plan-repair.ss::(def (apply-contextual-digit-mask!][Digit repair, blob 8310de6f3aba]]
+[[file:../../bin/kontinuum-serve.ss::(def (effective-step-bitset!][Gateway]] ·
+[[file:../../server/plan-repair.ss::(def (apply-contextual-digit-mask!][Digit repair]]
 
 For one eligible group let =d_i= be its cheapest qualified private cost,
 =b_i= its own finishing, rerouting and materialization cost, and =F= the
@@ -1335,7 +1330,7 @@ original exit probe, B's scan and B's timeout at the common eligible turn
 in all 120 orders, followed by original scope exit when still pending.
 [[file:../proofs/quint/async-metal-pipeline/shared_syntax_mask.qnt][Independent scalar oracle, deadlines, writer traces and permutations]]
 
-For a generator-backed producer, Gambit SMP C57 (=fad925fb=) distinguishes
+For a generator-backed producer, Gambit SMP C57 distinguishes
 an outer effect that suspends caller winding from a terminal winding fault.
 The former retains the running generator and nursery. A non-suspending
 caller abort ends the generator. When the original scope unwinds and joins,
@@ -1446,7 +1441,7 @@ its rows. This supplies the one-step comparison. Enabling feedback requires
 an executable that actually consumes the selected device word and orders its
 KV writes inside the ticket. The model establishes no Metal timing or native
 qualification for that entry.
-[[file:../../csrc/backends/metal/metal_exec.m::populate per-slot Metal input metadata][Host operands, working blob 2018c5a6cfd7]] ·
+[[file:../../csrc/backends/metal/metal_exec.m::populate per-slot Metal input metadata][Host operands]] ·
 [[file:../../csrc/backends/metal/metal_exec.m::memcpy(bc->out_tokens][Original result return]]
 
 ** Retiring an independent peer before the selected child
@@ -1745,8 +1740,8 @@ The input =41 00 42= reaches the string consumer as =41=.
 [[file:../../csrc/tokenizers/hf_bpe_loader.c::const char *kont_tok_decode_piece][Native lookup]] ·
 [[file:../../csrc/ffi.ss::(define c-kont-tok-decode-piece][FFI result type]] ·
 [[file:../../server/http-json.ss::(def (decode-token-list][String assembly]] ·
-[[https://github.com/tao3k/gambit/blob/7b88fb938e3fee0dfc8f488024b87d3a96907ef5/lib/c_intf.c#L5648-L5672][Gambit native string conversion]] ·
-[[https://github.com/tao3k/gambit/blob/7b88fb938e3fee0dfc8f488024b87d3a96907ef5/lib/os.h#L2100-L2107][Octet to scalar mapping]]
+[[https://github.com/tao3k/gambit/blob/HEAD/lib/c_intf.c][Gambit native string conversion]] ·
+[[https://github.com/tao3k/gambit/blob/HEAD/lib/os.h][Octet to scalar mapping]]
 
 | Adapter | Exactness and admission |
 |---------+-------------------------|
@@ -2016,8 +2011,7 @@ successful prefill with a non-null destination also writes =ran= zero words.
 The current serving loop uses separate prefill and decode host batches in one
 context. The two-context policy is a formal service profile. Production needs
 evidence for the lifetime of the captured host batch and the shared service
-budget. Source blobs for the Metal encoder, runtime and serving loop are
-=2018c5a6cfd7=, =c406dd167bbc= and =0166b0c9ac1f= respectively.
+budget.
 [[file:../../csrc/backends/metal/metal_exec.m::static kont_metal_ticket_t submit_locked][Context-bound encoding]] ·
 [[file:../../csrc/backends/metal/metal_exec.m::int32_t kont_metal_batch_await_ticket][Retirement and host copy]] ·
 [[file:../../csrc/backends/metal/metal_runtime.m::newCommandQueue][Physical queue]] ·
@@ -2321,9 +2315,7 @@ B's own mask, state and ticket. Both state laws exercise this path.
 The host bindings, allocation, default encoder, submit lock and branch
 structure above were checked in the Objective-C syntax tree with Apple
 Clang 21.0.0. To inspect the selected branch, run the following from the
-repository root. The source snapshot SHA-256 prefixes are
-=c24b1f4287a2= (executor), =8adbbcb5a399= (runtime),
-=5c6a5a0584dc= (RMS shader source) and =f3316c701dcf= (sparse shaders).
+repository root.
 This source evidence establishes the layout verdict for the inspected
 route. Binary/driver identity, dispatch success, numerical equivalence
 and cost bounds remain native qualification obligations.
@@ -3311,5 +3303,5 @@ The engine service checks above use anonymous descriptors. To reproduce this
 separate geometry check, run
 =quint test --backend=typescript --match '^wideDescriptorTest$' dev/proofs/quint/async-metal-pipeline/output_geometry_witness.qnt=.
 [[file:../proofs/quint/async-metal-pipeline/output_geometry_witness.qnt][Wide geometry witness]] ·
-[[https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/a306ca65c69cb09b9ce8ae8396fd529d509d872e/config.json][Checkpoint configuration]] ·
-[[https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/a306ca65c69cb09b9ce8ae8396fd529d509d872e/tokenizer.json][Pinned tokenizer mapping]]
+[[https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/main/config.json][Checkpoint configuration]] ·
+[[https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/main/tokenizer.json][Pinned tokenizer mapping]]

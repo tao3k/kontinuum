@@ -48,12 +48,12 @@ in the =Q2T= and =Looped-Qwen3.8= shader suites:
    Hoisting row/scale base pointers outside the =K= loop in
    =kont_msl_q2t_gemm_0ulp_b4= reduces per-iteration 64-bit address arithmetic
    while preserving literal =memcmp == 0= parity both across =B=1..2048= and
-   against baseline =f1c2e51= / =9fdb225=.
+   against the pre-Stage VI and pure-AST baselines.
 
 * Decision
 
 Land a strictly zero-conflict Stage VI 27B Metal substrate upgrade reconciled
-cleanly onto sibling =9fdb225= (8/8 pure-AST PSOs + deduplicated =Q2T=
+cleanly onto the pure-AST promotion (8/8 pure-AST PSOs + deduplicated =Q2T=
 templates) and scoped exclusively to =csrc/backends/metal/shaders_q2t.h=,
 =csrc/backends/metal/metal_q2t.m=, and
 =csrc/backends/metal/shaders_looped_depth.h=:
@@ -93,7 +93,7 @@ templates) and scoped exclusively to =csrc/backends/metal/shaders_q2t.h=,
      fusion to =kont_msl_qwen35_gdn_v_perm_fwht_f32_0ulp= and
      =kont_msl_looped_fwht_f32_0ulp= (literal =memcmp == 0=).
 
-* Empirical Verification (Apple M2 Pro, Thermally-Interleaved ABBA vs =f1c2e51=)
+* Empirical Verification (Apple M2 Pro, Thermally-Interleaved ABBA against the pre-Stage VI baseline)
 
 Note: Local =/tmp/wt-pr2-converge/.cache/models/looped-qwen38-27b/= was purged
 by macOS reboot prior to this run; all measurements below were taken directly
@@ -102,7 +102,7 @@ on Apple M2 Pro Metal silicon at exact 27B dimensions (=H=5120=, =F=17408=,
 ternary codes (=q in {0,1,2}=) and realistic non-power-of-2 FP16 scales, using
 thermally-interleaved ABBA (=A -> B -> B -> A=) GPU hardware timestamps.
 
-| 27B Workload (Apple M2 Pro Metal, ABBA) | Baseline (=f1c2e51=) | Stage VI (ADR-0056) | Speedup / Delta | Exactness / Parity |
+| 27B Workload (Apple M2 Pro Metal, ABBA) | Baseline | Stage VI (ADR-0056) | Speedup / Delta | Exactness / Parity |
 |-----------------------------------------+----------------------+---------------------+-----------------+--------------------|
 | =AMX 8x16= (=B=8=, =5120x5120=) | =0.243 ms= (=err=0.8904=) | =0.225 ms= (=err=0.000617=) | *1.08x*, *1,443x* lower err | Non-pow2 FP16 exact |
 | =AMX 16x16= (=B=16=, =5120x5120=) | =0.391 ms= (=err=0.8904=) | =0.367 ms= (=err=0.000617=) | *1.07x*, *1,443x* lower err | Non-pow2 FP16 exact |

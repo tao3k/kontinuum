@@ -11,7 +11,7 @@ Implemented & Verified on PR #2 (=feat/inward-convergence-v2=).
 
 * Context: Closing the OpenAI Multi-Choice & Penalty Co-Execution Gap
 
-Following completion of ADR-0013 Stages 1--4 (=8b4e041=), Kontinuum's serving
+Following completion of ADR-0013 Stages 1--4, Kontinuum's serving
 core provides zero-copy COW KV prefix forking (=kont_seq_fork_prefix=),
 single-pass Lineage-Batched FlashGQA (=lineage_cow4= / =lineage_cow8=),
 unified speculative co-execution (=csrc/core/spec_batch.c=), sliced pipelined

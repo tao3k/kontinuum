@@ -7,8 +7,8 @@
 
 * Status
 
-Completed (Master Program); *Stage 1* (=88a2948=), *Stage 2* (=47ffb8a=),
-*Stage 3* (=6e93ff6=), and *Stage 4* implemented and verified on PR #2
+Completed (Master Program); *Stage 1*, *Stage 2*,
+*Stage 3*, and *Stage 4* implemented and verified on PR #2
 (=feat/inward-convergence-v2=).
 
 * Context: Eliminating Fragmentation After Rapid Capability Expansion
@@ -21,7 +21,7 @@ Single-Flight prefill, Lineage-Shared speculative decoding, SRFI-226 clause
 rollback, COW-deduplicated Two-Tier HBM<->DRAM tiering, 21 Quint specs, and
 71 Lean 4 theorems.
 
-A full-repository structural audit after commit =8cb7320= identified five
+A full-repository structural audit identified five
 concrete fragmentation risks that must be systematically resolved across
 coherent stages rather than piecemeal micro-patches:
 

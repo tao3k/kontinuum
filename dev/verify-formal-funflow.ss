@@ -366,31 +366,50 @@
                                  (list quint-exe (list "test" adv-f) 0))))
                  (set! tasks (cons (make-task-record id 'quint 'adv timeout-s cmds 0 all-qnts env-dig sha-cache sha-mu) tasks))))))))
      (dir-sorted-entries "dev/proofs/quint"))
-    ;; Standalone specs inside dev/proofs/quint/transactional-plan-rollback/
-    (let* ((tpr-dir "dev/proofs/quint/transactional-plan-rollback")
-           (tpr-qnts (filter (lambda (f) (str-suffix? ".qnt" f)) (dir-sorted-entries tpr-dir))))
+    ;; These two families import one another. Unimported cases only depend on their own file.
+    (let* ((families '("transactional-plan-rollback" "async-metal-pipeline"))
+           (related (apply append
+                      (map (lambda (family)
+                             (let ((dir (string-append "dev/proofs/quint/" family)))
+                               (map (lambda (f) (string-append dir "/" f))
+                                    (filter (lambda (f) (str-suffix? ".qnt" f)) (dir-sorted-entries dir)))))
+                           families))))
       (for-each
-       (lambda (bn)
-         (unless (str-prefix? "transactional_plan_rollback" bn)
-           (let* ((f (string-append tpr-dir "/" bn))
-                  (lines (read-lines-file f)))
-             (when (qnt-has-run? lines)
-               (let* ((stem (substring bn 0 (- (string-length bn) 4)))
-                      (inv (qnt-standalone-invariant lines))
-                      (id (string->symbol (string-append "quint/standalone/" stem)))
-                      (base-cmds (list (list quint-exe (list "typecheck" f) 0)
-                                       (list quint-exe (list "test" f) 0)))
-                      (cmds (if inv
-                              (append base-cmds
-                                      (list (list quint-exe
-                                                  (list "run" (string-append "--invariant=" inv)
-                                                        (string-append "--max-steps=" q-steps)
-                                                        (string-append "--max-samples=" q-samples)
-                                                        f) 0)))
-                              base-cmds))
-                      (role (if inv 'standalone-adv-sim 'standalone-adv)))
-                 (set! tasks (cons (make-task-record id 'quint role timeout-s cmds 0 (list f) env-dig sha-cache sha-mu) tasks)))))))
-       tpr-qnts))
+       (lambda (family)
+         (let* ((dir (string-append "dev/proofs/quint/" family))
+                (main (str-replace-char family #\- #\_))
+                (files (filter (lambda (f) (str-suffix? ".qnt" f)) (dir-sorted-entries dir))))
+           (for-each
+            (lambda (bn)
+              (unless (or (string=? bn (string-append main ".qnt"))
+                          (string=? bn (string-append main "_adversarial.qnt")))
+                (let* ((f (string-append dir "/" bn))
+                       (lines (read-lines-file f)))
+                   (when (qnt-has-run? lines)
+                     (let* ((stem (substring bn 0 (- (string-length bn) 4)))
+                            (weight? (string=? stem "weight_window_decisions"))
+                            (deps (if (find (lambda (line) (str-prefix? "import " (str-trim line))) lines) related (list f)))
+                            (mutations "dev/proofs/quint/check_shared_syntax_mutations.py")
+                            (inv (qnt-standalone-invariant lines))
+                            (id (string->symbol (string-append
+                                  (if (string=? family "transactional-plan-rollback") "quint/standalone/" "quint/async-metal-pipeline/") stem)))
+                            (base-cmds (list (list quint-exe (list "typecheck" f) 0)
+                                             (if weight?
+                                               (list (or (find-exe "python3") (error "python3 required for weight-window mutations"))
+                                                     (list mutations "--weight-window") 0)
+                                               (list quint-exe (list "test" f) 0))))
+                            (cmds (if inv
+                                    (append base-cmds
+                                            (list (list quint-exe
+                                                        (list "run" (string-append "--invariant=" inv)
+                                                              (string-append "--max-steps=" q-steps)
+                                                              (string-append "--max-samples=" q-samples)
+                                                              f) 0)))
+                                    base-cmds))
+                            (role (if inv 'standalone-adv-sim 'standalone-adv)))
+                       (set! tasks (cons (make-task-record id 'quint role timeout-s cmds 0 (if weight? (cons mutations deps) deps) env-dig sha-cache sha-mu) tasks)))))))
+            files)))
+       families))
     (reverse tasks)))
 
 (def (discover-lean-tasks lean-exe l-ver timeout-s sha-cache sha-mu)

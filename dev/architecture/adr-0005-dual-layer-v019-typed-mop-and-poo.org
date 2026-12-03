@@ -8,7 +8,7 @@
 * Status & Environment Baseline
 
 - *Status*: *Accepted & Active*
-- *Toolchain Baseline*: Both local system =gerbil= (=1cfb032=) and =gerbil-smp=
+- *Toolchain Baseline*: Both local system =gerbil= and =gerbil-smp=
   (=v0.19-dev-127=) run *Gerbil v0.19-staging*, natively supporting
   =:std/net/http/server=, =:std/encoding/json=, =defstruct ... final: #t=,
   =interface=, and the full compiler-integrated contract/type grammar

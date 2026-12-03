@@ -18,8 +18,7 @@ worktree conflict.
 * 1. Problem Statement: The C-to-Scheme Modularity Fracture
 
 Kontinuum already possesses a strong declarative Lisp-native compiler and
-Gerbil-POO object system on the upper half of the stack (including upstream
-=9fdb225= with 8/8 pure-AST promoted Metal PSOs covering 100% of 27B's 257/385
+Gerbil-POO object system on the upper half of the stack (including the upstream profile with 8/8 pure-AST promoted Metal PSOs covering 100% of 27B's 257/385
 Hadamard+Norm dispatches/token and 60/60 live Metal JIT algebraic tile
 combinations):
 - Open Gerbil-POO C4 model capability mixins
@@ -50,7 +49,7 @@ Gerbil-POO object hierarchies (=ModelSpec.=, =DequantProto./AccumProto./Epilogue
 =BaseTileTarget.=, and =KontinuumProfileRegistry=) all the way through the
 C-to-Scheme boundary to close the *four remaining fractures*:
 
-| Fracture | Current Native / Server Gap (Post-=9fdb225=) | Why Onboarding / Retuning Still Touches 10+ Files |
+| Fracture | Current Native / Server Gap (after pure-AST promotion) | Why Onboarding / Retuning Still Touches 10+ Files |
 |----------+----------------------------------------------+---------------------------------------------------|
 | *1. Per-Model Format Loaders* | ~6,600 LOC across 6 separate =csrc/formats/safetensors*.c= files + =gguf.c= + =gguf_qwen35.h= | Hardcoded =strcmp(arch, "qwen35")=, hardcoded tensor name templates (=blk.%u.ssm_in.weight=, =model.layers.%u.self_attn.q_a_proj.weight=), and per-family weight permutation helpers duplicated across every loader; =models/*.ss= POO specs do not yet drive loading. |
 | *2. Parallel Forward Loops* | ~5,500+ LOC across =metal_exec.m=, =metal_mla_moe.m=, =metal_hybrid_ssm.m=, =metal_looped_depth.m= (and CPU/CUDA peers) | Even though =kont_plan_program_t= compiles S-expr model graphs to flat bytecode, C/Metal still dispatches 4 separate monolithic per-family forward loops, and =server/dag-compiler.ss= guesses architecture via magic integers (=sk=2, ne=0, wdt=11=). |
@@ -227,7 +226,7 @@ upstream POO kernel object system directly:
    - Existing axes already synthesize 60 MSL GEMM tiles (=q4_0=, =q8_0=, =f16=,
      =bf16=, =mxfp4= x =amx-8x64/8x32/16x64= x =identity/silu/residual-add/scale-bias=
      x =apple8-m2pro/apple9-m3m4=) and 8/8 promoted 27B Hadamard+Norm PSOs
-     (=msl-staging.ss= as of =9fdb225=).
+     (=msl-staging.ss= at pure-AST promotion).
    - We register the missing prototypes directly as subclasses of the *existing*
      POO roots:
      - Under =DequantProto.=: add =Q2tDequantProto.=, =Ptq1DequantProto.=,
